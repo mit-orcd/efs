@@ -463,6 +463,21 @@ int efs_meta_apply_truncate_lazy(struct efs_kv *kv,
     return rc;
 }
 
+/* K121: the identity must still be an established session when the entry
+ * applies (as SETATTR), so a revoked mount's late copy changes nothing. */
+int efs_meta_apply_truncate_checked(struct efs_kv *kv,
+                                    const struct efs_meta_truncate_lazy *t,
+                                    uint64_t *epoch_after)
+{
+    int rc;
+
+    if (!kv || !t || !t->ino)
+        return EFS_ERR_INVAL;
+    rc = efs_session_accept(kv, efs_kv_inode_shard(t->ino),
+                            t->q.id.client_uuid, t->q.id.session_epoch);
+    return rc == EFS_OK ? efs_meta_apply_truncate_lazy(kv, t, epoch_after) : rc;
+}
+
 static int append_reserve_inner(struct efs_kv *kv, efs_ino_t ino, uint64_t len,
                                   const struct efs_opid *op,
                                   const struct efs_opid_req *durable,

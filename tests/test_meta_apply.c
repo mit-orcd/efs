@@ -7188,6 +7188,65 @@ static void test_k121_truncate_precond(void)
     efs_kv_mem_free(kv);
 }
 
+/* K121 round 3: the apply-side session check. An entry proposed while its
+ * session was established, applied after the session was revoked, is refused
+ * and writes nothing. */
+static void test_k121_session_at_apply(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct coord_ctx cc;
+    struct k121_seen a, b;
+    struct efs_meta_truncate_lazy t;
+    uint8_t uuid[EFS_OPID_UUID_LEN] = {0};
+    efs_ino_t ino = 0;
+    uint64_t e = 0;
+    uint32_t shard;
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
+
+    CHECK(kv != NULL, "kv");
+    memset(&cc, 0, sizeof(cc));
+    cc.kv = kv;
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644,
+                                     "k121s", &ino) == EFS_OK, "create");
+    for (uint32_t ci = 0; ci < 4; ci++)
+        pub(kv, ino, ci * 64, (ci * 64 + 1) * cs, 0xE0 + ci, 0, T0 + 1, "fill");
+    shard = efs_kv_inode_shard(ino);
+    uuid[15] = 7;
+    CHECK(efs_session_establish(kv, shard, uuid, 1) == EFS_OK, "establish");
+    k121_look(kv, &cc, ino, &a);
+    memset(&t, 0, sizeof(t));
+    t.ino = ino;
+    t.inode_gen = a.row.generation;
+    t.expect_epoch = a.row.content_epoch;
+    t.expect_base_size = a.row.base_size;
+    t.size = 100 * cs;
+    t.mtime_ns = T0 + 100;
+    t.kind = EFS_META_TRUNCATE_SHRINK;
+    memcpy(t.q.id.client_uuid, uuid, sizeof(uuid));
+    t.q.id.session_epoch = 1;
+    t.q.id.seq = 1;
+
+    /* proposed while established, the session is revoked before it applies */
+    CHECK(efs_session_fence_local(kv, shard, uuid, 2) == EFS_OK, "revoke the session");
+    CHECK(efs_meta_apply_truncate_checked(kv, &t, &e) == EFS_ERR_FENCED,
+          "a revoked session's late entry is refused");
+    k121_look(kv, &cc, ino, &b);
+    CHECK(b.rev == a.rev && b.epoch == a.epoch && b.size == a.size,
+          "and writes nothing");
+    /* no receipt either: the unchecked apply of the same identity still applies */
+    CHECK(efs_meta_apply_truncate_lazy(kv, &t, &e) == EFS_OK && e == 1,
+          "the refusal left no receipt");
+
+    /* a session that was never established here is refused too */
+    t.q.id.client_uuid[15] = 9;
+    t.q.id.seq = 2;
+    t.expect_epoch = e;
+    CHECK(efs_meta_apply_truncate_checked(kv, &t, &e) == EFS_ERR_UNREGISTERED,
+          "an unknown session is refused");
+    efs_kv_mem_free(kv);
+}
+
 /* K121 residual window (UNWIRED: fails by design, run it by name:
  * `./tests/test_meta_apply test_k121_window_open`). A truncate passed the
  * leader's check and was proposed; before it commits, a lane-local
@@ -7662,6 +7721,7 @@ int main(int argc, char **argv)
     RUN(test_truncate_lazy);
     RUN(test_k114_truncate_identity);
     RUN(test_k121_truncate_precond);
+    RUN(test_k121_session_at_apply);
     if (g_argc == 2 && !strcmp(g_argv[1], "test_k121_window_open")) {
         g_used[1] = 1;
         test_k121_window_open();

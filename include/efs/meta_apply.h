@@ -1079,6 +1079,10 @@ struct efs_meta_truncate_lazy {
 int efs_meta_apply_truncate_lazy(struct efs_kv *kv,
                                  const struct efs_meta_truncate_lazy *t,
                                  uint64_t *epoch_after);
+/* efs_meta_apply_truncate_lazy after the session check (K121). */
+int efs_meta_apply_truncate_checked(struct efs_kv *kv,
+                                    const struct efs_meta_truncate_lazy *t,
+                                    uint64_t *epoch_after);
 
 /* K121: what the caller of a truncate observed (a getattr after its own
  * dirty data was flushed): the revision, the content epoch and the size. */

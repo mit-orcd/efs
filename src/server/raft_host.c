@@ -1949,13 +1949,8 @@ static int apply_truncate_lazy_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         if (gate && access(gate, F_OK) == 0) return EFS_ERR_BUSY;
     }
 #endif
-    /* K121: the identity must still be an established session when the
-     * entry applies (as SETATTR above), so a revoked mount's late copy
-     * changes nothing. */
-    rc = efs_session_accept(h->kv, efs_kv_inode_shard(t.ino),
-                            t.q.id.client_uuid, t.q.id.session_epoch);
-    if (rc == EFS_OK)
-        rc = efs_meta_apply_truncate_lazy(h->kv, &t, &epoch);
+    /* K121: refuses an identity that is no longer an established session. */
+    rc = efs_meta_apply_truncate_checked(h->kv, &t, &epoch);
     if (rc != EFS_OK && rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY)
         efs_telemetry_log(0, "raft-host: apply truncate-lazy rc=%d index=%llu ino=%llu\n",
                 rc, (unsigned long long)index, (unsigned long long)t.ino);
@@ -21609,6 +21604,10 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
 
         if (attempt)
             usleep(1000u << (attempt < 6 ? attempt : 6));
+        /* K121: the precondition below compares the caller's tuple, so every
+         * attempt that reaches it needs a ReadIndex of its own attempt for
+         * both groups; a retry after BUSY pays the extra round trip. */
+        covered = 0;
         rc = (covered & (1u << g)) ? EFS_OK : host_read_index(h, g, &hint);
         if (rc == EFS_OK)
             covered |= (uint8_t)(1u << g);
@@ -21622,10 +21621,14 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
             rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_coord, h, &st,
                                             &rev);
         /* K121: the session must still be established, and what the caller
-         * observed must still be the state. Both read the state just
-         * covered by ReadIndex; the kind decision and the proposal below
-         * follow in this same step with no wait between them. A mismatch
-         * writes nothing and leaves no receipt. */
+         * observed must still be the state. The member that executes this
+         * request (any member hosting both groups, not necessarily the
+         * leader) compares, on state covered by this attempt's ReadIndex;
+         * the kind decision and the proposal follow with no wait between
+         * them. host_propose may then forward the finished entry to the
+         * leader, which appends it unchecked: apply re-checks only the
+         * session, epoch and base size. A mismatch writes nothing and
+         * leaves no receipt. */
         if (rc == EFS_OK) {
             rc = host_sess_gate(h, ino, q->id.client_uuid, q->id.session_epoch);
             if (rc != EFS_OK)
