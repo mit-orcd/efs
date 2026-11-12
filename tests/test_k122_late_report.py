@@ -16,7 +16,9 @@ file is read again for every request, so the test arms two holds one after the o
   4. The file is read through a fresh mount. PASS: the new bytes stand. FAIL (the K122 defect): the old bytes.
 Modes (argument): none = the above; control = the settle runs before the late copy; two = the newer object comes from a
 second client (another mount on node 2) and T1 is never settled (client A is stuck); delta = the first object is a span
-([0,4096) of an existing chunk) and the newer one a whole-chunk image; two-delta = both. (K122_KEEP=1 keeps the run dir.)"""
+([0,4096) of an existing chunk) and the newer one a whole-chunk image; two-delta = both. (K122_KEEP=1 keeps the run dir.)
+The delta modes also PASS with the apply guard removed: the host span-base check refuses a late span first (round 3
+mutant run). They test the live span path; the apply guard for spans is the unit cases dfull and dtwo-full."""
 import os, signal, subprocess, sys, tempfile, threading
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
