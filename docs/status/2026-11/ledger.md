@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K122 late REPORT, phase 2: stamp guard](ledger/20261112-010-k122-late-report.md): **Nov 12 (Task GB): FIXED on branch `claude/task-gb-k122-1335f4`, not merged. The chunk row keeps the lane sequence of its image's publish and the PUT id that published it, the ticket keeps the lane sequence at admission, and the apply refuses a ticketed record whose image is newer than its ticket (same session: by ticket sequence), rejecting the ticket. Live: same client 5 of 5 and two clients 5 of 5 read the newer bytes; apply-layer cases (a) to (d) pass; verification list on the page.**
 - [K122 late REPORT, phase 1b: two clients and delta](ledger/20261112-009-k122-late-report.md): **Nov 12 (Task GB): whole-chunk overwrite REPRODUCED from two clients (3 of 3: client B's acknowledged bytes replaced by A's older object; nothing bounds how long A's ticket stays ADMITTED), delta records NOT reproduced live (0 of 6, host `span-base` guard); only a server-side stamp guard closes the two-client case, K122 stays OPEN, blocks alpha: yes.**
 - [K122 late REPORT, phase 1](ledger/20261111-016-k122-late-report.md): **REPRODUCED, Nov 11 (Task GB), K122 stays OPEN, blocks alpha: yes**
 - [Wave 84 merge](ledger/20261111-015-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 11 (gate at `07bab2095`)**
