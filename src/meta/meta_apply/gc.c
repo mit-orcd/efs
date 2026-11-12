@@ -91,7 +91,7 @@ static void degraded_apply_start(void);
 
 /* host_apply calls this once the apply scope holds the KV writers lock:
  * applies are serialized there, so every insert noted earlier belongs to
- * an apply that already committed. Covers both counts. */
+ * an apply that already ended (committed or aborted). Covers both counts. */
 void efs_meta_gc_pending_apply_start(void)
 {
     pthread_mutex_lock(&gc_wm_mu);
@@ -101,7 +101,7 @@ void efs_meta_gc_pending_apply_start(void)
 }
 
 /* Call just before the derive scan. An insert noted before the latest
- * apply began is committed, so the scan counts it if it is still live;
+ * apply began belongs to an ended scope; the scan counts its live rows;
  * only the latest apply's inserts (maybe not committed yet) and those
  * noted during the scan are folded on top. A follower never derives, so
  * without this a leader elected later added every record it ever applied. */
@@ -208,7 +208,8 @@ int gc_queue(struct efs_kv_item *it, uint32_t *n, uint32_t cap,
  * rebuild pass derives it from one prefix count (process start, snapshot
  * import); while unknown, inserts accumulate and removals are dropped, so
  * the count can only overshoot, and a pass that finds the prefix empty
- * clamps it back to zero. Adjusted after a batch commits. Zero lets a
+ * clamps it back to zero. Notes follow a successful batch, which can still
+ * be private staging rather than a committed row. Zero lets a
  * rewrite skip the per-superseded-object lookup. */
 static pthread_mutex_t dg_wm_mu = PTHREAD_MUTEX_INITIALIZER;
 static int64_t dg_wm_count[GC_WM_ANCHOR_MAX + 1];
@@ -263,7 +264,7 @@ void efs_meta_degraded_count_derived(uint32_t anchor, uint64_t n)
 }
 
 /* Call just before the derive scan. Marks noted while unknown before the
- * latest apply began are committed rows the scan counts itself; the latest
+ * latest apply began belong to ended scopes; the scan counts live rows. The latest
  * apply's marks (noted before its scope commits, so maybe invisible to the
  * scan) and those noted during the scan are kept: an overshoot, never a
  * missed mark. A follower never derives, so a leader elected later added

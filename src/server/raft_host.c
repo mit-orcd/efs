@@ -3674,7 +3674,8 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
     }
     if (ret == EFS_ERR_UNSUPPORTED) {
         /* The scope was aborted and the cursor not written: nothing of this
-         * entry is visible. Applied does not move (the core retries and
+         * entry reached the committed KV table. Counter notes are separate
+         * process state (see apply-visibility.md). Applied does not move (the core retries and
          * meets the sticky state). */
         host_mark_incompatible(g, index, term, cmd, clen);
         return ret;

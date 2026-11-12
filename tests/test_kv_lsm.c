@@ -12,6 +12,7 @@
 #include "../src/kv/kv_lsm_internal.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -1956,6 +1957,79 @@ static void test_decode_owner(void)
     rmtree(g_dir);
 }
 
+/* A joined reader runs while the owner is parked inside its scope. This
+ * proves gets AND scans need neither the writer lock nor the private overlay;
+ * no sleep or scheduling guess stands in for an observation. */
+struct scope_observer {
+    struct efs_kv *kv;
+    const char *value, *keys, *cursor;
+    int inside, bad;
+};
+static void *scope_observe(void *arg)
+{
+    struct scope_observer *o = arg;
+    struct acc scan = {0};
+    o->bad = get_is(o->kv, "a", o->value) != EFS_OK ||
+        get_is(o->kv, "cursor", o->cursor) != EFS_OK ||
+        efs_kv_scan(o->kv, acc_cb, &scan) != EFS_OK ||
+        strcmp(scan.buf, o->keys);
+    if (o->inside) {
+        struct kv_lsm *l = o->kv->ctx;
+        int rc = pthread_rwlock_tryrdlock(&l->writers);
+        if (!rc) pthread_rwlock_unlock(&l->writers);
+        o->bad |= rc != EBUSY;
+    } else {
+        o->bad |= put_s(o->kv, "peer", "progress") != EFS_OK;
+    }
+    return NULL;
+}
+static void scope_observe_join(struct scope_observer *o)
+{
+    pthread_t thread;
+    int rc = pthread_create(&thread, NULL, scope_observe, o);
+    CHECK(!rc, "start scope observer");
+    if (rc) return;
+    CHECK(!pthread_join(thread, NULL), "join scope observer");
+    CHECK(!o->bad, "cross-thread row/scan/cursor visibility and writer ownership");
+}
+static void test_apply_scope_visibility(void)
+{
+    for (int finish = 0; finish < 4; finish++) {
+        rmtree(g_dir);
+        struct efs_kv *kv = open_store(EFS_KV_LSM_SYNC, 0);
+        CHECK(kv != NULL, "open visibility store");
+        if (!kv) return;
+        CHECK(!put_s(kv, "a", "old") && !put_s(kv, "b", "kept") &&
+              !put_s(kv, "cursor", "0"), "visibility baseline");
+        CHECK(!efs_kv_lsm_sync_hold(kv), "hold sync separately from visibility");
+        CHECK(!efs_kv_lsm_apply_begin(kv), "begin visibility scope");
+        CHECK(!put_s(kv, "a", "new") && !put_s(kv, "c", "added") &&
+              !efs_kv_del(kv, (const uint8_t *)"b", 1), "stage mixed changes");
+        CHECK(!get_is(kv, "a", "new"), "owner reads staged overwrite");
+        struct scope_observer o = {kv, "old", "a,b,cursor,", "0", 1, 0};
+        scope_observe_join(&o);
+        struct efs_kv_item cursor = {EFS_KV_PUT, (const uint8_t *)"cursor", 6,
+                                    (const uint8_t *)"1", 1};
+        int expected = EFS_OK;
+        if (finish == 1) {
+            struct efs_kv_item invalid = {EFS_KV_PUT, NULL, 1, NULL, 0};
+            CHECK(efs_kv_batch(kv, &invalid, 1) == EFS_ERR_INVAL, "poison staged scope");
+            expected = EFS_ERR_INVAL;
+        } else if (finish == 2) {
+            ((struct kv_lsm *)kv->ctx)->fail_next_batch = 1;
+            expected = EFS_ERR_IO;
+        }
+        CHECK(efs_kv_lsm_apply_end(kv, finish ? &cursor : NULL) == expected,
+              "finish retains exact abort/poison/commit-failure verdict");
+        o = (struct scope_observer){kv, finish == 3 ? "new" : "old",
+            finish == 3 ? "a,c,cursor," : "a,b,cursor,", finish == 3 ? "1" : "0", 0, 0};
+        scope_observe_join(&o);
+        CHECK(!efs_kv_lsm_sync_release(kv), "separate durable barrier");
+        efs_kv_lsm_close(kv);
+    }
+    rmtree(g_dir);
+}
+
 static void test_apply_scope(void)
 {
  rmtree(g_dir);
@@ -2207,6 +2281,7 @@ int main(int argc, char **argv)
 
     RUN(test_decode_owner);
     RUN(test_apply_scope);
+    RUN(test_apply_scope_visibility);
     rmtree(g_dir);
     RUN(test_semantics);
     RUN(test_reopen_wal);
