@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K121 and K126 rows after the review](ledger/20261112-019-alpha-1.0-2plus1-checklist.md): **Nov 12, rows only, no code: K121 is reproduced on devel (7 of 7 in three orders) and its partial fix is held back; K126 new and OPEN, blocks alpha: yes (a late UNLINK or RENAME)**
 - [Wave 87 merge](ledger/20261112-013-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (documentation only, no product code; `ca0b343b2`)**
 - [Wave 86 merge](ledger/20261112-006-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (gate at `76d7874f6`)**
 - [K114 fix 3: directory creates on the dual path join the cut](ledger/20261112-005-k114-fix3-dual-path.md): **fix, Nov 12 (Task GC follow-up), K114 stays OPEN**

@@ -245,8 +245,9 @@ Historical October 22 legend (retained):
 | K123 | TSan lane: packer moves none of the refused files after a member returns | test lane / packer after a member returns (TSan only) | FIXED | no | [K123](k/K123.md) |
 | K124 | TSan: unsynchronized retire counters (finisher against recovery thread) | data race on statistics counters (TSan lane) | FIXED | no | [K124](k/K124.md) |
 | K125 | fsync in a member outage is EIO although the missing slot was rebuilt | durability proof / fsync availability across member restarts | OPEN | no | [K125](k/K125.md) |
+| K126 | An UNLINK or RENAME the caller gave up on is applied later | client, metadata / late execution after a failed retry | OPEN | yes | [K126](k/K126.md) |
 
-Current counts: 47 FIXED / 21 VERIFIED / 40 VERIFY / 3 CLOSED / 4 DECIDED / 10 OPEN (125 rows).
+Current counts: 47 FIXED / 21 VERIFIED / 40 VERIFY / 3 CLOSED / 4 DECIDED / 11 OPEN (126 rows).
 <!-- K-REGISTER:END -->
 
 
