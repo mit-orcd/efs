@@ -60,3 +60,15 @@ supplement `make docs-check`, which does not scan all results or HTML links.
 These are navigation checks, not qualification of the historical claims.
 Linux product, live cluster, performance and interactive-browser gates are
 NOTRUN: this branch changes documentation and generated navigation only.
+
+**Results:** PASS for the documentation gate, CLI surface, K register,
+generated settings, whitespace and all 13 graph tests. The final link scan
+covered 1,468 tracked Markdown pages (including this review) with no unresolved
+file targets; illustrated HTML resources also resolve. The status index fell
+from 1,743 to 490 words. This measures the page, not task-solving speed.
+
+Graph coverage limits remain: `protocol.h` has a partial-extraction warning,
+80 code files yield no symbols, and 1,916 call references are unresolved.
+Only 4/13 tested paraphrases reach their owner within ten nodes; the graph
+tests report that limitation rather than asserting it passes. None of these
+navigation checks is product or performance acceptance.
