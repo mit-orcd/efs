@@ -15,6 +15,8 @@ STUB='static unsigned awaits;static void efs_client_conn_await_reply(efs_node_id
 
 code=r'''
 #include "efs/protocol.h"
+static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint64_t i){(void)i;}
+static void vic_note(const struct efs_inode *n) __attribute__((unused));static void vic_note(const struct efs_inode *n){(void)n;}
 #include "efs/put_ticket.h"
 #include "efs/kv_key.h"
 #include "efs/raft.h"

@@ -10,6 +10,8 @@ c=s.index('static void lease_command_be(',b)
 d=s.index('/* Call before byte admission.',c)
 code=r'''
 #include "efs/protocol.h"
+static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint64_t i){(void)i;}
+static void vic_note(const struct efs_inode *n) __attribute__((unused));static void vic_note(const struct efs_inode *n){(void)n;}
 #include "efs/meta_cmd.h"
 #include "efs/kv_key.h"
 #include "efs/raft.h"

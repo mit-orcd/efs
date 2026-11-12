@@ -3776,10 +3776,6 @@ int efs_client_rpc_report_dirty_pub(efs_export_id_t export_id,
                                     uint32_t ino_count, int sync,
                                     const struct efs_report_pubid *pubid)
 {
-    for (uint32_t vi = 0; recs && vi < count; vi++)
-        vic_mut(recs[vi].ino);
-    for (uint32_t vi = 0; irecs && vi < ino_count; vi++)
-        vic_mut(irecs[vi].ino);
     rpc_tl_sent = 0; /* W155: what this call sends, for report-resolve */
     rpc_tl_lost = 0;
     if (count == 0 && ino_count == 0 && !sync)
@@ -3798,6 +3794,11 @@ int efs_client_rpc_report_dirty_pub(efs_export_id_t export_id,
     len += (size_t)ino_count * sizeof(struct efs_ino_size_rec);
     if (count > (limit - len) / offsetof(struct efs_chunk_rec, deltas))
         return EFS_ERR_INVAL;
+    /* K126: after the bounds, before anything is sent */
+    for (uint32_t vi = 0; recs && vi < count; vi++)
+        vic_mut(recs[vi].ino);
+    for (uint32_t vi = 0; irecs && vi < ino_count; vi++)
+        vic_mut(irecs[vi].ino);
     uint32_t i;
     for (i = 0; i < count; i++) {
         if (!(i & 255u) && efs_client_rpc_past_deadline())
