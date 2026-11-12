@@ -834,7 +834,20 @@ static int snapdur_send(void *ctx, const struct efs_raft_msg *m)
     (void)ctx;(void)m;
     return EFS_OK;
 }
-static void snapdur_case(int hold, int busy)
+static int snapdur_fail;   /* 1: batch_begin fails, 2: batch_end fails */
+static int snapdur_begin(void *ctx)
+{
+    struct efs_raft_store *st = ctx;
+    return snapdur_fail == 1 ? EFS_ERR_IO : st->batch_begin(st);
+}
+static int snapdur_end(void *ctx)
+{
+    struct efs_raft_store *st = ctx;
+    int rc = st->batch_end(st);   /* balance the real scope even when failing */
+    return snapdur_fail == 2 ? EFS_ERR_IO : rc;
+}
+static struct efs_raft_store snapdur_wrapped;
+static void snapdur_case(int hold, int busy, int fail)
 {
     struct efs_raft_disk *d = efs_raft_disk_open(g_dir, EFS_RAFT_DISK_SYNC);
     CHECK(d != NULL, "open snapshot durability disk");
@@ -843,6 +856,13 @@ static void snapdur_case(int hold, int busy)
     struct efs_raft_cfg cfg = {0};
     uint8_t hdr[8] = {0,0,0,7,0,0,0,0};
     cfg.id = 1; cfg.n = 3; cfg.store = st; cfg.store_ctx = st;
+    snapdur_fail = fail;
+    if (fail) {
+        snapdur_wrapped = *st;
+        snapdur_wrapped.batch_begin = snapdur_begin;
+        snapdur_wrapped.batch_end = snapdur_end;
+        cfg.store = &snapdur_wrapped;
+    }
     cfg.send = snapdur_send; cfg.snap_chunk = snapdur_chunk; cfg.snap_chunk_bytes = 64;
     struct efs_raft *r = efs_raft_new(&cfg);
     CHECK(r != NULL, "new snapshot durability follower");
@@ -855,6 +875,22 @@ static void snapdur_case(int hold, int busy)
     if (hold) CHECK(efs_raft_disk_sync_hold(d) == EFS_OK, "foreign hold");
     struct efs_raft_store *other = efs_raft_disk_group(d, EFS_RAFT_GROUP_CTRL);
     CHECK(st_append(other, 1, 2, "other") == EFS_OK, "foreign pending bytes");
+    if (fail) {
+        /* batch_begin or batch_end fails: the install fails and storage is fenced */
+        int rc = efs_raft_recv(r, &m);
+        if (busy) {
+            CHECK(rc == EFS_OK, "BUSY closing chunk acked");
+            rc = efs_raft_snap_imported(r, 5, 2);
+        }
+        CHECK(rc != EFS_OK, "a failing batch scope fails the install");
+        CHECK(efs_raft_snap_index(r) == 0, "nothing installed");
+        CHECK(efs_raft_recv(r, &m) == EFS_ERR_IO, "storage is fenced");
+        if (hold) CHECK(efs_raft_disk_sync_release(d) == EFS_OK, "release");
+        efs_raft_free(r);
+        efs_raft_disk_close(d);
+        rmtree(g_dir);
+        return;
+    }
     CHECK(efs_raft_recv(r, &m) == EFS_OK, "snapshot request");
     if (busy) {
         CHECK(efs_raft_snap_index(r) == 0, "BUSY closing chunk installs nothing yet");
@@ -871,10 +907,14 @@ static void snapdur_case(int hold, int busy)
 }
 static void test_snapshot_install_durable(void)
 {
-    snapdur_case(1, 0);
-    snapdur_case(1, 1);
-    snapdur_case(0, 0);
-    snapdur_case(0, 1);
+    snapdur_case(1, 0, 0);
+    snapdur_case(1, 1, 0);
+    snapdur_case(0, 0, 0);
+    snapdur_case(0, 1, 0);
+    for (int fail = 1; fail <= 2; fail++) {
+        snapdur_case(1, 0, fail);
+        snapdur_case(0, 1, fail);
+    }
 }
 
 /* Engine foundation only: fsynced command copies survive permanent removal

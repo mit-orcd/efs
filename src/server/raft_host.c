@@ -3818,7 +3818,8 @@ static void snap_import_free_diff(struct host_group *g)
  * deletes it. Order: put + sync before the first efs_kv_import_step; delete
  * after efs_raft_snap_imported returned OK (the Raft snapshot record is saved
  * by then). A crash anywhere in between restarts dirty and asks for a new
- * image; the delete is not synced, a lost delete costs one redundant image. */
+ * image. The delete is not synced: a lost delete restarts the member dirty
+ * (see the K119 page: an image at the member's own index does not repair it). */
 static void host_import_mark_key(uint8_t group, uint8_t key[7])
 {
     memcpy(key, "\xff\xffimpt", 6);
@@ -3865,11 +3866,18 @@ static int snap_import_mark_load(struct efs_raft_host *h, struct host_group *g)
     rc = efs_kv_get(h->kv, key, sizeof(key), v, &vl);
     if (rc == EFS_ERR_NOT_FOUND)
         return EFS_OK;
-    /* Unreadable mark: unknown, so treated as present (fail closed). */
+    /* Unreadable mark: unknown, so treated as present (fail closed). Dirty
+     * skips the mark write of the next import, so the mark must exist on disk
+     * now; if it cannot be written the attach fails. */
     __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
     efs_telemetry_log(0, "raft-snap: group=%u %s: store may be partly at an "
             "image, waiting for a new one\n", g->group, rc == EFS_OK ?
             "an import was cut off" : "the import mark could not be read");
+    if (rc != EFS_OK) {
+        rc = snap_import_mark_set(h, g);
+        if (rc != EFS_OK)
+            return rc;
+    }
     (void)efs_raft_request_resync(g->r);
     return EFS_OK;
 }
@@ -4120,7 +4128,8 @@ static int snap_import_failed(struct efs_raft_host *h, struct host_group *g)
 
 /* Pump, h->mu held. A finished import (poll said OK): the Raft core's install
  * is confirmed by the caller (install_rc) or, when the leader's retry of the
- * closing chunk completed the import, by the core's applied index. Installed:
+ * closing chunk completed the import, by the core's snapshot index
+ * (`efs_raft_snap_index(r) >= incl`). Installed:
  * the mark goes, applies and elections resume. Not installed: the store is at
  * the image and Raft is not, so it stays dirty and a new image is requested.
  * Returns 1 if it acted. */
@@ -4237,7 +4246,7 @@ static void host_snap_import_pump(struct efs_raft_host *h)
     for (int gi = 0; gi < HOST_NGROUPS; gi++) {
         struct host_group *g = &h->g[gi];
         uint64_t incl, term;
-        int st, failed, rc = EFS_OK;
+        int st, failed, settled, rc = EFS_OK;
 
         if (!g->r)
             continue;
@@ -4247,7 +4256,11 @@ static void host_snap_import_pump(struct efs_raft_host *h)
         term = g->import_term;
         failed = st == SNAP_IMP_FAIL || g->import_failed;
         pthread_mutex_unlock(&h->snap_mu);
-        if (!failed && snap_import_settle(h, g, 0, 0))
+        /* A pending settle is judged before a failure is reported: an
+         * installed image N must not be called "store changed" because N2
+         * failed before it wrote anything. */
+        settled = snap_import_settle(h, g, 0, 0);
+        if (!failed && settled)
             continue;
         if (failed) {
             /* One action, no kick: a failed import cannot progress by itself. */

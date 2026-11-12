@@ -445,6 +445,11 @@ static int bad_get(void *ctx, const uint8_t *key, uint32_t klen, uint8_t *val, u
     (void)ctx;(void)key;(void)klen;(void)val;(void)vlen;
     return EFS_ERR_IO;
 }
+static int bad_put(void *ctx, const uint8_t *key, uint32_t klen, const uint8_t *val, uint32_t vlen)
+{
+    (void)ctx;(void)key;(void)klen;(void)val;(void)vlen;
+    return EFS_ERR_IO;
+}
 
 /* K119 (e): the durable mark. */
 static void test_durable_mark(void)
@@ -501,7 +506,7 @@ static void test_durable_mark(void)
         CHECK(snap_import_mark_load(f.h, g) == EFS_OK && g->import_dirty && resync_calls == 1,
               "unreadable mark: dirty, one resync");
         f.h->kv->ops = good;
-        __atomic_store_n(&g->import_dirty, 0, __ATOMIC_RELEASE);
+        CHECK(snap_import_mark_clear(f.h, g) == EFS_OK && !g->import_dirty, "reset");
     }
     /* restart with the mark in the store: dirty, one resync, a new image repairs it */
     {
@@ -580,6 +585,121 @@ static void test_stale_settle_cannot_clear_mixed_store(void)
     fixture_free(&f);
 }
 
+/* K119 round 4 (1): an unreadable mark makes the member dirty AND writes the
+ * mark (dirty skips the next import's own mark write). The first batch of the
+ * next image then finds the mark synced in the store. An attach whose mark
+ * cannot be written fails. */
+static void test_unreadable_mark_is_written(void)
+{
+    struct fixture f;
+    struct host_group *g;
+    char line[2048];
+    struct efs_kv_ops bad;
+    const struct efs_kv_ops *good;
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    good = f.h->kv->ops;
+    bad = *good;
+    bad.get = bad_get;
+    f.h->kv->ops = &bad;
+    sync_calls = 0;
+    CHECK(snap_import_mark_load(f.h, g) == EFS_OK, "load survives an unreadable mark");
+    f.h->kv->ops = good;
+    CHECK(g->import_dirty && mark_present(&f, 0) && sync_calls >= 1,
+          "dirty, and the mark is in the store and was synced");
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "an image is accepted");
+    host_snap_import_pass(f.h);
+    imported_calls = 0; step_calls = 0; sync_calls = 0;
+    obs_h = f.h;
+    mark_at_step1 = mark_at_imported = -1;
+    pump_captured(f.h, line, sizeof(line));
+    obs_h = NULL;
+    CHECK(step_calls >= 1 && mark_at_step1 == 1, "the first batch finds the mark on disk");
+    CHECK(imported_calls == 1 && !g->import_dirty && !mark_present(&f, 0) &&
+          strstr(line, "could not be removed") == NULL,
+          "install clears mark and flag, no 'mark could not be removed'");
+    /* an attach whose mark cannot be written fails */
+    bad.put = bad_put;
+    f.h->kv->ops = &bad;
+    CHECK(snap_import_mark_load(f.h, g) != EFS_OK, "unreadable mark and unwritable: attach fails");
+    f.h->kv->ops = good;
+    fixture_free(&f);
+}
+
+/* K119 round 4 (2): the poll half of the settle. N completes on a retry, N2
+ * is queued, N2's retry hits a failing step. */
+static void test_poll_settles_before_next_import_writes(void)
+{
+    struct fixture f;
+    struct host_group *g;
+    int i;
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    CHECK(drive(&f, 8) == EFS_OK, "N completes on the retry path");
+    CHECK(host_snap_chunk(g, INCL + 1, 1, 0, f.img, (uint32_t)f.img_len, 1) == EFS_ERR_BUSY,
+          "N2 queued");
+    host_snap_import_pass(f.h);
+    stub_snap_index = INCL;
+    step_hard_error = 1;
+    (void)host_snap_chunk(g, INCL + 1, 1, 0, f.img, (uint32_t)f.img_len, 1);
+    for (i = 0; i < 3; i++)
+        host_snap_import_pump(f.h);
+    stub_snap_index = 0;
+    CHECK(g->import_dirty && mark_present(&f, 0), "dirty with the mark after N2's failed step");
+    fixture_free(&f);
+}
+
+/* K119 round 4 (5): N2 fails before writing anything while N's settle is
+ * pending: N is installed, the store is whole, no resync, the mark goes. */
+static void test_prewrite_fail_after_installed_settle(void)
+{
+    struct fixture f;
+    struct host_group *g;
+    char line[2048];
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    CHECK(drive(&f, 8) == EFS_OK, "N completes on the retry path");
+    CHECK(host_snap_chunk(g, INCL + 1, 1, 0, f.img, (uint32_t)f.img_len, 1) == EFS_ERR_BUSY,
+          "N2 queued");
+    flush_fail_rc = EFS_ERR_IO;
+    host_snap_import_pass(f.h);
+    flush_fail_rc = 0;
+    stub_snap_index = INCL;
+    resync_calls = 0;
+    pump_captured(f.h, line, sizeof(line));
+    pump_captured(f.h, line, sizeof(line));
+    stub_snap_index = 0;
+    CHECK(resync_calls == 0 && !g->import_dirty && !mark_present(&f, 0) &&
+          strstr(line, "store changed") == NULL,
+          "no resync, mark cleared, nothing called a changed store");
+    fixture_free(&f);
+}
+
+/* K119 round 4 (4): the real host_query_capable refuses while dirty. */
+static void test_query_capable_refuses_dirty(void)
+{
+    struct fixture f;
+    struct host_group *g;
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    f.h->g[0].hosted = f.h->g[1].hosted = 1;
+    CHECK(host_query_capable(f.h) == 1, "baseline: clean and hosted, capable");
+    __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
+    CHECK(host_query_capable(f.h) == 0, "dirty: refused");
+    __atomic_store_n(&g->import_dirty, 0, __ATOMIC_RELEASE);
+    fixture_free(&f);
+}
+
 /* C1/C2: an image still QUEUED when the member has applied past it (or leads)
  * is dropped before the KV is touched; below it, the import runs as before. */
 static void test_queued_import_dropped(uint64_t applied, int role, int expect_drop)
@@ -641,6 +761,10 @@ int main(void)
     test_retry_completion_settles(INCL, 1);
     test_retry_completion_settles(INCL - 1, 0);
     test_stale_settle_cannot_clear_mixed_store();
+    test_unreadable_mark_is_written();
+    test_poll_settles_before_next_import_writes();
+    test_prewrite_fail_after_installed_settle();
+    test_query_capable_refuses_dirty();
     test_queued_import_dropped(INCL, EFS_RAFT_FOLLOWER, 1);
     test_queued_import_dropped(INCL + 5, EFS_RAFT_FOLLOWER, 1);
     test_queued_import_dropped(INCL - 1, EFS_RAFT_LEADER, 1);
