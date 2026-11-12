@@ -82,12 +82,18 @@ static int setup(struct fx *f)
     return 0;
 }
 
-static int admit(struct fx *f, const struct efs_meta_pub *p)
+static int admit_ordered(struct fx *f, const struct efs_meta_pub *p, uint64_t order)
 {
     struct efs_put_ticket t;
     CHECK(efs_put_ticket_from_pub(p, &t) == EFS_OK, "ticket from pub");
+    t.order = order;
     CHECK(efs_put_ticket_admit(f->kv, &t) == EFS_OK, "admit seq %llu", (unsigned long long)p->put_id.seq);
     return 0;
+}
+
+static int admit(struct fx *f, const struct efs_meta_pub *p)
+{
+    return admit_ordered(f, p, 0);
 }
 
 /* X1 (T1, client A) and X2 (T2, client A or B) admitted; X2 published; then the late X1. settle_first: settle T1 before
@@ -237,11 +243,11 @@ static int layout(void)
         return 1;
     CHECK(efs_meta_apply_publish(f.kv, &x1) == EFS_OK, "X1");
     CHECK(efs_kv_key_chunk(efs_kv_lane_shard(f.ino, 0), f.ino, f.igen, 0, 0, key, &kl) == EFS_OK &&
-          efs_kv_get(f.kv, key, kl, val, &vn) == EFS_OK && vn > 40, "raw row");
+          efs_kv_get(f.kv, key, kl, val, &vn) == EFS_OK && vn > 48, "raw row");
     CHECK(efs_meta_apply_get_chunk(f.kv, f.ino, 0, &ch) == EFS_OK, "row readable");
-    CHECK(efs_kv_put(f.kv, key, kl, val, vn - 40) == EFS_OK, "write the row without the tail");
+    CHECK(efs_kv_put(f.kv, key, kl, val, vn - 48) == EFS_OK, "write the row without the tail");
     CHECK(efs_meta_apply_get_chunk(f.kv, f.ino, 0, &ch) == EFS_ERR_PROTO, "a row of the old length is refused");
-    val[vn - 40] ^= 0xff;
+    val[vn - 48] ^= 0xff;
     CHECK(efs_kv_put(f.kv, key, kl, val, vn) == EFS_OK, "write the row with a wrong mark");
     CHECK(efs_meta_apply_get_chunk(f.kv, f.ino, 0, &ch) == EFS_ERR_PROTO, "a row with a wrong mark is refused");
     /* ticket values: the old 180-byte length is refused by the row decoder */
@@ -253,6 +259,34 @@ static int layout(void)
     tv[7] = EFS_PUT_TICKET_ADMITTED;
     CHECK(efs_put_ticket_row_decode(tk, sizeof(tk), tv, EFS_PUT_TICKET_VAL_LEN - 8, &t, &state) == EFS_ERR_PROTO,
           "a ticket value of the old length is refused");
+    efs_kv_mem_free(f.kv);
+    return 0;
+}
+
+/* S3: one session's flushes admit tickets in the order the slot locks drop, not the order the bytes were snapshotted.
+ * F1 snapshots the old bytes (order 10) and F2 the newer (order 20); F2 admits seq 100, F1 admits seq 101 and lands. REPORT(F2)
+ * publishes; the delayed copy of F1 (seq 101 > 100: the sequence says "newer") must still be refused. */
+static int snapshot_order(void)
+{
+    struct fx f;
+    if (setup(&f))
+        return 1;
+    struct efs_meta_pub newer = rec(&f, 93, 100, 1, 0, 0), older = rec(&f, 93, 101, 1, 0, 0);
+    struct efs_meta_chunk ch;
+    if (admit_ordered(&f, &newer, 20) || admit_ordered(&f, &older, 10))
+        return 1;
+    CHECK(efs_meta_apply_publish(f.kv, &newer) == EFS_OK, "REPORT(newer bytes, seq 100) applies");
+    int rc = efs_meta_apply_publish(f.kv, &older); /* the delayed copy */
+    CHECK(efs_meta_apply_get_chunk(f.kv, f.ino, 0, &ch) == EFS_OK, "chunk readable");
+    printf("snapshot_order: delayed REPORT(older bytes, seq 101) rc=%d, chunk is %s\n", rc,
+           ch.generation == older.candidate_gen ? "OLDER (bug)" : "NEWER");
+    CHECK(rc == EFS_ERR_STALE, "the older snapshot is refused, got %d", rc);
+    CHECK(ch.generation == newer.candidate_gen, "the newer bytes stand");
+    /* the reverse order (snapshot order agrees with the sequence) still publishes both */
+    struct efs_meta_pub a = rec(&f, 94, 5, 1, 0, 0), b = rec(&f, 94, 6, 1, 0, 0);
+    if (admit_ordered(&f, &a, 30) || admit_ordered(&f, &b, 40))
+        return 1;
+    CHECK(efs_meta_apply_publish(f.kv, &a) == EFS_OK && efs_meta_apply_publish(f.kv, &b) == EFS_OK, "ordered pair publishes");
     efs_kv_mem_free(f.kv);
     return 0;
 }
@@ -280,6 +314,8 @@ int main(int argc, char **argv)
         rc |= stamps();
     if (!*which || !strcmp(which, "layout"))
         rc |= layout();
+    if (!*which || !strcmp(which, "snapshot_order"))
+        rc |= snapshot_order();
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
         if (!*which || !strcmp(which, cases[i].name))
             rc |= run(cases[i].name, cases[i].two, cases[i].uncond, cases[i].x1d, cases[i].x2d, cases[i].settle);

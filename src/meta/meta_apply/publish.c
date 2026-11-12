@@ -195,18 +195,22 @@ static int late_image(struct efs_kv *kv, const struct efs_meta_pub *p,
                       const struct efs_meta_chunk *got)
 {
     struct efs_put_ticket tk;
-    uint64_t admit;
+    uint64_t admit, order = 0;
     if (!p->ticketed || !got->image_stamp)
         return 0;
     int rc = efs_put_ticket_from_pub(p, &tk);
     if (rc == EFS_OK)
         rc = efs_put_ticket_admit_stamp(kv, &tk, &admit);
+    if (rc == EFS_OK)
+        rc = efs_put_ticket_order(kv, &tk, &order);
     if (rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_STALE)
         return 0; /* the ticket checks answer these */
     if (rc != EFS_OK)
         return rc;
     int same = !memcmp(got->image_owner.client_uuid, p->put_id.client_uuid, EFS_OPID_UUID_LEN) &&
                got->image_owner.session_epoch == p->put_id.session_epoch;
+    if (same && got->image_order && order) /* the client's snapshot order of the bytes, not the sequence of the admission */
+        return got->image_order > order ? 1 : 0;
     return (same ? got->image_owner.seq > p->put_id.seq : got->image_stamp > admit) ? 1 : 0;
 }
 
@@ -214,6 +218,7 @@ int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
                             const struct efs_kv_item *receipt,
                             const struct publish_mode *mode)
 {
+    pub_stale_why = EFS_PUB_STALE_NONE; /* every caller reads the reason of THIS call */
     struct efs_meta_row row;
     struct efs_meta_chunk stored, got;
     uint8_t lane;
@@ -513,8 +518,13 @@ int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
         stored.content_epoch = p->content_epoch;
         stored.image_stamp = ln.seq; /* K122: after ln.seq++ above */
         memset(&stored.image_owner, 0, sizeof(stored.image_owner));
-        if (p->ticketed)
+        stored.image_order = 0;
+        if (p->ticketed) {
+            struct efs_put_ticket otk;
             stored.image_owner = p->put_id;
+            if (efs_put_ticket_from_pub(p, &otk) == EFS_OK)
+                (void)efs_put_ticket_order(kv, &otk, &stored.image_order);
+        }
         /* D1: the folded spans' candidate_gens stay in the trailer so a
          * replay of one of them is a no-op. len 0 is not overlaid. */
         {
@@ -742,6 +752,19 @@ static int publish_inner(struct efs_kv *kv, const struct efs_meta_pub *p,
  * A span of client B admitted before client A's image published is refused
  * and REJECTED. B's client sees the ticket is no longer ADMITTED
  * (write.c stale_retry_owned) and replays the chunk as a new PUT. */
+/* K122: a ticketed record the stamp guard refused can never publish. Every path that answers
+ * EFS_PUB_STALE_LATE_IMAGE (publish_ticketed, the PREPARE of a multi-chunk unit) calls this in
+ * the same apply, so the client's recovery finds the ticket REJECTED, never ADMITTED. Returns
+ * STALE, or the error that stopped the reject. */
+int publish_reject_late(struct efs_kv *kv, const struct efs_meta_pub *p)
+{
+    struct efs_put_ticket ticket;
+    int rc = efs_put_ticket_from_pub(p, &ticket);
+    if (rc == EFS_OK)
+        rc = efs_put_ticket_reject(kv, &ticket);
+    return rc == EFS_OK ? EFS_ERR_STALE : rc;
+}
+
 static int publish_ticketed(struct efs_kv *kv, const struct efs_meta_pub *p)
 {
     struct efs_put_ticket ticket;
@@ -768,8 +791,7 @@ static int publish_ticketed(struct efs_kv *kv, const struct efs_meta_pub *p)
         struct efs_txn_parts parts;
         if (efs_meta_pub_stage_peek(kv, p->ino, p->inode_gen, p->chunk_index, &tx, &parts) == EFS_OK)
             return EFS_ERR_STALE; /* a staged publication may still name it: leave it ADMITTED */
-        int rj = efs_put_ticket_reject(kv, &ticket);
-        return rj == EFS_OK ? EFS_ERR_STALE : rj;
+        return publish_reject_late(kv, p);
     }
     if (rc == EFS_OK) {
         /* Every mutation carried the PUBLISHED item. A no-op leaves the

@@ -36,6 +36,7 @@ struct publish_mode {
 };
 
 int publication_receipt_valid(const uint8_t *v,uint32_t n);
+int publish_reject_late(struct efs_kv *kv, const struct efs_meta_pub *p);
 int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
                      const struct efs_kv_item *receipt,
                      const struct publish_mode *mode);

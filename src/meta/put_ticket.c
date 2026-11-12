@@ -94,7 +94,7 @@ int efs_put_ticket_encode(const struct efs_put_ticket *t,
     memcpy(out+100,t->checksums,sizeof(t->checksums));
     wr32(out+196,t->delta_off);wr32(out+200,t->delta_len);
     wr32(out+204,t->coding_profile);wr32(out+208,t->fragment_len);
-    wr32(out+212,t->member_mask);return EFS_OK;
+    wr32(out+212,t->member_mask);wr64(out+216,t->order);return EFS_OK;
 }
 int efs_put_ticket_decode(const uint8_t *in,uint32_t bytes,struct efs_put_ticket *out)
 {
@@ -106,7 +106,7 @@ int efs_put_ticket_decode(const uint8_t *in,uint32_t bytes,struct efs_put_ticket
     for(unsigned i=0;i<EFS_NUM_FRAGMENTS;i++)t.nodes[i]=rd32(in+88+4*i);
     memcpy(t.checksums,in+100,sizeof(t.checksums));
     t.delta_off=rd32(in+196);t.delta_len=rd32(in+200);t.coding_profile=rd32(in+204);
-    t.fragment_len=rd32(in+208);t.member_mask=rd32(in+212);
+    t.fragment_len=rd32(in+208);t.member_mask=rd32(in+212);t.order=rd64(in+216);
     int rc=ticket_key(&t,key);if(rc!=EFS_OK)return rc;
     *out=t;return EFS_OK;
 }
@@ -128,6 +128,7 @@ static void ticket_value(const struct efs_put_ticket *t, uint32_t state,
     wr32(val + 172, t->member_mask);
     wr32(val + 176, 0);
     wr64(val + 180, 0); /* admit_stamp: set by insert_ticket, kept by rewrites */
+    wr64(val + 188, 0); /* order: the client's snapshot order, set by insert_ticket, kept by rewrites */
 }
 static int ticket_floor(struct efs_kv *kv, const uint8_t key[51], uint64_t *floor)
 {
@@ -215,13 +216,11 @@ int efs_put_ticket_get(struct efs_kv *kv, const struct efs_put_ticket *t,
     *state = rd32(val + 4);
     return EFS_OK;
 }
-/* The stored admission stamp, after the full body validation of get. */
-int efs_put_ticket_admit_stamp(struct efs_kv *kv, const struct efs_put_ticket *t, uint64_t *stamp)
+/* The stored admission stamp and order (val[180,196)), after the full body validation of get. */
+static int stored_tail(struct efs_kv *kv, const struct efs_put_ticket *t, uint8_t tail[16])
 {
     uint8_t key[51], val[EFS_PUT_TICKET_VAL_LEN];
     uint32_t len = sizeof(val), state;
-    if (!stamp)
-        return EFS_ERR_INVAL;
     int rc = efs_put_ticket_get(kv, t, &state);
     if (rc == EFS_OK)
         rc = ticket_key(t, key);
@@ -229,8 +228,29 @@ int efs_put_ticket_admit_stamp(struct efs_kv *kv, const struct efs_put_ticket *t
         rc = efs_kv_get(kv, key, sizeof(key), val, &len);
     if (rc != EFS_OK)
         return rc;
-    *stamp = rd64(val + 180);
+    memcpy(tail, val + 180, 16);
     return EFS_OK;
+}
+int efs_put_ticket_admit_stamp(struct efs_kv *kv, const struct efs_put_ticket *t, uint64_t *stamp)
+{
+    uint8_t tail[16];
+    if (!stamp)
+        return EFS_ERR_INVAL;
+    int rc = stored_tail(kv, t, tail);
+    if (rc == EFS_OK)
+        *stamp = rd64(tail);
+    return rc;
+}
+/* The client's snapshot order of this ticket's object (0: unordered). */
+int efs_put_ticket_order(struct efs_kv *kv, const struct efs_put_ticket *t, uint64_t *order)
+{
+    uint8_t tail[16];
+    if (!order)
+        return EFS_ERR_INVAL;
+    int rc = stored_tail(kv, t, tail);
+    if (rc == EFS_OK)
+        *order = rd64(tail + 8);
+    return rc;
 }
 struct ticket_scan {
     unsigned count;
@@ -336,6 +356,7 @@ static int insert_ticket(struct efs_kv *kv, const struct efs_put_ticket *t,
         return EFS_ERR_PROTO;
     ticket_value(t, state, val);
     wr64(val + 180, stamp);
+    wr64(val + 188, t->order);
     struct efs_kv_item items[3] = {{EFS_KV_PUT, key, 51, val, sizeof(val)}};
     unsigned n = 1;
     count_item(key, live + 1, ck, cv, &items[n++]);
@@ -385,11 +406,9 @@ int efs_put_ticket_publish_item(struct efs_kv *kv, const struct efs_put_ticket *
     if (state != EFS_PUT_TICKET_ADMITTED)
         return EFS_ERR_STALE;
     ticket_value(t, EFS_PUT_TICKET_PUBLISHED, val);
-    uint64_t stamp;
-    rc = efs_put_ticket_admit_stamp(kv, t, &stamp);
+    rc = stored_tail(kv, t, val + 180);
     if (rc != EFS_OK)
         return rc;
-    wr64(val + 180, stamp);
     *item = (struct efs_kv_item){EFS_KV_PUT, key, 51, val, EFS_PUT_TICKET_VAL_LEN};
     return EFS_OK;
 }
@@ -480,10 +499,8 @@ int efs_put_ticket_reject(struct efs_kv *kv,const struct efs_put_ticket *t)
     if (state==EFS_PUT_TICKET_REJECTED) return EFS_OK;
     if (state!=EFS_PUT_TICKET_ADMITTED) return EFS_ERR_STALE; /* PUBLISHED */
     ticket_value(t,EFS_PUT_TICKET_REJECTED,val);
-    uint64_t stamp;
-    rc=efs_put_ticket_admit_stamp(kv,t,&stamp);
+    rc=stored_tail(kv,t,val+180);
     if (rc!=EFS_OK) return rc;
-    wr64(val+180,stamp);
     return efs_kv_put(kv,key,sizeof(key),val,sizeof(val));
 }
 
@@ -530,7 +547,7 @@ static int orphan_value_ok(const struct efs_put_ticket *t,const uint8_t *val,uin
     if (len != EFS_PUT_TICKET_VAL_LEN) return EFS_ERR_PROTO;
     ticket_value(t,EFS_PUT_TICKET_REJECTED,want);
     uint32_t mask=rd32(val+176);
-    if (memcmp(val,want,176) || mask>=EFS_PUT_ORPHAN_ALL || rd64(val+180)) return EFS_ERR_PROTO;
+    if (memcmp(val,want,176) || mask>=EFS_PUT_ORPHAN_ALL || rd64(val+180) || rd64(val+188)) return EFS_ERR_PROTO;
     if (acked) *acked=mask;
     return EFS_OK;
 }

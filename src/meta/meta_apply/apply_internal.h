@@ -39,8 +39,8 @@
 #define CHUNK_HDR 24 /* gen:8 profile:4 epoch:8 base_clip:4 */
 /* K122 tail: layout mark:4 image_stamp:8 owner uuid:16 epoch:4 seq:8. A row
  * without the mark is another layout and is refused, never misread. */
-#define CHUNK_STAMP_MARK 0x43484b32u /* "CHK2" */
-#define CHUNK_STAMP_LEN 40
+#define CHUNK_STAMP_MARK 0x43484b33u /* "CHK3" */
+#define CHUNK_STAMP_LEN 48
 #define CHUNK_BODY (CHUNK_HDR + 4 * EFS_NUM_FRAGMENTS + \
                     EFS_HASH_SIZE * EFS_NUM_FRAGMENTS)
 #define CHUNK_VAL (CHUNK_BODY + CHUNK_STAMP_LEN)

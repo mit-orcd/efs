@@ -87,6 +87,10 @@ static struct ledger_entry *ledger_find(uint64_t seq)
     return lo < g_ledger.n && g_ledger.e[lo].ticket.id.seq == seq ? &g_ledger.e[lo] : NULL;
 }
 
+/* K122: the snapshot order of the bytes the next admission on this thread puts (0 = none: direct writes).
+ * Set by the caller that holds the dcache snapshot, consumed (and cleared) by ledger_add. */
+__thread uint64_t efs_put_snap_order;
+
 /* Build the immutable ticket and append it in sequence order. The sequence
  * is allocated under the ledger lock, so the ledger stays sorted. */
 static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
@@ -133,7 +137,9 @@ static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
         p.candidate_gen = efs_meta_candidate_gen(p.put_id.client_uuid, p.put_id.session_epoch,
                                                  p.put_id.seq, ci, 0);
         rc = efs_put_ticket_from_pub(&p, out);
+        out->order = efs_put_snap_order;
     }
+    efs_put_snap_order = 0;
     if (rc == EFS_OK) {
         uint8_t wire[EFS_PUT_TICKET_WIRE_LEN];
         rc = efs_put_ticket_encode(out, wire);

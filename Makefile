@@ -1327,6 +1327,9 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k122_late_report.py control
 	python3 tests/test_k122_same_chunk.py
 	python3 tests/test_k122_same_chunk.py 4k-same
+	python3 tests/test_k122_same_chunk.py 4k-disjoint
+	python3 tests/test_k122_same_chunk.py multi8
+	python3 tests/test_k122_same_chunk.py multi2
 	python3 tests/test_k42_reap_owed.py
 	python3 tests/test_k54_member_down_fence.py
 	python3 tests/test_k54_member2_unmount.py

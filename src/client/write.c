@@ -1431,6 +1431,7 @@ struct stale_pair {
     uint8_t valid;   /* successful authoritative repull */
     uint8_t absent;  /* the repull found no row on the host */
     uint8_t owned;   /* exact unconditional body retained; never ACKed */
+    uint8_t dead;    /* the pre-pull probe found the owned ticket gone: do not ask again this round */
 };
 
 static int stale_pair_cmp(const void *a, const void *b)
@@ -1727,6 +1728,7 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
         pp[n].absent = 0;
         pp[n].valid = 0;
         pp[n].owned = 0;
+        pp[n].dead = 0;
         n++;
     }
     qsort(pp, (size_t)n, sizeof(*pp), stale_pair_cmp);
@@ -1749,6 +1751,8 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
             if (keep) {
                 for(uint64_t k=i;k<j;k++)pp[k].owned=1;
                 retained++;
+            } else {
+                for(uint64_t k=i;k<j;k++)pp[k].dead=1;
             }
         }
         i=j;
@@ -1864,7 +1868,7 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
             i = j;
             continue;
         }
-        int owned_retry=stale_retry_owned(&obj, object_seq, &ce, pp[i].absent, &reuse);
+        int owned_retry=pp[i].dead ? 0 : stale_retry_owned(&obj, object_seq, &ce, pp[i].absent, &reuse);
         if (owned_retry<0) { error=owned_retry;break; }
         if (owned_retry) {
             retained++;
@@ -4134,6 +4138,8 @@ int efs_client_put_fragments_parallel(efs_ino_t ino, uint32_t chunk_index,
     uint64_t previous = efs_client_rpc_deadline_ms();
     if (!previous)
         efs_client_rpc_set_deadline_ms(report_clock_ms() + EFS_IO_TIMEOUT_MS);
+    const uint64_t snap_order = efs_put_snap_order; /* K122: every placement of these bytes carries it */
+    efs_put_snap_order = 0;
     int rc = EFS_OK;
     if (efs_client_rpc_past_deadline()) rc = EFS_ERR_BUSY;
     /* Only an object that has never been sent can change placement. */
@@ -4161,6 +4167,7 @@ int efs_client_put_fragments_parallel(efs_ino_t ino, uint32_t chunk_index,
         uint32_t quota_mask = 0, away_mask = 0;
         uint64_t ack_seq[EFS_NUM_FRAGMENTS], ack_epoch[EFS_NUM_FRAGMENTS],
             ack_pos[EFS_NUM_FRAGMENTS];
+        efs_put_snap_order = snap_order;
         rc = efs_client_put_admit(ino, chunk_index, nodes, checksums, frag_len,
                                   delta_off, delta_len, ticket);
         if (rc != EFS_OK)
@@ -4934,6 +4941,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
     efs_place_fragments(g_client.nodes, g_client.node_count, ino, ci, nodes);
     struct efs_put_ticket ticket;
+    efs_put_snap_order = snap_seq; /* K122: the order of these bytes, for the apply's same-session guard */
     int rc = efs_client_put_fragments_parallel(ino, ci, nodes, cfrags, frag_len,
                                                checksums, span ? delta_off : 0,
                                                span ? delta_len : 0, &ticket);

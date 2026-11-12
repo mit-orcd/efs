@@ -25,7 +25,7 @@
 #define EFS_PUT_TICKET_KEY_LEN 51u
 /* body:176 | orphan ack mask:4 | admit_stamp:8. The stamp is the lane's publish
  * sequence at admission (K122); it is not part of the wire ticket. */
-#define EFS_PUT_TICKET_VAL_LEN 188u
+#define EFS_PUT_TICKET_VAL_LEN 196u
 #define EFS_PUT_TICKET_BODY_LEN 180u
 struct efs_put_ticket {
     struct efs_opid id;
@@ -38,10 +38,11 @@ struct efs_put_ticket {
     uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
     uint32_t delta_off, delta_len, coding_profile, fragment_len;
     uint32_t member_mask; /* configured-member slots, captured at admission */
+    uint64_t order; /* K122: the client's per-chunk snapshot order of this object, 0 = unordered; not part of the identity */
 };
 /* Fixed endian transport, no ABI padding or caller-supplied state. Decode
  * validates the complete immutable body before any authority/admission work. */
-#define EFS_PUT_TICKET_WIRE_LEN 216u
+#define EFS_PUT_TICKET_WIRE_LEN 224u
 int efs_put_ticket_encode(const struct efs_put_ticket *,uint8_t[EFS_PUT_TICKET_WIRE_LEN]);
 int efs_put_ticket_decode(const uint8_t *,uint32_t,struct efs_put_ticket *);
 int efs_put_ticket_from_pub(const struct efs_meta_pub *, struct efs_put_ticket *);
@@ -51,6 +52,7 @@ int efs_put_ticket_admit_stamp(struct efs_kv *, const struct efs_put_ticket *, u
 /* Internal inspection only. An external PUT validator must authoritatively
  * check the session and require ADMITTED; neither absence nor PUBLISHED is a
  * data-plane write permit. */
+int efs_put_ticket_order(struct efs_kv *, const struct efs_put_ticket *, uint64_t *order);
 int efs_put_ticket_get(struct efs_kv *, const struct efs_put_ticket *, uint32_t *state);
 /* Builds a PUBLISHED write for the caller's atomic mapping batch. */
 int efs_put_ticket_publish_item(struct efs_kv *, const struct efs_put_ticket *,

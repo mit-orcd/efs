@@ -476,6 +476,7 @@ static void pack_chunk(uint8_t *p, const struct efs_meta_chunk *ch)
     memcpy(p + CHUNK_BODY + 12, ch->image_owner.client_uuid, EFS_OPID_UUID_LEN);
     efs_store_be32(p + CHUNK_BODY + 28, ch->image_owner.session_epoch);
     be64(p + CHUNK_BODY + 32, ch->image_owner.seq);
+    be64(p + CHUNK_BODY + 40, ch->image_order);
     if (ch->coding_profile_id == EFS_META_PROFILE_PACK)
         (void)efs_pack_ref_encode(&ch->packed, p + CHUNK_VAL);
 }
@@ -501,6 +502,7 @@ int unpack_chunk(const uint8_t *p, uint32_t n, struct efs_meta_chunk *ch)
     memcpy(ch->image_owner.client_uuid, p + CHUNK_BODY + 12, EFS_OPID_UUID_LEN);
     ch->image_owner.session_epoch = efs_load_be32(p + CHUNK_BODY + 28);
     ch->image_owner.seq = rd64(p + CHUNK_BODY + 32);
+    ch->image_order = rd64(p + CHUNK_BODY + 40);
     /* Rows with the reserved profile are not readable here; never
      * interpret their extension as a plain base. */
     if (ch->coding_profile_id == EFS_META_PROFILE_RESERVED)

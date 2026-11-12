@@ -254,7 +254,7 @@ enum efs_msg_type {
     EFS_MSG_REBUILD_PUT_REPLY = 176,
     /* D31 + K13: the lane group leader's collection of one abandoned
      * fragment. Payload EFS_PUT_ORPHAN_DELETE_LEN: export:4, fragment:4,
-     * then the 216-byte ticket. The member deletes fragment `fragment`
+     * then the 224-byte ticket. The member deletes fragment `fragment`
      * only on itself (nodes[fragment]), behind its own storage session
      * floor above the ticket's epoch, with the group's fresh orphan record
      * as authority and only while the stored bytes carry the ticket's
@@ -329,7 +329,7 @@ struct efs_msg_membership_reply {
     uint32_t len;                            /* record bytes that follow */
     uint8_t record[EFS_MEMBERSHIP_MAX_LEN];  /* efs_membership_encode */
 };
-#define EFS_PUT_ORPHAN_DELETE_LEN (8u + 216u)
+#define EFS_PUT_ORPHAN_DELETE_LEN (8u + 224u)
 struct efs_msg_put_orphan_delete_reply { int32_t rc; };
 #define EFS_REBUILD_MARK_LEN (8u + 8u + 8u + 4u + 1u + 1u + \
                               4u * EFS_NUM_FRAGMENTS + EFS_HASH_SIZE * EFS_NUM_FRAGMENTS)
@@ -837,7 +837,7 @@ struct efs_msg_get_chunk {
  * immutable admitted ticket (put_upload.h), then exactly ticket.fragment_len
  * bytes. There is no unticketed data PUT; storage refuses any other shape.
  * No path hint: an ambiguous retry must probe every storage root. */
-#define EFS_PUT_HEADER_LEN 224u
+#define EFS_PUT_HEADER_LEN 232u
 /* Network bench only (EFS_MSG_BENCH_PUT): header + data_len bytes, discarded. */
 struct efs_msg_bench_put {
     efs_export_id_t export_id;

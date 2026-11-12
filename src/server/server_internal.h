@@ -188,7 +188,7 @@ int server_put_session_floor(struct efsd_server *, const uint8_t uuid[16], uint3
 int server_put_orphan_delete(struct efsd_server *, const uint8_t *, uint32_t);
 /* The ticket's lane group, after a ReadIndex: OK when its orphan record
  * exists behind the shard's rejection floor (EFS_MD_REQ_PUT_ORPHAN_STATUS). */
-int server_raft_host_put_orphan_status(const uint8_t ticket[216]);
+int server_raft_host_put_orphan_status(const uint8_t ticket[224]);
 int server_put_session_fence(struct efsd_server *, const uint8_t uuid[16],
                              uint32_t reject_below);
 

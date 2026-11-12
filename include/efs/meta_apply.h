@@ -386,6 +386,8 @@ struct efs_meta_chunk {
      * record whose ticket was admitted before that stamp is a late copy. */
     uint64_t image_stamp;
     struct efs_opid image_owner;
+    /* The publishing ticket's snapshot order (the client's per-chunk order of the bytes; 0 = unordered). */
+    uint64_t image_order;
 };
 
 /* CAS publication: expected_gen 0 means the slot is empty. candidate_gen
