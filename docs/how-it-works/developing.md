@@ -352,3 +352,7 @@ fails on any dangling relative Markdown link.
   Link/name checks do not prove behavioral claims: check those against the
   owner code and relevant tests. New pages must replace missing context, not
   add another review transcript that every contributor has to read.
+
+For a practical check of component boundaries, use the three
+[structure validation tasks](structure-validation.md); record all reading,
+including tests and review corrections, before claiming reduced context.

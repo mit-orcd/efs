@@ -7211,6 +7211,25 @@ static int dcache_retire_gone(efs_ino_t ino, uint32_t ci, int rc)
     return 1;
 }
 
+/* Complete one submitted pipeline snapshot. Retirement reports through the
+ * inode writeback error; ordinary failure restores retry eligibility. Both
+ * paths release the copy before closing the window. Neither publishes REPORT. */
+static int dcache_flush_complete(struct chunk_put_job *job, uint8_t **copy,
+                                 uint32_t len)
+{
+    int rc = job->rc;
+
+    if (rc != EFS_OK && dcache_retire_gone(job->ino, job->ci, rc))
+        rc = EFS_OK;
+    else
+        dcache_flush_keep(job->ino, job->ci, *copy, len,
+                          rc == EFS_OK, job->flush_seq);
+    efs_buf_free(*copy, len);
+    *copy = NULL;
+    put_win_close(job->ino);
+    return rc;
+}
+
 struct flush_pipe {
     struct chunk_put_job jobs[EFS_WRITE_PIPELINE];
     uint8_t *copies[EFS_WRITE_PIPELINE];
@@ -7232,21 +7251,10 @@ static int flush_pipe_drain(struct flush_pipe *p)
         return p->rc;
     put_pool_run(p->jobs, p->n);
     for (i = 0; i < p->n; i++) {
-        int pok = (p->jobs[i].rc == EFS_OK);
+        int rc = dcache_flush_complete(&p->jobs[i], &p->copies[i], p->lens[i]);
 
-        if (!pok && dcache_retire_gone(p->jobs[i].ino, p->jobs[i].ci, p->jobs[i].rc)) {
-            efs_buf_free(p->copies[i], p->lens[i]);
-            p->copies[i] = NULL;
-            put_win_close(p->jobs[i].ino);
-            continue;
-        }
-        dcache_flush_keep(p->jobs[i].ino, p->jobs[i].ci, p->copies[i],
-                          p->lens[i], pok, p->jobs[i].flush_seq);
-        efs_buf_free(p->copies[i], p->lens[i]);
-        p->copies[i] = NULL;
-        put_win_close(p->jobs[i].ino);
-        if (!pok && p->rc == EFS_OK)
-            p->rc = p->jobs[i].rc;
+        if (p->rc == EFS_OK)
+            p->rc = rc;
     }
     p->n = 0;
     return p->rc;

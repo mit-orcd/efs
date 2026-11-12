@@ -311,6 +311,8 @@ test-report-pressure:
 	python3 tests/test_put_window_callers.py nomem
 	python3 tests/test_put_window_callers.py fetch
 	python3 tests/test_put_window_callers.py fetch_retired
+	python3 tests/test_put_window_callers.py mixed
+	python3 tests/test_put_window_callers.py retry
 	python3 tests/test_write_budget.py
 	python3 tests/test_append_session_admission.py
 	python3 tests/test_append_session_host.py

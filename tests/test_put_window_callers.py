@@ -5,7 +5,7 @@ The flusher functions are cut out of src/client/write.c and compiled with the
 REAL src/client/put_window.c; the cache, the PUT and the RPCs are stubs.
 put_win_open/put_win_close are counted by wrappers around the real ones.
 Usage: test_put_window_callers.py [scenario ...]   (default: all)
-Scenarios: ok fail retired drain nomem fetch fetch_retired
+Scenarios: ok fail retired drain nomem fetch fetch_retired mixed retry
 After each: put_win_wait(ino, 0) == 0 (no window left) and opens == closes.
 """
 from pathlib import Path
@@ -20,7 +20,7 @@ from sanitize_env import cflags, timeout, wrap  # noqa: E402
 
 root = Path(__file__).resolve().parents[1]
 write = Path(os.environ.get('WRITER_TEST_SOURCE', root / 'src/client/write.c')).read_text()
-SCENARIOS = ['ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired']
+SCENARIOS = ['ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired', 'mixed', 'retry']
 
 
 def function(name):
@@ -52,8 +52,19 @@ static struct { struct dcache_ent e[1]; } g_dcache;
 static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER, io=PTHREAD_MUTEX_INITIALIZER;
 /* counted wrappers around the real put_window.c */
 static unsigned opens, closes;
+static unsigned releases, retire_checks, drops, wb_errors;
+static int expect_completion, expect_dirty, expect_retired;
+static unsigned release_before;
+struct efs_client g_client;
 static void t_open(efs_ino_t i) { opens++; put_win_open(i); }
-static void t_close(efs_ino_t i) { closes++; put_win_close(i); }
+static void t_close(efs_ino_t i) {
+    if (expect_completion) {
+        assert(releases == ++release_before);
+        if (expect_dirty) assert(g_dcache.e[0].dirty);
+        if (expect_retired) assert(drops && wb_errors);
+    }
+    closes++; put_win_close(i);
+}
 #define put_win_open t_open
 #define put_win_close t_close
 uint64_t efs_client_rpc_deadline_ms(void) { return 0; }
@@ -74,9 +85,14 @@ static void dcache_pin_add(struct dcache_ent *e) { e->pin_held=1; }
 static void dcache_pin_release(struct dcache_ent *e) { e->pin_held=0; }
 static void dcache_install_image(struct dcache_ent *e,uint8_t *b,uint32_t n,uint64_t q) { (void)q;memcpy(e->data,b,n); }
 static int dcache_chain_has(uint32_t s,const struct dcache_ent *e) { (void)s;return e==&g_dcache.e[0]; }
-static int dcache_retire_gone(efs_ino_t ino,uint32_t ci,int rc) { (void)ino;(void)ci;return gone&&rc!=EFS_OK; }
+int efs_client_rpc_getattr(uint32_t ex,efs_ino_t ino,struct efs_inode *out) {
+    (void)ex;(void)ino;(void)out;retire_checks++;return gone?EFS_ERR_NOT_FOUND:EFS_OK;
+}
+void efs_dcache_drop(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci;drops++;g_dcache.e[0].dirty=0; }
+int efs_wb_inode_stalled(efs_ino_t ino) { (void)ino;return wb_errors!=0; }
+static int wb_error_record_add(efs_ino_t ino) { (void)ino;wb_errors++;return 0; }
 void *efs_buf_alloc(uint32_t n) { return ++allocs==alloc_fail_at?NULL:malloc(n); }
-void efs_buf_free(void *p,uint32_t n) { (void)n;free(p); }
+void efs_buf_free(void *p,uint32_t n) { (void)n;releases++;free(p); }
 int efs_client_pull_chunks_range_absent(efs_ino_t ino,uint32_t lo,uint32_t hi,uint8_t *absent) { (void)ino;(void)lo;(void)hi;*absent=no_row;return EFS_OK; }
 int efs_client_fetch_published_chunk_obs(efs_ino_t ino,uint32_t ci,uint8_t *buf,uint32_t len,struct efs_chunk_entry *obs,int *have) {
     (void)ino;(void)ci;if(fetch_error)return fetch_error;
@@ -96,7 +112,9 @@ static int put_pool_run(struct chunk_put_job *jobs,uint32_t batch) {
 # struct flush_pipe sits between its functions; assemble in source order
 source += function('dcache_full_overwrite') + '\n' + function('dcache_fetch_merge_base') + '\n'
 source += function('dcache_steal_dirty_budgeted') + '\n' + function('dcache_flush_keep') + '\n'
+source += function('dcache_retire_gone') + '\n'
 source += function('dcache_flush_slot_inner_budgeted') + '\n' + block('struct flush_pipe {') + '\n'
+source += function('dcache_flush_complete') + '\n'
 source += function('flush_pipe_init') + '\n' + function('flush_pipe_drain') + '\n' + function('flush_pipe_add') + r'''
 static void reset(void) {
     struct dcache_ent *e=&g_dcache.e[0];free(e->data);
@@ -105,6 +123,8 @@ static void reset(void) {
     e->data=malloc(CS);assert(e->data);memset(e->data,'O',CS);
     e->roff[0]=20;e->rlen[0]=4;e->roff[1]=500;e->rlen[1]=4;
     fetch_error=no_row=put_rc=job0_rc=gone=alloc_fail_at=allocs=0;dirty_bytes=CS;
+    releases=retire_checks=drops=wb_errors=0;
+    expect_completion=expect_dirty=expect_retired=0;
 }
 /* steal one snapshot and queue it; returns steal's rc, or add's when stolen */
 static int steal_add(struct flush_pipe *p,int *added) {
@@ -126,16 +146,21 @@ static void check(const char *what) {
 static void pipe_one(int rc0) { /* steal, queue, drain */
     struct flush_pipe p;int added;flush_pipe_init(&p);
     assert(steal_add(&p,&added)==EFS_OK&&added);
-    (void)rc0;(void)flush_pipe_drain(&p);
+    release_before=releases;expect_completion=1;
+    expect_dirty=rc0!=EFS_OK;expect_retired=gone;
+    assert(flush_pipe_drain(&p)==rc0);
+    assert(p.n==0&&p.copies[0]==NULL);
+    expect_completion=0;
 }
 int main(int argc,char **argv) {
     const char *sc=argc>1?argv[1]:"";
     reset();
     if(!strcmp(sc,"ok")) {
         pipe_one(0);check("ok pipe");
+        assert(!g_dcache.e[0].dirty&&g_dcache.e[0].pin_held);
         reset();assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_OK);check("ok direct");
     } else if(!strcmp(sc,"fail")) {
-        put_rc=EFS_ERR_IO;pipe_one(0);check("fail pipe");
+        put_rc=EFS_ERR_IO;pipe_one(EFS_ERR_IO);check("fail pipe");
         assert(g_dcache.e[0].dirty);
         reset();put_rc=EFS_ERR_IO;assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_IO);
         check("fail direct");assert(g_dcache.e[0].dirty);
@@ -148,7 +173,32 @@ int main(int argc,char **argv) {
         struct flush_pipe p;int added;flush_pipe_init(&p);job0_rc=EFS_ERR_IO;
         for(int i=0;i<EFS_WRITE_PIPELINE;i++)assert(steal_add(&p,&added)==EFS_OK&&added);
         assert(steal_add(&p,&added)==EFS_ERR_IO&&added);
-        assert(p.n==0);check("drain full pipe");
+        assert(p.n==0&&g_dcache.e[0].dirty);check("drain full pipe");
+    } else if(!strcmp(sc,"mixed")) {
+        /* Retirement must not mask the later ordinary error, nor overwrite
+         * an earlier batch error. Every accepted snapshot is completed. */
+        struct flush_pipe p;int added;flush_pipe_init(&p);
+        gone=1;job0_rc=EFS_ERR_STALE;put_rc=EFS_ERR_QUOTA;
+        for(int i=0;i<3;i++)assert(steal_add(&p,&added)==EFS_OK&&added);
+        release_before=releases;expect_completion=1;
+        assert(flush_pipe_drain(&p)==EFS_ERR_QUOTA);
+        assert(retire_checks==1&&drops==1&&wb_errors==1);
+        assert(g_dcache.e[0].dirty&&p.n==0);
+        for(int i=0;i<3;i++)assert(p.copies[i]==NULL);
+        expect_completion=0;check("mixed retirement and failure");
+        job0_rc=EFS_ERR_IO;
+        assert(steal_add(&p,&added)==EFS_OK&&added);
+        assert(flush_pipe_drain(&p)==EFS_ERR_QUOTA);
+        assert(flush_pipe_drain(&p)==EFS_ERR_QUOTA);check("first error retained");
+    } else if(!strcmp(sc,"retry")) {
+        /* STALE/NOT_FOUND without confirmed inode removal remain retryable. */
+        int errors[]={EFS_ERR_STALE,EFS_ERR_NOT_FOUND};
+        for(unsigned i=0;i<2;i++) {
+            reset();put_rc=errors[i];pipe_one(errors[i]);
+            assert(retire_checks==1&&!drops&&!wb_errors);
+            assert(g_dcache.e[0].dirty&&dirty_bytes==CS);
+            check("existing inode retry");
+        }
     } else if(!strcmp(sc,"nomem")) {
         uint8_t *c;uint32_t l,d,dl;uint64_t b,q;struct efs_chunk_entry o;int h;
         alloc_fail_at=2; /* the base buffer, after the copy */
