@@ -60,7 +60,7 @@ Each was checked against a mutant with its logic removed (round 2: mark not set,
 
 ## Verification
 
-nuc (GCC 14), tree = this branch, each command returned 0: `make`, `test_snap_import_pump`, `test_raft`, `test_host_inbox.py`, `test_raft_ack_window.py`, `test_k22_snapshot_import.py`, `test_k22_leader_admission.py`, `tests_for.py server/raft_host --run`, `make test`, `test_make_test_recipe.py`, `sanitizer_check.sh asan` and `tsan` (whole lists; K123 did not appear). Raw output stays on nuc in `~/efs-artifacts/taskGE-20261111/r2/` with `SHA256SUMS`.
+nuc (GCC 14), tree = this branch, each command returned 0: `make`, `test_snap_import_pump`, `test_raft`, `test_host_inbox.py`, `test_raft_ack_window.py`, `test_k22_snapshot_import.py`, `test_k22_leader_admission.py`, `tests_for.py server/raft_host --run`, `make test`, `test_make_test_recipe.py`, `sanitizer_check.sh asan` and `tsan` (whole lists; K123 did not appear). Round 3 repeated the whole list plus `test_raft_store` and `tests_for.py raft --run` (each 0; ASan 77 run, 0 failed; TSan 53 run, 0 failed). A first round-3 run failed everywhere because I had set `TMPDIR=/data1/tmp`, which does not exist on nuc; its logs are kept under `r3/badtmp-run/` and the run was repeated. Raw output stays on nuc in `~/efs-artifacts/taskGE-20261111/r2/` and `r3/` with `SHA256SUMS`.
 
 ## Background work while the member is dirty
 
