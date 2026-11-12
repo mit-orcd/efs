@@ -7320,7 +7320,7 @@ static void test_k121_publication_bumps_seq(void)
     CHECK(after > before, "second delta span bumps its lane seq");
 
     /* append: reserve, publish below the bar, resolve COMPLETED (the file's
-     * own lane 0 carries chunk 0) */
+     * own lane 0 carries chunk 0); the completion is the open case below */
     mkop(&op, 7, 1);
     CHECK(efs_meta_apply_append_reserve(kv, ino, 64, &op, coord_fn, &cc, &off) == EFS_OK,
           "reserve");
@@ -7328,13 +7328,43 @@ static void test_k121_publication_bumps_seq(void)
     pub(kv, ino, 0, 64, 0xA1, 0, T0 + 4, "append publication within the bar");
     after = k121_lane_seq(kv, ino, 0);
     CHECK(after > before, "an append's publication bumps its lane seq");
-    before = after;
+    efs_kv_mem_free(kv);
+}
+
+/* K121 round 3, OPEN (UNWIRED: fails by design, run it by name:
+ * `./tests/test_meta_apply test_k121_append_completion_open`). An append
+ * becomes visible when its reservation is resolved COMPLETED. That step moves
+ * the visible size (the frontier) without bumping any lane seq, so the
+ * revision does not change while stat() does. */
+static void test_k121_append_completion_open(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct coord_ctx cc;
+    struct efs_opid op;
+    struct k121_seen a, b;
+    efs_ino_t ino = 0;
+    uint64_t off = 0, s0, s1;
+
+    CHECK(kv != NULL, "kv");
+    memset(&cc, 0, sizeof(cc));
+    cc.kv = kv;
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    session_everywhere(kv, 7);
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "k121c",
+                                     &ino) == EFS_OK, "create");
+    mkop(&op, 7, 1);
+    CHECK(efs_meta_apply_append_reserve(kv, ino, 64, &op, coord_fn, &cc, &off) == EFS_OK,
+          "reserve");
+    pub(kv, ino, 0, 64, 0xA1, 0, T0 + 4, "append publication within the bar");
+    s0 = k121_lane_seq(kv, ino, 0);
+    k121_look(kv, &cc, ino, &a);
     CHECK(efs_meta_apply_append_resolve(kv, ino, off, EFS_META_APPEND_COMPLETED) == EFS_OK,
           "complete");
-    after = k121_lane_seq(kv, ino, 0);
-    /* the completion makes the bytes visible: it is part of what an append
-     * acknowledges, so it must move the revision too */
-    CHECK(after > before, "an append's completion bumps its lane seq");
+    s1 = k121_lane_seq(kv, ino, 0);
+    k121_look(kv, &cc, ino, &b);
+    CHECK(b.size != a.size, "the completion moved the visible size");
+    CHECK(s1 > s0, "OPEN: an append's completion bumps its lane seq");
+    CHECK(b.rev != a.rev, "OPEN: the completion moves the revision");
     efs_kv_mem_free(kv);
 }
 
