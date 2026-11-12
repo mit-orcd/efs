@@ -192,6 +192,7 @@ int main(void)
         assert(ch.coding_profile_id == EFS_META_PROFILE_PACK && ch.generation == 0x9000 + (uint64_t)i);
         assert(ch.packed.segment_id == 77 && ch.packed.len == 200 + (uint32_t)i);
         assert(ch.nodes[0] == 1 && ch.checksums[0][0] == 0xEE);
+        assert(ch.image_stamp != 0 && ch.image_owner.seq == 0); /* K122: a packed image is stamped, server-made */
     }
     assert(gc_records(kv) == gc0 + 4);
     struct efs_meta_chunk still;

@@ -5130,6 +5130,8 @@ static void test_content_fence_sweep_cas(void)
                                   EFS_MIN_CHUNK_SIZE, &old) == EFS_OK &&
               old.base.generation == 0x2511 && old.base.content_epoch == 2 && !old.ndelta,
           "D25 materialization installs stamped base and clears spans");
+    CHECK(old.base.image_stamp > view.base.image_stamp && !old.base.image_owner.seq,
+          "K122 sweep_chunk sets image_stamp to the lane seq and clears the owner");
     CHECK(gc_probe(kv, &gc) == 0 && !gc.n, "D25 W54 aliases never queued");
     CHECK(efs_meta_apply_sweep_chunk(kv, ino, row.generation, 0, &view,
                                     &replacement) == EFS_ERR_STALE,
@@ -7459,12 +7461,44 @@ static int run_unmatched(void)
     return bad;
 }
 
+/* K122: image_stamp survives the rebuild paths that keep the image (a span append, a truncate sweep clip) and is
+ * set by the image publish. The server-made images (sweep_chunk, pack switch) are asserted in their own tests. */
+static void test_k122_stamp_survives(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_meta_chunk a, b, c;
+    struct efs_meta_pub span = {0};
+    efs_ino_t ino = 0;
+    uint64_t e = 0;
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
+    CHECK(kv != NULL, "kv");
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "k122", &ino) == EFS_OK, "create");
+    pub(kv, ino, 64, 65 * cs, 0xA1, 0, T0 + 1, "image on chunk 64");
+    CHECK(efs_meta_apply_get_chunk(kv, ino, 64, &a) == EFS_OK && a.image_stamp != 0, "an image publish sets the stamp");
+    /* span append on the same chunk keeps the stamp */
+    span.ino = ino; span.chunk_index = 64; span.expected_gen = 0xA1; span.candidate_gen = 0xA2;
+    span.new_size = 64 * cs + 200; span.content_epoch = 1; span.now = T0 + 2;
+    span.coding_profile_id = EFS_META_PROFILE_K2F1; span.delta_off = 100; span.delta_len = 50;
+    fill_ch(&span.ch);
+    CHECK(efs_meta_apply_publish(kv, &span) == EFS_OK, "span");
+    CHECK(efs_meta_apply_get_chunk(kv, ino, 64, &b) == EFS_OK && b.image_stamp == a.image_stamp &&
+          !memcmp(&b.image_owner, &a.image_owner, sizeof(a.image_owner)), "a span append keeps the stamp");
+    /* a truncate sweep that only clips the boundary base keeps it */
+    CHECK(lazy_trunc(kv, ino, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1, 0, &e) == EFS_OK, "shrink");
+    CHECK(sweep_lane(kv, ino, 0) == EFS_OK, "sweep");
+    CHECK(efs_meta_apply_get_chunk(kv, ino, 64, &c) == EFS_OK && c.base_clip == 100 && c.image_stamp == a.image_stamp,
+          "a truncate sweep clip keeps the stamp");
+    efs_kv_mem_free(kv);
+}
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
     RUN(test_trunc_sweep);
     RUN(test_truncate_lazy);
     RUN(test_k114_truncate_identity);
+    RUN(test_k122_stamp_survives);
     RUN(test_lane_adoption);
     RUN(test_reaped_sweep_no_gc);
     RUN(test_reap_cleanup_deferred);
