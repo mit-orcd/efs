@@ -315,6 +315,7 @@
     "scripts/evidence/pump-logging/pump_logging_profile.py": 13,
     "scripts/evidence/pump-logging/pump_logging_slots.py": 2,
     "scripts/evidence/rdma/qualify_rdma.py": 4,
+    "scripts/evidence/structure/validate.py": 2,
     "scripts/evidence/t1/split_k_register.py": 7,
     "scripts/evidence/task-di/tmp_hygiene.sh": 2,
     "scripts/evidence/task-ey/controller/d4_cpu_sidecar.sh": 1,
@@ -1603,7 +1604,7 @@
     "docs/how-it-works/apply-visibility.md": "f74520a6ac04ae4d305500c02b4c01b0692c1513849276ce45be8e9a052ccfde",
     "docs/how-it-works/architecture.md": "25e5d1fa51f43bcad87d48f8378a089ec592027fedcfe103d4bd9f0bbec7d8fc",
     "docs/how-it-works/design-rationale.md": "fed1250fdfcd780a8a62f695783a9aa8531217b703b44ab743eddd99625cb701",
-    "docs/how-it-works/developing.md": "13c9bc495f9b07fb53c59e8306dd9288f94f35f848bcc7b6810ec2ac82bc83b3",
+    "docs/how-it-works/developing.md": "d964650c84fa66fdb4ea38b4500d6519bf76957538f5a1fdb4086a2f0de48c2e",
     "docs/how-it-works/diagnostics.md": "88d57606897fd2dd64ee8647bcc7709461527e7d088eb07f8b0c5d06c5f96036",
     "docs/how-it-works/failure-routes.md": "8f86b53d22d2876f65eede9bcea5af34e5b1a4c57188d49daac70fb1bb766629",
     "docs/how-it-works/failure-tolerance.md": "39d472b112513e0741ab6cf88c5372bce0f1a306aa0aae733e191148efb9ebb2",
@@ -1616,6 +1617,7 @@
     "docs/how-it-works/put-lifecycle.md": "49915a9ce091dcc916ca5c4ab1633c9392d1f719c561a155c7c387dc7eb8bccf",
     "docs/how-it-works/raft-host-map.md": "96c4a46014db774dc2b27ebe6b42b6aec722fef91c4a6821bc60d12473633e95",
     "docs/how-it-works/settings.md": "8423d495ee48d986df46374741a1bd0f16a07fa01e009e583b6723713c096fb8",
+    "docs/how-it-works/structure-validation.md": "cd87efbbd85b13fde243a8f0a784307611779f394ab17e8511528f9c63af7353",
     "docs/how-it-works/test-hosts.md": "487dae0c753831b03a489a6ead53fd5b3f9910414dd3480313ef8efb3c39ddad",
     "docs/how-it-works/testing.md": "16775e222860f4ed888f6af2bd53b7a05380adb70c453ff71936f7afbd4b5e3a",
     "docs/how-it-works/verification.md": "f6903aae01af5eac47ef837a31544d2033f505803fc9066daadac5198ff9c270",
@@ -1951,6 +1953,7 @@
     "scripts/evidence/pump-logging/pump_logging_profile.py": "9e6825b39ca735609a356539f67974066f63b6db2e702674a2358f10dddee763",
     "scripts/evidence/pump-logging/pump_logging_slots.py": "10e4fb29d00e794b31415700acccbe974756ed6d3a820409a63f87502b4ccf73",
     "scripts/evidence/rdma/qualify_rdma.py": "9e0d464cb90e8cf200e907a4c909608eb19186ec578ad5517996ff27a98bdf62",
+    "scripts/evidence/structure/validate.py": "253021e1b1dfdd250ca3b0fc7830406d9a8ac1aee805401ecad298fe29d674d9",
     "scripts/evidence/t1/split_k_register.py": "e440b79f12f4f49002f58e21fe058e6f51d1e01767a0938814c48d859705623d",
     "scripts/evidence/task-di/tmp_hygiene.sh": "0c09e0ce80388b661dbde59df9f42461cdf712a5ffe636cd5bad018411159f2f",
     "scripts/evidence/task-ey/controller/d4_cpu_sidecar.sh": "04d81ece5e7a3870fad24ba78eee3fe1edf8d142c4024e491c90b9656e455739",
@@ -2255,7 +2258,7 @@
     "src/raft/raft_disk_internal.h": "9ff9eec41773a463fff79b35deac363bf60d7666f0fee4461f0485a4e21176e3",
     "src/raft/raft_log.c": "c2cd52a95d2619276efe12490c94396187cadb614ca7a198fabdaa3d4c771650",
     "src/raft/raft_mem.c": "b7ce9d87e2f93f351720b9429ed452a5d7db8a83f93d48a44697a447150a2a5f",
-    "src/server/README.md": "dc03508b416a53e0d810bc6b8f5424235622802efb40ec33cb2bf2dbacc6c1ef",
+    "src/server/README.md": "f8fc03216331bc9426d3d2d3a6ace86ef1d3ae522e1f000c0e54c142682f6c6a",
     "src/server/apply_ring.h": "7b175de09f252077997ce4adc242cd3fea5f2d4256c95cb41801133ddcb86e8c",
     "src/server/apply_wait.h": "08e73413201fb19a9de7c50985945bd2f0d477c7253db993f94b5b0fc900b183",
     "src/server/cluster.c": "57765a7208592c76e95e0b42161356e2259fa8035aaaee84fdee7bf927fa83f3",
@@ -2294,6 +2297,7 @@
     "src/server/storage_roots.h": "5d6417f28f1bf6e0b23423607632fba6076a4a0457ba2202bbd5b35ac9dce774",
     "src/server/store.c": "c77f581cee00e34bcc0a32ab5a07fbdf3ab2dbd2f3a9404e92a21c1252555d82",
     "src/server/store_nvme.c": "a368af1975f41953d11ec8cc11186471ba36740919becc200d9fd3fc0ba58f75",
+    "src/server/testing.md": "5e6373233f31a1cc20fdaed40ab0ab007b9fa97e4068b51466e9b95540d109b1",
     "src/server/thread.c": "21a7dbc7cfa4a0991808b108247000218fc6e402bed5aac8663a3e016ca8f84d",
     "src/server/write_prof.h": "e720c6cc4b4acffe196115d5132e678de930ca56ff3c8e91aa0607dd745ad677",
     "src/server/writer.c": "88a2dd9b80f203b1a9d3bf0bd97acaf3f294000aad3c0c38bd833d1b660aae3a",
@@ -3243,10 +3247,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 1916
+    "calls": 1922
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "e4eb379a2528592d7768b8a351b7f83d63894af3"
+  "source_commit": "41177a7051af0139823f2942f78a1659f206171c"
 }
