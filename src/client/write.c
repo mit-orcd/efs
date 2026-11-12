@@ -249,7 +249,6 @@ struct put_id {
     uint64_t gen;
     uint64_t seq; /* dcache snapshot seq of this PUT (0 = unordered) */
     uint64_t span_base_gen; /* immutable base observed by this span's PUT */
-    uint8_t stale_retry; /* subsequent reuse requires fresh ADMITTED-ticket proof */
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
     uint8_t cks[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
     uint32_t delta_off;
@@ -372,7 +371,6 @@ static void putid_note(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq,
 {
     struct put_id *p;
     uint64_t superseded = 0;
-    uint8_t stale_retry = 0;
 
     if (!ino || !gen || ino == PUTID_TOMB || !ticket || ticket->object != gen)
         return;
@@ -391,8 +389,6 @@ static void putid_note(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq,
         pthread_mutex_unlock(&g_putid_mu);
         return;
     }
-    if (p && p->gen == gen && p->seq == seq && p->put_seq == ticket->id.seq)
-        stale_retry = p->stale_retry;
     if (p && p->gen != gen)
         superseded = p->gen;
     if (!p) {
@@ -415,7 +411,6 @@ static void putid_note(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq,
     p->gen = gen;
     p->seq = seq;
     p->span_base_gen = span_base_gen;
-    p->stale_retry = stale_retry;
     memcpy(p->nodes, nodes, sizeof(p->nodes));
     memcpy(p->cks, cks, sizeof(p->cks));
     p->delta_off = delta_off;
@@ -1603,15 +1598,18 @@ static int span_refused(const struct efs_chunk_rec *r, const struct efs_chunk_en
  * did not change. Its uploaded immutable body is still owned: retry that
  * object under the next publication id, rather than settle it REJECTED and
  * upload identical bytes again. This is never an ACK. The server rechecks
- * the ticket, CAS and atomic unit. Subsequent reuse additionally proves the
+ * the ticket, CAS and atomic unit. Reuse proves the
  * same live ticket is ADMITTED; terminal tickets take normal replay and
- * unknown authority preserves the body as a failure. Existing REPORT
+ * unknown authority preserves the body as a failure. Every reuse proves it
+ * at once, not from the second round: the server rejects the ticket of an
+ * image it refuses as late (K122, publish.c), and a resend under that ticket
+ * can only answer 'ticket-settled' and burn a round. Existing REPORT
  * attempt/deadline bounds still terminate persistent refusals. */
 static int stale_retry_owned(const struct efs_chunk_rec *r, uint64_t seq,
                               const struct efs_chunk_entry *ce, int absent,
                               struct stale_retry_view *view)
 {
-    int keep = 0, repeated = 0;
+    int keep = 0;
     if (!seq || !r->put_seq || !r->file_generation ||
         (r->delta_len && r->base_gen==EFS_CHUNK_BASE_UNCOND) ||
         !(r->publish_flags & EFS_CHUNK_REC_F_FRESH_OBJECT) ||
@@ -1651,12 +1649,10 @@ static int stale_retry_owned(const struct efs_chunk_rec *r, uint64_t seq,
         p->publish_epoch == r->publish_epoch &&
         !memcmp(p->nodes, r->nodes, sizeof(p->nodes)) &&
         !memcmp(p->cks, r->checksums, sizeof(p->cks))) {
-        repeated=p->stale_retry;
-        p->stale_retry = 1;
         keep = 1;
     }
     pthread_mutex_unlock(&g_putid_mu);
-    if (!keep || !repeated) return keep;
+    if (!keep) return 0;
     int live=efs_client_put_retry_admitted(r->ino,r->chunk_index,
                                           r->chunk_generation,r->put_seq);
     if (live<=0) return live;
@@ -2451,8 +2447,12 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     }
     /* STALE needs more than the NET budget: the peer fsyncs the same
      * chunk many times (n1 = 16 pwrite+fsync per 128 KiB) and each
-     * publish invalidates this client's expected gen. */
-    for (int attempt = 0; attempt < 64; attempt++) {
+     * publish invalidates this client's expected gen. K122: a replay that
+     * loses to another live writer is a normal outcome, so the number of
+     * STALE rounds is not a bound. The bounds are the 8 s budget of a sync
+     * caller (at the deadline it gets EIO, report-loop below), the async
+     * cut at attempt 2 and the attempt 7 cut of every non-STALE error. */
+    for (int attempt = 0; ; attempt++) {
         if (sync) {
             struct timespec ts;
             uint64_t now;

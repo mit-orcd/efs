@@ -5094,6 +5094,7 @@ static void test_content_fence_sweep_cas(void)
     CHECK(efs_meta_get_chunk_view(kv, ino, row.generation, 0,
                                   EFS_MIN_CHUNK_SIZE, &view) == EFS_OK, "D25 CAS current view");
     replacement.content_epoch = 2;
+    replacement.image_owner = (struct efs_opid){.client_uuid = {9}, .session_epoch = 1, .seq = 77}; /* K122: the sweep clears it */
     {
         const struct efs_kv_ops *original = kv->ops;
         struct efs_kv_ops fault = *original;
@@ -7484,11 +7485,18 @@ static void test_k122_stamp_survives(void)
     CHECK(efs_meta_apply_publish(kv, &span) == EFS_OK, "span");
     CHECK(efs_meta_apply_get_chunk(kv, ino, 64, &b) == EFS_OK && b.image_stamp == a.image_stamp &&
           !memcmp(&b.image_owner, &a.image_owner, sizeof(a.image_owner)), "a span append keeps the stamp");
+    pub(kv, ino, 128, 129 * cs, 0xB1, 0, T0 + 3, "image on chunk 128 (same lane, beyond the cut)");
     /* a truncate sweep that only clips the boundary base keeps it */
     CHECK(lazy_trunc(kv, ino, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1, 0, &e) == EFS_OK, "shrink");
     CHECK(sweep_lane(kv, ino, 0) == EFS_OK, "sweep");
     CHECK(efs_meta_apply_get_chunk(kv, ino, 64, &c) == EFS_OK && c.base_clip == 100 && c.image_stamp == a.image_stamp,
           "a truncate sweep clip keeps the stamp");
+    /* a base the sweep removes takes its stamp with it: the row is gone or empty, never a stamp without an image */
+    {
+        int rc = efs_meta_apply_get_chunk(kv, ino, 128, &c);
+        CHECK(rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && !c.generation && !c.image_stamp && !c.image_owner.seq),
+              "a truncate sweep that removes the base resets the stamp (rc %d)", rc);
+    }
     efs_kv_mem_free(kv);
 }
 

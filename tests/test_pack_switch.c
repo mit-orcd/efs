@@ -177,6 +177,9 @@ int main(void)
     assert(efs_pack_switch_decode(wire, wl - 1, back) == EFS_ERR_PROTO);
 
     uint32_t live = 0;
+    uint64_t lane_before[N - 1];
+    for (int i = 0; i < N - 1; i++)
+        assert(efs_meta_apply_lane_seq(kv, ino[i], gen[i], 0, &lane_before[i]) == EFS_OK);
     assert(efs_meta_apply_pack_switch(kv, sw, &live) == EFS_OK && live == 4);
     struct efs_pack_object *cur = calloc(1, sizeof(*cur));
     assert(!efs_pack_object_get(kv, EFS_RAFT_GROUP_SHARD, 77, 1, cur));
@@ -192,7 +195,9 @@ int main(void)
         assert(ch.coding_profile_id == EFS_META_PROFILE_PACK && ch.generation == 0x9000 + (uint64_t)i);
         assert(ch.packed.segment_id == 77 && ch.packed.len == 200 + (uint32_t)i);
         assert(ch.nodes[0] == 1 && ch.checksums[0][0] == 0xEE);
-        assert(ch.image_stamp != 0 && ch.image_owner.seq == 0); /* K122: a packed image is stamped, server-made */
+        uint64_t lane_after = 0; /* K122: a packed image is stamped with the lane seq the switch itself produced */
+        assert(efs_meta_apply_lane_seq(kv, ino[i], gen[i], 0, &lane_after) == EFS_OK);
+        assert(lane_after == lane_before[i] + 1 && ch.image_stamp == lane_after && ch.image_owner.seq == 0);
     }
     assert(gc_records(kv) == gc0 + 4);
     struct efs_meta_chunk still;

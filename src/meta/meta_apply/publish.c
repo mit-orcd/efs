@@ -737,7 +737,11 @@ static int publish_inner(struct efs_kv *kv, const struct efs_meta_pub *p,
  * the durable replay authority: a PUBLISHED ticket is an exact no-op (D1,
  * I16) and a settled or retired one never takes effect again (W88). A lost
  * CAS leaves the ticket ADMITTED: its owner may retry the same immutable
- * object against a fresh base, or settle (abandon) it. */
+ * object against a fresh base, or settle (abandon) it. A late-image refusal
+ * (K122) does not: it rejects the ticket, and that holds for a span as well.
+ * A span of client B admitted before client A's image published is refused
+ * and REJECTED. B's client sees the ticket is no longer ADMITTED
+ * (write.c stale_retry_owned) and replays the chunk as a new PUT. */
 static int publish_ticketed(struct efs_kv *kv, const struct efs_meta_pub *p)
 {
     struct efs_put_ticket ticket;
@@ -758,7 +762,8 @@ static int publish_ticketed(struct efs_kv *kv, const struct efs_meta_pub *p)
     rc = publish_inner(kv, p, NULL);
     if (rc == EFS_ERR_STALE && pub_stale_why == EFS_PUB_STALE_LATE_IMAGE) {
         /* K122: this object can never publish. Reject its ticket so the owner,
-         * if it still waits, replays as a newer write instead of resending it. */
+         * if it still waits, finds it not ADMITTED at once (stale_retry_owned
+         * asks before every resend) and replays as a new PUT. */
         struct efs_txid tx;
         struct efs_txn_parts parts;
         if (efs_meta_pub_stage_peek(kv, p->ino, p->inode_gen, p->chunk_index, &tx, &parts) == EFS_OK)

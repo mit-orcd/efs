@@ -9,7 +9,7 @@
  * Cases (cases[]): cas, control, uncond (a), dsame, dfull (b), two (c), dtwo-same, dtwo-full (d): late copy refused,
  * X2 stands. Further: pipelined (a rewrite admitted before its predecessor published still publishes; the late
  * copy is refused), stamps (image_owner/image_stamp/admit_stamp values and that a span keeps the image's stamp),
- * layout (a chunk row or ticket value of another layout is refused, never misread).
+ * admitted_after (a ticket admitted at or after the image's stamp publishes), layout (a chunk row or ticket value of another layout is refused, never misread).
  *
  * Usage: test_k122_late_report [case name]  (no argument: all) */
 #include "efs/kv_key.h"
@@ -148,6 +148,42 @@ static int pipelined(void)
     return 0;
 }
 
+/* Another client's ticket admitted AFTER an image published must publish (mutant: admit_stamp always 0, which refuses
+ * it). Boundary: admission reads the lane seq the image's publish just set, so admit_stamp == image_stamp; that ticket
+ * saw the image and publishes (the rule is image_stamp > admit_stamp; a >= would refuse it). A span of the first
+ * client moves the lane seq on without touching the image's stamp: admit_stamp > image_stamp, the same result. */
+static int admitted_after(void)
+{
+    for (int span = 0; span <= 1; span++) {
+        struct fx f;
+        if (setup(&f))
+            return 1;
+        struct efs_meta_pub x1 = rec(&f, 93, 1, 1, 0, 0), sp = rec(&f, 93, 2, 0, 0, 1), x2 = rec(&f, 94, 1, 1, 0, 0);
+        struct efs_meta_chunk ch;
+        struct efs_put_ticket t;
+        uint64_t astamp = 0;
+        if (admit(&f, &x1) || admit(&f, &sp))
+            return 1;
+        CHECK(efs_meta_apply_publish(f.kv, &x1) == EFS_OK, "X1");
+        if (span)
+            CHECK(efs_meta_apply_publish(f.kv, &sp) == EFS_OK, "span moves the lane seq on");
+        CHECK(efs_meta_apply_get_chunk(f.kv, f.ino, 0, &ch) == EFS_OK, "chunk");
+        uint64_t st = ch.image_stamp;
+        CHECK(st > 0, "the image has a stamp");
+        if (admit(&f, &x2))
+            return 1;
+        CHECK(efs_put_ticket_from_pub(&x2, &t) == EFS_OK && efs_put_ticket_admit_stamp(f.kv, &t, &astamp) == EFS_OK,
+              "T2 stamp");
+        CHECK(span ? astamp > st : astamp == st, "T2 admit_stamp %llu vs image_stamp %llu (span %d)",
+              (unsigned long long)astamp, (unsigned long long)st, span);
+        CHECK(efs_meta_apply_publish(f.kv, &x2) == EFS_OK, "B's X2 admitted after X1 published must publish (span %d)", span);
+        CHECK(efs_meta_apply_get_chunk(f.kv, f.ino, 0, &ch) == EFS_OK && ch.generation == x2.candidate_gen, "chunk is X2");
+        efs_kv_mem_free(f.kv);
+    }
+    printf("admitted_after: a ticket admitted at or after the image's stamp publishes\n");
+    return 0;
+}
+
 /* image_owner / image_stamp / admit_stamp values; a span keeps the image's stamp. */
 static int stamps(void)
 {
@@ -232,6 +268,8 @@ int main(int argc, char **argv)
     int rc = 0;
     if (!*which || !strcmp(which, "pipelined"))
         rc |= pipelined();
+    if (!*which || !strcmp(which, "admitted_after"))
+        rc |= admitted_after();
     if (!*which || !strcmp(which, "stamps"))
         rc |= stamps();
     if (!*which || !strcmp(which, "layout"))
