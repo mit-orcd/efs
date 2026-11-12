@@ -4,7 +4,8 @@
 
 ## Recent evidence and remaining acceptance
 
-- [K119: a failed snapshot import ends in a state the member can leave (Task GE)](ledger/20261112-002-k119-failed-import-clears.md): **fix, durable import mark and unit tests committed on a task branch, lanes pass on nuc; a failure before any store write is cleared without a resync, a failure after the mark keeps applies off across a restart; no live run**
+- [K119: a failed snapshot import ends in a state the member can leave (Task GE)](ledger/20261112-008-k119-failed-import-clears.md): **fix, durable import mark and unit tests committed on a task branch, lanes pass on nuc; a failure before any store write is cleared without a resync, a failure after the mark keeps applies off across a restart; no live run**
+- [K119: a failed snapshot import ends in a state the member can leave (Task GE)](ledger/20261112-007-k119-failed-import-clears.md): **fix and unit tests committed on a task branch (unmerged); failure before any store write is cleared, a failure after batches keeps applies off; no live run**
 - [Wave 84 merge](ledger/20261111-015-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 11 (gate at `07bab2095`)**
 - [Task V4 read-proof ownership design](ledger/20261111-014-read-proof-ownership.md): **design only, no code moved**
 - [Wave 83 merge](ledger/20261111-013-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 11 (gate at `ddf3a5d22`)**
