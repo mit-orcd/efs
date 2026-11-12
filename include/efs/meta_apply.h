@@ -862,6 +862,12 @@ struct efs_meta_stat {
  * retry loop forever. */
 #define EFS_META_STAT_TRIES 4
 
+/* Same collect, also returning the K121 revision: 1 + the sum of the lane
+ * sequence numbers the validated collect saw. Never zero. */
+int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
+                               efs_txn_coord_fn coord, void *ctx,
+                               struct efs_meta_stat *out, uint64_t *revision);
+
 /* GETATTR: the validated double collect (§7.3).
  *
  * Size and the write timestamps do not live on the inode row — they are
@@ -1073,6 +1079,29 @@ struct efs_meta_truncate_lazy {
 int efs_meta_apply_truncate_lazy(struct efs_kv *kv,
                                  const struct efs_meta_truncate_lazy *t,
                                  uint64_t *epoch_after);
+/* efs_meta_apply_truncate_lazy after the session check (K121). */
+int efs_meta_apply_truncate_checked(struct efs_kv *kv,
+                                    const struct efs_meta_truncate_lazy *t,
+                                    uint64_t *epoch_after);
+
+/* K121: what the caller of a truncate observed (a getattr after its own
+ * dirty data was flushed): the revision, the content epoch and the size. */
+struct efs_meta_trunc_expect {
+    uint64_t revision;
+    uint64_t epoch;
+    uint64_t size;
+};
+/* K121: the leader's check, run on the ReadIndex-covered state it will
+ * propose from (`revision`/`epoch`/`size` from one getattr collect). OK when
+ * the identity already has a receipt (the apply answers the recorded result)
+ * or when all three still equal what the caller observed; otherwise STALE,
+ * with nothing written, so the caller refreshes and resends under a new
+ * identity. A zero revision is never a match. */
+int efs_meta_apply_truncate_precond(struct efs_kv *kv, efs_ino_t ino,
+                                    const struct efs_opid_req *q,
+                                    const struct efs_meta_trunc_expect *e,
+                                    uint64_t revision, uint64_t epoch,
+                                    uint64_t size);
 
 /* Same, but only while the row's content_epoch is still expected_epoch:
  * the epoch the publish that needs the lane was checked against. A lane

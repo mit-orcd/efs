@@ -1962,7 +1962,8 @@ static int apply_truncate_lazy_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         if (gate && access(gate, F_OK) == 0) return EFS_ERR_BUSY;
     }
 #endif
-    rc = efs_meta_apply_truncate_lazy(h->kv, &t, &epoch);
+    /* K121: refuses an identity that is no longer an established session. */
+    rc = efs_meta_apply_truncate_checked(h->kv, &t, &epoch);
     if (rc != EFS_OK && rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY)
         efs_telemetry_log(0, "raft-host: apply truncate-lazy rc=%d index=%llu ino=%llu\n",
                 rc, (unsigned long long)index, (unsigned long long)t.ino);
@@ -6251,6 +6252,7 @@ static void host_fwd_setattr(struct efs_raft_host *h, efs_ino_t ino,
 static void host_fwd_truncate_opid(struct efs_raft_host *h, efs_ino_t ino,
                                    uint64_t size, uint64_t mtime,
                                    uint32_t mtime_nsec,
+                                   const struct efs_meta_trunc_expect *ex,
                                    const struct efs_opid_req *q,
                                    struct efs_msg_inode_reply *out)
 {
@@ -6264,6 +6266,9 @@ static void host_fwd_truncate_opid(struct efs_raft_host *h, efs_ino_t ino,
     req->size = size;
     req->mtime = mtime;
     req->mtime_nsec = mtime_nsec;
+    req->expect_revision = ex->revision;
+    req->expect_epoch = ex->epoch;
+    req->expect_size = ex->size;
     efs_opid_req_pack(q, buf + sizeof(*req));
     host_inode_forward(h, EFS_MSG_INODE_SETATTR, buf, sizeof(buf),
                        EFS_MSG_INODE_SETATTR_REPLY, out, need, 2);
@@ -16818,6 +16823,7 @@ void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out)
     struct efs_raft_host *h = g_host;
     struct host_txn_read_context txn={.host=h};
     struct efs_meta_stat st;
+    uint64_t rev = 0;
     int hint = -1;
     int rc;
 
@@ -16858,7 +16864,8 @@ void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out)
     if (prof)
         p1 = now_us_();
     if (rc == EFS_OK)
-        rc = efs_meta_apply_getattr(h->kv, ino, host_txn_read_coord, &txn, &st);
+        rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_read_coord, &txn,
+                                        &st, &rev);
     if (rc != EFS_OK && txn.unhosted_coordinator) {
         uint8_t need[2];host_need_both(need);
         host_fwd_getattr(h,ino,out,need,2);
@@ -16867,6 +16874,7 @@ void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out)
     set_inode_rc(out, rc, hint);
     if (rc == EFS_OK) {
         stat_to_inode(&st, &out->inode);
+        out->inode.revision = rev;
         reply_note_epoch(h, ino, host_txn_read_coord, &txn, &out->inode);
         out->read_node_id = h->s ? h->s->id : 0;
     }
@@ -21777,29 +21785,34 @@ collect:
  * committed entry answer its result instead of applying twice. */
 #define HOST_TRUNC_LAZY_TRIES 16
 static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
-                               uint32_t mtime_nsec, const struct efs_opid_req *q,
+                               uint32_t mtime_nsec,
+                               const struct efs_meta_trunc_expect *ex,
+                               const struct efs_opid_req *q,
                                struct efs_msg_inode_reply *out)
 {
     struct efs_raft_host *h = g_host;
     struct efs_meta_stat st;
     struct efs_meta_row row;
     uint8_t cmd[HOST_TRUNC_LAZY_LEN];
-    /* Authority is local to this RPC. A completed fence already covers
-     * earlier writes in that group; keep rereading rows and decisions, but
-     * do not repeat quorum round trips before/after our own committed entry. */
+    /* Authority is local to this RPC and to one attempt: `covered` (groups
+     * whose ReadIndex this attempt already holds) is cleared at the top of
+     * every attempt, so each attempt reads both groups again before its
+     * precondition. Within an attempt it spares the repeat fences, including
+     * the lane read after our own committed entry. */
     uint8_t g, covered = 0;
+    uint64_t rev = 0;
     int hint = -1, rc = EFS_ERR_BUSY;
 
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_ERROR;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || ino == 0 || !q || !efs_opid_req_valid(q) ||
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || ino == 0 || !q || !ex || !efs_opid_req_valid(q) ||
         q->ack >= q->id.seq) {
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
     g = efs_raft_shard_group(efs_kv_inode_shard(ino));
     if (!host_hosts(h, EFS_RAFT_GROUP_SHARD) || !host_hosts(h, EFS_RAFT_GROUP_SHARD2)) {
-        host_fwd_truncate_opid(h, ino, size, mtime, mtime_nsec, q, out);
+        host_fwd_truncate_opid(h, ino, size, mtime, mtime_nsec, ex, q, out);
         return;
     }
     for (int attempt = 0; attempt < HOST_TRUNC_LAZY_TRIES; attempt++) {
@@ -21808,6 +21821,10 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
 
         if (attempt)
             usleep(1000u << (attempt < 6 ? attempt : 6));
+        /* K121: the precondition below compares the caller's tuple, so every
+         * attempt that reaches it needs a ReadIndex of its own attempt for
+         * both groups; a retry after BUSY pays the extra round trip. */
+        covered = 0; /* so the next line always runs host_read_index; its test is kept as it was */
         rc = (covered & (1u << g)) ? EFS_OK : host_read_index(h, g, &hint);
         if (rc == EFS_OK)
             covered |= (uint8_t)(1u << g);
@@ -21818,7 +21835,29 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
         if (rc == EFS_OK)
             rc = host_read_inode_lanes_reuse(h, ino, &hint, &covered);
         if (rc == EFS_OK)
-            rc = efs_meta_apply_getattr(h->kv, ino, host_txn_coord, h, &st);
+            rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_coord, h, &st,
+                                            &rev);
+        /* K121: the session must still be established, and what the caller
+         * observed must still be the state. The member that executes this
+         * request (any member hosting both groups, not necessarily the
+         * leader) compares, on state covered by this attempt's ReadIndex;
+         * the kind decision and the proposal follow with no wait between
+         * them. host_propose may then forward the finished entry to the
+         * leader, which appends it unchecked: apply re-checks only the
+         * session, epoch and base size. A mismatch writes nothing and
+         * leaves no receipt. */
+        if (rc == EFS_OK) {
+            rc = host_sess_gate(h, ino, q->id.client_uuid, q->id.session_epoch);
+            if (rc != EFS_OK)
+                APPLY_LOG("raft-host: truncate refused: session not established ino=%llu rc=%d\n",
+                          (unsigned long long)ino, rc);
+        }
+        if (rc == EFS_OK)
+            rc = efs_meta_apply_truncate_precond(h->kv, ino, q, ex, rev,
+                                                 row.content_epoch, st.size);
+        if (rc == EFS_ERR_STALE)
+            APPLY_LOG("raft-host: truncate refused: state moved since the caller looked ino=%llu\n",
+                      (unsigned long long)ino);
         if (rc != EFS_OK)
             break;
         memset(&t, 0, sizeof(t));
@@ -21853,6 +21892,9 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
         if (rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY)
             break;
     }
+    if (rc != EFS_OK)
+        APPLY_LOG("raft-host: truncate not applied ino=%llu rc=%d\n",
+                  (unsigned long long)ino, rc);
 #if EFS_FAULTS
     if (rc == EFS_OK) {
         /* D25 g0/g2: commit, then lose the reply once. The file holds the
@@ -21878,10 +21920,11 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
     if (rc == EFS_OK)
         rc = host_read_inode_lanes_reuse(h, ino, &hint, &covered);
     if (rc == EFS_OK)
-        rc = efs_meta_apply_getattr(h->kv, ino, host_txn_coord, h, &st);
+        rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_coord, h, &st, &rev);
     set_inode_rc(out, rc, hint);
     if (rc == EFS_OK) {
         stat_to_inode(&st, &out->inode);
+        out->inode.revision = rev;
         reply_note_epoch(h, ino, host_txn_coord, h, &out->inode);
     }
 }
@@ -21890,6 +21933,7 @@ void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
                               uint32_t uid, uint32_t gid, uint64_t size,
                               uint64_t mtime, uint32_t mtime_nsec,
                               uint64_t atime, uint32_t atime_nsec,
+                              const struct efs_meta_trunc_expect *ex,
                               const struct efs_opid_req *q,
                               struct efs_msg_inode_reply *out)
 {
@@ -21929,7 +21973,7 @@ void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
             out->status = EFS_INODE_RPC_INVAL;
             return;
         }
-        host_truncate_lazy(ino, size, mtime, mtime_nsec, q, out);
+        host_truncate_lazy(ino, size, mtime, mtime_nsec, ex, q, out);
         return;
     }
     if ((own && times)) {

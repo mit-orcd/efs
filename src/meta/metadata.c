@@ -334,8 +334,7 @@ static void inode_copy_attr(struct efs_inode_mem *d, const struct efs_inode *s)
     d->tree_tmin = s->tree_tmin;
     d->tree_tmax = s->tree_tmax;
     d->content_epoch = s->content_epoch;
-    d->reserved_off = s->reserved_off;
-    d->reserved_len = s->reserved_len;
+    d->revision = s->revision;
     d->alloc_chunks = s->alloc_chunks;
 }
 
@@ -369,8 +368,7 @@ static void inode_to_rpc_p(const struct efs_export *ex,
     out->tree_tmin = p->tree_tmin;
     out->tree_tmax = p->tree_tmax;
     out->content_epoch = p->content_epoch;
-    out->reserved_off = p->reserved_off;
-    out->reserved_len = p->reserved_len;
+    out->revision = p->revision;
     out->alloc_chunks = p->alloc_chunks;
     if (p->name_len) {
         size_t n = p->name_len < EFS_MAX_NAME - 1 ? p->name_len : EFS_MAX_NAME - 1;

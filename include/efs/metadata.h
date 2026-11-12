@@ -129,8 +129,11 @@ struct efs_inode {
     /* D25: the inode's content epoch in RPC replies (the slot was reserved
      * and always zero; layout unchanged). Zero in locally made rows. */
     uint64_t content_epoch;
-    uint32_t reserved_off;
-    uint32_t reserved_len;
+    /* K121: the sum of the inode's lane sequence numbers plus one, read in
+     * the getattr collect. Zero = unknown (rows made locally, replies that
+     * did no collect); a real value is never zero. A truncate names the
+     * revision it observed and the server refuses it when it moved. */
+    uint64_t revision;
     /* D17: server-side present-chunk count (the lane stamps reduced at
      * getattr). Zero on rows answered without a lane collect (fresh
      * create) and on locally synthesized rows. */
@@ -165,8 +168,7 @@ struct efs_inode_mem {
     uint64_t imm_bytes, tree_bytes;
     uint64_t imm_tmin, imm_tmax, tree_tmin, tree_tmax;
     uint64_t content_epoch;
-    uint32_t reserved_off;
-    uint32_t reserved_len;
+    uint64_t revision; /* K121: see struct efs_inode */
     /* W20: chunks in this client's table, plus dirty dcache chunks that
      * are not in the table yet. st_blocks reads the sum. Not serialized. */
     uint32_t present_chunks;

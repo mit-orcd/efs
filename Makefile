@@ -760,6 +760,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_host_pending_entries.py
 	python3 tests/test_raft_slow_sync.py
 	python3 tests/test_host_inbox.py
+	python3 tests/test_k121_recapture.py
 	python3 tests/test_host_batch_handoff.py
 	python3 tests/test_receive_persist.py
 	python3 tests/test_raft_sync_rotation.py
@@ -799,6 +800,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_publication_ack
 	./tests/test_publication_recovery
 	./tests/test_meta_apply test_k114_truncate_identity
+	./tests/test_meta_apply test_k121_truncate_precond test_k121_session_at_apply
 	./tests/test_append_transaction k114
 	./tests/test_append_receipt
 	./tests/test_append_cleanup
@@ -1331,6 +1333,11 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k114_false_cut.py truncate
 	python3 tests/test_k114_false_cut.py append
 	python3 tests/test_k114_false_cut.py create
+	python3 tests/test_k121_late_truncate.py slow
+	python3 tests/test_k121_late_truncate.py fenced
+	python3 tests/test_k121_late_truncate.py session
+	python3 tests/test_k121_late_truncate.py overwrite
+	python3 tests/test_k121_client_refresh.py
 	python3 tests/test_k114_read_sites_live.py getchunks
 	python3 tests/test_k114_read_sites_live.py query
 	python3 tests/test_k114_read_sites_live.py mkdir

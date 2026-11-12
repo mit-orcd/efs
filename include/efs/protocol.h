@@ -1383,6 +1383,13 @@ struct efs_msg_inode_setattr {
     uint32_t mtime_nsec;
     uint64_t atime;
     uint32_t atime_nsec;
+    uint32_t pad;
+    /* K121, SIZE only: what the caller observed in a getattr after flushing
+     * its own data. The server refuses the truncate (STALE, no effect) when
+     * any of the three moved. Zero revision = nothing observed = refused. */
+    uint64_t expect_revision;
+    uint64_t expect_epoch;
+    uint64_t expect_size;
 };
 
 /* Phase 2b: add a hard link (extra name) for an existing non-directory inode. */
