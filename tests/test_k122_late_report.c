@@ -1,18 +1,17 @@
-/* K122 (apply layer): a late first copy of a REPORT record for an older object (X1, ticket T1 still ADMITTED) arrives
- * after a newer object (X2, ticket T2) of the same chunk was published. Invariant: the chunk keeps X2.
+/* K122 (apply layer): a late first copy of a REPORT record for an older object (X1, ticket T1 still ADMITTED)
+ * arrives after a newer object (X2, ticket T2) of the same chunk was published. The chunk keeps X2.
  *
- * Case 1: both records carry a base generation (a CAS image): the chunk CAS (publish_inner_as, PUB_STALE
- *         EFS_PUB_STALE_BASE_CAS) refuses X1 whatever the ticket says. The guard exists.
- * Case 2: both records are aligned whole-chunk overwrites (EFS_CHUNK_BASE_UNCOND, p.unconditional = 1): the apply takes
- *         the committed generation as its expectation, so the CAS passes; only the ticket state guards. With T1 still
- *         ADMITTED the apply publishes X1 over X2. This case FAILS BY DESIGN while K122 is open (not in the Makefile).
- * Cases with a span X1 (dfull, dtwo-full): the APPLY layer has no guard when X2 is a whole-chunk image (the span is
- *         appended over it). The host (raft_host.c host_pub_pack_inner, 'span-base') refuses a span whose base_gen is not
- *         the current chunk generation before the entry is proposed, so these two fail here and pass live; this test
- *         calls the apply directly and does not run that host check.
- * Control: with T1 settled first the same record is STALE (the ticket floor).
+ * The guard: the chunk row carries image_stamp (the lane seq at its image's publish) and image_owner (the PUT id that
+ * published it); a ticket carries admit_stamp (the lane seq at admission). A ticketed record is refused STALE when the
+ * image is newer than its ticket: same session -> the image's seq is higher; else image_stamp > admit_stamp. The
+ * refused ticket is REJECTED, so an owner that still waits replays as a newer write.
  *
- * Usage: test_k122_late_report [case name, see cases[]]  (no argument: all) */
+ * Cases (cases[]): cas, control, uncond (a), dsame, dfull (b), two (c), dtwo-same, dtwo-full (d): late copy refused,
+ * X2 stands. Further: pipelined (a rewrite admitted before its predecessor published still publishes; the late
+ * copy is refused), stamps (image_owner/image_stamp/admit_stamp values and that a span keeps the image's stamp),
+ * layout (a chunk row or ticket value of another layout is refused, never misread).
+ *
+ * Usage: test_k122_late_report [case name]  (no argument: all) */
 #include "efs/kv_key.h"
 #include "efs/protocol.h"
 #include "efs/put_ticket.h"
@@ -117,6 +116,101 @@ static int run(const char *name, int two, int uncond, int x1d, int x2d, int sett
     int lost = rc == EFS_OK && (x1d ? 1 : after.generation == x1.candidate_gen);
     printf("%s: late REPORT(X1) rc=%d -> %s\n", name, rc, lost ? "X1 PUBLISHED OVER X2 (newer data lost)" : "X2 stands");
     CHECK(rc == EFS_ERR_STALE, "late REPORT(X1) must be STALE, got %d", rc);
+    CHECK(!lost, "X1 must not have published");
+    if (!settle_first && uncond) { /* the late-image refusal: the object can never publish, its ticket is REJECTED */
+        uint32_t st = 0;
+        CHECK(efs_put_ticket_get(f.kv, &t1, &st) == EFS_OK && st == EFS_PUT_TICKET_REJECTED,
+              "T1 is REJECTED after the refusal, state %u", st);
+    }
+    efs_kv_mem_free(f.kv);
+    return 0;
+}
+
+
+/* A rewrite admitted ahead of its predecessor's publish (T1, T2 admitted; X1 publishes, then X2): both publish, one
+ * REPORT each. The late copy of X1 afterwards is refused. */
+static int pipelined(void)
+{
+    struct fx f;
+    if (setup(&f))
+        return 1;
+    struct efs_meta_pub x1 = rec(&f, 93, 1, 1, 0, 0), x2 = rec(&f, 93, 2, 1, 0, 0);
+    struct efs_meta_chunk ch;
+    if (admit(&f, &x1) || admit(&f, &x2))
+        return 1;
+    CHECK(efs_meta_apply_publish(f.kv, &x1) == EFS_OK, "REPORT(X1) applies");
+    CHECK(efs_meta_apply_publish(f.kv, &x2) == EFS_OK, "REPORT(X2) applies although X1 published after T2 was admitted");
+    CHECK(efs_meta_apply_get_chunk(f.kv, f.ino, 0, &ch) == EFS_OK && ch.generation == x2.candidate_gen, "chunk is X2");
+    CHECK(efs_meta_apply_publish(f.kv, &x1) == EFS_OK, "the late copy of the published X1 is a no-op");
+    CHECK(efs_meta_apply_get_chunk(f.kv, f.ino, 0, &ch) == EFS_OK && ch.generation == x2.candidate_gen, "X2 still stands");
+    printf("pipelined: X1 and X2 each published by one REPORT, X2 stands after the late copy of X1\n");
+    efs_kv_mem_free(f.kv);
+    return 0;
+}
+
+/* image_owner / image_stamp / admit_stamp values; a span keeps the image's stamp. */
+static int stamps(void)
+{
+    struct fx f;
+    if (setup(&f))
+        return 1;
+    struct efs_meta_pub x1 = rec(&f, 93, 1, 1, 0, 0), x2 = rec(&f, 94, 1, 1, 0, 0), sp = rec(&f, 93, 2, 0, 0, 1);
+    struct efs_meta_chunk ch;
+    struct efs_put_ticket t;
+    uint64_t seq0 = 99, seq1 = 99, astamp = 99;
+    CHECK(efs_meta_apply_lane_seq(f.kv, f.ino, f.igen, 0, &seq0) == EFS_OK, "lane seq before");
+    if (admit(&f, &x1) || admit(&f, &x2) || admit(&f, &sp))
+        return 1;
+    CHECK(efs_put_ticket_from_pub(&x1, &t) == EFS_OK && efs_put_ticket_admit_stamp(f.kv, &t, &astamp) == EFS_OK &&
+          astamp == seq0, "T1 admit_stamp is the lane seq at admission (%llu vs %llu)", (unsigned long long)astamp, (unsigned long long)seq0);
+    CHECK(efs_meta_apply_publish(f.kv, &x1) == EFS_OK, "X1");
+    CHECK(efs_meta_apply_get_chunk(f.kv, f.ino, 0, &ch) == EFS_OK && ch.image_stamp > seq0 &&
+          ch.image_owner.seq == 1 && ch.image_owner.client_uuid[0] == 93, "image stamp and owner after X1");
+    uint64_t st1 = ch.image_stamp;
+    CHECK(efs_meta_apply_lane_seq(f.kv, f.ino, f.igen, 0, &seq1) == EFS_OK && seq1 == st1, "lane seq is the stamp");
+    CHECK(efs_put_ticket_from_pub(&x2, &t) == EFS_OK && efs_put_ticket_admit_stamp(f.kv, &t, &astamp) == EFS_OK &&
+          astamp == seq0, "T2 admit_stamp unchanged by the publish of X1");
+    /* a span of the same session: not refused, appended, keeps the image's stamp and owner */
+    CHECK(efs_meta_apply_publish(f.kv, &sp) == EFS_OK, "span applies");
+    CHECK(efs_meta_apply_get_chunk(f.kv, f.ino, 0, &ch) == EFS_OK && ch.image_stamp == st1 &&
+          ch.image_owner.seq == 1, "a span keeps image_stamp and image_owner");
+    /* client B's X2 was admitted before X1 published: a different session, stamp older -> refused */
+    CHECK(efs_meta_apply_publish(f.kv, &x2) == EFS_ERR_STALE, "B's X2 admitted before X1 published is refused");
+    efs_kv_mem_free(f.kv);
+    return 0;
+}
+
+/* Another layout is refused, never misread: a chunk row without the K122 tail, or with a wrong mark; a ticket value
+ * of the old length. */
+static int layout(void)
+{
+    struct fx f;
+    if (setup(&f))
+        return 1;
+    struct efs_meta_pub x1 = rec(&f, 93, 1, 1, 0, 0);
+    struct efs_meta_chunk ch;
+    uint8_t key[EFS_KV_KEY_MAX], val[1024];
+    uint32_t kl = 0, vn = sizeof(val);
+    if (admit(&f, &x1))
+        return 1;
+    CHECK(efs_meta_apply_publish(f.kv, &x1) == EFS_OK, "X1");
+    CHECK(efs_kv_key_chunk(efs_kv_lane_shard(f.ino, 0), f.ino, f.igen, 0, 0, key, &kl) == EFS_OK &&
+          efs_kv_get(f.kv, key, kl, val, &vn) == EFS_OK && vn > 40, "raw row");
+    CHECK(efs_meta_apply_get_chunk(f.kv, f.ino, 0, &ch) == EFS_OK, "row readable");
+    CHECK(efs_kv_put(f.kv, key, kl, val, vn - 40) == EFS_OK, "write the row without the tail");
+    CHECK(efs_meta_apply_get_chunk(f.kv, f.ino, 0, &ch) == EFS_ERR_PROTO, "a row of the old length is refused");
+    val[vn - 40] ^= 0xff;
+    CHECK(efs_kv_put(f.kv, key, kl, val, vn) == EFS_OK, "write the row with a wrong mark");
+    CHECK(efs_meta_apply_get_chunk(f.kv, f.ino, 0, &ch) == EFS_ERR_PROTO, "a row with a wrong mark is refused");
+    /* ticket values: the old 180-byte length is refused by the row decoder */
+    uint8_t tk[EFS_PUT_TICKET_KEY_LEN] = {0}, tv[EFS_PUT_TICKET_VAL_LEN] = {0};
+    struct efs_put_ticket t;
+    uint32_t state;
+    tk[2] = EFS_KV_KIND_PUT_TICKET;
+    tv[3] = 1;
+    tv[7] = EFS_PUT_TICKET_ADMITTED;
+    CHECK(efs_put_ticket_row_decode(tk, sizeof(tk), tv, EFS_PUT_TICKET_VAL_LEN - 8, &t, &state) == EFS_ERR_PROTO,
+          "a ticket value of the old length is refused");
     efs_kv_mem_free(f.kv);
     return 0;
 }
@@ -136,6 +230,12 @@ int main(int argc, char **argv)
 {
     const char *which = argc > 1 ? argv[1] : "";
     int rc = 0;
+    if (!*which || !strcmp(which, "pipelined"))
+        rc |= pipelined();
+    if (!*which || !strcmp(which, "stamps"))
+        rc |= stamps();
+    if (!*which || !strcmp(which, "layout"))
+        rc |= layout();
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
         if (!*which || !strcmp(which, cases[i].name))
             rc |= run(cases[i].name, cases[i].two, cases[i].uncond, cases[i].x1d, cases[i].x2d, cases[i].settle);

@@ -754,7 +754,18 @@ static int publish_ticketed(struct efs_kv *kv, const struct efs_meta_pub *p)
         return EFS_OK;
     if (state != EFS_PUT_TICKET_ADMITTED)
         return EFS_ERR_STALE;
+    pub_stale_why = EFS_PUB_STALE_NONE;
     rc = publish_inner(kv, p, NULL);
+    if (rc == EFS_ERR_STALE && pub_stale_why == EFS_PUB_STALE_LATE_IMAGE) {
+        /* K122: this object can never publish. Reject its ticket so the owner,
+         * if it still waits, replays as a newer write instead of resending it. */
+        struct efs_txid tx;
+        struct efs_txn_parts parts;
+        if (efs_meta_pub_stage_peek(kv, p->ino, p->inode_gen, p->chunk_index, &tx, &parts) == EFS_OK)
+            return EFS_ERR_STALE; /* a staged publication may still name it: leave it ADMITTED */
+        int rj = efs_put_ticket_reject(kv, &ticket);
+        return rj == EFS_OK ? EFS_ERR_STALE : rj;
+    }
     if (rc == EFS_OK) {
         /* Every mutation carried the PUBLISHED item. A no-op leaves the
          * ticket ADMITTED; never let a later settle abandon a body a
