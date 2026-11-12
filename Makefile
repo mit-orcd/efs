@@ -1332,6 +1332,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k114_false_cut.py create
 	python3 tests/test_k121_late_truncate.py slow
 	python3 tests/test_k121_late_truncate.py fenced
+	python3 tests/test_k121_late_truncate.py session
 	python3 tests/test_k121_late_truncate.py overwrite
 	python3 tests/test_k121_client_refresh.py
 	python3 tests/test_k114_read_sites_live.py getchunks

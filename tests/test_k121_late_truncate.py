@@ -18,6 +18,9 @@ application overwrites 100000 bytes inside the file (size unchanged) after the e
 application writes 60000 bytes past the end after the error WITHOUT fsync, the held copy is released, and only then fsync.
 There the data must be the caller's (a truncate that ran first and then the write) or the fsync must fail: never a silent mix.
 
+`session`: as `fenced`, but nothing is written after the remount, so the state the caller observed is unchanged
+and only the session check can refuse the held copy (round 3: a handler-side `host_sess_gate` or apply-side check mutant fails it).
+
 K121 fix: the truncate names the revision, epoch and size a getattr showed; the leader refuses it (STALE, no receipt,
 `truncate refused` line) when they moved, and the client looks again and resends under a new identity."""
 import os, re, signal, subprocess, sys, tempfile, threading, time
@@ -28,8 +31,8 @@ import k33_daemons as k  # noqa: E402
 root = Path(__file__).resolve().parents[1]
 HOLD_NODE, STOP_NODE, MOUNT_NODE = 3, 2, 1
 MODE = sys.argv[1] if len(sys.argv) > 1 else 'slow'
-assert MODE in ('slow', 'stopped', 'fenced', 'overwrite', 'unflushed'), MODE
-FENCED = MODE == 'fenced'
+assert MODE in ('slow', 'stopped', 'fenced', 'session', 'overwrite', 'unflushed'), MODE
+FENCED = MODE in ('fenced', 'session')
 
 
 def layout(work):
@@ -118,6 +121,10 @@ def main():
             want = b'A' * 60000 + b'Y' * 100000 + b'A' * 40000
             assert f.read_bytes() == want
             print('step 4: 100000 bytes inside the file overwritten, size unchanged, reads back whole', flush=True)
+        elif MODE == 'session':
+            want = b'A' * 200000
+            assert f.read_bytes() == want
+            print('step 4: remounted, nothing written; state unchanged since the caller looked', flush=True)
         elif MODE == 'unflushed':
             ufd = os.open(f, os.O_RDWR)
             os.pwrite(ufd, b'Z' * 60000, 200000)   # no fsync, no close: the data is the caller's, still on this client

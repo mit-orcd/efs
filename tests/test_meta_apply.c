@@ -7247,6 +7247,97 @@ static void test_k121_session_at_apply(void)
     efs_kv_mem_free(kv);
 }
 
+/* K121 round 3, the assumption behind a revision check at apply: every
+ * publication that is acknowledged bumps the materialized `seq` of its lane
+ * before the acknowledgement. One case per kind. The lane value keeps seq in
+ * bytes 24..31 (rows.c unpack_lane). The staged kind is in test_pub_stage.c. */
+static uint64_t k121_lane_seq(struct efs_kv *kv, efs_ino_t ino, uint8_t lane)
+{
+    struct efs_meta_row r;
+    uint8_t k[EFS_KV_KEY_MAX], v[256];
+    uint32_t kl = 0, vl = sizeof(v);
+    uint64_t seq = 0;
+
+    CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK, "row");
+    CHECK(efs_kv_key_lane(efs_kv_lane_shard(ino, lane), ino, r.generation, lane, k, &kl) ==
+              EFS_OK, "lane key");
+    if (efs_kv_get(kv, k, kl, v, &vl) != EFS_OK || vl < 32)
+        return 0;
+    for (int i = 0; i < 8; i++)
+        seq = (seq << 8) | v[24 + i];
+    return seq;
+}
+
+static void test_k121_publication_bumps_seq(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_meta_pub p;
+    struct efs_meta_chunk ch;
+    struct coord_ctx cc;
+    struct efs_opid op;
+    efs_ino_t ino = 0;
+    uint64_t before, after, off = 0;
+
+    CHECK(kv != NULL, "kv");
+    memset(&cc, 0, sizeof(cc));
+    cc.kv = kv;
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    session_everywhere(kv, 7);
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "k121q",
+                                     &ino) == EFS_OK, "create");
+
+    /* whole-chunk image: first publication, then a replacement */
+    before = k121_lane_seq(kv, ino, 1);
+    pub(kv, ino, 1, 2 * EFS_MIN_CHUNK_SIZE, 0xB1, 0, T0 + 1, "image");
+    after = k121_lane_seq(kv, ino, 1);
+    CHECK(after > before, "whole-chunk image publication bumps its lane seq");
+    before = after;
+    pub(kv, ino, 1, 2 * EFS_MIN_CHUNK_SIZE, 0xB2, 0xB1, T0 + 2, "replacement image");
+    after = k121_lane_seq(kv, ino, 1);
+    CHECK(after > before, "replacement image publication bumps its lane seq");
+
+    /* delta span, twice (two spans on one chunk) */
+    fill_ch(&ch);
+    memset(&p, 0, sizeof(p));
+    p.ino = ino;
+    p.chunk_index = 2;
+    p.new_size = 3 * EFS_MIN_CHUNK_SIZE;
+    p.coding_profile_id = EFS_META_PROFILE_K2F1;
+    p.ch = ch;
+    p.now = T0 + 3;
+    p.delta_off = 0;
+    p.delta_len = 47008;
+    p.candidate_gen = 0xD1;
+    before = k121_lane_seq(kv, ino, 2);
+    CHECK(efs_meta_apply_publish(kv, &p) == EFS_OK, "span0");
+    after = k121_lane_seq(kv, ino, 2);
+    CHECK(after > before, "first delta span bumps its lane seq");
+    before = after;
+    p.delta_off = 47008;
+    p.candidate_gen = 0xD2;
+    CHECK(efs_meta_apply_publish(kv, &p) == EFS_OK, "span1");
+    after = k121_lane_seq(kv, ino, 2);
+    CHECK(after > before, "second delta span bumps its lane seq");
+
+    /* append: reserve, publish below the bar, resolve COMPLETED (the file's
+     * own lane 0 carries chunk 0) */
+    mkop(&op, 7, 1);
+    CHECK(efs_meta_apply_append_reserve(kv, ino, 64, &op, coord_fn, &cc, &off) == EFS_OK,
+          "reserve");
+    before = k121_lane_seq(kv, ino, 0);
+    pub(kv, ino, 0, 64, 0xA1, 0, T0 + 4, "append publication within the bar");
+    after = k121_lane_seq(kv, ino, 0);
+    CHECK(after > before, "an append's publication bumps its lane seq");
+    before = after;
+    CHECK(efs_meta_apply_append_resolve(kv, ino, off, EFS_META_APPEND_COMPLETED) == EFS_OK,
+          "complete");
+    after = k121_lane_seq(kv, ino, 0);
+    /* the completion makes the bytes visible: it is part of what an append
+     * acknowledges, so it must move the revision too */
+    CHECK(after > before, "an append's completion bumps its lane seq");
+    efs_kv_mem_free(kv);
+}
+
 /* K121 residual window (UNWIRED: fails by design, run it by name:
  * `./tests/test_meta_apply test_k121_window_open`). A truncate passed the
  * leader's check and was proposed; before it commits, a lane-local
@@ -7722,6 +7813,7 @@ int main(int argc, char **argv)
     RUN(test_k114_truncate_identity);
     RUN(test_k121_truncate_precond);
     RUN(test_k121_session_at_apply);
+    RUN(test_k121_publication_bumps_seq);
     if (g_argc == 2 && !strcmp(g_argv[1], "test_k121_window_open")) {
         g_used[1] = 1;
         test_k121_window_open();

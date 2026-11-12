@@ -18,6 +18,7 @@ pass silently.
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
     'tests/test_code_graph.py': 'Developer-only canonical graph gate: make code-graph-check rebuilds with pinned graphify and validates tracked scope via a Git index; an archived graph snapshot alone is insufficient',
+    'tests/test_k121_fwd.py': 'K121 round 3 (a truncate checked on a non-leader member is forwarded to the leader unchecked and cuts a later overwrite): fails by design until the proposal is checked where it is appended; run by hand, see docs/status/2026-11/k121-late-truncate-20261111.md',
     'tests/test_k121_dirop.py': 'K121 step 4 determination (UNLINK and RENAME held, then released over newer data): fails by design while an unlink applied after its error removes the file; run by hand, see docs/status/2026-11/k121-late-truncate-20261111.md',
     'tests/test_soak.py': 'Task D 15-minute accelerated endurance run; its own gate (make test-soak), outside the W160 15-minute test-all target',
 }
