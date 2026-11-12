@@ -6,6 +6,8 @@ TREE is a built efs tree (tests/faults/efsd, efs-fuse, efs-mgmt); the helpers co
 Per variant a fresh 3-member loopback cluster (TCP, free ports) and two mounts A and B (both to node 1's address):
   A opens FILE O_APPEND and appends --a-records records of 4 KiB, then idles with the descriptor open:
     a  never fsyncs      b  fsyncs once after its last record      c  closes the descriptor
+    k  as a, then A's efs-fuse is SIGKILLed (A's session is never revoked); B appends one record at a time for up to
+       --k-cap seconds and the run records when (if ever) a call first returns 0
     dN as a, and B waits N seconds before its first append (d5, d30, d120); B writes 3 records in d variants
   B opens FILE O_APPEND and appends --b-records records of 4 KiB one at a time, timing each call (errno, seconds).
 Writes DIR/<variant>.json (per-call times and errnos) and copies the member and mount logs to DIR/<variant>-logs/.
@@ -20,6 +22,7 @@ ap.add_argument('--out', required=True, type=Path)
 ap.add_argument('--variants', default='a,b,c,d5,d30,d120')
 ap.add_argument('--a-records', type=int, default=50)
 ap.add_argument('--b-records', type=int, default=20)
+ap.add_argument('--k-cap', type=int, default=600)
 args = ap.parse_args()
 sys.path.insert(0, str(args.tree / 'tests'))
 from k33_daemons import Cluster, Mount, fuse_ok  # noqa: E402
@@ -58,13 +61,20 @@ def one(variant):
         if variant == 'c':
             os.close(fd)
         res['a_idle_from'] = time.time()
+        if variant == 'k':
+            A.closing = True   # the watchdog must not call the death a failure
+            A.p.kill(); A.p.wait()
+            res['a_killed_at'] = time.time()
         wait = int(variant[1:]) if variant.startswith('d') else 0
         n = 3 if variant.startswith('d') else args.b_records
         time.sleep(wait)
         fb = B.path / 'f'
         calls = []
         bfd = os.open(fb, os.O_WRONLY | os.O_APPEND)
-        for i in range(n):
+        k_end = time.time() + args.k_cap
+        for i in range(n if variant != 'k' else 10**6):
+            if variant == 'k' and (time.time() > k_end or (calls and not calls[-1]['errno'])):
+                break
             b = time.time()
             try:
                 os.write(bfd, body('B', i)); rc = 0
@@ -81,7 +91,10 @@ def one(variant):
             os.close(bfd)
         except OSError as e:
             res['b_close_errno'] = e.errno
-        if variant != 'c':
+        if variant == 'k':
+            res['b_first_ok_after_kill_s'] = next((round(x['start'] + x['seconds'] - res['a_killed_at'], 1)
+                                                   for x in calls if not x['errno']), None)
+        if variant not in ('c', 'k'):
             b = time.time()
             try:
                 os.close(fd); res['a_close_errno'] = 0
