@@ -629,8 +629,11 @@ def main():
         report['checks']['final_fsync_within_bound'] = max(fs) <= a.report_bound
         flog = root / 'logs' / 'fuse-mnt.log'
         client_logs = [root/'logs'/f'fuse-{name}.log' for name in ('mnt','peer')]
-        retries = [grep_count(log,r'inode-rpc: retry type=67 .*why=recv') for log in client_logs]
+        # cut=conn: a connection ended by a kill after milliseconds, not a bound; reported, never fails the run.
+        # The single-voter retry line has no cut= field and still counts as a timeout.
+        retries = [grep_count(log,r'inode-rpc: retry type=67 .*why=recv(?!.* cut=conn )') for log in client_logs]
         n67 = sum(count for count,_lines in retries)
+        report['checks']['report_recv_conn_cuts'] = sum(grep_count(log,r'inode-rpc: retry type=67 .*why=recv.* cut=conn ')[0] for log in client_logs)
         first67 = [dict(client=log.name,line=line) for log,(_count,lines) in zip(client_logs,retries) for line in lines][:10]
         report['checks']['report_recv_timeouts'] = n67
         report['checks']['report_recv_timeout_lines'] = first67

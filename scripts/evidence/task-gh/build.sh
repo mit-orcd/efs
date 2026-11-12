@@ -16,6 +16,9 @@ p, o, n = sys.argv[1:]
 b = open(p, 'rb').read(); assert b.count(o.encode()) == 1
 open(p, 'wb').write(b.replace(o.encode(), n.encode()))
 PY
+# Fault tree (combined-2k needs EFS_FAULTS=1 clients): a second extraction of the same archive, built with EFS_FAULTS=1.
+mkdir -p $W/faults; tar -C faults -xf /tmp/efs-taskGH/efs-gh.tar
+(cd faults && make -j24 EFS_FAULTS=1 EFS_GIT_ID=$GH_ID EFS_GIT_DESCRIBE=v0.3.2-pre-alpha-g${GH_ID:0:9} EFS_GIT_BRANCH=devel EFS_FUSE_PREFIX=$W/libfuse efsd efs-fuse efs-mgmt && sha256sum efsd efs-fuse efs-mgmt)
 cd src
 make -j24 EFS_GIT_ID=$GH_ID EFS_GIT_DESCRIBE=v0.3.2-pre-alpha-g${GH_ID:0:9} EFS_GIT_BRANCH=devel EFS_FUSE_PREFIX=$W/libfuse test-bins
 ls -l efsd efs-fuse efs-mgmt scripts/client.sh; sha256sum efsd efs-fuse efs-mgmt
