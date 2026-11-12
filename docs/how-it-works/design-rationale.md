@@ -7,8 +7,10 @@ This is the rationale document: why the architecture in
 [architecture.md](architecture.md) has the shape it has, what is
 claimed and what is not, and what was deliberately rejected. The spec itself
 is normative; this file argues for it. Accepted design reasoning is not an
-implementation or release certificate; the [public-path matrix](../status/spec-implementation.md)
-and named acceptance records define the current limits.
+implementation or release certificate. The [alpha guide](../using/alpha-1.0-guide.md)
+and [acceptance matrix](../status/stage1-acceptance-matrix-20261030.md) define
+the current scope and owed gates; the [public-path matrix](../status/spec-implementation.md)
+preserves an earlier source audit.
 
 Let's be precise about what is and isn't claimed. **Raft-per-shard over an
 embedded KV is not a new mechanism.** The claim is stronger than novelty: the

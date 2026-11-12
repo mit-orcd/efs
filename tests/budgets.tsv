@@ -443,6 +443,9 @@ python3 tests/test_node_waiter_cut.py noreply	5	1	1.25 x slowest of three solo r
 python3 tests/test_node_waiter_cut.py deadline	5	1	1.25 x slowest of three solo runs, rounded up to 5 s	test	client/node_cache	A halted member with a real operation deadline: the wait ends at the exchange verdict
 python3 tests/test_node_waiter_cut.py race	5	1	1.25 x slowest of three solo runs, rounded up to 5 s	test	client/node_cache	A reply readable before the cut is not shut down; the cut conn never returns to the pool
 python3 tests/test_node_waiter_cut.py gating	5	1	1.25 x slowest of three solo runs, rounded up to 5 s	test	client/node_cache	Only reads and op-id directory mutations reach the waiter hook
+python3 tests/test_node_waiter_cut.py ticket_halted	5	1	1.25 x slowest of three solo runs (intel1: 0.14 s), rounded up to 5 s	test	client/inode_rpc,client/node_cache	The PUT ticket exchange against a halted leader is cut at the exchange verdict (K106)
+python3 tests/test_node_waiter_cut.py ticket_slow	5	1	1.25 x slowest of three solo runs (intel1: 0.14 s), rounded up to 5 s	test	client/inode_rpc,client/node_cache	The PUT ticket exchange against a slow live member is not cut and reads its reply
+python3 tests/test_node_waiter_cut.py ticket_src	5	1	1.25 x slowest of three solo runs (intel1: 0.14 s), rounded up to 5 s	test	client/inode_rpc,client/node_cache	rpc_put_ticket receives only through rpc_put_ticket_exchange
 python3 tests/test_pack_budget.py	30	1	fast suite, 30 s ceiling	test	server/packer	Packer busy rate: the floor until space pressure (unpacked bytes or quota usage), then linear to the idle rate
 python3 tests/test_pack_compact_schedule.py	30	1	fast suite, 30 s ceiling	test	server/packer	Compaction is scheduled maintenance: idle batches and a daily window, never while busy
 python3 tests/test_pack_base_reads.py	30	1	fast suite, 30 s ceiling	test	server/packer,common/checksum,common/pack_ledger,common/packed_segment,data	Packed bases are read a segment at a time: files whose base records share a segment cost one segment read and
@@ -474,7 +477,7 @@ python3 tests/test_get_pool_budget.py	30	1	fast suite, 30 s ceiling	test	client/
 python3 tests/test_read_peer_order.py	30	1	fast suite, 30 s ceiling	test	client/read	Production read preferences retain parity and use only the existing deadline
 python3 tests/test_get_pair_budget.py	30	1	fast suite, 30 s ceiling	test	client/read	GET-pair wrapper carries and restores one budget through blocking I/O
 python3 tests/test_get_pair_readiness.py	30	1	fast suite, 30 s ceiling	test	client/read	A control-only wake must not block a healthy parallel fragment reply
-python3 tests/test_put_reply_deadline.py	30	1	fast suite, 30 s ceiling	test	client/write	Actual parallel PUT reply/drain path with stalled descriptors and caller budget
+python3 tests/test_put_reply_deadline.py	30	1	fast suite, 30 s ceiling	test	client/write	Actual parallel PUT reply/drain path with stalled descriptors and caller budget; two refusals and a silent third member end the attempt at once (K106)
 python3 tests/test_k35_placement.py	30	1	fast suite, 30 s ceiling	test	client/write,common/placement	K35 (D42): on four or more members, writes place all three fragments on available members, so a member that
 python3 tests/test_put_tcp_frame.py	30	1	fast suite, 30 s ceiling	test	common/protocol	Production TCP PUT frame watcher with real fragmented socket delivery
 python3 tests/test_put_window_deadline.py	30	1	fast suite, 30 s ceiling	test	client/put_window,client/write	Actual read/PUT window wait honors caller deadline and releases its mutex
@@ -485,6 +488,8 @@ python3 tests/test_put_window_callers.py drain	5	1	5 s per scenario (Task V1)	te
 python3 tests/test_put_window_callers.py nomem	5	1	5 s per scenario (Task V1)	test	client/put_window,client/write	Task V1: an allocation failure of the merge base closes the window (steal and direct)
 python3 tests/test_put_window_callers.py fetch	5	1	5 s per scenario (Task V1)	test	client/put_window,client/write	Task V1: a failed merge-base fetch closes the window (steal and direct)
 python3 tests/test_put_window_callers.py fetch_retired	5	1	5 s per scenario (Task V1)	test	client/put_window,client/write	Task V1: a merge-base fetch that finds the inode gone closes the window
+python3 tests/test_put_window_callers.py mixed	5	1	5 s per scenario (Task V1)	test	client/put_window,client/write	Pipeline retirement, ordinary errors, first error retention and release-before-close
+python3 tests/test_put_window_callers.py retry	5	1	5 s per scenario (Task V1)	test	client/put_window,client/write	STALE and NOT_FOUND remain retryable unless inode removal is confirmed
 python3 tests/test_write_budget.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.write	Both production FUSE write entry points scope one inherited call budget
 python3 tests/test_append_session_admission.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Actual client registration cache: immutable identity, failures never cache
 python3 tests/test_append_session_host.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session	Actual host append admission: global errors/fencing never become permission

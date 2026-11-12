@@ -1,8 +1,13 @@
 # W123 — Automatic crash recovery through per-file durable versions
 
 **Class:** new feature / durability recovery. **Recorded:** 2026-10-16.
-**Status:** PROPOSED; design/ordering review required before implementation.
-Implementation, migration, performance and hardware acceptance: **NOTRUN**.
+**Status:** NOT ACCEPTED. Implementation and correctness evidence exist on
+`devel-w123-recovery`; formal performance comparisons failed. See the
+[last recorded checkpoint](../status/w123-current.md) for source and evidence;
+its run details are dated, not a live inventory. The requirements below are
+the original design scope, not a claim that implementation has not started.
+Hardware power-loss acceptance remains separate. Format changes require a
+fresh cluster, not backward compatibility or migration.
 Related: [W71 durability](work-items.md#w71) and the
 [existing persistent crash-fence blocker](../status/2026-10/amd-async-durability-20261015.md#review-follow-up-clean-restart-versus-uncertain-recovery).
 This feature does not close W71 or authorize a deployment.

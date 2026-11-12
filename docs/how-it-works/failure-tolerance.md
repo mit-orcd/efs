@@ -1,9 +1,11 @@
 # Failure tolerance — derivation and operations
 
 **Implementation scope:** this page specifies the accepted design, not a
-current deployment guarantee. The [public-path review](../status/spec-implementation.md)
-records persistence, session, fixed-profile/repair and integrity limitations;
-consult those gates before claiming this contract is implemented.
+current deployment guarantee. Alpha 1.0 is 2+1 only, including on four or
+more nodes. Use the [alpha guide](../using/alpha-1.0-guide.md) and
+[current acceptance matrix](../status/stage1-acceptance-matrix-20261030.md)
+before claiming a deployment meets a guarantee. The
+[public-path review](../status/spec-implementation.md) is historical evidence.
 
 [Architecture](architecture.md) · [Design rationale](design-rationale.md) ·
 [Data protocol](protocols/data.md)
@@ -164,10 +166,10 @@ generation's *representation*, not the file's content, so it never updates
 `size`, `mtime` or `ctime` — a migration that silently restamped mtime on
 every chunk it re-encoded would corrupt every incremental-backup and
 `make`-style workflow on the system while reporting success. The same rule
-applies to repair/rebuild. Both are placement changes, not reformats. EC stripe
-width k is independently configurable (wider k on larger clusters trades
-encode CPU for storage efficiency. The default remains 2+2 above four nodes;
-a wider profile is not an accepted default. Data placement needs k+f distinct
+applies to repair/rebuild. Both are placement changes, not reformats. In the later design, EC stripe
+width k can trade encode CPU for storage efficiency on larger clusters.
+The intended four-or-more-node profile is 2+2; a wider profile is not an
+accepted default. Neither is part of alpha 1.0. Data placement needs k+f distinct
 domains; the metadata mechanism must independently meet D36.
 
 ## Degraded operation

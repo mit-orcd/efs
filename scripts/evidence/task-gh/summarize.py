@@ -3,7 +3,7 @@
 
 usage: summarize.py DIR...      DIR = <artifacts>/NAME with stdout.log and run/ ; prints TSV
 columns: run, longest writer's write seconds, verdict, final fsync errnos, fsync landing (fsync_vs_outage.py), first EIO fragments= field,
-post-recovery fsync (--post-fsync only), REPORT recv retries (all / of them cut by the connection), max REPORT ms.
+post-recovery fsync (--post-fsync only), REPORT recv retries that count (bound, deadline or no cut field), then conn-cuts in brackets (older reports: all retries, then conn-cuts), max REPORT ms.
 """
 import json, re, subprocess, sys
 from pathlib import Path
@@ -29,4 +29,4 @@ for d in map(Path, sys.argv[1:]):
     post = ' '.join(f"{p['label']}:rc={p.get('errno', p.get('rc'))}" for p in post) if post else ''
     print('\t'.join([d.name, f"{max(w['write_seconds'] for w in rep['writers']):.1f}", rep['verdict'], ','.join(map(str, sorted({w['final_fsync_errno'] for w in rep['writers']}))),
                      landing.group(0) if landing else land, frag or '-', post or '-',
-                     f"{ck['report_recv_timeouts']}({cut})", str(ck['report_max_ms'])]))
+                     f"{ck['report_recv_timeouts']}({ck.get('report_recv_conn_cuts', cut)})", str(ck['report_max_ms'])]))

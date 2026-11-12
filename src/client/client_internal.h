@@ -812,6 +812,7 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn);
  * idle pooled conns to the same node (they are often stale after an
  * efsd restart). */
 void efs_client_conn_drop(efs_node_id_t node_id, struct efs_conn *conn);
+void efs_client_conn_drop_one(efs_node_id_t node_id, struct efs_conn *conn);
 
 /* Close all idle pooled sockets to node_id so the next checkout reconnects.
  * In-flight (busy) sockets are left alone until their owners drop/release. */

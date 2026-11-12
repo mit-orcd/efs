@@ -1,13 +1,11 @@
 # Alpha 1.0 — POSIX subset (draft)
 
-**Draft, October 24, 2026, audited through `e7e72e267` (waves 9–22); checklist item S2.** The
-supported operations and every known deviation of a Linux EFS FUSE mount,
-derived from the suites in `tests/posix/` and their recorded results, and
-checked against source and merged evidence
-([round 3 audit](../status/2026-10/docs-audit-20261027.md)). No POSIX suite was run on
-the Mac in this audit: the Linux build fails there. A deviation is either a limitation of alpha (listed in
-the [release notes draft](../release-notes/alpha-1.0.md)) or a gap still to
-fix; none counts as PASS.
+EFS provides a Linux FUSE mount. This page lists its filesystem operations,
+known deviations and the tests used to check them. A supported operation is
+not a claim that every failure or concurrency case is qualified.
+
+Alpha 1.0 is still in development. Read the
+[release limitations](../release-notes/alpha-1.0.md) before using it.
 
 [Alpha guide](alpha-1.0-guide.md) · [Supported surface](alpha-1.0-surface.md) ·
 [Testing](../how-it-works/testing.md)
@@ -23,8 +21,9 @@ fix; none counts as PASS.
 | Expiry | `tests/posix/posix_expiry.py` | `d5-expiry` | Expiry lifecycle on a private four-node fixture: the cluster expiry policy off by default, on/off at runtime, folder coverage, restarts and member loss, physical reclamation, then the core suite with expiry on (D43) |
 
 Selected recorded results are below. Each row applies to its named source,
-not the audit base. Complete C1 qualification on 3, 4 and more than 4
-distinct storage hosts remains NOTRUN; a cross-host client does not make
+not the audit base. Complete C1 candidate qualification on 3, 4 and more than 4
+distinct storage hosts remains open; later outcomes are in the
+[acceptance matrix](../status/stage1-acceptance-matrix-20261030.md); a cross-host client does not make
 co-located storage daemons independent failure domains.
 
 | Run | Build | Core | Extras | Two-client | Durability |
@@ -146,3 +145,11 @@ Not POSIX deviations, but limits a user meets: no expiry options in the
 it on, a file whose deadline passed disappears from its directory like an
 unlink and cannot get a second hard link while it has a deadline), no NFS
 re-export, no macOS client, one export per cluster.
+
+## Qualification and history
+
+Current acceptance and unresolved defects are tracked in the
+[release checklist](../status/alpha-1.0-2plus1-checklist.md).
+The [October source audit](../status/2026-10/docs-audit-20261027.md) and
+[earlier live audit](../status/2026-10/docs-audit-20261025.md) apply to their
+recorded builds. Documentation edits do not rerun those gates.

@@ -62,7 +62,7 @@ static void host_waiter_sleep(struct group_views*h,uint8_t g,int any,uint64_t i,
  current.proven_done=1;current.proven_round=10;current.proven_index=100;
  current.applied=110;current.read_context=delayed_floor==2?8:delayed_floor==3?0:7;
  return;}assert(0);}
-'''+'static int halted; static int host_group_incompatible(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return halted;}\n'+gfn('host_view_covers')+gfn('host_view_wait_apply')+gfn('host_view_quorum_index')+gfn('host_read_wait_ready')+gfn('host_read_floor_ready')+hfn('static int host_halted_hint(')+hfn('int read_proof_host_gate(')+fn('host_read_index_admitted')+r'''
+'''+'static int halted; struct host_group{int import_dirty;}; static struct host_group stub_g; static struct host_group *group_slot(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return &stub_g;}\nstatic int host_group_incompatible(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return halted;}\n'+gfn('host_view_covers')+gfn('host_view_wait_apply')+gfn('host_view_quorum_index')+gfn('host_read_wait_ready')+gfn('host_read_floor_ready')+hfn('static int host_halted_hint(')+hfn('int read_proof_host_gate(')+fn('host_read_index_admitted')+r'''
 int main(void){
  struct server server={0};struct efs_raft_host h={.s=&server,.mu=PTHREAD_MUTEX_INITIALIZER,.gv={.lock=PTHREAD_MUTEX_INITIALIZER},.n=4};
  struct read_proof rp={.rp_host=&h,.rp_gv=&h.gv,.rp_raft_id=&h.raft_id,.rp_members=&h.n};
@@ -72,6 +72,9 @@ int main(void){
  current.leader=2;
  assert(host_read_index_admitted(&rp,0,&hint,&a,&proof,0)==EFS_ERR_NOT_PRIMARY && hint==2 && proof==0);
  halted=0;
+ stub_g.import_dirty=1; /* K119: import-dirty replica refuses like a damaged one */
+ assert(host_read_index_admitted(&rp,0,&hint,&a,&proof,0)==EFS_ERR_NOT_PRIMARY && hint==2 && proof==0);
+ stub_g.import_dirty=0;
 
  current=(struct host_view){.has=1,.role=EFS_RAFT_LEADER,.leader=0,.term=2,.commit=1000,.applied=900,.proven_done=1,.proven_index=110,.proven_round=11,.read_pending=1};
  assert(host_read_wait_ready(&current,101,11,2,0));

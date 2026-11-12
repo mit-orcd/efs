@@ -7,6 +7,7 @@ s=(root/'src/client/write.c').read_text();a=s.index('static int put_fragments_pa
 f=s[a:s.index('\n}',a)+2]
 a=s.index('static int put_recv_reply(');reply_fn=s[a:s.index('\n}',a)+2]
 a=s.index('static void put_drain_verdict(');drain_fn=s[a:s.index('\n}',a)+2]
+a=s.index('static void put_early_exit_note(');early_fn=s[a:s.index('static int put_fragments_parallel_once(')]
 a=s.index('static int put_reply_pollfds(');pollfds_fn=s[a:s.index('\n}',a)+2]
 code=r'''
 #include "efs/protocol.h"
@@ -24,25 +25,26 @@ struct efs_conn {void *rc;int fd;};
 static struct efs_conn conns[3];
 static struct {uint32_t export_id;} g_client;
 static uint64_t deadline;
-static unsigned drops,releases,fails,sends,checkouts,mode;
+static unsigned wcalls,w1,plain,ones,drops,releases,fails,sends,checkouts,mode;
 static uint64_t report_clock_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static int efs_client_rpc_past_deadline(void){return deadline && report_clock_ms()>=deadline;}
 static int efs_net_remaining_ms(int cap){if(!deadline)return cap;uint64_t now=report_clock_ms();if(now>=deadline)return 0;return deadline-now<(uint64_t)cap?(int)(deadline-now):cap;}
 static int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
-static struct efs_conn *efs_client_conn_get(efs_node_id_t n){checkouts++;return &conns[n-1];}
-static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;drops++;}
+static struct efs_conn *efs_client_conn_get(efs_node_id_t n){if(mode==15&&n!=3)return NULL;checkouts++;return &conns[n-1];}
+static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;drops++;plain++;}
+static void efs_client_conn_drop_one(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;drops++;ones++;}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;releases++;}
 static void efs_client_node_note_fail(efs_node_id_t n){(void)n;fails++;}
 int efs_put_ticket_encode(const struct efs_put_ticket *t,uint8_t out[EFS_PUT_TICKET_WIRE_LEN]){assert(t->ino==1);memset(out,7,EFS_PUT_TICKET_WIRE_LEN);return 0;}
 int efs_conn_send_msg_parts(struct efs_conn *c,uint8_t t,const void *a,uint32_t an,const void *b,uint32_t bn){(void)c;(void)b;assert(t==EFS_MSG_PUT_CHUNK&&an==EFS_PUT_UPLOAD_HEADER_LEN&&bn==1&&efs_put_upload_rd32(a)==1);sends++;return 0;}
-int efs_conn_reply_watch_quick(struct efs_conn *c){if(mode==12)return c==&conns[2]?-1:EFS_CONN_REPLY_READY;return ((mode==1 && c!=&conns[2]) || (mode==3 && c==&conns[0]) || mode==4 || mode==5 || mode==6 || mode==7 || mode==8 || mode==10 || mode==11)?EFS_CONN_REPLY_READY:c->fd;}
+int efs_conn_reply_watch_quick(struct efs_conn *c){if(mode==12)return c==&conns[2]?-1:EFS_CONN_REPLY_READY;if(mode==13||mode==16)return c==&conns[2]?c->fd:EFS_CONN_REPLY_READY;if(mode==15)return wcalls++>=1?EFS_CONN_REPLY_READY:c->fd;if(mode==17)return c==&conns[0]?EFS_CONN_REPLY_READY:c==&conns[1]?(w1++>=1?EFS_CONN_REPLY_READY:c->fd):c->fd;if(mode==14)return c==&conns[0]?EFS_CONN_REPLY_READY:c->fd;return ((mode==1 && c!=&conns[2]) || (mode==3 && c==&conns[0]) || mode==4 || mode==5 || mode==6 || mode==7 || mode==8 || mode==10 || mode==11)?EFS_CONN_REPLY_READY:c->fd;}
 int efs_conn_reply_watch_us(struct efs_conn *c,int budget){(void)budget;return efs_conn_reply_watch_quick(c);}
 int efs_conn_put_reply_watch(struct efs_conn *c,int budget){(void)budget;return efs_conn_reply_watch_quick(c);}
 static void efs_client_node_note_ok(efs_node_id_t n){(void)n;}
 static uint64_t noted;static uint64_t efs_client_commit_note(efs_node_id_t n){(void)n;return ++noted;}
-int efs_conn_recv_put_reply(struct efs_conn *c,uint8_t *t,uint8_t *status,uint8_t *path,uint64_t *epoch,uint64_t *ack){(void)c;*epoch=123;*ack=0;*t=EFS_MSG_PUT_CHUNK_REPLY;*status=mode==11 && c==&conns[2]?EFS_PUT_CHUNK_QUOTA_EXCEEDED:(mode==8 && c==&conns[1]) || (mode==10 && c==&conns[2])?EFS_PUT_CHUNK_STALE:mode==6 && c==&conns[2]?EFS_PUT_CHUNK_BUSY:mode==7 && c!=&conns[0]?EFS_PUT_CHUNK_BUSY:mode==4?EFS_PUT_CHUNK_QUOTA_EXCEEDED:mode==5?EFS_PUT_CHUNK_BUSY:EFS_PUT_CHUNK_OK;*path=0xff;return 0;}
-'''+reply_fn+drain_fn+pollfds_fn+f+r'''
+int efs_conn_recv_put_reply(struct efs_conn *c,uint8_t *t,uint8_t *status,uint8_t *path,uint64_t *epoch,uint64_t *ack){(void)c;*epoch=123;*ack=0;*t=EFS_MSG_PUT_CHUNK_REPLY;*status=mode==11 && c==&conns[2]?EFS_PUT_CHUNK_QUOTA_EXCEEDED:(mode==8 && c==&conns[1]) || (mode==10 && c==&conns[2])?EFS_PUT_CHUNK_STALE:mode==6 && c==&conns[2]?EFS_PUT_CHUNK_BUSY:mode==7 && c!=&conns[0]?EFS_PUT_CHUNK_BUSY:mode==13 && c!=&conns[2]?EFS_PUT_CHUNK_BUSY:mode==14 && c==&conns[0]?EFS_PUT_CHUNK_BUSY:mode==16 && c==&conns[1]?EFS_PUT_CHUNK_BUSY:mode==17 && c!=&conns[2]?EFS_PUT_CHUNK_BUSY:mode==4?EFS_PUT_CHUNK_QUOTA_EXCEEDED:mode==5?EFS_PUT_CHUNK_BUSY:EFS_PUT_CHUNK_OK;*path=0xff;return 0;}
+'''+reply_fn+drain_fn+pollfds_fn+early_fn+f+r'''
 int main(void){
  int pp[2];assert(!pipe(pp));
  /* Task DZ: an RDMA conn's wait also polls its TCP socket, mapped to the same slot. */
@@ -106,6 +108,42 @@ int main(void){
   int rc=put_fragments_parallel_once(&ticket,fragments,failed,acked,quota,seq,epoch,pos);
   assert(rc==EFS_OK&&acked[0]&&acked[1]&&!acked[2]&&failed[2]==1&&!fails);
  }
+ /* K106: two live members refuse (BUSY) and the third never answers (halted):
+  * two acknowledgements are no longer possible, so the attempt ends at once
+  * (the caller retries with the same ticket) and the silent member is not
+  * blamed. With only one refusal, two replies are still owed: wait for them. */
+ {
+  mode=13;drops=plain=ones=releases=fails=sends=checkouts=0;uint64_t t0=report_clock_ms();deadline=t0+2000;
+  int acked[3]={0,0,0},quota[3]={0,0,0};uint64_t seq[3]={0,0,0},epoch[3]={0,0,0},pos[3]={0,0,0};
+  int rc=put_fragments_parallel_once(&ticket,fragments,failed,acked,quota,seq,epoch,pos);
+  assert(rc==EFS_ERR_BUSY&&report_clock_ms()-t0<500&&!fails&&sends==3&&drops+releases==checkouts);
+  /* K106 round 3: the early end drops its own conn only (the idle pool stays) and marks the slot abandoned (2), not failed (1) */
+  assert(ones==1&&plain==0&&failed[2]==2);
+  mode=14;drops=releases=fails=sends=checkouts=0;t0=report_clock_ms();deadline=t0+120;
+  rc=put_fragments_parallel_once(&ticket,fragments,failed,acked,quota,seq,epoch,pos);
+  assert(rc==EFS_ERR_BUSY&&report_clock_ms()-t0>=100&&drops+releases==checkouts);
+ }
+ /* K106 (round 2): a slot never sent in this attempt is not a refusal: two members give no conn and the
+  * third acknowledges on its second watch; its acknowledgement is kept and the conn is released, not dropped. */
+ {
+  mode=15;wcalls=0;drops=releases=fails=sends=checkouts=0;deadline=report_clock_ms()+2000;
+  int acked[3]={0,0,0},quota[3]={0,0,0};uint64_t seq[3]={0,0,0},epoch[3]={0,0,0},pos[3]={0,0,0};
+  put_fragments_parallel_once(&ticket,fragments,failed,acked,quota,seq,epoch,pos);
+  assert(acked[2]&&!acked[0]&&!acked[1]&&releases==1&&!drops&&failed[2]==0&&!fails);
+  /* one acknowledgement, one refusal, one silent member: one refusal does not end the attempt (it waits to the deadline) */
+  mode=16;wcalls=0;drops=releases=fails=sends=checkouts=0;uint64_t t0=report_clock_ms();deadline=t0+120;
+  int a2[3]={0,0,0};
+  int rc=put_fragments_parallel_once(&ticket,fragments,failed,a2,quota,seq,epoch,pos);
+  assert(rc==EFS_ERR_BUSY&&a2[0]&&!a2[1]&&report_clock_ms()-t0>=100&&drops+releases==checkouts);
+ }
+ /* K106 round 3: the second refusal is read by the spin harvest (conn 1 answers on its second watch), the third
+  * member is silent: the attempt ends there, it does not enter the poll on the silent member alone. */
+ {
+  mode=17;wcalls=w1=0;drops=plain=ones=releases=fails=sends=checkouts=0;uint64_t t0=report_clock_ms();deadline=t0+2000;
+  int acked[3]={0,0,0},quota[3]={0,0,0};uint64_t seq[3]={0,0,0},epoch[3]={0,0,0},pos[3]={0,0,0};
+  int rc=put_fragments_parallel_once(&ticket,fragments,failed,acked,quota,seq,epoch,pos);
+  assert(rc==EFS_ERR_BUSY&&report_clock_ms()-t0<500&&!fails&&ones==1&&plain==0&&failed[2]==2);
+ }
  close(pp[0]);close(pp[1]);return 0;
 }
 '''
@@ -115,4 +153,4 @@ with tempfile.TemporaryDirectory(prefix='efs-put-reply-') as d:
  p=Path(d)/'t.c';p.write_text(code)
  subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
-print('parallel ticketed PUT: caller-bound quorum/drain, expired admission, one-ACK refusal, negative replies, terminal ticket refusal (also after the quorum), earlier acknowledgements not resent, a BUSY third member reported, full members named (also after the quorum), acknowledgement sequence and verifier per fragment, resend of the missing slot only (K35), an earlier acknowledgement counted once and a drain-time loss reported (K39), no false peer failures, and an RDMA conn wait that also polls its TCP socket (DZ) PASS')
+print('parallel ticketed PUT: caller-bound quorum/drain, expired admission, one-ACK refusal, negative replies, terminal ticket refusal (also after the quorum), earlier acknowledgements not resent, a BUSY third member reported, full members named (also after the quorum), acknowledgement sequence and verifier per fragment, resend of the missing slot only (K35), an earlier acknowledgement counted once and a drain-time loss reported (K39), no false peer failures, and two refusals with a silent third member end the attempt at once while one refusal keeps waiting, and a slot never sent is not a refusal (K106), and an RDMA conn wait that also polls its TCP socket (DZ) PASS')
