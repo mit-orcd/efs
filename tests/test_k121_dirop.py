@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""K121 step 4: does a directory operation whose caller got an error get applied later over newer acknowledged data?
+
+UNWIRED determination test (not in any Makefile target): it fails by design while the answer is "yes".
+Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), one mount on node 1, leaders on node 3. Argument:
+  Node 3 (holding) and node 2 are stopped (SIGSTOP) until the call returns, so its repeats cannot be answered (as the
+  `stopped` mode of test_k121_late_truncate.py).
+  unlink : f holds 200000 bytes. unlink(f) is held on node 3 (EFS_FAULT_HOLD_REQUEST_FILE), fails at the caller's own deadline.
+           The application then appends 60000 bytes to f through the same mount and closes. The held copy is released.
+  rename : s holds 'S', f holds 200000 bytes. rename(s, f) (over the existing target) is held and fails. The application
+           writes 60000 bytes at the end of f and closes. The held copy is released.
+RESULT B: the late copy changed nothing (f is there with its 260000 bytes; for rename s is still there too).
+RESULT A: the late copy was applied (f is gone, or f was replaced by s): acknowledged data is lost. Exit 1 on A."""
+import os, signal, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import k33_daemons as k  # noqa: E402
+
+root = Path(__file__).resolve().parents[1]
+HOLD_NODE, MOUNT_NODE = 3, 1
+MODE = sys.argv[1] if len(sys.argv) > 1 else 'unlink'
+assert MODE in ('unlink', 'rename'), MODE
+
+
+def msg_type(work):
+    src = work / 'ty.c'
+    src.write_text('#include <stdio.h>\n#include "efs/protocol.h"\nint main(void){printf("%u",(unsigned)'
+                   + ('EFS_MSG_INODE_UNLINK' if MODE == 'unlink' else 'EFS_MSG_INODE_RENAME_AT') + ');return 0;}\n')
+    subprocess.run(['cc', '-std=gnu11', '-I' + str(root / 'include'), str(src), '-o', str(work / 'ty')], check=True)
+    return subprocess.run([str(work / 'ty')], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def main():
+    if not k.fuse_ok():
+        print('NOTRUN: needs FUSE (fusermount3 and /dev/fuse)')
+        return 0
+    work = Path(tempfile.mkdtemp(prefix='efs-k121d-', dir=os.environ.get('TMPDIR')))
+    typ = msg_type(work)
+    hold, fifo = work / 'hold', work / 'release'
+    os.mkfifo(fifo)
+    env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
+    env['EFS_TRANSPORT'] = 'tcp'
+    env['EFS_RAFT_DBG'] = '1'
+    c = k.Cluster(work, 'c', (1, 2, 3), env)
+    res = None
+    try:
+        for i in (1, 2, 3):
+            c.start(i, join=None if i == 1 else 1,
+                    extra_env={'EFS_FAULT_HOLD_REQUEST_FILE': str(hold)} if i == HOLD_NODE else None)
+        c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+        k.place_leaders(c, HOLD_NODE, groups=(0, 2), timeout=15)
+        m = k.Mount(c, MOUNT_NODE, 'mnt')
+        d = m.path / 'd'
+        d.mkdir()
+        f, s = d / 'f', d / 's'
+        f.write_bytes(b'A' * 200000)
+        if MODE == 'rename':
+            s.write_bytes(b'S')
+        hold.write_text(f'{typ} -1 0 {fifo}\n')
+        r = {}
+
+        def body():
+            t0 = time.monotonic()
+            try:
+                os.unlink(f) if MODE == 'unlink' else os.rename(s, f)
+                r['value'] = 'ok'
+            except OSError as e:
+                r['error'] = repr(e)
+            r['seconds'] = time.monotonic() - t0
+        t = threading.Thread(target=body)
+        t.start()
+        c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=')
+        # the repeats must fail too (a healthy member answers the repeat and the caller gets its answer):
+        # node 3 (holding) and node 2 are stopped until the caller's own deadline passes
+        c.procs[HOLD_NODE].send_signal(signal.SIGSTOP)
+        c.procs[2].send_signal(signal.SIGSTOP)
+        try:
+            t.join(timeout=120 * k.SLOW)
+            assert not t.is_alive(), 'the operation did not return'
+        finally:
+            c.procs[2].send_signal(signal.SIGCONT)
+            c.procs[HOLD_NODE].send_signal(signal.SIGCONT)
+        k.place_leaders(c, HOLD_NODE, groups=(0, 2), timeout=60)
+        print(f'step 3: {MODE} returned {r}', flush=True)
+        assert 'error' in r, f'the operation succeeded ({r}): order not produced'
+        want = b'A' * 200000 + b'Z' * 60000
+        try:
+            with open(f, 'ab') as h:
+                h.write(b'Z' * 60000)
+            now = f.read_bytes()
+        except OSError as e:
+            now = None
+            print(f'step 4: the application append failed: {e!r}', flush=True)
+        print(f'step 4: 60000 bytes appended and closed; file now {None if now is None else len(now)} bytes, '
+              f'reads back whole: {now == want}', flush=True)
+        if now != want:   # the operation was already applied (or the append failed): not the order under test
+            print('NOTRUN-ORDER: the file did not hold the appended bytes before the release', flush=True)
+            return 2
+        fd = os.open(fifo, os.O_WRONLY)
+        os.close(fd)
+        c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=')
+        m2 = k.Mount(c, MOUNT_NODE, 'fresh')
+        q, qs = m2.path / 'd' / 'f', m2.path / 'd' / 's'
+        exists = q.exists()
+        got = q.read_bytes() if exists else None
+        print(f'step 6: f exists: {exists}; bytes equal: {got == want}; s exists: {qs.exists()}', flush=True)
+        res = 'B' if got == want and (MODE == 'unlink' or qs.exists()) else 'A'
+        print(f'K121 {MODE}: RESULT {res} ' + ('(late copy changed nothing)' if res == 'B' else '(late copy APPLIED: acknowledged data lost)'), flush=True)
+    finally:
+        try:
+            fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+            os.close(fd)
+        except OSError:
+            pass
+        c.stop_all()
+        if res == 'B' and not os.environ.get('K121_KEEP'):
+            subprocess.run(['rm', '-rf', str(work)])
+        else:
+            print(f'kept {work}', flush=True)
+    return 0 if res == 'B' else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

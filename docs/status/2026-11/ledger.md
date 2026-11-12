@@ -4,7 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
-- [K121 late truncate](ledger/20261111-016-k121-late-truncate.md): **REPRODUCED, K121 stays OPEN, blocks alpha: yes; no fix**
+- [K121 late truncate](ledger/20261111-016-k121-late-truncate.md): **FIXED for the live-client, overwrite and fenced orders; OPEN for the proposed-then-committed window, the unflushed write and UNLINK/RENAME; blocks alpha: yes, coordinator to rule**
 - [Wave 84 merge](ledger/20261111-015-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 11 (gate at `07bab2095`)**
 - [Task V4 read-proof ownership design](ledger/20261111-014-read-proof-ownership.md): **design only, no code moved**
 - [Wave 83 merge](ledger/20261111-013-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 11 (gate at `ddf3a5d22`)**

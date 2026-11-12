@@ -2889,7 +2889,7 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
                            uint32_t mask, uint32_t mode, uid_t uid, gid_t gid,
                            uint64_t size, uint64_t mtime, uint32_t mtime_nsec,
                            uint64_t atime, uint32_t atime_nsec,
-                           struct efs_inode *out)
+                           const uint64_t *expect, struct efs_inode *out)
 {
     struct efs_msg_inode_setattr req;
     memset(&req, 0, sizeof(req));
@@ -2904,6 +2904,11 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
     req.mtime_nsec = mtime_nsec;
     req.atime = atime;
     req.atime_nsec = atime_nsec;
+    if (expect) {
+        req.expect_revision = expect[0];
+        req.expect_epoch = expect[1];
+        req.expect_size = expect[2];
+    }
     struct efs_msg_inode_reply r;
     int rc;
     {

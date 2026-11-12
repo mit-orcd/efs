@@ -7060,6 +7060,202 @@ static void test_k114_truncate_identity(void)
     efs_kv_mem_free(kv);
 }
 
+/* K121: a truncate names what its caller observed (revision, content epoch,
+ * size). The leader's check refuses it, with no effect and no receipt, when
+ * the state moved; the apply re-checks the row's epoch and base size. These
+ * are the cases, at the meta-apply layer. */
+struct k121_seen {
+    uint64_t rev, epoch, size;
+    struct efs_meta_row row;
+};
+
+static void k121_look(struct efs_kv *kv, struct coord_ctx *cc, efs_ino_t ino,
+                      struct k121_seen *v)
+{
+    struct efs_meta_stat st;
+    CHECK(efs_meta_apply_getattr_rev(kv, ino, coord_fn, cc, &st, &v->rev) == EFS_OK &&
+              v->rev != 0, "getattr with a revision, never zero");
+    CHECK(efs_meta_apply_get_inode(kv, ino, &v->row) == EFS_OK, "row");
+    v->epoch = v->row.content_epoch;
+    v->size = st.size;
+}
+
+static int k121_precond(struct efs_kv *kv, struct coord_ctx *cc, efs_ino_t ino,
+                        uint8_t who, uint64_t seq, uint64_t ack,
+                        const struct k121_seen *asked)
+{
+    struct k121_seen now;
+    struct efs_meta_trunc_expect ex = {asked->rev, asked->epoch, asked->size};
+    struct efs_opid_req q;
+
+    memset(&q, 0, sizeof(q));
+    q.id.client_uuid[15] = who;
+    q.id.session_epoch = 1;
+    q.id.seq = seq;
+    q.ack = ack;
+    k121_look(kv, cc, ino, &now);
+    return efs_meta_apply_truncate_precond(kv, ino, &q, &ex, now.rev, now.epoch,
+                                           now.size);
+}
+
+static void test_k121_truncate_precond(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct coord_ctx cc;
+    struct k121_seen a, b, c2;
+    struct efs_meta_row row;
+    efs_ino_t ino = 0;
+    uint64_t e = 0, rev0;
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
+
+    CHECK(kv != NULL, "kv");
+    memset(&cc, 0, sizeof(cc));
+    cc.kv = kv;
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644,
+                                     "k121", &ino) == EFS_OK, "create");
+    k121_look(kv, &cc, ino, &a);
+    rev0 = a.rev;
+    for (uint32_t ci = 0; ci < 4; ci++)
+        pub(kv, ino, ci * 64, (ci * 64 + 1) * cs, 0xE0 + ci, 0, T0 + 1, "fill");
+    k121_look(kv, &cc, ino, &a);
+    CHECK(a.rev > rev0, "publications move the revision");
+
+    /* (1) a matching tuple passes and the truncate applies. */
+    CHECK(k121_precond(kv, &cc, ino, 7, 1, 0, &a) == EFS_OK, "matching tuple passes");
+    CHECK(k114_trunc(kv, ino, 7, EFS_META_TRUNCATE_SHRINK, 100 * cs, 1, 0, &a.row, &e) ==
+              EFS_OK && e == 1, "and applies");
+
+    /* (2) the tuple observed before that truncate is stale now: refused, and
+     * the apply, given the old row's preconditions, changes nothing. */
+    CHECK(k121_precond(kv, &cc, ino, 8, 1, 0, &a) == EFS_ERR_STALE,
+          "stale tuple (epoch moved) refused");
+    k121_look(kv, &cc, ino, &b);
+    CHECK(k114_trunc(kv, ino, 8, EFS_META_TRUNCATE_SHRINK, 10 * cs, 1, 0, &a.row, &e) ==
+              EFS_ERR_STALE, "apply with the old row's epoch refuses too");
+    k121_look(kv, &cc, ino, &c2);
+    CHECK(c2.rev == b.rev && c2.epoch == b.epoch && c2.size == b.size,
+          "a refused truncate changed nothing");
+
+    /* (3) the same identity after success answers the recorded result even
+     * though the state moved on. */
+    CHECK(k121_precond(kv, &cc, ino, 7, 1, 0, &a) == EFS_OK,
+          "recorded identity passes the check although the state moved");
+    e = 0;
+    CHECK(k114_trunc(kv, ino, 7, EFS_META_TRUNCATE_SHRINK, 100 * cs, 1, 0, &b.row, &e) ==
+              EFS_OK && e == 1, "and the apply answers the recorded result");
+    k121_look(kv, &cc, ino, &c2);
+    CHECK(c2.rev == b.rev && c2.epoch == b.epoch && c2.size == b.size,
+          "with no second effect");
+
+    /* (4) a refused copy leaves no receipt: the same identity with a fresh
+     * tuple, and a later identity, both apply. */
+    CHECK(k121_precond(kv, &cc, ino, 8, 1, 0, &b) == EFS_OK, "fresh tuple passes");
+    CHECK(k114_trunc(kv, ino, 8, EFS_META_TRUNCATE_SHRINK, 10 * cs, 1, 0, &b.row, &e) ==
+              EFS_OK, "the refused identity applies later with a fresh tuple");
+    k121_look(kv, &cc, ino, &b);
+    CHECK(k121_precond(kv, &cc, ino, 9, 1, 0, &a) == EFS_ERR_STALE, "refused again");
+    CHECK(k114_trunc(kv, ino, 9, EFS_META_TRUNCATE_SHRINK, 5 * cs, 1, 0, &b.row, &e) ==
+              EFS_OK, "a later valid truncate is not blocked by the refused one");
+
+    /* (5) extend: only the base size changed (no lane, no epoch). */
+    k121_look(kv, &cc, ino, &a);
+    CHECK(k114_trunc(kv, ino, 11, EFS_META_TRUNCATE_EXTEND, 300 * cs, 1, 0, &a.row, &e) ==
+              EFS_OK, "another client extends");
+    CHECK(k121_precond(kv, &cc, ino, 12, 1, 0, &a) == EFS_ERR_STALE,
+          "check: size moved with only the base size changed");
+    CHECK(k114_trunc(kv, ino, 12, EFS_META_TRUNCATE_EXTEND, 400 * cs, 1, 0, &a.row, &e) ==
+              EFS_ERR_STALE, "apply: base size moved");
+    CHECK(efs_meta_apply_get_inode(kv, ino, &row) == EFS_OK && row.base_size == 300 * cs,
+          "and nothing changed");
+
+    /* (6) an overwrite inside the file: size and epoch unchanged, one lane's
+     * sequence moved. */
+    k121_look(kv, &cc, ino, &a);
+    pub(kv, ino, 0, cs, 0xF0, 0xE0, T0 + 5, "overwrite inside the file");
+    k121_look(kv, &cc, ino, &b);
+    CHECK(b.size == a.size && b.epoch == a.epoch && b.rev != a.rev,
+          "overwrite moves the revision only");
+    CHECK(k121_precond(kv, &cc, ino, 13, 1, 0, &a) == EFS_ERR_STALE,
+          "check refuses a truncate decided before the overwrite");
+    CHECK(k121_precond(kv, &cc, ino, 13, 1, 0, &b) == EFS_OK, "and passes a fresh one");
+    {   /* zero is never a match */
+        struct k121_seen z = b;
+        z.rev = 0;
+        CHECK(k121_precond(kv, &cc, ino, 14, 1, 0, &z) == EFS_ERR_STALE,
+              "unknown revision refused");
+    }
+    efs_kv_mem_free(kv);
+}
+
+/* K121 residual window (UNWIRED: fails by design, run it by name:
+ * `./tests/test_meta_apply test_k121_window_open`). A truncate passed the
+ * leader's check and was proposed; before it commits, a lane-local
+ * publication lands (a lane record moves, the inode row does not); then the
+ * entry applies. The apply can re-check only the row's epoch and base size
+ * (the lane records of one inode lie in both Raft groups), so it applies and
+ * the newer publication is cut. */
+static void test_k121_window_open(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct coord_ctx cc;
+    struct k121_seen at_proposal;
+    struct efs_meta_stat st;
+    efs_ino_t ino = 0;
+    uint64_t e = 0;
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
+
+    CHECK(kv != NULL, "kv");
+    memset(&cc, 0, sizeof(cc));
+    cc.kv = kv;
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644,
+                                     "k121w", &ino) == EFS_OK, "create");
+    for (uint32_t ci = 0; ci < 4; ci++)
+        pub(kv, ino, ci * 64, (ci * 64 + 1) * cs, 0xE0 + ci, 0, T0 + 1, "fill");
+    k121_look(kv, &cc, ino, &at_proposal);
+    CHECK(k121_precond(kv, &cc, ino, 7, 1, 0, &at_proposal) == EFS_OK,
+          "the leader's check passes: the entry is proposed");
+    /* later, before the entry commits: a newer acknowledged publication on a
+     * lane that is not the inode's own shard (activated by its own entry in
+     * the inode group, published lane-locally in the lane's group) */
+    {
+        struct efs_meta_pub p;
+        struct efs_meta_chunk ch;
+        struct efs_meta_row r;
+
+        CHECK(efs_meta_apply_activate_lanes(kv, ino, 1ULL << 1) == EFS_OK, "activate lane 1");
+        k121_look(kv, &cc, ino, &at_proposal);   /* the proposal is decided after the activation */
+        CHECK(k121_precond(kv, &cc, ino, 7, 1, 0, &at_proposal) == EFS_OK, "check passes");
+        CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK, "row");
+        CHECK(efs_meta_apply_bootstrap_lane(kv, ino, r.generation, 1, r.content_epoch) == EFS_OK,
+              "bootstrap lane 1");
+        fill_ch(&ch);
+        memset(&p, 0, sizeof(p));
+        p.ino = ino;
+        p.chunk_index = 1;
+        p.new_size = 257 * cs;
+        p.candidate_gen = 0xF1;
+        p.coding_profile_id = EFS_META_PROFILE_K2F1;
+        p.content_epoch = r.content_epoch;
+        p.now = T0 + 5;
+        p.ch = ch;
+        p.lane_local = 1;
+        p.inode_gen = r.generation;
+        p.mtime_gen = r.mtime_gen;
+        CHECK(efs_meta_apply_publish(kv, &p) == EFS_OK, "newer lane-local publication");
+    }
+    CHECK(efs_meta_apply_getattr(kv, ino, coord_fn, &cc, &st) == EFS_OK && st.size == 257 * cs,
+          "the newer publication is visible");
+    /* the entry applies now, with the row it was proposed from */
+    CHECK(k114_trunc(kv, ino, 7, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1, 0,
+                     &at_proposal.row, &e) == EFS_ERR_STALE,
+          "WINDOW: the apply should refuse an entry decided before the newer publication");
+    CHECK(efs_meta_apply_getattr(kv, ino, coord_fn, &cc, &st) == EFS_OK && st.size == 257 * cs,
+          "WINDOW: the newer publication should still stand");
+    efs_kv_mem_free(kv);
+}
+
 /* D25 step 4: the truncate sweep, SWEEP_DONE and RETIRE. */
 static int sweep_lane(struct efs_kv *kv, efs_ino_t ino, uint8_t lane)
 {
@@ -7465,6 +7661,11 @@ int main(int argc, char **argv)
     RUN(test_trunc_sweep);
     RUN(test_truncate_lazy);
     RUN(test_k114_truncate_identity);
+    RUN(test_k121_truncate_precond);
+    if (g_argc == 2 && !strcmp(g_argv[1], "test_k121_window_open")) {
+        g_used[1] = 1;
+        test_k121_window_open();
+    }
     RUN(test_lane_adoption);
     RUN(test_reaped_sweep_no_gc);
     RUN(test_reap_cleanup_deferred);

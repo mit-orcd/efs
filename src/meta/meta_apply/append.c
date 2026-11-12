@@ -318,6 +318,33 @@ int trunc_pending_key(efs_ino_t ino, uint8_t *key, uint32_t *kl)
     return EFS_OK;
 }
 
+int efs_meta_apply_truncate_precond(struct efs_kv *kv, efs_ino_t ino,
+                                    const struct efs_opid_req *q,
+                                    const struct efs_meta_trunc_expect *e,
+                                    uint64_t revision, uint64_t epoch,
+                                    uint64_t size)
+{
+    uint8_t k_rc[EFS_KV_KEY_MAX], v_rc[EFS_OPID_VAL_MAX];
+    uint32_t krc = 0, vrc = sizeof(v_rc);
+    struct efs_opid_reply rep;
+    int rc;
+
+    if (!kv || !ino || !q || !e)
+        return EFS_ERR_INVAL;
+    rc = truncate_receipt_load(kv, ino, q, k_rc, &krc, v_rc, &vrc);
+    if (rc != EFS_OK)
+        return rc;
+    rc = efs_opid_probe(v_rc, vrc, &q->id, &rep);
+    if (rc < 0)
+        return rc;
+    if (rc == 1)
+        return EFS_OK;
+    if (!e->revision || e->revision != revision || e->epoch != epoch ||
+        e->size != size)
+        return EFS_ERR_STALE;
+    return EFS_OK;
+}
+
 int efs_meta_apply_truncate_lazy(struct efs_kv *kv,
                                  const struct efs_meta_truncate_lazy *t,
                                  uint64_t *epoch_after)

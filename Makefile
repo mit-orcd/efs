@@ -790,6 +790,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_publication_ack
 	./tests/test_publication_recovery
 	./tests/test_meta_apply test_k114_truncate_identity
+	./tests/test_meta_apply test_k121_truncate_precond
 	./tests/test_append_transaction k114
 	./tests/test_append_receipt
 	./tests/test_append_cleanup
@@ -1315,6 +1316,10 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k114_false_cut.py truncate
 	python3 tests/test_k114_false_cut.py append
 	python3 tests/test_k114_false_cut.py create
+	python3 tests/test_k121_late_truncate.py slow
+	python3 tests/test_k121_late_truncate.py fenced
+	python3 tests/test_k121_late_truncate.py overwrite
+	python3 tests/test_k121_client_refresh.py
 	python3 tests/test_k42_reap_owed.py
 	python3 tests/test_k54_member_down_fence.py
 	python3 tests/test_k54_member2_unmount.py

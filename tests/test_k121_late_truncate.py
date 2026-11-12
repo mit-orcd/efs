@@ -13,8 +13,14 @@ Result A (the defect): the file is 50000 bytes, or lost the new bytes. Result B:
 Modes (argument): `slow` (default): node 3 stays healthy and only the one request is held, so the client has no cut and no
 second copy: the truncate fails at its own 8 s deadline; `stopped`: steps 2-3 as above, node 3 and node 2 are SIGSTOPped
 (the client's repeat then waits in node 3's socket and runs when it resumes); `fenced`: as `slow`, then the first mount is
-unmounted (its session is revoked) after the error and a second mount extends the file."""
-import os, signal, subprocess, sys, tempfile, threading, time
+unmounted (its session is revoked) after the error and a second mount extends the file; `overwrite`: as `slow`, but the
+application overwrites 100000 bytes inside the file (size unchanged) after the error; `unflushed`: as `slow`, but the
+application writes 60000 bytes past the end after the error WITHOUT fsync, the held copy is released, and only then fsync.
+There the data must be the caller's (a truncate that ran first and then the write) or the fsync must fail: never a silent mix.
+
+K121 fix: the truncate names the revision, epoch and size a getattr showed; the leader refuses it (STALE, no receipt,
+`truncate refused` line) when they moved, and the client looks again and resends under a new identity."""
+import os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
@@ -22,7 +28,7 @@ import k33_daemons as k  # noqa: E402
 root = Path(__file__).resolve().parents[1]
 HOLD_NODE, STOP_NODE, MOUNT_NODE = 3, 2, 1
 MODE = sys.argv[1] if len(sys.argv) > 1 else 'slow'
-assert MODE in ('slow', 'stopped', 'fenced'), MODE
+assert MODE in ('slow', 'stopped', 'fenced', 'overwrite', 'unflushed'), MODE
 FENCED = MODE == 'fenced'
 
 
@@ -92,27 +98,71 @@ def main():
         chk = k.Mount(c, MOUNT_NODE, 'chk')   # a fresh mount: no cached attributes
         st2 = (chk.path / 'd' / 'f').stat().st_size
         print(f'step 3: size after the error: first mount {st}, fresh mount {st2}', flush=True)
+        if MODE == 'stopped' and st == st2 == 50000:
+            # the client's repeat (same identity) was applied when the members resumed: the caller got an error for a
+            # truncate that took effect. The held first copy then only meets its receipt. Not the order under test.
+            print('RESULT NOTRUN-ORDER: the repeat applied on resume (size 50000) before the application wrote; the '
+                  'caller saw an error for an applied truncate; no acknowledged data is cut after that', flush=True)
+            res = 'B'
+            return 2
         assert st == st2 == 200000, (st, st2)
         if FENCED:
             m.close()
             m = k.Mount(c, MOUNT_NODE, 'mnt1b')   # the first mount's session is gone; a new one reads the file
             f = m.path / 'd' / 'f'
-        with open(f, 'r+b') as h:
-            h.seek(200000)
-            h.write(b'Z' * 60000)
-        assert f.stat().st_size == 260000
-        want = b'A' * 200000 + b'Z' * 60000
-        assert f.read_bytes() == want
-        print('step 4: file extended to 260000 bytes, reads back whole', flush=True)
+        ufd = None
+        if MODE == 'overwrite':
+            with open(f, 'r+b') as h:
+                h.seek(60000)
+                h.write(b'Y' * 100000)
+            want = b'A' * 60000 + b'Y' * 100000 + b'A' * 40000
+            assert f.read_bytes() == want
+            print('step 4: 100000 bytes inside the file overwritten, size unchanged, reads back whole', flush=True)
+        elif MODE == 'unflushed':
+            ufd = os.open(f, os.O_RDWR)
+            os.pwrite(ufd, b'Z' * 60000, 200000)   # no fsync, no close: the data is the caller's, still on this client
+            want = b'A' * 200000 + b'Z' * 60000
+            print('step 4: 60000 bytes written past the end, not flushed', flush=True)
+        else:
+            with open(f, 'r+b') as h:
+                h.seek(200000)
+                h.write(b'Z' * 60000)
+            assert f.stat().st_size == 260000
+            want = b'A' * 200000 + b'Z' * 60000
+            assert f.read_bytes() == want
+            print('step 4: file extended to 260000 bytes, reads back whole', flush=True)
         fd = os.open(fifo, os.O_WRONLY)
         os.close(fd)
         c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=')
+        fsync_err = None
+        if ufd is not None:
+            try:
+                os.fsync(ufd)
+            except OSError as e:
+                fsync_err = repr(e)
+            try:
+                os.close(ufd)
+            except OSError as e:
+                fsync_err = fsync_err or repr(e)
+            print(f'step 5: fsync after the late copy: {fsync_err or "ok"}', flush=True)
         m2 = k.Mount(c, MOUNT_NODE, 'fresh')
         q = m2.path / 'd' / 'f'
         sz, got = q.stat().st_size, q.read_bytes()
-        res = 'B' if got == want else 'A'
-        print(f'step 6: after the late copy: size {sz} (was 260000), bytes equal: {got == want}', flush=True)
-        print(f'K121 late truncate: RESULT {res} ' + ('(late copy refused)' if res == 'B' else '(REPRODUCED: acknowledged data lost)'), flush=True)
+        refused = re.search(r'truncate refused: (state moved|session not established)', c.last_run(HOLD_NODE))
+        if MODE != 'unflushed':
+            print(f'server log: {refused.group(0) if refused else "no truncate refusal line"}', flush=True)
+        res = 'B' if got == want and (refused or MODE == 'unflushed') else 'A'
+        if MODE == 'unflushed':
+            # a truncate that ran first and then the write is a valid order; so is an fsync error; a silent mix is not
+            after = b'A' * 50000 + b'\0' * 150000 + b'Z' * 60000
+            if got == want or fsync_err:
+                res = 'B'
+            elif got == after:
+                res = 'C'   # the late copy ran: it cut the old bytes; the caller's unflushed write came after it
+            else:
+                res = 'A'
+        print(f'step 6: after the late copy: size {sz} (was {len(want)}), bytes equal: {got == want}', flush=True)
+        print(f'K121 late truncate: RESULT {res} ' + {'B': '(late copy refused, or the fsync failed)', 'C': '(late copy APPLIED after its error: it cut bytes 50000-200000; the unflushed write survived)'}.get(res, '(REPRODUCED: acknowledged data lost)'), flush=True)
     finally:
         for p in c.procs.values():
             if p.poll() is None:
@@ -127,7 +177,7 @@ def main():
             subprocess.run(['rm', '-rf', str(work)])
         else:
             print(f'kept {work}', flush=True)
-    return 0 if res == 'B' else 1
+    return 0 if res == 'B' else 1   # C and A both fail
 
 
 if __name__ == '__main__':

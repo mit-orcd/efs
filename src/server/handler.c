@@ -1127,10 +1127,13 @@ void server_handle_conn(struct efs_conn *conn)
                            payload_len >= sizeof(struct efs_msg_inode_setattr)) {
                     struct efs_msg_inode_setattr *req = payload;
                     struct efs_opid_req q;
+                    struct efs_meta_trunc_expect ex = {req->expect_revision,
+                                                       req->expect_epoch,
+                                                       req->expect_size};
                     server_raft_host_setattr(req->ino, req->mask, req->mode,
                                               req->uid, req->gid, req->size,
                                               req->mtime, req->mtime_nsec,
-                                              req->atime, req->atime_nsec,
+                                              req->atime, req->atime_nsec, &ex,
                                               dirop_opid(payload, payload_len,
                                                          sizeof(*req), &q),
                                               &r);

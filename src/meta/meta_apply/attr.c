@@ -37,6 +37,13 @@ int efs_meta_apply_getattr(struct efs_kv *kv, efs_ino_t ino,
                            efs_txn_coord_fn coord, void *ctx,
                            struct efs_meta_stat *out)
 {
+    return efs_meta_apply_getattr_rev(kv, ino, coord, ctx, out, NULL);
+}
+
+int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
+                               efs_txn_coord_fn coord, void *ctx,
+                               struct efs_meta_stat *out, uint64_t *revision)
+{
     uint64_t seq1[EFS_META_LANES], seq2[EFS_META_LANES];
     uint8_t lanes[EFS_META_LANES];
     uint32_t tries;
@@ -180,6 +187,16 @@ int efs_meta_apply_getattr(struct efs_kv *kv, efs_ino_t ino,
                 size = cur.frontier;
         }
 
+        if (revision) {
+            /* K121: lane seq only grows and the lane set only grows while the
+             * generation lives, so this sum moves with every publication,
+             * lane fence and lane stamp. +1: zero means "unknown". */
+            uint64_t sum = 1;
+
+            for (i = 0; i < nl; i++)
+                sum += seq1[i];
+            *revision = sum ? sum : 1;
+        }
         memset(out, 0, sizeof(*out));
         out->ino = row.ino;
         out->generation = row.generation;
