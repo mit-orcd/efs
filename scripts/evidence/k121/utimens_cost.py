@@ -46,12 +46,21 @@ def make_file(base, n):
     return f
 
 
-def utimens_loop(path, calls):
+def utimens_loop(path, calls, errors=None):
+    """Latencies in ms of the calls that returned; a failed call is counted in `errors` (a dict) when given."""
     out = []
     base = time.time_ns()
     for i in range(calls):
         t0 = time.perf_counter_ns()
-        os.utime(path, ns=(base + i, base + 2 * i))
+        try:
+            os.utime(path, ns=(base + i, base + 2 * i))
+        except OSError as e:
+            if errors is None:
+                raise
+            errors['count'] = errors.get('count', 0) + 1
+            errors['first'] = errors.get('first') or repr(e)
+            errors['longest_failed_ms'] = round(max(errors.get('longest_failed_ms', 0), (time.perf_counter_ns() - t0) / 1e6), 1)
+            continue
         out.append((time.perf_counter_ns() - t0) / 1e6)
     return out
 
@@ -72,7 +81,7 @@ def ftruncate_loop(path, calls):
 
 def commits(c, node):
     rc, out = k.mgmt(c.env, 'raft-status', c.ep(node))
-    got = {int(g): int(x) for g, x in re.findall(r'group (\d+) hosted=\d+ role=leader .*? commit=(\d+)', out)}
+    got = {int(g): int(x) for g, x in re.findall(r'group (\d+) hosted=\d+ role=LEADER .*? commit=(\d+)', out)}
     return got
 
 
@@ -170,7 +179,9 @@ def main():
                 t0 = time.monotonic()
                 th.start()
                 if label == 'with_utimens':
-                    row['utimens_during_writer'] = stats(utimens_loop(files[n], a.calls))
+                    err = {}
+                    row['utimens_during_writer'] = stats(utimens_loop(files[n], a.calls, err) or [0.0])
+                    row['utimens_errors'] = err or {'count': 0}
                 else:
                     stop.wait(row['with_utimens']['wall_s'])
                 stop.set()
