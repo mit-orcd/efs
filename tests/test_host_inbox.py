@@ -13,6 +13,7 @@ assert 'poll(&pfd, 1, host_pump_poll_timeout(h))' in s
 # K119: a group goes live only after the durable import mark was read.
 att=s.index('static int attach_replica(');att=s[att:s.index('\n}\n',att)]
 assert att.index('efs_raft_restore_applied(')<att.index('snap_import_mark_load(')<att.index('host_publish_view('),'attach_replica must load the import mark before the group goes live'
+assert 'recovered=snap_import_mark_load(h,&h->g[gi]);\n        if (recovered!=EFS_OK) return recovered;' in att,'attach_replica must return a failed mark load'
 
 code=r'''
 #include <assert.h>

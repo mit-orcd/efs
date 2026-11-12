@@ -31,10 +31,25 @@ int __wrap_efs_raft_snap_imported(struct efs_raft *r, uint64_t incl, uint64_t te
 /* K119: the n-th efs_kv_lsm_sync_now since sync_calls was zeroed fails (the
  * mark's sync is call 1, the final sync of a one-step import is call 2). */
 static int sync_calls, sync_fail_at;
+static const struct efs_kv_ops *lsm_ops_real;  /* set while a test swaps the vtable */
 int __real_efs_kv_lsm_sync_now(struct efs_kv *);
 int __wrap_efs_kv_lsm_sync_now(struct efs_kv *kv)
 {
     sync_calls++;
+    if (lsm_ops_real && kv->ops != lsm_ops_real) {
+        /* A test swapped the vtable to fail one call: efs_kv_lsm_sync_now
+         * would return OK without touching the WAL. Run the real sync under
+         * the real vtable, so "synced" means the WAL was synced. */
+        const struct efs_kv_ops *cur = kv->ops;
+        int rc;
+
+        if (obs_h && sync_calls == 1)
+            mark_at_sync1 = mark_present_h(obs_h, 0);
+        kv->ops = lsm_ops_real;
+        rc = sync_fail_at && sync_calls == sync_fail_at ? EFS_ERR_IO : __real_efs_kv_lsm_sync_now(kv);
+        kv->ops = cur;
+        return rc;
+    }
     if (obs_h && sync_calls == 1)
         mark_at_sync1 = mark_present_h(obs_h, 0);
     if (sync_fail_at && sync_calls == sync_fail_at)
@@ -610,11 +625,13 @@ static void test_unreadable_mark_is_written(void)
     bad = *good;
     bad.get = bad_get;
     f.h->kv->ops = &bad;
+    lsm_ops_real = good;     /* the wrapped sync runs the real WAL sync */
     sync_calls = 0;
+    resync_calls = 0;
     CHECK(snap_import_mark_load(f.h, g) == EFS_OK, "load survives an unreadable mark");
     f.h->kv->ops = good;
-    CHECK(g->import_dirty && mark_present(&f, 0) && sync_calls >= 1,
-          "dirty, and the mark is in the store and was synced");
+    CHECK(g->import_dirty && mark_present(&f, 0) && sync_calls >= 1 && resync_calls == 1,
+          "dirty, resync requested, and the mark is in the store after a real WAL sync");
     CHECK(send_chunk(&f) == EFS_ERR_BUSY, "an image is accepted");
     host_snap_import_pass(f.h);
     imported_calls = 0; step_calls = 0; sync_calls = 0;
@@ -626,11 +643,82 @@ static void test_unreadable_mark_is_written(void)
     CHECK(imported_calls == 1 && !g->import_dirty && !mark_present(&f, 0) &&
           strstr(line, "could not be removed") == NULL,
           "install clears mark and flag, no 'mark could not be removed'");
-    /* an attach whose mark cannot be written fails */
+    /* an attach whose mark cannot be written fails, and never deletes a mark
+     * that exists but could not be read */
+    {
+        uint8_t key[7], one = 1;
+
+        host_import_mark_key(0, key);
+        CHECK(efs_kv_put(f.h->kv, key, sizeof(key), &one, 1) == EFS_OK, "plant the mark");
+    }
     bad.put = bad_put;
     f.h->kv->ops = &bad;
+    resync_calls = 0;
     CHECK(snap_import_mark_load(f.h, g) != EFS_OK, "unreadable mark and unwritable: attach fails");
     f.h->kv->ops = good;
+    lsm_ops_real = NULL;
+    CHECK(mark_present(&f, 0), "the unreadable mark is still in the store");
+    CHECK(g->import_dirty && resync_calls == 1, "dirty with the resync already requested");
+    fixture_free(&f);
+}
+
+/* K119 round 5 (2a, 2b): dirty with no mark on disk (whatever caused it) must
+ * not let a batch run unmarked. */
+static void test_dirty_without_mark_marks_before_first_batch(void)
+{
+    struct fixture f;
+    struct host_group *g;
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
+    CHECK(!mark_present(&f, 0), "dirty, no mark in the store");
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "an image is accepted");
+    host_snap_import_pass(f.h);
+    /* (b) the mark's sync fails: no step runs, the member stays dirty */
+    sync_calls = 0; sync_fail_at = 1; step_calls = 0; resync_calls = 0;
+    host_snap_import_pump(f.h);
+    sync_fail_at = 0;
+    CHECK(step_calls == 0 && !converged(&f), "mark set failed: no batch written");
+    CHECK(g->import_dirty, "still dirty");
+    host_snap_import_pump(f.h);     /* reports the failure */
+    CHECK(resync_calls == 1, "the dirty member asks for an image");
+    /* (a) a new image: the mark is in the store at the first sync and the
+     * first step; the install ends clean with no resync */
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "an image is accepted again");
+    host_snap_import_pass(f.h);
+    imported_calls = 0; step_calls = 0; sync_calls = 0; resync_calls = 0;
+    obs_h = f.h;
+    mark_at_sync1 = mark_at_step1 = -1;
+    pump_until_installed(&f, 64);
+    obs_h = NULL;
+    CHECK(mark_at_sync1 == 1 && mark_at_step1 == 1,
+          "the mark is in the store at the first sync and at the first step");
+    CHECK(imported_calls == 1 && converged(&f) && !g->import_dirty && !mark_present(&f, 0) &&
+          resync_calls == 0, "install ends clean, no resync");
+    fixture_free(&f);
+}
+
+/* K119 round 5 (2): the settle's delete of an already absent mark counts as
+ * cleared: no 'could not be removed' line, no resync. */
+static void test_settle_absent_mark_is_cleared(void)
+{
+    struct fixture f;
+    struct host_group *g;
+    
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
+    g->import_settle = 1;
+    g->import_settle_incl = INCL;
+    resync_calls = 0;
+    CHECK(snap_import_settle(f.h, g, 1, EFS_OK) == 1 && !g->import_dirty && resync_calls == 0,
+          "absent mark: cleared, no resync");
     fixture_free(&f);
 }
 
@@ -666,7 +754,7 @@ static void test_prewrite_fail_after_installed_settle(void)
 {
     struct fixture f;
     struct host_group *g;
-    char line[2048];
+    char line[2048], line2[2048];
 
     fixture_make(&f);
     g = &f.h->g[0];
@@ -681,11 +769,11 @@ static void test_prewrite_fail_after_installed_settle(void)
     stub_snap_index = INCL;
     resync_calls = 0;
     pump_captured(f.h, line, sizeof(line));
-    pump_captured(f.h, line, sizeof(line));
+    pump_captured(f.h, line2, sizeof(line2));
     stub_snap_index = 0;
     CHECK(resync_calls == 0 && !g->import_dirty && !mark_present(&f, 0) &&
-          strstr(line, "store changed") == NULL,
-          "no resync, mark cleared, nothing called a changed store");
+          strstr(line, "store changed") == NULL && strstr(line2, "store changed") == NULL,
+          "no resync, mark cleared, no cycle called a changed store");
     fixture_free(&f);
 }
 
@@ -770,6 +858,8 @@ int main(void)
     test_retry_completion_settles(INCL - 1, 0);
     test_stale_settle_cannot_clear_mixed_store();
     test_unreadable_mark_is_written();
+    test_dirty_without_mark_marks_before_first_batch();
+    test_settle_absent_mark_is_cleared();
     test_poll_settles_before_next_import_writes();
     test_prewrite_fail_after_installed_settle();
     test_query_capable_refuses_dirty();

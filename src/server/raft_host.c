@@ -289,6 +289,7 @@ struct host_group {
      * is set again at startup when the mark is found. import_failed hands a
      * failure to the pump once (log, resync request if dirty). */
     int import_dirty;
+    uint64_t import_marked_gen; /* import_gen whose first batch found the mark synced */
     int import_settle;       /* snap_mu: a finished import awaits its install check */
     uint64_t import_settle_incl;
     int import_failed;
@@ -3835,8 +3836,8 @@ static int snap_import_mark_set(struct efs_raft_host *h, struct host_group *g)
     rc = efs_kv_put(h->kv, key, sizeof(key), &one, 1);
     if (rc == EFS_OK)
         rc = efs_kv_lsm_sync_now(h->kv);
-    if (rc != EFS_OK)
-        (void)efs_kv_del(h->kv, key, sizeof(key)); /* best effort: none left unsynced */
+    /* Never deletes: on a failure the mark may exist (unreadable at attach,
+     * or rewritten); the caller that knows the store was clean cleans up. */
     return rc;
 }
 
@@ -3849,7 +3850,9 @@ static int snap_import_mark_clear(struct efs_raft_host *h, struct host_group *g)
 
     host_import_mark_key(g->group, key);
     rc = efs_kv_del(h->kv, key, sizeof(key));
-    if (rc == EFS_OK || rc == EFS_ERR_NOT_FOUND)
+    if (rc == EFS_ERR_NOT_FOUND)
+        rc = EFS_OK;    /* already gone: cleared */
+    if (rc == EFS_OK)
         __atomic_store_n(&g->import_dirty, 0, __ATOMIC_RELEASE);
     return rc;
 }
@@ -3866,19 +3869,19 @@ static int snap_import_mark_load(struct efs_raft_host *h, struct host_group *g)
     rc = efs_kv_get(h->kv, key, sizeof(key), v, &vl);
     if (rc == EFS_ERR_NOT_FOUND)
         return EFS_OK;
-    /* Unreadable mark: unknown, so treated as present (fail closed). Dirty
-     * skips the mark write of the next import, so the mark must exist on disk
-     * now; if it cannot be written the attach fails. */
+    /* Unreadable mark: unknown, so treated as present (fail closed). */
     __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
     efs_telemetry_log(0, "raft-snap: group=%u %s: store may be partly at an "
             "image, waiting for a new one\n", g->group, rc == EFS_OK ?
             "an import was cut off" : "the import mark could not be read");
-    if (rc != EFS_OK) {
-        rc = snap_import_mark_set(h, g);
-        if (rc != EFS_OK)
-            return rc;
-    }
+    /* Unreadable: write the mark (the next import also writes it before its
+     * first batch, so a failure here is not the only guard). A failure leaves
+     * the group dirty with the resync requested: the runtime callers of
+     * attach_replica neither detach nor retry, so the image that repairs it
+     * must already be asked for. The existing mark, if any, is never deleted. */
     (void)efs_raft_request_resync(g->r);
+    if (rc != EFS_OK)
+        return snap_import_mark_set(h, g);
     return EFS_OK;
 }
 
@@ -3974,12 +3977,25 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
         __atomic_store_n(&h->snap_batch, 1, __ATOMIC_RELEASE);
         step_t0 = now_us_();
         *rc = EFS_OK;
-        if (!__atomic_load_n(&g->import_dirty, __ATOMIC_ACQUIRE)) {
-            /* No batch before the mark is durable. */
+        if (g->import_marked_gen != g->import_gen) {
+            /* No batch before the mark is durable, whether or not the member
+             * is already dirty: a dirty flag with no mark on disk (an
+             * unreadable mark at attach) must not let a batch run unmarked.
+             * An existing mark is rewritten: idempotent, one sync per import. */
+            int was_dirty = __atomic_load_n(&g->import_dirty, __ATOMIC_ACQUIRE);
+
             *rc = snap_import_mark_set(h, g);
             mark_failed = *rc != EFS_OK;
-            if (!mark_failed)
+            if (!mark_failed) {
+                g->import_marked_gen = g->import_gen;
                 __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
+            } else if (!was_dirty) {
+                uint8_t key[7];
+
+                /* A clean store: no mark may be left unsynced behind. */
+                host_import_mark_key(g->group, key);
+                (void)efs_kv_del(h->kv, key, sizeof(key));
+            }
         }
         if (*rc == EFS_OK)
             *rc = efs_kv_import_step(im, &done);
