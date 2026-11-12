@@ -68,21 +68,26 @@ def main():
             except OSError as e:
                 res['rc'] = f'errno {e.errno}'
 
-        # 1. hold the first REPORT, stop the member so the repeats fail
-        hold.write_text(f"{L['report']} -1 0 {fifo_r}\n")
+        # 1. hold the first REPORT and every repeat of it, so that the client's close fails
+        rpat = r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % L['report']
+        held = 0
         r1 = {}
         t = threading.Thread(target=writer, args=(old, r1))
+        hold.write_text(f"{L['report']} -1 0 {fifo_r}\n")
         t.start()
-        c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % L['report'])
-        c.procs[HOLD_NODE].send_signal(signal.SIGSTOP)
-        try:
-            t.join(timeout=90 * k.SLOW)
-        finally:
-            c.procs[HOLD_NODE].send_signal(signal.SIGCONT)
+        while True:
+            try:
+                c.wait_log(HOLD_NODE, '(?s)' + '.*'.join([rpat] * (held + 1)), timeout=40)
+            except AssertionError:
+                if not t.is_alive():
+                    break  # no further repeat came: the close has given up
+                raise
+            held += 1
+            hold.write_text(f"{L['report']} -1 0 {fifo_r}\n")  # the next repeat is held too
+        t.join(timeout=90 * k.SLOW)
         assert not t.is_alive(), 'the first close did not return'
-        print(f"first write+close returned: {r1['rc']}", flush=True)
-        k.place_leaders(c, HOLD_NODE, groups=(0, 2), timeout=30)
-
+        print(f"first write+close returned: {r1['rc']}; {held} REPORT copies held", flush=True)
+        reader = os.open(fifo_r, os.O_WRONLY)  # held until the late copies are to run
         # 2. rewrite the chunk; hold the settle of T1
         hold.write_text(f"{L['mkfs']} 1 {L['settle']} {fifo_s}\n")
         r2 = {}
@@ -96,9 +101,8 @@ def main():
         print(f"second write+close ok; fresh mount before the late copy reads {before[:1]!r}*{len(before)}", flush=True)
 
         # 3. the late first copy runs, T1 is still ADMITTED; then the settle
-        fd = os.open(fifo_r, os.O_WRONLY)
-        os.close(fd)
-        c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % L['report'])
+        c.wait_log(HOLD_NODE, '(?s)' + '.*'.join([r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % L['report']] * held))
+        os.close(reader)
         fd = os.open(fifo_s, os.O_WRONLY)
         os.close(fd)
         c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % L['mkfs'])
