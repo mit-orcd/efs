@@ -3649,6 +3649,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         struct efs_kv_item cursor={EFS_KV_PUT,key,sizeof(key),value,sizeof(value)};
         int committed=efs_kv_lsm_apply_end(h->kv,ret==EFS_OK?&cursor:NULL);
         if (committed!=EFS_OK) ret=rc=committed;
+        if (ret!=EFS_OK) efs_meta_gc_pending_apply_abort();
     }
     /* A successful CREATE/APPEND means this replica's KV has the row.
      * Re-enable campaign so one hollow apply cannot leave the group with

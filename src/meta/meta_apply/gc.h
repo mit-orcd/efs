@@ -15,10 +15,11 @@
  *   from one prefix count (process start, snapshot import). While unknown,
  *   inserts accumulate and removals are dropped, so a count can only
  *   overshoot; a derive that finds the prefix empty clamps it to zero. A
- *   note is process-visible even while its row is only staged, and survives
- *   an aborted KV scope. GC inserts are noted at queue time (including dry
+ *   note is process-visible even while its row is only staged. The host
+ *   invalidates both hints after an aborted scope, cancelling any concurrent
+ *   derive. GC inserts are noted at queue time (including dry
  *   PREPARE); other notes follow a successful batch, which may only stage.
- *   Known-count lowers can therefore undercount after abort; see
+ *   Known-count lowers can lead the committed rows until scope end; see
  *   docs/how-it-works/apply-visibility.md.
  *
  * Locks: gc_wm_mu and dg_wm_mu are leaf mutexes, never held across a KV call

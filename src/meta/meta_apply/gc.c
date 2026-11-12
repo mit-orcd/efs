@@ -70,6 +70,9 @@ static int64_t gc_wm_pending[GC_WM_ANCHOR_MAX + 1];
 static int64_t gc_wm_pos[GC_WM_ANCHOR_MAX + 1];
 static int64_t gc_wm_cur[GC_WM_ANCHOR_MAX + 1];
 static int gc_wm_known[GC_WM_ANCHOR_MAX + 1];
+/* One derive thread: abort cancels its in-flight committed-table scan. */
+static int gc_wm_deriving[GC_WM_ANCHOR_MAX + 1];
+static int gc_wm_derive_cancelled[GC_WM_ANCHOR_MAX + 1];
 
 void efs_meta_gc_pending_note(uint32_t anchor, int delta)
 {
@@ -110,6 +113,8 @@ void efs_meta_gc_pending_begin(uint32_t anchor)
     if (anchor == 0 || anchor > GC_WM_ANCHOR_MAX)
         return;
     pthread_mutex_lock(&gc_wm_mu);
+    gc_wm_deriving[anchor] = 1;
+    gc_wm_derive_cancelled[anchor] = 0;
     if (!gc_wm_known[anchor])
         gc_wm_pos[anchor] = gc_wm_cur[anchor];
     pthread_mutex_unlock(&gc_wm_mu);
@@ -132,6 +137,11 @@ void efs_meta_gc_pending_derived(uint32_t anchor, uint64_t n)
     if (anchor == 0 || anchor > GC_WM_ANCHOR_MAX)
         return;
     pthread_mutex_lock(&gc_wm_mu);
+    gc_wm_deriving[anchor] = 0;
+    if (gc_wm_derive_cancelled[anchor]) {
+        pthread_mutex_unlock(&gc_wm_mu);
+        return; /* A fresh begin/scan is required after an aborted apply. */
+    }
     gc_wm_pending[anchor] = (int64_t)n + gc_wm_pos[anchor];
     gc_wm_pos[anchor] = 0;
     gc_wm_known[anchor] = 1;
@@ -143,6 +153,7 @@ void efs_meta_gc_pending_invalidate(uint32_t anchor)
     if (anchor == 0 || anchor > GC_WM_ANCHOR_MAX)
         return;
     pthread_mutex_lock(&gc_wm_mu);
+    gc_wm_derive_cancelled[anchor] = gc_wm_deriving[anchor];
     gc_wm_known[anchor] = 0;
     gc_wm_pending[anchor] = 0;
     gc_wm_pos[anchor] = 0;
@@ -216,6 +227,8 @@ static int64_t dg_wm_count[GC_WM_ANCHOR_MAX + 1];
 static int64_t dg_wm_pos[GC_WM_ANCHOR_MAX + 1];
 static int64_t dg_wm_cur[GC_WM_ANCHOR_MAX + 1]; /* marks of the latest apply */
 static int dg_wm_known[GC_WM_ANCHOR_MAX + 1];
+static int dg_wm_deriving[GC_WM_ANCHOR_MAX + 1];
+static int dg_wm_derive_cancelled[GC_WM_ANCHOR_MAX + 1];
 
 static void degraded_apply_start(void)
 {
@@ -257,6 +270,11 @@ void efs_meta_degraded_count_derived(uint32_t anchor, uint64_t n)
     if (anchor == 0 || anchor > GC_WM_ANCHOR_MAX)
         return;
     pthread_mutex_lock(&dg_wm_mu);
+    dg_wm_deriving[anchor] = 0;
+    if (dg_wm_derive_cancelled[anchor]) {
+        pthread_mutex_unlock(&dg_wm_mu);
+        return;
+    }
     dg_wm_count[anchor] = (int64_t)n + dg_wm_pos[anchor];
     dg_wm_pos[anchor] = 0;
     dg_wm_known[anchor] = 1;
@@ -275,6 +293,8 @@ void efs_meta_degraded_count_begin(uint32_t anchor)
     if (anchor == 0 || anchor > GC_WM_ANCHOR_MAX)
         return;
     pthread_mutex_lock(&dg_wm_mu);
+    dg_wm_deriving[anchor] = 1;
+    dg_wm_derive_cancelled[anchor] = 0;
     if (!dg_wm_known[anchor])
         dg_wm_pos[anchor] = dg_wm_cur[anchor];
     pthread_mutex_unlock(&dg_wm_mu);
@@ -285,6 +305,7 @@ void efs_meta_degraded_count_invalidate(uint32_t anchor)
     if (anchor == 0 || anchor > GC_WM_ANCHOR_MAX)
         return;
     pthread_mutex_lock(&dg_wm_mu);
+    dg_wm_derive_cancelled[anchor] = dg_wm_deriving[anchor];
     dg_wm_known[anchor] = 0;
     dg_wm_count[anchor] = 0;
     dg_wm_pos[anchor] = 0;
@@ -304,6 +325,28 @@ int efs_meta_degraded_count_zero_if(uint32_t anchor, int64_t expect)
     }
     pthread_mutex_unlock(&dg_wm_mu);
     return ok;
+}
+
+/* KV rollback owns rows, not these process-visible hints. The host calls
+ * this after a failed/aborted scope, before the next serialized apply.
+ * Reversing deltas is unsafe: a concurrent derive may already have folded
+ * them. Forget both hints and cancel any scan that predates this reset. */
+void efs_meta_gc_pending_apply_abort(void)
+{
+    pthread_mutex_lock(&gc_wm_mu);
+    for (unsigned a = 1; a <= GC_WM_ANCHOR_MAX; a++) {
+        gc_wm_known[a] = 0;
+        gc_wm_pending[a] = gc_wm_pos[a] = gc_wm_cur[a] = 0;
+        if (gc_wm_deriving[a]) gc_wm_derive_cancelled[a] = 1;
+    }
+    pthread_mutex_unlock(&gc_wm_mu);
+    pthread_mutex_lock(&dg_wm_mu);
+    for (unsigned a = 1; a <= GC_WM_ANCHOR_MAX; a++) {
+        dg_wm_known[a] = 0;
+        dg_wm_count[a] = dg_wm_pos[a] = dg_wm_cur[a] = 0;
+        if (dg_wm_deriving[a]) dg_wm_derive_cancelled[a] = 1;
+    }
+    pthread_mutex_unlock(&dg_wm_mu);
 }
 
 void efs_meta_pack_degraded(uint8_t *p, const struct efs_meta_degraded *d)

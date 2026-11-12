@@ -1243,7 +1243,8 @@ int efs_meta_apply_gc_ack(struct efs_kv *kv, const struct efs_gc_ack_item *it,
  * is in-memory and starts unknown (-1 from peek): the GC thread derives
  * it once from a prefix scan (recovery, snapshot import) and the apply
  * keeps it in step from then on. Deltas while unknown accumulate so the
- * derive can fold them in; a drift is only ever upward (an extra bounded
+ * derive can fold them in. Notes can lead staged rows; abort invalidates
+ * both hints. After a successful apply, drift is upward (an extra bounded
  * scan), never below the live record count. */
 void efs_meta_gc_pending_note(uint32_t anchor, int delta);
 int64_t efs_meta_gc_pending_peek(uint32_t anchor);
@@ -1254,6 +1255,11 @@ void efs_meta_gc_pending_invalidate(uint32_t anchor);
  * writers lock; it also marks the apply for the degraded count's begin. */
 void efs_meta_gc_pending_begin(uint32_t anchor);
 void efs_meta_gc_pending_apply_start(void);
+/* After an LSM scope abort or failed commit, before the next apply: forget
+ * both hints and reject any in-flight derive. One thread owns each
+ * begin/scan/derived sequence; a cancelled derive requires a fresh begin.
+ * A command-level refusal committed with its cursor is not an abort. */
+void efs_meta_gc_pending_apply_abort(void);
 /* W154: degraded-mark count per anchor, same rules as the GC watermark
  * (-1 unknown; overshoots only; zero_if clamps after an empty scan). */
 int64_t efs_meta_degraded_count_peek(uint32_t anchor);
