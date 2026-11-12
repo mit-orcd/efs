@@ -778,20 +778,21 @@ static void test_append_idle(void)
     assert(last_close(42) && release_pending(42) == EFS_OK);
     assert(last_close(43) && release_pending(43) == EFS_OK);
 
-    /* An active writer is not idle: written 200 ms ago, its burst is 1.5 s old. */
+    /* An active writer is not idle: its burst is 1.1 s old (the write path
+     * publishes at 1 s) but its last write is 150 ms old. */
     assert(efs_open_acquire_fileid(44, 99) == EFS_OK);
-    assert(!efs_open_append_burst_note(44, 20000) && !efs_open_append_burst_note(44, 21300));
-    assert(!efs_open_append_idle_take(21500, 6, &ino));
-    assert(efs_open_append_idle_take(22300, 6, &ino) && ino == 44);
-    assert(!efs_open_append_burst_note(44, 22301)); /* a write after the pass's clock */
-    assert(!efs_open_append_idle_begin(44, 22300)); /* ... is not idle, whatever the take said */
-    assert(efs_open_append_idle_take(23301, 7, &ino) && ino == 44);
-    assert(efs_open_append_idle_begin(44, 23301));
-    efs_open_append_idle_done(44, EFS_OK, 1, 23400); /* queued bytes left: armed, a bound later */
-    assert(!efs_open_append_idle_take(24399, 8, &ino));
-    assert(efs_open_append_idle_take(24400, 8, &ino) && ino == 44);
-    assert(efs_open_append_idle_begin(44, 24400));
-    efs_open_append_idle_done(44, EFS_OK, 0, 24450);
+    assert(!efs_open_append_burst_note(44, 20000) && !efs_open_append_burst_note(44, 20950));
+    assert(!efs_open_append_idle_take(21100, 6, &ino));
+    assert(efs_open_append_idle_take(21950, 6, &ino) && ino == 44);
+    assert(!efs_open_append_burst_note(44, 21951)); /* a write after the pass's clock */
+    assert(!efs_open_append_idle_begin(44, 21950)); /* ... is not idle, whatever the take said */
+    assert(efs_open_append_idle_take(22951, 7, &ino) && ino == 44);
+    assert(efs_open_append_idle_begin(44, 22951));
+    efs_open_append_idle_done(44, EFS_OK, 1, 23000); /* queued bytes left: armed, a bound later */
+    assert(!efs_open_append_idle_take(23999, 8, &ino));
+    assert(efs_open_append_idle_take(24000, 8, &ino) && ino == 44);
+    assert(efs_open_append_idle_begin(44, 24000));
+    efs_open_append_idle_done(44, EFS_OK, 0, 24050);
     assert(!efs_open_append_idle_take(99999, 9, &ino));
     assert(last_close(44) && release_pending(44) == EFS_OK);
     assert(!efs_open_append_idle_take(99999, 10, &ino)); /* rows gone, list empty */
