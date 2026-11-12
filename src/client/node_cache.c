@@ -1019,18 +1019,9 @@ void efs_client_conn_drop(efs_node_id_t node_id, struct efs_conn *conn)
     int idx = node_index_for_id(node_id);
     if (idx < 0 || !conn)
         return;
+    efs_client_conn_drop_one(node_id, conn);
     int n = pool_size();
     pthread_mutex_lock(&g_client.conn_lock[idx]);
-    int s = slot_for_conn((uint32_t)idx, conn);
-    if (s >= 0) {
-        if (g_client.conn[idx][s])
-            efs_conn_destroy(g_client.conn[idx][s]);
-        g_client.conn[idx][s] = NULL;
-        g_client.conn_busy[idx][s] = 0;
-        g_client.conn_wait[idx][s] = 0;
-    } else {
-        efs_conn_destroy(conn);
-    }
     /* After efsd restart the whole idle pool for this peer is usually dead;
      * flush it so the next checkout opens fresh connections. */
     for (int i = 0; i < n; i++) {

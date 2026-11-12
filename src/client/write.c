@@ -3261,6 +3261,37 @@ static int put_reply_pollfds(const struct efs_conn *c, int w, int i,
     return npoll;
 }
 
+/* K106: the early end of a PUT attempt is logged at most once a second (the pattern of putid_miss_note). */
+static void put_early_exit_note(efs_ino_t ino, uint32_t ci, int acks, int owed)
+{
+    static uint64_t n, last_ms;
+    struct timespec ts;
+
+    uint64_t count = __sync_add_and_fetch(&n, 1);
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t now = (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull;
+    uint64_t previous = __sync_val_compare_and_swap(&last_ms, 0, 0);
+    if (now - previous < 1000ull || !__sync_bool_compare_and_swap(&last_ms, previous, now))
+        return;
+    fprintf(stderr, "put-early-exit ino=%llu ci=%u acks=%d owed=%d (n=%llu)\n",
+            (unsigned long long)ino, ci, acks, owed, (unsigned long long)count);
+}
+
+/* K106: replies received in this attempt (BUSY while a lane group changes leader, quota, stale, a lost
+ * conn) that are not acknowledgements: with two of them at most one acknowledgement is possible, so waiting
+ * for the third reply (the member may be halted) cannot reach a quorum. True ends the attempt; the caller
+ * retries with the same ticket after its pause. A slot never sent in this attempt is not a refusal, and one
+ * refusal still leaves two replies to wait for. Called after every harvest, before the loop can block. */
+static int put_attempt_futile(const int pending[EFS_NUM_FRAGMENTS], struct efs_conn *const conns[EFS_NUM_FRAGMENTS],
+                              int sent_n, int acks, int acks0, int *owed_out)
+{
+    int owed = 0;
+    for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
+        owed += pending[i] && conns[i];
+    *owed_out = owed;
+    return sent_n - owed - (acks - acks0) >= 2;
+}
+
 /* failed_out[i]=1 marks placement slots that need invalidate/retry, 2 a
  * slot this attempt could not send or finish (budget, backpressure, a
  * terminal ticket refusal), 3 a member that answered BUSY: alive, its
@@ -3423,7 +3454,7 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
     /* Poll for replies; return as soon as we have ≥2 acks so one dead peer
      * cannot serialize a full SO_RCVTIMEO wait. */
     /* K106: sent_n fragments went out in this attempt, acks0 acknowledgements came from earlier attempts. */
-    int early = 0, sent_n = 0, acks0 = acks;
+    int early = 0, sent_n = 0, acks0 = acks, owed = 0;
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
         sent_n += pending[i];
     while (acks < 2 && (int64_t)report_clock_ms() < deadline_ms) {
@@ -3468,17 +3499,10 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
         if (acks >= 2)
             break;
 
-        /* K106: replies received in this attempt (BUSY while a lane group changes leader, quota, stale,
-         * a lost conn) that are not acknowledgements: with two of them at most one acknowledgement is
-         * possible, so waiting for the third reply (the member may be halted) cannot reach a quorum. End the
-         * attempt; the caller retries with the same ticket after its pause. A slot never sent in this
-         * attempt is not a refusal, and one refusal still leaves two replies to wait for. */
-        int owed = 0;
-        for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
-            owed += pending[i] && conns[i];
-        if (sent_n - owed - (acks - acks0) >= 2) {
+        if (put_attempt_futile(pending, conns, sent_n, acks, acks0, &owed)) {
             early = 1;
-            fprintf(stderr, "put-early-exit ino=%llu ci=%u acks=%d owed=%d\n", (unsigned long long)ino, chunk_index, acks, owed);
+            if (owed)
+                put_early_exit_note(ino, chunk_index, acks, owed);
             break;
         }
 
@@ -3522,6 +3546,12 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
         }
         if (acks >= 2)
             break;
+        if (put_attempt_futile(pending, conns, sent_n, acks, acks0, &owed)) {
+            early = 1;
+            if (owed)
+                put_early_exit_note(ino, chunk_index, acks, owed);
+            break;
+        }
 
         struct pollfd pfds[2 * EFS_NUM_FRAGMENTS];
         int map[2 * EFS_NUM_FRAGMENTS];
@@ -3565,6 +3595,12 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
         }
         if (acks >= 2)
             break;
+        if (npoll && put_attempt_futile(pending, conns, sent_n, acks, acks0, &owed)) {
+            early = 1;
+            if (owed)
+                put_early_exit_note(ino, chunk_index, acks, owed);
+            break;
+        }
         if (npoll == 0)
             break;
 
@@ -3716,7 +3752,7 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
         if (acks < 2 && !early && !efs_client_rpc_past_deadline())
             efs_client_node_note_fail(nodes[i]);
         if (failed_out)
-            failed_out[i] = efs_client_rpc_past_deadline() ? 2 : 1;
+            failed_out[i] = early || efs_client_rpc_past_deadline() ? 2 : 1; /* early: abandoned, not a verdict on the peer */
         conns[i] = NULL;
         pending[i] = 0;
     }

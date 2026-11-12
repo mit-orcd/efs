@@ -8,7 +8,7 @@ conns of every waiter whose reply is not already readable, so their receive fail
 answered exchange leaves the wait alone. The stub declaration blocks on a semaphore the test releases, so no sleep
 and no polling: a missed cut hangs the waiter and the alarm fails the test. EFS_NODE_PROBE_MS is scaled to 40 ms
 and EFS_IO_TIMEOUT_MS to 300 ms.
-Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|ticket_halted|ticket_slow|ticket_src (one scenario each):
+Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|ticket_halted|ticket_slow|ticket_src|drop_one (one scenario each):
  halted   the peer sends nothing, its declaration is never answered: the waiter's conn is cut (a transport error);
  slow     the declaration is answered, the original reply comes later: not cut, completes, no node-waiter-cut line;
  two      two waiters on one node: one exchange runs, both get the verdict;
@@ -23,11 +23,12 @@ Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|tick
  ticket_halted  the PUT ticket exchange (rpc_put_ticket_exchange, inode_rpc.c) against a halted leader: the wait
           ends at the exchange verdict with a transport error, so the caller's re-pick of another voter runs (K106, batch R);
  ticket_slow    the same exchange against a slow live member: the declaration is answered, the wait goes on and the reply is read;
- ticket_src     rpc_put_ticket receives only through rpc_put_ticket_exchange (source check)."""
+ ticket_src     rpc_put_ticket receives only through rpc_put_ticket_exchange (source check);
+ drop_one       the real efs_client_conn_drop_one destroys only its conn and keeps the member's idle conns; efs_client_conn_drop flushes them (K106)."""
 from pathlib import Path
 import os,shlex,subprocess,sys,tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parent));from sanitize_env import cflags,wrap
-case=sys.argv[1];assert case in('halted','slow','two','noreply','deadline','race','gating','ticket_halted','ticket_slow','ticket_src'),case
+case=sys.argv[1];assert case in('halted','slow','two','noreply','deadline','race','gating','ticket_halted','ticket_slow','ticket_src','drop_one'),case
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read_text();r=(root/'src/client/inode_rpc.c').read_text()
 def cut(t,x,y):return t[t.index(x):t.index(y)]
 CC=shlex.split(os.environ.get('CC','cc'))
@@ -150,7 +151,7 @@ static void node_probe_maybe_start(int idx, int64_t now);
 #define EFS_NODE_ADMISSION_MS 5000
 #define EFS_NODE_DOWN_FAILS 4
 static int64_t monotonic_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (int64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
-'''+cut(s,'static int pool_size(void)','void efs_client_conn_init(void)')+cut(s,'#define EFS_CLIENT_CONN_IDLE_MS','/* K33 live client view')+s[a:b]+cut(s,'/* conn_wait: 0 no wait','void efs_client_conn_invalidate_node')+cut(s,'void efs_client_conn_await_reply(','static char g_shutdown_reason')+cut(r,'static int rpc_put_ticket_exchange(','/* probe_only 0: ADMIT')+r'''
+'''+cut(s,'static int pool_size(void)','void efs_client_conn_init(void)')+cut(s,'#define EFS_CLIENT_CONN_IDLE_MS','/* K33 live client view')+s[a:b]+cut(s,'/* conn_wait: 0 no wait','void efs_client_conn_invalidate_node')+cut(s,'void efs_client_conn_drop_one(','/* K106 (a): a request waiting')+cut(s,'void efs_client_conn_await_reply(','static char g_shutdown_reason')+cut(r,'static int rpc_put_ticket_exchange(','/* probe_only 0: ADMIT')+r'''
 struct W{struct efs_conn *c;int sv[2];int done;pthread_t t;};
 static void *waiter(void *p){struct W *w=p;efs_client_conn_await_reply(3,w->c);__atomic_store_n(&w->done,1,__ATOMIC_SEQ_CST);return NULL;}
 static int xrc;
@@ -168,6 +169,18 @@ int main(int argc,char **argv){
  for(int i=0;i<EFS_MAX_NODES;i++){pthread_mutex_init(&g_client.conn_lock[i],NULL);pthread_cond_init(&g_client.conn_cv[i],NULL);g_client.node_probe_fd[i]=-1;}
  strcpy(g_client.nodes[0].addr,"10.0.0.2");g_client.nodes[0].port=1234;g_client.nodes[0].id=3;g_client.node_count=1;
  char x;struct W w[2];reset();
+ if(!strcmp(which,"drop_one")){
+  /* Two idle conns and a busy one (the unanswered request) of one member: drop_one destroys the busy one only; drop flushes the idle ones too. */
+  struct efs_conn *c[3];for(int i=0;i<3;i++){c[i]=calloc(1,sizeof(*c[i]));g_client.conn[0][i]=c[i];}
+  g_client.conn_busy[0][2]=1;destroyed=0;
+  efs_client_conn_drop_one(3,c[2]);
+  assert(destroyed==1&&g_client.conn[0][0]==c[0]&&g_client.conn[0][1]==c[1]&&!g_client.conn[0][2]&&!g_client.conn_busy[0][2]);
+  g_client.conn[0][2]=c[2];g_client.conn_busy[0][2]=1;destroyed=0;
+  efs_client_conn_drop(3,c[2]);
+  assert(destroyed==3&&!g_client.conn[0][0]&&!g_client.conn[0][1]&&!g_client.conn[0][2]);
+  for(int i=0;i<3;i++)free(c[i]);
+  puts("client waiter cut: scenario PASS");return 0;
+ }
  if(!strcmp(which,"ticket_halted")){
   /* The ticket exchange against a halted leader: the request is sent, no reply ever comes and the declaration is
    * not answered. The wait ends at the verdict with a transport error, so the caller's loop re-picks another voter. */
