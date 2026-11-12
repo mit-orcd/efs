@@ -101,6 +101,7 @@ tests/test_store_durability
 tests/test_verification_matrix
 tests/test_append_receipt
 tests/test_put_ticket
+tests/test_k122_late_report
 tests/test_store_gc
 tests/test_reclaim
 tests/test_kv_snapshot_tail

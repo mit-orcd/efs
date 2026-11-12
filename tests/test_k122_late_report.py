@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""K122 live: a late first copy of a REPORT publishes an older object over a newer one while the old PUT ticket is not
-settled. This test is expected to FAIL while K122 is open (it is not in the Makefile).
+"""K122 live: a late first copy of a REPORT must not publish an older object over a newer one while the old PUT ticket
+is not settled (the apply refuses it: chunk image_stamp > ticket admit_stamp).
 
 Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), one efs-fuse mount on node 1, both Raft groups led by
 node 3. Node 3 holds requests with EFS_FAULT_HOLD_REQUEST_FILE (a fifo the test opens when it wants the request to run; the
@@ -13,7 +13,7 @@ file is read again for every request, so the test arms two holds one after the o
      'done' on the client; its SETTLE (RAFT_MKFS, command byte SETTLE) is held on node 3 by the second hold, so T1 stays
      ADMITTED on the server. This replaces the 250 ms race window by an event, no sleep.
   3. The held first REPORT copy is released and its dispatch awaited; then the held SETTLE is released.
-  4. The file is read through a fresh mount. RESULT A (reproduced): the old bytes. RESULT B: the new bytes stand.
+  4. The file is read through a fresh mount. PASS: the new bytes stand. FAIL (the K122 defect): the old bytes.
 Modes (argument): none = the above; control = the settle runs before the late copy; two = the newer object comes from a
 second client (another mount on node 2) and T1 is never settled (client A is stuck); delta = the first object is a span
 ([0,4096) of an existing chunk) and the newer one a whole-chunk image; two-delta = both. (K122_KEEP=1 keeps the run dir.)"""
@@ -147,7 +147,7 @@ def main():
         kind = 'NEW' if after == new else 'OLD' if after == old or after == old + new[SP:] else 'MIX'
         print(f"fresh mount after the late copy reads {after[:1]!r}*{len(after)} -> {kind}", flush=True)
         result = kind
-        assert after == new, f'K122 REPRODUCED: the file reads {kind} bytes after the late first REPORT'
+        assert after == new, f'K122: the file reads {kind} bytes after the late first REPORT'
         print('K122 live: the newer object stands PASS', flush=True)
     finally:
         for p in c.procs.values():
