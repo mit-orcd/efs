@@ -7848,6 +7848,10 @@ int main(int argc, char **argv)
         g_used[1] = 1;
         test_k121_window_open();
     }
+    if (g_argc == 2 && !strcmp(g_argv[1], "test_k121_append_completion_open")) {
+        g_used[1] = 1;
+        test_k121_append_completion_open();
+    }
     RUN(test_lane_adoption);
     RUN(test_reaped_sweep_no_gc);
     RUN(test_reap_cleanup_deferred);
