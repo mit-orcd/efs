@@ -76,6 +76,16 @@
  *       publication: on EFS_OK the burst age restarts at done_ms and a
  *       100 ms handoff window opens for a competing client; on failure
  *       the burst is left full so the next write publishes again.
+ *   efs_open_append_idle_take(now, *ino)   idle publication (K129): 1 and
+ *       the inode of a row whose unpublished append ownership is at least
+ *       one second old and not being published (the row is marked
+ *       publishing and rotated behind the others), else 0. Visits only
+ *       the append-active list, never the table.
+ *   efs_open_append_idle_done(ino, rc, more, done_ms)   end that
+ *       publication: more=0 empties the burst and opens the handoff
+ *       window; more=1 (a write holds the stripe) leaves it for the next
+ *       pass; rc != EFS_OK keeps the burst full and ages it again from
+ *       done_ms.
  *   wb_lock_budget(mu)   lock mu within the caller's RPC deadline:
  *       EFS_ERR_BUSY past it, EFS_ERR_IO on a lock error.
  *   efs_fuse_open_ino and efs_fuse_read_ino return a negative errno:
@@ -97,6 +107,8 @@ unsigned efs_open_retained(void);
 uint64_t efs_open_append_handoff(efs_ino_t ino, int *publishing);
 int efs_open_append_burst_note(efs_ino_t ino, uint64_t now);
 void efs_open_append_burst_published(efs_ino_t ino, int rc, uint64_t done_ms);
+int efs_open_append_idle_take(uint64_t now, efs_ino_t *ino);
+void efs_open_append_idle_done(efs_ino_t ino, int rc, int more, uint64_t done_ms);
 int wb_lock_budget(pthread_mutex_t *mu);
 int efs_open_acquire_fileid(efs_ino_t ino, uint64_t create_generation);
 int efs_open_acquire_created(efs_ino_t ino, uint64_t generation,

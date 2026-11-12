@@ -1044,8 +1044,17 @@ buffer before reserving), so a short append arises only from failure. Every
 reservation resolves: COMPLETED, ABORTED_HOLE (a live client's failed
 append, which it commits itself), or FENCED_HOLE (session fencing, the
 backstop). The visible frontier advances over contiguous *resolved*
-reservations; data movement is parallel. **Sub-chunk writes** use generation
-CAS; disjoint ranges both land (I12), and pay RMW amplification by design.
+reservations; data movement is parallel. A reservation resolves only when
+its owner publishes the bytes, and the server refuses another client's
+reserve while any OPEN row stands, so an owner must not keep unpublished
+append bytes without writing (K129): its lease retry worker publishes them
+once they are one second old (`append_publish_idle`, at most 8 inodes per
+100 ms pass, no new thread or timer), and a healthy cluster therefore
+answers a peer's append within that second, the 100 ms pass, one pass
+deadline of 1 s and one reserve retry pause. A client that dies with OPEN
+rows still waits for the session fence; that bound is open. **Sub-chunk
+writes** use generation CAS; disjoint ranges both land (I12), and pay RMW
+amplification by design.
 
 **One write syscall publishes atomically** via a §7.2 transaction (I24).
 The host may publish several such writes of one file, reported together, as

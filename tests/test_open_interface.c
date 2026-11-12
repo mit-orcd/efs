@@ -162,6 +162,7 @@ uint64_t efs_client_map_clock(void) { return 1; }
 void efs_client_map_install(efs_ino_t i, const struct efs_chunk_rec *r, uint32_t n, uint64_t u) { (void)i; (void)r; (void)n; (void)u; }
 void efs_client_prefetch_open(efs_ino_t i, uint64_t s) { (void)i; (void)s; }
 int efs_client_read(efs_ino_t ino, uint64_t off, size_t size, char *buf, size_t *out) { (void)ino; (void)off; (void)size; (void)buf; *out = 0; return EFS_OK; }
+void append_publish_idle(void) {}
 void efs_client_stage_pin(efs_ino_t ino) { (void)ino; }
 void efs_client_stage_unpin(efs_ino_t ino) { (void)ino; }
 int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *out) { (void)ino; (void)out; return EFS_OK; }
@@ -740,6 +741,38 @@ static void test_append_burst(void)
     assert(last_close(42) && release_pending(42) == EFS_OK && !efs_client_ino_is_open(42));
 }
 
+static void test_append_idle(void)
+{
+    efs_ino_t ino = 0;
+
+    /* K129: an owner that stopped writing is offered for publication once its
+     * unpublished ownership is one second old, not before, one at a time,
+     * and not again once published. */
+    assert(efs_open_acquire_fileid(42, 99) == EFS_OK && efs_open_acquire_fileid(43, 99) == EFS_OK);
+    assert(!efs_open_append_idle_take(9000, &ino)); /* nothing written yet */
+    assert(!efs_open_append_burst_note(42, 10000));
+    assert(!efs_open_append_burst_note(43, 10400));
+    assert(!efs_open_append_idle_take(10999, &ino)); /* younger than the bound */
+    assert(efs_open_append_idle_take(11000, &ino) && ino == 42);
+    assert(!efs_open_append_burst_note(42, 11001)); /* a running publication counts nothing */
+    assert(!efs_open_append_idle_take(11000, &ino)); /* 42 is being published; 43 not due */
+    assert(efs_open_append_idle_take(11400, &ino) && ino == 43);
+    efs_open_append_idle_done(43, EFS_ERR_BUSY, 0, 11500); /* failed: ages again, burst stays full */
+    assert(!efs_open_append_idle_take(12499, &ino));
+    efs_open_append_idle_done(42, EFS_OK, 1, 11500); /* stripe busy: the next pass looks again */
+    assert(efs_open_append_idle_take(11500, &ino) && ino == 42);
+    efs_open_append_idle_done(42, EFS_OK, 0, 11600); /* published */
+    int publishing;
+    assert(efs_open_append_handoff(42, &publishing) == 11700 && !publishing);
+    assert(!efs_open_append_idle_take(12499, &ino)); /* 43 not due again, 42 published */
+    assert(efs_open_append_idle_take(12500, &ino) && ino == 43);
+    efs_open_append_idle_done(43, EFS_OK, 0, 12600);
+    assert(!efs_open_append_idle_take(99999, &ino)); /* nothing unpublished anywhere */
+    assert(last_close(42) && release_pending(42) == EFS_OK);
+    assert(last_close(43) && release_pending(43) == EFS_OK);
+    assert(!efs_open_append_idle_take(99999, &ino)); /* rows gone, list empty */
+}
+
 static void test_retained_rows(void)
 {
     /* 3,000 retained rows across colliding buckets, drained by the pass. */
@@ -784,6 +817,7 @@ int main(int argc, char **argv)
     RUN(test_two_opens);
     RUN(test_retained_close);
     RUN(test_append_burst);
+    RUN(test_append_idle);
     RUN(test_retained_rows);
     RUN(open_lease_shared_and_failed_hold);
     RUN(open_lease_edge_serialization);

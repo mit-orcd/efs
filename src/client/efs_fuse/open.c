@@ -6,6 +6,7 @@
 #include "writeback.h"
 #include "namespace.h"
 #include "release.h"
+#include "append.h"
 #include "../commands/source.h"
 
 struct efs_open_ref {
@@ -24,6 +25,8 @@ struct efs_open_ref {
     struct efs_client_lease_request adoption; /* clear pending before CLOSE */
     struct efs_open_ref *next, *prev; /* every row, for retry scans */
     struct efs_open_ref *hnext; /* inode hash chain */
+    struct efs_open_ref *anext, *aprev; /* append-active list (g_open_mu) */
+    int alisted;
 };
 
 /* Per-ino open-description count. The sequenced server lease is an edge
@@ -43,6 +46,20 @@ static struct efs_open_ref *g_open_refs;
 #define OPEN_REF_BUCKETS 4096u
 #define OPEN_DRAIN_PER_PASS 4096u
 static struct efs_open_ref *g_open_hash[OPEN_REF_BUCKETS];
+/* Rows that may hold unpublished append bytes (append_burst > 0), so the idle
+ * publication pass visits only those, never the whole table. Linked when a
+ * burst starts, unlinked lazily when it reads empty or with the row. */
+static struct efs_open_ref *g_append_head, *g_append_tail;
+
+static void append_list_unlink(struct efs_open_ref *r)
+{
+    if (!r->alisted)
+        return;
+    if (r->aprev) r->aprev->anext = r->anext; else g_append_head = r->anext;
+    if (r->anext) r->anext->aprev = r->aprev; else g_append_tail = r->aprev;
+    r->anext = r->aprev = NULL;
+    r->alisted = 0;
+}
 
 static uint32_t open_ref_bucket(efs_ino_t ino)
 {
@@ -73,6 +90,7 @@ static void open_ref_link(struct efs_open_ref *r)
 static void open_ref_unlink(struct efs_open_ref *r)
 {
     struct efs_open_ref **pp = &g_open_hash[open_ref_bucket(r->ino)];
+    append_list_unlink(r);
     if (r->prev)
         r->prev->next = r->next;
     else if (g_open_refs == r)
@@ -665,6 +683,7 @@ static void *efs_open_retry_worker(void *unused)
     (void)unused;
     while (__atomic_load_n(&g_open_retry_running,__ATOMIC_ACQUIRE)) {
         (void)efs_open_retry_pass(stats_now_ms()+1000);
+        append_publish_idle();
         usleep(100000);
     }
     return NULL;
@@ -727,6 +746,15 @@ uint64_t efs_open_append_handoff(efs_ino_t ino, int *publishing)
     return until;
 }
 
+static void append_list_push(struct efs_open_ref *r)
+{
+    r->anext = NULL;
+    r->aprev = g_append_tail;
+    if (g_append_tail) g_append_tail->anext = r; else g_append_head = r;
+    g_append_tail = r;
+    r->alisted = 1;
+}
+
 /* Bound unpublished append ownership even for an fd kept open indefinitely.
  * Publishing at most 32 writes (or one second) amortizes PUT/REPORT while
  * keeping reservation completion below the RPC budget and giving a peer
@@ -747,9 +775,65 @@ int efs_open_append_burst_note(efs_ino_t ino, uint64_t now)
             r->append_burst_ms = now;
         }
         r->append_burst++;
+        if (!r->alisted)
+            append_list_push(r);
     }
     pthread_mutex_unlock(&g_open_mu);
     return publish;
+}
+
+/* Idle publication (K129): an owner that stopped writing never reaches the
+ * check in efs_open_append_burst_note, so the retry worker asks here for a
+ * row whose unpublished ownership is older than the same one-second bound.
+ * The row is marked publishing and rotated to the list tail, so a row that
+ * stays busy cannot starve the others. */
+int efs_open_append_idle_take(uint64_t now, efs_ino_t *ino)
+{
+    int found = 0;
+
+    pthread_mutex_lock(&g_open_mu);
+    for (struct efs_open_ref *r = g_append_head, *nx; r; r = nx) {
+        nx = r->anext;
+        if (r->append_publishing)
+            continue;
+        if (!r->append_burst) {
+            append_list_unlink(r);
+            continue;
+        }
+        if (r->append_burst_ms && now - r->append_burst_ms >= 1000) {
+            r->append_publishing = 1;
+            *ino = r->ino;
+            append_list_unlink(r);
+            append_list_push(r);
+            found = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_open_mu);
+    return found;
+}
+
+/* End an idle publication. more=0: nothing is left unpublished (published
+ * or nothing to publish), the burst is empty. more=1: a write is in progress
+ * on the stripe, look again at the next pass. rc!=EFS_OK: the bytes stay
+ * unpublished, retry after another bound and publish first on the next
+ * write. */
+void efs_open_append_idle_done(efs_ino_t ino, int rc, int more, uint64_t done_ms)
+{
+    pthread_mutex_lock(&g_open_mu);
+    struct efs_open_ref *r = open_ref_find(ino);
+    if (r) {
+        r->append_publishing = 0;
+        if (rc != EFS_OK) {
+            r->append_burst = 32;
+            r->append_burst_ms = done_ms;
+        } else if (!more) {
+            r->append_burst = 0;
+            r->append_burst_ms = done_ms;
+            r->append_handoff_ms = done_ms + 100;
+        }
+    }
+    pthread_mutex_unlock(&g_open_mu);
 }
 
 void efs_open_append_burst_published(efs_ino_t ino, int rc, uint64_t done_ms)

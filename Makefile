@@ -291,6 +291,7 @@ test-report-pressure:
 	python3 tests/test_append_oracle.py
 	python3 tests/test_append_failover_accounting.py
 	python3 tests/test_append_reserve_budget.py
+	python3 tests/test_append_idle_publish.py
 	python3 tests/test_put_pool_budget.py
 	python3 tests/test_get_pool_startup.py
 	python3 tests/test_get_pool_budget.py
@@ -1325,6 +1326,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k33_bookkeeping.py
 	python3 tests/test_k34_stop_put.py
 	python3 tests/test_k42_peer_stop_open.py
+	python3 tests/test_k129_idle_appender.py
 	python3 tests/test_k114_false_cut.py truncate
 	python3 tests/test_k114_false_cut.py append
 	python3 tests/test_k114_false_cut.py create
