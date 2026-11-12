@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K106 halt round 3: early end after every harvest, abandoned mark, 30 s create traced (Task GG)](ledger/20261112-021-k106-halt-fsync.md): **PARTIAL, K106 stays OPEN, blocks alpha: yes**
 - [K106 halt round 2: early exit fixed, conn pool kept, 30-run count (Task GG)](ledger/20261112-014-k106-halt-fsync.md): **PARTIAL, K106 stays OPEN, blocks alpha: yes**
 - [Wave 86 merge](ledger/20261112-006-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (gate at `76d7874f6`)**
 - [K114 fix 3: directory creates on the dual path join the cut](ledger/20261112-005-k114-fix3-dual-path.md): **fix, Nov 12 (Task GC follow-up), K114 stays OPEN**

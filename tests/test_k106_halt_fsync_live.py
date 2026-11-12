@@ -9,10 +9,11 @@ directory); the client log stays there too.
 FAIL on any operation error (this is the K106 reproducer; it is NOT in the make test-long list because it still fails with the K106
 changes in 4 of 30 runs (2 put-window, 2 REPORT in flight), see docs/status/2026-11/k106-halt-fsync-20261112.md). The client log
 reasons are printed: `stage=put-window` (the PUT window outlasting its 8 s waiter) and `report-slot-timeout`/`report-sync-fail`
-(a REPORT already in flight to the halted leader, K122: not cut). K106_PUTWINDOW_ONLY=1 fails only on `stage=put-window`.
+(a REPORT already in flight to the halted leader, K122: not cut). K106_PUTWINDOW_ONLY=1 fails only on `stage=put-window`. Any
+operation longer than K106_HOLD + the node-waiter verdict (EFS_NODE_PROBE_MS + EFS_NODE_ADMISSION_MS, 6 s) fails the run.
 Variants for investigation only: K106_THREADS, K106_SIZE (bytes), K106_STOP (node 1..3), K106_KEEP=1 keeps the work dir.
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse. Usage: test_k106_halt_fsync_live.py (run by hand on a Linux host with FUSE, about 40 s)."""
-import json, os, signal, subprocess, sys, tempfile, threading, time
+import json, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
@@ -29,6 +30,10 @@ THREADS = int(os.environ.get('K106_THREADS', 4))
 SIZE = int(os.environ.get('K106_SIZE', 256 * 1024))
 STOP = int(os.environ.get('K106_STOP', 3))
 MOUNT_NODE = 1 if STOP != 1 else 2
+# No operation may outlast the hold by more than the node-waiter verdict (EFS_NODE_PROBE_MS + EFS_NODE_ADMISSION_MS, read from
+# the source): a longer one waited on the halted member beyond the point where the client declares it down.
+_nc = (Path(__file__).resolve().parents[1] / 'src/client/node_cache.c').read_text()
+VERDICT = sum(int(re.search(r'#define\s+%s\s+(\d+)' % n, _nc).group(1)) for n in ('EFS_NODE_PROBE_MS', 'EFS_NODE_ADMISSION_MS')) / 1000
 
 
 def load(root, end, ops, lock):
@@ -106,6 +111,7 @@ def main():
         pw = log.count('stage=put-window')
         rep = log.count('report-slot-timeout') + log.count('report-sync-fail')
         print(f'  client log: put-window failures {pw}, report-slot-timeout/report-sync-fail lines {rep}', flush=True)
+        assert slow[3] <= HOLD + VERDICT, f'longest operation {slow[1]} took {slow[3]} s, more than the hold {HOLD} s + the verdict {VERDICT} s'
         assert not pw, f'{pw} PUT window waits ended in EBUSY (stage=put-window)'
         assert not (errs and not os.environ.get('K106_PUTWINDOW_ONLY')), f'{len(errs)} operations failed (first: {errs[0]})'
         ok = True
