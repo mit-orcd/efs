@@ -10,6 +10,9 @@ from pathlib import Path
 import os,shlex,subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=Path(os.environ.get('EFS_INODE_RPC_SOURCE',root/'src/client/inode_rpc.c')).read_text()
 a=s.index('static int rpc_put_ticket(');b=s.index('int efs_client_rpc_publication(',a)
+h=s[s.index('static int rpc_mkfs_exchange('):s.index('/* probe_only 0: ADMIT')]
+STUB='static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}\n'
+
 code=r'''
 #include "efs/protocol.h"
 #include "efs/put_ticket.h"
@@ -67,7 +70,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **out,uint32_t *byte
  if(fail_receive){fail_receive--;return 1;}
  return 0;
 }
-'''+s[a:b]+r'''
+'''+STUB+h+s[a:b]+r'''
 static void reset(void) {calls=drops=redirect=busy=expired=expire_receive=malformed=fail_receive=query=invalid=no_conn=repicks=mark=0;memset(nodes,0,sizeof(nodes));salt=1;result=EFS_OK;hint=-1;
  session_ready=EFS_OK;fences=session_checks=0;deadline=clock_ms=hint_cycles=0;}
 int main(void) {

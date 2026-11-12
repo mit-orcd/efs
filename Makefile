@@ -260,6 +260,9 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py deadline
 	python3 tests/test_node_waiter_cut.py race
 	python3 tests/test_node_waiter_cut.py gating
+	python3 tests/test_node_waiter_cut.py ticket_halted
+	python3 tests/test_node_waiter_cut.py ticket_slow
+	python3 tests/test_node_waiter_cut.py ticket_src
 	python3 tests/test_pack_budget.py
 	python3 tests/test_pack_compact_schedule.py
 	python3 tests/test_pack_base_reads.py

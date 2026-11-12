@@ -3422,6 +3422,7 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
 
     /* Poll for replies; return as soon as we have ≥2 acks so one dead peer
      * cannot serialize a full SO_RCVTIMEO wait. */
+    int early = 0; /* K106: the replies still owed can no longer make 2 acknowledgements */
     while (acks < 2 && (int64_t)report_clock_ms() < deadline_ms) {
         /* Harvest replies that are already here (RDMA CQE / readable fd).
          * Quick (non-spinning) checks: a full-budget spin per conn per
@@ -3463,6 +3464,17 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
         }
         if (acks >= 2)
             break;
+
+        /* Two refusals (BUSY while a lane group changes leader, stale, full) leave one possible
+         * acknowledgement: waiting for the third member, which may be halted, cannot end the
+         * attempt better than ending it now. The caller retries after its pause. */
+        int owed = 0;
+        for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
+            owed += pending[i] && conns[i];
+        if (acks + owed < 2) {
+            early = 1;
+            break;
+        }
 
         /* Nothing ready: a few pauses on the first pending conn, then
          * the poll below blocks on the CQ event fd. A PUT reply waits
@@ -3692,7 +3704,7 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
         if (!conns[i])
             continue;
         efs_client_conn_drop(nodes[i], conns[i]);
-        if (acks < 2 && !efs_client_rpc_past_deadline())
+        if (acks < 2 && !early && !efs_client_rpc_past_deadline())
             efs_client_node_note_fail(nodes[i]);
         if (failed_out)
             failed_out[i] = efs_client_rpc_past_deadline() ? 2 : 1;

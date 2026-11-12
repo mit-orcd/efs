@@ -8,7 +8,7 @@ conns of every waiter whose reply is not already readable, so their receive fail
 answered exchange leaves the wait alone. The stub declaration blocks on a semaphore the test releases, so no sleep
 and no polling: a missed cut hangs the waiter and the alarm fails the test. EFS_NODE_PROBE_MS is scaled to 40 ms
 and EFS_IO_TIMEOUT_MS to 300 ms.
-Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating (one scenario each):
+Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|ticket_halted|ticket_slow|ticket_src (one scenario each):
  halted   the peer sends nothing, its declaration is never answered: the waiter's conn is cut (a transport error);
  slow     the declaration is answered, the original reply comes later: not cut, completes, no node-waiter-cut line;
  two      two waiters on one node: one exchange runs, both get the verdict;
@@ -19,11 +19,15 @@ Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating (one
           keeps its pool slot; the other is cut and its conn does not return to the pool;
  gating   which request types reach the hook: reads, the four directory mutations with an op-id, a truncate SETATTR with
           its op-id, an APPEND with its ack suffix and CREATE_RETAINED probe=0; chmod, chown, utimens, XATTR, HOLD,
-          FLOCK (non-GETLK) and REPORT (with or without a publication id, K122) are never cut."""
+          FLOCK (non-GETLK) and REPORT (with or without a publication id, K122) are never cut;
+ ticket_halted  the PUT ticket exchange (rpc_mkfs_exchange, inode_rpc.c) against a halted leader: the wait
+          ends at the exchange verdict with a transport error, so the caller's re-pick of another voter runs (K106, batch R);
+ ticket_slow    the same exchange against a slow live member: the declaration is answered, the wait goes on and the reply is read;
+ ticket_src     rpc_put_ticket receives only through rpc_mkfs_exchange (source check)."""
 from pathlib import Path
 import os,shlex,subprocess,sys,tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parent));from sanitize_env import cflags,wrap
-case=sys.argv[1];assert case in('halted','slow','two','noreply','deadline','race','gating'),case
+case=sys.argv[1];assert case in('halted','slow','two','noreply','deadline','race','gating','ticket_halted','ticket_slow','ticket_src'),case
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read_text();r=(root/'src/client/inode_rpc.c').read_text()
 def cut(t,x,y):return t[t.index(x):t.index(y)]
 CC=shlex.split(os.environ.get('CC','cc'))
@@ -95,6 +99,11 @@ int main(void){
   x=build(d,code);q=subprocess.run(wrap()+[x],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=90)
   print(q.stdout,end='');assert q.returncode==0,(q.returncode,q.stderr)
  sys.exit(0)
+if case=='ticket_src':
+ for f,end in(('static int rpc_put_ticket(','int efs_client_rpc_put_ticket('),):
+  body=cut(r,f,end);assert 'rpc_mkfs_exchange(' in body and 'efs_conn_recv_msg' not in body and 'efs_conn_send_msg' not in body,f
+ h=cut(r,'static int rpc_mkfs_exchange(','/* probe_only 0: ADMIT');assert h.index('efs_conn_send_msg')<h.index('efs_client_conn_await_reply')<h.index('efs_conn_recv_msg')
+ print('client waiter cut: scenario PASS');sys.exit(0)
 a=s.index('enum { NODE_EX_FAILED');b=s.index('struct efs_conn *efs_client_conn_get(')
 code=r'''
 #include "client_internal.h"
@@ -115,6 +124,8 @@ enum{SILENT,ANSWER};static int mode,declares,gated;static int64_t deadline_abs;
 static sem_t entered,go;static pthread_t runner;
 #define DECLARES __atomic_load_n(&declares,__ATOMIC_SEQ_CST)
 static int peer[2];
+int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t n){(void)c;(void)t;(void)b;(void)n;return 0;}
+int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *n){char x;if(recv(c->fd,&x,1,0)!=1)return -1;*t=0;*p=NULL;*n=0;return 0;}
 int efs_connect_tcp(const char *h,uint16_t p){assert(!strcmp(h,"10.0.0.2")&&p==1234);assert(!socketpair(AF_UNIX,SOCK_STREAM,0,peer));return peer[0];}
 int efs_set_recv_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
 int efs_set_send_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
@@ -139,11 +150,14 @@ static void node_probe_maybe_start(int idx, int64_t now);
 #define EFS_NODE_ADMISSION_MS 5000
 #define EFS_NODE_DOWN_FAILS 4
 static int64_t monotonic_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (int64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
-'''+cut(s,'static int pool_size(void)','void efs_client_conn_init(void)')+cut(s,'#define EFS_CLIENT_CONN_IDLE_MS','/* K33 live client view')+s[a:b]+cut(s,'/* conn_wait: 0 no wait','void efs_client_conn_invalidate_node')+cut(s,'void efs_client_conn_await_reply(','static char g_shutdown_reason')+r'''
+'''+cut(s,'static int pool_size(void)','void efs_client_conn_init(void)')+cut(s,'#define EFS_CLIENT_CONN_IDLE_MS','/* K33 live client view')+s[a:b]+cut(s,'/* conn_wait: 0 no wait','void efs_client_conn_invalidate_node')+cut(s,'void efs_client_conn_await_reply(','static char g_shutdown_reason')+cut(r,'static int rpc_mkfs_exchange(','/* probe_only 0: ADMIT')+r'''
 struct W{struct efs_conn *c;int sv[2];int done;pthread_t t;};
 static void *waiter(void *p){struct W *w=p;efs_client_conn_await_reply(3,w->c);__atomic_store_n(&w->done,1,__ATOMIC_SEQ_CST);return NULL;}
+static int xrc;
+static void *xchg(void *p){struct W *w=p;uint8_t t;void *pl=NULL;uint32_t n;xrc=rpc_mkfs_exchange(3,w->c,(const uint8_t *)"b",1,&t,&pl,&n);free(pl);__atomic_store_n(&w->done,1,__ATOMIC_SEQ_CST);return NULL;}
+static void *(*body)(void *)=waiter;
 static void start(struct W *w,int slot){assert(!socketpair(AF_UNIX,SOCK_STREAM,0,w->sv));w->c=calloc(1,sizeof(*w->c));w->c->fd=w->sv[0];w->c->rc=NULL;
- w->done=0;g_client.conn[0][slot]=w->c;g_client.conn_busy[0][slot]=1;assert(!pthread_create(&w->t,NULL,waiter,w));}
+ w->done=0;g_client.conn[0][slot]=w->c;g_client.conn_busy[0][slot]=1;assert(!pthread_create(&w->t,NULL,body,w));}
 static void reset(void){
  g_client.node_exch_end_ms[0]=0;memset(g_client.node_mute,0,sizeof g_client.node_mute);g_client.node_fail_streak[0]=0;g_client.node_down_until_ms[0]=0;
  declares=0;}
@@ -154,7 +168,21 @@ int main(int argc,char **argv){
  for(int i=0;i<EFS_MAX_NODES;i++){pthread_mutex_init(&g_client.conn_lock[i],NULL);pthread_cond_init(&g_client.conn_cv[i],NULL);g_client.node_probe_fd[i]=-1;}
  strcpy(g_client.nodes[0].addr,"10.0.0.2");g_client.nodes[0].port=1234;g_client.nodes[0].id=3;g_client.node_count=1;
  char x;struct W w[2];reset();
- if(!strcmp(which,"halted")){
+ if(!strcmp(which,"ticket_halted")){
+  /* The ticket exchange against a halted leader: the request is sent, no reply ever comes and the declaration is
+   * not answered. The wait ends at the verdict with a transport error, so the caller's loop re-picks another voter. */
+  body=xchg;mode=SILENT;start(&w[0],0);pthread_join(w[0].t,NULL);
+  assert(xrc!=0&&DECLARES==1&&g_client.node_mute[0]&&g_client.node_down_until_ms[0]>monotonic_ms()+EFS_NODE_DOWN_MS-1000);
+  finish(&w[0],0);
+ }else if(!strcmp(which,"ticket_slow")){
+  /* The same exchange against a slow live member: the declaration is answered, so the wait is left alone and the reply read. */
+  body=xchg;mode=ANSWER;gated=1;start(&w[0],0);
+  sem_wait(&entered);sem_post(&go);
+  assert(!__atomic_load_n(&w[0].done,__ATOMIC_SEQ_CST));
+  assert(write(w[0].sv[1],"r",1)==1);pthread_join(w[0].t,NULL);
+  assert(xrc==0&&!g_client.node_down_until_ms[0]&&!g_client.node_mute[0]&&!g_client.conn_wait[0][0]);
+  finish(&w[0],0);
+ }else if(!strcmp(which,"halted")){
   /* The halted member: the peer sends nothing and its declaration is never answered. The waiter marks it down and
    * its own conn is shut down, so the receive that follows fails (EOF) instead of waiting out the transport timeout. */
   mode=SILENT;start(&w[0],0);pthread_join(w[0].t,NULL);
@@ -216,5 +244,5 @@ with tempfile.TemporaryDirectory(prefix='efs-node-waiter-cut-') as d:
  print(q.stdout,end='');err=q.stderr
  assert q.returncode==0,(q.returncode,err)
 cutl=[l for l in err.splitlines() if l.startswith('node-waiter-cut:')]
-want={'halted':['conns=1 '],'two':['conns=2 '],'deadline':['conns=1 '],'race':['conns=1 '],'slow':[],'noreply':[]}[case]   # a live member's request is never cut
+want={'ticket_halted':['conns=1 '],'ticket_slow':[],'halted':['conns=1 '],'two':['conns=2 '],'deadline':['conns=1 '],'race':['conns=1 '],'slow':[],'noreply':[]}[case]   # a live member's request is never cut
 assert len(cutl)==len(want) and all('node=3 '+w in l for l,w in zip(cutl,want)),cutl

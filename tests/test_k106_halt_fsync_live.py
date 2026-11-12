@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""K106 (batch R): fsync and close under a halted member. No operation may fail.
+
+Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), both Raft groups led by node 3, one efs-fuse mount on
+node 1. Four threads each loop create, 256 KiB write, fsync, close on their own files. After K106_BASE s (5) node 3, which
+leads group 0 and holds a fragment of every stripe, is stopped (SIGSTOP); the load runs K106_HOLD s (20) more; node 3 is
+resumed (SIGCONT) and the load ends after K106_TAIL s (5). Per operation: start, duration, errno (ops.jsonl in the work
+directory); the client log stays there too.
+FAIL on any operation error (this is the K106 reproducer; it is NOT in the make test-long list because it still fails on devel
++ the rpc_mkfs_exchange change in 2 to 4 of 10 runs, see docs/status/2026-11/k106-halt-fsync-20261112.md). The client log
+reasons are printed: `stage=put-window` (the PUT window outlasting its 8 s waiter) and `report-slot-timeout`/`report-sync-fail`
+(a REPORT already in flight to the halted leader, K122: not cut). K106_PUTWINDOW_ONLY=1 fails only on `stage=put-window`.
+Variants for investigation only: K106_THREADS, K106_SIZE (bytes), K106_STOP (node 1..3), K106_KEEP=1 keeps the work dir.
+Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse. Usage: test_k106_halt_fsync_live.py (run by hand on a Linux host with FUSE, about 40 s)."""
+import json, os, signal, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import k33_daemons as k  # noqa: E402
+
+for b in (k.EFSD, k.MGMT):
+    if not b.exists():
+        sys.exit(f'{b} missing: run make first')
+if not k.fuse_ok():
+    print('K106 halt fsync: NOTRUN (no /dev/fuse, fusermount3 or efs-fuse)')
+    sys.exit(0)
+
+BASE, HOLD, TAIL = (float(os.environ.get(n, d)) for n, d in (('K106_BASE', 5), ('K106_HOLD', 20), ('K106_TAIL', 5)))
+THREADS = int(os.environ.get('K106_THREADS', 4))
+SIZE = int(os.environ.get('K106_SIZE', 256 * 1024))
+STOP = int(os.environ.get('K106_STOP', 3))
+MOUNT_NODE = 1 if STOP != 1 else 2
+
+
+def load(root, end, ops, lock):
+    data = os.urandom(SIZE)
+
+    def run(t):
+        d = root / f't{t}'
+        d.mkdir()
+        n = 0
+        while time.time() < end:
+            n += 1
+            fd = -1
+            for op, fn in (('create', lambda: os.open(d / f'f{n}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)),
+                           ('write', lambda: os.write(fd, data)), ('fsync', lambda: os.fsync(fd)),
+                           ('close', lambda: os.close(fd))):
+                t0 = time.time()
+                e = 0
+                try:
+                    r = fn()
+                    if op == 'create':
+                        fd = r
+                except OSError as x:
+                    e = x.errno
+                with lock:
+                    ops.append((t, op, t0, round(time.time() - t0, 4), e))
+                if e and op != 'close':
+                    break
+            else:
+                continue
+            if fd >= 0 and op != 'close':
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+    ts = [threading.Thread(target=run, args=(i,)) for i in range(THREADS)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+
+
+def main():
+    work = Path(tempfile.mkdtemp(prefix='efs-k106-', dir=os.environ.get('TMPDIR')))
+    env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
+    env['EFS_TRANSPORT'] = 'tcp'
+    c = k.Cluster(work, 'c', (1, 2, 3), env)
+    ok = False
+    ops, lock = [], threading.Lock()
+    try:
+        for i in (1, 2, 3):
+            c.start(i, join=None if i == 1 else 1)
+        c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+        k.place_leaders(c, STOP, groups=(0, 2), timeout=15)
+        m = k.Mount(c, MOUNT_NODE, 'mnt')
+        root = m.path / 'k106'
+        root.mkdir()
+        end = time.time() + BASE + HOLD + TAIL
+        th = threading.Thread(target=load, args=(root, end, ops, lock))
+        th.start()
+        time.sleep(BASE)
+        t_stop = time.time()
+        c.procs[STOP].send_signal(signal.SIGSTOP)
+        try:
+            time.sleep(HOLD)
+        finally:
+            c.procs[STOP].send_signal(signal.SIGCONT)
+        th.join(timeout=120 * k.SLOW)
+        assert not th.is_alive(), 'load did not finish'
+        (work / 'ops.jsonl').write_text(''.join(json.dumps(o) + '\n' for o in ops))
+        errs = [o for o in ops if o[4]]
+        slow = max(ops, key=lambda o: o[3])
+        print(f'K106 halt fsync: {len(ops)} ops, {len(errs)} errors, longest {slow[1]} {slow[3]} s '
+              f'(stop at +{t_stop - (end - BASE - HOLD - TAIL):.1f} s), work {work}', flush=True)
+        for o in errs[:10]:
+            print(f'  error thread={o[0]} op={o[1]} start=+{o[2] - t_stop:.2f} s after the stop dur={o[3]} s errno={o[4]}')
+        log = m.text()
+        pw = log.count('stage=put-window')
+        rep = log.count('report-slot-timeout') + log.count('report-sync-fail')
+        print(f'  client log: put-window failures {pw}, report-slot-timeout/report-sync-fail lines {rep}', flush=True)
+        assert not pw, f'{pw} PUT window waits ended in EBUSY (stage=put-window)'
+        assert not (errs and not os.environ.get('K106_PUTWINDOW_ONLY')), f'{len(errs)} operations failed (first: {errs[0]})'
+        ok = True
+    finally:
+        for p in c.procs.values():
+            if p.poll() is None:
+                p.send_signal(signal.SIGCONT)
+        (work / 'ops.jsonl').write_text(''.join(json.dumps(o) + '\n' for o in ops))
+        c.stop_all()
+        if ok and not os.environ.get('K106_KEEP'):
+            subprocess.run(['rm', '-rf', str(work)])
+        else:
+            print(f'kept {work}', file=sys.stderr)
+
+
+main()
