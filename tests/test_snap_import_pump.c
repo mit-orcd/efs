@@ -500,7 +500,7 @@ static void test_durable_mark(void)
     /* the mark is present after the first step, absent after the install */
     CHECK(send_chunk(&f) == EFS_ERR_BUSY, "queued again");
     host_snap_import_pass(f.h);
-    step_progress_left = 1;
+    step_progress_left = 2;      /* three batches */
     imported_calls = 0;
     sync_calls = 0;
     step_calls = 0;
@@ -511,6 +511,8 @@ static void test_durable_mark(void)
     CHECK(mark_at_step1 == 1, "the mark is in the store when the first batch is written");
     pump_until_installed(&f, 64);
     obs_h = NULL;
+    CHECK(step_calls >= 3, "the import took several batches");
+    CHECK(sync_calls == 2, "one sync for the mark and one final sync: the mark is synced once per import");
     CHECK(mark_at_sync1 == 1, "the first sync runs after the mark's put (put, then sync)");
     CHECK(mark_at_imported == 1, "the mark is still present when the core installs");
     CHECK(imported_calls == 1 && converged(&f) && !mark_present(&f, 0) && !g->import_dirty &&
@@ -722,6 +724,32 @@ static void test_settle_absent_mark_is_cleared(void)
     fixture_free(&f);
 }
 
+/* K119 round 5 follow-up: dirty with a real mark, the next image's mark sync
+ * fails. The mark must stay (it protects the possibly partly written store),
+ * the member stays dirty and no batch runs. */
+static void test_failed_mark_set_keeps_existing_mark(void)
+{
+    struct fixture f;
+    struct host_group *g;
+    uint8_t key[7], one = 1;
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    host_import_mark_key(0, key);
+    CHECK(efs_kv_put(f.h->kv, key, sizeof(key), &one, 1) == EFS_OK, "plant the mark");
+    CHECK(snap_import_mark_load(f.h, g) == EFS_OK && g->import_dirty, "load: dirty");
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "an image is accepted");
+    host_snap_import_pass(f.h);
+    sync_calls = 0; sync_fail_at = 1; step_calls = 0;
+    host_snap_import_pump(f.h);
+    sync_fail_at = 0;
+    CHECK(step_calls == 0, "no step ran");
+    CHECK(g->import_dirty && mark_present(&f, 0), "dirty, and the existing mark is still in the store");
+    fixture_free(&f);
+}
+
 /* K119 round 4 (2): the poll half of the settle. N completes on a retry, N2
  * is queued, N2's retry hits a failing step. */
 static void test_poll_settles_before_next_import_writes(void)
@@ -860,6 +888,7 @@ int main(void)
     test_unreadable_mark_is_written();
     test_dirty_without_mark_marks_before_first_batch();
     test_settle_absent_mark_is_cleared();
+    test_failed_mark_set_keeps_existing_mark();
     test_poll_settles_before_next_import_writes();
     test_prewrite_fail_after_installed_settle();
     test_query_capable_refuses_dirty();
