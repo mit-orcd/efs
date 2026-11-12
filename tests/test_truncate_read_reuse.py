@@ -59,7 +59,7 @@ int main(void){
  host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(reads[0]==2&&reads[2]==2);
  reset();fail_verdict=1;host_truncate_lazy(1,10,0,0,&ex,&q,&out);
  assert(out.status==EFS_INODE_RPC_OK&&proposals==2&&collects==3);
- assert(reads[0]==1&&reads[2]==1); /* rereads/compare-and-apply stay */
+ assert(reads[0]==2&&reads[2]==2); /* K121: the retry's precondition follows a ReadIndex of its own attempt for both groups */
  for(int g=0;g<=2;g+=2){reset();fail_group=g;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(out.status!=EFS_INODE_RPC_OK&&!proposals);fail_group=-1;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(out.status==EFS_INODE_RPC_OK&&reads[g]==2);}
  reset();post_error=1;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(proposals==1&&out.status!=EFS_INODE_RPC_OK);
  reset();hosted=0;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(forwarded==1&&!reads[0]&&!proposals);
