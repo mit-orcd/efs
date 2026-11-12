@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `44e29a39d101e1ed1d826d8a044c4247733ad395`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 19,802 nodes, 83,648 directed typed edges, 640 communities.
+Source base: `457f70f727b301818da5c832fe22da1ce7642e66`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 19,804 nodes, 83,654 directed typed edges, 638 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -20,9 +20,9 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 - `affects`: 8
 - `answered_by`: 13
-- `calls`: 28874
+- `calls`: 28876
 - `case_of`: 118
-- `contains`: 29192
+- `contains`: 29195
 - `contract`: 47
 - `defines`: 2071
 - `documents_finding`: 8
@@ -36,7 +36,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 - `invokes`: 2
 - `mentions_symbol`: 5335
 - `method`: 687
-- `rationale_for`: 1520
+- `rationale_for`: 1521
 - `references`: 2252
 - `references_path`: 1399
 - `regression_for`: 8
@@ -51,7 +51,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Limits
 
 Health warning: 34 self-call edges retained. These can be recursion or ambiguous callback resolution; inspect source before interpreting them.
-Unresolved edges omitted: {'calls': 1960}. These are extraction gaps, not absent dependencies.
+Unresolved edges omitted: {'calls': 1961}. These are extraction gaps, not absent dependencies.
 Literal mentions and reviewed exercises links are not calls or runtime coverage. AST edges retain their confidence labels.
 Component nodes come from the source layout and scripts/tests_for.py's answer over the test catalogue (tests/budgets.tsv): tested_by is a catalogue route, not measured coverage; a route inherited from the parent tag is INFERRED with evidence_method inherited:<parent>.
 No automatic lock ownership, shared-state access, persistence-order, happens-before, or exhaustive build-variant analysis.

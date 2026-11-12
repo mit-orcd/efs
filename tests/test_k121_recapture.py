@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """K121 round 3: every host_truncate_lazy attempt that reaches the precondition
-must run it after a ReadIndex of that attempt for both groups. No unit harness
-can stage a BUSY recapture, so this is a source-order check on the real
-function: inside the attempt loop `covered = 0;` precedes the first
-host_read_index, which precedes the lane read and the precondition."""
+must run it after a ReadIndex of that attempt for both groups. The behaviour is
+asserted by tests/test_truncate_read_reuse.py (the production function with
+stubbed hooks: one ReadIndex per group on a single attempt, two after a retry).
+This source-order check adds what that harness cannot see: that `covered = 0;`
+starts the attempt before the first host_read_index and so precedes the lane
+read and the precondition, and (below) that the apply goes through the
+session-checked wrapper. Without the clear, or with the clear placed after
+the read, it fails; so does the stub test's retry count for the first."""
 import csrc
 s = csrc.module('raft_host')
 f = s.index('static void host_truncate_lazy(')

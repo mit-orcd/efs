@@ -19,7 +19,14 @@ application writes 60000 bytes past the end after the error WITHOUT fsync, the h
 There the data must be the caller's (a truncate that ran first and then the write) or the fsync must fail: never a silent mix.
 
 `session`: as `fenced`, but nothing is written after the remount, so the state the caller observed is unchanged
-and only the session check can refuse the held copy (round 3: a handler-side `host_sess_gate` or apply-side check mutant fails it).
+and only the session check can refuse the held copy. It asserts the file content and that NOTHING WAS PROPOSED for the
+held copy: the commit index of both groups on the leader (node 3) read before the release and twice after the held
+copy is dispatched (mgmt reads, each a process start) does not move. Mutants (round 3, amd): handler-side `host_sess_gate`
+removed fails it on the commit-index assert (the file stays intact, the apply-side check refuses the proposed entry);
+the apply-side check removed does not fail it (RESULT B: the handler refuses first), and the apply-side check is covered by
+the unit case `test_k121_session_at_apply` and the source assert in `tests/test_k121_recapture.py`; both removed cuts the file.
+The read is a negative check ordered by the process-start latency of the mgmt read after the dispatch line, not by a signal
+from the handler.
 
 K121 fix: the truncate names the revision, epoch and size a getattr showed; the leader refuses it (STALE, no receipt,
 `truncate refused` line) when they moved, and the client looks again and resends under a new identity."""
@@ -33,6 +40,14 @@ HOLD_NODE, STOP_NODE, MOUNT_NODE = 3, 2, 1
 MODE = sys.argv[1] if len(sys.argv) > 1 else 'slow'
 assert MODE in ('slow', 'stopped', 'fenced', 'session', 'overwrite', 'unflushed'), MODE
 FENCED = MODE in ('fenced', 'session')
+
+
+def commit_sum(c, node):
+    """Sum of the commit index of the groups the node leads (`efs-mgmt raft-status`)."""
+    rc, out = k.mgmt(c.env, 'raft-status', c.ep(node))
+    got = re.findall(r'group \d+ hosted=\d+ role=LEADER .*? commit=(\d+)', out)
+    assert rc == 0 and got, out
+    return sum(int(x) for x in got)
 
 
 def layout(work):
@@ -138,9 +153,15 @@ def main():
             want = b'A' * 200000 + b'Z' * 60000
             assert f.read_bytes() == want
             print('step 4: file extended to 260000 bytes, reads back whole', flush=True)
+        commits = []
+        if MODE == 'session':
+            commits.append(commit_sum(c, HOLD_NODE))
         fd = os.open(fifo, os.O_WRONLY)
         os.close(fd)
         c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=')
+        if MODE == 'session':
+            commits += [commit_sum(c, HOLD_NODE), commit_sum(c, HOLD_NODE)]
+            print(f'commit index sum on node {HOLD_NODE} (before release, after dispatch, again): {commits}', flush=True)
         fsync_err = None
         if ufd is not None:
             try:
@@ -158,9 +179,13 @@ def main():
         refused = re.search(r'truncate refused: (state moved|session not established)', c.last_run(HOLD_NODE))
         if MODE != 'unflushed':
             print(f'server log: {refused.group(0) if refused else "no truncate refusal line"}', flush=True)
-        res = 'B' if got == want and (refused or MODE == 'unflushed') else 'A'
-        if res == 'A' and got == want:
-            res = 'D'   # data intact: only the apply-side check refused; the handler-side refusal is missing
+        if MODE == 'session':
+            proposed = len(set(commits)) != 1
+            res = ('B' if not proposed else 'D') if got == want else 'A'
+        else:
+            res = 'B' if got == want and (refused or MODE == 'unflushed') else 'A'
+            if res == 'A' and got == want:
+                res = 'D'   # data intact: only the apply-side check refused; the handler-side refusal is missing
         if MODE == 'unflushed':
             # a truncate that ran first and then the write is a valid order; so is an fsync error; a silent mix is not
             after = b'A' * 50000 + b'\0' * 150000 + b'Z' * 60000
@@ -171,7 +196,7 @@ def main():
             else:
                 res = 'A'
         print(f'step 6: after the late copy: size {sz} (was {len(want)}), bytes equal: {got == want}', flush=True)
-        print(f'K121 late truncate: RESULT {res} ' + {'B': '(late copy refused, or the fsync failed)', 'D': '(data intact, but the handler-side refusal line is missing: the entry was proposed and refused at apply)', 'C': '(late copy APPLIED after its error: it cut bytes 50000-200000; the unflushed write survived)'}.get(res, '(REPRODUCED: acknowledged data lost)'), flush=True)
+        print(f'K121 late truncate: RESULT {res} ' + {'B': '(late copy refused, or the fsync failed)', 'D': '(data intact, but an entry was proposed for the held copy (handler-side refusal missing; refused at apply)', 'C': '(late copy APPLIED after its error: it cut bytes 50000-200000; the unflushed write survived)'}.get(res, '(REPRODUCED: acknowledged data lost)'), flush=True)
     finally:
         for p in c.procs.values():
             if p.poll() is None:

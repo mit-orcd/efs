@@ -21579,9 +21579,11 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
     struct efs_meta_stat st;
     struct efs_meta_row row;
     uint8_t cmd[HOST_TRUNC_LAZY_LEN];
-    /* Authority is local to this RPC. A completed fence already covers
-     * earlier writes in that group; keep rereading rows and decisions, but
-     * do not repeat quorum round trips before/after our own committed entry. */
+    /* Authority is local to this RPC and to one attempt: `covered` (groups
+     * whose ReadIndex this attempt already holds) is cleared at the top of
+     * every attempt, so each attempt reads both groups again before its
+     * precondition. Within an attempt it spares the repeat fences, including
+     * the lane read after our own committed entry. */
     uint8_t g, covered = 0;
     uint64_t rev = 0;
     int hint = -1, rc = EFS_ERR_BUSY;
@@ -21607,7 +21609,7 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
         /* K121: the precondition below compares the caller's tuple, so every
          * attempt that reaches it needs a ReadIndex of its own attempt for
          * both groups; a retry after BUSY pays the extra round trip. */
-        covered = 0;
+        covered = 0; /* so the next line always runs host_read_index; its test is kept as it was */
         rc = (covered & (1u << g)) ? EFS_OK : host_read_index(h, g, &hint);
         if (rc == EFS_OK)
             covered |= (uint8_t)(1u << g);

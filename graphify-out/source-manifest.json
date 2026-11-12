@@ -1154,7 +1154,7 @@
     "tests/test_k121_client_refresh.py": 3,
     "tests/test_k121_dirop.py": 4,
     "tests/test_k121_fwd.py": 4,
-    "tests/test_k121_late_truncate.py": 4,
+    "tests/test_k121_late_truncate.py": 6,
     "tests/test_k121_recapture.py": 1,
     "tests/test_k22_leader_admission.py": 13,
     "tests/test_k22_snapshot_import.py": 17,
@@ -2286,7 +2286,7 @@
     "src/server/put_upload.c": "13feefd7c420b1c9f21a3b13717c7d340c2cdc61dd618eaee19e9e029e21eb3d",
     "src/server/query_export_lease.h": "c1bf2e3bd646f19595ea7519057e1e04fbc4a402aa30445efe43aad198edcac4",
     "src/server/query_refresh.h": "e9508ec752fc826ed93079d1b9a9b12589631fe6eee9e5a81eef922f65ceff16",
-    "src/server/raft_host.c": "8ff2c19311a5af1839c5a7348c7ea20069346600bf5ab940cf3af9a8a66c1563",
+    "src/server/raft_host.c": "d1b2f94aa87afd0f76b811626798ae0a04c36030326932b8984bab3617e4561a",
     "src/server/read_index_pair_remote.h": "617194c8f2519ecfc0279503be164ba7e8652be20a0bf0aeb75efaa9d4ee9940",
     "src/server/read_proof.c": "fcac20a490088f9c513b92ecc0d66272964a643bcc01fe82cc2535df1706d6bb",
     "src/server/read_proof.h": "c69876306f8d91fe103ccd24637b8d5d28173998a7a3e7460b76647e079b85f4",
@@ -2810,8 +2810,8 @@
     "tests/test_k121_client_refresh.py": "c1e75f66cd9bfaa0a5b28f7a2580b5ceb5c71c1eade138aaf73d297fbcd0ab6f",
     "tests/test_k121_dirop.py": "b7c9e5df17e518b2b24124508fdadbc15f476c678bcc5fabf8a1e6a42ee78cd4",
     "tests/test_k121_fwd.py": "80dbfed8e2e8935bcdcace5251960e4aeab109f1e0045fe932b75f98033b709c",
-    "tests/test_k121_late_truncate.py": "c00e0a51a8096a7ba80c8516e56b939613b46b9b95be6ba3120d82a9b041fb33",
-    "tests/test_k121_recapture.py": "7cecbbc0f4af46daf203981c09ffcd727ce7f2f1c1f515b26044ddcd7451b258",
+    "tests/test_k121_late_truncate.py": "0e006031dc5ca91d6b2e977496e5adda07182083251eedbe00ceb53c5397ce9a",
+    "tests/test_k121_recapture.py": "073c831531e5f3ef2191cdb0dba8d52d285cbd9e1e1905d268f686e784f3a728",
     "tests/test_k22_leader_admission.py": "c162c0ec3f57b017888a96a719d7289c5dc957639fb311c02ed1da3e8883cd2e",
     "tests/test_k22_snapshot_import.py": "29e87cbfebf5cd3254cc22414175d0b4673cbed7f1bf1f93048b08834d4e44b3",
     "tests/test_k32_entry_count.py": "7040c5aa313662dc71d3e1ca60b5462863279dc210053036c943b5872b18439b",
@@ -3255,10 +3255,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 1960
+    "calls": 1961
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "44e29a39d101e1ed1d826d8a044c4247733ad395"
+  "source_commit": "457f70f727b301818da5c832fe22da1ce7642e66"
 }
