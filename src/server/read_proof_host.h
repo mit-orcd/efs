@@ -26,7 +26,7 @@ struct read_prof_acc {
     uint64_t n, sum, max;
 };
 
-/* 1 when the group must not serve reads (damaged or incompatible replica),
+/* 1 when the group must not serve reads (damaged, incompatible or import-dirty replica),
  * with the leader hint to give the caller in *hint; 0 otherwise (*hint
  * untouched). */
 int read_proof_host_gate(struct efs_raft_host *h, uint8_t group, int *hint);

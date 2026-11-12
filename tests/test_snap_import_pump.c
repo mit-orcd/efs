@@ -805,6 +805,29 @@ static void test_prewrite_fail_after_installed_settle(void)
     fixture_free(&f);
 }
 
+/* K119 round 5 follow-up: the follower read gate refuses an import-dirty
+ * group with the same hint as for a damaged replica, and passes a clean one. */
+static void test_read_gate_refuses_dirty(void)
+{
+    struct fixture f;
+    struct host_group *g;
+    int hint = 77, hint_damaged = 77;
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->group = EFS_RAFT_GROUP_SHARD;
+    CHECK(read_proof_host_gate(f.h, EFS_RAFT_GROUP_SHARD, &hint) == 0 && hint == 77,
+          "clean: passes, hint untouched");
+    __atomic_store_n(&g->damaged_row, 1, __ATOMIC_RELEASE);
+    CHECK(read_proof_host_gate(f.h, EFS_RAFT_GROUP_SHARD, &hint_damaged) == 1, "damaged: refused");
+    __atomic_store_n(&g->damaged_row, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
+    CHECK(read_proof_host_gate(f.h, EFS_RAFT_GROUP_SHARD, &hint) == 1 && hint == hint_damaged,
+          "dirty: refused with the damaged replica's hint");
+    __atomic_store_n(&g->import_dirty, 0, __ATOMIC_RELEASE);
+    fixture_free(&f);
+}
+
 /* K119 round 4 (4): the real host_query_capable refuses while dirty. */
 static void test_query_capable_refuses_dirty(void)
 {
@@ -892,6 +915,7 @@ int main(void)
     test_poll_settles_before_next_import_writes();
     test_prewrite_fail_after_installed_settle();
     test_query_capable_refuses_dirty();
+    test_read_gate_refuses_dirty();
     test_queued_import_dropped(INCL, EFS_RAFT_FOLLOWER, 1);
     test_queued_import_dropped(INCL + 5, EFS_RAFT_FOLLOWER, 1);
     test_queued_import_dropped(INCL - 1, EFS_RAFT_LEADER, 1);
