@@ -5,13 +5,17 @@
 How to reach the Linux test hosts, work on them without disturbing anyone,
 and run the full gate. Script: [`scripts/wave_gate.sh`](../../scripts/wave_gate.sh).
 
+Host details below are recorded setup examples, not a live inventory or
+permission to use a host. Recheck dependencies, ownership and available ports
+under the current assignment. Never stop another task's cluster to clear space.
+
 ## Access
 
 User `erbmi1` behind the jump host `orcd-login`, through the shared mux socket:
 
 ```sh
-ssh -l erbmi1 -o BatchMode=yes -o ControlPath=none \
-  -o ProxyCommand="ssh -o ControlPath='$HOME/git/cluster/state/orcd-mini/.ssh-mux-erbmi1@orcd-login.mit.edu:22' -o BatchMode=yes -W %h:%p orcd-login" \
+ssh -l erbmi1 -o ControlPath=none \
+  -o ProxyCommand="ssh -o ControlPath='$HOME/git/cluster/state/orcd-mini/.ssh-mux-erbmi1@orcd-login.mit.edu:22' -W %h:%p orcd-login" \
   <host> '<command>'
 ```
 

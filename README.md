@@ -1,11 +1,8 @@
 # efs
 
-**Accepted deployment contract (D36, Oct 9):** three nodes are the minimum;
-four nodes provide the maximum two-node-loss safety target; additional nodes
-scale volume and performance across all dimensions. Today's fixed 2+1 data and
-three-voter metadata groups do not implement that four-node guarantee. See
-[binding requirement and implementation gates](docs/status/2026-10/node-count-protection-20261009.md); preserve the requirement
-rather than deriving the design from current code.
+**Alpha 1.0 scope:** 2+1 on 3 to 16 nodes. Larger clusters add capacity,
+not two-node-loss protection. The longer-term protection requirement is
+[separate from alpha acceptance](docs/how-it-works/failure-tolerance.md).
 
 A distributed filesystem in C with a Linux FUSE client, Raft metadata and
 2+1 erasure-coded storage. Supports TCP, InfiniBand/RoCE RDMA, multiple
@@ -14,13 +11,15 @@ The current runtime supports 3 to 16 servers and two metadata Raft groups. Each
 group keeps three voters on nodes 1–4; data, including packed small files, uses
 every server.
 
-**Pre-alpha:** still unfinished are verified recovery after an unclean stop
-(a crashed or killed node's roots refuse COMMIT, so `fsync` fails, until the
-store is formatted again; K36), online removal of a member, rebalancing of
-existing data, and authentication on daemon ports. Session fencing (K5) and
-the rebuild of degraded stripes when a member returns (W154) are in place.
+**Pre-alpha:** verified recovery after an unclean stop is implemented (K36):
+a recovering root refuses COMMIT until verification succeeds. This does not
+establish power-loss durability or acceptance of the separate W123 recovery
+work. Online member removal, rebalancing existing data and authentication on
+daemon ports remain outside this alpha. Session fencing and rebuild on return
+are implemented, with remaining qualification and defects tracked in the
+[current status](docs/status/README.md).
 Use disposable data; see the [alpha limitations](docs/release-notes/alpha-1.0.md)
-and [implementation limits](docs/status/spec-implementation.md).
+and [current defect register](docs/status/alpha-1.0-2plus1-checklist.md).
 
 ## Build and start
 
@@ -30,8 +29,8 @@ machine class that runs the binaries (`-march=native`).
 
 ```bash
 make
-make test        # fast unit tests, about 45 s
-make test-long   # slow tests (deadlines, daemons, faults), about 3 min
+make test        # fast test group
+make test-long   # long test group; make test-all runs both
 make docs-check
 ```
 

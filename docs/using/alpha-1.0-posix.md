@@ -9,6 +9,8 @@ the Mac in this audit: the Linux build fails there. A deviation is either a limi
 the [release notes draft](../release-notes/alpha-1.0.md)) or a gap still to
 fix; none counts as PASS.
 
+Current wording includes the [November 12 documentation corrections](../reviews/devel-doc-review-20261112.md); these are source and navigation checks, not a new live qualification.
+
 [Alpha guide](alpha-1.0-guide.md) · [Supported surface](alpha-1.0-surface.md) ·
 [Testing](../how-it-works/testing.md)
 
@@ -23,8 +25,9 @@ fix; none counts as PASS.
 | Expiry | `tests/posix/posix_expiry.py` | `d5-expiry` | Expiry lifecycle on a private four-node fixture: the cluster expiry policy off by default, on/off at runtime, folder coverage, restarts and member loss, physical reclamation, then the core suite with expiry on (D43) |
 
 Selected recorded results are below. Each row applies to its named source,
-not the audit base. Complete C1 qualification on 3, 4 and more than 4
-distinct storage hosts remains NOTRUN; a cross-host client does not make
+not the audit base. Complete C1 candidate qualification on 3, 4 and more than 4
+distinct storage hosts remains open; later outcomes are in the
+[acceptance matrix](../status/stage1-acceptance-matrix-20261030.md); a cross-host client does not make
 co-located storage daemons independent failure domains.
 
 | Run | Build | Core | Extras | Two-client | Durability |

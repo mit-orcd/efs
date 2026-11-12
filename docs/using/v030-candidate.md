@@ -5,8 +5,7 @@ the v0.3.0 candidate as it was; it is not the current operator surface.
 Several settings it names are gone since D42: fragment I/O is `O_DIRECT`
 only (`--direct-io`/`--no-direct-io` are refused), `.efs` follows the
 cluster commands-policy (`EFS_COMMANDS` and `EFS_COMMANDS_SERVER` are
-refused at startup) and `EFS_GC_BACKLOG_IDLE_MS` is a tunable outside the
-alpha surface. The current pages are the [alpha 1.0 guide](alpha-1.0-guide.md),
+refused at startup) and `EFS_GC_BACKLOG_IDLE_MS` is also removed and refused at startup. The current pages are the [alpha 1.0 guide](alpha-1.0-guide.md),
 the [surface list](alpha-1.0-surface.md) and the
 [release notes draft](../release-notes/alpha-1.0.md).
 

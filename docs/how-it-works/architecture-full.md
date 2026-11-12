@@ -1539,16 +1539,15 @@ records the standalone and pooled acceptance scope.
 
 Two fixed node-local cursor keys have an invalid shard prefix and are excluded
 from group snapshot export/import. On restart, the node restores the greater
-of its validated KV cursor and valid legacy `applied.N` checkpoint. Missing
-KV cursors allow upgrade from legacy stores; malformed or unreadable cursors
-refuse startup. A cursor beyond the recovered Raft log also refuses startup.
-This avoids replaying already committed non-idempotent operations, such as a
-hardlink increment, when the separate checkpoint lags. A torn final WAL record
+of its validated KV cursor and valid separate `applied.N` checkpoint. A
+missing KV cursor falls back to the checkpoint; a malformed or unreadable
+cursor, or one beyond the recovered Raft log, refuses startup. This avoids
+replaying already committed non-idempotent operations, such as a hardlink
+increment, when the separate checkpoint lags. A torn final WAL record
 recovers neither its changes nor its cursor. Snapshots still must not advance
-past durable applied KV. Legacy checkpoints remain for compatibility; before
-returning to an older binary, shut down cleanly so those checkpoints reach the
-applied frontier. Crash downgrade to a binary that ignores KV cursors is not
-supported.
+past durable applied KV. These recovery mechanisms do not establish upgrade
+or downgrade compatibility: format changes require a fresh cluster under the
+[project policy](../../AGENTS.md#no-backward-compatibility).
 
 **Step 1 had a hard prerequisite: the carve-up (Phase M, complete).** The
 tree is `raft/ kv/ meta/ wire/ data/ client/ server/` behind interfaces
@@ -1638,8 +1637,8 @@ living documents stay here, including the dated
 | Need | Read |
 | --- | --- |
 | Ordered work and unresolved source findings | [Work queue](#appendix-2--work-queue--ordered-items-and-source-findings), preserving existing order and recorded verdicts |
-| Execution handoff and scope caveats | [Handoff](#appendix-3--in-flight--the-current-handoff-block) |
-| Accepted architecture and pending decisions | [Decision register D1–D37](#appendix-4--decisions--taken-and-pending-register-d1d36), [specification/public-path review](../status/spec-implementation.md) |
+| Execution handoff and scope caveats | [Handoff](#appendix-3--execution-handoff--verify-the-selected-assignment) |
+| Accepted architecture and pending decisions | [Decision register](#appendix-4--decisions--taken-and-pending), [specification/public-path review](../status/spec-implementation.md) |
 | Find a feature, platform or dated test report | [Complete topic catalog](../status/catalog.md) |
 | Earlier assignments, chronology and superseded captures | [Status archive](../status/archive/README.md), [project archive](../archive/README.md) |
 | Dated wave and task entries, newest first | [November ledger](../status/2026-11/ledger.md), [October ledger](../status/2026-10/ledger.md) |
@@ -1650,10 +1649,10 @@ One row per active effort; the linked page states the exact source, verdict, rem
 
 | Effort | Verdict | State page |
 | --- | --- | --- |
-| Alpha 1.0 Stage 1 acceptance | Batch F on candidate `9bb50fe79` (Nov 9): F1 0 FAIL on a third gate run, F2 to F5 PASS; 18 K rows VERIFIED on `9bb50fe79` ([batch F](../status/2026-11/batch-f-candidate-20261109.md)). Batch O on the same candidate (Nov 9–10, [Task EW](../status/2026-11/orcd-mini-batch-o-20261109.md)): O1 FAIL (K38), K32 reopened (moved to Stage 3 by D50, Nov 10), K102 new; O5/O6/O8/O9 PASS, O3 one criterion not met, O4 NOTRUN; K8, K26 and K51 VERIFIED on it. K38 fix merged in wave 70 ([Task FB](../status/2026-11/k38-recurrence-20261110.md)); K102 fix merged in wave 71 ([Task FC](../status/2026-11/k102-stuck-client-20261110.md)); K103 and K104 fixes merged in wave 72 ([Task FG](../status/2026-11/k103-read-probe-20261110.md), [Task FF](../status/2026-11/ao-halted-replica-stall-20261110.md)), K106 new and OPEN (waits a halted member still causes); K107 new and OPEN (group-view readers starve the publisher under TSan, blocks alpha: no); wave 73 (Nov 10): batch S soaks S1 and S2 PASS on `9bb50fe79` with K108 and K109 new and OPEN (rejoin memory, stalled-member unmounts; both block alpha), the K110 barrier proof merged (VERIFY, distinct-host kill rerun owed) and K111 new and OPEN (its residual stripe, blocks alpha: no), K107 FIXED (bounded reader retries) and K42 VERIFY again (the revoke retires a dead inode's append rows itself; RDMA rerun owed); wave 74 (Nov 10): batch D on `9bb50fe79` verdict FAIL ([page](../status/2026-11/batch-d-distinct-host-20261109.md): K110 on both transports, K42 once on RDMA, K112 new and OPEN from a clean-stop loop that failed 20 of 20, H15 and ten RDMA gates owed), K105 VERIFY (packer skips a candidate that is gone; cause inferred) and K108 VERIFY (streaming snapshot import; production-scale recheck owed); wave 75 (Nov 10): K106 parts (b) and (c) fixed (a halted member no longer costs 10 s and `EIO` per write, transaction recovery no longer waits behind reclaim), part (a) open; wave 76 (Nov 10): K113 new and OPEN (a member rejoining by snapshot restarts its import for every newer snapshot and never finishes under load; the accepted K109 fix is held out of devel until it is fixed), K112 diagnosed, no fix (append-row retirement at stop stalls while another session has an append open), and the K register and the ledger are one file per row and per entry; wave 78 (Nov 10): a Summary block on every OPEN and VERIFY row and failure routes for recurring diagnostics, no product code; wave 79 (Nov 11): K112 and K106 (a) fixed and VERIFY (the RDMA stop loop and the distinct-host case are owed), K114 new and OPEN (reply waits outside the K106 (a) cut still last 30 s), the W123 ports with K116 and K117 FIXED, K118 VERIFY and K115 OPEN, the PUT window in its own owner file; wave 80 (Nov 11): the K113 fix (three rounds) and the K109 fix merged, both VERIFY (the production snapshot window on distinct hosts and the S2 method gate are owed), K119 new and OPEN (a failed snapshot import blocks the member until a leader sends an image), the K114 design study with K120 new and OPEN (a resent blocking FLOCK), the PUT-window boundary finished with caller tests, and the Raft-host lifecycle inventory; wave 81 (Nov 11): three more reply waits join the K106 (a) cut (truncate, APPEND, CREATE_RETAINED; K114 stays OPEN for the rest), K121 new and OPEN (a mutation whose caller got an error can still be applied later; a late truncate can shrink newer data) and K122 new and OPEN (a late REPORT copy can publish a superseded object), both found by reading and ruled blocking, and the published group view moved out of `raft_host.c` into its own owner; wave 83 (Nov 11): K123 new and OPEN (the TSan entry `k37_segment_rebuild` fails about every second lane, not diagnosed); wave 85 (Nov 12): batch R reruns the owed distinct-host and RDMA gates on devel `60c9fcdad` (K42, K112, K15 and K43 pass and stay VERIFY for the candidate run; K106 and K110 fail and are OPEN again), K123 FIXED (two races in the test), K124 new and FIXED (retire counters, TSan); wave 86 (Nov 12): K114 fix 2 and fix 3 (getchunks, the unpinned query snapshot and a MKDIR on the dual-voter path are cut at about 6 s; K114 stays OPEN for REPORT, readdir and the views); the register has 124 rows: FIXED 47, VERIFIED 21, VERIFY 40, DECIDED 4, CLOSED 3, OPEN 9 (K106, K110, K111, K114, K115, K119, K120, K121, K122); `9bb50fe79` is no longer the release candidate, batches F and O rerun on the fixed one. Batch D on the same candidate (Nov 9–10, [Task EY](../status/2026-11/batch-d-distinct-host-20261109.md)): FAIL. K42 recurred on RDMA (2 of 9 clean-stop runs), the H1 kill modes end in a final-fsync `EIO` (K110, new at merge), and H15 is owed (fixture); everything else that ran passed. Batch R on devel `60c9fcdad` (Nov 12, [Task GD](../status/2026-11/batch-r-rdma-reruns-20261111.md)): K42, K112, K15, K43 and K110 on TCP PASS; K106 FAIL (0 of 3 on TCP and RDMA: `fsync` and `close` errors at the halt, and a `mkdir` on the dual-voter path that is not cut, K114) and K110 on RDMA FAIL (3 of 6; diagnosed Nov 12, [Task GH](../status/2026-11/k110-rdma-kill-20261112.md): the unsettled final `fsync` lands in a member outage on TCP as on RDMA, no K110 defect found, the settled rerun is owed, K125 new and OPEN (blocks alpha: no)); the K43 soak not run. Batch S in progress | [Stage 1 matrix](../status/stage1-acceptance-matrix-20261030.md) |
-| Alpha 1.0 known defects (section K) | OPEN; no release candidate or topology acceptance | [K register](../status/alpha-1.0-2plus1-checklist.md) |
-| W123 crash recovery | Not accepted; correctness gates passed, formal performance FAIL, v3 wait capture pending | [W123 current state](../status/w123-current.md) |
-| W171 less context per change | In progress; phase 3 splits of `efs_fuse.c` (Nov 4) and `meta_apply.c` (Nov 5) landed, measured reading sets not reduced; write-back ownership pilot (Task DM, Nov 6, merged in wave 60; its `ready` race fixed by Task DT, wave 61) cut lines needed 691 to 593 and stopped at the boundary; Task EB (merged in wave 64, Nov 8) repeated it on the open-reference table (640 to 543), added multi-tag test routes that refuse misspellings, and put the component guides and per-component nodes in the code graph; wave 65 (Nov 9) merged Task EC, which made the `.find` result cache private to `find_res.c` (542 to 428 lines needed) and fixed K101, Task ED, which checks guide counts in `make docs-check`, audited every catalogue tag and declared the `raft_host.c` prefix tags, Task DO, the `raft_host.c` ReadIndex entry map and before-measurement ([evidence](../status/2026-11/readindex-entry-map-20261108.md)), and Task EE, the review of the Nov 9 feedback into briefs EF to EI ([review](../status/2026-11/review-feedback-nov9-20261109.md)); wave 66 (Nov 9) merged Task EF, the graph's `tested_by` edges from `tests_for.py`'s resolver ([evidence](../status/2026-11/graph-selector-resolver-20261109.md)), Task EH, one current-status block per active page, Task EI, two changes made by blind readers, the unmount report and the GC watermark double count, read with 8 to 10 source files against the implementers' 3 to 4 ([evidence](../status/2026-11/blind-reader-20261109.md)), and Task EJ, the K54 fence test asserting what K54 forbids; wave 67 (Nov 9) merged Task EK (the k37 degraded-count `begin` keeps the latest apply's marks) and the eight small tasks EL to ES (`EFS_FUSE_PREFIX` alone drives the fuse3 build, the sequence binaries on the sanitizer lists, 40 budget rows refit down, the K101 pattern audit found no second case, stop files already cleaned by Task DI, every evidence script cited, two open.c splice tests migrated onto the interface test, host-limit NOTRUN rows marked in the gate summary); wave 68 (Nov 10) merged Task ET, the apply visibility contract between owners ([page](apply-visibility.md)), Task EU, contract-to-case maps in the owner guides checked statically, and Task EV, the reading-set method reporting understanding, validation and total apart with necessary cross-owner reading counted as success; waves 79 to 83 (Nov 11) gave the client's PUT window and the server's published group view their own owners (contract header, interface test, privacy check; the group-view header split into contract and private implementation), ran four unfamiliar-reader trials ([results](../status/2026-11/reader-trials-20261111.md): the PUT-window extraction cut lines opened by 25% and needed lines by 10%, the group-view extraction did not reduce reading for its question), and added one checked description of PUT completion and deadlines ([page](put-lifecycle.md)) and curated question routes from symptoms to owners in the code graph; wave 85 (Nov 12) gave the read-proof lifecycle its own owner (`read_proof.c`, contract with a state table, 37 interface cases; [page](../status/2026-11/read-proof-ownership-20261111.md)); the split still waits on the W123 recovery merge | [Structure plan](../status/2026-11/structure-plan-20261102.md), [Task ED](../status/2026-11/navigation-leftovers-20261108.md) |
+| Alpha 1.0 Stage 1 acceptance | OPEN. Prior candidate `9bb50fe79` is superseded; its scoped passes and failures remain evidence for that build. Batch R on `60c9fcdad` includes unresolved failures; no new candidate is qualified. | [Acceptance matrix](../status/stage1-acceptance-matrix-20261030.md), [batch R](../status/2026-11/batch-r-rdma-reruns-20261111.md) |
+| Alpha 1.0 known defects | OPEN. Current counts, blocking flags and owed gates live in the generated register; do not duplicate them here. | [K register](../status/alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope), [row format](../status/k/README.md) |
+| W123 crash recovery | Not accepted. The last recorded runtime and performance evidence is dated; it is not a live process inventory. Standalone ports do not qualify or merge the whole feature. | [W123 state and dated checkpoint](../status/w123-current.md) |
+| W171 less context per change | In progress. PUT-window, group-view and read-proof owners are extracted; reader trials remain mixed. | [Structure plan](../status/2026-11/structure-plan-20261102.md), [reader trials](../status/2026-11/reader-trials-20261111.md), [read-proof owner](../status/2026-11/read-proof-ownership-20261111.md) |
 
 ### Maintaining this index
 
@@ -1700,10 +1699,10 @@ separate states. Close only when the item's named acceptance gates are recorded.
 | # | item | class | status | home |
 | --- | --- | --- | --- | --- |
 | settings-discovery | **W122** · effective daemon/client settings and portal catalog | product observability | DONE Oct 30 (D46 item 3, S4): `efs-mgmt settings NODE:PORT` and `--mount PATH`, [evidence](../status/2026-10/s4-effective-settings-20261030.md); the JSON form and portal catalog stay beta backlog | [feature and gates](#w122) |
-| agent-structure | **W171** · less context per change: status landing page, test catalogue, component READMEs, source resolver for splice tests, `raft_host.c` split pilot, settings single source | structure / agent efficiency | PROPOSED Nov 2: phases and done criteria in the plan; phase 1 and 2a/2c can run as one wave, the `raft_host.c` split waits for W123 recovery to merge | [plan](../status/2026-11/structure-plan-20261102.md) |
-| crash-recovery-feature | **W123** · automatic crash recovery through per-file durable versions | new feature / durability recovery | PROPOSED: design review before code; implementation, migration and acceptance NOTRUN; W71 remains open | [feature and gates](../backlog/crash-safe-durable-versions.md) |
-| fast-delete | **W124** · fast delete: batched reclaim, quota credit at commit, then packing (W125) | performance / capacity | PROPOSED: design review before code; implementation, private A/B and orcd-mini acceptance NOTRUN | [proposal and gates](../backlog/fast-delete-reclaim.md) · [evidence](../status/2026-10/orcd-mini-gc-delete-profile-5d673efa8-20261018.md) |
-| small-file-packing | **W125** · small-file packing by default (background packer after close) | capacity / performance | PROPOSED: revised to background packing 2026-10-18; write path unchanged, packer always on, no switch, prior state kept as a tag; port and acceptance NOTRUN | [proposal and gates](../backlog/small-file-packing-default.md) · [plan](../backlog/small-file-packing-plan.md) · [D37](#appendix-4--decisions--taken-and-pending-register-d1d36) |
+| agent-structure | **W171** · less context per change: status landing page, test catalogue, component READMEs, source resolver for splice tests, `raft_host.c` split pilot, settings single source | structure / agent efficiency | IN PROGRESS: component owners, guides and test routing have landed; reader trials are mixed. Use the structure plan and status index for the next boundary; do not restart completed phases | [plan](../status/2026-11/structure-plan-20261102.md) |
+| crash-recovery-feature | **W123** · automatic crash recovery through per-file durable versions | new feature / durability recovery | NOT ACCEPTED: implementation and correctness evidence exist on `devel-w123-recovery`; formal performance failed. Standalone ports do not accept the feature; [last recorded checkpoint](../status/w123-current.md), W71 still open | [feature and gates](../backlog/crash-safe-durable-versions.md) |
+| fast-delete | **W124** · fast delete: batched reclaim, quota credit at commit, then packing (W125) | performance / capacity | PARTIALLY IMPLEMENTED: parts 1–2 have implementation evidence; the detailed page retains its exact branch/build and deferred slot-reuse/subtree work. Do not treat the original proposal as unstarted or as release acceptance | [proposal and gates](../backlog/fast-delete-reclaim.md) · [evidence](../status/2026-10/orcd-mini-gc-delete-profile-5d673efa8-20261018.md) |
+| small-file-packing | **W125** · small-file packing by default (background packer after close) | capacity / performance | IMPLEMENTED: background packing after close is on devel; the linked plan is historical. Owed release gates and defects remain in the alpha checklist | [proposal and gates](../backlog/small-file-packing-default.md) · [plan](../backlog/small-file-packing-plan.md) · [D37](#appendix-4--decisions--taken-and-pending) |
 | kv-reader-convoy | **W126** · KV readers convoy behind exclusive LSM phases on a busy leader | performance | DEPLOYED on orcd-mini `8fb4247ad` (steps 1 and 3): `make test` 813/813 (1 environmental docs-check failure), POSIX smoke 216/216; A/B lock-wait gate PASS (leader LSM waits 2–4× lower), create-rate gate FAIL (no measurable gain; bounded by `h->mu` and fsync); step 4 deferred; peek ordering defect pinned by K30 FIXED, merged into devel (`d5a1df25e`; tested at `680a7d0dd`): peeks take `peek_mu` after `view_rw`, so a writer queued behind a reader no longer holds them back; intel1: TSan clean, `make leak-check` 25/25, `make test-all` 442 with 1 FAIL that also fails on base (`test_k33_client_view.py`) and 14 host NOTRUN; orcd-mini A/B rerun NOTRUN ([peek fix](../status/2026-10/w126-peek-order-20261024.md), [K30](../status/2026-10/k30-intermittent-tests-20261023.md)) | [item](#w126) · [A/B](../status/2026-10/orcd-mini-w126-ab-8fb4247ad-20261022.md) · [origin](../status/2026-10/orcd-mini-profile-47ba6b590-20261021.md) |
 | apply-unknown-tag | **W127** · metadata apply accepts unknown command tags as applied | correctness | FIXED, merged into devel `08cc16af4`; private RDMA gate PASS (`scripts/evidence/w127/w127_incompatible_entry.sh`); unit gates PASS, private 3-node gate PASS; RDMA/multi-host NOTRUN ([implementation](#w127-w131-fix)) | [item](#w127) · [audit](../reviews/dead-code-review-20261021.md) |
 | apply-unknown-subtag | **W128** · unknown sub-tags and short frames apply as success (DIR/SESSION/TXN) | correctness | FIXED, merged into devel `08cc16af4`; private RDMA gate PASS (`scripts/evidence/w127/w127_incompatible_entry.sh`); unit gates PASS; RDMA/multi-host NOTRUN ([implementation](#w127-w131-fix)) | [item](#w128) · [audit](../reviews/dead-code-review-20261021.md) |
@@ -1728,7 +1727,7 @@ separate states. Close only when the item's named acceptance gates are recorded.
 | snapshot-restart | **W147** · a snapshot transfer restarts on every send while the leader commits (stored snapshot point without a file) | liveness | Closed (Oct 22): fixed in `a569de971` with a regression test that FAILs on the old code; gate PASS, n2's transfer completed while group 2 committed | [item](#w147) |
 | modify-read-mismatch | **W148** · modify-under-load read returned wrong bytes (correct size) on a never-packed 3.6 MB file | data correctness | FIXED Oct 22 (`71ce4ff35`, alpha K8): a partial load never inherits an UNCOND slot base; the flush fetches the row and overlays only this write's ranges under a CAS. Reproduced 3× on node9901 before the fix; two-client regression 3/3. Fixed-build rerun on nuc (TCP, 9 × 600 s, `163241584`, merged Oct 23 (`2213a4120`)): W148 signature 0/9 and checked stop clean 9/9, but the gate FAILs (3 harness mismatches in 2 attempts were exact committed versions after a rewrite returned EIO, a new finding; EBUSY errors in 5 attempts) ([evidence](../status/2026-10/gates-nuc-20261022.md#w148-modify-under-load-rerun-on-the-fixed-build)); a rerun with the operation-aware W155 oracle (`devel-w155h`) is NOTRUN ([oracle](../status/2026-10/w155-oracle-correlation-20261023.md)) | [review](../status/2026-10/review-pack-validate-once-20261022.md) |
 | compact-die-env | **W149** · `EFS_KV_COMPACT_DIE` makes the daemon `_exit(99)` mid-compaction in normal builds | build hygiene / safety | FIXED: the hook exists only in `EFS_FAULTS` builds (K24, `19555889f`, merged Oct 22); normal `efsd`/`efs-fuse` now name each `EFS_FAULT_*` and `EFS_KV_COMPACT_DIE` as ignored at startup (merged into devel `e7900d8a7`, [evidence](../status/2026-10/test-hygiene-k32-w149-w140-20261024.md)) | [checklist review](../status/alpha-1.0-2plus1-checklist.md) |
-| md-raft-n-default | **W153** · unset/empty `EFS_MD_RAFT_N` defaults to 4; on three nodes SHARD2 includes absent node 4 and cannot tolerate loss of node 2 or 3; `atoi` also accepts malformed numeric prefixes | fail-open configuration / protection correctness | **CODE FIXED and merged (`4026e254d`); live gates NOTRUN — stays an alpha 1.0 blocker until the live formation, restart and single-loss gates pass.** Merged-tree `make test-all` on intel2: 432 commands, 0 FAIL, 14 NOTRUN (RDMA devices, cluster scripts, valgrind headers). Post-merge builds refuse stores from earlier builds: fresh format needed. devops `c05eb59` and cluster `667ad2c` drop `EFS_MD_RAFT_N` (committed, not pushed). `raft-mkfs` commits the membership joined at that moment (node ids 1..n ≥ 3, endpoints, count) with MKFS and SALT in both groups; fewer members or a gap is refused naming who is missing; a repeat keeps the first. Every daemon derives the count and both groups' voters from that record on start and restart (member store), never from the environment or the HELLO table; group 2 exists from formation on. `EFS_MD_RAFT_N` is removed (a set value stops efsd); no client metadata before formation; a node joining after formation is refused (node addition is K33/W157); node-id check, all-member GC handoff and client placement use the committed membership; store lock and durable boot counter restored. `make test-all` on amd PASS with host limits (9 RDMA FAILs identical on base), [evidence](../status/2026-10/w153-committed-membership-20261023.md); devops/cluster changes made (see above). History: the D39 admission (`--cluster`, merged `246bae7cf`) was reverted (`d7bca79d6`) by the Oct 23 user decision | [review](../status/2026-10/devel-integration-review-20261022.md#review-of-a76b63f42--w153-is-an-alpha-correctness-gate), [D38](#appendix-4--decisions--taken-and-pending-register-d1d36) |
+| md-raft-n-default | **W153** · unset/empty `EFS_MD_RAFT_N` defaults to 4; on three nodes SHARD2 includes absent node 4 and cannot tolerate loss of node 2 or 3; `atoi` also accepts malformed numeric prefixes | fail-open configuration / protection correctness | **CODE FIXED and merged (`4026e254d`); live gates NOTRUN — stays an alpha 1.0 blocker until the live formation, restart and single-loss gates pass.** Merged-tree `make test-all` on intel2: 432 commands, 0 FAIL, 14 NOTRUN (RDMA devices, cluster scripts, valgrind headers). Post-merge builds refuse stores from earlier builds: fresh format needed. devops `c05eb59` and cluster `667ad2c` drop `EFS_MD_RAFT_N` (committed, not pushed). `raft-mkfs` commits the membership joined at that moment (node ids 1..n ≥ 3, endpoints, count) with MKFS and SALT in both groups; fewer members or a gap is refused naming who is missing; a repeat keeps the first. Every daemon derives the count and both groups' voters from that record on start and restart (member store), never from the environment or the HELLO table; group 2 exists from formation on. `EFS_MD_RAFT_N` is removed (a set value stops efsd); no client metadata before formation; a node joining after formation is refused (node addition is K33/W157); node-id check, all-member GC handoff and client placement use the committed membership; store lock and durable boot counter restored. `make test-all` on amd PASS with host limits (9 RDMA FAILs identical on base), [evidence](../status/2026-10/w153-committed-membership-20261023.md); devops/cluster changes made (see above). History: the D39 admission (`--cluster`, merged `246bae7cf`) was reverted (`d7bca79d6`) by the Oct 23 user decision | [review](../status/2026-10/devel-integration-review-20261022.md#review-of-a76b63f42--w153-is-an-alpha-correctness-gate), [D38](#appendix-4--decisions--taken-and-pending) |
 | degraded-stripe-reprotect | **W154** · a stripe acknowledged with two fragments while a node was down stays at two fragments after that node returns: no rebuild, no warning at acknowledgement; one later single-node outage made the file EIO until the second node returned (K28 five-node gate, F1, xorinox Oct 23: 4 of 512 chunks written in the window before the client marked node 5 down) | data protection / deferred repair | FIX (decided Oct 23, D40: rebuild on return): re-protect a stripe acknowledged with two fragments when the missing node returns, log the degraded acknowledgement, keep write availability; no unconditional single-node-failure protection claim until this is in and gated | [gates-xorinox](../status/2026-10/gates-xorinox-20261022.md), K28 |
 | eio-after-commit | **W155** · flush/close returned EIO after a receive timeout/BUSY sequence; later reads matched the attempted rewrite version (nuc b1/b2). Visibility does not prove the full durability contract succeeded; exact request/receipt and failure stage need correlation. | ambiguous completion / error resolution / harness | **FIX merged into devel (`3e01ba95c`; tested at `b36710b65`): per-request REPORT receipts keyed by (session, publication id) with join, replay and a read-only receipt query; a sync REPORT or an identified directory op with an open outcome is resolved by a bounded same-identity lookup before failing, EIO only when still unknown (logged with the identity); G1–G6 logged, G7 open. Deterministic reply-loss tests in `make test`; nuc b1/b2 live reruns NOTRUN ([evidence](../status/2026-10/w155-ambiguous-completion-20261024.md)).** Earlier: OPEN; investigate bounded same-identity outcome resolution. Record completed syscall stages and quarantine unresolved files; do not assume rollback or blanket old-or-new atomicity. Preserve EIO/EBUSY as gate failures. Oracle and correlation tooling merged into devel Oct 23 (`92886b8e2`): the modifier records stages and quarantines unresolved files with syscall-boundary candidates, never PASSes with an error, and `w155_correlate.py` lists logging gaps G1–G8, led by the missing per-request receipt (G2) ([evidence](../status/2026-10/w155-oracle-correlation-20261023.md)). | [gates-nuc](../status/2026-10/gates-nuc-20261022.md), [review](../status/2026-10/devel-integration-review-20261022.md#review-of-the-oct-23-gate-merges-and-recap--october-23), K8, K29 |
 | client-discovery-ownership | **W156** · `scripts/client_processes.py` cannot inspect another user's `efs-fuse` on a shared host (relative mount argv needs that process's cwd), so non-root test users could not stop their own mounts; the merged opt-in `EFS_CLIENT_SKIP_FOREIGN=1` (`2213a4120`) skips uninspectable foreign clients, which proves nothing about foreign clients on the same target | test ownership / operator path | FIXED on `devel-w156` (Oct 23, `dca4dd544`, not merged): owner from mountinfo `user_id=`, controller is the one inspectable `efs-fuse` holding the mount's control endpoint and `/dev/fuse`; foreign or ambiguous ownership refused, foreign processes never inspected; `EFS_CLIENT_SKIP_FOREIGN` removed. Synthetic same-target/unrelated/ambiguous tests PASS; `make test-all` on nuc PASS without a switch. Live foreign-client case NOTRUN (nuc's client was not running) ([evidence](../status/2026-10/w156-client-discovery-20261023.md)) | [gates-nuc](../status/2026-10/gates-nuc-20261022.md), [review](../status/2026-10/devel-integration-review-20261022.md#review-of-the-oct-23-gate-merges-and-recap--october-23) |
@@ -1745,7 +1744,7 @@ separate states. Close only when the item's named acceptance gates are recorded.
 | bench-unpublished | **W170** · remote `efs-bench` raw store mode is refused and metadata-mode payload publication is unqualified (Task U) | developer verification correctness | **FIXED (scoped) on `agent/devel-task-aa`, not merged**: tested `fe785536e`; published normal client path, removed raw modes, timer and full-width ID fixes, independent FUSE regression. Gate 529/0 FAIL/10 NOTRUN; 12 GiB matched rows exact, 4/6 timing pairs within 10% (not uniform calibration). Raw failures/overlap qualification retained, private scratch removed | [item](#w170) · [evidence](../status/2026-10/w170-efs-bench-20261028.md) |
 | gate-speed | **W160** · the merged-tree code gate (`make test-all` through `scripts/make_test_summary.sh`) grew from 298 s to 2,641 s in a day with the new daemon tests, and at `EFS_TEST_JOBS=8` eight daemon tests at once oversubscribe an 8-CPU host's disk (nuc: 1,209 s, 6 FAIL) | test infrastructure / gate time | Implemented and merged in devel (wave17, Task J median refit; D44 target1100s unchanged). [Task T multi-host refit](../status/2026-10/gate-budgets-per-host-20261028.md): prior92-row fit remains1504s vs unchanged1100s target (slots/1650s margin unchanged). User now requests focused tests only; full calibration/refit/confirmation held. Directory35a6e41b0 passed isolated controls and six zero-FAIL full TCP gates. Fstor007's separate K34 REPORT BUSY-to-EIO failure remains preserved as captured output only (old harness deleted its fixture). Candidate288cb4e65 focused RDMA qualification PASS: K34 10/10, blocked shutdown3/3, K43 3/3, four units;214-file capture closed/hash-verified, no owned daemon/mount or source drift, successful scratch pruned. Single physical host; no overall Task T PASS or original-incident cause claim. Nuc/AMD failures and overruns remain open. No merge/push. Task M current-tree fstor007 gate:514 commands,0 FAIL,5 NOTRUN,617s, with scoped RDMA GC/POSIX results, documented FUSE prerequisite and7 budget overruns; no real-host refit ([Task M](../status/2026-10/gate-fstor007-20261027.md)). Historical precursor (branch `claude/devel-gate-speed-8aee30`): runner budgets and disk-weighted slots per `test-long` command (`tests/budgets.tsv`), a drift check in `tests/test_make_test_recipe.py` (per-command bound with a recorded reason, budgeted gate bound), B6 / B geometry / D39 model split into independent commands, parallel verification and fast payloads, status polls for settle sleeps, ports held for a cluster's life. nuc at 8 jobs: 811 s, 839 s (0 FAIL), 989 s (2 pre-existing intermittents); serial 2,754 → 2,311 s. Not reached: three clean runs under 900 s on the nuc's single NVMe. Follow-ups: 15 s unmount storage fence to a down member; 32 s `efs-mgmt status` with a frozen member; intermittents under disk load (payload degraded-read EIO, report step-down 3 s bound, K36 step 11, K35 step 7) | [evidence](../status/2026-10/gate-speed-20261025.md), [testing guide](testing.md) |
 | nfs-macos-clients | **W152** · NFS re-export and macOS clients | beta backlog | DECIDED out of alpha 1.0 (user, Oct 22); the W55 NFS/macOS triggers move here; alpha publishes "Linux FUSE client only" (F4) | [alpha checklist S1](../status/alpha-1.0-2plus1-checklist.md) |
-| node-cap | **W151** · the code caps a cluster at four nodes (`EFS_MAX_NODES` 4, `EFS_MD_RAFT_N` 3..4, voter sets only for n ≤ 4, placement ring clamped, client `leader_hint` bound), while alpha 1.0 and the spec (§1: 3–64) require >4 | implementation / scope | FIXED, merged into devel Oct 22 (`a2942cb0f`; [evidence](../status/2026-10/k28-w151-cluster-cap-20261022.md)): cap 16, three voters per group, segments on the data ring; single-host five-daemon TCP/buffered gate scoped PASS ([evidence](../status/2026-10/gates-xorinox-20261022.md)), with W154 protection finding. Multi-host/RDMA/direct-I/O qualification NOTRUN. Was OPEN; alpha K28 and Stage 2 prerequisite of A3: raise the cap, define voter sets for n ≥ 5, placement/capacity tests at 5..max, membership and client tables, fresh format; no compatibility. Sub-item (D38, user Oct 22): packed segments move from the group's voters to the data ring across all N nodes, which needs a remote linearizable pack-object read for PUT_SEGMENT admission and reclaim on non-voter nodes | [review](../status/2026-10/alpha-1.0-plan-review-20261022.md) · [D38](#appendix-4--decisions--taken-and-pending-register-d1d36) |
+| node-cap | **W151** · the code caps a cluster at four nodes (`EFS_MAX_NODES` 4, `EFS_MD_RAFT_N` 3..4, voter sets only for n ≤ 4, placement ring clamped, client `leader_hint` bound), while alpha 1.0 and the spec (§1: 3–64) require >4 | implementation / scope | FIXED, merged into devel Oct 22 (`a2942cb0f`; [evidence](../status/2026-10/k28-w151-cluster-cap-20261022.md)): cap 16, three voters per group, segments on the data ring; single-host five-daemon TCP/buffered gate scoped PASS ([evidence](../status/2026-10/gates-xorinox-20261022.md)), with W154 protection finding. Multi-host/RDMA/direct-I/O qualification NOTRUN. Was OPEN; alpha K28 and Stage 2 prerequisite of A3: raise the cap, define voter sets for n ≥ 5, placement/capacity tests at 5..max, membership and client tables, fresh format; no compatibility. Sub-item (D38, user Oct 22): packed segments move from the group's voters to the data ring across all N nodes, which needs a remote linearizable pack-object read for PUT_SEGMENT admission and reclaim on non-voter nodes | [review](../status/2026-10/alpha-1.0-plan-review-20261022.md) · [D38](#appendix-4--decisions--taken-and-pending) |
 | abandon-scan-test | **W150** · no test for the abandon scan's work-budget stop and resume (tombstones, term change, wraparound) | test coverage | FIXED on `devel-k25` (Oct 22): LSM work-budget stop/resume, wraparound, mid-pass mutation, term restart and budget edges in `test_pack_validate_once`; a dropped work cursor fails it | [item](#w150) · [review](../status/2026-10/review-pack-validate-once-20261022.md) |
 | orcd-qualification | **W119** · ORCD normal-operation RDMA failures and blocked clean stop | correctness / liveness | OPEN: 150 concurrent failures /846 NOTRUN; cross-host peer59/67; enabled queries EBUSY; retained writes block clean stop. TCP/commands-off rerun also FAILs (120 failures,520 NOTRUN; peer61/67; clean stop refused); all23 successfully prepared cold cases verify after authorized forced restart. [TCP evidence](../status/2026-10/orcd-tcp-direct-disabled-20261015.md). Preserve failures, isolate causes and rerun original gates; W100 stays closed. [AMD follow-up](../status/2026-10/amd-rdma-posix-20261015.md): native/serial/peer/cold/degraded PASS at `c8d057391`; one-mount jobs16 remains215/216 with unusual-name timeout. [Async durability follow-up](../status/2026-10/amd-async-durability-20261015.md) at `c4178ea81`: scoped durability/native/serial/peer/cold/degraded PASS; jobs16 FAIL214/216 (unusual names, concurrent creates,15s) | [Raft/KV follow-up](../status/2026-10/orcd-raft-kv-20261016.md) · [evidence and gates](../status/2026-10/orcd-devel-qualification-20261015.md) · [item](#w119) |
 | immediate-readback | **W121** · successful fsync followed by previous-file payload | data correctness | OPEN: 255/123,932 exact readbacks failed across both queued-vote variants on ORCD native RDMA/direct with enabled `.efs`; unique512-byte files, no expiry. Diagnosed FUSE kernel fork/read page-pinning defect; kernel remediation deferred by user. Fork-isolated experiments do not close W121 | [diagnosis](../status/2026-10/orcd-w121-fork-read-20261016.md) · [experiment](../status/2026-10/orcd-queued-read-vote-20261016.md) · [item](#w121) |
@@ -1769,14 +1768,14 @@ separate states. Close only when the item's named acceptance gates are recorded.
 | 0e | **W38** · ior-hard fold tombstone without the span's bytes | correctness | code present; dated Oct 5 checkpoint — replay preserves live spans; folds require byte observations; deterministic regression + ASan/UBSan pass; traced real IOR-hard + independent cold hardscan pass (108000 records, bad=0, short=0); nine physical hosts remain; AMD software-RXE fold/GC gate passes, hardware RDMA remains | [full text](#w38--ior-hard-fold-tombstone-without-the-spans-bytes-queue-row-0e) |
 | 2a | **W42** · `df` / `efs-mgmt status` report the 3-node capacity model on any node count | correctness | capacity helper is used by both clients; NUC four-node status/df record 500 GiB for 4 × 187.5 GiB quotas; NUC limited-member write/cold-read/reclaim gate passes; [ORCD unlimited-capacity correction](../status/2026-10/orcd-capacity-tests-20261011.md) passes live capacity/POSIX and private native-RDMA GC gates; protection debt/repair and named 19810 capacity acceptance remain open | [full text](#w42--df--efs-mgmt-status-report-the-3-node-capacity-model-on-any-node-count-queue-row-2a) |
 | 0b | **W27** · REPORT identity from the staging table | correctness | closed: owned-PUT predicate shared by both builders; nonzero unowned observations rejected; 2048-file cold copy/trace and GC/restart pass | [full text](#w27--report-identity-from-the-staging-table-queue-row-0b) |
-| 0g | **W43** · large truncate is refused; logical truncate = **D25** (decided) | correctness | explicit failure is implemented; `3a1b4a52` makes oversized legacy truncate fail atomically; D25 logical resize removed from devel 2026-10-16 (tag `archive/experimental-group-a-20261016`); metadata/read foundations exist, but resize, FUSE publication, live-file sweep and public activation remain open | [full text](#w43--truncateo_trunc-of-a-file-with--32-chunks-in-a-lane-is-a-silent-no-op-queue-row-0g) · [D25](#appendix-4--decisions--taken-and-pending-register-d1d36) |
-| 0a | STALE replay that never converges; remedy = **D27** (decided) | correctness | runtime foundations present; strict timing, fault/recovery/contention and RSS gates remain in handoff. Oct 21: lane-epoch-lag cause fixed, private C1 workload PASS; orcd-mini C1 rerun NOTRUN (stopped at the user's request) ([evidence](../status/2026-10/w0a-lane-epoch-lag-20261021.md)) | [full text](#0a--stale-replay-that-never-converges-queue-row-0a) · [D27](#appendix-4--decisions--taken-and-pending-register-d1d36) |
-| 0h | **W44** · the leader's GC frag pass scans the whole prefix every 1.2 s; remedy = **D26** | performance | D26 in tree + gated (dev cluster, Oct 4): watermark gates the scan, cursor bounds the pass; idle leaders logged no `gc-pass` line for 10 min; a 5120-record `rm` drained at ~514 records/pass; Oct 7 10-GiB physical reclamation passes; retained-table active GC latency regression remains (1393-ms pass); idle-hour/committed-tail results in the acceptance ledger | [full text](#w44--the-group-leaders-gc-frag-pass-scans-the-whole-prefix-every-12-s-queue-row-0h) · [D26](#appendix-4--decisions--taken-and-pending-register-d1d36) |
+| 0g | **W43** · large truncate is refused; logical truncate = **D25** (decided) | correctness | explicit failure is implemented; `3a1b4a52` makes oversized legacy truncate fail atomically; D25 logical resize removed from devel 2026-10-16 (tag `archive/experimental-group-a-20261016`); metadata/read foundations exist, but resize, FUSE publication, live-file sweep and public activation remain open | [full text](#w43--truncateo_trunc-of-a-file-with--32-chunks-in-a-lane-is-a-silent-no-op-queue-row-0g) · [D25](#appendix-4--decisions--taken-and-pending) |
+| 0a | STALE replay that never converges; remedy = **D27** (decided) | correctness | runtime foundations present; strict timing, fault/recovery/contention and RSS gates remain in handoff. Oct 21: lane-epoch-lag cause fixed, private C1 workload PASS; orcd-mini C1 rerun NOTRUN (stopped at the user's request) ([evidence](../status/2026-10/w0a-lane-epoch-lag-20261021.md)) | [full text](#0a--stale-replay-that-never-converges-queue-row-0a) · [D27](#appendix-4--decisions--taken-and-pending) |
+| 0h | **W44** · the leader's GC frag pass scans the whole prefix every 1.2 s; remedy = **D26** | performance | D26 in tree + gated (dev cluster, Oct 4): watermark gates the scan, cursor bounds the pass; idle leaders logged no `gc-pass` line for 10 min; a 5120-record `rm` drained at ~514 records/pass; Oct 7 10-GiB physical reclamation passes; retained-table active GC latency regression remains (1393-ms pass); idle-hour/committed-tail results in the acceptance ledger | [full text](#w44--the-group-leaders-gc-frag-pass-scans-the-whole-prefix-every-12-s-queue-row-0h) · [D26](#appendix-4--decisions--taken-and-pending) |
 | 12 | **W48** · four of the 16 dd streams ended early | investigation | investigate — evidence only | [full text](#w48--four-of-the-16-dd-streams-ended-early--investigate-plan-row-12) |
 | 15 | **W52** · a REPORT after thousands of O_APPEND writes answers after > 30 s | correctness | **Two complete 20k Task N TCP gates PASS scoped**, product `f98578e697d3` (same C/header source as devel `063154e0e`): full exact warm/peer/cold reads, no write error/hole/REPORT receive timeout; final fsync maxima 0.6765 s and 0.1183 s. Existing shape A stays; no product deadline or placement mode changed. 5.19× wall variation correlated with leader placement, no controlled performance A/B; broader acceptance NOTRUN ([Task N](../status/2026-10/k15-k29-append-gates-20261027.md), [history](../status/2026-10/k15-w52-w64-20261022.md)) | [full text](#w52--a-report-after-thousands-of-o_append-writes-answers-after--30-s-plan-row-15) |
 | 16 | **W53** · W41's create/close-storm p99 regression — keep or revert | investigation | investigate — evidence only, then the user decides | [full text](#w53--w41s-createclose-storm-tail-under-concurrent-big-writers--investigate-plan-row-16) |
-| E | **D17** · `st_blocks` = 0 for files this client did not write | performance | in tree + gated (dev cluster, Oct 4): lane-stamp present count, summed at getattr, client takes max with its local table; Closed: NUC direct/buffered actual ecrawl reports zero dense-file false sparse classifications, two true sparse files and zero errors; cold non-writer partial-tail/truncate/empty allocation gates pass | [D17](#appendix-4--decisions--taken-and-pending-register-d1d36) |
-| P2.2 | **D26** · the GC pass | performance | in tree + gated (dev cluster, Oct 4): per-anchor pending-GC watermark maintained in the apply, derived once per recovery/import, `zero_if` clamp on a drained pass; `test_gc_watermark`; live: 514 records/pass drain, 10 idle min with no `gc-pass` line; Oct 7 10-GiB physical reclamation passes; retained-table active GC latency regression remains (1393-ms pass); idle-hour/committed-tail results in the acceptance ledger | [full text](#p22--d26--the-gc-pass-performance-plan-row) · [D26](#appendix-4--decisions--taken-and-pending-register-d1d36) |
+| E | **D17** · `st_blocks` = 0 for files this client did not write | performance | in tree + gated (dev cluster, Oct 4): lane-stamp present count, summed at getattr, client takes max with its local table; Closed: NUC direct/buffered actual ecrawl reports zero dense-file false sparse classifications, two true sparse files and zero errors; cold non-writer partial-tail/truncate/empty allocation gates pass | [D17](#appendix-4--decisions--taken-and-pending) |
+| P2.2 | **D26** · the GC pass | performance | in tree + gated (dev cluster, Oct 4): per-anchor pending-GC watermark maintained in the apply, derived once per recovery/import, `zero_if` clamp on a drained pass; `test_gc_watermark`; live: 514 records/pass drain, 10 idle min with no `gc-pass` line; Oct 7 10-GiB physical reclamation passes; retained-table active GC latency regression remains (1393-ms pass); idle-hour/committed-tail results in the acceptance ledger | [full text](#p22--d26--the-gc-pass-performance-plan-row) · [D26](#appendix-4--decisions--taken-and-pending) |
 | P2.3 | **W23** · stalled-compactor test | performance | strict W89 samples pass; NUC engine reaches production 1 GiB L0 cap; deferred idle drain and unapplied WAL-tail durability repaired; **K22 (Oct 22, `devel-k22`, not merged): universal follower memory/lag bound implemented; unit test and `make test` PASS; plateau measurement and snapshot import NOTRUN** | [full text](#p23--w23--the-stalled-compactor-test-performance-plan-row) · [K22 run](../../results/measure/20261022-k22-follower-bound/SUMMARY.md) · [Oct 5 run](../../results/measure/20261005-040810-w23-stalled-compactor/SUMMARY.txt) |
 | P3 | `efs-bench --bench data/meta`, then `efs-fuse --bench` | performance | tools implemented; Oct 7 corrected histogram/window coverage and metadata result validation are recorded in the latency/benchmark checkpoints; named six-NVMe fcstor storage curve and two-host client ladder remain owed | [server plan](#single-node-storage-bench-efsd---bench--asked-oct-2-2026-user-queue-position-after-w41--d23--d17--d26-in-plan-after-the-oct-1-2200z-review-its-number-decides-the-fragment-layout-w40-and-zero-copy-receive) · [client plan](#client-bench-efs-fuse---bench--asked-oct-2-2026-user-after-efsd---bench) · [original run](../../results/measure/20261005-045140-p3-benches/SUMMARY.txt) · [latency validation](../../results/measure/20261007-latency-validation/SUMMARY.md) · [benchmark validation](../../results/measure/20261007-bench-hot-path-review/SUMMARY.md) |
 | metadata-group-perf | **W66** · metadata-placement performance split | investigation / benchmark enhancement | open follow-up; Oct 8 live probes reproduce group-2 reads at 16.5–18.7 ms median versus 1.4–1.6 ms for group 0; direct leader contact remains slow; quorum/pump durability candidate, causal isolation pending | [follow-up](../status/2026-10/metadata-group-perf-followup-20261008.md) |
@@ -1813,7 +1812,7 @@ positions do not assign an execution order or override the active handoff.
 | proto3 | **W84** · bounded namespace transactions | namespace completeness | Closed for accepted D32 144-participant envelope: distinct EOVERFLOW, prompt atomic refusal diagnostics, mixed boundaries, full64-lane removal/replacement, exact144 PREPARE/COMMIT cold recovery and AMD normal/fault POSIX/GC gates pass; larger-operation protocol deferred | [closure and limits](../status/2026-10/w84-closure-20261009.md) |
 | storage1 | **W85** · path-hint eviction loses ambiguous PUT retry history | conditional accounting/storage correctness | Closed: ambiguous PUT placement retained in 389a8baf; direct/buffered real lost-ACK collision and two-root physical/quota/restart gates pass | [evidence and gate](#w85) |
 | gc-own | **W86** · durable PUT ticket integration | feature / safe reclamation | metadata ledger, budgeted retained admission and ticket-bound durable publication receipts implemented (`22c8c1f9`, `70daa5a4`); AMD same/cross-group lost replies, leader death, cold replay, collision and revocation pass; default PUT/flush, storage fences and all-member abandoned collection remain staged. **Oct 23: default ticketed PUT/flush with storage fences FIXED on branch `devel-k13`, not merged; the all-member abandoned collection is INCOMPLETE ([evidence](../status/2026-10/k13-w86-ticket-default-20261023.md))**. **Oct 23: revocation-gated all-member collection of settled abandoned uploads PASS (unit and in-process) on branch `devel-k13d31`, not merged; cluster gate NOTRUN, unsettled tickets of dead clients still open ([evidence](../status/2026-10/k13-d31-collection-20261023.md)).** **Oct 24: dead and departing clients closed, merged into devel (`e6a21692d`; tested at `59a2308b8`): revoked-stream drain into the orphan ledger, unmount revokes its own session, RECLAIMING path removed; unit and in-process PASS, amd `make test-all` FAILs are host limits shared with the base; live collection gates NOTRUN ([evidence](../status/2026-10/k13-d31-drain-20261024.md)).** | [evidence and gate](#w86) · [D31](#d31--recorded-abandoned-upload-policy) |
-| append-load | **W87** · buffered concurrent append loses records under load | correctness investigation | **CLOSED without resolution (user, Oct 24, [D41](#appendix-4--decisions--taken-and-pending-register-d1d36)); reopens if a record loss is seen again.** Was: failure recorded in private GC fixture; isolated repeats pass; Oct 22 efs2 exact-oracle attempt (23 rounds, 19,597 records, churn/GC/POSIX load) did not reproduce; full traced acceptance owed | [evidence and gate](#w87) · [Oct 22 attempt](../status/2026-10/w87-append-oracle-efs2-20261022.md) |
+| append-load | **W87** · buffered concurrent append loses records under load | correctness investigation | **CLOSED without resolution (user, Oct 24, [D41](#appendix-4--decisions--taken-and-pending)); reopens if a record loss is seen again.** Was: failure recorded in private GC fixture; isolated repeats pass; Oct 22 efs2 exact-oracle attempt (23 rounds, 19,597 records, churn/GC/POSIX load) did not reproduce; full traced acceptance owed | [evidence and gate](#w87) · [Oct 22 attempt](../status/2026-10/w87-append-oracle-efs2-20261022.md) |
 | replay-span | **W88** · folded span retry resurrects after bounded history eviction | publication/retry correctness | partial — actual cross-group typed cache/host replay preserves peer bytes and cold mappings on AMD direct/TCP; production flush/ticket integration and full replay gates remain open. **Oct 23: FIXED on branch `devel-k13`, not merged: the REPORT path refuses the retry by ticket state, in a unit replay with a negative control and live through the host before and after a cold restart ([evidence](../status/2026-10/k13-w86-ticket-default-20261023.md))** | [evidence and gate](#w88) · [Oct9 checkpoint](../status/2026-10/dependency-package-20261009.md#retained-typed-publication-writeback--staged-amd-gated) |
 | measure-fields | **W89** · W23 TSV field merging shifts derived metrics | verification correctness | Closed measurement defect: explicit schema and raw-field identity regressions pass; fresh AMD real-cap/quorum/recovery/cold-value gate passes (276 observations); D30/W23 bounds remain open | [closure and limits](../status/2026-10/amd-non-rdma-20261010.md#w89) |
 
@@ -1822,35 +1821,29 @@ contracts from current capabilities (W71–W77). These findings add no deploymen
 acceptance or new priority order.
 
 
-## Appendix 3 — In flight — the current handoff block
+## Appendix 3 — Execution handoff — verify the selected assignment
 
 *Source: `status/in-flight.md` (headers demoted, nav stripped, links rebased to `docs/how-it-works/`).* **Authority: operational plan.**
 
-Documentation review: October 15, 2026. This page is navigation, not a live
-cluster inventory. The previous handoff mixed an October 12 candidate assignment
-with older rollout instructions; it is [preserved in the archive](../status/archive/in-flight-before-restructure-20261015.md).
-Do not launch those historical assignments without current authorization.
+This page routes work; it is not a live cluster inventory or a standing
+instruction to run a campaign. Follow the latest explicit user assignment.
 
-Read the [status index](#appendix-1--status--current-index-and-acceptance-entry-points), [ordered queue](#appendix-2--work-queue--ordered-items-and-source-findings), then the
-selected item's ledger. Follow the latest explicit human assignment and verify
-source/build and runtime configuration before deployment. This documentation
-restructure changes no feature defaults, deployment or acceptance verdict.
+1. Read the selected effort in the [status index](#appendix-1--status--current-index-and-acceptance-entry-points).
+2. Open its current state page and the relevant [K row](../status/k/README.md) or
+   [work-queue item](#appendix-2--work-queue--ordered-items-and-source-findings). Check the exact source, verdict and owed gate.
+3. Before a deployment or test, verify the actual host, build, owned processes,
+   ports and storage. A dated RUNNING or NOTRUN entry describes its checkpoint,
+   not what is running now. Never reuse another task's cluster or evidence.
+4. Record a changed verdict in that item's home, then update the index. Put
+   chronology in the [monthly ledger](../status/2026-11/ledger.md), not this handoff.
 
-| Scope | Handoff / remaining work |
-| --- | --- |
-| ORCD `.efs` package 1 | [Package ledger](../status/2026-10/orcd-package1-20261013.md) and [later targeted fixes](../status/2026-10/orcd-query-name-ordinals-20261013.md). Full 400 GiB acceptance is recorded on hold; later deployment or small-fixture PASS does not close it. |
-| AMD `.efs` package 2 | [Functional ledger](../status/2026-10/amd-package2-query-20261013.md); scoped local evidence does not satisfy hardware/scale gates. |
-| Intel ordinary-file package 3 | [Feature matrix](../status/2026-10/three-work-packages-20261013.md), [REPORT acceptance](../status/2026-10/intel-report-newer-snapshot-20261014.md), and recent read/write evidence linked from the index. Distinguish historical reports from qualification of later fixes. |
-| Other work | [Queue](#appendix-2--work-queue--ordered-items-and-source-findings) and [topic catalog](../status/catalog.md); no assignment is created by listing an item. |
-
-The three-package matrix records `.efs` enabled for ORCD/AMD and disabled for
-Intel, with expiry disabled throughout. ORCD uses native
-RDMA/direct I/O; record AMD/Intel's actual transport rather than assuming it.
-Unplanned-event repair/recovery remains deferred in that scope. Other historical
-packing/expiry test profiles have separate evidence and are not these packages.
+The October three-package assignments and earlier rollout instructions are
+historical: [package matrix](../status/2026-10/three-work-packages-20261013.md),
+[earlier handoff](../status/archive/in-flight-before-restructure-20261015.md).
+They do not authorize starting, stopping or reformatting a cluster today.
 
 
-## Appendix 4 — Decisions — taken and pending (register D1–D36)
+## Appendix 4 — Decisions — taken and pending
 
 *Source: `status/decisions.md` (headers demoted, nav stripped, links rebased to `docs/how-it-works/`).* **Authority: operational plan.**
 
@@ -1860,7 +1853,7 @@ packing/expiry test profiles have separate evidence and are not these packages.
 acceptance is complete. Preserve accepted choices and check their current work
 items before implementation. ASK rows remain unresolved design choices.**
 
-[Work queue + status](#appendix-1--status--current-index-and-acceptance-entry-points) · [In flight](#appendix-3--in-flight--the-current-handoff-block) ·
+[Work queue + status](#appendix-1--status--current-index-and-acceptance-entry-points) · [In flight](#appendix-3--execution-handoff--verify-the-selected-assignment) ·
 [Architecture](#architecture)
 
 ---
@@ -2319,7 +2312,7 @@ Read the relevant contract before changing its component.
 | --- | --- | --- |
 | D25 / W43 | Logical truncate with per-part epoch histories; deferred versioned reclamation, safe history retirement and bounded apply | Branch `d25-logical-truncate` (Oct 22, not yet merged): one 86 B inode-group TRUNCATE with opid receipts, lazy lane adoption, `TRUNC_SWEEP`/`SWEEP_DONE`/`RETIRE` with metadata clips and masked packing; the eager path, `LANE_FENCE`, tail stubs, the client tail rewrite and the switch are removed (step 5). Gates g0–g8 PASS on private node9901 and node9900 clusters (TCP and RDMA); multi-host placement, a sweep scheduler without both groups local, and >2 GiB sweep throughput remain. [Contract](../backlog/decision-contracts.md#d25--logical-truncate), [protocol](../status/2026-10/d25-logical-truncate-design-20261021.md), [step 5 evidence](../status/2026-10/d25-step5-gates-20261022.md), [routing](../status/d25-admission-routing.md) |
 | D26 / W44 | Pending-GC watermark plus bounded resumable scan | Historical development gate recorded; current reclamation correctness/diagnostics are W61–W63. [Contract](../backlog/decision-contracts.md#d26--bounded-gc-scan) |
-| D27 / 0a | Bound recovery attempts, retain unresolved bytes, sticky inode errors and refuse ordinary teardown before unresolved drain | Runtime foundations present; strict timing, contention/fault/recovery/RSS gates remain. [Contract](../backlog/decision-contracts.md#d27--retained-failed-writeback), [handoff](#appendix-3--in-flight--the-current-handoff-block) |
+| D27 / 0a | Bound recovery attempts, retain unresolved bytes, sticky inode errors and refuse ordinary teardown before unresolved drain | Runtime foundations present; strict timing, contention/fault/recovery/RSS gates remain. [Contract](../backlog/decision-contracts.md#d27--retained-failed-writeback), [handoff](#appendix-3--execution-handoff--verify-the-selected-assignment) |
 
 ### D28–D30 — accepted Oct 8, 2026
 
@@ -2543,7 +2536,7 @@ its data at the end of a run).
   (matches the agent). Kill hung `io500` with `pkill -9 -x io500`. **Do not remount as the
   next step:** a remount is a client teardown and the killed ranks may
   hold unpublished bytes. Follow D27's procedure in
-  [decisions.md](#appendix-4--decisions--taken-and-pending-register-d1d36) (decisions table): `scripts/client.sh stop` must
+  [decisions.md](#appendix-4--decisions--taken-and-pending) (decisions table): `scripts/client.sh stop` must
   complete its drain; if it refuses, the stalled recs it lists are part
   of the run's result, and a forced teardown is the explicit
   `--force-discard` only. The old pre-D27 drain behavior is historical. The current controlled
@@ -4329,7 +4322,7 @@ text is unchanged). The queue order and the one-line rows live in
 [../status/README.md](#appendix-1--status--current-index-and-acceptance-entry-points) §1a; references of the form
 "§1a", "§1b", "row N" and "plan row N" below refer to that page's tables
 and its archived handoff blocks unless they are linked. D-numbered
-decisions cited here are in [../status/decisions.md](#appendix-4--decisions--taken-and-pending-register-d1d36).
+decisions cited here are in [../status/decisions.md](#appendix-4--decisions--taken-and-pending).
 
 **Open correctness rows (Oct 1–2 2026; these go before every
 performance row). Rows that are done (1j, 0f, 1i, 0d, 1a–1h) are in
@@ -4632,7 +4625,7 @@ registers the tail lane. Private C1-workload runs: unfixed 2 stalls and
 - whether the fstor007 and ior-hard captures below share this cause;
 - the same-length read mismatch, probably the `4058d8141` defect (status page).
 
-**Follow-up steps.** (a) identify ino 116202 on 19810 from a KV copy and compare its chunk row with what the classifier (`write.c:880–968`) would replay; (b) repro: eight `dd bs=1M` into one mount, SIGINT mid-write, client stop, `EFS_DCACHE_TRACE=1`; (c) mechanical: the unmount drain names the inos and rc it abandons, and a `report-stale` round that replays the same single chunk > 16 times logs ino/ci/row gen/verdict once; (d) **DECIDED Oct 2 03:50Z = D27** ([decisions table](#appendix-4--decisions--taken-and-pending-register-d1d36)): detect non-progress as repeated STALE against the *same* server generation (a gen advance is contention), stop the loop, keep the dirty bytes pinned, errseq-style EIO on `fsync`/`fdatasync`/`flush` of that inode, `client.sh stop` refused while a stalled rec exists, forced teardown reports ino/ci/off/len/cause per rec. Spill (Oct 1 23:00Z) and drop-after-N (Oct 2 01:45Z) were both rejected. **D28 (ask):** loss on forced teardown as written policy vs server-held write intents. Note: 2768 rounds prove a stalled operation, not a content mismatch — (a) decides which
+**Follow-up steps.** (a) identify ino 116202 on 19810 from a KV copy and compare its chunk row with what the classifier (`write.c:880–968`) would replay; (b) repro: eight `dd bs=1M` into one mount, SIGINT mid-write, client stop, `EFS_DCACHE_TRACE=1`; (c) mechanical: the unmount drain names the inos and rc it abandons, and a `report-stale` round that replays the same single chunk > 16 times logs ino/ci/row gen/verdict once; (d) **DECIDED Oct 2 03:50Z = D27** ([decisions table](#appendix-4--decisions--taken-and-pending)): detect non-progress as repeated STALE against the *same* server generation (a gen advance is contention), stop the loop, keep the dirty bytes pinned, errseq-style EIO on `fsync`/`fdatasync`/`flush` of that inode, `client.sh stop` refused while a stalled rec exists, forced teardown reports ino/ci/off/len/cause per rec. Spill (Oct 1 23:00Z) and drop-after-N (Oct 2 01:45Z) were both rejected. **D28 (ask):** loss on forced teardown as written policy vs server-held write intents. Note: 2768 rounds prove a stalled operation, not a content mismatch — (a) decides which
 
 **Evidence and limits.** fstor007 Oct 1 00:05: 2768 rounds of `report-stale: chunks=1 … committed=0 replayed=1` and then `UNMOUNT DATA LOSS … rc=-14 after 60s`. Acknowledged writes were discarded; the log cannot say whose. Forbidden: widening the 60 s drain, dropping the STALE check, or publishing a rec the server rejected
 
@@ -4983,11 +4976,11 @@ Rows P0.1–P0.4 are DONE; one-line records are in [../archive/README.md](../arc
 
 **P1 — decided client items (no spec change; take in this order).**
 
-Rows P1.1 and P1.2 are DONE (archive index); P1.3 (D29) is accepted Oct 8; durable receipt integration and gates remain — its contract is in [../status/decisions.md](#appendix-4--decisions--taken-and-pending-register-d1d36).
+Rows P1.1 and P1.2 are DONE (archive index); P1.3 (D29) is accepted Oct 8; durable receipt integration and gates remain — its contract is in [../status/decisions.md](#appendix-4--decisions--taken-and-pending).
 
 **P2 — decided server items.**
 
-Rows P2.1 and P2.4 are DONE (archive index); P2.2 and P2.3 follow as sections below; P2.5 (D30) is accepted Oct 8; bounded admission/pacing and gates remain — its contract is in [../status/decisions.md](#appendix-4--decisions--taken-and-pending-register-d1d36).
+Rows P2.1 and P2.4 are DONE (archive index); P2.2 and P2.3 follow as sections below; P2.5 (D30) is accepted Oct 8; bounded admission/pacing and gates remain — its contract is in [../status/decisions.md](#appendix-4--decisions--taken-and-pending).
 
 ### P2.2 · D26 — the GC pass (performance plan row)
 
@@ -5170,7 +5163,7 @@ See [the package evidence](../status/2026-10/amd-functional-gates-20261008.md).
 
 **Historical evidence:** The host-local replay race was fixed in ec1500ec; durable receipts and coordinated authority were added in the Oct 8 continuations above. The round-20 first-record-loss trace remains unresolved evidence; these passes do not identify its sole cause.
 
-**Home:** [current detail](#appendix-3--in-flight--the-current-handoff-block).
+**Home:** [current detail](#appendix-3--execution-handoff--verify-the-selected-assignment).
 
 **Gate:** Leader churn, lost reservation replies, identical-op replay, server restart and exact offsets/bytes; demonstrate a durable identity and fail-closed behavior for unknown outcomes.
 
@@ -5214,7 +5207,7 @@ seconds. The listener now polls the stop flag every 250 ms and accepts without
 blocking. All six NUC buffered/direct repeats pass, including worker-delivered
 signals (63–215 ms); handlers still drain before teardown.
 
-**Home:** [current detail](#appendix-3--in-flight--the-current-handoff-block).
+**Home:** [current detail](#appendix-3--execution-handoff--verify-the-selected-assignment).
 
 **Gate:** Capture userspace stacks during a controlled stop; remove the actual blocker and show bounded graceful shutdown without discarding accepted data.
 
@@ -9169,8 +9162,10 @@ This is the rationale document: why the architecture in
 [architecture.md](#architecture) has the shape it has, what is
 claimed and what is not, and what was deliberately rejected. The spec itself
 is normative; this file argues for it. Accepted design reasoning is not an
-implementation or release certificate; the [public-path matrix](../status/spec-implementation.md)
-and named acceptance records define the current limits.
+implementation or release certificate. The [alpha guide](../using/alpha-1.0-guide.md)
+and [acceptance matrix](../status/stage1-acceptance-matrix-20261030.md) define
+the current scope and owed gates; the [public-path matrix](../status/spec-implementation.md)
+preserves an earlier source audit.
 
 Let's be precise about what is and isn't claimed. **Raft-per-shard over an
 embedded KV is not a new mechanism.** The claim is stronger than novelty: the
@@ -9402,9 +9397,11 @@ namespace-as-database minimalism — is where the design earns an identity.
 *Source: `how-it-works/failure-tolerance.md` (headers demoted, nav stripped, links rebased to `docs/how-it-works/`).* **Authority: normative protocol (derivation of the index's tolerance table).**
 
 **Implementation scope:** this page specifies the accepted design, not a
-current deployment guarantee. The [public-path review](../status/spec-implementation.md)
-records persistence, session, fixed-profile/repair and integrity limitations;
-consult those gates before claiming this contract is implemented.
+current deployment guarantee. Alpha 1.0 is 2+1 only, including on four or
+more nodes. Use the [alpha guide](../using/alpha-1.0-guide.md) and
+[current acceptance matrix](../status/stage1-acceptance-matrix-20261030.md)
+before claiming a deployment meets a guarantee. The
+[public-path review](../status/spec-implementation.md) is historical evidence.
 
 [Architecture](#architecture) · [Design rationale](#appendix-7--design-rationale) ·
 [Data protocol](#appendix-10--protocol--data-plane)
@@ -9565,10 +9562,10 @@ generation's *representation*, not the file's content, so it never updates
 `size`, `mtime` or `ctime` — a migration that silently restamped mtime on
 every chunk it re-encoded would corrupt every incremental-backup and
 `make`-style workflow on the system while reporting success. The same rule
-applies to repair/rebuild. Both are placement changes, not reformats. EC stripe
-width k is independently configurable (wider k on larger clusters trades
-encode CPU for storage efficiency. The default remains 2+2 above four nodes;
-a wider profile is not an accepted default. Data placement needs k+f distinct
+applies to repair/rebuild. Both are placement changes, not reformats. In the later design, EC stripe
+width k can trade encode CPU for storage efficiency on larger clusters.
+The intended four-or-more-node profile is 2+2; a wider profile is not an
+accepted default. Neither is part of alpha 1.0. Data placement needs k+f distinct
 domains; the metadata mechanism must independently meet D36.
 
 ### Degraded operation
@@ -12743,12 +12740,9 @@ measure the fraction of wall time waiting.
 
 *Source: `how-it-works/developing.md` (headers demoted, nav stripped, links rebased to `docs/how-it-works/`).* **Authority: normative protocol.**
 
-**Accepted deployment contract (D36, Oct 9):** three nodes are the minimum;
-four nodes provide the maximum two-node-loss safety target; additional nodes
-scale volume and performance across all dimensions. Today's fixed 2+1 data and
-three-voter metadata groups do not implement that four-node guarantee. See
-[binding requirement and implementation gates](../status/2026-10/node-count-protection-20261009.md); preserve the requirement
-rather than deriving the design from current code.
+**Alpha 1.0 scope:** 2+1 on 3 to 16 nodes; no two-node-loss protection.
+See the [alpha guide](../using/alpha-1.0-guide.md) for the supported behavior
+and [failure tolerance](#appendix-8--failure-tolerance--derivation) for the later design target.
 
 [Architecture](#architecture) · [Status](#appendix-1--status--current-index-and-acceptance-entry-points) ·
 [Verification](#appendix-15--verification--simulator--codesignal-cycle) · [Parked ideas](../backlog/ideas.md)
@@ -12786,16 +12780,16 @@ requirement than "the code is organized," and it has concrete consequences:
   so a contributor doesn't have to *derive* the contract from the rest of the
   tree before touching anything.
 
-**The rule.** A module must be understandable, changeable, and testable from
-**its own source plus its interface header alone**. If you have to read the
-rest of the tree to change one component safely, the modularity has failed —
-regardless of how the directories are named.
+**The rule.** Start with the owner's source, interface contract and tests.
+Shared invariants may require specific caller or peer contracts; name those
+edges and test them. Requiring the whole tree to change one component safely
+means its boundary is insufficient, regardless of directory names.
 
-**Source-size snapshot (Oct 7, 2026).** The file-size target is not met:
-`server/raft_host.c` 13056 lines, `client/write.c` 7301 lines, `meta/meta_apply.c` 7709 lines, `client/efs_fuse.c` 7128 lines, `meta/metadata.c` 3884 lines.
-These counts describe the reviewed working tree, not a permanent module budget.
-Split by responsibility when the selected task touches a large module; this
-review does not authorize unrelated refactoring.
+For current responsibility maps, use [the write path](write-path-map.md) and
+[the Raft host](raft-host-map.md), then the selected owner's contract and tests.
+File-size reduction alone is not evidence of less reading. Measure the source,
+contracts and tests needed to understand **and validate** the actual change;
+necessary cross-owner reading counts, rather than being hidden by extraction.
 
 **Boundaries** (aligned with the planes, so the architecture and the
 code structure are the same map):
@@ -12893,8 +12887,8 @@ The gate is `docs/check-architecture.py` (stdlib only). Run it with
 `make docs-check` (login-node safe). It is not part of `make test`: the
 link check resolves into `results/`, which release trees and archived
 copies omit, and a docs failure must not stop the code tests (W135).
-`make check` runs both gates to completion and fails if either does. It
-regenerates `architecture-full.md` into a temp file and diffs; it never
+`make check` runs `test-all`, `docs-check` and `leak-check` to completion and
+fails if any fails. The architecture check regenerates `architecture-full.md` into a temp file and diffs; it never
 clobbers the checked-in copy.
 
 **Why it is in the architecture and not a style guide:** the migration
@@ -12914,7 +12908,7 @@ Start with `graphify explain <Component>`; the Read column is what to read next.
 
 | You are changing | Read | Governs | Gate | Component |
 | --- | --- | --- | --- | --- |
-| Any wire message | [architecture.md §7](#architecture) op matrix, `include/efs/protocol.h` | build-ID compat; restart all servers together | `make test`, solo posix | `wire`, `common/protocol` |
+| Any wire message | [architecture.md §7](#architecture) op matrix, `include/efs/protocol.h` | same build everywhere; no format compatibility; restart all servers together | `make test`, solo posix | `wire`, `common/protocol` |
 | Path lookup / dentries | [protocols/directory.md](#appendix-11--protocol--directory-placement--spreading) | I5–I8 | posix, posix2 | `meta/name_index`, `client/efs_fuse.lookup` |
 | create / unlink / rename / link | [protocols/directory.md](#appendix-11--protocol--directory-placement--spreading), [protocols/transactions.md](#appendix-9--protocol--cross-shard-transactions) | I5–I9, I16, I17 | posix, posix2, posixstress | `meta/txn`, `client/efs_fuse.namespace` |
 | Anything about file size, mtime, ctime | [protocols/data.md](#appendix-10--protocol--data-plane) "lanes"/"times" | I21, I22 | posix (size-visibility tests), posix2 | `meta/meta_apply.mtime`, `meta/meta_apply.lanes` |
@@ -12923,7 +12917,7 @@ Start with `graphify explain <Component>`; the Read column is what to read next.
 | Client reconnect, leases, locks, open-unlinked | [protocols/sessions.md](#appendix-12--protocol--sessions-open-unlinked-locking) | I19, I23, I16 | posix2, posixstress | `meta/session`, `meta/lock`, `client/efs_fuse.open` |
 | Cross-shard anything | [protocols/transactions.md](#appendix-9--protocol--cross-shard-transactions) | I16, I17, I9 | posix2, posixstress | `meta/txn` |
 | Raft, KV, replication, membership | [architecture.md §7.1/§7.8](#architecture), [failure-tolerance.md](#appendix-8--failure-tolerance--derivation) | I1–I4, I10, I18 | `tests/test_sim`, leaks | `raft`, `kv`, `server/cluster` |
-| Production Raft host | `src/server/raft_host.c`, [architecture.md §10](#architecture) 10.5 | I1–I4, I16; never `efs_raft_snapshot()` until KV flush-through-applied; SNAP blob is the existing WAL item payload | `tests/test_kv_lsm`, `tests/test_wire`, `tests/stress/raft_host_smoke.sh` (scratch cluster; not live `efs-test`) | `server/raft_host` |
+| Production Raft host | `src/server/README.md`, [raft-host-map.md](raft-host-map.md), [architecture.md §10](#architecture) 10.5 | I1–I4, I16; never `efs_raft_snapshot()` until KV flush-through-applied; SNAP blob is the existing WAL item payload | `tests/test_kv_lsm`, `tests/test_wire`, `tests/stress/raft_host_smoke.sh` (scratch cluster; not live `efs-test`) | `server/raft_host` |
 | Simulator / applied KV SM | [verification.md](#appendix-15--verification--simulator--codesignal-cycle), `include/efs/sim.h`, `include/efs/meta_apply.h`, `include/efs/raft.h` | I1–I4, I9, I10, I13–I16, I20–I23, I25 | `tests/test_sim`, `tests/test_meta_apply`, `tests/test_raft` | `sim`, `meta/meta_apply` |
 | Op-ID / idempotency window | [architecture.md §7.9](#architecture), `include/efs/opid.h` | I16 | `tests/test_sim` | `common/request_receipt` |
 | A hot path, for speed | [performance.md](#appendix-13--performance--multi-raft-runtime--hot-path-contract) | P1–P4, §8 contract | fio honest matrix — **never** the stock `perf` write column | none |
@@ -12943,9 +12937,10 @@ restate them.
 A change is finished when all of these hold. Do not stop early and do not
 substitute one for another.
 
-1. **It builds on a node** — never in the NFS home
-   (see the fcstor deploy rule; a local `make` produces AVX-512 objects that
-   SIGILL on the AMD test nodes).
+1. **Code changes build for the target machine class.** Use a local work
+   directory on the authorized test host, not its shared network home.
+   `-march=native` can produce instructions another host cannot execute.
+   Documentation-only changes use the documentation checks below.
 2. **Unit tests pass:** `make test` while editing, and `make test-all`
    (fast and long groups) before handing off (`test_sim`, `test_meta_apply`,
    `test_raft`, `test_kv_lsm`, `test_stage_evict`, … — no accepted-failure
@@ -12978,32 +12973,22 @@ substitute one for another.
 
 ### 5. If you are an AI agent — or briefing one
 
-This page exists so that a **less advanced model can produce a correct
-change**. That works only if the task arrives pre-chewed: the model's job is
-execution inside hard edges, not exploration. The briefer (human or
-orchestrator) owns: picking the step (§1), decomposing it until every
-instruction is mechanical, naming the exact files to read (§2 — the Read
-column and nothing else), and reviewing the diff. The agent owns: staying
-inside the named files, and the checklist in §3 — all of it.
-
-A briefing that works, paste-able:
+Give an agent the goal, the selected component, its contract, relevant tests
+and the allowed scope. Begin with that reading set; widen it only when a
+caller, shared invariant or failure requires it. A brief must not forbid the
+cross-owner reading needed to establish correctness. Report what was needed
+rather than claiming a smaller reading set than the change required.
 
 ```text
-You are making ONE behavior-preserving change to the efs repo.
-Read first, in order, and read nothing else:
-  docs/status/README.md, then only the files your routing row names.
-Task: <one step, decomposed until mechanical: what moves, what does
-not, what is forbidden>
-Hard rules: no logic changes outside the task; no renames; no new
-dependencies; no files outside the ones named; no wider timeout, larger
-budget or added sleep to make a test pass (fix the cause instead); if anything seems to
-need a design decision the spec does not contain, STOP and report —
-do not decide.
-Done means: builds on a test node (never in $HOME), make test-all passes,
-the routing row's gate passes (a posix or fio gate via tests/run_tests.sh <suite>;
-a tests/test_* or script gate by running it), and you record
-the result directory. A timeout is a failure. Verify the mount with
-findmnt before trusting any suite result.
+Task: <one behavior change or responsibility extraction, with acceptance criteria>
+Start: graphify explain <component>, its guide, interface and selected tests.
+Scope: <owned files, branches, fixtures and hosts; explicit exclusions>.
+Follow callers and shared contracts when needed to prove the change safe.
+Preserve failures. Do not widen deadlines/budgets or add sleeps to obtain PASS.
+Validate: <component tests and affected integration gates>; code changes also
+need the full required code gate, documentation changes need make docs-check.
+Report exact source, commands, outcomes, limitations and remaining gates.
+Do not change a settled product decision; surface a genuinely unresolved one.
 ```
 
 Two traps a pasted briefing must name because an outside agent cannot
@@ -13017,7 +13002,7 @@ rediscover them (the other recurring ones are already in §3):
 ### Keeping the agent handoff current
 
 Start with [the status index](#appendix-1--status--current-index-and-acceptance-entry-points) and
-[the current handoff](#appendix-3--in-flight--the-current-handoff-block), then the selected work item's
+[the current handoff](#appendix-3--execution-handoff--verify-the-selected-assignment), then the selected work item's
 home and gates. Historical rollout results are not live cluster state.
 
 When documenting a bug, feature, enhancement or investigation, allocate an
@@ -13035,8 +13020,8 @@ then `Usage`, optional `Commands`/`Arguments`, `Options`, `Examples`, and `Notes
 Leave a blank line between sections; indent rows by two spaces and align option
 explanations in column 25 (a 22-character label field). Keep the default overview
 short. Put operation-specific syntax in subcommand/mode `--help`, and detailed
-limits/requirements in extended help or notes. Preserve important semantics,
-such as the ignored legacy mkfs label, when reorganizing wording.
+limits/requirements in extended help or notes. Preserve current argument semantics when reorganizing wording; `mkfs` and
+`efs-fuse` reject an export label, rather than silently ignoring one.
 
 Native programs use `include/efs/cli_help.h`; add new program/mode content there
 rather than creating another layout. Directory-local commands use the matching
@@ -13088,6 +13073,24 @@ and run `python3 scripts/status_layout.py`: it `git mv`s the page and rewrites
 every link and `docs/status/<name>` path to it (idempotent; nothing to move
 means no change). `scripts/check_doc_links.py`, part of `make docs-check`,
 fails on any dangling relative Markdown link.
+
+### Documentation: one home, short routes
+
+- Put supported behavior in `using/`, mechanisms and contracts in
+  `how-it-works/`, operator procedures in `operations/`, and current verdicts
+  in the owning status/K page. Link to that home instead of copying its table.
+- Keep landing pages short: task, current verdict, next destination. Dated
+  waves belong in the ledger, not in a growing paragraph on the landing page.
+- Keep product instructions independent of test-host names and task codes.
+  Evidence and host runbooks may name them to make a run reproducible.
+- Label design targets, implemented behavior and qualified behavior separately.
+  Never turn a local PASS into release acceptance or a dated run into live state.
+- Preserve historical failures and their exact source. Correct current guidance
+  without rewriting an old experiment as if it ran on today's code.
+- Edit source pages, regenerate architecture artifacts, and run `make docs-check`.
+  Link/name checks do not prove behavioral claims: check those against the
+  owner code and relevant tests. New pages must replace missing context, not
+  add another review transcript that every contributor has to read.
 
 
 ## Appendix 15 — Verification — simulator & code→signal cycle
@@ -13143,7 +13146,7 @@ POSIX or process-restart acceptance.
 
 The [fault suite](../../tests/faults/README.md) includes simulator and isolated
 process/FUSE layers; GAP/not_run is not PASS. Public writeback, memory, GC and
-cold-data gates remain in the [handoff](#appendix-3--in-flight--the-current-handoff-block). The final
+cold-data gates remain in the [handoff](#appendix-3--execution-handoff--verify-the-selected-assignment). The final
 [NUC acceptance ledger](../../results/measure/20261007-roadmap-rounds/SUMMARY.md)
 is a dated build record, not current process inventory or blanket fault coverage.
 

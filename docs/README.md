@@ -1,15 +1,16 @@
 # efs documentation
 
 Start with the [project README](../README.md) for implemented capabilities,
-build requirements and product limits. The latest tagged checkpoint is
+build requirements and product limits. One historical tested checkpoint is
 [v0.2.0-pre-alpha](status/v020-amd-release.md): four AMD I/O/transport
 configurations passed POSIX, peer and cold remount tests. Its RDMA coverage
 uses software RXE; broader failure/scale acceptance remains in the queue.
 
 The architecture is the accepted design, not a declaration that every path
 is implemented. Use the current status and evidence when assessing a guarantee.
-The illustrated operator portal is maintained separately and is not shipped
-in this repository. Pick the guide below for your task.
+The operator portal shown in the project README is maintained separately.
+The illustrated teaching pages below are in this repository. Pick the guide
+for your task; historical test reports do not qualify current devel.
 
 ## Tools
 
@@ -36,7 +37,7 @@ in this repository. Pick the guide below for your task.
 
 ## Project status
 
-- **AI agent (or briefing one)** → [status/README.md](status/README.md) — the task right now and the queue index (one line per open item, links out); [status/in-flight.md](status/in-flight.md) — the current handoff block, finish it first.
+- **AI agent (or briefing one)** → [status/README.md](status/README.md) — the task right now and the queue index (one line per open item, links out); [status/in-flight.md](status/in-flight.md) — how to verify the selected assignment and its last recorded state.
 - **Master of the agents** → [status/decisions.md](status/decisions.md) — the decision register (decided = approved design; implementation and acceptance are separate; unresolved asks remain in the register); [backlog/](backlog/README.md) — what is not scheduled.
 
 ## Backlog
@@ -59,3 +60,6 @@ in this repository. Pick the guide below for your task.
 `how-it-works/architecture.md` plus its satellites. **Do not edit them** —
 edit the sources, regenerate with `python3 docs/gen-architecture-full.py`,
 and verify with `python3 docs/check-architecture.py` (`make docs-check`).
+
+[Documentation review coverage and remaining evidence gap](reviews/devel-doc-review-20261112.md)
+(November 12, 2026).

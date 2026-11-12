@@ -10,6 +10,8 @@ the alpha 1.0 milestone: 2+1 erasure coding on 3 to 16 nodes with the Linux
 FUSE client. The alpha release is not approved yet; the qualification gates
 of the [checklist](../status/alpha-1.0-2plus1-checklist.md) are open.
 
+Current wording includes the [November 12 documentation corrections](../reviews/devel-doc-review-20261112.md); these are source and navigation checks, not a new live qualification.
+
 [Supported surface](alpha-1.0-surface.md) · [POSIX subset](alpha-1.0-posix.md) ·
 [Release notes draft](../release-notes/alpha-1.0.md) ·
 [Operations reference](../operations/operations.md) ·
@@ -425,8 +427,9 @@ requests an image even when the logs agree.
 **Required alpha behavior, not a blanket qualification claim:** ordinary I/O
 must continue with a healthy quorum and enough fragments; healthy-cluster
 writes must not fail with EIO. Merged K38–K47 fixes address specific failures.
-K43 (writer BUSY after coordinator loss), K48 (95/96 names after a replica
-halt) and W166's unqualified stalled-follower window remain release gaps.
+Current defects and owed candidate gates are maintained in the
+[K register](../status/alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope),
+not as a second status list in this guide.
 A later successful read or retry never changes an earlier failed operation
 to PASS. See the [release blockers](../release-notes/alpha-1.0.md#open-items-that-are-not-yet-limitations).
 

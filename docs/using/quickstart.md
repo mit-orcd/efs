@@ -1,11 +1,8 @@
 # Quick start — three local servers
 
-**Accepted deployment contract (D36, Oct 9):** three nodes are the minimum;
-four nodes provide the maximum two-node-loss safety target; additional nodes
-scale volume and performance across all dimensions. Today's fixed 2+1 data and
-three-voter metadata groups do not implement that four-node guarantee. See
-[binding requirement and implementation gates](../status/2026-10/node-count-protection-20261009.md); preserve the requirement
-rather than deriving the design from current code.
+**Alpha 1.0 scope:** 2+1 on 3 to 16 nodes; no two-node-loss protection.
+See the [alpha guide](../using/alpha-1.0-guide.md) for the supported behavior
+and [failure tolerance](../how-it-works/failure-tolerance.md) for the later design target.
 
 [Docs index](../README.md) · [Power user](power-user.md) ·
 [Operations](../operations/operations.md) ·
@@ -23,7 +20,7 @@ an older tmpfs) with free space above its startup reserve: efsd keeps 20% of
 the filesystem (at least 1 GiB) free and refuses to start when nothing is
 left above that. A small tmpfs `/tmp` fails both checks, so the example
 uses a directory under `$HOME` (set `EFS_DEMO_DIR` to use another disk).
-The quota is automatic (the free space above the reserve); the three servers
+The quota is automatic (7/8 of the free space above the reserve); the three servers
 share one filesystem here, so their quotas overlap: this is a demonstration,
 not a capacity layout.
 

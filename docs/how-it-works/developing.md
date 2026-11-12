@@ -1,11 +1,8 @@
 # Development — modularity as an architectural constraint
 
-**Accepted deployment contract (D36, Oct 9):** three nodes are the minimum;
-four nodes provide the maximum two-node-loss safety target; additional nodes
-scale volume and performance across all dimensions. Today's fixed 2+1 data and
-three-voter metadata groups do not implement that four-node guarantee. See
-[binding requirement and implementation gates](../status/2026-10/node-count-protection-20261009.md); preserve the requirement
-rather than deriving the design from current code.
+**Alpha 1.0 scope:** 2+1 on 3 to 16 nodes; no two-node-loss protection.
+See the [alpha guide](../using/alpha-1.0-guide.md) for the supported behavior
+and [failure tolerance](../how-it-works/failure-tolerance.md) for the later design target.
 
 [Architecture](architecture.md) · [Status](../status/README.md) ·
 [Verification](verification.md) · [Parked ideas](../backlog/ideas.md)
@@ -43,16 +40,16 @@ requirement than "the code is organized," and it has concrete consequences:
   so a contributor doesn't have to *derive* the contract from the rest of the
   tree before touching anything.
 
-**The rule.** A module must be understandable, changeable, and testable from
-**its own source plus its interface header alone**. If you have to read the
-rest of the tree to change one component safely, the modularity has failed —
-regardless of how the directories are named.
+**The rule.** Start with the owner's source, interface contract and tests.
+Shared invariants may require specific caller or peer contracts; name those
+edges and test them. Requiring the whole tree to change one component safely
+means its boundary is insufficient, regardless of directory names.
 
-**Source-size snapshot (Oct 7, 2026).** The file-size target is not met:
-`server/raft_host.c` 13056 lines, `client/write.c` 7301 lines, `meta/meta_apply.c` 7709 lines, `client/efs_fuse.c` 7128 lines, `meta/metadata.c` 3884 lines.
-These counts describe the reviewed working tree, not a permanent module budget.
-Split by responsibility when the selected task touches a large module; this
-review does not authorize unrelated refactoring.
+For current responsibility maps, use [the write path](write-path-map.md) and
+[the Raft host](raft-host-map.md), then the selected owner's contract and tests.
+File-size reduction alone is not evidence of less reading. Measure the source,
+contracts and tests needed to understand **and validate** the actual change;
+necessary cross-owner reading counts, rather than being hidden by extraction.
 
 **Boundaries** (aligned with the planes, so the architecture and the
 code structure are the same map):
@@ -150,8 +147,8 @@ The gate is `docs/check-architecture.py` (stdlib only). Run it with
 `make docs-check` (login-node safe). It is not part of `make test`: the
 link check resolves into `results/`, which release trees and archived
 copies omit, and a docs failure must not stop the code tests (W135).
-`make check` runs both gates to completion and fails if either does. It
-regenerates `architecture-full.md` into a temp file and diffs; it never
+`make check` runs `test-all`, `docs-check` and `leak-check` to completion and
+fails if any fails. The architecture check regenerates `architecture-full.md` into a temp file and diffs; it never
 clobbers the checked-in copy.
 
 **Why it is in the architecture and not a style guide:** the migration
@@ -171,7 +168,7 @@ Start with `graphify explain <Component>`; the Read column is what to read next.
 
 | You are changing | Read | Governs | Gate | Component |
 | --- | --- | --- | --- | --- |
-| Any wire message | [architecture.md §7](architecture.md) op matrix, `include/efs/protocol.h` | build-ID compat; restart all servers together | `make test`, solo posix | `wire`, `common/protocol` |
+| Any wire message | [architecture.md §7](architecture.md) op matrix, `include/efs/protocol.h` | same build everywhere; no format compatibility; restart all servers together | `make test`, solo posix | `wire`, `common/protocol` |
 | Path lookup / dentries | [protocols/directory.md](protocols/directory.md) | I5–I8 | posix, posix2 | `meta/name_index`, `client/efs_fuse.lookup` |
 | create / unlink / rename / link | [protocols/directory.md](protocols/directory.md), [protocols/transactions.md](protocols/transactions.md) | I5–I9, I16, I17 | posix, posix2, posixstress | `meta/txn`, `client/efs_fuse.namespace` |
 | Anything about file size, mtime, ctime | [protocols/data.md](protocols/data.md) "lanes"/"times" | I21, I22 | posix (size-visibility tests), posix2 | `meta/meta_apply.mtime`, `meta/meta_apply.lanes` |
@@ -180,7 +177,7 @@ Start with `graphify explain <Component>`; the Read column is what to read next.
 | Client reconnect, leases, locks, open-unlinked | [protocols/sessions.md](protocols/sessions.md) | I19, I23, I16 | posix2, posixstress | `meta/session`, `meta/lock`, `client/efs_fuse.open` |
 | Cross-shard anything | [protocols/transactions.md](protocols/transactions.md) | I16, I17, I9 | posix2, posixstress | `meta/txn` |
 | Raft, KV, replication, membership | [architecture.md §7.1/§7.8](architecture.md), [failure-tolerance.md](failure-tolerance.md) | I1–I4, I10, I18 | `tests/test_sim`, leaks | `raft`, `kv`, `server/cluster` |
-| Production Raft host | `src/server/raft_host.c`, [architecture.md §10](architecture.md) 10.5 | I1–I4, I16; never `efs_raft_snapshot()` until KV flush-through-applied; SNAP blob is the existing WAL item payload | `tests/test_kv_lsm`, `tests/test_wire`, `tests/stress/raft_host_smoke.sh` (scratch cluster; not live `efs-test`) | `server/raft_host` |
+| Production Raft host | `src/server/README.md`, [raft-host-map.md](raft-host-map.md), [architecture.md §10](architecture.md) 10.5 | I1–I4, I16; never `efs_raft_snapshot()` until KV flush-through-applied; SNAP blob is the existing WAL item payload | `tests/test_kv_lsm`, `tests/test_wire`, `tests/stress/raft_host_smoke.sh` (scratch cluster; not live `efs-test`) | `server/raft_host` |
 | Simulator / applied KV SM | [verification.md](verification.md), `include/efs/sim.h`, `include/efs/meta_apply.h`, `include/efs/raft.h` | I1–I4, I9, I10, I13–I16, I20–I23, I25 | `tests/test_sim`, `tests/test_meta_apply`, `tests/test_raft` | `sim`, `meta/meta_apply` |
 | Op-ID / idempotency window | [architecture.md §7.9](architecture.md), `include/efs/opid.h` | I16 | `tests/test_sim` | `common/request_receipt` |
 | A hot path, for speed | [performance.md](performance.md) | P1–P4, §8 contract | fio honest matrix — **never** the stock `perf` write column | none |
@@ -200,9 +197,10 @@ restate them.
 A change is finished when all of these hold. Do not stop early and do not
 substitute one for another.
 
-1. **It builds on a node** — never in the NFS home
-   (see the fcstor deploy rule; a local `make` produces AVX-512 objects that
-   SIGILL on the AMD test nodes).
+1. **Code changes build for the target machine class.** Use a local work
+   directory on the authorized test host, not its shared network home.
+   `-march=native` can produce instructions another host cannot execute.
+   Documentation-only changes use the documentation checks below.
 2. **Unit tests pass:** `make test` while editing, and `make test-all`
    (fast and long groups) before handing off (`test_sim`, `test_meta_apply`,
    `test_raft`, `test_kv_lsm`, `test_stage_evict`, … — no accepted-failure
@@ -235,32 +233,22 @@ substitute one for another.
 
 ## 5. If you are an AI agent — or briefing one
 
-This page exists so that a **less advanced model can produce a correct
-change**. That works only if the task arrives pre-chewed: the model's job is
-execution inside hard edges, not exploration. The briefer (human or
-orchestrator) owns: picking the step (§1), decomposing it until every
-instruction is mechanical, naming the exact files to read (§2 — the Read
-column and nothing else), and reviewing the diff. The agent owns: staying
-inside the named files, and the checklist in §3 — all of it.
-
-A briefing that works, paste-able:
+Give an agent the goal, the selected component, its contract, relevant tests
+and the allowed scope. Begin with that reading set; widen it only when a
+caller, shared invariant or failure requires it. A brief must not forbid the
+cross-owner reading needed to establish correctness. Report what was needed
+rather than claiming a smaller reading set than the change required.
 
 ```text
-You are making ONE behavior-preserving change to the efs repo.
-Read first, in order, and read nothing else:
-  docs/status/README.md, then only the files your routing row names.
-Task: <one step, decomposed until mechanical: what moves, what does
-not, what is forbidden>
-Hard rules: no logic changes outside the task; no renames; no new
-dependencies; no files outside the ones named; no wider timeout, larger
-budget or added sleep to make a test pass (fix the cause instead); if anything seems to
-need a design decision the spec does not contain, STOP and report —
-do not decide.
-Done means: builds on a test node (never in $HOME), make test-all passes,
-the routing row's gate passes (a posix or fio gate via tests/run_tests.sh <suite>;
-a tests/test_* or script gate by running it), and you record
-the result directory. A timeout is a failure. Verify the mount with
-findmnt before trusting any suite result.
+Task: <one behavior change or responsibility extraction, with acceptance criteria>
+Start: graphify explain <component>, its guide, interface and selected tests.
+Scope: <owned files, branches, fixtures and hosts; explicit exclusions>.
+Follow callers and shared contracts when needed to prove the change safe.
+Preserve failures. Do not widen deadlines/budgets or add sleeps to obtain PASS.
+Validate: <component tests and affected integration gates>; code changes also
+need the full required code gate, documentation changes need make docs-check.
+Report exact source, commands, outcomes, limitations and remaining gates.
+Do not change a settled product decision; surface a genuinely unresolved one.
 ```
 
 Two traps a pasted briefing must name because an outside agent cannot
@@ -292,8 +280,8 @@ then `Usage`, optional `Commands`/`Arguments`, `Options`, `Examples`, and `Notes
 Leave a blank line between sections; indent rows by two spaces and align option
 explanations in column 25 (a 22-character label field). Keep the default overview
 short. Put operation-specific syntax in subcommand/mode `--help`, and detailed
-limits/requirements in extended help or notes. Preserve important semantics,
-such as the ignored legacy mkfs label, when reorganizing wording.
+limits/requirements in extended help or notes. Preserve current argument semantics when reorganizing wording; `mkfs` and
+`efs-fuse` reject an export label, rather than silently ignoring one.
 
 Native programs use `include/efs/cli_help.h`; add new program/mode content there
 rather than creating another layout. Directory-local commands use the matching
@@ -345,3 +333,21 @@ and run `python3 scripts/status_layout.py`: it `git mv`s the page and rewrites
 every link and `docs/status/<name>` path to it (idempotent; nothing to move
 means no change). `scripts/check_doc_links.py`, part of `make docs-check`,
 fails on any dangling relative Markdown link.
+
+## Documentation: one home, short routes
+
+- Put supported behavior in `using/`, mechanisms and contracts in
+  `how-it-works/`, operator procedures in `operations/`, and current verdicts
+  in the owning status/K page. Link to that home instead of copying its table.
+- Keep landing pages short: task, current verdict, next destination. Dated
+  waves belong in the ledger, not in a growing paragraph on the landing page.
+- Keep product instructions independent of test-host names and task codes.
+  Evidence and host runbooks may name them to make a run reproducible.
+- Label design targets, implemented behavior and qualified behavior separately.
+  Never turn a local PASS into release acceptance or a dated run into live state.
+- Preserve historical failures and their exact source. Correct current guidance
+  without rewriting an old experiment as if it ran on today's code.
+- Edit source pages, regenerate architecture artifacts, and run `make docs-check`.
+  Link/name checks do not prove behavioral claims: check those against the
+  owner code and relevant tests. New pages must replace missing context, not
+  add another review transcript that every contributor has to read.

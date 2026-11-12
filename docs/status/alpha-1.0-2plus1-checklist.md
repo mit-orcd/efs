@@ -3,7 +3,11 @@
 **User-directed release scope, October 22, 2026. Status: OPEN; no release
 candidate or topology acceptance recorded by this checklist.**
 
-**Current state (Nov 2):** source: devel at the latest wave gate (`99fb88ea7`, wave 52, [November ledger](2026-11/ledger.md)). Verdict: OPEN; no release candidate or topology acceptance recorded. Remaining failures: the open and VERIFY rows of section K (blocks-alpha flag per row; K88 is FIXED, blocks alpha: no). Active run: none claimed here; see [in-flight.md](in-flight.md) and the [Stage 1 matrix](stage1-acceptance-matrix-20261030.md). Next action: run the matrix's acceptance campaign, then close K rows against their named gates.
+**Current state (Nov 12 documentation review, devel `01b5591dc`):** OPEN.
+The former candidate `9bb50fe79` is superseded; scoped results remain tied to
+the source that ran. Use the generated K register below for current states
+and blocking flags, and the [acceptance matrix](stage1-acceptance-matrix-20261030.md)
+for required reruns. No active process is asserted by this checklist.
 
 Phase 1 finishes and qualifies the existing **two data fragments plus one parity
 fragment** architecture at every supported cluster size. Completion is the
@@ -17,10 +21,10 @@ This is release sequencing, not a claim that the final D36 design is implemented
 No tag, merge, push, deployment or data deletion is performed by this document.
 
 **Decision (October 22):** the user keeps >4-node clusters in alpha 1.0;
-2+2 and broader metadata distribution follow alpha 1.0. The four-node cap is
-therefore alpha work (K28/W151), a prerequisite of A3.
+2+2 and broader metadata distribution follow alpha 1.0. The former four-node cap was removed by K28/W151; acceptance of the
+supported topologies remains required by A3.
 
-**Review (October 22, devel `165689c06`):**
+**Historical review (October 22, devel `165689c06`):**
 [plan and code review](2026-10/alpha-1.0-plan-review-20261022.md). Main finding: the
 code caps a cluster at four nodes (`EFS_MAX_NODES`, voter sets, placement,
 client hint checks), so the >4-node column needs an implementation item or a
