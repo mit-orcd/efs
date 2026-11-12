@@ -698,6 +698,8 @@ static void test_query_capable_refuses_dirty(void)
     fixture_make(&f);
     g = &f.h->g[0];
     f.h->g[0].r = f.h->g[1].r = (struct efs_raft *)&f;
+    f.h->g[0].group = EFS_RAFT_GROUP_SHARD;
+    f.h->g[1].group = EFS_RAFT_GROUP_SHARD2;
     f.h->g[0].hosted = f.h->g[1].hosted = 1;
     CHECK(host_query_capable(f.h) == 1, "baseline: clean and hosted, capable");
     __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
