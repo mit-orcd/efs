@@ -829,6 +829,11 @@ static int snapdur_chunk(void *app, uint64_t incl, uint64_t term, uint64_t off,
     (void)app;(void)incl;(void)term;(void)off;(void)data;(void)len;(void)done;
     return snapdur_busy ? EFS_ERR_BUSY : EFS_OK;
 }
+static int snapdur_send(void *ctx, const struct efs_raft_msg *m)
+{
+    (void)ctx;(void)m;
+    return EFS_OK;
+}
 static void snapdur_case(int hold, int busy)
 {
     struct efs_raft_disk *d = efs_raft_disk_open(g_dir, EFS_RAFT_DISK_SYNC);
@@ -838,7 +843,7 @@ static void snapdur_case(int hold, int busy)
     struct efs_raft_cfg cfg = {0};
     uint8_t hdr[8] = {0,0,0,7,0,0,0,0};
     cfg.id = 1; cfg.n = 3; cfg.store = st; cfg.store_ctx = st;
-    cfg.snap_chunk = snapdur_chunk; cfg.snap_chunk_bytes = 64;
+    cfg.send = snapdur_send; cfg.snap_chunk = snapdur_chunk; cfg.snap_chunk_bytes = 64;
     struct efs_raft *r = efs_raft_new(&cfg);
     CHECK(r != NULL, "new snapshot durability follower");
     if (!r) { efs_raft_disk_close(d); return; }
