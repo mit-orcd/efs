@@ -120,7 +120,7 @@ Found: 104 diagnostic keys in 265 (key, function) rows, 29 error codes; 374 `fpr
 | `publish-contention` | `src/client/write.c` | `dcache_cycle_verdict` | `client/write` |
 | `publish-stalled` | `src/client/write.c` | `dcache_cycle_verdict` | `client/write` |
 | `put-attempt` | `src/client/write.c` | `put_fragments_parallel_once` | `client/write` |
-| `put-early-exit` | `src/client/write.c` | `put_fragments_parallel_once` | `client/write` |
+| `put-early-exit` | `src/client/write.c` | `put_early_exit_note` | `client/write` |
 | `put-orphan` | `src/server/put_orphan.c` | `server_put_orphan_delete` | `server/put_orphan` |
 | `put-reply` | `src/client/write.c` | `put_reply_fault` | `client/write` |
 | `put-ticket` | `src/client/inode_rpc.c` | `rpc_put_ticket` | `client/inode_rpc` |
