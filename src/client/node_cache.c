@@ -992,12 +992,13 @@ void efs_client_conn_invalidate_node(efs_node_id_t node_id)
     pthread_mutex_unlock(&g_client.conn_lock[idx]);
 }
 
-void efs_client_conn_drop(efs_node_id_t node_id, struct efs_conn *conn)
+/* Destroys this conn only; the idle conns of the peer stay (K106: a PUT attempt ended early with one reply
+ * unanswered says nothing about the idle conns, and a flush made the retry dial the member, up to 5 s). */
+void efs_client_conn_drop_one(efs_node_id_t node_id, struct efs_conn *conn)
 {
     int idx = node_index_for_id(node_id);
     if (idx < 0 || !conn)
         return;
-    int n = pool_size();
     pthread_mutex_lock(&g_client.conn_lock[idx]);
     int s = slot_for_conn((uint32_t)idx, conn);
     if (s >= 0) {
@@ -1009,6 +1010,18 @@ void efs_client_conn_drop(efs_node_id_t node_id, struct efs_conn *conn)
     } else {
         efs_conn_destroy(conn);
     }
+    pthread_cond_broadcast(&g_client.conn_cv[idx]);
+    pthread_mutex_unlock(&g_client.conn_lock[idx]);
+}
+
+void efs_client_conn_drop(efs_node_id_t node_id, struct efs_conn *conn)
+{
+    int idx = node_index_for_id(node_id);
+    if (idx < 0 || !conn)
+        return;
+    efs_client_conn_drop_one(node_id, conn);
+    int n = pool_size();
+    pthread_mutex_lock(&g_client.conn_lock[idx]);
     /* After efsd restart the whole idle pool for this peer is usually dead;
      * flush it so the next checkout opens fresh connections. */
     for (int i = 0; i < n; i++) {

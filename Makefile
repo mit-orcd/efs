@@ -266,6 +266,9 @@ test-report-pressure:
 	python3 tests/test_k114_read_sites.py report
 	python3 tests/test_k114_read_sites.py mkdir
 	python3 tests/test_k114_read_sites.py bounded
+	python3 tests/test_node_waiter_cut.py ticket_halted
+	python3 tests/test_node_waiter_cut.py ticket_slow
+	python3 tests/test_node_waiter_cut.py ticket_src
 	python3 tests/test_pack_budget.py
 	python3 tests/test_pack_compact_schedule.py
 	python3 tests/test_pack_base_reads.py
