@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""K122 live: a late first copy of a REPORT publishes an older object over a newer one while the old PUT ticket is not
+settled. This test is expected to FAIL while K122 is open (it is not in the Makefile).
+
+Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), one efs-fuse mount on node 1, both Raft groups led by
+node 3. Node 3 holds requests with EFS_FAULT_HOLD_REQUEST_FILE (a fifo the test opens when it wants the request to run; the
+file is read again for every request, so the test arms two holds one after the other):
+  1. The first REPORT (chunk 0, object X1, ticket T1; a whole-chunk write, so the record is EFS_CHUNK_BASE_UNCOND and the
+     chunk CAS does not compare the base) is held on node 3. Node 3 is then stopped (SIGSTOP), so the client's repeats
+     fail and close() returns an error. Node 3 is resumed and made leader again.
+  2. The client rewrites the chunk with other bytes (object X2, ticket T2) and closes: REPORT(X2) is published. T1 is now
+     'done' on the client; its SETTLE (RAFT_MKFS, command byte SETTLE) is held on node 3 by the second hold, so T1 stays
+     ADMITTED on the server. This replaces the 250 ms race window by an event, no sleep.
+  3. The held first REPORT copy is released and its dispatch awaited; then the held SETTLE is released.
+  4. The file is read through a fresh mount. RESULT A (reproduced): the old bytes. RESULT B: the new bytes stand.
+Usage: test_k122_late_report.py   (K122_KEEP=1 keeps the run directory)"""
+import os, signal, subprocess, sys, tempfile, threading
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import k33_daemons as k  # noqa: E402
+
+root = Path(__file__).resolve().parents[1]
+HOLD_NODE, MOUNT_NODE = 3, 1
+CS = 128 * 1024  # EFS_DEFAULT_CHUNK_SIZE: a write of exactly one aligned chunk is a whole-chunk overwrite
+
+
+def layout(work):
+    src = work / 'layout.c'
+    src.write_text('#include <stdio.h>\n#include "efs/protocol.h"\n#include "efs/meta_cmd.h"\n'
+                   'int main(void){printf("%u %u %u",(unsigned)EFS_MSG_REPORT_CHUNKS,(unsigned)EFS_MSG_RAFT_MKFS,'
+                   '(unsigned)EFS_MD_CMD_PUT_TICKET_SETTLE);return 0;}\n')
+    subprocess.run(['cc', '-std=gnu11', '-I' + str(root / 'include'), str(src), '-o', str(work / 'layout')], check=True)
+    v = subprocess.run([str(work / 'layout')], check=True, capture_output=True, text=True).stdout.split()
+    return dict(zip(('report', 'mkfs', 'settle'), map(int, v)))
+
+
+def main():
+    if not k.fuse_ok():
+        print('NOTRUN: needs FUSE (fusermount3 and /dev/fuse)')
+        return 0
+    work = Path(tempfile.mkdtemp(prefix='efs-k122-', dir=os.environ.get('TMPDIR')))
+    L = layout(work)
+    hold, fifo_r, fifo_s = work / 'hold', work / 'release-report', work / 'release-settle'
+    os.mkfifo(fifo_r)
+    os.mkfifo(fifo_s)
+    env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
+    env['EFS_TRANSPORT'] = 'tcp'
+    c = k.Cluster(work, 'c', (1, 2, 3), env)
+    result = None
+    try:
+        for i in (1, 2, 3):
+            c.start(i, join=None if i == 1 else 1,
+                    extra_env={'EFS_FAULT_HOLD_REQUEST_FILE': str(hold)} if i == HOLD_NODE else None)
+        c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+        k.place_leaders(c, 3, groups=(0, 2), timeout=15)
+        m = k.Mount(c, MOUNT_NODE, 'mnt')
+        f = m.path / 'f'
+        old, new = b'A' * CS, b'B' * CS
+
+        def writer(data, res):
+            try:
+                fd = os.open(f, os.O_WRONLY | os.O_CREAT, 0o644)
+                try:
+                    os.write(fd, data)
+                finally:
+                    os.close(fd)  # the flush and the REPORT run here
+                res['rc'] = 'ok'
+            except OSError as e:
+                res['rc'] = f'errno {e.errno}'
+
+        # 1. hold the first REPORT, stop the member so the repeats fail
+        hold.write_text(f"{L['report']} -1 0 {fifo_r}\n")
+        r1 = {}
+        t = threading.Thread(target=writer, args=(old, r1))
+        t.start()
+        c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % L['report'])
+        c.procs[HOLD_NODE].send_signal(signal.SIGSTOP)
+        try:
+            t.join(timeout=90 * k.SLOW)
+        finally:
+            c.procs[HOLD_NODE].send_signal(signal.SIGCONT)
+        assert not t.is_alive(), 'the first close did not return'
+        print(f"first write+close returned: {r1['rc']}", flush=True)
+        k.place_leaders(c, HOLD_NODE, groups=(0, 2), timeout=30)
+
+        # 2. rewrite the chunk; hold the settle of T1
+        hold.write_text(f"{L['mkfs']} 1 {L['settle']} {fifo_s}\n")
+        r2 = {}
+        t = threading.Thread(target=writer, args=(new, r2))
+        t.start()
+        c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % L['mkfs'])
+        t.join(timeout=60 * k.SLOW)
+        assert not t.is_alive() and r2['rc'] == 'ok', f'rewrite: {r2}'
+        mid = k.Mount(c, MOUNT_NODE, 'mid')
+        before = (mid.path / 'f').read_bytes()
+        print(f"second write+close ok; fresh mount before the late copy reads {before[:1]!r}*{len(before)}", flush=True)
+
+        # 3. the late first copy runs, T1 is still ADMITTED; then the settle
+        fd = os.open(fifo_r, os.O_WRONLY)
+        os.close(fd)
+        c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % L['report'])
+        fd = os.open(fifo_s, os.O_WRONLY)
+        os.close(fd)
+        c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % L['mkfs'])
+
+        # 4. read back through fresh mounts
+        m2 = k.Mount(c, HOLD_NODE, 'fresh')
+        after = (m2.path / 'f').read_bytes()
+        kind = 'NEW' if after == new else 'OLD' if after == old else 'MIX'
+        print(f"fresh mount after the late copy reads {after[:1]!r}*{len(after)} -> {kind}", flush=True)
+        result = kind
+        assert after == new, f'K122 REPRODUCED: the file reads {kind} bytes after the late first REPORT'
+        print('K122 live: the newer object stands PASS', flush=True)
+    finally:
+        for p in c.procs.values():
+            if p.poll() is None:
+                p.send_signal(signal.SIGCONT)
+        for fifo in (fifo_r, fifo_s):
+            try:
+                fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+                os.close(fd)
+            except OSError:
+                pass
+        c.stop_all()
+        if result == 'NEW' and not os.environ.get('K122_KEEP'):
+            subprocess.run(['rm', '-rf', str(work)])
+        else:
+            print(f'kept {work}', flush=True)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
