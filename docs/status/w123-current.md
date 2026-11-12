@@ -6,6 +6,7 @@ Undated on purpose: this page is the one place that says where W123 stands. Upda
 
 Runtime and branch-head details below were not revalidated in the Nov 12
 documentation review. Do not infer that the named supervisor still runs.
+The branch has new commits dated Nov 12 that this page does not describe.
 Selected standalone fixes have since been ported to devel (see the
 [November ledger](2026-11/ledger.md)); this does not accept the whole W123 feature.
 

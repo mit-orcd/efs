@@ -25,7 +25,7 @@ records with another full status list.
 | Problem at the reviewed source | Correction / authority |
 | --- | --- |
 | README says an unclean store needs formatting to recover | K36 verified recovery exists: `src/server/store.c`, `server_put_sync_recovered`, and `tests/test_k36_recovery.py`. COMMIT stays fenced until verification; W123 and power-loss acceptance remain separate. |
-| Operations allows quota refusal to become a degraded acknowledgement | `put_fragments_with_reprobe` in `src/client/write.c` refuses that outcome; full-member re-placement or ENOSPC, tested by the B5/K35 quota tests. |
+| Operations allows quota refusal to become a degraded acknowledgement | `put_fragments_parallel_run` and its caller `efs_client_put_fragments_parallel` in `src/client/write.c` (the two comments marked B5) refuse that outcome; full-member re-placement or ENOSPC, tested by the B5/K35 quota tests. |
 | Release notes say `df` counts only members up | `statfs_refresh_usage` / `efs_fuse_statfs` in `src/client/efs_fuse/namespace.c` retain unreachable members' last figures. |
 | Operations recommends migration/downgrade; checkpoint default says 10 ms | No compatibility under AGENTS.md; fresh format requires cluster-specific authorization. `HOST_APPLIED_PERSIST_US` and `host_applied_interval` specify 100 ms, bounded 10–1000 ms. |
 | Four-node later protection target leads every getting-started page | State alpha's 2+1 scope first; retain D36 in the normative design. |
@@ -34,11 +34,32 @@ records with another full status list.
 | Settings names a deleted inventory test; generated appendix title ends at D36 | Point to `scripts/gen_settings.py --check`; remove the hand-copied register range. |
 | Illustrated failure/session links omit the month directory | Correct both targets; no widget or simulation behavior changed. |
 | Historical results contain 17 unresolved local links | One W93 link relocated. Sixteen baseline/perf paths have no same-path archive blobs; preserve names and reported results, explicitly mark revalidation INCOMPLETE. |
+| Test-host page lists the fcstor pool as usable; its ssh example had lost `BatchMode=yes` in the first pass of this review | Host list per [D51](../status/decisions.md#d51--test-hosts-limited-to-eight-no-fcstor-hosts-for-new-sessions-user-nov-12) (user, Nov 12): eight hosts, no fcstor for new work; `BatchMode=yes` restored on both hops so a missing socket fails instead of prompting. The acceptance matrix says its fcstor rows need a new host plan. |
+| Test-host page says `k96_status_slots_live` fails under TSan | K107 is FIXED; sentence removed. |
 
 The missing captures are recorded in
 [the original profile summary](../../results/measure/20261007-writer-investigation/final-profile-analysis.md).
 No raw evidence was removed or copied. The original documentation is also
 available with `git show 01b5591dc:<path>`.
+
+## Second pass (coordinator session, same day)
+
+Each behavioral correction above was re-read against the source at
+`01b5591dc`; all hold: verified recovery (K36 row VERIFY), the quota refusal
+(`src/client/write.c`, comments marked B5), `df` keeping an unreachable
+member's last figures (`statfs_refresh_usage` skips a member it cannot reach),
+the 100 ms checkpoint default with bounds 10 to 1,000
+(`HOST_APPLIED_PERSIST_US`, `host_applied_interval`), the 7/8 automatic quota
+(`include/efs/storage_capacity.h`), `EFS_GC_BACKLOG_IDLE_MS` refused at startup
+(`src/common/common.c`), `make check` running three gates, and
+`EFS_FUSE_PREFIX` alone driving the fuse3 build (Makefile). One name in this
+page was wrong and is corrected (the quota function). Changed in this pass:
+the two rows above, the D51 entry, a stop line in the agent brief, the Stage 1
+row of the status index (it now says which batch R failure stands), and the
+notice that pointed four user pages at this review (removed: the page is linked
+from the documentation index). Not checked: the reworded recovery-cursor
+paragraph of `architecture.md` beyond its wording, and anything under
+`results/`.
 
 ## Validation
 

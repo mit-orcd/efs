@@ -9,8 +9,6 @@ the Mac in this audit: the Linux build fails there. A deviation is either a limi
 the [release notes draft](../release-notes/alpha-1.0.md)) or a gap still to
 fix; none counts as PASS.
 
-Current wording includes the [November 12 documentation corrections](../reviews/devel-doc-review-20261112.md); these are source and navigation checks, not a new live qualification.
-
 [Alpha guide](alpha-1.0-guide.md) · [Supported surface](alpha-1.0-surface.md) ·
 [Testing](../how-it-works/testing.md)
 

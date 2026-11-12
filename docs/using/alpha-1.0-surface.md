@@ -13,8 +13,6 @@ recommendation and wait for the user; the others follow a recorded
 decision. A surface marked out may still exist in the binaries; using it is
 outside the alpha support claim.
 
-Current wording includes the [November 12 documentation corrections](../reviews/devel-doc-review-20261112.md); these are source and navigation checks, not a new live qualification.
-
 [Alpha guide](alpha-1.0-guide.md) · [POSIX subset](alpha-1.0-posix.md) ·
 [Release notes draft](../release-notes/alpha-1.0.md) ·
 [Findings](../status/2026-10/s-docs-alpha-1.0-20261024.md)

@@ -9,8 +9,6 @@ item F4. Every limitation below names its trigger, what the user sees and
 the decision or work item behind it. Rows marked *proposed* are not yet
 decided by the user.
 
-Current wording includes the [November 12 documentation corrections](../reviews/devel-doc-review-20261112.md); these are source and navigation checks, not a new live qualification.
-
 [Alpha guide](../using/alpha-1.0-guide.md) ·
 [Supported surface](../using/alpha-1.0-surface.md) ·
 [POSIX subset](../using/alpha-1.0-posix.md) ·

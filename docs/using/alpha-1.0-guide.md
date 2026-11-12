@@ -10,8 +10,6 @@ the alpha 1.0 milestone: 2+1 erasure coding on 3 to 16 nodes with the Linux
 FUSE client. The alpha release is not approved yet; the qualification gates
 of the [checklist](../status/alpha-1.0-2plus1-checklist.md) are open.
 
-Current wording includes the [November 12 documentation corrections](../reviews/devel-doc-review-20261112.md); these are source and navigation checks, not a new live qualification.
-
 [Supported surface](alpha-1.0-surface.md) · [POSIX subset](alpha-1.0-posix.md) ·
 [Release notes draft](../release-notes/alpha-1.0.md) ·
 [Operations reference](../operations/operations.md) ·

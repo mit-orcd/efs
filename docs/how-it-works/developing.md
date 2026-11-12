@@ -247,6 +247,7 @@ Follow callers and shared contracts when needed to prove the change safe.
 Preserve failures. Do not widen deadlines/budgets or add sleeps to obtain PASS.
 Validate: <component tests and affected integration gates>; code changes also
 need the full required code gate, documentation changes need make docs-check.
+Stop: <facts that end the task with a report instead of a change>.
 Report exact source, commands, outcomes, limitations and remaining gates.
 Do not change a settled product decision; surface a genuinely unresolved one.
 ```

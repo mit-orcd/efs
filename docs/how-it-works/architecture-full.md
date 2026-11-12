@@ -1649,7 +1649,7 @@ One row per active effort; the linked page states the exact source, verdict, rem
 
 | Effort | Verdict | State page |
 | --- | --- | --- |
-| Alpha 1.0 Stage 1 acceptance | OPEN. Prior candidate `9bb50fe79` is superseded; its scoped passes and failures remain evidence for that build. Batch R on `60c9fcdad` includes unresolved failures; no new candidate is qualified. | [Acceptance matrix](../status/stage1-acceptance-matrix-20261030.md), [batch R](../status/2026-11/batch-r-rdma-reruns-20261111.md) |
+| Alpha 1.0 Stage 1 acceptance | OPEN. Prior candidate `9bb50fe79` is superseded; its scoped passes and failures remain evidence for that build. Batch R on `60c9fcdad` failed the halted-member gate (K106); its K110 failure was a missing settle flag in the run, and the settled rerun is owed. No new candidate is qualified. | [Acceptance matrix](../status/stage1-acceptance-matrix-20261030.md), [batch R](../status/2026-11/batch-r-rdma-reruns-20261111.md), [K110 diagnosis](../status/2026-11/k110-rdma-kill-20261112.md) |
 | Alpha 1.0 known defects | OPEN. Current counts, blocking flags and owed gates live in the generated register; do not duplicate them here. | [K register](../status/alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope), [row format](../status/k/README.md) |
 | W123 crash recovery | Not accepted. The last recorded runtime and performance evidence is dated; it is not a live process inventory. Standalone ports do not qualify or merge the whole feature. | [W123 state and dated checkpoint](../status/w123-current.md) |
 | W171 less context per change | In progress. PUT-window, group-view and read-proof owners are extracted; reader trials remain mixed. | [Structure plan](../status/2026-11/structure-plan-20261102.md), [reader trials](../status/2026-11/reader-trials-20261111.md), [read-proof owner](../status/2026-11/read-proof-ownership-20261111.md) |
@@ -1875,6 +1875,10 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+### D51 — test hosts limited to eight; no fcstor hosts for new sessions (user, Nov 12)
+
+The user's words: "for new sessions we no longer use fcstorNNN, our test nodes are limited to amd, xorinox, nuc, intel1, intel2, node9900, node9901, fstor007". One run was in progress on fcstor012 when this was said (Task GH, the settled K110 kill rerun); asked whether to stop it, the user answered "Let it finish". Consequences, the coordinator's reading: [D47](#d47--test-storage-on-the-fcstor-hosts-any-data1nn-cleaned-up-user-nov-10) no longer applies to new work; the live-cluster bans on the fcstor hosts stay (their stores and mounts are still not ours to touch). Not decided here: where the runs planned on the fcstor pool go, namely the D46 cells on fcstor007 to 011 over TCP and RDMA, the distinct-host halted-member rerun owed by K106 (it used five fcstor hosts), and the 6- and 9-member runs of [D48](#d48--alpha-10-cluster-sizes-3-6-and-9-ior-throughput-must-rise-with-the-member-count-user-nov-10). Of the eight hosts only fstor007 is known to have RDMA adapters, and node9901 carries the live orcd-mini daemons. Host notes: [test hosts](test-hosts.md).
 
 ### D50 — K32 moves to Stage 3 (user, Nov 10)
 
@@ -12987,6 +12991,7 @@ Follow callers and shared contracts when needed to prove the change safe.
 Preserve failures. Do not widen deadlines/budgets or add sleeps to obtain PASS.
 Validate: <component tests and affected integration gates>; code changes also
 need the full required code gate, documentation changes need make docs-check.
+Stop: <facts that end the task with a report instead of a change>.
 Report exact source, commands, outcomes, limitations and remaining gates.
 Do not change a settled product decision; surface a genuinely unresolved one.
 ```
