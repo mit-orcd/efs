@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K121 late truncate](ledger/20261112-018-k121-late-truncate.md): **PARTLY FIXED: refused in the live-client, overwrite, fenced and session orders; OPEN for a copy checked on a non-leader and forwarded unchecked (reproduced 3 of 3), the proposed-then-late-commit window, the unflushed write and UNLINK/RENAME; blocks alpha: yes, coordinator to rule**
 - [Wave 87 merge](ledger/20261112-013-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (documentation only, no product code; `ca0b343b2`)**
 - [Wave 86 merge](ledger/20261112-006-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (gate at `76d7874f6`)**
 - [K114 fix 3: directory creates on the dual path join the cut](ledger/20261112-005-k114-fix3-dual-path.md): **fix, Nov 12 (Task GC follow-up), K114 stays OPEN**
