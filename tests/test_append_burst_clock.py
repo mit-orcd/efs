@@ -21,7 +21,7 @@ code=r'''
 #define EFS_ERR_BUSY -13
 typedef uint64_t efs_ino_t;
 struct efs_open_ref {efs_ino_t ino;unsigned append_publishing,append_burst;
- uint64_t append_burst_ms,append_handoff_ms;int alisted;struct efs_open_ref *next;};
+ uint64_t append_burst_ms,append_handoff_ms,append_last_ms;int alisted;struct efs_open_ref *next;};
 static void append_list_push(struct efs_open_ref *r){r->alisted=1;}
 static struct efs_open_ref entry={.ino=42},*g_open_refs=&entry;
 static struct efs_open_ref *open_ref_find(efs_ino_t ino){for(struct efs_open_ref *r=g_open_refs;r;r=r->next)if(r->ino==ino)return r;return NULL;}

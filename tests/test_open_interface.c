@@ -744,33 +744,57 @@ static void test_append_burst(void)
 static void test_append_idle(void)
 {
     efs_ino_t ino = 0;
+    int publishing;
 
-    /* K129: an owner that stopped writing is offered for publication once its
-     * unpublished ownership is one second old, not before, one at a time,
-     * and not again once published. */
+    /* K129: an owner whose LAST counted write is one second old is offered
+     * for publication, each row at most once per pass, claimed only with the
+     * stripe held (begin), and a write during the publication is a new burst
+     * that a later pass publishes. */
     assert(efs_open_acquire_fileid(42, 99) == EFS_OK && efs_open_acquire_fileid(43, 99) == EFS_OK);
-    assert(!efs_open_append_idle_take(9000, &ino)); /* nothing written yet */
+    assert(!efs_open_append_idle_take(9000, 1, &ino)); /* nothing written yet */
     assert(!efs_open_append_burst_note(42, 10000));
     assert(!efs_open_append_burst_note(43, 10400));
-    assert(!efs_open_append_idle_take(10999, &ino)); /* younger than the bound */
-    assert(efs_open_append_idle_take(11000, &ino) && ino == 42);
-    assert(!efs_open_append_burst_note(42, 11001)); /* a running publication counts nothing */
-    assert(!efs_open_append_idle_take(11000, &ino)); /* 42 is being published; 43 not due */
-    assert(efs_open_append_idle_take(11400, &ino) && ino == 43);
-    efs_open_append_idle_done(43, EFS_ERR_BUSY, 0, 11500); /* failed: ages again, burst stays full */
-    assert(!efs_open_append_idle_take(12499, &ino));
-    efs_open_append_idle_done(42, EFS_OK, 1, 11500); /* stripe busy: the next pass looks again */
-    assert(efs_open_append_idle_take(11500, &ino) && ino == 42);
-    efs_open_append_idle_done(42, EFS_OK, 0, 11600); /* published */
-    int publishing;
+    assert(!efs_open_append_idle_take(10999, 1, &ino)); /* younger than the bound */
+    assert(efs_open_append_idle_take(11000, 1, &ino) && ino == 42);
+    assert(efs_open_append_handoff(42, &publishing) == 0 && !publishing); /* take marks nothing */
+    assert(efs_open_append_idle_begin(42, 11000) && !efs_open_append_idle_begin(42, 11000));
+    assert(!efs_open_append_burst_note(42, 11001)); /* S1: counted although a publication runs */
+    assert(efs_open_append_idle_take(11400, 1, &ino) && ino == 43);
+    assert(!efs_open_append_idle_take(11400, 1, &ino)); /* once per pass, 42 and 43 both seen */
+    assert(efs_open_append_idle_take(11500, 2, &ino) && ino == 43); /* stripe was busy: pass 2 again */
+    assert(efs_open_append_idle_begin(43, 11500));
+    efs_open_append_idle_done(43, EFS_ERR_BUSY, 0, 11500); /* failed: armed, ages again */
+    efs_open_append_idle_done(42, EFS_OK, 0, 11600);
     assert(efs_open_append_handoff(42, &publishing) == 11700 && !publishing);
-    assert(!efs_open_append_idle_take(12499, &ino)); /* 43 not due again, 42 published */
-    assert(efs_open_append_idle_take(12500, &ino) && ino == 43);
+    assert(!efs_open_append_idle_take(12000, 3, &ino)); /* 42's late write is 999 ms old, 43 failed at 11500 */
+    assert(efs_open_append_idle_take(12001, 3, &ino) && ino == 42);
+    assert(efs_open_append_idle_begin(42, 12001));
+    efs_open_append_idle_done(42, EFS_OK, 0, 12050);
+    assert(!efs_open_append_idle_take(12499, 4, &ino));
+    assert(efs_open_append_idle_take(12500, 4, &ino) && ino == 43);
+    assert(efs_open_append_idle_begin(43, 12500));
     efs_open_append_idle_done(43, EFS_OK, 0, 12600);
-    assert(!efs_open_append_idle_take(99999, &ino)); /* nothing unpublished anywhere */
+    assert(!efs_open_append_idle_take(99999, 5, &ino)); /* nothing unpublished anywhere */
     assert(last_close(42) && release_pending(42) == EFS_OK);
     assert(last_close(43) && release_pending(43) == EFS_OK);
-    assert(!efs_open_append_idle_take(99999, &ino)); /* rows gone, list empty */
+
+    /* An active writer is not idle: written 200 ms ago, its burst is 1.5 s old. */
+    assert(efs_open_acquire_fileid(44, 99) == EFS_OK);
+    assert(!efs_open_append_burst_note(44, 20000) && !efs_open_append_burst_note(44, 21300));
+    assert(!efs_open_append_idle_take(21500, 6, &ino));
+    assert(efs_open_append_idle_take(22300, 6, &ino) && ino == 44);
+    assert(!efs_open_append_burst_note(44, 22301)); /* a write after the pass's clock */
+    assert(!efs_open_append_idle_begin(44, 22300)); /* ... is not idle, whatever the take said */
+    assert(efs_open_append_idle_take(23301, 7, &ino) && ino == 44);
+    assert(efs_open_append_idle_begin(44, 23301));
+    efs_open_append_idle_done(44, EFS_OK, 1, 23400); /* queued bytes left: armed, a bound later */
+    assert(!efs_open_append_idle_take(24399, 8, &ino));
+    assert(efs_open_append_idle_take(24400, 8, &ino) && ino == 44);
+    assert(efs_open_append_idle_begin(44, 24400));
+    efs_open_append_idle_done(44, EFS_OK, 0, 24450);
+    assert(!efs_open_append_idle_take(99999, 9, &ino));
+    assert(last_close(44) && release_pending(44) == EFS_OK);
+    assert(!efs_open_append_idle_take(99999, 10, &ino)); /* rows gone, list empty */
 }
 
 static void test_retained_rows(void)

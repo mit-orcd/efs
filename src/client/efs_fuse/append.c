@@ -486,34 +486,44 @@ int append_publish_burst(efs_ino_t ino)
 
 /* K129: publish what an idle O_APPEND owner left unpublished, from the lease
  * retry worker (open.c), so a client that stopped writing cannot hold
- * another client's reservations OPEN. Rows come from the same one-second
- * bound the write path uses (efs_open_append_idle_take); a stripe held by a
- * write is left to that write; nothing unpublished ends the burst. The
- * background flush neither fsyncs nor consumes a foreground write-back
- * error, and a failure keeps the bytes for the next write, fsync or close.
- * At most 8 rows per pass, all inside one second. */
+ * another client's reservations OPEN. A row is idle when its last accepted
+ * write is one bound (1 s) old (efs_open_append_idle_take); the stripe is
+ * taken with trylock BEFORE the row is marked publishing, so a write that
+ * holds it is neither slowed nor sent into its publication poll. The flush
+ * is the background pressure flush: it publishes the PUTs that landed, takes
+ * no efs_wb_sync_ino, and never consumes a foreground write-back error; what
+ * it could not publish keeps the row armed. Each row is taken once per pass;
+ * the pass runs for at most one second (about 10 ms per row: ~95 rows/s). */
 void append_publish_idle(void)
 {
+    static uint64_t pass;
     uint64_t previous = efs_client_rpc_deadline_ms();
     uint64_t now = stats_now_ms();
     efs_ino_t ino;
 
+    pass++;
     efs_client_rpc_set_deadline_ms(now + 1000);
-    for (int n = 0; n < 8 && !efs_client_rpc_past_deadline() &&
-                    efs_open_append_idle_take(now, &ino); n++) {
+    while (!efs_client_rpc_past_deadline() &&
+           efs_open_append_idle_take(now, pass, &ino)) {
         pthread_mutex_t *amu = append_mu(ino);
-        int rc = EFS_OK, more = 0;
-        if (pthread_mutex_trylock(amu) != 0) {
-            more = 1;
-        } else {
-            if (efs_ino_has_unpublished(ino))
-                rc = pressure_flush_locked(ino);
+        if (pthread_mutex_trylock(amu) != 0)
+            continue;
+        if (!efs_open_append_idle_begin(ino, now)) {
             pthread_mutex_unlock(amu);
+            continue;
         }
+        int rc = EFS_OK;
+        if (efs_ino_has_unpublished(ino))
+            rc = pressure_flush_locked(ino);
+        int left = rc == EFS_OK && efs_ino_has_unpublished(ino);
+        pthread_mutex_unlock(amu);
         if (rc != EFS_OK)
             fprintf(stderr, "append-idle-publish ino=%llu rc=%d retained\n",
                     (unsigned long long)ino, rc);
-        efs_open_append_idle_done(ino, rc, more, stats_now_ms());
+        else /* one line per idle publication: tests assert it never fires on a written file */
+            fprintf(stderr, "append-idle-publish ino=%llu published left=%d\n",
+                    (unsigned long long)ino, left);
+        efs_open_append_idle_done(ino, rc, left, stats_now_ms());
     }
     efs_client_rpc_set_deadline_ms(previous);
 }

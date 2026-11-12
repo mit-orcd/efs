@@ -15,6 +15,8 @@ struct efs_open_ref {
     uint32_t append_burst;
     uint64_t append_burst_ms;
     uint64_t append_handoff_ms;
+    uint64_t append_last_ms; /* last counted append write */
+    uint64_t apass; /* last idle pass that took this row */
     int append_publishing;
     int leased; /* first open took HOLD; last close must release it */
     int close_pending; /* retain ownership until release is confirmed */
@@ -758,23 +760,27 @@ static void append_list_push(struct efs_open_ref *r)
 /* Bound unpublished append ownership even for an fd kept open indefinitely.
  * Publishing at most 32 writes (or one second) amortizes PUT/REPORT while
  * keeping reservation completion below the RPC budget and giving a peer
- * an opportunity to acquire the append cursor. */
+ * an opportunity to acquire the append cursor. Every write is counted and
+ * stamped, also while a publication runs: whatever is written after one
+ * began is a new burst for a later publication. */
 int efs_open_append_burst_note(efs_ino_t ino, uint64_t now)
 {
     int publish = 0;
 
     pthread_mutex_lock(&g_open_mu);
     struct efs_open_ref *r = open_ref_find(ino);
-    if (r && !r->append_publishing) {
+    if (r) {
         if (!r->append_burst_ms)
             r->append_burst_ms = now;
-        if (r->append_burst >= 32 || now - r->append_burst_ms >= 1000) {
+        if (!r->append_publishing &&
+            (r->append_burst >= 32 || now - r->append_burst_ms >= 1000)) {
             publish = 1;
             r->append_publishing = 1;
             r->append_burst = 0;
             r->append_burst_ms = now;
         }
         r->append_burst++;
+        r->append_last_ms = now;
         if (!r->alisted)
             append_list_push(r);
     }
@@ -782,56 +788,88 @@ int efs_open_append_burst_note(efs_ino_t ino, uint64_t now)
     return publish;
 }
 
-/* Idle publication (K129): an owner that stopped writing never reaches the
- * check in efs_open_append_burst_note, so the retry worker asks here for a
- * row whose unpublished ownership is older than the same one-second bound.
- * The row is marked publishing and rotated to the list tail, so a row that
- * stays busy cannot starve the others. */
-int efs_open_append_idle_take(uint64_t now, efs_ino_t *ino)
+/* Idle publication (K129). A file is idle when its last accepted write is a
+ * full bound old; a file written more often than that is published by the
+ * write path's own bound and is never taken here. */
+static int append_row_idle(const struct efs_open_ref *r, uint64_t now)
+{
+    return r->append_burst && now > r->append_last_ms &&
+           now - r->append_last_ms >= 1000;
+}
+
+/* The next idle row not yet looked at in pass `pass` (rows are rotated to the
+ * list tail, so a row that stays busy cannot starve the others and none is
+ * visited twice in a pass). The row is not marked: the caller takes the
+ * stripe first, then efs_open_append_idle_begin. Visits only the
+ * append-active list, never the table. */
+int efs_open_append_idle_take(uint64_t now, uint64_t pass, efs_ino_t *ino)
 {
     int found = 0;
 
     pthread_mutex_lock(&g_open_mu);
     for (struct efs_open_ref *r = g_append_head, *nx; r; r = nx) {
         nx = r->anext;
-        if (r->append_publishing)
-            continue;
+        if (r->apass == pass)
+            break; /* rotated rows: the rest of the list was visited */
         if (!r->append_burst) {
             append_list_unlink(r);
             continue;
         }
-        if (r->append_burst_ms && now - r->append_burst_ms >= 1000) {
-            r->append_publishing = 1;
-            *ino = r->ino;
-            append_list_unlink(r);
-            append_list_push(r);
-            found = 1;
-            break;
-        }
+        if (r->append_publishing || !append_row_idle(r, now))
+            continue;
+        r->apass = pass;
+        *ino = r->ino;
+        append_list_unlink(r);
+        append_list_push(r);
+        found = 1;
+        break;
     }
     pthread_mutex_unlock(&g_open_mu);
     return found;
 }
 
-/* End an idle publication. more=0: nothing is left unpublished (published
- * or nothing to publish), the burst is empty. more=1: a write is in progress
- * on the stripe, look again at the next pass. rc!=EFS_OK: the bytes stay
- * unpublished, retry after another bound and publish first on the next
- * write. */
-void efs_open_append_idle_done(efs_ino_t ino, int rc, int more, uint64_t done_ms)
+/* With the stripe held: claim the row for publication if it is still idle
+ * as of `now` (a write may have landed since the take). The burst is emptied
+ * here, so a write after this point is a new burst. */
+int efs_open_append_idle_begin(efs_ino_t ino, uint64_t now)
+{
+    int ok = 0;
+
+    pthread_mutex_lock(&g_open_mu);
+    struct efs_open_ref *r = open_ref_find(ino);
+    if (r && !r->append_publishing && append_row_idle(r, now)) {
+        r->append_publishing = 1;
+        r->append_burst = 0;
+        r->append_burst_ms = 0;
+        ok = 1;
+    }
+    pthread_mutex_unlock(&g_open_mu);
+    return ok;
+}
+
+/* End an idle publication. EFS_OK: the handoff window opens for a competing
+ * client; when `left` (bytes still unpublished, e.g. queued writes) the row
+ * stays armed and is looked at again one bound later. rc != EFS_OK: the bytes
+ * stay unpublished, the next write publishes first and the idle pass tries
+ * again one bound later. */
+void efs_open_append_idle_done(efs_ino_t ino, int rc, int left, uint64_t done_ms)
 {
     pthread_mutex_lock(&g_open_mu);
     struct efs_open_ref *r = open_ref_find(ino);
     if (r) {
         r->append_publishing = 0;
-        if (rc != EFS_OK) {
-            r->append_burst = 32;
-            r->append_burst_ms = done_ms;
-        } else if (!more) {
-            r->append_burst = 0;
-            r->append_burst_ms = done_ms;
-            r->append_handoff_ms = done_ms + 100;
+        if (rc != EFS_OK || left) {
+            if (rc != EFS_OK)
+                r->append_burst = 32;
+            else if (!r->append_burst)
+                r->append_burst = 1;
+            if (r->append_last_ms < done_ms)
+                r->append_last_ms = done_ms;
+            if (!r->alisted)
+                append_list_push(r);
         }
+        if (rc == EFS_OK)
+            r->append_handoff_ms = done_ms + 100;
     }
     pthread_mutex_unlock(&g_open_mu);
 }

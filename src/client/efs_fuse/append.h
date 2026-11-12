@@ -15,8 +15,8 @@
  *                      is reached only through efs_open_append_* (open.h).
  *   append_publish_idle  K129: called by the lease retry worker each pass;
  *                      publishes the unpublished bytes of an O_APPEND owner
- *                      that stopped writing (rows one second old, at most 8
- *                      per pass, stripe taken with trylock) so its OPEN
+ *                      that stopped writing (rows whose last write is one second
+ *                      old, each once per pass, stripe taken with trylock) so its OPEN
  *                      reservations resolve and other clients can append.
  *   the pressure worker  fuse_pressure_kick starts it, fuse_pressure_stop
  *                      joins it at destroy; it publishes a fixed dirty
