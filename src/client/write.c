@@ -2494,16 +2494,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             if (!sync && attempt >= 2)
                 break;
             report_streak_note(&streaks, &nstreaks, crecs, cn);
-            {
-                uint64_t t0 = report_mono_ms();
-
-                int replay_rc = report_replay_snapshot(&ds, only_ino, crecs, cseq, cn, irecs, in);
-                if (replay_rc != EFS_OK) {
-                    rc = replay_rc;
-                    break;
-                }
-                t_replay_ms += report_mono_ms() - t0;
-            }
+            /* Back off BEFORE the replay, not after it: the replay admits new
+             * tickets, and a ticket is late (K122) when another image
+             * publishes between its admission and its REPORT. A pause in
+             * that gap made a loser lose again, round after round. */
             slp = 2000u * (unsigned)(attempt + 1);
             if (slp > 20000u)
                 slp = 20000u;
@@ -2514,6 +2508,16 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 rc = pause_rc;
                 hit_budget = 1;
                 break;
+            }
+            {
+                uint64_t t0 = report_mono_ms();
+
+                int replay_rc = report_replay_snapshot(&ds, only_ino, crecs, cseq, cn, irecs, in);
+                if (replay_rc != EFS_OK) {
+                    rc = replay_rc;
+                    break;
+                }
+                t_replay_ms += report_mono_ms() - t0;
             }
             report_snapshot_lock(only_ino);
             cn = 0;

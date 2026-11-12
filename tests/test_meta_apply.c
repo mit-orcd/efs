@@ -7477,6 +7477,7 @@ static void test_k122_stamp_survives(void)
     CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "k122", &ino) == EFS_OK, "create");
     pub(kv, ino, 64, 65 * cs, 0xA1, 0, T0 + 1, "image on chunk 64");
     CHECK(efs_meta_apply_get_chunk(kv, ino, 64, &a) == EFS_OK && a.image_stamp != 0, "an image publish sets the stamp");
+    pub(kv, ino, 128, 129 * cs, 0xB1, 0, T0 + 1, "image on chunk 128 (same lane, beyond the cut)");
     /* span append on the same chunk keeps the stamp */
     span.ino = ino; span.chunk_index = 64; span.expected_gen = 0xA1; span.candidate_gen = 0xA2;
     span.new_size = 64 * cs + 200; span.content_epoch = 1; span.now = T0 + 2;
@@ -7485,7 +7486,6 @@ static void test_k122_stamp_survives(void)
     CHECK(efs_meta_apply_publish(kv, &span) == EFS_OK, "span");
     CHECK(efs_meta_apply_get_chunk(kv, ino, 64, &b) == EFS_OK && b.image_stamp == a.image_stamp &&
           !memcmp(&b.image_owner, &a.image_owner, sizeof(a.image_owner)), "a span append keeps the stamp");
-    pub(kv, ino, 128, 129 * cs, 0xB1, 0, T0 + 3, "image on chunk 128 (same lane, beyond the cut)");
     /* a truncate sweep that only clips the boundary base keeps it */
     CHECK(lazy_trunc(kv, ino, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1, 0, &e) == EFS_OK, "shrink");
     CHECK(sweep_lane(kv, ino, 0) == EFS_OK, "sweep");
@@ -7495,7 +7495,7 @@ static void test_k122_stamp_survives(void)
     {
         int rc = efs_meta_apply_get_chunk(kv, ino, 128, &c);
         CHECK(rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && !c.generation && !c.image_stamp && !c.image_owner.seq),
-              "a truncate sweep that removes the base resets the stamp (rc %d)", rc);
+              "a truncate sweep that removes the base resets the stamp");
     }
     efs_kv_mem_free(kv);
 }

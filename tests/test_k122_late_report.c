@@ -170,13 +170,19 @@ static int admitted_after(void)
         CHECK(efs_meta_apply_get_chunk(f.kv, f.ino, 0, &ch) == EFS_OK, "chunk");
         uint64_t st = ch.image_stamp;
         CHECK(st > 0, "the image has a stamp");
+        if (span) { /* B's image folds the chain it read (fold rule, K38): it saw A's span, so only the stamps decide */
+            x2.delta_base_n = 1;
+            x2.delta_base_seq = ~0ull;
+        }
         if (admit(&f, &x2))
             return 1;
         CHECK(efs_put_ticket_from_pub(&x2, &t) == EFS_OK && efs_put_ticket_admit_stamp(f.kv, &t, &astamp) == EFS_OK,
               "T2 stamp");
         CHECK(span ? astamp > st : astamp == st, "T2 admit_stamp %llu vs image_stamp %llu (span %d)",
               (unsigned long long)astamp, (unsigned long long)st, span);
-        CHECK(efs_meta_apply_publish(f.kv, &x2) == EFS_OK, "B's X2 admitted after X1 published must publish (span %d)", span);
+        int prc = efs_meta_apply_publish(f.kv, &x2);
+        CHECK(prc == EFS_OK, "B's X2 admitted after X1 published must publish (span %d), rc %d why %d", span, prc,
+              efs_meta_apply_publish_stale_why());
         CHECK(efs_meta_apply_get_chunk(f.kv, f.ino, 0, &ch) == EFS_OK && ch.generation == x2.candidate_gen, "chunk is X2");
         efs_kv_mem_free(f.kv);
     }
