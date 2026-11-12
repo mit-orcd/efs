@@ -73,7 +73,7 @@ static struct efs_msg_inode_writer_view_reply authority;
 static int attr_error;static unsigned attr_reads;
 static int ticket_live=1;static unsigned ticket_checks;
 int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint64_t seq)
-{assert(ino==1&&ci==0&&object==10&&seq==81);ticket_checks++;return ticket_live;}
+{assert(ino==1&&((ci==0&&object==10&&seq==81)||(ci==1&&object==11&&seq==82)));ticket_checks++;return ticket_live;}
 static struct put_id *putid_find(efs_ino_t ino,uint32_t ci) {return owner.ino==ino&&owner.ci==ci?&owner:NULL;}
 static int efs_client_rpc_writer_view(efs_ino_t ino,uint64_t gen,uint32_t ci,struct efs_msg_inode_writer_view_reply *out)
 {assert(ino==1&&gen==22&&ci==0);attr_reads++;*out=authority;return attr_error;}
@@ -198,10 +198,12 @@ int main(void) {
     owner=(struct put_id){.ino=1,.ci=0,.gen=10,.seq=11,.put_seq=81,.file_generation=22,.publish_epoch=3};
     authority=(struct efs_msg_inode_writer_view_reply){.generation=22,.authority_epoch=3};attr_reads=0;attr_error=0;
     reset();assert(!stale_repull_replay(&ds,1,sent,sent_seq,1));
-    assert(!commits&&!replays&&!verdicts&&inos[0]&&inos[1]&&owner.stale_retry&&attr_reads==1);
+    assert(!commits&&!replays&&!verdicts&&inos[0]&&inos[1]&&attr_reads==1);
+    /* K122: a ticket the server rejected (a refused late image) is replayed on the FIRST round, never resent. */
+    ticket_live=0;reset();assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1&&!commits);ticket_live=1;
     /* Repeated unchanged refusals retain the same ADMITTED body, never ACK. */
     for(unsigned i=0;i<8;i++){reset();assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&!replays&&!commits);}
-    assert(ticket_checks==8);
+    assert(ticket_checks==10); /* K122: the first retry asks too */
     ticket_live=EFS_ERR_BUSY;reset();assert(stale_repull_replay(&ds,1,sent,sent_seq,1)==EFS_ERR_BUSY&&!replays&&!commits);
     ticket_live=0;reset();assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1&&!commits);
     ticket_live=1;
@@ -209,7 +211,7 @@ int main(void) {
      * is reusable too; a changed range/base must take ordinary rebase. */
     sent[0].delta_len=16;sent[0].delta_off=7;
     owner.delta_len=16;owner.delta_off=7;owner.span_base_gen=7;
-    owner.stale_retry=0;reset();
+    reset();
     assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&!replays&&!commits);
     reset();assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&!replays&&!commits);
     owner.span_base_gen=8;reset();assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1);
@@ -226,7 +228,7 @@ int main(void) {
         static const uint32_t off[5]={40,10,7,100,0};
         static const uint32_t len[5]={8,8,16,8,0};
         static const uint64_t gen[5]={99,99,10,99,0};
-        owner.stale_retry=0;inos[0]=inos[1]=1;reset();
+        inos[0]=inos[1]=1;reset();
         map.delta_seq=4;map.ndelta=1;
         map.deltas[0]=(struct efs_chunk_delta){.off=off[c],.len=len[c],.generation=gen[c],.seq=4};
         if(c==3){map.ndelta=EFS_CHUNK_DELTA_MAX;
@@ -238,40 +240,40 @@ int main(void) {
         assert(!stale_repull_replay(&ds,1,sent,sent_seq,1));
         if(c==1||c==3){assert(replays==1&&!commits&&inos[0]);} /* overlap, full chain: rebase */
         else if(c==2){assert(!replays&&commits==1&&!inos[0]);} /* its own landed span: done */
-        else {assert(!replays&&!commits&&inos[0]&&owner.stale_retry);} /* disjoint, tombstone: retained */
+        else {assert(!replays&&!commits&&inos[0]);} /* disjoint, tombstone: retained */
         owner.delta_base_n=sent[0].delta_base_n=1;
     }
     owner.delta_base_n=sent[0].delta_base_n=0;owner.delta_base_seq=sent[0].delta_base_seq=0;
     inos[0]=inos[1]=1;
     owner.delta_off=owner.delta_len=0;sent[0].delta_off=sent[0].delta_len=0;
-    owner.stale_retry=0;authority.authority_epoch=4;reset();
-    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1&&!owner.stale_retry);
+    authority.authority_epoch=4;reset();
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1);
     authority.authority_epoch=3;authority.generation=23;reset();
-    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1&&!owner.stale_retry);
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1);
     authority.generation=22;attr_error=EFS_ERR_BUSY;reset();
-    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1&&!owner.stale_retry);
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1);
     attr_error=0;owner.seq=12;reset();
-    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1&&!owner.stale_retry);
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1);
     owner.seq=11;reset();map.ndelta=1;map.delta_seq=4;
-    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1&&!owner.stale_retry);
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1);
     reset();map.generation=8;
-    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1&&!owner.stale_retry);
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1);
     /* The staging row naming our own PUT is never an absence proof. */
     reset();map.generation=10;absent=1;sent[0].base_gen=0;
-    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&!commits&&!replays&&owner.stale_retry&&inos[0]);
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&!commits&&!replays&&inos[0]);
     /* No captured current epoch => no reuse of a post-truncate image. */
-    owner.stale_retry=0;sent[0].publish_flags=EFS_CHUNK_REC_F_FRESH_OBJECT;
+    sent[0].publish_flags=EFS_CHUNK_REC_F_FRESH_OBJECT;
     reset();absent=1;map.generation=10;
-    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1&&!owner.stale_retry);
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1);
     sent[0].publish_flags|=EFS_CHUNK_REC_F_CAPTURED_EPOCH;sent[0].base_gen=7;
     reset();owner.gen=12;
-    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1&&!owner.stale_retry);
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1);
     owner.gen=10;owner.nodes[0]=2;reset();
-    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1&&!owner.stale_retry);
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1);
     owner.nodes[0]=0;reset();sent[0].base_gen=EFS_CHUNK_BASE_UNCOND;
     /* An explicit full overwrite is not conditional on row absence or its
      * base/delta set. It remains the same owned image, never an ACK. */
-    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&!replays&&!commits&&!pulls&&owner.stale_retry);
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&!replays&&!commits&&!pulls);
     reset();map.generation=8;map.ndelta=1;map.delta_seq=4;
     assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&!replays&&!commits&&!pulls);
     reset();pull_error=EFS_ERR_BUSY;
@@ -281,16 +283,16 @@ int main(void) {
     ticket_live=0;reset();map.generation=10;
     assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&pulls==1&&commits==1&&!replays);
     inos[0]=inos[1]=1;ticket_live=1;
-    reset();authority.authority_epoch=4;owner.stale_retry=0;
-    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1&&!owner.stale_retry);
+    reset();authority.authority_epoch=4;
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1);
     authority.authority_epoch=3;reset();sent[0].delta_len=16;owner.delta_len=16;
-    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1&&!owner.stale_retry);
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1);
     sent[0].delta_len=owner.delta_len=0;
     sent[0].base_gen=7;reset();pull_error=EFS_ERR_BUSY;attr_reads=0;
-    assert(stale_repull_replay(&ds,1,sent,sent_seq,1)==EFS_ERR_BUSY&&!owner.stale_retry&&!attr_reads&&!replays);
+    assert(stale_repull_replay(&ds,1,sent,sent_seq,1)==EFS_ERR_BUSY&&!attr_reads&&!replays);
     /* A mixed unit fetches only its conditional chunk. A failed conditional
      * proof retains both records, including the unconditional owner, no ACK. */
-    mixed=1;cis[1]=1;owner.stale_retry=0;
+    mixed=1;cis[1]=1;
     sent[0].base_gen=EFS_CHUNK_BASE_UNCOND;sent[1]=sent[0];
     sent[1].chunk_index=1;sent[1].chunk_generation=11;sent[1].base_gen=20;
     reset();assert(!stale_repull_replay(&ds,1,sent,sent_seq,2));
@@ -302,9 +304,9 @@ int main(void) {
     /* One authority read covers this inode's chunks in this one round. */
     struct stale_retry_view cached={0};reset();attr_reads=0;
     sent[0].base_gen=7;sent[0].publish_flags|=EFS_CHUNK_REC_F_CAPTURED_EPOCH;
-    owner.stale_retry=0;owner.ci=0;
+    owner.ci=0;
     assert(stale_retry_owned(sent,11,&map,0,&cached));
-    owner.stale_retry=0;owner.ci=1;owner.gen=11;owner.put_seq=82;
+    owner.ci=1;owner.gen=11;owner.put_seq=82;
     sent[0].chunk_index=1;sent[0].chunk_generation=11;sent[0].put_seq=82;
     assert(stale_retry_owned(sent,11,&map,0,&cached)&&attr_reads==1);
     puts("K88 cbase: committed generation becomes base only for the same FileID; collisions forget PASS");
