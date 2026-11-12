@@ -475,6 +475,8 @@ python3 tests/test_put_window_callers.py drain	5	1	5 s per scenario (Task V1)	te
 python3 tests/test_put_window_callers.py nomem	5	1	5 s per scenario (Task V1)	test	client/put_window,client/write	Task V1: an allocation failure of the merge base closes the window (steal and direct)
 python3 tests/test_put_window_callers.py fetch	5	1	5 s per scenario (Task V1)	test	client/put_window,client/write	Task V1: a failed merge-base fetch closes the window (steal and direct)
 python3 tests/test_put_window_callers.py fetch_retired	5	1	5 s per scenario (Task V1)	test	client/put_window,client/write	Task V1: a merge-base fetch that finds the inode gone closes the window
+python3 tests/test_put_window_callers.py mixed	5	1	5 s per scenario (Task V1)	test	client/put_window,client/write	Pipeline retirement, ordinary errors, first error retention and release-before-close
+python3 tests/test_put_window_callers.py retry	5	1	5 s per scenario (Task V1)	test	client/put_window,client/write	STALE and NOT_FOUND remain retryable unless inode removal is confirmed
 python3 tests/test_write_budget.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.write	Both production FUSE write entry points scope one inherited call budget
 python3 tests/test_append_session_admission.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Actual client registration cache: immutable identity, failures never cache
 python3 tests/test_append_session_host.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session	Actual host append admission: global errors/fencing never become permission

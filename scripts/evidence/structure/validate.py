@@ -16,7 +16,7 @@ TASKS = {
     'put-completion': [
         ['tests/test_put_window_interface'],
         *[['python3', 'tests/test_put_window_callers.py', case]
-          for case in ('ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired')]],
+          for case in ('ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired', 'mixed', 'retry')]],
     'apply-visibility': [
         ['tests/test_meta_apply', 'gc_pending', 'degraded'],
         ['env', 'EFS_TEST_KV_APPLY_ONLY=1', 'tests/test_kv_lsm']],
