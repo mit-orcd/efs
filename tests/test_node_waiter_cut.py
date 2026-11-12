@@ -20,10 +20,10 @@ Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|tick
  gating   which request types reach the hook: reads, the four directory mutations with an op-id, a truncate SETATTR with
           its op-id, an APPEND with its ack suffix and CREATE_RETAINED probe=0; chmod, chown, utimens, XATTR, HOLD,
           FLOCK (non-GETLK) and REPORT (with or without a publication id, K122) are never cut;
- ticket_halted  the PUT ticket exchange (rpc_put_ticket_exchange, inode_rpc.c) against a halted leader: the wait
+ ticket_halted  the PUT ticket exchange (rpc_mkfs_exchange, inode_rpc.c) against a halted leader: the wait
           ends at the exchange verdict with a transport error, so the caller's re-pick of another voter runs (K106, batch R);
  ticket_slow    the same exchange against a slow live member: the declaration is answered, the wait goes on and the reply is read;
- ticket_src     rpc_put_ticket receives only through rpc_put_ticket_exchange (source check);
+ ticket_src     rpc_put_ticket, session_command_reply and efs_client_rpc_degraded_mark receive only through rpc_mkfs_exchange (source check);
  drop_one       the real efs_client_conn_drop_one destroys only its conn and keeps the member's idle conns; efs_client_conn_drop flushes them (K106)."""
 from pathlib import Path
 import os,shlex,subprocess,sys,tempfile
@@ -101,9 +101,9 @@ int main(void){
   print(q.stdout,end='');assert q.returncode==0,(q.returncode,q.stderr)
  sys.exit(0)
 if case=='ticket_src':
- for f,end in(('static int rpc_put_ticket(','int efs_client_rpc_put_ticket('),):
-  body=cut(r,f,end);assert 'rpc_put_ticket_exchange(' in body and 'efs_conn_recv_msg' not in body and 'efs_conn_send_msg' not in body,f
- h=cut(r,'static int rpc_put_ticket_exchange(','/* probe_only 0: ADMIT');assert h.index('efs_conn_send_msg')<h.index('efs_client_conn_await_reply')<h.index('efs_conn_recv_msg')
+ for f,end in(('static int rpc_put_ticket(','int efs_client_rpc_put_ticket('),('static int session_command_reply(','int efs_client_rpc_identity_revoked('),('int efs_client_rpc_degraded_mark(','int efs_client_rpc_publication(')):
+  body=cut(r,f,end);assert 'rpc_mkfs_exchange(' in body and 'efs_conn_recv_msg' not in body and 'efs_conn_send_msg' not in body,f
+ h=cut(r,'static int rpc_mkfs_exchange(','/* Raw session replies');assert h.index('efs_conn_send_msg')<h.index('efs_client_conn_await_reply')<h.index('efs_conn_recv_msg')
  print('client waiter cut: scenario PASS');sys.exit(0)
 a=s.index('enum { NODE_EX_FAILED');b=s.index('struct efs_conn *efs_client_conn_get(')
 code=r'''
@@ -151,11 +151,11 @@ static void node_probe_maybe_start(int idx, int64_t now);
 #define EFS_NODE_ADMISSION_MS 5000
 #define EFS_NODE_DOWN_FAILS 4
 static int64_t monotonic_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (int64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
-'''+cut(s,'static int pool_size(void)','void efs_client_conn_init(void)')+cut(s,'#define EFS_CLIENT_CONN_IDLE_MS','/* K33 live client view')+s[a:b]+cut(s,'/* conn_wait: 0 no wait','void efs_client_conn_invalidate_node')+cut(s,'void efs_client_conn_drop_one(','/* K106 (a): a request waiting')+cut(s,'void efs_client_conn_await_reply(','static char g_shutdown_reason')+cut(r,'static int rpc_put_ticket_exchange(','/* probe_only 0: ADMIT')+r'''
+'''+cut(s,'static int pool_size(void)','void efs_client_conn_init(void)')+cut(s,'#define EFS_CLIENT_CONN_IDLE_MS','/* K33 live client view')+s[a:b]+cut(s,'/* conn_wait: 0 no wait','void efs_client_conn_invalidate_node')+cut(s,'void efs_client_conn_drop_one(','/* K106 (a): a request waiting')+cut(s,'void efs_client_conn_await_reply(','static char g_shutdown_reason')+cut(r,'static int rpc_mkfs_exchange(','/* Raw session replies')+r'''
 struct W{struct efs_conn *c;int sv[2];int done;pthread_t t;};
 static void *waiter(void *p){struct W *w=p;efs_client_conn_await_reply(3,w->c);__atomic_store_n(&w->done,1,__ATOMIC_SEQ_CST);return NULL;}
 static int xrc;
-static void *xchg(void *p){struct W *w=p;uint8_t t;void *pl=NULL;uint32_t n;xrc=rpc_put_ticket_exchange(3,w->c,(const uint8_t *)"b",1,&t,&pl,&n);free(pl);__atomic_store_n(&w->done,1,__ATOMIC_SEQ_CST);return NULL;}
+static void *xchg(void *p){struct W *w=p;uint8_t t;void *pl=NULL;uint32_t n;xrc=rpc_mkfs_exchange(3,w->c,(const uint8_t *)"b",1,&t,&pl,&n);free(pl);__atomic_store_n(&w->done,1,__ATOMIC_SEQ_CST);return NULL;}
 static void *(*body)(void *)=waiter;
 static void start(struct W *w,int slot){assert(!socketpair(AF_UNIX,SOCK_STREAM,0,w->sv));w->c=calloc(1,sizeof(*w->c));w->c->fd=w->sv[0];w->c->rc=NULL;
  w->done=0;g_client.conn[0][slot]=w->c;g_client.conn_busy[0][slot]=1;assert(!pthread_create(&w->t,NULL,body,w));}

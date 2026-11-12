@@ -6,7 +6,7 @@ from pathlib import Path
 import os,subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
 s=(root/'src/client/inode_rpc.c').read_text()
-a=s.index('static int session_command_reply(')
+a=s.index('static int rpc_mkfs_exchange(')
 b=s.index('/* Production ownership primitive:',a)
 code=r'''
 #include "efs/protocol.h"
@@ -84,7 +84,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **out,uint32_t *n)
  if(fail_receive){fail_receive--;return 1;}
  return 0;
 }
-''' + s[a:b] + r'''
+''' + 'static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}\n' + s[a:b] + r'''
 static void reset(void){calls=stage=redirect=busy=drops=expired=malformed=fail_receive=creates=0;failure=existing=0;query_salt=0;participant=18;
  g_client.session_started=1;g_client.session_fenced=0;}
 #define ACTIVE1 (1|((uint64_t)EFS_SESSION_ACTIVE<<32))
