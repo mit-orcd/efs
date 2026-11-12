@@ -34,7 +34,7 @@
 <li><strong>Majority-sealed fence.</strong> The storage fence seals every member that answers and needs a strict majority. Sealing makes a member refuse any PUT from the old epoch. With one member down the unmount completes; with two down it fails closed and reports <code>phase=storage-fence</code>, and nothing is reclaimed.</li>
 <li><strong>A returning member catches up first.</strong> A member that missed the fence learns the committed epoch before it accepts a PUT or deletes an orphan, so it can never serve the old epoch.</li>
 <li><strong>The client routes around a dead member.</strong> If a hint names a dead voter, the revoke is retried through another one.</li>
-<li><strong>Status.</strong> Merged into the devel branch in wave 42 (<a href="../status/k54-member-down-unmount-20261030.md">evidence</a>). The run on the orcd-mini hosts is still open, so treat it as implemented but not yet qualified.</li>
+<li><strong>Status.</strong> Merged into the devel branch in wave 42 (<a href="../status/2026-10/k54-member-down-unmount-20261030.md">evidence</a>). The run on the orcd-mini hosts is still open, so treat it as implemented but not yet qualified.</li>
 </ul>
 
 <h3>What a client stop prints</h3>

@@ -1,11 +1,8 @@
 # Operations
 
-**Accepted deployment contract (D36, Oct 9):** three nodes are the minimum;
-four nodes provide the maximum two-node-loss safety target; additional nodes
-scale volume and performance across all dimensions. Today's fixed 2+1 data and
-three-voter metadata groups do not implement that four-node guarantee. See
-[binding requirement and implementation gates](../status/2026-10/node-count-protection-20261009.md); preserve the requirement
-rather than deriving the design from current code.
+**Alpha 1.0 scope:** 2+1 on 3 to 16 nodes; no two-node-loss protection.
+See the [alpha guide](../using/alpha-1.0-guide.md) for the supported behavior
+and [failure tolerance](../how-it-works/failure-tolerance.md) for the later design target.
 
 [Quick start](../using/quickstart.md) ·
 [Failure tolerance](../how-it-works/failure-tolerance.md) ·
@@ -99,11 +96,13 @@ counters. “Heal idle” is not proof of an implemented fragment repair owner.
 
 ## Upgrades
 
-Upgrade participating daemons and clients together: the build-ID handshake
-rejects incompatible builds. Preserve existing stores and establish format
-compatibility before a migration. `mkfs` initializes an export; it is not a
-format converter. Compile on the target machine class because native CPU
-instructions can make binaries incompatible with a different host.
+Stop participating daemons and clients before changing their build; all must
+run the same build. EFS provides no backward compatibility, migration or
+downgrade path. A format change requires a freshly formatted cluster, with
+explicit authorization to replace that cluster's stores. A refused store is
+never permission to erase it. `mkfs` initializes an export; it is not a format
+converter or wipe command. Compile on the target machine class because native
+CPU instructions can make binaries incompatible with a different host.
 
 ## Running the binaries yourself
 
@@ -173,10 +172,8 @@ client GET paths compare replies with captured metadata digests where available.
 Fragment record format 2 binds the fragment identity and payload digest (K16,
 W75); the only repair is W154 rebuild on return.
 
-The former advice to wipe an older sidecar store as an upgrade had no verified
-migration gate. Preserve existing stores and establish format compatibility
-and a verified data migration before any destructive procedure. `mkfs` is
-initialization, not a fragment-format converter.
+For a store-format change, follow [Upgrades](#upgrades). Neither startup
+refusal nor this storage description authorizes deleting a cluster's data.
 
 `--meta-storage <root>` puts `mdraft/` on a root the fragment writers do not
 use. Default is the first storage root; the flag does not move an
@@ -214,10 +211,11 @@ refuses it).
 ```
 
 Suffixes: `T`, `G`, `M`, `K`. The quota belongs to the node across its storage
-roots, not independently to each path. A PUT returns QUOTA after at least two
-stripe quota failures, mapping to application `ENOSPC`. One quota-rejected
-fragment with two ACKs can still return success; the stripe is then recorded
-as degraded (W154) and rebuilt once that node accepts the fragment.
+roots, not independently to each path. A quota-refused fragment is not an
+outage and cannot justify a two-fragment acknowledgement. The client retries
+placement on an eligible member with room; without such placement the write
+fails with `ENOSPC`. Degraded writes for an unavailable member are a separate
+case. See the [alpha quota contract](../using/alpha-1.0-guide.md#quotas).
 
 ```bash
 ./efs-mgmt status 127.0.0.1:17432
@@ -257,18 +255,14 @@ name or create another named export. It takes exactly one argument, the node
 address, and refuses a label. `efs-fuse` takes no export label either: a word
 after the mountpoint is refused.
 
-Applied-marker experiment (W93): `EFS_RAFT_APPLIED_INTERVAL_MS=10` is the
-historical default. Explicit integers 10–1,000 select a best-effort checkpoint
-cadence; 1,024 additional applied entries or clean shutdown force persistence.
-These per-group restart hints remain behind a successful KV WAL barrier;
-Raft/publication ACK durability is unchanged. Each applied entry now commits its
-KV effects and node-local applied cursor in one atomic WAL record; restart uses
-that validated cursor even if a separate checkpoint is retained. Failed scopes
-do not advance application. Oversized entries refuse above 32,768 effect keys
-or 64 MiB. Before downgrading to a binary without atomic cursors, shut down
-cleanly to bring legacy hints current; crash downgrade is unsupported.
-Keep the default pending sustained and recovery acceptance.
-[Investigation and gates](../archive/status-20261011/w93-checkpoint-cadence-20261010.md).
+Applied-index checkpoints are replay hints, not acknowledgement watermarks.
+`EFS_RAFT_APPLIED_INTERVAL_MS` defaults to 100 ms; integers 10–1,000 are
+accepted and other values refuse startup. The current setting and its bounds
+are listed in [settings](../how-it-works/settings.md). Each applied entry
+commits its KV effects and applied cursor atomically; a failed scope does not
+advance the cursor. The historical checkpoint experiment is retained in
+[W93](../archive/status-20261011/w93-checkpoint-cadence-20261010.md).
+There is no supported downgrade to a binary with different cursor semantics.
 
 GC scheduling (W94/W97, W124): a pass reruns after a built-in 20 ms when a
 leader's reap scan is capped, or a full fragment-GC batch commits ACKs and

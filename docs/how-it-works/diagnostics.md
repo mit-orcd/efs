@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 104 diagnostic keys in 265 (key, function) rows, 29 error codes; 374 `fprintf(stderr` calls carry no key and are not listed.
+Found: 104 diagnostic keys in 268 (key, function) rows, 29 error codes; 374 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -47,7 +47,6 @@ Found: 104 diagnostic keys in 265 (key, function) rows, 29 error codes; 374 `fpr
 |---|---|---|---|
 | `append-abandon` | `src/client/efs_fuse/append.c` | `append_abandon_identity` | `client/efs_fuse.append` |
 | `append-abandon` | `src/server/raft_host.c` | `host_append_abandon` | `server/raft_host` |
-| `append-idle-publish` | `src/client/efs_fuse/append.c` | `append_publish_idle` | `client/efs_fuse.append` |
 | `append-reserve` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |
 | `append-reserve` | `src/client/inode_rpc.c` | `append_reply_fault` | `client/inode_rpc` |
 | `background-pressure` | `src/client/efs_fuse/append.c` | `fuse_pressure_main` | `client/efs_fuse.append` |
@@ -121,6 +120,7 @@ Found: 104 diagnostic keys in 265 (key, function) rows, 29 error codes; 374 `fpr
 | `publish-contention` | `src/client/write.c` | `dcache_cycle_verdict` | `client/write` |
 | `publish-stalled` | `src/client/write.c` | `dcache_cycle_verdict` | `client/write` |
 | `put-attempt` | `src/client/write.c` | `put_fragments_parallel_once` | `client/write` |
+| `put-early-exit` | `src/client/write.c` | `put_early_exit_note` | `client/write` |
 | `put-orphan` | `src/server/put_orphan.c` | `server_put_orphan_delete` | `server/put_orphan` |
 | `put-reply` | `src/client/write.c` | `put_reply_fault` | `client/write` |
 | `put-ticket` | `src/client/inode_rpc.c` | `rpc_put_ticket` | `client/inode_rpc` |
@@ -258,7 +258,10 @@ Found: 104 diagnostic keys in 265 (key, function) rows, 29 error codes; 374 `fpr
 | `raft-snap` | `src/server/raft_host.c` | `host_snap_import_pass` | `server/raft_host` |
 | `raft-snap` | `src/server/raft_host.c` | `host_snap_import_pump` | `server/raft_host` |
 | `raft-snap` | `src/server/raft_host.c` | `host_snap_open` | `server/raft_host` |
+| `raft-snap` | `src/server/raft_host.c` | `snap_import_failed` | `server/raft_host` |
+| `raft-snap` | `src/server/raft_host.c` | `snap_import_mark_load` | `server/raft_host` |
 | `raft-snap` | `src/server/raft_host.c` | `snap_import_poll` | `server/raft_host` |
+| `raft-snap` | `src/server/raft_host.c` | `snap_import_settle` | `server/raft_host` |
 | `raft-status` | `src/mgmt/efs_mgmt.c` | `cmd_raft_status` | `mgmt/efs_mgmt` |
 | `raft-step-down` | `src/mgmt/efs_mgmt.c` | `cmd_raft_step_down` | `mgmt/efs_mgmt` |
 | `rdma-trace` | `src/common/network.c` | `efs_conn_destroy` | `common/network` |

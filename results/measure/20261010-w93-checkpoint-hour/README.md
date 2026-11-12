@@ -1,6 +1,6 @@
 # NUC W93 checkpoint cadence, October 10, 2026
 
-Report: [status](../../../docs/status/w93-checkpoint-cadence-20261010.md).
+Report: [status](../../../docs/archive/status-20261011/w93-checkpoint-cadence-20261010.md).
 The user authorized an hour of integration, fixes and NUC-only investigation.
 Frozen branch tips are in `merge-tips.json`; all sixteen are ancestors of the
 final branch. Production source/build is d4f2ddb3; later source commits add

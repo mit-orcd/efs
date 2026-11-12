@@ -1534,7 +1534,7 @@ static int setattr_rpc_dual_apply(efs_ino_t ino, uint32_t mask, uint32_t mode,
     struct efs_inode out;
     int rc = efs_client_rpc_setattr(g_client.export_id, ino, mask, mode,
                                     uid, gid, size, mtime, mtime_nsec, atime,
-                                    atime_nsec, &out);
+                                    atime_nsec, NULL, &out);
     if (rc != EFS_OK) {
         g_client.last_err = rc;
         return rc;
@@ -1672,9 +1672,31 @@ int efs_client_truncate(efs_ino_t ino, uint64_t size)
         }
     }
     struct efs_inode out;
-    int rc = efs_client_rpc_setattr(g_client.export_id, ino,
+    int rc;
+    /* K121: the truncate names the state it was decided against (revision,
+     * epoch, size from a getattr after the flush above). The server refuses
+     * it, with no effect and no receipt, when that state moved; the caller
+     * then looks again and resends under a NEW identity. A refused copy
+     * that is applied later, after this call returned an error, therefore
+     * cannot cut data written since. Bounded by the caller's deadline;
+     * without one a refusal is returned as it is. */
+    for (;;) {
+        struct efs_inode seen;
+        uint64_t expect[3];
+
+        rc = efs_client_rpc_getattr(g_client.export_id, ino, &seen);
+        if (rc != EFS_OK)
+            break;
+        expect[0] = seen.revision;
+        expect[1] = seen.content_epoch;
+        expect[2] = seen.size;
+        rc = efs_client_rpc_setattr(g_client.export_id, ino,
                                     EFS_SETATTR_SIZE | EFS_SETATTR_MTIME,
-                                    0, 0, 0, size, sec, nsec, 0, 0, &out);
+                                    0, 0, 0, size, sec, nsec, 0, 0, expect, &out);
+        if (rc != EFS_ERR_STALE || !efs_client_rpc_deadline_ms() ||
+            efs_client_rpc_past_deadline())
+            break;
+    }
     if (rc != EFS_OK) {
         g_client.last_err = rc;
         return rc;

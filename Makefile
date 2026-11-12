@@ -266,6 +266,9 @@ test-report-pressure:
 	python3 tests/test_k114_read_sites.py report
 	python3 tests/test_k114_read_sites.py mkdir
 	python3 tests/test_k114_read_sites.py bounded
+	python3 tests/test_node_waiter_cut.py ticket_halted
+	python3 tests/test_node_waiter_cut.py ticket_slow
+	python3 tests/test_node_waiter_cut.py ticket_src
 	python3 tests/test_pack_budget.py
 	python3 tests/test_pack_compact_schedule.py
 	python3 tests/test_pack_base_reads.py
@@ -309,6 +312,8 @@ test-report-pressure:
 	python3 tests/test_put_window_callers.py nomem
 	python3 tests/test_put_window_callers.py fetch
 	python3 tests/test_put_window_callers.py fetch_retired
+	python3 tests/test_put_window_callers.py mixed
+	python3 tests/test_put_window_callers.py retry
 	python3 tests/test_write_budget.py
 	python3 tests/test_append_session_admission.py
 	python3 tests/test_append_session_host.py
@@ -758,6 +763,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_host_pending_entries.py
 	python3 tests/test_raft_slow_sync.py
 	python3 tests/test_host_inbox.py
+	python3 tests/test_k121_recapture.py
 	python3 tests/test_host_batch_handoff.py
 	python3 tests/test_receive_persist.py
 	python3 tests/test_raft_sync_rotation.py
@@ -797,6 +803,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_publication_ack
 	./tests/test_publication_recovery
 	./tests/test_meta_apply test_k114_truncate_identity
+	./tests/test_meta_apply test_k121_truncate_precond test_k121_session_at_apply
 	./tests/test_append_transaction k114
 	./tests/test_append_receipt
 	./tests/test_append_cleanup
@@ -1330,6 +1337,11 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k114_false_cut.py truncate
 	python3 tests/test_k114_false_cut.py append
 	python3 tests/test_k114_false_cut.py create
+	python3 tests/test_k121_late_truncate.py slow
+	python3 tests/test_k121_late_truncate.py fenced
+	python3 tests/test_k121_late_truncate.py session
+	python3 tests/test_k121_late_truncate.py overwrite
+	python3 tests/test_k121_client_refresh.py
 	python3 tests/test_k114_read_sites_live.py getchunks
 	python3 tests/test_k114_read_sites_live.py query
 	python3 tests/test_k114_read_sites_live.py mkdir
@@ -1453,7 +1465,7 @@ tests/test_kv_seg_stdio: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=setvbu
 tests/test_kv_snap_import: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free
 # Compiles the real raft_host.c in this TU, like tests/decoders/apply; --wrap lets the
 # test cancel an import from inside its open and see that the pass takes h->mu before its export.
-tests/test_snap_import_pump: override LDFLAGS += -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop
+tests/test_snap_import_pump: override LDFLAGS += -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_snap_index -Wl,--wrap=efs_raft_voters -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop -Wl,--wrap=efs_kv_lsm_sync_now
 tests/test_snap_import_pump: tests/test_snap_import_pump.c tests/test_snap_import_host.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_import_pump.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
 tests/test_snap_import_host: override LDFLAGS += -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock

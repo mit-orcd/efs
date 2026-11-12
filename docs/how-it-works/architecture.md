@@ -1,12 +1,9 @@
 # Architecture
 
-**Implementation scope:** this page specifies the accepted design, not a
-current deployment guarantee. The [public-path review](../status/spec-implementation.md)
-records persistence, session, fixed-profile/repair and integrity limitations;
-consult those gates before claiming this contract is implemented.
-
-**New here, or looking for the next task? → [Project status](../status/README.md)**
-(what to work on now, which pages govern a given change, what "done" means).
+**Using EFS?** Start with the [user guide](../using/alpha-1.0-guide.md) or
+[illustrated tour](../illustrated/index.html). This page is the detailed design
+reference, including targets beyond alpha 1.0. Current acceptance and unresolved
+defects are in [project status](../status/README.md).
 
 [Browser view (generated)](architecture.html) ·
 [One-file full version](architecture-full.md) ·
@@ -1518,16 +1515,15 @@ records the standalone and pooled acceptance scope.
 
 Two fixed node-local cursor keys have an invalid shard prefix and are excluded
 from group snapshot export/import. On restart, the node restores the greater
-of its validated KV cursor and valid legacy `applied.N` checkpoint. Missing
-KV cursors allow upgrade from legacy stores; malformed or unreadable cursors
-refuse startup. A cursor beyond the recovered Raft log also refuses startup.
-This avoids replaying already committed non-idempotent operations, such as a
-hardlink increment, when the separate checkpoint lags. A torn final WAL record
+of its validated KV cursor and valid separate `applied.N` checkpoint. A
+missing KV cursor falls back to the checkpoint; a malformed or unreadable
+cursor, or one beyond the recovered Raft log, refuses startup. This avoids
+replaying already committed non-idempotent operations, such as a hardlink
+increment, when the separate checkpoint lags. A torn final WAL record
 recovers neither its changes nor its cursor. Snapshots still must not advance
-past durable applied KV. Legacy checkpoints remain for compatibility; before
-returning to an older binary, shut down cleanly so those checkpoints reach the
-applied frontier. Crash downgrade to a binary that ignores KV cursors is not
-supported.
+past durable applied KV. These recovery mechanisms do not establish upgrade
+or downgrade compatibility: format changes require a fresh cluster under the
+[project policy](../../AGENTS.md#no-backward-compatibility).
 
 **Step 1 had a hard prerequisite: the carve-up (Phase M, complete).** The
 tree is `raft/ kv/ meta/ wire/ data/ client/ server/` behind interfaces

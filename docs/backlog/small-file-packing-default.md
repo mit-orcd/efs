@@ -1,11 +1,11 @@
 # W125 — Small-file packing as the default
 
 **Class:** capacity / performance. **Recorded:** 2026-10-18.
-**Status:** PROPOSED; design revised 2026-10-18 to **background packing
-after close** (the user's choice after the
-[early P1 measurement](../status/2026-10/w125-p1-early-20261018.md)).
-[Implementation plan](small-file-packing-plan.md) (phases P0–P7).
-Design decisions, port, qualification and landing: **NOTRUN**.
+**Status:** IMPLEMENTED on devel as background packing after close; release
+acceptance remains in the [alpha checklist](../status/alpha-1.0-2plus1-checklist.md).
+The design and phased plan below are the October 18 record, not unstarted
+work. Current behavior is in the [alpha guide](../using/alpha-1.0-guide.md).
+[Historical implementation plan](small-file-packing-plan.md) (phases P0–P7).
 Related:
 - [W124 fast delete](fast-delete-reclaim.md), a prerequisite;
 - [D37](../status/decisions.md#d37--packing-and-container-engine-removed-from-devel-taken-oct-16);

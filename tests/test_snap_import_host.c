@@ -51,8 +51,11 @@ int __wrap_pthread_mutex_lock(pthread_mutex_t *m)
     return __real_pthread_mutex_lock(m);
 }
 int __real_efs_kv_lsm_flush(struct efs_kv *);
+int flush_fail_rc;      /* K119: the local export's flush fails (before any store write) */
 int __wrap_efs_kv_lsm_flush(struct efs_kv *kv)
 {
+    if (flush_fail_rc)
+        return flush_fail_rc;
     if (watch_host)
         CHECK(watch_locks > 0, "the pass waits out a running apply (h->mu) before its export");
     return __real_efs_kv_lsm_flush(kv);
@@ -200,7 +203,7 @@ static void test_failed_importer_is_discarded(void)
     CHECK(g->import_state == SNAP_IMP_IDLE && !g->import_im,
           "the failed importer is discarded");
     CHECK(!__atomic_load_n(&g->import_block, __ATOMIC_ACQUIRE),
-          "applies are not blocked after the failure");
+          "import_block is clear after the failure (import_dirty holds applies)");
     /* the leader's resend (offset 0, done = 1, whole image) starts afresh */
     CHECK(drive(&f, 8) == EFS_OK, "the resend converges");
     CHECK(converged(&f), "KV is exactly the image");
