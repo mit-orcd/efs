@@ -1,6 +1,6 @@
 # K119: a failed snapshot import ends in a state the member can leave (Task GE)
 
-**Current state (Nov 12):** on branch `claude/task-ge-k119-977417`, two rounds, reviewed by the coordinator after round 1. A failed import is reported once by the pump. A failure before any store write (the local export, the open, the durable mark) is cleared: the apply block and the import veto are lifted and the member is an ordinary follower; no resync is requested, because the store is untouched and the leader's snapshot mode or log catches it up. Once the first batch may have been written the store may be partly at an image: a durable mark says so, `import_dirty` mirrors it, and applies, queries and elections stay off with a resync requested until a new image completes. The mark survives a restart; the group then comes up dirty with one resync. Unit cases in `tests/test_snap_import_pump.c` cover each path; the lanes of step 8 pass on nuc. Not run live with a real failed import. K119 is not edited here.
+**Current state (Nov 12):** on branch `claude/task-ge-k119-977417`, three rounds, reviewed by the coordinator after rounds 1 and 2. A failed import is reported once by the pump. A failure before any store write (the local export, the open, the durable mark) is cleared: the apply block and the import veto are lifted and the member is an ordinary follower; no resync is requested, because the store is untouched and the leader's snapshot mode or log catches it up. Once the first batch may have been written the store may be partly at an image: a durable mark says so, `import_dirty` mirrors it, and applies, queries and elections stay off with a resync requested until a new image completes. The mark survives a restart; the group then comes up dirty with one resync. Round 3: the Raft core makes the snapshot record durable before an install returns, and a stale settle can no longer clear the mark. Unit cases in `tests/test_snap_import_pump.c` cover each path; the lanes of step 8 pass on nuc. Not run live with a real failed import. K119 is not edited here.
 
 Linked item: K119 (OPEN, blocks alpha: no; this page changes no K row).
 
@@ -14,9 +14,11 @@ Linked item: K119 (OPEN, blocks alpha: no; this page changes no K row).
 ## The durable mark
 
 - **Key:** `\xff\xffimpt` followed by the group byte (7 bytes, value one byte), `host_import_mark_key`. Same prefix as the applied cursor (`host_kv_cursor`). `kv_key_in_group` (`src/kv/kv_order.h:14`) accepts only shard numbers inside the group space, so neither the export nor the image diff (`rd_next` refuses any other key) reads, writes or deletes it. No format change.
-- **Write:** `snap_import_mark_set` (put, then `efs_kv_lsm_sync_now`) in `snap_import_poll` before the first `efs_kv_import_step`. If the put or the sync fails the import does not start: the importer and image file are dropped, nothing was written, the pump reports "cleared". `import_dirty` is set after the mark is durable.
-- **Delete:** `snap_import_mark_clear` (not synced) in `snap_import_settle`, after the Raft core installed the image: directly after `efs_raft_snap_imported` returned OK on the pump path; on the path where the leader's retry of the closing chunk completed the import, the pump's next cycle confirms the install by `efs_raft_applied(r) >= incl`. A refused install, or a delete that fails, leaves the mark and the flag and requests a resync.
-- **Load:** `snap_import_mark_load`, called from `attach_replica` after the applied index is restored and before the group is published: mark present sets `import_dirty` and requests a resync.
+- **Write:** `snap_import_mark_set` (put, then `efs_kv_lsm_sync_now`) in `snap_import_poll` before the first `efs_kv_import_step`. If the put or the sync fails the import does not start: the importer and image file are dropped, no batch was written, the pump reports "cleared". The put itself may have survived a failed sync (the best-effort delete after it can fail too); the next restart is then dirty with one resync. `import_dirty` is set after the mark is durable.
+- **Delete:** `snap_import_mark_clear` (not synced) in `snap_import_settle`, after the Raft core installed the image: directly after `efs_raft_snap_imported` returned OK on the pump path; on the path where the leader's retry of the closing chunk completed the import, the pump's next cycle (the same pump cycle that follows the retry, both under `h->mu`) confirms the install by `efs_raft_snap_index(r) >= incl` (the installed snapshot's index; `apply_committed` also advances applied over empty and config entries). A settle still pending when a newer import is about to write its first batch is resolved first (`snap_import_poll`), and the pump resolves it whatever the import state is. A refused install, or a delete that fails, leaves the mark and the flag and requests a resync.
+- **Load:** `snap_import_mark_load`, called from `attach_replica` after the applied index is restored and before the group is published (`tests/test_host_inbox.py` fails if the call is removed or moved): mark present sets `import_dirty` and requests a resync. A mark that cannot be read counts as present (fail closed).
+
+**Durability of the delete (round 3).** Before round 3 nothing guaranteed that the Raft snapshot record was on disk when `efs_raft_snap_imported` returned: `save_snap` has no barrier of its own and `raft_log_append` skips its fsync while any thread holds the shared raft-disk sync hold (a propose holds it before `h->mu`), so the mark delete could reach disk first; a power loss then restarted the member with no mark, the store at the image and Raft at the old position. `snap_installed` (`src/raft/raft.c`) now brackets `save_cfg` and `save_snap` with the store's `batch_begin`/`batch_end`, whose end syncs regardless of foreign holds, the way `save_hard` is covered. If the batch cannot be opened or closed the install fails, storage is fenced as for a failed `save_snap`, and the host stays dirty with the mark. A store without the batch callbacks supplies its own boundary per mutation. `test_snapshot_install_durable` (`tests/test_raft_store.c`, real disk store) installs a snapshot with a foreign hold open and without, through the one-call path and through `efs_raft_snap_imported`, and requires the synced bytes to equal the log bytes when the install returns; it fails without the bracket. I did not count fsyncs, only that the record is covered.
 
 | Crash or failure point | Mark | Restart / what the member does |
 |---|---|---|
@@ -24,17 +26,19 @@ Linked item: K119 (OPEN, blocks alpha: no; this page changes no K row).
 | mark durable, before the first batch | present | dirty, one resync, new image; the store was untouched, the redundant image is harmless |
 | during the steps | present | dirty, applies off, no campaign, a leader's AppendEntries is rejected with match 0 and an image follows |
 | after the final sync, before the Raft record | present | same; store is at the image, Raft is at the old position |
-| after the Raft record, before the delete (the delete is not synced) | present | same: one redundant image; never a delete before the record |
+| after the Raft record, before the delete (the delete is not synced) | present | dirty at restart; see the known limitation below. Since round 3 the delete cannot reach disk before the record (the install syncs it first); before round 3 nothing guaranteed that |
 | after the delete | none | clean: store and Raft record agree |
 
-Order reason: the mark may exist while store and Raft agree (costs one image) but must never be absent while they disagree.
+Order reason: the mark may exist while store and Raft agree but must never be absent while they disagree.
+
+**Known limitation (not fixed here; the coordinator opens a row).** A dirty member whose applied index equals the image's index is not repaired by "one redundant image": the core acknowledges an image at the member's own incl without calling the host (`raft.c:2218` to `2229`), the resync stays set, and only an image above incl repairs it, which needs a new commit. With the leader and this member only, the group stalls until the third member returns. Three cases reach it: a lost unsynced mark delete, "installed but the mark could not be removed", and a crash after the Raft record and before the delete.
 
 ## Failure points without a restart
 
 | Point | Written before? | Now |
 |---|---|---|
 | flush (not BUSY), pin, export, `efs_kv_import_open` | no | FAIL cleared by the pump: IDLE, block lifted, image file removed, `raft-snap: import failed ... rc=%d: cleared`, no resync |
-| mark put or sync | no | same, import not started |
+| mark put or sync | no batch (the put may survive a failed sync) | same, import not started |
 | step error, final sync | possibly | dirty stays, `...: store changed, waiting for an image`, one resync |
 | core refuses the install (store wholly at the image) | yes | dirty and mark stay, `import incl=N not installed: store changed, waiting for an image`, one resync |
 | a new import completes and installs | | mark deleted, flag cleared, applies, queries and elections resume |
@@ -43,21 +47,28 @@ Order reason: the mark may exist while store and Raft agree (costs one image) bu
 
 ## Tests (`tests/test_snap_import_pump.c`; the Makefile wraps `efs_kv_lsm_sync_now`)
 
-Each was checked against a mutant with its logic removed (mark not set, dirty not set after the mark, install failure ignored, resync always, load not setting dirty, retry-path settle off): each mutant fails a named check. The unit harness cannot re-attach a group, so the restart is exercised through `snap_import_mark_load`, the function `attach_replica` calls, on a store with a mark; no live restart test was added.
+Each was checked against a mutant with its logic removed (round 2: mark not set, dirty not set after the mark, install failure ignored, resync always, load not setting dirty, retry-path settle off; round 3: no store bracket, stale settle allowed, applied index as the proof, unreadable mark not dirty, mark load call removed, sync before put, mark deleted before the install): each mutant fails a named check. The unit harness cannot re-attach a group, so the restart is exercised through `snap_import_mark_load`, the function `attach_replica` calls, on a store with a mark; no live restart test was added.
 
 - `test_pre_write_failure_clears`: one cycle, IDLE, block 0, file gone, log `cleared`, 0 resyncs, an ordinary apply accepted, veto off, later cycles do nothing, a new image completes.
 - `test_hard_error_requests_resync` (extended): dirty log text, mark kept, applies and veto, completed import clears.
 - `test_final_sync_failure_is_dirty`, `test_retry_step_error_is_reported_by_pump`, `test_failed_install_stays_dirty`.
 - `test_durable_mark`: failed mark write leaves the import unstarted and the store untouched; mark present after the first step, absent after the install; "restart" with a mark comes up dirty with one resync and applies refused; a completed import clears mark and flag.
-- `test_retry_completion_settles`: the retry path's completion is confirmed by the applied index (cleared) or kept dirty with one resync.
+- `test_retry_completion_settles`: the retry path's completion is confirmed by the snapshot index (cleared) or kept dirty with one resync.
+- `test_stale_settle_cannot_clear_mixed_store`: image N completes on the retry path, N2 is queued in the same drain, N2's first step fails: the mark and the flag survive every cycle.
+- `test_durable_mark` also observes, from the wrapped sync, step and install calls, that the mark is in the store when the first sync and the first batch run and still there when the core installs (a "sync, then put" or "delete before install" mutant fails), and that an unreadable mark makes the group dirty.
+- `test_snapshot_install_durable` (`tests/test_raft_store.c`) and the splice check in `tests/test_host_inbox.py`, above.
 
 ## Verification
 
 nuc (GCC 14), tree = this branch, each command returned 0: `make`, `test_snap_import_pump`, `test_raft`, `test_host_inbox.py`, `test_raft_ack_window.py`, `test_k22_snapshot_import.py`, `test_k22_leader_admission.py`, `tests_for.py server/raft_host --run`, `make test`, `test_make_test_recipe.py`, `sanitizer_check.sh asan` and `tsan` (whole lists; K123 did not appear). Raw output stays on nuc in `~/efs-artifacts/taskGE-20261111/r2/` with `SHA256SUMS`.
+
+## Background work while the member is dirty
+
+Not gated by `import_dirty`: `host_expiry_refresh`, `host_member_learn_kv`, `host_maybe_snapshot` and the snapshot export pass (they may export a mixed store under the old index; that image is never served, because a dirty member cannot lead), and KV compaction. Gated by leadership or ReadIndex, so off for a member that cannot lead or serve: the GC passes, transaction recovery, the packer, segment rebuild, reclaim, the recovery scan and follower reads.
 
 ## Not verified
 
 - No live run with a real failed import (full disk, bad image) and no cluster or restart run of the resync path.
 - A dirty member with no leader stays blocked and does not campaign (fail closed); any leader's next AppendEntries pulls an image.
 - An image at or below the member's applied index never reaches the pass: the core answers it earlier (`raft.c:2227`). A dirty member whose applied index is above every image a leader can send is then not repaired by that image; not examined.
-- The mark delete is not synced; a lost delete costs one redundant image.
+- The mark delete is not synced; a lost delete costs one image, and in the equal-index case above that image does not repair the member.
