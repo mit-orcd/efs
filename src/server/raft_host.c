@@ -282,6 +282,15 @@ struct host_group {
      * group returns BUSY. The other group keeps applying: the scan is a
      * pinned view and does not hold the LSM lock. */
     int import_block;
+    /* K119, snap_mu: an importer failed in efs_kv_import_step or the final
+     * sync, so the store may be partly at the image. host_apply refuses and
+     * the election veto stays on until an import completes (the diff against
+     * a new image repairs the store). import_failed hands the failure to the
+     * pump once (log + resync request). */
+    int import_dirty;
+    int import_failed;
+    int import_fail_rc;
+    uint64_t import_fail_incl;
     uint64_t import_gen;
     uint64_t import_incl;
     uint64_t import_term;
@@ -3515,7 +3524,8 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
     uint64_t wp0 = write_prof_on() ? wprof_now() : 0;
     int rc, ret;
 
-    if (g && __atomic_load_n(&g->import_block, __ATOMIC_ACQUIRE))
+    if (g && (__atomic_load_n(&g->import_block, __ATOMIC_ACQUIRE) ||
+              __atomic_load_n(&g->import_dirty, __ATOMIC_ACQUIRE)))
         return EFS_ERR_BUSY;
     if (h && __atomic_load_n(&h->snap_batch, __ATOMIC_ACQUIRE))
         return EFS_ERR_BUSY;
@@ -3847,7 +3857,7 @@ static int snap_import_pending(struct efs_raft_host *h, struct host_group *g)
     pthread_mutex_lock(&h->snap_mu);
     st = g->import_state;
     pthread_mutex_unlock(&h->snap_mu);
-    return st != SNAP_IMP_IDLE;
+    return st != SNAP_IMP_IDLE || __atomic_load_n(&g->import_dirty, __ATOMIC_ACQUIRE);
 }
 
 /* 1 if this incl already has an import queued, running, or finished.
@@ -3911,6 +3921,13 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
             g->import_state = SNAP_IMP_IDLE;
             efs_meta_gc_pending_invalidate(g->group == 0 ? 1u : 2u);
             efs_meta_degraded_count_invalidate(g->group == 0 ? 1u : 2u);
+            /* K119: batches may be in the store. Applies and elections stay
+             * off (import_dirty) until an import completes; the pump reports
+             * and asks for the image. */
+            __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
+            g->import_failed = 1;
+            g->import_fail_rc = *rc;
+            g->import_fail_incl = g->import_incl;
             __atomic_store_n(&g->import_block, 0, __ATOMIC_RELEASE);
             pthread_mutex_unlock(&h->snap_mu);
             return 1;
@@ -3923,6 +3940,7 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
         }
         g->part_off = 0;
         g->import_state = SNAP_IMP_IDLE;
+        __atomic_store_n(&g->import_dirty, 0, __ATOMIC_RELEASE);
         {
             uint64_t peak = 0, nd = 0;
 
@@ -3961,13 +3979,42 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
         *rc = EFS_OK;
         return 1;
     }
+    /* FAIL (the pass failed before any store write): the pump clears it. */
     *rc = g->import_rc ? g->import_rc : EFS_ERR_IO;
-    unlink(g->import_path);
-    g->import_state = SNAP_IMP_IDLE;
-    efs_meta_gc_pending_invalidate(g->group == 0 ? 1u : 2u);
-    efs_meta_degraded_count_invalidate(g->group == 0 ? 1u : 2u);
-    __atomic_store_n(&g->import_block, 0, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&h->snap_mu);
+    return 1;
+}
+
+/* Pump, h->mu held. A failed import (pass: FAIL, nothing written; or a step
+ * that failed after batches: import_failed, store dirty) is reported once and
+ * the leader asked for an image. FAIL goes to IDLE and applies resume; a dirty
+ * store keeps them off. Returns 1 if it handled a failure. */
+static int snap_import_failed(struct efs_raft_host *h, struct host_group *g)
+{
+    uint64_t incl;
+    int rc, dirty;
+
+    pthread_mutex_lock(&h->snap_mu);
+    if (g->import_state == SNAP_IMP_FAIL) {
+        rc = g->import_rc ? g->import_rc : EFS_ERR_IO;
+        incl = g->import_incl;
+        unlink(g->import_path);
+        g->import_state = SNAP_IMP_IDLE;
+        __atomic_store_n(&g->import_block, 0, __ATOMIC_RELEASE);
+    } else if (g->import_failed) {
+        rc = g->import_fail_rc;
+        incl = g->import_fail_incl;
+    } else {
+        pthread_mutex_unlock(&h->snap_mu);
+        return 0;
+    }
+    g->import_failed = 0;
+    dirty = __atomic_load_n(&g->import_dirty, __ATOMIC_ACQUIRE);
+    pthread_mutex_unlock(&h->snap_mu);
+    efs_telemetry_log(0, "raft-snap: import failed group=%u incl=%llu rc=%d: "
+            "%s\n", g->group, (unsigned long long)incl, rc, dirty ?
+            "store changed, waiting for an image" : "cleared, resync requested");
+    (void)efs_raft_request_resync(g->r);
     return 1;
 }
 
@@ -4058,7 +4105,7 @@ static void host_snap_import_pump(struct efs_raft_host *h)
     for (int gi = 0; gi < HOST_NGROUPS; gi++) {
         struct host_group *g = &h->g[gi];
         uint64_t incl, term;
-        int st, rc = EFS_OK;
+        int st, failed, rc = EFS_OK;
 
         if (!g->r)
             continue;
@@ -4066,17 +4113,19 @@ static void host_snap_import_pump(struct efs_raft_host *h)
         st = g->import_state;
         incl = g->import_incl;
         term = g->import_term;
+        failed = st == SNAP_IMP_FAIL || g->import_failed;
         pthread_mutex_unlock(&h->snap_mu);
+        if (failed) {
+            /* One action, no kick: a failed import cannot progress by itself. */
+            (void)snap_import_failed(h, g);
+            continue;
+        }
         if (st != SNAP_IMP_DONE || !snap_import_poll(h, g, incl, term, &rc))
             continue;
         if (rc != EFS_OK && rc != EFS_ERR_BUSY) {
-            /* Hard error: the importer is dropped and the state is IDLE, so
-             * the next chunk at offset 0 starts afresh. The KV may hold part
-             * of the image: ask the leader for a new one. */
-            efs_telemetry_log(0, "raft-snap: import failed group=%u "
-                    "incl=%llu rc=%d\n", g->group, (unsigned long long)incl,
-                    rc);
-            (void)efs_raft_request_resync(g->r);
+            /* Hard step error (the poll recorded it): reported and a new
+             * image requested, no kick. */
+            (void)snap_import_failed(h, g);
             continue;
         }
         if (rc != EFS_OK) {

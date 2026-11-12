@@ -45,7 +45,8 @@ void __wrap_efs_raft_snap_import_drop(struct efs_raft *r, uint64_t incl, uint64_
 }
 
 /* Run the GC pass with stderr captured into line (the telemetry log). */
-static void pass_captured(struct efs_raft_host *h, char *line, size_t cap)
+static void run_captured(struct efs_raft_host *h, void (*fn)(struct efs_raft_host *),
+                         char *line, size_t cap)
 {
     char path[EFS_TEST_PATH];
     int fd, saved;
@@ -57,7 +58,7 @@ static void pass_captured(struct efs_raft_host *h, char *line, size_t cap)
     fflush(stderr);
     saved = dup(2);
     dup2(fd, 2);
-    host_snap_import_pass(h);
+    fn(h);
     fflush(stderr);
     dup2(saved, 2);
     close(saved);
@@ -65,6 +66,15 @@ static void pass_captured(struct efs_raft_host *h, char *line, size_t cap)
     close(fd);
     unlink(path);
     line[n < 0 ? 0 : n] = 0;
+}
+
+static void pass_captured(struct efs_raft_host *h, char *line, size_t cap)
+{
+    run_captured(h, host_snap_import_pass, line, cap);
+}
+static void pump_captured(struct efs_raft_host *h, char *line, size_t cap)
+{
+    run_captured(h, host_snap_import_pump, line, cap);
 }
 
 /* The KV refuses the batch (L0 stall): one step per pump call, and the pump
@@ -225,13 +235,74 @@ static void test_hard_error_requests_resync(void)
     CHECK(kicked(f.h) == 0, "no kick after a hard error");
     CHECK(g->import_state == SNAP_IMP_IDLE && !g->import_im &&
           !__atomic_load_n(&g->import_block, __ATOMIC_ACQUIRE),
-          "the failed importer is dropped and applies are unblocked");
+          "the failed importer is dropped");
+    /* K119: batches may be in the store: applies and elections stay off. */
+    CHECK(g->import_dirty && host_apply(g, 1, 1, NULL, 0) == EFS_ERR_BUSY,
+          "applies stay blocked on a store that may be partly at the image");
+    CHECK(snap_import_pending(f.h, g), "the election veto stays on");
     for (i = 0; i < 4; i++)
         host_snap_import_pump(f.h);
     CHECK(resync_calls == 1, "the pump does not ask again");
     CHECK(host_snap_chunk(g, INCL + 1, 1, 0, f.img, 16, 0) == EFS_OK,
           "a chunk at offset 0 is accepted afterwards");
     CHECK(access(g->import_path, F_OK) != 0, "the failed image file is unlinked");
+    CHECK(g->import_dirty, "a started import does not clear the dirty store");
+    /* the new image completes: dirty is cleared, the store is the image */
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "the full image is queued");
+    host_snap_import_pass(f.h);
+    for (i = 0; i < 64 && !imported_calls; i++)
+        host_snap_import_pump(f.h);
+    CHECK(imported_calls == 1 && !g->import_dirty && !snap_import_pending(f.h, g) &&
+          !__atomic_load_n(&g->import_block, __ATOMIC_ACQUIRE),
+          "a completed import repairs the store and lifts the block and the veto");
+    close(f.h->pump_efd);
+    fixture_free(&f);
+}
+
+/* K119: the pass fails before any store write (the local export). One pump
+ * cycle clears FAIL, applies and elections resume, a resync is requested once;
+ * the pump does not spin; a new image is accepted and completes. */
+static void test_pre_write_failure_clears(void)
+{
+    struct fixture f;
+    struct host_group *g;
+    char line[1024], path[EFS_MAX_PATH];
+    int i;
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = eventfd(0, EFD_NONBLOCK);
+    CHECK(f.h->pump_efd >= 0, "eventfd");
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "queued");
+    snprintf(path, sizeof(path), "%s", g->import_path);
+    flush_fail_rc = EFS_ERR_IO;
+    host_snap_import_pass(f.h);
+    flush_fail_rc = 0;
+    CHECK(g->import_state == SNAP_IMP_FAIL && snap_import_pending(f.h, g) &&
+          __atomic_load_n(&g->import_block, __ATOMIC_ACQUIRE), "the pass failed: FAIL, applies blocked");
+    CHECK(!converged(&f), "the store is untouched");
+    resync_calls = 0;
+    pump_captured(f.h, line, sizeof(line));
+    CHECK(g->import_state == SNAP_IMP_IDLE && !__atomic_load_n(&g->import_block, __ATOMIC_ACQUIRE) &&
+          !g->import_dirty, "one pump cycle: IDLE, applies unblocked");
+    CHECK(access(path, F_OK) != 0, "the image file is gone");
+    CHECK(strstr(line, "raft-snap: import failed group=0 incl=10 rc=-1: cleared, resync requested") != NULL,
+          "the failure is logged");
+    CHECK(resync_calls == 1, "a resync was requested once");
+    CHECK(!snap_import_pending(f.h, g), "the election veto input is off");
+    /* no leader chunk: nothing more happens, no spin */
+    for (i = 0; i < 8; i++)
+        host_snap_import_pump(f.h);
+    CHECK(resync_calls == 1 && kicked(f.h) == 0 && g->import_state == SNAP_IMP_IDLE,
+          "later pump cycles do nothing: no repeated resync, no kick");
+    /* a new image is accepted and completes */
+    imported_calls = 0;
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "a chunk at offset 0 of a new image is accepted");
+    host_snap_import_pass(f.h);
+    for (i = 0; i < 64 && !imported_calls; i++)
+        host_snap_import_pump(f.h);
+    CHECK(imported_calls == 1 && converged(&f), "the new image completes");
     close(f.h->pump_efd);
     fixture_free(&f);
 }
@@ -289,6 +360,7 @@ int main(void)
     imported_calls = 0;
     test_kv_busy_does_not_spin_the_pump();
     test_hard_error_requests_resync();
+    test_pre_write_failure_clears();
     test_queued_import_dropped(INCL, EFS_RAFT_FOLLOWER, 1);
     test_queued_import_dropped(INCL + 5, EFS_RAFT_FOLLOWER, 1);
     test_queued_import_dropped(INCL - 1, EFS_RAFT_LEADER, 1);
