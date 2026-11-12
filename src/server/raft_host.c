@@ -282,12 +282,15 @@ struct host_group {
      * group returns BUSY. The other group keeps applying: the scan is a
      * pinned view and does not hold the LSM lock. */
     int import_block;
-    /* K119, snap_mu: an importer failed in efs_kv_import_step or the final
-     * sync, so the store may be partly at the image. host_apply refuses and
-     * the election veto stays on until an import completes (the diff against
-     * a new image repairs the store). import_failed hands the failure to the
-     * pump once (log + resync request). */
+    /* K119: mirrors the durable import mark (host_import_mark_key): set
+     * before the first batch of an import is written, cleared after the Raft
+     * core has installed the image. While set the store may be partly at an
+     * image: host_apply, host_query_capable and the election veto refuse. It
+     * is set again at startup when the mark is found. import_failed hands a
+     * failure to the pump once (log, resync request if dirty). */
     int import_dirty;
+    int import_settle;       /* snap_mu: a finished import awaits its install check */
+    uint64_t import_settle_incl;
     int import_failed;
     int import_fail_rc;
     uint64_t import_fail_incl;
@@ -3809,6 +3812,68 @@ static void snap_import_free_diff(struct host_group *g)
     g->import_im = NULL;
 }
 
+/* K119: node-local durable mark "an import of this group may have written
+ * batches". Prefix \xff\xff like the applied cursor: outside every group, so
+ * neither the export nor the image diff (kv_key_in_group) reads, writes or
+ * deletes it. Order: put + sync before the first efs_kv_import_step; delete
+ * after efs_raft_snap_imported returned OK (the Raft snapshot record is saved
+ * by then). A crash anywhere in between restarts dirty and asks for a new
+ * image; the delete is not synced, a lost delete costs one redundant image. */
+static void host_import_mark_key(uint8_t group, uint8_t key[7])
+{
+    memcpy(key, "\xff\xffimpt", 6);
+    key[6] = group;
+}
+
+static int snap_import_mark_set(struct efs_raft_host *h, struct host_group *g)
+{
+    uint8_t key[7], one = 1;
+    int rc;
+
+    host_import_mark_key(g->group, key);
+    rc = efs_kv_put(h->kv, key, sizeof(key), &one, 1);
+    if (rc == EFS_OK)
+        rc = efs_kv_lsm_sync_now(h->kv);
+    if (rc != EFS_OK)
+        (void)efs_kv_del(h->kv, key, sizeof(key)); /* best effort: none left unsynced */
+    return rc;
+}
+
+/* The import is installed (or abandoned for a new image): the store is wholly
+ * at an image the Raft core has recorded. Pump thread. */
+static int snap_import_mark_clear(struct efs_raft_host *h, struct host_group *g)
+{
+    uint8_t key[7];
+    int rc;
+
+    host_import_mark_key(g->group, key);
+    rc = efs_kv_del(h->kv, key, sizeof(key));
+    if (rc == EFS_OK || rc == EFS_ERR_NOT_FOUND)
+        __atomic_store_n(&g->import_dirty, 0, __ATOMIC_RELEASE);
+    return rc;
+}
+
+/* attach_replica, g->r set: a mark found at startup means an import was cut
+ * off. The group does not apply or campaign until a new image completes. */
+static int snap_import_mark_load(struct efs_raft_host *h, struct host_group *g)
+{
+    uint8_t key[7], v[4];
+    uint32_t vl = sizeof(v);
+    int rc;
+
+    host_import_mark_key(g->group, key);
+    rc = efs_kv_get(h->kv, key, sizeof(key), v, &vl);
+    if (rc == EFS_ERR_NOT_FOUND)
+        return EFS_OK;
+    if (rc != EFS_OK)
+        return rc;
+    __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
+    efs_telemetry_log(0, "raft-snap: group=%u an import was cut off: store may "
+            "be partly at an image, waiting for a new one\n", g->group);
+    (void)efs_raft_request_resync(g->r);
+    return EFS_OK;
+}
+
 /* Drop a queued import, or invalidate one the GC thread is already
  * scanning. A prepared diff is discarded here, not written: the pump
  * is the only thread that batches it, in the ack that installs the snap.
@@ -3881,7 +3946,7 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
     }
     if (st == SNAP_IMP_DONE) {
         struct efs_kv_import *im = g->import_im;
-        int done = 0;
+        int done = 0, mark_failed = 0;
         uint64_t step_t0, step_us;
 
         g->import_applying = 1;
@@ -3893,7 +3958,16 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
          * retry gets BUSY. */
         __atomic_store_n(&h->snap_batch, 1, __ATOMIC_RELEASE);
         step_t0 = now_us_();
-        *rc = efs_kv_import_step(im, &done);
+        *rc = EFS_OK;
+        if (!__atomic_load_n(&g->import_dirty, __ATOMIC_ACQUIRE)) {
+            /* No batch before the mark is durable. */
+            *rc = snap_import_mark_set(h, g);
+            mark_failed = *rc != EFS_OK;
+            if (!mark_failed)
+                __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
+        }
+        if (*rc == EFS_OK)
+            *rc = efs_kv_import_step(im, &done);
         /* The pump's KV WAL hold defers this fsync past the ack, and the
          * ack saves the Raft snapshot record at once: the last batch must
          * be durable first, or a crash leaves a record over a stale KV. */
@@ -3909,6 +3983,18 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
             g->import_step_max_us = step_us;
         if (*rc == EFS_ERR_BUSY) { /* batch refused for now: same batch again */
             g->import_state = SNAP_IMP_DONE;
+            pthread_mutex_unlock(&h->snap_mu);
+            return 1;
+        }
+        if (mark_failed) {
+            /* Nothing was written: like a failure of the pass. */
+            snap_import_free_diff(g);
+            unlink(g->import_path);
+            g->import_state = SNAP_IMP_IDLE;
+            g->import_failed = 1;
+            g->import_fail_rc = *rc;
+            g->import_fail_incl = g->import_incl;
+            __atomic_store_n(&g->import_block, 0, __ATOMIC_RELEASE);
             pthread_mutex_unlock(&h->snap_mu);
             return 1;
         }
@@ -3940,7 +4026,10 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
         }
         g->part_off = 0;
         g->import_state = SNAP_IMP_IDLE;
-        __atomic_store_n(&g->import_dirty, 0, __ATOMIC_RELEASE);
+        /* import_dirty stays until the core's install is confirmed
+         * (snap_import_settle, pump). */
+        g->import_settle = 1;
+        g->import_settle_incl = g->import_incl;
         {
             uint64_t peak = 0, nd = 0;
 
@@ -4013,7 +4102,41 @@ static int snap_import_failed(struct efs_raft_host *h, struct host_group *g)
     pthread_mutex_unlock(&h->snap_mu);
     efs_telemetry_log(0, "raft-snap: import failed group=%u incl=%llu rc=%d: "
             "%s\n", g->group, (unsigned long long)incl, rc, dirty ?
-            "store changed, waiting for an image" : "cleared, resync requested");
+            "store changed, waiting for an image" : "cleared");
+    /* Untouched store: the member is an ordinary follower again and the
+     * leader's snapshot mode or log catches it up. A resync would make it
+     * reject every AppendEntries and not campaign. */
+    if (dirty)
+        (void)efs_raft_request_resync(g->r);
+    return 1;
+}
+
+/* Pump, h->mu held. A finished import (poll said OK): the Raft core's install
+ * is confirmed by the caller (install_rc) or, when the leader's retry of the
+ * closing chunk completed the import, by the core's applied index. Installed:
+ * the mark goes, applies and elections resume. Not installed: the store is at
+ * the image and Raft is not, so it stays dirty and a new image is requested.
+ * Returns 1 if it acted. */
+static int snap_import_settle(struct efs_raft_host *h, struct host_group *g,
+                              int install_known, int install_rc)
+{
+    uint64_t incl;
+    int ok;
+
+    pthread_mutex_lock(&h->snap_mu);
+    if (!g->import_settle) {
+        pthread_mutex_unlock(&h->snap_mu);
+        return 0;
+    }
+    incl = g->import_settle_incl;
+    g->import_settle = 0;
+    pthread_mutex_unlock(&h->snap_mu);
+    ok = install_known ? install_rc == EFS_OK : efs_raft_applied(g->r) >= incl;
+    if (ok && snap_import_mark_clear(h, g) == EFS_OK)
+        return 1;
+    efs_telemetry_log(0, "raft-snap: group=%u import incl=%llu %s: store changed, "
+            "waiting for an image\n", g->group, (unsigned long long)incl,
+            ok ? "installed but the mark could not be removed" : "not installed");
     (void)efs_raft_request_resync(g->r);
     return 1;
 }
@@ -4115,6 +4238,8 @@ static void host_snap_import_pump(struct efs_raft_host *h)
         term = g->import_term;
         failed = st == SNAP_IMP_FAIL || g->import_failed;
         pthread_mutex_unlock(&h->snap_mu);
+        if (!failed && st == SNAP_IMP_IDLE && snap_import_settle(h, g, 0, 0))
+            continue;
         if (failed) {
             /* One action, no kick: a failed import cannot progress by itself. */
             (void)snap_import_failed(h, g);
@@ -4141,8 +4266,8 @@ static void host_snap_import_pump(struct efs_raft_host *h)
         rc = efs_raft_snap_imported(g->r, incl, term);
         efs_telemetry_log(0, "raft-snap: import installed group=%u incl=%llu "
                 "rc=%d\n", g->group, (unsigned long long)incl, rc);
-        if (rc != EFS_OK)
-            (void)efs_raft_request_resync(g->r); /* KV is at incl, Raft is not */
+        /* rc != OK: the KV is at incl, Raft is not: stays dirty, new image. */
+        (void)snap_import_settle(h, g, 1, rc);
     }
 }
 
@@ -8860,6 +8985,8 @@ static int attach_replica(struct efs_raft_host *h, int gi, uint32_t cfg_voters)
             if (efs_raft_applied(h->g[gi].r)<applied) return EFS_ERR_PROTO;
             h->g[gi].applied_saved = efs_raft_applied(h->g[gi].r);
         }
+        recovered=snap_import_mark_load(h,&h->g[gi]);
+        if (recovered!=EFS_OK) return recovered;
     }
     host_publish_view(&h->gv,gi,h->g[gi].r);
     return EFS_OK;
@@ -11204,9 +11331,9 @@ static void host_snap_import_pass(struct efs_raft_host *h)
             h->g[gi].import_rc = rc;
             h->g[gi].import_state =
                 rc == EFS_OK ? SNAP_IMP_DONE : SNAP_IMP_FAIL;
-            /* import_block stays until the pump observes DONE, or until the
-             * next chunk at offset 0 (snap_import_cancel) or the retry of
-             * the closing chunk (snap_import_poll) clears a FAIL. */
+            /* import_block stays until the pump observes DONE, or, after a
+             * FAIL, until the pump clears it (snap_import_failed) or the next
+             * chunk at offset 0 does (snap_import_cancel). */
             pthread_mutex_unlock(&h->snap_mu);
         } else {
             pthread_mutex_unlock(&h->snap_mu);
@@ -12718,6 +12845,7 @@ static int host_query_capable(struct efs_raft_host *h)
     pthread_mutex_lock(&h->snap_mu);
     for (int i=0;i<HOST_NGROUPS;i++)
         if (__atomic_load_n(&h->g[i].import_block,__ATOMIC_ACQUIRE) ||
+            __atomic_load_n(&h->g[i].import_dirty,__ATOMIC_ACQUIRE) ||
             h->g[i].import_state!=SNAP_IMP_IDLE) clean=0;
     pthread_mutex_unlock(&h->snap_mu);
     return clean;

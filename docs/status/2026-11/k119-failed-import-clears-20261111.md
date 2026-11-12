@@ -1,44 +1,63 @@
 # K119: a failed snapshot import ends in a state the member can leave (Task GE)
 
-**Current state (Nov 12):** committed on branch `claude/task-ge-k119-977417`, unmerged. A failed import no longer leaves the member stuck in FAIL. The pump reports it once and requests a resync. A failure before any store write (the local export, the open) is cleared at once: the image file is removed, the state goes to IDLE, applies and elections resume. A failure after batches were written (a step or the final sync) now keeps applies and elections off (`import_dirty`) until an import completes; before this change that path unblocked applies on a possibly partial store. The unit cases fail on devel (they do not compile there) and pass; the lanes of step 5 pass on nuc. Not run live with a real failed import. K119 is not edited here.
+**Current state (Nov 12):** on branch `claude/task-ge-k119-977417`, two rounds, reviewed by the coordinator after round 1. A failed import is reported once by the pump. A failure before any store write (the local export, the open, the durable mark) is cleared: the apply block and the import veto are lifted and the member is an ordinary follower; no resync is requested, because the store is untouched and the leader's snapshot mode or log catches it up. Once the first batch may have been written the store may be partly at an image: a durable mark says so, `import_dirty` mirrors it, and applies, queries and elections stay off with a resync requested until a new image completes. The mark survives a restart; the group then comes up dirty with one resync. Unit cases in `tests/test_snap_import_pump.c` cover each path; the lanes of step 8 pass on nuc. Not run live with a real failed import. K119 is not edited here.
 
 Linked item: K119 (OPEN, blocks alpha: no; this page changes no K row).
 
 ## Answers (file and line at devel `60c9fcdad`)
 
-- **a. What puts an import in FAIL.** Only `host_snap_import_pass` (`src/server/raft_host.c:11149` to `11157`): the local flush with an error other than BUSY (`11093`), `efs_kv_lsm_view_pin` (`11110`), `efs_kv_lsm_view_export` (`11112`), and `efs_kv_import_open` (`11124`: open or framing of either image, ordering, a reserved row, the PACK_V2 barrier). A flush BUSY re-queues instead (`11096`). A step error or the final sync does not go to FAIL: `snap_import_poll` (`3900` to `3917`) drops the importer and sets IDLE.
-- **b. Written before the failure?** The review's claim holds for FAIL. `efs_kv_import_open` "writes nothing" (`src/kv/kv_snap.c:564`, `611` to `659`): both images are scanned read-only. The one write is `efs_kv_lsm_require_reader` (`kv_snap.c:651`), a manifest format requirement (no data key), and it runs last in open. The first data write is the first `efs_kv_batch` in `efs_kv_import_step` (`kv_snap.c:764`); a step can fail after an earlier batch (`kv_snap.c:746`, sticky error) and the final `efs_kv_lsm_sync_now` (`raft_host.c:3891`) can fail after the last batch. Those two are the "something was written" points, and on devel they unblocked applies (`3914`).
-- **c. What clears FAIL, and what the member does in it.** On devel: chunk 0 of an image (`snap_import_cancel`, `3824`) or a retry of the closing chunk (`snap_import_poll`, last branch). In FAIL `import_block` stays 1 (`11158`), `host_apply` returns BUSY (`3518`), `snap_import_pending` is true, so no election (`8523`). Chunks are answered: chunk 0 is accepted (FAIL is not "active"), a retry returns the error.
-- **d. `efs_raft_request_resync`** (`src/raft/raft.c:3206`). A follower sets `resync_requested`, drops read proofs and any candidacy; no campaign while it is set (`1424`, `1516`). Every AppendEntries is then rejected with match 0 (`1726` to `1736`), which sets the leader's next_index to 1 and makes the leader export and send its image (`2086` to `2091`), whether or not its log still covers this member. It is cleared when a snapshot is installed (`2131`). It returns BUSY while a receive persists and NOT_PRIMARY on a leader; the pump ignores the result, as before.
+- **a. What puts an import in FAIL.** Only `host_snap_import_pass` (`src/server/raft_host.c:11149` to `11157` on devel): a flush error other than BUSY, `efs_kv_lsm_view_pin`, `efs_kv_lsm_view_export`, `efs_kv_import_open`. A flush BUSY re-queues. A step error or the final sync does not go to FAIL: `snap_import_poll` drops the importer and sets IDLE.
+- **b. Written before the failure?** For FAIL: nothing. `efs_kv_import_open` writes no data (`src/kv/kv_snap.c:564`, `611` to `659`; the one write is the PACK_V2 reader-format flag, last). The first data write is the first `efs_kv_batch` in `efs_kv_import_step` (`kv_snap.c:764`); a later step or the final `efs_kv_lsm_sync_now` can fail after batches. On devel those unblocked applies.
+- **c. What cleared FAIL on devel.** Chunk 0 of an image or a retry of the closing chunk. In FAIL applies were refused, the member did not campaign, chunk 0 was accepted.
+- **d. `efs_raft_request_resync`** (`src/raft/raft.c:3206`). Sets `resync_requested`: no campaign, every AppendEntries rejected with match 0, which makes any leader export and send its image (`raft.c:2086` to `2091`). Cleared when a snapshot is installed. That is why it is requested only when the store is dirty.
 
-## Failure points
+## The durable mark
 
-| Point | Written to the store before? | Now |
+- **Key:** `\xff\xffimpt` followed by the group byte (7 bytes, value one byte), `host_import_mark_key`. Same prefix as the applied cursor (`host_kv_cursor`). `kv_key_in_group` (`src/kv/kv_order.h:14`) accepts only shard numbers inside the group space, so neither the export nor the image diff (`rd_next` refuses any other key) reads, writes or deletes it. No format change.
+- **Write:** `snap_import_mark_set` (put, then `efs_kv_lsm_sync_now`) in `snap_import_poll` before the first `efs_kv_import_step`. If the put or the sync fails the import does not start: the importer and image file are dropped, nothing was written, the pump reports "cleared". `import_dirty` is set after the mark is durable.
+- **Delete:** `snap_import_mark_clear` (not synced) in `snap_import_settle`, after the Raft core installed the image: directly after `efs_raft_snap_imported` returned OK on the pump path; on the path where the leader's retry of the closing chunk completed the import, the pump's next cycle confirms the install by `efs_raft_applied(r) >= incl`. A refused install, or a delete that fails, leaves the mark and the flag and requests a resync.
+- **Load:** `snap_import_mark_load`, called from `attach_replica` after the applied index is restored and before the group is published: mark present sets `import_dirty` and requests a resync.
+
+| Crash or failure point | Mark | Restart / what the member does |
 |---|---|---|
-| flush (not BUSY), pin, export | no | pump: FAIL to IDLE, `import_block` 0, image file removed, one log line `...: cleared, resync requested`, one resync request |
-| `efs_kv_import_open` | no (only the reader-format flag, last) | same |
-| `efs_kv_import_step` error (first or later batch) | possibly (conservatively assumed even on the first step) | `import_dirty` set; applies stay refused and the veto stays on; one log line `...: store changed, waiting for an image`; one resync request; IDLE so chunk 0 is accepted |
-| final `efs_kv_lsm_sync_now` | yes, all batches | same as the step error |
-| a new import completes (`snap_import_poll`, done) | | `import_dirty` cleared: the diff against the new image repairs the store, applies and elections resume |
+| before the mark | none | clean store, normal restart |
+| mark durable, before the first batch | present | dirty, one resync, new image; the store was untouched, the redundant image is harmless |
+| during the steps | present | dirty, applies off, no campaign, a leader's AppendEntries is rejected with match 0 and an image follows |
+| after the final sync, before the Raft record | present | same; store is at the image, Raft is at the old position |
+| after the Raft record, before the delete (the delete is not synced) | present | same: one redundant image; never a delete before the record |
+| after the delete | none | clean: store and Raft record agree |
 
-Fail closed: no entry is applied on a store that may be partly at an older or newer image. If no leader exists, the dirty member stays blocked (also not campaigning); any leader's next AppendEntries pulls an image through the resync. `import_dirty` is in memory only (see limitations).
+Order reason: the mark may exist while store and Raft agree (costs one image) but must never be absent while they disagree.
 
-## Change
+## Failure points without a restart
 
-`src/server/raft_host.c`: fields `import_dirty`, `import_failed`, `import_fail_rc`, `import_fail_incl`; `snap_import_failed` (new, called by the pump only); `host_apply` and `snap_import_pending` also test `import_dirty`; the FAIL branch of `snap_import_poll` no longer clears (the pump does). The pump acts once and goes back to its normal wait: no kick on a failure. Test-only stub structs in `tests/test_apply_unsupported.py` and `tests/test_txn_apply_exact.py` gained the field.
+| Point | Written before? | Now |
+|---|---|---|
+| flush (not BUSY), pin, export, `efs_kv_import_open` | no | FAIL cleared by the pump: IDLE, block lifted, image file removed, `raft-snap: import failed ... rc=%d: cleared`, no resync |
+| mark put or sync | no | same, import not started |
+| step error, final sync | possibly | dirty stays, `...: store changed, waiting for an image`, one resync |
+| core refuses the install (store wholly at the image) | yes | dirty and mark stay, `import incl=N not installed: store changed, waiting for an image`, one resync |
+| a new import completes and installs | | mark deleted, flag cleared, applies, queries and elections resume |
 
-## Tests (`tests/test_snap_import_pump.c`)
+`host_apply`, `host_query_capable` and `snap_import_pending` (the election veto input) all test `import_dirty`. The pump acts once per failure and goes back to its normal wait; no self-kick.
 
-- `test_pre_write_failure_clears` (new; the flush failure is injected through `flush_fail_rc` in the existing `__wrap_efs_kv_lsm_flush` of `tests/test_snap_import_host.c`): after one pump cycle IDLE, `import_block` 0, image file gone, log line present, one resync, veto input off; eight more pump cycles add no resync and no kick; a closing chunk at offset 0 of a new image is accepted and the import completes through the pump with the store equal to the image.
-- `test_hard_error_requests_resync` (extended): after a step error applies are refused (`host_apply` returns BUSY), the veto stays on, a fresh chunk keeps them off, and a completed import clears `import_dirty` and lifts both.
+## Tests (`tests/test_snap_import_pump.c`; the Makefile wraps `efs_kv_lsm_sync_now`)
 
-## Verification (nuc, GCC 14, tree = this branch)
+Each was checked against a mutant with its logic removed (mark not set, dirty not set after the mark, install failure ignored, resync always, load not setting dirty, retry-path settle off): each mutant fails a named check. The unit harness cannot re-attach a group, so the restart is exercised through `snap_import_mark_load`, the function `attach_replica` calls, on a store with a mark; no live restart test was added.
 
-`make`, `test_snap_import_pump`, `test_raft`, `test_host_inbox.py`, `test_raft_ack_window.py`, `test_k22_snapshot_import.py`, `test_k22_leader_admission.py`, `test_make_test_recipe.py`, `sanitizer_check.sh asan` (77 run, 0 failed) and `tsan` (53 run, 0 failed) returned 0. `tests_for.py server/raft_host --run` and `make test` first failed on the two stub structs above (compile error: no member `import_dirty`); after the fix both return 0 (rerun on the final tree). Raw output stays on nuc in `~/efs-artifacts/taskGE-20261111/` with `SHA256SUMS`.
+- `test_pre_write_failure_clears`: one cycle, IDLE, block 0, file gone, log `cleared`, 0 resyncs, an ordinary apply accepted, veto off, later cycles do nothing, a new image completes.
+- `test_hard_error_requests_resync` (extended): dirty log text, mark kept, applies and veto, completed import clears.
+- `test_final_sync_failure_is_dirty`, `test_retry_step_error_is_reported_by_pump`, `test_failed_install_stays_dirty`.
+- `test_durable_mark`: failed mark write leaves the import unstarted and the store untouched; mark present after the first step, absent after the install; "restart" with a mark comes up dirty with one resync and applies refused; a completed import clears mark and flag.
+- `test_retry_completion_settles`: the retry path's completion is confirmed by the applied index (cleared) or kept dirty with one resync.
+
+## Verification
+
+nuc (GCC 14), tree = this branch, each command returned 0: `make`, `test_snap_import_pump`, `test_raft`, `test_host_inbox.py`, `test_raft_ack_window.py`, `test_k22_snapshot_import.py`, `test_k22_leader_admission.py`, `tests_for.py server/raft_host --run`, `make test`, `test_make_test_recipe.py`, `sanitizer_check.sh asan` and `tsan` (whole lists; K123 did not appear). Raw output stays on nuc in `~/efs-artifacts/taskGE-20261111/r2/` with `SHA256SUMS`.
 
 ## Not verified
 
-- No live run with a real failed import (full disk, bad image) and no cluster run of the resync path.
-- `import_dirty` is not persisted: a restart during a dirty period begins on a store that may be partly at the image with the old Raft position. That risk exists on devel as well and is not addressed here.
-- A dirty member whose offered image is at or below its applied index is dropped by the pass (`11066`); not changed.
-- K123 (`k37_segment_rebuild`) did not appear in the TSan lane.
+- No live run with a real failed import (full disk, bad image) and no cluster or restart run of the resync path.
+- A dirty member with no leader stays blocked and does not campaign (fail closed); any leader's next AppendEntries pulls an image.
+- An image at or below the member's applied index never reaches the pass: the core answers it earlier (`raft.c:2227`). A dirty member whose applied index is above every image a leader can send is then not repaired by that image; not examined.
+- The mark delete is not synced; a lost delete costs one redundant image.

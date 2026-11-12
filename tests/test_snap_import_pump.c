@@ -11,13 +11,34 @@
 /* K113: the pump installs a finished import in the Raft core. */
 static int imported_calls;
 static uint64_t imported_incl, imported_term;
+static int imported_rc = EFS_OK;
 int __wrap_efs_raft_snap_imported(struct efs_raft *r, uint64_t incl, uint64_t term)
 {
     (void)r;
     imported_calls++;
     imported_incl = incl;
     imported_term = term;
-    return EFS_OK;
+    return imported_rc;
+}
+
+/* K119: the n-th efs_kv_lsm_sync_now since sync_calls was zeroed fails (the
+ * mark's sync is call 1, the final sync of a one-step import is call 2). */
+static int sync_calls, sync_fail_at;
+int __real_efs_kv_lsm_sync_now(struct efs_kv *);
+int __wrap_efs_kv_lsm_sync_now(struct efs_kv *kv)
+{
+    sync_calls++;
+    if (sync_fail_at && sync_calls == sync_fail_at)
+        return EFS_ERR_IO;
+    return __real_efs_kv_lsm_sync_now(kv);
+}
+static int mark_present(struct fixture *f, int gi)
+{
+    uint8_t key[7], v[4];
+    uint32_t vl = sizeof(v);
+
+    host_import_mark_key((uint8_t)gi, key);
+    return efs_kv_get(f->h->kv, key, sizeof(key), v, &vl) == EFS_OK;
 }
 
 /* K113 round 3: the Raft core's position and role, and the core's record of
@@ -230,6 +251,8 @@ static void test_hard_error_requests_resync(void)
     line[n] = 0;
     CHECK(strstr(line, "raft-snap: import failed group=0 incl=") != NULL &&
           strstr(line, "rc=-1") != NULL, "the failure is logged");
+    CHECK(strstr(line, ": store changed, waiting for an image\n") != NULL, "the dirty log text");
+    CHECK(mark_present(&f, 0), "the durable mark stays");
     CHECK(resync_calls == 1, "a resync is requested");
     CHECK(!imported_calls, "nothing is installed");
     CHECK(kicked(f.h) == 0, "no kick after a hard error");
@@ -287,15 +310,16 @@ static void test_pre_write_failure_clears(void)
     CHECK(g->import_state == SNAP_IMP_IDLE && !__atomic_load_n(&g->import_block, __ATOMIC_ACQUIRE) &&
           !g->import_dirty, "one pump cycle: IDLE, applies unblocked");
     CHECK(access(path, F_OK) != 0, "the image file is gone");
-    CHECK(strstr(line, "raft-snap: import failed group=0 incl=10 rc=-1: cleared, resync requested") != NULL,
+    CHECK(strstr(line, "raft-snap: import failed group=0 incl=10 rc=-1: cleared\n") != NULL,
           "the failure is logged");
-    CHECK(resync_calls == 1, "a resync was requested once");
+    CHECK(resync_calls == 0, "no resync: the store is untouched, the member is an ordinary follower");
+    CHECK(host_apply(g, 1, 1, NULL, 0) == EFS_OK, "an ordinary apply is accepted after the clear");
     CHECK(!snap_import_pending(f.h, g), "the election veto input is off");
     /* no leader chunk: nothing more happens, no spin */
     for (i = 0; i < 8; i++)
         host_snap_import_pump(f.h);
-    CHECK(resync_calls == 1 && kicked(f.h) == 0 && g->import_state == SNAP_IMP_IDLE,
-          "later pump cycles do nothing: no repeated resync, no kick");
+    CHECK(resync_calls == 0 && kicked(f.h) == 0 && g->import_state == SNAP_IMP_IDLE,
+          "later pump cycles do nothing: no resync, no kick");
     /* a new image is accepted and completes */
     imported_calls = 0;
     CHECK(send_chunk(&f) == EFS_ERR_BUSY, "a chunk at offset 0 of a new image is accepted");
@@ -304,6 +328,177 @@ static void test_pre_write_failure_clears(void)
         host_snap_import_pump(f.h);
     CHECK(imported_calls == 1 && converged(&f), "the new image completes");
     close(f.h->pump_efd);
+    fixture_free(&f);
+}
+
+/* Drive the pump until one import is installed or max cycles. */
+static void pump_until_installed(struct fixture *f, int max)
+{
+    for (int i = 0; i < max && !imported_calls; i++)
+        host_snap_import_pump(f->h);
+}
+
+/* K119 (a): the final sync fails after the last batch: dirty, resync. */
+static void test_final_sync_failure_is_dirty(void)
+{
+    struct fixture f;
+    struct host_group *g;
+    char line[1024];
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "queued");
+    host_snap_import_pass(f.h);
+    imported_calls = 0;
+    resync_calls = 0;
+    sync_calls = 0;
+    sync_fail_at = 2;               /* 1 = the mark, 2 = the final sync */
+    pump_captured(f.h, line, sizeof(line));
+    sync_fail_at = 0;
+    CHECK(sync_calls >= 2, "the final sync ran");
+    CHECK(g->import_dirty && mark_present(&f, 0), "the store may hold the image: dirty, mark kept");
+    CHECK(host_apply(g, 1, 1, NULL, 0) == EFS_ERR_BUSY, "applies refused");
+    CHECK(snap_import_pending(f.h, g), "veto on");
+    CHECK(resync_calls == 1 && !imported_calls, "one resync, nothing installed");
+    CHECK(strstr(line, "rc=-1: store changed, waiting for an image") != NULL, "dirty log text");
+    fixture_free(&f);
+}
+
+/* K119 (b): a step error met by the leader's retry of the closing chunk is
+ * reported by the pump's import_failed branch (log and one resync). */
+static void test_retry_step_error_is_reported_by_pump(void)
+{
+    struct fixture f;
+    struct host_group *g;
+    char line[1024];
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "queued");
+    host_snap_import_pass(f.h);
+    step_hard_error = 1;
+    resync_calls = 0;
+    CHECK(send_chunk(&f) == EFS_ERR_IO, "the retry meets the step error");
+    CHECK(g->import_failed && g->import_dirty && resync_calls == 0, "recorded, not yet reported");
+    pump_captured(f.h, line, sizeof(line));
+    CHECK(!g->import_failed && resync_calls == 1, "the pump reports it once and asks for an image");
+    CHECK(strstr(line, "store changed, waiting for an image") != NULL, "dirty log text");
+    host_snap_import_pump(f.h);
+    CHECK(resync_calls == 1, "not again");
+    CHECK(host_apply(g, 1, 1, NULL, 0) == EFS_ERR_BUSY, "applies refused");
+    fixture_free(&f);
+}
+
+/* K119 (d): the core refuses the install although the store is at the image. */
+static void test_failed_install_stays_dirty(void)
+{
+    struct fixture f;
+    struct host_group *g;
+    char line[1024];
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "queued");
+    host_snap_import_pass(f.h);
+    imported_calls = 0;
+    resync_calls = 0;
+    imported_rc = EFS_ERR_INVAL;
+    pump_captured(f.h, line, sizeof(line));
+    imported_rc = EFS_OK;
+    CHECK(imported_calls == 1 && converged(&f), "the store is at the image");
+    CHECK(g->import_dirty && mark_present(&f, 0), "dirty, mark kept");
+    CHECK(host_apply(g, 1, 1, NULL, 0) == EFS_ERR_BUSY && snap_import_pending(f.h, g),
+          "applies refused, veto on");
+    CHECK(resync_calls == 1, "one resync");
+    CHECK(strstr(line, "not installed: store changed, waiting for an image") != NULL, "log text");
+    fixture_free(&f);
+}
+
+/* K119 (e): the durable mark. */
+static void test_durable_mark(void)
+{
+    struct fixture f;
+    struct host_group *g;
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = eventfd(0, EFD_NONBLOCK);
+    CHECK(f.h->pump_efd >= 0, "eventfd");
+    /* a failed mark write leaves the import unstarted and the store untouched */
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "queued");
+    host_snap_import_pass(f.h);
+    sync_calls = 0;
+    sync_fail_at = 1;
+    resync_calls = 0;
+    step_calls = 0;
+    host_snap_import_pump(f.h);
+    sync_fail_at = 0;
+    CHECK(step_calls == 0 && !converged(&f) && !mark_present(&f, 0) && !g->import_dirty,
+          "mark write failed: no step, store untouched, no mark");
+    CHECK(g->import_state == SNAP_IMP_IDLE && !g->import_failed, "import dropped, failure reported");
+    host_snap_import_pump(f.h);
+    CHECK(resync_calls == 0 && host_apply(g, 1, 1, NULL, 0) == EFS_OK,
+          "cleared: no resync, applies accepted");
+    /* the mark is present after the first step, absent after the install */
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "queued again");
+    host_snap_import_pass(f.h);
+    step_progress_left = 1;
+    imported_calls = 0;
+    host_snap_import_pump(f.h);
+    CHECK(mark_present(&f, 0) && g->import_dirty && !imported_calls, "mark present after the first step");
+    pump_until_installed(&f, 64);
+    CHECK(imported_calls == 1 && converged(&f) && !mark_present(&f, 0) && !g->import_dirty &&
+          !snap_import_pending(f.h, g), "mark and flag gone after the install");
+    /* restart with the mark in the store: dirty, one resync, a new image repairs it */
+    {
+        uint8_t key[7], one = 1;
+
+        host_import_mark_key(0, key);
+        CHECK(efs_kv_put(f.h->kv, key, sizeof(key), &one, 1) == EFS_OK, "plant the mark");
+    }
+    resync_calls = 0;
+    CHECK(snap_import_mark_load(f.h, g) == EFS_OK, "load");
+    CHECK(g->import_dirty && resync_calls == 1 && snap_import_pending(f.h, g) &&
+          host_apply(g, 1, 1, NULL, 0) == EFS_ERR_BUSY, "restart: dirty, one resync, applies refused");
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "an image is accepted");
+    host_snap_import_pass(f.h);
+    imported_calls = 0;
+    pump_until_installed(&f, 64);
+    CHECK(imported_calls == 1 && !mark_present(&f, 0) && !g->import_dirty &&
+          host_apply(g, 1, 1, NULL, 0) == EFS_OK, "the completed import clears mark and flag");
+    close(f.h->pump_efd);
+    fixture_free(&f);
+}
+
+/* K119: the leader's retry of the closing chunk completes the import; the
+ * pump then confirms the core's install (applied index) before the mark goes. */
+static void test_retry_completion_settles(uint64_t applied, int expect_clear)
+{
+    struct fixture f;
+    struct host_group *g;
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    resync_calls = 0;
+    CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
+    CHECK(g->import_dirty && mark_present(&f, 0), "still marked until the install is confirmed");
+    stub_applied = applied;
+    host_snap_import_pump(f.h);
+    stub_applied = 0;
+    CHECK(expect_clear ? (!g->import_dirty && !mark_present(&f, 0) && resync_calls == 0)
+                       : (g->import_dirty && mark_present(&f, 0) && resync_calls == 1),
+          "settled by the core's applied index");
+    host_snap_import_pump(f.h);
+    CHECK(resync_calls == (expect_clear ? 0 : 1), "once");
     fixture_free(&f);
 }
 
@@ -361,6 +556,12 @@ int main(void)
     test_kv_busy_does_not_spin_the_pump();
     test_hard_error_requests_resync();
     test_pre_write_failure_clears();
+    test_final_sync_failure_is_dirty();
+    test_retry_step_error_is_reported_by_pump();
+    test_failed_install_stays_dirty();
+    test_durable_mark();
+    test_retry_completion_settles(INCL, 1);
+    test_retry_completion_settles(INCL - 1, 0);
     test_queued_import_dropped(INCL, EFS_RAFT_FOLLOWER, 1);
     test_queued_import_dropped(INCL + 5, EFS_RAFT_FOLLOWER, 1);
     test_queued_import_dropped(INCL - 1, EFS_RAFT_LEADER, 1);
