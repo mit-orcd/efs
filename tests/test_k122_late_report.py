@@ -14,7 +14,9 @@ file is read again for every request, so the test arms two holds one after the o
      ADMITTED on the server. This replaces the 250 ms race window by an event, no sleep.
   3. The held first REPORT copy is released and its dispatch awaited; then the held SETTLE is released.
   4. The file is read through a fresh mount. RESULT A (reproduced): the old bytes. RESULT B: the new bytes stand.
-Usage: test_k122_late_report.py [control]   (K122_KEEP=1 keeps the run directory)"""
+Modes (argument): none = the above; control = the settle runs before the late copy; two = the newer object comes from a
+second client (another mount on node 2) and T1 is never settled (client A is stuck); delta = the first object is a span
+([0,4096) of an existing chunk) and the newer one a whole-chunk image; two-delta = both. (K122_KEEP=1 keeps the run dir.)"""
 import os, signal, subprocess, sys, tempfile, threading
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -22,7 +24,11 @@ import k33_daemons as k  # noqa: E402
 
 root = Path(__file__).resolve().parents[1]
 HOLD_NODE, MOUNT_NODE = 3, 1
-control = sys.argv[1:] == ['control']  # settle T1 before the late copy runs: the newer object must stand
+mode = sys.argv[1] if len(sys.argv) > 1 else 'same'
+assert mode in ('same', 'control', 'two', 'delta', 'two-delta'), mode
+control = mode == 'control'  # settle T1 before the late copy runs: the newer object must stand
+two, delta = mode in ('two', 'two-delta'), mode in ('delta', 'two-delta')
+SP = 4096  # the span of a delta write
 CS = 128 * 1024  # EFS_DEFAULT_CHUNK_SIZE: a write of exactly one aligned chunk is a whole-chunk overwrite
 
 
@@ -57,18 +63,26 @@ def main():
         k.place_leaders(c, 3, groups=(0, 2), timeout=15)
         m = k.Mount(c, MOUNT_NODE, 'mnt')
         f = m.path / 'f'
+        fb = (k.Mount(c, 2, 'mntb').path / 'f') if two else f  # client B
         old, new = b'A' * CS, b'B' * CS
-
-        def writer(data, res):
+        def writer(data, res, path=None):
             try:
-                fd = os.open(f, os.O_WRONLY | os.O_CREAT, 0o644)
+                fd = os.open(path or f, os.O_WRONLY | os.O_CREAT, 0o644)
                 try:
-                    os.write(fd, data)
+                    os.pwrite(fd, data, 0)
                 finally:
                     os.close(fd)  # the flush and the REPORT run here
                 res['rc'] = 'ok'
             except OSError as e:
                 res['rc'] = f'errno {e.errno}'
+
+        if delta:  # client A first writes the base chunk; its next write is a span
+            base = {}
+            t = threading.Thread(target=lambda: writer(old, base))
+            t.start()
+            t.join(timeout=60 * k.SLOW)
+            assert not t.is_alive() and base['rc'] == 'ok', f'base write: {base}'
+            old = b'X' * SP
 
         # 1. hold the first REPORT and every repeat of it, so that the client's close fails
         rpat = r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % L['report']
@@ -90,20 +104,29 @@ def main():
         assert not t.is_alive(), 'the first close did not return'
         print(f"first write+close returned: {r1['rc']}; {held} REPORT copies held", flush=True)
         reader = os.open(fifo_r, os.O_WRONLY)  # held until the late copies are to run
-        # 2. rewrite the chunk; hold the settle of T1
-        hold.write_text(f"{L['mkfs']} 1 {L['settle']} {fifo_s}\n")
+        # 2. rewrite the chunk (client B in the two modes); same client: hold the settle of T1, two clients: T1 is never
+        # settled because client A does not know a newer object exists
+        if two:
+            hold.unlink()
+        else:
+            hold.write_text(f"{L['mkfs']} 1 {L['settle']} {fifo_s}\n")
         r2 = {}
-        t = threading.Thread(target=writer, args=(new, r2))
+        t = threading.Thread(target=writer, args=(new, r2, fb))
         t.start()
-        c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % L['mkfs'])
+        if not two:
+            c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % L['mkfs'])
         t.join(timeout=60 * k.SLOW)
         assert not t.is_alive() and r2['rc'] == 'ok', f'rewrite: {r2}'
         mid = k.Mount(c, MOUNT_NODE, 'mid')
         before = (mid.path / 'f').read_bytes()
         print(f"second write+close ok; fresh mount before the late copy reads {before[:1]!r}*{len(before)}", flush=True)
+        assert before == new, 'the newer object is not visible before the late copy'
+
 
         # 3. the late first copy runs while T1 is still ADMITTED; then the settle. 'control': the settle first
         def release_settle():
+            if two:
+                return
             fd = os.open(fifo_s, os.O_WRONLY)
             os.close(fd)
             c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % L['mkfs'])
@@ -121,7 +144,7 @@ def main():
         # 4. read back through fresh mounts
         m2 = k.Mount(c, HOLD_NODE, 'fresh')
         after = (m2.path / 'f').read_bytes()
-        kind = 'NEW' if after == new else 'OLD' if after == old else 'MIX'
+        kind = 'NEW' if after == new else 'OLD' if after == old or after == old + new[SP:] else 'MIX'
         print(f"fresh mount after the late copy reads {after[:1]!r}*{len(after)} -> {kind}", flush=True)
         result = kind
         assert after == new, f'K122 REPRODUCED: the file reads {kind} bytes after the late first REPORT'

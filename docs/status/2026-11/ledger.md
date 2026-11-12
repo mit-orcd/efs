@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K122 late REPORT, phase 1b: two clients and delta](ledger/20261112-001-k122-late-report.md): **Nov 12 (Task GB): whole-chunk overwrite REPRODUCED from two clients (3 of 3: client B's acknowledged bytes replaced by A's older object; nothing bounds how long A's ticket stays ADMITTED), delta records NOT reproduced live (0 of 6, host `span-base` guard); only a server-side stamp guard closes the two-client case, K122 stays OPEN, blocks alpha: yes.**
 - [K122 late REPORT, phase 1](ledger/20261111-016-k122-late-report.md): **REPRODUCED, Nov 11 (Task GB), K122 stays OPEN, blocks alpha: yes**
 - [Wave 84 merge](ledger/20261111-015-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 11 (gate at `07bab2095`)**
 - [Task V4 read-proof ownership design](ledger/20261111-014-read-proof-ownership.md): **design only, no code moved**
