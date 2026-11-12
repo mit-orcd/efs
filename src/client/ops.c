@@ -1726,6 +1726,31 @@ int efs_client_truncate(efs_ino_t ino, uint64_t size)
     return EFS_OK;
 }
 
+/* K126: the victim tuple a destructive namespace request names (UNLINK: the
+ * inode `name` points to; RENAME: the inode at the destination name). Used
+ * from this client's own knowledge when it has it (a LOOKUP, GETATTR, CREATE
+ * or truncate reply with no lane-moving RPC of ours since), otherwise one
+ * LOOKUP. `fresh` skips the local knowledge: the server just refused ours.
+ * Absent name = zeros. */
+static int victim_observe(efs_ino_t parent, const char *name, int fresh,
+                          struct efs_victim *v)
+{
+    if (!fresh) {
+        struct efs_inode li;
+        int lrc;
+
+        efs_client_lock_dir(parent);
+        pthread_mutex_lock(&g_client.idx_mu);
+        lrc = efs_export_lookup(&g_client.export, parent, name, &li);
+        pthread_mutex_unlock(&g_client.idx_mu);
+        efs_client_unlock_dir(parent);
+        if (lrc == 0 &&
+            efs_client_victim_known(li.ino, S_ISREG(li.mode) && li.nlink <= 1, v))
+            return EFS_OK;
+    }
+    return efs_client_victim_lookup(parent, name, v);
+}
+
 int efs_client_rename_at(efs_ino_t ino, efs_ino_t old_parent, const char *old_name,
                          efs_ino_t new_parent, const char *new_name)
 {
@@ -1748,10 +1773,26 @@ int efs_client_rename_at(efs_ino_t ino, efs_ino_t old_parent, const char *old_na
                         (uint64_t)ts.tv_nsec / 1000000ull + 8000ull;
     if (previous && previous < deadline) deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
+    struct efs_victim vic;
+    int have_vic = 0, fresh_vic = 0;
     for (t = 0; t < 8; t++) {
         if (efs_client_rpc_past_deadline()) break;
-        rc = efs_client_rpc_rename_at(g_client.export_id, old_parent, old_name,
-                                      new_parent, new_name, &out);
+        /* K126: the destination victim is named in the request. A refusal
+         * (it moved) looks again at once and resends under a new identity,
+         * inside the same deadline and try budget; no pause. */
+        if (!have_vic) {
+            rc = victim_observe(new_parent, new_name, fresh_vic, &vic);
+            have_vic = rc == EFS_OK;
+        }
+        if (have_vic) {
+            rc = efs_client_rpc_rename_at(g_client.export_id, old_parent, old_name,
+                                          new_parent, new_name, &vic, &out);
+            if (rc == EFS_ERR_STALE) {
+                have_vic = 0;
+                fresh_vic = 1;
+                continue;
+            }
+        }
         if (rc != EFS_ERR_BUSY && rc != EFS_ERR_NET &&
             rc != EFS_ERR_NO_QUORUM)
             break;
@@ -1861,7 +1902,22 @@ int efs_client_unlink(efs_ino_t parent, const char *name, bool is_dir)
     if (victim_ino)
         efs_client_stage_pin(victim_ino);
     /* Phase 2b: unlink on the primary; dual-apply removes the local entry. */
-    int rc = efs_client_rpc_unlink(g_client.export_id, parent, name, is_dir);
+    /* K126: name the victim; on a refusal (it moved) look again and resend
+     * under a new identity until the caller's deadline. */
+    struct efs_victim vic;
+    int fresh_vic = 0, rc;
+    for (;;) {
+        if (lrc == 0 && !fresh_vic &&
+            efs_client_victim_known(victim_ino, S_ISREG(ino.mode) && ino.nlink <= 1, &vic))
+            rc = EFS_OK;
+        else
+            rc = efs_client_victim_lookup(parent, name, &vic);
+        if (rc == EFS_OK)
+            rc = efs_client_rpc_unlink(g_client.export_id, parent, name, is_dir, &vic);
+        if (rc != EFS_ERR_STALE || efs_client_rpc_past_deadline())
+            break;
+        fresh_vic = 1;
+    }
     efs_client_rpc_set_deadline_ms(previous);
     if (rc != EFS_OK) {
         if (victim_ino)

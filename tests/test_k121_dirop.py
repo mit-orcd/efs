@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""K121 step 4: does a directory operation whose caller got an error get applied later over newer acknowledged data?
+"""K121 step 4 / K126: is a directory operation whose caller got an error applied later over newer acknowledged data?
 
-UNWIRED determination test (not in any Makefile target): it fails by design while the answer is "yes".
-Optional second argument `single`: no member is stopped (K126 phase 1, question e: is one stuck request enough?).
+Wired in test-long since K126 (UNLINK and RENAME name the victim they destroy; the late copy is refused). Exit 1 on RESULT A.
+Optional second argument `single`: no member is stopped (K126 phase 1, question e: is one stuck request enough? It is not:
+the repeats succeed on another member and the caller gets its answer, so that run asserts NOTRUN-ORDER and fails by design).
 Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), one mount on node 1, leaders on node 3. Argument:
   Node 3 (holding) and node 2 are stopped (SIGSTOP) until the call returns, so its repeats cannot be answered (as the
   `stopped` mode of test_k121_late_truncate.py).

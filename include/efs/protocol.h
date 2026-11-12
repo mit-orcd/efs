@@ -1164,6 +1164,11 @@ struct efs_msg_query_stats_reply {
 /* Session refusals (K5): EFS_ERR_FENCED / EFS_ERR_UNREGISTERED. */
 #define EFS_INODE_RPC_FENCED    14
 #define EFS_INODE_RPC_UNREGISTERED 15
+/* K126: an UNLINK/RENAME named a victim that has since changed. Nothing was
+ * proposed and no receipt exists. Distinct from STALE, which the client
+ * retries under the same identity (a lost txn race); this one needs a new
+ * look at the victim first. */
+#define EFS_INODE_RPC_MOVED     16
 /* FLOCK-specific terminal verdicts. Keep transient authority/proposal BUSY
  * retryable; never turn an uncontended grant into EAGAIN. High free values. */
 #define EFS_INODE_RPC_LOCK_LIMIT 253
@@ -1240,11 +1245,25 @@ struct efs_msg_inode_readdir {
     char after_name[EFS_MAX_NAME];
 };
 
+/* K126: what the caller observed of the inode a name points to and the
+ * request would destroy (UNLINK: the unlinked inode; RENAME: the inode at
+ * the destination name, if any). All zero = "the caller saw no victim". The
+ * executing member refuses the request (EFS_ERR_STALE, no effect, no
+ * receipt) when the name now points elsewhere (ino, generation) or, for a
+ * regular file with one link, when the inode's revision moved. Directories
+ * and files with several links are compared by (ino, generation) only. */
+struct efs_victim {
+    uint64_t ino;
+    uint64_t generation;
+    uint64_t revision;
+};
+
 struct efs_msg_inode_unlink {
     efs_export_id_t export_id;
     efs_ino_t parent;
     char name[EFS_MAX_NAME];
     uint8_t is_dir;
+    struct efs_victim victim;
 };
 
 struct efs_msg_inode_reply {
@@ -1362,6 +1381,7 @@ struct efs_msg_inode_rename_at {
     char old_name[EFS_MAX_NAME];
     efs_ino_t new_parent;
     char new_name[EFS_MAX_NAME];
+    struct efs_victim victim; /* the inode at new_name, or zero */
 };
 
 /* Phase 2b: setattr mask bits — which fields to apply. */

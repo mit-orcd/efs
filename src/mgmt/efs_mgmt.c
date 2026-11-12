@@ -2235,6 +2235,30 @@ static int cmd_raft_getattr(int argc, char **argv)
     return 0;
 }
 
+/* Tests: EFS_MGMT_OPID_FILE pins the operation identity. The first run
+ * writes the suffix it was given; a run that finds the file sends that one,
+ * i.e. repeats the same request. */
+static void mgmt_opid_pin(uint8_t *suffix)
+{
+    const char *path = getenv("EFS_MGMT_OPID_FILE");
+    FILE *f;
+
+    if (!path)
+        return;
+    f = fopen(path, "rb");
+    if (f) {
+        if (fread(suffix, 1, EFS_OPID_WIRE_LEN, f) != EFS_OPID_WIRE_LEN)
+            fprintf(stderr, "short opid file %s\n", path);
+        fclose(f);
+        return;
+    }
+    f = fopen(path, "wb");
+    if (f) {
+        fwrite(suffix, 1, EFS_OPID_WIRE_LEN, f);
+        fclose(f);
+    }
+}
+
 static int cmd_raft_lookup(int argc, char **argv)
 {
     char host[64];
@@ -2276,10 +2300,12 @@ static int cmd_raft_lookup(int argc, char **argv)
     close(fd);
     r = reply;
     printf("raft-lookup status=%u primary=%u parent=%llu name=%s ino=%llu "
-           "mode=0%o nlink=%u\n",
+           "mode=0%o nlink=%u generation=%llu revision=%llu\n",
            r->status, r->primary_id,
            (unsigned long long)req.parent, req.name,
-           (unsigned long long)r->inode.ino, r->inode.mode, r->inode.nlink);
+           (unsigned long long)r->inode.ino, r->inode.mode, r->inode.nlink,
+           (unsigned long long)r->inode.generation,
+           (unsigned long long)r->inode.revision);
     free(reply);
     return 0;
 }
@@ -2316,6 +2342,7 @@ static int cmd_raft_create(int argc, char **argv)
     memcpy(wire, &req, sizeof(req));
     if (mgmt_identify(host, port, -1, wire + sizeof(req), NULL) != EFS_OK)
         return 1;
+    mgmt_opid_pin(wire + sizeof(req));
     fd = efs_connect_declared(host, port);
     if (fd < 0) {
         fprintf(stderr, "Cannot connect to %s:%u\n", host, port);
@@ -2648,6 +2675,66 @@ static int cmd_raft_fcntl(int argc, char **argv)
     return cmd_raft_lock_op(argc, argv, EFS_FLOCK_FCNTL, "fcntl");
 }
 
+/* K126: a raw UNLINK/RENAME names the inode it destroys. Look the name up
+ * first (zeros = absent) so the operator's command keeps meaning "this name,
+ * as it is now". */
+static int mgmt_victim(const char *host, uint16_t port, efs_ino_t parent,
+                       const char *name, struct efs_victim *v)
+{
+    struct efs_msg_inode_lookup lq;
+    struct efs_msg_inode_reply *r;
+    uint8_t reply_type;
+    void *reply = NULL;
+    uint32_t reply_len = 0;
+    int fd, ok;
+
+    memset(v, 0, sizeof(*v));
+    {   /* tests: EFS_MGMT_VICTIM=ino,generation,revision names the tuple */
+        const char *ov = getenv("EFS_MGMT_VICTIM");
+        unsigned long long a = 0, b = 0, c = 0;
+
+        if (ov) {
+            if (sscanf(ov, "%llu,%llu,%llu", &a, &b, &c) != 3)
+                return 1;
+            v->ino = a;
+            v->generation = b;
+            v->revision = c;
+            return 0;
+        }
+    }
+    memset(&lq, 0, sizeof(lq));
+    lq.parent = parent;
+    strncpy(lq.name, name, sizeof(lq.name) - 1);
+    fd = efs_connect_declared(host, port);
+    if (fd < 0) {
+        fprintf(stderr, "Cannot connect to %s:%u\n", host, port);
+        return 1;
+    }
+    efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
+    efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
+    ok = send_recv(fd, EFS_MSG_INODE_LOOKUP, &lq, sizeof(lq), &reply_type,
+                   &reply, &reply_len) == 0 &&
+         reply_type == EFS_MSG_INODE_LOOKUP_REPLY && reply_len == sizeof(*r);
+    close(fd);
+    if (!ok) {
+        free(reply);
+        fprintf(stderr, "Failed to look up %s for its victim\n", name);
+        return 1;
+    }
+    r = reply;
+    if (r->status == EFS_INODE_RPC_OK) {
+        v->ino = r->inode.ino;
+        v->generation = r->inode.generation;
+        v->revision = S_ISREG(r->inode.mode) ? r->inode.revision : 0;
+    } else if (r->status != EFS_INODE_RPC_NOT_FOUND) {
+        free(reply);
+        fprintf(stderr, "Lookup of %s for its victim failed: status=%u\n", name, r->status);
+        return 1;
+    }
+    free(reply);
+    return 0;
+}
+
 static int cmd_raft_unlink(int argc, char **argv)
 {
     char host[64];
@@ -2670,11 +2757,14 @@ static int cmd_raft_unlink(int argc, char **argv)
     memset(&req, 0, sizeof(req));
     req.parent = (efs_ino_t)strtoull(argv[1], NULL, 0);
     strncpy(req.name, argv[2], sizeof(req.name) - 1);
+    if (mgmt_victim(host, port, req.parent, req.name, &req.victim) != 0)
+        return 1;
     /* K5: every raw mutation names a session (see mgmt_identify). */
     uint8_t wire[sizeof(req) + EFS_OPID_WIRE_LEN];
     memcpy(wire, &req, sizeof(req));
     if (mgmt_identify(host, port, -1, wire + sizeof(req), NULL) != EFS_OK)
         return 1;
+    mgmt_opid_pin(wire + sizeof(req));
     fd = efs_connect_declared(host, port);
     if (fd < 0) {
         fprintf(stderr, "Cannot connect to %s:%u\n", host, port);
@@ -2725,11 +2815,14 @@ static int cmd_raft_rmdir(int argc, char **argv)
     req.parent = (efs_ino_t)strtoull(argv[1], NULL, 0);
     strncpy(req.name, argv[2], sizeof(req.name) - 1);
     req.is_dir = 1;
+    if (mgmt_victim(host, port, req.parent, req.name, &req.victim) != 0)
+        return 1;
     /* K5: every raw mutation names a session (see mgmt_identify). */
     uint8_t wire[sizeof(req) + EFS_OPID_WIRE_LEN];
     memcpy(wire, &req, sizeof(req));
     if (mgmt_identify(host, port, -1, wire + sizeof(req), NULL) != EFS_OK)
         return 1;
+    mgmt_opid_pin(wire + sizeof(req));
     fd = efs_connect_declared(host, port);
     if (fd < 0) {
         fprintf(stderr, "Cannot connect to %s:%u\n", host, port);
@@ -2785,6 +2878,7 @@ static int cmd_raft_link(int argc, char **argv)
     memcpy(wire, &req, sizeof(req));
     if (mgmt_identify(host, port, -1, wire + sizeof(req), NULL) != EFS_OK)
         return 1;
+    mgmt_opid_pin(wire + sizeof(req));
     fd = efs_connect_declared(host, port);
     if (fd < 0) {
         fprintf(stderr, "Cannot connect to %s:%u\n", host, port);
@@ -2909,11 +3003,14 @@ static int cmd_raft_rename(int argc, char **argv)
     strncpy(req.old_name, argv[2], sizeof(req.old_name) - 1);
     req.new_parent = (efs_ino_t)strtoull(argv[3], NULL, 0);
     strncpy(req.new_name, argv[4], sizeof(req.new_name) - 1);
+    if (mgmt_victim(host, port, req.new_parent, req.new_name, &req.victim) != 0)
+        return 1;
     /* K5: every raw mutation names a session (see mgmt_identify). */
     uint8_t wire[sizeof(req) + EFS_OPID_WIRE_LEN];
     memcpy(wire, &req, sizeof(req));
     if (mgmt_identify(host, port, -1, wire + sizeof(req), NULL) != EFS_OK)
         return 1;
+    mgmt_opid_pin(wire + sizeof(req));
     fd = efs_connect_declared(host, port);
     if (fd < 0) {
         fprintf(stderr, "Cannot connect to %s:%u\n", host, port);
