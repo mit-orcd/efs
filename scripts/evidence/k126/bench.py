@@ -23,7 +23,7 @@ def prof(mount):
     """cumulative (lookup, getattr, unlink, calls) from the last RPC-PROF line of the mount log."""
     last = None
     for line in mount.text().splitlines():
-        if line.startswith('RPC-PROF'):
+        if 'RPC-PROF' in line:
             last = line
     if not last:
         return None
