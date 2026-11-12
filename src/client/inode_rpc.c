@@ -1309,9 +1309,16 @@ static struct { efs_ino_t ino; uint64_t gen, rev; uint32_t epoch; } g_vic[VIC_SL
 static uint32_t g_vic_epoch[VIC_SLOTS];
 static pthread_mutex_t g_vic_mu = PTHREAD_MUTEX_INITIALIZER;
 
+/* The low 12 bits of an inode number are its shard: the files of one
+ * directory share them, so hash the whole number. */
+static uint32_t vic_slot(efs_ino_t ino)
+{
+    return (uint32_t)(((uint64_t)ino * 0x9E3779B97F4A7C15ull) >> 54);
+}
+
 static void vic_mut(efs_ino_t ino)
 {
-    __atomic_fetch_add(&g_vic_epoch[ino % VIC_SLOTS], 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_vic_epoch[vic_slot(ino)], 1, __ATOMIC_RELAXED);
 }
 
 static void vic_note(const struct efs_inode *in)
@@ -1320,7 +1327,7 @@ static void vic_note(const struct efs_inode *in)
 
     if (!in || !in->ino || !in->generation)
         return;
-    slot = (uint32_t)(in->ino % VIC_SLOTS);
+    slot = vic_slot(in->ino);
     pthread_mutex_lock(&g_vic_mu);
     g_vic[slot].ino = in->ino;
     g_vic[slot].gen = in->generation;
@@ -1333,7 +1340,7 @@ static void vic_note(const struct efs_inode *in)
  * regular file's revision must be known; other inodes need only (ino, gen). */
 int efs_client_victim_known(efs_ino_t ino, int regular, struct efs_victim *v)
 {
-    uint32_t slot = (uint32_t)(ino % VIC_SLOTS);
+    uint32_t slot = vic_slot(ino);
     int ok;
 
     pthread_mutex_lock(&g_vic_mu);
