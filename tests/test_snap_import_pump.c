@@ -440,6 +440,12 @@ static void test_failed_install_stays_dirty(void)
     fixture_free(&f);
 }
 
+static int bad_get(void *ctx, const uint8_t *key, uint32_t klen, uint8_t *val, uint32_t *vlen)
+{
+    (void)ctx;(void)key;(void)klen;(void)val;(void)vlen;
+    return EFS_ERR_IO;
+}
+
 /* K119 (e): the durable mark. */
 static void test_durable_mark(void)
 {
@@ -484,6 +490,19 @@ static void test_durable_mark(void)
     CHECK(mark_at_imported == 1, "the mark is still present when the core installs");
     CHECK(imported_calls == 1 && converged(&f) && !mark_present(&f, 0) && !g->import_dirty &&
           !snap_import_pending(f.h, g), "mark and flag gone after the install");
+    /* an unreadable mark counts as present (fail closed) */
+    {
+        struct efs_kv_ops bad = *f.h->kv->ops;
+        const struct efs_kv_ops *good = f.h->kv->ops;
+
+        bad.get = bad_get;
+        f.h->kv->ops = &bad;
+        resync_calls = 0;
+        CHECK(snap_import_mark_load(f.h, g) == EFS_OK && g->import_dirty && resync_calls == 1,
+              "unreadable mark: dirty, one resync");
+        f.h->kv->ops = good;
+        __atomic_store_n(&g->import_dirty, 0, __ATOMIC_RELEASE);
+    }
     /* restart with the mark in the store: dirty, one resync, a new image repairs it */
     {
         uint8_t key[7], one = 1;
