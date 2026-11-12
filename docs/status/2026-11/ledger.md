@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K106 halt round 4: session, lease-edge and degraded-mark exchanges cut, send-first option not built (Task GG)](ledger/20261112-029-k106-halt-fsync.md): **PARTIAL, K106 stays OPEN, blocks alpha: yes**
 - [Wave 88 merge](ledger/20261112-028-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (gate at `f44f8bfea`)**
 - [K110 idle appender (Task GH follow-up)](ledger/20261112-025-idle-appender.md): **reproduced without faults or kills (Nov 12, intel1, TCP, diagnosis only): a client that stops appending and keeps its `O_APPEND` descriptor open leaves up to 31 reservations OPEN, and the other client's appends return `EIO` after 25.8 s each until the owner fsyncs or closes (20 of 20 refused; fsync or close releases at once; no self-release within 120 s)**
 - [K110 combined-2k stall (Task GH follow-up)](ledger/20261112-022-k110-combined-stall.md): **not a regression: the settled `combined-2k` stall is `--settle-before-fsync` holding the peer writer's append reservation open**
