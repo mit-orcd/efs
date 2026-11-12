@@ -161,7 +161,7 @@ Historical October 22 legend (retained):
 | K35 | fsync returns EIO while any storage member is down (F22) | availability / durability contract, alpha blocker | VERIFY | unstated | [K035](k/K035.md) |
 | K36 | Store stays recovery uncertain after an unclean stop; fsync EIO (F23) | durability / availability, alpha blocker | VERIFY | unstated | [K036](k/K036.md) |
 | K37 | Packed segment with a missing fragment is never re-protected | durability, alpha blocker | VERIFY | unstated | [K037](k/K037.md) |
-| K38 | ior hard shared-file write returns EIO after a STALE REPORT (W161) | data correctness / error resolution, alpha blocker | VERIFY | yes | [K038](k/K038.md) |
+| K38 | ior hard shared-file write returns EIO after a STALE REPORT (W161) | data correctness / error resolution, alpha blocker | OPEN | yes | [K038](k/K038.md) |
 | K39 | write and fsync return EIO with one member down on a 4-member cluster | data path / availability with one member down, alpha blocker | VERIFY | unstated | [K039](k/K039.md) |
 | K40 | Two FUSE clients writing one shared file get EIO from unit BUSY (W162) | data path / publication unit ABORT, alpha blocker | VERIFY | unstated | [K040](k/K040.md) |
 | K41 | Packer writes a segment degraded to a member stopped 27 s earlier | single-loss durability of acknowledged small files, alpha blocker candidate | VERIFY | unstated | [K041](k/K041.md) |
@@ -242,7 +242,7 @@ Historical October 22 legend (retained):
 | K116 | After a restart older folded L0 values win over a newer flush | kv / LSM manifest order at load | FIXED | no | [K116](k/K116.md) |
 | K117 | Recovery ledger sweep removed the temp file of a seal in progress | server / recovery sweep (K36) | FIXED | no | [K117](k/K117.md) |
 | K118 | Local fragment rebuild skipped the degraded-mark check and retire mark | server / rebuild onto the rebuilding node (rest of K61) | VERIFY | no | [K118](k/K118.md) |
-| K119 | A failed snapshot import blocks the member until a leader sends an image | server / Raft snapshot import, failed state | OPEN | no | [K119](k/K119.md) |
+| K119 | A failed snapshot import blocks the member until a leader sends an image | server / Raft snapshot import, failed state | FIXED | no | [K119](k/K119.md) |
 | K120 | A blocking FLOCK that is sent again queues a second waiter | client, metadata / file locks under retry | OPEN | no | [K120](k/K120.md) |
 | K121 | A mutation the caller gave up on can still be applied later | client, metadata / late execution after a failed retry | OPEN | yes | [K121](k/K121.md) |
 | K122 | A late REPORT copy can publish a superseded object over a newer one | client, metadata / publication under retry | OPEN | yes | [K122](k/K122.md) |
@@ -250,8 +250,11 @@ Historical October 22 legend (retained):
 | K124 | TSan: unsynchronized retire counters (finisher against recovery thread) | data race on statistics counters (TSan lane) | FIXED | no | [K124](k/K124.md) |
 | K125 | fsync in a member outage is EIO although the missing slot was rebuilt | durability proof / fsync availability across member restarts | OPEN | no | [K125](k/K125.md) |
 | K126 | An UNLINK or RENAME the caller gave up on is applied later | client, metadata / late execution after a failed retry | OPEN | yes | [K126](k/K126.md) |
+| K127 | A dirty member at the image's own index is not repaired by that image | server / Raft snapshot import, failed state | OPEN | no | [K127](k/K127.md) |
+| K128 | utimens on a file under write returns EIO and stalls the writer | metadata / transaction under concurrent publication | OPEN | yes | [K128](k/K128.md) |
+| K129 | An idle appender with its file open makes other clients' appends fail | client, metadata / append reservation across clients | OPEN | yes | [K129](k/K129.md) |
 
-Current counts: 47 FIXED / 21 VERIFIED / 40 VERIFY / 3 CLOSED / 4 DECIDED / 11 OPEN (126 rows).
+Current counts: 48 FIXED / 21 VERIFIED / 39 VERIFY / 3 CLOSED / 4 DECIDED / 14 OPEN (129 rows).
 <!-- K-REGISTER:END -->
 
 

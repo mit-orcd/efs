@@ -4,11 +4,23 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K110 idle appender (Task GH follow-up)](ledger/20261112-025-idle-appender.md): **reproduced without faults or kills (Nov 12, intel1, TCP, diagnosis only): a client that stops appending and keeps its `O_APPEND` descriptor open leaves up to 31 reservations OPEN, and the other client's appends return `EIO` after 25.8 s each until the owner fsyncs or closes (20 of 20 refused; fsync or close releases at once; no self-release within 120 s)**
+- [K110 combined-2k stall (Task GH follow-up)](ledger/20261112-022-k110-combined-stall.md): **not a regression: the settled `combined-2k` stall is `--settle-before-fsync` holding the peer writer's append reservation open**
+- [K106 halt round 3: early end after every harvest, abandoned mark, 30 s create traced (Task GG)](ledger/20261112-021-k106-halt-fsync.md): **PARTIAL, K106 stays OPEN, blocks alpha: yes**
+- [K119: a failed snapshot import ends in a state the member can leave (Task GE)](ledger/20261112-020-k119-failed-import-clears.md): **round 5**
 - [K121 and K126 rows after the review](ledger/20261112-019-alpha-1.0-2plus1-checklist.md): **Nov 12, rows only, no code: K121 is reproduced on devel (7 of 7 in three orders) and its partial fix is held back; K126 new and OPEN, blocks alpha: yes (a late UNLINK or RENAME)**
+- [K121 late truncate](ledger/20261112-018-k121-late-truncate.md): **PARTLY FIXED: refused in the live-client, overwrite, fenced and session orders; OPEN for a copy checked on a non-leader and forwarded unchecked (reproduced 3 of 3), the proposed-then-late-commit window, the unflushed write and UNLINK/RENAME; blocks alpha: yes, coordinator to rule**
+- [K110 settled rerun (Task GH follow-up)](ledger/20261112-017-k110-settled-rerun.md): **`sigkill-8k` settled PASS 6 of 6 (3 TCP, 3 RDMA: final `fsync` 0, integrity exact, no counted REPORT retry); `combined-2k` did not finish in 6 of 6 runs (about 100 of 400 records per writer after 600 s, one run 133 to 136 after 3,350 s), so the K110 gate stays OPEN and the stall is a harness interaction (see the 022 entry)**
+- [K119: a failed snapshot import ends in a state the member can leave (Task GE)](ledger/20261112-015-k119-failed-import-clears.md): **round 4**
+- [K106 halt round 2: early exit fixed, conn pool kept, 30-run count (Task GG)](ledger/20261112-014-k106-halt-fsync.md): **PARTIAL, K106 stays OPEN, blocks alpha: yes**
 - [Wave 87 merge](ledger/20261112-013-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (documentation only, no product code; `ca0b343b2`)**
+- [K119: a failed snapshot import ends in a state the member can leave (Task GE)](ledger/20261112-011-k119-failed-import-clears.md): **round 3**
+- [K119: a failed snapshot import ends in a state the member can leave (Task GE)](ledger/20261112-008-k119-failed-import-clears.md): **fix, durable import mark and unit tests committed on a task branch, lanes pass on nuc; a failure before any store write is cleared without a resync, a failure after the mark keeps applies off across a restart; no live run**
+- [K119: a failed snapshot import ends in a state the member can leave (Task GE)](ledger/20261112-007-k119-failed-import-clears.md): **fix and unit tests committed on a task branch (unmerged); failure before any store write is cleared, a failure after batches keeps applies off; no live run**
 - [Wave 86 merge](ledger/20261112-006-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (gate at `76d7874f6`)**
 - [K114 fix 3: directory creates on the dual path join the cut](ledger/20261112-005-k114-fix3-dual-path.md): **fix, Nov 12 (Task GC follow-up), K114 stays OPEN**
 - [K110 on RDMA: kill-mode final fsync EIO diagnosed (Task GH)](ledger/20261112-004-k110-rdma-kill.md): **DIAGNOSED, no product change: the final fsync fails with EIO when it lands inside the last killed member's outage or recovery fence, on TCP as on RDMA (H1, K111 and RDMA-only all rejected); K110 and K111 rows not edited**
+- [K106 halt: why fsync and close fail when a member halts (Task GG)](ledger/20261112-003-k106-halt-fsync.md): **PARTIAL, K106 stays OPEN, blocks alpha: yes; two causes found and fixed, two remain**
 - [Wave 85 merge](ledger/20261112-002-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (gate at `183f699da`)**
 - [Stage 1 batch R: owed distinct-host and RDMA gates of six K rows (Task GD)](ledger/20261112-001-batch-r-rdma-reruns.md): **K42, K112, K15, K43 and K110-on-TCP PASS; K106 FAIL (0 of 3 on TCP and on RDMA) and K110-on-RDMA FAIL (3 of 6); nothing fixed or diagnosed, the four-hour K43 soak not run**
 - [K114 fix 2: read-only receive sites join the cut](ledger/20261111-017-k114-fix2-read-sites.md): **fix, Nov 11 (Task GC), K114 stays OPEN**
