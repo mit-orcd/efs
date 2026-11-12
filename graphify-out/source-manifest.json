@@ -338,8 +338,13 @@
     "scripts/evidence/task-gh/fsync_vs_outage.py": 1,
     "scripts/evidence/task-gh/gh_runs.sh": 1,
     "scripts/evidence/task-gh/gh_settled.sh": 1,
+    "scripts/evidence/task-gh/idle_appender.py": 3,
+    "scripts/evidence/task-gh/stall_build.sh": 2,
+    "scripts/evidence/task-gh/stall_isolate.sh": 2,
+    "scripts/evidence/task-gh/stall_run.sh": 3,
     "scripts/evidence/task-gh/summarize.py": 1,
     "scripts/evidence/task-gh/timeline.py": 1,
+    "scripts/evidence/task-gh/tmp_busy_debug.py": 2,
     "scripts/evidence/task-i/task_i_alloc_probe.c": 7,
     "scripts/evidence/task-i/task_i_allocator_after.sh": 8,
     "scripts/evidence/task-i/task_i_amd.sh": 9,
@@ -1975,8 +1980,13 @@
     "scripts/evidence/task-gh/fsync_vs_outage.py": "875caa5a74bd5ecfc27b4a31be6af6649a59758960af020e4821ff2aee5e859e",
     "scripts/evidence/task-gh/gh_runs.sh": "6f755fa18898203a90596006e7ebfd4fbb8b9547d25f775e158372f25477aeee",
     "scripts/evidence/task-gh/gh_settled.sh": "c27a4758bc0ab0f192f5c5280d84108f6bd20e4f1124e50fa3555a5cc6f9ea64",
+    "scripts/evidence/task-gh/idle_appender.py": "75592120961db12c9327dc318bca6f11cb68489e6ebd0164f47e802da68c5016",
+    "scripts/evidence/task-gh/stall_build.sh": "fc1f9d9b5a870f5c087f207c1532f024c0c04bd621d4238ce484cbcda3d68d2f",
+    "scripts/evidence/task-gh/stall_isolate.sh": "c2fe4cc75cf125b2e10b83fc25e5a589c38d96266d0581ce8ad937c030f3aa2f",
+    "scripts/evidence/task-gh/stall_run.sh": "f1cc28952458cd25754dbbee44ceb3194d1400446c4746255f453e2365ebb0d6",
     "scripts/evidence/task-gh/summarize.py": "2a8d6381be9b888aeb8fc36b7de374579e10a3a79bf3de54cb2d3ce15a9fbbd1",
     "scripts/evidence/task-gh/timeline.py": "9a499ffdb48e6f0f2c21ea6573823421093d9b59247de0ef35115a01924fc373",
+    "scripts/evidence/task-gh/tmp_busy_debug.py": "c698754aab37f67494da11e7bf159650b1c43b573871c0b54e80695021604701",
     "scripts/evidence/task-i/task_i_alloc_probe.c": "0652220360368676d604c530cabb0364c96c173d47a41d2018e991a77eb437a1",
     "scripts/evidence/task-i/task_i_allocator_after.sh": "fd6f0b47a4c842829772b38af4b99ec654c5c75f6cb26f4098b1e693f4ee89f4",
     "scripts/evidence/task-i/task_i_amd.sh": "e5beb4d3d261b7878e8fafe2f55ce766a14c50a0d2e2e4dcbb3b02eae1f6e4de",
@@ -2338,7 +2348,7 @@
     "tests/live/a11_revoke_timing.py": "2175f389ac597954772249d4b9f2b6db996d492fdb63dcc21f139db9b2a3a128",
     "tests/live/amd-enable-soft-roce.sh": "69f3dcd7aa3769b1d61a04cb833efe95e5b6e6d9d478957cb19c72bbaea7250f",
     "tests/live/append_burst.py": "84ef83ce1386ea1f7cea4ff437404db5924e2158100849a6511977dcddffef50",
-    "tests/live/append_failover.py": "14b7ba7f3cb479de352eff3291233e5f41265833b29d84c39a43edc54f0d24a4",
+    "tests/live/append_failover.py": "247b4779edee67cfad731fb1db5cb40335f5e14bf8ca57b79be0b19aea589e0d",
     "tests/live/append_loaded.py": "054425621b8eb9d5ed9583e758f1de4b7b2c07bd3e6e23eda0997677b2840da2",
     "tests/live/append_oracle.py": "761ed6fb52c4b1ef076a02ab90ea06668d991aede68e624dd092d06fe07ed80f",
     "tests/live/append_oracle_cluster.sh": "c7cfad1e0dcecff6a52d8c6872d8c21386688597104eca606de54265470ee386",
@@ -3245,10 +3255,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 1916
+    "calls": 1921
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "c0e5fa28a02745a8f7385a14d9cb5789c39a4566"
+  "source_commit": "4f95684a0a48f4936bb24527bdc9e4f8d80344b7"
 }

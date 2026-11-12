@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K110 idle appender (Task GH follow-up)](ledger/20261112-025-idle-appender.md): **reproduced without faults or kills (Nov 12, intel1, TCP, diagnosis only): a client that stops appending and keeps its `O_APPEND` descriptor open leaves up to 31 reservations OPEN, and the other client's appends return `EIO` after 25.8 s each until the owner fsyncs or closes (20 of 20 refused; fsync or close releases at once; no self-release within 120 s)**
 - [K110 combined-2k stall (Task GH follow-up)](ledger/20261112-022-k110-combined-stall.md): **not a regression: the settled `combined-2k` stall is `--settle-before-fsync` holding the peer writer's append reservation open**
 - [K110 settled rerun (Task GH follow-up)](ledger/20261112-017-k110-settled-rerun.md): **`sigkill-8k` settled PASS 6 of 6 (3 TCP, 3 RDMA: final `fsync` 0, integrity exact, no counted REPORT retry); `combined-2k` did not finish in 6 of 6 runs (about 100 of 400 records per writer after 600 s, one run 133 to 136 after 3,350 s), so the K110 gate stays OPEN and the stall is a harness interaction (see the 022 entry)**
 - [Wave 87 merge](ledger/20261112-013-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (documentation only, no product code; `ca0b343b2`)**
