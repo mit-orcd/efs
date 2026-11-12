@@ -6,7 +6,7 @@
 # Per-writer progress is sampled from the progress files every 30 s into progress.tsv. Processes left over are stopped by pid.
 set -u
 tree=$1; run=$2; cap=$3; extra=$4; label=${5:-combined}
-A=$HOME/efs-artifacts/taskGH-20261112-stall; W=$HOME/efs-taskGH/$tree; S=$W/src; F=$W/faults
+A=${GH_ART:-$HOME/efs-artifacts/taskGH-20261112-stall}; W=$HOME/efs-taskGH/$tree; S=$W/src; F=$W/faults
 name=$tree-$label-$run; T=$HOME/efs-taskGH/tmp/$name; mkdir -p $T $A/$name; export TMPDIR=$T EFS_TRANSPORT=tcp S F T
 case $label in
  sigkill*) cmd="python3 tests/live/append_failover.py --root $T/run --port 19500 --rel $S --records 8000 --writers 4 --failover kill --interval 4 --first-event 3 --down 5 $extra";;
