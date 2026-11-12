@@ -12,10 +12,13 @@ and cleanup instructions. Keep reusable reproduction scripts; do not commit
 raw logs, traces, profiler recordings, generated payloads or runtime stores.
 External capture locations and hashes may be recorded in the summary.
 
-Existing raw files below are historical and awaiting summary/reproduction
-migration. Their presence is not permission to add further raw captures.
-Remove historical evidence only after preserving its conclusions and enough
-instructions to reproduce the relevant release gate or unresolved finding.
+Raw captures previously committed here are preserved at
+`archive/raw-evidence-20261021`; devel keeps summaries and reproduction recipes.
+Read an archive reference with `git show archive/raw-evidence-20261021:<path>`.
+Not every external capture was committed: an absent archive path is still an
+evidence gap, not a passing gate. Do not restore bulk captures to devel.
+The older cleanup entries below describe their own checkpoints, not the
+current contents of this tree.
 
 Oct 6 2026 cleanup removed two uncited older POSIX2 runs, an unused server-perf
 attempt, three superseded W23 setup attempts, and the W50 pass-3 leader logs and

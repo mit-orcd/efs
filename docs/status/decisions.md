@@ -1,4 +1,4 @@
-# Decisions — taken and pending (register D1–D50)
+# Decisions — taken and pending (register)
 
 **October 15 reconciliation:** [Review of stale claims and remaining gates](2026-10/open-item-reconciliation-20261015.md). Read these annotations before treating dated implementation descriptions as current tasks. No new global acceptance or deployment is implied.
 
@@ -11,7 +11,7 @@ items before implementation. ASK rows remain unresolved design choices.**
 
 ---
 
-#### Decisions — taken and pending (register D1–D50)
+#### Decisions — taken and pending (register)
 
 Each row is a choice the spec did not make. A row marked **decided**
 was accepted by the user and is now part of the design; implement it
@@ -28,6 +28,10 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+## D51 — test hosts limited to eight; no fcstor hosts for new sessions (user, Nov 12)
+
+The user's words: "for new sessions we no longer use fcstorNNN, our test nodes are limited to amd, xorinox, nuc, intel1, intel2, node9900, node9901, fstor007". One run was in progress on fcstor012 when this was said (Task GH, the settled K110 kill rerun); asked whether to stop it, the user answered "Let it finish". Consequences, the coordinator's reading: [D47](#d47--test-storage-on-the-fcstor-hosts-any-data1nn-cleaned-up-user-nov-10) no longer applies to new work; the live-cluster bans on the fcstor hosts stay (their stores and mounts are still not ours to touch). Not decided here: where the runs planned on the fcstor pool go, namely the D46 cells on fcstor007 to 011 over TCP and RDMA, the distinct-host halted-member rerun owed by K106 (it used five fcstor hosts), and the 6- and 9-member runs of [D48](#d48--alpha-10-cluster-sizes-3-6-and-9-ior-throughput-must-rise-with-the-member-count-user-nov-10). Of the eight hosts only fstor007 is known to have RDMA adapters, and node9901 carries the live orcd-mini daemons. Host notes: [test hosts](../how-it-works/test-hosts.md).
 
 ## D50 — K32 moves to Stage 3 (user, Nov 10)
 

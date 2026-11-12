@@ -3,7 +3,11 @@
 **User-directed release scope, October 22, 2026. Status: OPEN; no release
 candidate or topology acceptance recorded by this checklist.**
 
-**Current state (Nov 2):** source: devel at the latest wave gate (`99fb88ea7`, wave 52, [November ledger](2026-11/ledger.md)). Verdict: OPEN; no release candidate or topology acceptance recorded. Remaining failures: the open and VERIFY rows of section K (blocks-alpha flag per row; K88 is FIXED, blocks alpha: no). Active run: none claimed here; see [in-flight.md](in-flight.md) and the [Stage 1 matrix](stage1-acceptance-matrix-20261030.md). Next action: run the matrix's acceptance campaign, then close K rows against their named gates.
+**Current state (Nov 12 documentation review, devel `01b5591dc`):** OPEN.
+The former candidate `9bb50fe79` is superseded; scoped results remain tied to
+the source that ran. Use the generated K register below for current states
+and blocking flags, and the [acceptance matrix](stage1-acceptance-matrix-20261030.md)
+for required reruns. No active process is asserted by this checklist.
 
 Phase 1 finishes and qualifies the existing **two data fragments plus one parity
 fragment** architecture at every supported cluster size. Completion is the
@@ -17,10 +21,10 @@ This is release sequencing, not a claim that the final D36 design is implemented
 No tag, merge, push, deployment or data deletion is performed by this document.
 
 **Decision (October 22):** the user keeps >4-node clusters in alpha 1.0;
-2+2 and broader metadata distribution follow alpha 1.0. The four-node cap is
-therefore alpha work (K28/W151), a prerequisite of A3.
+2+2 and broader metadata distribution follow alpha 1.0. The former four-node cap was removed by K28/W151; acceptance of the
+supported topologies remains required by A3.
 
-**Review (October 22, devel `165689c06`):**
+**Historical review (October 22, devel `165689c06`):**
 [plan and code review](2026-10/alpha-1.0-plan-review-20261022.md). Main finding: the
 code caps a cluster at four nodes (`EFS_MAX_NODES`, voter sets, placement,
 client hint checks), so the >4-node column needs an implementation item or a
@@ -225,11 +229,11 @@ Historical October 22 legend (retained):
 | K103 | Task FB (found while diagnosing K38, Nov 10) | performance / Raft read path | FIXED | no | [K103](k/K103.md) |
 | K104 | Wave 70 merge gate (Nov 10, node9900, `b4bafedae`) | availability with one member unresponsive | FIXED | no | [K104](k/K104.md) |
 | K105 | Packer read error on a fresh small file fails D4 (cause inferred) | packer / small-file read, possibly data availability | VERIFY | no | [K105](k/K105.md) |
-| K106 | Request in flight to a halted member waits the 30 s transport timeout | availability with one member unresponsive | VERIFY | yes | [K106](k/K106.md) |
+| K106 | Request in flight to a halted member waits the 30 s transport timeout | availability with one member unresponsive | OPEN | yes | [K106](k/K106.md) |
 | K107 | Wave 72 merge (Nov 10, amd, TSan lane) | server / Raft host view, TSan lane | FIXED | no | [K107](k/K107.md) |
 | K108 | Snapshot import holds the whole key diff in memory (13.41 GiB peak) | server / resource bound | VERIFY | yes | [K108](k/K108.md) |
 | K109 | A stalled member's storage-fence error fails every clean unmount | server, client / clean stop with one member slow | VERIFY | yes | [K109](k/K109.md) |
-| K110 | fsync returns EIO after sequential SIGKILLs of members | durability proof / fsync availability across member restarts | VERIFY | yes | [K110](k/K110.md) |
+| K110 | fsync returns EIO after sequential SIGKILLs of members | durability proof / fsync availability across member restarts | OPEN | yes | [K110](k/K110.md) |
 | K111 | fsync stays EIO for good after a second kill inside a barrier window | durability proof / fsync availability across member restarts | OPEN | no | [K111](k/K111.md) |
 | K112 | One of three RDMA stop loops refused 20 of 20 clean stops (20 s budget) | clean stop on a healthy cluster / transaction retry | VERIFY | yes | [K112](k/K112.md) |
 | K113 | Snapshot rejoin never completes under sustained load (import restarts) | server / Raft snapshot rejoin under load | VERIFY | yes | [K113](k/K113.md) |
@@ -242,9 +246,12 @@ Historical October 22 legend (retained):
 | K120 | A blocking FLOCK that is sent again queues a second waiter | client, metadata / file locks under retry | OPEN | no | [K120](k/K120.md) |
 | K121 | A mutation the caller gave up on can still be applied later | client, metadata / late execution after a failed retry | OPEN | yes | [K121](k/K121.md) |
 | K122 | A late REPORT copy can publish a superseded object over a newer one | client, metadata / publication under retry | OPEN | yes | [K122](k/K122.md) |
-| K123 | TSan lane: packer moves none of the refused files after a member returns | test lane / packer after a member returns (TSan only) | OPEN | no | [K123](k/K123.md) |
+| K123 | TSan lane: packer moves none of the refused files after a member returns | test lane / packer after a member returns (TSan only) | FIXED | no | [K123](k/K123.md) |
+| K124 | TSan: unsynchronized retire counters (finisher against recovery thread) | data race on statistics counters (TSan lane) | FIXED | no | [K124](k/K124.md) |
+| K125 | fsync in a member outage is EIO although the missing slot was rebuilt | durability proof / fsync availability across member restarts | OPEN | no | [K125](k/K125.md) |
+| K126 | An UNLINK or RENAME the caller gave up on is applied later | client, metadata / late execution after a failed retry | OPEN | yes | [K126](k/K126.md) |
 
-Current counts: 45 FIXED / 21 VERIFIED / 42 VERIFY / 3 CLOSED / 4 DECIDED / 8 OPEN (123 rows).
+Current counts: 47 FIXED / 21 VERIFIED / 40 VERIFY / 3 CLOSED / 4 DECIDED / 11 OPEN (126 rows).
 <!-- K-REGISTER:END -->
 
 

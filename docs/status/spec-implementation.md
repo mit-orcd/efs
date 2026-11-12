@@ -1,5 +1,12 @@
 # Specification and public implementation — Oct 7 review
 
+**Historical audit, not current implementation status.** The inspected builds
+and reconciliation dates below are retained as evidence. For today's behavior
+use the [alpha guide](../using/alpha-1.0-guide.md); for unresolved defects and
+owed qualification use the [K register](alpha-1.0-2plus1-checklist.md) and
+[acceptance matrix](stage1-acceptance-matrix-20261030.md). Do not reopen an old
+implementation task solely from a row in this table.
+
 **October 15 reconciliation:** [Review of stale claims and remaining gates](2026-10/open-item-reconciliation-20261015.md). Read these annotations before treating dated implementation descriptions as current tasks. No new global acceptance or deployment is implied.
 
 [Queue](README.md) · [Decisions](decisions.md) ·

@@ -5,12 +5,21 @@
 ## Recent evidence and remaining acceptance
 
 - [K119: a failed snapshot import ends in a state the member can leave (Task GE)](ledger/20261112-020-k119-failed-import-clears.md): **round 5**
+- [K121 and K126 rows after the review](ledger/20261112-019-alpha-1.0-2plus1-checklist.md): **Nov 12, rows only, no code: K121 is reproduced on devel (7 of 7 in three orders) and its partial fix is held back; K126 new and OPEN, blocks alpha: yes (a late UNLINK or RENAME)**
 - [K119: a failed snapshot import ends in a state the member can leave (Task GE)](ledger/20261112-015-k119-failed-import-clears.md): **round 4**
+- [Wave 87 merge](ledger/20261112-013-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (documentation only, no product code; `ca0b343b2`)**
 - [K119: a failed snapshot import ends in a state the member can leave (Task GE)](ledger/20261112-011-k119-failed-import-clears.md): **round 3**
 - [K119: a failed snapshot import ends in a state the member can leave (Task GE)](ledger/20261112-008-k119-failed-import-clears.md): **fix, durable import mark and unit tests committed on a task branch, lanes pass on nuc; a failure before any store write is cleared without a resync, a failure after the mark keeps applies off across a restart; no live run**
 - [K119: a failed snapshot import ends in a state the member can leave (Task GE)](ledger/20261112-007-k119-failed-import-clears.md): **fix and unit tests committed on a task branch (unmerged); failure before any store write is cleared, a failure after batches keeps applies off; no live run**
+- [Wave 86 merge](ledger/20261112-006-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (gate at `76d7874f6`)**
+- [K114 fix 3: directory creates on the dual path join the cut](ledger/20261112-005-k114-fix3-dual-path.md): **fix, Nov 12 (Task GC follow-up), K114 stays OPEN**
+- [K110 on RDMA: kill-mode final fsync EIO diagnosed (Task GH)](ledger/20261112-004-k110-rdma-kill.md): **DIAGNOSED, no product change: the final fsync fails with EIO when it lands inside the last killed member's outage or recovery fence, on TCP as on RDMA (H1, K111 and RDMA-only all rejected); K110 and K111 rows not edited**
+- [Wave 85 merge](ledger/20261112-002-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (gate at `183f699da`)**
+- [Stage 1 batch R: owed distinct-host and RDMA gates of six K rows (Task GD)](ledger/20261112-001-batch-r-rdma-reruns.md): **K42, K112, K15, K43 and K110-on-TCP PASS; K106 FAIL (0 of 3 on TCP and on RDMA) and K110-on-RDMA FAIL (3 of 6); nothing fixed or diagnosed, the four-hour K43 soak not run**
+- [K114 fix 2: read-only receive sites join the cut](ledger/20261111-017-k114-fix2-read-sites.md): **fix, Nov 11 (Task GC), K114 stays OPEN**
+- [K123 TSan packer after return](ledger/20261111-016-k123-tsan-packer-after-return.md): **fix, Nov 11 (Task GF): both signatures were test races, fixed in the test; 60 of 60 runs pass on amd (8 of 60 failed before); no product defect; K123 row to be updated by the coordinator**
 - [Wave 84 merge](ledger/20261111-015-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 11 (gate at `07bab2095`)**
-- [Task V4 read-proof ownership design](ledger/20261111-014-read-proof-ownership.md): **design only, no code moved**
+- [Task V4 read-proof ownership](ledger/20261111-014-read-proof-ownership.md): **stage B done**
 - [Wave 83 merge](ledger/20261111-013-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 11 (gate at `ddf3a5d22`)**
 - [Group view ownership Task V6](ledger/20261111-012-group-view-contract-split.md): **branch claude/task-v6-group-view-contract-70fa8b, not merged, Nov 11**
 - [Question routes](ledger/20261111-011-question-routes.md): **Task V7, Nov 11:**

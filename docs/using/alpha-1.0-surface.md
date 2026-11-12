@@ -1,17 +1,11 @@
 # Alpha 1.0 — supported surface and effective settings (draft)
 
-**Draft for user approval, October 24, 2026, audited through `e7e72e267` (waves 9–22); checklist
-items S1 and S4 of the [alpha 1.0 checklist](../status/alpha-1.0-2plus1-checklist.md#s-stage-2-functional-scope).
-Checked against current source and merged evidence
-([round 3 audit](../status/2026-10/docs-audit-20261027.md)); live execution on the Mac
-is NOTRUN because the Linux build fails there. The October 25 binary audit
-is historical evidence, not a fresh qualification. `tests/test_cli_docs.py`
-(`make test`) keeps this page and the CLI help in step.** "In" marks a surface the alpha
-release supports and qualifies; "out" marks one the release does not
-support, with the reason. Rows marked *proposed* are this draft's
-recommendation and wait for the user; the others follow a recorded
-decision. A surface marked out may still exist in the binaries; using it is
-outside the alpha support claim.
+This reference lists the commands and settings intended for alpha 1.0.
+**In** means part of the release scope, not that qualification is complete;
+**out** means unsupported in alpha. Rows marked *proposed* still await a
+decision. An unsupported command may still exist in the binaries.
+
+For setup and everyday use, start with the [user guide](alpha-1.0-guide.md).
 
 [Alpha guide](alpha-1.0-guide.md) · [POSIX subset](alpha-1.0-posix.md) ·
 [Release notes draft](../release-notes/alpha-1.0.md) ·
@@ -188,3 +182,11 @@ control socket for `efs-fuse --stop`; `settings` is one more command on it
 `.efs` is enabled and is read by the same user who mounted.
 
 Removed settings (A6, `docs/how-it-works/settings.md`) such as `EFS_FEATURES_TTL_MS`, `EFS_QUERY_CATALOG_MIB`, `EFS_GC_DISABLE` and `EFS_KV_COMPACT_DIE` are not settings any more: efsd and efs-fuse stop with a message naming one that is still set.
+
+## Qualification and history
+
+Current acceptance and unresolved defects are tracked in the
+[release checklist](../status/alpha-1.0-2plus1-checklist.md).
+The [October source audit](../status/2026-10/docs-audit-20261027.md) and
+[earlier live audit](../status/2026-10/docs-audit-20261025.md) apply to their
+recorded builds. Documentation edits do not rerun those gates.
