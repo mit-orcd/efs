@@ -159,6 +159,8 @@ def main():
         if MODE != 'unflushed':
             print(f'server log: {refused.group(0) if refused else "no truncate refusal line"}', flush=True)
         res = 'B' if got == want and (refused or MODE == 'unflushed') else 'A'
+        if res == 'A' and got == want:
+            res = 'D'   # data intact: only the apply-side check refused; the handler-side refusal is missing
         if MODE == 'unflushed':
             # a truncate that ran first and then the write is a valid order; so is an fsync error; a silent mix is not
             after = b'A' * 50000 + b'\0' * 150000 + b'Z' * 60000
@@ -169,7 +171,7 @@ def main():
             else:
                 res = 'A'
         print(f'step 6: after the late copy: size {sz} (was {len(want)}), bytes equal: {got == want}', flush=True)
-        print(f'K121 late truncate: RESULT {res} ' + {'B': '(late copy refused, or the fsync failed)', 'C': '(late copy APPLIED after its error: it cut bytes 50000-200000; the unflushed write survived)'}.get(res, '(REPRODUCED: acknowledged data lost)'), flush=True)
+        print(f'K121 late truncate: RESULT {res} ' + {'B': '(late copy refused, or the fsync failed)', 'D': '(data intact, but the handler-side refusal line is missing: the entry was proposed and refused at apply)', 'C': '(late copy APPLIED after its error: it cut bytes 50000-200000; the unflushed write survived)'}.get(res, '(REPRODUCED: acknowledged data lost)'), flush=True)
     finally:
         for p in c.procs.values():
             if p.poll() is None:
