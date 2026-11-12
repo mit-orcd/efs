@@ -291,6 +291,21 @@ static void test_encoding(void)
     efs_kv_mem_free(f.kv);
 }
 
+/* K121 round 3: the lane value keeps seq in bytes 24..31 (rows.c unpack_lane). */
+static uint64_t lane_seq(const struct fixture *f, uint8_t lane)
+{
+    uint8_t k[EFS_KV_KEY_MAX], v[256];
+    uint32_t kl = 0, vl = sizeof(v);
+    uint64_t seq = 0;
+
+    if (efs_kv_key_lane(efs_kv_lane_shard(f->ino, lane), f->ino, f->row.generation, lane, k,
+                        &kl) != EFS_OK || efs_kv_get(f->kv, k, kl, v, &vl) != EFS_OK || vl < 32)
+        return 0;
+    for (int i = 0; i < 8; i++)
+        seq = (seq << 8) | v[24 + i];
+    return seq;
+}
+
 static void test_commit(void)
 {
     struct fixture f;
@@ -302,6 +317,7 @@ static void test_commit(void)
     struct efs_txn_pending_rec recs[8];
     uint32_t n = 0;
     int moved = -1;
+    uint64_t seq0, seq1;
 
     setup(&f);
     cc.kv = f.kv;
@@ -379,8 +395,11 @@ static void test_commit(void)
           "committed and unresolved: BUSY, never the old mapping");
 
     /* 4. resolve, lane first: a reader of the unresolved one stays BUSY */
+    seq0 = lane_seq(&f, 0);
+    seq1 = lane_seq(&f, 1);
     CHECK(efs_meta_apply_txn_resolve(f.kv, &t, f.lsh1, EFS_TXN_COMMIT) == EFS_OK,
           "resolve lane 1");
+    CHECK(lane_seq(&f, 1) > seq1, "K121: a staged publication's RESOLVE bumps its lane seq (lane 1)");
     CHECK(gen_of(&f, 1) == G(1, 0xB1) && gen_of(&f, 0) == G(0, 0xA0), "lane 1 applied");
     CHECK(efs_meta_pub_stage_peek(f.kv, f.ino, f.row.generation, 1, NULL, NULL) ==
               EFS_ERR_NOT_FOUND, "its stage left in the same batch");
@@ -390,6 +409,7 @@ static void test_commit(void)
     CHECK(efs_meta_apply_txn_resolve(f.kv, &t, f.ish, EFS_TXN_COMMIT) == EFS_OK,
           "resolve inode shard");
     CHECK(gen_of(&f, 0) == G(0, 0xA1), "chunk 0 applied");
+    CHECK(lane_seq(&f, 0) > seq0, "K121: a staged publication's RESOLVE bumps its lane seq (lane 0)");
     CHECK(efs_meta_apply_txn_resolve(f.kv, &t, f.ish, EFS_TXN_COMMIT) == EFS_OK &&
           efs_meta_apply_txn_resolve(f.kv, &t, f.lsh1, EFS_TXN_COMMIT) == EFS_OK &&
           gen_of(&f, 0) == G(0, 0xA1) && gen_of(&f, 1) == G(1, 0xB1), "re-RESOLVE is idempotent");
