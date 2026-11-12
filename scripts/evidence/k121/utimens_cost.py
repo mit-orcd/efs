@@ -34,12 +34,12 @@ def stats(v):
             'max_ms': round(max(v), 2)}
 
 
-def make_file(base, n):
-    f = base / f'f{n}'
+def make_file(base, n, name='f', size=4096):
+    f = base / f'{name}{n}'
     fd = os.open(f, os.O_CREAT | os.O_RDWR, 0o644)
     try:
         for i in range(n):
-            os.pwrite(fd, bytes([65 + i % 26]) * 4096, i * CS)
+            os.pwrite(fd, bytes([65 + i % 26]) * size, i * CS)
         os.fsync(fd)
     finally:
         os.close(fd)
@@ -115,7 +115,11 @@ def writer(path, n, stop, res):
             res['ops'] += 1
             i += 1
     finally:
-        os.close(fd)
+        try:
+            os.close(fd)
+        except OSError as e:
+            res['errors'] += 1
+            res['first_error'] = res['first_error'] or repr(e)
 
 
 def busy_n(m, probe):
@@ -169,8 +173,13 @@ def main():
         for n in lanes:
             result['c'][n] = entries(c, 3, 10, files[n])
             print(f'c lanes={n}: {result["c"][n]}', flush=True)
+        # The writer's file is created and filled by the writer's own mount (a second client overwriting chunks that
+        # another mount wrote is a separate K122-class failure: report-stale, EIO, with no utimens running).
         for n in (x for x in (8, 64) if x in files):
-            wp = m2.path / 'd' / f'f{n}'
+            wf = make_file(m2.path / 'd', n, 'w', CS)
+            wp = wf
+            f1 = m1.path / 'd' / wf.name
+            files[('w', n)] = f1
             row = {}
             for label in ('with_utimens', 'alone'):   # the writer alone runs as long as the loop took
                 stop, res = threading.Event(), {}
@@ -180,7 +189,7 @@ def main():
                 th.start()
                 if label == 'with_utimens':
                     err = {}
-                    row['utimens_during_writer'] = stats(utimens_loop(files[n], a.calls, err) or [0.0])
+                    row['utimens_during_writer'] = stats(utimens_loop(files[('w', n)], a.calls, err) or [0.0])
                     row['utimens_errors'] = err or {'count': 0}
                 else:
                     stop.wait(row['with_utimens']['wall_s'])
