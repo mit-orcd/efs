@@ -21,7 +21,8 @@ There the data must be the caller's (a truncate that ran first and then the writ
 `session`: as `fenced`, but nothing is written after the remount, so the state the caller observed is unchanged
 and only the session check can refuse the held copy. It asserts the file content and that NOTHING WAS PROPOSED for the
 held copy: the commit index of both groups on the leader (node 3) read before the release and twice after the held
-copy is dispatched (mgmt reads, each a process start) does not move. Mutants (round 3, amd): handler-side `host_sess_gate`
+copy is dispatched (mgmt reads, each a process start) does not move, or, when it moved, the handler's refusal line is
+in the server log (an unrelated entry can commit in that window). Mutants (round 3, amd): handler-side `host_sess_gate`
 removed fails it on the commit-index assert (the file stays intact, the apply-side check refuses the proposed entry);
 the apply-side check removed does not fail it (RESULT B: the handler refuses first), and the apply-side check is covered by
 the unit case `test_k121_session_at_apply` and the source assert in `tests/test_k121_recapture.py`; both removed cuts the file.
@@ -180,7 +181,10 @@ def main():
         if MODE != 'unflushed':
             print(f'server log: {refused.group(0) if refused else "no truncate refusal line"}', flush=True)
         if MODE == 'session':
-            proposed = len(set(commits)) != 1
+            # An unrelated entry (session, lease, background work) can commit in the same window and move the
+            # index (seen on nuc, wave 88: [71, 72, 72] with the handler's refusal line present), so a moved
+            # index alone is not a proposal of the held copy: D needs the index moved AND no handler refusal.
+            proposed = len(set(commits)) != 1 and not refused
             res = ('B' if not proposed else 'D') if got == want else 'A'
         else:
             res = 'B' if got == want and (refused or MODE == 'unflushed') else 'A'
