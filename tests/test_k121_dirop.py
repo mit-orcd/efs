@@ -2,6 +2,7 @@
 """K121 step 4: does a directory operation whose caller got an error get applied later over newer acknowledged data?
 
 UNWIRED determination test (not in any Makefile target): it fails by design while the answer is "yes".
+Optional second argument `single`: no member is stopped (K126 phase 1, question e: is one stuck request enough?).
 Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), one mount on node 1, leaders on node 3. Argument:
   Node 3 (holding) and node 2 are stopped (SIGSTOP) until the call returns, so its repeats cannot be answered (as the
   `stopped` mode of test_k121_late_truncate.py).
@@ -20,6 +21,7 @@ root = Path(__file__).resolve().parents[1]
 HOLD_NODE, MOUNT_NODE = 3, 1
 MODE = sys.argv[1] if len(sys.argv) > 1 else 'unlink'
 assert MODE in ('unlink', 'rename'), MODE
+SINGLE = len(sys.argv) > 2 and sys.argv[2] == 'single'   # K126 phase 1 (e): no member is stopped, only the first copy is held
 
 
 def msg_type(work):
@@ -72,14 +74,16 @@ def main():
         c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=')
         # the repeats must fail too (a healthy member answers the repeat and the caller gets its answer):
         # node 3 (holding) and node 2 are stopped until the caller's own deadline passes
-        c.procs[HOLD_NODE].send_signal(signal.SIGSTOP)
-        c.procs[2].send_signal(signal.SIGSTOP)
+        if not SINGLE:
+            c.procs[HOLD_NODE].send_signal(signal.SIGSTOP)
+            c.procs[2].send_signal(signal.SIGSTOP)
         try:
             t.join(timeout=120 * k.SLOW)
             assert not t.is_alive(), 'the operation did not return'
         finally:
-            c.procs[2].send_signal(signal.SIGCONT)
-            c.procs[HOLD_NODE].send_signal(signal.SIGCONT)
+            if not SINGLE:
+                c.procs[2].send_signal(signal.SIGCONT)
+                c.procs[HOLD_NODE].send_signal(signal.SIGCONT)
         k.place_leaders(c, HOLD_NODE, groups=(0, 2), timeout=60)
         print(f'step 3: {MODE} returned {r}', flush=True)
         assert 'error' in r, f'the operation succeeded ({r}): order not produced'
