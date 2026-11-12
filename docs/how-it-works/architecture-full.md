@@ -1649,7 +1649,7 @@ One row per active effort; the linked page states the exact source, verdict, rem
 | Alpha 1.0 Stage 1 acceptance | OPEN. Prior candidate `9bb50fe79` is superseded; its scoped passes and failures remain evidence for that build. Batch R on `60c9fcdad` failed the halted-member gate (K106); its K110 failure was a missing settle flag in the run, and the settled rerun is owed. No new candidate is qualified. | [Acceptance matrix](../status/stage1-acceptance-matrix-20261030.md), [batch R](../status/2026-11/batch-r-rdma-reruns-20261111.md), [K110 diagnosis](../status/2026-11/k110-rdma-kill-20261112.md) |
 | Alpha 1.0 known defects | OPEN. Current counts, blocking flags and owed gates live in the generated register; do not duplicate them here. | [K register](../status/alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope), [row format](../status/k/README.md) |
 | W123 crash recovery | Not accepted. The last recorded runtime and performance evidence is dated; it is not a live process inventory. Standalone ports do not qualify or merge the whole feature. | [W123 state and dated checkpoint](../status/w123-current.md) |
-| W171 less context per change | In progress. PUT-window, group-view and read-proof owners are extracted; reader trials remain mixed. | [Structure plan](../status/2026-11/structure-plan-20261102.md), [reader trials](../status/2026-11/reader-trials-20261111.md), [read-proof owner](../status/2026-11/read-proof-ownership-20261111.md) |
+| W171 less context per change | In progress. PUT-window, group-view and read-proof owners are extracted; all three focused tasks and clean-source Linux `test-all` pass within recorded host limits. PUT completion is simplified; reader trials remain mixed. | [Structure plan](../status/2026-11/structure-plan-20261102.md), [reader trials](../status/2026-11/reader-trials-20261111.md), [read-proof owner](../status/2026-11/read-proof-ownership-20261111.md), [three-task validation](../status/2026-11/structure-validation-20261112.md) |
 
 ### Maintaining this index
 
@@ -13101,6 +13101,10 @@ fails on any dangling relative Markdown link.
   Link/name checks do not prove behavioral claims: check those against the
   owner code and relevant tests. New pages must replace missing context, not
   add another review transcript that every contributor has to read.
+
+For a practical check of component boundaries, use the three
+[structure validation tasks](structure-validation.md); record all reading,
+including tests and review corrections, before claiming reduced context.
 
 
 ## Appendix 15 — Verification — simulator & code→signal cycle
