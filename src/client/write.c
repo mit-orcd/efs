@@ -3422,7 +3422,10 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
 
     /* Poll for replies; return as soon as we have ≥2 acks so one dead peer
      * cannot serialize a full SO_RCVTIMEO wait. */
-    int early = 0; /* K106: the replies still owed can no longer make 2 acknowledgements */
+    /* K106: sent_n fragments went out in this attempt, acks0 acknowledgements came from earlier attempts. */
+    int early = 0, sent_n = 0, acks0 = acks;
+    for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
+        sent_n += pending[i];
     while (acks < 2 && (int64_t)report_clock_ms() < deadline_ms) {
         /* Harvest replies that are already here (RDMA CQE / readable fd).
          * Quick (non-spinning) checks: a full-budget spin per conn per
@@ -3465,13 +3468,15 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
         if (acks >= 2)
             break;
 
-        /* Two refusals (BUSY while a lane group changes leader, stale, full) leave one possible
-         * acknowledgement: waiting for the third member, which may be halted, cannot end the
-         * attempt better than ending it now. The caller retries after its pause. */
+        /* K106: replies received in this attempt (BUSY while a lane group changes leader, quota, stale,
+         * a lost conn) that are not acknowledgements: with two of them at most one acknowledgement is
+         * possible, so waiting for the third reply (the member may be halted) cannot reach a quorum. End the
+         * attempt; the caller retries with the same ticket after its pause. A slot never sent in this
+         * attempt is not a refusal, and one refusal still leaves two replies to wait for. */
         int owed = 0;
         for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
             owed += pending[i] && conns[i];
-        if (acks + owed < 2) {
+        if (sent_n - owed - (acks - acks0) >= 2) {
             early = 1;
             break;
         }

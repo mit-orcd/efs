@@ -2240,14 +2240,15 @@ int efs_client_lease_reset(struct efs_client_lease_request *r)
     return EFS_OK;
 }
 
-/* K106: one exchange of an identical, idempotent raft command (the PUT ticket). Its callers
- * already re-send the same body to another voter when the exchange is lost, so a halted leader's silence may
+/* K106: the PUT ticket exchange only (ADMIT, STATUS, SETTLE of rpc_put_ticket). It calls the node-waiter hook
+ * itself and does not go through rpc_reply_wait_cut (K114). Its caller
+ * already re-sends the same body to another voter when the exchange is lost, so a halted leader's silence may
  * end the wait: efs_client_conn_await_reply runs one real exchange after EFS_NODE_PROBE_MS and, on silence,
  * marks the member down and shuts this conn down (a slow live member is left waiting). Without it the wait
  * was the 30 s transport timeout and every PUT of that lane group sat behind it (the 8 s PUT window waiter
  * failed fsync and close with EIO). Returns 0 or an error; the caller drops the conn on an error. */
-static int rpc_mkfs_exchange(efs_node_id_t nid,struct efs_conn *conn,const uint8_t *body,uint32_t len,
-                             uint8_t *type,void **payload,uint32_t *bytes)
+static int rpc_put_ticket_exchange(efs_node_id_t nid,struct efs_conn *conn,const uint8_t *body,uint32_t len,
+                                    uint8_t *type,void **payload,uint32_t *bytes)
 {
     if(!conn || efs_conn_send_msg(conn,EFS_MSG_RAFT_MKFS,body,len))return -1;
     efs_client_conn_await_reply(nid,conn);
@@ -2308,7 +2309,7 @@ static int rpc_put_ticket(const struct efs_put_ticket *ticket,uint32_t n,int pro
          * the budget are used up; the ledger keeps a sent ticket for its
          * settle. It was NET at the first loss: a write placed around the
          * stopped member failed EIO (test_k35_fsync_degraded.py case 7). */
-        if(rpc_mkfs_exchange(nid,conn,body,len,&type,&payload,&bytes)) {
+        if(rpc_put_ticket_exchange(nid,conn,body,len,&type,&payload,&bytes)) {
             free(payload);
             if(conn)efs_client_conn_drop(nid,conn);
             rpc_retry_peer(shard,nid,&target,&skip,conn!=NULL);

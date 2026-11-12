@@ -10,8 +10,8 @@ from pathlib import Path
 import os,shlex,subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=Path(os.environ.get('EFS_INODE_RPC_SOURCE',root/'src/client/inode_rpc.c')).read_text()
 a=s.index('static int rpc_put_ticket(');b=s.index('int efs_client_rpc_publication(',a)
-h=s[s.index('static int rpc_mkfs_exchange('):s.index('/* probe_only 0: ADMIT')]
-STUB='static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}\n'
+h=s[s.index('static int rpc_put_ticket_exchange('):s.index('/* probe_only 0: ADMIT')]
+STUB='static unsigned awaits;static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;awaits++;}\n'
 
 code=r'''
 #include "efs/protocol.h"
@@ -71,7 +71,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **out,uint32_t *byte
  return 0;
 }
 '''+STUB+h+s[a:b]+r'''
-static void reset(void) {calls=drops=redirect=busy=expired=expire_receive=malformed=fail_receive=query=invalid=no_conn=repicks=mark=0;memset(nodes,0,sizeof(nodes));salt=1;result=EFS_OK;hint=-1;
+static void reset(void) {awaits=0;calls=drops=redirect=busy=expired=expire_receive=malformed=fail_receive=query=invalid=no_conn=repicks=mark=0;memset(nodes,0,sizeof(nodes));salt=1;result=EFS_OK;hint=-1;
  session_ready=EFS_OK;fences=session_checks=0;deadline=clock_ms=hint_cycles=0;}
 int main(void) {
  struct efs_put_ticket t={.ino=4097};uint32_t state=99;
@@ -92,7 +92,8 @@ int main(void) {
  reset();result=EFS_ERR_NOT_PRIMARY;salt=0;hint=EFS_MAX_NODES;assert(RUN==EFS_ERR_PROTO && !state);
  /* K39: a lost reply re-picks the other voter, same body; NET only after
   * all eight attempts. An unreachable voter (no connection) likewise. */
- reset();fail_receive=1;assert(!RUN && state==1 && calls==2 && drops==1 && repicks==1 && nodes[0]==1 && nodes[1]==2);
+ reset();fail_receive=1;assert(!RUN && state==1 && calls==2 && drops==1 && repicks==1 && nodes[0]==1 && nodes[1]==2 && awaits==2);
+ /* K106: the first voter is halted: its exchange is cut after the verdict (receive fails), the identical body goes to the second voter, one ticket results. A late copy admitted by the first voter is an exact replay (test_put_ticket.c: replay is a no-op, a different body under the same identity is refused). */
  reset();no_conn=1;assert(!RUN && state==1 && calls==1 && !drops && repicks==1 && nodes[0]==2);
  reset();fail_receive=99;assert(RUN==EFS_ERR_NET && !state && calls==8 && drops==8);
  reset();fail_receive=1;expire_receive=1;assert(RUN==EFS_ERR_NET && !state && calls==1); /* lost, then out of budget */
