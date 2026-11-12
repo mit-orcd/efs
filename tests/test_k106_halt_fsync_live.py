@@ -6,8 +6,8 @@ node 1. Four threads each loop create, 256 KiB write, fsync, close on their own 
 leads group 0 and holds a fragment of every stripe, is stopped (SIGSTOP); the load runs K106_HOLD s (20) more; node 3 is
 resumed (SIGCONT) and the load ends after K106_TAIL s (5). Per operation: start, duration, errno (ops.jsonl in the work
 directory); the client log stays there too.
-FAIL on any operation error (this is the K106 reproducer; it is NOT in the make test-long list because it still fails on devel
-+ the rpc_put_ticket_exchange change in 2 to 4 of 10 runs, see docs/status/2026-11/k106-halt-fsync-20261112.md). The client log
+FAIL on any operation error (this is the K106 reproducer; it is NOT in the make test-long list because it still fails with the K106
+changes in 4 of 30 runs (2 put-window, 2 REPORT in flight), see docs/status/2026-11/k106-halt-fsync-20261112.md). The client log
 reasons are printed: `stage=put-window` (the PUT window outlasting its 8 s waiter) and `report-slot-timeout`/`report-sync-fail`
 (a REPORT already in flight to the halted leader, K122: not cut). K106_PUTWINDOW_ONLY=1 fails only on `stage=put-window`.
 Variants for investigation only: K106_THREADS, K106_SIZE (bytes), K106_STOP (node 1..3), K106_KEEP=1 keeps the work dir.

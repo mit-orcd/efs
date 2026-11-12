@@ -3709,7 +3709,10 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
         if (!conns[i])
             continue;
-        efs_client_conn_drop(nodes[i], conns[i]);
+        if (early)
+            efs_client_conn_drop_one(nodes[i], conns[i]);
+        else
+            efs_client_conn_drop(nodes[i], conns[i]);
         if (acks < 2 && !early && !efs_client_rpc_past_deadline())
             efs_client_node_note_fail(nodes[i]);
         if (failed_out)
