@@ -239,6 +239,15 @@ def writer_main(index, path, count, fsync_every, q, progress_dir=None, settle=No
     writes = time.monotonic() - t0
     note('final-fsync',count)
     if settle:  # (ready, go): the controller stops and the cluster is healthy before the final fsync
+        # Task GH: a finished writer must not wait with an append descriptor open. Its unpublished OPEN reservations
+        # make every other client's append BUSY (meta_apply/append.c append_foreign_open), so a peer that finished
+        # first stalled the main writers for the whole wait. Close (publishes), then reopen for the final fsync, which
+        # is per inode, not per descriptor.
+        try:
+            os.close(fd)
+        except OSError as e:
+            errors.append(f'close before the settle gate errno={e.errno}')
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND)
         settle[0].release()
         settle[1].wait()
     b = time.monotonic()
