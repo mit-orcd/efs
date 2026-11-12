@@ -1475,7 +1475,7 @@
     "tests/test_small_frame_receive.py": 1,
     "tests/test_small_segment.c": 1,
     "tests/test_snap_import_host.c": 13,
-    "tests/test_snap_import_pump.c": 36,
+    "tests/test_snap_import_pump.c": 37,
     "tests/test_soak.py": 1,
     "tests/test_soak_driver.py": 20,
     "tests/test_span_selection.py": 1,
@@ -3104,7 +3104,7 @@
     "tests/test_small_frame_receive.py": "123a77190701af527bab20c326c24567d63a3088245162da354b2ba0e6b1000c",
     "tests/test_small_segment.c": "af3e3e8fe830ba205e119c43efb623380f982aab241dcd1a526fd11a3f125d75",
     "tests/test_snap_import_host.c": "a1fc16b2b700bfc96de4ee0492b3b5045e910ac410136c29fc1de7a1371a32f5",
-    "tests/test_snap_import_pump.c": "e4d870416fca81567c46b9124cdd09d86b88e5a4e8e2d19656b4d183672f0750",
+    "tests/test_snap_import_pump.c": "675b8cb5e15468bff2b3d8c7c9da6b7d307bd0145cc6de4c84612283e63906a0",
     "tests/test_soak.py": "78b3663454c1ad3427b8b0a67a78b4051d019ed02ee846ba485968f7cebd0512",
     "tests/test_soak_driver.py": "ff5d337734897f5e890847bcf7e997a62bb6ed1361ea339b8faa81d7e38988f4",
     "tests/test_span_selection.py": "bced037667e2d94aa6921ee6583efb27a4e299114e72241f962ae511e7df7bb1",
@@ -3206,5 +3206,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "7776f80646e42f51ce05bf7ead07d1ceae9475a2"
+  "source_commit": "ab377eb560666f78dd657ca494fad82330f08447"
 }
