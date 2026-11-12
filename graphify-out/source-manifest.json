@@ -1130,6 +1130,8 @@
     "tests/test_k109_stalled_member_unmount.py": 1,
     "tests/test_k110_barrier_history.py": 7,
     "tests/test_k114_false_cut.py": 10,
+    "tests/test_k122_late_report.c": 5,
+    "tests/test_k122_late_report.py": 6,
     "tests/test_k22_leader_admission.py": 13,
     "tests/test_k22_snapshot_import.py": 17,
     "tests/test_k32_entry_count.py": 4,
@@ -2759,6 +2761,8 @@
     "tests/test_k109_stalled_member_unmount.py": "09328f00f41ae097d72046b82524efaf6541387811b81f767b2e523c57af9761",
     "tests/test_k110_barrier_history.py": "31147dced3347159f31fb196716f7272274d7baf9ca453cef2c148faa9d49301",
     "tests/test_k114_false_cut.py": "7e98949be0013b9fc1b43d9841a9e906f88e595990156f72e6e47d542f171c42",
+    "tests/test_k122_late_report.c": "c7d232cd6b9957e9560617565029ffff81a564022c99f52114dd96b0d8a826a6",
+    "tests/test_k122_late_report.py": "42fca4c589ef7b0cfb57c52885962ae2712b508ced4b4b8022665f7ea93ccd45",
     "tests/test_k22_leader_admission.py": "c162c0ec3f57b017888a96a719d7289c5dc957639fb311c02ed1da3e8883cd2e",
     "tests/test_k22_snapshot_import.py": "29e87cbfebf5cd3254cc22414175d0b4673cbed7f1bf1f93048b08834d4e44b3",
     "tests/test_k32_entry_count.py": "7040c5aa313662dc71d3e1ca60b5462863279dc210053036c943b5872b18439b",
@@ -3201,10 +3205,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 1895
+    "calls": 1900
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "07bab209542b834a8f0d68b45e9ffa784efef404"
+  "source_commit": "ae9410a12b36e032241e06e8fa9fd3af0c570026"
 }

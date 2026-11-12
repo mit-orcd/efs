@@ -19,6 +19,7 @@ pass silently.
 NOT_WIRED = {
     'tests/test_code_graph.py': 'Developer-only canonical graph gate: make code-graph-check rebuilds with pinned graphify and validates tracked scope via a Git index; an archived graph snapshot alone is insufficient',
     'tests/test_soak.py': 'Task D 15-minute accelerated endurance run; its own gate (make test-soak), outside the W160 15-minute test-all target',
+    'tests/test_k122_late_report.py': 'K122 reproducer: fails by design while the row is open (a late REPORT copy publishes the older object); wire it into test-long with the fix',
 }
 from pathlib import Path
 import os, re, subprocess
