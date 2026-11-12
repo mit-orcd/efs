@@ -872,6 +872,15 @@ static void snapdur_case(int hold, int busy, int fail)
     m.last_log_index = 5; m.last_log_term = 2; m.prev_index = 0; m.success = 1;
     m.nentries = 1; m.entries[0].cmd = hdr; m.entries[0].clen = sizeof(hdr);
     snapdur_busy = busy;
+    if (fail) {
+        /* establish the term first: the term change itself persists hard state
+         * through the same (failing) batch scope */
+        struct efs_raft_msg hb = {0};
+        snapdur_fail = 0;
+        hb.type = EFS_RAFT_MSG_AE_REQ; hb.from = 0; hb.to = 1; hb.term = 2;
+        CHECK(efs_raft_recv(r, &hb) == EFS_OK, "heartbeat");
+        snapdur_fail = fail;
+    }
     if (hold) CHECK(efs_raft_disk_sync_hold(d) == EFS_OK, "foreign hold");
     struct efs_raft_store *other = efs_raft_disk_group(d, EFS_RAFT_GROUP_CTRL);
     CHECK(st_append(other, 1, 2, "other") == EFS_OK, "foreign pending bytes");
