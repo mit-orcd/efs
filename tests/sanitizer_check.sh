@@ -158,6 +158,12 @@ waiter_cut_noreply|tests/test_node_waiter_cut.py noreply
 waiter_cut_deadline|tests/test_node_waiter_cut.py deadline
 waiter_cut_race|tests/test_node_waiter_cut.py race
 waiter_cut_gating|tests/test_node_waiter_cut.py gating
+read_sites_getchunks|tests/test_k114_read_sites.py getchunks
+read_sites_query|tests/test_k114_read_sites.py query
+read_sites_pinned|tests/test_k114_read_sites.py pinned
+read_sites_report|tests/test_k114_read_sites.py report
+read_sites_mkdir|tests/test_k114_read_sites.py mkdir
+read_sites_bounded|tests/test_k114_read_sites.py bounded
 waiter_cut_ticket_halted|tests/test_node_waiter_cut.py ticket_halted
 waiter_cut_ticket_slow|tests/test_node_waiter_cut.py ticket_slow
 waiter_cut_ticket_src|tests/test_node_waiter_cut.py ticket_src
