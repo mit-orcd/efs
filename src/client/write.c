@@ -3478,6 +3478,7 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
             owed += pending[i] && conns[i];
         if (sent_n - owed - (acks - acks0) >= 2) {
             early = 1;
+            fprintf(stderr, "put-early-exit ino=%llu ci=%u acks=%d owed=%d\n", (unsigned long long)ino, chunk_index, acks, owed);
             break;
         }
 
