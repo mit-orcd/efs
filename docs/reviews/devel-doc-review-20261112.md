@@ -25,7 +25,7 @@ records with another full status list.
 | Problem at the reviewed source | Correction / authority |
 | --- | --- |
 | README says an unclean store needs formatting to recover | K36 verified recovery exists: `src/server/store.c`, `server_put_sync_recovered`, and `tests/test_k36_recovery.py`. COMMIT stays fenced until verification; W123 and power-loss acceptance remain separate. |
-| Operations allows quota refusal to become a degraded acknowledgement | `put_fragments_parallel_run` and its caller `efs_client_put_fragments_parallel` in `src/client/write.c` (the two comments marked B5) refuse that outcome; full-member re-placement or ENOSPC, tested by the B5/K35 quota tests. |
+| Operations allows quota refusal to become a degraded acknowledgement | `put_fragments_parallel_run` and its caller `efs_client_put_fragments_parallel` in `src/client/write.c` (the two comments marked B5) refuse that outcome; full-member re-placement or ENOSPC, tested by `tests/test_put_retry_budget.py` ("one full member is never a degraded acknowledgement") and the B5 checks. |
 | Release notes say `df` counts only members up | `statfs_refresh_usage` / `efs_fuse_statfs` in `src/client/efs_fuse/namespace.c` retain unreachable members' last figures. |
 | Operations recommends migration/downgrade; checkpoint default says 10 ms | No compatibility under AGENTS.md; fresh format requires cluster-specific authorization. `HOST_APPLIED_PERSIST_US` and `host_applied_interval` specify 100 ms, bounded 10–1000 ms. |
 | Four-node later protection target leads every getting-started page | State alpha's 2+1 scope first; retain D36 in the normative design. |
@@ -57,9 +57,11 @@ page was wrong and is corrected (the quota function). Changed in this pass:
 the two rows above, the D51 entry, a stop line in the agent brief, the Stage 1
 row of the status index (it now says which batch R failure stands), and the
 notice that pointed four user pages at this review (removed: the page is linked
-from the documentation index). Not checked: the reworded recovery-cursor
-paragraph of `architecture.md` beyond its wording, and anything under
-`results/`.
+from the documentation index). The reworded recovery-cursor paragraph of `architecture.md` matches
+`load_applied` in `src/server/raft_host.c` (a valid KV cursor, else the
+checkpoint file, the greater of both; a malformed or unreadable cursor is an
+error); its sentence about a cursor beyond the recovered log was not re-read.
+Not checked: anything under `results/`.
 
 ## Validation
 
@@ -86,7 +88,7 @@ NOTRUN: this branch changes documentation and generated navigation only.
 generated settings, whitespace and all 13 graph tests. The final link scan
 covered 1,468 tracked Markdown pages (including this review) with no unresolved
 file targets; illustrated HTML resources also resolve. The status index fell
-from 1,743 to 490 words. This measures the page, not task-solving speed.
+from 1,743 to 511 words (490 before the second pass). This measures the page, not task-solving speed.
 
 Graph coverage limits remain: `protocol.h` has a partial-extraction warning,
 80 code files yield no symbols, and 1,916 call references are unresolved.
