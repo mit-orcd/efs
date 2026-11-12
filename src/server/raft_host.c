@@ -20643,7 +20643,7 @@ static int host_test_rmdir_busy(const char *name, const struct efs_opid_req *q)
  * EFS_ERR_STALE with no effect and no receipt (a repeat of an identity that
  * has a receipt was answered before this point). `ino`/`gen` name what the
  * name points to now (ino 0 = nothing). The revision (1 + sum of the lane
- * sequence numbers) is compared only for a regular file with one link;
+ * sequence numbers) and the size (an append completion moves the size only) are compared only for a regular file with one link;
  * directories and multi-link files are compared by (ino, generation). */
 static int host_victim_check(struct efs_raft_host *h, const struct efs_victim *v,
                              efs_ino_t ino, uint64_t gen,
@@ -20666,17 +20666,18 @@ static int host_victim_check(struct efs_raft_host *h, const struct efs_victim *v
         rc = host_read_inode_lanes_reuse(h, ino, hint, &covered);
         if (rc == EFS_OK)
             rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_coord, h, &st, &rev);
-        if (rc == EFS_OK && rev != v->revision)
+        if (rc == EFS_OK && (rev != v->revision || st.size != v->size))
             rc = EFS_ERR_STALE;
     }
     if (rc == EFS_ERR_STALE)
         g_victim_moved = 1;
     if (rc == EFS_ERR_STALE)
         APPLY_LOG("raft-host: victim refused: moved since the caller looked ino=%llu "
-                  "named=%llu/%llu/%llu now gen=%llu rev=%llu\n",
+                  "named=%llu/%llu/%llu now gen=%llu rev=%llu size=%llu/%llu\n",
                   (unsigned long long)ino, (unsigned long long)v->ino,
                   (unsigned long long)v->generation, (unsigned long long)v->revision,
-                  (unsigned long long)gen, (unsigned long long)rev);
+                  (unsigned long long)gen, (unsigned long long)rev,
+                  (unsigned long long)v->size, (unsigned long long)st.size);
     return rc;
 }
 

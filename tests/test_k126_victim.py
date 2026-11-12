@@ -32,9 +32,9 @@ def mgmt(c, node, *args, env=None):
 
 def lookup(c, node, parent, name):
     out = mgmt(c, node, 'raft-lookup', c.ep(node), str(parent), name)
-    m = re.search(r'status=(\d+).* ino=(\d+) mode=0(\d+) nlink=(\d+) generation=(\d+) revision=(\d+)', out)
+    m = re.search(r'status=(\d+).* ino=(\d+) mode=0(\d+) nlink=(\d+) generation=(\d+) revision=(\d+) size=(\d+)', out)
     assert m, out
-    return dict(status=int(m[1]), ino=int(m[2]), nlink=int(m[4]), gen=int(m[5]), rev=int(m[6]))
+    return dict(status=int(m[1]), ino=int(m[2]), nlink=int(m[4]), gen=int(m[5]), rev=int(m[6]), size=int(m[7]))
 
 
 def status(out):
@@ -79,7 +79,7 @@ def main():
 
         def victim(n):
             t = lookup(c, 3, dino, n)
-            return f"{t['ino']},{t['gen']},{t['rev']}", t
+            return f"{t['ino']},{t['gen']},{t['rev']},{t['size']}", t
 
         node = 3
         # unlink
@@ -96,8 +96,17 @@ def main():
         tup2, _ = victim('u2')
         o = mgmt(c, node, 'raft-unlink', c.ep(node), str(dino), 'u2', env={'EFS_MGMT_VICTIM': tup2})
         check('same request with the fresh tuple applied (no receipt left by the refusal)', status(o) == 0 and not (d / 'u2').exists(), o.strip())
+        # an append completion moves the size and not the revision: a tuple with the file's current revision and its
+        # earlier size is refused
+        mk('u5')
+        _, t0 = victim('u5')
+        append('u5')
+        _, t1 = victim('u5')
+        o = mgmt(c, node, 'raft-unlink', c.ep(node), str(dino), 'u5',
+                 env={'EFS_MGMT_VICTIM': f"{t1['ino']},{t1['gen']},{t1['rev']},{t0['size']}"})
+        check('unlink: current revision with an earlier size refused, file intact', status(o) != 0 and (d / 'u5').exists(), o.strip())
         mk('u3')
-        o = mgmt(c, node, 'raft-unlink', c.ep(node), str(dino), 'u3', env={'EFS_MGMT_VICTIM': '0,0,0'})
+        o = mgmt(c, node, 'raft-unlink', c.ep(node), str(dino), 'u3', env={'EFS_MGMT_VICTIM': '0,0,0,0'})
         check('unlink with no victim seen refused while one exists', status(o) == st_stale and (d / 'u3').exists(), o.strip())
         tup, t = victim('u3')
         (d / 'u3').unlink()
@@ -122,7 +131,7 @@ def main():
         mk('h3')
         os.link(d / 'h3', d / 'h4')
         tup, t = victim('h3')
-        bad = f"{t['ino']},{t['gen'] + 1},{t['rev']}"
+        bad = f"{t['ino']},{t['gen'] + 1},{t['rev']},{t['size']}"
         o = mgmt(c, node, 'raft-unlink', c.ep(node), str(dino), 'h3', env={'EFS_MGMT_VICTIM': bad})
         check('unlink of a 2-link file with a wrong generation refused', status(o) == st_stale and (d / 'h3').exists(), o.strip())
         # rmdir
@@ -149,12 +158,12 @@ def main():
         check('rename with the fresh tuple applied', status(o) == 0 and (d / 't1').read_bytes() == b'S' and not (d / 's1').exists(), o.strip())
         mk('s2', b'S2')
         mk('t2')
-        o = mgmt(c, node, 'raft-rename', c.ep(node), str(dino), 's2', str(dino), 't2', env={'EFS_MGMT_VICTIM': '0,0,0'})
+        o = mgmt(c, node, 'raft-rename', c.ep(node), str(dino), 's2', str(dino), 't2', env={'EFS_MGMT_VICTIM': '0,0,0,0'})
         check('rename onto an existing name with no victim seen refused', status(o) == st_stale and (d / 't2').read_bytes() == b'A' * 70000, o.strip())
         tup, t = victim('t2')
         o = mgmt(c, node, 'raft-rename', c.ep(node), str(dino), 's2', str(dino), 'free2', env={'EFS_MGMT_VICTIM': tup})
         check('rename onto a free name while the caller saw a victim refused', status(o) == st_stale and (d / 's2').exists(), o.strip())
-        o = mgmt(c, node, 'raft-rename', c.ep(node), str(dino), 's2', str(dino), 'free2', env={'EFS_MGMT_VICTIM': '0,0,0'})
+        o = mgmt(c, node, 'raft-rename', c.ep(node), str(dino), 's2', str(dino), 'free2', env={'EFS_MGMT_VICTIM': '0,0,0,0'})
         check('rename onto a free name with no victim seen applied', status(o) == 0 and (d / 'free2').exists(), o.strip())
         mk('s3', b'S3')
         mk('t3')
@@ -172,7 +181,7 @@ def main():
         check('rename of a directory over an empty directory with its (ino, generation) applied', status(o) == 0 and (d / 'dt').is_dir() and not (d / 'ds').exists(), o.strip())
         (d / 'ds').mkdir()
         tup, t = victim('dt')
-        bad = f"{t['ino']},{t['gen'] + 1},0"
+        bad = f"{t['ino']},{t['gen'] + 1},0,0"
         o = mgmt(c, node, 'raft-rename', c.ep(node), str(dino), 'ds', str(dino), 'dt', env={'EFS_MGMT_VICTIM': bad})
         check('rename of a directory over an empty directory with a wrong generation refused', status(o) == st_stale and (d / 'ds').exists(), o.strip())
     finally:

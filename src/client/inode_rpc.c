@@ -1305,7 +1305,7 @@ int efs_client_rpc_lookup_path(efs_export_id_t export_id, efs_ino_t start,
  * change is not seen here: the server refuses the request (STALE) and the
  * caller looks again. */
 #define VIC_SLOTS 1024u
-static struct { efs_ino_t ino; uint64_t gen, rev; uint32_t epoch; } g_vic[VIC_SLOTS];
+static struct { efs_ino_t ino; uint64_t gen, rev, size; uint32_t epoch; } g_vic[VIC_SLOTS];
 static uint32_t g_vic_epoch[VIC_SLOTS];
 static pthread_mutex_t g_vic_mu = PTHREAD_MUTEX_INITIALIZER;
 
@@ -1332,6 +1332,7 @@ static void vic_note(const struct efs_inode *in)
     g_vic[slot].ino = in->ino;
     g_vic[slot].gen = in->generation;
     g_vic[slot].rev = S_ISREG(in->mode) ? in->revision : 0;
+    g_vic[slot].size = S_ISREG(in->mode) ? in->size : 0;
     g_vic[slot].epoch = __atomic_load_n(&g_vic_epoch[slot], __ATOMIC_RELAXED);
     pthread_mutex_unlock(&g_vic_mu);
 }
@@ -1351,6 +1352,7 @@ int efs_client_victim_known(efs_ino_t ino, int regular, struct efs_victim *v)
         v->ino = ino;
         v->generation = g_vic[slot].gen;
         v->revision = g_vic[slot].rev;
+        v->size = g_vic[slot].size;
     }
     pthread_mutex_unlock(&g_vic_mu);
     return ok;
@@ -1372,6 +1374,7 @@ int efs_client_victim_lookup(efs_ino_t parent, const char *name, struct efs_vict
     v->ino = in.ino;
     v->generation = in.generation;
     v->revision = S_ISREG(in.mode) ? in.revision : 0;
+    v->size = S_ISREG(in.mode) ? in.size : 0;
     return EFS_OK;
 }
 
