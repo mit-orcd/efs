@@ -784,7 +784,8 @@ static void test_append_idle(void)
     assert(!efs_open_append_burst_note(44, 20000) && !efs_open_append_burst_note(44, 20950));
     assert(!efs_open_append_idle_take(21100, 6, &ino));
     assert(efs_open_append_idle_take(21950, 6, &ino) && ino == 44);
-    assert(!efs_open_append_burst_note(44, 21951)); /* a write after the pass's clock */
+    assert(efs_open_append_burst_note(44, 21951) == 1); /* a write after the pass's clock: the write path publishes (age 1.95 s) */
+    efs_open_append_burst_published(44, EFS_OK, 21960);
     assert(!efs_open_append_idle_begin(44, 21950)); /* ... is not idle, whatever the take said */
     assert(efs_open_append_idle_take(22951, 7, &ino) && ino == 44);
     assert(efs_open_append_idle_begin(44, 22951));

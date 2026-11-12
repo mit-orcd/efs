@@ -50,6 +50,8 @@ static int efs_open_append_idle_begin(efs_ino_t ino, uint64_t t) {
 static void efs_open_append_idle_done(efs_ino_t ino, int rc, int left, uint64_t ms) {
     dones++; last_done = ino; done_rc = (unsigned)rc; done_left = (unsigned)left; (void)ms;
 }
+static unsigned wb_queued;
+static int efs_wb_pending(efs_ino_t ino) { (void)ino; return wb_queued; }
 static int efs_ino_has_unpublished(efs_ino_t ino) { (void)ino; return unpublished; }
 static int pressure_flush_locked(efs_ino_t ino) {
     assert(pthread_mutex_trylock(&stripe) == EBUSY); /* : the pass holds the stripe */
@@ -57,7 +59,7 @@ static int pressure_flush_locked(efs_ino_t ino) {
 }
 '''
 code += fn('append_publish_idle') + r'''
-static void reset(void) { due = takes = begins = flushes = dones = unpublished = flush_rc = done_left = done_rc = tick_ms = 0; begin_ok = 1; now = 5000; deadline = 77; }
+static void reset(void) { due = takes = begins = flushes = dones = unpublished = flush_rc = done_left = done_rc = tick_ms = wb_queued = 0; begin_ok = 1; now = 5000; deadline = 77; }
 int main(void) {
     reset(); append_publish_idle();
     assert(!takes && !flushes && !dones && deadline == 77);            /* nothing due */
@@ -72,7 +74,9 @@ int main(void) {
     reset(); due = 1; unpublished = 1; flush_rc = (unsigned)EFS_ERR_IO; append_publish_idle();
     assert(flushes == 1 && dones == 1 && (int)done_rc == EFS_ERR_IO);
     reset(); due = 1; unpublished = 1; append_publish_idle();
-    assert(done_left == 1);                                            /* queued bytes still unpublished: re-arm */
+    assert(done_left == 0);                                            /* pinned PUT windows alone do not re-arm */
+    reset(); due = 1; unpublished = 1; wb_queued = 1; append_publish_idle();
+    assert(done_left == 1);                                            /* queued write-back jobs: re-arm */
     reset(); due = 3; unpublished = 1; deadline = 5000; append_publish_idle();
     assert(flushes == 3 && deadline == 5000);                          /* caller's deadline restored */
     reset(); due = 100; tick_ms = 10; unpublished = 1; append_publish_idle();

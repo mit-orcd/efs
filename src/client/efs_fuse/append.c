@@ -515,7 +515,10 @@ void append_publish_idle(void)
         int rc = EFS_OK;
         if (efs_ino_has_unpublished(ino))
             rc = pressure_flush_locked(ino);
-        int left = rc == EFS_OK && efs_ino_has_unpublished(ino);
+        /* Only queued write-back jobs count as left: a pressure flush keeps PUT-window
+         * slots pinned until fsync/close, so efs_ino_has_unpublished stays true after a
+         * successful publication and would re-arm the row every bound for ever. */
+        int left = rc == EFS_OK && efs_wb_pending(ino);
         pthread_mutex_unlock(amu);
         if (rc != EFS_OK)
             fprintf(stderr, "append-idle-publish ino=%llu rc=%d retained\n",
