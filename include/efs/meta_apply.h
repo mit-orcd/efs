@@ -380,6 +380,12 @@ struct efs_meta_chunk {
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
     uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
     struct efs_pack_ref packed; /* profile PACK only; canonical persisted extension */
+    /* K122: the lane's `seq` when this image was published (0: no image has
+     * published a stamp), and the PUT identity that published it (all zero
+     * when the image has no ticket or the server rebuilt it). A ticketed
+     * record whose ticket was admitted before that stamp is a late copy. */
+    uint64_t image_stamp;
+    struct efs_opid image_owner;
 };
 
 /* CAS publication: expected_gen 0 means the slot is empty. candidate_gen
@@ -1043,7 +1049,12 @@ enum {
     EFS_PUB_STALE_OVERLAP = 4,    /* span overlaps a live span */
     EFS_PUB_STALE_CHAIN_FULL = 5, /* EFS_CHUNK_DELTA_MAX live spans */
     EFS_PUB_STALE_FOLD_LIST = 6,  /* fold: delta_base_n/seq moved */
+    EFS_PUB_STALE_LATE_IMAGE = 7, /* K122: a newer image already stands */
 };
+/* The lane's publish sequence for (ino, inode_gen, chunk lane); 0 if the lane
+ * has no row. This is the stamp a PUT ticket takes at admission. */
+int efs_meta_apply_lane_seq(struct efs_kv *kv, efs_ino_t ino, uint64_t inode_gen,
+                            uint32_t chunk_index, uint64_t *seq);
 int efs_meta_apply_publish_stale_why(void);
 int efs_meta_apply_epoch_fence(struct efs_kv *kv, efs_ino_t ino);
 /* SETATTR(size): content_epoch bump, base_size, per-lane epoch fence +

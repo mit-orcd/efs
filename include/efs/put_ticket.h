@@ -23,7 +23,10 @@
 #define EFS_PUT_TICKET_RETIRED 4u /* transport floor proof only; never stored as a ticket */
 #define EFS_PUT_TICKET_REJECTED 5u /* terminal, never published; body retained */
 #define EFS_PUT_TICKET_KEY_LEN 51u
-#define EFS_PUT_TICKET_VAL_LEN 180u
+/* body:176 | orphan ack mask:4 | admit_stamp:8. The stamp is the lane's publish
+ * sequence at admission (K122); it is not part of the wire ticket. */
+#define EFS_PUT_TICKET_VAL_LEN 188u
+#define EFS_PUT_TICKET_BODY_LEN 180u
 struct efs_put_ticket {
     struct efs_opid id;
     efs_ino_t ino;
@@ -43,6 +46,8 @@ int efs_put_ticket_encode(const struct efs_put_ticket *,uint8_t[EFS_PUT_TICKET_W
 int efs_put_ticket_decode(const uint8_t *,uint32_t,struct efs_put_ticket *);
 int efs_put_ticket_from_pub(const struct efs_meta_pub *, struct efs_put_ticket *);
 int efs_put_ticket_admit(struct efs_kv *, const struct efs_put_ticket *);
+/* The lane sequence the ticket took at admission. NOT_FOUND / STALE as for get. */
+int efs_put_ticket_admit_stamp(struct efs_kv *, const struct efs_put_ticket *, uint64_t *stamp);
 /* Internal inspection only. An external PUT validator must authoritatively
  * check the session and require ADMITTED; neither absence nor PUBLISHED is a
  * data-plane write permit. */

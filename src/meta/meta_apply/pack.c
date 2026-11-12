@@ -189,6 +189,7 @@ static int pack_switch_member(struct efs_kv *kv, const struct efs_pack_object *o
     memcpy(nw.nodes, o->nodes, sizeof(nw.nodes));
     memcpy(nw.checksums, o->checksums, sizeof(nw.checksums));
     nw.packed = m->ref;
+    nw.image_stamp = lane.seq; /* K122: a packed image is an image; lane.seq++ above */
     s->cvl = pack_chunk_value(s->cv, &nw, NULL, 0);
     return EFS_OK;
 }

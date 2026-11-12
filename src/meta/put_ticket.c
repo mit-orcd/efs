@@ -127,6 +127,7 @@ static void ticket_value(const struct efs_put_ticket *t, uint32_t state,
     wr32(val + 168, t->fragment_len);
     wr32(val + 172, t->member_mask);
     wr32(val + 176, 0);
+    wr64(val + 180, 0); /* admit_stamp: set by insert_ticket, kept by rewrites */
 }
 static int ticket_floor(struct efs_kv *kv, const uint8_t key[51], uint64_t *floor)
 {
@@ -209,9 +210,26 @@ int efs_put_ticket_get(struct efs_kv *kv, const struct efs_put_ticket *t,
         return EFS_ERR_PROTO;
     uint8_t expected[EFS_PUT_TICKET_VAL_LEN];
     ticket_value(t, rd32(val + 4), expected);
-    if (memcmp(expected, val, EFS_PUT_TICKET_VAL_LEN))
+    if (memcmp(expected, val, EFS_PUT_TICKET_BODY_LEN))
         return EFS_ERR_PROTO;
     *state = rd32(val + 4);
+    return EFS_OK;
+}
+/* The stored admission stamp, after the full body validation of get. */
+int efs_put_ticket_admit_stamp(struct efs_kv *kv, const struct efs_put_ticket *t, uint64_t *stamp)
+{
+    uint8_t key[51], val[EFS_PUT_TICKET_VAL_LEN];
+    uint32_t len = sizeof(val), state;
+    if (!stamp)
+        return EFS_ERR_INVAL;
+    int rc = efs_put_ticket_get(kv, t, &state);
+    if (rc == EFS_OK)
+        rc = ticket_key(t, key);
+    if (rc == EFS_OK)
+        rc = efs_kv_get(kv, key, sizeof(key), val, &len);
+    if (rc != EFS_OK)
+        return rc;
+    *stamp = rd64(val + 180);
     return EFS_OK;
 }
 struct ticket_scan {
@@ -297,7 +315,7 @@ static void stream_index_item(const uint8_t key[51], int live, uint8_t ik[EFS_PU
 /* A new stream entry in state ADMITTED (admission) or REJECTED (settle of a
  * ticket whose admission never applied: a late admission then finds it). */
 static int insert_ticket(struct efs_kv *kv, const struct efs_put_ticket *t,
-                         const uint8_t key[51], uint32_t state)
+                         const uint8_t key[51], uint32_t state, uint64_t stamp)
 {
     uint8_t val[EFS_PUT_TICKET_VAL_LEN], ck[23], cv[8], ik[EFS_PUT_STREAM_KEY_LEN], iv[4];
     uint32_t live;
@@ -317,6 +335,7 @@ static int insert_ticket(struct efs_kv *kv, const struct efs_put_ticket *t,
     if (same.count)
         return EFS_ERR_PROTO;
     ticket_value(t, state, val);
+    wr64(val + 180, stamp);
     struct efs_kv_item items[3] = {{EFS_KV_PUT, key, 51, val, sizeof(val)}};
     unsigned n = 1;
     count_item(key, live + 1, ck, cv, &items[n++]);
@@ -342,7 +361,11 @@ int efs_put_ticket_admit(struct efs_kv *kv, const struct efs_put_ticket *t)
         return state == EFS_PUT_TICKET_ADMITTED ? EFS_OK : EFS_ERR_STALE;
     if (rc != EFS_ERR_NOT_FOUND)
         return rc;
-    return insert_ticket(kv, t, key, EFS_PUT_TICKET_ADMITTED);
+    uint64_t stamp;
+    rc = efs_meta_apply_lane_seq(kv, t->ino, t->inode_gen, t->ci, &stamp);
+    if (rc != EFS_OK)
+        return rc;
+    return insert_ticket(kv, t, key, EFS_PUT_TICKET_ADMITTED, stamp);
 }
 int efs_put_ticket_publish_item(struct efs_kv *kv, const struct efs_put_ticket *t,
                                 uint8_t key[51], uint8_t val[EFS_PUT_TICKET_VAL_LEN],
@@ -362,6 +385,11 @@ int efs_put_ticket_publish_item(struct efs_kv *kv, const struct efs_put_ticket *
     if (state != EFS_PUT_TICKET_ADMITTED)
         return EFS_ERR_STALE;
     ticket_value(t, EFS_PUT_TICKET_PUBLISHED, val);
+    uint64_t stamp;
+    rc = efs_put_ticket_admit_stamp(kv, t, &stamp);
+    if (rc != EFS_OK)
+        return rc;
+    wr64(val + 180, stamp);
     *item = (struct efs_kv_item){EFS_KV_PUT, key, 51, val, EFS_PUT_TICKET_VAL_LEN};
     return EFS_OK;
 }
@@ -452,6 +480,10 @@ int efs_put_ticket_reject(struct efs_kv *kv,const struct efs_put_ticket *t)
     if (state==EFS_PUT_TICKET_REJECTED) return EFS_OK;
     if (state!=EFS_PUT_TICKET_ADMITTED) return EFS_ERR_STALE; /* PUBLISHED */
     ticket_value(t,EFS_PUT_TICKET_REJECTED,val);
+    uint64_t stamp;
+    rc=efs_put_ticket_admit_stamp(kv,t,&stamp);
+    if (rc!=EFS_OK) return rc;
+    wr64(val+180,stamp);
     return efs_kv_put(kv,key,sizeof(key),val,sizeof(val));
 }
 
@@ -474,7 +506,7 @@ int efs_put_ticket_settle(struct efs_kv *kv,const struct efs_put_ticket *t)
     if (rc==EFS_OK) rc=efs_put_ticket_state(kv,t,&state);
     if (rc==EFS_ERR_NOT_FOUND) {
         /* The owner gave up an admission whose apply it never saw. */
-        rc=insert_ticket(kv,t,key,EFS_PUT_TICKET_REJECTED);
+        rc=insert_ticket(kv,t,key,EFS_PUT_TICKET_REJECTED,0);
         if (rc!=EFS_OK) return rc;
         state=EFS_PUT_TICKET_REJECTED;
     }
@@ -498,7 +530,7 @@ static int orphan_value_ok(const struct efs_put_ticket *t,const uint8_t *val,uin
     if (len != EFS_PUT_TICKET_VAL_LEN) return EFS_ERR_PROTO;
     ticket_value(t,EFS_PUT_TICKET_REJECTED,want);
     uint32_t mask=rd32(val+176);
-    if (memcmp(val,want,176) || mask>=EFS_PUT_ORPHAN_ALL) return EFS_ERR_PROTO;
+    if (memcmp(val,want,176) || mask>=EFS_PUT_ORPHAN_ALL || rd64(val+180)) return EFS_ERR_PROTO;
     if (acked) *acked=mask;
     return EFS_OK;
 }

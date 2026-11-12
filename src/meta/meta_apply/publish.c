@@ -164,6 +164,52 @@ int efs_meta_publication_result(struct efs_kv *kv,const struct efs_meta_pub *p,i
     return efs_meta_publication_receipt(kv,p,verdict,NULL);
 }
 
+int efs_meta_apply_lane_seq(struct efs_kv *kv, efs_ino_t ino, uint64_t inode_gen,
+                            uint32_t chunk_index, uint64_t *seq)
+{
+    uint8_t key[EFS_KV_KEY_MAX], v[LANE_VAL];
+    uint32_t kl = 0, vn = sizeof(v);
+    struct lane_rec ln;
+    uint8_t lane = (uint8_t)(chunk_index % EFS_META_LANES);
+    if (!kv || !seq)
+        return EFS_ERR_INVAL;
+    *seq = 0;
+    int rc = efs_kv_key_lane(efs_kv_lane_shard(ino, lane), ino, inode_gen, lane, key, &kl);
+    if (rc == EFS_OK)
+        rc = efs_kv_get(kv, key, kl, v, &vn);
+    if (rc == EFS_ERR_NOT_FOUND)
+        return EFS_OK;
+    if (rc == EFS_OK)
+        rc = unpack_lane(v, vn, &ln);
+    if (rc == EFS_OK)
+        *seq = ln.seq;
+    return rc;
+}
+
+/* K122: a ticketed record whose ticket was admitted before the chunk's
+ * current image was published is a late copy of an older write, unless both
+ * come from one session and the record's sequence is the higher (a rewrite
+ * admitted ahead of its predecessor's publish). The ticket lives on the
+ * lane's shard, the chunk row and lane on the same shard: one Raft group. */
+static int late_image(struct efs_kv *kv, const struct efs_meta_pub *p,
+                      const struct efs_meta_chunk *got)
+{
+    struct efs_put_ticket tk;
+    uint64_t admit;
+    if (!p->ticketed || !got->image_stamp)
+        return 0;
+    int rc = efs_put_ticket_from_pub(p, &tk);
+    if (rc == EFS_OK)
+        rc = efs_put_ticket_admit_stamp(kv, &tk, &admit);
+    if (rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_STALE)
+        return 0; /* the ticket checks answer these */
+    if (rc != EFS_OK)
+        return rc;
+    int same = !memcmp(got->image_owner.client_uuid, p->put_id.client_uuid, EFS_OPID_UUID_LEN) &&
+               got->image_owner.session_epoch == p->put_id.session_epoch;
+    return (same ? got->image_owner.seq > p->put_id.seq : got->image_stamp > admit) ? 1 : 0;
+}
+
 int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
                             const struct efs_kv_item *receipt,
                             const struct publish_mode *mode)
@@ -303,6 +349,11 @@ int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
      * the full-image CAS. Overlap and a chain of live spans still STALE. */
     if (!p->delta_len && expect != committed)
         PUB_STALE(EFS_PUB_STALE_BASE_CAS);
+    rc = late_image(kv, p, &got);
+    if (rc < 0)
+        return rc;
+    if (rc)
+        PUB_STALE(EFS_PUB_STALE_LATE_IMAGE);
     vn = sizeof(old_ln);
     rc = efs_kv_get(kv, k_ln, kl, old_ln, &vn);
     if (rc == EFS_OK) {
@@ -460,6 +511,10 @@ int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
         stored.generation = p->candidate_gen;
         stored.coding_profile_id = p->coding_profile_id;
         stored.content_epoch = p->content_epoch;
+        stored.image_stamp = ln.seq; /* K122: after ln.seq++ above */
+        memset(&stored.image_owner, 0, sizeof(stored.image_owner));
+        if (p->ticketed)
+            stored.image_owner = p->put_id;
         /* D1: the folded spans' candidate_gens stay in the trailer so a
          * replay of one of them is a no-op. len 0 is not overlaid. */
         {
