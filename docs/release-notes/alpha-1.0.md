@@ -1,13 +1,9 @@
 # EFS alpha 1.0 — release notes (draft)
 
-**DRAFT, October 24, 2026, audited through `e7e72e267` (waves 9–22)
-([round 3 audit](../status/2026-10/docs-audit-20261027.md); source/evidence review,
-Mac live execution NOTRUN). Not a release: no candidate is
-frozen, no tag exists, and the alpha gates of the
-[checklist](../status/alpha-1.0-2plus1-checklist.md) are open.** Checklist
-item F4. Every limitation below names its trigger, what the user sees and
-the decision or work item behind it. Rows marked *proposed* are not yet
-decided by the user.
+**Draft: alpha 1.0 is not released or qualified yet.** Use disposable data
+on a trusted network. These notes describe the intended scope and practical
+limitations; unresolved defects remain release blockers, not accepted limits.
+Rows marked *proposed* still await a decision.
 
 [Alpha guide](../using/alpha-1.0-guide.md) ·
 [Supported surface](../using/alpha-1.0-surface.md) ·
@@ -95,3 +91,11 @@ earlier failed operation to PASS. Scoped tests on a previous build do not
 qualify the next candidate, and zero failures with required NOTRUN cases is
 INCOMPLETE. Historical audits remain linked above; this review ran no live
 gates and changed no defect's disposition.
+
+## Qualification and history
+
+Current acceptance and unresolved defects are tracked in the
+[release checklist](../status/alpha-1.0-2plus1-checklist.md).
+The [October source audit](../status/2026-10/docs-audit-20261027.md) and
+[earlier live audit](../status/2026-10/docs-audit-20261025.md) apply to their
+recorded builds. Documentation edits do not rerun those gates.

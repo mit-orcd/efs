@@ -19,9 +19,10 @@ ssh -l erbmi1 -o BatchMode=yes -o ControlPath=none \
   <host> '<command>'
 ```
 
-- Keep both `BatchMode=yes`: with it a missing socket fails at once instead of
-  asking for a password. Check `[ -S <socket> ]` first and never open the
-  shared connection yourself.
+- Check `[ -S <socket> ]` first; a missing shared socket is a reason to stop,
+  not to open the shared connection yourself. Keep both `BatchMode=yes` to
+  disable authentication prompts. That option alone does not prevent SSH
+  from attempting a new connection or prove that the socket is usable.
 
 - If a password or token prompt appears, stop and ask the user. Never type one.
 - Ship the tree as `git archive --format=tar -o <file>.tar HEAD`, copy it with

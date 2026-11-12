@@ -95,3 +95,28 @@ Graph coverage limits remain: `protocol.h` has a partial-extraction warning,
 Only 4/13 tested paraphrases reach their owner within ten nodes; the graph
 tests report that limitation rather than asserting it passes. None of these
 navigation checks is product or performance acceptance.
+
+## User-path review after `69ef9d4cc`
+
+Reviewed `5c7988814` and `69ef9d4cc` before editing. The corrected quota
+function and test names exist; D51's host scope and the removal of user-page
+review notices stand. One wording correction: SSH BatchMode suppresses
+prompts; it does not itself ensure use of an existing control socket. The
+socket check and the rule against opening a shared connection remain.
+
+The main path now starts with what EFS does, its pre-alpha limits and a local
+quick start. The documentation index routes by user task before developer
+work. Audit build IDs and checklist bookkeeping moved from guide introductions
+to a short qualification/history section, preserving the evidence links.
+The quick start has start/check/mount/write/stop steps; optional mkfs,
+profiling and RDMA details stay in their references. Shutdown commands are
+chained so a failed client stop cannot automatically stop the servers.
+No runtime commands were executed, no acceptance verdict changed, and no
+host was contacted. Existing doc/CLI checks and rebuilt-graph tests are the
+validation gates; this is not a measured usability or live startup test.
+
+User-path validation: `make docs-check`, `tests/test_cli_docs.py`, all 13
+`tests/test_code_graph.py` tests and `git diff --check` PASS. The quick start's
+four bash blocks pass `bash -n` (syntax only). The graph retains the extraction
+and paraphrase limits recorded above. Word counts: project README 387→301,
+docs index 547→290, quick start 621→449; not a measured comprehension result.

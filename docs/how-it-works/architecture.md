@@ -1,12 +1,9 @@
 # Architecture
 
-**Implementation scope:** this page specifies the accepted design, not a
-current deployment guarantee. The [public-path review](../status/spec-implementation.md)
-records persistence, session, fixed-profile/repair and integrity limitations;
-consult those gates before claiming this contract is implemented.
-
-**New here, or looking for the next task? → [Project status](../status/README.md)**
-(what to work on now, which pages govern a given change, what "done" means).
+**Using EFS?** Start with the [user guide](../using/alpha-1.0-guide.md) or
+[illustrated tour](../illustrated/index.html). This page is the detailed design
+reference, including targets beyond alpha 1.0. Current acceptance and unresolved
+defects are in [project status](../status/README.md).
 
 [Browser view (generated)](architecture.html) ·
 [One-file full version](architecture-full.md) ·
