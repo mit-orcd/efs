@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K110 settled rerun (Task GH follow-up)](ledger/20261112-017-k110-settled-rerun.md): **`sigkill-8k` settled PASS 6 of 6 (3 TCP, 3 RDMA: final `fsync` 0, integrity exact, no counted REPORT retry); `combined-2k` did not finish in 6 of 6 runs (about 100 of 2,000 records per writer after 600 s, one run 133 to 136 after 3,350 s), so the K110 gate stays OPEN and a new `combined-2k` stall is reported**
 - [Wave 87 merge](ledger/20261112-013-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (documentation only, no product code; `ca0b343b2`)**
 - [Wave 86 merge](ledger/20261112-006-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (gate at `76d7874f6`)**
 - [K114 fix 3: directory creates on the dual path join the cut](ledger/20261112-005-k114-fix3-dual-path.md): **fix, Nov 12 (Task GC follow-up), K114 stays OPEN**

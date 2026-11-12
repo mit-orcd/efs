@@ -337,6 +337,7 @@
     "scripts/evidence/task-gh/build.sh": 1,
     "scripts/evidence/task-gh/fsync_vs_outage.py": 1,
     "scripts/evidence/task-gh/gh_runs.sh": 1,
+    "scripts/evidence/task-gh/gh_settled.sh": 1,
     "scripts/evidence/task-gh/summarize.py": 1,
     "scripts/evidence/task-gh/timeline.py": 1,
     "scripts/evidence/task-i/task_i_alloc_probe.c": 7,
@@ -1970,10 +1971,11 @@
     "scripts/evidence/task-gd/run_cell.sh": "bef2b9044bffb759724210e26aebe199bec89354f5679e75c42b287b62d198cf",
     "scripts/evidence/task-gd/run_h.sh": "5d7634b8278a26213392dc09dd6b79852b38e40d5680ad6880f79eaa37b8b173",
     "scripts/evidence/task-gd/task_gd_ssh.sh": "1ddf857a919144a9fca355ffa63071b0b01d6758e37eed70d7db297855562b5c",
-    "scripts/evidence/task-gh/build.sh": "58fb3c168a2a358fa9e5b3612d0b3825e2f47a925fb2224f6828fd07bb7feb0f",
+    "scripts/evidence/task-gh/build.sh": "57006b7b192df3f4e66d3704fc28ddfde0d6632f8c5c5e730858464544270344",
     "scripts/evidence/task-gh/fsync_vs_outage.py": "875caa5a74bd5ecfc27b4a31be6af6649a59758960af020e4821ff2aee5e859e",
     "scripts/evidence/task-gh/gh_runs.sh": "6f755fa18898203a90596006e7ebfd4fbb8b9547d25f775e158372f25477aeee",
-    "scripts/evidence/task-gh/summarize.py": "65af6eea1846df690d074ec13a0be7b2582eda1df721355c16628e99a6460271",
+    "scripts/evidence/task-gh/gh_settled.sh": "c27a4758bc0ab0f192f5c5280d84108f6bd20e4f1124e50fa3555a5cc6f9ea64",
+    "scripts/evidence/task-gh/summarize.py": "2a8d6381be9b888aeb8fc36b7de374579e10a3a79bf3de54cb2d3ce15a9fbbd1",
     "scripts/evidence/task-gh/timeline.py": "9a499ffdb48e6f0f2c21ea6573823421093d9b59247de0ef35115a01924fc373",
     "scripts/evidence/task-i/task_i_alloc_probe.c": "0652220360368676d604c530cabb0364c96c173d47a41d2018e991a77eb437a1",
     "scripts/evidence/task-i/task_i_allocator_after.sh": "fd6f0b47a4c842829772b38af4b99ec654c5c75f6cb26f4098b1e693f4ee89f4",
@@ -2336,7 +2338,7 @@
     "tests/live/a11_revoke_timing.py": "2175f389ac597954772249d4b9f2b6db996d492fdb63dcc21f139db9b2a3a128",
     "tests/live/amd-enable-soft-roce.sh": "69f3dcd7aa3769b1d61a04cb833efe95e5b6e6d9d478957cb19c72bbaea7250f",
     "tests/live/append_burst.py": "84ef83ce1386ea1f7cea4ff437404db5924e2158100849a6511977dcddffef50",
-    "tests/live/append_failover.py": "cfd9a46337f2330f158238d235fa5b0db5302cd617c8acf8e288ff99b7a9ce59",
+    "tests/live/append_failover.py": "14b7ba7f3cb479de352eff3291233e5f41265833b29d84c39a43edc54f0d24a4",
     "tests/live/append_loaded.py": "054425621b8eb9d5ed9583e758f1de4b7b2c07bd3e6e23eda0997677b2840da2",
     "tests/live/append_oracle.py": "761ed6fb52c4b1ef076a02ab90ea06668d991aede68e624dd092d06fe07ed80f",
     "tests/live/append_oracle_cluster.sh": "c7cfad1e0dcecff6a52d8c6872d8c21386688597104eca606de54265470ee386",
@@ -3248,5 +3250,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "ca0b343b20694d00e2d0ab9775fb1e31112cfa6b"
+  "source_commit": "91ba9524611dff22acf65dffb9d6d9f905c0f9ad"
 }
