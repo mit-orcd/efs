@@ -6,14 +6,15 @@ Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), one efs-fuse
 node 3. Node 3 holds requests with EFS_FAULT_HOLD_REQUEST_FILE (a fifo the test opens when it wants the request to run; the
 file is read again for every request, so the test arms two holds one after the other):
   1. The first REPORT (chunk 0, object X1, ticket T1; a whole-chunk write, so the record is EFS_CHUNK_BASE_UNCOND and the
-     chunk CAS does not compare the base) is held on node 3. Node 3 is then stopped (SIGSTOP), so the client's repeats
-     fail and close() returns an error. Node 3 is resumed and made leader again.
+     chunk CAS does not compare the base) is held on node 3, and so is every repeat the client sends (each is re-armed
+     when the previous one is held), so the 8 s waits end and close() returns EIO. (A SIGSTOP of node 3 instead lets a new
+     leader take the repeat and publish X1: that does not give the order.)
   2. The client rewrites the chunk with other bytes (object X2, ticket T2) and closes: REPORT(X2) is published. T1 is now
      'done' on the client; its SETTLE (RAFT_MKFS, command byte SETTLE) is held on node 3 by the second hold, so T1 stays
      ADMITTED on the server. This replaces the 250 ms race window by an event, no sleep.
   3. The held first REPORT copy is released and its dispatch awaited; then the held SETTLE is released.
   4. The file is read through a fresh mount. RESULT A (reproduced): the old bytes. RESULT B: the new bytes stand.
-Usage: test_k122_late_report.py   (K122_KEEP=1 keeps the run directory)"""
+Usage: test_k122_late_report.py [control]   (K122_KEEP=1 keeps the run directory)"""
 import os, signal, subprocess, sys, tempfile, threading
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -21,6 +22,7 @@ import k33_daemons as k  # noqa: E402
 
 root = Path(__file__).resolve().parents[1]
 HOLD_NODE, MOUNT_NODE = 3, 1
+control = sys.argv[1:] == ['control']  # settle T1 before the late copy runs: the newer object must stand
 CS = 128 * 1024  # EFS_DEFAULT_CHUNK_SIZE: a write of exactly one aligned chunk is a whole-chunk overwrite
 
 
@@ -100,12 +102,21 @@ def main():
         before = (mid.path / 'f').read_bytes()
         print(f"second write+close ok; fresh mount before the late copy reads {before[:1]!r}*{len(before)}", flush=True)
 
-        # 3. the late first copy runs, T1 is still ADMITTED; then the settle
-        os.close(reader)  # the held copies read EOF and run
-        c.wait_log(HOLD_NODE, '(?s)' + '.*'.join([r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % L['report']] * held))
-        fd = os.open(fifo_s, os.O_WRONLY)
-        os.close(fd)
-        c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % L['mkfs'])
+        # 3. the late first copy runs while T1 is still ADMITTED; then the settle. 'control': the settle first
+        def release_settle():
+            fd = os.open(fifo_s, os.O_WRONLY)
+            os.close(fd)
+            c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % L['mkfs'])
+
+        def release_reports():
+            os.close(reader)  # the held copies read EOF and run
+            c.wait_log(HOLD_NODE, '(?s)' + '.*'.join([r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % L['report']] * held))
+        if control:
+            release_settle()
+            release_reports()
+        else:
+            release_reports()
+            release_settle()
 
         # 4. read back through fresh mounts
         m2 = k.Mount(c, HOLD_NODE, 'fresh')
