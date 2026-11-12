@@ -3865,11 +3865,11 @@ static int snap_import_mark_load(struct efs_raft_host *h, struct host_group *g)
     rc = efs_kv_get(h->kv, key, sizeof(key), v, &vl);
     if (rc == EFS_ERR_NOT_FOUND)
         return EFS_OK;
-    if (rc != EFS_OK)
-        return rc;
+    /* Unreadable mark: unknown, so treated as present (fail closed). */
     __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
-    efs_telemetry_log(0, "raft-snap: group=%u an import was cut off: store may "
-            "be partly at an image, waiting for a new one\n", g->group);
+    efs_telemetry_log(0, "raft-snap: group=%u %s: store may be partly at an "
+            "image, waiting for a new one\n", g->group, rc == EFS_OK ?
+            "an import was cut off" : "the import mark could not be read");
     (void)efs_raft_request_resync(g->r);
     return EFS_OK;
 }
@@ -3925,6 +3925,9 @@ static int snap_import_pending(struct efs_raft_host *h, struct host_group *g)
     return st != SNAP_IMP_IDLE || __atomic_load_n(&g->import_dirty, __ATOMIC_ACQUIRE);
 }
 
+static int snap_import_settle(struct efs_raft_host *h, struct host_group *g,
+                              int install_known, int install_rc);
+
 /* 1 if this incl already has an import queued, running, or finished.
  * *rc is BUSY, OK, or the import error. */
 static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
@@ -3952,6 +3955,10 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
         g->import_applying = 1;
         g->import_state = SNAP_IMP_APPLY;
         pthread_mutex_unlock(&h->snap_mu);
+        /* A finished older import is judged before this one writes its
+         * first batch: a settle that outlived the cycle could otherwise
+         * clear the mark over a store already partly at this image. */
+        (void)snap_import_settle(h, g, 0, 0);
         /* One batch, then back to the pump so heartbeats go out before
          * the leader retries this chunk. The ack (OK) waits until the
          * importer has merged both images to the end; until then the
@@ -4131,7 +4138,9 @@ static int snap_import_settle(struct efs_raft_host *h, struct host_group *g,
     incl = g->import_settle_incl;
     g->import_settle = 0;
     pthread_mutex_unlock(&h->snap_mu);
-    ok = install_known ? install_rc == EFS_OK : efs_raft_applied(g->r) >= incl;
+    /* The installed snapshot's index, not applied: apply_committed also
+     * advances applied over empty and config entries. */
+    ok = install_known ? install_rc == EFS_OK : efs_raft_snap_index(g->r) >= incl;
     if (ok && snap_import_mark_clear(h, g) == EFS_OK)
         return 1;
     efs_telemetry_log(0, "raft-snap: group=%u import incl=%llu %s: store changed, "
@@ -4238,7 +4247,7 @@ static void host_snap_import_pump(struct efs_raft_host *h)
         term = g->import_term;
         failed = st == SNAP_IMP_FAIL || g->import_failed;
         pthread_mutex_unlock(&h->snap_mu);
-        if (!failed && st == SNAP_IMP_IDLE && snap_import_settle(h, g, 0, 0))
+        if (!failed && snap_import_settle(h, g, 0, 0))
             continue;
         if (failed) {
             /* One action, no kick: a failed import cannot progress by itself. */

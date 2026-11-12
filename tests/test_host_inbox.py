@@ -10,6 +10,9 @@ poll=s.index('static int host_pump_poll_timeout(');poll_end=s.index('\n}',poll)+
 limit=int(re.search(r'#define HOST_INBOX_SLICE_MAX\s+(\d+)',s).group(1))
 assert 'n=host_inbox_take(h,local);' in s
 assert 'poll(&pfd, 1, host_pump_poll_timeout(h))' in s
+# K119: a group goes live only after the durable import mark was read.
+att=s.index('static int attach_replica(');att=s[att:s.index('\n}\n',att)]
+assert att.index('efs_raft_restore_applied(')<att.index('snap_import_mark_load(')<att.index('host_publish_view('),'attach_replica must load the import mark before the group goes live'
 
 code=r'''
 #include <assert.h>

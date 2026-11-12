@@ -12,9 +12,16 @@
 static int imported_calls;
 static uint64_t imported_incl, imported_term;
 static int imported_rc = EFS_OK;
+/* K119: what the store held when the first sync, the first step and the
+ * install ran (obs_h set: observe group 0 of that host). */
+static struct efs_raft_host *obs_h;
+static int mark_at_sync1, mark_at_step1, mark_at_imported;
+static int mark_present_h(struct efs_raft_host *h, int gi);
 int __wrap_efs_raft_snap_imported(struct efs_raft *r, uint64_t incl, uint64_t term)
 {
     (void)r;
+    if (obs_h)
+        mark_at_imported = mark_present_h(obs_h, 0);
     imported_calls++;
     imported_incl = incl;
     imported_term = term;
@@ -28,22 +35,28 @@ int __real_efs_kv_lsm_sync_now(struct efs_kv *);
 int __wrap_efs_kv_lsm_sync_now(struct efs_kv *kv)
 {
     sync_calls++;
+    if (obs_h && sync_calls == 1)
+        mark_at_sync1 = mark_present_h(obs_h, 0);
     if (sync_fail_at && sync_calls == sync_fail_at)
         return EFS_ERR_IO;
     return __real_efs_kv_lsm_sync_now(kv);
 }
-static int mark_present(struct fixture *f, int gi)
+static int mark_present_h(struct efs_raft_host *h, int gi)
 {
     uint8_t key[7], v[4];
     uint32_t vl = sizeof(v);
 
     host_import_mark_key((uint8_t)gi, key);
-    return efs_kv_get(f->h->kv, key, sizeof(key), v, &vl) == EFS_OK;
+    return efs_kv_get(h->kv, key, sizeof(key), v, &vl) == EFS_OK;
+}
+static int mark_present(struct fixture *f, int gi)
+{
+    return mark_present_h(f->h, gi);
 }
 
 /* K113 round 3: the Raft core's position and role, and the core's record of
  * the dropped image. */
-static uint64_t stub_applied;
+static uint64_t stub_applied, stub_snap_index;
 static int stub_role = EFS_RAFT_FOLLOWER;
 static int drop_calls;
 static uint64_t drop_incl, drop_term;
@@ -51,6 +64,11 @@ uint64_t __wrap_efs_raft_applied(const struct efs_raft *r)
 {
     (void)r;
     return stub_applied;
+}
+uint64_t __wrap_efs_raft_snap_index(const struct efs_raft *r)
+{
+    (void)r;
+    return stub_snap_index;
 }
 int __wrap_efs_raft_role(const struct efs_raft *r)
 {
@@ -112,6 +130,8 @@ int __real_efs_kv_import_step(struct efs_kv_import *, int *);
 int __wrap_efs_kv_import_step(struct efs_kv_import *im, int *done)
 {
     step_calls++;
+    if (obs_h && step_calls == 1)
+        mark_at_step1 = mark_present_h(obs_h, 0);
     if (step_hard_error) {
         step_hard_error = 0;
         *done = 0;
@@ -283,7 +303,7 @@ static void test_hard_error_requests_resync(void)
 }
 
 /* K119: the pass fails before any store write (the local export). One pump
- * cycle clears FAIL, applies and elections resume, a resync is requested once;
+ * cycle clears FAIL, applies and elections resume, no resync is requested;
  * the pump does not spin; a new image is accepted and completes. */
 static void test_pre_write_failure_clears(void)
 {
@@ -451,9 +471,17 @@ static void test_durable_mark(void)
     host_snap_import_pass(f.h);
     step_progress_left = 1;
     imported_calls = 0;
+    sync_calls = 0;
+    step_calls = 0;
+    obs_h = f.h;
+    mark_at_sync1 = mark_at_step1 = mark_at_imported = -1;
     host_snap_import_pump(f.h);
     CHECK(mark_present(&f, 0) && g->import_dirty && !imported_calls, "mark present after the first step");
+    CHECK(mark_at_step1 == 1, "the mark is in the store when the first batch is written");
     pump_until_installed(&f, 64);
+    obs_h = NULL;
+    CHECK(mark_at_sync1 == 1, "the first sync runs after the mark's put (put, then sync)");
+    CHECK(mark_at_imported == 1, "the mark is still present when the core installs");
     CHECK(imported_calls == 1 && converged(&f) && !mark_present(&f, 0) && !g->import_dirty &&
           !snap_import_pending(f.h, g), "mark and flag gone after the install");
     /* restart with the mark in the store: dirty, one resync, a new image repairs it */
@@ -478,7 +506,7 @@ static void test_durable_mark(void)
 }
 
 /* K119: the leader's retry of the closing chunk completes the import; the
- * pump then confirms the core's install (applied index) before the mark goes. */
+ * pump then confirms the core's install (snapshot index) before the mark goes. */
 static void test_retry_completion_settles(uint64_t applied, int expect_clear)
 {
     struct fixture f;
@@ -491,14 +519,45 @@ static void test_retry_completion_settles(uint64_t applied, int expect_clear)
     resync_calls = 0;
     CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
     CHECK(g->import_dirty && mark_present(&f, 0), "still marked until the install is confirmed");
-    stub_applied = applied;
+    stub_snap_index = applied;
     host_snap_import_pump(f.h);
-    stub_applied = 0;
+    stub_snap_index = 0;
     CHECK(expect_clear ? (!g->import_dirty && !mark_present(&f, 0) && resync_calls == 0)
                        : (g->import_dirty && mark_present(&f, 0) && resync_calls == 1),
-          "settled by the core's applied index");
+          "settled by the core's snapshot index");
     host_snap_import_pump(f.h);
     CHECK(resync_calls == (expect_clear ? 0 : 1), "once");
+    fixture_free(&f);
+}
+
+/* K119 round 3: a settle left over from image N must not clear the mark over
+ * a store that image N2 has since written to. N completes through the leader's
+ * retry (settle pending, installed), N2 is accepted in the same drain, N2's
+ * first step fails. The mark and the dirty flag must survive every cycle. */
+static void test_stale_settle_cannot_clear_mixed_store(void)
+{
+    struct fixture f;
+    struct host_group *g;
+    char line[1024];
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    CHECK(drive(&f, 8) == EFS_OK, "image N completes on the retry path");
+    CHECK(host_snap_chunk(g, INCL + 1, 1, 0, f.img, f.img_len, 1) == EFS_ERR_BUSY,
+          "image N2 is accepted and queued");
+    stub_snap_index = INCL;           /* the core did install N */
+    host_snap_import_pump(f.h);
+    host_snap_import_pass(f.h);
+    step_hard_error = 1;
+    host_snap_import_pump(f.h);       /* N2 writes batches and fails */
+    pump_captured(f.h, line, sizeof(line));
+    host_snap_import_pump(f.h);
+    stub_snap_index = 0;
+    CHECK(g->import_dirty && mark_present(&f, 0),
+          "the mark survives: the store is partly at N2");
+    CHECK(host_apply(g, 1, 1, NULL, 0) == EFS_ERR_BUSY, "applies stay off");
     fixture_free(&f);
 }
 
@@ -562,6 +621,7 @@ int main(void)
     test_durable_mark();
     test_retry_completion_settles(INCL, 1);
     test_retry_completion_settles(INCL - 1, 0);
+    test_stale_settle_cannot_clear_mixed_store();
     test_queued_import_dropped(INCL, EFS_RAFT_FOLLOWER, 1);
     test_queued_import_dropped(INCL + 5, EFS_RAFT_FOLLOWER, 1);
     test_queued_import_dropped(INCL - 1, EFS_RAFT_LEADER, 1);

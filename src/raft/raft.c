@@ -2114,9 +2114,22 @@ static int snap_installed(struct efs_raft *r, struct efs_raft_msg *m,
         __atomic_store_n(&r->app_old, cfg_old, __ATOMIC_RELEASE);
         __atomic_store_n(&r->app_new, cfg_new, __ATOMIC_RELEASE);
     }
+    /* The install is durable when this returns: a host deletes its durable
+     * import mark right after, and that delete must never reach disk before
+     * this record. The batch scope syncs even while another thread holds
+     * the shared raft-disk sync hold, which save_snap alone would skip. */
+    int bracket = r->store->batch_begin && r->store->batch_end;
+    if (bracket) {
+        rc = r->store->batch_begin(r->store_ctx);
+        if (rc != EFS_OK) { fence_storage(r); return rc; }
+    }
     rc = save_cfg(r);
-    if (rc != EFS_OK) return rc;
-    rc = r->store->save_snap(r->store_ctx, incl, incl_t);
+    if (rc == EFS_OK)
+        rc = r->store->save_snap(r->store_ctx, incl, incl_t);
+    if (bracket) {
+        int ended = r->store->batch_end(r->store_ctx);
+        if (rc == EFS_OK) rc = ended;
+    }
     if (rc != EFS_OK) {
         fence_storage(r);
         return rc;
