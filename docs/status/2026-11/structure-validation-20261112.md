@@ -1,10 +1,11 @@
 # Three structure walkthroughs — November 12
 
-W171 follow-up. Verdict: PARTIAL. Read-proof and PUT focused checks PASS;
-apply-visibility source walkthrough complete, runtime NOTRUN on this Mac.
-No product defect or release qualification is claimed. No product code changed.
+W171 follow-up. Focused validation: PASS for all three tasks on Linux.
+The original Mac run below remains recorded, including its NOTRUN results.
+PUT pipeline completion is now isolated and regression-tested; no product
+behavior change, live release qualification or reader-efficiency gain is claimed.
 
-Source: devel `41177a705`; branch `devel-split`. Environment: local macOS,
+Original walkthrough source: devel `41177a705`; branch `devel-split`. Environment: local macOS,
 Apple clang, no cluster, mounts, transport, data quota or live workload.
 The walkthrough uses the [three task cards](../../how-it-works/structure-validation.md).
 
@@ -13,7 +14,7 @@ The walkthrough uses the [three task cards](../../how-it-works/structure-validat
 | Task | Result and boundary |
 | --- | --- |
 | Read-proof failure | The request checks the published role before using a covered floor on each loop pass; term/context changes refuse the proof. A published view is a copy, not a lifetime lock. Wakeups depend on group-view publication; shutdown depends on handler draining before host destruction. `read_proof.h`, the request loop in `read_proof.c`, `group_view.h` and the host bridge are the necessary route. The extraction makes the request-side task local; it does not make shutdown local. |
-| PUT completion/error | `dcache_flush_keep` restores dirty state on a failed PUT. `flush_pipe_drain` closes each window after restoring/recording the result, frees the copy, and retains the first ordinary batch error. A confirmed removed inode takes the separate retirement/writeback-error path. A closed window does not prove REPORT publication. The route needs `put_window.h`, the PUT lifecycle, and the keep/drain/retirement functions in `write.c`; the window owner alone is insufficient. |
+| PUT completion/error | `dcache_flush_complete` uses `dcache_flush_keep` to restore dirty state on an ordinary failed PUT, frees and clears the copy, then closes the window. `flush_pipe_drain` retains the first ordinary batch error. A confirmed removed inode takes the separate retirement/writeback-error path. A closed window does not prove REPORT publication. The route needs `put_window.h`, the PUT lifecycle, and the keep/drain/retirement functions in `write.c`; the window owner alone is insufficient. |
 | Apply visibility | `host_apply` opens the scope and passes a cursor only for success. `efs_kv_lsm_apply_end` discards staged rows on abort and releases the writer lock; a successful batch includes the cursor. That does not roll back external counter notes. Readable commit is distinct from WAL fsync under a sync hold. The route crosses host, KV and metadata counter owners as the apply-visibility contract describes. The known-count decrement/abort gap remains outside the documented guarantee; this walkthrough does not close it. |
 
 ## Reproduction and results
@@ -55,14 +56,104 @@ measurement.
 
 This is an informed code/test walkthrough, not a blind-reader trial or a
 before/after timing comparison. No percentage reduction is claimed. Further
-extraction should follow repeated cross-owner investigations: PUT job
-completion is a candidate, but changing publication/retirement ownership
-without a measured task and complete lifecycle tests is not justified here.
-The next evidence owed is the Linux apply run and an unfamiliar-reader
-comparison using identical questions on both revisions, including a real
+extraction should follow repeated cross-owner investigations. The follow-up
+below isolates PUT job completion while preserving publication/retirement
+ownership. The remaining reader evidence is an unfamiliar-reader comparison using identical questions on both revisions, including a real
 fix and its review corrections. Existing reader-trial evidence is preserved.
 
 Documentation gate: `make docs-check` PASS after regenerating architecture.
 The graph is rebuilt with the canonical script; graph tests are run before
 commit. Parser coverage gaps remain (including the partial protocol header);
 no missing graph edge is treated as proof of missing code.
+
+## PUT completion follow-up
+
+Tested implementation: `18047e35b` on `devel-split` (parent `87105f6c2`).
+`dcache_flush_complete` centralizes the submitted pipeline snapshot's result
+handling and cleanup. It retires only confirmed removed inodes through the
+existing writeback-error path, otherwise keeps/re-dirties the cache body,
+then frees and clears the copy before closing the window. The batch retains
+its first ordinary error. The not-submitted snapshot after a failed full-pipe
+drain still only restores retry eligibility. The inline flusher retains its
+separate lock and cache-lifetime handling. REPORT remains publication owner.
+
+Nine caller scenarios now use the real retirement decision with stubbed
+getattr/drop/writeback operations. They cover successful pin retention,
+ordinary failure, confirmed removal, rejected full-pipe admission, allocation
+and fetch failure, mixed retirement/errors, first-error retention across
+batches, and retry after unconfirmed STALE/NOT_FOUND. Cleanup assertions run
+at window close. This is selected-function testing, not a live publication
+or concurrency proof. Three deliberate mutations (omit re-dirty, close before
+free, return a retired error) were each rejected by the corresponding test.
+
+Linux environment: `intel2_efs`, Linux 6.12.0-211.67.1.el10_2.x86_64,
+GCC 14.3.1 on an Intel Core Ultra 7 256V (8 cores), default
+`-O3 -march=native`, pthread and ibverbs linked. The focused commands use
+local fixtures, no mounted EFS, live cluster, transport workload or deployment.
+The metadata/KV commands use their existing buffered temporary fixtures;
+no added data quota or fault mode. The broad suite creates only its own
+local daemon fixtures. Scratch source/build tree:
+`/tmp/efs-structure-20261112-ObJk7p` (initial snapshot) and the separate
+`/tmp/efs-structure-20261112-ObJk7p-final` (exact commit archive).
+Raw Linux logs: `/data1/efs/evidence/structure-validation-20261112-followup/`.
+Raw local checks and mutation logs:
+`/Users/mike/Documents/Codex/artifacts/structure-validation-20261112-followup/`.
+
+Reproduce on Linux from the tested commit in an isolated local checkout:
+
+```sh
+make -j4 tests/test_read_proof tests/test_put_window_interface tests/test_meta_apply tests/test_kv_lsm
+python3 scripts/evidence/structure/validate.py /absolute/new/evidence-directory
+python3 tests/test_client_memory.py
+timeout 600 make -j4 test
+timeout 1200 make -j4 test-all
+```
+
+Each focused command is bounded at 180 seconds by the runner; its results
+include commands, elapsed times, exits and SHA-256 log hashes. The original
+Mac build failures remain at the original evidence path. An early new-test
+compile failed because the fixture redeclared `g_client`; using the actual
+`struct efs_client` fixed the fixture before testing. No production portability
+stubs were added. Linux focused results close the earlier apply NOTRUN gate;
+the known-count decrement/abort gap described above remains outside the
+contract, and no full host crash claim is made.
+
+The final archive was imported into a temporary Git repository solely for the
+runner's source recording; its synthetic commit is
+`eb2aebeafc1c891c09f5eda0ce5cbd2b0a3e091a`. Its source files came from the exact
+`18047e35b` archive, built with `EFS_GIT_ID=18047e35b`,
+`EFS_GIT_DESCRIBE=18047e35b`, `EFS_GIT_BRANCH=devel-split`.
+`final-identity.txt` records compiler/kernel, source and binary SHA-256 hashes.
+For example, `src/client/write.c` is
+`b4c2642cd75c295c7ff9b6638f06772235b7e50a006ca0bb5fddbde13f340cfe`.
+`final-focused/results.json` records all 14 commands PASS; the separate
+`final-memory.log` is also PASS. Local `make docs-check` and the canonical
+graph rebuild plus all 13 graph tests PASS. Graph parser gaps remain:
+partial `include/efs/protocol.h`, 80 symbol-less code files and 1,922 unresolved
+calls. They are not runtime proof.
+
+The earlier broad run used snapshot `cdcfb54baf6b` (parent source plus the
+initial helper/test patch). Its fast branch failed in `test_rdma_trace.py`:
+macOS tar append had included the binary AppleDouble sidecar
+`src/client/._write.c`, which that source scanner tried to decode as UTF-8.
+`test-all.log` and `archive-sidecars.txt` retain this failure. The final clean
+`git archive` has no such sidecars; the same test then passed, without a
+product or test exception (`final-rdma-trace.log`).
+
+The clean committed-source fast suite (`timeout 600 make -j4 test`) passed
+with exit 0; `final-test.log` retains the full output.
+
+The supplemental `timeout 1200 make -j4 test-all` did not pass: exit 124
+at the 1,200-second cap during `EFS_B6_MODES=slow` after the earlier fast
+packaging failure. Its long suffix and a full clean-source `test-all` remain
+uncompleted; passing focused/fast checks do not replace that gate. The
+intermediate product/test patch against `87105f6c2` is retained locally as
+`initial-broad.patch`; it excludes the accidental AppleDouble packaging file.
+
+Both owned scratch builds and source archives were pruned after the tests.
+One daemon left by the timeout was identified by its exact executable under
+the owned build, terminated with SIGTERM, and verified exited. No foreign
+process or existing cluster was stopped. `cleanup.log`, `PRUNED.txt`,
+`verdicts.json` and `SHA256SUMS` remain in the Linux evidence directory; the
+local evidence directory also holds a downloaded `linux/` copy. Original
+Mac evidence was not changed or removed.
