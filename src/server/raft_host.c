@@ -5251,7 +5251,12 @@ static int host_wait_applied_own(struct efs_raft_host *h, uint8_t group,
 /* The six functions read_proof_host.h declares for the read-proof owner. */
 int read_proof_host_gate(struct efs_raft_host *h, uint8_t group, int *hint)
 {
-    if (!host_group_incompatible(h, group))
+    struct host_group *s = group_slot(h, group);
+
+    /* K119: an import-dirty replica's store may be mixed; its blocked apply
+     * is not a guard when the applied cursor equals the leader's commit. */
+    if (!host_group_incompatible(h, group) &&
+        !(s && __atomic_load_n(&s->import_dirty, __ATOMIC_ACQUIRE)))
         return 0;
     *hint = host_halted_hint(h, group);
     return 1;
