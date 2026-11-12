@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K119: a failed snapshot import ends in a state the member can leave (Task GE)](ledger/20261112-020-k119-failed-import-clears.md): **round 5**
 - [K119: a failed snapshot import ends in a state the member can leave (Task GE)](ledger/20261112-015-k119-failed-import-clears.md): **round 4**
 - [K119: a failed snapshot import ends in a state the member can leave (Task GE)](ledger/20261112-011-k119-failed-import-clears.md): **round 3**
 - [K119: a failed snapshot import ends in a state the member can leave (Task GE)](ledger/20261112-008-k119-failed-import-clears.md): **fix, durable import mark and unit tests committed on a task branch, lanes pass on nuc; a failure before any store write is cleared without a resync, a failure after the mark keeps applies off across a restart; no live run**

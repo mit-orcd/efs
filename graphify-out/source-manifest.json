@@ -1475,7 +1475,7 @@
     "tests/test_small_frame_receive.py": 1,
     "tests/test_small_segment.c": 1,
     "tests/test_snap_import_host.c": 13,
-    "tests/test_snap_import_pump.c": 34,
+    "tests/test_snap_import_pump.c": 36,
     "tests/test_soak.py": 1,
     "tests/test_soak_driver.py": 20,
     "tests/test_span_selection.py": 1,
@@ -2244,7 +2244,7 @@
     "src/server/put_upload.c": "13feefd7c420b1c9f21a3b13717c7d340c2cdc61dd618eaee19e9e029e21eb3d",
     "src/server/query_export_lease.h": "c1bf2e3bd646f19595ea7519057e1e04fbc4a402aa30445efe43aad198edcac4",
     "src/server/query_refresh.h": "e9508ec752fc826ed93079d1b9a9b12589631fe6eee9e5a81eef922f65ceff16",
-    "src/server/raft_host.c": "ea0461b374f0ffd0f10d89b90b8ab393d961b5266fedd71a2a468dc548e6ac50",
+    "src/server/raft_host.c": "d95194e2a2c80c716c7d7c70a0a649befb9c98aced541572b62f79a690cd87d2",
     "src/server/read_index_pair_remote.h": "1a0b0bb46af5847d2ee4e6acabc474d044c26e4ed1f0cddacd3d6ac863624d62",
     "src/server/reclaim.c": "954a9e1f426ff2bdda1640115f0d43dafca60808117e2287227191fbd9680258",
     "src/server/recovery.c": "3f45dcaf863a7c7d655a569a669dfc400b88b4c2ed51092f58eabc59229d8a58",
@@ -2744,7 +2744,7 @@
     "tests/test_host_checkpoint.py": "6428e606ef4fb0e056245f15c06edec6d7acfb3ce07d6a36226bb810d8d1b292",
     "tests/test_host_cover_route.py": "f019ad8d4f3c938e0c32c8ba2c5cf53cec461ec50fa3bfee047a1112fa1ed768",
     "tests/test_host_durable_dispatch.py": "f99f5164ec8e47bf50b28095811c542564b477eb6f4618f16a8e5b3f9fe812c4",
-    "tests/test_host_inbox.py": "e37bbc03db87397fa28207f2cf7630fd2ba8543b3a118396c5e5d789423a96ee",
+    "tests/test_host_inbox.py": "0fd9e404583c2bc3cc7a171fc3feb82bb12c212ee09a546d1052b5bd8f39bf57",
     "tests/test_host_outbox.py": "fd2d81603debaed8cab86553ee918283de9bb20c5ad4033362c5cb765e6f41b6",
     "tests/test_host_pending_entries.py": "24e72f5d1582bb66c8b240135270aab747f1f5cf5acc5ae6f328bcf776d2dc69",
     "tests/test_host_read_deadline.py": "341585b13e0a6bcc9dd11cec5fe7bc29d414455e2a91e777c607b696f34242ea",
@@ -3104,7 +3104,7 @@
     "tests/test_small_frame_receive.py": "123a77190701af527bab20c326c24567d63a3088245162da354b2ba0e6b1000c",
     "tests/test_small_segment.c": "af3e3e8fe830ba205e119c43efb623380f982aab241dcd1a526fd11a3f125d75",
     "tests/test_snap_import_host.c": "a1fc16b2b700bfc96de4ee0492b3b5045e910ac410136c29fc1de7a1371a32f5",
-    "tests/test_snap_import_pump.c": "1c9ca51f270ae40be056d3d72f53d9ab504f844d6cf91cceaff6516d83c47d8a",
+    "tests/test_snap_import_pump.c": "e4d870416fca81567c46b9124cdd09d86b88e5a4e8e2d19656b4d183672f0750",
     "tests/test_soak.py": "78b3663454c1ad3427b8b0a67a78b4051d019ed02ee846ba485968f7cebd0512",
     "tests/test_soak_driver.py": "ff5d337734897f5e890847bcf7e997a62bb6ed1361ea339b8faa81d7e38988f4",
     "tests/test_span_selection.py": "bced037667e2d94aa6921ee6583efb27a4e299114e72241f962ae511e7df7bb1",
@@ -3206,5 +3206,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "52fafd20e480f1a6dcad67e63897da9a164da262"
+  "source_commit": "7776f80646e42f51ce05bf7ead07d1ceae9475a2"
 }
