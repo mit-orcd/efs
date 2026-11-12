@@ -101,8 +101,8 @@ def main():
         print(f"second write+close ok; fresh mount before the late copy reads {before[:1]!r}*{len(before)}", flush=True)
 
         # 3. the late first copy runs, T1 is still ADMITTED; then the settle
+        os.close(reader)  # the held copies read EOF and run
         c.wait_log(HOLD_NODE, '(?s)' + '.*'.join([r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % L['report']] * held))
-        os.close(reader)
         fd = os.open(fifo_s, os.O_WRONLY)
         os.close(fd)
         c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % L['mkfs'])
