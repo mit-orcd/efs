@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 87 merge](ledger/20261112-013-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (documentation only, no product code; `ca0b343b2`)**
 - [Wave 86 merge](ledger/20261112-006-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (gate at `76d7874f6`)**
 - [K114 fix 3: directory creates on the dual path join the cut](ledger/20261112-005-k114-fix3-dual-path.md): **fix, Nov 12 (Task GC follow-up), K114 stays OPEN**
 - [K110 on RDMA: kill-mode final fsync EIO diagnosed (Task GH)](ledger/20261112-004-k110-rdma-kill.md): **DIAGNOSED, no product change: the final fsync fails with EIO when it lands inside the last killed member's outage or recovery fence, on TCP as on RDMA (H1, K111 and RDMA-only all rejected); K110 and K111 rows not edited**
