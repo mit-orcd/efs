@@ -104,6 +104,7 @@ int efs_rdma_transport(void) {assert(0);return EFS_TRANSPORT_TCP;}
 void efs_conn_destroy(struct efs_conn *c) {(void)c;assert(0);}
 void efs_conn_bind_gen(struct efs_conn *c,uint64_t *g) {(void)c;(void)g;assert(0);}
 void efs_conn_note_ok(struct efs_conn *c) {(void)c;assert(0);}
+void efs_client_op_silent_mark(efs_node_id_t n) {(void)n;}
 #define EFS_NODE_DOWN_FAILS 4
 #define EFS_NODE_DOWN_MS 30000
 #define EFS_NODE_ADMISSION_MS 5000
