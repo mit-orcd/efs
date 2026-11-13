@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `fef627fa037b2bca017605dc54d0f1b34d586911`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 20,300 nodes, 85,871 directed typed edges, 636 communities.
+Source base: `3bb8705d29fa290db137261d8f63729b3c21b98a`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 20,300 nodes, 85,873 directed typed edges, 640 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -38,9 +38,9 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 - `method`: 692
 - `rationale_for`: 1575
 - `references`: 2275
-- `references_path`: 1440
+- `references_path`: 1441
 - `regression_for`: 8
-- `tested_by`: 1282
+- `tested_by`: 1283
 - `uses`: 106
 
 ## Extraction warnings

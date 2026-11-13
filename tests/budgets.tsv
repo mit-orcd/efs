@@ -451,6 +451,7 @@ python3 tests/test_pack_compact_schedule.py	30	1	fast suite, 30 s ceiling	test	s
 python3 tests/test_pack_base_reads.py	30	1	fast suite, 30 s ceiling	test	server/packer,common/checksum,common/pack_ledger,common/packed_segment,data	Packed bases are read a segment at a time: files whose base records share a segment cost one segment read and
 python3 tests/test_net_receive_deadline.py	30	1	fast suite, 30 s ceiling	test	common/network,client/inode_rpc	Actual network receive stops slow-drip/idle peers at the absolute RPC budget
 python3 tests/test_fragment_attempt.py	30	1	fast suite, 30 s ceiling	test	client/read	Exercise the production span/parity fragment deadline scope
+python3 tests/test_fragment_integrity_retention.py	5	1	fast suite; local retention-only regression under 1 s	test	harness	Preserve failed F4 daemon-log bytes before deleting fixture bulk
 python3 tests/test_small_frame_receive.py	30	1	fast suite, 30 s ceiling	test	common/protocol	Actual framed receiver: small control reads, bulk path and broken framing
 python3 tests/test_net_send_deadline.py	30	1	fast suite, 30 s ceiling	test	common/network,common/protocol,wire	Production TCP frame sender bounds blocked and partial sends by the RPC deadline
 python3 tests/test_connect_deadline.py	30	1	fast suite, 30 s ceiling	test	common/network	Production connect uses one budget across interrupts and preserves failures
