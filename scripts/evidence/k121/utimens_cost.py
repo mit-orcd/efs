@@ -144,6 +144,20 @@ def busy_n(m, probe):
     return last
 
 
+def obs(c):
+    """K128 park round: counts of the trace lines a trace-patched efsd prints (zero on any other build), all nodes:
+    REPORTs entering the leader's handler, parks with their duration in us, parks that hit the budget, cap refusals."""
+    rep, caps, us, to = 0, 0, [], 0
+    for i in (1, 2, 3):
+        t = c.log(i)
+        rep += t.count('K128-OBS report')
+        caps += t.count('K128-OBS capped')
+        for m in re.finditer(r'K128-OBS park_us=(\d+) timeout=(\d) ', t):
+            us.append(int(m.group(1)))
+            to += int(m.group(2))
+    return {'reports': rep, 'capped': caps, 'park_us': us, 'timeouts': to}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--calls', type=int, default=200)
@@ -195,6 +209,7 @@ def main():
                 for label in ('with_utimens', 'alone'):   # the writer alone runs as long as the loop took
                     stop, res = threading.Event(), {}
                     b0 = busy_n(m2, wp)
+                    o0 = obs(c)
                     th = threading.Thread(target=writer, args=(wp, n, stop, res), daemon=True)
                     t0 = time.monotonic()
                     th.start()
@@ -212,6 +227,11 @@ def main():
                     wall = round(time.monotonic() - t0, 1)
                     res['wall_s'] = row['with_utimens']['wall_s'] if label == 'with_utimens' else wall
                     res['busy_answers'] = busy_n(m2, wp) - b0
+                    o1 = obs(c)
+                    res['reports'] = o1['reports'] - o0['reports']
+                    res['capped'] = o1['capped'] - o0['capped']
+                    res['park_us'] = o1['park_us'][len(o0['park_us']):]
+                    res['park_timeouts'] = o1['timeouts'] - o0['timeouts']
                     row[label] = res
                 result['b'].setdefault(n, []).append(row)
                 print(f'b lanes={n} run={run}: {row}', flush=True)
