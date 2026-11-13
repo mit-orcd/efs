@@ -17,7 +17,6 @@ struct efs_raft_host { int n; };
 static struct efs_chunk_rec expected[3];
 static struct efs_ino_size_rec inode;
 static unsigned calls; static struct efs_opid session; static int with_pubid;
-static unsigned host_tl_report_budget_ms;   /* K128: the forwarded REPORT carries the thread's park budget */
 static int host_pick_peer(struct efs_raft_host *h,const uint8_t *g,int n,int skip)
 {(void)h;assert(g && n==1);return skip<0?1:2;}
 static int host_inode_rpc_peer(struct efs_raft_host *h,int rid,uint8_t type,
