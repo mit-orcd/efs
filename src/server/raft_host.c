@@ -1822,6 +1822,10 @@ static int apply_unlink_guard_cmd(struct efs_raft_host *h, const uint8_t *cmd, u
     memcpy(name, in + 18, nl);
     rc = efs_meta_apply_unlink_guarded(h->kv, parent, name, rd64be(in + 9),
                                        unlink_cmd_opid(in, ilen, (uint8_t)nl, &q), ino, &g);
+    /* The decision row (COMMIT or ABORT) lives on the inode's shard: arm its recovery mark so the
+     * sweep retires it if the handler that proposed this entry is gone. */
+    if (g.has_txn && (rc == EFS_OK || rc == EFS_ERR_STALE))
+        host_rec_mark(h, efs_kv_inode_shard(ino));
     if (rc != EFS_OK) {
         if (rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY)
             efs_telemetry_log(0, "raft-host: apply unlink-guard rc=%d index=%llu parent=%llu name=%s\n",
@@ -1855,6 +1859,8 @@ static int apply_decide_guard_cmd(struct efs_raft_host *h, const uint8_t *cmd, u
     {
         int rc = efs_meta_apply_decide_guarded(h->kv, ino, &g);
 
+        if (rc == EFS_OK || rc == EFS_ERR_STALE)
+            host_rec_mark(h, efs_kv_inode_shard(ino));
         APPLY_LOG("raft-host: applied decide-guard ino=%llu rc=%d\n", (unsigned long long)ino, rc);
         return rc;
     }
@@ -2044,6 +2050,8 @@ static int apply_truncate_lazy_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     /* K121: the decision entry: refuses an identity that is no longer an established session,
      * compares what the capture saw and writes the COMMIT decision with its effect. */
     rc = efs_meta_apply_truncate_guarded(h->kv, &t, &g, &epoch);
+    if (g.has_txn && (rc == EFS_OK || rc == EFS_ERR_STALE))
+        host_rec_mark(h, efs_kv_inode_shard(t.ino));
     if (rc != EFS_OK && rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY)
         efs_telemetry_log(0, "raft-host: apply truncate-lazy rc=%d index=%llu ino=%llu\n",
                 rc, (unsigned long long)index, (unsigned long long)t.ino);
@@ -3398,6 +3406,7 @@ static int apply_txn_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         if (shard > EFS_KV_SHARD_MASK)
             break;
         rc = efs_meta_apply_txn_retire(h->kv, shard, &t, rd64be(cmd + 21));
+        APPLY_LOG("raft-host: applied txn-retire coord=%u rc=%d\n", (unsigned)shard, rc);
         break;
     case EFS_MD_CMD_RESOLVE:
         if (clen < 1 + 16 + 4 + 1)
@@ -19359,8 +19368,11 @@ static int host_resize_decide(void *user, const struct efs_txid *t,
     return rc;
 }
 
-static int host_resize_resolve(void *user, const struct efs_txid *t,
-                                const struct efs_txn_parts *parts, int decision)
+/* coord: the shard that holds the decision row (RETIRE goes there once every RESOLVE verdict is
+ * in). A list that leaves the coordinator out (the guarded entries resolve only their pins)
+ * cannot derive it, so the caller names it. */
+static int host_resize_resolve_at(void *user, const struct efs_txid *t,
+                                  const struct efs_txn_parts *parts, uint32_t coord, int decision)
 {
     struct host_resize_ctx *ctx = user;
     struct host_idx_ref refs[EFS_TXN_MAX_PART];
@@ -19383,8 +19395,14 @@ static int host_resize_resolve(void *user, const struct efs_txid *t,
     rc=host_command_cohort_end(&cohort,rc,ctx->hint);
     if (rc == EFS_OK)
         rc = host_wait_refs(ctx->host, refs, n, ctx->hint);
-    host_fin_add(ctx->host, t, parts, efs_txn_coordinator(t, parts), rc == EFS_OK);
+    host_fin_add(ctx->host, t, parts, coord, rc == EFS_OK);
     return rc;
+}
+
+static int host_resize_resolve(void *user, const struct efs_txid *t,
+                                const struct efs_txn_parts *parts, int decision)
+{
+    return host_resize_resolve_at(user, t, parts, efs_txn_coordinator(t, parts), decision);
 }
 
 
@@ -22204,7 +22222,7 @@ void server_raft_host_unlink(efs_ino_t parent, const char *name, int is_dir,
                     }
                 }
                 if (pins.n)
-                    (void)host_resize_resolve(&rctx, &ug.txid, &pins, decided);
+                    (void)host_resize_resolve_at(&rctx, &ug.txid, &pins, ug.ish, decided);
             }
             free(gb);
             if (rc == EFS_ERR_STALE)
@@ -22571,7 +22589,7 @@ unpin:
                 }
             }
             if (pins.n)
-                (void)host_resize_resolve(&rctx, &txid, &pins, decided);
+                (void)host_resize_resolve_at(&rctx, &txid, &pins, efs_kv_inode_shard(ino), decided);
         }
         if (rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY)
             break;
