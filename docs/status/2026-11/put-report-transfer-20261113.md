@@ -1,5 +1,10 @@
 # PUT-to-REPORT responsibility transfer — Nov 13
 
+Latest full-source attempt `b3dadd800` failed an earlier settings-generation gate
+and was then stopped for a newly communicated host limit; it did not reach the
+PUT-owner test. The generated-header fix is `31d9f8201`, with focused checks
+passing and a fresh full run still owed. See the [exact failure and interruption](read-proof-live-shutdown-20261113.md#latest-source-full-run-failed-inventory-gate-then-host-limit-stop).
+
 **PASS for the ticket-owner schedules and existing REPORT-focused checks.**
 W171 structure tasks #3/#4/#5: the [active ownership guide](../../how-it-works/put-report-transfer.md)
 now distinguishes landed bytes, REPORT acknowledgement and ticket retirement.

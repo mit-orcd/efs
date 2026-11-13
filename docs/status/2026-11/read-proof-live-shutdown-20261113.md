@@ -1,5 +1,64 @@
 # Read-proof live shutdown and Linux qualification — Nov 13
 
+## Latest-source full run: failed inventory gate, then host-limit stop
+
+**Nov 13 12:33 UTC verdict: FAIL on `b3dadd80014688377e96ed95ecaa82072561de1c`
+for a stale generated header; remaining long tests INCOMPLETE.** The earlier
+source-specific passes below remain valid, but are not a full latest-source
+qualification. Fix `31d9f8201` regenerates `include/efs/settings.h` from the
+settings inventory: `EFS_SETTINGS_FAULT_HOOKS` is 70, not 69, after the read-proof
+fault hook. Local baseline generator check fails identically; after regeneration,
+`python3 scripts/gen_settings.py --check` and `python3 tests/test_env_inventory.py`
+PASS, including negative controls. No production algorithm changed. A fresh
+full clean-source run on the fixed revision is **NOTRUN** pending a permitted
+host window; do not repeat the unchanged failing source.
+
+Source was `git archive --format=tar.gz b3dadd80014688377e96ed95ecaa82072561de1c`.
+The copy completed and SHA-256
+`e6a1d196544689d6ec64cb922819101cf4cda494debb621fb6dd7203cf15ba56`
+was checked on xorinox **before extraction**. All-user process preflight found no
+active EFS workload; existing VMs were untouched. `/home` had 793 GiB free;
+the root `/tmp` had only 12 GiB. Same kernel/compiler/hardware as below. Owned
+root `/home/efs/latest-full-b3dadd800-20261113`, with both `TMPDIR` and
+`EFS_TEST_STORAGE_TMPDIR` set to its `tmp` subdirectory. Build identity was
+`b3dadd800` / `devel-split`. The exact commands were:
+
+```sh
+timeout 1800 make -j4 test-bins
+timeout 14400 make -j4 test-all
+```
+
+Build PASS (43 s, exit 0), including the new live-shutdown caller. The suite's
+parallel fast branch failed at Makefile line 536, `scripts/gen_settings.py --check`
+(log lines 80–94). The long branch continued and passed through K41. The newly
+communicated xorinox 300 s run limit arrived when this run was already seven
+minutes old. Only its verified `make` PID 394224 was paused to stop further
+dispatch. K37 finished just before that boundary; active K41 child 411183 was
+allowed to finish normal fixture cleanup, then only the paused make was
+terminated. The suite recorded exit 143 after 447 s; total build/run was
+12:25:48–12:33:58 UTC (8m10s). A post-stop full-log audit discovered the earlier
+fast-branch failure; the initial interruption-only interpretation was corrected
+in the retained chronology. Exit 143 is not the original test failure's code.
+
+This run did not reach the new live read-proof shutdown test or the new PUT
+settlement test, and did not complete the suite's RDMA/other skip inventory.
+The prior targeted sanitizer passes below are distinct evidence. No fresh long
+xorinox/nuc run is permitted under the 300 s limit; fstor007/node9900 require a
+coordinated gap between other gate runs. No merge, push or change to `devel`.
+
+Raw evidence and hashes:
+`/data1/efs/evidence/latest-full-b3dadd800-20261113` and
+`/Users/mike/Documents/Codex/artifacts/latest-full-b3dadd800-20261113`.
+`test-all.log`, `STOP-REASON.txt`, timestamps, archive/input/binary fingerprints,
+and `SHA256SUMS` retain failure and interruption independently. Normal daemon
+SHA-256: `8d3f0b59fbaf6f228eb581a3bc3560c3dcf163e8e7f19c4aa53f842add5caf3a`.
+After checking all-user processes and mounts, the owned source/build/runtime
+root was removed; `PRUNED.txt` records it. No owned daemon, client or mount
+remained. Failed source is reproducible from the exact committed archive; no
+runtime-store investigation is needed for this generated-header failure.
+
+## Earlier targeted and full-source results
+
 **PASS: real daemon read-proof shutdown schedules, including Linux ASan/UBSan
 and TSan.** W171 structure task #2 follow-up to the
 [local interface schedules](read-proof-lifecycle-20261112.md).
