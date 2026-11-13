@@ -16,6 +16,7 @@ struct efs_open_ref {
     uint64_t append_burst_ms;
     uint64_t append_handoff_ms;
     uint64_t append_last_ms; /* last counted append write */
+    uint32_t append_inflight; /* O_APPEND writes between write_begin and write_end */
     uint64_t apass; /* last idle pass that took this row */
     int append_publishing;
     int leased; /* first open took HOLD; last close must release it */
@@ -788,12 +789,34 @@ int efs_open_append_burst_note(efs_ino_t ino, uint64_t now)
     return publish;
 }
 
-/* Idle publication (K129). A file is idle when its last accepted write is a
- * full bound old; a file written more often than that is published by the
+void efs_open_append_write_begin(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_open_mu);
+    struct efs_open_ref *r = open_ref_find(ino);
+    if (r)
+        r->append_inflight++;
+    pthread_mutex_unlock(&g_open_mu);
+}
+
+void efs_open_append_write_end(efs_ino_t ino, uint64_t now)
+{
+    pthread_mutex_lock(&g_open_mu);
+    struct efs_open_ref *r = open_ref_find(ino);
+    if (r) {
+        if (r->append_inflight)
+            r->append_inflight--;
+        if (r->append_last_ms < now)
+            r->append_last_ms = now;
+    }
+    pthread_mutex_unlock(&g_open_mu);
+}
+
+/* Idle publication (K129). A file is idle when no append write is in flight on
+ * it and its last accepted write is a full bound old; a file written more often than that is published by the
  * write path's own bound and is never taken here. */
 static int append_row_idle(const struct efs_open_ref *r, uint64_t now)
 {
-    return r->append_burst && now > r->append_last_ms &&
+    return r->append_burst && !r->append_inflight && now > r->append_last_ms &&
            now - r->append_last_ms >= 1000;
 }
 

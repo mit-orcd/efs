@@ -796,7 +796,20 @@ static void test_append_idle(void)
     efs_open_append_idle_done(44, EFS_OK, 0, 24050);
     assert(!efs_open_append_idle_take(99999, 9, &ino));
     assert(last_close(44) && release_pending(44) == EFS_OK);
-    assert(!efs_open_append_idle_take(99999, 10, &ino)); /* rows gone, list empty */
+
+    /* A write in flight (it may hold a reservation open and wait) is never idle,
+     * however long it stalls; its end stamps the row. */
+    assert(efs_open_acquire_fileid(45, 99) == EFS_OK);
+    assert(!efs_open_append_burst_note(45, 30000));
+    efs_open_append_write_begin(45);
+    assert(!efs_open_append_idle_take(39000, 11, &ino));
+    efs_open_append_write_end(45, 39500);
+    assert(!efs_open_append_idle_take(40499, 12, &ino));
+    assert(efs_open_append_idle_take(40500, 12, &ino) && ino == 45);
+    assert(efs_open_append_idle_begin(45, 40500));
+    efs_open_append_idle_done(45, EFS_OK, 0, 40510);
+    assert(last_close(45) && release_pending(45) == EFS_OK);
+    assert(!efs_open_append_idle_take(99999, 13, &ino)); /* rows gone, list empty */
 }
 
 static void test_retained_rows(void)
