@@ -6,6 +6,12 @@
 #include <errno.h>
 #include <string.h>
 #include <time.h>
+#if EFS_FAULTS
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#endif
 
 /* The life of a metadata ReadIndex request: see read_proof.h for the
  * contract. The bodies below moved from raft_host.c unchanged except for how
@@ -40,6 +46,34 @@ static int host_past_deadline(const struct timespec *end)
         return now.tv_sec > end->tv_sec;
     return now.tv_nsec >= end->tv_nsec;
 }
+
+#if EFS_FAULTS
+/* Live shutdown tests park a borrowed request at a real owner boundary.
+ * Arm only after cluster formation. The file contains "admitted" or
+ * "pair-helper"; removing it releases all matching requests. Deliberately
+ * ignore stop_requested: the test must prove drain retains shared state
+ * while a caller has not returned. The 20 s escape bounds failed harnesses. */
+static void read_proof_fault_hold(const char *stage)
+{
+    const char *path=getenv("EFS_FAULT_READ_PROOF_HOLD");
+    char selected[32]={0},ready[4096];
+    if(!path || !*path)return;
+    int fd=open(path,O_RDONLY);
+    if(fd<0)return;
+    ssize_t n=read(fd,selected,sizeof(selected)-1);
+    close(fd);
+    while(n>0 && (selected[n-1]=='\n' || selected[n-1]==' '))selected[--n]=0;
+    if(strcmp(selected,stage) ||
+       snprintf(ready,sizeof(ready),"%s.ready",path)>=(int)sizeof(ready))return;
+    fd=open(ready,O_WRONLY|O_CREAT|O_TRUNC,0600);
+    if(fd<0)return;
+    close(fd);
+    efs_telemetry_log(0,"read-proof: fault held at %s\n",stage);
+    uint64_t end=now_us_()+20000000;
+    while(access(path,F_OK)==0 && now_us_()<end)usleep(1000);
+    efs_telemetry_log(0,"read-proof: fault released at %s\n",stage);
+}
+#endif
 
 void read_proof_init(struct read_proof *rp, struct efs_raft_host *host,
                      struct group_views *gv, const int *raft_id,
@@ -361,6 +395,9 @@ static int host_read_index_admitted(struct read_proof *rp, uint8_t group,
              * needs the same round shares it. */
             host_read_request(rp,group,round);
             requested=1;
+#if EFS_FAULTS
+            if(proof_only)read_proof_fault_hold("admitted");
+#endif
         }
         if (v.term != admitted_term) {
             if (prof) efs_telemetry_log(0,"raft-host: admitted-read-term group=%u admitted_term=%llu term=%llu admitted_round=%llu raw_round=%llu proven_round=%llu role=%d leader=%d\n",group,(unsigned long long)admitted_term,(unsigned long long)v.term,(unsigned long long)round,(unsigned long long)v.read_round,(unsigned long long)v.proven_round,v.role,v.leader);

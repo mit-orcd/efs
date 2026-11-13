@@ -7,6 +7,13 @@
 
 /* read_proof: the life of one metadata ReadIndex request (Task V4).
  *
+ * Lifetime: every entry point is synchronous and borrows host/gv/member
+ * storage until return. A pair joins its helper even on first-proof failure;
+ * timeout unlinks a follower waiter, never cancels its issuing RPC. The caller
+ * must drain all requests before host teardown; pthread cancellation is not
+ * supported. Publication/wake and shutdown ownership, with deterministic test
+ * selectors: docs/how-it-works/read-proof-lifetime.md.
+ *
  * Owner: read_proof.c and read_proof_impl.h alone. The per-group counters
  *   ri_begun and ri_request, the slot table, the follower coalescer
  *   g_ri_coal and the rp_* fields are named by no other file

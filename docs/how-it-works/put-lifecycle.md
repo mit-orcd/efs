@@ -2,6 +2,8 @@
 
 Checked by `scripts/check_put_lifecycle.py` (every function on a `Functions:` line is defined in the file named before it). Line numbers are in [the evidence page](../status/2026-11/put-lifecycle-description-20261111.md). `D` below is the thread deadline (`efs_client_rpc_deadline_ms`, a per-thread monotonic time; 0 means none).
 
+For the handoff after a PUT lands, use [PUT to REPORT ownership](put-report-transfer.md).
+
 ## Summary
 
 1. One dirty chunk is stolen out of the cache, copied into a flush job, PUT as three fragments to three members, recorded in the cache and the ticket table, and later published by a REPORT. The PUT window is open from the steal to the end of the batch drain.

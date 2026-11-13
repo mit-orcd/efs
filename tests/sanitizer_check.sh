@@ -133,6 +133,7 @@ put_window_interface|tests/test_put_window_interface
 group_view_interface|tests/test_group_view
 # Task V4: the real read-proof owner (admission, request, wait, leadership loss) through read_proof.h.
 read_proof_interface|tests/test_read_proof
+read_proof_shutdown|tests/test_read_proof_shutdown.py
 # Task V1: every exit of a flusher closes its PUT window (real put_window.c, stubbed cache).
 put_window_callers_ok|tests/test_put_window_callers.py ok
 put_window_callers_fail|tests/test_put_window_callers.py fail
@@ -243,6 +244,7 @@ put_window_interface|tests/test_put_window_interface
 group_view_interface|tests/test_group_view
 # Task V4: the real read-proof owner (admission, request, wait, leadership loss) through read_proof.h.
 read_proof_interface|tests/test_read_proof
+read_proof_shutdown|tests/test_read_proof_shutdown.py
 # Task V1: every exit of a flusher closes its PUT window (real put_window.c, stubbed cache).
 put_window_callers_ok|tests/test_put_window_callers.py ok
 put_window_callers_fail|tests/test_put_window_callers.py fail

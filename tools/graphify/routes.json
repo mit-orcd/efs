@@ -1,4 +1,8 @@
 {"routes": [
+ {"question": "after a fragment PUT lands who owns retrying its REPORT until metadata publication acknowledges it", "component": "client/write",
+  "why": "docs/how-it-works/put-report-transfer.md names the active dirty snapshot, publication slot and exact PUT identity handoff; client/put_ticket_owner retains tickets until exact settlement acknowledgement"},
+ {"question": "can shutdown free a read request", "component": "server/read_proof",
+  "why": "docs/how-it-works/read-proof-lifetime.md traces synchronous request borrowing, publication/wake, pair helper join, handler drain and host destruction; public interface race selectors are listed there"},
  {"question": "For a metadata command that stages changes and then aborts, what can other threads observe before and after the abort?", "component": "kv/kv_lsm",
   "why": "KV apply_scope owns private rows; host_apply owns metadata counter abort invalidation; see docs/how-it-works/apply-visibility.md and meta/meta_apply.gc for shared hints"},
  {"question": "what wakes a read waiter after a leadership change", "component": "server/group_view",
