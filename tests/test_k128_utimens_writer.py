@@ -3,7 +3,7 @@
 
 Three loopback daemons (tests/k33_daemons.py), two mounts (node 1 calls utimensat, node 2 writes). A file with
 8 active lanes (4096 bytes into each of chunks 0..7, fsync) is rewritten by the writer mount (pwrite 128 KiB +
-fsync in a loop). The writer alone runs ALONE_S seconds (its rate); then utimensat is called CALLS times on the
+fsync in a loop). The writer alone runs ALONE_S seconds (its rate); then utimensat is called (at least CALLS times and BESIDE_S seconds) on the
 same file through the other mount while the writer keeps running.
 Before the fix a utimens was a transaction of N + 6 Raft entries whose lane PREPARE returned STALE when the
 writer's publication moved the lane after the capture, and that STALE left as EIO (up to 26 of 200 calls); its
@@ -22,7 +22,8 @@ CS = 131072
 LANES = 8
 CALLS = 200
 ALONE_S = 4.0
-MIN_FRACTION = 0.02    # liveness, not rate: beside a continuous loop the fixed tree kept 0.04 to 0.48 (8 lanes; one 1.5 to 2.3 s client pause decides a 3 s window), devel 0.00 to 0.12
+BESIDE_S = 8.0         # the loop runs at least CALLS calls and this long: one client pause of 1.5 to 2.3 s must not be the whole window
+MIN_FRACTION = 0.02    # liveness, not rate: over an 8 s window beside a continuous loop the fixed tree kept 0.08 to 0.14 (3 s windows: 0.04 to 0.48, decided by one 1.5 to 2.3 s client pause), devel 0.00 to 0.12
 
 
 def writer(path, stop, res):
@@ -88,7 +89,9 @@ def main():
         t0 = time.monotonic()
         th.start()
         try:
-            for i in range(CALLS):
+            i = 0
+            while i < CALLS or time.monotonic() - t0 < BESIDE_S:
+                i += 1
                 try:
                     os.utime(uf, ns=(base + i, base + 2 * i))
                 except OSError as e:
@@ -100,11 +103,11 @@ def main():
         beside_rate = beside['ops'] / wall
         frac = beside_rate / alone_rate if alone_rate else 0.0
         print(f'writer alone: {alone["ops"]} ops in {ALONE_S:.0f} s ({alone_rate:.0f}/s, errors {alone["errors"]}, longest {alone["longest_ms"]:.0f} ms)')
-        print(f'utimens x{CALLS}: {len(errs)} failed {errs[:2]}; wall {wall:.1f} s')
+        print(f'utimens x{i}: {len(errs)} failed {errs[:2]}; wall {wall:.1f} s')
         print(f'writer beside: {beside["ops"]} ops ({beside_rate:.0f}/s, errors {beside["errors"]} {beside["first_error"]}, '
               f'longest {beside["longest_ms"]:.0f} ms); fraction of alone {frac:.2f} (need >= {MIN_FRACTION})', flush=True)
         if errs:
-            failed.append(f'{len(errs)} of {CALLS} utimens calls failed')
+            failed.append(f'{len(errs)} of {i} utimens calls failed')
         if alone['errors'] or beside['errors']:
             failed.append(f'writer errors alone={alone["errors"]} beside={beside["errors"]}')
         if frac < MIN_FRACTION:
