@@ -158,6 +158,7 @@ assert rep.index('host_pub_park(') < rep.index('host_read_index(') < rep.index('
 ap = s[s.index('static int apply_txn_cmd('):]
 ap = ap[:ap.index('\n}\n')]
 assert ap.index('efs_meta_apply_txn_resolve(') < ap.index('host_park_wake();'), 'the RESOLVE apply wakes the parked REPORTs'
+assert ap.index('efs_txn_drop(') < ap.rindex('host_park_wake();'), 'the DROP apply wakes the parked REPORTs too'
 with tempfile.TemporaryDirectory(prefix='efs-report-park-') as td:
     cc = shlex.split(os.environ.get('CC', 'cc'))
     p = Path(td) / 'park.c'; p.write_text(code)
