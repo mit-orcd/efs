@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """K126 found beside (R2): what does a descriptor that mount B holds open do after mount A replaced or removed the file?
 
-Three loopback daemons (tests/k33_daemons.py), leaders on node 3. Four cases, each on a fresh file `f` holding 100,000 bytes:
+Three loopback daemons (tests/k33_daemons.py), leaders on node 3. Six cases, each on a fresh file `f` holding 100,000 bytes:
   append_rename  B holds f open O_APPEND and appends once; A then renames another file over f; B appends 10 more times.
   append_unlink  the same, A calls unlink(f).
   pwrite_rename  B holds f open O_WRONLY and pwrites once; A renames another file over f; B pwrites 10 more times.
   pwrite_unlink  the same, A calls unlink(f).
+  appendsync_*   as append_*, with an fsync after each write (the shape of the K126 contention appenders).
 For each: the errno and seconds of each of B's 10 next writes, then what a read through B's descriptor returns (the descriptors
 are opened O_RDWR so that the read goes through the same open file), and what a fresh open of f on B returns.
 I19 (docs/how-it-works/architecture.md): an inode with nlink=0 remains valid for pre-existing authorized open handles.
@@ -18,7 +19,8 @@ import k33_daemons as k  # noqa: E402
 
 N_AFTER = 10
 CASES = (('append_rename', 'append', 'rename'), ('append_unlink', 'append', 'unlink'),
-         ('pwrite_rename', 'pwrite', 'rename'), ('pwrite_unlink', 'pwrite', 'unlink'))
+         ('pwrite_rename', 'pwrite', 'rename'), ('pwrite_unlink', 'pwrite', 'unlink'),
+         ('appendsync_rename', 'append+fsync', 'rename'), ('appendsync_unlink', 'append+fsync', 'unlink'))
 
 
 def one(a, b, name, mode, how):
@@ -27,15 +29,17 @@ def one(a, b, name, mode, how):
     f.write_bytes(b'A' * 100000)
     g.write_bytes(b'G' * 3000)
     fb = db / f'f_{name}'
-    flags = os.O_RDWR | (os.O_APPEND if mode == 'append' else 0)
+    flags = os.O_RDWR | (os.O_APPEND if mode.startswith('append') else 0)
     fd = os.open(fb, flags)
     res = dict(case=name, tree=Path(__file__).resolve().parents[3].name)
 
     def write(n):
         t = time.monotonic()
         try:
-            if mode == 'append':
+            if mode.startswith('append'):
                 w = os.write(fd, b'B' * 1000)
+                if mode.endswith('fsync'):
+                    os.fsync(fd)
             else:
                 w = os.pwrite(fd, b'B' * 1000, 1000 * n)
             err = 0
@@ -75,6 +79,47 @@ def one(a, b, name, mode, how):
     return res
 
 
+def race(a, b, rounds=200):
+    """B reopens f by name (O_APPEND), writes 4096 bytes and fsyncs, in a loop, while A renames a new file over f `rounds`
+    times (the shape of the review's contention appenders): the open can resolve the old inode just before the rename."""
+    import threading
+    da, db = a.path / 'd', b.path / 'd'
+    f = da / 'race'
+    f.write_bytes(b'A' * 4096)
+    stop = threading.Event()
+    bad = []
+    n = [0]
+
+    def appender():
+        while not stop.is_set():
+            t = time.monotonic()
+            where = 'open'
+            try:
+                fd = os.open(db / 'race', os.O_WRONLY | os.O_APPEND)
+                try:
+                    where = 'write'
+                    os.write(fd, b'B' * 4096)
+                    where = 'fsync'
+                    os.fsync(fd)
+                finally:
+                    where = 'close'
+                    os.close(fd)
+                n[0] += 1
+            except OSError as e:
+                bad.append(dict(where=where, errno=errno.errorcode.get(e.errno, e.errno), s=round(time.monotonic() - t, 2)))
+    th = threading.Thread(target=appender)
+    th.start()
+    for i in range(rounds):
+        g = da / 'race_new'
+        g.write_bytes(b'N' * 100)
+        os.rename(g, f)
+    time.sleep(0.5)
+    stop.set()
+    th.join()
+    print('APPEND-REPLACED-RACE ' + json.dumps(dict(tree=Path(__file__).resolve().parents[3].name, renames=rounds,
+          appends_ok=n[0], failures=len(bad), first_failures=bad[:5])), flush=True)
+
+
 def main():
     if not k.fuse_ok():
         print('NOTRUN: needs FUSE')
@@ -93,6 +138,7 @@ def main():
         (a.path / 'd').mkdir()
         for name, mode, how in CASES:
             one(a, b, name, mode, how)
+        race(a, b)
         for i in (1, 2):
             txt = c.last_run(i)
             print(f'node {i} log: append_rsv rc=-3: {txt.count("append_rsv rc=-3")}, append-abandon rc=-3: {txt.count("append-abandon rc=-3")}', flush=True)

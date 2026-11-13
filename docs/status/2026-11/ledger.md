@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K126 late UNLINK and RENAME review round](ledger/20261112-034-k126-late-dirop.md): **review round done on the branch (Nov 12, intel2, head 91d72006a): the victim tuple now carries the link count, the transaction path compares on the read it acts on, refusals end as EBUSY inside the caller's deadline, and the dirop test makes up to three attempts.**
 - [Wave 88 merge](ledger/20261112-028-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (gate at `f44f8bfea`)**
 - [K110 idle appender (Task GH follow-up)](ledger/20261112-025-idle-appender.md): **reproduced without faults or kills (Nov 12, intel1, TCP, diagnosis only): a client that stops appending and keeps its `O_APPEND` descriptor open leaves up to 31 reservations OPEN, and the other client's appends return `EIO` after 25.8 s each until the owner fsyncs or closes (20 of 20 refused; fsync or close releases at once; no self-release within 120 s)**
 - [K126 late UNLINK and RENAME](ledger/20261112-024-k126-late-dirop.md): **FIXED on the branch (Nov 12, intel2): UNLINK, RMDIR and RENAME name the victim (ino, generation, revision, size) and the executing member refuses a moved victim with no effect and no receipt; the client looks again and resends under a new identity inside the caller's deadline.**

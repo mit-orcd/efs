@@ -86,7 +86,7 @@ def main():
         th.join()
         r = dict(tree=Path(__file__).resolve().parents[3].name, same_mount=SAME, rounds=ROUNDS, seconds=round(dt, 1),
                  reads_ok=cnt['opens'], enoent=cnt['enoent'], other_open_errors=cnt['other_open'],
-                 read_errors=cnt['read_errors'], bad_content=cnt['bad_content'],
+                 read_errors=cnt['read_errors'], bad_content=cnt['bad_content'], first_enoent_utc=[time.strftime('%H:%M:%S', time.gmtime(x)) + '.%03d' % int((x % 1) * 1000) for x in first_enoent],
                  enoent_per_100_renames=round(100.0 * cnt['enoent'] / ROUNDS, 2))
         print('RENAME-OPEN ' + json.dumps(r), flush=True)
         if os.environ.get('K126_KEEP'):
