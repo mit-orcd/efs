@@ -58,16 +58,15 @@ def nc(s):
         node_probe_maybe_start(idx, now);''', '''    if (g_client.node_down_until_ms[idx] > now) {
         TR("dial-skip-down node=%u until=%+lld ms", (unsigned)node_id, (long long)(g_client.node_down_until_ms[idx] - now));
         node_probe_maybe_start(idx, now);''')
-    s = rep(s, '            int64_t dial_start = monotonic_ms();\n',
-            '            int64_t dial_start = monotonic_ms();\n            TR("dial-start node=%u", (unsigned)node_id);\n')
+    s = rep(s, '            efs_client_rpc_set_deadline_ms((uint64_t)admission_end);\n            int fd = efs_connect_tcp(host, port);',
+            '            efs_client_rpc_set_deadline_ms((uint64_t)admission_end);\n            int64_t dial_start = monotonic_ms();\n            TR("dial-start node=%u", (unsigned)node_id);\n            int fd = efs_connect_tcp(host, port);')
     s = rep(s, '            efs_client_rpc_set_deadline_ms(previous);\n            if (!nc) {\n                pthread_mutex_lock(&g_client.conn_lock[idx]);',
             '            efs_client_rpc_set_deadline_ms(previous);\n            TR("dial-end node=%u outcome=%s dur_ms=%lld", (unsigned)node_id,\n               nc ? "ok" : silent ? "silent" : fd < 0 ? "refused" : "fail", (long long)(monotonic_ms() - dial_start));\n            if (!nc) {\n                pthread_mutex_lock(&g_client.conn_lock[idx]);')
     s = rep(s, '__sync_fetch_and_add(&warned, 1) < 5', '__sync_fetch_and_add(&warned, 1) < 1000000')
     # marks: dial rule, counted failure, waiter verdict, probe thread
-    s = rep(s, '''                    g_client.node_down_until_ms[idx] = now + EFS_NODE_DOWN_MS;
-                    fprintf(stderr, "node-dial-down''', '''                    g_client.node_down_until_ms[idx] = now + EFS_NODE_DOWN_MS;
-                    TR("mark node=%u reason=dial-rule until=+%d ms", (unsigned)node_id, EFS_NODE_DOWN_MS);
-                    fprintf(stderr, "node-dial-down''')
+    if 'efs_client_op_silent_mark(node_id);' in s:   # the round 7 branch only, not devel
+        s = rep(s, '                    efs_client_op_silent_mark(node_id); /* K106: this operation only */',
+                '                    efs_client_op_silent_mark(node_id); /* K106: this operation only */\n                    TR("mark-op-silent node=%u", (unsigned)node_id);')
     s = rep(s, '''                        g_client.node_down_until_ms[idx] <= now)
                         g_client.node_down_until_ms[idx] = now + EFS_NODE_DOWN_MS;''', '''                        g_client.node_down_until_ms[idx] <= now) {
                         g_client.node_down_until_ms[idx] = now + EFS_NODE_DOWN_MS;
@@ -191,4 +190,35 @@ def ir(s):
 
 
 edit('src/client/inode_rpc.c', ir)
+
+
+def ir2(s):
+    # rpc_put_ticket: every exchange outcome (the second of three identical reply lines is rpc_put_ticket)
+    a = 'int efs_client_rpc_put_ticket_batch('
+    k = s.index('        struct efs_msg_raft_mkfs_reply reply;memcpy(&reply,payload,bytes);free(payload);\n        if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;')
+    s = s[:k] + '        TR("ticket-reply op=%d nid=%u rc=%d hint=%d", probe_only, (unsigned)nid, ((struct efs_msg_raft_mkfs_reply *)payload)->rc, ((struct efs_msg_raft_mkfs_reply *)payload)->leader_hint);\n' + s[k:]
+    s = s.replace('        struct efs_msg_raft_mkfs_reply reply;memcpy(&reply,payload,bytes);free(payload);\n        if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;',
+                  '        struct efs_msg_raft_mkfs_reply reply;memcpy(&reply,payload,bytes);free(payload);\n        if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;', 1)
+    s = s.replace('        if(rpc_mkfs_exchange(nid,conn,body,len,&type,&payload,&bytes)) {\n            free(payload);',
+                  '        TR("ticket-send op=%d nid=%u attempt=%u", probe_only, (unsigned)nid, attempt);\n        if(rpc_mkfs_exchange(nid,conn,body,len,&type,&payload,&bytes)) {\n            TR("ticket-exchange-lost op=%d nid=%u", probe_only, (unsigned)nid);\n            free(payload);', 1)
+    return s
+
+
+edit('src/client/inode_rpc.c', ir2)
+
+
+def po(s):
+    s = rep(s, '    uint64_t gen = 0;\n    int rc = file_generation(ino, &gen);',
+            '    uint64_t gen = 0;\n    tr_ino = ino;\n    TR("admit-begin ci=%u", ci);\n    int rc = file_generation(ino, &gen);\n    TR("admit-gen rc=%d", rc);')
+    s = rep(s, '        efs_client_put_settle_kick();\n        if (efs_client_rpc_past_deadline() || attempt >= 50) return EFS_ERR_BUSY;\n        usleep(20000);',
+            '        TR("admit-ledger-busy attempt=%u", attempt);\n        efs_client_put_settle_kick();\n        if (efs_client_rpc_past_deadline() || attempt >= 50) return EFS_ERR_BUSY;\n        usleep(20000);')
+    s = rep(s, '    rc = efs_client_session_admit(ticket_shard(out), &out->id);\n    if (rc == EFS_OK && admit_batched(out))\n        return EFS_OK;',
+            '    TR("admit-session-begin");\n    rc = efs_client_session_admit(ticket_shard(out), &out->id);\n    TR("admit-session-end rc=%d", rc);\n    if (rc == EFS_OK) { TR("admit-batched-begin"); }\n    int batched = rc == EFS_OK && admit_batched(out);\n    if (rc == EFS_OK) { TR("admit-batched-end admitted=%d", batched); }\n    if (batched)\n        return EFS_OK;')
+    s = rep(s, '        rc = efs_client_rpc_put_ticket(out, 0, &state);', '        TR("admit-single-begin attempt=%u", attempt);\n        rc = efs_client_rpc_put_ticket(out, 0, &state);\n        TR("admit-single-end rc=%d state=%u", rc, state);')
+    s = rep(s, '            rc = efs_client_rpc_put_ticket_batch(batch, n, 0, &mask);', '            TR("admit-sender-begin n=%u", n);\n            rc = efs_client_rpc_put_ticket_batch(batch, n, 0, &mask);\n            TR("admit-sender-end n=%u rc=%d mask=%x", n, rc, mask);')
+    s = rep(s, '            pthread_cond_wait(&g_admit.cv, &g_admit.mu);\n            continue;', '            TR("admit-wait-sender");\n            pthread_cond_wait(&g_admit.cv, &g_admit.mu);\n            continue;')
+    return s
+
+
+edit('src/client/put_ticket_owner.c', po)
 print('patched', root)
