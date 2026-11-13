@@ -168,6 +168,20 @@ Writer beside a tight truncate loop (10 s fixed, 3 rounds): on both trees the wr
 
 **Not verified / limits.** Stage 4 and the unflushed case are not built. The latency numbers are from a loaded host. Assumption (b) has no daemon test with a real duplicate entry. The full list of runs is in the ledger entry `20261113-016`.
 
+## Stage 4 design, UNLINK and RENAME (by reading only, Nov 13; nothing built)
+
+What the code does today (`host_unlink_txn`, `server_raft_host_rename_at`, `host_txn_commit`): the handler reads under ReadIndex, compares the K126 victim tuple (`host_victim_check`: ino, generation, nlink, and for a one-link regular file the revision = sum of lane seqs, and the size), then sends one PREPARE per participant shard (dentry, inode, parent, anchor, ...), then a DECIDE(COMMIT) to the coordinator group (`pack_decide`, `efs_txn_apply_decide`), then a RESOLVE per participant. The compare therefore runs once, on the member that executes the call, and the window is the time from that compare to the apply of the DECIDE (a forwarded or late-committed entry), exactly as for TRUNCATE.
+
+The guard has the same shape as stage 3: the DECIDE entry is the decision, so it must carry what it compares and apply it in the same KV batch as its verdict.
+1. Choose the txid so that the coordinator shard is the victim inode's shard (as the truncate does), so the DECIDE applies in the group that holds the inode row and half of the lanes.
+2. Capture under the handler's ReadIndex: the victim inode row bytes, the own-group lane seqs, and pin images for the lanes of the other group (`efs_meta_capture_lane_pins` already does this for any inode); pin them with the same exact-value PREPARE batch, as extra participants of the transaction.
+3. A guarded DECIDE (a new command, or the existing one with an optional tail) compares the row bytes and own-group lane seqs when its verdict is COMMIT; on a mismatch it writes ABORT instead and answers STALE, so the transaction's PREPAREs are resolved ABORT by the existing RESOLVE and recovery paths. `efs_meta_apply_truncate_guarded` is the model; the recovery pass needs no change (a standing decision row decides, as `tests/test_k121_pin_recovery.py` shows).
+4. A file with several links needs the row bytes only (the K126 rule: identity); a directory or an empty-directory rename needs identity only; the lanes are pinned only for a one-link regular file.
+
+Costs and risks, for a decision before building: (a) the DECIDE is shared by every namespace transaction (create, mkdir, link, rename, expiry), so a guarded variant is a new command, not a change of the existing one, or every caller's wire changes; (b) unlink of a multi-lane one-link file gains the pin batch and its RESOLVE: two more quorum waits on a call that costs 6 RPCs and about 3 ms today (K126 benchmark: 305 to 342 unlinks/s), a file with all lanes in the inode's group gains none; (c) RENAME has three flavours (plain, over an existing file, directory) and a second victim (the overwritten target), so it needs a second set of pins; (d) the single-entry unlink path (no transaction) needs the same compare inside its entry, as truncate has it.
+
+Estimate: UNLINK (both paths) is about the size of stage 3; RENAME about twice that. Not started: this is a decision point on scope and cost, see the report.
+
 ## Still open
 
 - The forwarded-entry case above (new in round 3, first in weight): the check must run where the entry is appended, or the entry must carry what the leader needs to repeat it. Not designed: coordinator rules.
