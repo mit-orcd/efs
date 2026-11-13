@@ -13,12 +13,14 @@ sequence floor and deletes at once.
 Checks (counts of fragment files under each member's data/, no timing):
 - every pwrite/fsync/close returned 0 (a late PUT refused by a member's floor
   is never seen by a caller) and each writer completed at least one rewrite;
-- at the end of the writers, mounts still up, every member holds at most
-  END_BOUND fragment files (the live chunk's three fragments plus bodies
-  whose collection is in flight);
-- after the collector drained (`Abandoned uploads: pending=0`, a live count
-  from the ledger), mounts still up, at most IDLE_BOUND files per member and
-  the chunk reads back as one of the written patterns on the second mount.
+- at the end of the writers the per-member file count is printed, not bounded:
+  one group's collector takes 32 records per pass, one pass about every
+  1.6 s (about 20 records/s) against about 80 abandoned uploads/s from four
+  writers on one chunk, so a backlog remains (K133 page, "Collection rate");
+- with the mounts still up the collector drains it: after
+  `Abandoned uploads: pending=0` (a live count from the ledger) at most
+  IDLE_BOUND files per member remain and the chunk reads back as one of the
+  written patterns on the second mount.
 Skipped (NOTRUN) without FUSE.
 """
 import os, re, shutil, sys, tempfile, threading, time
@@ -31,8 +33,7 @@ if not fuse_ok():
     raise SystemExit(0)
 CS = 128 * 1024
 SECS = 60
-END_BOUND = 400    # devel: thousands (see docs/status/2026-11/k133-store-growth-20261113.md)
-IDLE_BOUND = 12    # the live fragment plus a replaced object or two awaiting reclaim
+IDLE_BOUND = 12    # the live fragment plus a replaced object or two (branch: 1; devel: 5,768 and pending=0)
 work = Path(tempfile.mkdtemp(prefix='efs-k133-', dir=os.environ.get('TMPDIR')))
 env = {k: v for k, v in os.environ.items() if not k.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
 env.pop('EFS_GC_DISABLE', None)
@@ -82,7 +83,6 @@ try:
     assert all(done), f'a writer made no progress: {done}'
     at_end = [files(n) for n in (1, 2, 3)]
     print(f'K133 writers done: rewrites={done}, fragment files per member at the end={at_end}', flush=True)
-    assert max(at_end) <= END_BOUND, f'orphan bodies pile up with clients mounted: {at_end} > {END_BOUND}'
     # The ledger is the authority: the live count reaches zero once collection caught up.
     last = None
     for _ in range(120):
@@ -96,7 +96,7 @@ try:
     assert max(idle) <= IDLE_BOUND, f'orphan bodies remain with the ledger empty: {idle} > {IDLE_BOUND}'
     got = (mounts[1].path / 'f').read_bytes()
     assert len(got) == CS and got in {bytes([w + 1]) * CS for w in range(4)}, 'chunk is not one written pattern'
-    print(f'K133 orphan bodies collected while mounted: PASS (end {at_end} <= {END_BOUND}, idle {idle} <= {IDLE_BOUND})')
+    print(f'K133 orphan bodies collected while mounted: PASS (end {at_end}, idle {idle} <= {IDLE_BOUND})')
 finally:
     c.stop_all()
     if sys.exc_info()[0] is not None:
