@@ -19258,18 +19258,15 @@ static int host_resize_resolve(void *user, const struct efs_txid *t,
     return rc;
 }
 
-static int host_mtime_prepare(void *user, const struct efs_txid *t,
-                               const struct efs_txn_parts *parts,
-                               const struct efs_meta_mtime_image *image)
+
+/* K132: a session row rewritten with its own bytes is a read of the row; it is
+ * prepared as a shared exact-value guard (payload: be32 length + bytes). */
+static int host_owner_row_unchanged(const uint8_t *key, uint32_t klen, int op,
+                                    const uint8_t *expected, uint32_t en,
+                                    const uint8_t *value, uint32_t vn)
 {
-    struct host_resize_ctx *ctx = user;
-    uint8_t pay[9 + 2 * EFS_META_INO_BYTES]; uint32_t pn;
-    int rc = efs_txn_encode_excl_value(pay, sizeof(pay), &pn,
-        image->expected, image->expected_len, EFS_TXN_PUT, image->value, image->new_len);
-    if (rc != EFS_OK) return rc;
-    uint32_t shard = ((uint32_t)image->key[0] << 8) | image->key[1];
-    return host_prep_raw(ctx->host, shard, EFS_TXN_EXCL_VALUE, t, parts,
-                         image->key, image->klen, pay, pn, NULL, ctx->hint);
+    return klen > 2 && key[2] == EFS_KV_KIND_SESS_LOCAL && op == EFS_TXN_PUT &&
+           en && en != EFS_TXN_ABSENT && en == vn && !memcmp(expected, value, vn);
 }
 
 /* The session owner image of an append transaction rewrites the per-shard
@@ -19284,9 +19281,8 @@ static int host_mtime_prepare(void *user, const struct efs_txid *t,
 static int host_append_image_payload(const struct efs_meta_append_image *im,
     uint8_t *pay,uint32_t cap,uint32_t *pn,int *kind)
 {
-    if(im->klen>2 && im->key[2]==EFS_KV_KIND_SESS_LOCAL && im->op==EFS_TXN_PUT &&
-       im->expected_len && im->expected_len!=EFS_TXN_ABSENT &&
-       im->expected_len==im->new_len && !memcmp(im->expected,im->value,im->new_len)) {
+    if(host_owner_row_unchanged(im->key,im->klen,im->op,im->expected,im->expected_len,
+                                im->value,im->new_len)) {
         if(cap<4u+im->expected_len)return EFS_ERR_INVAL;
         wr32be(pay,im->expected_len);memcpy(pay+4,im->expected,im->expected_len);
         *pn=4u+im->expected_len;*kind=EFS_TXN_GUARD_VALUE;return EFS_OK;
@@ -19744,6 +19740,29 @@ static int host_append_abandon(struct efs_raft_host *h,efs_ino_t ino,uint64_t le
                 (unsigned long long)len);
     /* Exact-image conflicts are retryable, as for a reserve. */
     return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
+}
+
+static int host_mtime_prepare(void *user, const struct efs_txid *t,
+                               const struct efs_txn_parts *parts,
+                               const struct efs_meta_mtime_image *image)
+{
+    struct host_resize_ctx *ctx = user;
+    uint8_t pay[9 + 2 * EFS_META_INO_BYTES]; uint32_t pn;
+    if (host_owner_row_unchanged(image->key, image->klen, EFS_TXN_PUT, image->expected,
+                                 image->expected_len, image->value, image->new_len)) {
+        uint32_t sh = ((uint32_t)image->key[0] << 8) | image->key[1];
+        wr32be(pay, image->expected_len);
+        memcpy(pay + 4, image->expected, image->expected_len);
+        return host_prep_raw(ctx->host, sh, EFS_TXN_GUARD_VALUE, t, parts,
+                             image->key, image->klen, pay, 4u + image->expected_len,
+                             NULL, ctx->hint);
+    }
+    int rc = efs_txn_encode_excl_value(pay, sizeof(pay), &pn,
+        image->expected, image->expected_len, EFS_TXN_PUT, image->value, image->new_len);
+    if (rc != EFS_OK) return rc;
+    uint32_t shard = ((uint32_t)image->key[0] << 8) | image->key[1];
+    return host_prep_raw(ctx->host, shard, EFS_TXN_EXCL_VALUE, t, parts,
+                         image->key, image->klen, pay, pn, NULL, ctx->hint);
 }
 
 static int host_regular_mtime(struct efs_raft_host *h, efs_ino_t ino,
@@ -20455,10 +20474,12 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
             if (rc == EFS_OK && sh == dsh) {
                 /* Value-guarded ownership blocks FENCE_LOC until decision
                  * resolution; a fence winning first rejects this snapshot. */
-                if(pending)
-                    rc=host_prep_value(h,dsh,&t,&parts,session_key,session_len,
-                        session_value,session_bytes,EFS_TXN_PUT,session_value,
-                        session_bytes,hint);
+                if(pending) { /* K132: reads the row only: a shared guard */
+                    uint8_t gp[4+EFS_SESS_LOCAL_VAL];
+                    wr32be(gp,session_bytes);memcpy(gp+4,session_value,session_bytes);
+                    rc=host_prep_raw(h,dsh,EFS_TXN_GUARD_VALUE,&t,&parts,session_key,
+                                     session_len,gp,4u+session_bytes,NULL,hint);
+                }
                 if(rc==EFS_OK && birth)
                     rc=host_prep_value(h,dsh,&t,&parts,k_dent,kd,NULL,EFS_TXN_ABSENT,
                                        EFS_TXN_PUT,v_dent,sizeof(v_dent),hint);
