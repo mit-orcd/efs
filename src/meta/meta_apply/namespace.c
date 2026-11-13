@@ -267,8 +267,8 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
             return rc;
         if (guard->has_txn) {
             rc = efs_txn_decision_get(kv, ish, &guard->txid, &have_dec);
-            if (rc == EFS_OK)
-                return have_dec == EFS_TXN_ABORT ? EFS_ERR_STALE : EFS_OK;
+            if (rc == EFS_OK) /* decided before this entry: the caller's replay path below answers by the verdict */
+                return EFS_OK;
             if (rc != EFS_ERR_NOT_FOUND)
                 return rc;
             rc = efs_txn_decision_item(kv, ish, &guard->txid, &guard->parts, EFS_TXN_COMMIT,

@@ -148,7 +148,8 @@ struct efs_kv *efs_kv_mem_create(void);
 void efs_kv_mem_free(struct efs_kv *kv);
 /* Next batch returns EFS_ERR_IO and does not mutate (atomicity test). */
 int efs_kv_mem_fail_next_batch(struct efs_kv *kv);
-/* Non-empty batches that reached the store so far. */
+/* Write calls (non-empty batch, put, delete) that reached the store so far: a state-machine entry
+ * that must be atomic is exactly one. */
 uint64_t efs_kv_mem_batches(struct efs_kv *kv);
 
 #endif

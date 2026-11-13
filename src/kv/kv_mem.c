@@ -16,7 +16,7 @@ struct kv_rec {
 struct kv_mem {
     uint32_t magic;
     int fail_next_batch;
-    uint64_t batches; /* non-empty batches applied (tests: one entry, one batch) */
+    uint64_t batches; /* write calls: non-empty batches, puts, deletes (tests: one entry, one write) */
     struct kv_rec *head;
 };
 
@@ -94,6 +94,9 @@ static int mem_put(void *ctx, const uint8_t *key, uint32_t klen,
 {
     struct kv_mem *m = ctx;
     struct kv_rec **pp;
+
+    if (m)
+        m->batches++;
     struct kv_rec *r;
     uint8_t *kcopy = NULL, *vcopy = NULL;
 
@@ -157,6 +160,9 @@ static int mem_del(void *ctx, const uint8_t *key, uint32_t klen)
 {
     struct kv_mem *m = ctx;
     struct kv_rec **pp;
+
+    if (m)
+        m->batches++;
     struct kv_rec *r;
 
     if (!m || !key || klen == 0)
