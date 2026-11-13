@@ -19244,11 +19244,13 @@ static int host_mtime_prepare(void *user, const struct efs_txid *t,
 
 /* The session owner image of an append transaction rewrites the per-shard
  * session row with its own bytes, only so that a fence which lands first fails
- * the PREPARE and one that lands later waits on the intent. As an exclusive
- * intent it made every append and REPORT retire of one session wait for each
- * other (K129 round 3: REPORTs answered BUSY for seconds). It is prepared as a
- * shared exact-value guard instead: the same fence ordering, no mutual
- * exclusion among the session's own transactions. */
+ * the PREPARE (the row differs: STALE, no record) and one that lands later is
+ * held off. As an exclusive intent it made every append and REPORT retire of
+ * one session wait for each other (K129 round 3: REPORTs answered BUSY for
+ * seconds). It is prepared as a shared exact-value guard instead. The fence is
+ * a plain log write (store_local, session.c) stopped by efs_txn_key_guarded
+ * until every guard holder has resolved, not by an intent conflict; the
+ * session's own transactions no longer exclude one another. */
 static int host_append_image_payload(const struct efs_meta_append_image *im,
     uint8_t *pay,uint32_t cap,uint32_t *pn,int *kind)
 {

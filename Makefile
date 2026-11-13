@@ -158,6 +158,8 @@ TEST_BINS += tests/test_b_geometry tests/test_frag_record tests/test_small_segme
 TEST_BINS += tests/test_directory_sync_group
 TEST_SRCS += tests/test_kv_insertion_buffer.c tests/test_session_owned_capture.c
 TEST_BINS += tests/test_kv_insertion_buffer tests/test_session_owned_capture
+TEST_SRCS += tests/test_session_fence_guard.c
+TEST_BINS += tests/test_session_fence_guard
 TEST_SRCS += tests/test_retained_namespace_audit.c
 TEST_BINS += tests/test_retained_namespace_audit
 
@@ -799,6 +801,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_raft_append_offsets.py
 	./tests/test_mtime_barrier
 	./tests/test_session_owned_capture
+	./tests/test_session_fence_guard
 	python3 scripts/reviews/k05_mtime_fence_capture.py
 	./tests/test_publication_session
 	./tests/test_publication_ack

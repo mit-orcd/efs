@@ -6,6 +6,7 @@
  * never overtaken. */
 #include "efs/meta_apply.h"
 #include "efs/session.h"
+#include "efs/kv_key.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,10 +16,17 @@ static unsigned append_wait; /* K42 wait reason of the last cleanup step */
 
 static int decision(void *ctx,const struct efs_txid *t,uint32_t sh,int *d)
 { return efs_txn_decision_get(ctx,sh,t,d); }
+/* The session owner image is prepared as the host does it (K129 round 3):
+ * an unchanged SESS_LOCAL row is a shared exact-value guard. */
 static int prepare(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,
                    const struct efs_meta_append_image *q)
-{ return efs_txn_prepare_excl_value(ctx,t,p,q->key,q->klen,q->expected,q->expected_len,
-                                    q->op,q->value,q->new_len); }
+{
+ if(q->klen>2&&q->key[2]==EFS_KV_KIND_SESS_LOCAL&&q->op==EFS_TXN_PUT&&q->expected_len&&
+    q->expected_len!=EFS_TXN_ABSENT&&q->expected_len==q->new_len&&!memcmp(q->expected,q->value,q->new_len))
+  return efs_txn_prepare_guard_value(ctx,t,p,q->key,q->klen,q->expected,q->expected_len);
+ return efs_txn_prepare_excl_value(ctx,t,p,q->key,q->klen,q->expected,q->expected_len,
+                                    q->op,q->value,q->new_len);
+}
 static int decide(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,int d)
 { return efs_txn_decide(ctx,efs_txn_coordinator(t,p),t,d); }
 static int resolve(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,int d)
