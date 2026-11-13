@@ -16117,7 +16117,9 @@ static int kvd_cb(void *user, const uint8_t *key, uint32_t klen, const uint8_t *
 {
     struct kvd_scan *s = user;
     struct efs_msg_kv_digest_reply *o = s->out;
-    if (klen < 3 || klen > EFS_KV_DIGEST_KEY_MAX || efs_raft_shard_group(key[1]) != s->group)
+    /* The apply cursors (ff ff "raft" group) are each member's own bookkeeping, not replicated rows. */
+    if (klen < 3 || klen > EFS_KV_DIGEST_KEY_MAX || (key[0] == 0xff && key[1] == 0xff) ||
+        efs_raft_shard_group(key[1]) != s->group)
         return 0;
     uint64_t vh = kvd_fnv(14695981039346656037ull, val, vlen);
     uint64_t kh = kvd_mix(kvd_fnv(vh, key, klen));
