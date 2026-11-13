@@ -179,6 +179,104 @@ an extra row). Proposal: a per-group state digest.
 
 Unmodified devel `13d2c6714` (log-only instrumentation) with remount rotation every 60 s, 900 s, 4 writers on 8 chunks: **not identical**: n2 differs from n3 and n1 (small: 32 orphan rows, 78 tickets, 1 stream index, 1 count, 1 floor), n1 equals n3, group 0 and group 2 `applied == commit` on all three. Together with `audit1` (600 s) devel diverged in two of two runs at this load, while `96c608276` (600 s) did not: the divergence is timing dependent and common here. Coordinator aborts came from the whole-file race itself (503 reaps on contact per member); a killed coordinator was not driven.
 
+## Detector (built, branch `claude/task-gb-k136`)
+
+`efs-mgmt kvdigest NODE:PORT GROUP [KIND [AFTER_KEY_HEX]]` (`EFS_MSG_KV_DIGEST`, `server_raft_host_kv_digest`): under `h->mu`
+(a cut between applies) the member's applied and commit index for the group and, per key kind, the count and a
+commutative digest of its rows (the group is the key's shard parity; the apply cursors `ff ff raft <group>` are each
+member's own bookkeeping and are skipped). `tests/k33_daemons.py` `assert_replicas_identical(c)` reads all members until
+they report one applied index (the same log prefix, so the digests compare), then requires equal digests; a difference
+raises with the kinds and the first differing keys (`first_differing_keys`). Wired into the end of
+`test_k43_coordinator_kill.py`, `test_k122_late_report.py`, `test_k38_shared_chunk_pressure.py` (two clients),
+`test_k38_protection_now.py` and the same-chunk driver (`scripts/evidence/task-gb/same_chunk_writers.py`, run by
+`test_k122_same_chunk.py`). `tests/test_k136_digest_verdict.py` (fast suite) checks the verdict on synthetic digests and kills
+two mutants (a kind ignored; comparison with indexes one apart). Put-ticket and remount live tests build no cluster of
+their own, so nothing is wired there.
+
+New `test-long` case `tests/test_k136_replica_digest.py [SECS [ROTATE]]` (default 240 s, rotation 30 s; 241 s per run): four
+writers on two mounts rewrite one 8-chunk file with whole images, every 30 s all writers pause and both mounts are
+remounted. Result on amd, same detector, devel behaviour (`kd` tree: devel `13d2c6714` stage reap plus the detector):
+
+| load on amd | devel (`kd`) | fix (`ka`) |
+|---|---|---|
+| 4 runs at once (load average about 24), 240 s | **4 of 4 differ** (kinds 29, 53, 54, 250 and 30) | 4 of 4 PASS |
+| alone, 240 s, alternating with fix (3 pairs) | **0 of 3 differ** | 3 of 3 PASS |
+| alone, 900 s | diverged once (`devel900`, earlier method) | **5 of 5 PASS** (5 at once, 901 s each, 30 remounts) |
+
+So the cut-down test fails on devel in at least 4 of 5 runs only under host load: a 240 s run alone does not reach the
+window (the earlier methods needed 600 to 900 s; `96c608276` did not diverge at 600 s). The `test-long` pool runs cases
+concurrently, which is the loaded condition, but the test is load-sensitive and its devel failure is not unconditional.
+Existing gate tests with the detector (wired as above), on devel behaviour and on the fix, one run each: K43, K122
+late-REPORT (`default two delta two-delta control`), K122 same-chunk (`default 4k-same 4k-disjoint multi8 multi2`), K38
+shared-chunk pressure, K38 protection now: **all PASS on both**. None of them fails on unmodified devel with the detector;
+their windows are too short to reach the S1 divergence. (An earlier run reported K43 as differing on both trees: the digest
+counted the group-2 apply cursor in group 0; fixed.)
+
+## Fix, S1 (built)
+
+The apply no longer reads the decision row. `efs_meta_apply_publication_stage` takes a stage PREPARE of
+`EFS_PUB_STAGE_PREPARE_LEN` (238 + 16) bytes: the record and the txid of an owner the group's leader read as ABORT-decided
+(zeros: none). It deletes the stage it meets only when that stage's owner is that txid (`pub_stage_reap_if_hinted`);
+anything else answers BUSY identically on every member. The leader fills the trailer in `host_propose_impl` (copy of the
+entry, before `h->mu`, `host_stage_hint_one` -> `efs_meta_pub_stage_abort_hint`: stage owner read in its own group, decision
+through `host_txn_coord`, which waits for the coordinator group's ReadIndex; a lookup that is not OK gives no hint). The
+coordinator packs a zero trailer. A decision never changes, so a leader's assertion stays true; a stale view only costs a
+BUSY the client retries. Wire change, fresh clusters only; no test outside the ones changed used the old length (grep of
+`tests/` and `tests/live/`: `test_pub_stage.c`, `test_put_drain.py`, `test_k32_entry_count.py`).
+
+Tests: `test_pub_stage.c` `test_reap_aborted_on_contact` now needs the hint, and `test_two_kvs_decide_positions` (two KVs fed
+the same log, the other group's DECIDE applied before the contested PREPARE on one and after it on the other, with and without
+the hint: same verdict, identical key spaces). Mutants, all killed: the apply reads the decision again (3 checks fail,
+including "same verdict on both replicas" and "key spaces identical"), the owner comparison dropped (1), always reap (8).
+Before the fix the old apply gave A reap and B BUSY for the same entry; the mutant that restores it is exactly that.
+
+Measurements on amd (`ka` = fix, `kd` = devel behaviour, same detector build): acknowledged whole-file rewrites in 240 s, four
+writers, alternating alone: pair 1 devel 7716 / fix 7731, pair 2 7776 / 7684, pair 3 7642 / 7799 (means 7711 / 7738; pair 2
+fix is 1.2 % lower, the others higher: not below devel beyond run noise). The K133 workload is not part.
+
+## S2 and S4: design notes and one attempt each (item 4, nothing built)
+
+**S2** (`efs_txn_key_busy` of a hashed dentry from `unlink_batch` / `efs_meta_apply_rmdir_op`). Sequence: a directory in the
+HASHED layout, a cross-shard rename of name N whose PREPARE (EXCL intent on the dentry key `k_hash`) lives in the other group;
+an UNLINK of N in the parent's group applies on member A before A's apply of that PREPARE and on member B after it. A finds no
+intent, deletes the dentry and inode; B answers BUSY and keeps them; the rename's RESOLVE then differs too. What differs:
+dentry, inode, dseq and lane rows (data-visible: a name present on one member only). Attempt:
+`scripts/evidence/task-gb/k136_s2_s4_attempt.py s2` (`EFS_FAULT_DIR_SPREAD_MIN=4`, 16 names, member n3 holding every txn apply
+through the existing `EFS_FAULT_TXN_APPLY_FILE`, 60 rename-vs-unlink races): 13 renames and 47 unlinks won, replicas identical.
+Not shown: the run did not verify that the directory had reached HASHED, nor that the held PREPARE and the UNLINK were in
+different groups on n3; an inconclusive attempt, not a clearance. Fix in the same spirit: the leader of the UNLINK/RMDIR
+group probes the intents of the foreign shard and the entry carries the answer (or the entry is proposed only after the
+foreign shard is read BUSY-free and carries its intent state); the apply uses that and reads its own group only.
+
+**S4** (`EFS_MD_SESS_FENCE_LOC` apply calls `server_put_session_fence`, local disk). Reading the code settles most of it: the
+local fence returns only OK, INVAL (deterministic) or IO (`put_fence.c` `storage_fence_seal`), and the apply turns IO into a
+retry of the same index (`raft_host.c` end of `host_apply`: "Infrastructure failures are never replicated business verdicts"),
+so a failing local fence stalls that member's group instead of leaving the fence row out. It is a liveness issue, not a
+silent divergence. Attempt (`... s4`: six mount/unmount cycles with the put-session directory of n3 read-only from the second
+cycle): replicas identical; again not verified that the directory existed and blocked n3. No fix proposed.
+
+## Static-only handlers (item 5, read by a subagent, spot-checked, not re-derived line by line)
+
+Every handler's keys are in the group of the shard it derives from (anchor shards keep parity), no clock, file or random read,
+`now` comes from the entry. None of UNLINK, RMDIR, SETATTR, XATTR, UTIMENS, ORPHAN_REAP, GC_ACK takes `group`, so their
+single-group property rests on the leader's routing gate (`pg == dg == ig` for UNLINK at `raft_host.c:21985`, "same" for RMDIR at
+`:21380`).
+- UNLINK: session, parent inode, dentries, child inode, intents/reduces of `k_loc` and `k_hash`, lease, xattr, dir lane
+  record, dseq: all one group by the proposer's gate; S2 is its one conditional cross-group read.
+- RMDIR: as UNLINK plus the child directory's dentry scans over every used lane shard; conditional on the same gate.
+- SETATTR, XATTR: session, inode row (and xattr blob) at the inode's shard; same group, no cross-group read.
+- UTIMENS: **cross-group, member-dependent candidate** (`attr.c:394` `fence_lane_bits` reads and writes lane rows of both
+  groups; `attr.c:352-364` takes a different branch depending on whether the inode row is in the member's KV). New, not
+  analysed further: needs the same detector under a workload with lanes and utimens.
+- CLOSE_CLEANUP: inode, lease, lock rows at the inode shard; **cross-group** only in `append_drain_file` when an open
+  reservation exists (`append.c:1086` `fence_lane_bits`).
+- ORPHAN_REAP, GC_ACK: the group of the inode / lane shard; GC_ACK reads the GC row at the lane-shard anchor and relies on the
+  proposer batching one group's records.
+- `host_apply_coord` (`raft_host.c:2099`, used by append reserve): **cross-group by construction** (decision row at an
+  arbitrary participant shard, local KV read without ReadIndex): same class as S1, not fixed here.
+New candidates for a follow-up (not fixed, not reproduced): `fence_lane_bits` readers (UTIMENS, close drain, truncate) and
+`host_apply_coord`; `lookup_at` falls back to "parent row on another group" when the parent row is missing.
+
 ## Not shown
 
 - Whether S2 or S4 diverge on a real cluster (reached or reasoned only).

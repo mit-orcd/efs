@@ -5468,8 +5468,7 @@ static int host_forward_refused(int serving_forward, int lid, int self, int *lea
     return 1;
 }
 
-static int host_txn_coord(void *user, const struct efs_txid *t, uint32_t coord_shard, int *dec);
-static int host_propose_filled(struct efs_raft_host *h, uint8_t group,
+static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
                         const uint8_t *cmd, uint32_t clen, uint64_t *idx,
                         uint64_t *term, int *leader_hint, int local_only)
 {
@@ -5688,67 +5687,8 @@ static int host_propose_filled(struct efs_raft_host *h, uint8_t group,
     return EFS_OK;
 }
 
-/* K136: the PREPARE of a publication stage carries, after the record, the txid of the owner of the stage
- * already on that chunk when this group's leader read its transaction decided ABORT (zero: none). The
- * apply reaps by that value alone, so every member of the group acts on the same bytes whatever the
- * other Raft group has applied. The read (own KV, ReadIndex on the coordinator group) is made here,
- * before the host mutex, on a copy; the length does not change. */
-static void host_stage_hint_one(struct efs_raft_host *h, uint8_t *cmd, uint32_t clen)
-{
-    struct efs_txid t;
-    uint32_t off, klen, shard_n;
-
-    if (clen < 19 || cmd[0] != EFS_MD_CMD_PREPARE || cmd[1] != EFS_TXN_PUBLISH || !cmd[18] ||
-        cmd[18] > EFS_TXN_MAX_PART)
-        return;
-    off = 19u + 4u * cmd[18];
-    shard_n = off;
-    if (clen < off + 2u)
-        return;
-    klen = ((uint32_t)cmd[off] << 8) | cmd[off + 1];
-    off += 2;
-    if (klen < 3 || klen > EFS_KV_KEY_MAX || clen < off + klen ||
-        cmd[off + 2] != EFS_KV_KIND_CHUNK || clen - (off + klen) != EFS_PUB_STAGE_PREPARE_LEN)
-        return;
-    (void)shard_n;
-    memcpy(t.bytes, cmd + 2, 16);
-    (void)efs_meta_pub_stage_abort_hint(h->kv, cmd + off, klen, &t, host_txn_coord, h,
-                                        cmd + off + klen + EFS_PUB_STAGE_LEN);
-}
-
-static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
-                        const uint8_t *cmd, uint32_t clen, uint64_t *idx,
-                        uint64_t *term, int *leader_hint, int local_only)
-{
-    uint8_t *cp = NULL;
-    int rc;
-
-    if (clen && h->kv && (cmd[0] == EFS_MD_CMD_PREPARE ||
-                          (cmd[0] == EFS_MD_CMD_TXN_BATCH && clen > 1 && cmd[1] == EFS_MD_CMD_PREPARE)) &&
-        clen >= EFS_PUB_STAGE_PREPARE_LEN) {
-        cp = malloc(clen);
-        if (!cp)
-            return EFS_ERR_NOMEM;
-        memcpy(cp, cmd, clen);
-        if (cp[0] == EFS_MD_CMD_PREPARE) {
-            host_stage_hint_one(h, cp, clen);
-        } else {
-            uint32_t n = clen >= 4 ? ((uint32_t)cp[2] << 8) | cp[3] : 0, i, at, len;
-
-            for (i = 0, at = 4; i < n && clen - at >= 2; i++, at += len) {
-                len = ((uint32_t)cp[at] << 8) | cp[at + 1];
-                at += 2;
-                if (len > clen - at)
-                    break;
-                host_stage_hint_one(h, cp + at, len);
-            }
-        }
-        cmd = cp;
-    }
-    rc = host_propose_filled(h, group, cmd, clen, idx, term, leader_hint, local_only);
-    free(cp);
-    return rc;
-}
+static int host_propose_hinted(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd, uint32_t clen,
+                               uint64_t *idx, uint64_t *term, int *leader_hint, int local_only);
 
 
 /* Bounded lock-free attempts before a verdict read takes h->mu. */
@@ -5877,7 +5817,7 @@ static int host_propose_mode(struct efs_raft_host *h, uint8_t group,
                         const uint8_t *cmd, uint32_t clen, uint64_t *idx,
                         uint64_t *term, int *leader_hint, int local_only)
 {
-    return host_propose_impl(h,group,cmd,clen,idx,term,leader_hint,local_only);
+    return host_propose_hinted(h,group,cmd,clen,idx,term,leader_hint,local_only);
 }
 static int host_propose(struct efs_raft_host *h, uint8_t group,
                         const uint8_t *cmd, uint32_t clen, uint64_t *idx,
@@ -5908,7 +5848,7 @@ static int host_propose_wait_idx_impl(struct efs_raft_host *h, uint8_t group,
         if (rc == EFS_OK && idx_out) *idx_out = rep.index;
         return rc;
     }
-    rc = host_propose_impl(h, group, cmd, clen, &idx, &term, hint, 0);
+    rc = host_propose_hinted(h, group, cmd, clen, &idx, &term, hint, 0);
     if (rc != EFS_OK)
         return rc;
     if (idx_out)
@@ -6983,6 +6923,68 @@ static void stat_to_inode(const struct efs_meta_stat *st, struct efs_inode *ino)
     ino->atime_nsec = (uint32_t)(st->atime % 1000000000ull);
     ino->alloc_chunks = st->alloc;
     ino->generation = st->generation;
+}
+
+/* K136: the PREPARE of a publication stage carries, after the record, the txid of the owner of the stage
+ * already on that chunk when this group's leader read its transaction decided ABORT (zero: none). The
+ * apply reaps by that value alone, so every member of the group acts on the same bytes whatever the
+ * other Raft group has applied. The read (own KV, ReadIndex on the coordinator group) is made here,
+ * before the host mutex, on a copy; the length does not change. */
+static void host_stage_hint_one(struct efs_raft_host *h, uint8_t *cmd, uint32_t clen)
+{
+    struct efs_txid t;
+    uint32_t off, klen, shard_n;
+
+    if (clen < 19 || cmd[0] != EFS_MD_CMD_PREPARE || cmd[1] != EFS_TXN_PUBLISH || !cmd[18] ||
+        cmd[18] > EFS_TXN_MAX_PART)
+        return;
+    off = 19u + 4u * cmd[18];
+    shard_n = off;
+    if (clen < off + 2u)
+        return;
+    klen = ((uint32_t)cmd[off] << 8) | cmd[off + 1];
+    off += 2;
+    if (klen < 3 || klen > EFS_KV_KEY_MAX || clen < off + klen ||
+        cmd[off + 2] != EFS_KV_KIND_CHUNK || clen - (off + klen) != EFS_PUB_STAGE_PREPARE_LEN)
+        return;
+    (void)shard_n;
+    memcpy(t.bytes, cmd + 2, 16);
+    (void)efs_meta_pub_stage_abort_hint(h->kv, cmd + off, klen, &t, host_txn_coord, h,
+                                        cmd + off + klen + EFS_PUB_STAGE_LEN);
+}
+
+static int host_propose_hinted(struct efs_raft_host *h, uint8_t group,
+                        const uint8_t *cmd, uint32_t clen, uint64_t *idx,
+                        uint64_t *term, int *leader_hint, int local_only)
+{
+    uint8_t *cp = NULL;
+    int rc;
+
+    if (clen && h->kv && (cmd[0] == EFS_MD_CMD_PREPARE ||
+                          (cmd[0] == EFS_MD_CMD_TXN_BATCH && clen > 1 && cmd[1] == EFS_MD_CMD_PREPARE)) &&
+        clen >= EFS_PUB_STAGE_PREPARE_LEN) {
+        cp = malloc(clen);
+        if (!cp)
+            return EFS_ERR_NOMEM;
+        memcpy(cp, cmd, clen);
+        if (cp[0] == EFS_MD_CMD_PREPARE) {
+            host_stage_hint_one(h, cp, clen);
+        } else {
+            uint32_t n = clen >= 4 ? ((uint32_t)cp[2] << 8) | cp[3] : 0, i, at, len;
+
+            for (i = 0, at = 4; i < n && clen - at >= 2; i++, at += len) {
+                len = ((uint32_t)cp[at] << 8) | cp[at + 1];
+                at += 2;
+                if (len > clen - at)
+                    break;
+                host_stage_hint_one(h, cp + at, len);
+            }
+        }
+        cmd = cp;
+    }
+    rc = host_propose_impl(h, group, cmd, clen, idx, term, leader_hint, local_only);
+    free(cp);
+    return rc;
 }
 
 /* D25: getattr and truncate replies carry the inode's content epoch, read
@@ -9304,7 +9306,7 @@ static int host_bg_propose(struct efs_raft_host *h, uint8_t group,
          * must not park every ReadIndex and foreground proposer under the
          * host mutex while its private log fsync runs. Preserve the existing
          * recovery admission policy and exact settled/verdict wait below. */
-        rc = host_propose_impl(h,group,cmd,clen,&idx,&term,NULL,0);
+        rc = host_propose_hinted(h,group,cmd,clen,&idx,&term,NULL,0);
         if (rc != EFS_OK)
             return rc;
         /* Recovery's DECIDE ABORT / RESOLVE verdicts decide a txn's fate;

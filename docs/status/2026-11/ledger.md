@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K136: detector and the S1 fix](ledger/20261113-022-k136-detector-and-s1-fix.md): **Nov 13 (Task GB): detector and S1 fix built on `claude/task-gb-k136`, PASS on amd; not merged, not pushed**
 - [K136: an apply of one Raft group reads rows of the other group](ledger/20261113-020-k136-apply-cross-group-read.md): **Nov 13 (Task GB): FAIL, found and reproduced on unmodified devel `13d2c6714`; audit and fix designs, no fix**
 - [Wave 94 merge](ledger/20261113-018-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `eb04b61f1`)**
 - [Wave 93 merge](ledger/20261113-015-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `17f5d84f4`)**
