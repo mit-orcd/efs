@@ -14,8 +14,9 @@ one second old, so every B call returns 0 within what the worker can take:
           + 1.0 s  the idle pass that was already running when the row fell due
           + 1.0 s  the idle pass that takes it (its deadline bounds the publication)
           + 0.064 s one reserve retry pause (BUSY backoff cap)
-Healthy path: A first appends one record every 50 ms for 5 s and the mount log
-must show NO idle publication (a file written more often than the bound is the
+Healthy path: A first appends one record every 50 ms for 3 s, then 8 records 0.9 s
+apart (the write path's burst is over a second old, the last write is not), and
+the mount log must show NO idle publication (a file written more often than the bound is the
 write path's business). A then writes once more 1.02 s into its idle time, when a
 publication can be running, and idles: the write must be published too (B's
 appends below succeed). A's final close and the content are checked: 70 records
@@ -29,7 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, Mount, fuse_ok  # noqa: E402
 
-REC, A_RECORDS, B_RECORDS, PACED = 4096, 50, 20, 100
+REC, A_RECORDS, B_RECORDS, PACED, SLOW_PACED = 4096, 50, 20, 60, 8
 BOUND_S = 1.0 + 1.0 + 0.1 + 1.0 + 1.0 + 0.064
 
 
@@ -58,8 +59,11 @@ def main():
         for i in range(PACED):  # healthy path: written every 50 ms, never idle
             os.write(fda, body('P', i))
             time.sleep(max(0.0, t0 + 0.05 * (i + 1) - time.time()))
+        for i in range(SLOW_PACED):  # a write 0.9 s after the last: never idle, though its burst is over 1 s old
+            os.write(fda, body('S', i))
+            time.sleep(0.9)
         idle_lines = a.text().count('append-idle-publish')
-        assert idle_lines == 0, f'{idle_lines} idle publications on a file written every 50 ms'
+        assert idle_lines == 0, f'{idle_lines} idle publications on a file written every 50 ms or 0.9 s'
         for i in range(A_RECORDS):
             os.write(fda, body('A', i))
         time.sleep(1.02)
@@ -75,7 +79,7 @@ def main():
         assert 'append-idle-publish' in a.text(), 'the idle pass never ran'
         os.close(fda)
         size = (a.path / 'f').stat().st_size
-        assert size == (PACED + A_RECORDS + 1 + B_RECORDS) * REC, f'size {size}'
+        assert size == (PACED + SLOW_PACED + A_RECORDS + 1 + B_RECORDS) * REC, f'size {size}'
         print(f'k129 idle appender: PASS (healthy path no idle publication, B {B_RECORDS} records, slowest call {worst:.2f} s, bound {BOUND_S:.2f} s)')
         return 0
     finally:
