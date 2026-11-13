@@ -10,6 +10,8 @@ helper_start = text.index('static int rpc_writer_retry_pause(unsigned attempt)\n
 helper = text[helper_start:text.index('\n}', helper_start) + 2]
 source = r'''
 #include "efs/protocol.h"
+static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint64_t i){(void)i;}
+static void vic_note(const struct efs_inode *n) __attribute__((unused));static void vic_note(const struct efs_inode *n){(void)n;}
 #include "efs/kv_key.h"
 #include <assert.h>
 #include <stdlib.h>

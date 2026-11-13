@@ -230,6 +230,8 @@ Not read by efsd or efs-fuse. `src/sim` is linked only into `tests/test_sim` and
 | `EFS_BENCH_PHASE_MARKERS` | `bench/bench_local.c:550` (run_round) +1 | efs-bench: `BENCH_PHASE` begin/end lines | observability | — | — | Keep: bench only |
 | `EFS_MGMT_CHUNKS` | `mgmt/efs_mgmt.c:3172` (cmd_raft_getchunks) | efs-mgmt raft-getchunks: 4 chunks printed | observability | — | `w154_rebuild_on_return.py`, `truncate_big.sh` | Keep: output limit of an operator command (could become an option) |
 | `EFS_MGMT_SESSION` | `mgmt/efs_mgmt.c:1996` (mgmt_session_get) | efs-mgmt raw mutations: a fresh random session; `UUID[:EPOCH]` reuses one | tool input | — | `raft_host_smoke.sh` | Keep: operator tool input |
+| `EFS_MGMT_OPID_FILE` | `mgmt/efs_mgmt.c:2243` (mgmt_opid_pin) | efs-mgmt raw unlink/rename: reuse the operation identity stored in this file, so a second call is a repeat | tool input | — | `test_k126_victim.py` | Keep: test tool input (K126 repeat-with-receipt cases) |
+| `EFS_MGMT_VICTIM` | `mgmt/efs_mgmt.c:2694` (mgmt_victim) | efs-mgmt raw unlink/rmdir/rename: `ino,generation,revision,size` the caller saw; unset = look the name up first | tool input | — | `test_k126_victim.py` | Keep: test tool input (K126 stale-victim cases) |
 | `EFS_SIM_KV_DIR` | `sim/sim_disk.c:31` (sim_disk_select) via `dir_env` | test simulator: KV on disk under that directory (else in memory) | fault/test hook | — | — | Keep: test library only, not in any product binary |
 | `EFS_SIM_RAFT_DIR` | `sim/sim_disk.c:32` (sim_disk_select) via `dir_env` | test simulator: Raft log on disk under that directory | fault/test hook | — | — | Keep: test library only |
 

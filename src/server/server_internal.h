@@ -559,9 +559,11 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
                             struct efs_msg_inode_reply *out);
 void server_raft_host_unlink(efs_ino_t parent, const char *name, int is_dir,
                              const struct efs_opid_req *q,
+                             const struct efs_victim *v,
                              struct efs_msg_inode_reply *out);
 void server_raft_host_rmdir(efs_ino_t parent, const char *name,
                             const struct efs_opid_req *q,
+                            const struct efs_victim *v,
                             struct efs_msg_inode_reply *out);
 void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
                               uint32_t uid, uint32_t gid, uint64_t size,
@@ -590,6 +592,7 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
 void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                                 efs_ino_t new_parent, const char *new_name,
                                 const struct efs_opid_req *q,
+                                const struct efs_victim *v,
                                 struct efs_msg_inode_reply *out);
 void server_raft_host_readdir(efs_ino_t parent, uint32_t max_ents,
                               uint32_t after_src, const char *after_name,

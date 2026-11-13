@@ -51,8 +51,9 @@ int efs_client_rpc_create(efs_export_id_t ex,efs_ino_t parent,const char *name,
 static int rename_status,rename_calls,rename_mode=S_IFDIR|0755,local_missing,forgot,refreshed,refresh_failure;
 #define inherited_deadline call_deadline /* devel already stubs the deadline */
 int efs_client_rpc_past_deadline(void){return 0;}
+static int victim_observe(efs_ino_t p,const char *n,int fresh,struct efs_victim *v){(void)p;(void)n;(void)fresh;memset(v,0,sizeof(*v));return 0;}
 int efs_client_rpc_rename_at(efs_export_id_t ex,efs_ino_t parent,const char *name,
- efs_ino_t dest,const char *newname,struct efs_inode *out){
+ efs_ino_t dest,const char *newname,const struct efs_victim *vic,struct efs_inode *out){(void)vic;
  (void)ex;(void)parent;(void)dest;(void)name;(void)newname;
  assert(pins==3&&!locks);rename_calls++;
  memset(out,0,sizeof(*out));out->ino=2;out->mode=rename_mode;

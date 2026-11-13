@@ -6105,6 +6105,7 @@ static void host_fwd_append(struct efs_raft_host *h, efs_ino_t ino, uint64_t len
 static void host_fwd_unlink(struct efs_raft_host *h, efs_ino_t parent,
                             const char *name, int is_dir,
                             const struct efs_opid_req *q,
+                            const struct efs_victim *v,
                             struct efs_msg_inode_reply *out,
                             const uint8_t *groups, int ng)
 {
@@ -6116,6 +6117,8 @@ static void host_fwd_unlink(struct efs_raft_host *h, efs_ino_t parent,
     req->parent = parent;
     strncpy(req->name, name, EFS_MAX_NAME - 1);
     req->is_dir = is_dir ? 1 : 0;
+    if (v)
+        req->victim = *v;
     slen = host_fwd_opid(buf, sizeof(*req), q);
     host_inode_forward(h, EFS_MSG_INODE_UNLINK, buf, slen,
                        EFS_MSG_INODE_UNLINK_REPLY, out, groups, ng);
@@ -6144,6 +6147,7 @@ static void host_fwd_rename(struct efs_raft_host *h, efs_ino_t old_parent,
                             const char *old_name, efs_ino_t new_parent,
                             const char *new_name,
                             const struct efs_opid_req *q,
+                            const struct efs_victim *v,
                             struct efs_msg_inode_reply *out,
                             const uint8_t *groups, int ng)
 {
@@ -6156,6 +6160,8 @@ static void host_fwd_rename(struct efs_raft_host *h, efs_ino_t old_parent,
     strncpy(req->old_name, old_name, EFS_MAX_NAME - 1);
     req->new_parent = new_parent;
     strncpy(req->new_name, new_name, EFS_MAX_NAME - 1);
+    if (v)
+        req->victim = *v;
     slen = host_fwd_opid(buf, sizeof(*req), q);
     host_inode_forward(h, EFS_MSG_INODE_RENAME_AT, buf, slen,
                        EFS_MSG_INODE_RENAME_AT_REPLY, out, groups, ng);
@@ -6913,6 +6919,7 @@ static void stat_to_inode(const struct efs_meta_stat *st, struct efs_inode *ino)
     ino->atime = st->atime / 1000000000ull;
     ino->atime_nsec = (uint32_t)(st->atime % 1000000000ull);
     ino->alloc_chunks = st->alloc;
+    ino->generation = st->generation;
 }
 
 /* D25: getattr and truncate replies carry the inode's content epoch, read
@@ -6981,6 +6988,11 @@ static int host_export_salt(struct efs_raft_host *h, uint64_t *salt, int *hint)
     return EFS_OK;
 }
 
+/* K126: set by host_victim_check when it refuses; the handler's own
+ * set_inode_rc then reports EFS_INODE_RPC_MOVED instead of STALE. Cleared at
+ * the entry of every handler that can set it. */
+static __thread int g_victim_moved;
+
 static uint8_t rc_to_inode_status(int rc)
 {
     if (rc == EFS_OK)
@@ -7025,7 +7037,9 @@ static efs_node_id_t host_reply_hint(int rc, int hint)
 
 static void set_inode_rc(struct efs_msg_inode_reply *out, int rc, int leader_hint)
 {
-    out->status = rc_to_inode_status(rc);
+    out->status = rc == EFS_ERR_STALE && g_victim_moved ? EFS_INODE_RPC_MOVED
+                                                        : rc_to_inode_status(rc);
+    g_victim_moved = 0;
     out->primary_id = host_reply_hint(rc, leader_hint);
     /* A NOT_PRIMARY with no hint makes the client back off as if an
      * election were running (50 ms << n, 16 tries, EBUSY). On a cluster
@@ -17358,6 +17372,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
     struct efs_meta_stat st;
     uint32_t psh;
     uint8_t pg;
+    uint64_t lk_rev = 0;
     int hint = -1;
     int rc, found_dentry = 0;
 
@@ -17466,7 +17481,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
     if (prof)
         p3 = now_us_();
     if (rc == EFS_OK)
-        rc = efs_meta_apply_getattr(h->kv, dent.ino, host_txn_read_coord, &txn, &st);
+        rc = efs_meta_apply_getattr_rev(h->kv, dent.ino, host_txn_read_coord, &txn, &st, &lk_rev);
     if (rc != EFS_OK && txn.unhosted_coordinator) {
         uint8_t need[2];host_need_both(need);
         host_fwd_lookup(h,parent,name,out,need,2);
@@ -17485,6 +17500,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
     set_inode_rc(out, rc, hint);
     if (rc == EFS_OK) {
         stat_to_inode(&st, &out->inode);
+        out->inode.revision = lk_rev; /* K126: unlink/rename name it */
         out->inode.parent = parent;
         strncpy(out->inode.name, name, EFS_MAX_NAME - 1);
         out->read_node_id = h->s ? h->s->id : 0;
@@ -18125,6 +18141,8 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
     set_inode_rc(out, rc, hint);
     if (rc == EFS_OK) {
         stat_to_inode(&st, &out->inode);
+        if (S_ISREG(st.mode))
+            out->inode.revision = 1; /* K126: no lane yet */
         out->inode.parent = parent;
         strncpy(out->inode.name, name, EFS_MAX_NAME - 1);
     }
@@ -20841,8 +20859,66 @@ static int host_test_rmdir_busy(const char *name, const struct efs_opid_req *q)
 }
 #endif
 
+/* K126: the victim a mutation would destroy must still be what its caller
+ * observed. Called on the executing member after the fresh reads of this
+ * attempt and before anything is proposed or prepared: a mismatch returns
+ * EFS_ERR_STALE with no effect and no receipt (a repeat of an identity that
+ * has a receipt was answered before this point). `ino`/`gen` name what the
+ * name points to now (ino 0 = nothing). For a regular file the link count is
+ * compared too (the last link of a file whose other name was removed since is
+ * not what the caller looked at); with one link also the revision (1 + sum of
+ * the lane sequence numbers) and the size (an append completion moves the size
+ * only). Directories are compared by (ino, generation) only. `covered` are the
+ * groups this attempt already ReadIndexed: they are not read again. */
+static int host_victim_check(struct efs_raft_host *h, const struct efs_victim *v,
+                             efs_ino_t ino, uint64_t gen,
+                             const struct efs_meta_row *row, int *hint,
+                             uint8_t covered)
+{
+    struct efs_meta_stat st;
+    uint64_t rev = 0;
+    uint64_t nl = 0;
+    struct efs_victim none;
+    int rc;
+
+    memset(&st, 0, sizeof(st));
+    memset(&none, 0, sizeof(none));
+    if (!v)
+        v = &none;
+    if (v->ino != ino || (ino && v->generation != gen)) {
+        rc = EFS_ERR_STALE;
+    } else if (!ino || !row || !S_ISREG(row->mode)) {
+        return EFS_OK;
+    } else {
+        nl = row->nlink;
+        if (nl != v->nlink)
+            rc = EFS_ERR_STALE;
+        else if (nl > 1)
+            return EFS_OK;
+        else {
+            rc = host_read_inode_lanes_reuse(h, ino, hint, &covered);
+            if (rc == EFS_OK)
+                rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_coord, h, &st, &rev);
+            if (rc == EFS_OK && (rev != v->revision || st.size != v->size))
+                rc = EFS_ERR_STALE;
+        }
+    }
+    if (rc == EFS_ERR_STALE) {
+        g_victim_moved = 1;
+        APPLY_LOG("raft-host: victim refused: moved since the caller looked ino=%llu "
+                  "named=%llu/%llu/%llu now gen=%llu rev=%llu size=%llu/%llu nlink=%llu/%llu\n",
+                  (unsigned long long)ino, (unsigned long long)v->ino,
+                  (unsigned long long)v->generation, (unsigned long long)v->revision,
+                  (unsigned long long)gen, (unsigned long long)rev,
+                  (unsigned long long)v->size, (unsigned long long)st.size,
+                  (unsigned long long)v->nlink, (unsigned long long)nl);
+    }
+    return rc;
+}
+
 void server_raft_host_rmdir(efs_ino_t parent, const char *name,
                             const struct efs_opid_req *q,
+                            const struct efs_victim *v,
                             struct efs_msg_inode_reply *out)
 {
     struct efs_raft_host *h = g_host;
@@ -20866,6 +20942,7 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
     int rc, i, held, stamp_lane = 0, ngv = 0, hashed_child = 0, npref = 0;
     uint32_t rmlen = 0;
 
+    g_victim_moved = 0;
     memset(out, 0, sizeof(*out));
     memset(&drop, 0, sizeof(drop));
     out->status = EFS_INODE_RPC_ERROR;
@@ -20887,7 +20964,7 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
         uint8_t need[2];
         need[0] = EFS_RAFT_GROUP_SHARD;
         need[1] = EFS_RAFT_GROUP_SHARD2;
-        host_fwd_unlink(h, parent, name, 1, q, out, need, 2);
+        host_fwd_unlink(h, parent, name, 1, q, v, out, need, 2);
         return;
     }
     rc = host_read_index(h, efs_raft_shard_group(psh), &hint);
@@ -20908,7 +20985,7 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
             need[0] = efs_raft_shard_group(psh);
             if (efs_raft_shard_group(dsh) != need[0])
                 need[nn++] = efs_raft_shard_group(dsh);
-            host_fwd_unlink(h, parent, name, 1, q, out, need, nn);
+            host_fwd_unlink(h, parent, name, 1, q, v, out, need, nn);
             return;
         }
         if (efs_raft_shard_group(dsh) != efs_raft_shard_group(psh))
@@ -20950,7 +21027,7 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
             need[0] = efs_raft_shard_group(psh);
             bounce_add(need, &nn, 3, efs_raft_shard_group(dsh));
             bounce_add(need, &nn, 3, efs_raft_shard_group(csh));
-            host_fwd_unlink(h, parent, name, 1, q, out, need, nn);
+            host_fwd_unlink(h, parent, name, 1, q, v, out, need, nn);
             return;
         }
     }
@@ -20958,6 +21035,8 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
         rc = efs_meta_apply_resolve_tx(h->kv, parent, name, host_txn_coord, h, &dent, &row);
     if (rc == EFS_OK && (!S_ISDIR(row.mode) || row.ino == EFS_ROOT_INO))
         rc = EFS_ERR_INVAL;
+    if (rc == EFS_OK)
+        rc = host_victim_check(h, v, row.ino, row.generation, &row, &hint, 0);
     if (rc == EFS_OK && row.layout == EFS_META_LAYOUT_SPLITTING)
         rc = EFS_ERR_BUSY;
     else if (rc == EFS_OK && row.layout != EFS_META_LAYOUT_LOCAL &&
@@ -20978,7 +21057,7 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
                        efs_raft_shard_group(efs_kv_lane_shard(row.ino, (uint8_t)lane)));
         }
         if (!host_hosts_all(h, gs, ngs)) {
-            host_fwd_unlink(h, parent, name, 1, q, out, gs, ngs);
+            host_fwd_unlink(h, parent, name, 1, q, v, out, gs, ngs);
             return;
         }
         rc = host_read_inode_lanes(h, row.ino, &hint);
@@ -21204,6 +21283,7 @@ rmdir_done:
  * participant group. */
 static void host_unlink_txn(efs_ino_t parent, const char *name,
                             const struct efs_opid_req *q,
+                            const struct efs_victim *v,
                             const struct efs_expiry_due *expiry,
                             uint64_t expiry_now,
                             struct efs_msg_inode_reply *out)
@@ -21313,9 +21393,15 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
         uint8_t need[2];
 
         host_need_both(need);
-        host_fwd_unlink(h, parent, name, 0, q, out, need, 2);
+        host_fwd_unlink(h, parent, name, 0, q, v, out, need, 2);
         return;
     }
+    /* K126: the victim is compared on the very reads this transaction acts on. */
+    if (rc == EFS_OK && !expiry)
+        rc = host_victim_check(h, v, row.ino, row.generation, &row, &hint,
+                               (uint8_t)((1u << efs_raft_shard_group(psh)) |
+                                         (1u << efs_raft_shard_group(dsh)) |
+                                         (1u << efs_raft_shard_group(ish))));
     /* The file row's nlink-- (or the held last-link's nlink=0) is a delta
      * too: PUBLISH and setattr write the same row on the log path, and a
      * full image from this read snapshot would overwrite them. */
@@ -21493,7 +21579,7 @@ void server_raft_host_expire(efs_ino_t parent,const char *name,
        due->deadline_ns>committed_now) {
         memset(out,0,sizeof(*out));out->status=EFS_INODE_RPC_INVAL;return;
     }
-    host_unlink_txn(parent,name,NULL,due,committed_now,out);
+    host_unlink_txn(parent,name,NULL,NULL,due,committed_now,out);
 }
 
 /* Last-link file UNLINK on one group: one Raft entry on the dentry
@@ -21502,6 +21588,7 @@ void server_raft_host_expire(efs_ino_t parent,const char *name,
  * Directories go through RMDIR. */
 void server_raft_host_unlink(efs_ino_t parent, const char *name, int is_dir,
                              const struct efs_opid_req *q,
+                             const struct efs_victim *v,
                              struct efs_msg_inode_reply *out)
 {
     struct efs_raft_host *h = g_host;
@@ -21515,6 +21602,7 @@ void server_raft_host_unlink(efs_ino_t parent, const char *name, int is_dir,
     int hint = -1;
     int rc;
 
+    g_victim_moved = 0;
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_ERROR;
     if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !name || parent == 0) {
@@ -21522,7 +21610,7 @@ void server_raft_host_unlink(efs_ino_t parent, const char *name, int is_dir,
         return;
     }
     if (is_dir) {
-        server_raft_host_rmdir(parent, name, q, out);
+        server_raft_host_rmdir(parent, name, q, v, out);
         return;
     }
     /* Route the immutable request before fresh reads/session/txn work.
@@ -21538,7 +21626,7 @@ void server_raft_host_unlink(efs_ino_t parent, const char *name, int is_dir,
     if (!host_hosts(h, efs_raft_shard_group(efs_kv_inode_shard(parent)))) {
         uint8_t need[2];
         host_need_both(need);
-        host_fwd_unlink(h, parent, name, 0, q, out, need, 2);
+        host_fwd_unlink(h, parent, name, 0, q, v, out, need, 2);
         return;
     }
     rc = host_read_index(h, efs_raft_shard_group(efs_kv_inode_shard(parent)),
@@ -21557,7 +21645,7 @@ void server_raft_host_unlink(efs_ino_t parent, const char *name, int is_dir,
             need[0] = pg;
             if (dg != pg)
                 need[nn++] = dg;
-            host_fwd_unlink(h, parent, name, 0, q, out, need, nn);
+            host_fwd_unlink(h, parent, name, 0, q, v, out, need, nn);
             return;
         }
         if (dg != pg) {
@@ -21604,7 +21692,7 @@ void server_raft_host_unlink(efs_ino_t parent, const char *name, int is_dir,
          * to a host that has the inode's group, and only then resolve. */
         rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_coord, h, &dent);
         if (rc == EFS_OK && (dent.type & S_IFMT) == S_IFDIR) {
-            server_raft_host_rmdir(parent, name, q, out);
+            server_raft_host_rmdir(parent, name, q, v, out);
             return;
         }
         if (rc == EFS_OK) {
@@ -21615,7 +21703,7 @@ void server_raft_host_unlink(efs_ino_t parent, const char *name, int is_dir,
                 need[0] = dg;
                 if (ig != dg)
                     need[nn++] = ig;
-                host_fwd_unlink(h, parent, name, 0, q, out, need, nn);
+                host_fwd_unlink(h, parent, name, 0, q, v, out, need, nn);
                 return;
             }
         }
@@ -21625,17 +21713,20 @@ void server_raft_host_unlink(efs_ino_t parent, const char *name, int is_dir,
             uint8_t need[2];
 
             host_need_both(need);
-            host_fwd_unlink(h, parent, name, 0, q, out, need, 2);
+            host_fwd_unlink(h, parent, name, 0, q, v, out, need, 2);
             return;
         }
         if (rc == EFS_OK) {
             /* Single-entry apply resolves placement from the parent row.
              * A different parent group cannot supply that row in the same
-             * ordered log; use captured transaction keys for HASHED too. */
+             * ordered log; use captured transaction keys for HASHED too.
+             * The transaction compares the victim on the reads it acts on. */
             if (row.nlink > 1 || ig != dg || pg != dg) {
-                host_unlink_txn(parent, name, q, NULL, 0, out);
+                host_unlink_txn(parent, name, q, v, NULL, 0, out);
                 return;
             }
+            rc = host_victim_check(h, v, row.ino, row.generation, &row, &hint,
+                                   (uint8_t)((1u << pg) | (1u << dg)));
         }
     }
     /* Legacy W36 names can outlive their inode. Let the single-shard apply
@@ -22498,6 +22589,7 @@ link_done:
 void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                                 efs_ino_t new_parent, const char *new_name,
                                 const struct efs_opid_req *q,
+                                const struct efs_victim *v,
                                 struct efs_msg_inode_reply *out)
 {
     struct efs_raft_host *h = g_host;
@@ -22535,7 +22627,10 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     uint32_t kdl = 0;
     uint64_t dloc_ver = 0;
     int dest_del_loc = 0;
+    efs_ino_t vic_ino = 0;
+    uint64_t vic_gen = 0;
 
+    g_victim_moved = 0;
     memset(out, 0, sizeof(*out));
     memset(&drop, 0, sizeof(drop));
     out->status = EFS_INODE_RPC_ERROR;
@@ -22569,7 +22664,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         if (efs_raft_shard_group(dpsh) != need[0])
             need[nn++] = efs_raft_shard_group(dpsh);
         if (!host_hosts_all(h, need, nn)) {
-            host_fwd_rename(h, old_parent, old_name, new_parent, new_name, q,
+            host_fwd_rename(h, old_parent, old_name, new_parent, new_name, q, v,
                             out, need, nn);
             return;
         }
@@ -22614,7 +22709,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             uint8_t need[2];
             need[0] = EFS_RAFT_GROUP_SHARD;
             need[1] = EFS_RAFT_GROUP_SHARD2;
-            host_fwd_rename(h, old_parent, old_name, new_parent, new_name, q,
+            host_fwd_rename(h, old_parent, old_name, new_parent, new_name, q, v,
                             out, need, 2);
             return;
         }
@@ -22654,6 +22749,8 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     if (rc == EFS_OK) {
         int xrc = efs_meta_apply_lookup_tx(h->kv, new_parent, new_name, host_txn_coord, h, &ndent);
         if (xrc == EFS_OK) {
+            vic_ino = ndent.ino;
+            vic_gen = ndent.generation;
             if (ndent.ino == dent.ino && ndent.generation == dent.generation) {
                 /* same inode: no dest row to retire */
             } else {
@@ -22705,7 +22802,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             uint8_t need[2];
             need[0] = EFS_RAFT_GROUP_SHARD;
             need[1] = EFS_RAFT_GROUP_SHARD2;
-            host_fwd_rename(h, old_parent, old_name, new_parent, new_name, q,
+            host_fwd_rename(h, old_parent, old_name, new_parent, new_name, q, v,
                             out, need, 2);
             return;
         }
@@ -22728,7 +22825,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         uint8_t need[2];
 
         host_need_both(need);
-        host_fwd_rename(h, old_parent, old_name, new_parent, new_name, q,
+        host_fwd_rename(h, old_parent, old_name, new_parent, new_name, q, v,
                         out, need, 2);
         return;
     }
@@ -22745,10 +22842,19 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         uint8_t need[2];
 
         host_need_both(need);
-        host_fwd_rename(h, old_parent, old_name, new_parent, new_name, q,
+        host_fwd_rename(h, old_parent, old_name, new_parent, new_name, q, v,
                         out, need, 2);
         return;
     }
+    /* K126: what the caller observed at the destination name (nothing, a
+     * file, or a directory) must still be there. */
+    if (rc == EFS_OK)
+        rc = host_victim_check(h, v, vic_ino, vic_gen, xist ? &nrow : NULL, &hint,
+                               (uint8_t)((1u << efs_raft_shard_group(psh)) |
+                                         (1u << efs_raft_shard_group(dpsh)) |
+                                         (1u << efs_raft_shard_group(ssh)) |
+                                         (1u << efs_raft_shard_group(dsh)) |
+                                         (1u << efs_raft_shard_group(ish))));
     if (rc == EFS_OK && xist && efs_raft_shard_group(nsh) !=
         efs_raft_shard_group(psh) && efs_raft_shard_group(nsh) !=
         efs_raft_shard_group(ish))
@@ -22788,7 +22894,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
 
                 host_need_both(need);
                 host_fwd_rename(h, old_parent, old_name, new_parent, new_name,
-                                q, out, need, 2);
+                                q, v, out, need, 2);
                 return;
             }
             rc = host_read_inode_lanes(h, nrow.ino, &hint);
