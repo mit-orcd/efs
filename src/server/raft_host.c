@@ -19246,71 +19246,15 @@ static int host_resize_resolve(void *user, const struct efs_txid *t,
     return rc;
 }
 
-/* K128: the images of one utimens (the session owner row, the inode row and
- * one per active lane, at most EFS_META_LANES + 2) are buffered per Raft group
- * and proposed as TXN_BATCH entries at the COMMIT decision, with one wait for
- * all of them: the intents stand for one wait, not one per lane (a writer's
- * REPORT that met an intent was answered BUSY for N + 1 waits). Every PREPARE
- * is still applied as its own exact-image compare; a refused one leaves the
- * others' intents, so a COMMIT whose PREPAREs did not all apply is turned into
- * an ABORT here, as in host_append_reserve_decide. */
-struct host_mtime_ctx {
-    struct host_resize_ctx base;
-    struct host_idx_ref refs[EFS_META_LANES + 5];
-    int nrefs, images;
-    struct host_txn_batch batch;
-};
 
-static int host_mtime_prepare(void *user, const struct efs_txid *t,
-                               const struct efs_txn_parts *parts,
-                               const struct efs_meta_mtime_image *image)
+/* K132: a session row rewritten with its own bytes is a read of the row; it is
+ * prepared as a shared exact-value guard (payload: be32 length + bytes). */
+static int host_owner_row_unchanged(const uint8_t *key, uint32_t klen, int op,
+                                    const uint8_t *expected, uint32_t en,
+                                    const uint8_t *value, uint32_t vn)
 {
-    struct host_mtime_ctx *ctx = user;
-    uint8_t pay[9 + 2 * EFS_META_INO_BYTES], cmd[EFS_TXN_PREPARE_MAX]; uint32_t pn, n;
-    if (ctx->images >= (int)(sizeof(ctx->refs) / sizeof(ctx->refs[0])))
-        return EFS_ERR_INVAL;
-    int rc = efs_txn_encode_excl_value(pay, sizeof(pay), &pn,
-        image->expected, image->expected_len, EFS_TXN_PUT, image->value, image->new_len);
-    if (rc != EFS_OK) return rc;
-    rc = host_prep_raw_pack(cmd, &n, EFS_TXN_EXCL_VALUE, t, parts,
-                            image->key, image->klen, pay, pn);
-    if (rc != EFS_OK) return rc;
-    if (!ctx->batch.cap)
-        host_txn_batch_init(&ctx->batch, HOST_TXN_BATCH_BYTES, 0, ctx->refs, &ctx->nrefs,
-                            (int)(sizeof(ctx->refs) / sizeof(ctx->refs[0])));
-    rc = host_txn_batch_add(ctx->base.host, &ctx->batch,
-        efs_raft_shard_group(((uint32_t)image->key[0] << 8) | image->key[1]),
-        cmd, n, ctx->base.hint);
-    if (rc == EFS_OK) ++ctx->images;
-    return rc;
-}
-
-static int host_mtime_decide(void *user, const struct efs_txid *t,
-                              const struct efs_txn_parts *parts, int decision)
-{
-    struct host_mtime_ctx *ctx = user;
-    int sent = EFS_OK;
-    if (decision == EFS_TXN_COMMIT && ctx->batch.cap)
-        sent = host_txn_batch_flush(ctx->base.host, &ctx->batch, ctx->base.hint);
-    /* Whatever was handed to Raft, applied or not, is waited for before the
-     * decision, and the buffer is dropped. */
-    host_txn_batch_drop(&ctx->batch);
-    int prepared = host_wait_refs(ctx->base.host, ctx->refs, ctx->nrefs, ctx->base.hint);
-    if (prepared == EFS_OK) prepared = sent;
-    ctx->nrefs = ctx->images = 0;
-    if (decision == EFS_TXN_COMMIT && prepared != EFS_OK) {
-        int rc = host_resize_decide(&ctx->base, t, parts, EFS_TXN_ABORT);
-        if (rc == EFS_OK) rc = host_resize_resolve(&ctx->base, t, parts, EFS_TXN_ABORT);
-        return rc != EFS_OK ? rc : prepared;
-    }
-    return host_resize_decide(&ctx->base, t, parts, decision);
-}
-
-static int host_mtime_resolve(void *user, const struct efs_txid *t,
-                               const struct efs_txn_parts *parts, int decision)
-{
-    struct host_mtime_ctx *ctx = user;
-    return host_resize_resolve(&ctx->base, t, parts, decision);
+    return klen > 2 && key[2] == EFS_KV_KIND_SESS_LOCAL && op == EFS_TXN_PUT &&
+           en && en != EFS_TXN_ABSENT && en == vn && !memcmp(expected, value, vn);
 }
 
 /* The session owner image of an append transaction rewrites the per-shard
@@ -19325,9 +19269,8 @@ static int host_mtime_resolve(void *user, const struct efs_txid *t,
 static int host_append_image_payload(const struct efs_meta_append_image *im,
     uint8_t *pay,uint32_t cap,uint32_t *pn,int *kind)
 {
-    if(im->klen>2 && im->key[2]==EFS_KV_KIND_SESS_LOCAL && im->op==EFS_TXN_PUT &&
-       im->expected_len && im->expected_len!=EFS_TXN_ABSENT &&
-       im->expected_len==im->new_len && !memcmp(im->expected,im->value,im->new_len)) {
+    if(host_owner_row_unchanged(im->key,im->klen,im->op,im->expected,im->expected_len,
+                                im->value,im->new_len)) {
         if(cap<4u+im->expected_len)return EFS_ERR_INVAL;
         wr32be(pay,im->expected_len);memcpy(pay+4,im->expected,im->expected_len);
         *pn=4u+im->expected_len;*kind=EFS_TXN_GUARD_VALUE;return EFS_OK;
@@ -19618,12 +19561,11 @@ static int host_append_batch_prepare(void *user,const struct efs_txid *t,
 {
     struct host_append_batch *c=user;
     if(c->n>=EFS_META_LANES+5)return EFS_ERR_OVERFLOW;
-    uint8_t pay[9+2*EFS_OPID_VAL_MAX];uint32_t pn;
-    int rc=efs_txn_encode_excl_value(pay,sizeof(pay),&pn,im->expected,
-                                     im->expected_len,im->op,im->value,im->new_len);
+    uint8_t pay[9+2*EFS_OPID_VAL_MAX];uint32_t pn;int kind;
+    int rc=host_append_image_payload(im,pay,sizeof(pay),&pn,&kind);
     if(rc!=EFS_OK)return rc;
     uint32_t sh=((uint32_t)im->key[0]<<8)|im->key[1];
-    rc=host_prep_raw(c->base.host,sh,EFS_TXN_EXCL_VALUE,t,parts,
+    rc=host_prep_raw(c->base.host,sh,kind,t,parts,
                      im->key,im->klen,pay,pn,&c->refs[c->n],c->base.hint);
     if(rc==EFS_OK)c->n++;
     return rc;
@@ -19785,6 +19727,81 @@ static int host_append_abandon(struct efs_raft_host *h,efs_ino_t ino,uint64_t le
                 (unsigned long long)len);
     /* Exact-image conflicts are retryable, as for a reserve. */
     return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
+}
+
+/* K128: the images of one utimens (the session owner row, the inode row and
+ * one per active lane, at most EFS_META_LANES + 2) are buffered per Raft group
+ * and proposed as TXN_BATCH entries at the COMMIT decision, with one wait for
+ * all of them: the intents stand for one wait, not one per lane (a writer's
+ * REPORT that met an intent was answered BUSY for N + 1 waits). Every PREPARE
+ * is still applied as its own exact-image compare; a refused one leaves the
+ * others' intents, so a COMMIT whose PREPAREs did not all apply is turned into
+ * an ABORT here, as in host_append_reserve_decide. */
+struct host_mtime_ctx {
+    struct host_resize_ctx base;
+    struct host_idx_ref refs[EFS_META_LANES + 5];
+    int nrefs, images;
+    struct host_txn_batch batch;
+};
+
+static int host_mtime_prepare(void *user, const struct efs_txid *t,
+                               const struct efs_txn_parts *parts,
+                               const struct efs_meta_mtime_image *image)
+{
+    struct host_mtime_ctx *ctx = user;
+    uint8_t pay[9 + 2 * EFS_META_INO_BYTES], cmd[EFS_TXN_PREPARE_MAX]; uint32_t pn, n;
+    int kind = EFS_TXN_EXCL_VALUE, rc;
+    if (ctx->images >= (int)(sizeof(ctx->refs) / sizeof(ctx->refs[0])))
+        return EFS_ERR_INVAL;
+    if (host_owner_row_unchanged(image->key, image->klen, EFS_TXN_PUT, image->expected,
+                                 image->expected_len, image->value, image->new_len)) {
+        /* K132: the session row, rewritten with its own bytes, is a shared guard. */
+        wr32be(pay, image->expected_len);
+        memcpy(pay + 4, image->expected, image->expected_len);
+        pn = 4u + image->expected_len; kind = EFS_TXN_GUARD_VALUE;
+    } else {
+        rc = efs_txn_encode_excl_value(pay, sizeof(pay), &pn,
+            image->expected, image->expected_len, EFS_TXN_PUT, image->value, image->new_len);
+        if (rc != EFS_OK) return rc;
+    }
+    rc = host_prep_raw_pack(cmd, &n, kind, t, parts, image->key, image->klen, pay, pn);
+    if (rc != EFS_OK) return rc;
+    if (!ctx->batch.cap)
+        host_txn_batch_init(&ctx->batch, HOST_TXN_BATCH_BYTES, 0, ctx->refs, &ctx->nrefs,
+                            (int)(sizeof(ctx->refs) / sizeof(ctx->refs[0])));
+    rc = host_txn_batch_add(ctx->base.host, &ctx->batch,
+        efs_raft_shard_group(((uint32_t)image->key[0] << 8) | image->key[1]),
+        cmd, n, ctx->base.hint);
+    if (rc == EFS_OK) ++ctx->images;
+    return rc;
+}
+
+static int host_mtime_decide(void *user, const struct efs_txid *t,
+                              const struct efs_txn_parts *parts, int decision)
+{
+    struct host_mtime_ctx *ctx = user;
+    int sent = EFS_OK;
+    if (decision == EFS_TXN_COMMIT && ctx->batch.cap)
+        sent = host_txn_batch_flush(ctx->base.host, &ctx->batch, ctx->base.hint);
+    /* Whatever was handed to Raft, applied or not, is waited for before the
+     * decision, and the buffer is dropped. */
+    host_txn_batch_drop(&ctx->batch);
+    int prepared = host_wait_refs(ctx->base.host, ctx->refs, ctx->nrefs, ctx->base.hint);
+    if (prepared == EFS_OK) prepared = sent;
+    ctx->nrefs = ctx->images = 0;
+    if (decision == EFS_TXN_COMMIT && prepared != EFS_OK) {
+        int rc = host_resize_decide(&ctx->base, t, parts, EFS_TXN_ABORT);
+        if (rc == EFS_OK) rc = host_resize_resolve(&ctx->base, t, parts, EFS_TXN_ABORT);
+        return rc != EFS_OK ? rc : prepared;
+    }
+    return host_resize_decide(&ctx->base, t, parts, decision);
+}
+
+static int host_mtime_resolve(void *user, const struct efs_txid *t,
+                               const struct efs_txn_parts *parts, int decision)
+{
+    struct host_mtime_ctx *ctx = user;
+    return host_resize_resolve(&ctx->base, t, parts, decision);
 }
 
 static int host_regular_mtime(struct efs_raft_host *h, efs_ino_t ino,
@@ -20504,10 +20521,12 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
             if (rc == EFS_OK && sh == dsh) {
                 /* Value-guarded ownership blocks FENCE_LOC until decision
                  * resolution; a fence winning first rejects this snapshot. */
-                if(pending)
-                    rc=host_prep_value(h,dsh,&t,&parts,session_key,session_len,
-                        session_value,session_bytes,EFS_TXN_PUT,session_value,
-                        session_bytes,hint);
+                if(pending) { /* K132: reads the row only: a shared guard */
+                    uint8_t gp[4+EFS_SESS_LOCAL_VAL];
+                    wr32be(gp,session_bytes);memcpy(gp+4,session_value,session_bytes);
+                    rc=host_prep_raw(h,dsh,EFS_TXN_GUARD_VALUE,&t,&parts,session_key,
+                                     session_len,gp,4u+session_bytes,NULL,hint);
+                }
                 if(rc==EFS_OK && birth)
                     rc=host_prep_value(h,dsh,&t,&parts,k_dent,kd,NULL,EFS_TXN_ABSENT,
                                        EFS_TXN_PUT,v_dent,sizeof(v_dent),hint);

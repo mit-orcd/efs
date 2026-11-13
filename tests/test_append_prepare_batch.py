@@ -15,7 +15,7 @@ root=Path(__file__).resolve().parents[1]
 s=csrc.module('raft_host')
 def function(name):
  a=s.index('static int '+name+'(');return s[a:s.index('\n}',a)+2]
-start=s.index('static int host_append_image_payload(')
+start=s.index('static int host_owner_row_unchanged(')
 end=s.index('static int host_append_authority(',start)
 helpers=s[start:end]
 ca=s.index('#define HOST_CMD_COHORT_MAX');cb=s.index('/* DECIDE COMMIT at the coordinator',ca)

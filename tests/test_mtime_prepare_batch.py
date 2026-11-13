@@ -6,14 +6,17 @@ active lane) and host_mtime_decide proposes them as one TXN_BATCH entry per Raft
 unbatched) with one wait. Before, each image was its own proposal with its own wait, so the intents stood for
 N + 1 waits and the transaction cost N + 6 Raft entries. Checked here, for N = 1, 2, 8 images in one group and
 split over both groups (N = 66 is the most a file can have: owner, inode and 64 lanes):
-  - the same PREPARE commands are proposed as by the one-per-image reference (compared as a multiset), in one
+  - the same PREPARE commands (K132: the session owner row, rewritten with its own bytes, as a GUARD_VALUE)
+    are proposed as by the one-per-image reference (compared as a multiset), in one
     entry per group, with one wait per group;
   - a COMMIT whose PREPAREs did not all apply (a STALE in the middle of a batch, a failed proposal, a failed
     wait) becomes a durable ABORT and RESOLVE with nothing left buffered or counted;
   - an ABORT before the flush proposes no buffered image; a refused local PREPARE (encode error) can be
     aborted with nothing submitted.
 Negative controls: EFS_MTIME_BATCH_PER_IMAGE=1 (one proposal and wait per image) must fail the entry count;
-EFS_MTIME_NO_ABORT=1 (a COMMIT goes ahead after a refused member) must fail the abort case."""
+EFS_MTIME_NO_ABORT=1 (a COMMIT goes ahead after a refused member) must fail the abort case;
+EFS_MTIME_OWNER_EXCL=1 (owner row exclusive again) and EFS_MTIME_OWNER_SKIP=1 (owner row left out of the batch)
+must fail the owner-guard case."""
 from pathlib import Path
 import os,shlex,subprocess,tempfile
 import csrc
@@ -25,8 +28,9 @@ ca=s.index('#define HOST_CMD_COHORT_MAX');cb=s.index('/* DECIDE COMMIT at the co
 cohort=s[ca:cb]
 ba=s.index('#define HOST_TXN_BATCH_BYTES');bb=s.index('static int host_txn_commit(',ba)
 builder=s[ba:bb]
-ma=s.index('struct host_mtime_ctx {');mb=s.index('/* The session owner image of an append transaction',ma)
-mtime=s[ma:mb]
+oa=s.index('static int host_owner_row_unchanged(');owner=s[oa:s.index('\n}',oa)+2]
+ma=s.index('struct host_mtime_ctx {');mb=s.index('static int host_regular_mtime(',ma)
+mtime=owner+'\n'+s[ma:mb]
 if os.environ.get('EFS_MTIME_BATCH_PER_IMAGE')=='1':
  a=mtime.index('static int host_mtime_prepare(');b=mtime.index('\n}',a)+2
  mtime=mtime[:a]+'''static int host_mtime_prepare(void *user,const struct efs_txid *t,
@@ -39,6 +43,12 @@ if os.environ.get('EFS_MTIME_BATCH_PER_IMAGE')=='1':
 }'''+mtime[b:]
 if os.environ.get('EFS_MTIME_NO_ABORT')=='1':
  mtime=mtime.replace('if (decision == EFS_TXN_COMMIT && prepared != EFS_OK) {','if (0) {')
+if os.environ.get('EFS_MTIME_OWNER_EXCL')=='1':
+ assert 'if (host_owner_row_unchanged(image->key, image->klen,' in mtime
+ mtime=mtime.replace('if (host_owner_row_unchanged(image->key, image->klen,','if (0 && host_owner_row_unchanged(image->key, image->klen,',1)
+if os.environ.get('EFS_MTIME_OWNER_SKIP')=='1':
+ assert 'int kind = EFS_TXN_EXCL_VALUE, rc;' in mtime
+ mtime=mtime.replace('int kind = EFS_TXN_EXCL_VALUE, rc;','int kind = EFS_TXN_EXCL_VALUE, rc;\n    if (host_owner_row_unchanged(image->key, image->klen, EFS_TXN_PUT, image->expected, image->expected_len, image->value, image->new_len)) return EFS_OK;',1)
 code=r'''
 #include <stdint.h>
 #include "efs/meta_cmd.h"
@@ -62,6 +72,9 @@ code=r'''
 #define EFS_KV_KEY_MAX 64
 #define EFS_TXN_MAX_PART 64
 #define EFS_TXN_EXCL_VALUE 7
+#define EFS_TXN_GUARD_VALUE 13
+#define EFS_TXN_ABSENT UINT32_MAX
+#define EFS_KV_KIND_SESS_LOCAL 200
 #define EFS_TXN_PUT 0
 #define EFS_TXN_COMMIT 1
 #define EFS_TXN_ABORT 2
@@ -82,17 +95,18 @@ struct efs_meta_mtime_ops {
 };
 /* syncs: PREPAREs proposed one by one (wait each); proposals: log entries; images: PREPAREs in those entries;
  * cmds: every PREPARE (group, key bytes) seen, to compare with the reference. */
-static unsigned syncs,proposals,images,checks,waits,decisions,resolutions,per_group[3];
+static unsigned guards_packed,syncs,proposals,images,checks,waits,decisions,resolutions,per_group[3];
 static unsigned cmd_count[3][256];
 static int encode_error,proposal_error,wait_error,decide_error,resolve_error;
 static int applied_error[256],last_decision,last_resolve;
+static void wr32be(uint8_t *p,uint32_t v){p[0]=(uint8_t)(v>>24);p[1]=(uint8_t)(v>>16);p[2]=(uint8_t)(v>>8);p[3]=(uint8_t)v;}
 static int efs_txn_encode_excl_value(uint8_t *pay,uint32_t cap,uint32_t *pn,
  const uint8_t *expected,uint32_t en,int op,const uint8_t *value,uint32_t vn) {
  assert(cap>=4&&expected&&value&&en==1&&vn==1&&op==EFS_TXN_PUT);*pn=4;memset(pay,0,4);return encode_error;
 }
 static uint32_t pack_prep_raw(uint8_t *cmd,int kind,const struct efs_txid *t,
  const struct efs_txn_parts *p,const uint8_t *key,uint32_t kl,const uint8_t *pay,uint32_t pn) {
- assert(kind==7&&t->id==19&&p->n==2&&kl==4&&pay&&pn==4);cmd[0]=EFS_MD_CMD_PREPARE;cmd[1]=key[2];cmd[2]=key[1];return 3;
+ assert((kind==7||kind==13)&&t->id==19&&p->n==2&&kl==4&&pay&&pn==(kind==7?4u:5u));if(kind==13)guards_packed++;cmd[0]=EFS_MD_CMD_PREPARE;cmd[1]=key[2];cmd[2]=key[1];return 3;
 }
 static uint8_t efs_raft_shard_group(uint32_t shard) {return shard%2?2:0;}
 static void image_seen(const uint8_t *cmd,uint32_t n,uint8_t g){
@@ -139,7 +153,7 @@ static struct efs_meta_mtime_image image={.klen=4,.expected_len=1,.new_len=1};
 static const struct efs_meta_mtime_ops ops={host_mtime_prepare,host_mtime_decide,host_mtime_resolve};
 static void reset(struct host_mtime_ctx *c) {
  memset(c,0,sizeof(*c));c->base=(struct host_resize_ctx){&host,&hint};
- syncs=proposals=images=checks=waits=decisions=resolutions=0;last_decision=last_resolve=0;
+ guards_packed=syncs=proposals=images=checks=waits=decisions=resolutions=0;last_decision=last_resolve=0;
  encode_error=proposal_error=wait_error=decide_error=resolve_error=0;
  memset(applied_error,0,sizeof(applied_error));memset(per_group,0,sizeof(per_group));memset(cmd_count,0,sizeof(cmd_count));
 }
@@ -205,8 +219,34 @@ int main(void) {
  /* more images than the table: refused */
  reset(&c);c.images=(int)(sizeof(c.refs)/sizeof(c.refs[0]));
  assert(ops.prepare(&c,&tx,&parts,&image)==EFS_ERR_INVAL&&!proposals);
+ /* K132 owner row: the session row rewritten with its own bytes is prepared as a shared GUARD (kind 13), inside the
+  * same batch: one entry per group, one wait; a refused member (it or another) still ends in a durable ABORT */
+ for(int split=0;split<2;split++) {
+  reset(&c);
+  for(unsigned i=0;i<8;i++){
+   struct efs_meta_mtime_image im=image;im.key[1]=split?i%2:0;im.key[2]=(uint8_t)i;
+   if(i==0){im.key[2]=EFS_KV_KIND_SESS_LOCAL;im.expected[0]=im.value[0]=5;}
+   assert(!ops.prepare(&c,&tx,&parts,&im));
+  }
+  assert(!proposals&&!waits);
+  assert(!ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT));
+  assert(guards_packed==1&&images==8&&cmd_count[0][EFS_KV_KIND_SESS_LOCAL]==1&&!syncs&&waits==(split?2u:1u)&&proposals==waits);
+  for(unsigned index=1;index<=(split?2u:1u);index++){
+   reset(&c);
+   for(unsigned i=0;i<8;i++){
+    struct efs_meta_mtime_image im=image;im.key[1]=split?i%2:0;im.key[2]=(uint8_t)i;
+    if(i==0){im.key[2]=EFS_KV_KIND_SESS_LOCAL;im.expected[0]=im.value[0]=5;}
+    assert(!ops.prepare(&c,&tx,&parts,&im));
+   }
+   applied_error[index]=EFS_ERR_STALE;
+   assert(ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_STALE&&last_decision==EFS_TXN_ABORT&&last_resolve==EFS_TXN_ABORT&&!c.nrefs&&!c.images);
+  }
+ }
+ /* a session row that CHANGES stays exclusive */
+ reset(&c);{struct efs_meta_mtime_image im=image;im.key[2]=EFS_KV_KIND_SESS_LOCAL;im.expected[0]=5;im.value[0]=6;assert(!ops.prepare(&c,&tx,&parts,&im));}
+ assert(!ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)&&!guards_packed&&images==1);
  host_txn_batch_drop(&c.batch);
- puts("utimens PREPARE batch: same commands as one-per-image, one entry and one wait per group, STALE in a batch ends in a durable ABORT, ABORT proposes nothing PASS");
+ puts("utimens PREPARE batch: same commands as one-per-image, one entry and one wait per group, owner row is a guard inside the batch, STALE in a batch ends in a durable ABORT, ABORT proposes nothing PASS");
  return 0;
 }
 '''
