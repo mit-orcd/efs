@@ -11,7 +11,7 @@ The measured call alternates ftruncate to size-1 (SHRINK) and back to size (EXTE
      writer alone for the same wall time: its errors, longest call, BUSY answers
   c  Raft entries per truncate: commit-index delta of groups 0 and 2 on the leader over 10 calls, minus idle drift
 
-usage: truncate_cost.py [--calls 200] [--lanes 1,8,64] [--b-lanes 8,64] [--out DIR]"""
+usage: truncate_cost.py [--calls 200] [--lanes 1,8,64] [--b-lanes 8,64] [--b-calls 1500 | --b-seconds 10] [--no-c] [--out DIR]"""
 import argparse, json, os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 here = Path(__file__).resolve()
@@ -21,12 +21,16 @@ import k33_daemons as k  # noqa: E402
 from utimens_cost import CS, make_file, stats, writer, busy_n, commits  # noqa: E402
 
 
-def trunc_loop(path, calls, errors=None):
+def trunc_loop(path, calls, errors=None, seconds=0.0):
+    """calls truncates, or as many as fit in `seconds` when given."""
     out = []
+    end = time.monotonic() + seconds
     fd = os.open(path, os.O_RDWR)
     try:
         size = os.fstat(fd).st_size
-        for i in range(calls):
+        i = -1
+        while (time.monotonic() < end) if seconds else (i + 1 < calls):
+            i += 1
             t0 = time.perf_counter_ns()
             try:
                 os.ftruncate(fd, size - 1 if i % 2 == 0 else size)
@@ -37,7 +41,7 @@ def trunc_loop(path, calls, errors=None):
                 errors['first'] = errors.get('first') or repr(e)
                 continue
             out.append((time.perf_counter_ns() - t0) / 1e6)
-        if calls % 2:
+        if i % 2 == 0:
             os.ftruncate(fd, size)
     finally:
         os.close(fd)
@@ -59,6 +63,9 @@ def main():
     ap.add_argument('--calls', type=int, default=200)
     ap.add_argument('--lanes', default='1,8,64')
     ap.add_argument('--b-lanes', default='8,64')
+    ap.add_argument('--b-calls', type=int, default=1500, help='truncates beside the writer (long enough for the writer to run)')
+    ap.add_argument('--b-seconds', type=float, default=0, help='run the truncate loop beside the writer for this long instead of --b-calls')
+    ap.add_argument('--no-c', action='store_true')
     ap.add_argument('--out', default='.')
     a = ap.parse_args()
     lanes = [int(x) for x in a.lanes.split(',')]
@@ -78,15 +85,15 @@ def main():
         m2 = k.Mount(c, 2, 'mnt2', env=penv)
         d = m1.path / 'd'
         d.mkdir()
-        files = {n: make_file(d, n) for n in set(lanes) | {int(x) for x in a.b_lanes.split(',')}}
+        files = {n: make_file(d, n) for n in set(lanes) | {int(x) for x in a.b_lanes.split(',') if x}}
         for n in lanes:
             trunc_loop(files[n], 4)   # warm, not counted
             result['a'][n] = stats(trunc_loop(files[n], a.calls))
             print(f'a lanes={n}: {result["a"][n]}', flush=True)
-        for n in lanes:
+        for n in (lanes if not a.no_c else ()):
             result['c'][n] = entries(c, files[n], 10)
             print(f'c lanes={n}: {result["c"][n]}', flush=True)
-        for n in (int(x) for x in a.b_lanes.split(',')):
+        for n in (int(x) for x in a.b_lanes.split(',') if x):
             wf = make_file(m2.path / 'd', n, 'w0_', CS)
             f1 = m1.path / 'd' / wf.name
             row = {}
@@ -99,7 +106,7 @@ def main():
                 try:
                     if label == 'with_truncate':
                         err = {}
-                        row['truncate_during_writer'] = stats(trunc_loop(f1, a.calls, err) or [0.0])
+                        row['truncate_during_writer'] = stats(trunc_loop(f1, a.b_calls, err, a.b_seconds) or [0.0])
                         row['truncate_errors'] = err or {'count': 0}
                         row['wall_s'] = round(time.monotonic() - t0, 1)
                     else:
