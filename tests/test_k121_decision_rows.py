@@ -77,12 +77,13 @@ def main():
             raise AssertionError('the refused truncate succeeded')
         except OSError:
             pass
-        refuse.unlink()
         time.sleep(3)   # the finisher's safety net, if it were needed, fires within a few election ticks
+        # the refusal stays in place: the handler retries a refused attempt, and lifting it would let that retry apply
         net = re.findall(r'txn-finish coord=\d+ no decision after \d+ ms: abort decided', c.last_run(3))
         aborts = len(re.findall(r'applied txn-decide coord=\d+ dec=2 rc=', c.last_run(3))) - before
         print(f'R8: a truncate refused before its proposal decided ABORT {aborts} times; file size {f.stat().st_size}', flush=True)
         assert aborts >= 1 and f.stat().st_size == SIZE and not net, (aborts, net)
+        refuse.unlink()
         return 0
     finally:
         c.stop_all()

@@ -15,8 +15,7 @@ One scenario = one op at one point (and one path): three 200000-byte files are w
 (or the unlink) of all three is held; the callers get their error at the 8 s deadline; then the caller changes each file
 and fsyncs (file `own`: 4096 bytes inside chunk 0, a lane of the inode's group, size unchanged; file `other`: 60000 bytes
 at 200000, chunk 1, a lane of the other group, size 260000; file `row`: a chmod, which moves the inode row and no lane);
-the hold is released; the files are read through the other mount. (`row` only at `captured` and `propose`: a chmod moves
-no part of the caller's tuple, so a handler that reads after it applies the truncate by design.)
+the hold is released; the files are read through the other mount. (`row` only for the unlink at `captured` and `propose`: a chmod moves no part of a truncate's tuple, so the handler's retry of the refused entry applies it by design.)
 RESULT A (the defect, reviewer's run): a file is cut to 50000 (or unlinked). RESULT B: size, bytes and mode are as
 acknowledged, for all three. Exit 1 on A. The three kinds reach three different refusals: `other` the pin on the other
 group's lane, `own` the compare of the own-group lane seqs, `row` the compare of the inode row bytes.
@@ -43,7 +42,7 @@ def scenario(m, chk, work, op, point, mode):
     force = work / 'force_txn'
     tag = f'{op}-{point}-{mode}'
     names = {'own': f'{tag}-own', 'other': f'{tag}-other'}
-    if point != 'before':   # a chmod moves no part of the caller's tuple: a handler that reads after it applies, by design
+    if point != 'before' and op == 'unlink':   # a chmod moves no part of a truncate's tuple: the handler retries the refused entry and applies it, by design
         names['row'] = f'{tag}-row'
     for n in names.values():
         (m.path / n).write_bytes(b'A' * SIZE)
