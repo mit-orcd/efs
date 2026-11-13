@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `48edba31aa5b2e40000e5ad8f14822ad357bfedd`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 19,924 nodes, 84,238 directed typed edges, 627 communities.
+Source base: `ac7c1eb3ab9d74498c0660087124c8355757d0aa`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 19,948 nodes, 84,347 directed typed edges, 657 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -19,26 +19,26 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Relationships
 
 - `affects`: 8
-- `answered_by`: 14
-- `calls`: 29150
+- `answered_by`: 15
+- `calls`: 29185
 - `case_of`: 118
-- `contains`: 29367
+- `contains`: 29398
 - `contract`: 47
 - `defines`: 2075
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 182
 - `implemented_by`: 141
-- `imports`: 8703
-- `imports_from`: 1076
+- `imports`: 8708
+- `imports_from`: 1077
 - `indirect_call`: 765
 - `inherits`: 17
 - `invokes`: 2
-- `mentions_symbol`: 5387
+- `mentions_symbol`: 5416
 - `method`: 687
-- `rationale_for`: 1528
-- `references`: 2255
-- `references_path`: 1404
+- `rationale_for`: 1529
+- `references`: 2259
+- `references_path`: 1406
 - `regression_for`: 8
 - `tested_by`: 1186
 - `uses`: 103
@@ -46,7 +46,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Extraction warnings
 
 - warning: 1 file(s) had syntax errors and may be partially extracted: include/efs/protocol.h (error region at line 340, 865 symbol(s) extracted)
-- warning: 80 code file(s) yielded no symbols (0.27 MB) — a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+75 more)
+- warning: 81 code file(s) yielded no symbols (0.28 MB) — a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+76 more)
 
 ## Limits
 

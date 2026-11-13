@@ -4,6 +4,7 @@
 
 | Task | Owner and contract | Focused validation |
 | --- | --- | --- |
+| Read request lifetime and shutdown | [Ownership chain](../../docs/how-it-works/read-proof-lifetime.md) | `./tests/test_read_proof coalescer_ pair_failure_drains_helper publication_before_registration` |
 | Read waits for quorum, changes leader or times out | [read_proof.h](read_proof.h); publication and sleepers: [group_view.h](group_view.h) | `python3 scripts/tests_for.py server/read_proof` |
 | Apply abort, row visibility or derived counter drift | [Apply visibility](../../docs/how-it-works/apply-visibility.md), then the named host/KV/metadata functions | `./tests/test_meta_apply gc_pending degraded`; `EFS_TEST_KV_APPLY_ONLY=1 ./tests/test_kv_lsm` |
 | PUT finishes but flush fails or waits | [Client PUT lifecycle](../../docs/how-it-works/put-lifecycle.md), then [put_window.h](../client/put_window.h) | `python3 scripts/tests_for.py client/put_window` |
