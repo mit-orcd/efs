@@ -816,6 +816,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_append_cleanup
 	./tests/test_append_interleave
 	python3 tests/test_append_prepare_batch.py
+	python3 tests/test_mtime_prepare_batch.py
 	python3 tests/test_meta_cmd_namespace.py
 	python3 tests/test_submit_unknown_tag.py
 	python3 tests/test_append_catchup_host.py
@@ -838,6 +839,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_shared_primitives
 	python3 tests/test_txn_apply_retry.py
 	python3 tests/test_txn_batch_apply.py
+	python3 tests/test_txn_batch_mixed.py
 	python3 tests/test_publication_persistence.py
 	python3 tests/test_follower_read_redirect.py
 	python3 tests/test_query_snapshot_failover.py
@@ -1365,6 +1367,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k126_victim.py
 	python3 tests/test_k126_client_refresh.py unlink
 	python3 tests/test_k126_client_refresh.py rename
+	python3 tests/test_k128_utimens_writer.py
 	python3 tests/test_k114_read_sites_live.py getchunks
 	python3 tests/test_k114_read_sites_live.py query
 	python3 tests/test_k114_read_sites_live.py mkdir
