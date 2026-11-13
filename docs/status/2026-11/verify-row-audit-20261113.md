@@ -77,7 +77,7 @@ Every listed local command ran from the clone root with a 120 s deadline. The ex
 - K034–K037, K039–K042, K050, K102, K105: named Python tests start private daemons and FUSE mounts; macOS has no `/dev/fuse` or `fusermount3`, and binaries are unavailable. Their distinct-host or frozen-candidate cells need a run window.
 - K038: orcd-mini `ior hard` needs a user-confirmed wave-91 redeploy plus a reserved host; it is not a local script gate.
 - K043: `tests/test_pub_stage` is a C target needing the blocked library build. `tests/test_k43_coordinator_kill.py` needs FUSE and six private daemons; the four-hour RDMA soak needs a distinct-host plan.
-- K044, K048: A13, W130 storm and K74 listing are live cluster cells; exact standalone commands and fixtures are not specified in the rows. `tests/test_dir_migrate_visibility.py` is a FUSE/daemon test.
+- K044, K048: A13, W130 storm and K74 listing are live cluster cells; exact standalone commands and fixtures are not specified in the rows. `tests/test_dir_migrate_visibility.py` extracts the production migration function but requires the blocked `libefs.a` link; it does not use FUSE.
 - K049: alignment extracted test passed; `make asan-check` and `make tsan-check` require the Linux build plus sanitizer environment. The actual HCA upgrade identity remains unrecorded locally.
 - K108: S2 uses a four-hour stalled follower at production caps, requiring the specified fcstor host window, private stores and RSS capture. No local equivalent qualifies it.
 - K109: storage-fence extracted test passed; S2 clean-unmount during stalled apply requires a three-member production-cap cluster and FUSE.
