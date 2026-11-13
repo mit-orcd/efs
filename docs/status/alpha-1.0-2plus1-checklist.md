@@ -253,8 +253,9 @@ Historical October 22 legend (retained):
 | K127 | A dirty member at the image's own index is not repaired by that image | server / Raft snapshot import, failed state | OPEN | no | [K127](k/K127.md) |
 | K128 | utimens on a file under write returns EIO and stalls the writer | metadata / transaction under concurrent publication | OPEN | yes | [K128](k/K128.md) |
 | K129 | An idle appender with its file open makes other clients' appends fail | client, metadata / append reservation across clients | OPEN | yes | [K129](k/K129.md) |
+| K130 | A whole-chunk rewrite after a small write of the chunk fails fsync | client, metadata / publication of a rewrite over a span | OPEN | yes | [K130](k/K130.md) |
 
-Current counts: 48 FIXED / 21 VERIFIED / 39 VERIFY / 3 CLOSED / 4 DECIDED / 14 OPEN (129 rows).
+Current counts: 48 FIXED / 21 VERIFIED / 39 VERIFY / 3 CLOSED / 4 DECIDED / 15 OPEN (130 rows).
 <!-- K-REGISTER:END -->
 
 
