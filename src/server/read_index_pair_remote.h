@@ -37,6 +37,9 @@ static void *host_read_pair_run(void *arg)
         pthread_mutex_unlock(&host_read_pair_mu);
         uint64_t previous=efs_net_deadline_ms();
         efs_net_set_deadline_ms(task->deadline);
+#if EFS_FAULTS
+        read_proof_fault_hold("pair-helper");
+#endif
         task->rc=read_proof_read(task->rp,task->group,&task->hint);
         efs_net_set_deadline_ms(previous);
         pthread_mutex_lock(&host_read_pair_mu);
