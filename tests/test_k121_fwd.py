@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K121 round 3 (fails by design, NOT_WIRED until the forwarded-entry hole is closed; see docs/status/2026-11/k121-late-truncate-20261111.md).
+"""K121 forwarded-entry hole, closed by the guard (stage 3; it failed 3 of 3 before, see docs/status/2026-11/k121-late-truncate-20261111.md). Wired: exit 0 on RESULT B.
 Review probe: the K121 check runs on a NON-leader member, which then forwards the entry to the leader.
 Leaders on node 3; the truncate is held on node 3 before dispatch; leaders move to node 2; the held request is released:
 node 3 (now a follower) runs the check (state unchanged: passes) and forwards the TRUNCATE entry to node 2, where the

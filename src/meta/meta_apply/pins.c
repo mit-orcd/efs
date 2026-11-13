@@ -58,6 +58,11 @@ int efs_meta_capture_lane_pins(struct efs_kv *kv, efs_ino_t ino,
     return rc != EFS_OK ? rc : moved ? EFS_ERR_BUSY : EFS_OK;
 }
 
+int efs_meta_pin_row(const struct efs_meta_pin_cmp *cmp, struct efs_meta_row *out)
+{
+    return cmp && out ? unpack_inode(cmp->row, INO_VAL, out) : EFS_ERR_INVAL;
+}
+
 int efs_meta_pin_compare(struct efs_kv *kv, efs_ino_t ino,
                          const struct efs_meta_pin_cmp *cmp)
 {

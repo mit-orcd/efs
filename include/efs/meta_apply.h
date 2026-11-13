@@ -1126,6 +1126,8 @@ struct efs_meta_pin_plan {
 int efs_meta_capture_lane_pins(struct efs_kv *kv, efs_ino_t ino,
                                efs_txn_coord_fn coord, void *ctx,
                                struct efs_meta_pin_plan *out);
+/* The inode row the plan captured (so the entry is built from exactly what it will compare). */
+int efs_meta_pin_row(const struct efs_meta_pin_cmp *cmp, struct efs_meta_row *out);
 /* The decision entry's compare, on the inode group's own state: OK when the
  * row bytes and every own-group lane `seq` equal the capture, else STALE. */
 int efs_meta_pin_compare(struct efs_kv *kv, efs_ino_t ino,

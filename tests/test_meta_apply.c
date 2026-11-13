@@ -7371,74 +7371,6 @@ static void test_k121_append_completion_open(void)
     efs_kv_mem_free(kv);
 }
 
-/* K121 residual window (UNWIRED: fails by design, run it by name:
- * `./tests/test_meta_apply test_k121_window_open`). A truncate passed the
- * leader's check and was proposed; before it commits, a lane-local
- * publication lands (a lane record moves, the inode row does not); then the
- * entry applies. The apply can re-check only the row's epoch and base size
- * (the lane records of one inode lie in both Raft groups), so it applies and
- * the newer publication is cut. */
-static void test_k121_window_open(void)
-{
-    struct efs_kv *kv = efs_kv_mem_create();
-    struct coord_ctx cc;
-    struct k121_seen at_proposal;
-    struct efs_meta_stat st;
-    efs_ino_t ino = 0;
-    uint64_t e = 0;
-    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
-
-    CHECK(kv != NULL, "kv");
-    memset(&cc, 0, sizeof(cc));
-    cc.kv = kv;
-    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
-    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644,
-                                     "k121w", &ino) == EFS_OK, "create");
-    for (uint32_t ci = 0; ci < 4; ci++)
-        pub(kv, ino, ci * 64, (ci * 64 + 1) * cs, 0xE0 + ci, 0, T0 + 1, "fill");
-    k121_look(kv, &cc, ino, &at_proposal);
-    CHECK(k121_precond(kv, &cc, ino, 7, 1, 0, &at_proposal) == EFS_OK,
-          "the leader's check passes: the entry is proposed");
-    /* later, before the entry commits: a newer acknowledged publication on a
-     * lane that is not the inode's own shard (activated by its own entry in
-     * the inode group, published lane-locally in the lane's group) */
-    {
-        struct efs_meta_pub p;
-        struct efs_meta_chunk ch;
-        struct efs_meta_row r;
-
-        CHECK(efs_meta_apply_activate_lanes(kv, ino, 1ULL << 1) == EFS_OK, "activate lane 1");
-        k121_look(kv, &cc, ino, &at_proposal);   /* the proposal is decided after the activation */
-        CHECK(k121_precond(kv, &cc, ino, 7, 1, 0, &at_proposal) == EFS_OK, "check passes");
-        CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK, "row");
-        CHECK(efs_meta_apply_bootstrap_lane(kv, ino, r.generation, 1, r.content_epoch) == EFS_OK,
-              "bootstrap lane 1");
-        fill_ch(&ch);
-        memset(&p, 0, sizeof(p));
-        p.ino = ino;
-        p.chunk_index = 1;
-        p.new_size = 257 * cs;
-        p.candidate_gen = 0xF1;
-        p.coding_profile_id = EFS_META_PROFILE_K2F1;
-        p.content_epoch = r.content_epoch;
-        p.now = T0 + 5;
-        p.ch = ch;
-        p.lane_local = 1;
-        p.inode_gen = r.generation;
-        p.mtime_gen = r.mtime_gen;
-        CHECK(efs_meta_apply_publish(kv, &p) == EFS_OK, "newer lane-local publication");
-    }
-    CHECK(efs_meta_apply_getattr(kv, ino, coord_fn, &cc, &st) == EFS_OK && st.size == 257 * cs,
-          "the newer publication is visible");
-    /* the entry applies now, with the row it was proposed from */
-    CHECK(k114_trunc(kv, ino, 7, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1, 0,
-                     &at_proposal.row, &e) == EFS_ERR_STALE,
-          "WINDOW: the apply should refuse an entry decided before the newer publication");
-    CHECK(efs_meta_apply_getattr(kv, ino, coord_fn, &cc, &st) == EFS_OK && st.size == 257 * cs,
-          "WINDOW: the newer publication should still stand");
-    efs_kv_mem_free(kv);
-}
-
 /* K121 stages 2 and 3, the guard of a truncate whose caller may give up: capture, compare,
  * decision row in the effect's batch, pins on the other group's lanes (stage 2 primitives).
  * One kv stands for both Raft groups here, so a "pin" is the transaction's exact-value
@@ -7699,6 +7631,48 @@ static void test_k121_guard(void)
         }
         efs_kv_mem_free(f.kv);
     }
+}
+
+/* K121 residual window, CLOSED (was UNWIRED and failing by design). A truncate passed the
+ * leader's check and its entry is proposed from a capture; before the entry commits a newer
+ * acknowledged publication lands on a lane. Two cases, by the lane's Raft group:
+ *   own group: the entry's apply compares the lane `seq` and refuses (STALE, no effect);
+ *   other group: the apply cannot see it, so the capture is pinned first: a publication that
+ *   landed after the capture makes the pin's exact-value PREPARE refuse (STALE), and one that
+ *   comes after the pin is refused until the RESOLVE. Either way the newer publication stands. */
+static void test_k121_window_open(void)
+{
+    struct gfix f;
+    struct k121_seen a;
+    struct efs_meta_stat st;
+    uint64_t e = 0;
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
+
+    /* own-group lane moves after the capture: the apply refuses */
+    gfix_make(&f, "k121w1", 1);
+    gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1);
+    gfix_pin(&f);
+    CHECK(gfix_lane_publish(&f, f.own_lane) == EFS_OK, "a newer publication on an own-group lane");
+    k121_look(f.kv, &f.cc, f.ino, &a);
+    CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e) == EFS_ERR_STALE,
+          "the apply refuses an entry decided before the newer publication");
+    gfix_unchanged(&f, &a, "and the newer publication stands, nothing was cut");
+    gfix_resolve(&f, EFS_TXN_ABORT);
+    efs_kv_mem_free(f.kv);
+
+    /* other-group lane moves after the capture, before the pin: the pin refuses */
+    gfix_make(&f, "k121w2", 1);
+    gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1);
+    CHECK(gfix_lane_publish(&f, f.other_lane) == EFS_OK, "a newer publication on the other group's lane");
+    for (uint32_t i = 0; i < f.plan.npins; i++) {
+        const struct efs_meta_mtime_image *im = &f.plan.pins[i];
+        CHECK(efs_txn_prepare_excl_value(f.kv, &f.txid, &f.plan.parts, im->key, im->klen,
+                  im->expected, im->expected_len, EFS_TXN_PUT, im->value, im->new_len) == EFS_ERR_STALE,
+              "the pin's exact-value PREPARE refuses a lane that moved");
+    }
+    CHECK(efs_meta_apply_getattr(f.kv, f.ino, coord_fn, &f.cc, &st) == EFS_OK && st.size > 64 * cs + 100,
+          "the newer publication is visible and was not cut");
+    efs_kv_mem_free(f.kv);
 }
 
 /* D25 step 4: the truncate sweep, SWEEP_DONE and RETIRE. */
@@ -8149,10 +8123,7 @@ int main(int argc, char **argv)
     RUN(test_k121_session_at_apply);
     RUN(test_k121_publication_bumps_seq);
     RUN(test_k121_guard);
-    if (g_argc == 2 && !strcmp(g_argv[1], "test_k121_window_open")) {
-        g_used[1] = 1;
-        test_k121_window_open();
-    }
+    RUN(test_k121_window_open);
     if (g_argc == 2 && !strcmp(g_argv[1], "test_k121_append_completion_open")) {
         g_used[1] = 1;
         test_k121_append_completion_open();
