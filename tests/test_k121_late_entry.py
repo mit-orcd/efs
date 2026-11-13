@@ -86,11 +86,11 @@ def scenario(m, chk, work, op, point, mode):
         try:
             sizes = ((m.path / names[kind]).stat().st_size, (chk.path / names[kind]).stat().st_size)
             data = (chk.path / names[kind]).read_bytes()
-            mode = (chk.path / names[kind]).stat().st_mode & 0o777
+            perm = (chk.path / names[kind]).stat().st_mode & 0o777
         except FileNotFoundError:
-            sizes, data, mode = ('unlinked', 'unlinked'), b'', 0
+            sizes, data, perm = ('unlinked', 'unlinked'), b'', 0
         ok = sizes == (want, want) and data[at:at + ln] == (b'B' * ln if ln else data[at:at + ln]) and \
-            (kind != 'row' or mode == 0o600)
+            (kind != 'row' or perm == 0o600)
         good = good and ok
         print(f'{op}/{point}/{mode}/{kind}: caller {errs[kind]}; sizes after release {sizes}, want {want}: '
               f'{"RESULT B" if ok else "RESULT A: acknowledged bytes cut"}', flush=True)
