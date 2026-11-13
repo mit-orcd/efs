@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K122 late REPORT, round 5: loop exit, growth, tail](ledger/20261112-033-k122-late-report.md): **Nov 12 (Task GB): round 5 on branch `claude/task-gb-k122-1335f4`, not merged; K122 stays OPEN, blocks alpha: yes**
 - [K130 fixed on branch: a whole-chunk rewrite after a small write publishes](ledger/20261112-032-k130-rewrite-after-span-eio.md): **Nov 12, FIXED on `claude/task-gb-k130`, not merged; K130 stays OPEN, blocks alpha: yes**
 - [K130: a whole-chunk rewrite after a small write fails fsync with EIO](ledger/20261112-031-k130-rewrite-after-span-eio.md): **Nov 12, REPRODUCED on devel `ac2fab04b`, 3 of 3, not diagnosed; K130 new and OPEN, blocks alpha: yes**
 - [Wave 88 merge](ledger/20261112-028-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (gate at `f44f8bfea`)**
