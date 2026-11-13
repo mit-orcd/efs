@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 94 merge](ledger/20261113-018-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `eb04b61f1`)**
 - [Wave 93 merge](ledger/20261113-015-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `17f5d84f4`)**
 - [K128 writer stall, where the time goes](ledger/20261113-014-k128-writer-stall-where-time-goes.md): **MEASURED, no fix (Nov 13, intel2, load 5.5 to 6.9, source `54dc2fefb` plus a trace patch on a copy; 8 lanes, 3 runs of 10 s writer-alone, writer-with-continuous-utimens, writer-alone; nothing merged, no K row): beside the loop the writer completes 192 to 298 operations in 10 s against 786 to 908 alone, and 56 to 75 % of its wall time is the client's pause after a BUSY answer to its REPORT (100, 200, 400 then 800 ms); the server's REPORT handler is 6 to 9 %, ReadIndex and the apply wait about 2 %, and no client lock or slot wait shows (0.0 %).**
 - [Refused full-chunk PUT stays retryable](ledger/20261113-013-put-refused-full-retry.md): **Nov 13 (Task HC): fix ported from w123 `4713bed36`, PASS unit and mutant**
