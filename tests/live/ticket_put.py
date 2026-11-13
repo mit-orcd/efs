@@ -6,8 +6,8 @@ unticketed frame is refused (reply status 1). A harness therefore admits
 through the production client ledger (tests/live/client_put_ticket.c,
 modes `create` and `admit`) and builds the frame here:
 
-  EFS_MSG_PUT_CHUNK (6): be32 export, be32 fragment index, the 216-byte
-  ticket wire (EFS_PUT_UPLOAD_HEADER_LEN 224), then exactly fragment_len
+  EFS_MSG_PUT_CHUNK (6): be32 export, be32 fragment index, the 224-byte
+  ticket wire (EFS_PUT_UPLOAD_HEADER_LEN 232), then exactly fragment_len
   bytes. Reply EFS_MSG_PUT_CHUNK_REPLY (7): status, path, be64 boot verifier, be64 ack.
 
 `Cluster` runs a disposable formed membership (tcp, raft-mkfs) for wire
@@ -19,7 +19,7 @@ from pathlib import Path
 from raft_form import form
 
 PUT_CHUNK, PUT_REPLY = 6, 7
-TICKET_LEN, HEADER_LEN = 216, 224
+TICKET_LEN, HEADER_LEN = 224, 232
 OK, ERROR, BUSY, STALE = 0, 1, 3, 4
 
 def build_helper(source, out, env=None):
