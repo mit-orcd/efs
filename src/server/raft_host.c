@@ -2391,7 +2391,7 @@ static int host_put_orphan_status(struct efs_raft_host *h, const uint8_t *cmd, u
     return rc;
 }
 
-/* EFS_MD_CMD_PUT_ORPHAN_ACK [frags:1][ticket:216]. A malformed entry halts;
+/* EFS_MD_CMD_PUT_ORPHAN_ACK [frags:1][ticket:224]. A malformed entry halts;
  * a refusal (floor not raised, no record) is a logical verdict. */
 static int apply_put_orphan_ack_cmd(struct efs_raft_host *h, const uint8_t *cmd,
                                     uint32_t clen, uint8_t group)
@@ -6656,7 +6656,7 @@ static int pack_publish_cmd(uint8_t *out, uint32_t *len, const struct efs_meta_p
     return EFS_OK;
 }
 
-/* EFS_MD_CMD_PUT_TICKET_SETTLE: [tag][count:2][ticket:216 x count], one
+/* EFS_MD_CMD_PUT_TICKET_SETTLE: [tag][count:2][ticket:224 x count], one
  * session/lane-shard stream, strictly increasing sequence. */
 static int host_unpack_settle(const uint8_t *cmd, uint32_t clen,
                                     struct efs_put_ticket *tickets, uint32_t *count)

@@ -404,6 +404,8 @@ int efs_meta_apply_publication_stage(struct efs_kv *kv, const struct efs_txid *t
     /* The publish would apply now; the stage keeps every other writer of
      * this chunk out until RESOLVE, so it still applies then. */
     rc = publish_inner_as(kv, &p, NULL, &dry);
+    if (rc == EFS_ERR_STALE && p.ticketed && efs_meta_apply_publish_stale_why() == EFS_PUB_STALE_LATE_IMAGE)
+        return publish_reject_late(kv, &p); /* K122: no stage exists for this chunk (checked above) */
     if (rc != EFS_OK)
         return rc;
     head = efs_txn_record_head_pack(val, sizeof(val), t, parts);

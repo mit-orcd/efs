@@ -226,6 +226,10 @@ int main(void)
  built=round_after_stale(&rc,&rec);
  no_stale_resend(built,&rec,"rebuild-noslot");
  assert(rc==EFS_OK&&nput==1&&put_bg==NEW_BASE&&built&&rec.base_gen==NEW_BASE);
+ /* K122 S-4: with no slot the rebuild keeps the span's own snapshot order. A slot that is gone while the
+  * identity lives means no newer same-session image committed (that would have dropped the identity), and
+  * a fresh order would let the old span bytes win over a newer image on the overlap. */
+ { struct efs_chunk_rec r={.ino=INO};uint64_t s=0;(void)r;(void)s; assert(put_seq==5); }
 
  /* lost: A's own object is gone. Fail closed, release the identity. */
  reset();slot.ino=INO;slot.ci=CI;slot.object_gen=SPAN_A;slot.object_seq=5;slot.snap_seq=5;

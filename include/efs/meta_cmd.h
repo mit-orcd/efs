@@ -12,7 +12,7 @@
  * simulator also keeps commands production has retired (SIM_CMD_APPEND_RES
  * 17); production refuses those tags (EFS_MD_CMD_IS_RETIRED). */
 
-/* W86: [tag:1][immutable ticket:216]. STATUS is ReadIndex-only; ADMIT
+/* W86: [tag:1][immutable ticket:224]. STATUS is ReadIndex-only; ADMIT
  * is serialized apply. Reply salt is ticket state, never permission to PUT. */
 /* REPORT envelope: [tag][uuid:16][epoch:4][legacy PUBLISH:202]*N.
  * Fences every mapping at serialized apply without reusing delta fields. */
@@ -76,7 +76,7 @@
 #define EFS_MD_REQ_QUERY_POLICY 44 /* ReadIndex only, reply index=version/salt=mask */
 #define EFS_MD_CMD_REPORT_PUBLISH 41
 /* Client settle (K13): ADMITTED -> REJECTED, then retire a PUBLISHED or
- * REJECTED ticket that heads its stream. One 216-byte ticket body. */
+ * REJECTED ticket that heads its stream. One 224-byte ticket body. */
 #define EFS_MD_CMD_PUT_TICKET_SETTLE 42
 #define EFS_MD_CMD_PUT_TICKET_ADMIT 39
 #define EFS_MD_REQ_PUT_TICKET_STATUS 40
@@ -110,13 +110,13 @@
  * EFS_MSG_REBUILD_PUT. OK when the mark's group, after a ReadIndex, holds
  * exactly this mark; NOT_FOUND when absent; STALE when it differs. */
 #define EFS_MD_REQ_DEGRADED_CHECK 85
-/* D31 (K13) on the ticket's lane-shard group: [frags:1][ticket:216], 218 B.
+/* D31 (K13) on the ticket's lane-shard group: [frags:1][ticket:224], 226 B.
  * The members holding fragments `frags` deleted them durably; the apply
  * records them (efs_put_ticket_orphan_ack) and retires the orphan record
  * with the last one. Refused behind a missing shard rejection floor. */
 #define EFS_MD_CMD_PUT_ORPHAN_ACK 86
 #define EFS_MD_PUT_ORPHAN_ACK_LEN (2u + EFS_PUT_TICKET_WIRE_LEN)
-/* RPC only, never logged: [ticket:216]. After a ReadIndex: OK (salt = the
+/* RPC only, never logged: [ticket:224]. After a ReadIndex: OK (salt = the
  * acknowledged mask) when the orphan record exists and the shard's rejection
  * floor is above the ticket's epoch; NOT_FOUND without a record; BUSY while
  * the floor is not raised. A storage member's authority to delete. */
@@ -149,7 +149,7 @@
  * addition (MEMBERS, notice); the reply is its verdict. */
 #define EFS_MD_REQ_MEMBER_ADD 93
 #define EFS_MD_CMD_TXN_BATCH 88 /* K29; 86 is PUT_ORPHAN_ACK, 85 and 87 are requests */
-/* K32 (K13 batching), on one Raft group: [tag][n:2][ticket:216]*n,
+/* K32 (K13 batching), on one Raft group: [tag][n:2][ticket:224]*n,
  * 2 <= n <= EFS_PUT_TICKET_BATCH_MAX, every ticket on a lane shard of the
  * entry's group and of one mount session. ADMIT_BATCH admits each ticket as
  * its own ADMIT would (no order; distinct sequences). SETTLE_BATCH carries

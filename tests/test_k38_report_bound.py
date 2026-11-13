@@ -31,7 +31,7 @@ code = r'''
 #include <stdlib.h>
 #include <string.h>
 ''' + streak + '\n' + '\n'.join(fn(n) for n in ['report_streak_cmp', 'report_streak_find',
-    'report_streak_same', 'report_streak_note', 'report_rec_stuck']) + r'''
+    'report_streak_same', 'report_streak_note', 'report_rec_stuck', 'report_round_sig']) + r'''
 #define OLD 0xc289ull
 #define NEW 0x244bull
 static struct efs_chunk_rec rec(efs_ino_t ino,uint32_t ci,uint64_t gen,uint64_t base,uint32_t len)
@@ -78,6 +78,32 @@ int main(void)
  report_streak_note(&st,&n,NULL,0);
  assert(!n&&!st);
  free(st);
+ /* B-1 (K122 round 5): a refusal that never changes. Round 1 is STALE: the
+  * digest is new. The replay retained the owned record, so round 2 sends the
+  * same records and is STALE again: same digest, the loop ends (two rounds,
+  * not the deadline). Any change of a record (object, ticket, CAS base, delta
+  * view, span) or of the set is another round. */
+ struct efs_chunk_rec same[2]={rec(7,5,0xa5,EFS_CHUNK_BASE_UNCOND,0),rec(7,6,0xb5,3,200)};
+ same[0].put_seq=81;same[1].put_seq=82;
+ uint64_t prev=0,s1=report_round_sig(same,2),s2=report_round_sig(same,2);
+ assert(s1&&s1!=prev&&s2==s1);
+ struct efs_chunk_rec c[2];
+ memcpy(c,same,sizeof(c));c[0].chunk_generation++;assert(report_round_sig(c,2)!=s1);
+ memcpy(c,same,sizeof(c));c[1].put_seq++;assert(report_round_sig(c,2)!=s1);
+ memcpy(c,same,sizeof(c));c[1].base_gen++;assert(report_round_sig(c,2)!=s1);
+ memcpy(c,same,sizeof(c));c[0].delta_base_n++;assert(report_round_sig(c,2)!=s1);
+ memcpy(c,same,sizeof(c));c[0].delta_base_seq++;assert(report_round_sig(c,2)!=s1);
+ memcpy(c,same,sizeof(c));c[1].delta_len++;assert(report_round_sig(c,2)!=s1);
+ assert(report_round_sig(same,1)!=s1&&report_round_sig(same+1,1)!=report_round_sig(same,1));
+ /* The loop in miniature (its sig = digest of the rebuilt records ^ the pulled host view): a host that
+  * refuses the same records against the same state for ever ends after two rounds; a host that moves between
+  * rounds (a race with another writer) never trips it. */
+ { uint64_t pv=0,rounds=0,view=5;
+   for(;rounds<1000;){rounds++;uint64_t sg=report_round_sig(same,2)^view;if(sg==pv)break;pv=sg;}
+   assert(rounds==2);
+   pv=0;rounds=0;
+   for(;rounds<1000;){rounds++;view++;uint64_t sg=report_round_sig(same,2)^view;if(sg==pv)break;pv=sg;}
+   assert(rounds==1000); }
  return 0;
 }
 '''
@@ -101,5 +127,10 @@ for need in ('report-stuck ino=', 'wb_error_record_add(crecs[cn].ino)', 'dcache_
              'putid_drop_snapshot(', 'ds.chunk_inos[i] = 0;', 'continue;'):
     assert need in rebuild, need
 assert 'free(streaks);' in loop
+# the loop ends on a repeated digest, before the pause and the replay
+sig = stale.index('uint64_t sig = report_round_sig(crecs, cn) ^ view_h;')
+assert 'if (sig == prev_sig)' in stale[sig:] and 'break; /* rc is the host' in stale[sig:]
+# computed after the pull and rebuild, so the host's state is in it; before the next send
+assert sig > stale.index('report_replay_snapshot(') and 'view_h = ' in stale[:sig] and 'ce.generation' in stale[:sig]
 print('K38 REPORT bound: two unchanged STALE rounds on a moved base stop the record; '
       'unit bystanders, UNCOND, caught-up base and changed records stay; loop wiring PASS')

@@ -20,6 +20,7 @@ static struct {uint32_t node_count;struct {efs_node_id_t id;} nodes[EFS_MAX_NODE
 static uint64_t blocked_down,blocked_full,blocked_away;
 static int node_is_full(efs_node_id_t n){return !!(blocked_full&(1ull<<n));}
 static int node_is_away(efs_node_id_t n){return !!(blocked_away&(1ull<<n));}
+__thread uint64_t efs_put_snap_order; /* K122: the snapshot order the caller sets */
 static uint64_t deadline;static unsigned calls,admits,releases,invalidations,reprobes;static efs_node_id_t admitted_on[8];static unsigned fulls,spare_left;static int full_slot=-1;static int terminal=EFS_ERR_NET;static int recover_busy,hard_fail,admit_rc;
 static uint64_t report_clock_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
