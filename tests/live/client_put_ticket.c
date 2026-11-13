@@ -7,6 +7,7 @@
  * (tests/live/ticket_put.py). */
 #include "../../src/client/client_internal.h"
 #include "efs/put_ticket.h"
+#include "ticket_probe_mutation.h"
 #include "efs/put_upload.h"
 #include "efs/checksum.h"
 #include "efs/erasure.h"
@@ -150,6 +151,17 @@ struct w88_state {uint8_t first[EFS_PUT_TICKET_WIRE_LEN];struct efs_chunk_rec re
  * create|unlink <name> (ino 0), admit <ci> <fill> <save>. */
 int main(int argc,char **argv)
 {
+    /* Offline F4 probe: production codec, named field, no cluster/RPC. */
+    if (argc == 5 && !strcmp(argv[1], "--mutate-ticket")) {
+        uint8_t wire[EFS_PUT_TICKET_WIRE_LEN], changed[EFS_PUT_TICKET_WIRE_LEN];
+        enum ticket_probe_field field;
+        if (!strcmp(argv[2], "body-digest")) field = TICKET_PROBE_BODY_DIGEST;
+        else { assert(!strcmp(argv[2], "order")); field = TICKET_PROBE_ORDER; }
+        load(argv[3], wire, sizeof(wire));
+        assert(ticket_probe_mutate(wire, sizeof(wire), field, changed) == EFS_OK);
+        save(argv[4], changed, sizeof(changed));
+        return 0;
+    }
     assert(argc>=5);unsigned port=atoi(argv[1]);efs_ino_t ino=strtoull(argv[2],0,10);const char *mode=argv[4];
     /* EFS_PROBE_NODES: member count of the fixture (default 3). */
     unsigned members=getenv("EFS_PROBE_NODES")?(unsigned)atoi(getenv("EFS_PROBE_NODES")):3;

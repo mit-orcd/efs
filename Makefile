@@ -1169,6 +1169,8 @@ GC_ARGS ?= --posix
 test-gc-live: all
 	python3 tests/live/gc_reclamation.py --mode $(GC_MODE) $(GC_ARGS)
 
+tests/test_put_ticket.o: tests/live/ticket_probe_mutation.h
+
 tests/test_put_ticket: tests/test_put_ticket.o $(LIB)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
