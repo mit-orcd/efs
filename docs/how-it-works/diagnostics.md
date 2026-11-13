@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 106 diagnostic keys in 270 (key, function) rows, 29 error codes; 378 `fprintf(stderr` calls carry no key and are not listed.
+Found: 106 diagnostic keys in 272 (key, function) rows, 29 error codes; 378 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -182,6 +182,7 @@ Found: 106 diagnostic keys in 270 (key, function) rows, 29 error codes; 378 `fpr
 | `raft-host` | `src/server/raft_host.c` | `apply_trunc_sweep_cmd` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `apply_truncate_lazy_cmd` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `apply_unlink_cmd` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `apply_unlink_guard_cmd` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `apply_utimens_cmd` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `apply_xattr_cmd` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `dg_one` | `server/raft_host` |
@@ -195,6 +196,7 @@ Found: 106 diagnostic keys in 270 (key, function) rows, 29 error codes; 378 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_drop_parts` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_expiry_delete` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_fault_append_hold` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_fault_dup_entry` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_fin_one` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_form` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_formation_notify` | `server/raft_host` |
@@ -234,7 +236,7 @@ Found: 106 diagnostic keys in 270 (key, function) rows, 29 error codes; 378 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_test_dir_serve_read` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_test_rmdir_busy` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_truncate_lazy` | `server/raft_host` |
-| `raft-host` | `src/server/raft_host.c` | `host_txn_commit` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_txn_commit_ex` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_txn_recover_one` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_unlink_txn` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `reap_multi_flush` | `server/raft_host` |
