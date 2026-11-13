@@ -39,8 +39,10 @@ def main():
         gate = Path('/tmp/efs-intel2-four-task-gate.lock')
     elif host.startswith('amd'):
         gate = Path('/tmp/efs-amd-investigation-gate.lock')
+    elif host in ('node9900', 'node9901', 'fstor007-mgmt', 'fstor007'):
+        gate = Path('/tmp/efs-' + host + '-throughput-decay-gate.lock')
     else:
-        p.error('this driver is restricted to intel2/amd; no host fallback')
+        p.error('host not authorized for this investigation')
     # Atomic cooperative exclusion; never touch an existing owner.
     gate.mkdir()
     owner = gate / 'throughput-decay-owner.json'
