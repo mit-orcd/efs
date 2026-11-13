@@ -18928,23 +18928,6 @@ static void host_fault_dup_entry(struct efs_raft_host *h, uint8_t group, const u
 }
 #endif
 
-#if EFS_FAULTS
-/* K121 test hook (tests/test_k121_unlink_late.py): EFS_FAULT_UNLINK_HOLD_FILE names a file; while it
- * exists a guarded unlink waits (at most 60 s) after its capture and pins and before its entry or
- * DECIDE is proposed. The caller gives up meanwhile; when the file is removed the stale entry runs. */
-static void host_fault_unlink_hold(const char *what)
-{
-    const char *gate = getenv("EFS_FAULT_UNLINK_HOLD_FILE");
-    int i;
-
-    if (!gate || access(gate, F_OK) != 0)
-        return;
-    efs_telemetry_log(0, "raft-host: fault hold unlink %s\n", what);
-    for (i = 0; i < 1200 && access(gate, F_OK) == 0; i++)
-        usleep(50000);
-    efs_telemetry_log(0, "raft-host: fault hold unlink %s released\n", what);
-}
-#endif
 
 /* dcmd/dn: a guarded DECIDE (K121 stage 4, EFS_MD_CMD_DECIDE_GUARD) in place of the plain one. A
  * STALE answer from it is the compare refusing: its transaction is decided ABORT, and the
@@ -21929,9 +21912,6 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
                 uint32_t gn = 0;
 
                 rc = host_ug_pack(&ug, EFS_MD_CMD_DECIDE_GUARD, gd, sizeof(gd), &gn);
-#if EFS_FAULTS
-                host_fault_unlink_hold("decide");
-#endif
                 if (rc == EFS_OK)
                     rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, gd, gn);
                 else
@@ -22182,9 +22162,6 @@ void server_raft_host_unlink(efs_ino_t parent, const char *name, int is_dir,
                 rc = host_ug_pack(&ug, EFS_MD_CMD_UNLINK_GUARD, gb, 3 + 8 + EFS_META_PIN_WIRE_MAX, &gn);
             if (rc == EFS_OK) {
                 memcpy(gb + gn, cmd, clen);
-#if EFS_FAULTS
-                host_fault_unlink_hold("entry");
-#endif
                 rc = host_propose(h, dg, gb, gn + clen, &idx, &term, &hint);
             }
             if (rc == EFS_OK)

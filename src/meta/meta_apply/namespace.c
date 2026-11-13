@@ -147,6 +147,24 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
 
     if (fresh)
         *fresh = 0;
+    if (guard) {
+        /* K136: a guarded entry reads only its own group's keys, so the group of every key is
+         * settled from the arguments, before the read that would touch it: the parent row (psh),
+         * then the dentry (dsh, and the hashed shard while SPLITTING), then the victim row (gino). */
+        uint32_t ish0 = efs_kv_inode_shard(gino), p0 = efs_kv_inode_shard(parent);
+
+        if (!gino || efs_raft_shard_group(p0) != efs_raft_shard_group(ish0))
+            return EFS_ERR_INVAL;
+        rc = efs_meta_apply_get_inode(kv, parent, &prow);
+        if (rc != EFS_OK)
+            return rc;
+        dsh = efs_kv_dentry_shard(parent, name, prow.layout);
+        if (efs_raft_shard_group(dsh) != efs_raft_shard_group(ish0) ||
+            (prow.layout == EFS_META_LAYOUT_SPLITTING &&
+             efs_raft_shard_group(efs_kv_dentry_shard(parent, name, EFS_META_LAYOUT_HASHED)) !=
+                 efs_raft_shard_group(ish0)))
+            return EFS_ERR_INVAL;
+    }
     /* I16 first: after a committed unlink the dentry is gone, and the
      * replay must answer OK, not ENOENT. The window shard is the dentry
      * shard, which needs the parent's layout. */
@@ -161,7 +179,21 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
         if (rc)
             return rep.rc;
     }
-    rc = efs_meta_apply_resolve(kv, parent, name, &dent, &row);
+    if (guard) {
+        /* the dentry (own group, checked above) names the victim the caller captured, or the caller's view moved:
+         * the victim row, which may be the other group's, is read only after that */
+        rc = efs_meta_apply_lookup(kv, parent, name, &dent);
+        if (rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && dent.ino != gino))
+            return EFS_ERR_STALE;
+        if (rc == EFS_OK) {
+            rc = efs_meta_apply_get_inode(kv, gino, &row);
+            if (rc == EFS_ERR_NOT_FOUND)
+                return EFS_ERR_STALE;
+        }
+        if (rc != EFS_OK)
+            return rc;
+    } else
+        rc = efs_meta_apply_resolve(kv, parent, name, &dent, &row);
     if (expiry && rc != EFS_OK) return rc;
     if (rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_IO) {
         int repaired = apply_orphan_unlink(kv,parent,name,now,q);
@@ -228,9 +260,8 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
 
         if (!S_ISREG(row.mode) || row.ino != gino)
             return EFS_ERR_STALE; /* the name points elsewhere than the caller saw */
-        if (efs_raft_shard_group(ish) != efs_raft_shard_group(dsh) ||
-            efs_raft_shard_group(psh) != efs_raft_shard_group(dsh) || row.nlink != 1)
-            return EFS_ERR_INVAL;
+        if (row.nlink != 1)
+            return EFS_ERR_INVAL; /* a hard-linked file keeps the identity compare */
         rc = efs_meta_pin_compare(kv, row.ino, &guard->cmp);
         if (rc != EFS_OK)
             return rc;
@@ -260,7 +291,10 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
      * here makes the client retry after the rename resolves, and the
      * retry finds the name gone → ENOENT, which is the right answer. */
     rc = efs_txn_key_busy(kv, k_loc, kl);
-    if (rc == EFS_OK && !(kh == kl && memcmp(k_hash, k_loc, kl) == 0))
+    /* K136 S2: in a LOCAL directory the hashed key is no row of this directory and its shard can be the
+     * other group's; an entry that carries a K121 guard reads nothing outside its own group, so it skips it. */
+    if (rc == EFS_OK && !(kh == kl && memcmp(k_hash, k_loc, kl) == 0) &&
+        !(guard && prow.layout == EFS_META_LAYOUT_LOCAL))
         rc = efs_txn_key_busy(kv, k_hash, kh);
     if (rc != EFS_OK)
         return rc;
@@ -455,7 +489,9 @@ int efs_meta_apply_unlink_guarded(struct efs_kv *kv, efs_ino_t parent, const cha
         return EFS_OK;
     /* No effect from this entry (a mismatch, a refusal, or a replay answered from the
      * receipt): its transaction is decided ABORT here so a later copy changes nothing. */
-    if (g->has_txn) {
+    if (g->has_txn && rc != EFS_ERR_INVAL) { /* INVAL: a precondition of the entry itself failed (groups or
+                                              * nlink); the decision shard may not be this group's, so nothing is
+                                              * written and recovery decides ABORT */
         int drc = efs_txn_decide_parts(kv, efs_kv_inode_shard(ino), &g->txid, &g->parts,
                                        EFS_TXN_ABORT);
         if (drc != EFS_OK && rc == EFS_OK && drc != EFS_ERR_PROTO)

@@ -7781,10 +7781,11 @@ static void test_k121_unlink_guard(void)
     efs_kv_mem_free(f.kv);
 
     /* 3 each single mismatch: no effect, ABORT decision, the file intact, a late copy changes nothing */
-    for (int what = 0; what < 5; what++) {
+    for (int what = 0; what < 6; what++) {
         static const char *const why[] = {"inode row bytes", "own-group lane seq", "the name points elsewhere",
-                                          "transaction already ABORT", "no pin: lane seq"};
-        static const char *const nm[] = {"k121v0", "k121v1", "k121v2", "k121v3", "k121v4"};
+                                          "transaction already ABORT", "no pin: lane seq",
+                                          "the name is another file's, the guard still matches the victim"};
+        static const char *const nm[] = {"k121v0", "k121v1", "k121v2", "k121v3", "k121v4", "k121v5"};
         struct k121_seen a;
         int rc;
 
@@ -7801,15 +7802,23 @@ static void test_k121_unlink_guard(void)
             CHECK(efs_meta_apply_unlink(f.kv, EFS_ROOT_INO, nm[what], T0 + 8) == EFS_OK &&
                       efs_meta_apply_create_file(f.kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, nm[what], &other) == EFS_OK,
                   "the name is re-created: another inode");
+        } else if (what == 5) {
+            efs_ino_t other;
+
+            /* the entry is asked to unlink another file's name with this victim's guard (everything the guard
+             * compares still matches): only the dentry check tells it that the name is not the victim */
+            CHECK(efs_meta_apply_create_file(f.kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "k121v5o", &other) == EFS_OK, "another file");
         } else
             CHECK(efs_txn_decide_parts(f.kv, f.shard, &f.txid, &f.plan.parts, EFS_TXN_ABORT) == EFS_OK, "recovery decided ABORT");
         if (what != 2)
             k121_look(f.kv, &f.cc, f.ino, &a);
-        rc = efs_meta_apply_unlink_guarded(f.kv, EFS_ROOT_INO, nm[what], T0 + 9, NULL, f.ino, &f.g);
+        rc = efs_meta_apply_unlink_guarded(f.kv, EFS_ROOT_INO, what == 5 ? "k121v5o" : nm[what], T0 + 9, NULL, f.ino, &f.g);
         CHECK(rc == EFS_ERR_STALE, why[what]);
-        CHECK(gfix_alive(&f, nm[what]), "the name is still there");
+        CHECK(gfix_alive(&f, what == 5 ? "k121v5o" : nm[what]), "the name is still there");
         if (what != 2)
             gfix_unchanged(&f, &a, "no effect on the file");
+        if (what == 5)
+            CHECK(gfix_alive(&f, nm[what]), "the victim is untouched");
         if (f.g.has_txn) {
             CHECK(gfix_decision(&f) == EFS_TXN_ABORT, "the entry decided ABORT");
             gfix_resolve(&f, EFS_TXN_ABORT);
@@ -7847,10 +7856,11 @@ static void test_k121_unlink_guard(void)
         efs_kv_mem_free(f.kv);
     }
 
-    /* 5 hashed directory, the name's dentry (and the inode placed with it) in the other group than the parent's
-     * inode row: one entry cannot write both, so it is refused (INVAL) before anything is read or written, even
-     * though the capture would match; the transaction path (guarded DECIDE) is the one for it */
-    {
+    /* 5 groups that differ: the entry cannot read both, so it is refused (INVAL) before the read that would
+     * cross, even though the capture would match; the transaction path (guarded DECIDE) is the one for these.
+     * what 0: hashed directory, the name's dentry and the inode placed with it in another group than the parent's
+     * row; what 1: a file made in a local directory whose dentry migrated to a hashed shard of the other group */
+    for (int what = 0; what < 2; what++) {
         struct efs_kv *kv = efs_kv_mem_create();
         struct coord_ctx cc;
         struct efs_meta_pin_plan plan;
@@ -7863,24 +7873,29 @@ static void test_k121_unlink_guard(void)
         memset(&cc, 0, sizeof(cc));
         cc.kv = kv;
         CHECK(kv && efs_meta_apply_init(kv, T0) == EFS_OK, "init");
-        CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "foo", &foo) == EFS_OK, "foo");
-        CHECK(efs_meta_dir_begin_split(kv, EFS_ROOT_INO) == EFS_OK, "split");
-        while (efs_meta_dir_migrate_one(kv, EFS_ROOT_INO) == EFS_OK)
-            ;
-        CHECK(efs_meta_dir_finish_hashed(kv, EFS_ROOT_INO) == EFS_OK, "HASHED");
         for (i = 0; i < 4096; i++) {
             snprintf(nm, sizeof(nm), "n%d", i);
             if (efs_raft_shard_group(efs_kv_dentry_shard(EFS_ROOT_INO, nm, EFS_META_LAYOUT_HASHED)) !=
                 efs_raft_shard_group(efs_kv_inode_shard(EFS_ROOT_INO)))
                 break;
         }
-        CHECK(i < 4096, "a name whose dentry is in the other group than the parent exists");
-        CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, nm, &ino) == EFS_OK, "create");
+        CHECK(i < 4096, "a name whose hashed dentry is in the other group than the parent exists");
+        if (what == 1)
+            CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, nm, &ino) == EFS_OK, "create");
+        else
+            CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "foo", &foo) == EFS_OK, "foo");
+        CHECK(efs_meta_dir_begin_split(kv, EFS_ROOT_INO) == EFS_OK, "split");
+        while (efs_meta_dir_migrate_one(kv, EFS_ROOT_INO) == EFS_OK)
+            ;
+        CHECK(efs_meta_dir_finish_hashed(kv, EFS_ROOT_INO) == EFS_OK, "HASHED");
+        if (what == 0)
+            CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, nm, &ino) == EFS_OK, "create");
         CHECK(efs_meta_capture_lane_pins(kv, ino, coord_fn, &cc, &plan) == EFS_OK, "capture");
         memset(&g, 0, sizeof(g));
         g.cmp = plan.cmp;
         CHECK(efs_meta_apply_unlink_guarded(kv, EFS_ROOT_INO, nm, T0 + 9, NULL, ino, &g) == EFS_ERR_INVAL,
-              "refused: the dentry and the parent are not one group");
+              what ? "refused: the dentry is in another group than the inode" :
+                     "refused: the parent is in another group than the inode");
         CHECK(efs_meta_apply_lookup(kv, EFS_ROOT_INO, nm, &d) == EFS_OK, "the name is still there");
         efs_kv_mem_free(kv);
     }
