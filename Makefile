@@ -158,6 +158,8 @@ TEST_BINS += tests/test_b_geometry tests/test_frag_record tests/test_small_segme
 TEST_BINS += tests/test_directory_sync_group
 TEST_SRCS += tests/test_kv_insertion_buffer.c tests/test_session_owned_capture.c
 TEST_BINS += tests/test_kv_insertion_buffer tests/test_session_owned_capture
+TEST_SRCS += tests/test_session_fence_guard.c
+TEST_BINS += tests/test_session_fence_guard
 TEST_SRCS += tests/test_retained_namespace_audit.c
 TEST_BINS += tests/test_retained_namespace_audit
 
@@ -294,6 +296,8 @@ test-report-pressure:
 	python3 tests/test_append_oracle.py
 	python3 tests/test_append_failover_accounting.py
 	python3 tests/test_append_reserve_budget.py
+	python3 tests/test_append_idle_publish.py
+	python3 tests/test_append_owner_guard.py
 	python3 tests/test_put_pool_budget.py
 	python3 tests/test_get_pool_startup.py
 	python3 tests/test_get_pool_budget.py
@@ -798,6 +802,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_raft_append_offsets.py
 	./tests/test_mtime_barrier
 	./tests/test_session_owned_capture
+	./tests/test_session_fence_guard
 	python3 scripts/reviews/k05_mtime_fence_capture.py
 	./tests/test_publication_session
 	./tests/test_publication_ack
@@ -1338,6 +1343,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k33_bookkeeping.py
 	python3 tests/test_k34_stop_put.py
 	python3 tests/test_k42_peer_stop_open.py
+	python3 tests/test_k129_idle_appender.py
 	python3 tests/test_k114_false_cut.py truncate
 	python3 tests/test_k114_false_cut.py append
 	python3 tests/test_k114_false_cut.py create
@@ -1356,6 +1362,9 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k121_late_truncate.py session
 	python3 tests/test_k121_late_truncate.py overwrite
 	python3 tests/test_k121_client_refresh.py
+	python3 tests/test_k126_victim.py
+	python3 tests/test_k126_client_refresh.py unlink
+	python3 tests/test_k126_client_refresh.py rename
 	python3 tests/test_k114_read_sites_live.py getchunks
 	python3 tests/test_k114_read_sites_live.py query
 	python3 tests/test_k114_read_sites_live.py mkdir

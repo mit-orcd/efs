@@ -4,12 +4,14 @@ from pathlib import Path
 import os, shlex, subprocess, tempfile
 root=Path(__file__).resolve().parents[1]
 s=Path(os.environ.get('EFS_INODE_RPC_SOURCE',root/'src/client/inode_rpc.c')).read_text()
-a=s.index('static int session_command_reply(')
+a=s.index('static int rpc_mkfs_exchange(')
 b=s.index('static int publication_session_command(',a)
 c=s.index('static void lease_command_be(',b)
 d=s.index('/* Call before byte admission.',c)
 code=r'''
 #include "efs/protocol.h"
+static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint64_t i){(void)i;}
+static void vic_note(const struct efs_inode *n) __attribute__((unused));static void vic_note(const struct efs_inode *n){(void)n;}
 #include "efs/meta_cmd.h"
 #include "efs/kv_key.h"
 #include "efs/raft.h"
@@ -60,7 +62,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **out,uint32_t *n)
  if(fail_receive){fail_receive--;return 1;}
  return 0;
 }
-''' + s[a:b] + s[c:d] + r'''
+''' + 'static unsigned awaits;static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;awaits++;}\n' + s[a:b] + s[c:d] + r'''
 static void reset(void)
 {calls=drops=redirect=busy=expired=expire_receive=malformed=fail_receive=query=0;salt=1;result=EFS_OK;hint=-1;deadline=clock_ms=0;}
 static int invoke(uint64_t *known){return efs_client_rpc_lease_edge(4097,8,&identity,EFS_LEASE_EDGE_OPEN,0,query,known);}
@@ -86,7 +88,7 @@ int main(void)
   * NET (unknown, request kept) only once all attempts are used up. */
  reset();peer_retries=0;fail_receive=99;assert(invoke(&known)==EFS_ERR_NET && !known && drops==8 && calls==8 && peer_retries==8);
  fail_receive=0;assert(invoke(&known)==EFS_OK && known==1 && calls==9); /* same identity/body */
- reset();fail_receive=1;assert(invoke(&known)==EFS_OK && known==1 && calls==2 && drops==1);
+ awaits=0;reset();fail_receive=1;assert(invoke(&known)==EFS_OK && known==1 && calls==2 && drops==1 && awaits==2); /* K106: each exchange runs the node-waiter verdict before its receive; the cut conn fails and the same body goes to another voter */
  /* K33: OPEN/CLOSE retain one identity under a caller's 30 s budget.
   * A lost exchange followed by a short election/admission window must not
   * turn into NET merely because the internal eight tries were exhausted. */

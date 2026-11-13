@@ -1071,8 +1071,17 @@ buffer before reserving), so a short append arises only from failure. Every
 reservation resolves: COMPLETED, ABORTED_HOLE (a live client's failed
 append, which it commits itself), or FENCED_HOLE (session fencing, the
 backstop). The visible frontier advances over contiguous *resolved*
-reservations; data movement is parallel. **Sub-chunk writes** use generation
-CAS; disjoint ranges both land (I12), and pay RMW amplification by design.
+reservations; data movement is parallel. A reservation resolves only when
+its owner publishes the bytes, and the server refuses another client's
+reserve while any OPEN row stands, so an owner must not keep unpublished
+append bytes without writing (K129): its lease retry worker publishes them
+once their last write is one second old and none is in flight
+(`append_publish_idle`, each row once per pass, the pass bounded by 1 s, no new
+thread or timer), and a healthy cluster therefore answers a peer's append within
+that second, the retry worker's passes and one reserve retry pause. A client that dies with OPEN
+rows still waits for the session fence; that bound is open. **Sub-chunk
+writes** use generation CAS; disjoint ranges both land (I12), and pay RMW
+amplification by design.
 
 **One write syscall publishes atomically** via a §7.2 transaction (I24).
 The host may publish several such writes of one file, reported together, as
@@ -1649,6 +1658,7 @@ One row per active effort; the linked page states the exact source, verdict, rem
 | Alpha 1.0 Stage 1 acceptance | OPEN. Prior candidate `9bb50fe79` is superseded; its scoped passes and failures remain evidence for that build. Batch R on `60c9fcdad` failed the halted-member gate (K106); its K110 failure was a missing settle flag in the run, and the settled rerun is owed. No new candidate is qualified. | [Acceptance matrix](../status/stage1-acceptance-matrix-20261030.md), [batch R](../status/2026-11/batch-r-rdma-reruns-20261111.md), [K110 diagnosis](../status/2026-11/k110-rdma-kill-20261112.md) |
 | Alpha 1.0 known defects | OPEN. Current counts, blocking flags and owed gates live in the generated register; do not duplicate them here. | [K register](../status/alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope), [row format](../status/k/README.md) |
 | W123 crash recovery | Not accepted. The last recorded runtime and performance evidence is dated; it is not a live process inventory. Standalone ports do not qualify or merge the whole feature. | [W123 state and dated checkpoint](../status/w123-current.md) |
+| W172 apply-abort counter ownership | Abort fix and clean-source Linux `test-all` PASS on `babf0ec0f` (48m51s); distinct-host/RDMA NOTRUN. | [Trial and failure evidence](../status/2026-11/apply-abort-ownership-20261112.md) |
 | W171 less context per change | In progress. PUT-window, group-view and read-proof owners are extracted; all three focused tasks and clean-source Linux `test-all` pass within recorded host limits. PUT completion is simplified; reader trials remain mixed. | [Structure plan](../status/2026-11/structure-plan-20261102.md), [reader trials](../status/2026-11/reader-trials-20261111.md), [read-proof owner](../status/2026-11/read-proof-ownership-20261111.md), [three-task validation](../status/2026-11/structure-validation-20261112.md) |
 
 ### Maintaining this index
@@ -1697,6 +1707,7 @@ separate states. Close only when the item's named acceptance gates are recorded.
 | --- | --- | --- | --- | --- |
 | settings-discovery | **W122** · effective daemon/client settings and portal catalog | product observability | DONE Oct 30 (D46 item 3, S4): `efs-mgmt settings NODE:PORT` and `--mount PATH`, [evidence](../status/2026-10/s4-effective-settings-20261030.md); the JSON form and portal catalog stay beta backlog | [feature and gates](#w122) |
 | agent-structure | **W171** · less context per change: status landing page, test catalogue, component READMEs, source resolver for splice tests, `raft_host.c` split pilot, settings single source | structure / agent efficiency | IN PROGRESS: component owners, guides and test routing have landed; reader trials are mixed. Use the structure plan and status index for the next boundary; do not restart completed phases | [plan](../status/2026-11/structure-plan-20261102.md) |
+| apply-abort-counters | **W172** · aborted metadata retirements leave known counters below retained rows | correctness / process-state ownership | FIXED (scoped) on devel-split; real operation/final-commit failure reproduced, concurrent abort/derive and host lifecycle regressions; live cluster NOTRUN | [evidence](../status/2026-11/apply-abort-ownership-20261112.md) |
 | crash-recovery-feature | **W123** · automatic crash recovery through per-file durable versions | new feature / durability recovery | NOT ACCEPTED: implementation and correctness evidence exist on `devel-w123-recovery`; formal performance failed. Standalone ports do not accept the feature; [last recorded checkpoint](../status/w123-current.md), W71 still open | [feature and gates](../backlog/crash-safe-durable-versions.md) |
 | fast-delete | **W124** · fast delete: batched reclaim, quota credit at commit, then packing (W125) | performance / capacity | PARTIALLY IMPLEMENTED: parts 1–2 have implementation evidence; the detailed page retains its exact branch/build and deferred slot-reuse/subtree work. Do not treat the original proposal as unstarted or as release acceptance | [proposal and gates](../backlog/fast-delete-reclaim.md) · [evidence](../status/2026-10/orcd-mini-gc-delete-profile-5d673efa8-20261018.md) |
 | small-file-packing | **W125** · small-file packing by default (background packer after close) | capacity / performance | IMPLEMENTED: background packing after close is on devel; the linked plan is historical. Owed release gates and defects remain in the alpha checklist | [proposal and gates](../backlog/small-file-packing-default.md) · [plan](../backlog/small-file-packing-plan.md) · [D37](#appendix-4--decisions--taken-and-pending) |
@@ -9139,6 +9150,18 @@ are qualified on intel2. Full gate 529/0 FAIL/10 NOTRUN; twelve matched GiB rows
 read exact. Four of six timing pairs agree within 10%; uniform performance
 calibration is not established. Earlier non-quiet timing observations remain
 qualified. [Evidence, failures, method and cleanup](../status/2026-10/w170-efs-bench-20261028.md).
+
+### W172 — Aborted metadata retirements undercount retained rows
+
+Class: correctness / process-state ownership. Scoped fix on `devel-split`,
+not merged. DEGRADED_CLEAR and GC_ACK lower shared hints before the LSM
+scope commits; final commit IO retains rows with zero hints. The host now
+invalidates both counters after abort/failure and rejects an in-flight derive.
+Gate: real-operation failure, concurrent row/hint visibility and stale-derive
+cancellation, normalized refusal versus abort, KV/metadata regression suites.
+Live cluster scheduling remains NOTRUN; next action is review and release
+qualification, not a claim of global acceptance. See
+[W172 evidence](../status/2026-11/apply-abort-ownership-20261112.md).
 
 
 ## Appendix 6 — Naming

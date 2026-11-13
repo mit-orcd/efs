@@ -138,6 +138,9 @@ struct efs_inode {
      * getattr). Zero on rows answered without a lane collect (fresh
      * create) and on locally synthesized rows. */
     uint64_t alloc_chunks;
+    /* K126: the inode's generation in RPC replies (zero in locally made
+     * rows); unlink and rename name it in the victim they observed. */
+    uint64_t generation;
 };
 
 /* Live table row: same attrs as efs_inode but the 256 B name lives in the

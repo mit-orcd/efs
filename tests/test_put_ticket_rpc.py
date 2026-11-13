@@ -10,11 +10,13 @@ from pathlib import Path
 import os,shlex,subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=Path(os.environ.get('EFS_INODE_RPC_SOURCE',root/'src/client/inode_rpc.c')).read_text()
 a=s.index('static int rpc_put_ticket(');b=s.index('int efs_client_rpc_publication(',a)
-h=s[s.index('static int rpc_put_ticket_exchange('):s.index('/* probe_only 0: ADMIT')]
+h=s[s.index('static int rpc_mkfs_exchange('):s.index('/* Raw session replies')]
 STUB='static unsigned awaits;static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;awaits++;}\n'
 
 code=r'''
 #include "efs/protocol.h"
+static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint64_t i){(void)i;}
+static void vic_note(const struct efs_inode *n) __attribute__((unused));static void vic_note(const struct efs_inode *n){(void)n;}
 #include "efs/put_ticket.h"
 #include "efs/kv_key.h"
 #include "efs/raft.h"
@@ -158,7 +160,7 @@ int main(void) {
  reset();salt=0;result=EFS_ERR_FENCED;assert(RUN==EFS_ERR_FENCED && fences==1 && !state);
  reset();salt=0;result=EFS_ERR_UNREGISTERED;assert(RUN==EFS_ERR_UNREGISTERED && !fences && !state);
  /* K39: the degraded mark of fsync with a member down: same re-pick. */
- reset();mark=1;salt=0;fail_receive=1;assert(!efs_client_rpc_degraded_mark(4097,1,2,0,1,3) && calls==2 && nodes[1]==2);
+ reset();mark=1;salt=0;fail_receive=1;assert(!efs_client_rpc_degraded_mark(4097,1,2,0,1,3) && calls==2 && nodes[1]==2 && awaits==2); /* K106: the mark exchange runs the verdict too */
  reset();mark=1;salt=0;fail_receive=99;assert(efs_client_rpc_degraded_mark(4097,1,2,0,1,3)==EFS_ERR_NET && calls==8);
  reset();mark=1;salt=0;deadline=30000;hint_cycles=5;
  assert(!efs_client_rpc_degraded_mark(4097,1,2,0,1,3) && calls==11 && drops==5 && clock_ms==100);

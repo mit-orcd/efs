@@ -54,9 +54,9 @@ int main(int argc,char **argv)
  saved[2]=pack(EFS_MSG_INODE_LINK,&link,sizeof(link),&id,3);assert(rpc(port,&saved[2]).status==EFS_INODE_RPC_OK);
  struct efs_msg_inode_rename_at rename={.export_id=1,.old_parent=parent,.new_parent=parent};strcpy(rename.old_name,"b");strcpy(rename.new_name,"c");
  saved[3]=pack(EFS_MSG_INODE_RENAME_AT,&rename,sizeof(rename),&id,4);assert(rpc(port,&saved[3]).status==EFS_INODE_RPC_OK);
- struct efs_msg_inode_unlink unlink={.export_id=1,.parent=parent};strcpy(unlink.name,"c");
+ struct efs_msg_inode_unlink unlink={.export_id=1,.parent=parent};strcpy(unlink.name,"c");assert(!efs_client_victim_lookup(parent,"c",&unlink.victim));
  saved[4]=pack(EFS_MSG_INODE_UNLINK,&unlink,sizeof(unlink),&id,5);assert(rpc(port,&saved[4]).status==EFS_INODE_RPC_OK);
- strcpy(unlink.name,"d");unlink.is_dir=1;saved[5]=pack(EFS_MSG_INODE_UNLINK,&unlink,sizeof(unlink),&id,6);
+ strcpy(unlink.name,"d");unlink.is_dir=1;assert(!efs_client_victim_lookup(parent,"d",&unlink.victim));saved[5]=pack(EFS_MSG_INODE_UNLINK,&unlink,sizeof(unlink),&id,6);
  assert(rpc(port,&saved[5]).status==EFS_INODE_RPC_OK);
  strcpy(create.name,"still-empty");saved[6]=pack(EFS_MSG_INODE_CREATE,&create,sizeof(create),&id,7);
  assert(rpc(port,&saved[6]).status==EFS_INODE_RPC_OK);
@@ -91,7 +91,7 @@ int main(int argc,char **argv)
  }
  if(argc>=5){puts("namespace fenced names retained for cold restart PASS");return 0;}
  /* Independent new identity cleans only this helper's disposable namespace. */
- id.client_uuid[0]^=0x80;strcpy(unlink.name,"a");unlink.is_dir=0;late=pack(EFS_MSG_INODE_UNLINK,&unlink,sizeof(unlink),&id,1);assert(rpc(port,&late).status==EFS_INODE_RPC_OK);
- strcpy(unlink.name,"still-empty");unlink.is_dir=1;late=pack(EFS_MSG_INODE_UNLINK,&unlink,sizeof(unlink),&id,2);assert(rpc(port,&late).status==EFS_INODE_RPC_OK);
+ id.client_uuid[0]^=0x80;strcpy(unlink.name,"a");unlink.is_dir=0;assert(!efs_client_victim_lookup(parent,"a",&unlink.victim));late=pack(EFS_MSG_INODE_UNLINK,&unlink,sizeof(unlink),&id,1);assert(rpc(port,&late).status==EFS_INODE_RPC_OK);
+ strcpy(unlink.name,"still-empty");unlink.is_dir=1;assert(!efs_client_victim_lookup(parent,"still-empty",&unlink.victim));late=pack(EFS_MSG_INODE_UNLINK,&unlink,sizeof(unlink),&id,2);assert(rpc(port,&late).status==EFS_INODE_RPC_OK);
  puts("actual namespace session: CREATE/mkdir/link/rename/unlink/rmdir exact replay; completed fence rejects cached and new effects, authoritative names preserved PASS");
 }

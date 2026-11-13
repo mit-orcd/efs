@@ -6,10 +6,12 @@ from pathlib import Path
 import os,subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
 s=(root/'src/client/inode_rpc.c').read_text()
-a=s.index('static int session_command_reply(')
+a=s.index('static int rpc_mkfs_exchange(')
 b=s.index('/* Production ownership primitive:',a)
 code=r'''
 #include "efs/protocol.h"
+static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint64_t i){(void)i;}
+static void vic_note(const struct efs_inode *n) __attribute__((unused));static void vic_note(const struct efs_inode *n){(void)n;}
 #include "efs/meta_cmd.h"
 #include "efs/kv_key.h"
 #include "efs/raft.h"
@@ -22,6 +24,7 @@ code=r'''
 #include <time.h>
 #include <errno.h>
 #include <unistd.h>
+static __thread int awaited;
 static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;
 static struct {uint8_t opid_uuid[EFS_OPID_UUID_LEN];uint32_t opid_epoch;int session_started,session_fenced;
  uint8_t append_session_shards[512];} g_client;
@@ -67,6 +70,7 @@ int efs_conn_send_msg(struct efs_conn *c,uint8_t type,const void *data,uint32_t 
 }
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **out,uint32_t *n)
 {
+ assert(awaited==1);awaited=0;   /* K106: exactly one node-waiter verdict per session command, before its receive */
  if(concurrent_start)usleep(20000);
  (void)c;struct efs_msg_raft_mkfs_reply r={.leader_hint=-1};
  if(redirect){redirect--;r.rc=EFS_ERR_NOT_PRIMARY;r.leader_hint=2;}
@@ -84,7 +88,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **out,uint32_t *n)
  if(fail_receive){fail_receive--;return 1;}
  return 0;
 }
-''' + s[a:b] + r'''
+''' + 'static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;awaited++;}\n' + s[a:b] + r'''
 static void reset(void){calls=stage=redirect=busy=drops=expired=malformed=fail_receive=creates=0;failure=existing=0;query_salt=0;participant=18;
  g_client.session_started=1;g_client.session_fenced=0;}
 #define ACTIVE1 (1|((uint64_t)EFS_SESSION_ACTIVE<<32))
