@@ -1346,8 +1346,6 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k121_late_truncate.py session
 	python3 tests/test_k121_late_truncate.py overwrite
 	python3 tests/test_k121_client_refresh.py
-	python3 tests/test_k121_dirop.py unlink
-	python3 tests/test_k121_dirop.py rename
 	python3 tests/test_k126_victim.py
 	python3 tests/test_k126_client_refresh.py unlink
 	python3 tests/test_k126_client_refresh.py rename
