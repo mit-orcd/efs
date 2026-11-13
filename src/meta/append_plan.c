@@ -13,8 +13,10 @@
  * can land between the two reads, and a CAS against the fenced row would
  * succeed. The rules are efs_session_accept's: a missing row or another
  * established epoch is UNREGISTERED, an epoch below the floor or below the
- * established epoch is FENCED. A fence after this capture fails the EXCL
- * prepare instead; one after the prepare waits on the intent. */
+ * established epoch is FENCED. A fence after this capture fails the owner
+ * PREPARE instead (the row differs); one after the PREPARE waits on the
+ * standing shared guard (K132: the host prepares the unchanged image as an
+ * exact-value guard, not as an exclusive intent). */
 static int session_owner_capture(struct efs_kv *kv,uint32_t shard,
     const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t epoch,
     uint8_t *key,uint32_t *klen,uint8_t image[EFS_SESS_LOCAL_VAL],uint32_t *image_len)
@@ -77,9 +79,9 @@ int efs_meta_execute_append_owned(struct efs_kv *kv,const struct efs_meta_append
 }
 
 /* Regular-file mtime (utimens) owned by a session (K5). The inode shard's
- * local session row is prepared first with an unchanged exact image, so a
- * FENCE_LOC that lands before the decision makes the PREPARE fail its CAS,
- * and one that lands after waits on the intent. */
+ * local session row is prepared first with an unchanged exact image, as a
+ * shared exact-value guard (K132), so a FENCE_LOC that lands before makes the
+ * PREPARE fail its CAS, and one that lands after waits on the guard. */
 struct mtime_owner_context {
     const struct efs_meta_mtime_ops *ops;
     void *ctx;
@@ -926,10 +928,19 @@ static int append_atomic_prepare(void *user,const struct efs_txid *tx,
        (((uint32_t)im->key[0]<<8)|im->key[1])!=c->shard || c->count>=2*(EFS_META_LANES+5))
         return EFS_ERR_INVAL;
     if(c->replay)return EFS_OK;
+    /* K132: the session owner image rewrites the session row with its own
+     * bytes. Guards that stand on that row (the session's own value guards of
+     * appends and REPORT retires, namespace version guards) protect those very
+     * bytes and their version; an entry that changes neither cannot break them,
+     * so it applies under them. An exclusive intent still refuses. */
+    int owner=im->klen>2 && im->key[2]==EFS_KV_KIND_SESS_LOCAL && im->op==EFS_TXN_PUT &&
+        im->expected_len!=EFS_TXN_ABSENT && im->expected_len==im->new_len &&
+        !memcmp(im->expected,im->value,im->new_len);
     int rc=efs_txn_key_busy(c->kv,im->key,im->klen);
     if(rc!=EFS_OK)return rc;
     rc=efs_txn_key_guarded(c->kv,im->key,im->klen);
-    if(rc!=EFS_OK)return rc;
+    int guarded=owner && rc==EFS_ERR_BUSY;
+    if(rc!=EFS_OK && !guarded)return rc;
     rc=efs_kv_get(c->kv,im->key,im->klen,current,&n);
     if(im->expected_len==EFS_TXN_ABSENT) {
         if(rc!=EFS_ERR_NOT_FOUND)return rc==EFS_OK || rc==EFS_ERR_INVAL?EFS_ERR_STALE:rc;
@@ -938,6 +949,7 @@ static int append_atomic_prepare(void *user,const struct efs_txid *tx,
         if(rc!=EFS_OK)return rc;
         if(n!=im->expected_len || memcmp(current,im->expected,n))return EFS_ERR_STALE;
     }
+    if(guarded)return EFS_OK; /* unchanged bytes under a standing guard: no write, no version bump */
     /* Preserve transaction predicate versions in the same physical batch.
      * A later GUARD observed before this entry must fail after it applies. */
     unsigned slot=c->count/2;uint32_t key_length=0;uint64_t version=0;
