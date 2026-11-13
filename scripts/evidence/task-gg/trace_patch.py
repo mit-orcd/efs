@@ -173,6 +173,14 @@ def wr(s):
 edit('src/client/write.c', wr)
 
 
+def pc(s):
+    b = '            if (efs_client_node_is_down(nodes[i])) {\n                efs_client_conn_drop(nodes[i], conns[i]);\n                if (failed_out)'
+    return rep(s, b, '            if (efs_client_node_is_down(nodes[i])) {\n                TR("pollcheck-down node=%u slot=%d", (unsigned)nodes[i], i);\n                efs_client_conn_drop(nodes[i], conns[i]);\n                if (failed_out)')
+
+
+edit('src/client/write.c', pc)
+
+
 def ir(s):
     k = s.index('static int rpc_send_recv_dual_once(')
     while s.index('{', k) > s.index(';', k):   # skip the prototype

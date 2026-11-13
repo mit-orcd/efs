@@ -8,7 +8,7 @@ conns of every waiter whose reply is not already readable, so their receive fail
 answered exchange leaves the wait alone. The stub declaration blocks on a semaphore the test releases, so no sleep
 and no polling: a missed cut hangs the waiter and the alarm fails the test. EFS_NODE_PROBE_MS is scaled to 40 ms
 and EFS_IO_TIMEOUT_MS to 300 ms.
-Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|ticket_halted|ticket_slow|ticket_src|drop_one|dial_silent|dial_thread|dial_refused|dial_late (one scenario each):
+Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|ticket_halted|ticket_slow|ticket_src|drop_one|dial_silent|dial_thread|dial_refused|dial_late|dial_deadline (one scenario each):
  halted   the peer sends nothing, its declaration is never answered: the waiter's conn is cut (a transport error);
  slow     the declaration is answered, the original reply comes later: not cut, completes, no node-waiter-cut line;
  two      two waiters on one node: one exchange runs, both get the verdict;
@@ -30,11 +30,12 @@ Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|tick
           does not dial the member a second time inside the same put window; the mark is cleared by efs_client_op_silent_clear;
  dial_thread    the mark is not process-wide: another thread's operation does not see it, and nothing marks the member down;
  dial_refused   a refused connect keeps today's counting: one failure, no mute, no operation mark;
+ dial_deadline  a declaration silent only until the CALLER's operation deadline (shorter than the bound) is not a silent full bound: no mark;
  dial_late      a declaration answered inside the bound: a connection, nothing marked (the PUT-side gates are in test_put_retry_budget.py)"""
 from pathlib import Path
 import os,shlex,subprocess,sys,tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parent));from sanitize_env import cflags,wrap
-case=sys.argv[1];assert case in('halted','slow','two','noreply','deadline','race','gating','ticket_halted','ticket_slow','ticket_src','drop_one','dial_silent','dial_thread','dial_refused','dial_late'),case
+case=sys.argv[1];assert case in('halted','slow','two','noreply','deadline','race','gating','ticket_halted','ticket_slow','ticket_src','drop_one','dial_silent','dial_thread','dial_refused','dial_late','dial_deadline'),case
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read_text();r=(root/'src/client/inode_rpc.c').read_text()
 def cut(t,x,y):return t[t.index(x):t.index(y)]
 CC=shlex.split(os.environ.get('CC','cc'))
@@ -212,6 +213,10 @@ int main(int argc,char **argv){
    pthread_t o;assert(!pthread_create(&o,NULL,other_thread_sees,NULL));pthread_join(o,NULL);
    assert(!other_saw&&efs_client_op_silent(3));
    efs_client_op_silent_clear();
+  }else if(!strcmp(which,"dial_deadline")){
+   mode=SILENT;g_client.node_probe_after_ms[0]=INT64_MAX;deadline_abs=monotonic_ms()+100;
+   g=efs_client_conn_get(3);
+   assert(!g&&!efs_client_op_silent(3)&&!g_client.node_down_until_ms[0]);
   }else if(!strcmp(which,"dial_refused")){
    refuse=1;
    g=efs_client_conn_get(3);
@@ -299,5 +304,5 @@ with tempfile.TemporaryDirectory(prefix='efs-node-waiter-cut-') as d:
  print(q.stdout,end='');err=q.stderr
  assert q.returncode==0,(q.returncode,err)
 cutl=[l for l in err.splitlines() if l.startswith('node-waiter-cut:')]
-want={'drop_one':[],'dial_silent':[],'dial_thread':[],'dial_refused':[],'dial_late':[],'ticket_halted':['conns=1 '],'ticket_slow':[],'halted':['conns=1 '],'two':['conns=2 '],'deadline':['conns=1 '],'race':['conns=1 '],'slow':[],'noreply':[]}[case]   # a live member's request is never cut
+want={'drop_one':[],'dial_silent':[],'dial_thread':[],'dial_refused':[],'dial_late':[],'dial_deadline':[],'ticket_halted':['conns=1 '],'ticket_slow':[],'halted':['conns=1 '],'two':['conns=2 '],'deadline':['conns=1 '],'race':['conns=1 '],'slow':[],'noreply':[]}[case]   # a live member's request is never cut
 assert len(cutl)==len(want) and all('node=3 '+w in l for l,w in zip(cutl,want)),cutl

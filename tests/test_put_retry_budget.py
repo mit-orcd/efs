@@ -199,8 +199,12 @@ int main(void){
  degrade_hard=0;degrade=1;
  assert(PUT(&t)==EFS_OK&&probes==0&&calls==1&&notes==n0+1);
  mark_once=0;down_third=0;
- degrade_hard=0;degrade=1;busy_third=1000;silent_dial=1;calls=0;dials3=0;n0=notes;deadline=report_clock_ms()+500;
- assert(PUT(&t)==EFS_OK&&calls==1&&notes==n0+1);
+ /* a BUSY reply comes on a working connection: the mark saves no dial there, so the K34 resend still runs with the
+  * mark set (three attempts, the third answers), nothing is acknowledged degraded; and a budget that runs out fails */
+ degrade_hard=0;degrade=1;busy_third=3;silent_dial=1;calls=0;dials3=0;n0=notes;deadline=report_clock_ms()+1000;
+ assert(PUT(&t)==EFS_OK&&calls==3&&notes==n0);
+ busy_third=1000;calls=0;n0=notes;deadline=report_clock_ms()+120;
+ assert(PUT(&t)==EFS_ERR_BUSY&&notes==n0&&calls>=2);
  busy_third=0;silent_dial=0;degrade=0;degrade_hard=0;
  degrade=0;degrade_hard=0;stripe_rc=EFS_ERR_BUSY;calls=0;rel=releases;dr=drops;
  deadline=report_clock_ms()+500;

@@ -3411,7 +3411,9 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
                 failed_out[i] = 1;
             continue;
         }
-        if (efs_client_node_is_down(nodes[i])) {
+        /* K106: a member whose declaration was silent for a whole bound earlier in this PUT is not dialled
+         * again by a later attempt of the same PUT (a second silent dial costs the put window another 5 s). */
+        if (efs_client_node_is_down(nodes[i]) || efs_client_op_silent(nodes[i])) {
             if (failed_out)
                 failed_out[i] = 1;
             continue;
@@ -4132,8 +4134,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
              * the missing fragment only, within the operation budget; a
              * budget that runs out fails the write, nothing acknowledged. */
             int mi = __builtin_ctz(missing);
-            if (failed[mi] == 3 && nodes[mi] != 0 && !efs_client_node_is_down(nodes[mi]) &&
-                !efs_client_op_silent(nodes[mi])) {
+            if (failed[mi] == 3 && nodes[mi] != 0 && !efs_client_node_is_down(nodes[mi])) {
                 if (efs_client_rpc_past_deadline())
                     return EFS_ERR_BUSY;
                 int pause_rc = report_retry_pause(50000);
