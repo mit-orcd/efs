@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 107 diagnostic keys in 271 (key, function) rows, 29 error codes; 378 `fprintf(stderr` calls carry no key and are not listed.
+Found: 107 diagnostic keys in 271 (key, function) rows, 30 error codes; 378 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -40,6 +40,7 @@ Found: 107 diagnostic keys in 271 (key, function) rows, 29 error codes; 378 `fpr
 | -27 | `EFS_ERR_FENCED` | refused by a fence: session epoch below the floor, or a membership or store-identity mismatch |
 | -28 | `EFS_ERR_UNREGISTERED` | request has no valid or established session identity (uuid, epoch) |
 | -29 | `EFS_ERR_UNFORMED` | cluster formation membership not committed yet; no client metadata served |
+| -30 | `EFS_ERR_FOREIGN_OPEN` | append refused: another mount's reservation is still OPEN |
 
 ## Diagnostic keys
 
