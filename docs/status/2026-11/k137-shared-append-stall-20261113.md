@@ -94,6 +94,18 @@ The first failing tree is the oldest one tested (Nov 1). The identity that lives
 
 Recommendation: option 1, with the distinct status, then the gate with this driver. Neither K129 design 2 nor the fence changes this; K129's waiter path is the same loop and should be decided after this one (coordinator).
 
+## e. Fix (option 1): exactly-once argument, written before the code
+
+Change: capture answers a foreign OPEN with its own status (`EFS_ERR_FOREIGN_OPEN`, wire `EFS_INODE_RPC_FOREIGN_OPEN` = 17; fresh clusters only). On that status the client fences the identity with the existing abandon RPC, and only after the abandon returned OK frees the slot, waits, and takes a new identity. Every other BUSY (durable cleanup, exact-image conflict `raft_host.c:19699-19712`, lock busy, lost authority) keeps its code and its identity. If the abandon cannot be delivered the identity is kept, exactly as today.
+
+1. **Nothing was allocated under the refused identity.** `efs_meta_capture_append` (`meta_apply/append.c`, foreign check at the `append_foreign_open` call in capture) refuses before any image, receipt or reservation is built; capture is read-only and `host_append_transaction` (`raft_host.c:19659`) returns before `host_append_execute_*`. The reply-cache insert is the receipt image of that plan, so no receipt exists for the identity.
+2. **A late copy of the old request cannot allocate once the client moved on.** Copies can exist (`rpc_resolve_identified` resends the same identity after a lost reply, `rpc_send_recv_admitted` resends once after UNREGISTERED, a forwarder holds one). The client does not rely on "no copy": before it frees the slot it sends the abandon (`efs_meta_abandon_append`, `meta/append_plan.c:1117`). With no receipt, `abandon_receipt` (:1088) claims the identity with a retired entry (`rc=STALE`, `ino=len`) in one exact-image transaction. A copy arriving later meets that entry in `efs_meta_append_result` before capture and is answered STALE (`raft_host.c:19672`). A copy that already captured and then executes loses on the receipt image of its own plan (exact-image conflict, STALE becomes BUSY at :19715) and allocates nothing.
+3. **Fence, not idempotence.** The old identity is fenced; the new attempt has a new identity and is independent. If the abandon finds the identity already applied (a copy won the race) it retires the reservation as a hole (`retired=1`) and the new attempt allocates a fresh region, so one append never owns two live regions.
+4. **The old identity's seq leaves the window only after the fence.** `efs_client_append_end` runs after the abandon returned OK, so the ack watermark never covers an identity that could still apply.
+5. **Window not exhausted by waiters.** A waiter holds a slot only while its reserve or abandon is in flight, not during the backoff; 16 waiters cannot pin 16 slots, so the owners that must publish can take identities. No bound, sleep or timer is added: the existing backoff (2 to 50 ms) now carries over across identities.
+
+Tests for these five points are listed in the fix summary below once run.
+
 ## Not verified
 
 - Why exactly a loser is not served when the owner publishes in the run without a pinned window (the intel2 run of the K129 review made progress at about one record per thread and second); not needed for the cause.
