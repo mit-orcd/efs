@@ -154,7 +154,7 @@ int efs_conn_declare(struct efs_conn *c){
  if(gated){sem_post(&entered);while(sem_wait(&go)&&errno==EINTR);}
  if(mode==ANSWER)return EFS_OK;
  silent_once=1;return EFS_ERR_NET;}
-uint64_t efs_client_rpc_deadline_ms(void){return 0;}
+static uint64_t rpc_dl;uint64_t efs_client_rpc_deadline_ms(void){return rpc_dl;}
 void efs_client_rpc_set_deadline_ms(uint64_t d){(void)d;}
 #define EFS_NODE_PROBE_MS 40
 #undef EFS_IO_TIMEOUT_MS
@@ -214,7 +214,7 @@ int main(int argc,char **argv){
    assert(!other_saw&&efs_client_op_silent(3));
    efs_client_op_silent_clear();
   }else if(!strcmp(which,"dial_deadline")){
-   mode=SILENT;g_client.node_probe_after_ms[0]=INT64_MAX;deadline_abs=monotonic_ms()+100;
+   mode=SILENT;g_client.node_probe_after_ms[0]=INT64_MAX;rpc_dl=(uint64_t)monotonic_ms()+100;
    g=efs_client_conn_get(3);
    assert(!g&&!efs_client_op_silent(3)&&!g_client.node_down_until_ms[0]);
   }else if(!strcmp(which,"dial_refused")){
