@@ -111,6 +111,34 @@ Same script and host as step 1 (`--lanes 1,8,32,64 --b-lanes 8,64 --calls 200`),
 
 Stop conditions of step 5: no caller EIO and no writer error on the branch (5 runs each: met; devel had one writer error, in 64-lane run 1: the writer's close, `writer errors 1`); the writer beside the loop is below half of its alone count in 9 of 10 branch runs: **fired**, reported above.
 
+## Writer stall, options
+
+Design note only; nothing is built. The user's rule is no sleeps: fix the algorithm. The remaining stall is the writer's REPORT meeting a utimens intent and being told to come back later by a fixed schedule.
+
+**Where the BUSY comes from.**
+1. The REPORT handler (`src/server/handler.c:1283`, `EFS_MSG_REPORT_CHUNKS`) calls `server_raft_host_report_receipted` (`raft_host.c:25098`), which stages each publication unit in `host_pub_unit_commit` (`raft_host.c:24304`): one `EFS_TXN_PUBLISH` PREPARE per chunk key and, last, one on the inode key.
+2. The inode-key PREPARE is `pub_pin_prepare` (`src/meta/meta_apply/pub_stage.c:309`). Its first act is `efs_txn_key_exclusive` (`pub_stage.c:331`, defined at `src/meta/txn.c:249`), which returns `EFS_ERR_BUSY` whenever an intent row stands on the inode key.
+3. The utimens transaction holds exactly such an intent: its inode image is an `EFS_TXN_EXCL_VALUE` PREPARE. The unit's verdict is BUSY, the unit aborts, and the reply status is `EFS_INODE_RPC_BUSY` (`host_report_status_rc`, `raft_host.c:25138`).
+4. The client sleeps `50 ms << min(attempt, 4)` (`rpc_writer_retry_pause`, `src/client/inode_rpc.c:1860`; called from the REPORT loop at `inode_rpc.c:3500`) and resends the same publication.
+
+**How long the intent stands.** Before batching: first PREPARE to last RESOLVED p50 20.9 ms, max 30.3 ms (9 images, 8 lanes, `step2/cause2-intent-duration.txt`). After batching I did not measure the intent alone; its upper bound is the whole call, `utimensat` p50 11.2 ms at 8 lanes and 17.3 ms at 64. The first pause (50 ms) is therefore 3 to 5 times the wait it covers, and a loop that takes a new intent every 11 to 17 ms meets the resend again with high probability, which doubles the pause up to 800 ms.
+
+**Option (i): the server holds the REPORT until the intent resolves.**
+- Mechanism: park the handler before staging (a pre-check with `efs_txn_key_busy`, `txn.c:265`, on the inode key) and re-run when woken. Reuses the lock-wait park and wake: `struct host_lock_wait`, `h->wait_mu`, a per-waiter condition variable, `lock_wait_signal_locked` (`raft_host.c:17038`, a wake per inode); `host_lock_acquire`'s loop (`raft_host.c:17135` to `17160`) is the pattern.
+- New state: a wait kind in that list for "inode key has an intent", and a signal where the intent is deleted: the RESOLVE apply (`raft_host.c:3328`, `efs_meta_apply_txn_resolve`), which today knows the txid and shard, not the inode, so it must hand back the keys it cleared (or the signal fires per shard and waiters re-check). A bound is needed: `struct efs_msg_report_chunks` (`protocol.h:1938`) carries no deadline, so either a new request field (a wire change; allowed, no compatibility) or a fixed server cap. The cap must not be a sleep: it only guards a lost wake and an intent of a lost coordinator, which the recovery scan clears after an age gate (K43, `pub_stage.c:256`).
+- Cost: one handler thread parked per blocked REPORT, for about one intent lifetime (10 to 20 ms). No extra round trip. The writer's REPORT completes in about the intent time instead of 50 ms or more.
+- Risk: what the parked handler holds while it waits (the report-session admission credit and `host_report_session_parallel`, `raft_host.c:17719`) has not been checked; `wait_mu` lock order against the apply thread; a wake race (resolve between pre-check and park) is closed by registering before the check. The PREPARE-time BUSY can still occur after a successful pre-check (an intent taken in between), so the client's BUSY loop stays as the fallback.
+
+**Option (ii): the client resends at once when the server names the blocker and its decision arrives.**
+- Mechanism: the BUSY reply names the blocking txid; the client sends a "wait for decision of txid" request and resends when it answers. Reuses the client's REPORT BUSY loop (`inode_rpc.c:3485` to `3535`: same identity, same coordinator, same attempt and deadline bounds, the pause replaced by the wait) and the decision row (`efs_txn_decision_get`, as used at `pub_stage.c:278`) as the test, with the finisher (`host_fin_thread`, `raft_host.c:9815`) as the signal point.
+- New state: a txid field in the BUSY reply (`struct efs_msg_inode_reply` has no spare field that I verified), one new message type and its handler, and a waiter table keyed by txid on the server. The client's wait is bounded by its own deadline, which it already has.
+- Cost: one extra round trip per BUSY, no handler thread held, and the waiter table is new code of the same size as (i)'s wait kind. Larger than (i) because it adds a protocol message.
+- Risk: the intent row does not carry the txid in a form the PUBLISH path reads today (the `efs_txn_key_exclusive` check only tests presence); a decision-complete txn still has its intent until RESOLVE applies, so a resend right after the decision can meet the intent again unless the wait is on the resolve, which is option (i)'s signal point.
+
+**Rejected here.** A shorter or flatter client schedule is a change to a sleep, not to the algorithm, and is the ruling the user already holds. Making the utimens inode image a shared guard changes what an apply compares (it writes the row), which the K128 brief lists as a stop condition. Shortening the intent further is mostly done: batching took it from N + 1 waits to one.
+
+**Recommendation.** Option (i), with the pre-check park placed before staging and a wire deadline field in the REPORT request as the bound. It needs no new message type, reuses one park and wake mechanism that already has a lost-wake guard, and it removes the stall at its source for every writer that meets any short intent on its inode, not only utimens. Build it only after the open check above (what a parked REPORT holds). The decision is the coordinator's and the user's.
+
 ## Reproduction
 
 Build the branch on a Linux host with FUSE (`make -j && make -j tests/faults/efsd`); `TMPDIR=<dir> python3 scripts/evidence/k121/utimens_cost.py --lanes 1,8,32,64 --b-lanes 8,64 --calls 200 --out DIR` in the tree under test, alternating trees and 5 runs each; `python3 scripts/evidence/k128/summarize.py DIR`; `python3 tests/test_k128_utimens_writer.py`; `python3 tests/test_mtime_prepare_batch.py`; `sh scripts/evidence/k128/mutants.sh <tree> <outdir> 3`. Cleanup: the scripts stop their daemons and mounts; delete work directories with `edelete --force --delete`.
