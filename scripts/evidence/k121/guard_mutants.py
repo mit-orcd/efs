@@ -26,8 +26,8 @@ FW = ('tests/faults/efsd', ['python3', 'tests/test_k121_fwd.py'])
 DU = ('tests/faults/efsd', ['python3', 'tests/test_k121_dup_entry.py'])
 ME = ('tests/test_meta_apply', ['./tests/test_meta_apply', 'test_k121_guard_edges'])
 DR = ('tests/faults/efsd', ['python3', 'tests/test_k121_decision_rows.py'])
-LP = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'truncate', 'propose', 'own'])
-LU = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'unlink', 'propose', 'own', 'single'])
+LP = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'truncate', 'propose'])
+LU = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'unlink', 'propose', 'single'])
 
 # name, file, old, new, (make target, test command), what kills it
 MUTANTS = [
@@ -126,10 +126,10 @@ DAEMON = [
      "        rc = EFS_OK;", DU, 'test_k121_dup_entry: the entry then compares a lane nobody pinned (reported; see the page)'),
     ('guarded-apply-compare-removed', PINS,
      "    if (memcmp(dg, cmp->digest, sizeof(dg)))\n        return EFS_ERR_STALE;\n", "", LP,
-     'test_k121_late_entry truncate/propose/own: the hold after the check, then a write; only the apply compare refuses'),
+     'test_k121_late_entry truncate/propose: the hold after the check, then a write; only the apply compare refuses'),
     ('unlink-guarded-apply-compare-removed', NS,
      "        rc = efs_meta_pin_compare(kv, row.ino, &guard->cmp);\n        if (rc != EFS_OK)\n            return rc;\n", "", LU,
-     'test_k121_late_entry unlink/propose/own: the same for the single guarded unlink entry'),
+     'test_k121_late_entry unlink/propose/single: the same for the single guarded unlink entry'),
     ('abort-not-decided-for-an-unproposed-entry', HOST,
      "                int drc = host_resize_decide(&rctx, &txid, &plan->parts, EFS_TXN_ABORT);\n                if (drc == EFS_ERR_PROTO) {",
      "                int drc = EFS_OK;\n                if (drc == EFS_ERR_PROTO) {", DR,

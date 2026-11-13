@@ -2,94 +2,91 @@
 """K121 guard: a truncate or unlink handler held at any point before its entry is proposed must not cut or unlink
 bytes written after the caller was told it failed.
 
-Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), one efs-fuse mount on node 1, leaders on node 3.
-Every node runs with the three hold hooks of host_truncate_lazy (a hold lasts while its file exists):
-  before:   EFS_FAULT_TRUNC_HOLD_BEFORE_FILE   before the attempt reads anything (before the capture);
-  captured: EFS_FAULT_TRUNC_HOLD_CAPTURED_FILE after the one capture, before the caller's tuple is checked;
-  propose:  EFS_FAULT_TRUNC_HOLD_PROPOSE_FILE  after the check and the pins, just before the entry is proposed
-            (only the apply's compare of the capture can refuse it there).
-The unlink handler has the same three points (EFS_FAULT_UNLINK_HOLD_{BEFORE,CAPTURED,PROPOSE}_FILE, before its first
-read, after its capture, before its entry or its guarded DECIDE is proposed) and two paths: `single` (one guarded entry)
-and `txn` (a transaction whose verdict is the guarded DECIDE; forced by EFS_FAULT_UNLINK_TXN_FILE).
-A 200000-byte file is written and closed; the truncate to 50000 (or the unlink) is held; the caller gets its error at its 8 s deadline;
-the caller then writes and fsyncs (`own`: 4096 bytes inside chunk 0, a lane of the inode's group, size unchanged;
-`other`: 60000 bytes at 200000, chunk 1, a lane of the other group, size 260000); the hold is released.
-RESULT A (the defect, reviewer's run): the file is cut to 50000 (unlinked: gone). RESULT B: size and bytes are as acknowledged.
-Exit 1 on A. Arguments: `<op> <point> <write> [single|txn]`; with none, every run (14 runs, about 4 minutes). On devel (no
-capture) with the same hooks at the equivalent points, the truncate cut the file at `captured` and `propose`, 4 of 4."""
+Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), one efs-fuse mount on node 1 and a checking mount on
+node 2, leaders on node 3. Every node runs with the hold hooks of host_truncate_lazy and of the unlink handler (a hold
+lasts while its file exists):
+  before:   EFS_FAULT_{TRUNC,UNLINK}_HOLD_BEFORE_FILE   before the attempt reads anything (before the capture);
+  captured: EFS_FAULT_{TRUNC,UNLINK}_HOLD_CAPTURED_FILE after the one capture, before the caller's tuple is checked;
+  propose:  EFS_FAULT_{TRUNC,UNLINK}_HOLD_PROPOSE_FILE  after the check and the pins, just before the entry (or the
+            guarded DECIDE of the transaction path) is proposed: only the apply's compare of the capture can refuse it.
+The unlink has two paths: `single` (one guarded entry) and `txn` (a transaction whose verdict is the guarded DECIDE;
+forced by EFS_FAULT_UNLINK_TXN_FILE).
+One scenario = one op at one point (and one path): two 200000-byte files are written and closed; the truncate to 50000
+(or the unlink) of both is held; both callers get their error at the 8 s deadline; then the caller writes and fsyncs
+(file `own`: 4096 bytes inside chunk 0, a lane of the inode's group, size unchanged; file `other`: 60000 bytes at 200000,
+chunk 1, a lane of the other group, size 260000); the hold is released; both files are read through the other mount.
+RESULT A (the defect, reviewer's run): a file is cut to 50000 (or unlinked). RESULT B: size and bytes are as
+acknowledged, for both files. Exit 1 on A.
+Arguments: `<op> <point> [single|txn]` for one scenario; with none, the nine scenarios (truncate x3 points, unlink x3 points
+x2 paths) in one cluster. On devel (no capture) with the same hooks at the equivalent points the truncate cut the file at
+`captured` and `propose` (4 of 4) and the single unlink removed it at `captured` and `propose` (3 of 3)."""
 import os, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
-POINTS = {'truncate': {'before': 'EFS_FAULT_TRUNC_HOLD_BEFORE_FILE', 'captured': 'EFS_FAULT_TRUNC_HOLD_CAPTURED_FILE',
-                       'propose': 'EFS_FAULT_TRUNC_HOLD_PROPOSE_FILE'},
-          'unlink': {'before': 'EFS_FAULT_UNLINK_HOLD_BEFORE_FILE', 'captured': 'EFS_FAULT_UNLINK_HOLD_CAPTURED_FILE',
-                     'propose': 'EFS_FAULT_UNLINK_HOLD_PROPOSE_FILE'}}
+HOOKS = {('truncate', 'before'): 'EFS_FAULT_TRUNC_HOLD_BEFORE_FILE',
+         ('truncate', 'captured'): 'EFS_FAULT_TRUNC_HOLD_CAPTURED_FILE',
+         ('truncate', 'propose'): 'EFS_FAULT_TRUNC_HOLD_PROPOSE_FILE',
+         ('unlink', 'before'): 'EFS_FAULT_UNLINK_HOLD_BEFORE_FILE',
+         ('unlink', 'captured'): 'EFS_FAULT_UNLINK_HOLD_CAPTURED_FILE',
+         ('unlink', 'propose'): 'EFS_FAULT_UNLINK_HOLD_PROPOSE_FILE'}
 SIZE = 200000
+OWN_AT, OWN_LEN, OTHER_AT, OTHER_LEN = 60000, 4096, 200000, 60000
 
 
-def one(op, point, write, mode='single'):
-    work = Path(tempfile.mkdtemp(prefix='efs-k121-late-', dir=os.environ.get('TMPDIR')))
-    gate = work / 'hold'
+def scenario(m, chk, work, op, point, mode):
+    gate = work / ('hold-%s-%s' % (op, point))
     force = work / 'force_txn'
-    env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
-    env['EFS_TRANSPORT'] = 'tcp'
-    env['EFS_RAFT_DBG'] = '1'
-    c = k.Cluster(work, 'c', (1, 2, 3), env)
-    try:
-        for i in (1, 2, 3):
-            c.start(i, join=None if i == 1 else 1,
-                    extra_env={POINTS[op][point]: str(gate), 'EFS_FAULT_UNLINK_TXN_FILE': str(force)})
-        c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
-        k.place_leaders(c, 3, groups=(0, 2), timeout=15)
-        m = k.Mount(c, 1, 'mnt')
-        f = m.path / 'f'
-        f.write_bytes(b'A' * SIZE)
-        gate.write_text('x')
-        if op == 'unlink' and mode == 'txn':
-            force.write_text('1')   # the fault hook sends the unlink down the transaction path
-        r = {}
+    tag = f'{op}-{point}-{mode}'
+    names = {'own': f'{tag}-own', 'other': f'{tag}-other'}
+    for n in names.values():
+        (m.path / n).write_bytes(b'A' * SIZE)
+    if mode == 'txn':
+        force.write_text('1')   # the fault hook sends the unlink down the transaction path
+    else:
+        force.unlink(missing_ok=True)
+    gate.write_text('x')
+    errs = {}
 
-        def body():
-            try:
-                if op == 'truncate':
-                    os.truncate(f, 50000)
-                else:
-                    os.unlink(f)
-                r['value'] = 'ok'
-            except OSError as e:
-                r['error'] = repr(e)
-        t = threading.Thread(target=body)
-        t.start()
-        t.join(timeout=120)
-        assert not t.is_alive() and 'error' in r, r
-        want = SIZE if write == 'own' else 260000
-        with open(f, 'r+b') as h:
-            if write == 'own':
-                h.seek(60000)
-                h.write(b'B' * 4096)
+    def body(kind):
+        f = m.path / names[kind]
+        try:
+            if op == 'truncate':
+                os.truncate(f, 50000)
             else:
-                h.seek(200000)
-                h.write(b'B' * 60000)
+                os.unlink(f)
+            errs[kind] = None
+        except OSError as e:
+            errs[kind] = repr(e)
+    ts = [threading.Thread(target=body, args=(kind,)) for kind in names]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(timeout=120)
+    assert all(not t.is_alive() for t in ts) and all(errs.get(kind) for kind in names), errs
+    for kind, at, ln in (('own', OWN_AT, OWN_LEN), ('other', OTHER_AT, OTHER_LEN)):
+        with open(m.path / names[kind], 'r+b') as h:
+            h.seek(at)
+            h.write(b'B' * ln)
             h.flush()
             os.fsync(h.fileno())
-        assert f.stat().st_size == want
-        gate.unlink()
-        time.sleep(3)
-        chk = k.Mount(c, 2, 'chk')
+    gate.unlink()
+    force.unlink(missing_ok=True)
+    time.sleep(3)
+    good = True
+    for kind, at, ln in (('own', OWN_AT, OWN_LEN), ('other', OTHER_AT, OTHER_LEN)):
+        want = SIZE if kind == 'own' else OTHER_AT + OTHER_LEN
         try:
-            sizes = (f.stat().st_size, (chk.path / 'f').stat().st_size)
-            data = (chk.path / 'f').read_bytes()
+            sizes = ((m.path / names[kind]).stat().st_size, (chk.path / names[kind]).stat().st_size)
+            data = (chk.path / names[kind]).read_bytes()
         except FileNotFoundError:
             sizes, data = ('unlinked', 'unlinked'), b''
-        ok = sizes == (want, want) and (data[60000:64096] == b'B' * 4096 if write == 'own'
-                                        else data[200000:260000] == b'B' * 60000)
-        print(f'{op}/{point}/{write}/{mode}: caller {r["error"]}; sizes after release {sizes}, want {want}: '
+        ok = sizes == (want, want) and data[at:at + ln] == b'B' * ln
+        good = good and ok
+        print(f'{op}/{point}/{mode}/{kind}: caller {errs[kind]}; sizes after release {sizes}, want {want}: '
               f'{"RESULT B" if ok else "RESULT A: acknowledged bytes cut"}', flush=True)
-        return ok
-    finally:
-        c.stop_all()
+    return good
 
 
 def main():
@@ -97,14 +94,29 @@ def main():
         print('NOTRUN: needs FUSE (fusermount3 and /dev/fuse)')
         return 0
     if len(sys.argv) > 1:
-        runs = [tuple(sys.argv[1:])]
+        runs = [(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else 'single')]
     else:
-        runs = [('truncate', p, w) for p in POINTS['truncate'] for w in ('own', 'other')]
-        runs += [('unlink', p, w, 'single' if w == 'own' else 'txn') for p in POINTS['unlink'] for w in ('own', 'other')]
-        runs += [('unlink', 'propose', 'own', 'txn'), ('unlink', 'propose', 'other', 'single')]
-    bad = [r for r in runs if not one(*r)]
-    print('RESULT A' if bad else 'RESULT B: every late entry was refused', bad)
-    return 1 if bad else 0
+        runs = [('truncate', p, 'single') for p in ('before', 'captured', 'propose')]
+        runs += [('unlink', p, md) for p in ('before', 'captured', 'propose') for md in ('single', 'txn')]
+    work = Path(tempfile.mkdtemp(prefix='efs-k121-late-', dir=os.environ.get('TMPDIR')))
+    env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
+    env['EFS_TRANSPORT'] = 'tcp'
+    env['EFS_RAFT_DBG'] = '1'
+    extra = {v: str(work / ('hold-%s-%s' % key)) for key, v in HOOKS.items()}
+    extra['EFS_FAULT_UNLINK_TXN_FILE'] = str(work / 'force_txn')
+    c = k.Cluster(work, 'c', (1, 2, 3), env)
+    try:
+        for i in (1, 2, 3):
+            c.start(i, join=None if i == 1 else 1, extra_env=extra)
+        c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+        k.place_leaders(c, 3, groups=(0, 2), timeout=15)
+        m = k.Mount(c, 1, 'mnt')
+        chk = k.Mount(c, 2, 'chk')
+        bad = [r for r in runs if not scenario(m, chk, work, *r)]
+        print('RESULT A' if bad else 'RESULT B: every late entry was refused', bad)
+        return 1 if bad else 0
+    finally:
+        c.stop_all()
 
 
 if __name__ == '__main__':
