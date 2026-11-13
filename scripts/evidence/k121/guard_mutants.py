@@ -116,6 +116,9 @@ MUTANTS = [
      "            efs_raft_shard_group(efs_kv_lane_shard(ino, lane)) != efs_raft_shard_group(efs_kv_inode_shard(ino)))\n            return EFS_ERR_INVAL;",
      "            0)\n            return EFS_ERR_INVAL;", ME,
      'test_k121_guard_edges: an own_mask naming a lane of the other group is refused (K136)'),
+    ('unlink-guarded-apply-compare-removed', NS,
+     "        rc = efs_meta_pin_compare(kv, row.ino, &guard->cmp);\n        if (rc != EFS_OK)\n            return rc;\n", "", UG,
+     'test_k121_unlink_guard: the capture mismatch cases (end to end an unlink also carries its own victim tuple, so a chmod after the capture is refused by that as well: the daemon cannot isolate this compare)'),
 ]
 DAEMON = [
     ('pins-not-prepared', HOST,
@@ -124,9 +127,6 @@ DAEMON = [
     ('unlink-pins-not-prepared', HOST,
      "        rc = host_mtime_prepare(&pctx, &u->txid, &u->guard.parts, &u->plan->pins[i]);",
      "        rc = EFS_OK;", LU, 'test_k121_late_entry unlink/propose/single: a write to the other group\'s lane after the capture, nobody pinned it'),
-    ('unlink-guarded-apply-compare-removed', NS,
-     "        rc = efs_meta_pin_compare(kv, row.ino, &guard->cmp);\n        if (rc != EFS_OK)\n            return rc;\n", "", LU,
-     'test_k121_late_entry unlink/propose/single, file `row`: a chmod after the capture moves the row and no lane; only the compare refuses (for the truncate the same compare is killed by the unit mutant row-bytes-compare-removed: its refused entry is retried and applied by design, so the daemon cannot tell)'),
     ('abort-not-decided-for-an-unproposed-entry', HOST,
      "                int drc = host_resize_decide(&rctx, &txid, &plan->parts, EFS_TXN_ABORT);\n                if (drc == EFS_ERR_PROTO) {",
      "                int drc = EFS_OK;\n                if (drc == EFS_ERR_PROTO) {", DR,
