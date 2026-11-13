@@ -1,26 +1,20 @@
 #!/usr/bin/env python3
-"""A stale follower may redirect only after an authoritative remote read."""
+"""Follower redirect contract through compiled production owner interfaces."""
 from pathlib import Path
-import os,shlex,subprocess,tempfile
-import csrc
-root=Path(__file__).resolve().parents[1];s=csrc.module('read_proof')
-a=s.index('static int host_follower_read_result(');b=s.index('\n}',a)+2
-code='#include "efs/common.h"\n#include <assert.h>\n#include <stdio.h>\n'+s[a:b]+r'''
-int main(void){
- int hint=-1;
- assert(host_follower_read_result(EFS_ERR_BUSY,0,4,1,&hint)==EFS_ERR_NOT_PRIMARY&&hint==1);
- assert(host_follower_read_result(EFS_ERR_BUSY,0,4,1,NULL)==EFS_ERR_NOT_PRIMARY);
- for(int bad=-1;bad<=4;bad+=5){hint=23;assert(host_follower_read_result(EFS_ERR_BUSY,0,4,bad,&hint)==EFS_ERR_BUSY&&hint==23);}
- hint=23;assert(host_follower_read_result(EFS_ERR_BUSY,0,4,0,&hint)==EFS_ERR_BUSY&&hint==23);
- int errors[]={EFS_OK,EFS_ERR_IO,EFS_ERR_NET,EFS_ERR_NOMEM,EFS_ERR_STALE};
- for(unsigned i=0;i<5;i++){hint=23;assert(host_follower_read_result(errors[i],0,4,1,&hint)==errors[i]&&hint==23);}
- puts("follower read: applied timeout redirects to validated remote leader; unknown/self/out-of-range/transport and storage errors never grant a local read PASS");
-}
-'''
-# The redirect is only reached inside the successful remote-authority branch.
-branch=s[s.index('rc = host_remote_read_index(rp, group, v.leader, &end, &ridx,'):]
-assert 'if (rc == EFS_OK) {\n                rc = read_proof_host_wait_applied' in branch
-with tempfile.TemporaryDirectory(prefix='efs-read-redirect-') as d:
- p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
- subprocess.run([str(p.with_suffix(''))],check=True)
+import os
+import shlex
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+with tempfile.TemporaryDirectory(prefix="efs-read-redirect-") as tmp:
+    binary = Path(tmp) / "read-proof"
+    subprocess.run(shlex.split(os.environ.get("CC", "cc")) + [
+        "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-pthread",
+        "-I" + str(root / "include"), "-I" + str(root / "src/server"),
+        "-include", str(root / "tests/read_proof_wait_probe.h"),
+        str(root / "tests/test_read_proof.c"), str(root / "src/server/read_proof.c"),
+        str(root / "src/server/group_view.c"), "-o", str(binary)], check=True)
+    subprocess.run([str(binary), "test_follower_redirect_and_failure_matrix"],
+                   check=True, timeout=10)
+print("follower redirect: real owner authority, hint validation, error and null-output matrix PASS")

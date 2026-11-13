@@ -1050,8 +1050,8 @@ tests/test_group_view: tests/test_group_view.c src/server/group_view.c src/serve
 
 # Task V4: the real read-proof owner and group view through read_proof.h; the test defines the Raft core
 # getters, the six host functions and three library calls it takes, so no $(LIB).
-tests/test_read_proof: tests/test_read_proof.c src/server/read_proof.c src/server/read_proof.h src/server/read_proof_impl.h src/server/read_proof_host.h src/server/read_index_pair_remote.h src/server/group_view.c src/server/group_view.h src/server/group_view_impl.h
-	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -o $@ $< src/server/read_proof.c src/server/group_view.c $(LDFLAGS)
+tests/test_read_proof: tests/test_read_proof.c tests/read_proof_wait_probe.h src/server/read_proof.c src/server/read_proof.h src/server/read_proof_impl.h src/server/read_proof_host.h src/server/read_index_pair_remote.h src/server/group_view.c src/server/group_view.h src/server/group_view_impl.h
+	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -include tests/read_proof_wait_probe.h -o $@ $< src/server/read_proof.c src/server/group_view.c $(LDFLAGS)
 
 # K88 Task DK: the slot-less library writer on real daemons (test_k88_chunk_hints_live.py).
 tests/test_k88_chunk_hints: tests/test_k88_chunk_hints.c $(LIB)
