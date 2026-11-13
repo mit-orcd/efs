@@ -85,7 +85,7 @@ META_APPLY_SRCS = src/meta/meta_apply/rows.c \
 COMMON_SRCS = src/meta/append_plan.c $(COMMON_DIR)/publication.c $(COMMON_DIR)/publication_ack.c \
               $(COMMON_DIR)/common.c $(COMMON_DIR)/frag_record.c $(COMMON_DIR)/packed_segment.c $(COMMON_DIR)/pack_ledger.c $(COMMON_DIR)/packed_reader.c \
               $(COMMON_DIR)/log_ts.c \
-              $(COMMON_DIR)/telemetry.c \
+              $(COMMON_DIR)/telemetry.c $(COMMON_DIR)/metrics.c \
               $(COMMON_DIR)/batch_obs.c \
               $(COMMON_DIR)/version.c $(COMMON_DIR)/settings.c \
               $(COMMON_DIR)/protocol.c $(COMMON_DIR)/record_decode.c \
@@ -793,6 +793,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_store_gc
 	./tests/test_store_gc unlimited
 	./tests/test_iostats_snapshot
+	python3 tests/test_metrics.py
 	./tests/test_writer_routing
 	./tests/test_kv_snapshot_tail
 	./tests/test_kv_seg_index
@@ -1025,10 +1026,10 @@ tests/test_ba_upload_retire: tests/test_ba_upload_retire.c tests/test_reclaim.c 
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
 
 tests/test_iostats_snapshot: tests/test_iostats_snapshot.c src/server/iostats.c src/server/server_internal.h
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/server/iostats.c
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/server/iostats.c -lpthread
 
-tests/test_writer_routing: tests/test_writer_routing.c src/server/writer.c src/server/server_internal.h
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< -lpthread
+tests/test_writer_routing: tests/test_writer_routing.c src/server/writer.c src/server/server_internal.h src/common/metrics.c
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/common/metrics.c -lpthread
 
 tests: $(TEST_BINS)
 
@@ -1538,3 +1539,5 @@ src/common/rdma.o tests/test_tcp_counts: src/common/tcp_counts.h
 # Real TCP caller for the read-proof shutdown gate; inherit sanitizer flags.
 tests/test_read_proof_shutdown_client: tests/live/read_proof_shutdown_client.c $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
+$(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS): include/efs/metrics.h

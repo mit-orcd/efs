@@ -1,3 +1,4 @@
+#include "efs/metrics.h"
 #include "server_internal.h"
 #include "efs/checksum.h"
 #include <errno.h>
@@ -190,6 +191,7 @@ static uint32_t pick_write_path(struct writer_job *job, int existing)
 
 static int run_job(struct writer_job *job)
 {
+    EFS_METRIC_SCOPE(EM_WRITER_RUN);
     int rc = EFS_OK;
     if (job->measure) job->started_us = efs_iostats_now_us();
     int saved_zero = efs_tls_write_known_zero;
@@ -214,7 +216,7 @@ static int run_job(struct writer_job *job)
     efs_tls_retire_mark = job->retire_mark;
 
     {
-        uint64_t io_t0 = efs_iostats_now_us();
+        uint64_t io_t0 = efs_iostats_measure_us();
         switch (job->op) {
         case WRITER_OP_FRAGMENT_WITH_SUM:
             if (job->checksum)
@@ -233,7 +235,7 @@ static int run_job(struct writer_job *job)
             break;
         }
         efs_iostats_add(EFS_IOSTAT_DISK_WRITE, job->data_len,
-                        efs_iostats_now_us() - io_t0, rc != EFS_OK);
+                        efs_iostats_measure_us() - io_t0, rc != EFS_OK);
     }
     if (job->measure) job->finished_us = efs_iostats_now_us();
     efs_tls_path_used = efs_tls_write_root;
@@ -451,6 +453,7 @@ static int submit_and_wait_inner(struct writer_job *job)
 
 static int submit_and_wait(struct writer_job *job)
 {
+    EFS_METRIC_SCOPE(EM_WRITER_WAIT);
     job->measure = g_stats_enabled;
     if (!job->measure) return submit_and_wait_inner(job);
     job->submitted_us = efs_iostats_now_us();

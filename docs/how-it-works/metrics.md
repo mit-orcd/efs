@@ -1,0 +1,129 @@
+# Phase metrics
+
+Branch `devel-metrics` adds process-local phase metrics for diagnosing where
+filesystem time goes. These are **inclusive aggregate observations**, not a
+cross-host distributed trace or an application durability oracle. They never
+change admission, retries, synchronization, quorum or deadlines.
+
+## Enable and collect
+
+Set these independently for each daemon and FUSE process before startup:
+
+```sh
+EFS_METRICS=sampled EFS_IO_STATS=counters \
+EFS_METRICS_PATH=/tmp/efs-node1-metrics.json ./efsd ...
+```
+
+Use a distinct **new** file for every process/run. Existing paths are refused,
+including symlinks; parent directories must exist. Files are private0600. The
+optional reporter rewrites one bounded JSON snapshot (under16KiB), once per
+second, on a separate thread. It does not fsync or append an ever-growing log.
+No reporter or file is created without a path. Missing/stale files are not
+zero-work evidence. A process crash can leave an incomplete snapshot; retry a
+concurrent parse and retain selected snapshots outside the live file for history.
+The file is monitoring state, not durable evidence or an acceptance receipt.
+
+```sh
+python3 scripts/metrics_report.py /tmp/efs-node1-metrics.json
+python3 scripts/metrics_report.py later.json --before earlier.json --json
+```
+
+Interval comparison refuses different process identities/configurations,
+non-increasing timestamps and inconsistent/reset counters. Take copies with a
+successful JSON parse, not an assumed atomic filesystem read. Output includes
+PID, process-start monotonic time, observation time, collection mode, sample
+cadence and thread-capacity loss. These fields distinguish local restarts;
+never compare monotonic timestamps between machines.
+
+| Setting | Cost and meaning |
+| --- | --- |
+| `EFS_METRICS=off` (default) | No phase clocks, registration, allocation, histogram updates or reporter. Only disabled begin/end branches remain. |
+| `EFS_METRICS=counters` | Completion counts only; no per-operation phase clocks or histograms. |
+| `EFS_METRICS=sampled` | Counts all completed scopes; times first and every64th invocation of each stage per thread. Two clock reads per sampled scope. |
+| `EFS_METRICS=full` | Times every scope and fills histograms; explicitly opt-in diagnosis. |
+| `EFS_IO_STATS=full` (existing default) | Existing I/O counts, bytes, errors and timing, now merged in local batches. |
+| `EFS_IO_STATS=counters` | I/O counts, bytes, errors; no I/O measurement clocks. Latency fields are unavailable/zero, not evidence of zero latency. |
+| `EFS_IO_STATS=off` | Disable those I/O measurements and updates. Functional scheduling/GC clocks remain active. |
+
+Modes are startup-only. Invalid values refuse daemon/FUSE startup. For a low-cost
+production profile use phase `counters` (or `off`) and I/O `counters`. Existing
+legacy `EFS_RPC_PROF`, `EFS_WRITE_PROF`, `EFS_READ_PROF`, `EFS_BATCH_OBS`, debug,
+trace, `--perf` and `--strace` controls remain independent, normally disabled.
+Do not enable those while assuming the new phase mode disables them. The
+[settings inventory](settings.md#observability-and-trace-efsd-efs-fuse) lists them.
+This change does not claim to eliminate every diagnostic clock or shared
+counter in EFS; protocol/admission accounting is not disabled as if it were
+optional telemetry.
+
+## Follow the latency
+
+| Stage | Boundary and interpretation |
+| --- | --- |
+| `fuse.read`, `fuse.write`, `fuse.fsync` | FUSE callback entry through reply/return, including refusals. Includes nested client work; excludes kernel queueing before callback and requests served from kernel cache. |
+| `client.read`, `client.write`, `client.flush` | Named client library read/write and per-inode dcache flush. A write completion is not necessarily durable. Zero-copy reads can bypass `client.read`. |
+| `client.metadata_rpc` | Shard RPC including its retries and receipt-resolution continuation. Does not cover every data-plane or dual-voter RPC. |
+| `client.rpc_pool` | Connection/route acquisition on each shard attempt. |
+| `client.rpc_send` | Send attempt (including failed/no-connection attempts). |
+| `client.rpc_reply_wait` | Receive wait: server work plus transport/scheduling, not network latency alone. |
+| `server.writer_submit` | Admission, queue, execution and resumption, inclusive. |
+| `server.writer_run` | Actual writer job execution; nested within submit across worker threads. |
+| `server.propose` | Leader proposal path including its local synchronization/waits. |
+| `server.verdict_wait` | Wait for the applied operation verdict. |
+| `raft.log_sync` | Log synchronization helper, including coalescing waits and already-durable skips; not a syscall-only fsync duration. |
+| `server.apply` | State-machine apply callback. |
+
+Start with FUSE distributions. Large metadata reply waits direct investigation
+to server propose/verdict/apply/log-sync distributions; large pool time points
+to connection/route acquisition. Writer submit and run identify storage-side
+pressure but their independent aggregates cannot be subtracted to establish
+exact queue time. Compare contemporaneous activity and distributions on each
+process. **Do not sum these stages, subtract their percentiles, subtract
+cross-host timestamps or claim a request-level causal link.**
+
+## Collection contract and cost
+
+Each participating thread owns ordinary local counters. Phase publication uses
+atomic stores into its own cache-aligned slot after64 completions, only for dirty
+stages. No global atomic increment, metric mutex, allocation, formatting or sink
+I/O occurs on the steady-state phase recording path. Registration takes a
+registry lock once per thread. Fixed64 live slots occupy less than1MiB; excess
+threads stop collecting and increment `unavailable_threads` once per rejected
+thread. They never block application work waiting for a slot. Thread exit merges
+exact totals and releases the slot. A snapshot locks only registry membership
+and reads atomic published fields; concurrent publication can be approximate.
+
+Live workers can have up to63 unpublished completions each. Quiet tails remain
+local until another batch, an explicit owning-thread flush or thread exit. This
+lag is declared, not presented as exact immediate totals. Final snapshots are
+not guaranteed on process shutdown/crash. Counts cover completed scopes,
+including error returns; cancellation/abrupt exit can leave incomplete scopes.
+
+I/O statistics similarly use64-completion thread-local batches, with one small
+allocation per worker, exit flushing and a direct atomic fallback on allocation
+failure. Their global last64 latency ring now reflects publication order, not
+strict completion order. It was already approximate; it is not an SLO histogram.
+No new delay, sleep, application lock or I/O barrier is added to recording.
+
+The phase32-bin logarithmic histogram reports sampled mean and p95 upper bounds.
+Bucket0 is zero microseconds; bucket i covers2^(i-1)..2^i-1 microseconds. The last
+bucket is open-ended and reported unknown/overflow. Systematic1/64 sampling may
+alias periodic work and miss rare stalls; these are not unbiased/full-population
+SLO percentiles. A slow sink stalls only the optional reporter, not workers;
+there is no unbounded event queue. The shared filesystem/device can still incur
+reporter I/O load: measurements are not literally free.
+
+## Validation
+
+- `python3 tests/test_metrics.py`: modes, clock-free disabled/count paths,
+  concurrent snapshots, thread retirement/reuse, capacity loss, errno, report
+  identity/reset refusal, bounded private output and existing-file refusal;
+  I/O batch exact exit totals and timing-off without disabling scheduling clocks.
+- `tests/measure/metrics_overhead.c`: collector-only1/4-thread timing probe, not
+  filesystem throughput acceptance. Build with the real `src/common/metrics.c`.
+- `python3 tests/live/metrics_smoke.py --output NEW_DIRECTORY --mode sampled`:
+  three private normal TCP/O_DIRECT members, two FUSE clients,128 fsynced files
+  and independent exact reads, visible client/server phases and checked cleanup.
+  Requires Linux/FUSE and built binaries; retains stores/logs. `counters` and
+  `off` check production configurations with the same workload.
+
+Status and exact retained evidence: [metrics implementation](../status/2026-11/metrics-20261113.md).

@@ -18,6 +18,10 @@ living documents stay here, including the dated
 
 ## Current
 
+`devel-metrics`: bounded thread-local phase metrics and batched I/O statistics;
+[implementation and validation](2026-11/metrics-20261113.md),
+[operator guide](../how-it-works/metrics.md). No distributed-trace or throughput acceptance claim.
+
 One row per active effort; the linked page states the exact source, verdict, remaining failures, active run and next action.
 
 | Effort | Verdict | State page |
