@@ -53,7 +53,7 @@ try:
     log = m.text()
     print(f'moves={moved} ops={ops[0]} ops/s={ops[0] / DUR:.1f} errors={len(errs)} {errs[:5]} '
           f'early_exits={log.count("put-early-exit")} put-window={log.count("stage=put-window")} '
-          f'down-marks={log.count("node-dial-down") + log.count("node-waiter-cut")} degraded={degraded(log)}', flush=True)
+          f'down-marks={log.count("node-waiter-cut")} degraded={degraded(log)}', flush=True)
 finally:
     c.stop_all()
     subprocess.run(['rm', '-rf', str(work)])
