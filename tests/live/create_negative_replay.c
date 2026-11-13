@@ -69,8 +69,8 @@ int main(int argc, char **argv)
         assert(call(EFS_MSG_INODE_CREATE, &create, sizeof(create), 2).status == EFS_INODE_RPC_EXIST);
         struct efs_msg_inode_reply replay = call(EFS_MSG_INODE_CREATE, &create, sizeof(create), 4);
         assert(replay.status == EFS_INODE_RPC_OK && replay.inode.ino == replacement.inode.ino);
-        unlink.victim = (struct efs_victim){.ino = replay.inode.ino, .generation = replay.inode.generation,
-            .revision = replay.inode.revision, .size = replay.inode.size, .nlink = replay.inode.nlink};
+        unlink.victim = (struct efs_victim){.ino = replacement.inode.ino, .generation = replacement.inode.generation,
+            .revision = replacement.inode.revision, .size = replacement.inode.size, .nlink = replacement.inode.nlink};
         assert(call(EFS_MSG_INODE_UNLINK, &unlink, sizeof(unlink), 5).status == EFS_INODE_RPC_OK);
     }
     puts("CREATE original EEXIST identity retained PASS");
