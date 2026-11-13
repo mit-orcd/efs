@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K133: where the store bytes go while clients stay mounted](ledger/20261113-007-k133-store-growth.md): **Nov 13 (Task GB): investigation and design note, no product code; K133 stays OPEN, blocks alpha: yes**
 - [Wave 91 merge](ledger/20261113-004-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `8c52e5ee5`)**
 - [Wave 90 merge](ledger/20261113-001-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `79e13ecfd`; work of Nov 12)**
 - [Wave 89 merge](ledger/20261112-036-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (gate at `030dcd4b5`)**
