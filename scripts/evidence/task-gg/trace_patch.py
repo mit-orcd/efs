@@ -140,6 +140,12 @@ def wr(s):
         TR("flush-fail stage=put-window");
         fprintf(stderr, "dcache-flush-fail ino=%llu stage=put-window rc=%d\\n",
                 (unsigned long long)ino, w);''')
+    # round 8: every attempt of the fragment PUT, and every connection checkout inside it
+    s = rep(s, '        rc = put_fragments_parallel_once(ticket, fragments, failed, acked, quota, seq, epoch, pos);\n',
+            '        TR("put-attempt-begin attempt=%d", attempt);\n        rc = put_fragments_parallel_once(ticket, fragments, failed, acked, quota, seq, epoch, pos);\n'
+            '        TR("put-attempt-end attempt=%d rc=%d failed=%d,%d,%d acked=%d,%d,%d quota=%d,%d,%d", attempt, rc, failed[0], failed[1], failed[2], acked[0], acked[1], acked[2], quota[0], quota[1], quota[2]);\n')
+    s = rep(s, '        conns[i] = efs_client_conn_get(nodes[i]);\n',
+            '        TR("checkout-begin node=%u", (unsigned)nodes[i]);\n        conns[i] = efs_client_conn_get(nodes[i]);\n        TR("checkout-end node=%u conn=%d", (unsigned)nodes[i], conns[i] != NULL);\n')
     # REPORT run wrapper and slot wait
     a = 'static int report_dirty_ino_run(efs_ino_t only_ino, int sync,\n                               uint64_t completion_deadline, int *resolved_stale)'
     i = s.index(a)
