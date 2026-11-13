@@ -3335,7 +3335,6 @@ static int apply_txn_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         memcpy(t.bytes, cmd + 1, 16);
         shard = rd32be(cmd + 17);
         rc = efs_txn_drop(h->kv, &t, shard);
-        host_park_wake(); /* K128: a dropped transaction's intents are gone too */
         break;
     default:
         return EFS_ERR_UNSUPPORTED;
