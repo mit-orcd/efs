@@ -168,6 +168,70 @@ Writer beside a tight truncate loop (10 s fixed, 3 rounds): on both trees the wr
 
 **Not verified / limits.** Stage 4 and the unflushed case are not built. The latency numbers are from a loaded host. Assumption (b) has no daemon test with a real duplicate entry. The full list of runs is in the ledger entry `20261113-016`.
 
+## Guard, stage 4 (UNLINK) (Task GA, Nov 13; same branch, on top of the stage 4 design commit)
+
+UNLINK is built on both paths; RENAME is a later round and its body is untouched. Commits `131fb8dff` (both unlink paths, guarded DECIDE, duplicate-entry hooks and test), `6fd62f5bd` (mutants, `unlink_cost.py`), `e9b0bf8bd` (a 16-byte row digest instead of the 128-byte row, see the p95 below), `827cd7400` (reads only the entry's own group, dup test wired), `781457398` (settings.md). Nothing merged, nothing pushed, no K row changed.
+
+**What it does.**
+- *Single-entry unlink* (a one-link regular file whose inode, dentry and parent row share one group): the handler captures (`host_ug_capture`: the inode row digest and the own-group lane seqs, `efs_meta_capture_lane_pins`) before the K126 victim compare, pins the other group's lanes with the exact-value PREPARE batch if there are any (`host_ug_pin`, the txid searched until its coordinator is the inode's shard), and proposes ONE entry `UNLINK_GUARD` (`[97][glen:2][ino:8][guard]` + the complete UNLINK command). Its apply (`efs_meta_apply_unlink_guarded`) compares and, in the same `meta_write_batch` as the unlink, writes the COMMIT decision row. A mismatch writes no effect and the ABORT decision, and answers STALE (K126's MOVED, the client refreshes). The pins are resolved after the entry (COMMIT when it applied, ABORT decided first when it did not).
+- *Transaction path* (hard links excepted, below): `host_unlink_txn` is unchanged up to the DECIDE; the pins are extra participants of its PREPARE batch, and its DECIDE is the new command `DECIDE_GUARD` (`[98][ino:8][guard]`), applied by `efs_meta_apply_decide_guarded`: the decision row, else the compare, then COMMIT; STALE decides ABORT. The existing DECIDE is unchanged and still serves create, mkdir, link, expiry and rename.
+- Both new commands are in the `EFS_MD_CMD_APPLIED` registry, the dispatcher, the ring-only verdict list and the leader-admission exemption (`tests/test_submit_unknown_tag.py` passes: dispatcher and registry agree). A decision row is idempotent: a copy of an entry whose transaction is decided COMMIT replays, ABORT answers STALE, a reclaimed one answers STALE (never re-minted).
+- Not guarded, identity compare (K126) only, as the design said: a hard-linked file (nlink > 1), a directory, an expiry. The remaining window there is the same as before this round.
+
+**Keys the guarded applies read, and who owns them (K136 rule).** Group G = the group of the victim inode's shard. Every key is read after the check that proves it is G's; nothing member-local is read.
+
+| apply | read (file:line) | key | owner group |
+|---|---|---|---|
+| `UNLINK_GUARD` | `namespace.c:158` parent row | inode row of `parent`, shard `psh` | G (checked at 156: `group(psh) == group(ish)`, before the read) |
+| | `namespace.c:176` `opid_probe` (only with an op id) | window row, shard `dsh` | G (checked at 162: `group(dsh) == group(ish)`, before any use) |
+| | `namespace.c:185` `efs_meta_apply_lookup` | the dentry at `dsh` (and, SPLITTING, the local key at `psh`, checked together with the hashed shard) | G |
+| | `namespace.c:189` `get_inode(gino)` | victim row, only after the dentry names `gino` (`namespace.c:186`), else STALE with no read | G (`gino`'s shard is the inode shard the checks used) |
+| | `namespace.c:265` `efs_meta_pin_compare` (`pins.c:77`) | the inode row again, and the lane rows of `own_mask` (G's lanes only; the other group's lanes are in no mask) | G |
+| | `namespace.c:269, 274` decision get/item | the decision row, coordinator shard = the inode's shard | G |
+| | `namespace.c:293` `efs_txn_key_busy(k_loc)`, `:298` `(k_hash)` | intent state of the dentry keys | G; the `k_hash` probe is skipped for a guarded entry in a LOCAL directory, where that key's shard can be the other group's |
+| | `namespace.c:333` lease scan, `:342` busy probe of the inode key, `:367` xattr row, `:414` directory lane row (non-LOCAL parent), `:440` dentry sequence | shards `ish`, `dsh` | G |
+| `DECIDE_GUARD` | `pins.c:205` decision get | decision row, coordinator = inode shard (checked at `pins.c:203`) | G |
+| | `pins.c:210` compare | inode row and own-group lane rows | G |
+| | `pins.c:207, 216` decide | writes the decision row on the coordinator shard | G |
+
+Hashed directories: a guarded single entry is refused (INVAL, nothing read past the check) unless the parent row, the dentry shard (and the hashed shard while SPLITTING) and the victim inode are one group, so each entry's apply reads only its own group; a file whose parent or dentry sits in the other group takes the transaction path (guarded DECIDE), whose apply reads only the coordinator's keys. Unit cases: `test_k121_unlink_guard` case 5 (a hashed directory with the dentry in the other group than the parent; a file whose dentry migrated to the other group's hashed shard).
+
+**The `efs_txn_key_busy` probe (K136 site S2).** `unlink_batch` (`namespace.c:293-298`) and `rmdir_op` (`readdir.c:641`) probe `k_hash`, the hashed dentry key, with `efs_txn_key_busy`. In a LOCAL directory that key is not a row of the directory and its shard can be the other group's. The single-entry path goes through `unlink_batch`, so it would have gone through that probe; a guarded entry now skips the probe in a LOCAL directory (`namespace.c:296-298`) and reads it only where it is the entry's own key (HASHED, SPLITTING: then in G by the check above). The unguarded callers of `unlink_batch` (the old single entry for a hard link, expiry) and `rmdir_op` still have the probe: not touched here. The transaction path's apply does not go through it. The new code does not copy the pattern.
+
+**One-chunk p95 (+0.3 to 0.5 ms), cause and fix.** Cause: the size of the entry. Measured in a daemon built with timers (intel1, branch against devel): the capture costs 2 to 5 µs (p50), 7 to 20 µs (p95); the apply (`efs_meta_apply_truncate_guarded` against `efs_meta_apply_truncate_checked`) 4 to 12 µs on both trees; everything before the proposal is the same. What grew was the propose-and-wait phase: padding devel's truncate entry with 160 unused bytes (about the size the guard added, 145 bytes: the 128-byte inode row, 1 + 8 + 8) reproduced the p95 (devel padded 3.37, 3.55, 3.51, 3.50 ms against unpadded 3.62, 3.03, 2.93, 2.99 in four alternating pairs), and 40 bytes did not (2.92, 3.00, 3.01, 3.04 against 3.19, 2.93, 2.91, 2.94). Fix: the guard carries a 16-byte digest of the captured row (first 16 bytes of BLAKE3) instead of the row (`EFS_META_PIN_DIGEST`, `pins.c`); the guard is 33 bytes (+ 8 per own-group lane) instead of 145, and the apply compares digests. Result below; the reason an entry over some size costs a quarter of a millisecond at p95 was not found (the Raft and WAL path was not read for a size threshold). The same entry is what the unlink carries.
+
+**Timing** (intel1, 8 cores; **load 2.6 to 7.5 during the runs**, others' work on the host, never under 2; each tree measured in the same alternating sequence, three runs each; baseline = `96c608276`, the commit the branch was cut from, so the only difference is this branch's code; `unlink_cost.py`: 150 files per case after 5 warm-up, built outside the timing, `os.unlink` through the mount; loopback 3 members, TCP, leaders node 3; `truncate_cost.py` for the truncate).
+
+| case | base p50 / p95 ms, unlinks per s | branch p50 / p95 ms, unlinks per s |
+|---|---|---|
+| unlink, 1 chunk, one link (lane 0 only: all in the inode's group) | 2.43 to 2.57 / 3.28 to 3.68, 360 to 412 | 2.50 to 2.70 / 3.56 to 3.75, 357 to 389 |
+| unlink, 8 lanes, one link | 2.89 to 2.97 / 3.65 to 6.15, 323 to 343 | 6.97 to 7.07 / 9.49 to 10.73, 129 to 132 |
+| unlink, 64 lanes, one link | 3.08 to 3.13 / 4.04 to 6.19, 256 to 306 | 13.57 to 13.93 / 36.3 to 37.9, 55 to 59 |
+| unlink, 1 chunk, two links, in sequence after the cases above | 13.31 to 13.40 / 16.1 to 16.2, 74 | 15.9 to 20.1 / 24.0 to 24.9, 54 to 57 |
+| unlink, 8 lanes, two links, in sequence | 14.28 to 14.56 / 16.8 to 17.4, 68 to 70 | 19.6 to 21.1 / 25.3 to 26.1, 50 to 53 |
+| unlink, 1 chunk, two links, **alone in its cluster** (3 runs each, `hl.sh`) | 12.98 to 13.17 / 15.7 to 16.0, 76 | 13.07 to 13.28 / 15.7 to 16.5, 75 |
+| unlink, 8 lanes, two links, **alone** (3 runs each) | 13.07 to 13.23 / 16.0 to 16.2, 75 | 13.04 to 13.18 / 15.6 to 16.0, 75 |
+| truncate, 1 chunk (4 x 1500, p95 is the number to read) | 2.01 to 2.12 / 2.87 to 2.91 | 2.11 to 2.14 / 2.93 to 2.94 |
+
+Reading: a file whose lanes are all in the inode's group costs what devel costs (median equal within 0.1 ms, p95 within 0.1 to 0.3 ms with a run-to-run spread of the same size; the truncate p95 gap is now +0.02 to +0.08 ms against +0.2 to +0.5 before the digest). A multi-lane one-link file is 2.4 times (8 lanes) and 4.4 times (64 lanes) slower: the pin batch, the guarded DECIDE and the RESOLVE are three quorum waits instead of one, as for the truncate; the 64-lane p95 (36 to 38 ms) and max (up to 135 ms) are from the host load and the larger batches and were not isolated. A hard-linked file keeps the old path and costs the same alone; run right after the multi-lane cases on the branch it costs 3 to 7 ms more: the multi-lane unlinks leave decision rows and reap work behind that the next calls pay for (not isolated, and the base tree does the reap too: it is the guard's extra decision rows and pin resolution). Not measured: a multi-lane file with all its lanes in the inode's group other than lane 0 (the mount builds lanes from chunk indexes 0..N-1, which spread over both groups).
+
+**Duplicate entry after a leader change (assumption b), daemon level.** `tests/test_k121_dup_entry.py` (in `make test-long`, budget 10 s, 6.6 to 6.8 s solo): the fault hook `EFS_FAULT_DUP_ENTRY_FILE` (`host_fault_dup_entry`, `EFS_FAULTS` builds only) proposes an entry that was just applied a second time, unchanged, as a leader that re-sends a log tail does; `EFS_FAULT_UNLINK_TXN_FILE` makes a one-link file take the transaction path. With three loopback members: (1) a guarded truncate delivered twice applies once (the second copy is answered from the receipt), size 1,000,000 as asked, nothing pinned afterwards; (2) eight unlinks with a duplicate each, four on the single guarded entry and four on the guarded DECIDE: the file is gone once, the next name is untouched; (3) no pin stays. The duplicate is the identical entry delivered twice, not a real leader change (the test cannot make the cluster re-send a tail): the property under test is the entry's idempotence, which is what a re-send needs.
+
+**Mutants** (`scripts/evidence/k121/guard_mutants.py`, intel2): killed (stage 4): unlink compare removed, decision not in the same batch, ABORT not written, ABORT decision not honoured, parent-group check removed, dentry-group check removed, victim-named-by-the-dentry check removed (all by `test_k121_unlink_guard`), guarded DECIDE compare removed, guarded DECIDE ABORT not written (`test_k121_unlink_guard`). The group-check mutant first survived: the fixture put every file in its parent's group; two cases were added (a hashed directory whose dentry lives in the other group, and a file whose dentry migrated there). MUTANTS_DAEMON
+
+**Verification.** VERIFY
+
+**Not verified, flags.**
+- A hard-linked file, a directory and an expiry still have only the identity compare: the window K126 left.
+- `DECIDE_GUARD` compares and decides inside one serialized apply call, not literally one KV batch: the compare reads, the decision is one write of its own. No other entry of the group runs between them, and a crash between them cannot happen inside one apply, but the code differs in shape from the single-entry unlink, whose decision row is in the same batch as the unlink.
+- The duplicate is an identical entry delivered twice, not a real leader change.
+- The mount cannot build a multi-lane file with every lane in the inode's group, so the all-own-lanes multi-lane unlink was not measured.
+- The load was never under 2 on the timing host (2.6 to 7.5).
+- The reason a larger entry costs p95 time was not found; the 33-byte guard costs 0.02 to 0.08 ms at p95, inside the run-to-run spread.
+- `tests/test_k121_dirop.py unlink` passes (RESULT B) but is not wired: it observes ordering by timing; the duplicate test is the deterministic replacement.
+- `scripts/tests_for.py meta/namespace` has no catalogue row (no such subsystem in `tests/budgets.tsv`, on devel either); `meta/meta_apply` was run instead.
+- The unlink guard needs `ig == dg == pg`; a one-link file whose dentry or parent is in another group goes to the transaction path as before.
+
 ## Stage 4 design, UNLINK and RENAME (by reading only, Nov 13; nothing built)
 
 What the code does today (`host_unlink_txn`, `server_raft_host_rename_at`, `host_txn_commit`): the handler reads under ReadIndex, compares the K126 victim tuple (`host_victim_check`: ino, generation, nlink, and for a one-link regular file the revision = sum of lane seqs, and the size), then sends one PREPARE per participant shard (dentry, inode, parent, anchor, ...), then a DECIDE(COMMIT) to the coordinator group (`pack_decide`, `efs_txn_apply_decide`), then a RESOLVE per participant. The compare therefore runs once, on the member that executes the call, and the window is the time from that compare to the apply of the DECIDE (a forwarded or late-committed entry), exactly as for TRUNCATE.
