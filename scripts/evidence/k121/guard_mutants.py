@@ -14,13 +14,16 @@ root = Path(__file__).resolve().parents[3]
 APPEND = 'src/meta/meta_apply/append.c'
 PINS = 'src/meta/meta_apply/pins.c'
 TXN = 'src/meta/txn.c'
+NS = 'src/meta/meta_apply/namespace.c'
 HOST = 'src/server/raft_host.c'
 MA = ('tests/test_meta_apply', ['./tests/test_meta_apply', 'test_k121_guard'])
+UG = ('tests/test_meta_apply', ['./tests/test_meta_apply', 'test_k121_unlink_guard'])
 MW = ('tests/test_meta_apply', ['./tests/test_meta_apply', 'test_k121_window_open'])
 TX = ('tests/test_txn', ['./tests/test_txn', 'test_decision_item'])
 PR = ('tests/faults/efsd', ['python3', 'tests/test_k121_pin_recovery.py'])
 LT = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_truncate.py', 'slow'])
 FW = ('tests/faults/efsd', ['python3', 'tests/test_k121_fwd.py'])
+DU = ('tests/faults/efsd', ['python3', 'tests/test_k121_dup_entry.py'])
 
 # name, file, old, new, (make target, test command), what kills it
 MUTANTS = [
@@ -49,11 +52,36 @@ MUTANTS = [
      "    val[n++] = (uint8_t)decision;\n    val[n++] = parts ? parts->n : 0;\n    for (i = 0; parts && i < parts->n; i++) {\n        efs_store_be32(val + n, parts->shard[i]);\n        n += 4;\n    }\n    *it =",
      "    val[n++] = (uint8_t)(decision == EFS_TXN_COMMIT ? EFS_TXN_ABORT : decision);\n    val[n++] = parts ? parts->n : 0;\n    for (i = 0; parts && i < parts->n; i++) {\n        efs_store_be32(val + n, parts->shard[i]);\n        n += 4;\n    }\n    *it =",
      TX, 'test_txn test_decision_item'),
+    ('unlink-compare-removed', NS,
+     "        rc = efs_meta_pin_compare(kv, row.ino, &guard->cmp);\n        if (rc != EFS_OK)\n            return rc;\n", "", UG,
+     'test_k121_unlink_guard: row bytes and lane seq mismatch cases'),
+    ('unlink-decision-not-in-the-same-batch', NS,
+     "        it[n++] = dec_item;\n", "", UG,
+     'test_k121_unlink_guard: COMMIT decision row written with the effect'),
+    ('unlink-abort-not-written', NS,
+     "        int drc = efs_txn_decide_parts(kv, efs_kv_inode_shard(ino), &g->txid, &g->parts,\n                                       EFS_TXN_ABORT);",
+     "        int drc = EFS_OK;", UG, 'test_k121_unlink_guard: a mismatch writes the ABORT decision'),
+    ('unlink-group-check-removed', NS,
+     "        if (efs_raft_shard_group(ish) != efs_raft_shard_group(dsh) ||\n            efs_raft_shard_group(psh) != efs_raft_shard_group(dsh) || row.nlink != 1)\n            return EFS_ERR_INVAL;\n", "", UG,
+     'test_k121_unlink_guard: an entry whose inode, dentry and parent are not one group is refused'),
+    ('unlink-abort-decision-not-honoured', NS,
+     "                return have_dec == EFS_TXN_ABORT ? EFS_ERR_STALE : EFS_OK;", "                return EFS_OK;", UG,
+     'test_k121_unlink_guard: an ABORT decided before the entry applies stops it'),
+    ('decide-compare-removed', PINS,
+     "    rc = efs_meta_pin_compare(kv, ino, &g->cmp);\n    if (rc == EFS_OK)\n        return efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT);",
+     "    return efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT);", UG,
+     'test_k121_unlink_guard: guarded DECIDE on a moved state decides ABORT'),
+    ('decide-abort-not-written', PINS,
+     "        int drc = efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_ABORT);\n\n        return drc == EFS_OK ? EFS_ERR_STALE : drc;",
+     "        return EFS_ERR_STALE;", UG, 'test_k121_unlink_guard: guarded DECIDE mismatch writes the ABORT decision'),
 ]
 DAEMON = [
     ('pins-not-prepared', HOST,
      "                rc = host_mtime_prepare(&pctx, &txid, &plan->parts, &plan->pins[i]);",
      "                rc = EFS_OK;", PR, 'test_k121_pin_recovery: no standing pin, no recovery line'),
+    ('unlink-pins-not-prepared', HOST,
+     "        rc = host_mtime_prepare(&pctx, &u->txid, &u->guard.parts, &u->plan->pins[i]);",
+     "        rc = EFS_OK;", DU, 'test_k121_dup_entry: the entry then compares a lane nobody pinned (reported; see the page)'),
     ('guarded-apply-compare-removed', PINS,
      "    if (memcmp(now, cmp->row, INO_VAL))\n        return EFS_ERR_STALE;\n", "", FW,
      'test_k121_fwd (reported, not required: the epoch/base-size check at apply may still refuse)'),
