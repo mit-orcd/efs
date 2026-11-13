@@ -251,14 +251,18 @@ Historical October 22 legend (retained):
 | K125 | fsync in a member outage is EIO although the missing slot was rebuilt | durability proof / fsync availability across member restarts | OPEN | no | [K125](k/K125.md) |
 | K126 | An UNLINK or RENAME the caller gave up on is applied later | client, metadata / late execution after a failed retry | OPEN | yes | [K126](k/K126.md) |
 | K127 | A dirty member at the image's own index is not repaired by that image | server / Raft snapshot import, failed state | OPEN | no | [K127](k/K127.md) |
-| K128 | utimens on a file under write returns EIO and stalls the writer | metadata / transaction under concurrent publication | OPEN | yes | [K128](k/K128.md) |
+| K128 | utimens on a file under write returns EIO and stalls the writer | metadata / transaction under concurrent publication | FIXED | yes | [K128](k/K128.md) |
 | K129 | An idle appender with its file open makes other clients' appends fail | client, metadata / append reservation across clients | OPEN | yes | [K129](k/K129.md) |
 | K130 | A whole-chunk rewrite after a small write of the chunk fails fsync | client, metadata / publication of a rewrite over a span | FIXED | yes | [K130](k/K130.md) |
 | K131 | open() fails ENOENT while another mount renames over the name | client, namespace / rename atomicity across mounts | OPEN | yes | [K131](k/K131.md) |
 | K132 | A session's own append and REPORT transactions block each other | server, metadata / transaction intents on the session row | FIXED | yes | [K132](k/K132.md) |
 | K133 | Stores grow without bound while mounted clients rewrite one chunk | server, storage / collection of rejected and replaced objects | OPEN | yes | [K133](k/K133.md) |
+| K134 | A writer is starved beside a continuous utimens loop on its file | client, metadata / fairness between a publication and a metadata transaction | OPEN | no | [K134](k/K134.md) |
+| K135 | A refused full-chunk PUT leaves its cache entry clean, never retried | client, data safety / write-back cache | FIXED | yes | [K135](k/K135.md) |
+| K136 | An apply reads the other Raft group: members diverge at one index | server, metadata / replicated state machine determinism | OPEN | yes | [K136](k/K136.md) |
+| K137 | Two mounts appending to shared files stall and fail with EIO | client, metadata / append reservation between two sessions | OPEN | yes | [K137](k/K137.md) |
 
-Current counts: 50 FIXED / 21 VERIFIED / 40 VERIFY / 3 CLOSED / 4 DECIDED / 15 OPEN (133 rows).
+Current counts: 52 FIXED / 21 VERIFIED / 40 VERIFY / 3 CLOSED / 4 DECIDED / 17 OPEN (137 rows).
 <!-- K-REGISTER:END -->
 
 

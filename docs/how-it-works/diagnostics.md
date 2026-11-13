@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 106 diagnostic keys in 270 (key, function) rows, 29 error codes; 378 `fprintf(stderr` calls carry no key and are not listed.
+Found: 107 diagnostic keys in 271 (key, function) rows, 29 error codes; 378 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -272,6 +272,7 @@ Found: 106 diagnostic keys in 270 (key, function) rows, 29 error codes; 378 `fpr
 | `rdma-trace` | `src/server/handler.c` | `server_handle_conn` | `server/handler` |
 | `read-fragments` | `src/client/read.c` | `efs_client_decode_placed_chunk_attempts` | `client/read` |
 | `read-prof` | `src/server/raft_host.c` | `read_prof_tick` | `server/raft_host` |
+| `read-proof` | `src/server/read_proof.c` | `read_proof_fault_hold` | `server/read_proof` |
 | `readdir-trace` | `src/common/protocol.c` | `efs_readdir_trace` | `common/protocol` |
 | `rebuild-put` | `src/server/put_upload.c` | `server_rebuild_put_parts` | `server/put_upload` |
 | `reply-buffer` | `src/client/reply_buffers.h` | `reply_buffers_event` | `client/reply_buffers` |

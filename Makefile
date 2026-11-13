@@ -472,7 +472,7 @@ all: $(LIB) efsd efs-fuse efs-bench efs-mgmt tests
 # helpers built with extra flags). They are real prerequisites of test and
 # test-long, never built inside a recipe, so test-long works on its own and a
 # parallel make cannot start a test before its binary exists.
-TEST_SPECIAL_BINS = tests/faults/efsd tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/nodirect_fs tests/test_put_storage_fence tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
+TEST_SPECIAL_BINS = tests/test_read_proof_shutdown_client tests/faults/efsd tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/nodirect_fs tests/test_put_storage_fence tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
 
 # blake3-bench always relinks so a stale binary cannot linger after CPU changes.
 FORCE:
@@ -823,6 +823,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_append_cleanup
 	./tests/test_append_interleave
 	python3 tests/test_append_prepare_batch.py
+	python3 tests/test_mtime_prepare_batch.py
 	python3 tests/test_meta_cmd_namespace.py
 	python3 tests/test_submit_unknown_tag.py
 	python3 tests/test_append_catchup_host.py
@@ -845,6 +846,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_shared_primitives
 	python3 tests/test_txn_apply_retry.py
 	python3 tests/test_txn_batch_apply.py
+	python3 tests/test_txn_batch_mixed.py
 	python3 tests/test_publication_persistence.py
 	python3 tests/test_follower_read_redirect.py
 	python3 tests/test_query_snapshot_failover.py
@@ -1065,8 +1067,8 @@ tests/test_group_view: tests/test_group_view.c src/server/group_view.c src/serve
 
 # Task V4: the real read-proof owner and group view through read_proof.h; the test defines the Raft core
 # getters, the six host functions and three library calls it takes, so no $(LIB).
-tests/test_read_proof: tests/test_read_proof.c src/server/read_proof.c src/server/read_proof.h src/server/read_proof_impl.h src/server/read_proof_host.h src/server/read_index_pair_remote.h src/server/group_view.c src/server/group_view.h src/server/group_view_impl.h
-	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -o $@ $< src/server/read_proof.c src/server/group_view.c $(LDFLAGS)
+tests/test_read_proof: tests/test_read_proof.c tests/read_proof_wait_probe.h src/server/read_proof.c src/server/read_proof.h src/server/read_proof_impl.h src/server/read_proof_host.h src/server/read_index_pair_remote.h src/server/group_view.c src/server/group_view.h src/server/group_view_impl.h
+	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -include tests/read_proof_wait_probe.h -o $@ $< src/server/read_proof.c src/server/group_view.c $(LDFLAGS)
 
 # K88 Task DK: the slot-less library writer on real daemons (test_k88_chunk_hints_live.py).
 tests/test_k88_chunk_hints: tests/test_k88_chunk_hints.c $(LIB)
@@ -1372,6 +1374,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k126_victim.py
 	python3 tests/test_k126_client_refresh.py unlink
 	python3 tests/test_k126_client_refresh.py rename
+	python3 tests/test_k128_utimens_writer.py
 	python3 tests/test_k114_read_sites_live.py getchunks
 	python3 tests/test_k114_read_sites_live.py query
 	python3 tests/test_k114_read_sites_live.py mkdir
@@ -1402,6 +1405,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_query_first_catalog.py
 	python3 tests/test_client_processes.py
 	python3 tests/test_shutdown_stuck_worker.py
+	python3 tests/test_read_proof_shutdown.py
 	python3 tests/test_k36_recovery.py
 	python3 tests/test_k110_barrier_history.py
 	python3 tests/test_expiry_policy_live.py
@@ -1537,3 +1541,7 @@ src/kv/kv_mem.o src/kv/kv_snap.o src/kv/kv_lsm.o src/kv/kv_compact.o src/kv/kv_s
 
 # FIN accounting is shared by RDMA diagnostics and the real-socket regression.
 src/common/rdma.o tests/test_tcp_counts: src/common/tcp_counts.h
+
+# Real TCP caller for the read-proof shutdown gate; inherit sanitizer flags.
+tests/test_read_proof_shutdown_client: tests/live/read_proof_shutdown_client.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)

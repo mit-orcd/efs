@@ -1659,7 +1659,7 @@ One row per active effort; the linked page states the exact source, verdict, rem
 | Alpha 1.0 known defects | OPEN. Current counts, blocking flags and owed gates live in the generated register; do not duplicate them here. | [K register](../status/alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope), [row format](../status/k/README.md) |
 | W123 crash recovery | Not accepted. The last recorded runtime and performance evidence is dated; it is not a live process inventory. Standalone ports do not qualify or merge the whole feature. | [W123 state and dated checkpoint](../status/w123-current.md) |
 | W172 apply-abort counter ownership | Abort fix and clean-source Linux `test-all` PASS on `babf0ec0f` (48m51s); distinct-host/RDMA NOTRUN. | [Trial and failure evidence](../status/2026-11/apply-abort-ownership-20261112.md) |
-| W171 less context per change | In progress. PUT-window, group-view and read-proof owners are extracted; all three focused tasks and clean-source Linux `test-all` pass within recorded host limits. PUT completion is simplified; reader trials remain mixed. | [Structure plan](../status/2026-11/structure-plan-20261102.md), [reader trials](../status/2026-11/reader-trials-20261111.md), [read-proof owner](../status/2026-11/read-proof-ownership-20261111.md), [three-task validation](../status/2026-11/structure-validation-20261112.md) |
+| W171 less context per change | In progress. Latest full-source `b3dadd800` failed a stale settings-header gate, fixed in `31d9f8201`; the long branch was then stopped for the new host limit, so full requalification remains owed. Real read-proof daemon shutdown schedules pass on Linux with ASan/UBSan and TSan ([evidence](../status/2026-11/read-proof-live-shutdown-20261113.md)); clean-source Linux `test-all` PASS on `000aa73c6` with explicit RDMA/script skips; PUT settlement race tests now link the real owner ([transfer evidence](../status/2026-11/put-report-transfer-20261113.md)). PUT-window, group-view and read-proof owners are extracted; all three focused tasks and clean-source Linux `test-all` pass within recorded host limits. PUT completion is simplified; reader trials remain mixed. | [Structure plan](../status/2026-11/structure-plan-20261102.md), [reader trials](../status/2026-11/reader-trials-20261111.md), [read-proof owner](../status/2026-11/read-proof-ownership-20261111.md), [three-task validation](../status/2026-11/structure-validation-20261112.md) |
 
 ### Maintaining this index
 
@@ -1883,6 +1883,10 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+### D55 — W123 recovery feature stays deferred past alpha (user, Nov 13)
+
+After a read-only survey of `devel-w123-recovery` at `1dac0bf89` (the branch now claims its private TCP throughput gate passes at minus 8.8 and minus 7.8 percent against the limit of minus 10; its own claim, on the retired fcstor hosts, on devel as of wave 86), asked "Should the W123 recovery feature stay deferred past alpha (D40)?", the user answered "Keep deferred". D40 stands. Reasons on the devel side: Stage 1 has open K rows; the branch carries 8 new sleeps in product code, a fixed read timeout, protocol version 7 against 5, transaction kind 13 used for a different purpose than devel's, and 20 product files changed on both sides that merge without a textual conflict. General fixes found on the branch are ported one by one (first: a refused full-chunk PUT that is never retried, w123 commit `4713bed36`, Task HC).
 
 ### D54 — K129: a dead append owner is fenced automatically (user, Nov 13)
 

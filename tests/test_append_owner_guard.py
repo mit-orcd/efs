@@ -9,8 +9,8 @@ As an exclusive intent the owner image made the session's own transactions on
 different files answer each other BUSY, a REPORT for seconds on a healthy
 cluster (docs/status/2026-11/k129-idle-appender-20261112.md, round 3).
 
-K132 adds the utimens (mtime) owner image to the same routing: host_mtime_prepare must
-send an unchanged session row as EFS_TXN_GUARD_VALUE and every other image as EXCL_VALUE.
+K132 adds the utimens (mtime) owner image to the same routing; K128 batches it: host_mtime_prepare must
+buffer in the per-group batch, sending an unchanged session row as EFS_TXN_GUARD_VALUE and every other image as EXCL_VALUE.
 """
 from pathlib import Path
 import re, subprocess, tempfile
@@ -18,7 +18,8 @@ import csrc
 s = csrc.module('raft_host')
 a = s.index('static int host_owner_row_unchanged(')
 b = s.index('static int host_append_image_payload(')
-fn = s[a:s.index('\n}', b) + 2]
+own = s[a:s.index('\n}', a) + 2]
+fn = own + s[b:s.index('\n}', b) + 2]
 code = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -55,13 +56,18 @@ int main(void){
  assert(host_append_image_payload(&im,pay,sizeof(pay),&pn,&kind)==EFS_OK && kind==EFS_TXN_EXCL_VALUE && enc_calls==4); /* absent expectation: exclusive */
  return 0;}
 '''
-m = s.index('static int host_mtime_prepare(')
-mfn = s[m:s.index('\n}', m) + 2]
+# K128: utimens prepares through the batched host_mtime_prepare (struct host_mtime_ctx, buffered in a TXN_BATCH);
+# the kind chosen for each image is recorded where the PREPARE is packed.
+ma = s.index('struct host_mtime_ctx {')
+mb = s.index('static int host_regular_mtime(', ma)
+mfn = s[ma:mb]
 mcode = r'''
 #include <assert.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #define EFS_OK 0
+#define EFS_ERR_INVAL -1
 #define EFS_TXN_EXCL_VALUE 7
 #define EFS_TXN_GUARD_VALUE 13
 #define EFS_TXN_PUT 0
@@ -69,23 +75,32 @@ mcode = r'''
 #define EFS_KV_KIND_SESS_LOCAL 14
 #define EFS_KV_KIND_INODE 2
 #define EFS_META_INO_BYTES 64
+#define EFS_META_LANES 64
+#define EFS_TXN_PREPARE_MAX 4096
+#define HOST_TXN_BATCH_BYTES 1024
 struct efs_txid {int x;};struct efs_txn_parts {int n;};struct efs_raft_host {int x;};
+struct host_idx_ref {int x;};
+struct host_txn_batch {int cap;int n;};
 struct efs_meta_mtime_image {uint8_t key[64];uint32_t klen,expected_len,new_len;uint8_t expected[64],value[64];};
 struct host_resize_ctx {struct efs_raft_host *host;int *hint;};
 static void wr32be(uint8_t *p,uint32_t v){p[0]=(uint8_t)(v>>24);p[1]=(uint8_t)(v>>16);p[2]=(uint8_t)(v>>8);p[3]=(uint8_t)v;}
-static int last_kind,last_n,enc_calls;
-static int host_prep_raw(struct efs_raft_host *h,uint32_t sh,int kind,const struct efs_txid *t,const struct efs_txn_parts *p,
-  const uint8_t *key,uint32_t kl,const uint8_t *pay,uint32_t n,void *ref,int *hint){(void)h;(void)sh;(void)t;(void)p;(void)key;(void)kl;(void)pay;(void)ref;(void)hint;last_kind=kind;last_n=(int)n;return EFS_OK;}
+static int last_kind,last_pn,enc_calls;
+static int host_prep_raw_pack(uint8_t *cmd,uint32_t *n,int kind,const struct efs_txid *t,const struct efs_txn_parts *p,
+  const uint8_t *key,uint32_t kl,const uint8_t *pay,uint32_t pn){(void)cmd;(void)t;(void)p;(void)key;(void)kl;(void)pay;last_kind=kind;last_pn=(int)pn;*n=1;return EFS_OK;}
+static void host_txn_batch_init(struct host_txn_batch *b,int bytes,int x,struct host_idx_ref *r,int *nr,int cap){(void)bytes;(void)x;(void)r;(void)nr;(void)cap;b->cap=1;}
+static int host_txn_batch_add(struct efs_raft_host *h,struct host_txn_batch *b,uint8_t g,const uint8_t *cmd,uint32_t n,int *hint){(void)h;(void)g;(void)cmd;(void)n;(void)hint;b->n++;return EFS_OK;}
+static uint8_t efs_raft_shard_group(uint32_t shard){return (uint8_t)(shard&1);}
 static int efs_txn_encode_excl_value(uint8_t *out,uint32_t cap,uint32_t *len,const uint8_t *e,uint32_t en,int op,const uint8_t *v,uint32_t vn){
  (void)out;(void)cap;(void)e;(void)en;(void)op;(void)v;(void)vn;enc_calls++;*len=1;return EFS_OK;}
-''' + fn[:fn.index('static int host_append_image_payload(')] + mfn + r'''
+''' + own + mfn[mfn.index('struct host_mtime_ctx {'):mfn.index('static int host_mtime_decide(')] + r'''
 int main(void){
- struct efs_raft_host h={0};int hint=0;struct host_resize_ctx ctx={&h,&hint};struct efs_txid t={0};struct efs_txn_parts p={0};
+ struct efs_raft_host h={0};int hint=0;struct host_mtime_ctx ctx;memset(&ctx,0,sizeof(ctx));ctx.base.host=&h;ctx.base.hint=&hint;
+ struct efs_txid t={0};struct efs_txn_parts p={0};
  struct efs_meta_mtime_image im={.klen=31,.expected_len=8,.new_len=8};im.key[2]=EFS_KV_KIND_SESS_LOCAL;
  for(int i=0;i<8;i++)im.expected[i]=im.value[i]=(uint8_t)(i+1);
- assert(host_mtime_prepare(&ctx,&t,&p,&im)==EFS_OK && last_kind==EFS_TXN_GUARD_VALUE && last_n==12 && !enc_calls); /* utimens owner image: guard */
- im.value[3]^=1;assert(host_mtime_prepare(&ctx,&t,&p,&im)==EFS_OK && last_kind==EFS_TXN_EXCL_VALUE && enc_calls==1);
- im.value[3]^=1;im.key[2]=EFS_KV_KIND_INODE;assert(host_mtime_prepare(&ctx,&t,&p,&im)==EFS_OK && last_kind==EFS_TXN_EXCL_VALUE && enc_calls==2);
+ assert(host_mtime_prepare(&ctx,&t,&p,&im)==EFS_OK && last_kind==EFS_TXN_GUARD_VALUE && last_pn==12 && !enc_calls && ctx.images==1 && ctx.batch.n==1); /* utimens owner image: guard, in the batch */
+ im.value[3]^=1;assert(host_mtime_prepare(&ctx,&t,&p,&im)==EFS_OK && last_kind==EFS_TXN_EXCL_VALUE && enc_calls==1 && ctx.batch.n==2);
+ im.value[3]^=1;im.key[2]=EFS_KV_KIND_INODE;assert(host_mtime_prepare(&ctx,&t,&p,&im)==EFS_OK && last_kind==EFS_TXN_EXCL_VALUE && enc_calls==2 && ctx.batch.n==3);
  return 0;}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-append-owner-guard-') as d:
