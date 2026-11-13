@@ -175,6 +175,8 @@ edit('src/client/write.c', wr)
 
 def pc(s):
     b = '            if (efs_client_node_is_down(nodes[i])) {\n                efs_client_conn_drop(nodes[i], conns[i]);\n                if (failed_out)'
+    if b not in s:  # a tree without the poll-loop check (devel): nothing to trace
+        return s + '\n'
     return rep(s, b, '            if (efs_client_node_is_down(nodes[i])) {\n                TR("pollcheck-down node=%u slot=%d", (unsigned)nodes[i], i);\n                efs_client_conn_drop(nodes[i], conns[i]);\n                if (failed_out)')
 
 
