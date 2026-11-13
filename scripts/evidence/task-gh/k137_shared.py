@@ -17,8 +17,33 @@ from k33_daemons import Cluster, Mount, fuse_ok  # noqa: E402
 REC = 4096
 
 
-def body(tag, i):
-    return (f'{tag}{i:06d}'.encode() * 600)[:REC]
+def body(tag, thr, i):
+    return (f'{tag}{thr:02d}{i:06d}'.encode() * 600)[:REC]
+
+
+def check(mounts, done, nfiles):
+    """Each (mount tag, thread) wrote records 0..n-1 whole into file thread % nfiles: read every file
+    from every mount (up to 30 s for the other mounts' published bytes) and count each record once."""
+    bad = []
+    for m in mounts:
+        for f in range(nfiles):
+            want = {(t, i): n for (t, i), n in done.items() if i % nfiles == f}
+            for _ in range(30):
+                data = (m.path / f'C{f}').read_bytes()
+                recs = [data[o:o + REC] for o in range(0, len(data), REC)]
+                seen = {}
+                for r in recs:
+                    key = (r[:1].decode(errors='replace'), r[1:3], r[3:9])
+                    seen[key] = seen.get(key, 0) + 1
+                exp = {(t, f'{i:02d}'.encode(), f'{k:06d}'.encode()): body(t, i, k)
+                       for (t, i), n in want.items() for k in range(n)}
+                ok = len(data) % REC == 0 and set(seen) == set(exp) and all(v == 1 for v in seen.values()) \
+                    and all(r == exp[(r[:1].decode(errors='replace'), r[1:3], r[3:9])] for r in recs)
+                if ok: break
+                time.sleep(1)
+            else:
+                bad.append((m.path.name, f, len(recs), len(exp), sum(1 for v in seen.values() if v > 1)))
+    return bad
 
 
 def main():
@@ -49,12 +74,13 @@ def main():
             n = 0
             while time.time() < stop:
                 t = time.time()
-                try: os.write(fd, body(tag, n))
+                try: os.write(fd, body(tag, i, n))
                 except OSError as x:
                     fails.append((tag, i, n, x.errno, round(time.time() - t0, 1), round(time.time() - t, 1))); break
                 d = time.time() - t
                 if d > 2: slow.append((tag, i, n, round(t - t0, 1), round(d, 1)))
                 n += 1; done[tag, i] = n; time.sleep(a.pause)
+            os.close(fd)
         ts = [threading.Thread(target=run, args=(m, k, i)) for i in range(a.threads) for k, m in enumerate(mounts)]
         for t in ts: t.start()
         if a.dump_at and a.out:
@@ -66,8 +92,11 @@ def main():
         for t in ts: t.join()
         total = sum(done.values())
         print(f'k137: records {total}; per thread min/max {min(done.values(), default=0)}/{max(done.values(), default=0)}; slow calls (>2 s) {len(slow)} first {slow[:4]}', flush=True)
+        bad = [] if fails else check(mounts, done, a.files)
+        print('k137: data check (every record exactly once in every file, read from every mount):', 'OK' if not bad else bad[:6], flush=True)
         print('k137: failed calls (mount, thread, records before, errno, at s, call s):', fails[:12], flush=True)
-        print('k137: VERDICT', 'FAIL %d of %d threads' % (len(fails), a.threads * a.mounts) if fails else 'PASS', flush=True)
+        print('k137: VERDICT', 'FAIL %d of %d threads' % (len(fails), a.threads * a.mounts) if fails
+              else 'FAIL data' if bad else 'PASS', flush=True)
     finally:
         for m in mounts:
             try: os.kill(m.p.pid, signal.SIGCONT)
