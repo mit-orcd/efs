@@ -10,7 +10,7 @@ import csrc
 root=Path(__file__).resolve().parents[1];s=csrc.module('raft_host')
 a=s.index('#define HOST_CMD_COHORT_MAX');b=s.index('/* DECIDE COMMIT at the coordinator',a)
 ca=s.index('static int host_txn_commit_ex(');cb=s.index('\n}',s.index('static int host_txn_commit(',ca))+2
-ra=s.index('static int host_resize_resolve(');rb=s.index('\n}',ra)+2
+ra=s.index('static int host_resize_resolve_at(');rb=s.index('\n}',s.index('static int host_resize_resolve(',ra))+2
 ba=s.index('#define HOST_TXN_BATCH_BYTES');bb=s.index('static int host_txn_commit_ex(',ba)
 code=r'''
 #include "efs/raft.h"

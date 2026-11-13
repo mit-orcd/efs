@@ -45,13 +45,15 @@ def main():
         f = m.path / 'f'
         f.write_bytes(b'A' * SIZE)
         fd = os.open(f, os.O_RDWR)
+        pat = r'applied txn-retire coord=(\d+) rc=-?\d+'
+        time.sleep(2)   # whatever the file's creation and write retire settles first
+        seen = len(re.findall(pat, c.last_run(3)))
         for i in range(N):
             os.ftruncate(fd, SIZE - 1 if i % 2 == 0 else SIZE)
         os.close(fd)
-        pat = r'applied txn-retire coord=(\d+) rc=-?\d+'
         deadline = time.monotonic() + 10
         while True:
-            got = re.findall(pat, c.last_run(3))
+            got = re.findall(pat, c.last_run(3))[seen:]
             if len(got) >= N or time.monotonic() > deadline:
                 break
             time.sleep(0.25)
