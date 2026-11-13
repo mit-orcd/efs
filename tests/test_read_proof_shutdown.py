@@ -10,7 +10,6 @@ with no durability/teardown phase reached. No scheduling sleeps prove ordering.
 """
 from pathlib import Path
 import os
-import shlex
 import shutil
 import subprocess
 import tempfile
@@ -21,11 +20,8 @@ root=Path(__file__).resolve().parents[1]
 work=Path(tempfile.mkdtemp(prefix='efs-read-proof-stop-',dir=os.environ.get('EFS_TEST_STORAGE_TMPDIR') or os.environ.get('TMPDIR')))
 print('work:',work,flush=True)
 keep=os.environ.get('EFS_TEST_KEEP')=='1'
-client=work/'client'
-subprocess.run(shlex.split(os.environ.get('CC','cc'))+[
-    '-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),
-    str(root/'tests/live/read_proof_shutdown_client.c'),str(root/'libefs.a'),
-    '-pthread','-lm','-ldl','-libverbs','-o',str(client)],check=True)
+client=root/'tests/test_read_proof_shutdown_client'
+assert client.exists(), 'run make test-bins first'
 
 def until(predicate,why,seconds=15):
     end=time.monotonic()+seconds
