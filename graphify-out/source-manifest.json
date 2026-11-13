@@ -230,6 +230,8 @@
     "scripts/evidence/k126/rename_open.py": 4,
     "scripts/evidence/k126/summarize.py": 4,
     "scripts/evidence/k128/mutants.sh": 2,
+    "scripts/evidence/k128/stage_timeline.py": 9,
+    "scripts/evidence/k128/stage_trace_patch.py": 7,
     "scripts/evidence/k128/summarize.py": 4,
     "scripts/evidence/k130/seq.py": 1,
     "scripts/evidence/k14/k14_atomic_cluster.sh": 23,
@@ -1926,6 +1928,8 @@
     "scripts/evidence/k126/rename_open.py": "e7b985b68e30ff1e46a7ec6c0bf411a364aa6aeba4fa1d53d28de9ea2e1b831f",
     "scripts/evidence/k126/summarize.py": "d7bd970087767130790387063164b4aec9dddf9757db8b6ed50ec2b8ceacd747",
     "scripts/evidence/k128/mutants.sh": "f362fe4bd2bf58adf50a7f05741a805ddb18daec851275307e2e2d63e26fd133",
+    "scripts/evidence/k128/stage_timeline.py": "41d3b6a25470c37e309ff6b27ee16601b4c9af7f3e8407189f9f32323a79f446",
+    "scripts/evidence/k128/stage_trace_patch.py": "b5e3d30766fd2076c7dbee4047b1ec8f40f6cf1f9bf0e099dcc64517ae76632f",
     "scripts/evidence/k128/summarize.py": "3760f003812f94665705dfe89f06d3acb9eb426968bbeb9b24b393c9e8212804",
     "scripts/evidence/k130/seq.py": "92bfdd77c93ffd80157caabef05fd28f232af30af633bb7cd48fe5c911ef5cd1",
     "scripts/evidence/k14/k14_atomic_cluster.sh": "327be11f721d8f01bd649977241aa62bb945882ae02999119272a8d8440d2913",
@@ -3363,10 +3367,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2091
+    "calls": 2104
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "eb4d5e95aca8d6818724b69ab389d766bf9d478b"
+  "source_commit": "54dc2fefbf518dfc0a87810e60ad73b5d780db4a"
 }

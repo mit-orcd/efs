@@ -238,6 +238,72 @@ Design note only; nothing is built. The user's rule is no sleeps: fix the algori
 
 **Stop conditions** (none hit): the park holds no lock other than its own mutex; the handler pool is capped without a new thread (the connection thread parks); the write path without utimens is not slower.
 
+## Writer stall, where the time goes
+
+**MEASURED (Nov 13, intel2, measurement only, no fix).** Question: beside a continuous utimens loop, where does the
+writer's time go, per operation (pwrite 128 KiB + fsync), per stage?
+
+Source: `54dc2fefb` (head of this branch, no park) plus `scripts/evidence/k128/stage_trace_patch.py` on a copy; the patch
+adds one trace line per stage to `src/client/write.c`, `src/client/inode_rpc.c` and `src/server/raft_host.c` (CLOCK_MONOTONIC
+start, end, thread, name; printed when the function returns). Build: `make -j8` and `make -j8 tests/faults/efsd` in the copy
+(gcc -O3, `EFS_BUILD_ID` unknown, traced). Environment: intel2, load average 5.5 to 6.9 during the runs (shared with a review and
+Task HC; a timeline of stages matters here, not absolute rates), three loopback daemons (TCP), leaders on node 3, mount 2
+the writer, mount 1 the utimens loop, buffered I/O through FUSE, the 8-lane file of the gate (4096 bytes into each of chunks
+0 to 7, then 128 KiB pwrite + fsync cycling over those chunks), 1 GiB quota. Three runs, each a fresh cluster and three arms of
+10 s: the writer alone, the writer with a continuous utimens loop on the other mount, the writer alone again (the second alone
+arm shows no drift). Command, from the copy: `python3 scripts/evidence/k128/stage_timeline.py --runs 3 --window 10 --out DIR`
+(TMPDIR on the host). Each stage's trace lines are clipped to the writer's operation windows; the table is the summed time in
+the stage as a share of the writer's operation wall time (inclusive: stages nest and run on several threads). A server stage
+counts only inside a REPORT handler (`s_report`, same thread). Not measured: the time inside the kernel and FUSE
+(pwrite and fsync are measured at the Python call), and the standing time of the utimens intent on the server.
+
+Operations in 10 s (the three runs): alone 908, 820, 786 (second alone 818, 767, 858); with the loop 192, 205, 298, and no
+operation failed. The loop completed 697, 654, 589 utimensat calls (p50 11.5 to 12.1 ms, max 836, 399, 403 ms, no error).
+Slowest writer operation with the loop: 5,547 ms, 3,133 ms, 1,531 ms (alone 35 to 37 ms; 85 ms once in the second alone arm).
+
+Share of the writer's operation wall time, median of the three runs (range in brackets for the loop arm):
+
+| stage | writer alone | writer with utimens loop |
+|---|---|---|
+| fsync call (of the op; the pwrite is 1.6 % alone, 0.4 % with) | 98.4 % | 99.6 % |
+| client flush, `dcache_flush_ino` | 1.0 % | 0.2 % |
+| PUT, `put_pool_run` (fragment upload, `put_fragments` 11 % alone, 3 % with) | 28.4 % | 8.6 % (6.8 to 13.6) |
+| REPORT cycle, `report_dirty_ino` (the whole publication of the fsync) | 18.9 % | 78.2 % (66.2 to 81.1) |
+| of it: pause after a BUSY answer (`pause`) | 0 | **71.1 % (56.0 to 75.0)** |
+| of it: send to reply, all attempts (`recv`) | 17.8 % | 6.8 % (5.9 to 9.8) |
+| server, REPORT handler (`s_report`) | 16.8 % | 6.5 % (5.7 to 9.3) |
+| server: ReadIndex / session admit / PROPOSE / apply wait inside it | 1.6 / 0.0 / 0.2 / 2.2 % | 0.5 / 0.0 / 0.1 / 1.5 % |
+| client waits: table lock, publication slot (`pub_cv`), PUT queue, unit idle, report admit, connection checkout | 0.0 % each | 0.0 % each |
+| in no traced stage (kernel, FUSE, thread hand-off) | about 53 % | about 13 % |
+
+Findings, all from the table and the per-operation timelines (`run*.with_utimens.slowest.txt`, one line per stage of the
+slowest operation of each arm):
+
+- **With the loop the writer's time is the client's pause after a BUSY answer: 56 to 75 % of its wall time.** The server
+  is not where the time goes: the REPORT handler is 6 to 9 % of it, ReadIndex and the apply wait about 2 %, and there is
+  no wait on a lock or slot on the client (0.0 % in every run). The PUT and the client flush get *cheaper* in the share
+  because the operations are far fewer.
+- The BUSY answers are few and come in streaks. Per run 25, 35 and 35 pauses against 409 to 631 REPORT attempts (two per
+  call: the first reaches a node that answers NOT_PRIMARY with the owner), so about 12 % of REPORT calls got a BUSY. In
+  the slowest operation of each run **every attempt was BUSY until the last** (9, 6 and 4 pauses: 100, 200, 400, then
+  800 ms each, 5,540 ms in the worst, the sum of the pauses), and the answer that ended it was OK on the next attempt. The
+  server's reply to each attempt was immediate (`s_report` 4 to 5 ms, verdict -13 = BUSY from the PUBLISH batch's
+  apply): the REPORT does not wait for the inode key on the server, the apply answers at once, so the pause is the whole cost.
+- That a streak runs 4 to 9 attempts while the average BUSY rate is 12 % says that the intent does not stand at random: it
+  stood at each of 9 attempts spread over 5.5 s while the loop ran. This table cannot say whether the intent
+  stands that often (each utimens keeps its intents across its PREPARE, DECIDE and RESOLVE entries, about 12 ms per call at
+  one call after another) or whether a leftover intent stands until the recovery scan; the server side of the utimens
+  transaction was traced only as `s_batch_flush` and `s_propose_wait`, not as the time an intent stands.
+- Consistent with the park round (above): a park removes the BUSY answers but the writer is no faster, and the pause
+  here is the only stage that grows with the loop, so the time a REPORT has to wait for the intent is what is lost, not the
+  pause as such; the park waited for the same intent. The unexplained whole-budget park there could be such a streak; this table does not show it.
+- Not done (no fix until the coordinator has seen this): measure the time the utimens intent stands on the server
+  (PREPARE apply to RESOLVE apply) and the gap between two utimens calls, to see whether the writer's attempts at 100 to
+  800 ms intervals can find the intent absent at all.
+
+Raw output (trace lines of the writer mount, the per-run JSON, the slowest-operation timelines) is outside Git on intel2,
+`~maik/efs-artifacts/taskGA-20261113-k128-stages/measure/` (SHA256SUMS there). The load average was not controlled.
+
 ## Reproduction
 
 Build the branch on a Linux host with FUSE (`make -j && make -j tests/faults/efsd`); `TMPDIR=<dir> python3 scripts/evidence/k121/utimens_cost.py --lanes 1,8,32,64 --b-lanes 8,64 --calls 200 --out DIR` in the tree under test, alternating trees and 5 runs each; `python3 scripts/evidence/k128/summarize.py DIR`; `python3 tests/test_k128_utimens_writer.py`; `python3 tests/test_mtime_prepare_batch.py`; `sh scripts/evidence/k128/mutants.sh <tree> <outdir> 3`. Cleanup: the scripts stop their daemons and mounts; delete work directories with `edelete --force --delete`.
