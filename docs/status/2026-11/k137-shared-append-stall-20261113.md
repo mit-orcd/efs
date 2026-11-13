@@ -1,0 +1,105 @@
+**Current state (Nov 13, UTC): cause found and confirmed by experiment, no fix.** Two healthy mounts that append to shared files stall because a mount's append that waits behind the other mount's OPEN reservation row keeps its operation identity for the whole wait (up to 25.7 s), and the identity window of a mount is 16 positions wide: while the oldest identity is held, the mount can issue 15 more and then every append, create, unlink, rename, setattr, link and open-acquire of that mount waits. The writers that own the rows the other mount waits for are among those waiters, so each mount's waiting appends hold up the other's. A copy of devel that releases the identity during the wait passes 13 of 13 runs (23 to 180 records per thread against 2 to 3). Not a regression: 7 trees from Nov 1 to devel fail 5 of 5.
+
+# K137: two mounts appending to shared files stall (diagnosis)
+
+Row: [K137](../k/K137.md). Evidence summary; raw output stays outside Git (location below). Verdict: **FAIL reproduced, cause confirmed, NOT fixed** (diagnosis task, no product code changed).
+
+## Setup
+
+- **Source:** devel `8b619076a` (= `13d2c6714` plus the K136 and K137 pages; no source change between) plus the driver [`scripts/evidence/task-gh/k137_shared.py`](../../../scripts/evidence/task-gh/k137_shared.py), added to each tree. Built with `make -j efs-fuse efs-mgmt tests/faults/efsd` (no git metadata: build id `unknown`).
+- **Hosts:** amd (32 cores, 119 GB), intel2 (8 cores, 15 GB), both shared with other sessions (load at the start of each run 2.3 to 25, listed in the raw `results.tsv`; my own concurrent runs are part of it); nuc for the first five runs of the K129 report (quiet, load 0.7 to 1.7).
+- **Cluster and mounts:** three loopback `efsd` members (fault build), TCP, one export; mount 0 on member 2, mount 1 on member 3 (`k33_daemons.Mount`), buffered I/O (default FUSE), no fault, nothing killed or stopped.
+- **Workload (driver):** M mounts, T threads per mount, F shared files opened `O_WRONLY|O_CREAT|O_APPEND`; thread i of a mount appends 4 KiB records to file `i % F`, one `write()` per record, 50 ms between records, for 22 s. FAIL = any write returned an error; each failing call returned `EIO` after 25.5 to 28 s.
+- **Reproduce:** `git archive <commit> | tar -x -C DIR`, copy the driver into `DIR/scripts/evidence/task-gh/`, `cd DIR && make -j efs-fuse efs-mgmt tests/faults/efsd`, then `TMPDIR=<scratch> python3 scripts/evidence/task-gh/k137_shared.py --mounts 2 --threads 12 --files 12` (about 40 s per run; `--dump-at S --out DIR` takes gdb stacks of every thread of every mount at S seconds; `K137_KEEP=DIR` keeps the mount and member logs; `EFS_OPID_STATS=1` makes the mounts log the identity window once a second). Needs `/dev/fuse`, `fusermount3`, gdb for the dump. Clean up: the driver removes its scratch tree and unmounts.
+
+## a. Shapes (devel `8b619076a`, 5 runs each, failing runs of 5)
+
+| mounts | threads per mount | shared files | amd | intel2 |
+| --- | --- | --- | --- | --- |
+| 2 | 1 | 1 | 0 | |
+| 2 | 2 | 1 | 0 | |
+| 2 | 12 | 1 | 0 | |
+| 2 | 2 | 2 | 1 | 0 |
+| 2 | 4 | 4 | 5 | 5 |
+| 2 | 12 | 12 | 5 (and 1 of 1 earlier) | 5 |
+| 3 | 4 | 4 | 5 | |
+
+Smallest shape that fails: 2 mounts, 2 threads, 2 files (1 run of 10, one failing thread pair); reliable from 4 threads on 4 files. Shared files alone are not enough: any number of threads on one file passes (one mount owns the file, the other's appends wait and the owner has no waiter of its own). It takes at least two files with an owner on each mount. A larger or faster host does not remove it: amd (32 cores) and intel2 (8 cores) both fail 5 of 5 at 2x12x12 and 2x4x4; the 2x2x2 case failed once on amd, never on intel2 (rate too low to tell host from chance); the first five runs on quiet nuc (K129 report) failed 5 of 5. Load of the host did not decide it.
+
+## b. Wait-for graph
+
+Snapshot of a failing devel run at 12 s (gdb stacks of both mounts, amd, `logs/dump1`): of the 12 writer threads per mount, mount A has 2 appends in the reserve loop (files 7 and 8) and 10 in the identity wait (files 1 to 6, 9 to 12); mount B has 1 in the reserve loop (file 1) and 10 in the identity wait (files 2 to 10 and 12). Nobody else is doing anything. The cycle:
+
+```text
+A.append(f7)  waits in the reserve loop (append.c:399 RPC, :411 backoff; 400 attempts or 25.7 s)
+   |  every attempt answered BUSY: the leader finds a foreign OPEN row (raft_host.c:19696 efs_meta_capture_append
+   |  -> append_foreign_open, meta_apply/append.c:233, called at :546 and :737)
+   v
+B's OPEN reservation row on f7, owner = B.append(f7)'s earlier write (unpublished)
+   |  that row can only be closed by B's publication: the write path publishes at the entry of the next write
+   |  (write.c:200, :377 -> append_publish_burst, append.c:478), which this writer already passed; the idle pass
+   |  skips a row with a write in flight (open.c:817 append_row_idle; the in-flight count is held from write.c:174/349
+   |  to the write's return, also while it waits)
+   v
+B.append(f7)  is itself blocked at append_identity_begin (append.c:316, called :386) -> efs_client_append_begin
+   (inode_rpc.c:510) -> opid_begin (inode_rpc.c:401, wait loop on opid_cv): no identity may be issued because
+   opid_next - low >= EFS_OPID_REPLY_CACHE (16)  (opid_take_locked, inode_rpc.c:369; include/efs/opid.h:20)
+   |  `low` is the oldest identity still held on mount B
+   v
+B.append(f1)  the loser on mount B: it took its identity at append.c:386 and keeps it until append.c:423, i.e. through
+   the whole wait; its attempts are BUSY because of A's OPEN row on f1
+   v
+A's OPEN row on f1, owner = A.append(f1)  blocked at append_identity_begin on mount A
+   |  by the same window rule, `low` = A.append(f7) (and f8)
+   v
+back to A.append(f7)
+```
+
+Every edge is in the snapshot: B's identity wait contains f7, A's contains f1. Which row blocks which request on the leader, from a traced run (temporary print in a host copy of `append_foreign_open`, first occurrence per file, session uuids `f94e` = A, `05d1` = B): B refused by A's rows on files 1 to 6 within 0.1 s of the start, on files 7 to 12 within 1.2 s; A refused by B's rows on files 8 to 12 at 1.2 s; the same again at 12 s. The windows, with `EFS_OPID_STATS=1` (both mounts): `taken` stops at 43 (A) and 274 (B) after about 4 s, `refused_window` grows by about 120 per second, and the age of the oldest identity grows 11 ms, 2.9 s, 7.9 s, 17.9 s: the one identity the mount cannot get rid of is the waiting append's. The wait that runs out in the end is the reserve loop (400 of 400 attempts BUSY, `rc=-13`, 25.7 s; temporary print in a host copy, K129 page). Also visible in the dump: an `open()` of a file in the same wait (`efs_client_opid_wait` from `efs_open_acquire_fileid_mode`, mount A): the identity window is shared with every namespace operation of the mount (`opid_begin` is called from create, unlink, rename, setattr, link, open-acquire and append reserve, `inode_rpc.c` 1462, 1557, 2247, 2941, 2990, 3047, 3305, 520), so one waiting append also holds up creates and renames on that mount. A REPORT does not take an identity, so publication itself is not behind the window.
+
+Why a loser is not served when the owner publishes: this was not traced further. An owner that keeps writing publishes every second (burst bound) and opens a 100 ms window (`append_handoff_ms`), and that is how alternation works when nothing is pinned (20 to 25 records per thread in 22 s in the intel2 run of the K129 review); with a pinned window the owner's writes are the ones that stop.
+
+### Causal experiments (copies of devel on amd; diffs in the raw directory; base shape 2x12x12)
+
+| Copy | Change | Runs failing | Records in 22 s (run 1) |
+| --- | --- | --- | --- |
+| devel | none | 5 of 5 | 18 (2 to 3 per thread) |
+| expB | the reserve loop ends its identity after a BUSY reply and takes a new one after the backoff (`append.c`, +4 lines; not safe, see option 1) | 0 of 5; shape 2x4x4 0 of 5; 3x4x4 0 of 3 | 2,483 (23 to 180 per thread) |
+| expA | idle publication also takes rows with a write in flight (`open.c:817`) | 5 of 5 (failures after 48 s, calls of 26 s) | 721 (17 to 43 per thread) |
+
+The window pin is the cause: releasing it removes the failure in every shape tried and gives 140 times the progress. The in-flight rule of the idle publication is not: lifting it improves progress and does not stop the stall (the pinned window still holds up the next owner each round).
+
+## c. Is it a regression? No
+
+The same driver, base shape, 5 runs each on amd (every tree fails 5 of 5):
+
+| Tree | Commit | What it contains | Failing runs |
+| --- | --- | --- | --- |
+| wave 51 | `f00531f4d` (Nov 1) | the oldest tree the harness runs on | 5 of 5 |
+| wave 89 | `8e639ae86` | before the idle publication and the session-row guard (K129 wave 90) | 5 of 5 |
+| wave 90 | `db1ec1262` | K129 idle publication merged | 5 of 5 |
+| wave 91 | `2148e8bd8` | | 5 of 5 |
+| before K132 | `53f379344` | parent of the K132 merge | 5 of 5 |
+| K132 | `48b1006b3` | session-row guard under the ATOMIC entry | 5 of 5 |
+| devel | `8b619076a` | | 5 of 5 (and 11 more runs in the shape table) |
+
+The first failing tree is the oldest one tested (Nov 1). The identity that lives across the BUSY retry loop was introduced on Oct 8 (`9ddcf7a2a`, "persist append reservations with bounded acknowledgement replay"); trees before Oct 24 have no `k33_daemons` harness and the Oct 24 tree does not build with the fault target, so nothing older was run. So wave 90's idle publication and K132 neither cause nor change it; nothing in the tested range is to blame.
+
+## d. Options (no fix is made here)
+
+1. **Do not hold the identity while waiting for a foreign row (recommended).** After the leader answers that the reserve is refused only because another session's row is OPEN, end the identity (`efs_client_append_end`), back off without a slot, take a new identity and ask again. The experiment (expB) does this for every BUSY and passes; that is not safe as it stands: `host_append_transaction` also returns BUSY after durable cleanup pages or an exact-image conflict (`raft_host.c` 19660 to 19715, comments "BUSY retains the caller's identity"), where a new identity could allocate a second reservation. So the leader must say which BUSY it is: a distinct status for the foreign-OPEN refusal (it comes from `efs_meta_capture_append` before any mutation) that the client treats as "nothing happened, free the slot". Cost: one new reply status and its wire/decode path (`rc_to_inode_status`, `rpc_status_to_efs`), about 20 lines in `append_reserve_offset`, the abandon rule (no abandon after a freed slot), an update of the budget test `test_append_reserve_budget.py` and a new live gate that runs this driver (2x4x4, 2x12x12), mutants for the status and for the slot release. Risk: the exactly-once argument for the new status has to be written down and reviewed.
+2. **Probe without an identity.** The waiter polls with a read-only "is the file free for me" request (no identity, no receipt) and takes an identity only for the one reserve that follows. Same effect as option 1 without the question which BUSY is which; cost: a new request type or a probe flag on the reserve message and its handler, one extra round trip per contended append, and a race (free at the probe, taken at the reserve) that just loops. Larger than option 1.
+3. **A second identity window for waiting appends, or a bigger window.** Raising `EFS_OPID_REPLY_CACHE` raises a bound and the server's receipt cache with it (the window is sized to the smallest receipt cache, `inode_rpc.c` comment before `opid_begin`), and only moves the point where the window fills; a separate window for waiters needs its own server-side receipt space. Not recommended.
+4. **Make the owner publish when it is blocked.** Lifting the in-flight rule (expB's sibling expA) does not cure it, because the window pin keeps starting new waits. Alone it is not a fix.
+
+Recommendation: option 1, with the distinct status, then the gate with this driver. Neither K129 design 2 nor the fence changes this; K129's waiter path is the same loop and should be decided after this one (coordinator).
+
+## Not verified
+
+- Why exactly a loser is not served when the owner publishes in the run without a pinned window (the intel2 run of the K129 review made progress at about one record per thread and second); not needed for the cause.
+- The cycle is shown by one full snapshot (dump at 12 s, gdb) and by the window counters in a second run; three more dumps (traced runs) had other mixes of waiters (some with no thread in the identity wait at 10 s) and were not analysed further.
+- Option 1's exactly-once argument is not written; expB frees the slot on every BUSY and was run only on this driver (13 runs, no data check of the file contents).
+- Older than Nov 1 not run (no harness, build). Only TCP, three loopback members, buffered I/O; no RDMA, no direct I/O, no real cluster.
+- Hosts were shared; the table does not separate load from chance for the 2x2x2 shape (1 of 10).
+
+Raw output (not in Git; Mac): `~/efs-artifacts/taskGH-20261113-k137/` (`amd/`, `intel2/`: `results.tsv`, per-run logs, gdb stacks `logs/dump1`, traced-run logs, `expA.diff`, `expB.diff`, `trace.diff`; `SHA256SUMS`). On the hosts the work trees are removed.
