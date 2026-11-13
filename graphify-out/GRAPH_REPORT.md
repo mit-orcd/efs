@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `d4331f95c611a73705c91f3e4dae96f25bcc3d45`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 20,187 nodes, 85,397 directed typed edges, 678 communities.
+Source base: `52e10ad870d46bfb01ca15157a41845715438d5c`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 20,212 nodes, 85,489 directed typed edges, 675 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -20,25 +20,25 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 - `affects`: 8
 - `answered_by`: 14
-- `calls`: 29542
+- `calls`: 29552
 - `case_of`: 118
-- `contains`: 29746
+- `contains`: 29783
 - `contract`: 47
 - `defines`: 2091
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 182
 - `implemented_by`: 141
-- `imports`: 8866
-- `imports_from`: 1102
+- `imports`: 8881
+- `imports_from`: 1105
 - `indirect_call`: 774
 - `inherits`: 17
 - `invokes`: 2
-- `mentions_symbol`: 5412
+- `mentions_symbol`: 5427
 - `method`: 687
-- `rationale_for`: 1559
-- `references`: 2271
-- `references_path`: 1432
+- `rationale_for`: 1562
+- `references`: 2275
+- `references_path`: 1437
 - `regression_for`: 8
 - `tested_by`: 1258
 - `uses`: 105
@@ -51,7 +51,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Limits
 
 Health warning: 34 self-call edges retained. These can be recursion or ambiguous callback resolution; inspect source before interpreting them.
-Unresolved edges omitted: {'calls': 2082}. These are extraction gaps, not absent dependencies.
+Unresolved edges omitted: {'calls': 2086}. These are extraction gaps, not absent dependencies.
 Literal mentions and reviewed exercises links are not calls or runtime coverage. AST edges retain their confidence labels.
 Component nodes come from the source layout and scripts/tests_for.py's answer over the test catalogue (tests/budgets.tsv): tested_by is a catalogue route, not measured coverage; a route inherited from the parent tag is INFERRED with evidence_method inherited:<parent>.
 No automatic lock ownership, shared-state access, persistence-order, happens-before, or exhaustive build-variant analysis.
