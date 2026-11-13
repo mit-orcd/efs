@@ -7675,6 +7675,178 @@ static void test_k121_window_open(void)
     efs_kv_mem_free(f.kv);
 }
 
+/* K121 stage 4 (UNLINK): a file whose dentry, parent and inode row share one group, with lanes in both. */
+static void gfix_make_u(struct gfix *f, const char *name, int with_other)
+{
+    uint32_t psh = efs_kv_inode_shard(EFS_ROOT_INO), dsh = efs_kv_dentry_shard(EFS_ROOT_INO, name, EFS_META_LAYOUT_LOCAL);
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
+    uint8_t ig;
+    int tries;
+
+    memset(f, 0, sizeof(*f));
+    f->kv = efs_kv_mem_create();
+    f->cc.kv = f->kv;
+    CHECK(f->kv && efs_meta_apply_init(f->kv, T0) == EFS_OK, "init");
+    for (tries = 0; tries < 64; tries++) {
+        char pad[32];
+        efs_ino_t spare;
+
+        CHECK(efs_meta_apply_create_file(f->kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, name, &f->ino) == EFS_OK, "create");
+        if (efs_raft_shard_group(efs_kv_inode_shard(f->ino)) == efs_raft_shard_group(dsh) &&
+            efs_raft_shard_group(psh) == efs_raft_shard_group(dsh))
+            break;
+        CHECK(efs_meta_apply_unlink(f->kv, EFS_ROOT_INO, name, T0 + 1) == EFS_OK, "remove the misplaced file");
+        snprintf(pad, sizeof(pad), "pad%d", tries);
+        CHECK(efs_meta_apply_create_file(f->kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, pad, &spare) == EFS_OK, "pad");
+    }
+    CHECK(tries < 64, "an inode in the dentry's group exists");
+    for (uint32_t ci = 0; ci < 4; ci++)
+        pub(f->kv, f->ino, ci * 64, (ci * 64 + 1) * cs, 0xE0 + ci, 0, T0 + 1, "fill lane 0");
+    f->shard = efs_kv_inode_shard(f->ino);
+    f->uuid[15] = 7;
+    CHECK(efs_session_establish(f->kv, f->shard, f->uuid, 1) == EFS_OK, "establish");
+    ig = efs_raft_shard_group(f->shard);
+    f->own_lane = f->other_lane = -1;
+    for (int lane = 1; lane < EFS_META_LANES; lane++) {
+        int same = efs_raft_shard_group(efs_kv_lane_shard(f->ino, (uint8_t)lane)) == ig;
+        if (same && f->own_lane < 0)
+            f->own_lane = lane;
+        if (!same && f->other_lane < 0)
+            f->other_lane = lane;
+    }
+    CHECK(f->own_lane > 0 && f->other_lane > 0, "the inode has lanes in both groups");
+    gfix_lane_open(f, f->own_lane);
+    if (with_other)
+        gfix_lane_open(f, f->other_lane);
+}
+
+static void gfix_capture_u(struct gfix *f, uint64_t seq)
+{
+    CHECK(efs_meta_capture_lane_pins(f->kv, f->ino, coord_fn, &f->cc, &f->plan) == EFS_OK, "capture");
+    memset(&f->g, 0, sizeof(f->g));
+    f->g.cmp = f->plan.cmp;
+    f->g.has_txn = f->plan.npins > 0;
+    if (f->g.has_txn) {
+        f->g.parts = f->plan.parts;
+        memset(&f->txid, 0, sizeof(f->txid));
+        for (int i = 1; i < 256; i++) {
+            f->txid.bytes[0] = (uint8_t)i;
+            f->txid.bytes[1] = (uint8_t)seq;
+            if (efs_txn_coordinator(&f->txid, &f->plan.parts) == f->shard)
+                break;
+        }
+        CHECK(efs_txn_coordinator(&f->txid, &f->plan.parts) == f->shard, "a txid with the inode shard as coordinator");
+        f->g.txid = f->txid;
+    }
+}
+
+static int gfix_alive(struct gfix *f, const char *name)
+{
+    struct efs_meta_dentry d;
+
+    return efs_meta_apply_lookup(f->kv, EFS_ROOT_INO, name, &d) == EFS_OK;
+}
+
+static void test_k121_unlink_guard(void)
+{
+    struct gfix f;
+    struct efs_opid_req q;
+    uint64_t ex = 0;
+
+    memset(&q, 0, sizeof(q));
+    /* 1 no lane in the other group: one entry, compare only, no transaction */
+    gfix_make_u(&f, "k121u1", 0);
+    gfix_capture_u(&f, 1);
+    CHECK(f.plan.npins == 0 && !f.g.has_txn, "no pin, no transaction");
+    CHECK(efs_meta_apply_unlink_guarded(f.kv, EFS_ROOT_INO, "k121u1", T0 + 9, NULL, f.ino, &f.g) == EFS_OK &&
+              !gfix_alive(&f, "k121u1"), "a match unlinks");
+    efs_kv_mem_free(f.kv);
+
+    /* 2 with a pin: the writer is refused until RESOLVE; the COMMIT decision row comes with the unlink; a replay is OK */
+    gfix_make_u(&f, "k121u2", 1);
+    gfix_capture_u(&f, 1);
+    CHECK(f.plan.npins == 1 && f.g.has_txn, "one pin");
+    gfix_pin(&f);
+    CHECK(gfix_lane_publish(&f, f.other_lane) == EFS_ERR_BUSY, "PIN: a pinned lane refuses a publication");
+    memcpy(q.id.client_uuid, f.uuid, sizeof(f.uuid));
+    q.id.session_epoch = 1;
+    q.id.seq = 1;
+    CHECK(efs_meta_apply_unlink_guarded(f.kv, EFS_ROOT_INO, "k121u2", T0 + 9, &q, f.ino, &f.g) == EFS_OK &&
+              !gfix_alive(&f, "k121u2"), "a match unlinks");
+    CHECK(gfix_decision(&f) == EFS_TXN_COMMIT, "the COMMIT decision row came with the unlink");
+    CHECK(efs_meta_apply_unlink_guarded(f.kv, EFS_ROOT_INO, "k121u2", T0 + 9, &q, f.ino, &f.g) == EFS_OK &&
+              gfix_decision(&f) == EFS_TXN_COMMIT, "the same entry again: the receipt answers, the decision stays COMMIT");
+    gfix_resolve(&f, EFS_TXN_COMMIT);
+    efs_kv_mem_free(f.kv);
+
+    /* 3 each single mismatch: no effect, ABORT decision, the file intact, a late copy changes nothing */
+    for (int what = 0; what < 5; what++) {
+        static const char *const why[] = {"inode row bytes", "own-group lane seq", "the name points elsewhere",
+                                          "transaction already ABORT", "no pin: lane seq"};
+        static const char *const nm[] = {"k121v0", "k121v1", "k121v2", "k121v3", "k121v4"};
+        struct k121_seen a;
+        int rc;
+
+        gfix_make_u(&f, nm[what], what != 4);
+        gfix_capture_u(&f, 1);
+        if (f.g.has_txn)
+            gfix_pin(&f);
+        if (what == 0)
+            CHECK(lazy_trunc(f.kv, f.ino, EFS_META_TRUNCATE_EXTEND, 300 * EFS_MIN_CHUNK_SIZE, 1, 0, &ex) == EFS_OK, "row moves");
+        else if (what == 1 || what == 4)
+            CHECK(gfix_lane_publish(&f, f.own_lane) == EFS_OK, "an own-group lane publishes");
+        else if (what == 2) {
+            efs_ino_t other;
+            CHECK(efs_meta_apply_unlink(f.kv, EFS_ROOT_INO, nm[what], T0 + 8) == EFS_OK &&
+                      efs_meta_apply_create_file(f.kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, nm[what], &other) == EFS_OK,
+                  "the name is re-created: another inode");
+        } else
+            CHECK(efs_txn_decide_parts(f.kv, f.shard, &f.txid, &f.plan.parts, EFS_TXN_ABORT) == EFS_OK, "recovery decided ABORT");
+        if (what != 2)
+            k121_look(f.kv, &f.cc, f.ino, &a);
+        rc = efs_meta_apply_unlink_guarded(f.kv, EFS_ROOT_INO, nm[what], T0 + 9, NULL, f.ino, &f.g);
+        CHECK(rc == EFS_ERR_STALE, why[what]);
+        CHECK(gfix_alive(&f, nm[what]), "the name is still there");
+        if (what != 2)
+            gfix_unchanged(&f, &a, "no effect on the file");
+        if (f.g.has_txn) {
+            CHECK(gfix_decision(&f) == EFS_TXN_ABORT, "the entry decided ABORT");
+            gfix_resolve(&f, EFS_TXN_ABORT);
+            CHECK(efs_meta_apply_unlink_guarded(f.kv, EFS_ROOT_INO, nm[what], T0 + 9, NULL, f.ino, &f.g) == EFS_ERR_STALE &&
+                      gfix_alive(&f, nm[what]), "a late copy of the entry changes nothing either");
+        }
+        efs_kv_mem_free(f.kv);
+    }
+
+    /* 4 the guarded DECIDE (transaction path): compare, then the verdict; reads only the inode's group */
+    for (int what = 0; what < 4; what++) {
+        static const char *const nm[] = {"k121d0", "k121d1", "k121d2", "k121d3"};
+        int rc;
+
+        gfix_make_u(&f, nm[what], 1);
+        gfix_capture_u(&f, 1);
+        gfix_pin(&f);
+        if (what == 1)
+            CHECK(gfix_lane_publish(&f, f.own_lane) == EFS_OK, "an own-group lane publishes");
+        else if (what == 2)
+            CHECK(lazy_trunc(f.kv, f.ino, EFS_META_TRUNCATE_EXTEND, 300 * EFS_MIN_CHUNK_SIZE, 1, 0, &ex) == EFS_OK, "row moves");
+        else if (what == 3)
+            CHECK(efs_txn_decide_parts(f.kv, f.shard, &f.txid, &f.plan.parts, EFS_TXN_ABORT) == EFS_OK, "recovery ABORT first");
+        rc = efs_meta_apply_decide_guarded(f.kv, f.ino, &f.g);
+        if (what == 0) {
+            CHECK(rc == EFS_OK && gfix_decision(&f) == EFS_TXN_COMMIT, "a match decides COMMIT");
+            CHECK(efs_meta_apply_decide_guarded(f.kv, f.ino, &f.g) == EFS_OK, "the same decision again is OK");
+        } else if (what == 3) {
+            CHECK(rc == EFS_ERR_PROTO && gfix_decision(&f) == EFS_TXN_ABORT, "an earlier ABORT stands (PROTO)");
+        } else {
+            CHECK(rc == EFS_ERR_STALE && gfix_decision(&f) == EFS_TXN_ABORT, "a moved victim decides ABORT");
+            CHECK(efs_meta_apply_decide_guarded(f.kv, f.ino, &f.g) == EFS_ERR_PROTO, "a late copy cannot commit it");
+        }
+        gfix_resolve(&f, what == 0 ? EFS_TXN_COMMIT : EFS_TXN_ABORT);
+        efs_kv_mem_free(f.kv);
+    }
+}
+
 /* D25 step 4: the truncate sweep, SWEEP_DONE and RETIRE. */
 static int sweep_lane(struct efs_kv *kv, efs_ino_t ino, uint8_t lane)
 {
@@ -8124,6 +8296,7 @@ int main(int argc, char **argv)
     RUN(test_k121_publication_bumps_seq);
     RUN(test_k121_guard);
     RUN(test_k121_window_open);
+    RUN(test_k121_unlink_guard);
     if (g_argc == 2 && !strcmp(g_argv[1], "test_k121_append_completion_open")) {
         g_used[1] = 1;
         test_k121_append_completion_open();

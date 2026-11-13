@@ -101,6 +101,13 @@
 #define EFS_MD_CMD_PUBLISH 3 /* matches sim CMD_PUBLISH */
 #define EFS_MD_CMD_PREPARE 5 /* matches sim CMD_PREPARE */
 #define EFS_MD_CMD_DECIDE  6 /* [txid:16][coord:4][dec:1][n:1][shard:4]*n */
+/* K121 stage 4 (UNLINK): the guarded forms. Both carry the guard of meta_apply.h
+ * (efs_meta_pin_guard_pack) and apply it in the inode's group.
+ *   UNLINK_GUARD  [glen:2][ino:8][guard:glen-8] then a complete UNLINK command ([2]...)
+ *   DECIDE_GUARD  [ino:8][guard]: DECIDE(COMMIT) for guard.txid, coordinator = the inode's shard,
+ *                 participants guard.parts; a compare mismatch decides ABORT and answers STALE */
+#define EFS_MD_CMD_UNLINK_GUARD 97
+#define EFS_MD_CMD_DECIDE_GUARD 98
 #define EFS_MD_CMD_TXN_RETIRE 83 /* [txid:16][coord:4][now_ns:8]: every RESOLVE applied */
 /* W154 on the group of the mark's anchor shard: [rebuilt:1][ino:8]
  * [inode_gen:8][object_gen:8][ci:4][lane:1][missing:1][nodes:4*3]
@@ -359,7 +366,8 @@
     X(BOOTSTRAP_LANE) X(TRUNC_SWEEP) X(SWEEP_DONE) X(RETIRE) X(TXN_RETIRE) \
     X(DEGRADED_CLEAR) X(PUT_ORPHAN_ACK) X(TXN_BATCH) \
     X(PUT_TICKET_ADMIT_BATCH) X(PUT_TICKET_SETTLE_BATCH) X(MEMBERS) \
-    X(PUT_TICKET_DRAIN) X(DEGRADED_MARK) X(RECOVERY_MARK) X(PACK_DEGRADED)
+    X(PUT_TICKET_DRAIN) X(DEGRADED_MARK) X(RECOVERY_MARK) X(PACK_DEGRADED) \
+    X(UNLINK_GUARD) X(DECIDE_GUARD)
 
 /* 1 when byte 0 of a log command names a command this build applies. */
 static inline int efs_md_cmd_applicable(uint8_t tag)

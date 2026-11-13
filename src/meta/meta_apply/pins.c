@@ -178,3 +178,32 @@ int efs_meta_pin_guard_unpack(const uint8_t *in, uint32_t n, struct efs_meta_pin
         }
     return EFS_OK;
 }
+
+int efs_meta_apply_decide_guarded(struct efs_kv *kv, efs_ino_t ino,
+                                  const struct efs_meta_pin_guard *g)
+{
+    uint32_t coord;
+    int rc, have = 0;
+
+    if (!kv || !ino || !g || !g->has_txn)
+        return EFS_ERR_INVAL;
+    coord = efs_kv_inode_shard(ino);
+    if (!efs_txn_parts_valid(&g->parts) || efs_txn_coordinator(&g->txid, &g->parts) != coord)
+        return EFS_ERR_INVAL;
+    rc = efs_txn_decision_get(kv, coord, &g->txid, &have);
+    if (rc == EFS_OK) /* decided before this entry applied: the existing verdict rules */
+        return efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT);
+    if (rc != EFS_ERR_NOT_FOUND)
+        return rc;
+    rc = efs_meta_pin_compare(kv, ino, &g->cmp);
+    if (rc == EFS_OK)
+        return efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT);
+    /* The state moved since the capture: this transaction is decided ABORT, in the entry that
+     * was to commit it, so no copy of the entry commits it later. */
+    if (rc == EFS_ERR_STALE) {
+        int drc = efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_ABORT);
+
+        return drc == EFS_OK ? EFS_ERR_STALE : drc;
+    }
+    return rc;
+}

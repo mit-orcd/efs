@@ -718,6 +718,24 @@ int efs_meta_apply_expire(struct efs_kv *, efs_ino_t parent, const char *name,
                           uint64_t committed_now, const struct efs_expiry_due *);
 int efs_meta_apply_unlink_op(struct efs_kv *kv, efs_ino_t parent, const char *name,
                              uint64_t now, const struct efs_opid_req *q);
+struct efs_meta_pin_guard;
+/* K121 stage 4: UNLINK of a one-link regular file whose caller may give up on it. The
+ * single entry in the group that holds the dentry, the parent and the inode row compares
+ * the captured inode row bytes and own-group lane seqs (efs_meta_pin_compare) after the
+ * opid replay probe and before any effect; with g->has_txn it writes the COMMIT decision
+ * row for g->txid in the same KV batch as the unlink. A mismatch writes nothing (but the
+ * ABORT decision when has_txn) and answers STALE. The dentry's inode must lie in the
+ * dentry's group (INVAL otherwise: this apply never reads another group). */
+int efs_meta_apply_unlink_guarded(struct efs_kv *kv, efs_ino_t parent, const char *name,
+                                  uint64_t now, const struct efs_opid_req *q,
+                                  efs_ino_t ino, const struct efs_meta_pin_guard *g);
+/* The decision of an unlink transaction whose victim was pinned: DECIDE(COMMIT) for g->txid
+ * on coordinator shard = the inode's shard, after efs_meta_pin_compare on the inode group's
+ * own state. A mismatch decides ABORT and answers STALE; a transaction already decided answers
+ * as efs_txn_decide_parts does (COMMIT: OK, ABORT: PROTO). Reads only the inode row, the
+ * own-group lanes the guard names and the decision row, all in the inode's group. */
+int efs_meta_apply_decide_guarded(struct efs_kv *kv, efs_ino_t ino,
+                                  const struct efs_meta_pin_guard *g);
 int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *name,
                             uint64_t now, const struct efs_opid_req *q);
 /* Leader-side pre-check: 1 = id already completed in the window on
