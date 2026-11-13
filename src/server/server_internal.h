@@ -606,8 +606,6 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
                              struct efs_msg_inode_reply *out);
 /* W155: the REPORT entry point; runs server_raft_host_report under the
  * request's receipt (session + publication id). */
-/* K128: the calling thread's REPORT may park behind a standing intent at most this many ms (0: never). */
-void server_raft_host_report_budget(uint32_t ms);
 void server_raft_host_report_receipted(const struct efs_chunk_rec *recs, uint32_t count,
                                        const struct efs_ino_size_rec *irecs,
                                        uint32_t ino_count, uint32_t flags,

@@ -3236,7 +3236,6 @@ static int apply_report_publish_cmd(struct efs_raft_host *h, const uint8_t *cmd,
  * records it in the group ring and is what keeps txn apply from stalling
  * the log. */
 #define HOST_RETIRE_LEN 29u /* EFS_MD_CMD_TXN_RETIRE; see pack_retire */
-static void host_park_wake(void);
 static int apply_txn_cmd(struct efs_raft_host *h, const uint8_t *cmd,
                          uint32_t clen)
 {
@@ -3327,7 +3326,6 @@ static int apply_txn_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         shard = rd32be(cmd + 17);
         dec = cmd[21];
         rc = efs_meta_apply_txn_resolve(h->kv, &t, shard, dec);
-        host_park_wake(); /* K128: the intents of this transaction are gone */
         break;
     case EFS_MD_CMD_DROP:
         if (clen < 1 + 16 + 4)
@@ -6322,9 +6320,6 @@ static void host_fwd_getchunks(struct efs_raft_host *h, efs_export_id_t export_i
     }
 }
 
-/* K128: the calling thread's REPORT budget (ms) for parking behind a standing intent (0: never). */
-static __thread uint32_t host_tl_report_budget_ms;
-
 /* REPORT_CHUNKS is variable-length (header + chunk recs + inode recs), so
  * the forward rebuilds the wire buffer from the parsed arrays. The raft
  * path is single-export; export_id 0 is what the receiver's handler keys
@@ -6371,7 +6366,6 @@ static void host_fwd_report(struct efs_raft_host *h,
     hdr->count = count;
     hdr->ino_count = ino_count;
     hdr->sync = flags;
-    hdr->budget_ms = host_tl_report_budget_ms;
     uint8_t *p = buf + sizeof(*hdr);
     for (uint32_t i = 0; i < count; i++) {
         size_t n = efs_chunk_rec_pack(p, blen - (size_t)(p - buf), &recs[i]);
@@ -13380,7 +13374,6 @@ int server_raft_host_query_page(const struct efs_msg_query_snapshot_v4 *req,void
     return EFS_OK;
 }
 
-static void host_park_set_closed(int closed);
 int server_raft_host_start(struct efsd_server *s)
 {
     struct efs_raft_host *h;
@@ -13393,7 +13386,6 @@ int server_raft_host_start(struct efsd_server *s)
      * starts — there is no env gate. */
     if (!s || g_host)
         return EFS_ERR_INVAL;
-    host_park_set_closed(0);
     uint64_t applied_interval;
     if (host_applied_interval(getenv("EFS_RAFT_APPLIED_INTERVAL_MS"),&applied_interval)!=EFS_OK) {
         /* sync: startup, before the reporter exists */
@@ -13692,7 +13684,6 @@ void server_raft_host_stop(void)
      * functions out of this file standalone); the pump thread
      * saw this plain store as a race (F1 tsan gate). */
     __atomic_store_n(&h->running, 0, __ATOMIC_RELEASE);
-    host_park_set_closed(1); /* K128: a parked REPORT ends */
     /* Wake the pump so shutdown does not wait out a 5 ms tick. */
     host_pump_kick(h);
     pthread_mutex_lock(&h->wait_mu);
@@ -24395,107 +24386,6 @@ static void host_pub_unit_abort(struct efs_raft_host *h, const struct efs_txid *
 #define HOST_PUB_SET_REFS 16
 
 /* nunits units from u on (host_pub_set_len) as one transaction. */
-/* K128 writer stall. A REPORT unit's inode PREPARE answers BUSY while a utimens (or any other
- * transaction) has an intent on the inode key (efs_txn_key_exclusive, pub_pin_prepare), and the client
- * then pauses 50 ms << attempt. The unit parks here instead, before anything is staged: it holds a
- * handler thread (one per connection, EFS_SERVER_MAX_CONNS of them) and its receipt slot, no lock, no
- * log hold, no Raft entry. The RESOLVE apply (apply_txn_cmd) wakes it; it re-checks under the mutex the
- * wake takes, so no wake is lost between the check and the wait. The bound is the budget the client sent
- * (struct efs_msg_report_chunks.budget_ms, 0: never park); at most HOST_PARK_CAP units park at once
- * (1/16 of the handler threads), above that the old BUSY from the PREPARE stands. A member that stopped
- * leading while the unit was parked answers NOT_PRIMARY. */
-#define HOST_PARK_CAP (EFS_SERVER_MAX_CONNS / 16)
-struct host_park {
-    pthread_mutex_t mu;
-    pthread_cond_t cv;
-    unsigned parked;
-    int closed;
-    uint64_t parks, timeouts, capped;
-};
-static struct host_park g_park = {.mu = PTHREAD_MUTEX_INITIALIZER};
-static pthread_once_t g_park_once = PTHREAD_ONCE_INIT;
-
-static void host_park_init(void)
-{
-    pthread_condattr_t a;
-    pthread_condattr_init(&a);
-#ifndef __APPLE__
-    pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
-#endif
-    pthread_cond_init(&g_park.cv, &a);
-    pthread_condattr_destroy(&a);
-}
-
-static uint64_t host_park_now_ns(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-}
-
-void server_raft_host_report_budget(uint32_t ms)
-{
-    host_tl_report_budget_ms = ms;
-}
-
-static void host_park_wake(void)
-{
-    if (!__atomic_load_n(&g_park.parked, __ATOMIC_SEQ_CST))
-        return;
-    pthread_mutex_lock(&g_park.mu);
-    pthread_cond_broadcast(&g_park.cv);
-    pthread_mutex_unlock(&g_park.mu);
-}
-
-static void host_park_set_closed(int closed)
-{
-    pthread_once(&g_park_once, host_park_init);
-    pthread_mutex_lock(&g_park.mu);
-    g_park.closed = closed;
-    pthread_cond_broadcast(&g_park.cv);
-    pthread_mutex_unlock(&g_park.mu);
-}
-
-static int host_pub_park(struct efs_raft_host *h, efs_ino_t ino, uint32_t ish)
-{
-    uint32_t budget = host_tl_report_budget_ms, klen = 0;
-    uint8_t key[EFS_KV_KEY_MAX];
-
-    if (!budget || efs_kv_key_inode(ish, ino, key, &klen) != EFS_OK)
-        return EFS_OK;
-    if (efs_txn_key_exclusive(h->kv, key, klen) != EFS_ERR_BUSY)
-        return EFS_OK; /* the common case: no intent, no lock taken */
-    pthread_once(&g_park_once, host_park_init);
-    uint64_t end = host_park_now_ns() + (uint64_t)budget * 1000000ull;
-    pthread_mutex_lock(&g_park.mu);
-    if (g_park.closed || g_park.parked >= HOST_PARK_CAP) {
-        g_park.capped++;
-        pthread_mutex_unlock(&g_park.mu);
-        return EFS_OK; /* the PREPARE answers BUSY as before */
-    }
-    __atomic_add_fetch(&g_park.parked, 1, __ATOMIC_SEQ_CST);
-    g_park.parks++;
-    while (!g_park.closed && efs_txn_key_exclusive(h->kv, key, klen) == EFS_ERR_BUSY) {
-        uint64_t now = host_park_now_ns();
-        if (now >= end) {
-            g_park.timeouts++;
-            break;
-        }
-#ifdef __APPLE__
-        struct timespec rel = {.tv_sec = (time_t)((end - now) / 1000000000ull),
-                               .tv_nsec = (long)((end - now) % 1000000000ull)};
-        pthread_cond_timedwait_relative_np(&g_park.cv, &g_park.mu, &rel);
-#else
-        struct timespec abs = {.tv_sec = (time_t)(end / 1000000000ull),
-                               .tv_nsec = (long)(end % 1000000000ull)};
-        pthread_cond_timedwait(&g_park.cv, &g_park.mu, &abs);
-#endif
-    }
-    __atomic_sub_fetch(&g_park.parked, 1, __ATOMIC_SEQ_CST);
-    pthread_mutex_unlock(&g_park.mu);
-    return host_is_leader(h, efs_raft_shard_group(ish)) ? EFS_OK : EFS_ERR_NOT_PRIMARY;
-}
-
 static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_unit *u,
                                 uint32_t nunits, const struct efs_opid *session,
                                 const struct efs_report_pubid *pubid, int *hint)
@@ -24515,9 +24405,6 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
     rc = efs_meta_apply_get_inode(h->kv, u->ino, &row);
     if (rc == EFS_ERR_NOT_FOUND)
         return EFS_OK; /* deleted: stale publication, harmless (P3) */
-    if (rc != EFS_OK)
-        return rc;
-    rc = host_pub_park(h, u->ino, ish); /* K128: before anything is staged */
     if (rc != EFS_OK)
         return rc;
     rc = host_pub_unit_txn(u, nunits, session, pubid, &t, &parts);

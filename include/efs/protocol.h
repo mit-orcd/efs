@@ -1940,8 +1940,6 @@ struct efs_msg_report_chunks {
     uint32_t count;     /* chunk recs */
     uint32_t sync;      /* EFS_REPORT_F_*; optional session suffix after inode recs */
     uint32_t ino_count; /* inode size/mtime recs (after the chunk recs) */
-    uint32_t budget_ms; /* K128: the caller's remaining budget; the server may park a unit
-                         * behind a standing intent at most this long (0: never park) */
 };
 
 
