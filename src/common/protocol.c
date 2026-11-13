@@ -489,7 +489,7 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **payload,
         int rc = efs_recv_msg(c->fd, type, payload, payload_len);
         c->last_recv_chan = EFS_CONN_TCP;
         if (rc == 0)
-            efs_conn_note_ok(c);
+            efs_conn_note_answered(c);
         return rc;
     }
 
@@ -506,11 +506,11 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **payload,
         if (payload)
             *payload = NULL;
         efs_rdma_message_release(c->rc);
-        efs_conn_note_ok(c);
+        efs_conn_note_answered(c);
         return EFS_OK;
     }
     *payload = efs_rdma_message_take(c->rc);
-    efs_conn_note_ok(c);
+    efs_conn_note_answered(c);
     return EFS_OK;
 }
 
@@ -625,7 +625,7 @@ int efs_conn_recv_segment_reply(struct efs_conn *c,
         c->last_recv_chan = EFS_CONN_TCP;
         int rc = seg_reply_recv_tcp(c->fd, hdr, body, body_cap);
         if (rc != EFS_ERR_NET)
-            efs_conn_note_ok(c);
+            efs_conn_note_answered(c);
         return rc;
     }
 
@@ -636,7 +636,7 @@ int efs_conn_recv_segment_reply(struct efs_conn *c,
     if (rc != EFS_OK)
         return rc;
     c->last_recv_chan = EFS_CONN_RDMA;
-    efs_conn_note_ok(c); /* a full frame arrived, whatever its verdict */
+    efs_conn_note_answered(c); /* a full frame arrived, whatever its verdict */
     if (type != EFS_MSG_GET_SEGMENT_REPLY || plen < EFS_SEGMENT_GET_REPLY) {
         efs_rdma_message_release(c->rc);
         return EFS_ERR_PROTO;
@@ -650,7 +650,7 @@ int efs_conn_recv_segment_reply(struct efs_conn *c,
     /* Ownership transfer: the fragment stays where the NIC assembled it;
      * the caller hashes it there and frees the buffer. */
     *owned = efs_rdma_message_take(c->rc);
-    efs_conn_note_ok(c);
+    efs_conn_note_answered(c);
     return EFS_OK;
 }
 
@@ -700,7 +700,7 @@ int efs_conn_recv_put_reply(struct efs_conn *c, uint8_t *type, uint8_t *status,
             if (epoch) *epoch = efs_put_epoch_read(c->put_reply + 7);
             if (ack) *ack = efs_put_epoch_read(c->put_reply + 15);
             c->put_reply_used = 0;
-            efs_conn_note_ok(c);
+            efs_conn_note_answered(c);
             return EFS_OK;
         }
         return efs_recv_put_reply(c->fd, type, status, path, epoch, ack);

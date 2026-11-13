@@ -489,6 +489,8 @@ int efs_conn_peer_closed(const struct efs_conn *c)
     return 0;
 }
 
+static int64_t g_last_answer_ms;
+
 void efs_conn_note_ok(struct efs_conn *c)
 {
     struct timespec ts;
@@ -497,6 +499,20 @@ void efs_conn_note_ok(struct efs_conn *c)
         return;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     c->last_ok_ms = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* K106: a complete frame arrived from the peer (the receive paths of protocol.c, the declaration's included).
+ * The process-wide time of the latest one lets a client tell "this member is silent" from "everything is". */
+void efs_conn_note_answered(struct efs_conn *c)
+{
+    efs_conn_note_ok(c);
+    if (c)
+        __atomic_store_n(&g_last_answer_ms, c->last_ok_ms, __ATOMIC_RELAXED);
+}
+
+int64_t efs_conn_last_answer_ms(void)
+{
+    return __atomic_load_n(&g_last_answer_ms, __ATOMIC_RELAXED);
 }
 
 struct efs_conn *efs_conn_wrap_tcp(int fd, int is_server)

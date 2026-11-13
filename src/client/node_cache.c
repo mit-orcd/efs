@@ -833,6 +833,7 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
             host[sizeof(host) - 1] = '\0';
             g_client.conn_busy[idx][free_slot] = 1;
             pthread_mutex_unlock(&g_client.conn_lock[idx]);
+            int64_t dial_start = monotonic_ms();
 
             /* The checkout limit includes DNS, TCP connect and optional
              * upgrade. Network helpers must not start fresh local budgets. */
@@ -898,7 +899,16 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
                  * its kernel accepts) - that expiry is the peer's. */
                 if (silent)
                     g_client.node_mute[idx] = 1;
-                if (!local_failure && (now < admission_end || silent)) {
+                /* K106: silent for the whole bound while another member answered meanwhile is the waiter's
+                 * silent verdict (down at once): counting it as one failure of four made the K35 resend dial
+                 * the member again, another whole bound inside the same PUT window. Nobody answering says
+                 * nothing about this member (a stalled client or network): one failure, as before. */
+                if (silent && efs_conn_last_answer_ms() > dial_start) {
+                    g_client.node_fail_streak[idx] = EFS_NODE_DOWN_FAILS;
+                    g_client.node_down_until_ms[idx] = now + EFS_NODE_DOWN_MS;
+                    fprintf(stderr, "node-dial-down: node=%u declaration silent for the whole bound while another "
+                            "member answered\n", (unsigned)node_id);
+                } else if (!local_failure && (now < admission_end || silent)) {
                     if (g_client.node_fail_streak[idx] < 1000)
                         g_client.node_fail_streak[idx]++;
                     if (g_client.node_fail_streak[idx] >= EFS_NODE_DOWN_FAILS &&

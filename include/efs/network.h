@@ -100,6 +100,8 @@ void efs_conn_bind_gen(struct efs_conn *c, uint64_t *slot);
 int efs_conn_peer_closed(const struct efs_conn *c);
 /* Successful send or recv. Checkouts skip the liveness probe for 1 s. */
 void efs_conn_note_ok(struct efs_conn *c);
+void efs_conn_note_answered(struct efs_conn *c);
+int64_t efs_conn_last_answer_ms(void);
 
 /* Destroy the QP (if any), close the fd when we still own it, free. */
 void efs_conn_destroy(struct efs_conn *c);
