@@ -66,7 +66,6 @@ struct efs_raft_host {
 static uint64_t clock_ns;
 static uint64_t now_ns(void) { return clock_ns; }
 static void host_rec_mark(struct efs_raft_host *h, uint32_t shard) { (void)h; (void)shard; }
-static void host_park_wake(void){}   /* K128: the RESOLVE apply wakes parked REPORTs; none here */
 ''' + function('static void wr32be(') + function('static uint32_t rd32be(') + \
     function('static void wr64be(') + function('static uint64_t rd64be(') + r'''
 #define COORD 21u

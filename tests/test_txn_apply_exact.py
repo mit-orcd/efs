@@ -79,7 +79,6 @@ static void efs_raft_step_down(struct efs_raft *r){r->stepped++;}
 static void host_mark_incomplete(struct host_group *g){g->kv_incomplete=1;}
 static void host_clear_incomplete(struct host_group *g){g->kv_incomplete=0;}
 static void host_rec_mark(struct efs_raft_host *h,uint32_t shard){(void)h;(void)shard;}
-static void host_park_wake(void){}   /* K128: the RESOLVE apply wakes parked REPORTs; none here */
 ''' + function('static void wr64be(') + function('static uint64_t rd64be(') + \
     function('static void wr32be(') + function('static uint32_t rd32be(') + \
     function('static int apply_txn_cmd(') + r'''
