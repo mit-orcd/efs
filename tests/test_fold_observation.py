@@ -92,6 +92,7 @@ static void hash_write_fragments(const uint8_t *p[EFS_NUM_FRAGMENTS],uint32_t n,
                                  uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE]) {
     (void)p;(void)n;(void)cs;(void)z;(void)c;(void)a;(void)b;memset(sums,42,EFS_NUM_FRAGMENTS*EFS_HASH_SIZE);
 }
+__thread uint64_t efs_put_snap_order; /* K122: set by the caller of the PUT */
 static unsigned puts_sent,released_landed,released_given_up;
 static uint32_t put_off[4],put_len[4];
 int efs_client_put_fragments_parallel(efs_ino_t ino,uint32_t ci,

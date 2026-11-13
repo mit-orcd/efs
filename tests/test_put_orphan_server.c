@@ -18,7 +18,7 @@ int server_raft_host_storage_session_learn(const uint8_t uuid[16], uint32_t belo
         return EFS_ERR_BUSY;
     return server_put_session_fence(&server, uuid, (uint32_t)learn_epoch);
 }
-int server_raft_host_put_orphan_status(const uint8_t ticket[216])
+int server_raft_host_put_orphan_status(const uint8_t ticket[224])
 {
     assert(!memcmp(ticket, expected_wire, sizeof(expected_wire)));
     authorities++;

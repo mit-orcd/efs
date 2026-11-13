@@ -26,7 +26,7 @@ static void vic_note(const struct efs_inode *n) __attribute__((unused));static v
 #include <stdio.h>
 struct efs_conn {unsigned node;};static struct efs_conn connection;
 static unsigned calls,drops,redirect,busy,expired,expire_receive,malformed,fail_receive,query,no_conn,repicks,mark,nodes[16];
-static uint64_t salt;static int result,hint,invalid;static uint8_t original[4+EFS_PUT_TICKET_BATCH_MAX*216];static uint32_t sent;
+static uint64_t salt;static int result,hint,invalid;static uint8_t original[4+EFS_PUT_TICKET_BATCH_MAX*224];static uint32_t sent;
 static uint64_t deadline,clock_ms;static unsigned hint_cycles;
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static int efs_client_rpc_past_deadline(void){return expired || (deadline && clock_ms>=deadline);}
@@ -50,7 +50,7 @@ int efs_conn_send_msg(struct efs_conn *c,uint8_t type,const void *data,uint32_t 
  if(calls<16)nodes[calls]=c->node;
  if(mark){assert(type==EFS_MSG_RAFT_MKFS && bytes==1u+EFS_MD_DEGRADED_MARK_LEN);
   if(calls)assert(!memcmp(original,data,bytes));else memcpy(original,data,bytes);calls++;return 0;}
- assert(type==EFS_MSG_RAFT_MKFS && bytes==(query>=2?4u+sent*216u:218u));const uint8_t *p=data;
+ assert(type==EFS_MSG_RAFT_MKFS && bytes==(query>=2?4u+sent*224u:226u));const uint8_t *p=data;
  static const uint8_t tag[5]={EFS_MD_CMD_PUT_TICKET_ADMIT,EFS_MD_REQ_PUT_TICKET_STATUS,EFS_MD_CMD_PUT_TICKET_SETTLE,
   EFS_MD_CMD_PUT_TICKET_ADMIT_BATCH,EFS_MD_CMD_PUT_TICKET_SETTLE_BATCH};
  assert(p[0]==efs_raft_shard_group(1) && p[1]==tag[query]);

@@ -478,7 +478,12 @@ int efs_meta_apply_sweep_chunk(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
         --lane.present;
     pack_lane(lv, &lane);
     if (replacement) {
-        uint32_t length = pack_chunk_value(value, replacement, NULL, 0);
+        /* A server-made image: tickets admitted before it are late copies. */
+        struct efs_meta_chunk stamped = *replacement;
+        stamped.image_stamp = lane.seq;
+        memset(&stamped.image_owner, 0, sizeof(stamped.image_owner));
+        stamped.image_order = 0;
+        uint32_t length = pack_chunk_value(value, &stamped, NULL, 0);
         items[n++] = (struct efs_kv_item){EFS_KV_PUT, ck, ckl, value, length};
     } else {
         items[n++] = (struct efs_kv_item){EFS_KV_DEL, ck, ckl, NULL, 0};

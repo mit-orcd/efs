@@ -208,7 +208,7 @@ State: none at file scope (`report_streak` is per call); the table lock, directo
 
 Entry points: `efs_client_report_dirty`, `efs_client_report_dirty_ino`, `efs_client_report_pressure_ino`.
 
-Functions: `efs_client_report_dirty` `report_fault_withhold` `report_send_records` `report_retry_pause` `report_pubid_mint` `report_snapshot_lock` `report_snapshot_unlock` `report_streak_cmp` `report_streak_find` `report_streak_same` `report_streak_note` `report_rec_stuck` `report_dirty_ino_run` `report_dirty_ino_complete` `efs_client_report_dirty_ino` `efs_client_report_pressure_ino`
+Functions: `efs_client_report_dirty` `report_fault_withhold` `report_send_records` `report_retry_pause` `report_pubid_mint` `report_snapshot_lock` `report_snapshot_unlock` `report_streak_cmp` `report_streak_find` `report_streak_same` `report_streak_note` `report_rec_stuck` `report_round_sig` `report_dirty_ino_run` `report_dirty_ino_complete` `efs_client_report_dirty_ino` `efs_client_report_pressure_ino`
 
 Logs: `report ino= ci=`, `report-irec`, `report-loop`, `report-stuck`, `report-slot-timeout`, `report-sync-fail ino= stage=`, `efs: report ino= server size below dirty`.
 

@@ -627,6 +627,32 @@ static void test_unknown_decision(void)
     efs_kv_mem_free(f.kv);
 }
 
+/* K122 round 4: a record of a multi-chunk unit that the stamp guard refuses at PREPARE must leave its ticket REJECTED,
+ * as the single-chunk path does; an ADMITTED ticket makes the client resend the same object for ever. */
+static void test_k122_late_prepare(void)
+{
+    struct fixture f;
+    struct efs_txid t;
+    struct efs_txn_parts parts;
+    struct efs_meta_pub oldp, newp;
+    struct efs_put_ticket tk;
+    uint32_t st = 0;
+
+    setup(&f);
+    oldp = pub_of(&f, 1, 0, 0xB2);
+    oldp.unconditional = 1;
+    newp = pub_of(&f, 1, 0, 0xB3);
+    newp.unconditional = 1;
+    CHECK(efs_meta_apply_publish(f.kv, &newp) == EFS_OK, "the newer image publishes");
+    mint(&t, 9);
+    parts = parts_for(&f, &t);
+    CHECK(prep_chunk(&f, &t, &parts, &oldp) == EFS_ERR_STALE, "the older image is refused at PREPARE");
+    CHECK(efs_put_ticket_from_pub(&oldp, &tk) == EFS_OK && efs_put_ticket_get(f.kv, &tk, &st) == EFS_OK &&
+          st == EFS_PUT_TICKET_REJECTED, "its ticket is REJECTED in the same apply");
+    CHECK(efs_meta_pub_stage_peek(f.kv, f.ino, f.row.generation, 1, NULL, NULL) == EFS_ERR_NOT_FOUND,
+          "nothing is staged");
+}
+
 int main(void)
 {
     test_encoding();
@@ -634,6 +660,7 @@ int main(void)
     test_abort_and_refusals();
     test_reap_aborted_on_contact();
     test_unknown_decision();
+    test_k122_late_prepare();
     if (failures) {
         fprintf(stderr, "test_pub_stage: %d failures\n", failures);
         return 1;
