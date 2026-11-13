@@ -130,7 +130,6 @@ static void opid_retry_ack(void *p,uint32_t n){(void)p;(void)n;}
 static int rpc_send_recv_shard_once(uint32_t s,uint8_t t,const void *q,uint32_t l,uint8_t e,void *r,uint32_t rl,uint32_t c,uint32_t *cp){(void)s;(void)t;(void)q;(void)l;(void)e;(void)r;(void)rl;(void)c;(void)cp;assert(0);return 0;}
 static __thread uint64_t rpc_tl_sent;
 static __thread unsigned rpc_tl_lost;
-static uint32_t rpc_report_budget_ms(void){return 0;}   /* K128: REPORT header budget; none here */
 static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,uint32_t,int);
 int efs_client_rpc_report_dirty_pub(efs_export_id_t,const struct efs_chunk_rec*,uint32_t,const struct efs_ino_size_rec*,uint32_t,int,const struct efs_report_pubid*);
 
