@@ -39,6 +39,7 @@ code = r'''
 struct efs_raft_host {struct efs_kv *kv;};
 static unsigned marks;
 static void host_rec_mark(struct efs_raft_host *h,uint32_t shard){(void)h;(void)shard;marks++;}
+static void host_park_wake(void){}   /* K128: the RESOLVE apply wakes parked REPORTs; none here */
 static uint32_t rd32be(const uint8_t *p){return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
 static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(int i=0;i<8;i++)v=v<<8|p[i];return v;}
 static void wr32be(uint8_t *p,uint32_t v){p[0]=v>>24;p[1]=v>>16;p[2]=v>>8;p[3]=v;}
