@@ -9947,7 +9947,9 @@ static void *host_fin_thread(void *arg)
  * shard turned one of nine fresh-parent mkdirs into a 10.4 s EBUSY.
  *
  * Which shards to look at comes from the apply path, not from a sweep: every
- * PREPARE applied on shard S marks S (host_rec_mark, first-mark time kept).
+ * PREPARE applied on shard S marks S (host_rec_mark, first-mark time kept), and so does a
+ * guarded entry (TRUNCATE, UNLINK, DECIDE_GUARD) that wrote a decision row on its inode's
+ * shard, where no PREPARE ever ran: the decision sweep then finds the row if its handler is gone.
  * Once a mark is HOST_REC_AGE_NS old the leader of S's group scans S's
  * three txn-record prefixes; nothing pending clears the mark, only young
  * records re-arm it. So an idle cluster scans nothing, a busy shard is
@@ -22480,10 +22482,13 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
          * request (any member hosting both groups, not necessarily the
          * leader) compares, on state covered by this attempt's ReadIndex;
          * the kind decision and the proposal follow with no wait between
-         * them. host_propose may then forward the finished entry to the
-         * leader, which appends it unchecked: apply re-checks only the
-         * session, epoch and base size. A mismatch writes nothing and
-         * leaves no receipt. */
+         * them. The tuple is checked against the capture taken just
+         * before (the one read; the entry is built from it). host_propose
+         * may forward the finished entry to the leader, which appends it
+         * unchecked: the apply re-checks the session, the epoch and base
+         * size and compares its state with the capture (row digest, own
+         * lane seqs), so anything that moved after the capture refuses it.
+         * A mismatch writes nothing and leaves no receipt. */
         if (rc == EFS_OK) {
             rc = host_sess_gate(h, ino, q->id.client_uuid, q->id.session_epoch);
             if (rc != EFS_OK)
