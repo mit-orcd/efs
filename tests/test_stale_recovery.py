@@ -199,8 +199,10 @@ int main(void) {
     authority=(struct efs_msg_inode_writer_view_reply){.generation=22,.authority_epoch=3};attr_reads=0;attr_error=0;
     reset();assert(!stale_repull_replay(&ds,1,sent,sent_seq,1));
     assert(!commits&&!replays&&!verdicts&&inos[0]&&inos[1]&&attr_reads==1);
-    /* K122: a ticket the server rejected (a refused late image) is replayed on the FIRST round, never resent. */
-    /* K122 S2: one probe per record per round: the pre-pull probe found it dead, the classification does not ask again. */
+    /* K122: a ticket the server rejected (a refused late image) is replayed on the FIRST round, never resent.
+     * A fresh object: its own put_id, never retained before, so nothing earlier in this test can have primed a
+     * per-object "retried once" state; the probe is asked in this one call, once. */
+    owner=(struct put_id){.ino=1,.ci=0,.gen=10,.seq=11,.put_seq=81,.file_generation=22,.publish_epoch=3};
     {unsigned before=ticket_checks;uint64_t keep_base=sent[0].base_gen;sent[0].base_gen=EFS_CHUNK_BASE_UNCOND;ticket_live=0;reset();
      assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1&&!commits&&ticket_checks==before+1);ticket_live=1;sent[0].base_gen=keep_base;}
     /* Repeated unchanged refusals retain the same ADMITTED body, never ACK. */

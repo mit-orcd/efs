@@ -2072,6 +2072,28 @@ static void report_streak_note(struct report_streak **st, uint32_t *n,
     *n = cn;
 }
 
+/* K122 no-progress exit: what one STALE round sent, as a 64-bit digest of
+ * every record's identity (chunk, object, ticket, CAS base, delta view, span).
+ * A round that sends exactly what the previous STALE round sent, and is
+ * refused again, replayed nothing and committed nothing; the host's reason
+ * does not change on a resend, so the error is returned instead of looping to
+ * the deadline (B-1: 340 rounds per 8 s, retained=1 replayed=0, for a refusal
+ * that is not the stamp guard). */
+static uint64_t report_round_sig(const struct efs_chunk_rec *r, uint32_t cn)
+{
+    uint64_t h = 1469598103934665603ull;
+
+    for (uint32_t k = 0; k < cn; k++) {
+        const uint64_t f[9] = {r[k].ino, r[k].chunk_index, r[k].chunk_generation,
+            r[k].put_seq, r[k].base_gen, r[k].delta_base_n, r[k].delta_base_seq,
+            r[k].delta_off, r[k].delta_len};
+
+        for (unsigned i = 0; i < 9; i++)
+            h = (h ^ f[i]) * 1099511628211ull;
+    }
+    return h | 1;
+}
+
 /* A rebuilt record that two consecutive STALE rounds already sent unchanged,
  * on a CAS base other than the chunk's committed generation, can only lose
  * again (the base never comes back) and takes its K32 unit with it. Its
@@ -2415,6 +2437,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     int hit_budget = 0, nstale = 0, nbusy = 0, rounds = 0;
     uint64_t t_rpc_ms = 0, t_replay_ms = 0, t_sleep_ms = 0;
     struct report_streak *streaks = NULL; /* K38 */
+    uint64_t prev_sig = 0;                /* K122 no-progress exit */
     uint32_t nstreaks = 0, nstuck = 0;
     if (sync) {
         clock_gettime(CLOCK_MONOTONIC, &ts_budget);
@@ -2472,6 +2495,17 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             if (!sync && attempt >= 2)
                 break;
             report_streak_note(&streaks, &nstreaks, crecs, cn);
+            {
+                uint64_t sig = report_round_sig(crecs, cn);
+
+                if (sig == prev_sig) {
+                    fprintf(stderr, "report-no-progress rounds=%d records=%u: the "
+                            "previous round sent the same records and was refused "
+                            "the same way\n", rounds, cn);
+                    break; /* rc is the host's STALE */
+                }
+                prev_sig = sig;
+            }
             /* Back off BEFORE the replay, not after it: the replay admits new
              * tickets, and a ticket is late (K122) when another image
              * publishes between its admission and its REPORT. A pause in

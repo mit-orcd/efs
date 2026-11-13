@@ -801,6 +801,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 scripts/reviews/k05_mtime_fence_capture.py
 	./tests/test_publication_session
 	./tests/test_publication_ack
+	./tests/test_pub_stage
 	./tests/test_publication_recovery
 	./tests/test_meta_apply test_k114_truncate_identity
 	./tests/test_meta_apply test_k122_stamp_survives
@@ -1413,7 +1414,6 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_orcd_verify_resume.py
 	./tests/test_kv_lsm_concurrent 4
 	./tests/test_txn_retire
-	./tests/test_pub_stage
 	python3 tests/test_d39_model.py --shard 0/3
 	python3 tests/test_d39_model.py --shard 1/3
 	python3 tests/test_d39_model.py --shard 2/3
