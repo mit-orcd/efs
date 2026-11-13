@@ -27,7 +27,7 @@ def function(name):
  a=s.index('static int '+name+'(');return s[a:s.index('\n}',a)+2]
 ca=s.index('#define HOST_CMD_COHORT_MAX');cb=s.index('/* DECIDE COMMIT at the coordinator',ca)
 cohort=s[ca:cb]
-ba=s.index('#define HOST_TXN_BATCH_BYTES');bb=s.index('static int host_txn_commit(',ba)
+ba=s.index('#define HOST_TXN_BATCH_BYTES');bb=s.index('static int host_txn_commit_ex(',ba)
 builder=s[ba:bb]
 oa=s.index('static int host_owner_row_unchanged(');owner=s[oa:s.index('\n}',oa)+2]
 ma=s.index('struct host_mtime_ctx {');mb=s.index('static int host_regular_mtime(',ma)
