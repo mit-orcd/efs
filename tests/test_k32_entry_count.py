@@ -55,6 +55,7 @@ batch = s[s.index('#define HOST_TXN_BATCH_BYTES'):s.index('static int host_txn_c
 rawpack = fn('static int host_prep_raw_pack(')
 w77 = s[s.index('/* ---- W77 · request-wide publication of one atomic unit'):s.index('void server_raft_host_report(')]
 assert 'host_pub_units_publish' in w77 and 'host_pub_set_len' in w77
+w77 = 'static int host_pub_park(struct efs_raft_host *h, efs_ino_t ino, uint32_t ish) {(void)h; (void)ino; (void)ish; return EFS_OK;}\n' + w77   # K128: the park has its own test (test_report_park.py)
 before = w77
 for old, new in [('uint32_t nset = host_pub_set_len(u), m;', 'uint32_t nset = 1, m;'),
                  ('rc = host_txn_batch_add(h, &batch, efs_raft_shard_group(lsh), cmd, clen, hint);',
