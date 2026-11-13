@@ -1045,10 +1045,10 @@ reservations; data movement is parallel. A reservation resolves only when
 its owner publishes the bytes, and the server refuses another client's
 reserve while any OPEN row stands, so an owner must not keep unpublished
 append bytes without writing (K129): its lease retry worker publishes them
-once they are one second old (`append_publish_idle`, at most 8 inodes per
-100 ms pass, no new thread or timer), and a healthy cluster therefore
-answers a peer's append within that second, the 100 ms pass, one pass
-deadline of 1 s and one reserve retry pause. A client that dies with OPEN
+once their last write is one second old and none is in flight
+(`append_publish_idle`, each row once per pass, the pass bounded by 1 s, no new
+thread or timer), and a healthy cluster therefore answers a peer's append within
+that second, the retry worker's passes and one reserve retry pause. A client that dies with OPEN
 rows still waits for the session fence; that bound is open. **Sub-chunk
 writes** use generation CAS; disjoint ranges both land (I12), and pay RMW
 amplification by design.
