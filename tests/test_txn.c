@@ -1102,6 +1102,42 @@ static int copy_record(void *user, const uint8_t *key, uint32_t kl,
     return copy->rc != EFS_OK;
 }
 
+/* K121 stage 2: the decision record as one KV item (efs_txn_decision_item): absent gives an
+ * item that writes the record, present gives the verdict and no item, and a decision written
+ * through the item is the one efs_txn_decide_parts and the readers see. */
+static void test_decision_item(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txid t, u;
+    struct efs_txn_parts p = two(2, 5);
+    struct efs_kv_item it;
+    uint8_t key[EFS_KV_KEY_MAX], val[EFS_TXN_DECISION_LIVE_MAX];
+    int have = 9, d = 0;
+
+    CHECK(kv != NULL, "kv");
+    tid(&t, 41);
+    tid(&u, 42);
+    CHECK(efs_txn_decision_item(kv, 2, &t, &p, EFS_TXN_COMMIT, &it, key, val, &have) == EFS_OK &&
+              have == 0 && it.op == EFS_KV_PUT && it.klen > 0 && it.vlen == 2 + 4 * p.n &&
+              it.val[0] == EFS_TXN_COMMIT && it.val[1] == p.n,
+          "an undecided transaction gives the COMMIT item with its participants");
+    CHECK(efs_txn_decision_get(kv, 2, &t, &d) == EFS_ERR_NOT_FOUND, "building the item writes nothing");
+    CHECK(efs_kv_batch(kv, &it, 1) == EFS_OK &&
+              efs_txn_decision_get(kv, 2, &t, &d) == EFS_OK && d == EFS_TXN_COMMIT,
+          "the item written in a batch is the decision");
+    CHECK(efs_txn_decision_item(kv, 2, &t, &p, EFS_TXN_COMMIT, &it, key, val, &have) == EFS_OK &&
+              have == EFS_TXN_COMMIT, "decided: the verdict, no item");
+    CHECK(efs_txn_decision_item(kv, 2, &t, &p, EFS_TXN_ABORT, &it, key, val, &have) == EFS_OK &&
+              have == EFS_TXN_COMMIT, "a different wish still reports the recorded verdict");
+    CHECK(efs_txn_decide_parts(kv, 2, &t, &p, EFS_TXN_ABORT) == EFS_ERR_PROTO &&
+              efs_txn_decide_parts(kv, 2, &t, &p, EFS_TXN_COMMIT) == EFS_OK,
+          "decide_parts: same verdict idempotent, other verdict PROTO");
+    CHECK(efs_txn_decision_item(kv, 2, &u, &p, 7, &it, key, val, &have) == EFS_ERR_INVAL &&
+              efs_txn_decision_item(kv, 2, &u, NULL, EFS_TXN_ABORT, &it, key, val, &have) == EFS_OK &&
+              have == 0 && it.vlen == 2, "bad verdict refused; no participants is two bytes");
+    efs_kv_mem_free(kv);
+}
+
 static void test_guard_value_prepare(void)
 {
     /* K129 round 3: a shared exact-value guard. Many transactions hold it at
@@ -1437,6 +1473,7 @@ int main(int argc, char **argv)
     RUN(test_full_fence_transaction);
     RUN(test_exact_value_prepare);
     RUN(test_guard_value_prepare);
+    RUN(test_decision_item);
     RUN(test_exact_prepare_bounds);
     RUN(test_extended_guard_reduce_envelopes);
     RUN(test_opid_reduce);

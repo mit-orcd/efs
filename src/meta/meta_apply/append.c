@@ -345,9 +345,14 @@ int efs_meta_apply_truncate_precond(struct efs_kv *kv, efs_ino_t ino,
     return EFS_OK;
 }
 
-int efs_meta_apply_truncate_lazy(struct efs_kv *kv,
-                                 const struct efs_meta_truncate_lazy *t,
-                                 uint64_t *epoch_after)
+/* `cmp`: K121 compare (inode row bytes, own-group lane seqs) after the receipt probe;
+ * `extra`: one more item for the same batch (the COMMIT decision row); *fresh is
+ * set when the batch was written (an effect), not when a receipt was replayed. */
+static int truncate_lazy_inner(struct efs_kv *kv,
+                               const struct efs_meta_truncate_lazy *t,
+                               const struct efs_meta_pin_cmp *cmp,
+                               const struct efs_kv_item *extra, int *fresh,
+                               uint64_t *epoch_after)
 {
     struct efs_meta_row row;
     struct append_cur cur;
@@ -359,9 +364,11 @@ int efs_meta_apply_truncate_lazy(struct efs_kv *kv,
     uint8_t k_p[EFS_KV_KEY_MAX], v_p[8];
     uint32_t ki = 0, kc = 0, kh = 0, vh = 0, krc = 0, vrc = sizeof(v_rc);
     uint32_t vnew = sizeof(v_new), kp = 0, n = 0;
-    struct efs_kv_item it[5];
+    struct efs_kv_item it[6];
     int shrink, rc;
 
+    if (fresh)
+        *fresh = 0;
     if (!kv || !t || !t->ino || !t->inode_gen || !epoch_after ||
         t->kind > EFS_META_TRUNCATE_SHRINK)
         return EFS_ERR_INVAL;
@@ -393,6 +400,8 @@ int efs_meta_apply_truncate_lazy(struct efs_kv *kv,
             *epoch_after = rep.extra;
         return rep.rc;
     }
+    if (cmp && (rc = efs_meta_pin_compare(kv, t->ino, cmp)) != EFS_OK)
+        return rc;
     if (row.content_epoch != t->expect_epoch ||
         row.base_size != t->expect_base_size)
         return EFS_ERR_STALE;
@@ -457,10 +466,22 @@ int efs_meta_apply_truncate_lazy(struct efs_kv *kv,
         it[n++] = (struct efs_kv_item){EFS_KV_PUT, k_h, kh, v_h, vh};
         it[n++] = (struct efs_kv_item){EFS_KV_PUT, k_p, kp, v_p, sizeof(v_p)};
     }
+    if (extra)
+        it[n++] = *extra;
     rc = meta_write_batch(kv, it, n);
-    if (rc == EFS_OK)
+    if (rc == EFS_OK) {
         *epoch_after = row.content_epoch;
+        if (fresh)
+            *fresh = 1;
+    }
     return rc;
+}
+
+int efs_meta_apply_truncate_lazy(struct efs_kv *kv,
+                                 const struct efs_meta_truncate_lazy *t,
+                                 uint64_t *epoch_after)
+{
+    return truncate_lazy_inner(kv, t, NULL, NULL, NULL, epoch_after);
 }
 
 /* K121: the identity must still be an established session when the entry
@@ -476,6 +497,61 @@ int efs_meta_apply_truncate_checked(struct efs_kv *kv,
     rc = efs_session_accept(kv, efs_kv_inode_shard(t->ino),
                             t->q.id.client_uuid, t->q.id.session_epoch);
     return rc == EFS_OK ? efs_meta_apply_truncate_lazy(kv, t, epoch_after) : rc;
+}
+
+/* K121 stages 2 and 3: the decision entry (see meta_apply.h). */
+int efs_meta_apply_truncate_guarded(struct efs_kv *kv,
+                                    const struct efs_meta_truncate_lazy *t,
+                                    const struct efs_meta_pin_guard *g,
+                                    uint64_t *epoch_after)
+{
+    struct efs_kv_item dec;
+    uint8_t dk[EFS_KV_KEY_MAX], dv[EFS_TXN_DECISION_LIVE_MAX];
+    uint32_t coord;
+    int rc, have = 0, fresh = 0;
+
+    if (!kv || !t || !t->ino || !g || !epoch_after)
+        return EFS_ERR_INVAL;
+    if (!g->has_txn) {
+        /* Every lane is the inode group's own: compare and effect, one entry. */
+        rc = efs_session_accept(kv, efs_kv_inode_shard(t->ino),
+                                t->q.id.client_uuid, t->q.id.session_epoch);
+        return rc == EFS_OK ? truncate_lazy_inner(kv, t, &g->cmp, NULL, NULL, epoch_after) : rc;
+    }
+    coord = efs_kv_inode_shard(t->ino);
+    /* The coordinator of the transaction is the inode's shard. */
+    if (!efs_txn_parts_valid(&g->parts) || efs_txn_coordinator(&g->txid, &g->parts) != coord)
+        return EFS_ERR_INVAL;
+    rc = efs_txn_decision_get(kv, coord, &g->txid, &have);
+    if (rc == EFS_OK) {
+        /* Decided before this entry applied (a duplicate after a leader change, or
+         * recovery's ABORT): COMMIT replays the recorded result, ABORT changes nothing. */
+        if (have == EFS_TXN_ABORT)
+            return EFS_ERR_STALE;
+        return truncate_lazy_inner(kv, t, NULL, NULL, NULL, epoch_after);
+    }
+    if (rc != EFS_ERR_NOT_FOUND)
+        return rc; /* STALE: reclaimed, never re-minted */
+    rc = efs_txn_decision_item(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT,
+                               &dec, dk, dv, &have);
+    if (rc == EFS_OK && have)
+        rc = EFS_ERR_PROTO;
+    if (rc == EFS_OK) {
+        rc = efs_session_accept(kv, coord, t->q.id.client_uuid, t->q.id.session_epoch);
+        if (rc == EFS_OK)
+            rc = truncate_lazy_inner(kv, t, &g->cmp, &dec, &fresh, epoch_after);
+        if (rc == EFS_OK && fresh)
+            return EFS_OK;
+    }
+    /* No effect from this entry: its transaction is decided ABORT here, in the entry
+     * that was to decide it, so a later copy of the entry changes nothing either. A
+     * receipt replay (rc OK, not fresh) also has no effect: the pins are dropped. */
+    {
+        int drc = efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_ABORT);
+        if (drc != EFS_OK && rc == EFS_OK)
+            rc = drc;
+    }
+    return rc;
 }
 
 static int append_reserve_inner(struct efs_kv *kv, efs_ino_t ino, uint64_t len,

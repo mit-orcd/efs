@@ -1,0 +1,175 @@
+/* meta_apply/pins.c: K121 stages 2 and 3, the capture, the compare and the wire form of
+ * the guard of a mutation whose caller may give up on it (meta_apply.h). */
+
+#include "apply_internal.h"
+#include "rows.h"
+#include "lookup.h"
+#include "lanes.h"
+
+int efs_meta_capture_lane_pins(struct efs_kv *kv, efs_ino_t ino,
+                               efs_txn_coord_fn coord, void *ctx,
+                               struct efs_meta_pin_plan *out)
+{
+    struct efs_meta_row row;
+    struct efs_txn_pending pending = {0};
+    uint8_t ig;
+    int moved = 0, rc;
+
+    if (!kv || !ino || !coord || !out)
+        return EFS_ERR_INVAL;
+    memset(out, 0, sizeof(*out));
+    rc = inode_read_tx(kv, ino, coord, ctx, &pending, &row);
+    if (rc != EFS_OK)
+        return rc;
+    if (!S_ISREG(row.mode))
+        return EFS_ERR_INVAL;
+    pack_inode(out->cmp.row, &row);
+    ig = efs_raft_shard_group(efs_kv_inode_shard(ino));
+    rc = resize_parts_add(&out->parts, efs_kv_inode_shard(ino));
+    for (uint8_t lane = 0; lane < EFS_META_LANES && rc == EFS_OK; ++lane) {
+        struct efs_meta_mtime_image *im = &out->pins[out->npins];
+        struct lane_rec stamp;
+        uint32_t len = 0, shard = efs_kv_lane_shard(ino, lane);
+
+        if (!(row.active_lanes & (1ull << lane)))
+            continue;
+        rc = resize_lane_read(kv, ino, row.generation, lane, coord, ctx, &pending,
+                              im->expected, &len, &stamp);
+        if (rc != EFS_OK)
+            return rc;
+        if (efs_raft_shard_group(shard) == ig) {
+            out->cmp.own_mask |= 1ull << lane;
+            out->cmp.own_seq[lane] = len ? stamp.seq : UINT64_MAX;
+            continue;
+        }
+        /* A lane of the other group: pinned, value unchanged (an absent row stays absent). */
+        rc = efs_kv_key_lane(shard, ino, row.generation, lane, im->key, &im->klen);
+        if (rc != EFS_OK)
+            return rc;
+        im->expected_len = len ? len : EFS_TXN_ABSENT;
+        im->new_len = len ? len : EFS_TXN_ABSENT;
+        if (len)
+            memcpy(im->value, im->expected, len);
+        rc = resize_parts_add(&out->parts, shard);
+        out->npins++;
+    }
+    if (rc == EFS_OK)
+        rc = efs_txn_pending_recheck(&pending, coord, ctx, &moved);
+    return rc != EFS_OK ? rc : moved ? EFS_ERR_BUSY : EFS_OK;
+}
+
+int efs_meta_pin_compare(struct efs_kv *kv, efs_ino_t ino,
+                         const struct efs_meta_pin_cmp *cmp)
+{
+    struct efs_meta_row row;
+    uint8_t now[INO_VAL];
+    int rc;
+
+    if (!kv || !ino || !cmp)
+        return EFS_ERR_INVAL;
+    rc = efs_meta_apply_get_inode(kv, ino, &row);
+    if (rc == EFS_ERR_NOT_FOUND)
+        return EFS_ERR_STALE;
+    if (rc != EFS_OK)
+        return rc;
+    pack_inode(now, &row);
+    if (memcmp(now, cmp->row, INO_VAL))
+        return EFS_ERR_STALE;
+    for (uint8_t lane = 0; lane < EFS_META_LANES; ++lane) {
+        uint8_t key[EFS_KV_KEY_MAX], val[LANE_VAL];
+        uint32_t kl = 0, len = LANE_VAL;
+        struct lane_rec stamp;
+        uint64_t seq;
+
+        if (!(cmp->own_mask & (1ull << lane)))
+            continue;
+        rc = efs_kv_key_lane(efs_kv_lane_shard(ino, lane), ino, row.generation, lane, key, &kl);
+        if (rc != EFS_OK)
+            return rc;
+        rc = efs_kv_get(kv, key, kl, val, &len);
+        if (rc == EFS_ERR_NOT_FOUND)
+            seq = UINT64_MAX;
+        else if (rc != EFS_OK)
+            return rc;
+        else {
+            rc = unpack_lane(val, len, &stamp);
+            if (rc != EFS_OK)
+                return rc;
+            seq = stamp.seq;
+        }
+        if (seq != cmp->own_seq[lane])
+            return EFS_ERR_STALE;
+    }
+    return EFS_OK;
+}
+
+int efs_meta_pin_guard_pack(const struct efs_meta_pin_guard *g, uint8_t *out,
+                            uint32_t cap, uint32_t *len)
+{
+    uint32_t n = 0, bits = (uint32_t)__builtin_popcountll(g ? g->cmp.own_mask : 0);
+
+    if (!g || !out || !len || (g->has_txn != 0 && g->has_txn != 1) ||
+        (g->has_txn && !efs_txn_parts_valid(&g->parts)))
+        return EFS_ERR_INVAL;
+    if (cap < 1u + (g->has_txn ? 17u + 4u * g->parts.n : 0u) + INO_VAL + 8u + 8u * bits)
+        return EFS_ERR_INVAL;
+    out[n++] = (uint8_t)g->has_txn;
+    if (g->has_txn) {
+        memcpy(out + n, g->txid.bytes, EFS_TXN_ID_LEN);
+        n += EFS_TXN_ID_LEN;
+        out[n++] = g->parts.n;
+        for (uint32_t i = 0; i < g->parts.n; ++i) {
+            efs_store_be32(out + n, g->parts.shard[i]);
+            n += 4;
+        }
+    }
+    memcpy(out + n, g->cmp.row, INO_VAL);
+    n += INO_VAL;
+    be64(out + n, g->cmp.own_mask);
+    n += 8;
+    for (uint8_t lane = 0; lane < EFS_META_LANES; ++lane)
+        if (g->cmp.own_mask & (1ull << lane)) {
+            be64(out + n, g->cmp.own_seq[lane]);
+            n += 8;
+        }
+    *len = n;
+    return EFS_OK;
+}
+
+int efs_meta_pin_guard_unpack(const uint8_t *in, uint32_t n, struct efs_meta_pin_guard *g)
+{
+    uint32_t off = 1, bits;
+
+    if (!in || !g || n < 1 || in[0] > 1)
+        return EFS_ERR_PROTO;
+    memset(g, 0, sizeof(*g));
+    g->has_txn = in[0];
+    if (g->has_txn) {
+        if (n < off + 17u)
+            return EFS_ERR_PROTO;
+        memcpy(g->txid.bytes, in + off, EFS_TXN_ID_LEN);
+        off += EFS_TXN_ID_LEN;
+        g->parts.n = in[off++];
+        if (n < off + 4u * g->parts.n)
+            return EFS_ERR_PROTO;
+        for (uint32_t i = 0; i < g->parts.n; ++i, off += 4)
+            g->parts.shard[i] = efs_load_be32(in + off);
+        if (!efs_txn_parts_valid(&g->parts))
+            return EFS_ERR_PROTO;
+    }
+    if (n < off + INO_VAL + 8u)
+        return EFS_ERR_PROTO;
+    memcpy(g->cmp.row, in + off, INO_VAL);
+    off += INO_VAL;
+    g->cmp.own_mask = rd64(in + off);
+    off += 8;
+    bits = (uint32_t)__builtin_popcountll(g->cmp.own_mask);
+    if (n != off + 8u * bits)
+        return EFS_ERR_PROTO;
+    for (uint8_t lane = 0; lane < EFS_META_LANES; ++lane)
+        if (g->cmp.own_mask & (1ull << lane)) {
+            g->cmp.own_seq[lane] = rd64(in + off);
+            off += 8;
+        }
+    return EFS_OK;
+}

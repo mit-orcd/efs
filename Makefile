@@ -74,6 +74,7 @@ META_APPLY_SRCS = src/meta/meta_apply/rows.c \
                   src/meta/meta_apply/pub_stage.c \
                   src/meta/meta_apply/lanes.c \
                   src/meta/meta_apply/mtime.c \
+                  src/meta/meta_apply/pins.c \
                   src/meta/meta_apply/sweep.c \
                   src/meta/meta_apply/attr.c \
                   src/meta/meta_apply/append.c \
@@ -810,7 +811,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_publication_recovery
 	./tests/test_meta_apply test_k114_truncate_identity
 	./tests/test_meta_apply test_k122_stamp_survives
-	./tests/test_meta_apply test_k121_truncate_precond test_k121_session_at_apply
+	./tests/test_meta_apply test_k121_truncate_precond test_k121_session_at_apply test_k121_guard
+	./tests/test_txn test_decision_item
 	./tests/test_append_transaction k114
 	./tests/test_append_receipt
 	./tests/test_append_cleanup
