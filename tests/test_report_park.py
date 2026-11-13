@@ -146,6 +146,15 @@ if os.environ.get('EFS_PARK_AFTER_STAGE') == '1':
     fn = fn.replace('rc = host_pub_park(h, u->ino, ish);', 'rc = EFS_OK;', 1).replace('    if (rc == EFS_OK)\n        rc = host_txn_batch_flush(h, &batch, hint);', '    if (rc == EFS_OK)\n        rc = host_pub_park(h, u->ino, ish);\n    if (rc == EFS_OK)\n        rc = host_txn_batch_flush(h, &batch, hint);', 1)
 i_park, i_txn, i_init = fn.index('host_pub_park('), fn.index('host_pub_unit_txn('), fn.index('host_txn_batch_init(')
 assert i_park < i_txn < i_init, 'host_pub_park is called before the unit is staged'
+rep = s[s.index('void server_raft_host_report(const struct efs_chunk_rec'):]
+rep = rep[:rep.index('\n}\n') + 3]
+call = 'rc = host_pub_park(h, recs[i].ino, efs_kv_inode_shard(recs[i].ino));'
+rd = '        rc = host_read_index(h, need[i], &hint);'
+assert call in rep and rd in rep
+if os.environ.get('EFS_PARK_AFTER_STAGE') == '1':   # the ordinary REPORT path: the park after the ReadIndex and admission
+    rep = rep.replace(call, 'rc = EFS_OK;', 1).replace(rd, rd + '\n    rc = host_pub_park(h, recs[0].ino, efs_kv_inode_shard(recs[0].ino));', 1)
+assert rep.index('host_pub_park(') < rep.index('host_read_index(') < rep.index('host_report_session_admit(') < rep.index('efs_raft_disk_sync_hold('), \
+    'the ordinary REPORT path parks before the ReadIndex, the session admission and the log hold'
 ap = s[s.index('static int apply_txn_cmd('):]
 ap = ap[:ap.index('\n}\n')]
 assert ap.index('efs_meta_apply_txn_resolve(') < ap.index('host_park_wake();'), 'the RESOLVE apply wakes the parked REPORTs'
