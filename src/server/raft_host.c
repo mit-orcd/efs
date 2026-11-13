@@ -24777,6 +24777,27 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
         int preferred=host_report_primary_pick(h,recs,count);
         if(preferred>=0){set_inode_rc(out,EFS_ERR_NOT_PRIMARY,preferred);return;}
     }
+    /* K128: a file with a standing transaction intent (a utimens) refuses this
+     * REPORT's publication entry BUSY at its apply, and the client then
+     * pauses 50 ms << attempt. Park here, before the ReadIndex, the session
+     * admission and the log hold, so nothing is held but this handler and its
+     * receipt slot; the budget left is the client's, shared by every file of
+     * the batch. A file whose intent is gone passes at once. */
+    {
+        uint32_t whole = host_tl_report_budget_ms;
+        uint64_t pt0 = now_us_();
+
+        for (i = 0; i < count && rc == EFS_OK; i++) {
+            uint32_t spent;
+
+            if (i && recs[i].ino == recs[i - 1].ino)
+                continue;
+            spent = (uint32_t)((now_us_() - pt0) / 1000u);
+            host_tl_report_budget_ms = spent < whole ? whole - spent : 0;
+            rc = host_pub_park(h, recs[i].ino, efs_kv_inode_shard(recs[i].ino));
+        }
+        host_tl_report_budget_ms = whole;
+    }
     /* One ReadIndex per touched group for the whole batch (§8 amortize).
      * A per-rec ReadIndex is a quorum round each and times out a 2g
      * end_fsync (16k chunks) as EFS_ERR_NET. */
