@@ -3396,6 +3396,7 @@ static int apply_txn_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         if (!efs_txn_parts_valid(&p))
             break; /* shard id out of range or repeated */
         rc = efs_txn_decide_parts(h->kv, shard, &t, &p, dec);
+        APPLY_LOG("raft-host: applied txn-decide coord=%u dec=%d rc=%d\n", (unsigned)shard, dec, rc);
         break;
     case EFS_MD_CMD_TXN_RETIRE:
         /* R3: [TXN_RETIRE][txid:16][coord:4][now_ns:8], exactly. */

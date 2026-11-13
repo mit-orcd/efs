@@ -24,6 +24,10 @@ PR = ('tests/faults/efsd', ['python3', 'tests/test_k121_pin_recovery.py'])
 LT = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_truncate.py', 'slow'])
 FW = ('tests/faults/efsd', ['python3', 'tests/test_k121_fwd.py'])
 DU = ('tests/faults/efsd', ['python3', 'tests/test_k121_dup_entry.py'])
+ME = ('tests/test_meta_apply', ['./tests/test_meta_apply', 'test_k121_guard_edges'])
+DR = ('tests/faults/efsd', ['python3', 'tests/test_k121_decision_rows.py'])
+LP = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'truncate', 'propose', 'own'])
+LU = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'unlink', 'propose', 'own', 'single'])
 
 # name, file, old, new, (make target, test command), what kills it
 MUTANTS = [
@@ -82,6 +86,36 @@ MUTANTS = [
     ('decide-abort-not-written', PINS,
      "        int drc = efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_ABORT);\n\n        return drc == EFS_OK ? EFS_ERR_STALE : drc;",
      "        return EFS_ERR_STALE;", UG, 'test_k121_unlink_guard: guarded DECIDE mismatch writes the ABORT decision'),
+    # review round (20261113-025): the reviewer's surviving mutants R2 to R6, each now killed by a named case
+    ('no-pin-compare-skipped', APPEND,
+     "truncate_lazy_inner(kv, t, &g->cmp, NULL, NULL, epoch_after) : rc;",
+     "truncate_lazy_inner(kv, t, NULL, NULL, NULL, epoch_after) : rc;", MA,
+     'test_k121_guard case 4 "no pin: a same-size rewrite moves an own lane seq" (R2)'),
+    ('decision-in-a-second-batch', APPEND,
+     "            rc = truncate_lazy_inner(kv, t, &g->cmp, &dec, &fresh, epoch_after);\n        if (rc == EFS_OK && fresh)\n            return EFS_OK;",
+     "            rc = truncate_lazy_inner(kv, t, &g->cmp, NULL, &fresh, epoch_after);\n        if (rc == EFS_OK && fresh)\n            return efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT);", MA,
+     'test_k121_guard case 2: the effect and its decision are one batch (efs_kv_mem_batches) (R3)'),
+    ('guard-trailing-bytes-accepted', PINS,
+     "    if (n != off + 8u * bits)\n        return EFS_ERR_PROTO;", "    if (n < off + 8u * bits)\n        return EFS_ERR_PROTO;", MA,
+     'test_k121_guard case 2: a guard with a trailing byte is refused (R4)'),
+    ('part-count-not-validated-first', PINS,
+     "g->parts.n > EFS_TXN_MAX_PART || ", "", MA,
+     'test_k121_guard case 2: a part count over the maximum is refused before the shards are read'),
+    ('receipt-replay-not-decided', APPEND,
+     "        if (rc == EFS_OK)\n            return efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT);\n    }",
+     "        if (rc == EFS_OK)\n            return EFS_OK;\n    }", MA,
+     'test_k121_guard case 3b: a receipt replay under a new transaction is decided COMMIT (R5)'),
+    ('unlink-receipt-replay-not-decided', NS,
+     "    if (rc == EFS_OK) {\n        int drc = efs_txn_decide_parts(kv, efs_kv_inode_shard(ino), &g->txid, &g->parts,\n                                       EFS_TXN_COMMIT);\n\n        return drc == EFS_ERR_PROTO ? EFS_ERR_STALE : drc;\n    }",
+     "    if (rc == EFS_OK)\n        return EFS_OK;", UG,
+     'test_k121_unlink_guard case 2: a receipt replay under a new transaction is decided COMMIT'),
+    ('capture-skips-pending-recheck', PINS,
+     "        rc = efs_txn_pending_recheck(&pending, coord, ctx, &moved);", "        rc = EFS_OK;", ME,
+     'test_k121_guard_edges: a transaction that decided under the capture moves it (R6)'),
+    ('own-mask-group-check-removed', PINS,
+     "            efs_raft_shard_group(efs_kv_lane_shard(ino, lane)) != efs_raft_shard_group(efs_kv_inode_shard(ino)))\n            return EFS_ERR_INVAL;",
+     "            0)\n            return EFS_ERR_INVAL;", ME,
+     'test_k121_guard_edges: an own_mask naming a lane of the other group is refused (K136)'),
 ]
 DAEMON = [
     ('pins-not-prepared', HOST,
@@ -91,8 +125,22 @@ DAEMON = [
      "        rc = host_mtime_prepare(&pctx, &u->txid, &u->guard.parts, &u->plan->pins[i]);",
      "        rc = EFS_OK;", DU, 'test_k121_dup_entry: the entry then compares a lane nobody pinned (reported; see the page)'),
     ('guarded-apply-compare-removed', PINS,
-     "    if (memcmp(dg, cmp->digest, sizeof(dg)))\n        return EFS_ERR_STALE;\n", "", FW,
-     'test_k121_fwd (reported, not required: the epoch/base-size check at apply may still refuse)'),
+     "    if (memcmp(dg, cmp->digest, sizeof(dg)))\n        return EFS_ERR_STALE;\n", "", LP,
+     'test_k121_late_entry truncate/propose/own: the hold after the check, then a write; only the apply compare refuses'),
+    ('unlink-guarded-apply-compare-removed', NS,
+     "        rc = efs_meta_pin_compare(kv, row.ino, &guard->cmp);\n        if (rc != EFS_OK)\n            return rc;\n", "", LU,
+     'test_k121_late_entry unlink/propose/own: the same for the single guarded unlink entry'),
+    ('abort-not-decided-for-an-unproposed-entry', HOST,
+     "                int drc = host_resize_decide(&rctx, &txid, &plan->parts, EFS_TXN_ABORT);\n                if (drc == EFS_ERR_PROTO) {",
+     "                int drc = EFS_OK;\n                if (drc == EFS_ERR_PROTO) {", DR,
+     'test_k121_decision_rows R8: a truncate refused before its proposal decides ABORT'),
+    ('pins-not-resolved-after-the-entry', HOST,
+     "            if (pins.n)\n                (void)host_resize_resolve_at(&rctx, &txid, &pins, efs_kv_inode_shard(ino), decided);",
+     "            (void)decided;", DR, 'test_k121_decision_rows R10: the writer after the truncate waits under 3 s'),
+    ('retire-coordinator-from-the-pins', HOST,
+     "(void)host_resize_resolve_at(&rctx, &txid, &pins, efs_kv_inode_shard(ino), decided);",
+     "(void)host_resize_resolve(&rctx, &txid, &pins, decided);", DR,
+     'test_k121_decision_rows: every RETIRE reaches the inode shard (a pin shard is the wrong coordinator)'),
 ]
 
 

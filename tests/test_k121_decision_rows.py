@@ -6,6 +6,12 @@ Three loopback daemons (tests/k33_daemons.py, EFS_RAFT_DBG), one efs-fuse mount 
 alternating. The resolve list of the handler holds the pins only; the coordinator was derived from that list, so the RETIRE
 went to a pin shard (the 4th entry) and the decision row at the inode shard stayed for the sweeper (reviewer: not retired
 within 25 s in 3 of 5 runs).
+Two more checks (the reviewer's surviving mutants R10 and R8):
+  - R10 (pins not resolved after the entry): the truncate returned, and the whole file is overwritten and fsynced at
+    once; a standing pin would hold the writer until the recovery pass (about 6 s); it must finish in under 3 s;
+  - R8 (no ABORT decided for an entry that was never proposed): with EFS_FAULT_TRUNCATE_BEFORE_FILE set the handler
+    refuses before it proposes; every attempt must decide ABORT for its transaction (`applied txn-decide ... dec=2`),
+    so that no late copy of an entry could commit it; the caller gets an error and the file is untouched.
 Checks, on the leader of both groups: within 10 s of the last call there are exactly N `applied txn-retire` lines, all
 with the same coordinator (the inode's shard), none with a pin shard, and no recovery pass or sweeper line
 (`txn-recover`, `decision-sweep`) was needed. Exit 1 on failure."""
@@ -28,8 +34,9 @@ def main():
     env['EFS_RAFT_DBG'] = '1'
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     try:
+        refuse = work / 'refuse'
         for i in (1, 2, 3):
-            c.start(i, join=None if i == 1 else 1)
+            c.start(i, join=None if i == 1 else 1, extra_env={'EFS_FAULT_TRUNCATE_BEFORE_FILE': str(refuse)})
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
         k.place_leaders(c, 3, groups=(0, 2), timeout=15)
         m = k.Mount(c, 1, 'mnt')
@@ -51,6 +58,25 @@ def main():
         print(f'{N} multi-lane truncates: {len(got)} RETIRE entries applied, coordinators {sorted(set(got))}; passes needed {bad}', flush=True)
         assert len(got) == N and len(set(got)) == 1 and not bad, (len(got), sorted(set(got)), bad)
         print('RESULT B: every decision row retired at the inode shard by the handler', flush=True)
+        t0 = time.monotonic()
+        with open(f, 'r+b') as h:
+            h.write(b'B' * SIZE)
+            h.flush()
+            os.fsync(h.fileno())
+        took = time.monotonic() - t0
+        print(f'R10: whole file overwritten and fsynced {took:.1f} s after the last truncate', flush=True)
+        assert took < 3.0, f'a writer waited {took:.1f} s: pins stood until the recovery pass'
+        before = len(re.findall(r'applied txn-decide coord=\d+ dec=2 rc=', c.last_run(3)))
+        refuse.write_text('1')
+        try:
+            os.truncate(f, 1000)
+            raise AssertionError('the refused truncate succeeded')
+        except OSError:
+            pass
+        refuse.unlink()
+        aborts = len(re.findall(r'applied txn-decide coord=\d+ dec=2 rc=', c.last_run(3))) - before
+        print(f'R8: a truncate refused before its proposal decided ABORT {aborts} times; file size {f.stat().st_size}', flush=True)
+        assert aborts >= 1 and f.stat().st_size == SIZE, aborts
         return 0
     finally:
         c.stop_all()

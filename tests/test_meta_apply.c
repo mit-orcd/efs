@@ -7575,8 +7575,10 @@ static void test_k121_guard(void)
         memcpy(big, buf, n);
         big[1 + EFS_TXN_ID_LEN] = 0xff; /* a part count the array cannot hold: refused before it is read */
         memset(big + n, 0, sizeof(big) - n);
-        CHECK(efs_meta_pin_guard_unpack(big, sizeof(big), &back) == EFS_ERR_PROTO,
-              "a part count over the maximum is refused before the shards are read");
+        memset(big + 1 + EFS_TXN_ID_LEN + 1, 0x5a, sizeof(big) - (1 + EFS_TXN_ID_LEN + 1));
+        CHECK(efs_meta_pin_guard_unpack(big, sizeof(big), &back) == EFS_ERR_PROTO &&
+                  back.cmp.own_mask == 0 && back.cmp.digest[0] == 0 && back.parts.shard[0] == 0,
+              "a part count over the maximum is refused before the shards are read (nothing was read into the guard)");
     }
     gfix_pin(&f);
     CHECK(gfix_lane_publish(&f, f.other_lane) == EFS_ERR_BUSY,
@@ -7876,6 +7878,19 @@ static void test_k121_unlink_guard(void)
     CHECK(gfix_decision(&f) == EFS_TXN_COMMIT, "the COMMIT decision row came with the unlink");
     CHECK(efs_meta_apply_unlink_guarded(f.kv, EFS_ROOT_INO, "k121u2", T0 + 9, &q, f.ino, &f.g) == EFS_OK &&
               gfix_decision(&f) == EFS_TXN_COMMIT, "the same entry again: the receipt answers, the decision stays COMMIT");
+    gfix_resolve(&f, EFS_TXN_COMMIT);
+    /* the same identity retried under a NEW transaction: the receipt answers OK with no effect, and
+     * the decision is COMMIT because the handler resolves every OK answer COMMIT */
+    for (int i = 1; i < 256; i++) {
+        f.txid.bytes[0] = (uint8_t)i;
+        f.txid.bytes[1] = 9;
+        if (efs_txn_coordinator(&f.txid, &f.plan.parts) == f.shard)
+            break;
+    }
+    f.g.txid = f.txid;
+    gfix_pin(&f);
+    CHECK(efs_meta_apply_unlink_guarded(f.kv, EFS_ROOT_INO, "k121u2", T0 + 9, &q, f.ino, &f.g) == EFS_OK &&
+              gfix_decision(&f) == EFS_TXN_COMMIT, "a receipt replay under a new transaction is decided COMMIT");
     gfix_resolve(&f, EFS_TXN_COMMIT);
     efs_kv_mem_free(f.kv);
 
