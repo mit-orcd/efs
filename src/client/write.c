@@ -7573,6 +7573,12 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                     dcache_pin_add(back);
                     dcache_note_dirty_bytes((int64_t)len);
                     copy = NULL;
+                } else if (back && back->data && !back->dirty) {
+                    /* The full snapshot keeps its body; a refused PUT must
+                     * still make it retryable. Never replace bytes a
+                     * concurrent writer may own. */
+                    dcache_set_dirty(back, s);
+                    dcache_note_dirty_bytes((int64_t)back->len);
                 }
             } else if (e->ino == ino && e->ci == ci && e->data && !e->dirty) {
                 /* PUT failed: this slot is the only copy. Keep it dirty. */
