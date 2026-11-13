@@ -50,6 +50,7 @@ static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn*c){(void
 static int rpc_reply_wait_cut(uint8_t t,const void *r,uint32_t l){(void)t;(void)r;(void)l;return 0;}
 static int rpc_prof_enabled(void){return 0;}
 static unsigned long long rpc_prof_now_us(void){return now*1000;}
+static uint32_t rpc_report_budget_ms(void){return 0;}   /* K128: the REPORT budget field is not under test here */
 static void rpc_prof_add(int type,unsigned long long a,unsigned long long b,unsigned long long c,unsigned long long d){(void)type;(void)a;(void)b;(void)c;(void)d;}
 static void rpc_note_slow_ok(uint8_t t,int a,int b,uint8_t st,unsigned long long n){(void)t;(void)a;(void)b;(void)st;(void)n;}
 static int stale_retryable(uint8_t type){(void)type;return 1;}
