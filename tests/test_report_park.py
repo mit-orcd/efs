@@ -23,7 +23,7 @@ import csrc
 root = Path(__file__).resolve().parents[1]
 s = csrc.module('raft_host')
 a = s.index('#define HOST_PARK_CAP')
-b = s.index('\n}\n', s.index('static int host_pub_park(', a)) + 3
+b = s.index('static int host_pub_unit_commit(', a)
 park = s[a:b]
 if os.environ.get('EFS_PARK_NO_WAKE') == '1':
     park = park.replace('static void host_park_wake(void)\n{', 'static void host_park_wake(void)\n{\n    return;', 1)

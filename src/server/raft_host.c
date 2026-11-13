@@ -24184,107 +24184,6 @@ static int host_pub_batch_wait(struct efs_raft_host *h, struct host_pub_batch *b
     return rc;
 }
 
-/* K128 writer stall. A REPORT unit's inode PREPARE answers BUSY while a utimens (or any other
- * transaction) has an intent on the inode key (efs_txn_key_exclusive, pub_pin_prepare), and the client
- * then pauses 50 ms << attempt. The unit parks here instead, before anything is staged: it holds a
- * handler thread (one per connection, EFS_SERVER_MAX_CONNS of them) and its receipt slot, no lock, no
- * log hold, no Raft entry. The RESOLVE apply (apply_txn_cmd) wakes it; it re-checks under the mutex the
- * wake takes, so no wake is lost between the check and the wait. The bound is the budget the client sent
- * (struct efs_msg_report_chunks.budget_ms, 0: never park); at most HOST_PARK_CAP units park at once
- * (1/16 of the handler threads), above that the old BUSY from the PREPARE stands. A member that stopped
- * leading while the unit was parked answers NOT_PRIMARY. */
-#define HOST_PARK_CAP (EFS_SERVER_MAX_CONNS / 16)
-struct host_park {
-    pthread_mutex_t mu;
-    pthread_cond_t cv;
-    unsigned parked;
-    int closed;
-    uint64_t parks, timeouts, capped;
-};
-static struct host_park g_park = {.mu = PTHREAD_MUTEX_INITIALIZER};
-static pthread_once_t g_park_once = PTHREAD_ONCE_INIT;
-
-static void host_park_init(void)
-{
-    pthread_condattr_t a;
-    pthread_condattr_init(&a);
-#ifndef __APPLE__
-    pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
-#endif
-    pthread_cond_init(&g_park.cv, &a);
-    pthread_condattr_destroy(&a);
-}
-
-static uint64_t host_park_now_ns(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-}
-
-void server_raft_host_report_budget(uint32_t ms)
-{
-    host_tl_report_budget_ms = ms;
-}
-
-static void host_park_wake(void)
-{
-    if (!__atomic_load_n(&g_park.parked, __ATOMIC_SEQ_CST))
-        return;
-    pthread_mutex_lock(&g_park.mu);
-    pthread_cond_broadcast(&g_park.cv);
-    pthread_mutex_unlock(&g_park.mu);
-}
-
-static void host_park_set_closed(int closed)
-{
-    pthread_once(&g_park_once, host_park_init);
-    pthread_mutex_lock(&g_park.mu);
-    g_park.closed = closed;
-    pthread_cond_broadcast(&g_park.cv);
-    pthread_mutex_unlock(&g_park.mu);
-}
-
-static int host_pub_park(struct efs_raft_host *h, efs_ino_t ino, uint32_t ish)
-{
-    uint32_t budget = host_tl_report_budget_ms, klen = 0;
-    uint8_t key[EFS_KV_KEY_MAX];
-
-    if (!budget || efs_kv_key_inode(ish, ino, key, &klen) != EFS_OK)
-        return EFS_OK;
-    if (efs_txn_key_exclusive(h->kv, key, klen) != EFS_ERR_BUSY)
-        return EFS_OK; /* the common case: no intent, no lock taken */
-    pthread_once(&g_park_once, host_park_init);
-    uint64_t end = host_park_now_ns() + (uint64_t)budget * 1000000ull;
-    pthread_mutex_lock(&g_park.mu);
-    if (g_park.closed || g_park.parked >= HOST_PARK_CAP) {
-        g_park.capped++;
-        pthread_mutex_unlock(&g_park.mu);
-        return EFS_OK; /* the PREPARE answers BUSY as before */
-    }
-    __atomic_add_fetch(&g_park.parked, 1, __ATOMIC_SEQ_CST);
-    g_park.parks++;
-    while (!g_park.closed && efs_txn_key_exclusive(h->kv, key, klen) == EFS_ERR_BUSY) {
-        uint64_t now = host_park_now_ns();
-        if (now >= end) {
-            g_park.timeouts++;
-            break;
-        }
-#ifdef __APPLE__
-        struct timespec rel = {.tv_sec = (time_t)((end - now) / 1000000000ull),
-                               .tv_nsec = (long)((end - now) % 1000000000ull)};
-        pthread_cond_timedwait_relative_np(&g_park.cv, &g_park.mu, &rel);
-#else
-        struct timespec abs = {.tv_sec = (time_t)(end / 1000000000ull),
-                               .tv_nsec = (long)(end % 1000000000ull)};
-        pthread_cond_timedwait(&g_park.cv, &g_park.mu, &abs);
-#endif
-    }
-    __atomic_sub_fetch(&g_park.parked, 1, __ATOMIC_SEQ_CST);
-    pthread_mutex_unlock(&g_park.mu);
-    return host_is_leader(h, efs_raft_shard_group(ish)) ? EFS_OK : EFS_ERR_NOT_PRIMARY;
-}
-
 /* ---- W77 · request-wide publication of one atomic unit --------------------
  *
  * A REPORT unit (EFS_CHUNK_REC_F_UNIT_NEXT) whose records need two or more
@@ -24496,6 +24395,107 @@ static void host_pub_unit_abort(struct efs_raft_host *h, const struct efs_txid *
 #define HOST_PUB_SET_REFS 16
 
 /* nunits units from u on (host_pub_set_len) as one transaction. */
+/* K128 writer stall. A REPORT unit's inode PREPARE answers BUSY while a utimens (or any other
+ * transaction) has an intent on the inode key (efs_txn_key_exclusive, pub_pin_prepare), and the client
+ * then pauses 50 ms << attempt. The unit parks here instead, before anything is staged: it holds a
+ * handler thread (one per connection, EFS_SERVER_MAX_CONNS of them) and its receipt slot, no lock, no
+ * log hold, no Raft entry. The RESOLVE apply (apply_txn_cmd) wakes it; it re-checks under the mutex the
+ * wake takes, so no wake is lost between the check and the wait. The bound is the budget the client sent
+ * (struct efs_msg_report_chunks.budget_ms, 0: never park); at most HOST_PARK_CAP units park at once
+ * (1/16 of the handler threads), above that the old BUSY from the PREPARE stands. A member that stopped
+ * leading while the unit was parked answers NOT_PRIMARY. */
+#define HOST_PARK_CAP (EFS_SERVER_MAX_CONNS / 16)
+struct host_park {
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    unsigned parked;
+    int closed;
+    uint64_t parks, timeouts, capped;
+};
+static struct host_park g_park = {.mu = PTHREAD_MUTEX_INITIALIZER};
+static pthread_once_t g_park_once = PTHREAD_ONCE_INIT;
+
+static void host_park_init(void)
+{
+    pthread_condattr_t a;
+    pthread_condattr_init(&a);
+#ifndef __APPLE__
+    pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
+#endif
+    pthread_cond_init(&g_park.cv, &a);
+    pthread_condattr_destroy(&a);
+}
+
+static uint64_t host_park_now_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+void server_raft_host_report_budget(uint32_t ms)
+{
+    host_tl_report_budget_ms = ms;
+}
+
+static void host_park_wake(void)
+{
+    if (!__atomic_load_n(&g_park.parked, __ATOMIC_SEQ_CST))
+        return;
+    pthread_mutex_lock(&g_park.mu);
+    pthread_cond_broadcast(&g_park.cv);
+    pthread_mutex_unlock(&g_park.mu);
+}
+
+static void host_park_set_closed(int closed)
+{
+    pthread_once(&g_park_once, host_park_init);
+    pthread_mutex_lock(&g_park.mu);
+    g_park.closed = closed;
+    pthread_cond_broadcast(&g_park.cv);
+    pthread_mutex_unlock(&g_park.mu);
+}
+
+static int host_pub_park(struct efs_raft_host *h, efs_ino_t ino, uint32_t ish)
+{
+    uint32_t budget = host_tl_report_budget_ms, klen = 0;
+    uint8_t key[EFS_KV_KEY_MAX];
+
+    if (!budget || efs_kv_key_inode(ish, ino, key, &klen) != EFS_OK)
+        return EFS_OK;
+    if (efs_txn_key_exclusive(h->kv, key, klen) != EFS_ERR_BUSY)
+        return EFS_OK; /* the common case: no intent, no lock taken */
+    pthread_once(&g_park_once, host_park_init);
+    uint64_t end = host_park_now_ns() + (uint64_t)budget * 1000000ull;
+    pthread_mutex_lock(&g_park.mu);
+    if (g_park.closed || g_park.parked >= HOST_PARK_CAP) {
+        g_park.capped++;
+        pthread_mutex_unlock(&g_park.mu);
+        return EFS_OK; /* the PREPARE answers BUSY as before */
+    }
+    __atomic_add_fetch(&g_park.parked, 1, __ATOMIC_SEQ_CST);
+    g_park.parks++;
+    while (!g_park.closed && efs_txn_key_exclusive(h->kv, key, klen) == EFS_ERR_BUSY) {
+        uint64_t now = host_park_now_ns();
+        if (now >= end) {
+            g_park.timeouts++;
+            break;
+        }
+#ifdef __APPLE__
+        struct timespec rel = {.tv_sec = (time_t)((end - now) / 1000000000ull),
+                               .tv_nsec = (long)((end - now) % 1000000000ull)};
+        pthread_cond_timedwait_relative_np(&g_park.cv, &g_park.mu, &rel);
+#else
+        struct timespec abs = {.tv_sec = (time_t)(end / 1000000000ull),
+                               .tv_nsec = (long)(end % 1000000000ull)};
+        pthread_cond_timedwait(&g_park.cv, &g_park.mu, &abs);
+#endif
+    }
+    __atomic_sub_fetch(&g_park.parked, 1, __ATOMIC_SEQ_CST);
+    pthread_mutex_unlock(&g_park.mu);
+    return host_is_leader(h, efs_raft_shard_group(ish)) ? EFS_OK : EFS_ERR_NOT_PRIMARY;
+}
+
 static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_unit *u,
                                 uint32_t nunits, const struct efs_opid *session,
                                 const struct efs_report_pubid *pubid, int *hint)
