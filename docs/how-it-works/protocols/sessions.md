@@ -232,8 +232,12 @@ own bytes (`session_owner_capture` in `src/meta/append_plan.c`, the
 `efs_session_accept` rules) before preparing it. A check on one read and a
 CAS on a later read would let a fence landing between them become the
 comparison base. A fence after the capture fails the owner PREPARE; a
-fence after the PREPARE waits behind the intent until the transaction
-resolves.
+fence after the PREPARE waits behind the standing guard until the
+transaction resolves. Since K132 the unchanged image is prepared as a
+shared exact-value guard (`host_owner_row_unchanged`), not an exclusive
+intent, so the session's own transactions no longer exclude one another,
+and the ATOMIC append entry applies under such guards without writing the
+row or bumping its version; an exclusive intent on the row still refuses it.
 
 **Client latch.** The mount's `session_started` and `session_fenced` flags
 are read without a lock on every mutation, so every access is atomic

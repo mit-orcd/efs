@@ -13,7 +13,8 @@ failed at most once, nothing else may be in the file.
          closes it and is unmounted (clean unmount = session revoke), then is mounted again: three times in the run
   mixed  as cont, plus ONE more thread of the same mount (same session, same directory) that in a loop creates a new
          file (O_CREAT|O_EXCL, close) and sets the times of a file of its own (utimens), 50 ms apart; each call timed.
-         These transactions still take the session row EXCLUSIVELY, so they need an instant with no guard on it.
+         utimens takes the session row as a shared guard since K132. The CREATE here is a plain create: it never
+         reaches the hashed-directory CREATE with a pending lease, so that path is untested by this driver.
   crash  as cont; after 8 s the member that leads the most Raft groups is SIGKILLed (a transaction coordinator dies
          with PREPAREs outstanding), the writers go on to --seconds, close, and the mount is unmounted: its session
          revoke (FENCE_LOC on the session row) must complete, i.e. no intent or guard of a dead coordinator is left

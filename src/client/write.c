@@ -2094,6 +2094,33 @@ static uint64_t report_round_sig(const struct efs_chunk_rec *r, uint32_t cn)
     return h | 1;
 }
 
+/* What the pull showed of one record's chunk, folded into the round's view
+ * hash: another writer's publish moves it, so a changed view is progress. */
+static uint64_t report_view_mix(uint64_t h, const struct efs_chunk_entry *ce)
+{
+    h = ((h ^ ce->generation) * 1099511628211ull ^ ce->ndelta) * 1099511628211ull;
+    return (h ^ ce->delta_seq) * 1099511628211ull;
+}
+
+/* 1 when this STALE round sent the records the previous STALE round sent,
+ * against the same pulled host state. An empty rebuild has nothing to compare
+ * (and its two seeds cancel): the loop sends the inode records instead. */
+static int report_no_progress(uint64_t *prev, const struct efs_chunk_rec *r,
+                              uint32_t cn, uint64_t view_h)
+{
+    uint64_t sig;
+
+    if (!cn) {
+        *prev = 0;
+        return 0;
+    }
+    sig = report_round_sig(r, cn) ^ view_h;
+    if (sig == *prev)
+        return 1;
+    *prev = sig;
+    return 0;
+}
+
 /* A rebuilt record that two consecutive STALE rounds already sent unchanged,
  * on a CAS base other than the chunk's committed generation, can only lose
  * again (the base never comes back) and takes its K32 unit with it. Its
@@ -2555,8 +2582,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                     continue;
                 }
                 cbase_apply(&crecs[cn]);
-                view_h = ((view_h ^ ce.generation) * 1099511628211ull ^ ce.ndelta) * 1099511628211ull;
-                view_h = (view_h ^ ce.delta_seq) * 1099511628211ull;
+                view_h = report_view_mix(view_h, &ce);
                 const struct report_streak *stuck =
                     report_rec_stuck(streaks, nstreaks, &crecs[cn], ce.generation);
                 if (stuck) {
@@ -2591,21 +2617,16 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 rc = shape_rc;
                 break;
             }
-            {
-                /* Two refusals in a row of the same records against the same
-                 * host state: nothing was replayed, committed or moved by
-                 * anyone, and the host's answer does not change on a resend.
-                 * A host that moved between the rounds is progress (a race
-                 * with another writer), and keeps the loop going. */
-                uint64_t sig = report_round_sig(crecs, cn) ^ view_h;
-
-                if (sig == prev_sig) {
-                    fprintf(stderr, "report-no-progress rounds=%d records=%u: the "
-                            "previous round sent the same records against the same "
-                            "host state and was refused the same way\n", rounds, cn);
-                    break; /* rc is the host's STALE */
-                }
-                prev_sig = sig;
+            /* Two refusals in a row of the same records against the same
+             * host state: nothing was replayed, committed or moved by
+             * anyone, and the host's answer does not change on a resend.
+             * A host that moved between the rounds is progress (a race
+             * with another writer), and keeps the loop going. */
+            if (report_no_progress(&prev_sig, crecs, cn, view_h)) {
+                fprintf(stderr, "report-no-progress rounds=%d records=%u: the "
+                        "previous round sent the same records against the same "
+                        "host state and was refused the same way\n", rounds, cn);
+                break; /* rc is the host's STALE */
             }
             continue;
         }
@@ -2619,6 +2640,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             break;
         if (attempt >= 7)
             break;
+        prev_sig = 0; /* a resend after BUSY/NET is not two STALE rounds in a row */
         uint64_t sleep0 = report_clock_ms();
         int pause_rc = report_retry_pause(50000u << (attempt < 4 ? attempt : 3));
         t_sleep_ms += report_clock_ms() - sleep0;

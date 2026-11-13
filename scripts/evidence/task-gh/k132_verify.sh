@@ -17,7 +17,9 @@ run session ./tests/test_session
 run owner_guard python3 tests/test_append_owner_guard.py
 for i in 1 2 3; do run gate$i python3 tests/test_k129_idle_appender.py; done
 run k42 python3 tests/test_k42_peer_stop_open.py
+run cohort python3 tests/test_append_cohort.py
 run tests_for python3 scripts/tests_for.py server/raft_host --run
+run tests_for_txn python3 scripts/tests_for.py meta/txn --run
 run asan bash tests/sanitizer_check.sh asan
 run tsan bash tests/sanitizer_check.sh tsan
 mkdir -p "$1/../mut"

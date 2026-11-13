@@ -1048,8 +1048,11 @@ static void atomic_completion(int cold)
 
 /* K132: the ATOMIC append entry rewrites the session row with its own bytes (the owner image).
  * Guards standing on that row protect those bytes and their version; an entry that changes
- * neither applies under them. An exclusive intent, a guard on any other input and a changed
- * row still refuse it. A namespace version guard keeps its verdict. */
+ * neither applies under them. An exclusive intent and a guard on any other input still refuse
+ * it. A namespace version guard keeps its verdict. The image is captured from the row inside
+ * the same apply (append_plan.c session_owner_capture), so "image differs from the row" cannot
+ * be built through the public entry: the exact-bytes compare in append_atomic_prepare is
+ * defence in depth, and the mutant that drops it is equivalent. */
 static void atomic_owner_guard(void)
 {
  struct efs_kv *kv=efs_kv_mem_create();assert(kv);
@@ -1104,6 +1107,10 @@ static void atomic_owner_guard(void)
  q.id.seq=4;q.ack=3;assert(!efs_meta_capture_append(kv,ino,8,&q,decision,kv,p));
  a.bytes[1]=2;assert(!efs_txn_prepare_excl_value(kv,&a,&parts,ok,okl,ov,ovl,EFS_TXN_PUT,ov,ovl));
  assert(efs_meta_apply_append_atomic(kv,p,&q)==EFS_ERR_BUSY);
+ /* the same transaction also holds a version guard on the row (CREATE: intent + namespace guard):
+  * the guard must not hide the intent. */
+ assert(!efs_txn_ver_get(kv,ok,okl,&v0) && !efs_txn_prepare_guard(kv,&a,&parts,ok,okl,v0));
+ assert(efs_meta_apply_append_atomic(kv,p,&q)==EFS_ERR_BUSY);
  assert(!efs_txn_decide(kv,shard,&a,EFS_TXN_ABORT) && !efs_txn_resolve(kv,&a,shard,EFS_TXN_ABORT));
 
  /* 5. a guard on any OTHER input (inode row) still refuses, also while the session's own guard stands; a guard
@@ -1121,9 +1128,32 @@ static void atomic_owner_guard(void)
   assert(!efs_meta_apply_append_atomic(kv,p,&q));
   assert(!efs_txn_decide(kv,shard,&a,EFS_TXN_ABORT) && !efs_txn_resolve(kv,&a,shard,EFS_TXN_ABORT));}
 
- /* 6. a fence that lands first is FENCED for the entry, as before. */
+ /* 6. a value guard stands first: the fence waits (BUSY), the entry applies, the fence still waits; a second
+  *    entry under the same guard and the replay of one identity change neither the row nor the version. */
+ struct efs_txid c={{233}};uint32_t open0,open1;
+ q.id.seq=5;q.ack=4;assert(!efs_meta_capture_append(kv,ino,8,&q,decision,kv,p));
+ assert(!efs_txn_prepare_guard_value(kv,&c,&parts,ok,okl,ov,ovl) && !efs_txn_ver_get(kv,ok,okl,&v0));
+ assert(!efs_meta_apply_append_state(kv,ino,NULL,NULL,&open0));
+ assert(efs_session_fence_local(kv,shard,q.id.client_uuid,2)==EFS_ERR_BUSY);
+ assert(!efs_meta_apply_append_atomic(kv,p,&q));
+ assert(efs_session_fence_local(kv,shard,q.id.client_uuid,2)==EFS_ERR_BUSY);
+ q.id.seq=6;q.ack=5;assert(!efs_meta_capture_append(kv,ino,8,&q,decision,kv,p));
+ assert(!efs_meta_apply_append_atomic(kv,p,&q) && !efs_meta_apply_append_atomic(kv,p,&q));
+ assert(!efs_txn_ver_get(kv,ok,okl,&v1) && v1==v0);
+ assert(!efs_meta_apply_append_state(kv,ino,NULL,NULL,&open1) && open1==open0+2);
+ assert(!efs_txn_decide(kv,shard,&c,EFS_TXN_ABORT) && !efs_txn_resolve(kv,&c,shard,EFS_TXN_ABORT));
+
+ /* 7. a fence that lands first is FENCED for the entry, as before, also for a plan captured before it, and a
+  *    guard on the post-fence bytes does not let the fenced epoch through. */
+ q.id.seq=7;q.ack=6;assert(!efs_meta_capture_append(kv,ino,8,&q,decision,kv,p));
  assert(!efs_session_fence_local(kv,shard,q.id.client_uuid,2));
+ c.bytes[1]=1;assert(efs_txn_prepare_guard_value(kv,&c,&parts,ok,okl,ov,ovl)==EFS_ERR_STALE);
  assert(efs_meta_apply_append_atomic(kv,p,&q)==EFS_ERR_FENCED);
+ {uint8_t nv[EFS_SESS_LOCAL_VAL];uint32_t nvl=sizeof(nv);
+  assert(!efs_kv_get(kv,ok,okl,nv,&nvl) && nvl==sizeof(nv));
+  c.bytes[1]=2;assert(!efs_txn_prepare_guard_value(kv,&c,&parts,ok,okl,nv,nvl));
+  assert(efs_meta_apply_append_atomic(kv,p,&q)==EFS_ERR_FENCED);
+  assert(!efs_meta_apply_append_state(kv,ino,NULL,NULL,&open1) && open1==open0+2);}
  free(p);efs_kv_mem_free(kv);
  puts("atomic append owner image: applies under the session's own guards without a version bump, refuses exclusive intents and other inputs' guards, fenced sessions stay FENCED, keeps the bump when unguarded PASS");
 }

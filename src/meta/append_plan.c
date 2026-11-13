@@ -13,8 +13,10 @@
  * can land between the two reads, and a CAS against the fenced row would
  * succeed. The rules are efs_session_accept's: a missing row or another
  * established epoch is UNREGISTERED, an epoch below the floor or below the
- * established epoch is FENCED. A fence after this capture fails the EXCL
- * prepare instead; one after the prepare waits on the intent. */
+ * established epoch is FENCED. A fence after this capture fails the owner
+ * PREPARE instead (the row differs); one after the PREPARE waits on the
+ * standing shared guard (K132: the host prepares the unchanged image as an
+ * exact-value guard, not as an exclusive intent). */
 static int session_owner_capture(struct efs_kv *kv,uint32_t shard,
     const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t epoch,
     uint8_t *key,uint32_t *klen,uint8_t image[EFS_SESS_LOCAL_VAL],uint32_t *image_len)
@@ -77,9 +79,9 @@ int efs_meta_execute_append_owned(struct efs_kv *kv,const struct efs_meta_append
 }
 
 /* Regular-file mtime (utimens) owned by a session (K5). The inode shard's
- * local session row is prepared first with an unchanged exact image, so a
- * FENCE_LOC that lands before the decision makes the PREPARE fail its CAS,
- * and one that lands after waits on the intent. */
+ * local session row is prepared first with an unchanged exact image, as a
+ * shared exact-value guard (K132), so a FENCE_LOC that lands before makes the
+ * PREPARE fail its CAS, and one that lands after waits on the guard. */
 struct mtime_owner_context {
     const struct efs_meta_mtime_ops *ops;
     void *ctx;
