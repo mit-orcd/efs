@@ -32,6 +32,7 @@ def main():
     p.add_argument('--owned-root', type=Path, required=True, help='new, absent path on disk, outside Git')
     p.add_argument('--quiet-window', required=True, help='operator-confirmed window/coordination reference')
     p.add_argument('--seconds', type=int, default=150, choices=range(120, 181))
+    p.add_argument('--source-commit', help='exact archive commit, required when .git is absent')
     p.add_argument('--profile', action='store_true', help='separate attribution run only')
     a = p.parse_args()
     host = socket.gethostname()
@@ -61,10 +62,13 @@ def main():
         env['EFS_TRANSPORT'] = 'tcp'
         if a.profile:
             env['EFS_WRITE_PROF'] = '1'
+        source = a.source_commit or subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+        if len(source) != 40 or any(x not in '0123456789abcdef' for x in source):
+            raise ValueError('source identity must be a full lowercase commit hash')
         identity = {}
         for b in (k.EFSD, k.MGMT, k.FUSE):
             identity[str(b.relative_to(ROOT))] = hashlib.sha256(b.read_bytes()).hexdigest()
-        emit(event='identity', source=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
+        emit(event='identity', source=source,
              binaries=identity, command=sys.argv, host=host, profile=a.profile,
              topology='3 members TCP, 2 mounts, 4 own-file writers, 8x128KiB pwrite(0)+fsync, 1GiB/member')
         c = k.Cluster(a.owned_root, 'cluster', (1, 2, 3), env)
