@@ -128,6 +128,46 @@ While the transaction runs, the writer makes 1 to 10 operations in about 1.5 s (
 
 **Step 7 (amd, tree `44e29a39d` plus the page and ledger commit).** All exit 0: `make -j`, `make tests/faults/efsd`, `make test`, `tests/test_make_test_recipe.py`, `./tests/test_meta_apply`; `test_k121_late_truncate.py` `slow`, `fenced`, `overwrite`, `session` 3 runs each; `test_k121_client_refresh.py` 3 runs; `test_k114_false_cut.py` truncate, append, create; `test_node_waiter_cut.py` halted, slow, two, noreply, deadline, race, gating; `test_k114_read_sites.py` getchunks, query, pinned, report, mkdir, bounded; `scripts/tests_for.py server/raft_host --run`; `make asan-check` (78 run, 0 failed, 457 s); `make tsan-check` (60 run, 0 failed, 695 s). No harness startup failure occurred. On the Mac: `gen_ledger.py --write`, `rebuild-code-graph.sh`, `tests/test_code_graph.py`, `docs/gen-architecture-full.py`, `make docs-check` all 0. Raw logs: `~/efs-artifacts/taskGA-20261112-r3/s7/` on amd.
 
+## Guard, stages 2 and 3 (Task GA, Nov 13; branch `claude/task-ga-k121-guard`, cut from devel `96c608276`)
+
+Design v2 ([D53](../decisions.md#d53--k121-and-k126-do-not-break-posix-close-the-remaining-window-user-nov-12)): the TRUNCATE Raft entry in the inode group is the transaction's decision. Commits `dbf46ccb9` (stage 2, primitives), `7fe26cd1c` (stage 3, TRUNCATE on them), `74dcaf6a5` and `55fa95eb1` (pin-recovery test and fault point, fixtures, budgets, scripts). Nothing merged, nothing pushed; no K row changed. Stage 4 (UNLINK, RENAME) not started; the RENAME body is untouched.
+
+**Primitives (stage 2).** Unit tests in `tests/test_meta_apply.c` (`test_k121_guard`, `test_k121_window_open`) and `tests/test_txn.c` (`test_decision_item`).
+- `efs_txn_decision_item` (`src/meta/txn.c`): the decision record as one KV item for a caller's batch (absent: a PUT item; present or reclaimed: no item, the verdict is returned). `efs_txn_decide_parts` uses it.
+- `efs_meta_capture_lane_pins` (`src/meta/meta_apply/pins.c`): under the caller's ReadIndex, the inode row bytes, the `seq` of every active lane of the inode group (`own_mask`, `own_seq`), and an exact-value pin image for every active lane of the other group (a missing row is pinned as absent).
+- Pins: one `host_txn_batch` of EXCL_VALUE PREPAREs with the value unchanged, one wait (`host_mtime_prepare` gained the DEL form for an absent row). Plain writers honour EXCL, so a pinned lane refuses publication until RESOLVE (unit case: refused, then succeeds after RESOLVE).
+- `efs_meta_apply_truncate_guarded` (`append.c`), the decision entry: session check, then compare of the captured inode row bytes (which carry `active_lanes`) and the own-group lane seqs, then the effect and the COMMIT decision row in ONE `meta_write_batch`. Any mismatch (row bytes, a lane seq, `active_lanes`, session fenced) leaves the KV unchanged except the ABORT decision, and a later copy of the entry meets the decision (ABORT: STALE, COMMIT: the recorded result). The entry carries the guard after the 86-byte head (`efs_meta_pin_guard_pack`, `EFS_META_PIN_WIRE_MAX`); a malformed guard is refused at apply, nothing written.
+- RESOLVE of the pin shards follows the entry (`host_truncate_lazy`): COMMIT when the entry applied, ABORT (decided first, so a late copy changes nothing) when it failed or is unknown.
+
+**Stage 3 (host path).** `host_truncate_lazy` captures after the existing client precondition, pins (other-group lanes only; lane 0 is the inode shard, so a one-chunk file has no pins), proposes one entry, resolves. The coordinator of the transaction is the inode's shard (the txid is searched until `efs_txn_coordinator` equals it), so the decision row lives with the inode row.
+- One-chunk (no pins): one entry, one quorum wait, as devel (1.2 Raft entries per call in the commit-index delta, both trees). Multi-lane: PREPARE batch, entry, RESOLVE = 3 waits (4.2 entries per call at 8 and 64 lanes).
+- Show for the three windows: `test_k121_late_truncate.py slow|fenced|session|overwrite` pass (the held copy is refused before it is proposed, by the client precondition and the session gate); `test_k121_fwd.py` passes (the forwarded entry was already proposed: applied twice at the leader with rc=-14 STALE, the overwrite stands); `./tests/test_meta_apply test_k121_window_open` passes (a held copy released late is refused at apply of the decision entry, no effect; refused, never proposed, in the host-level cases). Both are wired (`make test` / `make test-long`), the first with budgets rows.
+
+**Open assumptions.**
+- (a) Recovery resolves a pin and the decision row decides the direction: confirmed by reading (`host_txn_recover_one`: DECIDE(ABORT) to the coordinator group, PROTO means COMMIT, then RESOLVE of every participant) and by `tests/test_k121_pin_recovery.py` (fault point `EFS_FAULT_MEMBER_EXIT=truncate-pinned`: the coordinator node ends with 32 lanes pinned and no entry; a survivor logs `txn-recover ... -> ABORT` after about 6 s; the whole 8 MiB file is overwritten and fsynced in 0.2 s afterwards). Mutant: pins not prepared: the test fails (no recovery line).
+- (b) A re-proposal after a leader change creates no second decision: the retry builds a new txid, the old one is aborted by recovery (the same test: the caller's truncate returns OK from the new leader after the old pins were resolved); a duplicate copy of one entry meets its decision row (unit: "decision applied twice"). Not tested at daemon level with a real duplicate.
+- (c) The RENAME body is left for stage 4.
+
+**Truncate latency, devel `96c608276` against the branch** (intel2, same host and day, alternating trees; script `scripts/evidence/k121/truncate_cost.py`, loopback 3 nodes TCP, leaders node 3, client on node 1; ftruncate alternating size-1 and size on a file with N active lanes; host load 3 to 11, others' work on the host, not under 2).
+
+| case | devel p50 / p95 ms | branch p50 / p95 ms | Raft entries per call |
+|---|---|---|---|
+| 1 lane, 4 x 500 calls (load 1.7 to 2.5, the quietest) | 2.10 to 2.18 / 2.91 to 2.95 | 2.14 to 2.18 / 3.09 to 3.39 | 1.2 / 1.2 |
+| 1 lane, 4 x 500 calls (load 2.5 to 5.6) | 2.57 to 2.82 / 3.81 to 4.00 | 2.57 to 2.80 / 4.19 to 4.54 | 1.2 / 1.2 |
+| 1 lane, 2 x 100 calls (load 5 to 11) | 2.15, 2.35 / 2.78, 3.83 | 2.70, 2.88 / 4.33, 4.44 | |
+| 8 lanes alone | 2.41, 2.61 / 3.0, 4.0 | 8.40, 9.05 / 12.2, 12.2 | 1.2 / 4.2 |
+| 64 lanes alone | 2.46, 2.78 / 3.4, 4.2 | 12.7, 13.6 / 16.5, 18.0 | 1.2 / 4.2 |
+| 8 lanes beside a writer (10 s x 3) | 2.38 to 2.70 / 2.96 to 4.03 | 6.77 to 7.96 / 9.3 to 11.6 | |
+| 64 lanes beside a writer (10 s x 3) | 2.44 to 2.92 / 3.11 to 4.41 | 12.2 to 13.1 / 16.6 to 18.3 | |
+
+The one-chunk median is the same (within 0.04 ms at the quietest); the p95 is 0.2 to 0.5 ms higher on the branch in 8 of 8 pairs (+7 to +15 %) (not explained: no extra wait or entry; the capture and the compare read the inode row and the own lane rows once more). The 1 lane / 100 call rows were taken at load 5 to 11 and are not a clean comparison; the 4 x 500 rows are the ones to read. This tail is flagged to the coordinator as a possible breach of the one-chunk rule. A multi-lane truncate costs three quorum waits instead of one: 3 to 5 times the latency, as the design says; the truncate rate beside a writer falls from 3300 to 4300 per 10 s to 740 to 1440.
+
+Writer beside a tight truncate loop (10 s fixed, 3 rounds): on both trees the writer (128 KiB pwrite + fsync, same file from the second mount) completes 1 to 3 operations while the loop runs, its longest operation 12.7 s (devel) and 12.7 to 13.5 s (branch), 0 errors; alone it does 679 to 841 (devel) and 634 to 739 (branch) in the same time. That starvation is on devel too (the client BUSY pause, K134), and the guard does not worsen it at equal loop time. A loop of a fixed 1500 truncates ended at 3.6 to 4.5 s on devel and at 10 to 17.5 s on the branch; there the branch writer got EIO at its 16 s deadline in 3 of 4 runs (devel: 0 of 4, the loop ended first). Raw logs: `~maik/efs-artifacts/taskGA-20261113-k121-guard/cost/` on intel2.
+
+**Mutants** (`scripts/evidence/k121/guard_mutants.py [--daemon]`, intel2): killed: row-bytes compare removed, own-lane seq compare removed, decision not in the same batch, ABORT not written, ABORT decision not honoured, session check removed from the guarded path (all by `test_k121_guard`), decision item with the verdict swapped (`test_txn test_decision_item`), pins not prepared (`test_k121_pin_recovery`). Survived, reported: the row-bytes compare removed under `test_k121_fwd.py` (the revision/epoch/base-size checks at apply still refuse that case; the compare is covered by the unit test only).
+
+**Not verified / limits.** Stage 4 and the unflushed case are not built. The latency numbers are from a loaded host. Assumption (b) has no daemon test with a real duplicate entry. The full list of runs is in the ledger entry `20261113-016`.
+
 ## Still open
 
 - The forwarded-entry case above (new in round 3, first in weight): the check must run where the entry is appended, or the entry must carry what the leader needs to repeat it. Not designed: coordinator rules.
