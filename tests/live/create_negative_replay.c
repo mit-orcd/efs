@@ -55,7 +55,10 @@ int main(int argc, char **argv)
     struct efs_msg_inode_unlink unlink = {0};
     unlink.export_id = 1; unlink.parent = 1; strcpy(unlink.name, create.name);
     if (!strcmp(argv[2], "prepare")) {
-        assert(call(EFS_MSG_INODE_CREATE, &create, sizeof(create), 1).status == EFS_INODE_RPC_OK);
+        struct efs_msg_inode_reply first = call(EFS_MSG_INODE_CREATE, &create, sizeof(create), 1);
+        assert(first.status == EFS_INODE_RPC_OK);
+        unlink.victim = (struct efs_victim){.ino = first.inode.ino, .generation = first.inode.generation,
+            .revision = first.inode.revision, .size = first.inode.size, .nlink = first.inode.nlink};
         assert(call(EFS_MSG_INODE_CREATE, &create, sizeof(create), 2).status == EFS_INODE_RPC_EXIST);
         assert(call(EFS_MSG_INODE_UNLINK, &unlink, sizeof(unlink), 3).status == EFS_INODE_RPC_OK);
     } else {
@@ -66,6 +69,8 @@ int main(int argc, char **argv)
         assert(call(EFS_MSG_INODE_CREATE, &create, sizeof(create), 2).status == EFS_INODE_RPC_EXIST);
         struct efs_msg_inode_reply replay = call(EFS_MSG_INODE_CREATE, &create, sizeof(create), 4);
         assert(replay.status == EFS_INODE_RPC_OK && replay.inode.ino == replacement.inode.ino);
+        unlink.victim = (struct efs_victim){.ino = replay.inode.ino, .generation = replay.inode.generation,
+            .revision = replay.inode.revision, .size = replay.inode.size, .nlink = replay.inode.nlink};
         assert(call(EFS_MSG_INODE_UNLINK, &unlink, sizeof(unlink), 5).status == EFS_INODE_RPC_OK);
     }
     puts("CREATE original EEXIST identity retained PASS");

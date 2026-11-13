@@ -2,6 +2,8 @@
 """K121 step 4 / K126: is a directory operation whose caller got an error applied later over newer acknowledged data?
 
 Wired in test-long since K126 (UNLINK and RENAME name the victim they destroy; the late copy is refused). Exit 1 on RESULT A.
+Up to three attempts (a fresh cluster each) are made when the order was not produced: exit 0 only on RESULT B of an attempt
+that produced it, 1 on RESULT A of any attempt, 3 when none produced it.
 Optional second argument `single`: no member is stopped (K126 phase 1, question e: is one stuck request enough? It is not:
 the repeats succeed on another member and the caller gets its answer, so that run asserts NOTRUN-ORDER and fails by design).
 Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), one mount on node 1, leaders on node 3. Argument:
@@ -33,7 +35,7 @@ def msg_type(work):
     return subprocess.run([str(work / 'ty')], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def main():
+def attempt(n):
     if not k.fuse_ok():
         print('NOTRUN: needs FUSE (fusermount3 and /dev/fuse)')
         return 0
@@ -87,7 +89,9 @@ def main():
                 c.procs[HOLD_NODE].send_signal(signal.SIGCONT)
         k.place_leaders(c, HOLD_NODE, groups=(0, 2), timeout=60)
         print(f'step 3: {MODE} returned {r}', flush=True)
-        assert 'error' in r, f'the operation succeeded ({r}): order not produced'
+        if 'error' not in r:
+            print(f'NOTRUN-ORDER: the operation succeeded ({r})', flush=True)
+            return 2
         want = b'A' * 200000 + b'Z' * 60000
         try:
             with open(f, 'ab') as h:
@@ -118,11 +122,23 @@ def main():
         except OSError:
             pass
         c.stop_all()
-        if res == 'B' and not os.environ.get('K121_KEEP'):
+        if res != 'A' and not os.environ.get('K121_KEEP'):
             subprocess.run(['rm', '-rf', str(work)])
         else:
             print(f'kept {work}', flush=True)
     return 0 if res == 'B' else 1
+
+
+def main():
+    """The order is produced by timing (the stopped members resume while the caller's own repeat is in flight): an attempt
+    that did not produce it is set up again from a fresh cluster, three attempts in all. RESULT A on any attempt fails."""
+    for n in (1, 2, 3):
+        rc = attempt(n)
+        if rc in (0, 1):
+            return rc
+        print(f'attempt {n} of 3 did not produce the order', flush=True)
+    print('FAIL: no attempt of 3 produced the order (the call returned an error after its effect each time); not a pass', flush=True)
+    return 3
 
 
 if __name__ == '__main__':

@@ -1250,13 +1250,14 @@ struct efs_msg_inode_readdir {
  * the destination name, if any). All zero = "the caller saw no victim". The
  * executing member refuses the request (EFS_ERR_STALE, no effect, no
  * receipt) when the name now points elsewhere (ino, generation) or, for a
- * regular file with one link, when the inode's revision or size moved. Directories
+ * regular file with one link, when the inode's link count differs or, with one link, the revision or size moved. Directories
  * and files with several links are compared by (ino, generation) only. */
 struct efs_victim {
     uint64_t ino;
     uint64_t generation;
     uint64_t revision;
     uint64_t size; /* the visible size: an append completion moves it, not the revision */
+    uint64_t nlink; /* regular files: the link count the caller saw */
 };
 
 struct efs_msg_inode_unlink {

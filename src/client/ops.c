@@ -1745,7 +1745,7 @@ static int victim_observe(efs_ino_t parent, const char *name, int fresh,
         pthread_mutex_unlock(&g_client.idx_mu);
         efs_client_unlock_dir(parent);
         if (lrc == 0 &&
-            efs_client_victim_known(li.ino, S_ISREG(li.mode) && li.nlink <= 1, v))
+            efs_client_victim_known(li.ino, S_ISREG(li.mode), v))
             return EFS_OK;
     }
     return efs_client_victim_lookup(parent, name, v);
@@ -1788,8 +1788,10 @@ int efs_client_rename_at(efs_ino_t ino, efs_ino_t old_parent, const char *old_na
             rc = efs_client_rpc_rename_at(g_client.export_id, old_parent, old_name,
                                           new_parent, new_name, &vic, &out);
             if (rc == EFS_ERR_STALE) {
+                /* a refusal costs no try: the caller's deadline bounds it */
                 have_vic = 0;
                 fresh_vic = 1;
+                t--;
                 continue;
             }
         }
@@ -1799,6 +1801,10 @@ int efs_client_rename_at(efs_ino_t ino, efs_ino_t old_parent, const char *old_na
         usleep(2000u << (unsigned)(t < 4 ? t : 4));
     }
     efs_client_rpc_set_deadline_ms(previous);
+    /* K126: the destination kept moving until the deadline: a retriable
+     * condition, EBUSY to the application, not the EIO default. */
+    if (rc == EFS_ERR_STALE)
+        rc = EFS_ERR_BUSY;
     if (rc != EFS_OK) {
         /* Rare and otherwise invisible: FUSE collapses this to EIO. */
         fprintf(stderr, "efs: rename_at %llu/%s -> %llu/%s rc=%d after %d tries\n",
@@ -1908,7 +1914,7 @@ int efs_client_unlink(efs_ino_t parent, const char *name, bool is_dir)
     int fresh_vic = 0, rc;
     for (;;) {
         if (lrc == 0 && !fresh_vic &&
-            efs_client_victim_known(victim_ino, S_ISREG(ino.mode) && ino.nlink <= 1, &vic))
+            efs_client_victim_known(victim_ino, S_ISREG(ino.mode), &vic))
             rc = EFS_OK;
         else
             rc = efs_client_victim_lookup(parent, name, &vic);
@@ -1919,6 +1925,8 @@ int efs_client_unlink(efs_ino_t parent, const char *name, bool is_dir)
         fresh_vic = 1;
     }
     efs_client_rpc_set_deadline_ms(previous);
+    if (rc == EFS_ERR_STALE)   /* K126: the victim kept moving until the deadline: EBUSY, not EIO */
+        rc = EFS_ERR_BUSY;
     if (rc != EFS_OK) {
         if (victim_ino)
             efs_client_stage_unpin(victim_ino);

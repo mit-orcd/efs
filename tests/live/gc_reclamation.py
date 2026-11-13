@@ -2866,6 +2866,7 @@ int main(int argc,char**argv){unsigned seen[64]={0},n=0,limit=argc>1?atoi(argv[1
 #include <unistd.h>
 #include <sys/stat.h>
 static unsigned port;
+static struct efs_inode last_inode;
 static efs_ino_t call(unsigned type,const void*req,unsigned size,unsigned seq){
     unsigned char packet[1024];struct efs_opid_req q={0};
     assert(size+EFS_OPID_WIRE_LEN<=sizeof(packet));memcpy(packet,req,size);
@@ -2885,6 +2886,7 @@ static efs_ino_t call(unsigned type,const void*req,unsigned size,unsigned seq){
             struct efs_msg_inode_reply reply;memcpy(&reply,body,sizeof(reply));free(body);
             if(reply.status==EFS_INODE_RPC_BUSY || reply.status==EFS_INODE_RPC_NOT_PRIMARY){usleep(10000);continue;}
             assert(phase==1 && reply.status==EFS_INODE_RPC_OK);
+            last_inode=reply.inode;
             return reply.inode.ino;
         }
         assert(completed);
@@ -2902,6 +2904,7 @@ int main(int argc,char**argv){assert(argc==3);port=atoi(argv[1]);
     struct efs_msg_inode_rename_at rename={0};rename.export_id=1;rename.old_parent=rename.new_parent=1;strcpy(rename.old_name,"opid-source");strcpy(rename.new_name,"opid-renamed");
     assert(call(EFS_MSG_INODE_RENAME_AT,&rename,sizeof(rename),3)==ino);
     struct efs_msg_inode_unlink unlink={0};unlink.export_id=1;unlink.parent=1;strcpy(unlink.name,"opid-renamed");
+    unlink.victim=(struct efs_victim){.ino=ino,.generation=last_inode.generation,.revision=last_inode.revision,.size=last_inode.size,.nlink=last_inode.nlink};
     assert(call(EFS_MSG_INODE_UNLINK,&unlink,sizeof(unlink),4)==ino);
     puts("CREATE/LINK/RENAME/UNLINK lost replies recovered with same operation identity PASS");
 }

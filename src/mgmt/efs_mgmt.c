@@ -2690,17 +2690,18 @@ static int mgmt_victim(const char *host, uint16_t port, efs_ino_t parent,
     int fd, ok;
 
     memset(v, 0, sizeof(*v));
-    {   /* tests: EFS_MGMT_VICTIM=ino,generation,revision,size names the tuple */
+    {   /* tests: EFS_MGMT_VICTIM=ino,generation,revision,size,nlink names the tuple */
         const char *ov = getenv("EFS_MGMT_VICTIM");
-        unsigned long long a = 0, b = 0, c = 0, d = 0;
+        unsigned long long a = 0, b = 0, c = 0, d = 0, e = 0;
 
         if (ov) {
-            if (sscanf(ov, "%llu,%llu,%llu,%llu", &a, &b, &c, &d) != 4)
+            if (sscanf(ov, "%llu,%llu,%llu,%llu,%llu", &a, &b, &c, &d, &e) != 5)
                 return 1;
             v->ino = a;
             v->generation = b;
             v->revision = c;
             v->size = d;
+            v->nlink = e;
             return 0;
         }
     }
@@ -2729,6 +2730,7 @@ static int mgmt_victim(const char *host, uint16_t port, efs_ino_t parent,
         v->generation = r->inode.generation;
         v->revision = S_ISREG(r->inode.mode) ? r->inode.revision : 0;
         v->size = S_ISREG(r->inode.mode) ? r->inode.size : 0;
+        v->nlink = S_ISREG(r->inode.mode) ? r->inode.nlink : 0;
     } else if (r->status != EFS_INODE_RPC_NOT_FOUND) {
         fprintf(stderr, "Lookup of %s for its victim failed: status=%u\n", name, r->status);
         free(reply);

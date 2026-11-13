@@ -1305,7 +1305,7 @@ int efs_client_rpc_lookup_path(efs_export_id_t export_id, efs_ino_t start,
  * change is not seen here: the server refuses the request (STALE) and the
  * caller looks again. */
 #define VIC_SLOTS 1024u
-static struct { efs_ino_t ino; uint64_t gen, rev, size; uint32_t epoch; } g_vic[VIC_SLOTS];
+static struct { efs_ino_t ino; uint64_t gen, rev, size, nlink; uint32_t epoch; } g_vic[VIC_SLOTS];
 static uint32_t g_vic_epoch[VIC_SLOTS];
 static pthread_mutex_t g_vic_mu = PTHREAD_MUTEX_INITIALIZER;
 
@@ -1333,6 +1333,7 @@ static void vic_note(const struct efs_inode *in)
     g_vic[slot].gen = in->generation;
     g_vic[slot].rev = S_ISREG(in->mode) ? in->revision : 0;
     g_vic[slot].size = S_ISREG(in->mode) ? in->size : 0;
+    g_vic[slot].nlink = S_ISREG(in->mode) ? in->nlink : 0;
     g_vic[slot].epoch = __atomic_load_n(&g_vic_epoch[slot], __ATOMIC_RELAXED);
     pthread_mutex_unlock(&g_vic_mu);
 }
@@ -1353,6 +1354,7 @@ int efs_client_victim_known(efs_ino_t ino, int regular, struct efs_victim *v)
         v->generation = g_vic[slot].gen;
         v->revision = g_vic[slot].rev;
         v->size = g_vic[slot].size;
+        v->nlink = g_vic[slot].nlink;
     }
     pthread_mutex_unlock(&g_vic_mu);
     return ok;
@@ -1375,6 +1377,7 @@ int efs_client_victim_lookup(efs_ino_t parent, const char *name, struct efs_vict
     v->generation = in.generation;
     v->revision = S_ISREG(in.mode) ? in.revision : 0;
     v->size = S_ISREG(in.mode) ? in.size : 0;
+    v->nlink = S_ISREG(in.mode) ? in.nlink : 0;
     return EFS_OK;
 }
 
@@ -2368,6 +2371,7 @@ static int rpc_put_ticket(const struct efs_put_ticket *ticket,uint32_t n,int pro
     if(probe_only>=2){body[2]=(uint8_t)(n>>8);body[3]=(uint8_t)n;at=body+4;}
     for(uint32_t i=0;i<n;i++){
         int rc=efs_put_ticket_encode(&ticket[i],at+i*EFS_PUT_TICKET_WIRE_LEN);if(rc!=EFS_OK)return rc;
+        vic_mut(ticket[i].ino); /* K126: a ticket moves the lane before its reply */
     }
     len=(uint32_t)(at-body)+n*EFS_PUT_TICKET_WIRE_LEN;
     uint32_t shard=efs_kv_lane_shard(ticket->ino,ticket->ci%EFS_META_LANES);
@@ -2912,6 +2916,8 @@ int efs_client_rpc_unlink(efs_export_id_t export_id, efs_ino_t parent,
                           const char *name, int is_dir,
                           const struct efs_victim *victim)
 {
+    if (victim && victim->ino)
+        vic_mut(victim->ino); /* K126: its link count or content moves */
     /* W143: read once, per-op path. Any thread may be first: the static is
      * read and set atomically and the function uses its local copy (TSan). */
     static int env_opid_verbose_s = -1;
@@ -2957,6 +2963,8 @@ int efs_client_rpc_rename_at(efs_export_id_t export_id, efs_ino_t old_parent,
                              const struct efs_victim *victim,
                              struct efs_inode *out)
 {
+    if (victim && victim->ino)
+        vic_mut(victim->ino); /* K126: its link count or content moves */
     /* W143: read once, per-op path. Any thread may be first: the static is
      * read and set atomically and the function uses its local copy (TSan). */
     static int env_opid_verbose_s = -1;
@@ -3175,6 +3183,7 @@ int efs_client_rpc_append_abandon(efs_export_id_t export_id, efs_ino_t ino,
     if (!efs_opid_req_valid(q) || q->ack >= q->id.seq || !len ||
         (len & EFS_APPEND_ABANDON))
         return EFS_ERR_INVAL;
+    vic_mut(ino); /* K126 */
     memset(buf, 0, sizeof(buf));
     req->export_id = export_id;
     req->ino = ino;
@@ -3288,6 +3297,7 @@ int efs_client_rpc_link(efs_export_id_t export_id, efs_ino_t src_ino,
     uint32_t slen;
     int slot;
 
+    vic_mut(src_ino); /* K126: the link count of the source moves */
     memset(buf, 0, sizeof(buf));
     req->export_id = export_id;
     req->src_ino = src_ino;
