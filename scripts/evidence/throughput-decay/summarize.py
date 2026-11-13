@@ -7,6 +7,7 @@ from pathlib import Path
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('measurement', type=Path)
 p.add_argument('--host', type=Path)
+p.add_argument('--disk', default='xi_dev00', help='block device from /proc/diskstats')
 a = p.parse_args()
 rows = [json.loads(line) for line in a.measurement.read_text().splitlines() if line.startswith('{')]
 windows = [r for r in rows if r.get('event') == 'window']
@@ -41,9 +42,9 @@ if a.host:
                 idle.append(100*delta[3]/total)
                 wait.append(100*delta[4]/total)
         old, new = before.get('disks', {}), after.get('disks', {})
-        if 'xi_dev00' in old and 'xi_dev00' in new:
-            disk_busy.append(100*(new['xi_dev00'][9]-old['xi_dev00'][9])/(dt*1000))
+        if a.disk in old and a.disk in new:
+            disk_busy.append(100*(new[a.disk][9]-old[a.disk][9])/(dt*1000))
     result['host'] = dict(samples=len(samples), min_global_idle_pct=min(idle, default=None),
                           max_global_iowait_pct=max(wait, default=None),
-                          max_xi_dev00_busy_pct=max(disk_busy, default=None))
+                          disk_device=a.disk, max_disk_busy_pct=max(disk_busy, default=None))
 print(json.dumps(result, indent=2))

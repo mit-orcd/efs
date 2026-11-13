@@ -82,6 +82,7 @@ def main():
         mu = threading.Lock()
         start = time.monotonic()
         end = start + a.seconds
+        emit(event='workload-start', monotonic=start, unix=time.time())
 
         def writer(w):
             while not stop.is_set() and time.monotonic() < end:
