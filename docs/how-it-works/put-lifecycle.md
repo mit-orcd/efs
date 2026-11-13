@@ -54,6 +54,7 @@ Functions: `src/client/write.c`: `put_fragments_parallel_run` `efs_client_put_fr
 ## 4. One member stopped or unreachable
 
 - Skip: `put_fragments_parallel_once` does not send to a member marked down (`efs_client_node_is_down`) or to one with no connection; the slot counts as missing, not as an abort.
+- Down while waiting (K106): the poll loop of `put_fragments_parallel_once` re-reads `efs_client_node_is_down` for each pending member at every 2 s slice; a member marked down meanwhile is counted failed and its conn dropped (no later reply is read), so an attempt does not wait out its 30 s for a halted member.
 - If fewer than 2 members are live, `put_fragments_parallel_run` forces one re-probe (first attempt), then fails with `EFS_ERR_NO_QUORUM`.
 - Quorum rule: an attempt ends early as soon as 2 of the 3 fragments are acknowledged, counting acknowledgements of earlier attempts. It then waits up to 2 s (and up to `D`) for the third reply. It returns OK with 2 only if no member refused the object as stale and fewer than 2 refused it as full.
 - That OK is not final. For the missing slot, `put_fragments_parallel_run` resends once (hard failure), re-probes once (down mark), keeps retrying within `D` when the member answered BUSY (a deadline then fails the write with BUSY although 2 acknowledged), and on a full member with no spare returns QUOTA.

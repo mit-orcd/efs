@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K106 halt round 8: round 7 not worse than devel, 30 s PUT wait named, fragment poll counts a down member failed (Task GG)](ledger/20261113-017-k106-halt-fsync-r8.md): **PARTIAL, K106 stays OPEN, blocks alpha: yes**
 - [K106 halt round 7: per-operation silent-dial exclusion, round 5 rule removed, REPORT-cut design note (Task GG)](ledger/20261113-012-k106-halt-fsync.md): **PARTIAL, K106 stays OPEN, blocks alpha: yes**
 - [Wave 92 merge](ledger/20261113-010-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `d4331f95c`)**
 - [K133: where the store bytes go while clients stay mounted](ledger/20261113-007-k133-store-growth.md): **Nov 13 (Task GB): investigation and design note, no product code; K133 stays OPEN, blocks alpha: yes**
