@@ -1,3 +1,5 @@
+**Current state (Nov 12, UTC, round 3): the round 2 EBUSY (and the 8 to 11 s `write()` calls behind it) has a root cause on devel itself and it is fixed: the exclusive intent on the client session's own row serialized every append reservation and REPORT retire of that session, so a REPORT starved for seconds on a healthy cluster. It is now a shared exact-value guard. Paused workload, intel1: devel 40 runs, 39 with a call over 2 s, 11 with a call of 8 s or more, max 10.98 s, mean 47.7 records/s; fix 46 runs, 0 calls over 2 s, max 1.21 s, 0 EBUSY, 0 EIO, mean 82.1 records/s. Section "Round 3" below has the timeline, the defect under its own heading, mutants and verification; the round 2 text is kept for the record.**
+
 # K129: an idle O_APPEND descriptor blocks other clients' appends (fix design and fix)
 
 **Current state (Nov 12, UTC, round 2): the owner-side fix is rebuilt after the coordinator review and verified on intel1, but one defect is NOT closed: in the paused 4-thread workload 3 of 46 branch runs (0 of 46 devel runs) had one `write()` fail with `EBUSY` after 8.0 s (section "Round 2", B2). It is a stop; the cause is partly the idle pass and partly a shared 8 s report-slot wait against a 9 to 10 s server BUSY retry, and it is not fixed.** Round 2 changed: an idle row is one whose LAST accepted write is a bound old and which has no write in flight (B1; was: burst age); the stripe is tried before the row is claimed, the burst is emptied at the claim, writes during a publication count (S1); each row is taken once per pass and the pass runs to its 1 s deadline instead of 8 rows (S3); a row is re-armed only for queued write-back jobs. Rates against devel `ac2fab04b` (6 pairs; paused 20 pairs): paused -1.5% (20 pairs, branch slower in 13), continuous -0.6%, shared +1.3%, no regression above 3%. The dead-owner case (a client SIGKILLed with OPEN rows) is still open and has no bound under the existing rules (section "Round 2", dead owner). The first-round text below describes the build before review (idle test on burst age, 8 rows per pass, `more`/`left` flags) and is kept for the record; where it disagrees with the Round 2 section, Round 2 holds.
@@ -181,3 +183,55 @@ All exit 0: `make -j`, `make tests/faults/efsd`, `make test`, `python3 tests/tes
 ### Not verified in round 2
 
 RDMA; any host but intel1; the dead-owner bound; the `EBUSY` cause beyond the logs above (no server-side trace of who held the slot); whole-cluster behaviour with thousands of idle rows; the first round's `w52-20k` was not repeated on the final build.
+
+## Round 3 (Nov 12, coordinator ruling: a REPORT of a single-owner file in server BUSY for seconds on a healthy cluster is a defect by itself)
+
+Workload: `k129_cost.py --workload pause` (4 writer threads, paused appenders), 30 s runs, intel1, TCP, 3 loopback members, driven by `scripts/evidence/task-gh/k129_runs.sh TREE OUT pause N LABEL`.
+
+### Step 1: reproduction on devel (`git archive devel` = `48edba31a`, no idle-publication code)
+
+| Tree | Runs | Runs with a call over 2 s | Runs with a call of 8 s or more | EBUSY / EIO | Max call | Mean records/s |
+| --- | --- | --- | --- | --- | --- | --- |
+| devel, with temporary server prints (first batch) | 40 | 40 | 8 | 0 / 0 | 9.34 s | 47.5 |
+| devel, clean sources (second batch) | 40 | 39 | 11 | 0 / 0 | 10.98 s | 47.7 |
+| branch with the round 3 fix | 46 | 0 | 0 | 0 / 0 | 1.21 s | 82.1 |
+
+So the slow call is not a product of the idle publication: devel has it in every run. The fix removes it; the rate is 72% higher, not 3% lower (the rate on devel is bounded by the 8 s starved calls). The fix batch ran with the same script on the same host.
+
+### Step 2: timeline of a slow REPORT (devel, temporary prints in a host copy only: `TMP-RETIRE` in `append_plan.c`, `TMP-BUSY` in `txn.c`, `TMP-PREP` in `raft_host.c`)
+
+1. The client sends a REPORT (type 67) for a single-owner file. The server runs `host_report_exec`, `host_resolve_caught_up` (stage `why=retire`), `efs_meta_retire_append_barriers`, `finish_execute` in `src/meta/append_plan.c`, which prepares each captured image.
+2. The first image is the session's own `SESS_LOCAL` row (key kind 14, shard 1): `session_owner_capture` / `append_owner_prepare` prepare it as an unchanged exact image so that a fence landing first fails the CAS. It was prepared as `EFS_TXN_EXCL_VALUE`, an exclusive intent.
+3. `efs_txn_prepare_excl_value` answers BUSY (`txn.c:501`, `TMP-BUSY intent-excl-value kind=14 shard=1`) when another transaction holds the intent on that row. The holder every time is a different txid: another append reservation of the same client session on another file, prepared just before (`TMP-PREP ref=0`, the reservation path) or by a sibling REPORT (`ref=1`). Run 21: 5093 such BUSY answers on kind 14 in 30 s, 106 of them ended a REPORT retire (`prepare refused rc=-13 image=0/n`, `kind=2`, `exp_len=128`).
+4. `finish_execute` ends the transaction on a refused PREPARE and `host_report_exec` returns BUSY to the client.
+5. The client retries type 67 after `50000u << (attempt < 4 ? attempt : 4)` microseconds (`src/client/inode_rpc.c:1772`, `rpc_writer_retry_pause`): 50, 100, 200, 400 ms, then 800 ms for every later attempt. Confirmed in the source.
+6. One slow call (run 21 style, inode 4097): 13 refusals, about 0.8 s apart, 8.0 s in all; it passed when its attempt happened to find the row without an intent. With four threads preparing reservations on the same row every few milliseconds, the chance that an attempt finds it free is low, and each refused attempt costs up to 0.8 s of pause.
+
+Holder ruling by evidence: not the 1 s finisher or 5 s decision sweeper (no sweeper txid appears among the holders), not a PUT ticket settle, not a staged publication pin, not a lane fence, and not the same file's reservation. The holder is other reservations of the same session on the same `SESS_LOCAL` row.
+
+### Defect (for a K row): per-session owner row exclusive intent serializes the session's append and REPORT-retire transactions
+
+Where: `host_append_prepare_ref` / `host_append_prepare_pack` in `src/server/raft_host.c` sent every captured image as `EFS_TXN_EXCL_VALUE`, including the session's `SESS_LOCAL` row, which the transaction does not change (PUT of its own bytes). Effect: every append transaction and every REPORT retire of one client session on one shard conflicts with every other, however many files it has; a retry-with-pause client then starves for seconds. Not a K128 and not an idle-publication effect (devel shows it with no idle code). Not unique to REPORT: append reservations of that session queue the same way and only look faster because they retry sooner.
+
+### Fix
+
+`EFS_TXN_GUARD_VALUE` (kind 13, `include/efs/txn.h`, `efs_txn_prepare_guard_value` in `src/meta/txn.c`): a shared exact-value guard. It is refused (BUSY) if another transaction holds an intent on the key, STALE if the row is absent or differs from the expected bytes, and otherwise records a guard under the transaction (the same guard record the version guards use, so resolve and the generic guard scan handle it). Because every EXCL prepare conflicts with a held guard (`guards_conflict`), a fence still waits for, or fails against, the session's transactions; but two transactions of the same session no longer conflict. `host_append_image_payload` chooses the kind: an unchanged `SESS_LOCAL` PUT (expected equals new, not absent) becomes the guard, every other image stays `EXCL_VALUE`. No timer, no sleep, no new bound or retry count.
+
+Trust model: a fence landing between capture and prepare is covered by the exact-value check at prepare (the row differs: STALE) and by the guard itself afterwards (the fence's EXCL conflicts with it). Unversioned ESTABLISH log-applies follow the same model as the existing namespace-session guard (`efs_session_prepare_namespace`); this fix does not widen it.
+
+### Tests and mutants
+
+- `tests/test_txn.c` `test_guard_value_prepare` (guards coexist; an exclusive prepare is BUSY against a guard and vice versa; absent and changed rows are STALE; resolve removes the guard).
+- `tests/test_append_owner_guard.py` (routing of `host_append_image_payload`: guard for an unchanged SESS_LOCAL PUT; exclusive for a changed row, another kind, DEL, ABSENT expectation); in the fast suite (`make test`, row in `tests/budgets.tsv`).
+- Step 4: a deterministic live stage of the slow call is not possible without a test hook in the server; the unit test pins the property it depends on (two same-session transactions both prepare), and the 40/46-run tables above are the recorded measurement.
+- Mutants (`scripts/evidence/task-gh/k129_mutants_r3.py`, each alone on a copy of the final tree): all five are caught. Owner image exclusive again: `test_append_owner_guard` fails. Real update routed as a guard: `test_append_owner_guard` fails. Guard ignores the exact-value check: `test_txn` fails. Guard ignores another transaction's intent: `test_txn` fails. Guard record not written: `test_txn` fails.
+
+### Verification (intel1, final tree; `k129_verify_r3.sh`; raw output `~/efs-artifacts/taskGH-20261112-k129/r3/`)
+
+All exit 0: `make -j8`, `make tests/faults/efsd`, `make test`, `python3 tests/test_append_owner_guard.py`, `./tests/test_txn`, `python3 tests/test_make_test_recipe.py`, `python3 tests/test_k129_idle_appender.py` x5, `./tests/test_open_interface`, `python3 tests/test_append_idle_publish.py`, `./tests/test_append_transaction k114`, `./tests/test_append_transaction`, `./tests/test_append_receipt`, `./tests/test_append_cleanup`, `python3 tests/test_k42_peer_stop_open.py`, `python3 scripts/tests_for.py client/efs_fuse --run`, `bash tests/sanitizer_check.sh asan`, `bash tests/sanitizer_check.sh tsan`. Reproduction: build the branch with `make -j8 tests/faults/efsd` (devel `48edba31a` from `git archive`, same build), then `k129_runs.sh TREE OUT pause N LABEL` (40 runs devel, 46 runs branch), `k129_verify_r3.sh TREE OUT`, `k129_mutants_r3.py TREE WORK OUT`. Raw output stays outside Git on intel1: `~/efs-artifacts/taskGH-20261112-k129/r3/` (660 files, 1.1 GB incl. kept logs; `SHA256SUMS` sha256 `d093f6bfbabaa8bc79209d8cd36f9de6905f20c5aa64a265e9e06a15c58ded0f`). `dev40/` is the first devel batch (with temporary prints), `dev40clean/` the clean one, `fix46/` the branch.
+
+### Not verified in round 3
+
+The dead-owner case (a client SIGKILLed with OPEN rows) and the idle-publication points of round 2 are unchanged and open. The guard changes only same-session concurrency; cross-session behaviour is unchanged by construction and covered by `test_txn` only. No multi-host run, no RDMA. Temporary prints were in a host copy and are not in any commit.
+
+Round 2 scripts (named by full path so the doc check finds them): `scripts/evidence/task-gh/k129_r2.sh`, `scripts/evidence/task-gh/k129_b2.sh`, `scripts/evidence/task-gh/k129_pause_pairs.sh`, `scripts/evidence/task-gh/k129_mutants_r2.py`; round 3: `scripts/evidence/task-gh/k129_runs.sh`, `scripts/evidence/task-gh/k129_verify_r3.sh`, `scripts/evidence/task-gh/k129_mutants_r3.py`.
