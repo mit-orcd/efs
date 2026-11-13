@@ -2539,7 +2539,7 @@
     "tests/live/storage_session_fence.c": "88cd1e7e3416eb8948a7db6c910484274681364b42f23f8583f5105af323ff95",
     "tests/live/storage_session_fence_fault.c": "71cd7c9da6fe0767c029ea72d9649c38c7e8a8bd191dcf8a0ee8bc96af3ed42d",
     "tests/live/store_barrier_fault.c": "aaf727f2a5a7f0fe891a67b6353fc4cdfd3420a6daf4c8852054433849ed7f18",
-    "tests/live/ticket_put.py": "aac69f44e9ce780c7dbe4fb0f42209cf152e3f0ac93ce5808344488beb904266",
+    "tests/live/ticket_put.py": "50d89ad40fb0eddaf2fccc4af7453a488b7a475ded10d88081c9bbe34de0c2fc",
     "tests/live/ticket_put_cluster.py": "6cc118618a71165c5c4e6b1df6af46bf04ba5c04b1375e799beea87e2e32e273",
     "tests/live/tiny_churn.py": "10d20482d08f868fc21e7690251f1bc25a3cddebfd54d7569f9517b27796f4a8",
     "tests/live/tiny_md5_publication.py": "ddedf7293f55d1763f6358781ed13d4548b8cdf06e4fc64baba4ce9234c0b0d1",
@@ -3346,5 +3346,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "2148e8bd8be469739bcf971340b2d06f6db0af2d"
+  "source_commit": "8c52e5ee5efa43b40f69efce1fbacea076946a8b"
 }
