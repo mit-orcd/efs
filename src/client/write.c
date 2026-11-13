@@ -3637,6 +3637,20 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
                 pending[i] = 0;
                 continue;
             }
+            /* K106: a member the client has marked down since this attempt sent to it (the node waiter's
+             * verdict, a probe) will not answer: count it failed instead of waiting out the attempt's whole
+             * budget for it (a PUT held a put-pool worker 30 s that way). The mark is read at each re-entry
+             * of this loop, at most one poll slice (2 s) after it is set; its reply is not read again (the
+             * conn is dropped), so a late reply cannot be counted. The per-PUT silent-dial mark adds
+             * nothing here: a member that was silent for this PUT's dial has no conn in this loop. */
+            if (efs_client_node_is_down(nodes[i])) {
+                efs_client_conn_drop(nodes[i], conns[i]);
+                if (failed_out)
+                    failed_out[i] = 1;
+                conns[i] = NULL;
+                pending[i] = 0;
+                continue;
+            }
             npoll = put_reply_pollfds(conns[i], w, i, pfds, map, npoll);
         }
         if (acks >= 2)
