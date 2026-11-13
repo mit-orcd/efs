@@ -1346,6 +1346,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k114_read_sites_live.py getchunks
 	python3 tests/test_k114_read_sites_live.py query
 	python3 tests/test_k114_read_sites_live.py mkdir
+	python3 tests/test_k130_rewrite_after_span.py
 	python3 tests/test_k42_reap_owed.py
 	python3 tests/test_k54_member_down_fence.py
 	python3 tests/test_k54_member2_unmount.py

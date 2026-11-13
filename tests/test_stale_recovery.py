@@ -269,15 +269,27 @@ int main(void) {
     owner.gen=10;owner.nodes[0]=2;reset();
     assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1&&!owner.stale_retry);
     owner.nodes[0]=0;reset();sent[0].base_gen=EFS_CHUNK_BASE_UNCOND;
-    /* An explicit full overwrite is not conditional on row absence or its
-     * base/delta set. It remains the same owned image, never an ACK. */
-    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&!replays&&!commits&&!pulls&&owner.stale_retry);
-    reset();map.generation=8;map.ndelta=1;map.delta_seq=4;
-    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&!replays&&!commits&&!pulls);
+    /* An explicit full overwrite is not conditional on row absence or the
+     * base, but the host refuses it while a span newer than its delta view is
+     * listed (FOLD_LIST): it stays the same owned image only while the pulled
+     * list is the one the record names, never an ACK. */
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&!replays&&!commits&&pulls==1&&owner.stale_retry);
+    reset();map.generation=8;
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&!replays&&!commits&&pulls==1);
+    /* K130: the host lists a span (seq 4) the record's view does not name, or
+     * the client's own span with the seq the client could not know. */
+    reset();map.generation=8;map.ndelta=1;map.delta_seq=4;owner.stale_retry=0;
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1&&!commits&&pulls==1&&!owner.stale_retry);
+    owner.delta_base_n=sent[0].delta_base_n=1;
+    reset();map.ndelta=1;map.delta_seq=4;
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&replays==1&&!commits&&!owner.stale_retry);
+    owner.delta_base_seq=sent[0].delta_base_seq=4;owner.stale_retry=0;reset();map.ndelta=1;map.delta_seq=4;
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&!replays&&!commits&&owner.stale_retry);
+    owner.delta_base_n=sent[0].delta_base_n=0;owner.delta_base_seq=sent[0].delta_base_seq=0;owner.stale_retry=0;
     reset();pull_error=EFS_ERR_BUSY;
-    assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&!pulls&&!commits&&!replays);
-    reset();ticket_live=EFS_ERR_BUSY;
-    assert(stale_repull_replay(&ds,1,sent,sent_seq,1)==EFS_ERR_BUSY&&!pulls&&!commits&&!replays);
+    assert(stale_repull_replay(&ds,1,sent,sent_seq,1)==EFS_ERR_BUSY&&pulls==1&&!commits&&!replays);
+    reset();ticket_live=EFS_ERR_BUSY;owner.stale_retry=1;
+    assert(stale_repull_replay(&ds,1,sent,sent_seq,1)==EFS_ERR_BUSY&&pulls==1&&!commits&&!replays);
     ticket_live=0;reset();map.generation=10;
     assert(!stale_repull_replay(&ds,1,sent,sent_seq,1)&&pulls==1&&commits==1&&!replays);
     inos[0]=inos[1]=1;ticket_live=1;
@@ -294,7 +306,7 @@ int main(void) {
     sent[0].base_gen=EFS_CHUNK_BASE_UNCOND;sent[1]=sent[0];
     sent[1].chunk_index=1;sent[1].chunk_generation=11;sent[1].base_gen=20;
     reset();assert(!stale_repull_replay(&ds,1,sent,sent_seq,2));
-    assert(pulls==1&&pulled_lo==1&&pulled_hi==2&&!commits&&replays==1&&inos[0]&&inos[1]);
+    assert(pulls==1&&pulled_lo==0&&pulled_hi==2&&!commits&&replays==1&&inos[0]&&inos[1]);
     reset();pull_error=EFS_ERR_BUSY;
     assert(stale_repull_replay(&ds,1,sent,sent_seq,2)==EFS_ERR_BUSY);
     assert(pulls==1&&!commits&&!replays&&inos[0]&&inos[1]);
