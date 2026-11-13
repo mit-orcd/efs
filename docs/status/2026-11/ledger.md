@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K137 shared append stall: fix built](ledger/20261113-023-k137-fix.md): **fix built on `claude/task-gh-k137`, not merged, not pushed (Nov 13)**
 - [K137 shared append stall: cause found](ledger/20261113-021-k137-shared-append-stall.md): **cause found and confirmed by experiment, not fixed, not a regression (Nov 13)**
 - [Wave 94 merge](ledger/20261113-018-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `eb04b61f1`)**
 - [Wave 93 merge](ledger/20261113-015-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `17f5d84f4`)**

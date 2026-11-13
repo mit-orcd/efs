@@ -140,7 +140,7 @@ static void reserve(struct wr *x,unsigned mode)
  }
  if(rc!=EFS_OK) {
   free(plan);
-  assert(rc==EFS_ERR_BUSY);
+  assert(rc==EFS_ERR_BUSY || rc==EFS_ERR_FOREIGN_OPEN); /* K137: foreign OPEN has its own code */
   /* The client's BUSY loop keeps this identity: retry or abandon later. */
   x->state=LOST;stats[0]++;return;
  }

@@ -106,11 +106,43 @@ Change: capture answers a foreign OPEN with its own status (`EFS_ERR_FOREIGN_OPE
 
 Tests for these five points are listed in the fix summary below once run.
 
+## f. Fix results (intel2, branch against devel `ca23b7279`)
+
+Branch head at the time of the measurements: the commits after `757d2822d` on `claude/task-gh-k137` (status, client fence, tests, driver data check, gate). Binaries built with `make -j efs-fuse efs-mgmt tests/faults/efsd` from `git archive` copies (`~/efs-taskGH3/dev`, `fix`); three loopback daemons, TCP, buffered I/O, no fault, 22 s of writes, 4 KiB records, 50 ms pause, one run of each tree in turn. The host was shared (load 2 to 12 from other sessions).
+
+| shape | devel failing runs | fix failing runs | fix longest call | data check on fix |
+| --- | --- | --- | --- | --- |
+| 2x4x4 | 2 of 5 | 0 of 5 | 2.2 s | OK in 5 of 5 |
+| 2x12x12 | 5 of 5 | 0 of 5 | 3.6 s | OK in 5 of 5 |
+| 3x4x4 | 5 of 5 | 0 of 5 | 3.8 s | OK in 5 of 5 |
+
+Devel's failing calls last 25.0 to 25.7 s (the reserve budget); no call on the fix tree is above 3.8 s. 2x4x4 on devel failed only 2 of 5 here (5 of 5 on Nov 13 earlier, same shape, intel2 and amd): the stall depends on timing, so the gate uses 3x4x4, which failed 5 of 5 here and in the 4 s gate runs below. Records written in 22 s where both trees passed (2x4x4): devel 1100 to 1139, fix 911 to 958 (about 15% fewer: the fix's appends wait for the other mount's files instead of failing).
+
+**Gate shape.** `tests/test_k137_shared_append.py` (test-long, about 15 s) runs 3 mounts x 4 threads x 4 files for 4 s: devel failed 5 of 5 (8 of 12 threads EIO in 4 of them, 2 of 12 in one), the fix passed 3 of 3 with every record exactly once in every file read from every mount. A stalled call fails 25 s after it started, so the write time can be short.
+
+**Single-mount append (must not be below devel).** `--mounts 1 --pause 0`, 15 s, records written: 4 threads on 4 files devel 1484, 1250, 1435, fix 1417, 1110, 1475; 64 threads on 64 files devel 2868, 2675, 2810, fix 2802, 2409, 2416. Six more alternating pairs at 64 threads, while other sessions ran on the host (load 12 to 26): devel 2553, 2419, 2313, 2325, 2236, 2383 (mean 2372), fix 2422, 2326, 2500, 2197, 2277, 2180 (mean 2317), 2% lower, inside the spread of the runs. The single-mount path does not reach the new status (no foreign OPEN row), so it is code-identical up to the compare; not shown to be equal on a quiet host.
+
+**Longest wait / fairness (item 4).** On the fix tree no append waits near its 25.7 s budget in any of 15 runs; the waits above 2 s (14 to 32 calls in 2x12x12 and 3x4x4, longest 3.8 s) are the first appends of each thread, when every mount asks for every file at once (start of the run, t < 10 s), not a late loser. Why one mount's waiting append is served late in the unpinned copy is **not traced** (see Not verified).
+
+**Mutants (each run, each killed).**
+
+| mutant | killed by |
+| --- | --- |
+| client: skip the abandon, free the slot on the distinct status | `test_append_reserve_budget.py` (abandon count) |
+| client: free the slot but keep the old identity (no new begin) | `test_append_reserve_budget.py` (begins) |
+| client: release the slot on every BUSY, not only the distinct status | `test_append_reserve_budget.py` (the BUSY case keeps its identity) |
+| client: do not free the slot during the wait | `test_append_reserve_budget.py` (identity held while waiting) |
+| leader capture answers plain BUSY for a foreign OPEN | `test_append_transaction` (`k137_foreign_open_fence`, the BUSY-after-cleanup cases stay BUSY) |
+| leader maps the new status to ERROR on the wire | live gate `test_k137_shared_append.py` |
+| client maps the new status to BUSY | live gate `test_k137_shared_append.py` |
+
+Raw output (not in Git; Mac): `~/efs-artifacts/taskGH-20261113-k137fix/` (`results*.tsv`, per-run logs).
+
 ## Not verified
 
 - Why exactly a loser is not served when the owner publishes in the run without a pinned window (the intel2 run of the K129 review made progress at about one record per thread and second); not needed for the cause.
 - The cycle is shown by one full snapshot (dump at 12 s, gdb) and by the window counters in a second run; three more dumps (traced runs) had other mixes of waiters (some with no thread in the identity wait at 10 s) and were not analysed further.
-- Option 1's exactly-once argument is not written; expB frees the slot on every BUSY and was run only on this driver (13 runs, no data check of the file contents).
+- Fix: only TCP, three loopback members, buffered I/O, intel2 (shared host); no RDMA, no direct I/O, no real cluster, no amd run of the fix. Why a loser is served late in the unpinned copy (item 4) is not traced; the fix removes the stall, the fairness between the mounts is only measured (longest call 3.8 s), not designed. The abandon costs one transaction per release of a waiting append; its load on the leader during a long foreign hold was not measured.
 - Older than Nov 1 not run (no harness, build). Only TCP, three loopback members, buffered I/O; no RDMA, no direct I/O, no real cluster.
 - Hosts were shared; the table does not separate load from chance for the 2x2x2 shape (1 of 10).
 
