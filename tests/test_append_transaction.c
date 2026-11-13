@@ -1256,7 +1256,7 @@ static void k137_foreign_open_fence(void)
  t.bytes[1]=3;assert(efs_meta_execute_append(b,&t,&ops,kv)!=EFS_OK);
  assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,b)==EFS_ERR_STALE);
  assert(efs_meta_append_result(kv,ino,8,&q,&off)==EFS_ERR_STALE);
- assert(efs_meta_apply_append_state(kv,ino,&wm,NULL,&open)==EFS_OK && wm==208 && !open);
+ assert(efs_meta_apply_append_state(kv,ino,&wm,NULL,&open)==EFS_OK);assert(!wm && !open); /* all closed: no reservation was allocated for q */
  /* The next identity allocates exactly once. */
  q=identity(2,0);
  assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,b)==EFS_OK && b->offset==208);
