@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 89 merge](ledger/20261112-036-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (gate at `030dcd4b5`)**
 - [K130 fixed on branch: a whole-chunk rewrite after a small write publishes](ledger/20261112-032-k130-rewrite-after-span-eio.md): **Nov 12, FIXED on `claude/task-gb-k130`, not merged; K130 stays OPEN, blocks alpha: yes**
 - [K130: a whole-chunk rewrite after a small write fails fsync with EIO](ledger/20261112-031-k130-rewrite-after-span-eio.md): **Nov 12, REPRODUCED on devel `ac2fab04b`, 3 of 3, not diagnosed; K130 new and OPEN, blocks alpha: yes**
 - [K106 halt round 4: session, lease-edge and degraded-mark exchanges cut, send-first option not built (Task GG)](ledger/20261112-029-k106-halt-fsync.md): **PARTIAL, K106 stays OPEN, blocks alpha: yes**
