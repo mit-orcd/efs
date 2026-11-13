@@ -8,8 +8,8 @@ can be seen, and by whom. It binds `host_apply` (`src/server/raft_host.c`),
 the KV apply scope (`efs_kv_lsm_apply_begin` / `efs_kv_lsm_apply_end`,
 `src/kv/kv_lsm.c`, `include/efs/kv_lsm.h`) and the two derived counters in
 `src/meta/meta_apply/gc.c`: the D26 pending-GC watermark (`gc_wm_*`) and the
-W154 degraded-mark count (`dg_wm_*`). It describes the code at devel
-`9bb50fe79`; it changes nothing.
+W154 degraded-mark count (`dg_wm_*`). The abort lifecycle is covered by
+[W172 evidence](../status/2026-11/apply-abort-ownership-20261112.md).
 
 "Staged" here is the KV apply scope's word. It is not the two-phase
 publication stage (`pub_stage.c`, `efs_meta_pub_stage_visible` in
@@ -28,7 +28,10 @@ thread inside the scope: each noting function (step 4 below) is reached
 only from an `apply_*_cmd` that `host_apply_dispatch` calls (grep of
 `src/` callers; `src/sim/` calls them on its own). So a counter can show a
 row that is still only staged, and an aborted scope (`efs_kv_lsm_apply_end`
-with a NULL cursor) discards the rows but not the note.
+with a NULL cursor) discards the rows but not the note. `host_apply` therefore
+calls `efs_meta_gc_pending_apply_abort` after a real scope abort or failed
+commit: both hints become unknown and any in-flight derive is cancelled.
+The KV layer owns rows; the host owns this metadata lifecycle hook.
 
 ## The sequence of one apply
 
@@ -63,7 +66,9 @@ at a time.
    positive delta is added to both `*_pos` and `*_cur`; a negative one is
    dropped (`efs_meta_gc_pending_note`, `degraded_note`).
 5. **Commit or abort.** `host_apply` calls `efs_kv_lsm_apply_end` with the
-   apply cursor when the verdict is `EFS_OK`, else with NULL. With a cursor
+   apply cursor when the normalized apply result (`ret`) is `EFS_OK`, else
+    with NULL. A business refusal (`rc`) can still commit its receipt and
+    cursor; IO/NOMEM/UNSUPPORTED are infrastructure failures and abort. With a cursor
    it commits every staged item plus the cursor in one `lsm_batch` call
    (one WAL record); with NULL nothing staged escapes. Committed means
    readable, not yet fsynced: per `kv_lsm.h`, under a sync hold the WAL
@@ -105,8 +110,12 @@ to the committed scan. The result may overshoot by those notes (a row the
 latest apply committed before the scan read it, or an aborted apply's
 note), never miss a row inserted while unknown. An overshoot costs
 bounded extra scans (`gc.c` comments); it is the only accepted drift.
-Not covered: a lower noted while the count is known, in an apply that
-then aborts (the note stays, the row stays).
+A known count can temporarily lead a staged lower. On abort the row stays
+and the host forgets both hints. Cancelling a pre-abort derive is essential:
+a scan can precede an earlier successful insertion whose note the abort
+reset also discards; accepting that old scan would reinstall a false zero.
+The abort hook clears `*_cur` too, so a fresh derive does not retain notes
+from the discarded scope.
 
 ## Worked example 1: the follower tenure counted twice
 
@@ -142,5 +151,6 @@ Note inside the apply; keep a per-apply `*_cur` reset by
 `efs_meta_gc_pending_apply_start` (extend it, as `degraded_apply_start`
 does); while unknown, drop lowers; call a `begin` that keeps `*_cur` just
 before the committed scan; derive as scan plus kept notes; derive only on
-one thread. A counter that reads committed rows only (no note) needs none
+one thread; invalidate its hint and cancel in-flight derivation after scope
+abort. A counter that reads committed rows only (no note) needs none
 of this.

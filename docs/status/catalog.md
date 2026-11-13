@@ -269,3 +269,5 @@ Complete navigation to top-level status ledgers as of October 15, 2026. Grouping
 - [ORCD TCP/direct-I/O, commands disabled — October 15, 2026](2026-10/orcd-tcp-direct-disabled-20261015.md)
 
 - [ORCD queued-read-vote OFF/ON decision and W121 readback finding](2026-10/orcd-queued-read-vote-20261016.md) — October16; keep experiment reverted.
+
+- [Apply abort ownership trial and W172 counter regression](2026-11/apply-abort-ownership-20261112.md).

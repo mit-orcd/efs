@@ -45,6 +45,8 @@ code = '#define EFS_FAULTS 0\n#define HOST_APPLY_RC_RING 16\n#define HOST_APPLY_
 #include "efs/kv.h"
 #include "efs/kv_lsm.h"
 #include "efs/meta_cmd.h"
+#include "efs/meta_apply.h"
+void fail_batch(struct efs_kv *);
 #include "efs/txn.h"
 #include "../src/server/apply_ring.h"
 #include <assert.h>
@@ -80,7 +82,7 @@ static void efs_raft_step_down(struct efs_raft *r){r->stepped++;}
 static void wr64be(uint8_t *p,uint64_t v){for(int i=7;i>=0;i--){p[i]=(uint8_t)v;v>>=8;}}
 static void host_mark_incomplete(struct host_group *g){g->kv_incomplete=1;}
 static void host_clear_incomplete(struct host_group *g){g->kv_incomplete=0;}
-static void efs_meta_gc_pending_apply_start(void){}
+
 static int verdict,dispatched;
 static int host_apply_dispatch(struct efs_raft_host *h,uint64_t index,uint64_t term,uint8_t group,
                                const uint8_t *cmd,uint32_t clen){
@@ -88,6 +90,7 @@ static int host_apply_dispatch(struct efs_raft_host *h,uint64_t index,uint64_t t
     uint8_t key[3]={0x10,0,(uint8_t)index},value[1]={1};
     struct efs_kv_item put={EFS_KV_PUT,key,3,value,1};
     assert(!efs_kv_batch(h->kv,&put,1)); /* a side effect inside the scope */
+    efs_meta_gc_pending_note(1, 1); /* visible hint beside the staged row */
     return verdict;
 }
 ''' + function('static void host_kv_cursor(') + '\n' + function('static void host_mark_incompatible(') + '\n' \
@@ -110,6 +113,7 @@ int main(int argc,char **argv){
     /* CREATE's verdicts normally become OK; an unsupported one must not. */
     verdict=EFS_ERR_UNSUPPORTED;
     assert(host_apply(&g,2,7,create,40)==EFS_ERR_UNSUPPORTED);
+    assert(efs_meta_gc_pending_peek(1)==-1);
     assert(!row(kv,2) && cursor_at(kv,2,1)); /* scope aborted, cursor unchanged */
     assert(g.incompatible && g.incompat_index==2 && g.incompat_term==7 && g.incompat_tag==EFS_MD_CMD_CREATE);
     assert(!r.campaign && r.stepped==1);
@@ -145,6 +149,16 @@ int main(int argc,char **argv){
             at++;
         }
     }
+    /* A normalized business refusal still commits staged effects/cursor;
+     * only a real scope abort or failed commit resets the hints. */
+    efs_meta_gc_pending_invalidate(1);
+    efs_meta_gc_pending_begin(1);efs_meta_gc_pending_derived(1,0);
+    create[0]=EFS_MD_CMD_CREATE;verdict=EFS_ERR_STALE;
+    assert(!host_apply(&g0,at,3,create,40) && row(kv,at) && cursor_at(kv,0,at));
+    assert(efs_meta_gc_pending_peek(1)>0);at++;
+    verdict=EFS_OK;fail_batch(kv);
+    assert(host_apply(&g0,at,3,create,40)==EFS_ERR_IO && !row(kv,at));
+    assert(cursor_at(kv,0,at-1) && efs_meta_gc_pending_peek(1)==-1);
     /* W131: no KV engine is refused, never consumed; a no-op still applies. */
     struct efs_raft_host none={0};struct host_group gn={.group=0,.r=&r2,.host=&none};
     before=dispatched;assert(host_apply(&gn,5,3,create,40)==EFS_ERR_IO && dispatched==before);
@@ -192,7 +206,8 @@ with tempfile.TemporaryDirectory(prefix='efs-apply-unsupported-') as d:
     d = Path(d); cc = shlex.split(os.environ.get('CC', 'cc'))
     flags = ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-D_GNU_SOURCE', '-I'+str(root/'include'), '-I'+str(root/'src/common')]
     (d/'apply.c').write_text(code)
-    subprocess.run(cc+flags+[str(d/'apply.c'), str(root/'libefs.a'), '-pthread', '-lm', '-ldl', '-o', str(d/'apply')], check=True)
+    (d/'fault.c').write_text('#include "../src/kv/kv_lsm_internal.h"\nvoid fail_batch(struct efs_kv *kv) { ((struct kv_lsm *)kv->ctx)->fail_next_batch=1; }\n')
+    subprocess.run(cc+flags+[str(d/'apply.c'), str(d/'fault.c'), str(root/'libefs.a'), '-pthread', '-lm', '-ldl', '-o', str(d/'apply')], check=True)
     subprocess.run([str(d/'apply'), str(d/'kv')], check=True, timeout=60)
     (d/'dir.c').write_text(decoders)
     subprocess.run(cc+flags+[str(d/'dir.c'), '-o', str(d/'dir')], check=True)
