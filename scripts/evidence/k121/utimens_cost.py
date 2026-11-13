@@ -15,13 +15,19 @@ as separate Raft entries, then DECIDEs and RESOLVEs.
      same writer alone for the same wall time
   c  Raft entries per utimens: commit-index delta of groups 0 and 2 on the leader over 10 calls, minus idle drift
 
-usage: utimens_cost.py [--calls 200] [--lanes 1,2,8,32,64] [--out DIR]   (TMPDIR for the work tree)"""
+Bounds (K128): the writer thread is a daemon, stops after MAX_WRITER_OPS operations or 50 errors, and the main thread
+always sets its stop event in a finally, so a vanished work directory cannot leave a spinning process (it did once, for
+five hours, on amd). --runs repeats part b; --b-lanes picks its lane counts; --no-c skips part c.
+
+usage: utimens_cost.py [--calls 200] [--lanes 1,2,8,32,64] [--b-lanes 8,64] [--runs 1] [--out DIR]   (TMPDIR for the work tree)"""
 import argparse, json, os, re, statistics, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
 import k33_daemons as k  # noqa: E402
 
 CS = 131072
+MAX_WRITER_OPS = 200000
+MAX_WRITER_ERRORS = 50
 
 
 def pct(v, p):
@@ -102,7 +108,7 @@ def writer(path, n, stop, res):
     data = b'W' * CS
     res.update(ops=0, errors=0, longest_ms=0.0, first_error='')
     try:
-        while not stop.is_set():
+        while not stop.is_set() and res['ops'] < MAX_WRITER_OPS and res['errors'] < MAX_WRITER_ERRORS:
             t0 = time.perf_counter_ns()
             try:
                 os.pwrite(fd, data, (i % n) * CS)
@@ -142,6 +148,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--calls', type=int, default=200)
     ap.add_argument('--lanes', default='1,2,8,32,64')
+    ap.add_argument('--b-lanes', default='8,64')
+    ap.add_argument('--runs', type=int, default=1)
+    ap.add_argument('--no-c', action='store_true')
     ap.add_argument('--out', default='.')
     a = ap.parse_args()
     lanes = [int(x) for x in a.lanes.split(',')]
@@ -170,41 +179,50 @@ def main():
             t = ftruncate_loop(files[n], a.calls)
             result['a'][n] = {'utimens': stats(u), 'extend_ftruncate': stats(t)}
             print(f'a lanes={n}: utimens {result["a"][n]["utimens"]} ftruncate {result["a"][n]["extend_ftruncate"]}', flush=True)
-        for n in lanes:
+        for n in (lanes if not a.no_c else ()):
             result['c'][n] = entries(c, 3, 10, files[n])
             print(f'c lanes={n}: {result["c"][n]}', flush=True)
         # The writer's file is created and filled by the writer's own mount (a second client overwriting chunks that
         # another mount wrote is a separate K122-class failure: report-stale, EIO, with no utimens running).
-        for n in (x for x in (8, 64) if x in files):
-            wf = make_file(m2.path / 'd', n, 'w', CS)
-            wp = wf
-            f1 = m1.path / 'd' / wf.name
-            files[('w', n)] = f1
-            row = {}
-            for label in ('with_utimens', 'alone'):   # the writer alone runs as long as the loop took
-                stop, res = threading.Event(), {}
-                b0 = busy_n(m2, wp)
-                th = threading.Thread(target=writer, args=(wp, n, stop, res))
-                t0 = time.monotonic()
-                th.start()
-                if label == 'with_utimens':
-                    err = {}
-                    row['utimens_during_writer'] = stats(utimens_loop(files[('w', n)], a.calls, err) or [0.0])
-                    row['utimens_errors'] = err or {'count': 0}
-                else:
-                    stop.wait(row['with_utimens']['wall_s'])
-                stop.set()
-                th.join()
-                res['wall_s'] = round(time.monotonic() - t0, 1)
-                res['busy_answers'] = busy_n(m2, wp) - b0
-                row[label] = res
-            result['b'][n] = row
-            print(f'b lanes={n}: {row}', flush=True)
+        for n in (int(x) for x in a.b_lanes.split(',')):
+            if n not in files:
+                files[n] = make_file(d, n)
+            for run in range(a.runs):
+                wf = make_file(m2.path / 'd', n, f'w{run}_', CS)
+                wp = wf
+                f1 = m1.path / 'd' / wf.name
+                row = {}
+                for label in ('with_utimens', 'alone'):   # the writer alone runs as long as the loop took
+                    stop, res = threading.Event(), {}
+                    b0 = busy_n(m2, wp)
+                    th = threading.Thread(target=writer, args=(wp, n, stop, res), daemon=True)
+                    t0 = time.monotonic()
+                    th.start()
+                    try:
+                        if label == 'with_utimens':
+                            err = {}
+                            row['utimens_during_writer'] = stats(utimens_loop(f1, a.calls, err) or [0.0])
+                            row['utimens_errors'] = err or {'count': 0}
+                            row['with_utimens'] = {'wall_s': round(time.monotonic() - t0, 1)}
+                        else:
+                            stop.wait(row['with_utimens']['wall_s'])
+                    finally:
+                        stop.set()
+                        th.join(timeout=60)
+                    wall = round(time.monotonic() - t0, 1)
+                    res['wall_s'] = row['with_utimens']['wall_s'] if label == 'with_utimens' else wall
+                    res['busy_answers'] = busy_n(m2, wp) - b0
+                    row[label] = res
+                result['b'].setdefault(n, []).append(row)
+                print(f'b lanes={n} run={run}: {row}', flush=True)
     finally:
         c.stop_all()
         Path(a.out).mkdir(parents=True, exist_ok=True)
         (Path(a.out) / 'utimens_cost.json').write_text(json.dumps(result, indent=1))
-        subprocess.run(['rm', '-rf', str(work)])
+        if os.environ.get('K128_KEEP'):
+            print(f'kept {work}', flush=True)
+        else:
+            subprocess.run(['rm', '-rf', str(work)])
     return 0
 
 
