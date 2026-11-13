@@ -40,6 +40,8 @@ static int host_propose(struct efs_raft_host*h,uint8_t g,const uint8_t*p,uint32_
 static int host_report_release(struct efs_raft_host*h,int held){assert(held && h->disk->depth);h->disk->depth--;return sync_rc;}
 int efs_txn_encode_excl_value(uint8_t *p,uint32_t cap,uint32_t *pn,const uint8_t *before,uint32_t bn,int op,const uint8_t *after,uint32_t an){
  (void)cap;(void)before;(void)bn;(void)op;(void)after;(void)an;p[0]=(uint8_t)prepared++;*pn=1;return pack_rc;}
+static int host_append_image_payload(const struct efs_meta_append_image *im,uint8_t *pay,uint32_t cap,uint32_t *pn,int *kind){
+ *kind=EFS_TXN_EXCL_VALUE;return efs_txn_encode_excl_value(pay,cap,pn,im->expected,im->expected_len,im->op,im->value,im->new_len);}
 static int host_prep_raw(struct efs_raft_host*h,uint32_t sh,int kind,const struct efs_txid*t,const struct efs_txn_parts*parts,const uint8_t*k,uint32_t kl,const uint8_t*p,uint32_t pn,struct host_idx_ref*r,int*hint){
  (void)t;(void)parts;(void)k;(void)kl;assert(kind==EFS_TXN_EXCL_VALUE && r);r->group=efs_raft_shard_group(sh);return host_command_cohort_add(h,r,p,pn,hint);}
 static int host_wait_refs(struct efs_raft_host*h,struct host_idx_ref*r,int n,int*hint){
