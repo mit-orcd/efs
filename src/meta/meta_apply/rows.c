@@ -471,6 +471,12 @@ static void pack_chunk(uint8_t *p, const struct efs_meta_chunk *ch)
         efs_store_be32(p + CHUNK_HDR + (uint32_t)i * 4u, ch->nodes[i]);
     memcpy(p + CHUNK_HDR + 4 * EFS_NUM_FRAGMENTS, ch->checksums,
            EFS_HASH_SIZE * EFS_NUM_FRAGMENTS);
+    efs_store_be32(p + CHUNK_BODY, CHUNK_STAMP_MARK);
+    be64(p + CHUNK_BODY + 4, ch->image_stamp);
+    memcpy(p + CHUNK_BODY + 12, ch->image_owner.client_uuid, EFS_OPID_UUID_LEN);
+    efs_store_be32(p + CHUNK_BODY + 28, ch->image_owner.session_epoch);
+    be64(p + CHUNK_BODY + 32, ch->image_owner.seq);
+    be64(p + CHUNK_BODY + 40, ch->image_order);
     if (ch->coding_profile_id == EFS_META_PROFILE_PACK)
         (void)efs_pack_ref_encode(&ch->packed, p + CHUNK_VAL);
 }
@@ -490,6 +496,13 @@ int unpack_chunk(const uint8_t *p, uint32_t n, struct efs_meta_chunk *ch)
         ch->nodes[i] = efs_load_be32(p + CHUNK_HDR + (uint32_t)i * 4u);
     memcpy(ch->checksums, p + CHUNK_HDR + 4 * EFS_NUM_FRAGMENTS,
            EFS_HASH_SIZE * EFS_NUM_FRAGMENTS);
+    if (efs_load_be32(p + CHUNK_BODY) != CHUNK_STAMP_MARK)
+        return EFS_ERR_PROTO; /* another layout: fail closed */
+    ch->image_stamp = rd64(p + CHUNK_BODY + 4);
+    memcpy(ch->image_owner.client_uuid, p + CHUNK_BODY + 12, EFS_OPID_UUID_LEN);
+    ch->image_owner.session_epoch = efs_load_be32(p + CHUNK_BODY + 28);
+    ch->image_owner.seq = rd64(p + CHUNK_BODY + 32);
+    ch->image_order = rd64(p + CHUNK_BODY + 40);
     /* Rows with the reserved profile are not readable here; never
      * interpret their extension as a plain base. */
     if (ch->coding_profile_id == EFS_META_PROFILE_RESERVED)

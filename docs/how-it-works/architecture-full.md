@@ -1071,8 +1071,17 @@ buffer before reserving), so a short append arises only from failure. Every
 reservation resolves: COMPLETED, ABORTED_HOLE (a live client's failed
 append, which it commits itself), or FENCED_HOLE (session fencing, the
 backstop). The visible frontier advances over contiguous *resolved*
-reservations; data movement is parallel. **Sub-chunk writes** use generation
-CAS; disjoint ranges both land (I12), and pay RMW amplification by design.
+reservations; data movement is parallel. A reservation resolves only when
+its owner publishes the bytes, and the server refuses another client's
+reserve while any OPEN row stands, so an owner must not keep unpublished
+append bytes without writing (K129): its lease retry worker publishes them
+once their last write is one second old and none is in flight
+(`append_publish_idle`, each row once per pass, the pass bounded by 1 s, no new
+thread or timer), and a healthy cluster therefore answers a peer's append within
+that second, the retry worker's passes and one reserve retry pause. A client that dies with OPEN
+rows still waits for the session fence; that bound is open. **Sub-chunk
+writes** use generation CAS; disjoint ranges both land (I12), and pay RMW
+amplification by design.
 
 **One write syscall publishes atomically** via a §7.2 transaction (I24).
 The host may publish several such writes of one file, reported together, as
@@ -1874,6 +1883,10 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+### D54 — K129: a dead append owner is fenced automatically (user, Nov 13)
+
+Shown the two choices in POSIX terms (operator only: another client's append to the file fails with EIO after about 26 s until an administrator fences the dead owner; auto-fence: after the about 26 s the waiter already spends, the owner is fenced and the append goes through, at the price that an owner that was alive but silent for longer loses its unpublished appends and gets an error from its next write or fsync), the user answered "I recommend choice 2.", the auto-fence. [K129](../status/k/K129.md), design note on the [page](../status/2026-11/k129-idle-appender-20261112.md), option B: the waiter fences an owner whose OPEN row is older than the call budget it already waits (25.7 s); no new timer; it needs a reserve timestamp in the reservation row. Data that the owner had synced with a successful fsync is never lost. To verify before the build: what a fence does to the owner's whole mount (its other open files, and how the mount recovers).
 
 ### D53 — K121 and K126: do not break POSIX, close the remaining window (user, Nov 12)
 
@@ -11903,8 +11916,12 @@ own bytes (`session_owner_capture` in `src/meta/append_plan.c`, the
 `efs_session_accept` rules) before preparing it. A check on one read and a
 CAS on a later read would let a fence landing between them become the
 comparison base. A fence after the capture fails the owner PREPARE; a
-fence after the PREPARE waits behind the intent until the transaction
-resolves.
+fence after the PREPARE waits behind the standing guard until the
+transaction resolves. Since K132 the unchanged image is prepared as a
+shared exact-value guard (`host_owner_row_unchanged`), not an exclusive
+intent, so the session's own transactions no longer exclude one another,
+and the ATOMIC append entry applies under such guards without writing the
+row or bumping its version; an exclusive intent on the row still refuses it.
 
 **Client latch.** The mount's `session_started` and `session_fenced` flags
 are read without a lock on every mutation, so every access is atomic

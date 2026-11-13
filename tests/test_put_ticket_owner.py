@@ -231,6 +231,11 @@ int main(void){
  probe_done=0;assert(!efs_client_put_settle()&&!efs_client_put_outstanding());
  puts("owned retry: exact ADMITTED ticket, no putting/done/wrong tuple reuse, unknown status retains, concurrent done rechecked PASS");
  efs_client_put_settle_stop();
+ /* K122 S-4: the snapshot order belongs to this admission only. An admission that returns before a ticket
+  * exists (unresolvable file) must not leave it for the next job on the thread. */
+ efs_put_snap_order=777;assert(efs_client_put_admit(4098,0,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,&a)==EFS_ERR_PROTO && !efs_put_snap_order);
+ efs_put_snap_order=777;assert(!admit(30,&a) && a.order==777 && !efs_put_snap_order);
+ assert(!admit(31,&a) && a.order==0);
  puts("K13 ticket ledger: FileID binding, admission before PUT, lost/stale admission retention, putting protection, sweep, ordered per-stream batched settle, partial and fenced retirement; K32 cohort ADMIT_BATCH per group, single-ADMIT fallback, multi-stream SETTLE_BATCH PASS");
 }
 '''

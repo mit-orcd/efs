@@ -58,7 +58,7 @@ static int flush_pipe_add(struct flush_pipe*p,efs_ino_t ino,uint32_t ci,uint8_t*
 static int flush_pipe_drain(struct flush_pipe*p){drained++;return p->rc;}
 static pthread_mutex_t *append_mu(efs_ino_t ino){assert(ino==42);return &mu;}
 static int wb_lock_budget(pthread_mutex_t*m){if(lock_rc)return lock_rc;pthread_mutex_lock(m);return 0;}
-'''+fn(w,'report_dirty_ino_complete')+fn(w,'efs_client_report_dirty_ino')+fn(w,'efs_client_report_pressure_ino')+fn(w,'dcache_flush_ino_pass')+fn(w,'efs_dcache_flush_pressure_ino')+fn(f,'fuse_pressure_flush')+r'''
+'''+fn(w,'report_dirty_ino_complete')+fn(w,'efs_client_report_dirty_ino')+fn(w,'efs_client_report_pressure_ino')+fn(w,'dcache_flush_ino_pass')+fn(w,'efs_dcache_flush_pressure_ino')+fn(f,'pressure_flush_locked')+fn(f,'fuse_pressure_flush')+r'''
 static void reset(void){stolen=drained=reports=fail_at=lock_rc=waits=whole_flushes=foreground=0;held=1;whole_fail=1;deadline=200;}
 int main(void){
 reset();assert(!fuse_pressure_flush(42));assert(stolen==32&&drained==1&&reports==1&&deadline==200&&held&&!waits&&!whole_flushes);

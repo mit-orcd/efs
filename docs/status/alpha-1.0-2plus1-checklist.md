@@ -161,7 +161,7 @@ Historical October 22 legend (retained):
 | K35 | fsync returns EIO while any storage member is down (F22) | availability / durability contract, alpha blocker | VERIFY | unstated | [K035](k/K035.md) |
 | K36 | Store stays recovery uncertain after an unclean stop; fsync EIO (F23) | durability / availability, alpha blocker | VERIFY | unstated | [K036](k/K036.md) |
 | K37 | Packed segment with a missing fragment is never re-protected | durability, alpha blocker | VERIFY | unstated | [K037](k/K037.md) |
-| K38 | ior hard shared-file write returns EIO after a STALE REPORT (W161) | data correctness / error resolution, alpha blocker | OPEN | yes | [K038](k/K038.md) |
+| K38 | ior hard shared-file write returns EIO after a STALE REPORT (W161) | data correctness / error resolution, alpha blocker | VERIFY | yes | [K038](k/K038.md) |
 | K39 | write and fsync return EIO with one member down on a 4-member cluster | data path / availability with one member down, alpha blocker | VERIFY | unstated | [K039](k/K039.md) |
 | K40 | Two FUSE clients writing one shared file get EIO from unit BUSY (W162) | data path / publication unit ABORT, alpha blocker | VERIFY | unstated | [K040](k/K040.md) |
 | K41 | Packer writes a segment degraded to a member stopped 27 s earlier | single-loss durability of acknowledged small files, alpha blocker candidate | VERIFY | unstated | [K041](k/K041.md) |
@@ -254,8 +254,11 @@ Historical October 22 legend (retained):
 | K128 | utimens on a file under write returns EIO and stalls the writer | metadata / transaction under concurrent publication | OPEN | yes | [K128](k/K128.md) |
 | K129 | An idle appender with its file open makes other clients' appends fail | client, metadata / append reservation across clients | OPEN | yes | [K129](k/K129.md) |
 | K130 | A whole-chunk rewrite after a small write of the chunk fails fsync | client, metadata / publication of a rewrite over a span | FIXED | yes | [K130](k/K130.md) |
+| K131 | open() fails ENOENT while another mount renames over the name | client, namespace / rename atomicity across mounts | OPEN | yes | [K131](k/K131.md) |
+| K132 | A session's own append and REPORT transactions block each other | server, metadata / transaction intents on the session row | FIXED | yes | [K132](k/K132.md) |
+| K133 | Stores grow without bound while mounted clients rewrite one chunk | server, storage / collection of rejected and replaced objects | OPEN | yes | [K133](k/K133.md) |
 
-Current counts: 49 FIXED / 21 VERIFIED / 39 VERIFY / 3 CLOSED / 4 DECIDED / 14 OPEN (130 rows).
+Current counts: 50 FIXED / 21 VERIFIED / 40 VERIFY / 3 CLOSED / 4 DECIDED / 15 OPEN (133 rows).
 <!-- K-REGISTER:END -->
 
 

@@ -46,6 +46,13 @@
 #define EFS_TXN_EXCL_VALUE 7
 #define EFS_TXN_CONTENT_FENCE 8 /* atomic inode/lane stamp + history pair */
 #define EFS_TXN_LANE_BOOTSTRAP 10 /* inode guard + lane authority adoption */
+/* Shared exact-value GUARD (K129 round 3): the row must hold `expected` now and
+ * no exclusive intent may be prepared over it until the decision. Guards of
+ * different transactions coexist; any EXCL prepare on the key conflicts with
+ * them (guards_conflict). A session fence is not an EXCL: it is a plain log
+ * write of the row that efs_txn_key_guarded refuses (BUSY) until every holder
+ * has resolved (src/meta/session.c store_local). */
+#define EFS_TXN_GUARD_VALUE 13
 #define EFS_TXN_RESERVED_9 9 /* reserved: PREPARE refuses it; never reuse */
 /* W77: one chunk's publication staged under the request-wide decision
  * (chunk key), or the FileID truncate pin (inode key). meta_apply.h. */
@@ -167,6 +174,12 @@ int efs_txn_prepare_excl_batch(struct efs_kv *kv, const struct efs_txid *t,
                                const struct efs_txn_value_cas *requests,
                                uint32_t count);
 
+/* Shared guard on the exact bytes of `key` (see EFS_TXN_GUARD_VALUE): STALE if
+ * the row differs, BUSY while another transaction holds an exclusive intent or
+ * a pending reduce on it. Many transactions may hold it at once. */
+int efs_txn_prepare_guard_value(struct efs_kv *kv, const struct efs_txid *t,
+                                const struct efs_txn_parts *p, const uint8_t *key,
+                                uint32_t klen, const uint8_t *expected, uint32_t en);
 int efs_txn_prepare_guard(struct efs_kv *kv, const struct efs_txid *t,
                           const struct efs_txn_parts *p, const uint8_t *key,
                           uint32_t klen, uint64_t observed_ver);

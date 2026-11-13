@@ -87,13 +87,18 @@ static struct ledger_entry *ledger_find(uint64_t seq)
     return lo < g_ledger.n && g_ledger.e[lo].ticket.id.seq == seq ? &g_ledger.e[lo] : NULL;
 }
 
+/* K122: the snapshot order of the bytes the next admission on this thread puts (0 = none: direct writes).
+ * Set by the caller that holds the dcache snapshot, consumed (and cleared) on entry of efs_client_put_admit,
+ * so an admission that returns before a ticket exists leaves nothing for the next job on the thread. */
+__thread uint64_t efs_put_snap_order;
+
 /* Build the immutable ticket and append it in sequence order. The sequence
  * is allocated under the ledger lock, so the ledger stays sorted. */
 static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
                       const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
                       const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
                       uint32_t frag_len, uint32_t delta_off, uint32_t delta_len,
-                      struct efs_put_ticket *out)
+                      uint64_t order, struct efs_put_ticket *out)
 {
     if (g_client.node_count < EFS_NUM_FRAGMENTS || g_client.node_count > EFS_MAX_NODES)
         return EFS_ERR_INVAL;
@@ -133,6 +138,7 @@ static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
         p.candidate_gen = efs_meta_candidate_gen(p.put_id.client_uuid, p.put_id.session_epoch,
                                                  p.put_id.seq, ci, 0);
         rc = efs_put_ticket_from_pub(&p, out);
+        out->order = order;
     }
     if (rc == EFS_OK) {
         uint8_t wire[EFS_PUT_TICKET_WIRE_LEN];
@@ -283,12 +289,14 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
                          uint32_t frag_len, uint32_t delta_off, uint32_t delta_len,
                          struct efs_put_ticket *out)
 {
+    const uint64_t order = efs_put_snap_order;
+    efs_put_snap_order = 0;
     if (!ino || !nodes || !checksums || !out) return EFS_ERR_INVAL;
     uint64_t gen = 0;
     int rc = file_generation(ino, &gen);
     if (rc != EFS_OK) return rc;
     for (unsigned attempt = 0; ; attempt++) {
-        rc = ledger_add(ino, ci, gen, nodes, checksums, frag_len, delta_off, delta_len, out);
+        rc = ledger_add(ino, ci, gen, nodes, checksums, frag_len, delta_off, delta_len, order, out);
         if (rc != EFS_ERR_BUSY) break;
         efs_client_put_settle_kick();
         if (efs_client_rpc_past_deadline() || attempt >= 50) return EFS_ERR_BUSY;

@@ -62,6 +62,11 @@ int main(int argc,char **argv)
     assert(ino==expected);
     struct efs_msg_inode_unlink unlink={0};unlink.export_id=1;unlink.parent=parent;
     strcpy(unlink.name,create.name);
+    {   /* K126: the victim as the server shows it now (a replayed CREATE reply carries no revision) */
+        struct efs_msg_inode_getattr ga={0};ga.export_id=1;ga.ino=ino;
+        struct efs_msg_inode_reply cur=call(EFS_MSG_INODE_GETATTR,&ga,sizeof(ga),0);assert(cur.status==EFS_INODE_RPC_OK);
+        unlink.victim=(struct efs_victim){.ino=ino,.generation=cur.inode.generation,.revision=cur.inode.revision,.size=cur.inode.size,.nlink=cur.inode.nlink};
+    }
     reply=call(EFS_MSG_INODE_UNLINK,&unlink,sizeof(unlink),2);assert(reply.status==EFS_INODE_RPC_OK);
     struct efs_msg_inode_getattr getattr={0};getattr.export_id=1;getattr.ino=ino;
     reply=call(EFS_MSG_INODE_GETATTR,&getattr,sizeof(getattr),0);

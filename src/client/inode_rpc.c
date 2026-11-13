@@ -247,7 +247,8 @@ static int rpc_status_to_efs(uint8_t st)
     case EFS_INODE_RPC_INVAL:       return EFS_ERR_INVAL;
     case EFS_INODE_RPC_NOT_PRIMARY: return EFS_ERR_NOT_PRIMARY;
     case EFS_INODE_RPC_NOT_EMPTY:   return EFS_ERR_NOT_EMPTY;
-    case EFS_INODE_RPC_STALE:       return EFS_ERR_STALE;
+    case EFS_INODE_RPC_STALE:
+    case EFS_INODE_RPC_MOVED:       return EFS_ERR_STALE;
     case EFS_INODE_RPC_NODATA:      return EFS_ERR_NODATA;
     case EFS_INODE_RPC_OVERFLOW:    return EFS_ERR_OVERFLOW;
     case EFS_INODE_RPC_FENCED:
@@ -1295,6 +1296,91 @@ int efs_client_rpc_lookup_path(efs_export_id_t export_id, efs_ino_t start,
     return EFS_OK;
 }
 
+/* K126: what this client last learned of a file's (generation, revision)
+ * from a LOOKUP, GETATTR, CREATE or truncate reply, so UNLINK and RENAME can
+ * name the victim without a round trip. Direct-mapped and lossy: a miss means
+ * "ask". An entry is valid only while no lane-moving RPC of this client has
+ * been sent for the inode since (g_vic_epoch[slot] is bumped by each such
+ * RPC; a slot shared by two inodes only over-invalidates). Another client's
+ * change is not seen here: the server refuses the request (STALE) and the
+ * caller looks again. */
+#define VIC_SLOTS 1024u
+static struct { efs_ino_t ino; uint64_t gen, rev, size, nlink; uint32_t epoch; } g_vic[VIC_SLOTS];
+static uint32_t g_vic_epoch[VIC_SLOTS];
+static pthread_mutex_t g_vic_mu = PTHREAD_MUTEX_INITIALIZER;
+
+/* The low 12 bits of an inode number are its shard: the files of one
+ * directory share them, so hash the whole number. */
+static uint32_t vic_slot(efs_ino_t ino)
+{
+    return (uint32_t)(((uint64_t)ino * 0x9E3779B97F4A7C15ull) >> 54);
+}
+
+static void vic_mut(efs_ino_t ino)
+{
+    __atomic_fetch_add(&g_vic_epoch[vic_slot(ino)], 1, __ATOMIC_RELAXED);
+}
+
+static void vic_note(const struct efs_inode *in)
+{
+    uint32_t slot;
+
+    if (!in || !in->ino || !in->generation)
+        return;
+    slot = vic_slot(in->ino);
+    pthread_mutex_lock(&g_vic_mu);
+    g_vic[slot].ino = in->ino;
+    g_vic[slot].gen = in->generation;
+    g_vic[slot].rev = S_ISREG(in->mode) ? in->revision : 0;
+    g_vic[slot].size = S_ISREG(in->mode) ? in->size : 0;
+    g_vic[slot].nlink = S_ISREG(in->mode) ? in->nlink : 0;
+    g_vic[slot].epoch = __atomic_load_n(&g_vic_epoch[slot], __ATOMIC_RELAXED);
+    pthread_mutex_unlock(&g_vic_mu);
+}
+
+/* 1 and the tuple when this client knows the inode's current state. A
+ * regular file's revision must be known; other inodes need only (ino, gen). */
+int efs_client_victim_known(efs_ino_t ino, int regular, struct efs_victim *v)
+{
+    uint32_t slot = vic_slot(ino);
+    int ok;
+
+    pthread_mutex_lock(&g_vic_mu);
+    ok = g_vic[slot].ino == ino &&
+         g_vic[slot].epoch == __atomic_load_n(&g_vic_epoch[slot], __ATOMIC_RELAXED) &&
+         (!regular || g_vic[slot].rev);
+    if (ok) {
+        v->ino = ino;
+        v->generation = g_vic[slot].gen;
+        v->revision = g_vic[slot].rev;
+        v->size = g_vic[slot].size;
+        v->nlink = g_vic[slot].nlink;
+    }
+    pthread_mutex_unlock(&g_vic_mu);
+    return ok;
+}
+
+/* The victim of `name` under `parent` from the server (one LOOKUP): zeros
+ * when the name is absent. */
+int efs_client_victim_lookup(efs_ino_t parent, const char *name, struct efs_victim *v)
+{
+    struct efs_inode in;
+    int rc;
+
+    memset(v, 0, sizeof(*v));
+    rc = efs_client_rpc_lookup(g_client.export_id, parent, name, &in);
+    if (rc == EFS_ERR_NOT_FOUND)
+        return EFS_OK;
+    if (rc != EFS_OK)
+        return rc;
+    v->ino = in.ino;
+    v->generation = in.generation;
+    v->revision = S_ISREG(in.mode) ? in.revision : 0;
+    v->size = S_ISREG(in.mode) ? in.size : 0;
+    v->nlink = S_ISREG(in.mode) ? in.nlink : 0;
+    return EFS_OK;
+}
+
 int efs_client_rpc_lookup(efs_export_id_t export_id, efs_ino_t parent,
                           const char *name, struct efs_inode *out)
 {
@@ -1315,6 +1401,7 @@ int efs_client_rpc_lookup(efs_export_id_t export_id, efs_ino_t parent,
     if (r.status != EFS_INODE_RPC_OK)
         return rpc_status_to_efs(r.status);
     rpc_learn_leader(&r);
+    vic_note(&r.inode);
     if (out)
         *out = r.inode;
     return EFS_OK;
@@ -1416,6 +1503,7 @@ int efs_client_rpc_create(efs_export_id_t export_id, efs_ino_t parent,
                 (unsigned long long)r.inode.ino,
                 (unsigned long long)r.inode.parent, r.inode.name,
                 r.inode.mode);
+    vic_note(&r.inode);
     if (out_ino)
         *out_ino = r.inode.ino;
     if (out)
@@ -1580,6 +1668,7 @@ int efs_client_rpc_getattr(efs_export_id_t export_id, efs_ino_t ino,
         return rpc_status_to_efs(r.status);
     rpc_learn_leader(&r);
     efs_client_epoch_note(ino, r.inode.content_epoch);
+    vic_note(&r.inode);
     if (out)
         *out = r.inode;
     return EFS_OK;
@@ -1709,6 +1798,7 @@ retry:
 int efs_client_rpc_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci,
                                 struct efs_msg_inode_writer_view_reply *out)
 {
+    vic_mut(ino);
     if (!ino || !out)
         return EFS_ERR_INVAL;
     struct efs_msg_inode_writer_view req = {ino, gen, ci, 0};
@@ -1907,6 +1997,7 @@ int efs_client_rpc_lease_edge(efs_ino_t ino,uint64_t generation,
     const struct efs_opid_req *q,unsigned flags,uint64_t pending_token,
     int probe,uint64_t *known)
 {
+    vic_mut(ino);
     if(!known)return EFS_ERR_INVAL;
     *known=0;
     if(!ino || !generation || !q || !efs_opid_req_valid(q) ||
@@ -2279,6 +2370,7 @@ static int rpc_put_ticket(const struct efs_put_ticket *ticket,uint32_t n,int pro
     if(probe_only>=2){body[2]=(uint8_t)(n>>8);body[3]=(uint8_t)n;at=body+4;}
     for(uint32_t i=0;i<n;i++){
         int rc=efs_put_ticket_encode(&ticket[i],at+i*EFS_PUT_TICKET_WIRE_LEN);if(rc!=EFS_OK)return rc;
+        vic_mut(ticket[i].ino); /* K126: a ticket moves the lane before its reply */
     }
     len=(uint32_t)(at-body)+n*EFS_PUT_TICKET_WIRE_LEN;
     uint32_t shard=efs_kv_lane_shard(ticket->ino,ticket->ci%EFS_META_LANES);
@@ -2375,6 +2467,7 @@ int efs_client_rpc_put_ticket_batch(const struct efs_put_ticket *tickets,uint32_
 int efs_client_rpc_degraded_mark(efs_ino_t ino,uint64_t inode_gen,uint64_t object,
                                  uint32_t ci,uint32_t fi,efs_node_id_t node)
 {
+    vic_mut(ino);
     if(!ino || !inode_gen || !object || fi>=EFS_NUM_FRAGMENTS || !node || node>EFS_MAX_NODES)
         return EFS_ERR_INVAL;
     uint8_t body[1+EFS_MD_DEGRADED_MARK_LEN];
@@ -2437,6 +2530,8 @@ int efs_client_rpc_degraded_mark(efs_ino_t ino,uint64_t inode_gen,uint64_t objec
 int efs_client_rpc_publication(const struct efs_msg_publication *request, int query_only,
                                struct efs_msg_publication_reply *out)
 {
+    if (!query_only && request)
+        vic_mut(request->rec.ino);
     struct efs_meta_pub p;uint8_t digest[EFS_HASH_SIZE];
     if(query_only<0 || query_only>2 || !out || !request)return EFS_ERR_INVAL;
     struct efs_msg_publication req=*request;
@@ -2505,6 +2600,7 @@ int efs_client_rpc_publication(const struct efs_msg_publication *request, int qu
 int efs_client_rpc_lane_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci, uint32_t cs,
                                 struct efs_msg_lane_writer_view_reply *out)
 {
+    vic_mut(ino);
     if (!ino || !gen || !out || !efs_chunk_size_valid(cs))
         return EFS_ERR_INVAL;
     struct efs_msg_lane_writer_view req = {ino, gen, ci, cs};
@@ -2566,6 +2662,7 @@ int efs_client_rpc_lane_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci, ui
 int efs_client_rpc_lane_bootstrap(efs_export_id_t export_id, efs_ino_t ino, uint64_t gen, uint32_t ci, uint32_t cs,
                                 struct efs_msg_lane_writer_view_reply *out)
 {
+    vic_mut(ino);
     if (!ino || !gen || !out || !efs_chunk_size_valid(cs))
         return EFS_ERR_INVAL;
     struct efs_msg_lane_bootstrap req = {export_id, ino, gen, ci, cs};
@@ -2629,6 +2726,7 @@ int efs_client_rpc_writer_admission_view(efs_export_id_t export_id, efs_ino_t in
                                           uint64_t gen, uint32_t ci, uint32_t cs,
                                           struct efs_msg_lane_writer_view_reply *out)
 {
+    vic_mut(ino);
     if (!ino || !gen || !out || !efs_chunk_size_valid(cs))
         return EFS_ERR_INVAL;
     if (efs_client_rpc_past_deadline())
@@ -2813,8 +2911,11 @@ int efs_client_rpc_getchunks(efs_export_id_t export_id, efs_ino_t ino,
 }
 
 int efs_client_rpc_unlink(efs_export_id_t export_id, efs_ino_t parent,
-                          const char *name, int is_dir)
+                          const char *name, int is_dir,
+                          const struct efs_victim *victim)
 {
+    if (victim && victim->ino)
+        vic_mut(victim->ino); /* K126: its link count or content moves */
     /* W143: read once, per-op path. Any thread may be first: the static is
      * read and set atomically and the function uses its local copy (TSan). */
     static int env_opid_verbose_s = -1;
@@ -2835,6 +2936,8 @@ int efs_client_rpc_unlink(efs_export_id_t export_id, efs_ino_t parent,
     if (name)
         strncpy(req->name, name, EFS_MAX_NAME - 1);
     req->is_dir = is_dir ? 1 : 0;
+    if (victim)
+        req->victim = *victim;
     slot = opid_begin(&q);
     if (slot < 0)
         return EFS_ERR_BUSY;
@@ -2854,8 +2957,12 @@ int efs_client_rpc_unlink(efs_export_id_t export_id, efs_ino_t parent,
 
 int efs_client_rpc_rename_at(efs_export_id_t export_id, efs_ino_t old_parent,
                              const char *old_name, efs_ino_t new_parent,
-                             const char *new_name, struct efs_inode *out)
+                             const char *new_name,
+                             const struct efs_victim *victim,
+                             struct efs_inode *out)
 {
+    if (victim && victim->ino)
+        vic_mut(victim->ino); /* K126: its link count or content moves */
     /* W143: read once, per-op path. Any thread may be first: the static is
      * read and set atomically and the function uses its local copy (TSan). */
     static int env_opid_verbose_s = -1;
@@ -2878,6 +2985,8 @@ int efs_client_rpc_rename_at(efs_export_id_t export_id, efs_ino_t old_parent,
         strncpy(req->old_name, old_name, EFS_MAX_NAME - 1);
     if (new_name)
         strncpy(req->new_name, new_name, EFS_MAX_NAME - 1);
+    if (victim)
+        req->victim = *victim;
     slot = opid_begin(&q);
     if (slot < 0)
         return EFS_ERR_BUSY;
@@ -2907,6 +3016,7 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
                            const uint64_t *expect, struct efs_inode *out)
 {
     struct efs_msg_inode_setattr req;
+    vic_mut(ino); /* K126 */
     memset(&req, 0, sizeof(req));
     req.export_id = export_id;
     req.ino = ino;
@@ -2959,8 +3069,10 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
         return rc;
     if (r.status != EFS_INODE_RPC_OK)
         return rpc_status_to_efs(r.status);
-    if (mask & EFS_SETATTR_SIZE)
+    if (mask & EFS_SETATTR_SIZE) {
         efs_client_epoch_note(ino, r.inode.content_epoch);
+        vic_note(&r.inode);
+    }
     if (out)
         *out = r.inode;
     return EFS_OK;
@@ -3002,6 +3114,7 @@ int efs_client_rpc_append_reserve(efs_export_id_t export_id, efs_ino_t ino,
                                   uint64_t len, const struct efs_opid_req *q,
                                   uint64_t *new_size_out, uint64_t *start_out)
 {
+    vic_mut(ino);
     /* W143: read once, per-op path. Any thread may be first: the static is
      * read and set atomically and the function uses its local copy (TSan). */
     static int env_opid_verbose_s = -1;
@@ -3068,6 +3181,7 @@ int efs_client_rpc_append_abandon(efs_export_id_t export_id, efs_ino_t ino,
     if (!efs_opid_req_valid(q) || q->ack >= q->id.seq || !len ||
         (len & EFS_APPEND_ABANDON))
         return EFS_ERR_INVAL;
+    vic_mut(ino); /* K126 */
     memset(buf, 0, sizeof(buf));
     req->export_id = export_id;
     req->ino = ino;
@@ -3181,6 +3295,7 @@ int efs_client_rpc_link(efs_export_id_t export_id, efs_ino_t src_ino,
     uint32_t slen;
     int slot;
 
+    vic_mut(src_ino); /* K126: the link count of the source moves */
     memset(buf, 0, sizeof(buf));
     req->export_id = export_id;
     req->src_ino = src_ino;
@@ -3687,6 +3802,11 @@ int efs_client_rpc_report_dirty_pub(efs_export_id_t export_id,
     len += (size_t)ino_count * sizeof(struct efs_ino_size_rec);
     if (count > (limit - len) / offsetof(struct efs_chunk_rec, deltas))
         return EFS_ERR_INVAL;
+    /* K126: after the bounds, before anything is sent */
+    for (uint32_t vi = 0; recs && vi < count; vi++)
+        vic_mut(recs[vi].ino);
+    for (uint32_t vi = 0; irecs && vi < ino_count; vi++)
+        vic_mut(irecs[vi].ino);
     uint32_t i;
     for (i = 0; i < count; i++) {
         if (!(i & 255u) && efs_client_rpc_past_deadline())

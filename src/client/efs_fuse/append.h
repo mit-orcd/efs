@@ -13,6 +13,11 @@
  *                      the region (never a local end); the burst and
  *                      handoff state of an inode lives in its open row and
  *                      is reached only through efs_open_append_* (open.h).
+ *   append_publish_idle  K129: called by the lease retry worker each pass;
+ *                      publishes the unpublished bytes of an O_APPEND owner
+ *                      that stopped writing (rows whose last write is one second
+ *                      old, each once per pass, stripe taken with trylock) so its OPEN
+ *                      reservations resolve and other clients can append.
  *   the pressure worker  fuse_pressure_kick starts it, fuse_pressure_stop
  *                      joins it at destroy; it publishes a fixed dirty
  *                      cohort per round and never consumes the foreground
@@ -37,5 +42,6 @@ int efs_utimens_flush_dirty(efs_ino_t ino);
 off_t append_end_offset(efs_ino_t ino);
 int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out);
 int append_publish_burst(efs_ino_t ino);
+void append_publish_idle(void);
 
 #endif

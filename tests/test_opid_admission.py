@@ -23,6 +23,8 @@ for name in ('first_child_name_cb','efs_client_unlink','efs_client_link'):
 source=r'''
 #include "client_internal.h"
 #include "efs/protocol.h"
+static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint64_t i){(void)i;}
+static void vic_note(const struct efs_inode *n) __attribute__((unused));static void vic_note(const struct efs_inode *n){(void)n;}
 #include "efs/opid.h"
 #include <assert.h>
 #include <fcntl.h>
@@ -39,6 +41,8 @@ static uint64_t test_deadline;
 static atomic_int cancelled;
 static uint64_t mono_ms(void) {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 int efs_client_rpc_past_deadline(void) {return atomic_load(&cancelled) || (test_deadline && mono_ms()>=test_deadline);}
+int efs_client_victim_known(efs_ino_t i,int r,struct efs_victim *v){(void)i;(void)r;(void)v;return 0;}
+int efs_client_victim_lookup(efs_ino_t p,const char *n,struct efs_victim *v){(void)p;(void)n;memset(v,0,sizeof(*v));return 0;}
 uint64_t efs_client_rpc_deadline_ms(void) {return test_deadline;}
 void efs_client_rpc_set_deadline_ms(uint64_t d) {test_deadline=d;}
 static int admit_rc;
@@ -125,8 +129,8 @@ int main(void) {
     for(int i=0;i<EFS_OPID_REPLY_CACHE;i++)assert(opid_begin(&held[i])==i);
     uint64_t next=g_client.opid_next;
     assert(efs_client_rpc_create(1,1,"test",S_IFREG|0600,0,0,0,NULL,NULL)==EFS_ERR_BUSY);
-    assert(efs_client_rpc_unlink(1,1,"test",0)==EFS_ERR_BUSY);
-    assert(efs_client_rpc_rename_at(1,1,"test",1,"new",NULL)==EFS_ERR_BUSY);
+    assert(efs_client_rpc_unlink(1,1,"test",0,NULL)==EFS_ERR_BUSY);
+    assert(efs_client_rpc_rename_at(1,1,"test",1,"new",NULL,NULL)==EFS_ERR_BUSY);
     assert(efs_client_rpc_link(1,2,1,"test",NULL)==EFS_ERR_BUSY);
     assert(!calls && g_client.opid_next==next);
     uint64_t begin=mono_ms();test_deadline=begin+20;
@@ -135,9 +139,9 @@ int main(void) {
     opid_end(7);
     /* A free object slot is insufficient: higher known sequences are still
      * unacknowledgeable while the oldest remains unresolved. */
-    assert(efs_client_rpc_unlink(1,1,"test",0)==EFS_ERR_BUSY && !calls);
+    assert(efs_client_rpc_unlink(1,1,"test",0,NULL)==EFS_ERR_BUSY && !calls);
     opid_end(0);
-    assert(efs_client_rpc_unlink(1,1,"test",0)==EFS_OK);
+    assert(efs_client_rpc_unlink(1,1,"test",0,NULL)==EFS_OK);
     assert(calls==1 && last_seq==next && last_ack==held[1].id.seq-1);
     assert(g_client.opid_inflight[1]==held[1].id.seq);
     for(int i=0;i<EFS_OPID_REPLY_CACHE;i++)opid_end(i);
@@ -152,14 +156,14 @@ int main(void) {
     }
     unsigned before=calls;
     assert(efs_client_rpc_create(1,1,"test",S_IFREG|0600,0,0,0,NULL,NULL)==EFS_ERR_BUSY);
-    assert(efs_client_rpc_unlink(1,1,"test",0)==EFS_ERR_BUSY);
-    assert(efs_client_rpc_rename_at(1,1,"test",1,"new",NULL)==EFS_ERR_BUSY);
+    assert(efs_client_rpc_unlink(1,1,"test",0,NULL)==EFS_ERR_BUSY);
+    assert(efs_client_rpc_rename_at(1,1,"test",1,"new",NULL,NULL)==EFS_ERR_BUSY);
     assert(efs_client_rpc_link(1,2,1,"test",NULL)==EFS_ERR_BUSY);
     assert(calls==before);
     pthread_mutex_lock(&hold_mu);release_workers=1;pthread_cond_broadcast(&hold_cv);pthread_mutex_unlock(&hold_mu);
     for(unsigned i=0;i<EFS_OPID_REPLY_CACHE;i++)assert(!pthread_join(workers[i],NULL));
     pthread_attr_destroy(&attr);
-    assert(efs_client_rpc_unlink(1,1,"test",0)==EFS_OK && calls==before+1);
+    assert(efs_client_rpc_unlink(1,1,"test",0,NULL)==EFS_OK && calls==before+1);
     puts("16 simultaneous production identity owners: unique slots/sequences, saturation refuses four mutations, released admission recovers PASS");
     /* A later completed burst cannot reuse the oldest live receipt slot.
      * CREATE waits before allocation, then emits exactly one new identity. */

@@ -124,6 +124,12 @@ int efs_append_flush_report(struct fuse_file_info *fi, efs_ino_t ino)
  * publish completed PUTs. Do not wait for subsequently accepted WB jobs or all
  * of the inode's future PUT windows, and never consume a foreground WB error.
  * The regular fsync/close path still drains every prior write and window. */
+static int pressure_flush_locked(efs_ino_t ino)
+{
+    int rc = efs_dcache_flush_pressure_ino(ino);
+    return rc == EFS_OK ? efs_client_report_pressure_ino(ino) : rc;
+}
+
 int fuse_pressure_flush(efs_ino_t ino)
 {
     uint64_t previous = efs_client_rpc_deadline_ms();
@@ -134,9 +140,7 @@ int fuse_pressure_flush(efs_ino_t ino)
     pthread_mutex_t *amu = append_mu(ino);
     int rc = wb_lock_budget(amu);
     if (rc == EFS_OK) {
-        rc = efs_dcache_flush_pressure_ino(ino);
-        if (rc == EFS_OK)
-            rc = efs_client_report_pressure_ino(ino);
+        rc = pressure_flush_locked(ino);
         pthread_mutex_unlock(amu);
     }
     efs_client_rpc_set_deadline_ms(previous);
@@ -478,4 +482,51 @@ int append_publish_burst(efs_ino_t ino)
     int rc = efs_append_flush_report(NULL, ino);
     efs_open_append_burst_published(ino, rc, stats_now_ms());
     return rc;
+}
+
+/* K129: publish what an idle O_APPEND owner left unpublished, from the lease
+ * retry worker (open.c), so a client that stopped writing cannot hold
+ * another client's reservations OPEN. A row is idle when its last accepted
+ * write is one bound (1 s) old (efs_open_append_idle_take); the stripe is
+ * taken with trylock BEFORE the row is marked publishing, so a write that
+ * holds it is neither slowed nor sent into its publication poll. The flush
+ * is the background pressure flush: it publishes the PUTs that landed, takes
+ * no efs_wb_sync_ino, and never consumes a foreground write-back error; what
+ * it could not publish keeps the row armed. Each row is taken once per pass;
+ * the pass runs for at most one second (about 10 ms per row: ~95 rows/s). */
+void append_publish_idle(void)
+{
+    static uint64_t pass;
+    uint64_t previous = efs_client_rpc_deadline_ms();
+    uint64_t now = stats_now_ms();
+    efs_ino_t ino;
+
+    pass++;
+    efs_client_rpc_set_deadline_ms(now + 1000);
+    while (!efs_client_rpc_past_deadline() &&
+           efs_open_append_idle_take(now, pass, &ino)) {
+        pthread_mutex_t *amu = append_mu(ino);
+        if (pthread_mutex_trylock(amu) != 0)
+            continue;
+        if (!efs_open_append_idle_begin(ino, now)) {
+            pthread_mutex_unlock(amu);
+            continue;
+        }
+        int rc = EFS_OK;
+        if (efs_ino_has_unpublished(ino))
+            rc = pressure_flush_locked(ino);
+        /* Only queued write-back jobs count as left: a pressure flush keeps PUT-window
+         * slots pinned until fsync/close, so efs_ino_has_unpublished stays true after a
+         * successful publication and would re-arm the row every bound for ever. */
+        int left = rc == EFS_OK && efs_wb_pending(ino);
+        pthread_mutex_unlock(amu);
+        if (rc != EFS_OK)
+            fprintf(stderr, "append-idle-publish ino=%llu rc=%d retained\n",
+                    (unsigned long long)ino, rc);
+        else /* one line per idle publication: tests assert it never fires on a written file */
+            fprintf(stderr, "append-idle-publish ino=%llu published left=%d\n",
+                    (unsigned long long)ino, left);
+        efs_open_append_idle_done(ino, rc, left, stats_now_ms());
+    }
+    efs_client_rpc_set_deadline_ms(previous);
 }

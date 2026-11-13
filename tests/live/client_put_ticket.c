@@ -299,7 +299,8 @@ int main(int argc,char **argv)
         return 0;
     }
     if(!strcmp(mode,"unlink")) {
-        assert(argc==6);int rc=efs_client_rpc_unlink(1,EFS_ROOT_INO,argv[5],0);
+        assert(argc==6);struct efs_victim vic;int rc=efs_client_victim_lookup(EFS_ROOT_INO,argv[5],&vic);
+        if(rc==EFS_OK)rc=efs_client_rpc_unlink(1,EFS_ROOT_INO,argv[5],0,&vic);
         if(rc!=EFS_OK){fprintf(stderr,"unlink %s rc=%d\n",argv[5],rc);return 1;}
         return 0;
     }

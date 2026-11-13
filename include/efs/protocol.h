@@ -254,7 +254,7 @@ enum efs_msg_type {
     EFS_MSG_REBUILD_PUT_REPLY = 176,
     /* D31 + K13: the lane group leader's collection of one abandoned
      * fragment. Payload EFS_PUT_ORPHAN_DELETE_LEN: export:4, fragment:4,
-     * then the 216-byte ticket. The member deletes fragment `fragment`
+     * then the 224-byte ticket. The member deletes fragment `fragment`
      * only on itself (nodes[fragment]), behind its own storage session
      * floor above the ticket's epoch, with the group's fresh orphan record
      * as authority and only while the stored bytes carry the ticket's
@@ -329,7 +329,7 @@ struct efs_msg_membership_reply {
     uint32_t len;                            /* record bytes that follow */
     uint8_t record[EFS_MEMBERSHIP_MAX_LEN];  /* efs_membership_encode */
 };
-#define EFS_PUT_ORPHAN_DELETE_LEN (8u + 216u)
+#define EFS_PUT_ORPHAN_DELETE_LEN (8u + 224u)
 struct efs_msg_put_orphan_delete_reply { int32_t rc; };
 #define EFS_REBUILD_MARK_LEN (8u + 8u + 8u + 4u + 1u + 1u + \
                               4u * EFS_NUM_FRAGMENTS + EFS_HASH_SIZE * EFS_NUM_FRAGMENTS)
@@ -837,7 +837,7 @@ struct efs_msg_get_chunk {
  * immutable admitted ticket (put_upload.h), then exactly ticket.fragment_len
  * bytes. There is no unticketed data PUT; storage refuses any other shape.
  * No path hint: an ambiguous retry must probe every storage root. */
-#define EFS_PUT_HEADER_LEN 224u
+#define EFS_PUT_HEADER_LEN 232u
 /* Network bench only (EFS_MSG_BENCH_PUT): header + data_len bytes, discarded. */
 struct efs_msg_bench_put {
     efs_export_id_t export_id;
@@ -1164,6 +1164,11 @@ struct efs_msg_query_stats_reply {
 /* Session refusals (K5): EFS_ERR_FENCED / EFS_ERR_UNREGISTERED. */
 #define EFS_INODE_RPC_FENCED    14
 #define EFS_INODE_RPC_UNREGISTERED 15
+/* K126: an UNLINK/RENAME named a victim that has since changed. Nothing was
+ * proposed and no receipt exists. Distinct from STALE, which the client
+ * retries under the same identity (a lost txn race); this one needs a new
+ * look at the victim first. */
+#define EFS_INODE_RPC_MOVED     16
 /* FLOCK-specific terminal verdicts. Keep transient authority/proposal BUSY
  * retryable; never turn an uncontended grant into EAGAIN. High free values. */
 #define EFS_INODE_RPC_LOCK_LIMIT 253
@@ -1240,11 +1245,27 @@ struct efs_msg_inode_readdir {
     char after_name[EFS_MAX_NAME];
 };
 
+/* K126: what the caller observed of the inode a name points to and the
+ * request would destroy (UNLINK: the unlinked inode; RENAME: the inode at
+ * the destination name, if any). All zero = "the caller saw no victim". The
+ * executing member refuses the request (EFS_ERR_STALE, no effect, no
+ * receipt) when the name now points elsewhere (ino, generation) or, for a
+ * regular file with one link, when the inode's link count differs or, with one link, the revision or size moved. Directories
+ * and files with several links are compared by (ino, generation) only. */
+struct efs_victim {
+    uint64_t ino;
+    uint64_t generation;
+    uint64_t revision;
+    uint64_t size; /* the visible size: an append completion moves it, not the revision */
+    uint64_t nlink; /* regular files: the link count the caller saw */
+};
+
 struct efs_msg_inode_unlink {
     efs_export_id_t export_id;
     efs_ino_t parent;
     char name[EFS_MAX_NAME];
     uint8_t is_dir;
+    struct efs_victim victim;
 };
 
 struct efs_msg_inode_reply {
@@ -1362,6 +1383,7 @@ struct efs_msg_inode_rename_at {
     char old_name[EFS_MAX_NAME];
     efs_ino_t new_parent;
     char new_name[EFS_MAX_NAME];
+    struct efs_victim victim; /* the inode at new_name, or zero */
 };
 
 /* Phase 2b: setattr mask bits — which fields to apply. */

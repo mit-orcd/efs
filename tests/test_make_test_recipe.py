@@ -20,7 +20,7 @@ NOT_WIRED = {
     'tests/test_code_graph.py': 'Developer-only canonical graph gate: make code-graph-check rebuilds with pinned graphify and validates tracked scope via a Git index; an archived graph snapshot alone is insufficient',
     'tests/test_k106_halt_fsync_live.py': 'K106 live reproducer (halt a member under write load, any fsync/close error fails): still fails on the fixed tree in 4 of 30 runs (2 put-window, 2 REPORT in flight), run by hand, see docs/status/2026-11/k106-halt-fsync-20261112.md',
     'tests/test_k121_fwd.py': 'K121 round 3 (a truncate checked on a non-leader member is forwarded to the leader unchecked and cuts a later overwrite): fails by design until the proposal is checked where it is appended; run by hand, see docs/status/2026-11/k121-late-truncate-20261111.md',
-    'tests/test_k121_dirop.py': 'K121 step 4 determination (UNLINK and RENAME held, then released over newer data): fails by design while an unlink applied after its error removes the file; run by hand, see docs/status/2026-11/k121-late-truncate-20261111.md',
+    'tests/test_k121_dirop.py': 'K126 order test (UNLINK and RENAME held, the caller told it failed, newer data, release): run by hand; it cannot produce its order reliably (the caller\'s own repeat commits as the stopped members resume: 3 of 3 attempts on node9900 in the wave 90 gate, 2 of 5 and 4 of 24 runs elsewhere), so it left the gate; the guard itself is gated by tests/test_k126_victim.py and tests/test_k126_client_refresh.py; see docs/status/2026-11/k126-late-dirop-20261112.md',
     'tests/test_soak.py': 'Task D 15-minute accelerated endurance run; its own gate (make test-soak), outside the W160 15-minute test-all target',
 }
 from pathlib import Path

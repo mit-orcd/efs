@@ -345,6 +345,7 @@ int efs_client_put_id(struct efs_opid *);
  * of one PUT body before any fragment is sent; it stays in the ledger,
  * "putting", until efs_client_put_release. landed=1: the object is in the
  * client tables and REPORT will carry it; landed=0: given up. */
+extern __thread uint64_t efs_put_snap_order; /* K122: see put_ticket_owner.c */
 int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
                          const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
                          const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
@@ -413,11 +414,23 @@ int efs_client_pull_chunks_range(efs_ino_t ino, uint32_t start_ci,
  * has no row for (caller zeroes (end - start + 7) / 8 bytes). */
 int efs_client_pull_chunks_range_absent(efs_ino_t ino, uint32_t start_ci,
                                         uint32_t end_ci, uint8_t *absent);
+/* K126: `victim` is what the caller observed of the inode the request would
+ * destroy (NULL or zeros = none seen); the server refuses with EFS_ERR_STALE
+ * when it moved. */
 int efs_client_rpc_unlink(efs_export_id_t export_id, efs_ino_t parent,
-                          const char *name, int is_dir);
+                          const char *name, int is_dir,
+                          const struct efs_victim *victim);
 int efs_client_rpc_rename_at(efs_export_id_t export_id, efs_ino_t old_parent,
                              const char *old_name, efs_ino_t new_parent,
-                             const char *new_name, struct efs_inode *out);
+                             const char *new_name,
+                             const struct efs_victim *victim,
+                             struct efs_inode *out);
+/* K126: the victim tuple of (parent, name) without a round trip when this
+ * client knows it (regular != 0: its revision must be known too). */
+int efs_client_victim_known(efs_ino_t ino, int regular, struct efs_victim *v);
+/* Same from the server (one LOOKUP); zeros when the name is absent. */
+int efs_client_victim_lookup(efs_ino_t parent, const char *name,
+                             struct efs_victim *v);
 int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
                            uint32_t mask, uint32_t mode, uid_t uid, gid_t gid,
                            uint64_t size, uint64_t mtime, uint32_t mtime_nsec,

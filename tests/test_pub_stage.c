@@ -627,6 +627,91 @@ static void test_unknown_decision(void)
     efs_kv_mem_free(f.kv);
 }
 
+/* K122 round 4: a record of a multi-chunk unit that the stamp guard refuses at PREPARE must leave its ticket REJECTED,
+ * as the single-chunk path does; an ADMITTED ticket makes the client resend the same object for ever. */
+static void test_k122_late_prepare(void)
+{
+    struct fixture f;
+    struct efs_txid t;
+    struct efs_txn_parts parts;
+    struct efs_meta_pub oldp, newp;
+    struct efs_put_ticket tk;
+    uint32_t st = 0;
+
+    setup(&f);
+    oldp = pub_of(&f, 1, 0, 0xB2);
+    oldp.unconditional = 1;
+    newp = pub_of(&f, 1, 0, 0xB3);
+    newp.unconditional = 1;
+    CHECK(efs_meta_apply_publish(f.kv, &newp) == EFS_OK, "the newer image publishes");
+    mint(&t, 9);
+    parts = parts_for(&f, &t);
+    CHECK(prep_chunk(&f, &t, &parts, &oldp) == EFS_ERR_STALE, "the older image is refused at PREPARE");
+    CHECK(efs_put_ticket_from_pub(&oldp, &tk) == EFS_OK && efs_put_ticket_get(f.kv, &tk, &st) == EFS_OK &&
+          st == EFS_PUT_TICKET_REJECTED, "its ticket is REJECTED in the same apply");
+    CHECK(efs_meta_pub_stage_peek(f.kv, f.ino, f.row.generation, 1, NULL, NULL) == EFS_ERR_NOT_FOUND,
+          "nothing is staged");
+}
+
+/* The reason publish_inner_as reports is this call's: a late-image refusal leaves LATE_IMAGE on the thread, and
+ * the PREPARE of another ticketed record that fails with a plain STALE (the file was unlinked) must not read it
+ * and reject that ADMITTED ticket as a late image. */
+static void test_reason_reset(void)
+{
+    struct fixture f;
+    struct efs_txid t;
+    struct efs_txn_parts parts;
+    struct efs_meta_pub oldp, newp, other;
+    struct efs_put_ticket tk;
+    uint32_t st = 0;
+
+    setup(&f);
+    oldp = pub_of(&f, 1, 0, 0xB2);
+    oldp.unconditional = 1;
+    newp = pub_of(&f, 1, 0, 0xB3);
+    newp.unconditional = 1;
+    other = pub_of(&f, 0, 0xA0, 0xA5);
+    CHECK(efs_meta_apply_publish(f.kv, &newp) == EFS_OK, "the newer image publishes");
+    CHECK(efs_meta_apply_publish(f.kv, &oldp) == EFS_ERR_STALE &&
+          efs_meta_apply_publish_stale_why() == EFS_PUB_STALE_LATE_IMAGE, "a late-image refusal leaves its reason");
+    CHECK(efs_meta_apply_unlink(f.kv, EFS_ROOT_INO, "unit", T0 + 20) == EFS_OK, "unlink");
+    mint(&t, 11);
+    parts = parts_for(&f, &t);
+    CHECK(prep_chunk(&f, &t, &parts, &other) == EFS_ERR_STALE, "the unlinked file's PREPARE is refused STALE");
+    CHECK(efs_meta_apply_publish_stale_why() == EFS_PUB_STALE_NONE, "the reason is this call's, not the previous call's");
+    CHECK(efs_put_ticket_from_pub(&other, &tk) == EFS_OK && efs_put_ticket_get(f.kv, &tk, &st) == EFS_OK &&
+          st == EFS_PUT_TICKET_ADMITTED, "the ticket was not rejected as a late image");
+}
+
+/* A late image refused while ANOTHER unit has the chunk staged: the chunk row cannot move until that stage
+ * resolves, so the object can never publish; its ticket is REJECTED at once (put-lifecycle.md), not left
+ * ADMITTED for the client to resend identically. */
+static void test_late_under_other_stage(void)
+{
+    struct fixture f;
+    struct efs_txid t;
+    struct efs_txn_parts parts;
+    struct efs_meta_pub oldp, newp, staged;
+    struct efs_put_ticket tk;
+    uint32_t st = 0;
+
+    setup(&f);
+    oldp = pub_of(&f, 1, 0, 0xB2);
+    oldp.unconditional = 1;
+    newp = pub_of(&f, 1, 0, 0xB3);
+    newp.unconditional = 1;
+    staged = pub_of(&f, 1, 0, 0xB4);
+    staged.unconditional = 1;
+    CHECK(efs_meta_apply_publish(f.kv, &newp) == EFS_OK, "the newer image publishes");
+    mint(&t, 12);
+    parts = parts_for(&f, &t);
+    CHECK(prep_chunk(&f, &t, &parts, &staged) == EFS_OK, "another unit stages the chunk");
+    CHECK(efs_meta_apply_publish(f.kv, &oldp) == EFS_ERR_STALE &&
+          efs_meta_apply_publish_stale_why() == EFS_PUB_STALE_LATE_IMAGE, "the older image is refused as late");
+    CHECK(efs_put_ticket_from_pub(&oldp, &tk) == EFS_OK && efs_put_ticket_get(f.kv, &tk, &st) == EFS_OK &&
+          st == EFS_PUT_TICKET_REJECTED, "its ticket is REJECTED in the same apply, stage or not");
+}
+
 int main(void)
 {
     test_encoding();
@@ -634,6 +719,9 @@ int main(void)
     test_abort_and_refusals();
     test_reap_aborted_on_contact();
     test_unknown_decision();
+    test_k122_late_prepare();
+    test_reason_reset();
+    test_late_under_other_stage();
     if (failures) {
         fprintf(stderr, "test_pub_stage: %d failures\n", failures);
         return 1;

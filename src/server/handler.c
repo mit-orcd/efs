@@ -1121,7 +1121,7 @@ void server_handle_conn(struct efs_conn *conn)
                     server_raft_host_unlink(req->parent, req->name, req->is_dir,
                                             dirop_opid(payload, payload_len,
                                                        sizeof(*req), &q),
-                                            &r);
+                                            &req->victim, &r);
                     rtype = EFS_MSG_INODE_UNLINK_REPLY;
                 } else if (type == EFS_MSG_INODE_SETATTR &&
                            payload_len >= sizeof(struct efs_msg_inode_setattr)) {
@@ -1186,7 +1186,7 @@ void server_handle_conn(struct efs_conn *conn)
                                                req->new_parent, req->new_name,
                                                dirop_opid(payload, payload_len,
                                                           sizeof(*req), &q),
-                                               &r);
+                                               &req->victim, &r);
                     rtype = EFS_MSG_INODE_RENAME_AT_REPLY;
                 } else if (type == EFS_MSG_INODE_HOLD &&
                            payload_len >= sizeof(struct efs_msg_inode_hold)) {

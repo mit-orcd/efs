@@ -3,6 +3,7 @@
 #include "efs/meta_apply.h"
 #include "efs/kv_lsm.h"
 #include "efs/session.h"
+#include "efs/kv_key.h"
 #include <assert.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -15,10 +16,17 @@
 static unsigned append_wait; /* K42 wait reason of the last cleanup step */
 static int decision(void *ctx,const struct efs_txid *t,uint32_t sh,int *d)
 { return efs_txn_decision_get(ctx,sh,t,d); }
+/* The session owner image is prepared as the host does it (K129 round 3):
+ * an unchanged SESS_LOCAL row is a shared exact-value guard. */
 static int prepare(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,
                    const struct efs_meta_append_image *q)
-{ return efs_txn_prepare_excl_value(ctx,t,p,q->key,q->klen,q->expected,q->expected_len,
-                                    q->op,q->value,q->new_len); }
+{
+ if(q->klen>2&&q->key[2]==EFS_KV_KIND_SESS_LOCAL&&q->op==EFS_TXN_PUT&&q->expected_len&&
+    q->expected_len!=EFS_TXN_ABSENT&&q->expected_len==q->new_len&&!memcmp(q->expected,q->value,q->new_len))
+  return efs_txn_prepare_guard_value(ctx,t,p,q->key,q->klen,q->expected,q->expected_len);
+ return efs_txn_prepare_excl_value(ctx,t,p,q->key,q->klen,q->expected,q->expected_len,
+                                    q->op,q->value,q->new_len);
+}
 static int decide(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,int d)
 { return efs_txn_decide(ctx,efs_txn_coordinator(t,p),t,d); }
 static int resolve(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,int d)
@@ -1038,6 +1046,118 @@ static void atomic_completion(int cold)
 }
 
 
+/* K132: the ATOMIC append entry rewrites the session row with its own bytes (the owner image).
+ * Guards standing on that row protect those bytes and their version; an entry that changes
+ * neither applies under them. An exclusive intent and a guard on any other input still refuse
+ * it. A namespace version guard keeps its verdict. The image is captured from the row inside
+ * the same apply (append_plan.c session_owner_capture), so "image differs from the row" cannot
+ * be built through the public entry: the exact-bytes compare in append_atomic_prepare is
+ * defence in depth, and the mutant that drops it is equivalent. */
+static void atomic_owner_guard(void)
+{
+ struct efs_kv *kv=efs_kv_mem_create();assert(kv);
+ efs_ino_t ino;uint64_t gen;fixture(kv,&ino,&gen);
+ struct efs_meta_row row;assert(!efs_meta_apply_get_inode(kv,ino,&row));
+ row.active_lanes=1;row.base_size=200;
+ uint8_t ik[EFS_KV_KEY_MAX],iv[EFS_META_INO_BYTES];uint32_t ikl;
+ assert(!efs_kv_key_inode(efs_kv_inode_shard(ino),ino,ik,&ikl));
+ assert(!efs_meta_pack_inode(&row,iv,sizeof(iv)) && !efs_kv_put(kv,ik,ikl,iv,sizeof(iv)));
+ struct efs_opid_req q=identity(1,0);uint32_t shard=efs_kv_inode_shard(ino);
+ assert(!efs_session_create(kv,q.id.client_uuid,1) && !efs_session_register(kv,q.id.client_uuid,1,shard) &&
+        !efs_session_establish(kv,shard,q.id.client_uuid,1));
+ uint8_t ok[EFS_KV_KEY_MAX],ov[EFS_SESS_LOCAL_VAL];uint32_t okl,ovl=sizeof(ov);
+ assert(!efs_kv_key_sess_local(shard,q.id.client_uuid,ok,&okl) && !efs_kv_get(kv,ok,okl,ov,&ovl) && ovl==sizeof(ov));
+ struct efs_txn_parts parts={.n=1,.shard={shard}};
+ struct efs_meta_append_plan *p=malloc(sizeof(*p));assert(p);
+ uint64_t v0,v1;struct efs_txid a={{231}},b={{232}};
+
+ /* 1. the session's own VALUE guards (appends, REPORT retires of other files) stand: the entry applies, and the
+  *    row's version and the guards are untouched. */
+ assert(!efs_meta_capture_append(kv,ino,8,&q,decision,kv,p));
+ assert(!efs_txn_prepare_guard_value(kv,&a,&parts,ok,okl,ov,ovl) && !efs_txn_prepare_guard_value(kv,&b,&parts,ok,okl,ov,ovl));
+ assert(!efs_txn_ver_get(kv,ok,okl,&v0));
+ assert(!efs_meta_apply_append_atomic(kv,p,&q));
+ assert(!efs_txn_ver_get(kv,ok,okl,&v1) && v1==v0);
+ assert(efs_txn_key_guarded(kv,ok,okl)==EFS_ERR_BUSY); /* both guard records still stand */
+ uint32_t open=0;assert(!efs_meta_apply_append_state(kv,ino,NULL,NULL,&open) && open==1);
+ assert(!efs_txn_decide(kv,shard,&a,EFS_TXN_ABORT) && !efs_txn_resolve(kv,&a,shard,EFS_TXN_ABORT));
+ assert(efs_txn_key_guarded(kv,ok,okl)==EFS_ERR_BUSY);
+ assert(!efs_txn_decide(kv,shard,&b,EFS_TXN_ABORT) && !efs_txn_resolve(kv,&b,shard,EFS_TXN_ABORT));
+ assert(!efs_txn_key_guarded(kv,ok,okl));
+
+ /* 2. a namespace VERSION guard on the row, observed before the entry: the entry applies without a version bump,
+  *    so the guard's predicate (version unchanged) still holds and its transaction commits as it would have. */
+ q.id.seq=2;q.ack=1;assert(!efs_meta_capture_append(kv,ino,8,&q,decision,kv,p));
+ a.bytes[1]=9;assert(!efs_txn_ver_get(kv,ok,okl,&v0));
+ assert(!efs_txn_prepare_guard(kv,&a,&parts,ok,okl,v0));
+ assert(!efs_meta_apply_append_atomic(kv,p,&q));
+ assert(!efs_txn_ver_get(kv,ok,okl,&v1) && v1==v0);
+ assert(!efs_txn_decide(kv,shard,&a,EFS_TXN_COMMIT) && !efs_txn_resolve(kv,&a,shard,EFS_TXN_COMMIT));
+ assert(!efs_txn_key_guarded(kv,ok,okl));
+
+ /* 3. nothing guards the row: the entry bumps its version exactly as before the change (a guard that observed the
+  *    version earlier and is prepared later is STALE). */
+ q.id.seq=3;q.ack=2;assert(!efs_meta_capture_append(kv,ino,8,&q,decision,kv,p));
+ assert(!efs_txn_ver_get(kv,ok,okl,&v0));
+ assert(!efs_meta_apply_append_atomic(kv,p,&q));
+ assert(!efs_txn_ver_get(kv,ok,okl,&v1) && v1==v0+1);
+ b.bytes[1]=1;assert(efs_txn_prepare_guard(kv,&b,&parts,ok,okl,v0)==EFS_ERR_STALE);
+
+ /* 4. an exclusive intent on the row (utimens, CREATE with a pending lease in an older build, a foreign owner image) refuses. */
+ q.id.seq=4;q.ack=3;assert(!efs_meta_capture_append(kv,ino,8,&q,decision,kv,p));
+ a.bytes[1]=2;assert(!efs_txn_prepare_excl_value(kv,&a,&parts,ok,okl,ov,ovl,EFS_TXN_PUT,ov,ovl));
+ assert(efs_meta_apply_append_atomic(kv,p,&q)==EFS_ERR_BUSY);
+ /* the same transaction also holds a version guard on the row (CREATE: intent + namespace guard):
+  * the guard must not hide the intent. */
+ assert(!efs_txn_ver_get(kv,ok,okl,&v0) && !efs_txn_prepare_guard(kv,&a,&parts,ok,okl,v0));
+ assert(efs_meta_apply_append_atomic(kv,p,&q)==EFS_ERR_BUSY);
+ assert(!efs_txn_decide(kv,shard,&a,EFS_TXN_ABORT) && !efs_txn_resolve(kv,&a,shard,EFS_TXN_ABORT));
+
+ /* 5. a guard on any OTHER input (inode row) still refuses, also while the session's own guard stands; a guard
+  *    on ANOTHER session's row does not touch this row. */
+ uint64_t iver;assert(!efs_txn_ver_get(kv,ik,ikl,&iver));
+ a.bytes[1]=3;assert(!efs_txn_prepare_guard(kv,&a,&parts,ik,ikl,iver));
+ assert(efs_meta_apply_append_atomic(kv,p,&q)==EFS_ERR_BUSY);
+ assert(!efs_txn_decide(kv,shard,&a,EFS_TXN_ABORT) && !efs_txn_resolve(kv,&a,shard,EFS_TXN_ABORT));
+ {struct efs_opid_req other=identity(1,0);other.id.client_uuid[0]=44;
+  uint8_t xk[EFS_KV_KEY_MAX],xv[EFS_SESS_LOCAL_VAL];uint32_t xkl,xvl=sizeof(xv);
+  assert(!efs_session_create(kv,other.id.client_uuid,1) && !efs_session_register(kv,other.id.client_uuid,1,shard) &&
+         !efs_session_establish(kv,shard,other.id.client_uuid,1));
+  assert(!efs_kv_key_sess_local(shard,other.id.client_uuid,xk,&xkl) && !efs_kv_get(kv,xk,xkl,xv,&xvl));
+  a.bytes[1]=4;assert(!efs_txn_prepare_guard_value(kv,&a,&parts,xk,xkl,xv,xvl));
+  assert(!efs_meta_apply_append_atomic(kv,p,&q));
+  assert(!efs_txn_decide(kv,shard,&a,EFS_TXN_ABORT) && !efs_txn_resolve(kv,&a,shard,EFS_TXN_ABORT));}
+
+ /* 6. a value guard stands first: the fence waits (BUSY), the entry applies, the fence still waits; a second
+  *    entry under the same guard and the replay of one identity change neither the row nor the version. */
+ struct efs_txid c={{233}};uint32_t open0,open1;
+ q.id.seq=5;q.ack=4;assert(!efs_meta_capture_append(kv,ino,8,&q,decision,kv,p));
+ assert(!efs_txn_prepare_guard_value(kv,&c,&parts,ok,okl,ov,ovl) && !efs_txn_ver_get(kv,ok,okl,&v0));
+ assert(!efs_meta_apply_append_state(kv,ino,NULL,NULL,&open0));
+ assert(efs_session_fence_local(kv,shard,q.id.client_uuid,2)==EFS_ERR_BUSY);
+ assert(!efs_meta_apply_append_atomic(kv,p,&q));
+ assert(efs_session_fence_local(kv,shard,q.id.client_uuid,2)==EFS_ERR_BUSY);
+ q.id.seq=6;q.ack=5;assert(!efs_meta_capture_append(kv,ino,8,&q,decision,kv,p));
+ assert(!efs_meta_apply_append_atomic(kv,p,&q) && !efs_meta_apply_append_atomic(kv,p,&q));
+ assert(!efs_txn_ver_get(kv,ok,okl,&v1) && v1==v0);
+ assert(!efs_meta_apply_append_state(kv,ino,NULL,NULL,&open1) && open1==open0+2);
+ assert(!efs_txn_decide(kv,shard,&c,EFS_TXN_ABORT) && !efs_txn_resolve(kv,&c,shard,EFS_TXN_ABORT));
+
+ /* 7. a fence that lands first is FENCED for the entry, as before, also for a plan captured before it, and a
+  *    guard on the post-fence bytes does not let the fenced epoch through. */
+ q.id.seq=7;q.ack=6;assert(!efs_meta_capture_append(kv,ino,8,&q,decision,kv,p));
+ assert(!efs_session_fence_local(kv,shard,q.id.client_uuid,2));
+ c.bytes[1]=1;assert(efs_txn_prepare_guard_value(kv,&c,&parts,ok,okl,ov,ovl)==EFS_ERR_STALE);
+ assert(efs_meta_apply_append_atomic(kv,p,&q)==EFS_ERR_FENCED);
+ {uint8_t nv[EFS_SESS_LOCAL_VAL];uint32_t nvl=sizeof(nv);
+  assert(!efs_kv_get(kv,ok,okl,nv,&nvl) && nvl==sizeof(nv));
+  c.bytes[1]=2;assert(!efs_txn_prepare_guard_value(kv,&c,&parts,ok,okl,nv,nvl));
+  assert(efs_meta_apply_append_atomic(kv,p,&q)==EFS_ERR_FENCED);
+  assert(!efs_meta_apply_append_state(kv,ino,NULL,NULL,&open1) && open1==open0+2);}
+ free(p);efs_kv_mem_free(kv);
+ puts("atomic append owner image: applies under the session's own guards without a version bump, refuses exclusive intents and other inputs' guards, fenced sessions stay FENCED, keeps the bump when unguarded PASS");
+}
+
 /* D25: after a lazy shrink every lane lags the inode epoch. O_APPEND must
  * adopt them in its exact-image plan, place the reservation at the new EOF
  * and not count their superseded EOF claims. */
@@ -1111,4 +1231,4 @@ static void k114_append_identity(void)
  free(a);free(b);efs_kv_mem_free(kv);
 }
 int main(int argc,char **argv)
-{if(argc==2&&!strcmp(argv[1],"k114")){k114_append_identity();puts("append transaction: K114 identity sent twice, three orders PASS");return 0;}k114_append_identity();atomic_completion(0);atomic_completion(1);bounded_completed_bursts(0);bounded_completed_bursts(1);atomic_reservation(0);atomic_reservation(1);caught_up(20000,0);caught_up(20000,1);caught_up(EFS_META_APPEND_CATCHUP_MAX,1);completion_batch_gaps();for(int cold=0;cold<2;cold++)for(int owned=0;owned<2;owned++)for(int reverse=0;reverse<2;reverse++)completion_batch(cold,owned,reverse,0);for(int cold=0;cold<2;cold++)completion_batch(cold,1,1,1);for(unsigned v=0;v<3;v++){receipt_capture_race(v,0);receipt_capture_race(v,1);}session_owned_completion(0);session_owned_completion(1);retired_append_receipts(0);retired_append_receipts(1);session_owned_append(0);session_owned_append(1);fenced_completion();lagging_lanes();unit();bounds_and_pending();completion();close_completion();recovery(0);recovery(1);puts("append transaction: fixed EOF, exact lane/inode guards, conflict abort, lost COMMIT and partial resolution recovery PASS");return 0;}
+{if(argc==2&&!strcmp(argv[1],"k114")){k114_append_identity();puts("append transaction: K114 identity sent twice, three orders PASS");return 0;}k114_append_identity();atomic_owner_guard();atomic_completion(0);atomic_completion(1);bounded_completed_bursts(0);bounded_completed_bursts(1);atomic_reservation(0);atomic_reservation(1);caught_up(20000,0);caught_up(20000,1);caught_up(EFS_META_APPEND_CATCHUP_MAX,1);completion_batch_gaps();for(int cold=0;cold<2;cold++)for(int owned=0;owned<2;owned++)for(int reverse=0;reverse<2;reverse++)completion_batch(cold,owned,reverse,0);for(int cold=0;cold<2;cold++)completion_batch(cold,1,1,1);for(unsigned v=0;v<3;v++){receipt_capture_race(v,0);receipt_capture_race(v,1);}session_owned_completion(0);session_owned_completion(1);retired_append_receipts(0);retired_append_receipts(1);session_owned_append(0);session_owned_append(1);fenced_completion();lagging_lanes();unit();bounds_and_pending();completion();close_completion();recovery(0);recovery(1);puts("append transaction: fixed EOF, exact lane/inode guards, conflict abort, lost COMMIT and partial resolution recovery PASS");return 0;}
