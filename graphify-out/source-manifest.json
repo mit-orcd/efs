@@ -375,6 +375,7 @@
     "scripts/evidence/task-gh/k132_mutants.py": 1,
     "scripts/evidence/task-gh/k132_pairs.sh": 1,
     "scripts/evidence/task-gh/k132_verify.sh": 2,
+    "scripts/evidence/task-gh/k137_shared.py": 4,
     "scripts/evidence/task-gh/stall_build.sh": 2,
     "scripts/evidence/task-gh/stall_isolate.sh": 2,
     "scripts/evidence/task-gh/stall_run.sh": 3,
@@ -1695,7 +1696,7 @@
     "docs/status/2026-10/d39-consolidated-model-20261023.md": "68211f94877f2acbf05645ba2ef455c9f320cde460e821371b534451284f8bcc",
     "docs/status/2026-10/graph-defects-20261028.md": "31623e048ee8241bd7d4bc8ab0884358f64ee17dd33b7b5c6445086a67406de3",
     "docs/status/2026-10/w100-eof-contract-20261013.md": "f8d0ef05a9b9d02a7118405d4bce0d6c4dbe4975b5138880b74a7cd995c2190c",
-    "docs/status/alpha-1.0-2plus1-checklist.md": "ceb510633a0321675fe28dacc83dc915a49aad3a29db91e38a17afcf73d57f47",
+    "docs/status/alpha-1.0-2plus1-checklist.md": "f646433726ef7eeeed81b81b5c340a2b3756779a2764f715d0f6ac6a64b55c0c",
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
     "docs/status/decisions.md": "0fb09c7b53d883a2b092c3ade6b8926e5fa99a8718f9640fb5fea809e61874c0",
     "docs/using/alpha-1.0-guide.md": "5cafe9e513335214b502ca3683cebf9447530bbe6cb2c9944dae8cc6207b71f1",
@@ -2081,6 +2082,7 @@
     "scripts/evidence/task-gh/k132_mutants.py": "c9eae72291663242151c3799223d80a3ba81cb2c16d615fb83616b4095f023a6",
     "scripts/evidence/task-gh/k132_pairs.sh": "07183fc7150df769242c95e7f33fd0021c8a3fdf8455c0ce2cfd95faaed20afa",
     "scripts/evidence/task-gh/k132_verify.sh": "08a7597e11a7d98f8b27211fac2311973fd9ba48307dcc264ef3e0702a4dbc00",
+    "scripts/evidence/task-gh/k137_shared.py": "174ab3bb88b0048f494534f0f0e8e8bec75ed43ac902a445cdd0f325f64d9648",
     "scripts/evidence/task-gh/stall_build.sh": "fc1f9d9b5a870f5c087f207c1532f024c0c04bd621d4238ce484cbcda3d68d2f",
     "scripts/evidence/task-gh/stall_isolate.sh": "c2fe4cc75cf125b2e10b83fc25e5a589c38d96266d0581ce8ad937c030f3aa2f",
     "scripts/evidence/task-gh/stall_run.sh": "f1cc28952458cd25754dbbee44ceb3194d1400446c4746255f453e2365ebb0d6",
@@ -3381,10 +3383,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2106
+    "calls": 2112
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "eb04b61f147b1a8f33b8865638a5f057efde92dd"
+  "source_commit": "00c4c2b5820beeef6b662e41e3672c0b2cefe0b8"
 }
