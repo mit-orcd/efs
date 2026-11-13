@@ -10,8 +10,10 @@ Two more checks (the reviewer's surviving mutants R10 and R8):
   - R10 (pins not resolved after the entry): the truncate returned, and the whole file is overwritten and fsynced at
     once; a standing pin would hold the writer until the recovery pass (about 6 s); it must finish in under 3 s;
   - R8 (no ABORT decided for an entry that was never proposed): with EFS_FAULT_TRUNCATE_BEFORE_FILE set the handler
-    refuses before it proposes; every attempt must decide ABORT for its transaction (`applied txn-decide ... dec=2`),
-    so that no late copy of an entry could commit it; the caller gets an error and the file is untouched.
+    refuses before it proposes; every attempt must decide ABORT for its transaction (`applied txn-decide ... dec=2`)
+    itself, at once, so that no late copy of an entry could commit it, and the finisher's safety net (`txn-finish ... no
+    decision after N ms: abort decided`, which also ends in an ABORT decision, only later) must never be needed; the caller
+    gets an error and the file is untouched.
 Checks, on the leader of both groups: within 10 s of the last call there are exactly N `applied txn-retire` lines, all
 with the same coordinator (the inode's shard), none with a pin shard, and no recovery pass or sweeper line
 (`txn-recover`, `decision-sweep`) was needed. Exit 1 on failure."""
@@ -74,9 +76,11 @@ def main():
         except OSError:
             pass
         refuse.unlink()
+        time.sleep(3)   # the finisher's safety net, if it were needed, fires within a few election ticks
+        net = re.findall(r'txn-finish coord=\d+ no decision after \d+ ms: abort decided', c.last_run(3))
         aborts = len(re.findall(r'applied txn-decide coord=\d+ dec=2 rc=', c.last_run(3))) - before
         print(f'R8: a truncate refused before its proposal decided ABORT {aborts} times; file size {f.stat().st_size}', flush=True)
-        assert aborts >= 1 and f.stat().st_size == SIZE, aborts
+        assert aborts >= 1 and f.stat().st_size == SIZE and not net, (aborts, net)
         return 0
     finally:
         c.stop_all()
