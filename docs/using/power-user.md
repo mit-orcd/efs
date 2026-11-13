@@ -1,11 +1,8 @@
 # Power user — mount options, environment variables, quotas, efs-mgmt
 
-**Accepted deployment contract (D36, Oct 9):** three nodes are the minimum;
-four nodes provide the maximum two-node-loss safety target; additional nodes
-scale volume and performance across all dimensions. Today's fixed 2+1 data and
-three-voter metadata groups do not implement that four-node guarantee. See
-[binding requirement and implementation gates](../status/2026-10/node-count-protection-20261009.md); preserve the requirement
-rather than deriving the design from current code.
+**Alpha 1.0 scope:** 2+1 on 3 to 16 nodes; no two-node-loss protection.
+See the [alpha guide](../using/alpha-1.0-guide.md) for the supported behavior
+and [failure tolerance](../how-it-works/failure-tolerance.md) for the later design target.
 
 [Docs index](../README.md) · [Quick start](quickstart.md) ·
 [Operations](../operations/operations.md) ·
@@ -83,8 +80,9 @@ message naming it.
 
 ## Quotas and capacity
 
-- Per-node quota across its storage paths (`--quota`, suffixes `T/G/M/K`);
-  a PUT returns QUOTA when at least two stripe replies are quota failures: [operations.md § Quotas](../operations/operations.md#quotas).
+- Per-node quota across its storage paths (`--quota`, suffixes `T/G/M/K`).
+  A full member triggers re-placement; no eligible placement means `ENOSPC`,
+  not a degraded acknowledgement: [operations.md § Quotas](../operations/operations.md#quotas).
 - Storage layout, auto-rejoin, writer threads and direct I/O:
   [operations.md § Storage layout](../operations/operations.md#storage-layout),
   [§ Auto-rejoin](../operations/operations.md#auto-rejoin),
@@ -105,7 +103,7 @@ which of them alpha supports is in the
 ## `df` / `du` semantics
 
 - `df` total/avail comes from the 3-of-N placement bound over node quotas
-  (Σ min(cᵢ, M) ≥ 3M), not physical bytes; usage can lag unlink cleanup; public logical truncate remains staged,
+  (Σ min(cᵢ, M) ≥ 3M), not physical bytes; usage can lag unlink and truncate cleanup,
   and physical `/data1` free space is a separate measurement — [architecture.md §7.3](../how-it-works/architecture.md),
   [operations.md § Quotas](../operations/operations.md#quotas).
 - `du` (`st_blocks`) counts chunks present per lane; a file this client did

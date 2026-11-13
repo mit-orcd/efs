@@ -1,26 +1,20 @@
 # efs
 
-**Accepted deployment contract (D36, Oct 9):** three nodes are the minimum;
-four nodes provide the maximum two-node-loss safety target; additional nodes
-scale volume and performance across all dimensions. Today's fixed 2+1 data and
-three-voter metadata groups do not implement that four-node guarantee. See
-[binding requirement and implementation gates](docs/status/2026-10/node-count-protection-20261009.md); preserve the requirement
-rather than deriving the design from current code.
+EFS is a distributed filesystem for Linux. It combines storage from several
+servers into one filesystem that applications access through a FUSE mount.
+Data is spread across the servers, with two data fragments and one parity
+fragment per chunk (2+1 erasure coding).
 
-A distributed filesystem in C with a Linux FUSE client, Raft metadata and
-2+1 erasure-coded storage. Supports TCP, InfiniBand/RoCE RDMA, multiple
-storage roots, quotas, garbage collection, and direct (`O_DIRECT`) fragment I/O.
-The current runtime supports 3 to 16 servers and two metadata Raft groups. Each
-group keeps three voters on nodes 1–4; data, including packed small files, uses
-every server.
+**Pre-alpha: use disposable data on a trusted network.** Alpha 1.0 targets
+3 to 16 servers over TCP or RDMA. Larger clusters add capacity, not protection
+against two simultaneous node losses. Power-loss durability is not yet
+qualified, and daemon ports have no authentication.
 
-**Pre-alpha:** still unfinished are verified recovery after an unclean stop
-(a crashed or killed node's roots refuse COMMIT, so `fsync` fails, until the
-store is formatted again; K36), online removal of a member, rebalancing of
-existing data, and authentication on daemon ports. Session fencing (K5) and
-the rebuild of degraded stripes when a member returns (W154) are in place.
-Use disposable data; see the [alpha limitations](docs/release-notes/alpha-1.0.md)
-and [implementation limits](docs/status/spec-implementation.md).
+You can add servers online. Small files are packed automatically in the
+background, and directory-local `.efs` commands provide listings, search and
+statistics. Removing servers and redistributing existing data are not
+supported in this alpha. See the [limitations](docs/release-notes/alpha-1.0.md)
+before choosing a workload.
 
 ## Build and start
 
@@ -30,40 +24,31 @@ machine class that runs the binaries (`-march=native`).
 
 ```bash
 make
-make test        # fast unit tests, about 45 s
-make test-long   # slow tests (deadlines, daemons, faults), about 3 min
-make docs-check
+make test        # fast test group
 ```
 
-Start with the [three-node quick start](docs/using/quickstart.md).
-[Configuration](docs/using/power-user.md) covers transport, storage and cache settings;
-[operations](docs/operations/operations.md) covers management and safe shutdown.
+Follow the **[three-node quick start](docs/using/quickstart.md)** to create a
+local demo, mount it, write a file and stop it safely.
+
+## Documentation
+
+- [User guide](docs/using/alpha-1.0-guide.md) — configuration, adding nodes and everyday operation.
+- [Illustrated tour](docs/illustrated/index.html) — see placement, reads, writes and failures; open locally in a browser.
+- [Documentation index](docs/README.md) — command references, architecture and developer guides.
+- [Current status](docs/status/README.md) — unresolved defects and release qualification.
 
 ## Portal preview
 
 ![External AMD cluster portal showing four servers and two FUSE mounts](docs/images/cluster-portal-amd.png)
 
-**The portal is maintained separately and is not yet included in this repository.**
-The picture shows illustrative values on one AMD host using RXE software RoCE;
-it is not a benchmark or a live health report.
+The portal is maintained separately and is not included in this repository.
+This is an illustrative screenshot, not a live health report or benchmark.
 
 ## Tested checkpoint
 
-**[v0.2.0-pre-alpha](https://github.com/mit-orcd/efs/tree/v0.2.0-pre-alpha)**
-passed POSIX, two-client and cold-remount suites on AMD for all four combinations
-of that time: direct/buffered fragment I/O × TCP/RXE RDMA (buffered fragment
-I/O has since been removed, D42). Each passed 216 POSIX tests
-(one unsupported mmap skip), 64 peer tests and 26 cold-verification tests.
-These runs do not establish hardware power-loss durability or cross-host RDMA acceptance.
-[Results and evidence](docs/status/v020-amd-release.md).
-
-## Documentation
-
-- [Docs index](docs/README.md) — tools and guides.
-- [Architecture](docs/how-it-works/architecture.md) — accepted design.
-- [Current status](docs/status/README.md) — remaining work and acceptance gates.
-- [Testing](docs/how-it-works/testing.md) — suites, profiling and measurement.
-
-Development continues on `devel`; tags identify tested checkpoints.
+[Historical checkpoint results](docs/status/v020-amd-release.md) record what
+passed on that build; they do not qualify current devel. Development continues
+on `devel`. Contributor checks and measurement methods are in
+[Testing](docs/how-it-works/testing.md).
 
 MIT. See [LICENSE](LICENSE).

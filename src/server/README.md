@@ -1,9 +1,22 @@
 # src/server/ — server — efsd
 
+**Start with the symptom.**
+
+| Task | Owner and contract | Focused validation |
+| --- | --- | --- |
+| Read waits for quorum, changes leader or times out | [read_proof.h](read_proof.h); publication and sleepers: [group_view.h](group_view.h) | `python3 scripts/tests_for.py server/read_proof` |
+| Apply abort, row visibility or derived counter drift | [Apply visibility](../../docs/how-it-works/apply-visibility.md), then the named host/KV/metadata functions | `./tests/test_meta_apply gc_pending degraded`; `EFS_TEST_KV_APPLY_ONLY=1 ./tests/test_kv_lsm` |
+| PUT finishes but flush fails or waits | [Client PUT lifecycle](../../docs/how-it-works/put-lifecycle.md), then [put_window.h](../client/put_window.h) | `python3 scripts/tests_for.py client/put_window` |
+
+Use the [owner test inventory](testing.md) for individual cases and limitations.
+For other symptoms use the concern table below. Historical task pages are
+evidence, not required introductory reading.
+
 ## Files
 
 - `efsd.c` — daemon entry, startup/stop; `cluster.c` — cluster formation and membership wiring; `discovery.c/.h` — local-subnet discovery (never defines membership).
 - `raft_host.c` — the production Raft host (hosted groups, apply pump, ReadIndex, publication, GC, sessions, transactions); owns every hosted group's state. **The file the [W171 plan](../../docs/status/2026-11/structure-plan-20261102.md) splits next** (the split waits for W123). ReadIndex code (`host_read_*`, `host_wait_*`, the view, the waiter slots, the follower RPC): [entry map](../../docs/status/2026-11/readindex-entry-map-20261108.md#entry-map), checked by `make docs-check`.
+- `read_proof.c/.h` — the ReadIndex request side: admission, request, wait for the quorum proof, loss of leadership (Task V4); contract in `read_proof.h`, guide below.
 - `group_view.c/.h` — the published group view and its sleepers (what handlers read without `h->mu`, and the wait bracket); extracted from `raft_host.c` in Task V3; contract in `group_view.h`, guide below.
 - Concern map of `raft_host.c` (every function under one concern, with state, mutex, entry points, logs and tests; the lock order): [raft-host-map.md](../../docs/how-it-works/raft-host-map.md), checked by `make docs-check`. Start there for a defect in the file.
 - `handler.c` — request dispatch per connection; `thread.c` — conn/writer thread stacks; `writer.c` — writer pool; `peer_pool.c` — persistent server→server connections.
@@ -46,7 +59,7 @@ Section names of [raft-host-map.md](../../docs/how-it-works/raft-host-map.md); l
 
 - Interface: [`src/server/server_internal.h`](server_internal.h) (private to `server/`); public seams are `efs/store.h`, `efs/transport.h`, `efs/protocol.h`.
 - Invariants: I1–I4, I9, I10, I14, I16, I17, I20–I24 are enforced here per [architecture §4](../../docs/how-it-works/architecture.md#4-invariants) and §7.
-- Lock ownership: export lifetime is stated in `server_internal.h`; the member-store identity (`s->mstore`) is written and read under the host's `h->mu` once the host runs, other threads read it through `server_member_identity` (K93, `member_store.h`); the host's lock order is not stated in one place.
+- Lock ownership: export lifetime is stated in `server_internal.h`; the member-store identity (`s->mstore`) is written and read under the host's `h->mu` once the host runs, other threads read it through `server_member_identity` (K93, `member_store.h`); the host's lock order is recorded in [the concern map](../../docs/how-it-works/raft-host-map.md). Read the selected owner's header for its lock preconditions.
 - Apply visibility of `host_apply`'s scope (staged, committed, visible): [apply-visibility.md](../../docs/how-it-works/apply-visibility.md).
 - Split rules and the `raft_host.c` prefix map: [W171 plan](../../docs/status/2026-11/structure-plan-20261102.md).
 
@@ -73,29 +86,12 @@ Select the catalogue rows ([tests/budgets.tsv](../../tests/budgets.tsv), column 
 - `python3 scripts/tests_for.py server/query_refresh`
 - `python3 scripts/tests_for.py server/raft_host`
 - `python3 scripts/tests_for.py server/raft_host.read_index`
+- `python3 scripts/tests_for.py server/read_proof`
 - `python3 scripts/tests_for.py server/reclaim`
 - `python3 scripts/tests_for.py server/server_internal`
 - `python3 scripts/tests_for.py server/storage_roots`
 - `python3 scripts/tests_for.py server/store`
 - `python3 scripts/tests_for.py server/writer`
-
-**Group view (`group_view.c`, `group_view.h`).** Owns each hosted group's published view (a sequence-locked copy of commit, applied, term, role, leader, read round and proof) and the table of 512 sleeper slots with their condition variables, the locks `view_mu` and `cv_mu` and the shared `applied_cv`. `raft_host.c` embeds one `struct group_views` and never names those fields (`scripts/check_group_view_privacy.py` fails the fast suite if it or any other file does). Contract in [`group_view.h`](group_view.h) (the file a caller reads; `group_view_impl.h` holds the representation and the inline bodies, is private, and is included only by `group_view.h`): lock order `h->mu`, then `cv_mu`, then `view_mu`; `host_view_get` is a coherent copy with no lock held on return, and after 64 odd sequence loads it waits on `view_mu` (K107); the three waits have three different predicates, so the owner exposes the lock bracket `group_view_wait_lock` / `host_view_get` / the caller's test / `host_waiter_sleep` / `group_view_wait_unlock` and no single wait operation. Interface test: [`tests/test_group_view.c`](../../tests/test_group_view.c) (links the real `group_view.c` over stub core getters; `--list` prints the cases). Page: [group-view-ownership-20261111.md](../../docs/status/2026-11/group-view-ownership-20261111.md).
-
-| Operation or invariant | Cases | Command |
-|---|---|---|
-| `host_publish_view` with an unchanged core leaves the stamp (and the sequence) alone | `test_unchanged_publish_keeps_stamp` | `make tests/test_group_view && ./tests/test_group_view test_unchanged_publish_keeps_stamp` |
-| A changed publish is seen whole with every field, and moves the stamp once | `test_changed_publish_moves_stamp_and_shows_fields` | `make tests/test_group_view && ./tests/test_group_view test_changed_publish_moves_stamp_and_shows_fields` |
-| An absent replica (NULL core) clears `has` and the proof fields; the stamp moves only if `has` was set | `test_absent_replica_clears_has_and_proof` | `make tests/test_group_view && ./tests/test_group_view test_absent_replica_clears_has_and_proof` |
-| An unknown group reads as absent with leader -1; a never-published group reads as absent (test `has` before `leader`) | `test_unknown_group_reads_as_absent` | `make tests/test_group_view && ./tests/test_group_view test_unknown_group_reads_as_absent` |
-| `host_view_get` racing a publisher never returns a mixed round, term and completion (count-bounded) | `test_reader_never_sees_a_mixed_publish` | `make tests/test_group_view && ./tests/test_group_view test_reader_never_sees_a_mixed_publish` |
-| The pure predicates `host_view_covers`, `host_view_wait_apply`, `host_view_quorum_index`, `host_read_wait_ready` | `test_predicates` | `make tests/test_group_view && ./tests/test_group_view test_predicates` |
-| `host_read_floor_ready` for wait mode 3: the floor freezes the first proof; a changed context refuses; an idle round is not ready | `test_floor_ready_mode_3` | `make tests/test_group_view && ./tests/test_group_view test_floor_ready_mode_3` |
-| The wait bracket with a true predicate returns at once and leaves `cv_mu` free | `test_bracket_true_predicate_returns_at_once` | `make tests/test_group_view && ./tests/test_group_view test_bracket_true_predicate_returns_at_once` |
-| A publish before the bracket is seen by the re-read under the lock (no lost wakeup, single-threaded) | `test_publish_before_bracket_is_seen_no_sleep` | `make tests/test_group_view && ./tests/test_group_view test_publish_before_bracket_is_seen_no_sleep` |
-| `host_waiter_sleep` with a passed deadline leaves no slot occupied and the floor as it was | `test_passed_deadline_sleep_leaves_no_slot` | `make tests/test_group_view && ./tests/test_group_view test_passed_deadline_sleep_leaves_no_slot` |
-| `host_waiters_wake` with no sleeper changes nothing | `test_wake_without_sleeper_changes_nothing` | `make tests/test_group_view && ./tests/test_group_view test_wake_without_sleeper_changes_nothing` |
-| A blocked mode-0 sleeper is counted by `group_view_waiting` (the reaper's yield test) and woken by a publish that satisfies it | `test_blocked_sleeper_is_counted_and_woken` | `make tests/test_group_view && ./tests/test_group_view test_blocked_sleeper_is_counted_and_woken` |
-| The wake of a blocked sleeper (modes 0 and 1), the signal after `cv_mu` is released, the fall-back to `applied_cv` when all 512 slots are busy | none (needs another thread known to be blocked) | `python3 scripts/tests_for.py server/group_view` |
 
 ## Open findings
 

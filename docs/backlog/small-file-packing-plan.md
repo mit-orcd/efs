@@ -1,9 +1,10 @@
 # W125 implementation plan — small-file packing
 
-**Status:** PLAN, revised 2026-10-18 for **background packing after close**
-(the user's choice after the
-[early P1 measurement](../status/2026-10/w125-p1-early-20261018.md)). No code
-written; all phases and gates are **NOTRUN**.
+**Historical plan, revised October 18, 2026.** Background packing after close
+has since landed on devel. The original phases and gates below are retained
+as the plan, not current NOTRUN verdicts. Use the
+[alpha checklist](../status/alpha-1.0-2plus1-checklist.md) for owed acceptance
+and the [alpha guide](../using/alpha-1.0-guide.md) for current behavior.
 Design and requirements: [W125](small-file-packing-default.md).
 Prerequisite: [W124](fast-delete-reclaim.md) parts 1–2 (batched reclaim,
 explicit accounting), done. Source of reusable code: tag

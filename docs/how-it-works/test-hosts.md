@@ -5,6 +5,10 @@
 How to reach the Linux test hosts, work on them without disturbing anyone,
 and run the full gate. Script: [`scripts/wave_gate.sh`](../../scripts/wave_gate.sh).
 
+Host details below are recorded setup examples, not a live inventory or
+permission to use a host. Recheck dependencies, ownership and available ports
+under the current assignment. Never stop another task's cluster to clear space.
+
 ## Access
 
 User `erbmi1` behind the jump host `orcd-login`, through the shared mux socket:
@@ -15,6 +19,11 @@ ssh -l erbmi1 -o BatchMode=yes -o ControlPath=none \
   <host> '<command>'
 ```
 
+- Check `[ -S <socket> ]` first; a missing shared socket is a reason to stop,
+  not to open the shared connection yourself. Keep both `BatchMode=yes` to
+  disable authentication prompts. That option alone does not prevent SSH
+  from attempting a new connection or prove that the socket is usable.
+
 - If a password or token prompt appears, stop and ask the user. Never type one.
 - Ship the tree as `git archive --format=tar -o <file>.tar HEAD`, copy it with
   `scp` through the same ProxyCommand (up to three attempts,
@@ -24,14 +33,18 @@ ssh -l erbmi1 -o BatchMode=yes -o ControlPath=none \
 
 ## Hosts
 
+Since Nov 12, 2026 new work uses only the eight hosts below
+([D51](../status/decisions.md#d51--test-hosts-limited-to-eight-no-fcstor-hosts-for-new-sessions-user-nov-12)).
+
 | Host | Use |
 | --- | --- |
-| fstor007 | 96 CPUs, no valgrind header. libfuse by shim (below). Wave gate host. |
+| fstor007 | 96 CPUs, no valgrind header. libfuse by shim (below). Wave gate host. The only listed host known to have RDMA adapters. |
 | node9900 | 192 CPUs, no valgrind. `EFS_FUSE_PREFIX=/data1/efs/deps/libfuse`. Also carries the live orcd-mini client. Wave gate host. |
 | node9901 | Live orcd-mini daemons. Use last. |
-| fcstor003 to 015 | Private clusters only. fcstor015 refuses the key. |
+| amd, intel1, intel2, xorinox, nuc | Bare-metal hosts outside the jump host: plain `ssh <host>` with your own account. One task per host. Sanitizer lanes, reviews and task runs. |
+| fcstor003 to 015 | Not used for new work since Nov 12. Pages that name them record earlier runs. |
 
-The home directory is shared by all of these hosts. The libfuse shim on
+The home directory is shared by fstor007, node9900 and node9901. The libfuse shim on
 fstor007 is `/tmp/efs-<name>-fuse` with `lib64` and `include` symlinks to
 `~/orcd/scratch/efs/orcd-test/deps/libfuse/lib` and `.../include`;
 `export EFS_FUSE_PREFIX` to it. The Makefile needs nothing else
@@ -44,8 +57,14 @@ On any host: `efsd` on ports 17432 to 17435, everything under `/data1/efs`
 `/data1/efs/mnt`, `/data1/efs/orcd-mini-mnt`, the `efs-fuse` process of that
 mount on node9900, the stores on fcstor003 to 006 and the `/tmp/efs-mount`
 mounts on fcstor007 to 013. Stop only processes you started, by pid. Never
-`pkill -f`. Private clusters on fcstor hosts: see the
-[distinct-host recipe](../status/2026-11/k38-distinct-host-rdma-20261107.md).
+`pkill -f`. The
+[distinct-host recipe](../status/2026-11/k38-distinct-host-rdma-20261107.md)
+for private clusters on fcstor hosts is a record of earlier runs.
+
+On the bare-metal hosts: work under `$HOME/efs-<name>/` (not `/tmp/efs-<name>`),
+never use `/data1` or `/data2` or ports 17432 to 17435, copy a tree only with
+`git archive HEAD | ssh <host> 'tar -x -C <dir>'`, and remove the directory
+when the task ends.
 
 ## Work layout
 
@@ -113,5 +132,4 @@ Around the script, the merges require:
 - A test that fails because `devel` changed under a branch is fixed in the
   merge tree and the gate is rerun on the new commit.
 - The ASan and TSan lanes (`bash tests/sanitizer_check.sh asan` and `tsan`)
-  run on a third host and are recorded. `k96_status_slots_live` currently
-  fails under TSan (row K107).
+  run on a third host (a bare-metal one) and are recorded.

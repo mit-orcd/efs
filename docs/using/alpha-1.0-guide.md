@@ -1,14 +1,11 @@
 # Alpha 1.0 — install, configure and operate (draft)
 
-**Draft, October 24, 2026, audited through devel `e7e72e267` (waves 9–22);
-checklist items S3 and S5.** CLI and behavior were checked against source and
-the merged evidence in the [round 3 audit](../status/2026-10/docs-audit-20261027.md).
-Live commands and failure cases were **NOTRUN on the Mac** (the Linux tree
-does not build there); the [October 25 loopback audit](../status/2026-10/docs-audit-20261025.md)
-is historical evidence on `ec3e09306`, not a run of this revision. This is the user guide for
-the alpha 1.0 milestone: 2+1 erasure coding on 3 to 16 nodes with the Linux
-FUSE client. The alpha release is not approved yet; the qualification gates
-of the [checklist](../status/alpha-1.0-2plus1-checklist.md) are open.
+This guide covers installing and operating EFS: a Linux filesystem with 2+1
+erasure coding on 3 to 16 storage servers. For a first local demo, use the
+[quick start](quickstart.md).
+
+**Pre-alpha:** alpha 1.0 is not released or qualified yet. Use disposable data
+on a trusted network and read the [limitations](../release-notes/alpha-1.0.md).
 
 [Supported surface](alpha-1.0-surface.md) · [POSIX subset](alpha-1.0-posix.md) ·
 [Release notes draft](../release-notes/alpha-1.0.md) ·
@@ -49,11 +46,8 @@ make            # efsd, efs-fuse, efs-mgmt, efs-bench and the tests
 make test       # fast group; use make test-all before a merge/release gate
 ```
 
-For the full code gate, use `EFS_TEST_JOBS=8 bash scripts/make_test_summary.sh`
-(`test-all` by default). Its D44 target is 1,100 s, excluding build time,
-with actual duration and overruns recorded per host. A zero-failure result
-with NOTRUN cases is **INCOMPLETE**, not full acceptance; see
-[testing](../how-it-works/testing.md).
+Contributor test gates and measurement requirements are in
+[Testing](../how-it-works/testing.md).
 
 The wrapper scripts run the binaries from the checkout (`./efsd`,
 `./efs-fuse`); start them from any directory, they change to the checkout.
@@ -425,8 +419,9 @@ requests an image even when the logs agree.
 **Required alpha behavior, not a blanket qualification claim:** ordinary I/O
 must continue with a healthy quorum and enough fragments; healthy-cluster
 writes must not fail with EIO. Merged K38–K47 fixes address specific failures.
-K43 (writer BUSY after coordinator loss), K48 (95/96 names after a replica
-halt) and W166's unqualified stalled-follower window remain release gaps.
+Current defects and owed candidate gates are maintained in the
+[K register](../status/alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope),
+not as a second status list in this guide.
 A later successful read or retry never changes an earlier failed operation
 to PASS. See the [release blockers](../release-notes/alpha-1.0.md#open-items-that-are-not-yet-limitations).
 
@@ -452,3 +447,11 @@ fragments survives no further loss until it is rebuilt.
 Stop daemons only with `server.sh stop` (or `SIGTERM`) and check that it
 exits 0. The [release notes draft](../release-notes/alpha-1.0.md) lists
 every alpha limitation.
+
+## Qualification and history
+
+Current acceptance and unresolved defects are tracked in the
+[release checklist](../status/alpha-1.0-2plus1-checklist.md).
+The [October source audit](../status/2026-10/docs-audit-20261027.md) and
+[earlier live audit](../status/2026-10/docs-audit-20261025.md) apply to their
+recorded builds. Documentation edits do not rerun those gates.

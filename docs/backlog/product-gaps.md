@@ -1,15 +1,17 @@
-# What is missing to be a usable product
+# Product gaps — historical capability inventory
 
 [Architecture](../how-it-works/architecture.md) · [What to work on](../status/README.md) ·
 [Parked ideas](ideas.md) · [Testing](../how-it-works/testing.md)
 
-This page answers one question: **between here and a filesystem someone could
-actually run, what does not exist?** It is a capability inventory, audited
+This page preserves the earlier answer to **what did not exist at that
+checkpoint?** Current scope is in the [alpha surface](../using/alpha-1.0-surface.md)
+and current defects are in the [K register](../status/alpha-1.0-2plus1-checklist.md).
+The historical capability inventory was audited
 against the source on Sep 18 2026 and re-checked Oct 1 2026 — not against
 comments or spec prose. A
 function that exists but is only reachable from tests counts as absent.
 
-It is deliberately separate from [the status page §1a](../status/README.md), which is
+It is deliberately separate from [the status page](../status/README.md), which is
 the *near-term work queue* of active findings and their remaining gates.
 Everything here is larger than a queue item and most of it needs a design
 decision first. Nothing on this page is scheduled. Do not start an item here

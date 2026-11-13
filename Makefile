@@ -165,8 +165,8 @@ TEST_BINS += tests/test_kv_reader_gate
 TEST_SRCS += tests/test_append_interleave.c
 TEST_BINS += tests/test_append_interleave
 TEST_SRCS += tests/test_crc32.c tests/test_kv_seg_stdio.c tests/test_kv_compact_manifest_view.c tests/test_kv_snap_import.c tests/test_kv_manifest_order.c tests/test_kv_fold_reopen.c
-TEST_SRCS += tests/test_wb_interface.c tests/test_open_interface.c tests/test_find_res_interface.c tests/test_put_window_interface.c tests/test_group_view.c
-TEST_BINS += tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface tests/test_put_window_interface tests/test_group_view
+TEST_SRCS += tests/test_wb_interface.c tests/test_open_interface.c tests/test_find_res_interface.c tests/test_put_window_interface.c tests/test_group_view.c tests/test_read_proof.c
+TEST_BINS += tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface tests/test_put_window_interface tests/test_group_view tests/test_read_proof
 TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen
 TEST_BINS += tests/test_snap_import_host tests/test_snap_import_pump
 
@@ -175,7 +175,7 @@ SERVER_SRCS = src/server/put_fence.c src/server/put_upload.c src/server/put_orph
               src/server/cluster.c \
               src/server/peer_pool.c src/server/writer.c \
               src/server/iostats.c src/server/thread.c \
-              src/server/raft_host.c src/server/group_view.c src/server/reclaim.c src/server/segment_store.c src/server/segment_rebuild.c \
+              src/server/raft_host.c src/server/group_view.c src/server/read_proof.c src/server/reclaim.c src/server/segment_store.c src/server/segment_rebuild.c \
               src/server/packer.c src/server/member_store.c src/server/discovery.c \
               src/server/recovery.c
 SERVER_OBJS = $(SERVER_SRCS:.c=.o)
@@ -260,6 +260,15 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py deadline
 	python3 tests/test_node_waiter_cut.py race
 	python3 tests/test_node_waiter_cut.py gating
+	python3 tests/test_k114_read_sites.py getchunks
+	python3 tests/test_k114_read_sites.py query
+	python3 tests/test_k114_read_sites.py pinned
+	python3 tests/test_k114_read_sites.py report
+	python3 tests/test_k114_read_sites.py mkdir
+	python3 tests/test_k114_read_sites.py bounded
+	python3 tests/test_node_waiter_cut.py ticket_halted
+	python3 tests/test_node_waiter_cut.py ticket_slow
+	python3 tests/test_node_waiter_cut.py ticket_src
 	python3 tests/test_pack_budget.py
 	python3 tests/test_pack_compact_schedule.py
 	python3 tests/test_pack_base_reads.py
@@ -302,6 +311,8 @@ test-report-pressure:
 	python3 tests/test_put_window_callers.py nomem
 	python3 tests/test_put_window_callers.py fetch
 	python3 tests/test_put_window_callers.py fetch_retired
+	python3 tests/test_put_window_callers.py mixed
+	python3 tests/test_put_window_callers.py retry
 	python3 tests/test_write_budget.py
 	python3 tests/test_append_session_admission.py
 	python3 tests/test_append_session_host.py
@@ -467,7 +478,7 @@ docs-check:
 	python3 scripts/gen_ledger.py
 	python3 scripts/check_guide_counts.py
 	python3 scripts/check_concern_map.py docs/how-it-works/write-path-map.md src/client/write.c src/client/put_window.c
-	python3 scripts/check_concern_map.py docs/how-it-works/raft-host-map.md src/server/raft_host.c src/server/group_view.c src/server/group_view.h src/server/group_view_impl.h
+	python3 scripts/check_concern_map.py docs/how-it-works/raft-host-map.md src/server/raft_host.c src/server/group_view.c src/server/group_view.h src/server/group_view_impl.h src/server/read_proof.c src/server/read_proof.h src/server/read_proof_impl.h src/server/read_proof_host.h
 	python3 scripts/evidence/do/check_entry_map.py
 	python3 scripts/gen_diagnostics.py --check
 	python3 scripts/check_failure_routes.py
@@ -751,6 +762,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_host_pending_entries.py
 	python3 tests/test_raft_slow_sync.py
 	python3 tests/test_host_inbox.py
+	python3 tests/test_k121_recapture.py
 	python3 tests/test_host_batch_handoff.py
 	python3 tests/test_receive_persist.py
 	python3 tests/test_raft_sync_rotation.py
@@ -792,6 +804,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_publication_recovery
 	./tests/test_meta_apply test_k114_truncate_identity
 	./tests/test_meta_apply test_k122_stamp_survives
+	./tests/test_meta_apply test_k121_truncate_precond test_k121_session_at_apply
 	./tests/test_append_transaction k114
 	./tests/test_append_receipt
 	./tests/test_append_cleanup
@@ -903,6 +916,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_find_res_interface
 	./tests/test_put_window_interface
 	./tests/test_group_view
+	./tests/test_read_proof
 	python3 scripts/check_group_view_privacy.py
 	python3 scripts/check_group_view_privacy.py --self-test
 	python3 tests/test_tests_for.py
@@ -1035,6 +1049,11 @@ tests/test_put_window_interface: tests/test_put_window_interface.c src/client/pu
 # it takes, so no $(LIB).
 tests/test_group_view: tests/test_group_view.c src/server/group_view.c src/server/group_view.h src/server/group_view_impl.h
 	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -o $@ $< src/server/group_view.c $(LDFLAGS)
+
+# Task V4: the real read-proof owner and group view through read_proof.h; the test defines the Raft core
+# getters, the six host functions and three library calls it takes, so no $(LIB).
+tests/test_read_proof: tests/test_read_proof.c src/server/read_proof.c src/server/read_proof.h src/server/read_proof_impl.h src/server/read_proof_host.h src/server/read_index_pair_remote.h src/server/group_view.c src/server/group_view.h src/server/group_view_impl.h
+	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -o $@ $< src/server/read_proof.c src/server/group_view.c $(LDFLAGS)
 
 # K88 Task DK: the slot-less library writer on real daemons (test_k88_chunk_hints_live.py).
 tests/test_k88_chunk_hints: tests/test_k88_chunk_hints.c $(LIB)
@@ -1189,8 +1208,9 @@ tests/test_data_commit tests/test_data_commit_index: %: %.c tests/test_data_comm
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< -lpthread
 # Publication coalescing is shared by the real worker and its policy gate.
 src/server/raft_host.o tests/test_query_refresh: src/server/query_refresh.h src/server/query_export_lease.h
-src/server/raft_host.o: src/server/read_index_pair_remote.h
-src/server/raft_host.o src/server/group_view.o: src/server/group_view.h src/server/group_view_impl.h
+src/server/read_proof.o: src/server/read_index_pair_remote.h
+src/server/raft_host.o src/server/group_view.o src/server/read_proof.o: src/server/group_view.h src/server/group_view_impl.h
+src/server/raft_host.o src/server/read_proof.o: src/server/read_proof.h src/server/read_proof_impl.h src/server/read_proof_host.h
 src/server/raft_host.o: src/server/write_prof.h src/server/apply_ring.h
 
 # Ticket wire changes must rebuild both endpoints and their actual handler.
@@ -1330,6 +1350,14 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k122_same_chunk.py 4k-disjoint
 	python3 tests/test_k122_same_chunk.py multi8
 	python3 tests/test_k122_same_chunk.py multi2
+	python3 tests/test_k121_late_truncate.py slow
+	python3 tests/test_k121_late_truncate.py fenced
+	python3 tests/test_k121_late_truncate.py session
+	python3 tests/test_k121_late_truncate.py overwrite
+	python3 tests/test_k121_client_refresh.py
+	python3 tests/test_k114_read_sites_live.py getchunks
+	python3 tests/test_k114_read_sites_live.py query
+	python3 tests/test_k114_read_sites_live.py mkdir
 	python3 tests/test_k42_reap_owed.py
 	python3 tests/test_k54_member_down_fence.py
 	python3 tests/test_k54_member2_unmount.py
@@ -1450,7 +1478,7 @@ tests/test_kv_seg_stdio: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=setvbu
 tests/test_kv_snap_import: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free
 # Compiles the real raft_host.c in this TU, like tests/decoders/apply; --wrap lets the
 # test cancel an import from inside its open and see that the pass takes h->mu before its export.
-tests/test_snap_import_pump: override LDFLAGS += -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop
+tests/test_snap_import_pump: override LDFLAGS += -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_snap_index -Wl,--wrap=efs_raft_voters -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop -Wl,--wrap=efs_kv_lsm_sync_now
 tests/test_snap_import_pump: tests/test_snap_import_pump.c tests/test_snap_import_host.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_import_pump.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
 tests/test_snap_import_host: override LDFLAGS += -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock

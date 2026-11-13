@@ -423,6 +423,7 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
                            uint32_t mask, uint32_t mode, uid_t uid, gid_t gid,
                            uint64_t size, uint64_t mtime, uint32_t mtime_nsec,
                            uint64_t atime, uint32_t atime_nsec,
+                           const uint64_t *expect, /* SIZE: revision, epoch, size */
                            struct efs_inode *out);
 /* op is EFS_XATTR_GET/SET/REMOVE/LIST. out_len is the buffer size in and
  * the byte count out. SET/REMOVE may pass out NULL. */
@@ -800,6 +801,7 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn);
  * idle pooled conns to the same node (they are often stale after an
  * efsd restart). */
 void efs_client_conn_drop(efs_node_id_t node_id, struct efs_conn *conn);
+void efs_client_conn_drop_one(efs_node_id_t node_id, struct efs_conn *conn);
 
 /* Close all idle pooled sockets to node_id so the next checkout reconnects.
  * In-flight (busy) sockets are left alone until their owners drop/release. */

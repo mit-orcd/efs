@@ -131,6 +131,8 @@ find_res_interface|tests/test_find_res_interface
 put_window_interface|tests/test_put_window_interface
 # Task V3: the real group view (publish, coherent reader race, predicates, wait bracket) through group_view.h.
 group_view_interface|tests/test_group_view
+# Task V4: the real read-proof owner (admission, request, wait, leadership loss) through read_proof.h.
+read_proof_interface|tests/test_read_proof
 # Task V1: every exit of a flusher closes its PUT window (real put_window.c, stubbed cache).
 put_window_callers_ok|tests/test_put_window_callers.py ok
 put_window_callers_fail|tests/test_put_window_callers.py fail
@@ -156,6 +158,15 @@ waiter_cut_noreply|tests/test_node_waiter_cut.py noreply
 waiter_cut_deadline|tests/test_node_waiter_cut.py deadline
 waiter_cut_race|tests/test_node_waiter_cut.py race
 waiter_cut_gating|tests/test_node_waiter_cut.py gating
+read_sites_getchunks|tests/test_k114_read_sites.py getchunks
+read_sites_query|tests/test_k114_read_sites.py query
+read_sites_pinned|tests/test_k114_read_sites.py pinned
+read_sites_report|tests/test_k114_read_sites.py report
+read_sites_mkdir|tests/test_k114_read_sites.py mkdir
+read_sites_bounded|tests/test_k114_read_sites.py bounded
+waiter_cut_ticket_halted|tests/test_node_waiter_cut.py ticket_halted
+waiter_cut_ticket_slow|tests/test_node_waiter_cut.py ticket_slow
+waiter_cut_ticket_src|tests/test_node_waiter_cut.py ticket_src
 # Daemons: K36 recovery thread, K37 segment rebuild and audit, and the
 # client read and write paths through efs-fuse under load (D4, short), and
 # the K38 swept-hint STALE replay through efs-fuse, and the K88 per-chunk
@@ -230,6 +241,8 @@ find_res_interface|tests/test_find_res_interface
 put_window_interface|tests/test_put_window_interface
 # Task V3: the real group view (publish, coherent reader race, predicates, wait bracket) through group_view.h.
 group_view_interface|tests/test_group_view
+# Task V4: the real read-proof owner (admission, request, wait, leadership loss) through read_proof.h.
+read_proof_interface|tests/test_read_proof
 # Task V1: every exit of a flusher closes its PUT window (real put_window.c, stubbed cache).
 put_window_callers_ok|tests/test_put_window_callers.py ok
 put_window_callers_fail|tests/test_put_window_callers.py fail

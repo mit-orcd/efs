@@ -8,7 +8,8 @@ code=r'''
 #include <stdlib.h>
 #include <string.h>
 struct efs_client g_client;
-static int report_rc,setattr_rc,reports,setattrs,dropped_from=-1,invalidated;
+static int report_rc,setattr_rc,reports,setattrs,getattrs,stale_left,dropped_from=-1,invalidated;
+static uint64_t deadline,last_expect[3];
 static uint32_t data_chunk_size(void) {return 131072;}
 static void now_ns(uint64_t *s,uint32_t *n) {*s=1;*n=0;}
 void efs_client_lock_dir(efs_ino_t i) {(void)i;}
@@ -16,7 +17,10 @@ void efs_client_unlock_dir(efs_ino_t i) {(void)i;}
 int efs_export_get_inode(struct efs_export *e,efs_ino_t i,struct efs_inode *r) {(void)e;(void)i;memset(r,0,sizeof(*r));r->size=3*131072;return 0;}
 int efs_client_stat_refresh(efs_ino_t i,struct efs_inode *r) {(void)i;(void)r;assert(!"warm-cache truncate unexpectedly refreshed");return EFS_ERR_NET;}
 int efs_client_report_dirty_ino(efs_ino_t i,int sync) {(void)i;assert(sync);reports++;return report_rc;}
-int efs_client_rpc_setattr(efs_export_id_t e,efs_ino_t i,uint32_t mask,uint32_t mode,uid_t uid,gid_t gid,uint64_t size,uint64_t mt,uint32_t mn,uint64_t at,uint32_t an,struct efs_inode *out) {(void)e;(void)i;(void)mask;(void)mode;(void)uid;(void)gid;(void)size;(void)mt;(void)mn;(void)at;(void)an;memset(out,0,sizeof(*out));setattrs++;return setattr_rc;}
+int efs_client_rpc_setattr(efs_export_id_t e,efs_ino_t i,uint32_t mask,uint32_t mode,uid_t uid,gid_t gid,uint64_t size,uint64_t mt,uint32_t mn,uint64_t at,uint32_t an,const uint64_t *ex,struct efs_inode *out) {memcpy(last_expect,ex,sizeof last_expect);(void)e;(void)i;(void)mask;(void)mode;(void)uid;(void)gid;(void)size;(void)mt;(void)mn;(void)at;(void)an;memset(out,0,sizeof(*out));setattrs++;if(stale_left>0){stale_left--;return EFS_ERR_STALE;}return setattr_rc;}
+int efs_client_rpc_getattr(efs_export_id_t e,efs_ino_t i,struct efs_inode *out) {(void)e;(void)i;memset(out,0,sizeof(*out));getattrs++;out->revision=100+getattrs;out->content_epoch=7;out->size=42;return EFS_OK;}
+uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
+int efs_client_rpc_past_deadline(void) {return 0;}
 void efs_export_drop_chunks_from(struct efs_export *e,efs_ino_t i,uint32_t ci) {(void)e;(void)i;dropped_from=(int)ci;}
 int efs_export_upsert_inode(struct efs_export *e,const struct efs_inode *r) {(void)e;(void)r;return 0;}
 void efs_client_stage_touch(efs_ino_t i) {(void)i;}
@@ -36,6 +40,14 @@ int main(void) {
   * and every chunk from it on is invalidated. */
  setattr_rc=EFS_OK;assert(!efs_client_truncate(1,100));
  assert(setattrs==2&&dropped_from==0&&invalidated==3);
+ /* K121: the truncate names what a fresh getattr showed; a refusal (STALE)
+  * looks again and resends while the caller has a deadline, and is returned
+  * as it is without one. */
+ assert(last_expect[0]==100+getattrs&&last_expect[1]==7&&last_expect[2]==42);
+ deadline=1;stale_left=2;setattrs=0;getattrs=0;assert(!efs_client_truncate(1,100));
+ assert(setattrs==3&&getattrs==3&&last_expect[0]==103);
+ deadline=0;stale_left=1;setattrs=0;getattrs=0;assert(efs_client_truncate(1,100)==EFS_ERR_STALE);
+ assert(setattrs==1&&getattrs==1);stale_left=0;
  /* Aligned shrink: chunks from size/cs on. */
  invalidated=0;assert(!efs_client_truncate(1,131072));
  assert(dropped_from==1&&invalidated==2);

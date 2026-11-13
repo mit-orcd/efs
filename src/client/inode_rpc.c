@@ -2240,6 +2240,21 @@ int efs_client_lease_reset(struct efs_client_lease_request *r)
     return EFS_OK;
 }
 
+/* K106: the PUT ticket exchange only (ADMIT, STATUS, SETTLE of rpc_put_ticket). It calls the node-waiter hook
+ * itself and does not go through rpc_reply_wait_cut (K114). Its caller
+ * already re-sends the same body to another voter when the exchange is lost, so a halted leader's silence may
+ * end the wait: efs_client_conn_await_reply runs one real exchange after EFS_NODE_PROBE_MS and, on silence,
+ * marks the member down and shuts this conn down (a slow live member is left waiting). Without it the wait
+ * was the 30 s transport timeout and every PUT of that lane group sat behind it (the 8 s PUT window waiter
+ * failed fsync and close with EIO). Returns 0 or an error; the caller drops the conn on an error. */
+static int rpc_put_ticket_exchange(efs_node_id_t nid,struct efs_conn *conn,const uint8_t *body,uint32_t len,
+                                    uint8_t *type,void **payload,uint32_t *bytes)
+{
+    if(!conn || efs_conn_send_msg(conn,EFS_MSG_RAFT_MKFS,body,len))return -1;
+    efs_client_conn_await_reply(nid,conn);
+    return efs_conn_recv_msg(conn,type,payload,bytes);
+}
+
 /* probe_only 0: ADMIT, 1: STATUS, 2: SETTLE of n tickets of one stream
  * (*state = how many leading tickets are retired); K32: 3: ADMIT_BATCH,
  * 4: SETTLE_BATCH of 2..EFS_PUT_TICKET_BATCH_MAX tickets of one group
@@ -2294,8 +2309,7 @@ static int rpc_put_ticket(const struct efs_put_ticket *ticket,uint32_t n,int pro
          * the budget are used up; the ledger keeps a sent ticket for its
          * settle. It was NET at the first loss: a write placed around the
          * stopped member failed EIO (test_k35_fsync_degraded.py case 7). */
-        if(!conn || efs_conn_send_msg(conn,EFS_MSG_RAFT_MKFS,body,len) ||
-           efs_conn_recv_msg(conn,&type,&payload,&bytes)) {
+        if(rpc_put_ticket_exchange(nid,conn,body,len,&type,&payload,&bytes)) {
             free(payload);
             if(conn)efs_client_conn_drop(nid,conn);
             rpc_retry_peer(shard,nid,&target,&skip,conn!=NULL);
@@ -2683,6 +2697,9 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
         uint8_t rtype = 0;
         uint32_t plen = 0;
         payload = NULL;
+        /* K114 fix 2: an immutable read; a silent member's cut fails the receive and the loop below
+         * repeats it on another voter. */
+        efs_client_conn_await_reply(nid, conn);
         int rc = efs_conn_recv_msg(conn, &rtype, &payload, &plen);
         unsigned long long t3 = prof ? rpc_prof_now_us() : 0;
         if (rc != 0) {
@@ -2889,7 +2906,7 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
                            uint32_t mask, uint32_t mode, uid_t uid, gid_t gid,
                            uint64_t size, uint64_t mtime, uint32_t mtime_nsec,
                            uint64_t atime, uint32_t atime_nsec,
-                           struct efs_inode *out)
+                           const uint64_t *expect, struct efs_inode *out)
 {
     struct efs_msg_inode_setattr req;
     memset(&req, 0, sizeof(req));
@@ -2904,6 +2921,11 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
     req.mtime_nsec = mtime_nsec;
     req.atime = atime;
     req.atime_nsec = atime_nsec;
+    if (expect) {
+        req.expect_revision = expect[0];
+        req.expect_epoch = expect[1];
+        req.expect_size = expect[2];
+    }
     struct efs_msg_inode_reply r;
     int rc;
     {
@@ -3294,6 +3316,12 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
         if (recv_ms > 0)
             efs_conn_set_recv_timeout(conn, recv_ms);
         unsigned long long t_recv = rpc_prof_now_us();
+        /* K114 fix 3: same cut as rpc_send_recv_shard_once (a directory op with its op-id), so a halted
+         * dual voter does not hold a MKDIR for the 30 s default. Only when this call sets no bound of its
+         * own (recv_ms == 0): the hook's probe exchange can take about 6 s, which a shorter caller bound
+         * must not wait for. A REPORT is never cut (rpc_reply_wait_cut is 0 for it: K122). */
+        if (recv_ms == 0 && rpc_reply_wait_cut(type, req, req_len))
+            efs_client_conn_await_reply(nid, conn);
         int rc = efs_conn_recv_msg(conn, &rtype, &payload, &plen);
         unsigned long long t3 = prof ? rpc_prof_now_us() : 0;
         if (rc != 0) {
@@ -3838,8 +3866,13 @@ static int query_snapshot_rpc(const struct efs_msg_query_snapshot *req,uint32_t 
         }
         else {
             uint8_t type=0;void *payload=NULL;uint32_t len=0;
-            if (efs_conn_send_msg(conn,EFS_MSG_QUERY_SNAPSHOT,req,req_len) ||
-                efs_conn_recv_msg(conn,&type,&payload,&len)) {
+            int qrc=efs_conn_send_msg(conn,EFS_MSG_QUERY_SNAPSHOT,req,req_len);
+            if (!qrc) {
+                /* K114 fix 2: a read; cut only where a failed receive is repeated on another voter (not pinned). */
+                if (!pinned) efs_client_conn_await_reply(nid,conn);
+                qrc=efs_conn_recv_msg(conn,&type,&payload,&len);
+            }
+            if (qrc) {
                 efs_client_conn_drop(nid,conn);free(payload);last=EFS_ERR_NET;
                 if (pinned) return last;
                 skip=nid;target=0;
