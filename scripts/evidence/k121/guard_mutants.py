@@ -28,7 +28,7 @@ DU = ('tests/faults/efsd', ['python3', 'tests/test_k121_dup_entry.py'])
 # name, file, old, new, (make target, test command), what kills it
 MUTANTS = [
     ('row-bytes-compare-removed', PINS,
-     "    if (memcmp(now, cmp->row, INO_VAL))\n        return EFS_ERR_STALE;\n", "", MA,
+     "    if (memcmp(dg, cmp->digest, sizeof(dg)))\n        return EFS_ERR_STALE;\n", "", MA,
      'test_k121_guard: row-bytes and active_lanes mismatch cases'),
     ('own-lane-seq-compare-removed', PINS,
      "        if (seq != cmp->own_seq[lane])\n            return EFS_ERR_STALE;\n", "", MA,
@@ -83,7 +83,7 @@ DAEMON = [
      "        rc = host_mtime_prepare(&pctx, &u->txid, &u->guard.parts, &u->plan->pins[i]);",
      "        rc = EFS_OK;", DU, 'test_k121_dup_entry: the entry then compares a lane nobody pinned (reported; see the page)'),
     ('guarded-apply-compare-removed', PINS,
-     "    if (memcmp(now, cmp->row, INO_VAL))\n        return EFS_ERR_STALE;\n", "", FW,
+     "    if (memcmp(dg, cmp->digest, sizeof(dg)))\n        return EFS_ERR_STALE;\n", "", FW,
      'test_k121_fwd (reported, not required: the epoch/base-size check at apply may still refuse)'),
 ]
 

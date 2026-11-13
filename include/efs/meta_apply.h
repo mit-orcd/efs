@@ -1128,8 +1128,10 @@ int efs_meta_apply_truncate_checked(struct efs_kv *kv,
  * efs_meta_capture_lane_pins builds that plan from state the caller covered by
  * a ReadIndex of both groups; the coordinator is the inode's shard (the
  * decision row lives in the inode group, beside the inode row). */
+#define EFS_META_PIN_DIGEST 16u
 struct efs_meta_pin_cmp {
-    uint8_t row[EFS_META_INO_BYTES];  /* the inode row as captured */
+    uint8_t row[EFS_META_INO_BYTES];  /* the inode row as captured (host side only: not on the wire) */
+    uint8_t digest[EFS_META_PIN_DIGEST]; /* BLAKE3 of `row`, first 16 bytes: what the entry compares */
     uint64_t own_mask;                /* active lanes of the inode's own group */
     uint64_t own_seq[EFS_META_LANES]; /* their `seq` (UINT64_MAX: row absent) */
 };
@@ -1147,14 +1149,14 @@ int efs_meta_capture_lane_pins(struct efs_kv *kv, efs_ino_t ino,
 /* The inode row the plan captured (so the entry is built from exactly what it will compare). */
 int efs_meta_pin_row(const struct efs_meta_pin_cmp *cmp, struct efs_meta_row *out);
 /* The decision entry's compare, on the inode group's own state: OK when the
- * row bytes and every own-group lane `seq` equal the capture, else STALE. */
+ * row digest and every own-group lane `seq` equal the capture, else STALE. */
 int efs_meta_pin_compare(struct efs_kv *kv, efs_ino_t ino,
                          const struct efs_meta_pin_cmp *cmp);
 /* Wire form of the guard that rides the TRUNCATE entry after its 86-byte head:
- * [has_txn:1][txid:16 + nparts:1 + parts:4n when has_txn][row:128][own_mask:8]
+ * [has_txn:1][txid:16 + nparts:1 + parts:4n when has_txn][row digest:16][own_mask:8]
  * [own_seq:8 per set bit]. Unpack refuses anything that is not exactly this. */
 #define EFS_META_PIN_WIRE_MAX (1u + 16u + 1u + 4u * EFS_TXN_MAX_PART + \
-                               EFS_META_INO_BYTES + 8u + 8u * EFS_META_LANES)
+                               EFS_META_PIN_DIGEST + 8u + 8u * EFS_META_LANES)
 struct efs_meta_pin_guard {
     int has_txn;                      /* 0: no lane of the other group: compare only */
     struct efs_txid txid;

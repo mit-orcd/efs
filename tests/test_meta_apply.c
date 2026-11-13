@@ -7561,7 +7561,8 @@ static void test_k121_guard(void)
     CHECK(efs_meta_pin_guard_pack(&f.g, buf, sizeof(buf), &n) == EFS_OK &&
               efs_meta_pin_guard_unpack(buf, n, &back) == EFS_OK && back.has_txn &&
               !memcmp(back.txid.bytes, f.g.txid.bytes, EFS_TXN_ID_LEN) &&
-              back.parts.n == f.g.parts.n && !memcmp(&back.cmp, &f.g.cmp, sizeof(back.cmp)),
+              back.parts.n == f.g.parts.n && !memcmp(back.cmp.digest, f.g.cmp.digest, sizeof(back.cmp.digest)) && back.cmp.own_mask == f.g.cmp.own_mask &&
+              !memcmp(back.cmp.own_seq, f.g.cmp.own_seq, sizeof(back.cmp.own_seq)),
           "the guard's wire form round-trips");
     CHECK(efs_meta_pin_guard_unpack(buf, n - 1, &back) == EFS_ERR_PROTO &&
               efs_meta_pin_guard_unpack(buf, n + 0, &back) == EFS_OK, "a short guard is refused");
@@ -7844,6 +7845,44 @@ static void test_k121_unlink_guard(void)
         }
         gfix_resolve(&f, what == 0 ? EFS_TXN_COMMIT : EFS_TXN_ABORT);
         efs_kv_mem_free(f.kv);
+    }
+
+    /* 5 hashed directory, the name's dentry (and the inode placed with it) in the other group than the parent's
+     * inode row: one entry cannot write both, so it is refused (INVAL) before anything is read or written, even
+     * though the capture would match; the transaction path (guarded DECIDE) is the one for it */
+    {
+        struct efs_kv *kv = efs_kv_mem_create();
+        struct coord_ctx cc;
+        struct efs_meta_pin_plan plan;
+        struct efs_meta_pin_guard g;
+        struct efs_meta_dentry d;
+        efs_ino_t ino = 0, foo = 0;
+        char nm[32] = "";
+        int i;
+
+        memset(&cc, 0, sizeof(cc));
+        cc.kv = kv;
+        CHECK(kv && efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+        CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "foo", &foo) == EFS_OK, "foo");
+        CHECK(efs_meta_dir_begin_split(kv, EFS_ROOT_INO) == EFS_OK, "split");
+        while (efs_meta_dir_migrate_one(kv, EFS_ROOT_INO) == EFS_OK)
+            ;
+        CHECK(efs_meta_dir_finish_hashed(kv, EFS_ROOT_INO) == EFS_OK, "HASHED");
+        for (i = 0; i < 4096; i++) {
+            snprintf(nm, sizeof(nm), "n%d", i);
+            if (efs_raft_shard_group(efs_kv_dentry_shard(EFS_ROOT_INO, nm, EFS_META_LAYOUT_HASHED)) !=
+                efs_raft_shard_group(efs_kv_inode_shard(EFS_ROOT_INO)))
+                break;
+        }
+        CHECK(i < 4096, "a name whose dentry is in the other group than the parent exists");
+        CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, nm, &ino) == EFS_OK, "create");
+        CHECK(efs_meta_capture_lane_pins(kv, ino, coord_fn, &cc, &plan) == EFS_OK, "capture");
+        memset(&g, 0, sizeof(g));
+        g.cmp = plan.cmp;
+        CHECK(efs_meta_apply_unlink_guarded(kv, EFS_ROOT_INO, nm, T0 + 9, NULL, ino, &g) == EFS_ERR_INVAL,
+              "refused: the dentry and the parent are not one group");
+        CHECK(efs_meta_apply_lookup(kv, EFS_ROOT_INO, nm, &d) == EFS_OK, "the name is still there");
+        efs_kv_mem_free(kv);
     }
 }
 
