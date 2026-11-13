@@ -1,5 +1,15 @@
 # W171 · Structure plan: less context per change
 
+**Nov 13 follow-up (unmerged `devel-split`):** task #2 now has real daemon
+handler-drain/pair-helper schedules passing on Linux under ASan/UBSan and TSan
+([evidence](read-proof-live-shutdown-20261113.md)). Task #3's active PUT-to-REPORT
+handoff is mapped, and task #4 removes private source inclusion from the ticket
+owner test while adding exact-ack/unknown-reply races
+([evidence](put-report-transfer-20261113.md)). Task #5 remains evidence-led:
+this trace justified a short ownership guide and corrected routes, not another
+broad runtime extraction. Remaining splice tests and qualification limits are
+explicit in those pages; the dated plan below is preserved.
+
 **Status (Nov 9, Task EV): in progress; phases 1 and 2 landed except 2b,
 four phase 3 pilots merged.** Source: devel `33cd0a839` (wave 65 merged
 Nov 9). Merge state: 1a, 1b and 2a merged in wave 53 (Nov 3), 1c and 2c in

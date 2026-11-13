@@ -202,7 +202,7 @@ Tests: `tests/test_report_pressure.py` `tests/test_write_acceptance_gate.py` `te
 
 ## REPORT driver
 
-Does: Sends the detached marks to the server as REPORT_CHUNKS: `report_dirty_ino_run` flushes the inode, builds chunk and inode records, sends them, handles STALE/BUSY rounds and the stuck bound (`report_streak_*`), and `report_dirty_ino_complete` retires the publication slot and the PUT ids.
+Does: Sends the detached marks to the server as REPORT_CHUNKS: `report_dirty_ino_run` flushes the inode, builds chunk and inode records, sends them, handles STALE/BUSY rounds and the stuck bound (`report_streak_*`), and retires its publication slot and exact acknowledged PUT identities. `report_dirty_ino_complete` owns bounded retry/completion and kicks asynchronous ticket settlement. See [PUT to REPORT ownership](put-report-transfer.md).
 
 State: none at file scope (`report_streak` is per call); the table lock, directory lock and `g_client.idx_mu` are taken through `report_snapshot_lock`, then `g_client.dirty_mu`.
 

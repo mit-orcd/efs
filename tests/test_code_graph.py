@@ -176,6 +176,7 @@ class GraphChecks(unittest.TestCase):
     # Task V7: one paraphrase per route, kept here and not in routes.json, so the
     # behaviour test does not pass by string identity alone.
     PARAPHRASES = {
+        "after a fragment PUT lands who owns retrying its REPORT until metadata publication acknowledges it": "who retains a landed upload when its metadata report fails",
         "can shutdown free a read request": "does stopping the host wait for an outstanding read proof",
         "For a metadata command that stages changes and then aborts, what can other threads observe before and after the abort?": "can another reader see metadata changes from an aborted apply",
         "what wakes a read waiter after a leadership change": "which sleeping read gets woken when the leader changes",

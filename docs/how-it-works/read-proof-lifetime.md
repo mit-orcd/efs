@@ -51,7 +51,15 @@ The older coalescer/pair splices remain for private overflow, frozen-error and
 pool-init/saturation branches; these cannot all be driven through the current
 public interface without broadening it solely for tests.
 
-These tests prove the local borrowing and publication obligations under selected
-schedules. They do not run `efsd`'s actual handler drain, host stop, peer transport
-or a live cluster. The shutdown order above is a source trace, not a whole-daemon
-race-test result. See the [evidence and remaining gates](../status/2026-11/read-proof-lifecycle-20261112.md).
+The interface tests prove local borrowing and publication obligations under
+selected schedules. `python3 tests/test_read_proof_shutdown.py` adds three real
+daemon schedules: hold an admitted proof through leadership publication and
+handler drain; hold a pair helper through handler drain and release it for an
+orderly stop; hold the helper until the forced deadline and require exit 3 before
+shared-state teardown. The caller checks one typed response followed by EOF, or
+connection loss on the forced exit. The hold is an `EFS_FAULTS`-only file barrier
+with a 20-second failsafe, armed only after a private three-member TCP cluster
+forms. These cases now pass on Linux under ASan/UBSan and TSan. They do not cover
+every shutdown phase or distributed/RDMA faults. See the
+[live evidence](../status/2026-11/read-proof-live-shutdown-20261113.md) and the
+[earlier interface evidence](../status/2026-11/read-proof-lifecycle-20261112.md).

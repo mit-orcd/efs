@@ -1,5 +1,7 @@
 # Read-proof publication and shutdown borrowing — Nov 12
 
+Follow-up: [Nov 13 real daemon shutdown and Linux qualification](read-proof-live-shutdown-20261113.md). The verdict below describes this earlier local run.
+
 **Verdict: PASS for local interface schedules; NOTRUN for live daemon shutdown
 and Linux qualification.** W171 / structure task #2. No demonstrated production
 bug and no runtime algorithm change. This extends the [owner extraction](read-proof-ownership-20261111.md),
