@@ -1497,6 +1497,17 @@ void server_handle_conn(struct efs_conn *conn)
             efs_conn_send_msg(conn, EFS_MSG_RAFT_STATUS_REPLY, &r, sizeof(r));
             break;
         }
+        case EFS_MSG_KV_DIGEST: {
+            struct efs_msg_kv_digest_reply *r = calloc(1, sizeof(*r));
+            if (!r)
+                break;
+            r->rc = EFS_ERR_INVAL;
+            if (payload_len == sizeof(struct efs_msg_kv_digest))
+                server_raft_host_kv_digest(payload, r);
+            efs_conn_send_msg(conn, EFS_MSG_KV_DIGEST_REPLY, r, sizeof(*r));
+            free(r);
+            break;
+        }
         case EFS_MSG_RAFT_RESYNC: {
             struct efs_msg_raft_resync_reply r = {.rc = EFS_ERR_INVAL};
             if (payload_len == sizeof(struct efs_msg_raft_resync))
