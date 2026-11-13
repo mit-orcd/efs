@@ -63,6 +63,7 @@ int efs_client_rpc_past_deadline(void){return deadline&&now>=deadline;}
 static int rpc_past_deadline(void){return efs_client_rpc_past_deadline();}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static __thread uint64_t rpc_tl_sent;static __thread unsigned rpc_tl_lost;
+static uint32_t rpc_report_budget_ms(void){return 0;}   /* K128: REPORT header budget; none here */
 static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,uint32_t,int);
 struct efs_conn {unsigned node;int have;struct efs_msg_inode_reply r;};static struct efs_conn conns[4];
 static void rpc_learn_leader(const struct efs_msg_inode_reply*r){(void)r;}

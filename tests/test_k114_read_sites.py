@@ -93,6 +93,7 @@ if DUAL:
 static int hook_calls, order[64], on, past, deadline_after=4, picked[8], npick, down[3], nsent;
 static uint32_t sent_len[8];static uint8_t sent[8][1024];
 static __thread uint64_t rpc_tl_sent;static __thread unsigned rpc_tl_lost;
+static uint32_t rpc_report_budget_ms(void){return 0;}   /* K128: REPORT header budget; none here */
 static struct efs_conn c1, c2;
 static int rpc_prof_enabled(void){return 0;}
 static unsigned long long rpc_prof_now_us(void){return 0;}
