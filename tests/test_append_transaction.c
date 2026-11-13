@@ -202,7 +202,7 @@ static void bounds_and_pending(void)
  assert(resolve(kv,&t,&a->parts,EFS_TXN_COMMIT)==EFS_OK);
  struct efs_txid later={{61}};
  assert(efs_meta_execute_append(b,&later,&ops,kv)==EFS_ERR_STALE);
- assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,b)==EFS_ERR_BUSY);
+ assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,b)==EFS_ERR_FOREIGN_OPEN);
  assert(efs_meta_apply_append_resolve(kv,ino,200,EFS_META_APPEND_COMPLETED)==EFS_OK);
  /* All 64 active lanes participate, including absent stamps. The inode
   * guard and absent lane CAS close first-publication races. */
@@ -1230,5 +1230,40 @@ static void k114_append_identity(void)
  assert(efs_meta_apply_check(kv)==EFS_OK);
  free(a);free(b);efs_kv_mem_free(kv);
 }
+/* K137: a foreign OPEN reservation is refused with its own code before any
+ * receipt or reservation exists; the identity is then fenced by an abandon, so
+ * a copy of the request that was planned or arrives later allocates nothing,
+ * and a new identity allocates normally. Plain BUSY stays BUSY. */
+static void k137_foreign_open_fence(void)
+{
+ struct efs_kv *kv=efs_kv_mem_create();assert(kv);efs_ino_t ino;uint64_t gen,off=999,wm;uint32_t open;
+ fixture(kv,&ino,&gen);
+ struct efs_meta_append_plan *a=malloc(sizeof(*a)),*b=malloc(sizeof(*b));assert(a&&b);
+ struct efs_opid_req q=identity(1,0),foreign=identity(1,0);foreign.id.client_uuid[0]=43;
+ struct efs_txid t={{241}};unsigned retired=9;
+ assert(efs_meta_capture_append(kv,ino,8,&foreign,decision,kv,a)==EFS_OK && a->offset==200);
+ assert(efs_meta_execute_append(a,&t,&ops,kv)==EFS_OK);
+ /* Refused with the distinct code; nothing is stored for the identity. */
+ assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,b)==EFS_ERR_FOREIGN_OPEN);
+ assert(efs_meta_append_result(kv,ino,8,&q,&off)==EFS_ERR_NOT_FOUND);
+ assert(efs_meta_apply_append_state(kv,ino,&wm,NULL,&open)==EFS_OK && wm==208 && open==1);
+ /* The other mount closes; a copy of q is planned from the free file... */
+ t.bytes[1]=1;assert(efs_meta_finish_append(kv,ino,200,EFS_META_APPEND_COMPLETED,&t,&ops,kv)==EFS_OK);
+ assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,b)==EFS_OK && b->offset==208);
+ /* ...the client fences the identity before moving on... */
+ t.bytes[1]=2;assert(efs_meta_abandon_append(kv,ino,8,&q,&t,&ops,kv,&retired)==EFS_OK && !retired);
+ /* ...so the planned copy cannot apply and a later one is STALE. */
+ t.bytes[1]=3;assert(efs_meta_execute_append(b,&t,&ops,kv)!=EFS_OK);
+ assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,b)==EFS_ERR_STALE);
+ assert(efs_meta_append_result(kv,ino,8,&q,&off)==EFS_ERR_STALE);
+ assert(efs_meta_apply_append_state(kv,ino,&wm,NULL,&open)==EFS_OK && wm==208 && !open);
+ /* The next identity allocates exactly once. */
+ q=identity(2,0);
+ assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,b)==EFS_OK && b->offset==208);
+ t.bytes[1]=4;assert(efs_meta_execute_append(b,&t,&ops,kv)==EFS_OK);
+ assert(efs_meta_apply_append_state(kv,ino,&wm,NULL,&open)==EFS_OK && wm==216 && open==1);
+ assert(efs_meta_apply_check(kv)==EFS_OK);
+ free(a);free(b);efs_kv_mem_free(kv);
+}
 int main(int argc,char **argv)
-{if(argc==2&&!strcmp(argv[1],"k114")){k114_append_identity();puts("append transaction: K114 identity sent twice, three orders PASS");return 0;}k114_append_identity();atomic_owner_guard();atomic_completion(0);atomic_completion(1);bounded_completed_bursts(0);bounded_completed_bursts(1);atomic_reservation(0);atomic_reservation(1);caught_up(20000,0);caught_up(20000,1);caught_up(EFS_META_APPEND_CATCHUP_MAX,1);completion_batch_gaps();for(int cold=0;cold<2;cold++)for(int owned=0;owned<2;owned++)for(int reverse=0;reverse<2;reverse++)completion_batch(cold,owned,reverse,0);for(int cold=0;cold<2;cold++)completion_batch(cold,1,1,1);for(unsigned v=0;v<3;v++){receipt_capture_race(v,0);receipt_capture_race(v,1);}session_owned_completion(0);session_owned_completion(1);retired_append_receipts(0);retired_append_receipts(1);session_owned_append(0);session_owned_append(1);fenced_completion();lagging_lanes();unit();bounds_and_pending();completion();close_completion();recovery(0);recovery(1);puts("append transaction: fixed EOF, exact lane/inode guards, conflict abort, lost COMMIT and partial resolution recovery PASS");return 0;}
+{if(argc==2&&!strcmp(argv[1],"k114")){k114_append_identity();puts("append transaction: K114 identity sent twice, three orders PASS");return 0;}k114_append_identity();k137_foreign_open_fence();atomic_owner_guard();atomic_completion(0);atomic_completion(1);bounded_completed_bursts(0);bounded_completed_bursts(1);atomic_reservation(0);atomic_reservation(1);caught_up(20000,0);caught_up(20000,1);caught_up(EFS_META_APPEND_CATCHUP_MAX,1);completion_batch_gaps();for(int cold=0;cold<2;cold++)for(int owned=0;owned<2;owned++)for(int reverse=0;reverse<2;reverse++)completion_batch(cold,owned,reverse,0);for(int cold=0;cold<2;cold++)completion_batch(cold,1,1,1);for(unsigned v=0;v<3;v++){receipt_capture_race(v,0);receipt_capture_race(v,1);}session_owned_completion(0);session_owned_completion(1);retired_append_receipts(0);retired_append_receipts(1);session_owned_append(0);session_owned_append(1);fenced_completion();lagging_lanes();unit();bounds_and_pending();completion();close_completion();recovery(0);recovery(1);puts("append transaction: fixed EOF, exact lane/inode guards, conflict abort, lost COMMIT and partial resolution recovery PASS");return 0;}

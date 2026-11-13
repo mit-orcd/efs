@@ -344,11 +344,13 @@ static int append_identity_begin(efs_ino_t ino, struct efs_opid_req *q, int *hel
  * backstop; the identity is still released (its later ACK forbids any new
  * allocation under it). */
 #define EFS_APPEND_ABANDON_MS 10000u
-static void append_abandon_identity(efs_ino_t ino, uint64_t len,
-                                    const struct efs_opid_req *q)
+static int append_abandon_identity(efs_ino_t ino, uint64_t len,
+                                   const struct efs_opid_req *q, int bounded)
 {
     uint64_t saved = efs_client_rpc_deadline_ms();
     uint64_t until = stats_now_ms() + EFS_APPEND_ABANDON_MS;
+    /* K137 fence for a released identity stays inside the caller's budget. */
+    if (bounded && saved && saved < until) until = saved;
     efs_client_rpc_set_deadline_ms(until);
     unsigned delay_us = 2000;
     int rc = EFS_ERR_BUSY, retired = 0;
@@ -366,6 +368,7 @@ static void append_abandon_identity(efs_ino_t ino, uint64_t len,
             (unsigned long long)ino, (unsigned long long)q->id.seq,
             (unsigned long long)len, rc, retired);
     fflush(stderr);
+    return rc == EFS_OK;
 }
 
 /* Cross-client append: reserve the region at the metadata owner so two
@@ -400,6 +403,29 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
                                                &ns, &start);
             if (rc == EFS_OK && ns >= len)
                 break;
+            if (rc == EFS_ERR_FOREIGN_OPEN) {
+                /* K137: another mount's OPEN reservation. Nothing was
+                 * allocated under q. Fence it (the abandon retires a late
+                 * copy), then wait holding no identity so the window is not
+                 * pinned by waiters. If the fence cannot be delivered the
+                 * identity is kept and this is an ordinary BUSY. */
+                if (held) { pthread_mutex_unlock(append_mu(ino)); held = 0; }
+                if (append_abandon_identity(ino, len, &q, 1)) {
+                    efs_client_append_end(slot); slot = -1; sent = 0;
+                    if (wb_lock_budget(append_mu(ino)) != EFS_OK) { rc = EFS_ERR_BUSY; break; }
+                    held = 1;
+                    int wr = append_retry_wait(ino, (unsigned)delay_us, &held);
+                    if (wr != EFS_OK) { rc = wr; break; }
+                    if (delay_us < 50000) delay_us *= 2;
+                    slot = append_identity_begin(ino, &q, &held);
+                    if (slot < 0) { rc = EFS_ERR_BUSY; break; }
+                    seq = q.id.seq;
+                    continue;
+                }
+                if (wb_lock_budget(append_mu(ino)) != EFS_OK) { rc = EFS_ERR_BUSY; break; }
+                held = 1;
+                rc = EFS_ERR_BUSY;
+            }
             if (rc != EFS_ERR_BUSY) {
                 fprintf(stderr,
                         "append_rsv ino=%llu len=%llu rc=%d ns=%llu start=%llu\n",
@@ -418,9 +444,9 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
         !efs_client_session_fenced()) {
         /* Never wait for the abandon while owning the append stripe. */
         if (held) { pthread_mutex_unlock(append_mu(ino)); held = 0; }
-        append_abandon_identity(ino, len, &q);
+        append_abandon_identity(ino, len, &q, 0);
     }
-    efs_client_append_end(slot);
+    if (slot >= 0) efs_client_append_end(slot);
     /* Never fall back to an unreserved local end: under 9-way that
      * overlapped another process's reservation and dropped ~40 lines.
      * Do not clamp to local_end either — that overwrites a peer's

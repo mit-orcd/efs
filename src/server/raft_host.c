@@ -7025,6 +7025,8 @@ static uint8_t rc_to_inode_status(int rc)
         return EFS_INODE_RPC_FENCED;
     if (rc == EFS_ERR_UNREGISTERED)
         return EFS_INODE_RPC_UNREGISTERED;
+    if (rc == EFS_ERR_FOREIGN_OPEN)
+        return EFS_INODE_RPC_FOREIGN_OPEN;
     return EFS_INODE_RPC_ERROR;
 }
 

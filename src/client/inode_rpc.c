@@ -255,6 +255,7 @@ static int rpc_status_to_efs(uint8_t st)
         efs_client_session_fence(EFS_ERR_FENCED);
         return EFS_ERR_FENCED;
     case EFS_INODE_RPC_UNREGISTERED: return EFS_ERR_UNREGISTERED;
+    case EFS_INODE_RPC_FOREIGN_OPEN: return EFS_ERR_FOREIGN_OPEN;
     case EFS_INODE_RPC_SYMLINK:
     case EFS_INODE_RPC_DEEP:        return EFS_ERR_PROTO;
     default:                        return EFS_ERR_IO;

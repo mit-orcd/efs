@@ -735,7 +735,7 @@ int efs_meta_capture_append(struct efs_kv *kv, efs_ino_t ino, uint64_t len,
     if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND) return rc;
     if (cur.nopen) {
         rc = append_foreign_open(kv, ino, row.generation, q->id.client_uuid);
-        if (rc) return rc > 0 ? EFS_ERR_BUSY : rc;
+        if (rc) return rc > 0 ? EFS_ERR_FOREIGN_OPEN : rc;
     }
     if (!cur.nopen) {
         /* A bounded completed page below inode base_size can survive a new

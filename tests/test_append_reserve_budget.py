@@ -18,6 +18,7 @@ code=r'''
 #define EFS_ERR_BUSY -1
 #define EFS_ERR_IO -2
 #define EFS_ERR_FENCED -27
+#define EFS_ERR_FOREIGN_OPEN -30
 #define EFS_CHUNK_SIZE 131072
 typedef uint64_t efs_ino_t;
 struct efs_opid_req {struct {uint64_t seq;} id;};
@@ -34,14 +35,15 @@ static uint64_t cached_size;
 static int flush_calls,flush_rc,clear_publish_on_sleep;
 static uint64_t now,deadline;static unsigned calls,begins,ends,sleeps,last_sleep;
 static int accept_after,rpc_expires,contend,begin_failure,begin_release_after,extent_failure,other_held;
-static int rpc_fail,fenced;static unsigned abandons;
+static int rpc_fail,fenced,foreign_calls,abandon_ok=1,inflight;static unsigned abandons,bounded_abandons;
 static int efs_client_session_fenced(void) {return fenced;}
 /* K15/W64: abandon runs after a sent attempt failed, before the identity is
  * released, never while this thread owns the append stripe. */
-static void append_abandon_identity(efs_ino_t ino,uint64_t len,const struct efs_opid_req *q) {
- (void)ino;assert(len==8 && q->id.seq==42 && !ends);
+static int append_abandon_identity(efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,int bounded) {
+ (void)ino;assert(len==8 && q->id.seq==42 && begins==ends+1);
  if(!other_held){assert(!pthread_mutex_trylock(&stripe));pthread_mutex_unlock(&stripe);}
- abandons++;
+ abandons++;if(bounded)bounded_abandons++;
+ return abandon_ok;
 }
 static pthread_mutex_t *append_mu(efs_ino_t ino) {(void)ino;return &stripe;}
 static uint64_t stats_now_ms(void) {return now;}
@@ -50,6 +52,7 @@ static int efs_client_rpc_past_deadline(void) {return deadline && now>=deadline;
 static void usleep(unsigned micros) {
  if(other_held)assert(pthread_mutex_trylock(&stripe)==EBUSY);
  else {assert(!pthread_mutex_trylock(&stripe));pthread_mutex_unlock(&stripe);}
+ if(foreign_calls&&abandon_ok)assert(!inflight);
  sleeps++;last_sleep=micros;now+=(micros+999)/1000;
  if(clear_publish_on_sleep){open_ref.append_publishing=0;clear_publish_on_sleep=0;}
  if(contend) {assert(!pthread_mutex_lock(&stripe));contend=0;other_held=1;}
@@ -61,13 +64,14 @@ static int efs_client_append_begin(struct efs_opid_req *q) {
   if(begin_release_after && begins>=(unsigned)begin_release_after)begin_failure=0;
   else {q->id.seq=0;if(begin_release_after)now+=600;return -1;}
  }
- return 7;
+ inflight++;assert(inflight<=1);return 7;
 }
-static void efs_client_append_end(int slot) {assert(slot==7);ends++;}
+static void efs_client_append_end(int slot) {assert(slot==7);ends++;inflight--;}
 
 static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,uint64_t *end,uint64_t *start) {
  (void)export;(void)ino;assert(q->id.seq==42);calls++;
  if(rpc_expires)now=deadline;
+ if(foreign_calls&&calls<=(unsigned)foreign_calls)return EFS_ERR_FOREIGN_OPEN;
  if(rpc_fail)return rpc_fail;
  if(accept_after && calls==(unsigned)accept_after){*start=100;*end=100+len;return EFS_OK;}
  return EFS_ERR_BUSY;
@@ -85,7 +89,7 @@ static int efs_append_flush_report(void *fi,efs_ino_t ino) {(void)fi;(void)ino;f
 static void reset(void) {
  now=1000;deadline=1100;calls=begins=ends=sleeps=last_sleep=0;
  accept_after=rpc_expires=contend=begin_failure=begin_release_after=extent_failure=other_held=0;
- rpc_fail=fenced=0;abandons=0;
+ rpc_fail=fenced=foreign_calls=inflight=0;abandon_ok=1;abandons=bounded_abandons=0;
  cached_size=flush_calls=flush_rc=clear_publish_on_sleep=0;open_ref=(struct efs_open_ref){.ino=1};
  assert(!pthread_mutex_lock(&stripe));
 }
@@ -131,6 +135,18 @@ int main(void) {
  assert(append_publish_burst(1)==EFS_OK && flush_calls==1 && !open_ref.append_publishing && open_ref.append_handoff_ms==1100);free_stripe();
  reset();pthread_mutex_unlock(&stripe);open_ref.append_burst=32;flush_rc=EFS_ERR_IO;
  assert(append_publish_burst(1)==EFS_ERR_IO && flush_calls==1 && !open_ref.append_publishing && !open_ref.append_handoff_ms);free_stripe();
+ /* K137: the distinct foreign-OPEN status fences the identity, frees the slot
+  * for the wait and takes a new one; the next attempt then succeeds. */
+ reset();deadline=100000;foreign_calls=3;accept_after=4;
+ assert(!append_reserve_offset(1,8,&off) && off==100 && calls==4 && begins==4 && ends==4 && abandons==3 && bounded_abandons==3 && !inflight);
+ assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
+ /* The fence is not delivered: keep the identity (no new begin) and retry. */
+ reset();deadline=100000;foreign_calls=2;abandon_ok=0;accept_after=3;
+ assert(!append_reserve_offset(1,8,&off) && calls==3 && begins==1 && ends==1 && abandons==2);
+ assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
+ /* Budget expiry while waiting without an identity: nothing left to end. */
+ reset();deadline=1003;foreign_calls=1000;
+ assert(append_reserve_offset(1,8,&off)==-EIO && begins==ends && !inflight);
  return 0;
 }
 '''

@@ -1169,6 +1169,10 @@ struct efs_msg_query_stats_reply {
  * retries under the same identity (a lost txn race); this one needs a new
  * look at the victim first. */
 #define EFS_INODE_RPC_MOVED     16
+/* K137: an append reserve met another mount's OPEN reservation. Nothing was
+ * proposed and no receipt exists. Distinct from BUSY (cleanup, exact-image
+ * conflict), whose identity the caller keeps. */
+#define EFS_INODE_RPC_FOREIGN_OPEN 17
 /* FLOCK-specific terminal verdicts. Keep transient authority/proposal BUSY
  * retryable; never turn an uncontended grant into EAGAIN. High free values. */
 #define EFS_INODE_RPC_LOCK_LIMIT 253
