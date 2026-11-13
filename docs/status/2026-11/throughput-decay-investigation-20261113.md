@@ -1,5 +1,7 @@
 # Within-run rewrite throughput decline: quiet-host follow-up (Nov 13)
 
+**Quiet nuc follow-up:** the home-NVMe run now reproduces 22.5→7.7 ops/s without competing investigation; see [comparison and durability-path attribution](throughput-decay-nuc-comparison-20261113.md). The fstor007 result below remains valid for its configuration.
+
 ## Verdict and scope
 
 **NOT REPRODUCED on fstor007; original cause INCONCLUSIVE.** Two fresh-store runs were authorized after the initial screening (results below). Linked finding: [K133 investigation, section 4](k133-store-growth-20261113.md#4-the-throughput-fall). No new defect or K-row closure claim. No product change, diagnostic product diff, merge or push. Tech lead review is required before any product fix. Initial intel2/amd screening found other investigation workloads. The user then authorized node9900, node9901 and fstor007; fstor007 was selected after all-user process/mount/port/resource screening. No repeat-until-green attempt: one baseline and one planned fresh-store repeat, no attribution run because no decline repeated.
