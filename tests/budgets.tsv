@@ -609,6 +609,7 @@ python3 tests/test_txn_apply_exact.py	30	1	fast suite, 30 s ceiling	test	server/
 ./tests/test_shared_primitives	30	1	fast suite, 30 s ceiling	test	client/client_internal	Golden bytes, unaligned input and exact-size refusal for shared codecs
 python3 tests/test_txn_apply_retry.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.txn	Exercise the host's actual apply-return policy, including business verdicts
 python3 tests/test_txn_batch_apply.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.txn	K29: a TXN_BATCH entry applies exactly as its commands would one by one
+python3 tests/test_txn_batch_mixed.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.txn	K128: a TXN_BATCH PREPARE entry with guard and exclusive images: one refusal does not refuse the entry, ABORT plus RESOLVE cleans it
 python3 tests/test_publication_persistence.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.txn	Production publication errors and WAL failures cannot advance checkpoints
 python3 tests/test_follower_read_redirect.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.read_index	A stale follower may redirect only after an authoritative remote read
 python3 tests/test_query_snapshot_failover.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Actual query RPC and dual-host picker: exclude failed hints, retain page affinity

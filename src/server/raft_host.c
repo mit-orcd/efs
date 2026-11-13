@@ -19842,8 +19842,12 @@ static int host_regular_mtime(struct efs_raft_host *h, efs_ino_t ino,
     /* K128: a lane whose publication moved after the capture refuses its
      * PREPARE with STALE, nothing is committed, and the client does not retry
      * a SETATTR on STALE (it became EIO). Same as the APPEND path: the
-     * conflict is retryable, so BUSY, and the client's BUSY retry re-captures
-     * inside the caller's deadline (EBUSY at the deadline). */
+     * conflict is retryable, so BUSY. The client re-captures on BUSY: 8 outer
+     * rounds (inode_rpc.c SETATTR loop, which stops early only when the
+     * thread-local caller deadline is past, checked between rounds), each
+     * round an rpc_send_recv_shard with deadline_ms = 0, so 16 attempts that
+     * end at the attempt cap and not at a deadline. With STALE forced on every
+     * call the caller gets EBUSY after 76.7 s (K128 page). */
     return rc == EFS_ERR_STALE ? EFS_ERR_BUSY : rc;
 }
 

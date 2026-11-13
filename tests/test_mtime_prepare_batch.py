@@ -16,7 +16,8 @@ split over both groups (N = 66 is the most a file can have: owner, inode and 64 
 Negative controls: EFS_MTIME_BATCH_PER_IMAGE=1 (one proposal and wait per image) must fail the entry count;
 EFS_MTIME_NO_ABORT=1 (a COMMIT goes ahead after a refused member) must fail the abort case;
 EFS_MTIME_OWNER_EXCL=1 (owner row exclusive again) and EFS_MTIME_OWNER_SKIP=1 (owner row left out of the batch)
-must fail the owner-guard case."""
+must fail the owner-guard case; EFS_MTIME_STALE_UNMAPPED=1 (the STALE-to-BUSY return dead-coded, text kept) must fail the
+host_regular_mtime case, which calls the real function with a stubbed executor that returns STALE."""
 from pathlib import Path
 import os,shlex,subprocess,tempfile
 import csrc
@@ -30,7 +31,8 @@ ba=s.index('#define HOST_TXN_BATCH_BYTES');bb=s.index('static int host_txn_commi
 builder=s[ba:bb]
 oa=s.index('static int host_owner_row_unchanged(');owner=s[oa:s.index('\n}',oa)+2]
 ma=s.index('struct host_mtime_ctx {');mb=s.index('static int host_regular_mtime(',ma)
-mtime=owner+'\n'+s[ma:mb]
+me=s.index('\n}',mb)+2
+mtime=owner+'\n'+s[ma:me]
 if os.environ.get('EFS_MTIME_BATCH_PER_IMAGE')=='1':
  a=mtime.index('static int host_mtime_prepare(');b=mtime.index('\n}',a)+2
  mtime=mtime[:a]+'''static int host_mtime_prepare(void *user,const struct efs_txid *t,
@@ -43,12 +45,32 @@ if os.environ.get('EFS_MTIME_BATCH_PER_IMAGE')=='1':
 }'''+mtime[b:]
 if os.environ.get('EFS_MTIME_NO_ABORT')=='1':
  mtime=mtime.replace('if (decision == EFS_TXN_COMMIT && prepared != EFS_OK) {','if (0) {')
+if os.environ.get('EFS_MTIME_STALE_UNMAPPED')=='1':
+ assert 'return rc == EFS_ERR_STALE ? EFS_ERR_BUSY : rc;' in mtime
+ mtime=mtime.replace('return rc == EFS_ERR_STALE ? EFS_ERR_BUSY : rc;','if (0) return rc == EFS_ERR_STALE ? EFS_ERR_BUSY : rc;\n    return rc;')
 if os.environ.get('EFS_MTIME_OWNER_EXCL')=='1':
  assert 'if (host_owner_row_unchanged(image->key, image->klen,' in mtime
  mtime=mtime.replace('if (host_owner_row_unchanged(image->key, image->klen,','if (0 && host_owner_row_unchanged(image->key, image->klen,',1)
 if os.environ.get('EFS_MTIME_OWNER_SKIP')=='1':
  assert 'int kind = EFS_TXN_EXCL_VALUE, rc;' in mtime
  mtime=mtime.replace('int kind = EFS_TXN_EXCL_VALUE, rc;','int kind = EFS_TXN_EXCL_VALUE, rc;\n    if (host_owner_row_unchanged(image->key, image->klen, EFS_TXN_PUT, image->expected, image->expected_len, image->value, image->new_len)) return EFS_OK;',1)
+rstubs=r'''typedef uint64_t efs_ino_t;
+struct efs_opid {int x;};
+struct efs_kv {int x;};
+struct efs_meta_utimens {uint32_t mask;uint64_t mtime,atime;};
+struct efs_meta_mtime_plan {int x;};
+typedef int (*efs_txn_coord_fn)(void);
+static int host_txn_coord(void){return 0;}
+static int exec_rc,exec_calls,capture_rc,read_rc;
+static uint64_t now_ns(void){return 1;}
+static void host_need_both(uint8_t *g){g[0]=0;g[1]=2;}
+static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint){(void)h;(void)g;(void)hint;return read_rc;}
+static void fill_txid(struct efs_raft_host *h,struct efs_txid *t){(void)h;t->id=19;}
+static int efs_meta_capture_mtime(struct efs_kv *kv,efs_ino_t ino,uint64_t now,uint32_t mask,uint64_t mtime,uint64_t atime,efs_txn_coord_fn coord,void *ctx,struct efs_meta_mtime_plan *out){
+ (void)kv;(void)ino;(void)now;(void)mask;(void)mtime;(void)atime;(void)coord;(void)ctx;(void)out;return capture_rc;}
+static int efs_meta_execute_mtime_owned(struct efs_kv *kv,const struct efs_meta_mtime_plan *plan,const struct efs_opid *id,const struct efs_txid *t,const struct efs_meta_mtime_ops *ops,void *ctx){
+ (void)kv;(void)plan;(void)id;(void)t;(void)ops;(void)ctx;exec_calls++;return exec_rc;}
+'''
 code=r'''
 #include <stdint.h>
 #include "efs/meta_cmd.h"
@@ -144,7 +166,7 @@ static unsigned efs_raft_voters(const struct efs_raft *r){return r->voters;}
 static int efs_raft_disk_sync_hold(struct efs_raft_disk *d){d->depth++;return 0;}
 static int host_report_release(struct efs_raft_host *h,int held){assert(held&&h->disk->depth==1);h->disk->depth--;return 0;}
 static int host_propose_mode(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t n,uint64_t *idx,uint64_t *term,int *hint,int local){assert(local);return host_propose(h,group,cmd,n,idx,term,hint);}
-'''+cohort+'\n'+builder+'\n'+function('host_prep_raw_pack')+'\n'+function('host_prep_raw')+'\n'+function('host_wait_refs')+'\n'+mtime+r'''
+'''+cohort+'\n'+builder+'\n'+function('host_prep_raw_pack')+'\n'+function('host_prep_raw')+'\n'+function('host_wait_refs')+'\n'+rstubs+'\n'+mtime+r'''
 
 static struct efs_raft_disk disk;
 static struct efs_raft_host host={.mu=PTHREAD_MUTEX_INITIALIZER,.disk=&disk,.r={{.role=EFS_RAFT_LEADER,.voters=7},{0},{.role=EFS_RAFT_LEADER,.voters=7}}};
@@ -246,6 +268,17 @@ int main(void) {
  reset(&c);{struct efs_meta_mtime_image im=image;im.key[2]=EFS_KV_KIND_SESS_LOCAL;im.expected[0]=5;im.value[0]=6;assert(!ops.prepare(&c,&tx,&parts,&im));}
  assert(!ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)&&!guards_packed&&images==1);
  host_txn_batch_drop(&c.batch);
+
+ /* host_regular_mtime itself: a refused member (the executor returns STALE) is BUSY to the caller, never EIO */
+ {struct efs_meta_utimens u={0,0,0};struct efs_opid id={0};int h2=-1;
+  exec_rc=EFS_ERR_STALE;exec_calls=0;capture_rc=read_rc=0;
+  assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_ERR_BUSY&&exec_calls==1);
+  exec_rc=EFS_OK;assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_OK);
+  exec_rc=EFS_ERR_IO;assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_ERR_IO);
+  exec_rc=EFS_ERR_BUSY;assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_ERR_BUSY);
+  exec_rc=EFS_OK;capture_rc=EFS_ERR_STALE;exec_calls=0;   /* a capture that is stale is not an executed transaction */
+  assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_ERR_BUSY&&!exec_calls);
+ }
  puts("utimens PREPARE batch: same commands as one-per-image, one entry and one wait per group, owner row is a guard inside the batch, STALE in a batch ends in a durable ABORT, ABORT proposes nothing PASS");
  return 0;
 }
@@ -256,5 +289,4 @@ with tempfile.TemporaryDirectory(prefix='efs-mtime-prepares-') as td:
  subprocess.run([str(binary)],check=True,timeout=30)
 a=s.index('static int host_regular_mtime(');b=s.index('\n}',a);body=s[a:b]
 assert 'host_mtime_prepare, host_mtime_decide, host_mtime_resolve' in body
-assert 'return rc == EFS_ERR_STALE ? EFS_ERR_BUSY : rc;' in body
 assert 'host_txn_batch_drop(&ctx.batch)' in body

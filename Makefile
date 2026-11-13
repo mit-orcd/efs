@@ -840,6 +840,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_shared_primitives
 	python3 tests/test_txn_apply_retry.py
 	python3 tests/test_txn_batch_apply.py
+	python3 tests/test_txn_batch_mixed.py
 	python3 tests/test_publication_persistence.py
 	python3 tests/test_follower_read_redirect.py
 	python3 tests/test_query_snapshot_failover.py
