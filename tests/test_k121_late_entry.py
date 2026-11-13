@@ -11,12 +11,15 @@ lasts while its file exists):
             guarded DECIDE of the transaction path) is proposed: only the apply's compare of the capture can refuse it.
 The unlink has two paths: `single` (one guarded entry) and `txn` (a transaction whose verdict is the guarded DECIDE;
 forced by EFS_FAULT_UNLINK_TXN_FILE).
-One scenario = one op at one point (and one path): two 200000-byte files are written and closed; the truncate to 50000
-(or the unlink) of both is held; both callers get their error at the 8 s deadline; then the caller writes and fsyncs
-(file `own`: 4096 bytes inside chunk 0, a lane of the inode's group, size unchanged; file `other`: 60000 bytes at 200000,
-chunk 1, a lane of the other group, size 260000); the hold is released; both files are read through the other mount.
-RESULT A (the defect, reviewer's run): a file is cut to 50000 (or unlinked). RESULT B: size and bytes are as
-acknowledged, for both files. Exit 1 on A.
+One scenario = one op at one point (and one path): three 200000-byte files are written and closed; the truncate to 50000
+(or the unlink) of all three is held; the callers get their error at the 8 s deadline; then the caller changes each file
+and fsyncs (file `own`: 4096 bytes inside chunk 0, a lane of the inode's group, size unchanged; file `other`: 60000 bytes
+at 200000, chunk 1, a lane of the other group, size 260000; file `row`: a chmod, which moves the inode row and no lane);
+the hold is released; the files are read through the other mount. (`row` only at `captured` and `propose`: a chmod moves
+no part of the caller's tuple, so a handler that reads after it applies the truncate by design.)
+RESULT A (the defect, reviewer's run): a file is cut to 50000 (or unlinked). RESULT B: size, bytes and mode are as
+acknowledged, for all three. Exit 1 on A. The three kinds reach three different refusals: `other` the pin on the other
+group's lane, `own` the compare of the own-group lane seqs, `row` the compare of the inode row bytes.
 Arguments: `<op> <point> [single|txn]` for one scenario; with none, the nine scenarios (truncate x3 points, unlink x3 points
 x2 paths) in one cluster. On devel (no capture) with the same hooks at the equivalent points the truncate cut the file at
 `captured` and `propose` (4 of 4) and the single unlink removed it at `captured` and `propose` (3 of 3)."""
@@ -40,6 +43,8 @@ def scenario(m, chk, work, op, point, mode):
     force = work / 'force_txn'
     tag = f'{op}-{point}-{mode}'
     names = {'own': f'{tag}-own', 'other': f'{tag}-other'}
+    if point != 'before':   # a chmod moves no part of the caller's tuple: a handler that reads after it applies, by design
+        names['row'] = f'{tag}-row'
     for n in names.values():
         (m.path / n).write_bytes(b'A' * SIZE)
     if mode == 'txn':
@@ -71,18 +76,22 @@ def scenario(m, chk, work, op, point, mode):
             h.write(b'B' * ln)
             h.flush()
             os.fsync(h.fileno())
+    if 'row' in names:
+        os.chmod(m.path / names['row'], 0o600)
     gate.unlink()
     force.unlink(missing_ok=True)
     time.sleep(3)
     good = True
-    for kind, at, ln in (('own', OWN_AT, OWN_LEN), ('other', OTHER_AT, OTHER_LEN)):
-        want = SIZE if kind == 'own' else OTHER_AT + OTHER_LEN
+    for kind, at, ln in [x for x in (('own', OWN_AT, OWN_LEN), ('other', OTHER_AT, OTHER_LEN), ('row', 0, 0)) if x[0] in names]:
+        want = OTHER_AT + OTHER_LEN if kind == 'other' else SIZE
         try:
             sizes = ((m.path / names[kind]).stat().st_size, (chk.path / names[kind]).stat().st_size)
             data = (chk.path / names[kind]).read_bytes()
+            mode = (chk.path / names[kind]).stat().st_mode & 0o777
         except FileNotFoundError:
-            sizes, data = ('unlinked', 'unlinked'), b''
-        ok = sizes == (want, want) and data[at:at + ln] == b'B' * ln
+            sizes, data, mode = ('unlinked', 'unlinked'), b'', 0
+        ok = sizes == (want, want) and data[at:at + ln] == (b'B' * ln if ln else data[at:at + ln]) and \
+            (kind != 'row' or mode == 0o600)
         good = good and ok
         print(f'{op}/{point}/{mode}/{kind}: caller {errs[kind]}; sizes after release {sizes}, want {want}: '
               f'{"RESULT B" if ok else "RESULT A: acknowledged bytes cut"}', flush=True)
