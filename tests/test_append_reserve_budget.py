@@ -26,7 +26,8 @@ struct test_export {uint32_t chunk_size;};
 static struct {struct test_export export;uint32_t export_id;pthread_mutex_t idx_mu;} g_client={.idx_mu=PTHREAD_MUTEX_INITIALIZER};
 static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_open_mu=PTHREAD_MUTEX_INITIALIZER;
-struct efs_open_ref {efs_ino_t ino;uint32_t append_burst;uint64_t append_burst_ms,append_handoff_ms;int append_publishing;struct efs_open_ref *next;};
+struct efs_open_ref {efs_ino_t ino;uint32_t append_burst;uint64_t append_burst_ms,append_handoff_ms,append_last_ms;int append_publishing;int alisted;struct efs_open_ref *next;};
+static void append_list_push(struct efs_open_ref *r){r->alisted=1;}
 static struct efs_open_ref open_ref={.ino=1},*g_open_refs=&open_ref;
 static struct efs_open_ref *open_ref_find(efs_ino_t ino){for(struct efs_open_ref *r=g_open_refs;r;r=r->next)if(r->ino==ino)return r;return NULL;}
 static uint64_t cached_size;

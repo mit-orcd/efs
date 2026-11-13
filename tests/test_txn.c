@@ -1102,6 +1102,45 @@ static int copy_record(void *user, const uint8_t *key, uint32_t kl,
     return copy->rc != EFS_OK;
 }
 
+static void test_guard_value_prepare(void)
+{
+    /* K129 round 3: a shared exact-value guard. Many transactions hold it at
+     * once (a session's appends and REPORT retires), a differing row is STALE,
+     * an exclusive intent excludes it and it excludes an exclusive prepare. */
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txid a, b, c, f;
+    struct efs_txn_parts p = two(1, 2);
+    uint8_t key[EFS_KV_KEY_MAX], row[16] = {1, 2, 3, 4}, other[16] = {9}, wire[4 + 16];
+    uint32_t kl = 0;
+    tid(&a, 70); tid(&b, 71); tid(&c, 72); tid(&f, 73);
+    CHECK(efs_kv_key_lane(1, 5151, 1, 0, key, &kl) == EFS_OK, "guard value key");
+    CHECK(efs_kv_put(kv, key, kl, row, sizeof(row)) == EFS_OK, "guard value row");
+    CHECK(efs_txn_prepare_guard_value(kv, &a, &p, key, kl, other, sizeof(other)) == EFS_ERR_STALE,
+          "guard value: a different row is STALE");
+    CHECK(efs_txn_prepare_guard_value(kv, &a, &p, key, kl, row, sizeof(row)) == EFS_OK,
+          "guard value: first holder");
+    CHECK(efs_txn_prepare_guard_value(kv, &b, &p, key, kl, row, sizeof(row)) == EFS_OK,
+          "guard value: second holder at the same time");
+    wire[0] = wire[1] = wire[2] = 0; wire[3] = sizeof(row); memcpy(wire + 4, row, sizeof(row));
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_GUARD_VALUE, &c, &p, key, kl, wire, sizeof(wire)) == EFS_OK,
+          "guard value: third holder through the wire kind");
+    CHECK(efs_txn_prepare_excl_value(kv, &f, &p, key, kl, row, sizeof(row), EFS_TXN_PUT, row,
+              sizeof(row)) == EFS_ERR_BUSY, "guard value: a fence waits for the holders");
+    CHECK(efs_txn_decide(kv, efs_txn_coordinator(&a, &p), &a, EFS_TXN_COMMIT) == EFS_OK &&
+              efs_txn_resolve(kv, &a, 1, EFS_TXN_COMMIT) == EFS_OK, "first holder commits");
+    CHECK(efs_txn_prepare_excl_value(kv, &f, &p, key, kl, row, sizeof(row), EFS_TXN_PUT, row,
+              sizeof(row)) == EFS_ERR_BUSY, "guard value: still held by the others");
+    CHECK(efs_txn_decide(kv, efs_txn_coordinator(&b, &p), &b, EFS_TXN_ABORT) == EFS_OK &&
+              efs_txn_resolve(kv, &b, 1, EFS_TXN_ABORT) == EFS_OK &&
+              efs_txn_decide(kv, efs_txn_coordinator(&c, &p), &c, EFS_TXN_COMMIT) == EFS_OK &&
+              efs_txn_resolve(kv, &c, 1, EFS_TXN_COMMIT) == EFS_OK, "other holders end");
+    CHECK(efs_txn_prepare_excl_value(kv, &f, &p, key, kl, row, sizeof(row), EFS_TXN_PUT, row,
+              sizeof(row)) == EFS_OK, "guard value: a fence passes once every holder ended");
+    CHECK(efs_txn_prepare_guard_value(kv, &a, &p, key, kl, row, sizeof(row)) == EFS_ERR_BUSY,
+          "guard value: refused while an exclusive intent stands");
+    efs_kv_mem_free(kv);
+}
+
 static void test_full_fence_transaction(void)
 {
     enum { AUTHORITIES = EFS_TXN_MAX_PART + 1, KEYS = AUTHORITIES * 2 };
@@ -1397,6 +1436,7 @@ int main(int argc, char **argv)
     RUN(test_atomic_prepare_triple_bounds);
     RUN(test_full_fence_transaction);
     RUN(test_exact_value_prepare);
+    RUN(test_guard_value_prepare);
     RUN(test_exact_prepare_bounds);
     RUN(test_extended_guard_reduce_envelopes);
     RUN(test_opid_reduce);

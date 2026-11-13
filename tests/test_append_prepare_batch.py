@@ -15,7 +15,7 @@ root=Path(__file__).resolve().parents[1]
 s=csrc.module('raft_host')
 def function(name):
  a=s.index('static int '+name+'(');return s[a:s.index('\n}',a)+2]
-start=s.index('static int host_append_prepare_ref(')
+start=s.index('static int host_append_image_payload(')
 end=s.index('static int host_append_authority(',start)
 helpers=s[start:end]
 ca=s.index('#define HOST_CMD_COHORT_MAX');cb=s.index('/* DECIDE COMMIT at the coordinator',ca)
@@ -57,6 +57,11 @@ code=r'''
 #define EFS_KV_KEY_MAX 64
 #define EFS_TXN_MAX_PART 64
 #define EFS_TXN_EXCL_VALUE 7
+#define EFS_TXN_GUARD_VALUE 13
+#define EFS_TXN_PUT 0
+#define EFS_TXN_ABSENT UINT32_MAX
+#define EFS_KV_KIND_SESS_LOCAL 14
+static void wr32be(uint8_t *p,uint32_t v){p[0]=(uint8_t)(v>>24);p[1]=(uint8_t)(v>>16);p[2]=(uint8_t)(v>>8);p[3]=(uint8_t)v;}
 #define EFS_TXN_COMMIT 1
 #define EFS_TXN_ABORT 2
 #define HOST_NGROUPS 2

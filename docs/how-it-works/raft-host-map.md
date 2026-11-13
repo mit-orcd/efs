@@ -294,7 +294,7 @@ State: `host_append_locks[]` (a stripe of mutexes, initialised once under `host_
 
 Entry points: `server_raft_host_append`
 
-Functions: `host_append_close_batched` `host_close_append_step` `host_session_append_step` `host_append_session_admit_covered` `host_append_prepare_ref` `host_append_prepare_pack` `host_append_prepare` `host_append_reserve_prepare` `host_append_reserve_decide` `host_append_reserve_resolve` `host_append_authority` `host_append_execute_atomic` `host_append_atomic_eligible` `host_append_batch_prepare` `host_append_batch_decide` `host_append_batch_resolve` `host_append_execute_batched` `host_append_prune_batched` `host_append_close_prepare` `host_append_transaction` `host_append_abandon` `host_append_primary` `host_append_init` `host_append_owner` `server_raft_host_append` `host_complete_single_append` `host_fault_append_hold`
+Functions: `host_append_close_batched` `host_close_append_step` `host_session_append_step` `host_append_session_admit_covered` `host_append_image_payload` `host_append_prepare_ref` `host_append_prepare_pack` `host_append_prepare` `host_append_reserve_prepare` `host_append_reserve_decide` `host_append_reserve_resolve` `host_append_authority` `host_append_execute_atomic` `host_append_atomic_eligible` `host_append_batch_prepare` `host_append_batch_decide` `host_append_batch_resolve` `host_append_execute_batched` `host_append_prune_batched` `host_append_close_prepare` `host_append_transaction` `host_append_abandon` `host_append_primary` `host_append_init` `host_append_owner` `server_raft_host_append` `host_complete_single_append` `host_fault_append_hold`
 
 Logs: `append-abandon` (host_append_abandon); `raft-host` lines from `host_session_append_step`, `host_fault_append_hold`
 

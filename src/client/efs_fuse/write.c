@@ -159,7 +159,26 @@ static int fuse_unit_begin(efs_ino_t ino, uint64_t offset, size_t size, int appe
     }
 }
 
+static int efs_fuse_write_admitted_run_inner(const char *path, const char *buf, size_t size,
+                          off_t offset, struct fuse_file_info *fi);
+
+/* K129: an O_APPEND write is in flight on the descriptor's row from here to
+ * its return, so the idle publication never runs under a write that holds a
+ * reservation open and waits (efs_open_append_write_begin, open.h). */
 static int efs_fuse_write_admitted_run(const char *path, const char *buf, size_t size,
+                          off_t offset, struct fuse_file_info *fi)
+{
+    efs_ino_t ino = efs_file_ino(fi, 0);
+    int append = ino && fi && (fi->flags & O_APPEND);
+    if (append)
+        efs_open_append_write_begin(ino);
+    int rc = efs_fuse_write_admitted_run_inner(path, buf, size, offset, fi);
+    if (append)
+        efs_open_append_write_end(ino, stats_now_ms());
+    return rc;
+}
+
+static int efs_fuse_write_admitted_run_inner(const char *path, const char *buf, size_t size,
                           off_t offset, struct fuse_file_info *fi)
 {
     (void)path;
@@ -315,7 +334,26 @@ int efs_fuse_write(const char *path, const char *buf, size_t size,
 
 /* write_buf: copy the FUSE receive buffer. Small writes still try an
  * in-place dcache patch; large writes go to the writeback pool. */
+static int efs_fuse_write_buf_admitted_run_inner(const char *path, struct fuse_bufvec *buf,
+                              off_t offset, struct fuse_file_info *fi);
+
+/* K129: an O_APPEND write is in flight on the descriptor's row from here to
+ * its return, so the idle publication never runs under a write that holds a
+ * reservation open and waits (efs_open_append_write_begin, open.h). */
 static int efs_fuse_write_buf_admitted_run(const char *path, struct fuse_bufvec *buf,
+                              off_t offset, struct fuse_file_info *fi)
+{
+    efs_ino_t ino = efs_file_ino(fi, 0);
+    int append = ino && fi && (fi->flags & O_APPEND);
+    if (append)
+        efs_open_append_write_begin(ino);
+    int rc = efs_fuse_write_buf_admitted_run_inner(path, buf, offset, fi);
+    if (append)
+        efs_open_append_write_end(ino, stats_now_ms());
+    return rc;
+}
+
+static int efs_fuse_write_buf_admitted_run_inner(const char *path, struct fuse_bufvec *buf,
                               off_t offset, struct fuse_file_info *fi)
 {
     (void)path;

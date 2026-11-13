@@ -76,6 +76,23 @@
  *       publication: on EFS_OK the burst age restarts at done_ms and a
  *       100 ms handoff window opens for a competing client; on failure
  *       the burst is left full so the next write publishes again.
+ *   efs_open_append_write_begin(ino) / efs_open_append_write_end(ino, now)
+ *       bracket one O_APPEND write (efs_fuse_write*_admitted_run); a row with
+ *       a write in flight is never idle, and the end stamps the row.
+ *   efs_open_append_idle_take(now, pass, *ino)   idle publication (K129):
+ *       1 and the inode of a row whose LAST counted write is at least one
+ *       second old (now > stamp, so a write after `now` never counts as
+ *       idle) with unpublished writes, not being published and not yet
+ *       taken in `pass`; the row is rotated behind the others, not marked.
+ *       Visits only the append-active list, never the table.
+ *   efs_open_append_idle_begin(ino, now)   with the stripe held: 1 when the
+ *       row is still idle as of `now`; it is then marked publishing and its
+ *       burst emptied (later writes, also during the publication, are a new
+ *       burst).
+ *   efs_open_append_idle_done(ino, rc, left, done_ms)   end that
+ *       publication: EFS_OK opens the handoff window; left (bytes still
+ *       unpublished) or rc != EFS_OK re-arms the row for one bound later
+ *       (a failure also makes the next write publish first).
  *   wb_lock_budget(mu)   lock mu within the caller's RPC deadline:
  *       EFS_ERR_BUSY past it, EFS_ERR_IO on a lock error.
  *   efs_fuse_open_ino and efs_fuse_read_ino return a negative errno:
@@ -97,6 +114,11 @@ unsigned efs_open_retained(void);
 uint64_t efs_open_append_handoff(efs_ino_t ino, int *publishing);
 int efs_open_append_burst_note(efs_ino_t ino, uint64_t now);
 void efs_open_append_burst_published(efs_ino_t ino, int rc, uint64_t done_ms);
+void efs_open_append_write_begin(efs_ino_t ino);
+void efs_open_append_write_end(efs_ino_t ino, uint64_t now);
+int efs_open_append_idle_take(uint64_t now, uint64_t pass, efs_ino_t *ino);
+int efs_open_append_idle_begin(efs_ino_t ino, uint64_t now);
+void efs_open_append_idle_done(efs_ino_t ino, int rc, int left, uint64_t done_ms);
 int wb_lock_budget(pthread_mutex_t *mu);
 int efs_open_acquire_fileid(efs_ino_t ino, uint64_t create_generation);
 int efs_open_acquire_created(efs_ino_t ino, uint64_t generation,
