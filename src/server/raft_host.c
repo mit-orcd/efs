@@ -18908,6 +18908,16 @@ static int host_txn_batch_flush(struct efs_raft_host *h, struct host_txn_batch *
 }
 
 #if EFS_FAULTS
+/* K121 test hook (tests/test_k121_late_entry.py): the request is held while the file named by the
+ * environment variable exists, so the caller's deadline passes and the entry is built late. */
+static void host_fault_hold_file(const char *env)
+{
+    const char *gate = getenv(env);
+
+    while (gate && access(gate, F_OK) == 0)
+        usleep(10000u);
+}
+
 /* K121 test hook (tests/test_k121_dup_entry.py): EFS_FAULT_DUP_ENTRY_FILE names a file; when it
  * exists it is removed and the entry just committed is proposed once more, byte for byte, as a leader
  * change that re-delivers an entry would. The second apply must change nothing. */
@@ -22394,6 +22404,9 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
          * attempt that reaches it needs a ReadIndex of its own attempt for
          * both groups; a retry after BUSY pays the extra round trip. */
         covered = 0; /* so the next line always runs host_read_index; its test is kept as it was */
+#if EFS_FAULTS
+        host_fault_hold_file("EFS_FAULT_TRUNC_HOLD_BEFORE_FILE");
+#endif
         rc = (covered & (1u << g)) ? EFS_OK : host_read_index(h, g, &hint);
         if (rc == EFS_OK)
             covered |= (uint8_t)(1u << g);
@@ -22403,6 +22416,21 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
             rc = EFS_ERR_INVAL;
         if (rc == EFS_OK)
             rc = host_read_inode_lanes_reuse(h, ino, &hint, &covered);
+        /* K121: ONE read of the state the entry will compare. The capture (inode row, own-group
+         * lane seqs, pin images) comes first; the caller's tuple is then checked against it and
+         * the entry is built from it, so there is no second read between the check and the build.
+         * The revision and size below are read after the capture: if anything moved in between,
+         * the apply (state == capture) refuses, so the tuple that passed is the state the entry
+         * compares. */
+        if (rc == EFS_OK)
+            rc = efs_meta_capture_lane_pins(h->kv, ino, host_txn_coord, h, plan);
+        if (rc == EFS_OK)
+            rc = efs_meta_pin_row(&plan->cmp, &row);
+#if EFS_FAULTS
+        host_fault_hold_file("EFS_FAULT_TRUNC_HOLD_CAPTURED_FILE");
+#endif
+        if (rc == EFS_ERR_BUSY || rc == EFS_ERR_STALE)
+            continue;
         if (rc == EFS_OK)
             rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_coord, h, &st,
                                             &rev);
@@ -22429,16 +22457,8 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
                       (unsigned long long)ino);
         if (rc != EFS_OK)
             break;
-        /* K121: the entry carries what it compares (the captured inode row, the own-group lane
-         * seqs); the lanes of the other group are pinned before it and resolved after it. The
-         * row the entry is built from is the captured one. */
-        rc = efs_meta_capture_lane_pins(h->kv, ino, host_txn_coord, h, plan);
-        if (rc == EFS_OK)
-            rc = efs_meta_pin_row(&plan->cmp, &row);
-        if (rc == EFS_ERR_BUSY || rc == EFS_ERR_STALE)
-            continue;
-        if (rc != EFS_OK)
-            break;
+        /* The lanes of the other group are pinned before the entry and resolved after it; the
+         * entry is built from the captured row. */
         memset(&t, 0, sizeof(t));
         t.ino = ino;
         t.inode_gen = row.generation;
@@ -22516,6 +22536,9 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
             const char *gate = getenv("EFS_FAULT_TRUNCATE_BEFORE_FILE");
             if (gate && access(gate, F_OK) == 0) { rc = EFS_ERR_BUSY; goto unpin; }
         }
+#endif
+#if EFS_FAULTS
+        host_fault_hold_file("EFS_FAULT_TRUNC_HOLD_PROPOSE_FILE");
 #endif
         rc = host_propose(h, g, cmd, clen, &idx, &term, &hint);
         if (rc == EFS_OK)

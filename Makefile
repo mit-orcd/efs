@@ -1368,6 +1368,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k121_fwd.py
 	python3 tests/test_k121_pin_recovery.py
 	python3 tests/test_k121_dup_entry.py
+	python3 tests/test_k121_late_entry.py
 	python3 tests/test_k121_client_refresh.py
 	python3 tests/test_k126_victim.py
 	python3 tests/test_k126_client_refresh.py unlink
