@@ -196,9 +196,6 @@ int server_put_stream_floor(struct efsd_server *, const uint8_t uuid[16], uint32
                             uint32_t shard, uint64_t *floor);
 /* D31 + K13: EFS_MSG_PUT_ORPHAN_DELETE (src/server/put_orphan.c). */
 int server_put_orphan_delete(struct efsd_server *, const uint8_t *, uint32_t);
-/* The ticket's lane group, after a ReadIndex: OK when its orphan record
- * exists behind the shard's rejection floor (EFS_MD_REQ_PUT_ORPHAN_STATUS). */
-int server_raft_host_put_orphan_status(const uint8_t ticket[224]);
 /* K133: live record count of one ledger on this node: kind 0 superseded GC, 1 abandoned uploads; -1 unknown. */
 int64_t server_raft_host_ledger_count(unsigned gi, int kind);
 int server_put_session_fence(struct efsd_server *, const uint8_t uuid[16],

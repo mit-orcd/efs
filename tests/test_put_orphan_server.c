@@ -1,5 +1,5 @@
 /* D31 + K133 member side: actual frame decoder, durable stream sequence floor
- * and delete order of server_put_orphan_delete; mock group authority and disk. */
+ * and delete order of server_put_orphan_delete; mock disk. */
 #include "../src/server/put_fence.c"
 #include "../src/server/put_orphan.c"
 #include <assert.h>
@@ -7,7 +7,7 @@
 static struct efsd_server server;
 static struct efs_put_ticket expected;
 static uint8_t expected_wire[EFS_PUT_TICKET_WIRE_LEN];
-static int authority_rc, delete_rc, authorities, deletes, cleanups;
+static int delete_rc, deletes, cleanups;
 __thread uint64_t efs_tls_chunk_gen;
 static uint64_t stream_floor(void)
 {
@@ -15,12 +15,6 @@ static uint64_t stream_floor(void)
     assert(!server_put_stream_floor(&server, expected.id.client_uuid, expected.id.session_epoch,
                                     efs_kv_lane_shard(expected.ino, expected.ci % EFS_META_LANES), &f));
     return f;
-}
-int server_raft_host_put_orphan_status(const uint8_t ticket[224])
-{
-    assert(!memcmp(ticket, expected_wire, sizeof(expected_wire)));
-    authorities++;
-    return authority_rc;
 }
 int server_delete_fragment_if_sum(struct efsd_server *s, struct efs_export *ex, efs_ino_t ino,
                                   uint32_t ci, uint32_t fi, const uint8_t sum[EFS_HASH_SIZE])
@@ -70,7 +64,7 @@ int main(void)
     efs_put_upload_wr32(frame + 4, 0);
     memcpy(frame + 8, expected_wire, sizeof(expected_wire));
     const uint32_t len = EFS_PUT_ORPHAN_DELETE_LEN;
-    /* Malformed or not ours: refused before any authority or disk work. */
+    /* Malformed or not ours: refused before any seal or disk work. */
     assert(server_put_orphan_delete(&server, frame, len - 1) == EFS_ERR_INVAL);
     assert(server_put_orphan_delete(&server, frame, len + 1) == EFS_ERR_INVAL);
     frame[3] = 2;
@@ -84,21 +78,7 @@ int main(void)
     frame[8 + 16] ^= 0xff; /* epoch: the object name no longer derives */
     assert(server_put_orphan_delete(&server, frame, len) == EFS_ERR_INVAL);
     frame[8 + 16] ^= 0xff;
-    assert(!authorities && !deletes);
-    /* Nothing is sealed until the group proved the record, and a verdict that is not
-     * "record present" never seals: a live ticket must stay writable. */
-    authority_rc = EFS_ERR_NOT_FOUND;
-    assert(server_put_orphan_delete(&server, frame, len) == EFS_ERR_STALE && authorities == 1 && !stream_floor());
-    authorities = 0;
-    /* Negative control: no orphan record (a published, live or collected
-     * ticket) is never deleted. */
-    authority_rc = EFS_ERR_NOT_FOUND;
-    assert(server_put_orphan_delete(&server, frame, len) == EFS_ERR_STALE && authorities == 1 && !deletes && !stream_floor());
-    authority_rc = EFS_ERR_BUSY;
-    assert(server_put_orphan_delete(&server, frame, len) == EFS_ERR_BUSY && !deletes && !stream_floor());
-    authority_rc = EFS_ERR_NOT_PRIMARY;
-    assert(server_put_orphan_delete(&server, frame, len) == EFS_ERR_NOT_PRIMARY && !deletes && !stream_floor());
-    authority_rc = EFS_OK;
+    assert(!deletes && !stream_floor());
     /* Another body under this object name: kept and not acknowledged. */
     delete_rc = EFS_ERR_EXIST;
     efs_tls_chunk_gen = 99;
@@ -130,8 +110,7 @@ int main(void)
     *strrchr(cert, '/') = 0;
     assert(!rmdir(cert));
     assert(!rmdir(root));
-    puts("D31 member delete: own fragment only, group orphan record as authority (published/live never "
-         "deleted or sealed), stream floor sealed before the checksum-guarded durable delete, late PUT "
+    puts("D31 member delete: own fragment only, the collector's orphan record is the authority (no per-request re-read, K133), stream floor sealed before the checksum-guarded durable delete, late PUT "
          "refused afterwards, idempotent retry PASS");
     return 0;
 }

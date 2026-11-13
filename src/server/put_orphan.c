@@ -9,10 +9,13 @@
 /* D31 + K13 + K133: delete one abandoned fragment of a retired REJECTED
  * ticket on this member (EFS_MSG_PUT_ORPHAN_DELETE). Order matters:
  *   1. the fragment is ours (nodes[fi]);
- *   2. the ticket's group, after a ReadIndex, still holds the orphan record
- *      behind the stream's rejection floor: the object was never published
- *      and never can be, and every ticket of the stream up to its seq is
- *      retired (retire_head works in order);
+ *   2. the collector (the group's leader) read the orphan record behind the
+ *      stream's rejection floor: the object was never published and never
+ *      can be, and every ticket of the stream up to its seq is retired
+ *      (retire_head works in order). A record never becomes live again, so
+ *      a request from a leader whose view is old is as true as a fresh
+ *      one; this member does not re-read the record (it used to, by a
+ *      ReadIndex on its own replica, and refused STALE on a miss: K133);
  *   3. this member durably seals the stream's sequence floor at the ticket's
  *      seq (put_fence.c), waiting for any guarded PUT in flight: no PUT of
  *      this ticket, or an earlier one of the stream, can land after it. A
@@ -31,11 +34,6 @@ int server_put_orphan_delete(struct efsd_server *s, const uint8_t *body, uint32_
         return EFS_ERR_INVAL;
     if (efs_ino_is_meta_table(t.ino) || t.nodes[fi] != s->id)
         return EFS_ERR_INVAL;
-    rc = server_raft_host_put_orphan_status(body + 8);
-    if (rc == EFS_ERR_NOT_FOUND)
-        return EFS_ERR_STALE; /* no orphan: live, published or collected */
-    if (rc != EFS_OK)
-        return rc;
     rc = server_put_stream_seal(s, t.id.client_uuid, t.id.session_epoch,
                                 efs_kv_lane_shard(t.ino, t.ci % EFS_META_LANES), t.id.seq);
     if (rc != EFS_OK)
