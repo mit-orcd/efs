@@ -37,7 +37,7 @@ static __thread int op_mark3;
 static void efs_client_op_silent_mark(efs_node_id_t n){if(n==3)op_mark3=1;}
 static int efs_client_op_silent(efs_node_id_t n){return n==3&&op_mark3;}
 static void efs_client_op_silent_clear(void){op_mark3=0;}
-static int silent_dial,pre_mark;static unsigned dials3;
+static int silent_dial,mark_once;static unsigned dials3;
 static int efs_client_node_is_down(efs_node_id_t n){return (down_third && n==3)||!!(blocked_down&(1ull<<n));}
 static int efs_client_node_reprobe(efs_node_id_t n){assert(n==3);probes++;if(reprobe_ok)down_third=0;return reprobe_ok;}
 static void node_note_full(efs_node_id_t n){assert(n==3);fulls++;}
@@ -63,7 +63,7 @@ static void degraded_ack_log(efs_ino_t ino,uint32_t ci,uint64_t gen,const efs_no
 {(void)ino;(void)ci;(void)gen;(void)nodes;assert(fi==2&&why&&!strncmp(why,"why=",4));logs++;}
 static void degraded_why(int failed,char *buf,size_t cap){snprintf(buf,cap,"why=%d",failed);}
 static int put_fragments_parallel_once(const struct efs_put_ticket *t,const uint8_t **fragments,int *failed,int *acked,int *quota,uint64_t *seq,uint64_t *epoch,uint64_t *pos)
-{(void)pos;(void)fragments;assert(t->object==77&&t->id.seq==admits);assert(deadline&&acked&&quota&&seq&&epoch);calls++;if((degrade_hard||busy_third)&&t->nodes[2]==3){dials3++;if(silent_dial)efs_client_op_silent_mark(3);}for(unsigned i=0;i<3;i++)failed[i]=hard_fail||(degrade_hard&&i==2&&t->nodes[2]==3)?1:2;usleep(5000);
+{(void)pos;(void)fragments;assert(t->object==77&&t->id.seq==admits);assert(deadline&&acked&&quota&&seq&&epoch);calls++;if((degrade_hard||busy_third||mark_once)&&t->nodes[2]==3){dials3++;if(silent_dial)efs_client_op_silent_mark(3);}for(unsigned i=0;i<3;i++)failed[i]=hard_fail||(degrade_hard&&i==2&&t->nodes[2]==3)?1:2;usleep(5000);
  int rc=recover_busy && calls>2 ? EFS_OK : terminal;
  /* full_slot: that member refuses as full after the other two ACK. */
  if(full_slot>=0 && t->nodes[full_slot]==3 && (!quota_recover_after || calls<=(unsigned)quota_recover_after)){for(unsigned i=0;i<3;i++){if((int)i==full_slot)quota[i]=1;else if(!acked[i]){acked[i]=1;seq[i]=calls*3+i+1;epoch[i]=9;}}return EFS_OK;}
@@ -195,11 +195,10 @@ int main(void){
  assert(PUT(&t)==EFS_OK&&dials3==1&&aways==1&&nodes[2]==4&&stripes==st+1&&notes==nb);
  g_client.node_count=3;nodes[2]=3;spare_left=0;aways=0;
  /* the later consultations read the mark too: a stale-marked-down member is not reprobed (a dial), a BUSY resend is not looped */
- down_third=1;reprobe_ok=1;probes=0;calls=0;dials3=0;silent_dial=0;pre_mark=1;n0=notes;deadline=report_clock_ms()+500;
+ down_third=1;reprobe_ok=1;probes=0;calls=0;dials3=0;silent_dial=1;mark_once=1;n0=notes;deadline=report_clock_ms()+500;
  degrade_hard=0;degrade=1;
- efs_client_op_silent_mark(3);
- assert(PUT(&t)==EFS_OK&&probes==1);   /* the mark is cleared on entry: the reprobe still happens */
- down_third=0;pre_mark=0;
+ assert(PUT(&t)==EFS_OK&&probes==0&&calls==1&&notes==n0+1);
+ mark_once=0;down_third=0;
  degrade_hard=0;degrade=1;busy_third=1000;silent_dial=1;calls=0;dials3=0;n0=notes;deadline=report_clock_ms()+500;
  assert(PUT(&t)==EFS_OK&&calls==1&&notes==n0+1);
  busy_third=0;silent_dial=0;degrade=0;degrade_hard=0;
