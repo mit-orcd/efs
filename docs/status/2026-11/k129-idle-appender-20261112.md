@@ -305,6 +305,27 @@ Independent review of `b6b197aaa`: MERGE, no blocking finding. Changes in this r
 
 The hashed-directory CREATE guard routing is untested (no unit test; the load driver never reaches it; the unit test comes after K128 has landed). The 64-thread fence delay (23 s on devel and branch) is unexplained. The measurement is TCP, three loopback members, one host. utimens under load was not measured. The row timestamp of option B (dead owner) and every part of that note are design only.
 
+## Merge-time review, wave 92 (Nov 13): K132
+
+Independent review, host intel1, `b6b197aaa` against devel `6290ca516`; its findings were answered in a second commit (`307278f2f`: a dead routing hunk in `host_append_batch_prepare` removed, three unit groups added, text corrected). Raw output: intel1 `~/efs-artifacts/taskGH-review-k132-20261113/` (sha256 of `SHA256SUMS`: `76eb5c092fcbf16a2407968e396bef10a1c9db8569a8974c432de2c38bd58b2f`). Verdict: merge, no blocking finding.
+
+| workload, 30 s runs | tree | runs | calls over 2 s | longest call (s) | records/s |
+|---|---|---|---|---|---|
+| continuous, 64 threads | devel | 3 | 78 | 8.11 | 94.8, 85.1, 87.8 |
+| continuous, 64 threads | fix | 3 | 0 | 1.74 | 149.0, 145.2, 147.1 |
+| continuous, 4 threads | devel | 3 | 0 | 1.22 | 82.8, 85.1, 77.3 |
+| continuous, 4 threads | fix | 3 | 0 | 0.53 | 82.9, 82.0, 84.4 |
+| mixed, 64 threads | devel | 1 | 15 | 8.57 | 98.1 |
+| mixed, 64 threads | fix | 1 | 0 | 1.70 | 145.8 |
+
+0 errors and 0 missing, duplicated or corrupt records on the second mount in every run.
+
+- **Version bump.** The row's version is read only inside the apply that prepares a guard or an intent; the stored version is never re-read; fence and establish write without a bump. Nothing detects an append by the version, so skipping the bump under a guard loses nothing.
+- **Fence.** No lost fence and no append after a fence: by reading, by a probe of 51 checks at the transaction layer, and live at 4 and 16 threads (0 acknowledgements after the fence returned).
+- **Open.** The hashed CREATE routing (`host_hashed_create_txn`) has no test: "exclusive again" and "no session image" both pass every repository test. It waits for K128, which rewrites the utimens prepare that shares the code.
+- **Not explained.** At 64 threads a fence took 23 s on devel and on the fix alike and landed after the writers had stopped.
+- **Not from this change.** utimens returns EIO when a lane image is STALE at PREPARE; it shows more often here because utimens is more than twice as fast. That is K128.
+
 ## K129: the dead owner (design note, nothing built, Nov 13)
 
 **The case.** A client SIGKILLed while it holds OPEN append reservation rows (it wrote and its last publication has not run; the idle publication of round 2 narrows this window to about 1.2 s after the last write, it cannot close it). Every other client's append to that file is refused (`append-open-by-other-session`, `EFS_MD_SESSION_APPEND_WAIT_OPEN`) and returns `EIO` after 25.7 s per call, for as long as the rows stand. Measured in round 1: 900 s cap, 35 calls, all `EIO`, nothing ended it.
