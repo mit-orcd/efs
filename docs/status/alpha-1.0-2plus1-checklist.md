@@ -255,8 +255,9 @@ Historical October 22 legend (retained):
 | K129 | An idle appender with its file open makes other clients' appends fail | client, metadata / append reservation across clients | OPEN | yes | [K129](k/K129.md) |
 | K130 | A whole-chunk rewrite after a small write of the chunk fails fsync | client, metadata / publication of a rewrite over a span | FIXED | yes | [K130](k/K130.md) |
 | K131 | open() fails ENOENT while another mount renames over the name | client, namespace / rename atomicity across mounts | OPEN | yes | [K131](k/K131.md) |
+| K132 | A session's own append and REPORT transactions block each other | server, metadata / transaction intents on the session row | OPEN | yes | [K132](k/K132.md) |
 
-Current counts: 49 FIXED / 21 VERIFIED / 39 VERIFY / 3 CLOSED / 4 DECIDED / 15 OPEN (131 rows).
+Current counts: 49 FIXED / 21 VERIFIED / 39 VERIFY / 3 CLOSED / 4 DECIDED / 16 OPEN (132 rows).
 <!-- K-REGISTER:END -->
 
 
