@@ -899,9 +899,11 @@ void server_handle_conn(struct efs_conn *conn)
                 __atomic_load_n(&g_server->rebuild_failures, __ATOMIC_RELAXED);
             reply.rebuild_retired =
                 __atomic_load_n(&g_server->rebuild_retired, __ATOMIC_RELAXED);
-            for (int g = 0; g < 2; g++)
-                reply.put_orphan_pending[g] =
+            for (int g = 0; g < 2; g++) {
+                int64_t live = server_raft_host_ledger_count((unsigned)g, 1);
+                reply.put_orphan_pending[g] = live >= 0 ? (uint64_t)live :
                     __atomic_load_n(&g_server->put_orphan_pending[g], __ATOMIC_RELAXED);
+            }
             reply.put_orphan_sampled =
                 __atomic_load_n(&g_server->put_orphan_sampled_mask, __ATOMIC_RELAXED);
             reply.put_orphan_collected =

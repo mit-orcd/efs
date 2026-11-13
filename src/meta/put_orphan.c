@@ -7,17 +7,10 @@ int efs_put_orphan_collect(struct efs_kv *kv, const struct efs_put_ticket *t, ui
                            const struct efs_put_orphan_ops *ops, uint64_t *skip,
                            struct efs_put_orphan_stats *st)
 {
-    if (!kv || !t || !ops || !ops->revoked || !ops->delete_fragment || !ops->ack || !st ||
+    if (!kv || !t || !ops || !ops->delete_fragment || !ops->ack || !st ||
         acked >= EFS_PUT_ORPHAN_ALL)
         return EFS_ERR_INVAL;
-    uint32_t shard = efs_kv_lane_shard(t->ino, (uint8_t)(t->ci % EFS_META_LANES));
-    int rc = ops->revoked(ops->ctx, t->id.client_uuid, t->id.session_epoch);
-    if (rc == EFS_OK)
-        rc = efs_session_local_revoked(kv, shard, t->id.client_uuid, t->id.session_epoch);
-    if (rc != EFS_OK) {
-        st->waiting++;
-        return rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_FOUND ? EFS_ERR_BUSY : rc;
-    }
+    int rc;
     uint32_t done = 0;
     for (unsigned fi = 0; fi < EFS_NUM_FRAGMENTS; fi++) {
         uint32_t bit = 1u << fi;
@@ -93,4 +86,27 @@ int efs_put_drain_stream(struct efs_kv *kv, const struct efs_put_stream *s,
             return rc;
     }
     return EFS_ERR_BUSY;
+}
+
+/* K133: live ledger size, counted from the KV (the stored counters were a cycle
+ * snapshot and an apply-side watermark that only overshoots). */
+static int count_cb(void *user, const uint8_t *key, uint32_t kl, const uint8_t *val, uint32_t vl)
+{
+    (void)key; (void)kl; (void)val; (void)vl;
+    (*(uint64_t *)user)++;
+    return 0;
+}
+int efs_ledger_count(struct efs_kv *kv, uint32_t anchor, int kind, uint64_t *n)
+{
+    uint8_t prefix[EFS_KV_KEY_MAX];
+    uint32_t plen = 3;
+    if (!kv || !n)
+        return EFS_ERR_INVAL;
+    *n = 0;
+    if (kind)
+        efs_put_ticket_orphan_prefix(anchor, prefix);
+    else if (efs_kv_key_gc_prefix(anchor, prefix, &plen) != EFS_OK)
+        return EFS_ERR_INVAL;
+    int rc = efs_kv_scan_prefix(kv, prefix, plen, count_cb, n);
+    return rc < 0 ? rc : EFS_OK;
 }

@@ -2,27 +2,25 @@
 #define EFS_PUT_ORPHAN_H
 #include "efs/put_ticket.h"
 
-/* D31 collection of abandoned ticketed uploads (K13). The group leader walks
- * its orphan ledger; for each record it proves revocation, has each member
- * holding a fragment delete it (checksum-guarded, durable), records the
- * acknowledgements in the group's log and retires the record only with every
- * fragment acknowledged. A body may be deleted only when ALL hold:
+/* D31 collection of abandoned ticketed uploads (K13, K133). The group leader
+ * walks its orphan ledger; for each record it has each member holding a
+ * fragment delete it (checksum-guarded, durable), records the acknowledgements
+ * in the group's log and retires the record only with every fragment
+ * acknowledged. A body may be deleted only when ALL hold:
  *   1. the ticket is retired REJECTED with its orphan record: it can never
- *      be admitted, published or settled again (the replay floor);
- *   2. the client's session completed global revocation past the ticket's
- *      epoch (the session group, read fresh by the coordinator);
- *   3. the lane shard's durable rejection floor is above that epoch
- *      (rechecked by the acknowledgement's apply);
- *   4. the member holding the fragment sealed its storage session floor
- *      above that epoch, so no guarded PUT of the epoch can land again,
+ *      be admitted, published or settled again, and every earlier ticket of
+ *      its stream is retired (the stream's replay floor, written in order);
+ *   2. the member holding the fragment sealed the stream's sequence floor at
+ *      the ticket's seq (durably, after any guarded PUT in flight left), so
+ *      no PUT of this ticket or an earlier one of the stream can land again,
  *      and the fragment still carries the ticket's checksum.
+ * No session revocation is needed for a record of a live client: its late PUT
+ * is refused by the floor. The D31 drain below keeps the revocation gate for
+ * the tickets of a dead or departing client's stream that are not retired.
  * A member that is down or refuses keeps the record; nothing is ever
  * declared collected by age, absence or a quorum. */
 struct efs_put_orphan_ops {
     void *ctx;
-    /* Fresh authoritative session-group read: OK only when the global
-     * revocation barrier for `epoch` has completed. */
-    int (*revoked)(void *ctx, const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch);
     /* Ask nodes[fi] to delete fragment fi. OK only when that member durably
      * holds no copy of it. */
     int (*delete_fragment)(void *ctx, const struct efs_put_ticket *, unsigned fi);
@@ -31,7 +29,6 @@ struct efs_put_orphan_ops {
     int (*ack)(void *ctx, const struct efs_put_ticket *, uint32_t frags);
 };
 struct efs_put_orphan_stats {
-    uint64_t waiting;   /* records whose revocation is not proven yet */
     uint64_t deleted;   /* fragments a member confirmed deleted */
     uint64_t failures;  /* member refusals/unreachable and failed ACKs */
     uint64_t collected; /* records retired */
@@ -74,4 +71,7 @@ struct efs_put_drain_stats {
 int efs_put_drain_stream(struct efs_kv *, const struct efs_put_stream *,
                          const struct efs_put_drain_ops *, uint32_t budget,
                          struct efs_put_drain_stats *);
+/* K133: live record count of one anchor's ledger: kind 0 superseded GC records,
+ * kind 1 abandoned-upload (orphan) records. Counted from the KV, never cached. */
+int efs_ledger_count(struct efs_kv *, uint32_t anchor, int kind, uint64_t *n);
 #endif
