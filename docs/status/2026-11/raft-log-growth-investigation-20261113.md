@@ -1,5 +1,10 @@
 # Metadata Raft growth: retention thresholds, measurement limits, and review options
 
+Phase 1, before the coordinated host window. The completed source-bound workload
+and exact historical 211 MB audit are in the
+[follow-up finding](raft-log-growth-workload-20261113.md); its results supersede
+the workload/host-window NOTRUN status on this earlier page.
+
 Investigation only; tech-lead review pending. No product fix, K-row closure,
 merge, or push. Purpose: investigate the Raft/KV bytes left over in the K133
 rewrite evidence, including the reported 211 MB after a 900 s workload.
