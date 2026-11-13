@@ -6725,3 +6725,15 @@ are qualified on intel2. Full gate 529/0 FAIL/10 NOTRUN; twelve matched GiB rows
 read exact. Four of six timing pairs agree within 10%; uniform performance
 calibration is not established. Earlier non-quiet timing observations remain
 qualified. [Evidence, failures, method and cleanup](../status/2026-10/w170-efs-bench-20261028.md).
+
+## W172 — Aborted metadata retirements undercount retained rows
+
+Class: correctness / process-state ownership. Scoped fix on `devel-split`,
+not merged. DEGRADED_CLEAR and GC_ACK lower shared hints before the LSM
+scope commits; final commit IO retains rows with zero hints. The host now
+invalidates both counters after abort/failure and rejects an in-flight derive.
+Gate: real-operation failure, concurrent row/hint visibility and stale-derive
+cancellation, normalized refusal versus abort, KV/metadata regression suites.
+Live cluster scheduling remains NOTRUN; next action is review and release
+qualification, not a claim of global acceptance. See
+[W172 evidence](../status/2026-11/apply-abort-ownership-20261112.md).

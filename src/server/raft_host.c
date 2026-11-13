@@ -3664,6 +3664,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         struct efs_kv_item cursor={EFS_KV_PUT,key,sizeof(key),value,sizeof(value)};
         int committed=efs_kv_lsm_apply_end(h->kv,ret==EFS_OK?&cursor:NULL);
         if (committed!=EFS_OK) ret=rc=committed;
+        if (ret!=EFS_OK) efs_meta_gc_pending_apply_abort();
     }
     /* A successful CREATE/APPEND means this replica's KV has the row.
      * Re-enable campaign so one hollow apply cannot leave the group with
@@ -3689,7 +3690,8 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
     }
     if (ret == EFS_ERR_UNSUPPORTED) {
         /* The scope was aborted and the cursor not written: nothing of this
-         * entry is visible. Applied does not move (the core retries and
+         * entry reached the committed KV table. Counter notes are separate
+         * process state (see apply-visibility.md). Applied does not move (the core retries and
          * meets the sticky state). */
         host_mark_incompatible(g, index, term, cmd, clen);
         return ret;

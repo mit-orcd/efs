@@ -106,7 +106,7 @@ and `test_meta_cmd_namespace.py` (command tags).
   splice source text (`csrc.module('meta_apply')`).
 - Contract → case map (Task EU): the operations
   [`efs/meta_apply.h`](../../../include/efs/meta_apply.h) declares and this
-  directory defines (152; the 22 it declares for `../append_plan.c` and
+  directory defines (153; the 22 it declares for `../append_plan.c` and
   `common/publication.c` belong to those owners), grouped by area, and the
   invariants above. A case is listed when it calls the operation (directly
   or through a test helper); where many cases do, the ones named after the
@@ -155,6 +155,7 @@ and `test_meta_cmd_namespace.py` (command tags).
   | `readdir.c`: `efs_meta_apply_rmdir` | `test_rmdir_hashed`, `test_rmdir_rename` | `./tests/test_meta_apply test_rmdir_` |
   | `reclaim.c`: `efs_meta_apply_reclaim`, `efs_meta_apply_orphan_reclaim` | `test_gc_last_close_before_resolve` | `./tests/test_meta_apply test_gc_last_close_before_resolve` |
   | `gc.c`: the pending-GC watermark (`efs_meta_gc_pending_apply_start`, `efs_meta_gc_pending_begin`, `efs_meta_gc_pending_derived`, `efs_meta_gc_pending_invalidate`, `efs_meta_gc_pending_note`, `efs_meta_gc_pending_peek`, `efs_meta_gc_pending_zero_if`, seven operations) | `test_gc_watermark`, `test_gc_pending_follower_derive` | `./tests/test_meta_apply test_gc_watermark test_gc_pending_follower_derive` |
+  | `gc.c`: aborted-scope counter invalidation (`efs_meta_gc_pending_apply_abort`) | `test_apply_counter_abort`, `test_apply_counter_derive_abort` (real LSM) | `./tests/test_kv_lsm test_apply_counter`; `python3 tests/test_apply_unsupported.py` |
   | `gc.c`: degraded marks and their count (`efs_meta_apply_degraded_mark`, `efs_meta_apply_degraded_clear`, `efs_meta_degraded_count_begin`, `efs_meta_degraded_count_derived`, `efs_meta_degraded_count_invalidate`, `efs_meta_degraded_count_peek`, `efs_meta_degraded_live`, `efs_meta_pack_degraded`, `efs_meta_unpack_degraded`) | `test_degraded_marks`, `test_degraded_mark_after_publish` | `./tests/test_meta_apply test_degraded_mark` |
   | `gc.c`: recovery marks and the chunk reference scan (`efs_meta_apply_recovery_mark`, `efs_meta_chunk_refs_scan`) | `test_recovery_marks` | `./tests/test_meta_apply test_recovery_marks` |
   | `gc.c`: GC and reap records (`efs_meta_unpack_gc`, `efs_meta_pack_reap`, `efs_meta_unpack_reap`) | `test_gc_reap`, `test_reap_bounded_exact_keys` | `./tests/test_meta_apply test_gc_reap test_reap_bounded_exact_keys` |

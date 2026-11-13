@@ -8,10 +8,12 @@
 #include "efs/kv_key.h"
 #include "efs/kv_lsm.h"
 #include "efs/kv_snap.h"
+#include "efs/meta_apply.h"
 #include "efs/raft.h"
 #include "../src/kv/kv_lsm_internal.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -1956,6 +1958,232 @@ static void test_decode_owner(void)
     rmtree(g_dir);
 }
 
+/* A joined reader runs while the owner is parked inside its scope. This
+ * proves gets AND scans need neither the writer lock nor the private overlay;
+ * no sleep or scheduling guess stands in for an observation. */
+struct scope_observer {
+    struct efs_kv *kv;
+    const char *value, *keys, *cursor;
+    int inside, bad;
+};
+static void *scope_observe(void *arg)
+{
+    struct scope_observer *o = arg;
+    struct acc scan = {0};
+    o->bad = get_is(o->kv, "a", o->value) != EFS_OK ||
+        get_is(o->kv, "cursor", o->cursor) != EFS_OK ||
+        efs_kv_scan(o->kv, acc_cb, &scan) != EFS_OK ||
+        strcmp(scan.buf, o->keys);
+    if (o->inside) {
+        struct kv_lsm *l = o->kv->ctx;
+        int rc = pthread_rwlock_tryrdlock(&l->writers);
+        if (!rc) pthread_rwlock_unlock(&l->writers);
+        o->bad |= rc != EBUSY;
+    } else {
+        o->bad |= put_s(o->kv, "peer", "progress") != EFS_OK;
+    }
+    return NULL;
+}
+static void scope_observe_join(struct scope_observer *o)
+{
+    pthread_t thread;
+    int rc = pthread_create(&thread, NULL, scope_observe, o);
+    CHECK(!rc, "start scope observer");
+    if (rc) return;
+    CHECK(!pthread_join(thread, NULL), "join scope observer");
+    CHECK(!o->bad, "cross-thread row/scan/cursor visibility and writer ownership");
+}
+static void test_apply_scope_visibility(void)
+{
+    for (int finish = 0; finish < 4; finish++) {
+        rmtree(g_dir);
+        struct efs_kv *kv = open_store(EFS_KV_LSM_SYNC, 0);
+        CHECK(kv != NULL, "open visibility store");
+        if (!kv) return;
+        CHECK(!put_s(kv, "a", "old") && !put_s(kv, "b", "kept") &&
+              !put_s(kv, "cursor", "0"), "visibility baseline");
+        CHECK(!efs_kv_lsm_sync_hold(kv), "hold sync separately from visibility");
+        CHECK(!efs_kv_lsm_apply_begin(kv), "begin visibility scope");
+        CHECK(!put_s(kv, "a", "new") && !put_s(kv, "c", "added") &&
+              !efs_kv_del(kv, (const uint8_t *)"b", 1), "stage mixed changes");
+        CHECK(!get_is(kv, "a", "new"), "owner reads staged overwrite");
+        struct scope_observer o = {kv, "old", "a,b,cursor,", "0", 1, 0};
+        scope_observe_join(&o);
+        struct efs_kv_item cursor = {EFS_KV_PUT, (const uint8_t *)"cursor", 6,
+                                    (const uint8_t *)"1", 1};
+        int expected = EFS_OK;
+        if (finish == 1) {
+            struct efs_kv_item invalid = {EFS_KV_PUT, NULL, 1, NULL, 0};
+            CHECK(efs_kv_batch(kv, &invalid, 1) == EFS_ERR_INVAL, "poison staged scope");
+            expected = EFS_ERR_INVAL;
+        } else if (finish == 2) {
+            ((struct kv_lsm *)kv->ctx)->fail_next_batch = 1;
+            expected = EFS_ERR_IO;
+        }
+        CHECK(efs_kv_lsm_apply_end(kv, finish ? &cursor : NULL) == expected,
+              "finish retains exact abort/poison/commit-failure verdict");
+        o = (struct scope_observer){kv, finish == 3 ? "new" : "old",
+            finish == 3 ? "a,c,cursor," : "a,b,cursor,", finish == 3 ? "1" : "0", 0, 0};
+        scope_observe_join(&o);
+        CHECK(!efs_kv_lsm_sync_release(kv), "separate durable barrier");
+        efs_kv_lsm_close(kv);
+    }
+    rmtree(g_dir);
+}
+
+/* Real metadata retirement operations lower their hints after staging.
+ * A final commit failure must not leave zero hiding the retained row. */
+struct counter_observer {
+    struct efs_kv *kv;
+    const uint8_t *key;
+    uint32_t klen, anchor;
+    int degraded, present, bad;
+    int64_t expected;
+};
+static void *counter_observe(void *arg)
+{
+    struct counter_observer *o = arg;
+    uint8_t val[EFS_META_GC_VAL + EFS_META_DEGRADED_VAL];
+    uint32_t len = sizeof(val);
+    int rc = efs_kv_get(o->kv,o->key,o->klen,val,&len);
+    int64_t count = o->degraded ? efs_meta_degraded_count_peek(o->anchor) : efs_meta_gc_pending_peek(o->anchor);
+    o->bad = rc != (o->present ? EFS_OK : EFS_ERR_NOT_FOUND) || count != o->expected;
+    return NULL;
+}
+static void counter_observe_join(struct counter_observer *o)
+{
+    pthread_t thread;
+    int rc = pthread_create(&thread,NULL,counter_observe,o);
+    CHECK(!rc,"start counter observer");
+    if (rc) return;
+    CHECK(!pthread_join(thread,NULL) && !o->bad,"another thread sees committed row and independent hint");
+}
+static void test_apply_counter_abort(void)
+{
+    for (int degraded = 0; degraded < 2; degraded++) {
+        for (int finish = 0; finish < 3; finish++) {
+            rmtree(g_dir);
+            struct efs_kv *kv = open_store(EFS_KV_LSM_SYNC, 0);
+            CHECK(kv != NULL, "open counter abort store");
+            if (!kv) return;
+            struct efs_meta_degraded d = {.ino = EFS_ROOT_INO, .inode_gen = 1,
+                .object_gen = 42, .missing_mask = 1, .nodes = {1, 2, 3}};
+            uint32_t anchor = efs_kv_anchor_shard(efs_kv_lane_shard(d.ino, 0));
+            uint8_t key[EFS_KV_KEY_MAX], val[EFS_META_GC_VAL + EFS_META_DEGRADED_VAL];
+            uint32_t kl = 0, vl = degraded ? EFS_META_DEGRADED_VAL : EFS_META_GC_VAL;
+            if (degraded) {
+                CHECK(!efs_kv_key_degraded(anchor,d.ino,42,0,0,key,&kl), "mark key");
+                efs_meta_pack_degraded(val, &d);
+            } else {
+                CHECK(!efs_kv_key_gc(anchor,d.ino,42,0,0,key,&kl), "GC key");
+                efs_meta_pack_gc(val,d.nodes,3,d.checksums);
+            }
+            CHECK(!efs_kv_put(kv,key,kl,val,vl), "seed real retirement row");
+            efs_meta_gc_pending_invalidate(anchor);
+            efs_meta_gc_pending_begin(anchor);efs_meta_gc_pending_derived(anchor,1);
+            efs_meta_degraded_count_invalidate(anchor);
+            efs_meta_degraded_count_begin(anchor);efs_meta_degraded_count_derived(anchor,1);
+            CHECK(!efs_kv_lsm_apply_begin(kv), "begin retirement");
+            efs_meta_gc_pending_apply_start();
+            if (degraded) {
+                int outcome = 0;
+                CHECK(!efs_meta_apply_degraded_clear(kv,&d,0,&outcome), "stage real degraded clear");
+            } else {
+                struct efs_gc_ack_item ack = {.ino=d.ino,.gen=42,.frag=2};
+                CHECK(!efs_meta_apply_gc_ack(kv,&ack,1), "stage real final GC acknowledgement");
+            }
+            int64_t count = degraded ? efs_meta_degraded_count_peek(anchor) : efs_meta_gc_pending_peek(anchor);
+            CHECK(count == 0, "retirement hint precedes final scope commit");
+            struct counter_observer observer = {kv,key,kl,anchor,degraded,1,0,0};
+            counter_observe_join(&observer);
+            struct efs_kv_item cursor = {EFS_KV_PUT,(const uint8_t *)"cursor",6,(const uint8_t *)"1",1};
+            if (finish == 1) ((struct kv_lsm *)kv->ctx)->fail_next_batch = 1;
+            int rc = efs_kv_lsm_apply_end(kv, finish ? &cursor : NULL);
+            CHECK(rc == (finish == 1 ? EFS_ERR_IO : EFS_OK), "retirement finish verdict");
+            if (finish != 2) efs_meta_gc_pending_apply_abort(); /* host owns this hook */
+            count = degraded ? efs_meta_degraded_count_peek(anchor) : efs_meta_gc_pending_peek(anchor);
+            CHECK(count == (finish == 2 ? 0 : -1), "abort forgets hints; commit retains retirement");
+            observer.present = finish != 2;observer.expected = finish == 2 ? 0 : -1;
+            counter_observe_join(&observer);
+            vl = sizeof(val);
+            CHECK(efs_kv_get(kv,key,kl,val,&vl) == (finish == 2 ? EFS_ERR_NOT_FOUND : EFS_OK), "row agrees with scope outcome");
+            CHECK(get_is(kv,"cursor","1") == (finish == 2 ? EFS_OK : EFS_ERR_NOT_FOUND), "cursor agrees with scope outcome");
+            efs_kv_lsm_close(kv);
+        }
+    }
+    rmtree(g_dir);
+}
+
+struct counter_derive_race {
+    struct efs_kv *kv;
+    uint32_t anchor;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    int scanned, finish, bad;
+};
+static int count_rows(void *arg,const uint8_t *k,uint32_t kl,const uint8_t *v,uint32_t vl)
+{ (void)k;(void)kl;(void)v;(void)vl;(*(uint64_t *)arg)++;return 0; }
+static void *counter_derive_worker(void *arg)
+{
+    struct counter_derive_race *r = arg;
+    uint64_t gc = 0, dg = 0;
+    uint8_t prefix[3] = {0, (uint8_t)r->anchor, EFS_KV_KIND_GC};
+    efs_meta_gc_pending_begin(r->anchor);
+    efs_meta_degraded_count_begin(r->anchor);
+    r->bad = efs_kv_scan_prefix(r->kv,prefix,3,count_rows,&gc) != EFS_OK;
+    prefix[2] = EFS_KV_KIND_DEGRADED;
+    r->bad |= efs_kv_scan_prefix(r->kv,prefix,3,count_rows,&dg) != EFS_OK;
+    pthread_mutex_lock(&r->mu);
+    r->scanned = 1;pthread_cond_broadcast(&r->cv);
+    while (!r->finish) pthread_cond_wait(&r->cv,&r->mu);
+    pthread_mutex_unlock(&r->mu);
+    efs_meta_gc_pending_derived(r->anchor,gc);
+    efs_meta_degraded_count_derived(r->anchor,dg);
+    return NULL;
+}
+static void test_apply_counter_derive_abort(void)
+{
+    rmtree(g_dir);
+    struct efs_kv *kv = open_store(EFS_KV_LSM_SYNC,0);
+    CHECK(kv != NULL,"open derive race");if (!kv) return;
+    struct counter_derive_race r = {.kv=kv,.anchor=1,
+        .mu=PTHREAD_MUTEX_INITIALIZER,.cv=PTHREAD_COND_INITIALIZER};
+    efs_meta_gc_pending_invalidate(1);efs_meta_degraded_count_invalidate(1);
+    efs_meta_gc_pending_apply_start();
+    pthread_t thread;
+    int made = pthread_create(&thread,NULL,counter_derive_worker,&r);
+    CHECK(!made,"start committed-table derive");
+    if (made) {efs_kv_lsm_close(kv);return;}
+    pthread_mutex_lock(&r.mu);
+    while (!r.scanned) pthread_cond_wait(&r.cv,&r.mu);
+    pthread_mutex_unlock(&r.mu);
+    /* A committed insert after the scan relies on its positive note. Abort
+     * resets that note too: an old scan must not then reinstall zero. */
+    uint8_t key[] = {0,1,EFS_KV_KIND_GC,1};
+    CHECK(!efs_kv_lsm_apply_begin(kv),"begin successful insert");
+    efs_meta_gc_pending_apply_start();
+    CHECK(!efs_kv_put(kv,key,sizeof(key),(const uint8_t *)"x",1),"stage insert");
+    efs_meta_gc_pending_note(1,1);
+    struct efs_kv_item cursor={EFS_KV_PUT,(const uint8_t *)"cursor",6,(const uint8_t *)"1",1};
+    CHECK(!efs_kv_lsm_apply_end(kv,&cursor),"commit before scan installs result");
+    CHECK(!efs_kv_lsm_apply_begin(kv),"begin later aborted scope");
+    efs_meta_gc_pending_apply_start();
+    CHECK(!efs_kv_lsm_apply_end(kv,NULL),"abort later scope");
+    efs_meta_gc_pending_apply_abort();
+    pthread_mutex_lock(&r.mu);r.finish=1;pthread_cond_broadcast(&r.cv);pthread_mutex_unlock(&r.mu);
+    CHECK(!pthread_join(thread,NULL) && !r.bad,"join stale derive");
+    CHECK(efs_meta_gc_pending_peek(1)==-1 && efs_meta_degraded_count_peek(1)==-1,"old scan cannot reinstall known counters");
+    uint8_t prefix[]={0,1,EFS_KV_KIND_GC};uint64_t n=0;
+    efs_meta_gc_pending_begin(1);
+    CHECK(!efs_kv_scan_prefix(kv,prefix,3,count_rows,&n) && n==1,"fresh scan sees committed insert");
+    efs_meta_gc_pending_derived(1,n);
+    CHECK(efs_meta_gc_pending_peek(1)==1,"fresh derive restores exact hint");
+    efs_meta_degraded_count_begin(1);efs_meta_degraded_count_derived(1,0);
+    CHECK(efs_meta_degraded_count_peek(1)==0,"fresh empty derive completes");
+    pthread_cond_destroy(&r.cv);pthread_mutex_destroy(&r.mu);
+    efs_kv_lsm_close(kv);rmtree(g_dir);
+}
+
 static void test_apply_scope(void)
 {
  rmtree(g_dir);
@@ -2207,6 +2435,9 @@ int main(int argc, char **argv)
 
     RUN(test_decode_owner);
     RUN(test_apply_scope);
+    RUN(test_apply_scope_visibility);
+    RUN(test_apply_counter_abort);
+    RUN(test_apply_counter_derive_abort);
     rmtree(g_dir);
     RUN(test_semantics);
     RUN(test_reopen_wal);
