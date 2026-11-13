@@ -98,6 +98,7 @@ code=r'''
 #define EFS_TXN_ABSENT UINT32_MAX
 #define EFS_KV_KIND_SESS_LOCAL 200
 #define EFS_TXN_PUT 0
+#define EFS_TXN_DEL 1
 #define EFS_TXN_COMMIT 1
 #define EFS_TXN_ABORT 2
 #define HOST_NGROUPS 2

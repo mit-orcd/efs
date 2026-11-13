@@ -21,8 +21,8 @@ assert pos == sorted(pos), (order, pos)
 assert b.count("covered = 0;") == 1, b.count("covered = 0;")
 print("k121 recapture: ReadIndex of every attempt precedes the precondition PASS")
 
-# Apply side: the committed entry reaches the session-checked apply, never the bare one.
+# Apply side: the committed entry reaches the guarded apply (session check, compare, decision row), never the bare one.
 a = s.index('static int apply_truncate_lazy_cmd(')
 ab = s[a:s.index('\n}\n', a)]
-assert 'efs_meta_apply_truncate_checked(' in ab and 'efs_meta_apply_truncate_lazy(' not in ab
+assert 'efs_meta_apply_truncate_guarded(' in ab and 'efs_meta_apply_truncate_checked(' not in ab and 'efs_meta_apply_truncate_lazy(' not in ab
 print("k121 apply: truncate entries apply through the session check PASS")

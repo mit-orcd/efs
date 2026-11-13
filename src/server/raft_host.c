@@ -8820,7 +8820,9 @@ static void host_retire_check(struct efs_raft_host *h)
  * after-learn (persisted, nothing published), learner-added (group-2
  * leader: the new voter is a learner, not caught up), joint-started
  * (group-2 leader: JOINT appended, not committed), after-g2-copy (group-0
- * leader: the revision is on group 2, the copy not yet noted). */
+ * leader: the revision is on group 2, the copy not yet noted), truncate-pinned
+ * (K121: the truncate's coordinator, other-group lanes pinned, no entry
+ * proposed). */
 static void host_test_exit(const char *point)
 {
     server_test_member_exit(point);
@@ -22157,6 +22159,9 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
                 rc = rc == EFS_ERR_STALE ? EFS_ERR_BUSY : rc;
                 continue; /* a pin was refused: the lanes moved or are held; capture again */
             }
+            APPLY_LOG("raft-host: truncate pinned ino=%llu pins=%u\n", (unsigned long long)ino, plan->npins);
+            /* K121 test hook (tests/test_k121_pin_recovery.py): the coordinator ends with the pins standing and no entry proposed. */
+            host_test_exit("truncate-pinned");
         }
         if (efs_meta_pin_guard_pack(&guard, cmd + HOST_TRUNC_LAZY_LEN, EFS_META_PIN_WIRE_MAX, &glen) != EFS_OK) {
             rc = EFS_ERR_INVAL;
