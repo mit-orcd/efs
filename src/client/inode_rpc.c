@@ -1787,6 +1787,21 @@ static int rpc_writer_retry_pause(unsigned attempt)
     return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_OK;
 }
 
+/* K106: one exchange of an identical raft command whose caller re-sends the same body to another voter when
+ * the exchange is lost (PUT ticket, session and lease-edge commands, degraded mark: each is idempotent or
+ * answered from a stored verdict by its identity). It calls the node-waiter hook itself and does not go
+ * through rpc_reply_wait_cut (K114): efs_client_conn_await_reply runs one real exchange after
+ * EFS_NODE_PROBE_MS and, on silence, marks the member down and shuts this conn down (a slow live member is
+ * left waiting). Without it the wait was the 30 s transport timeout, and a halted leader held the op-id
+ * slots and PUT windows of every request behind it. Returns 0 or an error; the caller drops the conn. */
+static int rpc_mkfs_exchange(efs_node_id_t nid,struct efs_conn *conn,const uint8_t *body,uint32_t len,
+                             uint8_t *type,void **payload,uint32_t *bytes)
+{
+    if(!conn || efs_conn_send_msg(conn,EFS_MSG_RAFT_MKFS,body,len))return -1;
+    efs_client_conn_await_reply(nid,conn);
+    return efs_conn_recv_msg(conn,type,payload,bytes);
+}
+
 /* Raw session replies carry an EFS rc, not an inode status byte. Keep this
  * separate from rpc_send_recv_shard so a Raft rc cannot be misinterpreted. */
 static int session_command_reply(uint32_t shard,const uint8_t *command,uint32_t bytes,
@@ -1817,8 +1832,7 @@ static int session_command_reply(uint32_t shard,const uint8_t *command,uint32_t 
          * pause (the identical identified command: same UUID, epoch, seq),
          * as inode RPCs do; NET only once the attempts or the budget are
          * used up, so the caller keeps the request as unknown. */
-        if (!conn || efs_conn_send_msg(conn,EFS_MSG_RAFT_MKFS,body,bytes+1) ||
-            efs_conn_recv_msg(conn,&type,&payload,&len)) {
+        if (rpc_mkfs_exchange(nid,conn,body,bytes+1,&type,&payload,&len)) {
             free(payload);
             if (conn) efs_client_conn_drop(nid,conn);
             rpc_retry_peer(shard,nid,&target,&skip,conn!=NULL);
@@ -2240,21 +2254,6 @@ int efs_client_lease_reset(struct efs_client_lease_request *r)
     return EFS_OK;
 }
 
-/* K106: the PUT ticket exchange only (ADMIT, STATUS, SETTLE of rpc_put_ticket). It calls the node-waiter hook
- * itself and does not go through rpc_reply_wait_cut (K114). Its caller
- * already re-sends the same body to another voter when the exchange is lost, so a halted leader's silence may
- * end the wait: efs_client_conn_await_reply runs one real exchange after EFS_NODE_PROBE_MS and, on silence,
- * marks the member down and shuts this conn down (a slow live member is left waiting). Without it the wait
- * was the 30 s transport timeout and every PUT of that lane group sat behind it (the 8 s PUT window waiter
- * failed fsync and close with EIO). Returns 0 or an error; the caller drops the conn on an error. */
-static int rpc_put_ticket_exchange(efs_node_id_t nid,struct efs_conn *conn,const uint8_t *body,uint32_t len,
-                                    uint8_t *type,void **payload,uint32_t *bytes)
-{
-    if(!conn || efs_conn_send_msg(conn,EFS_MSG_RAFT_MKFS,body,len))return -1;
-    efs_client_conn_await_reply(nid,conn);
-    return efs_conn_recv_msg(conn,type,payload,bytes);
-}
-
 /* probe_only 0: ADMIT, 1: STATUS, 2: SETTLE of n tickets of one stream
  * (*state = how many leading tickets are retired); K32: 3: ADMIT_BATCH,
  * 4: SETTLE_BATCH of 2..EFS_PUT_TICKET_BATCH_MAX tickets of one group
@@ -2309,7 +2308,7 @@ static int rpc_put_ticket(const struct efs_put_ticket *ticket,uint32_t n,int pro
          * the budget are used up; the ledger keeps a sent ticket for its
          * settle. It was NET at the first loss: a write placed around the
          * stopped member failed EIO (test_k35_fsync_degraded.py case 7). */
-        if(rpc_put_ticket_exchange(nid,conn,body,len,&type,&payload,&bytes)) {
+        if(rpc_mkfs_exchange(nid,conn,body,len,&type,&payload,&bytes)) {
             free(payload);
             if(conn)efs_client_conn_drop(nid,conn);
             rpc_retry_peer(shard,nid,&target,&skip,conn!=NULL);
@@ -2406,8 +2405,7 @@ int efs_client_rpc_degraded_mark(efs_ino_t ino,uint64_t inode_gen,uint64_t objec
          * leader may be that member. The host applies a mark once (a
          * repeat adds nothing), so a lost exchange re-picks another voter
          * as rpc_put_ticket does. */
-        if(!conn || efs_conn_send_msg(conn,EFS_MSG_RAFT_MKFS,body,sizeof(body)) ||
-           efs_conn_recv_msg(conn,&type,&payload,&bytes)) {
+        if(rpc_mkfs_exchange(nid,conn,body,sizeof(body),&type,&payload,&bytes)) {
             free(payload);
             if(conn)efs_client_conn_drop(nid,conn);
             rpc_retry_peer(shard,nid,&target,&skip,conn!=NULL);

@@ -9,7 +9,7 @@ Usage: test_k114_read_sites.py getchunks|query|pinned|report|mkdir|bounded (one 
  pinned     a query pinned to a token's node is not cut (its failed receive is returned, not repeated);
  report     K114 fix 3: a REPORT through rpc_send_recv_dual_once never calls the hook (K122), run by behaviour with type 67 as
             the real caller sends it and with other lengths and bounds; and the hook is called from exactly five places in
-            the whole file (rpc_send_recv_shard_once, efs_client_rpc_getchunks_fileid, query_snapshot_rpc, rpc_send_recv_dual_once, rpc_put_ticket_exchange):
+            the whole file (rpc_send_recv_shard_once, efs_client_rpc_getchunks_fileid, query_snapshot_rpc, rpc_send_recv_dual_once, rpc_mkfs_exchange):
             any other receive (readdir, writer view, publication, receipt query, mutations) that gains a call fails here
             (their failure is returned to the caller, no repeat on another member: docs/status/2026-11/k114-fix2-read-sites-20261111.md);
  mkdir      K114 fix 3: an identified INODE_CREATE (a directory) through rpc_send_recv_dual_once calls the hook once per attempt,
@@ -32,8 +32,26 @@ if case=='report':
  for m in re.finditer(r'efs_client_conn_await_reply\(',body):
   fns=re.findall(r'^[A-Za-z_][\w \*]*?\b(\w+)\([^;{]*?\)\s*\{',body[:m.start()],flags=re.M|re.S)
   found.append(fns[-1])
- want=['rpc_send_recv_shard_once','efs_client_rpc_getchunks_fileid','query_snapshot_rpc','rpc_send_recv_dual_once','rpc_put_ticket_exchange']
+ want=['rpc_send_recv_shard_once','efs_client_rpc_getchunks_fileid','query_snapshot_rpc','rpc_send_recv_dual_once','rpc_mkfs_exchange']
  assert sorted(found)==sorted(want),(found,want)
+ # who may send a raw-cut exchange (K106 round 4): the helper's callers, the callers of session_command_reply, the
+ # session sub-commands, and the only two senders of RAFT_MKFS. session_revoke_submit stays RAW: its BEGIN must never be
+ # cut and repeated (a late BEGIN after FINISH raises the epoch again, src/meta/session.c).
+ def callers(pat):
+  return sorted({re.findall(r'^[A-Za-z_][\w \*]*?\b(\w+)\([^;{]*?\)\s*\{',body[:m.start()],flags=re.M|re.S)[-1] for m in re.finditer(pat,body)})
+ got=callers(r'(?<!int )\brpc_mkfs_exchange\(')
+ assert got==sorted(['rpc_put_ticket','session_command_reply','efs_client_rpc_degraded_mark']),('helper callers',got)
+ got=callers(r'(?<!int )\bsession_command_reply\(')
+ assert got==sorted(['session_owner_view','efs_client_rpc_identity_revoked','efs_client_rpc_lease_edge','publication_session_command']),('session_command_reply callers',got)
+ got=callers(r'(?<!int )\bpublication_session_command\(')
+ assert got==sorted(['session_start_once','efs_client_rpc_publication_session']),('publication_session_command callers',got)
+ got=sorted(set(re.findall(r'EFS_MD_SESS_[A-Z_]+',body))-{'EFS_MD_SESS_LEASE_EDGE_LEN'})
+ assert got==sorted(['EFS_MD_SESS_CREATE','EFS_MD_SESS_REGISTER','EFS_MD_SESS_ESTABLISH','EFS_MD_SESS_REGISTER_ESTABLISH',
+                     'EFS_MD_SESS_LEASE_EDGE_DEFERRED','EFS_MD_SESS_LEASE_PROBE_DEFERRED']),('session sub-commands',got)
+ got=callers(r'\bEFS_MSG_RAFT_MKFS\b')
+ assert got==sorted(['rpc_mkfs_exchange','session_revoke_submit']),('RAFT_MKFS senders',got)
+ sr=cut(body,'static int session_revoke_submit(','\n}\n')
+ assert 'rpc_mkfs_exchange' not in sr and 'efs_client_conn_await_reply' not in sr and 'efs_conn_send_msg(conn,EFS_MSG_RAFT_MKFS' in sr,'session_revoke_submit must stay raw'
 CC=shlex.split(os.environ.get('CC','cc'))
 DUAL=case in('report','mkdir','bounded')
 def build(code):
