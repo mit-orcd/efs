@@ -136,7 +136,7 @@ Devel's failing calls last 25.0 to 25.7 s (the reserve budget); no call on the f
 | leader maps the new status to ERROR on the wire | live gate `test_k137_shared_append.py` |
 | client maps the new status to BUSY | live gate `test_k137_shared_append.py` |
 
-Raw output (not in Git; Mac): `~/efs-artifacts/taskGH-20261113-k137fix/` (`results*.tsv`, per-run logs).
+Raw output (not in Git; Mac): `~/efs-artifacts/taskGH-20261113-k137fix/` (`results.tsv`, `results1.tsv`, `results2.tsv` per-run verdict lines, `verify.out` the verification list, `mt.out` the last `make test`; `SHA256SUMS`). The per-run driver logs were deleted with the work trees before they were copied; the tsv lines carry verdict, record count and slow calls.
 
 ## Not verified
 
