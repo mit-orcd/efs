@@ -111,6 +111,37 @@ Same script and host as step 1 (`--lanes 1,8,32,64 --b-lanes 8,64 --calls 200`),
 
 Stop conditions of step 5: no caller EIO and no writer error on the branch (5 runs each: met; devel had one writer error, in 64-lane run 1: the writer's close, `writer errors 1`); the writer beside the loop is below half of its alone count in 9 of 10 branch runs: **fired**, reported above.
 
+## Merged round: K132 and devel `eeadf00d3` on the K128 branch (amd)
+
+**Purpose and verdict.** The K128 branch carries K132 (`b6b197aaa`, `c5b7825f1`) and devel `eeadf00d3` (wave 91) merged; tested head `70eff1976`. **PASS** for the verification list below; the gate flaked once in a killed earlier run (below); the writer-stall stop condition of step 5 still stands (a design note above, nothing built).
+
+**Resolution (five lines).** (1) `host_mtime_prepare` keeps the K128 buffering (per Raft group, one entry, one wait, COMMIT becomes ABORT when a member did not apply). (2) Per image it takes K132's routing: the session row rewritten with its own bytes is an `EFS_TXN_GUARD_VALUE` image (4 + length bytes), every other image `EFS_TXN_EXCL_VALUE`; the owner row is the first image the capture hands over. (3) K132's synchronous `host_mtime_prepare` is removed; `host_owner_row_unchanged` is shared with the append path. (4) The batch code now sits next to `host_regular_mtime`, so the slice of `tests/test_append_prepare_batch.py` (owner helper to `host_append_authority`) stays contiguous. (5) The hashed CREATE routing is not touched and has no new test; no shared helper with utimens.
+
+**A guard image in the batch.** It is packed with `host_prep_raw_pack` like the others, proposed in the same `TXN_BATCH` entry, and its verdict is read by `host_wait_refs` with the others. A refused member (guard or exclusive) makes `host_mtime_decide` turn COMMIT into ABORT and RESOLVE. Covered by `tests/test_mtime_prepare_batch.py` (owner guard in a batch of 8, one group and split; STALE at each entry; a changing session row stays exclusive).
+
+**Mutants on the merged tree** (amd, `scripts/evidence/k128/mutants.sh`, gate 3 runs each):
+
+| Mutant | Killed by |
+|---|---|
+| STALE-to-BUSY mapping removed | unit test (source assertion), and the gate 3 of 3 (10, 18, 32 of about 3,250 calls failed EIO) |
+| batching removed | unit test `test_mtime_prepare_batch.py` (the gate passes 3 of 3) |
+| abort after a refused batch member removed | unit test `test_mtime_prepare_batch.py` (the gate failed 3 of 3 on the writer fraction 0.01, which is the unfixed stall, not this mutant; it is not a reliable detector) |
+| owner row exclusive again in utimens | unit test (`test_mtime_prepare_batch.py` and `test_append_owner_guard.py` both fail) |
+| owner row left out of the batch | unit test `test_mtime_prepare_batch.py` and `test_append_owner_guard.py` |
+
+**Exit codes (amd, tree `70eff1976`, all 0):** `make -j16`, `make test-bins`, `make -j16 tests/faults/efsd`, `make test`, `test_make_test_recipe.py`, `./tests/test_txn`, `./tests/test_meta_apply`, `./tests/test_append_transaction`, `./tests/test_session_fence_guard`, `test_append_owner_guard.py`, `test_mtime_prepare_batch.py`, `test_k129_idle_appender.py`, `scripts/tests_for.py server/raft_host --run`, `scripts/tests_for.py meta/txn --run`, the gate five times (writer fractions 0.18, 0.07, 0.03, 0.15, 0.25), `tests/sanitizer_check.sh asan`, `tsan`. An earlier run on `63d55ae6b` (before the devel merge, killed when devel moved, `round1-pre-devel-merge/`) had gate run 1 fail (fraction 0.01, one 5.5 s client pause; the other four passed): the gate bound 0.02 is a liveness bound and flakes while the stall is unfixed.
+
+**Timing, 3 alternating pairs, branch against devel `eeadf00d3`** (amd; the 1-minute load before each run was 2.2 to 4.8, above the asked 2: not met, the runs follow the sanitizer and mutant runs on the same host; `verify/rc.txt`):
+
+| lanes | utimensat p50 ms branch / devel | Raft entries per call branch / devel | caller errors (of 600) branch / devel | writer fraction of alone, 3 runs, branch | devel |
+|---|---|---|---|---|---|
+| 8 | 2.4 / 5.5 | 6.0 / 14.0 | 0 / 10 | 0.00, 0.30, 0.19 | 0.00, 0.02, 0.02 |
+| 64 | 3.0 / 29.5 | 6.0 / 70.0 | 0 / 28 | 0.03, 0.09, 0.16 | 0.00, 0.02, 0.02 |
+
+Branch: **0 caller errors in 1,200 calls** (200 per run, 3 runs, 2 lane counts, both parts). The writer beside the loop is still far below half of its alone rate (run 1 at 8 lanes completed no operation in the window): the stall above.
+
+Raw output on amd: `~/efs-artifacts/taskGA-20261113-k128-merged/` (`verify/`, `mutants/`, `step5/`, `round1-pre-devel-merge/`), `SHA256SUMS` there (its sha256 is `aff2037af98ac468b85476d656f54880589509cfddb90ff70ffa59207754ead6`, the artifact tree without the mutant work copy); not committed.
+
 ## Writer stall, options
 
 Design note only; nothing is built. The user's rule is no sleeps: fix the algorithm. The remaining stall is the writer's REPORT meeting a utimens intent and being told to come back later by a fixed schedule.
