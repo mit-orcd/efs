@@ -3,50 +3,75 @@
 #include "efs/kv_key.h"
 #include "efs/session.h"
 
-int efs_put_orphan_collect(struct efs_kv *kv, const struct efs_put_ticket *t, uint32_t acked,
-                           const struct efs_put_orphan_ops *ops, uint64_t *skip,
+int efs_put_orphan_collect(struct efs_kv *kv, const struct efs_put_ticket *t, const uint32_t *acked,
+                           unsigned n, const struct efs_put_orphan_ops *ops,
                            struct efs_put_orphan_stats *st)
 {
-    if (!kv || !t || !ops || !ops->delete_fragment || !ops->ack || !st ||
-        acked >= EFS_PUT_ORPHAN_ALL)
+    if (!kv || !t || !acked || !ops || !ops->delete_batch || !ops->ack_batch || !st ||
+        !n || n > EFS_PUT_ORPHAN_BATCH_MAX)
         return EFS_ERR_INVAL;
-    int rc;
-    uint32_t done = 0;
-    for (unsigned fi = 0; fi < EFS_NUM_FRAGMENTS; fi++) {
-        uint32_t bit = 1u << fi;
-        efs_node_id_t node = t->nodes[fi];
-        if (acked & bit)
-            continue;
-        if (!node || node > EFS_MAX_NODES)
-            return EFS_ERR_PROTO;
-        if (skip && (*skip & (1ull << (node - 1))))
-            continue;
-        rc = ops->delete_fragment(ops->ctx, t, fi);
-        if (rc == EFS_OK) {
-            done |= bit;
-            st->deleted++;
-            continue;
+    struct efs_put_orphan_item item[EFS_PUT_ORPHAN_BATCH_MAX * EFS_NUM_FRAGMENTS];
+    unsigned rec[EFS_PUT_ORPHAN_BATCH_MAX * EFS_NUM_FRAGMENTS], m = 0;
+    uint32_t done[EFS_PUT_ORPHAN_BATCH_MAX] = {0};
+    for (unsigned i = 0; i < n; i++) {
+        if (acked[i] >= EFS_PUT_ORPHAN_ALL)
+            return EFS_ERR_INVAL;
+        for (unsigned fi = 0; fi < EFS_NUM_FRAGMENTS; fi++) {
+            efs_node_id_t node = t[i].nodes[fi];
+            if (acked[i] & (1u << fi))
+                continue;
+            if (!node || node > EFS_MAX_NODES)
+                return EFS_ERR_PROTO;
+            item[m] = (struct efs_put_orphan_item){&t[i], fi};
+            rec[m++] = i;
         }
-        st->failures++;
-        /* Unreachable: do not wait on it again this pass. */
-        if (skip && (rc == EFS_ERR_IO || rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY))
-            *skip |= 1ull << (node - 1);
     }
-    if (!done)
-        return EFS_ERR_BUSY;
-    rc = ops->ack(ops->ctx, t, done);
+    /* One call per member, its items in record order. */
+    uint8_t taken[EFS_PUT_ORPHAN_BATCH_MAX * EFS_NUM_FRAGMENTS] = {0};
+    for (unsigned a = 0; a < m; a++) {
+        if (taken[a])
+            continue;
+        efs_node_id_t node = item[a].t->nodes[item[a].fi];
+        struct efs_put_orphan_item call[EFS_PUT_ORPHAN_BATCH_MAX];
+        unsigned from[EFS_PUT_ORPHAN_BATCH_MAX], c = 0;
+        for (unsigned b = a; b < m && c < EFS_PUT_ORPHAN_BATCH_MAX; b++) {
+            if (taken[b] || item[b].t->nodes[item[b].fi] != node)
+                continue;
+            taken[b] = 1;
+            call[c] = item[b];
+            from[c++] = b;
+        }
+        int rc[EFS_PUT_ORPHAN_BATCH_MAX];
+        int crc = ops->delete_batch(ops->ctx, node, call, c, rc);
+        for (unsigned k = 0; k < c; k++) {
+            if (crc == EFS_OK && rc[k] == EFS_OK) {
+                done[rec[from[k]]] |= 1u << call[k].fi;
+                st->deleted++;
+            } else
+                st->failures++;
+        }
+    }
+    const struct efs_put_ticket *tk[EFS_PUT_ORPHAN_BATCH_MAX];
+    uint32_t frags[EFS_PUT_ORPHAN_BATCH_MAX];
+    unsigned r = 0;
+    for (unsigned i = 0; i < n; i++)
+        if (done[i]) {
+            tk[r] = &t[i];
+            frags[r++] = done[i];
+        }
+    if (!r)
+        return EFS_OK;
+    int rc = ops->ack_batch(ops->ctx, tk, frags, r);
     if (rc != EFS_OK) {
         /* Lost or refused: the deletes stand; a later pass re-deletes
          * (a no-op on an absent fragment) and acknowledges again. */
         st->failures++;
-        return rc == EFS_ERR_IO || rc == EFS_ERR_NOMEM ? rc : EFS_ERR_BUSY;
+        return rc;
     }
-    rc = efs_put_ticket_orphan_get(kv, t, NULL);
-    if (rc == EFS_ERR_NOT_FOUND) {
-        st->collected++;
-        return EFS_OK;
-    }
-    return rc == EFS_OK ? EFS_ERR_BUSY : rc;
+    for (unsigned i = 0; i < r; i++)
+        if (efs_put_ticket_orphan_get(kv, tk[i], NULL) == EFS_ERR_NOT_FOUND)
+            st->collected++;
+    return EFS_OK;
 }
 
 int efs_put_drain_stream(struct efs_kv *kv, const struct efs_put_stream *s,

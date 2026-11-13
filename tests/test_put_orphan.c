@@ -2,8 +2,8 @@
  * ticket ledger, session state machine and collector step on a durable LSM
  * KV (reopened between passes, as a new leader would find it), with three
  * members modelled on in-memory fragment stores. The member model follows
- * server_put_orphan_delete's order (own fragment, group
- * authority, checksum-guarded delete); tests/test_put_orphan_server.c covers
+ * server_put_orphan_delete's order (seal the stream floor, then the
+ * checksum-guarded delete); tests/test_put_orphan_server.c covers
  * the real member code. */
 #include "efs/kv_key.h"
 #include "efs/kv_lsm.h"
@@ -87,40 +87,52 @@ static uint32_t lane_shard(const struct efs_put_ticket *t)
     return efs_kv_lane_shard(t->ino, (uint8_t)(t->ci % EFS_META_LANES));
 }
 
-/* ---- the collector's three effects ---- */
-static int member_delete(void *ctx, const struct efs_put_ticket *t, unsigned fi)
+/* ---- the collector's effects ---- */
+static int member_delete_one(const struct efs_put_ticket *t, unsigned fi)
 {
-    (void)ctx;
     unsigned m = t->nodes[fi] - 1;
-    if (c.down[m])
-        return EFS_ERR_IO;
-    int rc = efs_put_ticket_orphan_get(c.kv, t, NULL);
-    if (rc == EFS_ERR_NOT_FOUND)
-        return EFS_ERR_STALE;
-    if (rc != EFS_OK)
-        return rc;
-    /* The member seals the stream's floor (never lower) before it deletes. */
+    /* The member trusts the collector's record (K133): it seals the stream's
+     * floor (never lower) before it deletes. */
     if (c.floor[m] < t->id.seq)
         c.floor[m] = (uint32_t)t->id.seq;
     struct efs_frag_id id = fid(t, fi);
-    rc = efs_store_del_if_sum(c.store[m], &id, t->checksums[fi]);
+    int rc = efs_store_del_if_sum(c.store[m], &id, t->checksums[fi]);
     c.deletes++;
     return rc == EFS_ERR_EXIST ? EFS_ERR_PROTO : rc;
 }
-static int ack(void *ctx, const struct efs_put_ticket *t, uint32_t frags)
+static unsigned delete_calls, ack_calls, last_ack_n;
+static int member_delete(void *ctx, efs_node_id_t node, const struct efs_put_orphan_item *items,
+                         unsigned n, int *rc)
 {
     (void)ctx;
+    delete_calls++;
+    if (c.down[node - 1])
+        return EFS_ERR_IO;
+    for (unsigned i = 0; i < n; i++) {
+        assert(items[i].t->nodes[items[i].fi] == node);
+        rc[i] = member_delete_one(items[i].t, items[i].fi);
+    }
+    return EFS_OK;
+}
+static int ack(void *ctx, const struct efs_put_ticket *const *t, const uint32_t *frags, unsigned n)
+{
+    (void)ctx;
+    ack_calls++;
+    last_ack_n = n;
     if (c.drop_ack_before) {
         c.drop_ack_before--;
         return EFS_ERR_IO; /* proposal lost before commit */
     }
-    int rc = efs_put_ticket_orphan_ack(c.kv, t, frags);
-    c.acks++;
+    for (unsigned i = 0; i < n; i++) {
+        int rc = efs_put_ticket_orphan_ack(c.kv, t[i], frags[i]);
+        assert(rc == EFS_OK || rc == EFS_ERR_NOT_FOUND);
+        c.acks++;
+    }
     if (c.drop_ack_after) {
         c.drop_ack_after--;
         return EFS_ERR_IO; /* committed, reply lost */
     }
-    return rc;
+    return EFS_OK;
 }
 static const struct efs_put_orphan_ops ops = {NULL, member_delete, ack};
 
@@ -146,10 +158,16 @@ static unsigned pass(struct efs_put_orphan_stats *st)
         int rc = efs_kv_scan_prefix(c.kv, prefix, sizeof(prefix), pass_cb, &s);
         assert(rc == EFS_OK);
     }
-    uint64_t skip = 0;
+    /* One batch per pass, highest seq first as the host builds it. */
+    struct efs_put_ticket rt[16];
+    uint32_t ra[16];
     for (uint32_t i = 0; i < s.n; i++) {
-        int rc = efs_put_orphan_collect(c.kv, &s.t[i], s.acked[i], &ops, &skip, st);
-        assert(rc == EFS_OK || rc == EFS_ERR_BUSY || rc == EFS_ERR_IO);
+        rt[i] = s.t[s.n - 1 - i];
+        ra[i] = s.acked[s.n - 1 - i];
+    }
+    if (s.n) {
+        int rc = efs_put_orphan_collect(c.kv, rt, ra, s.n, &ops, st);
+        assert(rc == EFS_OK || rc == EFS_ERR_IO);
     }
     return s.n;
 }
@@ -338,26 +356,30 @@ int main(void)
     }
     assert(acked_of(&a) == 3 && present(&a) == 4);
 
-    /* 3. Lost acknowledgements: member 3 returns. a's ACK is lost before
-     * commit, b's after commit. Neither double-counts nor loses a record. */
+    /* 3. Lost acknowledgements: member 3 returns. The pass's one ACK entry is
+     * lost before commit: the bodies are gone, nothing is acknowledged, no
+     * record counts as collected. The next pass finds them absent (a no-op
+     * delete), its ACK commits and the reply is lost: the records are retired
+     * anyway and the reply is resolved by the ledger. */
     c.down[2] = 0;
     c.drop_ack_before = 1;
     memset(&st, 0, sizeof(st));
+    delete_calls = ack_calls = 0;
     assert(pass(&st) == 3);
-    assert(acked_of(&a) == 3 && present(&a) == 0); /* deleted, not acknowledged */
-    assert(efs_put_ticket_orphan(c.kv, &b) == EFS_ERR_NOT_FOUND && present(&b) == 0);
-    assert(st.collected == 1 && ledger_total(1) == 2); /* b: counted at once, not at a cycle end */
+    assert(delete_calls == 2 && ack_calls == 1); /* members 1 and 3 still hold fragments: one call each, one ACK entry */
+    assert(acked_of(&a) == 3 && acked_of(&b) == 3 && present(&a) == 0 && present(&b) == 0);
+    assert(!st.collected && ledger_total(1) == 3);
     reopen(dir);
     c.drop_ack_after = 1;
     memset(&st, 0, sizeof(st));
-    assert(pass(&st) == 2); /* a and d remain */
-    assert(efs_put_ticket_orphan(c.kv, &a) == EFS_ERR_NOT_FOUND);
-    /* The lost reply is resolved by the record: a later duplicate ACK is a
-     * no-op on a retired orphan and deletes nothing. */
+    assert(pass(&st) == 3);
+    assert(efs_put_ticket_orphan(c.kv, &a) == EFS_ERR_NOT_FOUND &&
+           efs_put_ticket_orphan(c.kv, &b) == EFS_ERR_NOT_FOUND && ledger_total(1) == 1); /* only d */
+    /* A later duplicate ACK is a no-op on a retired orphan and deletes nothing. */
     assert(efs_put_ticket_orphan_ack(c.kv, &a, 4) == EFS_OK);
     assert(efs_put_ticket_orphan_ack(c.kv, &a, 7) == EFS_OK);
     memset(&st, 0, sizeof(st));
-    assert(pass(&st) == 1 && ledger_total(1) == 1); /* only d */
+    assert(pass(&st) == 1 && ledger_total(1) == 1);
 
     /* 4. Checksum guard: d's fragment 0 on member 1 is another body. It is
      * neither deleted nor acknowledged, ever; the record stays pending. */
@@ -368,11 +390,10 @@ int main(void)
     assert(acked_of(&d) == 6 && present(&d) == 1);
 
     /* 5. Negative control: the published body is never deleted. It has no
-     * orphan record; a member asked directly refuses; an ACK for it is a
-     * no-op on its retired ticket. */
+     * orphan record, so no pass ever names it; an ACK for it is a no-op on
+     * its retired ticket. */
     assert(present(&pub) == 7);
-    for (unsigned fi = 0; fi < EFS_NUM_FRAGMENTS; fi++)
-        assert(member_delete(NULL, &pub, fi) == EFS_ERR_STALE);
+    assert(efs_put_ticket_orphan(c.kv, &pub) == EFS_ERR_NOT_FOUND);
     assert(efs_put_ticket_orphan_ack(c.kv, &pub, 7) == EFS_OK);
     assert(present(&pub) == 7);
     struct efs_meta_chunk ch;
@@ -382,7 +403,7 @@ int main(void)
     struct efs_put_ticket live;
     assert(efs_put_ticket_from_pub(&lp, &live) == EFS_OK);
     assert(efs_put_ticket_orphan_ack(c.kv, &live, 1) == EFS_ERR_NOT_FOUND);
-    assert(member_delete(NULL, &live, 0) == EFS_ERR_STALE);
+    assert(efs_put_ticket_orphan(c.kv, &live) == EFS_ERR_NOT_FOUND);
 
     efs_kv_lsm_close(c.kv);
     for (unsigned m = 0; m < MEMBERS; m++)

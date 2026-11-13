@@ -23,13 +23,11 @@
  *   4. the stored record names this exact object and checksum. A different
  *      body under this name is never deleted or acknowledged.
  * OK means no copy remains here, durably (absent counts). */
-int server_put_orphan_delete(struct efsd_server *s, const uint8_t *body, uint32_t bytes)
+static int put_orphan_delete_one(struct efsd_server *s, uint32_t export_id, uint32_t fi,
+                                 const uint8_t *wire)
 {
     struct efs_put_ticket t;
-    if (!s || !body || bytes != EFS_PUT_ORPHAN_DELETE_LEN)
-        return EFS_ERR_INVAL;
-    uint32_t export_id = efs_put_upload_rd32(body), fi = efs_put_upload_rd32(body + 4);
-    int rc = efs_put_ticket_decode(body + 8, EFS_PUT_TICKET_WIRE_LEN, &t);
+    int rc = efs_put_ticket_decode(wire, EFS_PUT_TICKET_WIRE_LEN, &t);
     if (rc != EFS_OK || export_id != 1 || fi >= EFS_NUM_FRAGMENTS)
         return EFS_ERR_INVAL;
     if (efs_ino_is_meta_table(t.ino) || t.nodes[fi] != s->id)
@@ -55,4 +53,21 @@ int server_put_orphan_delete(struct efsd_server *s, const uint8_t *body, uint32_
         efs_telemetry_log(0, "put-orphan delete ino=%llu ci=%u fi=%u seq=%llu rc=%d\n",
                 (unsigned long long)t.ino, t.ci, fi, (unsigned long long)t.id.seq, rc);
     return rc;
+}
+
+/* K133: the whole batch of one pass; each item is answered on its own. */
+int server_put_orphan_delete(struct efsd_server *s, const uint8_t *body, uint32_t bytes,
+                             struct efs_msg_put_orphan_delete_reply *reply)
+{
+    memset(reply, 0, sizeof(*reply));
+    if (!s || !body || bytes < 8)
+        return reply->rc = EFS_ERR_INVAL;
+    uint32_t export_id = efs_put_upload_rd32(body), n = efs_put_upload_rd32(body + 4);
+    if (!n || n > EFS_PUT_ORPHAN_DELETE_MAX || bytes != EFS_PUT_ORPHAN_DELETE_LEN(n))
+        return reply->rc = EFS_ERR_INVAL;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint8_t *item = body + 8 + i * EFS_PUT_ORPHAN_ITEM_LEN;
+        reply->item_rc[i] = put_orphan_delete_one(s, export_id, efs_put_upload_rd32(item), item + 4);
+    }
+    return reply->rc = EFS_OK;
 }

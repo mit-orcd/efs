@@ -603,10 +603,10 @@ void server_handle_conn(struct efs_conn *conn)
             break;
         }
         case EFS_MSG_PUT_ORPHAN_DELETE: {
-            /* D31: one abandoned fragment, deleted only behind this
-             * member's storage floor and the group's orphan record. */
-            struct efs_msg_put_orphan_delete_reply reply = {
-                .rc = server_put_orphan_delete(g_server, payload, payload_len)};
+            /* D31 + K133: a pass's abandoned fragments, each deleted only
+             * behind this member's durable stream floor. */
+            struct efs_msg_put_orphan_delete_reply reply;
+            server_put_orphan_delete(g_server, payload, payload_len, &reply);
             efs_conn_send_msg(conn, EFS_MSG_PUT_ORPHAN_DELETE_REPLY, &reply, sizeof(reply));
             break;
         }

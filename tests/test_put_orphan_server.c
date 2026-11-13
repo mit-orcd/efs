@@ -9,6 +9,14 @@ static struct efs_put_ticket expected;
 static uint8_t expected_wire[EFS_PUT_TICKET_WIRE_LEN];
 static int delete_rc, deletes, cleanups;
 __thread uint64_t efs_tls_chunk_gen;
+/* The verdict of a one-item request: the request's, else the item's. */
+static int del(const uint8_t *frame, uint32_t len)
+{
+    struct efs_msg_put_orphan_delete_reply r;
+    int rc = server_put_orphan_delete(&server, frame, len, &r);
+    assert(rc == r.rc);
+    return rc != EFS_OK ? rc : r.item_rc[0];
+}
 static uint64_t stream_floor(void)
 {
     uint64_t f = 0;
@@ -59,38 +67,44 @@ int main(void)
     }
     assert(!efs_put_ticket_from_pub(&p, &expected));
     assert(!efs_put_ticket_encode(&expected, expected_wire));
-    uint8_t frame[EFS_PUT_ORPHAN_DELETE_LEN + 1];
+    uint8_t frame[EFS_PUT_ORPHAN_DELETE_LEN(2) + 1];
     efs_put_upload_wr32(frame, 1);
-    efs_put_upload_wr32(frame + 4, 0);
-    memcpy(frame + 8, expected_wire, sizeof(expected_wire));
-    const uint32_t len = EFS_PUT_ORPHAN_DELETE_LEN;
+    efs_put_upload_wr32(frame + 4, 1);
+    efs_put_upload_wr32(frame + 8, 0);
+    memcpy(frame + 12, expected_wire, sizeof(expected_wire));
+    const uint32_t len = EFS_PUT_ORPHAN_DELETE_LEN(1);
     /* Malformed or not ours: refused before any seal or disk work. */
-    assert(server_put_orphan_delete(&server, frame, len - 1) == EFS_ERR_INVAL);
-    assert(server_put_orphan_delete(&server, frame, len + 1) == EFS_ERR_INVAL);
+    assert(del(frame, len - 1) == EFS_ERR_INVAL);
+    assert(del(frame, len + 1) == EFS_ERR_INVAL);
+    efs_put_upload_wr32(frame + 4, 0);
+    assert(del(frame, len) == EFS_ERR_INVAL); /* n = 0 */
+    efs_put_upload_wr32(frame + 4, EFS_PUT_ORPHAN_DELETE_MAX + 1);
+    assert(del(frame, len) == EFS_ERR_INVAL);
+    efs_put_upload_wr32(frame + 4, 1);
     frame[3] = 2;
-    assert(server_put_orphan_delete(&server, frame, len) == EFS_ERR_INVAL);
+    assert(del(frame, len) == EFS_ERR_INVAL);
     frame[3] = 1;
-    frame[7] = 3;
-    assert(server_put_orphan_delete(&server, frame, len) == EFS_ERR_INVAL);
-    frame[7] = 1; /* fragment 1 lives on node 2 */
-    assert(server_put_orphan_delete(&server, frame, len) == EFS_ERR_INVAL);
-    frame[7] = 0;
-    frame[8 + 16] ^= 0xff; /* epoch: the object name no longer derives */
-    assert(server_put_orphan_delete(&server, frame, len) == EFS_ERR_INVAL);
-    frame[8 + 16] ^= 0xff;
+    frame[11] = 3;
+    assert(del(frame, len) == EFS_ERR_INVAL);
+    frame[11] = 1; /* fragment 1 lives on node 2 */
+    assert(del(frame, len) == EFS_ERR_INVAL);
+    frame[11] = 0;
+    frame[12 + 16] ^= 0xff; /* epoch: the object name no longer derives */
+    assert(del(frame, len) == EFS_ERR_INVAL);
+    frame[12 + 16] ^= 0xff;
     assert(!deletes && !stream_floor());
     /* Another body under this object name: kept and not acknowledged. */
     delete_rc = EFS_ERR_EXIST;
     efs_tls_chunk_gen = 99;
-    assert(server_put_orphan_delete(&server, frame, len) == EFS_ERR_PROTO && deletes == 1 && !cleanups);
+    assert(del(frame, len) == EFS_ERR_PROTO && deletes == 1 && !cleanups);
     assert(efs_tls_chunk_gen == 99);
     delete_rc = EFS_ERR_IO;
-    assert(server_put_orphan_delete(&server, frame, len) == EFS_ERR_IO && !cleanups);
+    assert(del(frame, len) == EFS_ERR_IO && !cleanups);
     /* Deleted (or already absent): durable, directories cleaned. Retries
      * repeat the same checks and answer OK again. */
     delete_rc = EFS_OK;
-    assert(server_put_orphan_delete(&server, frame, len) == EFS_OK && cleanups == 1);
-    assert(server_put_orphan_delete(&server, frame, len) == EFS_OK && cleanups == 2);
+    assert(del(frame, len) == EFS_OK && cleanups == 1);
+    assert(del(frame, len) == EFS_OK && cleanups == 2);
     assert(efs_tls_chunk_gen == 99);
     /* The member now refuses this ticket's own late PUT and any earlier one of the stream
      * (and still takes a later one); a live client needs no revocation for that. */
@@ -101,6 +115,18 @@ int main(void)
     assert(server_put_stream_begin(&server, expected.id.client_uuid, 3, sh, 1, &g) == EFS_ERR_STALE);
     assert(!server_put_stream_begin(&server, expected.id.client_uuid, 3, sh, expected.id.seq + 1, &g));
     server_put_session_end(&g);
+    /* One request, two items: each answered on its own (K133 batch). Item 1 is
+     * node 2's fragment: refused, and it does not disturb item 0. */
+    uint8_t two[EFS_PUT_ORPHAN_DELETE_LEN(2)];
+    efs_put_upload_wr32(two, 1);
+    efs_put_upload_wr32(two + 4, 2);
+    for (unsigned i = 0; i < 2; i++) {
+        efs_put_upload_wr32(two + 8 + i * EFS_PUT_ORPHAN_ITEM_LEN, i);
+        memcpy(two + 12 + i * EFS_PUT_ORPHAN_ITEM_LEN, expected_wire, sizeof(expected_wire));
+    }
+    struct efs_msg_put_orphan_delete_reply br;
+    assert(server_put_orphan_delete(&server, two, sizeof(two), &br) == EFS_OK && br.rc == EFS_OK);
+    assert(br.item_rc[0] == EFS_OK && br.item_rc[1] == EFS_ERR_INVAL);
     char cert[EFS_MAX_PATH + 80];
     pthread_mutex_t *mu;
     assert(!stream_floor_path(&server, expected.id.client_uuid, 3, sh, cert, &mu));
