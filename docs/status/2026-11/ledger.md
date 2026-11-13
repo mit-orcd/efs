@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K106 halt round 6: trace of the remaining put-window failures, no product change (Task GG)](ledger/20261113-006-k106-halt-fsync.md): **PARTIAL, K106 stays OPEN, blocks alpha: yes**
 - [K106 halt round 5: dial verdict when another member answered, live reproducer unchanged (Task GG)](ledger/20261112-037-k106-halt-fsync.md): **PARTIAL, K106 stays OPEN, blocks alpha: yes**
 - [Wave 89 merge](ledger/20261112-036-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (gate at `030dcd4b5`)**
 - [K130 fixed on branch: a whole-chunk rewrite after a small write publishes](ledger/20261112-032-k130-rewrite-after-span-eio.md): **Nov 12, FIXED on `claude/task-gb-k130`, not merged; K130 stays OPEN, blocks alpha: yes**
