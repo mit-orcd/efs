@@ -276,6 +276,7 @@ test-report-pressure:
 	python3 tests/test_pack_base_reads.py
 	python3 tests/test_net_receive_deadline.py
 	python3 tests/test_fragment_attempt.py
+	python3 tests/test_fragment_integrity_retention.py
 	python3 tests/test_small_frame_receive.py
 	python3 tests/test_net_send_deadline.py
 	python3 tests/test_connect_deadline.py
@@ -1168,6 +1169,8 @@ GC_MODE ?= direct
 GC_ARGS ?= --posix
 test-gc-live: all
 	python3 tests/live/gc_reclamation.py --mode $(GC_MODE) $(GC_ARGS)
+
+tests/test_put_ticket.o: tests/live/ticket_probe_mutation.h
 
 tests/test_put_ticket: tests/test_put_ticket.o $(LIB)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
