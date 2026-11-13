@@ -1,0 +1,28 @@
+#!/bin/sh
+# K128 mutants (three), each alone, on a copy of the tested tree (run on a Linux test host with FUSE).
+# usage: scripts/evidence/k128/mutants.sh <tree> <outdir> [gate runs, default 3]
+# For each mutant: copy <tree> to <outdir>/m, apply the edit, build, run the unit test (tests/test_mtime_prepare_batch.py)
+# and the gate (tests/test_k128_utimens_writer.py, <runs> times) and record rc per run (a mutant is KILLED when one fails).
+# Needs TMPDIR on the test host (never /data1, /data2).
+set -u
+TREE=$1; OUT=$2; RUNS=${3:-3}
+mkdir -p "$OUT"
+run() {
+  name=$1; shift
+  rm -rf "$OUT/m"; mkdir -p "$OUT/m"; (cd "$TREE" && tar -cf - --exclude='*.o' --exclude=.git . ) | (cd "$OUT/m" && tar -xf -)
+  (cd "$OUT/m" && "$@") || { echo "$name: EDIT FAILED"; return; }
+  (cd "$OUT/m" && make -j8 >/dev/null 2>&1 && make -j8 tests/faults/efsd >/dev/null 2>&1) || { echo "$name: BUILD FAILED"; return; }
+  echo "== $name"
+  (cd "$OUT/m" && python3 tests/test_mtime_prepare_batch.py > "$OUT/$name.unit.log" 2>&1); echo "  tests/test_mtime_prepare_batch.py -> rc=$?"
+  i=1
+  while [ "$i" -le "$RUNS" ]; do
+    (cd "$OUT/m" && python3 tests/test_k128_utimens_writer.py > "$OUT/$name.gate$i.log" 2>&1); echo "  tests/test_k128_utimens_writer.py run $i -> rc=$? ($(grep -h 'utimens x' "$OUT/$name.gate$i.log" | cut -c1-40); $(grep -h 'fraction of alone' "$OUT/$name.gate$i.log" | sed 's/.*fraction/fraction/'))"
+    i=$((i+1))
+  done
+}
+# 1 the STALE-to-BUSY mapping removed
+run stale_to_busy_removed perl -0pi -e 's/return rc == EFS_ERR_STALE \? EFS_ERR_BUSY : rc;/return rc;/' src/server/raft_host.c
+# 2 batching removed: each image is proposed on its own with its own wait (host_mtime_prepare as before)
+run batching_removed perl -0pi -e 's/    if \(!ctx->batch\.cap\)\n        host_txn_batch_init\(&ctx->batch, HOST_TXN_BATCH_BYTES, 0, ctx->refs, &ctx->nrefs,\n                            \(int\)\(sizeof\(ctx->refs\) \/ sizeof\(ctx->refs\[0\]\)\)\);\n    rc = host_txn_batch_add\(ctx->base\.host, &ctx->batch,\n        efs_raft_shard_group\(\(\(uint32_t\)image->key\[0\] << 8\) \| image->key\[1\]\),\n        cmd, n, ctx->base\.hint\);\n    if \(rc == EFS_OK\) \+\+ctx->images;\n    return rc;/    return host_propose_wait(ctx->base.host, efs_raft_shard_group(((uint32_t)image->key[0] << 8) | image->key[1]), cmd, n, ctx->base.hint);/' src/server/raft_host.c
+# 3 the abort after a refused batch member removed: a COMMIT goes ahead although a PREPARE did not apply
+run abort_after_refusal_removed perl -0pi -e 's/if \(decision == EFS_TXN_COMMIT && prepared != EFS_OK\) \{/if (0) {/' src/server/raft_host.c
