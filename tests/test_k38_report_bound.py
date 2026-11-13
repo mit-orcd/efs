@@ -31,7 +31,7 @@ code = r'''
 #include <stdlib.h>
 #include <string.h>
 ''' + streak + '\n' + '\n'.join(fn(n) for n in ['report_streak_cmp', 'report_streak_find',
-    'report_streak_same', 'report_streak_note', 'report_rec_stuck', 'report_round_sig']) + r'''
+    'report_streak_same', 'report_streak_note', 'report_rec_stuck', 'report_round_sig', 'report_view_mix', 'report_no_progress']) + r'''
 #define OLD 0xc289ull
 #define NEW 0x244bull
 static struct efs_chunk_rec rec(efs_ino_t ino,uint32_t ci,uint64_t gen,uint64_t base,uint32_t len)
@@ -95,15 +95,38 @@ int main(void)
  memcpy(c,same,sizeof(c));c[0].delta_base_seq++;assert(report_round_sig(c,2)!=s1);
  memcpy(c,same,sizeof(c));c[1].delta_len++;assert(report_round_sig(c,2)!=s1);
  assert(report_round_sig(same,1)!=s1&&report_round_sig(same+1,1)!=report_round_sig(same,1));
- /* The loop in miniature (its sig = digest of the rebuilt records ^ the pulled host view): a host that
-  * refuses the same records against the same state for ever ends after two rounds; a host that moves between
-  * rounds (a race with another writer) never trips it. */
- { uint64_t pv=0,rounds=0,view=5;
-   for(;rounds<1000;){rounds++;uint64_t sg=report_round_sig(same,2)^view;if(sg==pv)break;pv=sg;}
+ /* The real decision (report_no_progress, report_view_mix as the loop calls them). A host that refuses the
+  * same records against the same pulled state ends the loop on the second round; one that moves between rounds
+  * (another writer's publish: generation, span count or newest span seq of any record's chunk) never trips it;
+  * an empty rebuild never does (the seeds of the two hashes cancel: sig would equal the initial prev). */
+ { const uint64_t seed=1469598103934665603ull;
+   struct efs_chunk_entry ce;memset(&ce,0,sizeof(ce));ce.generation=9;ce.ndelta=1;ce.delta_seq=40;
+   uint64_t vh=report_view_mix(seed,&ce),prev=0;
+   assert(vh!=seed);
+   struct efs_chunk_entry m=ce;m.generation++;assert(report_view_mix(seed,&m)!=vh);
+   m=ce;m.ndelta++;assert(report_view_mix(seed,&m)!=vh);
+   m=ce;m.delta_seq++;assert(report_view_mix(seed,&m)!=vh);
+   /* constant refusal: 2 rounds */
+   int rounds=0;
+   for(;rounds<1000;){rounds++;if(report_no_progress(&prev,same,2,vh))break;}
    assert(rounds==2);
-   pv=0;rounds=0;
-   for(;rounds<1000;){rounds++;view++;uint64_t sg=report_round_sig(same,2)^view;if(sg==pv)break;pv=sg;}
-   assert(rounds==1000); }
+   /* the same records, the host moves every round: never */
+   prev=0;rounds=0;m=ce;
+   for(;rounds<1000;){rounds++;m.delta_seq++;if(report_no_progress(&prev,same,2,report_view_mix(seed,&m)))break;}
+   assert(rounds==1000);
+   /* the records move, the host does not: never */
+   prev=0;rounds=0;memcpy(c,same,sizeof(c));
+   for(;rounds<1000;){rounds++;c[0].put_seq++;if(report_no_progress(&prev,c,2,vh))break;}
+   assert(rounds==1000);
+   /* an empty rebuild with the initial view: no stop, at any round count, and it forgets the previous round */
+   prev=0;assert(!report_no_progress(&prev,same,0,seed));assert(!report_no_progress(&prev,same,0,seed));
+   assert(!report_no_progress(&prev,same,2,vh)); /* arms again */
+   assert(!report_no_progress(&prev,same,0,seed)&&prev==0);
+   assert(!report_no_progress(&prev,same,2,vh)); /* the empty round in between: not consecutive */
+   /* BUSY between two STALE rounds: the loop zeroes prev (see the wiring assert); then equal digests are
+    * the first round again, not the second */
+   prev=0;assert(!report_no_progress(&prev,same,2,vh));prev=0; /* BUSY */
+   assert(!report_no_progress(&prev,same,2,vh)); assert(report_no_progress(&prev,same,2,vh)); }
  return 0;
 }
 '''
@@ -127,10 +150,14 @@ for need in ('report-stuck ino=', 'wb_error_record_add(crecs[cn].ino)', 'dcache_
              'putid_drop_snapshot(', 'ds.chunk_inos[i] = 0;', 'continue;'):
     assert need in rebuild, need
 assert 'free(streaks);' in loop
-# the loop ends on a repeated digest, before the pause and the replay
-sig = stale.index('uint64_t sig = report_round_sig(crecs, cn) ^ view_h;')
-assert 'if (sig == prev_sig)' in stale[sig:] and 'break; /* rc is the host' in stale[sig:]
-# computed after the pull and rebuild, so the host's state is in it; before the next send
-assert sig > stale.index('report_replay_snapshot(') and 'view_h = ' in stale[:sig] and 'ce.generation' in stale[:sig]
+# the loop ends on a repeated digest, after the pull and rebuild (so the host's state is in it), before the
+# next send; a non-STALE retry (BUSY, NET, ...) restarts the comparison
+call = stale.index('if (report_no_progress(&prev_sig, crecs, cn, view_h)) {')
+assert 'break; /* rc is the host' in stale[call:]
+assert call > stale.index('report_replay_snapshot(') and call > stale.index('report_units_shape(')
+assert 'view_h = report_view_mix(view_h, &ce);' in stale[:call]
+retry = loop[loop.index('rc != EFS_ERR_NOT_FOUND)\n            break;'):]
+assert 'prev_sig = 0;' in retry[:retry.index('report_retry_pause')], 'BUSY/NET resend must restart the no-progress compare'
 print('K38 REPORT bound: two unchanged STALE rounds on a moved base stop the record; '
-      'unit bystanders, UNCOND, caught-up base and changed records stay; loop wiring PASS')
+      'unit bystanders, UNCOND, caught-up base and changed records stay; no-progress exit, view hash, '
+      'empty rebuild, BUSY restart; loop wiring PASS')

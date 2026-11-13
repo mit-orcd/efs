@@ -786,11 +786,10 @@ static int publish_ticketed(struct efs_kv *kv, const struct efs_meta_pub *p)
     if (rc == EFS_ERR_STALE && pub_stale_why == EFS_PUB_STALE_LATE_IMAGE) {
         /* K122: this object can never publish. Reject its ticket so the owner,
          * if it still waits, finds it not ADMITTED at once (stale_retry_owned
-         * asks before every resend) and replays as a new PUT. */
-        struct efs_txid tx;
-        struct efs_txn_parts parts;
-        if (efs_meta_pub_stage_peek(kv, p->ino, p->inode_gen, p->chunk_index, &tx, &parts) == EFS_OK)
-            return EFS_ERR_STALE; /* a staged publication may still name it: leave it ADMITTED */
+         * asks before every resend) and replays as a new PUT. Another unit's
+         * stage on the chunk changes nothing: lateness is judged against the
+         * chunk row, which cannot move while staged, and this ticket's own
+         * PREPARE passed the same check (so its own stage is never late). */
         return publish_reject_late(kv, p);
     }
     if (rc == EFS_OK) {

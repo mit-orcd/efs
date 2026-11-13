@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K122 late REPORT, round 6: review follow-ups](ledger/20261113-005-k122-late-report.md): **Nov 13 (Task GB): round 6 on branch `claude/task-gb-k122-1335f4` on top of the reviewed round 5 head, K122 stays OPEN, blocks alpha: yes**
 - [Wave 91 merge](ledger/20261113-004-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `8c52e5ee5`)**
 - [Wave 90 merge](ledger/20261113-001-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `79e13ecfd`; work of Nov 12)**
 - [Wave 89 merge](ledger/20261112-036-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 12 (gate at `030dcd4b5`)**
