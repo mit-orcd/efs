@@ -2495,17 +2495,6 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             if (!sync && attempt >= 2)
                 break;
             report_streak_note(&streaks, &nstreaks, crecs, cn);
-            {
-                uint64_t sig = report_round_sig(crecs, cn);
-
-                if (sig == prev_sig) {
-                    fprintf(stderr, "report-no-progress rounds=%d records=%u: the "
-                            "previous round sent the same records and was refused "
-                            "the same way\n", rounds, cn);
-                    break; /* rc is the host's STALE */
-                }
-                prev_sig = sig;
-            }
             /* Back off BEFORE the replay, not after it: the replay admits new
              * tickets, and a ticket is late (K122) when another image
              * publishes between its admission and its REPORT. A pause in
@@ -2532,6 +2521,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 t_replay_ms += report_mono_ms() - t0;
             }
             report_snapshot_lock(only_ino);
+            uint64_t view_h = 1469598103934665603ull; /* what the pull showed of every record's chunk */
             cn = 0;
             for (uint64_t i = 0; i < ds.chunk_count; i++) {
                 struct efs_chunk_entry ce;
@@ -2565,6 +2555,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                     continue;
                 }
                 cbase_apply(&crecs[cn]);
+                view_h = ((view_h ^ ce.generation) * 1099511628211ull ^ ce.ndelta) * 1099511628211ull;
+                view_h = (view_h ^ ce.delta_seq) * 1099511628211ull;
                 const struct report_streak *stuck =
                     report_rec_stuck(streaks, nstreaks, &crecs[cn], ce.generation);
                 if (stuck) {
@@ -2598,6 +2590,22 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             if (shape_rc != EFS_OK) {
                 rc = shape_rc;
                 break;
+            }
+            {
+                /* Two refusals in a row of the same records against the same
+                 * host state: nothing was replayed, committed or moved by
+                 * anyone, and the host's answer does not change on a resend.
+                 * A host that moved between the rounds is progress (a race
+                 * with another writer), and keeps the loop going. */
+                uint64_t sig = report_round_sig(crecs, cn) ^ view_h;
+
+                if (sig == prev_sig) {
+                    fprintf(stderr, "report-no-progress rounds=%d records=%u: the "
+                            "previous round sent the same records against the same "
+                            "host state and was refused the same way\n", rounds, cn);
+                    break; /* rc is the host's STALE */
+                }
+                prev_sig = sig;
             }
             continue;
         }

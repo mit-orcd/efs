@@ -95,6 +95,15 @@ int main(void)
  memcpy(c,same,sizeof(c));c[0].delta_base_seq++;assert(report_round_sig(c,2)!=s1);
  memcpy(c,same,sizeof(c));c[1].delta_len++;assert(report_round_sig(c,2)!=s1);
  assert(report_round_sig(same,1)!=s1&&report_round_sig(same+1,1)!=report_round_sig(same,1));
+ /* The loop in miniature (its sig = digest of the rebuilt records ^ the pulled host view): a host that
+  * refuses the same records against the same state for ever ends after two rounds; a host that moves between
+  * rounds (a race with another writer) never trips it. */
+ { uint64_t pv=0,rounds=0,view=5;
+   for(;rounds<1000;){rounds++;uint64_t sg=report_round_sig(same,2)^view;if(sg==pv)break;pv=sg;}
+   assert(rounds==2);
+   pv=0;rounds=0;
+   for(;rounds<1000;){rounds++;view++;uint64_t sg=report_round_sig(same,2)^view;if(sg==pv)break;pv=sg;}
+   assert(rounds==1000); }
  return 0;
 }
 '''
@@ -119,8 +128,9 @@ for need in ('report-stuck ino=', 'wb_error_record_add(crecs[cn].ino)', 'dcache_
     assert need in rebuild, need
 assert 'free(streaks);' in loop
 # the loop ends on a repeated digest, before the pause and the replay
-sig = stale.index('uint64_t sig = report_round_sig(crecs, cn);')
+sig = stale.index('uint64_t sig = report_round_sig(crecs, cn) ^ view_h;')
 assert 'if (sig == prev_sig)' in stale[sig:] and 'break; /* rc is the host' in stale[sig:]
-assert sig < stale.index('report_retry_pause(slp)') and sig < stale.index('report_replay_snapshot(')
+# computed after the pull and rebuild, so the host's state is in it; before the next send
+assert sig > stale.index('report_replay_snapshot(') and 'view_h = ' in stale[:sig] and 'ce.generation' in stale[:sig]
 print('K38 REPORT bound: two unchanged STALE rounds on a moved base stop the record; '
       'unit bystanders, UNCOND, caught-up base and changed records stay; loop wiring PASS')
