@@ -67,6 +67,7 @@ int efs_conn_send_msg(struct efs_conn *c,uint8_t type,const void *data,uint32_t 
 }
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **out,uint32_t *n)
 {
+ assert(awaited==1);awaited=0;   /* K106: exactly one node-waiter verdict per session command, before its receive */
  if(concurrent_start)usleep(20000);
  (void)c;struct efs_msg_raft_mkfs_reply r={.leader_hint=-1};
  if(redirect){redirect--;r.rc=EFS_ERR_NOT_PRIMARY;r.leader_hint=2;}
@@ -84,7 +85,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **out,uint32_t *n)
  if(fail_receive){fail_receive--;return 1;}
  return 0;
 }
-''' + 'static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}\n' + s[a:b] + r'''
+''' + 'static __thread int awaited;static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;awaited++;}\n' + s[a:b] + r'''
 static void reset(void){calls=stage=redirect=busy=drops=expired=malformed=fail_receive=creates=0;failure=existing=0;query_salt=0;participant=18;
  g_client.session_started=1;g_client.session_fenced=0;}
 #define ACTIVE1 (1|((uint64_t)EFS_SESSION_ACTIVE<<32))
