@@ -3359,6 +3359,21 @@ int efs_client_rpc_past_deadline(void)
  * recv timeout on a request the server is still executing re-sends the
  * whole request (Oct 1 2026: 8 × 20 GiB close REPORTs, attempts=6,
  * 116 s). */
+/* K128: the caller's remaining budget in ms for the server's park of a REPORT behind a standing
+ * intent; 0 when the call has no deadline (never park) or it is spent. */
+static uint32_t rpc_report_budget_ms(void)
+{
+    uint64_t deadline = efs_client_rpc_deadline_ms();
+    struct timespec ts;
+    if (!deadline)
+        return 0;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t now = (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+    if (now >= deadline)
+        return 0;
+    return deadline - now > UINT32_MAX ? UINT32_MAX : (uint32_t)(deadline - now);
+}
+
 static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_len,
                                    uint8_t expect, void *reply, uint32_t reply_len,
                                    int recv_ms)
@@ -3404,6 +3419,9 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
             conn = raft_dual_voter_conn(&nid, skip);
         }
         unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
+        if (type == EFS_MSG_REPORT_CHUNKS && req_len >= sizeof(struct efs_msg_report_chunks))
+            /* K128: a resend carries the budget that is left now, not the first attempt's */
+            ((struct efs_msg_report_chunks *)(uintptr_t)req)->budget_ms = rpc_report_budget_ms();
         if (!conn || efs_conn_send_msg(conn, type, req, req_len) != 0) {
             if (conn)
                 efs_client_conn_drop(nid, conn);
@@ -3832,6 +3850,7 @@ int efs_client_rpc_report_dirty_pub(efs_export_id_t export_id,
     hdr->sync = (sync ? EFS_REPORT_F_SYNC : 0u) | EFS_REPORT_F_SESSION |
                 (pubid ? EFS_REPORT_F_PUBID : 0u);
     hdr->ino_count = ino_count;
+    hdr->budget_ms = rpc_report_budget_ms();
     uint8_t *p = buf + sizeof(*hdr);
     if (count) {
         for (i = 0; i < count; i++) {

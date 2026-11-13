@@ -817,6 +817,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_append_interleave
 	python3 tests/test_append_prepare_batch.py
 	python3 tests/test_mtime_prepare_batch.py
+	python3 tests/test_report_park.py
 	python3 tests/test_meta_cmd_namespace.py
 	python3 tests/test_submit_unknown_tag.py
 	python3 tests/test_append_catchup_host.py
