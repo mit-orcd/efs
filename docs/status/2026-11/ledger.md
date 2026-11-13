@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Refused full-chunk PUT stays retryable](ledger/20261113-013-put-refused-full-retry.md): **Nov 13 (Task HC): fix ported from w123 `4713bed36`, PASS unit and mutant**
 - [Wave 92 merge](ledger/20261113-010-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `d4331f95c`)**
 - [K133: where the store bytes go while clients stay mounted](ledger/20261113-007-k133-store-growth.md): **Nov 13 (Task GB): investigation and design note, no product code; K133 stays OPEN, blocks alpha: yes**
 - [K122 late REPORT, round 6: review follow-ups](ledger/20261113-005-k122-late-report.md): **Nov 13 (Task GB): round 6 on branch `claude/task-gb-k122-1335f4` on top of the reviewed round 5 head, K122 stays OPEN, blocks alpha: yes**

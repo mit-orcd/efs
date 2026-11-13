@@ -68,7 +68,7 @@ static void t_close(efs_ino_t i) {
 #define put_win_open t_open
 #define put_win_close t_close
 uint64_t efs_client_rpc_deadline_ms(void) { return 0; }
-static int fetch_error, no_row, put_rc, job0_rc, gone, alloc_fail_at, allocs;
+static int fetch_error, no_row, put_rc, job0_rc, gone, alloc_fail_at, allocs, concurrent_dirty;
 static int64_t dirty_bytes;
 static uint32_t dcache_slot(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci;return 0; }
 static pthread_mutex_t *dcache_mu(uint32_t s) { (void)s;return &mu; }
@@ -102,7 +102,10 @@ static void span_of(efs_ino_t ino,uint32_t ci,uint64_t bg,uint8_t nr,const uint3
     (void)ino;(void)ci;(void)bg;(void)nr;(void)off;(void)len;(void)cs;*o=*l=0;
 }
 static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *body,uint32_t len,uint64_t bg,uint64_t seq,uint32_t off,uint32_t span,const struct efs_chunk_entry *obs) {
-    (void)ino;(void)ci;(void)body;(void)len;(void)bg;(void)seq;(void)off;(void)span;(void)obs;return put_rc;
+    (void)ino;(void)ci;(void)body;(void)len;(void)bg;(void)seq;(void)off;(void)span;(void)obs;
+    if(concurrent_dirty){struct dcache_ent *e=&g_dcache.e[0];
+        assert(!e->dirty);memset(e->data,'N',e->len);dcache_set_dirty(e,0);dcache_note_dirty_bytes(e->len);}
+    return put_rc;
 }
 static int put_pool_run(struct chunk_put_job *jobs,uint32_t batch) {
     for(uint32_t i=0;i<batch;i++)jobs[i].rc=(i==0&&job0_rc)?job0_rc:put_rc;
@@ -122,7 +125,7 @@ static void reset(void) {
       .pin_held=1,.base_gen=7,.object_gen=7,.nrange=2};
     e->data=malloc(CS);assert(e->data);memset(e->data,'O',CS);
     e->roff[0]=20;e->rlen[0]=4;e->roff[1]=500;e->rlen[1]=4;
-    fetch_error=no_row=put_rc=job0_rc=gone=alloc_fail_at=allocs=0;dirty_bytes=CS;
+    fetch_error=no_row=put_rc=job0_rc=gone=alloc_fail_at=allocs=concurrent_dirty=0;dirty_bytes=CS;
     releases=retire_checks=drops=wb_errors=0;
     expect_completion=expect_dirty=expect_retired=0;
 }
@@ -164,6 +167,29 @@ int main(int argc,char **argv) {
         assert(g_dcache.e[0].dirty);
         reset();put_rc=EFS_ERR_IO;assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_IO);
         check("fail direct");assert(g_dcache.e[0].dirty);
+        /* Full images remain locally owned until REPORT. A failed PUT must
+         * restore dirty eligibility even when the retained body is present. */
+        int errors[]={EFS_ERR_IO,EFS_ERR_QUOTA,EFS_ERR_BUSY};
+        for(unsigned k=0;k<sizeof(errors)/sizeof(errors[0]);k++) {
+            reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;
+            g_dcache.e[0].nrange=0;put_rc=errors[k];
+            uint8_t *retained=g_dcache.e[0].data;
+            assert(dcache_flush_slot_inner_budgeted(0,1,1)==errors[k]);
+            check("failed full retained body");
+            assert(g_dcache.e[0].data==retained && g_dcache.e[0].dirty &&
+                   g_dcache.e[0].on_dirty && dirty_bytes==CS);
+            for(unsigned j=0;j<CS;j++)assert(retained[j]=='O');
+            put_rc=EFS_OK;
+            assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_OK);
+            check("retry full retained body");
+            assert(!g_dcache.e[0].dirty && dirty_bytes==0);
+        }
+        reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;g_dcache.e[0].nrange=0;
+        concurrent_dirty=1;put_rc=EFS_ERR_QUOTA;
+        assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_QUOTA);
+        check("concurrent full refusal");
+        assert(g_dcache.e[0].dirty && g_dcache.e[0].on_dirty && dirty_bytes==CS);
+        for(unsigned j=0;j<CS;j++)assert(g_dcache.e[0].data[j]=='N');
     } else if(!strcmp(sc,"retired")) {
         put_rc=EFS_ERR_NOT_FOUND;gone=1;pipe_one(0);check("retired pipe");
         reset();put_rc=EFS_ERR_NOT_FOUND;gone=1;
