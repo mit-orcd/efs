@@ -47,11 +47,18 @@ Temporary tracing in a copy of devel (diff: `step2/obs-patch.diff`; one 8-lane r
 
 ## Tests (step 4)
 
-- Gate [`tests/test_k128_utimens_writer.py`](../../../tests/test_k128_utimens_writer.py) (test-long, budget 25 s = 1.25 x 18.0 s slowest of three solo runs rounded up to 5 s): two mounts, a writer rewriting an 8-lane file, `utimensat` for at least 200 calls and 8 s; every utimens returns 0, no writer error, writer completes at least 0.02 of its alone rate (a liveness bound: that fraction is decided by one client pause in a 3 s window, branch 0.04 to 0.48, so it is not a rate check). On devel it fails (12 and 2 of 100 calls failed in two runs before the call count was set to 200; the step 1 runs show 0 failed once in 5, run 2 of the devel step 5, so the gate can pass on devel in about 1 of 5 runs: the unit test and the mutants below are the other guard).
+- Gate [`tests/test_k128_utimens_writer.py`](../../../tests/test_k128_utimens_writer.py) (test-long, budget 25 s = 1.25 x 18.0 s slowest of three solo runs rounded up to 5 s): two mounts, a writer rewriting an 8-lane file, `utimensat` for at least 200 calls and 8 s; every utimens returns 0, no writer error, writer completes at least 0.02 of its alone rate (a liveness bound: that fraction is decided by one client pause in a 3 s window, branch 0.04 to 0.48, so it is not a rate check). On devel it failed in the two runs made (12 and 2 of 100 calls, an earlier 100-call/3 s version); the step 5 devel runs show 0 failed in 1 of 5 at 8 lanes (run 2), so the gate can pass on devel in about 1 of 5 runs; the mapping mutant below is failed by it in 3 of 3.
 - Unit [`tests/test_mtime_prepare_batch.py`](../../../tests/test_mtime_prepare_batch.py) (fast suite): N = 1, 2, 8 and 66 images, all in one group and split over both: the same PREPARE commands as the one-proposal-per-image reference, one entry per group, one wait per group; STALE/BUSY in the first or second entry, a failed proposal and a failed wait end in a durable ABORT and RESOLVE with nothing buffered; an ambiguous COMMIT stays COMMIT; ABORT before the flush proposes nothing. It compares at the level of the proposed commands; the intents and resolved rows themselves are the transaction layer's (`tests/test_txn`, unchanged and passing) and the live gate's.
 - Mutants, each alone (`scripts/evidence/k128/mutants.sh`): see the table.
 
-MUTANTS_TABLE
+Mutants (each alone, on the final tree; unit = `tests/test_mtime_prepare_batch.py`, gate = `tests/test_k128_utimens_writer.py` three runs; rc 1 = killed; raw `mutants2/`, first round with the count-based gate `mutants/`):
+
+| mutant | unit | gate runs | killed by |
+|---|---|---|---|
+| STALE-to-BUSY mapping removed | 1 | 1, 1, 1 (9, 12, 16 of about 680 calls failed EIO) | unit (the source assertion) and the gate |
+| batching removed (each image its own proposal and wait) | 1 | 0, 0, 0 (the mapping alone ends the EIO; the writer kept 0.14 to 0.51) | **the unit test only** (entry count); no gate or measurement run here separates it, the step 5 table does (entries per call, p50) |
+| abort after a refused batch member removed | 1 | 0, 0, 0 | **the unit test only**; a refused member needs a STALE or BUSY from one PREPARE of a batch, which the gate meets only rarely and then the mapping has already turned it into a retry |
+
 
 ## Measurement, branch against devel, alternating, 5 runs each (step 5)
 
@@ -110,8 +117,9 @@ Build the branch on a Linux host with FUSE (`make -j && make -j tests/faults/efs
 
 ## Verification (intel2)
 
-VERIFY_TABLE
+First round on the tree at `bc34b2785` (before the gate window became time-based; `verify/summary.txt`): `make -j` 0, `make test-bins` 0, `make -j tests/faults/efsd` 0, `make test` 0, `python3 tests/test_make_test_recipe.py` 0, the gate five times 0, 0, 0, **1**, 0 (run 4: the writer made 1 operation in the 2.4 s window, one 2.3 s client pause: the fraction check was a flake, so the window was made 8 s), `tests/test_mtime_prepare_batch.py` 0, `./tests/test_txn` 0, `./tests/test_meta_apply` 0, `scripts/tests_for.py server/raft_host --run` 0, `scripts/tests_for.py meta/txn --run` 0, `tests/sanitizer_check.sh asan` 0, `tests/sanitizer_check.sh tsan` 0.
+Second round on the final tree `a09716c47` (`verify/summary2.txt`): `make -j` 0, `make -j tests/faults/efsd` 0, `python3 tests/test_make_test_recipe.py` 0, the gate five times: 0, 0, 0, 0, 0. The change between the rounds is only the gate test, its budget row and this page; the other commands were not repeated on `a09716c47` (nothing they test changed). Mac: `python3 scripts/gen_ledger.py --write`, `sh scripts/rebuild-code-graph.sh`, `python3 tests/test_code_graph.py`, `python3 docs/gen-architecture-full.py`, `make docs-check` at commit time; exit codes in the report.
 
 ## Raw output and what was not verified
 
-Raw output on intel2: `~/efs-artifacts/taskGA-20261113-k128/` (`step1/`, `step2/`, `step5/`, `mutants/`, `verify/`), not committed; `SHA256SUMS` there, its own sha256 is HASH_LINE. Not verified: a cluster with more than three members; a file with 32 or more lanes beside a writer (only 8 and 64 measured); the intents-and-rows equivalence of the batch is argued from the commands and the existing transaction tests, not compared row by row; the client's 50 ms pause per BUSY (not changed).
+Raw output on intel2: `~/efs-artifacts/taskGA-20261113-k128/` (`step1/`, `step2/`, `step5/`, `mutants/`, `verify/`), not committed; `SHA256SUMS` there, its own sha256 is `824ae48e3dd3296ab4b077cf2eb650af2210fb34f6d49a9975d4831f92464fc0`. Not verified: a cluster with more than three members; a file with 32 or more lanes beside a writer (only 8 and 64 measured); the intents-and-rows equivalence of the batch is argued from the commands and the existing transaction tests, not compared row by row; the client's 50 ms pause per BUSY (not changed).
