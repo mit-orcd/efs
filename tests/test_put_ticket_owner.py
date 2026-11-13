@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute the K13 mount ticket ledger: admission before PUT, ambiguity
+"""Execute the separately linked K13 mount ticket owner through public calls: admission before PUT, ambiguity
 retention, FileID binding, sweep of unreferenced objects and ordered,
 batched settle per lane-shard stream.
 
@@ -34,8 +34,11 @@ static uint32_t settle_cap=EFS_PUT_TICKET_SETTLE_MAX, probe_state=EFS_PUT_TICKET
 static uint64_t settled[64];static unsigned nsettled;
 static uint64_t referenced_object;
 static pthread_mutex_t mock_mu=PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t settle_gate_mu=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t settle_gate_cv=PTHREAD_COND_INITIALIZER;
+static int hold_settle,settle_entered,release_settle,settler_rc;
 int efs_client_rpc_past_deadline(void){return 0;}
-static uint64_t deadline;
+static _Thread_local uint64_t deadline;
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 int efs_client_put_id(struct efs_opid *out){memset(out,0,sizeof(*out));out->client_uuid[0]=9;out->session_epoch=1;out->seq=next_seq++;return EFS_OK;}
@@ -56,9 +59,15 @@ int efs_client_rpc_put_ticket(const struct efs_put_ticket *t,int probe,uint32_t 
  if(admit_rc)return admit_rc;
  *state=EFS_PUT_TICKET_ADMITTED;return EFS_OK;
 }
-int efs_client_session_admit(uint32_t shard,const struct efs_opid *id){(void)shard;assert(id->seq);sessions++;return session_rc;}
+int efs_client_session_admit(uint32_t shard,const struct efs_opid *id){(void)shard;assert(id->seq);__atomic_fetch_add(&sessions,1,__ATOMIC_RELAXED);return session_rc;}
 int efs_client_rpc_put_ticket_settle(const struct efs_put_ticket *t,uint32_t n,uint32_t *retired)
 {
+ pthread_mutex_lock(&settle_gate_mu);
+ if(hold_settle){
+  settle_entered=1;pthread_cond_broadcast(&settle_gate_cv);
+  while(!release_settle)pthread_cond_wait(&settle_gate_cv,&settle_gate_mu);
+ }
+ pthread_mutex_unlock(&settle_gate_mu);
  pthread_mutex_lock(&mock_mu);
  settles++;*retired=0;
  uint32_t shard=efs_kv_lane_shard(t[0].ino,t[0].ci%EFS_META_LANES);
@@ -94,7 +103,6 @@ int efs_client_rpc_put_ticket_batch(const struct efs_put_ticket *t,uint32_t n,in
 }
 void efs_client_stripe_closed(const struct efs_put_ticket *t){assert(t && t->object);}
 int efs_client_put_referenced(efs_ino_t ino,uint32_t ci,uint64_t object){(void)ino;(void)ci;return object==referenced_object;}
-#include "put_ticket_owner.c"
 static const efs_node_id_t nodes[3]={1,2,3};
 static uint8_t cks[3][EFS_HASH_SIZE];
 static int admit(uint32_t ci,struct efs_put_ticket *t){return efs_client_put_admit(4097,ci,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,t);}
@@ -120,6 +128,36 @@ static void write8(uint32_t ci0,struct job *jobs)
  for(unsigned i=0;i<8;i++){jobs[i].ci=ci0+i;assert(!pthread_create(&th[i],NULL,job_main,&jobs[i]));}
  for(unsigned i=0;i<8;i++)pthread_join(th[i],NULL);
  assert(!cohort.running);
+}
+static void *settler(void *unused)
+{(void)unused;settler_rc=efs_client_put_settle();return NULL;}
+/* The real ledger has released its lock for a SETTLE RPC. A newer PUT on
+ * that same stream becomes landed while the older acknowledgement is held.
+ * Only the exact acknowledged snapshot may be forgotten; an unknown reply
+ * must retain both tickets for the next pass. No private ledger fields. */
+static void settle_races_new_landed_put(int unknown)
+{
+ struct efs_put_ticket old,newer;
+ assert(!admit(56,&old));efs_client_put_release(old.id.seq,0);
+ hold_settle=1;settle_entered=release_settle=0;settle_rc=unknown?EFS_ERR_NET:0;
+ pthread_t thread;assert(!pthread_create(&thread,NULL,settler,NULL));
+ pthread_mutex_lock(&settle_gate_mu);
+ struct timespec end;clock_gettime(CLOCK_REALTIME,&end);end.tv_sec+=5;
+ while(!settle_entered)assert(!pthread_cond_timedwait(&settle_gate_cv,&settle_gate_mu,&end));
+ pthread_mutex_unlock(&settle_gate_mu);
+ assert(!admit(56,&newer));assert(newer.id.seq>old.id.seq);
+ referenced_object=newer.object;efs_client_put_release(newer.id.seq,1);
+ assert(efs_client_put_outstanding()==2);
+ assert(efs_client_put_terminal(4097,7,56,newer.object)==EFS_ERR_BUSY);
+ pthread_mutex_lock(&settle_gate_mu);release_settle=1;
+ pthread_cond_broadcast(&settle_gate_cv);pthread_mutex_unlock(&settle_gate_mu);
+ assert(!pthread_join(thread,NULL));hold_settle=0;
+ assert(settler_rc==(unknown?EFS_ERR_NET:0));
+ assert(efs_client_put_outstanding()==(unknown?2u:1u));
+ settle_rc=0;assert(!efs_client_put_settle() && efs_client_put_outstanding()==1);
+ efs_client_put_done(4097,56,old.object); /* stale completion cannot own the new object */
+ assert(efs_client_put_retry_admitted(4097,56,newer.object,newer.id.seq)==1);
+ referenced_object=0;assert(!efs_client_put_settle() && !efs_client_put_outstanding());
 }
 int main(void){
  g_client.node_count=4;g_client.export_id=1;for(unsigned i=0;i<4;i++)g_client.nodes[i].id=i+1;
@@ -221,7 +259,8 @@ int main(void){
  assert(efs_client_put_retry_admitted(4097,48,retained.object,retained.id.seq)==1&&probes==probe_before+1);
  assert(!efs_client_put_retry_admitted(4097,49,retained.object,retained.id.seq)&&probes==probe_before+1);
  probe_rc=EFS_ERR_NET;
- assert(efs_client_put_retry_admitted(4097,48,retained.object,retained.id.seq)==EFS_ERR_NET&&!ledger_find(retained.id.seq)->done);
+ assert(efs_client_put_retry_admitted(4097,48,retained.object,retained.id.seq)==EFS_ERR_NET && efs_client_put_outstanding()==1);
+ probe_rc=0;assert(efs_client_put_retry_admitted(4097,48,retained.object,retained.id.seq)==1); /* lost status did not release ownership */
  probe_rc=EFS_ERR_NOT_FOUND;
  assert(!efs_client_put_retry_admitted(4097,48,retained.object,retained.id.seq));
  probe_rc=0;probe_state=EFS_PUT_TICKET_PUBLISHED;
@@ -230,13 +269,15 @@ int main(void){
  assert(!efs_client_put_retry_admitted(4097,48,retained.object,retained.id.seq)); /* owner changed during RPC */
  probe_done=0;assert(!efs_client_put_settle()&&!efs_client_put_outstanding());
  puts("owned retry: exact ADMITTED ticket, no putting/done/wrong tuple reuse, unknown status retains, concurrent done rechecked PASS");
+ settle_races_new_landed_put(0);settle_races_new_landed_put(1);
+ puts("settle/PUT race: exact old ACK, unknown reply retention, newer landed owner survives PASS");
  efs_client_put_settle_stop();
  puts("K13 ticket ledger: FileID binding, admission before PUT, lost/stale admission retention, putting protection, sweep, ordered per-stream batched settle, partial and fenced retirement; K32 cohort ADMIT_BATCH per group, single-ADMIT fallback, multi-stream SETTLE_BATCH PASS");
 }
 '''
 # Link the tested owners and their real common helpers directly. This test
 # must not require a prebuilt, possibly differently instrumented libefs.a.
-sources = ['src/meta/put_ticket.c', 'src/kv/kv_key.c',
+sources = [os.environ.get('EFS_PUT_OWNER_SOURCE', 'src/client/put_ticket_owner.c'), 'src/meta/put_ticket.c', 'src/kv/kv_key.c',
            'src/common/publication.c', 'src/common/checksum.c',
            'src/sim/opid.c', 'src/client/stop_phase.c',
            'deps/blake3/blake3.c', 'deps/blake3/blake3_dispatch.c',

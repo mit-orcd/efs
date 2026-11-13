@@ -285,7 +285,7 @@ python3 tests/test_identity_revocation.py	30	1	fast suite, 30 s ceiling	test	cli
 python3 tests/test_put_ticket_rpc.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc,kv	Execute immutable ticket transport
 python3 tests/test_forward_once.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	A command a member forwarded is never forwarded again (flake sweep, Oct 25)
 python3 tests/test_k33_setup.py	30	1	fast suite, 30 s ceiling	test	harness	Execute the private-cluster setup helper: catch-up BUSY is bounded, unknown management errors fail, and no
-python3 tests/test_put_ticket_owner.py	30	1	fast suite, 30 s ceiling	test	meta/put_ticket,client/stop_phase,common/checksum,common/publication,kv,sim	Execute the K13 mount ticket ledger: admission before PUT, ambiguity retention, FileID binding, sweep of
+python3 tests/test_put_ticket_owner.py	30	1	fast suite, 30 s ceiling	test	client/put_ticket_owner,meta/put_ticket,client/stop_phase,common/checksum,common/publication,kv,sim	Execute the K13 mount ticket ledger: admission before PUT, ambiguity retention, FileID binding, sweep of
 python3 tests/test_put_ticket_batch.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K32: production ADMIT_BATCH / SETTLE_BATCH (src/server/raft_host.c) on a real in-memory KV with the real
 python3 tests/test_put_drain.py	30	1	fast suite, 30 s ceiling	test	server/raft_host,client/inode_rpc,client/node_cache,mgmt/efs_mgmt	D31 revoked-stream drain (K13): dead and departing clients' tickets
 python3 tests/test_k32_entry_count.py	30	1	fast suite, 30 s ceiling	test	server/raft_host,client/put_ticket_owner	K32: Raft entries per 1 MiB multi-chunk write, before and after
