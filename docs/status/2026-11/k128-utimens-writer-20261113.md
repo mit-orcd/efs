@@ -142,6 +142,39 @@ Branch: **0 caller errors in 1,200 calls** (200 per run, 3 runs, 2 lane counts, 
 
 Raw output on amd: `~/efs-artifacts/taskGA-20261113-k128-merged/` (`verify/`, `mutants/`, `step5/`, `round1-pre-devel-merge/`), `SHA256SUMS` there (its sha256 is `aff2037af98ac468b85476d656f54880589509cfddb90ff70ffa59207754ead6`, the artifact tree without the mutant work copy); not committed.
 
+## Gate change, intent duration and the park question (round 3)
+
+**Gate.** `tests/test_k128_utimens_writer.py` asserted a writer fraction of at least 0.02 and flaked on a correct tree (once in the merged round, and one timing run had 0.00). It now asserts only what K128 fixes: every `utimensat` returns 0, the writer has no error, and the writer completed at least one operation after the utimens loop ended (a dead writer is caught). The fraction is printed. The fraction check is argument `stall` of the same script, run through `tests/test_k128_writer_stall.py`, which is **not wired** and listed in `NOT_WIRED` of `tests/test_make_test_recipe.py` ("K128 writer stall, open"; the recipe check cannot list a wired script, hence the wrapper); it is the reproducer of the open stall. Budget row 25 s to 20 s (alone phase 4 s to 2 s; three solo runs on intel1 16, 15, 16 s, x1.25 = 20 s).
+
+**Gate runs on intel1, tree `ef8f09fb2`, host intel1 (8 cores), 10 on the branch and 3 on devel `eeadf00d3`** (run 8 appears twice: the first run, before the load rule, and a rerun; 1-minute load at the start: runs 1 to 7 and the first run 8 were not recorded, the host was at 0.0 to 2.2 then; later runs as listed):
+
+| run | tree | 1-min load | utimens failed | writer fraction (printed) | rc |
+|---|---|---|---|---|---|
+| 1 to 7 | branch | not recorded | 0, 0, 0, 0, 0, 0, 0 (of 640, 503, 754, 598, 630, 601, 610) | 0.09, 0.26, 0.00, 0.15, 0.13, 0.22, 0.17 | 0 x 7 |
+| 8 (first) | branch | not recorded | 0 of 631 | not kept | 0 |
+| 8 (rerun) | branch | 1.70 | 0 of 636 | 0.15 | 0 |
+| 9 | branch | 1.89 | 0 of 670 | 0.09 | 0 |
+| 10 | branch | 1.59 | 0 of 609 | 0.19 | 0 |
+| 1 | devel | 1.89 | 26 of 339 | 0.07 | 1 |
+| 2 | devel | 1.96 | 36 of 332 | 0.09 | 1 |
+| 3 | devel | 1.63 | 18 of 341 | 0.05 | 1 |
+
+The branch passes 10 of 10 (the gate does not depend on the fraction; 0.00 in run 3 passes because the writer completed an operation after the loop). **Devel fails 3 of 3 on caller errors** (EIO). Raw: `~/efs-artifacts/taskGA-20261113-k128-gate/` on intel1, `SHA256SUMS` there, its sha256 `326f04e0ba8dd3652c08810b5e7979d37a3909995576163e382eb9ecdece10de`.
+
+**How long an intent stands now (with batching).** A trace build of the branch (log line in `host_mtime_resolve`; not committed) on intel1 under the gate workload (8 lanes, writer beside), 546 calls: from the first image prepared to `host_resize_resolve` returned (it waits for the RESOLVE apply on the leader), **p50 9.1 ms, p95 12.7 ms, max 30.3 ms**; the span from the batch flush is the same to 0.1 ms, since the images are only buffered before the flush. Before batching (intel2): p50 20.9 ms, max 30.3 ms. Raw `obs/intent-us.txt` in the artifact directory.
+
+**Option (i), what a parked REPORT holds.**
+- BUSY is known only after staging: `host_pub_unit_commit` flushes the batch (`raft_host.c:24471`) and waits for the verdicts (`:24474`); the chunk stage rows are already installed, and the unit ends in `host_pub_unit_abort` (`:24501`, `:24520`). **A park at that point would hold a staged unit; it is not usable.**
+- The park point is before staging: after the inode row is read (`:24400`) and before `host_pub_unit_txn` and any PREPARE (`:24405`), by reading the inode-key intent (`efs_txn_key_busy`, `txn.c:265`). There the unit has taken nothing in Raft: no entry, no stage row, no intent.
+- What the REPORT does hold: its handler thread and the PENDING receipt slot of its publication identity (`efs_receipt_run`, `src/common/request_receipt.c:186`; a resend of the same identity joins it for up to 5 s, `g_report_receipt_join_ms`, `raft_host.c:25103`). It holds no lock and not the log hold: `host_report_release` (`:25011`) runs before `host_pub_units_publish` (`:25035`, and the code comment there says the units must not be covered by the hold). The session admission mutex is released inside `host_report_session_admit` (`:17719`). Units run one after another, so a REPORT parks at most once per unit.
+- A race stays: an intent taken between the read and the PREPARE gives the old BUSY, and the client's loop is the fallback.
+
+**What wakes it, and a leader change.** The intent is deleted by the RESOLVE apply (`raft_host.c:3328`, `efs_meta_apply_txn_resolve`), which every member applies, including a former leader; so a handler parked on a node that lost leadership is woken by its own apply. It then re-checks (the read, then the PREPARE path), which answers NOT_PRIMARY when the node is no longer the leader, and the client redirects as it does today. If the node is cut off and never applies the RESOLVE, only the bound ends the park. The apply knows the txid and shard, not the inode, so the wake is per shard (waiters re-check) or the apply returns the cleared keys.
+
+**Where its bound comes from.** Searched: the connection frame carries a type and a status (`efs_recv_msg_into`, `protocol.h:1976`) and `struct efs_msg_report_chunks` (`protocol.h:1938`) carries export id, count, flags and inode count; no deadline or budget travels to the server. The client's deadline is a thread-local (`efs_client_rpc_deadline_ms`, `src/client/inode_rpc.c`) and is never sent. So the bound needs **a new REPORT field** (the client's remaining budget in ms, filled where the request is built, `inode_rpc.c:3883`; fresh clusters only). A fixed server cap is the last choice and is not proposed.
+
+**Not verified.** The wake on a former leader (read from the code, not run); the receipt table's capacity when many REPORTs park; the call latency beside the trace build; whether the intent time seen by a REPORT equals the leader-side span measured (the REPORT also waits for its own apply).
+
 ## Writer stall, options
 
 Design note only; nothing is built. The user's rule is no sleeps: fix the algorithm. The remaining stall is the writer's REPORT meeting a utimens intent and being told to come back later by a fixed schedule.
