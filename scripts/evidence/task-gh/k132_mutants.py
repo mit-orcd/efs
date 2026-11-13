@@ -18,6 +18,12 @@ MUT = {
                                   '    int rc=owner?EFS_OK:efs_txn_key_busy(c->kv,im->key,im->klen);\n    if(rc!=EFS_OK)return rc;\n    rc=efs_txn_key_guarded(c->kv,im->key,im->klen);\n    int guarded'),
  # the exemption is gone (today's behaviour): the new unit case must fail
  'atomic-exemption-removed': (AP, 'int guarded=owner && rc==EFS_ERR_BUSY;', 'int guarded=0;'),
+ # review R1: the exact-bytes part of the predicate dropped (equivalent: the image is the row)
+ 'R1-owner-without-memcmp': (AP, '''        im->expected_len!=EFS_TXN_ABSENT && im->expected_len==im->new_len &&
+        !memcmp(im->expected,im->value,im->new_len);''', '''        im->expected_len!=EFS_TXN_ABSENT && im->expected_len==im->new_len;'''),
+ # review R4: a standing guard hides an exclusive intent on the row
+ 'R4-guard-hides-exclusive': (AP, '    int rc=efs_txn_key_busy(c->kv,im->key,im->klen);\n    if(rc!=EFS_OK)return rc;',
+                                  '    int rc=efs_txn_key_busy(c->kv,im->key,im->klen);\n    if(rc!=EFS_OK && !(owner && efs_txn_key_guarded(c->kv,im->key,im->klen)==EFS_ERR_BUSY))return rc;'),
  # utimens owner image back to exclusive
  'mtime-exclusive': (RH, '    if (host_owner_row_unchanged(image->key', '    if (0 && host_owner_row_unchanged(image->key'),
  # a changing session row routed as a guard

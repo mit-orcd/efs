@@ -19561,11 +19561,12 @@ static int host_append_batch_prepare(void *user,const struct efs_txid *t,
 {
     struct host_append_batch *c=user;
     if(c->n>=EFS_META_LANES+5)return EFS_ERR_OVERFLOW;
-    uint8_t pay[9+2*EFS_OPID_VAL_MAX];uint32_t pn;int kind;
-    int rc=host_append_image_payload(im,pay,sizeof(pay),&pn,&kind);
+    uint8_t pay[9+2*EFS_OPID_VAL_MAX];uint32_t pn;
+    int rc=efs_txn_encode_excl_value(pay,sizeof(pay),&pn,im->expected,
+                                     im->expected_len,im->op,im->value,im->new_len);
     if(rc!=EFS_OK)return rc;
     uint32_t sh=((uint32_t)im->key[0]<<8)|im->key[1];
-    rc=host_prep_raw(c->base.host,sh,kind,t,parts,
+    rc=host_prep_raw(c->base.host,sh,EFS_TXN_EXCL_VALUE,t,parts,
                      im->key,im->klen,pay,pn,&c->refs[c->n],c->base.hint);
     if(rc==EFS_OK)c->n++;
     return rc;
