@@ -1,6 +1,6 @@
 # K130: a whole-chunk rewrite after a small write of the same chunk fails fsync with EIO
 
-**Current state (Nov 12, UTC): REPRODUCED on devel `ac2fab04b`, 3 of 3, not diagnosed, no fix.** One mount, one writer, one file, no fault and no second client: `pwrite` of a whole 128 KiB chunk at offset 0 and `fsync` (0), `pwrite` of 4 KiB at offset 0 and `fsync` (0), `pwrite` of the whole chunk again and `fsync`: `EIO` after 1.44 s. Every later `fsync` on the descriptor and the `close` return `EIO` as well. The client log shows the REPORT of the third write refused as stale in every round with nothing replayed (`report-stale: chunks=1 runs=0 committed=0 replayed=0 retained=1`, about 64 rounds in 1.4 s). Found by the independent review of K122 round 4 on a devel copy (xorinox) and on the K122 branch's merge base `60c9fcdad`, so it is at least three waves old; confirmed by the coordinator on nuc. Remaining: the server's refusal reason, the first commit that has it, the fix, a gate test. Row: [K130](../k/K130.md).
+**Current state (Nov 12, UTC): FIXED on branch `claude/task-gb-k130` (not merged), K130 stays OPEN until merged and gated.** Cause: the client kept a whole-chunk image as its owned body after a STALE round without ever comparing the span list it names with the host's. The host refuses an unconditional image while a span newer than the image's `delta_base_seq` is listed (`EFS_PUB_STALE_FOLD_LIST`, `src/meta/meta_apply/publish.c:412`). The client's own 4 KiB span sits in its table with no host seq (`delta_seq` stays the newest seq a GETCHUNKS installed), so the rewrite named `delta_base_n=1 delta_base_seq=0` and was refused in every round; the retained record was resent unchanged. A span written by another mount does the same (the retention ran before the pull). Fix (`src/client/write.c`): an unconditional image goes through the pull like every other record, and `stale_retry_owned` keeps it only while the pulled list (count and newest seq) is the one the record names; otherwise it replays under the fresh view. First bad commit: merge `8bded1a42` (Oct 29, wave 38, `agent/h-k38-publication`); `7249fc81e` inside it added the pre-pull retention. Gate `tests/test_k130_rewrite_after_span.py`: FAIL on devel `48edba31a`, PASS 5 of 5 on the fixed tree.
 
 - Purpose: record the reproduction of a defect found beside the K122 review; gate item: none yet (no test in the gate covers this order).
 - Verdict: FAIL on devel (the invariant "an application write must not get EIO on a healthy cluster" is broken by a three-write sequence).
@@ -22,7 +22,7 @@
 
 The review measured the same third `fsync` on three trees: devel 1.6 s, the merge base `60c9fcdad` 1.4 s, the K122 branch 16.0 s (that branch removed the 64-round cap, so the loop runs to the 8 s send bound plus the 8 s resolve allowance: 340 rounds per 8 s window). On devel the member logs carry no line for the refusal at the default log level.
 
-## Not determined
+## Not determined (before the fix)
 
 - The reason the host refuses the third REPORT (the review read it as a refusal that is not the K122 stamp guard: an unconditional whole-chunk record over a chunk that holds a span).
 - The first commit that shows it. It is in `60c9fcdad` (wave 84).
@@ -35,3 +35,38 @@ The review measured the same third `fsync` on three trees: devel 1.6 s, the merg
 2. Run from the repository root: `TMPDIR=<scratch dir> python3 scripts/evidence/k130/seq.py` ([`seq.py`](../../../scripts/evidence/k130/seq.py), about 20 s). It prints errno and seconds of every call.
 3. Expected on devel `ac2fab04b`: step 2 `fsync` errno 5.
 4. Cleanup: the script stops its cluster and removes its work directory.
+
+## Cause (Task GB)
+
+Server's reason (temporary `fprintf` in a host copy of `PUB_STALE`, not committed): `DBGSTALE why=6 line=412 ino=4097 ci=0 unc=1 dlen=0 exp=a3f2... cand=fa79... ce=0 dbn=1 dbs=0`, in every round, on all three members. `why=6` is `EFS_PUB_STALE_FOLD_LIST`, the unconditional branch of `publish_inner_as`: `d.len && d.content_epoch >= p->content_epoch && d.seq > p->delta_base_seq` for the span of step 1 (seq 1 against the record's 0). The row it looked at: chunk 0 with one live span (4 KiB at 0). Request: unconditional whole image, `delta_len` 0, `delta_base_n` 1, `delta_base_seq` 0.
+
+Client side: `dcache_put_now_budgeted` reads `ce.ndelta` and `ce.delta_seq` from the export table; `efs_export_add_chunk_delta` adds the client's own span without a seq (by design: stamping obs+1 made later conditional images name a list the host does not have). So an UNCOND image after an own span names n=1, seq=0. `stale_repull_replay` then retained UNCOND records before any pull (`7249fc81e`, "avoid unrelated map reads"), and `stale_retry_owned` ignored the delta view for UNCOND, so the same record was resent each round until the retry bound (about 64 rounds, 1.4 s on devel).
+
+## First bad commit
+
+First-parent bisect of devel with `seq.py` (build, `make tests/faults/efsd`, run; bad = errno 5): `59b0f5b56` (line 500 of the first-parent list) good; `d09857da5` good; merge `8bded1a42` bad, its first parent `d09857da5` good; later merges bad (`d5fee2dd3`, `7f57ba711`, `05360d91d`, `c887132c5`). `8bded1a42` merges `agent/h-k38-publication`; inside it `b7ef01a76` (retain an owned unchanged publication) and `7249fc81e` (retain unconditional ones before the pull). The commit inside the second parent was identified by reading and `git log -S`, not by a second bisect.
+
+## Fix
+
+`src/client/write.c`: (1) the pre-pull retention loop of `stale_repull_replay` is removed; (2) `stale_retry_owned` compares `delta_base_n` and `delta_base_seq` with the pulled entry for every record (the base generation only for conditional ones). Why the client side: the host's rule is deliberate (K38: a span newer than the writer's view may be another writer's and must be merged or superseded knowingly); the client holds the owned body and can replay it under the host's current list, which then supersedes the spans. The cost is one pull per STALE round for an unconditional chunk. No timer, sleep, bound or round count changed.
+
+## Tests
+
+- `tests/test_k130_rewrite_after_span.py` (test-long, `tests/budgets.tsv` row, Makefile line): cases basic, 4 KiB at 8192, two 4 KiB writes, two-chunk rewrite where only chunk 0 holds a span, buffered (one fsync at the end), and a span written by the second mount. Every pwrite/fsync/close returns 0; a read through the second mount equals the last write. Devel `48edba31a`: fails (EIO). Fixed tree: PASS 5 of 5 runs, 5 s each.
+- Unit: `tests/test_stale_recovery.py`: an unconditional record stays retained only while the pulled list matches; a host list the record does not name, and the client's own span with an unknown seq, replay; a pull error retains the record and returns the error.
+- Mutant: devel's `write.c` (fix reverted) fails the gate; `test_stale_recovery.py` fails with the pre-pull retention restored.
+
+## Verification
+
+Commands and exit codes: see the run table below (nuc, `~/efs-taskGB/v`, tree built from the branch head).
+
+| Command (tree at the branch's code commit `9bf97c12b`) | Host | Exit |
+| --- | --- | --- |
+| `make -j8`, `make test-bins`, `make test`, `python3 tests/test_make_test_recipe.py` | nuc | 0, 0, 0, 0 |
+| `python3 tests/test_k130_rewrite_after_span.py` x5 | nuc | 0 x5 (devel `48edba31a`: EIO) |
+| `test_stale_recovery.py`, `test_k38_swept_hint_live.py`, `test_k38_protection_now.py`, `test_k38_shared_chunk_pressure.py` | nuc | 0 x4 |
+| `scripts/tests_for.py client/write --run`, `meta/meta_apply --run` | nuc | 0, 0 |
+| `tests/sanitizer_check.sh asan` (78 run, 0 failed) / `tsan` | nuc | 0 / 0 |
+| `gen_ledger.py --write`, `rebuild-code-graph.sh`, `test_code_graph.py`, `gen-architecture-full.py`, `check_put_lifecycle.py`, `make docs-check` | Mac | 0 x6 |
+
+Raw output: nuc `~/efs-taskGB/ver-*.log` and `bis-results.txt` (bisect log: `7f57ba711 BAD`, `7ff52a96d GOOD`, `05360d91d BAD`, `d5a84bc0d GOOD`, `c887132c5 BAD`, `5bbfd104d GOOD`, `8bded1a42 BAD`, `d09857da5 GOOD`). Not verified: a second bisect inside `agent/h-k38-publication`; the fix costs one pull per STALE round for an unconditional chunk (not measured).
