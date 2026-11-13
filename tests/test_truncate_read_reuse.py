@@ -47,6 +47,7 @@ static void host_txn_batch_drop(struct host_txn_batch *b){(void)b;}
 static int host_wait_refs(struct efs_raft_host *p,struct host_idx_ref *r,int n,int *hint){(void)p;(void)r;(void)n;(void)hint;return EFS_OK;}
 static int host_resize_decide(void *u,const struct efs_txid *t,const struct efs_txn_parts *pp,int d){(void)u;(void)t;(void)pp;(void)d;return EFS_OK;}
 static int host_resize_resolve(void *u,const struct efs_txid *t,const struct efs_txn_parts *pp,int d){(void)u;(void)t;(void)pp;(void)d;return EFS_OK;}
+static int host_resize_resolve_at(void *u,const struct efs_txid *t,const struct efs_txn_parts *pp,uint32_t c,int d){(void)u;(void)t;(void)pp;(void)c;(void)d;return EFS_OK;}
 uint32_t efs_txn_coordinator(const struct efs_txid *t,const struct efs_txn_parts *pp){(void)t;(void)pp;return 0;}
 int efs_meta_capture_lane_pins(struct efs_kv *kv,efs_ino_t ino,efs_txn_coord_fn co,void *ctx,struct efs_meta_pin_plan *out){(void)kv;(void)ino;(void)co;(void)ctx;memset(out,0,sizeof(*out));return EFS_OK;}
 int efs_meta_pin_row(const struct efs_meta_pin_cmp *c,struct efs_meta_row *out){(void)c;(void)out;return EFS_OK;}

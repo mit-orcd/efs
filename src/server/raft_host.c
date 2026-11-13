@@ -22440,6 +22440,7 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
         struct host_mtime_ctx pctx;
         uint64_t idx = 0, term = 0;
         uint32_t clen = HOST_TRUNC_LAZY_LEN, glen = 0;
+        int captured;
 
         if (attempt)
             usleep(1000u << (attempt < 6 ? attempt : 6));
@@ -22465,6 +22466,7 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
          * The revision and size below are read after the capture: if anything moved in between,
          * the apply (state == capture) refuses, so the tuple that passed is the state the entry
          * compares. */
+        captured = rc == EFS_OK;
         if (rc == EFS_OK)
             rc = efs_meta_capture_lane_pins(h->kv, ino, host_txn_coord, h, plan);
         if (rc == EFS_OK)
@@ -22472,8 +22474,8 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
 #if EFS_FAULTS
         host_fault_hold_file("EFS_FAULT_TRUNC_HOLD_CAPTURED_FILE");
 #endif
-        if (rc == EFS_ERR_BUSY || rc == EFS_ERR_STALE)
-            continue;
+        if (captured && (rc == EFS_ERR_BUSY || rc == EFS_ERR_STALE))
+            continue; /* the capture met a pending transaction or a row that moved: read again (an earlier BUSY is the caller's) */
         if (rc == EFS_OK)
             rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_coord, h, &st,
                                             &rev);
