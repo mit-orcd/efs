@@ -21207,8 +21207,10 @@ static void host_ug_free(struct host_ug *u)
     memset(u, 0, sizeof(*u));
 }
 
+/* `row` is replaced by the captured inode row: the victim tuple (generation, link count) is then
+ * compared on the bytes the entry will compare, not on an earlier read. */
 static int host_ug_capture(struct efs_raft_host *h, struct host_ug *u,
-                           const struct efs_meta_row *row, int *hint, uint8_t covered)
+                           struct efs_meta_row *row, int *hint, uint8_t covered)
 {
     int rc;
 
@@ -21221,6 +21223,8 @@ static int host_ug_capture(struct efs_raft_host *h, struct host_ug *u,
     rc = host_read_inode_lanes_reuse(h, row->ino, hint, &covered);
     if (rc == EFS_OK)
         rc = efs_meta_capture_lane_pins(h->kv, row->ino, host_txn_coord, h, u->plan);
+    if (rc == EFS_OK)
+        rc = efs_meta_pin_row(&u->plan->cmp, row);
     if (rc != EFS_OK) {
         host_ug_free(u);
         return rc;
@@ -21709,6 +21713,9 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
         return;
     }
     now = expiry ? expiry_now : now_ns();
+#if EFS_FAULTS
+    host_fault_hold_file("EFS_FAULT_UNLINK_HOLD_BEFORE_FILE");
+#endif
     psh = efs_kv_inode_shard(parent);
     rc = host_read_index(h, efs_raft_shard_group(psh), &hint);
     if (rc == EFS_OK)
@@ -21788,6 +21795,9 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
                              (uint8_t)((1u << efs_raft_shard_group(psh)) |
                                        (1u << efs_raft_shard_group(dsh)) |
                                        (1u << efs_raft_shard_group(ish))));
+#if EFS_FAULTS
+    host_fault_hold_file("EFS_FAULT_UNLINK_HOLD_CAPTURED_FILE");
+#endif
     /* K126: the victim is compared on the very reads this transaction acts on. */
     if (rc == EFS_OK && !expiry)
         rc = host_victim_check(h, v, row.ino, row.generation, &row, &hint,
@@ -21940,6 +21950,9 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
                 uint32_t gn = 0;
 
                 rc = host_ug_pack(&ug, EFS_MD_CMD_DECIDE_GUARD, gd, sizeof(gd), &gn);
+#if EFS_FAULTS
+                host_fault_hold_file("EFS_FAULT_UNLINK_HOLD_PROPOSE_FILE");
+#endif
                 if (rc == EFS_OK)
                     rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, gd, gn);
                 else
@@ -22030,6 +22043,9 @@ void server_raft_host_unlink(efs_ino_t parent, const char *name, int is_dir,
      * A proven dual-group leader avoids a follower forwarding the whole
      * mutation while retaining the client's receipt slot. Unknown or
      * single-group leaders keep the normal authoritative fallback. */
+#if EFS_FAULTS
+    host_fault_hold_file("EFS_FAULT_UNLINK_HOLD_BEFORE_FILE");
+#endif
     hint=host_namespace_leader_hint(h,efs_raft_shard_group(efs_kv_inode_shard(parent)));
     if (hint>=0) {set_inode_rc(out,EFS_ERR_NOT_PRIMARY,hint);return;}
     /* The unlink may need the inode's group as well as the parent/dentry
@@ -22147,6 +22163,9 @@ void server_raft_host_unlink(efs_ino_t parent, const char *name, int is_dir,
                 return;
             }
             rc = host_ug_capture(h, &ug, &row, &hint, (uint8_t)((1u << pg) | (1u << dg)));
+#if EFS_FAULTS
+            host_fault_hold_file("EFS_FAULT_UNLINK_HOLD_CAPTURED_FILE");
+#endif
             if (rc == EFS_OK)
                 rc = host_victim_check(h, v, row.ino, row.generation, &row, &hint,
                                        (uint8_t)((1u << pg) | (1u << dg)));
@@ -22190,6 +22209,9 @@ void server_raft_host_unlink(efs_ino_t parent, const char *name, int is_dir,
                 rc = host_ug_pack(&ug, EFS_MD_CMD_UNLINK_GUARD, gb, 3 + 8 + EFS_META_PIN_WIRE_MAX, &gn);
             if (rc == EFS_OK) {
                 memcpy(gb + gn, cmd, clen);
+#if EFS_FAULTS
+                host_fault_hold_file("EFS_FAULT_UNLINK_HOLD_PROPOSE_FILE");
+#endif
                 rc = host_propose(h, dg, gb, gn + clen, &idx, &term, &hint);
             }
             if (rc == EFS_OK)

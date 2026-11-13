@@ -7689,7 +7689,7 @@ static void test_k121_guard(void)
  * is refused, a part count the array cannot hold is refused before it is read). */
 struct flip_ctx {
     struct efs_kv *kv;
-    int asks;
+    int asks, flip_at; /* answers before ask number flip_at are "undecided", the rest "committed" */
 };
 
 static int flip_coord(void *user, const struct efs_txid *t, uint32_t shard, int *dec)
@@ -7698,8 +7698,7 @@ static int flip_coord(void *user, const struct efs_txid *t, uint32_t shard, int 
 
     (void)t;
     (void)shard;
-    /* the first answer, to the read, is "undecided"; every later one, to the recheck, "committed" */
-    *dec = c->asks++ == 0 ? EFS_TXN_UNDECIDED : EFS_TXN_COMMIT;
+    *dec = c->asks++ < c->flip_at ? EFS_TXN_UNDECIDED : EFS_TXN_COMMIT;
     return EFS_OK;
 }
 
@@ -7718,11 +7717,17 @@ static void test_k121_guard_edges(void)
     gfix_pin(&f);
     CHECK(efs_meta_capture_lane_pins(f.kv, f.ino, coord_fn, &f.cc, &plan) == EFS_OK,
           "an undecided pin reads as before: the capture succeeds");
+    /* count the asks of a capture that stays undecided; the transaction then decides at the LAST
+     * of them, the recheck's, after every read is done */
     fc.kv = f.kv;
+    fc.asks = 0;
+    fc.flip_at = 1 << 20;
+    CHECK(efs_meta_capture_lane_pins(f.kv, f.ino, flip_coord, &fc, &plan) == EFS_OK && fc.asks >= 2,
+          "the read asked, and the recheck asked again");
+    fc.flip_at = fc.asks - 1;
     fc.asks = 0;
     CHECK(efs_meta_capture_lane_pins(f.kv, f.ino, flip_coord, &fc, &plan) == EFS_ERR_BUSY,
           "a transaction that decided under the capture moves it (BUSY)");
-    CHECK(fc.asks >= 2, "the read asked, and the recheck asked again");
     gfix_resolve(&f, EFS_TXN_ABORT);
 
     /* K136: the compare reads the lanes the mask names, so the mask may name only the inode group's */
