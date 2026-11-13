@@ -7566,12 +7566,31 @@ static void test_k121_guard(void)
           "the guard's wire form round-trips");
     CHECK(efs_meta_pin_guard_unpack(buf, n - 1, &back) == EFS_ERR_PROTO &&
               efs_meta_pin_guard_unpack(buf, n + 0, &back) == EFS_OK, "a short guard is refused");
+    buf[n] = 0;
+    CHECK(efs_meta_pin_guard_unpack(buf, n + 1, &back) == EFS_ERR_PROTO,
+          "a guard with a trailing byte is refused (the length is exact)");
+    {
+        uint8_t big[EFS_META_PIN_WIRE_MAX + 8];
+
+        memcpy(big, buf, n);
+        big[1 + EFS_TXN_ID_LEN] = 0xff; /* a part count the array cannot hold: refused before it is read */
+        memset(big + n, 0, sizeof(big) - n);
+        CHECK(efs_meta_pin_guard_unpack(big, sizeof(big), &back) == EFS_ERR_PROTO,
+              "a part count over the maximum is refused before the shards are read");
+    }
     gfix_pin(&f);
     CHECK(gfix_lane_publish(&f, f.other_lane) == EFS_ERR_BUSY,
           "PIN: a pinned lane refuses a writer's publication");
     k121_look(f.kv, &f.cc, f.ino, &a);
-    CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e) == EFS_OK && e == 1,
-          "match commits");
+    {
+        uint64_t b0 = efs_kv_mem_batches(f.kv);
+
+        CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e) == EFS_OK && e == 1,
+              "match commits");
+        /* ATOMICITY: the effect and its COMMIT decision are ONE batch; two batches would leave a
+         * decision-less effect (or an effect-less decision) when the second one fails. */
+        CHECK(efs_kv_mem_batches(f.kv) - b0 == 1, "the effect and the decision row are one batch");
+    }
     CHECK(gfix_decision(&f) == EFS_TXN_COMMIT, "the COMMIT decision row came with the effect");
     CHECK(gfix_lane_publish(&f, f.other_lane) == EFS_ERR_BUSY,
           "the lane stays pinned until its RESOLVE");
@@ -7589,17 +7608,40 @@ static void test_k121_guard(void)
               "and changes nothing");
         CHECK(gfix_decision(&f) == EFS_TXN_COMMIT, "the decision stays COMMIT");
     }
+    /* 3b the same identity retried under a NEW transaction (a client retry, a new capture and pin):
+     * the receipt answers OK with no effect; the handler resolves every OK answer COMMIT, so the
+     * decision row is COMMIT too (the pins hold the lanes' own values: no row changes). */
+    {
+        struct efs_meta_row r1, r2;
+        struct efs_txid first = f.txid;
+        uint64_t e3 = 0, seq = f.t.q.id.seq;
+
+        gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, seq + 1);
+        f.t.q.id.seq = seq;
+        f.t.q.ack = 0;
+        CHECK(memcmp(f.txid.bytes, first.bytes, EFS_TXN_ID_LEN) != 0, "a new transaction");
+        gfix_pin(&f);
+        CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &r1) == EFS_OK, "row");
+        CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e3) == EFS_OK && e3 == e,
+              "the receipt answers the retried identity");
+        CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &r2) == EFS_OK && !memcmp(&r1, &r2, sizeof(r1)),
+              "with no effect");
+        CHECK(gfix_decision(&f) == EFS_TXN_COMMIT, "a receipt replay is decided COMMIT, as the handler resolves it");
+        gfix_resolve(&f, EFS_TXN_COMMIT);
+        CHECK(gfix_lane_publish(&f, f.other_lane) == EFS_OK, "nothing stays pinned");
+    }
     efs_kv_mem_free(f.kv);
 
     /* 4 each single mismatch aborts with no effect and an ABORT decision */
-    for (int what = 0; what < 6; what++) {
+    for (int what = 0; what < 7; what++) {
         static const char *const why[] = {"inode row bytes", "own-group lane seq",
                                           "active_lanes", "session fenced",
-                                          "transaction already ABORT", "no pin: row bytes"};
+                                          "transaction already ABORT", "no pin: row bytes",
+                                          "no pin: a same-size rewrite moves an own lane seq (only the compare refuses it)"};
+        static const char *const nm[] = {"k121m0", "k121m1", "k121m2", "k121m3", "k121m4", "k121m5", "k121m6"};
         int rc;
 
-        gfix_make(&f, what == 0 ? "k121m0" : what == 1 ? "k121m1" : what == 2 ? "k121m2" :
-                      what == 3 ? "k121m3" : what == 4 ? "k121m4" : "k121m5", what != 5);
+        gfix_make(&f, nm[what], what < 5);
         gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1);
         gfix_pin(&f);
         k121_look(f.kv, &f.cc, f.ino, &a);
@@ -7607,7 +7649,7 @@ static void test_k121_guard(void)
             uint64_t ex = 0;
             CHECK(lazy_trunc(f.kv, f.ino, EFS_META_TRUNCATE_EXTEND, 300 * cs, 1, 0, &ex) == EFS_OK, "row moves");
         }
-        else if (what == 1)
+        else if (what == 1 || what == 6)
             CHECK(gfix_lane_publish(&f, f.own_lane) == EFS_OK, "an own-group lane publishes");
         else if (what == 2) {
             int extra = 5;
@@ -7634,13 +7676,65 @@ static void test_k121_guard(void)
     }
 }
 
-/* K121 residual window, CLOSED (was UNWIRED and failing by design). A truncate passed the
- * leader's check and its entry is proposed from a capture; before the entry commits a newer
+/* K121 residual window, the APPLY half (the handler half, one read of the state the entry
+ * compares, is tests/test_k121_late_entry.py with its three hold points). The entry is built from
+ * ONE capture and the caller's tuple is checked on it; before the entry commits a newer
  * acknowledged publication lands on a lane. Two cases, by the lane's Raft group:
  *   own group: the entry's apply compares the lane `seq` and refuses (STALE, no effect);
  *   other group: the apply cannot see it, so the capture is pinned first: a publication that
  *   landed after the capture makes the pin's exact-value PREPARE refuse (STALE), and one that
  *   comes after the pin is refused until the RESOLVE. Either way the newer publication stands. */
+/* The capture itself: a transaction that decides while the capture reads moves it (BUSY, never a
+ * stale image); and an apply reads only its own group's keys (a guard naming another group's lane
+ * is refused, a part count the array cannot hold is refused before it is read). */
+struct flip_ctx {
+    struct efs_kv *kv;
+    int asks;
+};
+
+static int flip_coord(void *user, const struct efs_txid *t, uint32_t shard, int *dec)
+{
+    struct flip_ctx *c = user;
+
+    (void)t;
+    (void)shard;
+    /* the first answer, to the read, is "undecided"; every later one, to the recheck, "committed" */
+    *dec = c->asks++ == 0 ? EFS_TXN_UNDECIDED : EFS_TXN_COMMIT;
+    return EFS_OK;
+}
+
+static void test_k121_guard_edges(void)
+{
+    struct gfix f;
+    struct flip_ctx fc;
+    struct efs_meta_pin_plan plan;
+    struct efs_meta_pin_cmp bad;
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
+
+    /* R6: a lane pinned by an undecided transaction is read as before; the transaction decides
+     * before the capture ends, so the recheck refuses the capture */
+    gfix_make(&f, "k121e1", 1);
+    gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1);
+    gfix_pin(&f);
+    CHECK(efs_meta_capture_lane_pins(f.kv, f.ino, coord_fn, &f.cc, &plan) == EFS_OK,
+          "an undecided pin reads as before: the capture succeeds");
+    fc.kv = f.kv;
+    fc.asks = 0;
+    CHECK(efs_meta_capture_lane_pins(f.kv, f.ino, flip_coord, &fc, &plan) == EFS_ERR_BUSY,
+          "a transaction that decided under the capture moves it (BUSY)");
+    CHECK(fc.asks >= 2, "the read asked, and the recheck asked again");
+    gfix_resolve(&f, EFS_TXN_ABORT);
+
+    /* K136: the compare reads the lanes the mask names, so the mask may name only the inode group's */
+    bad = f.plan.cmp;
+    bad.own_mask |= 1ULL << f.other_lane;
+    bad.own_seq[f.other_lane] = 1;
+    CHECK(efs_meta_pin_compare(f.kv, f.ino, &bad) == EFS_ERR_INVAL,
+          "an own_mask naming a lane of the other group is refused, not read");
+    CHECK(efs_meta_pin_compare(f.kv, f.ino, &f.plan.cmp) == EFS_OK, "the genuine capture still matches");
+    efs_kv_mem_free(f.kv);
+}
+
 static void test_k121_window_open(void)
 {
     struct gfix f;
@@ -8349,6 +8443,7 @@ int main(int argc, char **argv)
     RUN(test_k121_session_at_apply);
     RUN(test_k121_publication_bumps_seq);
     RUN(test_k121_guard);
+    RUN(test_k121_guard_edges);
     RUN(test_k121_window_open);
     RUN(test_k121_unlink_guard);
     if (g_argc == 2 && !strcmp(g_argv[1], "test_k121_append_completion_open")) {

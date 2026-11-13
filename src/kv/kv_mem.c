@@ -16,6 +16,7 @@ struct kv_rec {
 struct kv_mem {
     uint32_t magic;
     int fail_next_batch;
+    uint64_t batches; /* non-empty batches applied (tests: one entry, one batch) */
     struct kv_rec *head;
 };
 
@@ -243,6 +244,7 @@ static int mem_batch(void *ctx, const struct efs_kv_item *items, uint32_t n)
     }
     if (n == 0)
         return EFS_OK;
+    m->batches++;
     memset(&staging, 0, sizeof(staging));
     staging.magic = KV_MEM_MAGIC;
     if (m->head) {
@@ -330,4 +332,11 @@ int efs_kv_mem_fail_next_batch(struct efs_kv *kv)
         return EFS_ERR_INVAL;
     m->fail_next_batch = 1;
     return EFS_OK;
+}
+
+uint64_t efs_kv_mem_batches(struct efs_kv *kv)
+{
+    struct kv_mem *m = kv ? kv->ctx : NULL;
+
+    return m && m->magic == KV_MEM_MAGIC ? m->batches : 0;
 }

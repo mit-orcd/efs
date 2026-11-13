@@ -88,6 +88,12 @@ int efs_meta_pin_compare(struct efs_kv *kv, efs_ino_t ino,
         return EFS_ERR_STALE;
     if (rc != EFS_OK)
         return rc;
+    /* An apply reads only its own group's keys (K136): a mask naming a lane of the other group
+     * is not something this group's capture can have produced. */
+    for (uint8_t lane = 0; lane < EFS_META_LANES; ++lane)
+        if ((cmp->own_mask & (1ull << lane)) &&
+            efs_raft_shard_group(efs_kv_lane_shard(ino, lane)) != efs_raft_shard_group(efs_kv_inode_shard(ino)))
+            return EFS_ERR_INVAL;
     pack_inode(now, &row);
     pin_digest(now, dg);
     if (memcmp(dg, cmp->digest, sizeof(dg)))
@@ -167,7 +173,8 @@ int efs_meta_pin_guard_unpack(const uint8_t *in, uint32_t n, struct efs_meta_pin
         memcpy(g->txid.bytes, in + off, EFS_TXN_ID_LEN);
         off += EFS_TXN_ID_LEN;
         g->parts.n = in[off++];
-        if (n < off + 4u * g->parts.n)
+        /* validated before the read: the count came off the wire and the array holds EFS_TXN_MAX_PART */
+        if (g->parts.n > EFS_TXN_MAX_PART || n < off + 4u * g->parts.n)
             return EFS_ERR_PROTO;
         for (uint32_t i = 0; i < g->parts.n; ++i, off += 4)
             g->parts.shard[i] = efs_load_be32(in + off);

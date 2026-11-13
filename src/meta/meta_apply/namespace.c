@@ -487,15 +487,23 @@ int efs_meta_apply_unlink_guarded(struct efs_kv *kv, efs_ino_t parent, const cha
     rc = unlink_batch(kv, parent, name, now, q, NULL, g, ino, &fresh);
     if (rc == EFS_OK && (fresh || !g->has_txn))
         return EFS_OK;
-    /* No effect from this entry (a mismatch, a refusal, or a replay answered from the
-     * receipt): its transaction is decided ABORT here so a later copy changes nothing. */
+    /* A replay answered from the receipt: the caller is answered OK, so the transaction is
+     * decided COMMIT, as the handler resolves every OK answer; the entry wrote nothing and the
+     * pins hold their lanes' own values. A verdict ABORT already recorded answers STALE. */
+    if (rc == EFS_OK) {
+        int drc = efs_txn_decide_parts(kv, efs_kv_inode_shard(ino), &g->txid, &g->parts,
+                                       EFS_TXN_COMMIT);
+
+        return drc == EFS_ERR_PROTO ? EFS_ERR_STALE : drc;
+    }
+    /* No effect from this entry (a mismatch or a refusal): its transaction is decided ABORT here
+     * so a later copy changes nothing. */
     if (g->has_txn && rc != EFS_ERR_INVAL) { /* INVAL: a precondition of the entry itself failed (groups or
                                               * nlink); the decision shard may not be this group's, so nothing is
                                               * written and recovery decides ABORT */
         int drc = efs_txn_decide_parts(kv, efs_kv_inode_shard(ino), &g->txid, &g->parts,
                                        EFS_TXN_ABORT);
-        if (drc != EFS_OK && rc == EFS_OK && drc != EFS_ERR_PROTO)
-            rc = drc; /* PROTO: COMMIT was decided by an earlier copy; the replay is OK */
+        (void)drc; /* the refusal stands; PROTO: COMMIT was decided by an earlier copy */
     }
     return rc;
 }

@@ -542,10 +542,14 @@ int efs_meta_apply_truncate_guarded(struct efs_kv *kv,
             rc = truncate_lazy_inner(kv, t, &g->cmp, &dec, &fresh, epoch_after);
         if (rc == EFS_OK && fresh)
             return EFS_OK;
+        /* A receipt replay (OK, not fresh): the caller is answered OK, so the transaction is
+         * decided COMMIT, as the handler resolves every OK answer. The entry wrote nothing, and
+         * the pins hold their lanes' own values: committing them changes no row. */
+        if (rc == EFS_OK)
+            return efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT);
     }
     /* No effect from this entry: its transaction is decided ABORT here, in the entry
-     * that was to decide it, so a later copy of the entry changes nothing either. A
-     * receipt replay (rc OK, not fresh) also has no effect: the pins are dropped. */
+     * that was to decide it, so a later copy of the entry changes nothing either. */
     {
         int drc = efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_ABORT);
         if (drc != EFS_OK && rc == EFS_OK)
