@@ -19240,6 +19240,27 @@ static int host_mtime_prepare(void *user, const struct efs_txid *t,
                          image->key, image->klen, pay, pn, NULL, ctx->hint);
 }
 
+/* The session owner image of an append transaction rewrites the per-shard
+ * session row with its own bytes, only so that a fence which lands first fails
+ * the PREPARE and one that lands later waits on the intent. As an exclusive
+ * intent it made every append and REPORT retire of one session wait for each
+ * other (K129 round 3: REPORTs answered BUSY for seconds). It is prepared as a
+ * shared exact-value guard instead: the same fence ordering, no mutual
+ * exclusion among the session's own transactions. */
+static int host_append_image_payload(const struct efs_meta_append_image *im,
+    uint8_t *pay,uint32_t cap,uint32_t *pn,int *kind)
+{
+    if(im->klen>2 && im->key[2]==EFS_KV_KIND_SESS_LOCAL && im->op==EFS_TXN_PUT &&
+       im->expected_len && im->expected_len!=EFS_TXN_ABSENT &&
+       im->expected_len==im->new_len && !memcmp(im->expected,im->value,im->new_len)) {
+        if(cap<4u+im->expected_len)return EFS_ERR_INVAL;
+        wr32be(pay,im->expected_len);memcpy(pay+4,im->expected,im->expected_len);
+        *pn=4u+im->expected_len;*kind=EFS_TXN_GUARD_VALUE;return EFS_OK;
+    }
+    *kind=EFS_TXN_EXCL_VALUE;
+    return efs_txn_encode_excl_value(pay,cap,pn,im->expected,im->expected_len,
+                                     im->op,im->value,im->new_len);
+}
 /* APPEND selects exact images once on a complete authoritative view.
  * Replicas apply those images; they never recompute EOF from local lanes. */
 static int host_append_prepare_ref(void *user,const struct efs_txid *t,
@@ -19249,11 +19270,11 @@ static int host_append_prepare_ref(void *user,const struct efs_txid *t,
 {
     struct host_resize_ctx *ctx=user;
     uint8_t pay[9+2*EFS_OPID_VAL_MAX];uint32_t pn;
-    int rc=efs_txn_encode_excl_value(pay,sizeof(pay),&pn,im->expected,
-                                     im->expected_len,im->op,im->value,im->new_len);
+    int kind=EFS_TXN_EXCL_VALUE;
+    int rc=host_append_image_payload(im,pay,sizeof(pay),&pn,&kind);
     if(rc!=EFS_OK)return rc;
     uint32_t shard=((uint32_t)im->key[0]<<8)|im->key[1];
-    return host_prep_raw(ctx->host,shard,EFS_TXN_EXCL_VALUE,t,parts,
+    return host_prep_raw(ctx->host,shard,kind,t,parts,
                          im->key,im->klen,pay,pn,ref,ctx->hint);
 }
 /* The same exact-image PREPARE, encoded for a TXN_BATCH entry. */
@@ -19262,11 +19283,11 @@ static int host_append_prepare_pack(const struct efs_txid *t,
     uint8_t *cmd,uint32_t *n,uint8_t *group)
 {
     uint8_t pay[9+2*EFS_OPID_VAL_MAX];uint32_t pn;
-    int rc=efs_txn_encode_excl_value(pay,sizeof(pay),&pn,im->expected,
-                                     im->expected_len,im->op,im->value,im->new_len);
+    int kind=EFS_TXN_EXCL_VALUE;
+    int rc=host_append_image_payload(im,pay,sizeof(pay),&pn,&kind);
     if(rc!=EFS_OK)return rc;
     *group=efs_raft_shard_group(((uint32_t)im->key[0]<<8)|im->key[1]);
-    return host_prep_raw_pack(cmd,n,EFS_TXN_EXCL_VALUE,t,parts,im->key,im->klen,pay,pn);
+    return host_prep_raw_pack(cmd,n,kind,t,parts,im->key,im->klen,pay,pn);
 }
 static int host_append_prepare(void *user,const struct efs_txid *t,
                                 const struct efs_txn_parts *parts,

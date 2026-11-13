@@ -620,6 +620,59 @@ int efs_txn_prepare_excl_pair(struct efs_kv *kv, const struct efs_txid *t,
     return efs_txn_prepare_excl_batch(kv, t, p, requests, count);
 }
 
+int efs_txn_prepare_guard_value(struct efs_kv *kv, const struct efs_txid *t,
+                                const struct efs_txn_parts *p, const uint8_t *key,
+                                uint32_t klen, const uint8_t *expected, uint32_t en)
+{
+    uint8_t ik[KEY_MAX], gk[KEY_MAX], buf[VAL_MAX], packed[16u + EFS_TXN_PARTS_BYTES + 8u];
+    uint32_t il = 0, gl = 0, bl = VAL_MAX;
+    uint64_t ver = 0;
+    struct efs_txid have;
+    int pn, rc, member = 0;
+
+    if (!kv || !t || !key || klen < 3 || !parts_ok(p) || !expected ||
+        !en || en > EFS_TXN_VALUE_MAX)
+        return EFS_ERR_INVAL;
+    for (uint32_t i = 0; i < p->n; ++i)
+        member |= p->shard[i] == key_shard(key);
+    if (!member)
+        return EFS_ERR_INVAL;
+    rc = efs_kv_key_intent(key, klen, ik, &il);
+    if (rc != EFS_OK)
+        return rc;
+    rc = efs_kv_get(kv, ik, il, buf, &bl);
+    if (rc == EFS_OK) {
+        rc = parse_excl(buf, bl, &have, NULL, NULL, NULL, NULL);
+        if (rc != EFS_OK)
+            return rc;
+        if (!same_txid(have.bytes, t))
+            return EFS_ERR_BUSY;
+    } else if (rc != EFS_ERR_NOT_FOUND) {
+        return rc;
+    }
+    rc = reduces_pending(kv, key, klen, t);
+    if (rc != EFS_OK)
+        return rc;
+    bl = VAL_MAX;
+    rc = efs_kv_get(kv, key, klen, buf, &bl);
+    if (rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && (bl != en || memcmp(buf, expected, en))))
+        return EFS_ERR_STALE;
+    if (rc != EFS_OK)
+        return rc;
+    rc = efs_txn_ver_get(kv, key, klen, &ver);
+    if (rc != EFS_OK)
+        return rc;
+    rc = efs_kv_key_guard(key, klen, t->bytes, gk, &gl);
+    if (rc != EFS_OK)
+        return rc;
+    memcpy(packed, t->bytes, 16);
+    pn = pack_parts(packed + 16, EFS_TXN_PARTS_BYTES, p);
+    if (pn < 0)
+        return pn;
+    be64(packed + 16 + pn, ver);
+    return efs_kv_put(kv, gk, gl, packed, (uint32_t)(16 + pn + 8));
+}
+
 int efs_txn_prepare_guard(struct efs_kv *kv, const struct efs_txid *t,
                           const struct efs_txn_parts *p, const uint8_t *key,
                           uint32_t klen, uint64_t observed_ver)
@@ -977,6 +1030,15 @@ int efs_txn_apply_prepare(struct efs_kv *kv, int kind, const struct efs_txid *t,
         return EFS_ERR_PROTO;
     case EFS_TXN_PUBLISH:
         return efs_meta_apply_publication_stage(kv, t, p, key, klen, pay, plen);
+    case EFS_TXN_GUARD_VALUE: {
+        uint32_t en;
+        if (plen < 4)
+            return EFS_ERR_PROTO;
+        en = efs_load_be32(pay);
+        if (!en || en > EFS_TXN_VALUE_MAX || plen != 4u + en)
+            return EFS_ERR_PROTO;
+        return efs_txn_prepare_guard_value(kv, t, p, key, klen, pay + 4, en);
+    }
     case EFS_TXN_GUARD:
         if (plen < EFS_TXN_GUARD_WIRE)
             return EFS_ERR_PROTO;

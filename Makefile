@@ -295,6 +295,7 @@ test-report-pressure:
 	python3 tests/test_append_failover_accounting.py
 	python3 tests/test_append_reserve_budget.py
 	python3 tests/test_append_idle_publish.py
+	python3 tests/test_append_owner_guard.py
 	python3 tests/test_put_pool_budget.py
 	python3 tests/test_get_pool_startup.py
 	python3 tests/test_get_pool_budget.py
