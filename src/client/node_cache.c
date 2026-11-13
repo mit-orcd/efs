@@ -530,6 +530,31 @@ void efs_client_node_note_ok(efs_node_id_t node_id)
 
 static void node_probe_maybe_start(int idx, int64_t now);
 
+/* K106: members whose protocol declaration stayed unanswered for the whole local bound during the
+ * current PUT on this thread (a stopped process: its kernel accepts). The PUT's fragments run on the
+ * one thread that calls efs_client_put_fragments_parallel (put_fragments_parallel_once creates no
+ * thread), so the mark is thread-local; that function clears it on entry and on every return. Not a
+ * process-wide verdict: another thread's operation never sees it. */
+static __thread efs_node_id_t op_silent[EFS_NUM_FRAGMENTS + 1];
+static __thread int op_silent_n;
+
+void efs_client_op_silent_mark(efs_node_id_t node_id)
+{
+    if (efs_client_op_silent(node_id) || op_silent_n >= (int)(sizeof(op_silent) / sizeof(op_silent[0])))
+        return;
+    op_silent[op_silent_n++] = node_id;
+}
+
+int efs_client_op_silent(efs_node_id_t node_id)
+{
+    for (int i = 0; i < op_silent_n; i++)
+        if (op_silent[i] == node_id)
+            return 1;
+    return 0;
+}
+
+void efs_client_op_silent_clear(void) { op_silent_n = 0; }
+
 int efs_client_node_is_down(efs_node_id_t node_id)
 {
     int idx = node_index_or_await(node_id);
@@ -833,7 +858,6 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
             host[sizeof(host) - 1] = '\0';
             g_client.conn_busy[idx][free_slot] = 1;
             pthread_mutex_unlock(&g_client.conn_lock[idx]);
-            int64_t dial_start = monotonic_ms();
 
             /* The checkout limit includes DNS, TCP connect and optional
              * upgrade. Network helpers must not start fresh local budgets. */
@@ -897,18 +921,11 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
                  * and a peer that accepts TCP and leaves the declaration
                  * unanswered for the whole local bound (a stopped process:
                  * its kernel accepts) - that expiry is the peer's. */
-                if (silent)
+                if (silent) {
                     g_client.node_mute[idx] = 1;
-                /* K106: silent for the whole bound while another member answered meanwhile is the waiter's
-                 * silent verdict (down at once): counting it as one failure of four made the K35 resend dial
-                 * the member again, another whole bound inside the same PUT window. Nobody answering says
-                 * nothing about this member (a stalled client or network): one failure, as before. */
-                if (silent && efs_conn_last_answer_ms() > dial_start) {
-                    g_client.node_fail_streak[idx] = EFS_NODE_DOWN_FAILS;
-                    g_client.node_down_until_ms[idx] = now + EFS_NODE_DOWN_MS;
-                    fprintf(stderr, "node-dial-down: node=%u declaration silent for the whole bound while another "
-                            "member answered\n", (unsigned)node_id);
-                } else if (!local_failure && (now < admission_end || silent)) {
+                    efs_client_op_silent_mark(node_id); /* K106: this operation only */
+                }
+                if (!local_failure && (now < admission_end || silent)) {
                     if (g_client.node_fail_streak[idx] < 1000)
                         g_client.node_fail_streak[idx]++;
                     if (g_client.node_fail_streak[idx] >= EFS_NODE_DOWN_FAILS &&

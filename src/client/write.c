@@ -4094,7 +4094,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
              * degraded or placed again. */
             int slot = __builtin_ctz(missing);
             if (!resent && (*unreachable_mask & (1u << slot)) && !(missing & *quota_mask) &&
-                !efs_client_node_is_down(nodes[slot]) && !efs_client_rpc_past_deadline()) {
+                !efs_client_node_is_down(nodes[slot]) && !efs_client_op_silent(nodes[slot]) && !efs_client_rpc_past_deadline()) {
                 resent = 1;
                 *unreachable_mask = 0;
                 efs_client_conn_invalidate_node(nodes[slot]);
@@ -4118,7 +4118,8 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
              * the missing fragment only, within the operation budget; a
              * budget that runs out fails the write, nothing acknowledged. */
             int mi = __builtin_ctz(missing);
-            if (failed[mi] == 3 && nodes[mi] != 0 && !efs_client_node_is_down(nodes[mi])) {
+            if (failed[mi] == 3 && nodes[mi] != 0 && !efs_client_node_is_down(nodes[mi]) &&
+                !efs_client_op_silent(nodes[mi])) {
                 if (efs_client_rpc_past_deadline())
                     return EFS_ERR_BUSY;
                 int pause_rc = report_retry_pause(50000);
@@ -4129,6 +4130,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
              * from an earlier stop) may be back: probe it once and resend
              * before naming it missing. */
             if (!reprobed && nodes[mi] != 0 && efs_client_node_is_down(nodes[mi]) &&
+                !efs_client_op_silent(nodes[mi]) &&
                 efs_client_node_reprobe(nodes[mi])) {
                 reprobed = 1;
                 continue;
@@ -4220,13 +4222,13 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
  * the object in its tables and then calls efs_client_put_release(seq, 1), or
  * (seq, 0) when it gives the object up. On error the ticket is released as
  * done here. An all-zero chunk is never stored: it only admits a ticket. */
-int efs_client_put_fragments_parallel(efs_ino_t ino, uint32_t chunk_index,
-                                      efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
-                                      const uint8_t *fragments[EFS_NUM_FRAGMENTS],
-                                      uint32_t frag_len,
-                                      const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
-                                      uint32_t delta_off, uint32_t delta_len,
-                                      struct efs_put_ticket *ticket)
+static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
+                                       efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
+                                       const uint8_t *fragments[EFS_NUM_FRAGMENTS],
+                                       uint32_t frag_len,
+                                       const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
+                                       uint32_t delta_off, uint32_t delta_len,
+                                       struct efs_put_ticket *ticket)
 {
     if (!ticket) return EFS_ERR_INVAL;
     memset(ticket, 0, sizeof(*ticket));
@@ -4337,6 +4339,23 @@ int efs_client_put_fragments_parallel(efs_ino_t ino, uint32_t chunk_index,
         fprintf(stderr, "put ino=%llu ci=%u seq=%llu rc=%d\n", (unsigned long long)ino,
                 chunk_index, (unsigned long long)ticket->id.seq, rc);
     efs_client_rpc_set_deadline_ms(previous);
+    return rc;
+}
+
+/* K106: the silent-declaration mark (efs_client_op_silent) lives for exactly one call: cleared on
+ * entry, so a mark left by a dial outside any PUT never reaches this one, and on every return. */
+int efs_client_put_fragments_parallel(efs_ino_t ino, uint32_t chunk_index,
+                                      efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
+                                      const uint8_t *fragments[EFS_NUM_FRAGMENTS],
+                                      uint32_t frag_len,
+                                      const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
+                                      uint32_t delta_off, uint32_t delta_len,
+                                      struct efs_put_ticket *ticket)
+{
+    efs_client_op_silent_clear();
+    int rc = put_fragments_parallel_body(ino, chunk_index, nodes, fragments, frag_len, checksums,
+                                         delta_off, delta_len, ticket);
+    efs_client_op_silent_clear();
     return rc;
 }
 

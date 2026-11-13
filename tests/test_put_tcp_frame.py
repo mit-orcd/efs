@@ -21,7 +21,6 @@ code=r'''
 static unsigned noted,quick,spin,released;
 static uint8_t rdma_payload[EFS_PUT_REPLY_LEN];static uint32_t rdma_len=EFS_PUT_REPLY_LEN;
 void efs_conn_note_ok(struct efs_conn *c){(void)c;noted++;}
-void efs_conn_note_answered(struct efs_conn *c){efs_conn_note_ok(c);}
 int efs_conn_reply_watch_quick(struct efs_conn *c){assert(c->rc);quick++;return EFS_CONN_REPLY_READY;}
 int efs_conn_reply_watch_us(struct efs_conn *c,int b){assert(c->rc && b==24);spin++;return EFS_CONN_REPLY_READY;}
 int efs_recv_put_reply(int fd,uint8_t *t,uint8_t *s,uint8_t *p,uint64_t *epoch,uint64_t *ack){(void)ack;(void)epoch;(void)fd;(void)t;(void)s;(void)p;assert(0);return -1;}
