@@ -3466,6 +3466,24 @@ static void host_kv_cursor(uint8_t group,uint64_t index,uint8_t key[7],uint8_t v
     wr64be(value,index); wr64be(value+8,~index);
 }
 
+#if EFS_FAULTS
+/* K136 reproducers: while EFS_FAULT_GROUP_APPLY_FILE exists and holds the number of a Raft group (0 or 2), this
+ * member stalls its apply of that group, so the two groups sit at different positions of their logs on it. */
+static int host_fault_group_held(uint8_t group)
+{
+    const char *path = getenv("EFS_FAULT_GROUP_APPLY_FILE");
+    FILE *f = path ? fopen(path, "r") : NULL;
+    int held = -1;
+
+    if (f) {
+        if (fscanf(f, "%d", &held) != 1)
+            held = -1;
+        fclose(f);
+    }
+    return held == (int)group;
+}
+#endif
+
 static int host_apply(void *app, uint64_t index, uint64_t term,
                       const uint8_t *cmd, uint32_t clen)
 {
@@ -3530,6 +3548,8 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         fprintf(stderr,"txn-fault: refused persistence index=%llu tag=%u group=%u\n",
                 (unsigned long long)index,cmd[0],g->group);
         rc=EFS_ERR_IO;
+    } else if (host_fault_group_held(g->group)) {
+        rc=EFS_ERR_IO; /* test-only: this member's apply of the group lags; the same index is retried */
     } else
 #endif
     rc = host_apply_dispatch(h, index, term, g->group, cmd, clen);

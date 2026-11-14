@@ -4,7 +4,8 @@
 A directory in the HASHED layout keeps dentries and per-lane rows in shards of both Raft groups. A set-mtime on it is
 two entries (the other group's lanes first, then the directory's own group); on devel the apply of the second entry
 also rewrote the other group's lane rows, racing that group's creates and unlinks, which stamp the same rows. Three
-members, one mount: two threads create and unlink names spread over the lanes of the directory, two set its times.
+members, one mount: member 3 stalls its apply of one group, then the other (test hook EFS_FAULT_GROUP_APPLY_FILE), so
+the two groups sit at different log positions on it while two threads create and unlink names spread over the lanes of the directory, two set its times.
 After SECS the writers stop and `assert_replicas_identical` must hold for both groups.
 Usage: test_k136_utimens_lanes.py [SECS]. Skipped (NOTRUN) without FUSE."""
 import os, shutil, sys, tempfile, threading, time
@@ -20,13 +21,15 @@ work = Path(tempfile.mkdtemp(prefix='efs-k136u-', dir=os.environ.get('TMPDIR')))
 env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
 env['EFS_TRANSPORT'] = 'tcp'
 env['EFS_FAULT_DIR_SPREAD_MIN'] = '4'
+hold = work / 'hold'
 c = k.Cluster(work, 'c', (1, 2, 3), env)
 passed = False
 try:
     for n in (1, 2, 3):
-        c.start(n, join=None if n == 1 else 1, quota='8G')
+        c.start(n, join=None if n == 1 else 1, quota='8G',
+                extra_env={'EFS_FAULT_GROUP_APPLY_FILE': str(hold)} if n == 3 else None)
     c.wait_voters((1, 2, 3), lambda n, v: v == {0: (1, 7), 2: (1, 7)})
-    k.place_leaders(c, 3, groups=(0, 2), timeout=15)
+    k.place_leaders(c, 1, groups=(0, 2), timeout=15)
     m = k.Mount(c, 1, 'ma')
     d = m.path / 'd'
     d.mkdir()
@@ -63,6 +66,14 @@ try:
     th = [threading.Thread(target=churn, args=(w,), daemon=True) for w in range(2)] + \
          [threading.Thread(target=touch, args=(w,), daemon=True) for w in range(2)]
     [t.start() for t in th]
+    sched = threading.Event()   # never set: timed waits are the schedule of the stalls
+    for g in (0, 2) * 100:
+        if time.monotonic() >= stop:
+            break
+        hold.write_text(str(g))
+        sched.wait(min(8, max(0, stop - time.monotonic())))
+        hold.unlink()
+        sched.wait(min(3, max(0, stop - time.monotonic())))
     [t.join() for t in th]
     print(f'K136 utimens: {sum(n_cr)} create/unlink pairs, {sum(n_ut)} utimens', flush=True)
     assert sum(n_ut) and sum(n_cr), (n_ut, n_cr)
