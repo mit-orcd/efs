@@ -9,10 +9,9 @@ def function(name):
     m = re.search(r'^static [^\n;]*\b'+name+r'\([^;]+?\)\n\{', text, re.M)
     if not m: raise RuntimeError(name)
     return text[m.start():text.index('\n}', m.end())+2]
-append_len=re.search(r'^#define HOST_APPEND_RSV_LEN (\d+)',text,re.M).group(1)
 lock_len=re.search(r'^#define HOST_LOCK_LEN (\d+)',text,re.M).group(1)
 apply=text[text.index('static int host_apply(void *app'):];apply=apply[apply.index('    ret = (cmd[0]'):apply.index('    /* Finish the atomic apply scope')]
-source = '#define HOST_LOCK_LEN '+lock_len+'\n#define HOST_APPEND_RSV_LEN '+append_len+'\n#define APPLY_LOG(...) ((void)0)\n'+r'''
+source = '#define HOST_LOCK_LEN '+lock_len+'\n#define APPLY_LOG(...) ((void)0)\n'+r'''
 #include "efs/common.h"
 #include "efs/meta_apply.h"
 #include "efs/protocol.h"
@@ -152,11 +151,8 @@ int main(void){
  assert(core_result(EFS_MD_CMD_CREATE,EFS_ERR_NOMEM,53)==EFS_ERR_NOMEM);
  assert(core_result(EFS_MD_CMD_CREATE,EFS_ERR_EXIST,53)==EFS_OK);
  assert(core_result(EFS_MD_CMD_CREATE,EFS_ERR_BUSY,53)==EFS_OK);
- assert(core_result(EFS_MD_CMD_APPEND_RSV,EFS_ERR_IO,53)==EFS_ERR_IO);
- assert(core_result(EFS_MD_CMD_APPEND_RSV,EFS_ERR_NOMEM,53)==EFS_ERR_NOMEM);
- assert(core_result(EFS_MD_CMD_APPEND_RSV,EFS_ERR_BUSY,53)==EFS_OK);
  /* Infrastructure classification must not depend on command length. */
- assert(core_result(EFS_MD_CMD_APPEND_RSV,EFS_ERR_IO,45)==EFS_ERR_IO);
+ assert(core_result(EFS_MD_CMD_CREATE,EFS_ERR_IO,45)==EFS_ERR_IO);
  /* No background proposal joins a cleanup cohort. */
  verdict=0;
  int count=cohort_calls;

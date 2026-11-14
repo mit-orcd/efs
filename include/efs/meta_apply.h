@@ -716,6 +716,12 @@ int efs_meta_apply_expiry_renew(struct efs_kv *, efs_ino_t ino,
  * clock decision. This never reads a replica wall clock or deletes fragments. */
 int efs_meta_apply_expire(struct efs_kv *, efs_ino_t parent, const char *name,
                           uint64_t committed_now, const struct efs_expiry_due *);
+/* K136: 1 when the single-entry UNLINK/RMDIR of `name` is one this group's log
+ * orders: the parent's row is in `group` and, by the parent's layout NOW, so is
+ * the name's dentry key. 0 after the directory left LOCAL (the name moved to a
+ * hashed key of the other group): the apply answers BUSY and the caller retries
+ * on the transaction path. Reads only the parent row. */
+int efs_meta_apply_name_in_group(struct efs_kv *kv, efs_ino_t parent, const char *name, uint8_t group);
 int efs_meta_apply_unlink_op(struct efs_kv *kv, efs_ino_t parent, const char *name,
                              uint64_t now, const struct efs_opid_req *q);
 int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *name,
@@ -841,6 +847,13 @@ struct efs_meta_utimens {
     /* Nonzero: this apply is the other group's lanes only (the inode
      * row is not in this KV). */
     uint64_t lane_bits;
+    /* K136: the Raft group this entry is applied in. With group_set the apply
+     * touches only rows of that group (lanes of the other group belong to
+     * the lane_bits entry proposed there, and a lane_bits entry never reads
+     * the inode row), so every member computes the same writes from the
+     * entry and its own group. Unset: the single-KV unit tests. */
+    uint8_t group_set;
+    uint8_t group;
 };
 
 int efs_meta_apply_utimens(struct efs_kv *kv, efs_ino_t ino, uint64_t now,

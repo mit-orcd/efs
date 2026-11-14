@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 107 diagnostic keys in 271 (key, function) rows, 29 error codes; 385 `fprintf(stderr` calls carry no key and are not listed.
+Found: 107 diagnostic keys in 269 (key, function) rows, 29 error codes; 385 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -159,7 +159,6 @@ Found: 107 diagnostic keys in 271 (key, function) rows, 29 error codes; 385 `fpr
 | `raft-hold` | `src/mgmt/efs_mgmt.c` | `cmd_raft_hold` | `mgmt/efs_mgmt` |
 | `raft-host` | `src/server/efsd.c` | `main` | `server/efsd` |
 | `raft-host` | `src/server/raft_host.c` | `apply_activate_lane_cmd` | `server/raft_host` |
-| `raft-host` | `src/server/raft_host.c` | `apply_append_rsv_cmd` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `apply_bootstrap_lane_cmd` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `apply_create_cmd` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `apply_degraded_clear_cmd` | `server/raft_host` |
@@ -207,7 +206,6 @@ Found: 107 diagnostic keys in 271 (key, function) rows, 29 error codes; 385 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_kv_work` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_learn_membership` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_mark_incompatible` | `server/raft_host` |
-| `raft-host` | `src/server/raft_host.c` | `host_mark_incomplete` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_member_thread` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_membership_reconcile` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_mkfs_committed` | `server/raft_host` |

@@ -204,6 +204,8 @@ int dir_lane_stamp(struct efs_kv *kv, const struct efs_meta_row *dir,
     ln.max_mtime = max_u64(ln.max_mtime, now);
     ln.max_ctime = max_u64(ln.max_ctime, now);
     ln.seq++;
+    /* K136 site 4 (open): `dir` is the parent's row, which a create applied in the dentry's group reads from the
+     * other group; see docs/status/2026-11/k136-apply-cross-group-read-20261113.md. */
     ln.mtime_gen = dir->mtime_gen;
     pack_lane(v_ln, &ln);
     return EFS_OK;

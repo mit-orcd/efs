@@ -935,7 +935,7 @@ static int cmd_kvdigest(int argc, char **argv)
     int fd;
 
     if (argc < 2 || argc > 4) {
-        fprintf(stderr, "Usage:\n  efs-mgmt kvdigest <node:port> <group> [kind [after-key-hex]]\n");
+        fprintf(stderr, "Usage:\n  efs-mgmt kvdigest <node:port> <group> [kind|position [after-key-hex]]\n");
         return 1;
     }
     if (parse_host_port(argv[0], host, sizeof(host), &port) != 0) {
@@ -944,7 +944,9 @@ static int cmd_kvdigest(int argc, char **argv)
     }
     memset(&req, 0, sizeof(req));
     req.group = (uint32_t)strtoul(argv[1], NULL, 10);
-    req.kind = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 10) : EFS_KV_DIGEST_DIGESTS_ONLY;
+    req.kind = argc > 2 ? (strcmp(argv[2], "position") == 0 ? EFS_KV_DIGEST_POSITION_ONLY
+                                                              : (uint32_t)strtoul(argv[2], NULL, 10))
+                        : EFS_KV_DIGEST_DIGESTS_ONLY;
     if (argc > 3) {
         size_t n = strlen(argv[3]);
         if (n % 2 || n / 2 > EFS_KV_DIGEST_KEY_MAX) {
@@ -966,7 +968,7 @@ static int cmd_kvdigest(int argc, char **argv)
         fprintf(stderr, "Cannot connect to %s:%u\n", host, port);
         return 1;
     }
-    efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS * 6);
+    efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
     efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
     if (send_recv(fd, EFS_MSG_KV_DIGEST, &req, sizeof(req), &reply_type, &reply, &reply_len) != 0 ||
         reply_type != EFS_MSG_KV_DIGEST_REPLY || reply_len != sizeof(*r)) {
@@ -978,7 +980,8 @@ static int cmd_kvdigest(int argc, char **argv)
     close(fd);
     r = reply;
     if (r->rc != EFS_OK) {
-        fprintf(stderr, "kvdigest rc=%d (group %u not hosted here, or host off)\n", (int)r->rc, req.group);
+        fprintf(stderr, "kvdigest rc=%d%s\n", (int)r->rc,
+                (int)r->rc == EFS_ERR_NOT_FOUND ? " (group not hosted here)" : "");
         free(reply);
         return 1;
     }

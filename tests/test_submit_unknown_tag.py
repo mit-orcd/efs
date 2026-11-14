@@ -41,7 +41,7 @@ values = {}
 for name in applied:
     assert 'CMD_' + name in defined, ('table names an undefined command', name)
     v = defined['CMD_' + name]
-    assert not (45 <= v <= 51 or 55 <= v <= 57 or v in (17, 20, 21, 22, 33, 34)), ('reserved tag in table', name, v)
+    assert not (45 <= v <= 51 or 55 <= v <= 57 or v in (16, 17, 20, 21, 22, 33, 34)), ('reserved tag in table', name, v)
     values[v] = name
 
 # The dispatcher decides on exactly the table's tags, predicate first, halt last.
@@ -62,9 +62,13 @@ for call in ('efs_raft_propose(', 'efs_raft_propose_local('):
     assert s.count(call) == propose.count(call), ('log append outside host_propose_impl', call)
 assert 'host_propose_hinted(' in function('static int host_bg_propose(')
 assert 'host_bg_propose(' in function('int server_raft_host_pack_propose(')
-gate = function('static int host_tag_refused(')
-assert 'efs_md_cmd_applicable(cmd[0])' in gate
-assert 'txn_batch_frame_check(cmd, clen, group, &foreign) == EFS_OK' in gate
+bad = function('static int host_tag_bad(')
+gate = bad + '\n' + function('static int host_tag_refused(')
+assert 'efs_md_cmd_applicable(cmd[0])' in bad
+assert 'txn_batch_frame_check(cmd, clen, group, &foreign) != EFS_OK' in bad
+# N4: the hinted path asks the pure predicate (no log line, no counter); the refusal itself is counted once, in host_propose_impl.
+hinted = function('static int host_propose_hinted(')
+assert 'host_tag_bad(group, cmd, clen)' in hinted and 'host_tag_refused(' not in hinted
 frame = function('static uint32_t txn_batch_shard(') + '\n' + function('static int txn_batch_frame_check(') + '\n'
 assert 'rc = txn_batch_frame_check(cmd, clen, group, &foreign);' in function('static int apply_txn_batch_cmd(')
 
@@ -83,8 +87,8 @@ int main(void){
     assert(!efs_md_cmd_applicable(EFS_MD_CMD_CFG)); /* host-only, never logged */
     for(int t=45;t<=51;t++)assert(!efs_md_cmd_applicable((uint8_t)t));
     for(int t=55;t<=57;t++)assert(!efs_md_cmd_applicable((uint8_t)t));
-    static const int retired[]={17,20,21,22,33,34};
-    for(unsigned i=0;i<6;i++)assert(!efs_md_cmd_applicable((uint8_t)retired[i]));
+    static const int retired[]={16,17,20,21,22,33,34};
+    for(unsigned i=0;i<7;i++)assert(!efs_md_cmd_applicable((uint8_t)retired[i]));
     %s
     puts("applicable predicate: exactly the applied table, every request/reserved/retired/unknown tag refused PASS");
     return 0;
@@ -133,9 +137,9 @@ int main(void){
     assert(propose(r,create,sizeof create,&idx)==EFS_OK && idx);
     uint64_t before=last_index(st);int applied_before=applied_n;
     assert(efs_raft_commit(r)==before && efs_raft_applied(r)==before);
-    /* The W140 vehicle (tag 200), a reserved, a retired, an RPC-only and
+    /* The W140 vehicle (tag 200), a reserved, the retired APPEND_RSV (16, K136) and APPEND_RES (17), an RPC-only and
      * the host-only CFG tag: refused, nothing appended, nothing applied. */
-    const uint8_t tags[]={200,45,17,EFS_MD_REQ_QUERY_POLICY,EFS_MD_CMD_CFG};
+    const uint8_t tags[]={200,45,17,16,EFS_MD_REQ_QUERY_POLICY,EFS_MD_CMD_CFG};
     for(unsigned i=0;i<sizeof tags;i++){
         unknown[0]=tags[i];uint64_t got=77;
         assert(propose(r,unknown,sizeof unknown,&got)==EFS_ERR_PROTO);
@@ -187,5 +191,5 @@ with tempfile.TemporaryDirectory(prefix='efs-submit-unknown-tag-') as d:
     lines = [l for l in run.stderr.splitlines() if 'refused proposal tag=' in l]
     assert len(lines) == 2, run.stderr
     assert 'group=0 refused proposal tag=200 len=6' in lines[0] and lines[0].endswith('(suppressed=0)'), lines
-    assert 'tag=200' in lines[1] and lines[1].endswith('(suppressed=4)'), lines
+    assert 'tag=200' in lines[1] and lines[1].endswith('(suppressed=5)'), lines
 print('submit unknown tag: dispatcher and EFS_MD_CMD_APPLIED agree on %d tags, every log append behind host_tag_refused, refusal logged once per second PASS' % len(applied))

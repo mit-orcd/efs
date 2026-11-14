@@ -304,6 +304,7 @@ enum efs_msg_type {
 #define EFS_KV_DIGEST_KEYS 48u
 #define EFS_KV_DIGEST_KEY_MAX 320u
 #define EFS_KV_DIGEST_DIGESTS_ONLY 0xFFFFFFFFu
+#define EFS_KV_DIGEST_POSITION_ONLY 0xFFFFFFFEu /* applied and commit, no scan */
 struct efs_msg_kv_digest {
     uint32_t group;
     uint32_t kind;                  /* EFS_KV_DIGEST_DIGESTS_ONLY, or a key kind to list */

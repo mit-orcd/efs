@@ -1,0 +1,4 @@
+Experiment, scratch trees only, never committed to src: removes the lane stamp from the parent row (K136 site 4).
+Apply to src/meta/meta_apply/rows.c of the branch (patch -p0 style: delete the one line below). Reviewer's diff, 2026-11-14.
+-    ln.mtime_gen = dir->mtime_gen;
++    /* REVIEW STUB site 4 */

@@ -38,7 +38,7 @@ def define(name):
     return re.search(r'^#define %s\b.*$' % name, s, re.M).group(0) + '\n'
 
 code = '#define EFS_FAULTS 0\n#define HOST_APPLY_RC_RING 16\n#define HOST_APPLY_RC_MASK 15\n' + \
-    ''.join(define(n) for n in ('HOST_APPEND_RSV_LEN', 'HOST_LOCK_LEN', 'HOST_RETIRE_LEN')) + r'''
+    ''.join(define(n) for n in ('HOST_LOCK_LEN', 'HOST_RETIRE_LEN')) + r'''
 #include "efs/kv.h"
 #include "efs/kv_key.h"
 #include "efs/kv_lsm.h"
@@ -73,10 +73,8 @@ static uint64_t wprof_now(void){return 0;}
 static void wprof_add(int k,uint64_t v){(void)k;(void)v;}
 static int raft_obs_on(void){return 0;}
 static uint64_t now_us_(void){return 0;}
-static int efs_raft_role(struct efs_raft *r){return r->role;}
 static void efs_raft_allow_campaign(struct efs_raft *r,int on){r->campaign=on;}
 static void efs_raft_step_down(struct efs_raft *r){r->stepped++;}
-static void host_mark_incomplete(struct host_group *g){g->kv_incomplete=1;}
 static void host_clear_incomplete(struct host_group *g){g->kv_incomplete=0;}
 static void host_rec_mark(struct efs_raft_host *h,uint32_t shard){(void)h;(void)shard;}
 ''' + function('static void wr64be(') + function('static uint64_t rd64be(') + \

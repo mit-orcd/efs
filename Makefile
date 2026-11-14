@@ -550,6 +550,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 scripts/check_include_boundary.py --selftest
 	python3 tests/test_k_register.py
 	python3 tests/test_k136_digest_verdict.py
+	python3 tests/test_k136_digest_kinds.py
+	python3 tests/test_k136_stage_hint_fill.py
 	python3 tests/test_graph_community_labels.py
 	python3 tests/test_leader_placement.py
 	python3 tests/csrc.py

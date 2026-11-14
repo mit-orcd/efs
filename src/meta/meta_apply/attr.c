@@ -329,6 +329,21 @@ int efs_meta_apply_epoch_fence(struct efs_kv *kv, efs_ino_t ino)
     return meta_write_batch(kv, it, n);
 }
 
+/* The lanes of `bits` whose lane shard is in the entry's own group. */
+static uint64_t utimens_own_bits(efs_ino_t ino, uint64_t bits,
+                                 const struct efs_meta_utimens *u)
+{
+    uint32_t i;
+
+    if (!u->group_set)
+        return bits;
+    for (i = 0; i < EFS_META_LANES; i++)
+        if ((bits & (1ULL << i)) &&
+            efs_raft_shard_group(efs_kv_lane_shard(ino, (uint8_t)i)) != u->group)
+            bits &= ~(1ULL << i);
+    return bits;
+}
+
 int efs_meta_apply_utimens(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
                            const struct efs_meta_utimens *u)
 {
@@ -349,11 +364,20 @@ int efs_meta_apply_utimens(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
         return EFS_ERR_INVAL;
     if ((u->mask & EFS_META_SET_MTIME) && u->mtime_gen == 0)
         return EFS_ERR_INVAL;
-    rc = efs_meta_apply_get_inode(kv, ino, &row);
+    /* A lane_bits entry is the other group's lanes only: with the group
+     * known it never reads the inode row (whether this KV holds it depends on
+     * how far the other group's apply has come), without it the old
+     * "row absent" test stays for the unit tests. */
+    if (u->lane_bits && u->group_set &&
+        (!u->expect_gen || !(u->mask & EFS_META_SET_MTIME)))
+        return EFS_ERR_INVAL;
+    rc = u->lane_bits && u->group_set ? EFS_ERR_NOT_FOUND
+                                      : efs_meta_apply_get_inode(kv, ino, &row);
     if (rc == EFS_ERR_NOT_FOUND && u->lane_bits && u->expect_gen &&
         (u->mask & EFS_META_SET_MTIME)) {
         memset(it, 0, sizeof(it));
-        rc = fence_lane_bits(kv, ino, u->expect_gen, u->lane_bits,
+        rc = fence_lane_bits(kv, ino, u->expect_gen,
+                             utimens_own_bits(ino, u->lane_bits, u),
                              utimens_lane_upd, (void *)&u->mtime_gen, it, &n,
                              k_ln, v_ln);
         if (rc != EFS_OK)
@@ -391,7 +415,8 @@ int efs_meta_apply_utimens(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
         bits = S_ISDIR(row.mode) && row.layout != EFS_META_LAYOUT_LOCAL
                    ? row.used_shards
                    : row.active_lanes;
-        rc = fence_lane_bits(kv, ino, row.generation, bits, utimens_lane_upd,
+        rc = fence_lane_bits(kv, ino, row.generation,
+                             utimens_own_bits(ino, bits, u), utimens_lane_upd,
                              &row.mtime_gen, it, &n, k_ln, v_ln);
         if (rc != EFS_OK)
             return rc;

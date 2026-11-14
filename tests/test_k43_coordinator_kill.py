@@ -226,7 +226,8 @@ try:
     print(f'[k43] fresh reader: {SIZE >> 20} MiB exact', flush=True)
     for mt in mounts:
         mt.close()
-    assert_replicas_identical(c, nodes=[i for i in range(1, 7) if i != kill_i and c.alive(i)])   # K136
+    # K136: kill_i is the one member this test stopped on purpose; every other member must answer the detector.
+    assert_replicas_identical(c, nodes=[i for i in range(1, 7) if i != kill_i])
     print('[k43] replicas identical', flush=True)
     print(f'[k43] coordinator kill mid-REPORT: write retried past the lost unit, '
           f'no EBUSY/EIO, data exact PASS ({time.time() - t0:.1f} s)', flush=True)

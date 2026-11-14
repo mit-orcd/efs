@@ -8,9 +8,8 @@
  * big-endian. The simulator (src/sim/sim_internal.h SIM_CMD_*) uses the
  * same value for every command both apply.
  *
- * Only the commands the production host applies belong here. The
- * simulator also keeps commands production has retired (SIM_CMD_APPEND_RES
- * 17); production refuses those tags (EFS_MD_CMD_IS_RETIRED). */
+ * Only the commands the production host applies belong here. Retired
+ * tags are refused (EFS_MD_CMD_IS_RETIRED). */
 
 /* W86: [tag:1][immutable ticket:224]. STATUS is ReadIndex-only; ADMIT
  * is serialized apply. Reply salt is ticket state, never permission to PUT. */
@@ -19,6 +18,7 @@
 /* Internal coordinator commands; public control RPC cannot forge ACKs. */
 /* 45-51 and 55-57 are reserved for retired feature commands. Apply halts
  * on them; submit refuses. Retired tags are refused the same way:
+ * APPEND_RSV 16 (K136: its apply read both groups' lanes; nothing proposes it),
  * APPEND_RES 17 (folded into APPEND_CATCHUP), LANE_FENCE 20 (D25 logical
  * truncate), LANE_SWEEP 21 and REAP_DONE 22, LANE_SWEEP_BATCH 33 and
  * REAP_BATCH 34 (replaced by the W124 *_MULTI forms). The refusal stays until a format-marker change retires these
@@ -28,7 +28,7 @@
 #define EFS_MD_CMD_RESERVED2_MIN 55
 #define EFS_MD_CMD_RESERVED2_MAX 57
 #define EFS_MD_CMD_IS_RETIRED(c) \
-    ((c) == 17 || (c) == 20 || (c) == 21 || (c) == 22 || (c) == 33 || (c) == 34)
+    ((c) == 16 || (c) == 17 || (c) == 20 || (c) == 21 || (c) == 22 || (c) == 33 || (c) == 34)
 #define EFS_MD_CMD_IS_RESERVED(c) \
     (((c) >= EFS_MD_CMD_RESERVED_MIN && (c) <= EFS_MD_CMD_RESERVED_MAX) || \
      ((c) >= EFS_MD_CMD_RESERVED2_MIN && (c) <= EFS_MD_CMD_RESERVED2_MAX) || \
@@ -254,7 +254,6 @@
 #define EFS_MD_CMD_UTIMENS 14 /* matches sim SIM_CMD_UTIMENS */
 #define EFS_MD_CMD_TRUNCATE 15 /* D25 logical truncate, exactly 86 B (protocol
                                 * §1.2); matches sim SIM_CMD_TRUNCATE */
-#define EFS_MD_CMD_APPEND_RSV 16 /* matches sim SIM_CMD_APPEND_RSV */
 #define EFS_MD_CMD_MKFS 18 /* [now:8][salt:8] — idempotent; salt absent = 0 */
 /* Cross-group lane support (a group's log only writes its own shards' keys,
  * so the first publish to a lane whose shard lives on ANOTHER group cannot
@@ -344,7 +343,7 @@
 #define EFS_MD_CMD_APPLIED(X) \
     X(CREATE) X(UNLINK) X(PUBLISH) X(PREPARE) X(DECIDE) X(RESOLVE) X(DROP) \
     X(SESSION) X(DIR) X(LOCK) X(SETATTR) X(UTIMENS) X(TRUNCATE) \
-    X(APPEND_RSV) X(MKFS) X(ACTIVATE_LANE) X(GC_ACK) X(RMDIR) X(SALT) \
+    X(MKFS) X(ACTIVATE_LANE) X(GC_ACK) X(RMDIR) X(SALT) \
     X(XATTR) X(PUBLICATION) X(PUBLICATION_RETIRE) X(ORPHAN_REAP) \
     X(PUBLICATION_ADMIT) X(CLOSE_CLEANUP) X(CLOSE_STEP) X(PUT_TICKET_ADMIT) \
     X(REPORT_PUBLISH) X(PUT_TICKET_SETTLE) X(QUERY_POLICY) \

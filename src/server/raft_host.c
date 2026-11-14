@@ -113,8 +113,6 @@ static int pack_lease_cmd(uint8_t *out, uint32_t *len, int open, efs_ino_t ino,
  * expect_epoch:8 expect_base_size:8 size:8 mtime_ns:8 opid:36. Exactly
  * this length; any other TRUNCATE is refused. */
 #define HOST_TRUNC_LAZY_LEN 86u
-#define HOST_APPEND_RSV_LEGACY_LEN 45
-#define HOST_APPEND_RSV_LEN 53
 /* PUBLISH: +8 inode_gen +8 mtime_gen +1 flags (bit0: lane_local — applied
  * on the lane's group, whose KV has no inode row; see meta_apply.h). */
 #define HOST_PUBLISH_LEN   (29u + (uint32_t)EFS_NUM_FRAGMENTS * (4u + EFS_HASH_SIZE) + \
@@ -330,8 +328,6 @@ struct host_group {
      * STALE) instead of only "the index applied". Without it a lost
      * conflict looked like success and a cross-shard txn committed with a
      * partial intent set — the peer_concurrent_hardlink nlink lost-update.
-     * extra is the O_APPEND reserved offset for APPEND_RSV (not the live
-     * watermark — two concurrent reserves otherwise both write at wm-len).
      * arc_term is the applied entry's term: a proposer matches (index,
      * term), never the index alone. A leader that loses its term has its
      * uncommitted tail truncated and a DIFFERENT entry lands at the same
@@ -586,7 +582,7 @@ struct efs_raft_host {
     /* I16: directory RPCs answered from the op-id window (a client retry
      * of an op that had already committed). Handler threads, atomic. */
     uint64_t obs_opid_replay;
-    /* Set by apply_append_rsv_cmd; host_apply copies it into the ring. */
+    /* Set by apply_append_atomic_cmd; host_apply copies it into the ring. */
     uint64_t apply_extra;
 };
 
@@ -1744,7 +1740,7 @@ static const struct efs_opid_req *unlink_cmd_opid(const uint8_t *cmd, uint32_t c
 }
 
 static int apply_unlink_cmd(struct efs_raft_host *h, const uint8_t *cmd,
-                            uint32_t clen, uint64_t index)
+                            uint32_t clen, uint64_t index, uint8_t group)
 {
     efs_ino_t parent;
     char name[EFS_MAX_NAME];
@@ -1762,7 +1758,11 @@ static int apply_unlink_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         return EFS_ERR_UNSUPPORTED;
     memset(name, 0, sizeof(name));
     memcpy(name, cmd + 18, nl);
-    rc = efs_meta_apply_unlink_op(h->kv, parent, name, now,
+    /* K136: the entry is ordered by `group`'s log. If the directory left LOCAL after the leader's gate, the name's
+     * dentry is a hashed key of the other group: answer BUSY without reading or writing it; the retry takes the
+     * transaction path. */
+    rc = !efs_meta_apply_name_in_group(h->kv, parent, name, group) ? EFS_ERR_BUSY :
+         efs_meta_apply_unlink_op(h->kv, parent, name, now,
                                   unlink_cmd_opid(cmd, clen, nl, &q));
     /* W45: the rc IS the ring verdict (UNLINK is on host_apply's
      * ring-only list, so it never halts the log). NOT_FOUND here means
@@ -1786,7 +1786,7 @@ static int apply_unlink_cmd(struct efs_raft_host *h, const uint8_t *cmd,
 }
 
 static int apply_rmdir_cmd(struct efs_raft_host *h, const uint8_t *cmd,
-                           uint32_t clen, uint64_t index)
+                           uint32_t clen, uint64_t index, uint8_t group)
 {
     efs_ino_t parent;
     char name[EFS_MAX_NAME];
@@ -1804,7 +1804,11 @@ static int apply_rmdir_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         return EFS_ERR_UNSUPPORTED;
     memset(name, 0, sizeof(name));
     memcpy(name, cmd + 18, nl);
-    rc = efs_meta_apply_rmdir_op(h->kv, parent, name, now,
+    /* K136: the entry is ordered by `group`'s log. If the directory left LOCAL after the leader's gate, the name's
+     * dentry is a hashed key of the other group: answer BUSY without reading or writing it; the retry takes the
+     * transaction path. */
+    rc = !efs_meta_apply_name_in_group(h->kv, parent, name, group) ? EFS_ERR_BUSY :
+         efs_meta_apply_rmdir_op(h->kv, parent, name, now,
                                  unlink_cmd_opid(cmd, clen, nl, &q));
     /* W45: NOT_FOUND is the verdict (see apply_unlink_cmd); the retry of a
      * committed rmdir is the op-id window's job. */
@@ -1888,7 +1892,7 @@ static int apply_xattr_cmd(struct efs_raft_host *h, const uint8_t *cmd,
 
 /* UTIMENS apply. The inode copy checks the session bytes (K5). */
 static int apply_utimens_cmd(struct efs_raft_host *h, const uint8_t *cmd,
-                             uint32_t clen, uint64_t index)
+                             uint32_t clen, uint64_t index, uint8_t group)
 {
     struct efs_meta_utimens u;
     efs_ino_t ino;
@@ -1906,6 +1910,12 @@ static int apply_utimens_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     u.atime = rd64be(cmd + 37);
     u.mtime_gen = rd64be(cmd + 45);
     u.lane_bits = rd64be(cmd + 53);
+    u.group_set = 1;
+    u.group = group;
+    /* K136: the home entry reads and writes the inode row and its session, so its inode shard must be this group's;
+     * a misrouted one is refused (fail closed), never applied from the other group's rows. */
+    if (!u.lane_bits && efs_raft_shard_group(efs_kv_inode_shard(ino)) != group)
+        return EFS_ERR_INVAL;
     rc = u.lane_bits ? EFS_OK :
          efs_session_accept(h->kv, efs_kv_inode_shard(ino), cmd + 73,
                             rd32be(cmd + 73 + EFS_OPID_UUID_LEN));
@@ -2093,17 +2103,6 @@ static int apply_bootstrap_lane_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         efs_telemetry_log(0, "raft-host: apply bootstrap-lane rc=%d index=%llu ino=%llu lane=%u\n",
                 rc, (unsigned long long)index, (unsigned long long)ino, (unsigned)cmd[17]);
     return rc;
-}
-
-/* Pump-safe: apply already holds the committed KV. Must not ReadIndex. */
-static int host_apply_coord(void *user, const struct efs_txid *t,
-                            uint32_t coord_shard, int *dec)
-{
-    struct efs_raft_host *h = user;
-
-    if (!h || !h->kv || !t || !dec)
-        return EFS_ERR_IO;
-    return efs_txn_decision_get(h->kv, coord_shard, t, dec);
 }
 
 /* An unhosted reaper asks the lane leader to select one immutable batch.
@@ -2558,45 +2557,6 @@ static int apply_append_atomic_cmd(struct efs_raft_host *h,const uint8_t *cmd,
     if(rc==EFS_OK)rc=efs_meta_apply_append_atomic(h->kv,p,&q);
     h->apply_extra=rc==EFS_OK?p->offset:0;
     free(p);return rc;
-}
-
-static int apply_append_rsv_cmd(struct efs_raft_host *h, const uint8_t *cmd,
-                                uint32_t clen, uint64_t index)
-{
-    struct efs_opid op;
-    efs_ino_t ino;
-    uint64_t len, off = 0;
-    int rc;
-
-    if (clen != HOST_APPEND_RSV_LEGACY_LEN && clen != HOST_APPEND_RSV_LEN)
-        return EFS_ERR_UNSUPPORTED;
-    ino = rd64be(cmd + 1);
-    len = rd64be(cmd + 9);
-    memset(&op, 0, sizeof(op));
-    memcpy(op.client_uuid, cmd + 17, EFS_OPID_UUID_LEN);
-    op.session_epoch = rd32be(cmd + 33);
-    op.seq = rd64be(cmd + 37);
-    if (clen == HOST_APPEND_RSV_LEN) {
-        struct efs_opid_req q = {.id = op, .ack = rd64be(cmd + 45)};
-        rc = efs_meta_apply_append_reserve_durable(h->kv, ino, len, &q,
-                                                   host_apply_coord, h, &off);
-    } else {
-        rc = efs_meta_apply_append_reserve(h->kv, ino, len, &op,
-                                           host_apply_coord, h, &off);
-    }
-    /* Verdict + reserved eof ride the apply-result ring. Swallowing BUSY
-     * as OK made host_wait_applied succeed and the handler reply the live
-     * watermark — two clients then both wrote at wm-len. */
-    h->apply_extra = (rc == EFS_OK) ? off : 0;
-    if (rc != EFS_OK && rc != EFS_ERR_INVAL && rc != EFS_ERR_BUSY) {
-        efs_telemetry_log(0, "raft-host: apply append-rsv rc=%d index=%llu ino=%llu\n",
-                rc, (unsigned long long)index, (unsigned long long)ino);
-    } else if (rc == EFS_OK) {
-        APPLY_LOG("raft-host: applied append-rsv index=%llu ino=%llu off=%llu\n",
-                (unsigned long long)index, (unsigned long long)ino,
-                (unsigned long long)off);
-    }
-    return rc;
 }
 
 static int apply_append_catchup_cmd(struct efs_raft_host *h,const uint8_t *cmd,
@@ -3442,23 +3402,6 @@ static int apply_put_ticket_batch_cmd(struct efs_raft_host *h, const uint8_t *cm
 static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t term, uint8_t group,
                                const uint8_t *cmd, uint32_t clen);
 
-/* This replica applied a command whose row is missing here but present on
- * another voter (same last_log, divergent KV). Stay out of leadership so
- * the complete replica can take APPEND/CREATE. */
-static void host_mark_incomplete(struct host_group *g)
-{
-    if (!g || !g->r)
-        return;
-    if (!g->kv_incomplete) {
-        g->kv_incomplete = 1;
-        efs_telemetry_log(0,
-                "raft-host: group=%u KV incomplete — step down, no campaign\n",
-                g->group);
-    }
-    efs_raft_allow_campaign(g->r, 0);
-    efs_raft_step_down(g->r);
-}
-
 /* W127/B4: stop serving the group. No campaign, step down, refuse its
  * proposals and reads; keep the diagnostic. KV cursor and applied stay put. */
 static void host_mark_incompatible(struct host_group *g, uint64_t index, uint64_t term,
@@ -3507,6 +3450,24 @@ static void host_kv_cursor(uint8_t group,uint64_t index,uint8_t key[7],uint8_t v
     memcpy(key,"\xff\xffraft",6); key[6]=group;
     wr64be(value,index); wr64be(value+8,~index);
 }
+
+#if EFS_FAULTS
+/* K136 reproducers: while EFS_FAULT_GROUP_APPLY_FILE exists and holds the number of a Raft group (0 or 2), this
+ * member stalls its apply of that group, so the two groups sit at different positions of their logs on it. */
+static int host_fault_group_held(uint8_t group)
+{
+    const char *path = getenv("EFS_FAULT_GROUP_APPLY_FILE");
+    FILE *f = path ? fopen(path, "r") : NULL;
+    int held = -1;
+
+    if (f) {
+        if (fscanf(f, "%d", &held) != 1)
+            held = -1;
+        fclose(f);
+    }
+    return held == (int)group;
+}
+#endif
 
 static int host_apply(void *app, uint64_t index, uint64_t term,
                       const uint8_t *cmd, uint32_t clen)
@@ -3572,21 +3533,15 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         fprintf(stderr,"txn-fault: refused persistence index=%llu tag=%u group=%u\n",
                 (unsigned long long)index,cmd[0],g->group);
         rc=EFS_ERR_IO;
+    } else if (host_fault_group_held(g->group)) {
+        rc=EFS_ERR_IO; /* test-only: this member's apply of the group lags; the same index is retried */
     } else
 #endif
     rc = host_apply_dispatch(h, index, term, g->group, cmd, clen);
     }
-    /* Only the LEADER steps down on a hollow APPEND apply. Followers that
-     * miss a row must stay eligible — marking every voter was how g2 lost
-     * all campaigners and APPEND timed out NET. CREATE NOT_FOUND is not
-     * hollow-leader (parent on the other group / dual-host LSM). */
-    if (rc == EFS_ERR_NOT_FOUND && cmd[0] == EFS_MD_CMD_APPEND_RSV &&
-        g->r && efs_raft_role(g->r) == EFS_RAFT_LEADER)
-        host_mark_incomplete(g);
     /* Txn business conflicts never stall the log: their verdict rides the ring to
      * the proposer, it is not a raft-core error. Other cmds keep their
      * historic return (halt-on-error for the few that can fail).
-     * APPEND_RSV is the same: BUSY/INVAL must not halt the log.
      * PUBLISH too: a lost generation CAS is audible via the ring, not a
      * reason to retry the same index forever (W1 two-client RMW). */
     /* SALT too (W37): a SALT that does not match the anchor's record
@@ -3599,7 +3554,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
     ret = (cmd[0] == EFS_MD_CMD_PREPARE || cmd[0] == EFS_MD_CMD_DECIDE ||
            cmd[0] == EFS_MD_CMD_RESOLVE || cmd[0] == EFS_MD_CMD_DROP ||
            cmd[0] == EFS_MD_CMD_TXN_RETIRE || cmd[0] == EFS_MD_CMD_TXN_BATCH ||
-           cmd[0] == EFS_MD_CMD_RMDIR || cmd[0] == EFS_MD_CMD_APPEND_COMPLETE_ATOMIC || cmd[0] == EFS_MD_CMD_APPEND_ATOMIC || cmd[0] == EFS_MD_CMD_APPEND_RSV ||
+           cmd[0] == EFS_MD_CMD_RMDIR || cmd[0] == EFS_MD_CMD_APPEND_COMPLETE_ATOMIC || cmd[0] == EFS_MD_CMD_APPEND_ATOMIC ||
            cmd[0] == EFS_MD_CMD_APPEND_CATCHUP ||
            cmd[0] == EFS_MD_CMD_CREATE || cmd[0] == EFS_MD_CMD_PUBLISH ||
            cmd[0] == EFS_MD_CMD_REPORT_PUBLISH ||
@@ -3663,8 +3618,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
     /* A successful CREATE/APPEND means this replica's KV has the row.
      * Re-enable campaign so one hollow apply cannot leave the group with
      * zero candidates. */
-    if (rc == EFS_OK &&
-        (cmd[0] == EFS_MD_CMD_CREATE || cmd[0] == EFS_MD_CMD_APPEND_RSV))
+    if (rc == EFS_OK && cmd[0] == EFS_MD_CMD_CREATE)
         host_clear_incomplete(g);
     if (a0) {
         uint64_t elapsed=now_us_()-a0;
@@ -4413,9 +4367,9 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
     if (cmd[0] == EFS_MD_CMD_CREATE)
         return apply_create_cmd(h, cmd, clen, index, group);
     if (cmd[0] == EFS_MD_CMD_UNLINK)
-        return apply_unlink_cmd(h, cmd, clen, index);
+        return apply_unlink_cmd(h, cmd, clen, index, group);
     if (cmd[0] == EFS_MD_CMD_RMDIR)
-        return apply_rmdir_cmd(h, cmd, clen, index);
+        return apply_rmdir_cmd(h, cmd, clen, index, group);
     if (cmd[0] == EFS_MD_CMD_PUBLICATION || cmd[0] == EFS_MD_CMD_PUBLICATION_RETIRE || cmd[0] == EFS_MD_CMD_PUBLICATION_ADMIT) {
         if (!host_publication_command_valid(cmd,clen)) return EFS_ERR_UNSUPPORTED;
         if (cmd[0] == EFS_MD_CMD_PUBLICATION)
@@ -4462,7 +4416,7 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
     if (cmd[0] == EFS_MD_CMD_XATTR)
         return apply_xattr_cmd(h, cmd, clen, index);
     if (cmd[0] == EFS_MD_CMD_UTIMENS)
-        return apply_utimens_cmd(h, cmd, clen, index);
+        return apply_utimens_cmd(h, cmd, clen, index, group);
     if (cmd[0] == EFS_MD_CMD_TRUNCATE)
         return apply_truncate_lazy_cmd(h, cmd, clen, index, group);
     if (cmd[0] == EFS_MD_CMD_ACTIVATE_LANE)
@@ -4484,8 +4438,6 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
     }
     if (cmd[0] == EFS_MD_CMD_APPEND_ATOMIC)
         return apply_append_atomic_cmd(h,cmd,clen,group);
-    if (cmd[0] == EFS_MD_CMD_APPEND_RSV)
-        return apply_append_rsv_cmd(h, cmd, clen, index);
     if (cmd[0] == EFS_MD_CMD_DIR)
         return apply_dir_cmd(h, cmd, clen, index);
     if (cmd[0] == EFS_MD_CMD_SESSION)
@@ -5341,15 +5293,21 @@ static int host_mark_durable_covered(struct efs_raft_host *h, uint8_t group,
  * shard is a verdict at apply, not a halt, and passes. Logged at most once
  * per second, with the number of refusals suppressed since the previous
  * line. */
+static int host_tag_bad(uint8_t group, const uint8_t *cmd, uint32_t clen)
+{
+    int foreign;
+
+    return clen && (!efs_md_cmd_applicable(cmd[0]) ||
+                    (cmd[0] == EFS_MD_CMD_TXN_BATCH &&
+                     txn_batch_frame_check(cmd, clen, group, &foreign) != EFS_OK));
+}
+
 static int host_tag_refused(uint8_t group, const uint8_t *cmd, uint32_t clen)
 {
     static uint64_t last_us, suppressed;
     uint64_t now, last, skipped;
-    int foreign;
 
-    if (!clen || (efs_md_cmd_applicable(cmd[0]) &&
-                  (cmd[0] != EFS_MD_CMD_TXN_BATCH ||
-                   txn_batch_frame_check(cmd, clen, group, &foreign) == EFS_OK)))
+    if (!clen || !host_tag_bad(group, cmd, clen))
         return 0;
     now = now_us_();
     last = __atomic_load_n(&last_us, __ATOMIC_RELAXED);
@@ -5665,8 +5623,7 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
     /* Policy replies carry a policy version, not a Raft index. If leadership
      * changed after its handler check, let the explicit CAS caller redirect;
      * never feed that version into this generic apply-ring waiter. */
-    if (cmd && clen && (cmd[0] == EFS_MD_CMD_APPEND_RSV ||
-                        cmd[0] == EFS_MD_CMD_QUERY_POLICY ||
+    if (cmd && clen && (cmd[0] == EFS_MD_CMD_QUERY_POLICY ||
                         cmd[0] == EFS_MD_CMD_EXPIRY_SWITCH))
         return EFS_ERR_NOT_PRIMARY;
     rc = host_remote_cmd(h, group, cmd, clen, &rep, lid);
@@ -6927,13 +6884,12 @@ static void stat_to_inode(const struct efs_meta_stat *st, struct efs_inode *ino)
 static void host_stage_hint_one(struct efs_raft_host *h, uint8_t *cmd, uint32_t clen)
 {
     struct efs_txid t;
-    uint32_t off, klen, shard_n;
+    uint32_t off, klen;
 
     if (clen < 19 || cmd[0] != EFS_MD_CMD_PREPARE || cmd[1] != EFS_TXN_PUBLISH || !cmd[18] ||
         cmd[18] > EFS_TXN_MAX_PART)
         return;
     off = 19u + 4u * cmd[18];
-    shard_n = off;
     if (clen < off + 2u)
         return;
     klen = ((uint32_t)cmd[off] << 8) | cmd[off + 1];
@@ -6941,7 +6897,6 @@ static void host_stage_hint_one(struct efs_raft_host *h, uint8_t *cmd, uint32_t 
     if (klen < 3 || klen > EFS_KV_KEY_MAX || clen < off + klen ||
         cmd[off + 2] != EFS_KV_KIND_CHUNK || clen - (off + klen) != EFS_PUB_STAGE_PREPARE_LEN)
         return;
-    (void)shard_n;
     memcpy(t.bytes, cmd + 2, 16);
     (void)efs_meta_pub_stage_abort_hint(h->kv, cmd + off, klen, &t, host_txn_coord, h,
                                         cmd + off + klen + EFS_PUB_STAGE_LEN);
@@ -6957,6 +6912,18 @@ static int host_propose_hinted(struct efs_raft_host *h, uint8_t group,
     if (clen && h->kv && (cmd[0] == EFS_MD_CMD_PREPARE ||
                           (cmd[0] == EFS_MD_CMD_TXN_BATCH && clen > 1 && cmd[1] == EFS_MD_CMD_PREPARE)) &&
         clen >= EFS_PUB_STAGE_PREPARE_LEN) {
+        int leader;
+
+        /* Only the group's leader fills the trailer, and only for an entry
+         * host_propose_impl does not refuse: a follower's ReadIndex would be
+         * repeated by the leader the entry is forwarded to. */
+        if (host_tag_bad(group, cmd, clen) || host_group_incompatible(h, group))
+            return host_propose_impl(h, group, cmd, clen, idx, term, leader_hint, local_only);
+        pthread_mutex_lock(&h->mu);
+        leader = group_raft(h, group) && efs_raft_role(group_raft(h, group)) == EFS_RAFT_LEADER;
+        pthread_mutex_unlock(&h->mu);
+        if (!leader)
+            return host_propose_impl(h, group, cmd, clen, idx, term, leader_hint, local_only);
         cp = malloc(clen);
         if (!cp)
             return EFS_ERR_NOMEM;
@@ -16153,24 +16120,26 @@ static int kvd_cb(void *user, const uint8_t *key, uint32_t klen, const uint8_t *
 {
     struct kvd_scan *s = user;
     struct efs_msg_kv_digest_reply *o = s->out;
-    /* The apply cursors (ff ff "raft" group) are each member's own bookkeeping, not replicated rows. */
-    if (klen < 3 || klen > EFS_KV_DIGEST_KEY_MAX || (key[0] == 0xff && key[1] == 0xff) ||
-        efs_raft_shard_group(key[1]) != s->group)
+    /* Node-local rows (the apply cursors, shard 0xffff) and the other group's rows are not this group's state. */
+    if (!efs_kv_key_in_group(key, klen, s->group))
         return 0;
+    /* A row the digest cannot cover is a refusal, never a silent skip. */
+    if (klen < 3 || klen > EFS_KV_DIGEST_KEY_MAX)
+        return EFS_ERR_PROTO;
     uint64_t vh = kvd_fnv(14695981039346656037ull, val, vlen);
     uint64_t kh = kvd_mix(kvd_fnv(vh, key, klen));
     struct efs_kv_digest_kind *k = NULL;
     o->keys++;
     for (uint32_t i = 0; i < o->nkinds; i++)
         if (o->kinds[i].kind == key[2]) { k = &o->kinds[i]; break; }
-    if (!k && o->nkinds < EFS_KV_DIGEST_KINDS) {
+    if (!k) {
+        if (o->nkinds >= EFS_KV_DIGEST_KINDS)
+            return EFS_ERR_PROTO; /* a 65th kind would be left out of the comparison */
         k = &o->kinds[o->nkinds++];
         k->kind = key[2];
     }
-    if (k) {
-        k->count++;
-        k->digest += kh;
-    }
+    k->count++;
+    k->digest += kh;
     if (s->req->kind == key[2] &&
         (!s->req->after_len || kvd_key_cmp(key, klen, s->req->after, s->req->after_len) > 0)) {
         /* keep the EFS_KV_DIGEST_KEYS smallest keys after the cursor, sorted */
@@ -16209,8 +16178,8 @@ void server_raft_host_kv_digest(const struct efs_msg_kv_digest *req, struct efs_
             out->commit = efs_raft_commit(h->g[i].r);
             found = 1;
         }
-    if (found)
-        out->rc = efs_kv_scan(h->kv, kvd_cb, &s);
+    out->rc = !found ? EFS_ERR_NOT_FOUND : req->kind == EFS_KV_DIGEST_POSITION_ONLY ? EFS_OK
+                                                                            : efs_kv_scan(h->kv, kvd_cb, &s); /* NOT_FOUND: the group is not hosted here */
     pthread_mutex_unlock(&h->mu);
     out->group = req->group;
 }

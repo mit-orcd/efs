@@ -2,6 +2,8 @@
 #define EFS_KV_SNAP_H
 
 #include "efs/kv.h"
+#include "efs/kv_key.h"
+#include "efs/raft.h"
 
 /* Group-filtered view of the applied KV for Raft InstallSnapshot.
  *
@@ -15,6 +17,16 @@
  * max_bytes is the in-memory export cap used by tests. A snapshot that
  * does not fit is written by efs_kv_lsm_view_export and shipped as
  * InstallSnapshot chunks (architecture.md §5). */
+
+/* One definition of "this key is a replicated row of this group": node-local prefixes (shard above the mask,
+ * e.g. the apply cursors) and malformed keys are in no group. Used by every export path and by the K136 digest. */
+static inline int efs_kv_key_in_group(const uint8_t *key, uint32_t klen, uint8_t group)
+{
+    if (klen < 2)
+        return 0;
+    uint32_t shard = (uint32_t)key[0] << 8 | key[1];
+    return shard <= EFS_KV_SHARD_MASK && efs_raft_shard_group(shard) == group;
+}
 
 int efs_kv_group_export(struct efs_kv *kv, uint8_t group, uint32_t max_bytes,
                         uint8_t **data, uint32_t *len);

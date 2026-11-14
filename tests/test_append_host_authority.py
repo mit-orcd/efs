@@ -37,9 +37,9 @@ with tempfile.TemporaryDirectory(prefix='efs-append-host-') as d:
  p=Path(d)/'t.c';p.write_text(code)
  subprocess.run(['cc','-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=20)
-# A term change cannot fall through to generic forwarding without the offset.
+# A term change cannot fall through to generic forwarding for the policy-version commands (K136: APPEND_RSV is retired).
 a=s.index('static int host_propose_impl(struct');b=s.index('rc = host_remote_cmd(h, group, cmd, clen, &rep, lid);',a)
-assert 'cmd[0] == EFS_MD_CMD_APPEND_RSV' in s[a:b]
+assert 'cmd[0] == EFS_MD_CMD_EXPIRY_SWITCH' in s[a:b]
 # K5: the owner refuses an append without uuid/epoch/seq/ACK and has no
 # unidentified or cached-replay reservation path.
 a=s.index('static void host_append_owner(');b=s.index('\n}',a);owner=s[a:b]

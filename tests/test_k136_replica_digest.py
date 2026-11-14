@@ -43,7 +43,9 @@ try:
     acked = [0] * 4
     gate = threading.Event()
     gate.set()
+    done = threading.Event()   # never set: a timed wait for the rotation schedule
     busy, lock = [0], threading.Lock()
+    idle = threading.Condition(lock)
 
     def loop(w):
         while time.monotonic() < stop:
@@ -55,19 +57,20 @@ try:
                 os.fsync(fds[w])
                 acked[w] += 1
             except OSError:
-                time.sleep(0.05)   # ENOSPC/EIO while the quota is full are not the subject
+                pass   # ENOSPC/EIO while the quota is full are not the subject
             finally:
-                with lock:
+                with idle:
                     busy[0] -= 1
+                    idle.notify_all()
     th = [threading.Thread(target=loop, args=(w,), daemon=True) for w in range(4)]
     [t.start() for t in th]
     nxt = rot
     while time.monotonic() < stop:
-        time.sleep(1)
+        done.wait(max(0.0, min(t0 + nxt, stop) - time.monotonic()))   # the next rotation, or the end
         if time.monotonic() - t0 >= nxt and time.monotonic() < stop - 10:
             gate.clear()
-            while busy[0]:
-                time.sleep(0.05)
+            with idle:
+                idle.wait_for(lambda: busy[0] == 0)
             for fd in fds:
                 os.close(fd)
             for m in mounts:

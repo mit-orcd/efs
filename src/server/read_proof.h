@@ -136,7 +136,7 @@
  * host_read_control (one group, after start_requested). Publish, no wake:
  * read_proof_start_requested, host_stop_leading, the pump's damaged-row mark,
  * host_propose_impl, host_publication_committed, attach_replica. Step down and
- * publish nothing (seen at the pump's next cycle): host_mark_incomplete, the
+ * publish nothing (seen at the pump's next cycle): the
  * apply path's host_mark_incompatible, host_retire_check, the operator
  * server_raft_host_step_down, and host_decide_lost_fault. */
 

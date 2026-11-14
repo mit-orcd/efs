@@ -314,3 +314,237 @@ Independent review (Nov 13, intel2, raw: `~/efs-artifacts/taskGB-review-k136fix-
 - `fence_lane_bits` in UTIMENS and `host_apply_coord` in append reserve are real cross-group reads (review, by reading).
 
 Gaps the review found, owed in row K136: no unit test of `efs_meta_pub_stage_abort_hint`; `assert_replicas_identical` passes when one member does not answer; no test pins the per-kind coverage of the server digest; `kvdigest` scans the whole KV under the host lock.
+
+## Wave 97: sites 1 to 3, site 4 found, detector gaps (task HD, branch `claude/serene-mccarthy-edba31`)
+
+K136 stays OPEN (site 4 below, truncate and close-drain not fixed). Rule used: an apply reads only rows of the group it is
+applied in; a fact of the other group reaches it through the entry, written by the leader after the leader read it. Sources
+under test: `v1` = this branch's head, `v0` = devel `416254f86` plus this branch's `tests/` plus the test-only hook patch of
+`src/server/raft_host.c` (`EFS_FAULT_GROUP_APPLY_FILE`, below) and nothing else. The determinism arguments were first reasoned
+while reading the code and are written here after the code; the tests, not the arguments, are the evidence.
+
+### Test hook
+
+`EFS_FAULT_GROUP_APPLY_FILE` (fault builds only, `raft_host.c` `host_fault_group_held`): while the file exists and holds a
+group number (0 or 2) the member answers `EFS_ERR_IO` to every apply of that group, which the host retries at the same index
+(same mechanism as `EFS_FAULT_TXN_APPLY_FILE`). The two groups then sit at different log positions on that member, which is
+the condition every cross-group read needs to show. Registered in `docs/how-it-works/settings.md` (fault hooks 70 to 71).
+
+### Site 1: UTIMENS and `fence_lane_bits`
+
+**Reads before.** `efs_meta_apply_utimens` (`attr.c`) (a) tested `efs_meta_apply_get_inode` to choose between the full path and
+the "lane entry" path (whether that row is in the member's KV depends on how far the other group has applied and on whether the
+member hosts both), and (b) fenced `row.active_lanes` / `used_shards` of both groups through `fence_lane_bits` (an `efs_kv_get`
+and a PUT of each lane row). The leader proposes the other group's lanes first (entry with `lane_bits`), the inode's group
+second, so on one member the second entry rewrote lane rows of the first group at a point the first group's log does not
+order against that group's own writers of the same rows. The cross path exists only for directories (a regular file's mtime
+is a transaction, `host_regular_mtime`).
+
+**Determinism argument.**
+- *Entry bytes.* The entry holds `ino`, `now`, `expect_gen`, `mask`, `mtime`, `atime`, `mtime_gen`, `lane_bits`; the apply
+  also knows the group it runs in (the dispatch `group`, a property of the log).
+- *Home entry (`lane_bits == 0`).* Reads the inode row (own group by the leader's routing) and fences only the lanes whose
+  lane shard is in that group (`utimens_own_bits`).
+- *Lane entry (`lane_bits != 0`).* Never reads the inode row; fences `lane_bits` restricted to its own group, stamping
+  `expect_gen` from the entry. `expect_gen == 0` or no MTIME is INVAL on every member.
+- *Followers, replay, snapshot.* Both are functions of the entry and of rows of the entry's own group, so a follower, a
+  replay and a member that interleaves the groups differently write the same bytes; a group snapshot carries that group's
+  rows only. `utimens_lane_upd` is idempotent on `mtime_gen`.
+- *Absent or stale facts.* No hint exists to be absent; the leader's `bits` came from its own row under ReadIndex, and a stale
+  value fences too few or too many lanes of the entry's own group alike on every member. No BUSY is introduced. The leader
+  still proposes the cross lanes first, so the order the code comment describes is unchanged.
+
+**Fix.** `struct efs_meta_utimens` gets `group_set`/`group` (the apply passes the dispatch group; the single-KV unit tests
+leave it unset).
+
+**Evidence.** `tests/test_k136_utimens_lanes.py` (test-long, new): hashed directory (16 seed names, `EFS_FAULT_DIR_SPREAD_MIN=4`,
+waits until per-lane rows exist in both groups), member 3 stalls group 0 then group 2 in turn (8 s on, 3 s off), two threads
+create and unlink names, two threads `utime` the directory, then `assert_replicas_identical`. Four runs at once, 90 s each, amd:
+
+| tree | result |
+|---|---|
+| devel + hook (`v0` equivalent) | **4 of 4 differ**, kind 5 (LANE) rows of the directory |
+| this branch | **4 of 4 differ**, kind 5 (LANE): site 4 below |
+| devel + hook + experiment stub for site 4 (`dir_lane_stamp` keeps the lane's own `mtime_gen`) | **4 of 4 differ** |
+| this branch + the same stub | **4 of 4 PASS** |
+| this branch, churn only / utimens only (2 runs each) | PASS / PASS |
+
+The stub (the reviewer reproduced it independently: devel+stub 4 of 4 differ, branch+stub 4 of 4 pass; its one-line diff is `scripts/evidence/hd/stub-site4.patch`) is an experiment on scratch trees, not committed (it would stop a directory's mtime from moving after a utimens:
+`attr.c` counts a lane only when its `mtime_gen` is at least the row's). Without it the branch still differs because a create in
+a hashed directory stamps a lane with the parent row's `mtime_gen`, read from the other group (site 4). Unit test:
+`tests/test_pub_stage.c` `test_utimens_own_group` (the lane entry leaves the inode row alone although the KV holds it, each entry fences its own
+group's lane only, both orders give identical key spaces); its API (`group_set`) does not exist on devel, so there is no devel run of it.
+Mutants: `utimens-no-group-filter` (lanes of both groups fenced) and `utimens-reads-inode` (the apply reads the inode row again); both killed by `test_utimens_own_group` in `tests/test_pub_stage.c`.
+
+**Not fixed, same read.** `efs_meta_apply_epoch_fence` (`attr.c`, truncate: Task GA) fences `row.active_lanes` of both groups the
+same way; `meta_append_resolve` (`append.c`, called by close-drain `efs_meta_apply_append_drain_file` and the append resolve)
+clears the append barrier on `row.active_lanes` of both groups with the same `fence_lane_bits`. Both need the same restriction to
+the entry's own group plus the other group's lanes cleared by an entry of that group; for append that means the resolve of
+the lane shard's participant clears its own lanes, which changes the append transaction and is not built here.
+
+### Site 2: `host_apply_coord` and the append reserve
+
+`host_apply_coord` was used only by `apply_append_rsv_cmd`; `efs_meta_apply_append_reserve*` walks every active lane of both
+groups (`collect_phys_eof`) and reads decision rows with no ReadIndex, so members could pick different offsets. **No member
+proposes `EFS_MD_CMD_APPEND_RSV`:** its only proposer is the simulator (`sim_raft.c:1347`); `src/server` has no `[0] = EFS_MD_CMD_APPEND_RSV`
+(the tag stays in the proposal-forward guard, the X-macro list and the apply-ring test tables). The O_APPEND write path is
+`APPEND_ATOMIC` and the append transaction, whose leader captures complete views under ReadIndex (`efs_meta_capture_append`).
+A live reproducer is therefore not possible. **Change (review round, fc80625c7 said DO NOT MERGE):** the first attempt kept the tag in
+`EFS_MD_CMD_APPLIED` and answered `EFS_ERR_UNSUPPORTED` at apply, which wedges the group: the tag was admitted to the log and the
+apply never turned UNSUPPORTED into a verdict, so every member retried that index forever (a raw submit reached `host_propose`;
+this broke the W140 rule "refuse before the log"). Now the tag is **retired properly**: 16 is in `EFS_MD_CMD_IS_RETIRED` (and so
+reserved), out of `EFS_MD_CMD_APPLIED`, the `EFS_MD_CMD_APPEND_RSV` name and `HOST_APPEND_RSV_LEN` are gone, `apply_append_rsv_cmd`,
+`host_apply_coord`, the dispatch arm, the hollow-leader mark (`host_mark_incomplete`, set only by that apply) and the simulator's proposer
+(`efs_sim_append_reserve*`, `efs_sim_append_resolve`, `sim_raft_append_reserve`, its apply arms and its test) are deleted.
+A submitted tag 16 now answers `EFS_ERR_PROTO` before the log (`tests/test_submit_unknown_tag.py`: log and applied index unchanged, the
+next CREATE commits at the next index); `test_meta_cmd_namespace.py` pins 16 as retired and unnamed. Determinism: nothing of the
+tag reaches an apply. Mutants: tag 16 admitted by the predicate (killed), 16 dropped from the retired list (killed), dispatch arm
+restored (killed by `test_apply_unsupported.py`). Not verified live, by construction.
+
+### Site 3 (S2): `efs_txn_key_busy` of the hashed dentry key
+
+`unlink_batch` (`namespace.c`) and `efs_meta_apply_rmdir_op` (`readdir.c`) probed intent and reduce rows of `k_loc` and of the
+hashed key `k_hash`. The proposer's gate (`pg == dg == ig`) puts the entry in the parent's group, but `k_hash`'s shard is in the
+other group whenever the directory is LOCAL (or turns SPLITTING between gate and apply). **Change:** the `k_hash` probe runs only
+when its shard is in the parent's group (`efs_raft_shard_group(hsh) == efs_raft_shard_group(psh)`); `k_loc` is always probed.
+Determinism: the condition is a function of the key, not of any row; the probed rows are in the entry's own group. What is lost:
+an intent at a foreign `k_hash`. By reading, no writer puts one there for a name this entry can reach: a rename/link of the
+name holds `k_loc` or `k_hash` of the layout it captured (own group when the entry exists), and the migration transaction
+(`host_dir_migrate_txn`) prepares both `k_loc` (parent group) and `k_hash`, so `k_loc` already holds the unlink. Enumeration
+of preparers was done by reading, not exhaustively proven.
+**Reproducer: not obtained.** A divergence needs a foreign `k_hash` intent in a LOCAL directory and nothing writes one; the unit test
+`test_k136_unlink_probes_own_group_only` shows the read changes the verdict (foreign intent: devel BUSY, branch OK; own-group intent
+still BUSY), which is the replica difference at unit level; no live run differs. Devel run of that unit test: FAIL (2 checks, unlink and rmdir),
+branch: PASS. Mutant (restore the probe): killed by the same test.
+
+**Residue found by the review of fc80625c7, fixed in the review round.** The UNLINK/RMDIR entry carries no layout. If the
+directory leaves LOCAL between the proposer's gate and the apply, the name's dentry lives at a hashed key of the other group; the
+apply still resolved and wrote that key, and the probe that used to answer BUSY was gone (reviewer's unit demo: devel BUSY, branch
+OK over an EXCL intent). **Change:** `efs_meta_apply_name_in_group(kv, parent, name, group)` (`namespace.c`, reads only the
+parent row, which is in the entry's group): 1 when the parent's inode shard and, by the parent's layout now, the name's dentry
+shard are in `group`. `apply_unlink_cmd` and `apply_rmdir_cmd` take the entry's group and answer `EFS_ERR_BUSY` before any
+meta apply when it returns 0, so the apply neither reads nor writes a key outside its group on this path. Determinism: a function
+of the entry's group and the parent row, which this group's log orders. The reviewer's trial patch did the same inside raft_host.c;
+this form is testable without a host (`test_k136_name_left_group` in `tests/test_meta_apply.c`, all four combinations of
+same/other group and file/directory, fails to compile on fc80625c7 for want of the function; the apply shape is pinned in
+`tests/test_apply_unsupported.py`). What the caller sees: BUSY is `EFS_INODE_RPC_BUSY`; `efs_client_rpc_unlink` (unlink and rmdir) sends through `rpc_send_recv_owner` and the generic
+client RPC loop (`inode_rpc.c`, read, not run) pauses and re-issues the request on that status (15 attempts, or the caller's deadline); if the attempts
+are used up the application gets `EBUSY` (`fuse_unlink_errno`), the leader runs its gate again on the
+new layout and takes the transaction path (`ig != dg || pg != dg`) or, when the name still hashes to the parent's group,
+proposes the entry again and the check passes. The layout writers found by grep are `dir_layout.c` (`efs_meta_dir_begin_split` needs LOCAL and writes SPLITTING, the finish writes HASHED) and `create.c` (a new
+parent row); none sets LOCAL on an existing row (grep, not proof), so one BUSY per operation should be the bound; not run live (a live run needs a split between gate and apply). **More residue, by reading, not fixed:**
+the child inode's group (the victim row and its nlink/reap rows are read by `efs_meta_apply_resolve`), and for RMDIR `dir_empty_now` and
+`dir_txn_busy`, are checked only at the leader's gate, not at the apply.
+
+### Site 4 (new, found by the site-1 reproducer; not fixed, design)
+
+`create_file_batch` (`create.c`), `mkdir_batch`, `efs_meta_apply_link` and `efs_meta_apply_rename` (via `dir_lane_stamp` and
+`stamp_dir_items`) read the **parent's inode row from the local KV** and, in a HASHED/SPLITTING directory, use its `mtime_gen`
+(`rows.c` `dir_lane_stamp`: `ln.mtime_gen = dir->mtime_gen`), its layout and its `used_shards` (a create that sets a new
+`used_shards` bit also **writes the parent row** from the dentry's group, `touch_parent`). The dentry's group is not the parent's
+group for a hashed name (§7.4, "a create does not bounce back to the home leader"), so the stamp depends on how far the
+parent's group has applied (a concurrent utimens bumps `mtime_gen`), and the create can overwrite the parent row with a
+stale copy. UNLINK and RMDIR are gated to the parent's group and are not affected. Contradicts the audit table's "`CREATE`
+checks the group of every key" (it checks the keys it writes, not the row it reads). **Design (not built; overlaps Task GA's
+unlink/truncate work in `raft_host.c`):** the leader reads the parent's `{generation, layout, mtime_gen, used_shards}` under
+ReadIndex of the parent's group and packs them in the CREATE/MKDIR/LINK/RENAME entry; the apply stamps from the entry; the first-use
+`used_shards` bit becomes the commutative OR delta that the migration transaction already uses (`pd.or_used_shards`) in the
+parent's group instead of a PUT of the parent row. A stale `mtime_gen` in the entry (utimens landed between read and apply)
+must not hide the new utimens: the lane keeps `max(entry value, own value)`, and a later fence still wins.
+Evidence of the read: the two rows of the table above.
+
+### Detector gaps (review of wave 96)
+
+- `host_stage_hint_one` / `efs_meta_pub_stage_abort_hint`: unit cases in `tests/test_pub_stage.c` `test_stage_abort_hint` (no stage,
+  UNDECIDED, COMMIT, ABORT, coordinator error, the proposer's own stage, bad arguments). Mutants killed: hint without the
+  `dec == EFS_TXN_ABORT` check (COMMIT case fails), hint for the proposer's own stage (self case fails).
+- `assert_replicas_identical`: `kv_digest` / `kv_position` raise when a member does not answer; only the server's `NOT_FOUND`
+  ("not hosted") leaves a member out; a group fewer than two members host fails; it compares positions first with the new
+  `kvdigest ... position` (no scan), then scans once at one `applied == commit`. The comparison includes the `keys` total.
+  `tests/test_k136_digest_verdict.py` (fast) covers the silent-loss case and three mutants.
+- Per-kind coverage: `tests/test_k136_digest_kinds.py` (fast) compiles the server callback and, for each of the 55 defined kinds,
+  differs two replicas in exactly that kind (value, then an extra row), checks the `keys` total, the other group and the apply
+  cursor are not counted, and refuses a 65th kind or a row longer than the digest key (`EFS_ERR_PROTO`, never a silent skip);
+  five mutants killed. The group filter is `efs_kv_key_in_group` (the one definition, now in `include/efs/kv_snap.h`; `kv_order.h`'s
+  `kv_key_in_group` calls it, because `src/server` may not include `src/kv`).
+- `kvdigest` is marked a test/diagnostic command in `docs/using/alpha-1.0-surface.md` (it scans the whole KV under the host lock).
+- `efs_mgmt.c`: the `EFS_IO_TIMEOUT_MS * 6` receive timeout is gone; a scan that outlasts the normal timeout now fails loudly (not
+  observed on the test sizes). The position verb is the cheap poll.
+- Sleeps: the polls are removed (`assert_replicas_identical` has no sleep; the writer loop's error sleep is gone; the quiescence
+  wait is a condition variable). Two timed waits remain by design and are schedules, not polls: the rotation schedule of
+  `test_k136_replica_digest.py` and the stall schedule of `test_k136_utimens_lanes.py` (`Event.wait(t)` on an event never set).
+- `shard_n` is gone; the hint fill moved after `host_tag_refused` and the incompatible-group gate and now runs only on the group's
+  leader (a follower forwards the entry unfilled; the leader's `host_propose_hinted` fills it: the forwarded path
+  enters through `host_propose_hinted`, `raft_host.c` handler at the former line 9263). Cost: one `h->mu` lock per stage PREPARE to read the role.
+
+- Review round: (N1) `tests/test_k136_stage_hint_fill.py` (fast) compiles `host_propose_hinted` and `host_stage_hint_one` with stubs and
+  checks the bytes that reach `host_propose_impl`: a leader fills the hint in every stage PREPARE and every TXN_BATCH item, the caller's
+  buffer is untouched; a follower, a refused tag, an incompatible group and other entries go unchanged and the leader's read is not made.
+  Mutants killed: the filled copy dropped (the survivor of the review), only the first batch item filled, role check removed, tag gate
+  removed. The "unit test for `host_stage_hint_one`" reported in the first round did not exist; only `efs_meta_pub_stage_abort_hint`
+  was tested. (N2) `assert_replicas_identical` backs off 50 ms doubling to 1 s on a timed wait of one `Event` nobody sets (not a
+  sleep, not a raised bound; the 60 s deadline is unchanged); `test_k136_digest_verdict.py` counts the position calls of a
+  silent member in one deadline (fc80625c7: 2,403,687 in the saved run; the test now allows at most 36). (N3) `test_k43_coordinator_kill.py` names the one
+  member it killed (`kill_i`) and no longer drops other dead members before the detector. (N4) `host_tag_bad` is the pure predicate;
+  `host_propose_hinted` asks it, so a refused PREPARE/TXN_BATCH is counted once, in `host_propose_impl`; mutant killed in
+  `test_submit_unknown_tag.py`. The TXN_BATCH frame check itself still runs twice per accepted batch (once in the hinted path, once in
+  `host_propose_impl`). (N5) the UTIMENS home entry (no lane bits) is refused with `EFS_ERR_INVAL` when its inode shard is not the
+  applying group's (shape test; mutant killed).
+- Review round B1: `tests/test_k136_utimens_lanes.py` fails by design while site 4 is open, so it left `make test-long` and its budget
+  row and is listed in `NOT_WIRED` of `tests/test_make_test_recipe.py` with the reason; run it by hand.
+
+### Verification
+
+Review round (the first round's numbers follow below). The gates, digest, utimens, sanitizer and mutant runs used `f00369b20` (`v3`), the
+splice and behavioural runs `v4`/`v5` (later commits); `git diff f00369b20 HEAD -- src include Makefile` is one cast in `efs_mgmt.c`
+(a sign-compare warning of the first round) and the deletion of a stale comment in `raft_host.c`; `make test` was re-run on that final tree.
+Raw logs: `~/efs-artifacts/taskHD-20261114/r2*`, `r3*`, `r4*` on intel2 (`r2san*` on amd), SHA256SUMS next to them, not in Git.
+Base for "fails on fc80625c7": the tree of `fc80625c7` with this round's `tests/` copied over it (`b0`, logs `r3-b0-*`).
+
+| check | result |
+|---|---|
+| `make all`, `make test` (intel2, final tree) | rc=0 / rc=0; `make all` prints 8 warnings in files this round did not change (`write.c`, `packer.c`, `put_upload.c`, `reclaim.c`, a test) and none in `efs_mgmt.c` any more |
+| `python3 tests/test_make_test_recipe.py` (Mac), `gen_settings.py --check`, `make docs-check`, `tests/test_code_graph.py` | PASS |
+| new tests on `fc80625c7` (b0) | `test_meta_apply` does not compile (`efs_meta_apply_name_in_group`); `test_apply_unsupported.py`, `test_submit_unknown_tag.py` (rc=1: "reserved tag in table" APPEND_RSV 16), `test_meta_cmd_namespace.py` rc=1; `test_k136_digest_verdict.py` (with fc80625c7's `k33_daemons.py`) rc=1, 2,403,687 position calls in one deadline; `test_k136_stage_hint_fill.py` does not compile there (it calls `host_tag_bad`, which fc80625c7 lacks) so it guards by mutants only |
+| B3 behaviour (`test_apply_unsupported.py`, real apply functions and meta apply on a memory KV, file and directory, own and other group, right after `efs_meta_dir_begin_split` and after the migration, EXCL intent on the hashed key) | PASS on the branch; mutants "name check dead" for unlink and rmdir (the check present but never taken) killed by the behaviour run, not by the shape test |
+| mutants (`scripts/evidence/hd/hd_mut2.py`, a copy of the tree) | 15 of 15 killed: leader fill dropped, first batch item only, role check removed, tag gate removed, refusal counted twice, tag 16 admitted, tag 16 not retired, unlink probes the foreign hashed key, name always in group, unlink and rmdir apply without the name check (shape), the same two with the check dead (behaviour), UTIMENS home entry unchecked, APPEND_RSV dispatch restored |
+| every Python test that splices or names `host_propose_hinted`, `host_tag_refused`, `host_apply`, `efs_raft_role` or the unlink/rmdir/utimens apply (33, `hd_splice.sh`), plus `test_dir_ops_busy`, `test_w130_dir_fault`, `test_ao_readdir_live`, `test_unlink_verdict` | 33 of 33 rc=0 (`test_dir_ops_busy` and `test_w130_dir_fault` first failed for want of the fault build `tests/faults/efsd`, then passed after `make tests/faults/efsd`: logs `r3splice-*` and `r3b-*`) |
+| detector-wired gates, 5 each, 4 at once (K43, K122 late, K122 same-chunk, K38 pressure, K38 protection) | 25 of 25 rc=0; the detector raises on a difference and prints only in K43 and K122 same-chunk ("replicas identical") |
+| `test_k136_replica_digest.py`, 3 at once, 240 s | 3 of 3 PASS (acknowledged 837 to 917 per writer, 8 mount generations) |
+| `test_k136_utimens_lanes.py 90 churn` and `90 touch`, 4 at once each, with the B3 and N5 changes | 4 of 4 PASS and 4 of 4 PASS (`r2churnb-*`, `r3touchb-*`; the first `r2churn-*` and `r3touch-*` logs are rc=1 argument and missing-build errors, not results) |
+| ASan / TSan (`tests/sanitizer_check.sh`, amd) | PASS (79 run, 0 failed, 484 s) / PASS (64 run, 0 failed, 737 s) |
+
+Throughput (the independent review of `fc80625c7`, intel2, 7 rounds of three trees in rotating order, `replica_digest`-style load, log
+`~/efs-artifacts/taskHD-review-k136-20261114/tp-*`, report `scripts/tp_report.py` there): `d0` (devel plus the fault hook) n=7 mean 6894 acknowledged
+(cv 5.2%); `v1` (fc80625c7) mean 6975 (cv 4.1%); `v1` vs `d0` per-round difference mean +1.2%, se 0.8, lower in 2 of 7 rounds. So not lower than devel;
+this replaces the "not established" of the first round (amd, loaded host, order drift). This review round changed the apply of
+UNLINK/RMDIR (one parent-row read) and UTIMENS (one shard test) only and was not re-measured.
+Race left in `host_propose_hinted`: a member that becomes leader between the role check and the proposal logs an unfilled entry
+(deterministic: the apply reaps by the entry's bytes; liveness only).
+
+First round (head `4a2ea7b07`):
+
+Tested tree: head `4a2ea7b07` (v1) against devel `416254f86` plus this branch's tests and the fault hook only (v0). Hosts amd and intel2, raw logs in `~/efs-artifacts/taskHD-20261114/` on both (with SHA256SUMS), not in Git.
+
+- `make test` on v1 (amd): rc=0. `python3 tests/test_make_test_recipe.py`: PASS (Mac).
+- Detector-wired gates on v1 (intel2), K43, K122 late, K122 same-chunk, K38 pressure, K38 protection, 5 runs each, 4 at once: 25 of 25 rc=0, PASS, "replicas identical" (default arguments).
+- `tests/test_k136_replica_digest.py`, 3 at once on v1: PASS 3/3.
+- Reproducers: site 1 fails 4/4 on devel+hook; on the branch it still fails 4/4 because of site 4, and passes 4/4 with the lane stamp neutralised on a scratch tree (devel plus the same stub fails 4/4). Site 3 unit test fails on devel (2 FAILs) and passes on v1. Site 2 has no live reproducer (only the simulator proposes the tag).
+- Mutants: 8 of 8 killed (the two utimens ones above, unlink/rmdir probing the foreign group, hint reap ignoring the owner, hint without the abort check, hint reap always busy, APPEND_RSV apply restored).
+- Throughput, `replica_digest 240 30` alone, acknowledged writes summed over the 4 writers (v0 / v1): order v0 then v1: 20031/16991, 16525/13987, 10855/13517; order v1 then v0: 24418 vs 18524, 10188 vs 8809 (v1 first in each). amd was loaded (load average 11 to 15, another session's mounts running). The count falls with position in the script for both trees, so the position predicts the number better than the tree does; sums v0 74744, v1 79101. First-round verdict was "not established" (v1 lower in 2 of the 3 prescribed pairs); superseded by the review's measurement above; whether the role check under `h->mu` in `host_propose_hinted` costs anything was not isolated.
+- ASan: VERDICT PASS (79 run, 0 failed). TSan: VERDICT PASS (64 run, 0 failed).
+- Mac: graph rebuild, `tests/test_code_graph.py`, `make docs-check` rc=0.
+
+### Not verified
+
+- Site 4 is not fixed (K136 stays open); the site-1 devel/fix live comparison needs the scratch stub (`scripts/evidence/hd/stub-site4.patch`).
+  Truncate (`efs_meta_apply_epoch_fence`) and append resolve/close-drain (`fence_lane_bits` over both groups' lanes) still fence both groups; Task GA owns truncate.
+- Sites 2 and 3 have no live devel reproducer. The B3 BUSY-and-retry path (a split between the leader's gate and the apply) was read, not run live.
+- The child inode's group and RMDIR's `dir_empty_now` / `dir_txn_busy` are checked only at the leader's gate (by reading).
+- The leader fill and the hint-forwarding path are covered by the spliced unit test, not by a live run.
+- The gates ran with default arguments, not the Makefile argument variants; the detector is silent on success in three of the five.
+- The `kvdigest` timeout fix is unobserved on a large KV; the S2 preparer enumeration was by reading.
+- Throughput was not re-measured after the review round; the review's measurement is of `fc80625c7`.
+- The `kv_incomplete` field and `host_clear_incomplete` remain although nothing sets the flag any more (left for a clean-up).
+
+Reproduction (scripts in `scripts/evidence/hd/`): v1 = `git archive 4a2ea7b07` into `~/efs-taskHD/v1`; v0 = `git archive 416254f86` plus this branch's `tests/` and `python3 scripts/evidence/hd/hd_hook.py <src/server/raft_host.c>` (adds only the `EFS_FAULT_GROUP_APPLY_FILE` hook). `scripts/evidence/hd/hd_run.sh TREE NAME N SCRIPT ARGS` runs one test N at once and logs under `~/efs-artifacts/`; `scripts/evidence/hd/hd_gate.sh` runs the five gate tests 5 times 4 at once; `scripts/evidence/hd/hd_round2.sh TREE` (the review round: gates, digest, utimens churn; `scripts/evidence/hd/hd_mut2.py TREE` runs its 13 mutants; `hd_san.sh TREE LABEL`; `hd_splice.sh TREE LABEL` runs the splice and dir-op tests), `scripts/evidence/hd/hd_pairs.sh` and `scripts/evidence/hd/hd_pairs2.sh` are the throughput orders; `scripts/evidence/hd/hd_san.sh` runs `tests/sanitizer_check.sh` ASan then TSan. The site-4 stub (scratch tree only) replaces `ln.mtime_gen = dir->mtime_gen;` in `src/meta/meta_apply/rows.c` by the lane's own stamp; its patch is `scripts/evidence/hd/stub-site4.patch`. Mutants were run on a copy of v1 (`v2`), edited one line each; the source diff between `4a2ea7b07` and the final head is empty (docs, ledger and graph only). Raw run trees of the sanitizer builds were pruned from the evidence directory (`PRUNED.txt`); logs and SHA256SUMS kept on amd and intel2 in `~/efs-artifacts/taskHD-20261114/`.

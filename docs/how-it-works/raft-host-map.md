@@ -140,7 +140,7 @@ State: `host_group.arc[]` (apply-result ring, seqlock slots written by `host_app
 
 Entry points: none public. In file: `host_propose`, `host_propose_wait`, `host_wait_verdict`, `host_wait_settled`, `host_wait_refs` (called by the writing handlers), `host_bg_propose` (GC and background passes).
 
-Functions: `propose_q_add` `propose_q_sub` `propose_q_busy` `host_durable_synced_mode` `host_durable_synced` `host_note_durable_synced` `host_mark_durable_covered` `host_tag_refused` `host_kv_pressure` `host_admit` `host_submit_serves_forward` `host_forward_refused` `host_propose_impl` `host_stage_hint_one` `host_propose_hinted` `host_arc_read` `host_arc_verdict` `host_apply_rc` `host_arc_apply_us` `host_wait_verdict` `host_wait_settled` `host_propose_mode` `host_propose` `host_propose_wait_idx_impl` `host_propose_wait_idx` `host_propose_wait` `host_bg_propose` `host_wait_refs` `host_wait_refs_each`
+Functions: `propose_q_add` `propose_q_sub` `propose_q_busy` `host_durable_synced_mode` `host_durable_synced` `host_note_durable_synced` `host_mark_durable_covered` `host_tag_bad` `host_tag_refused` `host_kv_pressure` `host_admit` `host_submit_serves_forward` `host_forward_refused` `host_propose_impl` `host_stage_hint_one` `host_propose_hinted` `host_arc_read` `host_arc_verdict` `host_apply_rc` `host_arc_apply_us` `host_wait_verdict` `host_wait_settled` `host_propose_mode` `host_propose` `host_propose_wait_idx_impl` `host_propose_wait_idx` `host_propose_wait` `host_bg_propose` `host_wait_refs` `host_wait_refs_each`
 
 Logs: `raft-host` lines from `host_tag_refused`, `host_admit`
 
@@ -148,15 +148,15 @@ Tests: `tests/test_propose_hold_ownership.py` `tests/test_apply_ring.py` `tests/
 
 ## Apply: core
 
-Does: `host_apply` is the raft core's apply callback: it decodes the tag, runs the matching `apply_*_cmd` handler inside the KV writer scope, records the verdict in the apply-result ring, and halts the group only for a command it cannot apply (`host_mark_incompatible`, W127) or a missing row (`host_mark_incomplete`). The per-group KV cursor is written atomically with the entry's effects.
+Does: `host_apply` is the raft core's apply callback: it decodes the tag, runs the matching `apply_*_cmd` handler inside the KV writer scope, records the verdict in the apply-result ring, and halts the group only for a command it cannot apply (`host_mark_incompatible`, W127). The per-group KV cursor is written atomically with the entry's effects.
 
 State: apply-result ring and `kv_incomplete`, `incompatible`, `incompat_*` fields of `host_group` under `h->mu`; the KV cursor key in the node-local shard; `h->rec_mu` for stranded-transaction marks set from apply.
 
 Entry points: none public. In file: `host_apply`, `host_apply_dispatch` (registered with each raft core).
 
-Functions: `host_apply_coord` `host_apply_dispatch` `host_mark_incomplete` `host_mark_incompatible` `host_clear_incomplete` `host_kv_cursor` `host_apply` `host_group_incompatible`
+Functions: `host_apply_dispatch` `host_mark_incompatible` `host_clear_incomplete` `host_kv_cursor` `host_fault_group_held` `host_apply` `host_group_incompatible`
 
-Logs: `txn-fault` (host_apply); `raft-host` lines from `host_mark_incomplete`, `host_mark_incompatible`, `host_clear_incomplete`, `host_apply`
+Logs: `txn-fault` (host_apply); `raft-host` lines from `host_mark_incompatible`, `host_clear_incomplete`, `host_apply`
 
 Tests: `tests/test_apply_unsupported.py` `tests/test_txn_apply_exact.py` `tests/test_session_combined_group.py` `tests/test_txn_apply_retry.py`
 
@@ -168,7 +168,7 @@ State: the KV rows it writes, under the writer scope `host_apply` holds (`h->mu`
 
 Entry points: none public.
 
-Functions: `apply_mkfs_cmd` `apply_salt_cmd` `apply_members_cmd` `apply_create_cmd` `apply_unlink_cmd` `apply_rmdir_cmd` `apply_setattr_cmd` `apply_xattr_cmd` `apply_utimens_cmd` `apply_truncate_lazy_cmd` `apply_activate_lane_cmd` `apply_bootstrap_lane_cmd` `apply_append_atomic_cmd` `apply_append_rsv_cmd` `apply_append_catchup_cmd` `host_dir_migrate_local` `apply_dir_cmd`
+Functions: `apply_mkfs_cmd` `apply_salt_cmd` `apply_members_cmd` `apply_create_cmd` `apply_unlink_cmd` `apply_rmdir_cmd` `apply_setattr_cmd` `apply_xattr_cmd` `apply_utimens_cmd` `apply_truncate_lazy_cmd` `apply_activate_lane_cmd` `apply_bootstrap_lane_cmd` `apply_append_atomic_cmd` `apply_append_catchup_cmd` `host_dir_migrate_local` `apply_dir_cmd`
 
 Logs: `raft-host` lines from `apply_mkfs_cmd`, `apply_salt_cmd`, `apply_members_cmd`, `apply_create_cmd`, `apply_unlink_cmd`, `apply_rmdir_cmd` and 8 more
 

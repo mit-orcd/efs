@@ -225,7 +225,11 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
      * here makes the client retry after the rename resolves, and the
      * retry finds the name gone → ENOENT, which is the right answer. */
     rc = efs_txn_key_busy(kv, k_loc, kl);
-    if (rc == EFS_OK && !(kh == kl && memcmp(k_hash, k_loc, kl) == 0))
+    /* K136: the entry is applied in the parent's group (the proposer's gate). A hashed key in the other
+     * group is a row this log does not order, so it is not read: a migration of the name holds its intent
+     * on k_loc as well, and every other writer of that intent is in the hashed key's own group. */
+    if (rc == EFS_OK && efs_raft_shard_group(hsh) == efs_raft_shard_group(psh) &&
+        !(kh == kl && memcmp(k_hash, k_loc, kl) == 0))
         rc = efs_txn_key_busy(kv, k_hash, kh);
     if (rc != EFS_OK)
         return rc;
@@ -393,6 +397,18 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
         for (uint32_t i=0;i<expiry_change.count;i++)it[n++]=expiry_change.items[i];
     }
     return meta_write_batch(kv, it, n);
+}
+
+int efs_meta_apply_name_in_group(struct efs_kv *kv, efs_ino_t parent, const char *name, uint8_t group)
+{
+    struct efs_meta_row prow;
+
+    if (efs_raft_shard_group(efs_kv_inode_shard(parent)) != group)
+        return 0;
+    /* A missing parent row is the apply's own NOT_FOUND, not a placement change. */
+    if (efs_meta_apply_get_inode(kv, parent, &prow) != EFS_OK)
+        return 1;
+    return efs_raft_shard_group(efs_kv_dentry_shard(parent, name, prow.layout)) == group;
 }
 
 int efs_meta_apply_unlink_op(struct efs_kv *kv, efs_ino_t parent, const char *name,
