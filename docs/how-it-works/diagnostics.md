@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 107 diagnostic keys in 273 (key, function) rows, 29 error codes; 385 `fprintf(stderr` calls carry no key and are not listed.
+Found: 108 diagnostic keys in 275 (key, function) rows, 29 error codes; 385 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -81,6 +81,8 @@ Found: 107 diagnostic keys in 273 (key, function) rows, 29 error codes; 385 `fpr
 | `force-discard` | `src/client/write.c` | `dcache_log_discard` | `client/write` |
 | `fsync-split` | `src/client/efs_fuse/write.c` | `efs_fuse_fsync_ino` | `client/efs_fuse.write` |
 | `gc-health` | `src/server/cluster.c` | `heartbeat_thread` | `server/cluster` |
+| `host-fault` | `src/server/raft_host.c` | `host_fault_hold_file` | `server/raft_host` |
+| `host-fault` | `src/server/raft_host.c` | `host_fault_mark` | `server/raft_host` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_note_slow_ok` | `client/inode_rpc` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_resolve_identified` | `client/inode_rpc` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_send_recv_dual_once` | `client/inode_rpc` |
@@ -238,6 +240,7 @@ Found: 107 diagnostic keys in 273 (key, function) rows, 29 error codes; 385 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_truncate_lazy` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_txn_commit_ex` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_txn_recover_one` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_unlink_impl` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_unlink_txn` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `reap_multi_flush` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_getchunks` | `server/raft_host` |
@@ -249,7 +252,6 @@ Found: 107 diagnostic keys in 273 (key, function) rows, 29 error codes; 385 `fpr
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_start` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_step_down` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_submit` | `server/raft_host` |
-| `raft-host` | `src/server/raft_host.c` | `server_raft_host_unlink` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `set_inode_rc` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `snap_import_poll` | `server/raft_host` |
 | `raft-host` | `src/server/read_proof.c` | `host_read_index_admitted` | `server/read_proof` |
