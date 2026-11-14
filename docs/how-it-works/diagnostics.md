@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 107 diagnostic keys in 269 (key, function) rows, 29 error codes; 385 `fprintf(stderr` calls carry no key and are not listed.
+Found: 110 diagnostic keys in 275 (key, function) rows, 30 error codes; 385 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -40,6 +40,7 @@ Found: 107 diagnostic keys in 269 (key, function) rows, 29 error codes; 385 `fpr
 | -27 | `EFS_ERR_FENCED` | refused by a fence: session epoch below the floor, or a membership or store-identity mismatch |
 | -28 | `EFS_ERR_UNREGISTERED` | request has no valid or established session identity (uuid, epoch) |
 | -29 | `EFS_ERR_UNFORMED` | cluster formation membership not committed yet; no client metadata served |
+| -30 | `EFS_ERR_FOREIGN_OPEN` | append refused: another mount's reservation is still OPEN |
 
 ## Diagnostic keys
 
@@ -81,6 +82,8 @@ Found: 107 diagnostic keys in 269 (key, function) rows, 29 error codes; 385 `fpr
 | `force-discard` | `src/client/write.c` | `dcache_log_discard` | `client/write` |
 | `fsync-split` | `src/client/efs_fuse/write.c` | `efs_fuse_fsync_ino` | `client/efs_fuse.write` |
 | `gc-health` | `src/server/cluster.c` | `heartbeat_thread` | `server/cluster` |
+| `host-fault` | `src/server/raft_host.c` | `host_fault_hold_file` | `server/raft_host` |
+| `host-fault` | `src/server/raft_host.c` | `host_fault_mark` | `server/raft_host` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_note_slow_ok` | `client/inode_rpc` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_resolve_identified` | `client/inode_rpc` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_send_recv_dual_once` | `client/inode_rpc` |
@@ -102,6 +105,8 @@ Found: 107 diagnostic keys in 269 (key, function) rows, 29 error codes; 385 `fpr
 | `namespace-prof` | `src/server/raft_host.c` | `server_raft_host_mkdir` | `server/raft_host` |
 | `node-waiter-cut` | `src/client/node_cache.c` | `efs_client_conn_await_reply` | `client/node_cache` |
 | `opid-admission` | `src/client/inode_rpc.c` | `opid_begin` | `client/inode_rpc` |
+| `opid-append-flag` | `src/client/inode_rpc.c` | `append_flagged` | `client/inode_rpc` |
+| `opid-append-flag-answer` | `src/client/inode_rpc.c` | `append_flagged` | `client/inode_rpc` |
 | `opid-append-rpc` | `src/client/inode_rpc.c` | `efs_client_rpc_append_reserve` | `client/inode_rpc` |
 | `opid-begin` | `src/client/inode_rpc.c` | `opid_begin` | `client/inode_rpc` |
 | `opid-begin` | `src/client/inode_rpc.c` | `opid_try_begin` | `client/inode_rpc` |
@@ -181,6 +186,7 @@ Found: 107 diagnostic keys in 269 (key, function) rows, 29 error codes; 385 `fpr
 | `raft-host` | `src/server/raft_host.c` | `apply_trunc_sweep_cmd` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `apply_truncate_lazy_cmd` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `apply_unlink_cmd` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `apply_unlink_guard_cmd` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `apply_utimens_cmd` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `apply_xattr_cmd` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `dg_one` | `server/raft_host` |
@@ -194,6 +200,7 @@ Found: 107 diagnostic keys in 269 (key, function) rows, 29 error codes; 385 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_drop_parts` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_expiry_delete` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_fault_append_hold` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_fault_dup_entry` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_fin_one` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_form` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_formation_notify` | `server/raft_host` |
@@ -232,8 +239,9 @@ Found: 107 diagnostic keys in 269 (key, function) rows, 29 error codes; 385 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_test_dir_serve_read` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_test_rmdir_busy` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_truncate_lazy` | `server/raft_host` |
-| `raft-host` | `src/server/raft_host.c` | `host_txn_commit` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_txn_commit_ex` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_txn_recover_one` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_unlink_impl` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_unlink_txn` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `reap_multi_flush` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_getchunks` | `server/raft_host` |
@@ -245,7 +253,6 @@ Found: 107 diagnostic keys in 269 (key, function) rows, 29 error codes; 385 `fpr
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_start` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_step_down` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_submit` | `server/raft_host` |
-| `raft-host` | `src/server/raft_host.c` | `server_raft_host_unlink` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `set_inode_rc` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `snap_import_poll` | `server/raft_host` |
 | `raft-host` | `src/server/read_proof.c` | `host_read_index_admitted` | `server/read_proof` |

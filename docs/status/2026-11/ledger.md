@@ -5,14 +5,18 @@
 ## Recent evidence and remaining acceptance
 
 - [K133 fix: orphan bodies collected while clients stay mounted (Task HE)](ledger/20261114-002-k133-store-growth.md): **Nov 14 (Task HE): fix built and verified on branch claude/task-he-k133 (tested tree 8defccc7b, docs commit on top), not merged; K133 stays OPEN until the coordinator reviews and merges.**
+- [K136 wave 97, Nov 14](ledger/20261114-001-k136-apply-cross-group-read.md): **PARTIAL (K136 stays open).**
 - [Wave 96 merge](ledger/20261113-027-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `5add148bc`)**
 - [Wave 95 merge](ledger/20261113-026-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `9f8ed6ff0`)**
+- [K121 guard, review round](ledger/20261113-025-k121-guard-review-round.md): **FIXED on the task branch `claude/task-ga-k121-guard`, not merged (Nov 13, intel1 and intel2, nothing pushed, no K row changed): the blocking capture-timing hole is closed for TRUNCATE and UNLINK; the review's items 2 to 6 are fixed, each with a killing test.**
+- [K121 guard, stage 4 (UNLINK)](ledger/20261113-024-k121-guard-stage-4-unlink.md): **BUILT on the task branch `claude/task-ga-k121-guard`, not merged (Nov 13, intel2, nothing pushed, no K row changed): UNLINK carries its guard on both paths; RENAME is a later round.**
 - [K137 shared append stall: fix built](ledger/20261113-023-k137-fix.md): **fix built on `claude/task-gh-k137` (round 3 after the independent review of `6a797a613`), not merged, not pushed (Nov 14)**
 - [K136: detector and the S1 fix](ledger/20261113-022-k136-detector-and-s1-fix.md): **Nov 13 (Task GB): detector and S1 fix built on `claude/task-gb-k136`, PASS on amd; not merged, not pushed**
 - [K137 shared append stall: cause found](ledger/20261113-021-k137-shared-append-stall.md): **cause found and confirmed by experiment, not fixed, not a regression (Nov 13)**
 - [K136: an apply of one Raft group reads rows of the other group](ledger/20261113-020-k136-apply-cross-group-read.md): **Nov 13 (Task GB): FAIL, found and reproduced on unmodified devel `13d2c6714`; audit and fix designs, no fix**
 - [Wave 94 merge](ledger/20261113-018-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `eb04b61f1`)**
 - [K106 halt round 8: round 7 not worse than devel, 30 s PUT wait named, fragment poll counts a down member failed (Task GG)](ledger/20261113-017-k106-halt-fsync-r8.md): **PARTIAL, K106 stays OPEN, blocks alpha: yes**
+- [K121 guard, stages 2 and 3](ledger/20261113-016-k121-guard-stages-2-3.md): **BUILT on a task branch, not merged (Nov 13, intel2, head `55fa95eb1`, nothing pushed, no K row changed): TRUNCATE now carries its guard and its entry is the transaction's decision.**
 - [Wave 93 merge](ledger/20261113-015-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `17f5d84f4`)**
 - [K128 writer stall, where the time goes](ledger/20261113-014-k128-writer-stall-where-time-goes.md): **MEASURED, no fix (Nov 13, intel2, load 5.5 to 6.9, source `54dc2fefb` plus a trace patch on a copy; 8 lanes, 3 runs of 10 s writer-alone, writer-with-continuous-utimens, writer-alone; nothing merged, no K row): beside the loop the writer completes 192 to 298 operations in 10 s against 786 to 908 alone, and 56 to 75 % of its wall time is the client's pause after a BUSY answer to its REPORT (100, 200, 400 then 800 ms); the server's REPORT handler is 6 to 9 %, ReadIndex and the apply wait about 2 %, and no client lock or slot wait shows (0.0 %).**
 - [Refused full-chunk PUT stays retryable](ledger/20261113-013-put-refused-full-retry.md): **Nov 13 (Task HC): fix ported from w123 `4713bed36`, PASS unit and mutant**
