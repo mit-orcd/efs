@@ -19866,10 +19866,10 @@ static int host_append_transaction(struct efs_raft_host *h,efs_ino_t ino,uint64_
 }
 
 /* K137: read-only probe of the foreign-OPEN refusal. Same authority and owner
- * admission as a reserve, then `efs_meta_probe_append` (materialized reads of
- * the inode row, the cursor and the reservation rows; no receipt, no pending
- * overlay) and nothing is proposed, so a probe of any identity, duplicated or
- * late, allocates nothing. It runs outside the per-inode handler lock. OK = a reserve of len
+ * admission as a reserve, then the reads of capture and nothing else (capture
+ * reads the identity's receipt twice, read-only; none is created or retired)
+ * and nothing is proposed, so a probe of any identity, duplicated or late,
+ * allocates nothing. It runs outside the per-inode handler lock. OK = a reserve of len
  * would not be refused for another mount's OPEN reservation now. It does not
  * run the cleanup a reserve does first: the client acts on FOREIGN_OPEN only
  * and sends the real reserve for any other answer. */
@@ -19881,8 +19881,10 @@ static int host_append_probe(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
     uint8_t covered=(uint8_t)((1u<<groups[0])|(1u<<groups[1]));
     if(rc==EFS_OK)rc=host_append_session_admit_covered(h,ino,q,hint,covered);
     if(rc!=EFS_OK)return rc;
-    (void)len;
-    return efs_meta_probe_append(h->kv,ino,q);
+    struct efs_meta_append_plan *plan=malloc(sizeof(*plan));
+    if(!plan)return EFS_ERR_NOMEM;
+    rc=efs_meta_capture_append(h->kv,ino,len,q,host_txn_coord,h,plan);
+    free(plan);return rc;
 }
 
 /* K15/W64 cleanup-append: the live owner abandons one identity whose reserve

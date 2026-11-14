@@ -82,14 +82,21 @@ def main():
         ts = [threading.Thread(target=run, args=(k, m)) for k, m in enumerate(Bs)]
         for t in ts: t.start()
         settle(helper, c, idle / 6)          # every waiter's first refusal and its fence are done
+        sent_settled = [m.text().count('opid-append-flag: abandon') for m in Bs]
         w0 = commit(helper, c); time.sleep(6); w1 = commit(helper, c)
         waiting = w1 - w0
         assert all(t.is_alive() for t in ts) and not res, f'an append ended while A held its reservation: {res}'
         assert waiting <= idle + 3, f'waiting appends wrote to the Raft log: +{waiting} entries in 6 s of waiting, +{idle} idle ({WAITERS} waiter mounts)'
-        # exactly one abandon (the fence) per waiter, none by the polls; and the polls did run
-        ab = [m.text().count('opid-append-flag: abandon') for m in Bs]
+        # exactly one acknowledged abandon (the fence) per waiter, none by the polls; the polls did run. A fence
+        # that meets another waiter's fence on the same inode row is answered BUSY and sent again (the exact-image
+        # transactions serialize), so requests sent may exceed one per waiter, by at most the number of waiters.
+        sent = [m.text().count('opid-append-flag: abandon') for m in Bs]
+        acked = [len(re.findall(r'flag-answer: abandon seq=\d+ rpc=0 status=0', m.text())) for m in Bs]
         pr = [m.text().count('opid-append-flag: probe') for m in Bs]
-        assert ab == [1] * WAITERS, f'abandons per waiter mount {ab}, probes {pr}'
+        ans = [l for m in Bs for l in m.text().splitlines() if 'flag-answer: probe' in l or 'append_rsv' in l][:12]
+        assert acked == [1] * WAITERS, f'acknowledged abandons per waiter mount {acked} (sent {sent}), probes {pr}; probe answers other than FOREIGN_OPEN: {ans}'
+        assert all(n <= WAITERS + 1 for n in sent), f'abandon requests per waiter mount {sent}'
+        assert sent == sent_settled, f'abandons were sent while the waiters polled: {sent_settled} -> {sent}'
         assert all(n >= 20 for n in pr), f'the waiters did not poll with probes: {pr}'
         os.kill(A.p.pid, signal.SIGCONT)
         os.close(fa)

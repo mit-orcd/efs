@@ -3207,6 +3207,11 @@ static int append_flagged(efs_export_id_t export_id, efs_ino_t ino,
     int rc = rpc_send_recv_admitted(efs_kv_inode_shard(ino), &q->id,
                                     EFS_MSG_INODE_APPEND, buf, sizeof(buf),
                                     EFS_MSG_INODE_APPEND_REPLY, &r, sizeof(r), 0, NULL);
+    /* Every abandon answer, and a probe answer other than FOREIGN_OPEN. */
+    if (verbose && (!(flag & EFS_APPEND_PROBE) || !(rc == EFS_OK && r.status == EFS_INODE_RPC_FOREIGN_OPEN)))
+        fprintf(stderr, "opid-append-flag-answer: %s seq=%llu rpc=%d status=%d\n",
+                (flag & EFS_APPEND_PROBE) ? "probe" : "abandon",
+                (unsigned long long)q->id.seq, rc, rc == EFS_OK ? (int)r.status : 0);
     if (rc != EFS_OK) return rc;
     if (r.status != EFS_INODE_RPC_OK) return rpc_status_to_efs(r.status);
     if (retired) *retired = (int)r.inode.nlink;

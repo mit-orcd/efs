@@ -175,11 +175,6 @@ int efs_meta_capture_append(struct efs_kv *kv, efs_ino_t ino, uint64_t len,
                              const struct efs_opid_req *q,
                              efs_txn_coord_fn coord, void *ctx,
                              struct efs_meta_append_plan *out);
-/* K137 probe: EFS_ERR_FOREIGN_OPEN when a reserve by q would be refused for
- * another uuid's OPEN reservation, EFS_OK otherwise. Materialized reads only;
- * never BUSY for a pending intent, creates no receipt and no plan. */
-int efs_meta_probe_append(struct efs_kv *kv, efs_ino_t ino,
-                          const struct efs_opid_req *q);
 int efs_meta_execute_append(const struct efs_meta_append_plan *plan,
                              const struct efs_txid *t,
                              const struct efs_meta_append_ops *ops, void *ctx);
