@@ -9,12 +9,18 @@ Prints one VERDICT line: PASS, or FAIL with the failing calls (errno, seconds si
 --dump-at S: S seconds after the start, gdb writes every thread's stack of every mount into --out
 (needs gdb and ptrace permission).
 """
-import argparse, os, signal, subprocess, sys, tempfile, threading, time
+import argparse, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd() / 'tests'))
 from k33_daemons import Cluster, Mount, fuse_ok  # noqa: E402
 
 REC = 4096
+
+
+def commit(c):
+    """Raft commit index, group 0 + group 2 as hosted by member 1 (the base cost of a run is in both readings)."""
+    out = subprocess.run([str(Path.cwd() / 'efs-mgmt'), 'raft-status', c.ep(1)], capture_output=True, text=True).stdout
+    return sum(int(m) for m in re.findall(r'group [02] hosted=1 .*? commit=(\d+)', out))
 
 
 def body(tag, thr, i):
@@ -63,9 +69,10 @@ def main():
         for i in (1, 2, 3): c.wait_log(i, r'raft-host: formed: 3 members')
         c.wait_members([1, 2, 3], 3)
         for k in range(a.mounts):
-            mounts.append(Mount(c, 2 + k % 2, 'MN'[k % 2] + str(k)))
+            menv = dict(env); menv['EFS_OPID_TRACE_VERBOSE'] = '1'   # one log line per abandon and probe (fix trees)
+            mounts.append(Mount(c, 2 + k % 2, 'MN'[k % 2] + str(k), env=menv))
         print(f'k137: load {open("/proc/loadavg").read().split()[:3]} mounts={a.mounts} threads={a.threads} files={a.files}', flush=True)
-        t0 = time.time(); stop = t0 + a.seconds
+        c0 = commit(c); t0 = time.time(); stop = t0 + a.seconds
         fails, done, slow, longest = [], {}, [], [0.0]
 
         def run(m, k, i):
@@ -91,7 +98,10 @@ def main():
                 o = subprocess.run(['gdb', '-p', str(m.p.pid), '-batch', '-ex', 'thread apply all bt 14'], capture_output=True, text=True).stdout
                 (Path(a.out) / f'stacks-{k}.txt').write_text(o)
         for t in ts: t.join()
-        total = sum(done.values())
+        total = sum(done.values()); c1 = commit(c)
+        ab = sum(m.text().count('append-abandon ino=') + m.text().count('opid-append-flag: abandon') for m in mounts)
+        pr = sum(m.text().count('opid-append-flag: probe') for m in mounts)
+        print(f'k137: Raft entries +{c1 - c0} ({(c1 - c0) / max(total, 1):.1f} per record); abandons {ab} ({ab / max(total, 1):.2f} per record); probes {pr}', flush=True)
         print(f'k137: records {total}; per thread min/max {min(done.values(), default=0)}/{max(done.values(), default=0)}; slow calls (>2 s) {len(slow)} longest call {longest[0]:.1f} s first {slow[:4]}', flush=True)
         bad = [] if fails else check(mounts, done, a.files)
         print('k137: data check (every record exactly once in every file, read from every mount):', 'OK' if not bad else bad[:6], flush=True)
