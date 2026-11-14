@@ -50,9 +50,8 @@ def setup(m, op, point, mode):
         d.mkdir()
         for i in range(64):   # a file whose inode is in its directory's group (parity), so the unlink takes the single-entry path
             f = d / f'f{i}'
-            f.touch()
+            f.write_bytes(b'A' * SIZE)
             if f.stat().st_ino & 1 == d.stat().st_ino & 1:
-                f.write_bytes(b'A' * SIZE)
                 names[kind] = f'{n}/f{i}'
                 break
         else:
