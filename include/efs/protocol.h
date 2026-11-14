@@ -1212,6 +1212,10 @@ struct efs_msg_query_stats_reply {
  * retries under the same identity (a lost txn race); this one needs a new
  * look at the victim first. */
 #define EFS_INODE_RPC_MOVED     16
+/* K137: an append reserve met another mount's OPEN reservation. Nothing was
+ * proposed and no receipt exists. Distinct from BUSY (cleanup, exact-image
+ * conflict), whose identity the caller keeps. */
+#define EFS_INODE_RPC_FOREIGN_OPEN 17
 /* FLOCK-specific terminal verdicts. Keep transient authority/proposal BUSY
  * retryable; never turn an uncontended grant into EAGAIN. High free values. */
 #define EFS_INODE_RPC_LOCK_LIMIT 253
@@ -1489,6 +1493,16 @@ struct efs_msg_inode_append {
  * and resolves a still-OPEN reservation as a hole. OK reply carries no
  * offset; inode.nlink = 1 when an OPEN reservation was retired. */
 #define EFS_APPEND_ABANDON (1ull << 63)
+/* K137: len | EFS_APPEND_PROBE asks whether a reserve of len would be refused
+ * for another mount's OPEN reservation. Same suffix and admission as a
+ * reserve; the leader runs capture only (which reads the identity's receipt,
+ * read-only), proposes nothing, creates and retires no receipt, and does
+ * not take the per-inode handler lock. OK = not refused now. */
+#define EFS_APPEND_PROBE (1ull << 62)
+/* K137: valid only with EFS_APPEND_ABANDON (the fence of a refused reserve).
+ * An applied receipt of the same length is kept, not retired: nlink = 2 and
+ * the caller replays the identity to learn the offset (no hole). */
+#define EFS_APPEND_KEEP (1ull << 61)
 
 /* flags: 1 = open (+1 ref), 0 = close (-1 ref). owner is the process/ofd
  * id. Mandatory EFS_SESS_WIRE_LEN suffix carries the mount session (uuid,

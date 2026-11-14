@@ -7,7 +7,9 @@
 - [K133 fix: orphan bodies collected while clients stay mounted (Task HE)](ledger/20261114-002-k133-store-growth.md): **Nov 14 (Task HE): fix built and verified on branch claude/task-he-k133 (tested tree 8defccc7b, docs commit on top), not merged; K133 stays OPEN until the coordinator reviews and merges.**
 - [Wave 96 merge](ledger/20261113-027-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `5add148bc`)**
 - [Wave 95 merge](ledger/20261113-026-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `9f8ed6ff0`)**
+- [K137 shared append stall: fix built](ledger/20261113-023-k137-fix.md): **fix built on `claude/task-gh-k137` (round 3 after the independent review of `6a797a613`), not merged, not pushed (Nov 14)**
 - [K136: detector and the S1 fix](ledger/20261113-022-k136-detector-and-s1-fix.md): **Nov 13 (Task GB): detector and S1 fix built on `claude/task-gb-k136`, PASS on amd; not merged, not pushed**
+- [K137 shared append stall: cause found](ledger/20261113-021-k137-shared-append-stall.md): **cause found and confirmed by experiment, not fixed, not a regression (Nov 13)**
 - [K136: an apply of one Raft group reads rows of the other group](ledger/20261113-020-k136-apply-cross-group-read.md): **Nov 13 (Task GB): FAIL, found and reproduced on unmodified devel `13d2c6714`; audit and fix designs, no fix**
 - [Wave 94 merge](ledger/20261113-018-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `eb04b61f1`)**
 - [K106 halt round 8: round 7 not worse than devel, 30 s PUT wait named, fragment poll counts a down member failed (Task GG)](ledger/20261113-017-k106-halt-fsync-r8.md): **PARTIAL, K106 stays OPEN, blocks alpha: yes**

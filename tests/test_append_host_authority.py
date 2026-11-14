@@ -50,4 +50,8 @@ print('append host: leader-only allocation replies, role-change forwarding guard
 a=s.index('void server_raft_host_append(');b=s.index('\n}',a)
 public=s[a:b]
 assert public.index('host_fwd_append(')<public.index('pthread_mutex_trylock(lock)')
-assert public.index('pthread_mutex_trylock(lock)')<public.index('host_append_owner(')<public.index('pthread_mutex_unlock(lock)')
+# K137: a probe is read-only and answered outside the handler lock (it met the BUSY of other waiters' abandons
+# under it); a reserve and an abandon keep the lock.
+probe=public.index('if (len & EFS_APPEND_PROBE)')
+assert public.index('host_fwd_append(')<probe<public.index('host_append_owner(')<public.index('pthread_mutex_trylock(lock)')
+assert public.index('pthread_mutex_trylock(lock)')<public.rindex('host_append_owner(')<public.index('pthread_mutex_unlock(lock)')

@@ -119,7 +119,7 @@ static void fenced_lost_reply(void)
  uint64_t off=grant(kv,ino,&a);assert(off==200);
  state(kv,ino,&open,&size);assert(open==1 && size==200);
  /* The stranded reservation blocks every other appender. */
- assert(try_reserve(kv,ino,&b,NULL)==EFS_ERR_BUSY);
+ assert(try_reserve(kv,ino,&b,NULL)==EFS_ERR_FOREIGN_OPEN);
  /* Session still established: no cleanup authority yet. */
  struct efs_txid t=next_tx();
  assert(efs_meta_finish_append_fenced(kv,ino,gen,off,a.id.client_uuid,1,&t,&ops,kv,&append_wait)==EFS_ERR_BUSY);
@@ -160,7 +160,7 @@ static void abandoned_lost_reply(void)
  uint32_t open;uint64_t size,off2=0;unsigned retired=9;
  struct efs_opid_req a=identity(42,1,0),b=identity(43,1,0);
  uint64_t off=grant(kv,ino,&a);assert(off==200);
- assert(try_reserve(kv,ino,&b,NULL)==EFS_ERR_BUSY);
+ assert(try_reserve(kv,ino,&b,NULL)==EFS_ERR_FOREIGN_OPEN);
  /* Wrong length names a different operation. */
  struct efs_txid t=next_tx();
  assert(efs_meta_abandon_append(kv,ino,9,&a,&t,&ops,kv,&retired)==EFS_ERR_INVAL && !retired);

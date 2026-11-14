@@ -153,6 +153,10 @@ _Static_assert(EFS_MAX_NODES >= EFS_NUM_FRAGMENTS && EFS_MAX_NODES < 32,
 /* W153: the cluster has not committed its formation membership yet
  * (efs-mgmt raft-mkfs); no client metadata is served before it. */
 #define EFS_ERR_UNFORMED    -29 /* cluster formation membership not committed yet; no client metadata served */
+/* K137: an append reserve refused because another mount holds an OPEN
+ * reservation on the file. Nothing was allocated and no receipt exists; the
+ * caller fences the identity and waits without holding it. */
+#define EFS_ERR_FOREIGN_OPEN -30 /* append refused: another mount's reservation is still OPEN */
 
 typedef uint64_t efs_ino_t;
 

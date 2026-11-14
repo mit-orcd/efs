@@ -331,6 +331,7 @@ test-report-pressure:
 	python3 tests/test_session_read_proof.py
 	python3 tests/test_append_host_authority.py
 	python3 tests/test_append_reservation_reply.py
+	python3 tests/test_k137_status_map.py
 	python3 tests/test_report_orphan.py
 
 test-create-errors: $(LIB) tests/faults/efsd
@@ -1365,6 +1366,8 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k34_stop_put.py
 	python3 tests/test_k42_peer_stop_open.py
 	python3 tests/test_k129_idle_appender.py
+	python3 tests/test_k137_shared_append.py
+	python3 tests/test_k137_foreign_hold.py
 	python3 tests/test_k114_false_cut.py truncate
 	python3 tests/test_k114_false_cut.py append
 	python3 tests/test_k114_false_cut.py create

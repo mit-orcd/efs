@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""K137 driver: M mounts, T writer threads per mount, F shared O_APPEND files, no fault.
+
+Run from the root of a built tree (needs efs-fuse, efsd, tests/faults/efsd and /dev/fuse):
+  python3 scripts/evidence/task-gh/k137_shared.py [--mounts 2] [--threads 12] [--files 12] [--seconds 22]
+         [--pause 0.05] [--dump-at S] [--out DIR]
+Thread i of a mount appends 4 KiB records to file i % F, one write() per record, pause between writes.
+Prints one VERDICT line: PASS, or FAIL with the failing calls (errno, seconds since start).
+--dump-at S: S seconds after the start, gdb writes every thread's stack of every mount into --out
+(needs gdb and ptrace permission).
+"""
+import argparse, os, re, signal, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+sys.path.insert(0, str(Path.cwd() / 'tests'))
+from k33_daemons import Cluster, Mount, fuse_ok  # noqa: E402
+
+REC = 4096
+
+
+def commit(c):
+    """Raft commit index, group 0 + group 2 as hosted by member 1 (the base cost of a run is in both readings)."""
+    out = subprocess.run([str(Path.cwd() / 'efs-mgmt'), 'raft-status', c.ep(1)], capture_output=True, text=True).stdout
+    return sum(int(m) for m in re.findall(r'group [02] hosted=1 .*? commit=(\d+)', out))
+
+
+def body(tag, thr, i):
+    return (f'{tag}{thr:02d}{i:06d}'.encode() * 600)[:REC]
+
+
+def check(mounts, done, nfiles):
+    """Each (mount tag, thread) wrote records 0..n-1 whole into file thread % nfiles: read every file
+    from every mount (up to 30 s for the other mounts' published bytes) and count each record once."""
+    bad = []
+    for m in mounts:
+        for f in range(nfiles):
+            want = {(t, i): n for (t, i), n in done.items() if i % nfiles == f}
+            for _ in range(30):
+                data = (m.path / f'C{f}').read_bytes()
+                recs = [data[o:o + REC] for o in range(0, len(data), REC)]
+                seen = {}
+                for r in recs:
+                    key = (r[:1].decode(errors='replace'), r[1:3], r[3:9])
+                    seen[key] = seen.get(key, 0) + 1
+                exp = {(t, f'{i:02d}'.encode(), f'{k:06d}'.encode()): body(t, i, k)
+                       for (t, i), n in want.items() for k in range(n)}
+                ok = len(data) % REC == 0 and set(seen) == set(exp) and all(v == 1 for v in seen.values()) \
+                    and all(r == exp[(r[:1].decode(errors='replace'), r[1:3], r[3:9])] for r in recs)
+                if ok: break
+                time.sleep(1)
+            else:
+                bad.append((m.path.name, f, len(recs), len(exp), sum(1 for v in seen.values() if v > 1)))
+    return bad
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--mounts', type=int, default=2); ap.add_argument('--threads', type=int, default=12)
+    ap.add_argument('--files', type=int, default=12); ap.add_argument('--seconds', type=float, default=22)
+    ap.add_argument('--pause', type=float, default=0.05); ap.add_argument('--dump-at', type=float, default=0)
+    ap.add_argument('--out', default=''); a = ap.parse_args()
+    assert fuse_ok()
+    work = Path(tempfile.mkdtemp(prefix='efs-k137-', dir=os.environ.get('TMPDIR')))
+    env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
+    env['EFS_TRANSPORT'] = 'tcp'
+    c = Cluster(work, 'c', [1, 2, 3], env)
+    mounts = []
+    try:
+        c.start(1); c.start(2, join=1); c.start(3, join=1)
+        for i in (1, 2, 3): c.wait_log(i, r'raft-host: formed: 3 members')
+        c.wait_members([1, 2, 3], 3)
+        for k in range(a.mounts):
+            menv = dict(env); menv['EFS_OPID_TRACE_VERBOSE'] = '1'   # one log line per abandon and probe (fix trees)
+            mounts.append(Mount(c, 2 + k % 2, 'MN'[k % 2] + str(k), env=menv))
+        print(f'k137: load {open("/proc/loadavg").read().split()[:3]} mounts={a.mounts} threads={a.threads} files={a.files}', flush=True)
+        c0 = commit(c); t0 = time.time(); stop = t0 + a.seconds
+        fails, done, slow, longest = [], {}, [], [0.0]
+
+        def run(m, k, i):
+            tag = 'ABCDEFGH'[k]
+            fd = os.open(m.path / f'C{i % a.files}', os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+            n = 0
+            while time.time() < stop:
+                t = time.time()
+                try: os.write(fd, body(tag, i, n))
+                except OSError as x:
+                    fails.append((tag, i, n, x.errno, round(time.time() - t0, 1), round(time.time() - t, 1))); break
+                d = time.time() - t
+                if d > longest[0]: longest[0] = d
+                if d > 2: slow.append((tag, i, n, round(t - t0, 1), round(d, 1)))
+                n += 1; done[tag, i] = n; time.sleep(a.pause)
+            os.close(fd)
+        ts = [threading.Thread(target=run, args=(m, k, i)) for i in range(a.threads) for k, m in enumerate(mounts)]
+        for t in ts: t.start()
+        if a.dump_at and a.out:
+            time.sleep(max(0, t0 + a.dump_at - time.time()))
+            Path(a.out).mkdir(parents=True, exist_ok=True)
+            for k, m in enumerate(mounts):
+                o = subprocess.run(['gdb', '-p', str(m.p.pid), '-batch', '-ex', 'thread apply all bt 14'], capture_output=True, text=True).stdout
+                (Path(a.out) / f'stacks-{k}.txt').write_text(o)
+        for t in ts: t.join()
+        total = sum(done.values()); c1 = commit(c)
+        ab = sum(m.text().count('append-abandon ino=') + m.text().count('opid-append-flag: abandon') for m in mounts)
+        pr = sum(m.text().count('opid-append-flag: probe') for m in mounts)
+        print(f'k137: Raft entries +{c1 - c0} ({(c1 - c0) / max(total, 1):.1f} per record); abandons {ab} ({ab / max(total, 1):.2f} per record); probes {pr}', flush=True)
+        print(f'k137: records {total}; per thread min/max {min(done.values(), default=0)}/{max(done.values(), default=0)}; slow calls (>2 s) {len(slow)} longest call {longest[0]:.1f} s first {slow[:4]}', flush=True)
+        bad = [] if fails else check(mounts, done, a.files)
+        print('k137: data check (every record exactly once in every file, read from every mount):', 'OK' if not bad else bad[:6], flush=True)
+        print('k137: failed calls (mount, thread, records before, errno, at s, call s):', fails[:12], flush=True)
+        print('k137: VERDICT', 'FAIL %d of %d threads' % (len(fails), a.threads * a.mounts) if fails
+              else 'FAIL data' if bad else 'PASS', flush=True)
+    finally:
+        for m in mounts:
+            try: os.kill(m.p.pid, signal.SIGCONT)
+            except OSError: pass
+        keep = Path(os.environ.get('K137_KEEP', '/nonexistent'))
+        if keep.is_dir():
+            for i in (1, 2, 3):
+                try: (keep / f'n{i}.log').write_text(c.log(i)[-400000:])
+                except Exception as x: print('keep', x)
+            for m in mounts:
+                try: (keep / f'{m.path.name}.log').write_text(m.text()[-300000:])
+                except Exception as x: print('keep', x)
+        for m in mounts: m.close()
+        c.stop_all()
+        import shutil
+        shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    main()

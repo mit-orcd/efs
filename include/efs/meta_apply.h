@@ -1426,6 +1426,12 @@ int efs_meta_finish_append_fenced(struct efs_kv *, efs_ino_t, uint64_t generatio
 int efs_meta_abandon_append(struct efs_kv *, efs_ino_t, uint64_t len,
     const struct efs_opid_req *q, const struct efs_txid *,
     const struct efs_meta_append_ops *, void *ctx, unsigned *retired);
+/* K137 fence of a refused reserve: as the abandon, but an applied receipt of
+ * the same length is left alone and reported (*retired = 2) so the caller can
+ * replay the identity and learn the offset; no hole is made. */
+int efs_meta_fence_append(struct efs_kv *, efs_ino_t, uint64_t len,
+    const struct efs_opid_req *q, const struct efs_txid *,
+    const struct efs_meta_append_ops *, void *ctx, unsigned *retired);
 /* Resolve OPEN reservations of (uuid, epoch) on this shard as FENCED_HOLE
  * (I23 / §7.3). Called from LEASE_DROP after the revocation barrier. */
 int efs_meta_apply_append_drop_session(struct efs_kv *kv, uint32_t shard,

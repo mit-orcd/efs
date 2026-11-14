@@ -1085,10 +1085,10 @@ int efs_meta_apply_append_complete_atomic(struct efs_kv *kv,efs_ino_t ino,uint64
  * images (owner session row, inode, receipt, reservation, cursor, lanes)
  * are one exact-image transaction; any concurrent change aborts it. */
 static int abandon_receipt(const uint8_t *cur,uint32_t cn,const struct efs_opid_req *q,
-    uint64_t len,uint8_t *out,uint32_t *on,uint64_t *offset,int *recorded)
+    uint64_t len,uint8_t *out,uint32_t *on,uint64_t *offset,int *recorded,int keep,int *kept)
 {
     struct efs_opid_reply rep={0};
-    *recorded=0;*offset=0;
+    *recorded=0;*offset=0;*kept=0;
     int rc=efs_opid_probe(cur,cn,&q->id,&rep);
     if(rc<0)return rc;
     if(rc==0) {
@@ -1103,6 +1103,9 @@ static int abandon_receipt(const uint8_t *cur,uint32_t cn,const struct efs_opid_
     if(rep.ino!=len)return EFS_ERR_INVAL;  /* different operation */
     if(rep.rc==EFS_ERR_STALE)return EFS_ERR_EXIST; /* already abandoned */
     if(rep.rc!=EFS_OK)return EFS_ERR_PROTO;
+    /* K137 fence of a refused reserve: an applied copy is the caller's own
+     * reservation. Keep it; the caller replays the identity and learns it. */
+    if(keep){*kept=1;return EFS_OK;}
     struct efs_opid_window w;
     rc=efs_opid_window_unpack(&w,cur,cn);
     if(rc!=EFS_OK)return rc;
@@ -1114,9 +1117,9 @@ static int abandon_receipt(const uint8_t *cur,uint32_t cn,const struct efs_opid_
     if(rc!=EFS_OK)return rc;
     *offset=rep.extra;*recorded=1;return EFS_OK;
 }
-int efs_meta_abandon_append(struct efs_kv *kv,efs_ino_t ino,uint64_t len,
+static int abandon_inner(struct efs_kv *kv,efs_ino_t ino,uint64_t len,
     const struct efs_opid_req *q,const struct efs_txid *tx,
-    const struct efs_meta_append_ops *ops,void *ctx,unsigned *retired)
+    const struct efs_meta_append_ops *ops,void *ctx,unsigned *retired,int keep)
 {
     if(retired)*retired=0;
     if(!kv || !ino || !len || !q || !efs_opid_req_valid(q) || !q->id.session_epoch ||
@@ -1151,9 +1154,10 @@ int efs_meta_abandon_append(struct efs_kv *kv,efs_ino_t ino,uint64_t len,
         rc=efs_kv_get(kv,rkey,rkl,cur,&cn);
         if(rc==EFS_ERR_NOT_FOUND){cn=0;rc=EFS_OK;}
     }
-    uint64_t offset=0;int recorded=0;
-    if(rc==EFS_OK)rc=abandon_receipt(cur,cn,q,len,next,&nn,&offset,&recorded);
+    uint64_t offset=0;int recorded=0,kept=0;
+    if(rc==EFS_OK)rc=abandon_receipt(cur,cn,q,len,next,&nn,&offset,&recorded,keep,&kept);
     if(rc==EFS_ERR_EXIST){finish_free(&c);return EFS_OK;} /* exact replay */
+    if(rc==EFS_OK && kept){finish_free(&c);*retired=2;return EFS_OK;} /* applied, kept */
     if(rc==EFS_OK && recorded) {
         uint8_t key[EFS_KV_KEY_MAX],value[48];uint32_t kl=0,vl=sizeof(value);
         rc=efs_kv_key_append_rsv(shard,ino,row.generation,offset,key,&kl);
@@ -1187,4 +1191,17 @@ int efs_meta_abandon_append(struct efs_kv *kv,efs_ino_t ino,uint64_t len,
     finish_free(&c);
     if(rc!=EFS_OK)*retired=0;
     return rc;
+}
+int efs_meta_abandon_append(struct efs_kv *kv,efs_ino_t ino,uint64_t len,
+    const struct efs_opid_req *q,const struct efs_txid *tx,
+    const struct efs_meta_append_ops *ops,void *ctx,unsigned *retired)
+{
+    return abandon_inner(kv,ino,len,q,tx,ops,ctx,retired,0);
+}
+/* K137 fence: as the abandon, but an applied reservation is kept (retired=2). */
+int efs_meta_fence_append(struct efs_kv *kv,efs_ino_t ino,uint64_t len,
+    const struct efs_opid_req *q,const struct efs_txid *tx,
+    const struct efs_meta_append_ops *ops,void *ctx,unsigned *retired)
+{
+    return abandon_inner(kv,ino,len,q,tx,ops,ctx,retired,1);
 }
