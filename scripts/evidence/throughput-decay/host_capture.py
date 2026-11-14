@@ -13,7 +13,9 @@ commands = [ ['date', '-u'], ['uname', '-a'], ['lscpu'], ['uptime'],
     ['ps', '-eo', 'user,pid,ppid,etimes,pcpu,pmem,args', '--sort=-pcpu'],
     ['findmnt'], ['ss', '-lntup'], ['df', '-hT'], ['free', '-m'] ]
 paths = ['/proc/stat', '/proc/diskstats', '/proc/meminfo', '/proc/vmstat',
-         '/proc/pressure/cpu', '/proc/pressure/io', '/proc/pressure/memory']
+         '/proc/pressure/cpu', '/proc/pressure/io', '/proc/pressure/memory',
+         '/sys/fs/xfs/dm-2/stats/stats', '/sys/fs/xfs/dm-2/log/log_head_lsn',
+         '/sys/fs/xfs/dm-2/log/log_tail_lsn', '/sys/fs/xfs/sda/stats/stats']
 for sample in range(a.count):
     started = time.monotonic()
     print(json.dumps(dict(sample=sample, monotonic=started, unix=time.time())), flush=True)
