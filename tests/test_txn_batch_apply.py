@@ -34,6 +34,7 @@ code = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define APPLY_LOG(...) ((void)0)
 #define HOST_RETIRE_LEN 29u
 #define HOST_DECIDE_MAX (23u + 4u * EFS_TXN_MAX_PART)
 struct efs_raft_host {struct efs_kv *kv;};
