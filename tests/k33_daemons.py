@@ -499,13 +499,16 @@ def fragments(store):
 
 
 def kv_digest(c, i, group, kind=None, after=''):
-    """efs-mgmt kvdigest on member i: None when the member does not host the group, else
-    dict(applied, commit, keys, kinds={kind: (count, digest)}, listed=[(keyhex, vhash)], more)."""
+    """efs-mgmt kvdigest on member i: None when the member does not host the group (the server says so:
+    rc NOT_FOUND), else dict(applied, commit, keys, kinds={kind: (count, digest)}, listed=[(keyhex, vhash)], more).
+    Raises when the member does not answer, or refuses (a row the digest cannot cover)."""
     args = ['kvdigest', c.ep(i), str(group)] + ([] if kind is None else [str(kind)] + ([after] if after else []))
     rc, out = mgmt(c.env, *args)
     m = re.search(r'kvdigest group=\d+ applied=(\d+) commit=(\d+) keys=(\d+)', out)
-    if rc or not m:
+    if rc and 'not hosted' in out:
         return None
+    if rc or not m:
+        raise RuntimeError(f'member {i} gave no digest for group {group}: {out.strip()[-300:]}')
     return dict(applied=int(m.group(1)), commit=int(m.group(2)), keys=int(m.group(3)),
                 kinds={int(k): (int(n), d) for k, n, d in re.findall(r'^kind (\d+) count=(\d+) digest=(\w+)$', out, re.M)},
                 listed=re.findall(r'^key (\w+) (\w+)$', out, re.M), more='\nmore' in out)
@@ -521,6 +524,8 @@ def digest_verdict(ds):
     ref = next(iter(ds.values()))['kinds']
     bad = sorted(k for d in ds.values() for k in set(d['kinds']) | set(ref)
                  if d['kinds'].get(k) != ref.get(k))
+    if not bad and len({d['keys'] for d in ds.values()}) > 1:
+        return 'differ', ['keys total']
     return ('differ', sorted(set(bad))) if bad else ('same', None)
 
 
@@ -559,20 +564,29 @@ def first_differing_keys(c, nodes, group, kinds, limit=3):
 def assert_replicas_identical(c, nodes=None, groups=(0, 2), timeout=60):
     """K136 detector: after the writers stopped, wait until every member that hosts a group reads the same
     applied index (the same log prefix, so the digests compare), then require
-    equal key-space digests. On a difference raise with the kinds and the first differing keys."""
+    equal key-space digests. On a difference raise with the kinds and the first differing keys.
+    A member that hosts the group and does not answer is a failure at the deadline, never left out of the
+    comparison; so is a group fewer than two members host. Each pass is one RPC per member, which paces it."""
     nodes = nodes or sorted(c.ports)
     for group in groups:
-        end, last, why = time.time() + timeout * SLOW, None, ''
+        end, why = time.time() + timeout * SLOW, ''
         while True:
-            ds = {i: d for i in nodes if (d := kv_digest(c, i, group))}
-            verdict, info = digest_verdict(ds)
+            ds, dead = {}, {}
+            for i in nodes:
+                try:
+                    d = kv_digest(c, i, group)
+                except (RuntimeError, subprocess.TimeoutExpired) as e:
+                    dead[i] = str(e)
+                    continue
+                if d:
+                    ds[i] = d
+            verdict, info = digest_verdict(ds) if not dead else ('wait', f'no answer from {sorted(dead)}: {dead}')
             if verdict == 'same':
                 break
             if verdict == 'differ':   # equal applied index = the same log prefix, so the digests are comparable
-                keys = first_differing_keys(c, sorted(ds), group, info)
+                keys = first_differing_keys(c, sorted(ds), group, [k for k in info if isinstance(k, int)])
                 raise AssertionError(f'group {group}: replicas differ at applied '
                                      f'{ {i: d["applied"] for i, d in ds.items()} } in kinds {info}\n' + '\n'.join(keys))
             why = info
             if time.time() > end:
                 raise AssertionError(f'group {group}: members never settled at one applied index ({why})')
-            time.sleep(0.2)

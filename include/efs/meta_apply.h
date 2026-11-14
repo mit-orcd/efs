@@ -841,6 +841,13 @@ struct efs_meta_utimens {
     /* Nonzero: this apply is the other group's lanes only (the inode
      * row is not in this KV). */
     uint64_t lane_bits;
+    /* K136: the Raft group this entry is applied in. With group_set the apply
+     * touches only rows of that group (lanes of the other group belong to
+     * the lane_bits entry proposed there, and a lane_bits entry never reads
+     * the inode row), so every member computes the same writes from the
+     * entry and its own group. Unset: the single-KV unit tests. */
+    uint8_t group_set;
+    uint8_t group;
 };
 
 int efs_meta_apply_utimens(struct efs_kv *kv, efs_ino_t ino, uint64_t now,

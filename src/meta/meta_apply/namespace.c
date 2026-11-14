@@ -225,7 +225,12 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
      * here makes the client retry after the rename resolves, and the
      * retry finds the name gone → ENOENT, which is the right answer. */
     rc = efs_txn_key_busy(kv, k_loc, kl);
-    if (rc == EFS_OK && !(kh == kl && memcmp(k_hash, k_loc, kl) == 0))
+    /* K136: in a LOCAL directory the hashed key lives in a shard of the
+     * other group, which this entry's log does not order. A migration of
+     * the name holds its intent on k_loc as well, so k_loc is the whole
+     * probe there; HASHED and SPLITTING keep k_hash in this group. */
+    if (rc == EFS_OK && prow.layout != EFS_META_LAYOUT_LOCAL &&
+        !(kh == kl && memcmp(k_hash, k_loc, kl) == 0))
         rc = efs_txn_key_busy(kv, k_hash, kh);
     if (rc != EFS_OK)
         return rc;

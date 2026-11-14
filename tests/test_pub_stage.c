@@ -785,6 +785,72 @@ static void test_two_kvs_decide_positions(void)
     }
 }
 
+/* K136: the leader's hint. It names the stage owner only when the coordinator answers ABORT for it:
+ * UNDECIDED, COMMIT, a failing coordinator, the proposer's own stage and an empty chunk give zeros. */
+static int hint_of(const struct fixture *f, const struct efs_txid *self, struct coord_ctx *cc,
+                   const struct efs_meta_pub *p, uint8_t out[16])
+{
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t kl = 0;
+    uint8_t lane = (uint8_t)(p->chunk_index % EFS_META_LANES);
+
+    CHECK(efs_kv_key_chunk(efs_kv_lane_shard(p->ino, lane), p->ino, p->inode_gen, lane,
+                           p->chunk_index, key, &kl) == EFS_OK, "chunk key");
+    return efs_meta_pub_stage_abort_hint(f->kv, key, kl, self, coord_fn, cc, out);
+}
+
+static void test_stage_abort_hint(void)
+{
+    static const uint8_t zero[16];
+    struct fixture f;
+    struct efs_txid t, other;
+    struct efs_txn_parts parts;
+    struct efs_meta_pub p0, p1;
+    struct coord_ctx cc;
+    uint8_t out[16];
+
+    setup(&f);
+    cc.kv = f.kv;
+    cc.fail = 0;
+    mint(&t, 7);
+    mint(&other, 8);
+    parts = parts_for(&f, &t);
+    p0 = pub_of(&f, 0, 0xA0, 0xC0);
+    p1 = pub_of(&f, 1, 0xB0, 0xC2);
+    memset(out, 0xEE, sizeof(out));
+    CHECK(hint_of(&f, &other, &cc, &p0, out) == EFS_OK && !memcmp(out, zero, 16), "no stage: no hint");
+    CHECK(prep_chunk(&f, &t, &parts, &p0) == EFS_OK && prep_chunk(&f, &t, &parts, &p1) == EFS_OK, "stage");
+    memset(out, 0xEE, sizeof(out));
+    CHECK(hint_of(&f, &other, &cc, &p0, out) == EFS_OK && !memcmp(out, zero, 16), "UNDECIDED: no hint");
+    CHECK(hint_of(&f, &t, &cc, &p0, out) == EFS_OK && !memcmp(out, zero, 16), "self as owner: no hint");
+    CHECK(efs_txn_decide_parts(f.kv, f.ish, &t, &parts, EFS_TXN_COMMIT) == EFS_OK, "decide commit");
+    memset(out, 0xEE, sizeof(out));
+    CHECK(hint_of(&f, &other, &cc, &p0, out) == EFS_OK && !memcmp(out, zero, 16),
+          "COMMIT: no hint (a hint on a committed owner would reap a live stage)");
+    efs_kv_mem_free(f.kv);
+
+    setup(&f);
+    cc.kv = f.kv;
+    parts = parts_for(&f, &t);
+    p0 = pub_of(&f, 0, 0xA0, 0xC0);
+    CHECK(prep_chunk(&f, &t, &parts, &p0) == EFS_OK &&
+          efs_txn_decide_parts(f.kv, f.ish, &t, &parts, EFS_TXN_ABORT) == EFS_OK, "stage, decide abort");
+    memset(out, 0, sizeof(out));
+    CHECK(hint_of(&f, &other, &cc, &p0, out) == EFS_OK && !memcmp(out, t.bytes, 16),
+          "ABORT: the hint names the owner");
+    memset(out, 0xEE, sizeof(out));
+    CHECK(hint_of(&f, &t, &cc, &p0, out) == EFS_OK && !memcmp(out, zero, 16),
+          "ABORT but the owner is the proposer itself: no hint");
+    cc.fail = 1;
+    memset(out, 0xEE, sizeof(out));
+    CHECK(hint_of(&f, &other, &cc, &p0, out) == EFS_OK && !memcmp(out, zero, 16),
+          "coordinator error: no hint, no failure (BUSY stands)");
+    cc.fail = 0;
+    CHECK(efs_meta_pub_stage_abort_hint(NULL, NULL, 0, &other, coord_fn, &cc, out) == EFS_ERR_INVAL,
+          "bad arguments");
+    efs_kv_mem_free(f.kv);
+}
+
 int main(void)
 {
     test_encoding();
@@ -792,6 +858,7 @@ int main(void)
     test_abort_and_refusals();
     test_reap_aborted_on_contact();
     test_two_kvs_decide_positions();
+    test_stage_abort_hint();
     test_unknown_decision();
     test_k122_late_prepare();
     test_reason_reset();

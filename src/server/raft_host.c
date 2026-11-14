@@ -18,6 +18,7 @@
 #include "efs/kv.h"
 #include "efs/kv_lsm.h"
 #include "efs/kv_snap.h"
+#include "../kv/kv_order.h"
 #include "efs/meta_apply.h"
 #include "efs/pack_mapping.h"
 #include "efs/query_filters.h"
@@ -113,7 +114,6 @@ static int pack_lease_cmd(uint8_t *out, uint32_t *len, int open, efs_ino_t ino,
  * expect_epoch:8 expect_base_size:8 size:8 mtime_ns:8 opid:36. Exactly
  * this length; any other TRUNCATE is refused. */
 #define HOST_TRUNC_LAZY_LEN 86u
-#define HOST_APPEND_RSV_LEGACY_LEN 45
 #define HOST_APPEND_RSV_LEN 53
 /* PUBLISH: +8 inode_gen +8 mtime_gen +1 flags (bit0: lane_local — applied
  * on the lane's group, whose KV has no inode row; see meta_apply.h). */
@@ -586,7 +586,7 @@ struct efs_raft_host {
     /* I16: directory RPCs answered from the op-id window (a client retry
      * of an op that had already committed). Handler threads, atomic. */
     uint64_t obs_opid_replay;
-    /* Set by apply_append_rsv_cmd; host_apply copies it into the ring. */
+    /* Set by apply_append_atomic_cmd; host_apply copies it into the ring. */
     uint64_t apply_extra;
 };
 
@@ -1888,7 +1888,7 @@ static int apply_xattr_cmd(struct efs_raft_host *h, const uint8_t *cmd,
 
 /* UTIMENS apply. The inode copy checks the session bytes (K5). */
 static int apply_utimens_cmd(struct efs_raft_host *h, const uint8_t *cmd,
-                             uint32_t clen, uint64_t index)
+                             uint32_t clen, uint64_t index, uint8_t group)
 {
     struct efs_meta_utimens u;
     efs_ino_t ino;
@@ -1906,6 +1906,8 @@ static int apply_utimens_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     u.atime = rd64be(cmd + 37);
     u.mtime_gen = rd64be(cmd + 45);
     u.lane_bits = rd64be(cmd + 53);
+    u.group_set = 1;
+    u.group = group;
     rc = u.lane_bits ? EFS_OK :
          efs_session_accept(h->kv, efs_kv_inode_shard(ino), cmd + 73,
                             rd32be(cmd + 73 + EFS_OPID_UUID_LEN));
@@ -2093,17 +2095,6 @@ static int apply_bootstrap_lane_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         efs_telemetry_log(0, "raft-host: apply bootstrap-lane rc=%d index=%llu ino=%llu lane=%u\n",
                 rc, (unsigned long long)index, (unsigned long long)ino, (unsigned)cmd[17]);
     return rc;
-}
-
-/* Pump-safe: apply already holds the committed KV. Must not ReadIndex. */
-static int host_apply_coord(void *user, const struct efs_txid *t,
-                            uint32_t coord_shard, int *dec)
-{
-    struct efs_raft_host *h = user;
-
-    if (!h || !h->kv || !t || !dec)
-        return EFS_ERR_IO;
-    return efs_txn_decision_get(h->kv, coord_shard, t, dec);
 }
 
 /* An unhosted reaper asks the lane leader to select one immutable batch.
@@ -2564,45 +2555,6 @@ static int apply_append_atomic_cmd(struct efs_raft_host *h,const uint8_t *cmd,
     if(rc==EFS_OK)rc=efs_meta_apply_append_atomic(h->kv,p,&q);
     h->apply_extra=rc==EFS_OK?p->offset:0;
     free(p);return rc;
-}
-
-static int apply_append_rsv_cmd(struct efs_raft_host *h, const uint8_t *cmd,
-                                uint32_t clen, uint64_t index)
-{
-    struct efs_opid op;
-    efs_ino_t ino;
-    uint64_t len, off = 0;
-    int rc;
-
-    if (clen != HOST_APPEND_RSV_LEGACY_LEN && clen != HOST_APPEND_RSV_LEN)
-        return EFS_ERR_UNSUPPORTED;
-    ino = rd64be(cmd + 1);
-    len = rd64be(cmd + 9);
-    memset(&op, 0, sizeof(op));
-    memcpy(op.client_uuid, cmd + 17, EFS_OPID_UUID_LEN);
-    op.session_epoch = rd32be(cmd + 33);
-    op.seq = rd64be(cmd + 37);
-    if (clen == HOST_APPEND_RSV_LEN) {
-        struct efs_opid_req q = {.id = op, .ack = rd64be(cmd + 45)};
-        rc = efs_meta_apply_append_reserve_durable(h->kv, ino, len, &q,
-                                                   host_apply_coord, h, &off);
-    } else {
-        rc = efs_meta_apply_append_reserve(h->kv, ino, len, &op,
-                                           host_apply_coord, h, &off);
-    }
-    /* Verdict + reserved eof ride the apply-result ring. Swallowing BUSY
-     * as OK made host_wait_applied succeed and the handler reply the live
-     * watermark — two clients then both wrote at wm-len. */
-    h->apply_extra = (rc == EFS_OK) ? off : 0;
-    if (rc != EFS_OK && rc != EFS_ERR_INVAL && rc != EFS_ERR_BUSY) {
-        efs_telemetry_log(0, "raft-host: apply append-rsv rc=%d index=%llu ino=%llu\n",
-                rc, (unsigned long long)index, (unsigned long long)ino);
-    } else if (rc == EFS_OK) {
-        APPLY_LOG("raft-host: applied append-rsv index=%llu ino=%llu off=%llu\n",
-                (unsigned long long)index, (unsigned long long)ino,
-                (unsigned long long)off);
-    }
-    return rc;
 }
 
 static int apply_append_catchup_cmd(struct efs_raft_host *h,const uint8_t *cmd,
@@ -4468,7 +4420,7 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
     if (cmd[0] == EFS_MD_CMD_XATTR)
         return apply_xattr_cmd(h, cmd, clen, index);
     if (cmd[0] == EFS_MD_CMD_UTIMENS)
-        return apply_utimens_cmd(h, cmd, clen, index);
+        return apply_utimens_cmd(h, cmd, clen, index, group);
     if (cmd[0] == EFS_MD_CMD_TRUNCATE)
         return apply_truncate_lazy_cmd(h, cmd, clen, index, group);
     if (cmd[0] == EFS_MD_CMD_ACTIVATE_LANE)
@@ -4490,8 +4442,11 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
     }
     if (cmd[0] == EFS_MD_CMD_APPEND_ATOMIC)
         return apply_append_atomic_cmd(h,cmd,clen,group);
+    /* K136: no member proposes APPEND_RSV (only the simulator does). Its
+     * apply read every active lane and decision row of both groups from the
+     * local KV, so members could answer with different offsets. Refused. */
     if (cmd[0] == EFS_MD_CMD_APPEND_RSV)
-        return apply_append_rsv_cmd(h, cmd, clen, index);
+        return EFS_ERR_UNSUPPORTED;
     if (cmd[0] == EFS_MD_CMD_DIR)
         return apply_dir_cmd(h, cmd, clen, index);
     if (cmd[0] == EFS_MD_CMD_SESSION)
@@ -6933,13 +6888,12 @@ static void stat_to_inode(const struct efs_meta_stat *st, struct efs_inode *ino)
 static void host_stage_hint_one(struct efs_raft_host *h, uint8_t *cmd, uint32_t clen)
 {
     struct efs_txid t;
-    uint32_t off, klen, shard_n;
+    uint32_t off, klen;
 
     if (clen < 19 || cmd[0] != EFS_MD_CMD_PREPARE || cmd[1] != EFS_TXN_PUBLISH || !cmd[18] ||
         cmd[18] > EFS_TXN_MAX_PART)
         return;
     off = 19u + 4u * cmd[18];
-    shard_n = off;
     if (clen < off + 2u)
         return;
     klen = ((uint32_t)cmd[off] << 8) | cmd[off + 1];
@@ -6947,7 +6901,6 @@ static void host_stage_hint_one(struct efs_raft_host *h, uint8_t *cmd, uint32_t 
     if (klen < 3 || klen > EFS_KV_KEY_MAX || clen < off + klen ||
         cmd[off + 2] != EFS_KV_KIND_CHUNK || clen - (off + klen) != EFS_PUB_STAGE_PREPARE_LEN)
         return;
-    (void)shard_n;
     memcpy(t.bytes, cmd + 2, 16);
     (void)efs_meta_pub_stage_abort_hint(h->kv, cmd + off, klen, &t, host_txn_coord, h,
                                         cmd + off + klen + EFS_PUB_STAGE_LEN);
@@ -6963,6 +6916,18 @@ static int host_propose_hinted(struct efs_raft_host *h, uint8_t group,
     if (clen && h->kv && (cmd[0] == EFS_MD_CMD_PREPARE ||
                           (cmd[0] == EFS_MD_CMD_TXN_BATCH && clen > 1 && cmd[1] == EFS_MD_CMD_PREPARE)) &&
         clen >= EFS_PUB_STAGE_PREPARE_LEN) {
+        int leader;
+
+        /* Only the group's leader fills the trailer, and only for an entry
+         * host_propose_impl does not refuse: a follower's ReadIndex would be
+         * repeated by the leader the entry is forwarded to. */
+        if (host_tag_refused(group, cmd, clen) || host_group_incompatible(h, group))
+            return host_propose_impl(h, group, cmd, clen, idx, term, leader_hint, local_only);
+        pthread_mutex_lock(&h->mu);
+        leader = group_raft(h, group) && efs_raft_role(group_raft(h, group)) == EFS_RAFT_LEADER;
+        pthread_mutex_unlock(&h->mu);
+        if (!leader)
+            return host_propose_impl(h, group, cmd, clen, idx, term, leader_hint, local_only);
         cp = malloc(clen);
         if (!cp)
             return EFS_ERR_NOMEM;
@@ -16119,24 +16084,26 @@ static int kvd_cb(void *user, const uint8_t *key, uint32_t klen, const uint8_t *
 {
     struct kvd_scan *s = user;
     struct efs_msg_kv_digest_reply *o = s->out;
-    /* The apply cursors (ff ff "raft" group) are each member's own bookkeeping, not replicated rows. */
-    if (klen < 3 || klen > EFS_KV_DIGEST_KEY_MAX || (key[0] == 0xff && key[1] == 0xff) ||
-        efs_raft_shard_group(key[1]) != s->group)
+    /* Node-local rows (the apply cursors, shard 0xffff) and the other group's rows are not this group's state. */
+    if (!kv_key_in_group(key, klen, s->group))
         return 0;
+    /* A row the digest cannot cover is a refusal, never a silent skip. */
+    if (klen < 3 || klen > EFS_KV_DIGEST_KEY_MAX)
+        return EFS_ERR_PROTO;
     uint64_t vh = kvd_fnv(14695981039346656037ull, val, vlen);
     uint64_t kh = kvd_mix(kvd_fnv(vh, key, klen));
     struct efs_kv_digest_kind *k = NULL;
     o->keys++;
     for (uint32_t i = 0; i < o->nkinds; i++)
         if (o->kinds[i].kind == key[2]) { k = &o->kinds[i]; break; }
-    if (!k && o->nkinds < EFS_KV_DIGEST_KINDS) {
+    if (!k) {
+        if (o->nkinds >= EFS_KV_DIGEST_KINDS)
+            return EFS_ERR_PROTO; /* a 65th kind would be left out of the comparison */
         k = &o->kinds[o->nkinds++];
         k->kind = key[2];
     }
-    if (k) {
-        k->count++;
-        k->digest += kh;
-    }
+    k->count++;
+    k->digest += kh;
     if (s->req->kind == key[2] &&
         (!s->req->after_len || kvd_key_cmp(key, klen, s->req->after, s->req->after_len) > 0)) {
         /* keep the EFS_KV_DIGEST_KEYS smallest keys after the cursor, sorted */
@@ -16175,8 +16142,7 @@ void server_raft_host_kv_digest(const struct efs_msg_kv_digest *req, struct efs_
             out->commit = efs_raft_commit(h->g[i].r);
             found = 1;
         }
-    if (found)
-        out->rc = efs_kv_scan(h->kv, kvd_cb, &s);
+    out->rc = found ? efs_kv_scan(h->kv, kvd_cb, &s) : EFS_ERR_NOT_FOUND; /* NOT_FOUND: the group is not hosted here */
     pthread_mutex_unlock(&h->mu);
     out->group = req->group;
 }
