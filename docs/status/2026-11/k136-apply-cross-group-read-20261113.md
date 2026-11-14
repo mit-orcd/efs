@@ -459,18 +459,20 @@ Tested tree: head `4a2ea7b07` (v1) against devel `416254f86` plus this branch's 
 
 - `make test` on v1 (amd): rc=0. `python3 tests/test_make_test_recipe.py`: PASS (Mac).
 - Detector-wired gates on v1 (intel2), K43, K122 late, K122 same-chunk, K38 pressure, K38 protection, 5 runs each, 4 at once: 25 of 25 rc=0, PASS, "replicas identical" (default arguments).
-- `tests/test_k136_replica_digest.py`, 3 at once on v1: PASS 3/3; intel2 loop 12 of 12 under 4-way concurrency.
+- `tests/test_k136_replica_digest.py`, 3 at once on v1: PASS 3/3.
 - Reproducers: site 1 fails 4/4 on devel+hook; on the branch it still fails 4/4 because of site 4, and passes 4/4 with the lane stamp neutralised on a scratch tree (devel plus the same stub fails 4/4). Site 3 unit test fails on devel (2 FAILs) and passes on v1. Site 2 has no live reproducer (only the simulator proposes the tag).
 - Mutants: 8 of 8 killed (the two utimens ones above, unlink/rmdir probing the foreign group, hint reap ignoring the owner, hint without the abort check, hint reap always busy, APPEND_RSV apply restored).
-- Throughput, `replica_digest 240 30` alone, acknowledged writes summed over the 4 writers (v0 / v1): order v0 then v1: 20031/16991, 16525/13987, 10855/13517; order v1 then v0: 24418 vs 18524, 10188 vs 8809 (v1 first in each). Whichever tree runs second is lower in 4 of 5 pairs, so host drift dominates; the sums are v0 74744 and v1 79101. No evidence v1 is slower, but the noise is larger than any effect this change could have.
+- Throughput, `replica_digest 240 30` alone, acknowledged writes summed over the 4 writers (v0 / v1): order v0 then v1: 20031/16991, 16525/13987, 10855/13517; order v1 then v0: 24418 vs 18524, 10188 vs 8809 (v1 first in each). amd was loaded (load average 11 to 15, another session's mounts running). The count falls with position in the script for both trees, so the position predicts the number better than the tree does; sums v0 74744, v1 79101. **Not established**: v1 is lower in 2 of the 3 prescribed pairs; whether the role check under `h->mu` in `host_propose_hinted` costs anything was not isolated.
 - ASan: VERDICT PASS (79 run, 0 failed). TSan: VERDICT PASS (64 run, 0 failed).
 - Mac: graph rebuild, `tests/test_code_graph.py`, `make docs-check` rc=0.
 
 ### Not verified
 
+- **Throughput "not lower than devel" is not established** (see above).
 - Sites 2 and 3 have no live devel reproducer (site 2 cannot be proposed outside the simulator; site 3 found by reading plus the unit test).
 - Site 4 is not fixed, and the site-1 devel/fix live comparison needs the scratch stub; K136 stays open. Truncate and append resolve/close-drain still fence both groups.
 - No live mutant for "hint dropped on the leader fill"; the hint-forwarding path was checked by reading.
 - Gate tests ran with default arguments, not the Makefile argument variants.
 - The `kvdigest` timeout fix is unobserved on a large KV; the S2 preparer enumeration was by reading.
-- Throughput is order-confounded (see above).
+
+Reproduction (scripts in `scripts/evidence/hd/`): v1 = `git archive 4a2ea7b07` into `~/efs-taskHD/v1`; v0 = `git archive 416254f86` plus this branch's `tests/` and `python3 hd_hook.py <src/server/raft_host.c>` (adds only the `EFS_FAULT_GROUP_APPLY_FILE` hook). `hd_run.sh TREE NAME N SCRIPT ARGS` runs one test N at once and logs under `~/efs-artifacts/`; `hd_gate.sh` runs the five gate tests 5 times 4 at once; `hd_pairs.sh` and `hd_pairs2.sh` are the throughput orders; `hd_san.sh` runs `tests/sanitizer_check.sh` ASan then TSan. The site-4 stub (scratch tree only) replaces `ln.mtime_gen = dir->mtime_gen;` in `src/meta/meta_apply/rows.c` by the lane's own stamp; its exact patch was not kept. Mutants were run on a copy of v1 (`v2`), edited one line each; the source diff between `4a2ea7b07` and the final head is empty (docs, ledger and graph only). Raw run trees of the sanitizer builds were pruned from the evidence directory (`PRUNED.txt`); logs and SHA256SUMS kept on amd and intel2 in `~/efs-artifacts/taskHD-20261114/`.
