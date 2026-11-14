@@ -6,7 +6,7 @@
 
 - [Wave 96 merge](ledger/20261113-027-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `5add148bc`)**
 - [Wave 95 merge](ledger/20261113-026-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `9f8ed6ff0`)**
-- [K137 shared append stall: fix built](ledger/20261113-023-k137-fix.md): **fix built on `claude/task-gh-k137` (round 2 after the independent review), not merged, not pushed (Nov 14)**
+- [K137 shared append stall: fix built](ledger/20261113-023-k137-fix.md): **fix built on `claude/task-gh-k137` (round 3 after the independent review of `6a797a613`), not merged, not pushed (Nov 14)**
 - [K136: detector and the S1 fix](ledger/20261113-022-k136-detector-and-s1-fix.md): **Nov 13 (Task GB): detector and S1 fix built on `claude/task-gb-k136`, PASS on amd; not merged, not pushed**
 - [K137 shared append stall: cause found](ledger/20261113-021-k137-shared-append-stall.md): **cause found and confirmed by experiment, not fixed, not a regression (Nov 13)**
 - [K136: an apply of one Raft group reads rows of the other group](ledger/20261113-020-k136-apply-cross-group-read.md): **Nov 13 (Task GB): FAIL, found and reproduced on unmodified devel `13d2c6714`; audit and fix designs, no fix**

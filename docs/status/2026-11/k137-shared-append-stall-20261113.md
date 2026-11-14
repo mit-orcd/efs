@@ -1,4 +1,4 @@
-**Current state (Nov 13, UTC): cause found and confirmed by experiment; fix built on `claude/task-gh-k137` (round 2, sections e and f), not merged, not pushed.** Two healthy mounts that append to shared files stall because a mount's append that waits behind the other mount's OPEN reservation row keeps its operation identity for the whole wait (up to 25.7 s), and the identity window of a mount is 16 positions wide: while the oldest identity is held, the mount can issue 15 more and then every append, create, unlink, rename, setattr, link and open-acquire of that mount waits. The writers that own the rows the other mount waits for are among those waiters, so each mount's waiting appends hold up the other's. A copy of devel that releases the identity during the wait passes 13 of 13 runs (23 to 180 records per thread against 2 to 3). Not a regression: 7 trees from Nov 1 to devel fail 5 of 5.
+**Current state (Nov 14, UTC): cause found and confirmed by experiment; fix built on `claude/task-gh-k137` (round 3, sections e and f), not merged, not pushed.** Two healthy mounts that append to shared files stall because a mount's append that waits behind the other mount's OPEN reservation row keeps its operation identity for the whole wait (up to 25.7 s), and the identity window of a mount is 16 positions wide: while the oldest identity is held, the mount can issue 15 more and then every append, create, unlink, rename, setattr, link and open-acquire of that mount waits. The writers that own the rows the other mount waits for are among those waiters, so each mount's waiting appends hold up the other's. A copy of devel that releases the identity during the wait passes 13 of 13 runs (23 to 180 records per thread against 2 to 3). Not a regression: 7 trees from Nov 1 to devel fail 5 of 5.
 
 # K137: two mounts appending to shared files stall (diagnosis)
 
@@ -130,7 +130,82 @@ Round 1 (head `970e78a45`) fenced the identity with an abandon on every foreign-
 
 Tests: the unit tests of `test_append_reserve_budget.py` (probe count, one abandon, slot not held while waiting, real return value of `append_abandon_identity`, the bounded clamp), `test_append_transaction` (probe writes nothing and does not touch a receipt; the copies in 3, 4 and 6), the randomized model of `test_append_interleave` following the client (fence, new identity, late copy), and the live gate.
 
-## f. Fix results (round 2: intel2 for the shapes and the hold, amd for the verification list; fix `0ca47d41e` against devel `9f8ed6ff0`)
+## f. Fix results
+
+### Round 3 (amd; fix = this branch, devel `416254f86`, round 2 head `6a797a613`)
+
+**Purpose and verdict.** Close review B1 and N2 to N8 of the independent review of `6a797a613` (K137, no K row). Verdict: **PASS for the measured shapes, gates and mutants listed here; not merged, not pushed**; gaps are in Not verified. Environment: amd (AMD Ryzen AI MAX+ 395, 32 CPUs, 119 GB, Linux; idle at the start, no other test load), three loopback `efsd` members (every member hosts both groups), TCP, buffered I/O, no fault; binaries built from `git archive` copies of the three commits (`make -j8 efs-fuse efs-mgmt tests/faults/efsd`; the round 2 tree additionally has the one-line trace of flagged requests applied so that its abandons can be counted). The fix tree is the commit named in the ledger entry (`20261113-023`).
+
+**Foreign hold (`scripts/evidence/task-gh/k137_hold.py W F`).** Mount A appends one record to each of F files and is stopped (its reservations stay OPEN); each of W waiter mounts runs F threads, one append per file. Raft entries = commit index of groups 0 + 2 on member 1, before and after; abandons from the mount logs (`EFS_OPID_TRACE_VERBOSE=1`: requests sent, and the acknowledged ones). Two runs per row except the fix (three).
+
+| shape | tree | Raft entries | abandon requests (acknowledged) | probes | call to EIO | runs |
+| --- | --- | --- | --- | --- | --- | --- |
+| 8 mounts x 1 file (8 waiters) | devel | +126, +123 | 8, 8 (log lines) | 0 | 25.5 to 25.7 s | 2 |
+| 8 mounts x 1 file | `6a797a613` | +3,602, +3,717 | 732, 775 | 1,346, 1,383 | 25.6 to 25.7 s | 2 |
+| 8 mounts x 1 file | **fix** | **+128, +129, +133** | 9 (8), 8 (8), 8 (8) | 3,181, 3,176, 3,179 | 25.6 to 25.8 s | 3 |
+| 2 mounts x 7 files (14 waiters) | devel | +168, +166 | 14, 14 | 0 | 25.6 to 25.7 s | 2 |
+| 2 mounts x 7 files | `6a797a613` | +344, +10,117 | 43, 1,777 | 5,552, 3,946 | 25.7 to 25.9 s | 2 |
+| 2 mounts x 7 files | **fix** | **+176, +167, +187** | 17 (14), 14 (14), 14 (14) | 5,582 to 5,586 | 25.6 to 25.8 s | 3 |
+
+One acknowledged abandon per waiter in all six fix runs, and the Raft entries are devel's (the fix's extra entries over devel's are a handful, within the run to run range of devel's two runs: +123 to +126). The one run with 9 requests for 8 waiters is a request answered BUSY and sent again: waiters on the same inode fence in the same few milliseconds, their exact-image transactions guard the same inode row, the later one is refused with BUSY and the client repeats it (acknowledged count stays one per waiter; the gate allows at most one request more per other waiter and requires none while the waiters poll). The time to EIO is the 25.6 s budget as on devel, to the second decimal place of what `time.time()` shows. The first version of round 3 (probe outside the lock, but the probe replaced by a materialized read instead of capture) measured the same (8 mounts: +130, +128, +129) and was dropped: the extra requests I had put down to BUSY probes were these fence retries, and the review's trial (capture outside the lock) had the same effect.
+
+**Shapes (60 s, 4 KiB records, 50 ms pause; one run each; data checked: every record exactly once in every file from every mount).** Load at start 0.8 to 7.6 (shared host, rising during the runs).
+
+| shape | tree | verdict | records | Raft entries per record | abandon requests per record | longest call |
+| --- | --- | --- | --- | --- | --- | --- |
+| 3x4x4 | devel | FAIL 8 of 12 threads (EIO) | 2,344 | 10.1 | 0.00 | 25.4 s |
+| 3x4x4 | `6a797a613` | PASS | 4,401 | 12.0 | 0.17 | 9.2 s |
+| 3x4x4 | **fix** | **PASS** | 4,418 | **11.5** | **0.09** | 7.3 s |
+| 6x4x4 | devel | FAIL 16 of 24 threads | 756 | 10.8 | 0.02 | 25.6 s |
+| 6x4x4 | `6a797a613` | PASS | 4,447 | 14.4 | 0.48 | 10.7 s |
+| 6x4x4 | **fix** | **PASS** | 4,486 | **12.4** | **0.17** | 17.7 s |
+
+The review measured `6a797a613` at 28.0 entries and 2.1 abandons per record on 6x4x4 (intel1, load up to 31) and 17.9 on 3x4x4; its trial fix gave 20.3 and 0.72 to 0.30. On this host the per-record cost of the fix is 14% (6x4x4) and 4% (3x4x4) below `6a797a613` and 15% and 14% above devel's, whose rows are failing runs (most threads stopped writing, so their entries per record say little). The abandons that remain are the fences of real FOREIGN_OPEN refusals while both mounts write.
+
+**Fairness is a known limit (N3, not fixed here).** The wait has no queue: a waiter that probes while the hold is clear can lose to another waiter's reserve and wait again until the 400-attempt bound. The review's table (intel1, `6a797a613` merged with devel, 60 s, pause 0.05, all PASS): longest call 5.7 to 7.1 s on 3x4x4, 8.6 and 12.4 s on 4x4x4, 7.6 s on 2x12x12, 18.1 s on 4x8x2, 17.2 s on 6x4x4 and **24.1 s on 8x4x2** (thread records 13 to 102) against the 25.6 s bound; this branch's own longest calls are 7.3 s (3x4x4) and 17.7 s (6x4x4). A row for it opens at merge.
+
+**Single-mount parity and 2x16x1 (alternating pairs, 15 s, `--pause 0`, records written; devel first in each pair).** devel 6,240, 6,324, 6,429, 6,417, 6,574, 6,546 (mean 6,422); fix 6,016, 6,164, 6,128, 6,563, 6,368, 6,407 (mean 6,274): 2.3% lower, 5 of 6 pairs lower, ranges overlap, not significant at n = 6. The host load rose from 7 to 24 during the run (the runs raise it themselves, and devel always ran first); the reversed-order pairs follow. The review measured on a quiet host: 2x16x1 822.8 devel against 823.6 fix, 1x4 755.4 against 749.6, 1x64 798.6 against 792.6 (records written, its tables). Reversed order (fix first in each pair): fix 6,050, 6,304, 5,910, 6,496, 6,187, 6,432 (mean 6,230); devel 6,107, 6,344, 6,588, 6,368, 6,272, 6,561 (mean 6,373): 2.2% lower, 5 of 6 pairs lower, ranges overlap. Both orders give about 2% lower under this load, so the order does not explain it; with n = 6 and overlapping ranges it is neither shown nor excluded as real, and the quiet-host parity of the review (equal) is not re-measured here.
+
+**Facts for the record (review).** Devel's 18 threads without a write result in the 48-waiter hold are opens failing EBUSY after 30 s; the round 2 driver had the open outside its `try` (fixed in `k137_hold.py`). The two 51 s calls are kernel queueing (slow calls = waiters minus the 32 FUSE workers at 34, 40, 48 waiters). The forwarded probe path (a request that reaches a member that does not host both groups) ran live in the review, 7 of 7 good; this branch did not exercise it.
+
+**N2: the hole on a successful write.** Case 6 of section e. Devel keeps the identity across the refusal, so a copy that applies before the next attempt is replayed and no hole exists; `6a797a613` fenced it and retired the applied copy as a hole while the write succeeded elsewhere. Round 3's KEEP fence removes it: `test_append_transaction` (`k137_probe_and_copies`) applies the copy, fences with KEEP (answer 2, state untouched), replays the identity (same offset 208), completes the write there and finds no hole (the next reservation starts at 216); `test_append_reserve_budget` pins the client side (identity kept and replayed after answer 2, no new begin, no probe); `test_append_reservation_reply` pins the wire (nlink 2, KEEP without ABANDON refused). The same test shows the final abandon of a failed write (no KEEP) still retires an applied copy as a hole (K15/W64).
+
+**Mutants (each applied by `scripts/evidence/task-gh/k137_mutants.py` to a scratch copy of the fix tree, built where needed, and run against the test that must notice it; a build failure counts as not killed).**
+
+| mutant | killed by |
+| --- | --- |
+| C1 skip the fence | `test_append_reserve_budget`; live: `test_k137_foreign_hold` |
+| C2 keep the old identity / C3 free the slot on every BUSY / C4 hold the slot during the probe wait | `test_append_reserve_budget` |
+| C5 abandon per probe refusal | `test_append_reserve_budget`; live: `test_k137_foreign_hold` |
+| C6 poll with the real reserve / C7 wait out a probe BUSY / C8 abandon_identity returns 1 / C9 fence not bounded by the deadline | `test_append_reserve_budget` |
+| C10 fence without KEEP / C11 kept answer treated as fenced | `test_append_reserve_budget` |
+| L1 leader maps FOREIGN_OPEN to ERROR / L2 client maps FOREIGN_OPEN to BUSY | `test_k137_status_map` (first version of the harness used `test_k137_shared_append`, which let L2 survive once; the status-map unit test replaced it) |
+| L3 capture answers plain BUSY / L11 meta fence ignores keep | `test_append_transaction` |
+| L7 the probe writes / L8 the leader never sees a probe / L9 probe under the handler lock (round 2) | `test_k137_foreign_hold` (the new gate; L9 is the review's B1) |
+| L10 server ignores KEEP | `test_append_reservation_reply` |
+
+All 21 entries (11 C mutants, two of them also killed live, and 8 L mutants) killed in the final runs (`mutants2.out`, `mutants3.out`). Not a mutant: a probe that reads through another path than capture (the earlier dedicated read) survived the live gate at 6 and 8 waiters (the effect is probabilistic); that choice is pinned structurally by `test_append_reservation_reply` (extracts the real `host_append_probe`) and by L7/L9, not by a live kill.
+
+**Verification (amd, fix tree = this branch's code).** 
+
+| check (amd, `verify.out` = earlier head, `verify2.out` = final code) | result |
+| --- | --- |
+| `make -j8`, `make test-bins` | rc 0 |
+| `make test` | rc 0 in `verify2` (rc 2 in `verify`: the handler-order source test did not allow the probe branch before the lock; test updated, now includes `test_k137_status_map`) |
+| recipe test, `test_append_host_authority`, `test_k137_status_map` | rc 0 |
+| `test_append_transaction`, `test_append_interleave`, `test_append_cleanup`, `test_append_reserve_budget`, `test_append_reservation_reply`, `test_append_owner_guard` | rc 0 (`verify.out`; the code after it changed tests, docs and traces only, except the probe revert before `b69124f16`, which `verify2` covers for `make test`) |
+| `test_k137_foreign_hold`, `test_k137_shared_append`, 3 runs each | rc 0 each; gate time 22.6 s (`gate-time.out`) |
+| `tests_for client/inode_rpc`, `client/efs_fuse`, `meta/append_plan` `--run` | rc 0 |
+| `tests_for server/raft_host --run` | rc 1 once in each of two runs, then rc 0 (a full rerun, 3,798+ lines of output); the failing command was not identified (output of the failed runs held only gc-health noise) |
+| ASan (`tests/sanitizer_check.sh asan`) | 79 run, 0 failed, 501 s (earlier head; later commits changed the client trace, the probe and tests) |
+| TSan | 64 run, 1 failed, twice. Run 1: `attach_replica` against `host_hosts` (`raft_host.c`, `host_gc_trunc_pass`) in `test_pump_logging`, a race in code this branch does not touch; the test passed 4 of 4 alone. Run 2: `test_reclaim`, intermittent, a different assertion each time (`t_torn`, `t_segment_replay`; about 1 failure in 3 runs of the TSan binary alone); `tests/test_reclaim.c` and `src/server/reclaim.c` are identical to devel. Plain builds pass. Not caused by this change; listed as follow-ups |
+
+
+Raw output (not in Git): amd `~/efs-taskGH5/logs/` (`verify.out`, `hold*.log`, `shape-*.log`, `pair-*.log`, `mutants*.out`) copied to the Mac under `~/efs-artifacts/taskGH-20261114-k137round3/` with `SHA256SUMS`. Reproduction: build the three trees (`git archive <commit>`, `make -j8 efs-fuse efs-mgmt tests/faults/efsd`; `make test-bins` for the fix), then from a tree root `python3 scripts/evidence/task-gh/k137_hold.py 8 1` and `... 2 7`, `python3 scripts/evidence/task-gh/k137_shared.py --mounts 6 --threads 4 --files 4 --seconds 60`, `... --mounts 2 --threads 16 --files 1 --seconds 15 --pause 0`, `python3 tests/test_k137_foreign_hold.py`, `python3 tests/test_k137_shared_append.py`, and `python3 scripts/evidence/task-gh/k137_mutants.py` (the mutant harness edits files in place and restores them: run it in a scratch copy). The drivers need `efs-mgmt` and a Linux host with `/dev/fuse`.
+
+### Round 2 measurements (kept; intel2 for the shapes and the hold, amd for the verification list; fix `0ca47d41e` against devel `9f8ed6ff0`)
+
+Code changed in round 3 only in how the probe is served (no handler lock) and in the fence (KEEP); the shapes below were not repeated for 2x4x4 and 2x12x12 (the round 3 gates and the 3x4x4 and 6x4x4 runs above cover the same paths).
 
 Round 1's numbers (head `970e78a45`, measured against `ca23b7279`, which is a branch commit, not devel `8b619076a`) are superseded: the review showed its cost under a foreign hold (section e) and everything below was measured again on round 2. Binaries from `git archive` copies (`~/efs-taskGH4/fix`, `dev` on intel2), built with `make -j8 efs-fuse efs-mgmt tests/faults/efsd`; three loopback daemons, TCP, buffered I/O, no fault, 22 s of writes, 4 KiB records, 50 ms pause; fix and devel alternating run by run. intel2 was shared (load 0.3 to 28; the 2x16x1 pairs raised it themselves).
 
@@ -153,7 +228,7 @@ Devel's failing calls last 25.8 to 25.9 s (the reserve budget). Every fix run en
 | 48 | devel | +985 | 82 to 86 s | 25.5 to 30.0 s (30 of 48 threads recorded a write result) | 30 to 32 (log) |
 | 48 | fix | +827 | 52 s | 25.6 s for 46, 51.2 s for 2 | not logged; at most one per refused reserve (unit test) |
 
-The base cost of the run (creating and opening the files) is in every row; round 1 of this fix wrote 115,725 entries in 55 s for 48 waiters (review), so the polls now add nothing measurable: 1 waiter +61 against devel +62, and the live gate `tests/test_k137_foreign_hold.py` (flat commit index over 6 s of waiting, +12 idle against +12 waiting; the same test fails on a mutant that fences per poll). The time to EIO of a single waiter equals devel's (25.8 against 25.5 to 25.8 s). With 48 waiters two fix writes ended at 51 s because the mount has 32 FUSE workers (`max_threads=32`): they were queued in the kernel until a worker freed at 25.6 s and then ran their own 25.6 s; devel's other 18 threads did not record a write result (I did not check why, most likely an open that failed), so its maximum is lower. The wall time of the whole run is 52 s against 82 to 86 s. The store growth columns of the review's driver are flush noise in these runs (0 to 1.2 MB per member, the same for devel) and are not used.
+**This does not hold for two or more waiter mounts on one held file (round 3 review B1: each poll became an abandon; see the round 3 tables above).** The base cost of the run (creating and opening the files) is in every row; round 1 of this fix wrote 115,725 entries in 55 s for 48 waiters (review), so the polls added nothing measurable **for one waiter mount per file** (the shape of this table): 1 waiter +61 against devel +62, and the live gate `tests/test_k137_foreign_hold.py` (flat commit index over 6 s of waiting, +12 idle against +12 waiting; the same test fails on a mutant that fences per poll). The time to EIO of a single waiter equals devel's (25.8 against 25.5 to 25.8 s). With 48 waiters two fix writes ended at 51 s because the mount has 32 FUSE workers (`max_threads=32`): they were queued in the kernel until a worker freed at 25.6 s and then ran their own 25.6 s; devel's other 18 threads did not record a write result: the review found they are opens failing EBUSY after 30 s, and this driver (round 2) had the open outside its `try`; the round 3 driver records them. The 51 s calls are kernel queueing (the review: slow calls = waiters minus 32 at 34, 40 and 48 waiters). The wall time of the whole run is 52 s against 82 to 86 s. The store growth columns of the review's driver are flush noise in these runs (0 to 1.2 MB per member, the same for devel) and are not used.
 
 **Single-mount append / 2x16x1 (alternating pairs, 15 s, `--pause 0`, records written).** devel 816, 815, 890, 830, 840, 826 (mean 836); fix 860, 806, 872, 817, 825, 804 (mean 831): 0.7% lower, the ranges overlap (the review saw 3.4% lower). Not shown equal on a quiet host: the pairs raised the load to 28 themselves. The single-mount 4 and 64 thread rates of round 1 were not repeated (that path is code-identical up to the compare).
 
@@ -178,6 +253,18 @@ The base cost of the run (creating and opening the files) is in every row; round
 Raw output (not in Git): intel2 `~/efs-taskGH4/logs/` (`shapes.log`, `shapes2.log`, `hold2.log`, `hold3.log`) and amd `~/efs-taskGH4/logs/` (`verify.out`, `mutants.out`), copied to the Mac under `~/efs-artifacts/taskGH-20261114-k137round2/` with `SHA256SUMS`. Reproduction: build the two trees as above and run `scripts/evidence/task-gh/k137_shared.py --mounts M --threads T --files F --seconds 22` and `k137_hold.py T` from the tree root; the hold driver needs `efs-mgmt` and a Linux host with `/dev/fuse`.
 
 ## Not verified
+
+Round 3 (amd only; the review host intel1 was unreachable):
+
+- Only TCP, three loopback members (every member hosts both groups), buffered I/O, amd. The forwarded probe path (a member that does not host both groups) was not run live here; the review ran it, 7 of 7 good.
+- Parity: 2.2 to 2.3% lower than devel at 2x16x1 in both orders under a load the runs raised; ranges overlap, not shown equal on a quiet host (the review's quiet-host pairs were equal). 1x4 and 1x64 were not repeated.
+- The 2x4x4 and 2x12x12 shapes and the review's 4-member hold were not re-run in round 3; only 3x4x4, 6x4x4, 8x1 and 2x7 holds.
+- ASan ran on an earlier head; TSan and `tests_for server/raft_host` each failed once for reasons shown above to be unrelated or intermittent (follow-ups: the `attach_replica` race, `test_reclaim` under TSan, the unidentified `tests_for server/raft_host` rc 1). None was fixed here.
+- Fairness (N3) is a known limit, not fixed: a waiter can starve up to the 400-attempt bound; 6x4x4 longest call 17.7 s here, the review's 8x4x2 24.1 s against the 25.6 s bound.
+- The probe-through-another-read mutant survived the live gate (probabilistic); covered structurally only. The BUSY-behind-pending-intent mechanism was not reproduced in a unit model.
+- The hole case and the abandon-applied-reply-lost case are unit-tested, not reproduced live.
+
+Earlier rounds:
 
 - Why exactly a loser is not served when the owner publishes in the run without a pinned window (the intel2 run of the K129 review made progress at about one record per thread and second); not needed for the cause.
 - The cycle is shown by one full snapshot (dump at 12 s, gdb) and by the window counters in a second run; three more dumps (traced runs) had other mixes of waiters (some with no thread in the identity wait at 10 s) and were not analysed further.
