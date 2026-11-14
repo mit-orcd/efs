@@ -2,6 +2,8 @@
 
 ## Status
 
+Subsequent authorized work implemented and validated Stage A; see the [own-task probe and one bounded control result](throughput-decay-stage-a-20261113.md). The specification and retained-data analysis below describe the preceding checkpoint; Stage B remains NOTRUN.
+
 **PASS: retained-counter analysis. Physical/kernel root cause remains INCONCLUSIVE.** No new host workload, setting change, trace or binary build was performed for this closure analysis. The committed [mixed-I/O reproduction](throughput-decay-causal-controls-20261113.md) remains the main result: ordinary owned-file I/O, without EFS, falls from about 774 to 240 durable WAL records/s after 40 s; WAL-only stays near 1,150/s. The prior quiet EFS runs reproduce 22→8 application ops/s on the same home XFS/NVMe. These units are distinct.
 
 The current measurements establish a sufficient I/O mixture and growing durability waits. They do **not** identify a specific XFS defect, Linux writeback policy, NVMe firmware behavior or hardware condition. No product fix or tuning remedy is proposed. Repeating the same workload with the same aggregate counters cannot resolve that distinction.
