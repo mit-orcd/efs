@@ -92,3 +92,70 @@ Common fact: deleting an abandoned body is unsafe only if a PUT of that ticket's
 ## Not verified
 
 The cause of the 20 to 6 ops/s fall; the late drain rate of the orphan collector (why 34 records/s becomes 10); a full drain of the 300 s run; whether the raft log and KV are collected at all while mounted; the sequence-floor design was not prototyped (so its cost and the PUT path's lock behaviour are reasoning from the code); timings on nuc under other agents' load; one run per configuration (no repeats).
+
+## Fix (Task HE, Nov 14): collection while the clients stay mounted
+
+Branch `claude/task-he-k133`, cut from devel `416254f86` (wave 96, K136 site S1 fixed, replica detector in). Not merged.
+
+### What was carried over from the parked branch `claude/task-gb-k133` (head `c9f85db32`), and what was dropped
+
+The five parked commits were merged whole (`git merge claude/task-gb-k133`); there was **no conflict in `src/`**, only in `Makefile` (kept both binaries),
+`tests/budgets.tsv` (kept both rows) and `tests/test_put_ticket.c` (kept both test calls). Wave 96's changes to `raft_host.c` and `pub_stage.c` do not touch the orphan code.
+
+| Part of the parked branch | Decision | Why |
+| --- | --- | --- |
+| Per-stream sequence floor on the storage member (`put_fence.c`: `server_put_stream_begin/seal/floor`, certificate `EPF2`, 68 bytes) replacing the session gate for REJECTED tickets' bodies | **kept** | the coordinator's decision of wave 92 (option i of this page); read in full against the code (below) |
+| Member delete trusts the collector's orphan record (no `EFS_MD_REQ_PUT_ORPHAN_STATUS` read; request 87 removed) | **kept** | the parked 900 s run showed every failed delete was the member's own replica answering NOT_FOUND (a moving set); a record never becomes live again. Also removes one read of replicated state from a delete path (K136 class) |
+| Apply of `PUT_ORPHAN_ACK` without `efs_session_local_revoked` | **kept** | the apply read a row of the session shard, which can sit in the other Raft group (K136 reads); the record behind the stream's `PUT_FLOOR` is the proof |
+| Batched collection (one delete call per member, one ACK entry per pass, highest sequence first), full batch runs the next pass at once | **kept**, with one change | the batching was unfinished: the pass was still slow (below) |
+| Live ledger counters (`Abandoned uploads pending`, `gc-status pending`) counted from the KV | **kept** | the old counters were a cycle snapshot and an overshooting watermark (side finding of Task GB) |
+| `tests/test_k133_orphan_bodies.py` (idle bound only) | **replaced** | it passed with 4,000 files per member at the end of the writers, i.e. it did not state the invariant; now a peak bound while writing (below) |
+| `tests/test_put_drain.py`, `tests/test_gc_backlog_idle.py` | **adapted** | they still drove the parked branch's old collector interface and pacing line; no assertion weakened |
+
+Dropped: nothing of `src/`. The session-revocation path for dead and departing clients is untouched (`host_put_drain_pass`, `efs_session_revoke`).
+
+### Why the parked batching did not keep up (found, then fixed)
+
+On the merged tree, 60 s of four writers on one chunk (the gate workload) left about 3,300 fragment files per member at the end of the writers (about 60 records/s
+collected against about 80/s produced) and the store kept growing. `EFS_GC_DBG` now logs the phases of a pass (`us`, `del_us`, `ack_us`, `calls`): a pass of 32 records
+took 0.65 to 1.3 s and **99 percent of it was the three member delete calls** (`del_us`), the Raft ACK entry 1 percent. Cause: every fragment delete did two durable
+deletes, each with its own directory sync, plus a directory cleanup sync (about 3 syncs per fragment, 96 per pass). The replaced-object path avoids this with
+deferred syncs and one `syncfs` per filesystem (`server_gc_sync_roots`, W124). The orphan delete now does the same: `server_delete_fragment_if_sum_deferred`
+and `server_gc_superseded_delete(..., durable = 0)` per item, then **one `server_gc_sync_roots` per request**, after all of its deletes; an item is answered OK only
+if that sync succeeded (a failed sync turns every OK item into the error: nothing is acknowledged that is not durably gone). No bound, budget, batch size or
+sleep was raised. Result: the same 60 s workload ends at 96 to 340 files per member (peak 720 to 840 during the run) with about 230 records/s collected.
+
+### Safety argument (what makes a deletion safe)
+
+Scope: the bodies of **REJECTED tickets** (the class that filled the stores: 96 to 99.6 percent). Superseded (published, then replaced) objects keep the reclaim
+journal and its proof of readers unchanged: nothing in this change touches them.
+
+1. **What proves an object is unreachable.** An orphan record exists only when `retire_head` (`src/meta/put_ticket.c`) retired a REJECTED ticket: in one atomic KV batch it
+   deletes the ticket row, **writes `PUT_FLOOR = seq`** of the stream (client uuid, session epoch, lane shard) and writes the orphan record. After that, at every
+   replica of that group, ADMIT, PUBLISH and SETTLE of any sequence `<= seq` of the stream answer STALE (`efs_put_ticket_get` compares against the floor), so the
+   ticket can never be published: no metadata row will ever name the body, and no read proof can contain it. The record is committed in the replicated log, and it
+   never reverts (it only disappears once every fragment is acknowledged).
+2. **A PUT still in flight (the race the old session gate existed for).** The storage member holds one durable certificate per stream (`meta/put-stream/<uuid>.<epoch>.<shard>`,
+   checksummed, written to a synced temporary file, renamed, parents synced). Every ticketed PUT takes the **uuid's stripe mutex** in `server_put_stream_begin`, reads
+   the floor and holds the mutex across its store (`put_upload.c`); the seal that precedes every delete takes the same mutex. So either the PUT finished first (its body
+   exists and the delete that follows removes it) or the seal came first and the PUT is refused STALE (`seq <= floor`) before it stores anything. There is no third order.
+   The delete happens only after the seal returned OK (`put_orphan.c`; test: `delete without the stream seal` mutant). The collector seals the highest sequence of a
+   stream first, so a floor covers the lower records of the same call.
+3. **Why refusing a lower sequence of the stream is harmless.** `retire_head` retires strictly in sequence order, so when a record at `s` exists every existing ticket
+   `<= s` of the stream is retired, and a not-yet-admitted lower sequence is refused at metadata by the same floor. A late PUT of a *published* ticket `<= s` (a third
+   member's copy arriving after quorum) is refused: the client's settle happens only after its sends returned or gave up (`put_ticket_owner.c`), and the fragment is
+   refilled by the rebuild path, which does not go through `server_put_stream_begin` (the only caller is `put_upload.c`). The live gate shows no caller ever sees the refusal
+   (every `pwrite`, `fsync` and `close` of about 20,000 rewrites per run returned 0).
+4. **Leader change.** The collector runs on the group's leader but its only inputs are the replicated records and their acknowledged masks; the ledger's mask is the only
+   progress state. A deposed leader's delete request is as true as a fresh one (a record never becomes live again), the seal is monotonic, the delete idempotent (an absent
+   fragment is OK), and the ACK entry idempotent per item. A new leader rescans and resumes.
+5. **Member restart or a member that was down.** The certificate is durable before the seal answers; after a restart the first seal or PUT re-reads the file (the in-memory
+   `sealed` cache only skips a re-sync). A member that is down answers IO: its fragments stay in the record's mask, the record is not retired (the other members' fragments
+   are acknowledged and not deleted twice), and the collector retries. A member that restarts cannot accept the old PUT afterwards: the floor is on disk.
+6. **Dead and departing clients.** Unchanged: their tickets still drain through the session-revocation path (`host_put_drain_pass`), which produces records the same way.
+7. **Delete named by checksum.** The member deletes only the fragment whose stored checksum equals the ticket's (`EFS_ERR_EXIST`: another body under this name is kept and
+   reported PROTO); unchanged.
+8. **Durability before acknowledgement.** The batch's unlinks are made durable by `syncfs` before any item is answered OK; the leader acknowledges only OK items.
+
+Known limit (shortcut, as in the parked code): stream certificates are never removed (68 bytes per stream that ever had a collected orphan; one stream per client
+session per lane); a sweep when the session floor passes the epoch is the upgrade. Not done here.
