@@ -27,7 +27,9 @@ for name, f, old, new, tests in M:
             else:
                 subprocess.run(['rm', '-f', f'tests/{t}'])
                 b = subprocess.run(['make', f'tests/{t}'], capture_output=True)
-                r = b if b.returncode else subprocess.run([f'./tests/{t}'], capture_output=True)
+                if b.returncode:
+                    print('BUILDFAIL', name, 'by', t, '(mutant does not compile: not a kill)'); bad += 1; continue
+                r = subprocess.run([f'./tests/{t}'], capture_output=True)
             print(('KILLED  ' if r.returncode else 'SURVIVED'), name, 'by', t, flush=True)
             bad += r.returncode == 0
     finally:
