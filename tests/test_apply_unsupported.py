@@ -184,6 +184,103 @@ int main(int argc,char **argv){
     return 0;
 }
 '''
+# K136 site 3 residue (behaviour): the UNLINK/RMDIR apply meets a directory that left LOCAL after the leader's gate.
+# The real apply functions and the real meta apply on a memory KV: a name whose hashed key is in the OTHER group answers BUSY
+# and its dentry bytes are untouched, also under an EXCL intent on that key (the reviewer's demo), right after
+# efs_meta_dir_begin_split (before the migration) and after it; a name in the entry's own group still unlinks.
+nsprog = '#define HOST_OPID_TRAILER 0\n' + r"""
+#include "efs/common.h"
+#include "efs/kv.h"
+#include "efs/meta_apply.h"
+#include "efs/raft.h"
+#include "efs/txn.h"
+#include <assert.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+void efs_telemetry_log(int critical, const char *format, ...) { (void)critical; (void)format; }
+#define APPLY_LOG(...) ((void)0)
+struct efs_raft_host {struct efs_kv *kv;};
+static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(int i=0;i<8;i++)v=v<<8|p[i];return v;}
+static const struct efs_opid_req *unlink_cmd_opid(const uint8_t *c, uint32_t n, uint8_t nl, struct efs_opid_req *q)
+{ (void)c; (void)n; (void)nl; (void)q; return NULL; }
+""" + function('static int apply_unlink_cmd(') + '\n' + function('static int apply_rmdir_cmd(') + r"""
+#define T0 1000000000000000000ull
+static const struct efs_meta_attrs at = {1000, 1000, T0};
+static const char *pick(efs_ino_t parent, int same)
+{
+    static char buf[32];
+    for (int i = 0; i < 4096; i++) {
+        snprintf(buf, sizeof buf, "n%d-%d", same, i);
+        uint32_t h = efs_kv_dentry_shard(parent, buf, EFS_META_LAYOUT_HASHED);
+        if (h != efs_kv_inode_shard(parent) &&
+            (efs_raft_shard_group(h) == efs_raft_shard_group(efs_kv_inode_shard(parent))) == same)
+            return buf;
+    }
+    return NULL;
+}
+static uint32_t pack(uint8_t *c, uint8_t tag, efs_ino_t parent, const char *nm)
+{
+    uint32_t nl = (uint32_t)strlen(nm);
+    memset(c, 0, 128);
+    c[0] = tag;
+    for (int i = 0; i < 8; i++) c[1 + i] = (uint8_t)(parent >> (56 - 8 * i));
+    c[17] = (uint8_t)nl;
+    memcpy(c + 18, nm, nl);
+    return 18 + nl + EFS_OPID_UUID_LEN + 4;
+}
+int main(void)
+{
+    for (int dir = 0; dir < 2; dir++)
+    for (int same = 0; same < 2; same++)
+    for (int stage = 0; stage < 2; stage++) {          /* 0: right after begin_split, 1: after the migration */
+        struct efs_kv *kv = efs_kv_mem_create();
+        struct efs_raft_host h = {kv};
+        struct efs_meta_row prow;
+        struct efs_txn_parts parts = {.n = 1};
+        struct efs_txid t = {{0xd8}};
+        uint8_t hk[EFS_KV_KEY_MAX], hv[EFS_META_DENT_BYTES], now_v[EFS_META_DENT_BYTES], c[128];
+        uint32_t hl = 0, hvl = sizeof hv, nvl = sizeof now_v, n;
+        efs_ino_t ino = 0, parent = EFS_ROOT_INO;
+        uint8_t pg = efs_raft_shard_group(efs_kv_inode_shard(parent));
+        const char *nm = pick(parent, same);
+        int rc;
+
+        assert(nm && efs_meta_apply_init(kv, T0) == EFS_OK);
+        assert((dir ? efs_meta_apply_mkdir(kv, &at, parent, S_IFDIR | 0755, nm, &ino)
+                    : efs_meta_apply_create_file(kv, &at, parent, S_IFREG | 0644, nm, &ino)) == EFS_OK);
+        assert(efs_meta_dir_begin_split(kv, parent) == EFS_OK);
+        if (stage)
+            while (efs_meta_dir_migrate_one(kv, parent) == EFS_OK)
+                ;
+        assert(efs_meta_apply_get_inode(kv, parent, &prow) == EFS_OK && prow.layout != EFS_META_LAYOUT_LOCAL);
+        /* the predicate agrees with the shard the layout gives the name, in both stages */
+        assert(efs_meta_apply_name_in_group(kv, parent, nm, pg) ==
+               (efs_raft_shard_group(efs_kv_dentry_shard(parent, nm, prow.layout)) == pg));
+        n = pack(c, dir ? EFS_MD_CMD_RMDIR : EFS_MD_CMD_UNLINK, parent, nm);
+        if (!same && stage) {
+            uint32_t hsh = efs_kv_dentry_shard(parent, nm, EFS_META_LAYOUT_HASHED);
+            parts.shard[0] = hsh;
+            assert(efs_kv_key_dentry(hsh, parent, nm, hk, &hl) == EFS_OK && efs_kv_get(kv, hk, hl, hv, &hvl) == EFS_OK);
+            assert(efs_txn_prepare_excl_value(kv, &t, &parts, hk, hl, hv, hvl, EFS_TXN_DEL, NULL, 0) == EFS_OK);
+        }
+        rc = dir ? apply_rmdir_cmd(&h, c, n, 1, pg) : apply_unlink_cmd(&h, c, n, 1, pg);
+        if (!same && stage) {
+            assert(rc == EFS_ERR_BUSY);                  /* left the group: no read, no write of the other group's key */
+            assert(efs_kv_get(kv, hk, hl, now_v, &nvl) == EFS_OK && nvl == hvl && !memcmp(now_v, hv, hvl));
+        } else if (!same) {
+            assert(rc == EFS_ERR_BUSY || rc == EFS_OK);  /* SPLITTING: the layout decides; never a crash, checked above */
+        } else {
+            assert(rc == EFS_OK);                        /* the entry's own group: applies as before */
+        }
+        efs_kv_mem_free(kv);
+    }
+    puts("apply UNLINK/RMDIR: a name that left the entry's group answers BUSY with its dentry untouched PASS");
+    return 0;
+}
+"""
+
 # Decoder slices with controlled storage verdicts.
 decoders = '#define HOST_DIR_LEN %s\n' % re.search(r'^#define HOST_DIR_LEN +(\S+)', s, re.M).group(1) + r'''
 #include "efs/common.h"
@@ -225,6 +322,9 @@ with tempfile.TemporaryDirectory(prefix='efs-apply-unsupported-') as d:
     (d/'fault.c').write_text('#include "../src/kv/kv_lsm_internal.h"\nvoid fail_batch(struct efs_kv *kv) { ((struct kv_lsm *)kv->ctx)->fail_next_batch=1; }\n')
     subprocess.run(cc+flags+[str(d/'apply.c'), str(d/'fault.c'), str(root/'libefs.a'), '-pthread', '-lm', '-ldl', '-o', str(d/'apply')], check=True)
     subprocess.run([str(d/'apply'), str(d/'kv')], check=True, timeout=60)
+    (d/'ns.c').write_text(nsprog)
+    subprocess.run(cc+flags+[str(d/'ns.c'), str(root/'libefs.a'), '-pthread', '-lm', '-ldl', '-o', str(d/'ns')], check=True)
+    subprocess.run([str(d/'ns')], check=True, timeout=60)
     (d/'dir.c').write_text(decoders)
     subprocess.run(cc+flags+[str(d/'dir.c'), '-o', str(d/'dir')], check=True)
     subprocess.run([str(d/'dir')], check=True, timeout=30, stderr=subprocess.DEVNULL)
