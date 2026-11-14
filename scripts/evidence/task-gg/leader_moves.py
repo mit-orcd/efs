@@ -8,6 +8,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
 import k33_daemons as k  # noqa: E402
 
+def degraded(log):
+    import re
+    return (len(re.findall(r'degraded acknowledgement, fragment', log)) +
+            sum(int(x) for x in re.findall(r'(\d+) more degraded acknowledgements', log)))
+
+
 DUR, MOVES, THREADS, SIZE = 60, 10, 4, 256 * 1024
 work = Path(tempfile.mkdtemp(prefix='efs-gg-moves-', dir=os.environ.get('TMPDIR')))
 env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
@@ -16,7 +22,7 @@ c = k.Cluster(work, 'c', (1, 2, 3), env)
 ops, errs, lock = [0], [], threading.Lock()
 try:
     for i in (1, 2, 3):
-        c.start(i, join=None if i == 1 else 1)
+        c.start(i, join=None if i == 1 else 1, quota='8G')
     c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
     k.place_leaders(c, 3, groups=(0, 2), timeout=15)
     m = k.Mount(c, 1, 'mnt')
@@ -46,7 +52,8 @@ try:
     [t.join() for t in ts]
     log = m.text()
     print(f'moves={moved} ops={ops[0]} ops/s={ops[0] / DUR:.1f} errors={len(errs)} {errs[:5]} '
-          f'early_exits={log.count("put-early-exit")} put-window={log.count("stage=put-window")}', flush=True)
+          f'early_exits={log.count("put-early-exit")} put-window={log.count("stage=put-window")} '
+          f'down-marks={log.count("node-waiter-cut")} degraded={degraded(log)}', flush=True)
 finally:
     c.stop_all()
     subprocess.run(['rm', '-rf', str(work)])

@@ -271,6 +271,13 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py ticket_halted
 	python3 tests/test_node_waiter_cut.py ticket_slow
 	python3 tests/test_node_waiter_cut.py ticket_src
+	python3 tests/test_node_waiter_cut.py drop_one
+	python3 tests/test_node_waiter_cut.py dial_silent
+	python3 tests/test_node_waiter_cut.py dial_thread
+	python3 tests/test_node_waiter_cut.py dial_refused
+	python3 tests/test_node_waiter_cut.py dial_late
+	python3 tests/test_node_waiter_cut.py dial_deadline
+	python3 tests/test_report_inode_only.py
 	python3 tests/test_pack_budget.py
 	python3 tests/test_pack_compact_schedule.py
 	python3 tests/test_pack_base_reads.py
