@@ -59,11 +59,12 @@ def main():
         for t in ts: t.join()
         wall = time.time() - t0; i1 = commit(c)
         n = W * F; errs = sorted(set(e for _, _, e, _ in res)); times = sorted(d for *_, d in res)
-        ab = [m.text().count('append-abandon ino=') + m.text().count('opid-append-flag: abandon') for m in Bs]
+        ab = [m.text().count('append-abandon ino=') + m.text().count('opid-append-flag: abandon') for m in Bs]   # requests sent
+        ack = [len(re.findall(r'flag-answer: abandon seq=\d+ rpc=0 status=0', m.text())) for m in Bs]       # acknowledged (fix trees)
         pr = [m.text().count('opid-append-flag: probe') for m in Bs]
         rsv = [m.text().count('opid-append-rpc:') for m in Bs]
         print(f'hold: W={W} F={F} waiters={n} wall {wall:.1f} s; Raft entries +{i1 - i0}; errnos {errs} ok {sum(1 for r in res if not r[2])}/{n}; '
-              f'call s min/max {times[0]}/{times[-1]}; abandons {sum(ab)} (per mount {ab}); probes {sum(pr)}; reserve rpcs {sum(rsv)}', flush=True)
+              f'call s min/max {times[0]}/{times[-1]}; abandon requests {sum(ab)} (per mount {ab}), acknowledged {sum(ack)}; probes {sum(pr)}; reserve rpcs {sum(rsv)}', flush=True)
         print('hold: call seconds sorted', times, flush=True)
     finally:
         if A:

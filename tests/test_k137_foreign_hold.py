@@ -119,7 +119,7 @@ def main():
         if helper: helper.stdin.close()
         c.stop_all(); shutil.rmtree(work, ignore_errors=True)
     print(f'k137 foreign hold: PASS ({WAITERS} waiter mounts: +{waiting} Raft entries in 6 s of waiting, idle +{idle}; '
-          f'one abandon each, probes {pr}; every append completed once A released)')
+          f'one acknowledged abandon each (requests sent {sent}), probes {pr}; every append completed once A released)')
     return 0
 
 
