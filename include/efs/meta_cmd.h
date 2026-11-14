@@ -110,17 +110,14 @@
  * EFS_MSG_REBUILD_PUT. OK when the mark's group, after a ReadIndex, holds
  * exactly this mark; NOT_FOUND when absent; STALE when it differs. */
 #define EFS_MD_REQ_DEGRADED_CHECK 85
-/* D31 (K13) on the ticket's lane-shard group: [frags:1][ticket:224], 226 B.
- * The members holding fragments `frags` deleted them durably; the apply
- * records them (efs_put_ticket_orphan_ack) and retires the orphan record
- * with the last one. Refused behind a missing shard rejection floor. */
+/* D31 (K13) on the tickets' lane-shard group. The members holding fragments
+ * `frags` deleted them durably; the apply records them
+ * (efs_put_ticket_orphan_ack) and retires an orphan record with the last one. */
 #define EFS_MD_CMD_PUT_ORPHAN_ACK 86
-#define EFS_MD_PUT_ORPHAN_ACK_LEN (2u + EFS_PUT_TICKET_WIRE_LEN)
-/* RPC only, never logged: [ticket:224]. After a ReadIndex: OK (salt = the
- * acknowledged mask) when the orphan record exists and the shard's rejection
- * floor is above the ticket's epoch; NOT_FOUND without a record; BUSY while
- * the floor is not raised. A storage member's authority to delete. */
-#define EFS_MD_REQ_PUT_ORPHAN_STATUS 87
+/* K133: [tag][n:2] then n times [frags:1][ticket:224], 1 <= n <= 32, every ticket
+ * on the entry's group: one entry per collector pass. */
+#define EFS_MD_PUT_ORPHAN_ACK_LEN(n) (3u + (n) * (1u + EFS_PUT_TICKET_WIRE_LEN))
+#define EFS_MD_PUT_ORPHAN_ACK_MAX EFS_MD_PUT_ORPHAN_ACK_LEN(32u)
 #define EFS_MD_DEGRADED_CLEAR_LEN (1u + 1u + 8u + 8u + 8u + 4u + 1u + 1u + \
                                    4u * EFS_NUM_FRAGMENTS + EFS_HASH_SIZE * EFS_NUM_FRAGMENTS)
 #define EFS_MD_CMD_RESOLVE 7
@@ -148,7 +145,7 @@
  * [tag][id:4][port:2][token:8][alen:1][addr]. The receiver runs the
  * addition (MEMBERS, notice); the reply is its verdict. */
 #define EFS_MD_REQ_MEMBER_ADD 93
-#define EFS_MD_CMD_TXN_BATCH 88 /* K29; 86 is PUT_ORPHAN_ACK, 85 and 87 are requests */
+#define EFS_MD_CMD_TXN_BATCH 88 /* K29; 86 is PUT_ORPHAN_ACK, 85 is a request */
 /* K32 (K13 batching), on one Raft group: [tag][n:2][ticket:224]*n,
  * 2 <= n <= EFS_PUT_TICKET_BATCH_MAX, every ticket on a lane shard of the
  * entry's group and of one mount session. ADMIT_BATCH admits each ticket as

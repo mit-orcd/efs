@@ -29,6 +29,7 @@ static int host_active; /* read by the recovery thread: atomic */
 static efs_ino_t dead_set[64];
 static int ndead;
 void server_raft_host_expiry_status(struct efs_expiry_status *out){memset(out,0,sizeof(*out));}
+int64_t server_raft_host_ledger_count(unsigned gi,int kind){(void)gi;(void)kind;return -1;}
 int server_raft_host_active(void){return __atomic_load_n(&host_active,__ATOMIC_ACQUIRE);}
 int server_raft_host_inode_reaped(efs_ino_t ino,int *dead)
 {

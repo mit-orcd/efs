@@ -175,24 +175,29 @@ static unsigned present(const struct efs_put_ticket *t)
     return mask;
 }
 static uint32_t shard_of(const struct efs_put_ticket *t) { return efs_kv_lane_shard(t->ino, t->ci % EFS_META_LANES); }
-static int c_revoked(void *ctx, const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch)
-{ (void)ctx; return efs_session_barrier_done(host.kv, uuid, epoch); }
-static int c_delete(void *ctx, const struct efs_put_ticket *t, unsigned fi)
+/* K133: the member trusts the collector's record (no session gate, no re-read);
+ * its sequence floor is not modelled here (tests/test_put_seq_floor.c). */
+static int c_delete(void *ctx, efs_node_id_t node, const struct efs_put_orphan_item *it,
+                    unsigned n, int *rc)
 {
     (void)ctx;
-    unsigned m = t->nodes[fi] - 1;
-    if (floor_[m] <= t->id.session_epoch) return EFS_ERR_BUSY;
-    int rc = efs_session_local_revoked(host.kv, shard_of(t), t->id.client_uuid, t->id.session_epoch);
-    if (rc == EFS_OK) rc = efs_put_ticket_orphan_get(host.kv, t, NULL);
-    if (rc == EFS_ERR_NOT_FOUND) return EFS_ERR_STALE;
-    if (rc != EFS_OK) return rc;
-    struct efs_frag_id id = fid(t, fi);
-    rc = efs_store_del_if_sum(store[m], &id, t->checksums[fi]);
-    return rc == EFS_ERR_EXIST ? EFS_ERR_PROTO : rc;
+    for (unsigned i = 0; i < n; i++) {
+        struct efs_frag_id id = fid(it[i].t, it[i].fi);
+        int r = efs_store_del_if_sum(store[node - 1], &id, it[i].t->checksums[it[i].fi]);
+        rc[i] = r == EFS_ERR_EXIST ? EFS_ERR_PROTO : r;
+    }
+    return EFS_OK;
 }
-static int c_ack(void *ctx, const struct efs_put_ticket *t, uint32_t frags)
-{ (void)ctx; return efs_put_ticket_orphan_ack(host.kv, t, frags); }
-static const struct efs_put_orphan_ops orphan_ops = {NULL, c_revoked, c_delete, c_ack};
+static int c_ack(void *ctx, const struct efs_put_ticket *const *t, const uint32_t *frags, unsigned n)
+{
+    (void)ctx;
+    for (unsigned i = 0; i < n; i++) {
+        int rc = efs_put_ticket_orphan_ack(host.kv, t[i], frags[i]);
+        if (rc != EFS_OK) return rc;
+    }
+    return EFS_OK;
+}
+static const struct efs_put_orphan_ops orphan_ops = {NULL, c_delete, c_ack, 0};
 struct oscan { struct efs_put_ticket t[256]; uint32_t acked[256], n; };
 static int oscan_cb(void *u, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
 {
@@ -214,9 +219,10 @@ static unsigned collect(void)
             assert(efs_kv_scan_prefix(host.kv, prefix, 3, oscan_cb, &o) == EFS_OK);
         }
         struct efs_put_orphan_stats st = {0};
-        uint64_t skip = 0;
-        for (uint32_t i = 0; i < o.n; i++)
-            (void)efs_put_orphan_collect(host.kv, &o.t[i], o.acked[i], &orphan_ops, &skip, &st);
+        for (uint32_t i = 0; i < o.n; i += EFS_PUT_ORPHAN_BATCH_MAX)
+            (void)efs_put_orphan_collect(host.kv, &o.t[i], &o.acked[i],
+                                         o.n - i < EFS_PUT_ORPHAN_BATCH_MAX ? o.n - i : EFS_PUT_ORPHAN_BATCH_MAX,
+                                         &orphan_ops, &st);
         if (!o.n) return 0;
     }
     return o.n;

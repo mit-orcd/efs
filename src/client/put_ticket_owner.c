@@ -14,7 +14,7 @@
  * A ticket is done once no REPORT will carry it again (its mapping was
  * confirmed, its object was superseded, or its PUT failed); settle then
  * retires it (PUBLISHED) or abandons it (REJECTED, body kept for the
- * revocation-gated collector, D31) in per-stream sequence order. */
+ * leader's collector, which seals the stream floor, K133) in per-stream sequence order. */
 #define LEDGER_MAX 65536u
 struct ledger_entry {
     struct efs_put_ticket ticket;

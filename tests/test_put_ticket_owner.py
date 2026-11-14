@@ -209,6 +209,21 @@ int main(void){
  /* A stale admission is released as done, then settled (abandoned). */
  admit_rc=EFS_ERR_STALE;assert(admit(4,&a)==EFS_ERR_STALE && efs_client_put_outstanding()==1);admit_rc=0;
  assert(!efs_client_put_settle() && !efs_client_put_outstanding());
+ /* K133: the member's stream floor refuses a PUT of seq <= the floor, so a ticket may
+  * be retired (and an orphan record written for it) only when no PUT of its own, or of
+  * an earlier ticket of its stream, is still running. A done ticket waits behind an
+  * earlier one of the same lane stream whose PUT call has not returned ("putting"): the
+  * client never settles over its own in-flight PUT, and a refusal can reach no caller. */
+ {
+  struct efs_put_ticket early,later;
+  assert(!admit(6,&early) && !admit(6,&later));     /* one lane stream: ci 6 */
+  efs_client_put_release(later.id.seq,0);           /* later: given up, done */
+  unsigned s1=settles,n1=nsettled;
+  assert(!efs_client_put_settle() && settles==s1 && nsettled==n1 && efs_client_put_outstanding()==2);
+  efs_client_put_release(early.id.seq,0);           /* the earlier PUT call returned */
+  assert(!efs_client_put_settle() && !efs_client_put_outstanding());
+  assert(settled[n1]==early.id.seq && settled[n1+1]==later.id.seq); /* in sequence order */
+ }
 
  /* K32: one write's eight admissions are one ADMIT_BATCH per group (four
   * chunks each: adjacent chunks alternate groups), no single ADMIT. */

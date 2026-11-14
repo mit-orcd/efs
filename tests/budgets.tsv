@@ -195,6 +195,7 @@ python3 tests/faults/test_create_retry_fault.py	30	1	fast suite, 30 s ceiling	te
 python3 tests/faults/test_create_retry_integrated.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Run actual shared CREATE fault hook and retained caller together
 python3 tests/faults/test_append_cleanup_retry.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.append	Actual APPEND cleanup step certifies only definite no-op BUSY refusals: read-only selection, and (K42) a step
 ./tests/test_put_storage_fence	30	1	fast suite, 30 s ceiling	test	server/put_fence	Actual certificates and guarded writes
+./tests/test_put_seq_floor	30	1	fast suite, 30 s ceiling	test	server/put_fence	K133 per-stream sequence floor on a storage member
 python3 tests/test_storage_fence_members.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	Execute the storage-revocation counting rule (K54, K109): sealed, unreached, did-not-seal and refusing members, 3 to 5, with slow, late-refusing and changing rosters, with a thread per member and with thread creation failing; the per-member cap on waiting exchanges, concurrent healthy rounds, and the worker registry (arm, disarm, wake, drain, resume) on real sockets
 python3 tests/test_pack_object_remote.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K28/W151 (D38): a segment node that hosts no replica of the segment's group reads the pack object from a voter
 python3 tests/test_storage_fence_retry.py	30	1	fast suite, 30 s ceiling	test	common/session_revoke	Run the production idempotent barrier retry with a deterministic I/O clock
@@ -571,7 +572,7 @@ python3 tests/test_kv_mtab_batch.py	30	1	fast suite, 30 s ceiling	test	kv	Commit
 ./tests/test_directory_sync_group	30	1	fast suite, 30 s ceiling	test	server/directory_sync_group	Actual queue, deterministic blocked barriers: never acknowledge arrivals during an earlier barrier, never
 python3 tests/test_meta_flush_batch.py && python3 tests/test_kv_flush_finish.py	30	1	fast suite, 30 s ceiling	test	client/write,kv	Execute production background queue/worker with controlled dispatch timing
 ./tests/test_put_ticket	30	1	fast suite, 30 s ceiling	test	meta/put_ticket	Mount ticket ledger admission and settlement
-./tests/test_put_orphan	30	1	fast suite, 30 s ceiling	test	server/put_orphan	D31 (K13) collection of abandoned ticketed uploads, in process: the real ticket ledger, session state machine
+./tests/test_put_orphan	30	1	fast suite, 30 s ceiling	test	server/put_orphan,meta/put_orphan	D31 (K13) collection of abandoned ticketed uploads, in process: the real ticket ledger, session state machine
 ./tests/test_store_gc	30	1	fast suite, 30 s ceiling	test	server/store,server/reclaim,server/segment_store	Real fragment files, two roots, stored-format changes and syscall failures
 ./tests/test_store_gc unlimited	30	1	fast suite, 30 s ceiling	test	server/store,server/reclaim,server/segment_store	Real fragment files, two roots, stored-format changes and syscall failures [unlimited]
 ./tests/test_iostats_snapshot	30	1	fast suite, 30 s ceiling	test	server/server_internal,server/iostats	Exercise the real routine/full snapshot split without an RDMA device
@@ -640,6 +641,7 @@ python3 tests/test_report_session_admission.py	30	1	fast suite, 30 s ceiling	tes
 python3 tests/test_report_owner_prepare.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.report	REPORT owner preparation: fresh authority, never a host-created session (K5), strict errors
 python3 tests/test_namespace_owner_once.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session	Applied REGISTER proof is exact
 python3 tests/test_gc_backlog_idle.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Actual GC idle policy: idle/blocked scans retain backoff
+python3 tests/test_put_orphan_spin.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc,server/put_orphan	K133: the collector reruns at once only after a full batch that retired records; a refused ACK keeps the idle wait
 python3 tests/test_gc_fragment_backlog.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Actual fragment-GC pass only reports successfully progressing budget stops
 python3 tests/test_gc_inode_fanout.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Compile the actual W124 all-member reclaim handoff: every remote request is sent before the local acceptance
 python3 tests/test_gc_reap_shutdown.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Actual W124 batched reaper: bounded multi-item sweeps per owning group, completion read back from lane keys,
@@ -738,3 +740,4 @@ python3 tests/test_k114_read_sites_live.py query	20	1	1.25 x slowest of three so
 python3 tests/test_k114_read_sites_live.py mkdir	15	1	1.25 x slowest of three solo runs (intel2, slowest 11.24 s, x1.25 rounded up to 5 s)	test-long	client/inode_rpc,client/node_cache	K114 fix 3: a MKDIR on the dual path cut while its member is stopped is repeated on the other dual voter with the same op-id: created once, the held first copy replayed
 python3 tests/test_k130_rewrite_after_span.py	10	1	1.25 x slowest of three solo runs (nuc, 5.2 s), rounded up to 5 s	test-long	client/write	K130: a whole-chunk rewrite after a small write of the same chunk (own span, a span from the other mount, two chunks, buffered) publishes with every call returning 0 and reads back exact
 python3 tests/test_read_proof_shutdown.py	90	1	initial live lifecycle ceiling; explicit 5s drain observations and 6s forced stop	test-long	server/read_proof,server/efsd	Real daemon admission/publication and pair-helper ownership across orderly/forced handler drain
+python3 tests/test_k133_orphan_bodies.py	120	3	60 s of four fsyncing writers plus a bounded wait for the ledger to drain; to be re-measured on nuc (K133)	test-long	server/put_orphan,meta/put_orphan	K133: two mounts rewriting one chunk for 60 s leave bounded orphan bodies on every member, at the end and after the idle, and no caller sees an error

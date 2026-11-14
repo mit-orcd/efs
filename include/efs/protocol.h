@@ -252,14 +252,16 @@ enum efs_msg_type {
      * EFS_PUT_REPLY_LEN PUT reply. */
     EFS_MSG_REBUILD_PUT = 175,
     EFS_MSG_REBUILD_PUT_REPLY = 176,
-    /* D31 + K13: the lane group leader's collection of one abandoned
-     * fragment. Payload EFS_PUT_ORPHAN_DELETE_LEN: export:4, fragment:4,
-     * then the 224-byte ticket. The member deletes fragment `fragment`
-     * only on itself (nodes[fragment]), behind its own storage session
-     * floor above the ticket's epoch, with the group's fresh orphan record
-     * as authority and only while the stored bytes carry the ticket's
-     * checksum. Reply struct efs_msg_put_orphan_delete_reply: OK when no
-     * copy remains, durably. */
+    /* D31 + K13 + K133: the lane group leader's collection of the abandoned
+     * fragments one member holds, for one pass. Payload: export:4, n:4
+     * (1 <= n <= EFS_PUT_ORPHAN_DELETE_MAX), then n times fragment:4 and the
+     * 224-byte ticket, highest sequence of a stream first. For each item the
+     * member deletes fragment `fragment` only on itself (nodes[fragment]),
+     * after durably sealing the ticket's stream floor (a late PUT of the
+     * stream is refused from then on), and only while the stored bytes carry
+     * the ticket's checksum. Reply struct efs_msg_put_orphan_delete_reply:
+     * rc is the request verdict (INVAL for a malformed frame), item_rc[i] is
+     * OK when no copy of item i remains, durably. */
     EFS_MSG_PUT_ORPHAN_DELETE = 177,
     EFS_MSG_PUT_ORPHAN_DELETE_REPLY = 178,
     /* K33 live client view: this node's committed membership record, for a
@@ -367,8 +369,10 @@ struct efs_msg_membership_reply {
     uint32_t len;                            /* record bytes that follow */
     uint8_t record[EFS_MEMBERSHIP_MAX_LEN];  /* efs_membership_encode */
 };
-#define EFS_PUT_ORPHAN_DELETE_LEN (8u + 224u)
-struct efs_msg_put_orphan_delete_reply { int32_t rc; };
+#define EFS_PUT_ORPHAN_DELETE_MAX 32u
+#define EFS_PUT_ORPHAN_ITEM_LEN (4u + 224u)
+#define EFS_PUT_ORPHAN_DELETE_LEN(n) (8u + (n) * EFS_PUT_ORPHAN_ITEM_LEN)
+struct efs_msg_put_orphan_delete_reply { int32_t rc; int32_t item_rc[EFS_PUT_ORPHAN_DELETE_MAX]; };
 #define EFS_REBUILD_MARK_LEN (8u + 8u + 8u + 4u + 1u + 1u + \
                               4u * EFS_NUM_FRAGMENTS + EFS_HASH_SIZE * EFS_NUM_FRAGMENTS)
 #define EFS_REBUILD_PUT_HEADER_LEN (4u + EFS_REBUILD_MARK_LEN)

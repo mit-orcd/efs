@@ -9,7 +9,7 @@ static struct efs_put_ticket expected;
 static uint8_t expected_wire[EFS_PUT_TICKET_WIRE_LEN];
 static int authority_rc,store_rc,race_fence,stores,authorities,export_refs;
 static uint32_t authority_state=EFS_PUT_TICKET_ADMITTED;
-static int rebuild_mode,mark_rc;static unsigned mark_checks;
+static int race_seal;static int rebuild_mode,mark_rc;static unsigned mark_checks;
 __thread int efs_tls_path_hint,efs_tls_path_used;
 __thread uint64_t efs_tls_retire_mark=EFS_RETIRE_MARK_NONE;
 uint64_t server_fragment_retire_mark(efs_export_id_t e,efs_ino_t i,uint32_t c,uint32_t f){(void)e;(void)i;(void)c;(void)f;return 17;}
@@ -22,6 +22,8 @@ void server_raft_host_submit(const uint8_t *p,uint32_t bytes,struct efs_msg_raft
  authorities++;memset(r,0,sizeof(*r));r->rc=authority_rc;r->salt=authority_state;
  if(memcmp(p+2,expected_wire,sizeof(expected_wire)))r->rc=EFS_ERR_PROTO;
  if(race_fence)assert(!server_put_session_fence(&server,expected.id.client_uuid,2));
+ /* K133: the collector seals the stream while this PUT reads its authority. */
+ if(race_seal)assert(!server_put_stream_seal(&server,expected.id.client_uuid,expected.id.session_epoch,efs_kv_lane_shard(expected.ino,expected.ci%EFS_META_LANES),expected.id.seq));
 }
 /* W154 rebuild (K13): the degraded mark is the authority. */
 int server_raft_host_degraded_check(const uint8_t mark[EFS_REBUILD_MARK_LEN])
@@ -37,6 +39,8 @@ static int store(void *ctx,const struct efs_frag_id *id,const uint8_t *data,uint
 {
  assert(ctx==&server&&id->ino==expected.ino&&id->chunk_generation==expected.object&&id->inode_generation==(rebuild_mode?0u:7u));
  assert(id->fragment_index==0&&bytes==expected.fragment_len&&data[0]==91&&sum[0]==expected.checksums[0][0]);
+ /* K133: a ticketed store runs under the uuid stripe mutex the seal takes. */
+ if(!rebuild_mode){char gp[EFS_MAX_PATH+80];pthread_mutex_t *gm;assert(!storage_fence_path(&server,expected.id.client_uuid,gp,&gm));assert(pthread_mutex_trylock(gm)==EBUSY);}
  assert(efs_tls_path_hint==-1 && efs_tls_retire_mark==17);stores++;efs_tls_path_used=1;if(stopping==2)stopping=1;return store_rc;
 }
 void efs_store_nvme_bind(struct efs_store *st,struct efs_nvme_store *ctx,struct efsd_server *s,struct efs_export *ex)
@@ -78,6 +82,14 @@ int main(void)
  stopping=0;
  race_fence=1;assert(server_put_upload(&server,frame,bytes,&path)==EFS_ERR_STALE&&stores==4&&!export_refs);
  race_fence=0;assert(server_put_upload(&server,frame,bytes,&path)==EFS_ERR_STALE&&stores==4);
+ /* K133: the PUT path asks the stream floor of the ticket's own lane shard: a ticket above it is stored,
+  * one sealed during its authority read (seq <= floor) is refused before any store, and stays refused. */
+ p.put_id.session_epoch=2;p.put_id.seq=5;p.publication_id=p.put_id;p.candidate_gen=efs_meta_candidate_gen(p.put_id.client_uuid,2,5,0,0);
+ assert(!efs_put_ticket_from_pub(&p,&expected));assert(!efs_put_ticket_encode(&expected,expected_wire));assert(!efs_put_upload_header(&expected,1,0,frame));
+ assert(!server_put_upload(&server,frame,bytes,&path)&&stores==5);
+ race_seal=1;assert(server_put_upload(&server,frame,bytes,&path)==EFS_ERR_STALE&&stores==5&&!export_refs);race_seal=0;
+ assert(server_put_upload(&server,frame,bytes,&path)==EFS_ERR_STALE&&stores==5);
+ {char sc[EFS_MAX_PATH+80];pthread_mutex_t *sm;assert(!stream_floor_path(&server,expected.id.client_uuid,2,efs_kv_lane_shard(expected.ino,0),sc,&sm));assert(!unlink(sc));*strrchr(sc,'/')=0;assert(!rmdir(sc));}
  /* W154 rebuild of fragment 0 on node 1: the mark, not a ticket, decides. */
  rebuild_mode=1;stores=0;
  struct efs_meta_degraded mark={.ino=expected.ino,.inode_gen=7,.object_gen=expected.object,.chunk_index=0,.lane=0,.missing_mask=1};

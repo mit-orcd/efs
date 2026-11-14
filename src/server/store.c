@@ -556,7 +556,8 @@ void server_gc_status(struct efsd_server *s, struct efs_msg_gc_status_reply *out
     out->scan_errors = GC_LOAD(scan_errors);
     out->missing_exports = GC_LOAD(missing_exports);
     for (unsigned i = 0; i < 2; i++) {
-        out->pending[i] = __atomic_load_n(&s->gc_pending[i], __ATOMIC_RELAXED);
+        int64_t live = server_raft_host_ledger_count(i, 0);
+        out->pending[i] = live >= 0 ? (uint64_t)live : __atomic_load_n(&s->gc_pending[i], __ATOMIC_RELAXED);
         out->orphan_seen[i] = __atomic_load_n(&s->gc_orphan_seen[i], __ATOMIC_RELAXED);
         out->reap_seen[i] = __atomic_load_n(&s->gc_reap_seen[i], __ATOMIC_RELAXED);
         out->trunc_pending[i] = __atomic_load_n(&s->gc_trunc_seen[i], __ATOMIC_RELAXED);
@@ -1310,6 +1311,18 @@ int server_gc_inode_delete(struct efsd_server *s, efs_export_id_t eid, efs_ino_t
     t_gc_defer_sync = 0;
     if (rc != EFS_OK)
         __atomic_fetch_add(&s->gc_delete_errors, 1, __ATOMIC_RELAXED);
+    return rc;
+}
+
+/* K133: server_delete_fragment_if_sum with the directory syncs left to the
+ * caller's one server_gc_sync_roots for the whole batch. */
+int server_delete_fragment_if_sum_deferred(struct efsd_server *s, struct efs_export *ex,
+                                           efs_ino_t ino, uint32_t ci, uint32_t fi,
+                                           const uint8_t sum[EFS_HASH_SIZE])
+{
+    t_gc_defer_sync = 1;
+    int rc = server_delete_fragment_if_sum(s, ex, ino, ci, fi, sum);
+    t_gc_defer_sync = 0;
     return rc;
 }
 

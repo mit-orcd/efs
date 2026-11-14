@@ -162,7 +162,6 @@ struct efs_put_storage_guard { void *locked; };
 int server_put_session_begin(struct efsd_server *, const uint8_t uuid[16],
                              uint32_t epoch, struct efs_put_storage_guard *);
 void server_put_session_end(struct efs_put_storage_guard *);
-int server_raft_host_storage_session_learn(const uint8_t uuid[16], uint32_t below);
 void server_raft_host_storage_session_fence(const struct efs_msg_storage_session_fence *,
     struct efs_msg_storage_session_fence_reply *);
 int server_put_upload(struct efsd_server *,const uint8_t *,uint32_t,uint8_t *);
@@ -184,11 +183,23 @@ int server_raft_host_degraded_now(uint8_t group, uint64_t *chunks);
 /* K36 sweep: removes an abandoned seal temp file under that UUID's seal lock. */
 int server_put_session_recover_tmp(struct efsd_server *, const char *name);
 int server_put_session_floor(struct efsd_server *, const uint8_t uuid[16], uint32_t *floor);
+/* K133 per-stream sequence floor (put_fence.c). begin: the session check of
+ * server_put_session_begin plus STALE for seq <= the stream's sealed floor;
+ * the guard is held across the store. seal raises the floor durably (a lower
+ * or equal seal is a no-op answered OK). */
+int server_put_stream_begin(struct efsd_server *, const uint8_t uuid[16], uint32_t epoch,
+                            uint32_t shard, uint64_t seq, struct efs_put_storage_guard *);
+int server_put_stream_seal(struct efsd_server *, const uint8_t uuid[16], uint32_t epoch,
+                           uint32_t shard, uint64_t seq);
+int server_put_stream_floor(struct efsd_server *, const uint8_t uuid[16], uint32_t epoch,
+                            uint32_t shard, uint64_t *floor);
+int server_delete_fragment_if_sum_deferred(struct efsd_server *, struct efs_export *, efs_ino_t, uint32_t,
+                                           uint32_t, const uint8_t sum[EFS_HASH_SIZE]);
 /* D31 + K13: EFS_MSG_PUT_ORPHAN_DELETE (src/server/put_orphan.c). */
-int server_put_orphan_delete(struct efsd_server *, const uint8_t *, uint32_t);
-/* The ticket's lane group, after a ReadIndex: OK when its orphan record
- * exists behind the shard's rejection floor (EFS_MD_REQ_PUT_ORPHAN_STATUS). */
-int server_raft_host_put_orphan_status(const uint8_t ticket[224]);
+int server_put_orphan_delete(struct efsd_server *, const uint8_t *, uint32_t,
+                             struct efs_msg_put_orphan_delete_reply *);
+/* K133: live record count of one ledger on this node: kind 0 superseded GC, 1 abandoned uploads; -1 unknown. */
+int64_t server_raft_host_ledger_count(unsigned gi, int kind);
 int server_put_session_fence(struct efsd_server *, const uint8_t uuid[16],
                              uint32_t reject_below);
 

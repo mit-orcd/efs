@@ -2,8 +2,8 @@
  * ticket ledger, session state machine and collector step on a durable LSM
  * KV (reopened between passes, as a new leader would find it), with three
  * members modelled on in-memory fragment stores. The member model follows
- * server_put_orphan_delete's order (own fragment, storage floor, group
- * authority, checksum-guarded delete); tests/test_put_orphan_server.c covers
+ * server_put_orphan_delete's order (seal the stream floor, then the
+ * checksum-guarded delete); tests/test_put_orphan_server.c covers
  * the real member code. */
 #include "efs/kv_key.h"
 #include "efs/kv_lsm.h"
@@ -11,6 +11,7 @@
 #include "efs/session.h"
 #include "efs/store.h"
 #include <assert.h>
+#include <pthread.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,7 +24,7 @@
 struct cluster {
     struct efs_kv *kv;
     struct efs_store *store[MEMBERS];
-    uint32_t floor[MEMBERS];       /* storage session floor per member */
+    uint32_t floor[MEMBERS];       /* stream sequence floor sealed per member (K133) */
     int down[MEMBERS];
     int drop_ack_before, drop_ack_after; /* lost ACK before/after commit */
     unsigned deletes, acks;
@@ -87,49 +88,59 @@ static uint32_t lane_shard(const struct efs_put_ticket *t)
     return efs_kv_lane_shard(t->ino, (uint8_t)(t->ci % EFS_META_LANES));
 }
 
-/* ---- the collector's three effects ---- */
-static int revoked(void *ctx, const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch)
+/* ---- the collector's effects ---- */
+static int member_delete_one(const struct efs_put_ticket *t, unsigned fi)
 {
-    (void)ctx;
-    return efs_session_barrier_done(c.kv, uuid, epoch);
-}
-static int member_delete(void *ctx, const struct efs_put_ticket *t, unsigned fi)
-{
-    (void)ctx;
     unsigned m = t->nodes[fi] - 1;
-    if (c.down[m])
-        return EFS_ERR_IO;
-    if (c.floor[m] <= t->id.session_epoch)
-        return EFS_ERR_BUSY;
-    int rc = efs_session_local_revoked(c.kv, lane_shard(t), t->id.client_uuid,
-                                       t->id.session_epoch);
-    if (rc == EFS_OK)
-        rc = efs_put_ticket_orphan_get(c.kv, t, NULL);
-    if (rc == EFS_ERR_NOT_FOUND)
-        return EFS_ERR_STALE;
-    if (rc != EFS_OK)
-        return rc;
+    /* The member trusts the collector's record (K133): it seals the stream's
+     * floor (never lower) before it deletes. */
+    if (c.floor[m] < t->id.seq)
+        c.floor[m] = (uint32_t)t->id.seq;
     struct efs_frag_id id = fid(t, fi);
-    rc = efs_store_del_if_sum(c.store[m], &id, t->checksums[fi]);
+    int rc = efs_store_del_if_sum(c.store[m], &id, t->checksums[fi]);
     c.deletes++;
     return rc == EFS_ERR_EXIST ? EFS_ERR_PROTO : rc;
 }
-static int ack(void *ctx, const struct efs_put_ticket *t, uint32_t frags)
+static unsigned delete_calls, ack_calls, last_ack_n;
+static pthread_mutex_t mock_mu = PTHREAD_MUTEX_INITIALIZER; /* the calls of a round run on threads (parallel ops) */
+static int member_delete(void *ctx, efs_node_id_t node, const struct efs_put_orphan_item *items,
+                         unsigned n, int *rc)
 {
     (void)ctx;
+    pthread_mutex_lock(&mock_mu);
+    delete_calls++;
+    if (c.down[node - 1]) {
+        pthread_mutex_unlock(&mock_mu);
+        return EFS_ERR_IO;
+    }
+    for (unsigned i = 0; i < n; i++) {
+        assert(items[i].t->nodes[items[i].fi] == node);
+        rc[i] = member_delete_one(items[i].t, items[i].fi);
+    }
+    pthread_mutex_unlock(&mock_mu);
+    return EFS_OK;
+}
+static int ack(void *ctx, const struct efs_put_ticket *const *t, const uint32_t *frags, unsigned n)
+{
+    (void)ctx;
+    ack_calls++;
+    last_ack_n = n;
     if (c.drop_ack_before) {
         c.drop_ack_before--;
         return EFS_ERR_IO; /* proposal lost before commit */
     }
-    int rc = efs_put_ticket_orphan_ack(c.kv, t, frags);
-    c.acks++;
+    for (unsigned i = 0; i < n; i++) {
+        int rc = efs_put_ticket_orphan_ack(c.kv, t[i], frags[i]);
+        assert(rc == EFS_OK || rc == EFS_ERR_NOT_FOUND);
+        c.acks++;
+    }
     if (c.drop_ack_after) {
         c.drop_ack_after--;
         return EFS_ERR_IO; /* committed, reply lost */
     }
-    return rc;
+    return EFS_OK;
 }
-static const struct efs_put_orphan_ops ops = {NULL, revoked, member_delete, ack};
+static const struct efs_put_orphan_ops ops = {NULL, member_delete, ack, 1};
 
 /* One leader pass over the whole ledger (both anchors), from KV state only. */
 struct pass_scan {
@@ -153,12 +164,28 @@ static unsigned pass(struct efs_put_orphan_stats *st)
         int rc = efs_kv_scan_prefix(c.kv, prefix, sizeof(prefix), pass_cb, &s);
         assert(rc == EFS_OK);
     }
-    uint64_t skip = 0;
+    /* One batch per pass, highest seq first as the host builds it. */
+    struct efs_put_ticket rt[16];
+    uint32_t ra[16];
     for (uint32_t i = 0; i < s.n; i++) {
-        int rc = efs_put_orphan_collect(c.kv, &s.t[i], s.acked[i], &ops, &skip, st);
-        assert(rc == EFS_OK || rc == EFS_ERR_BUSY || rc == EFS_ERR_IO);
+        rt[i] = s.t[s.n - 1 - i];
+        ra[i] = s.acked[s.n - 1 - i];
+    }
+    if (s.n) {
+        int rc = efs_put_orphan_collect(c.kv, rt, ra, s.n, &ops, st);
+        assert(rc == EFS_OK || rc == EFS_ERR_IO);
     }
     return s.n;
+}
+/* K133: what status and gc-status report is this live count, never a cycle snapshot. */
+static uint64_t ledger_total(int kind)
+{
+    uint64_t t = 0, n;
+    for (uint32_t anchor = 1; anchor <= 2; anchor++) {
+        assert(efs_ledger_count(c.kv, anchor, kind, &n) == EFS_OK);
+        t += n;
+    }
+    return t;
 }
 static uint32_t acked_of(const struct efs_put_ticket *t)
 {
@@ -300,6 +327,7 @@ int main(void)
         assert(efs_put_ticket_settle(c.kv, all[i]) == EFS_OK);
     assert(efs_put_ticket_orphan(c.kv, &pub) == EFS_ERR_NOT_FOUND);
     assert(acked_of(&a) == 0 && acked_of(&b) == 0 && acked_of(&d) == 0);
+    assert(ledger_total(1) == 3 && ledger_total(0) == 0); /* a, b, d; published has none */
 
     /* Racing re-admission/publication of an abandoned ticket is refused;
      * a late settle is a no-op and the record stays. */
@@ -309,26 +337,12 @@ int main(void)
     assert(efs_put_ticket_state(c.kv, &a, &state) == EFS_OK && state == EFS_PUT_TICKET_RETIRED);
     assert(efs_put_ticket_settle(c.kv, &a) == EFS_OK && acked_of(&a) == 0);
 
-    /* 1. Safety rule: nothing is deleted before revocation is proven. */
+    /* 1. No revocation is needed (K133): the session is live and nothing fenced it.
+     * The ack is accepted at once, behind the stream's PUT_FLOOR, and a record
+     * that is not an orphan (published, live) still answers NOT_FOUND. */
     struct efs_put_orphan_stats st = {0};
-    assert(pass(&st) == 3 && st.waiting == 3 && !st.deleted && !c.deletes);
-    assert(present(&a) == 7 && present(&b) == 7);
-    assert(efs_put_ticket_orphan_ack(c.kv, &a, 1) == EFS_ERR_BUSY); /* no shard floor */
-    assert(member_delete(NULL, &a, 0) == EFS_ERR_BUSY);              /* no storage floor */
-    /* Revocation in protocol order: BEGIN, storage seal on every member,
-     * shard floor, then FINISH. Until FINISH the global barrier is open. */
-    assert(efs_session_begin_fence(c.kv, u) == EFS_OK);
-    for (unsigned m = 0; m < MEMBERS; m++)
-        c.floor[m] = 2;
-    assert(efs_session_fence_local(c.kv, sh, u, 2) == EFS_OK);
-    memset(&st, 0, sizeof(st));
-    assert(pass(&st) == 3 && st.waiting == 3 && !c.deletes && present(&a) == 7);
-    /* The shard floor alone lets a member's authority read succeed, but the
-     * collector still waits for the global barrier. */
-    assert(efs_session_ack_fence(c.kv, u, sh) == EFS_OK);
-    assert(efs_session_finish_fence(c.kv, u) == EFS_OK);
-    /* Re-admission after revocation is fenced, not merely stale. */
-    assert(efs_put_ticket_admit(c.kv, &a) == EFS_ERR_FENCED);
+    assert(present(&a) == 7 && present(&b) == 7 && !c.deletes);
+    assert(c.floor[0] == 0 && c.floor[1] == 0 && c.floor[2] == 0);
 
     /* 2. A member down: deletes on the others are acknowledged; the record
      * is retained and never declared collected. */
@@ -336,6 +350,8 @@ int main(void)
     memset(&st, 0, sizeof(st));
     assert(pass(&st) == 3);
     assert(!st.collected && st.deleted == 5 && st.failures >= 2);
+    /* Members 1 and 2 sealed the stream at the highest seq they were asked about; 3 was down. */
+    assert(c.floor[0] == 4 && c.floor[1] == 4 && c.floor[2] == 0);
     assert(acked_of(&a) == 3 && acked_of(&b) == 3 && acked_of(&d) == 2);
     assert(present(&a) == 4 && present(&b) == 4 && present(&d) == 5);
     /* Restart/leader change: progress is only the durable acknowledged mask. */
@@ -346,26 +362,30 @@ int main(void)
     }
     assert(acked_of(&a) == 3 && present(&a) == 4);
 
-    /* 3. Lost acknowledgements: member 3 returns. a's ACK is lost before
-     * commit, b's after commit. Neither double-counts nor loses a record. */
+    /* 3. Lost acknowledgements: member 3 returns. The pass's one ACK entry is
+     * lost before commit: the bodies are gone, nothing is acknowledged, no
+     * record counts as collected. The next pass finds them absent (a no-op
+     * delete), its ACK commits and the reply is lost: the records are retired
+     * anyway and the reply is resolved by the ledger. */
     c.down[2] = 0;
     c.drop_ack_before = 1;
     memset(&st, 0, sizeof(st));
+    delete_calls = ack_calls = 0;
     assert(pass(&st) == 3);
-    assert(acked_of(&a) == 3 && present(&a) == 0); /* deleted, not acknowledged */
-    assert(efs_put_ticket_orphan(c.kv, &b) == EFS_ERR_NOT_FOUND && present(&b) == 0);
-    assert(st.collected == 1);
+    assert(delete_calls == 2 && ack_calls == 1); /* members 1 and 3 still hold fragments: one call each, one ACK entry */
+    assert(acked_of(&a) == 3 && acked_of(&b) == 3 && present(&a) == 0 && present(&b) == 0);
+    assert(!st.collected && ledger_total(1) == 3);
     reopen(dir);
     c.drop_ack_after = 1;
     memset(&st, 0, sizeof(st));
-    assert(pass(&st) == 2); /* a and d remain */
-    assert(efs_put_ticket_orphan(c.kv, &a) == EFS_ERR_NOT_FOUND);
-    /* The lost reply is resolved by the record: a later duplicate ACK is a
-     * no-op on a retired orphan and deletes nothing. */
+    assert(pass(&st) == 3);
+    assert(efs_put_ticket_orphan(c.kv, &a) == EFS_ERR_NOT_FOUND &&
+           efs_put_ticket_orphan(c.kv, &b) == EFS_ERR_NOT_FOUND && ledger_total(1) == 1); /* only d */
+    /* A later duplicate ACK is a no-op on a retired orphan and deletes nothing. */
     assert(efs_put_ticket_orphan_ack(c.kv, &a, 4) == EFS_OK);
     assert(efs_put_ticket_orphan_ack(c.kv, &a, 7) == EFS_OK);
     memset(&st, 0, sizeof(st));
-    assert(pass(&st) == 1); /* only d */
+    assert(pass(&st) == 1 && ledger_total(1) == 1);
 
     /* 4. Checksum guard: d's fragment 0 on member 1 is another body. It is
      * neither deleted nor acknowledged, ever; the record stays pending. */
@@ -376,11 +396,10 @@ int main(void)
     assert(acked_of(&d) == 6 && present(&d) == 1);
 
     /* 5. Negative control: the published body is never deleted. It has no
-     * orphan record; a member asked directly refuses; an ACK for it is a
-     * no-op on its retired ticket. */
+     * orphan record, so no pass ever names it; an ACK for it is a no-op on
+     * its retired ticket. */
     assert(present(&pub) == 7);
-    for (unsigned fi = 0; fi < EFS_NUM_FRAGMENTS; fi++)
-        assert(member_delete(NULL, &pub, fi) == EFS_ERR_STALE);
+    assert(efs_put_ticket_orphan(c.kv, &pub) == EFS_ERR_NOT_FOUND);
     assert(efs_put_ticket_orphan_ack(c.kv, &pub, 7) == EFS_OK);
     assert(present(&pub) == 7);
     struct efs_meta_chunk ch;
@@ -390,13 +409,13 @@ int main(void)
     struct efs_put_ticket live;
     assert(efs_put_ticket_from_pub(&lp, &live) == EFS_OK);
     assert(efs_put_ticket_orphan_ack(c.kv, &live, 1) == EFS_ERR_NOT_FOUND);
-    assert(member_delete(NULL, &live, 0) == EFS_ERR_STALE);
+    assert(efs_put_ticket_orphan(c.kv, &live) == EFS_ERR_NOT_FOUND);
 
     efs_kv_lsm_close(c.kv);
     for (unsigned m = 0; m < MEMBERS; m++)
         efs_store_mem_free(c.store[m]);
     rm_tree(dir);
-    puts("D31 abandoned-upload collection: refused before revocation (storage, shard and global floors), "
+    puts("D31 abandoned-upload collection: a live session's records collected without revocation, stream floor sealed before each delete, "
          "per-member ACK with a member down retained across restart, lost ACK before/after commit, "
          "re-admission refused, checksum guard keeps a foreign body, published body never deleted PASS");
     return 0;

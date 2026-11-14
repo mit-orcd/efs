@@ -152,6 +152,9 @@ receipt_table|tests/test_w155_receipt_table.py
 put_ticket_batch|tests/test_put_ticket_batch.py
 # K109: the storage fence's detached per-member workers (counting rule, slow member).
 storage_fence_members|tests/test_storage_fence_members.py
+# K133: the collector round's member-call threads; the seal against a PUT holding the stripe mutex.
+put_orphan|tests/test_put_orphan
+put_seq_floor|tests/test_put_seq_floor
 waiter_cut_halted|tests/test_node_waiter_cut.py halted
 waiter_cut_slow|tests/test_node_waiter_cut.py slow
 waiter_cut_two|tests/test_node_waiter_cut.py two
@@ -263,6 +266,7 @@ append_receipt|tests/test_append_receipt
 put_ticket|tests/test_put_ticket
 put_orphan|tests/test_put_orphan
 put_orphan_server|tests/test_put_orphan_server
+put_seq_floor|tests/test_put_seq_floor
 data_commit|tests/test_data_commit
 retained_namespace_audit|tests/test_retained_namespace_audit
 wire|tests/test_wire

@@ -19,7 +19,7 @@ static pthread_mutex_t put_session_mu[PUT_SESSION_STRIPES];
  * each, in the serial apply, made a 2,058-shard revoke take 24 s (A11
  * finding 1). Process memory only: after a restart the first seal syncs. */
 #define PUT_SESSION_SEALED 4u
-static struct { uint64_t path; uint8_t uuid[16]; uint32_t floor; }
+static struct { uint64_t path; uint8_t uuid[16]; uint64_t floor; }
     put_session_sealed[PUT_SESSION_STRIPES][PUT_SESSION_SEALED];
 static unsigned put_session_sealed_next[PUT_SESSION_STRIPES];
 static uint64_t sealed_path_hash(const char *path)
@@ -28,7 +28,7 @@ static uint64_t sealed_path_hash(const char *path)
     for(const unsigned char *p=(const unsigned char *)path;*p;p++)h=(h^*p)*1099511628211ull;
     return h;
 }
-static int sealed_durable(unsigned stripe,const char *path,const uint8_t uuid[16],uint32_t floor)
+static int sealed_durable(unsigned stripe,const char *path,const uint8_t uuid[16],uint64_t floor)
 {
     uint64_t h=sealed_path_hash(path);
     for(unsigned i=0;i<PUT_SESSION_SEALED;i++)
@@ -36,7 +36,7 @@ static int sealed_durable(unsigned stripe,const char *path,const uint8_t uuid[16
            !memcmp(put_session_sealed[stripe][i].uuid,uuid,16))return 1;
     return 0;
 }
-static void sealed_note(unsigned stripe,const char *path,const uint8_t uuid[16],uint32_t floor)
+static void sealed_note(unsigned stripe,const char *path,const uint8_t uuid[16],uint64_t floor)
 {
     uint64_t h=sealed_path_hash(path);
     for(unsigned i=0;i<PUT_SESSION_SEALED;i++)
@@ -131,6 +131,32 @@ static int put_session_sync_parents(const char *path)
     }
     return EFS_OK;
 }
+/* Publish one certificate file: directories (refusing symlinks), a synced
+ * temporary, then the rename. The caller syncs the parents. */
+static int fence_write(const char *path,const uint8_t *b,size_t len)
+{
+    int rc=EFS_OK;
+    char dir[EFS_MAX_PATH+80];strcpy(dir,path);*strrchr(dir,'/')=0;
+    char *slash=strrchr(dir,'/');*slash=0;
+    if(mkdir(dir,0755) && errno!=EEXIST)rc=EFS_ERR_IO;
+    *slash='/';if(rc==EFS_OK && mkdir(dir,0755) && errno!=EEXIST)rc=EFS_ERR_IO;
+    /* Refuse symlink directories before creating/replacing a certificate. */
+    if(rc==EFS_OK)rc=put_session_sync_dir(dir,0);
+    char tmp[EFS_MAX_PATH+96];int n=snprintf(tmp,sizeof(tmp),"%s.tmp.XXXXXX",path);
+    int fd=rc==EFS_OK && n>=0 && (size_t)n<sizeof(tmp)?mkstemp(tmp):-1;
+    if(fd<0)return EFS_ERR_IO;
+    if(fcntl(fd,F_SETFD,FD_CLOEXEC)<0)rc=EFS_ERR_IO;
+    size_t off=0;while(rc==EFS_OK && off<len){
+        ssize_t wrote=write(fd,b+off,len-off);
+        if(wrote<0 && errno==EINTR)continue;
+        if(wrote<=0){rc=EFS_ERR_IO;break;}off+=(size_t)wrote;
+    }
+    int synced;do{synced=fsync(fd);}while(synced<0 && errno==EINTR);
+    if(close(fd) || synced<0)rc=EFS_ERR_IO;
+    if(rc==EFS_OK && rename(tmp,path))rc=EFS_ERR_IO;
+    if(rc!=EFS_OK)unlink(tmp);
+    return rc;
+}
 static int storage_fence_begin(struct efsd_server *s,const uint8_t uuid[16],
                              uint32_t epoch,struct efs_put_storage_guard *guard)
 {
@@ -157,30 +183,10 @@ static int storage_fence_seal(struct efsd_server *s,const uint8_t uuid[16],uint3
         pthread_mutex_unlock(mu);return EFS_OK;
     }
     if(rc==EFS_OK && floor>old){
-        char dir[EFS_MAX_PATH+80];strcpy(dir,path);*strrchr(dir,'/')=0;
-        char *slash=strrchr(dir,'/');*slash=0;
-        if(mkdir(dir,0755) && errno!=EEXIST)rc=EFS_ERR_IO;
-        *slash='/';if(rc==EFS_OK && mkdir(dir,0755) && errno!=EEXIST)rc=EFS_ERR_IO;
-        /* Refuse symlink directories before creating/replacing a certificate. */
-        if(rc==EFS_OK)rc=put_session_sync_dir(dir,0);
         uint8_t b[PUT_SESSION_CERT_BYTES]={0};memcpy(b,"EPF1",4);memcpy(b+4,uuid,16);
         b[20]=(uint8_t)(floor>>24);b[21]=(uint8_t)(floor>>16);b[22]=(uint8_t)(floor>>8);b[23]=(uint8_t)floor;
         efs_hash(b,24,b+24);
-        char tmp[EFS_MAX_PATH+96];int n=snprintf(tmp,sizeof(tmp),"%s.tmp.XXXXXX",path);
-        int fd=rc==EFS_OK && n>=0 && (size_t)n<sizeof(tmp)?mkstemp(tmp):-1;
-        if(fd<0)rc=EFS_ERR_IO;
-        else{
-            if(fcntl(fd,F_SETFD,FD_CLOEXEC)<0)rc=EFS_ERR_IO;
-            size_t off=0;while(rc==EFS_OK && off<sizeof(b)){
-                ssize_t wrote=write(fd,b+off,sizeof(b)-off);
-                if(wrote<0 && errno==EINTR)continue;
-                if(wrote<=0){rc=EFS_ERR_IO;break;}off+=(size_t)wrote;
-            }
-            int synced;do{synced=fsync(fd);}while(synced<0 && errno==EINTR);
-            if(close(fd) || synced<0)rc=EFS_ERR_IO;
-            if(rc==EFS_OK && rename(tmp,path))rc=EFS_ERR_IO;
-            if(rc!=EFS_OK)unlink(tmp);
-        }
+        rc=fence_write(path,b,sizeof(b));
     }
     if(rc==EFS_OK)rc=put_session_sync_parents(path);
     /* The file was fsynced before its rename, or read back from disk; with
@@ -200,5 +206,88 @@ int server_put_session_floor(struct efsd_server *s,const uint8_t uuid[16],uint32
     if(!floor)return EFS_ERR_INVAL;
     *floor=0;int rc=storage_fence_path(s,uuid,path,&mu);if(rc!=EFS_OK)return rc;
     pthread_mutex_lock(mu);rc=storage_fence_read(path,uuid,floor);pthread_mutex_unlock(mu);
+    return rc;
+}
+
+/* K133: per-stream sequence floor. A stream is (uuid, session epoch, lane
+ * shard); the group's orphan record at seq s proves every ticket of it up to
+ * s is retired (retire_head retires in order and writes the same floor), so
+ * no PUT of seq <= s may land again on a member that sealed s. One 68-byte
+ * certificate per stream under meta/put-stream/, written like the session
+ * certificate (synced file, rename, synced parents) and read and written
+ * under the uuid's stripe mutex, which every guarded PUT holds across its
+ * store: a seal waits for an in-flight PUT, and a later PUT is refused.
+ * shortcut: certificates are never removed (one 68-byte file per stream
+ * with a collected orphan), a sweep is the upgrade when that count matters. */
+#define PUT_STREAM_CERT_BYTES 68u
+static int stream_floor_path(struct efsd_server *s,const uint8_t uuid[16],uint32_t epoch,uint32_t shard,
+                             char path[EFS_MAX_PATH+80],pthread_mutex_t **mu)
+{
+    char base[EFS_MAX_PATH+80];int rc=storage_fence_path(s,uuid,base,mu);if(rc!=EFS_OK)return rc;
+    char hex[33];for(unsigned i=0;i<16;i++)snprintf(hex+2*i,3,"%02x",uuid[i]);
+    int n=snprintf(path,EFS_MAX_PATH+80,"%s/meta/put-stream/%s.%08x.%08x",s->storage_paths[0],hex,epoch,shard);
+    return n<0 || n>=EFS_MAX_PATH+80?EFS_ERR_INVAL:EFS_OK;
+}
+static void stream_cert_fill(uint8_t b[PUT_STREAM_CERT_BYTES],const uint8_t uuid[16],uint32_t epoch,
+                             uint32_t shard,uint64_t seq)
+{
+    memset(b,0,PUT_STREAM_CERT_BYTES);memcpy(b,"EPF2",4);memcpy(b+4,uuid,16);
+    for(unsigned i=0;i<4;i++){b[20+i]=(uint8_t)(epoch>>(24-8*i));b[24+i]=(uint8_t)(shard>>(24-8*i));}
+    for(unsigned i=0;i<8;i++)b[28+i]=(uint8_t)(seq>>(56-8*i));
+    efs_hash(b,36,b+36);
+}
+static int stream_floor_read(const char *path,const uint8_t uuid[16],uint32_t epoch,uint32_t shard,uint64_t *floor)
+{
+    *floor=0;
+    int fd=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    if(fd<0)return errno==ENOENT?EFS_OK:EFS_ERR_IO;
+    struct stat st;uint8_t b[PUT_STREAM_CERT_BYTES],want[PUT_STREAM_CERT_BYTES];int rc=EFS_OK;
+    if(fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_size!=sizeof(b))rc=EFS_ERR_IO;
+    size_t off=0;
+    while(rc==EFS_OK && off<sizeof(b)){
+        ssize_t n=pread(fd,b+off,sizeof(b)-off,(off_t)off);
+        if(n<0 && errno==EINTR)continue;
+        if(n<=0){rc=EFS_ERR_IO;break;}off+=(size_t)n;
+    }
+    if(close(fd))rc=EFS_ERR_IO;
+    if(rc!=EFS_OK)return rc;
+    uint64_t seq=0;for(unsigned i=0;i<8;i++)seq=seq<<8|b[28+i];
+    stream_cert_fill(want,uuid,epoch,shard,seq);
+    if(memcmp(b,want,sizeof(b)) || !seq)return EFS_ERR_IO;
+    *floor=seq;return EFS_OK;
+}
+int server_put_stream_begin(struct efsd_server *s,const uint8_t uuid[16],uint32_t epoch,uint32_t shard,
+                            uint64_t seq,struct efs_put_storage_guard *guard)
+{
+    int rc=storage_fence_begin(s,uuid,epoch,guard);if(rc!=EFS_OK)return rc;
+    char path[EFS_MAX_PATH+80];pthread_mutex_t *mu;uint64_t floor=0;
+    rc=stream_floor_path(s,uuid,epoch,shard,path,&mu);
+    if(rc==EFS_OK)rc=stream_floor_read(path,uuid,epoch,shard,&floor);
+    if(rc==EFS_OK && seq<=floor)rc=EFS_ERR_STALE;
+    if(rc!=EFS_OK)server_put_session_end(guard);
+    return rc;
+}
+int server_put_stream_seal(struct efsd_server *s,const uint8_t uuid[16],uint32_t epoch,uint32_t shard,uint64_t seq)
+{
+    if(!epoch || !seq)return EFS_ERR_INVAL;
+    char path[EFS_MAX_PATH+80];pthread_mutex_t *mu;
+    int rc=stream_floor_path(s,uuid,epoch,shard,path,&mu);if(rc!=EFS_OK)return rc;
+    unsigned stripe=(unsigned)(mu-put_session_mu);
+    pthread_mutex_lock(mu);uint64_t old=0;rc=stream_floor_read(path,uuid,epoch,shard,&old);
+    if(rc==EFS_OK && seq<=old && sealed_durable(stripe,path,uuid,seq)){pthread_mutex_unlock(mu);return EFS_OK;}
+    if(rc==EFS_OK && seq>old){
+        uint8_t b[PUT_STREAM_CERT_BYTES];stream_cert_fill(b,uuid,epoch,shard,seq);
+        rc=fence_write(path,b,sizeof(b));
+    }
+    if(rc==EFS_OK)rc=put_session_sync_parents(path);
+    if(rc==EFS_OK)sealed_note(stripe,path,uuid,seq>old?seq:old);
+    pthread_mutex_unlock(mu);return rc;
+}
+int server_put_stream_floor(struct efsd_server *s,const uint8_t uuid[16],uint32_t epoch,uint32_t shard,uint64_t *floor)
+{
+    char path[EFS_MAX_PATH+80];pthread_mutex_t *mu;
+    if(!floor)return EFS_ERR_INVAL;
+    *floor=0;int rc=stream_floor_path(s,uuid,epoch,shard,path,&mu);if(rc!=EFS_OK)return rc;
+    pthread_mutex_lock(mu);rc=stream_floor_read(path,uuid,epoch,shard,floor);pthread_mutex_unlock(mu);
     return rc;
 }

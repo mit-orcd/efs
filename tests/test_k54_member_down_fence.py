@@ -120,22 +120,27 @@ def main():
             rc, out = fence(cluster, t, 0)
             assert rc == 0, ('revoke with one member SIGKILLed', out)
             cluster.start(victim)
-            # The collection of abandoned uploads is what keeps asking a member
-            # that missed the seal: it must learn the epoch from the session shard
-            # (not stay BUSY) and seal it before it deletes anything. No orphan
-            # record exists for this ticket, so the answer is STALE (-14), or OK (0: the drain already ledgered it and
-            # nothing is stored here), never BUSY (-13).
-            fi = t.nodes.index(victim + 1)
-            with socket.create_connection(('127.0.0.1', cluster.base + victim), timeout=30) as sock:
-                sock.sendall(HELLO)
-                n = struct.unpack('>I', exact(sock, 4))[0]
-                exact(sock, n)
-                body = struct.pack('>II', 1, fi) + t.wire
-                sock.sendall(struct.pack('>IB', len(body) + 1, 177) + body)
-                reply = exact(sock, struct.unpack('>I', exact(sock, 4))[0])
-            assert reply[0] == 178 and struct.unpack('=i', reply[1:5])[0] in (0, -14), ('orphan delete did not learn the epoch', reply)
-            assert (work / f'n{victim+1}/meta/put-session' / t.wire[:16].hex()).is_file(), 'no certificate sealed'
             late_all_stale(t, 'returned after SIGKILL')
+            # K133: the abandoned-upload collection no longer needs the session certificate
+            # (it seals a per-stream sequence floor); the late PUT is what makes a member that
+            # missed the revoke learn the epoch from the session shard (K54) and seal it.
+            cert = work / f'n{victim+1}/meta/put-session' / t.wire[:16].hex()
+            assert cert.is_file(), 'the returned member did not seal the epoch it learned'
+            # K133 removed the orphan-status request (tag 87): no member answers it with a verdict
+            # (OK or a status of a record). The group's leader refuses it PROTO (the old probe asked
+            # message 177); a member that does not lead the group answers NOT_PRIMARY.
+            for group in (0, 2):
+                rcs = []
+                for node in range(4):
+                    with socket.create_connection(('127.0.0.1', cluster.base + node), timeout=30) as sock:
+                        sock.sendall(HELLO)
+                        exact(sock, struct.unpack('>I', exact(sock, 4))[0])
+                        body = bytes([group, 87]) + t.wire
+                        sock.sendall(struct.pack('>IB', len(body) + 1, 95) + body)
+                        reply = exact(sock, struct.unpack('>I', exact(sock, 4))[0])
+                    assert reply[0] == 96, reply
+                    rcs.append(struct.unpack('=i', reply[1:5])[0])
+                assert set(rcs) <= {-7, -15} and -7 in rcs, ('tag 87 not refused PROTO by the leader', group, rcs)
             print('(i) member SIGKILLed: revoke rc=0; returned member refuses the old epoch (STALE) PASS', flush=True)
 
             # 3. (ii) clean stop, replay at once
@@ -150,9 +155,6 @@ def main():
             cert = work / f'n{victim+1}/meta/put-session' / t.wire[:16].hex()
             # The seal follows the STALE reply by a moment: 0.0-0.2 s measured with
             # 8-job gate load on nuc (Task BM); 15 s bound.
-            end = time.monotonic() + 15
-            while not cert.is_file() and time.monotonic() < end:
-                time.sleep(.05)
             assert cert.is_file(), 'the returned member did not seal the epoch it learned'
             after = set(stored(work, [victim]))
             added, removed = sorted(after - set(before)), sorted(set(before) - after)
