@@ -2964,7 +2964,7 @@
     "tests/test_k129_idle_appender.py": "cbb79f70674d39af035cff8ad012df344a15cae565321e3a5cc57582b1feeb10",
     "tests/test_k130_rewrite_after_span.py": "31bd127a4b11a983b49ac03b7e56f43f07326dfee3fb3c1ae539a9bea2ada973",
     "tests/test_k136_digest_verdict.py": "be4f6f81bdb032efe72df5e393d70a56bc080fd69665f0738c3f8e12d56c8922",
-    "tests/test_k136_replica_digest.py": "6ce4e248545ac106501c2ef5188ca19595bce30f115c21b6ca83d9320cdeee57",
+    "tests/test_k136_replica_digest.py": "f29416ab1a3a56d0be9d12e0848ca3f204e5abcc3eb56c909baa7edaff4d1360",
     "tests/test_k22_leader_admission.py": "c162c0ec3f57b017888a96a719d7289c5dc957639fb311c02ed1da3e8883cd2e",
     "tests/test_k22_snapshot_import.py": "29e87cbfebf5cd3254cc22414175d0b4673cbed7f1bf1f93048b08834d4e44b3",
     "tests/test_k32_entry_count.py": "e74cac73539e3e17a86801607e95fbc1f56fd2f7bd2a2da0103242d7685caa7e",
@@ -3418,5 +3418,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "3e23958b2cfcc578a9f74cb0fc562128f9063bb9"
+  "source_commit": "048d05ced65ef9f1bb5addfd9b04a7eb8536b600"
 }

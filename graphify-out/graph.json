@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 34,
-      "source_commit": "3e23958b2cfcc578a9f74cb0fc562128f9063bb9"
+      "source_commit": "048d05ced65ef9f1bb5addfd9b04a7eb8536b600"
     }
   },
   "links": [
@@ -791899,7 +791899,7 @@
       "relation": "contains",
       "source": "tests_test_k136_replica_digest",
       "source_file": "tests/test_k136_replica_digest.py",
-      "source_location": "L47",
+      "source_location": "L48",
       "target": "tests_test_k136_replica_digest_loop",
       "weight": 1.0
     },
@@ -791910,7 +791910,7 @@
       "relation": "contains",
       "source": "tests_test_k136_replica_digest",
       "source_file": "tests/test_k136_replica_digest.py",
-      "source_location": "L36",
+      "source_location": "L37",
       "target": "tests_test_k136_replica_digest_open_all",
       "weight": 1.0
     },
@@ -1168759,7 +1168759,7 @@
       "id": "tests_test_k136_replica_digest_loop",
       "label": "loop()",
       "source_file": "tests/test_k136_replica_digest.py",
-      "source_location": "L47"
+      "source_location": "L48"
     },
     {
       "_callable": true,
@@ -1168771,7 +1168771,7 @@
       "id": "tests_test_k136_replica_digest_open_all",
       "label": "open_all()",
       "source_file": "tests/test_k136_replica_digest.py",
-      "source_location": "L36"
+      "source_location": "L37"
     },
     {
       "_origin": "ast",

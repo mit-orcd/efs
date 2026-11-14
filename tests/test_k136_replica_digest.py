@@ -26,7 +26,8 @@ c = k.Cluster(work, 'c', (1, 2, 3), env)
 passed = False
 try:
     for n in (1, 2, 3):
-        c.start(n, join=None if n == 1 else 1)
+        # 1G fills on a fast host (K133: stores grow while clients stay mounted)
+        c.start(n, join=None if n == 1 else 1, quota='8G')
     c.wait_voters((1, 2, 3), lambda n, v: v == {0: (1, 7), 2: (1, 7)})
     k.place_leaders(c, 3, groups=(0, 2), timeout=15)
     mounts = [k.Mount(c, 1, 'ma'), k.Mount(c, 2, 'mb')]
@@ -58,7 +59,7 @@ try:
             finally:
                 with lock:
                     busy[0] -= 1
-    th = [threading.Thread(target=loop, args=(w,)) for w in range(4)]
+    th = [threading.Thread(target=loop, args=(w,), daemon=True) for w in range(4)]
     [t.start() for t in th]
     nxt = rot
     while time.monotonic() < stop:
