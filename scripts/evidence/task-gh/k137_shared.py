@@ -66,7 +66,7 @@ def main():
             mounts.append(Mount(c, 2 + k % 2, 'MN'[k % 2] + str(k)))
         print(f'k137: load {open("/proc/loadavg").read().split()[:3]} mounts={a.mounts} threads={a.threads} files={a.files}', flush=True)
         t0 = time.time(); stop = t0 + a.seconds
-        fails, done, slow = [], {}, []
+        fails, done, slow, longest = [], {}, [], [0.0]
 
         def run(m, k, i):
             tag = 'ABCDEFGH'[k]
@@ -78,6 +78,7 @@ def main():
                 except OSError as x:
                     fails.append((tag, i, n, x.errno, round(time.time() - t0, 1), round(time.time() - t, 1))); break
                 d = time.time() - t
+                if d > longest[0]: longest[0] = d
                 if d > 2: slow.append((tag, i, n, round(t - t0, 1), round(d, 1)))
                 n += 1; done[tag, i] = n; time.sleep(a.pause)
             os.close(fd)
@@ -91,7 +92,7 @@ def main():
                 (Path(a.out) / f'stacks-{k}.txt').write_text(o)
         for t in ts: t.join()
         total = sum(done.values())
-        print(f'k137: records {total}; per thread min/max {min(done.values(), default=0)}/{max(done.values(), default=0)}; slow calls (>2 s) {len(slow)} first {slow[:4]}', flush=True)
+        print(f'k137: records {total}; per thread min/max {min(done.values(), default=0)}/{max(done.values(), default=0)}; slow calls (>2 s) {len(slow)} longest call {longest[0]:.1f} s first {slow[:4]}', flush=True)
         bad = [] if fails else check(mounts, done, a.files)
         print('k137: data check (every record exactly once in every file, read from every mount):', 'OK' if not bad else bad[:6], flush=True)
         print('k137: failed calls (mount, thread, records before, errno, at s, call s):', fails[:12], flush=True)

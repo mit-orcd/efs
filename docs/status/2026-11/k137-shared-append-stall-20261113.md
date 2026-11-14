@@ -112,43 +112,62 @@ Round 1 (head `970e78a45`) fenced the identity with an abandon on every foreign-
 
 Tests: the unit tests of `test_append_reserve_budget.py` (probe count, one abandon, slot not held while waiting, real return value of `append_abandon_identity`, the bounded clamp), `test_append_transaction` (probe writes nothing and does not touch a receipt; the copies in 3, 4 and 6), the randomized model of `test_append_interleave` following the client (fence, new identity, late copy), and the live gate.
 
-## f. Fix results (intel2, branch against devel `ca23b7279`)
+## f. Fix results (round 2: intel2 for the shapes and the hold, amd for the verification list; fix `0ca47d41e` against devel `9f8ed6ff0`)
 
-Branch head at the time of the measurements: the commits after `757d2822d` on `claude/task-gh-k137` (status, client fence, tests, driver data check, gate). Binaries built with `make -j efs-fuse efs-mgmt tests/faults/efsd` from `git archive` copies (`~/efs-taskGH3/dev`, `fix`); three loopback daemons, TCP, buffered I/O, no fault, 22 s of writes, 4 KiB records, 50 ms pause, one run of each tree in turn. The host was shared (load 2 to 12 from other sessions).
+Round 1's numbers (head `970e78a45`, measured against `ca23b7279`, which is a branch commit, not devel `8b619076a`) are superseded: the review showed its cost under a foreign hold (section e) and everything below was measured again on round 2. Binaries from `git archive` copies (`~/efs-taskGH4/fix`, `dev` on intel2), built with `make -j8 efs-fuse efs-mgmt tests/faults/efsd`; three loopback daemons, TCP, buffered I/O, no fault, 22 s of writes, 4 KiB records, 50 ms pause; fix and devel alternating run by run. intel2 was shared (load 0.3 to 28; the 2x16x1 pairs raised it themselves).
 
-| shape | devel failing runs | fix failing runs | fix longest call | data check on fix |
-| --- | --- | --- | --- | --- |
-| 2x4x4 | 2 of 5 | 0 of 5 | 2.2 s | OK in 5 of 5 |
-| 2x12x12 | 5 of 5 | 0 of 5 | 3.6 s | OK in 5 of 5 |
-| 3x4x4 | 5 of 5 | 0 of 5 | 3.8 s | OK in 5 of 5 |
+**Shapes (item 6; failing runs of 5).** FAIL = any write returned an error.
 
-Devel's failing calls last 25.0 to 25.7 s (the reserve budget); no call on the fix tree is above 3.8 s. 2x4x4 on devel failed only 2 of 5 here (5 of 5 on Nov 13 earlier, same shape, intel2 and amd): the stall depends on timing, so the gate uses 3x4x4, which failed 5 of 5 here and in the 4 s gate runs below. Records written in 22 s where both trees passed (2x4x4): devel 1100 to 1139, fix 911 to 958 (about 15% fewer: the fix's appends wait for the other mount's files instead of failing).
+| shape | devel failing | fix failing | records in 22 s, devel | records in 22 s, fix | longest call on fix (last 3 runs per shape) |
+| --- | --- | --- | --- | --- | --- |
+| 2x4x4 | 1 of 5 | 0 of 5 | 1061 to 1124 (4 passing), 29 (failing) | 1003 to 1099 | 1.2, 1.8, 1.2 s |
+| 2x12x12 | 5 of 5 | 0 of 5 | 14 to 281 | 1644 to 1925 | 4.2, 4.9, 3.5 s |
+| 3x4x4 | 5 of 5 | 0 of 5 | 27 to 231 | 934 to 1010 | 5.5, 4.2, 5.2 s |
 
-**Gate shape.** `tests/test_k137_shared_append.py` (test-long, about 15 s) runs 3 mounts x 4 threads x 4 files for 4 s: devel failed 5 of 5 (8 of 12 threads EIO in 4 of them, 2 of 12 in one), the fix passed 3 of 3 with every record exactly once in every file read from every mount. A stalled call fails 25 s after it started, so the write time can be short.
+Devel's failing calls last 25.8 to 25.9 s (the reserve budget). Every fix run ended `VERDICT PASS`, which includes the data check (every record exactly once in every file, read from every mount): 15 of 15 plus 9 more runs for the longest-call column. The longest call was not printed in the first 15 runs (driver change after them); its first appends of every thread wait for the other mount's file at the start of a run, as in the diagnosis.
 
-**Single-mount append (must not be below devel).** `--mounts 1 --pause 0`, 15 s, records written: 4 threads on 4 files devel 1484, 1250, 1435, fix 1417, 1110, 1475; 64 threads on 64 files devel 2868, 2675, 2810, fix 2802, 2409, 2416. Six more alternating pairs at 64 threads, while other sessions ran on the host (load 12 to 26): devel 2553, 2419, 2313, 2325, 2236, 2383 (mean 2372), fix 2422, 2326, 2500, 2197, 2277, 2180 (mean 2317), 2% lower, inside the spread of the runs. The single-mount path does not reach the new status (no foreign OPEN row), so it is code-identical up to the compare; not shown to be equal on a quiet host.
+**Foreign hold (the review's driver `scripts/evidence/task-gh/k137_hold.py`, intel2).** Mount A appends one record to each of T files and is stopped (its reservations stay OPEN); T threads of mount B each append one record to their file. Raft commit index = group 0 + group 2 on member 1, before and after; the abandon lines of the mount log count devel's abandons (the fix logs only a failed or applied abandon).
 
-**Longest wait / fairness (item 4).** On the fix tree no append waits near its 25.7 s budget in any of 15 runs; the waits above 2 s (14 to 32 calls in 2x12x12 and 3x4x4, longest 3.8 s) are the first appends of each thread, when every mount asks for every file at once (start of the run, t < 10 s), not a late loser. Why one mount's waiting append is served late in the unpinned copy is **not traced** (see Not verified).
+| waiters | tree | Raft entries during the run | wall | call to EIO | abandon transactions |
+| --- | --- | --- | --- | --- | --- |
+| 1 | devel | +62 (two runs) | 26.0 s | 25.5, 25.7, 25.8 s | 1 (log) |
+| 1 | fix | +61 | 26.0 s | 25.8 s | not logged; one fence, none by the poll (unit test) |
+| 48 | devel | +985 | 82 to 86 s | 25.5 to 30.0 s (30 of 48 threads recorded a write result) | 30 to 32 (log) |
+| 48 | fix | +827 | 52 s | 25.6 s for 46, 51.2 s for 2 | not logged; at most one per refused reserve (unit test) |
+
+The base cost of the run (creating and opening the files) is in every row; round 1 of this fix wrote 115,725 entries in 55 s for 48 waiters (review), so the polls now add nothing measurable: 1 waiter +61 against devel +62, and the live gate `tests/test_k137_foreign_hold.py` (flat commit index over 6 s of waiting, +12 idle against +12 waiting; the same test fails on a mutant that fences per poll). The time to EIO of a single waiter equals devel's (25.8 against 25.5 to 25.8 s). With 48 waiters two fix writes ended at 51 s because the mount has 32 FUSE workers (`max_threads=32`): they were queued in the kernel until a worker freed at 25.6 s and then ran their own 25.6 s; devel's other 18 threads did not record a write result (I did not check why, most likely an open that failed), so its maximum is lower. The wall time of the whole run is 52 s against 82 to 86 s. The store growth columns of the review's driver are flush noise in these runs (0 to 1.2 MB per member, the same for devel) and are not used.
+
+**Single-mount append / 2x16x1 (alternating pairs, 15 s, `--pause 0`, records written).** devel 816, 815, 890, 830, 840, 826 (mean 836); fix 860, 806, 872, 817, 825, 804 (mean 831): 0.7% lower, the ranges overlap (the review saw 3.4% lower). Not shown equal on a quiet host: the pairs raised the load to 28 themselves. The single-mount 4 and 64 thread rates of round 1 were not repeated (that path is code-identical up to the compare).
 
 **Mutants (each run, each killed).**
 
 | mutant | killed by |
 | --- | --- |
-| client: skip the abandon, free the slot on the distinct status | `test_append_reserve_budget.py` (abandon count) |
-| client: free the slot but keep the old identity (no new begin) | `test_append_reserve_budget.py` (begins) |
-| client: release the slot on every BUSY, not only the distinct status | `test_append_reserve_budget.py` (the BUSY case keeps its identity) |
-| client: do not free the slot during the wait | `test_append_reserve_budget.py` (identity held while waiting) |
-| leader capture answers plain BUSY for a foreign OPEN | `test_append_transaction` (`k137_foreign_open_fence`, the BUSY-after-cleanup cases stay BUSY) |
-| leader maps the new status to ERROR on the wire | live gate `test_k137_shared_append.py` |
-| client maps the new status to BUSY | live gate `test_k137_shared_append.py` |
+| client: skip the abandon, free the slot | `test_append_reserve_budget.py` |
+| client: keep the old identity after the slot is freed | `test_append_reserve_budget.py` |
+| client: free the slot on every BUSY | `test_append_reserve_budget.py` |
+| client: hold the slot during the probe wait | `test_append_reserve_budget.py` |
+| client: abandon on every probe refusal (the round-1 behaviour) | `test_append_reserve_budget.py` (abandon count), live `test_k137_foreign_hold.py` (commit index) |
+| client: poll with the real reserve instead of a probe | `test_append_reserve_budget.py` |
+| client: wait out a probe BUSY too (starved a loser in the first version of this round: gate failed 8 of 12) | `test_append_reserve_budget.py` |
+| client: `append_abandon_identity` returns 1 (review N1) | `test_append_reserve_budget.py` (the function's real return value) |
+| client: fence not bounded by the caller's deadline (review N5) | `test_append_reserve_budget.py` (deadline seen by the abandon) |
+| leader: capture answers plain BUSY for a foreign OPEN | `test_append_transaction` |
+| leader: maps the new status to ERROR on the wire | live gate `test_k137_shared_append.py` |
+| client: maps the new status to BUSY | live gate `test_k137_shared_append.py` |
+| leader: the probe writes (runs the abandon) | live gate `test_k137_foreign_hold.py` |
 
-Raw output (not in Git; Mac): `~/efs-artifacts/taskGH-20261113-k137fix/` (`results.tsv`, `results1.tsv`, `results2.tsv` per-run verdict lines, `verify.out` the verification list, `mt.out` the last `make test`; `SHA256SUMS`). The per-run driver logs were deleted with the work trees before they were copied; the tsv lines carry verdict, record count and slow calls.
+Raw output (not in Git): intel2 `~/efs-taskGH4/logs/` (`shapes.log`, `shapes2.log`, `hold2.log`, `hold3.log`) and amd `~/efs-taskGH4/logs/` (`verify.out`, `mutants.out`), copied to the Mac under `~/efs-artifacts/taskGH-20261114-k137round2/` with `SHA256SUMS`. Reproduction: build the two trees as above and run `scripts/evidence/task-gh/k137_shared.py --mounts M --threads T --files F --seconds 22` and `k137_hold.py T` from the tree root; the hold driver needs `efs-mgmt` and a Linux host with `/dev/fuse`.
 
 ## Not verified
 
 - Why exactly a loser is not served when the owner publishes in the run without a pinned window (the intel2 run of the K129 review made progress at about one record per thread and second); not needed for the cause.
 - The cycle is shown by one full snapshot (dump at 12 s, gdb) and by the window counters in a second run; three more dumps (traced runs) had other mixes of waiters (some with no thread in the identity wait at 10 s) and were not analysed further.
-- Fix: only TCP, three loopback members, buffered I/O, intel2 (shared host); no RDMA, no direct I/O, no real cluster, no amd run of the fix. Why a loser is served late in the unpinned copy (item 4) is not traced; the fix removes the stall, the fairness between the mounts is only measured (longest call 3.8 s), not designed. The abandon costs one transaction per release of a waiting append; its load on the leader during a long foreign hold was not measured.
+- Fix (round 2): shapes and the hold on intel2 (shared host), the verification list on amd; only TCP, three loopback members (every member hosts both groups, so a request **forwarded** to another member, which carries the probe flag unchanged through `host_fwd_append`, was not exercised live), buffered I/O; no RDMA, no direct I/O, no real cluster.
+- Why a loser is served late in the unpinned copy (item 4) is not traced: the fix removes the stall (longest call 1.2 to 5.5 s in 9 runs), the fairness between the mounts is measured, not designed. The earlier version of this round that waited out a probe BUSY starved a loser for 25 s; the cause (the probe skips the durable cleanup) is shown by the fix, not by a trace.
+- The 2x16x1 pairs ran under a load of up to 28 that they raised themselves; parity with devel on a quiet host is not shown (0.7% lower, ranges overlap). The 4 and 64 thread single-mount rates were not repeated in round 2.
+- The review's hole case (copy applied before the fence) is pinned by a unit test only, not by a live run; the abandon-applied-reply-lost case that ends with EIO (section e, 4) is not reproduced live either.
+- With 48 waiters devel's other 18 threads recorded no write result; I did not check why.
 - Older than Nov 1 not run (no harness, build). Only TCP, three loopback members, buffered I/O; no RDMA, no direct I/O, no real cluster.
 - Hosts were shared; the table does not separate load from chance for the 2x2x2 shape (1 of 10).
 
