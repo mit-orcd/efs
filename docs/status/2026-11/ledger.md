@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K121 guard, review round](ledger/20261113-025-k121-guard-review-round.md): **FIXED on the task branch `claude/task-ga-k121-guard`, not merged (Nov 13, intel1 and intel2, nothing pushed, no K row changed): the blocking capture-timing hole is closed for TRUNCATE and UNLINK; the review's items 2 to 6 are fixed, each with a killing test.**
 - [K121 guard, stage 4 (UNLINK)](ledger/20261113-024-k121-guard-stage-4-unlink.md): **BUILT on the task branch `claude/task-ga-k121-guard`, not merged (Nov 13, intel2, nothing pushed, no K row changed): UNLINK carries its guard on both paths; RENAME is a later round.**
 - [K121 guard, stages 2 and 3](ledger/20261113-016-k121-guard-stages-2-3.md): **BUILT on a task branch, not merged (Nov 13, intel2, head `55fa95eb1`, nothing pushed, no K row changed): TRUNCATE now carries its guard and its entry is the transaction's decision.**
 - [Wave 93 merge](ledger/20261113-015-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `17f5d84f4`)**
