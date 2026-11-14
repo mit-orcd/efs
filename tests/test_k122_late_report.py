@@ -150,6 +150,8 @@ def main():
         print(f"fresh mount after the late copy reads {after[:1]!r}*{len(after)} -> {kind}", flush=True)
         result = kind
         assert after == new, f'K122: the file reads {kind} bytes after the late first REPORT'
+        m2.close()
+        k.assert_replicas_identical(c)   # K136
         print('K122 live: the newer object stands PASS', flush=True)
     finally:
         for p in c.procs.values():

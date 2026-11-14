@@ -33,7 +33,7 @@ Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 import json, os, re, shutil, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from k33_daemons import Cluster, EFSD, MGMT, Mount, fuse_ok, payload  # noqa: E402
+from k33_daemons import Cluster, EFSD, MGMT, Mount, assert_replicas_identical, fuse_ok, payload  # noqa: E402
 
 for b in (EFSD, MGMT):
     if not b.exists():
@@ -167,6 +167,9 @@ try:
     verify(r, 'remount')
     print(f'pressure lines {pressure}, STALE replay rounds {stale}, superseded spans {superseded}, '
           f'write+fsync {write_s:.1f} s')
+    for m in mounts:
+        m.close()
+    assert_replicas_identical(c)   # K136: the members of each group hold the same rows
     passed = True
 finally:
     for m in mounts:

@@ -4,6 +4,8 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K136: detector and the S1 fix](ledger/20261113-022-k136-detector-and-s1-fix.md): **Nov 13 (Task GB): detector and S1 fix built on `claude/task-gb-k136`, PASS on amd; not merged, not pushed**
+- [K136: an apply of one Raft group reads rows of the other group](ledger/20261113-020-k136-apply-cross-group-read.md): **Nov 13 (Task GB): FAIL, found and reproduced on unmodified devel `13d2c6714`; audit and fix designs, no fix**
 - [Wave 94 merge](ledger/20261113-018-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `eb04b61f1`)**
 - [Wave 93 merge](ledger/20261113-015-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `17f5d84f4`)**
 - [K128 writer stall, where the time goes](ledger/20261113-014-k128-writer-stall-where-time-goes.md): **MEASURED, no fix (Nov 13, intel2, load 5.5 to 6.9, source `54dc2fefb` plus a trace patch on a copy; 8 lanes, 3 runs of 10 s writer-alone, writer-with-continuous-utimens, writer-alone; nothing merged, no K row): beside the loop the writer completes 192 to 298 operations in 10 s against 786 to 908 alone, and 56 to 75 % of its wall time is the client's pause after a BUSY answer to its REPORT (100, 200, 400 then 800 ms); the server's REPORT handler is 6 to 9 %, ReadIndex and the apply wait about 2 %, and no client lock or slot wait shows (0.0 %).**

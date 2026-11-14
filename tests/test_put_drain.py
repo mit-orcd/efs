@@ -491,8 +491,9 @@ static void staged(void)
     tx.bytes[0] = 0x5A; tx.bytes[15] = 1;
     struct efs_txn_parts parts = {.n = 1, .shard = {ish}};
     struct efs_opid owner = sp.put_id;
-    uint8_t key[EFS_KV_KEY_MAX], pay[EFS_PUB_STAGE_LEN];
+    uint8_t key[EFS_KV_KEY_MAX], pay[EFS_PUB_STAGE_PREPARE_LEN];
     uint32_t kl = 0;
+    memset(pay + EFS_PUB_STAGE_LEN, 0, 16);
     assert(efs_meta_pub_stage_encode(&sp, &owner, pay) == EFS_OK);
     assert(efs_kv_key_chunk(ish, ino, gen, 0, 192, key, &kl) == EFS_OK);
     assert(efs_txn_apply_prepare(host.kv, EFS_TXN_PUBLISH, &tx, &parts, key, kl, pay, sizeof(pay)) == EFS_OK);

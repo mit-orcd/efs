@@ -60,7 +60,7 @@ assert 'if (host_tag_refused(group, cmd, clen))\n        return EFS_ERR_PROTO;' 
 assert propose.index('host_tag_refused(') < propose.index('pthread_mutex_lock('), 'gate before any state'
 for call in ('efs_raft_propose(', 'efs_raft_propose_local('):
     assert s.count(call) == propose.count(call), ('log append outside host_propose_impl', call)
-assert 'host_propose_impl(' in function('static int host_bg_propose(')
+assert 'host_propose_hinted(' in function('static int host_bg_propose(')
 assert 'host_bg_propose(' in function('int server_raft_host_pack_propose(')
 gate = function('static int host_tag_refused(')
 assert 'efs_md_cmd_applicable(cmd[0])' in gate
