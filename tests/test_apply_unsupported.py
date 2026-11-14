@@ -190,12 +190,16 @@ int main(int argc,char **argv){
 # efs_meta_dir_begin_split (before the migration) and after it; a name in the entry's own group still unlinks.
 nsprog = '#define HOST_OPID_TRAILER 0\n' + r"""
 #include "efs/common.h"
+#include "efs/dir_layout.h"
 #include "efs/kv.h"
+#include "efs/kv_key.h"
 #include "efs/meta_apply.h"
+#include "efs/meta_cmd.h"
 #include "efs/raft.h"
 #include "efs/txn.h"
 #include <assert.h>
 #include <stdarg.h>
+#include <sys/stat.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
