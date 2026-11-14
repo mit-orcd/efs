@@ -19712,7 +19712,9 @@ static int host_append_transaction(struct efs_raft_host *h,efs_ino_t ino,uint64_
  * admission as a reserve, then the reads of capture and nothing else: no
  * receipt is consulted or created and nothing is proposed, so a probe of any
  * identity, duplicated or late, allocates nothing. OK = a reserve of len
- * would not be refused for another mount's OPEN reservation now. */
+ * would not be refused for another mount's OPEN reservation now. It does not
+ * run the cleanup a reserve does first: the client acts on FOREIGN_OPEN only
+ * and sends the real reserve for any other answer. */
 static int host_append_probe(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
                               const struct efs_opid_req *q,int *hint)
 {

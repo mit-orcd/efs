@@ -35,7 +35,7 @@ static uint64_t cached_size;
 static int flush_calls,flush_rc,clear_publish_on_sleep;
 static uint64_t now,deadline;static unsigned calls,begins,ends,sleeps,last_sleep;
 static int accept_after,rpc_expires,contend,begin_failure,begin_release_after,extent_failure,other_held;
-static int rpc_fail,fenced,foreign_calls,abandon_ok=1,inflight,probe_foreign,probe_rc;static unsigned abandons,bounded_abandons,probes;
+static int rpc_fail,fenced,foreign_calls,abandon_ok=1,inflight,probe_foreign,probe_rc;static unsigned abandons,bounded_abandons,probes;static int last_foreign;
 static int efs_client_session_fenced(void) {return fenced;}
 /* K15/W64: abandon runs after a sent attempt failed, before the identity is
  * released, never while this thread owns the append stripe. */
@@ -52,7 +52,7 @@ static int efs_client_rpc_past_deadline(void) {return deadline && now>=deadline;
 static void usleep(unsigned micros) {
  if(other_held)assert(pthread_mutex_trylock(&stripe)==EBUSY);
  else {assert(!pthread_mutex_trylock(&stripe));pthread_mutex_unlock(&stripe);}
- if((foreign_calls||probe_foreign)&&abandon_ok)assert(!inflight);
+ if(last_foreign&&abandon_ok)assert(!inflight);
  sleeps++;last_sleep=micros;now+=(micros+999)/1000;
  if(clear_publish_on_sleep){open_ref.append_publishing=0;clear_publish_on_sleep=0;}
  if(contend) {assert(!pthread_mutex_lock(&stripe));contend=0;other_held=1;}
@@ -71,7 +71,8 @@ static void efs_client_append_end(int slot) {assert(slot==7);ends++;inflight--;}
 static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,uint64_t *end,uint64_t *start) {
  (void)export;(void)ino;assert(q->id.seq==42);calls++;
  if(rpc_expires)now=deadline;
- if(foreign_calls&&calls<=(unsigned)foreign_calls)return EFS_ERR_FOREIGN_OPEN;
+ last_foreign=0;
+ if(foreign_calls&&calls<=(unsigned)foreign_calls){last_foreign=1;return EFS_ERR_FOREIGN_OPEN;}
  if(rpc_fail)return rpc_fail;
  if(accept_after && calls==(unsigned)accept_after){*start=100;*end=100+len;return EFS_OK;}
  return EFS_ERR_BUSY;
@@ -81,8 +82,8 @@ static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t 
 static int efs_client_rpc_append_probe(uint32_t export,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q) {
  (void)export;(void)ino;(void)len;assert(q->id.seq==42 && inflight==1);
  if(rpc_expires)now=deadline;
- probes++;
- if(probes<=(unsigned)probe_foreign)return EFS_ERR_FOREIGN_OPEN;
+ probes++;last_foreign=0;
+ if(probes<=(unsigned)probe_foreign){last_foreign=1;return EFS_ERR_FOREIGN_OPEN;}
  return probe_rc;
 }
 static int efs_dcache_trace_on(void) {return 0;}
@@ -98,7 +99,7 @@ static int efs_append_flush_report(void *fi,efs_ino_t ino) {(void)fi;(void)ino;f
 static void reset(void) {
  now=1000;deadline=1100;calls=begins=ends=sleeps=last_sleep=0;
  accept_after=rpc_expires=contend=begin_failure=begin_release_after=extent_failure=other_held=0;
- rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=0;abandon_ok=1;abandons=bounded_abandons=probes=0;
+ rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=last_foreign=0;abandon_ok=1;abandons=bounded_abandons=probes=0;
  cached_size=flush_calls=flush_rc=clear_publish_on_sleep=0;open_ref=(struct efs_open_ref){.ino=1};
  assert(!pthread_mutex_lock(&stripe));
 }
@@ -161,10 +162,14 @@ int main(void) {
  /* The budget ends while probing: no final abandon, nothing left to end. */
  reset();deadline=1050;foreign_calls=1;probe_foreign=100000;
  assert(append_reserve_offset(1,8,&off)==-EIO && abandons==1 && begins==ends && !inflight);free_stripe();
- /* A probe BUSY (cleanup, lock) is waited out like a foreign hold; another
-  * probe error ends the write without an abandon of the probe's identity. */
+ /* Only FOREIGN_OPEN is waited out: any other probe answer (BUSY because
+  * cleanup is due, an error) goes to the real reserve, which alone can finish
+  * the cleanup or report the error. */
+ reset();deadline=100000;foreign_calls=1;probe_foreign=0;probe_rc=EFS_ERR_BUSY;accept_after=2;
+ assert(!append_reserve_offset(1,8,&off) && off==100 && calls==2 && abandons==1 && probes==1 && begins==2 && ends==2 && !inflight);
+ assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
  reset();deadline=100000;foreign_calls=1;probe_foreign=0;probe_rc=EFS_ERR_IO;
- assert(append_reserve_offset(1,8,&off)==-EIO && abandons==1 && probes==1 && begins==ends && !inflight);free_stripe();
+ assert(append_reserve_offset(1,8,&off)==-EIO && calls>=2 && abandons>=2 && probes==1);free_stripe();
  /* The fence is not delivered: keep the identity (no new begin, no probe). */
  reset();deadline=100000;foreign_calls=2;abandon_ok=0;accept_after=3;
  assert(!append_reserve_offset(1,8,&off) && calls==3 && begins==1 && ends==1 && abandons==2 && !probes);

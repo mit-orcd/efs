@@ -410,14 +410,17 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
                 seq = q.id.seq;
                 int pr = efs_client_rpc_append_probe(g_client.export_id, ino, len, &q);
-                if (pr == EFS_ERR_FOREIGN_OPEN || pr == EFS_ERR_BUSY) {
+                if (pr == EFS_ERR_FOREIGN_OPEN) {
                     efs_client_append_end(slot); slot = -1;
                     int wr = append_retry_wait(ino, (unsigned)delay_us, &held);
                     if (wr != EFS_OK) { rc = wr; break; }
                     if (delay_us < 50000) delay_us *= 2;
                     continue;
                 }
-                if (pr != EFS_OK) { rc = pr; break; }
+                /* Anything else goes to the real reserve: the probe skips the
+                 * durable cleanup a reserve performs (a BUSY from it must
+                 * not be waited out, only a reserve can finish it), and any
+                 * error is the reserve's to report. */
             }
             sent = 1;
             rc = efs_client_rpc_append_reserve(g_client.export_id, ino, len, &q,
