@@ -3180,7 +3180,7 @@ static int append_flagged(efs_export_id_t export_id, efs_ino_t ino,
     struct efs_msg_inode_reply r;
     if (retired) *retired = 0;
     if (!efs_opid_req_valid(q) || q->ack >= q->id.seq || !len ||
-        (len & (EFS_APPEND_ABANDON | EFS_APPEND_PROBE)))
+        (len & (EFS_APPEND_ABANDON | EFS_APPEND_PROBE | EFS_APPEND_KEEP)))
         return EFS_ERR_INVAL;
     vic_mut(ino); /* K126 */
     memset(buf, 0, sizeof(buf));
@@ -3202,7 +3202,7 @@ static int append_flagged(efs_export_id_t export_id, efs_ino_t ino,
                                     EFS_MSG_INODE_APPEND_REPLY, &r, sizeof(r), 0, NULL);
     if (rc != EFS_OK) return rc;
     if (r.status != EFS_INODE_RPC_OK) return rpc_status_to_efs(r.status);
-    if (retired) *retired = r.inode.nlink == 1;
+    if (retired) *retired = (int)r.inode.nlink;
     return EFS_OK;
 }
 
@@ -3211,6 +3211,16 @@ int efs_client_rpc_append_abandon(efs_export_id_t export_id, efs_ino_t ino,
                                   int *retired)
 {
     return append_flagged(export_id, ino, len, EFS_APPEND_ABANDON, q, retired);
+}
+
+/* K137 fence of a refused reserve: *retired = 2 when a copy had applied and
+ * was kept (replay the identity), 1 when one was retired as a hole. */
+int efs_client_rpc_append_fence(efs_export_id_t export_id, efs_ino_t ino,
+                                uint64_t len, const struct efs_opid_req *q,
+                                int *retired)
+{
+    return append_flagged(export_id, ino, len, EFS_APPEND_ABANDON | EFS_APPEND_KEEP,
+                          q, retired);
 }
 
 /* K137: OK = a reserve of len would not be refused for a foreign OPEN now;

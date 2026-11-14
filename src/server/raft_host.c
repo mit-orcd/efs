@@ -19866,9 +19866,10 @@ static int host_append_transaction(struct efs_raft_host *h,efs_ino_t ino,uint64_
 }
 
 /* K137: read-only probe of the foreign-OPEN refusal. Same authority and owner
- * admission as a reserve, then the reads of capture and nothing else: no
- * receipt is consulted or created and nothing is proposed, so a probe of any
- * identity, duplicated or late, allocates nothing. OK = a reserve of len
+ * admission as a reserve, then the reads of capture and nothing else (capture
+ * reads the identity's receipt, read-only; none is created or retired) and
+ * nothing is proposed, so a probe of any identity, duplicated or late,
+ * allocates nothing. It runs outside the per-inode handler lock. OK = a reserve of len
  * would not be refused for another mount's OPEN reservation now. It does not
  * run the cleanup a reserve does first: the client acts on FOREIGN_OPEN only
  * and sends the real reserve for any other answer. */
@@ -19891,7 +19892,7 @@ static int host_append_probe(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
  * one exact-image transaction retires the receipt (and an OPEN reservation as
  * a hole). Conflicts stay BUSY so the caller retries the same identity. */
 static int host_append_abandon(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
-                                const struct efs_opid_req *q,unsigned *retired,int *hint)
+                                const struct efs_opid_req *q,unsigned *retired,int keep,int *hint)
 {
     *retired=0;
     int rc=host_append_authority(h,hint);
@@ -19901,8 +19902,9 @@ static int host_append_abandon(struct efs_raft_host *h,efs_ino_t ino,uint64_t le
     if(rc!=EFS_OK)return rc;
     struct efs_txid t;fill_txid(h,&t);
     struct host_resize_ctx ctx={h,hint};
-    rc=efs_meta_abandon_append(h->kv,ino,len,q,&t,&host_append_ops,&ctx,retired);
-    if(rc==EFS_OK && *retired)
+    rc=keep?efs_meta_fence_append(h->kv,ino,len,q,&t,&host_append_ops,&ctx,retired):
+        efs_meta_abandon_append(h->kv,ino,len,q,&t,&host_append_ops,&ctx,retired);
+    if(rc==EFS_OK && *retired==1)
         efs_telemetry_log(0,"append-abandon ino=%llu seq=%llu len=%llu retired=1\n",
                 (unsigned long long)ino,(unsigned long long)q->id.seq,
                 (unsigned long long)len);
@@ -22556,15 +22558,20 @@ static void host_append_owner(struct efs_raft_host *h, efs_ino_t ino,
     struct efs_opid_req q={0};
     memcpy(q.id.client_uuid,sess_uuid,EFS_OPID_UUID_LEN);
     q.id.session_epoch=sess_epoch;q.id.seq=op_seq;q.ack=*ack;
+    if((len&EFS_APPEND_KEEP) && !(len&EFS_APPEND_ABANDON)) {
+        set_inode_rc(out,EFS_ERR_INVAL,-1);
+        return;
+    }
     if(len&EFS_APPEND_PROBE) {
-        rc=len&EFS_APPEND_ABANDON?EFS_ERR_INVAL:
+        rc=len&(EFS_APPEND_ABANDON|EFS_APPEND_KEEP)?EFS_ERR_INVAL:
             host_append_probe(h,ino,len&~EFS_APPEND_PROBE,&q,&hint);
         set_inode_rc(out,rc,hint);
         return;
     }
     if(len&EFS_APPEND_ABANDON) {
         unsigned retired=0;
-        rc=host_append_abandon(h,ino,len&~EFS_APPEND_ABANDON,&q,&retired,&hint);
+        rc=host_append_abandon(h,ino,len&~(EFS_APPEND_ABANDON|EFS_APPEND_KEEP),&q,&retired,
+                               !!(len&EFS_APPEND_KEEP),&hint);
         set_inode_rc(out,rc,hint);
         if(rc==EFS_OK)out->inode.nlink=retired;
         return;
@@ -22616,6 +22623,12 @@ void server_raft_host_append(efs_ino_t ino, uint64_t len,
             out->primary_id=(efs_node_id_t)(leader+1);
             return;
         }
+    }
+    /* K137: a probe is read-only and has no reply to insert: it must not meet
+     * the BUSY of another waiter's abandon (that fed itself, round 2). */
+    if (len & EFS_APPEND_PROBE) {
+        host_append_owner(h, ino, len, sess_uuid, sess_epoch, op_seq, ack, out);
+        return;
     }
     pthread_once(&host_append_once, host_append_init);
     /* Mix the allocation counter with the shard: inodes on one shard

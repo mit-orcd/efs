@@ -355,8 +355,10 @@ static int append_abandon_identity(efs_ino_t ino, uint64_t len,
     unsigned delay_us = 2000;
     int rc = EFS_ERR_BUSY, retired = 0;
     while (stats_now_ms() < until) {
-        rc = efs_client_rpc_append_abandon(g_client.export_id, ino, len, q,
-                                           &retired);
+        rc = bounded ? efs_client_rpc_append_fence(g_client.export_id, ino, len, q,
+                                                   &retired)
+                     : efs_client_rpc_append_abandon(g_client.export_id, ino, len, q,
+                                                     &retired);
         if (rc == EFS_OK || rc == EFS_ERR_FENCED || rc == EFS_ERR_INVAL ||
             rc == EFS_ERR_PROTO || efs_client_session_fenced())
             break;
@@ -365,13 +367,14 @@ static int append_abandon_identity(efs_ino_t ino, uint64_t len,
     }
     efs_client_rpc_set_deadline_ms(saved);
     /* Quiet for a clean fence; a failure or an applied copy is worth a line. */
-    if (rc != EFS_OK || retired) {
+    if (rc != EFS_OK || retired == 1) {
         fprintf(stderr, "append-abandon ino=%llu seq=%llu len=%llu rc=%d retired=%d\n",
                 (unsigned long long)ino, (unsigned long long)q->id.seq,
                 (unsigned long long)len, rc, retired);
         fflush(stderr);
     }
-    return rc == EFS_OK;
+    /* The fence (bounded) answers 2 when a copy had applied and was kept. */
+    return rc != EFS_OK ? 0 : (bounded && retired == 2) ? 2 : 1;
 }
 
 /* Cross-client append: reserve the region at the metadata owner so two
@@ -433,12 +436,14 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
                  * late copy), free the slot and wait by probing. If the
                  * fence is not delivered the identity is kept and this is
                  * an ordinary BUSY (a later STALE, the fence having applied
-                 * with its reply lost, ends the write with EIO). */
+                 * with its reply lost, ends the write with EIO). A fence that
+                 * finds a copy already applied keeps it (2): the identity is
+                 * replayed like a BUSY and learns that offset, no hole. */
                 if (held) { pthread_mutex_unlock(append_mu(ino)); held = 0; }
                 int fenced = append_abandon_identity(ino, len, &q, 1);
                 if (wb_lock_budget(append_mu(ino)) != EFS_OK) { rc = EFS_ERR_BUSY; break; }
                 held = 1;
-                if (fenced) {
+                if (fenced == 1) {
                     efs_client_append_end(slot); slot = -1; sent = 0;
                     int wr = append_retry_wait(ino, (unsigned)delay_us, &held);
                     if (wr != EFS_OK) { rc = wr; break; }

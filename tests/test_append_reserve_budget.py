@@ -52,7 +52,7 @@ static int efs_client_rpc_past_deadline(void) {return deadline && now>=deadline;
 static void usleep(unsigned micros) {
  if(other_held)assert(pthread_mutex_trylock(&stripe)==EBUSY);
  else {assert(!pthread_mutex_trylock(&stripe));pthread_mutex_unlock(&stripe);}
- if(last_foreign&&abandon_ok)assert(!inflight);
+ if(last_foreign&&abandon_ok==1)assert(!inflight);
  sleeps++;last_sleep=micros;now+=(micros+999)/1000;
  if(clear_publish_on_sleep){open_ref.append_publishing=0;clear_publish_on_sleep=0;}
  if(contend) {assert(!pthread_mutex_lock(&stripe));contend=0;other_held=1;}
@@ -174,6 +174,12 @@ int main(void) {
  reset();deadline=100000;foreign_calls=2;abandon_ok=0;accept_after=3;
  assert(!append_reserve_offset(1,8,&off) && calls==3 && begins==1 && ends==1 && abandons==2 && !probes);
  assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
+ /* N2: the fence found a copy already applied and kept it (answer 2): the
+  * identity is kept and replayed (no new begin, no probe, no second abandon),
+  * and the write lands at that copy's offset, as on devel. */
+ reset();deadline=100000;foreign_calls=1;abandon_ok=2;accept_after=2;
+ assert(!append_reserve_offset(1,8,&off) && off==100 && calls==2 && begins==1 && ends==1 && abandons==1 && !probes);
+ assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
  /* Budget expiry while refused over and over: nothing leaks. */
  reset();deadline=1003;foreign_calls=1000;
  assert(append_reserve_offset(1,8,&off)==-EIO && begins==ends && !inflight);
@@ -198,8 +204,11 @@ static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int efs_client_session_fenced(void){return fenced;}
 static void usleep(unsigned us){now+=(us+999)/1000;}
+static int fence_calls;
 static int efs_client_rpc_append_abandon(uint32_t e,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,int *retired){
  (void)e;(void)ino;(void)len;(void)q;rpc_calls++;seen_deadline=deadline;*retired=retired_out;return rpc_rc;}
+static int efs_client_rpc_append_fence(uint32_t e,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,int *retired){
+ fence_calls++;return efs_client_rpc_append_abandon(e,ino,len,q,retired);}
 #define EFS_APPEND_ABANDON_MS 10000u
 '''+fn('append_abandon_identity')+r'''
 static void r2(void){now=1000;deadline=0;rpc_rc=EFS_OK;rpc_calls=0;retired_out=0;fenced=0;seen_deadline=0;}
@@ -216,6 +225,10 @@ int main(void){
  r2();deadline=1500;rpc_rc=EFS_ERR_BUSY;assert(append_abandon_identity(1,8,&q,1)==0 && now>=1500 && now<1600 && deadline==1500);
  r2();deadline=1500;assert(append_abandon_identity(1,8,&q,0)==1 && seen_deadline==11000 && deadline==1500);
  r2();deadline=0;assert(append_abandon_identity(1,8,&q,1)==1 && seen_deadline==11000 && deadline==0);
+ /* The bounded call is the K137 fence (keeps an applied copy: answer 2); the
+  * final abandon is not (it retires, answer 1 whatever the copy was). */
+ r2();fence_calls=0;retired_out=2;assert(append_abandon_identity(1,8,&q,1)==2 && fence_calls==1);
+ r2();fence_calls=0;retired_out=2;assert(append_abandon_identity(1,8,&q,0)==1 && !fence_calls);
  return 0;
 }
 '''

@@ -1490,9 +1490,14 @@ struct efs_msg_inode_append {
 #define EFS_APPEND_ABANDON (1ull << 63)
 /* K137: len | EFS_APPEND_PROBE asks whether a reserve of len would be refused
  * for another mount's OPEN reservation. Same suffix and admission as a
- * reserve; the leader runs capture only and proposes nothing, and neither
- * reads nor creates a receipt for the identity. OK = not refused now. */
+ * reserve; the leader runs capture only (which reads the identity's receipt,
+ * read-only) and proposes nothing, creates and retires no receipt, and does
+ * not take the per-inode handler lock. OK = not refused now. */
 #define EFS_APPEND_PROBE (1ull << 62)
+/* K137: valid only with EFS_APPEND_ABANDON (the fence of a refused reserve).
+ * An applied receipt of the same length is kept, not retired: nlink = 2 and
+ * the caller replays the identity to learn the offset (no hole). */
+#define EFS_APPEND_KEEP (1ull << 61)
 
 /* flags: 1 = open (+1 ref), 0 = close (-1 ref). owner is the process/ofd
  * id. Mandatory EFS_SESS_WIRE_LEN suffix carries the mount session (uuid,

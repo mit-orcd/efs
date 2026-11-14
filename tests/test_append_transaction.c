@@ -1253,19 +1253,32 @@ static void k137_probe_and_copies(void)
  }
  assert(efs_meta_apply_append_state(kv,ino,&wm,NULL,&open)==EFS_OK && wm==208 && open==1);
  /* Abandon replay (the first one applied, its reply was lost): OK again. */
- t.bytes[1]=1;assert(efs_meta_abandon_append(kv,ino,8,&q,&t,&ops,kv,&retired)==EFS_OK && !retired);
- t.bytes[1]=2;assert(efs_meta_abandon_append(kv,ino,8,&q,&t,&ops,kv,&retired)==EFS_OK && !retired);
+ t.bytes[1]=1;assert(efs_meta_fence_append(kv,ino,8,&q,&t,&ops,kv,&retired)==EFS_OK && !retired);
+ t.bytes[1]=2;assert(efs_meta_fence_append(kv,ino,8,&q,&t,&ops,kv,&retired)==EFS_OK && !retired);
  assert(efs_meta_append_result(kv,ino,8,&q,&off)==EFS_ERR_STALE);
  /* Copy 1 of r was refused; the other mount closes; copy 2 applies; only then
-  * the fence arrives: it retires the allocated region as a hole. */
+  * the fence arrives (review N2). Devel has no fence: the identity is kept and
+  * the replay below returns the applied offset, no hole. The fence keeps the
+  * copy too (retired=2, nothing changes) and the replay learns the same offset. */
  struct efs_opid_req r=identity(2,0);
  assert(efs_meta_capture_append(kv,ino,8,&r,decision,kv,b)==EFS_ERR_FOREIGN_OPEN);
  t.bytes[1]=3;assert(efs_meta_finish_append(kv,ino,200,EFS_META_APPEND_COMPLETED,&t,&ops,kv)==EFS_OK);
  assert(efs_meta_capture_append(kv,ino,8,&r,decision,kv,b)==EFS_OK && b->offset==208);
  t.bytes[1]=4;assert(efs_meta_execute_append(b,&t,&ops,kv)==EFS_OK);
- t.bytes[1]=5;assert(efs_meta_abandon_append(kv,ino,8,&r,&t,&ops,kv,&retired)==EFS_OK && retired==1);
+ assert(efs_meta_apply_append_state(kv,ino,&wm,NULL,&open)==EFS_OK && wm==216 && open==1);
+ t.bytes[1]=5;assert(efs_meta_fence_append(kv,ino,8,&r,&t,&ops,kv,&retired)==EFS_OK && retired==2);
+ assert(efs_meta_apply_append_state(kv,ino,&wm,NULL,&open)==EFS_OK && wm==216 && open==1); /* untouched */
+ assert(efs_meta_append_result(kv,ino,8,&r,&off)==EFS_OK && off==208);
+ assert(efs_meta_capture_append(kv,ino,8,&r,decision,kv,b)==EFS_OK && !b->count && b->offset==208); /* replay */
+ t.bytes[1]=6;assert(efs_meta_fence_append(kv,ino,8,&r,&t,&ops,kv,&retired)==EFS_OK && retired==2); /* repeatable */
+ /* The write completes in that region: nothing is a hole. */
+ t.bytes[1]=7;assert(efs_meta_finish_append(kv,ino,208,EFS_META_APPEND_COMPLETED,&t,&ops,kv)==EFS_OK);
+ assert(efs_meta_apply_append_state(kv,ino,&wm,NULL,&open)==EFS_OK && !open);
  struct efs_opid_req n=identity(3,0);
- assert(efs_meta_capture_append(kv,ino,8,&n,decision,kv,b)==EFS_OK && b->offset==216); /* 208..216 stays a hole */
+ assert(efs_meta_capture_append(kv,ino,8,&n,decision,kv,b)==EFS_OK && b->offset==216);
+ /* The final abandon of a failed write (no KEEP) still retires an applied copy. */
+ t.bytes[1]=8;assert(efs_meta_execute_append(b,&t,&ops,kv)==EFS_OK);
+ t.bytes[1]=9;assert(efs_meta_abandon_append(kv,ino,8,&n,&t,&ops,kv,&retired)==EFS_OK && retired==1);
  assert(efs_meta_apply_check(kv)==EFS_OK);
  free(a);free(b);efs_kv_mem_free(kv);
 }
@@ -1286,7 +1299,7 @@ static void k137_foreign_open_fence(void)
  t.bytes[1]=1;assert(efs_meta_finish_append(kv,ino,200,EFS_META_APPEND_COMPLETED,&t,&ops,kv)==EFS_OK);
  assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,b)==EFS_OK && b->offset==208);
  /* ...the client fences the identity before moving on... */
- t.bytes[1]=2;assert(efs_meta_abandon_append(kv,ino,8,&q,&t,&ops,kv,&retired)==EFS_OK && !retired);
+ t.bytes[1]=2;assert(efs_meta_fence_append(kv,ino,8,&q,&t,&ops,kv,&retired)==EFS_OK && !retired);
  /* ...so the planned copy cannot apply and a later one is STALE. */
  t.bytes[1]=3;assert(efs_meta_execute_append(b,&t,&ops,kv)!=EFS_OK);
  assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,b)==EFS_ERR_STALE);
