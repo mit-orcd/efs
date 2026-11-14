@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K136 wave 97, Nov 14](ledger/20261114-001-k136-apply-cross-group-read.md): **PARTIAL (K136 stays open).**
 - [Wave 96 merge](ledger/20261113-027-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `5add148bc`)**
 - [Wave 95 merge](ledger/20261113-026-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `9f8ed6ff0`)**
 - [K136: detector and the S1 fix](ledger/20261113-022-k136-detector-and-s1-fix.md): **Nov 13 (Task GB): detector and S1 fix built on `claude/task-gb-k136`, PASS on amd; not merged, not pushed**

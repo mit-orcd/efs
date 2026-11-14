@@ -154,7 +154,7 @@ State: apply-result ring and `kv_incomplete`, `incompatible`, `incompat_*` field
 
 Entry points: none public. In file: `host_apply`, `host_apply_dispatch` (registered with each raft core).
 
-Functions: `host_apply_coord` `host_apply_dispatch` `host_mark_incomplete` `host_mark_incompatible` `host_clear_incomplete` `host_kv_cursor` `host_apply` `host_group_incompatible`
+Functions: `host_apply_dispatch` `host_mark_incomplete` `host_mark_incompatible` `host_clear_incomplete` `host_kv_cursor` `host_fault_group_held` `host_apply` `host_group_incompatible`
 
 Logs: `txn-fault` (host_apply); `raft-host` lines from `host_mark_incomplete`, `host_mark_incompatible`, `host_clear_incomplete`, `host_apply`
 
@@ -168,7 +168,7 @@ State: the KV rows it writes, under the writer scope `host_apply` holds (`h->mu`
 
 Entry points: none public.
 
-Functions: `apply_mkfs_cmd` `apply_salt_cmd` `apply_members_cmd` `apply_create_cmd` `apply_unlink_cmd` `apply_rmdir_cmd` `apply_setattr_cmd` `apply_xattr_cmd` `apply_utimens_cmd` `apply_truncate_lazy_cmd` `apply_activate_lane_cmd` `apply_bootstrap_lane_cmd` `apply_append_atomic_cmd` `apply_append_rsv_cmd` `apply_append_catchup_cmd` `host_dir_migrate_local` `apply_dir_cmd`
+Functions: `apply_mkfs_cmd` `apply_salt_cmd` `apply_members_cmd` `apply_create_cmd` `apply_unlink_cmd` `apply_rmdir_cmd` `apply_setattr_cmd` `apply_xattr_cmd` `apply_utimens_cmd` `apply_truncate_lazy_cmd` `apply_activate_lane_cmd` `apply_bootstrap_lane_cmd` `apply_append_atomic_cmd` `apply_append_catchup_cmd` `host_dir_migrate_local` `apply_dir_cmd`
 
 Logs: `raft-host` lines from `apply_mkfs_cmd`, `apply_salt_cmd`, `apply_members_cmd`, `apply_create_cmd`, `apply_unlink_cmd`, `apply_rmdir_cmd` and 8 more
 
