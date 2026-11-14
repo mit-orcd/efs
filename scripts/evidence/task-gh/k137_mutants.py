@@ -34,6 +34,8 @@ MUT = [
  ('L7 the probe writes (runs the abandon)', R, 'host_append_probe(h,ino,len&~EFS_APPEND_PROBE,&q,&hint);', '({unsigned rr=0;host_append_abandon(h,ino,len&~EFS_APPEND_PROBE,&q,&rr,0,&hint);});', BUILD, HOLD),
  ('L8 the leader never sees a probe', R, '    if(len&EFS_APPEND_PROBE) {\n        rc=len&', '    if(0) {\n        rc=len&', BUILD, HOLD),
  ('L9 probe under the handler lock (round 2)', R, '    if (len & EFS_APPEND_PROBE) {\n        host_append_owner(h, ino, len, sess_uuid, sess_epoch, op_seq, ack, out);\n        return;\n    }', '', BUILD, HOLD),
+ ('L12 probe through capture (the first attempt of round 3)', R, '    (void)len;\n    return efs_meta_probe_append(h->kv,ino,q);',
+  '    struct efs_meta_append_plan *pl=malloc(sizeof(*pl));if(!pl)return EFS_ERR_NOMEM;\n    rc=efs_meta_capture_append(h->kv,ino,len,q,host_txn_coord,h,pl);free(pl);return rc;', BUILD, HOLD),
  ('L10 server ignores KEEP', R, '!!(len&EFS_APPEND_KEEP),&hint);', '0,&hint);', None, REPLY),
  ('L11 meta fence ignores keep', M, 'return abandon_inner(kv,ino,len,q,tx,ops,ctx,retired,1);', 'return abandon_inner(kv,ino,len,q,tx,ops,ctx,retired,0);', 'make -j8 tests/test_append_transaction', TRANS),
 ]

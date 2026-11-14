@@ -18,7 +18,7 @@ sys.path.insert(0, str(root / 'tests'))
 from k33_daemons import Cluster, Mount, MGMT, fuse_ok  # noqa: E402
 
 REC = 4096
-WAITERS = 3
+WAITERS = 6
 
 
 def commit(helper, c):
