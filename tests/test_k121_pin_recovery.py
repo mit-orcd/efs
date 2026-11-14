@@ -80,6 +80,7 @@ def main():
         assert f.read_bytes() == b'B' * SIZE
         chk = k.Mount(c, MOUNT_NODE, 'chk')
         assert (chk.path / 'f').read_bytes() == b'B' * SIZE
+        k.assert_replicas_identical(c)   # K136: the guarded applies read pins and decision rows of their own group only
         print('RESULT B: the standing pin was resolved by the recovery pass (ABORT); no lane stayed held', flush=True)
         return 0
     finally:

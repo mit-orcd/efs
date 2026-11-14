@@ -89,6 +89,7 @@ def main():
         got = (m2.path / 'd' / 'f').read_bytes()
         applied = re.findall(r'applied truncate-lazy[^\n]*', c.last_run(2) + c.last_run(3))
         print(f'apply lines: {applied[-2:]}', flush=True)
+        k.assert_replicas_identical(c)   # K136: the guarded applies read pins and decision rows of their own group only
         res = 'B' if got == want else 'A'
         print(f'after the forwarded entry was released: size {len(got)}, bytes equal: {got == want}', flush=True)
         print(f'K121 forwarded truncate: RESULT {res} ' + ('(late copy refused, overwrite stands)' if res == 'B' else '(acknowledged overwrite CUT by a truncate whose caller got an error)'), flush=True)

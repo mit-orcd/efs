@@ -152,6 +152,7 @@ def main():
                 t.join()
             (work / 'force_txn').unlink(missing_ok=True)
             bad += [r for r in grp if not res.get(r)]
+        k.assert_replicas_identical(c)   # K136: an apply reads only its own group's rows, so the guarded applies must leave the members equal
         print('RESULT A' if bad else 'RESULT B: every late entry was refused', bad)
         return 1 if bad else 0
     finally:

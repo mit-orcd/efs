@@ -97,6 +97,7 @@ def main():
         os.unlink(h2)
         assert not h2.exists()
         print('step 3: a new file written, fsynced and unlinked: nothing left pinned', flush=True)
+        k.assert_replicas_identical(c)   # K136: the guarded applies read pins and decision rows of their own group only
         print('RESULT B: a duplicate of each guarded entry changed nothing', flush=True)
         return 0
     finally:

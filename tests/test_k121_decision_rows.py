@@ -92,6 +92,7 @@ def main():
         print(f'R8: a truncate refused before its proposal decided ABORT {aborts} times in 2 s; file size {f.stat().st_size}', flush=True)
         assert aborts >= 1 and f.stat().st_size == SIZE and not net, (aborts, net)
         refuse.unlink()
+        k.assert_replicas_identical(c)   # K136: pins and decision rows are read by the guarded applies
         return 0
     finally:
         c.stop_all()
