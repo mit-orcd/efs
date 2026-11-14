@@ -485,7 +485,7 @@ void server_handle_conn(struct efs_conn *conn)
         case EFS_MSG_GET_CHUNK: {
             if (payload_len >= sizeof(struct efs_msg_get_chunk)) {
                 struct efs_msg_get_chunk *req = payload;
-                uint64_t io_t0 = efs_iostats_now_us();
+                uint64_t io_t0 = efs_iostats_measure_us();
                 pthread_mutex_lock(&g_server->lock);
                 struct efs_export *ex =
                     server_export_acquire_or_create_locked(g_server,
@@ -512,7 +512,7 @@ void server_handle_conn(struct efs_conn *conn)
                             uint8_t err = EFS_GET_CHUNK_ERROR;
                             efs_conn_send_msg(conn, EFS_MSG_GET_CHUNK_REPLY, &err, 1);
                             efs_iostats_add(EFS_IOSTAT_GET, 0,
-                                            efs_iostats_now_us() - io_t0, 1);
+                                            efs_iostats_measure_us() - io_t0, 1);
                             server_export_put(g_server, ex);
                             break;
                         }
@@ -569,7 +569,7 @@ void server_handle_conn(struct efs_conn *conn)
                                 reply[0] == EFS_GET_CHUNK_OK
                                     ? out_len - 1 - EFS_HASH_SIZE
                                     : 0,
-                                efs_iostats_now_us() - io_t0,
+                                efs_iostats_measure_us() - io_t0,
                                 reply[0] != EFS_GET_CHUNK_OK);
                 server_export_put(g_server, ex);
             }
@@ -579,7 +579,7 @@ void server_handle_conn(struct efs_conn *conn)
             /* K13: the one data PUT. The header names an ADMITTED ticket;
              * server_put_upload validates it, the session storage fence and
              * the exact fragment bytes before storing. Nothing else stores. */
-            uint64_t start=efs_iostats_now_us();
+            uint64_t start=efs_iostats_measure_us();
             uint8_t reply[EFS_PUT_REPLY_LEN],path=0xff;
             int result=server_put_upload(g_server,payload,payload_len,&path);
             /* Read after the store: the open epoch is never earlier than the
@@ -588,7 +588,7 @@ void server_handle_conn(struct efs_conn *conn)
                                  result==EFS_OK?server_put_sync_position(g_server,path):0,reply);
             efs_conn_send_msg(conn,EFS_MSG_PUT_CHUNK_REPLY,reply,sizeof(reply));
             efs_iostats_add(EFS_IOSTAT_PUT,result==EFS_OK?payload_len-EFS_PUT_UPLOAD_HEADER_LEN:0,
-                efs_iostats_now_us()-start,result!=EFS_OK);
+                efs_iostats_measure_us()-start,result!=EFS_OK);
             if(result==EFS_OK)server_fault_crash_point("put-acked");
             break;
         }
@@ -613,7 +613,7 @@ void server_handle_conn(struct efs_conn *conn)
         case EFS_MSG_GC_INODE_BATCH: {
             /* W124: journal-first acceptance of a reaped-inode batch. Each
              * rc is OK only once the record is fsynced and its fence set. */
-            uint64_t start = efs_iostats_now_us();
+            uint64_t start = efs_iostats_measure_us();
             const struct efs_msg_gc_inode_batch *req=payload;
             uint32_t cnt = payload_len >= sizeof(*req) ? req->count : 0;
             int ok = payload_len >= sizeof(*req) && cnt && cnt <= EFS_GC_INODE_BATCH_MAX &&
@@ -636,7 +636,7 @@ void server_handle_conn(struct efs_conn *conn)
                 }
                 (void)server_reclaim_accept(g_server, items, cnt, rep->rc);
             }
-            efs_iostats_add(EFS_IOSTAT_GC_DELETE, 0, efs_iostats_now_us() - start, !ok);
+            efs_iostats_add(EFS_IOSTAT_GC_DELETE, 0, efs_iostats_measure_us() - start, !ok);
             efs_conn_send_msg(conn,EFS_MSG_GC_INODE_BATCH_REPLY,rep,(uint32_t)rlen);
             free(items);
             free(rep);

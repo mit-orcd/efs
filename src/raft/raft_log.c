@@ -1,3 +1,4 @@
+#include "efs/metrics.h"
 /* The Raft log file: record framing, group commit, replay, rotation.
  *
  * One file per node carries every group's records. The only thing that makes
@@ -143,6 +144,7 @@ static int write_all(int fd, const uint8_t *p, size_t n, uint64_t off)
  * still fsyncs its batch while proposers on the other group hold. */
 static int log_sync_locked(struct efs_raft_disk *d, int honor_hold)
 {
+    EFS_METRIC_SCOPE(EM_RAFT_SYNC);
     uint64_t want;
 
     if (d->sync_mode != EFS_RAFT_DISK_SYNC)

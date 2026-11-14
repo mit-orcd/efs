@@ -1,3 +1,4 @@
+#include "efs/metrics.h"
 #include "efs/settings.h"
 #include "client_internal.h"
 #include "put_window.h"
@@ -7795,6 +7796,7 @@ int efs_dcache_flush_pressure_ino(efs_ino_t ino)
 
 int efs_dcache_flush_ino(efs_ino_t ino)
 {
+    EFS_METRIC_SCOPE(EM_FLUSH);
     int rc = dcache_flush_ino_pass(ino, 0);
     int w;
 
@@ -9656,6 +9658,7 @@ static int client_write_run(efs_ino_t ino, uint64_t offset, size_t size, const c
 
 int efs_client_write(efs_ino_t ino, uint64_t offset, size_t size, const char *buf)
 {
+    EFS_METRIC_SCOPE(EM_WRITE);
     if (efs_wb_inode_stalled(ino))
         return EFS_ERR_IO;
     if (!size)

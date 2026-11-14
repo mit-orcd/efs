@@ -182,3 +182,5 @@ int main(void)
     puts("writer routing: inline/pool spread, overwrite identity, statistics, per-file fair admission and lifecycle PASS");
     return 0;
 }
+
+uint64_t efs_iostats_measure_us(void) { return efs_iostats_now_us(); }

@@ -1651,6 +1651,16 @@ living documents stay here, including the dated
 
 ### Current
 
+`devel-metrics`: bounded thread-local phase metrics and batched I/O statistics;
+[implementation and validation](../status/2026-11/metrics-20261113.md),
+[operator guide](metrics.md),
+[end-to-end overhead comparison](../status/2026-11/metrics-e2e-20261113.md): 32 controlled
+  [Longer sustained-write follow-up](../status/2026-11/metrics-write-20261113.md): 2 GiB campaign PASS but elapsed-cost uncertainty remains; 8 GiB follow-up interrupted by host disk exhaustion; retired VM/raw storage removed with explicit approval, compact receipts retained. A future comparison needs a fresh bounded fixture.
+  [Bounded fresh comparison](../status/2026-11/metrics-bounded-20261113.md): 32/32 PASS; no repeatable >5% metrics overhead observed; compact results retained, raw fixtures and temporary VM removed.
+runs PASS; no repeatable aggregate regression established, strict per-phase
+overhead bound remains unproven.
+No distributed-trace or whole-release throughput acceptance claim.
+
 One row per active effort; the linked page states the exact source, verdict, remaining failures, active run and next action.
 
 | Effort | Verdict | State page |

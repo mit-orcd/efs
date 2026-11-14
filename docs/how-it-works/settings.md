@@ -112,6 +112,9 @@ Allowed under A8. Each reader was traced to every use of its flag: all guard std
 
 | Setting | Readers | Default; effect when set | Kind | Launch / portal | Tests | Disposition |
 | --- | --- | --- | --- | --- | --- | --- |
+| `EFS_METRICS` | `common/metrics.c` | off; counters, sampled (1/64), full; startup-only phase collection | observability | daemon and FUSE startup | `test_metrics.py`, `metrics_smoke.py` | Keep: observation only; [contract](metrics.md) |
+| `EFS_METRICS_PATH` | `common/metrics.c` | absent; new private bounded JSON snapshot file, separate reporter | observability | daemon and FUSE startup | `test_metrics.py` | Keep: output only; refuses existing paths |
+| `EFS_IO_STATS` | `server/iostats.c` | full; counters disables measurement clocks, off disables I/O stats; scheduling clocks unchanged | observability | daemon startup | `test_metrics.py`, `test_iostats_snapshot.c` | Keep: observation only |
 | `EFS_BATCH_OBS` | `common/batch_obs.c:48` (init_once) | off; `1` counts Raft batching shapes and rejects | observability | cluster:cluster.sh | `rdma_async_commit.py`, `amd_names_loaded.py` +16 | Keep: trace only |
 | `EFS_BUF_BUDGET_TRACE` | `client/bufpool.c:65` (buf_init) | off; prints the client buffer budget once | observability | — | `gc_reclamation.py` | Keep: trace only |
 | `EFS_DCACHE_TRACE` | `client/write.c:3690` (dcache_trace_on) | off; client dcache/publish lines | observability | — | `append_oracle.py`, `gc_reclamation.py` | Keep: trace only |
