@@ -399,6 +399,18 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
     return meta_write_batch(kv, it, n);
 }
 
+int efs_meta_apply_name_in_group(struct efs_kv *kv, efs_ino_t parent, const char *name, uint8_t group)
+{
+    struct efs_meta_row prow;
+
+    if (efs_raft_shard_group(efs_kv_inode_shard(parent)) != group)
+        return 0;
+    /* A missing parent row is the apply's own NOT_FOUND, not a placement change. */
+    if (efs_meta_apply_get_inode(kv, parent, &prow) != EFS_OK)
+        return 1;
+    return efs_raft_shard_group(efs_kv_dentry_shard(parent, name, prow.layout)) == group;
+}
+
 int efs_meta_apply_unlink_op(struct efs_kv *kv, efs_ino_t parent, const char *name,
                              uint64_t now, const struct efs_opid_req *q)
 { return unlink_batch(kv,parent,name,now,q,NULL); }

@@ -4742,6 +4742,42 @@ static void test_k136_unlink_probes_own_group_only(void)
         }
 }
 
+/* K136 site 3 residue: UNLINK/RMDIR are proposed after a gate that saw the directory LOCAL. If it leaves LOCAL before
+ * the apply, a name that hashes to the other group lives at a key this log does not order: the apply must answer
+ * BUSY (the caller retries on the transaction path) instead of reading or overwriting it. */
+static void test_k136_name_left_group(void)
+{
+    int same, pass;
+
+    for (same = 0; same < 2; same++)
+        for (pass = 0; pass < 2; pass++) {
+            struct efs_kv *kv = efs_kv_mem_create();
+            struct efs_meta_row parent;
+            efs_ino_t ino = 0;
+            const char *nm = group_name(EFS_ROOT_INO, same);
+            uint8_t pg = efs_raft_shard_group(efs_kv_inode_shard(EFS_ROOT_INO));
+
+            CHECK(nm != NULL, "K136 name");
+            CHECK(efs_meta_apply_init(kv, T0) == EFS_OK &&
+                      (pass ? efs_meta_apply_mkdir(kv, &g_at, EFS_ROOT_INO, S_IFDIR | 0755, nm, &ino)
+                            : efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, nm, &ino)) == EFS_OK &&
+                      efs_meta_apply_get_inode(kv, EFS_ROOT_INO, &parent) == EFS_OK &&
+                      parent.layout == EFS_META_LAYOUT_LOCAL,
+                  "K136 LOCAL fixture");
+            CHECK(efs_meta_apply_name_in_group(kv, EFS_ROOT_INO, nm, pg) == 1,
+                  "K136 LOCAL: every name is the parent group's");
+            CHECK(efs_meta_apply_name_in_group(kv, EFS_ROOT_INO, nm, (uint8_t)(pg ^ 2)) == 0,
+                  "K136 an entry of another group never owns the parent row");
+            CHECK(efs_meta_dir_begin_split(kv, EFS_ROOT_INO) == EFS_OK, "K136 split begins after the gate");
+            while (efs_meta_dir_migrate_one(kv, EFS_ROOT_INO) == EFS_OK)
+                ;
+            CHECK(efs_meta_apply_name_in_group(kv, EFS_ROOT_INO, nm, pg) == same,
+                  same ? "K136 hashed, same group: still this log's"
+                       : "K136 hashed, other group: left this log (BUSY, retry on the txn path)");
+            efs_kv_mem_free(kv);
+        }
+}
+
 static void test_w36_unlink_before_rename_prepare(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
@@ -8029,6 +8065,7 @@ int main(int argc, char **argv)
     RUN(test_reserved_prepare_kind);
     RUN(test_w36_unlink_before_rename_prepare);
     RUN(test_k136_unlink_probes_own_group_only);
+    RUN(test_k136_name_left_group);
     RUN(test_content_fence_reductions_commute);
     RUN(test_content_fence_history);
     RUN(test_content_fence_sweep_cas);

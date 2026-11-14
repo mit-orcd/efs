@@ -74,6 +74,21 @@ assert run({1: d9, 2: d9, 3: d9}) == 'pass'
 assert run({1: d9, 2: d9, 3: None}) == 'pass'
 assert 'no answer from [3]' in run({1: d9, 2: d9, 3: RuntimeError('timed out')})
 assert 'never settled' in run({1: d9, 2: None, 3: None})
+# N2: a wait for a member that never answers is paced (backoff on a timed Event wait), not a spin of efs-mgmt processes.
+calls = []
+real_pos = k.kv_position
+def counting_pos(c, i, group):
+    calls.append(i)
+    raise RuntimeError('timed out')
+k.kv_position = counting_pos
+try:
+    k.assert_replicas_identical(FakeCluster(), groups=(0,), timeout=1)
+    raise SystemExit('a silent member passed')
+except AssertionError as e:
+    assert 'no answer from' in str(e), e
+finally:
+    k.kv_position = real_pos
+assert len(calls) <= 3 * 12 * max(1, k.SLOW), f'{len(calls)} position calls in one deadline: the wait spins'
 assert not all(checks(mutant_ignores_kind)), 'mutant: digest ignores a kind survived'
 assert not all(checks(mutant_one_index_apart)), 'mutant: comparison with indexes one apart survived'
 print('K136 digest verdict: PASS (3 mutants killed, silent member loss refused)')

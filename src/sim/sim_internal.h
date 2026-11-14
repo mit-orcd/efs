@@ -23,8 +23,6 @@
 #define SIM_CMD_SETATTR 13
 #define SIM_CMD_UTIMENS 14
 #define SIM_CMD_TRUNCATE 15
-#define SIM_CMD_APPEND_RSV 16
-#define SIM_CMD_APPEND_RES 17
 #define SIM_CMD_MKFS      18
 #define SIM_LOCKQ       16
 
@@ -175,11 +173,6 @@ int sim_raft_utimens(struct efs_sim *sim, int client, efs_ino_t ino,
                      const struct efs_meta_utimens *u);
 int sim_raft_truncate(struct efs_sim *sim, int client, efs_ino_t ino,
                       uint64_t size);
-int sim_raft_append_reserve(struct efs_sim *sim, int client,
-                            const struct efs_opid *op, efs_ino_t ino,
-                            uint64_t len, uint64_t *off_out);
-int sim_raft_append_resolve(struct efs_sim *sim, int client, efs_ino_t ino,
-                            uint64_t off, int outcome);
 int sim_raft_getattr(struct efs_sim *sim, efs_ino_t ino, struct efs_meta_stat *out);
 int sim_raft_readdir(struct efs_sim *sim, efs_ino_t dir,
                      struct efs_meta_dir_cursor *cur, struct efs_meta_dir_ent *out,

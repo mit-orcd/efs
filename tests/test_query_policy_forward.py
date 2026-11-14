@@ -34,7 +34,7 @@ int main(void)
  uint64_t index=0,term=0;int hint=-1;
  assert(tail(EFS_MD_CMD_QUERY_POLICY,&index,&term,&hint)==EFS_ERR_NOT_PRIMARY);
  assert(!calls && !index && !term);
- assert(tail(EFS_MD_CMD_APPEND_RSV,&index,&term,&hint)==EFS_ERR_NOT_PRIMARY && !calls);
+ assert(tail(EFS_MD_CMD_EXPIRY_SWITCH,&index,&term,&hint)==EFS_ERR_NOT_PRIMARY && !calls);
  assert(!tail(EFS_MD_CMD_CREATE,&index,&term,&hint));
  assert(calls==1 && index==777 && term==9 && hint==2);
  puts("policy leadership race: explicit redirect; no policy-version/apply-ring mix; ordinary forwarding retained PASS");

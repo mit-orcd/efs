@@ -22,18 +22,29 @@ def function(head):
     b = s.index('\n}', a) + 2
     return s[a:b]
 lens = ''.join('#define %s %s\n' % (n, re.search(r'^#define %s +(\S+)' % n, s, re.M).group(1))
-               for n in ('HOST_APPEND_RSV_LEN', 'HOST_LOCK_LEN', 'HOST_DIR_LEN'))
+               for n in ('HOST_LOCK_LEN', 'HOST_DIR_LEN'))
 # Dispatch must end in the unsupported verdict, and reserved/retired tags too.
 dispatch = function('static int host_apply_dispatch(')
 assert dispatch.rstrip().endswith('return EFS_ERR_UNSUPPORTED;\n}'), dispatch[-200:]
 assert 'if(EFS_MD_CMD_IS_RESERVED(cmd[0]))\n        return EFS_ERR_UNSUPPORTED;' in dispatch
 # K136: APPEND_RSV's apply read every lane and decision row of both groups from the local KV (members could answer with
-# different offsets). No member proposes it (only the simulator does), so the host refuses it and keeps no reader of it.
-assert 'if (cmd[0] == EFS_MD_CMD_APPEND_RSV)\n        return EFS_ERR_UNSUPPORTED;' in dispatch
+# different offsets). The tag is retired: refused before the log (EFS_MD_CMD_IS_RETIRED), no dispatch arm, no reader.
+assert 'APPEND_RSV' not in dispatch
 assert 'host_apply_coord' not in s and 'apply_append_rsv_cmd(struct efs_raft_host' not in s
 for f in (root / 'src/server').rglob('*.[ch]'):
     t = f.read_text()
     assert not re.search(r'\[0\]\s*=\s*EFS_MD_CMD_APPEND_RSV', t), f'{f} proposes APPEND_RSV'
+# K136 site 3: UNLINK and RMDIR answer BUSY, before any meta apply, when the name left the entry's group after the leader's gate.
+for kind in ('unlink', 'rmdir'):
+    fn = function('static int apply_%s_cmd(' % kind)
+    assert 'uint8_t group)' in fn.split('{', 1)[0], kind
+    chk = fn.index('efs_meta_apply_name_in_group(h->kv, parent, name, group)')
+    assert chk < fn.index('efs_meta_apply_%s_op(' % kind) and 'EFS_ERR_BUSY' in fn[chk:chk + 120], kind
+    assert 'apply_%s_cmd(h, cmd, clen, index, group)' % kind in dispatch, kind
+# K136 N5: a UTIMENS home entry (no lane bits) is refused when its inode shard is not the applying group's.
+ut = function('static int apply_utimens_cmd(')
+assert 'if (!u.lane_bits && efs_raft_shard_group(efs_kv_inode_shard(ino)) != group)\n        return EFS_ERR_INVAL;' in ut
+assert ut.index('EFS_ERR_INVAL') < ut.index('efs_session_accept(') < ut.index('efs_meta_apply_utimens(')
 # Proposals and reads of an incompatible group are refused.
 body = function('static int host_propose_impl(')
 gate = body[body.index('if (host_group_incompatible(h, group))'):]

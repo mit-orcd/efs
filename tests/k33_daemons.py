@@ -578,10 +578,14 @@ def assert_replicas_identical(c, nodes=None, groups=(0, 2), timeout=60):
     applied index (the same log prefix, so the digests compare), then require
     equal key-space digests. On a difference raise with the kinds and the first differing keys.
     A member that hosts the group and does not answer is a failure at the deadline, never left out of the
-    comparison; so is a group fewer than two members host. Each pass is one RPC per member, which paces it."""
+    comparison; so is a group fewer than two members host. A member that is down on purpose is left out by the
+    caller, by name (`nodes`); the detector never drops one. Passes back off 50 ms doubling to 1 s on a timed
+    wait of one Event nobody sets (no sleep): each pass costs one efs-mgmt process per member, and the 60 s deadline
+    is unchanged."""
     nodes = nodes or sorted(c.ports)
     for group in groups:
         end, why = time.time() + timeout * SLOW, ''
+        pace, backoff = threading.Event(), 0.05
         while True:
             ds, dead, pos = {}, {}, {}
             for i in nodes:   # cheap pass first: scan the key spaces only once every member sits at one applied == commit
@@ -603,6 +607,8 @@ def assert_replicas_identical(c, nodes=None, groups=(0, 2), timeout=60):
                 why = f'positions {pos}'
                 if time.time() > end:
                     raise AssertionError(f'group {group}: members never settled at one applied index ({why})')
+                pace.wait(backoff)
+                backoff = min(backoff * 2, 1.0)
                 continue
             verdict, info = digest_verdict(ds) if not dead else ('wait', f'no answer from {sorted(dead)}: {dead}')
             if verdict == 'same':
@@ -614,3 +620,5 @@ def assert_replicas_identical(c, nodes=None, groups=(0, 2), timeout=60):
             why = info
             if time.time() > end:
                 raise AssertionError(f'group {group}: members never settled at one applied index ({why})')
+            pace.wait(backoff)
+            backoff = min(backoff * 2, 1.0)

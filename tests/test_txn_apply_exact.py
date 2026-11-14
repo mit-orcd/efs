@@ -38,7 +38,7 @@ def define(name):
     return re.search(r'^#define %s\b.*$' % name, s, re.M).group(0) + '\n'
 
 code = '#define EFS_FAULTS 0\n#define HOST_APPLY_RC_RING 16\n#define HOST_APPLY_RC_MASK 15\n' + \
-    ''.join(define(n) for n in ('HOST_APPEND_RSV_LEN', 'HOST_LOCK_LEN', 'HOST_RETIRE_LEN')) + r'''
+    ''.join(define(n) for n in ('HOST_LOCK_LEN', 'HOST_RETIRE_LEN')) + r'''
 #include "efs/kv.h"
 #include "efs/kv_key.h"
 #include "efs/kv_lsm.h"
