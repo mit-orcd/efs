@@ -7,7 +7,7 @@
 static struct efsd_server server;
 static struct efs_put_ticket expected;
 static uint8_t expected_wire[EFS_PUT_TICKET_WIRE_LEN];
-static int delete_rc, deletes, cleanups;
+static int delete_rc, deletes, cleanups, syncs, sync_rc, deletes_at_sync;
 __thread uint64_t efs_tls_chunk_gen;
 /* The verdict of a one-item request: the request's, else the item's. */
 static int del(const uint8_t *frame, uint32_t len)
@@ -24,8 +24,8 @@ static uint64_t stream_floor(void)
                                     efs_kv_lane_shard(expected.ino, expected.ci % EFS_META_LANES), &f));
     return f;
 }
-int server_delete_fragment_if_sum(struct efsd_server *s, struct efs_export *ex, efs_ino_t ino,
-                                  uint32_t ci, uint32_t fi, const uint8_t sum[EFS_HASH_SIZE])
+int server_delete_fragment_if_sum_deferred(struct efsd_server *s, struct efs_export *ex, efs_ino_t ino,
+                                           uint32_t ci, uint32_t fi, const uint8_t sum[EFS_HASH_SIZE])
 {
     /* The delete names exactly this ticket's object and checksum. */
     assert(s == &server && ex->id == 1 && ino == expected.ino && ci == expected.ci && fi == 0);
@@ -40,9 +40,17 @@ int server_gc_superseded_delete(struct efsd_server *s, efs_export_id_t eid, efs_
                                 const uint8_t sum[EFS_HASH_SIZE], int durable)
 {
     assert(s == &server && eid == 1 && ino == expected.ino && ci == expected.ci && fi == 0 &&
-           gen == expected.object && durable && !memcmp(sum, expected.checksums[0], EFS_HASH_SIZE));
+           gen == expected.object && !durable && !memcmp(sum, expected.checksums[0], EFS_HASH_SIZE));
     cleanups++;
     return EFS_OK;
+}
+/* K133: the batch's unlinks are made durable by one syncfs after every delete. */
+int server_gc_sync_roots(struct efsd_server *s)
+{
+    assert(s == &server);
+    syncs++;
+    deletes_at_sync = deletes;
+    return sync_rc;
 }
 int main(void)
 {
@@ -103,7 +111,14 @@ int main(void)
     /* Deleted (or already absent): durable, directories cleaned. Retries
      * repeat the same checks and answer OK again. */
     delete_rc = EFS_OK;
+    syncs = 0;
     assert(del(frame, len) == EFS_OK && cleanups == 1);
+    assert(syncs == 1 && deletes_at_sync == deletes); /* one sync, after the delete */
+    /* A failed sync: the unlink is not known durable, so the item is not OK (nothing is acknowledged). */
+    sync_rc = EFS_ERR_IO;
+    assert(del(frame, len) == EFS_ERR_IO && syncs == 2);
+    sync_rc = EFS_OK;
+    cleanups = 1;
     assert(del(frame, len) == EFS_OK && cleanups == 2);
     assert(efs_tls_chunk_gen == 99);
     /* The member now refuses this ticket's own late PUT and any earlier one of the stream
@@ -127,6 +142,7 @@ int main(void)
     struct efs_msg_put_orphan_delete_reply br;
     assert(server_put_orphan_delete(&server, two, sizeof(two), &br) == EFS_OK && br.rc == EFS_OK);
     assert(br.item_rc[0] == EFS_OK && br.item_rc[1] == EFS_ERR_INVAL);
+    assert(syncs == 4); /* one per request, whatever its item count */
     char cert[EFS_MAX_PATH + 80];
     pthread_mutex_t *mu;
     assert(!stream_floor_path(&server, expected.id.client_uuid, 3, sh, cert, &mu));
