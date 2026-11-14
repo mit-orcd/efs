@@ -301,3 +301,16 @@ python3 scripts/evidence/task-gb/k136_xgroup_workload.py 240           # then: g
 Prerequisites: FUSE, Python 3, three free loopback ports. Cleanup: `edelete --force --delete` of the
 run directories under `$TMPDIR` and of `~/efs-taskGB/v3`. Source commits: devel `13d2c6714` (audit1, devel900,
 xg1-xg3), K133 branch `0cebc2942` (branch1-6), devel `96c608276` (devel2), `94e680bf4` (devel1).
+
+## Merge-time review, wave 96
+
+Independent review (Nov 13, intel2, raw: `~/efs-artifacts/taskGB-review-k136fix-20261113/`): merge, no blocking finding. Corrections to this page:
+
+- The leader fill is in `host_propose_hinted`, not in `host_propose_impl`.
+- The Summary line "Not fixed here" and the heading "Detector for the gates (item 4, proposal, not built)" are superseded: site S1 is fixed and the detector is built.
+- The row "alone, 900 s" ran 5 at once. UNLINK's gate is at `raft_host.c:21989`.
+- "The K43 behaviour is kept" is not shown by a test: K43 never reaches the on-contact reap, on devel or on the fix. The reap does run live (20 per member in a 90 s K136 run).
+- The unit test kills "apply reads the decision again" with 5 checks, not 3.
+- `fence_lane_bits` in UTIMENS and `host_apply_coord` in append reserve are real cross-group reads (review, by reading).
+
+Gaps the review found, owed in row K136: no unit test of `efs_meta_pub_stage_abort_hint`; `assert_replicas_identical` passes when one member does not answer; no test pins the per-kind coverage of the server digest; `kvdigest` scans the whole KV under the host lock.
