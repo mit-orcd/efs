@@ -186,6 +186,12 @@
     "scripts/evidence/fn/fn_install_runs.sh": 1,
     "scripts/evidence/fn/unit_before_devel.c": 28,
     "scripts/evidence/hc/put_refused_full_retry.py": 1,
+    "scripts/evidence/hd/hd_gate.sh": 3,
+    "scripts/evidence/hd/hd_hook.py": 0,
+    "scripts/evidence/hd/hd_pairs.sh": 1,
+    "scripts/evidence/hd/hd_pairs2.sh": 1,
+    "scripts/evidence/hd/hd_run.sh": 2,
+    "scripts/evidence/hd/hd_san.sh": 2,
     "scripts/evidence/intel/capture_intel_put_stages.sh": 3,
     "scripts/evidence/intel/deepsteps_sitecustomize.py": 6,
     "scripts/evidence/intel/intel_external_client.sh": 1,
@@ -1674,7 +1680,7 @@
   },
   "extraction_warnings": [
     "warning: 1 file(s) had syntax errors and may be partially extracted: include/efs/protocol.h (error region at line 379, 902 symbol(s) extracted)",
-    "warning: 80 code file(s) yielded no symbols (0.27 MB) \u2014 a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+75 more)"
+    "warning: 81 code file(s) yielded no symbols (0.28 MB) \u2014 a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+76 more)"
   ],
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
@@ -1910,6 +1916,12 @@
     "scripts/evidence/fn/fn_install_runs.sh": "57ee9bd19ede96c1fac6d5adc08bea807374fae045e54f6cfc07b53142fd2be7",
     "scripts/evidence/fn/unit_before_devel.c": "fbbce52a82c188cbdbc533aff5d675f0721effa2dabdb4a04f362ce7acba2be3",
     "scripts/evidence/hc/put_refused_full_retry.py": "a9036386cd250b014962f955b21e5a65b106627dea099a10be8306ea7f222e8c",
+    "scripts/evidence/hd/hd_gate.sh": "264372d17a10298d84f501dfebbc2d513661c515bf0669ee0b705602ee16730b",
+    "scripts/evidence/hd/hd_hook.py": "6497619887abeea78f90222303ed3d77b58a74404329279a6d7784c4b215f3d5",
+    "scripts/evidence/hd/hd_pairs.sh": "83f7409d02e3b70dcc371c34178681f1615f62a6cfbe07b68df7347bf1f1c480",
+    "scripts/evidence/hd/hd_pairs2.sh": "0dec3002f86ae15ddf9e71f8f30248549dc0c2548d5ca32dff5f8c2b11c24030",
+    "scripts/evidence/hd/hd_run.sh": "7463c513b156c9220ffc76c340430995f223a7a366ebaca5e2eb2694651f764f",
+    "scripts/evidence/hd/hd_san.sh": "1c6a0858594aef66f6cf042931984d7dba70bb553485ecd21f37eb55855f95ab",
     "scripts/evidence/intel/capture_intel_put_stages.sh": "49e971a21f6e7bd4c3b4632336646d82286abc5a3ee9640c20a85f934d2d2cb8",
     "scripts/evidence/intel/deepsteps_sitecustomize.py": "0c53a7cb36131814bb6ed40732261c28e6095b5371cc8868dffdf48c370ee490",
     "scripts/evidence/intel/intel_external_client.sh": "8957ac49eaa025bdd2b9077f2c4767e9f298ade84b304c87ab89cd621994e88c",
@@ -3422,5 +3434,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "18df2990cf2e584a2e3c9a5071bb1e0472cbadc6"
+  "source_commit": "4bf6c53324b9a4165263a3a1dbf39acc8cf063d8"
 }
