@@ -870,6 +870,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_report_owner_prepare.py
 	python3 tests/test_namespace_owner_once.py
 	python3 tests/test_gc_backlog_idle.py
+	python3 tests/test_put_orphan_spin.py
 	python3 tests/test_gc_fragment_backlog.py
 	python3 tests/test_gc_inode_fanout.py
 	python3 tests/test_gc_reap_shutdown.py

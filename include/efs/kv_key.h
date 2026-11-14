@@ -33,7 +33,7 @@
 #define EFS_KV_KIND_APPEND_RECEIPT 31 /* inode/session: bounded reservation results */
 #define EFS_KV_KIND_PUT_TICKET 29 /* admitted immutable body, session-owned */
 #define EFS_KV_KIND_PUT_FLOOR 30 /* retired ticket sequence; durable replay fence */
-#define EFS_KV_KIND_PUT_ORPHAN 53 /* retired REJECTED ticket: body awaiting revocation-gated collection */
+#define EFS_KV_KIND_PUT_ORPHAN 53 /* retired REJECTED ticket: body awaiting collection (stream floor sealed first, K133) */
 #define EFS_KV_KIND_PUT_COUNT 54 /* live tickets in one session/lane-shard stream (admission bound) */
 #define EFS_KV_KIND_PUT_STREAM 250 /* group anchor/session/epoch/lane shard: D31 live ticket stream index */
 #define EFS_KV_KIND_MEMBERSHIP 55 /* group anchor: W153 committed formation membership */

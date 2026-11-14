@@ -48,8 +48,12 @@ static void *collector(void *unused)
     body=0; /* the delete, after the seal */
     return NULL;
 }
-int main(void)
+int main(int argc,char **argv)
 {
+    if(argc==3){ /* a process that never cached a floor: seal argv[2] on the store argv[1] */
+        server.storage_path_count=1;strcpy(server.storage_paths[0],argv[1]);
+        return server_put_stream_seal(&server,uuid,EP,SH,strtoull(argv[2],NULL,10))?1:0;
+    }
     char root[EFS_TEST_PATH];efs_test_path(root,sizeof(root),"efs-put-seqfloor-XXXXXX");assert(efs_test_mkdtemp(root));
     server.storage_path_count=1;strcpy(server.storage_paths[0],root);
     struct efs_put_storage_guard g={0};
@@ -72,6 +76,7 @@ int main(void)
     assert(sync_calls==before&&floor_of(&server)==10&&put(&server,10)==EFS_ERR_STALE);
     /* a lower seal from a process that has not cached the floor must not lower it either. */
     assert(!server_put_stream_seal(&cold,uuid,EP,SH,4)&&floor_of(&server)==10);
+    {char cmd[2*EFS_TEST_PATH+64];snprintf(cmd,sizeof(cmd),"%s %s 4",argv[0],root);assert(system(cmd)==0&&floor_of(&server)==10);} /* after a restart too */
     assert(!server_put_stream_seal(&server,uuid,EP,SH,12)&&floor_of(&server)==12&&put(&server,12)==EFS_ERR_STALE);
     /* The stream is (uuid, epoch, lane shard): nothing else is refused. */
     uint8_t other[16]={1};struct efs_put_storage_guard og={0};
@@ -86,7 +91,9 @@ int main(void)
         want+=10;fail_sync=sync_calls+n;
         assert(server_put_stream_seal(&server,uuid,EP,SH,want)==EFS_ERR_IO);fail_sync=0;
         if(n<=2)assert(floor_of(&server)==want-10); /* later, the rename already happened */
+        unsigned again=sync_calls;
         assert(!server_put_stream_seal(&server,uuid,EP,SH,want)&&floor_of(&server)==want);
+        if(n>=3)assert(sync_calls-again>=3); /* renamed but its directories not synced: the repeat syncs them before OK */
     }
     before=sync_calls;assert(!server_put_stream_seal(&server,uuid,EP,SH,want+1));
     assert(sync_calls-before>=5&&floor_of(&server)==want+1);

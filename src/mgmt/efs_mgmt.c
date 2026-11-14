@@ -441,7 +441,7 @@ static int cmd_status(int argc, char **argv)
     else
         printf("Protection: full (2+1: every chunk and packed segment tolerates one lost node)\n");
 
-    /* Abandoned ticketed uploads awaiting revocation-gated collection on
+    /* Abandoned ticketed uploads awaiting collection on
      * every member that holds a fragment (D31). Unknown until both group
      * leaders finished a scan of their orphan ledger. */
     if (orphan_seen == 3u)

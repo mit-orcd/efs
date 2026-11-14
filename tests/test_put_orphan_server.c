@@ -101,6 +101,18 @@ int main(void)
     assert(del(frame, len) == EFS_ERR_INVAL);
     frame[12 + 16] ^= 0xff;
     assert(!deletes && !stream_floor());
+    /* K133: a seal that fails deletes nothing (the certificate directory cannot be made). */
+    {
+        char blk[EFS_MAX_PATH + 80];
+        snprintf(blk, sizeof(blk), "%s/meta", root);
+        assert(!mkdir(blk, 0755));
+        strcat(blk, "/put-stream");
+        int bf = open(blk, O_WRONLY | O_CREAT, 0644);
+        assert(bf >= 0 && !close(bf));
+        delete_rc = EFS_OK;
+        assert(del(frame, len) == EFS_ERR_IO && !deletes && !cleanups);
+        assert(!unlink(blk));
+    }
     /* Another body under this object name: kept and not acknowledged. */
     delete_rc = EFS_ERR_EXIST;
     efs_tls_chunk_gen = 99;

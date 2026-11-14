@@ -12120,7 +12120,14 @@ static int put_orphan_ack(void *ctx, const struct efs_put_ticket *const *t, cons
     c->ack_us += now_us_() - t0;
     return r;
 }
-/* Returns 1 when the pass took its whole batch and deleted something: more may wait. */
+/* Run the next pass at once only after a full batch that retired records: a refused ACK
+ * (crc != OK) or re-deletes of absent fragments are no progress and keep the idle wait. */
+static int host_put_orphan_full(uint32_t visited, uint32_t limit, int crc, uint64_t collected)
+{
+    return visited >= limit && crc == EFS_OK && collected;
+}
+
+/* Returns 1 when the pass took its whole batch and retired records: more may wait. */
 static int host_put_orphan_pass(struct efs_raft_host *h, uint8_t group, uint32_t anchor)
 {
     int gi = gc_gi(group);
@@ -12153,8 +12160,9 @@ static int host_put_orphan_pass(struct efs_raft_host *h, uint8_t group, uint32_t
         rev[i] = scan->t[scan->n - 1 - i];
         rev_acked[i] = scan->acked[scan->n - 1 - i];
     }
+    int crc = EFS_OK;
     if (scan->n && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE))
-        (void)efs_put_orphan_collect(h->kv, rev, rev_acked, scan->n, &ops, &st);
+        crc = efs_put_orphan_collect(h->kv, rev, rev_acked, scan->n, &ops, &st);
     __atomic_fetch_add(&h->s->put_orphan_collected, st.collected, __ATOMIC_RELAXED);
     __atomic_fetch_add(&h->s->put_orphan_deleted, st.deleted, __ATOMIC_RELAXED);
     __atomic_fetch_add(&h->s->put_orphan_failures, st.failures + scan->bad, __ATOMIC_RELAXED);
@@ -12176,8 +12184,7 @@ static int host_put_orphan_pass(struct efs_raft_host *h, uint8_t group, uint32_t
                 (unsigned long long)ctx.ack_us, (unsigned long long)ctx.deletes,
                 (unsigned long long)st.deleted,
                 (unsigned long long)st.collected, (unsigned long long)st.failures);
-    /* No spin on a batch that made no progress (every record failing). */
-    int full = scan->n + scan->bad >= scan->limit && st.deleted;
+    int full = host_put_orphan_full(scan->n + scan->bad, scan->limit, crc, st.collected);
     free(scan);
     return full;
 }
@@ -15978,23 +15985,6 @@ void server_raft_host_storage_session_fence(const struct efs_msg_storage_session
         int rc=server_put_session_begin(g_host->s,request->uuid,request->floor-1,&guard);
         server_put_session_end(&guard);out->rc=rc==EFS_ERR_STALE?EFS_OK:rc==EFS_OK?EFS_ERR_BUSY:rc;
     }
-}
-
-/* K54: a member that missed the revoke's seal (it was down) learns the
- * committed epoch from the session shard's leader and seals it before it
- * deletes or admits anything of that uuid. OK only when the committed epoch
- * is above `below` and this member's certificate now holds it. */
-int server_raft_host_storage_session_learn(const uint8_t uuid[16],uint32_t below)
-{
-    if(!g_host || !__atomic_load_n(&g_host->running, __ATOMIC_ACQUIRE))return EFS_ERR_BUSY;
-    uint32_t ssh=efs_kv_session_shard(uuid);
-    uint8_t query[1+HOST_SESS_CREATE_LEN]={0};query[0]=efs_raft_shard_group(ssh);query[1]=EFS_MD_CMD_SESSION;
-    memcpy(query+3,uuid,16);wr32be(query+19,ssh);
-    struct efs_msg_raft_mkfs_reply authority;server_raft_host_submit(query,sizeof(query),&authority);
-    uint32_t epoch=(uint32_t)authority.salt,state=(uint32_t)((authority.salt>>32)&255);
-    if(authority.rc!=EFS_OK)return authority.rc;
-    if(epoch<=below || (state!=EFS_SESSION_ACTIVE && state!=EFS_SESSION_FENCING))return EFS_ERR_BUSY;
-    return server_put_session_fence(g_host->s,uuid,epoch);
 }
 
 void server_raft_host_expiry_status(struct efs_expiry_status *out)
