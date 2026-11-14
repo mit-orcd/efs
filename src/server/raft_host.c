@@ -3408,23 +3408,6 @@ static int apply_put_ticket_batch_cmd(struct efs_raft_host *h, const uint8_t *cm
 static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t term, uint8_t group,
                                const uint8_t *cmd, uint32_t clen);
 
-/* This replica applied a command whose row is missing here but present on
- * another voter (same last_log, divergent KV). Stay out of leadership so
- * the complete replica can take APPEND/CREATE. */
-static void host_mark_incomplete(struct host_group *g)
-{
-    if (!g || !g->r)
-        return;
-    if (!g->kv_incomplete) {
-        g->kv_incomplete = 1;
-        efs_telemetry_log(0,
-                "raft-host: group=%u KV incomplete — step down, no campaign\n",
-                g->group);
-    }
-    efs_raft_allow_campaign(g->r, 0);
-    efs_raft_step_down(g->r);
-}
-
 /* W127/B4: stop serving the group. No campaign, step down, refuse its
  * proposals and reads; keep the diagnostic. KV cursor and applied stay put. */
 static void host_mark_incompatible(struct host_group *g, uint64_t index, uint64_t term,

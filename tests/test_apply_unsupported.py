@@ -98,7 +98,6 @@ static int efs_raft_role(struct efs_raft *r){return r->role;}
 static void efs_raft_allow_campaign(struct efs_raft *r,int on){r->campaign=on;}
 static void efs_raft_step_down(struct efs_raft *r){r->stepped++;}
 static void wr64be(uint8_t *p,uint64_t v){for(int i=7;i>=0;i--){p[i]=(uint8_t)v;v>>=8;}}
-static void host_mark_incomplete(struct host_group *g){g->kv_incomplete=1;}
 static void host_clear_incomplete(struct host_group *g){g->kv_incomplete=0;}
 
 static int verdict,dispatched;
