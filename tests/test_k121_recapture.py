@@ -62,3 +62,13 @@ for fn, tag, hold_n in (('static void host_unlink_impl(', 'EFS_MD_CMD_UNLINK_GUA
         # row on their own, so `late_entry unlink propose txn` does not tell the guarded DECIDE from a plain one.)
         assert 'host_txn_commit_ex(h, &t, &parts, coord, &hint, gd, gn)' in ub and 'host_txn_commit_ex(h, &t, &parts, coord, &hint, NULL' not in ub
 print("k121 one read (unlink): one capture, one pack, nothing re-read after the propose hold PASS")
+
+# A malformed guard fails closed the same way in all three guarded applies (review of d979b3e5f, N3: the truncate answered PROTO,
+# the other two UNSUPPORTED): the refusal that follows the unpack is UNSUPPORTED.
+import re
+for fn in ('static int apply_truncate_lazy_cmd(', 'static int apply_unlink_guard_cmd(', 'static int apply_decide_guard_cmd('):
+    a = s.index(fn)
+    ab = s[a:s.index('\n}\n', a)]
+    m = re.search(r'efs_meta_pin_guard_unpack\([^;]*?\)\s*!=\s*EFS_OK[^\n]*\)\s*\n\s*return (EFS_ERR_\w+)', ab)
+    assert m and m.group(1) == 'EFS_ERR_UNSUPPORTED', (fn, m and m.group(1))
+print("k121 malformed guard: truncate, unlink and DECIDE guards all refuse with UNSUPPORTED PASS")
