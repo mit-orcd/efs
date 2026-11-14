@@ -4,7 +4,8 @@
 Each arm uses identical normal binaries, fresh three-member TCP/O_DIRECT stores,
 two FUSE mounts, four application threads, and active one-second reporters.
 EFS_IO_STATS=counters is held constant to isolate the four phase-metrics modes.
-No cache dropping, process interference, profiler, or deletion of evidence.
+No cache dropping or process interference. --compact retains verified result
+receipts and prunes only closed arms, bounding storage across the campaign.
 """
 import argparse
 import concurrent.futures
@@ -15,6 +16,7 @@ import os
 from pathlib import Path
 import platform
 import resource
+import shutil
 import subprocess
 import sys
 import time
@@ -62,7 +64,7 @@ def parallel(fn):
         return list(pool.map(fn, range(4)))
 
 
-def arm(output, mode, profile, read_passes, perf=None, leader=1):
+def arm(output, mode, profile, read_passes, perf=None, leader=1, write_passes=32):
     output.mkdir()
     assert not foreign(), 'other EFS workload present; leave it untouched'
     assert k.fuse_ok(), 'FUSE unavailable'
@@ -144,7 +146,7 @@ def arm(output, mode, profile, read_passes, perf=None, leader=1):
                 assert (reader.path / name).read_bytes() == payload
                 values.append(time.perf_counter() - start)
             return values
-        if profile != 'read':
+        if profile not in ('read', 'write'):
             phase('durable_4k_roundtrip', small, 1024)
         def write_stream(t):
             values = []
@@ -156,7 +158,7 @@ def arm(output, mode, profile, read_passes, perf=None, leader=1):
                 start = time.perf_counter(); os.fsync(f.fileno())
                 values.append(time.perf_counter() - start)
             return values
-        if profile != 'read':
+        if profile not in ('read', 'write'):
             phase('stream_write_fsync', write_stream, (256 if profile == 'mixed' else 64) * 1024 * 1024)
         else:
             parallel(write_stream)
@@ -170,7 +172,27 @@ def arm(output, mode, profile, read_passes, perf=None, leader=1):
                         values.append(time.perf_counter() - start)
                     assert f.read(1) == b''
             return values
-        if profile == 'mixed':
+        if profile == 'write':
+            # Precomputed distinct pass patterns; allocation is outside timing.
+            patterns = [bytes([i % 251]) * len(block) for i in range(write_passes)]
+            def overwrite(t):
+                values = []
+                with (writer.path / f'stream-{t}').open('r+b', buffering=0) as f:
+                    for pattern in patterns:
+                        f.seek(0)
+                        for _ in range(16):
+                            start = time.perf_counter()
+                            assert f.write(pattern) == len(pattern)
+                            values.append(time.perf_counter() - start)
+                        start = time.perf_counter(); os.fsync(f.fileno())
+                        values.append(time.perf_counter() - start)
+                return values
+            phase('sustained_write_fsync', overwrite, 64 * write_passes * 1024 * 1024)
+            # Independent-client final exact verification, outside write timing.
+            block = patterns[-1]
+            parallel(read_stream)
+            result.update(write_passes=write_passes, written_bytes=64 * write_passes * 1024 * 1024, fsyncs=4 * write_passes)
+        elif profile == 'mixed':
             phase('stream_read_verify', read_stream, 256 * 1024 * 1024)
         else:
             # EFS sets direct_io=1/keep_cache=0 on normal FUSE opens: repeated
@@ -198,7 +220,7 @@ def arm(output, mode, profile, read_passes, perf=None, leader=1):
             result['telemetry'] = telemetry
         else:
             assert not list(output.glob('*.json'))
-        result.update(state='PASS', verified_bytes=(260 if profile == 'mixed' else 64 * read_passes + (4 if profile == 'combined' else 0)) * 1024 * 1024,
+        result.update(state='PASS', verified_bytes=(64 if profile == 'write' else 260 if profile == 'mixed' else 64 * read_passes + (4 if profile == 'combined' else 0)) * 1024 * 1024,
                       loadavg=os.getloadavg(), io_stats='counters')
     finally:
         for m in mounts:
@@ -214,25 +236,49 @@ def arm(output, mode, profile, read_passes, perf=None, leader=1):
     assert result['state'] == 'PASS', result
 
 
+def prune_arm(dest):
+    """Delete only a closed private arm's raw files; retain its result identity."""
+    assert dest.is_dir() and not dest.is_symlink()
+    assert not (dest / 'pruned.json').exists(), 'arm already pruned'
+    raw = (dest / 'result.json').read_bytes()
+    r = json.loads(raw)
+    assert r['daemon_exitcodes'] == [0, 0, 0]
+    assert r['mount_exitcodes'] == [0, 0] and r['mounts_remaining'] == 0
+    assert not foreign(), 'refuse pruning with EFS processes active'
+    assert not any(p == dest or dest in p.parents for p in
+                   (Path(line.split()[1]).resolve() for line in Path('/proc/mounts').read_text().splitlines()))
+    removed = []
+    for p in dest.iterdir():
+        if p.name == 'result.json': continue
+        assert not p.is_symlink(), 'unexpected symlink in private arm'
+        removed.append(p.name)
+        if p.is_dir(): shutil.rmtree(p)
+        else: p.unlink()
+    save(dest / 'pruned.json', dict(state='COMPLETE', result_sha256=hashlib.sha256(raw).hexdigest(), removed=sorted(removed)))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--mode', choices=MODES)
     p.add_argument('--blocks', type=int, default=8)
-    p.add_argument('--profile', choices=('mixed', 'read', 'combined'), default='mixed')
+    p.add_argument('--profile', choices=('mixed', 'read', 'combined', 'write'), default='mixed')
     p.add_argument('--read-passes', type=int, default=64)
+    p.add_argument('--write-passes', type=int, default=32)
     p.add_argument('--leader', type=int, choices=(1, 2, 3), default=1)
+    p.add_argument('--compact', action='store_true', help='retain compact receipts and prune closed raw fixtures after each arm')
     p.add_argument('--perf', type=Path, help='diagnostic only: private perf executable; sudo required')
     a = p.parse_args(); a.output = a.output.resolve()
     assert 1 <= a.read_passes <= 4096
+    assert 1 <= a.write_passes <= 128
     assert not a.perf or (a.mode and a.profile == 'read'), 'profiling is separate from comparisons'
     if a.mode:
-        arm(a.output, a.mode, a.profile, a.read_passes, a.perf, a.leader)
+        arm(a.output, a.mode, a.profile, a.read_passes, a.perf, a.leader, a.write_passes)
         return
     assert a.blocks > 0 and a.blocks % 4 == 0
     a.output.mkdir()
-    save(a.output / 'manifest.json', dict(blocks=a.blocks, order=ORDERS, profile=a.profile, read_passes=a.read_passes, leader=a.leader,
-        platform=platform.platform(), cpus=os.cpu_count(), source_commit=subprocess.check_output(
+    save(a.output / 'manifest.json', dict(blocks=a.blocks, order=ORDERS, profile=a.profile, read_passes=a.read_passes, write_passes=a.write_passes, leader=a.leader,
+        compact=a.compact, platform=platform.platform(), cpus=os.cpu_count(), source_commit=subprocess.check_output(
             ['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip() if (ROOT / '.git').exists() else 'see archive receipt',
         binaries={name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in ('efsd', 'efs-fuse', 'efs-mgmt')},
         materiality='Investigate >5% median paired elapsed-time or CPU increase; retain all arms and uncertainty, no sample exclusion.',
@@ -241,10 +287,19 @@ def main():
         for pos, m in enumerate(ORDERS[b % 4]):
             mode = MODES[m]; dest = a.output / f'block-{b:02d}-{pos}-{mode}'
             assert not foreign(), 'foreign workload: stop without interference'
+            if a.compact: assert shutil.disk_usage(a.output).free >= 8 * 1024**3, 'insufficient guest headroom'
             with (a.output / (dest.name + '.log')).open('x') as log:
-                rc = subprocess.call([sys.executable, __file__, '--output', str(dest), '--mode', mode, '--profile', a.profile, '--read-passes', str(a.read_passes), '--leader', str(a.leader)],
+                rc = subprocess.call([sys.executable, __file__, '--output', str(dest), '--mode', mode, '--profile', a.profile, '--read-passes', str(a.read_passes), '--leader', str(a.leader), '--write-passes', str(a.write_passes)],
                                      stdout=log, stderr=subprocess.STDOUT, timeout=600)
             print(json.dumps(dict(block=b, mode=mode, rc=rc)), flush=True)
+            if a.compact:
+                if (dest / 'result.json').exists(): prune_arm(dest)
+                log_path = a.output / (dest.name + '.log')
+                if rc:
+                    with log_path.open('rb') as f:
+                        f.seek(max(0, log_path.stat().st_size - 4096)); tail = f.read().decode(errors='replace')
+                    save(a.output / (dest.name + '.failure.json'), dict(rc=rc, diagnostic_tail=tail))
+                log_path.unlink()
             if rc:
                 raise SystemExit(rc)
     save(a.output / 'complete.json', dict(state='PASS', arms=a.blocks * 4))

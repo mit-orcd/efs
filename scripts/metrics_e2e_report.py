@@ -28,7 +28,7 @@ def report(root):
     assert done == dict(state='PASS', arms=manifest['blocks'] * 4)
     modes = ('off', 'counters', 'sampled', 'full')
     profile = manifest.get('profile', 'mixed')
-    assert profile in ('mixed', 'read', 'combined')
+    assert profile in ('mixed', 'read', 'combined', 'write')
     results = {}
     hashes = {}
     for b in range(manifest['blocks']):
@@ -38,17 +38,25 @@ def report(root):
             path = root / f'block-{b:02d}-{pos}-{mode}' / 'result.json'
             raw = path.read_bytes(); hashes[str(path.relative_to(root))] = hashlib.sha256(raw).hexdigest()
             r = json.loads(raw)
+            if manifest.get('compact'):
+                pruned = json.loads((path.parent / 'pruned.json').read_text())
+                assert pruned['state'] == 'COMPLETE' and pruned['result_sha256'] == hashlib.sha256(raw).hexdigest()
             assert r['state'] == 'PASS' and r['mode'] == mode
             assert not r.get('profiled', False), 'profiled arm is not an overhead comparison'
             assert r.get('profile', 'mixed') == profile
             assert r['daemon_exitcodes'] == [0, 0, 0] and r['mount_exitcodes'] == [0, 0]
-            assert r['mounts_remaining'] == 0 and r['verified_bytes'] == (260 if profile == 'mixed' else 64 * manifest.get('read_passes', 64) + (4 if profile == 'combined' else 0)) * 1024 * 1024
+            assert r['mounts_remaining'] == 0 and r['verified_bytes'] == (64 if profile == 'write' else 260 if profile == 'mixed' else 64 * manifest.get('read_passes', 64) + (4 if profile == 'combined' else 0)) * 1024 * 1024
             assert r['io_stats'] == manifest['io_stats'] == 'counters'
             if mode != 'off':
                 assert len(r['telemetry']) == 5
                 assert all(t['unavailable_threads'] == 0 and t['calls'] > 0 for t in r['telemetry'])
             phases = r['phases']
             expected = {'durable_4k_roundtrip', 'stream_write_fsync', 'stream_read_verify'} if profile == 'mixed' else {'sustained_read_verify'}
+            if profile == 'write':
+                expected = {'sustained_write_fsync'}
+                assert r['write_passes'] == manifest['write_passes']
+                assert r['written_bytes'] == 64 * manifest['write_passes'] * 1024 * 1024
+                assert r['fsyncs'] == 4 * manifest['write_passes']
             if profile == 'combined':
                 expected = {'durable_4k_roundtrip', 'stream_write_fsync', 'sustained_read_verify'}
             assert set(phases) == expected
@@ -74,6 +82,7 @@ def report(root):
             for mode in modes[1:]:
                 ratios = [(r[mode][phase][key] / r['off'][phase][key] - 1) * 100 for r in results.values()]
                 entry[mode] = comparison(ratios)
+                entry[mode]['paired_percent_by_block'] = ratios
             summary[phase][key] = entry
     return dict(state='PASS', arms=done['arms'], topology_controlled=bool(manifest.get('leader')), binaries=manifest['binaries'], summary=summary,
                 result_hashes=hashes, interpretation='Positive is increased elapsed time/CPU/latency; paired within time blocks. No samples excluded. Exploratory intervals, not production acceptance.')

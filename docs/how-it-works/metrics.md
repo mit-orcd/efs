@@ -134,7 +134,7 @@ On a dedicated Linux/FUSE machine with normal built binaries and enough space
 to preserve every fixture:
 
 ```sh
-python3 tests/live/metrics_e2e.py --output NEW_CAMPAIGN --blocks 8
+python3 tests/live/metrics_e2e.py --output NEW_CAMPAIGN --blocks 8 --compact
 python3 scripts/metrics_e2e_report.py NEW_CAMPAIGN --output NEW_REPORT.json
 ```
 
@@ -146,8 +146,8 @@ TCP/O_DIRECT daemons (2 GiB quotas), two FUSE mounts, and four application threa
 After identical untimed warm-up it measures 1,024 durable 4 KiB file round trips
 (create/write/fsync/close plus exact independent-client read), 256 MiB stream
 write with final fsync, and independent-client stream read/verification. Counts,
-bytes, cleanup and telemetry-capacity checks must pass in every arm. Original
-stores, logs, live snapshots, latency samples and result files remain in place.
+bytes, cleanup and telemetry-capacity checks must pass in every arm. With `--compact`, closed raw stores, logs, snapshots and latency samples are
+removed after each arm; aggregate result and hash-bound cleanup receipts remain.
 
 `EFS_IO_STATS=counters` is fixed in every arm, isolating phase collection and the
 active once-per-second snapshot reporter. This does not compare against an
@@ -194,3 +194,29 @@ looked up beside the private perf executable (`../lib64`). Raw captures stay in
 the arm directory. Comparison reports refuse profiled arms.
 
 [Measured results and limitations](../status/2026-11/metrics-e2e-20261113.md).
+
+### Sustained overwrite/fsync comparison
+
+Use `--profile write --write-passes 32 --leader 1 --blocks 8` to measure a
+longer write-only phase in the same four modes. Each of four workers overwrites
+its own 16 MiB file for 32 passes, fsyncing every pass: 2 GiB written and 128
+fsync calls per arm. Initial creation is untimed, pass patterns are precomputed,
+and final exact 64 MiB verification through the independent mount is untimed.
+This is steady-state overwrite work, not an enlarged create/write workload.
+The report checks pass, byte and fsync receipts as well as existing topology,
+coverage and cleanup requirements. Use `--compact` for per-arm cleanup; retain aggregate results and cleanup
+receipts, not raw fixtures. Check capacity before starting, without pruning earlier evidence. With a VM,
+check the physical host disk as well as the guest: guest preallocation inside
+a growable qcow2 image does not reserve physical host headroom. Stop launching
+new work before host space is exhausted; a host-capacity interruption invalidates
+the affected timing even if the guest later returns success.
+
+Follow-up evidence: [sustained-write comparison](../status/2026-11/metrics-write-20261113.md).
+
+The completed [bounded comparison](../status/2026-11/metrics-bounded-20261113.md)
+uses `--profile write --write-passes 64 --blocks 8 --leader 1 --compact`:
+4 GiB/256 fsyncs per arm, 32 fresh arms, automatic raw cleanup between arms.
+The temporary VM had a fixed 16 GiB data disk and 20 GB OS overlay, checked
+physical host headroom >100 GiB, and was removed after verified compact export.
+No enabled mode showed a repeatable >5% elapsed/CPU regression in that workload;
+see the evidence page for uncertainty and environment limits.

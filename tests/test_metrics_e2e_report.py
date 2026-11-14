@@ -71,4 +71,53 @@ with tempfile.TemporaryDirectory() as td:
         try: m.report(root)
         except AssertionError: pass
         else: raise AssertionError('invalid controlled arm accepted: ' + change)
+    manifest.update(profile='write', write_passes=32)
+    (root / 'manifest.json').write_text(json.dumps(manifest))
+    for p in root.glob('block-*/result.json'):
+        r = json.loads(p.read_text()); v = r['phases']['stream_write_fsync']
+        phases = {'sustained_write_fsync': v}
+        r.update(profile='write', profiled=False, write_passes=32,
+                 written_bytes=2048*1024*1024, fsyncs=128,
+                 verified_bytes=64*1024*1024, phases=phases,
+                 topology={name: dict(before=t, after=t) for name in phases})
+        p.write_text(json.dumps(r))
+    assert set(m.report(root)['summary']) == {'sustained_write_fsync', 'total'}
+    original = p.read_text()
+    for field, value in [('written_bytes', 0), ('fsyncs', 127), ('write_passes', 31)]:
+        r = json.loads(original); r[field] = value; p.write_text(json.dumps(r))
+        try: m.report(root)
+        except AssertionError: pass
+        else: raise AssertionError('invalid write workload accepted: ' + field)
+    p.write_text(original)
 print('metrics end-to-end report: paired effects and incomplete/failed/coverage refusal PASS')
+
+# Compact output must bind the untouched result and refuse a mismatched receipt.
+import hashlib
+from unittest.mock import patch
+spec = importlib.util.spec_from_file_location('metrics_driver', ROOT / 'tests/live/metrics_e2e.py')
+d = importlib.util.module_from_spec(spec); spec.loader.exec_module(d)
+with tempfile.TemporaryDirectory() as td:
+    arm = Path(td) / 'arm'; arm.mkdir()
+    result = dict(state='PASS', daemon_exitcodes=[0]*3, mount_exitcodes=[0]*2, mounts_remaining=0)
+    (arm/'result.json').write_text(json.dumps(result))
+    (arm/'stores').mkdir(); (arm/'stores/payload').write_bytes(b'fixture')
+    (arm/'samples.json').write_text('[1,2,3]')
+    original = (arm/'result.json').read_bytes()
+    read_text = Path.read_text
+    def read(p, *a, **kw):
+        return '' if str(p) == '/proc/mounts' else read_text(p, *a, **kw)
+    with patch.object(d, 'foreign', return_value=[]), patch.object(Path, 'read_text', read):
+        result['mounts_remaining']=1; (arm/'result.json').write_text(json.dumps(result))
+        try: d.prune_arm(arm)
+        except AssertionError: pass
+        else: raise AssertionError('mounted arm pruned')
+        assert (arm/'stores/payload').exists()
+        (arm/'result.json').write_bytes(original)
+        d.prune_arm(arm)
+        assert (arm/'result.json').read_bytes()==original
+        assert {p.name for p in arm.iterdir()} == {'result.json','pruned.json'}
+        assert json.loads((arm/'pruned.json').read_text())['result_sha256']==hashlib.sha256(original).hexdigest()
+        try: d.prune_arm(arm)
+        except AssertionError: pass
+        else: raise AssertionError('closed cleanup repeated')
+print('metrics compact pruning: result identity and mounted/repeat refusal PASS')

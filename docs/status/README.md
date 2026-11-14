@@ -22,6 +22,8 @@ living documents stay here, including the dated
 [implementation and validation](2026-11/metrics-20261113.md),
 [operator guide](../how-it-works/metrics.md),
 [end-to-end overhead comparison](2026-11/metrics-e2e-20261113.md): 32 controlled
+  [Longer sustained-write follow-up](2026-11/metrics-write-20261113.md): 2 GiB campaign PASS but elapsed-cost uncertainty remains; 8 GiB follow-up interrupted by host disk exhaustion; retired VM/raw storage removed with explicit approval, compact receipts retained. A future comparison needs a fresh bounded fixture.
+  [Bounded fresh comparison](2026-11/metrics-bounded-20261113.md): 32/32 PASS; no repeatable >5% metrics overhead observed; compact results retained, raw fixtures and temporary VM removed.
 runs PASS; no repeatable aggregate regression established, strict per-phase
 overhead bound remains unproven.
 No distributed-trace or whole-release throughput acceptance claim.

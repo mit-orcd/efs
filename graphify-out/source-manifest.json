@@ -805,7 +805,7 @@
     "tests/live/kv_wal_persistence.py": 4,
     "tests/live/lease_edges.c": 7,
     "tests/live/live_session.h": 4,
-    "tests/live/metrics_e2e.py": 13,
+    "tests/live/metrics_e2e.py": 16,
     "tests/live/metrics_smoke.py": 3,
     "tests/live/mtime_barrier.py": 2,
     "tests/live/namespace_attrs.c": 1,
@@ -1317,7 +1317,7 @@
     "tests/test_metadata_retry_budget.py": 2,
     "tests/test_metrics.c": 6,
     "tests/test_metrics.py": 1,
-    "tests/test_metrics_e2e_report.py": 1,
+    "tests/test_metrics_e2e_report.py": 2,
     "tests/test_mgmt_expiry_lookup.py": 2,
     "tests/test_mgmt_resync_busy.py": 1,
     "tests/test_mgmt_session_routing.py": 2,
@@ -1684,7 +1684,7 @@
     "docs/how-it-works/diagnostics.md": "b475f52f79e2920d41c85cfd06473ca3edad9ca740399cc1c37104dc6e91e3b4",
     "docs/how-it-works/failure-routes.md": "8f86b53d22d2876f65eede9bcea5af34e5b1a4c57188d49daac70fb1bb766629",
     "docs/how-it-works/failure-tolerance.md": "39d472b112513e0741ab6cf88c5372bce0f1a306aa0aae733e191148efb9ebb2",
-    "docs/how-it-works/metrics.md": "1744612fc6e52e7b12208b95866d7dc5107c572e90fb2b15909ed5b8cdb1f02b",
+    "docs/how-it-works/metrics.md": "f513f16faf6b137f56f6570ad19a5ef63930a79c470ba270487b8fade5a0c3b7",
     "docs/how-it-works/naming.md": "e71f66d282fe0ee6ee9f8fae4e37c6eeafa2d1948b10de267ad2586721ce8a3c",
     "docs/how-it-works/performance.md": "c07edeefa36188ec7aeb7f063b5f8ada4e239c80027580f3aa2d015fa9939d2d",
     "docs/how-it-works/protocols/data.md": "1aa9f5fd30d9bf1a0a33aefcb540bcabc6cc9948186b4d184d5e5116ae56bf11",
@@ -2188,7 +2188,7 @@
     "scripts/leader_placement.py": "84cf85b8e84990501916d59e9e8ed4073cf3450ace524c1dfd3e3577bb73d503",
     "scripts/make_test_summary.sh": "3281bfbb42825d6e8a22d5a90d565ca51b26b9d0f4036b95d823b0077249b864",
     "scripts/measure_question_routes.py": "d1e46d424bf3df89d7eeba0614bdbf7d4521e2a5c4a7a2ddc13e1bf126f1c76a",
-    "scripts/metrics_e2e_report.py": "0d4d76a4281efc9e46bc6b1aaf158c886a74e8d00ca3bcbae17c16ee6548df8e",
+    "scripts/metrics_e2e_report.py": "fd4ae41a1884f4146a286f0bcdb6a34f54626c4e653173bc9b5ebdeaecfb8d6e",
     "scripts/metrics_report.py": "01e5c714c1865ba8d7f87feb18d4be23ef59e775f09e757b3ac142f281f13f76",
     "scripts/put_window_mutation.py": "0c31dbcccbb0cfe554e5db78a8ef57e2d6655d4f854ab499c5c0ded59c8f45d9",
     "scripts/qualify.py": "8fa89e5b9af29e6d7a0f071dd7c6a4e55ef8d7e58c9521e761e57b4deb9479ea",
@@ -2537,7 +2537,7 @@
     "tests/live/kv_wal_persistence.py": "78b63670b897bb01a93081ac7809e2a6b26089de38223711b6caa68fdcc73b58",
     "tests/live/lease_edges.c": "43f5005d8d2b29fce26ea7faa4ffadee5e4160300443212c0377d043a68ca454",
     "tests/live/live_session.h": "32561d14ffed6b84a2e617f1653060a6d1dfd4908ca2f147ac47431724cb8e06",
-    "tests/live/metrics_e2e.py": "ef10d288dd4c6bb22f2e34d1d83d740456cbd0dd7f60f0e1d0a2d66b2df797f8",
+    "tests/live/metrics_e2e.py": "81626e10e2ab142baf431661ec3ae8362abfa4c8f2862df531e1f389d570541e",
     "tests/live/metrics_smoke.py": "64de5fb8f7b12c0885964eaab8e6938d41cc1fe5f397f91fdf14665d9f4723ec",
     "tests/live/mtime_barrier.py": "2d65b56af2a52123dd98cf53be428d329a407a15d04d305792a65af712ac68da",
     "tests/live/namespace_attrs.c": "51c104df605a11d85d506b61f34a0cebb0619bb8f4551fd49a8563372b9e773b",
@@ -3049,7 +3049,7 @@
     "tests/test_metadata_retry_budget.py": "92b5d41a2373c2ca8306669f5dd9a447ec8d2980b6a2886f98cf3037bc75850c",
     "tests/test_metrics.c": "a4fc8be622f6d32a6fee035411507f975e4c491bcdc1e60702402ee0c1090b6b",
     "tests/test_metrics.py": "c7c19c337933a5b6bb6f251e119be9aa5d02649c7ead304171f2e080451eafb6",
-    "tests/test_metrics_e2e_report.py": "2a89a4755b5c3abe232ff174a7e886e7988cdd49131cd1260adc410a57313304",
+    "tests/test_metrics_e2e_report.py": "83fc5a8c11487798b469f8f067e0c0d54f4f252d97c95ba8b191cfa2f0dc4ea3",
     "tests/test_mgmt_expiry_lookup.py": "957a31ecf310e0b2e2b4527c869d34d84854f46c196a404abddde71a0b229b75",
     "tests/test_mgmt_resync_busy.py": "3686b638966ccaa47eadd8970f03396bf137ab12ef9c4245a286ddf0ec21e98c",
     "tests/test_mgmt_session_routing.py": "b849d32960ce531c48c9e85ce1064dd1cbe9eb3f5f86b8694c512c0a19a971d3",
@@ -3402,10 +3402,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2127
+    "calls": 2131
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "e2c914ea20335cac23250d6b2cc96a0ad50a01d2"
+  "source_commit": "3eff949525dffeaee90a22bc296487e637cd68e7"
 }
