@@ -510,6 +510,7 @@ python3 tests/test_append_session_host.py	30	1	fast suite, 30 s ceiling	test	ser
 python3 tests/test_session_read_proof.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session	Actual session reader: same-request group reuse, errors and fresh defaults
 python3 tests/test_append_host_authority.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.append	Production append authority admission: leader-only allocation replies and the session-owned reservation path
 python3 tests/test_append_reservation_reply.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.append	A proved reservation reply must not depend on a later attribute collect
+python3 tests/test_k137_status_map.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc,server/raft_host.append	K137: the foreign-OPEN refusal keeps its own wire status in both directions, never BUSY
 python3 tests/test_report_orphan.py	30	1	fast suite, 30 s ceiling	test	client/write	Discard only phantom span-only report marks, retaining real local ownership
 ./tests/test_reply_buffers	30	1	fast suite, 30 s ceiling	test	client/reply_buffers	Standalone pthread lifetime and failure tests for the production helper
 ./tests/test_reply_buffers key-failure	30	1	fast suite, 30 s ceiling	test	client/reply_buffers	Standalone pthread lifetime and failure tests for the production helper [key-failure]

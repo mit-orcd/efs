@@ -8,7 +8,7 @@ from pathlib import Path
 
 A = 'src/client/efs_fuse/append.c'; R = 'src/server/raft_host.c'; M = 'src/meta/append_plan.c'
 BUDGET = 'python3 tests/test_append_reserve_budget.py'
-HOLD = 'python3 tests/test_k137_foreign_hold.py'; SHARED = 'python3 tests/test_k137_shared_append.py'
+HOLD = 'python3 tests/test_k137_foreign_hold.py'; SHARED = 'python3 tests/test_k137_shared_append.py'; STATUS = 'python3 tests/test_k137_status_map.py'
 TRANS = 'tests/test_append_transaction'; REPLY = 'python3 tests/test_append_reservation_reply.py'
 BUILD = 'make -j8 efs-fuse efs-mgmt tests/faults/efsd'
 # id, file, old, new, build command (None = the test builds its own), test command
@@ -28,8 +28,8 @@ MUT = [
  ('C9 fence not bounded by the deadline', A, 'if (bounded && saved && saved < until) until = saved;', 'if (0) until = saved;', None, BUDGET),
  ('C10 fence without KEEP', A, 'bounded ? efs_client_rpc_append_fence(', 'bounded ? efs_client_rpc_append_abandon(', None, BUDGET),
  ('C11 kept answer treated as fenced', A, 'if (fenced == 1) {', 'if (fenced) {', None, BUDGET),
- ('L1 leader maps FOREIGN_OPEN to ERROR', R, 'return EFS_INODE_RPC_FOREIGN_OPEN;', 'return EFS_INODE_RPC_ERROR;', BUILD, SHARED),
- ('L2 client maps FOREIGN_OPEN to BUSY', 'src/client/inode_rpc.c', 'case EFS_INODE_RPC_FOREIGN_OPEN: return EFS_ERR_FOREIGN_OPEN;', 'case EFS_INODE_RPC_FOREIGN_OPEN: return EFS_ERR_BUSY;', BUILD, SHARED),
+ ('L1 leader maps FOREIGN_OPEN to ERROR', R, 'return EFS_INODE_RPC_FOREIGN_OPEN;', 'return EFS_INODE_RPC_ERROR;', None, STATUS),
+ ('L2 client maps FOREIGN_OPEN to BUSY', 'src/client/inode_rpc.c', 'case EFS_INODE_RPC_FOREIGN_OPEN: return EFS_ERR_FOREIGN_OPEN;', 'case EFS_INODE_RPC_FOREIGN_OPEN: return EFS_ERR_BUSY;', None, STATUS),
  ('L3 capture answers plain BUSY', 'src/meta/meta_apply/append.c', '        if (rc) return rc > 0 ? EFS_ERR_FOREIGN_OPEN : rc;', '        if (rc) return rc > 0 ? EFS_ERR_BUSY : rc;', 'make -j8 tests/test_append_transaction', TRANS),
  ('L7 the probe writes (runs the abandon)', R, 'host_append_probe(h,ino,len&~EFS_APPEND_PROBE,&q,&hint);', '({unsigned rr=0;host_append_abandon(h,ino,len&~EFS_APPEND_PROBE,&q,&rr,0,&hint);});', BUILD, HOLD),
  ('L8 the leader never sees a probe', R, '    if(len&EFS_APPEND_PROBE) {\n        rc=len&', '    if(0) {\n        rc=len&', BUILD, HOLD),
