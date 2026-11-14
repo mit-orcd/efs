@@ -19,6 +19,8 @@ MUTANTS = [
     ('name-always-in-group', N, '    return efs_raft_shard_group(efs_kv_dentry_shard(parent, name, prow.layout)) == group;', '    return 1;', META),
     ('unlink-apply-no-name-check', H, 'rc = !efs_meta_apply_name_in_group(h->kv, parent, name, group) ? EFS_ERR_BUSY :\n         efs_meta_apply_unlink_op', 'rc = efs_meta_apply_unlink_op', PY('test_apply_unsupported.py')),
     ('rmdir-apply-no-name-check', H, 'rc = !efs_meta_apply_name_in_group(h->kv, parent, name, group) ? EFS_ERR_BUSY :\n         efs_meta_apply_rmdir_op', 'rc = efs_meta_apply_rmdir_op', PY('test_apply_unsupported.py')),
+    ('unlink-name-check-dead', H, 'rc = !efs_meta_apply_name_in_group(h->kv, parent, name, group) ? EFS_ERR_BUSY :\n         efs_meta_apply_unlink_op', 'rc = 0 && !efs_meta_apply_name_in_group(h->kv, parent, name, group) ? EFS_ERR_BUSY :\n         efs_meta_apply_unlink_op', PY('test_apply_unsupported.py')),
+    ('rmdir-name-check-dead', H, 'rc = !efs_meta_apply_name_in_group(h->kv, parent, name, group) ? EFS_ERR_BUSY :\n         efs_meta_apply_rmdir_op', 'rc = 0 && !efs_meta_apply_name_in_group(h->kv, parent, name, group) ? EFS_ERR_BUSY :\n         efs_meta_apply_rmdir_op', PY('test_apply_unsupported.py')),
     ('utimens-home-group-unchecked', H, 'if (!u.lane_bits && efs_raft_shard_group(efs_kv_inode_shard(ino)) != group)', 'if (0)', PY('test_apply_unsupported.py')),
     ('append-rsv-dispatch-restored', H, '    if (cmd[0] == EFS_MD_CMD_DIR)\n        return apply_dir_cmd', '    if (cmd[0] == 16)\n        return EFS_ERR_UNSUPPORTED; /* APPEND_RSV */\n    if (cmd[0] == EFS_MD_CMD_DIR)\n        return apply_dir_cmd', PY('test_apply_unsupported.py')),
 ]
