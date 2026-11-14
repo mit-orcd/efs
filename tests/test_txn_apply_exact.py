@@ -73,9 +73,7 @@ static uint64_t wprof_now(void){return 0;}
 static void wprof_add(int k,uint64_t v){(void)k;(void)v;}
 static int raft_obs_on(void){return 0;}
 static uint64_t now_us_(void){return 0;}
-static int efs_raft_role(struct efs_raft *r){return r->role;}
 static void efs_raft_allow_campaign(struct efs_raft *r,int on){r->campaign=on;}
-static void efs_raft_step_down(struct efs_raft *r){r->stepped++;}
 static void host_clear_incomplete(struct host_group *g){g->kv_incomplete=0;}
 static void host_rec_mark(struct efs_raft_host *h,uint32_t shard){(void)h;(void)shard;}
 ''' + function('static void wr64be(') + function('static uint64_t rd64be(') + \
