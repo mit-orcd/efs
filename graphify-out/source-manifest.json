@@ -188,8 +188,10 @@
     "scripts/evidence/hc/put_refused_full_retry.py": 1,
     "scripts/evidence/hd/hd_gate.sh": 3,
     "scripts/evidence/hd/hd_hook.py": 0,
+    "scripts/evidence/hd/hd_mut2.py": 1,
     "scripts/evidence/hd/hd_pairs.sh": 1,
     "scripts/evidence/hd/hd_pairs2.sh": 1,
+    "scripts/evidence/hd/hd_round2.sh": 1,
     "scripts/evidence/hd/hd_run.sh": 2,
     "scripts/evidence/hd/hd_san.sh": 2,
     "scripts/evidence/intel/capture_intel_put_stages.sh": 3,
@@ -1919,8 +1921,10 @@
     "scripts/evidence/hc/put_refused_full_retry.py": "a9036386cd250b014962f955b21e5a65b106627dea099a10be8306ea7f222e8c",
     "scripts/evidence/hd/hd_gate.sh": "264372d17a10298d84f501dfebbc2d513661c515bf0669ee0b705602ee16730b",
     "scripts/evidence/hd/hd_hook.py": "6497619887abeea78f90222303ed3d77b58a74404329279a6d7784c4b215f3d5",
+    "scripts/evidence/hd/hd_mut2.py": "489063d417cd5b35c75f1dd585880774cfa1d2e6c685925d01a558939fc24751",
     "scripts/evidence/hd/hd_pairs.sh": "83f7409d02e3b70dcc371c34178681f1615f62a6cfbe07b68df7347bf1f1c480",
     "scripts/evidence/hd/hd_pairs2.sh": "0dec3002f86ae15ddf9e71f8f30248549dc0c2548d5ca32dff5f8c2b11c24030",
+    "scripts/evidence/hd/hd_round2.sh": "4a942bf15c2dce4959f0c085357674e50c5f268d1c37823aebf40cee71d36903",
     "scripts/evidence/hd/hd_run.sh": "7463c513b156c9220ffc76c340430995f223a7a366ebaca5e2eb2694651f764f",
     "scripts/evidence/hd/hd_san.sh": "849facdaca65e9185c80db6e8d5e6967245efda46c96520245f3a09740fa0702",
     "scripts/evidence/intel/capture_intel_put_stages.sh": "49e971a21f6e7bd4c3b4632336646d82286abc5a3ee9640c20a85f934d2d2cb8",
@@ -3436,5 +3440,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "f00369b207cb0c3e7fc39d7fdb5cc8dd8128ca72"
+  "source_commit": "febd7a6f6a406df95536d271a1056e4210c89d42"
 }
