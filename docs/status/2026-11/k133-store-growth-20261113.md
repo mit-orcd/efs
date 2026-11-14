@@ -1,6 +1,6 @@
 # K133: where the bytes go while clients stay mounted, and what would bound them (Task GB, Nov 13)
 
-**Current state (Nov 13): investigation and design note only; no product code changed; K133 stays OPEN (blocks alpha).** On devel `eeadf00d3` and on pre-guard devel `6290ca516` the store growth is the abandoned-upload (orphan) class: 98.8 percent of the data bytes at 150 s and about 99.6 percent at 300 s are bodies of REJECTED tickets that wait for the session-revocation gate; replaced objects are collected promptly (17 to 37 files behind). After both clients unmount the store returns to the live size (150 s run: 157 MB to 1.2 MB in 210 s). The 20 to 6 ops/s fall is **not** the garbage: it appears unchanged with one writer per file (no contention, no orphans) and with the collector switched off; its cause is not found. Recommendation: a per-stream PUT sequence floor on the storage member in place of the session gate (option i). Nothing is built; the coordinator decides.
+**Current state (Nov 14): the fix is built and verified on branch `claude/task-he-k133` (section "Fix (Task HE)" below), not merged; the investigation sections 1 to 5 are the Nov 13 note on devel `eeadf00d3`. K133 stays OPEN (blocks alpha) until the coordinator merges.** On devel `eeadf00d3` and on pre-guard devel `6290ca516` the store growth is the abandoned-upload (orphan) class: 98.8 percent of the data bytes at 150 s and about 99.6 percent at 300 s are bodies of REJECTED tickets that wait for the session-revocation gate; replaced objects are collected promptly (17 to 37 files behind). After both clients unmount the store returns to the live size (150 s run: 157 MB to 1.2 MB in 210 s). The 20 to 6 ops/s fall is **not** the garbage: it appears unchanged with one writer per file (no contention, no orphans) and with the collector switched off; its cause is not found. The note recommended a per-stream PUT sequence floor on the storage member in place of the session gate (option i); that is what the fix builds.
 
 ## Purpose and verdict
 
@@ -170,7 +170,7 @@ session per lane); a sweep when the session floor passes the epoch is the upgrad
 
 ### Tests and mutants
 
-| Check | Test | Mutant that it kills (`scripts/evidence/task-he/k133_mutants.py`, 8 mutants, all killed: 7 by the unit tests, the 8th by the live gate with `live`) |
+| Check | Test | Mutant that it kills (`scripts/evidence/task-he/k133_mutants.py`, 15 mutants, all killed: 14 by the unit tests, the live one by the gate with `live`) |
 | --- | --- | --- |
 | a PUT of a sequence at or below the stream's floor is refused (also after a restart), a higher one accepted, the floor only rises, a failed sync never answers OK, a corrupt certificate refuses | `tests/test_put_seq_floor.c` | `stream floor not enforced on PUT`, `seal writes no certificate` |
 | the member seals before it deletes; one `syncfs` per request after all its deletes; a failed sync turns OK items into the error | `tests/test_put_orphan_server.c` (new: the sync mock, `syncs == 1` after the delete, `sync_rc = IO`, `syncs == 4` after a two-item request) | `delete without the stream seal`, `batch syncfs failure ignored`, `batch never synced`, `stream floor not enforced on PUT` |
@@ -220,9 +220,9 @@ Final tree, store bytes of n1 (n2 and n3 within 1 percent), acknowledged rewrite
 | `python3 tests/test_make_test_recipe.py` | amd | rc 0 (709 commands, budgets PASS) |
 | `tests/test_k136_replica_digest.py`, 3 rounds of 4 at once | intel2 | 12 of 12 rc 0 |
 | `tests/test_k43_coordinator_kill.py`, `test_k122_late_report.py`, `test_k38_protection_now.py`, `test_k38_shared_chunk_pressure.py` (detector wired in) | amd | rc 0, 0, 0, 0 |
-| `python3 scripts/tests_for.py <c> --run` for `server/put_orphan`, `server/put_fence`, `server/put_upload`, `meta/put_ticket`, `server/store`, `server/handler`, `server/raft_host` | amd | rc 0 for all; `meta/put_orphan` has no catalogue row (rc 1, nothing to run) |
+| `python3 scripts/tests_for.py <c> --run` for `server/put_orphan`, `server/put_fence`, `server/put_upload`, `meta/put_ticket`, `server/store`, `server/handler`, `server/raft_host` | amd | rc 0 for all; round 2: `meta/put_orphan` now runs the two put-orphan unit tests and the gate (rc 0) |
 | `tests/sanitizer_check.sh asan` | intel2 | PASS, 79 run, 0 failed |
-| `tests/sanitizer_check.sh tsan` | intel2 | PASS, 64 run, 0 failed; `tests/test_put_orphan` (the threaded round) is not in the TSan list: run by hand on the TSan build, 3 runs, 0 reports |
+| `tests/sanitizer_check.sh tsan` | intel2 | PASS, 64 run, 0 failed (round 1; `test_put_orphan` was not in the list: run by hand, 3 runs, 0 reports) |
 | `sh scripts/rebuild-code-graph.sh`, `python3 tests/test_code_graph.py`, `make docs-check` | Mac | see the commit |
 
 Reproduction: build both trees (`make -j8; make tests/faults/efsd`) on a host with FUSE, `TMPDIR` under `$HOME`, then
@@ -236,4 +236,51 @@ mutants on a scratch copy: `python3 scripts/evidence/task-he/k133_mutants.py liv
 - Stream certificates are never removed (limit above). The throughput fall from 20 to 6 ops/s (page above, section 4) was not re-examined: the fix runs show 70 to 80 acknowledged rewrites/s sustained over 900 s, so it is not visible in this workload.
 - The 60 s gate test's budget (120 s) was not re-measured on the gate hosts (amd: 75 to 85 s).
 - Wire change without compatibility (project rule): `EFS_MD_CMD_PUT_ORPHAN_ACK` carries a batch, `EFS_MSG_PUT_ORPHAN_DELETE` carries up to 32 items, `EFS_MD_REQ_PUT_ORPHAN_STATUS` (87) is gone, a new certificate file `meta/put-stream/` on members; a mixed-version cluster is not supported.
-- Independent review of the changed delete-safety mechanism (coordinator's decision of wave 92) is owed; this page is its input.
+- The independent review (Nov 14, `ec07ceac4`) found no delete-safety hole and reproduced the headline (fix 71,244 acknowledged and 95 MB peak against devel 47,919 and the 9.1 GB cap); its blocking items (TSan list, a poll in the K54 test, six surviving mutants) are fixed in round 2 below.
+
+### Round 2 verification (head `5f746873d`, tree built from it; raw logs amd and intel2 `~/efs-artifacts/taskHE-20261114/round2/`)
+
+| Step | Host | Result |
+| --- | --- | --- |
+| `make -j12 test`; `tests/test_make_test_recipe.py` (710 commands, budgets PASS) | amd | rc 0; rc 0 |
+| `test_put_seq_floor`, `test_put_upload_server`, `test_put_orphan_server`, `test_put_orphan`, `test_put_orphan_spin.py` | amd | rc 0 each |
+| `k133_mutants.py live`: 15 mutants incl. the six survivors, the ACK-spin one and the live one | amd | 15 of 15 KILLED, rc 0 |
+| `tests/test_k54_member_down_fence.py` x3 (poll removed, tag-87 probe) | amd | rc 0, 0, 0 |
+| `tests/test_k133_orphan_bodies.py` x3 | amd | rc 0, 0, 0 (ends 541 / 99 / 124 files, idle 1) |
+| `scripts/tests_for.py meta/put_orphan --run` | amd | rc 0 (runs the gate) |
+| `tests/sanitizer_check.sh tsan` (now with `put_orphan`, `put_seq_floor`) | intel2 | PASS, 66 run, 0 failed |
+| `tests/sanitizer_check.sh asan` (now with `put_seq_floor`) | intel2 | PASS, 80 run, 0 failed |
+| graph rebuild, `test_code_graph.py`, `make docs-check` | Mac | see the commit |
+
+One of the three gate runs shared amd with a K54 run; all three passed. Not re-run in round 2: K43, K122, K38, K136 digest x3 (round 1 results stand; the round only changed tests, the pass-rerun guard and removed dead code).
+
+### Known limits found by the review (numbers; no code changed for these)
+
+- **N1, who may ask a member to delete.** `server_put_orphan_delete` (`src/server/put_orphan.c`) deletes the fragment of any well-formed ticket whose object name derives from the ticket and
+  whose node is this member, from any connection, without proving that an orphan record exists (the collector's record is the authority, K133 removed the per-request re-read). Same trust as
+  the superseded-fragment delete path (`server_gc_superseded_delete`): the member network is trusted. A member cannot tell a forged ticket from a collected one. Open as a row at merge.
+- **N3, stream certificates.** One 68-byte file per (client uuid, session epoch, lane shard) that ever had a collected orphan: 16 per member after two mounts wrote 8 chunks, i.e. grows with
+  remounts times lane shards, never swept; temporary files of a crashed seal (`*.tmp` beside the certificate) are never swept either. Open as a row at merge.
+- **N7, spread.** A 64-file round-robin workload (the reviewer's `manyfiles-fix-64`) peaked at **2,537** fragment files per member, above the gate's 2,000 bound (the gate's workload is four writers on one
+  chunk). The bound is the gate's, not an invariant: the store is still bounded by what one collector pass keeps up with, and it drained.
+- **N8, a truly full filesystem** cannot write the certificate (a synced temp file plus rename needs a few KB), so the seal answers IO and nothing is deleted there: the member that is full stays full until
+  space is freed by other means (the superseded path and a dead client's drain still delete without a certificate only in the sense that the old session gate applies).
+- **Status cost (N5).** `server_raft_host_ledger_count` counts the orphan and superseded ledgers on the replica's KV on each call. Its only callers are the `gc-status` and `status` requests
+  (`src/server/handler.c`, `src/server/store.c`): operator RPCs, two prefix scans per call, no periodic caller (no loop, no heartbeat). Not on a hot path; no change. The scan is O(ledger records),
+  which the fix keeps small; on devel the ledger holds all orphans (tens of thousands in the 9 GB runs) and was never counted that way.
+
+### Round 2 (review fixes, Nov 14)
+
+- B1: `put_orphan` (`tests/test_put_orphan`: 12 threads per run) and `put_seq_floor` (`tests/test_put_seq_floor`, one thread) are in the TSan list of `tests/sanitizer_check.sh`; `put_seq_floor` also in the ASan list.
+- B2: the 15 s `time.sleep` poll is gone from `tests/test_k54_member_down_fence.py` (the certificate is asserted directly right after the late PUT's STALE reply); a probe puts the removed request back as a refusal:
+  the member answers tag 87 on `EFS_MSG_RAFT_MKFS` with PROTO.
+- B3: the reviewer's test lines (36, `proposed-tests.diff`, read first) are in `tests/test_put_upload_server.c`, `tests/test_put_orphan_server.c`, `tests/test_put_seq_floor.c`; the six surviving mutants are in
+  `k133_mutants.py` (15 mutants now) and all killed: PUT takes only the session guard, PUT asks the wrong shard, PUT drops the guard before the store (`test_put_upload_server`); a failed seal still deletes
+  (`test_put_orphan_server`); an equal-or-lower seal answers OK without a durable certificate, the floor may be lowered (`test_put_seq_floor`, whose new check runs the seal in a **fresh process**; the old
+  "cold process" shared the process-static seal cache).
+- N2: `host_put_orphan_full` (`src/server/raft_host.c`) reruns a pass at once only after a full batch whose collect result was OK **and** that retired records. Before, a refused ACK (the deletes
+  stand and count) or re-deletes of absent fragments made every pass "full" and spun with one `syncfs` per member each time. Test: `tests/test_put_orphan_spin.py` (fails without the guard: mutant
+  `a refused ACK reruns the pass at once`).
+- N4: `meta/put_orphan` is on the budget rows of `test_put_orphan` and `test_put_orphan_server` (`tests/budgets.tsv`), so `scripts/tests_for.py --run meta/put_orphan` runs them.
+- N6: the stale "no product code changed" line, the `efs-mgmt` "revocation-gated" comment (and two comments of the same words) and the caller-less `server_raft_host_storage_session_learn` are gone.
+- Polls in the gate and driver (kept, as the coordinator allowed, if each is a poll with a deadline): the gate's 1 s sampling loop ends with its writers (a 60 s run); its drain wait is 120 polls of 1 s then fails; the driver's 1 s sampling loop ends at the run's `stop` time. One has **no deadline of its own**: the driver's remount rotation waits in a 0.05 s poll for writes in flight to finish (`k133_run.py`), bounded only by each pwrite/fsync returning; it is measurement tooling, not a gate.

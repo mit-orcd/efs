@@ -4,7 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
-- [K133 fix: orphan bodies collected while clients stay mounted (Task HE)](ledger/20261114-001-k133-store-growth.md): **Nov 14 (Task HE): fix built and verified on branch claude/task-he-k133 (tested tree 8defccc7b, docs commit on top), not merged; K133 stays OPEN until the coordinator reviews and merges.**
+- [K133 fix: orphan bodies collected while clients stay mounted (Task HE)](ledger/20261114-002-k133-store-growth.md): **Nov 14 (Task HE): fix built and verified on branch claude/task-he-k133 (tested tree 8defccc7b, docs commit on top), not merged; K133 stays OPEN until the coordinator reviews and merges.**
 - [Wave 96 merge](ledger/20261113-027-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `5add148bc`)**
 - [Wave 95 merge](ledger/20261113-026-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 13 (gate at `9f8ed6ff0`)**
 - [K136: detector and the S1 fix](ledger/20261113-022-k136-detector-and-s1-fix.md): **Nov 13 (Task GB): detector and S1 fix built on `claude/task-gb-k136`, PASS on amd; not merged, not pushed**

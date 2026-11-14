@@ -222,9 +222,9 @@ Does: Session admission on the metadata path (REGISTER, ESTABLISH, cleanup, per-
 
 State: `h->wait_head`, `wait_tail` and each `host_lock_wait` under `h->wait_mu` (never held while sleeping; the waiter sleeps on its own cv); `host_report_session_parallel` serialises the parallel REPORT admission workers; no other file-scope state.
 
-Entry points: `server_raft_host_storage_session_fence` `server_raft_host_storage_session_learn` `server_raft_host_hold` `server_raft_host_flock`
+Entry points: `server_raft_host_storage_session_fence` `server_raft_host_hold` `server_raft_host_flock`
 
-Functions: `host_lock_wait_drop_session` `host_lease_close_effects` `host_session_register_active_proof` `host_session_register_apply` `host_session_combined_group` `host_sess_gate` `host_session_get_covered` `host_session_get` `host_session_establish_admit_covered` `host_session_establish_admit` `host_session_cleanup_admit` `host_pack_session_cleanup` `host_lease_edge_result` `host_lease_submission_result` `host_storage_fence_members` `server_raft_host_storage_session_fence` `server_raft_host_storage_session_learn` `server_raft_host_hold` `lock_wait_queued_locked` `lock_wait_is_head_locked` `lock_wait_signal_locked` `lock_wait_unlink_locked` `host_lock_wait` `server_raft_host_flock` `host_namespace_session_command` `host_namespace_session_prepare_owner` `host_namespace_session_admit_covered` `host_namespace_session_admit_after_group` `host_namespace_session_admit_with_owner` `host_namespace_session_admit` `host_report_session_worker` `host_report_session_admit` `host_session_cleanup_probe` `host_fence_arm` `host_fence_claim` `host_fence_class` `host_fence_disarm` `host_fence_drain` `host_fence_record` `host_fence_release` `host_fence_resume` `host_fence_rpc` `host_fence_unref` `host_fence_worker` `server_raft_host_fence_wake`
+Functions: `host_lock_wait_drop_session` `host_lease_close_effects` `host_session_register_active_proof` `host_session_register_apply` `host_session_combined_group` `host_sess_gate` `host_session_get_covered` `host_session_get` `host_session_establish_admit_covered` `host_session_establish_admit` `host_session_cleanup_admit` `host_pack_session_cleanup` `host_lease_edge_result` `host_lease_submission_result` `host_storage_fence_members` `server_raft_host_storage_session_fence` `server_raft_host_hold` `lock_wait_queued_locked` `lock_wait_is_head_locked` `lock_wait_signal_locked` `lock_wait_unlink_locked` `host_lock_wait` `server_raft_host_flock` `host_namespace_session_command` `host_namespace_session_prepare_owner` `host_namespace_session_admit_covered` `host_namespace_session_admit_after_group` `host_namespace_session_admit_with_owner` `host_namespace_session_admit` `host_report_session_worker` `host_report_session_admit` `host_session_cleanup_probe` `host_fence_arm` `host_fence_claim` `host_fence_class` `host_fence_disarm` `host_fence_drain` `host_fence_record` `host_fence_release` `host_fence_resume` `host_fence_rpc` `host_fence_unref` `host_fence_worker` `server_raft_host_fence_wake`
 
 Logs: `storage-fence` (host_storage_fence_members)
 
@@ -406,7 +406,7 @@ State: `h->put_orphan_cursor*`, `put_orphan_cycle` and the drain cursors (GC thr
 
 Entry points: `server_raft_host_ledger_count`
 
-Functions: `put_ticket_group` `server_raft_host_ledger_count` `put_orphan_scan_cb` `put_orphan_revoked` `put_orphan_delete_rpc` `put_orphan_delete` `put_orphan_ack_propose` `put_orphan_ack` `host_put_orphan_pass` `put_drain_scan_cb` `put_drain_revoked` `put_drain_cmd` `host_put_drain_pass`
+Functions: `put_ticket_group` `server_raft_host_ledger_count` `put_orphan_scan_cb` `put_orphan_revoked` `put_orphan_delete_rpc` `put_orphan_delete` `host_put_orphan_full` `put_orphan_ack_propose` `put_orphan_ack` `host_put_orphan_pass` `put_drain_scan_cb` `put_drain_revoked` `put_drain_cmd` `host_put_drain_pass`
 
 Logs: `raft-host` lines from `host_put_orphan_pass`, `host_put_drain_pass`
 
