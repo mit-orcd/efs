@@ -41,6 +41,7 @@ int efs_rdma_transport(void) {return EFS_TRANSPORT_TCP;}
 void efs_conn_destroy(struct efs_conn *c) {assert(c==&connection);destroyed++;}
 void efs_conn_bind_gen(struct efs_conn *c,uint64_t *p) {(void)c;(void)p;}
 void efs_conn_note_ok(struct efs_conn *c) {(void)c;}
+void efs_client_op_silent_mark(efs_node_id_t n) {(void)n;}
 static int fake_close(int fd) {assert(fd==42);closed++;return 0;}
 #define close fake_close
 #define EFS_NODE_DOWN_FAILS 4

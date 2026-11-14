@@ -51,7 +51,7 @@ static inline void efs_cli_help(FILE *out,const char *program,const char *topic)
         summary="Inspect and manage an EFS cluster";syntax="COMMAND [arguments]";
         commands="status               Cluster status\nio-stats             I/O counters\ngc-status            Garbage-collection status\nversion              Node version\nsync-status          Per-root durability state of each node\nsettings             Effective settings with defaults and provenance\ndata-commit          Make acknowledged data durable on each node\npack-compact         Compact packed small-file segments\nshrink-quota         Reduce a node quota\nmkfs, raft-mkfs      Format metadata\ncommands-policy      Get/set versioned command policy\n"
             "expiry-policy        Get/set the cluster expiry policy and folder policies\nexpiry               Show path expiry or inspect/renew a deadline\nexpiry-status        Worker health, backlog and removal counters\nexpiry-clock         Inspect/reset node clock health\nexpiry-enable        Enable an existing file deadline\nexpiry-id            Inspect authoritative FileID\n"
-            "raft-status          Raft group status\nraft-resync          Resync a follower's group from the leader snapshot\nraft-step-down       Move a group's leadership\nraft-change          Change group voters\nraft-dir             Directory layout migration\nraft-session         Session lifecycle\nraft-getattr         Read inode attributes\nraft-lookup          Look up a name\nraft-lookup-path     Resolve a path\nraft-create          Create a file\nraft-unlink          Remove a file name\nraft-rmdir           Remove an empty directory\nraft-link            Create a hard link\nraft-setattr         Change attributes\nraft-rename          Rename a name\nraft-readdir         List directory entries\nraft-publish         Publish a chunk\nraft-getchunks       Read chunk mappings\nraft-append          Allocate an append range\nraft-hold            Open/close a lease\nraft-flock           Whole-file locking\nraft-fcntl           Byte-range locking";
+            "raft-status          Raft group status\nkvdigest             Digest of a group's key space on one member\nraft-resync          Resync a follower's group from the leader snapshot\nraft-step-down       Move a group's leadership\nraft-change          Change group voters\nraft-dir             Directory layout migration\nraft-session         Session lifecycle\nraft-getattr         Read inode attributes\nraft-lookup          Look up a name\nraft-lookup-path     Resolve a path\nraft-create          Create a file\nraft-unlink          Remove a file name\nraft-rmdir           Remove an empty directory\nraft-link            Create a hard link\nraft-setattr         Change attributes\nraft-rename          Rename a name\nraft-readdir         List directory entries\nraft-publish         Publish a chunk\nraft-getchunks       Read chunk mappings\nraft-append          Allocate an append range\nraft-hold            Open/close a lease\nraft-flock           Whole-file locking\nraft-fcntl           Byte-range locking";
         examples="efs-mgmt status 127.0.0.1:17432\nefs-mgmt gc-status 127.0.0.1:17432";
         notes="Run efs-mgmt COMMAND --help for its argument syntax.";
     } else if (!strcmp(name,"blake3-bench") || (topic && !strcmp(topic,"blake3"))) {
@@ -109,7 +109,7 @@ static inline int efs_mgmt_help(FILE *out,const char *command)
         {"expiry-status","NODE:PORT"},
         {"expiry","NODE:PORT show PATH [--mount MOUNT] | get INO GENERATION | renew INO GENERATION EXPECTED_REV DEADLINE_NS"},
         {"commands-policy","NODE:PORT get | set MASK EXPECTED_VERSION"},{"mkfs","NODE:PORT"},{"raft-mkfs","NODE:PORT"},
-        {"raft-status","NODE:PORT"},{"raft-resync","NODE:PORT GROUP"},
+        {"raft-status","NODE:PORT"},{"kvdigest","NODE:PORT GROUP [KIND [AFTER_KEY_HEX]]"},{"raft-resync","NODE:PORT GROUP"},
         {"raft-step-down","NODE:PORT GROUP [TARGET_NODE_ID]"},{"raft-change","NODE:PORT GROUP VOTERS"},
         {"raft-dir","NODE:PORT INO begin|migrate|finish"},
         {"raft-session","NODE:PORT create|register|establish|get|fence|cleanup-leases|cleanup-appends UUID_HEX [epoch|shard] [shard]"},
@@ -158,6 +158,10 @@ static inline int efs_mgmt_help(FILE *out,const char *command)
             "Node addresses use HOST:PORT." :
             !strcmp(command,"raft-resync") ?
             "Resyncs GROUP on that node from its leader's snapshot; followers only.\n"
+            "Node addresses use HOST:PORT." :
+            !strcmp(command,"kvdigest") ?
+            "Prints applied/commit and a digest per key kind between two applies; with KIND, up to 48 keys of that kind after AFTER_KEY_HEX.\n"
+            "Replicas of a group at the same applied index must print equal digests (a test and maintenance verb: it scans the whole key space).\n"
             "Node addresses use HOST:PORT." :
             !strcmp(command,"raft-step-down") ?
             "That node stops leading GROUP now; TARGET_NODE_ID names the next leader.\n"

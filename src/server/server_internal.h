@@ -458,6 +458,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                              struct efs_msg_raft_mkfs_reply *out);
 void server_raft_host_expiry_status(struct efs_expiry_status *out);
 void server_raft_host_status(struct efs_msg_raft_status_reply *out);
+void server_raft_host_kv_digest(const struct efs_msg_kv_digest *req, struct efs_msg_kv_digest_reply *out);
 void server_raft_host_resync(const struct efs_msg_raft_resync *in, struct efs_msg_raft_resync_reply *out);
 /* K36 verified recovery (raft_host.c): group slot gi (0..1) is group
  * gi*2; *hosted when this node serves it. prove: OK once a ReadIndex from

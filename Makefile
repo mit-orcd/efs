@@ -272,11 +272,19 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py ticket_halted
 	python3 tests/test_node_waiter_cut.py ticket_slow
 	python3 tests/test_node_waiter_cut.py ticket_src
+	python3 tests/test_node_waiter_cut.py drop_one
+	python3 tests/test_node_waiter_cut.py dial_silent
+	python3 tests/test_node_waiter_cut.py dial_thread
+	python3 tests/test_node_waiter_cut.py dial_refused
+	python3 tests/test_node_waiter_cut.py dial_late
+	python3 tests/test_node_waiter_cut.py dial_deadline
+	python3 tests/test_report_inode_only.py
 	python3 tests/test_pack_budget.py
 	python3 tests/test_pack_compact_schedule.py
 	python3 tests/test_pack_base_reads.py
 	python3 tests/test_net_receive_deadline.py
 	python3 tests/test_fragment_attempt.py
+	python3 tests/test_fragment_integrity_retention.py
 	python3 tests/test_small_frame_receive.py
 	python3 tests/test_net_send_deadline.py
 	python3 tests/test_connect_deadline.py
@@ -466,7 +474,7 @@ all: $(LIB) efsd efs-fuse efs-bench efs-mgmt tests
 # helpers built with extra flags). They are real prerequisites of test and
 # test-long, never built inside a recipe, so test-long works on its own and a
 # parallel make cannot start a test before its binary exists.
-TEST_SPECIAL_BINS = tests/faults/efsd tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/nodirect_fs tests/test_put_storage_fence tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
+TEST_SPECIAL_BINS = tests/test_read_proof_shutdown_client tests/faults/efsd tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/nodirect_fs tests/test_put_storage_fence tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
 
 # blake3-bench always relinks so a stale binary cannot linger after CPU changes.
 FORCE:
@@ -542,6 +550,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 scripts/check_k_register.py
 	python3 scripts/check_include_boundary.py --selftest
 	python3 tests/test_k_register.py
+	python3 tests/test_k136_digest_verdict.py
 	python3 tests/test_graph_community_labels.py
 	python3 tests/test_leader_placement.py
 	python3 tests/csrc.py
@@ -1062,8 +1071,8 @@ tests/test_group_view: tests/test_group_view.c src/server/group_view.c src/serve
 
 # Task V4: the real read-proof owner and group view through read_proof.h; the test defines the Raft core
 # getters, the six host functions and three library calls it takes, so no $(LIB).
-tests/test_read_proof: tests/test_read_proof.c src/server/read_proof.c src/server/read_proof.h src/server/read_proof_impl.h src/server/read_proof_host.h src/server/read_index_pair_remote.h src/server/group_view.c src/server/group_view.h src/server/group_view_impl.h
-	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -o $@ $< src/server/read_proof.c src/server/group_view.c $(LDFLAGS)
+tests/test_read_proof: tests/test_read_proof.c tests/read_proof_wait_probe.h src/server/read_proof.c src/server/read_proof.h src/server/read_proof_impl.h src/server/read_proof_host.h src/server/read_index_pair_remote.h src/server/group_view.c src/server/group_view.h src/server/group_view_impl.h
+	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -include tests/read_proof_wait_probe.h -o $@ $< src/server/read_proof.c src/server/group_view.c $(LDFLAGS)
 
 # K88 Task DK: the slot-less library writer on real daemons (test_k88_chunk_hints_live.py).
 tests/test_k88_chunk_hints: tests/test_k88_chunk_hints.c $(LIB)
@@ -1170,6 +1179,8 @@ GC_MODE ?= direct
 GC_ARGS ?= --posix
 test-gc-live: all
 	python3 tests/live/gc_reclamation.py --mode $(GC_MODE) $(GC_ARGS)
+
+tests/test_put_ticket.o: tests/live/ticket_probe_mutation.h
 
 tests/test_put_ticket: tests/test_put_ticket.o $(LIB)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
@@ -1398,6 +1409,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_pack_dup_candidate.py
 	python3 tests/test_pub_unit_forward_abort.py
 	python3 tests/test_k43_coordinator_kill.py
+	python3 tests/test_k136_replica_digest.py
 	python3 tests/test_conn_idle_reap.py
 	python3 tests/test_report_stepdown.py
 	python3 tests/test_w159_apply_wait.py
@@ -1405,6 +1417,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_query_first_catalog.py
 	python3 tests/test_client_processes.py
 	python3 tests/test_shutdown_stuck_worker.py
+	python3 tests/test_read_proof_shutdown.py
 	python3 tests/test_k36_recovery.py
 	python3 tests/test_k110_barrier_history.py
 	python3 tests/test_expiry_policy_live.py
@@ -1540,3 +1553,7 @@ src/kv/kv_mem.o src/kv/kv_snap.o src/kv/kv_lsm.o src/kv/kv_compact.o src/kv/kv_s
 
 # FIN accounting is shared by RDMA diagnostics and the real-socket regression.
 src/common/rdma.o tests/test_tcp_counts: src/common/tcp_counts.h
+
+# Real TCP caller for the read-proof shutdown gate; inherit sanitizer flags.
+tests/test_read_proof_shutdown_client: tests/live/read_proof_shutdown_client.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)

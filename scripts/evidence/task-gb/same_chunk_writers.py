@@ -126,6 +126,14 @@ def main(argv):
                                                for w in range(writers))
             print(f"final content check: {'PASS' if good else 'FAIL'} (tags {sorted(tags(data))[:4]}, {len(data)} bytes)", flush=True)
             ok = ok and good
+        for m in list(c.mounts):
+            m.close()
+        try:
+            k.assert_replicas_identical(c)   # K136
+            print('replicas identical: PASS', flush=True)
+        except AssertionError as e:
+            print(f'replicas identical: FAIL {e}', flush=True)
+            ok = False
     finally:
         c.stop_all()
         if ok and not os.environ.get('K122_KEEP'):

@@ -31,7 +31,7 @@ OWNERS = [
      "files": {"src/server/read_proof.c", "src/server/read_proof.h", "src/server/read_proof_impl.h"},
      "includer": {"src/server/read_proof.h", "tests/csrc.py"},
      "impl": "read_proof_impl.h",
-     "splice": {"tests/test_apply_unsupported.py", "tests/test_follower_read_redirect.py",
+     "splice": {"tests/test_apply_unsupported.py",
                 "tests/test_raft_read_admission.py", "tests/test_readindex_admission.py",
                 "tests/test_readindex_coalescer.py", "tests/test_readindex_pair.py",
                 "tests/test_readindex_remote_pair.py", "tests/test_readindex_result.py",

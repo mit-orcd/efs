@@ -112,7 +112,7 @@ State: private to the owner: `ri_begun` (raised under `h->mu` before the core se
 
 Entry points: none public. In file: `host_read_index` (called by every metadata handler that reads rows), `host_wait_applied_own` (called by the verdict waits), `host_read_start_requested` (the pump and the read-ACK path).
 
-Functions: `host_read_wait_ready` `host_read_floor_ready` `host_wait_applied` `host_ri_complete` `host_ri_remove` `host_remote_read_index` `host_follower_read_result` `host_read_note_begin` `read_proof_begin` `host_read_admit_view` `host_read_request` `host_read_start_requested` `read_proof_start_requested` `host_read_index_admitted` `host_read_index` `read_proof_read` `read_proof_prove` `host_read_pair_capacity` `host_read_pair_note` `host_read_index_pair` `read_proof_read_pair` `read_proof_init` `read_proof_attach` `read_proof_set_telemetry` `read_proof_slot_of` `read_proof_host_gate` `read_proof_host_remote` `read_proof_host_kick` `read_proof_host_wait_applied` `host_wait_applied_mode` `host_wait_applied_own`
+Functions: `read_proof_fault_hold` `host_read_wait_ready` `host_read_floor_ready` `host_wait_applied` `host_ri_complete` `host_ri_remove` `host_remote_read_index` `host_follower_read_result` `host_read_note_begin` `read_proof_begin` `host_read_admit_view` `host_read_request` `host_read_start_requested` `read_proof_start_requested` `host_read_index_admitted` `host_read_index` `read_proof_read` `read_proof_prove` `host_read_pair_capacity` `host_read_pair_note` `host_read_index_pair` `read_proof_read_pair` `read_proof_init` `read_proof_attach` `read_proof_set_telemetry` `read_proof_slot_of` `read_proof_host_gate` `read_proof_host_remote` `read_proof_host_kick` `read_proof_host_wait_applied` `host_wait_applied_mode` `host_wait_applied_own`
 
 Logs: `raft-host` lines from `host_read_index_admitted`
 
@@ -134,13 +134,13 @@ Tests: `tests/test_read_retry_budget.py` `tests/test_remote_cmd_halted_peer.py` 
 
 ## Proposal, admission and verdict wait
 
-Does: Takes a command from a handler into the raft log and waits for what the apply decided. `host_admit` refuses before the hard bounds (BUSY at the watermark), `host_propose_impl` appends under `h->mu` and publishes the view, and the verdict is read from the apply-result ring by (index, term) so a truncated tail is never mistaken for success. Durable-sync coverage and the REPORT/cohort hold keep an append from being advertised before the shared log covers it.
+Does: Takes a command from a handler into the raft log and waits for what the apply decided. `host_admit` refuses before the hard bounds (BUSY at the watermark), `host_propose_impl` appends under `h->mu` and publishes the view (`host_propose_hinted` first fills, on a copy and before `h->mu`, the abort hint of a publication-stage PREPARE: `host_stage_hint_one`, K136), and the verdict is read from the apply-result ring by (index, term) so a truncated tail is never mistaken for success. Durable-sync coverage and the REPORT/cohort hold keep an append from being advertised before the shared log covers it.
 
 State: `host_group.arc[]` (apply-result ring, seqlock slots written by `host_apply` under `h->mu`, read lock-free; `host_arc_read` falls back to `h->mu`); `propose_q` (file-scope counter, atomic add/sub in `propose_q_add`/`propose_q_sub`); `h->admit_busy` and `obs_arc_*` counters (lock not determined); durable-synced offsets: `host_durable_synced_mode` and `host_mark_durable_covered` are called with `h->mu` held, per their comments.
 
 Entry points: none public. In file: `host_propose`, `host_propose_wait`, `host_wait_verdict`, `host_wait_settled`, `host_wait_refs` (called by the writing handlers), `host_bg_propose` (GC and background passes).
 
-Functions: `propose_q_add` `propose_q_sub` `propose_q_busy` `host_durable_synced_mode` `host_durable_synced` `host_note_durable_synced` `host_mark_durable_covered` `host_tag_refused` `host_kv_pressure` `host_admit` `host_submit_serves_forward` `host_forward_refused` `host_propose_impl` `host_arc_read` `host_arc_verdict` `host_apply_rc` `host_arc_apply_us` `host_wait_verdict` `host_wait_settled` `host_propose_mode` `host_propose` `host_propose_wait_idx_impl` `host_propose_wait_idx` `host_propose_wait` `host_bg_propose` `host_wait_refs` `host_wait_refs_each`
+Functions: `propose_q_add` `propose_q_sub` `propose_q_busy` `host_durable_synced_mode` `host_durable_synced` `host_note_durable_synced` `host_mark_durable_covered` `host_tag_refused` `host_kv_pressure` `host_admit` `host_submit_serves_forward` `host_forward_refused` `host_propose_impl` `host_stage_hint_one` `host_propose_hinted` `host_arc_read` `host_arc_verdict` `host_apply_rc` `host_arc_apply_us` `host_wait_verdict` `host_wait_settled` `host_propose_mode` `host_propose` `host_propose_wait_idx_impl` `host_propose_wait_idx` `host_propose_wait` `host_bg_propose` `host_wait_refs` `host_wait_refs_each`
 
 Logs: `raft-host` lines from `host_tag_refused`, `host_admit`
 
@@ -488,9 +488,9 @@ Does: `server_raft_host_status` and `server_raft_host_expiry_status` build the s
 
 State: `host_periodic`, `host_tx_obs` and `host_role_ev` mailbox structs (the profile histograms `g_wprof[]` are in the first concern); `h->mu` for the status snapshot, `h->outbox_mu` for the outbox counters copied by the capture.
 
-Entry points: `server_raft_host_expiry_status` `server_raft_host_status`
+Entry points: `server_raft_host_expiry_status` `server_raft_host_status` `server_raft_host_kv_digest` (the replica-identity digest of K136, read under `h->mu` so it is a cut between applies)
 
-Functions: `wprof_now` `wprof_add` `wprof_tick` `wprof_verdict` `host_obs_roles` `host_obs_roles_report` `host_obs_render` `host_periodic_capture` `host_kv_obs_dump` `host_periodic_render` `server_raft_host_expiry_status` `server_raft_host_status`
+Functions: `wprof_now` `wprof_add` `wprof_tick` `wprof_verdict` `host_obs_roles` `host_obs_roles_report` `host_obs_render` `host_periodic_capture` `host_kv_obs_dump` `host_periodic_render` `server_raft_host_expiry_status` `server_raft_host_status` `kvd_fnv` `kvd_mix` `kvd_key_cmp` `kvd_cb` `server_raft_host_kv_digest`
 
 Logs: no keyed lines in [diagnostics](diagnostics.md).
 

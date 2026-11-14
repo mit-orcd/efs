@@ -530,6 +530,31 @@ void efs_client_node_note_ok(efs_node_id_t node_id)
 
 static void node_probe_maybe_start(int idx, int64_t now);
 
+/* K106: members whose protocol declaration stayed unanswered for the whole local bound during the
+ * current PUT on this thread (a stopped process: its kernel accepts). The PUT's fragments run on the
+ * one thread that calls efs_client_put_fragments_parallel (put_fragments_parallel_once creates no
+ * thread), so the mark is thread-local; that function clears it on entry and on every return. Not a
+ * process-wide verdict: another thread's operation never sees it. */
+static __thread efs_node_id_t op_silent[EFS_NUM_FRAGMENTS + 1];
+static __thread int op_silent_n;
+
+void efs_client_op_silent_mark(efs_node_id_t node_id)
+{
+    if (efs_client_op_silent(node_id) || op_silent_n >= (int)(sizeof(op_silent) / sizeof(op_silent[0])))
+        return;
+    op_silent[op_silent_n++] = node_id;
+}
+
+int efs_client_op_silent(efs_node_id_t node_id)
+{
+    for (int i = 0; i < op_silent_n; i++)
+        if (op_silent[i] == node_id)
+            return 1;
+    return 0;
+}
+
+void efs_client_op_silent_clear(void) { op_silent_n = 0; }
+
 int efs_client_node_is_down(efs_node_id_t node_id)
 {
     int idx = node_index_or_await(node_id);
@@ -896,8 +921,10 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
                  * and a peer that accepts TCP and leaves the declaration
                  * unanswered for the whole local bound (a stopped process:
                  * its kernel accepts) - that expiry is the peer's. */
-                if (silent)
+                if (silent) {
                     g_client.node_mute[idx] = 1;
+                    efs_client_op_silent_mark(node_id); /* K106: this operation only */
+                }
                 if (!local_failure && (now < admission_end || silent)) {
                     if (g_client.node_fail_streak[idx] < 1000)
                         g_client.node_fail_streak[idx]++;

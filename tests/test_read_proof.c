@@ -7,8 +7,9 @@
  * hook at the moment the owner calls them), and three library functions.
  *
  * One case per transition of the state table in read_proof.h and one case per
- * state for "the local replica stops leading". Cases run one request at a time;
- * a request that must sleep runs in a thread, and the main thread knows it is
+ * state for "the local replica stops leading". State-table cases run one
+ * request at a time; lifecycle cases below overlap callers at explicit barriers.
+ * A request that must sleep runs in a thread, and the main thread knows it is
  * inside its condition wait when it can take the wait lock (the V3 trick), then
  * publishes and wakes. No case sleeps. Exactly one case, test_deadline_
  * returns_busy, waits for the product's own bound (HOST_READ_TRIES x
@@ -16,8 +17,9 @@
  *
  * Select cases by substring on the command line; --list prints the names.
  *
- * Not covered: the follower coalescer under concurrency (tests/test_readindex_
- * coalescer.py), the pair workers under saturation (tests/test_readindex_
+ * Lifecycle cases below use test-only pthread wait observation on the complete
+ * production translation units, with barriers rather than sleeps.
+ * Not covered: the pair workers under saturation (tests/test_readindex_
  * remote_pair.py), the pump and the real Raft core (the fake core only
  * answers the getters), host stop (the owner has no stop cell: finding 1 of
  * docs/status/2026-11/read-proof-ownership-20261111.md), and the host's applied
@@ -32,6 +34,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <errno.h>
+#undef pthread_cond_wait
+#undef pthread_cond_timedwait
 
 #define EFS_OK 0
 #define EFS_ERR_BUSY -13
@@ -82,6 +87,76 @@ uint64_t efs_batch_obs_now_us(void) { return 0; }
 void efs_telemetry_log(int critical, const char *f, ...) { (void)critical; (void)f; }
 void efs_telemetry_printf(struct efs_telemetry *t, const char *f, ...) { (void)t; (void)f; }
 
+/* The probe observes synchronization, never the owner's representation.
+ * Each scenario installs it before creating readers and removes it after
+ * joining them. Default mode delegates unchanged, including spurious wakes. */
+static _Thread_local int probe_id;
+static pthread_mutex_t probe_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t probe_cv = PTHREAD_COND_INITIALIZER;
+static int probe_mode, probe_entered[8], probe_release[8], probe_calls;
+static int probe_delayed, probe_later_done;
+static uint64_t probe_applied[8];
+
+int read_proof_test_wait(pthread_cond_t *cv, pthread_mutex_t *mu)
+{
+    pthread_mutex_lock(&probe_mu);
+    if (probe_mode && probe_id) {
+        probe_entered[probe_id]++;
+        pthread_cond_broadcast(&probe_cv);
+    }
+    pthread_mutex_unlock(&probe_mu);
+    return pthread_cond_wait(cv, mu);
+}
+
+int read_proof_test_timedwait(pthread_cond_t *cv, pthread_mutex_t *mu,
+                             const struct timespec *end)
+{
+    pthread_mutex_lock(&probe_mu);
+    int mode = probe_mode;
+    if (mode && probe_id) {
+        probe_entered[probe_id]++;
+        pthread_cond_broadcast(&probe_cv);
+    }
+    pthread_mutex_unlock(&probe_mu);
+    if (mode == 3 && probe_id == 2) return ETIMEDOUT;
+    int rc = pthread_cond_timedwait(cv, mu, end);
+    pthread_mutex_lock(&probe_mu);
+    /* Hold a completed coalescer caller outside its leaf lock until a
+     * newer round completes. The first result must remain frozen. */
+    int delay = mode == 2 && (probe_id == 2 || probe_id == 3) && probe_calls >= 2;
+    if (delay) {
+        probe_delayed++;
+        pthread_cond_broadcast(&probe_cv);
+        pthread_mutex_unlock(mu);
+        while (!probe_later_done) pthread_cond_wait(&probe_cv, &probe_mu);
+    }
+    pthread_mutex_unlock(&probe_mu);
+    if (delay) pthread_mutex_lock(mu);
+    return rc;
+}
+
+static void probe_reset(int mode)
+{
+    pthread_mutex_lock(&probe_mu);
+    probe_mode = mode;
+    memset(probe_entered, 0, sizeof(probe_entered));
+    memset(probe_release, 0, sizeof(probe_release));
+    memset(probe_applied, 0, sizeof(probe_applied));
+    probe_calls = probe_delayed = probe_later_done = 0;
+    pthread_mutex_unlock(&probe_mu);
+}
+
+/* Bounded harness barriers: a missing production transition fails instead
+ * of hanging. These waits do not shorten or extend the production deadline. */
+static void probe_until(int *value, int target)
+{
+    struct timespec end;
+    clock_gettime(CLOCK_REALTIME, &end);
+    end.tv_sec += 5;
+    while (*value < target)
+        assert(pthread_cond_timedwait(&probe_cv, &probe_mu, &end) != ETIMEDOUT);
+}
+
 /* ---- the fake host ----------------------------------------------------- */
 struct efs_raft_host {
     struct read_proof rp;
@@ -102,6 +177,7 @@ struct efs_raft_host {
     /* a hook run when the owner calls the host (at the call number) */
     void (*on_kick)(struct efs_raft_host *);
     void (*on_remote)(struct efs_raft_host *);
+    int (*remote_override)(struct efs_raft_host *, uint8_t, struct efs_msg_raft_mkfs_reply *);
     void (*on_gate)(struct efs_raft_host *);
     int on_gate_call;
 };
@@ -127,6 +203,8 @@ int read_proof_host_remote(struct efs_raft_host *h, uint8_t group, int leader,
     __atomic_store_n(&h->kicks_at_remote, __atomic_load_n(&h->kicks, __ATOMIC_SEQ_CST), __ATOMIC_SEQ_CST);
     if (h->on_remote)
         h->on_remote(h);
+    if (h->remote_override)
+        return h->remote_override(h, group, rep);
     if (h->remote_rc == EFS_OK) {
         rep->index = h->remote_index;
         rep->leader_hint = h->remote_hint;
@@ -145,6 +223,13 @@ int read_proof_host_wait_applied(struct efs_raft_host *h, uint8_t group,
                                  uint64_t idx, int *hint)
 {
     (void)group; (void)hint;
+    pthread_mutex_lock(&probe_mu);
+    if (probe_mode && probe_id) probe_applied[probe_id] = idx;
+    if (probe_mode == 2 && probe_id == 4) {
+        probe_later_done = 1;
+        pthread_cond_broadcast(&probe_cv);
+    }
+    pthread_mutex_unlock(&probe_mu);
     __atomic_add_fetch(&h->applied_calls, 1, __ATOMIC_SEQ_CST);
     __atomic_store_n(&h->applied_idx, idx, __ATOMIC_SEQ_CST);
     return h->applied_rc;
@@ -224,7 +309,7 @@ static void finish_round(struct efs_raft_host *h, uint64_t round, uint64_t index
 /* A request in its own thread. */
 struct req {
     struct efs_raft_host *h;
-    int proof_only, rc, hint;
+    int proof_only, rc, hint, pair, id, completed;
     uint64_t index;
     pthread_t t;
 };
@@ -233,10 +318,12 @@ static void *req_main(void *p)
 {
     struct req *q = p;
 
+    probe_id = q->id;
     q->hint = -2;
-    q->rc = q->proof_only
+    q->rc = q->pair ? read_proof_read_pair(&q->h->rp, 0, GROUP, &q->hint) : q->proof_only
         ? read_proof_prove(&q->h->rp, GROUP, &q->hint, &q->index)
         : read_proof_read(&q->h->rp, GROUP, &q->hint);
+    __atomic_add_fetch(&q->completed, 1, __ATOMIC_RELEASE);
     return NULL;
 }
 
@@ -1100,6 +1187,175 @@ static void test_role_change_beats_a_covered_floor_in_one_publish(void)
     free_host(h);
 }
 
+/* A remote failure never starts an applied wait; only BUSY after a
+ * successful remote proof may redirect to a validated different member. */
+static void test_follower_redirect_and_failure_matrix(void)
+{
+    struct efs_raft_host *h = new_host();
+    h->core.role = EFS_RAFT_FOLLOWER;
+    h->core.leader = 1;
+    publish(h);
+    int errors[] = {EFS_OK, EFS_ERR_IO, EFS_ERR_NET, EFS_ERR_NOMEM, EFS_ERR_STALE};
+    for (unsigned i=0; i<sizeof(errors)/sizeof(errors[0]); i++) {
+        int hint = -9, applied = h->applied_calls;
+        h->remote_rc = errors[i]; h->remote_hint = 2; h->applied_rc = EFS_OK;
+        assert(read_proof_read(&h->rp, GROUP, &hint) == errors[i]);
+        assert(h->applied_calls == applied + (errors[i] == EFS_OK));
+        assert(hint == (errors[i] == EFS_OK ? 2 : 1));
+        h->remote_rc = EFS_OK; h->applied_rc = errors[i];
+        assert(read_proof_read(&h->rp, GROUP, &hint) == errors[i]);
+        assert(hint == (errors[i] == EFS_OK ? 2 : 1));
+    }
+    h->applied_rc = EFS_ERR_BUSY;
+    for (int remote_hint=-1; remote_hint<=4; remote_hint++) {
+        h->remote_hint = remote_hint;
+        int hint = -9;
+        int valid = remote_hint > 0 && remote_hint < h->members;
+        assert(read_proof_read(&h->rp, GROUP, &hint) ==
+               (valid ? EFS_ERR_NOT_PRIMARY : EFS_ERR_BUSY));
+        assert(hint == (valid ? remote_hint : 1));
+        assert(read_proof_read(&h->rp, GROUP, NULL) ==
+               (valid ? EFS_ERR_NOT_PRIMARY : EFS_ERR_BUSY));
+    }
+    free_host(h);
+}
+
+/* ---- publication / borrowed-task lifetime ------------------------------ */
+static void start_identified(struct req *q, struct efs_raft_host *h, int id, int pair)
+{
+    *q = (struct req){.h=h, .id=id, .pair=pair};
+    assert(!pthread_create(&q->t, NULL, req_main, q));
+}
+
+static void publish_quorum_at_kick(struct efs_raft_host *h)
+{
+    finish_round(h, 5, 12, 12);
+    publish_and_wake(h); /* before the request has registered a sleeper */
+}
+
+static void test_publication_before_registration_never_parks(void)
+{
+    struct efs_raft_host *h = new_host();
+    struct req q;
+    publish(h);
+    h->on_kick = publish_quorum_at_kick;
+    probe_reset(1);
+    start_identified(&q, h, 1, 0);
+    req_join(&q);
+    assert(q.rc == EFS_OK && q.completed == 1 && !probe_entered[1]);
+    probe_reset(0);
+    free_host(h);
+}
+
+static int blocked_remote(struct efs_raft_host *h, uint8_t group,
+                          struct efs_msg_raft_mkfs_reply *rep)
+{
+    (void)h;
+    pthread_mutex_lock(&probe_mu);
+    int n = ++probe_calls;
+    pthread_cond_broadcast(&probe_cv);
+    if (probe_mode == 1) {
+        if (group == GROUP) probe_until(&probe_release[1], 1);
+        pthread_mutex_unlock(&probe_mu);
+        return group == 0 ? EFS_ERR_NOT_PRIMARY : EFS_ERR_BUSY;
+    }
+    assert(n <= 3);
+    if (n <= 2) probe_until(&probe_release[n], 1);
+    pthread_mutex_unlock(&probe_mu);
+    *rep = (struct efs_msg_raft_mkfs_reply){.index=n==1?100:n==2?110:900,
+                                         .leader_hint=2};
+    return EFS_OK;
+}
+
+static struct efs_raft_host *follower_fixture(void)
+{
+    struct efs_raft_host *h = new_host();
+    h->core.role = EFS_RAFT_FOLLOWER;
+    h->core.leader = 1;
+    h->core0 = h->core;
+    publish(h);
+    host_publish_view(h->gv, 0, &h->core0);
+    h->remote_override = blocked_remote;
+    return h;
+}
+
+static void test_pair_failure_drains_helper_before_host_free(void)
+{
+    struct efs_raft_host *h = follower_fixture();
+    struct req q;
+    probe_reset(1);
+    start_identified(&q, h, 1, 1);
+    pthread_mutex_lock(&probe_mu);
+    probe_until(&probe_calls, 2);
+    probe_until(&probe_entered[1], 1); /* first proof failed; caller joins helper */
+    assert(!__atomic_load_n(&q.completed, __ATOMIC_ACQUIRE));
+    probe_release[1] = 1;
+    pthread_cond_broadcast(&probe_cv);
+    pthread_mutex_unlock(&probe_mu);
+    req_join(&q);
+    assert(q.rc == EFS_ERR_NOT_PRIMARY && q.hint == 1 && q.completed == 1);
+    assert(h->remote_calls == 2 && !h->applied_calls);
+    probe_reset(0);
+    free_host(h); /* ASan checks that the persistent idle worker no longer borrows it. */
+}
+
+static void test_coalescer_freezes_first_reply_across_delayed_delivery(void)
+{
+    struct efs_raft_host *h = follower_fixture();
+    struct req q[4];
+    probe_reset(2);
+    start_identified(&q[0], h, 1, 0);
+    pthread_mutex_lock(&probe_mu);
+    probe_until(&probe_calls, 1);
+    pthread_mutex_unlock(&probe_mu);
+    start_identified(&q[1], h, 2, 0);
+    start_identified(&q[2], h, 3, 0);
+    pthread_mutex_lock(&probe_mu);
+    probe_until(&probe_entered[2], 1);
+    probe_until(&probe_entered[3], 1);
+    probe_release[1] = 1;
+    pthread_cond_broadcast(&probe_cv);
+    probe_until(&probe_calls, 2);
+    pthread_mutex_unlock(&probe_mu);
+    start_identified(&q[3], h, 4, 0);
+    pthread_mutex_lock(&probe_mu);
+    probe_until(&probe_entered[4], 1);
+    probe_release[2] = 1;
+    pthread_cond_broadcast(&probe_cv);
+    pthread_mutex_unlock(&probe_mu);
+    for (int i=0; i<4; i++) {
+        req_join(&q[i]);
+        assert(q[i].rc == EFS_OK && q[i].hint == 2 && q[i].completed == 1);
+    }
+    assert(probe_calls == 3 && probe_delayed && h->applied_calls == 4);
+    assert(probe_applied[1] == 100 && probe_applied[2] == 110 &&
+           probe_applied[3] == 110 && probe_applied[4] == 900);
+    probe_reset(0);
+    free_host(h);
+}
+
+static void test_coalescer_timeout_detaches_before_late_completion(void)
+{
+    struct efs_raft_host *h = follower_fixture();
+    struct req issuer, expired;
+    probe_reset(3);
+    start_identified(&issuer, h, 1, 0);
+    pthread_mutex_lock(&probe_mu);
+    probe_until(&probe_calls, 1);
+    pthread_mutex_unlock(&probe_mu);
+    start_identified(&expired, h, 2, 0);
+    req_join(&expired); /* forced ETIMEDOUT at the real condition-wait boundary */
+    assert(expired.rc == EFS_ERR_BUSY && expired.completed == 1);
+    pthread_mutex_lock(&probe_mu);
+    probe_release[1] = 1;
+    pthread_cond_broadcast(&probe_cv);
+    pthread_mutex_unlock(&probe_mu);
+    req_join(&issuer);
+    assert(issuer.rc == EFS_OK && issuer.completed == 1 && h->applied_calls == 1);
+    probe_reset(0);
+    free_host(h);
+}
+
 #define RUN(fn) do { if (run_case(#fn)) fn(); } while (0)
 
 int main(int argc, char **argv)
@@ -1148,6 +1404,11 @@ int main(int argc, char **argv)
     RUN(test_pair_without_a_replica_uses_the_scalar_path);
     RUN(test_pair_of_followers_asks_both_leaders);
     RUN(test_pair_requests_the_led_group_before_asking_the_other);
+    RUN(test_follower_redirect_and_failure_matrix);
+    RUN(test_publication_before_registration_never_parks);
+    RUN(test_pair_failure_drains_helper_before_host_free);
+    RUN(test_coalescer_freezes_first_reply_across_delayed_delivery);
+    RUN(test_coalescer_timeout_detaches_before_late_completion);
     RUN(test_deadline_returns_busy);
     if (g_list)
         return 0;
@@ -1160,6 +1421,6 @@ int main(int argc, char **argv)
         return 2;
     puts("read_proof interface: gate and replica, follower and leader RPC, admission, request, "
          "pump start, floor, context and term, sleeping and waking, deadline, leadership loss "
-         "in each state PASS");
+         "in each state; publication recheck, helper drain, coalescer lifetime, redirect matrix PASS");
     return 0;
 }

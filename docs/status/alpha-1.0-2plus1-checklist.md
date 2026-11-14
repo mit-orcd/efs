@@ -258,8 +258,11 @@ Historical October 22 legend (retained):
 | K132 | A session's own append and REPORT transactions block each other | server, metadata / transaction intents on the session row | FIXED | yes | [K132](k/K132.md) |
 | K133 | Stores grow without bound while mounted clients rewrite one chunk | server, storage / collection of rejected and replaced objects | OPEN | yes | [K133](k/K133.md) |
 | K134 | A writer is starved beside a continuous utimens loop on its file | client, metadata / fairness between a publication and a metadata transaction | OPEN | no | [K134](k/K134.md) |
+| K135 | A refused full-chunk PUT leaves its cache entry clean, never retried | client, data safety / write-back cache | FIXED | yes | [K135](k/K135.md) |
+| K136 | An apply reads the other Raft group: members diverge at one index | server, metadata / replicated state machine determinism | OPEN | yes | [K136](k/K136.md) |
+| K137 | Two mounts appending to shared files stall and fail with EIO | client, metadata / append reservation between two sessions | OPEN | yes | [K137](k/K137.md) |
 
-Current counts: 51 FIXED / 21 VERIFIED / 40 VERIFY / 3 CLOSED / 4 DECIDED / 15 OPEN (134 rows).
+Current counts: 52 FIXED / 21 VERIFIED / 40 VERIFY / 3 CLOSED / 4 DECIDED / 17 OPEN (137 rows).
 <!-- K-REGISTER:END -->
 
 

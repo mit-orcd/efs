@@ -496,3 +496,83 @@ def fragments(store):
             continue
         n += sum(1 for f in files if re.match(r'^\d+\.\d+\.\d+$', f))
     return n
+
+
+def kv_digest(c, i, group, kind=None, after=''):
+    """efs-mgmt kvdigest on member i: None when the member does not host the group, else
+    dict(applied, commit, keys, kinds={kind: (count, digest)}, listed=[(keyhex, vhash)], more)."""
+    args = ['kvdigest', c.ep(i), str(group)] + ([] if kind is None else [str(kind)] + ([after] if after else []))
+    rc, out = mgmt(c.env, *args)
+    m = re.search(r'kvdigest group=\d+ applied=(\d+) commit=(\d+) keys=(\d+)', out)
+    if rc or not m:
+        return None
+    return dict(applied=int(m.group(1)), commit=int(m.group(2)), keys=int(m.group(3)),
+                kinds={int(k): (int(n), d) for k, n, d in re.findall(r'^kind (\d+) count=(\d+) digest=(\w+)$', out, re.M)},
+                listed=re.findall(r'^key (\w+) (\w+)$', out, re.M), more='\nmore' in out)
+
+
+def digest_verdict(ds):
+    """Compare digests of one group taken on several members. ('wait', why) when the members are not
+    at one applied index yet; ('same', None); ('differ', kinds) when they sit at the same
+    index and the key spaces still differ: the kinds whose count or digest differ."""
+    idx = {d['applied'] for d in ds.values()}
+    if len(ds) < 2 or len(idx) != 1:
+        return 'wait', f'indexes {sorted(idx)}'
+    ref = next(iter(ds.values()))['kinds']
+    bad = sorted(k for d in ds.values() for k in set(d['kinds']) | set(ref)
+                 if d['kinds'].get(k) != ref.get(k))
+    return ('differ', sorted(set(bad))) if bad else ('same', None)
+
+
+def first_differing_keys(c, nodes, group, kinds, limit=3):
+    """The first keys (per kind, in key order) that are present on one member or hold another value."""
+    out = []
+    for kind in kinds:
+        cur = {i: '' for i in nodes}
+        done = {i: False for i in nodes}
+        seen = {i: {} for i in nodes}
+        for _ in range(400):
+            for i in nodes:
+                if done[i]:
+                    continue
+                d = kv_digest(c, i, group, kind, cur[i])
+                if d is None:
+                    done[i] = True
+                    continue
+                for k, v in d['listed']:
+                    seen[i][k] = v
+                if d['listed']:
+                    cur[i] = d['listed'][-1][0]
+                done[i] = not d['more']
+            if all(done.values()):
+                break
+        keys = sorted(set().union(*[set(v) for v in seen.values()]))
+        for k in keys:
+            vals = {i: seen[i].get(k) for i in nodes}
+            if len(set(vals.values())) > 1:
+                out.append(f'kind {kind} key {k}: {vals}')
+                if len([o for o in out if o.startswith(f'kind {kind} ')]) >= limit:
+                    break
+    return out
+
+
+def assert_replicas_identical(c, nodes=None, groups=(0, 2), timeout=60):
+    """K136 detector: after the writers stopped, wait until every member that hosts a group reads the same
+    applied index (the same log prefix, so the digests compare), then require
+    equal key-space digests. On a difference raise with the kinds and the first differing keys."""
+    nodes = nodes or sorted(c.ports)
+    for group in groups:
+        end, last, why = time.time() + timeout * SLOW, None, ''
+        while True:
+            ds = {i: d for i in nodes if (d := kv_digest(c, i, group))}
+            verdict, info = digest_verdict(ds)
+            if verdict == 'same':
+                break
+            if verdict == 'differ':   # equal applied index = the same log prefix, so the digests are comparable
+                keys = first_differing_keys(c, sorted(ds), group, info)
+                raise AssertionError(f'group {group}: replicas differ at applied '
+                                     f'{ {i: d["applied"] for i, d in ds.items()} } in kinds {info}\n' + '\n'.join(keys))
+            why = info
+            if time.time() > end:
+                raise AssertionError(f'group {group}: members never settled at one applied index ({why})')
+            time.sleep(0.2)
