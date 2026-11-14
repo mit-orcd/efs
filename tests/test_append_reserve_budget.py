@@ -35,7 +35,7 @@ static uint64_t cached_size;
 static int flush_calls,flush_rc,clear_publish_on_sleep;
 static uint64_t now,deadline;static unsigned calls,begins,ends,sleeps,last_sleep;
 static int accept_after,rpc_expires,contend,begin_failure,begin_release_after,extent_failure,other_held;
-static int rpc_fail,fenced,foreign_calls,abandon_ok=1,inflight;static unsigned abandons,bounded_abandons;
+static int rpc_fail,fenced,foreign_calls,abandon_ok=1,inflight,probe_foreign,probe_rc;static unsigned abandons,bounded_abandons,probes;
 static int efs_client_session_fenced(void) {return fenced;}
 /* K15/W64: abandon runs after a sent attempt failed, before the identity is
  * released, never while this thread owns the append stripe. */
@@ -52,7 +52,7 @@ static int efs_client_rpc_past_deadline(void) {return deadline && now>=deadline;
 static void usleep(unsigned micros) {
  if(other_held)assert(pthread_mutex_trylock(&stripe)==EBUSY);
  else {assert(!pthread_mutex_trylock(&stripe));pthread_mutex_unlock(&stripe);}
- if(foreign_calls&&abandon_ok)assert(!inflight);
+ if((foreign_calls||probe_foreign)&&abandon_ok)assert(!inflight);
  sleeps++;last_sleep=micros;now+=(micros+999)/1000;
  if(clear_publish_on_sleep){open_ref.append_publishing=0;clear_publish_on_sleep=0;}
  if(contend) {assert(!pthread_mutex_lock(&stripe));contend=0;other_held=1;}
@@ -76,6 +76,15 @@ static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t 
  if(accept_after && calls==(unsigned)accept_after){*start=100;*end=100+len;return EFS_OK;}
  return EFS_ERR_BUSY;
 }
+/* K137: a probe runs under a slot held for that one request, never writes
+ * (no abandon is counted for it) and answers FOREIGN_OPEN probe_foreign times. */
+static int efs_client_rpc_append_probe(uint32_t export,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q) {
+ (void)export;(void)ino;(void)len;assert(q->id.seq==42 && inflight==1);
+ if(rpc_expires)now=deadline;
+ probes++;
+ if(probes<=(unsigned)probe_foreign)return EFS_ERR_FOREIGN_OPEN;
+ return probe_rc;
+}
 static int efs_dcache_trace_on(void) {return 0;}
 static int efs_write_extent_valid(uint64_t off,uint64_t len,uint32_t cs) {(void)off;(void)len;(void)cs;return extent_failure;}
 static void efs_client_stage_pin(efs_ino_t ino) {(void)ino;}
@@ -89,7 +98,7 @@ static int efs_append_flush_report(void *fi,efs_ino_t ino) {(void)fi;(void)ino;f
 static void reset(void) {
  now=1000;deadline=1100;calls=begins=ends=sleeps=last_sleep=0;
  accept_after=rpc_expires=contend=begin_failure=begin_release_after=extent_failure=other_held=0;
- rpc_fail=fenced=foreign_calls=inflight=0;abandon_ok=1;abandons=bounded_abandons=0;
+ rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=0;abandon_ok=1;abandons=bounded_abandons=probes=0;
  cached_size=flush_calls=flush_rc=clear_publish_on_sleep=0;open_ref=(struct efs_open_ref){.ino=1};
  assert(!pthread_mutex_lock(&stripe));
 }
@@ -135,22 +144,80 @@ int main(void) {
  assert(append_publish_burst(1)==EFS_OK && flush_calls==1 && !open_ref.append_publishing && open_ref.append_handoff_ms==1100);free_stripe();
  reset();pthread_mutex_unlock(&stripe);open_ref.append_burst=32;flush_rc=EFS_ERR_IO;
  assert(append_publish_burst(1)==EFS_ERR_IO && flush_calls==1 && !open_ref.append_publishing && !open_ref.append_handoff_ms);free_stripe();
- /* K137: the distinct foreign-OPEN status fences the identity, frees the slot
-  * for the wait and takes a new one; the next attempt then succeeds. */
+ /* K137: the distinct foreign-OPEN status fences the identity once, frees the
+  * slot for the wait and probes under a fresh one; each refusal of a real
+  * reserve (the other mount reopened) is fenced again. */
  reset();deadline=100000;foreign_calls=3;accept_after=4;
- assert(!append_reserve_offset(1,8,&off) && off==100 && calls==4 && begins==4 && ends==4 && abandons==3 && bounded_abandons==3 && !inflight);
+ assert(!append_reserve_offset(1,8,&off) && off==100 && calls==4 && begins==4 && ends==4 && abandons==3 && bounded_abandons==3 && probes==3 && !inflight);
  assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
- /* The fence is not delivered: keep the identity (no new begin) and retry. */
+ /* A waiter under a foreign hold: one reserve, one abandon, then probes only
+  * (each takes and returns its own slot); the clear probe leads to the reserve. */
+ reset();deadline=100000;foreign_calls=1;probe_foreign=7;accept_after=2;
+ assert(!append_reserve_offset(1,8,&off) && off==100 && calls==2 && abandons==1 && probes==8 && begins==9 && ends==9 && !inflight);
+ assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
+ /* The hold never ends: still one abandon, every poll a probe, no slot left. */
+ reset();deadline=0;foreign_calls=1;probe_foreign=100000;
+ assert(append_reserve_offset(1,8,&off)==-EIO && calls==1 && abandons==1 && probes>=300 && probes<=400 && begins==ends && !inflight);free_stripe();
+ /* The budget ends while probing: no final abandon, nothing left to end. */
+ reset();deadline=1050;foreign_calls=1;probe_foreign=100000;
+ assert(append_reserve_offset(1,8,&off)==-EIO && abandons==1 && begins==ends && !inflight);free_stripe();
+ /* A probe BUSY (cleanup, lock) is waited out like a foreign hold; another
+  * probe error ends the write without an abandon of the probe's identity. */
+ reset();deadline=100000;foreign_calls=1;probe_foreign=0;probe_rc=EFS_ERR_IO;
+ assert(append_reserve_offset(1,8,&off)==-EIO && abandons==1 && probes==1 && begins==ends && !inflight);free_stripe();
+ /* The fence is not delivered: keep the identity (no new begin, no probe). */
  reset();deadline=100000;foreign_calls=2;abandon_ok=0;accept_after=3;
- assert(!append_reserve_offset(1,8,&off) && calls==3 && begins==1 && ends==1 && abandons==2);
+ assert(!append_reserve_offset(1,8,&off) && calls==3 && begins==1 && ends==1 && abandons==2 && !probes);
  assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
- /* Budget expiry while waiting without an identity: nothing left to end. */
+ /* Budget expiry while refused over and over: nothing leaks. */
  reset();deadline=1003;foreign_calls=1000;
  assert(append_reserve_offset(1,8,&off)==-EIO && begins==ends && !inflight);
  return 0;
 }
 '''
+code2=r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+typedef uint64_t efs_ino_t;
+#define EFS_OK 0
+#define EFS_ERR_BUSY -1
+#define EFS_ERR_FENCED -27
+#define EFS_ERR_INVAL -3
+#define EFS_ERR_PROTO -4
+struct efs_opid_req {struct {uint64_t seq;} id;};
+static struct {uint32_t export_id;} g_client;
+static uint64_t now,deadline,seen_deadline;static int rpc_rc,rpc_calls,retired_out,fenced;
+static uint64_t stats_now_ms(void){return now;}
+static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
+static int efs_client_session_fenced(void){return fenced;}
+static void usleep(unsigned us){now+=(us+999)/1000;}
+static int efs_client_rpc_append_abandon(uint32_t e,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,int *retired){
+ (void)e;(void)ino;(void)len;(void)q;rpc_calls++;seen_deadline=deadline;*retired=retired_out;return rpc_rc;}
+#define EFS_APPEND_ABANDON_MS 10000u
+'''+fn('append_abandon_identity')+r'''
+static void r2(void){now=1000;deadline=0;rpc_rc=EFS_OK;rpc_calls=0;retired_out=0;fenced=0;seen_deadline=0;}
+int main(void){
+ struct efs_opid_req q={.id={42}};
+ /* Real return value: 1 only when the abandon was acknowledged. */
+ r2();assert(append_abandon_identity(1,8,&q,0)==1 && rpc_calls==1);
+ r2();rpc_rc=EFS_ERR_BUSY;assert(append_abandon_identity(1,8,&q,0)==0 && rpc_calls>1 && now>=11000);
+ r2();rpc_rc=EFS_ERR_FENCED;assert(append_abandon_identity(1,8,&q,0)==0 && rpc_calls==1);
+ r2();rpc_rc=EFS_ERR_BUSY;fenced=1;assert(append_abandon_identity(1,8,&q,0)==0 && rpc_calls==1);
+ /* The fence stays inside the caller's deadline; the final abandon does not,
+  * and the caller's deadline is restored either way. */
+ r2();deadline=1500;assert(append_abandon_identity(1,8,&q,1)==1 && seen_deadline==1500 && deadline==1500);
+ r2();deadline=1500;rpc_rc=EFS_ERR_BUSY;assert(append_abandon_identity(1,8,&q,1)==0 && now>=1500 && now<1600 && deadline==1500);
+ r2();deadline=1500;assert(append_abandon_identity(1,8,&q,0)==1 && seen_deadline==11000 && deadline==1500);
+ r2();deadline=0;assert(append_abandon_identity(1,8,&q,1)==1 && seen_deadline==11000 && deadline==0);
+ return 0;
+}
+'''
 with tempfile.TemporaryDirectory(prefix='efs-append-budget-') as d:
+ p2=Path(d)/'t2.c';p2.write_text(code2)
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror',str(p2),'-o',str(p2.with_suffix(''))],check=True)
+ subprocess.run([str(p2.with_suffix(''))],check=True,timeout=5)
  p=Path(d)/'t.c';p.write_text(code)
  subprocess.run(['cc','-std=gnu11','-pthread','-Wall','-Wextra','-Werror',str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)

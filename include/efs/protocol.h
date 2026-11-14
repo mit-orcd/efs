@@ -1450,6 +1450,11 @@ struct efs_msg_inode_append {
  * and resolves a still-OPEN reservation as a hole. OK reply carries no
  * offset; inode.nlink = 1 when an OPEN reservation was retired. */
 #define EFS_APPEND_ABANDON (1ull << 63)
+/* K137: len | EFS_APPEND_PROBE asks whether a reserve of len would be refused
+ * for another mount's OPEN reservation. Same suffix and admission as a
+ * reserve; the leader runs capture only and proposes nothing, and neither
+ * reads nor creates a receipt for the identity. OK = not refused now. */
+#define EFS_APPEND_PROBE (1ull << 62)
 
 /* flags: 1 = open (+1 ref), 0 = close (-1 ref). owner is the process/ofd
  * id. Mandatory EFS_SESS_WIRE_LEN suffix carries the mount session (uuid,

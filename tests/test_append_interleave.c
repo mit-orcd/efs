@@ -140,7 +140,21 @@ static void reserve(struct wr *x,unsigned mode)
  }
  if(rc!=EFS_OK) {
   free(plan);
-  assert(rc==EFS_ERR_BUSY || rc==EFS_ERR_FOREIGN_OPEN); /* K137: foreign OPEN has its own code */
+  if(rc==EFS_ERR_FOREIGN_OPEN) {
+   /* K137 client: fence the identity once (nothing was allocated under it),
+    * move on, and a late copy of the refused request must never allocate. */
+   unsigned retired=9;struct efs_txid t=next_tx();
+   assert(!x->applied);
+   rc=efs_meta_abandon_append(kv,ino,x->len,&q,&t,&ops,kv,&retired);
+   if(rc==EFS_ERR_BUSY){x->state=LOST;stats[0]++;return;} /* fence not delivered: identity kept */
+   assert(rc==EFS_OK && !retired);
+   x->state=ABANDONED;stats[4]++;
+   struct efs_meta_append_plan *late=malloc(sizeof(*late));assert(late);
+   assert(efs_meta_capture_append(kv,ino,x->len,&q,decision,kv,late)==EFS_ERR_STALE);
+   free(late);uint64_t o=7;assert(efs_meta_append_result(kv,ino,x->len,&q,&o)==EFS_ERR_STALE && o==7);
+   return;
+  }
+  assert(rc==EFS_ERR_BUSY);
   /* The client's BUSY loop keeps this identity: retry or abandon later. */
   x->state=LOST;stats[0]++;return;
  }

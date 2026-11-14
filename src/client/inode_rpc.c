@@ -3168,25 +3168,25 @@ int efs_client_rpc_append_reserve(efs_export_id_t export_id, efs_ino_t ino,
     return EFS_OK;
 }
 
-/* Same identity and suffix as the reserve; len carries EFS_APPEND_ABANDON.
- * The contiguous ACK is refreshed exactly as for a reserve retry and never
- * covers q itself (the caller still owns its in-flight slot). */
-int efs_client_rpc_append_abandon(efs_export_id_t export_id, efs_ino_t ino,
-                                  uint64_t len, const struct efs_opid_req *q,
-                                  int *retired)
+/* Same identity and suffix as the reserve; len carries a flag (abandon or
+ * probe). The contiguous ACK is refreshed exactly as for a reserve retry and
+ * never covers q itself (the caller still owns its in-flight slot). */
+static int append_flagged(efs_export_id_t export_id, efs_ino_t ino,
+                          uint64_t len, uint64_t flag,
+                          const struct efs_opid_req *q, int *retired)
 {
     uint8_t buf[sizeof(struct efs_msg_inode_append) + EFS_APPEND_ACK_LEN];
     struct efs_msg_inode_append *req = (struct efs_msg_inode_append *)buf;
     struct efs_msg_inode_reply r;
     if (retired) *retired = 0;
     if (!efs_opid_req_valid(q) || q->ack >= q->id.seq || !len ||
-        (len & EFS_APPEND_ABANDON))
+        (len & (EFS_APPEND_ABANDON | EFS_APPEND_PROBE)))
         return EFS_ERR_INVAL;
     vic_mut(ino); /* K126 */
     memset(buf, 0, sizeof(buf));
     req->export_id = export_id;
     req->ino = ino;
-    req->len = len | EFS_APPEND_ABANDON;
+    req->len = len | flag;
     struct efs_opid_req current = *q;
     pthread_mutex_lock(&opid_mu);
     uint64_t low = q->id.seq;
@@ -3204,6 +3204,21 @@ int efs_client_rpc_append_abandon(efs_export_id_t export_id, efs_ino_t ino,
     if (r.status != EFS_INODE_RPC_OK) return rpc_status_to_efs(r.status);
     if (retired) *retired = r.inode.nlink == 1;
     return EFS_OK;
+}
+
+int efs_client_rpc_append_abandon(efs_export_id_t export_id, efs_ino_t ino,
+                                  uint64_t len, const struct efs_opid_req *q,
+                                  int *retired)
+{
+    return append_flagged(export_id, ino, len, EFS_APPEND_ABANDON, q, retired);
+}
+
+/* K137: OK = a reserve of len would not be refused for a foreign OPEN now;
+ * FOREIGN_OPEN = it would. Nothing is written under q. */
+int efs_client_rpc_append_probe(efs_export_id_t export_id, efs_ino_t ino,
+                                uint64_t len, const struct efs_opid_req *q)
+{
+    return append_flagged(export_id, ino, len, EFS_APPEND_PROBE, q, NULL);
 }
 
 int efs_client_rpc_hold(efs_export_id_t export_id, efs_ino_t ino, int open,

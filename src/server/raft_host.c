@@ -19708,6 +19708,25 @@ static int host_append_transaction(struct efs_raft_host *h,efs_ino_t ino,uint64_
     free(plan);return rc;
 }
 
+/* K137: read-only probe of the foreign-OPEN refusal. Same authority and owner
+ * admission as a reserve, then the reads of capture and nothing else: no
+ * receipt is consulted or created and nothing is proposed, so a probe of any
+ * identity, duplicated or late, allocates nothing. OK = a reserve of len
+ * would not be refused for another mount's OPEN reservation now. */
+static int host_append_probe(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
+                              const struct efs_opid_req *q,int *hint)
+{
+    int rc=host_append_authority(h,hint);
+    uint8_t groups[2];host_need_both(groups);
+    uint8_t covered=(uint8_t)((1u<<groups[0])|(1u<<groups[1]));
+    if(rc==EFS_OK)rc=host_append_session_admit_covered(h,ino,q,hint,covered);
+    if(rc!=EFS_OK)return rc;
+    struct efs_meta_append_plan *plan=malloc(sizeof(*plan));
+    if(!plan)return EFS_ERR_NOMEM;
+    rc=efs_meta_capture_append(h->kv,ino,len,q,host_txn_coord,h,plan);
+    free(plan);return rc;
+}
+
 /* K15/W64 cleanup-append: the live owner abandons one identity whose reserve
  * reply it never received. Same authority and owner admission as a reserve;
  * one exact-image transaction retires the receipt (and an OPEN reservation as
@@ -22378,6 +22397,12 @@ static void host_append_owner(struct efs_raft_host *h, efs_ino_t ino,
     struct efs_opid_req q={0};
     memcpy(q.id.client_uuid,sess_uuid,EFS_OPID_UUID_LEN);
     q.id.session_epoch=sess_epoch;q.id.seq=op_seq;q.ack=*ack;
+    if(len&EFS_APPEND_PROBE) {
+        rc=len&EFS_APPEND_ABANDON?EFS_ERR_INVAL:
+            host_append_probe(h,ino,len&~EFS_APPEND_PROBE,&q,&hint);
+        set_inode_rc(out,rc,hint);
+        return;
+    }
     if(len&EFS_APPEND_ABANDON) {
         unsigned retired=0;
         rc=host_append_abandon(h,ino,len&~EFS_APPEND_ABANDON,&q,&retired,&hint);

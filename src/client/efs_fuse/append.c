@@ -364,10 +364,13 @@ static int append_abandon_identity(efs_ino_t ino, uint64_t len,
         if (delay_us < 100000u) delay_us *= 2;
     }
     efs_client_rpc_set_deadline_ms(saved);
-    fprintf(stderr, "append-abandon ino=%llu seq=%llu len=%llu rc=%d retired=%d\n",
-            (unsigned long long)ino, (unsigned long long)q->id.seq,
-            (unsigned long long)len, rc, retired);
-    fflush(stderr);
+    /* Quiet for a clean fence; a failure or an applied copy is worth a line. */
+    if (rc != EFS_OK || retired) {
+        fprintf(stderr, "append-abandon ino=%llu seq=%llu len=%llu rc=%d retired=%d\n",
+                (unsigned long long)ino, (unsigned long long)q->id.seq,
+                (unsigned long long)len, rc, retired);
+        fflush(stderr);
+    }
     return rc == EFS_OK;
 }
 
@@ -398,6 +401,24 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
             if(efs_client_rpc_past_deadline()){rc=EFS_ERR_BUSY;break;}
             rc=append_publication_wait(ino,&held);
             if(rc!=EFS_OK)break;
+            if (slot < 0) {
+                /* K137: the previous identity was fenced and freed. Probe
+                 * under a fresh one: a probe proposes nothing, so waiting
+                 * costs no Raft entry, and the slot is held for this one
+                 * request only. */
+                slot = append_identity_begin(ino, &q, &held);
+                if (slot < 0) { rc = EFS_ERR_BUSY; break; }
+                seq = q.id.seq;
+                int pr = efs_client_rpc_append_probe(g_client.export_id, ino, len, &q);
+                if (pr == EFS_ERR_FOREIGN_OPEN || pr == EFS_ERR_BUSY) {
+                    efs_client_append_end(slot); slot = -1;
+                    int wr = append_retry_wait(ino, (unsigned)delay_us, &held);
+                    if (wr != EFS_OK) { rc = wr; break; }
+                    if (delay_us < 50000) delay_us *= 2;
+                    continue;
+                }
+                if (pr != EFS_OK) { rc = pr; break; }
+            }
             sent = 1;
             rc = efs_client_rpc_append_reserve(g_client.export_id, ino, len, &q,
                                                &ns, &start);
@@ -405,25 +426,22 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
                 break;
             if (rc == EFS_ERR_FOREIGN_OPEN) {
                 /* K137: another mount's OPEN reservation. Nothing was
-                 * allocated under q. Fence it (the abandon retires a late
-                 * copy), then wait holding no identity so the window is not
-                 * pinned by waiters. If the fence cannot be delivered the
-                 * identity is kept and this is an ordinary BUSY. */
+                 * allocated under q. Fence it once (the abandon retires a
+                 * late copy), free the slot and wait by probing. If the
+                 * fence is not delivered the identity is kept and this is
+                 * an ordinary BUSY (a later STALE, the fence having applied
+                 * with its reply lost, ends the write with EIO). */
                 if (held) { pthread_mutex_unlock(append_mu(ino)); held = 0; }
-                if (append_abandon_identity(ino, len, &q, 1)) {
+                int fenced = append_abandon_identity(ino, len, &q, 1);
+                if (wb_lock_budget(append_mu(ino)) != EFS_OK) { rc = EFS_ERR_BUSY; break; }
+                held = 1;
+                if (fenced) {
                     efs_client_append_end(slot); slot = -1; sent = 0;
-                    if (wb_lock_budget(append_mu(ino)) != EFS_OK) { rc = EFS_ERR_BUSY; break; }
-                    held = 1;
                     int wr = append_retry_wait(ino, (unsigned)delay_us, &held);
                     if (wr != EFS_OK) { rc = wr; break; }
                     if (delay_us < 50000) delay_us *= 2;
-                    slot = append_identity_begin(ino, &q, &held);
-                    if (slot < 0) { rc = EFS_ERR_BUSY; break; }
-                    seq = q.id.seq;
                     continue;
                 }
-                if (wb_lock_budget(append_mu(ino)) != EFS_OK) { rc = EFS_ERR_BUSY; break; }
-                held = 1;
                 rc = EFS_ERR_BUSY;
             }
             if (rc != EFS_ERR_BUSY) {
