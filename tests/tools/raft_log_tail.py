@@ -16,7 +16,7 @@ import zlib
 
 CMD = {1: "CREATE", 2: "UNLINK", 3: "PUBLISH", 5: "PREPARE", 6: "DECIDE",
        7: "RESOLVE", 8: "DROP", 9: "SESSION", 11: "DIR", 12: "LOCK",
-       13: "SETATTR", 14: "UTIMENS", 15: "TRUNCATE", 16: "APPEND_RSV",
+       13: "SETATTR", 14: "UTIMENS", 15: "TRUNCATE", 16: "APPEND_RSV(retired)",
        17: "APPEND_RES(retired)", 18: "MKFS", 19: "ACTIVATE_LANE", 20: "LANE_FENCE(retired)",
        21: "LANE_SWEEP(retired)", 22: "REAP_DONE(retired)", 23: "GC_ACK", 24: "CFG",
        25: "RMDIR", 26: "SALT"}

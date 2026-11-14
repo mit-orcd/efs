@@ -3545,10 +3545,6 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
 #endif
     rc = host_apply_dispatch(h, index, term, g->group, cmd, clen);
     }
-    /* Only the LEADER steps down on a hollow APPEND apply. Followers that
-     * miss a row must stay eligible — marking every voter was how g2 lost
-     * all campaigners and APPEND timed out NET. CREATE NOT_FOUND is not
-     * hollow-leader (parent on the other group / dual-host LSM). */
     /* Txn business conflicts never stall the log: their verdict rides the ring to
      * the proposer, it is not a raft-core error. Other cmds keep their
      * historic return (halt-on-error for the few that can fail).

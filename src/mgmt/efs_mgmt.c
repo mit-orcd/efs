@@ -981,7 +981,7 @@ static int cmd_kvdigest(int argc, char **argv)
     r = reply;
     if (r->rc != EFS_OK) {
         fprintf(stderr, "kvdigest rc=%d%s\n", (int)r->rc,
-                r->rc == EFS_ERR_NOT_FOUND ? " (group not hosted here)" : "");
+                (int)r->rc == EFS_ERR_NOT_FOUND ? " (group not hosted here)" : "");
         free(reply);
         return 1;
     }
