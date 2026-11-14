@@ -27,6 +27,13 @@ lens = ''.join('#define %s %s\n' % (n, re.search(r'^#define %s +(\S+)' % n, s, r
 dispatch = function('static int host_apply_dispatch(')
 assert dispatch.rstrip().endswith('return EFS_ERR_UNSUPPORTED;\n}'), dispatch[-200:]
 assert 'if(EFS_MD_CMD_IS_RESERVED(cmd[0]))\n        return EFS_ERR_UNSUPPORTED;' in dispatch
+# K136: APPEND_RSV's apply read every lane and decision row of both groups from the local KV (members could answer with
+# different offsets). No member proposes it (only the simulator does), so the host refuses it and keeps no reader of it.
+assert 'if (cmd[0] == EFS_MD_CMD_APPEND_RSV)\n        return EFS_ERR_UNSUPPORTED;' in dispatch
+assert 'host_apply_coord' not in s and 'apply_append_rsv_cmd(struct efs_raft_host' not in s
+for f in (root / 'src/server').rglob('*.[ch]'):
+    t = f.read_text()
+    assert not re.search(r'\[0\]\s*=\s*EFS_MD_CMD_APPEND_RSV', t), f'{f} proposes APPEND_RSV'
 # Proposals and reads of an incompatible group are refused.
 body = function('static int host_propose_impl(')
 gate = body[body.index('if (host_group_incompatible(h, group))'):]
