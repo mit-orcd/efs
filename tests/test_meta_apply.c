@@ -7543,16 +7543,36 @@ static void test_k121_guard(void)
     uint32_t n = 0;
     struct efs_meta_pin_guard back;
 
+    /* 0 the guard of a truncate whose file has one lane (a one-chunk file) is 33 bytes (has_txn 1, digest 16, own_mask 8, one
+     * seq 8), the entry 86 + 33 = 119; tests/test_truncate_read_reuse.py stubs the packer at that size */
+    {
+        struct efs_kv *kv = efs_kv_mem_create();
+        struct coord_ctx cc;
+        struct efs_meta_pin_plan plan;
+        struct efs_meta_pin_guard g1;
+        efs_ino_t ino = 0;
+
+        memset(&cc, 0, sizeof(cc));
+        cc.kv = kv;
+        CHECK(kv && efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+        CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "k121one", &ino) == EFS_OK, "create");
+        pub(kv, ino, 0, cs, 0xE0, 0, T0 + 1, "one chunk");
+        CHECK(efs_meta_capture_lane_pins(kv, ino, coord_fn, &cc, &plan) == EFS_OK, "capture");
+        memset(&g1, 0, sizeof(g1));
+        g1.cmp = plan.cmp;
+        CHECK(plan.npins == 0 && plan.cmp.own_mask == 1 &&
+                  efs_meta_pin_guard_pack(&g1, buf, sizeof(buf), &n) == EFS_OK && n == 33,
+              "the guard of a one-chunk truncate is 33 bytes");
+        efs_kv_mem_free(kv);
+    }
+
     /* 1 a match with no lane in the other group: one entry, no transaction */
     gfix_make(&f, "k121g1", 0);
     gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1);
     CHECK(f.plan.npins == 0 && !f.g.has_txn && f.plan.cmp.own_mask != 0,
           "no pin without a lane of the other group; own lanes are compared");
-    /* the guard of a one-lane truncate is 33 bytes (has_txn 1, digest 16, own_mask 8, one seq 8), the
-     * entry 86 + 33 = 119; tests/test_truncate_read_reuse.py stubs the packer at that size */
     CHECK(efs_meta_pin_guard_pack(&f.g, buf, sizeof(buf), &n) == EFS_OK &&
-              n == 25u + 8u * (uint32_t)__builtin_popcountll(f.plan.cmp.own_mask) && f.plan.cmp.own_mask == 1 && n == 33,
-          "the guard of a one-lane truncate is 33 bytes");
+              n == 25u + 8u * (uint32_t)__builtin_popcountll(f.plan.cmp.own_mask), "the guard is 25 bytes and 8 per own lane");
     CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e) == EFS_OK && e == 1,
           "match commits");
     CHECK(f.plan.parts.n == 1, "the plan's only participant is the inode shard");
