@@ -28,7 +28,7 @@ ME = ('tests/test_meta_apply', ['./tests/test_meta_apply', 'test_k121_guard_edge
 DR = ('tests/faults/efsd', ['python3', 'tests/test_k121_decision_rows.py'])
 LP = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'truncate', 'propose'])
 LU = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'unlink', 'propose', 'single'])
-LT2 = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'unlink', 'propose', 'txn'])
+RC = ('tests/faults/efsd', ['python3', 'tests/test_k121_recapture.py'])
 LUC = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'unlink', 'captured', 'single'])
 UL = ('tests/faults/efsd', ['python3', 'tests/test_k121_unlink_link.py'])
 
@@ -136,8 +136,8 @@ DAEMON = [
      'test_k121_late_entry unlink/propose/single, variant nopin kind own: only the compare of the own-group lane seqs refuses the late entry'),
     ('decide-guard-sent-as-plain-decide', HOST,
      "                    rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, gd, gn);",
-     "                    rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, NULL, 0);", LT2,
-     'test_k121_late_entry unlink/propose/txn: an unguarded DECIDE commits a late own-lane write away'),
+     "                    rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, NULL, 0);", RC,
+     'test_k121_recapture (source): the transaction path commits with the guarded DECIDE built from the capture. The daemon cannot kill it: the exact-value intents on the inode row refuse a moved row by themselves (`late_entry unlink propose txn` passes under this mutant)'),
     ('unlink-link-after-capture-invalid', NS,
      "            return EFS_ERR_STALE; /* a link landed after the capture (the handler took the single path for nlink 1): capture again */",
      "            return EFS_ERR_INVAL;", UL,
@@ -188,9 +188,13 @@ def main():
                 print(f'{name}: BUILD FAILED\n{b.stderr[-600:]}')
                 survived += 1
                 continue
-            r = run(cmd, timeout=300)
-            verdict = 'KILLED' if r.returncode else 'SURVIVED'
-            survived += r.returncode == 0
+            try:
+                r = run(cmd, timeout=300)
+                rc = r.returncode
+                verdict = 'KILLED' if rc else 'SURVIVED'
+            except subprocess.TimeoutExpired:
+                rc, verdict = 1, 'KILLED (the test hung past 300 s)'
+            survived += rc == 0
             print(f'{name}: {verdict} by {kill}', flush=True)
         finally:
             f.write_text(orig)

@@ -56,4 +56,9 @@ for fn, tag, hold_n in (('static void host_unlink_impl(', 'EFS_MD_CMD_UNLINK_GUA
     assert 'host_ug_capture(' not in after and 'host_ug_pack(' not in after and 'host_read_inode' not in after and \
         'efs_meta_capture_lane_pins(' not in after and 'efs_meta_pin_row(' not in after, (fn, 'no read or pack after the hold')
     assert tag in ub
+    if tag == 'EFS_MD_CMD_DECIDE_GUARD':
+        # the verdict of the transaction path is the GUARDED decide, built from that capture: a plain DECIDE (dcmd NULL) would
+        # commit without the compare. (The daemon cannot isolate this: the exact-value intents on the inode row refuse a moved
+        # row on their own, so `late_entry unlink propose txn` does not tell the guarded DECIDE from a plain one.)
+        assert 'host_txn_commit_ex(h, &t, &parts, coord, &hint, gd, gn)' in ub and 'host_txn_commit_ex(h, &t, &parts, coord, &hint, NULL' not in ub
 print("k121 one read (unlink): one capture, one pack, nothing re-read after the propose hold PASS")

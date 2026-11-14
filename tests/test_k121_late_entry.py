@@ -100,6 +100,22 @@ def release(c, gate):
     os.close(w)
 
 
+def final_state(m, chk, name):
+    """((size on the caller's mount, size on the checking mount), bytes read through the checking mount), or None when the
+    reads do not return within 30 s."""
+    out = {}
+
+    def run():
+        try:
+            out['v'] = (((m.path / name).stat().st_size, (chk.path / name).stat().st_size), (chk.path / name).read_bytes())
+        except FileNotFoundError:
+            out['v'] = (('unlinked', 'unlinked'), b'')
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(30)
+    return out.get('v')
+
+
 def scenario(m, chk, c, work, op, point, mode, names):
     hook = HOOKS[(op, point)]
     gate = work / ('hold-%s-%s' % (op, point))
@@ -145,11 +161,8 @@ def scenario(m, chk, c, work, op, point, mode, names):
         var, kind = key
         at, ln = (OWN_AT, OWN_LEN) if kind == 'own' else (OTHER_AT, OTHER_LEN)
         want = OTHER_AT + OTHER_LEN if kind == 'other' else SIZES[var]
-        try:
-            sizes = ((m.path / names[key]).stat().st_size, (chk.path / names[key]).stat().st_size)
-            data = (chk.path / names[key]).read_bytes()
-        except FileNotFoundError:
-            sizes, data = ('unlinked', 'unlinked'), b''
+        got = final_state(m, chk, names[key])
+        sizes, data = got if got else (('the read hung', 'the read hung'), b'')   # a unlinked-under-the-caller file can wedge the reads: that is RESULT A too
         ok = sizes == (want, want) and data[at:at + ln] == b'B' * ln
         good = good and ok
         print(f'{op}/{point}/{mode}/{var}/{kind}: caller {errs[key]}; sizes after release {sizes}, want {want}: '
