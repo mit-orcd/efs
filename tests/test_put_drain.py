@@ -197,7 +197,7 @@ static int c_ack(void *ctx, const struct efs_put_ticket *const *t, const uint32_
     }
     return EFS_OK;
 }
-static const struct efs_put_orphan_ops orphan_ops = {NULL, c_delete, c_ack};
+static const struct efs_put_orphan_ops orphan_ops = {NULL, c_delete, c_ack, 0};
 struct oscan { struct efs_put_ticket t[256]; uint32_t acked[256], n; };
 static int oscan_cb(void *u, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
 {

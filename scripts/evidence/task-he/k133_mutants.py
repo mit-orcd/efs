@@ -9,6 +9,8 @@ M = [  # (name, file, old, new, [test make target + run command])
  ('delete without the stream seal', 'src/server/put_orphan.c', 'rc = server_put_stream_seal(s, t.id.client_uuid, t.id.session_epoch,\n                                efs_kv_lane_shard(t.ino, t.ci % EFS_META_LANES), t.id.seq);', 'rc = EFS_OK;', ['test_put_orphan_server']),
  ('batch syncfs failure ignored', 'src/server/put_orphan.c', 'src != EFS_OK && i < n', '0 && i < n', ['test_put_orphan_server']),
  ('batch never synced', 'src/server/put_orphan.c', 'int src = server_gc_sync_roots(s);', 'int src = EFS_OK;', ['test_put_orphan_server']),
+ ('a round runs no call inline', 'src/meta/put_orphan.c', 'if (!spawned[k])\n                member_call_run(&mc[k]);', 'if (0)\n                member_call_run(&mc[k]);', ['test_put_orphan', 'test_put_drain']),
+ ('a failed member call counts as deleted', 'src/meta/put_orphan.c', 'mc[k].crc == EFS_OK && mc[k].rc[j] == EFS_OK', 'mc[k].crc != EFS_OK || mc[k].rc[j] == EFS_OK', ['test_put_orphan']),
  ('collector pass takes no work', 'src/server/raft_host.c', 'if (scan->n && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE))\n        (void)efs_put_orphan_collect', 'if (0)\n        (void)efs_put_orphan_collect', ['LIVE']),
 ]
 live = len(sys.argv) > 1 and sys.argv[1] == 'live'

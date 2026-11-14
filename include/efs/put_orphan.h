@@ -38,6 +38,9 @@ struct efs_put_orphan_ops {
      * (EFS_MD_CMD_PUT_ORPHAN_ACK). */
     int (*ack_batch)(void *ctx, const struct efs_put_ticket *const *tickets,
                      const uint32_t *frags, unsigned n);
+    /* Nonzero: the delete calls of one round run on their own threads (the
+     * ops must then be thread-safe); zero: one after the other. */
+    int parallel;
 };
 struct efs_put_orphan_stats {
     uint64_t deleted;   /* fragments a member confirmed deleted */

@@ -12089,8 +12089,8 @@ static int put_orphan_delete(void *ctx, efs_node_id_t node, const struct efs_put
     struct put_orphan_host *c = ctx;
     uint64_t t0 = now_us_();
     int r = put_orphan_delete_rpc(ctx, node, items, n, rc);
-    c->del_us += now_us_() - t0;
-    c->deletes++;
+    __atomic_fetch_add(&c->del_us, now_us_() - t0, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&c->deletes, 1, __ATOMIC_RELAXED);
     return r;
 }
 static int put_orphan_ack_propose(void *ctx, const struct efs_put_ticket *const *t, const uint32_t *frags,
@@ -12142,7 +12142,7 @@ static int host_put_orphan_pass(struct efs_raft_host *h, uint8_t group, uint32_t
     }
     struct put_orphan_host ctx = {.h = h, .group = group};
     uint64_t t_pass = now_us_();
-    const struct efs_put_orphan_ops ops = {&ctx, put_orphan_delete, put_orphan_ack};
+    const struct efs_put_orphan_ops ops = {&ctx, put_orphan_delete, put_orphan_ack, 1};
     struct efs_put_orphan_stats st = {0};
     /* Highest seq first (K133): a member seals a stream's floor once, at the
      * highest seq of the call; the lower records find it already sealed. The

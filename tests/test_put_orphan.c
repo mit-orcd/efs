@@ -11,6 +11,7 @@
 #include "efs/session.h"
 #include "efs/store.h"
 #include <assert.h>
+#include <pthread.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -101,17 +102,22 @@ static int member_delete_one(const struct efs_put_ticket *t, unsigned fi)
     return rc == EFS_ERR_EXIST ? EFS_ERR_PROTO : rc;
 }
 static unsigned delete_calls, ack_calls, last_ack_n;
+static pthread_mutex_t mock_mu = PTHREAD_MUTEX_INITIALIZER; /* the calls of a round run on threads (parallel ops) */
 static int member_delete(void *ctx, efs_node_id_t node, const struct efs_put_orphan_item *items,
                          unsigned n, int *rc)
 {
     (void)ctx;
+    pthread_mutex_lock(&mock_mu);
     delete_calls++;
-    if (c.down[node - 1])
+    if (c.down[node - 1]) {
+        pthread_mutex_unlock(&mock_mu);
         return EFS_ERR_IO;
+    }
     for (unsigned i = 0; i < n; i++) {
         assert(items[i].t->nodes[items[i].fi] == node);
         rc[i] = member_delete_one(items[i].t, items[i].fi);
     }
+    pthread_mutex_unlock(&mock_mu);
     return EFS_OK;
 }
 static int ack(void *ctx, const struct efs_put_ticket *const *t, const uint32_t *frags, unsigned n)
@@ -134,7 +140,7 @@ static int ack(void *ctx, const struct efs_put_ticket *const *t, const uint32_t 
     }
     return EFS_OK;
 }
-static const struct efs_put_orphan_ops ops = {NULL, member_delete, ack};
+static const struct efs_put_orphan_ops ops = {NULL, member_delete, ack, 1};
 
 /* One leader pass over the whole ledger (both anchors), from KV state only. */
 struct pass_scan {

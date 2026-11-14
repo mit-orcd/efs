@@ -1,8 +1,23 @@
 /* D31 abandoned-upload collection step; see include/efs/put_orphan.h. */
 #include "efs/put_orphan.h"
+#include <pthread.h>
 #include "efs/kv_key.h"
 #include "efs/session.h"
 
+#define PUT_ORPHAN_ROUND 8u /* member calls in flight at once */
+struct member_call {
+    const struct efs_put_orphan_ops *ops;
+    efs_node_id_t node;
+    struct efs_put_orphan_item call[EFS_PUT_ORPHAN_BATCH_MAX];
+    unsigned from[EFS_PUT_ORPHAN_BATCH_MAX], c;
+    int rc[EFS_PUT_ORPHAN_BATCH_MAX], crc;
+};
+static void *member_call_run(void *arg)
+{
+    struct member_call *x = arg;
+    x->crc = x->ops->delete_batch(x->ops->ctx, x->node, x->call, x->c, x->rc);
+    return NULL;
+}
 int efs_put_orphan_collect(struct efs_kv *kv, const struct efs_put_ticket *t, const uint32_t *acked,
                            unsigned n, const struct efs_put_orphan_ops *ops,
                            struct efs_put_orphan_stats *st)
@@ -26,29 +41,46 @@ int efs_put_orphan_collect(struct efs_kv *kv, const struct efs_put_ticket *t, co
             rec[m++] = i;
         }
     }
-    /* One call per member, its items in record order. */
+    /* One call per member, its items in record order. The calls of a round go out
+     * together when the ops say so (K133: a member's call is dominated by its
+     * syncfs, so three sequential calls cost three of them). */
     uint8_t taken[EFS_PUT_ORPHAN_BATCH_MAX * EFS_NUM_FRAGMENTS] = {0};
-    for (unsigned a = 0; a < m; a++) {
-        if (taken[a])
-            continue;
-        efs_node_id_t node = item[a].t->nodes[item[a].fi];
-        struct efs_put_orphan_item call[EFS_PUT_ORPHAN_BATCH_MAX];
-        unsigned from[EFS_PUT_ORPHAN_BATCH_MAX], c = 0;
-        for (unsigned b = a; b < m && c < EFS_PUT_ORPHAN_BATCH_MAX; b++) {
-            if (taken[b] || item[b].t->nodes[item[b].fi] != node)
+    for (unsigned a = 0; a < m;) {
+        struct member_call mc[PUT_ORPHAN_ROUND];
+        unsigned nc = 0;
+        for (; a < m && nc < PUT_ORPHAN_ROUND; a++) {
+            if (taken[a])
                 continue;
-            taken[b] = 1;
-            call[c] = item[b];
-            from[c++] = b;
+            struct member_call *x = &mc[nc++];
+            x->ops = ops;
+            x->node = item[a].t->nodes[item[a].fi];
+            x->c = 0;
+            for (unsigned b = a; b < m && x->c < EFS_PUT_ORPHAN_BATCH_MAX; b++) {
+                if (taken[b] || item[b].t->nodes[item[b].fi] != x->node)
+                    continue;
+                taken[b] = 1;
+                x->call[x->c] = item[b];
+                x->from[x->c++] = b;
+            }
         }
-        int rc[EFS_PUT_ORPHAN_BATCH_MAX];
-        int crc = ops->delete_batch(ops->ctx, node, call, c, rc);
-        for (unsigned k = 0; k < c; k++) {
-            if (crc == EFS_OK && rc[k] == EFS_OK) {
-                done[rec[from[k]]] |= 1u << call[k].fi;
-                st->deleted++;
-            } else
-                st->failures++;
+        pthread_t th[PUT_ORPHAN_ROUND];
+        uint8_t spawned[PUT_ORPHAN_ROUND] = {0};
+        if (ops->parallel)
+            for (unsigned k = 1; k < nc; k++)
+                spawned[k] = pthread_create(&th[k], NULL, member_call_run, &mc[k]) == 0;
+        for (unsigned k = 0; k < nc; k++)
+            if (!spawned[k])
+                member_call_run(&mc[k]);
+        for (unsigned k = 0; k < nc; k++) {
+            if (spawned[k])
+                pthread_join(th[k], NULL);
+            for (unsigned j = 0; j < mc[k].c; j++) {
+                if (mc[k].crc == EFS_OK && mc[k].rc[j] == EFS_OK) {
+                    done[rec[mc[k].from[j]]] |= 1u << mc[k].call[j].fi;
+                    st->deleted++;
+                } else
+                    st->failures++;
+            }
         }
     }
     const struct efs_put_ticket *tk[EFS_PUT_ORPHAN_BATCH_MAX];
