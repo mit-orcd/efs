@@ -51,13 +51,13 @@ static int host_resize_resolve_at(void *u,const struct efs_txid *t,const struct 
 uint32_t efs_txn_coordinator(const struct efs_txid *t,const struct efs_txn_parts *pp){(void)t;(void)pp;return 0;}
 int efs_meta_capture_lane_pins(struct efs_kv *kv,efs_ino_t ino,efs_txn_coord_fn co,void *ctx,struct efs_meta_pin_plan *out){(void)kv;(void)ino;(void)co;(void)ctx;memset(out,0,sizeof(*out));return EFS_OK;}
 int efs_meta_pin_row(const struct efs_meta_pin_cmp *c,struct efs_meta_row *out){(void)c;(void)out;return EFS_OK;}
-int efs_meta_pin_guard_pack(const struct efs_meta_pin_guard *g,uint8_t *out,uint32_t cap,uint32_t *len){(void)g;(void)out;(void)cap;*len=0;return EFS_OK;}
+int efs_meta_pin_guard_pack(const struct efs_meta_pin_guard *g,uint8_t *out,uint32_t cap,uint32_t *len){(void)g;assert(cap>=33);memset(out,0,33);*len=33;return EFS_OK;} /* the guard of a truncate without pins is 33 bytes (test_k121_guard asserts it), so the entry is 86 + 33 */
 #define APPLY_LOG(...) do {} while (0)
 static int sess_rc,precond_rc,preconds;
 static int host_sess_gate(struct efs_raft_host *p,efs_ino_t ino,const uint8_t *u,uint32_t e){(void)p;(void)ino;(void)u;(void)e;return sess_rc;}
 int efs_meta_apply_truncate_precond(struct efs_kv *kv,efs_ino_t ino,const struct efs_opid_req *q,const struct efs_meta_trunc_expect *ex,uint64_t revision,uint64_t epoch,uint64_t size){(void)kv;(void)ino;(void)q;(void)size;preconds++;(void)epoch;assert(ex->revision==5&&revision==7);return precond_rc;}
 static void wr64be(uint8_t *p,uint64_t v){for(int i=7;i>=0;i--){p[i]=v;v>>=8;}}
-static int host_propose(struct efs_raft_host *p,uint8_t g,const uint8_t *cmd,uint32_t n,uint64_t *idx,uint64_t *term,int *hint){(void)p;(void)g;(void)hint;assert(n>=86&&cmd[0]==EFS_MD_CMD_TRUNCATE);proposals++;*idx=proposals;*term=1;return EFS_OK;}
+static int host_propose(struct efs_raft_host *p,uint8_t g,const uint8_t *cmd,uint32_t n,uint64_t *idx,uint64_t *term,int *hint){(void)p;(void)g;(void)hint;assert(n==86+33&&cmd[0]==EFS_MD_CMD_TRUNCATE);proposals++;*idx=proposals;*term=1;return EFS_OK;}
 static int host_wait_verdict(struct efs_raft_host *p,uint8_t g,uint64_t idx,uint64_t term,int *hint){(void)p;(void)g;(void)idx;(void)term;(void)hint;verdicts++;if(fail_verdict&&verdicts==1)return EFS_ERR_STALE;read_epoch++;return EFS_OK;}
 static void set_inode_rc(struct efs_msg_inode_reply *out,int rc,int hint){(void)hint;out->status=rc==EFS_OK?EFS_INODE_RPC_OK:EFS_INODE_RPC_BUSY;}
 static void stat_to_inode(const struct efs_meta_stat *st,struct efs_inode *out){out->ino=st->ino;out->size=st->size;}

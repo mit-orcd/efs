@@ -7548,6 +7548,11 @@ static void test_k121_guard(void)
     gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1);
     CHECK(f.plan.npins == 0 && !f.g.has_txn && f.plan.cmp.own_mask != 0,
           "no pin without a lane of the other group; own lanes are compared");
+    /* the guard of a one-lane truncate is 33 bytes (has_txn 1, digest 16, own_mask 8, one seq 8), the
+     * entry 86 + 33 = 119; tests/test_truncate_read_reuse.py stubs the packer at that size */
+    CHECK(efs_meta_pin_guard_pack(&f.g, buf, sizeof(buf), &n) == EFS_OK &&
+              n == 25u + 8u * (uint32_t)__builtin_popcountll(f.plan.cmp.own_mask) && f.plan.cmp.own_mask == 1 && n == 33,
+          "the guard of a one-lane truncate is 33 bytes");
     CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e) == EFS_OK && e == 1,
           "match commits");
     CHECK(f.plan.parts.n == 1, "the plan's only participant is the inode shard");

@@ -46,18 +46,21 @@ def main():
         f.write_bytes(b'A' * SIZE)
         fd = os.open(f, os.O_RDWR)
         pat = r'applied txn-retire coord=(\d+) rc=-?\d+'
-        time.sleep(2)   # whatever the file's creation and write retire settles first
-        seen = len(re.findall(pat, c.last_run(3)))
+        # the retires of the file's creation and write come before the first truncate's `truncate pinned` line: only what
+        # follows that line is counted (the log is the observable, not a time)
+        pin = r'raft-host: truncate pinned ino='
         for i in range(N):
             os.ftruncate(fd, SIZE - 1 if i % 2 == 0 else SIZE)
         os.close(fd)
         deadline = time.monotonic() + 10
         while True:
-            got = re.findall(pat, c.last_run(3))[seen:]
+            log = c.last_run(3)
+            first = re.search(pin, log)
+            assert first, 'no truncate was pinned: the file has no lane in the other group'
+            got = re.findall(pat, log[first.start():])
             if len(got) >= N or time.monotonic() > deadline:
                 break
             time.sleep(0.25)
-        log = c.last_run(3)
         bad = [x for x in ('txn-recover', 'decision-sweep') if re.search(x, log)]
         print(f'{N} multi-lane truncates: {len(got)} RETIRE entries applied, coordinators {sorted(set(got))}; passes needed {bad}', flush=True)
         assert len(got) == N and len(set(got)) == 1 and not bad, (len(got), sorted(set(got)), bad)
@@ -82,11 +85,17 @@ def main():
                 res.append(None)
         th = threading.Thread(target=refused)
         th.start()
-        time.sleep(2)   # the handler decides each refused attempt at once; the recovery pass (about 6 s) and the caller's error (8 s) come later
-        aborts = len(re.findall(r'applied txn-decide coord=\d+ dec=2 rc=', c.last_run(3))) - before
-        th.join()
+        # the handler decides each refused attempt at once (the recovery pass, about 6 s, and the caller's error, 8 s, come
+        # later): wait for the first decide, with a deadline below the recovery pass
+        end = time.monotonic() + 5
+        while True:
+            aborts = len(re.findall(r'applied txn-decide coord=\d+ dec=2 rc=', c.last_run(3))) - before
+            if aborts >= 1 or time.monotonic() > end:
+                break
+            time.sleep(0.05)
+        assert th.is_alive(), 'the caller returned before the decide was seen'
+        th.join()   # the caller's own deadline (8 s) is the window in which the finisher's safety net would have fired
         assert res == [None], res
-        time.sleep(3)   # the finisher's safety net, if it were needed, fires within a few election ticks
         # the refusal stays in place: the handler retries a refused attempt, and lifting it would let that retry apply
         net = re.findall(r'txn-finish coord=\d+ no decision after \d+ ms: abort decided', c.last_run(3))
         print(f'R8: a truncate refused before its proposal decided ABORT {aborts} times in 2 s; file size {f.stat().st_size}', flush=True)
