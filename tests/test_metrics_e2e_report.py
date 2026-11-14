@@ -121,3 +121,25 @@ with tempfile.TemporaryDirectory() as td:
         except AssertionError: pass
         else: raise AssertionError('closed cleanup repeated')
 print('metrics compact pruning: result identity and mounted/repeat refusal PASS')
+
+# The public single-arm CLI must honor --compact too, including closed failures.
+from types import SimpleNamespace
+with tempfile.TemporaryDirectory() as td:
+    def fixture(dest, *args):
+        dest.mkdir()
+        (dest/'result.json').write_text(json.dumps(dict(state='FAIL' if fail else 'PASS',
+            daemon_exitcodes=[0]*3, mount_exitcodes=[0]*2, mounts_remaining=0)))
+        (dest/'payload').write_bytes(b'fixture')
+        if fail: raise RuntimeError('workload failed')
+    for fail in (False, True):
+        dest = Path(td)/str(fail)
+        with patch.object(d, 'arm', side_effect=fixture), patch.object(d, 'foreign', return_value=[]), \
+             patch.object(d.shutil, 'disk_usage', return_value=SimpleNamespace(free=8*1024**3)), \
+             patch.object(Path, 'read_text', read), \
+             patch('sys.argv', ['metrics_e2e.py', '--output', str(dest), '--mode', 'off', '--compact']):
+            try: d.main()
+            except RuntimeError as e:
+                assert fail and str(e)=='workload failed'
+            else: assert not fail
+        assert {p.name for p in dest.iterdir()} == {'result.json','pruned.json'}
+print('metrics single-arm compact CLI: successful and closed failed fixtures pruned PASS')

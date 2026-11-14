@@ -41,6 +41,7 @@ client = ''.join([
     fn('static int rpc_send_recv_dual(', 2)])
 
 code = r'''
+#include "efs/metrics.h"
 #include "efs/protocol.h"
 static __attribute__((unused)) void efs_setting_u64(const char *n, unsigned long long v) { (void)n; (void)v; }
 #include "efs/opid.h"
@@ -170,7 +171,7 @@ with tempfile.TemporaryDirectory(prefix='efs-w155-ident-') as d:
     extra = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer'] if os.environ.get('EFS_SANITIZE') == '1' else []
     subprocess.run(cc + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                          '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), *extra,
-                         str(p), str(root / 'src/sim/opid.c'), '-pthread',
+                         str(p), str(root / 'src/sim/opid.c'), str(root / 'src/common/metrics.c'), '-pthread',
                          '-o', str(p.with_suffix(''))], check=True)
     out = subprocess.run([str(p.with_suffix(''))], check=True, timeout=30, capture_output=True,
                          text=True)

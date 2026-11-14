@@ -8,6 +8,7 @@ s=csrc.module('raft_host');a=s.index('static int host_propose_impl(');b=s.index(
 # The forward-once refusal (flake sweep, Oct 25) is part of the exact production body.
 fa=s.index('static int host_forward_refused(');fb=s.index('\n}',fa)+2
 code=r'''
+#include "efs/metrics.h"
 #include "efs/raft.h"
 #include "efs/raft_disk.h"
 #include "efs/protocol.h"
@@ -70,5 +71,5 @@ int main(void){struct efs_raft r={EFS_RAFT_LEADER,3};struct efs_raft_disk d={0};
 '''
 with tempfile.TemporaryDirectory(prefix='efs-propose-hold-') as work:
  p=Path(work)/'t.c';p.write_text(code)
- subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),str(p),str(root/'src/common/metrics.c'),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True)

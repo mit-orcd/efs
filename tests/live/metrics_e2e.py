@@ -273,7 +273,11 @@ def main():
     assert 1 <= a.write_passes <= 128
     assert not a.perf or (a.mode and a.profile == 'read'), 'profiling is separate from comparisons'
     if a.mode:
-        arm(a.output, a.mode, a.profile, a.read_passes, a.perf, a.leader, a.write_passes)
+        if a.compact: assert shutil.disk_usage(a.output.parent).free >= 8 * 1024**3, 'insufficient guest headroom'
+        try:
+            arm(a.output, a.mode, a.profile, a.read_passes, a.perf, a.leader, a.write_passes)
+        finally:
+            if a.compact and (a.output / 'result.json').exists(): prune_arm(a.output)
         return
     assert a.blocks > 0 and a.blocks % 4 == 0
     a.output.mkdir()

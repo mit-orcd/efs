@@ -42,6 +42,7 @@ gatefn = function('int read_proof_host_gate(')
 assert 'host_group_incompatible(h, group)' in gatefn and '*hint = host_halted_hint(h, group);' in gatefn
 
 code = '#define EFS_FAULTS 0\n#define HOST_APPLY_RC_RING 16\n#define HOST_APPLY_RC_MASK 15\n' + lens + r'''
+#include "efs/metrics.h"
 #include "efs/kv.h"
 #include "efs/kv_lsm.h"
 #include "efs/meta_cmd.h"
