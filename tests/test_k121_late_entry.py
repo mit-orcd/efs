@@ -16,15 +16,16 @@ directory serialize in the kernel, about 38 s each when held) and in its directo
 unlink) of both is held; the callers get their error (at the 8 s deadline for the truncate, after the client's retries for
 the unlink); then the caller changes each file and fsyncs (file `own`: 4096 bytes inside chunk 0, a lane of the inode's group,
 size unchanged; file `other`: 60000 bytes at 200000, chunk 1, a lane of the other group, size 260000); the hold is released;
-the files are read through the other mount. The three points of one op and path run side by side (a held handler occupies a
-server thread: about eight held at once is the most the mount tolerates).
+the files are read through the other mount. One hold point is in flight at a time (a hold file stalls every handler of its op); the truncate and the single-entry
+unlink of one point run side by side.
 RESULT A (the defect, reviewer's run): a file is cut to 50000 (or unlinked). RESULT B: size and bytes are as acknowledged,
 for both. Exit 1 on A. The two kinds reach two different refusals: `other` the pin on the other group's lane, `own` the
 compare of the own-group lane seqs. (A chmod after the capture is not tested here: it moves no part of the caller's tuple,
 so the handler's retry of the refused entry applies the truncate or unlink by design; the compare of the inode row bytes is
 killed by the unit mutants.)
 Arguments: `<op> <point> [single|txn]` for one scenario; with none, the nine scenarios (truncate x3 points, unlink x3 points
-x2 paths) in one cluster, about two minutes. On devel (no capture) with the same hooks at the equivalent points the truncate cut the file at
+x2 paths) in one cluster, about four minutes (a held unlink fails after the client's retries, about 38 s, and
+one hold point is in flight at a time). On devel (no capture) with the same hooks at the equivalent points the truncate cut the file at
 `captured` and `propose` (4 of 4) and the single unlink removed it at `captured` and `propose` (3 of 3)."""
 import os, sys, tempfile, threading, time
 from pathlib import Path
@@ -132,11 +133,15 @@ def main():
         m = k.Mount(c, 1, 'mnt')
         chk = k.Mount(c, 2, 'chk')
         bad = []
-        # The three points of one op and path run side by side (each has its own hold file and files; a held handler
-        # occupies a server thread, so more than about eight held at once starve the rest of the mount: BUSY).
-        for op, md in (('truncate', 'single'), ('unlink', 'single'), ('unlink', 'txn')):
-            grp = [r for r in runs if r[0] == op and r[2] == md]
-            if md == 'txn' and grp:
+        # One hold point at a time (a hold file stalls every handler of its op, so two points of one op in flight stall each
+        # other); the truncate and the single-entry unlink of one point run side by side (their holds are separate files). The
+        # transaction-path unlink is forced by a flag file, so it runs alone.
+        groups = [[r for r in runs if r[1] == pt and r[2] == 'single'] for pt in ('before', 'captured', 'propose')]
+        groups += [[r] for r in runs if r[2] == 'txn']
+        for grp in groups:
+            if not grp:
+                continue
+            if grp[0][2] == 'txn':
                 (work / 'force_txn').write_text('1')   # the fault hook sends the unlink down the transaction path
             res = {}
             nm = {r: setup(m, *r) for r in grp}
