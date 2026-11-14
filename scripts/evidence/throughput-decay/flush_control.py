@@ -2,7 +2,7 @@
 """File-only discriminating control, NOT an EFS workload or device benchmark.
 Six private WAL-like files: 1KiB pwrite then fdatasync; reserve EOF by 1MiB.
 Max 64MiB/file (384MiB total); capped runs are censored. Retains all files.
-Optional fragment mix keeps at most 32 x 69,632-byte files per each of 3 workers.
+Optional fragment mix keeps 32 live plus one in-flight 69,632-byte file per each of 3 workers.
 No raw-device access, tuning, removal outside this root, EFS process or weakened durability.
 """
 import argparse
@@ -37,10 +37,21 @@ CHUNK = 1024*1024
 PAYLOAD = bytes(1024)
 fragment_rows = [dict(files=0, bytes=0, errors=0) for _ in range(3)]
 barrier_rows = [dict(barriers=0, seconds=0., errors=0) for _ in range(3)]
+thread_errors = []
 
 
 def emit(**row):
     print(json.dumps(row, sort_keys=True), flush=True)
+
+
+def thread_failure(args):
+    with mu:
+        thread_errors.append(str(args.exc_value))
+    stop.set()
+    emit(event='thread-error', error=str(args.exc_value))
+
+
+threading.excepthook = thread_failure
 
 
 def worker(w):
@@ -175,7 +186,7 @@ try:
     if any(t.is_alive() for t in threads):
         raise TimeoutError('file worker did not drain by 180s')
     emit(event='complete', writers=rows, fragment_workers=fragment_rows, barrier_workers=barrier_rows,
-         result='FAIL' if any(r['errors'] for r in rows+fragment_rows+barrier_rows)
+         result='FAIL' if thread_errors or any(r['errors'] for r in rows+fragment_rows+barrier_rows)
          else 'CENSORED-CAP' if any(r['capped'] for r in rows) else 'PASS-control-only')
 finally:
     stop.set()
