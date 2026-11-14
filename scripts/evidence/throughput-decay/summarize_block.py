@@ -13,7 +13,8 @@ p.add_argument('host', type=Path)
 p.add_argument('--disk', required=True)
 a = p.parse_args()
 start = next(json.loads(l)['monotonic'] for l in a.measurement.read_text().splitlines()
-             if l.startswith('{') and json.loads(l).get('event') == 'workload-start')
+             if l.startswith('{') and 'monotonic' in json.loads(l) and
+             json.loads(l).get('event') in ('workload-start', 'identity'))
 samples = []
 mono = None
 for line in a.host.read_text().splitlines():
