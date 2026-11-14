@@ -9,7 +9,9 @@ DEV=$1 FIX=$2 OUT=$3 SECS=${4:-900}
 mkdir -p "$OUT"
 run() { # n tree dir rotate label
   local n=$1 tree=$2 dir=$3 rot=$4 label=$5
+  echo "$n $tree $label start $(date -u +%FT%TZ) load: $(cut -d' ' -f1-3 /proc/loadavg)" >>"$OUT/status"
   ( cd "$dir" && python3 scripts/evidence/task-he/k133_run.py "$SECS" "$rot" >"$OUT/$n-$tree-$label.log" 2>&1; echo "rc=$?" >>"$OUT/$n-$tree-$label.log" )
+  echo "$n $tree $label end   $(date -u +%FT%TZ) load: $(cut -d' ' -f1-3 /proc/loadavg)" >>"$OUT/status"
 }
 run 1 devel "$DEV" 60 remount;  run 2 fix "$FIX" 60 remount
 run 3 fix   "$FIX" 60 remount;  run 4 devel "$DEV" 60 remount
