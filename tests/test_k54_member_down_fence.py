@@ -126,15 +126,21 @@ def main():
             # missed the revoke learn the epoch from the session shard (K54) and seal it.
             cert = work / f'n{victim+1}/meta/put-session' / t.wire[:16].hex()
             assert cert.is_file(), 'the returned member did not seal the epoch it learned'
-            # K133 removed the orphan-status request (tag 87): the member refuses it PROTO, so no
-            # caller can learn or force an authority from it (the old probe asked message 177).
-            with socket.create_connection(('127.0.0.1', cluster.base + victim), timeout=30) as sock:
-                sock.sendall(HELLO)
-                exact(sock, struct.unpack('>I', exact(sock, 4))[0])
-                body = bytes([0, 87]) + t.wire
-                sock.sendall(struct.pack('>IB', len(body) + 1, 95) + body)
-                reply = exact(sock, struct.unpack('>I', exact(sock, 4))[0])
-            assert reply[0] == 96 and struct.unpack('=i', reply[1:5])[0] == -7, ('tag 87 not refused PROTO', reply)
+            # K133 removed the orphan-status request (tag 87): no member answers it with a verdict
+            # (OK or a status of a record). The group's leader refuses it PROTO (the old probe asked
+            # message 177); a member that does not lead the group answers NOT_PRIMARY.
+            for group in (0, 2):
+                rcs = []
+                for node in range(4):
+                    with socket.create_connection(('127.0.0.1', cluster.base + node), timeout=30) as sock:
+                        sock.sendall(HELLO)
+                        exact(sock, struct.unpack('>I', exact(sock, 4))[0])
+                        body = bytes([group, 87]) + t.wire
+                        sock.sendall(struct.pack('>IB', len(body) + 1, 95) + body)
+                        reply = exact(sock, struct.unpack('>I', exact(sock, 4))[0])
+                    assert reply[0] == 96, reply
+                    rcs.append(struct.unpack('=i', reply[1:5])[0])
+                assert set(rcs) <= {-7, -15} and -7 in rcs, ('tag 87 not refused PROTO by the leader', group, rcs)
             print('(i) member SIGKILLed: revoke rc=0; returned member refuses the old epoch (STALE) PASS', flush=True)
 
             # 3. (ii) clean stop, replay at once
