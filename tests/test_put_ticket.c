@@ -2,6 +2,7 @@
 #include "efs/protocol.h"
 #include "efs/kv_lsm.h"
 #include "efs/put_ticket.h"
+#include "live/ticket_probe_mutation.h"
 #include "efs/session.h"
 #include <assert.h>
 #include <dirent.h>
@@ -92,6 +93,43 @@ static void codec(void)
     assert(efs_put_ticket_decode(bytes.wire,sizeof(bytes.wire),&decoded)==EFS_ERR_INVAL && decoded.ino==123);
     assert(efs_put_ticket_encode(NULL,again)==EFS_ERR_INVAL);
     puts("PUT ticket codec: fixed endian, exact length, malformed geometry/object/members and output canaries PASS");
+}
+
+/* F4 oracle regression: use the exact mutation helper called by the live
+ * gate. Comparing full production encodings protects later wire extensions;
+ * decoded named fields distinguish immutable identity from mutable order. */
+static void integrity_probe(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create(); assert(kv);
+    struct efs_meta_pub pub = setup(kv);
+    struct efs_put_ticket ticket, decoded, expected;
+    uint8_t wire[EFS_PUT_TICKET_WIRE_LEN], changed[EFS_PUT_TICKET_WIRE_LEN];
+    uint8_t wanted[EFS_PUT_TICKET_WIRE_LEN]; uint32_t state;
+    assert(efs_put_ticket_from_pub(&pub, &ticket) == EFS_OK);
+    ticket.order = UINT64_C(0x1020304050607080);
+    assert(efs_put_ticket_admit(kv, &ticket) == EFS_OK);
+    assert(efs_put_ticket_encode(&ticket, wire) == EFS_OK);
+    assert(ticket_probe_mutate(wire, sizeof(wire), TICKET_PROBE_BODY_DIGEST, changed) == EFS_OK);
+    expected = ticket; expected.body_digest[0] ^= 1;
+    assert(efs_put_ticket_encode(&expected, wanted) == EFS_OK);
+    assert(!memcmp(changed, wanted, sizeof(changed)));
+    assert(efs_put_ticket_decode(changed, sizeof(changed), &decoded) == EFS_OK);
+    assert(decoded.order == ticket.order);
+    assert(efs_put_ticket_get(kv, &decoded, &state) == EFS_ERR_PROTO);
+    assert(ticket_probe_mutate(wire, sizeof(wire), TICKET_PROBE_ORDER, changed) == EFS_OK);
+    expected = ticket; expected.order ^= 1;
+    assert(efs_put_ticket_encode(&expected, wanted) == EFS_OK);
+    assert(!memcmp(changed, wanted, sizeof(changed)));
+    assert(efs_put_ticket_decode(changed, sizeof(changed), &decoded) == EFS_OK);
+    assert(!memcmp(decoded.body_digest, ticket.body_digest, EFS_HASH_SIZE));
+    assert(efs_put_ticket_get(kv, &decoded, &state) == EFS_OK && state == EFS_PUT_TICKET_ADMITTED);
+    /* Length drift fails closed, never moves the selected mutation to a tail. */
+    memset(changed, 0x5a, sizeof(changed));
+    assert(ticket_probe_mutate(wire, sizeof(wire)-1, TICKET_PROBE_BODY_DIGEST, changed) == EFS_ERR_INVAL);
+    assert(ticket_probe_mutate(wire, sizeof(wire)+1, TICKET_PROBE_BODY_DIGEST, changed) == EFS_ERR_INVAL);
+    for (unsigned i = 0; i < sizeof(changed); i++) assert(changed[i] == 0x5a);
+    efs_kv_mem_free(kv);
+    puts("F4 oracle: named immutable digest refused; order-only change remains admitted; full codec image and length guards PASS");
 }
 
 static void metadata(void)
@@ -436,6 +474,7 @@ static unsigned w88_replay(int legacy)
 int main(void)
 {
     codec();
+    integrity_probe();
     metadata();
     capacity();
     restart();
