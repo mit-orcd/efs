@@ -11,16 +11,20 @@ lasts while its file exists):
             guarded DECIDE of the transaction path) is proposed: only the apply's compare of the capture can refuse it.
 The unlink has two paths: `single` (one guarded entry) and `txn` (a transaction whose verdict is the guarded DECIDE;
 forced by EFS_FAULT_UNLINK_TXN_FILE).
-One scenario = one op at one point (and one path): three 200000-byte files are written and closed; the truncate to 50000
-(or the unlink) of all three is held; the callers get their error at the 8 s deadline; then the caller changes each file
-and fsyncs (file `own`: 4096 bytes inside chunk 0, a lane of the inode's group, size unchanged; file `other`: 60000 bytes
-at 200000, chunk 1, a lane of the other group, size 260000; file `row`: a chmod, which moves the inode row and no lane);
-the hold is released; the files are read through the other mount. (`row` only for the unlink at `captured` and `propose`: a chmod moves no part of a truncate's tuple, so the handler's retry of the refused entry applies it by design.)
-RESULT A (the defect, reviewer's run): a file is cut to 50000 (or unlinked). RESULT B: size, bytes and mode are as
-acknowledged, for all three. Exit 1 on A. The three kinds reach three different refusals: `other` the pin on the other
-group's lane, `own` the compare of the own-group lane seqs, `row` the compare of the inode row bytes.
+One scenario = one op at one point (and one path): two 200000-byte files, each in a directory of its own (unlinks of one
+directory serialize in the kernel, about 38 s each when held) and in its directory's group; the truncate to 50000 (or the
+unlink) of both is held; the callers get their error (at the 8 s deadline for the truncate, after the client's retries for
+the unlink); then the caller changes each file and fsyncs (file `own`: 4096 bytes inside chunk 0, a lane of the inode's group,
+size unchanged; file `other`: 60000 bytes at 200000, chunk 1, a lane of the other group, size 260000); the hold is released;
+the files are read through the other mount. The three points of one op and path run side by side (a held handler occupies a
+server thread: about eight held at once is the most the mount tolerates).
+RESULT A (the defect, reviewer's run): a file is cut to 50000 (or unlinked). RESULT B: size and bytes are as acknowledged,
+for both. Exit 1 on A. The two kinds reach two different refusals: `other` the pin on the other group's lane, `own` the
+compare of the own-group lane seqs. (A chmod after the capture is not tested here: it moves no part of the caller's tuple,
+so the handler's retry of the refused entry applies the truncate or unlink by design; the compare of the inode row bytes is
+killed by the unit mutants.)
 Arguments: `<op> <point> [single|txn]` for one scenario; with none, the nine scenarios (truncate x3 points, unlink x3 points
-x2 paths) in one cluster. On devel (no capture) with the same hooks at the equivalent points the truncate cut the file at
+x2 paths) in one cluster, about two minutes. On devel (no capture) with the same hooks at the equivalent points the truncate cut the file at
 `captured` and `propose` (4 of 4) and the single unlink removed it at `captured` and `propose` (3 of 3)."""
 import os, sys, tempfile, threading, time
 from pathlib import Path
@@ -37,19 +41,29 @@ SIZE = 200000
 OWN_AT, OWN_LEN, OTHER_AT, OTHER_LEN = 60000, 4096, 200000, 60000
 
 
-def scenario(m, chk, work, op, point, mode):
-    gate = work / ('hold-%s-%s' % (op, point))
-    force = work / 'force_txn'
+def setup(m, op, point, mode):
+    """The files of one scenario, made before any hold exists (a create with O_TRUNC is itself a held truncate)."""
     tag = f'{op}-{point}-{mode}'
     names = {'own': f'{tag}-own', 'other': f'{tag}-other'}
-    if point != 'before' and op == 'unlink':   # a chmod moves no part of a truncate's tuple: the handler retries the refused entry and applies it, by design
-        names['row'] = f'{tag}-row'
-    for n in names.values():
-        (m.path / n).write_bytes(b'A' * SIZE)
-    if mode == 'txn':
-        force.write_text('1')   # the fault hook sends the unlink down the transaction path
-    else:
-        force.unlink(missing_ok=True)
+    for kind, n in names.items():   # one directory per file: unlinks of one directory serialize in the kernel (about 38 s each when held)
+        d = m.path / n
+        d.mkdir()
+        for i in range(64):   # a file whose inode is in its directory's group (parity), so the unlink takes the single-entry path
+            f = d / f'f{i}'
+            f.touch()
+            if f.stat().st_ino & 1 == d.stat().st_ino & 1:
+                f.write_bytes(b'A' * SIZE)
+                names[kind] = f'{n}/f{i}'
+                break
+        else:
+            raise AssertionError('no file in the directory\'s group')
+    return names
+
+
+def scenario(m, chk, work, op, point, mode, names):
+    gate = work / ('hold-%s-%s' % (op, point))
+    t0 = time.monotonic()
+    lap = lambda what: print(f'  [{op}/{point}/{mode} {what} at {time.monotonic() - t0:.1f} s]', flush=True)
     gate.write_text('x')
     errs = {}
 
@@ -68,6 +82,7 @@ def scenario(m, chk, work, op, point, mode):
         t.start()
     for t in ts:
         t.join(timeout=120)
+    lap('callers answered')
     assert all(not t.is_alive() for t in ts) and all(errs.get(kind) for kind in names), errs
     for kind, at, ln in (('own', OWN_AT, OWN_LEN), ('other', OTHER_AT, OTHER_LEN)):
         with open(m.path / names[kind], 'r+b') as h:
@@ -75,22 +90,19 @@ def scenario(m, chk, work, op, point, mode):
             h.write(b'B' * ln)
             h.flush()
             os.fsync(h.fileno())
-    if 'row' in names:
-        os.chmod(m.path / names['row'], 0o600)
+    lap('files changed')
     gate.unlink()
-    force.unlink(missing_ok=True)
     time.sleep(3)
+    lap('hold released, settled')
     good = True
-    for kind, at, ln in [x for x in (('own', OWN_AT, OWN_LEN), ('other', OTHER_AT, OTHER_LEN), ('row', 0, 0)) if x[0] in names]:
+    for kind, at, ln in (('own', OWN_AT, OWN_LEN), ('other', OTHER_AT, OTHER_LEN)):
         want = OTHER_AT + OTHER_LEN if kind == 'other' else SIZE
         try:
             sizes = ((m.path / names[kind]).stat().st_size, (chk.path / names[kind]).stat().st_size)
             data = (chk.path / names[kind]).read_bytes()
-            perm = (chk.path / names[kind]).stat().st_mode & 0o777
         except FileNotFoundError:
-            sizes, data, perm = ('unlinked', 'unlinked'), b'', 0
-        ok = sizes == (want, want) and data[at:at + ln] == (b'B' * ln if ln else data[at:at + ln]) and \
-            (kind != 'row' or perm == 0o600)
+            sizes, data = ('unlinked', 'unlinked'), b''
+        ok = sizes == (want, want) and data[at:at + ln] == b'B' * ln
         good = good and ok
         print(f'{op}/{point}/{mode}/{kind}: caller {errs[kind]}; sizes after release {sizes}, want {want}: '
               f'{"RESULT B" if ok else "RESULT A: acknowledged bytes cut"}', flush=True)
@@ -120,7 +132,22 @@ def main():
         k.place_leaders(c, 3, groups=(0, 2), timeout=15)
         m = k.Mount(c, 1, 'mnt')
         chk = k.Mount(c, 2, 'chk')
-        bad = [r for r in runs if not scenario(m, chk, work, *r)]
+        bad = []
+        # The three points of one op and path run side by side (each has its own hold file and files; a held handler
+        # occupies a server thread, so more than about eight held at once starve the rest of the mount: BUSY).
+        for op, md in (('truncate', 'single'), ('unlink', 'single'), ('unlink', 'txn')):
+            grp = [r for r in runs if r[0] == op and r[2] == md]
+            if md == 'txn' and grp:
+                (work / 'force_txn').write_text('1')   # the fault hook sends the unlink down the transaction path
+            res = {}
+            nm = {r: setup(m, *r) for r in grp}
+            ths = [threading.Thread(target=lambda r=r: res.__setitem__(r, scenario(m, chk, work, *r, nm[r]))) for r in grp]
+            for t in ths:
+                t.start()
+            for t in ths:
+                t.join()
+            (work / 'force_txn').unlink(missing_ok=True)
+            bad += [r for r in grp if not res.get(r)]
         print('RESULT A' if bad else 'RESULT B: every late entry was refused', bad)
         return 1 if bad else 0
     finally:
