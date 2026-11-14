@@ -9,7 +9,7 @@ def function(name):
     match = re.search(r'^static [^\n;]*\b' + name + r'\([^;]+?\)\n\{', text, re.M)
     if not match: raise RuntimeError(name)
     return text[match.start():text.index('\n}', match.end()) + 2]
-unlink = text[text.index('void server_raft_host_unlink('):]
+unlink = text[text.rindex('static void host_unlink_impl('):]   # server_raft_host_unlink is a thin wrapper (K121 fault marks) around it
 unlink = unlink[:unlink.index('\n}')]
 wait = re.search(r'rc = (host_wait_\w+)\(h, dg, idx, term, &hint\);', unlink).group(1)
 source = r'''

@@ -71,6 +71,7 @@ mcode = r'''
 #define EFS_TXN_EXCL_VALUE 7
 #define EFS_TXN_GUARD_VALUE 13
 #define EFS_TXN_PUT 0
+#define EFS_TXN_DEL 1
 #define EFS_TXN_ABSENT UINT32_MAX
 #define EFS_KV_KIND_SESS_LOCAL 14
 #define EFS_KV_KIND_INODE 2

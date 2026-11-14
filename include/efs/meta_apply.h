@@ -724,6 +724,24 @@ int efs_meta_apply_expire(struct efs_kv *, efs_ino_t parent, const char *name,
 int efs_meta_apply_name_in_group(struct efs_kv *kv, efs_ino_t parent, const char *name, uint8_t group);
 int efs_meta_apply_unlink_op(struct efs_kv *kv, efs_ino_t parent, const char *name,
                              uint64_t now, const struct efs_opid_req *q);
+struct efs_meta_pin_guard;
+/* K121 stage 4: UNLINK of a one-link regular file whose caller may give up on it. The
+ * single entry in the group that holds the dentry, the parent and the inode row compares
+ * the captured inode row bytes and own-group lane seqs (efs_meta_pin_compare) after the
+ * opid replay probe and before any effect; with g->has_txn it writes the COMMIT decision
+ * row for g->txid in the same KV batch as the unlink. A mismatch writes nothing (but the
+ * ABORT decision when has_txn) and answers STALE. The dentry's inode must lie in the
+ * dentry's group (INVAL otherwise: this apply never reads another group). */
+int efs_meta_apply_unlink_guarded(struct efs_kv *kv, efs_ino_t parent, const char *name,
+                                  uint64_t now, const struct efs_opid_req *q,
+                                  efs_ino_t ino, const struct efs_meta_pin_guard *g);
+/* The decision of an unlink transaction whose victim was pinned: DECIDE(COMMIT) for g->txid
+ * on coordinator shard = the inode's shard, after efs_meta_pin_compare on the inode group's
+ * own state. A mismatch decides ABORT and answers STALE; a transaction already decided answers
+ * as efs_txn_decide_parts does (COMMIT: OK, ABORT: PROTO). Reads only the inode row, the
+ * own-group lanes the guard names and the decision row, all in the inode's group. */
+int efs_meta_apply_decide_guarded(struct efs_kv *kv, efs_ino_t ino,
+                                  const struct efs_meta_pin_guard *g);
 int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *name,
                             uint64_t now, const struct efs_opid_req *q);
 /* Leader-side pre-check: 1 = id already completed in the window on
@@ -1116,6 +1134,67 @@ int efs_meta_apply_truncate_lazy(struct efs_kv *kv,
 /* efs_meta_apply_truncate_lazy after the session check (K121). */
 int efs_meta_apply_truncate_checked(struct efs_kv *kv,
                                     const struct efs_meta_truncate_lazy *t,
+                                    uint64_t *epoch_after);
+
+/* K121 stages 2 and 3: a mutation whose caller may give up on it must not take
+ * effect later than the state the caller saw. The mutation's own entry (in the
+ * inode's Raft group) is the transaction's DECISION: its apply compares the
+ * captured inode row bytes and, for the lanes of its own group, their exact
+ * `seq`, and writes the COMMIT decision row in the SAME KV batch as its effect
+ * (a mismatch writes ABORT and no effect). Lanes of the OTHER group cannot be
+ * compared from this group's apply, so before the entry they are pinned by one
+ * batch of exact-value EXCL PREPAREs (EFS_TXN_EXCL_VALUE, value unchanged: no
+ * writer or publication may touch a pinned row until the RESOLVE that follows
+ * the entry), and the pins are resolved by one entry after it.
+ * efs_meta_capture_lane_pins builds that plan from state the caller covered by
+ * a ReadIndex of both groups; the coordinator is the inode's shard (the
+ * decision row lives in the inode group, beside the inode row). */
+#define EFS_META_PIN_DIGEST 16u
+struct efs_meta_pin_cmp {
+    uint8_t row[EFS_META_INO_BYTES];  /* the inode row as captured (host side only: not on the wire) */
+    uint8_t digest[EFS_META_PIN_DIGEST]; /* BLAKE3 of `row`, first 16 bytes: what the entry compares */
+    uint64_t own_mask;                /* active lanes of the inode's own group */
+    uint64_t own_seq[EFS_META_LANES]; /* their `seq` (UINT64_MAX: row absent) */
+};
+struct efs_meta_pin_plan {
+    struct efs_txn_parts parts;       /* the inode shard, then the pinned lanes' shards */
+    uint32_t npins;
+    struct efs_meta_mtime_image pins[EFS_META_LANES]; /* expected == value */
+    struct efs_meta_pin_cmp cmp;
+};
+/* EFS_ERR_INVAL for a row that is not a regular file; BUSY when a row the
+ * capture read is under another transaction's intent that moved meanwhile. */
+int efs_meta_capture_lane_pins(struct efs_kv *kv, efs_ino_t ino,
+                               efs_txn_coord_fn coord, void *ctx,
+                               struct efs_meta_pin_plan *out);
+/* The inode row the plan captured (so the entry is built from exactly what it will compare). */
+int efs_meta_pin_row(const struct efs_meta_pin_cmp *cmp, struct efs_meta_row *out);
+/* The decision entry's compare, on the inode group's own state: OK when the
+ * row digest and every own-group lane `seq` equal the capture, else STALE. */
+int efs_meta_pin_compare(struct efs_kv *kv, efs_ino_t ino,
+                         const struct efs_meta_pin_cmp *cmp);
+/* Wire form of the guard that rides the TRUNCATE entry after its 86-byte head:
+ * [has_txn:1][txid:16 + nparts:1 + parts:4n when has_txn][row digest:16][own_mask:8]
+ * [own_seq:8 per set bit]. Unpack refuses anything that is not exactly this. */
+#define EFS_META_PIN_WIRE_MAX (1u + 16u + 1u + 4u * EFS_TXN_MAX_PART + \
+                               EFS_META_PIN_DIGEST + 8u + 8u * EFS_META_LANES)
+struct efs_meta_pin_guard {
+    int has_txn;                      /* 0: no lane of the other group: compare only */
+    struct efs_txid txid;
+    struct efs_txn_parts parts;
+    struct efs_meta_pin_cmp cmp;
+};
+int efs_meta_pin_guard_pack(const struct efs_meta_pin_guard *g, uint8_t *out,
+                            uint32_t cap, uint32_t *len);
+int efs_meta_pin_guard_unpack(const uint8_t *in, uint32_t n, struct efs_meta_pin_guard *g);
+/* efs_meta_apply_truncate_checked with the guard: the K121 decision entry.
+ * COMMIT (effect and decision row in one batch) or no effect with an ABORT
+ * decision row (when the guard has a transaction). An entry whose transaction
+ * is already decided: COMMIT replays the recorded result, ABORT is STALE with
+ * no effect. OK/STALE/BUSY/INVAL as efs_meta_apply_truncate_lazy. */
+int efs_meta_apply_truncate_guarded(struct efs_kv *kv,
+                                    const struct efs_meta_truncate_lazy *t,
+                                    const struct efs_meta_pin_guard *g,
                                     uint64_t *epoch_after);
 
 /* K121: what the caller of a truncate observed (a getattr after its own

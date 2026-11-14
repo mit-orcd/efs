@@ -68,6 +68,7 @@ static uint64_t now_ns(void) { return clock_ns; }
 static void host_rec_mark(struct efs_raft_host *h, uint32_t shard) { (void)h; (void)shard; }
 ''' + function('static void wr32be(') + function('static uint32_t rd32be(') + \
     function('static void wr64be(') + function('static uint64_t rd64be(') + r'''
+#define APPLY_LOG(...) do {} while (0)
 #define COORD 21u
 #define BLOCKED 22u
 #define OKSH 23u

@@ -74,6 +74,7 @@ META_APPLY_SRCS = src/meta/meta_apply/rows.c \
                   src/meta/meta_apply/pub_stage.c \
                   src/meta/meta_apply/lanes.c \
                   src/meta/meta_apply/mtime.c \
+                  src/meta/meta_apply/pins.c \
                   src/meta/meta_apply/sweep.c \
                   src/meta/meta_apply/attr.c \
                   src/meta/meta_apply/append.c \
@@ -823,7 +824,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_publication_recovery
 	./tests/test_meta_apply test_k114_truncate_identity
 	./tests/test_meta_apply test_k122_stamp_survives
-	./tests/test_meta_apply test_k121_truncate_precond test_k121_session_at_apply
+	./tests/test_meta_apply test_k121_truncate_precond test_k121_session_at_apply test_k121_guard test_k121_window_open test_k121_unlink_guard
+	./tests/test_txn test_decision_item
 	./tests/test_append_transaction k114
 	./tests/test_append_receipt
 	./tests/test_append_cleanup
@@ -1385,6 +1387,12 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k121_late_truncate.py fenced
 	python3 tests/test_k121_late_truncate.py session
 	python3 tests/test_k121_late_truncate.py overwrite
+	python3 tests/test_k121_fwd.py
+	python3 tests/test_k121_pin_recovery.py
+	python3 tests/test_k121_dup_entry.py
+	python3 tests/test_k121_late_entry.py
+	python3 tests/test_k121_unlink_link.py
+	python3 tests/test_k121_decision_rows.py
 	python3 tests/test_k121_client_refresh.py
 	python3 tests/test_k126_victim.py
 	python3 tests/test_k126_client_refresh.py unlink

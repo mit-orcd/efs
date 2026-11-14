@@ -9,9 +9,9 @@ import subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1];s=csrc.module('raft_host')
 a=s.index('#define HOST_CMD_COHORT_MAX');b=s.index('/* DECIDE COMMIT at the coordinator',a)
-ca=s.index('static int host_txn_commit(');cb=s.index('\n}',ca)+2
-ra=s.index('static int host_resize_resolve(');rb=s.index('\n}',ra)+2
-ba=s.index('#define HOST_TXN_BATCH_BYTES');bb=s.index('static int host_txn_commit(',ba)
+ca=s.index('static int host_txn_commit_ex(');cb=s.index('\n}',s.index('static int host_txn_commit(',ca))+2
+ra=s.index('static int host_resize_resolve_at(');rb=s.index('\n}',s.index('static int host_resize_resolve(',ra))+2
+ba=s.index('#define HOST_TXN_BATCH_BYTES');bb=s.index('static int host_txn_commit_ex(',ba)
 code=r'''
 #include "efs/raft.h"
 #include "efs/txn.h"
@@ -66,6 +66,7 @@ static uint32_t pack_decide(uint8_t *cmd,const struct efs_txid *t,uint32_t sh,in
 static void pack_resolve(uint8_t *cmd,const struct efs_txid *t,uint32_t sh,int state){(void)t;assert(state==EFS_TXN_COMMIT);memset(cmd,0,22);
  cmd[0]=EFS_MD_CMD_RESOLVE;cmd[17]=(uint8_t)(sh>>24);cmd[18]=(uint8_t)(sh>>16);cmd[19]=(uint8_t)(sh>>8);cmd[20]=(uint8_t)sh;cmd[21]=(uint8_t)state;assert(decided);}
 static int host_propose_wait(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t n,int *hint){(void)h;(void)group;(void)cmd;(void)hint;assert(n==22 && !sequence);if(!decide_rc)decided++;return decide_rc;}
+static int g_victim_moved;
 static void host_fin_add(struct efs_raft_host *h,const struct efs_txid *t,const struct efs_txn_parts *p,uint32_t coord,int retire_only){(void)h;(void)t;(void)p;(void)coord;if(retire_only==HOST_FIN_ABORT)aborted++;else if(retire_only)retired++;else finished++;}
 static int host_wait_refs(struct efs_raft_host *h,struct host_idx_ref *refs,int n,int *hint){(void)h;(void)hint;assert(decided);waited++;for(int i=0;i<n;i++)assert(refs[i].idx==(uint64_t)i+1 && refs[i].term==7);return wait_rc;}
 '''+s[ba:bb]+s[ca:cb]+r'''

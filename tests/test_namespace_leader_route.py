@@ -71,7 +71,8 @@ for name in ['mkdir','rmdir']:
 # File mutations must route before any fresh read, session admission or
 # transaction effect. The client resends its exact identified packet.
 for name in ['unlink','link','rename_at']:
- a=s.index('void server_raft_host_'+name+'(');body=s[a:s.index('\n}',a)]
+ a=s.rindex('static void host_unlink_impl(') if name=='unlink' else s.index('void server_raft_host_'+name+'(')   # unlink: server_raft_host_unlink is a thin wrapper around host_unlink_impl
+ body=s[a:s.index('\n}',a)]
  route=body.index('host_namespace_leader_hint(')
  assert route<body.index('host_hosts(' if name!='rename_at' else 'host_hosts_all(')
  assert route<body.index('host_read_index(')

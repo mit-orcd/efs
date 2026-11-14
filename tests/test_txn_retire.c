@@ -196,6 +196,14 @@ static void test_late_participant(void)
           "late DECIDE ABORT cannot re-mint a reclaimed verdict");
     CHECK(efs_txn_decide(kv, coord, &late, EFS_TXN_COMMIT) == EFS_ERR_STALE,
           "late DECIDE COMMIT is refused the same way");
+    {   /* K121: the decision as a batch item (a guarded entry that is its own decision) is refused alike */
+        struct efs_kv_item it;
+        uint8_t ik[EFS_KV_KEY_MAX], iv[EFS_TXN_DECISION_LIVE_MAX];
+        int have = 7;
+
+        CHECK(efs_txn_decision_item(kv, coord, &late, &p, EFS_TXN_COMMIT, &it, ik, iv, &have) == EFS_ERR_STALE &&
+                  have == 0, "a reclaimed verdict gives no item: the entry is refused, never re-minted");
+    }
     /* A straggler PREPARE of the reclaimed transaction (it landed after its
      * RESOLVE): a reader must refuse, not answer the old value. */
     CHECK(efs_kv_key_dentry(p.shard[0], EFS_ROOT_INO, "straggler", key, &kl) == EFS_OK,

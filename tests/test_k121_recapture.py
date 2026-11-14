@@ -21,8 +21,54 @@ assert pos == sorted(pos), (order, pos)
 assert b.count("covered = 0;") == 1, b.count("covered = 0;")
 print("k121 recapture: ReadIndex of every attempt precedes the precondition PASS")
 
-# Apply side: the committed entry reaches the session-checked apply, never the bare one.
+# One read (review of stages 2 and 3): the capture of the state the entry compares is taken ONCE, before
+# the caller's tuple is checked, and the entry is built from the captured row, so no read separates the check
+# from the build. A capture after the check (the reviewer's hold between them cut acknowledged bytes in 4 of 4
+# runs) or a second capture fails here; tests/test_k121_late_entry.py holds the handler at three points.
+lb = b[:b.index('free(plan);')]  # the attempt loop only (the reply read after it is another read)
+assert lb.count('efs_meta_capture_lane_pins(') == 1, lb.count('efs_meta_capture_lane_pins(')
+assert lb.count('efs_meta_apply_get_inode_tx(') == 1 and lb.count('efs_meta_apply_getattr_rev(') == 1
+assert lb.index('efs_meta_capture_lane_pins(') < lb.index('efs_meta_apply_getattr_rev(') < lb.index('efs_meta_apply_truncate_precond('), 'capture first, check last'
+assert lb.index('efs_meta_pin_row(&plan->cmp, &row)') < lb.index('efs_meta_apply_truncate_precond('), 'the row is the captured one'
+assert lb.index('efs_meta_apply_truncate_precond(') < lb.index('t.expect_epoch = row.content_epoch;'), 'the entry is built after the check'
+print("k121 one read: the capture precedes the check and the entry is built from it PASS")
+
+# Apply side: the committed entry reaches the guarded apply (session check, compare, decision row), never the bare one.
 a = s.index('static int apply_truncate_lazy_cmd(')
 ab = s[a:s.index('\n}\n', a)]
-assert 'efs_meta_apply_truncate_checked(' in ab and 'efs_meta_apply_truncate_lazy(' not in ab
+assert 'efs_meta_apply_truncate_guarded(' in ab and 'efs_meta_apply_truncate_checked(' not in ab and 'efs_meta_apply_truncate_lazy(' not in ab
 print("k121 apply: truncate entries apply through the session check PASS")
+
+# The same rule for the unlink handlers (review of d979b3e5f: a capture and a pack repeated after the propose hold
+# survived every test): each handler captures ONCE (host_ug_capture), packs the guard from that capture at most
+# once per entry, and nothing re-captures or re-packs after the PROPOSE hold.
+for fn, tag, hold_n in (('static void host_unlink_impl(', 'EFS_MD_CMD_UNLINK_GUARD', 1),
+                        ('static void host_unlink_txn(', 'EFS_MD_CMD_DECIDE_GUARD', 1)):
+    u = s.rindex(fn)
+    ub = s[u:s.index('\n}\n', u)]
+    assert ub.count('host_ug_capture(') == 1, (fn, ub.count('host_ug_capture('))
+    assert ub.count('host_ug_pack(') == 1, (fn, ub.count('host_ug_pack('))
+    assert ub.count('host_fault_hold_file("EFS_FAULT_UNLINK_HOLD_PROPOSE_FILE")') == hold_n
+    cap, pack = ub.index('host_ug_capture('), ub.index('host_ug_pack(')
+    hold = ub.index('host_fault_hold_file("EFS_FAULT_UNLINK_HOLD_PROPOSE_FILE")')
+    assert cap < pack, (fn, 'the guard is packed from the capture')
+    after = ub[hold:ub.index('host_ug_free(&ug);', hold)]   # up to the end of the attempt (the reply read after it is another read)
+    assert 'host_ug_capture(' not in after and 'host_ug_pack(' not in after and 'host_read_inode' not in after and \
+        'efs_meta_capture_lane_pins(' not in after and 'efs_meta_pin_row(' not in after, (fn, 'no read or pack after the hold')
+    assert tag in ub
+    if tag == 'EFS_MD_CMD_DECIDE_GUARD':
+        # the verdict of the transaction path is the GUARDED decide, built from that capture: a plain DECIDE (dcmd NULL) would
+        # commit without the compare. (The daemon cannot isolate this: the exact-value intents on the inode row refuse a moved
+        # row on their own, so `late_entry unlink propose txn` does not tell the guarded DECIDE from a plain one.)
+        assert 'host_txn_commit_ex(h, &t, &parts, coord, &hint, gd, gn)' in ub and 'host_txn_commit_ex(h, &t, &parts, coord, &hint, NULL' not in ub
+print("k121 one read (unlink): one capture, one pack, nothing re-read after the propose hold PASS")
+
+# A malformed guard fails closed the same way in all three guarded applies (review of d979b3e5f, N3: the truncate answered PROTO,
+# the other two UNSUPPORTED): the refusal that follows the unpack is UNSUPPORTED.
+import re
+for fn in ('static int apply_truncate_lazy_cmd(', 'static int apply_unlink_guard_cmd(', 'static int apply_decide_guard_cmd('):
+    a = s.index(fn)
+    ab = s[a:s.index('\n}\n', a)]
+    m = re.search(r'efs_meta_pin_guard_unpack\([^;]*?\)\s*!=\s*EFS_OK[^\n]*\)\s*\n\s*return (EFS_ERR_\w+)', ab)
+    assert m and m.group(1) == 'EFS_ERR_UNSUPPORTED', (fn, m and m.group(1))
+print("k121 malformed guard: truncate, unlink and DECIDE guards all refuse with UNSUPPORTED PASS")

@@ -51,7 +51,7 @@ unpack = fn('static void unpack_publication(') + fn('static void unpack_report_t
 packs = fn('static uint32_t pack_prep_raw(') + '#define HOST_DECIDE_MAX (23u + 4u * EFS_TXN_MAX_PART)\n' + \
     fn('static uint32_t pack_decide(') + fn('static void pack_resolve(')
 cohort = s[s.index('#define HOST_CMD_COHORT_MAX'):s.index('/* DECIDE COMMIT at the coordinator')]
-batch = s[s.index('#define HOST_TXN_BATCH_BYTES'):s.index('static int host_txn_commit(')] + fn('static int host_txn_commit(')
+batch = s[s.index('#define HOST_TXN_BATCH_BYTES'):s.index('static int host_txn_commit_ex(')] + fn('static int host_txn_commit_ex(') + fn('static int host_txn_commit(')
 rawpack = fn('static int host_prep_raw_pack(')
 w77 = s[s.index('/* ---- W77 · request-wide publication of one atomic unit'):s.index('void server_raft_host_report(')]
 assert 'host_pub_units_publish' in w77 and 'host_pub_set_len' in w77
@@ -182,6 +182,7 @@ static int host_wait_refs(struct efs_raft_host *h, struct host_idx_ref *r, int n
 { (void)h; (void)hint; for (int i = 0; i < n; i++) assert(r[i].idx); return EFS_OK; }
 static int host_apply_rc(struct efs_raft_host *h, uint8_t g, uint64_t idx, uint64_t term)
 { (void)h; (void)g; (void)term; return verdict[idx]; }
+static int g_victim_moved;
 static void host_fin_add(struct efs_raft_host *h, const struct efs_txid *t, const struct efs_txn_parts *p,
                          uint32_t coord, int retire_only)
 { (void)h; (void)t; (void)p; assert(retire_only == 1); ent[efs_raft_shard_group(coord)][RETIRE]++; }

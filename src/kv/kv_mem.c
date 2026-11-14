@@ -16,6 +16,7 @@ struct kv_rec {
 struct kv_mem {
     uint32_t magic;
     int fail_next_batch;
+    uint64_t batches; /* write calls: non-empty batches, puts, deletes (tests: one entry, one write) */
     struct kv_rec *head;
 };
 
@@ -93,6 +94,9 @@ static int mem_put(void *ctx, const uint8_t *key, uint32_t klen,
 {
     struct kv_mem *m = ctx;
     struct kv_rec **pp;
+
+    if (m)
+        m->batches++;
     struct kv_rec *r;
     uint8_t *kcopy = NULL, *vcopy = NULL;
 
@@ -156,6 +160,9 @@ static int mem_del(void *ctx, const uint8_t *key, uint32_t klen)
 {
     struct kv_mem *m = ctx;
     struct kv_rec **pp;
+
+    if (m)
+        m->batches++;
     struct kv_rec *r;
 
     if (!m || !key || klen == 0)
@@ -243,6 +250,7 @@ static int mem_batch(void *ctx, const struct efs_kv_item *items, uint32_t n)
     }
     if (n == 0)
         return EFS_OK;
+    m->batches++;
     memset(&staging, 0, sizeof(staging));
     staging.magic = KV_MEM_MAGIC;
     if (m->head) {
@@ -330,4 +338,11 @@ int efs_kv_mem_fail_next_batch(struct efs_kv *kv)
         return EFS_ERR_INVAL;
     m->fail_next_batch = 1;
     return EFS_OK;
+}
+
+uint64_t efs_kv_mem_batches(struct efs_kv *kv)
+{
+    struct kv_mem *m = kv ? kv->ctx : NULL;
+
+    return m && m->magic == KV_MEM_MAGIC ? m->batches : 0;
 }

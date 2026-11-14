@@ -20,7 +20,7 @@ end=s.index('static int host_append_authority(',start)
 helpers=s[start:end]
 ca=s.index('#define HOST_CMD_COHORT_MAX');cb=s.index('/* DECIDE COMMIT at the coordinator',ca)
 cohort=s[ca:cb]
-ba=s.index('#define HOST_TXN_BATCH_BYTES');bb=s.index('static int host_txn_commit(',ba)
+ba=s.index('#define HOST_TXN_BATCH_BYTES');bb=s.index('static int host_txn_commit_ex(',ba)
 builder=s[ba:bb]
 if os.environ.get('EFS_APPEND_BATCH_PER_IMAGE')=='1':
  a=helpers.index('static int host_append_reserve_prepare(');b=helpers.index('\n}',a)+2

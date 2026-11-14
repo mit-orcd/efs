@@ -7470,72 +7470,681 @@ static void test_k121_append_completion_open(void)
     efs_kv_mem_free(kv);
 }
 
-/* K121 residual window (UNWIRED: fails by design, run it by name:
- * `./tests/test_meta_apply test_k121_window_open`). A truncate passed the
- * leader's check and was proposed; before it commits, a lane-local
- * publication lands (a lane record moves, the inode row does not); then the
- * entry applies. The apply can re-check only the row's epoch and base size
- * (the lane records of one inode lie in both Raft groups), so it applies and
- * the newer publication is cut. */
+/* K121 stages 2 and 3, the guard of a truncate whose caller may give up: capture, compare,
+ * decision row in the effect's batch, pins on the other group's lanes (stage 2 primitives).
+ * One kv stands for both Raft groups here, so a "pin" is the transaction's exact-value
+ * PREPARE and "the other group" is only which lanes the capture pins. */
+struct gfix {
+    struct efs_kv *kv;
+    struct coord_ctx cc;
+    efs_ino_t ino;
+    uint32_t shard;
+    uint8_t uuid[EFS_OPID_UUID_LEN];
+    int own_lane, other_lane;      /* lanes of the inode's group / of the other group */
+    struct efs_meta_pin_plan plan;
+    struct efs_meta_pin_guard g;
+    struct efs_meta_truncate_lazy t;
+    struct efs_txid txid;
+    uint64_t last_gen[EFS_META_LANES]; /* the chunk of a lane as last published */
+};
+
+static uint64_t gfix_gen;
+static int gfix_lane_publish(struct gfix *f, int lane)
+{
+    struct efs_meta_pub p;
+    struct efs_meta_chunk ch;
+    struct efs_meta_row r;
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
+
+    CHECK(efs_meta_apply_get_inode(f->kv, f->ino, &r) == EFS_OK, "row");
+    fill_ch(&ch);
+    memset(&p, 0, sizeof(p));
+    p.ino = f->ino;
+    p.chunk_index = (uint32_t)lane;
+    p.new_size = ((uint64_t)lane + 1) * cs;
+    p.expected_gen = f->last_gen[lane];
+    p.candidate_gen = 0xF0 + (uint64_t)lane + 0x100 * ++gfix_gen;
+    p.coding_profile_id = EFS_META_PROFILE_K2F1;
+    p.content_epoch = r.content_epoch;
+    p.now = T0 + 5;
+    p.ch = ch;
+    p.lane_local = 1;
+    p.inode_gen = r.generation;
+    p.mtime_gen = r.mtime_gen;
+    int prc = efs_meta_apply_publish(f->kv, &p);
+    if (prc == EFS_OK)
+        f->last_gen[lane] = p.candidate_gen;
+    return prc;
+}
+
+static void gfix_lane_open(struct gfix *f, int lane)
+{
+    struct efs_meta_row r;
+
+    CHECK(efs_meta_apply_activate_lanes(f->kv, f->ino, 1ULL << lane) == EFS_OK, "activate lane");
+    CHECK(efs_meta_apply_get_inode(f->kv, f->ino, &r) == EFS_OK, "row");
+    CHECK(efs_meta_apply_bootstrap_lane(f->kv, f->ino, r.generation, (uint8_t)lane,
+                                        r.content_epoch) == EFS_OK, "bootstrap lane");
+    CHECK(gfix_lane_publish(f, lane) == EFS_OK, "first publication on the lane");
+}
+
+static void gfix_make(struct gfix *f, const char *name, int with_other)
+{
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
+    uint8_t ig;
+
+    memset(f, 0, sizeof(*f));
+    f->kv = efs_kv_mem_create();
+    f->cc.kv = f->kv;
+    CHECK(f->kv != NULL, "kv");
+    CHECK(efs_meta_apply_init(f->kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(f->kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, name,
+                                     &f->ino) == EFS_OK, "create");
+    for (uint32_t ci = 0; ci < 4; ci++)
+        pub(f->kv, f->ino, ci * 64, (ci * 64 + 1) * cs, 0xE0 + ci, 0, T0 + 1, "fill lane 0");
+    f->shard = efs_kv_inode_shard(f->ino);
+    f->uuid[15] = 7;
+    CHECK(efs_session_establish(f->kv, f->shard, f->uuid, 1) == EFS_OK, "establish");
+    ig = efs_raft_shard_group(f->shard);
+    f->own_lane = f->other_lane = -1;
+    for (int lane = 1; lane < EFS_META_LANES; lane++) {
+        int same = efs_raft_shard_group(efs_kv_lane_shard(f->ino, (uint8_t)lane)) == ig;
+        if (same && f->own_lane < 0)
+            f->own_lane = lane;
+        if (!same && f->other_lane < 0)
+            f->other_lane = lane;
+    }
+    CHECK(f->own_lane > 0 && f->other_lane > 0, "the inode has lanes in both groups");
+    gfix_lane_open(f, f->own_lane);
+    if (with_other)
+        gfix_lane_open(f, f->other_lane);
+}
+
+/* Capture, choose a txid whose coordinator is the inode's shard, build the entry. */
+static void gfix_capture(struct gfix *f, uint8_t kind, uint64_t size, uint64_t seq)
+{
+    struct efs_meta_row r;
+
+    CHECK(efs_meta_capture_lane_pins(f->kv, f->ino, coord_fn, &f->cc, &f->plan) == EFS_OK,
+          "capture");
+    CHECK(efs_meta_apply_get_inode(f->kv, f->ino, &r) == EFS_OK, "row");
+    memset(&f->g, 0, sizeof(f->g));
+    f->g.cmp = f->plan.cmp;
+    f->g.has_txn = f->plan.npins > 0;
+    if (f->g.has_txn) {
+        f->g.parts = f->plan.parts;
+        memset(&f->txid, 0, sizeof(f->txid));
+        for (int i = 1; i < 256; i++) {
+            f->txid.bytes[0] = (uint8_t)i;
+            f->txid.bytes[1] = (uint8_t)seq;
+            if (efs_txn_coordinator(&f->txid, &f->plan.parts) == f->shard)
+                break;
+        }
+        CHECK(efs_txn_coordinator(&f->txid, &f->plan.parts) == f->shard,
+              "a txid whose coordinator is the inode shard exists");
+        f->g.txid = f->txid;
+    }
+    memset(&f->t, 0, sizeof(f->t));
+    f->t.ino = f->ino;
+    f->t.inode_gen = r.generation;
+    f->t.expect_epoch = r.content_epoch;
+    f->t.expect_base_size = r.base_size;
+    f->t.size = size;
+    f->t.mtime_ns = T0 + 100 + seq;
+    f->t.kind = kind;
+    memcpy(f->t.q.id.client_uuid, f->uuid, sizeof(f->uuid));
+    f->t.q.id.session_epoch = 1;
+    f->t.q.id.seq = seq;
+}
+
+static void gfix_pin(struct gfix *f)
+{
+    for (uint32_t i = 0; i < f->plan.npins; i++) {
+        const struct efs_meta_mtime_image *im = &f->plan.pins[i];
+        int absent = im->expected_len == EFS_TXN_ABSENT;
+
+        CHECK(efs_txn_prepare_excl_value(f->kv, &f->txid, &f->plan.parts, im->key, im->klen,
+                  im->expected, im->expected_len, absent ? EFS_TXN_DEL : EFS_TXN_PUT,
+                  im->value, absent ? 0 : im->new_len) == EFS_OK, "pin prepared");
+    }
+}
+
+static void gfix_resolve(struct gfix *f, int decision)
+{
+    for (uint32_t i = 0; i < f->plan.parts.n; i++)
+        if (f->plan.parts.shard[i] != f->shard)
+            CHECK(efs_txn_resolve(f->kv, &f->txid, f->plan.parts.shard[i], decision) == EFS_OK,
+                  "pin resolved");
+}
+
+static void gfix_unchanged(struct gfix *f, const struct k121_seen *a, const char *why)
+{
+    struct k121_seen b;
+
+    k121_look(f->kv, &f->cc, f->ino, &b);
+    CHECK(b.rev == a->rev && b.epoch == a->epoch && b.size == a->size && !memcmp(&b.row, &a->row, sizeof(b.row)), why);
+}
+
+static int gfix_decision(struct gfix *f)
+{
+    int d = 0;
+
+    return efs_txn_decision_get(f->kv, f->shard, &f->txid, &d) == EFS_OK ? d : 0;
+}
+
+static void test_k121_guard(void)
+{
+    struct gfix f;
+    struct k121_seen a;
+    uint64_t e = 0, e2 = 0;
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
+    uint8_t buf[EFS_META_PIN_WIRE_MAX];
+    uint32_t n = 0;
+    struct efs_meta_pin_guard back;
+
+    /* 0 the guard of a truncate whose file has one lane (a one-chunk file) is 33 bytes (has_txn 1, digest 16, own_mask 8, one
+     * seq 8), the entry 86 + 33 = 119; tests/test_truncate_read_reuse.py stubs the packer at that size */
+    {
+        struct efs_kv *kv = efs_kv_mem_create();
+        struct coord_ctx cc;
+        struct efs_meta_pin_plan plan;
+        struct efs_meta_pin_guard g1;
+        efs_ino_t ino = 0;
+
+        memset(&cc, 0, sizeof(cc));
+        cc.kv = kv;
+        CHECK(kv && efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+        CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "k121one", &ino) == EFS_OK, "create");
+        pub(kv, ino, 0, cs, 0xE0, 0, T0 + 1, "one chunk");
+        CHECK(efs_meta_capture_lane_pins(kv, ino, coord_fn, &cc, &plan) == EFS_OK, "capture");
+        memset(&g1, 0, sizeof(g1));
+        g1.cmp = plan.cmp;
+        CHECK(plan.npins == 0 && plan.cmp.own_mask == 1 &&
+                  efs_meta_pin_guard_pack(&g1, buf, sizeof(buf), &n) == EFS_OK && n == 33,
+              "the guard of a one-chunk truncate is 33 bytes");
+        efs_kv_mem_free(kv);
+    }
+
+    /* 1 a match with no lane in the other group: one entry, no transaction */
+    gfix_make(&f, "k121g1", 0);
+    gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1);
+    CHECK(f.plan.npins == 0 && !f.g.has_txn && f.plan.cmp.own_mask != 0,
+          "no pin without a lane of the other group; own lanes are compared");
+    CHECK(efs_meta_pin_guard_pack(&f.g, buf, sizeof(buf), &n) == EFS_OK &&
+              n == 25u + 8u * (uint32_t)__builtin_popcountll(f.plan.cmp.own_mask), "the guard is 25 bytes and 8 per own lane");
+    CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e) == EFS_OK && e == 1,
+          "match commits");
+    CHECK(f.plan.parts.n == 1, "the plan's only participant is the inode shard");
+    efs_kv_mem_free(f.kv);
+
+    /* 2 a match with a pinned lane: pins refuse the writer until RESOLVE, then it succeeds */
+    gfix_make(&f, "k121g2", 1);
+    gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1);
+    CHECK(f.plan.npins == 1 && f.g.has_txn && f.plan.parts.n == 2,
+          "one pin, two participants");
+    CHECK(efs_meta_pin_guard_pack(&f.g, buf, sizeof(buf), &n) == EFS_OK &&
+              efs_meta_pin_guard_unpack(buf, n, &back) == EFS_OK && back.has_txn &&
+              !memcmp(back.txid.bytes, f.g.txid.bytes, EFS_TXN_ID_LEN) &&
+              back.parts.n == f.g.parts.n && !memcmp(back.cmp.digest, f.g.cmp.digest, sizeof(back.cmp.digest)) && back.cmp.own_mask == f.g.cmp.own_mask &&
+              !memcmp(back.cmp.own_seq, f.g.cmp.own_seq, sizeof(back.cmp.own_seq)),
+          "the guard's wire form round-trips");
+    CHECK(efs_meta_pin_guard_unpack(buf, n - 1, &back) == EFS_ERR_PROTO &&
+              efs_meta_pin_guard_unpack(buf, n + 0, &back) == EFS_OK, "a short guard is refused");
+    buf[n] = 0;
+    CHECK(efs_meta_pin_guard_unpack(buf, n + 1, &back) == EFS_ERR_PROTO,
+          "a guard with a trailing byte is refused (the length is exact)");
+    {
+        uint8_t big[EFS_META_PIN_WIRE_MAX + 8];
+
+        memcpy(big, buf, n);
+        big[1 + EFS_TXN_ID_LEN] = 0xff; /* a part count the array cannot hold: refused before it is read */
+        memset(big + n, 0, sizeof(big) - n);
+        memset(big + 1 + EFS_TXN_ID_LEN + 1, 0x5a, sizeof(big) - (1 + EFS_TXN_ID_LEN + 1));
+        CHECK(efs_meta_pin_guard_unpack(big, sizeof(big), &back) == EFS_ERR_PROTO &&
+                  back.cmp.own_mask == 0 && back.cmp.digest[0] == 0 && back.parts.shard[0] == 0,
+              "a part count over the maximum is refused before the shards are read (nothing was read into the guard)");
+    }
+    gfix_pin(&f);
+    CHECK(gfix_lane_publish(&f, f.other_lane) == EFS_ERR_BUSY,
+          "PIN: a pinned lane refuses a writer's publication");
+    k121_look(f.kv, &f.cc, f.ino, &a);
+    {
+        uint64_t b0 = efs_kv_mem_batches(f.kv);
+
+        CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e) == EFS_OK && e == 1,
+              "match commits");
+        /* ATOMICITY: the effect and its COMMIT decision are ONE batch; two batches would leave a
+         * decision-less effect (or an effect-less decision) when the second one fails. */
+        CHECK(efs_kv_mem_batches(f.kv) - b0 == 1, "the effect and the decision row are one batch");
+    }
+    CHECK(gfix_decision(&f) == EFS_TXN_COMMIT, "the COMMIT decision row came with the effect");
+    CHECK(gfix_lane_publish(&f, f.other_lane) == EFS_ERR_BUSY,
+          "the lane stays pinned until its RESOLVE");
+    gfix_resolve(&f, EFS_TXN_COMMIT);
+    CHECK(gfix_lane_publish(&f, f.other_lane) == EFS_OK,
+          "after the RESOLVE the publication succeeds");
+    /* 3 a decision applied twice is idempotent: the receipt answers, nothing moves */
+    {
+        struct efs_meta_row r1, r2;
+
+        CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &r1) == EFS_OK, "row");
+        CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e2) == EFS_OK && e2 == e,
+              "the same entry again is the recorded result");
+        CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &r2) == EFS_OK && !memcmp(&r1, &r2, sizeof(r1)),
+              "and changes nothing");
+        CHECK(gfix_decision(&f) == EFS_TXN_COMMIT, "the decision stays COMMIT");
+    }
+    /* 3b the same identity retried under a NEW transaction (a client retry, a new capture and pin):
+     * the receipt answers OK with no effect; the handler resolves every OK answer COMMIT, so the
+     * decision row is COMMIT too (the pins hold the lanes' own values: no row changes). */
+    {
+        struct efs_meta_row r1, r2;
+        struct efs_txid first = f.txid;
+        uint64_t e3 = 0, seq = f.t.q.id.seq;
+
+        gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, seq + 1);
+        f.t.q.id.seq = seq;
+        f.t.q.ack = 0;
+        CHECK(memcmp(f.txid.bytes, first.bytes, EFS_TXN_ID_LEN) != 0, "a new transaction");
+        gfix_pin(&f);
+        CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &r1) == EFS_OK, "row");
+        CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e3) == EFS_OK && e3 == e,
+              "the receipt answers the retried identity");
+        CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &r2) == EFS_OK && !memcmp(&r1, &r2, sizeof(r1)),
+              "with no effect");
+        CHECK(gfix_decision(&f) == EFS_TXN_COMMIT, "a receipt replay is decided COMMIT, as the handler resolves it");
+        gfix_resolve(&f, EFS_TXN_COMMIT);
+        CHECK(gfix_lane_publish(&f, f.other_lane) == EFS_OK, "nothing stays pinned");
+    }
+    efs_kv_mem_free(f.kv);
+
+    /* 4 each single mismatch aborts with no effect and an ABORT decision */
+    for (int what = 0; what < 7; what++) {
+        static const char *const why[] = {"inode row bytes", "own-group lane seq",
+                                          "active_lanes", "session fenced",
+                                          "transaction already ABORT", "no pin: row bytes",
+                                          "no pin: a same-size rewrite moves an own lane seq (only the compare refuses it)"};
+        static const char *const nm[] = {"k121m0", "k121m1", "k121m2", "k121m3", "k121m4", "k121m5", "k121m6"};
+        int rc;
+
+        gfix_make(&f, nm[what], what < 5);
+        gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1);
+        gfix_pin(&f);
+        k121_look(f.kv, &f.cc, f.ino, &a);
+        if (what == 0 || what == 5) {
+            uint64_t ex = 0;
+            CHECK(lazy_trunc(f.kv, f.ino, EFS_META_TRUNCATE_EXTEND, 300 * cs, 1, 0, &ex) == EFS_OK, "row moves");
+        }
+        else if (what == 1 || what == 6)
+            CHECK(gfix_lane_publish(&f, f.own_lane) == EFS_OK, "an own-group lane publishes");
+        else if (what == 2) {
+            int extra = 5;
+            while (extra == f.own_lane || extra == f.other_lane)
+                extra++;
+            CHECK(efs_meta_apply_activate_lanes(f.kv, f.ino, 1ULL << extra) == EFS_OK, "a lane activates");
+        } else if (what == 3)
+            CHECK(efs_session_fence_local(f.kv, f.shard, f.uuid, 2) == EFS_OK, "session fenced");
+        else
+            CHECK(efs_txn_decide_parts(f.kv, f.shard, &f.txid, &f.plan.parts, EFS_TXN_ABORT) == EFS_OK,
+                  "recovery decided ABORT first");
+        k121_look(f.kv, &f.cc, f.ino, &a);
+        rc = efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e);
+        CHECK(what == 3 ? rc == EFS_ERR_FENCED : rc == EFS_ERR_STALE, why[what]);
+        gfix_unchanged(&f, &a, "no effect on the file");
+        if (f.g.has_txn) {
+            CHECK(gfix_decision(&f) == EFS_TXN_ABORT, "the entry decided ABORT");
+            gfix_resolve(&f, EFS_TXN_ABORT);
+            CHECK(gfix_lane_publish(&f, f.other_lane) == EFS_OK, "the pin is gone after the ABORT RESOLVE");
+            CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e2) == EFS_ERR_STALE,
+                  "a late copy of the entry changes nothing either");
+        }
+        efs_kv_mem_free(f.kv);
+    }
+}
+
+/* K121 residual window, the APPLY half (the handler half, one read of the state the entry
+ * compares, is tests/test_k121_late_entry.py with its three hold points). The entry is built from
+ * ONE capture and the caller's tuple is checked on it; before the entry commits a newer
+ * acknowledged publication lands on a lane. Two cases, by the lane's Raft group:
+ *   own group: the entry's apply compares the lane `seq` and refuses (STALE, no effect);
+ *   other group: the apply cannot see it, so the capture is pinned first: a publication that
+ *   landed after the capture makes the pin's exact-value PREPARE refuse (STALE), and one that
+ *   comes after the pin is refused until the RESOLVE. Either way the newer publication stands. */
+/* The capture itself: a transaction that decides while the capture reads moves it (BUSY, never a
+ * stale image); and an apply reads only its own group's keys (a guard naming another group's lane
+ * is refused, a part count the array cannot hold is refused before it is read). */
+struct flip_ctx {
+    struct efs_kv *kv;
+    int asks, flip_at; /* answers before ask number flip_at are "undecided", the rest "committed" */
+};
+
+static int flip_coord(void *user, const struct efs_txid *t, uint32_t shard, int *dec)
+{
+    struct flip_ctx *c = user;
+
+    (void)t;
+    (void)shard;
+    *dec = c->asks++ < c->flip_at ? EFS_TXN_UNDECIDED : EFS_TXN_COMMIT;
+    return EFS_OK;
+}
+
+static void test_k121_guard_edges(void)
+{
+    struct gfix f;
+    struct flip_ctx fc;
+    struct efs_meta_pin_plan plan;
+    struct efs_meta_pin_cmp bad;
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
+
+    /* R6: a lane pinned by an undecided transaction is read as before; the transaction decides
+     * before the capture ends, so the recheck refuses the capture */
+    gfix_make(&f, "k121e1", 1);
+    gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1);
+    gfix_pin(&f);
+    CHECK(efs_meta_capture_lane_pins(f.kv, f.ino, coord_fn, &f.cc, &plan) == EFS_OK,
+          "an undecided pin reads as before: the capture succeeds");
+    /* count the asks of a capture that stays undecided; the transaction then decides at the LAST
+     * of them, the recheck's, after every read is done */
+    fc.kv = f.kv;
+    fc.asks = 0;
+    fc.flip_at = 1 << 20;
+    CHECK(efs_meta_capture_lane_pins(f.kv, f.ino, flip_coord, &fc, &plan) == EFS_OK && fc.asks >= 2,
+          "the read asked, and the recheck asked again");
+    fc.flip_at = fc.asks - 1;
+    fc.asks = 0;
+    CHECK(efs_meta_capture_lane_pins(f.kv, f.ino, flip_coord, &fc, &plan) == EFS_ERR_BUSY,
+          "a transaction that decided under the capture moves it (BUSY)");
+    gfix_resolve(&f, EFS_TXN_ABORT);
+
+    /* K136: the compare reads the lanes the mask names, so the mask may name only the inode group's */
+    bad = f.plan.cmp;
+    bad.own_mask |= 1ULL << f.other_lane;
+    bad.own_seq[f.other_lane] = 1;
+    CHECK(efs_meta_pin_compare(f.kv, f.ino, &bad) == EFS_ERR_INVAL,
+          "an own_mask naming a lane of the other group is refused, not read");
+    CHECK(efs_meta_pin_compare(f.kv, f.ino, &f.plan.cmp) == EFS_OK, "the genuine capture still matches");
+    efs_kv_mem_free(f.kv);
+}
+
 static void test_k121_window_open(void)
 {
-    struct efs_kv *kv = efs_kv_mem_create();
-    struct coord_ctx cc;
-    struct k121_seen at_proposal;
+    struct gfix f;
+    struct k121_seen a;
     struct efs_meta_stat st;
-    efs_ino_t ino = 0;
     uint64_t e = 0;
     const uint64_t cs = EFS_MIN_CHUNK_SIZE;
 
-    CHECK(kv != NULL, "kv");
-    memset(&cc, 0, sizeof(cc));
-    cc.kv = kv;
-    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
-    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644,
-                                     "k121w", &ino) == EFS_OK, "create");
-    for (uint32_t ci = 0; ci < 4; ci++)
-        pub(kv, ino, ci * 64, (ci * 64 + 1) * cs, 0xE0 + ci, 0, T0 + 1, "fill");
-    k121_look(kv, &cc, ino, &at_proposal);
-    CHECK(k121_precond(kv, &cc, ino, 7, 1, 0, &at_proposal) == EFS_OK,
-          "the leader's check passes: the entry is proposed");
-    /* later, before the entry commits: a newer acknowledged publication on a
-     * lane that is not the inode's own shard (activated by its own entry in
-     * the inode group, published lane-locally in the lane's group) */
-    {
-        struct efs_meta_pub p;
-        struct efs_meta_chunk ch;
-        struct efs_meta_row r;
+    /* own-group lane moves after the capture: the apply refuses */
+    gfix_make(&f, "k121w1", 1);
+    gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1);
+    gfix_pin(&f);
+    CHECK(gfix_lane_publish(&f, f.own_lane) == EFS_OK, "a newer publication on an own-group lane");
+    k121_look(f.kv, &f.cc, f.ino, &a);
+    CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e) == EFS_ERR_STALE,
+          "the apply refuses an entry decided before the newer publication");
+    gfix_unchanged(&f, &a, "and the newer publication stands, nothing was cut");
+    gfix_resolve(&f, EFS_TXN_ABORT);
+    efs_kv_mem_free(f.kv);
 
-        CHECK(efs_meta_apply_activate_lanes(kv, ino, 1ULL << 1) == EFS_OK, "activate lane 1");
-        k121_look(kv, &cc, ino, &at_proposal);   /* the proposal is decided after the activation */
-        CHECK(k121_precond(kv, &cc, ino, 7, 1, 0, &at_proposal) == EFS_OK, "check passes");
-        CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK, "row");
-        CHECK(efs_meta_apply_bootstrap_lane(kv, ino, r.generation, 1, r.content_epoch) == EFS_OK,
-              "bootstrap lane 1");
-        fill_ch(&ch);
-        memset(&p, 0, sizeof(p));
-        p.ino = ino;
-        p.chunk_index = 1;
-        p.new_size = 257 * cs;
-        p.candidate_gen = 0xF1;
-        p.coding_profile_id = EFS_META_PROFILE_K2F1;
-        p.content_epoch = r.content_epoch;
-        p.now = T0 + 5;
-        p.ch = ch;
-        p.lane_local = 1;
-        p.inode_gen = r.generation;
-        p.mtime_gen = r.mtime_gen;
-        CHECK(efs_meta_apply_publish(kv, &p) == EFS_OK, "newer lane-local publication");
+    /* other-group lane moves after the capture, before the pin: the pin refuses */
+    gfix_make(&f, "k121w2", 1);
+    gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1);
+    CHECK(gfix_lane_publish(&f, f.other_lane) == EFS_OK, "a newer publication on the other group's lane");
+    for (uint32_t i = 0; i < f.plan.npins; i++) {
+        const struct efs_meta_mtime_image *im = &f.plan.pins[i];
+        CHECK(efs_txn_prepare_excl_value(f.kv, &f.txid, &f.plan.parts, im->key, im->klen,
+                  im->expected, im->expected_len, EFS_TXN_PUT, im->value, im->new_len) == EFS_ERR_STALE,
+              "the pin's exact-value PREPARE refuses a lane that moved");
     }
-    CHECK(efs_meta_apply_getattr(kv, ino, coord_fn, &cc, &st) == EFS_OK && st.size == 257 * cs,
-          "the newer publication is visible");
-    /* the entry applies now, with the row it was proposed from */
-    CHECK(k114_trunc(kv, ino, 7, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1, 0,
-                     &at_proposal.row, &e) == EFS_ERR_STALE,
-          "WINDOW: the apply should refuse an entry decided before the newer publication");
-    CHECK(efs_meta_apply_getattr(kv, ino, coord_fn, &cc, &st) == EFS_OK && st.size == 257 * cs,
-          "WINDOW: the newer publication should still stand");
-    efs_kv_mem_free(kv);
+    CHECK(efs_meta_apply_getattr(f.kv, f.ino, coord_fn, &f.cc, &st) == EFS_OK && st.size > 64 * cs + 100,
+          "the newer publication is visible and was not cut");
+    efs_kv_mem_free(f.kv);
+}
+
+/* K121 stage 4 (UNLINK): a file whose dentry, parent and inode row share one group, with lanes in both. */
+static void gfix_make_u(struct gfix *f, const char *name, int with_other)
+{
+    uint32_t psh = efs_kv_inode_shard(EFS_ROOT_INO), dsh = efs_kv_dentry_shard(EFS_ROOT_INO, name, EFS_META_LAYOUT_LOCAL);
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
+    uint8_t ig;
+    int tries;
+
+    memset(f, 0, sizeof(*f));
+    f->kv = efs_kv_mem_create();
+    f->cc.kv = f->kv;
+    CHECK(f->kv && efs_meta_apply_init(f->kv, T0) == EFS_OK, "init");
+    for (tries = 0; tries < 64; tries++) {
+        char pad[32];
+        efs_ino_t spare;
+
+        CHECK(efs_meta_apply_create_file(f->kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, name, &f->ino) == EFS_OK, "create");
+        if (efs_raft_shard_group(efs_kv_inode_shard(f->ino)) == efs_raft_shard_group(dsh) &&
+            efs_raft_shard_group(psh) == efs_raft_shard_group(dsh))
+            break;
+        CHECK(efs_meta_apply_unlink(f->kv, EFS_ROOT_INO, name, T0 + 1) == EFS_OK, "remove the misplaced file");
+        snprintf(pad, sizeof(pad), "pad%d", tries);
+        CHECK(efs_meta_apply_create_file(f->kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, pad, &spare) == EFS_OK, "pad");
+    }
+    CHECK(tries < 64, "an inode in the dentry's group exists");
+    for (uint32_t ci = 0; ci < 4; ci++)
+        pub(f->kv, f->ino, ci * 64, (ci * 64 + 1) * cs, 0xE0 + ci, 0, T0 + 1, "fill lane 0");
+    f->shard = efs_kv_inode_shard(f->ino);
+    f->uuid[15] = 7;
+    CHECK(efs_session_establish(f->kv, f->shard, f->uuid, 1) == EFS_OK, "establish");
+    ig = efs_raft_shard_group(f->shard);
+    f->own_lane = f->other_lane = -1;
+    for (int lane = 1; lane < EFS_META_LANES; lane++) {
+        int same = efs_raft_shard_group(efs_kv_lane_shard(f->ino, (uint8_t)lane)) == ig;
+        if (same && f->own_lane < 0)
+            f->own_lane = lane;
+        if (!same && f->other_lane < 0)
+            f->other_lane = lane;
+    }
+    CHECK(f->own_lane > 0 && f->other_lane > 0, "the inode has lanes in both groups");
+    gfix_lane_open(f, f->own_lane);
+    if (with_other)
+        gfix_lane_open(f, f->other_lane);
+}
+
+static void gfix_capture_u(struct gfix *f, uint64_t seq)
+{
+    CHECK(efs_meta_capture_lane_pins(f->kv, f->ino, coord_fn, &f->cc, &f->plan) == EFS_OK, "capture");
+    memset(&f->g, 0, sizeof(f->g));
+    f->g.cmp = f->plan.cmp;
+    f->g.has_txn = f->plan.npins > 0;
+    if (f->g.has_txn) {
+        f->g.parts = f->plan.parts;
+        memset(&f->txid, 0, sizeof(f->txid));
+        for (int i = 1; i < 256; i++) {
+            f->txid.bytes[0] = (uint8_t)i;
+            f->txid.bytes[1] = (uint8_t)seq;
+            if (efs_txn_coordinator(&f->txid, &f->plan.parts) == f->shard)
+                break;
+        }
+        CHECK(efs_txn_coordinator(&f->txid, &f->plan.parts) == f->shard, "a txid with the inode shard as coordinator");
+        f->g.txid = f->txid;
+    }
+}
+
+static int gfix_alive(struct gfix *f, const char *name)
+{
+    struct efs_meta_dentry d;
+
+    return efs_meta_apply_lookup(f->kv, EFS_ROOT_INO, name, &d) == EFS_OK;
+}
+
+static void test_k121_unlink_guard(void)
+{
+    struct gfix f;
+    struct efs_opid_req q;
+    uint64_t ex = 0;
+
+    memset(&q, 0, sizeof(q));
+    /* 1 no lane in the other group: one entry, compare only, no transaction */
+    gfix_make_u(&f, "k121u1", 0);
+    gfix_capture_u(&f, 1);
+    CHECK(f.plan.npins == 0 && !f.g.has_txn, "no pin, no transaction");
+    CHECK(efs_meta_apply_unlink_guarded(f.kv, EFS_ROOT_INO, "k121u1", T0 + 9, NULL, f.ino, &f.g) == EFS_OK &&
+              !gfix_alive(&f, "k121u1"), "a match unlinks");
+    efs_kv_mem_free(f.kv);
+
+    /* 2 with a pin: the writer is refused until RESOLVE; the COMMIT decision row comes with the unlink; a replay is OK */
+    gfix_make_u(&f, "k121u2", 1);
+    gfix_capture_u(&f, 1);
+    CHECK(f.plan.npins == 1 && f.g.has_txn, "one pin");
+    gfix_pin(&f);
+    CHECK(gfix_lane_publish(&f, f.other_lane) == EFS_ERR_BUSY, "PIN: a pinned lane refuses a publication");
+    memcpy(q.id.client_uuid, f.uuid, sizeof(f.uuid));
+    q.id.session_epoch = 1;
+    q.id.seq = 1;
+    CHECK(efs_meta_apply_unlink_guarded(f.kv, EFS_ROOT_INO, "k121u2", T0 + 9, &q, f.ino, &f.g) == EFS_OK &&
+              !gfix_alive(&f, "k121u2"), "a match unlinks");
+    CHECK(gfix_decision(&f) == EFS_TXN_COMMIT, "the COMMIT decision row came with the unlink");
+    CHECK(efs_meta_apply_unlink_guarded(f.kv, EFS_ROOT_INO, "k121u2", T0 + 9, &q, f.ino, &f.g) == EFS_OK &&
+              gfix_decision(&f) == EFS_TXN_COMMIT, "the same entry again: the receipt answers, the decision stays COMMIT");
+    gfix_resolve(&f, EFS_TXN_COMMIT);
+    /* the same identity retried under a NEW transaction: the receipt answers OK with no effect, and
+     * the decision is COMMIT because the handler resolves every OK answer COMMIT */
+    for (int i = 1; i < 256; i++) {
+        f.txid.bytes[0] = (uint8_t)i;
+        f.txid.bytes[1] = 9;
+        if (efs_txn_coordinator(&f.txid, &f.plan.parts) == f.shard)
+            break;
+    }
+    f.g.txid = f.txid;
+    gfix_pin(&f);
+    CHECK(efs_meta_apply_unlink_guarded(f.kv, EFS_ROOT_INO, "k121u2", T0 + 9, &q, f.ino, &f.g) == EFS_OK &&
+              gfix_decision(&f) == EFS_TXN_COMMIT, "a receipt replay under a new transaction is decided COMMIT");
+    gfix_resolve(&f, EFS_TXN_COMMIT);
+    efs_kv_mem_free(f.kv);
+
+    /* 3 each single mismatch: no effect, ABORT decision, the file intact, a late copy changes nothing */
+    for (int what = 0; what < 8; what++) {
+        static const char *const why[] = {"inode row bytes", "own-group lane seq", "the name points elsewhere",
+                                          "transaction already ABORT", "no pin: lane seq",
+                                          "the name is another file's, the guard still matches the victim",
+                                          "a hard link landed after the capture, with a pin (was INVAL, which the handler passed to the caller)",
+                                          "a hard link landed after the capture, no pin"};
+        static const char *const nm[] = {"k121v0", "k121v1", "k121v2", "k121v3", "k121v4", "k121v5", "k121v6", "k121v7"};
+        struct k121_seen a;
+        int rc;
+
+        gfix_make_u(&f, nm[what], what != 4 && what != 7);
+        gfix_capture_u(&f, 1);
+        if (f.g.has_txn)
+            gfix_pin(&f);
+        if (what == 0)
+            CHECK(lazy_trunc(f.kv, f.ino, EFS_META_TRUNCATE_EXTEND, 300 * EFS_MIN_CHUNK_SIZE, 1, 0, &ex) == EFS_OK, "row moves");
+        else if (what == 1 || what == 4)
+            CHECK(gfix_lane_publish(&f, f.own_lane) == EFS_OK, "an own-group lane publishes");
+        else if (what == 2) {
+            efs_ino_t other;
+            CHECK(efs_meta_apply_unlink(f.kv, EFS_ROOT_INO, nm[what], T0 + 8) == EFS_OK &&
+                      efs_meta_apply_create_file(f.kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, nm[what], &other) == EFS_OK,
+                  "the name is re-created: another inode");
+        } else if (what == 6 || what == 7) {
+            CHECK(efs_meta_apply_link(f.kv, EFS_ROOT_INO, nm[what], EFS_ROOT_INO, "k121lnk", T0 + 8) == EFS_OK, "a link lands: nlink 2");
+        } else if (what == 5) {
+            efs_ino_t other;
+
+            /* the entry is asked to unlink another file's name with this victim's guard (everything the guard
+             * compares still matches): only the dentry check tells it that the name is not the victim */
+            CHECK(efs_meta_apply_create_file(f.kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "k121v5o", &other) == EFS_OK, "another file");
+        } else
+            CHECK(efs_txn_decide_parts(f.kv, f.shard, &f.txid, &f.plan.parts, EFS_TXN_ABORT) == EFS_OK, "recovery decided ABORT");
+        if (what != 2)
+            k121_look(f.kv, &f.cc, f.ino, &a);
+        rc = efs_meta_apply_unlink_guarded(f.kv, EFS_ROOT_INO, what == 5 ? "k121v5o" : nm[what], T0 + 9, NULL, f.ino, &f.g);
+        CHECK(rc == EFS_ERR_STALE, why[what]);
+        CHECK(gfix_alive(&f, what == 5 ? "k121v5o" : nm[what]), "the name is still there");
+        if (what != 2)
+            gfix_unchanged(&f, &a, "no effect on the file");
+        if (what == 5)
+            CHECK(gfix_alive(&f, nm[what]), "the victim is untouched");
+        if (f.g.has_txn) {
+            CHECK(gfix_decision(&f) == EFS_TXN_ABORT, "the entry decided ABORT");
+            gfix_resolve(&f, EFS_TXN_ABORT);
+            CHECK(efs_meta_apply_unlink_guarded(f.kv, EFS_ROOT_INO, nm[what], T0 + 9, NULL, f.ino, &f.g) == EFS_ERR_STALE &&
+                      gfix_alive(&f, nm[what]), "a late copy of the entry changes nothing either");
+        }
+        efs_kv_mem_free(f.kv);
+    }
+
+    /* 4 the guarded DECIDE (transaction path): compare, then the verdict; reads only the inode's group */
+    for (int what = 0; what < 4; what++) {
+        static const char *const nm[] = {"k121d0", "k121d1", "k121d2", "k121d3"};
+        int rc;
+
+        gfix_make_u(&f, nm[what], 1);
+        gfix_capture_u(&f, 1);
+        gfix_pin(&f);
+        if (what == 1)
+            CHECK(gfix_lane_publish(&f, f.own_lane) == EFS_OK, "an own-group lane publishes");
+        else if (what == 2)
+            CHECK(lazy_trunc(f.kv, f.ino, EFS_META_TRUNCATE_EXTEND, 300 * EFS_MIN_CHUNK_SIZE, 1, 0, &ex) == EFS_OK, "row moves");
+        else if (what == 3)
+            CHECK(efs_txn_decide_parts(f.kv, f.shard, &f.txid, &f.plan.parts, EFS_TXN_ABORT) == EFS_OK, "recovery ABORT first");
+        rc = efs_meta_apply_decide_guarded(f.kv, f.ino, &f.g);
+        if (what == 0) {
+            CHECK(rc == EFS_OK && gfix_decision(&f) == EFS_TXN_COMMIT, "a match decides COMMIT");
+            CHECK(efs_meta_apply_decide_guarded(f.kv, f.ino, &f.g) == EFS_OK, "the same decision again is OK");
+        } else if (what == 3) {
+            CHECK(rc == EFS_ERR_PROTO && gfix_decision(&f) == EFS_TXN_ABORT, "an earlier ABORT stands (PROTO)");
+        } else {
+            CHECK(rc == EFS_ERR_STALE && gfix_decision(&f) == EFS_TXN_ABORT, "a moved victim decides ABORT");
+            CHECK(efs_meta_apply_decide_guarded(f.kv, f.ino, &f.g) == EFS_ERR_PROTO, "a late copy cannot commit it");
+        }
+        gfix_resolve(&f, what == 0 ? EFS_TXN_COMMIT : EFS_TXN_ABORT);
+        efs_kv_mem_free(f.kv);
+    }
+
+    /* 5 groups that differ: the entry cannot read both, so it is refused before the read that would
+     * cross (INVAL when the parent's group differs from the inode's: the handler never builds that entry; STALE when the
+     * directory's layout moved after the capture: a split began or finished, the handler captures again), even though the capture would match; the transaction path (guarded DECIDE) is the one for these.
+     * what 0: hashed directory, the name's dentry and the inode placed with it in another group than the parent's
+     * row; what 1: a file made in a local directory whose dentry migrated to a hashed shard of the other group */
+    for (int what = 0; what < 3; what++) {
+        struct efs_kv *kv = efs_kv_mem_create();
+        struct coord_ctx cc;
+        struct efs_meta_pin_plan plan;
+        struct efs_meta_pin_guard g;
+        struct efs_meta_dentry d;
+        efs_ino_t ino = 0, foo = 0;
+        char nm[32] = "";
+        int i;
+
+        memset(&cc, 0, sizeof(cc));
+        cc.kv = kv;
+        CHECK(kv && efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+        for (i = 0; i < 4096; i++) {
+            snprintf(nm, sizeof(nm), "n%d", i);
+            if (efs_raft_shard_group(efs_kv_dentry_shard(EFS_ROOT_INO, nm, EFS_META_LAYOUT_HASHED)) !=
+                efs_raft_shard_group(efs_kv_inode_shard(EFS_ROOT_INO)))
+                break;
+        }
+        CHECK(i < 4096, "a name whose hashed dentry is in the other group than the parent exists");
+        if (what >= 1)
+            CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, nm, &ino) == EFS_OK, "create");
+        else
+            CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "foo", &foo) == EFS_OK, "foo");
+        CHECK(efs_meta_dir_begin_split(kv, EFS_ROOT_INO) == EFS_OK, "split");
+        if (what != 2) { /* what 2: the split began and the capture is older: the directory is SPLITTING at the apply */
+            while (efs_meta_dir_migrate_one(kv, EFS_ROOT_INO) == EFS_OK)
+                ;
+            CHECK(efs_meta_dir_finish_hashed(kv, EFS_ROOT_INO) == EFS_OK, "HASHED");
+        }
+        if (what == 0)
+            CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, nm, &ino) == EFS_OK, "create");
+        CHECK(efs_meta_capture_lane_pins(kv, ino, coord_fn, &cc, &plan) == EFS_OK, "capture");
+        memset(&g, 0, sizeof(g));
+        g.cmp = plan.cmp;
+        CHECK(efs_meta_apply_unlink_guarded(kv, EFS_ROOT_INO, nm, T0 + 9, NULL, ino, &g) == (what ? EFS_ERR_STALE : EFS_ERR_INVAL),
+              what == 2 ? "STALE: the directory is SPLITTING, its hashed dentry shard is in another group" :
+              what == 1 ? "STALE: the dentry is in another group than the inode" :
+                          "INVAL: the parent is in another group than the inode");
+        CHECK(efs_meta_apply_lookup(kv, EFS_ROOT_INO, nm, &d) == EFS_OK, "the name is still there");
+        efs_kv_mem_free(kv);
+    }
 }
 
 /* D25 step 4: the truncate sweep, SWEEP_DONE and RETIRE. */
@@ -7985,10 +8594,10 @@ int main(int argc, char **argv)
     RUN(test_k121_truncate_precond);
     RUN(test_k121_session_at_apply);
     RUN(test_k121_publication_bumps_seq);
-    if (g_argc == 2 && !strcmp(g_argv[1], "test_k121_window_open")) {
-        g_used[1] = 1;
-        test_k121_window_open();
-    }
+    RUN(test_k121_guard);
+    RUN(test_k121_guard_edges);
+    RUN(test_k121_window_open);
+    RUN(test_k121_unlink_guard);
     if (g_argc == 2 && !strcmp(g_argv[1], "test_k121_append_completion_open")) {
         g_used[1] = 1;
         test_k121_append_completion_open();

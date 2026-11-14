@@ -168,7 +168,7 @@ State: the KV rows it writes, under the writer scope `host_apply` holds (`h->mu`
 
 Entry points: none public.
 
-Functions: `apply_mkfs_cmd` `apply_salt_cmd` `apply_members_cmd` `apply_create_cmd` `apply_unlink_cmd` `apply_rmdir_cmd` `apply_setattr_cmd` `apply_xattr_cmd` `apply_utimens_cmd` `apply_truncate_lazy_cmd` `apply_activate_lane_cmd` `apply_bootstrap_lane_cmd` `apply_append_atomic_cmd` `apply_append_catchup_cmd` `host_dir_migrate_local` `apply_dir_cmd`
+Functions: `apply_mkfs_cmd` `apply_salt_cmd` `apply_members_cmd` `apply_create_cmd` `apply_unlink_cmd` `apply_unlink_guard_cmd` `apply_decide_guard_cmd` `apply_rmdir_cmd` `apply_setattr_cmd` `apply_xattr_cmd` `apply_utimens_cmd` `apply_truncate_lazy_cmd` `apply_activate_lane_cmd` `apply_bootstrap_lane_cmd` `apply_append_atomic_cmd` `apply_append_catchup_cmd` `host_dir_migrate_local` `apply_dir_cmd`
 
 Logs: `raft-host` lines from `apply_mkfs_cmd`, `apply_salt_cmd`, `apply_members_cmd`, `apply_create_cmd`, `apply_unlink_cmd`, `apply_rmdir_cmd` and 8 more
 
@@ -238,7 +238,7 @@ State: `host_command_capture` (thread-local pointer to the active `struct host_c
 
 Entry points: none public. In file: `host_txn_commit`, `host_txn_batch_submit`, `host_prep` (every multi-shard handler).
 
-Functions: `host_txn_coord` `host_txn_read_coord` `host_parts_add` `host_pver_guard_chain` `host_command_cohort_flush` `host_command_cohort_add` `host_command_cohort_begin` `host_command_cohort_end` `host_txn_fault_barrier` `host_decide_lost_fault` `host_txn_batch_init` `host_txn_batch_drop` `host_txn_batch_submit` `host_txn_batch_close` `host_txn_batch_add` `host_txn_batch_flush` `host_txn_commit` `host_prep` `host_prep_async` `host_prep_raw_pack` `host_prep_raw` `host_prep_value` `host_alloc_capture` `host_prep_alloc_value` `host_mkdir_alloc_reserve` `host_prep_ino_delta` `host_prep_dseq_bump` `host_has_opid` `host_prep_opid` `host_prep_lane_stamp` `host_drop_parts` `host_resize_decide` `host_resize_resolve` `host_mtime_prepare` `host_mtime_decide` `host_mtime_resolve`
+Functions: `host_txn_coord` `host_txn_read_coord` `host_parts_add` `host_pver_guard_chain` `host_command_cohort_flush` `host_command_cohort_add` `host_command_cohort_begin` `host_command_cohort_end` `host_txn_fault_barrier` `host_decide_lost_fault` `host_txn_batch_init` `host_txn_batch_drop` `host_txn_batch_submit` `host_txn_batch_close` `host_txn_batch_add` `host_txn_batch_flush` `host_fault_dup_entry` `host_fault_hold_file` `host_txn_commit_ex` `host_txn_commit` `host_prep` `host_prep_async` `host_prep_raw_pack` `host_prep_raw` `host_prep_value` `host_alloc_capture` `host_prep_alloc_value` `host_mkdir_alloc_reserve` `host_prep_ino_delta` `host_prep_dseq_bump` `host_has_opid` `host_prep_opid` `host_prep_lane_stamp` `host_drop_parts` `host_resize_decide` `host_resize_resolve` `host_resize_resolve_at` `host_mtime_prepare` `host_mtime_decide` `host_mtime_resolve`
 
 Logs: `raft-host` lines from `host_decide_lost_fault`, `host_txn_commit`, `host_drop_parts`, `host_resize_decide`
 
@@ -266,7 +266,7 @@ State: no file-scope state of its own; per-call structs only. Proposals go throu
 
 Entry points: `server_raft_host_create` `server_raft_host_create_retained` `server_raft_host_mkdir` `server_raft_host_rmdir` `server_raft_host_unlink` `server_raft_host_setattr` `server_raft_host_xattr` `server_raft_host_link` `server_raft_host_rename_at` In file: `host_create`, `host_unlink_txn`, `host_truncate_lazy`, `host_utimens` (called across handlers).
 
-Functions: `host_hashed_create_txn` `host_opid_replay` `host_opid_reply_ino` `host_test_dir_serve_read` `host_create_ex` `host_create` `server_raft_host_create` `host_retained_create_forward` `host_retained_create_proof` `server_raft_host_create_retained` `host_namespace_capacity` `host_regular_mtime` `host_dent_drop_prep` `host_namespace_leader_hint` `server_raft_host_mkdir` `host_test_rmdir_busy` `host_victim_check` `server_raft_host_rmdir` `host_unlink_txn` `server_raft_host_unlink` `host_utimens` `host_truncate_lazy` `server_raft_host_setattr` `server_raft_host_xattr` `server_raft_host_link` `server_raft_host_rename_at`
+Functions: `host_hashed_create_txn` `host_opid_replay` `host_opid_reply_ino` `host_test_dir_serve_read` `host_create_ex` `host_create` `server_raft_host_create` `host_retained_create_forward` `host_retained_create_proof` `server_raft_host_create_retained` `host_namespace_capacity` `host_regular_mtime` `host_dent_drop_prep` `host_namespace_leader_hint` `server_raft_host_mkdir` `host_test_rmdir_busy` `host_victim_check` `host_ug_free` `host_ug_capture` `host_ug_txid` `host_ug_pin` `host_ug_pack` `server_raft_host_rmdir` `host_unlink_txn` `server_raft_host_unlink` `host_utimens` `host_truncate_lazy` `server_raft_host_setattr` `server_raft_host_xattr` `server_raft_host_link` `server_raft_host_rename_at` `host_fault_mark` `host_unlink_impl`
 
 Logs: `namespace-prof` (server_raft_host_mkdir); `raft-host` lines from `host_opid_reply_ino`, `host_test_dir_serve_read`, `host_create_ex`, `host_namespace_capacity`, `server_raft_host_mkdir`, `host_test_rmdir_busy` and 4 more
 

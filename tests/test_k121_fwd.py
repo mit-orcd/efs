@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K121 round 3 (fails by design, NOT_WIRED until the forwarded-entry hole is closed; see docs/status/2026-11/k121-late-truncate-20261111.md).
+"""K121 forwarded-entry hole, closed by the guard (stage 3; it failed 3 of 3 before, see docs/status/2026-11/k121-late-truncate-20261111.md). Wired: exit 0 on RESULT B.
 Review probe: the K121 check runs on a NON-leader member, which then forwards the entry to the leader.
 Leaders on node 3; the truncate is held on node 3 before dispatch; leaders move to node 2; the held request is released:
 node 3 (now a follower) runs the check (state unchanged: passes) and forwards the TRUNCATE entry to node 2, where the
@@ -89,6 +89,7 @@ def main():
         got = (m2.path / 'd' / 'f').read_bytes()
         applied = re.findall(r'applied truncate-lazy[^\n]*', c.last_run(2) + c.last_run(3))
         print(f'apply lines: {applied[-2:]}', flush=True)
+        k.assert_replicas_identical(c)   # K136: the guarded applies read pins and decision rows of their own group only
         res = 'B' if got == want else 'A'
         print(f'after the forwarded entry was released: size {len(got)}, bytes equal: {got == want}', flush=True)
         print(f'K121 forwarded truncate: RESULT {res} ' + ('(late copy refused, overwrite stands)' if res == 'B' else '(acknowledged overwrite CUT by a truncate whose caller got an error)'), flush=True)

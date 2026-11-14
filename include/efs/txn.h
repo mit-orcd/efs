@@ -292,6 +292,19 @@ int efs_txn_decide_parts(struct efs_kv *kv, uint32_t coord_shard,
                          const struct efs_txn_parts *parts, int decision);
 int efs_txn_decide(struct efs_kv *kv, uint32_t coord_shard,
                    const struct efs_txid *t, int decision);
+/* K121 stage 2: the decision record of t as ONE KV item, so that a state-machine
+ * entry which is itself the decision writes it in the same batch as its effect
+ * (the transaction's COMMIT is then exactly "that entry applied"). `key` holds
+ * KV key bytes and `val` EFS_TXN_DECISION_LIVE_MAX bytes of caller storage. OK:
+ * *present = 0 and *it is the item to write, or *present = EFS_TXN_COMMIT or
+ * EFS_TXN_ABORT (the verdict already recorded, no item: the caller compares it
+ * with what it wants; efs_txn_decide_parts answers PROTO for a different one).
+ * STALE: the verdict was reclaimed and is never minted again. */
+int efs_txn_decision_item(struct efs_kv *kv, uint32_t coord_shard,
+                          const struct efs_txid *t,
+                          const struct efs_txn_parts *parts, int decision,
+                          struct efs_kv_item *it, uint8_t *key, uint8_t *val,
+                          int *present);
 /* The verdict of a live or retired record; NOT_FOUND when undecided;
  * STALE when unknown (retired and reclaimed). */
 int efs_txn_decision_get(struct efs_kv *kv, uint32_t coord_shard,

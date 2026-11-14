@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""K121 guard: mutants of the decision entry and its host path, each of which a named test must kill.
+
+Run inside a source tree that builds (Linux): `python3 scripts/evidence/k121/guard_mutants.py [--only NAME] [--daemon]`.
+Each mutant edits one source file, rebuilds what its test needs, runs the named test and expects it to FAIL; the file is
+restored afterwards from a copy taken at the start. Unit mutants use tests/test_meta_apply and tests/test_txn (a few
+seconds each); --daemon adds the daemon-level mutants (a rebuild of efsd and a test of about 15 s each).
+Exit 0 when every mutant was killed, 1 when one survived.
+usage: guard_mutants.py [--only NAME] [--daemon]"""
+import argparse, shutil, subprocess, sys
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[3]
+APPEND = 'src/meta/meta_apply/append.c'
+PINS = 'src/meta/meta_apply/pins.c'
+TXN = 'src/meta/txn.c'
+NS = 'src/meta/meta_apply/namespace.c'
+HOST = 'src/server/raft_host.c'
+MA = ('tests/test_meta_apply', ['./tests/test_meta_apply', 'test_k121_guard'])
+UG = ('tests/test_meta_apply', ['./tests/test_meta_apply', 'test_k121_unlink_guard'])
+MW = ('tests/test_meta_apply', ['./tests/test_meta_apply', 'test_k121_window_open'])
+TX = ('tests/test_txn', ['./tests/test_txn', 'test_decision_item'])
+PR = ('tests/faults/efsd', ['python3', 'tests/test_k121_pin_recovery.py'])
+LT = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_truncate.py', 'slow'])
+FW = ('tests/faults/efsd', ['python3', 'tests/test_k121_fwd.py'])
+DU = ('tests/faults/efsd', ['python3', 'tests/test_k121_dup_entry.py'])
+ME = ('tests/test_meta_apply', ['./tests/test_meta_apply', 'test_k121_guard_edges'])
+DR = ('tests/faults/efsd', ['python3', 'tests/test_k121_decision_rows.py'])
+LP = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'truncate', 'propose'])
+LU = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'unlink', 'propose', 'single'])
+RC = ('tests/faults/efsd', ['python3', 'tests/test_k121_recapture.py'])
+LUC = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'unlink', 'captured', 'single'])
+UL = ('tests/faults/efsd', ['python3', 'tests/test_k121_unlink_link.py'])
+
+# name, file, old, new, (make target, test command), what kills it
+MUTANTS = [
+    ('row-bytes-compare-removed', PINS,
+     "    if (memcmp(dg, cmp->digest, sizeof(dg)))\n        return EFS_ERR_STALE;\n", "", MA,
+     'test_k121_guard: row-bytes and active_lanes mismatch cases'),
+    ('own-lane-seq-compare-removed', PINS,
+     "        if (seq != cmp->own_seq[lane])\n            return EFS_ERR_STALE;\n", "", MA,
+     'test_k121_guard: own-group lane seq mismatch case'),
+    ('decision-not-in-the-same-batch', APPEND,
+     "rc = truncate_lazy_inner(kv, t, &g->cmp, &dec, &fresh, epoch_after);",
+     "rc = truncate_lazy_inner(kv, t, &g->cmp, NULL, &fresh, epoch_after);", MA,
+     'test_k121_guard: COMMIT decision row written with the effect'),
+    ('abort-not-written', APPEND,
+     "int drc = efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_ABORT);",
+     "int drc = EFS_OK;", MA, 'test_k121_guard: mismatch writes the ABORT decision, a late copy changes nothing'),
+    ('abort-decision-not-honoured', APPEND,
+     "        if (have == EFS_TXN_ABORT)\n            return EFS_ERR_STALE;\n", "", MA,
+     'test_k121_guard / window_open: an ABORT decided before the entry applies stops it'),
+    ('session-check-removed-guarded', APPEND,
+     "        rc = efs_session_accept(kv, coord, t->q.id.client_uuid, t->q.id.session_epoch);\n"
+     "        if (rc == EFS_OK)\n            rc = truncate_lazy_inner(kv, t, &g->cmp, &dec, &fresh, epoch_after);",
+     "        rc = EFS_OK;\n        if (rc == EFS_OK)\n            rc = truncate_lazy_inner(kv, t, &g->cmp, &dec, &fresh, epoch_after);", MA,
+     'test_k121_guard: fenced session case'),
+    ('decision-item-swaps-verdict', TXN,
+     "    val[n++] = (uint8_t)decision;\n    val[n++] = parts ? parts->n : 0;\n    for (i = 0; parts && i < parts->n; i++) {\n        efs_store_be32(val + n, parts->shard[i]);\n        n += 4;\n    }\n    *it =",
+     "    val[n++] = (uint8_t)(decision == EFS_TXN_COMMIT ? EFS_TXN_ABORT : decision);\n    val[n++] = parts ? parts->n : 0;\n    for (i = 0; parts && i < parts->n; i++) {\n        efs_store_be32(val + n, parts->shard[i]);\n        n += 4;\n    }\n    *it =",
+     TX, 'test_txn test_decision_item'),
+    ('unlink-compare-removed', NS,
+     "        rc = efs_meta_pin_compare(kv, row.ino, &guard->cmp);\n        if (rc != EFS_OK)\n            return rc;\n", "", UG,
+     'test_k121_unlink_guard: row bytes and lane seq mismatch cases'),
+    ('unlink-decision-not-in-the-same-batch', NS,
+     "        it[n++] = dec_item;\n", "", UG,
+     'test_k121_unlink_guard: COMMIT decision row written with the effect'),
+    ('unlink-abort-not-written', NS,
+     "        int drc = efs_txn_decide_parts(kv, efs_kv_inode_shard(ino), &g->txid, &g->parts,\n                                       EFS_TXN_ABORT);",
+     "        int drc = EFS_OK;", UG, 'test_k121_unlink_guard: a mismatch writes the ABORT decision'),
+    ('unlink-parent-group-check-removed', NS,
+     "        if (!gino || efs_raft_shard_group(p0) != efs_raft_shard_group(ish0))\n            return EFS_ERR_INVAL;\n",
+     "        if (!gino)\n            return EFS_ERR_INVAL;\n", UG,
+     'test_k121_unlink_guard case 5: a parent in another group than the inode is refused before it is read'),
+    ('unlink-dentry-group-check-removed', NS,
+     "        if (efs_raft_shard_group(dsh) != efs_raft_shard_group(ish0) ||\n",
+     "        if (0 ||\n", UG,
+     'test_k121_unlink_guard case 5: a dentry in another group than the inode is refused before it is read'),
+    ('unlink-victim-named-check-removed', NS,
+     "        if (rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && dent.ino != gino))\n            return EFS_ERR_STALE;\n", "", UG,
+     'test_k121_unlink_guard: the name points elsewhere (the victim row is read only when the dentry names it)'),
+    ('unlink-replay-abort-answers-ok', NS,
+     "        return drc == EFS_ERR_PROTO ? EFS_ERR_STALE : drc;", "        return drc == EFS_ERR_PROTO ? EFS_OK : drc;", UG,
+     'test_k121_unlink_guard case 3 "transaction already ABORT": an ABORT decided before the entry applies stops it'),
+    ('decide-compare-removed', PINS,
+     "    rc = efs_meta_pin_compare(kv, ino, &g->cmp);\n    if (rc == EFS_OK)\n        return efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT);",
+     "    return efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT);", UG,
+     'test_k121_unlink_guard: guarded DECIDE on a moved state decides ABORT'),
+    ('decide-abort-not-written', PINS,
+     "        int drc = efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_ABORT);\n\n        return drc == EFS_OK ? EFS_ERR_STALE : drc;",
+     "        return EFS_ERR_STALE;", UG, 'test_k121_unlink_guard: guarded DECIDE mismatch writes the ABORT decision'),
+    # review round (20261113-025): the reviewer's surviving mutants R2 to R6, each now killed by a named case
+    ('no-pin-compare-skipped', APPEND,
+     "truncate_lazy_inner(kv, t, &g->cmp, NULL, NULL, epoch_after) : rc;",
+     "truncate_lazy_inner(kv, t, NULL, NULL, NULL, epoch_after) : rc;", MA,
+     'test_k121_guard case 4 "no pin: a same-size rewrite moves an own lane seq" (R2)'),
+    ('decision-in-a-second-batch', APPEND,
+     "            rc = truncate_lazy_inner(kv, t, &g->cmp, &dec, &fresh, epoch_after);\n        if (rc == EFS_OK && fresh)\n            return EFS_OK;",
+     "            rc = truncate_lazy_inner(kv, t, &g->cmp, NULL, &fresh, epoch_after);\n        if (rc == EFS_OK && fresh)\n            return efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT);", MA,
+     'test_k121_guard case 2: the effect and its decision are one batch (efs_kv_mem_batches) (R3)'),
+    ('guard-trailing-bytes-accepted', PINS,
+     "    if (n != off + 8u * bits)\n        return EFS_ERR_PROTO;", "    if (n < off + 8u * bits)\n        return EFS_ERR_PROTO;", MA,
+     'test_k121_guard case 2: a guard with a trailing byte is refused (R4)'),
+    ('part-count-not-validated-first', PINS,
+     "g->parts.n > EFS_TXN_MAX_PART || ", "", MA,
+     'test_k121_guard case 2: a part count over the maximum is refused before the shards are read'),
+    ('receipt-replay-not-decided', APPEND,
+     "        if (rc == EFS_OK)\n            return efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT);\n    }",
+     "        if (rc == EFS_OK)\n            return EFS_OK;\n    }", MA,
+     'test_k121_guard case 3b: a receipt replay under a new transaction is decided COMMIT (R5)'),
+    ('unlink-receipt-replay-not-decided', NS,
+     "    if (rc == EFS_OK) {\n        int drc = efs_txn_decide_parts(kv, efs_kv_inode_shard(ino), &g->txid, &g->parts,\n                                       EFS_TXN_COMMIT);\n\n        return drc == EFS_ERR_PROTO ? EFS_ERR_STALE : drc;\n    }",
+     "    if (rc == EFS_OK)\n        return EFS_OK;", UG,
+     'test_k121_unlink_guard case 2: a receipt replay under a new transaction is decided COMMIT'),
+    ('capture-skips-pending-recheck', PINS,
+     "        rc = efs_txn_pending_recheck(&pending, coord, ctx, &moved);", "        rc = EFS_OK;", ME,
+     'test_k121_guard_edges: a transaction that decided under the capture moves it (R6)'),
+    ('own-mask-group-check-removed', PINS,
+     "            efs_raft_shard_group(efs_kv_lane_shard(ino, lane)) != efs_raft_shard_group(efs_kv_inode_shard(ino)))\n            return EFS_ERR_INVAL;",
+     "            0)\n            return EFS_ERR_INVAL;", ME,
+     'test_k121_guard_edges: an own_mask naming a lane of the other group is refused (K136)'),
+    ('unlink-guarded-apply-compare-removed', NS,
+     "        rc = efs_meta_pin_compare(kv, row.ino, &guard->cmp);\n        if (rc != EFS_OK)\n            return rc;\n", "", UG,
+     'test_k121_unlink_guard: the capture mismatch cases (end to end an unlink also carries its own victim tuple, so a chmod after the capture is refused by that as well: the daemon cannot isolate this compare)'),
+]
+DAEMON = [
+    ('unlink-capture-from-a-second-read', HOST,
+     "                host_fault_hold_file(\"EFS_FAULT_UNLINK_HOLD_PROPOSE_FILE\");\n#endif\n                rc = host_propose(h, dg, gb, gn + clen, &idx, &term, &hint);",
+     "                host_fault_hold_file(\"EFS_FAULT_UNLINK_HOLD_PROPOSE_FILE\");\n#endif\n"
+     "                rc = host_ug_capture(h, &ug, &row, &hint, (uint8_t)((1u << pg) | (1u << dg)));\n"
+     "                if (rc == EFS_OK)\n                    rc = host_ug_pack(&ug, EFS_MD_CMD_UNLINK_GUARD, gb, 3 + 8 + EFS_META_PIN_WIRE_MAX, &gn);\n"
+     "                if (rc == EFS_OK)\n                    rc = host_propose(h, dg, gb, gn + clen, &idx, &term, &hint);", LU,
+     'test_k121_late_entry unlink/propose/single, variant nopin (no pin: the compare of a re-read capture would match the late write)'),
+    ('unlink-apply-compare-skipped', NS,
+     "        rc = efs_meta_pin_compare(kv, row.ino, &guard->cmp);\n        if (rc != EFS_OK)\n            return rc;\n", "", LU,
+     'test_k121_late_entry unlink/propose/single, variant nopin kind own: only the compare of the own-group lane seqs refuses the late entry'),
+    ('decide-guard-sent-as-plain-decide', HOST,
+     "                    rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, gd, gn);",
+     "                    rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, NULL, 0);", RC,
+     'test_k121_recapture (source): the transaction path commits with the guarded DECIDE built from the capture. The daemon cannot kill it: the exact-value intents on the inode row refuse a moved row by themselves (`late_entry unlink propose txn` passes under this mutant)'),
+    ('unlink-link-after-capture-invalid', NS,
+     "            return EFS_ERR_STALE; /* a link landed after the capture (the handler took the single path for nlink 1): capture again */",
+     "            return EFS_ERR_INVAL;", UL,
+     'test_k121_unlink_link: a link landing after the capture is a retry, not an error to the caller'),
+    ('pins-not-prepared', HOST,
+     "                rc = host_mtime_prepare(&pctx, &txid, &plan->parts, &plan->pins[i]);",
+     "                rc = EFS_OK;", PR, 'test_k121_pin_recovery: no standing pin, no recovery line'),
+    ('unlink-pins-not-prepared', HOST,
+     "        rc = host_mtime_prepare(&pctx, &u->txid, &u->guard.parts, &u->plan->pins[i]);",
+     "        rc = EFS_OK;", LU, 'test_k121_late_entry unlink/propose/single: a write to the other group\'s lane after the capture, nobody pinned it'),
+    ('abort-not-decided-for-an-unproposed-entry', HOST,
+     "                int drc = host_resize_decide(&rctx, &txid, &plan->parts, EFS_TXN_ABORT);\n                if (drc == EFS_ERR_PROTO) {",
+     "                int drc = EFS_OK;\n                if (drc == EFS_ERR_PROTO) {", DR,
+     'test_k121_decision_rows R8: a truncate refused before its proposal decides ABORT'),
+    ('pins-not-resolved-after-the-entry', HOST,
+     "            if (pins.n)\n                (void)host_resize_resolve_at(&rctx, &txid, &pins, efs_kv_inode_shard(ino), decided);",
+     "            (void)decided;", DR, 'test_k121_decision_rows R10: the writer after the truncate waits under 3 s'),
+    ('retire-coordinator-from-the-pins', HOST,
+     "(void)host_resize_resolve_at(&rctx, &txid, &pins, efs_kv_inode_shard(ino), decided);",
+     "(void)host_resize_resolve(&rctx, &txid, &pins, decided);", DR,
+     'test_k121_decision_rows: every RETIRE reaches the inode shard (a pin shard is the wrong coordinator)'),
+]
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, cwd=root, capture_output=True, text=True, **kw)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--only')
+    ap.add_argument('--daemon', action='store_true')
+    a = ap.parse_args()
+    survived = 0
+    for name, path, old, new, (target, cmd), kill in MUTANTS + (DAEMON if a.daemon else []):
+        if a.only and a.only != name:
+            continue
+        f = root / path
+        orig = f.read_text()
+        if orig.count(old) != 1:
+            print(f'{name}: SKIP, pattern found {orig.count(old)} times in {path}')
+            survived += 1
+            continue
+        f.write_text(orig.replace(old, new))
+        try:
+            b = run(['make', '-j8', target])
+            if b.returncode:
+                print(f'{name}: BUILD FAILED\n{b.stderr[-600:]}')
+                survived += 1
+                continue
+            try:
+                r = run(cmd, timeout=300)
+                rc = r.returncode
+                verdict = 'KILLED' if rc else 'SURVIVED'
+            except subprocess.TimeoutExpired:
+                rc, verdict = 1, 'KILLED (the test hung past 300 s)'
+            survived += rc == 0
+            print(f'{name}: {verdict} by {kill}', flush=True)
+        finally:
+            f.write_text(orig)
+    run(['make', '-j8', 'tests/test_meta_apply', 'tests/test_txn', 'tests/faults/efsd'])
+    return 1 if survived else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1277,21 +1277,25 @@ int efs_txn_decide(struct efs_kv *kv, uint32_t coord_shard,
     return efs_txn_decide_parts(kv, coord_shard, t, NULL, decision);
 }
 
-int efs_txn_decide_parts(struct efs_kv *kv, uint32_t coord_shard,
+int efs_txn_decision_item(struct efs_kv *kv, uint32_t coord_shard,
                          const struct efs_txid *t,
-                         const struct efs_txn_parts *parts, int decision)
+                         const struct efs_txn_parts *parts, int decision,
+                         struct efs_kv_item *it, uint8_t *key, uint8_t *val,
+                         int *present)
 {
-    uint8_t key[KEY_MAX], val[EFS_TXN_DECISION_LIVE_MAX];
     uint32_t klen = 0, n = 0, i;
-    int rc, have;
+    int rc;
 
-    if (!kv || !t || (decision != EFS_TXN_COMMIT && decision != EFS_TXN_ABORT))
+    if (!kv || !t || !it || !key || !val || !present ||
+        (decision != EFS_TXN_COMMIT && decision != EFS_TXN_ABORT))
         return EFS_ERR_INVAL;
     if (parts && parts->n > EFS_TXN_MAX_PART)
         return EFS_ERR_INVAL;
-    rc = dec_lookup(kv, coord_shard, t, &have);
+    *present = 0;
+    rc = dec_lookup(kv, coord_shard, t, present);
     if (rc == EFS_OK)
-        return have == decision ? EFS_OK : EFS_ERR_PROTO;
+        return EFS_OK; /* already decided: *present is the verdict, no item */
+    *present = 0;
     if (rc != EFS_ERR_NOT_FOUND)
         return rc; /* STALE: a reclaimed verdict is never re-minted */
     rc = efs_kv_key_decision(coord_shard, t->bytes, key, &klen);
@@ -1303,7 +1307,24 @@ int efs_txn_decide_parts(struct efs_kv *kv, uint32_t coord_shard,
         efs_store_be32(val + n, parts->shard[i]);
         n += 4;
     }
-    return efs_kv_put(kv, key, klen, val, n);
+    *it = (struct efs_kv_item){EFS_KV_PUT, key, klen, val, n};
+    return EFS_OK;
+}
+
+int efs_txn_decide_parts(struct efs_kv *kv, uint32_t coord_shard,
+                         const struct efs_txid *t,
+                         const struct efs_txn_parts *parts, int decision)
+{
+    uint8_t key[KEY_MAX], val[EFS_TXN_DECISION_LIVE_MAX];
+    struct efs_kv_item it;
+    int rc, have;
+
+    rc = efs_txn_decision_item(kv, coord_shard, t, parts, decision, &it, key, val, &have);
+    if (rc != EFS_OK)
+        return rc;
+    if (have)
+        return have == decision ? EFS_OK : EFS_ERR_PROTO;
+    return efs_kv_put(kv, it.key, it.klen, it.val, it.vlen);
 }
 
 int efs_txn_decision_get(struct efs_kv *kv, uint32_t coord_shard,
