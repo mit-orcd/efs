@@ -17,7 +17,7 @@ Two more checks (the reviewer's surviving mutants R10 and R8):
 Checks, on the leader of both groups: within 10 s of the last call there are exactly N `applied txn-retire` lines, all
 with the same coordinator (the inode's shard), none with a pin shard, and no recovery pass or sweeper line
 (`txn-recover`, `decision-sweep`) was needed. Exit 1 on failure."""
-import os, re, sys, tempfile, time
+import threading, os, re, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
@@ -72,16 +72,24 @@ def main():
         assert took < 3.0, f'a writer waited {took:.1f} s: pins stood until the recovery pass'
         before = len(re.findall(r'applied txn-decide coord=\d+ dec=2 rc=', c.last_run(3)))
         refuse.write_text('1')
-        try:
-            os.truncate(f, 1000)
-            raise AssertionError('the refused truncate succeeded')
-        except OSError:
-            pass
+        res = []
+
+        def refused():
+            try:
+                os.truncate(f, 1000)
+                res.append('the refused truncate succeeded')
+            except OSError:
+                res.append(None)
+        th = threading.Thread(target=refused)
+        th.start()
+        time.sleep(2)   # the handler decides each refused attempt at once; the recovery pass (about 6 s) and the caller's error (8 s) come later
+        aborts = len(re.findall(r'applied txn-decide coord=\d+ dec=2 rc=', c.last_run(3))) - before
+        th.join()
+        assert res == [None], res
         time.sleep(3)   # the finisher's safety net, if it were needed, fires within a few election ticks
         # the refusal stays in place: the handler retries a refused attempt, and lifting it would let that retry apply
         net = re.findall(r'txn-finish coord=\d+ no decision after \d+ ms: abort decided', c.last_run(3))
-        aborts = len(re.findall(r'applied txn-decide coord=\d+ dec=2 rc=', c.last_run(3))) - before
-        print(f'R8: a truncate refused before its proposal decided ABORT {aborts} times; file size {f.stat().st_size}', flush=True)
+        print(f'R8: a truncate refused before its proposal decided ABORT {aborts} times in 2 s; file size {f.stat().st_size}', flush=True)
         assert aborts >= 1 and f.stat().st_size == SIZE and not net, (aborts, net)
         refuse.unlink()
         return 0
