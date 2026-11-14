@@ -1,3 +1,4 @@
+#include "efs/metrics.h"
 #include "efs/settings.h"
 #include "efs/meta_setattr_command.h"
 #include "efs/record_decode.h"
@@ -3562,6 +3563,7 @@ static int host_fault_group_held(uint8_t group)
 static int host_apply(void *app, uint64_t index, uint64_t term,
                       const uint8_t *cmd, uint32_t clen)
 {
+    EFS_METRIC_SCOPE(EM_APPLY);
     struct host_group *g = app;
     struct efs_raft_host *h = g->host;
     uint64_t a0 = 0;
@@ -5519,6 +5521,7 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
                         const uint8_t *cmd, uint32_t clen, uint64_t *idx,
                         uint64_t *term, int *leader_hint, int local_only)
 {
+    EFS_METRIC_SCOPE(EM_PROPOSE);
     struct efs_raft *r;
     int rc;
     int lid = -1;
@@ -5823,6 +5826,7 @@ static uint64_t host_arc_apply_us(int hosted, const struct efs_arc_view *v,
 static int host_wait_verdict(struct efs_raft_host *h, uint8_t group,
                              uint64_t idx, uint64_t term, int *hint)
 {
+    EFS_METRIC_SCOPE(EM_VERDICT);
     uint64_t wp0 = write_prof_on() ? wprof_now() : 0, seen = 0;
     struct efs_arc_view v;
     int rc, hosted;

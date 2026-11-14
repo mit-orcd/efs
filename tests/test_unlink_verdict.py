@@ -13,6 +13,7 @@ unlink = text[text.rindex('static void host_unlink_impl('):]   # server_raft_hos
 unlink = unlink[:unlink.index('\n}')]
 wait = re.search(r'rc = (host_wait_\w+)\(h, dg, idx, term, &hint\);', unlink).group(1)
 source = r'''
+#include "efs/metrics.h"
 #include "efs/common.h"
 #include <assert.h>
 #include <pthread.h>
@@ -49,5 +50,5 @@ int main(void) {
 with tempfile.TemporaryDirectory(prefix='efs-unlink-verdict-') as directory:
     path = Path(directory) / 'test.c'; path.write_text(source)
     command = shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-pthread', '-I' + str(root / 'include'), '-I' + str(root / 'src/server')]
-    subprocess.run(command + [str(path), '-o', str(path.with_suffix(''))], check=True)
+    subprocess.run(command + [str(path), str(root/'src/common/metrics.c'), '-o', str(path.with_suffix(''))], check=True)
     subprocess.run([str(path.with_suffix(''))], check=True)

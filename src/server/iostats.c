@@ -3,6 +3,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <stdlib.h>
+#include <errno.h>
+#include <pthread.h>
 
 /* Always-on data-plane I/O stats, same diagnostic style as the raft-obs
  * counters: __ATOMIC_RELAXED __atomic ops on plain u64s, torn reads
@@ -34,30 +37,76 @@ uint64_t efs_iostats_now_us(void)
     return (uint64_t)ts.tv_sec * 1000000ull + (uint64_t)ts.tv_nsec / 1000ull;
 }
 
+/* One local batch per worker. Global atomics are updated at most once per64
+ * completions, or on worker exit; no allocation or metric lock per operation.
+ * Snapshot of another live worker may lag by at most63 completions. */
+struct io_batch { struct iostat_class local[EFS_IO_STATS_CLASSES]; unsigned pending; };
+static __thread struct io_batch *batch;
+static __thread int stats_mode = -1;
+static pthread_key_t stats_key;
+static pthread_once_t stats_once = PTHREAD_ONCE_INIT;
+static int stats_key_ok;
+static int mode_get(void)
+{
+    if (stats_mode < 0) {
+        const char *e=getenv("EFS_IO_STATS");
+        stats_mode=e && !strcmp(e,"off")?0:e && !strcmp(e,"counters")?1:2;
+    }
+    return stats_mode;
+}
+/* Do not change now_us: GC scheduling and benchmark deadlines also use it. */
+uint64_t efs_iostats_measure_us(void)
+{
+    return mode_get()==2 ? efs_iostats_now_us() : 0;
+}
+static void flush_local(struct io_batch *b)
+{
+    if (!b || !b->pending) return;
+    for (unsigned i=0;i<EFS_IO_STATS_CLASSES;i++) {
+        struct iostat_class *l=&b->local[i], *c=&g_cls[i];
+        if (!l->ops) continue;
+        __atomic_fetch_add(&c->ops,l->ops,__ATOMIC_RELAXED);
+        __atomic_fetch_add(&c->bytes,l->bytes,__ATOMIC_RELAXED);
+        __atomic_fetch_add(&c->errors,l->errors,__ATOMIC_RELAXED);
+        __atomic_fetch_add(&c->us_sum,l->us_sum,__ATOMIC_RELAXED);
+        uint64_t m=__atomic_load_n(&c->us_max,__ATOMIC_RELAXED);
+        while (l->us_max>m && !__atomic_compare_exchange_n(&c->us_max,&m,l->us_max,1,
+                __ATOMIC_RELAXED,__ATOMIC_RELAXED)) {}
+        uint64_t n=__atomic_fetch_add(&c->ring_n,l->ring_n,__ATOMIC_RELAXED);
+        unsigned count=l->ring_n<IOSTAT_RING?l->ring_n:IOSTAT_RING;
+        for(unsigned j=0;j<count;j++)
+            __atomic_store_n(&c->ring[(n+j)%IOSTAT_RING],l->ring[j],__ATOMIC_RELAXED);
+        memset(l,0,sizeof(*l));
+    }
+    b->pending=0;
+}
+static void stats_exit(void *ptr) { flush_local(ptr); free(ptr); }
+static void stats_key_init(void) { stats_key_ok=pthread_key_create(&stats_key,stats_exit)==0; }
 void efs_iostats_add(int cls, uint64_t bytes, uint64_t us, int err)
 {
-    struct iostat_class *c;
-    uint64_t m, n, z;
-
-    if (cls < 0 || cls >= EFS_IO_STATS_CLASSES)
-        return;
-    z = 0;
-    if (!__atomic_load_n(&g_start_us, __ATOMIC_RELAXED))
-        __atomic_compare_exchange_n(&g_start_us, &z, efs_iostats_now_us(), 1,
-                                    __ATOMIC_RELAXED, __ATOMIC_RELAXED);
-    c = &g_cls[cls];
-    __atomic_fetch_add(&c->ops, 1, __ATOMIC_RELAXED);
-    __atomic_fetch_add(&c->bytes, bytes, __ATOMIC_RELAXED);
-    if (err)
-        __atomic_fetch_add(&c->errors, 1, __ATOMIC_RELAXED);
-    __atomic_fetch_add(&c->us_sum, us, __ATOMIC_RELAXED);
-    m = __atomic_load_n(&c->us_max, __ATOMIC_RELAXED);
-    while (us > m &&
-           !__atomic_compare_exchange_n(&c->us_max, &m, us, 1,
-                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED))
-        ;
-    n = __atomic_fetch_add(&c->ring_n, 1, __ATOMIC_RELAXED);
-    __atomic_store_n(&c->ring[n % IOSTAT_RING], us, __ATOMIC_RELAXED);
+    if (cls<0 || cls>=EFS_IO_STATS_CLASSES || !mode_get()) return;
+    int saved_errno=errno;
+    struct io_batch fallback, *b=batch;
+    if (!b) {
+        pthread_once(&stats_once,stats_key_init);
+        if (stats_key_ok) {
+            b=calloc(1,sizeof(*b));
+            if (b && pthread_setspecific(stats_key,b)) { free(b); b=NULL; }
+        }
+        batch=b;
+        uint64_t z=0;
+        __atomic_compare_exchange_n(&g_start_us,&z,efs_iostats_now_us(),1,
+                                    __ATOMIC_RELAXED,__ATOMIC_RELAXED);
+        if (!b) { memset(&fallback,0,sizeof(fallback)); b=&fallback; }
+    }
+    struct iostat_class *l=&b->local[cls];
+    l->ops++; l->bytes+=bytes; l->errors+=err!=0;
+    if (mode_get()==2) {
+        l->us_sum+=us; if(us>l->us_max)l->us_max=us;
+        l->ring[l->ring_n++%IOSTAT_RING]=us;
+    }
+    if (++b->pending==64 || !batch) flush_local(b);
+    errno=saved_errno;
 }
 
 /* Median of the last IOSTAT_RING samples (insertion sort, as in
@@ -91,6 +140,7 @@ static uint64_t class_p50(const struct iostat_class *c)
  * aggregation on the explicit management snapshot path. */
 static void snapshot_io(struct efs_msg_io_stats_reply *out)
 {
+    flush_local(batch); /* includes this caller; other live workers remain bounded-lag */
     uint64_t start = __atomic_load_n(&g_start_us, __ATOMIC_RELAXED);
     int i;
 

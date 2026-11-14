@@ -360,6 +360,7 @@ void server_writer_pool_stop(struct efsd_server *s);
 #define EFS_IOSTAT_DISK_READ  3 /* filesystem-backed fragment read */
 #define EFS_IOSTAT_GC_DELETE  4 /* GC_INODE_BATCH RPC */
 uint64_t efs_iostats_now_us(void);
+uint64_t efs_iostats_measure_us(void);
 void efs_iostats_add(int cls, uint64_t bytes, uint64_t us, int err);
 void efs_iostats_snapshot(struct efs_msg_io_stats_reply *out);
 /* 5 s throttled `iostats:` stderr line once any class is nonzero; the

@@ -2,6 +2,7 @@
 
 ## Files
 
+- `metrics.c` — bounded per-thread phase counters, sampled timing and opt-in snapshot reporter.
 - `common.c`, `version.c`, `log_ts.c`, `telemetry.c`, `batch_obs.c` — utilities, version string, log timestamps, telemetry mailbox, fixed-memory batch histograms.
 - `network.c`, `rdma.c`, `rdma_message.c` — TCP/RDMA connections and message framing; `network.c` owns the down-mark cache.
 - `protocol.c`, `checksum.c`, `record_decode.c`, `frag_record.c`, `placement.c` — message helpers, checksums, fragment-record decoding, identity-bound fragment record, placement hash.

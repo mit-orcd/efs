@@ -100,6 +100,7 @@ int main(void) {
 '''
 
 host = r'''
+#include "efs/metrics.h"
 #include "efs/common.h"
 #include "apply_ring.h"
 #include <assert.h>
@@ -253,7 +254,7 @@ with tempfile.TemporaryDirectory(prefix='efs-apply-ring-') as d:
     neg = subprocess.run([str(d / 'ring-plain')], capture_output=True, text=True, timeout=600, env=env)
     assert neg.returncode != 0 and 'ThreadSanitizer: data race' in neg.stderr, 'TSan missed the plain-field seqlock race: rc=%d %s' % (neg.returncode, neg.stderr[-600:] + neg.stdout[-300:])
     print('apply ring negative control: plain payload fields are a reported data race PASS')
-    subprocess.run(cc + flags + [str(d / 'host.c'), '-o', str(d / 'host')], check=True)
+    subprocess.run(cc + flags + [str(d / 'host.c'), str(root / 'src/common/metrics.c'), '-o', str(d / 'host')], check=True)
     subprocess.run([str(d / 'host')], check=True, timeout=60)
 
 # Writers: both host_apply stamps and the attach reset go through the slot protocol.

@@ -12,6 +12,7 @@ def function(name):
     if not m: raise RuntimeError(name)
     return s[m.start():s.index('\n}',m.end())+2]
 code = r'''
+#include "efs/metrics.h"
 #include "efs/protocol.h"
 static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint64_t i){(void)i;}
 static void vic_note(const struct efs_inode *n) __attribute__((unused));static void vic_note(const struct efs_inode *n){(void)n;}

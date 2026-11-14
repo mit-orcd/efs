@@ -8,6 +8,7 @@ root=Path(__file__).resolve().parents[1];s=(root/'src/client/read.c').read_text(
 w=s.index('#define READ_SNAPSHOT_ROUNDS')
 f=s[a:b]+'    (void)moved;\n    return EFS_OK;\n}\n'+s[w:s.index('\n}',s.index('int efs_client_read(',w))+2]
 code=r'''
+#include "efs/metrics.h"
 #include "client_internal.h"
 #include "efs/write_extent.h"
 int efs_chunk_size_valid(uint32_t cs){return cs==131072;}
@@ -42,6 +43,6 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='efs-read-failure-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(['cc','-std=gnu11','-pthread','-Wall','-Wextra','-Wno-unused-variable','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(['cc','-std=gnu11','-pthread','-Wall','-Wextra','-Wno-unused-variable','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/common/metrics.c'),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True)
 print('read admission: metadata and window failures, retained ghost bytes, expired request and defined output PASS')

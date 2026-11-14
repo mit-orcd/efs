@@ -1,3 +1,4 @@
+#include "efs/metrics.h"
 /* efs-fuse: mutation-gated operation wrappers, the operation table, destroy, startup and main. */
 #include "fuse_internal.h"
 #include "support.h"
@@ -224,6 +225,7 @@ static void ll_open(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 static void ll_write(fuse_req_t req, fuse_ino_t ino, const char *buf,
                      size_t size, off_t off, struct fuse_file_info *fi)
 {
+    EFS_METRIC_SCOPE(EM_FUSE_WRITE);
     if (!efs_stop_mutation_enter()) {
         fuse_reply_err(req, EBUSY);
         return;
@@ -235,6 +237,7 @@ static void ll_write(fuse_req_t req, fuse_ino_t ino, const char *buf,
 static void ll_write_buf(fuse_req_t req, fuse_ino_t ino, struct fuse_bufvec *bufv,
                          off_t off, struct fuse_file_info *fi)
 {
+    EFS_METRIC_SCOPE(EM_FUSE_WRITE);
     if (!efs_stop_mutation_enter()) {
         fuse_reply_err(req, EBUSY);
         return;
@@ -256,6 +259,7 @@ static void ll_flush(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 static void ll_fsync(fuse_req_t req, fuse_ino_t ino, int datasync,
                      struct fuse_file_info *fi)
 {
+    EFS_METRIC_SCOPE(EM_FUSE_FSYNC);
     if (!efs_stop_mutation_enter()) {
         fuse_reply_err(req, EBUSY);
         return;
@@ -975,6 +979,13 @@ static int efs_fuse_main_mt(int argc, char *argv[])
      * after the daemon fork, so the RDMA poller it may start belongs to the
      * serving process. A failure exits the child before FUSE_INIT; the
      * waiting parent reports it. */
+    /* Start the optional reporter only in the serving process, after fork.
+     * A reporter started in the launcher would disappear in the child. */
+    if (efs_metrics_start()) {
+        fprintf(stderr, "metrics: invalid mode or unavailable new snapshot path\n");
+        ret = 1;
+        goto out;
+    }
     int session_rc = efs_client_session_start();
     if (session_rc != EFS_OK) {
         fprintf(stderr, "Could not establish the mount session (%s).\n",

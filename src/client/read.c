@@ -1,3 +1,4 @@
+#include "efs/metrics.h"
 #include "client_internal.h"
 #include "put_window.h"
 #include "read_peer_order.h"
@@ -2625,6 +2626,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
 #define READ_SNAPSHOT_ROUNDS 4
 int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size_t *out_len)
 {
+    EFS_METRIC_SCOPE(EM_READ);
     for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS; round++) {
         int moved = 0;
         int rc = client_read_run(ino, offset, size, buf, out_len, &moved);

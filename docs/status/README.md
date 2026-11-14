@@ -18,6 +18,15 @@ living documents stay here, including the dated
 
 ## Current
 
+Metrics integrated locally into `devel`: [review, functional coverage and host limitations](2026-11/metrics-merge-20261114.md).
+Bounded thread-local phase metrics and batched I/O statistics are described in
+[the operator guide](../how-it-works/metrics.md) and
+[implementation evidence](2026-11/metrics-20261113.md).
+The [bounded overhead comparison](2026-11/metrics-bounded-20261113.md) passed
+32/32 runs with no repeatable >5% overhead observed on its tested source;
+raw fixtures and temporary VM files were removed. This is not a distributed
+trace, universal overhead bound, or whole-release performance acceptance.
+
 One row per active effort; the linked page states the exact source, verdict, remaining failures, active run and next action.
 
 | Effort | Verdict | State page |

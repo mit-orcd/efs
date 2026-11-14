@@ -1,3 +1,4 @@
+#include "efs/metrics.h"
 #include "efs/settings.h"
 #include "client_internal.h"
 #include "efs/opid.h"
@@ -960,6 +961,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
         tried = attempt + 1;
         efs_node_id_t nid = 0;
         struct efs_conn *conn;
+        struct efs_metric_scope pool_metric = efs_metric_begin(EM_RPC_POOL);
         unsigned long long t0 = prof ? rpc_prof_now_us() : 0;
         if (target != 0) {
             conn = efs_client_conn_get(target);
@@ -975,8 +977,12 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
         } else {
             conn = raft_voter_conn_skip(shard, &nid, skip);
         }
+        efs_metric_end(&pool_metric);
         unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
-        if (!conn || efs_conn_send_msg(conn, type, req, req_len) != 0) {
+        struct efs_metric_scope send_metric = efs_metric_begin(EM_RPC_SEND);
+        int metric_send_rc = conn ? efs_conn_send_msg(conn, type, req, req_len) : -1;
+        efs_metric_end(&send_metric);
+        if (!conn || metric_send_rc != 0) {
             if (conn)
                 efs_client_conn_drop(nid, conn);
             if (read_route && nid && nid <= 64 &&
@@ -1005,7 +1011,9 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
          * a directory op carrying its op-id; any other mutation waits as before. */
         if (rpc_reply_wait_cut(type, req, req_len))
             efs_client_conn_await_reply(nid, conn);
+        struct efs_metric_scope wait_metric = efs_metric_begin(EM_RPC_WAIT);
         int rc = efs_conn_recv_msg(conn, &rtype, &payload, &plen);
+        efs_metric_end(&wait_metric);
 #if EFS_FAULTS
         if (!rc) rc=rpc_fault_create_reply(type,req,req_len,rtype,payload,plen);
 #endif
@@ -1235,6 +1243,7 @@ static int rpc_send_recv_shard(uint32_t shard, uint8_t type, const void *req,
                                uint32_t reply_len, uint32_t copy_cap,
                                uint32_t *copied)
 {
+    EFS_METRIC_SCOPE(EM_RPC);
     int rc = rpc_send_recv_shard_once(shard, type, req, req_len, expect, reply,
                                       reply_len, copy_cap, copied);
     return rpc_resolve_identified(0, shard, type, req, req_len, expect, reply, reply_len,

@@ -1,3 +1,4 @@
+#include "efs/metrics.h"
 #include "efs/settings.h"
 #include "efs/rdma.h"
 #include "../common/parse_host_port.h"
@@ -995,6 +996,10 @@ int main(int argc, char **argv)
     efs_faults_env_ignored("efsd");
 #endif
     efs_settings_init(EFS_SETTINGS_DAEMON);
+    if (efs_metrics_start()) {
+        fprintf(stderr, "metrics: invalid mode or unavailable new snapshot path\n");
+        return 1;
+    }
     if (efs_transport_startup("efsd") != EFS_OK)
         return 1;
 

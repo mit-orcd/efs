@@ -8,7 +8,7 @@
 #define EFS_SETTINGS_CLIENT 2u
 /* Counts of the kinds the listing does not carry (settings inventory;
  * scripts/gen_settings.py keeps them equal to it). */
-#define EFS_SETTINGS_OBSERVABILITY 35
+#define EFS_SETTINGS_OBSERVABILITY 38
 #define EFS_SETTINGS_FAULT_HOOKS 79
 
 /* Start the table for this process: rows for `role` take the environment
