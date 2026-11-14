@@ -5,6 +5,7 @@
 #include "efs/dir_layout.h"
 #include "efs/kv.h"
 #include "efs/kv_key.h"
+#include "efs/put_orphan.h"
 #include "efs/meta_cmd.h"
 #include "efs/opid.h"
 #include "efs/txn.h"
@@ -4146,6 +4147,11 @@ static int gc_probe(struct efs_kv *kv, struct gc_probe *p)
     if (efs_kv_key_gc_prefix(2, pre, &plen) != EFS_OK)
         return -1;
     if (efs_kv_scan_prefix(kv, pre, plen, gc_probe_cb, p) != EFS_OK)
+        return -1;
+    /* K133: the live count gc-status reports equals the records in the KV. */
+    uint64_t a1 = 0, a2 = 0;
+    if (efs_ledger_count(kv, 1, 0, &a1) != EFS_OK || efs_ledger_count(kv, 2, 0, &a2) != EFS_OK ||
+        a1 + a2 != (uint64_t)p->n)
         return -1;
     return 0;
 }

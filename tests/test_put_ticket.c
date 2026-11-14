@@ -471,10 +471,57 @@ static unsigned w88_replay(int legacy)
     return back;
 }
 
+/* K133 2f: an orphan record at seq s proves every ticket of the stream up to s is
+ * retired, so a storage member may seal its sequence floor at s from the record
+ * alone. retire_head works in order: a REJECTED ticket behind a live or published
+ * head stays REJECTED, writes no record and no floor, until everything before it
+ * retired; a PUBLISHED head retires without a record and moves the floor. */
+static void order_proof(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    assert(kv);
+    struct efs_meta_pub p1 = setup(kv);
+    struct efs_meta_pub p2 = make_pub(p1.ino, p1.inode_gen, 2), p3 = make_pub(p1.ino, p1.inode_gen, 3);
+    struct efs_put_ticket t1, t2, t3;
+    int retired;
+    uint32_t state;
+    assert(efs_put_ticket_from_pub(&p1, &t1) == EFS_OK && efs_put_ticket_from_pub(&p2, &t2) == EFS_OK &&
+           efs_put_ticket_from_pub(&p3, &t3) == EFS_OK);
+    assert(efs_put_ticket_admit(kv, &t1) == EFS_OK && efs_put_ticket_admit(kv, &t2) == EFS_OK &&
+           efs_put_ticket_admit(kv, &t3) == EFS_OK);
+    /* seq 3 is abandoned while 1 (ADMITTED) and 2 (ADMITTED) are ahead of it: no retirement. */
+    assert(efs_put_ticket_settle(kv, &t3) == EFS_ERR_BUSY);
+    assert(efs_put_ticket_get(kv, &t3, &state) == EFS_OK && state == EFS_PUT_TICKET_REJECTED);
+    assert(efs_put_ticket_orphan(kv, &t3) == EFS_ERR_NOT_FOUND);
+    assert(!efs_put_ticket_retired(kv, &t3, &retired) && !retired);
+    assert(!efs_put_ticket_retired(kv, &t2, &retired) && !retired);
+    /* seq 2 rejected too, still behind the ADMITTED head 1. */
+    assert(efs_put_ticket_settle(kv, &t2) == EFS_ERR_BUSY);
+    assert(efs_put_ticket_orphan(kv, &t2) == EFS_ERR_NOT_FOUND && efs_put_ticket_orphan(kv, &t3) == EFS_ERR_NOT_FOUND);
+    /* The head 1 is PUBLISHED: it retires with no record and the floor moves to 1 only. */
+    assert(efs_meta_apply_publish(kv, &p1) == EFS_OK);
+    assert(efs_put_ticket_settle(kv, &t1) == EFS_OK);
+    assert(!efs_put_ticket_retired(kv, &t1, &retired) && retired);
+    assert(efs_put_ticket_orphan(kv, &t1) == EFS_ERR_NOT_FOUND);
+    assert(!efs_put_ticket_retired(kv, &t2, &retired) && !retired);
+    assert(efs_put_ticket_orphan(kv, &t2) == EFS_ERR_NOT_FOUND && efs_put_ticket_orphan(kv, &t3) == EFS_ERR_NOT_FOUND);
+    /* 3 still cannot jump over 2; 2 retires into the ledger, then 3. At every
+     * moment a record at s has every lower ticket retired. */
+    assert(efs_put_ticket_settle(kv, &t3) == EFS_ERR_BUSY);
+    assert(efs_put_ticket_orphan(kv, &t3) == EFS_ERR_NOT_FOUND);
+    assert(efs_put_ticket_settle(kv, &t2) == EFS_OK);
+    assert(efs_put_ticket_orphan(kv, &t2) == EFS_OK && efs_put_ticket_orphan(kv, &t3) == EFS_ERR_NOT_FOUND);
+    assert(!efs_put_ticket_retired(kv, &t1, &retired) && retired && !efs_put_ticket_retired(kv, &t2, &retired) && retired);
+    assert(!efs_put_ticket_retired(kv, &t3, &retired) && !retired);
+    assert(efs_put_ticket_settle(kv, &t3) == EFS_OK);
+    assert(efs_put_ticket_orphan(kv, &t3) == EFS_OK && !efs_put_ticket_retired(kv, &t3, &retired) && retired);
+    efs_kv_mem_free(kv);
+}
 int main(void)
 {
     codec();
     integrity_probe();
+    order_proof();
     metadata();
     capacity();
     restart();

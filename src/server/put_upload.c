@@ -140,7 +140,8 @@ static int put_upload(struct efsd_server *s,const uint8_t *body,uint32_t bytes,
      * which refused fragments and left chunks with two of three (K13). */
 
     struct efs_put_storage_guard guard={0};
-    rc=server_put_session_begin(s,ticket.id.client_uuid,ticket.id.session_epoch,&guard);
+    rc=server_put_stream_begin(s,ticket.id.client_uuid,ticket.id.session_epoch,
+        efs_kv_lane_shard(ticket.ino,ticket.ci%EFS_META_LANES),ticket.id.seq,&guard);
     if(rc!=EFS_OK)return rc;
     pthread_mutex_lock(&s->lock);
     struct efs_export *ex=server_export_acquire_or_create_locked(s,export_id);

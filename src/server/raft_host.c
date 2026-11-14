@@ -2358,55 +2358,49 @@ static uint8_t put_ticket_group(const struct efs_put_ticket *t)
     return efs_raft_shard_group(efs_kv_lane_shard(t->ino, (uint8_t)(t->ci % EFS_META_LANES)));
 }
 
-/* Storage side of EFS_MSG_PUT_ORPHAN_DELETE: the ticket's group, after a
- * ReadIndex, holds its orphan record behind the shard rejection floor. */
-int server_raft_host_put_orphan_status(const uint8_t ticket[EFS_PUT_TICKET_WIRE_LEN])
+/* K133: the live ledger sizes for gc-status and status, counted on this
+ * replica's KV at the time of the call (the stored counters were a cycle
+ * snapshot and an apply-side watermark that overshoots). kind 0: superseded
+ * GC records, 1: abandoned-upload records. -1 when unknown. Anchor 1 is
+ * group 0, anchor 2 is group 2. */
+int64_t server_raft_host_ledger_count(unsigned gi, int kind)
 {
-    struct efs_put_ticket t;
-    uint8_t query[2 + EFS_PUT_TICKET_WIRE_LEN];
-    struct efs_msg_raft_mkfs_reply out;
-    if (efs_put_ticket_decode(ticket, EFS_PUT_TICKET_WIRE_LEN, &t) != EFS_OK)
-        return EFS_ERR_INVAL;
-    query[0] = put_ticket_group(&t);
-    query[1] = EFS_MD_REQ_PUT_ORPHAN_STATUS;
-    memcpy(query + 2, ticket, EFS_PUT_TICKET_WIRE_LEN);
-    server_raft_host_submit(query, sizeof(query), &out);
-    return out.rc;
+    struct efs_raft_host *h = __atomic_load_n(&g_host, __ATOMIC_ACQUIRE);
+    uint64_t n;
+    if (!h || gi > 1 || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE))
+        return -1;
+    return efs_ledger_count(h->kv, gi ? 2u : 1u, kind, &n) == EFS_OK ? (int64_t)n : -1;
 }
 
-static int host_put_orphan_status(struct efs_raft_host *h, const uint8_t *cmd, uint32_t clen,
-                                  uint8_t group, int *hint, uint32_t *acked)
-{
-    struct efs_put_ticket t;
-    if (clen != 1u + EFS_PUT_TICKET_WIRE_LEN ||
-        efs_put_ticket_decode(cmd + 1, EFS_PUT_TICKET_WIRE_LEN, &t) != EFS_OK ||
-        group != put_ticket_group(&t))
-        return EFS_ERR_INVAL;
-    int rc = host_read_index(h, group, hint);
-    if (rc == EFS_OK)
-        rc = efs_session_local_revoked(h->kv, efs_kv_lane_shard(t.ino, (uint8_t)(t.ci % EFS_META_LANES)),
-                                       t.id.client_uuid, t.id.session_epoch);
-    if (rc == EFS_OK)
-        rc = efs_put_ticket_orphan_get(h->kv, &t, acked);
-    return rc;
-}
-
-/* EFS_MD_CMD_PUT_ORPHAN_ACK [frags:1][ticket:224]. A malformed entry halts;
- * a refusal (floor not raised, no record) is a logical verdict. */
+/* EFS_MD_CMD_PUT_ORPHAN_ACK [n:2] then n times [frags:1][ticket:224] (K133:
+ * one entry per collector pass), every ticket on this group. A malformed entry
+ * halts; a per-record refusal (no record) is a logical verdict, logged and
+ * skipped. IO and NOMEM retry the whole entry (each ack is idempotent). */
 static int apply_put_orphan_ack_cmd(struct efs_raft_host *h, const uint8_t *cmd,
                                     uint32_t clen, uint8_t group)
 {
-    struct efs_put_ticket t;
-    if (clen != EFS_MD_PUT_ORPHAN_ACK_LEN || !cmd[1] || (cmd[1] & ~EFS_PUT_ORPHAN_ALL) ||
-        efs_put_ticket_decode(cmd + 2, EFS_PUT_TICKET_WIRE_LEN, &t) != EFS_OK)
+    uint32_t n = clen >= 3 ? (((uint32_t)cmd[1] << 8) | cmd[2]) : 0;
+    if (!n || n > EFS_PUT_ORPHAN_BATCH_MAX || clen != EFS_MD_PUT_ORPHAN_ACK_LEN(n))
         return EFS_ERR_UNSUPPORTED;
-    if (group != put_ticket_group(&t))
-        return EFS_ERR_INVAL;
-    int rc = efs_put_ticket_orphan_ack(h->kv, &t, cmd[1]);
-    if (rc != EFS_OK && rc != EFS_ERR_BUSY && rc != EFS_ERR_NOT_FOUND)
-        efs_telemetry_log(0, "raft-host: put-orphan ack ino=%llu ci=%u seq=%llu frags=%u rc=%d\n",
-                (unsigned long long)t.ino, t.ci, (unsigned long long)t.id.seq, cmd[1], rc);
-    return rc;
+    struct efs_put_ticket t[EFS_PUT_ORPHAN_BATCH_MAX];
+    for (uint32_t i = 0; i < n; i++) {
+        const uint8_t *item = cmd + 3 + i * (1u + EFS_PUT_TICKET_WIRE_LEN);
+        if (!item[0] || (item[0] & ~EFS_PUT_ORPHAN_ALL) ||
+            efs_put_ticket_decode(item + 1, EFS_PUT_TICKET_WIRE_LEN, &t[i]) != EFS_OK)
+            return EFS_ERR_UNSUPPORTED;
+        if (group != put_ticket_group(&t[i]))
+            return EFS_ERR_INVAL;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t frags = cmd[3 + i * (1u + EFS_PUT_TICKET_WIRE_LEN)];
+        int rc = efs_put_ticket_orphan_ack(h->kv, &t[i], frags);
+        if (rc == EFS_ERR_IO || rc == EFS_ERR_NOMEM)
+            return rc;
+        if (rc != EFS_OK && rc != EFS_ERR_BUSY && rc != EFS_ERR_NOT_FOUND)
+            efs_telemetry_log(0, "raft-host: put-orphan ack ino=%llu ci=%u seq=%llu frags=%u rc=%d\n",
+                    (unsigned long long)t[i].ino, t[i].ci, (unsigned long long)t[i].id.seq, frags, rc);
+    }
+    return EFS_OK;
 }
 
 /* EFS_MD_CMD_PUT_TICKET_DRAIN [uuid:16][epoch:4][lane shard:4]. A malformed
@@ -12011,7 +12005,7 @@ int server_raft_host_degraded_now(uint8_t group, uint64_t *chunks)
  * shard floor from this group, checksum-guarded deletes on the members that
  * hold fragments, then PUT_ORPHAN_ACK through this group's log. The ledger's
  * acknowledged mask is the only progress state, so a new leader resumes. */
-#define PUT_ORPHAN_PER_PASS 32u
+#define PUT_ORPHAN_PER_PASS EFS_PUT_ORPHAN_BATCH_MAX
 struct put_orphan_scan {
     uint8_t skip[EFS_PUT_ORPHAN_KEY_LEN], last[EFS_PUT_ORPHAN_KEY_LEN];
     uint32_t skip_len, last_len, n, bad, limit;
@@ -12057,37 +12051,62 @@ static int put_orphan_revoked(void *ctx, const uint8_t uuid[EFS_OPID_UUID_LEN], 
     /* ACTIVE past the epoch: the barrier for it completed (FINISH). */
     return state == EFS_SESSION_ACTIVE && current > epoch ? EFS_OK : EFS_ERR_BUSY;
 }
-static int put_orphan_delete(void *ctx, const struct efs_put_ticket *t, unsigned fi)
+static int put_orphan_delete(void *ctx, efs_node_id_t node, const struct efs_put_orphan_item *items,
+                             unsigned n, int *rc)
 {
     struct put_orphan_host *c = ctx;
-    uint8_t frame[EFS_PUT_ORPHAN_DELETE_LEN];
-    struct efs_msg_put_orphan_delete_reply reply = {.rc = EFS_ERR_IO};
+    uint8_t frame[EFS_PUT_ORPHAN_DELETE_LEN(EFS_PUT_ORPHAN_DELETE_MAX)];
+    struct efs_msg_put_orphan_delete_reply reply;
+    if (!n || n > EFS_PUT_ORPHAN_DELETE_MAX)
+        return EFS_ERR_INVAL;
     wr32be(frame, 1);
-    wr32be(frame + 4, fi);
-    if (efs_put_ticket_encode(t, frame + 8) != EFS_OK)
-        return EFS_ERR_INVAL;
-    if (t->nodes[fi] == c->h->s->id)
-        return server_put_orphan_delete(c->h->s, frame, sizeof(frame));
-    if (host_inode_rpc_peer(c->h, (int)t->nodes[fi] - 1, EFS_MSG_PUT_ORPHAN_DELETE, frame,
-                            sizeof(frame), EFS_MSG_PUT_ORPHAN_DELETE_REPLY, &reply,
-                            sizeof(reply)))
-        return EFS_ERR_IO; /* down or unreachable: the record waits for it */
-    return reply.rc;
+    wr32be(frame + 4, n);
+    for (unsigned i = 0; i < n; i++) {
+        uint8_t *item = frame + 8 + i * EFS_PUT_ORPHAN_ITEM_LEN;
+        wr32be(item, items[i].fi);
+        if (efs_put_ticket_encode(items[i].t, item + 4) != EFS_OK)
+            return EFS_ERR_INVAL;
+    }
+    uint32_t len = EFS_PUT_ORPHAN_DELETE_LEN(n);
+    if (node == c->h->s->id)
+        server_put_orphan_delete(c->h->s, frame, len, &reply);
+    else {
+        memset(&reply, 0, sizeof(reply));
+        reply.rc = EFS_ERR_IO;
+        if (host_inode_rpc_peer(c->h, (int)node - 1, EFS_MSG_PUT_ORPHAN_DELETE, frame, len,
+                                EFS_MSG_PUT_ORPHAN_DELETE_REPLY, &reply, sizeof(reply)))
+            return EFS_ERR_IO; /* down or unreachable: the records wait for it */
+    }
+    if (reply.rc != EFS_OK)
+        return reply.rc;
+    memcpy(rc, reply.item_rc, n * sizeof(int));
+    return EFS_OK;
 }
-static int put_orphan_ack(void *ctx, const struct efs_put_ticket *t, uint32_t frags)
+static int put_orphan_ack(void *ctx, const struct efs_put_ticket *const *t, const uint32_t *frags,
+                          unsigned n)
 {
     struct put_orphan_host *c = ctx;
-    uint8_t cmd[EFS_MD_PUT_ORPHAN_ACK_LEN] = {EFS_MD_CMD_PUT_ORPHAN_ACK, (uint8_t)frags};
-    if (efs_put_ticket_encode(t, cmd + 2) != EFS_OK)
+    uint8_t cmd[EFS_MD_PUT_ORPHAN_ACK_MAX];
+    if (!n || n > EFS_PUT_ORPHAN_BATCH_MAX)
         return EFS_ERR_INVAL;
-    return host_gc_propose(c->h, c->group, cmd, sizeof(cmd));
+    cmd[0] = EFS_MD_CMD_PUT_ORPHAN_ACK;
+    cmd[1] = (uint8_t)(n >> 8);
+    cmd[2] = (uint8_t)n;
+    for (unsigned i = 0; i < n; i++) {
+        uint8_t *item = cmd + 3 + i * (1u + EFS_PUT_TICKET_WIRE_LEN);
+        item[0] = (uint8_t)frags[i];
+        if (efs_put_ticket_encode(t[i], item + 1) != EFS_OK)
+            return EFS_ERR_INVAL;
+    }
+    return host_gc_propose(c->h, c->group, cmd, 3u + n * (1u + EFS_PUT_TICKET_WIRE_LEN));
 }
-static void host_put_orphan_pass(struct efs_raft_host *h, uint8_t group, uint32_t anchor)
+/* Returns 1 when the pass took its whole batch and deleted something: more may wait. */
+static int host_put_orphan_pass(struct efs_raft_host *h, uint8_t group, uint32_t anchor)
 {
     int gi = gc_gi(group);
     struct put_orphan_scan *scan = calloc(1, sizeof(*scan));
     if (!scan)
-        return;
+        return 0;
     uint8_t prefix[3];
     efs_put_ticket_orphan_prefix(anchor, prefix);
     scan->limit = PUT_ORPHAN_PER_PASS;
@@ -12099,15 +12118,22 @@ static void host_put_orphan_pass(struct efs_raft_host *h, uint8_t group, uint32_
     if (rc < 0) {
         __atomic_fetch_add(&h->s->gc_scan_errors, 1, __ATOMIC_RELAXED);
         free(scan);
-        return;
+        return 0;
     }
     struct put_orphan_host ctx = {h, group};
-    const struct efs_put_orphan_ops ops = {&ctx, put_orphan_revoked, put_orphan_delete,
-                                           put_orphan_ack};
+    const struct efs_put_orphan_ops ops = {&ctx, put_orphan_delete, put_orphan_ack};
     struct efs_put_orphan_stats st = {0};
-    uint64_t skip = 0;
-    for (uint32_t i = 0; i < scan->n && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE); i++)
-        (void)efs_put_orphan_collect(h->kv, &scan->t[i], scan->acked[i], &ops, &skip, &st);
+    /* Highest seq first (K133): a member seals a stream's floor once, at the
+     * highest seq of the call; the lower records find it already sealed. The
+     * scan is ascending, so the batch is the scan reversed. */
+    struct efs_put_ticket rev[PUT_ORPHAN_PER_PASS];
+    uint32_t rev_acked[PUT_ORPHAN_PER_PASS];
+    for (uint32_t i = 0; i < scan->n; i++) {
+        rev[i] = scan->t[scan->n - 1 - i];
+        rev_acked[i] = scan->acked[scan->n - 1 - i];
+    }
+    if (scan->n && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE))
+        (void)efs_put_orphan_collect(h->kv, rev, rev_acked, scan->n, &ops, &st);
     __atomic_fetch_add(&h->s->put_orphan_collected, st.collected, __ATOMIC_RELAXED);
     __atomic_fetch_add(&h->s->put_orphan_deleted, st.deleted, __ATOMIC_RELAXED);
     __atomic_fetch_add(&h->s->put_orphan_failures, st.failures + scan->bad, __ATOMIC_RELAXED);
@@ -12123,11 +12149,14 @@ static void host_put_orphan_pass(struct efs_raft_host *h, uint8_t group, uint32_
         h->put_orphan_cursor_len[gi] = scan->last_len;
     }
     if (env_on("EFS_GC_DBG") && (scan->n || scan->bad))
-        efs_telemetry_log(0, "raft-host: put-orphan pass group=%u visited=%u bad=%u waiting=%llu "
+        efs_telemetry_log(0, "raft-host: put-orphan pass group=%u visited=%u bad=%u "
                 "deleted=%llu collected=%llu failures=%llu\n", group, scan->n, scan->bad,
-                (unsigned long long)st.waiting, (unsigned long long)st.deleted,
+                (unsigned long long)st.deleted,
                 (unsigned long long)st.collected, (unsigned long long)st.failures);
+    /* No spin on a batch that made no progress (every record failing). */
+    int full = scan->n + scan->bad >= scan->limit && st.deleted;
     free(scan);
+    return full;
 }
 
 /* ---- D31 revoked-stream drain (K13) ----
@@ -12243,7 +12272,7 @@ static void *host_gc_thread(void *arg)
         uint64_t removed_before = __atomic_load_n(&h->s->gc_removed_fragments, __ATOMIC_RELAXED) +
                                   host_reap_completed;
         int backlog_capped = 0;
-        int expiry_progress=0,trunc_capped=0;
+        int expiry_progress=0,trunc_capped=0,orphan_full=0;
         unsigned trunc_progress=0;
 
         host_expiry_refresh(h);
@@ -12294,7 +12323,7 @@ static void *host_gc_thread(void *arg)
                 host_gc_close_pass(h, h->g[g].group, anchor);
                 host_gc_orphan_pass(h, h->g[g].group, anchor);
                 host_put_drain_pass(h, h->g[g].group, anchor);
-                host_put_orphan_pass(h, h->g[g].group, anchor);
+                orphan_full |= host_put_orphan_pass(h, h->g[g].group, anchor);
             }
             t_orphan += now_us_() - ta;
             ta = now_us_();
@@ -12326,8 +12355,10 @@ static void *host_gc_thread(void *arg)
         __atomic_store_n(&h->s->gc_stage, 5, __ATOMIC_RELAXED);
         if (maintenance) host_dir_spread_pass(h);
         t_spread = now_us_() - t_spread;
+        /* K133: a full orphan batch means more records wait: no wait between
+         * passes then (the metadata-waiting yield below still applies). */
         if (maintenance)
-            maintenance_at = efs_iostats_now_us() + (uint64_t)GC_LOOP_MS * 1000;
+            maintenance_at = orphan_full ? 0 : efs_iostats_now_us() + (uint64_t)GC_LOOP_MS * 1000;
         t_all = now_us_() - t0;
         efs_kv_lsm_scan_stats(&sc_all, 1);
         /* A pass that holds the KV for a while is a periodic stall on
@@ -12378,6 +12409,8 @@ static void *host_gc_thread(void *arg)
         unsigned trunc_idle=host_gc_backlog_idle(GC_BACKLOG_IDLE_MS,trunc_capped,0,trunc_progress);
         if(trunc_idle<idle_ms)idle_ms=trunc_idle;
         idle_ms = host_gc_expiry_idle(idle_ms, expiry_progress);
+        if (orphan_full)
+            idle_ms = 0;
         /* W124: capped reclaim reruns after a short idle. When foreground
          * metadata is waiting (and capacity is not pressed), idle at least as
          * long as this pass took, so reclaim holds at most half the Raft time. */
@@ -15495,18 +15528,6 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         }
         out->rc=host_propose_wait_idx(h,group,cmd,clen,&hint,&idx);
         out->index=idx;out->leader_hint=hint;return;
-    }
-    if(clen && cmd[0]==EFS_MD_REQ_PUT_ORPHAN_STATUS) {
-        struct efs_put_ticket t;uint32_t acked=0;
-        if(clen!=1u+EFS_PUT_TICKET_WIRE_LEN || efs_put_ticket_decode(cmd+1,clen-1,&t)!=EFS_OK ||
-           group!=put_ticket_group(&t)){out->rc=EFS_ERR_INVAL;return;}
-        if(!host_hosts(h,group)) {
-            rc=host_remote_cmd(h,group,cmd,clen,out,-1);
-            if(rc!=EFS_OK)out->rc=rc;
-            return;
-        }
-        out->rc=host_put_orphan_status(h,cmd,clen,group,&hint,&acked);
-        out->salt=out->rc==EFS_OK?acked:0;out->leader_hint=hint;return;
     }
     if(clen && (cmd[0]==EFS_MD_CMD_PUT_TICKET_ADMIT_BATCH ||
                cmd[0]==EFS_MD_CMD_PUT_TICKET_SETTLE_BATCH)) {

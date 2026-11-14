@@ -573,10 +573,9 @@ int efs_put_ticket_orphan_ack(struct efs_kv *kv,const struct efs_put_ticket *t,u
     uint32_t len=sizeof(val),acked;
     if (!kv || !frags || (frags & ~EFS_PUT_ORPHAN_ALL)) return EFS_ERR_INVAL;
     int rc=orphan_key(t,key);
-    /* Body deletion is acknowledged only behind this shard's durable
-     * rejection floor: no ADMIT, PUBLISH or SETTLE of the epoch applies. */
-    if (rc==EFS_OK) rc=efs_session_local_revoked(kv,ticket_shard(t),t->id.client_uuid,
-                                                t->id.session_epoch);
+    /* No session gate (K133): the record is behind the stream's PUT_FLOOR,
+     * so no ADMIT, PUBLISH or SETTLE of this seq applies again, and each
+     * member sealed the floor before it deleted. */
     if (rc==EFS_OK) rc=efs_kv_get(kv,key,sizeof(key),val,&len);
     if (rc==EFS_ERR_NOT_FOUND) {
         /* Already collected (a retried acknowledgement), or never orphaned. */

@@ -6,48 +6,34 @@
 #include <string.h>
 #include "efs/telemetry.h"
 
-/* D31 + K13: delete one abandoned fragment of a retired REJECTED ticket on
- * this member (EFS_MSG_PUT_ORPHAN_DELETE). Order matters:
+/* D31 + K13 + K133: delete one abandoned fragment of a retired REJECTED
+ * ticket on this member (EFS_MSG_PUT_ORPHAN_DELETE). Order matters:
  *   1. the fragment is ours (nodes[fi]);
- *   2. our durable storage session floor is above the ticket's epoch (a
- *      member that missed the revoke first learns it from the session shard,
- *      K54). The floor is sealed only after every guarded PUT of older epochs left
- *      (put_fence.c), so no PUT of this ticket can land after the delete;
- *   3. the ticket's group, after a ReadIndex, still holds the orphan record
- *      behind the shard's rejection floor: the object was never published
- *      and never can be;
+ *   2. the collector (the group's leader) read the orphan record behind the
+ *      stream's rejection floor: the object was never published and never
+ *      can be, and every ticket of the stream up to its seq is retired
+ *      (retire_head works in order). A record never becomes live again, so
+ *      a request from a leader whose view is old is as true as a fresh
+ *      one; this member does not re-read the record (it used to, by a
+ *      ReadIndex on its own replica, and refused STALE on a miss: K133);
+ *   3. this member durably seals the stream's sequence floor at the ticket's
+ *      seq (put_fence.c), waiting for any guarded PUT in flight: no PUT of
+ *      this ticket, or an earlier one of the stream, can land after it. A
+ *      live client needs no revocation for that: its late PUT is refused;
  *   4. the stored record names this exact object and checksum. A different
  *      body under this name is never deleted or acknowledged.
  * OK means no copy remains here, durably (absent counts). */
-int server_put_orphan_delete(struct efsd_server *s, const uint8_t *body, uint32_t bytes)
+static int put_orphan_delete_one(struct efsd_server *s, uint32_t export_id, uint32_t fi,
+                                 const uint8_t *wire)
 {
     struct efs_put_ticket t;
-    if (!s || !body || bytes != EFS_PUT_ORPHAN_DELETE_LEN)
-        return EFS_ERR_INVAL;
-    uint32_t export_id = efs_put_upload_rd32(body), fi = efs_put_upload_rd32(body + 4);
-    int rc = efs_put_ticket_decode(body + 8, EFS_PUT_TICKET_WIRE_LEN, &t);
+    int rc = efs_put_ticket_decode(wire, EFS_PUT_TICKET_WIRE_LEN, &t);
     if (rc != EFS_OK || export_id != 1 || fi >= EFS_NUM_FRAGMENTS)
         return EFS_ERR_INVAL;
     if (efs_ino_is_meta_table(t.ino) || t.nodes[fi] != s->id)
         return EFS_ERR_INVAL;
-    uint32_t floor = 0;
-    rc = server_put_session_floor(s, t.id.client_uuid, &floor);
-    if (rc != EFS_OK)
-        return rc;
-    /* K54: a member the revoke could not reach (it was down) has no
-     * certificate yet. It reads the committed epoch from the session shard
-     * and seals it here, so the collection that keeps retrying this
-     * member is what resolves the gap; until it holds, nothing is deleted. */
-    if (floor <= t.id.session_epoch &&
-        (rc = server_raft_host_storage_session_learn(t.id.client_uuid, t.id.session_epoch)) == EFS_OK)
-        rc = server_put_session_floor(s, t.id.client_uuid, &floor);
-    if (rc != EFS_OK)
-        return rc;
-    if (floor <= t.id.session_epoch)
-        return EFS_ERR_BUSY; /* storage not fenced for this epoch yet */
-    rc = server_raft_host_put_orphan_status(body + 8);
-    if (rc == EFS_ERR_NOT_FOUND)
-        return EFS_ERR_STALE; /* no orphan: live, published or collected */
+    rc = server_put_stream_seal(s, t.id.client_uuid, t.id.session_epoch,
+                                efs_kv_lane_shard(t.ino, t.ci % EFS_META_LANES), t.id.seq);
     if (rc != EFS_OK)
         return rc;
     struct efs_export ex;
@@ -67,4 +53,21 @@ int server_put_orphan_delete(struct efsd_server *s, const uint8_t *body, uint32_
         efs_telemetry_log(0, "put-orphan delete ino=%llu ci=%u fi=%u seq=%llu rc=%d\n",
                 (unsigned long long)t.ino, t.ci, fi, (unsigned long long)t.id.seq, rc);
     return rc;
+}
+
+/* K133: the whole batch of one pass; each item is answered on its own. */
+int server_put_orphan_delete(struct efsd_server *s, const uint8_t *body, uint32_t bytes,
+                             struct efs_msg_put_orphan_delete_reply *reply)
+{
+    memset(reply, 0, sizeof(*reply));
+    if (!s || !body || bytes < 8)
+        return reply->rc = EFS_ERR_INVAL;
+    uint32_t export_id = efs_put_upload_rd32(body), n = efs_put_upload_rd32(body + 4);
+    if (!n || n > EFS_PUT_ORPHAN_DELETE_MAX || bytes != EFS_PUT_ORPHAN_DELETE_LEN(n))
+        return reply->rc = EFS_ERR_INVAL;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint8_t *item = body + 8 + i * EFS_PUT_ORPHAN_ITEM_LEN;
+        reply->item_rc[i] = put_orphan_delete_one(s, export_id, efs_put_upload_rd32(item), item + 4);
+    }
+    return reply->rc = EFS_OK;
 }
