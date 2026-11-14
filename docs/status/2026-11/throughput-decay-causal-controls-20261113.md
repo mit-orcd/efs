@@ -1,5 +1,7 @@
 # Causal follow-up: mixed file I/O reproduces the cliff without EFS (Nov 13)
 
+**Attribution boundary:** retained VM counters do not support a global dirty-volume threshold trigger. The [measurement limit and minimal scoped next diagnostic](throughput-decay-attribution-limit-20261113.md) explain what is still needed to distinguish filesystem/writeback from lower-level completion latency. No additional unchanged run is justified.
+
 ## Review finding
 
 **REPRODUCED outside EFS.** Six WAL-like append+`fdatasync` writers stay near 1,150 records/s for 150 s on nuc's home XFS/NVMe. Adding bounded fragment-like direct-I/O create/delete traffic and filesystem-wide barriers produces about **774→240 records/s**, with the drop at 40–60 s. No EFS process, Raft state, PUT ticket, metadata apply, EFS GC or EFS telemetry exists in that control.
