@@ -400,13 +400,13 @@ Tests: `tests/test_trunc_gc_fairness.py`
 
 ## Put-orphan and put-drain passes
 
-Does: D31 abandoned-upload collection: scans PUT ticket records, checks the revoked epoch, deletes orphan fragments and proposes the ack; the drain pass raises the lane floor with a PUT_TICKET_DRAIN. The storage side answers the orphan-status RPC after a ReadIndex.
+Does: D31 abandoned-upload collection: scans PUT ticket records, checks the revoked epoch, deletes orphan fragments (K133: one request per member, the members' calls of a round in parallel, each sealing the stream's sequence floor and syncing once) and proposes one ack for the batch; the drain pass raises the lane floor with a PUT_TICKET_DRAIN. The live ledger sizes for `status` and `gc-status` are counted from the KV (`server_raft_host_ledger_count`); the old orphan-status RPC is gone.
 
 State: `h->put_orphan_cursor*`, `put_orphan_cycle` and the drain cursors (GC thread owns them); per-pass `struct put_orphan_host`/`put_drain_host`.
 
-Entry points: `server_raft_host_put_orphan_status`
+Entry points: `server_raft_host_ledger_count`
 
-Functions: `put_ticket_group` `server_raft_host_put_orphan_status` `host_put_orphan_status` `put_orphan_scan_cb` `put_orphan_revoked` `put_orphan_delete` `put_orphan_ack` `host_put_orphan_pass` `put_drain_scan_cb` `put_drain_revoked` `put_drain_cmd` `host_put_drain_pass`
+Functions: `put_ticket_group` `server_raft_host_ledger_count` `put_orphan_scan_cb` `put_orphan_revoked` `put_orphan_delete_rpc` `put_orphan_delete` `put_orphan_ack_propose` `put_orphan_ack` `host_put_orphan_pass` `put_drain_scan_cb` `put_drain_revoked` `put_drain_cmd` `host_put_drain_pass`
 
 Logs: `raft-host` lines from `host_put_orphan_pass`, `host_put_drain_pass`
 

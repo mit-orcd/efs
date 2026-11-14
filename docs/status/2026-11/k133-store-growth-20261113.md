@@ -125,6 +125,14 @@ and `server_gc_superseded_delete(..., durable = 0)` per item, then **one `server
 if that sync succeeded (a failed sync turns every OK item into the error: nothing is acknowledged that is not durably gone). No bound, budget, batch size or
 sleep was raised. Result: the same 60 s workload ends at 96 to 340 files per member (peak 720 to 840 during the run) with about 230 records/s collected.
 
+That was not yet enough over 900 s. Measured on the tree with this change alone (`8ee6d43bb`; raw `measure/` below), the stores no longer filled the quota but
+still **rose in every run** (peak 333 to 676 MB per member, about 0.6 MB/s at the end, 8,000 files and climbing): the collector kept about 230 records/s against a production
+of about the same, and its rate fell over the run (456/s in the first 30 s, about 200/s later). `EFS_GC_DBG` on a 200 s run: of a 45 ms pass, three member calls took 43 ms, and
+**11.6 ms of each call was its `syncfs`** (three in a row, on the shared disk of the test host and in the deployment on three disks the same sum). The calls of one round are
+independent, so `efs_put_orphan_collect` now sends them together (`PUT_ORPHAN_ROUND` 8 calls, one thread each for all but the first; only the host's ops ask for it, `parallel = 1`;
+the host's counters are atomic). The batch size and the pacing (including the metadata-waiting yield) are unchanged. Same 420 s workload, no remounts: store 146 to 272 MB and
+rising before, 13 to 58 MB and flat after; acknowledged rewrites 32,579 before, 39,451 after.
+
 ### Safety argument (what makes a deletion safe)
 
 Scope: the bodies of **REJECTED tickets** (the class that filled the stores: 96 to 99.6 percent). Superseded (published, then replaced) objects keep the reclaim
@@ -159,3 +167,73 @@ journal and its proof of readers unchanged: nothing in this change touches them.
 
 Known limit (shortcut, as in the parked code): stream certificates are never removed (68 bytes per stream that ever had a collected orphan; one stream per client
 session per lane); a sweep when the session floor passes the epoch is the upgrade. Not done here.
+
+### Tests and mutants
+
+| Check | Test | Mutant that it kills (`scripts/evidence/task-he/k133_mutants.py`, 8 mutants, all killed: 7 by the unit tests, the 8th by the live gate with `live`) |
+| --- | --- | --- |
+| a PUT of a sequence at or below the stream's floor is refused (also after a restart), a higher one accepted, the floor only rises, a failed sync never answers OK, a corrupt certificate refuses | `tests/test_put_seq_floor.c` | `stream floor not enforced on PUT`, `seal writes no certificate` |
+| the member seals before it deletes; one `syncfs` per request after all its deletes; a failed sync turns OK items into the error | `tests/test_put_orphan_server.c` (new: the sync mock, `syncs == 1` after the delete, `sync_rc = IO`, `syncs == 4` after a two-item request) | `delete without the stream seal`, `batch syncfs failure ignored`, `batch never synced`, `stream floor not enforced on PUT` |
+| every call of a round runs (inline or on a thread) and a failed member call counts nothing as deleted | `tests/test_put_orphan.c` (parallel ops, mock under a mutex; member down, lost ACKs, foreign body) | `a round runs no call inline`, `a failed member call counts as deleted` |
+| **the gate**: with the mounts open the per-member fragment file count, sampled each second during 60 s of four writers on one chunk, stays under `PEAK_BOUND` 2,000; it drains to at most 12 with the ledger at 0; every `pwrite`, `fsync` and `close` returns 0; the chunk reads back as a written pattern; `assert_replicas_identical(c)` | `tests/test_k133_orphan_bodies.py` | `collector pass takes no work` (the live run fails) |
+| the K136 detector ends every live test of this change | `assert_replicas_identical(c)` in the gate and in `scripts/evidence/task-he/k133_run.py` | not mutated here: the detector's own mutants are `tests/test_k136_replica_digest.py`'s |
+
+The gate **fails on devel** `416254f86` (`AssertionError: stores grow while the mounts stay open: peak [12005, 12005, 12005] > 1000` after 20,444 rewrites, with `PEAK_BOUND` 1,000; the committed
+bound is 2,000, 6 times below devel's value) and passes on the fix (peaks 720 to 840 in three runs on the tree before the parallel change). Adapted, not weakened: `tests/test_put_drain.py` and `tests/test_gc_backlog_idle.py`
+(interface and pacing line of the new collector). The budget row of the gate (`tests/budgets.tsv`, 120 s) is unchanged.
+
+### Measurement (amd, 3 loopback members, TCP, 8G quota each, buffered I/O, 3 + 3 alternating pairs)
+
+Host: amd (AMD, 32 CPUs, Python 3.14), **not quiet**: Task HD's K136 runs shared it (load average 9 to 12 at most run starts, 1 to 3 at a few). Every run is followed by the next on the same host,
+devel and fix alternating, so the pairs saw the same neighbour; the load average at each start and end is in `measure2/status`. Not a quiet-host number.
+Driver: `scripts/evidence/task-he/k133_run.py` (four writers on two mounts rewrite the 8 chunks of one file, 900 s; with remounts: every 60 s all writers pause, both mounts are
+unmounted and mounted again; at the end one acknowledged write of a final image, then the live mounts and fresh cold mounts on all three members must read exactly it, then
+`assert_replicas_identical`); sequence: `scripts/evidence/task-he/k133_measure.sh`. Trees: devel `416254f86`; fix `8defccc7b` (build id `unknown`, `make -j12; make tests/faults/efsd`, src of `1ad762601`).
+Raw logs (outside Git): amd `~/efs-artifacts/taskHE-20261114/measure2/` (final tree) and `measure/` (before the parallel change), `SHA256SUMS` in each, host status lines in `status`.
+
+Final tree, store bytes of n1 (n2 and n3 within 1 percent), acknowledged rewrites, 900 s:
+
+| # | tree | mode | acked rewrites | store peak | at 450 s | at 900 s | errors | reads = last write | replicas identical |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | devel | remount | 50,954 | 9,127 MB | 8,668 MB | 9,124 MB | 0 | yes | yes |
+| 2 | fix | remount | 72,625 | 104 MB | 21 MB | 17 MB | 0 | yes | yes |
+| 3 | fix | remount | 67,771 | 85 MB | 24 MB | 11 MB | 0 | yes | yes |
+| 4 | devel | remount | 47,376 | 9,127 MB | 6,718 MB | 9,126 MB | 0 | yes | yes |
+| 5 | devel | remount | 49,352 | 9,127 MB | 7,891 MB | 9,126 MB | 0 | yes | yes |
+| 6 | fix | remount | 72,985 | 106 MB | 21 MB | 27 MB | 0 | yes | yes |
+| 7 | fix | no remount | 68,399 | 69 MB | 13 MB | 25 MB | 0 | yes | yes |
+| 8 | devel | no remount | 40,105 (stuck from 601 s) | 9,127 MB (cap, from 560 s) | 7,542 MB | 9,127 MB | writers wedged, final `close` ENOSPC (the symptom) | not reached | not reached |
+| 9 | fix | no remount | 74,810 | 98 MB | 41 MB | 13 MB | 0 | yes | yes |
+
+- **Bounded:** the 5 fix runs (2, 3, 6, 7, 9; 3 with remounts, 2 without) stay under 106 MB per member at every 30 s sample (devel: the 9.1 GB the quota allows, in 450 to 750 s with remounts, 560 s without), flat
+  from the first minutes, 2 to 27 MB at 900 s; **5 of 5 identical replicas, 5 of 5 reads equal to the last acknowledged write**. Devel without remounts reaches the cap, its writers stop acknowledging and the run
+  ends with ENOSPC; devel with remounts sits at the cap.
+- **Throughput:** the three alternating pairs: devel 50,954, 47,376, 49,352 against fix 72,625, 67,771, 72,985 (**+43, +43, +48 percent**); the fix is never lower. The fix without remounts: 68,399 and 74,810.
+- Before the parallel change (`measure/`, tree `8ee6d43bb`, 6 fix and devel runs on the same host): fix 58,733, 56,481, 61,408 against devel 39,865, 45,864, 47,395; fix no-remount 57,015 and 70,707 with peak stores 333 to 676 MB **rising until the end** (not bounded: see above); the devel no-remount run failed with ENOSPC as in run 8. Replicas
+  were identical and reads equal in all 5 fix runs there too.
+
+### Verification (exit codes, tree `8defccc7b` or its `src` identical `1ad762601`)
+
+| Step | Host | Result |
+| --- | --- | --- |
+| `make -j12` and `make -j12 test` | amd | rc 0 |
+| `python3 tests/test_make_test_recipe.py` | amd | rc 0 (709 commands, budgets PASS) |
+| `tests/test_k136_replica_digest.py`, 3 rounds of 4 at once | intel2 | 12 of 12 rc 0 |
+| `tests/test_k43_coordinator_kill.py`, `test_k122_late_report.py`, `test_k38_protection_now.py`, `test_k38_shared_chunk_pressure.py` (detector wired in) | amd | rc 0, 0, 0, 0 |
+| `python3 scripts/tests_for.py <c> --run` for `server/put_orphan`, `server/put_fence`, `server/put_upload`, `meta/put_ticket`, `server/store`, `server/handler`, `server/raft_host` | amd | rc 0 for all; `meta/put_orphan` has no catalogue row (rc 1, nothing to run) |
+| `tests/sanitizer_check.sh asan` | intel2 | PASS, 79 run, 0 failed |
+| `tests/sanitizer_check.sh tsan` | intel2 | PASS, 64 run, 0 failed; `tests/test_put_orphan` (the threaded round) is not in the TSan list: run by hand on the TSan build, 3 runs, 0 reports |
+| `sh scripts/rebuild-code-graph.sh`, `python3 tests/test_code_graph.py`, `make docs-check` | Mac | see the commit |
+
+Reproduction: build both trees (`make -j8; make tests/faults/efsd`) on a host with FUSE, `TMPDIR` under `$HOME`, then
+`scripts/evidence/task-he/k133_measure.sh <devel tree> <fix tree> <outdir> 900` (about 2.5 h, one run at a time); one run alone: `python3 scripts/evidence/task-he/k133_run.py 900 60` (remount every 60 s) or `... 900 0`;
+mutants on a scratch copy: `python3 scripts/evidence/task-he/k133_mutants.py live`; gate: `python3 tests/test_k133_orphan_bodies.py`. Cleanup: `~/bin/edelete --force --delete` the work trees; a failed run keeps its directory (devel at the cap is 27 GB).
+
+### Limits and not verified
+
+- Not a quiet host (above); no second host's numbers for the 900 s runs; one workload (four writers, one file, 8 chunks, 128 KiB chunks, 2+1 coding). Orphan bodies of **dead** clients still wait for the session revocation (unchanged by design).
+- The parallel round uses one thread per member call, created per pass; the cost on three hosts (network round trips overlap, so it should be better than on the loopback host) was not measured. The metadata-waiting yield still halves the collector's duty under foreground load.
+- Stream certificates are never removed (limit above). The throughput fall from 20 to 6 ops/s (page above, section 4) was not re-examined: the fix runs show 70 to 80 acknowledged rewrites/s sustained over 900 s, so it is not visible in this workload.
+- The 60 s gate test's budget (120 s) was not re-measured on the gate hosts (amd: 75 to 85 s).
+- Wire change without compatibility (project rule): `EFS_MD_CMD_PUT_ORPHAN_ACK` carries a batch, `EFS_MSG_PUT_ORPHAN_DELETE` carries up to 32 items, `EFS_MD_REQ_PUT_ORPHAN_STATUS` (87) is gone, a new certificate file `meta/put-stream/` on members; a mixed-version cluster is not supported.
+- Independent review of the changed delete-safety mechanism (coordinator's decision of wave 92) is owed; this page is its input.
