@@ -637,8 +637,10 @@ int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *nam
      * dentry until it resolves; dir_txn_busy above probed the child's
      * row and dseq, not the name being dropped. */
     rc = efs_txn_key_busy(kv, k_loc, kl);
-    /* K136: as unlink_batch, a LOCAL directory's hashed key is not ours. */
-    if (rc == EFS_OK && kh && prow.layout != EFS_META_LAYOUT_LOCAL &&
+    /* K136: as unlink_batch, a hashed key of the other group is not read. */
+    if (rc == EFS_OK && kh &&
+        efs_raft_shard_group(efs_kv_dentry_shard(parent, name, EFS_META_LAYOUT_HASHED)) ==
+            efs_raft_shard_group(efs_kv_inode_shard(parent)) &&
         !(kh == kl && memcmp(k_hash, k_loc, kl) == 0))
         rc = efs_txn_key_busy(kv, k_hash, kh);
     if (rc != EFS_OK)

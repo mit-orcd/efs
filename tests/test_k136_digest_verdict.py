@@ -56,14 +56,17 @@ def run(answers):
         if isinstance(a, Exception):
             raise a
         return a
-    real, k.kv_digest = k.kv_digest, fake
+    def fake_pos(c, i, group):
+        a = fake(c, i, group)
+        return None if a is None else (a['applied'], a['commit'])
+    real, real_pos, k.kv_digest, k.kv_position = k.kv_digest, k.kv_position, fake, fake_pos
     try:
         k.assert_replicas_identical(FakeCluster(), groups=(0,), timeout=0)
         return 'pass'
     except AssertionError as e:
         return str(e)
     finally:
-        k.kv_digest = real
+        k.kv_digest, k.kv_position = real, real_pos
 
 
 d9 = dg(9, k5=(2, 7))

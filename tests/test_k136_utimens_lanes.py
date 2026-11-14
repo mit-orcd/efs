@@ -7,7 +7,7 @@ also rewrote the other group's lane rows, racing that group's creates and unlink
 members, one mount: member 3 stalls its apply of one group, then the other (test hook EFS_FAULT_GROUP_APPLY_FILE), so
 the two groups sit at different log positions on it while two threads create and unlink names spread over the lanes of the directory, two set its times.
 After SECS the writers stop and `assert_replicas_identical` must hold for both groups.
-Usage: test_k136_utimens_lanes.py [SECS]. Skipped (NOTRUN) without FUSE."""
+Usage: test_k136_utimens_lanes.py [SECS [churn|touch|both]] (the one-sided modes tell the two writers of the lane rows apart). Skipped (NOTRUN) without FUSE."""
 import os, shutil, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -17,6 +17,7 @@ if not k.fuse_ok():
     print('K136 utimens lanes: NOTRUN (FUSE unavailable)')
     raise SystemExit(0)
 secs = float(sys.argv[1]) if len(sys.argv) > 1 else 90.0
+mode = sys.argv[2] if len(sys.argv) > 2 else 'both'
 work = Path(tempfile.mkdtemp(prefix='efs-k136u-', dir=os.environ.get('TMPDIR')))
 env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
 env['EFS_TRANSPORT'] = 'tcp'
@@ -63,8 +64,8 @@ try:
                 n_ut[w] += 1
             except OSError:
                 pass
-    th = [threading.Thread(target=churn, args=(w,), daemon=True) for w in range(2)] + \
-         [threading.Thread(target=touch, args=(w,), daemon=True) for w in range(2)]
+    th = [threading.Thread(target=churn, args=(w,), daemon=True) for w in range(2) if mode != 'touch'] + \
+         [threading.Thread(target=touch, args=(w,), daemon=True) for w in range(2) if mode != 'churn']
     [t.start() for t in th]
     sched = threading.Event()   # never set: timed waits are the schedule of the stalls
     for g in (0, 2) * 100:
@@ -76,7 +77,7 @@ try:
         sched.wait(min(3, max(0, stop - time.monotonic())))
     [t.join() for t in th]
     print(f'K136 utimens: {sum(n_cr)} create/unlink pairs, {sum(n_ut)} utimens', flush=True)
-    assert sum(n_ut) and sum(n_cr), (n_ut, n_cr)
+    assert (sum(n_ut) or mode == 'churn') and (sum(n_cr) or mode == 'touch'), (n_ut, n_cr)
     m.close()
     k.assert_replicas_identical(c)
     passed = True

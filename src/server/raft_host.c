@@ -18,7 +18,6 @@
 #include "efs/kv.h"
 #include "efs/kv_lsm.h"
 #include "efs/kv_snap.h"
-#include "../kv/kv_order.h"
 #include "efs/meta_apply.h"
 #include "efs/pack_mapping.h"
 #include "efs/query_filters.h"
@@ -16105,7 +16104,7 @@ static int kvd_cb(void *user, const uint8_t *key, uint32_t klen, const uint8_t *
     struct kvd_scan *s = user;
     struct efs_msg_kv_digest_reply *o = s->out;
     /* Node-local rows (the apply cursors, shard 0xffff) and the other group's rows are not this group's state. */
-    if (!kv_key_in_group(key, klen, s->group))
+    if (!efs_kv_key_in_group(key, klen, s->group))
         return 0;
     /* A row the digest cannot cover is a refusal, never a silent skip. */
     if (klen < 3 || klen > EFS_KV_DIGEST_KEY_MAX)
@@ -16162,7 +16161,8 @@ void server_raft_host_kv_digest(const struct efs_msg_kv_digest *req, struct efs_
             out->commit = efs_raft_commit(h->g[i].r);
             found = 1;
         }
-    out->rc = found ? efs_kv_scan(h->kv, kvd_cb, &s) : EFS_ERR_NOT_FOUND; /* NOT_FOUND: the group is not hosted here */
+    out->rc = !found ? EFS_ERR_NOT_FOUND : req->kind == EFS_KV_DIGEST_POSITION_ONLY ? EFS_OK
+                                                                            : efs_kv_scan(h->kv, kvd_cb, &s); /* NOT_FOUND: the group is not hosted here */
     pthread_mutex_unlock(&h->mu);
     out->group = req->group;
 }

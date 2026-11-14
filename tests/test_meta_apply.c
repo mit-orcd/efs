@@ -4685,41 +4685,61 @@ static void test_w36_split_source_snapshots(void)
     efs_kv_mem_free(kv);
 }
 
-/* K136 S2: unlink and rmdir in a LOCAL directory probe the intents of the
- * name's hashed key, which lives in a shard the entry's log does not order. An
- * intent a member happens to have applied there changed the verdict (BUSY on
- * one member, OK on another). The name's own key carries every real hold. */
-static void test_k136_local_unlink_ignores_hashed_intent(void)
+/* K136 S2: unlink and rmdir probe the intents of the name's hashed key. When that key's shard is in the other Raft
+ * group, an intent a member happens to have applied there changed the verdict (BUSY on one member, OK on another).
+ * The name's own key carries every real hold; a hashed key of the entry's own group is still probed. */
+static const char *group_name(efs_ino_t parent, int same_group)
 {
-    int pass;
+    static char buf[32];
+    int i;
 
-    for (pass = 0; pass < 2; pass++) {
-        struct efs_kv *kv = efs_kv_mem_create();
-        struct efs_meta_row parent;
-        struct efs_txn_parts parts = {.n = 1};
-        struct efs_txid t = {{0xd6}};
-        uint8_t hk[EFS_KV_KEY_MAX];
-        uint32_t hl = 0;
-        efs_ino_t ino = 0;
-        const char *nm = spread_name(EFS_ROOT_INO);
-        int rc;
+    for (i = 0; i < 4096; i++) {
+        uint32_t h;
 
-        parts.shard[0] = efs_kv_dentry_shard(EFS_ROOT_INO, nm, EFS_META_LAYOUT_HASHED);
-        CHECK(efs_meta_apply_init(kv, T0) == EFS_OK &&
-                  (pass ? efs_meta_apply_mkdir(kv, &g_at, EFS_ROOT_INO, S_IFDIR | 0755, nm, &ino)
-                        : efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, nm, &ino)) == EFS_OK &&
-                  efs_meta_apply_get_inode(kv, EFS_ROOT_INO, &parent) == EFS_OK &&
-                  parent.layout == EFS_META_LAYOUT_LOCAL &&
-                  efs_kv_key_dentry(parts.shard[0], EFS_ROOT_INO, nm, hk, &hl) == EFS_OK,
-              "K136 local fixture");
-        CHECK(efs_txn_prepare_excl_value(kv, &t, &parts, hk, hl, NULL, EFS_TXN_ABSENT,
-                                         EFS_TXN_PUT, (const uint8_t *)"x", 1) == EFS_OK,
-              "K136 intent on the hashed key");
-        rc = pass ? efs_meta_apply_rmdir(kv, EFS_ROOT_INO, nm, T0 + 1)
-                  : efs_meta_apply_unlink(kv, EFS_ROOT_INO, nm, T0 + 1);
-        CHECK(rc == EFS_OK, "K136 LOCAL unlink/rmdir does not read the hashed key's intent");
-        efs_kv_mem_free(kv);
+        snprintf(buf, sizeof(buf), "g%d-%d", same_group, i);
+        h = efs_kv_dentry_shard(parent, buf, EFS_META_LAYOUT_HASHED);
+        if (h != efs_kv_inode_shard(parent) &&
+            (efs_raft_shard_group(h) == efs_raft_shard_group(efs_kv_inode_shard(parent))) == same_group)
+            return buf;
     }
+    return NULL;
+}
+
+static void test_k136_unlink_probes_own_group_only(void)
+{
+    int pass, same;
+
+    for (same = 0; same < 2; same++)
+        for (pass = 0; pass < 2; pass++) {
+            struct efs_kv *kv = efs_kv_mem_create();
+            struct efs_meta_row parent;
+            struct efs_txn_parts parts = {.n = 1};
+            struct efs_txid t = {{0xd6}};
+            uint8_t hk[EFS_KV_KEY_MAX];
+            uint32_t hl = 0;
+            efs_ino_t ino = 0;
+            const char *nm = group_name(EFS_ROOT_INO, same);
+            int rc;
+
+            CHECK(nm != NULL, "K136 name");
+            parts.shard[0] = efs_kv_dentry_shard(EFS_ROOT_INO, nm, EFS_META_LAYOUT_HASHED);
+            CHECK(efs_meta_apply_init(kv, T0) == EFS_OK &&
+                      (pass ? efs_meta_apply_mkdir(kv, &g_at, EFS_ROOT_INO, S_IFDIR | 0755, nm, &ino)
+                            : efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, nm, &ino)) == EFS_OK &&
+                      efs_meta_apply_get_inode(kv, EFS_ROOT_INO, &parent) == EFS_OK &&
+                      parent.layout == EFS_META_LAYOUT_LOCAL &&
+                      efs_kv_key_dentry(parts.shard[0], EFS_ROOT_INO, nm, hk, &hl) == EFS_OK,
+                  "K136 local fixture");
+            CHECK(efs_txn_prepare_excl_value(kv, &t, &parts, hk, hl, NULL, EFS_TXN_ABSENT,
+                                             EFS_TXN_PUT, (const uint8_t *)"x", 1) == EFS_OK,
+                  "K136 intent on the hashed key");
+            rc = pass ? efs_meta_apply_rmdir(kv, EFS_ROOT_INO, nm, T0 + 1)
+                      : efs_meta_apply_unlink(kv, EFS_ROOT_INO, nm, T0 + 1);
+            CHECK(rc == (same ? EFS_ERR_BUSY : EFS_OK),
+                  same ? "K136 an intent on the hashed key of the entry's own group still holds"
+                       : "K136 unlink/rmdir does not read the other group's hashed-key intent");
+            efs_kv_mem_free(kv);
+        }
 }
 
 static void test_w36_unlink_before_rename_prepare(void)
@@ -8008,7 +8028,7 @@ int main(int argc, char **argv)
     RUN(test_w36_split_source_snapshots);
     RUN(test_reserved_prepare_kind);
     RUN(test_w36_unlink_before_rename_prepare);
-    RUN(test_k136_local_unlink_ignores_hashed_intent);
+    RUN(test_k136_unlink_probes_own_group_only);
     RUN(test_content_fence_reductions_commute);
     RUN(test_content_fence_history);
     RUN(test_content_fence_sweep_cas);

@@ -514,6 +514,18 @@ def kv_digest(c, i, group, kind=None, after=''):
                 listed=re.findall(r'^key (\w+) (\w+)$', out, re.M), more='\nmore' in out)
 
 
+def kv_position(c, i, group):
+    """(applied, commit) of group on member i from `kvdigest position` (no scan, so it does not hold the host lock
+    for the whole KV); None when the member does not host the group; raises when it does not answer."""
+    rc, out = mgmt(c.env, 'kvdigest', c.ep(i), str(group), 'position')
+    m = re.search(r'kvdigest group=\d+ applied=(\d+) commit=(\d+)', out)
+    if rc and 'not hosted' in out:
+        return None
+    if rc or not m:
+        raise RuntimeError(f'member {i} gave no position for group {group}: {out.strip()[-300:]}')
+    return int(m.group(1)), int(m.group(2))
+
+
 def digest_verdict(ds):
     """Compare digests of one group taken on several members. ('wait', why) when the members are not
     at one applied index yet; ('same', None); ('differ', kinds) when they sit at the same
@@ -571,15 +583,27 @@ def assert_replicas_identical(c, nodes=None, groups=(0, 2), timeout=60):
     for group in groups:
         end, why = time.time() + timeout * SLOW, ''
         while True:
-            ds, dead = {}, {}
-            for i in nodes:
+            ds, dead, pos = {}, {}, {}
+            for i in nodes:   # cheap pass first: scan the key spaces only once every member sits at one applied == commit
                 try:
-                    d = kv_digest(c, i, group)
+                    p = kv_position(c, i, group)
                 except (RuntimeError, subprocess.TimeoutExpired) as e:
                     dead[i] = str(e)
                     continue
-                if d:
-                    ds[i] = d
+                if p:
+                    pos[i] = p
+            if not dead and len(pos) > 1 and len(set(pos.values())) == 1 and all(a == b for a, b in pos.values()):
+                for i in pos:
+                    try:
+                        if d := kv_digest(c, i, group):
+                            ds[i] = d
+                    except (RuntimeError, subprocess.TimeoutExpired) as e:
+                        dead[i] = str(e)
+            elif not dead:
+                why = f'positions {pos}'
+                if time.time() > end:
+                    raise AssertionError(f'group {group}: members never settled at one applied index ({why})')
+                continue
             verdict, info = digest_verdict(ds) if not dead else ('wait', f'no answer from {sorted(dead)}: {dead}')
             if verdict == 'same':
                 break

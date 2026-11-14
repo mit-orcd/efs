@@ -210,6 +210,7 @@ Every row is read only inside `#if EFS_FAULTS`; a normal build names any `EFS_FA
 | `EFS_FAULT_TRUNCATE_BEFORE_FILE` | `server/raft_host.c:20023` (host_truncate_lazy) | off; refuse lazy truncate before propose (marker) | fault/test hook | — | `d25_step3_gates.sh`, `d25_step4_gates.sh` | Keep in `EFS_FAULTS` builds |
 | `EFS_FAULT_TRUNCATE_DROP_REPLY_FILE` | `server/raft_host.c:20037` (host_truncate_lazy) | off; drop the truncate reply (marker) | fault/test hook | — | `d25_step3_gates.sh`, `d25_step4_gates.sh` | Keep in `EFS_FAULTS` builds |
 | `EFS_FAULT_TRUNC_SWEEP_HOLD_FILE` | `server/raft_host.c:11032` (host_gc_trunc_pass) | off; hold the truncate sweep (marker) | fault/test hook | — | `d25_step4_gates.sh` | Keep in `EFS_FAULTS` builds |
+| `EFS_FAULT_GROUP_APPLY_FILE` | `server/raft_host.c:3474` (host_fault_group_held) | off; stall this member's apply of the Raft group whose number the file holds | fault/test hook | — | `test_k136_utimens_lanes.py` | Keep in `EFS_FAULTS` builds |
 | `EFS_FAULT_TXN_APPLY_FILE` | `server/raft_host.c:3386` (host_apply) +1 | off; refuse a transaction apply (marker) | fault/test hook | — | `gc_reclamation.py` | Keep in `EFS_FAULTS` builds |
 | `EFS_FAULT_TXN_BARRIER` | `server/raft_host.c:17033` (host_txn_fault_barrier) | off; park a transaction at a barrier | fault/test hook | — | `gc_reclamation.py` | Keep in `EFS_FAULTS` builds |
 | `EFS_FAULT_WITHHOLD` | `client/write.c:1696` (report_fault_withhold) | off; omit one REPORT record `<ino>:<ci>` | fault/test hook | — | `test_wb_fault.py` | Keep in `EFS_FAULTS` builds |

@@ -26,7 +26,7 @@ PROGRAM = r'''
 #include "efs/kv.h"
 #include "efs/protocol.h"
 #include "efs/raft.h"
-#include "kv_order.h"
+#include "efs/kv_snap.h"
 ''' + body + r'''
 static const int KINDS[] = {%s};
 #define NK (int)(sizeof(KINDS) / sizeof(KINDS[0]))
@@ -106,7 +106,7 @@ def run(program):
     with tempfile.TemporaryDirectory(prefix='efs-k136-kinds-') as d:
         c = Path(d) / 't.c'
         c.write_text(program)
-        cc = ['cc', '-std=gnu11', '-g', '-Wall', '-Werror', '-Wno-unused-function', f'-I{root}/include', f'-I{root}/src/kv',
+        cc = ['cc', '-std=gnu11', '-g', '-Wall', '-Werror', '-Wno-unused-function', f'-I{root}/include',
               str(c), f'{root}/src/kv/kv_mem.c', '-o', str(c.with_suffix(''))]
         p = subprocess.run(cc, capture_output=True, text=True)
         assert p.returncode == 0, p.stderr[-3000:]
@@ -120,7 +120,7 @@ for name, old, new in [
     ('a kind left out of the digest', 'k->digest += kh;', 'if (key[2] != 29) k->digest += kh;'),
     ('the 65th kind silently dropped', 'return EFS_ERR_PROTO; /* a 65th', 'return 0; /* a 65th'),
     ('keys not counted', 'o->keys++;', ''),
-    ('other group counted', 'if (!kv_key_in_group(key, klen, s->group))', 'if (0)'),
+    ('other group counted', 'if (!efs_kv_key_in_group(key, klen, s->group))', 'if (0)'),
     ('long row skipped', 'if (klen < 3 || klen > EFS_KV_DIGEST_KEY_MAX)\n        return EFS_ERR_PROTO;', 'if (klen < 3 || klen > EFS_KV_DIGEST_KEY_MAX)\n        return 0;'),
 ]:
     assert old in PROGRAM, name
