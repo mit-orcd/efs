@@ -8,7 +8,7 @@ conns of every waiter whose reply is not already readable, so their receive fail
 answered exchange leaves the wait alone. The stub declaration blocks on a semaphore the test releases, so no sleep
 and no polling: a missed cut hangs the waiter and the alarm fails the test. EFS_NODE_PROBE_MS is scaled to 40 ms
 and EFS_IO_TIMEOUT_MS to 300 ms.
-Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|ticket_halted|ticket_slow|ticket_src|drop_one (one scenario each):
+Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|ticket_halted|ticket_slow|ticket_src|drop_one|dial_silent|dial_thread|dial_refused|dial_late|dial_deadline (one scenario each):
  halted   the peer sends nothing, its declaration is never answered: the waiter's conn is cut (a transport error);
  slow     the declaration is answered, the original reply comes later: not cut, completes, no node-waiter-cut line;
  two      two waiters on one node: one exchange runs, both get the verdict;
@@ -24,11 +24,18 @@ Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|tick
           ends at the exchange verdict with a transport error, so the caller's re-pick of another voter runs (K106, batch R);
  ticket_slow    the same exchange against a slow live member: the declaration is answered, the wait goes on and the reply is read;
  ticket_src     rpc_put_ticket, session_command_reply and efs_client_rpc_degraded_mark receive only through rpc_mkfs_exchange (source check);
- drop_one       the real efs_client_conn_drop_one destroys only its conn and keeps the member's idle conns; efs_client_conn_drop flushes them (K106)."""
+ drop_one       the real efs_client_conn_drop_one destroys only its conn and keeps the member's idle conns; efs_client_conn_drop flushes them (K106);
+ dial_silent    the real efs_client_conn_get: a dial whose declaration is silent for the whole bound counts one failure as before
+          (mute, streak 1, no down mark) and marks THIS operation (efs_client_op_silent, thread-local) so the K35 resend in write.c
+          does not dial the member a second time inside the same put window; the mark is cleared by efs_client_op_silent_clear;
+ dial_thread    the mark is not process-wide: another thread's operation does not see it, and nothing marks the member down;
+ dial_refused   a refused connect keeps today's counting: one failure, no mute, no operation mark;
+ dial_deadline  a declaration silent only until the CALLER's operation deadline (shorter than the bound) is not a silent full bound: no mark;
+ dial_late      a declaration answered inside the bound: a connection, nothing marked (the PUT-side gates are in test_put_retry_budget.py)"""
 from pathlib import Path
 import os,shlex,subprocess,sys,tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parent));from sanitize_env import cflags,wrap
-case=sys.argv[1];assert case in('halted','slow','two','noreply','deadline','race','gating','ticket_halted','ticket_slow','ticket_src','drop_one'),case
+case=sys.argv[1];assert case in('halted','slow','two','noreply','deadline','race','gating','ticket_halted','ticket_slow','ticket_src','drop_one','dial_silent','dial_thread','dial_refused','dial_late','dial_deadline'),case
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read_text();r=(root/'src/client/inode_rpc.c').read_text()
 def cut(t,x,y):return t[t.index(x):t.index(y)]
 CC=shlex.split(os.environ.get('CC','cc'))
@@ -109,6 +116,7 @@ a=s.index('enum { NODE_EX_FAILED');b=s.index('struct efs_conn *efs_client_conn_g
 code=r'''
 #include "client_internal.h"
 #include "efs/network.h"
+#include "efs/rdma.h"
 #include <assert.h>
 #include <errno.h>
 #include <poll.h>
@@ -124,10 +132,15 @@ static int64_t monotonic_ms(void);
 enum{SILENT,ANSWER};static int mode,declares,gated;static int64_t deadline_abs;
 static sem_t entered,go;static pthread_t runner;
 #define DECLARES __atomic_load_n(&declares,__ATOMIC_SEQ_CST)
-static int peer[2];
+static int peer[2];static int refuse;
+int efs_conn_peer_closed(const struct efs_conn *c){(void)c;return 0;}
+void efs_conn_bind_gen(struct efs_conn *c,uint64_t *slot){(void)c;(void)slot;}
+void efs_conn_note_ok(struct efs_conn *c){(void)c;}
+int efs_rdma_available(void){return 0;}
+int efs_rdma_client_upgrade(struct efs_conn *c){(void)c;return 0;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t n){(void)c;(void)t;(void)b;(void)n;return 0;}
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *n){char x;if(recv(c->fd,&x,1,0)!=1)return -1;*t=0;*p=NULL;*n=0;return 0;}
-int efs_connect_tcp(const char *h,uint16_t p){assert(!strcmp(h,"10.0.0.2")&&p==1234);assert(!socketpair(AF_UNIX,SOCK_STREAM,0,peer));return peer[0];}
+int efs_connect_tcp(const char *h,uint16_t p){if(refuse){errno=ECONNREFUSED;return -1;}assert(!strcmp(h,"10.0.0.2")&&p==1234);assert(!socketpair(AF_UNIX,SOCK_STREAM,0,peer));return peer[0];}
 int efs_set_recv_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
 int efs_set_send_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
 struct efs_conn *efs_conn_wrap_tcp(int fd,int server){(void)server;return (struct efs_conn *)(intptr_t)(fd+1);}
@@ -141,7 +154,7 @@ int efs_conn_declare(struct efs_conn *c){
  if(gated){sem_post(&entered);while(sem_wait(&go)&&errno==EINTR);}
  if(mode==ANSWER)return EFS_OK;
  silent_once=1;return EFS_ERR_NET;}
-uint64_t efs_client_rpc_deadline_ms(void){return 0;}
+static uint64_t rpc_dl;uint64_t efs_client_rpc_deadline_ms(void){return rpc_dl;}
 void efs_client_rpc_set_deadline_ms(uint64_t d){(void)d;}
 #define EFS_NODE_PROBE_MS 40
 #undef EFS_IO_TIMEOUT_MS
@@ -151,10 +164,11 @@ static void node_probe_maybe_start(int idx, int64_t now);
 #define EFS_NODE_ADMISSION_MS 5000
 #define EFS_NODE_DOWN_FAILS 4
 static int64_t monotonic_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (int64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
-'''+cut(s,'static int pool_size(void)','void efs_client_conn_init(void)')+cut(s,'#define EFS_CLIENT_CONN_IDLE_MS','/* K33 live client view')+s[a:b]+cut(s,'/* conn_wait: 0 no wait','void efs_client_conn_invalidate_node')+cut(s,'void efs_client_conn_drop_one(','/* K106 (a): a request waiting')+cut(s,'void efs_client_conn_await_reply(','static char g_shutdown_reason')+cut(r,'static int rpc_mkfs_exchange(','/* Raw session replies')+r'''
+'''+cut(s,'static int pool_size(void)','void efs_client_conn_init(void)')+cut(s,'#define EFS_CLIENT_CONN_IDLE_MS','/* K33 live client view')+s[a:b]+'static int node_index_or_await(efs_node_id_t id){return node_index_for_id(id);}\nint efs_rdma_transport(void){return 0;}\n'+cut(s,'struct efs_conn *efs_client_conn_get(','/* conn_wait: 0 no wait')+cut(s,'/* K106: members whose protocol','void efs_client_nodes_force_reprobe(void)')+cut(s,'/* conn_wait: 0 no wait','void efs_client_conn_invalidate_node')+cut(s,'void efs_client_conn_drop_one(','/* K106 (a): a request waiting')+cut(s,'void efs_client_conn_await_reply(','static char g_shutdown_reason')+cut(r,'static int rpc_mkfs_exchange(','/* Raw session replies')+r'''
 struct W{struct efs_conn *c;int sv[2];int done;pthread_t t;};
 static void *waiter(void *p){struct W *w=p;efs_client_conn_await_reply(3,w->c);__atomic_store_n(&w->done,1,__ATOMIC_SEQ_CST);return NULL;}
-static int xrc;
+static int xrc;static int other_saw;
+static void *other_thread_sees(void *p){(void)p;other_saw=efs_client_op_silent(3);return NULL;}
 static void *xchg(void *p){struct W *w=p;uint8_t t;void *pl=NULL;uint32_t n;xrc=rpc_mkfs_exchange(3,w->c,(const uint8_t *)"b",1,&t,&pl,&n);free(pl);__atomic_store_n(&w->done,1,__ATOMIC_SEQ_CST);return NULL;}
 static void *(*body)(void *)=waiter;
 static void start(struct W *w,int slot){assert(!socketpair(AF_UNIX,SOCK_STREAM,0,w->sv));w->c=calloc(1,sizeof(*w->c));w->c->fd=w->sv[0];w->c->rc=NULL;
@@ -179,6 +193,39 @@ int main(int argc,char **argv){
   efs_client_conn_drop(3,c[2]);
   assert(destroyed==3&&!g_client.conn[0][0]&&!g_client.conn[0][1]&&!g_client.conn[0][2]);
   for(int i=0;i<3;i++)free(c[i]);
+  puts("client waiter cut: scenario PASS");return 0;
+ }
+ if(!strncmp(which,"dial_",5)){
+  /* The real efs_client_conn_get: a dial of the member in slot 0 of an empty pool. */
+  struct efs_conn *g;
+  if(!strcmp(which,"dial_silent")){
+   mode=SILENT;g_client.node_probe_after_ms[0]=INT64_MAX;     /* no background reprobe in this scenario */
+   g=efs_client_conn_get(3);
+   assert(!g&&DECLARES==1&&g_client.node_mute[0]&&g_client.node_fail_streak[0]==1&&!g_client.node_down_until_ms[0]);
+   assert(efs_client_op_silent(3)&&!efs_client_op_silent(2)&&!efs_client_node_is_down(3));
+   efs_client_op_silent_mark(3);efs_client_op_silent_mark(3);efs_client_op_silent_mark(2);   /* idempotent, per member */
+   efs_client_op_silent_clear();
+   assert(!efs_client_op_silent(3)&&!efs_client_op_silent(2));
+  }else if(!strcmp(which,"dial_thread")){
+   mode=SILENT;g_client.node_probe_after_ms[0]=INT64_MAX;
+   g=efs_client_conn_get(3);
+   assert(!g&&efs_client_op_silent(3)&&!efs_client_node_is_down(3));
+   pthread_t o;assert(!pthread_create(&o,NULL,other_thread_sees,NULL));pthread_join(o,NULL);
+   assert(!other_saw&&efs_client_op_silent(3));
+   efs_client_op_silent_clear();
+  }else if(!strcmp(which,"dial_deadline")){
+   mode=SILENT;g_client.node_probe_after_ms[0]=INT64_MAX;rpc_dl=(uint64_t)monotonic_ms()+100;
+   g=efs_client_conn_get(3);
+   assert(!g&&!efs_client_op_silent(3)&&!g_client.node_down_until_ms[0]);
+  }else if(!strcmp(which,"dial_refused")){
+   refuse=1;
+   g=efs_client_conn_get(3);
+   assert(!g&&DECLARES==0&&!g_client.node_mute[0]&&g_client.node_fail_streak[0]==1&&!g_client.node_down_until_ms[0]&&!efs_client_op_silent(3));
+  }else{
+   mode=ANSWER;g=efs_client_conn_get(3);
+   assert(g&&DECLARES==1&&!g_client.node_mute[0]&&!g_client.node_fail_streak[0]&&!g_client.node_down_until_ms[0]&&!efs_client_op_silent(3));
+   efs_client_conn_release(3,g);
+  }
   puts("client waiter cut: scenario PASS");return 0;
  }
  if(!strcmp(which,"ticket_halted")){
@@ -257,5 +304,5 @@ with tempfile.TemporaryDirectory(prefix='efs-node-waiter-cut-') as d:
  print(q.stdout,end='');err=q.stderr
  assert q.returncode==0,(q.returncode,err)
 cutl=[l for l in err.splitlines() if l.startswith('node-waiter-cut:')]
-want={'drop_one':[],'ticket_halted':['conns=1 '],'ticket_slow':[],'halted':['conns=1 '],'two':['conns=2 '],'deadline':['conns=1 '],'race':['conns=1 '],'slow':[],'noreply':[]}[case]   # a live member's request is never cut
+want={'drop_one':[],'dial_silent':[],'dial_thread':[],'dial_refused':[],'dial_late':[],'dial_deadline':[],'ticket_halted':['conns=1 '],'ticket_slow':[],'halted':['conns=1 '],'two':['conns=2 '],'deadline':['conns=1 '],'race':['conns=1 '],'slow':[],'noreply':[]}[case]   # a live member's request is never cut
 assert len(cutl)==len(want) and all('node=3 '+w in l for l,w in zip(cutl,want)),cutl

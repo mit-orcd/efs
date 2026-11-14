@@ -48,7 +48,7 @@ Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 import os, re, shutil, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from k33_daemons import Cluster, EFSD, MGMT, Mount, fuse_ok, mgmt, payload  # noqa: E402
+from k33_daemons import Cluster, EFSD, MGMT, Mount, assert_replicas_identical, fuse_ok, mgmt, payload  # noqa: E402
 
 for b in (EFSD, MGMT):
     if not b.exists():
@@ -268,6 +268,9 @@ try:
         mark('3 files read')
         print(f'3. chunk acknowledged degraded (node {n} down) with the passes held: reported at '
               f'once; rebuilt; {len(files)} files exact through a fresh mount PASS')
+    for m in mounts:
+        m.close()
+    assert_replicas_identical(c)   # K136
 finally:
     for m in mounts:
         m.close()

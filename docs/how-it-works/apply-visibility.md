@@ -154,3 +154,29 @@ before the committed scan; derive as scan plus kept notes; derive only on
 one thread; invalidate its hint and cancel in-flight derivation after scope
 abort. A counter that reads committed rows only (no note) needs none
 of this.
+
+## An apply reads only its own group's rows (K136)
+
+One KV holds both metadata Raft groups, but each member applies the two logs
+independently, so at any instant the members differ in how far the *other*
+group has applied. An apply that reads a row the other group writes can give
+the same committed entry different outcomes on different members, and the
+members then diverge for good. The apply of a group's entry may therefore read
+only rows its own group writes (and the entry itself).
+
+Where the decision of a transaction, written by the coordinator's group, is
+needed to settle a stage row in another group, the group's leader reads it
+before it appends the entry (`efs_meta_pub_stage_abort_hint`, called from
+`host_stage_hint_one` under `host_propose_impl`; the decision is read under
+the coordinator group's ReadIndex) and puts the result in the entry. The
+stage PREPARE is the 238-byte record plus a 16-byte trailer
+(`EFS_PUB_STAGE_PREPARE_LEN`): the txid of the stage's owner if the leader
+read that owner's decision as ABORT, else zeros. `efs_meta_apply_publication_stage`
+deletes the stage it meets only when its owner is that txid
+(`pub_stage_reap_if_hinted`); anything else answers BUSY, the same on every
+member. A decision never changes, so the leader's assertion cannot become
+wrong; a leader that read too early only costs a BUSY the client retries.
+Detector: `efs-mgmt kvdigest` (per-kind digest of a group's keys under `h->mu`)
+and `assert_replicas_identical` in `tests/k33_daemons.py`; unit test
+`test_two_kvs_decide_positions` in `tests/test_pub_stage.c`. See
+[K136](../status/k/K136.md).

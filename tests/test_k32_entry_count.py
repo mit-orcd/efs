@@ -121,7 +121,7 @@ static int classify(const uint8_t *c, uint32_t n, uint64_t idx)
         uint32_t plen = n - (off + 2 + klen);
         if (!cur_have) { memcpy(cur.bytes, c + 2, 16); cur_have = 1; }
         assert(!memcmp(cur.bytes, c + 2, 16));
-        if (plen == EFS_PUB_STAGE_LEN) {
+        if (plen == EFS_PUB_STAGE_PREPARE_LEN) {
             int ci = (int)rd32be(pay + 9);
             assert(ci < 4096);
             staged[ci]++;

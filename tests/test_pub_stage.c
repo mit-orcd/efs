@@ -157,20 +157,31 @@ static void mint(struct efs_txid *t, uint64_t n)
     memcpy(t->bytes + 8, &n, 8);
 }
 
-static int prep_chunk(const struct fixture *f, const struct efs_txid *t,
-                      const struct efs_txn_parts *parts, const struct efs_meta_pub *p)
+/* `aborted`: the leader's hint (K136), the txid of the stage owner it read as ABORT-decided, or NULL. */
+static int prep_chunk_hint(const struct fixture *f, const struct efs_txid *t,
+                           const struct efs_txn_parts *parts, const struct efs_meta_pub *p,
+                           const struct efs_txid *aborted)
 {
-    uint8_t key[EFS_KV_KEY_MAX], pay[EFS_PUB_STAGE_LEN];
+    uint8_t key[EFS_KV_KEY_MAX], pay[EFS_PUB_STAGE_PREPARE_LEN];
     uint32_t kl = 0;
     uint8_t lane = (uint8_t)(p->chunk_index % EFS_META_LANES);
     int rc = efs_meta_pub_stage_encode(p, &g_session, pay);
 
+    memset(pay + EFS_PUB_STAGE_LEN, 0, 16);
+    if (aborted)
+        memcpy(pay + EFS_PUB_STAGE_LEN, aborted->bytes, 16);
     if (rc == EFS_OK)
         rc = efs_kv_key_chunk(efs_kv_lane_shard(p->ino, lane), p->ino, p->inode_gen,
                               lane, p->chunk_index, key, &kl);
     return rc == EFS_OK ? efs_txn_apply_prepare(f->kv, EFS_TXN_PUBLISH, t, parts, key,
                                                 kl, pay, sizeof(pay))
                         : rc;
+}
+
+static int prep_chunk(const struct fixture *f, const struct efs_txid *t,
+                      const struct efs_txn_parts *parts, const struct efs_meta_pub *p)
+{
+    return prep_chunk_hint(f, t, parts, p, NULL);
 }
 
 static int prep_pin(const struct fixture *f, const struct efs_txid *t,
@@ -491,9 +502,10 @@ static void test_abort_and_refusals(void)
         CHECK(prep_pin(&f, &t, &bad, f.row.content_epoch) == EFS_ERR_INVAL,
               "a pin whose shard is not the coordinator is refused");
     {
-        uint8_t key[EFS_KV_KEY_MAX], pay[EFS_PUB_STAGE_LEN];
+        uint8_t key[EFS_KV_KEY_MAX], pay[EFS_PUB_STAGE_PREPARE_LEN];
         uint32_t kl = 0;
         p1 = pub_of(&f, 1, 0xB0, 0xB3);
+        memset(pay + EFS_PUB_STAGE_LEN, 0, 16);
         CHECK(efs_meta_pub_stage_encode(&p1, &g_session, pay) == EFS_OK &&
               efs_kv_key_chunk(f.lsh1, f.ino, f.row.generation, 1, 65, key, &kl) == EFS_OK &&
               efs_txn_apply_prepare(f.kv, EFS_TXN_PUBLISH, &t, &parts, key, kl, pay,
@@ -549,8 +561,16 @@ static void test_reap_aborted_on_contact(void)
 
     CHECK(efs_txn_decide_parts(f.kv, f.ish, &t, &parts, EFS_TXN_ABORT) == EFS_OK,
           "decide abort");
-    CHECK(prep_chunk(&f, &t2, &parts2, &p0) == EFS_OK,
-          "an abort-decided stage is reaped on contact, the new PREPARE lands");
+    CHECK(prep_chunk(&f, &t2, &parts2, &p0) == EFS_ERR_BUSY,
+          "K136: the apply reads no decision: without the leader's hint the stage stays, BUSY");
+    {
+        struct efs_txid other = t2;
+        other.bytes[15] ^= 1;
+        CHECK(prep_chunk_hint(&f, &t2, &parts2, &p0, &other) == EFS_ERR_BUSY,
+              "a hint naming another owner reaps nothing");
+    }
+    CHECK(prep_chunk_hint(&f, &t2, &parts2, &p0, &t) == EFS_OK,
+          "the leader's hint (the owner, read ABORT) reaps the stage on contact, the new PREPARE lands");
 
     /* The reaped stage is really t2's now: a third txn meets it BUSY, and
      * the dead txn's late RESOLVE removes the chunk-1 stage and leaves
@@ -712,12 +732,66 @@ static void test_late_under_other_stage(void)
           st == EFS_PUT_TICKET_REJECTED, "its ticket is REJECTED in the same apply, stage or not");
 }
 
+
+/* K136: the apply of one Raft group never reads the other group's rows. Two replicas apply the same
+ * log of the stage group; the owner's ABORT (written by the other group) lands at different positions
+ * of that other group relative to it. With the leader's hint in the entry both must end identical,
+ * whatever the hint says. */
+struct dump { uint64_t h; unsigned n; };
+static int dump_cb(void *u, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
+{
+    struct dump *d = u;
+    uint64_t x = 1469598103934665603ull;
+    for (uint32_t i = 0; i < kl; i++) x = (x ^ k[i]) * 1099511628211ull;
+    for (uint32_t i = 0; i < vl; i++) x = (x ^ v[i]) * 1099511628211ull;
+    d->h += x * 0x9E3779B97F4A7C15ull;
+    d->n++;
+    return 0;
+}
+
+static void test_two_kvs_decide_positions(void)
+{
+    for (int hinted = 0; hinted < 2; hinted++) {
+        struct fixture a, b;
+        struct efs_txid t, t2;
+        struct efs_txn_parts parts, parts2;
+        struct efs_meta_pub p0;
+        struct dump da = {0, 0}, db = {0, 0};
+        int ra, rb;
+
+        setup(&a);
+        setup(&b);
+        mint(&t, 7);
+        mint(&t2, 8);
+        parts = parts_for(&a, &t);
+        parts2 = parts_for(&a, &t2);
+        p0 = pub_of(&a, 0, 0xA0, 0xC0);
+        (void)pub_of(&b, 0, 0xA0, 0xC0);
+        CHECK(prep_chunk(&a, &t, &parts, &p0) == EFS_OK && prep_chunk(&b, &t, &parts, &p0) == EFS_OK,
+              "both replicas stage the first owner");
+        p0 = pub_of(&a, 0, 0xA0, 0xC4);
+        (void)pub_of(&b, 0, 0xA0, 0xC4);
+        /* A has the other group's ABORT already; B has not applied it yet. */
+        CHECK(efs_txn_decide_parts(a.kv, a.ish, &t, &parts, EFS_TXN_ABORT) == EFS_OK, "A: decide");
+        ra = prep_chunk_hint(&a, &t2, &parts2, &p0, hinted ? &t : NULL);
+        rb = prep_chunk_hint(&b, &t2, &parts2, &p0, hinted ? &t : NULL);
+        CHECK(ra == rb, "the same entry gives the same verdict on both replicas");
+        CHECK(ra == (hinted ? EFS_OK : EFS_ERR_BUSY), "verdict follows the leader's hint alone");
+        CHECK(efs_txn_decide_parts(b.kv, b.ish, &t, &parts, EFS_TXN_ABORT) == EFS_OK, "B: decide, later");
+        CHECK(efs_kv_scan(a.kv, dump_cb, &da) == EFS_OK && efs_kv_scan(b.kv, dump_cb, &db) == EFS_OK &&
+              da.h == db.h && da.n == db.n, "the two key spaces are identical");
+        efs_kv_mem_free(a.kv);
+        efs_kv_mem_free(b.kv);
+    }
+}
+
 int main(void)
 {
     test_encoding();
     test_commit();
     test_abort_and_refusals();
     test_reap_aborted_on_contact();
+    test_two_kvs_decide_positions();
     test_unknown_decision();
     test_k122_late_prepare();
     test_reason_reset();

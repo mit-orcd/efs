@@ -42,7 +42,7 @@ static int host_wait_verdict(struct efs_raft_host*h,uint8_t g,uint64_t i,uint64_
 static int host_wait_applied_own(struct efs_raft_host*h,uint8_t g,uint64_t i,int*p){(void)h;(void)g;(void)p;assert(i==41);waits++;return 0;}
 static int retired;static int host_group_retired(struct efs_raft_host*h,uint8_t g){(void)h;(void)g;return retired;}
 static int host_remote_cmd(struct efs_raft_host*h,uint8_t g,const uint8_t*c,uint32_t n,struct efs_msg_raft_mkfs_reply*p,int lid){(void)h;(void)g;(void)c;(void)n;assert(lid==2);forwards++;p->index=41;return verdict;}
-static int host_propose_impl(struct efs_raft_host*h,uint8_t g,const uint8_t*c,uint32_t n,uint64_t*i,uint64_t*t,int*hint,int local){
+static int host_propose_hinted(struct efs_raft_host*h,uint8_t g,const uint8_t*c,uint32_t n,uint64_t*i,uint64_t*t,int*hint,int local){
  (void)g;(void)c;(void)n;assert(!hint);
  assert(!pthread_mutex_trylock(&h->mu));pthread_mutex_unlock(&h->mu);
  if(local){cohort_calls++;*i=42;*t=9;return cohort_rc;}
@@ -61,7 +61,7 @@ int efs_meta_apply_reap_batch(struct efs_kv*k,efs_ino_t i,uint64_t g,const struc
 int efs_meta_apply_gc_ack(struct efs_kv*k,const struct efs_gc_ack_item*p,uint32_t n){(void)k;assert(n==1&&p->ino==42&&p->gen==7&&p->lane==3&&p->ci==8&&p->frag==2);return verdict;}
 ''' + '\n'.join(function(n) for n in ('host_pack_sweep_next','apply_lane_sweep_multi_cmd','apply_reap_multi_cmd','apply_orphan_reap_cmd','apply_gc_ack_cmd','host_bg_propose','host_gc_propose')) + '\nstatic int core_result(uint8_t opcode,int rc,uint32_t clen){uint8_t cmd[64]={opcode};if(opcode==EFS_MD_CMD_SESSION)cmd[1]=EFS_MD_SESS_LEASE_LOCK_BATCH;assert(clen<=sizeof(cmd));int ret;\n'+apply+'\nreturn ret;}\n' + r'''
 int main(void){
- (void)host_propose_impl;(void)efs_raft_voters;
+ (void)host_propose_hinted;(void)efs_raft_voters;
  assert(core_result(EFS_MD_CMD_SESSION,EFS_ERR_BUSY,3)==EFS_OK);
  assert(core_result(EFS_MD_CMD_SESSION,EFS_ERR_IO,3)==EFS_ERR_IO);
  assert(core_result(EFS_MD_CMD_SESSION,EFS_ERR_NOMEM,3)==EFS_ERR_NOMEM);

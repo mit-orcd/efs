@@ -1013,12 +1013,20 @@ int efs_meta_publication_receipt(struct efs_kv *, const struct efs_meta_pub *,
 #define EFS_PUB_STAGE_VERSION 2u /* 2: ticket trailer, W154 missing mask (K13) */
 #define EFS_PUB_PIN_VERSION 2u
 #define EFS_PUB_STAGE_LEN 238u
+/* K136: the PREPARE payload of a stage is the record plus the txid of an owner the group's leader read as
+ * ABORT-decided (zero: none). The apply reaps a stage only when its owner is that txid. */
+#define EFS_PUB_STAGE_PREPARE_LEN (EFS_PUB_STAGE_LEN + 16u)
 #define EFS_PUB_PIN_LEN 17u
 #define EFS_PUB_STAGE_PIN_LANE 0xFFu
 /* Most stage records one RESOLVE applies on one shard. */
 #define EFS_PUB_STAGE_RESOLVE_MAX 64u
 int efs_meta_pub_stage_encode(const struct efs_meta_pub *p, const struct efs_opid *session,
                               uint8_t out[EFS_PUB_STAGE_LEN]);
+/* The leader's read for that hint: the txid of the transaction holding a stage on `chunk_key` (not `self`)
+ * when `coord` reports its ABORT, else zeros. Never called from an apply. */
+int efs_meta_pub_stage_abort_hint(struct efs_kv *kv, const uint8_t *chunk_key, uint32_t klen,
+                                  const struct efs_txid *self, efs_txn_coord_fn coord, void *ctx,
+                                  uint8_t out[16]);
 int efs_meta_pub_stage_decode(const uint8_t *in, uint32_t n, struct efs_meta_pub *p,
                               struct efs_opid *session);
 void efs_meta_pub_pin_encode(uint64_t inode_gen, uint64_t content_epoch,

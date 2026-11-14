@@ -32,7 +32,7 @@ Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 import os, re, shutil, signal, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from k33_daemons import Cluster, EFSD, MGMT, FUSE, SLOW, Mount, fuse_ok, mgmt, payload  # noqa: E402
+from k33_daemons import Cluster, EFSD, MGMT, FUSE, SLOW, Mount, assert_replicas_identical, fuse_ok, mgmt, payload  # noqa: E402
 
 for b in (EFSD, MGMT, FUSE):
     if not b.exists():
@@ -224,6 +224,10 @@ try:
     got = (m2.path / 'k43-target').read_bytes()
     assert got == new, 'fresh reader: content differs after the coordinator kill'
     print(f'[k43] fresh reader: {SIZE >> 20} MiB exact', flush=True)
+    for mt in mounts:
+        mt.close()
+    assert_replicas_identical(c, nodes=[i for i in range(1, 7) if i != kill_i and c.alive(i)])   # K136
+    print('[k43] replicas identical', flush=True)
     print(f'[k43] coordinator kill mid-REPORT: write retried past the lost unit, '
           f'no EBUSY/EIO, data exact PASS ({time.time() - t0:.1f} s)', flush=True)
 except Exception as e:

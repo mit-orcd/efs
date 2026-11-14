@@ -826,6 +826,10 @@ void efs_client_node_note_ok(efs_node_id_t node_id);
 void efs_client_node_note_fail(efs_node_id_t node_id);
 /* True while the peer is in the short connect-skip cooldown. */
 int efs_client_node_is_down(efs_node_id_t node_id);
+/* K106: per-operation (thread-local) mark of a member whose declaration was silent for the whole bound. */
+void efs_client_op_silent_mark(efs_node_id_t node_id);
+int efs_client_op_silent(efs_node_id_t node_id);
+void efs_client_op_silent_clear(void);
 /* Peer in cooldown: try one plain TCP connect now and end the cooldown if it
  * succeeds. Returns 1 when the next checkout may connect. For callers that
  * must reach every node (COMMIT) and cannot wait for the background probe. */

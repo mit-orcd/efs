@@ -259,31 +259,58 @@ static int pub_parts_member(const struct efs_txn_parts *p, uint32_t shard)
  * out the resolve — a lost coordinator's aborted unit otherwise blocked the
  * rebuild until the recovery scan's age gate (the K43 8 s window: the
  * client's resend lost its CAS and its REPORT budget ran out 0.13 s before
- * the scan). Only a locally recorded ABORT qualifies: without the decision
- * row this replica cannot tell the stage from a live one, so BUSY stands.
- * The txn record head carries the parts, so the coordinator shard is known;
- * the decision row is in this KV whenever this replica applied the DECIDE.
- */
-static int pub_stage_reap_if_aborted(struct efs_kv *kv, const uint8_t *key,
-                                     uint32_t klen, const uint8_t *have,
-                                     uint32_t hl)
+ * the scan).
+ *
+ * K136: the apply never reads the decision row. The ABORT lives in the
+ * coordinator's shard, which the other Raft group may write, so a read
+ * here gave members of this group different answers for the same entry.
+ * The group's leader reads it (efs_meta_pub_stage_abort_hint) and carries
+ * the owner's txid in the PREPARE; the row is reaped only when its owner is
+ * that txid. A decision is immutable, so the leader's assertion cannot
+ * become wrong; a stale or missing hint leaves BUSY on every member alike. */
+static int pub_stage_reap_if_hinted(struct efs_kv *kv, const uint8_t *key,
+                                    uint32_t klen, const uint8_t *have,
+                                    uint32_t hl, const uint8_t aborted[EFS_TXN_ID_LEN])
 {
+    static const uint8_t zero[EFS_TXN_ID_LEN];
     struct efs_txid owner;
     struct efs_txn_parts parts;
-    int dec = -1, rc;
+    int rc;
 
     rc = efs_txn_record_head_parse(have, hl, &owner, &parts, NULL);
     if (rc != EFS_OK)
         return rc;
-    rc = efs_txn_decision_get(kv, efs_txn_coordinator(&owner, &parts),
-                              &owner, &dec);
-    if (rc != EFS_OK || dec != EFS_TXN_ABORT)
+    if (!memcmp(aborted, zero, EFS_TXN_ID_LEN) || memcmp(owner.bytes, aborted, EFS_TXN_ID_LEN))
         return EFS_ERR_BUSY;
     rc = efs_kv_del(kv, key, klen);
     if (rc == EFS_OK)
         efs_telemetry_log(0, "meta: reaped a publication stage on contact: owner "
                 "txn was decided ABORT\n");
     return rc == EFS_ERR_NOT_FOUND ? EFS_OK : rc;
+}
+
+int efs_meta_pub_stage_abort_hint(struct efs_kv *kv, const uint8_t *chunk_key, uint32_t klen,
+                                  const struct efs_txid *self, efs_txn_coord_fn coord, void *ctx,
+                                  uint8_t out[EFS_TXN_ID_LEN])
+{
+    struct efs_txid owner;
+    struct efs_txn_parts parts;
+    int dec = EFS_TXN_UNDECIDED, rc;
+
+    memset(out, 0, EFS_TXN_ID_LEN);
+    if (!kv || !chunk_key || !coord)
+        return EFS_ERR_INVAL;
+    rc = pub_stage_owner(kv, chunk_key, klen, &owner, &parts);
+    if (rc == EFS_ERR_NOT_FOUND)
+        return EFS_OK;
+    if (rc != EFS_OK)
+        return rc;
+    if (self && !memcmp(owner.bytes, self->bytes, EFS_TXN_ID_LEN))
+        return EFS_OK;
+    rc = coord(ctx, &owner, efs_txn_coordinator(&owner, &parts), &dec);
+    if (rc == EFS_OK && dec == EFS_TXN_ABORT)
+        memcpy(out, owner.bytes, EFS_TXN_ID_LEN);
+    return EFS_OK; /* no verdict readable here: no hint, BUSY stands */
 }
 
 static int pub_record_same(const uint8_t *have, uint32_t hl, const struct efs_txid *t,
@@ -361,6 +388,7 @@ int efs_meta_apply_publication_stage(struct efs_kv *kv, const struct efs_txid *t
     struct publish_mode dry = {1, t};
     uint8_t ck[24], sk[24], val[PUB_STAGE_VAL_MAX], have[PUB_STAGE_VAL_MAX];
     uint32_t hl = sizeof(have), shard;
+    const uint8_t *aborted;
     int head, rc;
 
     if (!kv || !t || !key || !pay || klen < 3 || !efs_txn_parts_valid(parts))
@@ -372,6 +400,10 @@ int efs_meta_apply_publication_stage(struct efs_kv *kv, const struct efs_txid *t
         return pub_pin_prepare(kv, t, parts, key, klen, pay, plen);
     if (key[2] != EFS_KV_KIND_CHUNK || klen != sizeof(ck))
         return EFS_ERR_PROTO;
+    if (plen != EFS_PUB_STAGE_PREPARE_LEN)
+        return EFS_ERR_PROTO;
+    aborted = pay + EFS_PUB_STAGE_LEN;   /* K136: the leader's hint, never part of the stored record */
+    plen = EFS_PUB_STAGE_LEN;
     rc = efs_meta_pub_stage_decode(pay, plen, &p, &session);
     if (rc != EFS_OK)
         return rc;
@@ -386,7 +418,7 @@ int efs_meta_apply_publication_stage(struct efs_kv *kv, const struct efs_txid *t
     if (rc == EFS_OK) {
         rc = pub_record_same(have, hl, t, pay, plen);
         if (rc == EFS_ERR_BUSY) {
-            int rrc = pub_stage_reap_if_aborted(kv, sk, sizeof(sk), have, hl);
+            int rrc = pub_stage_reap_if_hinted(kv, sk, sizeof(sk), have, hl, aborted);
             if (rrc == EFS_ERR_BUSY)
                 return rc;   /* undecided or commit-decided: BUSY stands */
             if (rrc != EFS_OK)

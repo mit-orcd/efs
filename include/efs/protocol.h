@@ -289,6 +289,44 @@ enum efs_msg_type {
      * No request payload; reply struct efs_msg_settings_reply. */
     EFS_MSG_SETTINGS = 247,
     EFS_MSG_SETTINGS_REPLY = 248,
+    /* K136: digest of one group's key space on this member, taken between
+     * two applies (efs-mgmt kvdigest). Request struct efs_msg_kv_digest, reply
+     * struct efs_msg_kv_digest_reply: applied/commit index and, per key kind,
+     * count and a commutative digest of key plus value; with a kind in the
+     * request, up to EFS_KV_DIGEST_KEYS keys of that kind after a cursor.
+     * Replicas of a group that applied the same index hold equal digests. */
+    EFS_MSG_KV_DIGEST = 249,
+    EFS_MSG_KV_DIGEST_REPLY = 250,
+};
+#define EFS_KV_DIGEST_KINDS 64u
+#define EFS_KV_DIGEST_KEYS 48u
+#define EFS_KV_DIGEST_KEY_MAX 320u
+#define EFS_KV_DIGEST_DIGESTS_ONLY 0xFFFFFFFFu
+struct efs_msg_kv_digest {
+    uint32_t group;
+    uint32_t kind;                  /* EFS_KV_DIGEST_DIGESTS_ONLY, or a key kind to list */
+    uint32_t after_len;             /* cursor: list keys strictly after this key */
+    uint8_t after[EFS_KV_DIGEST_KEY_MAX];
+};
+struct efs_kv_digest_kind {
+    uint32_t kind;
+    uint32_t pad;
+    uint64_t count;
+    uint64_t digest;
+};
+struct efs_kv_digest_key {
+    uint32_t klen;
+    uint32_t pad;
+    uint8_t key[EFS_KV_DIGEST_KEY_MAX];
+    uint64_t vhash;
+};
+struct efs_msg_kv_digest_reply {
+    uint32_t rc, group;
+    uint64_t applied, commit;
+    uint64_t keys;                  /* all keys of the group */
+    uint32_t nkinds, nlisted, more, pad;
+    struct efs_kv_digest_kind kinds[EFS_KV_DIGEST_KINDS];
+    struct efs_kv_digest_key listed[EFS_KV_DIGEST_KEYS];
 };
 #define EFS_SETTINGS_PAGE 8192u
 struct efs_msg_settings_reply {

@@ -922,6 +922,83 @@ static int cmd_pack_compact(int argc, char **argv)
 static int cmd_gc_status(int argc,char **argv) {return cmd_gc_status_mode(argc,argv,0);}
 static int cmd_expiry_status(int argc,char **argv) {return cmd_gc_status_mode(argc,argv,1);}
 
+/* K136: digest of one group's key space on one member, taken between two applies. */
+static int cmd_kvdigest(int argc, char **argv)
+{
+    char host[64];
+    uint16_t port;
+    struct efs_msg_kv_digest req;
+    uint8_t reply_type;
+    void *reply = NULL;
+    uint32_t reply_len = 0;
+    struct efs_msg_kv_digest_reply *r;
+    int fd;
+
+    if (argc < 2 || argc > 4) {
+        fprintf(stderr, "Usage:\n  efs-mgmt kvdigest <node:port> <group> [kind [after-key-hex]]\n");
+        return 1;
+    }
+    if (parse_host_port(argv[0], host, sizeof(host), &port) != 0) {
+        fprintf(stderr, "Invalid address: %s\n", argv[0]);
+        return 1;
+    }
+    memset(&req, 0, sizeof(req));
+    req.group = (uint32_t)strtoul(argv[1], NULL, 10);
+    req.kind = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 10) : EFS_KV_DIGEST_DIGESTS_ONLY;
+    if (argc > 3) {
+        size_t n = strlen(argv[3]);
+        if (n % 2 || n / 2 > EFS_KV_DIGEST_KEY_MAX) {
+            fprintf(stderr, "kvdigest: bad cursor\n");
+            return 1;
+        }
+        for (size_t i = 0; i < n / 2; i++) {
+            unsigned b;
+            if (sscanf(argv[3] + 2 * i, "%2x", &b) != 1) {
+                fprintf(stderr, "kvdigest: bad cursor\n");
+                return 1;
+            }
+            req.after[i] = (uint8_t)b;
+        }
+        req.after_len = (uint32_t)(n / 2);
+    }
+    fd = efs_connect_declared(host, port);
+    if (fd < 0) {
+        fprintf(stderr, "Cannot connect to %s:%u\n", host, port);
+        return 1;
+    }
+    efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS * 6);
+    efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
+    if (send_recv(fd, EFS_MSG_KV_DIGEST, &req, sizeof(req), &reply_type, &reply, &reply_len) != 0 ||
+        reply_type != EFS_MSG_KV_DIGEST_REPLY || reply_len != sizeof(*r)) {
+        fprintf(stderr, "Failed to get kvdigest\n");
+        free(reply);
+        close(fd);
+        return 1;
+    }
+    close(fd);
+    r = reply;
+    if (r->rc != EFS_OK) {
+        fprintf(stderr, "kvdigest rc=%d (group %u not hosted here, or host off)\n", (int)r->rc, req.group);
+        free(reply);
+        return 1;
+    }
+    printf("kvdigest group=%u applied=%llu commit=%llu keys=%llu\n", r->group,
+           (unsigned long long)r->applied, (unsigned long long)r->commit, (unsigned long long)r->keys);
+    for (uint32_t i = 0; i < r->nkinds; i++)
+        printf("kind %u count=%llu digest=%016llx\n", r->kinds[i].kind,
+               (unsigned long long)r->kinds[i].count, (unsigned long long)r->kinds[i].digest);
+    for (uint32_t i = 0; i < r->nlisted; i++) {
+        printf("key ");
+        for (uint32_t b = 0; b < r->listed[i].klen; b++)
+            printf("%02x", r->listed[i].key[b]);
+        printf(" %016llx\n", (unsigned long long)r->listed[i].vhash);
+    }
+    if (r->more)
+        printf("more\n");
+    free(reply);
+    return 0;
+}
+
 static int cmd_raft_status(int argc, char **argv)
 {
     char host[64];
@@ -3617,6 +3694,8 @@ int main(int argc, char **argv)
         return cmd_pack_compact(argc - 2, argv + 2);
     if (strcmp(cmd, "gc-status") == 0)
         return cmd_gc_status(argc - 2, argv + 2);
+    if (strcmp(cmd, "kvdigest") == 0)
+        return cmd_kvdigest(argc - 2, argv + 2);
     if (strcmp(cmd, "raft-status") == 0)
         return cmd_raft_status(argc - 2, argv + 2);
     if (strcmp(cmd, "raft-resync") == 0)
