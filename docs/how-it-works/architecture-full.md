@@ -1653,7 +1653,11 @@ living documents stay here, including the dated
 
 `devel-metrics`: bounded thread-local phase metrics and batched I/O statistics;
 [implementation and validation](../status/2026-11/metrics-20261113.md),
-[operator guide](metrics.md). No distributed-trace or throughput acceptance claim.
+[operator guide](metrics.md),
+[end-to-end overhead comparison](../status/2026-11/metrics-e2e-20261113.md): 32 controlled
+runs PASS; no repeatable aggregate regression established, strict per-phase
+overhead bound remains unproven.
+No distributed-trace or whole-release throughput acceptance claim.
 
 One row per active effort; the linked page states the exact source, verdict, remaining failures, active run and next action.
 

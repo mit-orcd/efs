@@ -794,6 +794,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_store_gc unlimited
 	./tests/test_iostats_snapshot
 	python3 tests/test_metrics.py
+	python3 tests/test_metrics_e2e_report.py
 	./tests/test_writer_routing
 	./tests/test_kv_snapshot_tail
 	./tests/test_kv_seg_index

@@ -127,3 +127,70 @@ reporter I/O load: measurements are not literally free.
   `off` check production configurations with the same workload.
 
 Status and exact retained evidence: [metrics implementation](../status/2026-11/metrics-20261113.md).
+
+## End-to-end overhead comparison
+
+On a dedicated Linux/FUSE machine with normal built binaries and enough space
+to preserve every fixture:
+
+```sh
+python3 tests/live/metrics_e2e.py --output NEW_CAMPAIGN --blocks 8
+python3 scripts/metrics_e2e_report.py NEW_CAMPAIGN --output NEW_REPORT.json
+```
+
+The driver refuses existing output directories and other active EFS daemons or
+mounts. Both metadata groups are placed on member1 by default (`--leader`),
+with all three leader views and transition-event counts checked before and
+after timing; a change refuses the arm. It runs 32 fresh clusters in balanced four-mode order. Each arm has three
+TCP/O_DIRECT daemons (2 GiB quotas), two FUSE mounts, and four application threads.
+After identical untimed warm-up it measures 1,024 durable 4 KiB file round trips
+(create/write/fsync/close plus exact independent-client read), 256 MiB stream
+write with final fsync, and independent-client stream read/verification. Counts,
+bytes, cleanup and telemetry-capacity checks must pass in every arm. Original
+stores, logs, live snapshots, latency samples and result files remain in place.
+
+`EFS_IO_STATS=counters` is fixed in every arm, isolating phase collection and the
+active once-per-second snapshot reporter. This does not compare against an
+uninstrumented build or measure the separate I/O full-timing switch. Reporter
+files use the same VM filesystem as the fixture; its CPU and I/O are included.
+Timed phases exclude cluster setup, warm-up and shutdown. CPU seconds sum the
+five EFS processes and the workload process; child thread CPU is included.
+Reads include verification and may benefit from server/host caches: no global
+cache flush or foreign-process changes are performed.
+
+Reports pair modes with off within each time block and retain every result.
+A median increase over 5% in elapsed time or CPU triggers investigation; this
+is an experiment sensitivity threshold, not a changed release gate. Eight-block
+bootstrap intervals are exploratory; shared-host variation and short phases
+can leave small effects unresolved. Per-operation p95 is reported for the
+durable round trip; stream sample timings mix writes and final fsync and are
+retained for diagnostics, not interpreted as a common operation percentile.
+The harness stops on failure and never automatically reruns a failed arm.
+
+For a targeted sustained-read check, add `--profile read`: four 16 MiB files,
+one untimed warm read, then 64 read/verify passes per file across four threads
+(4 GiB per arm). Normal EFS FUSE opens use direct I/O and disable kernel page
+cache retention; server/client caches are deliberately warm. This gives a longer
+measurement of read-side collection cost, not cold-storage read performance.
+Use `--profile read --read-passes 1024` to extend the timed pass to 64 GiB
+without increasing stored payloads when the cached 4 GiB phase is too short.
+The same balanced order, reporter, integrity and cleanup requirements apply.
+
+The controlled combined workload used in the final comparison is:
+
+```sh
+python3 tests/live/metrics_e2e.py --output NEW_CAMPAIGN --profile combined \
+  --read-passes 1024 --leader 1 --blocks 8
+```
+
+It combines 1,024 durable 4 KiB round trips, 64 MiB stream write/final fsync,
+and 64 GiB cached read/verification. It retains four 16 MiB stream files per
+arm and is distinct from the original mixed profile's 256 MiB stream fixture.
+Always record profile, sizes and topology; do not pool unlike configurations.
+Optional `--perf PATH` is for an individual `--mode ... --profile read` diagnostic
+only. It uses sudo to attach software CPU sampling to owned fixture/workload PIDs
+for a fixed 90-second window, including possible idle tail. Dependencies are
+looked up beside the private perf executable (`../lib64`). Raw captures stay in
+the arm directory. Comparison reports refuse profiled arms.
+
+[Measured results and limitations](../status/2026-11/metrics-e2e-20261113.md).
