@@ -1252,6 +1252,14 @@ static void k137_probe_and_copies(void)
   assert(efs_meta_append_result(kv,ino,8,&p,&off)==EFS_ERR_NOT_FOUND);
  }
  assert(efs_meta_apply_append_state(kv,ino,&wm,NULL,&open)==EFS_OK && wm==208 && open==1);
+ /* The probe answers the same from materialized reads only: no receipt, no
+  * plan, and none for a free file. */
+ for(unsigned i=0;i<50;i++) {
+  struct efs_opid_req p=identity(10+i,0);
+  assert(efs_meta_probe_append(kv,ino,&p)==EFS_ERR_FOREIGN_OPEN);
+  assert(efs_meta_append_result(kv,ino,8,&p,&off)==EFS_ERR_NOT_FOUND);
+ }
+ assert(efs_meta_probe_append(kv,ino,&foreign)==EFS_OK); /* the holder itself is not foreign */
  /* Abandon replay (the first one applied, its reply was lost): OK again. */
  t.bytes[1]=1;assert(efs_meta_fence_append(kv,ino,8,&q,&t,&ops,kv,&retired)==EFS_OK && !retired);
  t.bytes[1]=2;assert(efs_meta_fence_append(kv,ino,8,&q,&t,&ops,kv,&retired)==EFS_OK && !retired);

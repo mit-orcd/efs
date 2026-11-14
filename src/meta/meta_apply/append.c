@@ -795,6 +795,33 @@ int efs_meta_capture_append(struct efs_kv *kv, efs_ino_t ino, uint64_t len,
     return rc != EFS_OK ? rc : moved ? EFS_ERR_BUSY : EFS_OK;
 }
 
+/* K137 probe: would a reserve by q be refused for another uuid's OPEN
+ * reservation? Materialized reads only (inode row, cursor, reservation scan):
+ * no pending-intent overlay, no receipt, no plan. A pending intent (another
+ * waiter's fence guards the same inode row) must not turn the answer into
+ * BUSY, so the answer is a hint: a stale view costs the caller one extra real
+ * reserve, which alone allocates and decides. OK = not refused for that now. */
+int efs_meta_probe_append(struct efs_kv *kv, efs_ino_t ino,
+                          const struct efs_opid_req *q)
+{
+    struct efs_meta_row row;
+    struct append_cur cur;
+    uint8_t key[EFS_KV_KEY_MAX], val[sizeof(((struct efs_meta_append_image *)0)->expected)];
+    uint32_t kl = 0, n = sizeof(val);
+    if (!kv || !ino || !q) return EFS_ERR_INVAL;
+    int rc = efs_meta_apply_get_inode(kv, ino, &row);
+    if (rc != EFS_OK) return rc;
+    if (!S_ISREG(row.mode)) return EFS_ERR_INVAL;
+    rc = efs_kv_key_append_cur(efs_kv_inode_shard(ino), ino, row.generation, key, &kl);
+    if (rc == EFS_OK) rc = efs_kv_get(kv, key, kl, val, &n);
+    if (rc == EFS_ERR_NOT_FOUND) return EFS_OK;
+    if (rc == EFS_OK) rc = unpack_append_cur(val, n, &cur);
+    if (rc != EFS_OK) return rc;
+    if (!cur.nopen) return EFS_OK;
+    rc = append_foreign_open(kv, ino, row.generation, q->id.client_uuid);
+    return rc > 0 ? EFS_ERR_FOREIGN_OPEN : rc;
+}
+
 int efs_meta_execute_append(const struct efs_meta_append_plan *plan,
                              const struct efs_txid *t,
                              const struct efs_meta_append_ops *ops, void *ctx)
