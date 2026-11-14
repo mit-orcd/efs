@@ -7895,15 +7895,17 @@ static void test_k121_unlink_guard(void)
     efs_kv_mem_free(f.kv);
 
     /* 3 each single mismatch: no effect, ABORT decision, the file intact, a late copy changes nothing */
-    for (int what = 0; what < 6; what++) {
+    for (int what = 0; what < 8; what++) {
         static const char *const why[] = {"inode row bytes", "own-group lane seq", "the name points elsewhere",
                                           "transaction already ABORT", "no pin: lane seq",
-                                          "the name is another file's, the guard still matches the victim"};
-        static const char *const nm[] = {"k121v0", "k121v1", "k121v2", "k121v3", "k121v4", "k121v5"};
+                                          "the name is another file's, the guard still matches the victim",
+                                          "a hard link landed after the capture, with a pin (was INVAL, which the handler passed to the caller)",
+                                          "a hard link landed after the capture, no pin"};
+        static const char *const nm[] = {"k121v0", "k121v1", "k121v2", "k121v3", "k121v4", "k121v5", "k121v6", "k121v7"};
         struct k121_seen a;
         int rc;
 
-        gfix_make_u(&f, nm[what], what != 4);
+        gfix_make_u(&f, nm[what], what != 4 && what != 7);
         gfix_capture_u(&f, 1);
         if (f.g.has_txn)
             gfix_pin(&f);
@@ -7916,6 +7918,8 @@ static void test_k121_unlink_guard(void)
             CHECK(efs_meta_apply_unlink(f.kv, EFS_ROOT_INO, nm[what], T0 + 8) == EFS_OK &&
                       efs_meta_apply_create_file(f.kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, nm[what], &other) == EFS_OK,
                   "the name is re-created: another inode");
+        } else if (what == 6 || what == 7) {
+            CHECK(efs_meta_apply_link(f.kv, EFS_ROOT_INO, nm[what], EFS_ROOT_INO, "k121lnk", T0 + 8) == EFS_OK, "a link lands: nlink 2");
         } else if (what == 5) {
             efs_ino_t other;
 
@@ -7970,11 +7974,12 @@ static void test_k121_unlink_guard(void)
         efs_kv_mem_free(f.kv);
     }
 
-    /* 5 groups that differ: the entry cannot read both, so it is refused (INVAL) before the read that would
-     * cross, even though the capture would match; the transaction path (guarded DECIDE) is the one for these.
+    /* 5 groups that differ: the entry cannot read both, so it is refused before the read that would
+     * cross (INVAL when the parent's group differs from the inode's: the handler never builds that entry; STALE when the
+     * directory's layout moved after the capture: a split began or finished, the handler captures again), even though the capture would match; the transaction path (guarded DECIDE) is the one for these.
      * what 0: hashed directory, the name's dentry and the inode placed with it in another group than the parent's
      * row; what 1: a file made in a local directory whose dentry migrated to a hashed shard of the other group */
-    for (int what = 0; what < 2; what++) {
+    for (int what = 0; what < 3; what++) {
         struct efs_kv *kv = efs_kv_mem_create();
         struct coord_ctx cc;
         struct efs_meta_pin_plan plan;
@@ -7994,22 +7999,25 @@ static void test_k121_unlink_guard(void)
                 break;
         }
         CHECK(i < 4096, "a name whose hashed dentry is in the other group than the parent exists");
-        if (what == 1)
+        if (what >= 1)
             CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, nm, &ino) == EFS_OK, "create");
         else
             CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "foo", &foo) == EFS_OK, "foo");
         CHECK(efs_meta_dir_begin_split(kv, EFS_ROOT_INO) == EFS_OK, "split");
-        while (efs_meta_dir_migrate_one(kv, EFS_ROOT_INO) == EFS_OK)
-            ;
-        CHECK(efs_meta_dir_finish_hashed(kv, EFS_ROOT_INO) == EFS_OK, "HASHED");
+        if (what != 2) { /* what 2: the split began and the capture is older: the directory is SPLITTING at the apply */
+            while (efs_meta_dir_migrate_one(kv, EFS_ROOT_INO) == EFS_OK)
+                ;
+            CHECK(efs_meta_dir_finish_hashed(kv, EFS_ROOT_INO) == EFS_OK, "HASHED");
+        }
         if (what == 0)
             CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, nm, &ino) == EFS_OK, "create");
         CHECK(efs_meta_capture_lane_pins(kv, ino, coord_fn, &cc, &plan) == EFS_OK, "capture");
         memset(&g, 0, sizeof(g));
         g.cmp = plan.cmp;
-        CHECK(efs_meta_apply_unlink_guarded(kv, EFS_ROOT_INO, nm, T0 + 9, NULL, ino, &g) == EFS_ERR_INVAL,
-              what ? "refused: the dentry is in another group than the inode" :
-                     "refused: the parent is in another group than the inode");
+        CHECK(efs_meta_apply_unlink_guarded(kv, EFS_ROOT_INO, nm, T0 + 9, NULL, ino, &g) == (what ? EFS_ERR_STALE : EFS_ERR_INVAL),
+              what == 2 ? "STALE: the directory is SPLITTING, its hashed dentry shard is in another group" :
+              what == 1 ? "STALE: the dentry is in another group than the inode" :
+                          "INVAL: the parent is in another group than the inode");
         CHECK(efs_meta_apply_lookup(kv, EFS_ROOT_INO, nm, &d) == EFS_OK, "the name is still there");
         efs_kv_mem_free(kv);
     }

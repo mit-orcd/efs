@@ -3,31 +3,36 @@
 bytes written after the caller was told it failed.
 
 Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), one efs-fuse mount on node 1 and a checking mount on
-node 2, leaders on node 3. Every node runs with the hold hooks of host_truncate_lazy and of the unlink handler (a hold
-lasts while its file exists):
+node 2, leaders on node 3. Every node runs with the hold hooks of host_truncate_lazy and of the unlink handler. A hold is
+a FIFO (the way EFS_FAULT_HOLD_REQUEST_FILE holds: a blocking open and read, no timer): while the fifo exists the request
+blocks in it and logs `host-fault: <hook> held`; the test releases every blocked request by holding the fifo open for
+writing, removing it, and closing the writer, and each logs `released`:
   before:   EFS_FAULT_{TRUNC,UNLINK}_HOLD_BEFORE_FILE   before the attempt reads anything (before the capture);
   captured: EFS_FAULT_{TRUNC,UNLINK}_HOLD_CAPTURED_FILE after the one capture, before the caller's tuple is checked;
   propose:  EFS_FAULT_{TRUNC,UNLINK}_HOLD_PROPOSE_FILE  after the check and the pins, just before the entry (or the
             guarded DECIDE of the transaction path) is proposed: only the apply's compare of the capture can refuse it.
+Every truncate and unlink request logs `host-fault: <op> request begin` and `done`; after the release the test waits for
+every request that began to be done (with a deadline), never for a time.
 The unlink has two paths: `single` (one guarded entry) and `txn` (a transaction whose verdict is the guarded DECIDE;
 forced by EFS_FAULT_UNLINK_TXN_FILE).
-One scenario = one op at one point (and one path): two 200000-byte files, each in a directory of its own (unlinks of one
-directory serialize in the kernel, about 38 s each when held) and in its directory's group; the truncate to 50000 (or the
-unlink) of both is held; the callers get their error (at the 8 s deadline for the truncate, after the client's retries for
-the unlink); then the caller changes each file and fsyncs (file `own`: 4096 bytes inside chunk 0, a lane of the inode's group,
-size unchanged; file `other`: 60000 bytes at 200000, chunk 1, a lane of the other group, size 260000); the hold is released;
-the files are read through the other mount. One hold point is in flight at a time (a hold file stalls every handler of its op); the truncate and the single-entry
-unlink of one point run side by side.
+One scenario = one op at one point (and one path), on four files, each in a directory of its own (unlinks of one directory
+serialize in the kernel, about 38 s each when held) and in its directory's group: variant `pin` (200000 bytes: lanes in both
+groups, so the capture carries a pin and the decision row refuses a late entry) and variant `nopin` (100000 bytes, one
+chunk: no pin, the compare of the own-group lane seqs and of the row is the only refusal). The truncate to 50000 (or the
+unlink) of all four is held; the callers get their error (at the 8 s deadline for the truncate, after the client's retries
+for the unlink); then the caller changes each file and fsyncs (kind `own`: 4096 bytes inside chunk 0, a lane of the inode's
+group, size unchanged; kind `other`: 60000 bytes at 200000, chunk 1, a lane of the other group, size 260000); the hold is
+released; the files are read through the other mount. One hold point is in flight at a time (a hold stalls every handler of
+its op); the truncate and the single-entry unlink of one point run side by side.
 RESULT A (the defect, reviewer's run): a file is cut to 50000 (or unlinked). RESULT B: size and bytes are as acknowledged,
-for both. Exit 1 on A. The two kinds reach two different refusals: `other` the pin on the other group's lane, `own` the
-compare of the own-group lane seqs. (A chmod after the capture is not tested here: it moves no part of the caller's tuple,
-so the handler's retry of the refused entry applies the truncate or unlink by design; the compare of the inode row bytes is
+for all four. Exit 1 on A. (A chmod after the capture is not tested here: it moves no part of the caller's tuple, so the
+handler's retry of the refused entry applies the truncate or unlink by design; the compare of the inode row bytes is
 killed by the unit mutants.)
 Arguments: `<op> <point> [single|txn]` for one scenario; with none, the nine scenarios (truncate x3 points, unlink x3 points
 x2 paths) in one cluster, about four minutes (a held unlink fails after the client's retries, about 38 s, and
 one hold point is in flight at a time). On devel (no capture) with the same hooks at the equivalent points the truncate cut the file at
 `captured` and `propose` (4 of 4) and the single unlink removed it at `captured` and `propose` (3 of 3)."""
-import os, sys, tempfile, threading, time
+import os, re, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
@@ -38,73 +43,116 @@ HOOKS = {('truncate', 'before'): 'EFS_FAULT_TRUNC_HOLD_BEFORE_FILE',
          ('unlink', 'before'): 'EFS_FAULT_UNLINK_HOLD_BEFORE_FILE',
          ('unlink', 'captured'): 'EFS_FAULT_UNLINK_HOLD_CAPTURED_FILE',
          ('unlink', 'propose'): 'EFS_FAULT_UNLINK_HOLD_PROPOSE_FILE'}
-SIZE = 200000
+SIZES = {'pin': 200000, 'nopin': 100000}
 OWN_AT, OWN_LEN, OTHER_AT, OTHER_LEN = 60000, 4096, 200000, 60000
+DEADLINE = 90
+
+
+def logs(c):
+    return ''.join(c.last_run(i) for i in (1, 2, 3))
+
+
+def count(c, pat):
+    return len(re.findall(pat, logs(c)))
+
+
+def wait_until(what, fn):
+    end = time.monotonic() + DEADLINE
+    while not fn():
+        if time.monotonic() > end:
+            raise AssertionError('timed out waiting for ' + what)
+        time.sleep(0.05)
 
 
 def setup(m, op, point, mode):
     """The files of one scenario, made before any hold exists (a create with O_TRUNC is itself a held truncate)."""
     tag = f'{op}-{point}-{mode}'
-    names = {'own': f'{tag}-own', 'other': f'{tag}-other'}
-    for kind, n in names.items():   # one directory per file: unlinks of one directory serialize in the kernel (about 38 s each when held)
-        d = m.path / n
-        d.mkdir()
-        for i in range(64):   # a file whose inode is in its directory's group (parity), so the unlink takes the single-entry path
-            f = d / f'f{i}'
-            f.write_bytes(b'A' * SIZE)
-            if f.stat().st_ino & 1 == d.stat().st_ino & 1:
-                names[kind] = f'{n}/f{i}'
-                break
-        else:
-            raise AssertionError('no file in the directory\'s group')
+    names = {}
+    for var in SIZES:
+        for kind in ('own', 'other'):
+            n = f'{tag}-{var}-{kind}'
+            d = m.path / n
+            d.mkdir()   # one directory per file: unlinks of one directory serialize in the kernel (about 38 s each when held)
+            for i in range(64):   # a file whose inode is in its directory's group (parity), so the unlink takes the single-entry path
+                f = d / f'f{i}'
+                f.write_bytes(b'A' * SIZES[var])
+                if f.stat().st_ino & 1 == d.stat().st_ino & 1:
+                    names[(var, kind)] = f'{n}/f{i}'
+                    break
+            else:
+                raise AssertionError('no file in the directory\'s group')
     return names
 
 
-def scenario(m, chk, work, op, point, mode, names):
+def release(c, gate):
+    """Let every request blocked in the fifo through: hold it open for writing, remove it (a request arriving later is not
+    held), close the writer (each blocked request reads EOF)."""
+    end = time.monotonic() + DEADLINE
+    while True:
+        try:
+            w = os.open(gate, os.O_WRONLY | os.O_NONBLOCK)   # ENXIO until a request is blocked in a read
+            break
+        except OSError:
+            if time.monotonic() > end:
+                raise
+            time.sleep(0.05)
+    os.unlink(gate)
+    os.close(w)
+
+
+def scenario(m, chk, c, work, op, point, mode, names):
+    hook = HOOKS[(op, point)]
     gate = work / ('hold-%s-%s' % (op, point))
     t0 = time.monotonic()
     lap = lambda what: print(f'  [{op}/{point}/{mode} {what} at {time.monotonic() - t0:.1f} s]', flush=True)
-    gate.write_text('x')
+    held0 = count(c, hook + ' held')
+    began0, done0 = count(c, op + ' request begin'), count(c, op + ' request done')
+    os.mkfifo(gate)
     errs = {}
 
-    def body(kind):
-        f = m.path / names[kind]
+    def body(key):
+        f = m.path / names[key]
         try:
             if op == 'truncate':
                 os.truncate(f, 50000)
             else:
                 os.unlink(f)
-            errs[kind] = None
+            errs[key] = None
         except OSError as e:
-            errs[kind] = repr(e)
-    ts = [threading.Thread(target=body, args=(kind,)) for kind in names]
+            errs[key] = repr(e)
+    ts = [threading.Thread(target=body, args=(key,)) for key in names]
     for t in ts:
         t.start()
     for t in ts:
         t.join(timeout=120)
     lap('callers answered')
-    assert all(not t.is_alive() for t in ts) and all(errs.get(kind) for kind in names), errs
-    for kind, at, ln in (('own', OWN_AT, OWN_LEN), ('other', OTHER_AT, OTHER_LEN)):
-        with open(m.path / names[kind], 'r+b') as h:
+    assert all(not t.is_alive() for t in ts) and all(errs.get(key) for key in names), errs
+    assert count(c, hook + ' held') - held0 >= len(names), 'every caller was held at the hook'
+    for key, at, ln in ((key, OWN_AT, OWN_LEN) if key[1] == 'own' else (key, OTHER_AT, OTHER_LEN) for key in names):
+        with open(m.path / names[key], 'r+b') as h:
             h.seek(at)
             h.write(b'B' * ln)
             h.flush()
             os.fsync(h.fileno())
     lap('files changed')
-    gate.unlink()
-    time.sleep(3)
-    lap('hold released, settled')
+    release(c, gate)
+    wait_until('every held request released', lambda: count(c, hook + ' released') >= count(c, hook + ' held'))
+    wait_until('every request that began to be done',
+               lambda: count(c, op + ' request begin') - began0 == count(c, op + ' request done') - done0 > 0)
+    lap('every request done')
     good = True
-    for kind, at, ln in (('own', OWN_AT, OWN_LEN), ('other', OTHER_AT, OTHER_LEN)):
-        want = OTHER_AT + OTHER_LEN if kind == 'other' else SIZE
+    for key in names:
+        var, kind = key
+        at, ln = (OWN_AT, OWN_LEN) if kind == 'own' else (OTHER_AT, OTHER_LEN)
+        want = OTHER_AT + OTHER_LEN if kind == 'other' else SIZES[var]
         try:
-            sizes = ((m.path / names[kind]).stat().st_size, (chk.path / names[kind]).stat().st_size)
-            data = (chk.path / names[kind]).read_bytes()
+            sizes = ((m.path / names[key]).stat().st_size, (chk.path / names[key]).stat().st_size)
+            data = (chk.path / names[key]).read_bytes()
         except FileNotFoundError:
             sizes, data = ('unlinked', 'unlinked'), b''
         ok = sizes == (want, want) and data[at:at + ln] == b'B' * ln
         good = good and ok
-        print(f'{op}/{point}/{mode}/{kind}: caller {errs[kind]}; sizes after release {sizes}, want {want}: '
+        print(f'{op}/{point}/{mode}/{var}/{kind}: caller {errs[key]}; sizes after release {sizes}, want {want}: '
               f'{"RESULT B" if ok else "RESULT A: acknowledged bytes cut"}', flush=True)
     return good
 
@@ -133,8 +181,8 @@ def main():
         m = k.Mount(c, 1, 'mnt')
         chk = k.Mount(c, 2, 'chk')
         bad = []
-        # One hold point at a time (a hold file stalls every handler of its op, so two points of one op in flight stall each
-        # other); the truncate and the single-entry unlink of one point run side by side (their holds are separate files). The
+        # One hold point at a time (a hold stalls every handler of its op, so two points of one op in flight stall each
+        # other); the truncate and the single-entry unlink of one point run side by side (their holds are separate fifos). The
         # transaction-path unlink is forced by a flag file, so it runs alone.
         groups = [[r for r in runs if r[1] == pt and r[2] == 'single'] for pt in ('before', 'captured', 'propose')]
         groups += [[r] for r in runs if r[2] == 'txn']
@@ -145,7 +193,7 @@ def main():
                 (work / 'force_txn').write_text('1')   # the fault hook sends the unlink down the transaction path
             res = {}
             nm = {r: setup(m, *r) for r in grp}
-            ths = [threading.Thread(target=lambda r=r: res.__setitem__(r, scenario(m, chk, work, *r, nm[r]))) for r in grp]
+            ths = [threading.Thread(target=lambda r=r: res.__setitem__(r, scenario(m, chk, c, work, *r, nm[r]))) for r in grp]
             for t in ths:
                 t.start()
             for t in ths:

@@ -38,3 +38,22 @@ a = s.index('static int apply_truncate_lazy_cmd(')
 ab = s[a:s.index('\n}\n', a)]
 assert 'efs_meta_apply_truncate_guarded(' in ab and 'efs_meta_apply_truncate_checked(' not in ab and 'efs_meta_apply_truncate_lazy(' not in ab
 print("k121 apply: truncate entries apply through the session check PASS")
+
+# The same rule for the unlink handlers (review of d979b3e5f: a capture and a pack repeated after the propose hold
+# survived every test): each handler captures ONCE (host_ug_capture), packs the guard from that capture at most
+# once per entry, and nothing re-captures or re-packs after the PROPOSE hold.
+for fn, tag, hold_n in (('static void host_unlink_impl(', 'EFS_MD_CMD_UNLINK_GUARD', 1),
+                        ('static void host_unlink_txn(', 'EFS_MD_CMD_DECIDE_GUARD', 1)):
+    u = s.rindex(fn)
+    ub = s[u:s.index('\n}\n', u)]
+    assert ub.count('host_ug_capture(') == 1, (fn, ub.count('host_ug_capture('))
+    assert ub.count('host_ug_pack(') == 1, (fn, ub.count('host_ug_pack('))
+    assert ub.count('host_fault_hold_file("EFS_FAULT_UNLINK_HOLD_PROPOSE_FILE")') == hold_n
+    cap, pack = ub.index('host_ug_capture('), ub.index('host_ug_pack(')
+    hold = ub.index('host_fault_hold_file("EFS_FAULT_UNLINK_HOLD_PROPOSE_FILE")')
+    assert cap < pack, (fn, 'the guard is packed from the capture')
+    after = ub[hold:ub.index('host_ug_free(&ug);', hold)]   # up to the end of the attempt (the reply read after it is another read)
+    assert 'host_ug_capture(' not in after and 'host_ug_pack(' not in after and 'host_read_inode' not in after and \
+        'efs_meta_capture_lane_pins(' not in after and 'efs_meta_pin_row(' not in after, (fn, 'no read or pack after the hold')
+    assert tag in ub
+print("k121 one read (unlink): one capture, one pack, nothing re-read after the propose hold PASS")

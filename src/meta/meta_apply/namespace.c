@@ -163,7 +163,7 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
             (prow.layout == EFS_META_LAYOUT_SPLITTING &&
              efs_raft_shard_group(efs_kv_dentry_shard(parent, name, EFS_META_LAYOUT_HASHED)) !=
                  efs_raft_shard_group(ish0)))
-            return EFS_ERR_INVAL;
+            return EFS_ERR_STALE; /* the directory's layout moved after the capture (a split began): the handler captures again */
     }
     /* I16 first: after a committed unlink the dentry is gone, and the
      * replay must answer OK, not ENOENT. The window shard is the dentry
@@ -261,7 +261,7 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
         if (!S_ISREG(row.mode) || row.ino != gino)
             return EFS_ERR_STALE; /* the name points elsewhere than the caller saw */
         if (row.nlink != 1)
-            return EFS_ERR_INVAL; /* a hard-linked file keeps the identity compare */
+            return EFS_ERR_STALE; /* a link landed after the capture (the handler took the single path for nlink 1): capture again */
         rc = efs_meta_pin_compare(kv, row.ino, &guard->cmp);
         if (rc != EFS_OK)
             return rc;

@@ -28,6 +28,9 @@ ME = ('tests/test_meta_apply', ['./tests/test_meta_apply', 'test_k121_guard_edge
 DR = ('tests/faults/efsd', ['python3', 'tests/test_k121_decision_rows.py'])
 LP = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'truncate', 'propose'])
 LU = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'unlink', 'propose', 'single'])
+LT2 = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'unlink', 'propose', 'txn'])
+LUC = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'unlink', 'captured', 'single'])
+UL = ('tests/faults/efsd', ['python3', 'tests/test_k121_unlink_link.py'])
 
 # name, file, old, new, (make target, test command), what kills it
 MUTANTS = [
@@ -121,6 +124,24 @@ MUTANTS = [
      'test_k121_unlink_guard: the capture mismatch cases (end to end an unlink also carries its own victim tuple, so a chmod after the capture is refused by that as well: the daemon cannot isolate this compare)'),
 ]
 DAEMON = [
+    ('unlink-capture-from-a-second-read', HOST,
+     "                host_fault_hold_file(\"EFS_FAULT_UNLINK_HOLD_PROPOSE_FILE\");\n#endif\n                rc = host_propose(h, dg, gb, gn + clen, &idx, &term, &hint);",
+     "                host_fault_hold_file(\"EFS_FAULT_UNLINK_HOLD_PROPOSE_FILE\");\n#endif\n"
+     "                rc = host_ug_capture(h, &ug, &row, &hint, (uint8_t)((1u << pg) | (1u << dg)));\n"
+     "                if (rc == EFS_OK)\n                    rc = host_ug_pack(&ug, EFS_MD_CMD_UNLINK_GUARD, gb, 3 + 8 + EFS_META_PIN_WIRE_MAX, &gn);\n"
+     "                if (rc == EFS_OK)\n                    rc = host_propose(h, dg, gb, gn + clen, &idx, &term, &hint);", LU,
+     'test_k121_late_entry unlink/propose/single, variant nopin (no pin: the compare of a re-read capture would match the late write)'),
+    ('unlink-apply-compare-skipped', NS,
+     "        rc = efs_meta_pin_compare(kv, row.ino, &guard->cmp);\n        if (rc != EFS_OK)\n            return rc;\n", "", LU,
+     'test_k121_late_entry unlink/propose/single, variant nopin kind own: only the compare of the own-group lane seqs refuses the late entry'),
+    ('decide-guard-sent-as-plain-decide', HOST,
+     "                    rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, gd, gn);",
+     "                    rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, NULL, 0);", LT2,
+     'test_k121_late_entry unlink/propose/txn: an unguarded DECIDE commits a late own-lane write away'),
+    ('unlink-link-after-capture-invalid', NS,
+     "            return EFS_ERR_STALE; /* a link landed after the capture (the handler took the single path for nlink 1): capture again */",
+     "            return EFS_ERR_INVAL;", UL,
+     'test_k121_unlink_link: a link landing after the capture is a retry, not an error to the caller'),
     ('pins-not-prepared', HOST,
      "                rc = host_mtime_prepare(&pctx, &txid, &plan->parts, &plan->pins[i]);",
      "                rc = EFS_OK;", PR, 'test_k121_pin_recovery: no standing pin, no recovery line'),

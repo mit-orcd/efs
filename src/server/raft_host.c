@@ -2026,7 +2026,7 @@ static int apply_truncate_lazy_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     if (clen <= HOST_TRUNC_LAZY_LEN || cmd[1] > EFS_META_TRUNCATE_SHRINK)
         return EFS_ERR_UNSUPPORTED;
     if (efs_meta_pin_guard_unpack(cmd + HOST_TRUNC_LAZY_LEN, clen - HOST_TRUNC_LAZY_LEN, &g) != EFS_OK)
-        return EFS_ERR_PROTO;
+        return EFS_ERR_UNSUPPORTED; /* fail closed, like UNLINK_GUARD and DECIDE_GUARD */
     memset(&t, 0, sizeof(t));
     t.kind = cmd[1];
     t.ino = rd64be(cmd + 2);
@@ -3661,7 +3661,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
     efs_meta_gc_pending_apply_start(); /* D26: under the writers lock */
 #if EFS_FAULTS
     if ((cmd[0]==EFS_MD_CMD_APPEND_CATCHUP || cmd[0]==EFS_MD_CMD_PREPARE || cmd[0]==EFS_MD_CMD_DECIDE ||
-         cmd[0]==EFS_MD_CMD_RESOLVE || cmd[0]==EFS_MD_CMD_DROP || cmd[0]==EFS_MD_CMD_TXN_BATCH) &&
+         cmd[0]==EFS_MD_CMD_DECIDE_GUARD || cmd[0]==EFS_MD_CMD_RESOLVE || cmd[0]==EFS_MD_CMD_DROP || cmd[0]==EFS_MD_CMD_TXN_BATCH) &&
         getenv("EFS_FAULT_TXN_APPLY_FILE") &&
         access(getenv("EFS_FAULT_TXN_APPLY_FILE"),F_OK)==0) {
         /* sync: test-only fault or debug hook */
@@ -19077,14 +19077,35 @@ static int host_txn_batch_flush(struct efs_raft_host *h, struct host_txn_batch *
 }
 
 #if EFS_FAULTS
-/* K121 test hook (tests/test_k121_late_entry.py): the request is held while the file named by the
- * environment variable exists, so the caller's deadline passes and the entry is built late. */
+/* K121 test hook (tests/test_k121_late_entry.py): when the fifo named by the environment variable exists the
+ * request is held in a blocking open and read of it (no timer, the way EFS_FAULT_HOLD_REQUEST_FILE holds) until
+ * the test holds the fifo open for writing and closes it, so the caller's deadline passes and the entry is built
+ * late. Each hold and release is logged, which is what the test waits on. A path that is gone when the open
+ * runs lets the request through. */
 static void host_fault_hold_file(const char *env)
 {
     const char *gate = getenv(env);
+    char b;
+    int fd;
 
-    while (gate && access(gate, F_OK) == 0)
-        usleep(10000u);
+    if (!gate || access(gate, F_OK) != 0)
+        return;
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr, "host-fault: %s held\n", env);
+    while ((fd = open(gate, O_RDONLY)) < 0 && errno == EINTR) {}
+    if (fd >= 0) {
+        while (read(fd, &b, 1) < 0 && errno == EINTR) {}
+        close(fd);
+    }
+    fprintf(stderr, "host-fault: %s released\n", env);
+}
+
+/* K121 test hook: a begin and a done line for every truncate and unlink request on a member whose hold hooks are
+ * armed (tests/test_k121_late_entry.py waits until every request that began is done, instead of for a time). */
+static void host_fault_mark(const char *op, const char *what)
+{
+    if (getenv("EFS_FAULT_UNLINK_HOLD_BEFORE_FILE"))
+        fprintf(stderr, "host-fault: %s request %s\n", op, what);
 }
 
 /* K121 test hook (tests/test_k121_dup_entry.py): EFS_FAULT_DUP_ENTRY_FILE names a file; when it
@@ -22170,7 +22191,26 @@ void server_raft_host_expire(efs_ino_t parent,const char *name,
  * group. nlink>1, last-link with dsh ≠ ish, or SPLITTING unlink whose
  * local leftover is on another group, is the txn above.
  * Directories go through RMDIR. */
+static void host_unlink_impl(efs_ino_t parent, const char *name, int is_dir,
+                             const struct efs_opid_req *q,
+                             const struct efs_victim *v,
+                             struct efs_msg_inode_reply *out);
+
 void server_raft_host_unlink(efs_ino_t parent, const char *name, int is_dir,
+                             const struct efs_opid_req *q,
+                             const struct efs_victim *v,
+                             struct efs_msg_inode_reply *out)
+{
+#if EFS_FAULTS
+    host_fault_mark("unlink", "begin");
+#endif
+    host_unlink_impl(parent, name, is_dir, q, v, out);
+#if EFS_FAULTS
+    host_fault_mark("unlink", "done");
+#endif
+}
+
+static void host_unlink_impl(efs_ino_t parent, const char *name, int is_dir,
                              const struct efs_opid_req *q,
                              const struct efs_victim *v,
                              struct efs_msg_inode_reply *out)
@@ -22617,12 +22657,13 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
             rc = EFS_ERR_INVAL;
         if (rc == EFS_OK)
             rc = host_read_inode_lanes_reuse(h, ino, &hint, &covered);
-        /* K121: ONE read of the state the entry will compare. The capture (inode row, own-group
-         * lane seqs, pin images) comes first; the caller's tuple is then checked against it and
-         * the entry is built from it, so there is no second read between the check and the build.
-         * The revision and size below are read after the capture: if anything moved in between,
-         * the apply (state == capture) refuses, so the tuple that passed is the state the entry
-         * compares. */
+        /* K121: the entry compares ONE capture (inode row, own-group lane seqs, pin images), and the
+         * entry is built from that capture, never from a second read. The caller's tuple check below
+         * reads the revision and size AFTER the capture, so it is a second read, used only for that check.
+         * It is safe because it comes later: if the tuple passes while the state moved after the capture,
+         * the apply (state != capture) refuses the entry and the handler captures again; the tuple can
+         * never pass on a state older than the capture, and an entry that applies has state == capture,
+         * which forces the tuple's state to be the capture's. */
         captured = rc == EFS_OK;
         if (rc == EFS_OK)
             rc = efs_meta_capture_lane_pins(h->kv, ino, host_txn_coord, h, plan);
@@ -22863,7 +22904,13 @@ void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
             out->status = EFS_INODE_RPC_INVAL;
             return;
         }
+#if EFS_FAULTS
+        host_fault_mark("truncate", "begin");
+#endif
         host_truncate_lazy(ino, size, mtime, mtime_nsec, ex, q, out);
+#if EFS_FAULTS
+        host_fault_mark("truncate", "done");
+#endif
         return;
     }
     if ((own && times)) {
