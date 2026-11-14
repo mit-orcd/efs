@@ -194,6 +194,8 @@ int server_put_stream_seal(struct efsd_server *, const uint8_t uuid[16], uint32_
                            uint32_t shard, uint64_t seq);
 int server_put_stream_floor(struct efsd_server *, const uint8_t uuid[16], uint32_t epoch,
                             uint32_t shard, uint64_t *floor);
+int server_delete_fragment_if_sum_deferred(struct efsd_server *, struct efs_export *, efs_ino_t, uint32_t,
+                                           uint32_t, const uint8_t sum[EFS_HASH_SIZE]);
 /* D31 + K13: EFS_MSG_PUT_ORPHAN_DELETE (src/server/put_orphan.c). */
 int server_put_orphan_delete(struct efsd_server *, const uint8_t *, uint32_t,
                              struct efs_msg_put_orphan_delete_reply *);

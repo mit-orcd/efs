@@ -41,14 +41,14 @@ static int put_orphan_delete_one(struct efsd_server *s, uint32_t export_id, uint
     ex.id = export_id;
     uint64_t saved = efs_tls_chunk_gen;
     efs_tls_chunk_gen = t.object;
-    rc = server_delete_fragment_if_sum(s, &ex, t.ino, t.ci, fi, t.checksums[fi]);
+    rc = server_delete_fragment_if_sum_deferred(s, &ex, t.ino, t.ci, fi, t.checksums[fi]);
     efs_tls_chunk_gen = saved;
     if (rc == EFS_ERR_EXIST)
         rc = EFS_ERR_PROTO; /* another body under this object: keep it, say so */
     /* Gone: drop the emptied chunk directories, as superseded GC does. */
     if (rc == EFS_OK)
         rc = server_gc_superseded_delete(s, export_id, t.ino, t.ci, fi, t.object,
-                                         t.checksums[fi], 1);
+                                         t.checksums[fi], 0);
     if (getenv("EFS_PUT_TICKET_DBG"))
         efs_telemetry_log(0, "put-orphan delete ino=%llu ci=%u fi=%u seq=%llu rc=%d\n",
                 (unsigned long long)t.ino, t.ci, fi, (unsigned long long)t.id.seq, rc);
@@ -69,5 +69,11 @@ int server_put_orphan_delete(struct efsd_server *s, const uint8_t *body, uint32_
         const uint8_t *item = body + 8 + i * EFS_PUT_ORPHAN_ITEM_LEN;
         reply->item_rc[i] = put_orphan_delete_one(s, export_id, efs_put_upload_rd32(item), item + 4);
     }
+    /* One syncfs per filesystem makes the whole batch's unlinks durable (the
+     * deletes above skipped their directory syncs): OK means durably gone. */
+    int src = server_gc_sync_roots(s);
+    for (uint32_t i = 0; src != EFS_OK && i < n; i++)
+        if (reply->item_rc[i] == EFS_OK)
+            reply->item_rc[i] = src;
     return reply->rc = EFS_OK;
 }

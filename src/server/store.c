@@ -1314,6 +1314,18 @@ int server_gc_inode_delete(struct efsd_server *s, efs_export_id_t eid, efs_ino_t
     return rc;
 }
 
+/* K133: server_delete_fragment_if_sum with the directory syncs left to the
+ * caller's one server_gc_sync_roots for the whole batch. */
+int server_delete_fragment_if_sum_deferred(struct efsd_server *s, struct efs_export *ex,
+                                           efs_ino_t ino, uint32_t ci, uint32_t fi,
+                                           const uint8_t sum[EFS_HASH_SIZE])
+{
+    t_gc_defer_sync = 1;
+    int rc = server_delete_fragment_if_sum(s, ex, ino, ci, fi, sum);
+    t_gc_defer_sync = 0;
+    return rc;
+}
+
 /* W124: make every unlink and rmdir on the storage roots durable, one
  * syncfs per distinct filesystem. */
 int server_gc_superseded_delete(struct efsd_server *s, efs_export_id_t eid, efs_ino_t ino,

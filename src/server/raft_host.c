@@ -12033,6 +12033,7 @@ static int put_orphan_scan_cb(void *user, const uint8_t *key, uint32_t kl,
 struct put_orphan_host {
     struct efs_raft_host *h;
     uint8_t group;
+    uint64_t del_us, ack_us, deletes; /* EFS_GC_DBG: time in member deletes and in the ACK entry */
 };
 static int put_orphan_revoked(void *ctx, const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch)
 {
@@ -12051,8 +12052,8 @@ static int put_orphan_revoked(void *ctx, const uint8_t uuid[EFS_OPID_UUID_LEN], 
     /* ACTIVE past the epoch: the barrier for it completed (FINISH). */
     return state == EFS_SESSION_ACTIVE && current > epoch ? EFS_OK : EFS_ERR_BUSY;
 }
-static int put_orphan_delete(void *ctx, efs_node_id_t node, const struct efs_put_orphan_item *items,
-                             unsigned n, int *rc)
+static int put_orphan_delete_rpc(void *ctx, efs_node_id_t node, const struct efs_put_orphan_item *items,
+                                 unsigned n, int *rc)
 {
     struct put_orphan_host *c = ctx;
     uint8_t frame[EFS_PUT_ORPHAN_DELETE_LEN(EFS_PUT_ORPHAN_DELETE_MAX)];
@@ -12082,8 +12083,18 @@ static int put_orphan_delete(void *ctx, efs_node_id_t node, const struct efs_put
     memcpy(rc, reply.item_rc, n * sizeof(int));
     return EFS_OK;
 }
-static int put_orphan_ack(void *ctx, const struct efs_put_ticket *const *t, const uint32_t *frags,
-                          unsigned n)
+static int put_orphan_delete(void *ctx, efs_node_id_t node, const struct efs_put_orphan_item *items,
+                             unsigned n, int *rc)
+{
+    struct put_orphan_host *c = ctx;
+    uint64_t t0 = now_us_();
+    int r = put_orphan_delete_rpc(ctx, node, items, n, rc);
+    c->del_us += now_us_() - t0;
+    c->deletes++;
+    return r;
+}
+static int put_orphan_ack_propose(void *ctx, const struct efs_put_ticket *const *t, const uint32_t *frags,
+                                  unsigned n)
 {
     struct put_orphan_host *c = ctx;
     uint8_t cmd[EFS_MD_PUT_ORPHAN_ACK_MAX];
@@ -12099,6 +12110,15 @@ static int put_orphan_ack(void *ctx, const struct efs_put_ticket *const *t, cons
             return EFS_ERR_INVAL;
     }
     return host_gc_propose(c->h, c->group, cmd, 3u + n * (1u + EFS_PUT_TICKET_WIRE_LEN));
+}
+static int put_orphan_ack(void *ctx, const struct efs_put_ticket *const *t, const uint32_t *frags,
+                          unsigned n)
+{
+    struct put_orphan_host *c = ctx;
+    uint64_t t0 = now_us_();
+    int r = put_orphan_ack_propose(ctx, t, frags, n);
+    c->ack_us += now_us_() - t0;
+    return r;
 }
 /* Returns 1 when the pass took its whole batch and deleted something: more may wait. */
 static int host_put_orphan_pass(struct efs_raft_host *h, uint8_t group, uint32_t anchor)
@@ -12120,7 +12140,8 @@ static int host_put_orphan_pass(struct efs_raft_host *h, uint8_t group, uint32_t
         free(scan);
         return 0;
     }
-    struct put_orphan_host ctx = {h, group};
+    struct put_orphan_host ctx = {.h = h, .group = group};
+    uint64_t t_pass = now_us_();
     const struct efs_put_orphan_ops ops = {&ctx, put_orphan_delete, put_orphan_ack};
     struct efs_put_orphan_stats st = {0};
     /* Highest seq first (K133): a member seals a stream's floor once, at the
@@ -12149,8 +12170,10 @@ static int host_put_orphan_pass(struct efs_raft_host *h, uint8_t group, uint32_t
         h->put_orphan_cursor_len[gi] = scan->last_len;
     }
     if (env_on("EFS_GC_DBG") && (scan->n || scan->bad))
-        efs_telemetry_log(0, "raft-host: put-orphan pass group=%u visited=%u bad=%u "
-                "deleted=%llu collected=%llu failures=%llu\n", group, scan->n, scan->bad,
+        efs_telemetry_log(0, "raft-host: put-orphan pass group=%u visited=%u bad=%u us=%llu del_us=%llu "
+                "ack_us=%llu calls=%llu deleted=%llu collected=%llu failures=%llu\n", group, scan->n, scan->bad,
+                (unsigned long long)(now_us_() - t_pass), (unsigned long long)ctx.del_us,
+                (unsigned long long)ctx.ack_us, (unsigned long long)ctx.deletes,
                 (unsigned long long)st.deleted,
                 (unsigned long long)st.collected, (unsigned long long)st.failures);
     /* No spin on a batch that made no progress (every record failing). */
