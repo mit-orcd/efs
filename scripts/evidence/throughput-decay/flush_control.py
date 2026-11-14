@@ -20,8 +20,14 @@ import time
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--owned-root', type=Path, required=True)
 p.add_argument('--quiet-window', required=True)
+p.add_argument('--stage-a-ready',type=Path)
+p.add_argument('--stage-a-go',type=Path)
+p.add_argument('--stage-a-stop',type=Path)
+p.add_argument('--stage-a-nonce')
 p.add_argument('--fragment-mix', action='store_true', help='add 3 paced O_DIRECT create/delete workers and 3 syncfs workers')
 a = p.parse_args()
+if any((a.stage_a_ready,a.stage_a_go,a.stage_a_stop,a.stage_a_nonce)) and not all((a.stage_a_ready,a.stage_a_go,a.stage_a_stop,a.stage_a_nonce)):
+    p.error('all four Stage A gate arguments are required together')
 if socket.gethostname() != 'nuc':
     p.error('authorized only on nuc')
 gate = Path('/tmp/efs-nuc-throughput-decay-gate.lock')
@@ -30,6 +36,7 @@ owner = gate/'throughput-decay-owner.json'
 stop = threading.Event()
 fds = []
 threads = []
+task_gate = None
 mu = threading.Lock()
 rows = [dict(ok=0, errors=0, sync_s=0., reserve_s=0., max_s=0., capped=False) for _ in range(6)]
 CAP = 64*1024*1024
@@ -156,23 +163,38 @@ try:
     if a.fragment_mix:
         for w in range(3):
             (a.owned_root/f'fragments-{w}').mkdir()
+    if a.stage_a_ready:
+        from stage_a_gate import TaskGate
+        specs=[(worker,w,f'wal-{w}') for w in range(6)]
+        if a.fragment_mix:
+            specs += [(fragment_worker,w,f'fragment-{w}') for w in range(3)]
+            specs += [(barrier_worker,w,f'barrier-{w}') for w in range(3)]
+        task_gate=TaskGate(specs,a.stage_a_ready,a.stage_a_go,a.stage_a_nonce,Path(__file__))
+        threads=task_gate.threads
+        try:task_gate.arm()
+        except BaseException:
+            task_gate.abort();raise
     begin = time.monotonic()
     end = begin+150
     emit(event='identity', command=sys.argv, driver_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
          monotonic=begin, unix=time.time(), threads=6, bytes_per_record=1024,
          reserve_bytes=CHUNK, cap_bytes_per_file=CAP, seconds=150, fragment_mix=a.fragment_mix,
          fragment_bytes=69632, max_fragment_files_s=600, max_barriers_s=60)
-    threads = [threading.Thread(target=worker,args=(w,),daemon=True) for w in range(6)]
-    if a.fragment_mix:
-        threads += [threading.Thread(target=fragment_worker,args=(w,),daemon=True) for w in range(3)]
-        threads += [threading.Thread(target=barrier_worker,args=(w,),daemon=True) for w in range(3)]
-    for t in threads:
-        t.start()
+    if task_gate:
+        task_gate.release()
+    else:
+        threads = [threading.Thread(target=worker,args=(w,),daemon=True) for w in range(6)]
+        if a.fragment_mix:
+            threads += [threading.Thread(target=fragment_worker,args=(w,),daemon=True) for w in range(3)]
+            threads += [threading.Thread(target=barrier_worker,args=(w,),daemon=True) for w in range(3)]
+        for t in threads:t.start()
     last = begin
     prev = 0
     while time.monotonic() < end and not stop.is_set():
         stop.wait(min(10, max(0, end-time.monotonic())))
         now = time.monotonic()
+        if a.stage_a_stop and a.stage_a_stop.exists():
+            emit(event='collector-abort');stop.set()
         with mu:
             current = [dict(r) for r in rows]
         count = sum(r['ok'] for r in current)
@@ -190,6 +212,7 @@ try:
          else 'CENSORED-CAP' if any(r['capped'] for r in rows) else 'PASS-control-only')
 finally:
     stop.set()
+    if task_gate:task_gate.abort()
     if not any(t.is_alive() for t in threads):
         for fd in fds:
             os.close(fd)
