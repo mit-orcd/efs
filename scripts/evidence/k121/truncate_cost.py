@@ -122,7 +122,7 @@ def main():
         c.stop_all()
         Path(a.out).mkdir(parents=True, exist_ok=True)
         (Path(a.out) / 'truncate_cost.json').write_text(json.dumps(result, indent=1))
-        subprocess.run(['rm', '-rf', str(work)])
+        subprocess.run([str(Path.home() / 'bin/edelete'), '--force', '--delete', str(work)], check=True)
     return 0
 
 

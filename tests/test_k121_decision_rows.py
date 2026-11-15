@@ -98,7 +98,7 @@ def main():
         assert res == [None], res
         # the refusal stays in place: the handler retries a refused attempt, and lifting it would let that retry apply
         net = re.findall(r'txn-finish coord=\d+ no decision after \d+ ms: abort decided', c.last_run(3))
-        print(f'R8: a truncate refused before its proposal decided ABORT {aborts} times in 2 s; file size {f.stat().st_size}', flush=True)
+        print(f'R8: a truncate refused before its proposal decided ABORT {aborts} times within 5 s; file size {f.stat().st_size}', flush=True)
         assert aborts >= 1 and f.stat().st_size == SIZE and not net, (aborts, net)
         refuse.unlink()
         k.assert_replicas_identical(c)   # K136: pins and decision rows are read by the guarded applies

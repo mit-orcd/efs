@@ -7,7 +7,7 @@ restored afterwards from a copy taken at the start. Unit mutants use tests/test_
 seconds each); --daemon adds the daemon-level mutants (a rebuild of efsd and a test of about 15 s each).
 Exit 0 when every mutant was killed, 1 when one survived.
 usage: guard_mutants.py [--only NAME] [--daemon]"""
-import argparse, shutil, subprocess, sys
+import argparse, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[3]
@@ -136,8 +136,8 @@ DAEMON = [
      'test_k121_late_entry unlink/propose/single, variant nopin kind own: only the compare of the own-group lane seqs refuses the late entry'),
     ('decide-guard-sent-as-plain-decide', HOST,
      "                    rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, gd, gn);",
-     "                    rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, NULL, 0);", RC,
-     'test_k121_recapture (source): the transaction path commits with the guarded DECIDE built from the capture. The daemon cannot kill it: the exact-value intents on the inode row refuse a moved row by themselves (`late_entry unlink propose txn` passes under this mutant)'),
+     "                    rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, NULL, 0);", UL,
+     'test_k121_unlink_link txn/captured: unlink succeeds, old name disappears, surviving link has nlink 1 and captured bytes'),
     ('unlink-link-after-capture-invalid', NS,
      "            return EFS_ERR_STALE; /* a link landed after the capture (the handler took the single path for nlink 1): capture again */",
      "            return EFS_ERR_INVAL;", UL,
@@ -172,6 +172,8 @@ def main():
     ap.add_argument('--daemon', action='store_true')
     a = ap.parse_args()
     survived = 0
+    logs = Path(tempfile.mkdtemp(prefix="k121-mutants-", dir=os.environ.get("TMPDIR")))
+    print(f"retained logs: {logs}", flush=True)
     for name, path, old, new, (target, cmd), kill in MUTANTS + (DAEMON if a.daemon else []):
         if a.only and a.only != name:
             continue
@@ -184,17 +186,22 @@ def main():
         f.write_text(orig.replace(old, new))
         try:
             b = run(['make', '-j8', target])
+            (logs / (name + '.build.log')).write_text(b.stdout + b.stderr)
             if b.returncode:
                 print(f'{name}: BUILD FAILED\n{b.stderr[-600:]}')
                 survived += 1
                 continue
             try:
                 r = run(cmd, timeout=300)
+                (logs / (name + '.test.log')).write_text(r.stdout + r.stderr)
                 rc = r.returncode
                 verdict = 'KILLED' if rc else 'SURVIVED'
-            except subprocess.TimeoutExpired:
-                rc, verdict = 1, 'KILLED (the test hung past 300 s)'
-            survived += rc == 0
+            except subprocess.TimeoutExpired as e:
+                def decoded(v):
+                    return v.decode(errors='replace') if isinstance(v, bytes) else (v or '')
+                (logs / (name + '.test.log')).write_text(decoded(e.stdout) + decoded(e.stderr))
+                rc, verdict = None, 'INCONCLUSIVE (timeout after 300 s; test failure)'
+            survived += rc in (0, None)
             print(f'{name}: {verdict} by {kill}', flush=True)
         finally:
             f.write_text(orig)
