@@ -751,3 +751,12 @@ reproduction uses the Makefile feature definition and a fresh owned
 Sanitizers and performance did not run before that setup stop.
 
 `T3_RESUME=mutant` resumes `final.sh` after already-passing build/fast/live gates on identical product/test bytes; only the reproduction helper changed. No gate is treated as passing without its recorded successful run.
+
+
+The corrected real mutant compiled/linked and exited 1 with four semantic
+failures: three `captured lane generation` assertions plus `wrong applying
+group refused`. The first classifier expected a different assertion label and
+therefore refused to classify it as killed; raw output is retained under
+`attempt3-*` and `~/efs-t3/mutant-oldread-r2`. The reproduction now requires the
+actual lane-generation killing assertion (and rc=1) in a fresh r3 copy; it
+still rejects compiler/linker failures and does not classify hangs as kills.

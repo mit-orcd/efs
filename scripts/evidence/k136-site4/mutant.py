@@ -6,7 +6,7 @@ Run on intel2 under the T3 host lock after fix build and before timing pairs.
 """
 import os, shutil, subprocess
 from pathlib import Path
-home=Path.home();src=home/'efs-t3/final';dst=home/'efs-t3/mutant-oldread-r2';art=home/'efs-artifacts/t3-20261114'
+home=Path.home();src=home/'efs-t3/final';dst=home/'efs-t3/mutant-oldread-r3';art=home/'efs-artifacts/t3-20261114'
 assert Path('/tmp/efs-six-tasks-20261114-intel2.lock/owner').read_text().strip()=='T3 codex/t3-k136-site4-20261114 chat=01a1dd0d-5714-7fb3-9353-179e8685ffc8 owner=maik'
 assert not dst.exists(), 'preserve prior mutant evidence: choose/review a new owned path'
 dst.mkdir();text=(src/'src/meta/meta_apply/create.c').read_text()
@@ -25,5 +25,5 @@ with (art/'mutant-real-unit.log').open('w') as log:
     rc=subprocess.run([str(dst/'test_meta_apply')],stdout=log,stderr=subprocess.STDOUT,env={**os.environ,'TMPDIR':str(home/'efs-t3/tmp')}).returncode
 (art/'mutant-real-unit.rc').write_text(str(rc)+'\n')
 text=(art/'mutant-real-unit.log').read_text()
-assert rc==1 and 'captured create regardless of foreign parent' in text,text[-4000:]
-(art/'mutant-real-unit.verdict').write_text('KILLED by real metadata unit assertions (not timeout/setup)\n')
+assert rc==1 and 'captured lane generation' in text,text[-4000:]
+(art/'mutant-real-unit.verdict').write_text('KILLED by real metadata unit captured lane generation assertions (not timeout/setup)\n')
