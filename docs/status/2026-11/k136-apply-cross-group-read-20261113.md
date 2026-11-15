@@ -705,3 +705,19 @@ mutant sources and setup failures remain outside Git. No completion or
 performance verdict is claimed yet. T4 integration overlap is limited to
 `raft_host.c` definitions `apply_create_cmd`, `host_create_ex`, and the CREATE
 flag constants; no unlink/rmdir/namespace function is changed here.
+
+
+Final review refinements before final-tree validation: captured frames now
+require a declared receipt trailer and reject truncated bodies for ordinary
+as well as pending CREATE. The direct hashed lookup treats remaining migration
+tombstones as absence (matching `lookup_row_tx`); both the portable batch unit
+and real metadata unit seed that fixture. A mutant that treats the tombstone
+as EXIST is killed by the portable batch assertion. The regression caught the
+missing-receipt decoder gap before the final build. Failed intermediate unit
+output remains in local `work/pending-command-v3.log`.
+
+The established-lane condition is captured by the flag's selection at the
+proposer; its `used_shards` bit is already set and the bitmap only ORs bits
+while that generation lives. The captured batch synthesizes that one bit so
+it cannot manufacture a parent PUT. The parent generation identifies the lane
+key; no apply decision depends on the other group's layout/bitmap/row presence.

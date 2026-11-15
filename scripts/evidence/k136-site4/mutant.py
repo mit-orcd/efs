@@ -6,7 +6,7 @@ Run on intel2 under the T3 host lock after fix build and before timing pairs.
 """
 import os, shutil, subprocess
 from pathlib import Path
-home=Path.home();src=home/'efs-t3/fix';dst=home/'efs-t3/mutant-oldread';art=home/'efs-artifacts/t3-20261114'
+home=Path.home();src=home/'efs-t3/final';dst=home/'efs-t3/mutant-oldread';art=home/'efs-artifacts/t3-20261114'
 assert Path('/tmp/efs-six-tasks-20261114-intel2.lock/owner').read_text().strip()=='T3 codex/t3-k136-site4-20261114 chat=01a1dd0d-5714-7fb3-9353-179e8685ffc8 owner=maik'
 assert not dst.exists(), 'preserve prior mutant evidence: choose/review a new owned path'
 dst.mkdir();text=(src/'src/meta/meta_apply/create.c').read_text()
