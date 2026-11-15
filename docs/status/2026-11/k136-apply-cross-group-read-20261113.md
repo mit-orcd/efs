@@ -651,3 +651,57 @@ with a fresh identity, rechecking activity, and implementing/testing the design
 above. The expected narrow overlap symbols for lead integration are
 `apply_create_cmd` and `host_create_ex`; neither has been edited yet. Required
 independent tech-lead review and every unrun gate remain outstanding.
+
+
+### T3 resumed implementation (supersedes the transfer blocker above)
+
+Explicit human approval for the precise baseline/branch transfer to intel2 was
+received through the parent chat. The approved baseline archive transfer
+completed; subsequent connection resets are preserved as setup failures. The
+shared test lock was reacquired and all-user process/mount/port/memory activity
+recorded before starting workloads. Shared `/run/screen` has wrong permissions;
+`SCREENDIR=$HOME/efs-t3/screen` (owned, mode 700) fixes screen without touching
+that shared directory.
+
+Draft implementation `ae366e1b6c980a8f46be56df76380484b82c58f2`:
+`host_create_ex` logs parent generation and mtime generation in the CREATE
+body, before its receipt trailer, only for an established cross-group HASHED
+lane. `apply_create_cmd` validates/decodes that body and calls the captured
+batch. The batch synthesizes routing/stamping input from those bytes and
+looks up the hashed dentry directly; it never reads or writes the foreign
+parent. Cross-group first-use retains the existing OR-delta transaction;
+cross-group SPLITTING also takes that transaction because existence lookup
+must include the source shard. Same-group parent reads remain ordered in the
+entry's group. No proposal-time parent capture is re-read during apply.
+
+The lane stamp adopts a newer captured generation by clearing the preceding
+mtime maximum; a delayed capture cannot downgrade an already-fenced own lane.
+The operation then stamps its logged `now`. Consequently a completed utimens
+invalidates earlier stamps and a later create advances mtime. Receipt replay
+returns before stamping; WAL replay retains capture bytes. Own-group snapshot
+state retains lane generations and receipt windows, so replay/continuation
+uses only the entry plus that state, independent of whether the snapshot has
+any foreign parent. This is a state-machine argument, not a live snapshot
+transport result.
+
+Portable checks on the draft: stamp unit PASS; same unit with pinned devel's
+production rows function FAIL (assertion on old max_mtime); captured-batch unit
+PASS; old parent read restored as a mutant FAIL (foreign-parent-read assertion);
+old stamp restored as a mutant FAIL. Neither is a timeout/setup kill.
+The captured-batch portable harness controls allocator/session/receipt/expiry
+collaborators and does not claim their implementation coverage. The real
+`test_meta_apply` adds contradictory/absent foreign-parent replicas, receipt
+replay and continuation after copying only own-group state. Its Linux run is
+pending. `test_pending_create_command.py`, `test_retained_create_authority.py`
+and `test_report_forward.py` pass locally; the command unit checks generation
+bytes and truncated/zero-generation refusal.
+
+Reproduction runner: `scripts/evidence/k136-site4/run.py` (build, gates, live,
+four alternating performance pairs). Invoke it in screen under the exact T3
+lock on intel2. It does not override bounds/timeouts. Performance monitor
+samples all-user process, mount, port and memory state throughout each pair;
+counts require an independently reviewed quiet window to qualify. Raw logs,
+mutant sources and setup failures remain outside Git. No completion or
+performance verdict is claimed yet. T4 integration overlap is limited to
+`raft_host.c` definitions `apply_create_cmd`, `host_create_ex`, and the CREATE
+flag constants; no unlink/rmdir/namespace function is changed here.
