@@ -21,7 +21,8 @@ for name in ('raft_retention_probe.c', 'raft_retention_probe.py'):
     shutil.copyfile(Path(__file__).with_name(name), out/name)
 src = ['scripts/evidence/task-gb/raft_retention_probe.c', 'src/raft/raft_disk.c',
        'src/raft/raft_log.c', 'src/common/checksum.c', 'src/common/batch_obs.c',
-       'src/common/telemetry.c', 'src/common/log_ts.c']
+       'src/common/telemetry.c', 'src/common/log_ts.c',
+       'src/common/metrics.c']   # raft_log.c's EFS_METRIC_SCOPE (devel-metrics)
 # The unused telemetry reporter's timestamp wrapper uses Linux fopencookie.
 # Dead-strip it on Darwin; disk logging still uses the real telemetry module.
 if platform.system() == 'Darwin': src.remove('src/common/log_ts.c')
