@@ -23,6 +23,7 @@ code=r'''
 #include "efs/protocol.h"
 #include "efs/write_extent.h"
 #include <assert.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,5 +66,5 @@ int main(void){char *p=malloc(2*CS);assert(p);memset(p,'B',CS);memset(p+CS,'C',C
 with tempfile.TemporaryDirectory(prefix='efs-k122-direct-') as d:
     p=Path(d)/'test.c';p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC','cc'))+cflags()+['-std=gnu11','-Wall','-Wextra','-Werror',
-        '-pthread','-I'+str(root/'include'),str(p),'-o',str(Path(d)/'test')],check=True)
+        '-pthread','-I'+str(root/'include'),str(p),str(root/'src/common/common.c'),'-o',str(Path(d)/'test')],check=True)
     subprocess.run(wrap()+[str(Path(d)/'test')],check=True)

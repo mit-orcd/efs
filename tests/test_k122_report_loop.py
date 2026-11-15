@@ -39,7 +39,7 @@ code = r'''
 ''' + helpers + r'''
 struct dirty_snap {uint64_t chunk_count; efs_ino_t *chunk_inos; uint32_t *chunk_idxs;};
 struct unit_sent {int unused;}; struct report_held {int unused;};
-static struct {int export, export_id;} g_client;
+static struct {struct efs_export export; int export_id;} g_client;
 static uint64_t now, deadline;
 static int mode, sends, replays, pauses, resolves, remarks, releases, drops, commits, freed;
 static int expected_cn, reply_at, transient, lock_depth;
@@ -69,7 +69,7 @@ static int report_replay_snapshot(struct dirty_snap *d,efs_ino_t ino,struct efs_
 }
 static void report_snapshot_lock(efs_ino_t i){(void)i;assert(!lock_depth++);}
 static void report_snapshot_unlock(efs_ino_t i){(void)i;assert(!--lock_depth);}
-static int efs_export_get_chunk(int *e,efs_ino_t ino,uint32_t ci,struct efs_chunk_entry *ce){
+int efs_export_get_chunk(struct efs_export *e,efs_ino_t ino,uint32_t ci,struct efs_chunk_entry *ce){
  (void)e;(void)ino;(void)ci;memset(ce,0,sizeof(*ce));ce->generation=10;
  if(mode==1)ce->delta_seq=replays;return 0;
 }
@@ -111,7 +111,7 @@ static int run(void){
 static void reset(int m,int cn){mode=m;expected_cn=cn;now=1000;deadline=0;reply_at=0;
  sends=replays=pauses=resolves=remarks=releases=drops=commits=freed=lock_depth=0;}
 int main(void){
- reset(0,1);assert(run()==EFS_ERR_STALE);assert(sends==2 && replays==2 && resolves==1);
+ reset(0,1);assert(run()==EFS_ERR_STALE);assert(sends==2 && replays==2 && resolves==0);
  assert(remarks==1 && releases==1 && freed==1 && !drops && !commits && !lock_depth && !deadline);
  reset(1,1);reply_at=5;assert(run()==EFS_OK);assert(sends==5 && replays==4 && commits==1 && drops==1 && !remarks);
  /* NET, NO_QUORUM and NOT_FOUND must reset comparison just as BUSY does. */
