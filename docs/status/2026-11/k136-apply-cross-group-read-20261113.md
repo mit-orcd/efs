@@ -721,3 +721,21 @@ proposer; its `used_shards` bit is already set and the bitmap only ORs bits
 while that generation lives. The captured batch synthesizes that one bit so
 it cannot manufacture a parent PUT. The parent generation identifies the lane
 key; no apply decision depends on the other group's layout/bitmap/row presence.
+
+
+Committed reproduction companions: `scripts/evidence/k136-site4/final.sh`
+serializes the final sequence under screen; `scripts/evidence/k136-site4/mutant.py`
+rebuilds the old-read mutant in an owned library copy and demands real unit
+assertion failures (setup errors are not kills); and
+`scripts/evidence/k136-site4/pairs_report.py` prints every alternating pair,
+paired noise and candidate external overlap for review. The runner's `live`
+phase includes four combined-mode runs in addition to four churn, four touch
+and three digest runs.
+
+Final-attempt setup failure on `1491bdcb5`: `make test` rc=2 at the new
+portable captured-batch harness, GCC `-Werror=array-parameter` (stand-in
+session/lease definitions used pointers where the public declarations use
+fixed-size arrays). Corrected by matching those declarations, with no warning
+suppression or budget change (`72faec47d`). All failed attempt logs/rc files
+were preserved under `attempt1-final-*` before rerun. Local docs-check also
+caught orphan reproduction scripts; this paragraph links their methods.
