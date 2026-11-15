@@ -192,6 +192,8 @@ member_limit|tests/test_member_limit.py
 # AB/AE: pump diagnostics through the reporter, blocked sink, role events, unmount.
 pump_logging|tests/test_pump_logging.py
 # K79: SIGTERM with stderr a full pipe exits rc 0 within the stop bound.
+k122_flush_direct|tests/test_k122_flush_direct.py
+k122_report_loop|tests/test_k122_report_loop.py
 stop_blocked_stderr|tests/test_stop_blocked_stderr.py
 LEOF
 }
