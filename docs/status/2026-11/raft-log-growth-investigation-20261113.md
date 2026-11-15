@@ -227,3 +227,10 @@ sources/binaries, graph outputs, preflight snapshots, original failures and a
 recursive `MANIFEST.sha256`; `COMMANDS.txt` records retrieval and verification.
 No raw logs, runtime stores or bulk payloads are committed. The only commits are
 the investigation scripts and this finding; tech-lead review is the next step.
+
+## Scripts
+
+Reproduction and summary scripts of this investigation, in addition to those named above:
+
+- `scripts/evidence/task-gb/raft_log_readonly.py`
+- `scripts/evidence/task-gb/raft_retention_probe.c`

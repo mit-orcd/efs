@@ -93,3 +93,21 @@ First run is fresh-store and untraced. Repeat once on another fresh owned root o
 Raw captures and script copies are outside Git at `/Users/mike/Documents/Codex/2026-11-13/efs-throughput-decay/work/raw/`; `manifest.sha256` records hashes. `intel2-preflight.txt` SHA256 `f8596310aec5517db8590db71a679801da2188870c39aceaa93db023035cbeae`; `amd-preflight.txt` `7023be01d8af54ab9e3518453514db7fc02b1cb703f3719d7670eeed70700bde`. Exact remote inspection command for each was `ssh -o ConnectTimeout=10 HOST 'date -u; hostname; uptime; ps -eo user,pid,ppid,etimes,pcpu,pmem,args --sort=-pcpu; findmnt; ss -lntup; free -m; df -h /tmp /data1; if test -d LOCK; then ls -la LOCK; cat LOCK/*; fi'`, HOST/LOCK respectively intel2 and `/tmp/efs-intel2-four-task-gate.lock`, amd and `/tmp/efs-amd-investigation-gate.lock`. Initial intel2/amd screening built no binary. Subsequent fstor007 build identity is recorded below. Original nuc K133 captures remain at the earlier page's `~/efs-artifacts/taskGB-20261113-k133/`; not altered or independently rehashed here. This reproduction does not depend on access to those private captures.
 
 Remaining dependency: tech lead review of the fstor007 counterexample and a quiet nuc-equivalent window if exact historical-host attribution is required. The evidence supports neither a product fix nor dismissal of the original observation as host load.
+
+## Scripts
+
+Reproduction and summary scripts of this investigation, in addition to those named above:
+
+- `scripts/evidence/throughput-decay/flush_control.py`
+- `scripts/evidence/throughput-decay/stage_a_gate.py`
+- `scripts/evidence/throughput-decay/stage_a_perf.py`
+- `scripts/evidence/throughput-decay/stage_a_probe.py`
+- `scripts/evidence/throughput-decay/stage_a_probe_target.py`
+- `scripts/evidence/throughput-decay/stage_a_run.py`
+- `scripts/evidence/throughput-decay/stage_a_summarize.py`
+- `scripts/evidence/throughput-decay/summarize.py`
+- `scripts/evidence/throughput-decay/summarize_block.py`
+- `scripts/evidence/throughput-decay/summarize_control.py`
+- `scripts/evidence/throughput-decay/summarize_trace.py`
+- `scripts/evidence/throughput-decay/summarize_xfs.py`
+- `scripts/evidence/throughput-decay/trace_windows.py`
