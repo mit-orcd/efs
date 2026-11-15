@@ -7,6 +7,36 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
+static int sink_test, sink_writes, sink_truncates, sink_waits;
+static int *sink_stop;
+static int sink_wait(pthread_cond_t *c, pthread_mutex_t *m, const struct timespec *t)
+{
+    if (!sink_test) return pthread_cond_timedwait(c,m,t);
+    /* report_main holds this mutex; drive two reports without elapsed time. */
+    if (++sink_waits==2) *sink_stop=1;
+    return 0;
+}
+static ssize_t sink_write(int fd, const void *buf, size_t n, off_t offset)
+{
+    if (!sink_test) return pwrite(fd,buf,n,offset);
+    assert(fd==123 && offset==0 && n>0);
+    sink_writes++;
+    if (sink_test==2 && sink_writes==1) { errno=EIO; return -1; }
+    if (sink_test==3 && sink_writes==1) return (ssize_t)n-1;
+    return (ssize_t)n;
+}
+static int __attribute__((warn_unused_result)) sink_truncate(int fd, off_t n)
+{
+    if (!sink_test) return ftruncate(fd,n);
+    assert(fd==123 && n>0);
+    sink_truncates++;
+    if (sink_test==1 && sink_truncates==1) { errno=ENOSPC; return -1; }
+    return 0;
+}
+#define pthread_cond_timedwait sink_wait
+#define pwrite sink_write
+#define ftruncate sink_truncate
 static unsigned long clock_reads;
 static int counted_clock(clockid_t c, struct timespec *t)
 {
@@ -16,6 +46,22 @@ static int counted_clock(clockid_t c, struct timespec *t)
 #define clock_gettime counted_clock
 #include "../src/common/metrics.c"
 #undef clock_gettime
+#undef pthread_cond_timedwait
+#undef pwrite
+#undef ftruncate
+static void sink_errors(void)
+{
+    sink_stop=&stopping; output_fd=123;
+    for (sink_test=1;sink_test<=3;sink_test++) {
+        stopping=0; sink_writes=0; sink_truncates=0; sink_waits=0;
+        report_main(NULL);
+        assert(sink_waits==2 && sink_writes==2);
+        assert(sink_truncates==(sink_test==1?2:1));
+        assert(!pthread_mutex_trylock(&report_mu));
+        pthread_mutex_unlock(&report_mu);
+    }
+    puts("sink failures retry; failed/short writes do not truncate");
+}
 static void event(void) { EFS_METRIC_SCOPE(EM_READ); errno=EDOM; }
 static void *worker(void *unused)
 {
@@ -52,6 +98,7 @@ static void capacity(void)
 int main(int argc,char **argv)
 {
     assert(argc==2);
+    if (!strcmp(argv[1],"sink-errors")) { sink_errors(); return 0; }
     int invalid=!strcmp(argv[1],"invalid");
     int rc=efs_metrics_start();
     if (invalid) { assert(rc==-1); puts("invalid configuration refused"); return 0; }
