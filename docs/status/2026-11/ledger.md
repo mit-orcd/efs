@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 99 merge](ledger/20261115-001-wave-99.md): **merged into devel Nov 15 (gate and devel `16cfb3463`)**
 - [Wave 98 merge](ledger/20261114-004-wave-98-investigations.md): **merged into devel Nov 14 (devel `808f9fe0c`)**
 - [Wave 97 merge](ledger/20261114-003-alpha-1.0-2plus1-checklist.md): **merged into devel Nov 14 (gate at `83ca68387`, devel `b61873056`)**
 - [K133 fix: orphan bodies collected while clients stay mounted (Task HE)](ledger/20261114-002-k133-store-growth.md): **Nov 14 (Task HE): fix built and verified on branch claude/task-he-k133 (tested tree 8defccc7b, docs commit on top), not merged; K133 stays OPEN until the coordinator reviews and merges.**
