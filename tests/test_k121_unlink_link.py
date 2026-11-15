@@ -23,8 +23,7 @@ import test_k121_late_entry as le  # noqa: E402
 
 
 
-def run_pass(point, mode):
-    hook = le.HOOKS[('unlink', point)]
+def main():
     if not k.fuse_ok():
         print('NOTRUN: needs FUSE (fusermount3 and /dev/fuse)')
         return 0
@@ -32,7 +31,6 @@ def run_pass(point, mode):
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
     env['EFS_RAFT_DBG'] = '1'
-    gate = work / ('hold-unlink-' + point)
     extra = {v: str(work / ('hold-%s-%s' % key)) for key, v in le.HOOKS.items()}
     extra['EFS_FAULT_UNLINK_TXN_FILE'] = str(work / 'force-txn')
     c = k.Cluster(work, 'c', (1, 2, 3), env)
@@ -43,62 +41,59 @@ def run_pass(point, mode):
         k.place_leaders(c, 3, groups=(0, 2), timeout=15)
         m = k.Mount(c, 1, 'mnt')
         chk = k.Mount(c, 2, 'chk')
-        names = {}
-        for var in le.SIZES:   # one directory per file; the inode in its directory's group, so the unlink takes the single entry
-            d = m.path / ('d-' + var)
-            d.mkdir()
-            for i in range(64):
-                f = d / f'f{i}'
-                f.write_bytes(b'A' * le.SIZES[var])
-                if f.stat().st_ino & 1 == d.stat().st_ino & 1:
-                    names[var] = f'd-{var}/f{i}'
-                    break
-            else:
-                raise AssertionError('no file in the directory\'s group')
-        if mode == 'txn':
-            (work / 'force-txn').write_text('1')
-        print(f'PASS {mode}/{point}', flush=True)
-        held0 = le.count(c, hook + ' held')
-        os.mkfifo(gate)
-        res = {}
-
-        def unlink(var):
-            try:
-                os.unlink(m.path / names[var])
-                res[var] = None
-            except OSError as e:
-                res[var] = repr(e)
-        ts = [threading.Thread(target=unlink, args=(var,)) for var in names]
-        for t in ts:
-            t.start()
-        le.wait_until('both unlinks held after their capture', lambda: le.count(c, hook + ' held') - held0 >= len(names))
-        for var in names:
-            os.link(chk.path / names[var], chk.path / (names[var] + '.lnk'))
-        print('both files linked while their unlink is held after the capture', flush=True)
-        le.release(c, gate)
-        for t in ts:
-            t.join(timeout=120)
-        assert all(not t.is_alive() for t in ts), 'an unlink never returned'
         good = True
-        for var in names:
-            p = chk.path / (names[var] + '.lnk')
-            ok = res[var] is None and not (chk.path / names[var]).exists() and p.exists() and \
-                p.stat().st_nlink == 1 and p.read_bytes() == b'A' * le.SIZES[var]
-            good = good and ok
-            print(f'{var}: unlink returned {res[var]}; old name gone {not (chk.path / names[var]).exists()}; '
-                  f'link name present {p.exists()}: {"RESULT B" if ok else "RESULT A: the caller got an error for a retryable race"}', flush=True)
+        for point, mode in (('propose', 'single'), ('captured', 'txn')):
+            hook = le.HOOKS[('unlink', point)]
+            gate = work / ('hold-unlink-' + point)
+            names = {}
+            for var in le.SIZES:   # one directory per file; the inode in its directory's group, so the unlink takes the single entry
+                d = m.path / ('d-' + mode + '-' + var)
+                d.mkdir()
+                for i in range(64):
+                    f = d / f'f{i}'
+                    f.write_bytes(b'A' * le.SIZES[var])
+                    if f.stat().st_ino & 1 == d.stat().st_ino & 1:
+                        names[var] = f'd-{mode}-{var}/f{i}'
+                        break
+                else:
+                    raise AssertionError('no file in the directory\'s group')
+            if mode == 'txn':
+                (work / 'force-txn').write_text('1')
+            print(f'RUN {mode}/{point}', flush=True)
+            held0 = le.count(c, hook + ' held')
+            os.mkfifo(gate)
+            res = {}
+
+            def unlink(var):
+                try:
+                    os.unlink(m.path / names[var])
+                    res[var] = None
+                except OSError as e:
+                    res[var] = repr(e)
+            ts = [threading.Thread(target=unlink, args=(var,)) for var in names]
+            for t in ts:
+                t.start()
+            le.wait_until('both unlinks held after their capture', lambda: le.count(c, hook + ' held') - held0 >= len(names))
+            for var in names:
+                os.link(chk.path / names[var], chk.path / (names[var] + '.lnk'))
+            print('both files linked while their unlink is held after the capture', flush=True)
+            le.release(c, gate)
+            for t in ts:
+                t.join(timeout=120)
+            assert all(not t.is_alive() for t in ts), 'an unlink never returned'
+            pass_good = True
+            for var in names:
+                p = chk.path / (names[var] + '.lnk')
+                ok = res[var] is None and not (chk.path / names[var]).exists() and p.exists() and \
+                    p.stat().st_nlink == 1 and p.read_bytes() == b'A' * le.SIZES[var]
+                pass_good = pass_good and ok
+                print(f'{var}: unlink returned {res[var]}; old name gone {not (chk.path / names[var]).exists()}; '
+                      f'link name present {p.exists()}: {"RESULT B" if ok else "RESULT A: the caller got an error for a retryable race"}', flush=True)
+            good = good and pass_good
         k.assert_replicas_identical(c)
         return 0 if good else 1
     finally:
         c.stop_all()
-
-
-def main():
-    for point, mode in (('propose', 'single'), ('captured', 'txn')):
-        rc = run_pass(point, mode)
-        if rc:
-            return rc
-    return 0
 
 
 if __name__ == '__main__':
