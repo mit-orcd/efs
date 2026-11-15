@@ -48,7 +48,7 @@ elif phase=='gates':
         assert run(name+'-'+label,p,cmd)==0,label
 elif phase=='live':
     name=sys.argv[2];p=tree(name)
-    for mode in ['churn','touch']:
+    for mode in ['churn','touch','both']:
         parallel(name+'-'+mode,p,4,['python3','tests/test_k136_utimens_lanes.py','90',mode])
     parallel(name+'-digest',p,3,['python3','tests/test_k136_replica_digest.py'])
 elif phase=='pairs':
