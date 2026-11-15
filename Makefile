@@ -552,6 +552,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 scripts/check_include_boundary.py --selftest
 	python3 tests/test_k_register.py
 	python3 tests/test_k136_digest_verdict.py
+	python3 tests/test_k136_create_capture.py
+	python3 tests/test_k136_create_stamp.py
 	python3 tests/test_k136_digest_kinds.py
 	python3 tests/test_k136_stage_hint_fill.py
 	python3 tests/test_graph_community_labels.py
@@ -1424,6 +1426,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_pack_dup_candidate.py
 	python3 tests/test_pub_unit_forward_abort.py
 	python3 tests/test_k43_coordinator_kill.py
+	python3 tests/test_k136_utimens_lanes.py
 	python3 tests/test_k136_replica_digest.py
 	python3 tests/test_conn_idle_reap.py
 	python3 tests/test_report_stepdown.py

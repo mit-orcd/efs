@@ -3,6 +3,7 @@
 #include "apply_internal.h"
 #include "rows.h"
 #include "init.h"
+#include "lookup.h"
 
 /* Resolve nearest explicit policy under one participant's log. This staged
  * helper refuses another group's ancestors, rather than reading follower
@@ -61,7 +62,8 @@ static int create_file_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
                              const char *name, const struct efs_opid_req *q,
                              int from_log, efs_ino_t want_ino, int want_layout,
                              const uint8_t *lease_uuid, uint32_t lease_epoch,
-                             uint64_t lease_token, int expiry_enabled, efs_ino_t *out)
+                             uint64_t lease_token, int expiry_enabled,
+                             const struct efs_meta_create_parent *capture, efs_ino_t *out)
 {
     struct efs_meta_dentry dent;
     struct efs_meta_row row, parent_row;
@@ -97,7 +99,25 @@ static int create_file_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
         return EFS_ERR_INVAL;
     if ((mode & S_IFMT) == S_IFDIR)
         return EFS_ERR_INVAL; /* MKDIR is a 2-shard txn; not this helper */
-    rc = efs_meta_apply_get_inode(kv, parent, &parent_row);
+    if (capture) {
+        /* The foreign parent is proposal input, never apply-time state. Only
+         * an established HASHED lane can take this one-group path. */
+        uint32_t ds = efs_kv_dentry_shard(parent, name, EFS_META_LAYOUT_HASHED);
+        if (!from_log || !want_ino || want_layout != EFS_META_LAYOUT_HASHED ||
+            !capture->generation || capture->group != efs_raft_shard_group(ds) ||
+            capture->group == efs_raft_shard_group(efs_kv_inode_shard(parent)) ||
+            efs_kv_inode_shard(want_ino) != ds)
+            return EFS_ERR_INVAL;
+        memset(&parent_row, 0, sizeof(parent_row));
+        parent_row.ino = parent;
+        parent_row.generation = capture->generation;
+        parent_row.mtime_gen = capture->mtime_gen;
+        parent_row.mode = S_IFDIR | 0755;
+        parent_row.layout = EFS_META_LAYOUT_HASHED;
+        parent_row.used_shards = 1ull << efs_kv_dir_lane(name);
+        rc = EFS_OK;
+    } else
+        rc = efs_meta_apply_get_inode(kv, parent, &parent_row);
     if (rc == EFS_ERR_NOT_FOUND) {
         uint8_t pgrp = efs_raft_shard_group(efs_kv_inode_shard(parent));
         uint32_t hdsh = efs_kv_dentry_shard(parent, name, EFS_META_LAYOUT_HASHED);
@@ -165,7 +185,8 @@ static int create_file_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
         }
     }
 
-    rc = efs_meta_apply_lookup(kv, parent, name, &dent);
+    rc = capture ? dent_get(kv, shard, parent, name, &dent)
+                 : efs_meta_apply_lookup(kv, parent, name, &dent);
     if (rc == EFS_OK) {
         if (q && opid_hosted(&q->id)) {
             /* A CREATE answered EEXIST must not become a successful new
@@ -362,7 +383,7 @@ int efs_meta_apply_create_file(struct efs_kv *kv, const struct efs_meta_attrs *a
                                efs_ino_t parent, uint32_t mode,
                                const char *name, efs_ino_t *out)
 {
-    return create_file_batch(kv, at, parent, mode, name, NULL, 0, 0, -1, NULL, 0, 0, 0, out);
+    return create_file_batch(kv, at, parent, mode, name, NULL, 0, 0, -1, NULL, 0, 0, 0, NULL, out);
 }
 
 int efs_meta_apply_create_file_op(struct efs_kv *kv, const struct efs_opid *op,
@@ -376,14 +397,14 @@ int efs_meta_apply_create_file_op(struct efs_kv *kv, const struct efs_opid *op,
         return EFS_ERR_INVAL;
     memset(&q, 0, sizeof(q));
     q.id = *op;
-    return create_file_batch(kv, at, parent, mode, name, &q, 0, 0, -1, NULL, 0, 0, 0, out);
+    return create_file_batch(kv, at, parent, mode, name, &q, 0, 0, -1, NULL, 0, 0, 0, NULL, out);
 }
 
 int efs_meta_apply_create_file_log(struct efs_kv *kv, const struct efs_meta_attrs *at,
                                    efs_ino_t parent, uint32_t mode,
                                    const char *name, efs_ino_t *out)
 {
-    return create_file_batch(kv, at, parent, mode, name, NULL, 1, 0, -1, NULL, 0, 0, 0, out);
+    return create_file_batch(kv, at, parent, mode, name, NULL, 1, 0, -1, NULL, 0, 0, 0, NULL, out);
 }
 
 int efs_meta_apply_create_file_log_op(struct efs_kv *kv,
@@ -394,7 +415,7 @@ int efs_meta_apply_create_file_log_op(struct efs_kv *kv,
                                       efs_ino_t *out)
 {
     return create_file_batch(kv, at, parent, mode, name, q, 1, ino,
-                             ino ? layout : -1, NULL, 0, 0, 0, out);
+                             ino ? layout : -1, NULL, 0, 0, 0, NULL, out);
 }
 
 int efs_meta_apply_create_file_log_at(struct efs_kv *kv, const struct efs_meta_attrs *at,
@@ -405,7 +426,7 @@ int efs_meta_apply_create_file_log_at(struct efs_kv *kv, const struct efs_meta_a
     if (!ino)
         return EFS_ERR_INVAL;
     return create_file_batch(kv, at, parent, mode, name, NULL, 1, ino,
-                             (int)layout, NULL, 0, 0, 0, out);
+                             (int)layout, NULL, 0, 0, 0, NULL, out);
 }
 
 /* Namespace, inode, replay verdict and initial lease share one KV batch.
@@ -419,7 +440,7 @@ int efs_meta_apply_create_file_log_lease(struct efs_kv *kv,
                                          efs_ino_t *out)
 {
     return create_file_batch(kv, at, parent, mode, name, q, 1, ino,
-                             ino ? layout : -1, uuid, epoch, 0, 0, out);
+                             ino ? layout : -1, uuid, epoch, 0, 0, NULL, out);
 }
 
 /* Pending ownership: identity and token come from the same durable CREATE
@@ -438,7 +459,7 @@ int efs_meta_apply_create_file_log_pending(struct efs_kv *kv,
         memcmp(q->id.client_uuid, uuid, EFS_OPID_UUID_LEN) != 0)
         return EFS_ERR_INVAL;
     return create_file_batch(kv, at, parent, mode, name, q, 1, ino,
-                             ino ? layout : -1, uuid, epoch, q->id.seq, 0, out);
+                             ino ? layout : -1, uuid, epoch, q->id.seq, 0, NULL, out);
 }
 
 int efs_meta_apply_create_expiring(struct efs_kv *kv,
@@ -446,7 +467,27 @@ int efs_meta_apply_create_expiring(struct efs_kv *kv,
                                      efs_ino_t parent,uint32_t mode,
                                      const char *name,efs_ino_t *out)
 {
-    return create_file_batch(kv,at,parent,mode,name,NULL,0,0,-1,NULL,0,0,1,out);
+    return create_file_batch(kv,at,parent,mode,name,NULL,0,0,-1,NULL,0,0,1,NULL,out);
+}
+
+/* Logged parent capture for the cross-group established HASHED path. */
+int efs_meta_apply_create_file_captured(struct efs_kv *kv,
+                                      const struct efs_meta_attrs *at,
+                                      efs_ino_t parent, uint32_t mode,
+                                      const char *name, efs_ino_t ino,
+                                      const struct efs_meta_create_parent *capture,
+                                      const struct efs_opid_req *q,
+                                      const uint8_t *uuid, uint32_t epoch,
+                                      int pending, efs_ino_t *out)
+{
+    if (!capture || (pending && (!q || !efs_opid_req_valid(q) ||
+        q->ack >= q->id.seq || !uuid || !epoch ||
+        q->id.session_epoch != epoch ||
+        memcmp(q->id.client_uuid, uuid, EFS_OPID_UUID_LEN))))
+        return EFS_ERR_INVAL;
+    return create_file_batch(kv, at, parent, mode, name, q, 1, ino,
+                             EFS_META_LAYOUT_HASHED, uuid, epoch,
+                             pending ? q->id.seq : 0, 0, capture, out);
 }
 
 static int mkdir_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,

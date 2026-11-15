@@ -638,6 +638,7 @@ static uint64_t rd64be(const uint8_t *p)
 /* Expiry on, no folder policy believed enabled: apply admits this regular
  * file only while the dentry group's anchor counts none (no birth needed). */
 #define HOST_CREATE_F_FENCE 0x04
+#define HOST_CREATE_F_PARENT 0x08 /* generation + mtime_gen in log body */
 #define HOST_OPID_TRAILER (EFS_OPID_UUID_LEN + 4u + 8u + 8u)
 
 static uint32_t pack_opid_trailer(uint8_t *p, const struct efs_opid_req *q)
@@ -1645,7 +1646,7 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     if (clen < HOST_CREATE_NAME_OFF)
         return EFS_ERR_UNSUPPORTED;
     int pending=!!(cmd[1]&HOST_CREATE_F_PENDING);
-    if ((cmd[1]&~(HOST_CREATE_F_OPID|HOST_CREATE_F_PENDING|HOST_CREATE_F_FENCE)) ||
+    if ((cmd[1]&~(HOST_CREATE_F_OPID|HOST_CREATE_F_PENDING|HOST_CREATE_F_FENCE|HOST_CREATE_F_PARENT)) ||
         (pending && !(cmd[1]&HOST_CREATE_F_OPID))) return EFS_ERR_UNSUPPORTED;
     parent = rd64be(cmd + 2);
     mode = rd32be(cmd + 10);
@@ -1666,6 +1667,8 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         struct efs_opid_req q, *qp = NULL;
         efs_ino_t want = 0;
         int lay = -1;
+        struct efs_meta_create_parent capture = {.group = group};
+        int captured = !!(cmd[1] & HOST_CREATE_F_PARENT);
 
         if ((cmd[1] & HOST_CREATE_F_OPID) && clen >= tail + HOST_OPID_TRAILER) {
             body = clen - HOST_OPID_TRAILER;
@@ -1676,7 +1679,20 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
             want = rd64be(cmd + tail);
             lay = cmd[tail + 8];
         }
-        if (pending && (!qp || !want || body!=tail+9 || S_ISDIR(mode)))
+        if (captured) {
+            if (body != tail + 25 || !want || S_ISDIR(mode) ||
+                lay != EFS_META_LAYOUT_HASHED)
+                return EFS_ERR_PROTO;
+            capture.generation = rd64be(cmd + tail + 9);
+            capture.mtime_gen = rd64be(cmd + tail + 17);
+            if (!capture.generation) return EFS_ERR_PROTO;
+        }
+        /* No implicit legacy/foreign-row fallback on the daemon log path. */
+        if (!captured && !S_ISDIR(mode) && lay >= 0 &&
+            efs_raft_shard_group(efs_kv_dentry_shard(parent, name, (uint8_t)lay)) !=
+            efs_raft_shard_group(efs_kv_inode_shard(parent)))
+            return EFS_ERR_PROTO;
+        if (pending && (!qp || !want || body!=tail+(captured ? 25u : 9u) || S_ISDIR(mode)))
             return EFS_ERR_PROTO;
         if (S_ISDIR(mode)) {
             if (qp || want)
@@ -1702,14 +1718,19 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
                 if (!nonzero || !epoch || !qp || epoch!=qp->id.session_epoch ||
                     memcmp(uuid,qp->id.client_uuid,EFS_OPID_UUID_LEN))
                     return EFS_ERR_PROTO;
-                rc=efs_meta_apply_create_file_log_pending(h->kv,&at,parent,mode,
+                if (!captured)
+                    rc=efs_meta_apply_create_file_log_pending(h->kv,&at,parent,mode,
                     name,want,lay,qp,uuid,epoch,&ino);
-            } else
+            } else if (!captured)
                 rc = efs_meta_apply_create_file_log_lease(h->kv, &at, parent, mode,
                                                       name, want, lay, qp,
                                                       nonzero ? uuid : NULL,
                                                       rd32be(uuid + EFS_OPID_UUID_LEN),
                                                       &ino);
+            if (captured)
+                rc = efs_meta_apply_create_file_captured(h->kv, &at, parent,
+                    mode, name, want, &capture, qp, nonzero ? uuid : NULL,
+                    rd32be(uuid + EFS_OPID_UUID_LEN), pending, &ino);
         }
     }
     if (rc != EFS_OK) {
@@ -18347,8 +18368,8 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
     if (rc == EFS_OK &&
         (prow.layout == EFS_META_LAYOUT_HASHED ||
          prow.layout == EFS_META_LAYOUT_SPLITTING) &&
-        (prow.used_shards & (1ull << efs_kv_dir_lane(name))) == 0 &&
-        pg != dg) {
+        ((prow.used_shards & (1ull << efs_kv_dir_lane(name))) == 0 ||
+         prow.layout == EFS_META_LAYOUT_SPLITTING) && pg != dg) {
         hashed = 1;
         rc = host_hashed_create_txn(h, parent, name, mode, &at, &prow, dsh, q,
                                     hold, pending, NULL, fence, &hint);
@@ -18359,6 +18380,21 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
         if (rc == EFS_OK)
             rc = pack_create_cmd(cmd, &clen, parent, mode, name, &at, hold,
                                  next, prow.layout, q, pending);
+        if (rc == EFS_OK && pg != dg) {
+            /* Captured under the parent's ReadIndex above. No foreign row
+             * is read by apply, including lookup and the lane stamp. First
+             * use and SPLITTING use the transaction path instead. */
+            uint32_t body = clen - (q && efs_opid_req_valid(q) ? HOST_OPID_TRAILER : 0);
+            if (prow.layout != EFS_META_LAYOUT_HASHED || clen + 16 > sizeof(cmd))
+                rc = EFS_ERR_INVAL;
+            else {
+                memmove(cmd + body + 16, cmd + body, clen - body);
+                wr64be(cmd + body, prow.generation);
+                wr64be(cmd + body + 8, prow.mtime_gen);
+                cmd[1] |= HOST_CREATE_F_PARENT;
+                clen += 16;
+            }
+        }
         if (rc == EFS_OK && fence)
             cmd[1] |= HOST_CREATE_F_FENCE;
         if (rc == EFS_OK)
