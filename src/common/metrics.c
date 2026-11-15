@@ -177,9 +177,12 @@ static void *report_main(void *unused)
             int bad=ferror(f); fclose(f);
             if (!bad && n>0 && (size_t)n<sizeof(buf)) {
                 ssize_t written=pwrite(output_fd,buf,(size_t)n,0);
-                if (written==n) (void)ftruncate(output_fd,n);
+                /* Sink failures are best effort: retry on the next report,
+                 * just as for a failed or short pwrite. */
+                if (written!=n || ftruncate(output_fd,n)<0) goto report_done;
             }
         }
+report_done:
         pthread_mutex_lock(&report_mu);
     }
     pthread_mutex_unlock(&report_mu);

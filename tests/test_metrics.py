@@ -7,7 +7,8 @@ assert main_source.index('efs_metrics_start()') > main_source.index('pid_t child
 assert main_source.index('efs_metrics_start()') < main_source.index('int session_rc = efs_client_session_start()')
 with tempfile.TemporaryDirectory(prefix='efs-metrics-') as td:
     binary=pathlib.Path(td)/'metrics'
-    subprocess.run([os.environ.get('CC','cc'),'-std=c99','-D_GNU_SOURCE','-Wall','-Wextra','-Werror','-O2','-pthread','-Iinclude','tests/test_metrics.c','-o',str(binary)],cwd=ROOT,check=True)
+    subprocess.run([os.environ.get('CC','cc'),'-std=c99','-D_GNU_SOURCE','-D_FORTIFY_SOURCE=2','-Wall','-Wextra','-Werror','-O2','-pthread','-Iinclude','tests/test_metrics.c','-o',str(binary)],cwd=ROOT,check=True)
+    subprocess.run([str(binary),'sink-errors'],check=True)
     for mode in ('off','counters','sampled','full'):
         env=dict(os.environ,EFS_METRICS=mode)
         env.pop('EFS_METRICS_PATH',None)
