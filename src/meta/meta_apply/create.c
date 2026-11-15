@@ -187,6 +187,10 @@ static int create_file_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
 
     rc = capture ? dent_get(kv, shard, parent, name, &dent)
                  : efs_meta_apply_lookup(kv, parent, name, &dent);
+    /* Migration tombstones can remain after FINISH. Match HASHED lookup
+     * semantics without falling back to the foreign local key. */
+    if (capture && rc == EFS_OK && dent.type == EFS_META_DENT_TOMBSTONE)
+        rc = EFS_ERR_NOT_FOUND;
     if (rc == EFS_OK) {
         if (q && opid_hosted(&q->id)) {
             /* A CREATE answered EEXIST must not become a successful new

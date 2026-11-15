@@ -68,6 +68,10 @@ int main(void) {
  struct efs_kv *kv=efs_kv_mem_create();char name[32];uint32_t sh;
  for(unsigned i=0;;i++) {snprintf(name,sizeof(name),"n%u",i);sh=efs_kv_dentry_shard(1,name,EFS_META_LAYOUT_HASHED);if(efs_raft_shard_group(sh)!=efs_raft_shard_group(1))break;}
  group=efs_raft_shard_group(sh);
+ uint8_t tk[EFS_KV_KEY_MAX],tv[DENT_VAL];uint32_t tn=0;
+ struct efs_meta_dentry tomb={.type=EFS_META_DENT_TOMBSTONE};
+ assert(!efs_kv_key_dentry(sh,1,name,tk,&tn));pack_dentry(tv,&tomb);
+ assert(!efs_kv_put(kv,tk,tn,tv,sizeof(tv))); /* tombstone is absence, not EEXIST */
  struct efs_meta_create_parent capture={.generation=1,.mtime_gen=7,.group=group};
  struct efs_meta_attrs at={.now=100};efs_ino_t want=sh+(1u<<EFS_KV_SHARD_BITS),ino=0;
  assert(!efs_meta_apply_create_file_captured(kv,&at,1,S_IFREG|0644,name,want,&capture,NULL,NULL,0,0,&ino)&&ino==want);

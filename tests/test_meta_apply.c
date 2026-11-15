@@ -8616,6 +8616,11 @@ static void test_k136_create_captured_parent(void)
         if(efs_raft_shard_group(sh)!=efs_raft_shard_group(efs_kv_inode_shard(EFS_ROOT_INO)))break;
     }
     uint8_t group=efs_raft_shard_group(sh);
+    uint8_t tomb_key[EFS_KV_KEY_MAX],tomb_value[EFS_META_DENT_BYTES];uint32_t tomb_len=0;
+    struct efs_meta_dentry tomb={.type=EFS_META_DENT_TOMBSTONE};
+    CHECK(efs_kv_key_dentry(sh,EFS_ROOT_INO,name,tomb_key,&tomb_len)==EFS_OK &&
+          efs_meta_pack_dentry(&tomb,tomb_value,sizeof(tomb_value))==EFS_OK &&
+          efs_kv_put(a,tomb_key,tomb_len,tomb_value,sizeof(tomb_value))==EFS_OK,"remaining migration tombstone");
     struct k136_copy copy={b,group,0};
     CHECK(efs_kv_scan(a,k136_copy_row,&copy)==EFS_OK,"copy own state");
     copy.dst=snap;CHECK(efs_kv_scan(a,k136_copy_row,&copy)==EFS_OK,"install own snapshot");
