@@ -2512,6 +2512,12 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         if (rc == EFS_OK)
             break;
         if (rc == EFS_ERR_STALE) {
+            /* Inode records are immutable in this detached snapshot. With
+             * no chunk to repull/replay, another send cannot change a
+             * definite refusal. Retain the dirty snapshot below; STALE is
+             * never an acknowledgement or permission to retire ownership. */
+            if (!cn)
+                break;
             uint32_t k;
             unsigned slp;
             /* An async REPORT does not spin 64 STALE rounds (it used to

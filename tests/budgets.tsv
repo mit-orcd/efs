@@ -755,3 +755,5 @@ python3 tests/test_read_proof_shutdown.py	90	1	initial live lifecycle ceiling; e
 python3 tests/test_k133_orphan_bodies.py	120	3	60 s of four fsyncing writers plus a bounded wait for the ledger to drain; to be re-measured on nuc (K133)	test-long	server/put_orphan,meta/put_orphan	K133: two mounts rewriting one chunk for 60 s leave bounded orphan bodies on every member, at the end and after the idle, and no caller sees an error
 python3 tests/test_metrics.py	5	1	Metrics: bounded collector controls	test	common/metrics	Modes concurrency retirement and snapshot refusal
 python3 tests/test_metrics_e2e_report.py	5	1	Metrics: end-to-end report controls	test	common/metrics	Paired comparison and incomplete evidence refusal
+python3 tests/test_k122_report_loop.py	10	1	deterministic production loop adapter, no wall-clock waits	test	client/write	K122: REPORT call-site mutants and inode-only STALE retain ownership and end without the bound
+python3 tests/test_k122_flush_direct.py	10	1	deterministic production routing adapters	test	client/write	K122 reachability: a partial cache patch falls back to a direct write of the whole overlapping range
