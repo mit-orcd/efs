@@ -1670,7 +1670,8 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         struct efs_meta_create_parent capture = {.group = group};
         int captured = !!(cmd[1] & HOST_CREATE_F_PARENT);
 
-        if ((cmd[1] & HOST_CREATE_F_OPID) && clen >= tail + HOST_OPID_TRAILER) {
+        if (cmd[1] & HOST_CREATE_F_OPID) {
+            if (clen < tail + HOST_OPID_TRAILER) return EFS_ERR_PROTO;
             body = clen - HOST_OPID_TRAILER;
             unpack_opid_trailer(cmd + body, &q);
             qp = &q;
