@@ -33,7 +33,7 @@ int efs_meta_apply_get_inode(struct efs_kv *kv,efs_ino_t ino,struct efs_meta_row
 int efs_meta_apply_lookup(struct efs_kv *kv,efs_ino_t parent,const char *name,struct efs_meta_dentry *out) {assert(0 && "foreign lookup");return EFS_ERR_IO;}
 void efs_meta_dir_note_entry(struct efs_meta_row *row,int delta) {assert(0 && "foreign parent write");}
 void efs_dir_spread_note(efs_ino_t ino) {assert(0 && "SPLITTING needs transaction");}
-int efs_session_accept(struct efs_kv *kv,uint32_t sh,const uint8_t *uuid,uint32_t epoch) {assert(efs_raft_shard_group(sh)==group);return EFS_OK;}
+int efs_session_accept(struct efs_kv *kv,uint32_t sh,const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t epoch) {assert(efs_raft_shard_group(sh)==group);return EFS_OK;}
 int efs_opid_req_valid(const struct efs_opid_req *q) {return q && q->id.seq && q->id.session_epoch;}
 int efs_meta_apply_opid_probe(struct efs_kv *kv,uint32_t sh,const struct efs_opid *id,struct efs_opid_reply *out) {
  assert(efs_raft_shard_group(sh)==group);out->rc=EFS_OK;out->ino=saved;return replay;
@@ -51,7 +51,7 @@ int alloc_key_claim(struct efs_kv *kv,const uint8_t *key,uint32_t n,uint8_t *ver
 }
 static int expiry_local_default(struct efs_kv *kv,efs_ino_t parent,uint8_t g,uint64_t now,struct efs_expiry_record *out) {assert(0);return EFS_ERR_IO;}
 int efs_expiry_plan(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint64_t expected,const struct efs_expiry_record *r,struct efs_expiry_change *c) {assert(0);return EFS_ERR_IO;}
-int efs_lease_pending_value(uint64_t token,uint8_t *out) {memset(out,0,EFS_LEASE_PENDING_VALUE_LEN);return EFS_OK;}
+int efs_lease_pending_value(uint64_t token,uint8_t out[EFS_LEASE_PENDING_VALUE_LEN]) {memset(out,0,EFS_LEASE_PENDING_VALUE_LEN);return EFS_OK;}
 '''
 # Keep the actual batch, lane codecs, routing and dentry lookup. Omit only
 # collaborators named above, rather than substituting an alternate CREATE.
