@@ -24,8 +24,7 @@ mutants = {
     'r5-zero-in-stale-branch-too': (streak, streak+'            prev_sig = 0;\n'),
     'r8b-exit-break-never-taken': (oldbreak, "                if (rounds > 1000000) break; /* rc is the host's STALE */\n"),
     # Additional fix mutant, kept separate from the four original survivors.
-    'inode-stale-exit-removed': ('            if (!cn)\n                break;\n            uint32_t k;',
-        '            uint32_t k;'),
+    'inode-stale-exit-removed': ('            if (!cn)\n                break;\n', ''),
 }
 baseline = os.environ.get('K122_BASELINE_SOURCE')
 cases = {'head': source, 'baseline': Path(baseline).read_text() if baseline else

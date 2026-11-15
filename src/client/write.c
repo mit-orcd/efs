@@ -2518,7 +2518,6 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
              * never an acknowledgement or permission to retire ownership. */
             if (!cn)
                 break;
-            uint32_t k;
             unsigned slp;
             /* An async REPORT does not spin 64 STALE rounds (it used to
              * hold the process-wide report lock while doing so and

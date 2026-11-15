@@ -140,7 +140,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k38-bound-') as d:
 # The REPORT loop drives the helpers: notes each STALE round before its replay,
 # and drops a flagged record from the rebuild with a writeback error.
 loop = fn('report_dirty_ino_run')
-stale = loop[loop.index('if (rc == EFS_ERR_STALE) {\n            uint32_t k;'):]
+stale = loop[loop.index('if (rc == EFS_ERR_STALE) {'): ]
 note = stale.index('report_streak_note(&streaks, &nstreaks, crecs, cn);')
 assert note < stale.index('report_replay_snapshot(&ds, only_ino, crecs, cseq, cn, irecs, in)'), 'streaks must be noted before the replay'
 assert 'return stale_repull_replay(ds,only_ino,crecs,cseq,cn);' in fn('report_replay_snapshot')
