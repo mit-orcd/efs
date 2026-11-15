@@ -745,7 +745,9 @@ Final source `72faec47d` passed Linux build, fast gates and the full live
 matrix (churn/touch/both 4/4 each; digest 3/3). The first real-unit mutant
 attempt was SETUP FAIL, not killed: its reproduction compiler command omitted
 Makefile's `_GNU_SOURCE` for `nftw`. Its source/library/logs are retained under
-`~/efs-t3/mutant-oldread` and `attempt1-mutant-real-unit.*`. The corrected
+`~/efs-t3/mutant-oldread` and `attempt2-mutant-real-unit.*`. The corrected
 reproduction uses the Makefile feature definition and a fresh owned
 `~/efs-t3/mutant-oldread-r2`; this changes no product or regression-test source.
 Sanitizers and performance did not run before that setup stop.
+
+`T3_RESUME=mutant` resumes `final.sh` after already-passing build/fast/live gates on identical product/test bytes; only the reproduction helper changed. No gate is treated as passing without its recorded successful run.

@@ -7,11 +7,13 @@ T=$HOME/efs-t3/final
 export TMPDIR=$HOME/efs-t3/tmp
 export EFS_GIT_ID=${EFS_GIT_ID:?set exact archived source commit}
 export EFS_GIT_BRANCH=codex/t3-k136-site4-20261114
+if [ "${T3_RESUME:-}" != mutant ]; then
 for phase in build gates live; do
     python3 "$T/scripts/evidence/k136-site4/run.py" "$phase" final > "$A/final-$phase-driver.log" 2>&1
     rc=$?; echo "$rc" > "$A/final-$phase-driver.rc"
     if [ "$rc" != 0 ]; then exit "$rc"; fi
 done
+fi
 python3 "$T/scripts/evidence/k136-site4/mutant.py" > "$A/final-mutant-driver.log" 2>&1
 rc=$?; echo "$rc" > "$A/final-mutant-driver.rc"
 if [ "$rc" != 0 ]; then exit "$rc"; fi
