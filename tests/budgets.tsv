@@ -756,4 +756,4 @@ python3 tests/test_k133_orphan_bodies.py	120	3	60 s of four fsyncing writers plu
 python3 tests/test_metrics.py	5	1	Metrics: bounded collector controls	test	common/metrics	Modes concurrency retirement and snapshot refusal
 python3 tests/test_metrics_e2e_report.py	5	1	Metrics: end-to-end report controls	test	common/metrics	Paired comparison and incomplete evidence refusal
 python3 tests/test_k122_report_loop.py	10	1	deterministic production loop adapter, no wall-clock waits	test	client/write	K122: REPORT call-site mutants and inode-only STALE retain ownership and end without the bound
-python3 tests/test_k122_flush_direct.py	10	1	deterministic production routing adapters	test	client/write	K122 reachability: a partial cache patch falls back to a direct write of the whole overlapping range
+python3 tests/test_k122_flush_direct.py	10	1	deterministic production routing adapters	test	client/write,client/efs_fuse.write,common/common	K122 reachability: a partial cache patch falls back to a direct write of the whole overlapping range
