@@ -122,7 +122,10 @@ def main():
         c.stop_all()
         Path(a.out).mkdir(parents=True, exist_ok=True)
         (Path(a.out) / 'truncate_cost.json').write_text(json.dumps(result, indent=1))
-        subprocess.run(['rm', '-rf', str(work)])
+        mounts = subprocess.run(['findmnt', '-rn', '-o', 'TARGET'], capture_output=True, text=True, check=True)
+        assert not any(Path(x) == work or work in Path(x).parents for x in mounts.stdout.splitlines()), \
+            f'refusing cleanup: mount remains under {work}'
+        subprocess.run([str(Path.home() / 'bin/edelete'), '--force', '--delete', str(work)], check=True)
     return 0
 
 
