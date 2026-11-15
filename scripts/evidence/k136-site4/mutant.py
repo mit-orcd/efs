@@ -6,7 +6,7 @@ Run on intel2 under the T3 host lock after fix build and before timing pairs.
 """
 import os, shutil, subprocess
 from pathlib import Path
-home=Path.home();src=home/'efs-t3/final';dst=home/'efs-t3/mutant-oldread';art=home/'efs-artifacts/t3-20261114'
+home=Path.home();src=home/'efs-t3/final';dst=home/'efs-t3/mutant-oldread-r2';art=home/'efs-artifacts/t3-20261114'
 assert Path('/tmp/efs-six-tasks-20261114-intel2.lock/owner').read_text().strip()=='T3 codex/t3-k136-site4-20261114 chat=01a1dd0d-5714-7fb3-9353-179e8685ffc8 owner=maik'
 assert not dst.exists(), 'preserve prior mutant evidence: choose/review a new owned path'
 dst.mkdir();text=(src/'src/meta/meta_apply/create.c').read_text()
@@ -14,9 +14,9 @@ assert text.count('if (capture) {')==1
 (dst/'create.c').write_text(text.replace('if (capture) {','if (0 && capture) {',1))
 shutil.copyfile(src/'libefs.a',dst/'libefs.a')
 with (art/'mutant-real-unit.log').open('w') as log:
-    commands=[['gcc','-O3','-g','-std=gnu11','-Wall','-Wextra','-I'+str(src/'include'),'-I'+str(src/'src/meta/meta_apply'),'-c',str(dst/'create.c'),'-o',str(dst/'create.o')],
+    commands=[['gcc','-O3','-g','-std=gnu11','-D_GNU_SOURCE','-Wall','-Wextra','-I'+str(src/'include'),'-I'+str(src/'src/meta/meta_apply'),'-c',str(dst/'create.c'),'-o',str(dst/'create.o')],
         ['ar','rcs',str(dst/'libefs.a'),str(dst/'create.o')],
-        ['gcc','-O3','-g','-std=gnu11','-I'+str(src/'include'),'-I'+str(src/'tests'),str(src/'tests/test_meta_apply.c'),str(dst/'libefs.a'),'-lpthread','-lm','-ldl','-libverbs','-o',str(dst/'test_meta_apply')]]
+        ['gcc','-O3','-g','-std=gnu11','-D_GNU_SOURCE','-I'+str(src/'include'),'-I'+str(src/'tests'),str(src/'tests/test_meta_apply.c'),str(dst/'libefs.a'),'-lpthread','-lm','-ldl','-libverbs','-o',str(dst/'test_meta_apply')]]
     for command in commands:
         log.write(repr(command)+'\n');log.flush()
         rc=subprocess.run(command,stdout=log,stderr=subprocess.STDOUT).returncode

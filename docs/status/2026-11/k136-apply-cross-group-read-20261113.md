@@ -739,3 +739,13 @@ fixed-size arrays). Corrected by matching those declarations, with no warning
 suppression or budget change (`72faec47d`). All failed attempt logs/rc files
 were preserved under `attempt1-final-*` before rerun. Local docs-check also
 caught orphan reproduction scripts; this paragraph links their methods.
+
+
+Final source `72faec47d` passed Linux build, fast gates and the full live
+matrix (churn/touch/both 4/4 each; digest 3/3). The first real-unit mutant
+attempt was SETUP FAIL, not killed: its reproduction compiler command omitted
+Makefile's `_GNU_SOURCE` for `nftw`. Its source/library/logs are retained under
+`~/efs-t3/mutant-oldread` and `attempt1-mutant-real-unit.*`. The corrected
+reproduction uses the Makefile feature definition and a fresh owned
+`~/efs-t3/mutant-oldread-r2`; this changes no product or regression-test source.
+Sanitizers and performance did not run before that setup stop.
