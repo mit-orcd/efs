@@ -52,7 +52,8 @@ static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 static void dcache_cycle_sent(const struct efs_chunk_rec *r,uint64_t s){(void)r;(void)s;}
 static int report_send_records(struct efs_chunk_rec *r,uint32_t n,struct efs_ino_size_rec *i,uint32_t in,int sync,struct efs_report_pubid *p){
- (void)p;assert(sync && in==1 && i[0].ino==7);assert((int)n==expected_cn);
+ (void)p;assert(sync && in==1 && i[0].ino==7);
+ assert((int)n==(mode==5 && sends ? 0 : expected_cn));
  if(n)assert(r[0].ino==7);sends++;now++;
  /* A dead exit is diagnosed by a bounded number of sends, not a hang. */
  assert(sends<12);
@@ -76,7 +77,7 @@ int efs_export_get_chunk(struct efs_export *e,efs_ino_t ino,uint32_t ci,struct e
 static void putid_drop(efs_ino_t i,uint32_t c,uint64_t s){(void)i;(void)c;(void)s;assert(0);}
 static uint64_t dcache_base_gen_of(efs_ino_t i,uint32_t c,int x){(void)i;(void)c;(void)x;return EFS_CHUNK_BASE_UNCOND;}
 static int report_fill_owned(efs_ino_t i,uint32_t c,struct efs_chunk_rec *r,uint64_t *s,const efs_node_id_t *n){
- (void)i;(void)c;(void)n;r->chunk_generation=20;r->put_seq=30;*s=30;return 1;
+ (void)i;(void)c;(void)n;if(mode==5 && replays)return 0;r->chunk_generation=20;r->put_seq=30;*s=30;return 1;
 }
 static void cbase_apply(struct efs_chunk_rec *r){(void)r;}
 static int wb_error_record_add(efs_ino_t i){(void)i;assert(0);return 0;}
@@ -120,6 +121,8 @@ int main(void){
   reset(2,1);transient=errors[j];reply_at=4;assert(run()==EFS_OK);
   assert(sends==4 && replays==2 && !remarks && commits==1 && resolves==1);
  }
+ /* An emptied rebuild still sends its inode records once before refusing. */
+ reset(5,1);assert(run()==EFS_ERR_STALE);assert(sends==2 && replays==1 && remarks==1 && !resolves && !drops && !commits);
  reset(3,1);assert(run()==EFS_OK);assert(sends==8 && resolves==1 && commits==1 && !remarks);
  reset(4,1);assert(run()==EFS_ERR_IO);assert(sends==1 && resolves==1 && remarks==1 && !commits && !drops);
  reset(0,0);assert(run()==EFS_ERR_STALE);assert(sends==1 && !replays && !pauses && !resolves);
