@@ -3192,8 +3192,13 @@ static int append_flagged(efs_export_id_t export_id, efs_ino_t ino,
         (len & (EFS_APPEND_ABANDON | EFS_APPEND_PROBE | EFS_APPEND_KEEP)))
         return EFS_ERR_INVAL;
     vic_mut(ino); /* K126 */
-    static int verbose = -1;   /* EFS_OPID_TRACE_VERBOSE: one line per flagged request */
-    if (verbose < 0) verbose = getenv("EFS_OPID_TRACE_VERBOSE") != NULL;
+    /* EFS_OPID_TRACE_VERBOSE: one line per flagged request (W143: atomic static, local copy; TSan) */
+    static int verbose_s = -1;
+    int verbose = __atomic_load_n(&verbose_s, __ATOMIC_ACQUIRE);
+    if (verbose < 0) {
+        verbose = getenv("EFS_OPID_TRACE_VERBOSE") != NULL;
+        __atomic_store_n(&verbose_s, verbose, __ATOMIC_RELEASE);
+    }
     if (verbose)
         fprintf(stderr, "opid-append-flag: %s seq=%llu ino=%llu len=%llu\n",
                 (flag & EFS_APPEND_PROBE) ? "probe" : "abandon",
