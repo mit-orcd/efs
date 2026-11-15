@@ -1656,8 +1656,8 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     at.now = rd64be(cmd + 22);
     nl = cmd[30];
     if ((uint32_t)HOST_CREATE_NAME_OFF + nl + EFS_OPID_UUID_LEN + 4 > clen)
-        return pending ? EFS_ERR_PROTO : EFS_OK;
-    if (pending && !nl) return EFS_ERR_PROTO;
+        return pending || (cmd[1] & HOST_CREATE_F_PARENT) ? EFS_ERR_PROTO : EFS_OK;
+    if ((pending || (cmd[1] & HOST_CREATE_F_PARENT)) && !nl) return EFS_ERR_PROTO;
     memset(name, 0, sizeof(name));
     memcpy(name, cmd + HOST_CREATE_NAME_OFF, nl);
     {

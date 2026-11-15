@@ -43,7 +43,7 @@ uint32_t efs_kv_dentry_shard(efs_ino_t parent,const char *name,uint8_t layout) {
 int efs_meta_apply_create_file_captured(struct efs_kv *kv,const struct efs_meta_attrs *at,efs_ino_t parent,uint32_t mode,const char *name,efs_ino_t ino,const struct efs_meta_create_parent *capture,const struct efs_opid_req *q,const uint8_t *uuid,uint32_t epoch,int pending,efs_ino_t *out) {
  (void)kv;(void)at;assert(parent==1&&mode==(S_IFREG|0600)&&!strcmp(name,"p")&&ino==4097);
  assert(capture->generation==17&&capture->mtime_gen==23&&capture->group==2);
- assert(q&&uuid&&epoch==7&&pending);captured_calls++;*out=ino;return EFS_OK;
+ assert(q);if(pending)assert(uuid&&epoch==7);else assert(!uuid&&!epoch);captured_calls++;*out=ino;return EFS_OK;
 }
 int efs_meta_apply_create_file_log_pending(struct efs_kv *kv,const struct efs_meta_attrs *at,efs_ino_t parent,uint32_t mode,const char *name,efs_ino_t ino,int layout,const struct efs_opid_req *q,const uint8_t *uuid,uint32_t epoch,efs_ino_t *out) {
  (void)kv;(void)at;assert(parent==1&&mode==(S_IFREG|0600)&&!strcmp(name,"p")&&ino==4097&&layout==0);
@@ -93,6 +93,15 @@ int main(void) {
  memcpy(bad,bytes,n);wr64be(bad+body,0);
  assert(apply_create_cmd(&host,bad,n,10,EFS_RAFT_GROUP_SHARD2)==EFS_ERR_PROTO);
  assert(captured_calls==1);
+ assert(!pack_create_cmd(bytes,&n,1,S_IFREG|0600,"p",&at,0,4097,EFS_META_LAYOUT_HASHED,&q,0));
+ body=n-HOST_OPID_TRAILER;memmove(bytes+body+16,bytes+body,HOST_OPID_TRAILER);
+ wr64be(bytes+body,17);wr64be(bytes+body+8,23);n+=16;bytes[1]|=HOST_CREATE_F_PARENT;
+ assert(!apply_create_cmd(&host,bytes,n,11,EFS_RAFT_GROUP_SHARD2)&&captured_calls==2);
+ for(uint32_t length=2;length<n;length++) {
+  int rc=apply_create_cmd(&host,bytes,length,12,EFS_RAFT_GROUP_SHARD2);
+  assert(rc==EFS_ERR_PROTO||rc==EFS_ERR_UNSUPPORTED);
+ }
+ assert(captured_calls==2);
  puts("pending CREATE command: full UUID/epoch/token, strict truncation/identity rejection, expiry fence refusal before effects and session-bound CREATE lease PASS");
 }
 '''
