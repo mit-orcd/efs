@@ -24,8 +24,10 @@ mutants = {
     'r5-zero-in-stale-branch-too': (streak, streak+'            prev_sig = 0;\n'),
     'r8b-exit-break-never-taken': (oldbreak, "                if (rounds > 1000000) break; /* rc is the host's STALE */\n"),
 }
-cases = {'head': source, 'baseline': subprocess.check_output(['git','show',
-    'ac1862cc5e4200c0e8a055d03f650a559495d179:src/client/write.c'],cwd=root,text=True)}
+baseline = os.environ.get('K122_BASELINE_SOURCE')
+cases = {'head': source, 'baseline': Path(baseline).read_text() if baseline else
+    subprocess.check_output(['git','show',
+        'ac1862cc5e4200c0e8a055d03f650a559495d179:src/client/write.c'],cwd=root,text=True)}
 for name,(old,new) in mutants.items():
     assert source.count(old)==1, name
     cases[name]=source.replace(old,new)
