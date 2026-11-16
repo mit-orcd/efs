@@ -548,3 +548,347 @@ Tested tree: head `4a2ea7b07` (v1) against devel `416254f86` plus this branch's 
 - The `kv_incomplete` field and `host_clear_incomplete` remain although nothing sets the flag any more (left for a clean-up).
 
 Reproduction (scripts in `scripts/evidence/hd/`): v1 = `git archive 4a2ea7b07` into `~/efs-taskHD/v1`; v0 = `git archive 416254f86` plus this branch's `tests/` and `python3 scripts/evidence/hd/hd_hook.py <src/server/raft_host.c>` (adds only the `EFS_FAULT_GROUP_APPLY_FILE` hook). `scripts/evidence/hd/hd_run.sh TREE NAME N SCRIPT ARGS` runs one test N at once and logs under `~/efs-artifacts/`; `scripts/evidence/hd/hd_gate.sh` runs the five gate tests 5 times 4 at once; `scripts/evidence/hd/hd_round2.sh TREE` (the review round: gates, digest, utimens churn; `scripts/evidence/hd/hd_mut2.py TREE` runs its 13 mutants; `hd_san.sh TREE LABEL`; `scripts/evidence/hd/hd_splice.sh TREE LABEL` runs the splice and dir-op tests), `scripts/evidence/hd/hd_pairs.sh` and `scripts/evidence/hd/hd_pairs2.sh` are the throughput orders; `scripts/evidence/hd/hd_san.sh` runs `tests/sanitizer_check.sh` ASan then TSan. The site-4 stub (scratch tree only) replaces `ln.mtime_gen = dir->mtime_gen;` in `src/meta/meta_apply/rows.c` by the lane's own stamp; its patch is `scripts/evidence/hd/stub-site4.patch`. Mutants were run on a copy of v1 (`v2`), edited one line each; the source diff between `4a2ea7b07` and the final head is empty (docs, ledger and graph only). Raw run trees of the sanitizer builds were pruned from the evidence directory (`PRUNED.txt`); logs and SHA256SUMS kept on amd and intel2 in `~/efs-artifacts/taskHD-20261114/`.
+
+
+## T3 site-4 invariants and design review (2026-11-14, before implementation)
+
+Source inspected: pinned devel `ac1862cc5e4200c0e8a055d03f650a559495d179`.
+Verdict: investigation; no passing implementation or live evidence yet.
+
+1. Apply determinism: the same entry and preceding own-group state must produce
+   the same verdict and byte-identical writes, regardless of foreign parent-row
+   presence or value. A proposer capture is authoritative only after its bytes
+   enter the log; apply must not refresh that capture from local foreign state.
+2. Replay: an op-id receipt prevents namespace, lease and lane changes on a
+   repeated request. WAL replay uses the original capture. Snapshot install
+   preserves own-group lane generations and receipts; subsequent entries must
+   use those plus their logged capture, never a foreign row from the snapshot.
+3. Mtime: a completed directory utimens invalidates preceding lane mtimes;
+   a subsequent namespace mutation must advance mtime again. A delayed capture
+   must never downgrade a lane generation already advanced by its own group's
+   utimens entry. Conversely, adopting a newer captured generation must clear
+   the old generation's max_mtime before adding the new mutation's stamp:
+   `max(entry generation, own generation)` alone does not establish that.
+4. Ownership: parent-row updates belong to the parent group. Existing
+   `host_create_ex` already routes cross-group first-use to
+   `host_hashed_create_txn`, which prepares `pd.or_used_shards` (not a parent
+   full-image PUT). Preserve that path; do not assume the proposed OR delta
+   is missing. An established-lane cross-group CREATE must write only its
+   dentry, child inode, allocator, receipt, lease, DSEQ and lane keys.
+5. Layout: selecting the destination from logged layout is insufficient if
+   lookup still reads the foreign parent. SPLITTING hashed-then-local lookup
+   also has a foreign local fallback; it needs a transaction or another proven
+   own-group design rather than silently omitting the existence check.
+6. Scope: the shared helper serves CREATE, MKDIR, LINK, RENAME and removals.
+   Changing its generation rule needs semantic regression coverage, not just
+   replica digests. `stub-site4.patch` is not an acceptable fix: retaining the
+   existing stamp loses first writes after utimens when the lane is absent or
+   behind. No stub has been applied here.
+
+Proposed narrow implementation: log the captured parent generation/mtime
+   generation for established HASHED cross-group CREATE, use direct own-shard
+   lookup on that path, and leave first use and cross-group SPLITTING on the
+   transaction path. Validate exact encoding and group ownership fail-closed.
+   This remains a proposal pending executable checks. Integration overlap with
+   T4 is expected only in `raft_host.c` (CREATE handling, not unlink/rmdir).
+
+
+### T3 execution blocker and gate record
+
+Verdict: **BLOCKED / NOT COMPLETE**. Branch
+`codex/t3-k136-site4-20261114` in the isolated clone
+`/Users/mike/Documents/Codex/2026-11-14/t3`, base
+`ac1862cc5e4200c0e8a055d03f650a559495d179`. No product code has changed,
+no stub was used, and no claim of regression coverage or performance is made.
+The saved six-task brief and shared checkout were not modified.
+
+The execution approval reviewer rejected the required command
+`COPYFILE_DISABLE=1 git archive <base> | ssh maik@intel2 'tar -x -C ~/efs-t3/base'`
+twice, classifying the source transfer as potentially sensitive source-code
+egress to an unverified destination. The second request explicitly cited the
+assignment's authorization; it was still rejected. Explicit user approval of
+that repository transfer was requested. No alternate transfer was attempted.
+This blocks Linux compilation, fault builds and the required live tests; it is
+not a test failure or evidence that a proposed fix works.
+
+Commands run locally on the unchanged product source (Darwin, Apple clang
+invoked by `gcc`; build ID `ac1862cc5e42-dirty` reflects this evidence edit):
+
+| command | exit | result |
+|---|---|---|
+| `graphify explain meta_apply` | 0 | navigated before source reads |
+| `make -j8 all` | 2 | setup/platform failure: GNU `cookie_io_functions_t` / `fopencookie` unavailable |
+| `make -j8 efsd` | 2 | setup/platform failure; Linux-only server headers/APIs unavailable |
+| `make test` | 2 | build prerequisite fails at `log_ts.c`; no passing full suite |
+| `python3 tests/test_make_test_recipe.py` | 0 | PASS |
+| `python3 scripts/gen_settings.py --check` | 0 | PASS |
+| `make docs-check` | 0 | PASS |
+| `sh scripts/rebuild-code-graph.sh` | 0 | canonical graph rebuilt; final check recorded in chat |
+
+Local raw setup logs remain outside Git in `t3/work/`; their manifest is
+`work/SHA256SUMS`. No failing baseline/mutant live evidence exists: these were
+NOTRUN, rather than discarded. Killed mutants: 0; surviving mutants: NOTRUN.
+Required `90 churn` / `90 touch` four-at-once runs, replica digest 3/3,
+old-read mutant, four alternating quiet performance pairs, TSan and ASan are
+all NOTRUN. The test remains NOT_WIRED; re-enabling a failing gate without a
+verified fix would misstate completion.
+
+Intel2 was reached as user `maik`, and all-user process, mount, listening-port
+and memory activity was captured (not inferred from load alone). The atomic
+`/tmp/efs-six-tasks-20261114-intel2.lock` was acquired with the T3 branch/chat
+owner record. It was released after rechecking that exact owner, so it does
+not block T4 while source transfer is pending. SSH had transient timeouts and
+resets; the final release command exited 0. No EFS test process or mount was
+started, no signal or edelete was issued, and no foreign workload was changed.
+Raw host evidence: intel2 `/home/maik/efs-artifacts/t3-20261114/`:
+
+- `initial-host.txt` SHA256 `2f9b25a0c526cfe6740f415dec512677140e9cbe08fb4b9fbb206dc73ed686c2`.
+- `release-host.txt` SHA256 `a77d7ae60cd4f8e6ac368eec66d24eeaeb08ea13fdf1ae07dc934d3947fe1f29`.
+- `SHA256SUMS` lists those files; no raw captures are committed.
+
+Resume by obtaining explicit transfer approval, reacquiring the same host gate
+with a fresh identity, rechecking activity, and implementing/testing the design
+above. The expected narrow overlap symbols for lead integration are
+`apply_create_cmd` and `host_create_ex`; neither has been edited yet. Required
+independent tech-lead review and every unrun gate remain outstanding.
+
+
+### T3 resumed implementation (supersedes the transfer blocker above)
+
+Explicit human approval for the precise baseline/branch transfer to intel2 was
+received through the parent chat. The approved baseline archive transfer
+completed; subsequent connection resets are preserved as setup failures. The
+shared test lock was reacquired and all-user process/mount/port/memory activity
+recorded before starting workloads. Shared `/run/screen` has wrong permissions;
+`SCREENDIR=$HOME/efs-t3/screen` (owned, mode 700) fixes screen without touching
+that shared directory.
+
+Draft implementation `ae366e1b6c980a8f46be56df76380484b82c58f2`:
+`host_create_ex` logs parent generation and mtime generation in the CREATE
+body, before its receipt trailer, only for an established cross-group HASHED
+lane. `apply_create_cmd` validates/decodes that body and calls the captured
+batch. The batch synthesizes routing/stamping input from those bytes and
+looks up the hashed dentry directly; it never reads or writes the foreign
+parent. Cross-group first-use retains the existing OR-delta transaction;
+cross-group SPLITTING also takes that transaction because existence lookup
+must include the source shard. Same-group parent reads remain ordered in the
+entry's group. No proposal-time parent capture is re-read during apply.
+
+The lane stamp adopts a newer captured generation by clearing the preceding
+mtime maximum; a delayed capture cannot downgrade an already-fenced own lane.
+The operation then stamps its logged `now`. Consequently a completed utimens
+invalidates earlier stamps and a later create advances mtime. Receipt replay
+returns before stamping; WAL replay retains capture bytes. Own-group snapshot
+state retains lane generations and receipt windows, so replay/continuation
+uses only the entry plus that state, independent of whether the snapshot has
+any foreign parent. This is a state-machine argument, not a live snapshot
+transport result.
+
+Portable checks on the draft: stamp unit PASS; same unit with pinned devel's
+production rows function FAIL (assertion on old max_mtime); captured-batch unit
+PASS; old parent read restored as a mutant FAIL (foreign-parent-read assertion);
+old stamp restored as a mutant FAIL. Neither is a timeout/setup kill.
+The captured-batch portable harness controls allocator/session/receipt/expiry
+collaborators and does not claim their implementation coverage. The real
+`test_meta_apply` adds contradictory/absent foreign-parent replicas, receipt
+replay and continuation after copying only own-group state. Its Linux run is
+pending. `test_pending_create_command.py`, `test_retained_create_authority.py`
+and `test_report_forward.py` pass locally; the command unit checks generation
+bytes and truncated/zero-generation refusal.
+
+Reproduction runner: `scripts/evidence/k136-site4/run.py` (build, gates, live,
+four alternating performance pairs). Invoke it in screen under the exact T3
+lock on intel2. It does not override bounds/timeouts. Performance monitor
+samples all-user process, mount, port and memory state throughout each pair;
+counts require an independently reviewed quiet window to qualify. Raw logs,
+mutant sources and setup failures remain outside Git. No completion or
+performance verdict is claimed yet. T4 integration overlap is limited to
+`raft_host.c` definitions `apply_create_cmd`, `host_create_ex`, and the CREATE
+flag constants; no unlink/rmdir/namespace function is changed here.
+
+
+Final review refinements before final-tree validation: captured frames now
+require a declared receipt trailer and reject truncated bodies for ordinary
+as well as pending CREATE. The direct hashed lookup treats remaining migration
+tombstones as absence (matching `lookup_row_tx`); both the portable batch unit
+and real metadata unit seed that fixture. A mutant that treats the tombstone
+as EXIST is killed by the portable batch assertion. The regression caught the
+missing-receipt decoder gap before the final build. Failed intermediate unit
+output remains in local `work/pending-command-v3.log`.
+
+The established-lane condition is captured by the flag's selection at the
+proposer; its `used_shards` bit is already set and the bitmap only ORs bits
+while that generation lives. The captured batch synthesizes that one bit so
+it cannot manufacture a parent PUT. The parent generation identifies the lane
+key; no apply decision depends on the other group's layout/bitmap/row presence.
+
+
+Committed reproduction companions: `scripts/evidence/k136-site4/final.sh`
+serializes the final sequence under screen; `scripts/evidence/k136-site4/mutant.py`
+rebuilds the old-read mutant in an owned library copy and demands real unit
+assertion failures (setup errors are not kills); and
+`scripts/evidence/k136-site4/pairs_report.py` prints every alternating pair,
+paired noise and candidate external overlap for review. The runner's `live`
+phase includes four combined-mode runs in addition to four churn, four touch
+and three digest runs.
+
+Final-attempt setup failure on `1491bdcb5`: `make test` rc=2 at the new
+portable captured-batch harness, GCC `-Werror=array-parameter` (stand-in
+session/lease definitions used pointers where the public declarations use
+fixed-size arrays). Corrected by matching those declarations, with no warning
+suppression or budget change (`72faec47d`). All failed attempt logs/rc files
+were preserved under `attempt1-final-*` before rerun. Local docs-check also
+caught orphan reproduction scripts; this paragraph links their methods.
+
+
+Final source `72faec47d` passed Linux build, fast gates and the full live
+matrix (churn/touch/both 4/4 each; digest 3/3). The first real-unit mutant
+attempt was SETUP FAIL, not killed: its reproduction compiler command omitted
+Makefile's `_GNU_SOURCE` for `nftw`. Its source/library/logs are retained under
+`~/efs-t3/mutant-oldread` and `attempt2-mutant-real-unit.*`. The corrected
+reproduction uses the Makefile feature definition and a fresh owned
+`~/efs-t3/mutant-oldread-r2`; this changes no product or regression-test source.
+Sanitizers and performance did not run before that setup stop.
+
+`T3_RESUME=mutant` resumes `final.sh` after already-passing build/fast/live gates on identical product/test bytes; only the reproduction helper changed. No gate is treated as passing without its recorded successful run.
+
+
+The corrected real mutant compiled/linked and exited 1 with four semantic
+failures: three `captured lane generation` assertions plus `wrong applying
+group refused`. The first classifier expected a different assertion label and
+therefore refused to classify it as killed; raw output is retained under
+`attempt3-*` and `~/efs-t3/mutant-oldread-r2`. The reproduction now requires the
+actual lane-generation killing assertion (and rc=1) in a fresh r3 copy; it
+still rejects compiler/linker failures and does not classify hangs as kills.
+
+
+### T3 final verification — 2026-11-15
+
+**Verdict: PASS for the assigned CREATE/site-4 work; ready for independent
+tech-lead review.** This supersedes this section's earlier BLOCKED/NOTRUN
+execution notes. It does not close the other K136 sites or change a K row.
+Branch: `codex/t3-k136-site4-20261114`, isolated clone
+`/Users/mike/Documents/Codex/2026-11-14/t3`; pinned base
+`ac1862cc5e4200c0e8a055d03f650a559495d179`. Final Linux product/test source:
+`72faec47d8e7a9273e705165b842aedced3257c1`. Subsequent commits change only
+reproduction helpers, this evidence page and canonical graph outputs;
+`git diff 72faec47d HEAD -- src include tests Makefile` is empty.
+No merge, push, shared-checkout edit, stub patch, timeout/budget increase or
+new workload sleep was used. Independent review remains required before merge.
+
+Environment: intel2, Intel Core Ultra 7 256V, eight cores/one socket, 15 GiB
+RAM, Linux x86_64, gcc 14, native optimized normal builds. Three private
+loopback daemons, two Raft groups (0/2), three voters each, TCP, buffered I/O,
+8 GiB quota per daemon, fault daemon, one FUSE mount for utimens/churn; the
+digest workload uses its two mounts/four writers and 240 s default duration.
+The live utimens workload is 90 s, two churn and/or two touch workers,
+spread-min=4, n3 alternately stalls one group's apply using the existing hook.
+No ports 17432–17435, foreign tree or foreign cluster was used.
+
+| gate / control | exit / result |
+|---|---|
+| pinned baseline build `make -j8 all efsd tests/faults/efsd` | 0; archive baseline binary build-id `unknown`, exact source and binary hashes retained |
+| baseline `test_k136_utimens_lanes.py 90 both`, four at once | 1 each, all four diverge in kind 5 at equal applied indices |
+| final `make -j8 all`, `make -j8 efsd`, fault daemon build | 0 each; build-id `72faec47d` |
+| final `make test` | 0 (includes real metadata/snapshot-state cases and the two new portable units) |
+| recipe check, generated settings check | 0 each, Linux and local |
+| local canonical graph rebuild, `tests/test_code_graph.py`, `make docs-check` | 0 each; graph test 13/13 |
+| final `test_k136_utimens_lanes.py 90 churn`, four at once | 0 each, 4/4 PASS |
+| final `... 90 touch`, four at once | 0 each, 4/4 PASS |
+| final `... 90 both`, four at once | 0 each, 4/4 PASS; baseline comparison above |
+| final `test_k136_replica_digest.py`, three at once | 0 each, 3/3 PASS |
+| old foreign-parent-read mutant, real metadata unit | test rc=1, killed by three `captured lane generation` assertions and wrong-group refusal; runner rc=0 only after confirming those failures |
+| portable mutants: old parent read, old generation assignment, tombstone treated as EXIST | rc=1 each, killed by semantic assertions; zero survivors among these three unique mutants |
+| `bash tests/sanitizer_check.sh asan` | 0, PASS: 80 run, 0 failed, 533 s |
+| `bash tests/sanitizer_check.sh tsan` | 0, PASS: 66 run, 0 failed, 717 s |
+| four alternating performance pairs and serialized sequence | 0; counts and qualification below |
+
+The new tests fail meaningfully on the old behavior: the portable stamp unit
+with pinned devel's actual production function aborts on the retained old
+mtime maximum, and the real old-read mutant exits with explicit lane-generation
+failures. Setup failures and the initially wrong mutant assertion-label
+classifier were preserved and were never counted as kills. The draft had
+already passed churn/touch 4/4 and digest 3/3; all final results above were
+rerun on the corrected final product/test bytes.
+
+Performance: one `90 churn` workload at a time, no other build/test/sanitizer;
+order alternates base/final, final/base, base/final, final/base. Successful
+acknowledged create/unlink pairs:
+
+| pair | baseline | final | paired change |
+|---|---:|---:|---:|
+| 1 | 4107 | 4681 | +13.976% |
+| 2 | 4172 | 4675 | +12.057% |
+| 3 | 3931 | 4663 | +18.621% |
+| 4 | 4687 | 4690 | +0.064% |
+
+No observed loss in any pair; meets the requested non-regression check.
+Mean paired change +11.179%, sample SD 7.906 percentage points, SE 3.953;
+95% paired t interval [-1.401%, +23.760%]. The interval includes zero: this
+is not a statistically established speedup or a general performance bound.
+`uptime` and all-user process/mount/listening-port/memory samples were captured
+throughout, 736 samples from 2026-11-15 00:23:48 to 00:36:31 America/New_York.
+Full review of non-owned commands and PID ancestry found only ordinary host
+services and SSH observation; no other application workload, compiler, EFS
+cluster/mount, T4 workload or foreign resource contention was observed. Root
+SSH CPU bursts were the monitoring/status connections. Lifetime `%CPU` and
+roughly one-second samples are an observation limit, not proof about unseen
+subsecond activity. The gate serializes these six chats, not external agents.
+
+Reproduction: archive pinned baseline into `~/efs-t3/base`, archive
+`72faec47d` into `~/efs-t3/final` using the brief's git-archive/SSH command;
+use current committed reproduction helpers for the corrected real mutant.
+Acquire the atomic intel2 lock with an identity record, inspect all-user
+activity, set owned TMPDIR and SCREENDIR, and run `final.sh` under screen with
+`EFS_GIT_ID=72faec47d`. Default execution covers build/fast/live, real mutant,
+ASan, TSan, then pairs. `T3_RESUME=mutant` was used only after already-passing
+build/fast/live gates on unchanged product/test bytes. No budget was bypassed.
+Run `pairs_report.py` against the resulting artifact directory and review the
+full monitor with PID ancestry; a relative Python child of the owned runner
+is not an external workload. Rebuild/validate the canonical graph and run the
+docs gate locally with the pinned graphify environment.
+
+Raw host evidence: intel2 `/home/maik/efs-artifacts/t3-20261114/`, 354 files,
+including failed attempts, baseline daemon logs, sanitizer text reports,
+per-command exit files, source/binary identities and continuous timing samples.
+`SHA256SUMS` SHA256:
+`17337f0e793cd74877ea407bf44c457d294feb107abfc963eea7bb8c6b6e25cf`.
+Critical identities:
+
+- Baseline fault daemon SHA256 `704f98a832fc51b885adfed4794a2a31b6f7a98c78a1b2ff0189dd40c4b457d1`.
+- Final fault daemon SHA256 `9536d4af02f88255c36bcf5e27d5d1c484a5b431db0972fc694d983c86cc3986`.
+- Timing monitor SHA256 `afa19c9917f81f9b3f9c2a7b8aec4149972fdd277ad4cd8b83c9e6a924f7dad1`.
+- `cleanup.json` SHA256 `aa0994b09a60d7a09af72301381a0f0739aeb35fb8484b5b5568f216203288fc`.
+
+Cleanup: exact owned executable/cwd/argument identities and all mounts were
+checked after every workload ended: no owned process or mount remained. Both
+passed sanitizer build trees were deleted with `~/bin/edelete --force --delete`
+(rc=0 each; absence verified), after preserving text logs. No signal or foreign
+cleanup was needed. The gate's exact T3 owner was rechecked before removal;
+final gate absence verified. Evidence directories were never cleanup targets.
+Owned base/fix/final source/build trees, three mutant copies and failed baseline
+runtime stores remain kept for the open K136 investigation and independent
+review; their paths are recorded in the evidence, including
+`preserved-failing-workdirs.txt`. They may be pruned after that review with the
+same process/mount checks, without touching retained evidence. No raw artifact
+is committed. Local setup/baseline/mutant/analysis files remain under `work/`
+with a separate SHA256SUMS; the original authoritative brief is unchanged.
+
+Limits: the whole unrelated `make test-long` suite and a live snapshot transport
+run specifically containing these CREATE entries were NOTRUN. Snapshot/WAL
+reasoning is backed by the real metadata unit's own-group-state copy and receipt
+replay, not a new live snapshot-transport claim. No claim closes the remaining
+K136 truncate/close-drain/rmdir/missing-parent reads, or exhaustively audits
+LINK/RENAME/MKDIR. Canonical graph navigation passed with its reported partial
+protocol-header parse and 2306 unresolved calls; those are coverage gaps, not
+runtime proof. T4 integration is a shared `raft_host.c` file only: this branch
+changes CREATE flags, `apply_create_cmd`, and `host_create_ex`; it does not
+change T4's unlink/rmdir symbols or `namespace.c`. Review is still outstanding.
+
+
+Local evidence manifest (82 files) SHA256:
+`4dd7bd0f40f6466e867d369b415b532b31558b4efb60beff295242f6cc8c0e43`.
+Authoritative six-task brief SHA256 (unchanged):
+`755dc177e08d3fd3d30bb87dc471ffdf4727d217a051e14f1ba814db911ec8de`.
+The dated evidence page is outside the canonical graph manifest; final prose
+updates therefore do not invalidate the verified graph source hashes.

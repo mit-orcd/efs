@@ -201,12 +201,16 @@ int dir_lane_stamp(struct efs_kv *kv, const struct efs_meta_row *dir,
     } else if (rc != EFS_ERR_NOT_FOUND) {
         return rc;
     }
+    /* A newer capture invalidates the old generation's maximum. A lane
+     * already fenced by its own group's utimens must never be downgraded
+     * by a delayed capture; this mutation is ordered after that fence. */
+    if (dir->mtime_gen > ln.mtime_gen) {
+        ln.mtime_gen = dir->mtime_gen;
+        ln.max_mtime = 0;
+    }
     ln.max_mtime = max_u64(ln.max_mtime, now);
     ln.max_ctime = max_u64(ln.max_ctime, now);
     ln.seq++;
-    /* K136 site 4 (open): `dir` is the parent's row, which a create applied in the dentry's group reads from the
-     * other group; see docs/status/2026-11/k136-apply-cross-group-read-20261113.md. */
-    ln.mtime_gen = dir->mtime_gen;
     pack_lane(v_ln, &ln);
     return EFS_OK;
 }

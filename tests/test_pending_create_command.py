@@ -15,6 +15,7 @@ code=r'''
 #include "efs/opid.h"
 #include "efs/expiry.h"
 #include "efs/raft.h"
+#include "efs/kv_key.h"
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>
@@ -27,16 +28,23 @@ void efs_telemetry_log(int critical, const char *format, ...) {
 #define HOST_CREATE_F_OPID 1
 #define HOST_CREATE_F_PENDING 2
 #define HOST_CREATE_F_FENCE 4
+#define HOST_CREATE_F_PARENT 8
 #define HOST_OPID_TRAILER 36
 #define HOST_CMD_MAX 1024
 #define APPLY_LOG(...) ((void)0)
 struct efs_raft_host {struct efs_kv *kv;};
-static unsigned pending_calls,legacy_calls,fence_calls,fence_anchor;static int fence_rc;
+static unsigned captured_calls,pending_calls,legacy_calls,fence_calls,fence_anchor;static int fence_rc;
 int efs_expiry_folders_fence(struct efs_kv *kv,uint32_t anchor){(void)kv;fence_calls++;fence_anchor=anchor;return fence_rc;}
 static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(unsigned i=0;i<8;i++)v=v<<8|p[i];return v;}
 static uint32_t rd32be(const uint8_t *p){return (uint32_t)rd64be((uint8_t[8]){0,0,0,0,p[0],p[1],p[2],p[3]});}
 static void wr64be(uint8_t *p,uint64_t v){for(int i=7;i>=0;i--){p[i]=v;v>>=8;}}
 static void wr32be(uint8_t *p,uint32_t v){for(int i=3;i>=0;i--){p[i]=v;v>>=8;}}
+uint32_t efs_kv_dentry_shard(efs_ino_t parent,const char *name,uint8_t layout) {(void)name;(void)layout;return efs_kv_inode_shard(parent);}
+int efs_meta_apply_create_file_captured(struct efs_kv *kv,const struct efs_meta_attrs *at,efs_ino_t parent,uint32_t mode,const char *name,efs_ino_t ino,const struct efs_meta_create_parent *capture,const struct efs_opid_req *q,const uint8_t *uuid,uint32_t epoch,int pending,efs_ino_t *out) {
+ (void)kv;(void)at;assert(parent==1&&mode==(S_IFREG|0600)&&!strcmp(name,"p")&&ino==4097);
+ assert(capture->generation==17&&capture->mtime_gen==23&&capture->group==2);
+ assert(q);if(pending)assert(uuid&&epoch==7);else assert(!uuid&&!epoch);captured_calls++;*out=ino;return EFS_OK;
+}
 int efs_meta_apply_create_file_log_pending(struct efs_kv *kv,const struct efs_meta_attrs *at,efs_ino_t parent,uint32_t mode,const char *name,efs_ino_t ino,int layout,const struct efs_opid_req *q,const uint8_t *uuid,uint32_t epoch,efs_ino_t *out) {
  (void)kv;(void)at;assert(parent==1&&mode==(S_IFREG|0600)&&!strcmp(name,"p")&&ino==4097&&layout==0);
  assert(epoch==7&&q&&q->id.seq==10&&q->ack==9&&uuid[0]==21&&uuid[15]==230);pending_calls++;*out=ino;return EFS_OK;
@@ -71,6 +79,29 @@ int main(void) {
  assert(!pack_create_cmd(bytes,&n,1,S_IFREG|0600,"p",&at,123,4097,0,&q,0));
  assert(!apply_create_cmd(&host,bytes,n,4,EFS_RAFT_GROUP_SHARD)&&legacy_calls==1&&fence_calls==2);
  assert(pack_create_cmd(bytes,&n,1,S_IFREG|0600,"p",&at,123,4097,0,NULL,0)==EFS_ERR_INVAL); /* no stand-in owner */
+ /* A captured command carries both generations in the log body before
+  * the op-id trailer. All truncated/missing-capture variants fail closed. */
+ assert(!pack_create_cmd(bytes,&n,1,S_IFREG|0600,"p",&at,0,4097,EFS_META_LAYOUT_HASHED,&q,1));
+ uint32_t body=n-HOST_OPID_TRAILER;
+ memmove(bytes+body+16,bytes+body,HOST_OPID_TRAILER);
+ wr64be(bytes+body,17);wr64be(bytes+body+8,23);n+=16;bytes[1]|=HOST_CREATE_F_PARENT;
+ assert(!apply_create_cmd(&host,bytes,n,9,EFS_RAFT_GROUP_SHARD2)&&captured_calls==1);
+ for(uint32_t length=2;length<n;length++) {
+  int rc=apply_create_cmd(&host,bytes,length,10,EFS_RAFT_GROUP_SHARD2);
+  assert(rc==EFS_ERR_PROTO||rc==EFS_ERR_UNSUPPORTED);
+ }
+ memcpy(bad,bytes,n);wr64be(bad+body,0);
+ assert(apply_create_cmd(&host,bad,n,10,EFS_RAFT_GROUP_SHARD2)==EFS_ERR_PROTO);
+ assert(captured_calls==1);
+ assert(!pack_create_cmd(bytes,&n,1,S_IFREG|0600,"p",&at,0,4097,EFS_META_LAYOUT_HASHED,&q,0));
+ body=n-HOST_OPID_TRAILER;memmove(bytes+body+16,bytes+body,HOST_OPID_TRAILER);
+ wr64be(bytes+body,17);wr64be(bytes+body+8,23);n+=16;bytes[1]|=HOST_CREATE_F_PARENT;
+ assert(!apply_create_cmd(&host,bytes,n,11,EFS_RAFT_GROUP_SHARD2)&&captured_calls==2);
+ for(uint32_t length=2;length<n;length++) {
+  int rc=apply_create_cmd(&host,bytes,length,12,EFS_RAFT_GROUP_SHARD2);
+  assert(rc==EFS_ERR_PROTO||rc==EFS_ERR_UNSUPPORTED);
+ }
+ assert(captured_calls==2);
  puts("pending CREATE command: full UUID/epoch/token, strict truncation/identity rejection, expiry fence refusal before effects and session-bound CREATE lease PASS");
 }
 '''

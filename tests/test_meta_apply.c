@@ -8584,6 +8584,80 @@ static void test_k122_stamp_survives(void)
     efs_kv_mem_free(kv);
 }
 
+/* K136 site 4: foreign parent presence/value cannot affect CREATE bytes.
+ * Clone only this group's rows to model an installed group snapshot, then
+ * continue the same logged command. This is an apply unit, not a live
+ * snapshot transport test. */
+struct k136_copy { struct efs_kv *dst; uint8_t group; int compare; };
+static int k136_copy_row(void *arg, const uint8_t *key, uint32_t kn,
+                         const uint8_t *val, uint32_t vn)
+{
+    struct k136_copy *c=arg;
+    if(kn<3 || efs_raft_shard_group(((uint32_t)key[0]<<8)|key[1])!=c->group)
+        return EFS_OK;
+    if(c->compare) {
+        uint8_t got[2048];uint32_t n=sizeof(got);
+        CHECK(efs_kv_get(c->dst,key,kn,got,&n)==EFS_OK && n==vn &&
+              !memcmp(got,val,vn), "same own-group bytes");
+    } else CHECK(efs_kv_put(c->dst,key,kn,val,vn)==EFS_OK,"snapshot own rows");
+    return EFS_OK;
+}
+static void test_k136_create_captured_parent(void)
+{
+    struct efs_kv *a=efs_kv_mem_create(), *b=efs_kv_mem_create(), *snap=efs_kv_mem_create();
+    struct efs_meta_row parent;
+    struct efs_meta_attrs at=g_at;
+    char name[32];uint32_t sh=0;
+    CHECK(efs_meta_apply_init(a,T0)==EFS_OK,"init captured");
+    session_everywhere(a,211);
+    for(unsigned i=0;;i++) {
+        snprintf(name,sizeof(name),"capture%u",i);
+        sh=efs_kv_dentry_shard(EFS_ROOT_INO,name,EFS_META_LAYOUT_HASHED);
+        if(efs_raft_shard_group(sh)!=efs_raft_shard_group(efs_kv_inode_shard(EFS_ROOT_INO)))break;
+    }
+    uint8_t group=efs_raft_shard_group(sh);
+    uint8_t tomb_key[EFS_KV_KEY_MAX],tomb_value[EFS_META_DENT_BYTES];uint32_t tomb_len=0;
+    struct efs_meta_dentry tomb={.type=EFS_META_DENT_TOMBSTONE};
+    CHECK(efs_kv_key_dentry(sh,EFS_ROOT_INO,name,tomb_key,&tomb_len)==EFS_OK &&
+          efs_meta_pack_dentry(&tomb,tomb_value,sizeof(tomb_value))==EFS_OK &&
+          efs_kv_put(a,tomb_key,tomb_len,tomb_value,sizeof(tomb_value))==EFS_OK,"remaining migration tombstone");
+    struct k136_copy copy={b,group,0};
+    CHECK(efs_kv_scan(a,k136_copy_row,&copy)==EFS_OK,"copy own state");
+    copy.dst=snap;CHECK(efs_kv_scan(a,k136_copy_row,&copy)==EFS_OK,"install own snapshot");
+    CHECK(efs_meta_apply_get_inode(a,EFS_ROOT_INO,&parent)==EFS_OK,"parent capture fixture");
+    parent.layout=EFS_META_LAYOUT_LOCAL;parent.mtime_gen=99;put_row(a,&parent);
+    /* b/snap have no foreign parent at all; a has a contradictory one. */
+    struct efs_meta_create_parent capture={.generation=1,.mtime_gen=7,.group=group};
+    struct efs_opid_req q={.id={.client_uuid={[15]=211},.session_epoch=1,.seq=1}};
+    efs_ino_t want=(efs_ino_t)sh+(1u<<EFS_KV_SHARD_BITS), ino=0;
+    struct efs_kv *replicas[]={a,b,snap};
+    for(unsigned i=0;i<3;i++) {
+        CHECK(efs_meta_apply_create_file_captured(replicas[i],&at,EFS_ROOT_INO,
+            S_IFREG|0644,name,want,&capture,&q,NULL,0,0,&ino)==EFS_OK && ino==want,
+            "captured create regardless of foreign parent");
+        uint64_t writes=efs_kv_mem_batches(replicas[i]);
+        CHECK(efs_meta_apply_create_file_captured(replicas[i],&at,EFS_ROOT_INO,
+            S_IFREG|0644,name,want,&capture,&q,NULL,0,0,&ino)==EFS_OK && ino==want,
+            "captured receipt replay");
+        CHECK(efs_kv_mem_batches(replicas[i])==writes,"replay writes nothing");
+        uint8_t key[EFS_KV_KEY_MAX], val[EFS_META_LANE_BYTES];uint32_t kn=0,vn=sizeof(val);
+        CHECK(efs_kv_key_lane(sh,EFS_ROOT_INO,1,efs_kv_dir_lane(name),key,&kn)==EFS_OK &&
+              efs_kv_get(replicas[i],key,kn,val,&vn)==EFS_OK &&
+              efs_load_be32(val+44)==7,"captured lane generation");
+    }
+    CHECK(efs_meta_apply_get_inode(a,EFS_ROOT_INO,&parent)==EFS_OK &&
+          parent.mtime_gen==99 && parent.layout==EFS_META_LAYOUT_LOCAL,"foreign parent unchanged");
+    for(unsigned i=1;i<3;i++) {
+        copy.dst=replicas[i];copy.compare=1;
+        CHECK(efs_kv_scan(a,k136_copy_row,&copy)==EFS_OK,"replica bytes");
+        copy.dst=a;CHECK(efs_kv_scan(replicas[i],k136_copy_row,&copy)==EFS_OK,"no extra rows");
+    }
+    capture.group=efs_raft_shard_group(efs_kv_inode_shard(EFS_ROOT_INO));
+    CHECK(efs_meta_apply_create_file_captured(b,&at,EFS_ROOT_INO,S_IFREG|0644,
+        name,want,&capture,NULL,NULL,0,0,&ino)==EFS_ERR_INVAL,"wrong applying group refused");
+    efs_kv_mem_free(a);efs_kv_mem_free(b);efs_kv_mem_free(snap);
+}
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
@@ -8611,6 +8685,7 @@ int main(int argc, char **argv)
     RUN(test_create_initial_lease_atomic);
     RUN(test_stored_decode_owner);
     RUN(test_create_lookup_unlink);
+    RUN(test_k136_create_captured_parent);
     RUN(test_xattr);
     RUN(test_mkdir);
     RUN(test_mkdir_group_affinity);
