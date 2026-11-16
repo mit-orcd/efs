@@ -89,7 +89,7 @@ static uint32_t data_frag_size(void){return CS/2;}
 static int efs_bytes_are_zero(const void *p,size_t n){assert(p && n==CS);return 0;}
 static void efs_hash_zero_fragment_len(size_t n,uint8_t *o){(void)n;(void)o;assert(0);}
 static void efs_place_fragments(const struct efs_node *n,uint32_t count,efs_ino_t i,uint32_t ci,efs_node_id_t *out){(void)n;(void)count;(void)i;(void)ci;for(int k=0;k<3;k++)out[k]=k+1;}
-int efs_encode_chunk(const uint8_t *p,size_t n,size_t cs,uint8_t **out){assert(p && n==CS && cs==CS);memset(out[2],0,CS/2);return EFS_OK;}
+int efs_encode_chunk(const uint8_t *p,size_t n,size_t cs,uint8_t *out[EFS_NUM_FRAGMENTS]){assert(p && n==CS && cs==CS);memset(out[2],0,CS/2);return EFS_OK;}
 static void hash_write_fragments(const uint8_t **p,uint32_t f,uint32_t cs,int z,uint64_t start,uint64_t lo,uint64_t hi,uint8_t out[3][EFS_HASH_SIZE]){(void)p;(void)f;(void)cs;(void)z;(void)start;(void)lo;(void)hi;memset(out,0,3*EFS_HASH_SIZE);}
 static void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;}
 static void efs_dcache_drop(efs_ino_t i,uint32_t c){assert(i==7 && c<2 && windows==1 && old_snapshot[0]=='A');}
