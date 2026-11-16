@@ -444,6 +444,8 @@ test-wb-runtime:
 	python3 tests/test_report_span_base.py
 	python3 tests/test_k38_stale_span_replay.py
 	python3 tests/test_k38_report_bound.py
+	python3 tests/test_k122_report_loop.py
+	python3 tests/test_k122_flush_direct.py
 	python3 tests/test_k38_install_order.py
 	python3 tests/test_k38_swept_hint_live.py
 	python3 tests/test_k88_chunk_hints_live.py

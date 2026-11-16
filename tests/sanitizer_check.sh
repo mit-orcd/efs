@@ -191,6 +191,8 @@ k109_stalled_member|tests/test_k109_stalled_member_unmount.py
 member_limit|tests/test_member_limit.py
 # AB/AE: pump diagnostics through the reporter, blocked sink, role events, unmount.
 pump_logging|tests/test_pump_logging.py
+k122_flush_direct|tests/test_k122_flush_direct.py
+k122_report_loop|tests/test_k122_report_loop.py
 # K79: SIGTERM with stderr a full pipe exits rc 0 within the stop bound.
 stop_blocked_stderr|tests/test_stop_blocked_stderr.py
 LEOF
@@ -220,6 +222,8 @@ opendir_authority_errno|tests/test_opendir_authority_errno.py
 permission_groups|tests/test_permission_groups.py
 recorder_start|tests/test_recorder_start.py
 session_combined_group|tests/test_session_combined_group.py
+k122_flush_direct|tests/test_k122_flush_direct.py
+k122_report_loop|tests/test_k122_report_loop.py
 report_snapshot_locks|tests/test_report_snapshot_locks.py
 resolver_deadline|tests/test_resolver_deadline.py
 receipt_table|tests/test_w155_receipt_table.py
