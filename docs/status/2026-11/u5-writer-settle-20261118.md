@@ -131,3 +131,25 @@ its pre-existing uncommitted files. Own failed-build objects remain in the
 isolated ignored build tree and sanitizer-created temporary build directories
 (named in the retained sanitizer logs); raw evidence is retained. No deletion, push, devel
 merge or foreign-process cleanup was performed.
+
+## Resume review: availability and combined failures
+
+The follow-up commit extends only the deterministic regression and generated
+graph. The harness implementation remains byte-identical to `ce77cae0a` (SHA256
+`27604d4d6c8c6463da353683b627a7b959003bd0313e738652853116fb530e7c`).
+Nine cases now feed each writer result through real `account` and `availability`:
+correct contents cannot excuse a pre-gate close, final close, reopen or fsync
+error. Combined pre-gate-close plus reopen/fsync failures preserve both errors;
+operation-specific errno strings are checked. Additional executable mutants
+that always pass availability or suppress final-close errors both fail assertions.
+Base still fails with unhandled injected ESTALE; candidate passes. Raw follow-up
+commands/results, test/source/interpreter hashes and logs are preserved under
+`evidence/resume-1/`, separate from all initial evidence.
+
+Two bounded approved AMD preflight retries, separated by local regression,
+mutation, graph and recipe work, failed before remote execution with
+`Network is unreachable`. No ORCD alternative or remote workload was used.
+Known macOS product-build failures were not repeated. Live qualification and
+product gates remain NOTRUN/setup-failed as above. An immutable archive/hash and
+bounded Linux command plan is retained externally with the reusable handoff;
+it is preparation, not evidence of Linux execution or a host allocation.

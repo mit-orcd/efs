@@ -2927,7 +2927,7 @@
     "tests/test_append_cleanup.c": "2d7ee1b752fa253cdb6bf40811f570feac7ca903a3325fbd43e64866750f89bb",
     "tests/test_append_cohort.py": "6db683715144e10f65871fdad9b7bde1d8ec971ce63180f56fdbeed93d793ee0",
     "tests/test_append_failover_accounting.py": "9b9b98bb79adbf3e17dd0d989786f9994b33ee63950be21085ffa479de615717",
-    "tests/test_append_failover_settle.py": "ee3398de8a1ec40299313b4450c1e58028239b25a01e6056716b4f7334ce4ef5",
+    "tests/test_append_failover_settle.py": "d3c9f8124066afc5e9ff0660f5ad24febde6d3a79b6b8164721ca233a3c306fd",
     "tests/test_append_flush_budget.py": "cf7c0783ba3ee603878e8e14f95d509625bae9507ea4321664fcbf9dbc4a0ea0",
     "tests/test_append_host_authority.py": "7573057812a55bc034beafa2c608839661a060349638a022c776ca63fdcbb9b2",
     "tests/test_append_idle_publish.py": "b689f3f310105006673198070dd968a94ed08a7ea832cddbe1083d90e77d4791",
@@ -3579,5 +3579,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "00d306feaf35400913ce9c24749470b11b858164"
+  "source_commit": "ce77cae0a760b52af352f35601359a9e513ad049"
 }
