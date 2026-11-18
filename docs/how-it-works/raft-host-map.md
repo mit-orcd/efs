@@ -260,7 +260,7 @@ Tests: `tests/test_txn_recovery_priority.py` `tests/test_txn_decision_sweep.py` 
 
 ## Namespace operations
 
-Does: The server side of the directory and inode mutations: create (also hashed and retained create), mkdir, rmdir, unlink, link, rename, setattr, xattr, utimens, lazy truncate and expire. Each probes the op-id window, reads under ReadIndex, builds a single-group command or a transaction, and replies with the recorded verdict; `host_create_ex` is the shared create path.
+Does: The server side of the directory and inode mutations: create (also hashed and retained create), mkdir, rmdir, unlink, link, rename, setattr, xattr, utimens, lazy truncate and expire. Each probes the op-id window, reads under ReadIndex, builds a single-group command or a transaction, and replies with the recorded verdict; `host_create_ex` is the shared create path. A RENAME replacing a one-link regular file captures its victim before the caller-tuple check, includes foreign lane pins in that namespace transaction, and uses DECIDE_GUARD at the victim inode coordinator. UNLINK uses the same host_ug helpers. The guard refuses a moved own-group lane at decision apply; foreign lane PREPAREs refuse moved values and pin accepted values until resolution. This preserves apply ownership; it does not reduce the multi-group protocol's waits. U3's late-RENAME daemon test remains manual pending Linux qualification and timing.
 
 State: no file-scope state of its own; per-call structs only. Proposals go through `h->mu` in the proposal concern.
 

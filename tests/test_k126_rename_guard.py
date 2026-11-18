@@ -41,7 +41,7 @@ def main():
         m, chk = k.Mount(c, 1, 'caller'), k.Mount(c, 2, 'writer')
         cases = {}
         for cross in (False, True):
-            for size, offset in ((100000, 60000), (260000, 60000), (260000, 140000)):
+            for size, offset in ((0, 0), (100000, 60000), (260000, 60000), (260000, 140000)):
                 tag = f'{int(cross)}-{size}-{offset}'
                 srcdir, dstdir = Path(tag + '-src'), Path(tag + '-dst') if cross else Path(tag + '-src')
                 (m.path / srcdir).mkdir()
@@ -49,10 +49,11 @@ def main():
                     (m.path / dstdir).mkdir()
                 src, dst = srcdir / 'source', dstdir / 'target'
                 (m.path / src).write_bytes(b'S')
-                with open(m.path / dst, 'wb') as f:
-                    f.write(b'A' * size)
-                    f.flush()
-                    os.fsync(f.fileno())
+                if size:
+                    with open(m.path / dst, 'wb') as f:
+                        f.write(b'A' * size)
+                        f.flush()
+                        os.fsync(f.fileno())
                 cases[tag] = src, dst, size, offset
         held0 = le.count(c, HOOK + ' held')
         began0 = le.count(c, 'rename guard attempt begin')
@@ -77,12 +78,12 @@ def main():
         assert set(outcomes) == set(cases) and all(outcomes.values()), outcomes
         assert le.count(c, HOOK + ' held') - held0 >= len(cases), 'not every caller reached the hold'
         for src, dst, size, offset in cases.values():
-            with open(chk.path / dst, 'r+b') as f:
+            with open(chk.path / dst, 'r+b' if size else 'wb') as f:
                 f.seek(offset)
                 f.write(b'B' * 4096)
                 f.flush()
                 os.fsync(f.fileno())
-            assert (chk.path / dst).stat().st_size == size
+            assert (chk.path / dst).stat().st_size == (size or 4096)
         print('all callers failed; all later overwrites fsynced', flush=True)
         le.release(c, gate)
         le.wait_until('every held rename released',
@@ -91,7 +92,7 @@ def main():
                       lambda: le.count(c, 'rename guard attempt begin') - began0 ==
                       le.count(c, 'rename guard attempt done') - done0 > 0)
         for tag, (src, dst, size, offset) in cases.items():
-            want = b'A' * offset + b'B' * 4096 + b'A' * (size - offset - 4096)
+            want = b'A' * offset + b'B' * 4096 + b'A' * max(0, size - offset - 4096)
             assert (chk.path / src).read_bytes() == b'S', (tag, 'failed rename moved source')
             assert (chk.path / dst).read_bytes() == want, (tag, 'late rename destroyed acknowledged bytes')
             print(tag, 'RESULT B: source and newer target intact', flush=True)
