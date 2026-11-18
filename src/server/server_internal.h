@@ -554,7 +554,7 @@ void server_raft_host_hold(efs_ino_t ino, uint32_t flags, uint64_t owner,
 void server_raft_host_flock(efs_ino_t ino, uint32_t op, uint64_t owner,
                             uint64_t start, uint64_t end,
                             const uint8_t *sess_uuid, uint32_t sess_epoch,
-                            struct efs_msg_inode_reply *out);
+                            const struct efs_opid_req *q, struct efs_msg_inode_reply *out);
 void server_raft_host_lookup(efs_ino_t parent, const char *name,
                              struct efs_msg_inode_reply *out);
 /* Directory mutations take the request's op-id (`q`, NULL = none; I16):

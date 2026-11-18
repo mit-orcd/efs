@@ -3300,15 +3300,22 @@ int efs_client_rpc_flock_range(efs_export_id_t export_id, efs_ino_t ino,
                                uint32_t op, uint64_t owner, uint64_t start,
                                uint64_t end, struct efs_msg_inode_reply *reply_out)
 {
-    uint8_t buf[sizeof(struct efs_msg_inode_flock) + EFS_FLOCK_RANGE_LEN + EFS_SESS_WIRE_LEN];
+    uint8_t buf[sizeof(struct efs_msg_inode_flock) + EFS_FLOCK_RANGE_LEN + EFS_OPID_WIRE_LEN];
     struct efs_msg_inode_flock *req = (struct efs_msg_inode_flock *)buf;
     struct efs_msg_inode_reply r;
     uint32_t slen = sizeof(*req);
     int rc;
 
     struct efs_opid identity;
-    rc=efs_client_publication_id(1,&identity);
-    if (rc!=EFS_OK) return rc;
+    struct efs_opid_req q;
+    int slot=-1;
+    if(!(op&(EFS_FLOCK_GETLK|EFS_FLOCK_WAIT))) {
+        slot=opid_begin(&q);if(slot<0)return EFS_ERR_BUSY;
+        opid_refresh_ack(&q);identity=q.id;
+    } else {
+        rc=efs_client_publication_id(1,&identity);
+        if(rc!=EFS_OK)return rc;
+    }
     memset(buf, 0, sizeof(buf));
     req->export_id = export_id;
     req->ino = ino;
@@ -3323,9 +3330,12 @@ int efs_client_rpc_flock_range(efs_export_id_t export_id, efs_ino_t ino,
     memcpy(buf + sizeof(*req), &start, 8);
     memcpy(buf + sizeof(*req) + 8, &end, 8);
     slen += EFS_FLOCK_RANGE_LEN;
-    memcpy(buf+slen,identity.client_uuid,EFS_OPID_UUID_LEN);
-    memcpy(buf+slen+EFS_OPID_UUID_LEN,&identity.session_epoch,4);
-    slen += EFS_SESS_WIRE_LEN;
+    if(slot>=0)slen=opid_suffix(buf,slen,&q);
+    else {
+        memcpy(buf+slen,identity.client_uuid,EFS_OPID_UUID_LEN);
+        memcpy(buf+slen+EFS_OPID_UUID_LEN,&identity.session_epoch,4);
+        slen += EFS_SESS_WIRE_LEN;
+    }
     /* GETLK is a leader read: it carries the identity but needs no
      * admission. Every grant and release is session-checked. */
     rc = (op & EFS_FLOCK_GETLK)
@@ -3335,6 +3345,7 @@ int efs_client_rpc_flock_range(efs_export_id_t export_id, efs_ino_t ino,
                                       EFS_MSG_INODE_FLOCK, buf, slen,
                                       EFS_MSG_INODE_FLOCK_REPLY, &r, sizeof(r),
                                       0, NULL);
+    if(slot>=0)opid_end(slot);
     if (rc != EFS_OK)
         return rc;
     if (reply_out)

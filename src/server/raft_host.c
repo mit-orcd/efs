@@ -159,7 +159,8 @@ _Static_assert((HOST_PUB_F_REJECT_GONE & (HOST_PUB_F_MISSING_MASK | HOST_PUB_F_U
 #define HOST_SESS_REG_LEN  26 /* hdr+epoch+shard */
 #define HOST_SESS_GET      0  /* not a log cmd: ReadIndex + efs_session_get */
 #define HOST_SESS_LEASE_LEN 38 /* tag+sub+uuid+epoch+ino+gen */
-#define HOST_LOCK_LEN 65 /* tag+kind+ino+gen+dom+type+range+owner; sim pack_lock */
+#define HOST_LOCK_LEN 65 /* current internal/WAIT record */
+#define HOST_LOCK_IDENT_LEN 81 /* distinct identified kinds, full sequence/ack */
 
 struct host_inbox_item {
     uint8_t *buf;
@@ -3113,8 +3114,9 @@ static int apply_lock_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     const uint8_t *p;
     int rc = EFS_ERR_PROTO;
 
-    if (clen < HOST_LOCK_LEN)
-        return EFS_ERR_UNSUPPORTED;
+    int identified=clen>=2 && (cmd[1]==EFS_MD_LOCK_IDENT_GRANT ||
+        cmd[1]==EFS_MD_LOCK_IDENT_RELEASE || cmd[1]==EFS_MD_LOCK_IDENT_REFUSAL);
+    if(clen!=(identified?HOST_LOCK_IDENT_LEN:HOST_LOCK_LEN))return EFS_ERR_UNSUPPORTED;
     memset(&r, 0, sizeof(r));
     r.ino = rd64be(cmd + 2);
     r.generation = rd64be(cmd + 10);
@@ -3127,12 +3129,20 @@ static int apply_lock_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     p = cmd + 45;
     memcpy(r.owner.uuid, p, EFS_OPID_UUID_LEN);
     r.owner.epoch = rd32be(p + EFS_OPID_UUID_LEN);
-    if (cmd[1] == EFS_MD_LOCK_GRANT)
+    if(identified) {
+        memcpy(r.request.id.client_uuid,r.owner.uuid,16);r.request.id.session_epoch=r.owner.epoch;
+        r.request.id.seq=rd64be(cmd+65);r.request.ack=rd64be(cmd+73);
+        if(!efs_opid_req_valid(&r.request) || !r.owner.epoch || r.request.ack>=r.request.id.seq)
+            return EFS_ERR_UNSUPPORTED;
+    }
+    if (cmd[1] == EFS_MD_LOCK_GRANT || cmd[1]==EFS_MD_LOCK_IDENT_GRANT)
         rc = efs_lock_grant(h->kv, &r);
-    else if (cmd[1] == EFS_MD_LOCK_RELEASE)
+    else if (cmd[1] == EFS_MD_LOCK_RELEASE || cmd[1]==EFS_MD_LOCK_IDENT_RELEASE)
         rc = efs_lock_release(h->kv, &r);
+    else if(cmd[1]==EFS_MD_LOCK_IDENT_REFUSAL)
+        rc=efs_lock_refuse(h->kv,&r);
     else
-        return EFS_OK;
+        return EFS_ERR_UNSUPPORTED;
     if(rc!=EFS_OK)return rc; /* business verdict is audible; storage retries */
     APPLY_LOG("raft-host: applied lock index=%llu ino=%llu kind=%u\n",
             (unsigned long long)index, (unsigned long long)r.ino,
@@ -4470,6 +4480,11 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
 
     if(cmd[0]==EFS_MD_CMD_APPEND_CATCHUP)
         return apply_append_catchup_cmd(h,cmd,clen,group);
+    if(cmd[0]==EFS_MD_CMD_LOCK && clen>=2 &&
+       (cmd[1]==EFS_MD_LOCK_IDENT_GRANT || cmd[1]==EFS_MD_LOCK_IDENT_RELEASE || cmd[1]==EFS_MD_LOCK_IDENT_REFUSAL)) {
+        if(clen!=HOST_LOCK_IDENT_LEN)return EFS_ERR_UNSUPPORTED;
+        if(group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+2))))return EFS_ERR_INVAL;
+    }
     if(cmd[0]==EFS_MD_CMD_SESSION && clen>=2 && cmd[1]==EFS_MD_SESS_HOLD) {
         if(clen!=EFS_MD_SESS_HOLD_LEN)return EFS_ERR_UNSUPPORTED;
         if(group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+22))))return EFS_ERR_INVAL;
@@ -6142,11 +6157,11 @@ static void host_fwd_hold(struct efs_raft_host *h, efs_ino_t ino, uint32_t flags
 static void host_fwd_flock(struct efs_raft_host *h, efs_ino_t ino, uint32_t op,
                            uint64_t owner, uint64_t start, uint64_t end,
                            const uint8_t *sess_uuid, uint32_t sess_epoch,
-                           struct efs_msg_inode_reply *out,
+                           const struct efs_opid_req *q, struct efs_msg_inode_reply *out,
                            const uint8_t *groups, int ng)
 {
     uint8_t buf[sizeof(struct efs_msg_inode_flock) + EFS_FLOCK_RANGE_LEN +
-                EFS_SESS_WIRE_LEN];
+                EFS_OPID_WIRE_LEN];
     struct efs_msg_inode_flock *req = (struct efs_msg_inode_flock *)buf;
     uint32_t slen;
 
@@ -6157,7 +6172,9 @@ static void host_fwd_flock(struct efs_raft_host *h, efs_ino_t ino, uint32_t op,
     memcpy(buf + sizeof(*req), &start, 8);
     memcpy(buf + sizeof(*req) + 8, &end, 8);
     slen = sizeof(*req) + EFS_FLOCK_RANGE_LEN;
-    if (sess_uuid) {
+    if(q) {
+        efs_opid_req_pack(q,buf+slen);slen+=EFS_OPID_WIRE_LEN;
+    } else if (sess_uuid) {
         memcpy(buf + slen, sess_uuid, EFS_OPID_UUID_LEN);
         memcpy(buf + slen + EFS_OPID_UUID_LEN, &sess_epoch, 4);
         slen += EFS_SESS_WIRE_LEN;
@@ -6675,6 +6692,17 @@ static int pack_lock_cmd(uint8_t *out, uint32_t *len, uint8_t kind,
     memcpy(p, r->owner.uuid, EFS_OPID_UUID_LEN);
     wr32be(p + EFS_OPID_UUID_LEN, r->owner.epoch);
     *len = HOST_LOCK_LEN;
+    if(r->request.id.seq) {
+        if(!efs_opid_req_valid(&r->request) || !r->request.id.session_epoch ||
+           r->request.ack>=r->request.id.seq ||
+           r->request.id.session_epoch!=r->owner.epoch ||
+           memcmp(r->request.id.client_uuid,r->owner.uuid,16))return EFS_ERR_INVAL;
+        if(kind==EFS_MD_LOCK_GRANT)out[1]=EFS_MD_LOCK_IDENT_GRANT;
+        else if(kind==EFS_MD_LOCK_RELEASE)out[1]=EFS_MD_LOCK_IDENT_RELEASE;
+        else if(kind!=EFS_MD_LOCK_IDENT_REFUSAL)return EFS_ERR_INVAL;
+        wr64be(out+65,r->request.id.seq);wr64be(out+73,r->request.ack);
+        *len=HOST_LOCK_IDENT_LEN;
+    }
     return EFS_OK;
 }
 
@@ -17380,7 +17408,7 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
                           const struct efs_lock_req *req, int *hint)
 {
     struct host_lock_wait w;
-    uint8_t cmd[HOST_LOCK_LEN];
+    uint8_t cmd[HOST_LOCK_IDENT_LEN];
     uint32_t clen = 0;
     int rc, blk, head;
 
@@ -17506,13 +17534,13 @@ static void host_lock_wait_drop_session(struct efs_raft_host *h,
 void server_raft_host_flock(efs_ino_t ino, uint32_t op, uint64_t owner,
                             uint64_t start, uint64_t end,
                             const uint8_t *sess_uuid, uint32_t sess_epoch,
-                            struct efs_msg_inode_reply *out)
+                            const struct efs_opid_req *q, struct efs_msg_inode_reply *out)
 {
     struct efs_raft_host *h = g_host;
     struct efs_meta_row row;
     struct efs_lock_req req;
     struct efs_lock_req hit;
-    uint8_t cmd[HOST_LOCK_LEN];
+    uint8_t cmd[HOST_LOCK_IDENT_LEN];
     uint32_t clen = 0;
     uint8_t ig;
     uint8_t kind;
@@ -17576,42 +17604,64 @@ void server_raft_host_flock(efs_ino_t ino, uint32_t op, uint64_t owner,
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
+    if(!is_getlk && !(op&EFS_FLOCK_WAIT) &&
+       (!q || !efs_opid_req_valid(q) || !q->id.session_epoch || q->ack>=q->id.seq)) {
+        set_inode_rc(out,EFS_ERR_UNREGISTERED,-1);return;
+    }
     ig = efs_raft_shard_group(efs_kv_inode_shard(ino));
     if (!host_hosts(h, ig)) {
         host_fwd_flock(h, ino, op, owner, start, end, sess_uuid, sess_epoch,
-                       out, &ig, 1);
+                       q, out, &ig, 1);
         return;
     }
     rc = host_read_index(h, ig, &hint);
     if (rc == EFS_ERR_NOT_PRIMARY) {
         host_fwd_flock(h, ino, op, owner, start, end, sess_uuid, sess_epoch,
-                       out, &ig, 1);
+                       q, out, &ig, 1);
         return;
     }
-    if (rc == EFS_OK)
-        rc = efs_meta_apply_get_inode(h->kv, ino, &row);
     if (rc == EFS_OK && !is_getlk)
         rc = host_sess_gate(h, ino, sess_uuid, sess_epoch);
+    if(rc==EFS_OK && q) {
+        struct efs_opid_reply receipt;
+        int known=efs_meta_apply_opid_probe(h->kv,efs_kv_inode_shard(ino),&q->id,&receipt);
+        if(known) {
+            rc=known<0?known:receipt.rc;set_inode_rc(out,rc,hint);
+            if(rc==EFS_ERR_AGAIN)out->status=EFS_INODE_RPC_LOCKED;
+            else if(rc==EFS_ERR_NOLCK)out->status=EFS_INODE_RPC_LOCK_LIMIT;
+            return;
+        }
+    }
+    int row_found=0;memset(&row,0,sizeof(row));
+    if(rc==EFS_OK) {
+        rc=efs_meta_apply_get_inode(h->kv,ino,&row);row_found=rc==EFS_OK;
+        if(q && rc==EFS_ERR_NOT_FOUND)rc=EFS_OK; /* record refusal in apply */
+    }
     if (rc == EFS_OK) {
         fill_flock_req(&req, ino, row.generation, ltype, owner, domain,
                        start, end, sess_uuid, sess_epoch);
+        if(q)req.request=*q;
         if (is_getlk) {
             memset(&hit, 0, sizeof(hit));
             rc = efs_lock_getlk(h->kv, &req, &hit);
-        } else if (kind == EFS_MD_LOCK_GRANT) {
+        } else if (kind == EFS_MD_LOCK_GRANT && row_found) {
             blk = efs_lock_blocked(h->kv, &req, NULL);
-            if (blk < 0)
-                rc = blk;
-            else if (blk)
-                rc = EFS_ERR_AGAIN;
+            if (blk < 0) {
+                if(!q || (blk!=EFS_ERR_STALE && blk!=EFS_ERR_NOT_FOUND && blk!=EFS_ERR_NOLCK))rc=blk;
+            } else if (blk) {
+                if(q)kind=EFS_MD_LOCK_IDENT_REFUSAL;
+                else rc=EFS_ERR_AGAIN;
+            }
             else {
                 /* A queued waiter blocks a later conflicting grant
                  * (no barging), whether or not the new request waits. */
                 pthread_mutex_lock(&h->wait_mu);
                 blk = lock_wait_queued_locked(h, &req);
                 pthread_mutex_unlock(&h->wait_mu);
-                if (blk)
-                    rc = EFS_ERR_AGAIN;
+                if (blk) {
+                    if(q)kind=EFS_MD_LOCK_IDENT_REFUSAL;
+                    else rc=EFS_ERR_AGAIN;
+                }
             }
         }
     }
@@ -17620,7 +17670,7 @@ void server_raft_host_flock(efs_ino_t ino, uint32_t op, uint64_t owner,
             rc = pack_lock_cmd(cmd, &clen, kind, &req);
         if (rc == EFS_OK)
             rc = host_propose_wait(h, ig, cmd, clen, &hint);
-        if (rc == EFS_OK && kind == EFS_MD_LOCK_GRANT) {
+        if (rc == EFS_OK && kind == EFS_MD_LOCK_GRANT && !q) {
             blk = efs_lock_blocked(h->kv, &req, NULL);
             if (blk < 0)
                 rc = blk;

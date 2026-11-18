@@ -1205,34 +1205,21 @@ void server_handle_conn(struct efs_conn *conn)
                 } else if (type == EFS_MSG_INODE_FLOCK &&
                            payload_len >= sizeof(struct efs_msg_inode_flock)) {
                     struct efs_msg_inode_flock *req = payload;
-                    uint64_t lstart = 0, lend = ~(uint64_t)0;
-                    const uint8_t *su = NULL;
-                    uint32_t se = 0;
-                    uint32_t extra;
-
-                    rtype = EFS_MSG_INODE_FLOCK_REPLY;
-                    extra = payload_len - (uint32_t)sizeof(*req);
-                    if (extra == EFS_FLOCK_RANGE_LEN ||
-                        extra == EFS_FLOCK_RANGE_LEN + EFS_SESS_WIRE_LEN) {
-                        memcpy(&lstart, (uint8_t *)req + sizeof(*req), 8);
-                        memcpy(&lend, (uint8_t *)req + sizeof(*req) + 8, 8);
-                    }
-                    if (extra == EFS_SESS_WIRE_LEN) {
-                        su = (const uint8_t *)req + sizeof(*req);
-                        memcpy(&se, su + 16, 4);
-                    } else if (extra == EFS_FLOCK_RANGE_LEN + EFS_SESS_WIRE_LEN) {
-                        su = (const uint8_t *)req + sizeof(*req) +
-                             EFS_FLOCK_RANGE_LEN;
-                        memcpy(&se, su + 16, 4);
-                    }
-                    if (extra == 0 || extra == EFS_FLOCK_RANGE_LEN ||
-                        extra == EFS_SESS_WIRE_LEN ||
-                        extra == EFS_FLOCK_RANGE_LEN + EFS_SESS_WIRE_LEN) {
-                        server_raft_host_flock(req->ino, req->op, req->owner,
-                                               lstart, lend, su, se, &r);
-                    } else {
-                        r.status = EFS_INODE_RPC_INVAL;
-                    }
+                    uint64_t lstart=0,lend=0;
+                    struct efs_opid_req q={0};const struct efs_opid_req *identified=NULL;
+                    const uint8_t *su=NULL;uint32_t se=0;
+                    uint32_t suffix=(req->op&(EFS_FLOCK_GETLK|EFS_FLOCK_WAIT))?
+                        EFS_SESS_WIRE_LEN:EFS_OPID_WIRE_LEN;
+                    rtype=EFS_MSG_INODE_FLOCK_REPLY;
+                    if(payload_len==sizeof(*req)+EFS_FLOCK_RANGE_LEN+suffix) {
+                        const uint8_t *body=(const uint8_t*)req+sizeof(*req);
+                        memcpy(&lstart,body,8);memcpy(&lend,body+8,8);
+                        su=body+EFS_FLOCK_RANGE_LEN;
+                        memcpy(&se,su+16,4);
+                        if(suffix==EFS_OPID_WIRE_LEN){efs_opid_req_unpack(&q,su);identified=&q;}
+                        server_raft_host_flock(req->ino,req->op,req->owner,lstart,lend,
+                                               su,se,identified,&r);
+                    } else r.status=EFS_INODE_RPC_INVAL;
                 } else {
                     r.status = EFS_INODE_RPC_INVAL;
                     rtype = (type == EFS_MSG_INODE_LOOKUP)
