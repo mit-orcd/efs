@@ -433,6 +433,7 @@ test-wb-runtime:
 	python3 tests/test_inode_writer_view_budget.py
 	python3 tests/test_readdir_reply_boundary.py
 	python3 tests/test_u4_readdir_retry.py
+	python3 tests/test_u4_setattr_receipt.py
 	python3 tests/test_report_frame_boundary.py
 	python3 tests/test_pub_units.py
 	python3 tests/test_report_forward.py

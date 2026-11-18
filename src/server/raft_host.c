@@ -23001,6 +23001,7 @@ void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
     sa.uid = uid;
     sa.gid = gid;
     sa.expect_gen = 0;
+    sa.request = *q;
     rc = pack_setattr_cmd(cmd, &clen, ino, now_ns(), &sa, &q->id);
     if (rc != EFS_OK) {
         set_inode_rc(out, rc, -1);
@@ -23009,12 +23010,43 @@ void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
     g = efs_raft_shard_group(efs_kv_inode_shard(ino));
     rc = host_read_index(h, g, &hint);
     if (rc == EFS_OK)
-        rc = efs_meta_apply_get_inode(h->kv, ino, &row);
-    if (rc == EFS_OK)
         rc = host_sess_gate(h, ino, q->id.client_uuid, q->id.session_epoch);
+    if (rc == EFS_OK) {
+        struct efs_opid_reply receipt;
+        int known = host_opid_replay(h, efs_kv_inode_shard(ino), q, &receipt);
+        if (known < 0) rc = known;
+        else if (known) {
+            if (receipt.rc != EFS_OK) {
+                set_inode_rc(out, receipt.rc, hint);
+                return;
+            }
+            /* Preserve the operation's success if a later unlink removed
+             * the inode; otherwise return its current authoritative attrs. */
+            int present = efs_meta_apply_get_inode(h->kv, ino, &row);
+            if (present == EFS_ERR_NOT_FOUND) {
+                set_inode_rc(out, EFS_OK, hint);
+                out->inode.ino = ino;
+                return;
+            }
+            if (present != EFS_OK) {
+                set_inode_rc(out, present, hint);
+                return;
+            }
+            goto collect_setattr;
+        }
+    }
+    int row_found = 0;
+    if (rc == EFS_OK) {
+        rc = efs_meta_apply_get_inode(h->kv, ino, &row);
+        row_found = rc == EFS_OK;
+        /* Absence is a stable business result only after replicated apply
+         * records it. Otherwise a delayed same-id copy could mutate a row
+         * created after this handler returned NOT_FOUND. */
+        if (rc == EFS_ERR_NOT_FOUND) rc = EFS_OK;
+    }
     /* A lane on the other group: do the setattr on a dual host, before
      * this one commits it and then fails the post-commit lane read. */
-    if (rc == EFS_OK && !host_row_lanes_hosted(h, ino, &row)) {
+    if (rc == EFS_OK && row_found && !host_row_lanes_hosted(h, ino, &row)) {
         uint8_t need[2];
 
         host_need_both(need);
@@ -23026,6 +23058,7 @@ void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
         rc = host_propose(h, g, cmd, clen, &idx, &term, &hint);
     if (rc == EFS_OK)
         rc = host_wait_settled(h, g, idx, term, &hint);
+collect_setattr:
     if (rc == EFS_OK)
         rc = host_read_inode_lanes_covered(h, ino, &hint, (uint8_t)(1u << g));
     if (rc == EFS_OK)

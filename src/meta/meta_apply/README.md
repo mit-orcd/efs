@@ -190,3 +190,5 @@ and `test_meta_cmd_namespace.py` (command tags).
 ## Open findings
 
 - None owned here; see [`../README.md`](../README.md) for the `meta/` rows.
+
+**K114 U4 mode/owner receipts.** `efs_meta_apply_setattr` probes the request on the inode shard before reading the inode, then writes its reply and inode update in one batch. Missing-inode and generation-mismatch results are also receipts. Unlike unprotected internal work, a client request cannot mutate with a full receipt window: it returns BUSY. The shared SETATTR command carries sequence and ack and refuses old/invalid lengths. Reply-wait cut eligibility is unchanged pending live qualification. `python3 tests/test_u4_setattr_receipt.py` executes apply, host dispatch/handler and codec with real opid/window and memory KV, controlled session/intent/inode-codec seams; its byte-restart test is not a durable LSM crash test.

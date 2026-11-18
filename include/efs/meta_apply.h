@@ -822,6 +822,9 @@ int efs_meta_apply_rmdir(struct efs_kv *kv, efs_ino_t parent, const char *name,
 #define EFS_META_SET_GID  0x4u
 
 struct efs_meta_setattr {
+    /* Zero only for trusted internal apply. Client commands must carry the
+     * complete request; effect and receipt share one atomic batch. */
+    struct efs_opid_req request;
     uint32_t mask;
     uint32_t mode;
     uint32_t uid;
