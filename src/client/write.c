@@ -29,6 +29,84 @@
 #include <pthread.h>
 #include <sys/stat.h>
 
+/* U1 deterministic mounted schedule. Fault builds only; no wait under a
+ * cache/table mutex. A one-shot file names "phase ci fifo". The controller
+ * writes one byte to release; poll shares the caller's existing deadline. */
+#if EFS_FAULTS
+static int u1_fault_hold(const char *phase, efs_ino_t ino, uint32_t ci)
+{
+    const char *path = getenv("EFS_FAULT_U1_HOLD");
+    char selected[32], fifo[512], ready[544];
+    unsigned target;
+    FILE *f = path ? fopen(path, "r") : NULL;
+    if (!f)
+        return EFS_OK;
+    int match = fscanf(f, "%31s %u %511s", selected, &target, fifo) == 3;
+    fclose(f);
+    if (!match || strcmp(selected, phase) || target != ci || unlink(path))
+        return EFS_OK;
+    int fd = open(fifo, O_RDWR | O_NONBLOCK);
+    if (fd < 0)
+        return EFS_ERR_IO;
+    if (snprintf(ready, sizeof(ready), "%s.ready", fifo) >= (int)sizeof(ready)) {
+        close(fd);
+        return EFS_ERR_INVAL;
+    }
+    int mark = open(ready, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    if (mark < 0) {
+        close(fd);
+        return EFS_ERR_IO;
+    }
+    close(mark);
+    fprintf(stderr, "u1-held phase=%s ino=%llu ci=%u\n", phase,
+            (unsigned long long)ino, ci);
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    uint64_t end = (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000 + 8000;
+    uint64_t outer = efs_client_rpc_deadline_ms();
+    if (outer && outer < end)
+        end = outer;
+    int rc = EFS_ERR_BUSY;
+    for (;;) {
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        uint64_t ms = (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+        if (ms >= end)
+            break;
+        struct pollfd pfd = { fd, POLLIN, 0 };
+        int n = poll(&pfd, 1, (int)(end - ms));
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        char byte;
+        if (read(fd, &byte, 1) == 1) {
+            rc = EFS_OK;
+            break;
+        }
+    }
+    close(fd);
+    fprintf(stderr, "u1-released phase=%s ino=%llu ci=%u rc=%d\n", phase,
+            (unsigned long long)ino, ci, rc);
+    return rc;
+}
+
+static int u1_fault_patch_refused(efs_ino_t ino, uint32_t ci)
+{
+    const char *path = getenv("EFS_FAULT_U1_PATCH_REFUSE");
+    unsigned target;
+    FILE *f = path ? fopen(path, "r") : NULL;
+    if (!f)
+        return 0;
+    int match = fscanf(f, "%u", &target) == 1;
+    fclose(f);
+    if (!match || target != ci || unlink(path))
+        return 0;
+    fprintf(stderr, "u1-patch-refused ino=%llu ci=%u\n",
+            (unsigned long long)ino, ci);
+    return 1;
+}
+#endif
+
 /* D27 registry. Cache shard locks may take this mutex; never the reverse.
  * Nodes survive description close while a stalled record still owns bytes. */
 #define WB_ERROR_BUCKETS 256
@@ -6404,6 +6482,10 @@ static int dcache_try_patch_run(efs_ino_t ino, uint64_t offset, uint32_t len,
         if ((uint64_t)n > remaining)
             n = (uint32_t)remaining;
         int rc;
+#if EFS_FAULTS
+        if (u1_fault_patch_refused(ino, ci))
+            return -1;
+#endif
         if (off == 0 && n == cs)
             rc = dcache_store_full_chunk(ino, ci, p, cs);
         else if (dcache_patch(ino, ci, off, p, n) == 0)
@@ -7221,6 +7303,22 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
      * (span_of returns 0, or dcache_full_overwrite) replaces the chain. */
     if (!dcache_full_overwrite(have_base, bg, nrange) && doff && dlen)
         span_of(ino, ci, bg, nrange, roff, rlen, len, doff, dlen);
+#if EFS_FAULTS
+    int held = u1_fault_hold("detached", ino, ci);
+    if (held != EFS_OK) {
+        pthread_mutex_lock(mu);
+        e = dcache_find(s, ino, ci);
+        if (e && e->data && !e->dirty) {
+            dcache_set_dirty(e, s);
+            dcache_note_dirty_bytes((int64_t)len);
+        }
+        pthread_mutex_unlock(mu);
+        efs_buf_free(copy, len);
+        *copy_out = NULL;
+        put_win_close(ino);
+        return held;
+    }
+#endif
     return 1;
 }
 
