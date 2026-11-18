@@ -83,12 +83,17 @@ static void dcache_set_dirty(struct dcache_ent *e,uint32_t s) { (void)s;e->dirty
 static void dcache_note_dirty_bytes(int64_t n) { dirty_bytes+=n; }
 static void dcache_pin_add(struct dcache_ent *e) { e->pin_held=1; }
 static void dcache_pin_release(struct dcache_ent *e) { e->pin_held=0; }
+static void dcache_snapshot_done_locked(struct dcache_ent *e) { if(e && e->snapshots)--e->snapshots; }
+static void dcache_snapshot_done(efs_ino_t ino,uint32_t ci) { dcache_snapshot_done_locked(dcache_find(0,ino,ci)); }
+static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int mode);
+
 static void dcache_install_image(struct dcache_ent *e,uint8_t *b,uint32_t n,uint64_t q) { (void)q;memcpy(e->data,b,n); }
 static int dcache_chain_has(uint32_t s,const struct dcache_ent *e) { (void)s;return e==&g_dcache.e[0]; }
 int efs_client_rpc_getattr(uint32_t ex,efs_ino_t ino,struct efs_inode *out) {
     (void)ex;(void)ino;(void)out;retire_checks++;return gone?EFS_ERR_NOT_FOUND:EFS_OK;
 }
 void efs_dcache_drop(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci;drops++;g_dcache.e[0].dirty=0; }
+static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int mode) { (void)mode;efs_dcache_drop(ino,ci); }
 int efs_wb_inode_stalled(efs_ino_t ino) { (void)ino;return wb_errors!=0; }
 static int wb_error_record_add(efs_ino_t ino) { (void)ino;wb_errors++;return 0; }
 void *efs_buf_alloc(uint32_t n) { return ++allocs==alloc_fail_at?NULL:malloc(n); }
@@ -144,6 +149,7 @@ static void check(const char *what) {
         exit(1);
     }
     assert(efs_dcache_put_win_wait(1)==0);
+    assert(!g_dcache.e[0].snapshots);
     opens=closes=0;
 }
 static void pipe_one(int rc0) { /* steal, queue, drain */

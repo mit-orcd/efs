@@ -64,7 +64,7 @@ static uint64_t dirty_bytes;
 static void dcache_ensure(void) {}
 static void dcache_pin_add(struct dcache_ent *e) { e->pin_held=1; }
 static void wb_error_record_resolve(efs_ino_t ino) { (void)ino; }
-static void dcache_pin_release(struct dcache_ent *e) { e->pin_held=0; }
+static void dcache_pin_release(struct dcache_ent *e) { if(!e->snapshots)e->pin_held=0; }
 static void dcache_dirty_unlink(struct dcache_ent *e, uint32_t s) { (void)s; e->on_dirty=0; }
 static void dcache_dirty_link(struct dcache_ent *e, uint32_t s) { (void)s; e->on_dirty=1; }
 
@@ -80,7 +80,7 @@ source += '\n'+function(w,'dcache_set_dirty')
 ticket_source=(root/'src/meta/put_ticket.c').read_text()
 for name in ['wr32','wr64','ticket_shard','ticket_key','efs_put_ticket_encode','efs_put_ticket_from_pub']:
     source+='\n'+function(ticket_source,name)
-for name in ['dcache_slot','dcache_mu','dcache_find','dcache_find_meta','dcache_metadata_idle','dcache_chain_reuse','dcache_keep_on_drop','efs_dcache_bind_writer','dcache_typed_admission_idle','efs_dcache_write_lane','dcache_snapshot_lane','efs_dcache_snapshot_lane','efs_dcache_snapshot_publication','efs_dcache_begin_publication','efs_dcache_finish_publication','efs_dcache_publication_report','efs_dcache_complete_publication','efs_dcache_publication_request_ticketed','efs_dcache_publication_request','efs_dcache_consume_publication','efs_dcache_publication_result','dcache_take']:
+for name in ['dcache_slot','dcache_mu','dcache_find','dcache_find_meta','dcache_snapshot_done_locked','dcache_snapshot_done','dcache_metadata_idle','dcache_chain_reuse','dcache_keep_on_drop','efs_dcache_bind_writer','dcache_typed_admission_idle','efs_dcache_write_lane','dcache_snapshot_lane','efs_dcache_snapshot_lane','efs_dcache_snapshot_publication','efs_dcache_begin_publication','efs_dcache_finish_publication','efs_dcache_publication_report','efs_dcache_complete_publication','efs_dcache_publication_request_ticketed','efs_dcache_publication_request','efs_dcache_consume_publication','efs_dcache_publication_result','dcache_take']:
     source += '\n'+function(w,name)
 source += '\n'+function(w,'efs_dcache_trim_metadata')
 source += '\n'+block(w, 'struct dcache_init {')

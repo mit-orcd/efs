@@ -126,14 +126,6 @@ static uint32_t data_chunk_size(void)
 {
     return efs_client_chunk_size();
 }
-static uint32_t data_frag_size(void)
-{
-    return efs_client_frag_size();
-}
-static void frag_ptrs(uint8_t *buf, uint32_t frag_len, uint8_t *frags[EFS_NUM_FRAGMENTS])
-{
-    efs_client_frag_ptrs(buf,frag_len,frags);
-}
 
 static pthread_mutex_t g_wb_error_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct wb_inode_error *g_wb_errors[WB_ERROR_BUCKETS];
@@ -4453,78 +4445,6 @@ int efs_client_put_fragments_parallel(efs_ino_t ino, uint32_t chunk_index,
     return rc;
 }
 
-/* Assemble one chunk buffer for a write spanning [wr_start, wr_end).
- * Sets *from_zero_out when the chunk was built from a zero base (new or full
- * overwrite), which lets callers skip Blake3 of known-zero halves.
- * Returns EFS_OK on success; a read-modify-write fetch failure is propagated
- * (never silently zero over live data). */
-static int assemble_write_chunk(efs_ino_t ino, uint64_t old_size,
-                                uint64_t offset, const char *buf,
-                                uint64_t chunk_start, uint64_t wr_start,
-                                uint64_t wr_end, uint32_t chunk_size,
-                                uint8_t *chunk, int *from_zero_out)
-{
-    int covers_full = (wr_start == chunk_start &&
-                       wr_end == chunk_start + chunk_size);
-    size_t off_in_chunk = (size_t)(wr_start - chunk_start);
-    size_t wr_len = (size_t)(wr_end - wr_start);
-    size_t src_off = (size_t)(wr_start - offset);
-
-    if (covers_full) {
-        /* Full overwrite: copy user bytes only — no memset+memcpy. */
-        memcpy(chunk, buf + src_off, chunk_size);
-        *from_zero_out = efs_bytes_are_zero(chunk, chunk_size);
-        efs_rdcache_invalidate(ino, (uint32_t)(chunk_start / chunk_size));
-        return EFS_OK;
-    }
-
-    if (chunk_start >= old_size) {
-        *from_zero_out = 1;
-        /* Zero only the unwritten regions. */
-        if (off_in_chunk > 0)
-            memset(chunk, 0, off_in_chunk);
-        if (off_in_chunk + wr_len < chunk_size)
-            memset(chunk + off_in_chunk + wr_len, 0,
-                   chunk_size - off_in_chunk - wr_len);
-    } else {
-        *from_zero_out = 0;
-        size_t existing = (size_t)(old_size - chunk_start);
-        if (existing > chunk_size)
-            existing = chunk_size;
-        uint32_t ci = (uint32_t)(chunk_start / chunk_size);
-        /* Do not use rdcache as the RMW base. A prior sub-chunk read
-         * caches the full 128 KiB (new 4k + zeros). The next 4k write
-         * then PUTs that stale chunk and drops every later 4k in it. */
-        if (efs_dcache_get(ino, ci, chunk, chunk_size) != 0) {
-            int rrc = efs_client_fetch_published_chunk(ino, ci, chunk,
-                                                       chunk_size);
-            if (rrc != EFS_OK)
-                rrc = efs_client_fetch_published_chunk(ino, ci, chunk,
-                                                       chunk_size);
-            if (rrc != EFS_OK) {
-                struct efs_chunk_entry ce;
-                if (export_chunk_copy(ino, ci, &ce) != 0) {
-                    *from_zero_out = 1;
-                    if (off_in_chunk > 0)
-                        memset(chunk, 0, off_in_chunk);
-                    if (off_in_chunk + wr_len < chunk_size)
-                        memset(chunk + off_in_chunk + wr_len, 0,
-                               chunk_size - off_in_chunk - wr_len);
-                } else {
-                    return rrc;
-                }
-            } else if (existing < chunk_size) {
-                memset(chunk + existing, 0, chunk_size - existing);
-            }
-        }
-    }
-
-    memcpy(chunk + off_in_chunk, buf + src_off, wr_len);
-    /* Dirty dcache is the source of truth for partials; skip a second 128 KiB
-     * rdcache copy on every RMW. */
-    return EFS_OK;
-}
-
 /* Hash fragments; when from_zero and a half was not written, reuse the cached
  * zero-fragment digest and skip hashing the identical parity copy. */
 static void hash_write_fragments(const uint8_t *fragments[EFS_NUM_FRAGMENTS],
@@ -4584,7 +4504,6 @@ struct put_batch {
 struct chunk_put_job {
     efs_ino_t ino;
     uint32_t ci;
-    uint64_t old_size;
     uint64_t deadline;
     uint64_t offset;
     const char *buf;
@@ -4666,6 +4585,7 @@ struct dcache_ent {
     uint64_t committed_object;
     uint64_t committed_seq; /* local PUT snapshot whose REPORT was accepted */
     uint64_t snap_seq;
+    uint32_t snapshots; /* detached copies keep the order watermark alive through ACK */
     uint64_t object_seq;
     uint64_t object_span_base_gen;
     /* snap_seq of the image currently installed in e->data by a completed
@@ -4721,6 +4641,8 @@ struct dcache_ent {
 _Static_assert(sizeof(struct dcache_ent) <= EFS_DCACHE_ENTRY_BUDGET,
                "update request metadata reservation for enlarged dcache entries");
 
+static uint32_t dcache_slot(efs_ino_t ino, uint32_t ci);
+static pthread_mutex_t *dcache_mu(uint32_t slot);
 static struct dcache_ent *dcache_find(uint32_t s, efs_ino_t ino, uint32_t ci);
 static struct dcache_ent *dcache_find_meta(uint32_t s, efs_ino_t ino, uint32_t ci);
 
@@ -4876,7 +4798,7 @@ static void dcache_pin_add(struct dcache_ent *e)
 /* Caller holds the slot's dcache_mu; takes pin_mu internally. */
 static void dcache_pin_release(struct dcache_ent *e)
 {
-    if (!e->pin_held || e->stalled)
+    if (!e->pin_held || e->stalled || e->snapshots)
         return;
     e->pin_held = 0;
     pthread_mutex_lock(&g_dcache_pin_mu);
@@ -4916,6 +4838,39 @@ static void dcache_pin_release(struct dcache_ent *e)
     }
 out:
     pthread_mutex_unlock(&g_dcache_pin_mu);
+}
+
+/* Caller holds the cache mutex. A newer ACK may already have freed its body,
+ * but its sequence cannot be evicted while an older copy can still land. */
+static void dcache_snapshot_done_locked(struct dcache_ent *e)
+{
+    if (!e || !e->snapshots)
+        return;
+    --e->snapshots;
+    if (!e->dirty && e->object_gen &&
+        e->committed_object == e->object_gen &&
+        e->committed_seq == e->object_seq)
+        dcache_pin_release(e);
+}
+
+static void dcache_snapshot_done(efs_ino_t ino, uint32_t ci)
+{
+    uint32_t s = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(s));
+    dcache_snapshot_done_locked(dcache_find_meta(s, ino, ci));
+    pthread_mutex_unlock(dcache_mu(s));
+}
+
+/* May be called with the export/table lock held (the report path already
+ * follows table -> cache). No I/O and no cache mutex held by the caller. */
+static int dcache_snapshot_superseded(efs_ino_t ino, uint32_t ci, uint64_t seq)
+{
+    uint32_t s = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+    int newer = seq && e && e->snap_seq > seq;
+    pthread_mutex_unlock(dcache_mu(s));
+    return newer;
 }
 
 /* Evictor query: 1 if any dcache slot pins this ino. */
@@ -5215,6 +5170,12 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
         }
         efs_client_lock_dir(ino);
         pthread_mutex_lock(&g_client.idx_mu);
+        if (dcache_snapshot_superseded(ino, ci, snap_seq)) {
+            pthread_mutex_unlock(&g_client.idx_mu);
+            efs_client_unlock_dir(ino);
+            efs_client_put_release(ticket.id.seq, 0);
+            return EFS_OK; /* newer retained owner carries these bytes */
+        }
         if (span) {
             struct efs_chunk_delta d;
             efs_node_id_t znodes[EFS_NUM_FRAGMENTS];
@@ -5348,7 +5309,7 @@ static struct dcache_ent *dcache_find(uint32_t s, efs_ino_t ino, uint32_t ci)
  * the slot's dcache_mu; unlocked work re-finds by identity and sequence. */
 static int dcache_metadata_idle(const struct dcache_ent *e)
 {
-    return !efs_writer_state_owned(e->writer) && !e->stalled && !e->dirty && !e->data && !e->pin_held && !e->on_dirty &&
+    return !efs_writer_state_owned(e->writer) && !e->stalled && !e->snapshots && !e->dirty && !e->data && !e->pin_held && !e->on_dirty &&
             !e->reclaim_claimed && !e->present_extra && (!e->ino || !e->object_gen ||
              (e->committed_object == e->object_gen &&
               e->committed_seq == e->object_seq));
@@ -5718,7 +5679,7 @@ int efs_dcache_retire_clipped(efs_ino_t ino, uint64_t generation, uint32_t ci,
  * the next reservation), so "shrink" fires on our own echo. */
 static int dcache_keep_on_drop(const struct dcache_ent *e)
 {
-    if (efs_writer_state_owned(e->writer) || e->dirty || e->stalled)
+    if (efs_writer_state_owned(e->writer) || e->dirty || e->stalled || e->snapshots)
         return 1;
     return e->pin_held || (e->object_gen &&
                           (e->committed_object != e->object_gen ||
@@ -6080,7 +6041,8 @@ static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
     pthread_mutex_lock(mu);
     struct dcache_ent *head = &g_dcache.e[s];
     if (head->ino == ino && head->ci == ci) {
-        if (efs_writer_state_owned(head->writer) || head->stalled || (skip_dirty && dcache_keep_on_drop(head))) {
+        if (efs_writer_state_owned(head->writer) || head->stalled ||
+            (skip_dirty >= 0 && head->snapshots) || (skip_dirty > 0 && dcache_keep_on_drop(head))) {
             DTRACE(head, "drop-KEEP unreported");
             pthread_mutex_unlock(mu);
             return;
@@ -6092,6 +6054,8 @@ static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
             extra = 1;
             head->present_extra = 0;
         }
+        if (skip_dirty < 0)
+            head->snapshots = 0; /* confirmed removed inode: no copy may publish */
         dcache_pin_release(head);
         dcache_dirty_unlink(head, s);
         efs_writer_state_free(head->writer);
@@ -6120,7 +6084,8 @@ static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
     struct dcache_ent *prev = head;
     for (struct dcache_ent *e = head->next; e; prev = e, e = e->next) {
         if (e->ino == ino && e->ci == ci) {
-            if (efs_writer_state_owned(e->writer) || e->stalled || (skip_dirty && dcache_keep_on_drop(e))) {
+            if (efs_writer_state_owned(e->writer) || e->stalled ||
+                (skip_dirty >= 0 && e->snapshots) || (skip_dirty > 0 && dcache_keep_on_drop(e))) {
                 DTRACE(e, "drop-KEEP unreported");
                 break;
             }
@@ -6131,6 +6096,8 @@ static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
                 extra = 1;
                 e->present_extra = 0;
             }
+            if (skip_dirty < 0)
+                e->snapshots = 0;
             dcache_pin_release(e);
             dcache_dirty_unlink(e, s);
             prev->next = e->next;
@@ -6633,48 +6600,6 @@ int efs_dcache_try_patch_sparse(efs_ino_t ino, uint64_t offset, uint32_t len,
     return rc;
 }
 
-static int dcache_fill(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
-                       const uint8_t *chunk, uint32_t chunk_size)
-{
-    if (efs_writer_state_owned(e->writer))
-        return EFS_ERR_BUSY;
-    efs_writer_state_free(e->writer);
-    e->writer = NULL;
-    int was_dirty = e->dirty && e->data;
-    /* Pool buffers are always EFS_CHUNK_SIZE-capacity; only allocate when
-     * the slot has none. (The old realloc path also mixed pool/non-pool
-     * buffers, which the pool's len-keyed free can't distinguish.) */
-    if (!e->data) {
-        e->data = efs_buf_alloc(chunk_size);
-        if (!e->data)
-            return EFS_ERR_NOMEM;
-    }
-    e->len = chunk_size;
-    memcpy(e->data, chunk, chunk_size);
-    e->ino = ino;
-    e->ci = ci;
-    dcache_set_dirty(e, dcache_slot(ino, ci));
-    e->have_base = 1;
-    e->nrange = 0;
-    e->object_gen = 0;
-    e->object_delta_off = 0;
-    e->object_delta_len = 0;
-    e->object_delta_base_n = 0;
-    e->object_delta_base_seq = 0;
-    /* A whole-chunk image (or a recreated slot) supersedes every snapshot
-     * taken so far, including a dropped incarnation's in-flight PUTs:
-     * their late installs would overwrite it (nrange==0 → no overlay). */
-    ++e->mutation;
-    e->recovery_cycles = 0;
-    e->pending_seq = 0;
-    e->pending_sent = 0;
-    efs_wb_cycle_reset(&e->recovery);
-    e->img_seq = dcache_seq_now();
-    dcache_pin_add(e);
-    if (!was_dirty)
-        dcache_note_dirty_bytes((int64_t)chunk_size);
-    return 0;
-}
 
 /* Take ownership of a pool-allocated assemble buffer. Caller must not free
  * `chunk` after success. */
@@ -6707,7 +6632,7 @@ static int dcache_take(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
     e->pending_seq = 0;
     e->pending_sent = 0;
     efs_wb_cycle_reset(&e->recovery);
-    e->img_seq = dcache_seq_now(); /* see dcache_fill */
+    e->img_seq = dcache_seq_now(); /* accepted bytes supersede earlier installs */
     dcache_pin_add(e);
     if (!was_dirty)
         dcache_note_dirty_bytes((int64_t)chunk_size);
@@ -6760,65 +6685,6 @@ void efs_dcache_yield_extra(efs_ino_t ino, uint32_t ci)
         efs_export_present_add(&g_client.export, ino, 1, -1);
 }
 
-/* 0 = cached, 1 = should not happen (chain grows), <0 = error. */
-static int dcache_store(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
-                        uint32_t chunk_size)
-{
-    uint32_t s = dcache_slot(ino, ci);
-    pthread_mutex_t *mu = dcache_mu(s);
-    pthread_mutex_lock(mu);
-    /* _meta: a body-less node of THIS chunk (its PUT landed, the body
-     * went to the rdcache or was dropped) is refilled, never shadowed
-     * by a second node. dcache_find skips body-less nodes, so the store
-     * chained a new one and dcache_find_meta (put-record,
-     * note_committed, putid) kept hitting the stale first node: the
-     * live node never learned its object, the REPORT took its identity
-     * from the staging table, and the next flush folded a full image
-     * from a stale delta list (peer_shared_pwrite EIO, Oct 2 2026). */
-    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
-    if (e) {
-        int rc = dcache_fill(e, ino, ci, chunk, chunk_size);
-        pthread_mutex_unlock(mu);
-        if (rc == 0)
-            dcache_account_extra(ino, ci);
-        return rc;
-    }
-    struct dcache_ent *head = &g_dcache.e[s];
-    /* A body-less entry still names a published chunk (full overwrite
-     * dropped the 128 KiB). Do not reuse it for a different chunk. */
-    if (!head->ino && !head->dirty && !head->data) {
-        int rc = dcache_fill(head, ino, ci, chunk, chunk_size);
-        pthread_mutex_unlock(mu);
-        if (rc == 0)
-            dcache_account_extra(ino, ci);
-        return rc;
-    }
-    int reused = 0;
-    struct dcache_ent *n = dcache_chain_reuse(s);
-    if (n)
-        reused = 1;
-    else
-        n = efs_buf_metadata_alloc(sizeof(*n));
-    if (!n) {
-        pthread_mutex_unlock(mu);
-        return EFS_ERR_NOMEM;
-    }
-    int rc = dcache_fill(n, ino, ci, chunk, chunk_size);
-    if (rc != 0) {
-        if (!reused)
-            efs_buf_metadata_free(n, sizeof(*n));
-        pthread_mutex_unlock(mu);
-        return rc;
-    }
-    if (!reused) {
-        n->next = head->next;
-        head->next = n;
-        dcache_index_set(g_dcache.chain_slots, s);
-    }
-    pthread_mutex_unlock(mu);
-    dcache_account_extra(ino, ci);
-    return 0;
-}
 
 /* Like dcache_store, but `chunk` is stolen on success (not copied). */
 static void dcache_apply_init(struct dcache_ent *e,
@@ -7226,6 +7092,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
     dcache_note_dirty_bytes(-(int64_t)len);
     /* Window open: the entry is clean, the chunk not yet in the dirty
      * set. Closed by flush_pipe_drain / flush_pipe_add after the PUT. */
+    ++e->snapshots;
     put_win_open(ino);
     pthread_mutex_unlock(mu);
     pthread_mutex_unlock(io);
@@ -7244,6 +7111,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
                 dcache_note_dirty_bytes((int64_t)len);
             }
             pthread_mutex_unlock(mu);
+            dcache_snapshot_done(ino, ci);
             put_win_close(ino);
             return EFS_ERR_NOMEM;
         }
@@ -7263,6 +7131,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
                 dcache_note_dirty_bytes((int64_t)len);
             }
             pthread_mutex_unlock(mu);
+            dcache_snapshot_done(ino, ci);
             put_win_close(ino);
             return fetch_rc;
         }
@@ -7315,6 +7184,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
         pthread_mutex_unlock(mu);
         efs_buf_free(copy, len);
         *copy_out = NULL;
+        dcache_snapshot_done(ino, ci);
         put_win_close(ino);
         return held;
     }
@@ -7385,7 +7255,7 @@ static int dcache_retire_gone(efs_ino_t ino, uint32_t ci, int rc)
     if ((rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE) ||
         efs_client_rpc_getattr(g_client.export_id, ino, &ri) != EFS_ERR_NOT_FOUND)
         return 0;
-    efs_dcache_drop(ino, ci);
+    dcache_drop_locked(ino, ci, -1);
     if (!efs_wb_inode_stalled(ino))
         (void)wb_error_record_add(ino);
     fprintf(stderr, "dcache-inode-gone ino=%llu ci=%u: removed on the server; its "
@@ -7409,6 +7279,7 @@ static int dcache_flush_complete(struct chunk_put_job *job, uint8_t **copy,
                           rc == EFS_OK, job->flush_seq);
     efs_buf_free(*copy, len);
     *copy = NULL;
+    dcache_snapshot_done(job->ino, job->ci);
     put_win_close(job->ino);
     return rc;
 }
@@ -7458,6 +7329,7 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
              * drained. Restore retry eligibility even with a retained body. */
             dcache_flush_keep(ino, ci, copy, len, 0, seq);
             efs_buf_free(copy, len);
+            dcache_snapshot_done(ino, ci);
             put_win_close(ino);
             p->rc = drc;
             return drc;
@@ -7587,6 +7459,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
         e->dirty = 0;
         dcache_dirty_unlink(e, s);
         dcache_note_dirty_bytes(-(int64_t)len);
+        ++e->snapshots;
         put_win_open(ino);
         pthread_mutex_unlock(mu);
         pthread_mutex_unlock(io);
@@ -7607,6 +7480,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 }
                 pthread_mutex_unlock(mu);
                 pthread_mutex_unlock(io);
+                dcache_snapshot_done(ino, ci);
                 put_win_close(ino);
                 return EFS_ERR_NOMEM;
             }
@@ -7619,6 +7493,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 pthread_mutex_lock(io);
                 pthread_mutex_lock(mu);
                 if (retired) { /* K102: nothing left to re-dirty; walk on from the head */
+                    dcache_snapshot_done_locked(dcache_find(s, ino, ci));
                     put_win_close(ino);
                     e = &g_dcache.e[s];
                     continue;
@@ -7630,6 +7505,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 }
                 pthread_mutex_unlock(mu);
                 pthread_mutex_unlock(io);
+                dcache_snapshot_done(ino, ci);
                 put_win_close(ino);
                 return rrc;
             }
@@ -7659,6 +7535,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
          * next snapshot reads; either way the window is closed once we
          * hold the locks again. A failed PUT re-dirties under these
          * locks before any snapshot can run. */
+        dcache_snapshot_done_locked(dcache_find(s, ino, ci));
         put_win_close(ino);
         if (retired) { /* K102: the inode is gone; nothing to re-dirty */
             efs_buf_free(copy, len);
@@ -9482,13 +9359,14 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
     return 0;
 }
 
+/* Every writeback job enters the same retained-body ownership path as a
+ * cache flush. The former direct bypass carried order zero, dropped its body
+ * after PUT, and could be overtaken by an older detached flush admitted later.
+ * A successful PUT is not REPORT: dcache_flush_complete keeps the body and
+ * matching identity for STALE rebuild, or re-dirties it on PUT failure. */
 static void *chunk_put_worker(void *arg)
 {
     struct chunk_put_job *job = arg;
-    uint32_t chunk_size, frag_len;
-    uint64_t chunk_start, wr_start, wr_end;
-    int covers_full;
-
     if (job->flush_put) {
         job->rc = dcache_put_now(job->ino, job->ci, job->flush_buf,
                                  job->flush_len, job->flush_base_gen,
@@ -9497,261 +9375,62 @@ static void *chunk_put_worker(void *arg)
                                  job->flush_have_obs ? &job->flush_obs : NULL);
         return NULL;
     }
-    chunk_size = data_chunk_size();
-    frag_len = data_frag_size();
-    chunk_start = (uint64_t)job->ci * chunk_size;
-    wr_start = (job->offset > chunk_start) ? job->offset : chunk_start;
-    wr_end = (job->end < chunk_start + chunk_size)
-                 ? job->end
-                 : chunk_start + chunk_size;
-    covers_full = (wr_start == chunk_start &&
-                   wr_end == chunk_start + chunk_size);
-
-    /* dd if=/dev/zero / full-chunk zeros: skip assemble/encode/malloc and PUT
-     * shared zero pages with the cached zero digest. */
-    if (covers_full) {
-        size_t src_off = (size_t)(wr_start - job->offset);
-        if (efs_bytes_are_zero(job->buf + src_off, chunk_size)) {
-            efs_hash_zero_fragment_len(frag_len, job->checksums[0]);
-            efs_hash_zero_fragment_len(frag_len, job->checksums[1]);
-            efs_hash_zero_fragment_len(frag_len, job->checksums[2]);
-            efs_place_fragments(g_client.nodes, g_client.node_count, job->ino,
-                                job->ci, job->nodes);
-            /* Do not PUT all-zero fragments. The chunk table stores the
-             * well-known zero digest; decode synthesizes zeros on read.
-             * dd if=/dev/zero was spending ~1 GB/s on 2-ack PUTs of zeros.
-             * The mapping still names an admitted ticket (K13). */
-            efs_dcache_drop(job->ino, job->ci);
-            {
-                efs_node_id_t zn[EFS_NUM_FRAGMENTS];
-                uint8_t zck[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
-                memcpy(zn, job->nodes, sizeof(zn));
-                memcpy(zck, job->checksums, sizeof(zck));
-                job->rc = efs_client_put_admit(job->ino, job->ci, zn,
-                                               (const uint8_t (*)[EFS_HASH_SIZE])zck,
-                                               frag_len, 0, 0, &job->ticket);
-            }
-            job->object_gen = job->ticket.object;
-            return NULL;
-        }
-
-        /* Full overwrite: encode in place from the caller's buffer — skip the
-         * extra 128 KiB assemble memcpy that showed up as 8–10% of seq write.
-         * Parity scratch is a per-thread static (default geometry): one less
-         * malloc/free per chunk PUT. */
-        static __thread uint8_t parity_tls[EFS_FRAGMENT_SIZE];
-        uint8_t *parity = parity_tls;
-        if (frag_len > EFS_FRAGMENT_SIZE) {
-            parity = malloc(frag_len);
-            if (!parity) {
-                job->rc = EFS_ERR_NOMEM;
-                return NULL;
-            }
-        }
-        uint8_t *frags[EFS_NUM_FRAGMENTS];
-        const uint8_t *src = (const uint8_t *)job->buf + src_off;
-        frags[0] = (uint8_t *)(uintptr_t)src;
-        frags[1] = (uint8_t *)(uintptr_t)(src + frag_len);
-        frags[2] = parity;
-        efs_encode_chunk(src, chunk_size, chunk_size, frags);
-        const uint8_t *cfrags2[EFS_NUM_FRAGMENTS] = {frags[0], frags[1], frags[2]};
-        hash_write_fragments(cfrags2, frag_len, chunk_size, 0, chunk_start,
-                             wr_start, wr_end, job->checksums);
-        efs_place_fragments(g_client.nodes, g_client.node_count, job->ino,
-                            job->ci, job->nodes);
-        job->rc = efs_client_put_fragments_parallel(
-            job->ino, job->ci, job->nodes, cfrags2, frag_len, job->checksums, 0, 0,
-            &job->ticket);
-        job->object_gen = job->ticket.object;
-        if (frag_len > EFS_FRAGMENT_SIZE)
-            free(parity);
-        efs_rdcache_invalidate(job->ino, job->ci);
-        if (job->rc == EFS_OK)
-            efs_dcache_drop(job->ino, job->ci);
-        else
-            (void)dcache_store(job->ino, job->ci, src, chunk_size);
-        return NULL;
-    }
-
-    /* Pool-allocate the assemble buffer (malloc churn here was the arena
-     * bloat source); frag scratch is a per-thread static for the default
-     * geometry. Heap, not stack: large chunks exceed some FUSE/pthread
-     * stacks when the worker runs inline on a FUSE thread. */
-    static __thread uint8_t frag_tls[EFS_NUM_FRAGMENTS * EFS_FRAGMENT_SIZE];
-    uint8_t *chunk = efs_buf_alloc(chunk_size);
-    uint8_t *frag_buf = frag_tls;
-    uint8_t *frags[EFS_NUM_FRAGMENTS];
-    if (frag_len > EFS_FRAGMENT_SIZE)
-        frag_buf = malloc(EFS_NUM_FRAGMENTS * frag_len);
-    if (!chunk || !frag_buf) {
-        efs_buf_free(chunk, chunk_size);
-        if (frag_buf != frag_tls)
-            free(frag_buf);
+    uint32_t cs = data_chunk_size();
+    uint64_t start = (uint64_t)job->ci * cs;
+    uint64_t lo = job->offset > start ? job->offset : start;
+    uint64_t hi = job->end < start + cs ? job->end : start + cs;
+    job->deferred = 1; /* the cache owner, never this caller, records the PUT */
+    if (dcache_try_patch_run(job->ino, lo, (uint32_t)(hi - lo),
+                            (const uint8_t *)job->buf + (lo - job->offset))) {
+        /* No unowned fragment fallback on a cache refusal. Existing accepted
+         * ranges remain dirty; the writeback caller records this error. */
         job->rc = EFS_ERR_NOMEM;
         return NULL;
     }
-    frag_ptrs(frag_buf, frag_len, frags);
-
-    int from_zero = 0;
-    int arc = assemble_write_chunk(job->ino, job->old_size, job->offset,
-                                   job->buf, chunk_start, wr_start, wr_end,
-                                   chunk_size, chunk, &from_zero);
-    if (arc != EFS_OK) {
-        efs_buf_free(chunk, chunk_size);
-        if (frag_buf != frag_tls)
-            free(frag_buf);
-        job->rc = arc;
+    struct chunk_put_job snapshot = {0};
+    uint8_t *copy = NULL;
+    int have_obs = 0;
+    snapshot.ino = job->ino;
+    snapshot.ci = job->ci;
+    int st = dcache_steal_dirty(job->ino, job->ci, &copy,
+                               &snapshot.flush_len, &snapshot.flush_base_gen,
+                               &snapshot.flush_seq, &snapshot.flush_delta_off,
+                               &snapshot.flush_delta_len, &snapshot.flush_obs,
+                               &have_obs);
+    if (st <= 0) {
+        /* Another flusher can already own the accepted bytes. Its window and
+         * retained body remain authoritative; fsync waits for that owner. */
+        job->rc = st < 0 ? st : EFS_OK;
         return NULL;
     }
-
-    const uint8_t *cfrags[EFS_NUM_FRAGMENTS];
-    for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
-        cfrags[i] = frags[i];
-    efs_encode_chunk(chunk, chunk_size, chunk_size, frags);
-    hash_write_fragments(cfrags, frag_len, chunk_size, from_zero, chunk_start,
-                         wr_start, wr_end, job->checksums);
-    efs_place_fragments(g_client.nodes, g_client.node_count, job->ino, job->ci,
-                        job->nodes);
-    job->rc = efs_client_put_fragments_parallel(job->ino, job->ci, job->nodes,
-                                                cfrags, frag_len, job->checksums, 0, 0,
-                                                &job->ticket);
-    job->object_gen = job->ticket.object;
-    efs_rdcache_invalidate(job->ino, job->ci);
-    if (job->rc != EFS_OK)
-        (void)dcache_store(job->ino, job->ci, chunk, chunk_size);
-    else
-        efs_dcache_drop(job->ino, job->ci);
-    efs_buf_free(chunk, chunk_size);
-    if (frag_buf != frag_tls)
-        free(frag_buf);
+    snapshot.rc = dcache_put_now(job->ino, job->ci, copy,
+                                  snapshot.flush_len, snapshot.flush_base_gen,
+                                  snapshot.flush_seq, snapshot.flush_delta_off,
+                                  snapshot.flush_delta_len,
+                                  have_obs ? &snapshot.flush_obs : NULL);
+    job->rc = dcache_flush_complete(&snapshot, &copy, snapshot.flush_len);
     return NULL;
 }
 
 static int write_chunks_no_replicate(efs_ino_t ino, uint64_t offset, size_t size,
-                                     const char *buf, uint64_t old_size);
+                                     const char *buf);
 
 
 static int client_write_run(efs_ino_t ino, uint64_t offset, size_t size, const char *buf)
 {
     efs_client_mtime_unpin(ino);
-    if (size == 0)
-        return EFS_OK;
-
     efs_client_lock_dir(ino);
     pthread_mutex_lock(&g_client.idx_mu);
     struct efs_inode inode;
-    if (efs_export_get_inode(&g_client.export, ino, &inode) != 0) {
-        pthread_mutex_unlock(&g_client.idx_mu);
-        efs_client_unlock_dir(ino);
+    int found = efs_export_get_inode(&g_client.export, ino, &inode) == 0;
+    pthread_mutex_unlock(&g_client.idx_mu);
+    efs_client_unlock_dir(ino);
+    if (!found)
         return EFS_ERR_NOT_FOUND;
-    }
-    uint64_t old_size = inode.size;
-    pthread_mutex_unlock(&g_client.idx_mu);
-    efs_client_unlock_dir(ino);
-
-    uint64_t end = offset + size;
-    uint32_t chunk_size = data_chunk_size();
-    uint32_t frag_len = data_frag_size();
-    /* Only touch chunks that overlap [offset, end). Rewriting every prior
-     * chunk on each append was an O(n^2) amplification of sequential writes. */
-    uint32_t first_ci = (uint32_t)(offset / chunk_size);
-    uint32_t last_ci = (uint32_t)((end - 1) / chunk_size);
-
-    for (uint32_t ci = first_ci; ci <= last_ci; ci++) {
-        uint64_t chunk_start = (uint64_t)ci * chunk_size;
-        uint64_t wr_start = (offset > chunk_start) ? offset : chunk_start;
-        uint64_t wr_end = (end < chunk_start + chunk_size) ? end
-                                                              : chunk_start + chunk_size;
-
-        static __thread uint8_t frag_tls[EFS_NUM_FRAGMENTS * EFS_FRAGMENT_SIZE];
-        uint8_t *chunk = efs_buf_alloc(chunk_size);
-        uint8_t *frag_buf = frag_tls;
-        uint8_t *frags[EFS_NUM_FRAGMENTS];
-        if (frag_len > EFS_FRAGMENT_SIZE)
-            frag_buf = malloc(EFS_NUM_FRAGMENTS * frag_len);
-        if (!chunk || !frag_buf) {
-            efs_buf_free(chunk, chunk_size);
-            if (frag_buf != frag_tls)
-                free(frag_buf);
-            return EFS_ERR_NOMEM;
-        }
-        frag_ptrs(frag_buf, frag_len, frags);
-        int from_zero = 0;
-        int arc = assemble_write_chunk(ino, old_size, offset, buf,
-                                       chunk_start, wr_start, wr_end,
-                                       chunk_size, chunk, &from_zero);
-        if (arc != EFS_OK) {
-            efs_buf_free(chunk, chunk_size);
-            if (frag_buf != frag_tls)
-                free(frag_buf);
-            return arc;
-        }
-
-        efs_encode_chunk(chunk, chunk_size, chunk_size, frags);
-
-        efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
-        efs_place_fragments(g_client.nodes, g_client.node_count, ino, ci, nodes);
-
-        uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
-        const uint8_t *cfrags[EFS_NUM_FRAGMENTS];
-        for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
-            cfrags[i] = frags[i];
-        hash_write_fragments(cfrags, frag_len, chunk_size, from_zero, chunk_start,
-                             wr_start, wr_end, checksums);
-
-        struct efs_put_ticket ticket;
-        int rc = efs_client_put_fragments_parallel(ino, ci, nodes, cfrags, frag_len,
-                                                   checksums, 0, 0, &ticket);
-        efs_buf_free(chunk, chunk_size);
-        if (frag_buf != frag_tls)
-            free(frag_buf);
-        if (rc != EFS_OK)
-            return rc;
-        uint64_t object_gen = ticket.object;
-
-        if (!export_chunk_exists(ino, ci)) {
-            int room = efs_client_ensure_meta_room(0, 1);
-            if (room != EFS_OK) {
-                efs_client_put_release(ticket.id.seq, 0);
-                return room;
-            }
-        }
-        if (efs_export_needs_chunk_grow(&g_client.export))
-            export_reserve_chunks_locked(4096);
-        efs_client_lock_dir(ino);
-        pthread_mutex_lock(&g_client.idx_mu);
-        efs_client_set_chunk(&g_client.export, ino, ci, nodes, checksums);
-        (void)efs_export_set_chunk_gen(&g_client.export, ino, ci,
-                                       object_gen);
-        pthread_mutex_unlock(&g_client.idx_mu);
-        efs_client_unlock_dir(ino);
-        putid_note(ino,ci,object_gen,0,nodes,checksums,0,0,0,0,NULL,0,&ticket);
-        efs_client_put_release(ticket.id.seq, 1);
-        efs_client_mark_chunk_dirty(ino, ci);
-    }
-
-    efs_client_lock_dir(ino);
-    pthread_mutex_lock(&g_client.idx_mu);
-    /* Grow size (sets mtime) OR bump mtime alone — never both (each used to
-     * run sync_hardlink_attrs + parent rollups). Skip rollups until flush. */
-    struct efs_inode cur;
-    if (efs_export_get_inode(&g_client.export, ino, &cur) == 0 && cur.size < end) {
-        efs_export_set_size_norollup(&g_client.export, ino, end);
-    } else {
-        uint64_t sec;
-        uint32_t nsec;
-        now_ns(&sec, &nsec);
-        efs_export_set_mtime_ns_norollup(&g_client.export, ino, sec, nsec);
-    }
-    pthread_mutex_unlock(&g_client.idx_mu);
-    efs_client_mark_ino_dirty(ino);
-    efs_client_unlock_dir(ino);
-    /* Durable at flush/close (report_dirty_ino), not at write(). A
-     * synchronous whole-set report here doubled every small wr() under
-     * the posix suite (names_crazy_dirs, dir_deep_nesting rmtree). */
-    (void)efs_client_note_meta_change(0);
-
-    return EFS_OK;
+    int rc = write_chunks_no_replicate(ino, offset, size, buf);
+    if (rc == EFS_OK)
+        (void)efs_client_note_meta_change(0);
+    return rc;
 }
 
 int efs_client_write(efs_ino_t ino, uint64_t offset, size_t size, const char *buf)
@@ -9785,6 +9464,8 @@ int efs_client_write_no_replicate(efs_ino_t ino, uint64_t offset, size_t size, c
     efs_client_mtime_unpin(ino);
     if (size == 0)
         return EFS_OK;
+    if (size > UINT64_MAX - offset)
+        return EFS_ERR_INVAL;
 
     efs_client_lock_dir(ino);
     pthread_mutex_lock(&g_client.idx_mu);
@@ -9794,7 +9475,6 @@ int efs_client_write_no_replicate(efs_ino_t ino, uint64_t offset, size_t size, c
         efs_client_unlock_dir(ino);
         return EFS_ERR_NOT_FOUND;
     }
-    uint64_t old_size = inode.size;
     pthread_mutex_unlock(&g_client.idx_mu);
     efs_client_unlock_dir(ino);
 
@@ -9804,13 +9484,13 @@ int efs_client_write_no_replicate(efs_ino_t ino, uint64_t offset, size_t size, c
     int slot = write_accept_begin(ino);
     if (slot < 0)
         return EFS_ERR_BUSY;
-    int rc = write_chunks_no_replicate(ino, offset, size, buf, old_size);
+    int rc = write_chunks_no_replicate(ino, offset, size, buf);
     write_accept_end(slot);
     return rc;
 }
 
 static int write_chunks_no_replicate(efs_ino_t ino, uint64_t offset, size_t size,
-                                     const char *buf, uint64_t old_size)
+                                     const char *buf)
 {
 
     uint64_t end = offset + size;
@@ -9837,7 +9517,6 @@ static int write_chunks_no_replicate(efs_ino_t ino, uint64_t offset, size_t size
             memset(&jobs[i], 0, sizeof(jobs[i]));
             jobs[i].ino = ino;
             jobs[i].ci = base + i;
-            jobs[i].old_size = old_size;
             jobs[i].offset = offset;
             jobs[i].buf = buf;
             jobs[i].end = end;
@@ -9846,80 +9525,6 @@ static int write_chunks_no_replicate(efs_ino_t ino, uint64_t offset, size_t size
         }
         put_pool_run(jobs, batch);
 
-        for (uint32_t i = 0; i < batch; i++) {
-            if (jobs[i].rc != EFS_OK || jobs[i].deferred)
-                continue;
-            if (!export_chunk_exists(ino, jobs[i].ci)) {
-                int room = efs_client_ensure_meta_room(0, 1);
-                if (room != EFS_OK) {
-                    efs_client_put_release(jobs[i].ticket.id.seq, 0);
-                    jobs[i].rc = room;
-                    continue;
-                }
-            }
-            if (efs_export_needs_chunk_grow(&g_client.export))
-                export_reserve_chunks_locked(4096);
-            efs_client_lock_dir(ino);
-            pthread_mutex_lock(&g_client.idx_mu);
-            {
-                struct efs_chunk_entry prev;
-                int have = (efs_export_get_chunk(&g_client.export, ino,
-                                                 jobs[i].ci, &prev) == 0);
-                int same_nodes = have &&
-                    memcmp(prev.fragment_nodes, jobs[i].nodes,
-                           sizeof(prev.fragment_nodes)) == 0;
-                int same_ck = have &&
-                    memcmp(prev.checksums, jobs[i].checksums,
-                           sizeof(prev.checksums)) == 0;
-                if (!same_nodes || !same_ck)
-                    efs_client_set_chunk(&g_client.export, ino, jobs[i].ci,
-                                         jobs[i].nodes, jobs[i].checksums);
-                (void)efs_export_set_chunk_gen(&g_client.export, ino,
-                                               jobs[i].ci,
-                                               jobs[i].object_gen);
-                /* The row must already cover this chunk's bytes when the
-                 * chunk mark below makes it reportable: a REPORT snapshot
-                 * between the mark and the size update at the end of this
-                 * function shipped the chunk with a size-0 irec (fresh
-                 * file), and the server sized the file to the chunk end
-                 * (ecopy Makefile.in 32398 → 131072, Sep 30). */
-                {
-                    struct efs_inode cur;
-                    uint64_t cend = ((uint64_t)jobs[i].ci + 1) * chunk_size;
-
-                    if (cend > end)
-                        cend = end;
-                    if (efs_export_get_inode(&g_client.export, ino, &cur) == 0 &&
-                        cur.size < cend)
-                        efs_export_set_size_norollup(&g_client.export, ino,
-                                                     cend);
-                }
-                pthread_mutex_unlock(&g_client.idx_mu);
-                efs_client_unlock_dir(ino);
-                putid_note(ino, jobs[i].ci,
-                           jobs[i].object_gen,
-                           0, jobs[i].nodes, jobs[i].checksums, 0, 0,
-                           have ? prev.ndelta : 0,
-                           have ? prev.delta_seq : 0, NULL, 0, &jobs[i].ticket);
-                efs_client_put_release(jobs[i].ticket.id.seq, 1);
-                jobs[i].ticket.id.seq = 0;
-                /* Same placement + new checksums is a new immutable
-                 * generation. Skipping REPORT left KV on the ftruncate
-                 * stub gen while PUT wrote `{ci}.{fi}.{G}` — remount
-                 * GET of the stub missed (W1 DECODE). */
-                if (!same_nodes || !same_ck || !have ||
-                    prev.generation != jobs[i].object_gen) {
-                    efs_client_mark_chunk_dirty(ino, jobs[i].ci);
-                    /* Ino mark right behind the chunk mark, as in the
-                     * dcache put-record path, so the irec is in the same
-                     * snapshot as the chunk (the mark at the end of the
-                     * function is too late for a concurrent REPORT). */
-                    efs_client_mark_ino_dirty(ino);
-                }
-            }
-        }
-        /* Every landed job is recorded above (its ticket released as
-         * landed); a failed one already released its ticket as done. */
         for (uint32_t i = 0; i < batch; i++)
             if (jobs[i].rc != EFS_OK)
                 return jobs[i].rc;

@@ -8,6 +8,9 @@ import re
 import shlex
 import subprocess
 import tempfile
+import contextlib
+import hashlib
+import json
 
 root = Path(__file__).resolve().parents[1]
 source_path = Path(os.environ.get("FOLD_TEST_WRITE_SOURCE", root / "src/client/write.c"))
@@ -157,7 +160,7 @@ static void report_landed_note(efs_ino_t ino) { (void)ino; }
 /* K38 body-less span replay: covered by test_k38_stale_span_replay.py. */
 static int replay_span_without_body(efs_ino_t ino,uint32_t ci,int absent) { (void)ino;(void)ci;(void)absent;return EFS_OK; }
 ''' + "\n".join(function(name) for name in (["dcache_index_set"] if "static void dcache_index_set(" in write else []) + ["chunk_obs_has_live_spans", "chunk_obs_masked",
-    "dcache_install_image", "dcache_flush_keep", "dcache_replay_stale_ex_budgeted",
+    "dcache_snapshot_superseded", "dcache_install_image", "dcache_flush_keep", "dcache_replay_stale_ex_budgeted",
     "dcache_put_now_budgeted"]) + r'''
 static void reset(void) {
     memset(&slot,0,sizeof(slot));memset(&map,0,sizeof(map));memset(&remote,0,sizeof(remote));
@@ -195,6 +198,16 @@ static void replay_tests(void) {
 }
 static void put_tests(void) {
     struct efs_chunk_entry before;
+    reset();map=remote;map.generation=200;before=map;
+    slot.snap_seq=50;slot.object_seq=50;slot.object_gen=200;slot.image_epoch=6;
+    slot.committed_seq=50;slot.committed_object=200;
+    memset(slot.data,'N',CS);
+    uint8_t *older=malloc(CS);assert(older);memset(older,'O',CS);
+    assert(dcache_put_now_budgeted(1,0,older,CS,EFS_CHUNK_BASE_UNCOND,10,0,0,NULL)==EFS_OK);
+    assert(!replacements && !notes && !dirty_marks && !memcmp(&map,&before,sizeof(map)));
+    assert(released_given_up==1 && !released_landed && slot.object_seq==50);
+    for(unsigned i=0;i<CS;i++)assert(slot.data[i]=='N');
+    free(older);free(slot.data);
     reset();remote.ndelta=EFS_CHUNK_DELTA_MAX;race=1;
     assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,0,0,NULL)==EFS_OK);
     assert(notes==1 && noted_n==0 && noted_seq==0);free(slot.data);
@@ -241,7 +254,14 @@ int main(void) {
 }
 '''
 
-with tempfile.TemporaryDirectory(prefix="efs-fold-") as directory:
+with contextlib.ExitStack() as stack:
+    retained = os.environ.get("FOLD_TEST_OUT")
+    if retained:
+        directory = Path(retained).resolve()
+        assert directory != root and root not in directory.parents
+        directory.mkdir(parents=True, exist_ok=False)
+    else:
+        directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="efs-fold-")))
     path = Path(directory) / "test.c"
     path.write_text(source)
     command = shlex.split(os.environ.get("CC", "cc"))
@@ -249,5 +269,23 @@ with tempfile.TemporaryDirectory(prefix="efs-fold-") as directory:
                 "-Werror", "-Wno-unused-variable", "-pthread",
                 "-I" + str(root / "include"), "-I" + str(root / "src/client")]
     command += shlex.split(os.environ.get("FOLD_TEST_CFLAGS", ""))
-    subprocess.run(command + [str(path), "-o", str(path.with_suffix(""))], check=True)
-    subprocess.run([str(path.with_suffix(""))], check=True)
+    compile_command = command + [str(path), "-o", str(path.with_suffix(""))]
+    run_command = [str(path.with_suffix(""))]
+    (directory / "identity.json").write_text(json.dumps({
+        "source": str(source_path.resolve()),
+        "source_sha256": hashlib.sha256(source_path.read_bytes()).hexdigest(),
+        "driver_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "compile": compile_command, "run": run_command}, indent=2) + "\n")
+    with (directory / "compile.log").open("w") as log:
+        built = subprocess.run(compile_command, stdout=log, stderr=subprocess.STDOUT)
+    result = None
+    if built.returncode == 0:
+        with (directory / "run.log").open("w") as log:
+            result = subprocess.run(run_command, stdout=log, stderr=subprocess.STDOUT)
+    (directory / "exit.json").write_text(json.dumps({"compile": built.returncode,
+        "run": result.returncode if result else None}) + "\n")
+    (directory / "SHA256SUMS").write_text("".join(hashlib.sha256(p.read_bytes()).hexdigest() + "  " + p.name + "\n"
+        for p in sorted(directory.iterdir()) if p.is_file() and p.name != "SHA256SUMS"))
+    print((directory / ("compile.log" if built.returncode else "run.log")).read_text(), end="")
+    built.check_returncode()
+    result.check_returncode()

@@ -113,7 +113,7 @@ def main():
             except OSError as e:
                 first['errno'] = e.errno
 
-        flusher = threading.Thread(target=flush)
+        flusher = threading.Thread(target=flush, daemon=True)
         flusher.start()
         events.until(lambda: Path(str(fifo) + '.ready').exists())
         assert 'u1-held phase=detached' in m.text(), 'fault client did not hold real detached flush'
@@ -132,6 +132,7 @@ def main():
         os.write(releasefd, b'R')
         flusher.join(8)
         assert not flusher.is_alive() and first == {'rc': 0}, f'old flush/retry did not complete: {first}'
+        assert re.search(r'u1-released phase=detached .*rc=0\n', m.text()), 'fault gate expired rather than controller release'
         os.fsync(fd)
         os.close(fd)
         fd = None
@@ -164,7 +165,16 @@ def main():
             flusher.join(8)
         if fd is not None and (flusher is None or not flusher.is_alive()):
             os.close(fd)
+            fd = None
         c.stop_all()
+        if flusher is not None:
+            flusher.join(8)
+        result['flusher_alive_after_stop'] = flusher is not None and flusher.is_alive()
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         os.close(releasefd)
         events.close()
         if logs is not None:
