@@ -36,7 +36,8 @@ static void plant_tmp(const uint8_t u[16],uint32_t epoch)
 static int put(const uint8_t u[16],uint32_t ep,uint32_t sh,uint64_t seq)
 {
     struct efs_put_storage_guard g={0};int rc=server_put_stream_begin(&server,u,ep,sh,seq,&g);
-    if(rc==EFS_OK)server_put_session_end(&g);return rc;
+    if(rc==EFS_OK)server_put_session_end(&g);
+    return rc;
 }
 static void seal_all(const uint8_t u[16],uint32_t lo,uint32_t hi)
 {
