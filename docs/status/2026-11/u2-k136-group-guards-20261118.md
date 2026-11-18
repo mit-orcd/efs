@@ -124,3 +124,39 @@ approved source/artifact/TMPDIR paths, detached bounded work and retained exit
 records; no foreign cleanup. Local clone/evidence remain for continuation.
 Canonical graph/docs results and final source/graph heads are in the external
 handoff; graph edges are navigation, not runtime proof.
+
+## Final local verification of incremental candidate
+
+Product/test source `528b5d6fd` (full object in the external handoff) passed
+all local regression controls, changed-product strict syntax, retained CREATE
+authority, recipe, settings, canonical graph rebuild, graph tests (13/13),
+community-label tests (4/4) and `make docs-check`. Exact source per-file hashes,
+complete commands and outputs are under
+`/Users/mike/Documents/Codex/2026-11-18/U2/evidence/resume-final-528b5d6fd/`.
+Its `SHA256SUMS` SHA256 is
+`67ea1b602edac9a9ed9c90f0e2a1d933e41436912408e1c32cbc266becbd8e29`;
+controls manifest SHA256 is
+`fcb4e4158ea9de51f3583683f7670397d6df9873263dd6a5a845a6cbb5bf60e6`.
+Generated harness and binary full hashes are in each retained build's manifest.
+The graph has 21,005 nodes/88,886 edges, reports a partial protocol-header
+parse and 2,314 unresolved calls; these are navigation coverage limits.
+Subsequent edits are this dated evidence and generated graph outputs only;
+no product/test change is qualified by a prose-only commit.
+
+A third bounded intel2 preflight after committed local progress again failed
+Network is unreachable, exit 255. No remote gate/transfer/fixture was created.
+The new local navigation-cache stamp was preserved outside Git and restored
+to the clone's committed value; only named source/evidence/graph files are
+committed. Shared repository status remained untouched; an additional untracked
+ORCD brief appeared there from outside this task and was not modified.
+
+Further close-drain trace: existing `efs_meta_finish_append_close`,
+`efs_meta_prune_append_close`, `host_close_append_step` and CLOSE_STEP GC already
+provide a transaction-based deferred path. The remaining direct calls come
+from legacy LEASE_CLOSE, nondeferred LEASE_EDGE, LEASE_DROP/session drain, and
+CLOSE_CLEANUP through `host_lease_close_effects` / append-drop-session. The old
+`server_raft_host_hold` still packs LEASE_CLOSE, so simply refusing those tags
+would break a current producer. U4 is assigned HOLD identity/dispatch work;
+coordinate producer retirement or exact close-obligation identity rather than
+inventing an identity from inode/generation or applying a foreign read.
+This audit is a remaining integration/design dependency, not a closed site.
