@@ -23784,6 +23784,11 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         efs_raft_shard_group(psh) && efs_raft_shard_group(nsh) !=
         efs_raft_shard_group(ish))
         rc = host_read_index(h, efs_raft_shard_group(nsh), &hint);
+#if EFS_FAULTS
+    /* Before any PREPARE: another client may still acknowledge an overwrite. */
+    efs_telemetry_log(0, "raft-host: rename guard attempt begin\n");
+    host_fault_hold_file("EFS_FAULT_RENAME_HOLD_CAPTURED_FILE");
+#endif
     if (rc == EFS_OK && xist && xdir) {
         struct efs_meta_dir_cursor cur;
         struct efs_meta_dir_ent one;
@@ -24186,6 +24191,9 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             rc = EFS_OK;
         }
     }
+#if EFS_FAULTS
+    efs_telemetry_log(0, "raft-host: rename guard attempt done\n");
+#endif
     set_inode_rc(out, rc, hint);
     if (rc == EFS_OK) {
         stat_to_inode(&st, &out->inode);
