@@ -304,6 +304,7 @@ test-report-pressure:
 	python3 tests/test_append_burst_clock.py
 	python3 tests/test_append_oracle.py
 	python3 tests/test_append_failover_accounting.py
+	python3 tests/test_append_failover_settle.py
 	python3 tests/test_append_reserve_budget.py
 	python3 tests/test_append_idle_publish.py
 	python3 tests/test_append_owner_guard.py

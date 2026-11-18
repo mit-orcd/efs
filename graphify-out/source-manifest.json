@@ -1109,6 +1109,7 @@
     "tests/test_append_cleanup.c": 39,
     "tests/test_append_cohort.py": 1,
     "tests/test_append_failover_accounting.py": 8,
+    "tests/test_append_failover_settle.py": 9,
     "tests/test_append_flush_budget.py": 2,
     "tests/test_append_host_authority.py": 2,
     "tests/test_append_idle_publish.py": 2,
@@ -1756,7 +1757,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "7821e0e6ead4fcb0018b7d7dc6ba2256590daceb764695892f274fa6b0f24d9a",
+    "Makefile": "886b3d57694056393b309638d7f4082898eb9ece69c51eb9d9b0ccd8ca564997",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -2591,7 +2592,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "6c601dc249e7e51d6eef18f2c9b74ed4a4e47c42e30715f30b81d74880410513",
+    "tests/budgets.tsv": "0a08f485d97cd6cc68a5b1830d0966459a32c735b2b823e44bb6187a509963ae",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -2615,7 +2616,7 @@
     "tests/live/a11_revoke_timing.py": "2175f389ac597954772249d4b9f2b6db996d492fdb63dcc21f139db9b2a3a128",
     "tests/live/amd-enable-soft-roce.sh": "69f3dcd7aa3769b1d61a04cb833efe95e5b6e6d9d478957cb19c72bbaea7250f",
     "tests/live/append_burst.py": "84ef83ce1386ea1f7cea4ff437404db5924e2158100849a6511977dcddffef50",
-    "tests/live/append_failover.py": "247b4779edee67cfad731fb1db5cb40335f5e14bf8ca57b79be0b19aea589e0d",
+    "tests/live/append_failover.py": "27604d4d6c8c6463da353683b627a7b959003bd0313e738652853116fb530e7c",
     "tests/live/append_loaded.py": "054425621b8eb9d5ed9583e758f1de4b7b2c07bd3e6e23eda0997677b2840da2",
     "tests/live/append_oracle.py": "761ed6fb52c4b1ef076a02ab90ea06668d991aede68e624dd092d06fe07ed80f",
     "tests/live/append_oracle_cluster.sh": "c7cfad1e0dcecff6a52d8c6872d8c21386688597104eca606de54265470ee386",
@@ -2926,6 +2927,7 @@
     "tests/test_append_cleanup.c": "2d7ee1b752fa253cdb6bf40811f570feac7ca903a3325fbd43e64866750f89bb",
     "tests/test_append_cohort.py": "6db683715144e10f65871fdad9b7bde1d8ec971ce63180f56fdbeed93d793ee0",
     "tests/test_append_failover_accounting.py": "9b9b98bb79adbf3e17dd0d989786f9994b33ee63950be21085ffa479de615717",
+    "tests/test_append_failover_settle.py": "ee3398de8a1ec40299313b4450c1e58028239b25a01e6056716b4f7334ce4ef5",
     "tests/test_append_flush_budget.py": "cf7c0783ba3ee603878e8e14f95d509625bae9507ea4321664fcbf9dbc4a0ea0",
     "tests/test_append_host_authority.py": "7573057812a55bc034beafa2c608839661a060349638a022c776ca63fdcbb9b2",
     "tests/test_append_idle_publish.py": "b689f3f310105006673198070dd968a94ed08a7ea832cddbe1083d90e77d4791",
@@ -3577,5 +3579,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "6a59a688686ad44e1159ff7359e04c6b7ba6b3fe"
+  "source_commit": "00d306feaf35400913ce9c24749470b11b858164"
 }
