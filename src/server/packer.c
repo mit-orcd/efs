@@ -1210,7 +1210,7 @@ static void pk_backfill(struct efs_kv *kv, uint8_t group)
             if (efs_meta_pack_candidate(kv, a.v[i], row.generation, c) != EFS_OK) continue;
             if (!c->nlink || !c->size || c->size > EFS_PACK_THRESHOLD || (c->active_lanes & ~1ull) ||
                 c->base.coding_profile_id != EFS_META_PROFILE_K2F1) continue;
-            items[n++] = (struct efs_pack_index_item){c->mtime / 1000000000ull / EFS_PACK_EPOCH_S,
+            items[n++] = (struct efs_pack_index_item){c->mtime / 1000000000ull / efs_pack_epoch_s(),
                                                       c->ino, c->inode_generation};
             if (n == EFS_PACK_INDEX_MAX) {
                 /* The cursor stays at this shard until its last batch. */

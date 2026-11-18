@@ -704,7 +704,7 @@ int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
     if (p->chunk_index == 0 && p->new_size && p->new_size <= EFS_PACK_THRESHOLD &&
         (stored.coding_profile_id == EFS_META_PROFILE_K2F1 ||
          stored.coding_profile_id == EFS_META_PROFILE_PACK) &&
-        efs_pack_candidate_key(efs_kv_anchor_shard(lsh), p->now / 1000000000ull / EFS_PACK_EPOCH_S,
+        efs_pack_candidate_key(efs_kv_anchor_shard(lsh), p->now / 1000000000ull / efs_pack_epoch_s(),
                                p->ino, k_cand) == EFS_OK) {
         be64(v_cand, inode_gen);
         be64(v_cand + 8, ln.seq); /* the publish stamp */
