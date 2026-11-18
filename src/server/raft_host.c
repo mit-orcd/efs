@@ -4383,6 +4383,24 @@ static int host_session_combined_group(const uint8_t *cmd,uint32_t clen,uint8_t 
     return EFS_OK;
 }
 
+/* A deferred close releases locks in this entry, not when its obligation
+ * was queued. Wake waiters at the applied lock-release boundary; their
+ * ownership/cancellation policy remains with the existing wait subsystem. */
+static int apply_close_step_cmd(struct efs_raft_host *h,const uint8_t *cmd,
+                                uint32_t clen,uint8_t group)
+{
+    if(clen!=46)return EFS_ERR_UNSUPPORTED;
+    efs_ino_t ino=rd64be(cmd+1);
+    if(group!=efs_raft_shard_group(efs_kv_inode_shard(ino)))return EFS_ERR_INVAL;
+    int rc=efs_close_step_apply(h->kv,ino,cmd+9,cmd[45]);
+    if(rc==EFS_OK && cmd[45]==EFS_CLOSE_STEP_LOCKS) {
+        pthread_mutex_lock(&h->wait_mu);
+        lock_wait_signal_locked(h,ino);
+        pthread_mutex_unlock(&h->wait_mu);
+    }
+    return rc;
+}
+
 static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t term, uint8_t group,
                                const uint8_t *cmd, uint32_t clen)
 {
@@ -4528,11 +4546,8 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
         /* A segment belongs to exactly one publication group: never apply
          * one group's packer entry to another group's rows. */
         return clen >= 2 && cmd[1] == group ? apply_pack_cmd(h, cmd, clen, index) : EFS_ERR_PROTO;
-    if (cmd[0] == EFS_MD_CMD_CLOSE_STEP) {
-        if(clen!=46)return EFS_ERR_UNSUPPORTED;
-        if(group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+1))))return EFS_ERR_INVAL;
-        return efs_close_step_apply(h->kv,rd64be(cmd+1),cmd+9,cmd[45]);
-    }
+    if (cmd[0] == EFS_MD_CMD_CLOSE_STEP)
+        return apply_close_step_cmd(h,cmd,clen,group);
     if (cmd[0] == EFS_MD_CMD_ORPHAN_REAP)
         return apply_orphan_reap_cmd(h, cmd, clen, index);
     if (cmd[0] == EFS_MD_CMD_GC_ACK)

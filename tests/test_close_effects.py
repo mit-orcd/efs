@@ -25,6 +25,7 @@ fixture=r'''
 #include <string.h>
 struct efs_raft_host {struct efs_kv *kv;pthread_mutex_t wait_mu;};
 static int guard_rc, writes, signaled, close_rc, reclaim_rc=EFS_ERR_BUSY;
+static int step_rc,step_calls;
 static uint64_t rd64be(const uint8_t *p){uint64_t n=0;for(unsigned i=0;i<8;i++)n=n<<8|p[i];return n;}
 static uint32_t rd32be(const uint8_t *p){return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
 static void wr64be(uint8_t *p,uint64_t n){for(unsigned i=0;i<8;i++)p[i]=n>>(56-8*i);}
@@ -57,8 +58,13 @@ if not new:
 if new:
     fixture+=function('static int host_lease_close_guard(')
 fixture+=function('static int host_lease_close_effects(')
+if 'static int apply_close_step_cmd(' in source:
+    fixture+='\nint efs_close_step_apply(struct efs_kv *kv,efs_ino_t ino,const uint8_t identity[EFS_CLOSE_STEP_VALUE],unsigned phase) {(void)kv;(void)identity;(void)phase;assert(ino==123);step_calls++;return step_rc;}\n'
+    fixture+=function('static int apply_close_step_cmd(')
 fixture+='\nstatic int txn_batch_frame_check(const uint8_t *cmd,uint32_t n,uint8_t group,int *foreign) {(void)cmd;(void)n;(void)group;*foreign=0;return 0;}\n'
 fixture+=function('static int host_tag_bad(')
+if 'static int apply_close_step_cmd(' not in source:
+    fixture+='\nstatic int apply_close_step_cmd(struct efs_raft_host *h,const uint8_t *cmd,uint32_t n,uint8_t group) {(void)h;(void)cmd;(void)n;(void)group;return EFS_ERR_UNSUPPORTED;}\n'
 a=source.index('    case EFS_MD_SESS_LEASE_CLOSE:',source.index('static int apply_session_cmd('))
 b=source.index('    case EFS_MD_SESS_LEASE_EDGE_DEFERRED:',a)
 fixture+='''
@@ -105,6 +111,14 @@ int main(void) {
  assert(efs_md_close_command_retired(retired,2) && host_tag_bad(0,retired,2));retired[1]=EFS_MD_SESS_LEASE_EDGE_DEFERRED;
  assert(!efs_md_close_command_retired(retired,2));retired[0]=32;
  assert(efs_md_close_command_retired(retired,1) && !efs_md_cmd_applicable(retired[0]));
+ uint8_t step[46]={EFS_MD_CMD_CLOSE_STEP};wr64be(step+1,123);memcpy(step+9,old,sizeof(old));step[45]=EFS_CLOSE_STEP_LOCKS;
+ int signals=signaled;step_rc=EFS_ERR_BUSY;
+ assert(apply_close_step_cmd(&h,step,sizeof(step),efs_raft_shard_group(123))==EFS_ERR_BUSY && signaled==signals);
+ step_rc=EFS_OK;
+ assert(!apply_close_step_cmd(&h,step,sizeof(step),efs_raft_shard_group(123)) && signaled==signals+1 && "applied lock phase wakes waiters");
+ step[45]=EFS_CLOSE_STEP_RETIRE;
+ assert(!apply_close_step_cmd(&h,step,sizeof(step),efs_raft_shard_group(123)) && signaled==signals+1);
+ int calls=step_calls;assert(apply_close_step_cmd(&h,step,sizeof(step),efs_raft_shard_group(123)^2)==EFS_ERR_INVAL && step_calls==calls);
  assert(!pthread_mutex_destroy(&h.wait_mu));efs_kv_mem_free(base);
  puts("close apply: own-group debt, unique log-index identity, owner before lease effect; retired unsafe tags PASS");
 }

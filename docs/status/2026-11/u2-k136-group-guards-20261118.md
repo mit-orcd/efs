@@ -203,12 +203,12 @@ lines: ENOENT alone cannot pass if the server logged a committed-but-missing
 create for the exact parent/name. There is no src/include/C-unit/Makefile diff
 between those objects. The refined live test remains NOTRUN (no FUSE/Linux).
 It passed Python syntax checks, and its recipe/docs/canonical graph were
-rebuilt and checked after the refinement. Subsequent final evidence/graph
-commits change no tested implementation bytes.
+rebuilt and checked after the refinement. A later narrow server notification refinement is qualified separately below;
+the metadata/session/transaction C-unit inputs are unchanged.
 
 On the frozen implementation source, full real metadata (3.55 s of 5), full
 session and full transaction units pass using the committed portable linker
-with no stand-ins and no source change during compilation. All 15 source-body
+with no stand-ins and no source change during compilation. The initial 15 source-body
 mutants compile and fail intended assertions. Three real metadata mutant runs
 also compile and return explicit assertion failures (two overlap the source-body
 mutation policies, one adds the silent-fold policy; 16 unique mutation policies
@@ -246,3 +246,20 @@ Bounded intel2 inspection again returned Network is unreachable during final
 local validation. No host gate/transfer/process/mount/store ever resulted.
 Checked local source cleanup and final branch/head are in the handoff; all
 raw failures and review artifacts remain outside Git.
+
+
+### Deferred lock notification refinement
+
+The final narrow server refinement routes CLOSE_STEP through
+`apply_close_step_cmd`: validate length/group before metadata access, preserve
+BUSY/error/RETIRE behavior, and call the existing `lock_wait_signal_locked`
+under wait_mu only after a successful LOCKS apply. This mirrors the existing
+apply-side lock notification contract; it makes no WAIT cancellation or
+ownership policy choice and does not free U4's retained waiter objects.
+Queuing a close obligation alone is not sufficient notification of a later
+lock release. Its source-body tests include BUSY/no wake, LOCKS success/wake,
+RETIRE/no extra wake and wrong-group/no metadata call. The new no-wakeup mutant
+compiles and fails its intended assertion; close controls now contain six
+mutants. The underlying metadata/session/txn implementation and real-unit
+source bytes remain those tested at 0e36dfa54; the final source/body/graph
+objects and exact checks for this wrapper are in the handoff.

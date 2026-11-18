@@ -22,6 +22,7 @@ mutants=[
  ('reused-close-identity',current.replace('wr64be(identity+28,index)','wr64be(identity+28,1)'),None,'rd64be(value+28)==41'),
  ('no-prelog-retirement',current.replace('!efs_md_cmd_applicable(cmd[0]) || efs_md_close_command_retired(cmd,clen) ||','!efs_md_cmd_applicable(cmd[0]) ||'),None,'host_tag_bad'),
  ('client-domain-alias',current,header.replace('(epoch || !uuid)','(epoch || uuid || !uuid)'),'!efs_close_step_identity_valid(value)'),
+ ('no-applied-lock-wakeup',current.replace('if(rc==EFS_OK && cmd[45]==EFS_CLOSE_STEP_LOCKS)', 'if(0 && rc==EFS_OK && cmd[45]==EFS_CLOSE_STEP_LOCKS)'),None,'applied lock phase wakes waiters'),
 ]
 for name,source,include,assertion in mutants:
  if name not in ('baseline','candidate','client-domain-alias') and source==current:raise SystemExit('mutation did not change source '+name)
@@ -45,4 +46,4 @@ for name,source,include,assertion in mutants:
 (out/'source-diff.patch').write_text(subprocess.check_output(['git','diff','HEAD','--','src','include','tests','Makefile'],cwd=root,text=True))
 (out/'SHA256SUMS').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+str(p.relative_to(out))+'\n'
  for p in sorted(out.rglob('*')) if p.is_file() and p.name!='SHA256SUMS'))
-print('baseline semantic FAIL; candidate PASS; five compiled mutants killed; Linux/live NOTRUN')
+print('baseline semantic FAIL; candidate PASS; six compiled mutants killed; Linux/live NOTRUN')
