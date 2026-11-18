@@ -227,3 +227,29 @@ change); or explicitly refuse WAIT until the new contract is approved. The
 question remains pending. No answer or policy approval is inferred from elapsed
 time. Duplicate queue joins and heap-owned subscriber lifetime must be wired and
 proved with that retained-request contract before enabling mutation reply cuts.
+
+## Shared waiter ownership, still behind the existing WAIT boundary
+
+The host queue now allocates its entry on the heap. Identified duplicates join
+one queued entry by UUID/epoch/sequence, share its result and hint, and retain a
+reference while sleeping. Generation, inode, owner kind/id, domain, type and
+range must match; a different immutable body fails PROTO. The completing owner
+unlinks and broadcasts before releasing its reference; the final subscriber
+frees the condition variable and entry. The old abort write now occurs under
+wait_mu. Session-only WAIT remains unjoined because it lacks a request key.
+This preparatory path does not put full identities on the WAIT wire or claim
+that the host object, connection lifetime or cancellation contract is solved.
+
+`tests/test_u4_wait_queue.py` invokes the now-updated
+`scripts/evidence/u4/wait_queue_witness.py`: real pthreads and extracted production
+queue functions prove one entry/one proposal for two identified subscribers,
+changed-generation refusal, shared leader-loss completion, empty queues and
+joined threads. The test deliberately still observes one proposal after simulated
+socket loss: that remaining defect must not be hidden by the join fix. The
+original duplicate/late-proposal witness remains retained unchanged externally.
+The original source fails the new one-entry assertion after compiling. A
+compiled no-join mutant fails that assertion too. Full source manifest and hashes
+are retained by the expanded runner: 50 controls covering eight candidates,
+eight runtime-failing compiled baselines, sixteen harness sanitizer runs and
+eighteen compiled assertion-killed mutants. Wire and Linux/live gates remain
+NOTRUN; reply cuts stay disabled. No deadline or retention limits increased.

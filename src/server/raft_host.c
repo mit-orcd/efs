@@ -40,6 +40,7 @@
 #include "efs/wire.h"
 #include "efs/network.h"
 #include <errno.h>
+#include <limits.h>
 #include <stddef.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -346,8 +347,8 @@ struct host_group {
     int obs_role;
 };
 
-/* One blocked lock waiter (10.5c-34). Stack-allocated by the waiting
- * connection thread; the queue is leader memory, never Raft state. */
+/* One blocked lock waiter. Queue ownership and each joined handler retain a
+ * reference until completion; the queue is leader memory, never Raft state. */
 struct host_lock_wait {
     struct host_lock_wait *next;
     efs_ino_t ino;
@@ -361,6 +362,10 @@ struct host_lock_wait {
     pthread_cond_t cv;
     int abort;
     int fenced; /* revocation barrier: never grant, reply STALE */
+    uint64_t seq, generation; /* full identified WAIT key; zero = internal */
+    unsigned refs;
+    uint8_t owner_kind;
+    int done, result, hint;
 };
 
 
@@ -17414,54 +17419,84 @@ static void lock_wait_unlink_locked(struct efs_raft_host *h,
 /* Queue behind the current holders until the request is grantable, then
  * propose the GRANT and return its result. The 50 ms tick is only a
  * liveness recheck (leader loss / shutdown); grants are woken by signal. */
+/* Caller holds wait_mu. A sleeping subscriber owns a reference, so its
+ * condition variable cannot be destroyed by the completing owner. */
+static void lock_wait_put_locked(struct host_lock_wait *w)
+{
+    if (--w->refs == 0) {pthread_cond_destroy(&w->cv);free(w);}
+}
+
+static int lock_wait_finish(struct efs_raft_host *h,struct host_lock_wait *w,
+                            int rc,int leader,int *hint)
+{
+    pthread_mutex_lock(&h->wait_mu);
+    if(w->fenced)rc=EFS_ERR_STALE;
+    lock_wait_unlink_locked(h,w);
+    w->done=1;w->result=rc;w->hint=leader;
+    pthread_cond_broadcast(&w->cv);
+    lock_wait_signal_locked(h,w->ino);
+    if(hint)*hint=leader;
+    lock_wait_put_locked(w);
+    pthread_mutex_unlock(&h->wait_mu);
+    return rc;
+}
+
 static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
                           const struct efs_lock_req *req, int *hint)
 {
-    struct host_lock_wait w;
+    struct host_lock_wait *w;
     uint8_t cmd[HOST_LOCK_IDENT_LEN];
     uint32_t clen = 0;
     int rc, blk, head;
 
-    memset(&w, 0, sizeof(w));
-    w.ino = req->ino;
-    w.owner = req->owner.id;
-    memcpy(w.uuid, req->owner.uuid, EFS_OPID_UUID_LEN);
-    w.epoch = req->owner.epoch;
-    w.domain = req->domain;
-    w.ltype = req->type;
-    w.start = req->start;
-    w.end = req->end;
-    pthread_cond_init(&w.cv, NULL);
-
     pthread_mutex_lock(&h->wait_mu);
-    if (h->wait_tail)
-        h->wait_tail->next = &w;
-    else
-        h->wait_head = &w;
-    h->wait_tail = &w;
+    /* Identified retries join the queued owner, never add a second FIFO
+     * position. A changed immutable body under the same key fails closed. */
+    if (req->request.id.seq) {
+        for (w=h->wait_head; w; w=w->next) {
+            if (w->seq!=req->request.id.seq || w->epoch!=req->owner.epoch ||
+                memcmp(w->uuid,req->owner.uuid,EFS_OPID_UUID_LEN)) continue;
+            if (w->ino!=req->ino || w->generation!=req->generation ||
+                w->owner!=req->owner.id || w->owner_kind!=req->owner.kind || w->domain!=req->domain ||
+                w->ltype!=req->type || w->start!=req->start || w->end!=req->end) {
+                pthread_mutex_unlock(&h->wait_mu);
+                return EFS_ERR_PROTO;
+            }
+            if(w->refs==UINT_MAX){pthread_mutex_unlock(&h->wait_mu);return EFS_ERR_BUSY;}
+            w->refs++;
+            while (!w->done) pthread_cond_wait(&w->cv,&h->wait_mu);
+            rc=w->result;
+            if(hint)*hint=w->hint;
+            lock_wait_put_locked(w);
+            pthread_mutex_unlock(&h->wait_mu);
+            return rc;
+        }
+    }
+    w=calloc(1,sizeof(*w));
+    if(!w) {pthread_mutex_unlock(&h->wait_mu);return EFS_ERR_NOMEM;}
+    if(pthread_cond_init(&w->cv,NULL)) {
+        free(w);pthread_mutex_unlock(&h->wait_mu);return EFS_ERR_NOMEM;
+    }
+    w->ino=req->ino;w->owner=req->owner.id;
+    memcpy(w->uuid,req->owner.uuid,EFS_OPID_UUID_LEN);
+    w->epoch=req->owner.epoch;w->owner_kind=req->owner.kind;w->domain=req->domain;w->ltype=req->type;
+    w->start=req->start;w->end=req->end;w->generation=req->generation;
+    w->seq=req->request.id.seq;w->refs=1;w->hint=-1;
+    if(h->wait_tail)h->wait_tail->next=w;else h->wait_head=w;
+    h->wait_tail=w;
     pthread_mutex_unlock(&h->wait_mu);
 
     for (;;) {
-        if (!__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !host_is_leader(h, ig))
-            w.abort = 1;
+        int aborting=!__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !host_is_leader(h, ig);
         pthread_mutex_lock(&h->wait_mu);
-        if (w.fenced) {
-            lock_wait_unlink_locked(h, &w);
-            lock_wait_signal_locked(h, w.ino);
+        if(aborting)w->abort=1;
+        if (w->fenced || w->abort) {
+            rc=w->fenced?EFS_ERR_STALE:EFS_ERR_NOT_PRIMARY;
             pthread_mutex_unlock(&h->wait_mu);
-            pthread_cond_destroy(&w.cv);
-            return EFS_ERR_STALE;
+            int leader=rc==EFS_ERR_NOT_PRIMARY?host_leader_hint(h,ig):-1;
+            return lock_wait_finish(h,w,rc,leader,hint);
         }
-        if (w.abort) {
-            lock_wait_unlink_locked(h, &w);
-            lock_wait_signal_locked(h, w.ino);
-            pthread_mutex_unlock(&h->wait_mu);
-            pthread_cond_destroy(&w.cv);
-            if (hint)
-                *hint = host_leader_hint(h, ig);
-            return EFS_ERR_NOT_PRIMARY;
-        }
-        head = lock_wait_is_head_locked(h, &w);
+        head = lock_wait_is_head_locked(h, w);
         pthread_mutex_unlock(&h->wait_mu);
         if (head) {
             rc = host_read_index(h, ig, hint);
@@ -17484,20 +17519,12 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
                         rc = EFS_ERR_AGAIN;
                 }
             }
-            if (rc != EFS_ERR_AGAIN) {
-                int fenced;
-
-                pthread_mutex_lock(&h->wait_mu);
-                fenced = w.fenced;
-                lock_wait_unlink_locked(h, &w);
-                lock_wait_signal_locked(h, w.ino);
-                pthread_mutex_unlock(&h->wait_mu);
-                pthread_cond_destroy(&w.cv);
-                return fenced ? EFS_ERR_STALE : rc;
-            }
+            if (rc != EFS_ERR_AGAIN)
+                return lock_wait_finish(h,w,rc,hint?*hint:-1,hint);
         }
+
         pthread_mutex_lock(&h->wait_mu);
-        if (!w.abort && !w.fenced) {
+        if (!w->abort && !w->fenced) {
             struct timespec ts;
 
             clock_gettime(CLOCK_REALTIME, &ts);
@@ -17506,7 +17533,7 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
                 ts.tv_sec++;
                 ts.tv_nsec -= 1000000000L;
             }
-            pthread_cond_timedwait(&w.cv, &h->wait_mu, &ts);
+            pthread_cond_timedwait(&w->cv, &h->wait_mu, &ts);
         }
         pthread_mutex_unlock(&h->wait_mu);
     }
