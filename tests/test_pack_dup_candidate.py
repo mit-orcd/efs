@@ -78,6 +78,7 @@ try:
     d = m.path / 'd'
     d.mkdir()
     names = [d / f'f{i}' for i in range(FILES)]
+    t_setup = time.time()
     first_epoch, v = None, 0
     while True:
         v += 1
@@ -94,12 +95,14 @@ try:
             elif epoch != first_epoch:
                 break
         time.sleep(max(0.0, start + ROUND_S - time.time()))
-    quiet = time.time() + MIN_AGE_S
+    t_rounds = time.time()
+    quiet = t_rounds + MIN_AGE_S
     time.sleep(2)                   # a packer pass recounts the index
     backlog, before = pack(c)
     assert sum(backlog.values()) >= 2 * FILES, f'expected two candidate entries per file: {backlog}'
     while time.time() < quiet:
         time.sleep(0.5)
+    t_quiet = time.time()
     end = quiet + BOUND_S
     while time.time() < end:
         backlog, tot = pack(c)
@@ -119,6 +122,8 @@ try:
         assert p.read_bytes() == payload(f'{p.name}.v{v}', 2048), f'{p} differs'
     print(f'{FILES} files with two candidate entries each ({v} rounds): backlog 0 {waited} s after quiet '
           f'(bound {BOUND_S}), {packed} packed, 0 put/read errors, contents exact PASS')
+    print(f'phases: setup {t_setup - t0:.1f} s, rounds {t_rounds - t_setup:.1f} s, '
+          f'min age {t_quiet - t_rounds:.1f} s, drain {time.time() - t_quiet:.1f} s')
 finally:
     for mt in mounts:
         mt.close()
