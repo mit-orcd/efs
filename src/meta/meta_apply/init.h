@@ -20,7 +20,8 @@
  *                      used by create.c; they fill batch items and write
  *                      nothing themselves.
  *   opid_hosted, opid_item
- *                      the operation-identity window on the dentry shard:
+ *                      the operation-identity window on the serving shard
+ *                      (dentry for namespace; inode for scalar mutations):
  *                      opid_item fills the item recording a reply (1),
  *                      honors an EXCL intent on the window before folding;
  *                      returns 0 when there is nothing to record (no

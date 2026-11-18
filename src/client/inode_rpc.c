@@ -899,7 +899,9 @@ static int rpc_type_mutates(uint8_t type, const void *req, uint32_t req_len)
  * a read, or a mutation whose identity makes a second execution harmless: a directory op with
  * its op-id, a truncate (SETATTR with mask SIZE or SIZE|MTIME and its op-id: the truncate receipt), an APPEND with
  * its ack suffix (append receipt), CREATE_RETAINED with probe=0 (directory op-id window).
- * chmod, chown, utimens, XATTR, HOLD and FLOCK carry no such record and are never cut. A REPORT is
+ * Candidate receipts for chmod/chown, utimens, XATTR, HOLD and nonblocking
+ * FLOCK do not widen this policy: their live qualification is still owed,
+ * and blocking WAIT still needs cancellation/duplicate-waiter semantics. A REPORT is
  * not cut either: its records are guarded by their PUT tickets only, and a late first copy can
  * meet a superseded ticket that is not settled yet (K122). */
 static int rpc_reply_wait_cut(uint8_t type, const void *req, uint32_t req_len)
