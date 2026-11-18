@@ -253,3 +253,9 @@ are retained by the expanded runner: 50 controls covering eight candidates,
 eight runtime-failing compiled baselines, sixteen harness sanitizer runs and
 eighteen compiled assertion-killed mutants. Wire and Linux/live gates remain
 NOTRUN; reply cuts stay disabled. No deadline or retention limits increased.
+
+The first expanded 50-control run retained one baseline fixture compile failure:
+the extracted original host function requires HOST_LOCK_LEN=65, omitted by the
+new harness. This is corrected explicitly in the fixture, with no product-code
+change; the failed run at `work/raw/wait-joined-exact/` is retained and not counted
+as a baseline kill. The corrected run is identified in the final handoff.

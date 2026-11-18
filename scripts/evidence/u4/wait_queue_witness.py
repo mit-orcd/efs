@@ -33,6 +33,7 @@ code=r'''
 #include <stdio.h>
 #include <time.h>
 #include <limits.h>
+#define HOST_LOCK_LEN 65
 #define HOST_LOCK_IDENT_LEN 81
 #define HOST_LOCK_WAIT_MS 50
 #define EFS_MD_LOCK_GRANT 1
