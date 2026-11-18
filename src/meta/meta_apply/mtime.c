@@ -19,9 +19,10 @@ int efs_meta_capture_mtime(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
     memset(out, 0, sizeof(*out));
     int rc = inode_read_tx(kv, ino, coord, ctx, &pending, &row);
     if (rc != EFS_OK) return rc;
-    if (!S_ISREG(row.mode) || row.mtime_gen == UINT64_MAX)
+    if ((!S_ISREG(row.mode) && !S_ISDIR(row.mode)) || row.mtime_gen == UINT64_MAX)
         return EFS_ERR_INVAL;
-    uint64_t generation = row.generation, bits = row.active_lanes;
+    int directory=S_ISDIR(row.mode);
+    uint64_t generation = row.generation, bits = directory && row.layout!=EFS_META_LAYOUT_LOCAL ? row.used_shards : row.active_lanes;
     uint64_t epoch = row.content_epoch, next = row.mtime_gen + 1;
     struct efs_meta_mtime_image *image = &out->images[out->count++];
     rc = efs_kv_key_inode(efs_kv_inode_shard(ino), ino, image->key, &image->klen);
@@ -45,11 +46,12 @@ int efs_meta_capture_mtime(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
         if (stamp.mtime_gen >= next || stamp.seq == UINT64_MAX)
             return EFS_ERR_BUSY;
         /* D25: a lane behind the inode epoch adopts it here; ahead is a race. */
-        if (len && stamp.fenced_epoch > epoch) return EFS_ERR_BUSY;
-        if (len) (void)lane_adopt(&stamp, epoch);
+        if (!directory && len && stamp.fenced_epoch > epoch) return EFS_ERR_BUSY;
+        if (!directory && len) (void)lane_adopt(&stamp, epoch);
         image->expected_len = len ? len : EFS_TXN_ABSENT;
         image->new_len = LANE_VAL;
-        stamp.fenced_epoch = epoch; stamp.mtime_gen = next;
+        if(!directory)stamp.fenced_epoch=epoch;
+        stamp.mtime_gen = next;
         stamp.max_mtime = 0; ++stamp.seq;
         pack_lane(image->value, &stamp);
         rc = efs_kv_key_lane(efs_kv_lane_shard(ino, lane), ino, generation,
@@ -74,7 +76,7 @@ int efs_meta_execute_mtime(const struct efs_meta_mtime_plan *plan,
     if (inode->expected_len != INO_VAL || inode->new_len != INO_VAL ||
         unpack_inode(inode->expected, INO_VAL, &before) != EFS_OK ||
         unpack_inode(inode->value, INO_VAL, &after) != EFS_OK ||
-        !S_ISREG(before.mode) || before.mtime_gen == UINT64_MAX ||
+        (!S_ISREG(before.mode) && !S_ISDIR(before.mode)) || before.mtime_gen == UINT64_MAX ||
         after.mtime_gen != before.mtime_gen + 1)
         return EFS_ERR_INVAL;
     struct efs_meta_row unchanged = after;
@@ -96,18 +98,20 @@ int efs_meta_execute_mtime(const struct efs_meta_mtime_plan *plan,
                 image->key[19] >= EFS_META_LANES ||
                 unpack_lane(image->value, LANE_VAL, &stamp) != EFS_OK ||
                 stamp.mtime_gen != after.mtime_gen || stamp.max_mtime ||
-                stamp.fenced_epoch != before.content_epoch)
+                (S_ISREG(before.mode) && stamp.fenced_epoch != before.content_epoch))
                 return EFS_ERR_INVAL;
             struct lane_rec old = {0};
             if (image->expected_len != EFS_TXN_ABSENT &&
                 unpack_lane(image->expected, LANE_VAL, &old) != EFS_OK)
                 return EFS_ERR_INVAL;
             if (old.seq == UINT64_MAX || old.mtime_gen >= after.mtime_gen ||
-                (image->expected_len != EFS_TXN_ABSENT && old.fenced_epoch > before.content_epoch))
+                (S_ISREG(before.mode) && image->expected_len != EFS_TXN_ABSENT && old.fenced_epoch > before.content_epoch))
                 return EFS_ERR_INVAL;
-            if (image->expected_len != EFS_TXN_ABSENT)
-                (void)lane_adopt(&old, before.content_epoch);
-            old.fenced_epoch = before.content_epoch; old.mtime_gen = after.mtime_gen;
+            if (S_ISREG(before.mode)) {
+                if (image->expected_len != EFS_TXN_ABSENT)(void)lane_adopt(&old,before.content_epoch);
+                old.fenced_epoch=before.content_epoch;
+            }
+            old.mtime_gen = after.mtime_gen;
             old.max_mtime = 0; ++old.seq;
             uint8_t encoded[LANE_VAL]; pack_lane(encoded, &old);
             if (memcmp(encoded, image->value, LANE_VAL)) return EFS_ERR_INVAL;
@@ -122,7 +126,8 @@ int efs_meta_execute_mtime(const struct efs_meta_mtime_plan *plan,
         rc = resize_parts_add(&expected, ((uint32_t)key[0] << 8) | key[1]);
         if (rc != EFS_OK) return rc;
     }
-    if (bits != before.active_lanes || expected.n != plan->parts.n ||
+    uint64_t expected_bits=S_ISDIR(before.mode) && before.layout!=EFS_META_LAYOUT_LOCAL ? before.used_shards : before.active_lanes;
+    if (bits != expected_bits || expected.n != plan->parts.n ||
         memcmp(expected.shard, plan->parts.shard, expected.n * sizeof(uint32_t)))
         return EFS_ERR_INVAL;
     for (uint32_t i = 0; i < plan->count; ++i) {

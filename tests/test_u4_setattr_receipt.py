@@ -21,6 +21,7 @@ code=r'''
 #include <string.h>
 #define INO_VAL sizeof(struct efs_meta_row)
 static int admission,blocked,batches;
+int efs_txn_key_exclusive(struct efs_kv*kv,const uint8_t*k,uint32_t n){(void)kv;(void)k;(void)n;return blocked?EFS_ERR_BUSY:EFS_OK;}
 static uint64_t max_u64(uint64_t a,uint64_t b){return a>b?a:b;}
 int efs_session_accept(struct efs_kv*kv,uint32_t sh,const uint8_t*u,uint32_t e){(void)kv;(void)sh;assert(u[0]==1&&e==1);return admission;}
 static void pack_inode(uint8_t*p,const struct efs_meta_row*r){memcpy(p,r,sizeof(*r));}

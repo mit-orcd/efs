@@ -25,7 +25,6 @@ int efs_lease_hold_apply(struct efs_kv*kv,efs_ino_t ino,uint64_t gen,unsigned op
 '''
 code=prefix+r'''
 #include "efs/protocol.h"
-int efs_txn_key_exclusive(struct efs_kv*kv,const uint8_t*k,uint32_t n){(void)kv;(void)k;(void)n;return blocked?EFS_ERR_BUSY:EFS_OK;}
 '''+common.init[common.ia:common.ib]+codec+lease+effect+helpers+r'''
 static int hold(struct efs_kv*kv,uint64_t seq,uint64_t ack,unsigned open,uint64_t gen){struct efs_meta_setattr a=attrs(seq,ack,0);return efs_lease_hold_apply(kv,42,gen,open,&a.request);}
 static void ownership(struct efs_kv*kv,uint64_t gen,int normal){uint8_t key[EFS_KV_KEY_MAX],v[LEASE_READ_VALUE_LEN],flags;uint32_t kn=0;uint64_t token;int seq;uint8_t uuid[16]={1};assert(!efs_kv_key_lease(efs_kv_inode_shard(42),42,gen,uuid,1,key,&kn));assert(!lease_value_read(kv,key,kn,v,&flags,&token,&seq));assert(!!(flags&LEASE_NORMAL)==normal);}

@@ -109,7 +109,7 @@ static int pack_lease_cmd(uint8_t *out, uint32_t *len, int open, efs_ino_t ino,
 #define HOST_CMD_MAX       512 /* stack size for small cmds, not a wire cap */
 #define HOST_SETATTR_LEN   EFS_META_SETATTR_COMMAND_LEN
 #define HOST_XATTR_HDR     64 /* 28 + uuid/epoch/sequence/ack; old lengths refused */
-#define HOST_UTIMENS_LEN   93 /* 73 + session uuid/epoch (K5) */
+#define HOST_UTIMENS_LEN   109 /* 73 + full request identity; exact length */
 /* D25 single-entry TRUNCATE (protocol §1.2): tag kind ino:8 inode_gen:8
  * expect_epoch:8 expect_base_size:8 size:8 mtime_ns:8 opid:36. Exactly
  * this length; any other TRUNCATE is refused. */
@@ -2008,7 +2008,7 @@ static int apply_utimens_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     uint64_t now;
     int rc;
 
-    if (clen < HOST_UTIMENS_LEN)
+    if (clen != HOST_UTIMENS_LEN)
         return EFS_ERR_UNSUPPORTED;
     ino = rd64be(cmd + 1);
     now = rd64be(cmd + 9);
@@ -2019,8 +2019,16 @@ static int apply_utimens_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     u.atime = rd64be(cmd + 37);
     u.mtime_gen = rd64be(cmd + 45);
     u.lane_bits = rd64be(cmd + 53);
+    u.refusal=(int32_t)rd32be(cmd+61);
+    for(unsigned i=65;i<73;i++)if(cmd[i])return EFS_ERR_UNSUPPORTED;
+    if(u.refusal && (u.lane_bits || (u.refusal!=EFS_ERR_INVAL && u.refusal!=EFS_ERR_NOT_FOUND)))
+        return EFS_ERR_UNSUPPORTED;
     u.group_set = 1;
     u.group = group;
+    struct efs_opid_req q={0};memcpy(q.id.client_uuid,cmd+73,16);
+    q.id.session_epoch=rd32be(cmd+89);q.id.seq=rd64be(cmd+93);q.ack=rd64be(cmd+101);
+    if(!efs_opid_req_valid(&q) || !q.id.session_epoch || q.ack>=q.id.seq)return EFS_ERR_UNSUPPORTED;
+    if(!u.lane_bits)u.request=q;
     /* K136: the home entry reads and writes the inode row and its session, so its inode shard must be this group's;
      * a misrouted one is refused (fail closed), never applied from the other group's rows. */
     if (!u.lane_bits && efs_raft_shard_group(efs_kv_inode_shard(ino)) != group)
@@ -2038,7 +2046,7 @@ static int apply_utimens_cmd(struct efs_raft_host *h, const uint8_t *cmd,
      * (UTIMENS is ring-only in host_apply). The cross-group lane half
      * (lane_bits + expect_gen on a host without the row) returns OK from
      * the apply itself. */
-    if (rc == EFS_ERR_STALE)
+    if (rc == EFS_ERR_STALE && !u.request.id.seq)
         rc = EFS_OK;
     if (rc != EFS_OK) {
         efs_telemetry_log(0, "raft-host: apply utimens rc=%d index=%llu ino=%llu\n",
@@ -6619,9 +6627,9 @@ static int pack_setattr_cmd(uint8_t *out, uint32_t *len, efs_ino_t ino,
  * but is proposed only after the inode shard's gate admitted the request. */
 static int pack_utimens_cmd(uint8_t *out, uint32_t *len, efs_ino_t ino,
                             uint64_t now, const struct efs_meta_utimens *u,
-                            const struct efs_opid *id)
+                            const struct efs_opid_req *q)
 {
-    if (!u || !id)
+    if (!u || !q || !efs_opid_req_valid(q) || !q->id.session_epoch || q->ack>=q->id.seq)
         return EFS_ERR_INVAL;
     out[0] = EFS_MD_CMD_UTIMENS;
     wr64be(out + 1, ino);
@@ -6632,11 +6640,13 @@ static int pack_utimens_cmd(uint8_t *out, uint32_t *len, efs_ino_t ino,
     wr64be(out + 37, u->atime);
     wr64be(out + 45, u->mtime_gen);
     /* +53: lane_bits (W25). Nonzero only on the copy proposed to the
-     * other group, whose KV has no inode row. +61..72 stay zero. */
+     * other group, whose KV has no inode row. +61 is terminal refusal; +65..72 zero. */
     memset(out + 53, 0, EFS_OPID_UUID_LEN + 4);
     wr64be(out + 53, u->lane_bits);
-    memcpy(out + 73, id->client_uuid, EFS_OPID_UUID_LEN);
-    wr32be(out + 73 + EFS_OPID_UUID_LEN, id->session_epoch);
+    wr32be(out+61,(uint32_t)u->refusal);
+    memcpy(out + 73, q->id.client_uuid, EFS_OPID_UUID_LEN);
+    wr32be(out + 73 + EFS_OPID_UUID_LEN, q->id.session_epoch);
+    wr64be(out+93,q->id.seq);wr64be(out+101,q->ack);
     *len = HOST_UTIMENS_LEN;
     return EFS_OK;
 }
@@ -20233,7 +20243,7 @@ static int host_mtime_prepare(void *user, const struct efs_txid *t,
                                const struct efs_meta_mtime_image *image)
 {
     struct host_mtime_ctx *ctx = user;
-    uint8_t pay[9 + 2 * EFS_META_INO_BYTES], cmd[EFS_TXN_PREPARE_MAX]; uint32_t pn, n;
+    uint8_t pay[9 + 2 * EFS_OPID_VAL_MAX], cmd[EFS_TXN_PREPARE_MAX]; uint32_t pn, n;
     int kind = EFS_TXN_EXCL_VALUE, rc;
     if (ctx->images >= (int)(sizeof(ctx->refs) / sizeof(ctx->refs[0])))
         return EFS_ERR_INVAL;
@@ -20293,7 +20303,7 @@ static int host_mtime_resolve(void *user, const struct efs_txid *t,
 
 static int host_regular_mtime(struct efs_raft_host *h, efs_ino_t ino,
                                const struct efs_meta_utimens *u,
-                               const struct efs_opid *id, int *hint)
+                               const struct efs_opid_req *q, int *hint)
 {
     const struct efs_meta_mtime_ops ops = {
         host_mtime_prepare, host_mtime_decide, host_mtime_resolve};
@@ -20312,7 +20322,7 @@ static int host_regular_mtime(struct efs_raft_host *h, efs_ino_t ino,
                                     u->atime, host_txn_coord, h, plan);
     if (rc == EFS_OK) {
         fill_txid(h, &t);
-        rc = efs_meta_execute_mtime_owned(h->kv, plan, id, &t, &ops, &ctx);
+        rc = efs_meta_execute_mtime_identified(h->kv, plan, q, &t, &ops, &ctx);
     }
     host_txn_batch_drop(&ctx.batch);
     free(plan);
@@ -22658,21 +22668,48 @@ static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
     u.expect_gen = 0;
     g = efs_raft_shard_group(efs_kv_inode_shard(ino));
     rc = host_read_index(h, g, &hint);
-    if (rc == EFS_OK)
-        rc = efs_meta_apply_get_inode(h->kv, ino, &row);
-    if (rc == EFS_OK)
-        rc = host_sess_gate(h, ino, q->id.client_uuid, q->id.session_epoch);
-    if (rc == EFS_OK && S_ISREG(row.mode) && (u.mask & EFS_META_SET_MTIME)) {
+    if(rc==EFS_OK)rc=host_sess_gate(h,ino,q->id.client_uuid,q->id.session_epoch);
+    if(rc==EFS_OK) {
+        uint8_t key[EFS_KV_KEY_MAX],value[EFS_OPID_VAL_MAX];uint32_t kn=0,vn=sizeof(value);
+        struct host_txn_read_context txn={.host=h,.covered=(uint8_t)(1u<<g)};
+        rc=efs_kv_key_opid(efs_kv_inode_shard(ino),q->id.client_uuid,q->id.session_epoch,key,&kn);
+        if(rc==EFS_OK)rc=efs_txn_read(h->kv,key,kn,host_txn_read_coord,&txn,value,&vn);
+        if(rc==EFS_ERR_NOT_FOUND)rc=EFS_OK;
+        else if(rc==EFS_OK) {
+            struct efs_opid_reply receipt;int known=efs_opid_probe(value,vn,&q->id,&receipt);
+            if(known<0)rc=known;
+            else if(known) {
+                if(receipt.rc!=EFS_OK){set_inode_rc(out,receipt.rc,hint);return;}
+                int present=efs_meta_apply_get_inode_tx(h->kv,ino,host_txn_read_coord,&txn,&row);
+                if(present==EFS_ERR_NOT_FOUND){set_inode_rc(out,EFS_OK,hint);out->inode.ino=ino;return;}
+                if(present!=EFS_OK){set_inode_rc(out,present,hint);return;}
+                goto collect;
+            }
+        }
+        if(rc!=EFS_OK && txn.unhosted_coordinator) {
+            uint8_t need[2];host_need_both(need);
+            host_fwd_setattr(h,ino,mask,0,0,0,0,mtime,mtime_nsec,atime,atime_nsec,q,out,need,2);return;
+        }
+    }
+    int row_found=0;memset(&row,0,sizeof(row));
+    if(rc==EFS_OK){rc=efs_meta_apply_get_inode(h->kv,ino,&row);row_found=rc==EFS_OK;if(rc==EFS_ERR_NOT_FOUND)rc=EFS_OK;}
+    u.request=*q;
+    if(row_found)u.expect_gen=row.generation;
+    else if(rc==EFS_OK)u.refusal=EFS_ERR_NOT_FOUND;
+    if (rc == EFS_OK && row_found && (S_ISREG(row.mode) || S_ISDIR(row.mode)) && (u.mask & EFS_META_SET_MTIME)) {
         uint8_t need[2]; host_need_both(need);
         if (!host_hosts(h, need[0]) || !host_hosts(h, need[1])) {
             host_fwd_setattr(h, ino, mask, 0, 0, 0, 0, mtime, mtime_nsec,
                              atime, atime_nsec, q, out, need, 2);
             return;
         }
-        rc = host_regular_mtime(h, ino, &u, &q->id, &hint);
+        rc = host_regular_mtime(h, ino, &u, q, &hint);
+        if(rc==EFS_ERR_NOT_FOUND || rc==EFS_ERR_INVAL) {
+            u.refusal=rc;rc=EFS_OK;goto submit_utimens;
+        }
         goto collect;
     }
-    if (rc == EFS_OK && (u.mask & EFS_META_SET_MTIME)) {
+    if (rc == EFS_OK && row_found && (u.mask & EFS_META_SET_MTIME)) {
         uint64_t cross = 0;
         uint8_t fg = g;
 
@@ -22706,15 +22743,16 @@ static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
             }
             u.expect_gen = row.generation;
             u.lane_bits = cross;
-            rc = pack_utimens_cmd(cmd, &clen, ino, now_ns(), &u, &q->id);
+            rc = pack_utimens_cmd(cmd, &clen, ino, now_ns(), &u, q);
             if (rc == EFS_OK)
                 rc = host_propose_wait(h, fg, cmd, clen, &hint);
             u.expect_gen = 0;
             u.lane_bits = 0;
         }
     }
+submit_utimens:
     if (rc == EFS_OK)
-        rc = pack_utimens_cmd(cmd, &clen, ino, now_ns(), &u, &q->id);
+        rc = pack_utimens_cmd(cmd, &clen, ino, now_ns(), &u, q);
     if (rc == EFS_OK)
         rc = host_propose(h, g, cmd, clen, &idx, &term, &hint);
     if (rc == EFS_OK)

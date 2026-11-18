@@ -104,7 +104,7 @@ int efs_meta_apply_lane_bootstrap(struct efs_kv *kv, const struct efs_txid *t,
 struct efs_meta_mtime_image {
     uint8_t key[EFS_KV_KEY_MAX];
     uint32_t klen, expected_len, new_len;
-    uint8_t expected[EFS_META_INO_BYTES], value[EFS_META_INO_BYTES];
+    uint8_t expected[EFS_OPID_VAL_MAX], value[EFS_OPID_VAL_MAX];
 };
 struct efs_meta_mtime_plan {
     struct efs_txn_parts parts;
@@ -133,6 +133,11 @@ int efs_meta_execute_mtime_owned(struct efs_kv *kv,
                                  const struct efs_opid *id,
                                  const struct efs_txid *t,
                                  const struct efs_meta_mtime_ops *ops, void *ctx);
+/* Strict receipt image shares the inode/lane COMMIT. No effect without room. */
+int efs_meta_execute_mtime_identified(struct efs_kv *, const struct efs_meta_mtime_plan *,
+                                     const struct efs_opid_req *, const struct efs_txid *,
+                                     const struct efs_meta_mtime_ops *, void *);
+
 
 /* Staged cross-authority APPEND planning. Capture requires authoritative
  * views of the inode and all active lanes. Exact images freeze the inode
@@ -879,6 +884,8 @@ int efs_meta_xattr_list(struct efs_kv *kv, efs_ino_t ino, uint8_t *buf,
 #define EFS_META_SET_ATIME 0x20u
 
 struct efs_meta_utimens {
+    struct efs_opid_req request; /* mandatory on client home entries */
+    int refusal; /* explicit replicated terminal NOT_FOUND/INVAL, no effect */
     uint32_t mask;
     uint64_t mtime;
     uint64_t atime;

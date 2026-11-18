@@ -437,6 +437,7 @@ test-wb-runtime:
 	python3 tests/test_u4_xattr_receipt.py
 	python3 tests/test_u4_hold_receipt.py
 	python3 tests/test_u4_flock_receipt.py
+	python3 tests/test_u4_utimens_receipt.py
 	python3 tests/test_report_frame_boundary.py
 	python3 tests/test_pub_units.py
 	python3 tests/test_report_forward.py

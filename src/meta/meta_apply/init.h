@@ -22,6 +22,7 @@
  *   opid_hosted, opid_item
  *                      the operation-identity window on the dentry shard:
  *                      opid_item fills the item recording a reply (1),
+ *                      honors an EXCL intent on the window before folding;
  *                      returns 0 when there is nothing to record (no
  *                      identity, or the window is full: the op still
  *                      applies), negative on a KV error. */

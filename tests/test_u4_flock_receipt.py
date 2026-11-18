@@ -18,7 +18,6 @@ int efs_lock_refuse(struct efs_kv*kv,const struct efs_lock_req*r){(void)kv;(void
 code=prefix+r'''
 #include "efs/lock.h"
 #include "efs/protocol.h"
-int efs_txn_key_exclusive(struct efs_kv*kv,const uint8_t*k,uint32_t n){(void)kv;(void)k;(void)n;return blocked?EFS_ERR_BUSY:EFS_OK;}
 '''+common.init[common.ia:common.ib]+body+adapter+helpers+r'''
 static struct efs_lock_req request(uint64_t seq,uint64_t ack,uint64_t owner){struct efs_lock_req r={.ino=42,.generation=1,.domain=EFS_LOCK_FLOCK,.type=EFS_LOCK_EX,.start=0,.end=UINT64_MAX,.owner={.uuid={1},.epoch=1,.kind=EFS_LOCK_OFD,.id=owner}};struct efs_meta_setattr a=attrs(seq,ack,0);r.request=a.request;return r;}
 static int grant(struct efs_kv*kv,uint64_t seq,uint64_t ack,uint64_t owner){struct efs_lock_req r=request(seq,ack,owner);return efs_lock_grant(kv,&r);}
