@@ -1258,7 +1258,7 @@ int efs_close_step_apply(struct efs_kv *kv,efs_ino_t ino,
     if(!kv || !ino || !identity ||
        (phase!=EFS_CLOSE_STEP_LOCKS && phase!=EFS_CLOSE_STEP_RETIRE))return EFS_ERR_INVAL;
     uint64_t gen=cleanup_rd64(identity);
-    if(!gen || !efs_load_be32(identity+24) || !cleanup_rd64(identity+28))return EFS_ERR_INVAL;
+    if(!efs_close_step_identity_valid(identity))return EFS_ERR_INVAL;
     uint32_t shard=efs_kv_inode_shard(ino),len=0,vl=EFS_CLOSE_STEP_VALUE;
     uint8_t key[EFS_KV_KEY_MAX],value[EFS_CLOSE_STEP_VALUE];
     int rc=efs_kv_key_reap(efs_kv_anchor_shard(shard),ino,key,&len);

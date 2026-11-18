@@ -1182,6 +1182,38 @@ static void test_deferred_close_empty_proof(void)
     }
 }
 
+/* Internal HOLD-close identity is ordered by this inode group's committed
+ * log index, disjoint from nonzero client epochs. An old cleanup must not
+ * retire the next close, and the prepared marker blocks a reopen. */
+static void test_internal_close_identity(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create();uint8_t uuid[16];efs_ino_t ino=0;
+    guarded_session_init(kv,uuid);
+    CHECK(!efs_meta_apply_create_file(kv,&g_at,1,S_IFREG|0600,"internal-close",&ino),"internal close file");
+    uint8_t key[EFS_KV_KEY_MAX],first[EFS_CLOSE_STEP_VALUE]={0},next[EFS_CLOSE_STEP_VALUE];
+    uint32_t kl=0,shard=efs_kv_inode_shard(ino);
+    CHECK(!efs_kv_key_reap(efs_kv_anchor_shard(shard),ino,key,&kl),"internal marker key");
+    key[2]=EFS_KV_KIND_CLOSE_STEP;first[7]=1;first[35]=41;
+    CHECK(efs_close_step_identity_valid(first),"internal domain valid");
+    CHECK(!efs_kv_put(kv,key,kl,first,sizeof(first)),"internal marker seed");
+    memcpy(next,first,sizeof(next));next[35]=42;
+    CHECK(!efs_kv_put(kv,key,kl,next,sizeof(next)),"next committed close identity");
+    CHECK(efs_close_step_apply(kv,ino,first,EFS_CLOSE_STEP_RETIRE)==EFS_ERR_STALE,"old internal close cannot retire next");
+    struct efs_txid tx={{94}};struct efs_txn_parts parts={.n=1};parts.shard[0]=efs_kv_anchor_shard(shard);
+    CHECK(!efs_txn_prepare_excl_value(kv,&tx,&parts,key,kl,next,sizeof(next),EFS_TXN_PUT,next,sizeof(next)),"internal marker prepared");
+    CHECK(efs_lease_open(kv,ino,1,uuid,1)==EFS_ERR_BUSY,"internal close guard blocks legacy reopen");
+    struct efs_opid_req q=guarded_request(uuid,1,0);
+    CHECK(efs_lease_guarded_edge_deferred(kv,ino,1,&q,EFS_LEASE_EDGE_OPEN,0)==EFS_ERR_BUSY,"internal close guard blocks identified reopen");
+    CHECK(!efs_txn_resolve(kv,&tx,parts.shard[0],EFS_TXN_ABORT),"release internal close owner");
+    CHECK(!efs_close_step_apply(kv,ino,next,EFS_CLOSE_STEP_LOCKS),"internal lock phase");
+    CHECK(!efs_close_step_apply(kv,ino,next,EFS_CLOSE_STEP_RETIRE),"internal marker retires after owned cleanup");
+    CHECK(!efs_close_step_apply(kv,ino,next,EFS_CLOSE_STEP_RETIRE),"retirement replay");
+    next[8]=1;
+    CHECK(!efs_close_step_identity_valid(next) && efs_close_step_apply(kv,ino,next,EFS_CLOSE_STEP_RETIRE)==EFS_ERR_INVAL,
+          "epoch-zero nonzero UUID refuses instead of aliasing a client");
+    efs_kv_mem_free(kv);
+}
+
 static void test_deferred_close_identity(void)
 {
     struct efs_kv *kv=efs_kv_mem_create();uint8_t uuid[16];efs_ino_t ino=0;
@@ -1487,6 +1519,7 @@ int main(int argc, char **argv)
     RUN(test_guarded_retire_cold);
     RUN(test_deferred_close_empty_proof);
     RUN(test_deferred_close_identity);
+    RUN(test_internal_close_identity);
     RUN(test_deferred_adoption_no_cleanup);
     RUN(test_bounded_session_cleanup);
     RUN(test_pending_create_session_fence);

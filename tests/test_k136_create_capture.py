@@ -57,7 +57,8 @@ int efs_lease_pending_value(uint64_t token,uint8_t out[EFS_LEASE_PENDING_VALUE_L
 # Keep the actual batch, lane codecs, routing and dentry lookup. Omit only
 # collaborators named above, rather than substituting an alternate CREATE.
 code+='\n'.join(fn(x) for x in ('void pack_lane(', 'int unpack_lane(', 'void pack_inode(',
-    'void pack_dentry(', 'int unpack_dentry(', 'int dir_lane_stamp(', 'int dseq_bump('))
+    'void pack_dentry(', 'int unpack_dentry(', 'int dir_lane_stamp(', 'int dseq_bump(',
+    'int efs_meta_capture_dir_retire_lane('))
 code+=r'''
 int dent_get(struct efs_kv *kv,uint32_t sh,efs_ino_t p,const char *name,struct efs_meta_dentry *out) {
  uint8_t key[EFS_KV_KEY_MAX],val[DENT_VAL];uint32_t kn=0,vn=sizeof(val);
@@ -88,6 +89,23 @@ int main(void) {
  capture.group=efs_raft_shard_group(1);
  assert(efs_meta_apply_create_file_captured(kv,&at,1,S_IFREG|0644,name,want,&capture,NULL,NULL,0,0,&ino)==EFS_ERR_INVAL);
  assert(efs_kv_mem_batches(kv)==writes);
+ /* The parent has been removed by a transaction whose lane participant
+  * installs this retained marker. A previously captured CREATE must refuse
+  * using only that lane's state, including after an own-group snapshot copy. */
+ struct efs_meta_row retired={.ino=1,.generation=1,.mode=S_IFDIR|0755,
+     .layout=EFS_META_LAYOUT_HASHED,.used_shards=1ull<<efs_kv_dir_lane(name)};
+ uint8_t rk[EFS_KV_KEY_MAX],before[LANE_VAL],after[LANE_VAL];uint32_t rkn=0,bn=0;
+ assert(!efs_meta_capture_dir_retire_lane(kv,&retired,efs_kv_dir_lane(name),rk,&rkn,before,&bn,after));
+ assert(!efs_kv_put(kv,rk,rkn,after,sizeof(after)));
+ char late[32];for(unsigned j=0;;j++){snprintf(late,sizeof(late),"late%u",j);if(efs_kv_dir_lane(late)==efs_kv_dir_lane(name))break;}
+ capture.group=group;
+ writes=efs_kv_mem_batches(kv);
+ assert(efs_meta_apply_create_file_captured(kv,&at,1,S_IFREG|0644,late,want,&capture,NULL,NULL,0,0,&ino)==EFS_ERR_NOT_FOUND && "removed directory lane refuses captured create");
+ assert(efs_kv_mem_batches(kv)==writes);
+ struct efs_kv *snapshot=efs_kv_mem_create();assert(snapshot);
+ assert(!efs_kv_put(snapshot,rk,rkn,after,sizeof(after)));
+ assert(efs_meta_apply_create_file_captured(snapshot,&at,1,S_IFREG|0644,late,want,&capture,NULL,NULL,0,0,&ino)==EFS_ERR_NOT_FOUND && "own-group snapshot retains removed-directory authority");
+ efs_kv_mem_free(snapshot);
  /* These ordinary/log helpers have no foreign-parent capture. Missing is
   * refusal even with a leader-selected FileID and layout. */
  missing_parent=1;replay=0;

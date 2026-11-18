@@ -106,7 +106,7 @@ and `test_meta_cmd_namespace.py` (command tags).
   splice source text (`csrc.module('meta_apply')`).
 - Contract → case map (Task EU): the operations
   [`efs/meta_apply.h`](../../../include/efs/meta_apply.h) declares and this
-  directory defines (154; the 22 it declares for `../append_plan.c` and
+  directory defines (155; the 22 it declares for `../append_plan.c` and
   `common/publication.c` belong to those owners), grouped by area, and the
   invariants above. A case is listed when it calls the operation (directly
   or through a test helper); where many cases do, the ones named after the
@@ -130,6 +130,7 @@ and `test_meta_cmd_namespace.py` (command tags).
   | I5, I6, I17, I18, I19, I23, I24: no case of `tests/test_meta_apply.c` names them | none; whole-module fallback | `python3 scripts/tests_for.py meta/meta_apply` |
   | `rows.c`: `efs_meta_get_fence_history`, `efs_meta_pack_fence_history`, `efs_meta_unpack_fence_history` | `test_content_fence_history` | `./tests/test_meta_apply test_content_fence_history` |
   | `rows.c`: `efs_meta_stamp_dir_lane` | none; whole-module fallback | `python3 scripts/tests_for.py meta/meta_apply` |
+  | `rows.c`: `efs_meta_capture_dir_retire_lane` | `test_k136_retired_parent` | `./tests/test_meta_apply test_k136_retired_parent` |
   | `lookup.c`: `efs_meta_apply_get_inode`, `efs_meta_apply_lookup` | `test_create_lookup_unlink`, `test_mkdir` | `./tests/test_meta_apply test_create_lookup_unlink test_mkdir` |
   | `lookup.c`: `efs_meta_apply_lookup_path` | `test_lookup_path` | `./tests/test_meta_apply test_lookup_path` |
   | `lookup.c`: `efs_meta_apply_get_inode_tx`, `efs_meta_apply_lookup_tx`, `efs_meta_apply_lookup_row_tx`, `efs_meta_apply_resolve_tx` | `test_stat_committed_unresolved_row`, `test_lookup_committed_unresolved_dentry`, `test_readdir_spread` | `./tests/test_meta_apply test_stat_committed_unresolved_row test_lookup_committed_unresolved_dentry test_readdir_spread` |

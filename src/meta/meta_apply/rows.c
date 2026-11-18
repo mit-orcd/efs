@@ -201,6 +201,11 @@ int dir_lane_stamp(struct efs_kv *kv, const struct efs_meta_row *dir,
     } else if (rc != EFS_ERR_NOT_FOUND) {
         return rc;
     }
+    /* RMDIR permanently retires this generation's directory lanes. The
+     * tombstone is ordered in this lane's group, so a delayed captured
+     * CREATE cannot infer liveness from its earlier foreign parent image. */
+    if (ln.fenced_epoch == UINT64_MAX)
+        return EFS_ERR_NOT_FOUND;
     /* A newer capture invalidates the old generation's maximum. A lane
      * already fenced by its own group's utimens must never be downgraded
      * by a delayed capture; this mutation is ordered after that fence. */
@@ -222,6 +227,39 @@ int efs_meta_stamp_dir_lane(struct efs_kv *kv, const struct efs_meta_row *dir,
     if (!kv || !dir || !name || !key || !klen || !val || cap < LANE_VAL)
         return EFS_ERR_INVAL;
     return dir_lane_stamp(kv, dir, name, now, key, klen, val);
+}
+
+/* Capture side of directory lifetime retirement. RMDIR orders the exact
+ * lane image replacement with its emptiness witness and parent deletion.
+ * A missing lane may be retired because the authoritative live directory
+ * row already declares it used; no missing parent is ever manufactured. */
+int efs_meta_capture_dir_retire_lane(struct efs_kv *kv,
+    const struct efs_meta_row *dir, uint8_t lane, uint8_t *key, uint32_t *kl,
+    uint8_t before[EFS_META_LANE_BYTES], uint32_t *bn,
+    uint8_t after[EFS_META_LANE_BYTES])
+{
+    struct lane_rec ln;
+    if (!kv || !dir || !key || !kl || !before || !bn || !after ||
+        !dir->ino || !dir->generation || !S_ISDIR(dir->mode) ||
+        dir->layout != EFS_META_LAYOUT_HASHED || lane >= EFS_META_LANES ||
+        !(dir->used_shards & (1ull << lane)))
+        return EFS_ERR_INVAL;
+    int rc=efs_kv_key_lane(efs_kv_lane_shard(dir->ino,lane),dir->ino,
+                           dir->generation,lane,key,kl);
+    if(rc!=EFS_OK)return rc;
+    *bn=EFS_META_LANE_BYTES;
+    rc=efs_kv_get(kv,key,*kl,before,bn);
+    memset(&ln,0,sizeof(ln));
+    if(rc==EFS_OK) {
+        rc=unpack_lane(before,*bn,&ln);
+        if(rc!=EFS_OK)return efs_kv_decode_result(kv,key,*kl,rc);
+    } else if(rc==EFS_ERR_NOT_FOUND)*bn=EFS_TXN_ABSENT;
+    else return rc;
+    if(ln.fenced_epoch==UINT64_MAX)return EFS_ERR_STALE;
+    if(ln.seq==UINT64_MAX)return EFS_ERR_OVERFLOW;
+    ln.fenced_epoch=UINT64_MAX;ln.seq++;
+    pack_lane(after,&ln);
+    return EFS_OK;
 }
 
 /* Per-(dir, dentry-shard) emptiness witness. Every insert (and every other

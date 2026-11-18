@@ -2873,6 +2873,57 @@ static void test_rmdir_hashed(void)
 /* Apply-time replacement of a captured local victim by a foreign victim
  * must refuse before touching that inode; copying only own-group state to
  * a second memory KV gives the same verdict. This is not live snapshot IO. */
+static void test_k136_retired_parent(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create(), *snapshot=efs_kv_mem_create();
+    struct efs_meta_row dir;
+    struct efs_meta_create_parent capture={.generation=1};
+    uint8_t lane=0;uint32_t shard=0;char name[32];
+    CHECK(kv && snapshot,"lifetime KVs");
+    CHECK(!efs_meta_apply_init(kv,T0),"lifetime init");
+    plant_dir(kv,1,"removed-dir",3,S_IFDIR|0755);
+    CHECK(!efs_meta_apply_get_inode(kv,3,&dir),"lifetime directory");
+    for(unsigned i=0;i<10000;i++) {
+        snprintf(name,sizeof(name),"late%u",i);lane=efs_kv_dir_lane(name);
+        shard=efs_kv_lane_shard(3,lane);
+        if(efs_raft_shard_group(shard)!=efs_raft_shard_group(3))break;
+    }
+    CHECK(efs_raft_shard_group(shard)!=efs_raft_shard_group(3),"foreign directory lane");
+    dir.layout=EFS_META_LAYOUT_HASHED;dir.used_shards=1ull<<lane;put_row(kv,&dir);
+    capture.group=efs_raft_shard_group(shard);capture.mtime_gen=dir.mtime_gen;
+    uint8_t lane_key[EFS_KV_KEY_MAX],before[EFS_META_LANE_BYTES],after[EFS_META_LANE_BYTES];
+    uint8_t inode[EFS_KV_KEY_MAX],image[EFS_META_INO_BYTES],dseq[EFS_KV_KEY_MAX];
+    uint32_t kl=0,bn=0,il=0,dl=0;
+    CHECK(!efs_meta_capture_dir_retire_lane(kv,&dir,lane,lane_key,&kl,before,&bn,after),"capture lane retirement");
+    CHECK(!efs_kv_key_inode(3,3,inode,&il) && !efs_meta_pack_inode(&dir,image,sizeof(image)),"capture victim lifetime image");
+    CHECK(!efs_kv_key_dseq(shard,3,lane,dseq,&dl),"capture emptiness witness");
+    struct efs_txid tx={{113}};struct efs_txn_parts parts={.n=2,.shard={3,shard}};
+    CHECK(!efs_txn_prepare_excl_value(kv,&tx,&parts,inode,il,image,sizeof(image),EFS_TXN_DEL,NULL,0),"prepare exact victim deletion");
+    CHECK(!efs_txn_prepare_guard(kv,&tx,&parts,dseq,dl,0),"prepare emptiness witness");
+    CHECK(!efs_txn_prepare_excl_value(kv,&tx,&parts,lane_key,kl,bn==EFS_TXN_ABSENT?NULL:before,bn,
+                                    EFS_TXN_PUT,after,sizeof(after)),"prepare owned lane retirement");
+    efs_ino_t want=shard+(1ull<<EFS_KV_SHARD_BITS),got=0;
+    CHECK(efs_meta_apply_create_file_captured(kv,&g_at,3,S_IFREG|0644,name,want,&capture,NULL,NULL,0,0,&got)==EFS_ERR_BUSY,
+          "captured CREATE cannot pass prepared removal");
+    CHECK(!efs_txn_resolve(kv,&tx,3,EFS_TXN_COMMIT),"resolve victim deletion");
+    CHECK(!efs_txn_resolve(kv,&tx,shard,EFS_TXN_COMMIT),"resolve lane retirement");
+    CHECK(efs_meta_apply_create_file_captured(kv,&g_at,3,S_IFREG|0644,name,want,&capture,NULL,NULL,0,0,&got)==EFS_ERR_NOT_FOUND,
+          "captured CREATE cannot land under removed parent");
+    CHECK(!efs_kv_put(snapshot,lane_key,kl,after,sizeof(after)),"snapshot only own lane authority");
+    CHECK(efs_meta_apply_create_file_captured(snapshot,&g_at,3,S_IFREG|0644,name,want,&capture,NULL,NULL,0,0,&got)==EFS_ERR_NOT_FOUND,
+          "own-group snapshot continuation refuses removed parent");
+    struct efs_txn_ino_delta delta={.d_nents=1};struct efs_txid late={{114}};
+    CHECK(efs_txn_prepare_ino_delta(kv,&late,&parts,inode,il,&delta)==EFS_ERR_NOT_FOUND,
+          "first-use transaction cannot prepare a removed parent's reduce");
+    /* Deliberately violate the prepared-image guard to verify fail-closed
+     * resolve: a missing inode must never silently drop a committed fold. */
+    put_row(kv,&dir);
+    CHECK(!efs_txn_prepare_ino_delta(kv,&late,&parts,inode,il,&delta),"prepare live parent reduce");
+    CHECK(!efs_kv_del(kv,inode,il),"inject violated lifetime guard");
+    CHECK(efs_txn_resolve(kv,&late,3,EFS_TXN_COMMIT)==EFS_ERR_PROTO,"missing committed inode fold fails closed");
+    efs_kv_mem_free(kv);efs_kv_mem_free(snapshot);
+}
+
 static void test_k136_rmdir_group(void)
 {
     struct efs_kv *a=efs_kv_mem_create(), *b=efs_kv_mem_create();
@@ -8774,6 +8825,7 @@ int main(int argc, char **argv)
     RUN(test_unlink_hashed);
     RUN(test_rmdir_hashed);
     RUN(test_k136_rmdir_group);
+    RUN(test_k136_retired_parent);
     RUN(test_link_hashed);
     RUN(test_link_splitting);
     RUN(test_rename_splitting);

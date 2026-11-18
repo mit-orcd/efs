@@ -1,162 +1,195 @@
-# U2 K136 group guards — November 18, 2026
+# U2 K136 own-group reads and directory lifetime — November 18, 2026
 
-Verdict: **incremental local PASS; overall U2 incomplete, Linux qualification
-BLOCKED/NOTRUN**. No K row is closed. Pinned base:
-`00d306feaf35400913ce9c24749470b11b858164`; branch
-`u2-group-local-20261118`. This is a new task-specific page, not a replacement
-for [historical K136 evidence](k136-apply-cross-group-read-20261113.md).
+Verdict: **local candidate; Linux/live qualification BLOCKED/NOTRUN**.
+Branch `u2-group-local-20261118`, pinned base
+`00d306feaf35400913ce9c24749470b11b858164`. No K-row closure, merge or push.
+This page supersedes U2's initial partial-checkpoint scope; old checkpoint
+source/evidence is retained separately and is not relabeled as final testing.
+[Historical K136 evidence](k136-apply-cross-group-read-20261113.md) is unchanged.
+The exact final source/graph objects and raw manifests are recorded in the
+external handoff; final-source verification is appended after the frozen run.
 
-## Change and ownership
+## Invariants, capture and apply ownership
 
-`lookup_at` no longer guesses HASHED/LOCAL placement from a missing parent.
-Its caller must supply independently established parent authority through
-`efs_meta_apply_lookup_row_tx` when that is the intended operation. The
-parent miss returns unchanged and no dentry is probed. Inherited metadata
-fixtures now expect ordinary/log CREATE and MKDIR to refuse a missing parent
-and write no child; explicit captured CREATE is tested separately.
+### Missing parent and RMDIR victim
 
-`efs_meta_apply_rmdir_group` is the single-entry log path. Before its first
-parent read it checks parent affinity; before the dentry read it checks the
-name's group; before the victim read it checks the current dentry's victim
-inode affinity; before emptiness/intents it checks every used HASHED victim
-lane. SPLITTING refuses BUSY. Receipt replay precedes victim lookup. These
-checks and the underlying `rmdir_op` execute in one serialized apply; there
-is no intervening state change between validation and the existing batch.
-A placement mismatch returns BUSY for the existing transaction retry path.
-The old helper remains a metadata/simulator test operation; the host's
-`apply_rmdir_cmd` now calls the group-checked entry point. No encoding change,
-global lock, backward compatibility path or automatic session fence was added.
+`lookup_at` returns a parent miss without guessing HASHED/LOCAL placement.
+Independently established parent authority is supplied explicitly through
+`efs_meta_apply_lookup_row_tx`. Ordinary/log CREATE and MKDIR refuse missing
+parents; they no longer fabricate generation/layout or mint children from a
+missing row. Site4's explicit foreign-parent CREATE capture remains in place.
 
-This closes neither the delayed captured CREATE/removed-parent race nor
-close-drain. A captured parent generation/mtime is insufficient to prove the
-parent still exists when another group's delayed CREATE applies. A complete
-solution needs ordered per-lane lifetime authority or transaction participation
-in the parent's lifetime; it cannot re-read the foreign parent in apply.
-`create_file_batch` and `mkdir_batch` now refuse absent parents rather than
-fabricating generation/layout state. Explicit captured-parent CREATE retains
-its merged site4 behavior; its removed-parent lifetime race is still open.
-Close-drain still reaches all active lane reads through append resolution;
-masking foreign lanes without an independently ordered retirement would strand
-barriers. These are outstanding design/implementation work, not passing gates.
+`efs_meta_apply_rmdir_group`, called by `apply_rmdir_cmd`, validates parent
+and current name affinity, then the current victim inode's group BEFORE
+reading the victim. It validates every used HASHED victim lane before
+emptiness/intent probes. SPLITTING returns BUSY; unknown layout returns PROTO.
+Receipt replay precedes victim lookup. The validator and batch run in one
+serialized apply, so placement cannot move between them. A cross-group
+placement is a transaction retry, never an apply-time foreign read.
 
-Current production lazy TRUNCATE uses `truncate_lazy_inner` and K121 pins;
-it does not call `fence_lane_bits`. The eager epoch-fence helper still does
-and source callers found are simulator/tests. No claim exhaustively qualifies
-the production pin/capture path. Site4's merged capture code is not redone.
+### Delayed captured CREATE versus RMDIR
 
-Shared symbol overlap: U3 namespace/parent lifetime and `apply_rmdir_cmd`;
-U4 command/opid dispatch (U4 reports its current READDIR candidate does not
-change host/apply symbols). No sibling branch was merged. K131/K138/K129,
-K106 REPORT cut and K137 review remain outside U2 ownership.
+A directory lane with `fenced_epoch == UINT64_MAX` is a retained removal
+marker for that directory generation. It is a directory-lifetime state, not
+a file content fence. Directory stamping refuses the marker; timestamp
+reductions preserve the lane's tail and cannot revive it. No missing parent
+is inferred or synthesized. The marker survives copying only own-group lane
+state and a replay/continuation of the same captured CREATE.
 
-## Reproduce and interpret the local controls
+For a same-group RMDIR the existing batch atomically removes the inode/name
+and marks its used lanes. The group validator proves all these keys are local.
+For a cross-group RMDIR, the leader captures each used lane's exact image
+through `efs_meta_capture_dir_retire_lane`, after the existing ReadIndex
+coverage. Its participant prepares an exact-image replacement under the same
+transaction as that lane's dseq emptiness witness and victim inode deletion.
+The inode delete compares the captured FULL row, including generation and
+used_shards, rather than a sidecar version: a newly introduced lane invalidates
+the deletion attempt. The extra reference slots hold the additional per-lane
+PREPARE; participant/lane/workload bounds and all deadlines stay unchanged.
 
-Run on a POSIX host with Python 3 and a C99 compiler:
+An established-lane CREATE applying before the witness changes it, refusing
+the removal; while the removal is prepared, ordinary write checks refuse the
+CREATE's lane/dseq mutations; after resolution, the retained marker refuses
+a delayed captured CREATE. Every receiving apply uses its own earlier rows
+or checked exact bytes in its log. No apply re-reads a foreign parent.
 
-```
-python3 tests/test_k136_own_group.py
-python3 scripts/evidence/u2/run_guards.py /absolute/path/outside-git/new-evidence
-```
+First-use transactions must prepare an inode reduction while the parent
+exists. That prepared reduction blocks an exclusive deletion; if deletion
+wins first, a late reduction returns NOT_FOUND. A committed inode fold that
+finds its inode missing/malformed is a typed stored-image failure, not a
+silently dropped fold; `efs_kv_decode_result` preserves the owning replica's
+fail-closed callback. The new raw lane capture uses the same callback for a
+malformed stored lane.
 
-The runner refuses existing output, extracts the pinned baseline lookup,
-retains baseline/candidate/mutant sources, generated C, binaries, exact compile
-and execution commands, stdout/stderr/exits and SHA256SUMS. The compiler must
-succeed: setup exit 2 is never a kill. No hangs/timeouts count as kills.
-The baseline lookup and restored-old-lookup mutant fail the explicit absent
-parent assertion. The candidate passes; victim-read-before-check and
-foreign-lane-check-removed mutants fail explicit foreign-read assertions.
-The original baseline host RMDIR decoder also fails the foreign-victim
-assertion with controlled collaborators; its current decoder passes. Baseline
-CREATE/MKDIR fabrication fails the foreign-lookup assertion. Five mutants
-compiled and were semantically killed, including restored CREATE and MKDIR
-fabrication. No rmdir baseline live failure is claimed. A new real `test_meta_apply` case seeds two memory KVs
-with equal own-group state and present/absent foreign victim state, demands
-equal BUSY and preserved names, then exercises a same-group success. That
-real case has not executed on Linux yet.
+These changes address RMDIR removal. They do not exhaustively audit directory
+replacement by RENAME or every namespace algorithm; no RENAME algorithm is
+changed, and K138's double-removal fix is not duplicated.
 
-The portable test compiles the actual production guard/lookup bodies and real
-key routing; row, receipt and final rmdir collaborators are controlled stand-ins.
-It tests validation order, not their implementations. It is not replica digest,
-WAL replay, snapshot transport or transaction execution proof. The explicit
-row lookup control also verifies legitimate captured-parent lookup remains
-available despite a missing local parent row.
+### Close-drain
 
-Environment: local macOS arm64, Apple clang, no cluster, no network transport,
-no mount/storage workload, controlled fixture rows, no concurrency or timing
-measurement. No fixture quota applies. Target Linux topology, transport,
-quota and binary identity remain NOTRUN and must be recorded when tested.
+Legacy HOLD close checks the CLOSE_STEP transaction owner BEFORE changing
+its lease, then queues a durable obligation on the inode anchor. Its identity
+is `(generation, uuid=0, epoch=0, sequence=committed inode-group Raft index)`.
+The internal epoch-zero domain cannot alias a nonzero client/revocation epoch;
+a subsequent close has a subsequent log index, and snapshot/replay preserves
+that position. A stale cleanup cannot retire a later marker. The metadata and
+GC scanner both validate this identity domain. Client deferred edges retain
+their actual UUID/epoch/sequence; no sibling HOLD implementation is merged.
 
-## Retained results and limitations
+The apply does not drain or mask lanes. Existing CLOSE_STEP cleanup captures
+exact images off apply (`efs_meta_finish_append_close`, pruning and barrier
+retirement); each participant's PREPARE/RESOLVE is ordered in its own group.
+Reclaim remains an own-group inode/lease/xattr/reap operation; lane cleanup is
+independently ordered through the existing replicated reap obligation.
+Unsafe direct cleanup tag 32, server LEASE_DROP, and nondeferred EDGE/PROBE
+are refused before logging and at apply. The current client already uses
+deferred edges; the legacy HOLD producer is retained with safe deferred debt.
+There is no old-log/store compatibility replay or automatic session fencing.
 
-External raw root: `/Users/mike/Documents/Codex/2026-11-18/U2/evidence/`.
-`resume-controls-3/` retains the baseline, candidate and five semantic mutants,
-commands, source hashes, binaries and full SHA256SUMS. Product bytes tested
-are identified by `source-hashes.json` plus the retained complete source diff;
-there is no tested daemon binary. `resume-candidate-guards/` retains the first
-passing generated harness/binary. `resume-checks-1/` records every attempted
-local check, including failures. `resume-checks-2/` records product-only syntax
-and guide checks and the baseline syntax control. None of these raw files is
-committed.
+### Truncate audit
 
-- Portable guard regression, captured CREATE unit, retained CREATE authority,
-  recipe and generated-settings checks: PASS.
-- Changed metadata product files, strict local syntax: PASS.
-- Strict syntax of the full real metadata test: FAIL on inherited clang
-  warnings at an uninitialized fixture variable and incomplete fence entry
-  initializer; pinned baseline fails with the same two diagnostics. Not fixed
-  by warning suppression and not counted as a test/mutant kill.
-- Local `make -j8 all`: FAIL building Linux-specific `fopencookie` code on
-  macOS. Failure retained; no repeat of unchanged build.
-- Linux full build/test, real metadata unit, live equal-index digest, replay,
-  snapshot, product ASan/TSan and timing: NOTRUN. No qualification claimed.
+Current production lazy TRUNCATE uses `truncate_lazy_inner` and K121's captured
+pins. It does not call `fence_lane_bits`. Its dispatcher validates inode group;
+own-lane comparisons are validated by the pin guard, foreign facts are captured
+and prepared in their participant's log. The eager epoch-fence helper still
+fences all lanes and its observed callers are simulator/tests, not the daemon
+TRUNCATE path. No eager-helper change or exhaustive unrelated apply audit is
+claimed. Existing truncate admission/read-reuse/recapture controls pass locally;
+live truncate/pin-recovery and replica equality remain required.
 
-intel2 SSH read-only preflight failed before any remote command: first local
-permission denial, then approved execution returned Network is unreachable.
-After local implementation/control progress a bounded ConnectTimeout=10 retry
-also returned Network is unreachable. No source transfer, remote lock,
-process, mount or store was created. No ORCD fallback workload: wave101 hosts
-remain unallocated. ORCD corrected access documents were read; no socket was
-used, created, replaced or closed.
+## Reproduction and local evidence
 
-Resume with fresh all-user workload/mount/port/resource and existing-gate
-inspection; atomically acquire the assigned task gate and recheck. Only own
-approved source/artifact/TMPDIR paths, detached bounded work and retained exit
-records; no foreign cleanup. Local clone/evidence remain for continuation.
-Canonical graph/docs results and final source/graph heads are in the external
-handoff; graph edges are navigation, not runtime proof.
+Committed runners (fresh output OUTSIDE Git, compiler/Python prerequisites):
 
-## Final local verification of incremental candidate
+- [run_guards.py](../../../scripts/evidence/u2/run_guards.py): original lookup
+  and host-RMDIR decoder controls plus five compiled semantic mutants.
+- [run_close.py](../../../scripts/evidence/u2/run_close.py): original direct
+  close-drain assertion, candidate and five compiled semantic mutants.
+- [run_parent.py](../../../scripts/evidence/u2/run_parent.py): baseline inode
+  reduction, captured CREATE/lifetime controls and five compiled mutants,
+  including the host victim-image encoder with controlled transport.
+- [portable_units.py](../../../scripts/evidence/u2/portable_units.py): actual
+  metadata, KV, session, transaction and Raft sources, no stand-ins, linked
+  for local macOS units. Daemon-only log_ts/RDMA/client source is excluded;
+  this is NOT make all/test or Linux daemon qualification. All unit bounds
+  stay at the catalogue values (metadata 5 s, session/txn 30 s).
+- [real_mutants.py](../../../scripts/evidence/u2/real_mutants.py): restored
+  directory stamp, absent-parent reduction and silent inode fold compiled
+  into the real full metadata unit. A compiler failure, timeout or absence
+  of the named semantic assertion is never a kill.
 
-Product/test source `528b5d6fd` (full object in the external handoff) passed
-all local regression controls, changed-product strict syntax, retained CREATE
-authority, recipe, settings, canonical graph rebuild, graph tests (13/13),
-community-label tests (4/4) and `make docs-check`. Exact source per-file hashes,
-complete commands and outputs are under
-`/Users/mike/Documents/Codex/2026-11-18/U2/evidence/resume-final-528b5d6fd/`.
-Its `SHA256SUMS` SHA256 is
-`67ea1b602edac9a9ed9c90f0e2a1d933e41436912408e1c32cbc266becbd8e29`;
-controls manifest SHA256 is
-`fcb4e4158ea9de51f3583683f7670397d6df9873263dd6a5a845a6cbb5bf60e6`.
-Generated harness and binary full hashes are in each retained build's manifest.
-The graph has 21,005 nodes/88,886 edges, reports a partial protocol-header
-parse and 2,314 unresolved calls; these are navigation coverage limits.
-Subsequent edits are this dated evidence and generated graph outputs only;
-no product/test change is qualified by a prose-only commit.
+The portable source-body harnesses have controlled row/session/receipt or
+transaction-publication/transport collaborators, with actual codecs, key
+routing and memory KV where stated. They are not transaction, daemon or
+snapshot-transport proof. The real metadata/session/txn units use production
+implementations, including the new prepared-removal, own-state continuation,
+internal-close identity/reopen and fail-closed fold cases.
 
-A third bounded intel2 preflight after committed local progress again failed
-Network is unreachable, exit 255. No remote gate/transfer/fixture was created.
-The new local navigation-cache stamp was preserved outside Git and restored
-to the clone's committed value; only named source/evidence/graph files are
-committed. Shared repository status remained untouched; an additional untracked
-ORCD brief appeared there from outside this task and was not modified.
+A live FIFO-held CREATE test is wired with a new budget row:
+`python3 tests/test_k136_removed_parent.py`. It uses separate FUSE mounts to
+avoid one kernel directory mutex hiding the race, waits on inotify/FIFO
+readiness, removes the empty HASHED parent before releasing the fully captured
+entry, requires refusal and equal-index replica digest, and retains its owned
+fixture for checked cleanup. Fault hook:
+`EFS_FAULT_CREATE_HOLD_PROPOSE_FILE` (EFS_FAULTS only). No new timer sleep,
+timeout/budget increase or global host lock was added. This live test has NOTRUN
+on Linux; local FUSE-unavailable output is NOT a pass. A baseline live comparison
+needs the same read-only hold instrumentation on its pinned source, not an
+unreached hook counted as a regression failure.
 
-Further close-drain trace: existing `efs_meta_finish_append_close`,
-`efs_meta_prune_append_close`, `host_close_append_step` and CLOSE_STEP GC already
-provide a transaction-based deferred path. The remaining direct calls come
-from legacy LEASE_CLOSE, nondeferred LEASE_EDGE, LEASE_DROP/session drain, and
-CLOSE_CLEANUP through `host_lease_close_effects` / append-drop-session. The old
-`server_raft_host_hold` still packs LEASE_CLOSE, so simply refusing those tags
-would break a current producer. U4 is assigned HOLD identity/dispatch work;
-coordinate producer retirement or exact close-obligation identity rather than
-inventing an identity from inode/generation or applying a foreign read.
-This audit is a remaining integration/design dependency, not a closed site.
+Raw root: `/Users/mike/Documents/Codex/2026-11-18/U2/evidence/`.
+Initial immutable checkpoint: `resume-final-528b5d6fd/` (old exact product
+`528b5d6fd6d0f5357cad58ac48aff8e09ad45162`, not final continuation source).
+Continuation controls: `close-drain-controls-2/`, `parent-controls-2/`,
+`continuation-checks-1/`; real units: `real-unit-build-1/`,
+`real-session-txn-1/`; real mutants: `real-lifetime-mutants-1/`;
+preliminary local metadata ASan/UBSan: `real-asan-meta-1/`. All original,
+candidate, mutant, compiler and setup failures remain outside Git with full
+commands/source hashes/binary hashes. Final frozen-source runs and full
+manifest hashes are in the handoff; earlier dirty-source results are preliminary.
+
+Preliminary real local results: full metadata PASS (3.24 s of 5), session PASS,
+transaction PASS; three real metadata mutants compiled and failed the intended
+assertions; the K136 real metadata cases pass local ASan/UBSan. This selected
+portable-link sanitizer result does NOT satisfy the required Linux product
+ASan/TSan gates. The portable link emits pre-existing macOS/GNU qsort_r ABI
+warnings in kv_snap.c; the exercised tests passed, but no snapshot-transport
+portability claim is made. Do not suppress those warnings.
+
+Failed setups retained: initial missing raft header, stale unused harness
+helper, baseline unused index argument, and unknown csrc txn module. None was
+counted as a kill. `test_submit_unknown_tag.py`'s predicate passed locally;
+its actual single-voter log link failed because normal libefs.a is unavailable.
+The full local Make build was already blocked by Linux fopencookie; that failure
+is preserved, not repeated unchanged or reclassified as final qualification.
+
+## Remaining required qualification and shared-host controls
+
+Linux normal/fault builds, full make test, relevant live K136/namespace/close/
+truncate tests, equal-index replica digest, WAL replay/live snapshot transport,
+product ASan/TSan and any timing claims: NOTRUN. Local real memory/WAL unit
+coverage does not replace those gates. Baseline deterministic source-body
+assertions are not a live divergence baseline. No final gate is claimed while
+intel2 cannot be reached.
+
+Bounded read-only intel2 inventories were retried between useful local steps;
+permitted SSH execution repeatedly returned Network is unreachable to
+10.0.0.210:22. Initial default execution also recorded local permission denial.
+No remote command, source transfer, gate, process, mount or store was created;
+quietness and all-user availability are UNKNOWN. ORCD corrected guidance was
+read; no socket was used or alternative wave101 host workload started.
+
+On resume, inspect all-user processes/mounts/ports/resources and all existing
+five/six-task/investigation gates; acquire the exact own identity gate atomically
+and recheck. It is not a host reservation. Only assigned own source/artifact
+paths and TMPDIR outside Git; long work detached/bounded with durable exit
+records. Preserve evidence before checked exact-PID/tree cleanup. Local sources,
+binaries and mutant artifacts are kept for this open qualification/review;
+no foreign cleanup, merge, push, K-row/status README/ledger update occurred.
+
+Overlap: U3 namespace/rmdir and parent lifetime; U4 HOLD/session and host
+command dispatch, plus append_plan/mtime/receipt work. U2 adds the internal
+close domain without replacing U4's identified deferred edge. Integrate exact
+symbols and regenerate the settings inventory after conflict resolution;
+never merge a sibling branch to qualify this task. K131/K138/K129 policy,
+K106 REPORT cut and K137 independent review remain outside scope.

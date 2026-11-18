@@ -41,14 +41,14 @@ values = {}
 for name in applied:
     assert 'CMD_' + name in defined, ('table names an undefined command', name)
     v = defined['CMD_' + name]
-    assert not (45 <= v <= 51 or 55 <= v <= 57 or v in (16, 17, 20, 21, 22, 33, 34)), ('reserved tag in table', name, v)
+    assert not (45 <= v <= 51 or 55 <= v <= 57 or v in (16, 17, 20, 21, 22, 32, 33, 34)), ('reserved tag in table', name, v)
     values[v] = name
 
 # The dispatcher decides on exactly the table's tags, predicate first, halt last.
 dispatch = function('static int host_apply_dispatch(')
 assert dispatch.split('{', 1)[1].lstrip().startswith(
     '/* W140'), 'dispatcher must check efs_md_cmd_applicable before any handler'
-assert 'if (!efs_md_cmd_applicable(cmd[0]))\n        return EFS_ERR_UNSUPPORTED;' in dispatch
+assert 'if (!efs_md_cmd_applicable(cmd[0]) || efs_md_close_command_retired(cmd,clen))\n        return EFS_ERR_UNSUPPORTED;' in dispatch
 assert dispatch.rstrip().endswith('return EFS_ERR_UNSUPPORTED;\n}'), dispatch[-200:]
 handled = set(re.findall(r'cmd\[0\]\s*==\s*EFS_MD_CMD_(\w+)', dispatch))
 assert handled == set(applied), ('dispatcher and EFS_MD_CMD_APPLIED differ',
@@ -87,8 +87,8 @@ int main(void){
     assert(!efs_md_cmd_applicable(EFS_MD_CMD_CFG)); /* host-only, never logged */
     for(int t=45;t<=51;t++)assert(!efs_md_cmd_applicable((uint8_t)t));
     for(int t=55;t<=57;t++)assert(!efs_md_cmd_applicable((uint8_t)t));
-    static const int retired[]={16,17,20,21,22,33,34};
-    for(unsigned i=0;i<7;i++)assert(!efs_md_cmd_applicable((uint8_t)retired[i]));
+    static const int retired[]={16,17,20,21,22,32,33,34};
+    for(unsigned i=0;i<8;i++)assert(!efs_md_cmd_applicable((uint8_t)retired[i]));
     %s
     puts("applicable predicate: exactly the applied table, every request/reserved/retired/unknown tag refused PASS");
     return 0;
@@ -139,7 +139,7 @@ int main(void){
     assert(efs_raft_commit(r)==before && efs_raft_applied(r)==before);
     /* The W140 vehicle (tag 200), a reserved, the retired APPEND_RSV (16, K136) and APPEND_RES (17), an RPC-only and
      * the host-only CFG tag: refused, nothing appended, nothing applied. */
-    const uint8_t tags[]={200,45,17,16,EFS_MD_REQ_QUERY_POLICY,EFS_MD_CMD_CFG};
+    const uint8_t tags[]={200,45,17,16,32,EFS_MD_REQ_QUERY_POLICY,EFS_MD_CMD_CFG};
     for(unsigned i=0;i<sizeof tags;i++){
         unknown[0]=tags[i];uint64_t got=77;
         assert(propose(r,unknown,sizeof unknown,&got)==EFS_ERR_PROTO);
@@ -156,6 +156,13 @@ int main(void){
     clock_us+=1000000;assert(propose(r,unknown,sizeof unknown,&got)==EFS_ERR_PROTO);
     clock_us+=999999;assert(propose(r,unknown,sizeof unknown,&got)==EFS_ERR_PROTO);
     assert(last_index(st)==before+1);
+    uint8_t oldclose[38]={EFS_MD_CMD_SESSION,EFS_MD_SESS_LEASE_DROP};
+    const uint8_t oldkinds[]={EFS_MD_SESS_LEASE_DROP,EFS_MD_SESS_LEASE_EDGE,EFS_MD_SESS_LEASE_PROBE};
+    for(unsigned i=0;i<sizeof(oldkinds);i++) {
+        oldclose[1]=oldkinds[i];uint64_t untouched=91;
+        assert(propose(r,oldclose,sizeof(oldclose),&untouched)==EFS_ERR_PROTO);
+        assert(untouched==91 && last_index(st)==before+1 && applied_n==applied_before+1);
+    }
     /* TXN_BATCH: two RESOLVEs pass (a foreign shard is an apply verdict);
      * an inner tag 200, an inner PUBLISH, mixed inner tags, a count of 1,
      * a short, cut or trailing frame, a too-short RESOLVE and an
@@ -191,5 +198,5 @@ with tempfile.TemporaryDirectory(prefix='efs-submit-unknown-tag-') as d:
     lines = [l for l in run.stderr.splitlines() if 'refused proposal tag=' in l]
     assert len(lines) == 2, run.stderr
     assert 'group=0 refused proposal tag=200 len=6' in lines[0] and lines[0].endswith('(suppressed=0)'), lines
-    assert 'tag=200' in lines[1] and lines[1].endswith('(suppressed=5)'), lines
+    assert 'tag=200' in lines[1] and lines[1].endswith('(suppressed=6)'), lines
 print('submit unknown tag: dispatcher and EFS_MD_CMD_APPLIED agree on %d tags, every log append behind host_tag_refused, refusal logged once per second PASS' % len(applied))

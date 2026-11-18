@@ -572,7 +572,9 @@ int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *nam
     uint8_t k_opid[EFS_KV_KEY_MAX], v_opid[EFS_OPID_VAL_MAX];
     uint8_t k_xa[EFS_KV_KEY_MAX];
     uint32_t kl = 0, kh = 0, ki = 0, kp = 0, kln = 0, ks = 0, kxa = 0, dsh;
-    struct efs_kv_item it[12];
+    struct efs_kv_item it[EFS_META_LANES+12];
+    uint8_t retire_key[EFS_META_LANES][EFS_KV_KEY_MAX];
+    uint8_t retire_value[EFS_META_LANES][EFS_META_LANE_BYTES];
     uint32_t n = 0;
     int rc, held, xa = 0, stamp_lane = 0;
     uint8_t dseq_lane;
@@ -690,6 +692,16 @@ int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *nam
             return rc;
         n += (uint32_t)rc;
     }
+    if(row.layout==EFS_META_LAYOUT_HASHED)
+        for(uint32_t lane=0;lane<EFS_META_LANES;lane++) {
+            if(!(row.used_shards & (1ull<<lane)))continue;
+            uint8_t old[EFS_META_LANE_BYTES];uint32_t oldn=0,kn=0;
+            rc=efs_meta_capture_dir_retire_lane(kv,&row,(uint8_t)lane,
+                  retire_key[lane],&kn,old,&oldn,retire_value[lane]);
+            if(rc!=EFS_OK)return rc;
+            it[n++]=(struct efs_kv_item){EFS_KV_PUT,retire_key[lane],kn,
+                                       retire_value[lane],EFS_META_LANE_BYTES};
+        }
     return meta_write_batch(kv, it, n);
 }
 
@@ -734,6 +746,8 @@ int efs_meta_apply_rmdir_group(struct efs_kv *kv, efs_ino_t parent,
         return rc == EFS_ERR_NOT_FOUND ? EFS_ERR_IO : rc;
     if (row.layout == EFS_META_LAYOUT_SPLITTING)
         return EFS_ERR_BUSY;
+    if (row.layout != EFS_META_LAYOUT_LOCAL && row.layout != EFS_META_LAYOUT_HASHED)
+        return EFS_ERR_PROTO;
     if (row.layout == EFS_META_LAYOUT_HASHED)
         for (uint32_t lane = 0; lane < EFS_META_LANES; lane++)
             if ((row.used_shards & (1ull << lane)) &&

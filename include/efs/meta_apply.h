@@ -763,6 +763,15 @@ int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *nam
  * BUSY for transaction retry. Completed receipts replay before victim lookup. */
 int efs_meta_apply_rmdir_group(struct efs_kv *kv, efs_ino_t parent,
     const char *name, uint64_t now, const struct efs_opid_req *q, uint8_t group);
+/* Capture (not apply) each used HASHED directory lane for exact-image
+ * retirement. fenced_epoch=UINT64_MAX is a retained removed-directory
+ * generation marker; directory stamps refuse it. before length is ABSENT
+ * for a lane that has not yet materialized. Never called for a missing parent. */
+int efs_meta_capture_dir_retire_lane(struct efs_kv *, const struct efs_meta_row *,
+    uint8_t lane, uint8_t *key, uint32_t *klen,
+    uint8_t before[EFS_META_LANE_BYTES], uint32_t *before_len,
+    uint8_t after[EFS_META_LANE_BYTES]);
+
 /* Leader-side pre-check: 1 = id already completed in the window on
  * `shard` (out filled), 0 = new, negative = KV error. Zero identity = 0. */
 int efs_meta_apply_opid_probe(struct efs_kv *kv, uint32_t shard,

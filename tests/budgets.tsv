@@ -286,7 +286,7 @@ python3 tests/test_mgmt_expiry_lookup.py	30	1	fast suite, 30 s ceiling	test	mgmt
 python3 tests/test_expiry_cli.py ./efs-mgmt	30	1	fast suite, 30 s ceiling	test	mgmt/efs_mgmt	Named expiry durations serialize to the exact policy payload
 ./tests/test_expiry	30	1	fast suite, 30 s ceiling	test	meta/expiry	Expiry policy encoding and evaluation
 python3 tests/test_session_admission.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session,kv	Production ESTABLISH registration/barrier admission, local and remote owners
-python3 tests/test_close_effects.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	Production last-close deferral: BUSY cannot strand a later RESOLVE entry
+python3 tests/test_close_effects.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K136: legacy close queues own-group obligation; exact internal log-index identity, guard before lease effect; no direct lane drain
 python3 tests/test_session_cleanup_cli.py	30	1	fast suite, 30 s ceiling	test	common/session_revoke,server/raft_host	Exercise the actual management cleanup loop with definite/ambiguous results
 python3 tests/test_session_fence_finish.py	30	1	fast suite, 30 s ceiling	test	common/session_revoke	The shared fence coordinator keeps its captured epoch through both storage barriers
 python3 tests/test_publication_host.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.txn,common/publication,kv	Run the real host adapter with lost apply verdicts and delayed outcomes
@@ -759,3 +759,5 @@ python3 tests/test_k136_create_stamp.py	10	1	K136: portable lane-generation sema
 python3 tests/test_k136_utimens_lanes.py	240	1	K136: 90 s workload plus bounded setup and replica collect	test-long	server/raft_host	K136: hashed-directory create and utimens preserve equal replica bytes across stalled group apply
 python3 tests/test_k136_create_capture.py	10	1	K136: portable captured CREATE batch unit	test	meta/meta_apply	K136: captured parent path performs only own-group reads and writes, handles duplicate and receipt hit, refuses wrong group
 python3 tests/test_k136_own_group.py	10	1	K136: own-group lookup and rmdir guards	test	meta/meta_apply	K136: absent parent forbids guessed lookup, current victim and lane groups validated before read; replay before victim
+python3 tests/test_k136_parent_lifetime.py	10	1	K136 directory lifetime guards	test	meta/meta_apply	Retained generation retirement and live-parent inode reduce validation
+python3 tests/test_k136_removed_parent.py	90	1	K136 captured CREATE versus removed parent	test-long	meta/meta_apply	FIFO-held cross-group CREATE must refuse after HASHED parent RMDIR; replica digest

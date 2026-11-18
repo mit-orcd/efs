@@ -105,6 +105,9 @@ static void rmdir_case(struct efs_kv *kv) {
     assert(!removes);
     victim_row.layout=EFS_META_LAYOUT_SPLITTING;
     assert(efs_meta_apply_rmdir_group(kv,1,"split",1,NULL,group)==EFS_ERR_BUSY);
+    victim_row.layout=3;
+    assert(efs_meta_apply_rmdir_group(kv,1,"bad-layout",1,NULL,group)==EFS_ERR_PROTO);
+    assert(!removes);
     victim_row.layout=EFS_META_LAYOUT_LOCAL;victim_row.used_shards=0;
     assert(!efs_meta_apply_rmdir_group(kv,1,"local",1,NULL,group) && removes==1);
     replay=1;current.ino=2;victim_reads=dent_reads=0;
