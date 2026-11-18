@@ -193,3 +193,56 @@ close domain without replacing U4's identified deferred edge. Integrate exact
 symbols and regenerate the settings inventory after conflict resolution;
 never merge a sibling branch to qualify this task. K131/K138/K129 policy,
 K106 REPORT cut and K137 independent review remain outside scope.
+
+## Frozen-source final local verification
+
+Exact tested implementation/C-unit source:
+`0e36dfa546cab593643bea6b6db6daf90de47b8c`. The subsequent live-oracle-only
+commit `fc4c0ff03d5c0c9a2c77d885977856820b1c1e1b` changes five Python test
+lines: ENOENT alone cannot pass if the server logged a committed-but-missing
+create for the exact parent/name. There is no src/include/C-unit/Makefile diff
+between those objects. The refined live test remains NOTRUN (no FUSE/Linux).
+It passed Python syntax checks, and its recipe/docs/canonical graph were
+rebuilt and checked after the refinement. Subsequent final evidence/graph
+commits change no tested implementation bytes.
+
+On the frozen implementation source, full real metadata (3.55 s of 5), full
+session and full transaction units pass using the committed portable linker
+with no stand-ins and no source change during compilation. All 15 source-body
+mutants compile and fail intended assertions. Three real metadata mutant runs
+also compile and return explicit assertion failures (two overlap the source-body
+mutation policies, one adds the silent-fold policy; 16 unique mutation policies
+across 18 kills). No setup error or timeout is included in those kills.
+
+Local ASan+UBSan passes the real K136 metadata cases plus full real session and
+transaction units, on that same frozen source. Bounds were not increased.
+These are selected macOS units, not the Linux product sanitizer scripts.
+Truncate admission/read-reuse/K121 capture, close GC, command namespace, GC
+verdicts, retained CREATE authority, recipe, settings generation, environment
+inventory, docs, canonical graph and graph-label checks pass. The runtime
+settings listing is SETUP FAIL/NOTRUN: efsd is absent on this Mac; it is not
+counted as a functional pass. Full Make build/test and the Linux/live gates
+listed above remain unqualified, as do timing/throughput and live snapshot
+transport. Removal markers are intentionally retained; no lifetime-marker GC
+or metadata-retention performance bound is claimed.
+
+Raw final implementation run:
+`/Users/mike/Documents/Codex/2026-11-18/U2/evidence/final-0e36dfa54/`.
+SHA256 of its verified `SHA256SUMS`:
+`e9c4b2607e00dc98059856501e723c58e5e2f1530db0f09dfe9ab58c9d22222f`.
+Refined oracle/graph run:
+`/Users/mike/Documents/Codex/2026-11-18/U2/evidence/final-live-oracle-fc4c0ff03/`.
+SHA256 of its verified `SHA256SUMS`:
+`94d941210ccace94a4ffaff93d98e2bba798def6ce711c3ca9f0bf19739b2271`.
+Every command, compile/run result, source/header hash and full harness/real-unit
+binary hash is retained there. Real normal metadata binary SHA256:
+`aa61feaf8b87e83770dc14fe0cdbce71da7faadd1b5985806ee3453ced93e9dd`.
+The final source is not a tested efsd binary: none was built in this task.
+
+Final graph checks pass (13 graph tests, four label tests), with 21,041 nodes,
+89,071 edges, partial protocol.h parsing, 82 symbol-less files and 2,320
+unresolved calls. Those are navigation coverage gaps, not runtime proof.
+Bounded intel2 inspection again returned Network is unreachable during final
+local validation. No host gate/transfer/process/mount/store ever resulted.
+Checked local source cleanup and final branch/head are in the handoff; all
+raw failures and review artifacts remain outside Git.
