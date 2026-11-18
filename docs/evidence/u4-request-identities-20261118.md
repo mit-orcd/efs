@@ -1,13 +1,13 @@
 # U4 request identities — resumed local evidence, 2026-11-18
 
 **Verdict: LOCAL CANDIDATES PASS; U4 INCOMPLETE / NOT QUALIFIED.** Blocking
-FLOCK WAIT still uses the original unsafe queue. Linux live/build/product
+FLOCK WAIT still has an unsafe session-only wire/cancellation contract. Linux live/build/product
 sanitizer and crash-durability gates remain NOTRUN. No new mutation reply cuts
 are enabled. This page does not change K114/K120, a status README or a ledger.
 
 Pinned base: `00d306feaf35400913ce9c24749470b11b858164`.
 Branch: `u4-request-identities-20261118`. Exact tested source:
-`f2a92a8c8ee95654360738eeda6553b0fbf72fde`. The final evidence/graph commit changes no production, header, test,
+`9790c245a07f1989d2cc3a4566d085fa0169da45`. The final evidence/graph commit changes no production, header, test,
 recipe or reproduction-script bytes. Raw source manifests and final byte checks
 establish that identity; no product daemon binary was built on this Mac.
 
@@ -23,7 +23,9 @@ establish that identity; no product daemon binary was built on this Mac.
 | UTIMENS | `94526263791ba7bac5320c82a32652e08fbe8e0b`: exact receipt image in the inode/lane COMMIT; transaction-visible replay before recapture; directory barrier preserves lane epochs/counts; strict atime/home receipts and terminal refusals | Real capture/execute/owned/row-codec/host bodies over controlled exact-image staging. Full window refuses before prepare; failed prepare aborts; committed unmaterialized receipt is known. Distributed/LSM recovery NOTRUN. |
 
 `f2a92a8c8ee95654360738eeda6553b0fbf72fde` clarifies comments about cut policy and
-receipt shard ownership. All final control runs use that exact committed tree.
+receipt shard ownership. The original six-family 37-control run uses that
+committed tree; the resumed WAIT/queue work and latest 50-control run below
+use the newer exact source named above.
 
 No backward format support was added. SETATTR old 61-byte log records, UTIMENS
 old 93-byte records, session-only HOLD and nonblocking FLOCK/XATTR mutation
@@ -59,7 +61,7 @@ they are compiled against current interface headers (new-API adapters only pass
 through to the exact original identity-less body). They are controlled local
 regressions, not an original full-product binary build.
 
-Controls: six candidate passes, six baseline runtime assertion failures, twelve
+Historical six-family controls: six candidate passes, six baseline runtime assertion failures, twelve
 local harness sanitizer passes (ASan/UBSan and TSan for each family), and thirteen
 mutants that compile successfully then fail runtime assertions. No timeout,
 compiler/linker error or setup failure counts as a mutant kill. The test driver
@@ -139,7 +141,8 @@ was read only; it is a pinned seam reproduction, not a merged fix or live proof.
 ## Raw paths, hashes and cleanup
 
 Authoritative final controls:
-`/Users/mike/Documents/Codex/2026-11-18/efs-u4-20261118/work/raw/resume-exact-committed/`.
+`/Users/mike/Documents/Codex/2026-11-18/efs-u4-20261118/work/raw/wait-joined-final-controls/`.
+Historical six-family controls remain at `work/raw/resume-exact-committed/`.
 `runs.json`, `source-manifest.json`, `source-unchanged.json`, per-run `record.json`
 and `SHA256SUMS` retain full source/harness/binary hashes and exact commands.
 Family-specific runs and failures are in sibling `setattr-family`, `xattr-family`,
@@ -225,8 +228,9 @@ client state and refuse conflicting work until it resolves (recommended); wait
 for terminal proof beyond the present deadline (requires explicit deadline-policy
 change); or explicitly refuse WAIT until the new contract is approved. The
 question remains pending. No answer or policy approval is inferred from elapsed
-time. Duplicate queue joins and heap-owned subscriber lifetime must be wired and
-proved with that retained-request contract before enabling mutation reply cuts.
+time. The queue ownership work below provides joins for identified callers; full
+identity wire, durable command dispatch and retained client/FUSE ownership must
+still be wired and proved before enabling mutation reply cuts.
 
 ## Shared waiter ownership, still behind the existing WAIT boundary
 
@@ -259,3 +263,9 @@ the extracted original host function requires HOST_LOCK_LEN=65, omitted by the
 new harness. This is corrected explicitly in the fixture, with no product-code
 change; the failed run at `work/raw/wait-joined-exact/` is retained and not counted
 as a baseline kill. The corrected run is identified in the final handoff.
+
+Final source controls PASS at `9790c245a` (full commit in raw source-manifest),
+`work/raw/wait-joined-final-controls/`: all 50 controls passed, source unchanged.
+The concern-map gate subsequently identified the two new waiter ownership
+helpers as unmapped; both are now included in the lock/session concern. That
+initial docs-check failure remains at `work/raw/wait-joined-docs.log`.
