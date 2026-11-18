@@ -1696,7 +1696,7 @@ int efs_client_rpc_readdir_cur(efs_export_id_t export_id, efs_ino_t parent,
 {
     struct efs_msg_inode_readdir req;
     struct efs_conn *conn;
-    efs_node_id_t nid = 0;
+    efs_node_id_t nid = 0, target = 0, skip = 0;
     uint8_t rtype = 0;
     void *payload = NULL;
     uint32_t plen = 0;
@@ -1704,7 +1704,8 @@ int efs_client_rpc_readdir_cur(efs_export_id_t export_id, efs_ino_t parent,
     int rc;
     unsigned attempt = 0;
 retry:
-
+    payload = NULL;
+    plen = 0;
     if (efs_client_rpc_past_deadline())
         return EFS_ERR_BUSY;
     if (inout_count && !*inout_count)
@@ -1721,15 +1722,20 @@ retry:
         strncpy(req.after_name, name_io, EFS_MAX_NAME - 1);
     int prof = rpc_prof_enabled();
     unsigned long long t0 = prof ? rpc_prof_now_us() : 0;
-    conn = rpc_owner_conn_shard(shard, &nid);
+    conn = attempt ? raft_voter_conn_skip(shard, &nid, skip) :
+                     rpc_owner_conn_shard(shard, &nid);
     unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
     if (!conn)
-        return EFS_ERR_NET;
+        goto transport_retry;
     if (efs_conn_send_msg(conn, EFS_MSG_INODE_READDIR, &req, sizeof(req)) != 0) {
         efs_client_conn_drop(nid, conn);
-        return EFS_ERR_NET;
+        goto transport_retry;
     }
     unsigned long long t2 = prof ? rpc_prof_now_us() : 0;
+    /* A failed attempt publishes neither entries nor a cursor. Repeating
+     * this read starts at the same name/source cookie; the server supplies
+     * fresh page proofs, not a mutation receipt or a pinned snapshot. */
+    efs_client_conn_await_reply(nid, conn);
     rc = efs_conn_recv_msg(conn, &rtype, &payload, &plen);
     unsigned long long t3 = prof ? rpc_prof_now_us() : 0;
     if (rc != 0) {
@@ -1737,7 +1743,7 @@ retry:
                           req.after_name, EFS_ERR_NET, NULL);
         free(payload);
         efs_client_conn_drop(nid, conn);
-        return EFS_ERR_NET;
+        goto transport_retry;
     }
     efs_client_conn_release(nid, conn);
     if (efs_client_rpc_past_deadline()) {
@@ -1803,6 +1809,11 @@ retry:
     }
     free(payload);
     return EFS_OK;
+transport_retry:
+    rpc_retry_peer(shard, nid, &target, &skip, conn != NULL);
+    if (attempt < 15 && rpc_writer_retry_pause(attempt++) == EFS_OK)
+        goto retry;
+    return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_ERR_NET;
 }
 
 int efs_client_rpc_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci,
