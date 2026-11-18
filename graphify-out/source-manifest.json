@@ -473,6 +473,8 @@
     "scripts/evidence/throughput-decay/summarize_xfs.py": 1,
     "scripts/evidence/throughput-decay/test_stage_a_scope.py": 8,
     "scripts/evidence/throughput-decay/trace_windows.py": 4,
+    "scripts/evidence/u3/pin_resolution_probe.c": 7,
+    "scripts/evidence/u3/pin_resolution_probe.py": 2,
     "scripts/evidence/v2/lifecycle_inventory.py": 10,
     "scripts/evidence/v3/instruction_counts.sh": 1,
     "scripts/evidence/v4/callers_of.py": 1,
@@ -2276,6 +2278,8 @@
     "scripts/evidence/throughput-decay/summarize_xfs.py": "bbb3b893b59b4530bb0f4226ad1a8dbcf0637dfd0780906c4de6271e3bfb9992",
     "scripts/evidence/throughput-decay/test_stage_a_scope.py": "4f17fd168880c38edff9d3799ca161b9369bd78ee808c67eed62a0901e135aee",
     "scripts/evidence/throughput-decay/trace_windows.py": "c9664bf1ee75c5c2f1e6defa3b68cecd5d3103a47863bcbe9a35d430a62b1d26",
+    "scripts/evidence/u3/pin_resolution_probe.c": "4c860390f7568bca9c2beb437a2d54daeb921cc0a1691d0f37c95fdf7fdf06e1",
+    "scripts/evidence/u3/pin_resolution_probe.py": "bb3c49ed97390a9686481db5a7a743401c02a60825ae29b5452eb8d1471049a0",
     "scripts/evidence/v2/lifecycle_inventory.py": "636b198e6e3d039d15584fd6edec2b060f1615b2f1f18d77334ee749d22e980b",
     "scripts/evidence/v3/instruction_counts.sh": "d402f0faa7ad5eba6c8807c66dd03f89ec4121d8e4b5d24d5a9a93e1be33b316",
     "scripts/evidence/v4/callers_of.py": "d0374a1d9e94770119294b571d076cc2a05407e82dc2323498de91af9a8ac65d",
@@ -3574,10 +3578,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2310
+    "calls": 2316
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "7d2a7934b10517e9155842900216d7436c522047"
+  "source_commit": "20043076f19e17ed8b250315e67e0ec06de63be3"
 }
