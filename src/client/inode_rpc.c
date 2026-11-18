@@ -3271,20 +3271,22 @@ int efs_client_rpc_append_probe(efs_export_id_t export_id, efs_ino_t ino,
 int efs_client_rpc_hold(efs_export_id_t export_id, efs_ino_t ino, int open,
                         uint64_t owner)
 {
-    uint8_t buf[sizeof(struct efs_msg_inode_hold)+EFS_SESS_WIRE_LEN];
+    uint8_t buf[sizeof(struct efs_msg_inode_hold)+EFS_OPID_WIRE_LEN];
     struct efs_msg_inode_hold *req=(struct efs_msg_inode_hold *)buf;
-    struct efs_opid identity;
-    int rc=efs_client_publication_id(1,&identity);
-    if (rc!=EFS_OK) return rc;
+    struct efs_opid_req q;
+    int slot=opid_begin(&q);
+    if(slot<0)return EFS_ERR_BUSY;
+    int rc;
+    opid_refresh_ack(&q);
     memset(buf,0,sizeof(buf));
     req->export_id=export_id;req->ino=ino;req->flags=open?1u:0u;
     req->owner=owner?owner:g_client.flock_token;
-    memcpy(buf+sizeof(*req),identity.client_uuid,EFS_OPID_UUID_LEN);
-    memcpy(buf+sizeof(*req)+EFS_OPID_UUID_LEN,&identity.session_epoch,4);
+    opid_suffix(buf,sizeof(*req),&q);
     struct efs_msg_inode_reply reply;
-    rc=rpc_send_recv_admitted(efs_kv_inode_shard(ino),&identity,EFS_MSG_INODE_HOLD,
+    rc=rpc_send_recv_admitted(efs_kv_inode_shard(ino),&q.id,EFS_MSG_INODE_HOLD,
                               buf,sizeof(buf),EFS_MSG_INODE_HOLD_REPLY,&reply,
                               sizeof(reply),0,NULL);
+    opid_end(slot);
     return rc==EFS_OK?rpc_status_to_efs(reply.status):rc;
 }
 

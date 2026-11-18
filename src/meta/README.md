@@ -48,3 +48,5 @@ Select the catalogue rows ([tests/budgets.tsv](../../tests/budgets.tsv), column 
 
 - [K5](../../docs/status/alpha-1.0-2plus1-checklist.md) — session fencing (W134/W72), VERIFY.
 - [K43](../../docs/status/alpha-1.0-2plus1-checklist.md) — writer `EBUSY`/`EIO` when a member is SIGKILLed; abort-decided reap fix, VERIFY.
+
+**Identified legacy HOLD (K114/U4).** `efs_lease_hold_apply` retains the existing bridge rule: observing an already normal guarded lease is allowed; replacing/closing a sequenced lease or tombstone is STALE. A strict opid receipt, legacy lease change and deferred close obligation commit together. Full receipt windows return BUSY without effects. The existing close-step processor owns cleanup; no inline cleanup is replayed. Wire HOLD requires the full suffix and logs an exact `EFS_MD_SESS_HOLD` command. Reply cuts remain disabled. `python3 tests/test_u4_hold_receipt.py` executes the actual effect/value/window and host packing/decoder paths with session/intent/inode-codec seams and a byte-restart model; real LSM/GC/live failover qualification remains required.

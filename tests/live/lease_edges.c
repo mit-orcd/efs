@@ -139,9 +139,10 @@ static const uint8_t hold_uuid[16]={0x19,0x10,[15]=0x01};
 static void legacy_hold(unsigned port,efs_ino_t ino,uint64_t owner,unsigned flags,unsigned expected)
 {
  struct efs_msg_inode_hold request={.export_id=1,.ino=ino,.flags=flags,.owner=owner};
- uint8_t wire[sizeof(request)+EFS_SESS_WIRE_LEN];uint32_t epoch=1;
- memcpy(wire,&request,sizeof(request));memcpy(wire+sizeof(request),hold_uuid,16);
- memcpy(wire+sizeof(request)+16,&epoch,4);
+ static uint64_t hold_seq;
+ uint8_t wire[sizeof(request)+EFS_OPID_WIRE_LEN];struct efs_opid_req q={0};
+ memcpy(q.id.client_uuid,hold_uuid,16);q.id.session_epoch=1;q.id.seq=++hold_seq;
+ memcpy(wire,&request,sizeof(request));efs_opid_req_pack(&q,wire+sizeof(request));
  for(unsigned attempt=0;attempt<120;attempt++) {
   int fd=efs_connect_declared("127.0.0.1",port+attempt%4);if(fd<0){usleep(10000);continue;}
   efs_set_recv_timeout(fd,2000);efs_set_send_timeout(fd,2000);

@@ -3010,6 +3010,15 @@ static int apply_session_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         }
         host_lock_wait_drop_session(h, uuid, epoch);
         break;
+    case EFS_MD_SESS_HOLD: {
+        if(clen!=EFS_MD_SESS_HOLD_LEN)return EFS_ERR_UNSUPPORTED;
+        struct efs_opid_req q={0};memcpy(q.id.client_uuid,uuid,EFS_OPID_UUID_LEN);
+        q.id.session_epoch=rd32be(cmd+18);q.id.seq=rd64be(cmd+39);q.ack=rd64be(cmd+47);
+        if(!efs_opid_req_valid(&q) || !q.id.session_epoch || q.ack>=q.id.seq || cmd[38]>1)
+            return EFS_ERR_UNSUPPORTED;
+        rc=efs_lease_hold_apply(h->kv,rd64be(cmd+22),rd64be(cmd+30),cmd[38],&q);
+        break;
+    }
     case EFS_MD_SESS_LEASE_OPEN:
         if (clen < HOST_SESS_LEASE_LEN)
             return EFS_ERR_UNSUPPORTED;
@@ -3068,7 +3077,7 @@ static int apply_session_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     /* First-touch namespace admission bootstraps only after REGISTER's
      * authoritative NOT_FOUND. Turning that verdict into OK skips CREATE
      * and makes an existing name appear absent on a fresh mount. */
-    if (cmd[1] == EFS_MD_SESS_REGISTER || cmd[1] == EFS_MD_SESS_ESTABLISH || cmd[1] == EFS_MD_SESS_REGISTER_ESTABLISH ||
+    if (cmd[1] == EFS_MD_SESS_HOLD || cmd[1] == EFS_MD_SESS_REGISTER || cmd[1] == EFS_MD_SESS_ESTABLISH || cmd[1] == EFS_MD_SESS_REGISTER_ESTABLISH ||
         cmd[1] == EFS_MD_SESS_FINISH || cmd[1] == EFS_MD_SESS_FENCE_LOC || cmd[1] == EFS_MD_SESS_LEASE_LOCK_BATCH ||
         cmd[1] == EFS_MD_SESS_LEASE_EDGE_DEFERRED || cmd[1] == EFS_MD_SESS_LEASE_OPEN ||
         cmd[1] == EFS_MD_SESS_LEASE_CLOSE) return rc;
@@ -3712,7 +3721,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
      * FINISH/FENCE_LOC BUSY must let later ACK/RESOLVE drain ownership. It is
      * a rejected command, not a retryable storage failure at this log index. */
     if (cmd[0] == EFS_MD_CMD_SESSION && clen >= 2 &&
-        (cmd[1] == EFS_MD_SESS_REGISTER || cmd[1] == EFS_MD_SESS_ESTABLISH || cmd[1] == EFS_MD_SESS_REGISTER_ESTABLISH ||
+        (cmd[1] == EFS_MD_SESS_HOLD || cmd[1] == EFS_MD_SESS_REGISTER || cmd[1] == EFS_MD_SESS_ESTABLISH || cmd[1] == EFS_MD_SESS_REGISTER_ESTABLISH ||
          cmd[1] == EFS_MD_SESS_FINISH || cmd[1] == EFS_MD_SESS_FENCE_LOC || cmd[1] == EFS_MD_SESS_LEASE_LOCK_BATCH ||
          cmd[1] == EFS_MD_SESS_LEASE_EDGE_DEFERRED || cmd[1] == EFS_MD_SESS_LEASE_OPEN ||
          cmd[1] == EFS_MD_SESS_LEASE_CLOSE) &&
@@ -4461,6 +4470,10 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
 
     if(cmd[0]==EFS_MD_CMD_APPEND_CATCHUP)
         return apply_append_catchup_cmd(h,cmd,clen,group);
+    if(cmd[0]==EFS_MD_CMD_SESSION && clen>=2 && cmd[1]==EFS_MD_SESS_HOLD) {
+        if(clen!=EFS_MD_SESS_HOLD_LEN)return EFS_ERR_UNSUPPORTED;
+        if(group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+22))))return EFS_ERR_INVAL;
+    }
     if(cmd[0]==EFS_MD_CMD_SESSION && clen>=2 && cmd[1]==EFS_MD_SESS_REGISTER_ESTABLISH) {
         int rc=host_session_combined_group(cmd,clen,group);
         if(rc)return rc;
@@ -6109,11 +6122,10 @@ static void host_fwd_getattr(struct efs_raft_host *h, efs_ino_t ino,
 }
 
 static void host_fwd_hold(struct efs_raft_host *h, efs_ino_t ino, uint32_t flags,
-                          uint64_t owner, const uint8_t *sess_uuid,
-                          uint32_t sess_epoch, struct efs_msg_inode_reply *out,
+                          uint64_t owner, const struct efs_opid_req *q, struct efs_msg_inode_reply *out,
                           const uint8_t *groups, int ng)
 {
-    uint8_t buf[sizeof(struct efs_msg_inode_hold) + EFS_SESS_WIRE_LEN];
+    uint8_t buf[sizeof(struct efs_msg_inode_hold) + EFS_OPID_WIRE_LEN];
     struct efs_msg_inode_hold *req = (struct efs_msg_inode_hold *)buf;
     uint32_t slen = sizeof(*req);
 
@@ -6121,11 +6133,8 @@ static void host_fwd_hold(struct efs_raft_host *h, efs_ino_t ino, uint32_t flags
     req->ino = ino;
     req->flags = flags;
     req->owner = owner;
-    if (sess_uuid) {
-        memcpy(buf + slen, sess_uuid, EFS_OPID_UUID_LEN);
-        memcpy(buf + slen + EFS_OPID_UUID_LEN, &sess_epoch, 4);
-        slen += EFS_SESS_WIRE_LEN;
-    }
+    if (!q) {out->status=EFS_INODE_RPC_UNREGISTERED;return;}
+    efs_opid_req_pack(q,buf+slen);slen+=EFS_OPID_WIRE_LEN;
     host_inode_forward(h, EFS_MSG_INODE_HOLD, buf, slen,
                        EFS_MSG_INODE_HOLD_REPLY, out, groups, ng);
 }
@@ -17205,14 +17214,14 @@ void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out)
  * mount session (mandatory, K5): checked before propose and again by the
  * LEASE apply. Directories INVAL. Last close reclaims a nlink=0 inode. */
 void server_raft_host_hold(efs_ino_t ino, uint32_t flags, uint64_t owner,
-                           const uint8_t *sess_uuid, uint32_t sess_epoch,
+                           const struct efs_opid_req *q,
                            struct efs_msg_inode_reply *out)
 {
     struct efs_raft_host *h = g_host;
     struct efs_meta_row row;
     struct efs_meta_stat st;
-    uint8_t cmd[HOST_SESS_LEASE_LEN];
-    uint32_t clen = 0;
+    uint8_t cmd[EFS_MD_SESS_HOLD_LEN];
+    uint32_t clen = sizeof(cmd);
     uint8_t ig;
     int hint = -1;
     int rc;
@@ -17227,25 +17236,36 @@ void server_raft_host_hold(efs_ino_t ino, uint32_t flags, uint64_t owner,
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
+    if(!q || !efs_opid_req_valid(q) || !q->id.session_epoch || q->ack>=q->id.seq) {
+        set_inode_rc(out,EFS_ERR_UNREGISTERED,-1);return;
+    }
     ig = efs_raft_shard_group(efs_kv_inode_shard(ino));
     if (!host_hosts(h, ig)) {
-        host_fwd_hold(h, ino, flags, owner, sess_uuid, sess_epoch, out, &ig, 1);
+        host_fwd_hold(h, ino, flags, owner, q, out, &ig, 1);
         return;
     }
     rc = host_read_index(h, ig, &hint);
     if (rc == EFS_ERR_NOT_PRIMARY) {
-        host_fwd_hold(h, ino, flags, owner, sess_uuid, sess_epoch, out, &ig, 1);
+        host_fwd_hold(h, ino, flags, owner, q, out, &ig, 1);
         return;
     }
-    if (rc == EFS_OK)
-        rc = efs_meta_apply_get_inode(h->kv, ino, &row);
-    if (rc == EFS_OK && S_ISDIR(row.mode))
-        rc = EFS_ERR_INVAL;
-    if (rc == EFS_OK)
-        rc = host_sess_gate(h, ino, sess_uuid, sess_epoch);
-    if (rc == EFS_OK)
-        rc = pack_lease_cmd(cmd, &clen, flags ? 1 : 0, ino, row.generation,
-                            sess_uuid, sess_epoch);
+    if(rc==EFS_OK)rc=host_sess_gate(h,ino,q->id.client_uuid,q->id.session_epoch);
+    if(rc==EFS_OK) {
+        struct efs_opid_reply receipt;
+        int known=efs_meta_apply_opid_probe(h->kv,efs_kv_inode_shard(ino),&q->id,&receipt);
+        if(known){set_inode_rc(out,known<0?known:receipt.rc,hint);out->inode.ino=ino;return;}
+    }
+    memset(&row,0,sizeof(row));
+    if(rc==EFS_OK) {
+        rc=efs_meta_apply_get_inode(h->kv,ino,&row);
+        if(rc==EFS_ERR_NOT_FOUND)rc=EFS_OK; /* replicate a stable refusal */
+    }
+    if(rc==EFS_OK) {
+        cmd[0]=EFS_MD_CMD_SESSION;cmd[1]=EFS_MD_SESS_HOLD;
+        memcpy(cmd+2,q->id.client_uuid,EFS_OPID_UUID_LEN);wr32be(cmd+18,q->id.session_epoch);
+        wr64be(cmd+22,ino);wr64be(cmd+30,row.generation);cmd[38]=(uint8_t)flags;
+        wr64be(cmd+39,q->id.seq);wr64be(cmd+47,q->ack);
+    }
     if (rc == EFS_OK)
         rc = host_propose_wait(h, ig, cmd, clen, &hint);
     if (rc == EFS_OK) {

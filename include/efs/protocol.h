@@ -1530,7 +1530,7 @@ struct efs_msg_inode_hold {
  * uint32 epoch) after the struct, or after the range suffix. Mandatory for
  * every grant and release; GETLK is a read and needs none. Absent on a
  * grant or release is refused UNREGISTERED; there is no stand-in owner.
- * HOLD takes the same mandatory suffix after struct efs_msg_inode_hold. */
+ * HOLD instead requires the full EFS_OPID_WIRE_LEN suffix after its struct. */
 #define EFS_FLOCK_SH 1u
 #define EFS_FLOCK_EX 2u
 #define EFS_FLOCK_NB 4u

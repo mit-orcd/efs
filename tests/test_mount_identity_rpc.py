@@ -16,6 +16,11 @@ static int admissions,requests,admit_rc,forgets,unregistered_replies;static uint
 int efs_client_publication_id(uint64_t seq,struct efs_opid *id) {
  assert(seq==1);memset(id,0,sizeof(*id));id->client_uuid[0]=19;id->client_uuid[15]=231;id->session_epoch=3;return EFS_OK;
 }
+static uint64_t hold_seq;
+static int opid_begin(struct efs_opid_req*q){memset(q,0,sizeof(*q));int rc=efs_client_publication_id(1,&q->id);assert(!rc);q->id.seq=++hold_seq;return 0;}
+static void opid_refresh_ack(struct efs_opid_req*q){(void)q;}
+static void opid_end(int slot){assert(slot==0);}
+static uint32_t opid_suffix(uint8_t*b,uint32_t n,const struct efs_opid_req*q){memcpy(b+n,q->id.client_uuid,16);memcpy(b+n+16,&q->id.session_epoch,4);memcpy(b+n+20,&q->id.seq,8);memcpy(b+n+28,&q->ack,8);return n+EFS_OPID_WIRE_LEN;}
 int efs_client_session_admit(uint32_t shard,const struct efs_opid *id) {
  assert(shard==1&&id->client_uuid[0]==19&&id->client_uuid[15]==231&&id->session_epoch==3);admissions++;return admit_rc;
 }
@@ -27,7 +32,7 @@ static int rpc_send_recv_shard(uint32_t shard,uint8_t type,const void *data,uint
  if(type==EFS_MSG_INODE_HOLD) {base=sizeof(struct efs_msg_inode_hold);assert(reply_type==EFS_MSG_INODE_HOLD_REPLY);}
  else {assert(type==EFS_MSG_INODE_FLOCK&&reply_type==EFS_MSG_INODE_FLOCK_REPLY);base=sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN;
   const struct efs_msg_inode_flock *q=data;assert(q->owner==456&&q->op==lock_op);uint64_t start,end;memcpy(&start,p+sizeof(*q),8);memcpy(&end,p+sizeof(*q)+8,8);assert(start==7&&end==99);}
- assert(length==base+EFS_SESS_WIRE_LEN&&p[base]==19&&p[base+15]==231);uint32_t epoch;memcpy(&epoch,p+base+16,4);assert(epoch==3);
+ assert(length==base+(type==EFS_MSG_INODE_HOLD?EFS_OPID_WIRE_LEN:EFS_SESS_WIRE_LEN)&&p[base]==19&&p[base+15]==231);uint32_t epoch;memcpy(&epoch,p+base+16,4);assert(epoch==3);
  requests++;memset(out,0,outlen);
  ((struct efs_msg_inode_reply *)out)->status=unregistered_replies?(unregistered_replies--,EFS_INODE_RPC_UNREGISTERED):EFS_INODE_RPC_OK;return EFS_OK;
 }

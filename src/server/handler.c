@@ -1193,18 +1193,12 @@ void server_handle_conn(struct efs_conn *conn)
                 } else if (type == EFS_MSG_INODE_HOLD &&
                            payload_len >= sizeof(struct efs_msg_inode_hold)) {
                     struct efs_msg_inode_hold *req = payload;
-                    const uint8_t *su = NULL;
-                    uint32_t se = 0;
+                    struct efs_opid_req q={0};
 
                     rtype = EFS_MSG_INODE_HOLD_REPLY;
-                    if (payload_len == sizeof(*req) + EFS_SESS_WIRE_LEN) {
-                        su = (const uint8_t *)req + sizeof(*req);
-                        memcpy(&se, su + 16, 4);
-                        server_raft_host_hold(req->ino, req->flags, req->owner,
-                                              su, se, &r);
-                    } else if (payload_len == sizeof(*req)) {
-                        server_raft_host_hold(req->ino, req->flags, req->owner,
-                                              NULL, 0, &r);
+                    if (payload_len == sizeof(*req) + EFS_OPID_WIRE_LEN) {
+                        efs_opid_req_unpack(&q,(const uint8_t *)req+sizeof(*req));
+                        server_raft_host_hold(req->ino, req->flags, req->owner,&q,&r);
                     } else {
                         r.status = EFS_INODE_RPC_INVAL;
                     }
