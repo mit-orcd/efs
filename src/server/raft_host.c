@@ -1908,12 +1908,8 @@ static int apply_rmdir_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         return EFS_ERR_UNSUPPORTED;
     memset(name, 0, sizeof(name));
     memcpy(name, cmd + 18, nl);
-    /* K136: the entry is ordered by `group`'s log. If the directory left LOCAL after the leader's gate, the name's
-     * dentry is a hashed key of the other group: answer BUSY without reading or writing it; the retry takes the
-     * transaction path. */
-    rc = !efs_meta_apply_name_in_group(h->kv, parent, name, group) ? EFS_ERR_BUSY :
-         efs_meta_apply_rmdir_op(h->kv, parent, name, now,
-                                 unlink_cmd_opid(cmd, clen, nl, &q));
+    rc = efs_meta_apply_rmdir_group(h->kv, parent, name, now,
+                                   unlink_cmd_opid(cmd, clen, nl, &q), group);
     /* W45: NOT_FOUND is the verdict (see apply_unlink_cmd); the retry of a
      * committed rmdir is the op-id window's job. */
     if (rc != EFS_OK) {

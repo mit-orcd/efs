@@ -147,8 +147,8 @@ static void test_create_remote_parent(void)
           "create without local parent");
     CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK && r.parent == parent,
           "child row");
-    CHECK(efs_meta_apply_lookup(kv, parent, name, &d) == EFS_OK && d.ino == ino,
-          "lookup without parent row");
+    CHECK(efs_meta_apply_lookup(kv, parent, name, &d) == EFS_ERR_NOT_FOUND,
+          "missing parent does not authorize guessed hashed lookup");
     for (i = 0; i < 256; i++) {
         snprintf(same, sizeof(same), "s%d", i);
         if (efs_raft_shard_group(efs_kv_dentry_shard(parent, same,
@@ -2870,6 +2870,38 @@ static void test_rmdir_hashed(void)
               EFS_ERR_NOT_FOUND,
           "gone");
     efs_kv_mem_free(kv);
+}
+
+/* Apply-time replacement of a captured local victim by a foreign victim
+ * must refuse before touching that inode; copying only own-group state to
+ * a second memory KV gives the same verdict. This is not live snapshot IO. */
+static void test_k136_rmdir_group(void)
+{
+    struct efs_kv *a=efs_kv_mem_create(), *b=efs_kv_mem_create();
+    struct efs_meta_row row;
+    struct efs_meta_dentry dent;
+    uint8_t key[EFS_KV_KEY_MAX]; uint32_t kn=0;
+    CHECK(a && b,"K136 kv");
+    CHECK(!efs_meta_apply_init(a,T0) && !efs_meta_apply_init(b,T0),"K136 init");
+    plant_dir(a,EFS_ROOT_INO,"changed",2,S_IFDIR|0755);
+    plant_dir(b,EFS_ROOT_INO,"changed",2,S_IFDIR|0755);
+    CHECK(!efs_kv_key_inode(efs_kv_inode_shard(2),2,key,&kn),"victim key");
+    CHECK(!efs_kv_del(b,key,kn),"absent foreign victim replica");
+    uint8_t group=efs_raft_shard_group(efs_kv_inode_shard(EFS_ROOT_INO));
+    CHECK(efs_meta_apply_rmdir_group(a,EFS_ROOT_INO,"changed",T0,NULL,group)==EFS_ERR_BUSY,
+          "present foreign victim refused");
+    CHECK(efs_meta_apply_rmdir_group(b,EFS_ROOT_INO,"changed",T0,NULL,group)==EFS_ERR_BUSY,
+          "absent foreign victim refused equally");
+    CHECK(!efs_meta_apply_lookup(a,EFS_ROOT_INO,"changed",&dent) && dent.ino==2,
+          "refusal retains name");
+    plant_dir(a,EFS_ROOT_INO,"local",3,S_IFDIR|0755);
+    CHECK(!efs_meta_apply_get_inode(a,EFS_ROOT_INO,&row),"root");
+    row.nlink+=2;put_row(a,&row);
+    CHECK(!efs_meta_apply_rmdir_group(a,EFS_ROOT_INO,"local",T0,NULL,group),
+          "same-group local victim removed");
+    CHECK(efs_meta_apply_lookup(a,EFS_ROOT_INO,"local",&dent)==EFS_ERR_NOT_FOUND,
+          "same-group name gone");
+    efs_kv_mem_free(a);efs_kv_mem_free(b);
 }
 
 static void test_lookup_path(void)
@@ -8743,6 +8775,7 @@ int main(int argc, char **argv)
     RUN(test_rename_hashed);
     RUN(test_unlink_hashed);
     RUN(test_rmdir_hashed);
+    RUN(test_k136_rmdir_group);
     RUN(test_link_hashed);
     RUN(test_link_splitting);
     RUN(test_rename_splitting);

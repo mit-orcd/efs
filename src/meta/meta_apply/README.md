@@ -106,7 +106,7 @@ and `test_meta_cmd_namespace.py` (command tags).
   splice source text (`csrc.module('meta_apply')`).
 - Contract → case map (Task EU): the operations
   [`efs/meta_apply.h`](../../../include/efs/meta_apply.h) declares and this
-  directory defines (153; the 22 it declares for `../append_plan.c` and
+  directory defines (154; the 22 it declares for `../append_plan.c` and
   `common/publication.c` belong to those owners), grouped by area, and the
   invariants above. A case is listed when it calls the operation (directly
   or through a test helper); where many cases do, the ones named after the
@@ -153,6 +153,7 @@ and `test_meta_cmd_namespace.py` (command tags).
   | `readdir.c`: `efs_meta_apply_readdir`, `efs_meta_apply_readdir_bounded` | `test_readdir_local`, `test_readdir_tombstone_budget`, `test_readdir_concurrent_split` | `./tests/test_meta_apply test_readdir_local test_readdir_tombstone_budget test_readdir_concurrent_split` |
   | `readdir.c`: `efs_meta_apply_readdir_tx_bounded` | `test_readdir_intent_frontier`, `test_readdir_migration_participant_cuts` | `./tests/test_meta_apply test_readdir_intent_frontier test_readdir_migration_participant_cuts` |
   | `readdir.c`: `efs_meta_apply_rmdir` | `test_rmdir_hashed`, `test_rmdir_rename` | `./tests/test_meta_apply test_rmdir_` |
+  | `readdir.c`: `efs_meta_apply_rmdir_group` (single-group log entry validates current victim and all used lanes before reading victim state) | `test_k136_rmdir_group` | `./tests/test_meta_apply test_k136_rmdir_group` |
   | `reclaim.c`: `efs_meta_apply_reclaim`, `efs_meta_apply_orphan_reclaim` | `test_gc_last_close_before_resolve` | `./tests/test_meta_apply test_gc_last_close_before_resolve` |
   | `gc.c`: the pending-GC watermark (`efs_meta_gc_pending_apply_start`, `efs_meta_gc_pending_begin`, `efs_meta_gc_pending_derived`, `efs_meta_gc_pending_invalidate`, `efs_meta_gc_pending_note`, `efs_meta_gc_pending_peek`, `efs_meta_gc_pending_zero_if`, seven operations) | `test_gc_watermark`, `test_gc_pending_follower_derive` | `./tests/test_meta_apply test_gc_watermark test_gc_pending_follower_derive` |
   | `gc.c`: aborted-scope counter invalidation (`efs_meta_gc_pending_apply_abort`) | `test_apply_counter_abort`, `test_apply_counter_derive_abort` (real LSM) | `./tests/test_kv_lsm test_apply_counter`; `python3 tests/test_apply_unsupported.py` |

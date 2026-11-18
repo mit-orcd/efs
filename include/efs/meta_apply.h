@@ -758,6 +758,11 @@ int efs_meta_apply_decide_guarded(struct efs_kv *kv, efs_ino_t ino,
                                   const struct efs_meta_pin_guard *g);
 int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *name,
                             uint64_t now, const struct efs_opid_req *q);
+/* Single-group log apply: validate parent/name, victim and used directory
+ * lanes against group before reading victim state. Foreign placement is
+ * BUSY for transaction retry. Completed receipts replay before victim lookup. */
+int efs_meta_apply_rmdir_group(struct efs_kv *kv, efs_ino_t parent,
+    const char *name, uint64_t now, const struct efs_opid_req *q, uint8_t group);
 /* Leader-side pre-check: 1 = id already completed in the window on
  * `shard` (out filled), 0 = new, negative = KV error. Zero identity = 0. */
 int efs_meta_apply_opid_probe(struct efs_kv *kv, uint32_t shard,

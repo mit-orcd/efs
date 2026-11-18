@@ -553,6 +553,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k_register.py
 	python3 tests/test_k136_digest_verdict.py
 	python3 tests/test_k136_create_capture.py
+	python3 tests/test_k136_own_group.py
 	python3 tests/test_k136_create_stamp.py
 	python3 tests/test_k136_digest_kinds.py
 	python3 tests/test_k136_stage_hint_fill.py

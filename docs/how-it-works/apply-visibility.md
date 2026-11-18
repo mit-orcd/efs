@@ -180,3 +180,19 @@ Detector: `efs-mgmt kvdigest` (per-kind digest of a group's keys under `h->mu`)
 and `assert_replicas_identical` in `tests/k33_daemons.py`; unit test
 `test_two_kvs_decide_positions` in `tests/test_pub_stage.c`. See
 [K136](../status/k/K136.md).
+
+### U2 incremental group guards
+
+The single-entry RMDIR apply uses `efs_meta_apply_rmdir_group`: the current
+parent/name must belong to the entry's group; the current dentry's victim
+must belong to that group before its inode is read; every used lane of a
+HASHED victim must also belong to that group before emptiness or intent
+probes. Placement changed since the proposer checked it returns BUSY for
+transaction retry. Receipt replay precedes the victim lookup. This guard
+does not serialize a previously captured CREATE against parent removal.
+
+`lookup_at` returns an absent parent without guessing HASHED or LOCAL
+placement. Explicit captured parent authority is passed to
+`efs_meta_apply_lookup_row_tx`; absence alone supplies no such authority.
+Local regression scope and outstanding close-drain/lifetime work are recorded
+in [U2 evidence](../status/2026-11/u2-k136-group-guards-20261118.md).

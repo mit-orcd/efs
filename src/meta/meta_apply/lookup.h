@@ -20,7 +20,9 @@
  *                      intent as the value (I17).
  *
  * Failure behaviour: EFS_ERR_NOT_FOUND is only an absent row or name (I9);
- * a coordinator or KV failure keeps its own code. */
+ * a coordinator or KV failure keeps its own code. Missing parent returns
+ * NOT_FOUND without guessing dentry placement. A caller with independently
+ * established parent authority uses efs_meta_apply_lookup_row_tx. */
 
 int inode_read_tx(struct efs_kv *kv, efs_ino_t ino,
                    efs_txn_coord_fn coord, void *ctx,
