@@ -8,13 +8,21 @@
  *  c  the temporaries of that uuid go with the sweep, those of others stay;
  *  d  startup sweep (crash after the session floor, before the sweep): removes what
  *     a) would have, every uuid's temporaries, and leaves everything when the
- *     session certificate is damaged (fail closed). */
+ *     session certificate is damaged (fail closed);
+ *  e  the floor is acted on only once its directories are synced (a failed sync
+ *     keeps the files and is an IO error for a replayed seal);
+ *  f  a seal at epoch == floor writes a certificate that is enforced. */
 #include <assert.h>
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <unistd.h>
+static unsigned sync_calls,fail_sync;
+static int storage_fsync(int fd){sync_calls++;if(sync_calls==fail_sync){errno=EIO;return -1;}return fsync(fd);}
+#define fsync storage_fsync
 #include "../src/server/put_fence.c"
+#undef fsync
 #include "test_tmpdir.h"
 static struct efsd_server server;
 static uint8_t U[16]={9,8,7,6},V[16]={1,2,3,4},W[16]={5,5,5,5};
@@ -64,6 +72,8 @@ int main(void)
     assert(put(U,2,0,99)==EFS_ERR_STALE&&put(U,1,1,99)==EFS_ERR_STALE);
     /* a raise that does not pass any epoch removes nothing of epoch 3 (floor == epoch). */
     assert(!server_put_session_fence(&server,U,3)&&count("")==before);
+    /* f: epoch == floor is live, not swept and not skipped. */
+    assert(!server_put_stream_seal(&server,U,3,0,20)&&put(U,3,0,20)==EFS_ERR_STALE&&put(U,3,0,21)==EFS_OK);
     /* d: crash after the session certificate, before the sweep. */
     seal_all(W,1,2);plant_tmp(W,2);
     uint8_t c[PUT_SESSION_CERT_BYTES]={0};memcpy(c,"EPF1",4);memcpy(c+4,W,16);c[23]=2;efs_hash(c,24,c+24);
@@ -78,6 +88,14 @@ int main(void)
     plant_tmp(W,2);
     int fd=open(path,O_WRONLY);assert(fd>=0);uint8_t bad=255;assert(pwrite(fd,&bad,1,30)==1&&!close(fd));
     before=count("");server_put_stream_sweep_all(&server);assert(count("")==before);
+    /* e: session certificate renamed, parents not yet synced (no cache entry). */
+    uint8_t X[16]={7,7,7,7};seal_all(X,1,1);hex(X,h);assert(count(h)==2);
+    memset(c,0,sizeof(c));memcpy(c,"EPF1",4);memcpy(c+4,X,16);c[23]=2;efs_hash(c,24,c+24);
+    assert(!storage_fence_path(&server,X,path,&m)&&!fence_write(path,c,sizeof(c)));
+    fail_sync=sync_calls+1;server_put_stream_sweep_all(&server);fail_sync=0;assert(count(h)==2);
+    fail_sync=sync_calls+1;assert(server_put_stream_seal(&server,X,1,0,50)==EFS_ERR_IO);fail_sync=0;assert(count(h)==2);
+    assert(!server_put_stream_seal(&server,X,1,0,50)&&count(h)==2);
+    server_put_stream_sweep_all(&server);assert(count(h)==0);
     puts("K140 stream certificate sweep: floor passes epoch, tmp swept, replay writes nothing, startup sweep, fail-closed PASS");
     return 0;
 }

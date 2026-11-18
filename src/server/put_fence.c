@@ -172,14 +172,27 @@ void server_put_session_end(struct efs_put_storage_guard *guard)
 {
     if(guard && guard->locked){pthread_mutex_t *mu=guard->locked;guard->locked=NULL;pthread_mutex_unlock(mu);}
 }
+/* The session certificate may have been renamed but its directories not yet
+ * synced (failed sync, kill): act on its floor only after they are, once per
+ * (path, floor) per process via the same cache the seal uses. */
+static int session_floor_durable(unsigned stripe,const char *spath,const uint8_t uuid[16],uint32_t floor)
+{
+    if(!floor || sealed_durable(stripe,spath,uuid,floor))return EFS_OK;
+    int rc=put_session_sync_parents(spath);
+    if(rc==EFS_OK)sealed_note(stripe,spath,uuid,floor);
+    return rc;
+}
 /* K140: stream certificates (meta/put-stream/<uuid>.<epoch>.<shard>) of this
  * uuid whose epoch is below the durable session floor, and every temporary of
  * this uuid. begin() refuses epoch < floor through the session gate before it
  * reads a stream certificate, so such a certificate decides nothing. The caller
  * holds the uuid's stripe mutex, and every stream seal of this uuid holds it
  * across its temporary, so any temporary seen here is a crashed seal's.
- * Best effort: a failure leaves files that the next sweep (startup, or the
- * next floor raise) removes. */
+ * It runs after every session seal that reaches its end (a raise, and also a
+ * replayed FENCE_LOC after a restart, a miss of the sealed cache, or the FENCED
+ * call of the PUT path), not only on a raise: one readdir of the directory each
+ * time (0.88 ms at 5,000 files, 7.9 ms at 50,000). Best effort: a failure leaves
+ * files that the next sweep removes. */
 static int stream_sweep_entry(const char *dir,const char *name,uint32_t floor)
 {
     const char *epoch=name+33;
@@ -218,7 +231,9 @@ void server_put_stream_sweep_all(struct efsd_server *s)
         if(storage_fence_path(s,uuid,path,&mu)!=EFS_OK)continue;
         pthread_mutex_lock(mu);
         /* a damaged session certificate keeps its streams: fail closed */
-        if(storage_fence_read(path,uuid,&floor)==EFS_OK)removed|=stream_sweep_entry(dir,e->d_name,floor);
+        int rc=storage_fence_read(path,uuid,&floor);
+        if(rc==EFS_OK)rc=session_floor_durable((unsigned)(mu-put_session_mu),path,uuid,floor);
+        if(rc==EFS_OK)removed|=stream_sweep_entry(dir,e->d_name,floor);
         pthread_mutex_unlock(mu);
     }
     closedir(d);
@@ -329,7 +344,9 @@ int server_put_stream_seal(struct efsd_server *s,const uint8_t uuid[16],uint32_t
     char spath[EFS_MAX_PATH+80];pthread_mutex_t *smu;uint32_t sfloor=0;
     rc=storage_fence_path(s,uuid,spath,&smu);if(rc!=EFS_OK || smu!=mu)return EFS_ERR_INVAL;
     pthread_mutex_lock(mu);uint64_t old=0;rc=storage_fence_read(spath,uuid,&sfloor);
+    if(rc==EFS_OK && epoch<sfloor)rc=session_floor_durable((unsigned)(mu-put_session_mu),spath,uuid,sfloor);
     if(rc==EFS_OK && epoch<sfloor){pthread_mutex_unlock(mu);return EFS_OK;}
+    if(rc!=EFS_OK){pthread_mutex_unlock(mu);return rc;}
     if(rc==EFS_OK)rc=stream_floor_read(path,uuid,epoch,shard,&old);
     if(rc==EFS_OK && seq<=old && sealed_durable(stripe,path,uuid,seq)){pthread_mutex_unlock(mu);return EFS_OK;}
     if(rc==EFS_OK && seq>old){

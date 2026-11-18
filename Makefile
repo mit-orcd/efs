@@ -584,6 +584,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_put_upload_server
 	python3 tests/test_rebuild_local_authority.py
 	python3 tests/test_recovery_seal_race.py
+	python3 tests/test_recovery_stream_sweep.py
 	./tests/test_put_orphan_server
 	./tests/test_data_commit
 	./tests/test_data_commit_index

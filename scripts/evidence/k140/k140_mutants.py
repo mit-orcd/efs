@@ -10,6 +10,9 @@ M = [
  ('temporaries are not swept', 'if(!strstr(epoch,".tmp.")){', 'if(1){'),
  ('replayed seal below the floor writes a certificate', 'if(rc==EFS_OK && epoch<sfloor){', 'if(0){'),
  ('startup sweep ignores a damaged session certificate', 'if(storage_fence_read(path,uuid,&floor)==EFS_OK)removed|=', 'storage_fence_read(path,uuid,&floor);removed|='),
+ ('seal at epoch == floor is skipped (epoch<=sfloor)', 'epoch<sfloor)rc=session_floor_durable', 'epoch<=sfloor)rc=session_floor_durable'),
+ ('replayed seal acts on a floor whose directories are not synced', 'if(rc==EFS_OK && epoch<sfloor)rc=session_floor_durable', 'if(0)rc=session_floor_durable'),
+ ('startup sweep acts on an unsynced floor', 'if(rc==EFS_OK)rc=session_floor_durable((unsigned)(mu-put_session_mu),path,uuid,floor);\n        if(rc==EFS_OK)removed', 'if(rc==EFS_OK)removed'),
  ('startup sweep removes nothing', 'removed|=stream_sweep_entry(dir,e->d_name,floor);\n        pthread_mutex_unlock', 'pthread_mutex_unlock'),
 ]
 bad = 0
@@ -28,4 +31,20 @@ for name, old, new in M:
     finally:
         open(F, 'w').write(src)
         subprocess.run(['rm', '-f', 'tests/test_put_stream_sweep'])
+# recovery.c mutants: the named test must fail
+R = 'src/server/recovery.c'
+for name, old, new in [
+ ('recovery never sweeps after the session ledger', '    server_put_stream_sweep_all(rv.s);\n    efs_telemetry_log', '    efs_telemetry_log'),
+ ('recovery never calls the stream sweep without a session directory', '            server_put_stream_sweep_all(rv.s);\n            return 0;', '            return 0;'),
+]:
+    src = open(R).read()
+    if old not in src:
+        print('NOMATCH', name); sys.exit(1)
+    open(R, 'w').write(src.replace(old, new, 1))
+    try:
+        r = subprocess.run(['python3', 'tests/test_recovery_stream_sweep.py'], capture_output=True)
+        print('KILLED  ' if r.returncode else 'SURVIVED', name, flush=True)
+        bad += r.returncode == 0
+    finally:
+        open(R, 'w').write(src)
 sys.exit(1 if bad else 0)
