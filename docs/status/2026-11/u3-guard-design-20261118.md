@@ -43,3 +43,38 @@ Two bounded read-only intel1 SSH preflights exited 255: `Network is unreachable`
 Raw artifacts outside Git: `/Users/mike/Documents/Codex/2026-11-18/efs-u3-20261118/work/evidence/`, including `hook-preparation`, `candidate-static`, `source-controls`, `build-attempt`, `graph-candidate`, original source hashes and network failures. Final manifests and exact source/head checks are recorded in the external handoff. The shared repository stays read-only; no merge, push or foreign workload cleanup.
 
 Final local check (product source `7d2a7934b10517e9155842900216d7436c522047`): Python syntax, source-order assertions, recipe, settings generator/inventory, docs-check, canonical rebuild and 13 graph tests all exit 0. Final source-order controls preserve baseline exit 1, candidate exit 0, plain-DECIDE exit 1, omitted-pin exit 1; these remain SOURCE ONLY. The live script on this Mac exits 0 with explicit NOTRUN (FUSE absent). Third intel1 preflight again exits 255, Network is unreachable. No binary/live/cost qualification is added. Final product `raft_host.c` SHA-256 `ae6f67db8619204ec1bba48fa5976271ab16ac21a49bebc019882aa4e7a4a82d`. External `final-local`, `final-source-controls`, `exact-source`, `intel1-preflight-3.*`, `setup-limits.txt` and `local-object-cleanup.json` preserve commands, source/commit/tree identities, failures and cleanup; the external handoff records the final manifest hash.
+
+## Continued local design probe: real transaction state, November 18
+
+The committed [probe driver](../../../scripts/evidence/u3/pin_resolution_probe.py) and [C fixture](../../../scripts/evidence/u3/pin_resolution_probe.c) compile unmodified `src/meta/txn.c`, memory KV, key encoders and opid implementation. Unrelated metadata branches link to aborting sentinels, not successful mocks. The fixture uses an opaque 64-byte value under a lane-shaped key; it does NOT execute a real publication, authenticate a network decision, run Raft, acknowledge filesystem bytes, or benchmark anything. Its statement labels describe proposed orderings, not a newly reproduced product defect.
+
+The real transaction implementation supplies these counterexamples to cheaper shortcuts:
+
+- Coordinator COMMIT does not remove a participant's exclusive pin: `efs_txn_key_busy` remains BUSY.
+- Bypass that pin and write a newer opaque value: late COMMIT resolution restores its captured old value.
+- Replace the exclusive pin with GUARD_VALUE: `efs_txn_key_guarded` refuses, but `efs_txn_key_busy` alone permits the writer. Such replacement cannot be used without auditing/changing every writer admission path.
+- Resolve participant ABORT without an authoritative decision: the coordinator can still commit later. Absence or a failed lookup is not ABORT authority.
+
+A positive **design-only** joined-batch facade retains the exact items calculated by production `efs_txn_resolve`, then appends an opaque writer value and commits once to real memory KV. It requires the exact pin owner/participants and matching unchanged-value intent; another transaction's COMMIT cannot authorize bypassing it. A missing authoritative decision preserves both pin and value. One joined KV batch preserves newer bytes under replay; injected batch failure preserves BOTH original value and exclusive pin. This proves a useful storage-order primitive, not production publication validation, remote proof authority, crash durability or a lower latency result.
+
+Three successfully compiled negative-control variants are provided: `wrong-order` restores old bytes, `split` loses the pin across an injected failure between resolution and writer batch, and `owner-bypass` accepts the wrong transaction's decision. Each ends at a named state assertion (SIGABRT / subprocess return -6), not a timeout or compile error. These are meaningful design-harness controls, not RENAME daemon mutants or product qualification. The normal fixture and its ASan/UBSan harness build exit 0. Product ASan/TSan remain NOTRUN.
+
+Exact reproduction, with fresh absolute output directories outside the Git tree:
+
+```sh
+python3 scripts/evidence/u3/pin_resolution_probe.py --out /absolute/new/normal
+python3 scripts/evidence/u3/pin_resolution_probe.py --variant wrong-order --out /absolute/new/wrong-order
+python3 scripts/evidence/u3/pin_resolution_probe.py --variant split --out /absolute/new/split
+python3 scripts/evidence/u3/pin_resolution_probe.py --variant owner-bypass --out /absolute/new/owner-bypass
+python3 scripts/evidence/u3/pin_resolution_probe.py --sanitize --out /absolute/new/harness-sanitized
+```
+
+The driver saves commands, compiler/platform identity, full SHA-256 source/header/binary identities, copied compile inputs, sentinels, stdout/stderr and exact exits. It neither modifies product sources nor starts any process other than its local compiler and probe. Retain failures unchanged. Output directories are deliberately retained as evidence; do not count harness sanitizer success as product sanitizer coverage.
+
+### Concrete protocol and ruling still needed
+
+A two-phase mutation foreground could keep exact-value remote PREPARE and guarded durable decision, then queue RESOLVE in the existing finisher. An unresolved pin would be helped by a subsequent publisher only after an authoritative immutable decision lookup for the exact txid/coordinator/participants. A new participant-log command would have to join resolution with VALIDATED publication in one atomic store write, with correct FileID/generation/epoch/history/session/ticket checks. Its apply must stay within its own group. Existing callback-based resolve does not provide this production collection/validation interface; the facade is not that implementation.
+
+Static foreground dependency could fall from three phases to two. Total durable cleanup work does not disappear. A writer encountering an unresolved pin may acquire a new conditional coordinator lookup or wait, particularly when it already obtained its writer view before the decision, or when group leaders differ or coordinator reachability changes. Common-host barrier reuse is not proof that this wait vanishes. Background cleanup should remain eager; RETIRE must still wait for every participant's resolution, including crash/recovery and open-unlinked-file cases. Full end-to-end and writer cost measurements remain mandatory; no silent transfer or residual slowdown acceptance is justified.
+
+The precise ruling requested is whether this explicit conditional writer dependency is admissible for prototyping, or whether the cheaper design must introduce **no additional writer dependency**. The first choice permits implementing and measuring the joined publication protocol; the second excludes simply moving synchronous release off the mutation caller and needs another ownership/cleanup design. Neither choice accepts the historical 2.2–2.8x slowdown, changes a deadline, or waives the data-preservation guarantee. Until answered, no production writer or reply-release contract is changed. Fourth bounded intel1 preflight still exits 255, Network is unreachable; no remote resources or gate created.
