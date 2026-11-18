@@ -39,6 +39,7 @@ try:
     assert target is not None,'no established foreign HASHED lane reached'
     for child in d.iterdir():child.unlink()
     assert not list(d.iterdir()),'fixture must be empty before capture'
+    parent_ino=d.stat().st_ino
     libc=ctypes.CDLL(None,use_errno=True)
     watch=libc.inotify_init1(os.O_NONBLOCK|os.O_CLOEXEC)
     assert watch>=0,('inotify_init1',ctypes.get_errno())
@@ -69,6 +70,10 @@ try:
     assert not worker.is_alive(),'held CREATE did not finish after release'
     assert result.get('errno') in (errno.ENOENT,errno.ESTALE),('late CREATE succeeded or unexpected refusal',result)
     assert not (check.path/'parent').exists(),'removed parent reappeared'
+    # ENOENT alone is insufficient: a buggy apply can commit an orphan and
+    # then fail the handler's parent-based lookup. That is a failed gate.
+    orphan=f'create committed but lookup missed parent={parent_ino} name={target.name} '
+    assert not any(orphan in c.last_run(n) for n in (1,2,3)),'late CREATE committed an unreachable child'
     m.close();check.close()
     k.assert_replicas_identical(c)
     print('K136 removed parent: PASS (late captured CREATE refused; equal-index replicas identical)')
