@@ -2451,7 +2451,7 @@ static void test_snapshot_imported_without_retry(void)
 #ifndef K113_REFUSE
 #define K113_REFUSE EFS_ERR_AGAIN
 #endif
-struct k113_app { uint64_t busy_for; uint64_t refuse_for; };
+struct k113_app { uint64_t busy_for; uint64_t refuse_for; int calls; };
 static int k113_from;
 
 static int k113_chunk(void *app_, uint64_t incl, uint64_t incl_term,
@@ -2461,6 +2461,7 @@ static int k113_chunk(void *app_, uint64_t incl, uint64_t incl_term,
     struct k113_app *a = app_;
 
     (void)incl_term; (void)data; (void)len;
+    a->calls++;
     if (offset == 0 && incl == a->refuse_for)
         return K113_REFUSE;
     if (done && incl == a->busy_for)
@@ -2529,6 +2530,51 @@ static void test_snapshot_refused_image_keeps_import(void)
     app.busy_for = 0;
     CHECK(k113_send(r, 5, 6, 1, 7, buf) == EFS_OK && efs_raft_snap_index(r) == 5,
           "retry of X's closing chunk after the refusal installs X");
+    efs_raft_free(r); efs_raft_mem_free(st);
+}
+
+/* K127: a member that asked for a resync at its own applied index gets the
+ * image at that index installed by the host; without the request the same
+ * image is acknowledged without a host call. */
+static void test_resync_same_index_image(void)
+{
+    struct efs_raft_cfg cfg; struct efs_raft_store *st;
+    struct k113_app app = { 0 };
+    struct efs_raft *r;
+    uint8_t buf[16];
+
+    k113_fixture(&cfg, &st, &app, 3);
+    r = test_raft_new(&cfg);
+    CHECK(r != NULL, "k127 fixture");
+    if (!r) { efs_raft_mem_free(st); return; }
+    CHECK(k113_send(r, 5, 0, 1, 7, buf) == EFS_OK && efs_raft_applied(r) == 5, "image 5 installed");
+    CHECK(app.calls == 1, "host imported image 5");
+    CHECK(k113_send(r, 5, 0, 1, 7, buf) == EFS_OK && app.calls == 1,
+          "clean member: same-index image acknowledged without the host");
+    CHECK(efs_raft_request_resync(r) == EFS_OK && efs_raft_resync_pending(r), "resync requested");
+    CHECK(k113_send(r, 5, 0, 1, 7, buf) == EFS_OK, "same-index image accepted");
+    CHECK(app.calls == 2, "host called for the same-index image");
+    CHECK(!efs_raft_resync_pending(r), "resync cleared by the install");
+    CHECK(efs_raft_applied(r) == 5 && efs_raft_snap_index(r) == 5, "applied and snapshot index unchanged");
+    /* an older image never repairs: it is still acknowledged unseen */
+    CHECK(efs_raft_request_resync(r) == EFS_OK, "resync again");
+    CHECK(k113_send(r, 4, 0, 1, 7, buf) == EFS_OK && app.calls == 2, "older image not imported");
+    CHECK(efs_raft_resync_pending(r), "older image does not clear the request");
+    efs_raft_free(r); efs_raft_mem_free(st);
+
+    /* closing chunk answered BUSY: the host's later install at the same index */
+    app.busy_for = 5; app.calls = 0;
+    k113_fixture(&cfg, &st, &app, 3);
+    r = test_raft_new(&cfg);
+    if (!r) { efs_raft_mem_free(st); return; }
+    app.busy_for = 0;
+    (void)k113_send(r, 5, 0, 1, 7, buf);
+    (void)efs_raft_request_resync(r);
+    app.busy_for = 5;
+    CHECK(k113_send(r, 5, 0, 1, 7, buf) == EFS_OK && efs_raft_resync_pending(r), "queued, not installed");
+    CHECK(efs_raft_snap_imported(r, 5, 1) == EFS_OK && !efs_raft_resync_pending(r),
+          "host install at the applied index clears the request");
+    CHECK(efs_raft_snap_imported(r, 5, 1) == EFS_ERR_INVAL, "installed once");
     efs_raft_free(r); efs_raft_mem_free(st);
 }
 
@@ -4150,6 +4196,7 @@ int main(int argc, char **argv)
         RUN(test_snapshot_imported_without_retry);
         RUN(test_snapshot_refused_image_keeps_import);
         RUN(test_snap_imported_guards);
+        RUN(test_resync_same_index_image);
         RUN(test_snap_imported_send_and_leader);
         RUN(test_pressure_vetoes_campaign);
         RUN(test_install_snapshot);
