@@ -10,7 +10,7 @@ M = [
  ('temporaries are not swept', 'if(!strstr(epoch,".tmp.")){', 'if(1){'),
  ('replayed seal below the floor writes a certificate', 'if(rc==EFS_OK && epoch<sfloor){', 'if(0){'),
  ('startup sweep ignores a damaged session certificate', 'int rc=storage_fence_read(path,uuid,&floor);\n        if(rc==EFS_OK)rc=session_floor_durable', 'int rc=storage_fence_read(path,uuid,&floor);rc=EFS_OK;\n        if(rc==EFS_OK)rc=session_floor_durable'),
- ('seal at epoch == floor is skipped (epoch<=sfloor)', 'epoch<sfloor)rc=session_floor_durable', 'epoch<=sfloor)rc=session_floor_durable'),
+ ('seal at epoch == floor is skipped (epoch<=sfloor)', 'sfloor);\n    if(rc==EFS_OK && epoch<sfloor){', 'sfloor);\n    if(rc==EFS_OK && epoch<=sfloor){'),
  ('replayed seal acts on a floor whose directories are not synced', 'if(rc==EFS_OK && epoch<sfloor)rc=session_floor_durable', 'if(0)rc=session_floor_durable'),
  ('startup sweep acts on an unsynced floor', 'if(rc==EFS_OK)rc=session_floor_durable((unsigned)(mu-put_session_mu),path,uuid,floor);\n        if(rc==EFS_OK)removed', 'if(rc==EFS_OK)removed'),
  ('startup sweep removes nothing', 'removed|=stream_sweep_entry(dir,e->d_name,floor);\n        pthread_mutex_unlock', 'pthread_mutex_unlock'),
