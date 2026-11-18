@@ -167,8 +167,63 @@ those symbols explicitly; do not merge siblings to obtain progress.
 implementation. With sequence 1 pending and completed sequences 2 through 17
 occupying all 16 slots, recording sequence 1's terminal result returns NOMEM;
 contiguous ACK cannot free the higher results first. Reserving sequence 1 before
-higher operations avoids this capacity failure in the model, but changing pending
-reservation and terminal-result semantics requires a coordinated K131 design.
+higher operations avoids this capacity failure in the model. The original
+inference that a new reservation format was necessary was too broad: the actual
+client already bounds issuance to 16 positions above the oldest retained slot.
+Thus sequences 2 through 17 cannot all be issued while sequence 1 is retained.
+The new actual-admission control below demonstrates sufficient capacity without
+a new reservation format or K131 change.
 This is a design witness, not a WAIT fix or live qualification. Raw compile/run
 commands, hashes and successful model assertions are in
 `work/raw/wait-cancel-capacity/record.json` outside Git. Limits remain unchanged.
+
+## Resumed WAIT work: terminal primitives and corrected capacity finding
+
+New preparatory APIs `efs_lock_wait_grant` and `efs_lock_wait_cancel` share the
+actual lock state machine and strict atomic receipt batch. A conflicting WAIT
+returns AGAIN without recording a terminal refusal. Serialized CANCEL records
+AGAIN; GRANT or CANCEL probes and replays whichever terminal result won first.
+A delayed grant after cancellation cannot acquire; a delayed cancellation after
+a grant cannot undo it. These APIs are not enabled by the existing WAIT wire,
+queue, client wrapper or FUSE path; no production WAIT retry contract is claimed.
+
+`tests/test_u4_wait_terminal.py` exercises actual lock bodies, memory KV and opid
+code, GRANT-before-CANCEL, CANCEL-before-GRANT, duplicate-after-unlock, byte
+restart, failed batches and the actual `opid_take_locked` admission function.
+Holding low sequence 1 permits only sequences 2 through 16; the sixteenth higher
+issuance is refused even when their local slots have retired. The oldest terminal
+receipt then fits. The slot can retire only after terminal proof. No cache,
+bitmap, deadline, timeout or fencing limits change. The prior capacity witness
+is retained as a warning about bypassed admission, not an impossibility proof.
+
+The updated `scripts/evidence/u4/local_receipts.py` has 45 controls: seven
+candidates, seven runtime-failing compiled baselines, fourteen local harness
+ASan/UBSan or TSan runs, and seventeen compiled assertion-killed mutants. New
+mutants record conflict as terminal, omit cancellation receipt, bypass receipt
+probe, or remove actual client issuance bounding. These are seam controls, not
+product sanitizers or Linux qualification. Exact final source commit and raw
+manifest are recorded in the external handoff. Initial passing resumed output:
+`work/raw/wait-resume-controls/`; final committed-source output is recorded there.
+
+`scripts/evidence/u4/wait_queue_witness.py` extracts the current production queue
+functions with controlled ReadIndex/proposal/conflict seams and real pthreads.
+It observes the same identity enqueued twice and both handlers proposing after
+simulated socket loss. It joins both threads and verifies the queue drains.
+This PASS reproduces the known defect; it is not a passing safety test, real
+socket disconnect, quorum, fencing or shutdown proof. Raw output is retained at
+`work/raw/wait-queue-witness-corrected/`. The first extractor incorrectly selected
+a forward declaration; its compile failure is retained at `wait-queue-witness/`
+and is not a mutant kill.
+
+The remaining policy boundary is now precise: current synchronous FUSE lock
+calls return an errno and discard their request state. Under a partition a
+caller deadline can expire before GRANT/CANCEL is proven. Deadline-preserving
+completion therefore needs an explicit unknown-outcome/retained-owner contract,
+including close and drain handling, before it can safely replace the old path.
+Alternatives presented to the user: retain the unresolved request in bounded
+client state and refuse conflicting work until it resolves (recommended); wait
+for terminal proof beyond the present deadline (requires explicit deadline-policy
+change); or explicitly refuse WAIT until the new contract is approved. The
+question remains pending. No answer or policy approval is inferred from elapsed
+time. Duplicate queue joins and heap-owned subscriber lifetime must be wired and
+proved with that retained-request contract before enabling mutation reply cuts.

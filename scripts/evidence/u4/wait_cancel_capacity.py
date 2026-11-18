@@ -2,10 +2,12 @@
 """Bounded-window design witness, not a blocking-FLOCK implementation/test pass.
 
 Show why adding a CANCEL opcode to the current completed-result window alone
-cannot guarantee a terminal record: an unseen low sequence may have no cache
+cannot guarantee a terminal record without client admission: an unseen low sequence may have no cache
 slot while higher completed calls pin all 16 slots behind its ACK. Also show
 that reserving a slot first avoids that particular capacity failure. This does
 not authorize treating PENDING as completed or change any production code.
+The sequence-17 case is excluded by the current client while sequence 1 retains
+its slot; tests/test_u4_wait_terminal.py checks that actual admission path.
 """
 from pathlib import Path
 import hashlib,json,os,shlex,subprocess,sys
@@ -22,7 +24,8 @@ source=r'''
 static struct efs_opid_req req(uint64_t seq){struct efs_opid_req q={.id={.client_uuid={1},.session_epoch=1,.seq=seq},.ack=0};return q;}
 int main(void){uint8_t current[EFS_OPID_VAL_MAX],next[EFS_OPID_VAL_MAX],saved[EFS_OPID_VAL_MAX];uint32_t cn=0,n;
  /* Sequence 1 is still owned by a waiting caller; contiguous ACK must stay
-  * zero. Other metadata calls can complete in the same shard's window. */
+  * zero. Bypassing the current client admission lets 16 higher calls complete.
+  * This is not reachable while the actual client retains sequence 1. */
  for(uint64_t seq=2;seq<=17;seq++){struct efs_opid_req q=req(seq);struct efs_opid_reply r={.rc=EFS_OK,.ino=42};n=sizeof(next);assert(!efs_opid_fold(current,cn,q.id.client_uuid,1,&q,&r,next,&n));memcpy(current,next,n);cn=n;}
  struct efs_opid_req low=req(1);struct efs_opid_reply reply={0};assert(!efs_opid_probe(current,cn,&low.id,&reply));memcpy(saved,current,cn);
  /* Any terminal result has the same capacity need; STALE is just a model

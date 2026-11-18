@@ -40,8 +40,13 @@ configs={
  'xattr':('tests/test_u4_xattr_receipt.py',{'EFS_U4_XATTR_SOURCE':cp['src/meta/meta_apply/xattr.c'],'EFS_U4_XATTR_HOST_SOURCE':cp['src/server/raft_host.c'],'EFS_U4_XATTR_HANDLER_SOURCE':cp['src/server/handler.c'],'EFS_U4_XATTR_CLIENT_SOURCE':cp['src/client/inode_rpc.c']},{'EFS_U4_XATTR_SOURCE':bp['src/meta/meta_apply/xattr.c']}),
  'hold':('tests/test_u4_hold_receipt.py',{'EFS_U4_HOLD_SOURCE':cp['src/meta/session.c'],'EFS_U4_HOLD_HOST_SOURCE':cp['src/server/raft_host.c']},{'EFS_U4_HOLD_SOURCE':bp['src/meta/session.c']}),
  'flock':('tests/test_u4_flock_receipt.py',{'EFS_U4_FLOCK_SOURCE':cp['src/meta/lock.c'],'EFS_U4_FLOCK_HOST_SOURCE':cp['src/server/raft_host.c'],'EFS_U4_FLOCK_HANDLER_SOURCE':cp['src/server/handler.c']},{'EFS_U4_FLOCK_SOURCE':bp['src/meta/lock.c']}),
+ 'wait':('tests/test_u4_wait_terminal.py',{'EFS_U4_FLOCK_SOURCE':cp['src/meta/lock.c'],'EFS_U4_CLIENT_SOURCE':cp['src/client/inode_rpc.c']},{'EFS_U4_FLOCK_SOURCE':bp['src/meta/lock.c']}),
  'utimens':('tests/test_u4_utimens_receipt.py',{'EFS_U4_MTIME_OWNED_SOURCE':cp['src/meta/append_plan.c'],'EFS_U4_MTIME_SOURCE':cp['src/meta/meta_apply/mtime.c'],'EFS_U4_MTIME_INIT_SOURCE':cp['src/meta/meta_apply/init.c'],'EFS_U4_MTIME_ATTR_SOURCE':cp['src/meta/meta_apply/attr.c'],'EFS_U4_MTIME_HOST_SOURCE':cp['src/server/raft_host.c']},{'EFS_U4_MTIME_OWNED_SOURCE':bp['src/meta/append_plan.c']})}
 mutants=[
+ ('wait','complete_conflict','EFS_U4_FLOCK_SOURCE',mutate('wait_complete_conflict','src/meta/lock.c','return waiting ? EFS_ERR_AGAIN : lock_complete(kv,req,EFS_ERR_AGAIN,NULL,0);','return (void)waiting,lock_complete(kv,req,EFS_ERR_AGAIN,NULL,0);','static int lock_grant(')),
+ ('wait','cancel_without_receipt','EFS_U4_FLOCK_SOURCE',mutate('wait_cancel_without_receipt','src/meta/lock.c','return efs_lock_refuse(kv, req);','return (void)kv,(void)req,EFS_ERR_AGAIN;','int efs_lock_wait_cancel(')),
+ ('wait','no_probe','EFS_U4_FLOCK_SOURCE',mutate('wait_no_probe','src/meta/lock.c','    if(rc)return receipt.rc;','    /* ignore receipt */','static int lock_grant(')),
+ ('wait','unbounded_issuance','EFS_U4_CLIENT_SOURCE',mutate('wait_unbounded_issuance','src/client/inode_rpc.c','if(slot<0 || (low && g_client.opid_next-low>=EFS_OPID_REPLY_CACHE))','if(slot<0)','static int opid_take_locked(')),
  ('readdir','no_hook','EFS_U4_SOURCE',mutate('readdir_no_hook','src/client/inode_rpc.c','    efs_client_conn_await_reply(nid, conn);\n','', 'int efs_client_rpc_readdir_cur(')),
  ('setattr','no_probe','EFS_U4_SETATTR_SOURCE',mutate('setattr_no_probe','src/meta/meta_apply/namespace.c','        if (rc) return reply.rc;','        /* ignore receipt */','int efs_meta_apply_setattr(')),
  ('setattr','no_host_identity','EFS_U4_SETATTR_HOST_SOURCE',mutate('setattr_no_host_identity','src/server/raft_host.c','    sa.request = *q;\n','','void server_raft_host_setattr(')),
@@ -49,7 +54,7 @@ mutants=[
  ('xattr','no_error_receipts','EFS_U4_XATTR_SOURCE',mutate('xattr_no_error_receipts','src/meta/meta_apply/xattr.c','    reply.rc = rc;','    if(rc!=EFS_OK)return rc;\n    reply.rc = rc;','int efs_meta_apply_xattr_op(')),
  ('hold','no_probe','EFS_U4_HOLD_SOURCE',mutate('hold_no_probe','src/meta/session.c','    if(rc)return result.rc;','    /* ignore receipt */','int efs_lease_hold_apply(')),
  ('hold','no_close_obligation','EFS_U4_HOLD_SOURCE',mutate('hold_no_close_obligation','src/meta/session.c','    if(!open && gen && result.rc==EFS_OK) {','    if(0 && !open && gen && result.rc==EFS_OK) {','int efs_lease_hold_apply(')),
- ('flock','no_probe','EFS_U4_FLOCK_SOURCE',mutate('flock_no_probe','src/meta/lock.c','    if(rc)return receipt.rc;','    /* ignore receipt */','int efs_lock_grant(')),
+ ('flock','no_probe','EFS_U4_FLOCK_SOURCE',mutate('flock_no_probe','src/meta/lock.c','    if(rc)return receipt.rc;','    /* ignore receipt */','static int lock_grant(')),
  ('flock','recheck_result','EFS_U4_FLOCK_HOST_SOURCE',mutate('flock_recheck_result','src/server/raft_host.c','if (rc == EFS_OK && kind == EFS_MD_LOCK_GRANT && !q)','if (rc == EFS_OK && kind == EFS_MD_LOCK_GRANT)','void server_raft_host_flock(')),
  ('utimens','no_receipt_image','EFS_U4_MTIME_OWNED_SOURCE',mutate('utimens_no_receipt_image','src/meta/append_plan.c','if(rc==EFS_OK && c->record)rc=c->ops->prepare(c->ctx,tx,parts,&c->receipt);','/* ignore receipt image */','static int mtime_owner_prepare(')),
  ('utimens','no_window_intent','EFS_U4_MTIME_INIT_SOURCE',mutate('utimens_no_window_intent','src/meta/meta_apply/init.c','    if(rc==EFS_OK)rc=efs_txn_key_exclusive(kv,key,klen);\n','','int opid_item(')),

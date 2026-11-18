@@ -247,7 +247,7 @@ int efs_lock_refuse(struct efs_kv *kv,const struct efs_lock_req *r)
     return lock_complete(kv,r,EFS_ERR_AGAIN,NULL,0);
 }
 
-int efs_lock_grant(struct efs_kv *kv, const struct efs_lock_req *req)
+static int lock_grant(struct efs_kv *kv, const struct efs_lock_req *req, int waiting)
 {
     struct scan_acc a;
     struct efs_kv_item it[SCAN_MAX + 1];
@@ -275,7 +275,7 @@ int efs_lock_grant(struct efs_kv *kv, const struct efs_lock_req *req)
         return lock_complete(kv,req,rc,NULL,0);
     for (i = 0; i < a.n; i++) {
         if (conflicts(req, &a.recs[i]))
-            return lock_complete(kv,req,EFS_ERR_AGAIN,NULL,0);
+            return waiting ? EFS_ERR_AGAIN : lock_complete(kv,req,EFS_ERR_AGAIN,NULL,0);
         if (owner_eq(&req->owner, &a.recs[i].owner) &&
             overlap(req->start, req->end, a.recs[i].start, a.recs[i].end)) {
             if (a.recs[i].start == req->start && a.recs[i].end == req->end &&
@@ -312,6 +312,28 @@ int efs_lock_grant(struct efs_kv *kv, const struct efs_lock_req *req)
     it[n].vlen = 1;
     n++;
     return lock_complete(kv,req,EFS_OK,it,n);
+}
+
+int efs_lock_grant(struct efs_kv *kv, const struct efs_lock_req *req)
+{
+    return lock_grant(kv, req, 0);
+}
+
+/* A conflicting WAIT is still pending, not a completed refusal. GRANT and
+ * CANCEL are serialized by the same apply stream and probe the same identity:
+ * whichever terminal entry applies first is replayed by the other. */
+int efs_lock_wait_grant(struct efs_kv *kv, const struct efs_lock_req *req)
+{
+    if (!req || !req->request.id.seq)
+        return EFS_ERR_INVAL;
+    return lock_grant(kv, req, 1);
+}
+
+int efs_lock_wait_cancel(struct efs_kv *kv, const struct efs_lock_req *req)
+{
+    /* AGAIN is the durable no-grant outcome. An earlier successful GRANT
+     * returns its stored OK; cancellation must never undo that grant. */
+    return efs_lock_refuse(kv, req);
 }
 
 int efs_lock_release(struct efs_kv *kv, const struct efs_lock_req *req)

@@ -44,6 +44,11 @@ struct efs_lock_rec {
 };
 
 int efs_lock_grant(struct efs_kv *kv, const struct efs_lock_req *req);
+/* Preparatory state-machine primitives; not yet enabled on the WAIT wire.
+ * Conflict leaves WAIT pending. CANCEL stores AGAIN unless GRANT already won.
+ * Caller must retain the identity/ACK slot until a terminal proof is received. */
+int efs_lock_wait_grant(struct efs_kv *, const struct efs_lock_req *);
+int efs_lock_wait_cancel(struct efs_kv *, const struct efs_lock_req *);
 int efs_lock_release(struct efs_kv *kv, const struct efs_lock_req *req);
 /* Persist a leader-observed FIFO refusal without granting a lock. */
 int efs_lock_refuse(struct efs_kv *, const struct efs_lock_req *);
