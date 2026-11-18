@@ -182,6 +182,7 @@ int server_raft_host_degraded_now(uint8_t group, uint64_t *chunks);
 /* D31: this member's durable storage session floor for uuid (0: none). */
 /* K36 sweep: removes an abandoned seal temp file under that UUID's seal lock. */
 int server_put_session_recover_tmp(struct efsd_server *, const char *name);
+void server_put_stream_sweep_all(struct efsd_server *);
 int server_put_session_floor(struct efsd_server *, const uint8_t uuid[16], uint32_t *floor);
 /* K133 per-stream sequence floor (put_fence.c). begin: the session check of
  * server_put_session_begin plus STALE for seq <= the stream's sealed floor;

@@ -321,6 +321,7 @@ static int rv_ledgers(void)
     closedir(d);
     if (bad)
         return rv_fail("storage session certificate %s/%s unreadable or damaged", dir, badname);
+    server_put_stream_sweep_all(rv.s);
     efs_telemetry_log(0, "recovery: %u storage session certificates verified, %u interrupted seals "
             "removed\n", certs, leftovers);
     return 0;

@@ -172,6 +172,58 @@ void server_put_session_end(struct efs_put_storage_guard *guard)
 {
     if(guard && guard->locked){pthread_mutex_t *mu=guard->locked;guard->locked=NULL;pthread_mutex_unlock(mu);}
 }
+/* K140: stream certificates (meta/put-stream/<uuid>.<epoch>.<shard>) of this
+ * uuid whose epoch is below the durable session floor, and every temporary of
+ * this uuid. begin() refuses epoch < floor through the session gate before it
+ * reads a stream certificate, so such a certificate decides nothing. The caller
+ * holds the uuid's stripe mutex, and every stream seal of this uuid holds it
+ * across its temporary, so any temporary seen here is a crashed seal's.
+ * Best effort: a failure leaves files that the next sweep (startup, or the
+ * next floor raise) removes. */
+static int stream_sweep_entry(const char *dir,const char *name,uint32_t floor)
+{
+    const char *epoch=name+33;
+    if(!strstr(epoch,".tmp.")){
+        char *end;unsigned long ep=strtoul(epoch,&end,16);
+        if(end!=epoch+8 || ep>=floor)return 0;
+    }
+    char path[EFS_MAX_PATH+160];
+    return snprintf(path,sizeof(path),"%s/%s",dir,name)<(int)sizeof(path) && !unlink(path);
+}
+static void stream_sweep_uuid(struct efsd_server *s,const uint8_t uuid[16],uint32_t floor)
+{
+    char dir[EFS_MAX_PATH+80],hex[33];
+    for(unsigned i=0;i<16;i++)snprintf(hex+2*i,3,"%02x",uuid[i]);
+    if(snprintf(dir,sizeof(dir),"%s/meta/put-stream",s->storage_paths[0])>=(int)sizeof(dir))return;
+    DIR *d=opendir(dir);if(!d)return;
+    struct dirent *e;int removed=0;
+    while((e=readdir(d)))
+        if(!strncmp(e->d_name,hex,32) && e->d_name[32]=='.')removed|=stream_sweep_entry(dir,e->d_name,floor);
+    closedir(d);
+    if(removed)put_session_sync_dir(dir,0);
+}
+/* Startup: a crash between the session floor and the sweep (or a seal that died
+ * with its temporary) leaves files no later floor raise will visit. */
+void server_put_stream_sweep_all(struct efsd_server *s)
+{
+    char dir[EFS_MAX_PATH+80];
+    if(snprintf(dir,sizeof(dir),"%s/meta/put-stream",s->storage_paths[0])>=(int)sizeof(dir))return;
+    DIR *d=opendir(dir);if(!d)return;
+    struct dirent *e;int removed=0;
+    while((e=readdir(d))){
+        uint8_t uuid[16];unsigned ok=strlen(e->d_name)>33 && e->d_name[32]=='.',b;
+        for(unsigned i=0;ok && i<16;i++){ok=sscanf(e->d_name+2*i,"%2x",&b)==1;uuid[i]=(uint8_t)b;}
+        if(!ok)continue;
+        char path[EFS_MAX_PATH+80];pthread_mutex_t *mu;uint32_t floor=0;
+        if(storage_fence_path(s,uuid,path,&mu)!=EFS_OK)continue;
+        pthread_mutex_lock(mu);
+        /* a damaged session certificate keeps its streams: fail closed */
+        if(storage_fence_read(path,uuid,&floor)==EFS_OK)removed|=stream_sweep_entry(dir,e->d_name,floor);
+        pthread_mutex_unlock(mu);
+    }
+    closedir(d);
+    if(removed)put_session_sync_dir(dir,0);
+}
 static int storage_fence_seal(struct efsd_server *s,const uint8_t uuid[16],uint32_t floor)
 {
     if(!floor)return EFS_ERR_INVAL;
@@ -191,7 +243,7 @@ static int storage_fence_seal(struct efsd_server *s,const uint8_t uuid[16],uint3
     if(rc==EFS_OK)rc=put_session_sync_parents(path);
     /* The file was fsynced before its rename, or read back from disk; with
      * its parents synced, the larger floor is durable. */
-    if(rc==EFS_OK)sealed_note(stripe,path,uuid,floor>old?floor:old);
+    if(rc==EFS_OK){sealed_note(stripe,path,uuid,floor>old?floor:old);stream_sweep_uuid(s,uuid,floor>old?floor:old);}
     pthread_mutex_unlock(mu);return rc;
 }
 
@@ -217,8 +269,7 @@ int server_put_session_floor(struct efsd_server *s,const uint8_t uuid[16],uint32
  * certificate (synced file, rename, synced parents) and read and written
  * under the uuid's stripe mutex, which every guarded PUT holds across its
  * store: a seal waits for an in-flight PUT, and a later PUT is refused.
- * shortcut: certificates are never removed (one 68-byte file per stream
- * with a collected orphan), a sweep is the upgrade when that count matters. */
+ * Removed once the session floor passes the epoch (stream_sweep_uuid, K140). */
 #define PUT_STREAM_CERT_BYTES 68u
 static int stream_floor_path(struct efsd_server *s,const uint8_t uuid[16],uint32_t epoch,uint32_t shard,
                              char path[EFS_MAX_PATH+80],pthread_mutex_t **mu)
@@ -273,7 +324,13 @@ int server_put_stream_seal(struct efsd_server *s,const uint8_t uuid[16],uint32_t
     char path[EFS_MAX_PATH+80];pthread_mutex_t *mu;
     int rc=stream_floor_path(s,uuid,epoch,shard,path,&mu);if(rc!=EFS_OK)return rc;
     unsigned stripe=(unsigned)(mu-put_session_mu);
-    pthread_mutex_lock(mu);uint64_t old=0;rc=stream_floor_read(path,uuid,epoch,shard,&old);
+    /* An epoch below the durable session floor is refused by the session gate
+     * for every seq: no certificate is needed, and writing one would leak it. */
+    char spath[EFS_MAX_PATH+80];pthread_mutex_t *smu;uint32_t sfloor=0;
+    rc=storage_fence_path(s,uuid,spath,&smu);if(rc!=EFS_OK || smu!=mu)return EFS_ERR_INVAL;
+    pthread_mutex_lock(mu);uint64_t old=0;rc=storage_fence_read(spath,uuid,&sfloor);
+    if(rc==EFS_OK && epoch<sfloor){pthread_mutex_unlock(mu);return EFS_OK;}
+    if(rc==EFS_OK)rc=stream_floor_read(path,uuid,epoch,shard,&old);
     if(rc==EFS_OK && seq<=old && sealed_durable(stripe,path,uuid,seq)){pthread_mutex_unlock(mu);return EFS_OK;}
     if(rc==EFS_OK && seq>old){
         uint8_t b[PUT_STREAM_CERT_BYTES];stream_cert_fill(b,uuid,epoch,shard,seq);
