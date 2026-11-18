@@ -171,7 +171,6 @@ static const struct { const char *name, *why; } removed_env[] = {
     { "EFS_PACK_BACKFILL_SHARDS", "A8): a backfill pass scans 64 inode shards" },
     /* A8: test-only waits, EFS_FAULT_* in EFS_FAULTS builds. */
     { "EFS_PACK_MIN_AGE_MS", "A8): test hook; EFS_FAULT_PACK_MIN_AGE_MS in EFS_FAULTS builds" },
-    { "EFS_PACK_EPOCH_S", "test hook; EFS_FAULT_PACK_EPOCH_S in EFS_FAULTS builds" },
     { "EFS_PACK_INTERVAL_MS", "A8): test hook; EFS_FAULT_PACK_INTERVAL_MS in EFS_FAULTS builds" },
     { "EFS_PACK_FAIL_BACKOFF_MS", "A8): test hook; EFS_FAULT_PACK_FAIL_BACKOFF_MS in EFS_FAULTS builds" },
     { "EFS_PACK_COMPACT_IDLE_S", "A8): test hook; EFS_FAULT_PACK_COMPACT_IDLE_S in EFS_FAULTS builds" },
