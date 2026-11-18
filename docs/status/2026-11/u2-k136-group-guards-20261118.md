@@ -104,7 +104,7 @@ Committed runners (fresh output OUTSIDE Git, compiler/Python prerequisites):
 - [run_guards.py](../../../scripts/evidence/u2/run_guards.py): original lookup
   and host-RMDIR decoder controls plus five compiled semantic mutants.
 - [run_close.py](../../../scripts/evidence/u2/run_close.py): original direct
-  close-drain assertion, candidate and five compiled semantic mutants.
+  close-drain assertion, candidate and six compiled semantic mutants.
 - [run_parent.py](../../../scripts/evidence/u2/run_parent.py): baseline inode
   reduction, captured CREATE/lifetime controls and five compiled mutants,
   including the host victim-image encoder with controlled transport.
@@ -263,3 +263,20 @@ compiles and fails its intended assertion; close controls now contain six
 mutants. The underlying metadata/session/txn implementation and real-unit
 source bytes remain those tested at 0e36dfa54; the final source/body/graph
 objects and exact checks for this wrapper are in the handoff.
+
+
+Final server-wrapper source `5f24243288964771180a88b45a7910e527fba60f`
+passes the close controller (six semantic mutants), source-body ASan/UBSan,
+parent control, environment inventory, recipe/settings, docs, graph tests and
+label tests. Final raw directory:
+`/Users/mike/Documents/Codex/2026-11-18/U2/evidence/final-wakeup-5f2424328/`;
+verified SHA256SUMS SHA256:
+`6fbf7247d153c24be9e3fc7044a27b6672d904687e0e13a0b1adbbe9a70b0b28`.
+Its C-unit-source-equivalence record proves all inputs of the actual metadata,
+session and transaction units remain byte-identical to tested 0e36dfa54;
+only the separately tested private server wrapper/dispatch and Python helpers
+changed. Final total: 16 source-body mutant kills plus three real metadata
+mutant runs, 17 unique mutation policies across 19 kills. The final graph is
+21,042 nodes/89,079 edges; earlier coverage warnings remain. Final evidence
+and graph commits change no tested source bytes. No Linux/full Make/live/
+product sanitizer qualification is added by these local results.
