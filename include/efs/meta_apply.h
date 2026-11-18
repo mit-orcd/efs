@@ -842,6 +842,11 @@ int efs_meta_apply_setattr(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
 int efs_meta_apply_xattr(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
                          uint8_t op, uint32_t flags, const uint8_t *name,
                          uint16_t nlen, const uint8_t *val, uint32_t vlen);
+/* Client mutation: strict bounded receipt and effect in one batch. */
+int efs_meta_apply_xattr_op(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
+                         uint8_t op, uint32_t flags, const uint8_t *name,
+                         uint16_t nlen, const uint8_t *val, uint32_t vlen,
+                         const struct efs_opid_req *q);
 /* *vlen is the buffer size in and the value size out. A missing name is
  * EFS_ERR_NODATA; a missing inode is EFS_ERR_NOT_FOUND. */
 int efs_meta_xattr_get(struct efs_kv *kv, efs_ino_t ino, const uint8_t *name,

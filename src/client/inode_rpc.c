@@ -3965,7 +3965,7 @@ int efs_client_rpc_xattr(efs_export_id_t export_id, efs_ino_t ino, uint8_t op,
                          uint32_t *out_len)
 {
     uint8_t reqbuf[sizeof(struct efs_msg_xattr) + EFS_XATTR_NAME_MAX +
-                   EFS_XATTR_VALUE_MAX + EFS_SESS_WIRE_LEN];
+                   EFS_XATTR_VALUE_MAX + EFS_OPID_WIRE_LEN];
     struct efs_msg_xattr_reply rep;
     struct efs_msg_xattr *req;
     uint32_t req_len, got = 0, hdr;
@@ -3991,18 +3991,17 @@ int efs_client_rpc_xattr(efs_export_id_t export_id, efs_ino_t ino, uint8_t op,
     hdr = (uint32_t)offsetof(struct efs_msg_xattr_reply, data);
     memset(&rep, 0, hdr);
     if (op == EFS_XATTR_SET || op == EFS_XATTR_REMOVE) {
-        /* Mutations carry the mount session (K5); GET/LIST are reads. */
-        struct efs_opid identity;
-        rc = efs_client_publication_id(1, &identity);
-        if (rc != EFS_OK)
-            return rc;
-        memcpy(reqbuf + req_len, identity.client_uuid, EFS_OPID_UUID_LEN);
-        memcpy(reqbuf + req_len + EFS_OPID_UUID_LEN, &identity.session_epoch, 4);
-        req_len += EFS_SESS_WIRE_LEN;
-        rc = rpc_send_recv_admitted(efs_kv_inode_shard(ino), &identity,
+        /* One identity survives every transport retry. GET/LIST stay reads. */
+        struct efs_opid_req q;
+        int slot = opid_begin(&q);
+        if (slot < 0) return EFS_ERR_BUSY;
+        opid_refresh_ack(&q);
+        req_len = opid_suffix(reqbuf, req_len, &q);
+        rc = rpc_send_recv_admitted(efs_kv_inode_shard(ino), &q.id,
                                     EFS_MSG_XATTR, reqbuf, req_len,
                                     EFS_MSG_XATTR_REPLY, &rep, hdr, sizeof(rep),
                                     &got);
+        opid_end(slot);
     } else
         rc = rpc_send_recv_shard(efs_export_shard_of(ino, EFS_KV_SHARD_BITS),
                                  EFS_MSG_XATTR, reqbuf, req_len,

@@ -105,7 +105,8 @@ def run(d):
  assert rec['build_exit']==0,(d/'build.log').read_text()
  assert rec['run_exit']==0,(d/'run.log').read_text()
  print((d/'run.log').read_text(),end='')
-if os.environ.get('EFS_U4_RAW_DIR'):
- d=Path(os.environ['EFS_U4_RAW_DIR']);d.mkdir(parents=True,exist_ok=False);run(d)
-else:
- with tempfile.TemporaryDirectory(prefix='efs-u4-setattr-') as d:run(Path(d))
+if __name__ == '__main__':
+ if os.environ.get('EFS_U4_RAW_DIR'):
+  d=Path(os.environ['EFS_U4_RAW_DIR']);d.mkdir(parents=True,exist_ok=False);run(d)
+ else:
+  with tempfile.TemporaryDirectory(prefix='efs-u4-setattr-') as d:run(Path(d))
