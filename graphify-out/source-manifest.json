@@ -1538,7 +1538,7 @@
     "tests/test_query_target_route.py": 2,
     "tests/test_query_work_trace.py": 2,
     "tests/test_queued_read_control.py": 1,
-    "tests/test_raft.c": 98,
+    "tests/test_raft.c": 99,
     "tests/test_raft_ack_window.py": 1,
     "tests/test_raft_append_offsets.py": 1,
     "tests/test_raft_log_entries.py": 2,
@@ -2534,7 +2534,7 @@
     "src/mgmt/README.md": "397d5285a0af929c47d1d73b94372ee172512bd73154a56a70d1656ca251ac94",
     "src/mgmt/efs_mgmt.c": "964e57defed9c8ef854d730f8f8d839cdbde2fdb6d2de77e647e411031b36aef",
     "src/raft/README.md": "486f9c0640cb38e6a5795a93e0d9602d29d667c909b69a6513db8cc830b83f09",
-    "src/raft/raft.c": "d467ba4b07f16baf4b6aecfde6020e2d39268e44724b1e60cf2d4ac602336d60",
+    "src/raft/raft.c": "41dcba097034f0d6a8727a5158b66bb2a6107d0d88a96e6f39d01e41716781b0",
     "src/raft/raft_disk.c": "a15c3fab03707e53c024f74b0541ac7c3dd142303e29d86e8e765c7ca21ec590",
     "src/raft/raft_disk_internal.h": "9ff9eec41773a463fff79b35deac363bf60d7666f0fee4461f0485a4e21176e3",
     "src/raft/raft_log.c": "7cf58640497e69d86b132ae5e4cb9b649efdf03464b4cdbbe1e27b42a22e14fa",
@@ -3359,7 +3359,7 @@
     "tests/test_query_target_route.py": "832ce485661a869e1364828ef5ebf157108d1529bf1c2e621fb4a9293c79d95f",
     "tests/test_query_work_trace.py": "5a1476591a2b1cdad56baf124438a57f9f12388ab595e265167ad5307ddd5e83",
     "tests/test_queued_read_control.py": "5108cb0968c4fcfa7044fc9bb87f043d6c9726e40cd36fafdda18d215140eeb7",
-    "tests/test_raft.c": "0a51d3d53edcfa77448e1f735561efae99d9d5988c82b140547d2d5ee107e18e",
+    "tests/test_raft.c": "4a051366b2e529826720d56d0ca4decbfe1e4fc5e90541a45e6be51aeab427c4",
     "tests/test_raft_ack_window.py": "ac33c3889f3c6f7d4c9a501a0f6d7c52dd7268490cb69ae7b6df084b2867b153",
     "tests/test_raft_append_offsets.py": "b2df596168c0745312bd695fb1241f3b7777d50589c7fd51e8d79849b9d3c15e",
     "tests/test_raft_log_entries.py": "9b3339fcc8c9ba8c711a97dc39f7873b4151c4fc64a1359b438b4eee34af6201",
@@ -3585,5 +3585,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "a6676c4c3d9e49c671f317828c3bef5d0efaf468"
+  "source_commit": "9ad1777f957a183bea4ee723454a8b5de60f57d8"
 }
