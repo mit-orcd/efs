@@ -192,7 +192,8 @@ transaction retry. Receipt replay precedes the victim lookup. This guard
 does not serialize a previously captured CREATE against parent removal.
 
 `lookup_at` returns an absent parent without guessing HASHED or LOCAL
-placement. Explicit captured parent authority is passed to
+placement. Ordinary/log CREATE and MKDIR refuse absent parents rather than
+fabricating their generation or layout. Explicit captured parent authority is passed to
 `efs_meta_apply_lookup_row_tx`; absence alone supplies no such authority.
 Local regression scope and outstanding close-drain/lifetime work are recorded
 in [U2 evidence](../status/2026-11/u2-k136-group-guards-20261118.md).

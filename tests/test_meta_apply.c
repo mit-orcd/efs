@@ -142,11 +142,11 @@ static void test_create_remote_parent(void)
     }
     CHECK(found, "hashed name on other group");
     CHECK(efs_meta_apply_create_file(kv, &g_at, parent, S_IFREG | 0644, name,
-                                     &ino) == EFS_OK &&
-              ino,
-          "create without local parent");
-    CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK && r.parent == parent,
-          "child row");
+                                     &ino) == EFS_ERR_NOT_FOUND &&
+              !ino,
+          "create refuses absent parent");
+    CHECK(efs_meta_apply_get_inode(kv, ino, &r) != EFS_OK,
+          "no child row minted from absence");
     CHECK(efs_meta_apply_lookup(kv, parent, name, &d) == EFS_ERR_NOT_FOUND,
           "missing parent does not authorize guessed hashed lookup");
     for (i = 0; i < 256; i++) {
@@ -164,16 +164,16 @@ static void test_create_remote_parent(void)
           "same-group missing parent is a hole");
     miss = 0;
     CHECK(efs_meta_apply_create_file_log(kv, &g_at, parent, S_IFREG | 0644, same,
-                                         &miss) == EFS_OK &&
-              miss,
-          "log apply writes even if parent missing");
-    CHECK(efs_meta_apply_get_inode(kv, miss, &r) == EFS_OK && r.parent == parent,
-          "log child row");
+                                         &miss) == EFS_ERR_NOT_FOUND &&
+              !miss,
+          "log apply refuses absent parent");
+    CHECK(efs_meta_apply_get_inode(kv, miss, &r) != EFS_OK,
+          "no log child from absent parent");
     efs_kv_mem_free(kv);
 }
 
-/* Dual-host 004 sees a LOCAL parent; g2-only 006 does not. Guessing HASHED
- * from the miss writes a different ino than the leader's LOCAL alloc. */
+/* An own-group parent missing from the applied state cannot be invented
+ * from an allocation hint. Explicit foreign capture is tested separately. */
 static void test_create_log_at_matches(void)
 {
     struct efs_kv *have = efs_kv_mem_create();
@@ -200,12 +200,11 @@ static void test_create_log_at_matches(void)
     got = 0;
     CHECK(efs_meta_apply_create_file_log_at(miss, &g_at, parent, S_IFREG | 0644,
                                             "f", want, EFS_META_LAYOUT_LOCAL,
-                                            &got) == EFS_OK &&
-              got == want,
-          "hollow follower write");
-    CHECK(efs_meta_apply_get_inode(miss, want, &r) == EFS_OK &&
-              r.parent == parent,
-          "follower has leader ino");
+                                            &got) == EFS_ERR_NOT_FOUND &&
+              !got,
+          "absent own-group parent refuses log apply");
+    CHECK(efs_meta_apply_get_inode(miss, want, &r) == EFS_ERR_NOT_FOUND,
+          "absent parent creates no child");
     efs_kv_mem_free(have);
     efs_kv_mem_free(miss);
 }
@@ -608,12 +607,11 @@ static void test_mkdir_log_at_matches(void)
           "leader write");
     got = 0;
     CHECK(efs_meta_apply_mkdir_at(miss, &g_at, parent, S_IFDIR | 0755, "d", want,
-                                  EFS_META_LAYOUT_LOCAL, &got) == EFS_OK &&
-              got == want,
-          "hollow follower write");
-    CHECK(efs_meta_apply_get_inode(miss, want, &r) == EFS_OK &&
-              r.parent == parent && S_ISDIR(r.mode),
-          "follower has leader ino");
+                                  EFS_META_LAYOUT_LOCAL, &got) == EFS_ERR_NOT_FOUND &&
+              !got,
+          "absent own-group parent refuses log apply");
+    CHECK(efs_meta_apply_get_inode(miss, want, &r) == EFS_ERR_NOT_FOUND,
+          "absent parent creates no directory");
     efs_kv_mem_free(have);
     efs_kv_mem_free(miss);
 }

@@ -11,9 +11,9 @@ for [historical K136 evidence](k136-apply-cross-group-read-20261113.md).
 `lookup_at` no longer guesses HASHED/LOCAL placement from a missing parent.
 Its caller must supply independently established parent authority through
 `efs_meta_apply_lookup_row_tx` when that is the intended operation. The
-parent miss returns unchanged and no dentry is probed. An inherited metadata
-fixture that deliberately creates a child without a parent now expects this
-lookup to refuse; this does not qualify that CREATE helper as safe.
+parent miss returns unchanged and no dentry is probed. Inherited metadata
+fixtures now expect ordinary/log CREATE and MKDIR to refuse a missing parent
+and write no child; explicit captured CREATE is tested separately.
 
 `efs_meta_apply_rmdir_group` is the single-entry log path. Before its first
 parent read it checks parent affinity; before the dentry read it checks the
@@ -32,8 +32,9 @@ close-drain. A captured parent generation/mtime is insufficient to prove the
 parent still exists when another group's delayed CREATE applies. A complete
 solution needs ordered per-lane lifetime authority or transaction participation
 in the parent's lifetime; it cannot re-read the foreign parent in apply.
-`create_file_batch` and `mkdir_batch` also retain inherited absent-parent
-fabrication helpers: not changed or endorsed by this incremental commit.
+`create_file_batch` and `mkdir_batch` now refuse absent parents rather than
+fabricating generation/layout state. Explicit captured-parent CREATE retains
+its merged site4 behavior; its removed-parent lifetime race is still open.
 Close-drain still reaches all active lane reads through append resolution;
 masking foreign lanes without an independently ordered retirement would strand
 barriers. These are outstanding design/implementation work, not passing gates.
@@ -64,8 +65,11 @@ succeed: setup exit 2 is never a kill. No hangs/timeouts count as kills.
 The baseline lookup and restored-old-lookup mutant fail the explicit absent
 parent assertion. The candidate passes; victim-read-before-check and
 foreign-lane-check-removed mutants fail explicit foreign-read assertions.
-Three mutants compiled and were semantically killed; no rmdir baseline live
-failure is claimed. A new real `test_meta_apply` case seeds two memory KVs
+The original baseline host RMDIR decoder also fails the foreign-victim
+assertion with controlled collaborators; its current decoder passes. Baseline
+CREATE/MKDIR fabrication fails the foreign-lookup assertion. Five mutants
+compiled and were semantically killed, including restored CREATE and MKDIR
+fabrication. No rmdir baseline live failure is claimed. A new real `test_meta_apply` case seeds two memory KVs
 with equal own-group state and present/absent foreign victim state, demands
 equal BUSY and preserved names, then exercises a same-group success. That
 real case has not executed on Linux yet.
@@ -85,7 +89,7 @@ quota and binary identity remain NOTRUN and must be recorded when tested.
 ## Retained results and limitations
 
 External raw root: `/Users/mike/Documents/Codex/2026-11-18/U2/evidence/`.
-`resume-controls-1/` retains the baseline, candidate and three semantic mutants,
+`resume-controls-3/` retains the baseline, candidate and five semantic mutants,
 commands, source hashes, binaries and full SHA256SUMS. Product bytes tested
 are identified by `source-hashes.json` plus the retained complete source diff;
 there is no tested daemon binary. `resume-candidate-guards/` retains the first

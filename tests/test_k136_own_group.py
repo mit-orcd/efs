@@ -15,7 +15,7 @@ import tempfile
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--source-root', type=Path, default=Path(__file__).resolve().parents[1])
-parser.add_argument('--case', choices=('lookup', 'rmdir', 'all'), default='all')
+parser.add_argument('--case', choices=('lookup', 'rmdir', 'host', 'all'), default='all')
 parser.add_argument('--artifacts-dir', type=Path)
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
@@ -62,6 +62,7 @@ int efs_meta_apply_opid_probe(struct efs_kv *kv,uint32_t shard,
 int efs_meta_apply_rmdir_op(struct efs_kv *kv,efs_ino_t parent,const char *name,
     uint64_t now,const struct efs_opid_req *q) {
     (void)kv;(void)parent;(void)name;(void)now;(void)q;
+    assert(efs_raft_shard_group(efs_kv_inode_shard(current.ino))==group && "foreign victim read");
     for(unsigned lane=0;lane<EFS_META_LANES;lane++)
         if(victim_row.layout==EFS_META_LAYOUT_HASHED && (victim_row.used_shards&(1ull<<lane)))
             assert(efs_raft_shard_group(efs_kv_lane_shard(victim_row.ino,lane))==group && "foreign victim lane read");
@@ -70,7 +71,9 @@ int efs_meta_apply_rmdir_op(struct efs_kv *kv,efs_ino_t parent,const char *name,
 '''
 code += function('src/meta/meta_apply/lookup.c', 'static int lookup_at(')
 code += '\n' + function('src/meta/meta_apply/lookup.c', 'int efs_meta_apply_lookup_row_tx(')
-if args.case != 'lookup':
+if args.case != 'lookup' and args.case != 'host':
+    code += '\n' + function('src/meta/meta_apply/readdir.c', 'int efs_meta_apply_rmdir_group(')
+elif args.case == 'host' and 'int efs_meta_apply_rmdir_group(' in (source/'src/meta/meta_apply/readdir.c').read_text():
     code += '\n' + function('src/meta/meta_apply/readdir.c', 'int efs_meta_apply_rmdir_group(')
 code += r'''
 static void lookup_case(struct efs_kv *kv) {
@@ -86,7 +89,7 @@ static void lookup_case(struct efs_kv *kv) {
     parent_row.layout=EFS_META_LAYOUT_LOCAL;parent_absent=0;
 }
 '''
-if args.case != 'lookup':
+if args.case in ('rmdir','all'):
     code += r'''
 static void rmdir_case(struct efs_kv *kv) {
     struct efs_opid_req q={.id={.session_epoch=1,.seq=1}};
@@ -113,11 +116,36 @@ static void rmdir_case(struct efs_kv *kv) {
     assert(efs_meta_apply_rmdir_group(kv,1,"gone",1,NULL,group)==EFS_ERR_NOT_FOUND && !dent_reads);
 }
 '''
+if args.case in ('host','all'):
+    code += r'''
+struct efs_raft_host {struct efs_kv *kv;};
+static uint64_t rd64be(const uint8_t *p) {return rd64(p);}
+static const struct efs_opid_req *unlink_cmd_opid(const uint8_t *cmd,
+    uint32_t n,uint8_t nl,struct efs_opid_req *q) {
+    (void)cmd;(void)n;(void)nl;(void)q;return NULL;
+}
+#define efs_telemetry_log(...) ((void)0)
+#define APPLY_LOG(...) ((void)0)
+'''
+    code += function('src/meta/meta_apply/namespace.c','int efs_meta_apply_name_in_group(')
+    code += function('src/server/raft_host.c','static int apply_rmdir_cmd(')
+    code += r'''
+static void host_case(struct efs_kv *kv) {
+    struct efs_raft_host h={.kv=kv};uint8_t cmd[64]={0};
+    cmd[8]=1;cmd[16]=1;cmd[17]=3;memcpy(cmd+18,"mvd",3);
+    parent_absent=0;parent_row.layout=EFS_META_LAYOUT_LOCAL;
+    victim_reads=removes=0;current.ino=2;
+    assert(apply_rmdir_cmd(&h,cmd,sizeof(cmd),1,group)==EFS_ERR_BUSY);
+    assert(!victim_reads && !removes);
+}
+'''
 code += '\nint main(void) { struct efs_kv kv={0}; group=efs_raft_shard_group(1); parent_row.ino=1; current.ino=3;\n'
-if args.case != 'rmdir':
+if args.case in ('lookup','all'):
     code += 'lookup_case(&kv);\n'
-if args.case != 'lookup':
+if args.case in ('rmdir','all'):
     code += 'rmdir_case(&kv);\n'
+if args.case in ('host','all'):
+    code += 'host_case(&kv);\n'
 code += 'puts("K136 own-group guards PASS");return 0; }\n'
 if args.artifacts_dir:
     args.artifacts_dir.mkdir(parents=True, exist_ok=False)
@@ -128,7 +156,7 @@ with (contextlib.nullcontext(str(args.artifacts_dir)) if args.artifacts_dir else
     c.write_text(code)
     command = shlex.split(os.environ.get('CC', 'cc')) + [
         '-std=c99', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror',
-        '-Wno-unused-function', '-I' + str(root / 'include'),
+        '-Wno-unused-function', '-Wno-unused-parameter', '-I' + str(root / 'include'),
         '-I' + str(root / 'src/meta/meta_apply'), str(c),
         str(root / 'src/kv/kv_key.c'), '-o', str(binary)]
     def run(cmd, label):

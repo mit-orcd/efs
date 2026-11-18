@@ -93,7 +93,6 @@ static int create_file_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
     int rc;
     int touch_parent = 0;
     int stamp_lane = 0;
-    int remote_parent = 0;
 
     if (!kv || !name || !at || parent == 0)
         return EFS_ERR_INVAL;
@@ -118,37 +117,8 @@ static int create_file_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
         rc = EFS_OK;
     } else
         rc = efs_meta_apply_get_inode(kv, parent, &parent_row);
-    if (rc == EFS_ERR_NOT_FOUND) {
-        uint8_t pgrp = efs_raft_shard_group(efs_kv_inode_shard(parent));
-        uint32_t hdsh = efs_kv_dentry_shard(parent, name, EFS_META_LAYOUT_HASHED);
-        int hashed = (pgrp != efs_raft_shard_group(hdsh));
-        int lay;
-
-        /* A committed log entry must write the child even when this replica
-         * lacks the parent row (follower lag / dual-host apply). A helper
-         * call still treats same-group missing parent as a hole.
-         * Do not guess HASHED from a missing parent on the log path — a
-         * dual-host replica that can see a LOCAL parent would write
-         * different keys. Packed layout/ino from the leader wins. */
-        if (from_log)
-            lay = want_layout >= 0 ? want_layout : EFS_META_LAYOUT_LOCAL;
-        else if (hashed)
-            lay = EFS_META_LAYOUT_HASHED;
-        else
-            lay = -1;
-        if (lay >= 0) {
-            memset(&parent_row, 0, sizeof(parent_row));
-            parent_row.ino = parent;
-            parent_row.generation = 1;
-            parent_row.mode = S_IFDIR | 0755;
-            parent_row.layout = (uint8_t)lay;
-            parent_row.used_shards = (lay == EFS_META_LAYOUT_LOCAL)
-                                         ? 0
-                                         : ~(uint64_t)0;
-            remote_parent = 1;
-            rc = EFS_OK;
-        }
-    }
+    /* An absent parent is not a routing hint or a live directory. A
+     * foreign-parent entry must carry explicit captured authority above. */
     if (rc != EFS_OK)
         return rc;
     if (!S_ISDIR(parent_row.mode))
@@ -267,11 +237,7 @@ static int create_file_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
      * directory it deliberately does NOT go here — routing every create back
      * to the parent's shard is the hotspot the spread exists to remove, so
      * those times live in a per-dentry-shard dir lane (§7.4). */
-    if (remote_parent) {
-        /* Parent row is on another Raft group. Write child + hashed
-         * dentry only — a fabricated parent PUT would pollute this
-         * namespace, and a lane stamp needs the real generation. */
-    } else if (parent_row.layout == EFS_META_LAYOUT_LOCAL) {
+    if (parent_row.layout == EFS_META_LAYOUT_LOCAL) {
         parent_row.base_mtime = max_u64(parent_row.base_mtime, at->now);
         parent_row.base_ctime = max_u64(parent_row.base_ctime, at->now);
         efs_meta_dir_note_entry(&parent_row, 1);
@@ -518,7 +484,6 @@ static int mkdir_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
     uint8_t dseq_lane, lay;
     int rc;
     int stamp_lane = 0;
-    int remote_parent = 0;
     int touch_parent = 0;
 
     if (!kv || !name || !at || parent == 0 || name[0] == '\0')
@@ -528,20 +493,8 @@ static int mkdir_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
     if ((mode & 07777) == 0)
         mode |= 0755;
     rc = efs_meta_apply_get_inode(kv, parent, &parent_row);
-    if (rc == EFS_ERR_NOT_FOUND && from_log) {
-        memset(&parent_row, 0, sizeof(parent_row));
-        parent_row.ino = parent;
-        parent_row.generation = 1;
-        parent_row.mode = S_IFDIR | 0755;
-        parent_row.nlink = 2;
-        lay = want_layout >= 0 ? (uint8_t)want_layout : EFS_META_LAYOUT_LOCAL;
-        parent_row.layout = lay;
-        parent_row.used_shards = (lay == EFS_META_LAYOUT_LOCAL)
-                                     ? 0
-                                     : ~(uint64_t)0;
-        remote_parent = 1;
-        rc = EFS_OK;
-    }
+    /* A same-group MKDIR cannot outlive its parent. Cross-group mkdir
+     * uses the namespace transaction, not a fabricated parent row. */
     if (rc != EFS_OK)
         return rc;
     if (!S_ISDIR(parent_row.mode))
@@ -608,9 +561,7 @@ static int mkdir_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
     dent.ino = ino;
     dent.generation = 1;
     dent.type = S_IFDIR;
-    if (remote_parent) {
-        /* Hollow follower: do not PUT a fabricated parent. */
-    } else if (parent_row.layout == EFS_META_LAYOUT_LOCAL) {
+    if (parent_row.layout == EFS_META_LAYOUT_LOCAL) {
         parent_row.nlink++;
         parent_row.base_mtime = max_u64(parent_row.base_mtime, at->now);
         parent_row.base_ctime = max_u64(parent_row.base_ctime, at->now);
