@@ -1708,6 +1708,7 @@
     "tests/test_txn_recovery_priority.py": 2,
     "tests/test_txn_resolve_faults.c": 5,
     "tests/test_txn_retire.c": 20,
+    "tests/test_u4_readdir_retry.py": 2,
     "tests/test_unlink_authority_errno.py": 2,
     "tests/test_unlink_verdict.py": 2,
     "tests/test_valgrind_verdict.py": 1,
@@ -1756,7 +1757,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "7821e0e6ead4fcb0018b7d7dc6ba2256590daceb764695892f274fa6b0f24d9a",
+    "Makefile": "45fe776a5927a67c5dc1975efb40cb670dfc70c5106052c18002df18e5f04b26",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -2366,7 +2367,7 @@
     "src/bench/perf_control.h": "1065b26c7718d721ae3ae05af1dae6149b51a0f60e9f5b3f9f47f0331903a820",
     "src/bench/storage_principles.c": "4eac85bf8646ba810085cab6322361ef2fe9577a5e4179102b9849ed7ae280cb",
     "src/bench/storage_principles.h": "5e9fc23c21af09c88ad572da38b36191b49672701ceea881b7f921633d08e77a",
-    "src/client/README.md": "f39d9d36cad1cb5b04419e04ead767557bfee88b50903ac3035d8ba7c1e45f0a",
+    "src/client/README.md": "d1aa4ec61e4288ee03604a42f76cd1211a12075e67e512e3edade136f41333e1",
     "src/client/bufpool.c": "82412fc2b9623db57565a99167ea807b1917686ef76a8afea6f5b3b0963e39af",
     "src/client/client.c": "c8b87f3d6ba8f493fffcb959b6638c76dbaed5fd8e934e4db9b7128cabddf7af",
     "src/client/client_internal.h": "684bcb8417f27a12f977f55334fd6f9e9bce66716aae99d73fb75ab9ceca6440",
@@ -2402,7 +2403,7 @@
     "src/client/efs_fuse/write.h": "8ccc45438b7c5ad4b1a325fa0f207fdc0caed1a9fb71a1333ef4528e42ff9f0b",
     "src/client/efs_fuse/writeback.c": "3620a49fbe77ea8079f090d28c23dd38b360ba97fa2c4a62a1f917568f8608d8",
     "src/client/efs_fuse/writeback.h": "af65065a23da48e14ac771ba24ffd00cfef34aa2d945628ee7bfacf7b47e0d7d",
-    "src/client/inode_rpc.c": "a6069ae42fe24991bc3407fedc3c7228f5fda2c5f1880876d7fbde9385645173",
+    "src/client/inode_rpc.c": "cc5e80a70c4e96a2e8fc90b90000570f66c63478dab4f485b9e2d1ebe9efed4b",
     "src/client/metadata_read_route.h": "14d742d17370d118877ebe32e63592c95c1943656713326eb62e75b9bcc5a013",
     "src/client/node_cache.c": "8d4a6089b71c0d8825f319ee64a68c9762f2e8d0885ee6cb321e05c190b2ac33",
     "src/client/ops.c": "dd85f4a4f935d60ca7ed11c34edab3dd79f077de8bc6e41cd02a7a2385f3cdbe",
@@ -2591,7 +2592,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "6c601dc249e7e51d6eef18f2c9b74ed4a4e47c42e30715f30b81d74880410513",
+    "tests/budgets.tsv": "0cba19ba4861dd5062dfe4c1c8172d76c638e9b318df3776878f59c9f09f6daf",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -3087,7 +3088,7 @@
     "tests/test_k109_stalled_member_unmount.py": "09328f00f41ae097d72046b82524efaf6541387811b81f767b2e523c57af9761",
     "tests/test_k110_barrier_history.py": "31147dced3347159f31fb196716f7272274d7baf9ca453cef2c148faa9d49301",
     "tests/test_k114_false_cut.py": "7e98949be0013b9fc1b43d9841a9e906f88e595990156f72e6e47d542f171c42",
-    "tests/test_k114_read_sites.py": "d05de7d3c207e674667c4c18e9c4a5c7736cbe908eeaa8f589c82d4f16abb157",
+    "tests/test_k114_read_sites.py": "5258905010ba3d46be5b67494f16c8caf5ed96d19825a22d0fb551a9dc594508",
     "tests/test_k114_read_sites_live.py": "3bd8be799bc2e2355722a11f9dff12cc8412292b3ed46b4e6632e78d304d7f60",
     "tests/test_k121_client_refresh.py": "c1e75f66cd9bfaa0a5b28f7a2580b5ceb5c71c1eade138aaf73d297fbcd0ab6f",
     "tests/test_k121_decision_rows.py": "7f8b5cd3546642ef5f4083e6bf95be3eddf2e30cc89e671fba3b204c29a934d4",
@@ -3395,7 +3396,7 @@
     "tests/test_readdir_collection.py": "fab8f258c057593e8f4c2fd8172802239fb4aabd5be0f8e73971b8b9f8ed846c",
     "tests/test_readdir_migration_race.py": "cb4bc198b820fd010d1b105f134e24a181f2fd8060f637db6a6ebed310809bb1",
     "tests/test_readdir_permission_authority.py": "ec62ae751ae4d8ee556c91903e631224b8195ab6a34c4116e99beed7bd94030f",
-    "tests/test_readdir_reply_boundary.py": "b0682a88b2de6c671efd0b3f7dd48e626003d66cf91fbc7fc7b47bc68ba7cf6e",
+    "tests/test_readdir_reply_boundary.py": "6d720dce576f92c0a9bf7491e44970b623eeba5d7f7b9c97a0915446d168fa00",
     "tests/test_readdir_source_cursor.py": "d79d2e63f71c9193b00272d1ed35538516779d79d8629067d4d18d47750a5349",
     "tests/test_readindex_admission.py": "d2e502771981421a76abb656cfba809dcca3ed66a8587b91a3055a45ab686661",
     "tests/test_readindex_coalescer.py": "0df934d7041aa486bd332f9c2c4bf81e8264884a522a351d61d3089a5e7cee90",
@@ -3525,6 +3526,7 @@
     "tests/test_txn_recovery_priority.py": "0be9dc8d6bfa7f37f50e0a34c31d2ce6d4f4494af5f7e019f6480edd72eca948",
     "tests/test_txn_resolve_faults.c": "d854b82859e6f55284615bc100ba84073212cc3acb25bb0c25f06e5cc366436e",
     "tests/test_txn_retire.c": "ccbb41c147514a45eb432b68ec08ff16069fef76369a8fb457deb3a1bedeff6a",
+    "tests/test_u4_readdir_retry.py": "6fffa35994b8bc641fa3e9e745cdf0986c9668af5349a7ccdb54cf90cbf93c78",
     "tests/test_unlink_authority_errno.py": "4dc08814d2b49d3b33ff4378affb315267bf0e146624916f4967934f5d36f455",
     "tests/test_unlink_verdict.py": "24f2949413ab053547a829bfc2b93b769ca46de10e9aa4bd9adb922cdd7589f8",
     "tests/test_valgrind_verdict.py": "d9028427347634f93c7345f514131216d5ca12f0939f838d843c0c4ef57c7ff3",
@@ -3572,10 +3574,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2307
+    "calls": 2311
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "6a59a688686ad44e1159ff7359e04c6b7ba6b3fe"
+  "source_commit": "6c962dc0a6d5b948d988925ac95dfcce5955e07c"
 }
