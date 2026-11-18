@@ -1,5 +1,6 @@
 #ifndef EFS_PACK_MAPPING_H
 #define EFS_PACK_MAPPING_H
+#include <stdlib.h>
 #include "efs/pack_ledger.h"
 #include "efs/meta_apply.h"
 #include "efs/metadata.h"
@@ -162,12 +163,32 @@ int efs_meta_apply_pack_degraded(struct efs_kv *, uint32_t group, uint32_t op, u
  * still holds the exact value the packer read: an O_TRUNC rewrite whose
  * publication re-added the key before the UNINDEX committed stays a
  * candidate. The epoch length is part of the key format, never a runtime
- * setting. */
+ * setting; only EFS_FAULTS builds read EFS_FAULT_PACK_EPOCH_S (1..60, the
+ * same on every node of a store formatted under it), so a daemon test
+ * crosses an epoch boundary in seconds instead of waiting for a minute's. */
 #define EFS_PACK_THRESHOLD 16384u
 /* 60 s: the packer scans the oldest epochs first, so an epoch must be short
  * against the minimum age or a sustained writer's young files (ordered by
  * inode inside one epoch) crowd the eligible ones out of the scan window. */
 #define EFS_PACK_EPOCH_S 60u
+static inline uint32_t efs_pack_epoch_s(void)
+{
+#if EFS_FAULTS
+    static uint32_t cached;
+    uint32_t v = __atomic_load_n(&cached, __ATOMIC_RELAXED);
+    if (!v) {
+        const char *e = getenv("EFS_FAULT_PACK_EPOCH_S");
+        char *end;
+        unsigned long u = e ? strtoul(e, &end, 10) : EFS_PACK_EPOCH_S;
+        if (!u || u > EFS_PACK_EPOCH_S || (e && *end)) abort(); /* fail closed */
+        v = (uint32_t)u;
+        __atomic_store_n(&cached, v, __ATOMIC_RELAXED);
+    }
+    return v;
+#else
+    return EFS_PACK_EPOCH_S;
+#endif
+}
 #define EFS_PACK_CANDIDATE_KEY_BYTES 19u
 #define EFS_PACK_CANDIDATE_VAL_BYTES 16u
 #define EFS_PACK_UNINDEX_MAX 512u

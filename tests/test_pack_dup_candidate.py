@@ -5,7 +5,7 @@ after a fixed-working-set rewrite load 28 candidates stayed unpacked with
 a lag of 346 s, and the 75 s plateau gate missed its 150 s drain bound).
 
 Background: the candidate index key is (group anchor, epoch, inode) with
-epoch = publish time / EFS_PACK_EPOCH_S (60 s). A rewrite in a later epoch
+epoch = publish time / EFS_PACK_EPOCH_S (60 s; the test sets 4 s). A rewrite in a later epoch
 adds a second key for the same inode with the same inode generation, and
 both validate against the inode row. The selection sorted both into one
 segment once the backlog fitted in one, efs_pack_build refused a segment
@@ -38,14 +38,17 @@ for b in (EFSD, MGMT):
 if not fuse_ok():
     print('pack duplicate candidate: NOTRUN (no /dev/fuse, fusermount3 or efs-fuse)')
     sys.exit(0)
-EPOCH_S = 60                 # EFS_PACK_EPOCH_S
+# EFS_FAULT_PACK_EPOCH_S: a short epoch crosses a boundary in seconds; 60 (the
+# product length) waits up to a minute for the wall clock's, 18 to 76 s a run.
+EPOCH_S = int(os.environ.get('EFS_PDC_EPOCH_S', '4'))
 FILES = 24
 MIN_AGE_S = 10
 ROUND_S = 2
 BOUND_S = 20.0 * SLOW
 work = Path(tempfile.mkdtemp(prefix='efs-pdc-', dir=os.environ.get('TMPDIR')))
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
-env.update(EFS_FAULT_PACK_MIN_AGE_MS=str(MIN_AGE_S * 1000), EFS_FAULT_PACK_INTERVAL_MS='200')
+env.update(EFS_FAULT_PACK_MIN_AGE_MS=str(MIN_AGE_S * 1000), EFS_FAULT_PACK_INTERVAL_MS='200',
+           EFS_FAULT_PACK_EPOCH_S=str(EPOCH_S))
 t0 = time.time()
 
 
