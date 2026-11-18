@@ -27,8 +27,8 @@ Symptom → file → tests (`python3 scripts/tests_for.py meta/meta_apply.<file>
 | Inode or dentry reads, LOOKUP, RESOLVE, path walks, the writer view of an inode | `lookup.c` | `lookup.h` | — | bare tag |
 | Inode number allocation, the ALLOC key, opid replay records, mkfs/init, salt, membership | `init.c` | `init.h` | — | bare tag |
 | CREATE, MKDIR (local, log, lease, pending and expiring paths), create refusal | `create.c` | — | — | bare tag |
-| Extended attributes | `xattr.c` | `xattr.h` | — | bare tag |
-| UNLINK, expiry policy and renew, LINK, RENAME, SETATTR | `namespace.c` | `namespace.h` | — | bare tag |
+| Extended attributes | `xattr.c` | `xattr.h` | — | `.xattr` |
+| UNLINK, expiry policy and renew, LINK, RENAME, SETATTR | `namespace.c` | `namespace.h` | — | `.namespace` |
 | READDIR (bounded, transactional, hashed and splitting directories), RMDIR | `readdir.c` | — | the `EFS_FAULTS` READDIR layout pause | `.readdir` |
 | Inode reclaim and orphan reclaim | `reclaim.c` | — | — | bare tag |
 | GC and reap records, the pending-GC watermark, degraded marks (W154) and their count, recovery marks (K36), chunk reference scans | `gc.c` | `gc.h` | `gc_wm_*` under `gc_wm_mu`, `dg_wm_*` under `dg_wm_mu` | bare tag |
@@ -37,7 +37,7 @@ Symptom → file → tests (`python3 scripts/tests_for.py meta/meta_apply.<file>
 | Lane activation, content fences, resize, lane bootstrap, lane and chunk writer views | `lanes.c` | `lanes.h` | — | `.lanes` |
 | The exact-image mtime capture and execute | `mtime.c` | — | — | `.mtime` |
 | Lane sweep, reap selection and batches, reap done, GC ACK | `sweep.c` | `sweep.h` | `struct packed_retirement` | bare tag |
-| GETATTR, the content-epoch fence, UTIMENS | `attr.c` | `attr.h` | — | bare tag |
+| GETATTR, the content-epoch fence, UTIMENS | `attr.c` | `attr.h` | — | `.attr` |
 | APPEND reserve, capture and execute, completion, catch-up, open state, the per-session drain, lazy truncate | `append.c` | `append.h` | `struct append_cur` | `.append` |
 | Chunk rows, deltas and holds, chunk views, inode authority, lane epoch, bootstrap lane, chunk sweep | `chunk.c` | — | — | bare tag |
 | The whole-store consistency check | `check.c` | — | — | bare tag |
