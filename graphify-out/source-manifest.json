@@ -347,6 +347,7 @@
     "scripts/evidence/orcd/orcd_test_ready.py": 4,
     "scripts/evidence/orcd/orcd_verify_after_scale.py": 2,
     "scripts/evidence/orcd/orcd_verify_existing.py": 3,
+    "scripts/evidence/pack-dup-variance/runab.sh": 1,
     "scripts/evidence/pump-logging/ab_hold_matrix.sh": 1,
     "scripts/evidence/pump-logging/pump_logging_d4_profile.py": 9,
     "scripts/evidence/pump-logging/pump_logging_floor_runs.py": 2,
@@ -1858,7 +1859,7 @@
     "include/efs/request_receipt.h": "20ac4eb8cf123cd2d342728723355bb59b0304292469dc72fd8336537674a594",
     "include/efs/session.h": "ff912f3406b96f54529b315fd5f6288597d3f8fd954b2a59d2748d27faf2708b",
     "include/efs/session_revoke.h": "d0ef3017981af91483122f3d8944da7b382e87a8410106e01547fc3bc8381afa",
-    "include/efs/settings.h": "8f4b5bf1779eb948aa6932a8b4a4ae4246005171ad7c46876e4707fc28360b43",
+    "include/efs/settings.h": "6829102ce4a3f233e91ab385371c39e44e504c72ac9c007d325deeb9827e24dd",
     "include/efs/sim.h": "2f28add6502dfc878738abd9e08d9b11fd74848ca1827dc24fafbfb4de983c43",
     "include/efs/storage_capacity.h": "72917089c2d7aaf144ee21da36c3c795e063f120383823da0ad9d6a4ad87cb21",
     "include/efs/store.h": "41693c3c29a446e6dc87d087fef7ebf80c2552fb6b3c2ed3826f5e471d6f9374",
@@ -2152,6 +2153,7 @@
     "scripts/evidence/orcd/orcd_test_ready.py": "cc28e9edf532cdf42005bdef9ab093d1d693ded0e5fadf2c44f7dbd30138fe82",
     "scripts/evidence/orcd/orcd_verify_after_scale.py": "d412380860105724526599821b712be628f3e68875639957bc758d8d002c969d",
     "scripts/evidence/orcd/orcd_verify_existing.py": "d3452f57c62e3d72505345ce959248efb563bf167cb2311dd4b184fe2f5551c8",
+    "scripts/evidence/pack-dup-variance/runab.sh": "34f1950d677a470fa5f49fd34d8e3e5ce273e97d85ce6dfb7f7fbc6bc2d55ce9",
     "scripts/evidence/pump-logging/ab_hold_matrix.sh": "374ea79ce47ccda78a7900ed8b0628213e2fb9b5637eb7b1837579eea3477013",
     "scripts/evidence/pump-logging/pump_logging_d4_profile.py": "83020ac57215a0075f9a20e15dea32e75fbc41cbaaed360591d89f9f682ff7e7",
     "scripts/evidence/pump-logging/pump_logging_floor_runs.py": "25559ba7c5925bf7f9d14ff75d9a4a6309f8379299778bbccd5c86fdb1df4b55",
@@ -3583,5 +3585,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "72773a3fa91d6441b94a6de1f09736d1c434978a"
+  "source_commit": "33666da7e7f6e9f8fbd0377fcc6f7a88b0bdb3a5"
 }
