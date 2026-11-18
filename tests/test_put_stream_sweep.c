@@ -18,8 +18,8 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <unistd.h>
-static unsigned sync_calls,fail_sync;
-static int storage_fsync(int fd){sync_calls++;if(sync_calls==fail_sync){errno=EIO;return -1;}return fsync(fd);}
+static unsigned sync_calls,fail_sync;static int fail_all;
+static int storage_fsync(int fd){sync_calls++;if(fail_all || sync_calls==fail_sync){errno=EIO;return -1;}return fsync(fd);}
 #define fsync storage_fsync
 #include "../src/server/put_fence.c"
 #undef fsync
@@ -92,7 +92,7 @@ int main(void)
     uint8_t X[16]={7,7,7,7};seal_all(X,1,1);hex(X,h);assert(count(h)==2);
     memset(c,0,sizeof(c));memcpy(c,"EPF1",4);memcpy(c+4,X,16);c[23]=2;efs_hash(c,24,c+24);
     assert(!storage_fence_path(&server,X,path,&m)&&!fence_write(path,c,sizeof(c)));
-    fail_sync=sync_calls+1;server_put_stream_sweep_all(&server);fail_sync=0;assert(count(h)==2);
+    fail_all=1;server_put_stream_sweep_all(&server);fail_all=0;assert(count(h)==2);
     fail_sync=sync_calls+1;assert(server_put_stream_seal(&server,X,1,0,50)==EFS_ERR_IO);fail_sync=0;assert(count(h)==2);
     assert(!server_put_stream_seal(&server,X,1,0,50)&&count(h)==2);
     server_put_stream_sweep_all(&server);assert(count(h)==0);
