@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import shutil
 import subprocess
 import tarfile
 import time
@@ -112,9 +113,64 @@ def sanitizer(out, env, mode):
         raise RuntimeError('sanitizer failed or NOTRUN; retain exact verdict')
 
 
+def prerequisites(out, env):
+    """Use standard gates' own probes before building unsupported products.
+
+    A deliberately absent EFS_SAN_BUILD makes a supported runtime stop at
+    the build prerequisite, rather than invoking the script's copy/clean
+    fallback. Only rc3 from the standard probe is classified NOTRUN. If the
+    runtime works, the existing fresh-tree asan/tsan phase is still required.
+    """
+    results = {}
+    for mode in ['asan', 'tsan']:
+        case = out / mode
+        case.mkdir()
+        build = Path('/tmp/efs-U3-20261119-' + mode)
+        assert not build.exists()
+        settings = dict(env, EFS_SAN_BUILD=str(build),
+                        EFS_SAN_LOGDIR=str(case / 'reports'))
+        result = gate.run(case, 'standard-gate',
+                          ['bash', 'tests/sanitizer_check.sh', mode], settings, 60)
+        text = (case / 'standard-gate.log').read_text(errors='replace')
+        if result['rc'] == 3 and 'NOTRUN:' in text:
+            result['verdict'] = 'NOTRUN runtime prerequisite; no product coverage'
+        elif result['rc'] == 1 and 'has no built efsd/efs-fuse/libefs.a' in text:
+            result['verdict'] = 'runtime available; fresh sanitized product phase required'
+        else:
+            result['verdict'] = 'FAIL unexpected prerequisite result; inspect raw evidence'
+        result['probe_sha256'] = {str(p.relative_to(case)): gate.digest(p)
+                                  for p in (case / 'reports').glob('probe*') if p.is_file()}
+        gate.save(case / 'verdict.json', result)
+        results[mode] = result
+    # The standard leak gate returns before copying/building without its
+    # tool. A present Valgrind requires a separate owned build method.
+    case = out / 'leak'
+    case.mkdir()
+    if shutil.which('valgrind') is None:
+        result = gate.run(case, 'standard-gate', ['bash', 'tests/leak_check.sh'], env, 60)
+        result['verdict'] = 'NOTRUN tool prerequisite' if result['rc'] == 3 else 'FAIL unexpected result'
+    else:
+        result = {'verdict': 'Valgrind available; full owned leak build still required'}
+    gate.save(case / 'verdict.json', result)
+    results['leak'] = result
+    gate.save(out / 'results.json', results)
+
+
+def settings_defaults(out, env):
+    env = dict(env)
+    env.pop('EFS_TRANSPORT', None)
+    # Same catalogue bound; only the erroneous driver override is removed.
+    result = gate.run(out, 'test', ['timeout', '-k', '10s', '10s',
+                      'python3', 'tests/test_settings_listing.py'], env, 30)
+    gate.save(out / 'verdict.json', result)
+    if result['rc'] != 0 or 'NOTRUN' in (out / 'test.log').read_text():
+        raise RuntimeError('settings-default check did not qualify')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--phase', choices=['live', 'timings', 'asan', 'tsan'], required=True)
+    parser.add_argument('--phase', choices=['live', 'timings', 'asan', 'tsan',
+                                          'prerequisites', 'settings-defaults'], required=True)
     args = parser.parse_args()
     assert socket.gethostname().split('.')[0] == 'fcstor010'
     owner = json.loads(gate.LOCK.read_text())
@@ -133,6 +189,10 @@ def main():
         live(out, env)
     elif args.phase == 'timings':
         timings(out, env)
+    elif args.phase == 'prerequisites':
+        prerequisites(out, env)
+    elif args.phase == 'settings-defaults':
+        settings_defaults(out, env)
     else:
         sanitizer(out, env, args.phase)
     gate.snapshot(out, 'after')
