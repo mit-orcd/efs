@@ -67,4 +67,53 @@ A waiter's wait is the holders ahead of it. A holder keeps the file for at most 
 
 ## Results
 
-(filled in below after the runs)
+Verdict: **PASS for the invariant on the measured shapes** (0 EIO on the branch in every run; longest call 2.4 to 2.9 s against 13 to 42 s on devel). Cost: total records fall (below). Gates on fstor007 are listed at the end.
+
+- **Source:** branch `claude/k142-ordered-wait-b58863` (commits `K142 WIP ...` on devel `fadaf1bc8`), built from `git archive` with `make efs-fuse efs-mgmt efsd tests/faults/efsd` (build id `unknown`), against a devel `fadaf1bc8` tree built the same way.
+- **Host:** node9900 (192 cores), through the shared ORCD socket; three loopback `efsd` members (fault build), TCP, buffered FUSE, driver `~/efs-artifacts/rev137-20261118/scripts/k137_shared16.py` (a copy of `scripts/evidence/task-gh/k137_shared.py` with 16 mount tags): M mounts x T threads x F files, 4 KiB `write()` per record, 50 ms pause (0 for parity). `uptime` is in the table; the host was not idle during the later runs (load 6 to 16 from other users, none of `make_test_summary`, `efs-merge*`, `efs-U*` was running).
+- **Reproduce:** `git archive <commit> | tar -x -C DIR`, copy the driver to `DIR/scripts/evidence/task-gh/`, `cd DIR && EFS_FUSE_PREFIX=/data1/efs/deps/libfuse make -j16 efs-fuse efs-mgmt efsd tests/faults/efsd`, then `python3 scripts/evidence/task-gh/k137_shared16.py --mounts 16 --threads 2 --files 1 --seconds 300` (and `--mounts 8 --threads 4 --files 2 --seconds 60`; parity `--mounts 1 --threads 4 --files 4 --seconds 15 --pause 0` and `--threads 16 --files 1`). Needs `/dev/fuse`. The driver cleans up. Raw logs and `results.tsv` stay in `~/efs-artifacts/k142-20261119/` on the ORCD shared home (not in Git).
+
+### 16 mounts x 2 threads x 1 file, 300 s
+
+| run | tree | exit | seconds | uptime (1, 5, 15) | records | per-thread min/max | longest call (s) | failed threads |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | devel | 0 | 319.6 | 2.46, 1.32, 0.82 | 11453 | 152/548 | 41.6 | 0 of 32 |
+| 1 | branch | 0 | 311.4 | 13.66, 10.61, 5.13 | 7210 | 170/349 | 2.9 | 0 of 32 |
+| 2 | devel | 0 | 309.2 | 15.92, 14.15, 8.24 | 11013 | 98/607 | 42.2 | 1 of 32 (EIO) |
+| 2 | branch | 0 | 310.7 | 15.53, 15.18, 10.37 | 7230 | 162/457 | 2.9 | 0 of 32 |
+
+Devel failed far less often here than in the review (6 and 7 of 32), but its longest calls (41.6 s, 42.2 s) are past the write deadline in both runs and a thread was lost in one. The branch: no failure, longest 2.9 s, spread 162/457 against 98/607. Every run's data check (every record exactly once, read from every mount) passed. Total records are 37 % lower on the branch (7,210 and 7,230 against 11,453 and 11,013): the file is handed over mount by mount (one burst of up to 1 s each) instead of the current owner re-taking it most of the time. This is the price of the invariant; recorded, not tuned.
+
+### 8 mounts x 4 threads x 2 files, 60 s
+
+| run | tree | uptime (1, 5, 15) | records | per-thread min/max | longest call (s) | verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | devel | 15.28, 15.66, 11.98 | 4566 | 42/304 | 13.4 | PASS |
+| 1 | branch | 13.70, 15.13, 12.06 | 3531 | 29/368 | 2.4 | PASS |
+| 2 | devel | 14.01, 14.93, 12.22 | 4453 | 18/405 | 17.6 | PASS |
+| 2 | branch | 13.60, 14.74, 12.34 | 3556 | 29/330 | 2.5 | PASS |
+| 3 | devel | 13.36, 14.44, 12.41 | 4473 | 40/300 | 18.4 | PASS |
+| 3 | branch | 13.12, 14.17, 12.47 | 3572 | 29/450 | 2.4 | PASS |
+
+All exit 0. Records are 22 % lower on the branch; the longest call falls from 13 to 18 s to 2.4 to 2.5 s.
+
+### Uncontended parity (1 mount), 4 alternating pairs, 15 s, no pause
+
+| shape | devel records (4 runs) | branch records (4 runs) | longest call, devel / branch (s) |
+| --- | --- | --- | --- |
+| 1x4x4 | 6163, 7043, 6929, 6494 | 6789, 6910, 6992, 6938 | 0.1 to 1.6 / 0.1 to 1.2 |
+| 1x16x1 | 3033, 2768, 2672, 2864 | 2693, 2800, 2896, 2992 | 0.1 to 0.8 / 0.2 to 0.8 |
+
+Within the noise of the host (load 6 to 14); the queue is one counter test per append when nobody waits.
+
+### Run table (exit codes)
+
+All runs exit 0; every verdict is in `results.tsv` of the artifacts directory. Gates on the branch: `test_k137_foreign_hold.py` PASS (+12 Raft entries in 6 s of waiting, one acknowledged abandon per waiter), `test_k142_ordered_wait.py` PASS (10.6 s), shared driver 2x12x12 5 of 5 PASS (longest 1.0 to 1.4 s, records 4406 to 4701), 3x4x4 5 of 5 PASS (longest 1.1 to 1.2 s, records 1483 to 1572). Mutants (`~/efs-artifacts/k142-20261119/mutants.out`): `new-writes-bypass`, `no-queue`, `head-is-newest`, `lease-never-expires`, `join-moves-entry`, `holder-refused`: all KILLED (the first version of the ordered-wait test let `new-writes-bypass` survive; the pause fault was added for it).
+
+### Not verified / limits
+
+- Not run on fstor007 (node9900 only); no multi-leader cluster: the queue is per process, and when the two Raft groups have different leaders the appends of one inode can run on more than one node, so the order is then per node (still safe, only unordered across nodes). In the loopback runs every append ran on one node (a debug print showed it).
+- The measured longest call (2.9 s) is far under the 25.6 s of the loop, so the arithmetic bound (about 1.2 s per mount ahead, breaking near 21 mounts) is not exercised; no run above 16 mounts.
+- Throughput of a shared file falls 22 to 37 % in the contended shapes.
+- Cleanup-due and error answers let a non-head through (the "in doubt" rule); not measured how often.
+- Not run: the K129 dead-owner and fenced-session shapes against the queue (argued only).
