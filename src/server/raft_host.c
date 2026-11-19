@@ -3919,6 +3919,36 @@ static int snap_import_mark_clear(struct efs_raft_host *h, struct host_group *g)
     return rc;
 }
 
+/* K127, pump, h->mu held, after the core installed an image: lower the
+ * restart checkpoints (KV cursor, applied.N, in-memory marks) to the core's
+ * applied index when they are above it. A forward install leaves them alone. */
+static int persist_applied(struct efs_raft_host *h, int gi, uint64_t idx,
+                           uint64_t now, int force);
+static int host_applied_rewind(struct efs_raft_host *h, struct host_group *g)
+{
+    uint64_t a = efs_raft_applied(g->r);
+    uint8_t key[7], v[16];
+    uint32_t vl = sizeof(v);
+    int gi = (int)(g - h->g), rc;
+
+    host_kv_cursor(g->group, 0, key, v);
+    rc = efs_kv_get(h->kv, key, sizeof(key), v, &vl);
+    if (rc == EFS_OK && (vl != sizeof(v) || rd64be(v) > a)) {
+        host_kv_cursor(g->group, a, key, v);
+        rc = efs_kv_put(h->kv, key, sizeof(key), v, sizeof(v));
+        if (rc == EFS_OK)
+            rc = efs_kv_lsm_sync_now(h->kv);
+    } else if (rc == EFS_ERR_NOT_FOUND)
+        rc = EFS_OK;
+    if (rc != EFS_OK)
+        return rc;
+    if (__atomic_load_n(&g->cursor_durable, __ATOMIC_ACQUIRE) > a)
+        __atomic_store_n(&g->cursor_durable, a, __ATOMIC_RELEASE);
+    if (g->applied_saved > a)
+        return persist_applied(h, gi, a, now_us_(), 1);
+    return EFS_OK;
+}
+
 /* attach_replica, g->r set: a mark found at startup means an import was cut
  * off. The group does not apply or campaign until a new image completes. */
 static int snap_import_mark_load(struct efs_raft_host *h, struct host_group *g)
@@ -4228,6 +4258,16 @@ static int snap_import_settle(struct efs_raft_host *h, struct host_group *g,
     /* The installed snapshot's index, not applied: apply_committed also
      * advances applied over empty and config entries. */
     ok = install_known ? install_rc == EFS_OK : efs_raft_snap_index(g->r) >= incl;
+    /* K127: an image below the old applied index rolled the core back; the
+     * node-local cursor and applied.N checkpoint must follow before the mark
+     * goes, or a restart would resume above the store and skip entries. */
+    if (ok && host_applied_rewind(h, g) != EFS_OK) {
+        efs_telemetry_log(0, "raft-snap: group=%u import incl=%llu installed but "
+                "the applied checkpoint could not be lowered: store changed, "
+                "waiting for an image\n", g->group, (unsigned long long)incl);
+        (void)efs_raft_request_resync(g->r);
+        return 1;
+    }
     if (ok && snap_import_mark_clear(h, g) == EFS_OK)
         return 1;
     efs_telemetry_log(0, "raft-snap: group=%u import incl=%llu %s: store changed, "
@@ -11070,11 +11110,11 @@ static void host_snap_import_pass(struct efs_raft_host *h)
              * is up), and a leader never installs one: importing would put
              * an older store under a newer Raft position. Drop it before the
              * KV is touched. h->mu is held, so no apply lands in between. */
-            /* K127: at exactly the applied index the image is the repair
-             * for a member that asked for a resync; without the request it
-             * is redundant and dropped as before. */
-            if (applied > incl ||
-                (applied == incl && !efs_raft_resync_pending(h->g[gi].r)) ||
+            /* K127: with a resync pending, an image at or below the applied
+             * index is the repair (the store is rolled back to it, the log
+             * after it replays); without the request it is redundant and
+             * dropped as before. */
+            if ((applied >= incl && !efs_raft_resync_pending(h->g[gi].r)) ||
                 efs_raft_role(h->g[gi].r) == EFS_RAFT_LEADER) {
                 uint64_t term;
 

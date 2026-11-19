@@ -582,6 +582,41 @@ static void test_retry_completion_settles(uint64_t applied, int expect_clear)
     fixture_free(&f);
 }
 
+/* K127: an install that rolled the core back below the node-local cursor
+ * lowers the cursor to the core's applied index before the mark goes; a
+ * forward install (cursor below applied) leaves it alone. */
+static uint64_t cursor_of(struct fixture *f)
+{
+    uint8_t key[7], v[16];
+    uint32_t vl = sizeof(v);
+
+    host_kv_cursor(0, 0, key, v);
+    return efs_kv_get(f->h->kv, key, sizeof(key), v, &vl) == EFS_OK ? rd64be(v) : 0;
+}
+
+static void test_settle_rewinds_cursor(uint64_t cursor, uint64_t applied, uint64_t want)
+{
+    struct fixture f;
+    struct host_group *g;
+    uint8_t key[7], v[16];
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    host_kv_cursor(0, cursor, key, v);
+    CHECK(efs_kv_put(f.h->kv, key, sizeof(key), v, sizeof(v)) == EFS_OK, "cursor planted");
+    CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
+    stub_snap_index = INCL;
+    stub_applied = applied;
+    host_snap_import_pump(f.h);
+    stub_snap_index = 0;
+    stub_applied = 0;
+    CHECK(!g->import_dirty && !mark_present(&f, 0), "settled and cleared");
+    CHECK(cursor_of(&f) == want, "cursor after the settle");
+    fixture_free(&f);
+}
+
 /* K119 round 3: a settle left over from image N must not clear the mark over
  * a store that image N2 has since written to. N completes through the leader's
  * retry (settle pending, installed), N2 is accepted in the same drain, N2's
@@ -914,6 +949,8 @@ int main(void)
     test_durable_mark();
     test_retry_completion_settles(INCL, 1);
     test_retry_completion_settles(INCL - 1, 0);
+    test_settle_rewinds_cursor(INCL + 5, INCL, INCL);
+    test_settle_rewinds_cursor(INCL - 3, INCL, INCL - 3);
     test_stale_settle_cannot_clear_mixed_store();
     test_unreadable_mark_is_written();
     test_dirty_without_mark_marks_before_first_batch();
@@ -927,11 +964,11 @@ int main(void)
     test_queued_import_dropped(INCL + 5, EFS_RAFT_FOLLOWER, 1);
     test_queued_import_dropped(INCL - 1, EFS_RAFT_LEADER, 1);
     test_queued_import_dropped(INCL - 1, EFS_RAFT_FOLLOWER, 0);
-    /* K127: with a resync pending, the image at the applied index runs */
+    /* K127: with a resync pending, an image at or below the applied index runs */
     stub_resync_pending = 1;
     test_queued_import_dropped(INCL, EFS_RAFT_FOLLOWER, 0);
     stub_resync_pending = 1;
-    test_queued_import_dropped(INCL + 5, EFS_RAFT_FOLLOWER, 1);
+    test_queued_import_dropped(INCL + 5, EFS_RAFT_FOLLOWER, 0);
     stub_resync_pending = 1;
     test_queued_import_dropped(INCL, EFS_RAFT_LEADER, 1);
     printf("PASS K113: newer snapshot chunk keeps the import, the pump steps and installs it without a leader retry\n");
