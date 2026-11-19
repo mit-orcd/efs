@@ -1208,6 +1208,7 @@
     "tests/test_direct_read_fork_oracle.py": 2,
     "tests/test_directory_sync_group.c": 6,
     "tests/test_dirty_ranges.c": 5,
+    "tests/test_e3_catchup.py": 21,
     "tests/test_efs_commands.py": 45,
     "tests/test_env_inventory.py": 2,
     "tests/test_env_removed.py": 2,
@@ -1768,7 +1769,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "cef95162ee1cf02095891669bb116144c55c1f8f00480dc793b31523c6c8ebb0",
+    "Makefile": "69b30afdd43e759e76ab942a82263b721e3aafc2483c83402295041c6efe8ed6",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -2609,7 +2610,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "8c914bde139c5e01c573211d40942c0927a9c49bfdb51c96704ff2000f70c8bc",
+    "tests/budgets.tsv": "1d9f8874d694514c7d55ed1b0e0ea87cab995771a417395d79b49b097628bca8",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -3037,6 +3038,7 @@
     "tests/test_direct_read_fork_oracle.py": "24fa6648f91c98f0f34135b33ceaf7103a051ed9a62597f8d50bd8dd796cef9b",
     "tests/test_directory_sync_group.c": "cc8314107b3ce335946300c826efd79f991f11d18be8ae08a746493140415934",
     "tests/test_dirty_ranges.c": "9a6750f6c7903e242a60a38a8587827052d36829cf0b707657615307014edeb7",
+    "tests/test_e3_catchup.py": "f2c6701836d0833c5bf839cd5ae9e3ec8a94d27216ddffa36f415abba56f866a",
     "tests/test_efs_commands.py": "04a76aa3220e233b208299668659179793fed848e2a932e5b8bdfa74a0143664",
     "tests/test_env_inventory.py": "833dbbb3e31a10c2c61d60a5fa5393f9d2b7c7b4798b2336c3e16d775368ca0d",
     "tests/test_env_removed.py": "8ae42284c23207b4897c3c3f5a189c465be99c6c55863a469d284cd1b010e1a3",
@@ -3596,10 +3598,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2317
+    "calls": 2322
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "bff6d722ec172063edb1073b2c253761fa56c26c"
+  "source_commit": "159d12be6be69141b4d2c78bf6c31903624c169f"
 }
