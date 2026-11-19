@@ -20127,6 +20127,17 @@ static int host_append_probe(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
  * fence-once path of K137 applies unchanged). */
 static struct efs_aq host_append_queue=EFS_AQ_INIT;
 static uint64_t host_aq_now(void){return now_us_()/1000ull;}
+#if EFS_FAULTS
+/* Test-only (K142): while the file named by EFS_FAULT_APPEND_QUEUE_PAUSE_FILE
+ * exists the head of a queue is not granted (it is answered as one behind it),
+ * so the file stays free while waiters are queued: the state in which a new
+ * write must not overtake them. */
+static int host_fault_aq_pause(void)
+{
+    const char *f=getenv("EFS_FAULT_APPEND_QUEUE_PAUSE_FILE");
+    return f && *f && access(f,F_OK)==0;
+}
+#endif
 
 /* 1 when q's session owns OPEN rows on ino, or the answer is in doubt (an
  * error): such a caller must never be refused, its refused write would stay in
@@ -20163,6 +20174,9 @@ static int host_append_gate(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
     if(rc!=EFS_OK)return rc;
     if(st!=EFS_AQ_HEAD && host_append_holds_open(h,ino,len,q))return EFS_OK;
     (void)efs_aq_join(&host_append_queue,ino,u,host_aq_now());
+#if EFS_FAULTS
+    if(st==EFS_AQ_HEAD && host_fault_aq_pause())return EFS_ERR_FOREIGN_OPEN;
+#endif
     return st==EFS_AQ_HEAD?EFS_OK:EFS_ERR_FOREIGN_OPEN;
 }
 
