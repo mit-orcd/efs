@@ -17,6 +17,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 BASE = '00d306feaf35400913ce9c24749470b11b858164'
+AUDIT_BASE = '4b7dcec08454028ae3a72939f588ce574e405979'
 
 
 def sha(p):
@@ -44,6 +45,8 @@ def main():
         'baseline_source_sha256': sha(baseline), 'driver_sha256': sha(Path(__file__)),
         'platform': platform.platform(),
         'compiler': subprocess.check_output(['cc', '--version'], text=True)}, indent=2) + '\n')
+    audit_base = out / 'pre-audit.c'
+    audit_base.write_bytes(subprocess.check_output(['git', '-C', str(ROOT), 'show', AUDIT_BASE + ':src/client/write.c']))
     mutations = {
         'zero-order': ('snapshot.flush_seq, snapshot.flush_delta_off,', '0, snapshot.flush_delta_off,'),
         'pin-release': (' || e->snapshots)\n        return;', ' )\n        return;'),
@@ -55,13 +58,25 @@ def main():
         s = candidate.read_text()
         assert s.count(before) == 1, (name, s.count(before))
         (out / (name + '.c')).write_text(s.replace(before, after))
+    s = candidate.read_text()
+    before = 'dcache_snapshot_done_locked(dcache_find_meta(s, ino, ci));'
+    # Only the two locked legacy sites; wrapper retirement remains unchanged.
+    assert s.count(before) == 3
+    start = s.index('static int dcache_flush_slot_inner_budgeted(')
+    head, tail = s[:start], s[start:]
+    assert tail.count(before) == 2
+    (out / 'bodyless-lookup.c').write_text(head + tail.replace(before, 'dcache_snapshot_done_locked(dcache_find(s, ino, ci));'))
+    before = 'int committed = seq && e && e->committed_object && e->committed_seq > seq;'
+    assert s.count(before) == 1
+    (out / 'dirty-is-ack.c').write_text(s.replace(before, 'int committed = seq && e && e->snap_seq > seq;'))
     rows = []
 
     def execute(name, env, fold=False, expected=None):
         evidence = out / name
         controlled = {k: v for k, v in os.environ.items() if k not in (
             'U1_WORKER_SOURCE', 'U1_SUPPORT_SOURCE', 'U1_TEST_OUT',
-            'FOLD_TEST_WRITE_SOURCE', 'FOLD_TEST_OUT', 'EFS_TEST_SANITIZE', 'EFS_TEST_TSAN')}
+            'FOLD_TEST_WRITE_SOURCE', 'FOLD_TEST_OUT', 'EFS_TEST_SANITIZE', 'EFS_TEST_TSAN',
+            'U1_LEGACY_SOURCE', 'U1_COMPLETE_SOURCE', 'U1_AUDIT_CASE')}
         controlled.update(env)
         controlled['FOLD_TEST_OUT' if fold else 'U1_TEST_OUT'] = str(evidence)
         command = [sys.executable, str(ROOT / ('tests/test_fold_observation.py' if fold else 'tests/test_u1_owned_write.py'))]
@@ -91,6 +106,17 @@ def main():
     execute('pin-release', {'U1_SUPPORT_SOURCE': str(out / 'pin-release.c')}, expected='e->pin_held')
     execute('failed-body', {'U1_SUPPORT_SOURCE': str(out / 'failed-body.c')}, expected='j.rc==EFS_ERR_IO&&g_dcache.e[0].dirty')
     execute('late-export', {'FOLD_TEST_WRITE_SOURCE': str(out / 'late-export.c')}, fold=True, expected='!replacements && !notes && !dirty_marks')
+    execute('old-legacy-bodyless', {'U1_SUPPORT_SOURCE': str(candidate), 'U1_LEGACY_SOURCE': str(audit_base),
+                                   'U1_AUDIT_CASE': 'legacy-acked'}, expected='!windows&&!e->snapshots')
+    execute('old-legacy-pin', {'U1_SUPPORT_SOURCE': str(candidate), 'U1_LEGACY_SOURCE': str(audit_base),
+                              'U1_AUDIT_CASE': 'legacy-noack'}, expected='e->pin_held')
+    execute('old-legacy-base', {'U1_SUPPORT_SOURCE': str(candidate), 'U1_LEGACY_SOURCE': str(audit_base),
+                               'U1_AUDIT_CASE': 'legacy-retained'}, expected='e->pin_held&&e->dirty&&e->base_gen==999')
+    execute('old-pipeline-error', {'U1_SUPPORT_SOURCE': str(candidate), 'U1_COMPLETE_SOURCE': str(audit_base)},
+            expected='dcache_flush_complete(&d->job,&d->copy,d->job.flush_len)==EFS_OK')
+    execute('bodyless-lookup', {'U1_SUPPORT_SOURCE': str(out / 'bodyless-lookup.c')}, expected='!windows&&!e->snapshots')
+    execute('dirty-is-ack', {'U1_SUPPORT_SOURCE': str(out / 'dirty-is-ack.c')},
+            expected='rc==((acknowledged==1||acknowledged==2)?EFS_OK:put_error)')
     if a.sanitizers:
         execute('asan-fixture', {'U1_SUPPORT_SOURCE': str(candidate), 'EFS_TEST_SANITIZE': '1'})
         execute('tsan-fixture', {'U1_SUPPORT_SOURCE': str(candidate), 'EFS_TEST_TSAN': '1'})

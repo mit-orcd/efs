@@ -82,8 +82,8 @@ static void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s) { (void)s;e->on
 static void dcache_set_dirty(struct dcache_ent *e,uint32_t s) { (void)s;e->dirty=e->on_dirty=1; }
 static void dcache_note_dirty_bytes(int64_t n) { dirty_bytes+=n; }
 static void dcache_pin_add(struct dcache_ent *e) { e->pin_held=1; }
-static void dcache_pin_release(struct dcache_ent *e) { e->pin_held=0; }
-static void dcache_snapshot_done_locked(struct dcache_ent *e) { if(e && e->snapshots)--e->snapshots; }
+static void dcache_pin_release(struct dcache_ent *e) { if(!e->snapshots)e->pin_held=0; }
+static void dcache_snapshot_done_locked(struct dcache_ent *e);
 static void dcache_snapshot_done(efs_ino_t ino,uint32_t ci) { dcache_snapshot_done_locked(dcache_find(0,ino,ci)); }
 static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int mode);
 
@@ -118,8 +118,10 @@ static int put_pool_run(struct chunk_put_job *jobs,uint32_t batch) {
 }
 '''
 # struct flush_pipe sits between its functions; assemble in source order
+source += function('dcache_snapshot_done_locked') + '\n'
 source += function('dcache_full_overwrite') + '\n' + function('dcache_fetch_merge_base') + '\n'
 source += function('dcache_steal_dirty_budgeted') + '\n' + function('dcache_flush_keep') + '\n'
+source += function('dcache_snapshot_committed_after') + '\n'
 source += function('dcache_retire_gone') + '\n'
 source += function('dcache_flush_slot_inner_budgeted') + '\n' + block('struct flush_pipe {') + '\n'
 source += function('dcache_flush_complete') + '\n'

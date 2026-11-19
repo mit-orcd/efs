@@ -4873,6 +4873,18 @@ static int dcache_snapshot_superseded(efs_ino_t ino, uint32_t ci, uint64_t seq)
     return newer;
 }
 
+/* A completed newer publication covers this older copy's accepted bytes.
+ * Merely having a newer dirty snapshot is insufficient to suppress an error. */
+static int dcache_snapshot_committed_after(efs_ino_t ino, uint32_t ci, uint64_t seq)
+{
+    uint32_t s = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+    int committed = seq && e && e->committed_object && e->committed_seq > seq;
+    pthread_mutex_unlock(dcache_mu(s));
+    return committed;
+}
+
 /* Evictor query: 1 if any dcache slot pins this ino. */
 int efs_dcache_ino_pinned(efs_ino_t ino)
 {
@@ -7272,6 +7284,9 @@ static int dcache_flush_complete(struct chunk_put_job *job, uint8_t **copy,
 {
     int rc = job->rc;
 
+    if (rc != EFS_OK && dcache_snapshot_committed_after(job->ino, job->ci,
+                                                       job->flush_seq))
+        rc = EFS_OK; /* a newer ACK, not a dirty body, superseded this failure */
     if (rc != EFS_OK && dcache_retire_gone(job->ino, job->ci, rc))
         rc = EFS_OK;
     else
@@ -7493,7 +7508,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 pthread_mutex_lock(io);
                 pthread_mutex_lock(mu);
                 if (retired) { /* K102: nothing left to re-dirty; walk on from the head */
-                    dcache_snapshot_done_locked(dcache_find(s, ino, ci));
+                    dcache_snapshot_done_locked(dcache_find_meta(s, ino, ci));
                     put_win_close(ino);
                     e = &g_dcache.e[s];
                     continue;
@@ -7528,6 +7543,8 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             span_of(ino, ci, slot_bg, nrange, roff, rlen, len, &doff, &dlen);
         int prc = dcache_put_now(ino, ci, copy, len, slot_bg, seq, doff,
                                  dlen, merge_have_obs ? &merge_obs : NULL);
+        if (prc != EFS_OK && dcache_snapshot_committed_after(ino, ci, seq))
+            prc = EFS_OK;
         int retired = prc != EFS_OK && dcache_retire_gone(ino, ci, prc);
         pthread_mutex_lock(io);
         pthread_mutex_lock(mu);
@@ -7535,7 +7552,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
          * next snapshot reads; either way the window is closed once we
          * hold the locks again. A failed PUT re-dirties under these
          * locks before any snapshot can run. */
-        dcache_snapshot_done_locked(dcache_find(s, ino, ci));
+        dcache_snapshot_done_locked(dcache_find_meta(s, ino, ci));
         put_win_close(ino);
         if (retired) { /* K102: the inode is gone; nothing to re-dirty */
             efs_buf_free(copy, len);
@@ -7599,25 +7616,17 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             e = e->next;
             continue;
         }
-        if (e->ino == ino && e->ci == ci && e->data && e->len >= len) {
+        if (e->ino == ino && e->ci == ci && e->data && e->len >= len &&
+            (!seq || e->snap_seq <= seq)) {
             /* Keep every snapshot for recovery until matching REPORT.
              * Concurrent dirty ranges remain overlaid on the image. */
             if (e->base_gen != EFS_CHUNK_BASE_UNCOND)
                 e->base_gen = slot_bg;
             dcache_install_image(e, copy, len, seq);
-        } else if (!full && !e->dirty && e->ino == ino && e->ci == ci) {
-            dcache_pin_release(e);
-            efs_buf_free(e->data, e->len);
-            e->data = NULL;
-            e->len = 0;
-            e->ino = 0;
-            e->ci = 0;
         }
-        /* Clean after a landed PUT: the dirty set holds the row until
-         * the REPORT; the slot's pin is not needed (see dcache_flush_keep).
-         * Unreported full bodies remain allocator-charged until ACK. */
-        if (e->ino == ino && e->ci == ci && !e->dirty)
-            dcache_pin_release(e);
+        /* A body-less node can be the newer acknowledged watermark. Keep
+         * its identity until normal bounded metadata reclamation. Unreported
+         * bodies keep their pin; snapshot_done releases only an ACKed owner. */
         efs_buf_free(copy, len);
         e = e->next;
     }

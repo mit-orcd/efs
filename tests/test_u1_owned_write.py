@@ -19,6 +19,8 @@ from sanitize_env import cflags, wrap
 root = Path(__file__).resolve().parents[1]
 source = Path(os.environ.get('U1_SUPPORT_SOURCE', root / 'src/client/write.c'))
 worker = Path(os.environ.get('U1_WORKER_SOURCE', source))
+legacy = Path(os.environ.get('U1_LEGACY_SOURCE', source))
+completion = Path(os.environ.get('U1_COMPLETE_SOURCE', source))
 w, v = source.read_text(), worker.read_text()
 
 
@@ -61,14 +63,14 @@ pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER, io=PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t g_dcache_pin_mu=PTHREAD_MUTEX_INITIALIZER;
 uint64_t pin_keys[2],pin_counts[2],*g_dcache_pin_keys=pin_keys,*g_dcache_pin_counts=pin_counts;
 uint64_t g_dcache_pin_mask=1,g_dcache_pin_count,g_dcache_seq;
-int windows,put_error,refuse_patch,alloc_failure,another_owner,puts;
+int windows,put_error,refuse_patch,alloc_failure,another_owner,legacy_ack_race,puts;
 uint64_t last_order;
 uint8_t sent[CS];
 uint32_t dcache_slot(efs_ino_t i,uint32_t c){assert(i==7&&c==0);return 0;}
 pthread_mutex_t *dcache_mu(uint32_t s){(void)s;return &mu;}
 pthread_mutex_t *dcache_io_mu(uint32_t s){(void)s;return &io;}
-struct dcache_ent *dcache_find(uint32_t s,efs_ino_t i,uint32_t c){(void)s;return g_dcache.e[0].ino==i&&g_dcache.e[0].ci==c?&g_dcache.e[0]:NULL;}
-struct dcache_ent *dcache_find_meta(uint32_t s,efs_ino_t i,uint32_t c){return dcache_find(s,i,c);}
+struct dcache_ent *dcache_find(uint32_t s,efs_ino_t i,uint32_t c){(void)s;return g_dcache.e[0].data&&g_dcache.e[0].ino==i&&g_dcache.e[0].ci==c?&g_dcache.e[0]:NULL;}
+struct dcache_ent *dcache_find_meta(uint32_t s,efs_ino_t i,uint32_t c){(void)s;return g_dcache.e[0].ino==i&&g_dcache.e[0].ci==c?&g_dcache.e[0]:NULL;}
 void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s){(void)s;e->on_dirty=0;}
 void dcache_set_dirty(struct dcache_ent *e,uint32_t s){(void)s;e->dirty=1;}
 void dcache_note_dirty_bytes(int64_t n){(void)n;}
@@ -76,17 +78,19 @@ void put_win_open(efs_ino_t i){assert(i==7);windows++;}
 void put_win_close(efs_ino_t i){assert(i==7&&windows>0);windows--;}
 void *efs_buf_alloc(uint32_t n){return alloc_failure?NULL:malloc(n);}
 void efs_buf_free(void *p,uint32_t n){(void)n;free(p);}
-int dcache_fetch_merge_base(efs_ino_t i,uint32_t c,uint8_t *b,uint32_t n,struct efs_chunk_entry *o,int *h){(void)i;(void)c;(void)b;(void)n;(void)o;(void)h;assert(0);return EFS_ERR_IO;}
+int dcache_fetch_merge_base(efs_ino_t i,uint32_t c,uint8_t *b,uint32_t n,struct efs_chunk_entry *o,int *h){(void)i;(void)c;memset(b,'A',n);memset(o,0,sizeof(*o));o->generation=7;*h=1;return EFS_OK;}
+void dcache_ensure(void){}
+void dcache_pin_add(struct dcache_ent *e){if(!e->pin_held){e->pin_held=1;pin_keys[1]=7;pin_counts[1]=1;g_dcache_pin_count=1;}}
 void span_of(efs_ino_t i,uint32_t c,uint64_t g,uint8_t nr,const uint32_t *o,const uint32_t *n,uint32_t cs,uint32_t *off,uint32_t *len){(void)i;(void)c;(void)g;(void)nr;(void)o;(void)n;(void)cs;*off=*len=0;}
 int dcache_retire_gone(efs_ino_t i,uint32_t c,int rc){(void)i;(void)c;(void)rc;return 0;}
 uint32_t data_chunk_size(void){return CS;}
 ''' + '\n'.join(fn(w, name) for name in (
     'u1_fault_hold', 'u1_fault_patch_refused', 'dcache_seq_next', 'dcache_full_overwrite', 'dcache_pin_release',
-    'dcache_snapshot_done_locked', 'dcache_snapshot_done', 'dcache_snapshot_superseded',
+    'dcache_snapshot_done_locked', 'dcache_snapshot_done', 'dcache_snapshot_superseded', 'dcache_snapshot_committed_after',
     'dcache_install_image', 'dcache_steal_dirty_budgeted')) + r'''
 int dcache_steal_dirty(efs_ino_t i,uint32_t c,uint8_t **b,uint32_t *n,uint64_t *g,uint64_t *q,uint32_t *o,uint32_t *l,struct efs_chunk_entry *obs,int *h)
 {return dcache_steal_dirty_budgeted(i,c,b,n,g,q,o,l,obs,h);}
-''' + fn(w, 'dcache_flush_keep') + '\n' + fn(w, 'dcache_flush_complete') + r'''
+''' + fn(w, 'dcache_flush_keep') + '\n' + fn(completion.read_text(), 'dcache_flush_complete') + r'''
 struct chunk_put_job other;
 uint8_t *other_copy;
 int dcache_try_patch_run(efs_ino_t i,uint64_t off,uint32_t n,const uint8_t *p){
@@ -99,7 +103,16 @@ int dcache_try_patch_run(efs_ino_t i,uint64_t off,uint32_t n,const uint8_t *p){
 }
 int dcache_put_now(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n,uint64_t bg,uint64_t q,uint32_t off,uint32_t len,const struct efs_chunk_entry *obs){
  (void)bg;(void)off;(void)len;(void)obs;assert(i==7&&!c&&n==CS);
- last_order=q;puts++;memcpy(sent,p,n);if(put_error)return put_error;
+ last_order=q;puts++;memcpy(sent,p,n);
+ if(legacy_ack_race){struct dcache_ent *e=&g_dcache.e[0];pthread_mutex_lock(&mu);
+  e->snap_seq=++g_dcache_seq;e->object_seq=e->snap_seq;e->img_seq=e->snap_seq;
+  e->object_gen=100+e->snap_seq;e->base_gen=999;
+  if(legacy_ack_race!=3){e->committed_seq=e->object_seq;e->committed_object=e->object_gen;}
+  dcache_pin_release(e);
+  if(legacy_ack_race==1){free(e->data);e->data=NULL;e->len=0;e->have_base=0;}
+  else {memset(e->data,'C',e->len);e->dirty=1;}
+  pthread_mutex_unlock(&mu);return put_error;}
+ if(put_error)return put_error;
  if(!dcache_snapshot_superseded(i,c,q)){struct dcache_ent *e=&g_dcache.e[0];e->object_seq=q;e->object_gen=100+q;}
  return EFS_OK;
 }
@@ -119,13 +132,13 @@ int efs_client_put_fragments_parallel(efs_ino_t i,uint32_t c,efs_node_id_t *n,co
 int dcache_store(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n){(void)i;(void)c;(void)p;(void)n;return -1;}
 void frag_ptrs(uint8_t *b,uint32_t n,uint8_t **p){for(int i=0;i<3;i++)p[i]=b+i*n;}
 int assemble_write_chunk(efs_ino_t i,uint64_t old,uint64_t off,const char *p,uint64_t start,uint64_t lo,uint64_t hi,uint32_t n,uint8_t *out,int *z){(void)i;(void)old;(void)off;(void)p;(void)start;(void)lo;(void)hi;(void)n;(void)out;(void)z;return EFS_ERR_IO;}
-''' + fn(v, 'chunk_put_worker') + r'''
+''' + fn(v, 'chunk_put_worker') + '\n' + fn(w, 'dcache_chain_has') + '\n' + fn(legacy.read_text(), 'dcache_flush_slot_inner_budgeted') + r'''
 static void reset(void){
  free(g_dcache.e[0].data);memset(&g_dcache,0,sizeof(g_dcache));
  g_dcache.e[0]=(struct dcache_ent){.ino=7,.data=malloc(CS),.len=CS,.dirty=1,.have_base=1,.base_gen=EFS_CHUNK_BASE_UNCOND,.pin_held=1};
  assert(g_dcache.e[0].data);memset(g_dcache.e[0].data,'A',CS);
  memset(pin_keys,0,sizeof(pin_keys));memset(pin_counts,0,sizeof(pin_counts));pin_keys[1]=7;pin_counts[1]=1;g_dcache_pin_count=1;
- windows=put_error=refuse_patch=alloc_failure=another_owner=puts=0;last_order=0;
+ windows=put_error=refuse_patch=alloc_failure=another_owner=legacy_ack_race=puts=0;last_order=0;
 }
 static void exact(const uint8_t *b,uint8_t ch){assert(b);for(unsigned i=0;i<CS;i++)assert(b[i]==ch);}
 struct delayed_copy {struct chunk_put_job job;uint8_t *copy;pthread_mutex_t lock;pthread_cond_t cv;int started,release;};
@@ -136,7 +149,21 @@ static void *complete_late(void *arg){
  d->job.rc=dcache_put_now(7,0,d->copy,d->job.flush_len,d->job.flush_base_gen,d->job.flush_seq,0,0,NULL);
  assert(dcache_flush_complete(&d->job,&d->copy,d->job.flush_len)==EFS_OK);return NULL;
 }
+static void legacy_tests(int acknowledged){
+ for(int full=0;full<2;full++)for(int failed=acknowledged==3?1:0;failed<2;failed++){
+  reset();if(!full){g_dcache.e[0].base_gen=7;g_dcache.e[0].nrange=1;g_dcache.e[0].roff[0]=0;g_dcache.e[0].rlen[0]=16;}
+  legacy_ack_race=acknowledged;put_error=failed?EFS_ERR_IO:EFS_OK;
+  int rc=dcache_flush_slot_inner_budgeted(0,7,1);struct dcache_ent *e=&g_dcache.e[0];
+  assert(!windows&&!e->snapshots);assert(e->ino==7);
+  assert(rc==((acknowledged==1||acknowledged==2)?EFS_OK:put_error));
+  if(acknowledged==1){assert(!e->pin_held&&!e->data&&e->base_gen==999&&e->committed_seq==e->object_seq);}
+  else if(acknowledged){assert(e->pin_held&&e->dirty&&e->base_gen==999);exact(e->data,'C');}
+  else {assert(e->pin_held);exact(e->data,'A');assert(e->dirty==failed);}
+ }
+}
 int main(void){
+ const char *audit=getenv("U1_AUDIT_CASE");
+ if(audit){legacy_tests(!strcmp(audit,"legacy-acked")?1:!strcmp(audit,"legacy-retained")?2:!strcmp(audit,"legacy-dirty-only")?3:0);free(g_dcache.e[0].data);puts("U1 legacy audit PASS");return 0;}
  char dir[]="/tmp/efs-u1-gate-XXXXXX";assert(mkdtemp(dir));
  char control[256],fifo[256],ready[288];
  snprintf(control,sizeof(control),"%s/control",dir);snprintf(fifo,sizeof(fifo),"%s/release",dir);snprintf(ready,sizeof(ready),"%s.ready",fifo);
@@ -176,6 +203,7 @@ int main(void){
   /* A newer REPORT ACK cannot evict the watermark while old is held. */
   struct dcache_ent *e=&g_dcache.e[0];pthread_mutex_lock(&mu);e->committed_object=e->object_gen;e->committed_seq=e->object_seq;
   dcache_pin_release(e);assert(e->pin_held);pthread_mutex_unlock(&mu);assert(dcache_snapshot_superseded(7,0,old.flush_seq));
+  put_error=zero?EFS_ERR_IO:EFS_OK; /* late failure after newer ACK is obsolete */
   pthread_mutex_lock(&delayed.lock);delayed.release=1;pthread_cond_broadcast(&delayed.cv);pthread_mutex_unlock(&delayed.lock);
   assert(!pthread_join(late,NULL));pthread_mutex_destroy(&delayed.lock);pthread_cond_destroy(&delayed.cv);
   assert(!delayed.copy&&!windows&&!e->snapshots&&!e->pin_held);exact(e->data,zero?0:'B');
@@ -190,6 +218,7 @@ int main(void){
  alloc_failure=0;chunk_put_worker(&j);assert(j.rc==EFS_OK&&!windows&&last_order);exact(g_dcache.e[0].data,'B');
  reset();another_owner=1;chunk_put_worker(&j);assert(j.rc==EFS_OK&&j.deferred&&windows==1&&!puts);
  other.rc=EFS_ERR_IO;assert(dcache_flush_complete(&other,&other_copy,other.flush_len)==EFS_ERR_IO);assert(!windows&&g_dcache.e[0].dirty);exact(g_dcache.e[0].data,'B');
+ legacy_tests(0);legacy_tests(1);legacy_tests(2);legacy_tests(3);
  free(g_dcache.e[0].data);g_dcache.e[0].data=NULL;free(p);
  puts("U1 owned worker: order, zero bytes, ACK lifetime, allocation/PUT failure and retry PASS");return 0;
 }
@@ -210,6 +239,9 @@ def run(out):
         'head': subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip(),
         'worker_source': str(worker), 'worker_sha256': hashlib.sha256(worker.read_bytes()).hexdigest(),
         'support_source': str(source), 'support_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
+        'legacy_source_sha256': hashlib.sha256(legacy.read_bytes()).hexdigest(),
+        'completion_source_sha256': hashlib.sha256(completion.read_bytes()).hexdigest(),
+        'audit_case': os.environ.get('U1_AUDIT_CASE'),
         'worker_function_sha256': hashlib.sha256(fn(v, 'chunk_put_worker').encode()).hexdigest(),
         'driver_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         'commands': commands}, indent=2) + '\n')
