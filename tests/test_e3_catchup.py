@@ -131,9 +131,14 @@ class Load:
 def read_check(m, name):
     """None if exact; else the errno, 'mismatch'."""
     try:
-        return None if (m.path / name).read_bytes() == k.payload(name, sz(name)) else 'mismatch'
+        got = (m.path / name).read_bytes()
     except OSError as e:
         return e.errno
+    want = k.payload(name, sz(name))
+    if got == want:
+        return None
+    off = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
+    return f'mismatch len={len(got)} want={len(want)} first_diff={off} got_zero={got[off:off + 16] == bytes(len(got[off:off + 16]))}'
 
 
 def verify(m, names, what):
@@ -198,7 +203,8 @@ def round_(r, victim, sig, label):
 
         def at_target():
             s = rs(victim)
-            return s and all(g in s and s[g]['applied'] >= target[g] for g in target if victim in HOSTS[g]) and s
+            # a member that hosts no group (node 5 from five members) has nothing to apply: it must answer
+            return s is not None and all(g in s and s[g]['applied'] >= target[g] for g in target if victim in HOSTS[g])
         try:
             wait_until(f'round {r}: member {victim} applied index reaches {target}', at_target, CATCHUP_S)
         finally:
