@@ -474,6 +474,7 @@
     "scripts/evidence/throughput-decay/test_stage_a_scope.py": 8,
     "scripts/evidence/throughput-decay/trace_windows.py": 4,
     "scripts/evidence/u2/portable_units.py": 1,
+    "scripts/evidence/u2/real_close.py": 2,
     "scripts/evidence/u2/real_mutants.py": 2,
     "scripts/evidence/u2/run_close.py": 1,
     "scripts/evidence/u2/run_guards.py": 4,
@@ -2283,7 +2284,8 @@
     "scripts/evidence/throughput-decay/summarize_xfs.py": "bbb3b893b59b4530bb0f4226ad1a8dbcf0637dfd0780906c4de6271e3bfb9992",
     "scripts/evidence/throughput-decay/test_stage_a_scope.py": "4f17fd168880c38edff9d3799ca161b9369bd78ee808c67eed62a0901e135aee",
     "scripts/evidence/throughput-decay/trace_windows.py": "c9664bf1ee75c5c2f1e6defa3b68cecd5d3103a47863bcbe9a35d430a62b1d26",
-    "scripts/evidence/u2/portable_units.py": "b000bf3652edf2cc8817f1c15a196a7b8dfa5f4c8e9108d9d79a25637152ccc5",
+    "scripts/evidence/u2/portable_units.py": "b6cfae65e0a71fde27c6e5fe5f99cd9aff24f554c4edfc0e49de5d82384316ab",
+    "scripts/evidence/u2/real_close.py": "dab89ae81c4de8e05bbb0a6faf937cfd94a27a2db485b444733fb93b6e361864",
     "scripts/evidence/u2/real_mutants.py": "8c0f7d29f0c9835192e4e0f6e5d9995c769a3593e0e66f04167d7d3751cfa5fe",
     "scripts/evidence/u2/run_close.py": "3105089f927b1aec52e8380a4a9656f110b3791cc92f60a4b794bccae21556ce",
     "scripts/evidence/u2/run_guards.py": "374a4af80626a73f81c7ece28c672a7ca46e4bbdceee9954ca61b638bb2bfb3a",
@@ -3593,5 +3595,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "5f24243288964771180a88b45a7910e527fba60f"
+  "source_commit": "a8423316585a5b2ab4060c9baad3c0d0a7cab60d"
 }

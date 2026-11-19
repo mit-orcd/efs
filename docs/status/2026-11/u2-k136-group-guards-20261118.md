@@ -280,3 +280,31 @@ mutant runs, 17 unique mutation policies across 19 kills. The final graph is
 21,042 nodes/89,079 edges; earlier coverage warnings remain. Final evidence
 and graph commits change no tested source bytes. No Linux/full Make/live/
 product sanitizer qualification is added by these local results.
+
+### November 19 real close regression
+
+[real_close.py](../../../scripts/evidence/u2/real_close.py) now links the exact
+original host close case/helper and the candidate case/helper to the actual
+current metadata, KV, session, lock, transaction and append implementations.
+Only the host container and waiter notification are fixtures. This restores
+the original host body against current libraries; it is not a full baseline
+daemon build. The original body fails the audited KV assertion at foreign
+shard 868, kind 5, while draining a real OPEN append reservation. Compilation
+succeeded and the process aborted at that intended assertion.
+
+The candidate passes with 20 audited own-group accesses and identical
+own-group key/value bytes in two stores: 2,049 foreign rows present versus
+absent. Real lease close succeeds; the reserved epoch-zero/index-41 CLOSE_STEP
+identity is retained and the OPEN reservation remains for deferred cleanup.
+No lease, append drain, lock, transaction, reclaim or metadata function is
+stubbed. This adds a real implementation regression for an existing mutation
+policy, not another unique mutant policy or proof of asynchronous execution.
+
+Raw evidence is retained in external `evidence/real-close-20261119-attempt1`.
+Candidate fixture binary SHA256:
+`345625143e149347bfe2d2d33d319372f7d206defcc14c684dda9d38198418f4`.
+The portable linker now accepts an external `--program` with exactly one
+existing test budget; it hashes that fixture and keeps unchanged defaults.
+Two fresh bounded intel2 inventories on November 19 again failed before
+remote execution with `Network is unreachable`. Linux/full Make/live/product
+sanitizer checks remain NOTRUN. No source transfer or host gate was created.

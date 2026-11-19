@@ -10,7 +10,9 @@ p=argparse.ArgumentParser();p.add_argument('output',type=Path)
 p.add_argument('--test',action='append',choices=('test_meta_apply','test_session','test_txn'))
 p.add_argument('--rows',type=Path);p.add_argument('--txn',type=Path)
 p.add_argument('--case',action='append')
+p.add_argument('--program',type=Path,help='external C fixture; requires exactly one --test budget')
 a=p.parse_args();out=a.output.resolve()
+if a.program and (not a.test or len(a.test)!=1):p.error('--program requires exactly one --test')
 if out.is_relative_to(root):raise SystemExit('evidence must be outside Git')
 out.mkdir(parents=True,exist_ok=False)
 common=['common','telemetry','metrics','checksum','settings','publication','publication_ack','membership',
@@ -25,7 +27,7 @@ budget={'test_meta_apply':5,'test_session':30,'test_txn':30}
 flags=['-O1','-g','-std=c99','-D_GNU_SOURCE','-DBLAKE3_USE_NEON=0','-I'+str(root/'include'),
  '-I'+str(root/'src/common'),'-I'+str(root/'src/meta/meta_apply'),'-I'+str(root/'deps/blake3'),'-pthread','-Wl,-dead_strip']
 tracked=subprocess.check_output(['git','ls-files','src','include','tests','Makefile'],cwd=root,text=True).splitlines()
-inputs=sorted(set([root/x for x in tracked]+sources))
+inputs=sorted(set([root/x for x in tracked]+sources+([a.program.resolve()] if a.program else [])))
 hashes={str(x):hashlib.sha256(x.read_bytes()).hexdigest() for x in inputs if x.is_file()}
 (out/'source-hashes.json').write_text(json.dumps(hashes,indent=2))
 (out/'source-id.txt').write_text(subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True))
@@ -33,7 +35,7 @@ hashes={str(x):hashlib.sha256(x.read_bytes()).hexdigest() for x in inputs if x.i
 failed=False
 for test in a.test or ['test_meta_apply','test_session','test_txn']:
  binary=out/test
- cmd=shlex.split(os.environ.get('CC','cc'))+flags+[str(root/'tests'/(test+'.c'))]+[str(x) for x in sources]+['-o',str(binary)]
+ cmd=shlex.split(os.environ.get('CC','cc'))+flags+[str(a.program.resolve() if a.program else root/'tests'/(test+'.c'))]+[str(x) for x in sources]+['-o',str(binary)]
  print('COMPILE',test,flush=True);start=time.monotonic();p=subprocess.run(cmd,text=True,capture_output=True)
  (out/(test+'-compile.json')).write_text(json.dumps({'command':cmd,'exit':p.returncode,'stdout':p.stdout,'stderr':p.stderr,'elapsed':time.monotonic()-start},indent=2))
  changed=[name for name,value in hashes.items() if hashlib.sha256(Path(name).read_bytes()).hexdigest()!=value]
