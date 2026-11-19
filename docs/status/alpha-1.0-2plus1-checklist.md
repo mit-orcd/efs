@@ -260,14 +260,15 @@ Historical October 22 legend (retained):
 | K134 | A writer is starved beside a continuous utimens loop on its file | client, metadata / fairness between a publication and a metadata transaction | OPEN | no | [K134](k/K134.md) |
 | K135 | A refused full-chunk PUT leaves its cache entry clean, never retried | client, data safety / write-back cache | FIXED | yes | [K135](k/K135.md) |
 | K136 | An apply reads the other Raft group: members diverge at one index | server, metadata / replicated state machine determinism | OPEN | yes | [K136](k/K136.md) |
-| K137 | Two mounts appending to shared files stall and fail with EIO | client, metadata / append reservation between two sessions | OPEN | yes | [K137](k/K137.md) |
+| K137 | Two mounts appending to shared files stall and fail with EIO | client, metadata / append reservation between two sessions | FIXED | yes | [K137](k/K137.md) |
 | K138 | Unlink or rmdir racing the start of a directory split returns EIO once | server, metadata / directory split | OPEN | no | [K138](k/K138.md) |
 | K139 | A member deletes a fragment for any well-formed ticket from any peer | server, storage / trust of orphan delete requests | OPEN | no | [K139](k/K139.md) |
 | K140 | K133 stream certificate files are never removed | server, storage / metadata files of the stream floor | FIXED | no | [K140](k/K140.md) |
 | K141 | TSan lane cannot build test_apply_ring on amd: metrics.c unused result | tests, sanitizer lane build / compiler warning | CLOSED | no | [K141](k/K141.md) |
-| K142 | Appenders waiting on a shared file are served in no order | client and server, append fairness / shared-file appends | OPEN | no | [K142](k/K142.md) |
+| K142 | Appenders waiting on a shared file are served in no order | client and server, append fairness / shared-file appends | FIXED | no | [K142](k/K142.md) |
+| K143 | Ordered appends hand a shared file over after one or two records | client, append throughput / shared-file appends under the K142 queue | OPEN | no | [K143](k/K143.md) |
 
-Current counts: 54 FIXED / 21 VERIFIED / 40 VERIFY / 4 CLOSED / 4 DECIDED / 19 OPEN (142 rows).
+Current counts: 56 FIXED / 21 VERIFIED / 40 VERIFY / 4 CLOSED / 4 DECIDED / 18 OPEN (143 rows).
 <!-- K-REGISTER:END -->
 
 
