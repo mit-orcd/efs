@@ -110,6 +110,16 @@ Within the noise of the host (load 6 to 14); the queue is one counter test per a
 
 All runs exit 0; every verdict is in `results.tsv` of the artifacts directory. Gates on the branch: `test_k137_foreign_hold.py` PASS (+12 Raft entries in 6 s of waiting, one acknowledged abandon per waiter), `test_k142_ordered_wait.py` PASS (10.6 s), shared driver 2x12x12 5 of 5 PASS (longest 1.0 to 1.4 s, records 4406 to 4701), 3x4x4 5 of 5 PASS (longest 1.1 to 1.2 s, records 1483 to 1572). Mutants (`~/efs-artifacts/k142-20261119/mutants.out`): `new-writes-bypass`, `no-queue`, `head-is-newest`, `lease-never-expires`, `join-moves-entry`, `holder-refused`: all KILLED (the first version of the ordered-wait test let `new-writes-bypass` survive; the pause fault was added for it).
 
+### Round 2 (review fixes, branch head after `9610c5bdf`), node9900 and fstor007
+
+Raw output in `~/efs-artifacts/k142-20261119/round2/` (`results.tsv`, `mutants.out`, `test.log`, `san-*.log`). All exit 0, host load 0.4 to 9.4.
+
+- 16x2x1, 300 s: PASS, 0 of 32 failed, 7168 records, per-thread 159/350, longest call 2.9 s (uptime 9.40, 4.02, 4.91).
+- 8x4x2, 60 s: PASS, 3579 records, 29/314, longest 2.6 s.
+- `test_k142_ordered_wait.py` 2 of 2 PASS (10 s, 12 s), `test_append_queue` PASS, `test_k137_foreign_hold.py` 2 of 2 PASS, 2x12x12 2 of 2 PASS (longest 1.1 to 1.3 s), 3x4x4 2 of 2 PASS (1.1 s).
+- Mutants (fstor007, nine plus `holder-refused`): all KILLED, each with the assertion that killed it in `mutants.out`.
+- fstor007: `make all`, `make efsd`, `make test` (`test=0`), `test_make_test_recipe`, `gen_settings --check`, tsan (68 run, 0 failed) and asan (82 run, 0 failed) PASS.
+
 ### Not verified / limits
 
 - While a queue exists a holder does the authority check, admission, capture and cursor read twice per write (once in the gate, once in the reserve); left as is, it costs only while someone waits.
