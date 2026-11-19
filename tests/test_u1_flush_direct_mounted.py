@@ -58,6 +58,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--work', type=Path, required=True, help='fresh owned /tmp/efs-U1-* tree')
     ap.add_argument('--out', type=Path, required=True, help='fresh external evidence directory')
+    ap.add_argument('--build-root', type=Path, default=ROOT, help='exact built product tree (also selects baseline binaries)')
     ap.add_argument('--zero', action='store_true')
     ap.add_argument('--restart', action='store_true')
     a = ap.parse_args()
@@ -71,11 +72,14 @@ def main():
         ap.error('--out must be external to Git and the fixture')
     work.mkdir(exist_ok=False)
     out.mkdir(parents=True, exist_ok=False)
-    identity = {'source': subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip(),
-                'status': subprocess.check_output(['git', '-C', str(ROOT), 'status', '--porcelain'], text=True),
+    build = a.build_root.resolve()
+    k.EFSD, k.FUSE, k.MGMT = build / 'tests/faults/efsd', build / 'efs-fuse', build / 'efs-mgmt'
+    identity = {'source': subprocess.check_output(['git', '-C', str(build), 'rev-parse', 'HEAD'], text=True).strip(),
+                'build_root': str(build), 'fixture_root': str(ROOT),
+                'status': subprocess.check_output(['git', '-C', str(build), 'status', '--porcelain'], text=True),
                 'argv': sys.argv, 'work': str(work), 'zero': a.zero, 'restart': a.restart,
                 'binaries': {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in (k.EFSD, k.FUSE, k.MGMT)},
-                'write_sha256': hashlib.sha256((ROOT / 'src/client/write.c').read_bytes()).hexdigest(),
+                'write_sha256': hashlib.sha256((build / 'src/client/write.c').read_bytes()).hexdigest(),
                 'driver_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     (out / 'identity.json').write_text(json.dumps(identity, indent=2) + '\n')
     env = {n: v for n, v in os.environ.items() if not n.startswith('EFS_FAULT_')}
