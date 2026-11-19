@@ -37,7 +37,7 @@ int main(void){struct efs_kv*kv=efs_kv_mem_create();assert(kv);seed(kv,42);
  struct efs_meta_row row;assert(!efs_meta_apply_get_inode(kv,42,&row));row.generation=2;
  uint8_t k[EFS_KV_KEY_MAX];uint32_t kn=0;assert(!efs_kv_key_inode(efs_kv_inode_shard(42),42,k,&kn));assert(!efs_kv_put(kv,k,kn,(uint8_t*)&row,sizeof(row)));
  kv=restart(kv);assert(hold(kv,5,0,1,2)==EFS_ERR_STALE);ownership(kv,2,0);
- for(uint64_t seq=6;seq<=16;seq++)assert(!hold(kv,seq,0,1,2));ownership(kv,2,1);
+ for(uint64_t seq=6;seq<=16;seq++){assert(!hold(kv,seq,0,1,2));}ownership(kv,2,1);
  assert(hold(kv,17,0,0,2)==EFS_ERR_BUSY);ownership(kv,2,1);close_marker(kv,4);
  assert(!hold(kv,17,16,0,2));assert(!hold(kv,6,0,1,2));ownership(kv,2,0);close_marker(kv,17);
  assert(!efs_kv_mem_fail_next_batch(kv));assert(hold(kv,18,16,1,2)==EFS_ERR_IO);ownership(kv,2,0);

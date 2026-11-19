@@ -32,7 +32,7 @@ code=r'''
 #define INO_VAL EFS_META_INO_BYTES
 #define LANE_VAL EFS_META_LANE_BYTES
 static int admission,receipt_intent,blocked,total_prepares,staged_count,fail_at,check_guard=1,commits,aborts,hold_resolve,committed_pending;
-int efs_session_accept(struct efs_kv*kv,uint32_t shard,const uint8_t*u,uint32_t epoch){(void)kv;(void)shard;assert(u[0]==1&&epoch==1);return admission;}
+int efs_session_accept(struct efs_kv*kv,uint32_t shard,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t epoch){(void)kv;(void)shard;assert(u[0]==1&&epoch==1);return admission;}
 int efs_txn_key_exclusive(struct efs_kv*kv,const uint8_t*k,uint32_t n){(void)kv;(void)n;return blocked||(receipt_intent&&k[2]==EFS_KV_KIND_OPID)?EFS_ERR_BUSY:EFS_OK;}
 int efs_txn_key_busy(struct efs_kv*kv,const uint8_t*k,uint32_t n){return efs_txn_key_exclusive(kv,k,n);}
 '''+ls+bytes_code+fn(rows,'void pack_inode(')+fn(rows,'int unpack_inode(')+fn(rows,'void pack_lane(')+fn(rows,'int unpack_lane(')+fn(rows,'int lane_adopt(')+r'''

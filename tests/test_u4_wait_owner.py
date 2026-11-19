@@ -39,7 +39,7 @@ int main(void){struct efs_client_wait_request r={0};struct transport t={0};asser
  /* Never-sent cancellation can retire locally, with no transport call. */
  assert(!begin(&r));slot=r.slot;assert(efs_client_wait_cancel(&r,NULL,NULL)==EFS_ERR_AGAIN&&r.complete&&!g_client.opid_inflight[slot]);assert(!efs_client_wait_reset(&r));
  struct efs_client_wait_request owners[EFS_OPID_INFLIGHT+1]={0};for(unsigned i=0;i<EFS_OPID_INFLIGHT;i++)assert(!begin(&owners[i]));assert(begin(&owners[EFS_OPID_INFLIGHT])==EFS_ERR_BUSY&&!owners[EFS_OPID_INFLIGHT].active);
- for(unsigned i=0;i<EFS_OPID_INFLIGHT;i++)assert(efs_client_wait_cancel(&owners[i],NULL,NULL)==EFS_ERR_AGAIN);assert(!begin(&owners[EFS_OPID_INFLIGHT]));assert(efs_client_wait_cancel(&owners[EFS_OPID_INFLIGHT],NULL,NULL)==EFS_ERR_AGAIN);
+ for(unsigned i=0;i<EFS_OPID_INFLIGHT;i++){assert(efs_client_wait_cancel(&owners[i],NULL,NULL)==EFS_ERR_AGAIN);}assert(!begin(&owners[EFS_OPID_INFLIGHT]));assert(efs_client_wait_cancel(&owners[EFS_OPID_INFLIGHT],NULL,NULL)==EFS_ERR_AGAIN);
  assert(efs_client_wait_begin(&r,1,42,0,EFS_FLOCK_EX|EFS_FLOCK_WAIT,500,0,UINT64_MAX)==EFS_ERR_INVAL);
  puts("WAIT owner: immutable identity/FileID/body, bounded admission, sticky cancellation, deadline/unknown ACK retention, exact proof retirement and no compensating unlock PASS");}
 '''
