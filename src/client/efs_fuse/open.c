@@ -771,14 +771,16 @@ int efs_open_append_burst_note(efs_ino_t ino, uint64_t now)
     pthread_mutex_lock(&g_open_mu);
     struct efs_open_ref *r = open_ref_find(ino);
     if (r) {
-        if (!r->append_burst_ms)
-            r->append_burst_ms = now;
+        /* K143: the age clock starts at the first successful reserve of a
+         * burst (efs_open_append_burst_begin), not here: a mount queued behind
+         * others for the file would spend its second waiting. */
         if (!r->append_publishing &&
-            (r->append_burst >= 32 || now - r->append_burst_ms >= 1000)) {
+            (r->append_burst >= 32 ||
+             (r->append_burst_ms && now - r->append_burst_ms >= 1000))) {
             publish = 1;
             r->append_publishing = 1;
             r->append_burst = 0;
-            r->append_burst_ms = now;
+            r->append_burst_ms = 0;
         }
         r->append_burst++;
         r->append_last_ms = now;
@@ -787,6 +789,16 @@ int efs_open_append_burst_note(efs_ino_t ino, uint64_t now)
     }
     pthread_mutex_unlock(&g_open_mu);
     return publish;
+}
+
+/* The mount holds the file: its first reserve of a burst has succeeded. */
+void efs_open_append_burst_begin(efs_ino_t ino, uint64_t now)
+{
+    pthread_mutex_lock(&g_open_mu);
+    struct efs_open_ref *r = open_ref_find(ino);
+    if (r && !r->append_burst_ms)
+        r->append_burst_ms = now;
+    pthread_mutex_unlock(&g_open_mu);
 }
 
 void efs_open_append_write_begin(efs_ino_t ino)
@@ -909,7 +921,7 @@ void efs_open_append_burst_published(efs_ino_t ino, int rc, uint64_t done_ms)
             /* Age measures unpublished ownership, not time spent completing
              * the previous publication. A slow REPORT must not consume the
              * next burst's entire age budget before its first write. */
-            r->append_burst_ms=done_ms;
+            r->append_burst_ms = 0;
             r->append_handoff_ms = done_ms + 100;
         } else {
             /* The next write has not been accepted. Retry the outstanding
