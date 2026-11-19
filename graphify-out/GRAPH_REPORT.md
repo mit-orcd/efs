@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `e348dec0f6e09b50b4eaa31446045ebdc7b2da47`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 21,034 nodes, 89,028 directed typed edges, 693 communities.
+Source base: `9d461b2efcf26980da1653b42e3498e4922beed0`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 21,038 nodes, 89,048 directed typed edges, 685 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -20,23 +20,23 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 - `affects`: 8
 - `answered_by`: 16
-- `calls`: 30338
+- `calls`: 30349
 - `case_of`: 120
-- `contains`: 30897
+- `contains`: 30904
 - `contract`: 47
 - `defines`: 2145
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 184
 - `implemented_by`: 143
-- `imports`: 9504
+- `imports`: 9505
 - `imports_from`: 1210
 - `indirect_call`: 820
 - `inherits`: 18
 - `invokes`: 2
 - `mentions_symbol`: 5799
 - `method`: 711
-- `rationale_for`: 1666
+- `rationale_for`: 1667
 - `references`: 2305
 - `references_path`: 1480
 - `regression_for`: 8
@@ -51,7 +51,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Limits
 
 Health warning: 34 self-call edges retained. These can be recursion or ambiguous callback resolution; inspect source before interpreting them.
-Unresolved edges omitted: {'calls': 2337}. These are extraction gaps, not absent dependencies.
+Unresolved edges omitted: {'calls': 2339}. These are extraction gaps, not absent dependencies.
 Literal mentions and reviewed exercises links are not calls or runtime coverage. AST edges retain their confidence labels.
 Component nodes come from the source layout and scripts/tests_for.py's answer over the test catalogue (tests/budgets.tsv): tested_by is a catalogue route, not measured coverage; a route inherited from the parent tag is INFERRED with evidence_method inherited:<parent>.
 No automatic lock ownership, shared-state access, persistence-order, happens-before, or exhaustive build-variant analysis.
