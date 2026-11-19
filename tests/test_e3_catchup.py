@@ -75,8 +75,10 @@ def wait_until(what, fn, timeout):
 
 def form():
     c.start(1, quota='8G')
-    c.wait_log(1, r'raft-host: up')
-    for n, via in ((2, 1), (3, 1), (4, 2), (5, 3)):
+    for n in (2, 3):   # formation needs three members started together
+        c.start(n, join=1, quota='8G')
+    c.wait_voters((1, 2, 3), lambda i, v: k.voters_ok(c.node_id(i), v, 3), timeout=90)
+    for n, via in ((4, 2), (5, 3)):
         if n > N:
             break
         c.start(n, join=via, quota='8G')
