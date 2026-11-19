@@ -2250,6 +2250,66 @@ static int opid_try_begin(struct efs_opid_req *q)
     return slot;
 }
 
+/* This owner uses the same admission/ACK lifetime as retained lease edges.
+ * The transport callback is deliberately separate from the old stateless WAIT
+ * wire; wiring FUSE must retain this object through close and drain. */
+int efs_client_wait_begin(struct efs_client_wait_request *r,efs_export_id_t export_id,
+                           efs_ino_t ino,uint64_t generation,uint32_t op,
+                           uint64_t owner,uint64_t start,uint64_t end)
+{
+    uint32_t allowed=EFS_FLOCK_WAIT|EFS_FLOCK_FCNTL|EFS_FLOCK_SH|EFS_FLOCK_EX;
+    if(!r || !ino || !generation || !(op&EFS_FLOCK_WAIT) || (op&~allowed) ||
+       !!(op&EFS_FLOCK_SH)==!!(op&EFS_FLOCK_EX) || start>=end ||
+       (!(op&EFS_FLOCK_FCNTL) && (start || end!=UINT64_MAX)))return EFS_ERR_INVAL;
+    if(r->active)return EFS_ERR_BUSY;
+    struct efs_opid_req q;int slot=opid_try_begin(&q);
+    if(slot<0)return EFS_ERR_BUSY;
+    *r=(struct efs_client_wait_request){.q=q,.export_id=export_id,.ino=ino,
+        .generation=generation,.op=op,.owner=owner,.start=start,.end=end,
+        .slot=slot,.active=1};
+    return EFS_OK;
+}
+
+static int wait_request_complete(struct efs_client_wait_request *r,int rc)
+{
+    r->result=rc;r->complete=1;opid_end(r->slot);r->slot=-1;
+    return rc;
+}
+
+int efs_client_wait_resume(struct efs_client_wait_request *r,
+                            efs_client_wait_submit_fn submit,void *ctx)
+{
+    if(!r || !r->active)return EFS_ERR_INVAL;
+    if(r->complete)return r->result;
+    if(!submit)return EFS_ERR_INVAL;
+    if(efs_client_rpc_past_deadline())return EFS_ERR_NET;
+    opid_refresh_ack(&r->q);
+    int known=0;r->attempted=1;
+    int rc=submit(ctx,r,r->cancel_requested,&known);
+    if(!known)return rc==EFS_OK?EFS_ERR_BUSY:rc; /* no proof, no success */
+    if(known!=1 || (rc!=EFS_OK && rc!=EFS_ERR_AGAIN && rc!=EFS_ERR_NOLCK &&
+       rc!=EFS_ERR_STALE && rc!=EFS_ERR_NOT_FOUND && rc!=EFS_ERR_INVAL))
+        return EFS_ERR_PROTO;
+    return wait_request_complete(r,rc);
+}
+
+int efs_client_wait_cancel(struct efs_client_wait_request *r,
+                            efs_client_wait_submit_fn submit,void *ctx)
+{
+    if(!r || !r->active)return EFS_ERR_INVAL;
+    if(r->complete)return r->result;
+    r->cancel_requested=1; /* sticky even when the cancel reply is unknown */
+    if(!r->attempted)return wait_request_complete(r,EFS_ERR_AGAIN);
+    return efs_client_wait_resume(r,submit,ctx);
+}
+
+int efs_client_wait_reset(struct efs_client_wait_request *r)
+{
+    if(!r)return EFS_ERR_INVAL;
+    if(r->active && !r->complete)return EFS_ERR_BUSY;
+    memset(r,0,sizeof(*r));return EFS_OK;
+}
+
 int efs_client_lease_begin(struct efs_client_lease_request *r,efs_ino_t ino,
                            uint64_t generation,unsigned flags,uint64_t token)
 {

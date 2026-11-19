@@ -7,7 +7,7 @@ are enabled. This page does not change K114/K120, a status README or a ledger.
 
 Pinned base: `00d306feaf35400913ce9c24749470b11b858164`.
 Branch: `u4-request-identities-20261118`. Exact tested source:
-`9790c245a07f1989d2cc3a4566d085fa0169da45`. The final evidence/graph commit changes no production, header, test,
+`7bcbe9b9044298d29df1a0d5e0f5219dc8dc8fcd`. The final evidence/graph commit changes no production, header, test,
 recipe or reproduction-script bytes. Raw source manifests and final byte checks
 establish that identity; no product daemon binary was built on this Mac.
 
@@ -320,3 +320,62 @@ under -Werror (compile failure). Neither counts as a kill. Baseline adapters now
 call only the original grant/refusal bodies, and the mutant uses a compilable
 nonnegative terminal predicate to remove receipt precedence. Product code was
 unchanged by these fixture corrections.
+
+Final 2026-11-19 controls PASS at `work/raw/20261119-wait-final-controls/`:
+all 55 (eight candidates, eight compiled baseline runtime assertion failures,
+sixteen harness sanitizer runs, twenty-three compiled assertion-killed mutants).
+Source-unchanged=true; final code/header/test/script/Makefile equality is retained
+at `work/raw/20261119-source-equality.json`. Both fresh Intel1 retries remain
+unreachable; final log is `20261119-intel1-after-server-work.log`.
+
+The proposed bounded unknown owner is design only, not an enabled behavior:
+retain immutable inode/generation, owner kind/id/session, range/type, request
+identity and existing opid slot before the first send. An unproved GRANT or
+CANCEL keeps the slot and contiguous ACK pinned; matching/conflicting lock,
+close and drain paths must resolve that record before advancing. File-handle
+memory may not own its lifetime after returning an errno. Terminal proof may
+release the ACK slot, but a discovered GRANT still belongs to the caller's
+lock state until a subsequent explicit lock/close operation handles it.
+No automatic compensating unlock is assumed: a WAIT conversion may replace an
+existing same-owner SH range, so blindly unlocking on a late GRANT would also
+destroy that earlier ownership. Drain must report unresolved records within its
+existing budget rather than deleting them or inferring session fencing. The
+registry would be bounded by existing admission slots, never a timer or a larger
+cache. These concrete consequences explain the pending FUSE policy question;
+no retained-unknown behavior, timeout extension or rejection policy is silently
+selected. Linux/product/live/cancel-on-real-disconnect gates remain NOTRUN.
+
+## Retained client WAIT owner using existing unknown-result semantics
+
+The earlier claim that a new errno policy necessarily blocks local retention
+was too broad. EFS_ERR_NET already documents peer state unknown, and retained
+lease owners already retain their ACK slot across that outcome. New internal
+`efs_client_wait_request` begin/resume/cancel/reset APIs follow that existing
+ownership pattern with no timeout, cache or fencing change. Immutable fields
+include full identity, inode/generation, owner, type/domain and range. Admission
+uses the existing nonblocking opid_try_begin; unresolved objects cannot reset
+or be replaced. Cancellation is sticky before its first attempt; deadline
+expiry invokes no transport and retains ownership. A never-submitted request
+can retire locally. A callback must prove a terminal receipt before retirement;
+OK without proof is BUSY, malformed proof remains PROTO/owned. No automatic
+compensating unlock occurs on a discovered grant.
+
+This is a caller-owned lifecycle primitive, with a synchronous transport callback
+seam. It is not yet a global FUSE pending registry, close/drain integration or
+an enabled WAIT wire. Callers must preserve the object's memory and serialize
+it until terminal proof. No claim is made that the live WAIT path is now safe.
+The remaining integration is engineering work and Linux/live qualification is
+still owed; the earlier optional policy question does not authorize a different
+errno meaning or automatic unlock.
+
+`tests/test_u4_wait_owner.py` compiles actual client functions and the actual
+shared admission tracker/current header. It checks unknown result/deadline
+retention, identity/FileID/body consistency, sticky cancellation, invalid proof,
+known grant/cancel outcomes, no retransmission after completion, local never-sent
+cancellation and all 16 slots. `scripts/evidence/u4/wait_owner_controls.py` records
+candidate, local ASan/UBSan and TSan harness controls plus six compiled assertion
+mutants. Raw pre-fix callback-OK assertion is retained at
+`work/raw/20261119-owner-before/`; corrected candidate at `20261119-owner-after/`.
+That development failure exposed unproved success in the newly written primitive;
+it is not represented as a pinned-base API regression. No unsupported Mac product
+build was repeated. Exact final controls/source identity are in the handoff.

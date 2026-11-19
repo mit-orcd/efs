@@ -314,6 +314,24 @@ struct efs_client_lease_request {
     unsigned flags;
     int slot, active, admitted, attempted, complete, result, revoked;
 };
+/* Retained WAIT ownership primitive. Caller serializes and owns the object
+ * across unknown outcomes; a transport callback must prove an exact terminal
+ * receipt before setting known=1. Not yet used by the synchronous FUSE path. */
+struct efs_client_wait_request {
+    struct efs_opid_req q;
+    efs_export_id_t export_id;
+    efs_ino_t ino;
+    uint64_t generation,owner,start,end;
+    uint32_t op;
+    int slot,active,attempted,cancel_requested,complete,result;
+};
+typedef int (*efs_client_wait_submit_fn)(void *,const struct efs_client_wait_request *,
+                                        int cancel,int *known);
+int efs_client_wait_begin(struct efs_client_wait_request *,efs_export_id_t,
+                           efs_ino_t,uint64_t,uint32_t,uint64_t,uint64_t,uint64_t);
+int efs_client_wait_resume(struct efs_client_wait_request *,efs_client_wait_submit_fn,void *);
+int efs_client_wait_cancel(struct efs_client_wait_request *,efs_client_wait_submit_fn,void *);
+int efs_client_wait_reset(struct efs_client_wait_request *);
 /* Retained namespace identity and immutable pending-CREATE body. Discovery
  * and result probes do not admit sessions or mutate namespace state. */
 struct efs_client_create_request {
