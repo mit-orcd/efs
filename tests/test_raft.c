@@ -2578,6 +2578,83 @@ static void test_resync_same_index_image(void)
     efs_raft_free(r); efs_raft_mem_free(st);
 }
 
+/* K127 review: an image strictly between snap_idx and applied is never
+ * imported (applied must not move back), the one at applied is, and the
+ * install guard of efs_raft_snap_imported is reached with applied == incl and
+ * no resync. */
+static struct efs_raft *k127_member(struct app *app, struct efs_raft_store **st,
+                                    struct efs_raft_cfg *cfg)
+{
+    memset(cfg, 0, sizeof(*cfg));
+    *st = efs_raft_mem_create();
+    cfg->n = 3; cfg->id = 1; cfg->voters = 7;
+    cfg->store = *st; cfg->store_ctx = *st; cfg->send = discard_send;
+    cfg->apply = apply_cmd; cfg->app = app; cfg->snap_chunk = snap_chunk;
+    cfg->election_ticks = 10; cfg->heartbeat_ticks = 2;
+    return test_raft_new(cfg);
+}
+
+static int k127_image(struct efs_raft *r, uint64_t incl, uint8_t last, uint32_t n)
+{
+    struct efs_raft_msg m = {0};
+    uint8_t image[13] = {0};
+
+    wr32_t(image, 7); image[8] = last; wr32_t(image + 9, n);
+    m.type = EFS_RAFT_MSG_SNAP_REQ; m.from = 0; m.to = 1; m.term = 1;
+    m.last_log_index = incl; m.last_log_term = 1; m.leader_commit = incl;
+    m.success = 1; m.nentries = 1;
+    m.entries[0].cmd = image; m.entries[0].clen = sizeof(image);
+    return efs_raft_recv(r, &m);
+}
+
+static int k127_ae(struct efs_raft *r, uint64_t prev, uint32_t nent, uint64_t commit)
+{
+    struct efs_raft_msg m = {0};
+    static const uint8_t bytes[] = "ABCDE";
+
+    m.type = EFS_RAFT_MSG_AE_REQ; m.from = 0; m.to = 1; m.term = 1;
+    m.prev_index = prev; m.prev_term = 1; m.leader_commit = commit; m.nentries = nent;
+    for (uint32_t i = 0; i < nent; i++) {
+        m.entries[i].term = 1; m.entries[i].cmd = bytes + i; m.entries[i].clen = 1;
+    }
+    return efs_raft_recv(r, &m);
+}
+
+static void test_resync_between_snapshot_and_applied(void)
+{
+    struct efs_raft_cfg cfg; struct efs_raft_store *st;
+    struct app app = {0};
+    struct efs_raft *r = k127_member(&app, &st, &cfg);
+
+    CHECK(r != NULL, "k127 member");
+    if (!r) { efs_raft_mem_free(st); return; }
+    CHECK(k127_image(r, 5, 'A', 5) == EFS_OK && app.snap_at == 5, "image 5");
+    CHECK(k127_ae(r, 5, 3, 7) == EFS_OK && efs_raft_applied(r) == 7, "entries 6..8, commit 7");
+    CHECK(efs_raft_request_resync(r) == EFS_OK, "resync");
+    CHECK(k127_image(r, 6, 'B', 6) == EFS_OK && app.snap_at == 5 && efs_raft_applied(r) == 7,
+          "image 6 (below applied) is not imported");
+    CHECK(efs_raft_resync_pending(r), "still pending");
+    CHECK(k127_image(r, 7, 'C', 7) == EFS_OK && app.snap_at == 7 && efs_raft_applied(r) == 7 &&
+          !efs_raft_resync_pending(r), "image 7 (applied) imported, request cleared");
+    int n7 = app.n;
+    CHECK(k127_ae(r, 8, 0, 8) == EFS_OK && efs_raft_applied(r) == 8 && app.n == n7 + 1,
+          "entry 8 applies on top of the image");
+    efs_raft_free(r); efs_raft_mem_free(st);
+
+    /* the install guard: closing chunk queued at 7, applied reaches 7 by
+     * AppendEntries, no resync: the late host install is refused */
+    memset(&app, 0, sizeof(app));
+    r = k127_member(&app, &st, &cfg);
+    if (!r) { efs_raft_mem_free(st); return; }
+    (void)k127_image(r, 5, 'A', 5);
+    app.hold_snapshot = 1;
+    CHECK(k127_image(r, 7, 'C', 7) == EFS_OK && efs_raft_applied(r) == 5, "image 7 queued");
+    CHECK(k127_ae(r, 5, 2, 7) == EFS_OK && efs_raft_applied(r) == 7, "applied reaches 7");
+    CHECK(!efs_raft_resync_pending(r), "no resync");
+    CHECK(efs_raft_snap_imported(r, 7, 1) == EFS_ERR_INVAL, "equal-index install without resync refused");
+    efs_raft_free(r); efs_raft_mem_free(st);
+}
+
 static void test_snap_imported_guards(void)
 {
     struct efs_raft_cfg cfg; struct efs_raft_store *st;
@@ -4197,6 +4274,7 @@ int main(int argc, char **argv)
         RUN(test_snapshot_refused_image_keeps_import);
         RUN(test_snap_imported_guards);
         RUN(test_resync_same_index_image);
+        RUN(test_resync_between_snapshot_and_applied);
         RUN(test_snap_imported_send_and_leader);
         RUN(test_pressure_vetoes_campaign);
         RUN(test_install_snapshot);
