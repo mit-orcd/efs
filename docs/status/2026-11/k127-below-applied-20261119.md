@@ -77,6 +77,20 @@ Tested source: branch `claude/k127-below-applied-afd61b`, base devel `984751cf3`
 | branch | member 2 (3, 11), member 3 (11, 11) | clean in 0.60 s; 1 import start (incl 3, "applied was 11"), 0 drops, 1 AppendEntries reject; commit resumed (11 to 39) | identical (members 2, 3) |
 | devel | member 2 (5, 13), member 3 (13, 13) | STILL PENDING: 0 imports, 0 drops, 518,960 AppendEntries rejects (`rejects=` counter at 60 s); it installed only at 70 s, after the held leader's apply was released and caught up to 13 (the wave 103 equal-index case) | identical after the release |
 
+**Final head run (same code as the head named in the report, fresh tree from the final commit, fstor007, load 5 to 14).** Live: clean in 0.40 s, 1 import (incl 5, "applied was 13"), 0 drops, replicas identical, commit resumed (13 to 44). Gates, all exit 0:
+
+| Step | Result |
+|---|---|
+| `make -j16 all`, `make -j16 efsd`, `make tests/faults/efsd` | rc 0 |
+| `make -k test` | rc 0 (224 s); an earlier tree failed `test_resync_admission.py`, `test_applied_interval.py` (ASan row) and `test_kv_prefix_worker.py`, which slice `raft.c` and `raft_host.c` by text; fixed (the test knows the deferral flag; the new host functions sit outside the sliced regions) |
+| `python3 tests/test_make_test_recipe.py`, `python3 scripts/gen_settings.py --check` | rc 0 |
+| `./tests/test_raft`, `./tests/test_snap_import_pump` | rc 0 |
+| `tests/sanitizer_check.sh tsan` | PASS, 68 run, 0 failed (837 s) |
+| `tests/sanitizer_check.sh asan` | PASS, 82 run, 0 failed (539 s) |
+| Mac: `sh scripts/rebuild-code-graph.sh`, `python3 tests/test_code_graph.py`, `make docs-check` | rc 0 |
+
+The nine mutants and the devel baseline ran on the head before the three source-slicing fixes (same logic, functions moved); they were not rerun.
+
 ## Limits and not verified
 
 - An image below the member's own `snap_idx` is still unseen (log gap, see above); not tested live.
