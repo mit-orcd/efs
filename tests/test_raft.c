@@ -2651,6 +2651,28 @@ static void test_resync_between_snapshot_and_applied(void)
           "entries 7 and 8 replay from the kept log");
     efs_raft_free(r); efs_raft_mem_free(st);
 
+    /* the rollback drops commit to the image: the member's applied entry 7
+     * came from a log the new leader does not share; the leader's entry 7
+     * (term 2) replaces it instead of hitting a conflict at or below commit */
+    memset(&app, 0, sizeof(app));
+    r = k127_member(&app, &st, &cfg);
+    if (!r) { efs_raft_mem_free(st); return; }
+    (void)k127_image(r, 5, 'A', 5);
+    (void)k127_ae(r, 5, 3, 7);
+    (void)efs_raft_request_resync(r);
+    CHECK(k127_image(r, 6, 'B', 6) == EFS_OK && efs_raft_applied(r) == 6, "image 6 imported");
+    {
+        struct efs_raft_msg m = {0};
+        static const uint8_t bytes[] = "XY";
+        m.type = EFS_RAFT_MSG_AE_REQ; m.from = 0; m.to = 1; m.term = 2;
+        m.prev_index = 6; m.prev_term = 1; m.leader_commit = 7; m.nentries = 1;
+        m.entries[0].term = 2; m.entries[0].cmd = bytes; m.entries[0].clen = 1;
+        int n0 = app.n;
+        CHECK(efs_raft_recv(r, &m) == EFS_OK && efs_raft_applied(r) == 7 && app.n == n0 + 1,
+              "the leader's entry 7 replaces the member's and applies (no conflict below commit)");
+    }
+    efs_raft_free(r); efs_raft_mem_free(st);
+
     /* closing chunk answered BUSY below applied: the host's later install */
     memset(&app, 0, sizeof(app));
     r = k127_member(&app, &st, &cfg);
@@ -2695,8 +2717,10 @@ static int persist_hook_rc = -1, persist_hook_pending = -1;
 static int resync_persist_hook(void *net, int (*persist)(void *), void *ctx)
 {
     (void)net;
-    persist_hook_rc = efs_raft_request_resync(persist_hook_r);
-    persist_hook_pending = efs_raft_resync_pending(persist_hook_r);
+    if (persist_hook_rc == -1) { /* one-shot: the first persist of the receive */
+        persist_hook_rc = efs_raft_request_resync(persist_hook_r);
+        persist_hook_pending = efs_raft_resync_pending(persist_hook_r);
+    }
     return persist(ctx);
 }
 

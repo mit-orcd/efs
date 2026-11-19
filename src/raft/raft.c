@@ -2147,7 +2147,14 @@ static int snap_installed(struct efs_raft *r, struct efs_raft_msg *m,
                     "(applied was %llu)\n", r->group, (unsigned long long)incl,
                     (unsigned long long)incl_t, (unsigned long long)r->last_applied);
         r->resync_requested = 0;
+        /* K127: a rollback (image below applied) also drops commit to incl.
+         * The log after incl is this member's own, not yet proven against
+         * the leader's: AppendEntries proves it again (a conflict above the
+         * commit truncates normally) and re-raises commit. */
+        int rolled_back = incl < r->last_applied;
         r->last_applied = incl;
+        if (rolled_back && r->commit_index > incl)
+            r->commit_index = incl;
         r->log_old = cfg_old; __atomic_store_n(&r->app_old, r->log_old, __ATOMIC_RELEASE);
         r->log_new = cfg_new; __atomic_store_n(&r->app_new, r->log_new, __ATOMIC_RELEASE);
     }

@@ -617,6 +617,34 @@ static void test_settle_rewinds_cursor(uint64_t cursor, uint64_t applied, uint64
     fixture_free(&f);
 }
 
+/* K127: the cursor cannot be lowered (its sync fails): the mark stays, the
+ * member stays dirty and asks for an image again. */
+static void test_settle_rewind_failure_keeps_mark(void)
+{
+    struct fixture f;
+    struct host_group *g;
+    uint8_t key[7], v[16];
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    host_kv_cursor(0, INCL + 5, key, v);
+    CHECK(efs_kv_put(f.h->kv, key, sizeof(key), v, sizeof(v)) == EFS_OK, "cursor planted");
+    CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
+    stub_snap_index = INCL;
+    stub_applied = INCL;
+    resync_calls = 0;
+    sync_calls = 0; sync_fail_at = 1;
+    host_snap_import_pump(f.h);
+    sync_fail_at = 0;
+    stub_snap_index = 0;
+    stub_applied = 0;
+    CHECK(g->import_dirty && mark_present(&f, 0) && resync_calls == 1,
+          "lowering failed: still marked, dirty, a new image is requested");
+    fixture_free(&f);
+}
+
 /* K119 round 3: a settle left over from image N must not clear the mark over
  * a store that image N2 has since written to. N completes through the leader's
  * retry (settle pending, installed), N2 is accepted in the same drain, N2's
@@ -951,6 +979,7 @@ int main(void)
     test_retry_completion_settles(INCL - 1, 0);
     test_settle_rewinds_cursor(INCL + 5, INCL, INCL);
     test_settle_rewinds_cursor(INCL - 3, INCL, INCL - 3);
+    test_settle_rewind_failure_keeps_mark();
     test_stale_settle_cannot_clear_mixed_store();
     test_unreadable_mark_is_written();
     test_dirty_without_mark_marks_before_first_batch();
