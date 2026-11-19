@@ -19,6 +19,7 @@ ART = Path('/home/erbmi1/efs-artifacts/U3-20261119')
 TEMP = Path('/tmp/efs-U3-20261119-tmp')
 LOCK = Path('/tmp/efs-five-tasks-20261119-fcstor010.lock/owner.json')
 COMMIT = '1ed0943fca3504056172ebc9fb0f1f2b33c5c2ef'
+PINS_HASH = '31030c47e00b15760a4a695e5921d4f4bebb979b445cdac35a3e9f00e5c109e4'
 HOST_HASH = '8aea6348678ed19aa223195f5735dca195ad9eb83ed034560f31b27a663d6741'
 NONCE = 'U3-fcstor010-20261119-1ed0943fca35'
 TEST = ['timeout', '90s', 'python3', 'tests/test_k126_rename_guard.py']
@@ -34,11 +35,14 @@ def save(path, value):
 
 def run(out, name, command, env, limit=600):
     started = time.monotonic()
+    # GNU timeout bounds descendants of builds/gates too; the regression's
+    # existing explicit 90s timeout stays unchanged.
+    command = command if command[0] == 'timeout' else ['timeout', '-k', '10s', '%ds' % limit] + command
     save(out / (name + '-command.json'), command)
     try:
         with (out / (name + '.log')).open('xb') as log:
             p = subprocess.run(command, cwd=SRC, env=env, stdout=log,
-                               stderr=subprocess.STDOUT, timeout=limit)
+                               stderr=subprocess.STDOUT, timeout=limit + 15)
         result = {'command': command, 'rc': p.returncode,
                   'elapsed_s': time.monotonic() - started}
     except subprocess.TimeoutExpired:
@@ -49,6 +53,19 @@ def run(out, name, command, env, limit=600):
 
 
 def snapshot(out, label):
+    conflicts = []
+    for root in [Path('/tmp'), Path('/tmp/efs')]:
+        if not root.is_dir():
+            continue
+        for entry in root.iterdir():
+            name = entry.name.lower()
+            if entry == LOCK.parent:
+                continue
+            if any(x in name for x in ['efs-five', 'efs-six', 'investigation', 'reservation', 'efs-merge']) or (name.startswith('efs') and 'lock' in name):
+                conflicts.append(str(entry))
+    save(out / (label + '-reservations.json'), conflicts)
+    if conflicts:
+        raise RuntimeError('another reservation exists; inspect without changing it')
     for name, cmd in [('processes', ['ps', '-eo', 'user,pid,ppid,etime,args']),
                       ('mounts', ['findmnt', '-rn']), ('ports', ['ss', '-lntup']),
                       ('load', ['cat', '/proc/loadavg'])]:
@@ -56,6 +73,9 @@ def snapshot(out, label):
         (out / (label + '-' + name + '.log')).write_bytes(p.stdout)
         if p.returncode:
             raise RuntimeError('inventory failed: ' + name)
+    ports = (out / (label + '-ports.log')).read_text()
+    if re.search(r':(?:1743[2-5]|2743[23])\b', ports):
+        raise RuntimeError('protected listener exists; do not use this host')
     text = (out / (label + '-processes.log')).read_text()
     # Any leftover or foreign EFS process or test/build is a reason to stop,
     # never permission to kill it. Status snapshots remain available.
@@ -174,6 +194,7 @@ def main():
     owner = json.loads(LOCK.read_text())
     assert owner['nonce'] == NONCE and owner['source'] == str(SRC)
     assert digest(SRC / 'src/server/raft_host.c') == HOST_HASH
+    assert digest(SRC / 'src/meta/meta_apply/pins.c') == PINS_HASH
     out = ART / ('fixed-' + args.phase)
     out.mkdir(exist_ok=False)
     save(out / 'plan-identity.json', {'script_sha256': digest(Path(__file__)), 'source_commit': COMMIT})

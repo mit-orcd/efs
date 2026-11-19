@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Fixed remaining U3 fcstor010 phases. No arbitrary commands or foreign cleanup."""
+import argparse
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tarfile
+import time
+import linux_rename_gate as gate
+
+LIVE = [
+    ['python3', 'tests/test_k121_late_truncate.py', 'slow'],
+    ['python3', 'tests/test_k121_late_truncate.py', 'fenced'],
+    ['python3', 'tests/test_k121_late_truncate.py', 'overwrite'],
+    ['python3', 'tests/test_k121_late_truncate.py', 'session'],
+    ['python3', 'tests/test_k121_fwd.py'],
+    ['python3', 'tests/test_k121_pin_recovery.py'],
+    ['python3', 'tests/test_k121_dup_entry.py'],
+    ['python3', 'tests/test_k121_late_entry.py'],
+    ['python3', 'tests/test_k121_unlink_link.py'],
+    ['python3', 'tests/test_k121_decision_rows.py'],
+    ['python3', 'tests/test_k121_client_refresh.py'],
+    ['python3', 'tests/test_k126_victim.py'],
+    ['python3', 'tests/test_k126_client_refresh.py', 'unlink'],
+    ['python3', 'tests/test_k126_client_refresh.py', 'rename'],
+]
+
+
+def live(out, env):
+    budgets = {}
+    for line in (gate.SRC / 'tests/budgets.tsv').read_text().splitlines():
+        if not line or line.startswith('#'):
+            continue
+        f = line.split('\t')
+        if len(f) == 7 and f[0] != 'command':
+            budgets[f[0]] = float(f[1])
+    results = []
+    for index, cmd in enumerate(LIVE):
+        key = ' '.join(cmd)
+        assert key in budgets, key
+        case = out / ('case-%02d' % index)
+        case.mkdir()
+        gate.snapshot(case, 'before')
+        bound = budgets[key]
+        result = gate.run(case, 'test', ['timeout', '-k', '10s', '%gs' % bound] + cmd,
+                          env, int(bound) + 20)
+        result['declared_budget_s'] = bound
+        text = (case / 'test.log').read_text(errors='replace')
+        result['notrun_lines'] = [x for x in text.splitlines() if 'NOTRUN' in x]
+        gate.save(case / 'verdict.json', result)
+        results.append(result)
+        gate.save(out / 'results.json', results)
+        gate.snapshot(case, 'after')
+        if result['rc'] != 0 or result['notrun_lines']:
+            raise RuntimeError('live gate did not qualify; original bound/evidence retained')
+
+
+def timings(out, env):
+    results = []
+    for index in range(1, 4):
+        case = out / ('run-%d' % index)
+        case.mkdir()
+        gate.snapshot(case, 'before')
+        # Bounded observation, not an added test sleep or altered deadline.
+        with (case / 'all-user-top.log').open('xb') as log:
+            monitor = subprocess.Popen(['timeout', '110s', 'top', '-b', '-c', '-w', '512', '-d', '1'],
+                                       stdout=log, stderr=subprocess.STDOUT)
+            try:
+                result = gate.test_run(case, env)
+            finally:
+                if monitor.poll() is None:
+                    status = Path('/proc/%d/status' % monitor.pid).read_text()
+                    assert '\nPPid:\t%d\n' % os.getpid() in status
+                    monitor.terminate()
+                monitor.wait(timeout=15)
+        gate.snapshot(case, 'after')
+        results.append(result)
+        gate.save(out / 'results.json', results)
+        if result['verdict'] != 'PASS':
+            raise RuntimeError('timing run failed; no budget change or unchanged repeat')
+    gate.save(out / 'timing-summary.json', {'elapsed_s': [x['elapsed_s'] for x in results],
+              'note': 'Gate-runtime observations only; inspect monitor for external overlap. Not a lower-cost benchmark.'})
+
+
+def sanitizer(out, env, mode):
+    build = Path('/tmp/efs-U3-20261119-' + mode)
+    build.mkdir(exist_ok=False)
+    archive = gate.ART / 'source.tar'
+    assert gate.digest(archive) == 'f7b5379a8c649d5e00725b6a9b01183349345fb1b000129ff807fcd73195ce69'
+    with tarfile.open(archive) as source:
+        for member in source.getmembers():
+            target = (build / member.name).resolve()
+            assert build in target.parents and not member.isdev()
+            if member.issym() or member.islnk():
+                assert build in (target.parent / member.linkname).resolve().parents
+        source.extractall(build)
+    flags = '-fsanitize=thread' if mode == 'tsan' else '-fsanitize=address,undefined -fno-omit-frame-pointer -march=x86-64-v3 -mtune=generic'
+    link = '-lpthread -lm -ldl -libverbs ' + ('-fsanitize=thread' if mode == 'tsan' else '-fsanitize=address,undefined')
+    cmd = ['make', '-C', str(build), '-j6', 'CC=gcc', 'EXTRA_DEFS=' + flags, 'LDFLAGS=' + link, 'test-bins']
+    built = gate.run(out, 'build', cmd, env, 900)
+    if built['rc'] != 0:
+        raise RuntimeError('sanitized product build failed; not a test pass')
+    gate.save(out / 'binary-identities.json', {p: gate.digest(build / p) for p in ['efsd', 'efs-fuse', 'tests/faults/efsd', 'libefs.a']})
+    # Use the existing complete product lists. Prebuilt fresh trees avoid
+    # make clean and its rm -rf path; explicit logdir preserves PASS logs too.
+    env = dict(env, EFS_SAN_BUILD=str(build), EFS_SAN_LOGDIR=str(out / 'reports'), EFS_SAN_JOBS='6')
+    checked = gate.run(out, 'sanitizer', ['bash', 'tests/sanitizer_check.sh', mode], env, 3600)
+    gate.save(out / 'verdict.json', checked)
+    if checked['rc'] != 0:
+        raise RuntimeError('sanitizer failed or NOTRUN; retain exact verdict')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--phase', choices=['live', 'timings', 'asan', 'tsan'], required=True)
+    args = parser.parse_args()
+    assert socket.gethostname().split('.')[0] == 'fcstor010'
+    owner = json.loads(gate.LOCK.read_text())
+    assert owner['nonce'] == gate.NONCE and owner['source'] == str(gate.SRC)
+    assert gate.digest(gate.SRC / 'src/server/raft_host.c') == gate.HOST_HASH
+    assert gate.digest(gate.SRC / 'src/meta/meta_apply/pins.c') == gate.PINS_HASH
+    out = gate.ART / ('fixed-' + args.phase)
+    out.mkdir(exist_ok=False)
+    gate.save(out / 'plan-identity.json', {'script_sha256': gate.digest(Path(__file__)),
+              'helper_sha256': gate.digest(Path(gate.__file__)), 'production_commit': gate.COMMIT})
+    env = dict(os.environ, TMPDIR=str(gate.TEMP), EFS_TRANSPORT='tcp',
+               EFS_FUSE_PREFIX=str(gate.TEMP / 'fuse-prefix'), EFS_GIT_ID=gate.COMMIT,
+               EFS_GIT_BRANCH='u3-lower-cost-guard', EFS_GIT_DESCRIBE='U3-1ed0943fca35')
+    gate.snapshot(out, 'before')
+    if args.phase == 'live':
+        live(out, env)
+    elif args.phase == 'timings':
+        timings(out, env)
+    else:
+        sanitizer(out, env, args.phase)
+    gate.snapshot(out, 'after')
+    (out / 'complete.txt').write_text('completed; inspect individual evidence and limits\n')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
