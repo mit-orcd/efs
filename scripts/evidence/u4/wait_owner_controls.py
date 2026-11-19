@@ -21,7 +21,7 @@ mutant('cancel_not_sticky','int efs_client_wait_cancel(','r->cancel_requested=1;
 mutant('ignore_deadline','int efs_client_wait_resume(','if(efs_client_rpc_past_deadline())return EFS_ERR_NET;','if(0 && efs_client_rpc_past_deadline())return EFS_ERR_NET;')
 mutant('reset_unknown','int efs_client_wait_reset(','if(r->active && !r->complete)return EFS_ERR_BUSY;','/* drop unresolved owner */')
 mutant('bad_proof','int efs_client_wait_resume(','if(known!=1 || (rc!=EFS_OK','if((rc!=EFS_OK')
-mutant('never_retire','static int wait_request_complete(','opid_end(r->slot);','/* leak shared ACK slot */')
+mutant('never_retire','static int wait_request_complete(','opid_end(r->slot);','if(r->slot<0)opid_end(r->slot);')
 (out/'source.json').write_text(json.dumps({'head':subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip(),'client_sha256':hashlib.sha256(source.encode()).hexdigest(),'header_sha256':hashlib.sha256((root/'src/client/client_internal.h').read_bytes()).hexdigest(),'unchanged':source==(root/'src/client/inode_rpc.c').read_text()},indent=2)+'\n')
 (out/'SHA256SUMS').write_text('\n'.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+str(p.relative_to(out)) for p in sorted(out.rglob('*')) if p.is_file() and p.name!='SHA256SUMS')+'\n')
 raise SystemExit(0 if all(r['pass'] for r in records) else 1)

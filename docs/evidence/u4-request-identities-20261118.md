@@ -379,3 +379,9 @@ mutants. Raw pre-fix callback-OK assertion is retained at
 That development failure exposed unproved success in the newly written primitive;
 it is not represented as a pinned-base API regression. No unsupported Mac product
 build was repeated. Exact final controls/source identity are in the handoff.
+
+The first owner mutant run retained a never-retire mutant compile failure
+(opid_end became unused under -Werror) at `20261119-owner-final-controls/`.
+The mutant now references opid_end only for an impossible negative active slot,
+so it compiles while deliberately leaking the live ACK slot. Compile failure
+is not counted as a kill; all raw evidence remains.
