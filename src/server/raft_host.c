@@ -7,6 +7,7 @@
 #include "server_internal.h"
 #include "group_view.h"
 #include "read_proof.h"
+#include "append_queue.h"
 #include <arpa/inet.h>
 #include "efs/checksum.h"
 #include "efs/raft.h"
@@ -20120,6 +20121,60 @@ static int host_append_probe(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
     free(plan);return rc;
 }
 
+/* K142: the ordered wait. The queue is leader-local memory (append_queue.h):
+ * nothing here proposes, logs or persists, and a refusal made here happens
+ * before capture, so nothing was allocated under the refused identity (the
+ * fence-once path of K137 applies unchanged). */
+static struct efs_aq host_append_queue=EFS_AQ_INIT;
+static uint64_t host_aq_now(void){return now_us_()/1000ull;}
+
+/* 1 when q's session owns OPEN rows on ino, or the answer is in doubt (an
+ * error): such a caller must never be refused, its refused write would stay in
+ * flight and keep its rows from being published. 0 only on positive evidence:
+ * capture refuses q for a foreign OPEN row, or a capture under another uuid
+ * (q's with the first byte flipped, so no row of q's is its own) finds none. */
+static int host_append_holds_open(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
+                                   const struct efs_opid_req *q)
+{
+    struct efs_meta_append_plan *plan=malloc(sizeof(*plan));
+    if(!plan)return 1;
+    int holds=efs_meta_capture_append(h->kv,ino,len,q,host_txn_coord,h,plan)!=EFS_ERR_FOREIGN_OPEN;
+    if(holds) {
+        struct efs_opid_req o=*q;o.id.client_uuid[0]^=0xFF;
+        holds=efs_meta_capture_append(h->kv,ino,len,&o,host_txn_coord,h,plan)!=EFS_OK;
+    }
+    free(plan);return holds;
+}
+
+/* Before a reserve or a probe. EFS_OK: go on; EFS_ERR_FOREIGN_OPEN: someone
+ * who waited first is served first (the caller is queued); else the
+ * admission error. With no queue on ino this is one mutex-guarded counter. */
+static int host_append_gate(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
+                             const struct efs_opid_req *q,int *hint)
+{
+    const uint8_t *u=q->id.client_uuid;
+    int st=efs_aq_state(&host_append_queue,ino,u,host_aq_now());
+    if(st==EFS_AQ_NONE)return EFS_OK;
+    int rc=host_append_authority(h,hint);
+    uint8_t groups[2];host_need_both(groups);
+    uint8_t covered=(uint8_t)((1u<<groups[0])|(1u<<groups[1]));
+    if(rc==EFS_OK)rc=host_append_session_admit_covered(h,ino,q,hint,covered);
+    if(rc!=EFS_OK)return rc;
+    if(st!=EFS_AQ_HEAD && host_append_holds_open(h,ino,len,q))return EFS_OK;
+    (void)efs_aq_join(&host_append_queue,ino,u,host_aq_now());
+    return st==EFS_AQ_HEAD?EFS_OK:EFS_ERR_FOREIGN_OPEN;
+}
+
+/* After a reserve or probe went through the gate: a foreign-OPEN refusal
+ * queues (or refreshes) the caller; a granted reserve takes it out. */
+static void host_append_gate_done(efs_ino_t ino,const struct efs_opid_req *q,int rc,int reserve)
+{
+    if(rc==EFS_ERR_FOREIGN_OPEN)
+        (void)efs_aq_join(&host_append_queue,ino,q->id.client_uuid,host_aq_now());
+    else if(rc==EFS_OK && reserve)
+        efs_aq_leave(&host_append_queue,ino,q->id.client_uuid);
+}
+
 /* K15/W64 cleanup-append: the live owner abandons one identity whose reserve
  * reply it never received. Same authority and owner admission as a reserve;
  * one exact-image transaction retires the receipt (and an OPEN reservation as
@@ -23187,8 +23242,13 @@ static void host_append_owner(struct efs_raft_host *h, efs_ino_t ino,
         return;
     }
     if(len&EFS_APPEND_PROBE) {
+        uint64_t plen=len&~EFS_APPEND_PROBE;
         rc=len&(EFS_APPEND_ABANDON|EFS_APPEND_KEEP)?EFS_ERR_INVAL:
-            host_append_probe(h,ino,len&~EFS_APPEND_PROBE,&q,&hint);
+            host_append_gate(h,ino,plen,&q,&hint);
+        if(rc==EFS_OK && !(len&(EFS_APPEND_ABANDON|EFS_APPEND_KEEP))) {
+            rc=host_append_probe(h,ino,plen,&q,&hint);
+            host_append_gate_done(ino,&q,rc,0);
+        }
         set_inode_rc(out,rc,hint);
         return;
     }
@@ -23200,7 +23260,11 @@ static void host_append_owner(struct efs_raft_host *h, efs_ino_t ino,
         if(rc==EFS_OK)out->inode.nlink=retired;
         return;
     }
-    rc=host_append_transaction(h,ino,len,&q,&reserved,&hint);
+    rc=host_append_gate(h,ino,len,&q,&hint);
+    if(rc==EFS_OK) {
+        rc=host_append_transaction(h,ino,len,&q,&reserved,&hint);
+        host_append_gate_done(ino,&q,rc,1);
+    }
     set_inode_rc(out,rc,hint);
     if(rc==EFS_OK) {
         /* This reply is the durable reservation result, not a new stat.

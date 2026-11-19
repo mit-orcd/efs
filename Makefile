@@ -168,8 +168,8 @@ TEST_BINS += tests/test_kv_reader_gate
 TEST_SRCS += tests/test_append_interleave.c
 TEST_BINS += tests/test_append_interleave
 TEST_SRCS += tests/test_crc32.c tests/test_kv_seg_stdio.c tests/test_kv_compact_manifest_view.c tests/test_kv_snap_import.c tests/test_kv_manifest_order.c tests/test_kv_fold_reopen.c
-TEST_SRCS += tests/test_wb_interface.c tests/test_open_interface.c tests/test_find_res_interface.c tests/test_put_window_interface.c tests/test_group_view.c tests/test_read_proof.c
-TEST_BINS += tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface tests/test_put_window_interface tests/test_group_view tests/test_read_proof
+TEST_SRCS += tests/test_wb_interface.c tests/test_open_interface.c tests/test_find_res_interface.c tests/test_put_window_interface.c tests/test_group_view.c tests/test_read_proof.c tests/test_append_queue.c
+TEST_BINS += tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface tests/test_put_window_interface tests/test_group_view tests/test_read_proof tests/test_append_queue
 TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen
 TEST_BINS += tests/test_snap_import_host tests/test_snap_import_pump
 
@@ -178,7 +178,7 @@ SERVER_SRCS = src/server/put_fence.c src/server/put_upload.c src/server/put_orph
               src/server/cluster.c \
               src/server/peer_pool.c src/server/writer.c \
               src/server/iostats.c src/server/thread.c \
-              src/server/raft_host.c src/server/group_view.c src/server/read_proof.c src/server/reclaim.c src/server/segment_store.c src/server/segment_rebuild.c \
+              src/server/raft_host.c src/server/append_queue.c src/server/group_view.c src/server/read_proof.c src/server/reclaim.c src/server/segment_store.c src/server/segment_rebuild.c \
               src/server/packer.c src/server/member_store.c src/server/discovery.c \
               src/server/recovery.c
 SERVER_OBJS = $(SERVER_SRCS:.c=.o)
@@ -948,6 +948,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_find_res_interface
 	./tests/test_put_window_interface
 	./tests/test_group_view
+	./tests/test_append_queue
 	./tests/test_read_proof
 	python3 scripts/check_group_view_privacy.py
 	python3 scripts/check_group_view_privacy.py --self-test
@@ -1076,6 +1077,10 @@ tests/test_find_res_interface: tests/test_find_res_interface.c src/client/efs_fu
 # symbol the module takes from elsewhere (the RPC deadline), so no $(LIB).
 tests/test_put_window_interface: tests/test_put_window_interface.c src/client/put_window.c src/client/put_window.h src/client/client_internal.h
 	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/client -o $@ $< src/client/put_window.c $(LDFLAGS)
+
+# K142: the ordered append wait, pure data structure with a parameter clock.
+tests/test_append_queue: tests/test_append_queue.c src/server/append_queue.c src/server/append_queue.h
+	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -o $@ $< src/server/append_queue.c $(LDFLAGS)
 
 # Task V3: the real group view through group_view.h; the test defines the Raft core getters
 # it takes, so no $(LIB).
@@ -1382,6 +1387,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k129_idle_appender.py
 	python3 tests/test_k137_shared_append.py
 	python3 tests/test_k137_foreign_hold.py
+	python3 tests/test_k142_ordered_wait.py
 	python3 tests/test_k114_false_cut.py truncate
 	python3 tests/test_k114_false_cut.py append
 	python3 tests/test_k114_false_cut.py create
