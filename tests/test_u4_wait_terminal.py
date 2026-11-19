@@ -28,6 +28,25 @@ static void admission_capacity(void){
  g_client.opid_inflight[low]=0;int slot=opid_take_locked(&q[16],NULL);assert(slot>=0&&q[16].id.seq==17&&q[16].ack==16);
  efs_kv_mem_free(kv);
 }
+
+static void wait_log_commands(void){
+ struct efs_raft_host h={.kv=efs_kv_mem_create(),.running=1,.wait_mu=PTHREAD_MUTEX_INITIALIZER};seed(h.kv,42);
+ struct efs_lock_req holder=request(0,0,600),wait=request(1,0,500);memset(&holder.request,0,sizeof(holder.request));assert(!efs_lock_grant(h.kv,&holder));
+ uint8_t cmd[HOST_LOCK_IDENT_LEN];uint32_t n=0;int hint=-1;
+ assert(!pack_lock_cmd(cmd,&n,EFS_MD_LOCK_WAIT_GRANT,&wait)&&n==HOST_LOCK_IDENT_LEN);
+ assert(host_propose_wait(&h,efs_raft_shard_group(efs_kv_inode_shard(42)),cmd,n,&hint)==EFS_ERR_AGAIN);
+ struct efs_opid_reply reply;assert(!efs_meta_apply_opid_probe(h.kv,efs_kv_inode_shard(42),&wait.request.id,&reply));
+ assert(!pack_lock_cmd(cmd,&n,EFS_MD_LOCK_WAIT_CANCEL,&wait));
+ assert(host_propose_wait(&h,(uint8_t)(efs_raft_shard_group(efs_kv_inode_shard(42))+1),cmd,n,&hint)==EFS_ERR_INVAL);
+ assert(host_propose_wait(&h,efs_raft_shard_group(efs_kv_inode_shard(42)),cmd,n,&hint)==EFS_ERR_AGAIN);
+ assert(!efs_lock_release(h.kv,&holder));h.kv=restart(h.kv);
+ assert(!pack_lock_cmd(cmd,&n,EFS_MD_LOCK_WAIT_GRANT,&wait));assert(apply_lock_cmd(&h,cmd,n,1)==EFS_ERR_AGAIN);assert(!efs_lock_count(h.kv,42,1));
+ assert(apply_lock_cmd(&h,cmd,HOST_LOCK_LEN,1)==EFS_ERR_UNSUPPORTED);
+ memset(&wait.request,0,sizeof(wait.request));assert(pack_lock_cmd(cmd,&n,EFS_MD_LOCK_WAIT_GRANT,&wait)==EFS_ERR_INVAL);
+ wait=request(2,0,500);assert(!pack_lock_cmd(cmd,&n,EFS_MD_LOCK_WAIT_GRANT,&wait));assert(!apply_lock_cmd(&h,cmd,n,1));
+ assert(!pack_lock_cmd(cmd,&n,EFS_MD_LOCK_WAIT_CANCEL,&wait));assert(!apply_lock_cmd(&h,cmd,n,1));assert(efs_lock_count(h.kv,42,1)==1);
+ efs_kv_mem_free(h.kv);pthread_mutex_destroy(&h.wait_mu);
+}
 int main(void){
  struct efs_kv*kv=efs_kv_mem_create();assert(kv);seed(kv,42);
  struct efs_lock_req holder=request(0,0,600),wait=request(1,0,500);memset(&holder.request,0,sizeof(holder.request));
@@ -43,7 +62,7 @@ int main(void){
  assert(!efs_lock_release(kv,&holder));kv=restart(kv);assert(efs_lock_wait_grant(kv,&wait)==EFS_ERR_AGAIN);assert(!efs_lock_count(kv,42,1));
  wait=request(4,0,500);assert(!efs_kv_mem_fail_next_batch(kv));assert(efs_lock_wait_cancel(kv,&wait)==EFS_ERR_IO);assert(!efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(42),&wait.request.id,&reply));assert(!efs_lock_wait_grant(kv,&wait));
  struct efs_lock_req invalid=wait;memset(&invalid.request,0,sizeof(invalid.request));assert(efs_lock_wait_grant(kv,&invalid)==EFS_ERR_INVAL);
- efs_kv_mem_free(kv);admission_capacity();puts("WAIT SM: pending conflict, GRANT/CANCEL ordering, duplicates after unlock/restart, failed batch, actual bounded client admission PASS");
+ efs_kv_mem_free(kv);admission_capacity();wait_log_commands();puts("WAIT SM: pending conflict, GRANT/CANCEL ordering, duplicates after unlock/restart, failed batch, actual bounded client admission PASS");
 }
 '''
 def run(d):

@@ -26,6 +26,8 @@ host=Path(os.environ.get('EFS_U4_WAIT_HOST_SOURCE',root/'src/server/raft_host.c'
 a=host.index('struct host_lock_wait {');b=host.index('\n};',a)+3
 code=r'''
 #include "efs/lock.h"
+#include "efs/kv_key.h"
+#include "efs/meta_cmd.h"
 #include <pthread.h>
 #include <assert.h>
 #include <stdlib.h>
@@ -36,18 +38,23 @@ code=r'''
 #define HOST_LOCK_LEN 65
 #define HOST_LOCK_IDENT_LEN 81
 #define HOST_LOCK_WAIT_MS 50
-#define EFS_MD_LOCK_GRANT 1
 '''+host[a:b]+r'''
 struct efs_raft_host {int running;pthread_mutex_t wait_mu;struct host_lock_wait *wait_head,*wait_tail;struct efs_kv *kv;};
 static pthread_mutex_t gate=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t gate_cv=PTHREAD_COND_INITIALIZER;
 static pthread_t seen[2];static int nseen,blocked=1,proposals,socket_alive=1,late;
+static uint64_t proved_seq;static int prove_grant=1,late_fence,proved_rc;
 static int host_is_leader(struct efs_raft_host*h,uint8_t g){(void)h;(void)g;return 1;}
 static int host_leader_hint(struct efs_raft_host*h,uint8_t g){(void)h;(void)g;return 1;}
 static int host_read_index(struct efs_raft_host*h,uint8_t g,int*hint){(void)h;(void)g;(void)hint;return 0;}
-int efs_lock_blocked(struct efs_kv*k,const struct efs_lock_req*r,struct efs_lock_owner*by){(void)k;(void)r;(void)by;return __atomic_load_n(&blocked,__ATOMIC_ACQUIRE);}
-static int pack_lock_cmd(uint8_t*c,uint32_t*n,uint8_t kind,const struct efs_lock_req*r){(void)c;(void)kind;(void)r;*n=1;return 0;}
-static int host_propose_wait(struct efs_raft_host*h,uint8_t g,const uint8_t*c,uint32_t n,int*hint){(void)h;(void)g;(void)c;(void)n;(void)hint;__atomic_add_fetch(&proposals,1,__ATOMIC_SEQ_CST);if(!__atomic_load_n(&socket_alive,__ATOMIC_ACQUIRE))__atomic_add_fetch(&late,1,__ATOMIC_SEQ_CST);return 0;}
+int efs_lock_blocked(struct efs_kv*k,const struct efs_lock_req*r,struct efs_lock_owner*by){(void)k;(void)r;(void)by;assert(__atomic_load_n(&proved_seq,__ATOMIC_ACQUIRE)!=r->request.id.seq);return __atomic_load_n(&blocked,__ATOMIC_ACQUIRE);}
+static int pack_lock_cmd(uint8_t*c,uint32_t*n,uint8_t kind,const struct efs_lock_req*r){(void)kind;memcpy(c,&r->request.id.seq,8);*n=8;return 0;}
+
+int efs_meta_apply_opid_probe(struct efs_kv*k,uint32_t shard,const struct efs_opid*id,struct efs_opid_reply*out){(void)k;(void)shard;uint64_t seq=__atomic_load_n(&proved_seq,__ATOMIC_ACQUIRE);if(seq&&seq==id->seq){memset(out,0,sizeof(*out));out->seq=seq;out->rc=__atomic_load_n(&proved_rc,__ATOMIC_ACQUIRE);return 1;}return 0;}
+static int host_propose_wait(struct efs_raft_host*h,uint8_t g,const uint8_t*c,uint32_t n,int*hint){(void)g;(void)n;(void)hint;__atomic_add_fetch(&proposals,1,__ATOMIC_SEQ_CST);if(!__atomic_load_n(&socket_alive,__ATOMIC_ACQUIRE))__atomic_add_fetch(&late,1,__ATOMIC_SEQ_CST);
+ if(prove_grant){uint64_t seq;memcpy(&seq,c,8);__atomic_store_n(&proved_seq,seq,__ATOMIC_RELEASE);__atomic_store_n(&blocked,1,__ATOMIC_RELEASE);if(late_fence){pthread_mutex_lock(&h->wait_mu);h->wait_head->fenced=1;pthread_mutex_unlock(&h->wait_mu);}}
+ return 0;}
+
 /* Observe both handlers sleeping after enqueue without adding a sleep or
  * changing the production 50-ms liveness interval. */
 static void note_wait(void){pthread_t id=pthread_self();pthread_mutex_lock(&gate);int found=0;for(int i=0;i<nseen;i++)if(pthread_equal(seen[i],id))found=1;if(!found){assert(nseen<2);seen[nseen++]=id;pthread_cond_broadcast(&gate_cv);}pthread_mutex_unlock(&gate);}
@@ -71,13 +78,41 @@ int main(void){pthread_t threads[2];int result[2]={99,99};assert(!pthread_create
  for(int i=0;i<2;i++){assert(!pthread_join(threads[i],NULL));assert(!result[i]);}
  assert(proposals==1&&late==1&&!h.wait_head&&!h.wait_tail);
  /* Leader loss completes and wakes every subscriber, with a clean queue. */
- nseen=0;blocked=1;req.request.id.seq++;
+ nseen=0;blocked=1;proved_seq=0;req.request.id.seq++;
  for(int i=0;i<2;i++)assert(!pthread_create(&threads[i],NULL,run,&result[i]));
  pthread_mutex_lock(&gate);while(nseen<2)pthread_cond_wait(&gate_cv,&gate);pthread_mutex_unlock(&gate);
  __atomic_store_n(&h.running,0,__ATOMIC_RELEASE);pthread_mutex_lock(&h.wait_mu);lock_wait_signal_locked(&h,42);pthread_mutex_unlock(&h.wait_mu);
  for(int i=0;i<2;i++){assert(!pthread_join(threads[i],NULL));assert(result[i]==EFS_ERR_NOT_PRIMARY);}
  assert(!h.wait_head&&!h.wait_tail&&proposals==1);
- puts("QUEUE PASS: identified duplicate joins one owner; changed body refused; leader loss wakes subscribers; queues drained/threads joined. Remaining defect: owner still proposes after simulated socket loss. No live-transport proof.");return 0;}
+
+ /* An exact committed receipt wins over later lock state and a later fence.
+  * The blocked seam asserts if the host reinterprets a stored success. */
+ for(int fence=0;fence<2;fence++){
+  nseen=0;blocked=1;req.request.id.seq++;h.running=1;prove_grant=1;late_fence=fence;proved_seq=0;
+  for(int i=0;i<2;i++)assert(!pthread_create(&threads[i],NULL,run,&result[i]));
+  pthread_mutex_lock(&gate);while(nseen<2)pthread_cond_wait(&gate_cv,&gate);pthread_mutex_unlock(&gate);
+  __atomic_store_n(&blocked,0,__ATOMIC_RELEASE);pthread_mutex_lock(&h.wait_mu);lock_wait_signal_locked(&h,42);pthread_mutex_unlock(&h.wait_mu);
+  for(int i=0;i<2;i++){assert(!pthread_join(threads[i],NULL));assert(!result[i]);}
+  assert(!h.wait_head&&!h.wait_tail);
+ }
+
+ /* CANCEL can become visible while the shared owner sleeps. Both handlers
+  * consume its terminal receipt, without another GRANT proposal. */
+ nseen=0;blocked=1;req.request.id.seq++;h.running=1;proved_seq=0;int before=proposals;
+ for(int i=0;i<2;i++)assert(!pthread_create(&threads[i],NULL,run,&result[i]));
+ pthread_mutex_lock(&gate);while(nseen<2)pthread_cond_wait(&gate_cv,&gate);pthread_mutex_unlock(&gate);
+ __atomic_store_n(&proved_rc,EFS_ERR_AGAIN,__ATOMIC_RELEASE);__atomic_store_n(&proved_seq,req.request.id.seq,__ATOMIC_RELEASE);
+ pthread_mutex_lock(&h.wait_mu);lock_wait_signal_locked(&h,42);pthread_mutex_unlock(&h.wait_mu);
+ for(int i=0;i<2;i++){assert(!pthread_join(threads[i],NULL));assert(result[i]==EFS_ERR_AGAIN);}
+ assert(proposals==before&&!h.wait_head&&!h.wait_tail);
+ /* A successful proposal RPC with no receipt is still unknown, not OK. */
+ nseen=0;blocked=1;req.request.id.seq++;proved_seq=0;proved_rc=0;prove_grant=0;late_fence=0;
+ for(int i=0;i<2;i++)assert(!pthread_create(&threads[i],NULL,run,&result[i]));
+ pthread_mutex_lock(&gate);while(nseen<2)pthread_cond_wait(&gate_cv,&gate);pthread_mutex_unlock(&gate);
+ __atomic_store_n(&blocked,0,__ATOMIC_RELEASE);pthread_mutex_lock(&h.wait_mu);lock_wait_signal_locked(&h,42);pthread_mutex_unlock(&h.wait_mu);
+ for(int i=0;i<2;i++){assert(!pthread_join(threads[i],NULL));assert(result[i]==EFS_ERR_BUSY);}
+ assert(!h.wait_head&&!h.wait_tail);
+ puts("QUEUE PASS: identified duplicate joins one owner; changed body refused; leader loss/cancel wake subscribers; exact terminal proof survives later state/fence; absent proof stays unknown; queues drained/threads joined. Remaining defect: owner still proposes after simulated socket loss. No live-transport proof.");return 0;}
 '''
 p=out/'queue.c';p.write_text(code);exe=out/'queue'
 cmd=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-pthread','-I'+str(root/'include'),str(p),'-o',str(exe)]+cflags()

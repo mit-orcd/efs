@@ -269,3 +269,46 @@ Final source controls PASS at `9790c245a` (full commit in raw source-manifest),
 The concern-map gate subsequently identified the two new waiter ownership
 helpers as unmapped; both are now included in the lock/session concern. That
 initial docs-check failure remains at `work/raw/wait-joined-docs.log`.
+
+## 2026-11-19 resumed server work and fresh connectivity
+
+Fresh bounded read-only Intel1 connectivity/inventory on 2026-11-19 returned 255,
+Network is unreachable. No remote inventory executed, so no access, quietness or
+reservation availability is inferred. No remote tree, gate, process, mount or
+listener was created. U3 priority and ORCD fail-closed constraints remain. Full
+Linux/live qualification remains owed; known unsupported Mac product builds were
+not repeated. Raw log: `work/raw/20261119-intel1-inventory.log`.
+
+Distinct current log kinds WAIT_GRANT=6 and WAIT_CANCEL=7 require the exact
+81-byte full identity format and inode-owning group. Apply dispatch uses the
+actual pending-conflict grant and first-terminal cancellation primitives.
+Session-only encodings are refused for these kinds. Host wait proposals use
+WAIT_GRANT for identified requests; production WAIT wire remains unchanged.
+The host consumes exact stored terminal receipts before interpreting current
+state and after proposals. A proven receipt survives a later lock/fence; an OK
+proposal without a receipt remains BUSY/unknown. No timeout success is inferred.
+
+Expanded production-body tests cover dispatch, wrong-group refusal, exact
+length/identity checks, CANCEL replay after holder release/restart, GRANT before
+CANCEL, cancellation visible while shared subscribers sleep, later competing
+state/fence after commit, and proposal-without-proof. All threads are joined and
+queues empty. Controlled ReadIndex/proposal/receipt seams are not live transport,
+Raft, storage or FUSE proof. The new first failures at prior source are retained
+in `work/raw/20261119-wait-log-before/` and `20261119-wait-proof-before/`.
+A later fixture expected an OK proposal without a receipt to mean success;
+that assertion failure is retained at `20261119-wait-proof-after/`, and the fixture
+now supplies an explicit committed-result seam. It is not a mutant kill.
+
+The reproduction runner now has 55 controls, adding five compiled mutants for
+reinterpreted terminal state, later fence replacing a receipt, conflict recorded
+as terminal by log dispatch, CANCEL dispatched as grant, and missing CANCEL group
+ownership. Final verdict and exact tested commit are recorded in the external
+handoff after qualification. Existing cache, bitmap, queue liveness interval,
+caller deadlines and retry limits are unchanged; mutation reply cuts stay disabled.
+
+The policy question has been narrowed: may FUSE return EIO at the existing
+caller deadline while retaining the unresolved request and ACK slot, refusing
+conflicting lock/close work until resolution? EIO would explicitly mean unknown,
+not proof that no lock was granted. Alternative: refuse blocking WAIT until a
+cancellation contract is approved. This question is pending; no policy change,
+automatic session fencing or full WAIT wire/client integration is inferred.

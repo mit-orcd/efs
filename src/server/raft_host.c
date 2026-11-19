@@ -3128,7 +3128,8 @@ static int apply_lock_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     int rc = EFS_ERR_PROTO;
 
     int identified=clen>=2 && (cmd[1]==EFS_MD_LOCK_IDENT_GRANT ||
-        cmd[1]==EFS_MD_LOCK_IDENT_RELEASE || cmd[1]==EFS_MD_LOCK_IDENT_REFUSAL);
+        cmd[1]==EFS_MD_LOCK_IDENT_RELEASE || cmd[1]==EFS_MD_LOCK_IDENT_REFUSAL ||
+        cmd[1]==EFS_MD_LOCK_WAIT_GRANT || cmd[1]==EFS_MD_LOCK_WAIT_CANCEL);
     if(clen!=(identified?HOST_LOCK_IDENT_LEN:HOST_LOCK_LEN))return EFS_ERR_UNSUPPORTED;
     memset(&r, 0, sizeof(r));
     r.ino = rd64be(cmd + 2);
@@ -3154,6 +3155,10 @@ static int apply_lock_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         rc = efs_lock_release(h->kv, &r);
     else if(cmd[1]==EFS_MD_LOCK_IDENT_REFUSAL)
         rc=efs_lock_refuse(h->kv,&r);
+    else if(cmd[1]==EFS_MD_LOCK_WAIT_GRANT)
+        rc=efs_lock_wait_grant(h->kv,&r);
+    else if(cmd[1]==EFS_MD_LOCK_WAIT_CANCEL)
+        rc=efs_lock_wait_cancel(h->kv,&r);
     else
         return EFS_ERR_UNSUPPORTED;
     if(rc!=EFS_OK)return rc; /* business verdict is audible; storage retries */
@@ -4494,7 +4499,8 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
     if(cmd[0]==EFS_MD_CMD_APPEND_CATCHUP)
         return apply_append_catchup_cmd(h,cmd,clen,group);
     if(cmd[0]==EFS_MD_CMD_LOCK && clen>=2 &&
-       (cmd[1]==EFS_MD_LOCK_IDENT_GRANT || cmd[1]==EFS_MD_LOCK_IDENT_RELEASE || cmd[1]==EFS_MD_LOCK_IDENT_REFUSAL)) {
+       (cmd[1]==EFS_MD_LOCK_IDENT_GRANT || cmd[1]==EFS_MD_LOCK_IDENT_RELEASE || cmd[1]==EFS_MD_LOCK_IDENT_REFUSAL ||
+        cmd[1]==EFS_MD_LOCK_WAIT_GRANT || cmd[1]==EFS_MD_LOCK_WAIT_CANCEL)) {
         if(clen!=HOST_LOCK_IDENT_LEN)return EFS_ERR_UNSUPPORTED;
         if(group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+2))))return EFS_ERR_INVAL;
     }
@@ -6691,7 +6697,7 @@ static int pack_lock_cmd(uint8_t *out, uint32_t *len, uint8_t kind,
 {
     uint8_t *p;
 
-    if (!r)
+    if (!r || ((kind==EFS_MD_LOCK_WAIT_GRANT || kind==EFS_MD_LOCK_WAIT_CANCEL) && !r->request.id.seq))
         return EFS_ERR_INVAL;
     out[0] = EFS_MD_CMD_LOCK;
     out[1] = kind;
@@ -6714,7 +6720,8 @@ static int pack_lock_cmd(uint8_t *out, uint32_t *len, uint8_t kind,
            memcmp(r->request.id.client_uuid,r->owner.uuid,16))return EFS_ERR_INVAL;
         if(kind==EFS_MD_LOCK_GRANT)out[1]=EFS_MD_LOCK_IDENT_GRANT;
         else if(kind==EFS_MD_LOCK_RELEASE)out[1]=EFS_MD_LOCK_IDENT_RELEASE;
-        else if(kind!=EFS_MD_LOCK_IDENT_REFUSAL)return EFS_ERR_INVAL;
+        else if(kind!=EFS_MD_LOCK_IDENT_REFUSAL && kind!=EFS_MD_LOCK_WAIT_GRANT &&
+                kind!=EFS_MD_LOCK_WAIT_CANCEL)return EFS_ERR_INVAL;
         wr64be(out+65,r->request.id.seq);wr64be(out+73,r->request.ack);
         *len=HOST_LOCK_IDENT_LEN;
     }
@@ -17427,10 +17434,10 @@ static void lock_wait_put_locked(struct host_lock_wait *w)
 }
 
 static int lock_wait_finish(struct efs_raft_host *h,struct host_lock_wait *w,
-                            int rc,int leader,int *hint)
+                            int rc,int leader,int terminal,int *hint)
 {
     pthread_mutex_lock(&h->wait_mu);
-    if(w->fenced)rc=EFS_ERR_STALE;
+    if(w->fenced && !terminal)rc=EFS_ERR_STALE;
     lock_wait_unlink_locked(h,w);
     w->done=1;w->result=rc;w->hint=leader;
     pthread_cond_broadcast(&w->cv);
@@ -17487,6 +17494,15 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
     pthread_mutex_unlock(&h->wait_mu);
 
     for (;;) {
+        /* Only a committed stored result proves completion. Its verdict is
+         * immutable even if a later unlock, holder or fence changes state. */
+        if(req->request.id.seq) {
+            struct efs_opid_reply receipt;
+            int known=efs_meta_apply_opid_probe(h->kv,efs_kv_inode_shard(req->ino),
+                                                &req->request.id,&receipt);
+            if(known) return lock_wait_finish(h,w,known<0?known:receipt.rc,
+                                              hint?*hint:-1,known>0,hint);
+        }
         int aborting=!__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !host_is_leader(h, ig);
         pthread_mutex_lock(&h->wait_mu);
         if(aborting)w->abort=1;
@@ -17494,7 +17510,7 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
             rc=w->fenced?EFS_ERR_STALE:EFS_ERR_NOT_PRIMARY;
             pthread_mutex_unlock(&h->wait_mu);
             int leader=rc==EFS_ERR_NOT_PRIMARY?host_leader_hint(h,ig):-1;
-            return lock_wait_finish(h,w,rc,leader,hint);
+            return lock_wait_finish(h,w,rc,leader,0,hint);
         }
         head = lock_wait_is_head_locked(h, w);
         pthread_mutex_unlock(&h->wait_mu);
@@ -17508,9 +17524,19 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
                     rc = EFS_ERR_AGAIN;
             }
             if (rc == EFS_OK) {
-                rc = pack_lock_cmd(cmd, &clen, EFS_MD_LOCK_GRANT, req);
+                rc = pack_lock_cmd(cmd, &clen, req->request.id.seq?EFS_MD_LOCK_WAIT_GRANT:EFS_MD_LOCK_GRANT, req);
                 if (rc == EFS_OK)
                     rc = host_propose_wait(h, ig, cmd, clen, hint);
+                if(req->request.id.seq) {
+                    struct efs_opid_reply receipt;
+                    int known=efs_meta_apply_opid_probe(h->kv,efs_kv_inode_shard(req->ino),
+                                                       &req->request.id,&receipt);
+                    if(known) return lock_wait_finish(h,w,known<0?known:receipt.rc,
+                                                      hint?*hint:-1,known>0,hint);
+                    /* A proposal timeout is still unknown without a receipt;
+                     * it never becomes timeout-success or cancellation. */
+                    if(rc==EFS_OK)rc=EFS_ERR_BUSY;
+                }
                 if (rc == EFS_OK) {
                     blk = efs_lock_blocked(h->kv, req, NULL);
                     if (blk < 0)
@@ -17520,7 +17546,7 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
                 }
             }
             if (rc != EFS_ERR_AGAIN)
-                return lock_wait_finish(h,w,rc,hint?*hint:-1,hint);
+                return lock_wait_finish(h,w,rc,hint?*hint:-1,0,hint);
         }
 
         pthread_mutex_lock(&h->wait_mu);
