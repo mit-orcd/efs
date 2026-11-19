@@ -11068,7 +11068,12 @@ static void host_snap_import_pass(struct efs_raft_host *h)
              * is up), and a leader never installs one: importing would put
              * an older store under a newer Raft position. Drop it before the
              * KV is touched. h->mu is held, so no apply lands in between. */
-            if (applied >= incl || efs_raft_role(h->g[gi].r) == EFS_RAFT_LEADER) {
+            /* K127: at exactly the applied index the image is the repair
+             * for a member that asked for a resync; without the request it
+             * is redundant and dropped as before. */
+            if (applied > incl ||
+                (applied == incl && !efs_raft_resync_pending(h->g[gi].r)) ||
+                efs_raft_role(h->g[gi].r) == EFS_RAFT_LEADER) {
                 uint64_t term;
 
                 pthread_mutex_lock(&h->snap_mu);

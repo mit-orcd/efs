@@ -74,6 +74,12 @@ static int mark_present(struct fixture *f, int gi)
 static uint64_t stub_applied, stub_snap_index;
 static int stub_role = EFS_RAFT_FOLLOWER;
 static int drop_calls;
+static int stub_resync_pending;
+int __wrap_efs_raft_resync_pending(const struct efs_raft *r)
+{
+    (void)r;
+    return stub_resync_pending;
+}
 static uint64_t drop_incl, drop_term;
 uint64_t __wrap_efs_raft_applied(const struct efs_raft *r)
 {
@@ -888,6 +894,7 @@ static void test_queued_import_dropped(uint64_t applied, int role, int expect_dr
     }
     stub_applied = 0;
     stub_role = EFS_RAFT_FOLLOWER;
+    stub_resync_pending = 0;
     if (g->import_im)
         snap_import_free_diff(g);
     fixture_free(&f);
@@ -920,6 +927,13 @@ int main(void)
     test_queued_import_dropped(INCL + 5, EFS_RAFT_FOLLOWER, 1);
     test_queued_import_dropped(INCL - 1, EFS_RAFT_LEADER, 1);
     test_queued_import_dropped(INCL - 1, EFS_RAFT_FOLLOWER, 0);
+    /* K127: with a resync pending, the image at the applied index runs */
+    stub_resync_pending = 1;
+    test_queued_import_dropped(INCL, EFS_RAFT_FOLLOWER, 0);
+    stub_resync_pending = 1;
+    test_queued_import_dropped(INCL + 5, EFS_RAFT_FOLLOWER, 1);
+    stub_resync_pending = 1;
+    test_queued_import_dropped(INCL, EFS_RAFT_LEADER, 1);
     printf("PASS K113: newer snapshot chunk keeps the import, the pump steps and installs it without a leader retry\n");
     return 0;
 }

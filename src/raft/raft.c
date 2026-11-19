@@ -2228,8 +2228,14 @@ static int on_snap_req(struct efs_raft *r, const struct efs_raft_msg *in)
                 (unsigned long long)offset, done, plen,
                 (unsigned long long)r->last_applied,
                 (unsigned long long)r->snap_idx);
+    /* K127: a member that asked for a resync distrusts its store at its own
+     * applied index. An image at exactly that index is the repair: the host
+     * rewrites the store to the state at incl (the same for every replica)
+     * and the install keeps last_applied and the log after incl. */
+    int same_index_repair = r->resync_requested && incl == r->last_applied &&
+                            incl >= r->snap_idx;
     if (incl == 0 || incl < r->snap_idx ||
-        (incl <= r->last_applied && incl <= r->snap_idx)) {
+        (!same_index_repair && incl <= r->last_applied && incl <= r->snap_idx)) {
         m.success = 1;
         m.vote_granted = 1;
         m.match_index = r->snap_idx ? r->snap_idx : last_i;
@@ -2237,7 +2243,7 @@ static int on_snap_req(struct efs_raft *r, const struct efs_raft_msg *in)
     }
     /* Already applied through incl: truncate, do not import an older
      * image over a newer KV. */
-    if (r->last_applied >= incl) {
+    if (!same_index_repair && r->last_applied >= incl) {
         return snap_installed(r, &m, incl, incl_t, 0, 0, 0);
     }
     if (offset == 0) {
@@ -2325,7 +2331,8 @@ int efs_raft_snap_imported(struct efs_raft *r, uint64_t incl, uint64_t term)
     int rc, to;
 
     if (!r || r->role == EFS_RAFT_LEADER || incl == 0 || incl != r->imp_incl ||
-        term != r->imp_term || incl <= r->last_applied || incl < r->snap_idx)
+        term != r->imp_term || incl < r->last_applied || incl < r->snap_idx ||
+        (incl == r->last_applied && !r->resync_requested))
         return EFS_ERR_INVAL;
     memset(&m, 0, sizeof(m));
     m.type = EFS_RAFT_MSG_SNAP_REP;
