@@ -22,8 +22,8 @@ static int reserve_rc,abandon_rc,probe_rc,collects,transactions,probes;
 static uint64_t durable_offset=123;
 static int host_append_transaction(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,uint64_t *off,int *hint){(void)h;assert(ino==7&&len==6&&q->id.seq==1&&q->id.session_epoch==2&&q->ack==0);transactions++;*hint=2;if(!reserve_rc)*off=durable_offset;return reserve_rc;}
 static int host_append_abandon(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,unsigned *retired,int keep,int *hint){(void)h;(void)q;(void)hint;assert(ino==7&&len==6);*retired=keep?2:1;return abandon_rc;}
-static uint64_t now_us_(void){return 5000000;}
-int efs_meta_apply_append_state(struct efs_kv *kv,efs_ino_t ino,uint64_t *wm,uint64_t *fr,uint32_t *n){(void)kv;(void)ino;(void)wm;(void)fr;*n=1;return EFS_OK;}
+static int stub_nopen=1;
+int efs_meta_apply_append_state(struct efs_kv *kv,efs_ino_t ino,uint64_t *wm,uint64_t *fr,uint32_t *n){(void)kv;(void)ino;(void)wm;(void)fr;*n=stub_nopen;return EFS_OK;}
 static int auth_rc,admit_rc;
 static int host_append_authority(struct efs_raft_host *h,int *hint){(void)h;(void)hint;return auth_rc;}
 static void host_need_both(uint8_t g[2]){g[0]=0;g[1]=2;}
@@ -57,7 +57,20 @@ int main(void){struct efs_raft_host h={.running=1};uint8_t uuid[16]={1};uint64_t
  probe_rc=EFS_ERR_FOREIGN_OPEN;admit_rc=EFS_ERR_UNREGISTERED;memset(&out,0,sizeof(out));
  host_append_owner(&h,7,EFS_APPEND_PROBE|6,uuid,2,1,&ack,&out);assert(out.status==EFS_INODE_RPC_UNREGISTERED&&probes==2);
  admit_rc=EFS_OK;host_append_owner(&h,7,EFS_APPEND_PROBE|6,uuid,2,1,&ack,&out);assert(out.status==EFS_INODE_RPC_FOREIGN_OPEN&&probes==3);
- h.running=0;host_append_owner(&h,7,6,uuid,2,1,&ack,&out);assert(out.status==EFS_INODE_RPC_BUSY&&transactions==before);
+ /* K142: the queued uuid is the head; its granted reserve takes it out of the queue. */
+ assert(efs_aq_len(&host_append_queue,7)==1);
+ reserve_rc=EFS_OK;memset(&out,0,sizeof(out));host_append_owner(&h,7,6,uuid,2,1,&ack,&out);
+ assert(out.status==EFS_INODE_RPC_OK&&efs_aq_len(&host_append_queue,7)==0);
+ /* K142: a full table queues nobody and refuses nobody: the request is served unordered. */
+ uint8_t other[16]={9};probe_rc=EFS_OK;stub_nopen=0;
+ assert(efs_aq_join(&host_append_queue,7,uuid)==0);
+ memset(&out,0,sizeof(out));host_append_owner(&h,7,EFS_APPEND_PROBE|6,other,2,1,&ack,&out);
+ assert(out.status==EFS_INODE_RPC_FOREIGN_OPEN&&efs_aq_len(&host_append_queue,7)==2);
+ for(unsigned k=0;efs_aq_join(&host_append_queue,100+k,uuid)==0;k++);
+ uint8_t third[16]={10};
+ memset(&out,0,sizeof(out));host_append_owner(&h,7,EFS_APPEND_PROBE|6,third,2,1,&ack,&out);
+ assert(out.status==EFS_INODE_RPC_OK&&efs_aq_len(&host_append_queue,7)==2);
+ before=transactions;h.running=0;host_append_owner(&h,7,6,uuid,2,1,&ack,&out);assert(out.status==EFS_INODE_RPC_BUSY&&transactions==before);
  puts("append reply: exact durable range, replay, refused admission, abandon and no post-acceptance stat dependency PASS");
 }
 '''

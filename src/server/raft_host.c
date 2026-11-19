@@ -20126,7 +20126,6 @@ static int host_append_probe(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
  * before capture, so nothing was allocated under the refused identity (the
  * fence-once path of K137 applies unchanged). */
 static struct efs_aq host_append_queue=EFS_AQ_INIT;
-static uint64_t host_aq_now(void){return now_us_()/1000ull;}
 #if EFS_FAULTS
 /* Test-only (K142): while the file named by EFS_FAULT_APPEND_QUEUE_PAUSE_FILE
  * exists the head of a queue is not granted (it is answered as one behind it),
@@ -20165,7 +20164,7 @@ static int host_append_gate(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
                              const struct efs_opid_req *q,int *hint)
 {
     const uint8_t *u=q->id.client_uuid;
-    int st=efs_aq_state(&host_append_queue,ino,u,host_aq_now());
+    int st=efs_aq_state(&host_append_queue,ino,u);
     if(st==EFS_AQ_NONE)return EFS_OK;
     int rc=host_append_authority(h,hint);
     uint8_t groups[2];host_need_both(groups);
@@ -20173,7 +20172,8 @@ static int host_append_gate(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
     if(rc==EFS_OK)rc=host_append_session_admit_covered(h,ino,q,hint,covered);
     if(rc!=EFS_OK)return rc;
     if(st!=EFS_AQ_HEAD && host_append_holds_open(h,ino,len,q))return EFS_OK;
-    (void)efs_aq_join(&host_append_queue,ino,u,host_aq_now());
+    /* A full table queues nobody: serve the request unordered, as promised. */
+    if(efs_aq_join(&host_append_queue,ino,u)<0)return EFS_OK;
 #if EFS_FAULTS
     if(st==EFS_AQ_HEAD && host_fault_aq_pause())return EFS_ERR_FOREIGN_OPEN;
 #endif
@@ -20185,7 +20185,7 @@ static int host_append_gate(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
 static void host_append_gate_done(efs_ino_t ino,const struct efs_opid_req *q,int rc,int reserve)
 {
     if(rc==EFS_ERR_FOREIGN_OPEN)
-        (void)efs_aq_join(&host_append_queue,ino,q->id.client_uuid,host_aq_now());
+        (void)efs_aq_join(&host_append_queue,ino,q->id.client_uuid);
     else if(rc==EFS_OK && reserve)
         efs_aq_leave(&host_append_queue,ino,q->id.client_uuid);
 }
