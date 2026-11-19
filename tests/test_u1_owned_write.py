@@ -127,8 +127,8 @@ int efs_encode_chunk(const uint8_t *p,size_t n,size_t cs,uint8_t *out[EFS_NUM_FR
 void hash_write_fragments(const uint8_t **p,uint32_t f,uint32_t cs,int z,uint64_t st,uint64_t lo,uint64_t hi,uint8_t out[3][EFS_HASH_SIZE]){(void)p;(void)f;(void)cs;(void)z;(void)st;(void)lo;(void)hi;memset(out,0,3*EFS_HASH_SIZE);}
 void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;}
 void efs_dcache_drop(efs_ino_t i,uint32_t c){(void)i;(void)c;free(g_dcache.e[0].data);g_dcache.e[0].data=NULL;}
-int efs_client_put_admit(efs_ino_t i,uint32_t c,const efs_node_id_t *n,const uint8_t ck[3][EFS_HASH_SIZE],uint32_t f,uint32_t o,uint32_t l,struct efs_put_ticket *t){(void)i;(void)c;(void)n;(void)ck;(void)f;(void)o;(void)l;last_order=efs_put_snap_order;puts++;memset(sent,0,CS);t->object=100;return EFS_OK;}
-int efs_client_put_fragments_parallel(efs_ino_t i,uint32_t c,efs_node_id_t *n,const uint8_t **p,uint32_t f,const uint8_t ck[3][EFS_HASH_SIZE],uint32_t o,uint32_t l,struct efs_put_ticket *t){(void)i;(void)c;(void)n;(void)ck;(void)o;(void)l;last_order=efs_put_snap_order;puts++;memcpy(sent,p[0],f);memcpy(sent+f,p[1],f);t->object=100;return EFS_OK;}
+int efs_client_put_admit(efs_ino_t i,uint32_t c,const efs_node_id_t n[EFS_NUM_FRAGMENTS],const uint8_t ck[3][EFS_HASH_SIZE],uint32_t f,uint32_t o,uint32_t l,struct efs_put_ticket *t){(void)i;(void)c;(void)n;(void)ck;(void)f;(void)o;(void)l;last_order=efs_put_snap_order;puts++;memset(sent,0,CS);t->object=100;return EFS_OK;}
+int efs_client_put_fragments_parallel(efs_ino_t i,uint32_t c,efs_node_id_t n[EFS_NUM_FRAGMENTS],const uint8_t *p[EFS_NUM_FRAGMENTS],uint32_t f,const uint8_t ck[3][EFS_HASH_SIZE],uint32_t o,uint32_t l,struct efs_put_ticket *t){(void)i;(void)c;(void)n;(void)ck;(void)o;(void)l;last_order=efs_put_snap_order;puts++;memcpy(sent,p[0],f);memcpy(sent+f,p[1],f);t->object=100;return EFS_OK;}
 int dcache_store(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n){(void)i;(void)c;(void)p;(void)n;return -1;}
 void frag_ptrs(uint8_t *b,uint32_t n,uint8_t **p){for(int i=0;i<3;i++)p[i]=b+i*n;}
 int assemble_write_chunk(efs_ino_t i,uint64_t old,uint64_t off,const char *p,uint64_t start,uint64_t lo,uint64_t hi,uint32_t n,uint8_t *out,int *z){(void)i;(void)old;(void)off;(void)p;(void)start;(void)lo;(void)hi;(void)n;(void)out;(void)z;return EFS_ERR_IO;}
@@ -144,7 +144,8 @@ static void exact(const uint8_t *b,uint8_t ch){assert(b);for(unsigned i=0;i<CS;i
 struct delayed_copy {struct chunk_put_job job;uint8_t *copy;pthread_mutex_t lock;pthread_cond_t cv;int started,release;};
 static void *complete_late(void *arg){
  struct delayed_copy *d=arg;pthread_mutex_lock(&d->lock);d->started=1;pthread_cond_broadcast(&d->cv);
- while(!d->release)pthread_cond_wait(&d->cv,&d->lock);pthread_mutex_unlock(&d->lock);
+ while(!d->release) { pthread_cond_wait(&d->cv,&d->lock); }
+ pthread_mutex_unlock(&d->lock);
  assert(dcache_snapshot_superseded(7,0,d->job.flush_seq));
  d->job.rc=dcache_put_now(7,0,d->copy,d->job.flush_len,d->job.flush_base_gen,d->job.flush_seq,0,0,NULL);
  assert(dcache_flush_complete(&d->job,&d->copy,d->job.flush_len)==EFS_OK);return NULL;
