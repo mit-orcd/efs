@@ -8152,23 +8152,6 @@ static int host_checkpoint_dispatch(struct host_checkpoint_worker *w,
     return previous;
 }
 
-static void host_workers_quiesce(struct efs_raft_host *h)
-{
-    struct host_kv_worker *k = __atomic_load_n(&h->kv_worker_p, __ATOMIC_ACQUIRE);
-    struct host_checkpoint_worker *c = __atomic_load_n(&h->ckpt_worker_p, __ATOMIC_ACQUIRE);
-
-    if (k && k->started) {
-        pthread_mutex_lock(&k->mu);
-        while (k->busy) pthread_cond_wait(&k->cv, &k->mu);
-        pthread_mutex_unlock(&k->mu);
-    }
-    if (c && c->started) {
-        pthread_mutex_lock(&c->mu);
-        while (c->busy) pthread_cond_wait(&c->cv, &c->mu);
-        pthread_mutex_unlock(&c->mu);
-    }
-}
-
 static int host_checkpoint_stop(struct host_checkpoint_worker *w)
 {
     if(!w->started)return EFS_OK;
@@ -8196,6 +8179,23 @@ struct host_kv_worker {
     int pending;
     uint64_t next_prefix,next_cursor[HOST_NGROUPS],next_idx[HOST_NGROUPS];
 };
+
+static void host_workers_quiesce(struct efs_raft_host *h)
+{
+    struct host_kv_worker *k = __atomic_load_n(&h->kv_worker_p, __ATOMIC_ACQUIRE);
+    struct host_checkpoint_worker *c = __atomic_load_n(&h->ckpt_worker_p, __ATOMIC_ACQUIRE);
+
+    if (k && k->started) {
+        pthread_mutex_lock(&k->mu);
+        while (k->busy) pthread_cond_wait(&k->cv, &k->mu);
+        pthread_mutex_unlock(&k->mu);
+    }
+    if (c && c->started) {
+        pthread_mutex_lock(&c->mu);
+        while (c->busy) pthread_cond_wait(&c->cv, &c->mu);
+        pthread_mutex_unlock(&c->mu);
+    }
+}
 
 static void *host_kv_work(void *arg)
 {
