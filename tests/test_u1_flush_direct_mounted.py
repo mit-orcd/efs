@@ -120,6 +120,7 @@ def main():
         flusher = threading.Thread(target=flush, daemon=True)
         flusher.start()
         events.until(lambda: Path(str(fifo) + '.ready').exists())
+        assert 'u1-mounted callback=write' in m.text(), 'fault callback selector missing'
         assert 'u1-held phase=detached' in m.text(), 'fault client did not hold real detached flush'
         # Chunk 0 accepts B before chunk 1 refuses once. FUSE must send the
         # original two-chunk range through writeback while old A is detached.
