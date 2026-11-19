@@ -17588,6 +17588,23 @@ static void host_lock_wait_drop_session(struct efs_raft_host *h,
     pthread_mutex_unlock(&h->wait_mu);
 }
 
+/* Read an immutable terminal receipt independently of current admission.
+ * This authorizes no effect. Caller holds a fresh ReadIndex and must gate
+ * every absent receipt before queueing or proposing. */
+static int host_lock_receipt_proof(struct efs_raft_host *h,efs_ino_t ino,
+                                    const struct efs_opid_req *q,
+                                    struct efs_opid_reply *receipt)
+{
+    uint8_t key[EFS_KV_KEY_MAX],value[EFS_OPID_VAL_MAX];
+    uint32_t kn=0,vn=sizeof(value);
+    int rc=efs_kv_key_opid(efs_kv_inode_shard(ino),q->id.client_uuid,
+                          q->id.session_epoch,key,&kn);
+    if(rc==EFS_OK)rc=efs_kv_get(h->kv,key,kn,value,&vn);
+    if(rc==EFS_ERR_NOT_FOUND)return 0;
+    if(rc!=EFS_OK)return rc;
+    return efs_opid_probe(value,vn,&q->id,receipt);
+}
+
 /* Identified WAIT has separate framing and a proof marker. Read-only PROBE
  * never queues or proposes; CANCEL races GRANT through the same apply stream. */
 void server_raft_host_wait(efs_ino_t ino,uint32_t op,uint64_t owner,
@@ -17616,12 +17633,13 @@ void server_raft_host_wait(efs_ino_t ino,uint32_t op,uint64_t owner,
         host_inode_forward(h,EFS_MSG_INODE_FLOCK,body,sizeof(body),EFS_MSG_INODE_FLOCK_REPLY,
                             out,&group,1);return;
     }
-    if(rc==EFS_OK)rc=host_sess_gate(h,ino,q->id.client_uuid,q->id.session_epoch);
     struct efs_opid_reply receipt;int known=0;
     if(rc==EFS_OK) {
-        known=efs_meta_apply_opid_probe(h->kv,efs_kv_inode_shard(ino),&q->id,&receipt);
+        known=host_lock_receipt_proof(h,ino,q,&receipt);
         if(known<0)rc=known;
     }
+    /* A later fence cannot reinterpret an already stored terminal result. */
+    if(rc==EFS_OK && !known)rc=host_sess_gate(h,ino,q->id.client_uuid,q->id.session_epoch);
     if(rc==EFS_OK && !known && control!=EFS_FLOCK_WAIT_PROBE) {
         struct efs_lock_req req;fill_flock_req(&req,ino,generation,
             op&(EFS_FLOCK_EX|EFS_FLOCK_UN)?EFS_LOCK_EX:EFS_LOCK_SH,owner,
@@ -17639,7 +17657,7 @@ void server_raft_host_wait(efs_ino_t ino,uint32_t op,uint64_t owner,
             rc=pack_lock_cmd(command,&n,kind,&req);
             if(rc==EFS_OK)rc=host_propose_wait(h,group,command,n,&hint);
         } else rc=host_lock_wait(h,group,&req,&hint);
-        known=efs_meta_apply_opid_probe(h->kv,efs_kv_inode_shard(ino),&q->id,&receipt);
+        known=host_lock_receipt_proof(h,ino,q,&receipt);
         if(known<0)rc=known;
     }
     if(known>0) {

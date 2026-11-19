@@ -97,7 +97,7 @@ static void host_cases(void){
 }
 '''
 position=code.index('int main(void)')
-code=code[:position]+support+extra+fn(host,'static int apply_lock_cmd(')+propose+fn(host,'static int pack_lock_cmd(')+fn(host,'static void fill_flock_req(')+fn(host,'static void host_fwd_flock(')+fn(host,'void server_raft_host_flock(')+(fn(host,'void server_raft_host_wait(') if 'void server_raft_host_wait(' in host else 'void server_raft_host_wait(efs_ino_t i,uint32_t o,uint64_t w,uint64_t a,uint64_t b,uint64_t g,uint8_t c,const struct efs_opid_req*q,struct efs_msg_inode_reply*r){(void)i;(void)o;(void)w;(void)a;(void)b;(void)g;(void)c;(void)q;memset(r,0,sizeof(*r));r->status=EFS_INODE_RPC_INVAL;}')+dispatch+cases+code[position:]
+code=code[:position]+support+extra+fn(host,'static int apply_lock_cmd(')+propose+fn(host,'static int pack_lock_cmd(')+fn(host,'static void fill_flock_req(')+fn(host,'static void host_fwd_flock(')+fn(host,'void server_raft_host_flock(')+(fn(host,'static int host_lock_receipt_proof(') if 'static int host_lock_receipt_proof(' in host else '')+(fn(host,'void server_raft_host_wait(') if 'void server_raft_host_wait(' in host else 'void server_raft_host_wait(efs_ino_t i,uint32_t o,uint64_t w,uint64_t a,uint64_t b,uint64_t g,uint8_t c,const struct efs_opid_req*q,struct efs_msg_inode_reply*r){(void)i;(void)o;(void)w;(void)a;(void)b;(void)g;(void)c;(void)q;memset(r,0,sizeof(*r));r->status=EFS_INODE_RPC_INVAL;}')+dispatch+cases+code[position:]
 code=code.replace(' efs_kv_mem_free(kv);puts(', ' efs_kv_mem_free(kv);host_cases();puts(')
 def run(d):
  p=d/'flock.c';p.write_text(code);exe=d/'flock'

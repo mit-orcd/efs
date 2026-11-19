@@ -27,8 +27,12 @@ try:
  c.wait_voters((1,2,3),lambda i,v:v=={0:(1,7),2:(1,7)})
  with (out/'driver.stderr').open('w') as err:
   child=subprocess.Popen([str(out/'driver'),c.ep(1)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=err,env=env,bufsize=0)
-  assert select.select([child.stdout],[],[],30)[0],'driver did not reach durable-grant boundary'
-  line=child.stdout.readline();(out/'driver.stdout').write_bytes(line);assert line==b'RESTART\n',line
+  boundary=time.monotonic()+30;prefix=bytearray()
+  while True:
+   remaining=boundary-time.monotonic();assert remaining>0 and select.select([child.stdout],[],[],remaining)[0],'driver did not reach durable-grant boundary'
+   line=child.stdout.readline();assert line,'driver exited before durable-grant boundary';prefix.extend(line)
+   if line==b'RESTART\n':break
+  (out/'driver.stdout').write_bytes(prefix)
   for i in (1,2,3):c.stop(i)
   for i in (1,2,3):c.start(i,join=None if i==1 else 1)
   c.wait_voters((1,2,3),lambda i,v:v=={0:(1,7),2:(1,7)})
