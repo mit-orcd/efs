@@ -282,8 +282,11 @@ static int rv_ledgers(void)
     snprintf(dir, sizeof(dir), "%s/meta/put-session", rv.s->storage_paths[0]);
     DIR *d = opendir(dir);
     if (!d) {
-        if (errno == ENOENT)
+        if (errno == ENOENT) {
+            /* A member that never sealed a session still has stream temporaries to sweep. */
+            server_put_stream_sweep_all(rv.s);
             return 0;
+        }
         return rv_fail("cannot read %s: %s", dir, strerror(errno));
     }
     struct dirent *e;
@@ -321,6 +324,7 @@ static int rv_ledgers(void)
     closedir(d);
     if (bad)
         return rv_fail("storage session certificate %s/%s unreadable or damaged", dir, badname);
+    server_put_stream_sweep_all(rv.s);
     efs_telemetry_log(0, "recovery: %u storage session certificates verified, %u interrupted seals "
             "removed\n", certs, leftovers);
     return 0;
