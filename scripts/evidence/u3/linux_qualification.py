@@ -167,10 +167,51 @@ def settings_defaults(out, env):
         raise RuntimeError('settings-default check did not qualify')
 
 
+def leak(out, env):
+    version = gate.run(out, 'valgrind-version', ['valgrind', '--version'], env, 30)
+    if version['rc'] != 0:
+        raise RuntimeError('Valgrind prerequisite failed; inspect retained evidence')
+    build = Path('/tmp/efs-U3-20261119-leak')
+    build.mkdir(exist_ok=False)
+    archive = gate.ART / 'source.tar'
+    assert gate.digest(archive) == 'f7b5379a8c649d5e00725b6a9b01183349345fb1b000129ff807fcd73195ce69'
+    with tarfile.open(archive) as source:
+        for member in source.getmembers():
+            target = (build / member.name).resolve()
+            assert build in target.parents and not member.isdev()
+            if member.issym() or member.islnk():
+                assert build in (target.parent / member.linkname).resolve().parents
+        source.extractall(build)
+    script = build / 'tests/leak_check.sh'
+    assert gate.digest(script) == gate.digest(gate.SRC / 'tests/leak_check.sh')
+    text = script.read_text()
+    marker = "default_list() {\ncat <<'EOF'\n"
+    assert text.count(marker) == 1
+    complete_list = text.split(marker, 1)[1].split('\nEOF\n}', 1)[0] + '\n'
+    listing = out / 'complete-default-list.txt'
+    listing.write_text(complete_list)
+    # Exactly the script's complete default list, no filtering. Prebuilding
+    # a fresh archive avoids make clean on a copied populated build tree.
+    built = gate.run(out, 'build', ['make', '-C', str(build), '-j6',
+                     'EXTRA_DEFS=-march=x86-64-v3 -mtune=generic', 'test-bins'], env, 900)
+    if built['rc'] != 0:
+        raise RuntimeError('memcheck build failed; no leak coverage')
+    gate.save(out / 'identities.json', {'complete_list_sha256': gate.digest(listing),
+              'script_sha256': gate.digest(script),
+              'binary_sha256': {str(p.relative_to(build)): gate.digest(p)
+                                for p in [build / 'libefs.a', build / 'efsd', build / 'efs-fuse']}})
+    settings = dict(env, EFS_LEAK_LIST=str(listing), EFS_LEAK_LOGDIR=str(out / 'reports'))
+    settings.pop('EFS_LEAK_ONLY', None)
+    checked = gate.run(out, 'leak-gate', ['bash', str(script)], settings, 3600)
+    gate.save(out / 'verdict.json', checked)
+    if checked['rc'] != 0:
+        raise RuntimeError('full leak gate failed; preserve all reports')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--phase', choices=['live', 'timings', 'asan', 'tsan',
-                                          'prerequisites', 'settings-defaults'], required=True)
+                                          'prerequisites', 'settings-defaults', 'leak'], required=True)
     args = parser.parse_args()
     assert socket.gethostname().split('.')[0] == 'fcstor010'
     owner = json.loads(gate.LOCK.read_text())
@@ -193,6 +234,8 @@ def main():
         prerequisites(out, env)
     elif args.phase == 'settings-defaults':
         settings_defaults(out, env)
+    elif args.phase == 'leak':
+        leak(out, env)
     else:
         sanitizer(out, env, args.phase)
     gate.snapshot(out, 'after')
