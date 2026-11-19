@@ -312,3 +312,11 @@ conflicting lock/close work until resolution? EIO would explicitly mean unknown,
 not proof that no lock was granted. Alternative: refuse blocking WAIT until a
 cancellation contract is approved. This question is pending; no policy change,
 automatic session fencing or full WAIT wire/client integration is inferred.
+
+The first 55-control run is retained at `work/raw/20261119-wait-exact-controls/`:
+53 controls passed. The old FLOCK baseline lacked adapters for newly referenced
+WAIT APIs (link failure); a fence mutant triggered -Wtautological-negation-compare
+under -Werror (compile failure). Neither counts as a kill. Baseline adapters now
+call only the original grant/refusal bodies, and the mutant uses a compilable
+nonnegative terminal predicate to remove receipt precedence. Product code was
+unchanged by these fixture corrections.

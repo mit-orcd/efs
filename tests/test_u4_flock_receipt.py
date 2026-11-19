@@ -14,6 +14,8 @@ adapter=''
 if 'static int lock_receipt_probe(' not in s:
  adapter=r'''
 int efs_lock_refuse(struct efs_kv*kv,const struct efs_lock_req*r){(void)kv;(void)r;return EFS_ERR_AGAIN;}
+int efs_lock_wait_grant(struct efs_kv*kv,const struct efs_lock_req*r){return efs_lock_grant(kv,r);}
+int efs_lock_wait_cancel(struct efs_kv*kv,const struct efs_lock_req*r){return efs_lock_refuse(kv,r);}
 '''
 code=prefix+r'''
 #include "efs/lock.h"

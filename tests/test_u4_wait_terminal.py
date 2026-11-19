@@ -6,9 +6,7 @@ import test_u4_flock_receipt as fixture
 root=Path(__file__).resolve().parents[1]
 source=Path(os.environ.get('EFS_U4_CLIENT_SOURCE',root/'src/client/inode_rpc.c')).read_text()
 prefix=fixture.code[:fixture.code.index('int main(void)')]
-# Baseline controls call the original grant body, not a substitute algorithm.
-if 'int efs_lock_wait_grant(' not in fixture.s:
- prefix+='int efs_lock_wait_grant(struct efs_kv*k,const struct efs_lock_req*r){return efs_lock_grant(k,r);}\nint efs_lock_wait_cancel(struct efs_kv*k,const struct efs_lock_req*r){return efs_lock_refuse(k,r);}\n'
+# The shared fixture adapts missing baseline APIs to original bodies only.
 prefix+=r'''
 #define EFS_OPID_INFLIGHT EFS_OPID_REPLY_CACHE
 static struct {uint64_t opid_inflight[EFS_OPID_INFLIGHT],opid_next;uint8_t opid_uuid[16];uint32_t opid_epoch;} g_client;
