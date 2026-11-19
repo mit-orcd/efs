@@ -8148,55 +8148,6 @@ struct host_kv_worker {
     uint64_t next_prefix,next_cursor[HOST_NGROUPS],next_idx[HOST_NGROUPS];
 };
 
-static void host_workers_quiesce(struct efs_raft_host *h)
-{
-    struct host_kv_worker *k = __atomic_load_n(&h->kv_worker_p, __ATOMIC_ACQUIRE);
-    struct host_checkpoint_worker *c = __atomic_load_n(&h->ckpt_worker_p, __ATOMIC_ACQUIRE);
-
-    if (k && k->started) {
-        pthread_mutex_lock(&k->mu);
-        while (k->busy) pthread_cond_wait(&k->cv, &k->mu);
-        pthread_mutex_unlock(&k->mu);
-    }
-    if (c && c->started) {
-        pthread_mutex_lock(&c->mu);
-        while (c->busy) pthread_cond_wait(&c->cv, &c->mu);
-        pthread_mutex_unlock(&c->mu);
-    }
-}
-
-/* K127, pump, h->mu held, after the core installed an image: lower the
- * restart checkpoints (KV cursor, applied.N, in-memory marks) to the core's
- * applied index when they are above it. A forward install leaves them alone. */
-static int host_applied_rewind(struct efs_raft_host *h, struct host_group *g)
-{
-    uint64_t a = efs_raft_applied(g->r);
-    uint8_t key[7], v[16];
-    uint32_t vl = sizeof(v);
-    int gi = (int)(g - h->g), rc;
-
-    /* A KV-barrier or checkpoint job dispatched before the import still holds
-     * the old, higher indexes and would publish or write them after this
-     * lowering: wait for both (the pump is their only dispatcher). */
-    host_workers_quiesce(h);
-    host_kv_cursor(g->group, 0, key, v);
-    rc = efs_kv_get(h->kv, key, sizeof(key), v, &vl);
-    if (rc == EFS_OK && (vl != sizeof(v) || rd64be(v) > a)) {
-        host_kv_cursor(g->group, a, key, v);
-        rc = efs_kv_put(h->kv, key, sizeof(key), v, sizeof(v));
-        if (rc == EFS_OK)
-            rc = efs_kv_lsm_sync_now(h->kv);
-    } else if (rc == EFS_ERR_NOT_FOUND)
-        rc = EFS_OK;
-    if (rc != EFS_OK)
-        return rc;
-    if (__atomic_load_n(&g->cursor_durable, __ATOMIC_ACQUIRE) > a)
-        __atomic_store_n(&g->cursor_durable, a, __ATOMIC_RELEASE);
-    if (g->applied_saved > a)
-        return persist_applied(h, gi, a, now_us_(), 1);
-    return EFS_OK;
-}
-
 static void *host_kv_work(void *arg)
 {
     struct host_kv_worker *w=arg;
@@ -8406,6 +8357,55 @@ static void host_pending_reads(struct efs_raft_host *h)
     for(unsigned i=0;i<HOST_NGROUPS;i++)
         if(published&(1u<<h->g[i].group))host_publish_group(h,h->g[i].group);
     if(published)host_waiters_wake(&h->gv);
+}
+
+static void host_workers_quiesce(struct efs_raft_host *h)
+{
+    struct host_kv_worker *k = __atomic_load_n(&h->kv_worker_p, __ATOMIC_ACQUIRE);
+    struct host_checkpoint_worker *c = __atomic_load_n(&h->ckpt_worker_p, __ATOMIC_ACQUIRE);
+
+    if (k && k->started) {
+        pthread_mutex_lock(&k->mu);
+        while (k->busy) pthread_cond_wait(&k->cv, &k->mu);
+        pthread_mutex_unlock(&k->mu);
+    }
+    if (c && c->started) {
+        pthread_mutex_lock(&c->mu);
+        while (c->busy) pthread_cond_wait(&c->cv, &c->mu);
+        pthread_mutex_unlock(&c->mu);
+    }
+}
+
+/* K127, pump, h->mu held, after the core installed an image: lower the
+ * restart checkpoints (KV cursor, applied.N, in-memory marks) to the core's
+ * applied index when they are above it. A forward install leaves them alone. */
+static int host_applied_rewind(struct efs_raft_host *h, struct host_group *g)
+{
+    uint64_t a = efs_raft_applied(g->r);
+    uint8_t key[7], v[16];
+    uint32_t vl = sizeof(v);
+    int gi = (int)(g - h->g), rc;
+
+    /* A KV-barrier or checkpoint job dispatched before the import still holds
+     * the old, higher indexes and would publish or write them after this
+     * lowering: wait for both (the pump is their only dispatcher). */
+    host_workers_quiesce(h);
+    host_kv_cursor(g->group, 0, key, v);
+    rc = efs_kv_get(h->kv, key, sizeof(key), v, &vl);
+    if (rc == EFS_OK && (vl != sizeof(v) || rd64be(v) > a)) {
+        host_kv_cursor(g->group, a, key, v);
+        rc = efs_kv_put(h->kv, key, sizeof(key), v, sizeof(v));
+        if (rc == EFS_OK)
+            rc = efs_kv_lsm_sync_now(h->kv);
+    } else if (rc == EFS_ERR_NOT_FOUND)
+        rc = EFS_OK;
+    if (rc != EFS_OK)
+        return rc;
+    if (__atomic_load_n(&g->cursor_durable, __ATOMIC_ACQUIRE) > a)
+        __atomic_store_n(&g->cursor_durable, a, __ATOMIC_RELEASE);
+    if (g->applied_saved > a)
+        return persist_applied(h, gi, a, now_us_(), 1);
+    return EFS_OK;
 }
 
 /* A decoder may run under a KV scan lock. Record a bounded key and wake
