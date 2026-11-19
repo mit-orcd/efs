@@ -1,6 +1,6 @@
 # U2 K136 own-group reads and directory lifetime — November 18, 2026
 
-Verdict: **local candidate; Linux/live qualification BLOCKED/NOTRUN**.
+Verdict: **candidate; Linux build PASS, further qualification in progress**.
 Branch `u2-group-local-20261118`, pinned base
 `00d306feaf35400913ce9c24749470b11b858164`. No K-row closure, merge or push.
 This page supersedes U2's initial partial-checkpoint scope; old checkpoint
@@ -308,3 +308,35 @@ existing test budget; it hashes that fixture and keeps unchanged defaults.
 Two fresh bounded intel2 inventories on November 19 again failed before
 remote execution with `Network is unreachable`. Linux/full Make/live/product
 sanitizer checks remain NOTRUN. No source transfer or host gate was created.
+
+### ORCD qualification continuation
+
+The later host instruction supersedes Intel assignments. U2 now uses only
+its reserved fresh scratch on fcstor009, after all-user process, mount,
+listener, resource and gate inventories. The shared master PID and its single
+ESTABLISHED endpoint at 18.13.54.160:22 were positively validated. An absent
+socket fallback test executed `/usr/bin/false` without dialing. Transfers use
+normal Git archives and checked SCP; job scripts are retained plain text.
+No other agent's cluster, master lifecycle or system configuration changed.
+
+The exact `5f3e106c860ecc32bd154916283ff0e7ae996fdb` archive passed the full
+Linux `test-bins` build using a U2-private libfuse 3.16.2 prefix. The initial
+system-libfuse 3.10.2 build failure remains intact; the documented >=3.12
+preflight was missed on that initial attempt. The private dependency uses
+official release source and pinned offline Meson/Ninja tools, installs only
+under U2 scratch, and disables utilities/system integration.
+
+The fast gate ran 571 commands: two failures and five NOTRUN marks. One failure
+was this branch's stale RMDIR harness assertion, now updated to exercise the
+metadata group entry point through the real library; its corrected Linux run
+passes. The other is a fatal LeakSanitizer attachment error after native KV
+prefix checks passed. Three NOTRUN marks are established host limits; two
+independent sanitizer probes also refuse thread attachment. No sanitizer
+failure is relabeled as a pass or hidden by disabling leak detection.
+All archived source hashes stayed unchanged during that run.
+
+Preflight also corrected the held-CREATE driver's retired environment name
+to `EFS_FAULT_DIR_SPREAD_MIN`, before live execution. These are test-only
+corrections; production source and all test bounds remain unchanged. A fresh
+exact-source qualification run and live/replay/snapshot/product sanitizer
+results will be recorded in the external handoff. No K136 closure is claimed.

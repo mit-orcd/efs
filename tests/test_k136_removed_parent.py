@@ -12,7 +12,7 @@ if not k.fuse_ok():
     print('K136 removed parent: NOTRUN (FUSE unavailable)');raise SystemExit(0)
 work=Path(tempfile.mkdtemp(prefix='efs-u2-parent-',dir=os.environ.get('TMPDIR')))
 gate=work/'captured.fifo'
-env=dict(os.environ,EFS_TRANSPORT='tcp',EFS_DIR_SPREAD_MIN='4',
+env=dict(os.environ,EFS_TRANSPORT='tcp',EFS_FAULT_DIR_SPREAD_MIN='4',
          EFS_FAULT_CREATE_HOLD_PROPOSE_FILE=str(gate))
 c=k.Cluster(work,'c',(1,2,3),env);watch=-1;worker=None;remover=None;result={}
 def release():
