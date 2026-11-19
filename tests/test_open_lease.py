@@ -13,7 +13,7 @@ def function(name):
     match = re.search(r'^(?:static )?[^\n;]*\b' + name + r'\([^;]+?\)\n\{', text, re.M)
     if not match: raise RuntimeError(name)
     return text[match.start():text.index('\n}', match.end()) + 2]
-refs = text[text.index('struct efs_open_ref {'):text.index('/* Returns 1 when this is the first open')]
+refs = text[text.index('struct efs_open_wait {'):text.index('/* Returns 1 when this is the first open')]
 source = r"""
 #include "client_internal.h"
 static __thread uint64_t t_open_read_size;
@@ -35,6 +35,8 @@ int efs_client_rpc_past_deadline(void){return mock_deadline && stats_now_ms()>=m
 void efs_client_opid_wait(unsigned max_ms){usleep(max_ms*1000u);}
 struct efs_client g_client;
 struct fuse_file_info { uint64_t fh, lock_owner;unsigned flock_release; };
+struct efs_file_handle {uint64_t flock_owner;int flock_owner_known;};
+static struct efs_file_handle*efs_file_handle(const struct fuse_file_info*f){(void)f;return NULL;}
 typedef uint64_t fuse_ino_t;
 static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
@@ -74,7 +76,10 @@ static int efs_rc_to_errno(int rc){return rc?-EIO:0;}
 int efs_client_rpc_flock(efs_export_id_t ex, efs_ino_t ino, uint32_t op, uint64_t owner) {
     (void)ex; (void)ino; (void)op; (void)owner; return EFS_OK;
 }
-""" + csrc.hblock('efs_fuse','#define CLOSE_ADMIT_SPINS') + refs + '\n'.join(function(n) for n in ['efs_open_note', 'efs_open_set_leased', 'efs_open_retry_order', 'efs_close_note', 'efs_open_release_pending_run', 'efs_open_release_pending', 'efs_open_close_unadmitted', 'wb_lock_budget','efs_open_lease_resume_wait','efs_open_acquire_fileid_run','efs_open_acquire_fileid_mode','efs_open_acquire_fileid','efs_open_acquire', 'efs_fuse_release_ino']) + r"""
+""" + csrc.hblock('efs_fuse','#define CLOSE_ADMIT_SPINS') + refs + r'''
+static int open_wait_barrier(struct efs_open_ref*r,uint64_t o,uint32_t p,uint64_t a,uint64_t b,int all){(void)o;(void)p;(void)a;(void)b;(void)all;assert(!r->waits&&!r->wait_count&&!g_open_wait_nodes);return EFS_OK;}
+static int efs_open_flock_release_locked(efs_ino_t i,uint64_t o){assert(!g_open_wait_nodes);return efs_client_rpc_flock(g_client.export_id,i,EFS_FLOCK_UN,o);}
+''' + '\n'.join(function(n) for n in ['efs_open_note', 'efs_open_set_leased', 'efs_open_retry_order', 'efs_close_note', 'efs_open_release_pending_run', 'efs_open_release_pending', 'efs_open_close_unadmitted', 'wb_lock_budget','efs_open_lease_resume_wait','efs_open_acquire_fileid_run','efs_open_acquire_fileid_mode','efs_open_acquire_fileid','efs_open_acquire', 'efs_fuse_release_ino']) + r"""
 static void release(void) { struct fuse_file_info fi = {.fh = 42}; assert(!efs_fuse_release_ino(42, &fi)); }
 int main(void) {
     struct fuse_file_info query = {.fh = 1ULL << 60};

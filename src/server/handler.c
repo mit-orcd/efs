@@ -1208,17 +1208,21 @@ void server_handle_conn(struct efs_conn *conn)
                     uint64_t lstart=0,lend=0;
                     struct efs_opid_req q={0};const struct efs_opid_req *identified=NULL;
                     const uint8_t *su=NULL;uint32_t se=0;
-                    uint32_t suffix=(req->op&(EFS_FLOCK_GETLK|EFS_FLOCK_WAIT))?
-                        EFS_SESS_WIRE_LEN:EFS_OPID_WIRE_LEN;
+                    uint32_t suffix=(req->op&EFS_FLOCK_GETLK)?EFS_SESS_WIRE_LEN:EFS_OPID_WIRE_LEN;
+                    uint32_t extra=(req->op&EFS_FLOCK_RETAINED)?EFS_FLOCK_WAIT_EXTRA_LEN:0;
                     rtype=EFS_MSG_INODE_FLOCK_REPLY;
-                    if(payload_len==sizeof(*req)+EFS_FLOCK_RANGE_LEN+suffix) {
+                    if(payload_len==sizeof(*req)+EFS_FLOCK_RANGE_LEN+suffix+extra) {
                         const uint8_t *body=(const uint8_t*)req+sizeof(*req);
                         memcpy(&lstart,body,8);memcpy(&lend,body+8,8);
                         su=body+EFS_FLOCK_RANGE_LEN;
                         memcpy(&se,su+16,4);
                         if(suffix==EFS_OPID_WIRE_LEN){efs_opid_req_unpack(&q,su);identified=&q;}
-                        server_raft_host_flock(req->ino,req->op,req->owner,lstart,lend,
-                                               su,se,identified,&r);
+                        if(extra) {
+                            uint64_t generation;memcpy(&generation,su+suffix,8);
+                            server_raft_host_wait(req->ino,req->op&~EFS_FLOCK_RETAINED,req->owner,lstart,lend,
+                                generation,su[suffix+8],identified,&r);
+                        } else server_raft_host_flock(req->ino,req->op,req->owner,lstart,lend,
+                                                       su,se,identified,&r);
                     } else r.status=EFS_INODE_RPC_INVAL;
                 } else {
                     r.status = EFS_INODE_RPC_INVAL;

@@ -15,9 +15,9 @@
  *   serializes one inode's lease edge (first OPEN, last RELEASE, the retry
  *   pass) and may be held across the lease RPC; a caller that holds both
  *   takes the stripe first. Operations that prove an edge
- *   (efs_open_acquire_*, efs_open_release_pending, efs_open_close_unadmitted)
+ *   (efs_open_acquire_*, efs_close_note, efs_open_release_pending, efs_open_close_unadmitted, efs_open_flock_release_locked)
  *   are called with the inode's stripe held; the table operations
- *   (efs_close_note, efs_client_ino_is_open, efs_open_retained, the
+ *   (efs_client_ino_is_open, efs_open_retained, the
  *   efs_open_append_* three) need no lock of the caller.
  * Lifetime: a row is created by the first open of an inode and freed once
  *   its last close is confirmed. A last close whose CLOSE edge could not be
@@ -62,7 +62,7 @@
  *   efs_client_ino_is_open(ino)   1 while a row exists for ino, retained
  *       rows included (client_internal.h; the evictor's pin test).
  *   efs_open_retained()   rows waiting for a confirmed last close (count
- *       0, close pending); 0 when none. Walks the table under its mutex:
+ *       0, close pending), plus scheduled retained lock requests and release obligations; 0 when none. Walks the table under its mutex:
  *       for the stop path and diagnostics, not per operation.
  *   efs_open_append_handoff(ino, *publishing)   append.c's publication
  *       gate: the row's handoff time (0 when none or no row) and whether
@@ -120,6 +120,17 @@ int efs_open_append_idle_take(uint64_t now, uint64_t pass, efs_ino_t *ino);
 int efs_open_append_idle_begin(efs_ino_t ino, uint64_t now);
 void efs_open_append_idle_done(efs_ino_t ino, int rc, int left, uint64_t done_ms);
 int wb_lock_budget(pthread_mutex_t *mu);
+/* WAIT registration and completion are edge-serialized with close. Unknown
+ * requests remain row-owned for the existing bounded retry/drain path. */
+/* F_SETLKW pending nodes use the shared 16-position admission bound. FLOCK
+ * descriptions keep a preallocated ownership ledger (existing 32-owner/inode
+ * cap) without retaining an ACK slot after proof. Explicit RELEASE can turn
+ * that ledger into an unissued release obligation without allocating memory. */
+int efs_open_lock_call(efs_export_id_t,efs_ino_t,uint32_t,uint64_t,uint64_t,uint64_t,
+                        struct efs_msg_inode_reply *);
+/* release.c already owns the edge stripe; never reacquire it here. */
+int efs_open_flock_release_locked(efs_ino_t,uint64_t);
+int efs_open_flock_call(efs_ino_t,uint32_t,uint64_t,struct efs_file_handle *);
 int efs_open_acquire_fileid(efs_ino_t ino, uint64_t create_generation);
 int efs_open_acquire_created(efs_ino_t ino, uint64_t generation,
                                     uint64_t token, int *handed_off);

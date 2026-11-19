@@ -13,7 +13,7 @@ def function(name):
  m=re.search(r'^(?:static )?(?:int|void|uint64_t) '+name+r'\([^;]+?\)\n\{',s,re.M)
  assert m,name
  return s[m.start():s.index('\n}',m.end())+2]
-a=s.index('struct efs_open_ref {')
+a=s.index('struct efs_open_wait {')
 b=s.index('/* Returns 1 when this is the first open',a)
 source=r'''
 #include <assert.h>
@@ -78,7 +78,9 @@ int efs_client_lease_reset(struct efs_client_lease_request *r) {
 '''
 # RPC mock references the production mutex, so place bookkeeping first.
 mock=source[source.index('int efs_client_rpc_getchunks_fileid'):]
-source=source[:source.index('int efs_client_rpc_getchunks_fileid')]+csrc.hblock('efs_fuse','#define CLOSE_ADMIT_SPINS')+s[a:b]+mock+r'''
+source=source[:source.index('int efs_client_rpc_getchunks_fileid')]+csrc.hblock('efs_fuse','#define CLOSE_ADMIT_SPINS')+s[a:b]+r'''
+static int open_wait_barrier(struct efs_open_ref*r,uint64_t o,uint32_t p,uint64_t a,uint64_t b,int all){(void)o;(void)p;(void)a;(void)b;(void)all;assert(!r->waits&&!r->wait_count&&!g_open_wait_nodes);return EFS_OK;}
+'''+mock+r'''
 static int fixture_sleep(unsigned us){
  if(following_opener) {
   pthread_mutex_lock(&adoption_gate);opener_blocked=1;pthread_cond_broadcast(&adoption_cv);pthread_mutex_unlock(&adoption_gate);

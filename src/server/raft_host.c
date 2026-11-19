@@ -17588,6 +17588,74 @@ static void host_lock_wait_drop_session(struct efs_raft_host *h,
     pthread_mutex_unlock(&h->wait_mu);
 }
 
+/* Identified WAIT has separate framing and a proof marker. Read-only PROBE
+ * never queues or proposes; CANCEL races GRANT through the same apply stream. */
+void server_raft_host_wait(efs_ino_t ino,uint32_t op,uint64_t owner,
+                            uint64_t start,uint64_t end,uint64_t generation,
+                            uint8_t control,const struct efs_opid_req *q,
+                            struct efs_msg_inode_reply *out)
+{
+    struct efs_raft_host *h=g_host;int hint=-1,rc=EFS_ERR_INVAL;
+    uint32_t allowed=EFS_FLOCK_WAIT|EFS_FLOCK_FCNTL|EFS_FLOCK_SH|EFS_FLOCK_EX|EFS_FLOCK_UN|EFS_FLOCK_NB;
+    memset(out,0,sizeof(*out));out->status=EFS_INODE_RPC_INVAL;
+    if(!h || !__atomic_load_n(&h->running,__ATOMIC_ACQUIRE) || !ino || !generation ||
+       (op&~allowed) || ((op&EFS_FLOCK_UN)?!!(op&(EFS_FLOCK_WAIT|EFS_FLOCK_SH|EFS_FLOCK_EX)):
+       !!(op&EFS_FLOCK_SH)==!!(op&EFS_FLOCK_EX)) || ((op&EFS_FLOCK_WAIT)&&(op&EFS_FLOCK_NB)) ||
+       (control==EFS_FLOCK_WAIT_CANCEL && !(op&EFS_FLOCK_WAIT)) || start>=end || (!(op&EFS_FLOCK_FCNTL) && (start || end!=UINT64_MAX)) ||
+       control>EFS_FLOCK_WAIT_PROBE || !q || !efs_opid_req_valid(q) ||
+       !q->id.session_epoch || q->ack>=q->id.seq)return;
+    uint8_t group=efs_raft_shard_group(efs_kv_inode_shard(ino));
+    rc=host_hosts(h,group)?host_read_index(h,group,&hint):EFS_ERR_NOT_PRIMARY;
+    if(rc==EFS_ERR_NOT_PRIMARY) {
+        uint8_t body[sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN+EFS_OPID_WIRE_LEN+EFS_FLOCK_WAIT_EXTRA_LEN];
+        memset(body,0,sizeof(body));struct efs_msg_inode_flock wire;memset(&wire,0,sizeof(wire));
+        wire.ino=ino;wire.op=op|EFS_FLOCK_RETAINED;wire.owner=owner;memcpy(body,&wire,sizeof(wire));
+        uint8_t *tail=body+sizeof(wire);memcpy(tail,&start,8);memcpy(tail+8,&end,8);
+        efs_opid_req_pack(q,tail+16);memcpy(tail+16+EFS_OPID_WIRE_LEN,&generation,8);
+        tail[16+EFS_OPID_WIRE_LEN+8]=control;
+        host_inode_forward(h,EFS_MSG_INODE_FLOCK,body,sizeof(body),EFS_MSG_INODE_FLOCK_REPLY,
+                            out,&group,1);return;
+    }
+    if(rc==EFS_OK)rc=host_sess_gate(h,ino,q->id.client_uuid,q->id.session_epoch);
+    struct efs_opid_reply receipt;int known=0;
+    if(rc==EFS_OK) {
+        known=efs_meta_apply_opid_probe(h->kv,efs_kv_inode_shard(ino),&q->id,&receipt);
+        if(known<0)rc=known;
+    }
+    if(rc==EFS_OK && !known && control!=EFS_FLOCK_WAIT_PROBE) {
+        struct efs_lock_req req;fill_flock_req(&req,ino,generation,
+            op&(EFS_FLOCK_EX|EFS_FLOCK_UN)?EFS_LOCK_EX:EFS_LOCK_SH,owner,
+            op&EFS_FLOCK_FCNTL?EFS_LOCK_FCNTL:EFS_LOCK_FLOCK,start,end,
+            q->id.client_uuid,q->id.session_epoch);req.request=*q;
+        if(control==EFS_FLOCK_WAIT_CANCEL || !(op&EFS_FLOCK_WAIT)) {
+            uint8_t command[HOST_LOCK_IDENT_LEN];uint32_t n=0;
+            uint8_t kind=control==EFS_FLOCK_WAIT_CANCEL?EFS_MD_LOCK_WAIT_CANCEL:
+                         (op&EFS_FLOCK_UN?EFS_MD_LOCK_RELEASE:EFS_MD_LOCK_GRANT);
+            if(kind==EFS_MD_LOCK_GRANT) {
+                pthread_mutex_lock(&h->wait_mu);
+                if(lock_wait_queued_locked(h,&req))kind=EFS_MD_LOCK_IDENT_REFUSAL;
+                pthread_mutex_unlock(&h->wait_mu);
+            }
+            rc=pack_lock_cmd(command,&n,kind,&req);
+            if(rc==EFS_OK)rc=host_propose_wait(h,group,command,n,&hint);
+        } else rc=host_lock_wait(h,group,&req,&hint);
+        known=efs_meta_apply_opid_probe(h->kv,efs_kv_inode_shard(ino),&q->id,&receipt);
+        if(known<0)rc=known;
+    }
+    if(known>0) {
+        if(receipt.ino!=ino || receipt.extra!=generation){set_inode_rc(out,EFS_ERR_PROTO,hint);return;}
+        rc=receipt.rc;out->inode.nlink=EFS_FLOCK_WAIT_KNOWN;
+        out->inode.ino=q->id.seq;out->inode.generation=generation;
+        if(control==EFS_FLOCK_WAIT_CANCEL) {
+            pthread_mutex_lock(&h->wait_mu);lock_wait_signal_locked(h,ino);
+            pthread_mutex_unlock(&h->wait_mu);
+        }
+    } else if(rc==EFS_OK || rc==EFS_ERR_AGAIN)rc=EFS_ERR_BUSY;
+    set_inode_rc(out,rc,hint);
+    if(rc==EFS_ERR_AGAIN)out->status=EFS_INODE_RPC_LOCKED;
+    else if(rc==EFS_ERR_NOLCK)out->status=EFS_INODE_RPC_LOCK_LIMIT;
+}
+
 /* flock/fcntl on the inode shard (§7.6). EFS_FLOCK_FCNTL
  * selects the record-lock domain (byte ranges allowed); otherwise
  * FLOCK (whole-file only). owner is the process/ofd id; optional
@@ -17621,6 +17689,7 @@ void server_raft_host_flock(efs_ino_t ino, uint32_t op, uint64_t owner,
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
+    if(op&EFS_FLOCK_WAIT){out->status=EFS_INODE_RPC_INVAL;return;}
     if (ino == 0) {
         out->status = EFS_INODE_RPC_INVAL;
         return;

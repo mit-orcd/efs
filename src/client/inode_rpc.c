@@ -2257,9 +2257,11 @@ int efs_client_wait_begin(struct efs_client_wait_request *r,efs_export_id_t expo
                            efs_ino_t ino,uint64_t generation,uint32_t op,
                            uint64_t owner,uint64_t start,uint64_t end)
 {
-    uint32_t allowed=EFS_FLOCK_WAIT|EFS_FLOCK_FCNTL|EFS_FLOCK_SH|EFS_FLOCK_EX;
-    if(!r || !ino || !generation || !(op&EFS_FLOCK_WAIT) || (op&~allowed) ||
-       !!(op&EFS_FLOCK_SH)==!!(op&EFS_FLOCK_EX) || start>=end ||
+    uint32_t allowed=EFS_FLOCK_WAIT|EFS_FLOCK_FCNTL|EFS_FLOCK_SH|EFS_FLOCK_EX|EFS_FLOCK_UN|EFS_FLOCK_NB;
+    if(!r || !ino || !generation || (op&~allowed) ||
+       ((op&EFS_FLOCK_UN)?!!(op&(EFS_FLOCK_WAIT|EFS_FLOCK_SH|EFS_FLOCK_EX)):
+        !!(op&EFS_FLOCK_SH)==!!(op&EFS_FLOCK_EX)) ||
+       ((op&EFS_FLOCK_WAIT) && (op&EFS_FLOCK_NB)) || start>=end ||
        (!(op&EFS_FLOCK_FCNTL) && (start || end!=UINT64_MAX)))return EFS_ERR_INVAL;
     if(r->active)return EFS_ERR_BUSY;
     struct efs_opid_req q;int slot=opid_try_begin(&q);
@@ -2298,6 +2300,7 @@ int efs_client_wait_cancel(struct efs_client_wait_request *r,
 {
     if(!r || !r->active)return EFS_ERR_INVAL;
     if(r->complete)return r->result;
+    if(r->attempted && !(r->op&EFS_FLOCK_WAIT))return EFS_ERR_INVAL;
     r->cancel_requested=1; /* sticky even when the cancel reply is unknown */
     if(!r->attempted)return wait_request_complete(r,EFS_ERR_AGAIN);
     return efs_client_wait_resume(r,submit,ctx);
@@ -3352,6 +3355,45 @@ int efs_client_rpc_hold(efs_export_id_t export_id, efs_ino_t ino, int open,
     return rc==EFS_OK?rpc_status_to_efs(reply.status):rc;
 }
 
+int efs_client_wait_submit_rpc(void *ctx,const struct efs_client_wait_request *r,
+                                  int cancel,int *known)
+{
+    (void)ctx;
+    if(!r || !known || cancel<0 || cancel>1 || (cancel && !(r->op&EFS_FLOCK_WAIT)))return EFS_ERR_INVAL;
+    *known=0;
+    uint8_t buf[sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN+
+                EFS_OPID_WIRE_LEN+EFS_FLOCK_WAIT_EXTRA_LEN];
+    struct efs_msg_inode_flock req;memset(&req,0,sizeof(req));
+    req.export_id=r->export_id;req.ino=r->ino;req.op=r->op|EFS_FLOCK_RETAINED;req.owner=r->owner;
+    memcpy(buf,&req,sizeof(req));uint8_t *tail=buf+sizeof(req);
+    memcpy(tail,&r->start,8);memcpy(tail+8,&r->end,8);
+    efs_opid_req_pack(&r->q,tail+16);memcpy(tail+16+EFS_OPID_WIRE_LEN,&r->generation,8);
+    tail[16+EFS_OPID_WIRE_LEN+8]=cancel?EFS_FLOCK_WAIT_CANCEL:EFS_FLOCK_WAIT_SUBMIT;
+    struct efs_msg_inode_reply reply={0};
+    int rc=rpc_send_recv_admitted(efs_kv_inode_shard(r->ino),&r->q.id,
+          EFS_MSG_INODE_FLOCK,buf,sizeof(buf),EFS_MSG_INODE_FLOCK_REPLY,
+          &reply,sizeof(reply),0,NULL);
+    if(rc==EFS_OK) {
+        rc=rpc_status_to_efs(reply.status);
+        if(reply.inode.nlink>EFS_FLOCK_WAIT_KNOWN)return EFS_ERR_PROTO;
+        if(reply.inode.nlink==EFS_FLOCK_WAIT_KNOWN) {
+            if(reply.inode.ino!=r->q.id.seq || reply.inode.generation!=r->generation)
+                return EFS_ERR_PROTO;
+            *known=1;return rc;
+        }
+    }
+    /* A completed global revocation also proves this identity can never
+     * grant later. Querying it never initiates or infers session fencing. */
+    if((rc==EFS_ERR_STALE || rc==EFS_ERR_FENCED || rc==EFS_ERR_NOT_FOUND) &&
+       !efs_client_rpc_past_deadline()) {
+        int revoked=0;
+        if(efs_client_rpc_identity_revoked(&r->q.id,&revoked)==EFS_OK && revoked) {
+            *known=1;return EFS_ERR_STALE;
+        }
+    }
+    return rc;
+}
+
 int efs_client_rpc_flock(efs_export_id_t export_id, efs_ino_t ino, uint32_t op,
                          uint64_t owner)
 {
@@ -3368,6 +3410,9 @@ int efs_client_rpc_flock_range(efs_export_id_t export_id, efs_ino_t ino,
     uint32_t slen = sizeof(*req);
     int rc;
 
+    /* Blocking callers must retain a request owner; this stateless API is
+     * only for nonblocking mutation and GETLK. */
+    if(op&EFS_FLOCK_WAIT)return EFS_ERR_INVAL;
     struct efs_opid identity;
     struct efs_opid_req q;
     int slot=-1;

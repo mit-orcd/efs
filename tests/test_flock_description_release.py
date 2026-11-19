@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Actual FUSE callbacks: flock follows the kernel open-description release."""
 from pathlib import Path
-import os, shlex, subprocess, tempfile
+import os, shlex, subprocess, tempfile, json, hashlib
+from sanitize_env import cflags,wrap
 import re
 import csrc
 root = Path(__file__).resolve().parents[1]
 source = csrc.module('efs_fuse')
 def function(name):
-    match = re.search(r'(?:static )?int '+name+r'\([^;]*?\)\n\{', source)
+    text=Path(os.environ['EFS_U4_RELEASE_SOURCE']).read_text() if name=='efs_fuse_release_ino' and os.environ.get('EFS_U4_RELEASE_SOURCE') else source
+    match = re.search(r'(?:static )?int '+name+r'\([^;]*?\)\n\{', text)
     assert match, name
     a = match.start()
-    return source[a:source.index('\n}', a)+2]+'\n'
+    return text[a:text.index('\n}', a)+2]+'\n'
 code = r'''
 #include "efs/protocol.h"
 #include <assert.h>
@@ -22,6 +24,9 @@ code = r'''
 #include <sys/file.h>
 typedef uint64_t fuse_ino_t;
 struct fuse_file_info {uint64_t fh,lock_owner;unsigned flock_release;};
+struct efs_file_handle{efs_ino_t ino;uint64_t flock_owner;int flock_owner_known;};
+static struct efs_file_handle description;
+static struct efs_file_handle*efs_file_handle(const struct fuse_file_info*f){description.ino=f?f->fh:0;return f?&description:NULL;}
 static struct {unsigned export_id;uint64_t flock_token;} g_client={1,1234};
 static pthread_mutex_t edge=PTHREAD_MUTEX_INITIALIZER;
 static unsigned requests,closed,last,holds,evicts,logged,old_takes;
@@ -46,6 +51,10 @@ static int efs_append_flush_report(struct fuse_file_info*f,efs_ino_t i){(void)f;
 static int efs_file_sync_error(struct fuse_file_info*f,efs_ino_t i,int stalled,int rc){(void)f;(void)i;(void)stalled;return rc;}
 static void efs_fuse_log_err(const char*w,int rc,efs_ino_t i,uint64_t o,size_t n,const char*p){(void)w;(void)rc;(void)i;(void)o;(void)n;(void)p;logged++;}
 static int efs_client_rpc_flock(unsigned ex,efs_ino_t i,uint32_t op,uint64_t who){assert(ex==1 && i==4097);requests++;operation=op;owner=who;return reply;}
+/* Ownership/barrier behavior is exercised by test_u4_wait_close; this
+ * callback test checks descriptor owner and flags at that interface. */
+static int efs_open_flock_release_locked(efs_ino_t i,uint64_t who){assert(pthread_mutex_trylock(&edge)==EBUSY);return efs_client_rpc_flock(g_client.export_id,i,EFS_FLOCK_UN,who);}
+static int efs_open_flock_call(efs_ino_t i,uint32_t op,uint64_t who,struct efs_file_handle*h){assert(h&&h->ino==i);return efs_client_rpc_flock(g_client.export_id,i,op,who);}
 /* Only the old source calls these: retain an executable negative control. */
 static int flock_armed_take(efs_ino_t i,uint64_t*o){(void)i;*o=555;old_takes++;return 1;}
 static void flock_arm(efs_ino_t i,uint64_t o){(void)i;(void)o;}
@@ -70,11 +79,22 @@ int main(void){
  reply=EFS_ERR_AGAIN;assert(efs_fuse_flock_ino(4097,&f,LOCK_EX|LOCK_NB)==-EAGAIN);
  reply=EFS_ERR_NOLCK;assert(efs_fuse_flock_ino(4097,&f,LOCK_EX|LOCK_NB)==-ENOLCK);
  assert(efs_fuse_flock_ino(4097,NULL,LOCK_EX)==-EBADF);
+ reply=EFS_OK;description.flock_owner_known=1;description.flock_owner=777;f.lock_owner=999;f.flock_release=0;unsigned before=requests;
+ assert(!efs_fuse_release_ino(4097,&f)&&requests==before+1&&owner==777);description.flock_owner_known=0;
  puts("flock callbacks: fork/dup FLUSH preserves lock, per-description kernel RELEASE owner, other opens, >64 owners, failure visibility and blocking WAIT flags PASS");
  return 0;
 }
 '''
-with tempfile.TemporaryDirectory(prefix='efs-flock-description-') as d:
-    p=Path(d)/'test.c';p.write_text(code)
-    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=c11','-Wall','-Wextra','-Werror','-Wno-unused-function','-pthread','-I'+str(root/'include')]+shlex.split(os.environ.get('EFS_TEST_CFLAGS',''))+[str(p),'-o',str(p.with_suffix(''))],check=True)
-    subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
+def run(d):
+    p=d/'test.c';p.write_text(code);exe=p.with_suffix('')
+    cmd=shlex.split(os.environ.get('CC','cc'))+['-std=c11','-Wall','-Wextra','-Werror','-Wno-unused-function','-pthread','-I'+str(root/'include')]+shlex.split(os.environ.get('EFS_TEST_CFLAGS',''))+cflags()+[str(p),'-o',str(exe)]
+    record={'compile':cmd,'run':wrap()+[str(exe)],'test_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'release_sha256':hashlib.sha256(Path(os.environ.get('EFS_U4_RELEASE_SOURCE',root/'src/client/efs_fuse/release.c')).read_bytes()).hexdigest(),'harness_sha256':hashlib.sha256(p.read_bytes()).hexdigest()}
+    r=subprocess.run(cmd,capture_output=True,text=True);record['build_exit']=r.returncode;(d/'build.log').write_text(r.stdout+r.stderr)
+    if not r.returncode:
+        r=subprocess.run(record['run'],capture_output=True,text=True,timeout=5);record['run_exit']=r.returncode;(d/'run.log').write_text(r.stdout+r.stderr);record['binary_sha256']=hashlib.sha256(exe.read_bytes()).hexdigest()
+    (d/'record.json').write_text(json.dumps(record,indent=2)+'\n');assert record['build_exit']==0,(d/'build.log').read_text();assert record.get('run_exit')==0,(d/'run.log').read_text();print((d/'run.log').read_text(),end='')
+if __name__=='__main__':
+    if os.environ.get('EFS_U4_RAW_DIR'):
+        d=Path(os.environ['EFS_U4_RAW_DIR']);d.mkdir(parents=True,exist_ok=False);run(d)
+    else:
+        with tempfile.TemporaryDirectory(prefix='efs-flock-description-') as d:run(Path(d))

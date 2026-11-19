@@ -58,10 +58,13 @@ def fn(text,name):
  a=text.index(name);return text[a:text.index('\n}',a)+2]
 support=hold_fixture.host_support.replace('#include "efs/raft.h"','#include "efs/raft.h"\n#include <pthread.h>\n#define HOST_LOCK_LEN 65\n#define HOST_LOCK_IDENT_LEN 81\n#define APPLY_LOG(...) do{if(0)printf(__VA_ARGS__);}while(0)').replace('int running;','int running;pthread_mutex_t wait_mu;').replace('static int host_hosts(', 'static int hosted=1;\nstatic int host_hosts(').replace('(void)h;(void)g;return 1;','(void)h;(void)g;return hosted;')
 extra=r'''
-static int queued,signals,after_grant;
+static int queued,signals,after_grant,allow_wait;
+static int pack_lock_cmd(uint8_t*,uint32_t*,uint8_t,const struct efs_lock_req*);
+static int host_propose_wait(struct efs_raft_host*,uint8_t,const uint8_t*,uint32_t,int*);
 static int lock_wait_queued_locked(struct efs_raft_host*h,const struct efs_lock_req*r){(void)h;(void)r;return queued;}
 static void lock_wait_signal_locked(struct efs_raft_host*h,efs_ino_t ino){(void)h;(void)ino;signals++;}
-static int host_lock_wait(struct efs_raft_host*h,uint8_t g,const struct efs_lock_req*r,int*hint){(void)h;(void)g;(void)r;(void)hint;assert(0);return EFS_ERR_INVAL;}
+static int host_lock_wait(struct efs_raft_host*h,uint8_t g,const struct efs_lock_req*r,int*hint){assert(allow_wait);uint8_t cmd[HOST_LOCK_IDENT_LEN];uint32_t n=0;
+ int rc=pack_lock_cmd(cmd,&n,EFS_MD_LOCK_WAIT_GRANT,r);return rc?rc:host_propose_wait(h,g,cmd,n,hint);}
 static struct efs_msg_inode_reply dispatch(void*,uint32_t);
 static void host_inode_forward(struct efs_raft_host*h,uint8_t type,const void*buf,uint32_t n,uint8_t expect,struct efs_msg_inode_reply*out,const uint8_t*groups,int ng){(void)h;(void)groups;(void)ng;assert(type==EFS_MSG_INODE_FLOCK&&expect==EFS_MSG_INODE_FLOCK_REPLY);int before=hosted;hosted=1;*out=dispatch((void*)buf,n);hosted=before;}
 '''
@@ -94,7 +97,7 @@ static void host_cases(void){
 }
 '''
 position=code.index('int main(void)')
-code=code[:position]+support+extra+fn(host,'static int apply_lock_cmd(')+propose+fn(host,'static int pack_lock_cmd(')+fn(host,'static void fill_flock_req(')+fn(host,'static void host_fwd_flock(')+fn(host,'void server_raft_host_flock(')+dispatch+cases+code[position:]
+code=code[:position]+support+extra+fn(host,'static int apply_lock_cmd(')+propose+fn(host,'static int pack_lock_cmd(')+fn(host,'static void fill_flock_req(')+fn(host,'static void host_fwd_flock(')+fn(host,'void server_raft_host_flock(')+(fn(host,'void server_raft_host_wait(') if 'void server_raft_host_wait(' in host else 'void server_raft_host_wait(efs_ino_t i,uint32_t o,uint64_t w,uint64_t a,uint64_t b,uint64_t g,uint8_t c,const struct efs_opid_req*q,struct efs_msg_inode_reply*r){(void)i;(void)o;(void)w;(void)a;(void)b;(void)g;(void)c;(void)q;memset(r,0,sizeof(*r));r->status=EFS_INODE_RPC_INVAL;}')+dispatch+cases+code[position:]
 code=code.replace(' efs_kv_mem_free(kv);puts(', ' efs_kv_mem_free(kv);host_cases();puts(')
 def run(d):
  p=d/'flock.c';p.write_text(code);exe=d/'flock'

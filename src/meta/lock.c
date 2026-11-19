@@ -225,7 +225,7 @@ static int lock_complete(struct efs_kv *kv,const struct efs_lock_req *r,int verd
     rc=efs_kv_get(kv,key,kn,current,&cn);
     if(rc==EFS_ERR_NOT_FOUND){rc=EFS_OK;cn=0;}
     if(rc!=EFS_OK)return rc;
-    struct efs_opid_reply reply={.rc=verdict,.ino=r->ino};
+    struct efs_opid_reply reply={.rc=verdict,.ino=r->ino,.extra=r->generation};
     rc=efs_opid_fold(current,cn,r->request.id.client_uuid,r->request.id.session_epoch,
                      &r->request,&reply,value,&vn);
     if(rc==EFS_ERR_NOMEM)return EFS_ERR_BUSY;

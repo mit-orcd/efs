@@ -551,6 +551,9 @@ void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out);
 void server_raft_host_hold(efs_ino_t ino, uint32_t flags, uint64_t owner,
                            const struct efs_opid_req *q,
                            struct efs_msg_inode_reply *out);
+void server_raft_host_wait(efs_ino_t,uint32_t,uint64_t,uint64_t,uint64_t,
+                           uint64_t,uint8_t,const struct efs_opid_req *,
+                           struct efs_msg_inode_reply *);
 void server_raft_host_flock(efs_ino_t ino, uint32_t op, uint64_t owner,
                             uint64_t start, uint64_t end,
                             const uint8_t *sess_uuid, uint32_t sess_epoch,

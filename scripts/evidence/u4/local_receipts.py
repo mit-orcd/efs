@@ -21,7 +21,7 @@ files=git('ls-files').decode().splitlines()
 def manifest():return {p:digest((ROOT/p).read_bytes()) for p in files if (ROOT/p).is_file() and not p.startswith('graphify-out/')}
 initial=manifest();(out/'source-manifest.json').write_text(json.dumps({'head':git('rev-parse','HEAD').decode().strip(),'base':BASE,'files':initial},indent=2)+'\n')
 snap=out/'sources';snap.mkdir()
-paths=['src/client/inode_rpc.c','src/meta/meta_apply/namespace.c','src/meta/meta_apply/xattr.c','src/meta/session.c','src/meta/lock.c','src/server/raft_host.c','src/server/handler.c','src/meta/append_plan.c','src/meta/meta_apply/mtime.c','src/meta/meta_apply/init.c','src/meta/meta_apply/attr.c']
+paths=['src/client/inode_rpc.c','src/meta/meta_apply/namespace.c','src/meta/meta_apply/xattr.c','src/meta/session.c','src/meta/lock.c','src/server/raft_host.c','src/server/handler.c','src/meta/append_plan.c','src/meta/meta_apply/mtime.c','src/meta/meta_apply/init.c','src/meta/meta_apply/attr.c','src/client/efs_fuse/open.c','src/client/efs_fuse/release.c']
 current={p:(ROOT/p).read_text() for p in paths}
 def save(name,text):
  p=snap/name;p.write_text(text);return str(p)
@@ -34,7 +34,12 @@ def mutate(label,path,old,new,scope=None):
  else:
   assert old in s,(label,old);s=s.replace(old,new,1)
  assert s!=current[path];return save(label+'.c',s)
+PREWAIT='5d392d9d7b7b895f830372557dc0ca19f77f1a3b'
+pw={p:save('prewait_'+p.replace('/','_'),git('show',PREWAIT+':'+p).decode()) for p in ['src/server/handler.c','src/client/efs_fuse/open.c','src/client/efs_fuse/release.c']}
 configs={
+ 'waitwire':('tests/test_u4_wait_wire.py',{'EFS_U4_WAIT_CLIENT_SOURCE':cp['src/client/inode_rpc.c'],'EFS_U4_FLOCK_SOURCE':cp['src/meta/lock.c'],'EFS_U4_FLOCK_HOST_SOURCE':cp['src/server/raft_host.c'],'EFS_U4_FLOCK_HANDLER_SOURCE':cp['src/server/handler.c']},{'EFS_U4_FLOCK_HANDLER_SOURCE':pw['src/server/handler.c']}),
+ 'waitclose':('tests/test_u4_wait_close.py',{'EFS_U4_WAIT_CLIENT_SOURCE':cp['src/client/inode_rpc.c'],'EFS_U4_WAIT_OPEN_SOURCE':cp['src/client/efs_fuse/open.c']},{'EFS_U4_WAIT_CLOSE_SOURCE':pw['src/client/efs_fuse/open.c']}),
+ 'waitrelease':('tests/test_flock_description_release.py',{'EFS_U4_RELEASE_SOURCE':cp['src/client/efs_fuse/release.c']},{'EFS_U4_RELEASE_SOURCE':pw['src/client/efs_fuse/release.c']}),
  'readdir':('tests/test_u4_readdir_retry.py',{'EFS_U4_SOURCE':cp['src/client/inode_rpc.c']},{'EFS_U4_SOURCE':bp['src/client/inode_rpc.c']}),
  'setattr':('tests/test_u4_setattr_receipt.py',{'EFS_U4_SETATTR_SOURCE':cp['src/meta/meta_apply/namespace.c'],'EFS_U4_SETATTR_HOST_SOURCE':cp['src/server/raft_host.c']},{'EFS_U4_SETATTR_SOURCE':bp['src/meta/meta_apply/namespace.c']}),
  'xattr':('tests/test_u4_xattr_receipt.py',{'EFS_U4_XATTR_SOURCE':cp['src/meta/meta_apply/xattr.c'],'EFS_U4_XATTR_HOST_SOURCE':cp['src/server/raft_host.c'],'EFS_U4_XATTR_HANDLER_SOURCE':cp['src/server/handler.c'],'EFS_U4_XATTR_CLIENT_SOURCE':cp['src/client/inode_rpc.c']},{'EFS_U4_XATTR_SOURCE':bp['src/meta/meta_apply/xattr.c']}),
@@ -44,6 +49,15 @@ configs={
  'wait':('tests/test_u4_wait_terminal.py',{'EFS_U4_FLOCK_SOURCE':cp['src/meta/lock.c'],'EFS_U4_CLIENT_SOURCE':cp['src/client/inode_rpc.c'],'EFS_U4_FLOCK_HOST_SOURCE':cp['src/server/raft_host.c']},{'EFS_U4_FLOCK_SOURCE':bp['src/meta/lock.c']}),
  'utimens':('tests/test_u4_utimens_receipt.py',{'EFS_U4_MTIME_OWNED_SOURCE':cp['src/meta/append_plan.c'],'EFS_U4_MTIME_SOURCE':cp['src/meta/meta_apply/mtime.c'],'EFS_U4_MTIME_INIT_SOURCE':cp['src/meta/meta_apply/init.c'],'EFS_U4_MTIME_ATTR_SOURCE':cp['src/meta/meta_apply/attr.c'],'EFS_U4_MTIME_HOST_SOURCE':cp['src/server/raft_host.c']},{'EFS_U4_MTIME_OWNED_SOURCE':bp['src/meta/append_plan.c']})}
 mutants=[
+ ('waitwire','ignore_generation','EFS_U4_WAIT_CLIENT_SOURCE',mutate('wire_ignore_generation','src/client/inode_rpc.c',' || reply.inode.generation!=r->generation','','int efs_client_wait_submit_rpc(')),
+ ('waitwire','ignore_marker','EFS_U4_WAIT_CLIENT_SOURCE',mutate('wire_ignore_marker','src/client/inode_rpc.c','if(reply.inode.nlink==EFS_FLOCK_WAIT_KNOWN)','if(reply.inode.nlink<=EFS_FLOCK_WAIT_KNOWN)','int efs_client_wait_submit_rpc(')),
+ ('waitwire','omit_receipt_generation','EFS_U4_FLOCK_SOURCE',mutate('wire_omit_generation','src/meta/lock.c','.extra=r->generation','.extra=0')),
+ ('waitclose','no_close_barrier','EFS_U4_WAIT_OPEN_SOURCE',mutate('close_no_barrier','src/client/efs_fuse/open.c','int wait_rc=open_wait_barrier(owner,0,0,0,0,1);','int wait_rc=EFS_OK;','static int efs_open_release_pending_run(')),
+ ('waitclose','lose_description_release','EFS_U4_WAIT_OPEN_SOURCE',mutate('close_lose_release','src/client/efs_fuse/open.c','w->release_after=1;open_wait_schedule(r,w,1);','open_wait_schedule(r,w,1);','int efs_open_flock_release_locked(')),
+ ('waitclose','no_pending_cap','EFS_U4_WAIT_OPEN_SOURCE',mutate('close_no_pending_cap','src/client/efs_fuse/open.c','if(g_open_wait_nodes>=EFS_OPID_REPLY_CACHE)','if(0)')),
+ ('waitclose','no_owned_cap','EFS_U4_WAIT_OPEN_SOURCE',mutate('close_no_owned_cap','src/client/efs_fuse/open.c','if(count>=EFS_LOCK_CAP)','if(count==UINT_MAX)')),
+ ('waitrelease','forget_recorded_owner','EFS_U4_RELEASE_SOURCE',mutate('release_forget_owner','src/client/efs_fuse/release.c','fi->flock_release || (description && description->flock_owner_known)','fi->flock_release')),
+
  ('waitqueue','recheck_proved_result','EFS_U4_WAIT_HOST_SOURCE',mutate('waitqueue_recheck_proved_result','src/server/raft_host.c','                if(req->request.id.seq) {','                if(0 && req->request.id.seq) {','static int host_lock_wait(')),
  ('waitqueue','fence_overrides_terminal','EFS_U4_WAIT_HOST_SOURCE',mutate('waitqueue_fence_overrides_terminal','src/server/raft_host.c','if(w->fenced && !terminal)','if(w->fenced && terminal>=0)','static int lock_wait_finish(')),
  ('wait','log_conflict_terminal','EFS_U4_FLOCK_HOST_SOURCE',mutate('wait_log_conflict_terminal','src/server/raft_host.c','rc=efs_lock_wait_grant(h->kv,&r);','rc=efs_lock_grant(h->kv,&r);','static int apply_lock_cmd(')),
