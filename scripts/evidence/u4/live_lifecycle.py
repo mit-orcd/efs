@@ -8,7 +8,7 @@ TMPDIR. Logs/receipt remain outside Git. Only this cluster is stopped.
 """
 from pathlib import Path
 import fcntl,hashlib,json,os,select,subprocess,sys
-root=Path(os.environ.get('EFS_U4_BUILD',Path(__file__).resolve().parents[3])).resolve()
+root=(Path(os.environ['EFS_U4_BUILD']) if 'EFS_U4_BUILD' in os.environ else Path(__file__).resolve().parents[3]).resolve()
 sys.path.insert(0,str(root/'tests'))
 import k33_daemons as k
 if len(sys.argv)!=2:raise SystemExit(__doc__)
