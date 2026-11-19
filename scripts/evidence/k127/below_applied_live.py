@@ -87,7 +87,7 @@ try:
 finally:
     c.stop_all()
     out_dir.mkdir(parents=True, exist_ok=True)
-    for p in work.glob('n*.log'):
+    for p in work.glob('*/n*.log'):
         shutil.copy(p, out_dir / p.name)
     print('logs in', work, 'copied to', out_dir, flush=True)
 sys.exit(rc_out)

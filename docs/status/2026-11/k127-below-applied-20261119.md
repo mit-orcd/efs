@@ -48,4 +48,39 @@ Option A is local to the receiver: no wire or leader change.
 
 ## Results
 
-(filled in below after the runs)
+Verdict: **PASS** for the two gaps on the tests below; sanitizer and gate rows in the table at the end; limits and unverified items last. K127 is not edited here.
+
+Tested source: branch `claude/k127-below-applied-afd61b`, base devel `984751cf3`; the code is the same from the head named in the report (later commits change this page and `tests/test_resync_admission.py` only). Host: fstor007 (96 cores, busy with other sessions: load 5 to 9 during the runs), Raft over `EFS_TRANSPORT=tcp`, buffered I/O, three members, group 2, 8 GB quota, `tests/faults/efsd` build (`make tests/faults/efsd`, build id "unknown").
+
+**Reproduction.** Scripts in the repository: [`scripts/evidence/k127/below_applied_live.py`](../../../scripts/evidence/k127/below_applied_live.py) (live shape) and [`scripts/evidence/k127/below_applied_mutants.sh`](../../../scripts/evidence/k127/below_applied_mutants.sh) (unit tests and nine mutants). Prerequisites: a build tree with `make tests/faults/efsd`, `EFS_FUSE_PREFIX` pointing at a libfuse with `lib64` and `include`, `TMPDIR` on local disk. Commands: `python3 scripts/evidence/k127/below_applied_live.py <tree> <name> [OBS]`, `bash scripts/evidence/k127/below_applied_mutants.sh <tree> <outdir>`. Raw logs stay outside Git: `~/efs-artifacts/k127c-20261119/` on the ORCD shared home (`SHA256SUMS` in that directory). Trees under `/tmp/efs-k127c-*` are deleted at the end of the work.
+
+**Unit tests (fail on devel, pass on the branch).** Devel tree = `984751cf3` with only the two test files of the branch overlaid: `test_raft` fails six checks (image 6 below applied, replay, divergent entry, host install below applied, request pending after the persist); `test_snap_import_pump` fails `cursor after the settle`. Branch: both pass.
+
+**Mutants** (each a copy of the branch with one edit; the named test fails, so all are killed):
+
+| Mutant | Edit | Killed by |
+|---|---|---|
+| m1 | `repair` without `resync_requested` (a clean member rolls back) | `test_raft`: clean member keeps applied 7 |
+| m2 | only the wave 103 equal index | `test_raft`: image 6 below applied |
+| m3 | `efs_raft_snap_imported` refuses below applied again | `test_raft`: host install below applied |
+| m4 | host pass drops below applied with a resync pending | `test_snap_import_pump` |
+| m5 | no checkpoint rewind before the mark goes | `test_snap_import_pump`: cursor lowered |
+| m6 | deferred request never applied | `test_raft`: pending after the persist |
+| m7 | install guard without the resync condition (clean member late install) | `test_raft`: refused without a resync |
+| m8 | commit not dropped on a rollback | `test_raft`: divergent entry replaced |
+| m9 | no-resync equal-index drop removed from the host pass | `test_snap_import_pump` |
+
+**Live, leader-change shape.** Member 2's apply of group 2 is held (`EFS_FAULT_GROUP_APPLY_FILE`), writes through member 1 raise members 1 and 3 above it, leadership of group 2 moves to member 2, member 1 stops. Member 3 gets `raft-resync` and, with member 1 gone, no commit is possible until it accepts an image. Observed 60 s.
+
+| Tree | Positions before (applied, commit) | Result in 60 s | Replicas |
+|---|---|---|---|
+| branch | member 2 (3, 11), member 3 (11, 11) | clean in 0.60 s; 1 import start (incl 3, "applied was 11"), 0 drops, 1 AppendEntries reject; commit resumed (11 to 39) | identical (members 2, 3) |
+| devel | member 2 (5, 13), member 3 (13, 13) | STILL PENDING: 0 imports, 0 drops, 518,960 AppendEntries rejects (`rejects=` counter at 60 s); it installed only at 70 s, after the held leader's apply was released and caught up to 13 (the wave 103 equal-index case) | identical after the release |
+
+## Limits and not verified
+
+- An image below the member's own `snap_idx` is still unseen (log gap, see above); not tested live.
+- The stale-checkpoint window on a handler-thread settle (Gap 1 section) is read, not tested.
+- Side effects of `host_apply` outside the store were audited by reading; no exhaustive proof.
+- The live run is one shape on one host with a held apply, not a K119 mark after a restart; a crash during the rollback install was argued, not injected.
+- Gap 2 is tested in the core (a hook inside the persist); the host routes are not driven through a real network persist.
