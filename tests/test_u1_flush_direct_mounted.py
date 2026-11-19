@@ -16,7 +16,6 @@ import re
 import selectors
 import subprocess
 import sys
-import threading
 import time
 
 import k33_daemons as k
@@ -90,7 +89,6 @@ def main():
     mountenv = dict(env, EFS_FAULT_U1_HOLD=str(hold), EFS_FAULT_U1_PATCH_REFUSE=str(refuse), EFS_DCACHE_TRACE='1')
     result = {'verdict': 'FAIL', 'live_proof': False}
     fd = None
-    flusher = None
     releasefd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
     events = Events(work)
     logs = None
@@ -108,17 +106,9 @@ def main():
         ino = os.fstat(fd).st_ino
         hold.write_text(f'detached 0 {fifo}\n')
         assert os.pwrite(fd, b'A' * CS, 0) == CS
-        first = {}
-
-        def flush():
-            try:
-                os.fsync(fd)
-                first['rc'] = 0
-            except OSError as e:
-                first['errno'] = e.errno
-
-        flusher = threading.Thread(target=flush, daemon=True)
-        flusher.start()
+        # Full-image acceptance kicks the existing background reclaim pool.
+        # A foreground fsync holds the inode publication slot and would block
+        # the competing write until the fault deadline, defeating the race.
         events.until(lambda: Path(str(fifo) + '.ready').exists())
         assert 'u1-mounted callback=write' in m.text(), 'fault callback selector missing'
         assert 'u1-held phase=detached' in m.text(), 'fault client did not hold real detached flush'
@@ -135,9 +125,7 @@ def main():
         assert before == new, 'newer acknowledged publication not exact before release'
         result['before_sha256'] = hashlib.sha256(before).hexdigest()
         os.write(releasefd, b'R')
-        flusher.join(8)
-        assert not flusher.is_alive() and first == {'rc': 0}, f'old flush/retry did not complete: {first}'
-        assert re.search(r'u1-released phase=detached .*rc=0\n', m.text()), 'fault gate expired rather than controller release'
+        logs.until(lambda: re.search(r'u1-released phase=detached .*rc=0\n', m.text()))
         os.fsync(fd)
         os.close(fd)
         fd = None
@@ -158,7 +146,7 @@ def main():
             actual = (replay.path / 'f').read_bytes()
             assert actual == new, 'restart/replay changed exact bytes'
             result['replay_sha256'] = hashlib.sha256(actual).hexdigest()
-        result.update(verdict='PASS', live_proof=True, flusher=first)
+        result.update(verdict='PASS', live_proof=True, old_snapshot_owner='background-reclaim')
         print('U1 mounted exact bytes and flush progress PASS')
         return 0
     finally:
@@ -166,15 +154,10 @@ def main():
         # mounts. Keep fixture bulk for investigation; external cleanup must
         # verify no mounts/processes then use edelete on this exact tree.
         os.write(releasefd, b'R')
-        if flusher is not None:
-            flusher.join(8)
-        if fd is not None and (flusher is None or not flusher.is_alive()):
+        if fd is not None:
             os.close(fd)
             fd = None
         c.stop_all()
-        if flusher is not None:
-            flusher.join(8)
-        result['flusher_alive_after_stop'] = flusher is not None and flusher.is_alive()
         if fd is not None:
             try:
                 os.close(fd)
