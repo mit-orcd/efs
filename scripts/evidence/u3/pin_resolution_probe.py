@@ -37,7 +37,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--out', type=Path, required=True)
     ap.add_argument('--sanitize', action='store_true')
-    ap.add_argument('--variant', choices=['normal', 'wrong-order', 'split', 'owner-bypass'], default='normal')
+    ap.add_argument('--variant', choices=['normal', 'wrong-order', 'split', 'owner-bypass', 'unavailable-abort', 'dest-version'], default='normal')
     args = ap.parse_args()
     out = args.out.resolve()
     if out == ROOT or ROOT in out.parents:

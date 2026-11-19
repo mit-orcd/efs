@@ -73,9 +73,31 @@ static int retain_batch(void *ctx, const struct efs_kv_item *items, uint32_t n)
     capture->n = n;
     return EFS_OK;
 }
+static int destination_prepare(struct fixture *f, const uint8_t *key, uint32_t kl,
+                               const uint8_t *expected, uint32_t bytes, uint64_t version)
+{
+#ifdef U3_PROBE_DEST_VERSION
+    (void)expected; (void)bytes;
+    return efs_txn_prepare_excl(f->participant, &f->tx, &f->parts, key, kl,
+                               version, EFS_TXN_PUT, f->old, sizeof(f->old));
+#else
+    (void)version;
+    return efs_txn_prepare_excl_value(f->participant, &f->tx, &f->parts, key, kl,
+                                     expected, bytes, EFS_TXN_PUT, f->old, sizeof(f->old));
+#endif
+}
+static int unavailable_get(void *ctx, const uint8_t *key, uint32_t kl,
+                            uint8_t *value, uint32_t *length)
+{
+    (void)ctx; (void)key; (void)kl; (void)value; (void)length;
+    return EFS_ERR_IO;
+}
 static int joined_probe(struct fixture *f)
 {
     int decision = 0, rc = efs_txn_decision_get(f->coordinator, 1, &f->tx, &decision);
+#ifdef U3_PROBE_UNAVAILABLE_ABORT
+    if (rc == EFS_ERR_IO) { decision = EFS_TXN_ABORT; rc = EFS_OK; }
+#endif
     if (rc != EFS_OK) return rc; /* absent/unavailable is NOT authorization */
     if (decision != EFS_TXN_COMMIT && decision != EFS_TXN_ABORT) return EFS_ERR_PROTO;
 #ifndef U3_PROBE_OWNER_BYPASS
@@ -116,6 +138,29 @@ static int joined_probe(struct fixture *f)
 int main(void)
 {
     struct fixture f; int decision = 0;
+    /* Exact destination-image regression: unversioned namespace-like writes
+     * leave the version sidecar unchanged. Opaque values, not a decoded
+     * filesystem dentry or a live rename. */
+    for (int absent = 0; absent < 2; ++absent) {
+        setup(&f);
+        uint8_t dk[EFS_KV_KEY_MAX]; uint32_t dl = 0;
+        uint64_t before_version = 0, after_version = 0;
+        assert(efs_kv_key_dentry(2, 42, "destination", dk, &dl) == EFS_OK);
+        if (!absent) assert(efs_kv_put(f.participant, dk, dl, f.old, sizeof(f.old)) == EFS_OK);
+        assert(efs_txn_ver_get(f.participant, dk, dl, &before_version) == EFS_OK);
+        assert(efs_kv_put(f.participant, dk, dl, f.newer, sizeof(f.newer)) == EFS_OK);
+        assert(efs_txn_ver_get(f.participant, dk, dl, &after_version) == EFS_OK);
+        assert(before_version == after_version);
+        assert(destination_prepare(&f, dk, dl, absent ? NULL : f.old,
+                 absent ? EFS_TXN_ABSENT : sizeof(f.old), before_version) == EFS_ERR_STALE);
+        uint8_t got[64]; uint32_t gn = sizeof(got);
+        assert(efs_kv_get(f.participant, dk, dl, got, &gn) == EFS_OK);
+        assert(gn == sizeof(got) && memcmp(got, f.newer, gn) == 0);
+        assert(efs_txn_key_busy(f.participant, dk, dl) == EFS_OK);
+        puts(absent ? "PASS: exact absent-destination CAS refuses unversioned creation" :
+                       "PASS: exact destination CAS refuses unversioned replacement");
+        done(&f);
+    }
     setup(&f); pin(&f);
     assert(efs_txn_decide_parts(f.coordinator, 1, &f.tx, &f.parts, EFS_TXN_COMMIT) == EFS_OK);
     assert(efs_txn_key_busy(f.participant, f.key, f.kl) == EFS_ERR_BUSY);
@@ -180,6 +225,18 @@ int main(void)
     assert(efs_txn_key_busy(f.participant, f.key, f.kl) == EFS_ERR_BUSY);
     expect(&f, f.old);
     puts("PASS: absent authoritative decision neither resolves nor writes");
+    struct efs_kv *available = f.coordinator;
+    struct efs_kv_ops unavailable_ops = *available->ops;
+    unavailable_ops.get = unavailable_get;
+    struct efs_kv unavailable = {&unavailable_ops, available->ctx};
+    uint64_t before_unavailable = efs_kv_mem_batches(f.participant);
+    f.coordinator = &unavailable;
+    assert(joined_probe(&f) == EFS_ERR_IO);
+    f.coordinator = available;
+    expect(&f, f.old);
+    assert(efs_txn_key_busy(f.participant, f.key, f.kl) == EFS_ERR_BUSY);
+    assert(efs_kv_mem_batches(f.participant) == before_unavailable);
+    puts("PASS: unavailable coordinator preserves the value, exclusive pin and write count");
     assert(efs_txn_decide_parts(f.coordinator, 1, &f.tx, &f.parts, EFS_TXN_COMMIT) == EFS_OK);
     uint64_t before = efs_kv_mem_batches(f.participant);
     assert(joined_probe(&f) == EFS_OK);

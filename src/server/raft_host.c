@@ -23533,12 +23533,14 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     uint8_t k_nino[EFS_KV_KEY_MAX], k_ndseq[EFS_KV_KEY_MAX];
     uint8_t k_dpar[EFS_KV_KEY_MAX], k_ddseq[EFS_KV_KEY_MAX];
     uint8_t v_dent[EFS_META_DENT_BYTES];
+    uint8_t dst_before[EFS_META_DENT_BYTES], dloc_before[EFS_META_DENT_BYTES];
+    uint32_t dst_bytes = sizeof(dst_before), dloc_bytes = sizeof(dloc_before);
     uint8_t v_pver[8];
     uint8_t k_reap[EFS_KV_KEY_MAX], v_reap[EFS_META_REAP_VAL];
     uint32_t kd = 0, ki = 0, kp = 0, kq = 0, kpv = 0;
     uint32_t kn = 0, knd = 0, krl = 0, kdp = 0, kdsq = 0;
     uint32_t ssh, dsh, ish, psh, dpsh, coord, nsh = 0, ash = 0;
-    uint64_t dver = 0, ever = 0;
+    uint64_t ever = 0;
     uint64_t nver = 0, gver2 = 0, rver = 0;
     uint64_t now;
     int hint = -1;
@@ -23550,7 +23552,6 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     struct efs_meta_dentry_drop drop;
     uint8_t k_dloc[EFS_KV_KEY_MAX];
     uint32_t kdl = 0;
-    uint64_t dloc_ver = 0;
     int dest_del_loc = 0;
     efs_ino_t vic_ino = 0;
     uint64_t vic_gen = 0;
@@ -23677,13 +23678,25 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
      * or the empty-dir checks for a dir dest). A dest dentry naming the
      * same (ino,gen) as the source is a hardlink self-rename: no dest
      * handling, the txn just moves the name (old-monolith behaviour). */
-    /* Observe the destination's version BEFORE its identity/absence.
-     * A target created or replaced after lookup must not be authorized by
-     * reading its fresh version later, after the caller-tuple check. */
+    /* Capture exact physical destination images BEFORE logical lookup.
+     * Single-entry namespace applies need not bump the version sidecar.
+     * During a split the local fallback must also remain the captured
+     * image, even if the logical target was absent. PREPARE checks these
+     * same bytes; no fresh namespace read may authorize a late copy. */
     if (rc == EFS_OK)
         rc = efs_kv_key_dentry(dsh, new_parent, new_name, k_dst, &kd);
-    if (rc == EFS_OK)
-        rc = efs_txn_ver_get(h->kv, k_dst, kd, &dver);
+    if (rc == EFS_OK) {
+        rc = efs_txn_read(h->kv, k_dst, kd, host_txn_coord, h, dst_before, &dst_bytes);
+        if (rc == EFS_ERR_NOT_FOUND) { dst_bytes = EFS_TXN_ABSENT; rc = EFS_OK; }
+    }
+    if (rc == EFS_OK && (same ? prow.layout : dprow.layout) == EFS_META_LAYOUT_SPLITTING) {
+        rc = efs_kv_key_dentry(dpsh, new_parent, new_name, k_dloc, &kdl);
+        if (rc == EFS_OK && !(kdl == kd && memcmp(k_dloc, k_dst, kdl) == 0)) {
+            dest_del_loc = 1;
+            rc = efs_txn_read(h->kv, k_dloc, kdl, host_txn_coord, h, dloc_before, &dloc_bytes);
+            if (rc == EFS_ERR_NOT_FOUND) { dloc_bytes = EFS_TXN_ABSENT; rc = EFS_OK; }
+        }
+    }
     if (rc == EFS_OK) {
         int xrc = efs_meta_apply_lookup_tx(h->kv, new_parent, new_name, host_txn_coord, h, &ndent);
         if (xrc == EFS_OK) {
@@ -24059,17 +24072,6 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         if (rc == EFS_OK)
             wr64be(v_pver, row.parent_version);
     }
-    if (rc == EFS_OK && xist) {
-        uint8_t dl = same ? prow.layout : dprow.layout;
-        if (dl == EFS_META_LAYOUT_SPLITTING) {
-            rc = efs_kv_key_dentry(dpsh, new_parent, new_name, k_dloc, &kdl);
-            if (rc == EFS_OK &&
-                !(kdl == kd && memcmp(k_dloc, k_dst, kdl) == 0)) {
-                dest_del_loc = 1;
-                rc = efs_txn_ver_get(h->kv, k_dloc, kdl, &dloc_ver);
-            }
-        }
-    }
     if (rc == EFS_OK && xist && !xput)
         rc = efs_txn_ver_get(h->kv, k_nino, kn, &nver);
     if (rc == EFS_OK && xist && xdir && !hashed_xdir)
@@ -24078,8 +24080,8 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         rc = efs_txn_ver_get(h->kv, k_reap, krl, &rver);
 #if EFS_FAULTS
     if (rc == EFS_OK) {
-        /* Namespace versions and content capture precede this hold. No
-         * PREPARE may read a newer namespace version after it. */
+        /* Namespace images and content capture precede this hold. No
+         * PREPARE may capture newer destination bytes after it. */
         guard_attempt_started = 1;
         efs_telemetry_log(0, "raft-host: rename guard attempt begin\n");
         host_fault_hold_file("EFS_FAULT_RENAME_HOLD_CAPTURED_FILE");
@@ -24112,13 +24114,13 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                      expiry_move.value,EFS_EXPIRY_RECORD_BYTES,&hint);
             if(rc==EFS_OK)rc = host_dent_drop_prep(h, sh, &drop, &t, &parts, &hint);
             if (rc == EFS_OK && dest_del_loc && sh == dpsh)
-                rc = host_prep(h, dpsh, EFS_TXN_EXCL, &t, &parts, k_dloc, kdl,
-                               dloc_ver, EFS_TXN_DEL, NULL, 0, &hint);
+                rc = host_prep_value(h, dpsh, &t, &parts, k_dloc, kdl,
+                                     dloc_before, dloc_bytes, EFS_TXN_DEL, NULL, 0, &hint);
             if (rc == EFS_OK && sh == ssh) {
                 if (dsh == ssh)
-                    rc = host_prep(h, ssh, EFS_TXN_EXCL, &t, &parts, k_dst, kd,
-                                   dver, EFS_TXN_PUT, v_dent, sizeof(v_dent),
-                                   &hint);
+                    rc = host_prep_value(h, ssh, &t, &parts, k_dst, kd,
+                                         dst_before, dst_bytes, EFS_TXN_PUT,
+                                         v_dent, sizeof(v_dent), &hint);
                 if (rc == EFS_OK)
                     rc = host_prep_dseq_bump(h, ssh, &t, &parts, k_dseq, kq,
                                              NULL, &hint);
@@ -24137,9 +24139,9 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                                         NULL, &hint);
             }
             if (rc == EFS_OK && sh == dsh && dsh != ssh) {
-                rc = host_prep(h, dsh, EFS_TXN_EXCL, &t, &parts, k_dst, kd,
-                               dver, EFS_TXN_PUT, v_dent, sizeof(v_dent),
-                               &hint);
+                rc = host_prep_value(h, dsh, &t, &parts, k_dst, kd,
+                                     dst_before, dst_bytes, EFS_TXN_PUT,
+                                     v_dent, sizeof(v_dent), &hint);
                 if (rc == EFS_OK && two_dseq)
                     rc = host_prep_dseq_bump(h, dsh, &t, &parts, k_ddseq, kdsq,
                                              NULL, &hint);

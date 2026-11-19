@@ -83,8 +83,14 @@ assert rb.count('host_ug_capture(') == 1
 assert rb.count('host_ug_pack(') == 1
 assert rb.index('host_ug_capture(') < rb.index('host_victim_check(')
 hold = rb.index('host_fault_hold_file("EFS_FAULT_RENAME_HOLD_CAPTURED_FILE")')
-assert rb.index('efs_txn_ver_get(h->kv, k_dst, kd, &dver)') < hold
-assert rb.index('efs_txn_ver_get(h->kv, k_dst, kd, &dver)') < rb.index('efs_meta_apply_lookup_tx(h->kv, new_parent, new_name')
+lookup = rb.index('efs_meta_apply_lookup_tx(h->kv, new_parent, new_name')
+for key in ('k_dst, kd', 'k_dloc, kdl'):
+    assert rb.count('efs_txn_read(h->kv, ' + key) == 1
+    assert rb.index('efs_txn_read(h->kv, ' + key) < lookup < hold
+assert 'dloc_ver' not in rb and '&dver' not in rb
+assert rb.count('dst_before, dst_bytes, EFS_TXN_PUT') == 2
+assert rb.count('dloc_before, dloc_bytes, EFS_TXN_DEL') == 1
+assert rb.index('dest_del_loc = 1;') < lookup
 assert rb.index('host_ug_capture(') < hold < rb.index('host_ug_txid(')
 assert rb.index('t = ug.txid;') < rb.index('host_dent_drop_prep(')
 assert rb.index('host_ug_pin(') < rb.index('host_ug_pack(') < rb.index('host_txn_commit_ex(')
@@ -92,4 +98,4 @@ assert 'host_txn_commit_ex(h, &t, &parts, coord, &hint, gd, gn)' in rb
 assert 'host_ug_capture(' not in rb[hold:]
 assert rb.index('goto rename_done;') < rb.index('host_dent_drop_prep(')
 assert rb.index('rename_done:') < rb.index('host_ug_free(&ug);')
-print('k126 rename: captured victim, namespace versions, participants and guarded decision ordered PASS (source only)')
+print('k126 rename: captured victim, exact namespace images, participants and guarded decision ordered PASS (source only)')
