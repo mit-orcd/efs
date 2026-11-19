@@ -24,6 +24,7 @@ evidence, not required introductory reading.
 - `server_internal.h` — shared `g_server`-style state, export lifetime (use-count guarded by `s->lock`); the anti-example in developing.md.
 - `member_store.c/.h` — durable boot counter, member identity and committed membership under `<meta root>/mdraft`.
 - `store.c`, `store_nvme.c` — NVMe fragment store and its `efs/store.h` backend; `storage_roots.c/.h` — exclusive root locks, root marker, ancestry barrier.
+- `append_queue.c/.h` — K142: the leader-local FIFO of appenders waiting on a shared file (not replicated); gate in `raft_host.c`, design in [k142-ordered-wait-20261119.md](../../docs/status/2026-11/k142-ordered-wait-20261119.md).
 - `put_upload.c`, `put_fence.c`, `put_orphan.c` — the one data PUT path (ticket-admitted), stripe certificates, orphan fragment delete.
 - `packer.c`, `segment_store.c`, `segment_rebuild.c` — W125 packing, packed segment store, rebuild on return (K37).
 - `reclaim.c` — W124 node reclaim; `recovery.c` — verified recovery after an unclean stop (K36).
@@ -76,6 +77,7 @@ Select the catalogue rows ([tests/budgets.tsv](../../tests/budgets.tsv), column 
 - `python3 scripts/tests_for.py server/apply_wait`
 - `python3 scripts/tests_for.py server/cluster`
 - `python3 scripts/tests_for.py server/directory_sync_group`
+- `python3 scripts/tests_for.py server/append_queue`
 - `python3 scripts/tests_for.py server/efsd`
 - `python3 scripts/tests_for.py server/group_view`
 - `python3 scripts/tests_for.py server/handler`
