@@ -20131,19 +20131,20 @@ static uint64_t host_aq_now(void){return now_us_()/1000ull;}
 /* 1 when q's session owns OPEN rows on ino, or the answer is in doubt (an
  * error): such a caller must never be refused, its refused write would stay in
  * flight and keep its rows from being published. 0 only on positive evidence:
- * capture refuses q for a foreign OPEN row, or a capture under another uuid
- * (q's with the first byte flipped, so no row of q's is its own) finds none. */
+ * capture refuses q for another uuid's OPEN row, or no row is OPEN at all (the
+ * file is free: a caller that is not the head waits its turn). Read-only. */
 static int host_append_holds_open(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
                                    const struct efs_opid_req *q)
 {
     struct efs_meta_append_plan *plan=malloc(sizeof(*plan));
     if(!plan)return 1;
     int holds=efs_meta_capture_append(h->kv,ino,len,q,host_txn_coord,h,plan)!=EFS_ERR_FOREIGN_OPEN;
+    free(plan);
     if(holds) {
-        struct efs_opid_req o=*q;o.id.client_uuid[0]^=0xFF;
-        holds=efs_meta_capture_append(h->kv,ino,len,&o,host_txn_coord,h,plan)!=EFS_OK;
+        uint32_t nopen=0;
+        holds=efs_meta_apply_append_state(h->kv,ino,NULL,NULL,&nopen)!=EFS_OK || nopen>0;
     }
-    free(plan);return holds;
+    return holds;
 }
 
 /* Before a reserve or a probe. EFS_OK: go on; EFS_ERR_FOREIGN_OPEN: someone
