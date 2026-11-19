@@ -34,11 +34,14 @@ def main():
         'runner_sha256': gate.digest(gate.SRC / 'scripts/make_test_summary.sh'),
         'catalogue_sha256': gate.digest(gate.SRC / 'tests/budgets.tsv'),
         'makefile_sha256': gate.digest(gate.SRC / 'Makefile')})
-    env = dict(os.environ, TMPDIR=str(gate.TEMP), EFS_TRANSPORT='tcp',
+    env = dict(os.environ, TMPDIR=str(gate.TEMP),
                EFS_FUSE_PREFIX=str(gate.TEMP / 'fuse-prefix'),
                EFS_GIT_ID=gate.COMMIT, EFS_GIT_BRANCH='u3-lower-cost-guard',
                EFS_GIT_DESCRIBE='U3-1ed0943fca35', EFS_TEST_TARGET='test-all',
                EFS_TEST_JOBS='8', EFS_BUILD_JOBS='6')
+    # Transport-specific fixtures set their own transport. The settings
+    # provenance fixture must observe deployment defaults in its baseline.
+    env.pop('EFS_TRANSPORT', None)
     with (out / 'all-user-top.log').open('xb') as log:
         monitor = subprocess.Popen(['timeout', '3610s', 'top', '-b', '-c',
                                     '-w', '512', '-d', '1'],
