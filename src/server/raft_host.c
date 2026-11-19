@@ -3880,7 +3880,8 @@ static void snap_import_free_diff(struct host_group *g)
  * after efs_raft_snap_imported returned OK (the Raft snapshot record is saved
  * by then). A crash anywhere in between restarts dirty and asks for a new
  * image. The delete is not synced: a lost delete restarts the member dirty
- * (see the K119 page: an image at the member's own index does not repair it). */
+ * and it asks for a resync; an image at its own applied index then imports
+ * (K127). */
 static void host_import_mark_key(uint8_t group, uint8_t key[7])
 {
     memcpy(key, "\xff\xffimpt", 6);

@@ -1,6 +1,6 @@
 # K127: a dirty member at the image's own index is repaired by that image
 
-**Current state (Nov 18):** branch `claude/k127-same-index-image-374d38`, round 2 (the independent review of round 1 found the host dropping the image; section "Round 2" below). The Raft core now hands an image whose index equals the member's applied index to the host when the member has a resync request pending. Unit test `test_resync_same_index_image` (`tests/test_raft.c`) fails on devel `9ad1777f9` and passes on the branch; three mutants are killed. No live run. K127 is not edited here (the coordinator owns it).
+**Current state (Nov 18):** branch `claude/k127-same-index-image-374d38`, round 2 (the independent review of round 1 found the host dropping the image; section "Round 2" below). The Raft core now hands an image whose index equals the member's applied index to the host when the member has a resync request pending. Unit test `test_resync_same_index_image` (`tests/test_raft.c`) fails on devel `9ad1777f9` and passes on the branch; three mutants are killed. Live (second review, fstor007, `~/efs-artifacts/revk127b-20261118/`): leader plus one follower, `raft-resync` at commit = applied = 4: clean in 0.70 s, 0 drops and 1 import in 60 s, replicas identical; devel stays pending (431,197 resync AppendEntries rejects in about 50 s). K127 is not edited here (the coordinator owns it).
 
 Linked item: [K127](../k/K127.md) (OPEN, blocks alpha: no; this page changes no K row); background [K119](k119-failed-import-clears-20261111.md).
 
@@ -39,7 +39,7 @@ Mutants (fstor007), each fails a named check: the same-index term without the re
 
 ## Not verified
 
-- No live run (restart after the applied cursor was written, with a real mark). The four K119 routes are exercised only through the core's `efs_raft_request_resync`, which is what the host calls on each of them.
+- No live run with a real K119 mark after a restart (the live runs used an operator resync on a clean store). The four K119 routes are exercised only through the core's `efs_raft_request_resync`, which is what the host calls on each of them.
 - An image below the member's applied index, when a dirty member's applied index is above every image a leader can send, is still answered unseen: not repaired by this change.
 - Gate results are in the final report of the session.
 

@@ -263,10 +263,11 @@ Historical October 22 legend (retained):
 | K137 | Two mounts appending to shared files stall and fail with EIO | client, metadata / append reservation between two sessions | OPEN | yes | [K137](k/K137.md) |
 | K138 | Unlink or rmdir racing the start of a directory split returns EIO once | server, metadata / directory split | OPEN | no | [K138](k/K138.md) |
 | K139 | A member deletes a fragment for any well-formed ticket from any peer | server, storage / trust of orphan delete requests | OPEN | no | [K139](k/K139.md) |
-| K140 | K133 stream certificate files are never removed | server, storage / metadata files of the stream floor | OPEN | no | [K140](k/K140.md) |
+| K140 | K133 stream certificate files are never removed | server, storage / metadata files of the stream floor | FIXED | no | [K140](k/K140.md) |
 | K141 | TSan lane cannot build test_apply_ring on amd: metrics.c unused result | tests, sanitizer lane build / compiler warning | CLOSED | no | [K141](k/K141.md) |
+| K142 | Appenders waiting on a shared file are served in no order | client and server, append fairness / shared-file appends | OPEN | no | [K142](k/K142.md) |
 
-Current counts: 53 FIXED / 21 VERIFIED / 40 VERIFY / 4 CLOSED / 4 DECIDED / 19 OPEN (141 rows).
+Current counts: 54 FIXED / 21 VERIFIED / 40 VERIFY / 4 CLOSED / 4 DECIDED / 19 OPEN (142 rows).
 <!-- K-REGISTER:END -->
 
 

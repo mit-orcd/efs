@@ -2324,7 +2324,8 @@ static int on_snap_req(struct efs_raft *r, const struct efs_raft_msg *in)
  * the host refused meanwhile). Installing an older complete image is valid:
  * the member's state becomes exactly the state at incl, and the log after it
  * (or a newer snapshot) follows. Applies were blocked during the import, so
- * last_applied is still below incl. The ack goes to the current leader. */
+ * last_applied is at most incl (equal only while a resync is pending, K127).
+ * The ack goes to the current leader. */
 int efs_raft_snap_imported(struct efs_raft *r, uint64_t incl, uint64_t term)
 {
     struct efs_raft_msg m;
