@@ -33,7 +33,9 @@ try:
    line=child.stdout.readline();assert line,'driver exited before durable-grant boundary';prefix.extend(line)
    if line==b'RESTART\n':break
   (out/'driver.stdout').write_bytes(prefix)
-  for i in (1,2,3):c.stop(i)
+  record['restart_stop_exits']={}
+  for i in (1,2,3):
+   stopped=c.procs[i];c.stop(i);record['restart_stop_exits'][i]=stopped.returncode;assert stopped.returncode==0,('replica stop',i,stopped.returncode)
   for i in (1,2,3):c.start(i,join=None if i==1 else 1)
   c.wait_voters((1,2,3),lambda i,v:v=={0:(1,7),2:(1,7)})
   stdout,_=child.communicate(input=b'CONTINUE\n',timeout=30)
@@ -44,7 +46,10 @@ except BaseException as error:
  record.update(verdict='FAIL',error=repr(error));raise
 finally:
  if child is not None and child.poll() is None:child.terminate();child.communicate(timeout=10)
- c.stop_all();logs=out/'cluster-logs';logs.mkdir();[shutil.copy2(p,logs/p.name) for p in c.dir.glob('*.log')];record['end_epoch']=time.time()
+ daemon_snapshot=dict(c.procs);c.stop_all();logs=out/'cluster-logs';logs.mkdir();[shutil.copy2(p,logs/p.name) for p in c.dir.glob('*.log')];record['end_epoch']=time.time()
+ record['daemon_exits']={i:p.returncode for i,p in daemon_snapshot.items()};cleanup_bad=any(rc!=0 for rc in record['daemon_exits'].values())
+ if cleanup_bad:record.update(verdict='FAIL',cleanup_error='replica did not stop cleanly')
  if record.get('verdict')=='PASS':shutil.rmtree(work);record['runtime_cleanup']='removed after PASS'
  (out/'record.json').write_text(json.dumps(record,indent=2)+'\n')
+ assert not cleanup_bad,record.get('cleanup_error')
 print('PASS: actual TCP receipt/restart control; caller proof loss modeled, packet loss excluded')

@@ -51,7 +51,13 @@ except BaseException as error:
 finally:
  for child in children:
   if child.poll() is None:child.terminate();child.communicate(timeout=10)
- c.stop_all();logs=out/'cluster-logs';logs.mkdir();[shutil.copy2(p,logs/p.name) for p in c.dir.glob('*.log')];record['remaining_mounts']=[str(m.path) for m in c.mounts if m.mounted()];assert not record['remaining_mounts']
+ mount_snapshot=list(c.mounts);daemon_snapshot=dict(c.procs);c.stop_all()
+ logs=out/'cluster-logs';logs.mkdir();[shutil.copy2(p,logs/p.name) for p in c.dir.glob('*.log')]
+ record['mount_exits']={str(m.path):m.p.returncode for m in mount_snapshot};record['daemon_exits']={i:p.returncode for i,p in daemon_snapshot.items()}
+ record['remaining_mounts']=[str(m.path) for m in mount_snapshot if m.mounted()]
+ cleanup_bad=bool(record['remaining_mounts']) or any(rc!=0 for rc in [*record['mount_exits'].values(),*record['daemon_exits'].values()])
+ if cleanup_bad:record.update(verdict='FAIL',cleanup_error='mount or daemon did not stop cleanly')
  if record.get('verdict')=='PASS':shutil.rmtree(work);record['runtime_cleanup']='removed after PASS'
  (out/'record.json').write_text(json.dumps(record,indent=2)+'\n')
+ assert not cleanup_bad,record.get('cleanup_error')
 print('PASS: READDIR, chmod/chown, UTIMENS, XATTR, FLOCK/F_SETLKW and unlink/HOLD lifecycle')
