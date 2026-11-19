@@ -6,7 +6,7 @@ Linux build; EFS_U4_NETWORK_SOURCE may name this script's committed C driver.
 No packet-loss, sudden crash, FUSE or reply-cut qualification is inferred.
 """
 from pathlib import Path
-import hashlib,json,os,select,subprocess,sys,time
+import hashlib,json,os,select,subprocess,sys,time,tempfile,shutil
 root=(Path(os.environ['EFS_U4_BUILD']) if 'EFS_U4_BUILD' in os.environ else Path(__file__).resolve().parents[3]).resolve()
 sys.path.insert(0,str(root/'tests'))
 import k33_daemons as k
@@ -20,7 +20,7 @@ with (out/'build.log').open('w') as log:record['build_exit']=subprocess.run(cmd,
 if record['build_exit']:
  record['verdict']='FAIL';(out/'record.json').write_text(json.dumps(record,indent=2));raise SystemExit(1)
 record['binary_sha256']=hashlib.sha256((out/'driver').read_bytes()).hexdigest();record['daemon_sha256']=hashlib.sha256((root/'efsd').read_bytes()).hexdigest()
-env={x:v for x,v in os.environ.items() if not x.startswith('EFS_FAULT_')};env['EFS_TRANSPORT']='tcp';k.EFSD=root/'efsd';c=k.Cluster(out,'cluster',(1,2,3),env);child=None
+env={x:v for x,v in os.environ.items() if not x.startswith('EFS_FAULT_')};env['EFS_TRANSPORT']='tcp';k.EFSD=root/'efsd';work=Path(tempfile.mkdtemp(prefix='u4-n-',dir=os.environ['TMPDIR']));record['runtime_scratch']=str(work);c=k.Cluster(work,'cluster',(1,2,3),env);child=None
 try:
  assert not any(p in {17432,17433,17434,17435,27432,27433} for p in c.ports.values());record['ports']=c.ports
  for i in (1,2,3):c.start(i,join=None if i==1 else 1)
@@ -40,5 +40,7 @@ except BaseException as error:
  record.update(verdict='FAIL',error=repr(error));raise
 finally:
  if child is not None and child.poll() is None:child.terminate();child.communicate(timeout=10)
- c.stop_all();record['end_epoch']=time.time();(out/'record.json').write_text(json.dumps(record,indent=2)+'\n')
+ c.stop_all();logs=out/'cluster-logs';logs.mkdir();[shutil.copy2(p,logs/p.name) for p in c.dir.glob('*.log')];record['end_epoch']=time.time()
+ if record.get('verdict')=='PASS':shutil.rmtree(work);record['runtime_cleanup']='removed after PASS'
+ (out/'record.json').write_text(json.dumps(record,indent=2)+'\n')
 print('PASS: actual TCP receipt/restart control; caller proof loss modeled, packet loss excluded')

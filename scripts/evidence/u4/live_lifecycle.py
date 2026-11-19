@@ -7,7 +7,7 @@ The caller must reserve the host, inventory foreign work and provide a private
 TMPDIR. Logs/receipt remain outside Git. Only this cluster is stopped.
 """
 from pathlib import Path
-import fcntl,hashlib,json,os,select,subprocess,sys
+import fcntl,hashlib,json,os,select,subprocess,sys,tempfile,shutil
 root=(Path(os.environ['EFS_U4_BUILD']) if 'EFS_U4_BUILD' in os.environ else Path(__file__).resolve().parents[3]).resolve()
 sys.path.insert(0,str(root/'tests'))
 import k33_daemons as k
@@ -20,7 +20,7 @@ k.EFSD=root/'efsd'
 if not k.fuse_ok():
  record.update(verdict='NOTRUN',reason='FUSE device or fusermount3 unavailable');(out/'record.json').write_text(json.dumps(record,indent=2));print('NOTRUN: FUSE device or fusermount3 unavailable');raise SystemExit(3)
 env={x:v for x,v in os.environ.items() if not x.startswith('EFS_FAULT_')};env['EFS_TRANSPORT']='tcp'
-c=k.Cluster(out,'cluster',(1,2,3),env);children=[]
+work=Path(tempfile.mkdtemp(prefix='u4-l-',dir=os.environ['TMPDIR']));record['runtime_scratch']=str(work);c=k.Cluster(work,'cluster',(1,2,3),env);children=[]
 try:
  assert not any(p in {17432,17433,17434,17435,27432,27433} for p in c.ports.values())
  record['ports']=c.ports
@@ -51,6 +51,7 @@ except BaseException as error:
 finally:
  for child in children:
   if child.poll() is None:child.terminate();child.communicate(timeout=10)
- c.stop_all();record['remaining_mounts']=[str(m.path) for m in c.mounts if m.mounted()];assert not record['remaining_mounts']
+ c.stop_all();logs=out/'cluster-logs';logs.mkdir();[shutil.copy2(p,logs/p.name) for p in c.dir.glob('*.log')];record['remaining_mounts']=[str(m.path) for m in c.mounts if m.mounted()];assert not record['remaining_mounts']
+ if record.get('verdict')=='PASS':shutil.rmtree(work);record['runtime_cleanup']='removed after PASS'
  (out/'record.json').write_text(json.dumps(record,indent=2)+'\n')
 print('PASS: READDIR, chmod/chown, UTIMENS, XATTR, FLOCK/F_SETLKW and unlink/HOLD lifecycle')
