@@ -1179,3 +1179,31 @@ foreign-root and transport refusals verify no launch/grant/retry through partial
 staging. `python3 tests/test_make_test_recipe.py` PASS. These mocked tests do not
 prove host deployment. Startup orchestration and live continuous lifecycle
 qualification remain pending; no continuous run has been started.
+
+
+## Continuous startup controller (2026-11-20)
+
+**Unit PASS7/7; live startup NOTRUN.** Parent source68d89b30b plus this commit
+adds `scripts/soak/start_continuous.py LOCAL`. It consumes the prepared identity,
+verifies local/remote harness and binary hashes, empty stores, denied leases,
+unused units/port and fixed free-space/memory guards, then exclusively records
+local/remote run manifests. Three nodes must form two groups with voters0x7
+before four FUSE clients start; mount readiness precedes monitor creation;
+fresh successful guard leases precede workload/coverage launch. Every service
+attempt is recorded before SSH, and all owned units plus monitor must be live
+before RUNNING is recorded. The default start epoch is120seconds after preflight;
+workload and coverage honor that epoch. Node512MiB and other250MiB caps, 2GiB
+quotas, TCP, 90s leases, no automatic restarts, bounded logs and delete/reuse
+behavior remain unchanged. No fault environment or finite runtime is added.
+
+`python3 tests/test_soak_start_continuous.py` PASS7/7 on Mac with mocked transport:
+readiness/admission order, duplicate launch refusal, preflight failure, ambiguous
+client launch recording/revocation, denied guards, readiness timeout, dead-service
+failure and command bounds. Existing preparation5/5 and monitor shutdown8/8 PASS;
+catalog PASS. A startup failure sets FAILED_DRAIN_REQUIRED, stops future monitor
+grants, revokes leases and requests worker drain. It never labels this closure,
+restarts an identity or deletes evidence. Partial manifest publication or a
+failure before worker startup needs explicit ownership inspection before cleanup;
+the existing normal shutdown controller requires terminal worker/coverage receipts.
+Live qualification, including failed-start cleanup, remains a deployment gate.
+No permanent continuous run is active, and original product failures remain OPEN.

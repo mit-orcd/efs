@@ -574,6 +574,7 @@
     "scripts/soak/retry_tracker.py": 4,
     "scripts/soak/service.py": 4,
     "scripts/soak/snapshot_ring.py": 4,
+    "scripts/soak/start_continuous.py": 16,
     "scripts/soak/store_usage.py": 3,
     "scripts/soak/symlink_atomic_on_mount.py": 4,
     "scripts/soak/symlink_crossgroup_on_mount.py": 6,
@@ -1712,6 +1713,7 @@
     "tests/test_soak_retry_tracker.py": 5,
     "tests/test_soak_service.py": 4,
     "tests/test_soak_snapshot_ring.py": 4,
+    "tests/test_soak_start_continuous.py": 20,
     "tests/test_soak_store_usage.py": 6,
     "tests/test_soak_symlink_probe.py": 24,
     "tests/test_soak_workload_accounting.py": 17,
@@ -1816,7 +1818,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "78271f4a540adcc64ee656bf4b4feddba91f8c57a97e2da7907436c0d0737cc0",
+    "Makefile": "4ba7d5adb429eb8ca8c0a806ba21aa25066c13c5901e81260559945d15af5a87",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -2436,6 +2438,7 @@
     "scripts/soak/retry_tracker.py": "ac139d03df00470d7e1f86059496dc2985f7e96e66fffc7b885488b67064d6f9",
     "scripts/soak/service.py": "08d713b206c64c0bb29c47fb27e3706f41657ff4c4bf0fd365f229fdbca632b7",
     "scripts/soak/snapshot_ring.py": "3bc20bfd3ba9992185dc2808a76106e64babdbeec5f8d9a86488d9a6570de9e6",
+    "scripts/soak/start_continuous.py": "66c2a448fa31e47e4968a598b4aa9bf12b7c1fd232fc521c9bec12718d8614d3",
     "scripts/soak/store_usage.py": "562c73721773802da877b25908c23afb36d199bdf4abeb0544fdb90749ce6c2e",
     "scripts/soak/symlink_atomic_on_mount.py": "717016ab97aa3dfe99233427b23e93baeb77c6f832d6204d85cce44763727ad4",
     "scripts/soak/symlink_crossgroup_on_mount.py": "fe2cf1e1ca9d351ae80cbd1ce0b0738fe2a8902d83df5cd3da538e82d056a55a",
@@ -2686,7 +2689,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "e12d0686466f98e7afc0916287de304761bbf60aeb4459fa02e184a7845431eb",
+    "tests/budgets.tsv": "5cb379981bb9cf8dc11e11f1d7fa2de08506d6f0a3bebd27f01a4e901fe1ffd6",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -3589,6 +3592,7 @@
     "tests/test_soak_retry_tracker.py": "7c968b500ca45ac9b11412ca27b91080601c8d8078a16445c2b7dc505f4128bf",
     "tests/test_soak_service.py": "e88837c24d67e1988a1512c522672337ea5c8b6251688d9c54576c8e077d9e25",
     "tests/test_soak_snapshot_ring.py": "4e600ea828b0197bc9761811904c37da378aeaca41703e203131a627a61f1623",
+    "tests/test_soak_start_continuous.py": "0a1eebc24d427a562604ba944189a487acc59e986e038d1b3911278103e7e538",
     "tests/test_soak_store_usage.py": "dd2af4c334436148db6f4bce62c6e35b371727af0353dbe8972a2d2561ab8280",
     "tests/test_soak_symlink_probe.py": "ca811bebf9f841f4a74afe5d6bf172bfbb838a2cb9fa6bb45cddc6e4231cb0f7",
     "tests/test_soak_workload_accounting.py": "92fab9f6d145dc449101578a70284335e698b75b0cc51a481deba8707a74a00e",
@@ -3692,10 +3696,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2440
+    "calls": 2441
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "c3d77880a9e4bdcdde2d67f3b7d3d0f3bda4be9f"
+  "source_commit": "68d89b30b177a0c5d5d60f60da338ce0773cc31f"
 }
