@@ -1,8 +1,8 @@
 # Mac continuous soak: deep-directory timeout investigation
 
-Verdict: **PASS / scoped loaded deep-directory gate**. Gate: both original POSIX deep-directory
+Verdict: **OPEN / deep-directory timeout recurred in continuous run04**. Gate: both original POSIX deep-directory
 cases must finish within their unchanged 15-second deadlines under the guarded,
-loaded distributed topology. Both cases now PASS on the integrated normal build; whole-soak acceptance remains separate.
+loaded distributed topology. The earlier scoped 2/2 PASS remains valid, but run04 timed out the 60-level case; cause of recurrence is unproven.
 
 ## Reproduction evidence
 
@@ -359,3 +359,79 @@ Compact receipts inspected locally:
 This is one scoped normal-binary loaded pass following the baseline failures,
 not repeated reliability evidence or whole-soak acceptance. The coordinator
 continues broader coverage and other unresolved issues.
+
+
+## Continuous run04 recurrence: OPEN
+
+Normal source `dfe1dcb3f42b79bb4304d0b0ddc782aed1dbad2f` includes the
+admission co-commit repair plus retained-CREATE duplicate-read removal and
+write-pressure contention skip. At elapsed 392.488 seconds, run
+`mac-continuous-qual-live-20261120-04` reported `dir_deep_nesting` FAIL,
+`timeout after 15s`. This reopens the recurring timeout investigation; the
+prior scoped normal 2/2 pass and coordinator-reported run02/run03 deep passes
+are not invalidated or generalized to all load histories.
+
+Directly inspected receipt:
+`/Users/mike/Documents/Codex/efs-soak-continuous-qual-live-20261120-04/analysis-0005.json`,
+SHA256 `47611f845f039e0104496bf931303652bae83c4e71a321339aa9af9503a970c2`.
+This is a partial snapshot, not a completed coverage denominator: 147 PASS,
+four FAIL, one SKIP; the other failures are `dir_many_files` (75 seconds),
+`names_crazy_dirs` and `concurrent_creates_same_dir` (15 seconds each).
+Background workload at that snapshot is 624/624 PASS/cleaned, guards allow
+writes. It does not supply a beyond-64 verdict or identify the failed phase.
+Coordinator subsequently reported 870/870 workload PASS and healthy guards
+at elapsed 551 seconds, with coverage still running.
+
+Build receipt identifies normal binaries, no product fault scope:
+
+- `efsd`: `6eaaa5b33e6cd83ab287ce0b91a6898f6a7e496e0f08131e5b2028989cdf51d8`.
+- `efs-mgmt`: `0eb4d49e56df216c890d30fe0f5311880287e223e4e4602ff9554fefd95d3d6c`.
+- `efs-fuse`: `e8c2a6fb1675081df99aa10f4ed43be1dea022128f0cc36dac2afdc208962ff1`.
+
+The prepared receipt retains three VMs, two groups, four buffered mounts,
+2 GiB/member quota, eight workload workers and the fixed guards above.
+Full coverage uses the committed `scripts/soak/continuous_coverage.py` with
+`--suite all --jobs 1`; scoped acceptance used the deep filter with `--jobs 1`.
+The full suite therefore has a different operation history, not more parallel
+coverage workers. The coordinator reports a concurrent bounded 512 MiB build
+on efs1. Neither its overlap with this case nor its causal contribution is
+established. Normal coverage has verdicts and aggregate summary only, without
+per-case timestamps or phase observer. A mutable TSV header timestamp must
+not be used to infer the case interval.
+
+Source comparison and targeted checks:
+
+- `git diff fdafd8248 dfe1dcb3f -- src/server/raft_host.c` leaves normal
+  first-touch MKDIR admission/co-commit unchanged. Its only MKDIR call-site
+  change passes explicit zero coverage to the receipt-reply helper, preserving
+  the former fresh-read behavior for replay. FUSE namespace/lookup code and
+  continuous coverage harness are unchanged between those sources.
+- MKDIR does not issue another ReadIndex after its commit. Same-group RMDIR
+  already uses one ordered RMDIR entry, so replacing an assumed generic 2PC
+  cleanup path is not a justified next fix.
+- The 60-level case includes creation, leaf write/read and recursive cleanup
+  inside its 15-second deadline. The older pre-repair profile's lookup and
+  MKDIR timing cannot identify run04's delayed phase. No cache lifetime,
+  permission freshness, identity checks or deadline was changed speculatively.
+
+Portable checks on macOS, no cluster activity:
+
+```sh
+git show dfe1dcb3f42b79bb4304d0b0ddc782aed1dbad2f:src/server/raft_host.c > /tmp/efs-run04-raft-host.c
+EFS_RAFT_HOST_SOURCE=/tmp/efs-run04-raft-host.c python3 tests/test_namespace_admission_rounds.py
+EFS_RAFT_HOST_SOURCE=/tmp/efs-run04-raft-host.c python3 tests/test_namespace_authority.py
+EFS_RAFT_HOST_SOURCE=/tmp/efs-run04-raft-host.c python3 tests/test_namespace_leader_route.py
+python3 tests/test_mkdir_committed_reply.py
+python3 tests/test_deepsteps_transparent.py
+rm /tmp/efs-run04-raft-host.c
+```
+
+All five PASS. The committed-reply test's FUSE namespace source was byte-checked
+against run04. These are admission/authority/observer regressions, not latency
+acceptance or a new Linux build. Existing apply/LSM validation remains as above.
+No new product change or fixture is justified by the available attribution.
+The coordinator owns the running fixture, completed receipt, and any later
+phase attribution; this investigation did not launch a fixture, run a remote
+build, alter the live process, or claim its closure. Preserve the original
+15-second gate and obtain case phase plus host-load timing before selecting
+another performance change.
