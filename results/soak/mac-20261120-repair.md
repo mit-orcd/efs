@@ -1333,3 +1333,41 @@ counts are not proof of stuck syscalls. Compact verdicts retain complete-case
 validation; interrupted/malformed output is recorded incomplete. Tests4/4 PASS
 for aggregation, bounds, malformed input and denied admission; catalog PASS.
 Live diagnostic NOTRUN at this checkpoint; qualification remains frozen4b80e36f2.
+
+
+## Normal lifecycle qualification closed (2026-11-20)
+
+**Lifecycle PASS; functional/coverage FAIL.** Frozen4b80e36f27d5a70526f3bc24592e07cd9cf8ef30,
+normal hashes/build/topology/guards recorded above. Final workload:1409PASS2FAIL
+of1411 transactions, all1409 successful transactions cleaned. Efs1:702PASS2FAIL/704;
+efs2:707PASS/707. Two initial262144-byte writes returned None (unlink_open seed404
+slot1, attributes seed421 slot30). Both immediate exact-seed retries passed;
+no repeated same-slot failure. These are intermittent failures, not established
+isolated reproductions. Complete coverage:216PASS5FAIL2SKIP/223, one round. Failures:
+dir_deep_nesting15s, dir_many_files75s, concurrent_creates_same_dir15s,
+mtime_monotonic_many_writes15s, names_crazy_dirs15s. Original budgets unchanged.
+
+After coverage completed, the phase diagnostic used observer8a6fe5b38 and
+collectorf105de549, leaving production4b80e36f2 binaries and suite unchanged.
+Both selected cases again failed15s (0/2PASS), no outer timeout, zero invalid
+datagrams. Service runtime38.047s, peak61.3MiB, diagnostic wrapper exit0 (not a
+case PASS). Base-case completed mkdir durations totaled14.467033349s over58
+observed completions, max0.730643097s; it emitted create but no leaf-write phase.
+Beyond64 completed mkdir durations totaled13.956547648s over50 observations,
+max1.175936402s. This localizes observed time to creation but does not prove
+server/client cause; dropped nonblocking datagrams and observer overhead remain
+limitations. The second case's descriptor-relative setup prevents attributing
+both failures solely to repeated ancestor walks. Compact diag-deep.json preserves
+all bounded aggregates; no per-operation dump retained. Observer temporary files
+and diagnostic logs removed after service/process absence.
+
+Planned normal shutdown revoked leases and waited for monitor exit, workload
+drain, coverage exit, normal unmount and client exit before stopping only owned
+nodes. All3nodes,4clients,2workloads and coverage exited0. All owned units absent,
+root process/mount inventories empty on3hosts. Final binary/manifest checks passed;
+allowlisted stores/binaries/logs pruned. Post-prune free bytes:
+13616381952 /16887730176 /20310355968. Compact shutdown/prune/coverage/reproduction/
+phase receipts remain at the qualification local/remote roots. No permanent run is
+active. Scoped diagnostics were sent to the tracked fix chat; product cause/fix
+remains OPEN. Next attribution requires a fresh identity and bounded namespace/
+client timing, never restarting or reusing this closed fixture.
