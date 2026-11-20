@@ -18,7 +18,7 @@ code=r'''
 #define DCACHE_SHARDS 64
 typedef uint64_t efs_ino_t;
 struct dcache_ent {efs_ino_t ino;void *data,*writer;uint64_t object_gen,committed_object,object_seq,committed_seq;
-int dirty,stalled,pin_held,on_dirty,reclaim_claimed,present_extra;struct dcache_ent *next;};
+int dirty,stalled,pin_held,on_dirty,reclaim_claimed,present_extra;uint32_t snapshots;struct dcache_ent *next;};
 static struct {pthread_mutex_t shard[DCACHE_SHARDS];struct dcache_ent e[DCACHE_SLOTS];
 uint64_t pressure_slots[DCACHE_SHARDS][16],chain_slots[DCACHE_SHARDS][16];} g_dcache;
 static void dcache_ensure(void) {}
