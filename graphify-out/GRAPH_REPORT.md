@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `289e247c678e26421a428ba0a877fcff373a7f75`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 21,636 nodes, 91,074 directed typed edges, 681 communities.
+Source base: `a3e7b464a5cb5cb4333ff6057546f8ed4f92083b`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 21,643 nodes, 91,090 directed typed edges, 750 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -20,23 +20,23 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 - `affects`: 8
 - `answered_by`: 16
-- `calls`: 30774
+- `calls`: 30775
 - `case_of`: 122
-- `contains`: 31668
+- `contains`: 31676
 - `contract`: 48
 - `defines`: 2151
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 186
 - `implemented_by`: 144
-- `imports`: 9840
+- `imports`: 9844
 - `imports_from`: 1297
 - `indirect_call`: 874
 - `inherits`: 20
 - `invokes`: 2
 - `mentions_symbol`: 5816
-- `method`: 874
-- `rationale_for`: 1721
+- `method`: 876
+- `rationale_for`: 1722
 - `references`: 2342
 - `references_path`: 1524
 - `regression_for`: 8
@@ -51,7 +51,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Limits
 
 Health warning: 34 self-call edges retained. These can be recursion or ambiguous callback resolution; inspect source before interpreting them.
-Unresolved edges omitted: {'calls': 2455}. These are extraction gaps, not absent dependencies.
+Unresolved edges omitted: {'calls': 2457}. These are extraction gaps, not absent dependencies.
 Literal mentions and reviewed exercises links are not calls or runtime coverage. AST edges retain their confidence labels.
 Component nodes come from the source layout and scripts/tests_for.py's answer over the test catalogue (tests/budgets.tsv): tested_by is a catalogue route, not measured coverage; a route inherited from the parent tag is INFERRED with evidence_method inherited:<parent>.
 No automatic lock ownership, shared-state access, persistence-order, happens-before, or exhaustive build-variant analysis.
