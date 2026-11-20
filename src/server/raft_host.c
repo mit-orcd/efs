@@ -17937,7 +17937,8 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
                                   struct efs_meta_row *prow, uint32_t dsh,
                                   const struct efs_opid_req *q, uint64_t hold,
                                   int pending, const struct host_expiry_birth *birth,
-                                  int fence, int *hint);
+                                  int fence, const uint8_t *target, uint32_t target_len,
+                                  int *hint);
 
 /* First mutation on a namespace shard registers the full identity before
  * any effect. Established shards use their authoritative local floor; the
@@ -18472,7 +18473,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
             birth->record.parent=parent;memcpy(birth->record.name,name,strlen(name)+1);
         }
         if(rc==EFS_OK)rc=host_hashed_create_txn(h,parent,name,mode,&at,&prow,dsh,q,
-                                               hold,pending,birth,0,&hint);
+                                               hold,pending,birth,0,NULL,0,&hint);
         free(birth);hashed=1;
     } else
     if (rc == EFS_OK &&
@@ -18482,7 +18483,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
          prow.layout == EFS_META_LAYOUT_SPLITTING) && pg != dg) {
         hashed = 1;
         rc = host_hashed_create_txn(h, parent, name, mode, &at, &prow, dsh, q,
-                                    hold, pending, NULL, fence, &hint);
+                                    hold, pending, NULL, fence, NULL, 0, &hint);
     } else if (rc == EFS_OK) {
         efs_ino_t next = 0;
 
@@ -19475,7 +19476,7 @@ static int host_prep_value(struct efs_raft_host *h, uint32_t shard,
                            const uint8_t *expected, uint32_t en, int op,
                            const uint8_t *value, uint32_t vn, int *hint)
 {
-    uint8_t pay[9 + 2 * EFS_EXPIRY_RECORD_BYTES];
+    uint8_t pay[9 + 2 * EFS_TXN_VALUE_MAX];
     uint32_t pn = 0;
     int rc = efs_txn_encode_excl_value(pay, sizeof(pay), &pn, expected, en,
                                        op, value, vn);
@@ -20957,8 +20958,10 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
                                   struct efs_meta_row *prow, uint32_t dsh,
                                   const struct efs_opid_req *q, uint64_t hold,
                                   int pending, const struct host_expiry_birth *birth,
-                                  int fence, int *hint)
+                                  int fence, const uint8_t *target, uint32_t target_len,
+                                  int *hint)
 {
+    uint8_t k_target[EFS_KV_KEY_MAX]; uint32_t kt=0;
     struct efs_meta_row crow;
     struct efs_meta_dentry dent;
     struct efs_txid t;
@@ -20987,6 +20990,10 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
     uint8_t fence_key[EFS_EXPIRY_FOLDERS_KEY_BYTES];
     uint64_t fence_ver=0;
 
+    if ((target && (mode!=(S_IFLNK|0777) || !target_len ||
+         target_len>EFS_META_SYMLINK_MAX || memchr(target,0,target_len) ||
+         hold || pending || birth || fence || !q || !efs_opid_req_valid(q) ||
+         q->ack>=q->id.seq)) || (!target && target_len)) return EFS_ERR_INVAL;
     if (pending && (!q || !efs_opid_req_valid(q) || !q->id.session_epoch ||
                     q->ack>=q->id.seq || hold)) return EFS_ERR_INVAL;
     /* The ordinary-path fence as a shared guard on the dentry group's
@@ -21024,6 +21031,7 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
         crow.generation = 1;
         crow.mode = mode;
         crow.nlink = 1;
+        if(target)crow.base_size=target_len;
         crow.parent = parent;
         crow.uid = at->uid;
         crow.gid = at->gid;
@@ -21045,6 +21053,8 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
         rc = efs_kv_key_inode(psh, parent, k_pino, &kpi);
     if (rc == EFS_OK)
         rc = efs_kv_key_inode(dsh, ino, k_cino, &kci);
+    if (rc == EFS_OK && target)
+        rc = efs_kv_key_symlink(dsh,ino,crow.generation,k_target,&kt);
     if (rc == EFS_OK)
         rc = efs_kv_key_dseq(dsh, parent, lane, k_dseq, &ks);
     if (rc == EFS_OK)
@@ -21132,6 +21142,9 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
                     rc = host_prep(h, dsh, EFS_TXN_EXCL, &t, &parts, k_cino,
                                    kci, 0, EFS_TXN_PUT, v_cino, sizeof(v_cino),
                                    hint);
+                if (rc == EFS_OK && target)
+                    rc = host_prep_value(h,dsh,&t,&parts,k_target,kt,NULL,
+                        EFS_TXN_ABSENT,EFS_TXN_PUT,target,target_len,hint);
                 if (rc == EFS_OK)
                     rc = host_prep_alloc_value(h, dsh, &t, &parts, k_alloc,
                                    ka, alloc_before, alloc_before_bytes, v_alloc,

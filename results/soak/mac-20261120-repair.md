@@ -807,3 +807,31 @@ Production proposal/RPC/FUSE and cross-group CREATE wiring, exact candidate
 build and live crash/replay/negative controls remain **OPEN**. No continuous
 run or fixture service was launched. All staged format revisions require fresh
 matching builds; none is a migration or mixed-version protocol.
+
+
+### Cross-group CREATE target participant (staged)
+
+Base `6314a8cfe`; `host_hashed_create_txn` accepts an optional bounded target,
+sets the child inode length, and prepares the target as an absent-value CAS
+under the same transaction/participant set as the dentry, inode, allocator,
+parent/lane updates and replay receipt. Invalid target/mode/lease/pending/
+expiry combinations are refused before preparation. Target-prepare failure
+uses the existing abort path; COMMIT follows all successful prepares.
+Existing production callers pass no target pending RPC/proposal integration.
+
+Linux overlay `6314a8cfe-cross-create`: `make -j2 tests/test_txn efsd` and
+full `./tests/test_txn` **PASS**. New real-state-machine cases stage dentry,
+inode length and a 4095-byte target with a two-shard participant set: all are
+invisible while undecided, all follow COMMIT or ABORT before materialization,
+and transaction-aware/plain readlink agree before/after resolution. These
+exercise transaction semantics; the host orchestration change is compiled
+but has not yet been exercised through a live cross-group RPC. Catalog **PASS**.
+
+Proposal/RPC/FUSE wiring and live crash/replay/negative controls remain
+**OPEN**. No fixture service or continuous workload was started.
+
+The host exact-value preparation helper also needed its expiry-sized payload
+buffer replaced by `9 + 2 * EFS_TXN_VALUE_MAX`. The extracted real encoder and
+host helper now have a maximum-target and one-byte-oversize regression in
+`test_pending_create_command.py`; the recording transport checks all bytes.
+A Linux test-only indentation warning was corrected before final validation.

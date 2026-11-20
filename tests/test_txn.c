@@ -6,6 +6,7 @@
 #include "efs/meta_apply.h"
 #include "efs/common.h"
 #include <stdio.h>
+#include <sys/stat.h>
 #include <string.h>
 
 static int failures = 0;
@@ -53,6 +54,43 @@ static int coord_ok(void *user, const struct efs_txid *t, uint32_t shard,
     if (k->fail)
         return k->fail == 2 ? EFS_ERR_BUSY : k->fail == 3 ? EFS_ERR_NOT_PRIMARY : EFS_ERR_IO;
     return efs_txn_decision_get(k->kv, shard, t, dec);
+}
+
+/* The directory entry, inode length and full target share one decision,
+ * including the interval before materialization and the abort path. */
+static void test_symlink_create_decision(void)
+{
+    for(int commit=0;commit<2;commit++) {
+        struct efs_kv *kv=efs_kv_mem_create();struct kvs ctx={.kv=kv};
+        struct efs_txid t;tid(&t,99);struct efs_txn_parts parts=two(1,2);
+        uint8_t keys[3][EFS_KV_KEY_MAX],values[3][EFS_TXN_VALUE_MAX],got[EFS_TXN_VALUE_MAX];
+        uint32_t kl[3]={0},vl[3]={EFS_META_DENT_BYTES,EFS_META_INO_BYTES,EFS_META_SYMLINK_MAX},n;
+        efs_ino_t ino=4098;
+        struct efs_meta_row row={.ino=ino,.generation=1,.mode=S_IFLNK|0777,.nlink=1,.parent=1,.base_size=EFS_META_SYMLINK_MAX};
+        struct efs_meta_dentry dent={.ino=ino,.generation=1,.type=S_IFLNK};
+        CHECK(efs_kv_key_dentry(2,1,"atomic",keys[0],&kl[0])==EFS_OK,"txn name key");
+        CHECK(efs_kv_key_inode(2,ino,keys[1],&kl[1])==EFS_OK,"txn inode key");
+        CHECK(efs_kv_key_symlink(2,ino,1,keys[2],&kl[2])==EFS_OK,"txn target key");
+        CHECK(efs_meta_pack_dentry(&dent,values[0],vl[0])==EFS_OK,"txn dentry value");
+        CHECK(efs_meta_pack_inode(&row,values[1],vl[1])==EFS_OK,"txn inode value");
+        memset(values[2],'x',vl[2]);
+        for(int j=0;j<3;j++) {
+            CHECK(efs_txn_prepare_excl_value(kv,&t,&parts,keys[j],kl[j],NULL,EFS_TXN_ABSENT,EFS_TXN_PUT,values[j],vl[j])==EFS_OK,"prepare creation component");
+            n=sizeof(got);CHECK(efs_txn_read(kv,keys[j],kl[j],coord_ok,&ctx,got,&n)==EFS_ERR_NOT_FOUND,"undecided component invisible");
+        }
+        int decision=commit?EFS_TXN_COMMIT:EFS_TXN_ABORT;
+        CHECK(efs_txn_decide(kv,efs_txn_coordinator(&t,&parts),&t,decision)==EFS_OK,"one creation decision");
+        for(int j=0;j<3;j++) {
+            n=sizeof(got);int rc=efs_txn_read(kv,keys[j],kl[j],coord_ok,&ctx,got,&n);
+            CHECK(commit?(rc==EFS_OK&&n==vl[j]&&!memcmp(got,values[j],n)):rc==EFS_ERR_NOT_FOUND,"all components follow decision");
+        }
+        n=sizeof(got);int rc=efs_meta_apply_readlink_tx(kv,ino,coord_ok,&ctx,got,&n);
+        CHECK(commit?(rc==EFS_OK&&n==vl[2]&&!memcmp(got,values[2],n)):rc==EFS_ERR_NOT_FOUND,"readlink follows creation decision");
+        CHECK(efs_txn_resolve(kv,&t,2,decision)==EFS_OK,"resolve creation");
+        n=sizeof(got);rc=efs_meta_apply_readlink(kv,ino,got,&n);
+        CHECK(commit?(rc==EFS_OK&&n==vl[2]&&!memcmp(got,values[2],n)):rc==EFS_ERR_NOT_FOUND,"materialized creation matches decision");
+        efs_kv_mem_free(kv);
+    }
 }
 
 static void test_excl_conflict_i16(void)
@@ -1467,6 +1505,7 @@ static int run_unmatched(void)
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
+    RUN(test_symlink_create_decision);
     RUN(test_apply_allocator_reservation);
     RUN(test_atomic_prepare_pair);
     RUN(test_atomic_prepare_triple_bounds);

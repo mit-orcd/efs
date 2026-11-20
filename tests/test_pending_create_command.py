@@ -9,11 +9,14 @@ root=Path(__file__).resolve().parents[1];s=csrc.module('raft_host')
 def fn(name):
  a=s.index('static '+name);return s[a:s.index('\n}',a)+2]
 o=(root/'src/sim/opid.c').read_text();a=o.index('int efs_opid_req_valid(');valid=o[a:o.index('\n}',a)+2]
+tx=(root/'src/meta/txn.c').read_text();a=tx.index('int efs_txn_encode_excl_value(')
+encode=tx[a:tx.index('\n}',a)+2]
 code=r'''
 #include "efs/meta_apply.h"
 #include "efs/meta_cmd.h"
 #include "efs/opid.h"
 #include "efs/expiry.h"
+#include "efs/txn.h"
 #include "efs/raft.h"
 #include "efs/kv_key.h"
 #include <assert.h>
@@ -65,7 +68,16 @@ int efs_meta_apply_create_symlink(struct efs_kv *kv,const struct efs_meta_attrs 
 }
 int efs_meta_apply_mkdir_log_op(struct efs_kv *kv,const struct efs_meta_attrs *at,efs_ino_t parent,uint32_t mode,const char *name,efs_ino_t ino,int layout,const struct efs_opid_req *q,efs_ino_t *out) {assert(0);return EFS_ERR_IO;}
 int efs_meta_apply_mkdir(struct efs_kv *kv,const struct efs_meta_attrs *at,efs_ino_t parent,uint32_t mode,const char *name,efs_ino_t *out) {assert(0);return EFS_ERR_IO;}
-'''+valid+fn('uint32_t pack_opid_trailer')+fn('void unpack_opid_trailer')+fn('int pack_create_cmd')+fn('int apply_create_cmd')+r'''
+struct host_idx_ref;
+static unsigned raw_calls;
+static int host_prep_raw(struct efs_raft_host *h,uint32_t shard,int kind,const struct efs_txid *t,const struct efs_txn_parts *parts,const uint8_t *key,uint32_t kl,const uint8_t *pay,uint32_t pn,struct host_idx_ref *ref,int *hint) {
+ (void)h;(void)shard;(void)t;(void)parts;(void)key;(void)kl;(void)ref;(void)hint;
+ assert(kind==EFS_TXN_EXCL_VALUE && pn==9+EFS_META_SYMLINK_MAX);
+ assert(pay[0]==EFS_TXN_PUT && efs_load_be32(pay+1)==EFS_TXN_ABSENT && efs_load_be32(pay+5)==EFS_META_SYMLINK_MAX);
+ for(unsigned i=9;i<pn;i++){assert(pay[i]=='x');}
+ raw_calls++;return EFS_OK;
+}
+'''+encode+fn('int host_prep_value')+valid+fn('uint32_t pack_opid_trailer')+fn('void unpack_opid_trailer')+fn('int pack_create_cmd')+fn('int apply_create_cmd')+r'''
 int main(void) {
  uint8_t bytes[1024],bad[1024];uint32_t n;struct efs_meta_attrs at={0};struct efs_raft_host host={0};
  struct efs_opid_req q={.id={.client_uuid={21,[15]=230},.session_epoch=7,.seq=10},.ack=9};
@@ -145,6 +157,11 @@ int main(void) {
   assert(symlink_calls==before);
  }
  assert(symlink_calls==2);
+ uint8_t target[EFS_META_SYMLINK_MAX+1];memset(target,'x',sizeof(target));
+ assert(!host_prep_value(&host,1,NULL,NULL,NULL,0,NULL,EFS_TXN_ABSENT,EFS_TXN_PUT,target,EFS_META_SYMLINK_MAX,NULL));
+ assert(host_prep_value(&host,1,NULL,NULL,NULL,0,NULL,EFS_TXN_ABSENT,EFS_TXN_PUT,target,sizeof(target),NULL)==EFS_ERR_INVAL);
+ assert(raw_calls==1);
+
  puts("pending CREATE command: full UUID/epoch/token, strict truncation/identity rejection, expiry fence refusal before effects and session-bound CREATE lease PASS");
 }
 '''
