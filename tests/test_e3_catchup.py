@@ -197,7 +197,11 @@ def round_(r, victim, sig, label):
                     elif e in (errno.EBUSY, errno.EAGAIN, errno.ETIMEDOUT, errno.EIO):
                         stats['transient'] += 1
                     else:
-                        stats['bad'].append((name, e, round(time.monotonic() - t_up, 2)))
+                        # K144 diagnostic: member applied/commit now, the survivor's commit, and a second read of the same file
+                        mine = {g: (v['applied'], v['commit']) for g, v in (rs(victim) or {}).items()}
+                        lead = {g: v['commit'] for g, v in (rs(min(alive)) or {}).items()}
+                        stats['bad'].append((name, e, round(time.monotonic() - t_up, 2),
+                                             f'applied/commit={mine} leaders_commit={lead} again={read_check(probe, name)}'))
         pt = threading.Thread(target=prober, daemon=True)
         pt.start()
 

@@ -1,6 +1,6 @@
 # K144: returning member read, reproduction attempt (Nov 20)
 
-**Verdict: NOTRUN for a fix. K144 did not reproduce (0 of 30 runs at 3 members, on two source commits). No product change, no test and no mutant were made, because a fix without a reproducer would be invented.**
+**Not reproduced; no fix.** 0 of 30 runs at 3 members on two source commits and 12 of 12 at 5 and 12 of 12 at 3 members with the diagnostic added: 0 of 54. No product change, test or mutant, because a fix without a reproducer would be invented.
 Item: K144 is owned by the coordinator; this page is the evidence for it.
 
 ## Purpose
@@ -27,7 +27,10 @@ fstor007 (96 CPUs, shared; load average 27 to 47 during the runs, the runs thems
 | base `02c3c2f02` | 3 | 15 | 15 | 0 |
 | old `984751cf3` | 3 | 15 | 15 | 0 |
 
-Together with the 12 later passing runs on the E3 page: 0 of 42 since the 3 failures in the first 9. The first batch's failures (3 and 5 members) were never reproduced. Runs at 4 and 5 members were not repeated here.
+| b5, HEAD + diagnostic probe | 5 | 12 | 12 | 0 |
+| b3, HEAD + diagnostic probe | 3 | 12 | 12 | 0 |
+
+The host was quiet at the start (load 2.7) but the three parallel workers themselves drove it to 20 to 48. The probe now records, on a wrong read, the member's applied/commit per group, the leaders' commit and a second read of the file (`tests/test_e3_catchup.py`), so the next failure names its cause. Together with the 12 later passing runs on the E3 page: 0 of 42 since the 3 failures in the first 9. The first batch's failures (3 and 5 members) were never reproduced. Runs at 4 and 5 members were not repeated here.
 
 ## What the evidence says
 
@@ -39,6 +42,7 @@ Together with the 12 later passing runs on the E3 page: 0 of 42 since the 3 fail
 
 - A mount on a follower reads metadata through `host_read_index_admitted` (`src/server/read_proof.c`): a non-leader asks the leader for its ReadIndex and then waits until its own published applied index reaches it (`read_proof_host_wait_applied` to `host_wait_applied_mode`, `raft_host.c:5255`), returning BUSY on timeout. The gate `read_proof_host_gate` (`raft_host.c:5336`) only refuses an incompatible or import-dirty group; it is a halted-replica guard, not a catch-up gate, and it does not need to be one: the applied wait is the catch-up gate.
 - One path that returns OK without waiting: `host_wait_applied_mode` returns `EFS_OK` when the published view has no local replica (`!v.has`). `host_read_index_admitted` returns NOT_PRIMARY on `!v.has` before it gets there, so I could not construct a read that reaches it with a hosted group. Not tested.
+- Chunk data (read after the metadata gate): `EFS_MSG_GET_CHUNK` (`src/server/handler.c:485`) serves a fragment from the local store by identity (export, ino, chunk index, fragment index, **chunk generation**); `efs_store_get` verifies the record identity and the payload hash and answers INTEGRITY or NOT_FOUND otherwise. It takes no ReadIndex and needs none: which generation to ask for comes from the gated metadata read (`server_raft_host_getchunks` calls `host_read_index` at `raft_host.c` about 26800; getattr, lookup, readdir and the pack-object reads call it too, checked by reading the entry points). A fragment of another generation or content cannot be served as OK. Packed objects (`pack_object_serve`, `pack_state`) take ReadIndex; the packer's min age is 60 s so the test's files are never packed. So by reading, no read reaches the data without the gate that picks the generation; a stale local fragment with the right generation and hash is the only way left, and I found no way to make one.
 - The probe compared whole files, so the mismatch may as well be chunk data (a replica that lacks a chunk) as metadata. This session did not read the data path, and the logs do not say which.
 
 So I have neither a reproduction nor a code path that serves stale metadata; I do not claim the finding is a test artifact either.
