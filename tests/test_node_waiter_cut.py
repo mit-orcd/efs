@@ -50,7 +50,7 @@ if case=='gating':
 #include <stdio.h>
 #include <string.h>
 '''+cut(r,'static int rpc_identified(','static const char *rpc_req_ident(')+cut(r,'static int rpc_type_mutates(','static int rpc_send_recv_shard_once(')+r'''
-static const uint8_t held[]={EFS_MSG_INODE_SETATTR,EFS_MSG_INODE_APPEND,EFS_MSG_REPORT_CHUNKS};
+static const uint8_t held[]={EFS_MSG_INODE_SETATTR,EFS_MSG_INODE_APPEND,EFS_MSG_INODE_HOLD,EFS_MSG_REPORT_CHUNKS};
 int main(void){
  uint8_t buf[512];memset(buf,0,sizeof buf);
  /* a plain request of every type: only the mutating types are not cut; the four directory ops need their op-id */
@@ -93,6 +93,8 @@ int main(void){
  assert(!rpc_reply_wait_cut(EFS_MSG_INODE_APPEND,buf,sizeof(struct efs_msg_inode_append)+EFS_APPEND_OPID_LEN));
  assert(!rpc_reply_wait_cut(EFS_MSG_INODE_APPEND,buf,sizeof(struct efs_msg_inode_append)+EFS_SESS_WIRE_LEN));
  assert(!rpc_reply_wait_cut(EFS_MSG_INODE_APPEND,buf,sizeof(struct efs_msg_inode_append)));
+ /* HOLD in every length: never */
+ for(uint32_t n=0;n<200;n++)assert(!rpc_reply_wait_cut(EFS_MSG_INODE_HOLD,buf,n));
  /* REPORT: never, with or without a publication id (K122) */
  struct efs_msg_report_chunks rp;memset(&rp,0,sizeof rp);
  rp.sync=EFS_REPORT_F_SESSION;assert(!rpc_reply_wait_cut(EFS_MSG_REPORT_CHUNKS,&rp,sizeof rp));

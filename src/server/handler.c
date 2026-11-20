@@ -91,7 +91,7 @@ static int unformed_metadata(uint8_t type)
     case EFS_MSG_INODE_LOOKUP: case EFS_MSG_INODE_CREATE: case EFS_MSG_INODE_GETATTR:
     case EFS_MSG_INODE_READDIR: case EFS_MSG_INODE_UNLINK: case EFS_MSG_INODE_SETATTR:
     case EFS_MSG_INODE_LINK: case EFS_MSG_REPORT_CHUNKS: case EFS_MSG_INODE_GETCHUNKS:
-    case EFS_MSG_INODE_APPEND: case EFS_MSG_INODE_LOOKUP_PATH:
+    case EFS_MSG_INODE_APPEND: case EFS_MSG_INODE_LOOKUP_PATH: case EFS_MSG_INODE_HOLD:
     case EFS_MSG_INODE_FLOCK: case EFS_MSG_INODE_RENAME_AT: case EFS_MSG_XATTR:
     case EFS_MSG_INODE_WRITER_VIEW: case EFS_MSG_LANE_WRITER_VIEW: case EFS_MSG_LANE_BOOTSTRAP:
     case EFS_MSG_PUBLICATION: case EFS_MSG_PUBLICATION_STATUS: case EFS_MSG_PUBLICATION_RETIRE:
@@ -1064,6 +1064,7 @@ void server_handle_conn(struct efs_conn *conn)
         case EFS_MSG_INODE_SETATTR:
         case EFS_MSG_INODE_APPEND:
         case EFS_MSG_INODE_LINK:
+        case EFS_MSG_INODE_HOLD:
         case EFS_MSG_INODE_FLOCK: {
             if (server_raft_host_active()) {
                 struct efs_msg_inode_reply r;
@@ -1073,7 +1074,7 @@ void server_handle_conn(struct efs_conn *conn)
                 /* K5: namespace mutations and SETATTR name the mount session
                  * with a full op-id suffix. Without one the request is
                  * refused before any host work; there is no unidentified
-                 * mutation. FLOCK and APPEND are refused by the host
+                 * mutation. HOLD, FLOCK and APPEND are refused by the host
                  * gate when their session suffix is absent. */
                 size_t base = type == EFS_MSG_INODE_CREATE ? sizeof(struct efs_msg_inode_create) :
                               type == EFS_MSG_INODE_UNLINK ? sizeof(struct efs_msg_inode_unlink) :
@@ -1189,6 +1190,24 @@ void server_handle_conn(struct efs_conn *conn)
                                                           sizeof(*req), &q),
                                                &req->victim, &r);
                     rtype = EFS_MSG_INODE_RENAME_AT_REPLY;
+                } else if (type == EFS_MSG_INODE_HOLD &&
+                           payload_len >= sizeof(struct efs_msg_inode_hold)) {
+                    struct efs_msg_inode_hold *req = payload;
+                    const uint8_t *su = NULL;
+                    uint32_t se = 0;
+
+                    rtype = EFS_MSG_INODE_HOLD_REPLY;
+                    if (payload_len == sizeof(*req) + EFS_SESS_WIRE_LEN) {
+                        su = (const uint8_t *)req + sizeof(*req);
+                        memcpy(&se, su + 16, 4);
+                        server_raft_host_hold(req->ino, req->flags, req->owner,
+                                              su, se, &r);
+                    } else if (payload_len == sizeof(*req)) {
+                        server_raft_host_hold(req->ino, req->flags, req->owner,
+                                              NULL, 0, &r);
+                    } else {
+                        r.status = EFS_INODE_RPC_INVAL;
+                    }
                 } else if (type == EFS_MSG_INODE_FLOCK &&
                            payload_len >= sizeof(struct efs_msg_inode_flock)) {
                     struct efs_msg_inode_flock *req = payload;

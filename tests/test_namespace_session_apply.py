@@ -28,6 +28,8 @@ static void wr32be(uint8_t *p,uint32_t v){p[0]=v>>24;p[1]=v>>16;p[2]=v>>8;p[3]=v
 static int server_put_session_fence(void *s,const uint8_t *uuid,uint32_t epoch){(void)s;(void)uuid;(void)epoch;return EFS_ERR_INVAL;}
 static void host_lock_wait_drop_session(struct efs_raft_host *h,const uint8_t *uuid,uint32_t epoch){(void)h;(void)uuid;(void)epoch;}
 static void lock_wait_signal_locked(struct efs_raft_host *h,efs_ino_t ino){(void)h;(void)ino;}
+static int host_lease_close_guard(struct efs_raft_host *h,efs_ino_t ino){(void)h;(void)ino;return EFS_ERR_INVAL;}
+static int host_lease_close_effects(struct efs_raft_host *h,efs_ino_t ino,uint64_t gen,uint64_t index){(void)h;(void)ino;(void)gen;(void)index;return EFS_ERR_INVAL;}
 static int host_unpack_session_cleanup(const uint8_t *cmd,uint32_t len,uint32_t *shard,uint32_t *epoch,struct efs_session_cleanup_key *keys,uint32_t *n){(void)cmd;(void)len;(void)shard;(void)epoch;(void)keys;(void)n;return EFS_ERR_INVAL;}
 static int host_unpack_lease_edge(const uint8_t *cmd,uint32_t len,struct efs_opid_req *q,efs_ino_t *ino,uint64_t *gen,unsigned *flags,uint64_t *token){(void)cmd;(void)len;(void)q;(void)ino;(void)gen;(void)flags;(void)token;return EFS_ERR_INVAL;}
 '''+s[a:b]+r'''

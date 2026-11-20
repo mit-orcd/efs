@@ -157,6 +157,7 @@ static void test_every_msg_struct(void)
     RT(struct efs_msg_inode_setattr);
     RT(struct efs_msg_inode_link);
     RT(struct efs_msg_inode_append);
+    RT(struct efs_msg_inode_hold);
     RT(struct efs_msg_inode_flock);
     RT(struct efs_chunk_rec);
     RT(struct efs_ino_size_rec);

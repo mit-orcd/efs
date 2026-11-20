@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
-"""Close cleanup: HOLD's direct LEASE_OPEN/CLOSE, LEASE_DROP and the non-deferred
-EDGE/PROBE sub-commands are retired (refused before the log, halted on apply);
-the CLOSE_STEP apply runs one phase in its own group and wakes lock waiters.
-A close obligation names a client edge or revocation identity, never a log index.
-Controlled lease/txn collaborators; real memory KV/key routing.
+"""Actual legacy CLOSE case queues own-group debt; no apply-time lane drain.
+Controlled lease/txn/reclaim collaborators; real memory KV/key routing.
 Optional EFS_CLOSE_ARTIFACT_DIR retains C, binary, commands, exits and hashes.
 """
 from pathlib import Path
@@ -13,6 +10,7 @@ root=Path(__file__).resolve().parents[1]
 source=csrc.module('raft_host')
 def function(head):
     a=source.index(head);return source[a:source.index('\n}',a)+2]
+new='static int host_lease_close_guard(' in source
 fixture=r'''
 #include "efs/meta_apply.h"
 #include "efs/session.h"
@@ -55,6 +53,11 @@ static int checked_get(void *ctx,const uint8_t *key,uint32_t n,uint8_t *v,uint32
 static int checked_del(void *ctx,const uint8_t *key,uint32_t n)
 {own(key,n);return efs_kv_del(ctx,key,n);}
 '''
+if not new:
+    fixture+='#define EFS_MD_CMD_CLOSE_CLEANUP 32\n'  # baseline source's retired symbolic constant
+if new:
+    fixture+=function('static int host_lease_close_guard(')
+fixture+=function('static int host_lease_close_effects(')
 if 'static int apply_close_step_cmd(' in source:
     fixture+='\nint efs_close_step_apply(struct efs_kv *kv,efs_ino_t ino,const uint8_t identity[EFS_CLOSE_STEP_VALUE],unsigned phase) {(void)kv;(void)identity;(void)phase;assert(ino==123);step_calls++;return step_rc;}\n'
     fixture+=function('static int apply_close_step_cmd(')
@@ -62,15 +65,48 @@ fixture+='\nstatic int txn_batch_frame_check(const uint8_t *cmd,uint32_t n,uint8
 fixture+=function('static int host_tag_bad(')
 if 'static int apply_close_step_cmd(' not in source:
     fixture+='\nstatic int apply_close_step_cmd(struct efs_raft_host *h,const uint8_t *cmd,uint32_t n,uint8_t group) {(void)h;(void)cmd;(void)n;(void)group;return EFS_ERR_UNSUPPORTED;}\n'
+a=source.index('    case EFS_MD_SESS_LEASE_CLOSE:',source.index('static int apply_session_cmd('))
+b=source.index('    case EFS_MD_SESS_LEASE_EDGE_DEFERRED:',a)
 fixture+='''
+#define HOST_SESS_LEASE_LEN 38
+static int apply_close(struct efs_raft_host *h,const uint8_t *cmd,uint32_t clen,uint64_t index) {
+ uint32_t epoch=0;efs_ino_t ino=0;uint64_t gen=0;uint8_t uuid[16]={0};
+ int rc=EFS_ERR_UNSUPPORTED,required_failure=0; (void)index;
+ switch(cmd[1]) {
+'''+source[a:b]+'''
+ default:return EFS_ERR_UNSUPPORTED;
+ }
+ (void)required_failure;return rc;
+}
 int main(void) {
  struct efs_kv *base=efs_kv_mem_create();assert(base);
  const struct efs_kv_ops ops={.get=checked_get,.put=checked_put,.del=checked_del};
  struct efs_kv kv={.ops=&ops,.ctx=base};struct efs_raft_host h={.kv=&kv};
  assert(!pthread_mutex_init(&h.wait_mu,NULL));
- uint8_t old[EFS_CLOSE_STEP_VALUE]={0};old[7]=7;old[27]=1;old[35]=41;
+ uint8_t cmd[38]={EFS_MD_CMD_SESSION,EFS_MD_SESS_LEASE_CLOSE};cmd[21]=1;
+ wr64be(cmd+22,123);wr64be(cmd+30,7);
+ /* Baseline reaches the direct drain and aborts before this can pass. */
+ assert(!apply_close(&h,cmd,sizeof(cmd),41));
+ uint8_t key[EFS_KV_KEY_MAX],value[EFS_CLOSE_STEP_VALUE],old[EFS_CLOSE_STEP_VALUE];uint32_t kn=0,vn=sizeof(value);
+ assert(!efs_kv_key_reap(efs_kv_anchor_shard(123),123,key,&kn));key[2]=EFS_KV_KIND_CLOSE_STEP;
+ assert(!efs_kv_get(base,key,kn,value,&vn) && vn==sizeof(value));
+ assert(rd64be(value)==7 && rd64be(value+28)==41 && !rd32be(value+24));
+ assert(efs_close_step_identity_valid(value));
+ for(unsigned i=8;i<28;i++)assert(value[i]==0);
+ memcpy(old,value,sizeof(old));
+ assert(!apply_close(&h,cmd,sizeof(cmd),42));vn=sizeof(value);
+ assert(!efs_kv_get(base,key,kn,value,&vn) && memcmp(old,value,sizeof(old)) && rd64be(value+28)==42);
+ int before=writes;guard_rc=EFS_ERR_BUSY;
+ assert(apply_close(&h,cmd,sizeof(cmd),43)==EFS_ERR_BUSY && writes==before);
+ vn=sizeof(value);assert(!efs_kv_get(base,key,kn,value,&vn) && rd64be(value+28)==42);
+ guard_rc=0;close_rc=EFS_ERR_IO;
+ assert(apply_close(&h,cmd,sizeof(cmd),44)==EFS_ERR_IO);vn=sizeof(value);
+ assert(!efs_kv_get(base,key,kn,value,&vn) && rd64be(value+28)==42);
+ /* Epoch-zero is an internal domain, not an invalid client identity alias. */
+ value[8]=1;assert(!efs_close_step_identity_valid(value));value[8]=0;
+ memset(value+28,0,8);assert(!efs_close_step_identity_valid(value));
  uint8_t retired[2]={EFS_MD_CMD_SESSION,0};
- const uint8_t gone[]={EFS_MD_SESS_LEASE_OPEN,EFS_MD_SESS_LEASE_CLOSE,EFS_MD_SESS_LEASE_DROP,EFS_MD_SESS_LEASE_EDGE,EFS_MD_SESS_LEASE_PROBE};
+ const uint8_t gone[]={EFS_MD_SESS_LEASE_DROP,EFS_MD_SESS_LEASE_EDGE,EFS_MD_SESS_LEASE_PROBE};
  for(unsigned i=0;i<sizeof gone;i++){retired[1]=gone[i];assert(host_tag_bad(0,retired,2));}
  retired[1]=EFS_MD_SESS_LEASE_EDGE_DEFERRED;assert(!host_tag_bad(0,retired,2));
  retired[1]=EFS_MD_SESS_LEASE_PROBE_DEFERRED;assert(!host_tag_bad(0,retired,2));retired[0]=32;
@@ -84,7 +120,7 @@ int main(void) {
  assert(!apply_close_step_cmd(&h,step,sizeof(step),efs_raft_shard_group(123)) && signaled==signals+1);
  int calls=step_calls;assert(apply_close_step_cmd(&h,step,sizeof(step),efs_raft_shard_group(123)^2)==EFS_ERR_INVAL && step_calls==calls);
  assert(!pthread_mutex_destroy(&h.wait_mu));efs_kv_mem_free(base);
- puts("close cleanup: retired direct close tags refused, CLOSE_STEP one phase per group, no log-index identity PASS");
+ puts("close apply: own-group debt, unique log-index identity, owner before lease effect; retired unsafe tags PASS");
 }
 '''
 artifact=os.environ.get('EFS_CLOSE_ARTIFACT_DIR')

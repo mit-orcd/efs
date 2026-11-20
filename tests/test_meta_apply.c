@@ -2946,21 +2946,6 @@ static void test_k136_alloc_skips_removed_hashed(void)
     efs_kv_mem_free(kv);
 }
 
-/* A close obligation names a client edge or revocation identity: nonzero
- * generation, session epoch and sequence; no internal log-index domain. */
-static void test_k136_close_identity(void)
-{
-    uint8_t id[EFS_CLOSE_STEP_VALUE]={0};
-    id[7]=7;id[27]=1;id[35]=41;
-    CHECK(efs_close_step_identity_valid(id),"client edge identity valid");
-    id[27]=0;
-    CHECK(!efs_close_step_identity_valid(id),"zero epoch with zero uuid is not an identity");
-    id[27]=1;id[35]=0;
-    CHECK(!efs_close_step_identity_valid(id),"zero sequence is not an identity");
-    id[35]=41;id[7]=0;
-    CHECK(!efs_close_step_identity_valid(id),"zero generation is not an identity");
-}
-
 static void test_k136_rmdir_group(void)
 {
     struct efs_kv *a=efs_kv_mem_create(), *b=efs_kv_mem_create();
@@ -8864,7 +8849,6 @@ int main(int argc, char **argv)
     RUN(test_k136_rmdir_group);
     RUN(test_k136_retired_parent);
     RUN(test_k136_alloc_skips_removed_hashed);
-    RUN(test_k136_close_identity);
     RUN(test_link_hashed);
     RUN(test_link_splitting);
     RUN(test_rename_splitting);

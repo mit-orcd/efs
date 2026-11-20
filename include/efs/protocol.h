@@ -118,9 +118,10 @@ enum efs_msg_type {
     EFS_MSG_INODE_LOOKUP_PATH = 79,
     EFS_MSG_INODE_LOOKUP_PATH_REPLY = 80,
     /* 81-82 retired (HEAL_STATUS; see EFS_MSG_IS_RETIRED). */
-    /* 83-84 retired (HOLD, the open-fd refcount; see EFS_MSG_IS_RETIRED).
-     * The open and close edges are deferred lease edges in the session
-     * command namespace. */
+    /* Open-fd refcount on the shard owner. Last-link unlink keeps inode+
+     * chunks while refs>0 so a peer with an open fd can still read. */
+    EFS_MSG_INODE_HOLD = 83,
+    EFS_MSG_INODE_HOLD_REPLY = 84,
     /* Cluster-wide whole-file flock. Reply is struct efs_msg_inode_reply
      * (LOCKED = competing owner; BUSY = transient metadata authority). */
     EFS_MSG_INODE_FLOCK = 85,
@@ -385,7 +386,6 @@ struct efs_msg_put_orphan_delete_reply { int32_t rc; int32_t item_rc[EFS_PUT_ORP
      (t) == 41 || (t) == 42 /* ADD_STORAGE (F11) */ || \
      (t) == 129 || (t) == 130 /* PUT_TICKETED (K13) */ || \
      (t) == 81 || (t) == 82 /* HEAL_STATUS */ || \
-     (t) == 83 || (t) == 84 /* HOLD */ || \
      (t) == 99 || (t) == 100 /* GC_FRAGMENT */ || \
      (t) == 121 || (t) == 122 /* GC_INODE */)
 
@@ -1271,7 +1271,7 @@ struct efs_msg_inode_create {
     uint32_t gid;
     uint32_t flags;
     /* flock_token; CREATE_F_HOLD writes this into the Raft CREATE uuid so
-     * apply can LEASE_OPEN in the same entry. */
+     * apply can LEASE_OPEN in the same entry. Close still uses HOLD. */
     uint64_t owner;
 };
 
@@ -1504,6 +1504,16 @@ struct efs_msg_inode_append {
  * the caller replays the identity to learn the offset (no hole). */
 #define EFS_APPEND_KEEP (1ull << 61)
 
+/* flags: 1 = open (+1 ref), 0 = close (-1 ref). owner is the process/ofd
+ * id. Mandatory EFS_SESS_WIRE_LEN suffix carries the mount session (uuid,
+ * epoch); absent is refused UNREGISTERED (K5). Do not grow this struct. */
+struct efs_msg_inode_hold {
+    efs_export_id_t export_id;
+    efs_ino_t ino;
+    uint32_t flags;
+    uint64_t owner;
+};
+
 /* op is the flock(2) operation (LOCK_SH/EX/UN, optional LOCK_NB).
  * EFS_FLOCK_FCNTL selects the record-lock domain (classic fcntl);
  * without it the opcode is the flock(2) domain. An optional suffix of
@@ -1520,7 +1530,7 @@ struct efs_msg_inode_append {
  * uint32 epoch) after the struct, or after the range suffix. Mandatory for
  * every grant and release; GETLK is a read and needs none. Absent on a
  * grant or release is refused UNREGISTERED; there is no stand-in owner.
- */
+ * HOLD takes the same mandatory suffix after struct efs_msg_inode_hold. */
 #define EFS_FLOCK_SH 1u
 #define EFS_FLOCK_EX 2u
 #define EFS_FLOCK_NB 4u

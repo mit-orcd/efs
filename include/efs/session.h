@@ -151,15 +151,18 @@ int efs_lease_pending_close(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
 #define EFS_CLOSE_STEP_VALUE 36u
 /* Revocation obligation domain; production edge allocator never emits MAX. */
 #define EFS_CLOSE_SESSION_SEQ UINT64_MAX
-/* A close obligation names a client edge or revocation identity: a nonzero
- * session epoch, generation and sequence. There is no internal identity domain. */
+/* Internal HOLD-close domain: uuid=0, epoch=0, seq=the committed inode
+ * group's Raft index. Client/session epochs are nonzero, so this cannot
+ * alias a client edge or revocation identity. A later close has a later
+ * index; replay/snapshot continuation preserves that log identity. */
 static inline int efs_close_step_identity_valid(const uint8_t *identity)
 {
-    uint8_t gen=0, seq=0, epoch=0;
+    uint8_t gen=0, seq=0, uuid=0, epoch=0;
     if (!identity) return 0;
     for (unsigned i=0;i<8;i++) {gen|=identity[i];seq|=identity[28+i];}
+    for (unsigned i=0;i<16;i++) uuid|=identity[8+i];
     for (unsigned i=0;i<4;i++) epoch|=identity[24+i];
-    return gen && seq && epoch;
+    return gen && seq && (epoch || !uuid);
 }
 #define EFS_CLOSE_STEP_LOCKS 1u
 #define EFS_CLOSE_STEP_RETIRE 2u

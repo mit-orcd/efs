@@ -20,7 +20,7 @@ mutants=[
  ('late-owner-guard',current.replace('        rc=host_lease_close_guard(h,ino);\n        if(rc==EFS_OK)rc = efs_lease_close(h->kv, ino, gen, uuid, epoch);',
      '        rc = efs_lease_close(h->kv, ino, gen, uuid, epoch);\n        if(rc==EFS_OK)rc=host_lease_close_guard(h,ino);'),None,'writes==before'),
  ('reused-close-identity',current.replace('wr64be(identity+28,index)','wr64be(identity+28,1)'),None,'rd64be(value+28)==41'),
- ('no-prelog-retirement',current.replace('!efs_md_cmd_applicable(cmd[0]) || efs_md_close_command_retired(cmd,clen) ||','!efs_md_cmd_applicable(cmd[0]) ||'),None,'host_tag_bad'),
+ ('no-prelog-retirement',current.replace('!efs_md_cmd_applicable(cmd[0]) || efs_md_cmd_retired(cmd,clen) ||','!efs_md_cmd_applicable(cmd[0]) ||'),None,'host_tag_bad'),
  ('client-domain-alias',current,header.replace('(epoch || !uuid)','(epoch || uuid || !uuid)'),'!efs_close_step_identity_valid(value)'),
  ('no-applied-lock-wakeup',current.replace('if(rc==EFS_OK && cmd[45]==EFS_CLOSE_STEP_LOCKS)', 'if(0 && rc==EFS_OK && cmd[45]==EFS_CLOSE_STEP_LOCKS)'),None,'applied lock phase wakes waiters'),
 ]

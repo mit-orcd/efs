@@ -1182,9 +1182,9 @@ static void test_deferred_close_empty_proof(void)
     }
 }
 
-/* A close identity is a client edge's: nonzero epoch, generation and
- * sequence. An old cleanup must not retire the next close, and the prepared
- * marker blocks a reopen. There is no internal log-index domain. */
+/* Internal HOLD-close identity is ordered by this inode group's committed
+ * log index, disjoint from nonzero client epochs. An old cleanup must not
+ * retire the next close, and the prepared marker blocks a reopen. */
 static void test_internal_close_identity(void)
 {
     struct efs_kv *kv=efs_kv_mem_create();uint8_t uuid[16];efs_ino_t ino=0;
@@ -1193,8 +1193,8 @@ static void test_internal_close_identity(void)
     uint8_t key[EFS_KV_KEY_MAX],first[EFS_CLOSE_STEP_VALUE]={0},next[EFS_CLOSE_STEP_VALUE];
     uint32_t kl=0,shard=efs_kv_inode_shard(ino);
     CHECK(!efs_kv_key_reap(efs_kv_anchor_shard(shard),ino,key,&kl),"internal marker key");
-    key[2]=EFS_KV_KIND_CLOSE_STEP;first[7]=1;memcpy(first+8,uuid,16);first[27]=1;first[35]=41;
-    CHECK(efs_close_step_identity_valid(first),"client edge identity valid");
+    key[2]=EFS_KV_KIND_CLOSE_STEP;first[7]=1;first[35]=41;
+    CHECK(efs_close_step_identity_valid(first),"internal domain valid");
     CHECK(!efs_kv_put(kv,key,kl,first,sizeof(first)),"internal marker seed");
     memcpy(next,first,sizeof(next));next[35]=42;
     CHECK(!efs_kv_put(kv,key,kl,next,sizeof(next)),"next committed close identity");
@@ -1208,9 +1208,9 @@ static void test_internal_close_identity(void)
     CHECK(!efs_close_step_apply(kv,ino,next,EFS_CLOSE_STEP_LOCKS),"internal lock phase");
     CHECK(!efs_close_step_apply(kv,ino,next,EFS_CLOSE_STEP_RETIRE),"internal marker retires after owned cleanup");
     CHECK(!efs_close_step_apply(kv,ino,next,EFS_CLOSE_STEP_RETIRE),"retirement replay");
-    next[27]=0;
+    next[8]=1;
     CHECK(!efs_close_step_identity_valid(next) && efs_close_step_apply(kv,ino,next,EFS_CLOSE_STEP_RETIRE)==EFS_ERR_INVAL,
-          "epoch zero refuses: there is no internal identity domain");
+          "epoch-zero nonzero UUID refuses instead of aliasing a client");
     efs_kv_mem_free(kv);
 }
 

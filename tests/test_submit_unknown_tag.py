@@ -157,7 +157,7 @@ int main(void){
     clock_us+=999999;assert(propose(r,unknown,sizeof unknown,&got)==EFS_ERR_PROTO);
     assert(last_index(st)==before+1);
     uint8_t oldclose[38]={EFS_MD_CMD_SESSION,EFS_MD_SESS_LEASE_DROP};
-    const uint8_t oldkinds[]={EFS_MD_SESS_LEASE_OPEN,EFS_MD_SESS_LEASE_CLOSE,EFS_MD_SESS_LEASE_DROP,EFS_MD_SESS_LEASE_EDGE,EFS_MD_SESS_LEASE_PROBE};
+    const uint8_t oldkinds[]={EFS_MD_SESS_LEASE_DROP,EFS_MD_SESS_LEASE_EDGE,EFS_MD_SESS_LEASE_PROBE};
     for(unsigned i=0;i<sizeof(oldkinds);i++) {
         oldclose[1]=oldkinds[i];uint64_t untouched=91;
         assert(propose(r,oldclose,sizeof(oldclose),&untouched)==EFS_ERR_PROTO);

@@ -872,7 +872,7 @@ static int rpc_type_mutates(uint8_t type, const void *req, uint32_t req_len)
     case EFS_MSG_INODE_CREATE: case EFS_MSG_INODE_UNLINK:
     case EFS_MSG_INODE_LINK: case EFS_MSG_INODE_RENAME_AT:
     case EFS_MSG_INODE_SETATTR: case EFS_MSG_INODE_APPEND:
-    case EFS_MSG_REPORT_CHUNKS:
+    case EFS_MSG_INODE_HOLD: case EFS_MSG_REPORT_CHUNKS:
         return 1;
     case EFS_MSG_CREATE_RETAINED:
         return !(req && req_len >= sizeof(struct efs_msg_create_retained) &&
@@ -3255,6 +3255,26 @@ int efs_client_rpc_append_probe(efs_export_id_t export_id, efs_ino_t ino,
                                 uint64_t len, const struct efs_opid_req *q)
 {
     return append_flagged(export_id, ino, len, EFS_APPEND_PROBE, q, NULL);
+}
+
+int efs_client_rpc_hold(efs_export_id_t export_id, efs_ino_t ino, int open,
+                        uint64_t owner)
+{
+    uint8_t buf[sizeof(struct efs_msg_inode_hold)+EFS_SESS_WIRE_LEN];
+    struct efs_msg_inode_hold *req=(struct efs_msg_inode_hold *)buf;
+    struct efs_opid identity;
+    int rc=efs_client_publication_id(1,&identity);
+    if (rc!=EFS_OK) return rc;
+    memset(buf,0,sizeof(buf));
+    req->export_id=export_id;req->ino=ino;req->flags=open?1u:0u;
+    req->owner=owner?owner:g_client.flock_token;
+    memcpy(buf+sizeof(*req),identity.client_uuid,EFS_OPID_UUID_LEN);
+    memcpy(buf+sizeof(*req)+EFS_OPID_UUID_LEN,&identity.session_epoch,4);
+    struct efs_msg_inode_reply reply;
+    rc=rpc_send_recv_admitted(efs_kv_inode_shard(ino),&identity,EFS_MSG_INODE_HOLD,
+                              buf,sizeof(buf),EFS_MSG_INODE_HOLD_REPLY,&reply,
+                              sizeof(reply),0,NULL);
+    return rc==EFS_OK?rpc_status_to_efs(reply.status):rc;
 }
 
 int efs_client_rpc_flock(efs_export_id_t export_id, efs_ino_t ino, uint32_t op,

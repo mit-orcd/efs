@@ -2,16 +2,15 @@
 """Controls that fail on devel: run this branch's tests inside a clean copy of
 devel's source. Each must exit nonzero at its own assertion, never at compile.
 Usage: python3 scripts/evidence/u2/controls_unit.py <devel-ref>   (run in the worktree)
-Cases: close cleanup (HOLD's direct close tags still applied on devel) and own-group
-lookup (absent parent guessed as hashed placement). B1 and the lane markers exist
+Case: own-group lookup (absent parent guessed as hashed placement). The close-cleanup control is scripts/evidence/u2/run_close.py (baseline FAIL on the
+direct lane drain). B1 and the lane markers exist
 only in this branch's own fix: their controls are the mutants. Prints one line per case; exit 0 only if every control failed
 with its expected assertion text.
 """
 import subprocess,sys,tempfile,shutil
 from pathlib import Path
 root=Path(__file__).resolve().parents[3];ref=sys.argv[1]
-cases=[('tests/test_close_effects.py',[],'host_tag_bad(0,retired,2)'),
-       ('tests/test_k136_own_group.py',['--case','lookup'],'absent parent is not hashed placement')]
+cases=[('tests/test_k136_own_group.py',['--case','lookup'],'absent parent is not hashed placement')]
 bad=0
 with tempfile.TemporaryDirectory(prefix='efs-u2-control-') as d:
     tar=subprocess.run(['git','archive',ref],cwd=root,capture_output=True,check=True).stdout

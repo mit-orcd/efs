@@ -366,13 +366,12 @@
     X(UNLINK_GUARD) X(DECIDE_GUARD)
 
 /* One retired list: single tags (EFS_MD_CMD_IS_RETIRED) and the SESSION
- * sub-commands below. HOLD's direct lease OPEN/CLOSE, the LEASE_DROP barrier
+ * sub-commands below. the LEASE_DROP barrier
  * step and the non-deferred EDGE/PROBE bypass exact-image per-group
  * transactions. There is no compatibility replay: refuse before the log and
  * fail closed if persisted bytes name one of these operations. */
 #define EFS_MD_SESS_IS_RETIRED(s) \
-    ((s) == EFS_MD_SESS_LEASE_OPEN || (s) == EFS_MD_SESS_LEASE_CLOSE || \
-     (s) == EFS_MD_SESS_LEASE_DROP || (s) == EFS_MD_SESS_LEASE_EDGE || \
+    ((s) == EFS_MD_SESS_LEASE_DROP || (s) == EFS_MD_SESS_LEASE_EDGE || \
      (s) == EFS_MD_SESS_LEASE_PROBE)
 static inline int efs_md_cmd_retired(const uint8_t *cmd, uint32_t len)
 {

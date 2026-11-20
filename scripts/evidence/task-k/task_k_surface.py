@@ -101,6 +101,8 @@ try:
     for op,args in [('create',['1']),('register',[shard,'1']),
                     ('establish',[shard,'1']),('get',[shard])]:
         call('raft-session',op,uuid,*args)
+    for op in ('open','close'):
+        call('raft-hold',ino,op,'4400',uuid,'1')
     for op in ('ex','un'):
         call('raft-flock',ino,op,'4400',uuid,'1')
         call('raft-fcntl',ino,op,'4400','0','63',uuid,'1')
