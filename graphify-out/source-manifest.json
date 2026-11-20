@@ -1671,7 +1671,7 @@
     "tests/test_small_frame_receive.py": 1,
     "tests/test_small_segment.c": 1,
     "tests/test_snap_import_host.c": 13,
-    "tests/test_snap_import_pump.c": 42,
+    "tests/test_snap_import_pump.c": 56,
     "tests/test_soak.py": 1,
     "tests/test_soak_driver.py": 20,
     "tests/test_span_selection.py": 1,
@@ -1770,7 +1770,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "cef95162ee1cf02095891669bb116144c55c1f8f00480dc793b31523c6c8ebb0",
+    "Makefile": "abdeb9f8c55bf122fee695aa72609b7850045f681a2d89029c370181a889c207",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -2070,7 +2070,7 @@
     "scripts/evidence/k126/rename_open.py": "e7b985b68e30ff1e46a7ec6c0bf411a364aa6aeba4fa1d53d28de9ea2e1b831f",
     "scripts/evidence/k126/summarize.py": "d7bd970087767130790387063164b4aec9dddf9757db8b6ed50ec2b8ceacd747",
     "scripts/evidence/k127/below_applied_live.py": "568713bcb9b17c8d3c8c02f46e27f125aff11a82ffa9a19f48152ee50d74bffe",
-    "scripts/evidence/k127/below_applied_mutants.sh": "3c66903fd1083807aee8ca7a39448fd1ff1a28ec37b24b715829c03565e06325",
+    "scripts/evidence/k127/below_applied_mutants.sh": "377025f63c29d1b646e44baf08ef7b87de354483725f798b7e96e21dbc072a1f",
     "scripts/evidence/k128/mutants.sh": "f362fe4bd2bf58adf50a7f05741a805ddb18daec851275307e2e2d63e26fd133",
     "scripts/evidence/k128/stage_timeline.py": "41d3b6a25470c37e309ff6b27ee16601b4c9af7f3e8407189f9f32323a79f446",
     "scripts/evidence/k128/stage_trace_patch.py": "b5e3d30766fd2076c7dbee4047b1ec8f40f6cf1f9bf0e099dcc64517ae76632f",
@@ -2579,7 +2579,7 @@
     "src/server/put_upload.c": "52aba8996cd756ba2e091a7a375196e81b0510c472a1ff7442791ad05414307d",
     "src/server/query_export_lease.h": "c1bf2e3bd646f19595ea7519057e1e04fbc4a402aa30445efe43aad198edcac4",
     "src/server/query_refresh.h": "e9508ec752fc826ed93079d1b9a9b12589631fe6eee9e5a81eef922f65ceff16",
-    "src/server/raft_host.c": "25161856143431223bc996d8df6349c192ce63bacead820e73330d6497beafce",
+    "src/server/raft_host.c": "eae9375066d9a9f59addda0fffe389e3e6da6cd24e6152f86452818b185a6d42",
     "src/server/read_index_pair_remote.h": "411cd6d88abfc05300d05e4a3f66bf3b10939907f7ccad55d81a66be31daf5e5",
     "src/server/read_proof.c": "5adcb2c1793a8955301c6862bf87a338f47d78c70a416daa82db7a7848dbaefa",
     "src/server/read_proof.h": "7d73f559c2252c57a06aa32809ca9f0950560949e7c55932bf81596057273eff",
@@ -3502,7 +3502,7 @@
     "tests/test_small_frame_receive.py": "123a77190701af527bab20c326c24567d63a3088245162da354b2ba0e6b1000c",
     "tests/test_small_segment.c": "af3e3e8fe830ba205e119c43efb623380f982aab241dcd1a526fd11a3f125d75",
     "tests/test_snap_import_host.c": "a1fc16b2b700bfc96de4ee0492b3b5045e910ac410136c29fc1de7a1371a32f5",
-    "tests/test_snap_import_pump.c": "ca4fbdf334a803b95e05137911583d6891f7adf2d3207418370f91f58c965292",
+    "tests/test_snap_import_pump.c": "8be54d481dd6710bb69695ff2caca5e309e058e3bc540438ee0d196afe8fd061",
     "tests/test_soak.py": "78b3663454c1ad3427b8b0a67a78b4051d019ed02ee846ba485968f7cebd0512",
     "tests/test_soak_driver.py": "ff5d337734897f5e890847bcf7e997a62bb6ed1361ea339b8faa81d7e38988f4",
     "tests/test_span_selection.py": "bced037667e2d94aa6921ee6583efb27a4e299114e72241f962ae511e7df7bb1",
@@ -3605,5 +3605,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "0c6d2a7d128d43be4a13c07e9d2ea9c1f798349c"
+  "source_commit": "7f3518f841803b0f8dd4cc1008e00c0a8a2887b3"
 }
