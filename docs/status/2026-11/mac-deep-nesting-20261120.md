@@ -1,8 +1,8 @@
 # Mac continuous soak: deep-directory timeout investigation
 
-Verdict: **OPEN / candidate unit validation PASS; loaded validation NOTRUN**. Gate: both original POSIX deep-directory
+Verdict: **PASS / scoped loaded deep-directory gate**. Gate: both original POSIX deep-directory
 cases must finish within their unchanged 15-second deadlines under the guarded,
-loaded distributed topology. Observer regression: **PASS**; not a product fix.
+loaded distributed topology. Both cases now PASS on the integrated normal build; whole-soak acceptance remains separate.
 
 ## Reproduction evidence
 
@@ -317,3 +317,45 @@ No raw artifacts are committed or required. No fixture, mount, daemon, deploymen
 push or shared repair checkout modification was performed by this candidate work.
 Coordinator review/integration and fresh normal-binary loaded validation of both
 original cases at 15 seconds remain required before closing this gate.
+
+
+## Coordinator loaded acceptance: scoped PASS
+
+The coordinator reviewed candidate `81de8b68df2f6d561eba194c166c149b7f2cc04e`
+and integrated it as `fdafd82489ba8192cc1984ac4341fbbfc3cfe2ef`. Normal exact
+Linux build and the integrated real-KV/LSM regression passed. Fresh fixture
+`mac-validation-deep-acceptance-20261120-01`, using harness
+`781c92de4f4b50138b820946bcbdf224bfbc49b7`, completed with diagnostics OFF:
+
+- Original `dir_deep_nesting` and `dir_deep_nesting_beyond_64`: **PASS 2/2**
+  at their unchanged 15-second deadlines, process exit 0, outer timeout false.
+- Concurrent eight-worker, 120-second deleting/reusing workload: **191/191 PASS**,
+  all 191 transactions cleaned (99 on efs1, 92 on efs2), no reported issues.
+- Same three VMs, two Raft groups, four buffered mounts, TCP, 2 GiB/member quota,
+  private port 19434 and fixed resource/lease guards described above.
+- **CLOSED/PRUNED**: every captured service exit 0, normal unmount and process/
+  mount absence verified by the coordinator; stores, logs, binaries and observer
+  removed. No fixture was launched by this follow-up.
+
+The directly inspected `build.json` and `prepared.json` agree on source and
+binary SHA256 identities:
+
+- `efsd`: `43c82f4876667fb8be7b4279218739543041f6854bad824dce15961b54b2cb3e`.
+- `efs-mgmt`: `d275e9e6864bc98baf90d3b862e026782c38b2891c9cac1e18be37b23bc888a6`.
+- `efs-fuse`: `06551cc18471aaa12eb301cbdaf1ef15d774d939f73a821cb85d47ca5d21cb15`.
+
+Reproduction uses the committed `scripts/soak/prepare_distributed_profile.py`,
+`scripts/soak/distributed_profile.py` and `scripts/soak/deep_phase_probe.py` at
+the harness commit above, normal binaries from the integrated source, probe
+`deep-phase`, diagnostics false, and a fresh identity. Preserve the original
+suite/deadlines, topology, workload and guards; follow the harness's owned
+closure and prune steps. Never reuse the closed acceptance identity.
+
+Compact receipts inspected locally:
+`/Users/mike/Documents/Codex/efs-soak-validation-deep-acceptance-20261120-01/`
+(`diag-deep.json`, `closure.json`, `pruned.json`, `build.json`, `prepared.json`,
+`run.json`). Remote evidence root:
+`/data1/efs/evidence/mac-validation-deep-acceptance-20261120-01`.
+This is one scoped normal-binary loaded pass following the baseline failures,
+not repeated reliability evidence or whole-soak acceptance. The coordinator
+continues broader coverage and other unresolved issues.
