@@ -21609,8 +21609,8 @@ static void host_ug_free(struct host_ug *u)
     memset(u, 0, sizeof(*u));
 }
 
-/* `row` is replaced by the captured inode row: the victim tuple (generation, link count) is then
- * compared on the bytes the entry will compare, not on an earlier read. */
+/* `row` is only read: efs_meta_pin_row copies its identity and link count into the plan's compare;
+ * the lane images are captured here. A rename passes nrow, so it relies on nrow.generation. */
 static int host_ug_capture(struct efs_raft_host *h, struct host_ug *u,
                            struct efs_meta_row *row, int *hint, uint8_t covered)
 {
@@ -24248,6 +24248,9 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         host_fault_hold_file("EFS_FAULT_RENAME_HOLD_CAPTURED_FILE");
     }
 #endif
+    /* Nothing logical and nothing local to delete: the captured absent images are still compared by the PUT, no DEL part. */
+    if (!xist && dloc_bytes == EFS_TXN_ABSENT)
+        dest_del_loc = 0;
     if (rc == EFS_OK) {
         if (rc == EFS_OK && drop.del_loc)
             rc = host_parts_add(&parts, drop.psh);

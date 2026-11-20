@@ -6,8 +6,9 @@ copy is FIFO-held after victim validation and before PREPARE. Wait for the
 original callers to fail, overwrite and fsync through the other mount, then
 release and account for every held attempt. Test own/foreign lane writes,
 with and without foreign pins, for same-directory and cross-directory moves.
-Run by hand until three Linux timings support a catalogue budget. A timeout
-or missing FUSE is NOT a passing state comparison or a mutant kill.
+It runs in test-long. Without the hold hook (devel) it cannot hold a copy: the by-state evidence
+is the hook-only baseline run on the cost page. A timeout or missing FUSE is NOT a passing state
+comparison or a mutant kill.
 """
 import os
 import sys

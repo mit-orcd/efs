@@ -31,11 +31,15 @@ LP = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'truncat
 LU = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'unlink', 'propose', 'single'])
 RC = ('tests/faults/efsd', ['python3', 'tests/test_k121_recapture.py'])
 LUC = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'unlink', 'captured', 'single'])
+SA = ('tests/test_txn', ['python3', 'tests/test_k126_rename_split_absent.py'])
 UL = ('tests/faults/efsd', ['python3', 'tests/test_k121_unlink_link.py'])
 RN = ('tests/faults/efsd', ['python3', 'tests/test_k126_rename_guard.py'])
 
 # name, file, old, new, (make target, test command), what kills it
 MUTANTS = [
+    ('rename-absent-split-dest-adds-del', HOST,
+     "    if (!xist && dloc_bytes == EFS_TXN_ABSENT)\n        dest_del_loc = 0;\n", "", SA,
+     'test_k126_rename_split_absent: a rename onto an absent name in a splitting directory adds a DEL part'),
     ('row-bytes-compare-removed', PINS,
      "    if (memcmp(dg, cmp->digest, sizeof(dg)))\n        return EFS_ERR_STALE;\n", "", MA,
      'test_k121_guard: row-bytes and active_lanes mismatch cases'),

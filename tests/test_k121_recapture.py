@@ -76,7 +76,7 @@ print("k121 malformed guard: truncate, unlink and DECIDE guards all refuse with 
 
 # U3: replacement content joins the SAME transaction as RENAME's namespace
 # edits. This is source-order coverage, not the daemon-state late-order proof
-# in test_k126_rename_guard.py (manual until measured on Linux).
+# in test_k126_rename_guard.py (test-long).
 a = s.index('void server_raft_host_rename_at(')
 rb = s[a:s.index('\n}\n', a)]
 assert rb.count('host_ug_capture(') == 1
