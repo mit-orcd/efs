@@ -244,3 +244,19 @@ Coordinator review, Linux focused tests/full build and original loaded300/75s
 complete denominator remain required. No service launched or active fixture
 changed here. This candidate is separate from the previous duplicate-read fix;
 cherry-pick only its code/test/evidence commit onto the current repair branch.
+
+## Integrated single-record REPORT Linux validation
+
+Exact normal source a6071ad352df9402a3f64c509349d0e4f122b147 builds PASS on
+efs1: `make -j1 EFS_GIT_ID=a6071ad35 EFS_GIT_DESCRIBE=a6071ad35
+EFS_GIT_BRANCH=codex/mac-soak-repair-20261120`, fresh owned
+`/data1/efs/evidence/mac-repair-20261120/report-single-src`. Limit512MiB/600s;
+actual125.401s,512MiBpeak,no swap. Version built2026-11-20T23:18:19Z.
+Five regression commands above passed on integrated Mac and Linux trees;
+Linux bounded512MiB/180s actual0.312s,23.1MiBpeak. Canonical graph13/13PASS.
+Binary SHA256: efsd0e1ff72718e2271dd4dfd79f7d21066cc6cdaba473f9cb3b8fcc2df23a7b5723;
+mgmt f137d0c4ce811ba791475606ba0ecd3332f8454b33dc0a0863b74efce89e83f2;
+fuse9b6649fa648de59fce70527288872a62ffaf06160842f1010f8da87b5526932d.
+Qualification06 is staged separately with denied leases; not deployed at this
+report. Original75-second acceptance remains OPEN/NOTRUN on this revision.
+The build is temporarily retained for deployment; no raw payload committed.
