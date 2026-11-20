@@ -1199,7 +1199,7 @@ static void test_full_fence_transaction(void)
         CHECK(efs_fence_history_append(&history, i, 1000 - i) == EFS_OK,
               "full fence history");
     CHECK(efs_meta_pack_fence_history(&history, packed, sizeof(packed), &hn) == EFS_OK &&
-              hn == EFS_TXN_VALUE_MAX, "full history fits bounded value");
+              hn == EFS_TXN_BASE_VALUE_MAX, "full history fits bounded value");
     for (uint32_t a = 0; a < AUTHORITIES; ++a) {
         uint32_t j = a * 2, shard = a == EFS_TXN_MAX_PART ? parts.shard[0] : parts.shard[a];
         uint32_t wn = 0;

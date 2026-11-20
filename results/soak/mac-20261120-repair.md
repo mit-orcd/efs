@@ -774,3 +774,36 @@ encoding regressions pass. Successful test stores were cleaned.
 The transaction value bound remains 784 bytes; full-length targets, incoming
 snapshot intent validation/gating, production proposal/RPC/FUSE wiring and
 live controls are still **OPEN**. No continuous run or service was started.
+
+
+### Full-length transaction targets and snapshot intents (staged)
+
+Base `d70709fbc`; the fixed transaction value limit is now 4095 bytes.
+The previous 784-byte fence-history size remains a separate constant. Any
+larger EXCL value requires the same new reader capability as symlink targets,
+including the real-KV gate after staged preparation. Intent envelopes and
+PREPARE buffers derive from the bounded value limit. The 48-item resolve
+value array grows from 66,768 to 225,696 bytes; daemon worker stacks remain
+1 MiB and service memory limits are unchanged. This is a bound calculation,
+not a claim of measured whole-process memory acceptance.
+
+Snapshot imports validate EXCL envelope framing, operation, participant
+membership/uniqueness and value bounds. Embedded symlink FileIDs/targets are
+validated, and symlink or large-value intents establish the reader requirement
+before any imported row becomes visible. This covers unresolved intents as
+well as materialized target rows.
+
+Linux overlay `d70709fbc-large-target`: full `test_txn`, `test_kv_snap_import`
+and `test_kv_reader_gate` **PASS**. Direct and staged preparation now exercise
+4095-byte targets through durable reopen, COMMIT and RESOLVE. Both blob and
+streaming snapshot transfer into fresh LSM stores preserve the reader gate,
+reopen and resolve to the exact full-length target. Corrupted embedded NUL
+is refused. Existing oversize PREPARE checks, full fence histories, replay,
+atomic batches and import memory-bound tests remain passing.
+`test_kv_lsm test_kv_group_snap test_full_snapshot test_snapshot_batch_cut`
+also **PASS**. Catalog **PASS**.
+
+Production proposal/RPC/FUSE and cross-group CREATE wiring, exact candidate
+build and live crash/replay/negative controls remain **OPEN**. No continuous
+run or fixture service was launched. All staged format revisions require fresh
+matching builds; none is a migration or mixed-version protocol.

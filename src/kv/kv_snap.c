@@ -5,6 +5,7 @@
 #include "efs/kv_lsm.h"
 #include "efs/meta_apply.h"
 #include "efs/raft.h"
+#include "efs/txn.h"
 #include "kv_lsm_internal.h"
 #include <errno.h>
 #include <stdint.h>
@@ -30,6 +31,35 @@ static int import_barrier_item(const uint8_t *key, uint32_t klen,
     if (klen < 3)
         return EFS_OK;
     kind = key[2];
+    if (kind == EFS_KV_KIND_INTENT) {
+        /* EXCL envelopes contain the original data-key kind at key[3]. */
+        if (klen < 4 || vlen < 17 || !val[16] || val[16] > EFS_TXN_MAX_PART)
+            return EFS_ERR_PROTO;
+        uint32_t count=val[16], off=17u+4u*count;
+        if (vlen < off+14 || val[off]!=EFS_TXN_EXCL) return EFS_ERR_PROTO;
+        uint32_t bytes=efs_load_be32(val+off+10);
+        uint8_t op=val[off+9];
+        if (bytes>EFS_TXN_VALUE_MAX || vlen-off-14!=bytes ||
+            (op!=EFS_TXN_PUT && op!=EFS_TXN_DEL) || (op==EFS_TXN_DEL && bytes))
+            return EFS_ERR_PROTO;
+        int member=0;
+        for(uint32_t i=0;i<count;i++) {
+            uint32_t sh=efs_load_be32(val+17+4*i);
+            if(sh>EFS_KV_SHARD_MASK)return EFS_ERR_PROTO;
+            member|=sh==((uint32_t)key[0]<<8|key[1]);
+            for(uint32_t j=0;j<i;j++)
+                if(sh==efs_load_be32(val+17+4*j))return EFS_ERR_PROTO;
+        }
+        if(!member)return EFS_ERR_PROTO;
+        if(key[3]==EFS_KV_KIND_SYMLINK) {
+            if(klen!=20 || !efs_load_be64(key+4) || !efs_load_be64(key+12) ||
+               efs_kv_inode_shard(efs_load_be64(key+4))!=((uint32_t)key[0]<<8|key[1]) ||
+               (op==EFS_TXN_PUT && (!bytes || memchr(val+off+14,0,bytes))))
+                return EFS_ERR_PROTO;
+            *required |= EFS_KV_READER_SYMLINK;
+        }
+        if(bytes>EFS_TXN_BASE_VALUE_MAX)*required |= EFS_KV_READER_SYMLINK;
+    }
     if (kind == EFS_KV_KIND_SYMLINK) {
         if (klen != 19 || !vlen || vlen > EFS_META_SYMLINK_MAX ||
             !efs_load_be64(key + 3) || !efs_load_be64(key + 11) ||

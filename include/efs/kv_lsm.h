@@ -71,7 +71,7 @@ int efs_kv_lsm_scan_yield(struct efs_kv *, const uint8_t *, uint32_t, uint32_t,
  * durability; retry after an uncertain failure. In-memory KVs have no disk
  * format. Fresh matching clusters are required; no mixed-version fallback. */
 #define EFS_KV_READER_PACK_V2 2u
-#define EFS_KV_READER_SYMLINK 4u
+#define EFS_KV_READER_SYMLINK 4u /* targets and EXCL values through 4095 bytes */
 #define EFS_KV_READER_SUPPORTED (EFS_KV_READER_PACK_V2 | EFS_KV_READER_SYMLINK)
 int efs_kv_lsm_require_reader(struct efs_kv *, uint32_t required);
 

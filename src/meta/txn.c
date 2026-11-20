@@ -385,7 +385,9 @@ static int symlink_intent_gate(struct efs_kv *kv, const uint8_t *key,
                               uint32_t klen, int op, const uint8_t *value,
                               uint32_t length)
 {
-    if (klen < 3 || key[2] != EFS_KV_KIND_SYMLINK) return EFS_OK;
+    if (klen < 3 || key[2] != EFS_KV_KIND_SYMLINK)
+        return length > EFS_TXN_BASE_VALUE_MAX ?
+            efs_kv_lsm_require_reader(kv,EFS_KV_READER_SYMLINK) : EFS_OK;
     if (klen != 19 || !efs_load_be64(key+3) || !efs_load_be64(key+11) ||
         efs_kv_inode_shard(efs_load_be64(key+3)) != key_shard(key) ||
         (op == EFS_TXN_PUT && (!value || !length ||
