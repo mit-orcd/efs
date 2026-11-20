@@ -1039,3 +1039,49 @@ rejection, missing-hook cleanup, denied lease, peer target and hardlink checks;
 synthetic stage lines in these tests are orchestration evidence only. Catalog
 PASS. Temporary filesystem fixtures are deleted automatically. Live replay
 acceptance remains NOTRUN at this implementation checkpoint.
+
+## Guarded atomic symlink committed-reply replay — attempt 10 (2026-11-20)
+
+**PASS**, exact source `b30de972ec409ab35bb7403673654af8a011d3a9`, built on efs1
+at `2026-11-20T20:07:16Z`. Exact archive build command:
+`make -j2 efsd efs-mgmt tests/faults/symlink-replay-client
+EFS_GIT_ID=b30de972e EFS_GIT_DESCRIBE=b30de972e
+EFS_GIT_BRANCH=codex/mac-soak-repair-20261120`. Only inode_rpc.c in the fault
+client enables EFS_FAULTS. Hashes:
+
+| Binary | SHA256 |
+| --- | --- |
+| efsd | `5298d45b0d32eae646e0c7620f0b7c07f1ac5e38c17d46e4b58475443dfda6f8` |
+| replay fault efs-fuse | `d82ae200cd004cb53976f19df7e0bc02e96ae1bd25126e4aadc6ba4ccc629dcf` |
+| efs-mgmt | `6b9024d9dee215b25b2f9427290a04d3a5be181c8dd4b2023edf215ec7ecf45b` |
+
+Fresh `mac-validation-20261120-10`: same three VMs, TCP, two Raft groups with
+voters0x7, private2GiB/member stores, buffered I/O, four mounts, no background
+workload. All fixed guards, leases, memory caps and finite lifetimes from
+attempt09 remained unchanged. Reproduce using its preparation/controller
+commands with a new identity, `probe: symlink-replay`, and the replay fault
+binary staged as efs-fuse. Require the probe verdict and hook stages, not just
+controller exit0.
+
+**1/1 committed symlink recovered** from a lost successful reply followed by
+an injected BUSY replay response. Hook stages0/1/2 all asserted the same full
+CREATE body (including target), operation sequence1 and inode4097. Peer
+readlink returned the complete target. **1/1 fresh-identity create returned
+EEXIST17**, retaining the same inode and target. **1/1 hardlink remained readable
+after unlinking the original name**. The probe then deleted its private alias.
+These are exact injected fault controls, not reproduction of the original
+four natural EIO events. No forced cross-group placement was recorded.
+
+All3nodes,4clients and probe exited0. Normal unmount and root-level process/
+mount absence were verified on all VMs. Stores/logs, copied fixture binaries
+and staging binary copies were pruned. Final data free space13.60/16.87/20.29GB.
+Compact receipts and the three bounded hook lines are preserved at
+`/Users/mike/Documents/Codex/efs-soak-validation-20261120-10`; remote receipt/
+harness roots `/data1/efs/evidence/mac-validation-20261120-10` contain no stores,
+logs or copied binaries. Common investigation builds remain only while repair
+is open. No original results were changed; no continuous run was launched.
+
+Remaining gates: forced cross-group orchestration, broader functional/workload
+coverage and live continuous lifecycle qualification. Original unreproduced
+failures and timeout causes remain OPEN; this scoped pass does not label them
+fixed.
