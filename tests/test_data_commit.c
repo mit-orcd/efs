@@ -314,7 +314,7 @@ static void test_history_table(void)
         struct efs_put_ticket t; uint64_t seq[3] = {0}, ep[3] = {0}, ack[3] = {0};
         memset(&t, 0, sizeof(t)); ino++;
         t.ino = ino; t.inode_gen = 5; t.object = ino * 1000;
-        int durable = 0, lost_n = 0;
+        int durable = 0, lost_n = 0, unacked = (st[0] == 'U') + (st[1] == 'U') + (st[2] == 'U');
         for (int i = 0; i < 3; i++) {
             t.nodes[i] = (efs_node_id_t)(i + 1);
             epochs[i + 1] = (st[i] == 'C' || st[i] == 'N') ? 300 : 500;
@@ -337,19 +337,24 @@ static void test_history_table(void)
             }
         }
         reset();
+        /* K125: with fewer than two durable a never-acknowledged slot's mark still stands. */
+        mark_rc = durable < 2 ? EFS_ERR_STALE : EFS_OK;
         int rc = efs_client_data_commit(ino);
         if (durable >= 3 || durable == 2) {
             assert(rc == EFS_OK && live() == before - 1);
             assert(marks == (lost_n == 1 ? 1 : 0));
         } else {
-            assert(rc == EFS_ERR_IO && !marks && live() == before);
+            /* One durable, one open and one never-acknowledged slot asks the
+             * server whether that slot was rebuilt (K125); STALE keeps EIO. */
+            assert(rc == EFS_ERR_IO && marks == (durable == 1 && unacked == 1) && live() == before);
             /* Retire it (the object is gone) so the table does not fill. */
             object_rc = EFS_OK; object_live = 0; reset();
-            assert(efs_client_data_commit(ino) == EFS_OK && live() == before - 1 && !marks);
+            assert(efs_client_data_commit(ino) == EFS_OK && live() == before - 1 && marks == (durable == 1 && unacked == 1));
             object_rc = EFS_ERR_NET; object_live = 1;
         }
         heal();
     }
+    mark_rc = EFS_OK;
     /* A reply whose length is not header plus its entries (truncated or
      * padded) is no proof: a covered fragment on that node stays unproven and
      * is marked, the other two being durable. */
@@ -480,10 +485,38 @@ int main(int argc, char **argv)
     /* One member down at the write and a second before fsync: one durable
      * fragment is no proof. */
     assert(put(16, 0, 1, 2, 3, 3) == EFS_OK);
-    fail_net[2] = 1;
-    reset(); assert(efs_client_data_commit(16) == EFS_ERR_IO && !marks && !commits[3]);
-    heal();
+    fail_net[2] = 1; mark_rc = EFS_ERR_STALE; /* the leader has not rebuilt node 3's slot */
+    reset(); assert(efs_client_data_commit(16) == EFS_ERR_IO && marks == 1 && mark_fi == 1 && !commits[3]);
+    mark_rc = EFS_OK; heal();
     reset(); assert(efs_client_data_commit(16) == EFS_OK && !live());
+    /* K125: the same stripe once the leader rebuilt node 3's slot: the server
+     * accepts the mark of the open slot, so two fragments are durable and fsync
+     * succeeds while node 2 is still away. STALE (not rebuilt) keeps EIO, the
+     * record stays and a later fsync proves it. */
+    assert(put(1601, 0, 1, 2, 3, 3) == EFS_OK);
+    down[2] = 1; mark_rc = EFS_ERR_STALE;
+    reset(); assert(efs_client_data_commit(1601) == EFS_ERR_IO && marks == 1 && live() == 1);
+    mark_rc = EFS_OK;
+    reset(); assert(efs_client_data_commit(1601) == EFS_OK && marks == 1 && mark_ino == 1601 &&
+                    mark_fi == 1 && mark_node == 2 && !live());
+    heal();
+    /* K111: the other fragment was acknowledged by a member that restarted
+     * (L, no barrier covers it). The rebuilt never-acknowledged slot proves it
+     * the same way; without the rebuild it stays EIO. */
+    assert(put(1602, 0, 1, 2, 3, 3) == EFS_OK);
+    epochs[2] = 777; mark_rc = EFS_ERR_STALE;
+    reset(); assert(efs_client_data_commit(1602) == EFS_ERR_IO && marks == 1 && live() == 1);
+    mark_rc = EFS_OK;
+    reset(); assert(efs_client_data_commit(1602) == EFS_OK && mark_fi == 1 && !live());
+    epochs[2] = 101; heal();
+    /* A mark that cannot be asked proves nothing and the absence check still
+     * retires a superseded object. */
+    assert(put(1603, 0, 1, 2, 3, 3) == EFS_OK);
+    down[2] = 1; mark_rc = EFS_ERR_NOT_FOUND;
+    reset(); assert(efs_client_data_commit(1603) == EFS_ERR_IO && live() == 1);
+    object_rc = EFS_OK; object_live = 0;
+    reset(); assert(efs_client_data_commit(1603) == EFS_OK && !live());
+    object_rc = EFS_ERR_NET; object_live = 1; mark_rc = EFS_OK; heal();
     /* Incarnation mismatch: node 3 restarted with a new verifier before its
      * fragment was committed. Not needed: marked, success. Two such members
      * hold needed fragments: EIO for good (never resent, never forgotten). */
@@ -630,9 +663,9 @@ int main(int argc, char **argv)
     assert(efs_client_data_commit(41) == EFS_OK);
     for (uint32_t ci = 0; ci < STRIPE_CAP - lost; ci++)
         assert(put(42, ci, 1, 2, 3, 3) == EFS_OK);
-    down[2] = 1;
+    down[2] = 1; mark_rc = EFS_ERR_STALE; /* K125: the never-acknowledged slots were not rebuilt */
     assert(put(43, 0, 1, 2, 3, 7) == EFS_ERR_BUSY && live() == (int)STRIPE_CAP);
-    heal();
+    mark_rc = EFS_OK; heal();
     assert(put(43, 0, 1, 2, 3, 7) == EFS_OK && live() == lost + 1);
     assert(efs_client_data_commit(43) == EFS_OK && live() == lost);
     test_history_table();

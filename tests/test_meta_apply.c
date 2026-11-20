@@ -6029,6 +6029,16 @@ static void test_degraded_mark_after_publish(void)
               EFS_OK && !added, "already published degraded");
     CHECK(efs_meta_apply_degraded_mark(kv, ino, r.generation, 0xE5, 0, 0, 1, &added) ==
               EFS_ERR_STALE, "a second missing fragment refused");
+    /* K125: the client reads the leader's rebuild from this verdict. Once the
+     * clear of fragment 1's mark (rebuilt) applied, the mark of another
+     * fragment goes through, so a stripe resting on the rebuilt fragment and
+     * one more is provable; before it the same request is STALE (above). */
+    struct efs_meta_degraded e5;
+    dg_from(kv, ino, 0xE5, 2, 5, &e5);
+    CHECK(efs_meta_apply_degraded_clear(kv, &e5, 1, &out) == EFS_OK &&
+              out == EFS_META_DEGRADED_CLEARED && dg_scan(kv, anch).n == 0, "rebuilt E5");
+    CHECK(efs_meta_apply_degraded_mark(kv, ino, r.generation, 0xE5, 0, 0, 1, &added) ==
+              EFS_OK && added == 1, "another fragment after the rebuild");
     CHECK(dg_scan(kv, anch).n == 1 && efs_meta_degraded_count_peek(anch) == 1, "one mark");
     CHECK(efs_meta_apply_check(kv) == EFS_OK, "check");
     efs_kv_mem_free(kv);
