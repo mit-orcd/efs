@@ -58,6 +58,7 @@ def main():
     ap.add_argument('--work', type=Path, required=True, help='fresh owned /tmp/efs-U1-* tree')
     ap.add_argument('--out', type=Path, required=True, help='fresh external evidence directory')
     ap.add_argument('--build-root', type=Path, default=ROOT, help='exact built product tree (also selects baseline binaries)')
+    ap.add_argument('--source-id', help='commit of a git-archive build tree that has no .git (recorded, not checked)')
     ap.add_argument('--zero', action='store_true')
     ap.add_argument('--restart', action='store_true')
     a = ap.parse_args()
@@ -73,9 +74,12 @@ def main():
         ap.error('--out must be external to Git and the fixture')
     work.mkdir(exist_ok=False)
     out.mkdir(parents=True, exist_ok=False)
-    identity = {'source': subprocess.check_output(['git', '-C', str(build), 'rev-parse', 'HEAD'], text=True).strip(),
-                'build_root': str(build), 'fixture_root': str(ROOT),
-                'status': subprocess.check_output(['git', '-C', str(build), 'status', '--porcelain'], text=True),
+    if a.source_id:
+        source, status = a.source_id, 'git-archive tree, no .git'
+    else:
+        source = subprocess.check_output(['git', '-C', str(build), 'rev-parse', 'HEAD'], text=True).strip()
+        status = subprocess.check_output(['git', '-C', str(build), 'status', '--porcelain'], text=True)
+    identity = {'source': source, 'build_root': str(build), 'fixture_root': str(ROOT), 'status': status,
                 'argv': sys.argv, 'work': str(work), 'zero': a.zero, 'restart': a.restart,
                 'binaries': {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in (k.EFSD, k.FUSE, k.MGMT)},
                 'write_sha256': hashlib.sha256((build / 'src/client/write.c').read_bytes()).hexdigest(),
