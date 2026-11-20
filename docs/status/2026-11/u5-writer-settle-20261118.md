@@ -1,5 +1,7 @@
 # U5: append-failover writer lifetime and settled final fsync
 
+Finish and merge onto wave 105: [u5-k110-finish-20261119.md](u5-k110-finish-20261119.md).
+
 Purpose: K110's settled combined-2k harness, tests/docs only. Initial local regression
 PASS; November 19 Linux qualification is recorded below (supersedes the earlier
 AMD-only NOTRUN). No K110/K129 policy,
