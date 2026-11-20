@@ -557,11 +557,14 @@
     "scripts/server_processes.py": 17,
     "scripts/soak.py": 49,
     "scripts/soak/collect_profile.py": 1,
+    "scripts/soak/distributed_profile.py": 8,
     "scripts/soak/lease_writer.py": 2,
     "scripts/soak/measure_mtime.py": 3,
     "scripts/soak/monitor.py": 4,
+    "scripts/soak/prepare_distributed_profile.py": 2,
     "scripts/soak/prepare_xattr_baseline_control.py": 1,
     "scripts/soak/probe_posix.py": 3,
+    "scripts/soak/profile_coverage.py": 0,
     "scripts/soak/retry_tracker.py": 4,
     "scripts/soak/service.py": 4,
     "scripts/soak/snapshot_ring.py": 4,
@@ -1790,7 +1793,7 @@
   },
   "extraction_warnings": [
     "warning: 1 file(s) had syntax errors and may be partially extracted: include/efs/protocol.h (error region at line 383, 903 symbol(s) extracted)",
-    "warning: 84 code file(s) yielded no symbols (0.27 MB) \u2014 a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+79 more)"
+    "warning: 85 code file(s) yielded no symbols (0.27 MB) \u2014 a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+80 more)"
   ],
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
@@ -2397,12 +2400,15 @@
     "scripts/server.sh": "43afd49312e5d8a75d75fc5bcf4ea6a2c1b132a8df8d8817944dd8b63f5cf42f",
     "scripts/server_processes.py": "5055d053955bc70aa9cebec6d2de180e6e4068663e22e26933cd3232041263c0",
     "scripts/soak.py": "c768d1d7b10b78267b28912e10cca45a1f58c800a5c6185c144909f0d32b683c",
-    "scripts/soak/collect_profile.py": "e5ce3187438c147c423097ae7ee4106499e4f0716ed686de7834729e13d9e826",
+    "scripts/soak/collect_profile.py": "10a76224698a542f35d6bfdab436278bfab4abf50a7f74ab66f73be2699175d0",
+    "scripts/soak/distributed_profile.py": "f938c15ced476bd99fd1dcfe723094b0b7507dfa6a0f9dc3045c7e431b999202",
     "scripts/soak/lease_writer.py": "0511b61a3b587b0a5b0eabd9dd400689c63ecfe659bc1ae425b0bd1ab5fde10b",
     "scripts/soak/measure_mtime.py": "24f781e117242547a587c1d4c7cc4e4233b89f1c84b5cba1514215a87d060527",
     "scripts/soak/monitor.py": "26ae34256072a2e041fd8b9951b95656b7d296ed8fa7d8feee0700bb068df524",
+    "scripts/soak/prepare_distributed_profile.py": "131d2ee237db4b3af24c930c4bcc49e2a1fa59b38b7998fbf3b0ad1957207013",
     "scripts/soak/prepare_xattr_baseline_control.py": "d2bdee67c47c56084bfd44c47413aace19ca28b1b30f6267b8f0ed6c77f50cb5",
     "scripts/soak/probe_posix.py": "837523fb18c113f97a8716bc0a6821ca5afdbc74d3a3878ffdd4b7a4cf67231c",
+    "scripts/soak/profile_coverage.py": "660219320932f9983a8fb16aec2fc5c8ce5a93470ab05a74b49eb75a126395cc",
     "scripts/soak/retry_tracker.py": "ac139d03df00470d7e1f86059496dc2985f7e96e66fffc7b885488b67064d6f9",
     "scripts/soak/service.py": "08d713b206c64c0bb29c47fb27e3706f41657ff4c4bf0fd365f229fdbca632b7",
     "scripts/soak/snapshot_ring.py": "3bc20bfd3ba9992185dc2808a76106e64babdbeec5f8d9a86488d9a6570de9e6",
@@ -3650,10 +3656,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2365
+    "calls": 2377
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "ec8065a9094b8c0b237e9ea8c0059cce9a052175"
+  "source_commit": "e581f048c063d8002c06596df20733ba578edcbc"
 }

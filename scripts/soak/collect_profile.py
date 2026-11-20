@@ -8,7 +8,7 @@ from pathlib import Path
 import json,re,statistics,time
 r=Path(ROOT);out={'time':time.time(),'scope':'retained bounded log window','logs':{}}
 for name in ('client-a','client-b','node'):
- rows=[];last=None;files=[]
+ rows=[];last=None;files=[];phases=[]
  for p in (r/(name+'.previous.log'),r/(name+'.log')):
   if not p.exists():continue
   files.append({'name':p.name,'bytes':p.stat().st_size})
@@ -16,8 +16,10 @@ for name in ('client-a','client-b','node'):
    for line in f:
     if 'CLOSE-PROF ' in line or 'report-split ' in line:rows.append({k:int(v) for k,v in re.findall(r'(\w+)=(\d+)',line)})
     if 'RPC-PROF ' in line:last=line[-1800:].strip()
+    if 'write-phase-prof ' in line:
+     phases.append(line[-2400:].strip());phases=phases[-16:]
  keys=('pack_ms','push_ms','finish_ms') if name=='node' else ('total_ms','wb_ms','append_lock_ms','put_ms','report_ms')
- out['logs'][name]={'files':files,'samples':len(rows),'ms':{k:{'sum':sum(x.get(k,0) for x in rows),'median':statistics.median([x.get(k,0) for x in rows]) if rows else 0,'max':max([x.get(k,0) for x in rows],default=0)} for k in keys},'rpc_last':last}
+ out['logs'][name]={'files':files,'samples':len(rows),'ms':{k:{'sum':sum(x.get(k,0) for x in rows),'median':statistics.median([x.get(k,0) for x in rows]) if rows else 0,'max':max([x.get(k,0) for x in rows],default=0)} for k in keys},'rpc_last':last,'write_phase_last16':phases}
 print(json.dumps(out))
 '''
 out={}
