@@ -9,7 +9,10 @@ import os, shlex, subprocess, sys, tempfile
 root=Path(__file__).resolve().parents[1]
 s=(Path(sys.argv[1]) if len(sys.argv)>1 else root/'src/client/write.c').read_text()
 def fn(name):
- a=s.index('static ',s.rfind('\n',0,s.index(name+'(')))
+ import re
+ m=re.search(r'^static [^\n;]*\b'+name+r'\([^;]*?\)\n\{',s,re.M)  # the definition, not an earlier mention
+ assert m,name
+ a=m.start()
  b=s.index('\n}',a)+2
  return s[a:b]
 code=r'''

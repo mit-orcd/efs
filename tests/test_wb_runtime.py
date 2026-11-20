@@ -13,7 +13,7 @@ def function(text,name):
 registry=w[w.index('#define WB_ERROR_BUCKETS'):w.index('static void dcache_cycle_sent(const struct efs_chunk_rec *r, uint64_t seq);')]
 # Geometry seams are unrelated to the D27 registry. They now delegate to
 # client_internal.h and must not be copied into this minimal registry TU.
-for name in ('data_chunk_size', 'data_frag_size', 'frag_ptrs'):
+for name in ('data_chunk_size',):
     registry = registry.replace(function(w, name), '')
 entry=w[w.index('struct dcache_ent {'):w.index('\n};',w.index('struct dcache_ent {'))+3]
 handles=csrc.hblock('efs_fuse','struct efs_file_handle {','\n};\n')+f[f.index('#define EFS_FILE_FH_TAG'):csrc.upto(f,'int virt_kind(')]
@@ -136,6 +136,12 @@ int main(void) {
     assert(!wb_error_record_add(42));
     assert(!g_wb_errors[42%WB_ERROR_BUCKETS]);
     allocation_failure=0;
+    /* U1: a refused cache patch reaches every open description once */
+    assert(!efs_file_open(&d1,42)&&!efs_file_open(&d2,42));
+    wb_error_record_lost(42);
+    assert(efs_file_sync_error(&d1,42,0,EFS_OK)!=EFS_OK&&efs_file_sync_error(&d2,42,0,EFS_OK)!=EFS_OK);
+    assert(efs_file_sync_error(&d1,42,0,EFS_OK)==EFS_OK);
+    efs_file_close(&d1);efs_file_close(&d2);
     puts("D27 runtime: sent snapshots, contention, mutations, sticky descriptions and partial recovery PASS");
 }
 '''

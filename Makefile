@@ -350,6 +350,8 @@ test-create-errors: $(LIB) tests/faults/efsd
 	python3 tests/test_apply_unsupported.py
 
 test-fold-observation:
+	python3 tests/test_u1_owned_write.py
+	python3 tests/test_u1_refusal_error.py
 	python3 tests/test_fold_observation.py
 	python3 tests/test_load_merge_race.py
 	python3 tests/test_partial_uncond.py

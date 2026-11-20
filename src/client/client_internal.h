@@ -647,7 +647,6 @@ int efs_dcache_drain_pending(void);
 int efs_dcache_flush_pressure_ino(efs_ino_t ino);
 int efs_dcache_flush_ino(efs_ino_t ino);
 void efs_dcache_reclaim_stop(void);
-void efs_dcache_drop(efs_ino_t ino, uint32_t ci);
 /* Drop a cached chunk only if it is not dirty (peer layout change). */
 void efs_dcache_drop_if_clean(efs_ino_t ino, uint32_t ci);
 /* Patch a cached chunk, loading it (rdcache / servers / zeros) on miss.

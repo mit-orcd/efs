@@ -49,7 +49,10 @@ static void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s) { (void)s;e->on
 static void dcache_set_dirty(struct dcache_ent *e,uint32_t s) { (void)s;e->dirty=e->on_dirty=1; }
 static void dcache_note_dirty_bytes(int64_t n) { dirty_bytes+=n; }
 static void dcache_pin_add(struct dcache_ent *e) { e->pin_held=1; }
-static void dcache_pin_release(struct dcache_ent *e) { e->pin_held=0; }
+static __attribute__((unused)) void dcache_pin_release(struct dcache_ent *e) { e->pin_held=0; }
+static void dcache_snapshot_done(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci; }
+static void dcache_snapshot_done_locked(struct dcache_ent *e) { (void)e; }
+static int dcache_snapshot_committed_after(efs_ino_t ino,uint32_t ci,uint64_t seq) { (void)ino;(void)ci;(void)seq;return 0; }
 static void put_win_open(efs_ino_t ino) { (void)ino;windows++; }
 static void put_win_close(efs_ino_t ino) { (void)ino;windows--; }
 static int dcache_retire_gone(efs_ino_t ino,uint32_t ci,int rc) { (void)ino;(void)ci;(void)rc;return 0; }
