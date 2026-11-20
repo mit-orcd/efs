@@ -93,3 +93,5 @@ Loaded deep-directory diagnostic01 is CLOSED/PRUNED:198/198 background transacti
 Initial-write None failures remain OPEN; failure-only entry/report/buffer admission attribution is prepared for the next validated build, not deployed. See repair evidence above.
 
 Continuous qualification02 (fdafd8248) remains active: first full coverage214PASS6FAIL3SKIP/223;10-minute transactions956PASS5FAIL/961. Many-file timeout independently reproduced; write buffer deadline failure includes one failed exact retry. Dedicated fix chats active; see repair evidence.
+
+Write-pressure contention candidate4f7bef20e reviewed and integrated as289e247c6; targeted admission/background/cohort/budget and contention regressions PASS. Linux exact build and loaded natural-failure attribution remain OPEN. [Evidence](../../results/soak/write-pressure-contention-20261120.md). Many-file phase diagnostic integrated as651d71bef; attribution-only private run pending, unchanged frozen continuous workload.
