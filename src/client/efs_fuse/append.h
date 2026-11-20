@@ -35,6 +35,9 @@
 
 pthread_mutex_t *append_mu(efs_ino_t ino);
 int efs_append_flush_report(struct fuse_file_info *fi, efs_ino_t ino);
+/* Positive result: stripe busy, no PUT/REPORT attempted. Pressure callers
+ * may select another inode within their existing bounded walk. */
+enum { FUSE_PRESSURE_CONTENDED = 1 };
 int fuse_pressure_flush(efs_ino_t ino);
 int fuse_pressure_kick(void);
 void fuse_pressure_stop(void);

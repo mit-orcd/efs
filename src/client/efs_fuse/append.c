@@ -138,10 +138,19 @@ int fuse_pressure_flush(efs_ino_t ino)
         deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
     pthread_mutex_t *amu = append_mu(ino);
-    int rc = wb_lock_budget(amu);
-    if (rc == EFS_OK) {
-        rc = pressure_flush_locked(ino);
-        pthread_mutex_unlock(amu);
+    /* Reclaim may choose another inode. Never spend the write's entire
+     * budget waiting behind a close/append (or another pressure drainer).
+     * A skipped stripe owns no new bytes and is not a successful flush. */
+    int rc = EFS_ERR_BUSY;
+    if (!efs_client_rpc_past_deadline()) {
+        int locked = pthread_mutex_trylock(amu);
+        if (!locked) {
+            rc = efs_client_rpc_past_deadline() ? EFS_ERR_BUSY :
+                 pressure_flush_locked(ino);
+            pthread_mutex_unlock(amu);
+        } else {
+            rc = locked == EBUSY ? FUSE_PRESSURE_CONTENDED : EFS_ERR_IO;
+        }
     }
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
@@ -189,6 +198,8 @@ static void *fuse_pressure_main(void *unused)
             efs_buf_drain_enter();
             int rc = fuse_pressure_flush(ino);
             efs_buf_drain_leave();
+            if (rc == FUSE_PRESSURE_CONTENDED)
+                continue;
             if (rc != EFS_OK) {
                 /* No success acknowledgement or retirement on failure. The
                  * existing drain retains data and uncertain REPORT ownership;

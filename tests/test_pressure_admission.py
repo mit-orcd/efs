@@ -13,6 +13,7 @@ code=r'''
 #include <assert.h>
 #include <unistd.h>
 #define EFS_OK 0
+#define FUSE_PRESSURE_CONTENDED 1
 #define EFS_ERR_BUSY -13
 #define EFS_ERR_NOMEM -4
 #define EFS_ERR_QUOTA -5

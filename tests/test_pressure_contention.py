@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Production admission and pressure lock: skip a held stripe, preserve errors.
+
+The mutex and wb_lock_budget are real production code. A deterministic clock
+makes the baseline consume its inherited deadline while the first stripe is
+held; the second inode has reclaimable bytes. Storage/credit are adapters,
+not a claim of reproducing the live soak's natural cause.
+PRESSURE_CONTENTION_SOURCE selects concatenated baseline FUSE source.
+"""
+from pathlib import Path
+import os, re, shlex, subprocess, tempfile
+import csrc
+s = csrc.module('efs_fuse', 'PRESSURE_CONTENTION_SOURCE')
+def fn(name):
+    m = re.search(r'^(?:static )?int '+name+r'\([^;]+?\)\n\{', s, re.M)
+    assert m, name
+    return s[m.start():s.index('\n}', m.end())+2]
+code = r'''
+#include <stdint.h>
+#include <stddef.h>
+#include <pthread.h>
+#include <errno.h>
+#include <stdio.h>
+#include <assert.h>
+#define EFS_OK 0
+#define EFS_ERR_BUSY -13
+#define EFS_ERR_IO -1
+#define EFS_ERR_NOMEM -4
+#define EFS_ERR_QUOTA -5
+#define EFS_CHUNK_SIZE 131072
+#define EFS_DCACHE_ENTRY_BUDGET 1024
+#define FUSE_PRESSURE_CONTENDED 1
+typedef uint64_t efs_ino_t;
+static pthread_mutex_t first=PTHREAD_MUTEX_INITIALIZER, second=PTHREAD_MUTEX_INITIALIZER;
+static uint64_t now, deadline;
+static int credit, available, flushes, selected, waits, depth, result, owned;
+static uint64_t stats_now_ms(void){return now;}
+static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
+static int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
+static int usleep(unsigned us){now+=(us+999)/1000;waits++;return 0;}
+static pthread_mutex_t *append_mu(efs_ino_t ino){assert(ino==42||ino==43);return ino==42?&first:&second;}
+static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
+static int efs_buf_reserve_request(uint64_t b,uint64_t m){assert(b&&m&&!credit);if(!available)return EFS_ERR_BUSY;credit=1;return 0;}
+static void efs_buf_unreserve(void){assert(credit);credit=0;}
+static int efs_buf_should_drain(void){return !available;}
+static int fuse_pressure_kick(void){return 1;}
+static void efs_buf_budget_stats(uint64_t*a,uint64_t*b,uint64_t*c,uint64_t*d){*a=*b=*c=*d=0;}
+static void efs_buf_metadata_stats(uint64_t*a,uint64_t*b,uint64_t*c){*a=*b=*c=0;}
+static void efs_rdcache_trim(void){}
+static void efs_dcache_trim_metadata(void){}
+static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){selected++;return after<42?42:after<43?43:0;}
+static void efs_buf_drain_enter(void){assert(!depth);depth++;}
+static void efs_buf_drain_leave(void){assert(depth==1);depth--;}
+static int pressure_flush_locked(efs_ino_t ino){
+ assert(ino==43 && depth==1);flushes++;
+ if(!result){available=1;owned=0;}return result;
+}
+''' + fn('wb_lock_budget').replace('int wb_lock_budget(', 'int __attribute__((unused)) wb_lock_budget(') + fn('fuse_pressure_flush') + fn('fuse_write_admit') + r'''
+static void reset(void){now=1;deadline=40;credit=available=flushes=selected=waits=depth=result=0;owned=1;}
+int main(void){
+ pthread_mutex_lock(&first);
+ reset();int rc=fuse_write_admit(262144);
+ printf("held-first available-second: rc=%d flushes=%d waits=%d now=%llu credit=%d\n",rc,flushes,waits,(unsigned long long)now,credit);fflush(stdout);
+ assert(!rc && credit && flushes==1 && !waits && now==1 && deadline==40 && !owned && !depth);
+ efs_buf_unreserve();
+ /* A real selected-inode refusal must not be relabelled contention. */
+ const int errors[]={EFS_ERR_BUSY,EFS_ERR_IO,EFS_ERR_QUOTA,EFS_ERR_NOMEM};
+ const int expected[]={-EAGAIN,-EIO,-ENOSPC,-ENOMEM};
+ for(unsigned i=0;i<4;i++){
+  reset();result=errors[i];assert(fuse_write_admit(4)==expected[i]);
+  assert(flushes==1 && owned && !credit && !depth && deadline==40);
+ }
+ pthread_mutex_lock(&second);
+ reset();assert(fuse_write_admit(4)==-EAGAIN);
+ assert(!flushes && !credit && owned && !depth && now==deadline && selected<=24);
+ pthread_mutex_unlock(&second);pthread_mutex_unlock(&first);
+ reset();now=deadline;assert(fuse_write_admit(4)==-EAGAIN && !selected && !credit);
+ puts("pressure contention: alternative reclaim, all-held bounded refusal, expired deadline, real errors and credit ownership PASS");
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-pressure-contention-') as d:
+    p=Path(d)/'t.c';p.write_text(code)
+    subprocess.run(shlex.split(os.environ.get('CC','cc'))+shlex.split(os.environ.get('EXTRA_CFLAGS',''))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread',str(p),'-o',str(p.with_suffix(''))],check=True)
+    subprocess.run([str(p.with_suffix(''))],check=True,timeout=15)

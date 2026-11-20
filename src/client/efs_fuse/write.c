@@ -108,6 +108,8 @@ static int fuse_write_admit(size_t size)
         efs_buf_drain_enter();
         rc = fuse_pressure_flush(ino);
         efs_buf_drain_leave();
+        if (rc == FUSE_PRESSURE_CONTENDED)
+            continue; /* Still bounded by sixteen selections and the deadline. */
         if (rc != EFS_OK)
             return rc == EFS_ERR_QUOTA ? -ENOSPC :
                    rc == EFS_ERR_NOMEM ? -ENOMEM :

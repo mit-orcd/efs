@@ -787,3 +787,4 @@ python3 tests/test_soak_fixture_archive.py	30	1	fast suite, 30 s ceiling	test	ha
 python3 tests/test_soak_symlink_probe.py	30	1	fast suite, 30 s ceiling	test	harness	Symlink probe refuses expired leases and distinguishes known failures from harness errors
 python3 tests/test_symlink_read_rpc.py	30	1	fast suite, 30 s ceiling	test	server/raft_host,client	Metadata symlink read authority, forwarding and client bounds
 python3 tests/test_mkdir_admission_apply.py	60	1	fast suite, 60 s ceiling	test	server/raft_host.session,server/raft_host	MKDIR co-commit authority, real namespace receipts and cold atomic rollback
+python3 tests/test_pressure_contention.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append	Held pressure stripe does not starve alternative reclaim; deadlines and real errors remain honest
