@@ -490,6 +490,8 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
                 (unsigned long long)ino, (unsigned long long)seq,
                 (unsigned long long)start, (unsigned long long)ns,
                 (unsigned long long)len);
+    /* K143: the file is ours from here (the reservation is held, even if the extent is refused below). */
+    efs_open_append_burst_begin(ino, stats_now_ms());
     uint32_t reserve_cs = g_client.export.chunk_size ? g_client.export.chunk_size : EFS_CHUNK_SIZE;
     if (efs_write_extent_valid(off, len, reserve_cs) != EFS_OK) {
         pthread_mutex_unlock(append_mu(ino));return -EFBIG;

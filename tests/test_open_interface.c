@@ -732,12 +732,23 @@ static void test_append_burst(void)
     assert(!efs_open_append_burst_note(42, 5000)); /* publication running */
     efs_open_append_burst_published(42, EFS_OK, 5300);
     assert(efs_open_append_handoff(42, &publishing) == 5400 && !publishing);
-    assert(!efs_open_append_burst_note(42, 5350) && !efs_open_append_burst_note(42, 6299));
-    assert(efs_open_append_burst_note(42, 6300) == 1); /* one second since 5300 */
+    assert(!efs_open_append_burst_note(42, 5350));
+    efs_open_append_burst_begin(42, 5350); /* K143: the age runs from the first reserve of the burst */
+    assert(!efs_open_append_burst_note(42, 6349));
+    assert(efs_open_append_burst_note(42, 6350) == 1); /* one second since 5350 */
     efs_open_append_burst_published(42, EFS_ERR_BUSY, 6400);
     assert(efs_open_append_handoff(42, &publishing) == 5400 && !publishing);
     assert(efs_open_append_burst_note(42, 6401) == 1); /* a failed drain publishes again */
     efs_open_append_burst_published(42, EFS_OK, 6500);
+    /* K143: a write queued behind other mounts for the file does not spend its
+     * turn waiting: the clock starts when the reserve succeeds (9000), not at
+     * the publication (6500) or the write (7000). */
+    assert(!efs_open_append_burst_note(42, 7000));
+    efs_open_append_burst_begin(42, 9000);
+    efs_open_append_burst_begin(42, 9400); /* a later reserve of the same burst does not restart it */
+    assert(!efs_open_append_burst_note(42, 9500) && !efs_open_append_burst_note(42, 9999));
+    assert(efs_open_append_burst_note(42, 10000) == 1);
+    efs_open_append_burst_published(42, EFS_OK, 10100);
     assert(last_close(42) && release_pending(42) == EFS_OK && !efs_client_ino_is_open(42));
 }
 
@@ -781,7 +792,9 @@ static void test_append_idle(void)
     /* An active writer is not idle: its burst is 1.1 s old (the write path
      * publishes at 1 s) but its last write is 150 ms old. */
     assert(efs_open_acquire_fileid(44, 99) == EFS_OK);
-    assert(!efs_open_append_burst_note(44, 20000) && !efs_open_append_burst_note(44, 20950));
+    assert(!efs_open_append_burst_note(44, 20000));
+    efs_open_append_burst_begin(44, 20000);
+    assert(!efs_open_append_burst_note(44, 20950));
     assert(!efs_open_append_idle_take(21100, 6, &ino));
     assert(efs_open_append_idle_take(21950, 6, &ino) && ino == 44);
     assert(efs_open_append_burst_note(44, 21951) == 1); /* a write after the pass's clock: the write path publishes (age 1.95 s) */

@@ -69,11 +69,15 @@
  *       a publication is running.
  *   efs_open_append_burst_note(ino, now)   count one append write on
  *       the row: 1 when this write must publish first (32 writes or one
- *       second of unpublished ownership; the row is marked publishing and
- *       its burst restarted), 0 otherwise, also when a publication is
- *       already running or the inode has no row.
+ *       second since efs_open_append_burst_begin; the row is marked
+ *       publishing and its burst emptied), 0 otherwise, also when a
+ *       publication is already running or the inode has no row.
+ *   efs_open_append_burst_begin(ino, now)   K143: the first successful
+ *       reserve of a burst starts its age clock, so time spent queued for
+ *       the file is not charged to the turn.
  *   efs_open_append_burst_published(ino, rc, done_ms)   end that
- *       publication: on EFS_OK the burst age restarts at done_ms and a
+ *       publication: on EFS_OK the age clock is cleared (the next reserve
+ *       starts it) and a
  *       100 ms handoff window opens for a competing client; on failure
  *       the burst is left full so the next write publishes again.
  *   efs_open_append_write_begin(ino) / efs_open_append_write_end(ino, now)
@@ -113,6 +117,7 @@ int efs_open_close_unadmitted(efs_ino_t ino);
 unsigned efs_open_retained(void);
 uint64_t efs_open_append_handoff(efs_ino_t ino, int *publishing);
 int efs_open_append_burst_note(efs_ino_t ino, uint64_t now);
+void efs_open_append_burst_begin(efs_ino_t ino, uint64_t now);
 void efs_open_append_burst_published(efs_ino_t ino, int rc, uint64_t done_ms);
 void efs_open_append_write_begin(efs_ino_t ino);
 void efs_open_append_write_end(efs_ino_t ino, uint64_t now);
