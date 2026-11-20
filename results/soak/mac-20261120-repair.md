@@ -370,3 +370,21 @@ by an explicit test executable; these tests contact no EFS fixture.
 `test_soak_snapshot_ring.py` and test-catalog checks also **PASS**.
 No production monitor or fixture was changed. Controller integration and
 the unresolved product fixes remain pending.
+
+
+### Continuous pre-closure gate (not deployed)
+
+On base `bee7f1730`, added `scripts/soak/closure_gate.py`. It validates the
+continuous source/root, serializes invocations, latches monitor stop and
+requests client drains. READY requires a matching completion receipt, finite
+expiry bound reached, successful drain requests and acquisition of the
+monitor lifetime lock. Receipt creation alone cannot prove monitor exit.
+READY does not mean workers drained or fixture closed; normal unmount, owned
+service termination, final collection and verified pruning remain controller
+work. No actual fixture was launched or changed.
+
+`python3 tests/test_soak_closure_gate.py`: **PASS 5 tests**, macOS, temporary
+local files and mocked remote actions, no EFS binaries or payloads. Covers
+expiry, repeated invocation, live monitor lock, drain failure, foreign/malformed
+receipts and unsafe root rejection before remote action. Temporary files are
+automatically removed. Live closure integration remains **NOTRUN**.
