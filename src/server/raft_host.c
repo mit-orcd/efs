@@ -6639,7 +6639,10 @@ static int pack_setattr_cmd(uint8_t *out, uint32_t *len, efs_ino_t ino,
                             uint64_t now, const struct efs_meta_setattr *sa,
                             const struct efs_opid *id)
 {
-    if (!sa || !id)
+    /* The apply decode refuses ack >= seq and a zero epoch as UNSUPPORTED,
+     * which marks the group incompatible for good: refuse before proposing. */
+    if (!sa || !id || !efs_opid_req_valid(&sa->request) || !id->session_epoch ||
+        sa->request.ack >= sa->request.id.seq)
         return EFS_ERR_INVAL;
     efs_meta_setattr_command_encode(out,ino,now,sa,id->client_uuid,id->session_epoch);
     *len = HOST_SETATTR_LEN;
@@ -17537,7 +17540,26 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
             }
             if(w->refs==UINT_MAX){pthread_mutex_unlock(&h->wait_mu);return EFS_ERR_BUSY;}
             w->refs++;
-            while (!w->done) pthread_cond_wait(&w->cv,&h->wait_mu);
+            /* Same liveness as the owner: wake every tick and leave when the
+             * host stops or loses the group (the client re-sends to the new
+             * leader); otherwise the owner's completion ends this wait. */
+            while (!w->done) {
+                struct timespec ts;
+                int gone;
+                clock_gettime(CLOCK_REALTIME, &ts);
+                ts.tv_nsec += HOST_LOCK_WAIT_MS * 1000000L;
+                if (ts.tv_nsec >= 1000000000L) {ts.tv_sec++;ts.tv_nsec -= 1000000000L;}
+                pthread_cond_timedwait(&w->cv,&h->wait_mu,&ts);
+                if (w->done) break;
+                pthread_mutex_unlock(&h->wait_mu);
+                gone=!__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !host_is_leader(h, ig);
+                pthread_mutex_lock(&h->wait_mu);
+                if (gone && !w->done) {
+                    lock_wait_put_locked(w);
+                    pthread_mutex_unlock(&h->wait_mu);
+                    return EFS_ERR_NOT_PRIMARY;
+                }
+            }
             rc=w->result;
             if(hint)*hint=w->hint;
             lock_wait_put_locked(w);
@@ -23345,6 +23367,10 @@ void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
     /* Every SETATTR names the mount session (K5). */
     if (!q || !efs_opid_req_valid(q) || !q->id.session_epoch) {
         set_inode_rc(out, EFS_ERR_UNREGISTERED, -1);
+        return;
+    }
+    if (q->ack >= q->id.seq) {
+        out->status = EFS_INODE_RPC_INVAL;
         return;
     }
     own = mask & (EFS_SETATTR_MODE | EFS_SETATTR_UID | EFS_SETATTR_GID);

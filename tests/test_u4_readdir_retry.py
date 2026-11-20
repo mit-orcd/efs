@@ -14,6 +14,7 @@ s = source.read_text(); a = s.index('int efs_client_rpc_readdir_cur('); b = s.in
 code = r'''
 #include "efs/protocol.h"
 #include "efs/kv_key.h"
+#include "efs/raft.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,7 +32,9 @@ static void efs_client_conn_release(efs_node_id_t n,struct efs_conn*c){assert(n=
 static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn*c){assert(n==(unsigned)c->id);assert(sends>hooks);hooks++;unpublished();}
 static int rpc_prof_enabled(void){return 0;} static unsigned long long rpc_prof_now_us(void){return 0;}
 static void rpc_prof_add(int t,unsigned long long a,unsigned long long b,unsigned long long c,unsigned long long d){(void)t;(void)a;(void)b;(void)c;(void)d;}
-static int rpc_writer_retry_pause(unsigned a){assert(a==(unsigned)pauses++);return 0;}
+static int rpc_writer_retry_pause(unsigned a){(void)a;pauses++;return 0;}
+static uint32_t raft_group_voters(uint8_t g,int n){(void)g;(void)n;return 7;}
+static struct {uint32_t node_count;} g_client={3};
 static int rpc_status_to_efs(uint8_t s){return s==EFS_INODE_RPC_BUSY?EFS_ERR_BUSY:EFS_ERR_IO;}
 void efs_readdir_trace(const char*w,uint32_t pe,uint64_t pa,uint32_t m,uint32_t as,const char*an,int rc,const struct efs_msg_inode_readdir_reply*r){(void)w;(void)pe;(void)pa;(void)m;(void)as;(void)an;(void)rc;(void)r;}
 int efs_conn_send_msg(struct efs_conn*c,uint8_t t,const void*p,uint32_t n){
@@ -64,9 +67,9 @@ int main(void){
   uint32_t n=2,src=3,done=77;char name[EFS_MAX_NAME]="middle";
   output=entries;out_n=&n;out_src=&src;out_done=&done;out_name=name;
   int rc=efs_client_rpc_readdir_cur(1,42,entries,&n,&src,name,&done);
-  if(scenario==0||scenario==2){assert(rc==EFS_OK&&sends==2&&drops==1&&releases==1&&pauses==1);assert(n==1&&src==4&&!done&&!strcmp(name,"new-page")&&entries[0].ino==123);}
+  if(scenario==0||scenario==2){assert(rc==EFS_OK&&sends==2&&drops==1&&releases==1&&!pauses);assert(n==1&&src==4&&!done&&!strcmp(name,"new-page")&&entries[0].ino==123);}
   if(scenario==1){assert(rc==EFS_ERR_PROTO&&sends==2&&drops==1&&releases==1);unpublished();}
-  if(scenario==3){assert(rc==EFS_ERR_NET&&sends==16&&drops==16&&!releases&&pauses==15);unpublished();}
+  if(scenario==3){assert(rc==EFS_ERR_NET&&sends==3&&drops==3&&!releases&&!pauses);unpublished();}
   if(scenario==4){assert(rc==EFS_ERR_BUSY&&sends==1&&drops==1&&!releases);unpublished();}
  }
  return 0;

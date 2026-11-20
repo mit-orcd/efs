@@ -85,6 +85,12 @@ static void host_cases(void){
  server_raft_host_setattr(52,EFS_SETATTR_MODE,0600,0,0,0,0,0,0,0,NULL,&a.request,&out);assert(!host_rc&&proposals==1);
  server_raft_host_setattr(52,EFS_SETATTR_MODE,0640,0,0,0,0,0,0,0,NULL,&b.request,&out);assert(!host_rc&&proposals==2);
  server_raft_host_setattr(52,EFS_SETATTR_MODE,0600,0,0,0,0,0,0,0,NULL,&a.request,&out);assert(!host_rc&&proposals==2&&(out.inode.mode&07777)==0640);
+ /* A request whose ack is not below its seq would be refused at apply as UNSUPPORTED and halt the group: refuse before proposing. */
+ struct efs_meta_setattr bad=attrs(7,7,0600);uint8_t pc[HOST_SETATTR_LEN];uint32_t pl=0;
+ assert(pack_setattr_cmd(pc,&pl,52,1,&bad,&bad.request.id)==EFS_ERR_INVAL);
+ bad.request.ack=9;assert(pack_setattr_cmd(pc,&pl,52,1,&bad,&bad.request.id)==EFS_ERR_INVAL);
+ server_raft_host_setattr(52,EFS_SETATTR_MODE,0600,0,0,0,0,0,0,0,NULL,&bad.request,&out);assert(out.status==EFS_INODE_RPC_INVAL&&proposals==2);
+ server_raft_host_setattr(52,EFS_SETATTR_UID,0,5,0,0,0,0,0,0,NULL,&bad.request,&out);assert(out.status==EFS_INODE_RPC_INVAL&&proposals==2);
  struct efs_meta_setattr absent=attrs(3,0,0777);
  server_raft_host_setattr(54,EFS_SETATTR_MODE,0777,0,0,0,0,0,0,0,NULL,&absent.request,&out);assert(host_rc==EFS_ERR_NOT_FOUND&&proposals==3);
  seed(h.kv,54);h.kv=restart(h.kv);

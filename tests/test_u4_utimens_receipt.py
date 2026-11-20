@@ -83,6 +83,11 @@ int main(void){struct efs_kv*kv=efs_kv_mem_create();assert(kv);seed(kv,42,0);
  kv=restart(kv);assert(!change(kv,42,1,0,100));current_time(kv,42,200,3);n=sizeof(v);assert(!efs_kv_get(kv,key,kn,v,&n));assert(!unpack_lane(v,n,&lane)&&lane.max_mtime==1234&&lane.fenced_epoch==777);
  /* ATIME home entry uses the same bounded strict window, no lane change. */
  struct efs_meta_utimens u={.mask=EFS_META_SET_ATIME,.atime=50,.request=request(3,0)};assert(!efs_meta_apply_utimens(kv,42,1,&u));struct efs_meta_utimens later=u;later.atime=60;later.request=request(4,0);assert(!efs_meta_apply_utimens(kv,42,2,&later));assert(!efs_meta_apply_utimens(kv,42,3,&u));struct efs_meta_row row;assert(!efs_meta_apply_get_inode(kv,42,&row)&&row.base_atime==60);
+ /* A newer stamp already landed (here mtime_gen 3): the identified caller is answered OK and its receipt says OK, never ESTALE; no identity keeps STALE. */
+ struct efs_meta_utimens old={.mask=EFS_META_SET_MTIME,.mtime=1,.mtime_gen=1,.request=request(5,0)};
+ assert(!efs_meta_apply_utimens(kv,42,4,&old));struct efs_opid_reply orep={0};assert(efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(42),&old.request.id,&orep)==1&&orep.rc==0);
+ assert(!efs_meta_apply_utimens(kv,42,5,&old));
+ struct efs_meta_utimens bare={.mask=EFS_META_SET_MTIME,.mtime=1,.mtime_gen=1};assert(efs_meta_apply_utimens(kv,42,6,&bare)==EFS_ERR_STALE);
  efs_kv_mem_free(kv);puts("UTIMENS: receipt/inode/lanes share staged COMMIT, regular/directory duplicate replay, intent guard, full window, failed prepare, byte-restart and ATIME PASS");}
 '''
 import test_u4_hold_receipt as hf

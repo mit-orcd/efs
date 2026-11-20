@@ -405,7 +405,10 @@ int efs_meta_apply_utimens(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
     if (rc != EFS_OK)return rc;
     if ((u->expect_gen != 0 && u->expect_gen != row.generation) ||
         ((u->mask & EFS_META_SET_MTIME) && u->mtime_gen < row.mtime_gen)) {
-        rc=EFS_ERR_STALE;goto record;
+        /* A newer stamp already landed: POSIX keeps it (W45), so an identified
+         * caller is answered OK, and its receipt says OK. */
+        if(!identified)return EFS_ERR_STALE;
+        rc=EFS_OK;goto record;
     }
     if((u->mask&EFS_META_SET_MTIME) && !u->mtime_gen){rc=EFS_ERR_INVAL;goto record;}
     if (u->mask & EFS_META_SET_ATIME)

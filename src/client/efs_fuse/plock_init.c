@@ -251,7 +251,14 @@ int efs_fuse_flock_ino(fuse_ino_t ino, struct fuse_file_info *fi, int op)
     for(;;) {
         rc=efs_open_flock_call(fh,rpc_op,owner,efs_file_handle(fi));
         if(rc!=EFS_ERR_BUSY || !(rpc_op&EFS_FLOCK_WAIT) || efs_client_rpc_past_deadline())break;
-        efs_client_opid_wait(1); /* unissued admission only; same caller budget */
+        /* Unissued admission only. Sleep until an identity ends (the window
+         * moved) for at most the caller's remaining budget: no polling, and
+         * no budget at all means no retry. */
+        uint64_t dl=efs_client_rpc_deadline_ms();
+        struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);
+        uint64_t now=(uint64_t)ts.tv_sec*1000+(uint64_t)ts.tv_nsec/1000000;
+        if(!dl || now>=dl)break;
+        efs_client_opid_wait((unsigned)(dl-now));
     }
     if (rc == EFS_ERR_BUSY || rc == EFS_ERR_AGAIN)
         return -EAGAIN;

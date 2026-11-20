@@ -1841,7 +1841,10 @@ retry:
     return EFS_OK;
 transport_retry:
     rpc_retry_peer(shard, nid, &target, &skip, conn != NULL);
-    if (attempt < 15 && rpc_writer_retry_pause(attempt++) == EFS_OK)
+    /* One immediate retry per other voter, no pause: the next pick skips the
+     * peer that just failed, and the caller's deadline still bounds it. */
+    if (++attempt < (unsigned)__builtin_popcount(raft_group_voters(
+            efs_raft_shard_group(shard), (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE))))
         goto retry;
     return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_ERR_NET;
 }
