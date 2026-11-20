@@ -388,3 +388,31 @@ local files and mocked remote actions, no EFS binaries or payloads. Covers
 expiry, repeated invocation, live monitor lock, drain failure, foreign/malformed
 receipts and unsafe root rejection before remote action. Temporary files are
 automatically removed. Live closure integration remains **NOTRUN**.
+
+
+### Continuous owned shutdown controller (not deployed)
+
+Base `4258e80b6`; `scripts/soak/close_continuous.py` adds resumable shutdown
+after the admission gate. The manifest fixes the three hosts and exact service
+names; remote operations verify the source/root and each loaded unit's efs
+user/group, wrapper command and cgroup before acting. Workload terminal
+receipts and process exits are separate requirements. Coverage must exit and
+retain a DRAINED or HALTED receipt; HALTED outcomes are preserved.
+
+Normal owner unmount precedes natural client exit; only then are owned nodes
+stopped. Busy unmount, missing terminal receipt or failed remote inspection
+preserves the fixture and records a non-closed state. Final checks require
+inactive units and no owned mounts/processes on every host. Compact outcomes
+and service exits are retained locally. No raw stores are deleted by this
+controller; collection completeness and independently reverified pruning
+remain pending, as do deployment and live controller qualification.
+
+`python3 tests/test_soak_close_continuous.py`: **PASS 10 tests**, macOS,
+temporary local manifests and injected remote backend. Tests cover ordering,
+repeated closure, admission barrier, separate workload/coverage receipt and
+exit checks, busy unmount, client exit, foreign units and final-host failure.
+Remote command execution is additionally mocked to check user, command and
+cgroup refusals plus normal owner unmount arguments. The remote program
+compiles; real SSH/systemd/FUSE execution is
+**NOTRUN**. No fixture or product process changed. Temporary test files are
+automatically removed. No product failure is marked fixed by these tests.
