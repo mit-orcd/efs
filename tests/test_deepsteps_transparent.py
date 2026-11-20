@@ -33,9 +33,22 @@ for op,path,args,kw,depth in [('rmdir','d02',(),{'dir_fd':7},3),('open',b'd02',(
  events.clear();calls.clear();assert m._observe(delegate,op)(path,*args,**kw) is token
  assert calls==[(path,args,kw)] and len(events)==2
  assert events[0][:3]==(op,'enter',depth) and events[1][:3]==(op,'exit',depth)
+# Both original test names and their actual directory component schemes.
+# Ancestors outside the case must not inflate the reported depth.
+for case,leaf,depth in [('dir_deep_nesting','d00/d01',2),('dir_deep_nesting_beyond_64','d/d/d',3)]:
+ events.clear();calls.clear();path='/mnt/d00/d/'+case+'/'+leaf
+ assert m._observe(delegate,'mkdir')(path,0o700) is token
+ assert calls==[(path,(0o700,),{})]
+ assert [e[:3] for e in events]==[('mkdir','enter',depth),('mkdir','exit',depth)]
+ assert all(e[4]==case for e in events)
+ m._original_readlink=lambda p: '/mnt/'+case+'/d/d' if case.endswith('_64') else '/mnt/'+case+'/d00/d01'
+ events.clear();calls.clear();child='d' if case.endswith('_64') else 'd02'
+ assert m._observe(delegate,'mkdir')(child,dir_fd=7) is token
+ assert calls==[(child,(),{'dir_fd':7})] and events[0][:3]==('mkdir','enter',3)
+m._original_readlink=resolve
 # Neither failed attribution, unrelated paths nor inactive observation changes
 # the delegate's arguments, return object or exception identity.
-for path,kw in [('d02',{'dir_fd':8}),('/ordinary/path',{}),(Path('/mnt/dir_deep_nesting/d00'),{})]:
+for path,kw in [('d02',{'dir_fd':8}),('/ordinary/path',{}),('/mnt/dir_deep_nesting_other/d00',{}),(Path('/mnt/dir_deep_nesting/d00'),{})]:
  events.clear();assert m._observe(delegate,'rmdir')(path,**kw) is token;assert not events
 m.address=None;resolved.clear();assert m._observe(delegate,'rmdir')('d02',dir_fd=7) is token;assert not resolved
 m.address='controlled-sink';events.clear();error=OSError(5,'controlled original failure')
