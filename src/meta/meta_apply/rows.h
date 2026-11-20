@@ -46,6 +46,8 @@
  * generation and a stat ignores lane mtimes stamped under an older one —
  * which invalidates every stale lane mtime at once instead of rewriting 64
  * lanes. `fenced_epoch` is the content-epoch fence a truncate installs.
+ * A directory lane with fenced_epoch=UINT64_MAX is a retained lifetime
+ * tombstone; directory stamps refuse it, and reductions preserve the tail.
  * `present` counts the lane's live chunk rows (D17): a publish that creates
  * a row adds one, a truncate's range delete subtracts what it dropped, and
  * getattr sums it across lanes for st_blocks. */

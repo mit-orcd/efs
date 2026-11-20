@@ -212,26 +212,14 @@ static int lookup_at(struct efs_kv *kv, efs_ino_t parent, const char *name,
                      struct efs_meta_dentry *out)
 {
     struct efs_meta_row prow;
-    uint32_t hsh;
     int rc;
 
     if (!kv || !name || !out || parent == 0)
         return EFS_ERR_INVAL;
     rc = efs_meta_apply_get_inode_tx(kv, parent, coord, ctx, &prow);
-    if (rc == EFS_ERR_NOT_FOUND) {
-        /* Parent row lives on another Raft group. Try hashed then local. */
-        hsh = efs_kv_dentry_shard(parent, name, EFS_META_LAYOUT_HASHED);
-        rc = dent_get_tx(kv, hsh, parent, name, coord, ctx, out);
-        if (rc == EFS_OK) {
-            if (out->type == EFS_META_DENT_TOMBSTONE)
-                return EFS_ERR_NOT_FOUND;
-            return EFS_OK;
-        }
-        if (rc != EFS_ERR_NOT_FOUND)
-            return rc;
-        return dent_get_tx(kv, efs_kv_inode_shard(parent), parent, name,
-                           coord, ctx, out);
-    }
+    /* Absence is not placement authority. A caller with a captured parent
+     * uses lookup_row_tx; probing guessed HASHED/LOCAL keys here can read
+     * another group's state and can expose children of a removed parent. */
     if (rc != EFS_OK)
         return rc;
     return efs_meta_apply_lookup_row_tx(kv, &prow, name, coord, ctx, out);

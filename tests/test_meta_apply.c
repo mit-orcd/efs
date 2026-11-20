@@ -142,13 +142,13 @@ static void test_create_remote_parent(void)
     }
     CHECK(found, "hashed name on other group");
     CHECK(efs_meta_apply_create_file(kv, &g_at, parent, S_IFREG | 0644, name,
-                                     &ino) == EFS_OK &&
-              ino,
-          "create without local parent");
-    CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK && r.parent == parent,
-          "child row");
-    CHECK(efs_meta_apply_lookup(kv, parent, name, &d) == EFS_OK && d.ino == ino,
-          "lookup without parent row");
+                                     &ino) == EFS_ERR_NOT_FOUND &&
+              !ino,
+          "create refuses absent parent");
+    CHECK(efs_meta_apply_get_inode(kv, ino, &r) != EFS_OK,
+          "no child row minted from absence");
+    CHECK(efs_meta_apply_lookup(kv, parent, name, &d) == EFS_ERR_NOT_FOUND,
+          "missing parent does not authorize guessed hashed lookup");
     for (i = 0; i < 256; i++) {
         snprintf(same, sizeof(same), "s%d", i);
         if (efs_raft_shard_group(efs_kv_dentry_shard(parent, same,
@@ -164,16 +164,16 @@ static void test_create_remote_parent(void)
           "same-group missing parent is a hole");
     miss = 0;
     CHECK(efs_meta_apply_create_file_log(kv, &g_at, parent, S_IFREG | 0644, same,
-                                         &miss) == EFS_OK &&
-              miss,
-          "log apply writes even if parent missing");
-    CHECK(efs_meta_apply_get_inode(kv, miss, &r) == EFS_OK && r.parent == parent,
-          "log child row");
+                                         &miss) == EFS_ERR_NOT_FOUND &&
+              !miss,
+          "log apply refuses absent parent");
+    CHECK(efs_meta_apply_get_inode(kv, miss, &r) != EFS_OK,
+          "no log child from absent parent");
     efs_kv_mem_free(kv);
 }
 
-/* Dual-host 004 sees a LOCAL parent; g2-only 006 does not. Guessing HASHED
- * from the miss writes a different ino than the leader's LOCAL alloc. */
+/* An own-group parent missing from the applied state cannot be invented
+ * from an allocation hint. Explicit foreign capture is tested separately. */
 static void test_create_log_at_matches(void)
 {
     struct efs_kv *have = efs_kv_mem_create();
@@ -200,12 +200,11 @@ static void test_create_log_at_matches(void)
     got = 0;
     CHECK(efs_meta_apply_create_file_log_at(miss, &g_at, parent, S_IFREG | 0644,
                                             "f", want, EFS_META_LAYOUT_LOCAL,
-                                            &got) == EFS_OK &&
-              got == want,
-          "hollow follower write");
-    CHECK(efs_meta_apply_get_inode(miss, want, &r) == EFS_OK &&
-              r.parent == parent,
-          "follower has leader ino");
+                                            &got) == EFS_ERR_NOT_FOUND &&
+              !got,
+          "absent own-group parent refuses log apply");
+    CHECK(efs_meta_apply_get_inode(miss, want, &r) == EFS_ERR_NOT_FOUND,
+          "absent parent creates no child");
     efs_kv_mem_free(have);
     efs_kv_mem_free(miss);
 }
@@ -608,12 +607,11 @@ static void test_mkdir_log_at_matches(void)
           "leader write");
     got = 0;
     CHECK(efs_meta_apply_mkdir_at(miss, &g_at, parent, S_IFDIR | 0755, "d", want,
-                                  EFS_META_LAYOUT_LOCAL, &got) == EFS_OK &&
-              got == want,
-          "hollow follower write");
-    CHECK(efs_meta_apply_get_inode(miss, want, &r) == EFS_OK &&
-              r.parent == parent && S_ISDIR(r.mode),
-          "follower has leader ino");
+                                  EFS_META_LAYOUT_LOCAL, &got) == EFS_ERR_NOT_FOUND &&
+              !got,
+          "absent own-group parent refuses log apply");
+    CHECK(efs_meta_apply_get_inode(miss, want, &r) == EFS_ERR_NOT_FOUND,
+          "absent parent creates no directory");
     efs_kv_mem_free(have);
     efs_kv_mem_free(miss);
 }
@@ -2870,6 +2868,89 @@ static void test_rmdir_hashed(void)
               EFS_ERR_NOT_FOUND,
           "gone");
     efs_kv_mem_free(kv);
+}
+
+/* Apply-time replacement of a captured local victim by a foreign victim
+ * must refuse before touching that inode; copying only own-group state to
+ * a second memory KV gives the same verdict. This is not live snapshot IO. */
+static void test_k136_retired_parent(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create(), *snapshot=efs_kv_mem_create();
+    struct efs_meta_row dir;
+    struct efs_meta_create_parent capture={.generation=1};
+    uint8_t lane=0;uint32_t shard=0;char name[32];
+    CHECK(kv && snapshot,"lifetime KVs");
+    CHECK(!efs_meta_apply_init(kv,T0),"lifetime init");
+    plant_dir(kv,1,"removed-dir",3,S_IFDIR|0755);
+    CHECK(!efs_meta_apply_get_inode(kv,3,&dir),"lifetime directory");
+    for(unsigned i=0;i<10000;i++) {
+        snprintf(name,sizeof(name),"late%u",i);lane=efs_kv_dir_lane(name);
+        shard=efs_kv_lane_shard(3,lane);
+        if(efs_raft_shard_group(shard)!=efs_raft_shard_group(3))break;
+    }
+    CHECK(efs_raft_shard_group(shard)!=efs_raft_shard_group(3),"foreign directory lane");
+    dir.layout=EFS_META_LAYOUT_HASHED;dir.used_shards=1ull<<lane;put_row(kv,&dir);
+    capture.group=efs_raft_shard_group(shard);capture.mtime_gen=dir.mtime_gen;
+    uint8_t lane_key[EFS_KV_KEY_MAX],before[EFS_META_LANE_BYTES],after[EFS_META_LANE_BYTES];
+    uint8_t inode[EFS_KV_KEY_MAX],image[EFS_META_INO_BYTES],dseq[EFS_KV_KEY_MAX];
+    uint32_t kl=0,bn=0,il=0,dl=0;
+    CHECK(!efs_meta_capture_dir_retire_lane(kv,&dir,lane,lane_key,&kl,before,&bn,after),"capture lane retirement");
+    CHECK(!efs_kv_key_inode(3,3,inode,&il) && !efs_meta_pack_inode(&dir,image,sizeof(image)),"capture victim lifetime image");
+    CHECK(!efs_kv_key_dseq(shard,3,lane,dseq,&dl),"capture emptiness witness");
+    struct efs_txid tx={{113}};struct efs_txn_parts parts={.n=2,.shard={3,shard}};
+    CHECK(!efs_txn_prepare_excl_value(kv,&tx,&parts,inode,il,image,sizeof(image),EFS_TXN_DEL,NULL,0),"prepare exact victim deletion");
+    CHECK(!efs_txn_prepare_guard(kv,&tx,&parts,dseq,dl,0),"prepare emptiness witness");
+    CHECK(!efs_txn_prepare_excl_value(kv,&tx,&parts,lane_key,kl,bn==EFS_TXN_ABSENT?NULL:before,bn,
+                                    EFS_TXN_PUT,after,sizeof(after)),"prepare owned lane retirement");
+    efs_ino_t want=shard+(1ull<<EFS_KV_SHARD_BITS),got=0;
+    CHECK(efs_meta_apply_create_file_captured(kv,&g_at,3,S_IFREG|0644,name,want,&capture,NULL,NULL,0,0,&got)==EFS_ERR_BUSY,
+          "captured CREATE cannot pass prepared removal");
+    CHECK(!efs_txn_resolve(kv,&tx,3,EFS_TXN_COMMIT),"resolve victim deletion");
+    CHECK(!efs_txn_resolve(kv,&tx,shard,EFS_TXN_COMMIT),"resolve lane retirement");
+    CHECK(efs_meta_apply_create_file_captured(kv,&g_at,3,S_IFREG|0644,name,want,&capture,NULL,NULL,0,0,&got)==EFS_ERR_NOT_FOUND,
+          "captured CREATE cannot land under removed parent");
+    CHECK(!efs_kv_put(snapshot,lane_key,kl,after,sizeof(after)),"snapshot only own lane authority");
+    CHECK(efs_meta_apply_create_file_captured(snapshot,&g_at,3,S_IFREG|0644,name,want,&capture,NULL,NULL,0,0,&got)==EFS_ERR_NOT_FOUND,
+          "own-group snapshot continuation refuses removed parent");
+    struct efs_txn_ino_delta delta={.d_nents=1};struct efs_txid late={{114}};
+    CHECK(efs_txn_prepare_ino_delta(kv,&late,&parts,inode,il,&delta)==EFS_ERR_NOT_FOUND,
+          "first-use transaction cannot prepare a removed parent's reduce");
+    /* Deliberately violate the prepared-image guard to verify fail-closed
+     * resolve: a missing inode must never silently drop a committed fold. */
+    put_row(kv,&dir);
+    CHECK(!efs_txn_prepare_ino_delta(kv,&late,&parts,inode,il,&delta),"prepare live parent reduce");
+    CHECK(!efs_kv_del(kv,inode,il),"inject violated lifetime guard");
+    CHECK(efs_txn_resolve(kv,&late,3,EFS_TXN_COMMIT)==EFS_ERR_PROTO,"missing committed inode fold fails closed");
+    efs_kv_mem_free(kv);efs_kv_mem_free(snapshot);
+}
+
+static void test_k136_rmdir_group(void)
+{
+    struct efs_kv *a=efs_kv_mem_create(), *b=efs_kv_mem_create();
+    struct efs_meta_row row;
+    struct efs_meta_dentry dent;
+    uint8_t key[EFS_KV_KEY_MAX]; uint32_t kn=0;
+    CHECK(a && b,"K136 kv");
+    CHECK(!efs_meta_apply_init(a,T0) && !efs_meta_apply_init(b,T0),"K136 init");
+    plant_dir(a,EFS_ROOT_INO,"changed",2,S_IFDIR|0755);
+    plant_dir(b,EFS_ROOT_INO,"changed",2,S_IFDIR|0755);
+    CHECK(!efs_kv_key_inode(efs_kv_inode_shard(2),2,key,&kn),"victim key");
+    CHECK(!efs_kv_del(b,key,kn),"absent foreign victim replica");
+    uint8_t group=efs_raft_shard_group(efs_kv_inode_shard(EFS_ROOT_INO));
+    CHECK(efs_meta_apply_rmdir_group(a,EFS_ROOT_INO,"changed",T0,NULL,group)==EFS_ERR_BUSY,
+          "present foreign victim refused");
+    CHECK(efs_meta_apply_rmdir_group(b,EFS_ROOT_INO,"changed",T0,NULL,group)==EFS_ERR_BUSY,
+          "absent foreign victim refused equally");
+    CHECK(!efs_meta_apply_lookup(a,EFS_ROOT_INO,"changed",&dent) && dent.ino==2,
+          "refusal retains name");
+    plant_dir(a,EFS_ROOT_INO,"local",3,S_IFDIR|0755);
+    CHECK(!efs_meta_apply_get_inode(a,EFS_ROOT_INO,&row),"root");
+    row.nlink+=2;put_row(a,&row);
+    CHECK(!efs_meta_apply_rmdir_group(a,EFS_ROOT_INO,"local",T0,NULL,group),
+          "same-group local victim removed");
+    CHECK(efs_meta_apply_lookup(a,EFS_ROOT_INO,"local",&dent)==EFS_ERR_NOT_FOUND,
+          "same-group name gone");
+    efs_kv_mem_free(a);efs_kv_mem_free(b);
 }
 
 static void test_lookup_path(void)
@@ -8743,6 +8824,8 @@ int main(int argc, char **argv)
     RUN(test_rename_hashed);
     RUN(test_unlink_hashed);
     RUN(test_rmdir_hashed);
+    RUN(test_k136_rmdir_group);
+    RUN(test_k136_retired_parent);
     RUN(test_link_hashed);
     RUN(test_link_splitting);
     RUN(test_rename_splitting);
