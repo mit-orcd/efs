@@ -15,7 +15,7 @@ if len(sys.argv)!=2:raise SystemExit(__doc__)
 out=Path(sys.argv[1]).resolve()
 if out.exists() or out==root or root in out.parents:raise SystemExit('new raw directory outside Git required')
 out.mkdir(parents=True)
-record={'harness_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'source_commit':subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip(),'uid':os.getuid(),'transport':'tcp','faults':False,'topology':'3 loopback members, two independent FUSE clients','quota_per_member':'1G','buffered_io':True,'binary_sha256':{n:hashlib.sha256((root/n).read_bytes()).hexdigest() for n in ['efsd','efs-fuse','efs-mgmt']}}
+record={'harness_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'source_commit':os.environ.get('EFS_U4_SOURCE_COMMIT') or subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip(),'uid':os.getuid(),'transport':'tcp','faults':False,'topology':'3 loopback members, two independent FUSE clients','quota_per_member':'1G','buffered_io':True,'binary_sha256':{n:hashlib.sha256((root/n).read_bytes()).hexdigest() for n in ['efsd','efs-fuse','efs-mgmt']}}
 k.EFSD=root/'efsd'
 if not k.fuse_ok():
  record.update(verdict='NOTRUN',reason='FUSE device or fusermount3 unavailable');(out/'record.json').write_text(json.dumps(record,indent=2));print('NOTRUN: FUSE device or fusermount3 unavailable');raise SystemExit(3)
