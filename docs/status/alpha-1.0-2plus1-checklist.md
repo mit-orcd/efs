@@ -233,7 +233,7 @@ Historical October 22 legend (retained):
 | K107 | Wave 72 merge (Nov 10, amd, TSan lane) | server / Raft host view, TSan lane | FIXED | no | [K107](k/K107.md) |
 | K108 | Snapshot import holds the whole key diff in memory (13.41 GiB peak) | server / resource bound | VERIFY | yes | [K108](k/K108.md) |
 | K109 | A stalled member's storage-fence error fails every clean unmount | server, client / clean stop with one member slow | VERIFY | yes | [K109](k/K109.md) |
-| K110 | fsync returns EIO after sequential SIGKILLs of members | durability proof / fsync availability across member restarts | OPEN | yes | [K110](k/K110.md) |
+| K110 | fsync returns EIO after sequential SIGKILLs of members | durability proof / fsync availability across member restarts | FIXED | yes | [K110](k/K110.md) |
 | K111 | fsync stays EIO for good after a second kill inside a barrier window | durability proof / fsync availability across member restarts | OPEN | no | [K111](k/K111.md) |
 | K112 | One of three RDMA stop loops refused 20 of 20 clean stops (20 s budget) | clean stop on a healthy cluster / transaction retry | VERIFY | yes | [K112](k/K112.md) |
 | K113 | Snapshot rejoin never completes under sustained load (import restarts) | server / Raft snapshot rejoin under load | VERIFY | yes | [K113](k/K113.md) |
@@ -244,12 +244,12 @@ Historical October 22 legend (retained):
 | K118 | Local fragment rebuild skipped the degraded-mark check and retire mark | server / rebuild onto the rebuilding node (rest of K61) | VERIFY | no | [K118](k/K118.md) |
 | K119 | A failed snapshot import blocks the member until a leader sends an image | server / Raft snapshot import, failed state | FIXED | no | [K119](k/K119.md) |
 | K120 | A blocking FLOCK that is sent again queues a second waiter | client, metadata / file locks under retry | OPEN | no | [K120](k/K120.md) |
-| K121 | A mutation the caller gave up on can still be applied later | client, metadata / late execution after a failed retry | OPEN | yes | [K121](k/K121.md) |
-| K122 | A late REPORT copy can publish a superseded object over a newer one | client, metadata / publication under retry | OPEN | yes | [K122](k/K122.md) |
+| K121 | A mutation the caller gave up on can still be applied later | client, metadata / late execution after a failed retry | FIXED | yes | [K121](k/K121.md) |
+| K122 | A late REPORT copy can publish a superseded object over a newer one | client, metadata / publication under retry | FIXED | yes | [K122](k/K122.md) |
 | K123 | TSan lane: packer moves none of the refused files after a member returns | test lane / packer after a member returns (TSan only) | FIXED | no | [K123](k/K123.md) |
 | K124 | TSan: unsynchronized retire counters (finisher against recovery thread) | data race on statistics counters (TSan lane) | FIXED | no | [K124](k/K124.md) |
 | K125 | fsync in a member outage is EIO although the missing slot was rebuilt | durability proof / fsync availability across member restarts | OPEN | no | [K125](k/K125.md) |
-| K126 | An UNLINK or RENAME the caller gave up on is applied later | client, metadata / late execution after a failed retry | OPEN | yes | [K126](k/K126.md) |
+| K126 | An UNLINK or RENAME the caller gave up on is applied later | client, metadata / late execution after a failed retry | FIXED | yes | [K126](k/K126.md) |
 | K127 | A dirty member at the image's own index is not repaired by that image | server / Raft snapshot import, failed state | FIXED | no | [K127](k/K127.md) |
 | K128 | utimens on a file under write returns EIO and stalls the writer | metadata / transaction under concurrent publication | FIXED | yes | [K128](k/K128.md) |
 | K129 | An idle appender with its file open makes other clients' appends fail | client, metadata / append reservation across clients | OPEN | yes | [K129](k/K129.md) |
@@ -259,7 +259,7 @@ Historical October 22 legend (retained):
 | K133 | Stores grow without bound while mounted clients rewrite one chunk | server, storage / collection of rejected and replaced objects | FIXED | yes | [K133](k/K133.md) |
 | K134 | A writer is starved beside a continuous utimens loop on its file | client, metadata / fairness between a publication and a metadata transaction | OPEN | no | [K134](k/K134.md) |
 | K135 | A refused full-chunk PUT leaves its cache entry clean, never retried | client, data safety / write-back cache | FIXED | yes | [K135](k/K135.md) |
-| K136 | An apply reads the other Raft group: members diverge at one index | server, metadata / replicated state machine determinism | OPEN | yes | [K136](k/K136.md) |
+| K136 | An apply reads the other Raft group: members diverge at one index | server, metadata / replicated state machine determinism | FIXED | yes | [K136](k/K136.md) |
 | K137 | Two mounts appending to shared files stall and fail with EIO | client, metadata / append reservation between two sessions | FIXED | yes | [K137](k/K137.md) |
 | K138 | Unlink or rmdir racing the start of a directory split returns EIO once | server, metadata / directory split | OPEN | no | [K138](k/K138.md) |
 | K139 | A member deletes a fragment for any well-formed ticket from any peer | server, storage / trust of orphan delete requests | OPEN | no | [K139](k/K139.md) |
@@ -271,8 +271,10 @@ Historical October 22 legend (retained):
 | K145 | qualify.py loopback stop gates refuse the stop when the caller's TMPDIR differs | harness, `scripts/qualify.py` loopback gates / client stop control socket | OPEN | yes | [K145](k/K145.md) |
 | K146 | The K5 fence gate's POSIX step fails flock_unlock_on_close with EAGAIN | client, flock release on close / the K5 session fence gate | OPEN | yes | [K146](k/K146.md) |
 | K147 | The D4 gate gets ENOSPC on five loopback members far below quota | server, space admission under create load / the D4 progress gate | OPEN | yes | [K147](k/K147.md) |
+| K148 | A REPORT retried after its coordinator was SIGKILLed answers BUSY for 7 s | server, metadata / transaction recovery after a coordinator kill | OPEN | yes | [K148](k/K148.md) |
+| K149 | A rename reads the victim's inode row before its group's ReadIndex | server, metadata / late execution guard (K121, K126) | OPEN | yes | [K149](k/K149.md) |
 
-Current counts: 58 FIXED / 21 VERIFIED / 40 VERIFY / 4 CLOSED / 4 DECIDED / 20 OPEN (147 rows).
+Current counts: 63 FIXED / 21 VERIFIED / 40 VERIFY / 4 CLOSED / 4 DECIDED / 17 OPEN (149 rows).
 <!-- K-REGISTER:END -->
 
 
