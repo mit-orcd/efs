@@ -19,12 +19,13 @@ import subprocess
 import tempfile
 from sanitize_env import cflags, wrap
 root = Path(__file__).resolve().parents[1]
+override=os.environ.get('K122_FLUSH_DIRECT_SOURCE')  # qualify_local substitutes src/client/write.c for mutants
 def fn(path,name):
-    s=(root/path).read_text()
+    s=(Path(override) if override and path=='src/client/write.c' else root/path).read_text()
     m=re.search(r'^static [^\n;]*\b'+name+r'\([^;]+?\)\n\{',s,re.M)
     assert m,name
     return s[m.start():s.index('\n}',m.end())+2]
-write=(root/'src/client/write.c').read_text()
+write=(Path(override) if override else root/'src/client/write.c').read_text()
 a=write.index('struct dcache_ent {')
 entry=write[a:write.index('\n};',a)+3]
 a=write.index('struct chunk_put_job {')
@@ -111,6 +112,7 @@ static __attribute__((unused)) int assemble_write_chunk(efs_ino_t i,uint64_t old
 
 int efs_encode_chunk(const uint8_t *p,size_t n,size_t cs,uint8_t *out[EFS_NUM_FRAGMENTS]){assert(p && n==CS && cs==CS);memset(out[2],0,CS/2);return EFS_OK;}
 static int puts_done;static uint64_t old_seq;
+static int lost;static __attribute__((unused)) void wb_error_record_lost(efs_ino_t i){assert(i==7);lost++;}
 static void efs_buf_drain_enter(void){}
 static void efs_buf_drain_leave(void){}
 ''' + fn('src/client/write.c','dcache_steal_dirty') + r'''
@@ -134,7 +136,7 @@ static int efs_wb_enqueue_owned(efs_ino_t i,uint64_t off,size_t n,char *p,char *
  for(uint32_t ci=0;ci<2;ci++){struct chunk_put_job j={.ino=i,.ci=ci,.offset=off,.buf=p,.end=off+n};
   chunk_put_worker(&j);
   if(ci==0)assert(j.rc==EFS_OK && j.deferred && puts_done==1);
-  else assert(j.rc==EFS_ERR_NOMEM && puts_done==1 && windows==1);} /* refusal is an error, never a direct PUT */
+  else assert(j.rc==EFS_ERR_NOMEM && puts_done==1 && windows==1 && lost==1);} /* refusal is an error, never a direct PUT */
  assert(patch_calls==4 && windows==1 && old_snapshot[0]=='A');free(p);return 0;
 }
 ''' + fn('src/client/efs_fuse/write.c','efs_fuse_write_store') + r'''

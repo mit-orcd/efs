@@ -16,7 +16,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
-BASE = '00d306feaf35400913ce9c24749470b11b858164'
+BASE = '4648be9a2de631a693a655f630f217d36709642e'  # wave 105 (the tree before U1)
 AUDIT_BASE = '4b7dcec08454028ae3a72939f588ce574e405979'
 
 
@@ -117,6 +117,50 @@ def main():
     execute('bodyless-lookup', {'U1_SUPPORT_SOURCE': str(out / 'bodyless-lookup.c')}, expected='!windows&&!e->snapshots')
     execute('dirty-is-ack', {'U1_SUPPORT_SOURCE': str(out / 'dirty-is-ack.c')},
             expected='rc==((acknowledged==1||acknowledged==2)?EFS_OK:put_error)')
+
+    def execute_plain(name, script, env, expected=None):
+        controlled = {k: v for k, v in os.environ.items() if k not in ('K122_FLUSH_DIRECT_SOURCE', 'U1_REFUSAL_SOURCE')}
+        controlled.update(env)
+        command = [sys.executable, str(ROOT / script)]
+        with (out / (name + '.log')).open('w') as log:
+            try:
+                rc = subprocess.run(command, cwd=ROOT, env=controlled, stdout=log,
+                                    stderr=subprocess.STDOUT, timeout=60).returncode
+            except subprocess.TimeoutExpired:
+                rc = 'TIMEOUT'
+        text = (out / (name + '.log')).read_text()
+        # A kill is the intended assertion aborting the built test, never a compile failure or hang.
+        passed = rc == 0 if expected is None else (
+            rc not in (0, 'TIMEOUT') and 'error:' not in text and 'Assertion' in text and expected in text)
+        rows.append({'name': name, 'command': command, 'env': env, 'outer_rc': rc,
+                     'binary_result': None, 'expected_assertion': expected, 'check_pass': passed})
+        (out / 'commands-exits.json').write_text(json.dumps(rows, indent=2) + '\n')
+        return passed
+
+    def mutant(name, before, after):
+        s = candidate.read_text()
+        assert s.count(before) == 1, (name, s.count(before))
+        (out / (name + '.c')).write_text(s.replace(before, after))
+        return str(out / (name + '.c'))
+
+    flush = 'tests/test_k122_flush_direct.py'
+    execute_plain('flush-direct', flush, {'K122_FLUSH_DIRECT_SOURCE': str(candidate)})
+    execute_plain('flush-direct-wave105', flush, {'K122_FLUSH_DIRECT_SOURCE': str(baseline)},
+                  expected='direct PUT reached fragment transport')
+    execute_plain('flush-direct-refusal-ok', flush, {'K122_FLUSH_DIRECT_SOURCE': mutant(
+        'refusal-ok', 'job->rc = EFS_ERR_NOMEM; /* the cache bound refused it */', 'job->rc = EFS_OK;')},
+        expected='j.rc==EFS_ERR_NOMEM')
+    execute_plain('flush-direct-caller-records', flush, {'K122_FLUSH_DIRECT_SOURCE': mutant(
+        'caller-records', 'job->deferred = 1; /* the cache owner', 'job->deferred = 0; /* the cache owner')},
+        expected='j.deferred')
+    refusal = 'tests/test_u1_refusal_error.py'
+    execute_plain('refusal', refusal, {'U1_REFUSAL_SOURCE': str(candidate)})
+    execute_plain('refusal-no-record', refusal, {'U1_REFUSAL_SOURCE': mutant(
+        'no-record', '        wb_error_record_lost(job->ino);\n', '        if (0)\n            wb_error_record_lost(job->ino);\n')}, expected='efs_wb_description_sync(a7,0)!=0')
+    execute_plain('refusal-steal-sticky', refusal, {'U1_REFUSAL_SOURCE': mutant(
+        'steal-sticky', '        job->rc = EFS_OK;\n        return NULL;\n    }\n    snapshot.rc',
+        '        job->rc = st < 0 ? st : EFS_OK;\n        return NULL;\n    }\n    snapshot.rc')},
+        expected='j5.rc==EFS_OK')
     if a.sanitizers:
         execute('asan-fixture', {'U1_SUPPORT_SOURCE': str(candidate), 'EFS_TEST_SANITIZE': '1'})
         execute('tsan-fixture', {'U1_SUPPORT_SOURCE': str(candidate), 'EFS_TEST_TSAN': '1'})
