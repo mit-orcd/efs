@@ -6,6 +6,7 @@ explicit clean-stop witnesses and settings gate pass. The full fast `make test`
 recipe retains one host LSan failure and five NOTRUN markers. Product sanitizer
 probes are NOTRUN. No new mutation reply cuts are enabled.
 This page changes no K114/K120 verdict, K row, status README or ledger.
+Later, on wave 105: the LSan failure, the sanitizer gates and the mutation reply cuts named below as NOTRUN or disabled are settled on [the finish page](../status/2026-11/k114-u4-finish-20261119.md).
 
 Branch `u4-request-identities-20261118`, pinned base
 `00d306feaf35400913ce9c24749470b11b858164`. Final implementation source:
