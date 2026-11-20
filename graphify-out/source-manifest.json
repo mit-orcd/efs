@@ -2666,7 +2666,7 @@
     "src/server/put_upload.c": "52aba8996cd756ba2e091a7a375196e81b0510c472a1ff7442791ad05414307d",
     "src/server/query_export_lease.h": "c1bf2e3bd646f19595ea7519057e1e04fbc4a402aa30445efe43aad198edcac4",
     "src/server/query_refresh.h": "e9508ec752fc826ed93079d1b9a9b12589631fe6eee9e5a81eef922f65ceff16",
-    "src/server/raft_host.c": "a11e10d7e1b9c026c6def84054b30b3416413855f0af57c137886e36f1b679e5",
+    "src/server/raft_host.c": "eaef18dbcd5cf02b814c1e3bf0d11f07b6fadf5b1662df4a87a07ad88a5d2fab",
     "src/server/read_index_pair_remote.h": "411cd6d88abfc05300d05e4a3f66bf3b10939907f7ccad55d81a66be31daf5e5",
     "src/server/read_proof.c": "5adcb2c1793a8955301c6862bf87a338f47d78c70a416daa82db7a7848dbaefa",
     "src/server/read_proof.h": "7d73f559c2252c57a06aa32809ca9f0950560949e7c55932bf81596057273eff",
@@ -3092,7 +3092,7 @@
     "tests/test_close_retire_batch.py": "07b5cebd47d5d88366cf7b97a8a14aead8b2cd44ea0ad5a8cc73c99d7a40f3aa",
     "tests/test_close_retire_fastpath.py": "9c83dc948aaf63c4c2d9b713cd6f553dd5ee84d08847a4268fa69ae8c9543ee3",
     "tests/test_cluster_stop.py": "a85c5e962a4603496020f7284068ada2c4d2b71934c5555516e90784ecc5b5f1",
-    "tests/test_code_graph.py": "716ee1bb6b2889497fd80568e84cd219b06804e0ec10797429b7ca36d7bb9277",
+    "tests/test_code_graph.py": "7b66ebd85279a135661fc8cdd44931bd89b4c4b035c106da1058a042f1d5a9d3",
     "tests/test_command_policy_mount.py": "7f814c36d19a6494f13a9e480e0749e670e0a48da22f9e2997583062fa4cff20",
     "tests/test_commands_load_payloads.py": "0c61cddf4c6b0315756cb25956806ac403cee2123be968d7140a3c5b632315fc",
     "tests/test_committed_directory_stage.py": "af962e606c6f520c340f746463ca4ecbc239a7df2911b6a8b35ddd2ed1ec68e8",
@@ -3348,7 +3348,7 @@
     "tests/test_namespace_fixture.py": "8b49ac3ae64a4b1d269ade7b7abd95dc71267b699e1dbd94d1f510c01f271d1b",
     "tests/test_namespace_leader_route.py": "80aeff231d1d8412fcf68f5ac0710964911ec6316383b4d3852aab53a1efae20",
     "tests/test_namespace_owner_once.py": "0ce06037b2e50f3f4f21032421343e19d7f862e63ccd8d0bab5f7383b79345eb",
-    "tests/test_namespace_receipt_pending.py": "477922551758aa46bcab997b407023ced629fae6c315e922f548d555c7d6eb05",
+    "tests/test_namespace_receipt_pending.py": "ef259521970e290e8b90433a48444a04960df8bc57eee675b26edb79d0ffc5c3",
     "tests/test_namespace_session.c": "e342cbfd55a4b58957ba0c9f2deae88cde17686feb4ee56876279932e35c3706",
     "tests/test_namespace_session_apply.py": "c5e58d8fd51078556ca37a757a6a80d7ae8eb7aa7a523360909809a1b3a1e038",
     "tests/test_net_receive_deadline.py": "bc473e7b5b114feeb5f41dd74813c8f1532acf89736e22e4dfb382581ca3e93f",
@@ -3560,7 +3560,7 @@
     "tests/test_report_zero_eof.py": "0f677eab29a3cd58d26a942cda8fe08f55691542ab48bc0264409cd578e44572",
     "tests/test_resolver_deadline.py": "4d59c39fb4d1f50a29cedd0d648dca399c5e3edee29cbf4842efb5d8e4f6b965",
     "tests/test_resync_admission.py": "39a9961f4a365fe57952fae0aaf95329031677da43b2482153922b0e5558719c",
-    "tests/test_retained_create_authority.py": "3e0b2ce327408d7549851af07a6cecf7fadefdd22839c0178759a60260255446",
+    "tests/test_retained_create_authority.py": "57e9aba82ff9c5b4ef85115330610b4e076c6a4f3b8e0c86366d3273709c77b8",
     "tests/test_retained_namespace_audit.c": "ac5c33f064091f2aaa96d72ab6f982f56db73f3a08255ea734a95c6aa4afb3b5",
     "tests/test_retired_messages.py": "168889fbdefbf516ac03324917d0bafeb2639249cce4f854e228a1897688cfe5",
     "tests/test_retired_root_markers.py": "207cde2b52290c8b5c96e9dc1aeed95e8404b61926fd3dbda22ea774d9eeb729",
@@ -3705,7 +3705,7 @@
     "tests/wipe_cluster.sh": "84c22d5dc42f3450603b956f81a965a699943591abbcb2a135a26d99b6277627",
     "tools/graphify/README.md": "d3f041e00d2e599abb76cb2f2a6a7f21eb6d0010acbed98354a11f4f3edb026c",
     "tools/graphify/known-bugs.json": "445cc560c697f28faee31a17da2f111db104a4a975501bbb1d020a6d99926088",
-    "tools/graphify/routes.json": "93c8d1182a2cba7a8dccb1c09f2fd01a8d457fe5d15f5d49caa46945db91d721",
+    "tools/graphify/routes.json": "21a60ef7dd027fc986142a57e1399b464fee2daf51e91f5ba4fe90dccb581915",
     "tools/graphify/scope.json": "b929a090439e74ae5ca60a2bef7f00015245420189cc0b27c005d938ad4f74f9"
   },
   "input_tokens": 0,
@@ -3715,5 +3715,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "a3e7b464a5cb5cb4333ff6057546f8ed4f92083b"
+  "source_commit": "dfe1dcb3f42b79bb4304d0b0ddc782aed1dbad2f"
 }
