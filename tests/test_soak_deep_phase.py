@@ -5,14 +5,33 @@ import json
 import unittest
 import runpy
 import io
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts/soak'))
 from deep_phase_probe import Summary,run
-from many_phase_probe import Summary as ManySummary, run as run_many
+from many_phase_probe import Summary as ManySummary, run as run_many, cleanup_process_group
 from mkdir_profile import summarize
 
 
 class PhaseTest(unittest.TestCase):
+    def test_many_cleanup_signals_exited_leader_group(self):
+        proc = Mock(pid=123)
+        proc.poll.return_value = 0
+        with patch('many_phase_probe.os.killpg') as kill:
+            cleanup_process_group(proc)
+            kill.assert_called_once_with(123, __import__('signal').SIGKILL)
+        proc.wait.assert_not_called()
+
+    def test_many_cleanup_escalates_only_owned_group(self):
+        import subprocess, signal
+        proc = Mock(pid=456)
+        proc.poll.return_value = None
+        proc.wait.side_effect = [subprocess.TimeoutExpired('owned', 3), 0]
+        with patch('many_phase_probe.os.killpg') as kill:
+            cleanup_process_group(proc)
+            self.assertEqual([c.args for c in kill.call_args_list],
+                             [(456, signal.SIGTERM), (456, signal.SIGKILL), (456, signal.SIGKILL)])
+        self.assertEqual(proc.wait.call_count, 2)
+
     def test_many_progress_is_bounded_and_lease_required(self):
         summary = ManySummary()
         for i in range(40):

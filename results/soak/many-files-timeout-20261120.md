@@ -37,7 +37,7 @@ git diff --check
 
 PASS: native observer test (including unchanged operation AST/budget, all 29
 many-files markers, controlled write-26 failure before the next batch marker),
-9 aggregation/lease tests, whitespace check. Expected controlled-failure
+11 aggregation/lease/owned-process-group tests, whitespace check. Expected controlled-failure
 tracebacks are test inputs. Native observer test needed sandbox permission for a
 temporary local Unix datagram socket. Temporary trees/sockets cleaned by tests.
 
@@ -52,10 +52,12 @@ python3 scripts/soak/many_phase_probe.py ROOT
 
 ROOT must be the owner-controlled active fixture with matching run.json, a current
 allow_write lease, and mount-b. Run once in a fresh bounded owned service with one
-job, at most 250 MiB, and a service deadline allowing the probe's 90 s outer safety
-ceiling plus cleanup. The original case deadline remains 75 s. The probe rejects
+job, at most 250 MiB, and RuntimeMaxSec=110s, KillMode=control-group. The probe has a 90 s outer
+safety ceiling plus two bounded 3 s cleanup waits. The service cgroup contains
+POSIX runner worker groups as well as the suite leader. The original case deadline remains 75 s. The probe rejects
 existing receipts, hashes the diagnostic suite, retains only bounded markers and
-complete case results in diag-many.json, and removes socket/temporary TSV. The
+complete case results in diag-many.json, and removes socket/temporary TSV. SIGTERM unwinds the runner cleanup. An attempt receipt without a final result
+is incomplete, never PASS; verify service cgroup emptiness after interruption. The
 90 s ceiling permits runner cleanup after 75 s; it does not extend acceptance.
 Coordinator must verify owned service/process absence and prune any interrupted
 case payload and the separately staged suite, leaving compact receipt only. Do

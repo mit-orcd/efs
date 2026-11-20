@@ -41,6 +41,21 @@ class Summary:
                     interpretation='Nonblocking markers may be lost; last marker is a lower bound on progress, not proof of a stuck syscall.')
 
 
+def cleanup_process_group(proc):
+    """Reap the leader and signal its group even after the leader has exited."""
+    if proc is None: return
+    if proc.poll() is None:
+        try: os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError: pass
+        try: proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            try: os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+            proc.wait(timeout=3)
+    try: os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError: pass
+
+
 def run(root, start_at=None):
     root=Path(root).resolve(); out=root/'diag-many.json'; tsv=root/'diag-many.tsv'; address=root/'diag-many.sock'
     if out.exists() or tsv.exists() or address.exists():raise ValueError('existing diagnostic; inspect instead of rerunning')
@@ -69,23 +84,26 @@ def run(root, start_at=None):
                 if time.monotonic()>deadline:
                     timed_out=True;break
         finally:
-            if proc is not None and proc.poll() is None:
-                os.killpg(proc.pid,signal.SIGTERM)
-                try:proc.wait(timeout=3)
-                except subprocess.TimeoutExpired:os.killpg(proc.pid,signal.SIGKILL);proc.wait()
-                try:os.killpg(proc.pid,signal.SIGKILL)
-                except ProcessLookupError:pass
-            address.unlink(missing_ok=True)
+            try: cleanup_process_group(proc)
+            finally: address.unlink(missing_ok=True)
     result=dict(source=manifest['source'],suite_sha256=digest,diagnostic=True,
                 outer_timeout=timed_out,exit=None if proc is None else proc.returncode,summary=summary.result())
     try:
         result['cases']=parse_results(tsv)
         if set(result['cases']) != set(CASES):raise ValueError('wrong case denominator')
-    except (OSError,ValueError) as exc:result['incomplete']=str(exc)[:200]
+        result['complete'] = True
+    except (OSError,ValueError) as exc:
+        result['complete'] = False
+        result['incomplete']=str(exc)[:200]
     out.write_text(json.dumps(result,indent=2)+'\n')
     tsv.unlink(missing_ok=True)
     return result
 
 
+def interrupted(signum, frame):
+    raise SystemExit(128 + signum)  # unwind run() and clean the owned group/socket
+
+
 if __name__=='__main__':
+    signal.signal(signal.SIGTERM, interrupted)
     print(json.dumps(run(sys.argv[1],float(sys.argv[2]) if len(sys.argv)>2 else None)))
