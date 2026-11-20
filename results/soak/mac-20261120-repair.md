@@ -654,3 +654,25 @@ Production symlink publication remains **OPEN**. Snapshot validation and reader
 format gates, RPC/log/server/FUSE integration, and live crash/replay controls
 remain required before deployment. This is lifecycle support for the staged
 metadata API, not evidence that the live partial-creation defect is fixed.
+
+
+### Snapshot target shape validation (staged)
+
+Base `14694def7`; both snapshot import entry points now reject kind-58 keys
+unless they have the exact 19-byte FileID layout, nonzero inode/generation,
+and a shard matching the inode. Values must contain 1–4095 non-NUL bytes.
+Validation scans the incoming image before mutation, including rows the
+streaming diff would omit as unchanged.
+
+Linux overlay `14694def7-snapshot`: `make -j2 tests/test_kv_snap_import`
+and `./tests/test_kv_snap_import` **PASS**, including 27 target-shape cases:
+one valid and eight malformed shapes through blob import and streaming import
+with empty or identical local images. Rejection preserves existing sentinel
+data and writes no target. Existing bounded-memory, interrupted import,
+failed-batch retry, ordering and group-isolation tests also pass; the large
+image test reports a 1,618,216-byte peak heap against its 2 MiB limit.
+Successful fixtures were removed by test_tmpdir cleanup.
+
+This validates individual records only. Cross-row inode/target consistency,
+reader format gates and production RPC/log/FUSE wiring remain pending; no
+continuous deployment or live defect closure is claimed.

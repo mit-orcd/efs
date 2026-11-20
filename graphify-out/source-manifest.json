@@ -1394,7 +1394,7 @@
     "tests/test_kv_seg_bloom.c": 2,
     "tests/test_kv_seg_index.c": 3,
     "tests/test_kv_seg_stdio.c": 5,
-    "tests/test_kv_snap_import.c": 33,
+    "tests/test_kv_snap_import.c": 34,
     "tests/test_kv_snapshot_tail.c": 3,
     "tests/test_kv_wal_faults.py": 1,
     "tests/test_lane_bootstrap_export.py": 1,
@@ -2549,7 +2549,7 @@
     "src/kv/kv_mem.c": "cbfdd834c4da520adfa5dc878cea9dfb0c2717b4373f7bb8e9ba7b7b133d7fed",
     "src/kv/kv_order.h": "0cece8bb75a106d6d9f16e85c141ff8a85a93a4d0da761ebb00fa8b3bd7aec7f",
     "src/kv/kv_seg.c": "f154bcd91546534db9ecace877e6ed92e398ec8e7bb94be115d75d56b668ad9e",
-    "src/kv/kv_snap.c": "8af6d5d06edd3cbe628d32be82ca28b0f36f6d30509615f9304315270836e56f",
+    "src/kv/kv_snap.c": "fa7f36c787082e4cfe514756368466d005a81edfd698fd9ceee36b8cabbb3569",
     "src/kv/kv_wal.c": "88fa7ba3538ccb2f80a878b2825c9244570d7080e27cc620f734c8d600c4d592",
     "src/meta/README.md": "9eae2e9fa1e4571e0ba2fe50c34ca1de593a055cc2b045d4ce99d066ea51dcef",
     "src/meta/append_plan.c": "a2d200a5316ed722069dc32579fca67d2a6351e9bce322e7b61cd8e4d89b3384",
@@ -3265,7 +3265,7 @@
     "tests/test_kv_seg_bloom.c": "2d2fa10e8ea24eb39b7f15b24ef1411cc3499cbe071ed28a792a1b2ddfaa8763",
     "tests/test_kv_seg_index.c": "6c0e97c06f27d9b740f003b2fa13c016898296c205d3d877ccc51db4472f3fc4",
     "tests/test_kv_seg_stdio.c": "782bdd2c2f956b1c69394b11a7b65d70d26307ba89576e71501e9d3a3ac288af",
-    "tests/test_kv_snap_import.c": "b8a8a0288ee20def65512150901be39e803248e0347634c3a9b227d05c4e235f",
+    "tests/test_kv_snap_import.c": "65050ad4132ad862d708b7afec6ec3fdca5b823baf9091222e463288cbd14ee5",
     "tests/test_kv_snapshot_tail.c": "016c6099d3e86a5c9f29916ff14f9943f25329ede3b9c5cdabfe5db7ab7a9dd6",
     "tests/test_kv_wal_faults.py": "bb3f8eb0e1874c5234b7ed606ac82455eabe0ee71b810d6934d514e031c0066e",
     "tests/test_lane_bootstrap_export.py": "0999ac80490400b22ba89bbe4962c8e4f0009b9e3d65d61f3ddbd50bbc244f96",
@@ -3685,5 +3685,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "edf378f3ee0eff87b3122bafbc6b860c869fe36d"
+  "source_commit": "14694def72a525cbb0c62d9f764f0e1bbc3b5994"
 }

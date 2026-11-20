@@ -30,6 +30,15 @@ static int import_barrier_item(const uint8_t *key, uint32_t klen,
     if (klen < 3)
         return EFS_OK;
     kind = key[2];
+    if (kind == EFS_KV_KIND_SYMLINK) {
+        if (klen != 19 || !vlen || vlen > EFS_META_SYMLINK_MAX ||
+            !efs_load_be64(key + 3) || !efs_load_be64(key + 11) ||
+            efs_kv_inode_shard(efs_load_be64(key + 3)) !=
+                ((uint32_t)key[0] << 8 | key[1]) ||
+            memchr(val, 0, vlen))
+            return EFS_ERR_PROTO;
+    }
+
     if ((kind >= EFS_KV_KIND_RESERVED_MIN && kind <= EFS_KV_KIND_RESERVED_MAX) ||
         (kind == EFS_KV_KIND_CHUNK && vlen >= 12 &&
          !val[8] && !val[9] && !val[10] && val[11] == 2)) {
