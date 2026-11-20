@@ -27,7 +27,7 @@ static uint32_t rd32be(const uint8_t *p){uint32_t v=0;for(unsigned i=0;i<4;i++)v
 int efs_lock_grant(struct efs_kv *kv,const struct efs_lock_req *q){(void)kv;assert(q->ino==4097 && q->generation==8 && q->owner.epoch==1);calls++;return verdict;}
 int efs_lock_release(struct efs_kv *kv,const struct efs_lock_req *q){return efs_lock_grant(kv,q);}
 #define APPLY_LOG(...) ((void)index)
-''' + '\n'.join(define(n) for n in ['HOST_LOCK_LEN','HOST_SESS_LEASE_LEN']) + '\n' + s[a:b] + r'''
+''' + '\n'.join(define(n) for n in ['HOST_LOCK_LEN']) + '\n' + s[a:b] + r'''
 static int core_result(uint32_t clen,int rc)
 {uint8_t cmd[2]={EFS_MD_CMD_LOCK,1};int ret;
 ''' + s[c:d] + r'''
