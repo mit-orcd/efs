@@ -278,7 +278,7 @@ State: `g_wb_errors[]` and every `wb_inode_error` under `g_wb_error_mu`.
 
 Entry points: `efs_wb_description_open`, `efs_wb_description_close`, `efs_wb_description_sync`, `efs_wb_inode_stalled`.
 
-Functions: `wb_error_get` `wb_error_retire` `efs_wb_description_open` `efs_wb_description_close` `efs_wb_description_sync` `efs_wb_inode_stalled` `wb_error_record_add` `wb_error_record_resolve`
+Functions: `wb_error_get` `wb_error_retire` `efs_wb_description_open` `efs_wb_description_close` `efs_wb_description_sync` `efs_wb_inode_stalled` `wb_error_record_add` `wb_error_record_lost` `wb_error_record_resolve`
 
 Logs: none of its own.
 
