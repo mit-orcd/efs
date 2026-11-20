@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Bounded diagnostic observer; original POSIX cases/deadlines stay unchanged.
+
+ROOT/many-observer/posix_suite.py contains opt-in bounded many-files phase markers.
+This is profiling-ON attribution, never release acceptance or a product fix.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
+import time
+from continuous_coverage import parse_results
+
+CASES = ('dir_many_files',)
+EVENTS = {'create-write-close', 'list-created', 'unlink', 'list-empty', 'case-complete'} | {
+    '%s-%03d' % (phase, count) for phase in ('created', 'unlinked') for count in range(25, 301, 25)}
+
+class Summary:
+    def __init__(self):
+        self.phases = []; self.invalid = 0; self.dropped = 0
+
+    def add(self, data):
+        try:
+            if len(data) > 512: raise ValueError('oversize')
+            fields = dict(word.split('=', 1) for word in data.decode('ascii').split())
+            if fields['test'] not in CASES or fields['event'] not in EVENTS:
+                raise ValueError('case or phase')
+            row = dict(event=fields['event'], mono_ns=int(fields['mono_ns']))
+            if len(self.phases) < 29: self.phases.append(row)
+            else: self.dropped += 1
+        except (ValueError, KeyError, UnicodeError):
+            self.invalid += 1
+
+    def result(self):
+        return dict(phases=self.phases, invalid_datagrams=self.invalid,
+                    dropped_phases=self.dropped,
+                    interpretation='Nonblocking markers may be lost; last marker is a lower bound on progress, not proof of a stuck syscall.')
+
+
+def run(root, start_at=None):
+    root=Path(root).resolve(); out=root/'diag-many.json'; tsv=root/'diag-many.tsv'; address=root/'diag-many.sock'
+    if out.exists() or tsv.exists() or address.exists():raise ValueError('existing diagnostic; inspect instead of rerunning')
+    if start_at is not None:
+        if start_at-time.time()>60:raise ValueError('diagnostic start too far away')
+        while time.time()<start_at:time.sleep(max(0,min(.2,start_at-time.time())))
+    lease=json.loads((root/'lease.json').read_text())
+    if lease['allow_write'] is not True or lease['valid_until']<=time.time():raise ValueError('lease denies diagnostic')
+    manifest=json.loads((root/'run.json').read_text())
+    if manifest['remote_root']!=str(root):raise ValueError('foreign fixture')
+    suite=root/'many-observer/posix_suite.py'; digest=hashlib.sha256(suite.read_bytes()).hexdigest()
+    with (root/'diag-many-attempt.json').open('x') as f:
+        json.dump(dict(source=manifest['source'],suite_sha256=digest,time=time.time()),f)
+    summary=Summary(); proc=None; timed_out=False
+    with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as receiver:
+        receiver.bind(str(address));receiver.settimeout(.1)
+        try:
+            env=dict(os.environ,EFS_POSIX_PHASE_SOCKET=str(address),EFS_POSIX_PHASE_CLIENT='qualification-diag')
+            cmd=[sys.executable,str(suite),str(root/'mount-b'),'--filter','dir_many_files','--jobs','1','--results',str(tsv)]
+            proc=subprocess.Popen(cmd,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+            deadline=time.monotonic()+90
+            while True:
+                try:summary.add(receiver.recv(513))
+                except socket.timeout:
+                    if proc.poll() is not None:break
+                if time.monotonic()>deadline:
+                    timed_out=True;break
+        finally:
+            if proc is not None and proc.poll() is None:
+                os.killpg(proc.pid,signal.SIGTERM)
+                try:proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:os.killpg(proc.pid,signal.SIGKILL);proc.wait()
+                try:os.killpg(proc.pid,signal.SIGKILL)
+                except ProcessLookupError:pass
+            address.unlink(missing_ok=True)
+    result=dict(source=manifest['source'],suite_sha256=digest,diagnostic=True,
+                outer_timeout=timed_out,exit=None if proc is None else proc.returncode,summary=summary.result())
+    try:
+        result['cases']=parse_results(tsv)
+        if set(result['cases']) != set(CASES):raise ValueError('wrong case denominator')
+    except (OSError,ValueError) as exc:result['incomplete']=str(exc)[:200]
+    out.write_text(json.dumps(result,indent=2)+'\n')
+    tsv.unlink(missing_ok=True)
+    return result
+
+
+if __name__=='__main__':
+    print(json.dumps(run(sys.argv[1],float(sys.argv[2]) if len(sys.argv)>2 else None)))

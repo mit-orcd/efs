@@ -8,10 +8,28 @@ import io
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts/soak'))
 from deep_phase_probe import Summary,run
+from many_phase_probe import Summary as ManySummary, run as run_many
 from mkdir_profile import summarize
 
 
 class PhaseTest(unittest.TestCase):
+    def test_many_progress_is_bounded_and_lease_required(self):
+        summary = ManySummary()
+        for i in range(40):
+            summary.add(b'test=dir_many_files event=created-025 pid=123 mono_ns=10')
+        self.assertEqual(len(summary.phases), 29)
+        self.assertEqual(summary.dropped, 11)
+        for data in (b'broken', b'x'*513, b'test=other event=created-025 mono_ns=10',
+                     b'test=dir_many_files event=created-301 mono_ns=10'):
+            summary.add(data)
+        self.assertEqual(summary.invalid, 4)
+        self.assertEqual(set(summary.phases[0]), {'event', 'mono_ns'})
+        with tempfile.TemporaryDirectory() as tmp:
+            r = Path(tmp)
+            (r/'lease.json').write_text(json.dumps(dict(allow_write=False, valid_until=0)))
+            with self.assertRaises(ValueError): run_many(r)
+            self.assertFalse((r/'diag-many-attempt.json').exists())
+
     def test_aggregate_cases_depth_and_errors(self):
         s=Summary()
         for case in ('dir_deep_nesting','dir_deep_nesting_beyond_64'):

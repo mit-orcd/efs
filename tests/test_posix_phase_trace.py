@@ -28,6 +28,29 @@ def shape(source, name="dir_deep_nesting"):
 # Canonical AST of actual b239dc7d case, excluding only observer calls.
 assert hashlib.sha256(shape((root/'tests/posix/posix_suite.py').read_text()).encode()).hexdigest() == '1cdb1d66e21f56f3a1e03b878d8cfef6807168c7d04c026f70823b840d2357e7'
 assert hashlib.sha256(shape((root/'tests/posix/posix_suite.py').read_text(), "names_crazy_dirs").encode()).hexdigest() == 'c76963682dc2fb2ce8341ed18441ee2cd99496ac7c59ad4c91581401ac057668'
+# The many-files diagnostic must preserve every original operation and budget.
+class StripManyPhases(ast.NodeTransformer):
+    def visit_Expr(self, node):
+        if isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name) and node.value.func.id == '_deep_phase':
+            return None
+        return self.generic_visit(node)
+    def visit_If(self, node):
+        node = self.generic_visit(node)
+        return node if node.body else None
+many_source = (root/'tests/posix/posix_suite.py').read_text()
+many_fn = next(n for n in ast.parse(many_source).body if isinstance(n, ast.FunctionDef) and n.name == 'dir_many_files')
+baseline = ast.parse('''@test
+@budget(75)
+def dir_many_files(d):
+    n = 300
+    for i in range(n):
+        wr(os.path.join(d, "f%04d" % i), b"x")
+    eq(len(os.listdir(d)), n, "many files listed")
+    for i in range(n):
+        os.unlink(os.path.join(d, "f%04d" % i))
+    eq(len(os.listdir(d)), 0, "many files removed")
+''').body[0]
+assert ast.dump(StripManyPhases().visit(many_fn)) == ast.dump(baseline)
 saved = dict(os.environ)
 try:
     os.environ.pop('EFS_POSIX_PHASE_SOCKET', None)
@@ -55,6 +78,28 @@ try:
         observed = [dict(x.split('=', 1) for x in line.split()) for line in (work/'posix-case-phases.log').read_text().splitlines()]
         assert [e['event'] for e in observed] == ['create-read-list', 'remove', 'absence-check', 'case-complete']
         assert all(e['test'] == 'names_crazy_dirs' and e['client'] == '3' for e in observed)
+        # Exact completed batches distinguish create/write/close from listing
+        # and deletion. A failure must not emit a successful batch marker.
+        original_phase, original_wr = suite._deep_phase, suite.wr
+        markers = []
+        suite._deep_phase = lambda event, **kw: markers.append((event, kw['test_name']))
+        try:
+            assert suite.invoke(suite.dir_many_files, str(work/'many')) == ('PASS', '')
+            expected = ['create-write-close'] + ['created-%03d' % i for i in range(25, 301, 25)] + ['list-created', 'unlink'] + ['unlinked-%03d' % i for i in range(25, 301, 25)] + ['list-empty', 'case-complete']
+            assert markers == [(e, 'dir_many_files') for e in expected]
+            markers.clear()
+            calls = [0]
+            failure = OSError(5, 'controlled many-files write')
+            def fail_26(path, data):
+                calls[0] += 1
+                if calls[0] == 26: raise failure
+                return original_wr(path, data)
+            suite.wr = fail_26
+            status, detail = suite.invoke(suite.dir_many_files, str(work/'many-failed'))
+            assert status == 'FAIL' and 'controlled many-files write' in detail
+            assert markers == [('create-write-close', 'dir_many_files'), ('created-025', 'dir_many_files')]
+        finally:
+            suite._deep_phase, suite.wr = original_phase, original_wr
         # No receiver, and a filled receiver queue, must never block or affect case bytes.
         os.environ['EFS_POSIX_PHASE_SOCKET'] = str(work/'absent')
         assert suite.invoke(suite.dir_deep_nesting, str(work/'absent-sink')) == ('PASS', '')
