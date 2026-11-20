@@ -767,3 +767,10 @@ python3 tests/test_k136_utimens_lanes.py	240	1	K136: 90 s workload plus bounded 
 python3 tests/test_k136_create_capture.py	10	1	K136: portable captured CREATE batch unit	test	meta/meta_apply	K136: captured parent path performs only own-group reads and writes, handles duplicate and receipt hit, refuses wrong group
 python3 tests/test_k122_report_loop.py	10	1	deterministic production loop adapter, no wall-clock waits	test	client/write	K122: REPORT call-site mutants and inode-only STALE retain ownership and end without the bound
 python3 tests/test_k122_flush_direct.py	10	1	deterministic production routing adapters	test	client/write,client/efs_fuse.write,common/common	K122 reachability: a partial cache patch falls back to a direct write of the whole overlapping range
+python3 tests/test_soak_store_usage.py	30	1	fast suite, 30 s ceiling	test	harness	soak store usage regression
+python3 tests/test_soak_retry_tracker.py	30	1	fast suite, 30 s ceiling	test	harness	soak retry tracker regression
+python3 tests/test_soak_workload_accounting.py	30	1	fast suite, 30 s ceiling	test	harness	soak workload accounting regression
+python3 tests/test_soak_lease_writer.py	30	1	fast suite, 30 s ceiling	test	harness	soak lease writer regression
+python3 tests/test_soak_write_diagnostics.py	30	1	fast suite, 30 s ceiling	test	harness	soak write diagnostics regression
+python3 tests/test_xattr_rpc_identity.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	xattr rpc identity regression
+python3 tests/test_xattr_wire.py	30	1	fast suite, 30 s ceiling	test	server/handler	Xattr mutation identity framing and read wire regression

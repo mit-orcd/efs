@@ -59,4 +59,4 @@ gate or authorize deployment. Keep unresolved work linked from its queue/ledger.
 
 ## Mac deleting-soak repair branch
 
-[Harness groundwork and unresolved product findings](../../results/soak/mac-20261120-repair.md): original functional gate FAIL; replacement continuous run NOTRUN. Nine harness regressions pass; no product fix or redeployment claimed.
+[Harness groundwork and unresolved product findings](../../results/soak/mac-20261120-repair.md): original functional gate FAIL; replacement continuous run NOTRUN. Harness regressions pass; xattr lost-reply defect reproduced on the frozen original and repaired in live validation. Repair review ongoing; no redeployment claimed.

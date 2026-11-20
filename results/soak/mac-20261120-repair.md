@@ -1,12 +1,13 @@
-# Mac deleting-soak repair: harness groundwork
+# Mac deleting-soak repair: harness and xattr replay
 
 Gate: original Mac 24-hour functional/deletion soak. Overall verdict remains
-FAIL (19 observed workload failures); product fixes and replacement continuous
-run are NOTRUN. This page records harness changes, not a qualification pass.
+FAIL (19 observed workload failures). Xattr replay repair passes targeted validation;
+other product findings remain open and the replacement continuous run is NOTRUN.
 
 Original tested source: fadaf1bc80103b4dbd2712e5a2304ba238e13cc7.
 Repair base: 02c3c2f02 (devel), separate branch codex/mac-soak-repair-20261120.
-No new EFS binary has been built or deployed by these changes. Exact original
+Repair binaries were built only in isolated validation fixtures; no continuous
+run has been deployed. Exact original
 binary hashes and original start/end are in the compact local run.json and
 binaries.json under /Users/mike/Documents/Codex/efs-soak-20261119.
 
@@ -58,7 +59,7 @@ needs a deterministic lost-reply regression and replay-safe mutation design.
 
 ## Remaining gates
 
-Original run remains untouched. These scripts are not yet a deployed 24/7
+Original evidence is preserved and the original run is closed. These scripts are not yet a deployed 24/7
 lifecycle: bounded continuous summary rotation, restart identity,
 service lifetime handling, binary identity and real-VM integration remain gates.
 Do not launch them against the original fixture. Before the replacement run,
@@ -66,3 +67,49 @@ close the original owned services/mounts, verify closure, preserve compact final
 results, then remove owned raw stores/builds/temp. Never delete a mounted tree.
 All product findings require individual fixes/validation or explicit unresolved
 status. No disks enlarged, snapshots created, unrelated processes changed or push.
+
+## Final original baseline (closed)
+
+Both clients completed with issues: 155,484 transactions, 155,465 PASS and
+19 FAIL (13 on efs1, 6 on efs2). All 18 serial POSIX rounds completed,
+4,014 selected results: 3,892 PASS, 72 FAIL, 50 SKIP. Failed-case counts:
+dir_many_files 17, names_crazy_dirs 16, concurrent_creates_same_dir 16,
+mtime_monotonic_many_writes 18, dir_deep_nesting 1,
+dir_deep_nesting_beyond_64 1, names_crazy_roundtrip 2, hardlink_three_names 1.
+
+Compact final receipts and verified binary identities are local
+`/Users/mike/Documents/Codex/efs-soak-20261119/final-summary.json` and
+`final-efs1.json`, `final-efs2.json`, `final-efs3.json`. All four normal unmounts
+succeeded; post-stop inspection found no fixture processes or mounts. Owned
+stores, source/builds, binaries and raw logs were pruned, with per-host
+`pruned-efsN.json` receipts. efs1 client-a recorded -15 after normal unmount and
+explicit service stop; no retained unmount-data-loss/force-discard markers.
+No precise cumulative drain duration is claimed from sparse retained samples.
+
+## Xattr replay repair (implemented; validation in progress)
+
+Current mutations send only UUID/epoch, while generic RPC retries can resend
+on lost replies. The host submits each received REMOVE; metadata correctly
+returns NODATA for an absent name. A successful REMOVE whose reply is lost
+therefore needs replay protection. This source trace does not prove that the
+natural ENODATA events followed that path.
+
+Use the existing bounded opid request identity and contiguous acknowledgement,
+not an in-memory cache or treating NODATA as success. Client admission must own
+an opid slot until terminal completion. Handler and log command must require
+full identity for mutations; GET/LIST stay reads. Serialized apply must probe
+the durable receipt before changing the attribute, and atomically commit the
+attribute/inode update with its receipt. Deterministic refusal verdicts also
+need receipts. If the receipt window cannot accept an entry, refuse before
+mutation, never apply unprotected. A distinct subsequent REMOVE must still
+return NODATA. Validate lost-success reply, concurrent same-id requests,
+restart replay, fresh-id absent REMOVE, CREATE/REPLACE refusals, full window,
+fencing and malformed wire/log identities before deployment.
+
+Live xattr validation (2026-11-20): three private loopback members, 1 GiB quota each, fault-enabled client. `python3 tests/test_xattr_replay_live.py` PASS: one successful REMOVE reply consumed by test hook; ordinary retry succeeds; fresh REMOVE returns ENODATA. Normal unmount, client exit 0, no fallback cleanup, owned processes ended and raw test stores removed. Initial one-member attempt could not form (harness setup error), also closed and removed. The frozen-baseline control below and handler/log framing regressions pass; this does not establish causality for the natural soak failures.
+
+Frozen-original negative control: `fadaf1bc80103b4dbd2712e5a2304ba238e13cc7` plus only the test fault hook returned ENODATA (61) after losing the successful REMOVE reply. Three members, client exit 0, normal unmount, no fallback cleanup; raw fixture removed. Reproduce by archiving that revision, running `scripts/soak/prepare_xattr_baseline_control.py ARCHIVE`, building with `EFS_FAULTS=1`, and running `EFS_XATTR_BASELINE_CONTROL=1 python3 tests/test_xattr_replay_live.py`. Repaired run succeeds without the control flag. Natural-soak attribution remains unproven.
+
+Targeted validation for this repair tree (parent `59a3606ad` plus the changes in this commit): Linux `make -j2 all`, `./tests/test_meta_apply test_xattr test_xattr_replay` PASS. Memory and synchronous LSM cover receipt persistence after reopen, successful replay, fresh absent REMOVE, CREATE/REPLACE refusal replay after external changes, full receipt-window refusal without mutation, malformed identity, and fencing. Local `test_xattr_rpc_identity.py` and `test_xattr_wire.py` PASS: extracted production functions with stubbed transport/host/metadata validate identity framing, slot release, truncated/oversized log and wire rejection, and read framing. Live repaired test uses an EFS_FAULTS client, three private TCP members on efs1, 1 GiB quota each, one empty file and one xattr; client exit 0 and no fallback unmount. No full-suite qualification or natural-soak causal attribution is claimed. Graph rebuild reports a pre-existing protocol-header parse gap and unresolved call edges; graph navigation is not runtime proof.
+
+Validated Linux binary SHA-256: efsd `a7a1da80604f00dd6b949246c7bc6616a4c07a12b633b31922a33b6cd77913fb`; fault client `498688516f6f21f84b1a0593780bf51019b03149a50fd642a5841d6d6e3e1d02`; expanded metadata test `893db31ba3f9ba11ef7281a21049be62ef841271329e0404ee1e17c2d9d584d0`. Archive builds report unknown descriptive version; these hashes identify the tested binaries. Deployment must embed the repair commit identity.

@@ -6134,6 +6134,104 @@ static void test_recovery_marks(void)
     efs_kv_mem_free(kv);
 }
 
+static void test_xattr_replay_backend(int durable)
+{
+    char dir[EFS_TEST_PATH];
+    struct efs_kv_lsm_cfg cfg = {EFS_KV_LSM_SYNC,0,4,0};
+    if (durable) {
+        efs_test_path(dir,sizeof(dir),"efs-xattr-replay-XXXXXX");
+        CHECK(efs_test_mkdtemp(dir)!=NULL,"durable directory");
+    }
+    struct efs_kv *kv = durable ? efs_kv_lsm_open(dir,&cfg) : efs_kv_mem_create();
+    struct efs_opid_req q = {.id = {.client_uuid = {71}, .session_epoch = 1, .seq = 1}};
+    efs_ino_t ino = 0;
+    const uint8_t *name = (const uint8_t *)"user.replay";
+    uint8_t got[8]; uint32_t n;
+    CHECK(kv && efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644,
+                                     "xattr-replay", &ino) == EFS_OK, "create");
+    uint32_t shard = efs_kv_inode_shard(ino);
+    CHECK(efs_session_create(kv,q.id.client_uuid,1)==EFS_OK &&
+          efs_session_register(kv,q.id.client_uuid,1,shard)==EFS_OK &&
+          efs_session_establish(kv,shard,q.id.client_uuid,1)==EFS_OK,"session");
+    CHECK(efs_meta_apply_xattr_opid(kv,ino,T0,EFS_XATTR_SET,0,name,11,
+                                   (const uint8_t *)"a",1,&q)==EFS_OK,"set");
+    q.ack=1; q.id.seq=2;
+    CHECK(efs_meta_apply_xattr_opid(kv,ino,T0+1,EFS_XATTR_REMOVE,0,name,11,
+                                   NULL,0,&q)==EFS_OK,"first remove");
+    if (durable) {
+        efs_kv_lsm_close(kv);
+        kv=efs_kv_lsm_open(dir,&cfg);
+        CHECK(kv!=NULL,"reopen after lost reply");
+        if (!kv) return;
+    }
+    /* First successful reply is discarded: resend the same identity. */
+    CHECK(efs_meta_apply_xattr_opid(kv,ino,T0+2,EFS_XATTR_REMOVE,0,name,11,
+                                   NULL,0,&q)==EFS_OK,"lost-reply replay");
+    q.ack=2; q.id.seq=3;
+    CHECK(efs_meta_apply_xattr_opid(kv,ino,T0+3,EFS_XATTR_REMOVE,0,name,11,
+                                   NULL,0,&q)==EFS_ERR_NODATA,"fresh remove absent");
+    CHECK(efs_meta_apply_xattr(kv,ino,T0+4,EFS_XATTR_SET,0,name,11,
+                              (const uint8_t *)"b",1)==EFS_OK,"recreate");
+    CHECK(efs_meta_apply_xattr_opid(kv,ino,T0+5,EFS_XATTR_REMOVE,0,name,11,
+                                   NULL,0,&q)==EFS_ERR_NODATA,"refusal replay");
+    n=sizeof(got);
+    CHECK(efs_meta_xattr_get(kv,ino,name,11,got,&n)==EFS_OK && n==1 && got[0]=='b',
+          "refusal replay must not remove recreated value");
+    q.id.seq=1000; /* Beyond the bounded window: no mutation without receipt. */
+    CHECK(efs_meta_apply_xattr_opid(kv,ino,T0+6,EFS_XATTR_REMOVE,0,name,11,
+                                   NULL,0,&q)==EFS_ERR_BUSY,"full window refused");
+    n=sizeof(got);
+    CHECK(efs_meta_xattr_get(kv,ino,name,11,got,&n)==EFS_OK && got[0]=='b',"retained");
+    q.ack=3; q.id.seq=4;
+    CHECK(efs_meta_apply_xattr_opid(kv,ino,T0+7,EFS_XATTR_SET,EFS_XATTR_CREATE,
+                                   name,11,(const uint8_t *)"c",1,&q)==EFS_ERR_EXIST,
+          "CREATE refusal receipt");
+    CHECK(efs_meta_apply_xattr(kv,ino,T0+8,EFS_XATTR_REMOVE,0,name,11,NULL,0)==EFS_OK,
+          "remove externally");
+    CHECK(efs_meta_apply_xattr_opid(kv,ino,T0+9,EFS_XATTR_SET,EFS_XATTR_CREATE,
+                                   name,11,(const uint8_t *)"c",1,&q)==EFS_ERR_EXIST,
+          "replay CREATE refusal after deletion");
+    n=sizeof(got);
+    CHECK(efs_meta_xattr_get(kv,ino,name,11,got,&n)==EFS_ERR_NODATA,"not recreated");
+    q.ack=q.id.seq;
+    CHECK(efs_meta_apply_xattr_opid(kv,ino,T0+10,EFS_XATTR_SET,0,name,11,
+                                   (const uint8_t *)"d",1,&q)==EFS_ERR_INVAL,
+          "ack cannot acknowledge in-flight request");
+    q.ack=4; q.id.seq=5;
+    CHECK(efs_meta_apply_xattr_opid(kv,ino,T0+11,EFS_XATTR_SET,EFS_XATTR_REPLACE,
+                                   name,11,(const uint8_t *)"e",1,&q)==EFS_ERR_NODATA,
+          "REPLACE refusal receipt");
+    CHECK(efs_meta_apply_xattr(kv,ino,T0+12,EFS_XATTR_SET,0,name,11,
+                              (const uint8_t *)"f",1)==EFS_OK,"external recreate");
+    CHECK(efs_meta_apply_xattr_opid(kv,ino,T0+13,EFS_XATTR_SET,EFS_XATTR_REPLACE,
+                                   name,11,(const uint8_t *)"e",1,&q)==EFS_ERR_NODATA,
+          "replayed REPLACE refusal cannot overwrite new value");
+    n=sizeof(got);
+    CHECK(efs_meta_xattr_get(kv,ino,name,11,got,&n)==EFS_OK && got[0]=='f',"new value retained");
+    q.id.seq=0;
+    CHECK(efs_meta_apply_xattr_opid(kv,ino,T0+14,EFS_XATTR_REMOVE,0,name,11,
+                                   NULL,0,&q)==EFS_ERR_INVAL,"zero sequence rejected");
+    q.id.seq=6; q.id.session_epoch=0;
+    CHECK(efs_meta_apply_xattr_opid(kv,ino,T0+14,EFS_XATTR_REMOVE,0,name,11,
+                                   NULL,0,&q)==EFS_ERR_INVAL,"zero epoch rejected");
+    q.id.session_epoch=1; q.id.client_uuid[0]=0;
+    CHECK(efs_meta_apply_xattr_opid(kv,ino,T0+14,EFS_XATTR_REMOVE,0,name,11,
+                                   NULL,0,&q)==EFS_ERR_INVAL,"zero UUID rejected");
+    q.id.client_uuid[0]=71; q.id.seq=5;
+    CHECK(efs_session_fence_local(kv,shard,q.id.client_uuid,2)==EFS_OK,"fence");
+    CHECK(efs_meta_apply_xattr_opid(kv,ino,T0+11,EFS_XATTR_SET,EFS_XATTR_CREATE,
+                                   name,11,(const uint8_t *)"c",1,&q)==EFS_ERR_FENCED,
+          "fenced session cannot replay");
+    if (durable) efs_kv_lsm_close(kv); else efs_kv_mem_free(kv);
+}
+
+static void test_xattr_replay(void)
+{
+    test_xattr_replay_backend(0);
+    test_xattr_replay_backend(1);
+}
+
 static void test_xattr(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
@@ -8687,6 +8785,7 @@ int main(int argc, char **argv)
     RUN(test_create_lookup_unlink);
     RUN(test_k136_create_captured_parent);
     RUN(test_xattr);
+    RUN(test_xattr_replay);
     RUN(test_mkdir);
     RUN(test_mkdir_group_affinity);
     RUN(test_create_remote_parent);

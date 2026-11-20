@@ -109,7 +109,7 @@ static int pack_lease_cmd(uint8_t *out, uint32_t *len, int open, efs_ino_t ino,
                           uint32_t epoch);
 #define HOST_CMD_MAX       512 /* stack size for small cmds, not a wire cap */
 #define HOST_SETATTR_LEN   EFS_META_SETATTR_COMMAND_LEN
-#define HOST_XATTR_HDR     48 /* 28 + session uuid/epoch (K5) */
+#define HOST_XATTR_HDR     64 /* 28 + full operation identity (36 bytes) */
 #define HOST_UTIMENS_LEN   93 /* 73 + session uuid/epoch (K5) */
 /* D25 single-entry TRUNCATE (protocol §1.2): tag kind ino:8 inode_gen:8
  * expect_epoch:8 expect_base_size:8 size:8 mtime_ns:8 opid:36. Exactly
@@ -1983,11 +1983,11 @@ static int apply_xattr_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     body = (uint32_t)nlen + vlen;
     if (clen != HOST_XATTR_HDR + body)
         return EFS_ERR_UNSUPPORTED;
-    rc = efs_session_accept(h->kv, efs_kv_inode_shard(ino), cmd + 28,
-                            rd32be(cmd + 28 + EFS_OPID_UUID_LEN));
-    if (rc == EFS_OK)
-        rc = efs_meta_apply_xattr(h->kv, ino, now, op, flags, cmd + HOST_XATTR_HDR,
-                                  nlen, cmd + HOST_XATTR_HDR + nlen, vlen);
+    struct efs_opid_req q;
+    unpack_opid_trailer(cmd + 28, &q);
+    rc = efs_meta_apply_xattr_opid(h->kv, ino, now, op, flags,
+                                   cmd + HOST_XATTR_HDR, nlen,
+                                   cmd + HOST_XATTR_HDR + nlen, vlen, &q);
     if (rc != EFS_OK && rc != EFS_ERR_NODATA && rc != EFS_ERR_EXIST &&
         rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_INVAL &&
         rc != EFS_ERR_FENCED && rc != EFS_ERR_UNREGISTERED) {
@@ -23197,7 +23197,7 @@ _Static_assert(sizeof(struct efs_msg_xattr) == 24, "xattr request layout");
 void server_raft_host_xattr(efs_ino_t ino, uint8_t op, uint32_t flags,
                             const uint8_t *name, uint16_t nlen,
                             const uint8_t *val, uint32_t vlen,
-                            const uint8_t *sess_uuid, uint32_t sess_epoch,
+                            const struct efs_opid_req *q,
                             struct efs_msg_xattr_reply *out, uint32_t *out_len)
 {
     struct efs_raft_host *h = g_host;
@@ -23241,11 +23241,14 @@ void server_raft_host_xattr(efs_ino_t ino, uint8_t op, uint32_t flags,
         }
         return;
     }
-    /* SET/REMOVE name the mount session (K5): gate before propose, and the
-     * session bytes at +28 are checked again by the apply. */
+    /* Mutations require replay identity; legacy/session-only writes fail closed. */
+    if (!q || !efs_opid_req_valid(q) || !q->id.session_epoch || q->ack >= q->id.seq) {
+        out->status = EFS_INODE_RPC_INVAL;
+        return;
+    }
     rc = host_read_index(h, g, &hint);
     if (rc == EFS_OK)
-        rc = host_sess_gate(h, ino, sess_uuid, sess_epoch);
+        rc = host_sess_gate(h, ino, q->id.client_uuid, q->id.session_epoch);
     if (rc != EFS_OK) {
         out->status = rc_to_inode_status(rc);
         out->primary_id = host_reply_hint(rc, hint);
@@ -23259,8 +23262,7 @@ void server_raft_host_xattr(efs_ino_t ino, uint8_t op, uint32_t flags,
     cmd[22] = (uint8_t)(nlen >> 8);
     cmd[23] = (uint8_t)nlen;
     wr32be(cmd + 24, vlen);
-    memcpy(cmd + 28, sess_uuid, EFS_OPID_UUID_LEN);
-    wr32be(cmd + 28 + EFS_OPID_UUID_LEN, sess_epoch);
+    pack_opid_trailer(cmd + 28, q);
     if (nlen)
         memcpy(cmd + HOST_XATTR_HDR, name, nlen);
     if (vlen)

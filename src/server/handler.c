@@ -802,22 +802,21 @@ void server_handle_conn(struct efs_conn *conn)
                 payload_len >= sizeof(struct efs_msg_xattr)) {
                 req = payload;
                 body = (uint32_t)req->nlen + req->vlen;
-                /* SET/REMOVE carry the mount session suffix (K5). */
+                /* SET/REMOVE carry the full operation identity suffix. */
                 uint32_t sess = (req->op == EFS_XATTR_SET ||
-                                 req->op == EFS_XATTR_REMOVE) ? EFS_SESS_WIRE_LEN : 0;
+                                 req->op == EFS_XATTR_REMOVE) ? EFS_OPID_WIRE_LEN : 0;
                 if (req->nlen <= EFS_XATTR_NAME_MAX &&
                     req->vlen <= EFS_XATTR_VALUE_MAX &&
                     payload_len == sizeof(*req) + body + sess) {
-                    const uint8_t *su = NULL;
-                    uint32_t se = 0;
+                    struct efs_opid_req q, *qp = NULL;
                     name = (const uint8_t *)payload + sizeof(*req);
                     val = name + req->nlen;
                     if (sess) {
-                        su = val + req->vlen;
-                        memcpy(&se, su + EFS_OPID_UUID_LEN, 4);
+                        efs_opid_req_unpack(&q, val + req->vlen);
+                        qp = &q;
                     }
                     server_raft_host_xattr(req->ino, req->op, req->flags, name,
-                                           req->nlen, val, req->vlen, su, se,
+                                           req->nlen, val, req->vlen, qp,
                                            &rep, &rlen);
                 } else if (sess && req->nlen <= EFS_XATTR_NAME_MAX &&
                            req->vlen <= EFS_XATTR_VALUE_MAX &&

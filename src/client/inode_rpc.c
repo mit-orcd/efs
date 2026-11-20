@@ -781,6 +781,36 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
 static int rpc_writer_retry_pause(unsigned attempt);
 
 #if EFS_FAULTS
+/* Test-only one-shot loss of a successful REMOVE reply. The ordinary RPC
+ * loop must resend the same operation identity; no production retry policy
+ * or verdict is changed. Marker is consumed only for the named test xattr. */
+static int rpc_fault_xattr_reply(uint8_t type, const void *buf, uint32_t len,
+                                 uint8_t rtype, const void *payload, uint32_t plen)
+{
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    const char *marker = getenv("EFS_FAULT_XATTR_REMOVE_REPLY_FILE");
+    const char name[] = "user.soak-replay";
+    if (!marker || type != EFS_MSG_XATTR || rtype != EFS_MSG_XATTR_REPLY ||
+        len < sizeof(struct efs_msg_xattr) ||
+        plen < offsetof(struct efs_msg_xattr_reply, data)) return 0;
+    const struct efs_msg_xattr *req = buf;
+    const struct efs_msg_xattr_reply *reply = payload;
+    if (req->op != EFS_XATTR_REMOVE || req->nlen != sizeof(name)-1 || req->vlen ||
+        len != sizeof(*req)+req->nlen+EFS_OPID_WIRE_LEN ||
+        memcmp((const uint8_t *)buf+sizeof(*req),name,sizeof(name)-1) ||
+        reply->status != EFS_INODE_RPC_OK) return 0;
+    int dropped = 0;
+    pthread_mutex_lock(&mu);
+    if (!unlink(marker)) {
+        struct efs_opid_req q;
+        efs_opid_req_unpack(&q,(const uint8_t *)buf+len-EFS_OPID_WIRE_LEN);
+        fprintf(stderr,"test-xattr-reply-lost seq=%llu\n",(unsigned long long)q.id.seq);
+        dropped = EFS_ERR_NET;
+    }
+    pthread_mutex_unlock(&mu);
+    return dropped;
+}
+
 /* Test-only: consume a committed CREATE reply, then hide a replay as BUSY.
  * Retained FUSE CREATE uses separate framing and may switch submit/probe or
  * advance its ACK. Its creation arguments, identity and durable result must
@@ -899,7 +929,8 @@ static int rpc_type_mutates(uint8_t type, const void *req, uint32_t req_len)
  * a read, or a mutation whose identity makes a second execution harmless: a directory op with
  * its op-id, a truncate (SETATTR with mask SIZE or SIZE|MTIME and its op-id: the truncate receipt), an APPEND with
  * its ack suffix (append receipt), CREATE_RETAINED with probe=0 (directory op-id window).
- * chmod, chown, utimens, XATTR, HOLD and FLOCK carry no such record and are never cut. A REPORT is
+ * chmod, chown, utimens, HOLD and FLOCK carry no such record and are never cut.
+ * XATTR now carries a receipt identity but retains its existing wait policy. A REPORT is
  * not cut either: its records are guarded by their PUT tickets only, and a late first copy can
  * meet a superseded ticket that is not settled yet (K122). */
 static int rpc_reply_wait_cut(uint8_t type, const void *req, uint32_t req_len)
@@ -1015,6 +1046,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
         int rc = efs_conn_recv_msg(conn, &rtype, &payload, &plen);
         efs_metric_end(&wait_metric);
 #if EFS_FAULTS
+        if (!rc) rc=rpc_fault_xattr_reply(type,req,req_len,rtype,payload,plen);
         if (!rc) rc=rpc_fault_create_reply(type,req,req_len,rtype,payload,plen);
 #endif
         unsigned long long t3 = prof ? rpc_prof_now_us() : 0;
@@ -3954,7 +3986,7 @@ int efs_client_rpc_xattr(efs_export_id_t export_id, efs_ino_t ino, uint8_t op,
                          uint32_t *out_len)
 {
     uint8_t reqbuf[sizeof(struct efs_msg_xattr) + EFS_XATTR_NAME_MAX +
-                   EFS_XATTR_VALUE_MAX + EFS_SESS_WIRE_LEN];
+                   EFS_XATTR_VALUE_MAX + EFS_OPID_WIRE_LEN];
     struct efs_msg_xattr_reply rep;
     struct efs_msg_xattr *req;
     uint32_t req_len, got = 0, hdr;
@@ -3980,18 +4012,17 @@ int efs_client_rpc_xattr(efs_export_id_t export_id, efs_ino_t ino, uint8_t op,
     hdr = (uint32_t)offsetof(struct efs_msg_xattr_reply, data);
     memset(&rep, 0, hdr);
     if (op == EFS_XATTR_SET || op == EFS_XATTR_REMOVE) {
-        /* Mutations carry the mount session (K5); GET/LIST are reads. */
-        struct efs_opid identity;
-        rc = efs_client_publication_id(1, &identity);
-        if (rc != EFS_OK)
-            return rc;
-        memcpy(reqbuf + req_len, identity.client_uuid, EFS_OPID_UUID_LEN);
-        memcpy(reqbuf + req_len + EFS_OPID_UUID_LEN, &identity.session_epoch, 4);
-        req_len += EFS_SESS_WIRE_LEN;
-        rc = rpc_send_recv_admitted(efs_kv_inode_shard(ino), &identity,
+        /* Hold a sequence slot until this mutation's terminal reply. */
+        struct efs_opid_req q;
+        int slot = opid_begin(&q);
+        if (slot < 0) return EFS_ERR_BUSY;
+        efs_opid_req_pack(&q, reqbuf + req_len);
+        req_len += EFS_OPID_WIRE_LEN;
+        rc = rpc_send_recv_admitted(efs_kv_inode_shard(ino), &q.id,
                                     EFS_MSG_XATTR, reqbuf, req_len,
                                     EFS_MSG_XATTR_REPLY, &rep, hdr, sizeof(rep),
                                     &got);
+        opid_end(slot);
     } else
         rc = rpc_send_recv_shard(efs_export_shard_of(ino, EFS_KV_SHARD_BITS),
                                  EFS_MSG_XATTR, reqbuf, req_len,

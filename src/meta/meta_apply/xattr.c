@@ -3,6 +3,7 @@
 #include "apply_internal.h"
 #include "xattr.h"
 #include "rows.h"
+#include "init.h"
 
 /* Blob: u32 count, then count times u16 nlen, u32 vlen, name, value.
  * One key per inode. Empty means the key is absent, not a zero count. */
@@ -115,9 +116,39 @@ static int xattr_name_ok(const uint8_t *name, uint16_t nlen, const uint8_t *val,
     return EFS_OK;
 }
 
-int efs_meta_apply_xattr(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
+/* Attribute changes and their replay receipt share one atomic KV batch.
+ * A full receipt window refuses the mutation; it never applies unprotected. */
+static int xattr_commit(struct efs_kv *kv, efs_ino_t ino,
+                        const struct efs_opid_req *q, int verdict,
+                        const struct efs_kv_item *changes, unsigned count)
+{
+    struct efs_kv_item items[3];
+    uint8_t key[EFS_KV_KEY_MAX], value[EFS_OPID_VAL_MAX];
+    int rc;
+    if (verdict != EFS_OK && verdict != EFS_ERR_NODATA &&
+        verdict != EFS_ERR_EXIST && verdict != EFS_ERR_NOT_FOUND &&
+        verdict != EFS_ERR_INVAL)
+        return verdict;
+    if (count > 2) return EFS_ERR_INVAL;
+    if (count) memcpy(items, changes, count * sizeof(*items));
+    if (q) {
+        struct efs_opid_reply reply = {0};
+        reply.rc = verdict;
+        rc = opid_item(kv, efs_kv_inode_shard(ino), q, &reply,
+                       key, value, &items[count]);
+        if (rc < 0) return rc;
+        if (rc != 1) return EFS_ERR_BUSY;
+        count++;
+    }
+    if (!count) return verdict;
+    rc = meta_write_batch(kv, items, count);
+    return rc == EFS_OK ? verdict : rc;
+}
+
+static int xattr_apply_identity(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
                          uint8_t op, uint32_t flags, const uint8_t *name,
-                         uint16_t nlen, const uint8_t *val, uint32_t vlen)
+                         uint16_t nlen, const uint8_t *val, uint32_t vlen,
+                         const struct efs_opid_req *q)
 {
     struct efs_meta_row row;
     uint8_t blob[EFS_XATTR_BLOB_MAX], neu[EFS_XATTR_BLOB_MAX];
@@ -127,25 +158,25 @@ int efs_meta_apply_xattr(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
     int rc, replaced = 0;
 
     if (!kv || ino == 0)
-        return EFS_ERR_INVAL;
+        return xattr_commit(kv, ino, q, EFS_ERR_INVAL, NULL, 0);
     if (op != EFS_XATTR_SET && op != EFS_XATTR_REMOVE)
-        return EFS_ERR_INVAL;
+        return xattr_commit(kv, ino, q, EFS_ERR_INVAL, NULL, 0);
     if ((flags & ~(EFS_XATTR_CREATE | EFS_XATTR_REPLACE)) != 0)
-        return EFS_ERR_INVAL;
+        return xattr_commit(kv, ino, q, EFS_ERR_INVAL, NULL, 0);
     if ((flags & EFS_XATTR_CREATE) && (flags & EFS_XATTR_REPLACE))
-        return EFS_ERR_INVAL;
+        return xattr_commit(kv, ino, q, EFS_ERR_INVAL, NULL, 0);
     rc = xattr_name_ok(name, nlen, val, vlen);
     if (rc != EFS_OK)
-        return rc;
+        return xattr_commit(kv, ino, q, rc, NULL, 0);
     rc = efs_meta_apply_get_inode(kv, ino, &row);
     if (rc != EFS_OK)
-        return rc;
+        return xattr_commit(kv, ino, q, rc, NULL, 0);
     rc = xattr_load(kv, ino, k_xa, &kl, blob, &blen);
     if (rc != EFS_OK)
-        return rc;
+        return xattr_commit(kv, ino, q, rc, NULL, 0);
     rc = xattr_check_blob(blob, blen, &count);
     if (rc != EFS_OK)
-        return rc;
+        return xattr_commit(kv, ino, q, rc, NULL, 0);
     dp = 4;
     nc = 0;
     pos = blen ? 4 : 0;
@@ -159,12 +190,12 @@ int efs_meta_apply_xattr(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
 
         if (match && op == EFS_XATTR_SET) {
             if (flags & EFS_XATTR_CREATE)
-                return EFS_ERR_EXIST;
+                return xattr_commit(kv, ino, q, EFS_ERR_EXIST, NULL, 0);
             if (vl == vlen && (vlen == 0 || memcmp(vv, val, vlen) == 0))
-                return EFS_OK;
+                return xattr_commit(kv, ino, q, EFS_OK, NULL, 0);
             rc = blob_put(neu, EFS_XATTR_BLOB_MAX, &dp, name, nlen, val, vlen);
             if (rc != EFS_OK)
-                return rc;
+                return xattr_commit(kv, ino, q, rc, NULL, 0);
             nc++;
             replaced = 1;
         } else if (match && op == EFS_XATTR_REMOVE) {
@@ -172,26 +203,26 @@ int efs_meta_apply_xattr(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
         } else {
             rc = blob_put(neu, EFS_XATTR_BLOB_MAX, &dp, nm, nl, vv, vl);
             if (rc != EFS_OK)
-                return rc;
+                return xattr_commit(kv, ino, q, rc, NULL, 0);
             nc++;
         }
         pos += step;
     }
     if (op == EFS_XATTR_SET && !replaced) {
         if (flags & EFS_XATTR_REPLACE)
-            return EFS_ERR_NODATA;
+            return xattr_commit(kv, ino, q, EFS_ERR_NODATA, NULL, 0);
         rc = blob_put(neu, EFS_XATTR_BLOB_MAX, &dp, name, nlen, val, vlen);
         if (rc != EFS_OK)
-            return rc;
+            return xattr_commit(kv, ino, q, rc, NULL, 0);
         nc++;
     }
     if (op == EFS_XATTR_REMOVE && !replaced)
-        return EFS_ERR_NODATA;
+        return xattr_commit(kv, ino, q, EFS_ERR_NODATA, NULL, 0);
     efs_store_be32(neu, nc);
     row.base_ctime = max_u64(row.base_ctime, now);
     rc = efs_kv_key_inode(efs_kv_inode_shard(ino), ino, k_ino, &ki);
     if (rc != EFS_OK)
-        return rc;
+        return xattr_commit(kv, ino, q, rc, NULL, 0);
     pack_inode(v_ino, &row);
     memset(it, 0, sizeof(it));
     it[0].op = EFS_KV_PUT;
@@ -210,7 +241,33 @@ int efs_meta_apply_xattr(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
         it[1].val = neu;
         it[1].vlen = dp;
     }
-    return meta_write_batch(kv, it, 2);
+    return xattr_commit(kv, ino, q, EFS_OK, it, 2);
+}
+
+int efs_meta_apply_xattr(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
+                         uint8_t op, uint32_t flags, const uint8_t *name,
+                         uint16_t nlen, const uint8_t *val, uint32_t vlen)
+{
+    return xattr_apply_identity(kv, ino, now, op, flags, name, nlen, val, vlen, NULL);
+}
+
+int efs_meta_apply_xattr_opid(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
+                              uint8_t op, uint32_t flags, const uint8_t *name,
+                              uint16_t nlen, const uint8_t *val, uint32_t vlen,
+                              const struct efs_opid_req *q)
+{
+    struct efs_opid_reply reply;
+    int rc;
+    if (!kv || !ino || !q || !efs_opid_req_valid(q) ||
+        !opid_hosted(&q->id) || !q->id.session_epoch || q->ack >= q->id.seq)
+        return EFS_ERR_INVAL;
+    rc = efs_session_accept(kv, efs_kv_inode_shard(ino),
+                            q->id.client_uuid, q->id.session_epoch);
+    if (rc != EFS_OK) return rc;
+    rc = efs_meta_apply_opid_probe(kv, efs_kv_inode_shard(ino), &q->id, &reply);
+    if (rc < 0) return rc;
+    if (rc) return reply.rc;
+    return xattr_apply_identity(kv, ino, now, op, flags, name, nlen, val, vlen, q);
 }
 
 int efs_meta_xattr_get(struct efs_kv *kv, efs_ino_t ino, const uint8_t *name,

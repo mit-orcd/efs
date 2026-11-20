@@ -24,7 +24,9 @@ def operation(m,p,prefix,slot,seed,profile):
         with open(d/'a','xb',buffering=0) as f:
             view=memoryview(payload)
             while view:
-                n=f.write(view); assert n and n>0; written+=n; view=view[n:]
+                n=f.write(view)
+                assert n is not None and n>0, f'write made no progress: returned {n!r}, requested {len(view)}'
+                written+=n; view=view[n:]
             os.fsync(f.fileno())
         assert (q/'a').read_bytes()==payload,'peer content mismatch'
         if profile=='publish':
