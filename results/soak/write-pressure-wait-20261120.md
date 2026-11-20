@@ -117,3 +117,30 @@ build, service or fixture mutation occurred. Coordinator subsequently confirmed
 ownership of the exact Linux build, integration and fresh deployment; those
 receipts belong to its follow-up evidence. The observed baseline log is not a
 candidate acceptance result. Loaded validation remains OPEN.
+
+## Coordinator integrated Linux validation
+
+Normal production source `7b22f996978489038fbda6bbf904a4dadc7846a4` built
+successfully on efs1 with `make -j1 EFS_GIT_ID=7b22f9969
+EFS_GIT_DESCRIBE=7b22f9969 EFS_GIT_BRANCH=codex/mac-soak-repair-20261120`.
+Owned build `/data1/efs/evidence/mac-repair-20261120/pressure-wait-src` was
+limited to512MiB/600s:125.593s,512MiB peak,no swap. Version built
+2026-11-20T22:57:45Z. Binary SHA256:
+
+- efsd: `1db9d22767055a12da2b520d0abced9db45f2a68275d5c59f149097a97accfab`
+- mgmt: `341857425370c105f9b8639df2a962ac73501a6dcb7aa2fa30874dc6c07a3bbb`
+- fuse: `a7b9c7944364f5874ee00e5443d412438c0ae6684a2346a4ba3711659263ae6d`
+
+Initial Linux regression failed to compile because GCC treats the test fixture's
+same-line if/return as misleading indentation under -Werror. Test-only commit
+`4cad3d3f7` split the statements; production binaries unchanged. With that test
+revision, pressure_wait_budget, pressure_admission, pressure_contention and
+write_budget all PASS under512MiB/180s (0.281s,22.6MiB peak,no swap). No warning
+was suppressed. Mac integrated tests also PASS; final graph13/13PASS.
+
+Fresh qualification05 is prepared from the exact normal build with denied
+leases, not started at this report. Run04 remains a separate older revision;
+its failures are not results of this candidate. Loaded acceptance remains OPEN.
+The owned build is temporarily retained for this pending deployment. Compact
+binary and preparation receipts reside at
+`/Users/mike/Documents/Codex/efs-soak-continuous-qual-live-20261120-05`.
