@@ -31,10 +31,15 @@ LP = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'truncat
 LU = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'unlink', 'propose', 'single'])
 RC = ('tests/faults/efsd', ['python3', 'tests/test_k121_recapture.py'])
 LUC = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'unlink', 'captured', 'single'])
+SA = ('tests/test_txn', ['python3', 'tests/test_k126_rename_split_absent.py'])
 UL = ('tests/faults/efsd', ['python3', 'tests/test_k121_unlink_link.py'])
+RN = ('tests/faults/efsd', ['python3', 'tests/test_k126_rename_guard.py'])
 
 # name, file, old, new, (make target, test command), what kills it
 MUTANTS = [
+    ('rename-absent-split-dest-adds-del', HOST,
+     "    if (!xist && dloc_bytes == EFS_TXN_ABSENT)\n        dest_del_loc = 0;\n", "", SA,
+     'test_k126_rename_split_absent: a rename onto an absent name in a splitting directory adds a DEL part'),
     ('row-bytes-compare-removed', PINS,
      "    if (memcmp(dg, cmp->digest, sizeof(dg)))\n        return EFS_ERR_STALE;\n", "", MA,
      'test_k121_guard: row-bytes and active_lanes mismatch cases'),
@@ -136,8 +141,8 @@ DAEMON = [
      "        rc = efs_meta_pin_compare(kv, row.ino, &guard->cmp);\n        if (rc != EFS_OK)\n            return rc;\n", "", LU,
      'test_k121_late_entry unlink/propose/single, variant nopin kind own: only the compare of the own-group lane seqs refuses the late entry'),
     ('decide-guard-sent-as-plain-decide', HOST,
-     "                    rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, gd, gn);",
-     "                    rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, NULL, 0);", UL,
+     "UNLINK_HOLD_PROPOSE_FILE\");\n#endif\n                if (rc == EFS_OK)\n                    rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, gd, gn);",
+     "UNLINK_HOLD_PROPOSE_FILE\");\n#endif\n                if (rc == EFS_OK)\n                    rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, NULL, 0);", UL,
      'test_k121_unlink_link txn/captured: unlink succeeds, old name disappears, surviving link has nlink 1 and captured bytes'),
     ('unlink-link-after-capture-invalid', NS,
      "            return EFS_ERR_STALE; /* a link landed after the capture (the handler took the single path for nlink 1): capture again */",
@@ -156,6 +161,18 @@ DAEMON = [
     ('pins-not-resolved-after-the-entry', HOST,
      "            if (pins.n)\n                (void)host_resize_resolve_at(&rctx, &txid, &pins, efs_kv_inode_shard(ino), decided);",
      "            (void)decided;", DR, 'test_k121_decision_rows R10: the writer after the truncate waits under 3 s'),
+    ('rename-decide-guard-sent-as-plain-decide', HOST,
+     "                rc = host_ug_pack(&ug, EFS_MD_CMD_DECIDE_GUARD, gd, sizeof(gd), &gn);\n                if (rc == EFS_OK)\n                    rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, gd, gn);",
+     "                rc = host_ug_pack(&ug, EFS_MD_CMD_DECIDE_GUARD, gd, sizeof(gd), &gn);\n                if (rc == EFS_OK)\n                    rc = host_txn_commit(h, &t, &parts, coord, &hint);", RN,
+     'test_k126_rename_guard: a late RENAME copy that decides without the compare loses the own-lane source (state)'),
+    ('rename-foreign-pins-not-prepared', HOST,
+     "                           xdseq[i].key, xdseq[i].klen, xdseq[i].ver, 0, NULL, 0,\n                           &hint);\n        if (rc == EFS_OK && ug.on && ug.plan->npins)\n            rc = host_ug_pin(h, &ug, &hint);",
+     "                           xdseq[i].key, xdseq[i].klen, xdseq[i].ver, 0, NULL, 0,\n                           &hint);\n        if (rc == EFS_OK && ug.on && ug.plan->npins)\n            rc = EFS_OK;", RN,
+     'test_k126_rename_guard: the other group\'s lane is not pinned, so a foreign-lane overwrite is lost (state)'),
+    ('rename-decide-compare-skipped', PINS,
+     "    rc = efs_meta_pin_compare(kv, ino, &g->cmp);\n    if (rc == EFS_OK)\n        return efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT);",
+     "    rc = EFS_OK;\n    if (rc == EFS_OK)\n        return efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT);", RN,
+     'test_k126_rename_guard: the guarded DECIDE does not compare, so a late copy applies over newer bytes (state)'),
     ('retire-coordinator-from-the-pins', HOST,
      "(void)host_resize_resolve_at(&rctx, &txid, &pins, efs_kv_inode_shard(ino), decided);",
      "(void)host_resize_resolve(&rctx, &txid, &pins, decided);", DR,

@@ -910,6 +910,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_query_target_route.py
 	python3 tests/test_posix_query_budget.py
 	python3 tests/test_namespace_bounds.py
+	python3 tests/test_k126_rename_split_absent.py
 	python3 tests/test_namespace_fixture.py
 	python3 tests/test_namespace_envelope_fixture.py
 	python3 tests/test_deepsteps_transparent.py
@@ -1418,6 +1419,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k126_victim.py
 	python3 tests/test_k126_client_refresh.py unlink
 	python3 tests/test_k126_client_refresh.py rename
+	python3 tests/test_k126_rename_guard.py
 	python3 tests/test_k128_utimens_writer.py
 	python3 tests/test_k114_read_sites_live.py getchunks
 	python3 tests/test_k114_read_sites_live.py query
