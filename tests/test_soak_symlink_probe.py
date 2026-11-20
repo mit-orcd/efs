@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+import importlib.util
+import json
+import os
+from pathlib import Path
+import stat
+import tempfile
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+spec=importlib.util.spec_from_file_location('probe',Path(__file__).resolve().parents[1]/'scripts/soak/symlink_failure_on_mount.py')
+probe=importlib.util.module_from_spec(spec);spec.loader.exec_module(probe)
+
+
+class ProbeTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name);(self.root/'mount-a').mkdir()
+        (self.root/'mount-b').symlink_to(self.root/'mount-a',target_is_directory=True)
+        (self.root/'lease.json').write_text(json.dumps(dict(allow_write=True,valid_until=time.time()+90)))
+
+    def test_denied_lease_never_creates(self):
+        (self.root/'lease.json').write_text('{"allow_write":true,"valid_until":0}')
+        with patch.object(probe.os,'symlink') as create:
+            self.assertEqual(probe.run(self.root)['verdict'],'PROBE_ERROR')
+            create.assert_not_called()
+
+    def test_missing_hook_is_not_success(self):
+        self.assertEqual(probe.run(self.root)['verdict'],'PROBE_ERROR')
+        self.assertFalse((self.root/'mount-a/soak-symlink-fault').is_symlink())
+
+    def test_known_failure_is_labelled_separately(self):
+        original=os.symlink;calls=[]
+        def injected(target,path):
+            calls.append(path)
+            if len(calls)==1:
+                (self.root/'symlink-target.refuse').unlink()
+                path.touch()
+                raise OSError(probe.errno.EBUSY,'injected')
+            original(target,path)
+        with patch.object(probe.os,'symlink',injected),patch.object(probe.os,'lstat',return_value=SimpleNamespace(st_mode=stat.S_IFLNK,st_size=0)):
+            result=probe.run(self.root)
+        self.assertEqual(result['verdict'],'KNOWN_PARTIAL_CREATE_REPRODUCED')
+        self.assertTrue(result['fresh_create_after_cleanup_verified'])
+        self.assertEqual(len(calls),2)
+        self.assertEqual(json.loads((self.root/'coverage.json').read_text()),result)
+        self.assertFalse((self.root/'mount-a/soak-symlink-fault').is_symlink())
+
+
+if __name__=='__main__':unittest.main()

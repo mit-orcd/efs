@@ -551,3 +551,52 @@ overlay. The isolated fault-client build also **PASS** on Linux, labelled
 execution is **NOTRUN**, pending guarded fixture launch. Source order
 suggests partial namespace publication, but no live reproduction or original
 soak attribution is claimed here. Atomic symlink publication remains OPEN.
+
+
+### Guarded live attempt 08: partial symlink creation reproduced
+
+**KNOWN FAILURE REPRODUCED: 1/1 injected post-CREATE refusal.** Exact source
+`568f95efb451d96463404e3c739e1ece64dc9717`, normal daemons and isolated
+namespace-fault client; all binary version strings match 568f95efb, built on
+efs1 at 2026-11-20T18:35:20Z. The caller received EBUSY(16); an independent
+client observed the directory entry as a symlink of size zero. Removing that
+private name and performing a fresh ordinary create succeeded (1/1). The
+original receipt calls that `ordinary_retry_verified`; it was explicitly
+after deletion, not transparent retry/recovery. Future receipts use
+`fresh_create_after_cleanup_verified` to make that distinction explicit.
+No attribution to the four natural original-soak EIOs is established.
+
+Environment: efs1/2/3, TCP, three 2 GiB-quota members, four mounts, no
+background workload. Existing controller limits preserved: nodes 512 MiB,
+clients/probe 250 MiB, service lifetime 780s, 90s safety leases, unchanged
+Mac/guest disk/memory/store thresholds. The probe has a 120s bound and checks
+its lease before mutations. Admission was granted before launching it. The
+controller exited early only after receiving its compact result.
+
+Method: build `make -j2 all tests/faults/symlink-client` from 568f95efb with
+matching EFS_GIT_ID/EFS_GIT_DESCRIBE/branch metadata; stage normal efsd and
+efs-mgmt plus the isolated fault client under the name efs-fuse. A fresh
+LOCAL/build.json records full source, hashes and `probe: symlink-postcreate`.
+Run `python3 scripts/soak/prepare_distributed_profile.py LOCAL IDENTITY BINROOT`,
+then `python3 scripts/soak/distributed_profile.py LOCAL`. IDENTITY must be new
+and start with mac-validation-. The explicit probe mode selects
+`symlink_failure_on_mount.py` instead of the timing workload; ordinary
+profiling behavior is unchanged. A current lease is required; missing hook
+or unexpected result is PROBE_ERROR, never product success.
+
+SHA-256: efsd `307e9cc11a951f99afdbe87e41fb75c60bffa19e34276dad6b040903af0ca53b`;
+fault client `3e86d723e6e41d1f756816eec43ad61d62072e4735a88255ecd8e1ba84661c09`;
+efs-mgmt `18df0649a9467b6ff5fccc498b35f9b1911120cbe2002fb83d77b7adc34071c7`.
+Compact local evidence: `/Users/mike/Documents/Codex/efs-soak-validation-20261120-08/`
+(build, prepared/run, final, profile-summary and closure JSON). Remote compact
+receipts: `/data1/efs/evidence/mac-validation-20261120-08` on each host.
+All nodes, four clients and probe exited 0; normal unmount, no owned processes
+or mounts remained, raw stores/logs pruned. Copied binaries and the temporary
+staging bin directory were separately removed after fresh closure checks;
+PRUNED.txt records this. The shared investigation source build remains for
+the open repair. No continuous campaign was started.
+
+Harness regression `python3 tests/test_soak_symlink_probe.py`: **PASS 3 tests**
+(expired lease, missing hook, known-failure classification/cleanup); test
+catalog **PASS**. This finding requires an atomic publication/recovery design,
+not merely errno changes or blind unlink on failure.

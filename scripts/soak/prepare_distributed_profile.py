@@ -11,6 +11,8 @@ B=sys.argv[3]
 assert B.startswith('/data1/efs/evidence/') and all(c.isalnum() or c in '/-_' for c in B)
 HOSTS=['efs1','efs2','efs3']
 BUILD=json.loads((L/'build.json').read_text());EXPECTED=BUILD['hashes']
+PROBE=BUILD.get('probe')
+assert PROBE in (None,'symlink-postcreate')
 assert set(EXPECTED)=={'efsd','efs-fuse','efs-mgmt'}
 assert len(BUILD['source'])==40 and all(c in '0123456789abcdef' for c in BUILD['source'])
 def ssh(h,c,data=None):
@@ -30,8 +32,8 @@ for name,digest in EXPECTED.items():
   ssh(h,f'sudo -n -u efs tee {R}/bin/{name} >/dev/null',data)
   ssh(h,f'sudo -n chmod 755 {R}/bin/{name}')
   assert ssh(h,f'sha256sum {R}/bin/{name}').decode().split()[0]==digest
-manifest={'identity':IDENTITY,'purpose':'bounded distributed repair validation; not continuous run','source':BUILD['source'],'remote_root':R,'prepared_at':time.time(),'binaries':EXPECTED,'hosts':HOSTS,'services_started':False,'original_untouched':True}
+manifest={'identity':IDENTITY,'purpose':'bounded distributed repair validation; not continuous run','source':BUILD['source'],'remote_root':R,'prepared_at':time.time(),'binaries':EXPECTED,'hosts':HOSTS,'services_started':False,'original_untouched':True,'probe':PROBE}
 ssh('efs1',f'sudo -n -u efs tee {R}/measure_mtime.py >/dev/null',(S/'scripts/soak/measure_mtime.py').read_bytes())
-ssh('efs1',f'sudo -n -u efs tee {R}/coverage.py >/dev/null',(S/'scripts/soak/profile_coverage.py').read_bytes())
+ssh('efs1',f'sudo -n -u efs tee {R}/coverage.py >/dev/null',(S/'scripts/soak'/('symlink_failure_on_mount.py' if PROBE else 'profile_coverage.py')).read_bytes())
 (L/'prepared.json').write_text(json.dumps(manifest,indent=2)+'\n')
 print(json.dumps(manifest))

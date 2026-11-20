@@ -612,6 +612,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_opendir_authority_errno.py
 	python3 tests/test_xattr_names.py
 	python3 tests/test_soak_store_usage.py
+	python3 tests/test_soak_symlink_probe.py
 	python3 tests/test_soak_fixture_archive.py
 	python3 tests/test_soak_close_continuous.py
 	python3 tests/test_soak_closure_gate.py

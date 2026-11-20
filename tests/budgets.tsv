@@ -781,3 +781,4 @@ python3 tests/test_soak_monitor_shutdown.py	30	1	fast suite, 30 s ceiling	test	h
 python3 tests/test_soak_closure_gate.py	30	1	fast suite, 30 s ceiling	test	harness	Closure receipt identity, monitor lock release, expiry and drain failure gates
 python3 tests/test_soak_close_continuous.py	30	1	fast suite, 30 s ceiling	test	harness	Owned continuous shutdown ordering, failed drain/unmount and final verification
 python3 tests/test_soak_fixture_archive.py	30	1	fast suite, 30 s ceiling	test	harness	Bounded final evidence and verified allowlisted raw fixture pruning
+python3 tests/test_soak_symlink_probe.py	30	1	fast suite, 30 s ceiling	test	harness	Symlink probe refuses expired leases and distinguishes known failures from harness errors
