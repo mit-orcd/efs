@@ -1,12 +1,22 @@
 #!/usr/bin/env python3
 """The actual reservation loop keeps one identity and bounds sleep/relock."""
 from pathlib import Path
-import re,subprocess,tempfile
+import os,re,subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1];s=csrc.module('efs_fuse')
 def fn(name):
  m=re.search(r'^(?:static )?(?:int|void|uint64_t) '+name+r'\([^;]+?\)\n\{',s,re.M)
  return s[m.start():s.index('\n}',m.end())+2]
+BEGIN='    efs_open_append_burst_begin(ino, stats_now_ms());\n'
+def reserve():
+    # EFS_K143_MUTANT: A deletes the call, B moves it above the retry loop (the K143 bug itself)
+    b=fn('append_reserve_offset');m=os.environ.get('EFS_K143_MUTANT')
+    assert BEGIN in b
+    if m=='A': b=b.replace(BEGIN,'')
+    if m=='B':
+        b=b.replace(BEGIN,'');k='    /* Foreign uuid is BUSY'
+        assert k in b;b=b.replace(k,BEGIN+k,1)
+    return b
 code=r'''
 #include <assert.h>
 #include <errno.h>
@@ -95,7 +105,7 @@ static void efs_client_unlock_dir(efs_ino_t ino) {(void)ino;}
 static int efs_export_get_inode(struct test_export *e,efs_ino_t ino,struct efs_inode *row) {(void)e;(void)ino;row->size=cached_size;return 0;}
 static void efs_export_set_size(struct test_export *e,efs_ino_t ino,uint64_t size) {(void)e;(void)ino;cached_size=size;}
 static int efs_append_flush_report(void *fi,efs_ino_t ino) {(void)fi;(void)ino;flush_calls++;assert(open_ref.append_publishing);assert(!pthread_mutex_trylock(&stripe));pthread_mutex_unlock(&stripe);return flush_rc;}
-'''+fn('efs_open_append_handoff')+fn('efs_open_append_burst_note')+fn('efs_open_append_burst_begin')+fn('efs_open_append_burst_published')+fn('wb_lock_budget')+fn('append_retry_wait')+fn('append_publication_wait')+fn('append_identity_begin')+fn('append_reserve_offset')+fn('append_publish_burst')+r'''
+'''+fn('efs_open_append_handoff')+fn('efs_open_append_burst_note')+fn('efs_open_append_burst_begin')+fn('efs_open_append_burst_published')+fn('wb_lock_budget')+fn('append_retry_wait')+fn('append_publication_wait')+fn('append_identity_begin')+reserve()+fn('append_publish_burst')+r'''
 static void reset(void) {
  now=1000;deadline=1100;calls=begins=ends=sleeps=last_sleep=0;
  accept_after=rpc_expires=contend=begin_failure=begin_release_after=extent_failure=other_held=0;
@@ -125,6 +135,8 @@ int main(void) {
  assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
  reset();accept_after=3;
  assert(!append_reserve_offset(1,8,&off) && off==100 && calls==3 && begins==1 && ends==1 && !abandons);
+ /* K143: the burst age clock starts at the successful reserve, after the wait (call 3 at now), not before the loop. */
+ assert(open_ref.append_burst_ms==now && now>1000 && sleeps==2);
  assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
  reset();begin_failure=1;assert(append_reserve_offset(1,8,&off)==-EAGAIN && !calls && !ends && now==deadline && begins==100);free_stripe();
  reset();begin_failure=1;begin_release_after=3;deadline=3000;accept_after=1;
@@ -132,7 +144,12 @@ int main(void) {
  assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
  reset();begin_failure=1;deadline=0;assert(append_reserve_offset(1,8,&off)==-EAGAIN && begins==1 && !calls && !ends);free_stripe();
  reset();accept_after=1;extent_failure=1;
- assert(append_reserve_offset(1,8,&off)==-EFBIG && calls==1 && ends==1);free_stripe();
+ assert(append_reserve_offset(1,8,&off)==-EFBIG && calls==1 && ends==1);assert(open_ref.append_burst_ms==1000);free_stripe();
+ reset();accept_after=1;
+ assert(!append_reserve_offset(1,8,&off) && open_ref.append_burst_ms==1000);pthread_mutex_unlock(&stripe);
+ /* a reserve that fails never starts the clock */
+ reset();rpc_fail=EFS_ERR_IO;
+ assert(append_reserve_offset(1,8,&off)==-EIO && !open_ref.append_burst_ms);free_stripe();
  reset();accept_after=1;cached_size=1000;
  assert(!append_reserve_offset(1,8,&off) && cached_size==108);pthread_mutex_unlock(&stripe);
  reset();open_ref.append_handoff_ms=1003;accept_after=1;

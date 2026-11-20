@@ -776,7 +776,8 @@ int efs_open_append_burst_note(efs_ino_t ino, uint64_t now)
          * others for the file would spend its second waiting. */
         if (!r->append_publishing &&
             (r->append_burst >= 32 ||
-             (r->append_burst_ms && now - r->append_burst_ms >= 1000))) {
+             (r->append_burst_ms && now > r->append_burst_ms &&
+              now - r->append_burst_ms >= 1000))) {
             publish = 1;
             r->append_publishing = 1;
             r->append_burst = 0;
