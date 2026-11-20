@@ -6153,6 +6153,30 @@ static void host_fwd_getattr(struct efs_raft_host *h, efs_ino_t ino,
                        EFS_MSG_INODE_GETATTR_REPLY, out, groups, ng);
 }
 
+static void host_fwd_readlink(struct efs_raft_host *h, efs_ino_t ino,
+                              struct efs_msg_inode_readlink_reply *out,
+                              const uint8_t *groups, int ng)
+{
+    struct efs_msg_inode_getattr req = {0};
+    req.ino = ino;
+    int skip = -1;
+    memset(out, 0, sizeof(*out));
+    out->rpc.status = EFS_INODE_RPC_NOT_PRIMARY;
+    for (int tries = 0; tries < __atomic_load_n(&h->n, __ATOMIC_ACQUIRE); tries++) {
+        int rid = host_pick_peer(h, groups, ng, skip);
+        if (rid < 0) return;
+        if (host_inode_rpc_peer(h, rid, EFS_MSG_INODE_READLINK, &req, sizeof(req),
+                               EFS_MSG_INODE_READLINK_REPLY, out, sizeof(*out)) != 0) {
+            memset(out, 0, sizeof(*out));
+            out->rpc.status = EFS_INODE_RPC_NOT_PRIMARY;
+        }
+        if (ng == 1 && out->rpc.primary_id > 0)
+            host_fwd_leader_note(groups[0], (int)out->rpc.primary_id - 1);
+        if (out->rpc.status != EFS_INODE_RPC_NOT_PRIMARY) return;
+        skip = rid;
+    }
+}
+
 static void host_fwd_hold(struct efs_raft_host *h, efs_ino_t ino, uint32_t flags,
                           uint64_t owner, const uint8_t *sess_uuid,
                           uint32_t sess_epoch, struct efs_msg_inode_reply *out,
@@ -17308,6 +17332,48 @@ void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out)
         read_prof_add(&g_read_prof.ga_lanes, p1 - p0);
         read_prof_add(&g_read_prof.ga_getattr, p2 - p1);
         read_prof_tick();
+    }
+}
+
+/* Same fresh inode/lane and coordinator authority as GETATTR. The target
+ * is immutable for this FileID; pending cross-group intents use the decision
+ * reader, never an unfenced replica-local target lookup. */
+void server_raft_host_readlink(efs_ino_t ino,
+                               struct efs_msg_inode_readlink_reply *out)
+{
+    struct efs_raft_host *h = g_host;
+    struct host_txn_read_context txn = {.host = h};
+    memset(out, 0, sizeof(*out));
+    out->rpc.status = EFS_INODE_RPC_INVAL;
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !ino) return;
+    uint8_t ig = efs_raft_shard_group(efs_kv_inode_shard(ino));
+    int hint = host_namespace_leader_hint(h, ig);
+    if (hint >= 0) { set_inode_rc(&out->rpc, EFS_ERR_NOT_PRIMARY, hint); return; }
+    if (!host_hosts(h, ig)) {
+        host_fwd_readlink(h, ino, out, &ig, 1);
+        return;
+    }
+    int rc = host_read_inode_lanes_mask(h, ino, &hint, &txn.covered);
+    if (rc == EFS_ERR_NOT_PRIMARY) {
+        uint8_t need[2]; host_need_both(need);
+        host_fwd_readlink(h, ino, out, need, 2);
+        return;
+    }
+    uint32_t length = sizeof(out->target);
+    if (rc == EFS_OK)
+        rc = efs_meta_apply_readlink_tx(h->kv, ino, host_txn_read_coord, &txn,
+                                      out->target, &length);
+    if (rc != EFS_OK && txn.unhosted_coordinator) {
+        uint8_t need[2]; host_need_both(need);
+        host_fwd_readlink(h, ino, out, need, 2);
+        return;
+    }
+    set_inode_rc(&out->rpc, rc, hint);
+    if (rc == EFS_OK) {
+        out->target_len = length;
+        out->rpc.read_node_id = h->s ? h->s->id : 0;
+    } else {
+        memset(out->target, 0, sizeof(out->target));
     }
 }
 

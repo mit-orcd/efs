@@ -549,6 +549,8 @@ int server_raft_host_query_snapshot(const struct efs_msg_query_snapshot *req, vo
 int server_raft_host_query_page(const struct efs_msg_query_snapshot_v4 *req,void **reply,uint32_t *len);
 void server_raft_host_query_reply_free(void *reply);
 void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out);
+void server_raft_host_readlink(efs_ino_t ino,
+                               struct efs_msg_inode_readlink_reply *out);
 void server_raft_host_hold(efs_ino_t ino, uint32_t flags, uint64_t owner,
                            const uint8_t *sess_uuid, uint32_t sess_epoch,
                            struct efs_msg_inode_reply *out);

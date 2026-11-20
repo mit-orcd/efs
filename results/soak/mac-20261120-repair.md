@@ -891,3 +891,33 @@ checks **PASS** on Mac.
 FUSE activation and metadata READLINK transport remain **OPEN**, as does live
 atomic create/replay acceptance. No fixture or continuous run was launched;
 this staged client path does not yet fix the active FUSE partial-create path.
+
+
+## Metadata READLINK transport (2026-11-20)
+
+Base `27c5daa44`; investigation build `27c5daa44-readlink-rpc`. New read-only
+opcodes 179/180 use an inode request and separate bounded target reply with the
+normal inode status/routing prefix. The server follows GETATTR's fresh inode/
+lane authority path and uses the transaction-aware target reader. A missing
+coordinator placement forwards to a host covering both groups; failed authority
+never falls back to an unfenced target read. Client decoding checks nonempty,
+non-NUL, maximum 4095-byte targets and reports required capacity on overflow.
+No chunk read or mutation identity is involved. FUSE is not activated yet.
+
+**PASS**: Linux daemon and FUSE builds in the existing efs1 investigation tree,
+and `python3 tests/test_symlink_read_rpc.py` on Mac and Linux. This deterministic
+compiler harness extracts production server forwarding/read and client decode
+functions; network and proof dependencies are stubs. It checks early leader
+redirect, unhosted inode forwarding, two-group forwarding, failed authority,
+unhosted transaction coordinator, cleared bytes on read/forward failure,
+maximum target delivery, malformed lengths/NUL, overflow without output writes,
+transport errors and invalid inode refusal. Temporary fixtures self-delete.
+Reproduce the build with `make -j2 efsd efs-fuse`; no running cluster is needed.
+Initial test compilation exposed an incorrect callback signature in the test
+stub; correcting it to the declared coordinator API made both compilers pass.
+Retired opcode and protocol declaration checks and the test catalog **PASS**.
+
+Live read authority/forwarding with target-bearing CREATE is **NOTRUN**.
+These stubs do not prove distributed linearizability. FUSE activation, guarded
+fault/replay acceptance and continuous lifecycle qualification remain **OPEN**;
+no fixture or continuous run was launched and original evidence is unchanged.

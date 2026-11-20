@@ -1746,6 +1746,26 @@ int efs_client_rpc_getattr(efs_export_id_t export_id, efs_ino_t ino,
     return EFS_OK;
 }
 
+int efs_client_rpc_readlink(efs_export_id_t export_id, efs_ino_t ino,
+                            uint8_t *target, uint32_t *length)
+{
+    if (!ino || !target || !length) return EFS_ERR_INVAL;
+    struct efs_msg_inode_getattr req = {0};
+    req.export_id = export_id;
+    req.ino = ino;
+    struct efs_msg_inode_readlink_reply r;
+    int rc = rpc_send_recv_owner(ino, EFS_MSG_INODE_READLINK, &req, sizeof(req),
+                                EFS_MSG_INODE_READLINK_REPLY, &r, sizeof(r));
+    if (rc != EFS_OK) return rc;
+    if (r.rpc.status != EFS_INODE_RPC_OK) return rpc_status_to_efs(r.rpc.status);
+    if (!r.target_len || r.target_len >= EFS_MAX_PATH ||
+        memchr(r.target, 0, r.target_len)) return EFS_ERR_PROTO;
+    if (*length < r.target_len) { *length = r.target_len; return EFS_ERR_OVERFLOW; }
+    memcpy(target, r.target, r.target_len);
+    *length = r.target_len;
+    return EFS_OK;
+}
+
 /* Raft-mode readdir: the KV scans a dir in NAME order, so pagination uses
  * the server's (src, name) resume cookie, not an ino cursor (name order !=
  * ino order — an ino filter skips entries). src_io/name_io are in/out:

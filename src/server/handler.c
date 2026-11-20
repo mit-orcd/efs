@@ -1047,6 +1047,18 @@ void server_handle_conn(struct efs_conn *conn)
             efs_conn_send_msg(conn, EFS_MSG_SHRINK_QUOTA_REPLY, &reply, 1);
             break;
         }
+        case EFS_MSG_INODE_READLINK: {
+            struct efs_msg_inode_readlink_reply reply;
+            memset(&reply, 0, sizeof(reply));
+            reply.rpc.status = EFS_INODE_RPC_INVAL;
+            if (payload_len == sizeof(struct efs_msg_inode_getattr) &&
+                server_raft_host_active()) {
+                const struct efs_msg_inode_getattr *req = payload;
+                server_raft_host_readlink(req->ino, &reply);
+            }
+            efs_conn_send_msg(conn, EFS_MSG_INODE_READLINK_REPLY, &reply, sizeof(reply));
+            break;
+        }
         case EFS_MSG_CREATE_RETAINED: {
             struct efs_msg_create_retained_reply reply;
             memset(&reply,0,sizeof(reply));reply.rpc.status=EFS_INODE_RPC_INVAL;

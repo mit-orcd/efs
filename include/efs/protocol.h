@@ -264,6 +264,9 @@ enum efs_msg_type {
      * OK when no copy of item i remains, durably. */
     EFS_MSG_PUT_ORPHAN_DELETE = 177,
     EFS_MSG_PUT_ORPHAN_DELETE_REPLY = 178,
+    /* Atomic metadata symlink target; request uses inode_getattr framing. */
+    EFS_MSG_INODE_READLINK = 179,
+    EFS_MSG_INODE_READLINK_REPLY = 180,
     /* K33 live client view: this node's committed membership record, for a
      * mounted client to install a later revision without a remount
      * (efs/member_view.h). No request payload; reply
@@ -1329,6 +1332,13 @@ struct efs_msg_inode_reply {
      * metadata primary (lowest-id live node) so the client can retry there. */
     efs_node_id_t primary_id;
     struct efs_inode inode;
+};
+
+/* Fixed bounded target, never a chunk read. rpc is the shared retry prefix. */
+struct efs_msg_inode_readlink_reply {
+    struct efs_msg_inode_reply rpc;
+    uint32_t target_len;
+    uint8_t target[EFS_MAX_PATH];
 };
 
 /* Separate framing keeps historical inode replies unchanged. A read-only

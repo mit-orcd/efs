@@ -709,6 +709,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_flock_description_release.py
 	python3 tests/test_readdir_permission_authority.py
 	python3 tests/test_pending_create_command.py
+	python3 tests/test_symlink_read_rpc.py
 	python3 tests/test_lock_apply_verdict.py
 	python3 tests/test_applied_cursor.py
 	python3 tests/test_tiny_fragment_audit.py
