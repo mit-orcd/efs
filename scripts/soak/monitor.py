@@ -2,6 +2,7 @@
 """Mac watchdog: compact snapshots, expiring write leases, fixed checkpoints."""
 import subprocess,time,json,shutil,concurrent.futures,os
 from pathlib import Path
+from snapshot_ring import record as record_ring
 L=Path(__file__).parent
 manifest=json.loads((L/'run.json').read_text())
 R=manifest['remote_root']
@@ -27,18 +28,26 @@ def inspect(h):
  except Exception as e:return {'inspection_error':str(e)}
 def write(path,d):
  tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(d));os.replace(tmp,path)
-start=manifest['start'];end=manifest['end']
+start=manifest['start'];end=manifest.get('end')
+continuous=manifest.get('mode')=='continuous'
+assert continuous or end is not None, 'finite run requires end'
+if continuous:
+ assert end is None, 'continuous run must not masquerade as a finite run'
 checkpoints=[5,10,20,40]+list(range(80,1441,80)); recorded=set()
-while time.time()<end+90:
+while continuous or time.time()<end+90:
  now=time.time(); free=shutil.disk_usage('/System/Volumes/Data').free
  with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool: hosts=dict(zip(['efs1','efs2','efs3'],pool.map(inspect,['efs1','efs2','efs3'])))
  allow=free>100*1024**3 and all('inspection_error' not in d and d['free']>5*1024**3 and d['os_free']>1024**3 and d['mem_available_kib']>200*1024 and d['store_bytes']<6*1024**3 for d in hosts.values())
  for h in ['efs1','efs2']:
-  try:ssh(h,f'sudo -n -u efs python3 {R}/lease_writer.py {R}/lease.json',json.dumps({'valid_until':now+90,'allow_write':allow and now<end}).encode())
+  try:ssh(h,f'sudo -n -u efs python3 {R}/lease_writer.py {R}/lease.json',json.dumps({'valid_until':now+90,'allow_write':allow and (continuous or now<end)}).encode())
   except Exception:pass
  snap={'time':now,'elapsed':now-start,'mac_free':free,'allow_write':allow,'hosts':hosts}
  write(L/'latest.json',snap)
- # One compact sample per minute; finite 24-hour run, no raw events/payloads.
+ if continuous:
+  record_ring(L,(now-start)/60,dict(snap,source=manifest['source']))
+  time.sleep(15)
+  continue
+ # Finite run keeps its original checkpoint names.
  minute=int((now-start)//60)
  if minute%5==0 and not (L/f'minute-{minute:04d}.json').exists():write(L/f'minute-{minute:04d}.json',snap)
  for m in checkpoints:
