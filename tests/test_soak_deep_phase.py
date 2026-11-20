@@ -10,9 +10,29 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts/soak'))
 from deep_phase_probe import Summary,run
 from many_phase_probe import Summary as ManySummary, run as run_many, cleanup_process_group
 from mkdir_profile import summarize
+from many_close_profile import summarize as summarize_closes
 
 
 class PhaseTest(unittest.TestCase):
+    def test_close_window_aggregates_only_complete_bounded_samples(self):
+        rows = [
+            'CLOSE-PROF ino=42 mono_ms=1200 total_ms=150 wb_ms=10 append_lock_ms=20 put_ms=50 report_ms=70 rc=0',
+            'CLOSE-PROF ino=99 mono_ms=1500 total_ms=200 wb_ms=0 append_lock_ms=0 put_ms=100 report_ms=100 rc=-13',
+            'CLOSE-PROF ino=42 mono_ms=1100 total_ms=200 wb_ms=0 append_lock_ms=0 put_ms=100 report_ms=100 rc=0',
+            'CLOSE-PROF mono_ms=3000',
+            'CLOSE-PROF mono_ms=1400 total_ms=200 wb_ms=0 append_lock_ms=0 put_ms=1 report_ms=2 rc=0',
+            'x'*5000,
+            'CLOSE-PROF mono_ms=1400',
+        ]
+        result = summarize_closes([io.StringIO('\n'.join(rows)+'\n')], 1000, 2000)
+        self.assertEqual((result['samples'], result['errors'], result['invalid'], result['outside_window'], result['oversized_lines']), (2, 1, 2, 2, 1))
+        self.assertEqual(result['sums']['total_ms'], 350)
+        self.assertEqual(result['sums']['put_ms'], 150)
+        self.assertEqual(result['sums']['report_ms'], 170)
+        self.assertEqual(result['maxima']['total_ms'], 200)
+        self.assertNotIn('ino', json.dumps(result))
+        with self.assertRaises(ValueError): summarize_closes([], 2, 1)
+
     def test_many_native_profiler_preserves_actual_case(self):
         import importlib.util, os
         root = Path(__file__).resolve().parents[1]

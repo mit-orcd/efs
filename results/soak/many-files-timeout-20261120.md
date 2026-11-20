@@ -299,3 +299,59 @@ diagnostic log/previous log and TSV pruned. Initial cleanup check matched its
 own inspection shell and refused mutation; stdin-based inspection then proved
 absence and allowed cleanup. Main fixture untouched,1680/1680 transactionsPASS
 at~951s,guardshealthy. Existing fix chat continues causal investigation.
+
+## Run06 native result and next client-stage attribution
+
+Coordinator supplied `LOCAL06/diag-many-native.json`, frozen a6071ad352,
+unchanged native observer digest.275 completed opens34.210208783s
+(max0.883973572), buffered writes0.001239639s, context exits36.658337446s
+(max0.891876815). Created225/250/275 at51.623/65.726/70.895s from first phase;
+no list/unlink marker. Outer90s timeout, suite143, incomplete denominator;
+collector0 is not a case PASS. Coordinator verified private process/service
+closure and pruned private files. Main1680/1680 transactions PASS at~951s,
+guards healthy, no concurrent build. **Timeout OPEN.** These completed calls
+average124.4ms open and133.3ms context exit; the averages do not describe any
+incomplete call after the last marker.
+
+Further unprofiled repetitions of the same native split are unlikely to select
+between safe fixes. Existing `EFS_RPC_PROF=1` at client startup enables
+`CLOSE-PROF` with writeback wait, append-lock wait, PUT and REPORT components.
+This requires a coordinator-controlled diagnostic client startup/remount boundary;
+this child has not changed the frozen mount environment or started anything.
+Prefer the next permitted fresh diagnostic revision boundary, keeping existing
+four-mount topology and all guard limits. Only designated mount-b needs this
+flag; do not mutate the active normal fixture. It is attribution-ON, not normal
+release acceptance, even though binary bytes remain normal.
+
+After full coverage completes, run the existing private native diagnostic on
+that designated mount with original300/75s/jobs1,250MiB worker service,
+110s RuntimeMaxSec and KillMode=control-group. No new native observer source or
+longer budget. Keep the normal bounded client log ring. Collect only compact
+native JSON plus the new streaming close-phase summary, then prune diagnostic
+copies/payload after owned-process absence checks. No per-operation log copy.
+
+`many_close_profile.py` processes existing bounded client log files in4097-byte
+chunks with fixed output cardinality; it discards inode identifiers and original
+lines. Choose START_MS=ceil(first create-write-close mono_ns/1e6),
+END_MS=floor(last created-NNN mono_ns/1e6), both from the same host's native
+receipt. End marker identifies a completed batch, not an unknown in-flight call.
+Only calls whose start and end fit inside this window are counted:
+
+```
+python3 scripts/soak/many_close_profile.py --start-ms START_MS --end-ms END_MS \
+  ROOT/client-b.previous.log ROOT/client-b.log
+```
+
+Supply only files that exist; run on the owner host, retain the compact JSON
+locally outside Git. Do not infer zero cost from zero samples. CLOSE-PROF is
+>=100ms-selected, emitted only after its successful preparation path reaches the
+final timing site; earlier failures lack a timing record. It covers flush/report,
+not every aspect of context exit or lease RELEASE. A mount-b with unrelated
+traffic in the same time window makes this window insufficient for case-only
+attribution and must be reported as such. Numeric phases must sum to total_ms;
+invalid/oversize/out-of-window counts are explicit. No sampled histogram is
+promoted to a complete case denominator.
+
+Local `python3 tests/test_soak_deep_phase.py`:14PASS, including window boundaries,
+phase conservation, signed errors, no inode retention, malformed and oversized
+input. No new product change, Linux build or live diagnostic performed here.
