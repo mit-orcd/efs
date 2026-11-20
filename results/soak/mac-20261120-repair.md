@@ -1207,3 +1207,25 @@ failure before worker startup needs explicit ownership inspection before cleanup
 the existing normal shutdown controller requires terminal worker/coverage receipts.
 Live qualification, including failed-start cleanup, remains a deployment gate.
 No permanent continuous run is active, and original product failures remain OPEN.
+
+
+## Failed-start closure boundary (2026-11-20)
+
+**Unit PASS17/17; live qualification NOTRUN.** Parent948b03c8c plus this commit
+extends close_continuous.py for a matching FAILED_DRAIN_REQUIRED receipt. Only
+workers/coverage absent from the attempted-service inventory, remotely absent,
+and without result receipts may be classified not_started. Their missing outcomes
+remain NOTRUN, never PASS. An attempted worker with an ambiguous launch and no
+terminal receipt still blocks cleanup. Foreign or malformed startup inventories
+are rejected before remote actions. Existing drain/exit/unmount checks remain.
+
+When no service command was attempted, incomplete remote manifest publication can
+be repaired solely for shutdown: matching prepared identity/source/hashes/units,
+no owned process/mount and all units not-found are required. Missing run.json is
+created exclusively; an existing conflicting manifest is never overwritten.
+Normal final collection, binary verification and fresh closure checks still gate
+allowlisted pruning. `python3 tests/test_soak_close_continuous.py` PASS17/17,
+including execution of the actual remote recovery code against mocked host state;
+`test_soak_fixture_archive.py` PASS6/6 and `test_soak_start_continuous.py` PASS7/7.
+No fixture launched by these tests; exact-build live failed-start qualification
+is the next gate. Original findings and continuous deployment verdict unchanged.

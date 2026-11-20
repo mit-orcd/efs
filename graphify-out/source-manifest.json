@@ -556,7 +556,7 @@
     "scripts/server.sh": 10,
     "scripts/server_processes.py": 17,
     "scripts/soak.py": 49,
-    "scripts/soak/close_continuous.py": 8,
+    "scripts/soak/close_continuous.py": 9,
     "scripts/soak/closure_gate.py": 4,
     "scripts/soak/collect_profile.py": 1,
     "scripts/soak/continuous_coverage.py": 10,
@@ -1702,7 +1702,7 @@
     "tests/test_snap_import_host.c": 13,
     "tests/test_snap_import_pump.c": 56,
     "tests/test_soak.py": 1,
-    "tests/test_soak_close_continuous.py": 17,
+    "tests/test_soak_close_continuous.py": 26,
     "tests/test_soak_closure_gate.py": 10,
     "tests/test_soak_continuous_coverage.py": 11,
     "tests/test_soak_driver.py": 20,
@@ -2420,7 +2420,7 @@
     "scripts/server.sh": "43afd49312e5d8a75d75fc5bcf4ea6a2c1b132a8df8d8817944dd8b63f5cf42f",
     "scripts/server_processes.py": "5055d053955bc70aa9cebec6d2de180e6e4068663e22e26933cd3232041263c0",
     "scripts/soak.py": "c768d1d7b10b78267b28912e10cca45a1f58c800a5c6185c144909f0d32b683c",
-    "scripts/soak/close_continuous.py": "9a91beb7f3ea0ab948edea1389910a3f4d9095a64082d89cf489b47cb9d8f549",
+    "scripts/soak/close_continuous.py": "a1ea4016f56e48413927fe2fa5959d3a5b033c76567ca71f3648e8f7d4728083",
     "scripts/soak/closure_gate.py": "dc690e6c249861a16f0264642907c08f0e3e52e3caaa1dbe284710fff25118b3",
     "scripts/soak/collect_profile.py": "6997885e57e3490dafc58da9f86876a88329c4eb175e756f93c3e5ad6c6109b5",
     "scripts/soak/continuous_coverage.py": "73d545f1eb9d0ce70943d159a25f89eba00ff34c990547a275cb2a550fb94ccb",
@@ -3581,7 +3581,7 @@
     "tests/test_snap_import_host.c": "a1fc16b2b700bfc96de4ee0492b3b5045e910ac410136c29fc1de7a1371a32f5",
     "tests/test_snap_import_pump.c": "8be54d481dd6710bb69695ff2caca5e309e058e3bc540438ee0d196afe8fd061",
     "tests/test_soak.py": "78b3663454c1ad3427b8b0a67a78b4051d019ed02ee846ba485968f7cebd0512",
-    "tests/test_soak_close_continuous.py": "8712332d24a431626b8268480c5365ae1c2c649b8b8e597e96c6903f8b23b796",
+    "tests/test_soak_close_continuous.py": "6a6ff0ee1934a4b348cc06f63e8842777223d2326e9e72134933fdb41019c3c7",
     "tests/test_soak_closure_gate.py": "2915745230c0b8201968c794af28b6ad2691a657ec0e62115083867829dca548",
     "tests/test_soak_continuous_coverage.py": "e8530b91e5b3ba01f9140e48e9e83b6cf31e343c13f1a1c17418a1c6cadc11bc",
     "tests/test_soak_driver.py": "ff5d337734897f5e890847bcf7e997a62bb6ed1361ea339b8faa81d7e38988f4",
@@ -3701,5 +3701,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "68d89b30b177a0c5d5d60f60da338ce0773cc31f"
+  "source_commit": "948b03c8c3dff263cdbca88651d5f7c79a9bdd35"
 }

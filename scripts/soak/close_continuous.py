@@ -22,6 +22,21 @@ REMOTE = r'''
 import json,pathlib,subprocess,sys
 m,host,action,name=json.loads(sys.stdin.readline())
 r=pathlib.Path(m['remote_root']);source=m['source']
+if action=='recover-unstarted-manifest':
+ assert not r.is_symlink() and r.resolve()==r
+ prepared=json.loads((r/'prepared.json').read_text())
+ for k in ('identity','source','remote_root','binaries','units'):
+  assert prepared[k]==m[k], 'foreign preparation'
+ assert str(r) not in pathlib.Path('/proc/mounts').read_text()
+ for p in pathlib.Path('/proc').glob('[0-9]*/cmdline'):
+  try:b=p.read_bytes()
+  except FileNotFoundError:continue
+  assert str(r).encode() not in b, 'owned process still live'
+ for u in m['units'][host].values():
+  p=subprocess.run(['systemctl','show',u,'-p','LoadState','--value'],capture_output=True,text=True)
+  assert p.stdout.strip()=='not-found', 'unit exists despite no recorded attempt'
+ if not (r/'run.json').exists():
+  with (r/'run.json').open('x') as f:json.dump(m,f)
 actual=json.loads((r/'run.json').read_text())
 assert actual['source']==source and actual['remote_root']==str(r), 'foreign remote manifest'
 assert not r.is_symlink() and r.resolve()==r, 'root symlink'
@@ -48,7 +63,10 @@ def live():
   except FileNotFoundError:continue
   if str(r).encode() in b:processes.append(int(p.parent.name))
  return dict(mounts=mounts,processes=processes)
-if action=='inspect':
+if action=='recover-unstarted-manifest':
+ assert actual==m, 'conflicting run manifest'
+ out={'recovered':True,'services_started':False}
+elif action=='inspect':
  out=dict(units={n:state(n) for n in units}, workload=read('workload/status.json'),coverage=read('coverage-state.json'),live=live())
 elif action=='unmount':
  assert name in ('a','b') and host in ('efs1','efs2')
@@ -106,6 +124,18 @@ def step(directory, backend=None, gate=admission_gate):
     manifest = json.loads((directory/'run.json').read_text())
     validate(manifest)
     backend = backend or Remote(manifest)
+    failed = None
+    if (directory/'startup.json').exists():
+        candidate = json.loads((directory/'startup.json').read_text())
+        if candidate.get('state') == 'FAILED_DRAIN_REQUIRED':
+            if candidate.get('source') != manifest['source'] or candidate.get('remote_root') != manifest['remote_root']:
+                raise ValueError('foreign failed startup receipt')
+            attempted = candidate.get('attempted')
+            if not isinstance(attempted,list) or any(not isinstance(a,list) or len(a)!=2 or
+                    not all(isinstance(v,str) for v in a) or
+                    a[0] not in NAMES or a[1] not in NAMES[a[0]] for a in attempted):
+                raise ValueError('invalid startup attempt inventory')
+            failed = attempted
     with (directory/'shutdown.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         receipt = dict(source=manifest['source'], remote_root=manifest['remote_root'],
@@ -115,13 +145,24 @@ def step(directory, backend=None, gate=admission_gate):
             atomic(directory/'shutdown.json', receipt)
             return receipt
         try:
+            if failed == []:
+                # No service command was issued. Complete only missing manifests
+                # after independent remote proof of absence; never start anything.
+                for h in HOSTS:backend(h,'recover-unstarted-manifest')
             if gate(directory)['state'] != 'READY':
                 return finish('WAIT_ADMISSION')
             snapshots = {h: backend(h, 'inspect') for h in HOSTS}
             receipt['hosts'] = snapshots
+            def never_started(host,name,body):
+                return (failed is not None and [host,name] not in failed and
+                        snapshots[host]['units'][name]=='absent' and body is None)
+            receipt['not_started'] = [[h,n] for h,n in
+                [('efs1','workload'),('efs2','workload'),('efs1','coverage')]
+                if never_started(h,n,snapshots[h][n])]
             # Terminal outcomes alone do not prove process exit; require both.
             for h in HOSTS[:2]:
                 snap = snapshots[h]
+                if never_started(h,'workload',snap['workload']):continue
                 if (snap['workload'] or {}).get('status') not in ('STOPPED', 'STOPPED_WITH_ISSUES'):
                     return finish('WAIT_WORKLOAD_DRAIN')
                 if snap['units']['workload'] not in ('inactive', 'failed', 'absent'):
@@ -131,7 +172,7 @@ def step(directory, backend=None, gate=admission_gate):
                 return finish('WAIT_COVERAGE_EXIT')
             # A halted suite is retained as an issue, never relabelled PASS.
             cstate = (cov['coverage'] or {}).get('state', '')
-            if cstate != 'DRAINED' and not cstate.startswith('HALTED_'):
+            if cstate != 'DRAINED' and not cstate.startswith('HALTED_') and not never_started('efs1','coverage',cov['coverage']):
                 return finish('WAIT_COVERAGE_RECEIPT')
             for h in HOSTS[:2]:
                 for name in ('a', 'b'):

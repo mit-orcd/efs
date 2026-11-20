@@ -51,6 +51,39 @@ class ShutdownTest(unittest.TestCase):
         result=close.step(self.path,self.backend,lambda p:{'state':'WAIT_EXPIRY'})
         self.assertEqual(result['state'],'WAIT_ADMISSION');self.assertEqual(self.calls,[])
 
+    def failed_start(self,attempted):
+        (self.path/'startup.json').write_text(json.dumps(dict(source=self.m['source'],
+            remote_root=self.m['remote_root'],state='FAILED_DRAIN_REQUIRED',attempted=attempted)))
+        for h in close.HOSTS[:2]:
+            self.snap[h]['workload']=None;self.snap[h]['units']['workload']='absent'
+        self.snap['efs1']['coverage']=None;self.snap['efs1']['units']['coverage']='absent'
+
+    def test_failed_before_services_reconciles_and_preserves_notrun(self):
+        self.failed_start([])
+        for h in close.HOSTS:
+            self.snap[h]['units']={n:'absent' for n in close.NAMES[h]}
+        result=self.run_step()
+        self.assertEqual(result['state'],'CLOSED')
+        self.assertEqual(len(result['not_started']),3)
+        self.assertEqual([a for h,a,n in self.calls][:3],['recover-unstarted-manifest']*3)
+        self.assertIsNone(result['hosts']['efs1']['coverage'])
+
+    def test_failed_after_clients_allows_only_never_attempted_workers(self):
+        self.failed_start([['efs1','node'],['efs2','node'],['efs3','node'],['efs1','client-a']])
+        self.assertEqual(self.run_step()['state'],'CLOSED')
+        self.assertNotIn('recover-unstarted-manifest',[a for h,a,n in self.calls])
+
+    def test_ambiguous_worker_launch_is_not_assumed_absent(self):
+        self.failed_start([['efs1','workload']])
+        self.assertEqual(self.run_step()['state'],'WAIT_WORKLOAD_DRAIN')
+        self.assertNotIn('stop',[a for h,a,n in self.calls])
+
+    def test_foreign_failed_start_receipt_refused(self):
+        self.failed_start([])
+        p=self.path/'startup.json';d=json.loads(p.read_text());d['source']='b'*40;p.write_text(json.dumps(d))
+        with self.assertRaises(ValueError):self.run_step()
+        self.assertEqual(self.calls,[])
+
     def test_drain_and_exit_separate(self):
         self.snap['efs2']['workload']['status']='DRAINING'
         self.assertEqual(self.run_step()['state'],'WAIT_WORKLOAD_DRAIN')
@@ -131,6 +164,30 @@ class ShutdownTest(unittest.TestCase):
 
     def test_remote_script_compiles(self):
         compile(close.REMOTE,'remote','exec')
+
+    def test_remote_recovery_requires_absent_units_and_matching_preparation(self):
+        m=dict(self.m,remote_root=str(self.path),binaries={})
+        (self.path/'run.json').unlink()
+        (self.path/'prepared.json').write_text(json.dumps(m))
+        payload=json.dumps([m,'efs1','recover-unstarted-manifest',None])+'\n'
+        original_read=Path.read_text;original_glob=Path.glob
+        def read(path,*args,**kwargs):
+            return '' if str(path)=='/proc/mounts' else original_read(path,*args,**kwargs)
+        def glob(path,*args,**kwargs):
+            return [] if str(path)=='/proc' else original_glob(path,*args,**kwargs)
+        def execute(state):
+            with patch.object(Path,'read_text',read),patch.object(Path,'glob',glob),\
+                 patch('sys.stdin',io.StringIO(payload)),patch('sys.stdout',io.StringIO()),\
+                 patch('subprocess.run',return_value=SimpleNamespace(stdout=state)):
+                exec(close.REMOTE,{})
+        with self.assertRaises(AssertionError):execute('loaded')
+        self.assertFalse((self.path/'run.json').exists())
+        execute('not-found')
+        self.assertEqual(json.loads((self.path/'run.json').read_text()),m)
+        execute('not-found')
+        wrong=dict(m,source='b'*40);(self.path/'run.json').write_text(json.dumps(wrong))
+        with self.assertRaises(AssertionError):execute('not-found')
+        self.assertEqual(json.loads((self.path/'run.json').read_text()),wrong)
 
 
 if __name__=='__main__':unittest.main()
