@@ -2400,7 +2400,7 @@
     "scripts/server.sh": "43afd49312e5d8a75d75fc5bcf4ea6a2c1b132a8df8d8817944dd8b63f5cf42f",
     "scripts/server_processes.py": "5055d053955bc70aa9cebec6d2de180e6e4068663e22e26933cd3232041263c0",
     "scripts/soak.py": "c768d1d7b10b78267b28912e10cca45a1f58c800a5c6185c144909f0d32b683c",
-    "scripts/soak/collect_profile.py": "03a0e878c00c952b8fba610a0051097d03e91dec7021574310a661b2adfb5880",
+    "scripts/soak/collect_profile.py": "6997885e57e3490dafc58da9f86876a88329c4eb175e756f93c3e5ad6c6109b5",
     "scripts/soak/distributed_profile.py": "e72ef37863d757c4840209aae3dd02d382212b260135304fdd02973bcb04cd56",
     "scripts/soak/lease_writer.py": "0511b61a3b587b0a5b0eabd9dd400689c63ecfe659bc1ae425b0bd1ab5fde10b",
     "scripts/soak/measure_mtime.py": "24f781e117242547a587c1d4c7cc4e4233b89f1c84b5cba1514215a87d060527",
@@ -3661,5 +3661,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "5427c30c5c511a1550db25908e6c5ae45d71cfea"
+  "source_commit": "a60d9df3cfb7d32a03c7784fd2b35dff07e78ed0"
 }

@@ -192,5 +192,46 @@ after running the bounded distributed profile harness described above.
 Only slow calls present in retained bounded logs contribute to these sums;
 overlapping requests must not be interpreted as elapsed wall time.
 
-Normal Linux build and fresh distributed measurement are pending for this
-instrumentation revision. The original performance verdict remains **FAIL**.
+Normal Linux build and fresh distributed measurement completed as attempt 06
+below. The original performance verdict remains **FAIL**.
+
+
+### Attempt 06: disjoint REPORT timing (a60d9df3c)
+
+Exact normal source `a60d9df3cfb7d32a03c7784fd2b35dff07e78ed0`, all three
+binary version strings matched. Three Linux VMs efs1/2/3, TCP, 2 GiB per
+member, four buffered FUSE mounts, eight workers for 120 seconds plus
+50-second drain allowance. Same disk/memory floors, expiring leases and
+bounded service logs; RPC/write/batch/Raft profiling enabled as in attempt 05.
+
+Reproduction: build `make -j2 all` with `EFS_GIT_ID` and `EFS_GIT_DESCRIBE`
+set to the tested commit; record three binary hashes in a fresh local
+`build.json`. Run `prepare_distributed_profile.py LOCAL mac-validation-UNIQUE
+/data1/efs/evidence/BUILD/src`, then `distributed_profile.py LOCAL`. Both
+scripts are in `scripts/soak`; never reuse an existing run identity. The
+controller collects compact summaries, normally unmounts, stops only owned
+services, verifies no owned process/mount, and prunes raw stores/logs.
+
+- Functional transactions **PASS 195/195** (98 + 97), all cleaned.
+- Diagnostic 80 appends: 32.232 s, close 22.703 s, open 8.602 s, stat
+  0.377 s. This is still above the original 15-second gate; no performance
+  repair or original-case acceptance is claimed.
+- 79 slow single-record REPORT samples, zero nonzero verdicts: total
+  12.601 s; admission 0.077 s, packing/push 0.002 s, submission 0.003 s,
+  log sync 2.609 s, apply wait 7.232 s, multi-chunk units 0.000007 s,
+  append resolution including diagnostic bookkeeping 2.678 s.
+- 194 slow multi-record samples, zero nonzero verdicts: total 93.111 s,
+  including packing/push 30.572 s and units 62.098 s. These background
+  samples must not be conflated with the single-record path.
+- All services exited 0, all three hosts verified closed; raw stores/logs
+  pruned. No guard intervention. Compact build/profile/closure manifests
+  remain in local `efs-soak-validation-20261120-06`.
+
+Samples cover slow calls in retained log windows, can overlap, and do not
+identify every call as belonging to the diagnostic file. They narrow the
+single-record path to durable publication wait/sync and append completion;
+they do not prove the cause of queueing or justify weakening sync barriers.
+Next investigate interaction with background multi-record persistence and
+apply scheduling. Collector now partitions single/multi record samples;
+synthetic partition counts, negative statuses and aggregate conservation
+checks **PASS**. Graph checks and test-catalog checks passed for a60d9df3c.
