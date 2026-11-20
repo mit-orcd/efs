@@ -219,9 +219,11 @@ static int wb_error_record_add(efs_ino_t ino)
     return n != NULL;
 }
 
-/* A range acknowledged to the writer was refused by the cache and dropped:
- * every description of this inode that has not seen it reports EIO once at
- * its next fsync/close. No node means no description is open to tell. */
+/* A range refused by the cache is dropped. The writing fd gets the error from
+ * write() itself and then EIO again at its next fsync/close; so does every
+ * other description of this inode open at that moment, read-only ones included
+ * (the double report is intended). A description opened later does not see it.
+ * No node means no description is open to tell. */
 static void wb_error_record_lost(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);
@@ -9404,11 +9406,13 @@ static void *chunk_put_worker(void *arg)
     if (dcache_try_patch_run(job->ino, lo, (uint32_t)(hi - lo),
                             (const uint8_t *)job->buf + (lo - job->offset))) {
         /* No unowned fragment fallback on a cache refusal, and the refused
-         * range is not retained: its inode records the loss itself so that
-         * its own fsync and close fail, whatever the single sticky writeback
-         * error holds for another inode. Ranges already accepted stay dirty. */
+         * range is not retained: write() fails and the inode records the loss
+         * so that every open description's next fsync/close fails too,
+         * whatever the single sticky writeback error holds for another inode.
+         * EIO, not NOMEM: POSIX does not list ENOMEM for write(2). Ranges
+         * already accepted stay dirty. */
         wb_error_record_lost(job->ino);
-        job->rc = EFS_ERR_NOMEM; /* the cache bound refused it */
+        job->rc = EFS_ERR_IO;
         return NULL;
     }
     struct chunk_put_job snapshot = {0};

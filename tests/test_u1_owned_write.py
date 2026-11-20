@@ -126,8 +126,9 @@ void efs_hash_zero_fragment_len(size_t n,uint8_t *p){(void)n;memset(p,0,EFS_HASH
 void efs_place_fragments(const struct efs_node *n,uint32_t count,efs_ino_t i,uint32_t ci,efs_node_id_t *out){(void)n;(void)count;(void)i;(void)ci;for(int k=0;k<3;k++)out[k]=k+1;}
 int efs_encode_chunk(const uint8_t *p,size_t n,size_t cs,uint8_t *out[EFS_NUM_FRAGMENTS]){(void)p;(void)n;memset(out[2],0,cs/2);return EFS_OK;}
 void hash_write_fragments(const uint8_t **p,uint32_t f,uint32_t cs,int z,uint64_t st,uint64_t lo,uint64_t hi,uint8_t out[3][EFS_HASH_SIZE]){(void)p;(void)f;(void)cs;(void)z;(void)st;(void)lo;(void)hi;memset(out,0,3*EFS_HASH_SIZE);}
+/* Only the wave 105 worker (baseline mutant, K122_FLUSH_DIRECT_SOURCE/U1_WORKER_SOURCE) calls this; the branch has no efs_dcache_drop. */
+__attribute__((unused)) void efs_dcache_drop(efs_ino_t i,uint32_t c){(void)i;(void)c;free(g_dcache.e[0].data);g_dcache.e[0].data=NULL;}
 void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;}
-void efs_dcache_drop(efs_ino_t i,uint32_t c){(void)i;(void)c;free(g_dcache.e[0].data);g_dcache.e[0].data=NULL;}
 int efs_client_put_admit(efs_ino_t i,uint32_t c,const efs_node_id_t n[EFS_NUM_FRAGMENTS],const uint8_t ck[3][EFS_HASH_SIZE],uint32_t f,uint32_t o,uint32_t l,struct efs_put_ticket *t){(void)i;(void)c;(void)n;(void)ck;(void)f;(void)o;(void)l;last_order=efs_put_snap_order;puts++;memset(sent,0,CS);t->object=100;return EFS_OK;}
 int efs_client_put_fragments_parallel(efs_ino_t i,uint32_t c,efs_node_id_t n[EFS_NUM_FRAGMENTS],const uint8_t *p[EFS_NUM_FRAGMENTS],uint32_t f,const uint8_t ck[3][EFS_HASH_SIZE],uint32_t o,uint32_t l,struct efs_put_ticket *t){(void)i;(void)c;(void)n;(void)ck;(void)o;(void)l;last_order=efs_put_snap_order;puts++;memcpy(sent,p[0],f);memcpy(sent+f,p[1],f);t->object=100;return EFS_OK;}
 int dcache_store(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n){(void)i;(void)c;(void)p;(void)n;return -1;}
@@ -217,7 +218,7 @@ int main(void){
  assert(j.rc==EFS_ERR_IO&&g_dcache.e[0].dirty&&!windows&&!g_dcache.e[0].snapshots);exact(g_dcache.e[0].data,'B');
  uint64_t failed=last_order;put_error=0;chunk_put_worker(&j);
  assert(j.rc==EFS_OK&&last_order>failed&&!windows);exact(g_dcache.e[0].data,'B');
- reset();refuse_patch=1;chunk_put_worker(&j);assert(j.rc==EFS_ERR_NOMEM&&!puts&&!windows&&lost==1);exact(g_dcache.e[0].data,'A');assert(g_dcache.e[0].dirty);
+ reset();refuse_patch=1;chunk_put_worker(&j);assert(j.rc==EFS_ERR_IO&&!puts&&!windows&&lost==1);exact(g_dcache.e[0].data,'A');assert(g_dcache.e[0].dirty);
  reset();alloc_failure=1;chunk_put_worker(&j);assert(j.rc==EFS_OK&&!windows&&!g_dcache.e[0].snapshots&&lost==1); /* steal refused: bytes stay dirty, no error */exact(g_dcache.e[0].data,'B');assert(g_dcache.e[0].dirty);
  alloc_failure=0;chunk_put_worker(&j);assert(j.rc==EFS_OK&&!windows&&last_order);exact(g_dcache.e[0].data,'B');
  reset();another_owner=1;chunk_put_worker(&j);assert(j.rc==EFS_OK&&j.deferred&&windows==1&&!puts);

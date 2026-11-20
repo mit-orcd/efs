@@ -148,8 +148,8 @@ def main():
     execute_plain('flush-direct-wave105', flush, {'K122_FLUSH_DIRECT_SOURCE': str(baseline)},
                   expected='direct PUT reached fragment transport')
     execute_plain('flush-direct-refusal-ok', flush, {'K122_FLUSH_DIRECT_SOURCE': mutant(
-        'refusal-ok', 'job->rc = EFS_ERR_NOMEM; /* the cache bound refused it */', 'job->rc = EFS_OK;')},
-        expected='j.rc==EFS_ERR_NOMEM')
+        'refusal-ok', 'job->rc = EFS_ERR_IO;\n        return NULL;', 'job->rc = EFS_OK;\n        return NULL;')},
+        expected='j.rc==EFS_ERR_IO')
     execute_plain('flush-direct-caller-records', flush, {'K122_FLUSH_DIRECT_SOURCE': mutant(
         'caller-records', 'job->deferred = 1; /* the cache owner', 'job->deferred = 0; /* the cache owner')},
         expected='j.deferred')

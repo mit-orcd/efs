@@ -69,7 +69,7 @@ int main(void){
  struct chunk_put_job j7={.ino=7},j9={.ino=9};pthread_t t7,t9;
  assert(!pthread_create(&t7,NULL,refuse,&j7)&&!pthread_create(&t9,NULL,refuse,&j9));
  assert(!pthread_join(t7,NULL)&&!pthread_join(t9,NULL));
- assert(j7.rc==EFS_ERR_NOMEM&&j9.rc==EFS_ERR_NOMEM&&!steal_calls&&!put_calls);
+ assert(j7.rc==EFS_ERR_IO&&j9.rc==EFS_ERR_IO&&!steal_calls&&!put_calls);
  assert(efs_wb_description_sync(a7,0)!=0);   /* each inode's own fsync/close fails */
  assert(efs_wb_description_sync(a9,0)!=0);
  assert(efs_wb_description_sync(b7,0)!=0);   /* every description that never saw it */

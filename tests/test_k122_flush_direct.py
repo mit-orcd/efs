@@ -98,7 +98,6 @@ static __attribute__((unused)) void efs_hash_zero_fragment_len(size_t n,uint8_t 
 static __attribute__((unused)) void efs_place_fragments(const struct efs_node *n,uint32_t count,efs_ino_t i,uint32_t ci,efs_node_id_t *out){(void)n;(void)count;(void)i;(void)ci;for(int k=0;k<3;k++)out[k]=k+1;}
 static __attribute__((unused)) void hash_write_fragments(const uint8_t **p,uint32_t f,uint32_t cs,int z,uint64_t start,uint64_t lo,uint64_t hi,uint8_t out[3][EFS_HASH_SIZE]){(void)p;(void)f;(void)cs;(void)z;(void)start;(void)lo;(void)hi;memset(out,0,3*EFS_HASH_SIZE);}
 static __attribute__((unused)) void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;}
-static __attribute__((unused)) void efs_dcache_drop(efs_ino_t i,uint32_t c){assert(i==7 && c<2 && windows==1 && old_snapshot[0]=='A');}
 static __attribute__((unused)) int efs_client_put_admit(efs_ino_t i,uint32_t c,efs_node_id_t *n,const uint8_t ck[3][EFS_HASH_SIZE],uint32_t f,uint32_t o,uint32_t l,struct efs_put_ticket *t){(void)i;(void)c;(void)n;(void)ck;(void)f;(void)o;(void)l;(void)t;assert(0);return EFS_ERR_IO;}
 static __attribute__((unused)) int efs_client_put_fragments_parallel(efs_ino_t i,uint32_t c,efs_node_id_t *n,const uint8_t **p,uint32_t f,uint8_t ck[3][EFS_HASH_SIZE],uint32_t o,uint32_t l,struct efs_put_ticket *t){
  (void)n;(void)ck;assert(i==7 && c<2 && f==CS/2 && !o && !l);
@@ -112,6 +111,8 @@ static __attribute__((unused)) int assemble_write_chunk(efs_ino_t i,uint64_t old
 
 int efs_encode_chunk(const uint8_t *p,size_t n,size_t cs,uint8_t *out[EFS_NUM_FRAGMENTS]){assert(p && n==CS && cs==CS);memset(out[2],0,CS/2);return EFS_OK;}
 static int puts_done;static uint64_t old_seq;
+/* Only the wave 105 worker (baseline mutant, K122_FLUSH_DIRECT_SOURCE/U1_WORKER_SOURCE) calls this; the branch has no efs_dcache_drop. */
+static __attribute__((unused)) void efs_dcache_drop(efs_ino_t i,uint32_t c){assert(i==7 && c<2 && windows==1 && old_snapshot[0]=='A');}
 static int lost;static __attribute__((unused)) void wb_error_record_lost(efs_ino_t i){assert(i==7);lost++;}
 static void efs_buf_drain_enter(void){}
 static void efs_buf_drain_leave(void){}
@@ -136,7 +137,7 @@ static int efs_wb_enqueue_owned(efs_ino_t i,uint64_t off,size_t n,char *p,char *
  for(uint32_t ci=0;ci<2;ci++){struct chunk_put_job j={.ino=i,.ci=ci,.offset=off,.buf=p,.end=off+n};
   chunk_put_worker(&j);
   if(ci==0)assert(j.rc==EFS_OK && j.deferred && puts_done==1);
-  else assert(j.rc==EFS_ERR_NOMEM && puts_done==1 && windows==1 && lost==1);} /* refusal is an error, never a direct PUT */
+  else assert(j.rc==EFS_ERR_IO && puts_done==1 && windows==1 && lost==1);} /* refusal is an error, never a direct PUT */
  assert(patch_calls==4 && windows==1 && old_snapshot[0]=='A');free(p);return 0;
 }
 ''' + fn('src/client/efs_fuse/write.c','efs_fuse_write_store') + r'''

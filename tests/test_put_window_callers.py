@@ -92,8 +92,7 @@ static int dcache_chain_has(uint32_t s,const struct dcache_ent *e) { (void)s;ret
 int efs_client_rpc_getattr(uint32_t ex,efs_ino_t ino,struct efs_inode *out) {
     (void)ex;(void)ino;(void)out;retire_checks++;return gone?EFS_ERR_NOT_FOUND:EFS_OK;
 }
-void efs_dcache_drop(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci;drops++;g_dcache.e[0].dirty=0; }
-static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int mode) { (void)mode;efs_dcache_drop(ino,ci); }
+static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int mode) { (void)mode;(void)ino;(void)ci;drops++;g_dcache.e[0].dirty=0; }
 int efs_wb_inode_stalled(efs_ino_t ino) { (void)ino;return wb_errors!=0; }
 static int wb_error_record_add(efs_ino_t ino) { (void)ino;wb_errors++;return 0; }
 void *efs_buf_alloc(uint32_t n) { return ++allocs==alloc_fail_at?NULL:malloc(n); }
