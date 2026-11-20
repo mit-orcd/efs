@@ -523,12 +523,13 @@ int efs_meta_apply_create_symlink(struct efs_kv *kv, const struct efs_meta_attrs
                              ino, layout, NULL, 0, 0, 0, capture, target, target_len, out);
 }
 
-int efs_meta_apply_readlink(struct efs_kv *kv, efs_ino_t ino,
+int efs_meta_apply_readlink_tx(struct efs_kv *kv, efs_ino_t ino,
+                            efs_txn_coord_fn coord, void *ctx,
                             uint8_t *target, uint32_t *length)
 {
     if (!kv || !ino || !length || !target) return EFS_ERR_INVAL;
     struct efs_meta_row row;
-    int rc = efs_meta_apply_get_inode(kv, ino, &row);
+    int rc = efs_meta_apply_get_inode_tx(kv, ino, coord, ctx, &row);
     if (rc != EFS_OK) return rc;
     if (!S_ISLNK(row.mode)) return EFS_ERR_INVAL;
     if (!row.base_size || row.base_size > EFS_META_SYMLINK_MAX) return EFS_ERR_PROTO;
@@ -536,13 +537,20 @@ int efs_meta_apply_readlink(struct efs_kv *kv, efs_ino_t ino,
     uint32_t kl = 0, n = sizeof(value);
     rc = efs_kv_key_symlink(efs_kv_inode_shard(ino), ino, row.generation, key, &kl);
     if (rc != EFS_OK) return rc;
-    rc = efs_kv_get(kv, key, kl, value, &n);
+    rc = coord ? efs_txn_read(kv, key, kl, coord, ctx, value, &n) :
+                 efs_kv_get(kv, key, kl, value, &n);
     if (rc == EFS_ERR_NOT_FOUND) return EFS_ERR_PROTO;
     if (rc != EFS_OK) return rc;
     if (n != row.base_size || memchr(value, 0, n)) return EFS_ERR_PROTO;
     if (*length < n) { *length = n; return EFS_ERR_OVERFLOW; }
     memcpy(target, value, n); *length = n;
     return EFS_OK;
+}
+
+int efs_meta_apply_readlink(struct efs_kv *kv, efs_ino_t ino,
+                            uint8_t *target, uint32_t *length)
+{
+    return efs_meta_apply_readlink_tx(kv, ino, NULL, NULL, target, length);
 }
 
 static int mkdir_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,

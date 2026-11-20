@@ -730,3 +730,27 @@ FUSE symlink/readlink integration and live fault/replay validation remain
 **OPEN**. The 512-byte small-command stack buffer cannot hold maximum-length
 targets; future proposal wiring must allocate a bounded larger command.
 No live partial-creation fix or continuous deployment is claimed.
+
+
+### Transaction-aware atomic target reads (staged)
+
+Base `6510712a0`; added `efs_meta_apply_readlink_tx`, which uses the existing
+coordinator-authorized inode and target reads. A committed but unresolved
+CREATE can expose both images; authority failures remain errors. The plain
+read helper delegates with no coordinator and retains its prior behavior.
+No network/FUSE caller uses the new helper yet.
+
+Linux overlay `6510712a0-readlink`: `make -j2 tests/test_meta_apply` and
+`./tests/test_meta_apply test_atomic_symlink test_readlink_committed_unresolved`
+**PASS**. The new regression uses the real in-memory transaction state
+machine: undecided creation is absent, unreachable authority returns IO,
+COMMIT exposes unresolved inode/target, target authority is still checked
+when the inode has already materialized, short buffers return required size,
+and resolved rows work through plain reads. Existing atomic CREATE/reap
+memory and synchronous-LSM tests also pass. Test catalog **PASS**.
+
+Cross-group investigation found `EFS_TXN_VALUE_MAX` is currently 784 bytes,
+so the 4095-byte target limit is not yet representable by that transaction
+path. Bounded intent capacity, durable reader gating before intent persistence,
+proposal/RPC/FUSE integration and live acceptance remain **OPEN**. No service
+or continuous workload was launched; no live defect closure is claimed.

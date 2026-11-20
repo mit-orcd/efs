@@ -6694,6 +6694,41 @@ static void test_atomic_symlink_backend(int durable)
     CHECK(efs_meta_apply_create_symlink(kv,&g_at,1,"invalid",target,EFS_META_SYMLINK_MAX+1,&q,0,-1,NULL,&out)==EFS_ERR_INVAL,"oversize before target read");
     if(durable)efs_kv_lsm_close(kv);else efs_kv_mem_free(kv);
 }
+static void test_readlink_committed_unresolved(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create();
+    CHECK(kv && efs_meta_apply_init(kv,T0)==EFS_OK,"readlink txn init");
+    if(!kv)return;
+    uint32_t shard=efs_kv_inode_shard(EFS_ROOT_INO);
+    struct efs_opid_req q={.id={.client_uuid={93},.session_epoch=1,.seq=1}};
+    CHECK(efs_session_establish(kv,shard,q.id.client_uuid,1)==EFS_OK,"readlink txn session");
+    const uint8_t target[]="../unresolved";efs_ino_t ino=0;
+    CHECK(efs_meta_apply_create_symlink(kv,&g_at,1,"tx-link",target,sizeof(target)-1,&q,0,-1,NULL,&ino)==EFS_OK,"make row image");
+    uint8_t ik[EFS_KV_KEY_MAX],tk[EFS_KV_KEY_MAX],img[EFS_META_INO_BYTES],got[64];
+    uint32_t il=0,tl=0,n=sizeof(img);
+    CHECK(efs_kv_key_inode(shard,ino,ik,&il)==EFS_OK,"inode key");
+    CHECK(efs_kv_key_symlink(shard,ino,1,tk,&tl)==EFS_OK,"target key");
+    CHECK(efs_kv_get(kv,ik,il,img,&n)==EFS_OK,"inode image");
+    CHECK(efs_kv_del(kv,ik,il)==EFS_OK && efs_kv_del(kv,tk,tl)==EFS_OK,"replace rows with intents");
+    struct efs_txid t={.bytes={95}};struct efs_txn_parts parts=one_part(shard);
+    struct coord_ctx cc={.kv=kv};
+    CHECK(efs_txn_prepare_excl(kv,&t,&parts,ik,il,0,EFS_TXN_PUT,img,n)==EFS_OK,"inode intent");
+    CHECK(efs_txn_prepare_excl(kv,&t,&parts,tk,tl,0,EFS_TXN_PUT,target,sizeof(target)-1)==EFS_OK,"target intent");
+    uint32_t size=sizeof(got);
+    CHECK(efs_meta_apply_readlink_tx(kv,ino,coord_fn,&cc,got,&size)==EFS_ERR_NOT_FOUND,"undecided inode invisible");
+    cc.fail=1;size=sizeof(got);
+    CHECK(efs_meta_apply_readlink_tx(kv,ino,coord_fn,&cc,got,&size)==EFS_ERR_IO,"unavailable inode authority is IO");cc.fail=0;
+    CHECK(efs_txn_decide(kv,efs_txn_coordinator(&t,&parts),&t,EFS_TXN_COMMIT)==EFS_OK,"commit creation");
+    size=sizeof(got);CHECK(efs_meta_apply_readlink(kv,ino,got,&size)==EFS_ERR_NOT_FOUND,"plain read still absent");
+    size=sizeof(got);CHECK(efs_meta_apply_readlink_tx(kv,ino,coord_fn,&cc,got,&size)==EFS_OK && size==sizeof(target)-1 && !memcmp(got,target,size),"committed unresolved target visible");
+    CHECK(efs_kv_put(kv,ik,il,img,n)==EFS_OK,"inode materialized before target");
+    cc.fail=1;size=sizeof(got);CHECK(efs_meta_apply_readlink_tx(kv,ino,coord_fn,&cc,got,&size)==EFS_ERR_IO,"target authority failure is IO");cc.fail=0;
+    size=1;CHECK(efs_meta_apply_readlink_tx(kv,ino,coord_fn,&cc,got,&size)==EFS_ERR_OVERFLOW && size==sizeof(target)-1,"intent target buffer bound");
+    CHECK(efs_txn_resolve(kv,&t,shard,EFS_TXN_COMMIT)==EFS_OK,"resolve creation");
+    size=sizeof(got);CHECK(efs_meta_apply_readlink(kv,ino,got,&size)==EFS_OK && !memcmp(got,target,size),"resolved plain target");
+    efs_kv_mem_free(kv);
+}
+
 static void test_atomic_symlink(void)
 {
     test_atomic_symlink_backend(0);
@@ -8864,6 +8899,7 @@ int main(int argc, char **argv)
     RUN(test_create_initial_lease_atomic);
     RUN(test_stored_decode_owner);
     RUN(test_atomic_symlink);
+    RUN(test_readlink_committed_unresolved);
     RUN(test_create_lookup_unlink);
     RUN(test_k136_create_captured_parent);
     RUN(test_xattr);
