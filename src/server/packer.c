@@ -12,7 +12,8 @@
  *   2. select: walk the group's candidate index (creation epoch order) and
  *      re-validate each file on the local replica: same generation, linked,
  *      regular, at most EFS_PACK_THRESHOLD bytes, only chunk zero, a plain
- *      per-file base without spans, quiet for the minimum age, no lease.
+ *      per-file base without spans, quiet for the minimum age (shrinking to 0 as quota usage
+ *      passes space_start, K147), no lease.
  *      Files that can never qualify (gone, grown, already packed) are
  *      unindexed; files not yet quiet are left for a later pass;
  *   3. group: eligible files sorted by (epoch, parent directory, inode)
@@ -46,7 +47,7 @@
  * Built in (A8, D46 item 7): 8 segments per pass, 5000 files/s idle, 50
  * files/s busy above 100 commits/s, 64 inode shards scanned per backfill
  * pass, 256 segments per idle compaction batch. The remaining waits
- * (minimum age 60000 ms, pass interval 1000 ms, failure backoff 30000 ms,
+ * (minimum age 60000 ms, shrinking with quota pressure, pass interval 1000 ms, failure backoff 30000 ms,
  * compaction idle 60 s, daily window at 03:00 UTC) are read at start only
  * by EFS_FAULTS builds, which the daemon tests use. */
 #include "efs/settings.h"
@@ -1278,8 +1279,6 @@ static uint32_t pk_minute_of_day(void)
     return (uint32_t)(tm.tm_hour * 60 + tm.tm_min);
 }
 
-/* One pass over a group. Returns 1 when it stopped at the per-pass segment
- * cap with eligible files and budget left, so the caller does not sleep. */
 /* K147: a file is a candidate only after min_age of quiet, so create rate x min_age x ~41 KiB per
  * member (each tiny file holds a 68 KiB fragment on three members) cannot be packed and filled a
  * 4 G quota (D4: 1000 creates/s, 60 s). Past space_start the age shrinks linearly to 0 at
@@ -1290,6 +1289,8 @@ static uint64_t pk_min_age(double used_frac)
     if (used_frac >= pk.space_full) return 0;
     return (uint64_t)((double)pk.min_age_ns * (pk.space_full - used_frac) / (pk.space_full - pk.space_start));
 }
+/* One pass over a group. Returns 1 when it stopped at the per-pass segment
+ * cap with eligible files and budget left, so the caller does not sleep. */
 static int pk_group(uint8_t group, uint64_t term)
 {
     if (pk_now_ns() < pk.g[pk_gi(group)].backoff_until_ns) return 0;
