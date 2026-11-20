@@ -445,3 +445,38 @@ refusal and disk-full receipt-write failure before raw deletion.
 missing all-host closure and partial host pruning/retry. Remote calls remain
 mocked; actual fixture pruning and live closure qualification are **NOTRUN**.
 No product verdict changed and no continuous run was deployed.
+
+
+### Admission deadline after blocking pressure work
+
+A separate reproduced budget defect on base `eadbfe972`: the final capacity
+wait checked its deadline before sleeping, then reserved capacity without
+checking whether that sleep consumed the remaining budget. A successful
+pressure flush had the same gap. The repair rechecks the inherited deadline
+after both blocking operations, returning EAGAIN before taking new credits.
+The 30-second write budget, memory/disk floors, sixteen drain rounds, eight
+capacity waits and existing error propagation are unchanged. This is not a
+fix claim for original initial-write assertions or the POSIX timeout gates.
+
+Extended `tests/test_pressure_admission.py` compiles the production admission
+function with deterministic clock/capacity/drain stubs. On unchanged
+`eadbfe972` it **FAILS** the first new assertion: capacity appearing exactly
+at expiry is accepted. With the repair it **PASSES** both sleep-at-expiry
+and successful-drain-at-expiry refusals without leaked credits; a capacity
+release before expiry still succeeds. Existing pressure/error tests pass.
+To reproduce the negative control, extract
+`git show eadbfe972:src/client/efs_fuse/write.c` to a temporary file and run
+`PRESSURE_ADMISSION_SOURCE=TEMP_FILE python3 tests/test_pressure_admission.py`;
+remove that temporary source afterward. Run the script without the override
+for the repaired result. No payload, mount or EFS service is needed.
+
+macOS: `python3 tests/test_pressure_admission.py`,
+`python3 tests/test_write_budget.py`, and
+`python3 tests/test_client_memory.py` **PASS**, including read-pressure/pin
+ownership and failed PUT retention. The pressure regression also **PASS**
+on Linux efs1. Full candidate compilation uses the existing owned
+`/data1/efs/evidence/mac-repair-20261120/src` investigation tree with these
+two changed files overlaid, labelled `eadbfe972-pressure-candidate`; it is
+not a clean-source deployment receipt. No service was launched or replaced.
+Exact committed-source build/deployment and live workload validation remain
+required before claiming run qualification.

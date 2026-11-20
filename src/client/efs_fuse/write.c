@@ -97,6 +97,10 @@ static int fuse_write_admit(size_t size)
             return rc == EFS_ERR_QUOTA ? -ENOSPC :
                    rc == EFS_ERR_NOMEM ? -ENOMEM :
                    rc == EFS_ERR_BUSY ? -EAGAIN : -EIO;
+        /* A successful drain can consume the remaining call budget. It
+         * releases old work; it does not authorize accepting this write. */
+        if (efs_client_rpc_past_deadline())
+            return -EAGAIN;
         efs_rdcache_trim();
         efs_dcache_trim_metadata();
         admission = efs_buf_reserve_request(bytes,
@@ -117,6 +121,10 @@ static int fuse_write_admit(size_t size)
         if (deadline && deadline - now < 100)
             wait_us = (unsigned)(deadline - now) * 1000;
         usleep(wait_us);
+        /* Capacity becoming available at the deadline must not turn an
+         * expired request into an accepted write. */
+        if (efs_client_rpc_past_deadline())
+            return -EAGAIN;
         efs_rdcache_trim();
         efs_dcache_trim_metadata();
         admission = efs_buf_reserve_request(bytes,
