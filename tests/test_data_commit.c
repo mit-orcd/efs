@@ -483,7 +483,8 @@ int main(int argc, char **argv)
     heal();
     reset(); assert(efs_client_data_commit(15) == EFS_OK && !marks && !live());
     /* One member down at the write and a second before fsync: one durable
-     * fragment is no proof. */
+     * fragment is proof only once the leader rebuilt the missing slot (K125);
+     * until then (STALE) EIO, with the open slot's mark asked once. */
     assert(put(16, 0, 1, 2, 3, 3) == EFS_OK);
     fail_net[2] = 1; mark_rc = EFS_ERR_STALE; /* the leader has not rebuilt node 3's slot */
     reset(); assert(efs_client_data_commit(16) == EFS_ERR_IO && marks == 1 && mark_fi == 1 && !commits[3]);

@@ -2400,7 +2400,7 @@
     "src/client/commands/command.py": "00958a71e33cf21c9eddb8e659d2e92fefa24a55e3565326be0115597d914658",
     "src/client/commands/embed.py": "5bea9e34b531760d392f07db37737844304896392d66a1387d006015cc5b1ca4",
     "src/client/commands/source.h": "bc3906cf9a34b633296df88a44cfce37fa63d21d9eb371fb35d64b6f6b6db2a4",
-    "src/client/data_commit.c": "d8021438b09fb358194cf093bd9fd55d52111ba76deff972a7b036f72f86c71e",
+    "src/client/data_commit.c": "9093f2035d7187342e5e1b9d28d519061231336ec1e6e64d49272dc4b81ef417",
     "src/client/efs_bench.c": "091fe2008f3b5efbea0d4283baf6f2b0ea51ace9963073533be2814373a31f3e",
     "src/client/efs_fuse/README.md": "d4ac2f89a0bc76665ba62f69b5aa6f24ef996b6479a8555ea6893d9ca59f3bdf",
     "src/client/efs_fuse/append.c": "9d3978c846e0c72d2505ac94773a6607806404c05168f35b87da63f6fdba1d32",
@@ -3033,7 +3033,7 @@
     "tests/test_d4_plateau.py": "1ade8f2177fa68364e8411679cfc21e6be4a32ccec24e77b79180d2641f1ee0c",
     "tests/test_d4_progress.py": "5d453ae576e6e0110d6de3c57242a36d0ef8eabd619ba63d55d9427cd8efc8b5",
     "tests/test_data.c": "d49cc31522e9b90d651b7692a363642b689f648622ca11185987960c32f2d8d7",
-    "tests/test_data_commit.c": "0e2174d84d8f0fff175fc52e4c2aa1c5e9f0a467d54d3489ea51ac44b36a3a68",
+    "tests/test_data_commit.c": "49042ba3278d0c64c766b8e445b062be18f5495895de4988cdd16f317cf23fd2",
     "tests/test_data_commit_index.c": "fa9546a5e568ad30094552a2df2657fe61edba544e6419e485eda878fae73c13",
     "tests/test_dcache_lock_distribution.py": "7e658d5b649ed9cd4fabdb75a66f4d8b1e67718002b9f4da33224331e85bf2dd",
     "tests/test_declaration_gate.c": "0576925ea85404e1dbbf29b7218654f6a7b59d6a8a737db8408c74012258405a",
@@ -3243,7 +3243,7 @@
     "tests/test_member_limit.py": "ef9dac9f73620e46edf000a752917216bb80ec913f79c897048fce526f008d9b",
     "tests/test_member_view.c": "363e175b2df1f897d697d9b563004aff3745c718ee0ebbc777670d0219184810",
     "tests/test_membership.c": "baa26ace0ff158bb2f6830c2b616a0cfa10e039344c9ab0695389e5a11f77966",
-    "tests/test_meta_apply.c": "d559abad5561f5a4c7ef70fc3c9c8f72a452620e3de629328aa4734bd9f92d41",
+    "tests/test_meta_apply.c": "c1e35c1593f92e22f09df395f37b2ad474d5adddff022947072626540af3b32d",
     "tests/test_meta_cmd_namespace.py": "871aac5b199354940d149bc5f127143ace67eff50a4202218415ecfc0fc7a4c4",
     "tests/test_meta_flush_batch.py": "d61ff601e129b4869301e827ea527718e460049a4b996dd47c450143072dc01c",
     "tests/test_metadata_read_route.py": "dc5c930de438c004ff72085b5a356cf0a7ba81c46a59ed6bfad0866556d72bcf",
@@ -3613,5 +3613,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "02c3c2f0265ce002821e83b5286866509d1a47c9"
+  "source_commit": "1c4222955f614a16375fab8898a61ebe78940bdb"
 }

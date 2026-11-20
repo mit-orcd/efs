@@ -6039,7 +6039,19 @@ static void test_degraded_mark_after_publish(void)
               out == EFS_META_DEGRADED_CLEARED && dg_scan(kv, anch).n == 0, "rebuilt E5");
     CHECK(efs_meta_apply_degraded_mark(kv, ino, r.generation, 0xE5, 0, 0, 1, &added) ==
               EFS_OK && added == 1, "another fragment after the rebuild");
-    CHECK(dg_scan(kv, anch).n == 1 && efs_meta_degraded_count_peek(anch) == 1, "one mark");
+    /* That mark is the new fragment-0 mark (added == 1 above), the only one. */
+    c = dg_scan(kv, anch);
+    CHECK(c.n == 1 && c.last.object_gen == 0xE5 && c.last.missing_mask == 1 &&
+              efs_meta_degraded_count_peek(anch) == 1, "one mark");
+    /* The other half: a rewrite retires E5 (its mark goes with it); a clear
+     * decided for the dead object queues no mark and a mark request for it is
+     * NOT_FOUND, never OK, so the client cannot prove a dead object. */
+    CHECK(dg_pub(kv, ino, 0xF6, 0xE5, 0, 0, 0, 0, 0, 6) == EFS_OK, "rewrite E5");
+    CHECK(efs_meta_apply_degraded_clear(kv, &c.last, 0, &out) == EFS_OK &&
+              dg_scan(kv, anch).n == 0, "clear of the dead object");
+    CHECK(efs_meta_apply_degraded_mark(kv, ino, r.generation, 0xE5, 0, 1, 2, &added) ==
+              EFS_ERR_NOT_FOUND && added == 0 && dg_scan(kv, anch).n == 0,
+          "mark of a dead object is NOT_FOUND");
     CHECK(efs_meta_apply_check(kv) == EFS_OK, "check");
     efs_kv_mem_free(kv);
 }

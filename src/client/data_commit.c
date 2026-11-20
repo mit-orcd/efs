@@ -620,8 +620,9 @@ static int stripe_prove(efs_ino_t ino, int all)
                     if (logged++ < 8)
                         stripe_log(what, s, durable, "degraded mark not written", mrc);
                 }
-            } else if (durable == 1 && opens == 1 && missing == 1 &&
-                       (attempted[k] = 1, slot_rebuilt(s, open, deadline))) {
+            } else if (durable == 1 && opens == 1 && missing == 1 && !attempted[k] &&
+                       slot_rebuilt(s, open, deadline)) {
+                attempted[k] = 1;
                 s->state[open] = FRAG_MARKED;
                 if (marked++ < 8)
                     stripe_log(what, s, durable, "never-acknowledged slot rebuilt; open one "
