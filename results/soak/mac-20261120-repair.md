@@ -1283,3 +1283,32 @@ PASS9/9, including actual remote inspection code preserving failure counts and
 round denominators. Admission and fixed guards are unchanged. The active4b80e36f2
 qualification remains frozen; its coverage state is inspected directly. The change
 is not deployed in place and is not a product failure fix.
+
+
+## Deep-directory reproduction in continuous qualification (2026-11-20)
+
+**FAIL reproducible under current distributed load; root cause OPEN.** Frozen
+4b80e36f27d5a70526f3bc24592e07cd9cf8ef30, normal binary hashes/environment as above.
+Qualification coverage round0 reported dir_deep_nesting timeout15s and
+ dir_many_files timeout75s among64 completed case rows; the full denominator was
+not yet complete. Main eight-worker workload continued with zero failures at that
+observation. These are new-run findings kept separate from original outcomes.
+
+A bounded rerun on efs1 mount-b at2026-11-20T20:52:17Z used the same committed
+posix/posix_suite.py with `--filter dir_deep_nesting --jobs 1 --results
+ROOT/repro-deep.tsv`. This substring selects two deterministic cases:
+dir_deep_nesting and dir_deep_nesting_beyond_64. Both timed out at their unchanged
+15-second budgets: PASS0/FAIL2/SKIP0/NOTRUN0 of2, complete receipt. The owned
+repro-deep service used250MiB MemoryMax and90s RuntimeMaxSec; total service
+runtime42.035s, peak50.8MiB, exit1. Admission lease checked before start; no other
+services stopped or changed. This confirms repeatability in this loaded topology,
+not an exact recreation of original scheduling or a proven common root cause.
+
+The reproduction unit and processes were verified absent. Its bounded logs were
+removed; compact reproduction receipt is LOCAL/repro-deep.json and remote compact
+TSV/attempt/exit receipts remain under the qualification root. No payload retained.
+The explicitly authorized separate fix chat01a1fabc-1a72-7fe3-a905-e5852207bcea is
+investigating in isolation, tracked under deep-directory-timeout-4b80e36f2 in the
+local repair ledger to avoid duplicates. No fix, merge or redeployment claimed.
+The original frozen qualification continues unaffected while the full coverage
+round completes. dir_many_files has not yet had this separate rerun.
