@@ -109,6 +109,22 @@ void __wrap_efs_raft_snap_import_drop(struct efs_raft *r, uint64_t incl, uint64_
     drop_term = term;
 }
 
+/* K127: host_publish_view reads the core's getters; the fake core answers
+ * zeros, which is enough to publish "this replica exists". */
+uint64_t __wrap_efs_raft_term(const struct efs_raft *r) { (void)r; return 0; }
+uint64_t __wrap_efs_raft_commit(const struct efs_raft *r) { (void)r; return 0; }
+int __wrap_efs_raft_leader(const struct efs_raft *r) { (void)r; return -1; }
+uint64_t __wrap_efs_raft_read_round(const struct efs_raft *r) { (void)r; return 0; }
+int __wrap_efs_raft_read_pending(const struct efs_raft *r) { (void)r; return 0; }
+uint64_t __wrap_efs_raft_read_index(const struct efs_raft *r) { (void)r; return 0; }
+uint64_t __wrap_efs_raft_read_context(const struct efs_raft *r) { (void)r; return 0; }
+int __wrap_efs_raft_read_quorum(const struct efs_raft *r) { (void)r; return 0; }
+int __wrap_efs_raft_read_proven(const struct efs_raft *r, uint64_t *round, uint64_t *index)
+{
+    (void)r; (void)round; (void)index;
+    return 0;
+}
+
 /* Run the GC pass with stderr captured into line (the telemetry log). */
 static void run_captured(struct efs_raft_host *h, void (*fn)(struct efs_raft_host *),
                          char *line, size_t cap)
@@ -676,7 +692,9 @@ static void test_settle_rewinds_applied_file(int has_view)
     g->applied_fd = -1;
     g->applied_saved = INCL + 5;
     g->cursor_durable = INCL + 5;
-    f.h->gv.slot[0].v_has = has_view;
+    group_view_init(&f.h->gv);
+    if (has_view)
+        host_publish_view(&f.h->gv, 0, g->r);
     CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
     stub_snap_index = INCL;
     stub_applied = INCL;
