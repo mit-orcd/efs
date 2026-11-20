@@ -4,7 +4,15 @@ from pathlib import Path
 import os,shlex,subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1]
-s=csrc.module('raft_host','NAMESPACE_REPLAY_SOURCE');a=s.index('static int host_opid_replay(');b=s.index('\n}',a)+2
+s=csrc.module('raft_host','NAMESPACE_REPLAY_SOURCE')
+if os.environ.get('EFS_TEST_DUPLICATE_RECEIPT_READ'):
+    # Negative control restores the old helper's unconditional second fence.
+    start=s.index('static void host_opid_reply_ino(');end=s.index('\n}',start)
+    helper=s[start:end]
+    old='int rc=(covered&(1u<<group))?EFS_OK:host_read_index(h,group,&hint);'
+    assert old in helper
+    s=s[:start]+helper.replace(old,'int rc=host_read_index(h,group,&hint);')+s[end:]
+a=s.index('static int host_opid_replay(');b=s.index('\n}',a)+2
 source=r'''
 #include <stdint.h>
 #include <string.h>
@@ -91,7 +99,7 @@ static int host_hosts(struct efs_raft_host *h,uint8_t group){(void)h;assert(grou
 static void set_inode_rc(struct efs_msg_inode_reply *r,int rc,int hint){(void)hint;memset(r,0,sizeof(*r));r->status=rc==EFS_OK?EFS_INODE_RPC_OK:rc==EFS_ERR_NOT_FOUND?EFS_INODE_RPC_NOT_FOUND:rc==EFS_ERR_BUSY?EFS_INODE_RPC_BUSY:EFS_INODE_RPC_ERROR;}
 static int host_read_index(struct efs_raft_host *h,uint8_t group,int *hint){(void)h;(void)hint;assert(group==2);reads++;return read_rc;}
 static int host_txn_read_coord(void *arg,void *id,uint32_t sh,int *decision){(void)arg;(void)id;(void)sh;(void)decision;return 0;}
-static int efs_meta_apply_get_inode_tx(void *kv,uint64_t ino,int (*coord)(void *,void *,uint32_t,int *),void *ctx,struct efs_meta_row *row){(void)kv;assert(ino==4242&&coord==host_txn_read_coord);struct host_txn_read_context *t=ctx;assert(reads&&t->covered==4);rows++;t->unhosted_coordinator=unhosted_coord;row->ino=ino;return row_rc;}
+static int efs_meta_apply_get_inode_tx(void *kv,uint64_t ino,int (*coord)(void *,void *,uint32_t,int *),void *ctx,struct efs_meta_row *row){(void)kv;assert(ino==4242&&coord==host_txn_read_coord);struct host_txn_read_context *t=ctx;assert(t->covered&4);rows++;t->unhosted_coordinator=unhosted_coord;row->ino=ino;return row_rc;}
 /* The exact committed-but-unmaterialized fixture: plain read is absent. */
 static int efs_meta_apply_get_inode(void *kv,uint64_t ino,struct efs_meta_row *row){(void)kv;(void)ino;(void)row;return EFS_ERR_NOT_FOUND;}
 static void host_stat_from_row(const struct efs_meta_row *row,struct efs_meta_stat *st){st->ino=row->ino;}
@@ -103,18 +111,37 @@ int main(void) {
  assert(receipt_probe_main()==0);
  struct efs_raft_host h={0};struct efs_msg_inode_reply out;
  struct efs_opid_reply committed={.rc=EFS_OK,.ino=4242,.seq=9};
- read_rc=row_rc=0;host_opid_reply_ino(&h,1,"child",&committed,&out);
+ read_rc=row_rc=0;host_opid_reply_ino(&h,1,"child",&committed,0,&out);
  assert(out.status==EFS_INODE_RPC_OK&&out.inode.ino==4242&&reads==1&&rows==1&&!strcmp(out.inode.name,"child"));
- read_rc=EFS_ERR_BUSY;host_opid_reply_ino(&h,1,"child",&committed,&out);
+ read_rc=EFS_ERR_BUSY;host_opid_reply_ino(&h,1,"child",&committed,0,&out);
  assert(out.status==EFS_INODE_RPC_BUSY&&rows==1);
- read_rc=EFS_ERR_IO;host_opid_reply_ino(&h,1,"child",&committed,&out);assert(out.status==EFS_INODE_RPC_ERROR&&rows==1);
- read_rc=0;row_rc=EFS_ERR_NOT_FOUND;host_opid_reply_ino(&h,1,"child",&committed,&out);
+ read_rc=EFS_ERR_IO;host_opid_reply_ino(&h,1,"child",&committed,0,&out);assert(out.status==EFS_INODE_RPC_ERROR&&rows==1);
+ read_rc=0;row_rc=EFS_ERR_NOT_FOUND;host_opid_reply_ino(&h,1,"child",&committed,0,&out);
  assert(out.status==EFS_INODE_RPC_OK&&out.inode.ino==4242&&rows==2);
- row_rc=EFS_ERR_BUSY;host_opid_reply_ino(&h,1,"child",&committed,&out);assert(out.status==EFS_INODE_RPC_BUSY);
- hosted=0;remote_status=EFS_INODE_RPC_BUSY;host_opid_reply_ino(&h,1,"child",&committed,&out);assert(out.status==EFS_INODE_RPC_BUSY&&forwards==1);
- remote_status=EFS_INODE_RPC_OK;host_opid_reply_ino(&h,1,"child",&committed,&out);assert(!out.status&&out.inode.ino==4242&&forwards==2);
- hosted=1;row_rc=EFS_ERR_IO;unhosted_coord=1;host_opid_reply_ino(&h,1,"child",&committed,&out);assert(!out.status&&forwards==3);
- committed.rc=EFS_ERR_NOT_FOUND;unsigned old=reads;host_opid_reply_ino(&h,1,"child",&committed,&out);assert(out.status==EFS_INODE_RPC_NOT_FOUND&&reads==old);
+ row_rc=EFS_ERR_BUSY;host_opid_reply_ino(&h,1,"child",&committed,0,&out);assert(out.status==EFS_INODE_RPC_BUSY);
+ hosted=0;remote_status=EFS_INODE_RPC_BUSY;host_opid_reply_ino(&h,1,"child",&committed,0,&out);assert(out.status==EFS_INODE_RPC_BUSY&&forwards==1);
+ remote_status=EFS_INODE_RPC_OK;host_opid_reply_ino(&h,1,"child",&committed,0,&out);assert(!out.status&&out.inode.ino==4242&&forwards==2);
+ hosted=1;row_rc=EFS_ERR_IO;unhosted_coord=1;host_opid_reply_ino(&h,1,"child",&committed,0,&out);assert(!out.status&&forwards==3);
+ /* Same-request receipt authority covers the child only when its group
+  * bit is present. An otherwise-failing second quorum must not turn an
+  * already proved reply into ambiguity. No coverage leaks to a later RPC. */
+ unhosted_coord=0;row_rc=EFS_OK;read_rc=EFS_ERR_IO;reads=rows=0;
+ host_opid_reply_ino(&h,1,"child",&committed,4,&out);
+ assert(out.status==EFS_INODE_RPC_OK&&out.inode.ino==4242&&!reads&&rows==1);
+ host_opid_reply_ino(&h,1,"child",&committed,1,&out);
+ assert(out.status==EFS_INODE_RPC_ERROR&&reads==1&&rows==1);
+ host_opid_reply_ino(&h,1,"child",&committed,0,&out);
+ assert(out.status==EFS_INODE_RPC_ERROR&&reads==2&&rows==1);
+ row_rc=EFS_ERR_BUSY;
+ host_opid_reply_ino(&h,1,"child",&committed,4,&out);
+ assert(out.status==EFS_INODE_RPC_BUSY&&reads==2&&rows==2);
+ row_rc=EFS_ERR_NOT_FOUND;
+ host_opid_reply_ino(&h,1,"child",&committed,4,&out);
+ assert(out.status==EFS_INODE_RPC_OK&&out.inode.ino==4242&&reads==2&&rows==3);
+ hosted=0;remote_status=EFS_INODE_RPC_BUSY;unsigned before=forwards;
+ host_opid_reply_ino(&h,1,"child",&committed,4,&out);
+ assert(out.status==EFS_INODE_RPC_BUSY&&forwards==before+1);
+ committed.rc=EFS_ERR_NOT_FOUND;unsigned old=reads;host_opid_reply_ino(&h,1,"child",&committed,0,&out);assert(out.status==EFS_INODE_RPC_NOT_FOUND&&reads==old);
  puts("Namespace replay inode: fresh child proof and committed intents, BUSY/error refusal, remote authority and proven deletion PASS");
  return 0;
 }

@@ -18388,7 +18388,7 @@ static int host_opid_replay(struct efs_raft_host *h, uint32_t shard,
  * bare OK the first attempt got. */
 static void host_opid_reply_ino(struct efs_raft_host *h, efs_ino_t parent,
                                 const char *name, const struct efs_opid_reply *rep,
-                                struct efs_msg_inode_reply *out)
+                                uint8_t covered, struct efs_msg_inode_reply *out)
 {
     struct efs_meta_row row;
     struct efs_meta_stat st;
@@ -18414,10 +18414,13 @@ static void host_opid_reply_ino(struct efs_raft_host *h, efs_ino_t parent,
         host_fwd_getattr(h,rep->ino,out,&group,1);
         gone=out->status==EFS_INODE_RPC_NOT_FOUND;
     } else {
-        struct host_txn_read_context txn={.host=h};
-        int rc=host_read_index(h,group,&hint);
+        /* Only the current RPC's successful quorum boundary or exact settled
+         * entry supplies coverage. A different child group still needs its
+         * own fence; independent callers pass zero. */
+        struct host_txn_read_context txn={.host=h,.covered=covered};
+        int rc=(covered&(1u<<group))?EFS_OK:host_read_index(h,group,&hint);
         if (rc==EFS_OK) {
-            txn.covered=(uint8_t)(1u<<group);
+            txn.covered|=(uint8_t)(1u<<group);
             rc=efs_meta_apply_get_inode_tx(h->kv,rep->ino,host_txn_read_coord,&txn,&row);
             gone=rc==EFS_ERR_NOT_FOUND;
         }
@@ -18608,7 +18611,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
         if (hit < 0) {
             rc = hit;
         } else if (hit) {
-            host_opid_reply_ino(h, parent, name, &rep, out);
+            host_opid_reply_ino(h, parent, name, &rep, 0, out);
             return;
         }
     }
@@ -18792,7 +18795,7 @@ static int host_retained_create_proof(struct efs_raft_host *h,
     if(hit==EFS_ERR_UNREGISTERED)return EFS_ERR_BUSY;
     if(hit<0)return hit;
     if(!hit)return EFS_ERR_BUSY;
-    host_opid_reply_ino(h,request->create.parent,request->create.name,&receipt,&out->rpc);
+    host_opid_reply_ino(h,request->create.parent,request->create.name,&receipt,*covered,&out->rpc);
     /* The receipt is durable, but its row-authority result may still be
      * transient. A known reply must be terminal on the wire. Preserve this
      * refusal and tell the handler not to submit again in this call. */
@@ -21515,7 +21518,7 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         if (hit < 0) {
             rc = hit;
         } else if (hit) {
-            host_opid_reply_ino(h, parent, name, &rep, out);
+            host_opid_reply_ino(h, parent, name, &rep, 0, out);
             return;
         }
     }
@@ -23764,7 +23767,7 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
         if (hit < 0) {
             rc = hit;
         } else if (hit) {
-            host_opid_reply_ino(h, new_parent, new_name, &rep, out);
+            host_opid_reply_ino(h, new_parent, new_name, &rep, 0, out);
             return;
         }
     }
@@ -24045,7 +24048,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         if (hit < 0) {
             rc = hit;
         } else if (hit) {
-            host_opid_reply_ino(h, new_parent, new_name, &rep, out);
+            host_opid_reply_ino(h, new_parent, new_name, &rep, 0, out);
             return;
         }
     }

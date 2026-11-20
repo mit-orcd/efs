@@ -106,3 +106,71 @@ Local `python3 tests/test_soak_deep_phase.py`: **13 PASS**, including actual
 original open failure propagation, bounded/monotonic aggregation and process
 group cleanup. This is a diagnostic regression, not the requested distinguishing
 product regression; production cause/fix remains OPEN pending native timing.
+
+## Candidate: reuse retained CREATE's child-group proof
+
+Native follow-up from coordinator (`LOCAL/diag-many-native.json`): 250 opens
+37.017381066 s (max 0.373272734 s), 250 buffered writes 0.001143713 s,
+250 context exits 35.508197022 s (max 0.394016682 s). Created250 at 72.548 s.
+Outer timeout90s, suite143, complete=false. This is not a new completed FAIL
+or PASS. Owned service/group absent and private evidence pruned by coordinator.
+
+**Confirmed redundant authority read; candidate unit PASS; live acceptance
+NOTRUN.** At base fdafd82489ba8192cc1984ac4341fbbfc3cfe2ef,
+`host_retained_create_proof` crosses its receipt-group ReadIndex (or receives
+coverage from the exact successful local applied CREATE), then calls
+`host_opid_reply_ino`. That helper discarded coverage and unconditionally read
+another quorum for the child, even when the child is in the already-covered
+group. Regular CREATE allocates its child on the dentry shard. This adds a
+serial proof on the measured open path, and a failed redundant read can turn
+an otherwise proved reply into ambiguity. The native timings do not measure
+this individual read's wall time or prove that removing it closes the timeout.
+
+The helper now accepts stack-local covered-group bits from retained proof.
+Same-group child row reads still resolve committed transaction intents and
+propagate row BUSY/errors. Other-group children fence freshly, unhosted groups
+still forward, all other helper callers pass zero. Post-submission coverage
+still comes only from the existing exact settled-entry result; ambiguous and
+forwarded submissions retain their fresh receipt proof. No cross-request cache,
+lease/session change, flush change, budget increase or durability relaxation.
+
+Validation: macOS arm64-darwin25.6.0, Python3.15.2, Apple clang21.0.0
+(clang-2100.3.34.2), actual production function
+excerpts compiled with -Wall/-Wextra/-Werror, no daemon/mount/host action:
+
+```
+python3 tests/test_namespace_receipt_pending.py
+python3 tests/test_retained_create_authority.py
+python3 tests/test_host_cover_route.py
+python3 tests/test_pending_create_command.py
+python3 tests/test_create_request.py
+EFS_TEST_DUPLICATE_RECEIPT_READ=1 python3 tests/test_namespace_receipt_pending.py
+```
+
+First five PASS. Last command is the intentional negative control: restores the
+old unconditional helper ReadIndex and must FAIL the covered-child success /
+zero-additional-reads assertion. It does so. Regression also verifies wrong-group
+coverage and independent zero-coverage calls still fail on refused quorum,
+covered row BUSY stays BUSY, authoritative deletion and remote refusal remain.
+Test temporary compiled excerpts are cleaned; no full Linux binary was built.
+
+Graph rebuilt with `sh scripts/rebuild-code-graph.sh`, then
+`python3 tests/test_code_graph.py`: 13 PASS. Parser warning in protocol.h and unresolved
+calls remain navigation limitations, never runtime proof. A symptom route is
+added to the source configuration; generated graph snapshots are not part of
+the candidate patch. Rebuild after integration for current navigation.
+
+Review/apply only the candidate code/test/evidence commit onto the coordinator's
+current repair branch (the earlier diagnostic commits are already integrated).
+Required gates: Linux production build, coordinator-reviewed authority tests,
+then original dir_many_files 300/75s/jobs1 with complete 1/1 denominator on a
+fresh coordinated deployment. Main frozen fixture must not be altered here.
+Close/publication accounts for substantial measured time and is unchanged;
+additional causes may remain. Do not label the whole timeout fixed until the
+unchanged live gate passes.
+
+
+Coordinator independently reviewed the staged coverage change and reran
+`test_retained_create_authority.py` and `test_namespace_receipt_pending.py`:
+PASS, no scoped blocker reported. Run03 is normal bf5965795 under unchanged
+guards; this candidate has not been built into or deployed to that fixture.

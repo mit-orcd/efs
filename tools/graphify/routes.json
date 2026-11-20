@@ -1,4 +1,6 @@
 {"routes": [
+ {"question": "dir_many_files timeout", "component": "server/raft_host.namespace",
+  "why": "Retained CREATE proof already covers its receipt group; host_opid_reply_ino must reuse only that request-local coverage for a same-group child. Native evidence also shows close latency, whose cause remains unproven; see results/soak/many-files-timeout-20261120.md"},
  {"question": "after a fragment PUT lands who owns retrying its REPORT until metadata publication acknowledges it", "component": "client/write",
   "why": "docs/how-it-works/put-report-transfer.md names the active dirty snapshot, publication slot and exact PUT identity handoff; client/put_ticket_owner retains tickets until exact settlement acknowledgement"},
  {"question": "can shutdown free a read request", "component": "server/read_proof",
