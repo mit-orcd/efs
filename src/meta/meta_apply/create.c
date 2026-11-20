@@ -387,6 +387,9 @@ static int create_file_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
         if (rc != EFS_OK) return rc;
         if (n == sizeof(it)/sizeof(it[0])) return EFS_ERR_OVERFLOW;
         it[n++] = (struct efs_kv_item){EFS_KV_PUT, k_target, kt, target, target_len};
+        rc = efs_kv_lsm_require_reader(kv, EFS_KV_READER_SYMLINK);
+        if (rc != EFS_OK) return rc;
+
     }
     rc = meta_write_batch(kv, it, n);
     if (rc != EFS_OK)

@@ -676,3 +676,31 @@ Successful fixtures were removed by test_tmpdir cleanup.
 This validates individual records only. Cross-row inode/target consistency,
 reader format gates and production RPC/log/FUSE wiring remain pending; no
 continuous deployment or live defect closure is claimed.
+
+
+### Atomic symlink minimum-reader requirement (staged)
+
+Base `b6ec3f3b6`; added capability bit 4 for immutable symlink targets.
+KVLSM2 accepts nonzero subsets of bits 2 (PACK_V2) and 4, refusing archived
+bit 1 and unknown bits. Requirements accumulate durably and never decrease.
+Atomic target CREATE takes the barrier before its final metadata batch;
+both snapshot import paths accumulate incoming row requirements and persist
+them before applying rows, including unchanged incoming target records.
+The previous reader accepted only requirement 2, so the new 4/6 headers
+are outside its accepted format. No downgrade, migration or mixed-version
+fallback is provided; deployment still requires a fresh matching cluster.
+
+Linux overlay `b6ec3f3b6-reader`: `test_kv_reader_gate`, full
+`test_kv_snap_import`, and `test_meta_apply test_atomic_symlink` **PASS**.
+Reader tests cover unsupported/archived/malformed headers, plain KVLSM1,
+packing-only, symlink-only and combined durable requirements, reopen,
+idempotence and preservation of existing data. CREATE and all three valid
+snapshot cases assert the actual manifest requirement; import destinations
+reopen successfully. The snapshot suite retains its 1,618,216-byte measured
+heap peak. Test catalog also **PASS**. Successful temporary stores were
+removed by the test harness; no fixture services or continuous run started.
+
+Production RPC/log/server/FUSE integration and live crash/replay/negative
+controls remain **OPEN**. Snapshot shape checks do not establish cross-row
+inode/target consistency. These staged storage changes do not close the
+observed partial-creation defect.

@@ -6647,6 +6647,12 @@ static void test_atomic_symlink_backend(int durable)
     CHECK(efs_meta_apply_opid_probe(kv,shard,&q.id,&reply)==0,"failed batch has no success receipt");
     CHECK(efs_meta_apply_create_symlink(kv,&g_at,1,"atomic-link",target,sizeof(target)-1,&q,0,-1,NULL,&out)==EFS_OK && out,"atomic symlink create");
     original=out;
+    if(durable) {
+        char manifest[EFS_TEST_PATH+16],line[128];unsigned long long seq;unsigned req=0;
+        snprintf(manifest,sizeof(manifest),"%s/MANIFEST",dir);
+        FILE *f=fopen(manifest,"r");CHECK(f!=NULL,"symlink manifest");
+        if(f) {CHECK(fgets(line,sizeof(line),f)!=NULL && sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && (req&EFS_KV_READER_SYMLINK),"CREATE establishes durable reader gate");fclose(f);}
+    }
     if(durable) {efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(dir,&cfg);CHECK(kv!=NULL,"symlink reopen");if(!kv)return;}
     CHECK(efs_meta_apply_lookup(kv,1,"atomic-link",&dent)==EFS_OK && dent.ino==original,"name and inode durable");
     CHECK(efs_meta_apply_get_inode(kv,original,&row)==EFS_OK && S_ISLNK(row.mode) && row.base_size==sizeof(target)-1,"target size atomic");

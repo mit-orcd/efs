@@ -669,7 +669,11 @@ static void test_symlink_rows(void)
         case 7: vl=sizeof(value);break;
         case 8: value[1]=0;break;
         }
-        struct efs_kv *source=efs_kv_mem_create(),*kv=efs_kv_mem_create();
+        char store[EFS_TEST_PATH];
+        if(!shape) {efs_test_path(store,sizeof(store),"efs-snaplink-gate-XXXXXX");CHECK(efs_test_mkdtemp(store)!=NULL,"gate store");}
+        struct efs_kv *source=efs_kv_mem_create(),*kv=shape?efs_kv_mem_create():efs_kv_lsm_open(store,NULL);
+        CHECK(kv!=NULL,"snapshot destination");
+
         CHECK(efs_kv_put(source,key,kl,value,vl)==EFS_OK,"raw snapshot row");
         CHECK(efs_kv_group_export(source,group,16384,&data,&len)==EFS_OK,"export raw image");
         CHECK(efs_kv_key_inode(shard,77,sentinel,&sl)==EFS_OK,"sentinel key");
@@ -696,7 +700,17 @@ static void test_symlink_rows(void)
             n=sizeof(got);CHECK(efs_kv_get(kv,sentinel,sl,got,&n)==EFS_OK && n==4 && !memcmp(got,"keep",4),"refusal before existing data changes");
             n=sizeof(got);CHECK(efs_kv_get(kv,key,kl,got,&n)==EFS_ERR_NOT_FOUND,"refused target not written");
         }
-        free(data);efs_kv_mem_free(source);efs_kv_mem_free(kv);
+        free(data);efs_kv_mem_free(source);
+        if(shape)efs_kv_mem_free(kv);
+        else {
+            char manifest[EFS_TEST_PATH+16],line[128];unsigned long long seq;unsigned req=0;
+            snprintf(manifest,sizeof(manifest),"%s/MANIFEST",store);
+            FILE *f=fopen(manifest,"r");CHECK(f!=NULL,"import manifest");
+            if(f) {CHECK(fgets(line,sizeof(line),f)!=NULL && sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==EFS_KV_READER_SYMLINK,"import durable reader gate");fclose(f);}
+            efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(store,NULL);CHECK(kv!=NULL,"gated import reopens");
+            if(kv)efs_kv_lsm_close(kv);
+        }
+
     }
 }
 

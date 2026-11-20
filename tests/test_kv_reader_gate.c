@@ -1,6 +1,6 @@
 /* A KVLSM2 MANIFEST carries reader requirements. This build implements
- * only PACK_V2 (W125 packed rows): it refuses capability 1 (the archived
- * packing format), every other requirement and malformed headers rather
+ * PACK_V2 and atomic symlink targets: it refuses capability 1 (the archived
+ * packing format), unknown requirements and malformed headers rather
  * than misread them, keeps writing plain KVLSM1 until a requirement is
  * set, and keeps a set requirement across writes and reopen. */
 #include "efs/kv.h"
@@ -45,7 +45,7 @@ int main(void)
     char padded[128];snprintf(padded,sizeof(padded),"KVLSM2 %llu 02\n",seq);
     char three[128];snprintf(three,sizeof(three),"KVLSM2 %llu 3\n",seq);
     const char *bad[]={required,padded,three,"KVLSM3 1 1\n","KVLSM2 1 0\n",
-        "KVLSM2 1 4294967298\n","KVLSM2 1 2 extra\n","KVLSM2 1 -1\n"};
+        "KVLSM2 1 4294967298\n","KVLSM2 1 2 extra\n","KVLSM2 1 -1\n","KVLSM2 1 8\n","KVLSM2 1 7\n"};
     for(unsigned i=0;i<sizeof(bad)/sizeof(bad[0]);i++) {
         replace_header(dir,bad[i]);assert(!efs_kv_lsm_open(dir,NULL));
     }
@@ -74,7 +74,22 @@ int main(void)
     assert(!efs_kv_get(kv,key,sizeof(key),got,&bytes) && got[0]==41);
     efs_kv_lsm_close(kv);
     header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2);
+    kv=efs_kv_lsm_open(dir,NULL);assert(kv);
+    assert(efs_kv_lsm_require_reader(kv,8)==EFS_ERR_INVAL);
+    assert(!efs_kv_lsm_require_reader(kv,EFS_KV_READER_SYMLINK));
+    header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==6);
+    efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(dir,NULL);assert(kv);
+    assert(!efs_kv_lsm_require_reader(kv,EFS_KV_READER_PACK_V2));
+    header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==6);
+    bytes=sizeof(got);assert(!efs_kv_get(kv,key,sizeof(key),got,&bytes) && got[0]==41);
+    efs_kv_lsm_close(kv);
     assert(!nftw(dir,cleanup,32,FTW_DEPTH|FTW_PHYS));
-    puts("KV reader gate: unsupported KVLSM2 and malformed MANIFESTs refused, plain store stays KVLSM1, PACK_V2 requirement durable PASS");
+    efs_test_path(dir,sizeof(dir),"efs-kv-link-gate-XXXXXX");assert(efs_test_mkdtemp(dir));
+    kv=efs_kv_lsm_open(dir,NULL);assert(kv);
+    assert(!efs_kv_lsm_require_reader(kv,EFS_KV_READER_SYMLINK));
+    header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==4);
+    efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(dir,NULL);assert(kv);efs_kv_lsm_close(kv);
+    assert(!nftw(dir,cleanup,32,FTW_DEPTH|FTW_PHYS));
+    puts("KV reader gate: unsupported KVLSM2 and malformed MANIFESTs refused, plain store stays KVLSM1, PACK_V2/SYMLINK requirements durable PASS");
     return 0;
 }

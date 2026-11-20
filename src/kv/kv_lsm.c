@@ -593,13 +593,10 @@ static int manifest_load(struct kv_lsm *l)
         return EFS_ERR_PROTO;
     }
     if(sscanf(line,"KVLSM1 %llu %c",&ns,&extra)!=1) {
-        /* KVLSM2 carries reader requirements. This build reads W125 packed
-         * rows (PACK_V2) only; capability 1 was the archived packing
-         * format (archive/packing-containers-20261016). Refuse anything
-         * else rather than misread it. */
+        /* Refuse unknown or archived capabilities before opening any rows. */
         char canonical[128];
         if(sscanf(line,"KVLSM2 %llu %u %c",&ns,&requirements,&extra)!=2 ||
-           requirements!=EFS_KV_READER_PACK_V2) {
+           (!requirements || (requirements & ~EFS_KV_READER_SUPPORTED))) {
             if(sscanf(line,"KVLSM2 %llu %u",&ns,&requirements)==2)
                 /* sync: startup, before the reporter exists */
                 fprintf(stderr,"kv-lsm: %s/MANIFEST has an unsupported or malformed "
@@ -1722,7 +1719,7 @@ int efs_kv_lsm_compact(struct efs_kv *kv)
 
 int efs_kv_lsm_require_reader(struct efs_kv *kv,uint32_t required)
 {
-    if(!kv || required!=EFS_KV_READER_PACK_V2)
+    if(!kv || !required || (required & ~EFS_KV_READER_SUPPORTED))
         return EFS_ERR_INVAL;
     /* An in-memory store (tests, simulator) has no on-disk format to gate. */
     if(kv->ops!=&lsm_ops)return EFS_OK;

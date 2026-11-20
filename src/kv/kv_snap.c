@@ -19,11 +19,11 @@
 /* Inspect the entire incoming image, including unchanged rows omitted from
  * the diff. Reserved KV kinds or a chunk with the reserved coding profile
  * come from a store this build cannot read: refuse the import before
- * anything lands. W125 packed rows (a packed segment, or a chunk with the
- * packed profile) need the PACK_V2 reader barrier to be durable before
- * they become visible; a failed import may conservatively keep it. */
+ * anything lands. Packed rows and atomic symlink targets require their
+ * reader capability bits to be durable before visibility; a failed import
+ * may conservatively keep the requirement. */
 static int import_barrier_item(const uint8_t *key, uint32_t klen,
-                               const uint8_t *val, uint32_t vlen, int *packed)
+                               const uint8_t *val, uint32_t vlen, int *required)
 {
     uint8_t kind;
 
@@ -37,6 +37,7 @@ static int import_barrier_item(const uint8_t *key, uint32_t klen,
                 ((uint32_t)key[0] << 8 | key[1]) ||
             memchr(val, 0, vlen))
             return EFS_ERR_PROTO;
+        *required |= EFS_KV_READER_SYMLINK;
     }
 
     if ((kind >= EFS_KV_KIND_RESERVED_MIN && kind <= EFS_KV_KIND_RESERVED_MAX) ||
@@ -48,21 +49,21 @@ static int import_barrier_item(const uint8_t *key, uint32_t klen,
     if (kind == EFS_KV_KIND_PACK_SEGMENT ||
         (kind == EFS_KV_KIND_CHUNK && vlen >= 12 && !val[8] &&
          !val[9] && !val[10] && val[11] == EFS_META_PROFILE_PACK))
-        *packed = 1;
+        *required |= EFS_KV_READER_PACK_V2;
     return EFS_OK;
 }
 
 static int import_reader_barrier(struct efs_kv *kv,
     const struct efs_kv_item *items, uint32_t count)
 {
-    int packed = 0;
+    int required = 0;
     for (uint32_t i = 0; i < count; i++) {
         int rc = import_barrier_item(items[i].key, items[i].klen,
-                                     items[i].val, items[i].vlen, &packed);
+                                     items[i].val, items[i].vlen, &required);
         if (rc != EFS_OK)
             return rc;
     }
-    return packed ? efs_kv_lsm_require_reader(kv, EFS_KV_READER_PACK_V2) : EFS_OK;
+    return required ? efs_kv_lsm_require_reader(kv, (uint32_t)required) : EFS_OK;
 }
 
 struct exp_acc {
@@ -573,7 +574,7 @@ static void rd_close(struct imp_rd *r)
 /* Pass 1, before any write: the whole image is framed, in the group and
  * strictly ascending (the order the merge relies on). */
 static int imp_scan(struct imp_rd *r, uint8_t group, uint8_t *prev, int barrier,
-                    int *packed)
+                    int *required)
 {
     uint32_t plen = 0, i = 0;
 
@@ -590,7 +591,7 @@ static int imp_scan(struct imp_rd *r, uint8_t group, uint8_t *prev, int barrier,
         plen = r->klen;
         i++;
         if (barrier) {
-            rc = import_barrier_item(r->key, r->klen, r->val, r->vlen, packed);
+            rc = import_barrier_item(r->key, r->klen, r->val, r->vlen, required);
             if (rc != EFS_OK)
                 return rc;
         }
@@ -622,7 +623,7 @@ int efs_kv_import_open(struct efs_kv *kv, uint8_t group, const char *incoming,
 {
     struct efs_kv_import *im;
     uint8_t *prev;
-    int rc, packed = 0;
+    int rc, required = 0;
 
     if (out)
         *out = NULL;
@@ -643,13 +644,13 @@ int efs_kv_import_open(struct efs_kv *kv, uint8_t group, const char *incoming,
     if (rc == EFS_OK)
         rc = rd_open(&im->loc, local);
     if (rc == EFS_OK)
-        rc = imp_scan(&im->in, group, prev, 1, &packed);
+        rc = imp_scan(&im->in, group, prev, 1, &required);
     if (rc == EFS_OK)
         rc = imp_scan(&im->loc, group, prev, 0, NULL);
     imp_note(im);
     free(prev);
     if (rc == EFS_OK) {
-        /* Reserved rows were refused above; the PACK_V2 barrier is taken
+        /* Reserved rows were refused above; the reader barrier is taken
          * once the whole incoming image is known to be readable. */
         rc = rd_head(&im->in);
         if (rc == EFS_OK)
@@ -657,8 +658,8 @@ int efs_kv_import_open(struct efs_kv *kv, uint8_t group, const char *incoming,
         im->n_in = im->in.left;
         im->n_loc = im->loc.left;
     }
-    if (rc == EFS_OK && packed)
-        rc = efs_kv_lsm_require_reader(kv, EFS_KV_READER_PACK_V2);
+    if (rc == EFS_OK && required)
+        rc = efs_kv_lsm_require_reader(kv, (uint32_t)required);
     if (rc != EFS_OK) {
         efs_kv_import_close(im);
         return rc;
