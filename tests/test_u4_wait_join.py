@@ -29,6 +29,7 @@ code=r'''
 struct efs_kv;
 '''+cut('struct host_lock_wait {','\n};\n')+r'''
 struct efs_raft_host {pthread_mutex_t wait_mu;struct host_lock_wait *wait_head,*wait_tail;int running,leader;struct efs_kv*kv;};
+static void efs_telemetry_log(int c,const char*f,...){(void)c;(void)f;}
 static int receipt_known,owner_seen;static pthread_mutex_t om=PTHREAD_MUTEX_INITIALIZER;static pthread_cond_t oc=PTHREAD_COND_INITIALIZER;
 static int host_is_leader(struct efs_raft_host*h,uint8_t g){(void)g;return __atomic_load_n(&h->leader,__ATOMIC_ACQUIRE);}
 static int host_leader_hint(struct efs_raft_host*h,uint8_t g){(void)h;(void)g;return -1;}

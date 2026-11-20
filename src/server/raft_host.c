@@ -17525,7 +17525,7 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
     struct host_lock_wait *w;
     uint8_t cmd[HOST_LOCK_IDENT_LEN];
     uint32_t clen = 0;
-    int rc, blk, head;
+    int rc, blk, head, parked = 0;
 
     pthread_mutex_lock(&h->wait_mu);
     /* Identified retries join the queued owner, never add a second FIFO
@@ -17645,6 +17645,12 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
             }
             if (rc != EFS_ERR_AGAIN)
                 return lock_wait_finish(h,w,rc,hint?*hint:-1,0,hint);
+            if (!parked) { /* the observable proof that this blocking lock is waiting at the head */
+                parked = 1;
+                efs_telemetry_log(0, "raft-host: lock wait parked ino=%llu owner=%llu seq=%llu\n",
+                                  (unsigned long long)req->ino, (unsigned long long)req->owner.id,
+                                  (unsigned long long)req->request.id.seq);
+            }
         }
 
         pthread_mutex_lock(&h->wait_mu);

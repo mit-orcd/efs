@@ -45,6 +45,7 @@ static pthread_cond_t gate_cv=PTHREAD_COND_INITIALIZER;
 static pthread_t seen[2];static int nseen,blocked=1,proposals,socket_alive=1,late;
 static uint64_t proved_seq;static int prove_grant=1,late_fence,proved_rc;
 static int host_is_leader(struct efs_raft_host*h,uint8_t g){(void)h;(void)g;return 1;}
+static void efs_telemetry_log(int c,const char*f,...){(void)c;(void)f;}
 static int host_leader_hint(struct efs_raft_host*h,uint8_t g){(void)h;(void)g;return 1;}
 static int host_read_index(struct efs_raft_host*h,uint8_t g,int*hint){(void)h;(void)g;(void)hint;return 0;}
 int efs_lock_blocked(struct efs_kv*k,const struct efs_lock_req*r,struct efs_lock_owner*by){(void)k;(void)r;(void)by;assert(__atomic_load_n(&proved_seq,__ATOMIC_ACQUIRE)!=r->request.id.seq);return __atomic_load_n(&blocked,__ATOMIC_ACQUIRE);}

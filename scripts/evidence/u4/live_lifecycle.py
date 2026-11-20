@@ -7,7 +7,7 @@ The caller must reserve the host, inventory foreign work and provide a private
 TMPDIR. Logs/receipt remain outside Git. Only this cluster is stopped.
 """
 from pathlib import Path
-import fcntl,hashlib,json,os,select,subprocess,sys,tempfile,shutil
+import fcntl,hashlib,json,os,re,select,subprocess,sys,tempfile,time,shutil
 root=(Path(os.environ['EFS_U4_BUILD']) if 'EFS_U4_BUILD' in os.environ else Path(__file__).resolve().parents[3]).resolve()
 sys.path.insert(0,str(root/'tests'))
 import k33_daemons as k
@@ -33,13 +33,23 @@ try:
  os.utime(p,ns=(1700000000000000000,1700000001000000000));assert p.stat().st_mtime_ns==1700000001000000000
  os.setxattr(p,'user.u4',b'first');assert os.getxattr(p,'user.u4')==b'first'
  os.setxattr(p,'user.u4',b'later');assert os.getxattr(p,'user.u4')==b'later';os.removexattr(p,'user.u4');assert 'user.u4' not in os.listxattr(p)
+ def parked_total():return sum(len(re.findall(r'raft-host: lock wait parked ',c.log(i))) for i in (1,2,3))
+ def wait_parked(n,timeout=30):
+  end=time.time()+timeout*k.SLOW
+  while time.time()<end:
+   t=parked_total()
+   if t>=n:return t
+   c.check_alive();time.sleep(0.05)
+  raise AssertionError('no server logged "lock wait parked" (%d wanted)'%n)
+ parked_before=0
  for mode in ['flock','fcntl']:
   with p.open('r+b') as held:
    (fcntl.flock if mode=='flock' else fcntl.lockf)(held,fcntl.LOCK_EX)
    code="import fcntl,sys;f=open(sys.argv[1],'r+b');print('READY',flush=True);"+('fcntl.flock' if mode=='flock' else 'fcntl.lockf')+"(f,fcntl.LOCK_EX);print('ACQUIRED',flush=True);f.close()"
    child=subprocess.Popen([sys.executable,'-c',code,str(other.path/'directory/file')],stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0,env=env);children.append(child)
    assert select.select([child.stdout],[],[],10)[0] and child.stdout.readline().strip()==b'READY'
-   assert not select.select([child.stdout],[],[],0.25)[0],mode+' waiter acquired before release'
+   parked_now=wait_parked(parked_before+1) # the server's own proof that the blocking lock is queued behind the holder
+   parked_before=parked_now;assert child.poll() is None and not select.select([child.stdout],[],[],0)[0],mode+' waiter acquired before release'
    (fcntl.flock if mode=='flock' else fcntl.lockf)(held,fcntl.LOCK_UN)
    stdout,stderr=child.communicate(timeout=10);assert child.returncode==0 and stdout.strip()==b'ACQUIRED',(mode,stdout,stderr)
  # HOLD keeps unlinked data available until explicit last close.
