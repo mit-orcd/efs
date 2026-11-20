@@ -10,7 +10,7 @@ import csrc
 root=Path(__file__).resolve().parents[1];s=csrc.module('raft_host')
 a=s.index('#define HOST_CMD_COHORT_MAX');b=s.index('/* DECIDE COMMIT at the coordinator',a)
 ca=s.index('static int host_txn_commit_ex(');cb=s.index('\n}',s.index('static int host_txn_commit(',ca))+2
-ra=s.index('static int host_resize_resolve_at(');rb=s.index('\n}',s.index('static int host_resize_resolve(',ra))+2
+ra=s.index('static int host_resize_resolve_x(');rb=s.index('\n}',s.index('static int host_resize_resolve(',ra))+2
 ba=s.index('#define HOST_TXN_BATCH_BYTES');bb=s.index('static int host_txn_commit_ex(',ba)
 code=r'''
 #include "efs/raft.h"
@@ -43,6 +43,9 @@ static unsigned record(const uint8_t *cmd,uint32_t n,uint8_t group){
  assert(at==n && n<=EFS_TXN_PREPARE_MAX);return count;
 }
 #define HOST_FIN_ABORT 2
+#define HOST_FIN_AWAIT 3
+#define HOST_FIN_MAX 1024
+static int host_fin_push(struct efs_raft_host *h,const struct efs_txid *t,const struct efs_txn_parts *p,uint32_t coord,int retire_only,const struct host_idx_ref *refs,int nrefs,int cap){(void)h;(void)t;(void)p;(void)coord;(void)retire_only;(void)refs;(void)nrefs;(void)cap;return 0;} /* the deferral is tested live (test_k121_resolve_defer.py); here every wait is the caller's */
 static int decide_rc,wait_rc;static unsigned decided,finished,waited,retired,aborted;
 static struct efs_raft *group_raft(struct efs_raft_host *h,uint8_t g){return &h->r[g];}
 int efs_raft_role(const struct efs_raft *r){return r->role;}

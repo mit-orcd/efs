@@ -246,7 +246,7 @@ Tests: `tests/test_append_prepare_batch.py` `tests/test_prepare_cohort.py` `test
 
 ## Transaction recovery and finisher
 
-Does: Completes transactions a crash or a lost reply left half-done. The finisher thread (`host_fin_thread`) finishes a coordinator whose DECIDE is in the log; the GC thread's recovery pass marks, scans and resolves stranded participants (`host_txn_recover_*`) and sweeps live decisions for retirement.
+Does: Completes transactions a crash or a lost reply left half-done. The finisher thread (`host_fin_thread`) finishes a coordinator whose DECIDE is in the log; for a guarded truncate or single-entry unlink it also waits (`HOST_FIN_AWAIT`) for the pins' RESOLVE proposals, which the handler proposed in order behind the verdict and did not wait for (`host_resize_resolve_x`), then retires the decision, or finishes it from the decision row when one did not confirm; the GC thread's recovery pass marks, scans and resolves stranded participants (`host_txn_recover_*`) and sweeps live decisions for retirement.
 
 State: the finisher ring under `h->fin_mu` with `fin_cv`; `h->rec_mark[]` under `h->rec_mu` (set by the apply path under `h->mu`, read by the GC thread); `rec_hot_next`/`rec_cold_next` are GC-thread cursors; decision-sweep continuations are GC-thread-only.
 

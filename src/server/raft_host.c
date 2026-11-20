@@ -225,15 +225,25 @@ struct host_outbox {
 };
 
 #define HOST_FIN_MAX 1024
+struct host_idx_ref {
+    uint8_t group;
+    uint64_t idx;
+    uint64_t term; /* 0 = forwarded (leader matched its own term) */
+};
+
 struct host_fin_item {
     struct efs_txid t;
     struct efs_txn_parts parts;
     uint32_t coord;
     uint64_t born_ns;
     int retire_only; /* every RESOLVE verdict seen: just propose RETIRE;
-                      * HOST_FIN_ABORT: COMMIT never proposed, decide ABORT */
+                      * HOST_FIN_ABORT: COMMIT never proposed, decide ABORT;
+                      * HOST_FIN_AWAIT: the RESOLVEs are proposed (refs), wait for them, then RETIRE */
+    struct host_idx_ref refs[EFS_TXN_MAX_PART]; /* HOST_FIN_AWAIT only */
+    int nrefs;
 };
 #define HOST_FIN_ABORT 2
+#define HOST_FIN_AWAIT 3
 
 /* Apply-result ring slots per group. Power of 2. Must exceed the most
  * applies that can land inside one host_propose_wait window (the wait
@@ -9841,19 +9851,21 @@ static void host_gc_orphan_pass(struct efs_raft_host *h, uint8_t group, uint32_t
 #define HOST_FIN_DECIDE_NS (2ull * HOST_ELECT_BASE * HOST_TICK_US * 1000ull)
 #define HOST_FIN_POLL_US 5000
 
-static void host_fin_add(struct efs_raft_host *h, const struct efs_txid *t,
+/* 1 = queued. cap: the queue depth at which this item is refused (HOST_FIN_MAX for the ones that must not be lost). */
+static int host_fin_push(struct efs_raft_host *h, const struct efs_txid *t,
                          const struct efs_txn_parts *p, uint32_t coord,
-                         int retire_only)
+                         int retire_only, const struct host_idx_ref *refs, int nrefs, int cap)
 {
     struct host_fin_item *it;
 
     if (!h->fin || !h->fin_running)
-        return;
+        return 0;
     pthread_mutex_lock(&h->fin_mu);
-    if (h->fin_n >= HOST_FIN_MAX) {
-        __atomic_fetch_add(&h->fin_full, 1, __ATOMIC_RELAXED);
+    if ((int)h->fin_n >= cap) {
+        if (cap == HOST_FIN_MAX)
+            __atomic_fetch_add(&h->fin_full, 1, __ATOMIC_RELAXED);
         pthread_mutex_unlock(&h->fin_mu);
-        return;
+        return 0;
     }
     it = &h->fin[(h->fin_head + h->fin_n) % HOST_FIN_MAX];
     it->t = *t;
@@ -9861,10 +9873,21 @@ static void host_fin_add(struct efs_raft_host *h, const struct efs_txid *t,
     it->coord = coord;
     it->born_ns = now_ns();
     it->retire_only = retire_only;
+    it->nrefs = nrefs;
+    if (nrefs)
+        memcpy(it->refs, refs, (size_t)nrefs * sizeof(*refs));
     h->fin_n++;
     __atomic_fetch_add(&h->fin_queued, 1, __ATOMIC_RELAXED);
     pthread_cond_signal(&h->fin_cv);
     pthread_mutex_unlock(&h->fin_mu);
+    return 1;
+}
+
+static void host_fin_add(struct efs_raft_host *h, const struct efs_txid *t,
+                         const struct efs_txn_parts *p, uint32_t coord,
+                         int retire_only)
+{
+    (void)host_fin_push(h, t, p, coord, retire_only, NULL, 0, HOST_FIN_MAX);
 }
 
 /* RETIRE at the coordinator once every RESOLVE verdict is in. Best effort:
@@ -9885,6 +9908,11 @@ static void host_txn_retire(struct efs_raft_host *h, const struct efs_txid *t,
         __atomic_fetch_add(&h->dec_retire_fail, 1, __ATOMIC_RELAXED);
 }
 
+static int host_wait_refs(struct efs_raft_host *h, struct host_idx_ref *refs, int n, int *hint);
+#if EFS_FAULTS
+static void host_fault_hold_file(const char *env);
+#endif
+
 static void host_fin_one(struct efs_raft_host *h, const struct host_fin_item *it)
 {
     uint8_t cmd[22];
@@ -9894,6 +9922,20 @@ static void host_fin_one(struct efs_raft_host *h, const struct host_fin_item *it
     if (it->retire_only == 1) {
         host_txn_retire(h, &it->t, it->coord);
         return;
+    }
+    if (it->retire_only == HOST_FIN_AWAIT) {
+        struct host_idx_ref refs[EFS_TXN_MAX_PART];
+
+        memcpy(refs, it->refs, (size_t)it->nrefs * sizeof(*refs));
+#if EFS_FAULTS
+        host_fault_hold_file("EFS_FAULT_RESOLVE_WAIT_HOLD_FILE"); /* tests/test_k121_resolve_defer.py */
+#endif
+        if (host_wait_refs(h, refs, it->nrefs, &hint) == EFS_OK) {
+            __atomic_fetch_add(&h->fin_done, 1, __ATOMIC_RELAXED);
+            host_txn_retire(h, &it->t, it->coord);
+            return;
+        }
+        /* a RESOLVE did not confirm: finish from the decision row like a handed-off transaction */
     }
     /* W64: the coordinator never proposed COMMIT and its own DECIDE ABORT
      * failed (typically NOT_PRIMARY: the coordinator group's leader stepped
@@ -18783,12 +18825,6 @@ static int host_expiry_collect(struct efs_raft_host *h,efs_ino_t parent,
     return EFS_ERR_IO;
 }
 
-struct host_idx_ref {
-    uint8_t group;
-    uint64_t idx;
-    uint64_t term; /* 0 = forwarded (leader matched its own term) */
-};
-
 static int host_wait_refs(struct efs_raft_host *h, struct host_idx_ref *refs,
                           int n, int *hint)
 {
@@ -19681,8 +19717,12 @@ static int host_resize_decide(void *user, const struct efs_txid *t,
 /* coord: the shard that holds the decision row (RETIRE goes there once every RESOLVE verdict is
  * in). A list that leaves the coordinator out (the guarded entries resolve only their pins)
  * cannot derive it, so the caller names it. */
-static int host_resize_resolve_at(void *user, const struct efs_txid *t,
-                                  const struct efs_txn_parts *parts, uint32_t coord, int decision)
+/* defer: the RESOLVEs are proposed in order behind the verdict but not waited for here. A later writer of a
+ * pinned lane proposes into the same group's log after them, so its apply finds the pin gone; the finisher
+ * waits for the proposals (HOST_FIN_AWAIT) and retires the decision, or finishes it from the decision row
+ * when one did not confirm. A queue half full means the finisher is behind: wait here, as without defer. */
+static int host_resize_resolve_x(void *user, const struct efs_txid *t,
+                                 const struct efs_txn_parts *parts, uint32_t coord, int decision, int defer)
 {
     struct host_resize_ctx *ctx = user;
     struct host_idx_ref refs[EFS_TXN_MAX_PART];
@@ -19703,10 +19743,23 @@ static int host_resize_resolve_at(void *user, const struct efs_txid *t,
         rc = host_txn_batch_flush(ctx->host,&batch,ctx->hint);
     host_txn_batch_drop(&batch);
     rc=host_command_cohort_end(&cohort,rc,ctx->hint);
+    if (rc == EFS_OK && defer && n > 0 &&
+        host_fin_push(ctx->host, t, parts, coord, HOST_FIN_AWAIT, refs, n, HOST_FIN_MAX / 2))
+        return EFS_OK;
+#if EFS_FAULTS
+    if (rc == EFS_OK)
+        host_fault_hold_file("EFS_FAULT_RESOLVE_WAIT_HOLD_FILE"); /* the caller waits here unless deferred */
+#endif
     if (rc == EFS_OK)
         rc = host_wait_refs(ctx->host, refs, n, ctx->hint);
     host_fin_add(ctx->host, t, parts, coord, rc == EFS_OK);
     return rc;
+}
+
+static int host_resize_resolve_at(void *user, const struct efs_txid *t,
+                                  const struct efs_txn_parts *parts, uint32_t coord, int decision)
+{
+    return host_resize_resolve_x(user, t, parts, coord, decision, 0);
 }
 
 static int host_resize_resolve(void *user, const struct efs_txid *t,
@@ -22665,7 +22718,7 @@ static void host_unlink_impl(efs_ino_t parent, const char *name, int is_dir,
                     }
                 }
                 if (pins.n)
-                    (void)host_resize_resolve_at(&rctx, &ug.txid, &pins, ug.ish, decided);
+                    (void)host_resize_resolve_x(&rctx, &ug.txid, &pins, ug.ish, decided, decided == EFS_TXN_COMMIT);
             }
             free(gb);
             if (rc == EFS_ERR_STALE)
@@ -22983,7 +23036,10 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
             }
             if (rc != EFS_OK) {
                 struct host_resize_ctx rctx = {h, &hint};
-                int drc = host_resize_decide(&rctx, &txid, &plan->parts, EFS_TXN_ABORT);
+                int drc;
+
+                APPLY_LOG("raft-host: truncate pin refused ino=%llu rc=%d\n", (unsigned long long)ino, rc);
+                drc = host_resize_decide(&rctx, &txid, &plan->parts, EFS_TXN_ABORT);
                 if (drc == EFS_OK)
                     (void)host_resize_resolve(&rctx, &txid, &plan->parts, EFS_TXN_ABORT);
                 rc = rc == EFS_ERR_STALE ? EFS_ERR_BUSY : rc;
@@ -23038,7 +23094,7 @@ unpin:
                 }
             }
             if (pins.n)
-                (void)host_resize_resolve_at(&rctx, &txid, &pins, efs_kv_inode_shard(ino), decided);
+                (void)host_resize_resolve_x(&rctx, &txid, &pins, efs_kv_inode_shard(ino), decided, decided == EFS_TXN_COMMIT);
         }
         if (rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY)
             break;

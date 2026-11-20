@@ -32,6 +32,8 @@ LU = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'unlink'
 RC = ('tests/faults/efsd', ['python3', 'tests/test_k121_recapture.py'])
 LUC = ('tests/faults/efsd', ['python3', 'tests/test_k121_late_entry.py', 'unlink', 'captured', 'single'])
 UL = ('tests/faults/efsd', ['python3', 'tests/test_k121_unlink_link.py'])
+RD = ('tests/faults/efsd', ['python3', 'tests/test_k121_resolve_defer.py'])
+RN = ('tests/faults/efsd', ['python3', 'tests/test_k126_rename_guard.py'])
 
 # name, file, old, new, (make target, test command), what kills it
 MUTANTS = [
@@ -154,10 +156,29 @@ DAEMON = [
      "                int drc = EFS_OK;\n                if (drc == EFS_ERR_PROTO) {", DR,
      'test_k121_decision_rows R8: a truncate refused before its proposal decides ABORT'),
     ('pins-not-resolved-after-the-entry', HOST,
-     "            if (pins.n)\n                (void)host_resize_resolve_at(&rctx, &txid, &pins, efs_kv_inode_shard(ino), decided);",
+     "            if (pins.n)\n                (void)host_resize_resolve_x(&rctx, &txid, &pins, efs_kv_inode_shard(ino), decided, decided == EFS_TXN_COMMIT);",
      "            (void)decided;", DR, 'test_k121_decision_rows R10: the writer after the truncate waits under 3 s'),
+    ('rename-decide-guard-sent-as-plain-decide', HOST,
+     "                rc = host_ug_pack(&ug, EFS_MD_CMD_DECIDE_GUARD, gd, sizeof(gd), &gn);\n                if (rc == EFS_OK)\n                    rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, gd, gn);",
+     "                rc = host_ug_pack(&ug, EFS_MD_CMD_DECIDE_GUARD, gd, sizeof(gd), &gn);\n                if (rc == EFS_OK)\n                    rc = host_txn_commit(h, &t, &parts, coord, &hint);", RN,
+     'test_k126_rename_guard: a late RENAME copy that decides without the compare loses the own-lane source (state)'),
+    ('rename-foreign-pins-not-prepared', HOST,
+     "                           xdseq[i].key, xdseq[i].klen, xdseq[i].ver, 0, NULL, 0,\n                           &hint);\n        if (rc == EFS_OK && ug.on && ug.plan->npins)\n            rc = host_ug_pin(h, &ug, &hint);",
+     "                           xdseq[i].key, xdseq[i].klen, xdseq[i].ver, 0, NULL, 0,\n                           &hint);\n        if (rc == EFS_OK && ug.on && ug.plan->npins)\n            rc = EFS_OK;", RN,
+     'test_k126_rename_guard: the other group\'s lane is not pinned, so a foreign-lane overwrite is lost (state)'),
+    ('rename-decide-compare-skipped', PINS,
+     "    rc = efs_meta_pin_compare(kv, ino, &g->cmp);\n    if (rc == EFS_OK)\n        return efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT);",
+     "    rc = EFS_OK;\n    if (rc == EFS_OK)\n        return efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT);", RN,
+     'test_k126_rename_guard: the guarded DECIDE does not compare, so a late copy applies over newer bytes (state)'),
+    ('resolve-wait-not-deferred', HOST,
+     "    if (rc == EFS_OK && defer && n > 0 &&", "    if (rc == EFS_OK && 0 && defer && n > 0 &&", RD,
+     'test_k121_resolve_defer: the caller waits in the held RESOLVE wait and its call does not return'),
+    ('deferred-resolve-left-to-the-finisher', HOST,
+     "    struct host_command_cohort cohort;\n    struct host_txn_batch batch;\n    host_command_cohort_begin(&cohort,ctx->host);\n    host_txn_batch_init(&batch,EFS_TXN_PREPARE_MAX,1,refs,&n,EFS_TXN_MAX_PART);\n    for (uint32_t i = 0; i < parts->n; ++i) {",
+     "    if (defer) { host_fin_add(ctx->host, t, parts, coord, 0); return EFS_OK; }\n    struct host_command_cohort cohort;\n    struct host_txn_batch batch;\n    host_command_cohort_begin(&cohort,ctx->host);\n    host_txn_batch_init(&batch,EFS_TXN_PREPARE_MAX,1,refs,&n,EFS_TXN_MAX_PART);\n    for (uint32_t i = 0; i < parts->n; ++i) {", RD,
+     'test_k121_resolve_defer: no RESOLVE proposed in order behind the verdict, so no wait of the finisher is reached'),
     ('retire-coordinator-from-the-pins', HOST,
-     "(void)host_resize_resolve_at(&rctx, &txid, &pins, efs_kv_inode_shard(ino), decided);",
+     "(void)host_resize_resolve_x(&rctx, &txid, &pins, efs_kv_inode_shard(ino), decided, decided == EFS_TXN_COMMIT);",
      "(void)host_resize_resolve(&rctx, &txid, &pins, decided);", DR,
      'test_k121_decision_rows: every RETIRE reaches the inode shard (a pin shard is the wrong coordinator)'),
 ]
