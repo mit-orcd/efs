@@ -6653,6 +6653,8 @@ static void test_atomic_symlink_backend(int durable)
     n=sizeof(got);CHECK(efs_meta_apply_readlink(kv,original,got,&n)==EFS_OK && n==sizeof(target)-1 && !memcmp(got,target,n),"target durable");
     uint8_t target_key[EFS_KV_KEY_MAX];uint32_t target_kl=0;
     CHECK(efs_kv_key_symlink(shard,original,row.generation,target_key,&target_kl)==EFS_OK,"target key");
+    CHECK(efs_meta_apply_reap_done(kv,original,row.generation)==EFS_OK,"stale reap of live symlink");
+    n=sizeof(got);CHECK(efs_meta_apply_readlink(kv,original,got,&n)==EFS_OK,"live target survives stale reap");
     CHECK(efs_kv_put(kv,target_key,target_kl,"xx",2)==EFS_OK,"corrupt target fixture");
     n=sizeof(got);CHECK(efs_meta_apply_readlink(kv,original,got,&n)==EFS_ERR_PROTO,"malformed target fails closed");
     CHECK(efs_kv_put(kv,target_key,target_kl,target,sizeof(target)-1)==EFS_OK,"restore target fixture");
@@ -6665,6 +6667,22 @@ static void test_atomic_symlink_backend(int durable)
     CHECK(efs_meta_apply_unlink(kv,1,"atomic-link",T0+1)==EFS_OK,"remove private name");
     CHECK(efs_meta_apply_create_symlink(kv,&g_at,1,"atomic-link",target,sizeof(target)-1,&q,0,-1,NULL,&out)==EFS_ERR_EXIST,"negative replay cannot recreate");
     CHECK(efs_meta_apply_lookup(kv,1,"atomic-link",&dent)==EFS_ERR_NOT_FOUND,"negative replay keeps absent");
+    uint8_t reap_key[EFS_KV_KEY_MAX];uint32_t reap_kl=0;
+    CHECK(efs_kv_key_reap(efs_kv_anchor_shard(shard),original,reap_key,&reap_kl)==EFS_OK,"symlink reap key");
+    n=sizeof(got);CHECK(efs_kv_get(kv,target_key,target_kl,got,&n)==EFS_OK,"target retained until reap completes");
+    ops=kv->ops;fault=*ops;create_batch_original=ops->batch;
+    fault.batch=create_batch_fault;create_batch_fail=1;create_batch_calls=0;kv->ops=&fault;
+    CHECK(efs_meta_apply_reap_done(kv,original,row.generation)==EFS_ERR_IO,"reap batch failure");
+    kv->ops=ops;create_batch_fail=0;
+    CHECK(create_batch_calls==1 && create_symlink_items==1,"target deletion shares final reap batch");
+    n=sizeof(got);CHECK(efs_kv_get(kv,target_key,target_kl,got,&n)==EFS_OK,"failed reap retains target");
+    n=sizeof(got);CHECK(efs_kv_get(kv,reap_key,reap_kl,got,&n)==EFS_OK,"failed reap retains marker for retry");
+    CHECK(efs_meta_apply_reap_done(kv,original,row.generation)==EFS_OK,"retry completes target reap");
+    if(durable) {efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(dir,&cfg);CHECK(kv!=NULL,"reap reopen");if(!kv)return;}
+    n=sizeof(got);CHECK(efs_kv_get(kv,target_key,target_kl,got,&n)==EFS_ERR_NOT_FOUND,"target deletion durable");
+    n=sizeof(got);CHECK(efs_kv_get(kv,reap_key,reap_kl,got,&n)==EFS_ERR_NOT_FOUND,"marker deletion durable");
+    CHECK(efs_meta_apply_reap_done(kv,original,row.generation)==EFS_OK,"target reap idempotent");
+
     CHECK(efs_meta_apply_create_symlink(kv,&g_at,1,"invalid",target,0,&q,0,-1,NULL,&out)==EFS_ERR_INVAL,"empty target refused");
     CHECK(efs_meta_apply_create_symlink(kv,&g_at,1,"invalid",(const uint8_t*)"a\0b",3,&q,0,-1,NULL,&out)==EFS_ERR_INVAL,"embedded nul refused");
     CHECK(efs_meta_apply_create_symlink(kv,&g_at,1,"invalid",target,EFS_META_SYMLINK_MAX+1,&q,0,-1,NULL,&out)==EFS_ERR_INVAL,"oversize before target read");

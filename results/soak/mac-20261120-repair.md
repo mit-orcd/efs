@@ -631,3 +631,26 @@ validation and format gates, plus crash/replay/negative live controls remain.
 The prior chunk-based symlink path is still active; no live defect is marked
 fixed. Format changes will require a fresh matching cluster, with no migration
 or mixed-version fallback. Preserve attempt 08 as the failure acceptance test.
+
+
+### Atomic symlink target reclamation (staged)
+
+Base `edf378f3e`; REAP_DONE now deletes the exact inode/generation target
+in the same final batch as the reap marker. Live rows retain their target;
+failed batches retain the target and marker for retry. This common completion
+path covers namespace deletion and orphan reclamation without changing their
+admission behavior. Zero-generation reap requests are rejected before mutation.
+
+Linux investigation overlay `edf378f3e-target-reap`:
+`./tests/test_meta_apply test_atomic_symlink test_create_lookup_unlink test_create_negative_replay test_create_log_at_matches`
+and
+`./tests/test_meta_apply test_gc_reap test_reap_bounded_exact_keys test_reap_cleanup_deferred test_reaped_sweep_no_gc test_orphan_unlink`
+**PASS**. The atomic symlink test covers memory and synchronous LSM, live-row
+preservation, failure retention, retry, durable deletion after reopen, and
+idempotent completion. Successful test temporary stores were cleaned by the
+test harness. No services or continuous workload were started.
+
+Production symlink publication remains **OPEN**. Snapshot validation and reader
+format gates, RPC/log/server/FUSE integration, and live crash/replay controls
+remain required before deployment. This is lifecycle support for the staged
+metadata API, not evidence that the live partial-creation defect is fixed.

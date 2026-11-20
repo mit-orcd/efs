@@ -2587,7 +2587,7 @@
     "src/meta/meta_apply/reclaim.c": "1707196e6f86240d844a4c0f0254d1bd598836ca1dcc2e0ff9b294499d21d83c",
     "src/meta/meta_apply/rows.c": "efa256c30be3f8d21dfbc137972e32382595775c26bda6d0c03e243e318d6f7c",
     "src/meta/meta_apply/rows.h": "6f46ecfa1fb6cfd97f7dbe25188ae63264813c40bad020a3a139909508c82fc6",
-    "src/meta/meta_apply/sweep.c": "ce47a58810f253a0f5f36892cbd1e71a20e237d44cc608394aef3185861d11d7",
+    "src/meta/meta_apply/sweep.c": "e0207d2938bb48ce6df26b8863389201628d3ac6db68787db7ccef1ad47cb930",
     "src/meta/meta_apply/sweep.h": "a4462890566f183b314bf30f084d62796aca17a651e2dc0c974bd0acf8d7385a",
     "src/meta/meta_apply/tsweep.c": "64d37ddb72b48b8240728b459329fc46823107ddd37368d5966aef7eeed7e862",
     "src/meta/meta_apply/tsweep.h": "c7b19bcb31dcb501fd2be631ef6bbc853159d6c29d449cde046789e7c4f8d89d",
@@ -3299,7 +3299,7 @@
     "tests/test_member_limit.py": "ef9dac9f73620e46edf000a752917216bb80ec913f79c897048fce526f008d9b",
     "tests/test_member_view.c": "363e175b2df1f897d697d9b563004aff3745c718ee0ebbc777670d0219184810",
     "tests/test_membership.c": "baa26ace0ff158bb2f6830c2b616a0cfa10e039344c9ab0695389e5a11f77966",
-    "tests/test_meta_apply.c": "587dc53487dc759d18d89df55776dbda5e30e1feabc8422b88ababca7cadbb38",
+    "tests/test_meta_apply.c": "2be3d5dc90371728b1bc92ccdb9554da8b4b70b184400ef2223e9bf0af3be23d",
     "tests/test_meta_cmd_namespace.py": "871aac5b199354940d149bc5f127143ace67eff50a4202218415ecfc0fc7a4c4",
     "tests/test_meta_flush_batch.py": "d61ff601e129b4869301e827ea527718e460049a4b996dd47c450143072dc01c",
     "tests/test_metadata_read_route.py": "dc5c930de438c004ff72085b5a356cf0a7ba81c46a59ed6bfad0866556d72bcf",
@@ -3685,5 +3685,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "d73180d8c0eb9e4631c4db89d7da5efe882d711d"
+  "source_commit": "edf378f3ee0eff87b3122bafbc6b860c869fe36d"
 }

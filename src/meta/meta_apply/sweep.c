@@ -425,15 +425,16 @@ int efs_meta_apply_reap_batch(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
 int efs_meta_apply_reap_done(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
 {
     struct efs_meta_row row;
-    struct efs_kv_item it[6];
+    struct efs_kv_item it[7];
     struct efs_expiry_change expiry_change;
     uint8_t k_reap[EFS_KV_KEY_MAX], k_cur[EFS_KV_KEY_MAX];
     uint8_t k_ino[EFS_KV_KEY_MAX], k_xa[EFS_KV_KEY_MAX];
-    uint32_t kr = 0, kc = 0, ki = 0, kxa = 0, n = 0;
+    uint8_t k_target[EFS_KV_KEY_MAX];
+    uint32_t kr = 0, kc = 0, ki = 0, kxa = 0, kt = 0, n = 0;
     uint32_t ish;
     int rc, held, drop_row = 0;
 
-    if (!kv || ino == 0)
+    if (!kv || ino == 0 || gen == 0)
         return EFS_ERR_INVAL;
     ish = efs_kv_inode_shard(ino);
     /* Defensive: the marker and the row delete commit in one batch, so a
@@ -534,6 +535,13 @@ int efs_meta_apply_reap_done(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
     }
     if(drop_row || efs_meta_apply_get_inode(kv,ino,&row)==EFS_ERR_NOT_FOUND) {
         struct efs_expiry_record expiry;
+        /* Retire immutable target bytes with the exact generation's reap
+         * marker. Live or leased rows retain their target. */
+        rc = efs_kv_key_symlink(ish, ino, gen, k_target, &kt);
+        if (rc != EFS_OK) return rc;
+        it[n].op = EFS_KV_DEL;
+        it[n].key = k_target;
+        it[n++].klen = kt;
         rc=efs_expiry_get(kv,ino,gen,&expiry);
         if(rc!=EFS_OK)return rc;
         if(expiry.revision) {
