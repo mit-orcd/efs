@@ -234,10 +234,10 @@ Historical October 22 legend (retained):
 | K108 | Snapshot import holds the whole key diff in memory (13.41 GiB peak) | server / resource bound | VERIFY | yes | [K108](k/K108.md) |
 | K109 | A stalled member's storage-fence error fails every clean unmount | server, client / clean stop with one member slow | VERIFY | yes | [K109](k/K109.md) |
 | K110 | fsync returns EIO after sequential SIGKILLs of members | durability proof / fsync availability across member restarts | FIXED | yes | [K110](k/K110.md) |
-| K111 | fsync stays EIO for good after a second kill inside a barrier window | durability proof / fsync availability across member restarts | OPEN | no | [K111](k/K111.md) |
+| K111 | fsync stays EIO for good after a second kill inside a barrier window | durability proof / fsync availability across member restarts | OPEN | yes | [K111](k/K111.md) |
 | K112 | One of three RDMA stop loops refused 20 of 20 clean stops (20 s budget) | clean stop on a healthy cluster / transaction retry | VERIFY | yes | [K112](k/K112.md) |
 | K113 | Snapshot rejoin never completes under sustained load (import restarts) | server / Raft snapshot rejoin under load | VERIFY | yes | [K113](k/K113.md) |
-| K114 | Reply waits outside the K106 (a) cut still last the 30 s timeout | availability with one member unresponsive | OPEN | yes | [K114](k/K114.md) |
+| K114 | Reply waits outside the K106 (a) cut still last the 30 s timeout | availability with one member unresponsive | FIXED | yes | [K114](k/K114.md) |
 | K115 | TCP receive ignores its receive timeout under an RPC deadline | client / transport bounds | OPEN | no | [K115](k/K115.md) |
 | K116 | After a restart older folded L0 values win over a newer flush | kv / LSM manifest order at load | FIXED | no | [K116](k/K116.md) |
 | K117 | Recovery ledger sweep removed the temp file of a seal in progress | server / recovery sweep (K36) | FIXED | no | [K117](k/K117.md) |
@@ -248,7 +248,7 @@ Historical October 22 legend (retained):
 | K122 | A late REPORT copy can publish a superseded object over a newer one | client, metadata / publication under retry | FIXED | yes | [K122](k/K122.md) |
 | K123 | TSan lane: packer moves none of the refused files after a member returns | test lane / packer after a member returns (TSan only) | FIXED | no | [K123](k/K123.md) |
 | K124 | TSan: unsynchronized retire counters (finisher against recovery thread) | data race on statistics counters (TSan lane) | FIXED | no | [K124](k/K124.md) |
-| K125 | fsync in a member outage is EIO although the missing slot was rebuilt | durability proof / fsync availability across member restarts | OPEN | no | [K125](k/K125.md) |
+| K125 | fsync in a member outage is EIO although the missing slot was rebuilt | durability proof / fsync availability across member restarts | FIXED | yes | [K125](k/K125.md) |
 | K126 | An UNLINK or RENAME the caller gave up on is applied later | client, metadata / late execution after a failed retry | FIXED | yes | [K126](k/K126.md) |
 | K127 | A dirty member at the image's own index is not repaired by that image | server / Raft snapshot import, failed state | FIXED | no | [K127](k/K127.md) |
 | K128 | utimens on a file under write returns EIO and stalls the writer | metadata / transaction under concurrent publication | FIXED | yes | [K128](k/K128.md) |
@@ -262,19 +262,21 @@ Historical October 22 legend (retained):
 | K136 | An apply reads the other Raft group: members diverge at one index | server, metadata / replicated state machine determinism | FIXED | yes | [K136](k/K136.md) |
 | K137 | Two mounts appending to shared files stall and fail with EIO | client, metadata / append reservation between two sessions | FIXED | yes | [K137](k/K137.md) |
 | K138 | Unlink or rmdir racing the start of a directory split returns EIO once | server, metadata / directory split | OPEN | no | [K138](k/K138.md) |
-| K139 | A member deletes a fragment for any well-formed ticket from any peer | server, storage / trust of orphan delete requests | OPEN | no | [K139](k/K139.md) |
+| K139 | A member deletes a fragment for any well-formed ticket from any peer | server, storage / trust of orphan delete requests | FIXED | yes | [K139](k/K139.md) |
 | K140 | K133 stream certificate files are never removed | server, storage / metadata files of the stream floor | FIXED | no | [K140](k/K140.md) |
 | K141 | TSan lane cannot build test_apply_ring on amd: metrics.c unused result | tests, sanitizer lane build / compiler warning | CLOSED | no | [K141](k/K141.md) |
 | K142 | Appenders waiting on a shared file are served in no order | client and server, append fairness / shared-file appends | FIXED | no | [K142](k/K142.md) |
 | K143 | Ordered appends hand a shared file over after one or two records | client, append throughput / shared-file appends under the K142 queue | FIXED | no | [K143](k/K143.md) |
 | K144 | A returning member served wrong bytes for an acknowledged file shortly after restart | server, member catch-up / read readiness after restart (E3) | OPEN | yes | [K144](k/K144.md) |
-| K145 | qualify.py loopback stop gates refuse the stop when the caller's TMPDIR differs | harness, `scripts/qualify.py` loopback gates / client stop control socket | OPEN | yes | [K145](k/K145.md) |
+| K145 | qualify.py loopback stop gates refuse the stop when the caller's TMPDIR differs | harness, `scripts/qualify.py` loopback gates / client stop control socket | FIXED | yes | [K145](k/K145.md) |
 | K146 | The K5 fence gate's POSIX step fails flock_unlock_on_close with EAGAIN | client, flock release on close / the K5 session fence gate | OPEN | yes | [K146](k/K146.md) |
-| K147 | The D4 gate gets ENOSPC on five loopback members far below quota | server, space admission under create load / the D4 progress gate | OPEN | yes | [K147](k/K147.md) |
+| K147 | The D4 gate gets ENOSPC on five loopback members far below quota | server, space admission under create load / the D4 progress gate | FIXED | yes | [K147](k/K147.md) |
 | K148 | A REPORT retried after its coordinator was SIGKILLed answers BUSY for 7 s | server, metadata / transaction recovery after a coordinator kill | OPEN | yes | [K148](k/K148.md) |
 | K149 | A rename reads the victim's inode row before its group's ReadIndex | server, metadata / late execution guard (K121, K126) | OPEN | yes | [K149](k/K149.md) |
+| K150 | Receipt windows on inode shards are never collected | server, metadata / per-session receipt state growth (K114) | OPEN | no | [K150](k/K150.md) |
+| K151 | The packer runs about 50 s behind on files it may already pack | server, packing throughput under a small-file create load (D4) | OPEN | no | [K151](k/K151.md) |
 
-Current counts: 63 FIXED / 21 VERIFIED / 40 VERIFY / 4 CLOSED / 4 DECIDED / 17 OPEN (149 rows).
+Current counts: 68 FIXED / 21 VERIFIED / 40 VERIFY / 4 CLOSED / 4 DECIDED / 14 OPEN (151 rows).
 <!-- K-REGISTER:END -->
 
 
