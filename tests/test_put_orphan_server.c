@@ -2,6 +2,7 @@
  * and delete order of server_put_orphan_delete; mock disk. */
 #include "../src/server/put_fence.c"
 #include "../src/server/put_orphan.c"
+#include "efs/put_orphan.h"
 #include <assert.h>
 #include "test_tmpdir.h"
 static struct efsd_server server;

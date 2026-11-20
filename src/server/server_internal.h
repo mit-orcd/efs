@@ -180,6 +180,7 @@ int server_degraded_mark_decode(const uint8_t *q, struct efs_meta_degraded *d);
 int server_raft_host_degraded_check(const uint8_t mark[EFS_REBUILD_MARK_LEN]);
 /* K139: which of n (<= EFS_PUT_ORPHAN_BATCH_MAX) tickets of one group have an orphan
  * record behind a ReadIndex of that group; bit i of *mask. Not OK: no proof for any. */
+struct efs_put_ticket;
 int server_raft_host_put_orphan_proof(const struct efs_put_ticket *t, unsigned n, uint64_t *mask);
 int server_raft_host_degraded_now(uint8_t group, uint64_t *chunks);
 /* D31: this member's durable storage session floor for uuid (0: none). */
