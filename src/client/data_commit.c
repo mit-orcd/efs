@@ -402,6 +402,21 @@ static int sweep_expired(uint64_t deadline)
     return (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000 >= deadline;
 }
 
+/* K125/K111: one durable fragment, one open slot `open` and one never
+ * acknowledged slot. The leader clears the never-acknowledged slot's degraded
+ * mark only after it rebuilt that fragment durably, and the mark RPC answers
+ * STALE while that mark stands, so a mark for `open` that succeeds proves the
+ * rebuilt slot is the second durable fragment. Every other answer fails
+ * closed (the caller falls back to the absence check). */
+static int slot_rebuilt(const struct stripe *s, int open, uint64_t deadline)
+{
+    if (sweep_expired(deadline))
+        return 0;
+    int rc = efs_client_rpc_degraded_mark(s->ino, s->inode_gen, s->object, s->ci,
+                                          (uint32_t)open, s->nodes[open]);
+    return rc == EFS_OK && !sweep_expired(deadline);
+}
+
 /* Prove the recorded stripes of `ino` (all of them when `all`). */
 static int stripe_prove(efs_ino_t ino, int all)
 {
@@ -551,7 +566,7 @@ static int stripe_prove(efs_ino_t ino, int all)
 
         for (uint32_t k = 0; k < ns; k++) {
             struct stripe *s = &snap[k];
-            int durable = 0, open = -1, opens = 0, retire = 0;
+            int durable = 0, open = -1, opens = 0, missing = 0, retire = 0;
             if (!s->ino)
                 continue;
             if (sweep_expired(deadline)) {
@@ -565,6 +580,8 @@ static int stripe_prove(efs_ino_t ino, int all)
                 else if (s->state[i] == FRAG_PENDING || s->state[i] == FRAG_LOST) {
                     open = i;
                     opens++;
+                } else if (s->state[i] == FRAG_MISSING) {
+                    missing++;
                 }
             }
             if (durable >= 2 && !opens) {
@@ -603,6 +620,14 @@ static int stripe_prove(efs_ino_t ino, int all)
                     if (logged++ < 8)
                         stripe_log(what, s, durable, "degraded mark not written", mrc);
                 }
+            } else if (durable == 1 && opens == 1 && missing == 1 && !attempted[k] &&
+                       slot_rebuilt(s, open, deadline)) {
+                attempted[k] = 1;
+                s->state[open] = FRAG_MARKED;
+                if (marked++ < 8)
+                    stripe_log(what, s, durable, "never-acknowledged slot rebuilt; open one "
+                               "marked for rebuild", EFS_OK);
+                retire = 1;
             } else {
                 attempted[k] = 1;
                 /* A closed/superseded object needs no fragment proof once a
