@@ -613,6 +613,33 @@ try:
     assert load(tmp / 'occupied-plan/run.json')['seconds'] >= 0
     rc, text = run('--loopback', '3', '--out', str(tmp / 'bad-candidate'), '--plan', '--candidate', 'HEAD')
     assert rc == 2 and '--candidate must' in text, text
+    # K145: the loopback stop and restart run with the TMPDIR the mounts started with,
+    # whatever the caller's, because the stop-control socket follows TMPDIR.
+    import subprocess as sp
+    from unittest.mock import patch
+    k145r = tmp / 'k145-root'
+    (k145r / 'scripts').mkdir(parents=True)
+    (k145r / 'scripts/client.sh').write_text('#!/bin/sh\necho "$TMPDIR" >> "$PWD/seen"\n')
+    (k145r / 'scripts/client.sh').chmod(0o755)
+    loop = object.__new__(Q.Loopback)
+    loop.env, loop.transport, loop.rdma_dev, loop.addrs = {'TMPDIR': str(tmp / 'run work/tmp')}, 'tcp', None, ['127.0.0.1:1']
+    ran = SimpleNamespace(run=lambda label, host, cmd, deadline: sp.run(
+        cmd, shell=True, env=dict(os.environ, TMPDIR='/caller/tmp')).returncode or (0, ''))
+    with patch.object(Q, 'ROOT', k145r):
+        loop.client_stop(ran, {'path': '/m'})
+        loop.client_start(ran, {'path': '/m'})
+    assert (k145r / 'seen').read_text().split('\n')[:2] == [str(tmp / 'run work/tmp')] * 2, (k145r / 'seen').read_text()
+    # The private (owned multi-host) controller stops and tears down with its client_env too.
+    pc = object.__new__(Q.PrivateCluster)
+    pc.q = SimpleNamespace(cluster={'transport': 'tcp', 'seed': 's:1', 'mounts': [{'host': 'h', 'path': '/m'}],
+                                    'mounts_x': 0}, source=lambda h: '/src')
+    pc.pc, pc.nodes = {'env': {'TMPDIR': '/priv/tmp'}, 'root': '/priv'}, []
+    cmds = []
+    pg = SimpleNamespace(run=lambda label, host, cmd, deadline=None: cmds.append(cmd) or (0, ''),
+                         fetch=lambda *a: None, step=lambda *a: None)
+    pc.client_stop(pg, {'host': 'h', 'path': '/m'})
+    pc.owned_teardown(pg)
+    assert len(cmds) >= 2 and all('export TMPDIR=/priv/tmp;' in c for c in cmds[:2]), cmds
     # All owned members are stopped even if the first one fails.
     loop = object.__new__(Q.Loopback)
     loop.procs = {0: object(), 1: object(), 2: object()}
