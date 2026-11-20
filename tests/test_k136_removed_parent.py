@@ -37,6 +37,17 @@ try:
         candidate.unlink()
         if foreign:target=candidate;break
     assert target is not None,'no established foreign HASHED lane reached'
+    # Reusing the name would replay the client's retained create and never reach
+    # the host; and while the directory is SPLITTING every create takes the
+    # transaction path, which has no hold. So create fresh names of the used
+    # lane one at a time, removing each, until a create blocks at the hold.
+    def fnv_lane(name):
+        h=2166136261
+        for b in name.encode():h=((h^b)*16777619)&0xffffffff
+        return h%64
+    want=fnv_lane(target.name)
+    names=[n for n in (f'again{j}' for j in range(1<<14)) if fnv_lane(n)==want]
+    cur={}
     for child in d.iterdir():child.unlink()
     assert not list(d.iterdir()),'fixture must be empty before capture'
     parent_ino=d.stat().st_ino
@@ -45,9 +56,14 @@ try:
     assert watch>=0,('inotify_init1',ctypes.get_errno())
     assert libc.inotify_add_watch(watch,os.fsencode(c.dir),2|8)>=0
     os.mkfifo(gate)
+    released=threading.Event()
     def create():
-        fd=os.open(target,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
-        os.close(fd)
+        for n in names:
+            cur['p']=p=d/n
+            fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600);os.close(fd)
+            if released.is_set():return
+            p.unlink()
+        raise AssertionError('no create reached the hold')
     worker=threading.Thread(target=operation,args=(create,),daemon=True);worker.start()
     token='host-fault: EFS_FAULT_CREATE_HOLD_PROPOSE_FILE held'
     deadline=time.monotonic()+30
@@ -66,7 +82,7 @@ try:
         except OSError as e:removed['errno']=e.errno
     remover=threading.Thread(target=remove,daemon=True);remover.start();remover.join(30)
     assert not remover.is_alive() and removed=={'done':True},('rmdir failed',removed)
-    release();worker.join(30)
+    target=cur['p'];released.set();release();worker.join(30)
     assert not worker.is_alive(),'held CREATE did not finish after release'
     assert result.get('errno') in (errno.ENOENT,errno.ESTALE),('late CREATE succeeded or unexpected refusal',result)
     assert not (check.path/'parent').exists(),'removed parent reappeared'
