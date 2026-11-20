@@ -205,6 +205,7 @@ static void open_wait_remove(struct efs_open_ref *r,struct efs_open_wait **link)
     if(w->scheduled)r->wait_pending--;
     r->retry_order=efs_open_retry_order(r);
     pthread_mutex_unlock(&g_open_mu);
+    efs_client_opid_notify();
     free(w);
 }
 
@@ -235,7 +236,7 @@ static int open_wait_start(struct efs_open_ref *r,struct efs_open_wait **owned,
         if(!w){(void)efs_client_wait_cancel(&next,NULL,NULL);rc=EFS_ERR_NOMEM;}
     }
     if(rc!=EFS_OK) {
-        pthread_mutex_lock(&g_open_mu);g_open_wait_nodes--;pthread_mutex_unlock(&g_open_mu);
+        pthread_mutex_lock(&g_open_mu);g_open_wait_nodes--;pthread_mutex_unlock(&g_open_mu);efs_client_opid_notify();
         return rc;
     }
     int fresh=*owned==NULL;
@@ -243,7 +244,7 @@ static int open_wait_start(struct efs_open_ref *r,struct efs_open_wait **owned,
         rc=efs_client_wait_reset(&w->request);
         if(rc!=EFS_OK) {
             (void)efs_client_wait_cancel(&next,NULL,NULL);
-            pthread_mutex_lock(&g_open_mu);g_open_wait_nodes--;pthread_mutex_unlock(&g_open_mu);
+            pthread_mutex_lock(&g_open_mu);g_open_wait_nodes--;pthread_mutex_unlock(&g_open_mu);efs_client_opid_notify();
             return rc;
         }
     }
@@ -293,6 +294,7 @@ static int open_wait_barrier(struct efs_open_ref *r,uint64_t owner,uint32_t op,
                 w->pending=0;g_open_wait_nodes--;w->sequence=UINT64_MAX;
                 r->retry_order=efs_open_retry_order(r);
                 pthread_mutex_unlock(&g_open_mu);
+                efs_client_opid_notify();
             }
             if(w->release_after && w->held) {
                 uint64_t generation=q->generation,who=q->owner;
@@ -362,6 +364,7 @@ static int open_lock_call_locked(efs_export_id_t export_id,efs_ino_t ino,uint32_
      * no access to w, r or a file-handle pointer follows the release-store. */
     rc=w->request.complete?w->request.result:EFS_ERR_NET;
     __atomic_store_n(&w->busy,0,__ATOMIC_RELEASE);
+    efs_client_opid_notify(); /* a retry that saw this ledger busy is waiting for exactly this */
     if(!waiting)pthread_mutex_unlock(edge);
     return rc;
 }

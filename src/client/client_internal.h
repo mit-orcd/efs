@@ -115,6 +115,7 @@ struct efs_client {
     /* Blocking WAITs: their own seq space, in-flight set and ack (the server
      * keeps a separate window for them), so a parked WAIT pins nothing else.
      * Slot numbers EFS_OPID_INFLIGHT.. address this set. Guarded by opid_mu. */
+    uint64_t opid_changes; /* bumped under opid_mu when an identity ends or a lock-wait slot frees */
     uint64_t wait_next; /* 0 = unseeded */
     uint64_t wait_inflight[EFS_OPID_INFLIGHT];
     /* Successful append session registration, per immutable mount identity.
@@ -349,6 +350,7 @@ struct efs_client_create_request {
 /* Wait until an identity ends or max_ms passes (admission retry pacing). */
 void efs_client_opid_wait(unsigned max_ms);
 uint64_t efs_client_opid_sig(void);
+void efs_client_opid_notify(void);
 void efs_client_opid_wait_changed(uint64_t sig,unsigned max_ms);
 int efs_client_create_begin(struct efs_client_create_request *,efs_ino_t,
                              const char *,uint32_t,uid_t,gid_t);

@@ -49,7 +49,7 @@ struct res{int rc,hint;pthread_t t;};
 static void*run(void*a){struct res*r=a;r->rc=host_lock_wait(&h,0,&req,&r->hint);return NULL;}
 /* Event-driven: the owner posts a condition from its first probe (after it queued); a joiner broadcasts the wait's cv after it counted itself. */
 static void owner_ready(void){pthread_mutex_lock(&om);while(!__atomic_load_n(&owner_seen,__ATOMIC_ACQUIRE))pthread_cond_wait(&oc,&om);pthread_mutex_unlock(&om);}
-static void joiners(uint64_t n){pthread_mutex_lock(&h.wait_mu);while(!h.wait_head||h.wait_head->joins<n)pthread_cond_wait(h.wait_head?&h.wait_head->cv:&(pthread_cond_t){0},&h.wait_mu);pthread_mutex_unlock(&h.wait_mu);}
+static void joiners(uint64_t n){pthread_mutex_lock(&h.wait_mu);assert(h.wait_head); /* owner_ready() ran: the owner queued before it probed */while(h.wait_head->joins<n)pthread_cond_wait(&h.wait_head->cv,&h.wait_mu);pthread_mutex_unlock(&h.wait_mu);}
 int main(void){
  req.ino=42;req.generation=1;req.domain=EFS_LOCK_FLOCK;req.type=EFS_LOCK_EX;req.start=0;req.end=UINT64_MAX;req.owner.id=500;req.owner.epoch=1;req.owner.uuid[0]=1;
  req.request.id.seq=5;req.request.id.session_epoch=1;req.request.id.client_uuid[0]=1;req.request.ack=4;

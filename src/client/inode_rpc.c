@@ -485,6 +485,7 @@ static void opid_end(int slot)
                                               : &g_client.opid_inflight[slot];
     uint64_t seq = *cell;
     *cell = 0;
+    g_client.opid_changes++;
     pthread_cond_broadcast(&opid_cv);
     pthread_mutex_unlock(&opid_mu);
     if (env_opid_verbose)
@@ -507,18 +508,26 @@ void efs_client_opid_wait(unsigned max_ms)
     pthread_mutex_unlock(&opid_mu);
 }
 
-/* Signature of every live identity (both spaces). Identities have unique
- * increasing seqs, so it changes whenever one ends or begins. Read it before
- * an attempt and hand it to efs_client_opid_wait_changed: an end that lands
- * between the attempt's BUSY and the wait is seen and nothing sleeps. */
+/* Change counter: bumped when an identity ends and by efs_client_opid_notify.
+ * Read it before an attempt and hand it to efs_client_opid_wait_changed: a
+ * change that lands between the attempt's BUSY and the wait is seen and
+ * nothing sleeps. */
 uint64_t efs_client_opid_sig(void)
 {
-    uint64_t sig=0;
     pthread_mutex_lock(&opid_mu);
-    for (unsigned i=0;i<EFS_OPID_INFLIGHT;i++)
-        sig+=(g_client.opid_inflight[i]+(g_client.wait_inflight[i]<<1))*0x9E3779B97F4A7C15ull;
+    uint64_t sig=g_client.opid_changes;
     pthread_mutex_unlock(&opid_mu);
     return sig;
+}
+
+/* Something a BUSY retry waits on moved outside the identity set (a lock-wait
+ * node freed, a ledger no longer busy): wake the sleepers. */
+void efs_client_opid_notify(void)
+{
+    pthread_mutex_lock(&opid_mu);
+    g_client.opid_changes++;
+    pthread_cond_broadcast(&opid_cv);
+    pthread_mutex_unlock(&opid_mu);
 }
 
 void efs_client_opid_wait_changed(uint64_t sig,unsigned max_ms)
@@ -529,13 +538,7 @@ void efs_client_opid_wait_changed(uint64_t sig,unsigned max_ms)
     until.tv_sec += until.tv_nsec / 1000000000;
     until.tv_nsec %= 1000000000;
     pthread_mutex_lock(&opid_mu);
-    for (;;) {
-        uint64_t now=0;
-        for (unsigned i=0;i<EFS_OPID_INFLIGHT;i++)
-            now+=(g_client.opid_inflight[i]+(g_client.wait_inflight[i]<<1))*0x9E3779B97F4A7C15ull;
-        if (now!=sig || pthread_cond_timedwait(&opid_cv, &opid_mu, &until)!=0)
-            break;
-    }
+    while (g_client.opid_changes==sig && pthread_cond_timedwait(&opid_cv, &opid_mu, &until)==0) {}
     pthread_mutex_unlock(&opid_mu);
 }
 

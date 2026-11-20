@@ -33,14 +33,19 @@ try:
  os.utime(p,ns=(1700000000000000000,1700000001000000000));assert p.stat().st_mtime_ns==1700000001000000000
  os.setxattr(p,'user.u4',b'first');assert os.getxattr(p,'user.u4')==b'first'
  os.setxattr(p,'user.u4',b'later');assert os.getxattr(p,'user.u4')==b'later';os.removexattr(p,'user.u4');assert 'user.u4' not in os.listxattr(p)
- def parked_total():return sum(len(re.findall(r'raft-host: lock wait parked ',c.log(i))) for i in (1,2,3))
+ # One tail over the three server logs; the parked lines are counted as they arrive, no polling.
+ tailer=subprocess.Popen(['tail','-n','+1','-F',*[str(c.dir/('n%d.log'%i)) for i in (1,2,3)]],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,bufsize=0);children.append(tailer)
+ seen=[0,b'']
  def wait_parked(n,timeout=30):
-  end=time.time()+timeout*k.SLOW
-  while time.time()<end:
-   t=parked_total()
-   if t>=n:return t
-   c.check_alive();time.sleep(0.05)
-  raise AssertionError('no server logged "lock wait parked" (%d wanted)'%n)
+  end=time.monotonic()+timeout*k.SLOW
+  while seen[0]<n:
+   left=end-time.monotonic()
+   if left<=0 or not select.select([tailer.stdout],[],[],min(left,1.0))[0]:
+    if left<=0:raise AssertionError('no server logged "lock wait parked" (%d wanted)'%n)
+    c.check_alive();continue
+   data=seen[1]+os.read(tailer.stdout.fileno(),65536);lines=data.split(b'\n');seen[1]=lines.pop()
+   seen[0]+=sum(b'raft-host: lock wait parked ' in l for l in lines)
+  return seen[0]
  parked_before=0
  for mode in ['flock','fcntl']:
   with p.open('r+b') as held:

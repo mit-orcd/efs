@@ -252,10 +252,11 @@ int efs_fuse_flock_ino(fuse_ino_t ino, struct fuse_file_info *fi, int op)
         uint64_t sig=efs_client_opid_sig(); /* before the attempt: an identity ending during it is not missed */
         rc=efs_open_flock_call(fh,rpc_op,owner,efs_file_handle(fi));
         if(rc!=EFS_ERR_BUSY || !(rpc_op&EFS_FLOCK_WAIT) || efs_client_rpc_past_deadline())break;
-        /* Sleep until an identity begins or ends (the window moved) for at
-         * most the caller's remaining budget: no polling, and no budget at
-         * all means no retry. BUSY that no identity change clears (a
-         * superseded or unproven WAIT, a busy ledger) waits out the budget. */
+        /* Sleep until an identity ends or a lock-wait node or busy ledger is
+         * released (both call efs_client_opid_notify) for at most the caller's
+         * remaining budget: no polling, and no budget at all means no retry.
+         * BUSY that nothing of those clears (an unproven WAIT) waits out the
+         * budget. */
         uint64_t dl=efs_client_rpc_deadline_ms();
         struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);
         uint64_t now=(uint64_t)ts.tv_sec*1000+(uint64_t)ts.tv_nsec/1000000;

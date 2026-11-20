@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Actual inode-row WAIT ownership and close ordering with controlled RPC/lease seams."""
 from pathlib import Path
-import os,tempfile,json,hashlib
+import os,subprocess,sys,tempfile,json,hashlib
 import test_u4_wait_owner as client
 root=Path(__file__).resolve().parents[1]
 open_path=Path(os.environ.get('EFS_U4_WAIT_OPEN_SOURCE',root/'src/client/efs_fuse/open.c'));source=open_path.read_text();close_path=Path(os.environ.get('EFS_U4_WAIT_CLOSE_SOURCE',root/'src/client/efs_fuse/open.c'));close=close_path.read_text()
@@ -12,6 +12,7 @@ def struct(s,name):
 code=client.code[:client.code.index('struct transport{')]+r'''
 #include "efs/session.h"
 #include "efs/lock.h"
+static int notified;void efs_client_opid_notify(void){notified++;}
 struct efs_file_handle{efs_ino_t ino;uint64_t flock_owner;int flock_owner_known;};
 static struct efs_file_handle description={.ino=42};
 '''+struct(source,'efs_open_wait')+struct(source,'efs_open_ref')+r'''
@@ -60,7 +61,7 @@ int main(void){create_row();g_client.export_id=1;pthread_t tid;int result=99;ass
  pthread_mutex_lock(&gate);expired=1;allow_return=1;pthread_cond_broadcast(&cv);pthread_mutex_unlock(&gate);assert(!pthread_join(tid,NULL)&&result==EFS_ERR_NET);expired=0;proof=1;transport_rc=EFS_OK;
  pthread_mutex_lock(&edge);assert(!efs_open_release_pending(42)&&row&&row->n==1&&!row->wait_count);assert(raw_unlocks==old_unlocks+1);assert(efs_close_note(42,&leased));assert(!efs_open_release_pending(42)&&!row);pthread_mutex_unlock(&edge);
  /* Known grant is not compensated: only an explicit release sends UN. */
- phase=1;create_row();int prior_unlocks=raw_unlocks;proof=1;transport_rc=EFS_OK;assert(!efs_open_lock_call(1,42,EFS_FLOCK_WAIT|EFS_FLOCK_EX,500,0,UINT64_MAX,NULL));assert(row->wait_count==1&&raw_unlocks==prior_unlocks);pthread_mutex_lock(&edge);assert(!efs_open_flock_release_locked(42,500)&&raw_unlocks==prior_unlocks+1&&!row->wait_count);assert(efs_close_note(42,&leased));assert(!efs_open_release_pending(42)&&!row);pthread_mutex_unlock(&edge);
+ phase=1;create_row();int prior_unlocks=raw_unlocks;proof=1;transport_rc=EFS_OK;{int n0=notified;assert(!efs_open_lock_call(1,42,EFS_FLOCK_WAIT|EFS_FLOCK_EX,500,0,UINT64_MAX,NULL));assert(notified>n0);} /* the ledger's busy flag clearing wakes a BUSY retry */assert(row->wait_count==1&&raw_unlocks==prior_unlocks);pthread_mutex_lock(&edge);assert(!efs_open_flock_release_locked(42,500)&&raw_unlocks==prior_unlocks+1&&!row->wait_count);assert(efs_close_note(42,&leased));assert(!efs_open_release_pending(42)&&!row);pthread_mutex_unlock(&edge);
  /* Retired ACK slots must not permit unbounded completed row nodes. */
  create_row();for(unsigned i=0;i<EFS_OPID_REPLY_CACHE;i++)assert(!efs_open_lock_call(1,42,EFS_FLOCK_WAIT|EFS_FLOCK_EX|EFS_FLOCK_FCNTL,1000+i,0,1,NULL));assert(g_open_wait_nodes==EFS_OPID_REPLY_CACHE);int before=calls;assert(efs_open_lock_call(1,42,EFS_FLOCK_WAIT|EFS_FLOCK_EX|EFS_FLOCK_FCNTL,2000,0,1,NULL)==EFS_ERR_BUSY&&calls==before);
  pthread_mutex_lock(&edge);assert(!efs_open_release_pending(42)&&row&&!row->wait_count&&!g_open_wait_nodes);assert(efs_close_note(42,&leased));assert(!efs_open_release_pending(42)&&!row);pthread_mutex_unlock(&edge);
@@ -92,7 +93,15 @@ def run(d):
   p=d/'record.json'
   if p.exists():
    r=json.loads(p.read_text());r['open_source_sha256']=hashlib.sha256(source.encode()).hexdigest();r['close_source_sha256']=hashlib.sha256(close.encode()).hexdigest();r['test_sha256']=hashlib.sha256(Path(__file__).read_bytes()).hexdigest();p.write_text(json.dumps(r,indent=2)+'\n');(d/'open-source.c').write_text(source);(d/'close-source.c').write_text(close)
+def mutant():
+ """Drop the wake after the busy ledger is released: the test must fail."""
+ m=source.replace('efs_client_opid_notify(); /* a retry that saw this ledger busy','(void)0; /* a retry that saw this ledger busy');assert m!=source
+ with tempfile.TemporaryDirectory(prefix='efs-u4-close-mutant-') as d:
+  f=Path(d)/'open.c';f.write_text(m)
+  r=subprocess.run([sys.executable,'-I',__file__],env={**os.environ,'EFS_U4_WAIT_OPEN_SOURCE':str(f),'EFS_U4_WAIT_CLOSE_SOURCE':str(f),'EFS_U4_MUTANT':'1','PYTHONPATH':str(Path(__file__).parent)},capture_output=True,text=True)
+  assert r.returncode!=0,'mutant survived'
 if __name__=='__main__':
+ if not os.environ.get('EFS_U4_MUTANT'):mutant()
  if os.environ.get('EFS_U4_RAW_DIR'):
   d=Path(os.environ['EFS_U4_RAW_DIR']);d.mkdir(parents=True,exist_ok=False);run(d)
  else:
