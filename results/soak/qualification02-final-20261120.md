@@ -1,0 +1,11 @@
+# Qualification 02 closure and many-file attribution
+
+Frozen product fdafd82489ba8192cc1984ac4341fbbfc3cfe2ef completed its bounded qualification window and was drained without restarting its identity. Final transactions: 3441 PASS, 5 FAIL / 3446; all 3441 successful transactions cleaned. efs1: 1639 PASS, 5 FAIL / 1644, four exact retries; efs2: 1802/1802 PASS. Failure groups remain three initial attributes writes returning None (including one failed exact retry), one initial unlink-open write returning None, and one four-byte unlink-open write returning None. These occurred under coverage/diagnostic load, not isolated seed reproduction.
+
+Coverage: 214 PASS, 6 FAIL, 3 SKIP / 223. Both deep-directory cases passed. Many-files, unusual-directory-names, concurrent creates, and mtime timed out; two large truncate cases returned EAGAIN. No broader success claim.
+
+Private native many-file observer a3e7b464a retained the frozen suite and recorded 250 opens totaling 37.017381066 s, 250 buffered writes totaling 0.001143713 s, and 250 context exits totaling 35.508197022 s. Created-250 arrived 72.548 s after the initial phase. Nonblocking markers can be lost. The outer 90-second diagnostic timed out (suite exit143); its denominator is incomplete and collector exit0 is not a case pass. The separate complete 75-second case timeout remains the reproduction. Opening and close-time flush dominate observed time; this does not establish a product root cause or justify weakening durability.
+
+The private diagnostic was inactive with MainPID0 and no private child process before pruning its scripts/logs/TSV. Main monitor leases were revoked, workload and coverage drained, all four mounts normally unmounted, all owned services exited, and three-host process/mount absence verified. Final compact shutdown and prune receipts remain in `/Users/mike/Documents/Codex/efs-soak-continuous-qual-live-20261120-02`; raw stores/binaries/logs were removed. Pressure candidate bf59657958a679aa9a6f2af50bbfeac1b0a4e2b5 is the separate qualification03 revision, not a rewrite of these results.
+
+Canonical graph rebuilt after native observer integration; 13/13 graph tests passed. Pressure candidate Linux regression/build evidence is recorded separately; natural soak causality remains unproven.
