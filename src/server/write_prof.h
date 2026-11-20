@@ -34,6 +34,14 @@ static const char *const efs_wprof_names[WP_N] = {
     "commit_apply", "wake", "verdict", "apply", "cover", "report_mu",
 };
 
+/* Three warmup snapshots make short bounded probes useful; steady-state
+ * output remains one line per 10,000 proposals. Zero is not a proposal. */
+static inline int efs_wprof_should_emit(uint64_t proposals)
+{
+    return proposals == 1 || proposals == 100 || proposals == 1000 ||
+           (proposals != 0 && proposals % 10000 == 0);
+}
+
 #define WPROF_BUCKETS 32
 struct efs_wprof_hist {
     uint64_t n, sum, max;

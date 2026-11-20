@@ -708,7 +708,7 @@ static int raft_dbg_on(void)
 #define APPLY_LOG(...) do { if (raft_dbg_on()) efs_telemetry_log(0, __VA_ARGS__); } while (0)
 
 /* EFS_WRITE_PROF=1: write-path phase histograms (write_prof.h), one
- * "write-phase-prof" stderr line per 10,000 local-leader proposals.
+ * "write-phase-prof" line at proposals 1/100/1000, then every 10,000.
  * Monotonic microseconds; relaxed atomics; clock reads only when on. */
 static struct efs_wprof_hist g_wprof[WP_N];
 static uint64_t g_wprof_ticks;
@@ -741,7 +741,7 @@ static void wprof_tick(void)
     char line[2048];
     uint64_t t = __atomic_add_fetch(&g_wprof_ticks, 1, __ATOMIC_RELAXED);
 
-    if (t % 10000 != 0)
+    if (!efs_wprof_should_emit(t))
         return;
     if (efs_wprof_format(line, sizeof(line), g_wprof, wprof_now(),
                          __atomic_load_n(&g_wprof_arc_fallback,
