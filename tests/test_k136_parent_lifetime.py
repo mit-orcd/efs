@@ -16,6 +16,8 @@ code=r'''
 #define KEY_MAX EFS_KV_KEY_MAX
 #define VAL_MAX EFS_TXN_RECORD_MAX
 static unsigned prepared;static int live,busy;
+static int parse_excl(const uint8_t *in,uint32_t n,struct efs_txid *t,struct efs_txn_parts *p,int *op,const uint8_t **v,uint32_t *vl){(void)in;(void)n;(void)t;(void)p;(void)op;(void)v;(void)vl;return EFS_ERR_PROTO;}
+static int same_txid(const uint8_t *a,const struct efs_txid *t){(void)a;(void)t;return 0;}
 static int prepare_reduce_rec(struct efs_kv *kv,const struct efs_txid *tx,
  const struct efs_txn_parts *p,const uint8_t *key,uint32_t n,const uint8_t *pay,uint32_t len) {
  (void)kv;(void)tx;(void)p;(void)key;(void)n;(void)pay;(void)len;
@@ -64,12 +66,7 @@ int main(void) {
  assert(!efs_txn_prepare_ino_delta(kv,&tx,&p,key,kn,&delta) && prepared==1);
  assert(!efs_kv_del(kv,key,kn));live=0;
  assert(efs_txn_prepare_ino_delta(kv,&tx,&p,key,kn,&delta)==EFS_ERR_NOT_FOUND && prepared==1);
- /* a pending creator intent on the absent row is retryable BUSY, never a definite NOT_FOUND */
- uint8_t ik[EFS_KV_KEY_MAX],iv[8]={1};uint32_t il=0;
- assert(!efs_kv_key_intent(key,kn,ik,&il) && !efs_kv_put(kv,ik,il,iv,sizeof(iv)));busy=1;
- assert(efs_txn_prepare_ino_delta(kv,&tx,&p,key,kn,&delta)==EFS_ERR_BUSY && prepared==2);
- assert(!efs_kv_del(kv,ik,il));busy=0;
- assert(efs_txn_prepare_ino_delta(kv,&tx,&p,key,kn,&delta)==EFS_ERR_NOT_FOUND && prepared==2);
+ /* the intent answers (BUSY, own, unreadable) run the real code in test_txn.c */
  memset(captured_victim,0xa5,sizeof(captured_victim));
  struct efs_raft_host h={0};struct host_idx_ref ref={0};int hint=0;
  assert(!host_rmdir_victim_prepare(&h,3,&tx,&p,key,kn,captured_victim,&ref,&hint) && sent==1);

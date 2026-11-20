@@ -949,15 +949,20 @@ int efs_txn_prepare_ino_delta(struct efs_kv *kv, const struct efs_txid *t,
     uint8_t inode[EFS_META_INO_BYTES];uint32_t bytes=sizeof(inode);
     int rc=efs_kv_get(kv,key,klen,inode,&bytes);
     if(rc==EFS_ERR_NOT_FOUND){
-        /* A pending intent on the key means the row may still be coming
-         * (a creator whose resolve is late): the intent check in the
-         * prepare owns that answer, a retryable BUSY, not a definite
-         * NOT_FOUND. */
+        /* Another transaction's pending intent on the key means the row may
+         * still be coming (a creator whose resolve is late): a retryable
+         * BUSY, not a definite NOT_FOUND. Our own intent or none is
+         * NOT_FOUND; an unreadable intent fails closed as busy, as
+         * efs_txn_key_busy treats INVAL. */
         uint8_t ik[KEY_MAX],iv[VAL_MAX];uint32_t il=0,ivl=VAL_MAX;
-        if(efs_kv_key_intent(key,klen,ik,&il)==EFS_OK&&efs_kv_get(kv,ik,il,iv,&ivl)==EFS_OK){
-            efs_txn_encode_ino_delta(pay, d);
-            return prepare_reduce_rec(kv, t, p, key, klen, pay, sizeof(pay));
-        }
+        int ir=efs_kv_key_intent(key,klen,ik,&il);
+        if(ir==EFS_OK)ir=efs_kv_get(kv,ik,il,iv,&ivl);
+        if(ir==EFS_OK){
+            struct efs_txid have;
+            if(parse_excl(iv,ivl,&have,NULL,NULL,NULL,NULL)!=EFS_OK||!same_txid(have.bytes,t))
+                return EFS_ERR_BUSY;
+        }else if(ir!=EFS_ERR_NOT_FOUND)return EFS_ERR_BUSY;
+        return EFS_ERR_NOT_FOUND;
     }
     if(rc!=EFS_OK)return rc;
     struct efs_meta_row row;

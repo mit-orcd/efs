@@ -366,9 +366,8 @@
     X(UNLINK_GUARD) X(DECIDE_GUARD)
 
 /* One retired list: single tags (EFS_MD_CMD_IS_RETIRED) and the SESSION
- * sub-commands below. the LEASE_DROP barrier
- * step and the non-deferred EDGE/PROBE bypass exact-image per-group
- * transactions. There is no compatibility replay: refuse before the log and
+ * sub-commands below. The LEASE_DROP barrier step and the non-deferred
+ * EDGE/PROBE bypass exact-image per-group transactions. There is no compatibility replay: refuse before the log and
  * fail closed if persisted bytes name one of these operations. */
 #define EFS_MD_SESS_IS_RETIRED(s) \
     ((s) == EFS_MD_SESS_LEASE_DROP || (s) == EFS_MD_SESS_LEASE_EDGE || \

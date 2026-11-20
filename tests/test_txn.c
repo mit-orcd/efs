@@ -568,6 +568,39 @@ static void test_lane_fold_preserves_tail(void)
 }
 
 /* The shared PREPARE decoder accepts every kind the host packs. */
+static void test_ino_delta_absent_row_intent(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txid a, b;
+    struct efs_txn_parts p = two(1, 2);
+    struct efs_txn_ino_delta d;
+    uint8_t key[EFS_KV_KEY_MAX], ik[EFS_KV_KEY_MAX], pay[EFS_TXN_REDUCE_INO_WIRE];
+    uint8_t val[8] = {1}, junk[1] = {1};
+    uint32_t klen = 0, il = 0;
+
+    tid(&a, 61);
+    tid(&b, 62);
+    CHECK(kv != NULL, "kv");
+    CHECK(efs_kv_key_inode(1, 78, key, &klen) == EFS_OK, "key");
+    memset(&d, 0, sizeof(d));
+    d.d_nlink = 1;
+    efs_txn_encode_ino_delta(pay, &d);
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_INO, &a, &p, key, klen, pay, sizeof(pay)) == EFS_ERR_NOT_FOUND,
+          "absent row, no intent: NOT_FOUND");
+    CHECK(efs_txn_prepare_excl(kv, &b, &p, key, klen, 0, EFS_TXN_PUT, val, sizeof(val)) == EFS_OK,
+          "creator EXCL on the absent row");
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_INO, &a, &p, key, klen, pay, sizeof(pay)) == EFS_ERR_BUSY,
+          "absent row, another txid's EXCL intent: BUSY");
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_INO, &b, &p, key, klen, pay, sizeof(pay)) == EFS_ERR_NOT_FOUND,
+          "absent row, our own intent: NOT_FOUND, no reduce record");
+    CHECK(efs_txn_drop(kv, &b, 1) == EFS_OK, "drop creator");
+    CHECK(efs_kv_key_intent(key, klen, ik, &il) == EFS_OK && efs_kv_put(kv, ik, il, junk, sizeof(junk)) == EFS_OK,
+          "unparseable intent");
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_INO, &a, &p, key, klen, pay, sizeof(pay)) == EFS_ERR_BUSY,
+          "absent row, unreadable intent fails closed as BUSY");
+    efs_kv_mem_free(kv);
+}
+
 static void test_apply_prepare_wire(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
@@ -1492,6 +1525,7 @@ int main(int argc, char **argv)
     RUN(test_ino_delta_vs_excl_guard);
     RUN(test_lane_fold_preserves_tail);
     RUN(test_apply_prepare_wire);
+    RUN(test_ino_delta_absent_row_intent);
     if (g_list)
         return 0;
     if (run_unmatched())
