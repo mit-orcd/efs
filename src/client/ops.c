@@ -1518,6 +1518,33 @@ int efs_client_create_result(efs_ino_t parent, const char *name, uint32_t mode,
                                            ino, NULL);
 }
 
+int efs_client_symlink_result(efs_ino_t parent, const char *name,
+                               const uint8_t *target, uint32_t target_len,
+                               uid_t uid, gid_t gid, efs_ino_t *ino)
+{
+    if (!ino)
+        return EFS_ERR_INVAL;
+    *ino = 0;
+    uint64_t previous = efs_client_rpc_deadline_ms();
+    if (!previous) {
+        struct timespec ts;
+        if (clock_gettime(CLOCK_MONOTONIC, &ts)) return EFS_ERR_IO;
+        efs_client_rpc_set_deadline_ms((uint64_t)ts.tv_sec * 1000u +
+                                       ts.tv_nsec / 1000000u + EFS_IO_TIMEOUT_MS);
+    }
+    /* Target bytes commit with metadata. No data-write admission, dirty
+     * ownership or later REPORT is needed for this committed mirror. */
+    struct efs_inode out;
+    int rc = efs_client_rpc_symlink(g_client.export_id, parent, name, target,
+                                    target_len, uid, gid, &out);
+    if (rc == EFS_OK) {
+        create_stage_inode(parent, name, S_IFLNK | 0777, uid, gid, &out, 0);
+        *ino = out.ino;
+    }
+    efs_client_rpc_set_deadline_ms(previous);
+    return rc;
+}
+
 /* Phase 2b: setattr via the primary; dual-apply the returned inode. */
 static int setattr_rpc_dual_apply(efs_ino_t ino, uint32_t mask, uint32_t mode,
                                   uid_t uid, gid_t gid, uint64_t size,

@@ -1449,11 +1449,20 @@ int efs_client_rpc_lookup(efs_export_id_t export_id, efs_ino_t parent,
     return EFS_OK;
 }
 
-int efs_client_rpc_create(efs_export_id_t export_id, efs_ino_t parent,
-                          const char *name, uint32_t mode, uid_t uid, gid_t gid,
-                          uint32_t flags, efs_ino_t *out_ino,
-                          struct efs_inode *out)
+static int rpc_create_target(efs_export_id_t export_id, efs_ino_t parent,
+                             const char *name, uint32_t mode, uid_t uid, gid_t gid,
+                             uint32_t flags, const uint8_t *target,
+                             uint32_t target_len, efs_ino_t *out_ino,
+                             struct efs_inode *out)
 {
+    if (flags & EFS_CREATE_F_SYMLINK) {
+        if (flags != EFS_CREATE_F_SYMLINK || mode != (S_IFLNK | 0777) ||
+            !target || !target_len || target_len >= EFS_MAX_PATH ||
+            memchr(target, 0, target_len))
+            return EFS_ERR_INVAL;
+    } else if (target || target_len) {
+        return EFS_ERR_INVAL;
+    }
     /* W143: read once, per-op path. Any thread may be first: the static is
      * read and set atomically and the function uses its local copy (TSan). */
     static int env_opid_trace_s = -1;
@@ -1487,7 +1496,10 @@ int efs_client_rpc_create(efs_export_id_t export_id, efs_ino_t parent,
     req->flags = flags;
     if ((flags & EFS_CREATE_F_HOLD) && !g_client.flock_token)
         g_client.flock_token = 1;
-    req->owner = g_client.flock_token;
+    req->owner = (flags & EFS_CREATE_F_SYMLINK) ? 0 : g_client.flock_token;
+    req->target_len = target_len;
+    if (target_len)
+        memcpy(req->target, target, target_len);
     /* Establish the mount before allocating a file-mutation identity. A
      * BUSY bootstrap has sent no CREATE, so it can wait inside the caller's
      * existing envelope without consuming the finite receipt window. */
@@ -1551,6 +1563,24 @@ int efs_client_rpc_create(efs_export_id_t export_id, efs_ino_t parent,
     if (out)
         *out = r.inode;
     return EFS_OK;
+}
+
+int efs_client_rpc_create(efs_export_id_t export_id, efs_ino_t parent,
+                          const char *name, uint32_t mode, uid_t uid, gid_t gid,
+                          uint32_t flags, efs_ino_t *out_ino,
+                          struct efs_inode *out)
+{
+    return rpc_create_target(export_id, parent, name, mode, uid, gid, flags,
+                             NULL, 0, out_ino, out);
+}
+
+int efs_client_rpc_symlink(efs_export_id_t export_id, efs_ino_t parent,
+                           const char *name, const uint8_t *target,
+                           uint32_t target_len, uid_t uid, gid_t gid,
+                           struct efs_inode *out)
+{
+    return rpc_create_target(export_id, parent, name, S_IFLNK | 0777, uid, gid,
+                             EFS_CREATE_F_SYMLINK, target, target_len, NULL, out);
 }
 
 /* Remember established participant floors, not ACTIVE authority or ticket

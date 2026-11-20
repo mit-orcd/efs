@@ -249,6 +249,10 @@ int efs_client_rpc_create(efs_export_id_t export_id, efs_ino_t parent,
                           const char *name, uint32_t mode, uid_t uid, gid_t gid,
                           uint32_t flags, efs_ino_t *out_ino,
                           struct efs_inode *out);
+int efs_client_rpc_symlink(efs_export_id_t export_id, efs_ino_t parent,
+                           const char *name, const uint8_t *target,
+                           uint32_t target_len, uid_t uid, gid_t gid,
+                           struct efs_inode *out);
 int efs_client_rpc_getattr(efs_export_id_t export_id, efs_ino_t ino,
                            struct efs_inode *out);
 /* Local-first getattr (open fd). RPC only on a table miss. */
@@ -762,6 +766,10 @@ int efs_client_create_result(efs_ino_t parent, const char *name, uint32_t mode,
 int efs_client_create_result_inode(efs_ino_t parent, const char *name, uint32_t mode,
                                    uid_t uid, gid_t gid, uint32_t flags,
                                    efs_ino_t *ino, struct efs_inode *created);
+
+int efs_client_symlink_result(efs_ino_t parent, const char *name,
+                               const uint8_t *target, uint32_t target_len,
+                               uid_t uid, gid_t gid, efs_ino_t *ino);
 
 /* Remove a file or directory. */
 int efs_client_unlink(efs_ino_t parent, const char *name, bool is_dir);

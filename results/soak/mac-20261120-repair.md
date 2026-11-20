@@ -863,3 +863,31 @@ The server path has not yet been exercised through a live target-bearing RPC.
 The client still sends ordinary CREATE for symlinks: target-aware client RPC,
 readlink RPC/FUSE wiring and live fault/replay acceptance remain **OPEN**.
 No original evidence was changed and no fixture/continuous run was launched.
+
+
+## Atomic symlink client request and admission (2026-11-20)
+
+Base `b99830bda`; candidate build `b99830bda-client-target`. The shared CREATE
+RPC helper now accepts a bounded target. The symlink entry point validates
+1–4095 non-NUL bytes before session or identity admission, sets no lease owner,
+and packs the target once alongside the operation identity. The client operation
+wrapper uses the inherited deadline (or one normal I/O deadline), stages the
+committed inode cleanly, and requires no data REPORT reservation.
+
+Linux `efs-fuse` build **PASS** in the existing efs1 investigation tree (no
+mounted fixture or workload). Reproduce with `make -j2 efs-fuse`, then
+`python3 tests/test_create_retry_identity.py`,
+`python3 tests/test_create_retry_ack.py`, and
+`python3 tests/test_opid_admission.py`. These bounded compiler fixtures mock
+transport while extracting the production packing, retry and admission code;
+temporary files are removed automatically. Maximum-length target and identity
+remain identical across send/receive loss, BUSY and redirect; actual EEXIST and
+retry exhaustion remain errors. Empty, missing, oversized and embedded-NUL
+targets emit no RPC or operation identity. Admission checks **PASS** on Mac and
+Linux, including clean staging despite unavailable REPORT credit and inherited
+deadline restoration on failure. Existing retained CREATE and test catalog
+checks **PASS** on Mac.
+
+FUSE activation and metadata READLINK transport remain **OPEN**, as does live
+atomic create/replay acceptance. No fixture or continuous run was launched;
+this staged client path does not yet fix the active FUSE partial-create path.

@@ -92,17 +92,34 @@ static int rpc_send_recv_dual_once(uint8_t type,const void *req,uint32_t len,uin
 code += '\n'.join(function(n) for n in ['rpc_resolve_identified','rpc_send_recv_shard','rpc_send_recv_owner'])
 code += r'''
 static int rpc_send_recv_dual(uint8_t type,const void *req,uint32_t len,uint8_t expect,void *reply,uint32_t size,int unused){(void)unused;return rpc_send_recv_shard(1,type,req,len,expect,reply,size,0,NULL);}
-'''+function('efs_client_rpc_create')+r'''
+'''+ '\n'.join(function(n) for n in ['rpc_create_target', 'efs_client_rpc_create', 'efs_client_rpc_symlink'])+r'''
 int main(void){
- for(mode=0;mode<6;mode++)for(unsigned directory=0;directory<2;directory++){
+ for(mode=0;mode<6;mode++)for(unsigned directory=0;directory<3;directory++){
   sends=pauses=0;unsigned before=begins;efs_ino_t ino=0;struct efs_inode row={0};
-  int rc=efs_client_rpc_create(1,1,"unique",(directory?S_IFDIR:S_IFREG)|0600,0,0,0,&ino,&row);
+  uint8_t target[EFS_MAX_PATH-1];memset(target,'x',sizeof(target));
+  g_client.flock_token=99;
+  int rc=directory==2 ? efs_client_rpc_symlink(1,1,"unique",target,sizeof(target),0,0,&row)
+      : efs_client_rpc_create(1,1,"unique",(directory?S_IFDIR:S_IFREG)|0600,0,0,0,&ino,&row);
+  const struct efs_msg_inode_create *req=(const void*)original;
+  if(directory==2){
+   assert(req->flags==EFS_CREATE_F_SYMLINK&&req->mode==(S_IFLNK|0777)&&req->owner==0);
+   assert(req->target_len==sizeof(target)&&!memcmp(req->target,target,sizeof(target)));
+   if(rc==EFS_OK)ino=row.ino;
+  }else assert(req->target_len==0&&req->owner==99);
   assert(begins==before+1&&ends==begins&&!active);
   if(mode==4)assert(rc==EFS_ERR_EXIST&&sends==1&&ino==0);
   else if(mode==5)assert(rc==EFS_ERR_BUSY&&sends==16&&pauses==15&&ino==0);
   else assert(rc==EFS_OK&&sends==2&&ino==42&&row.ino==42);
  }
- puts("CREATE retry identity: send/recv loss, BUSY, leader redirect, real EEXIST and exhausted BUSY for files/directories PASS");return 0;
+ sends=0;unsigned before=begins,checks=session_checks;
+ uint8_t target[EFS_MAX_PATH];memset(target,'x',sizeof(target));
+ assert(efs_client_rpc_symlink(1,1,"unique",NULL,1,0,0,NULL)==EFS_ERR_INVAL);
+ assert(efs_client_rpc_symlink(1,1,"unique",target,0,0,0,NULL)==EFS_ERR_INVAL);
+ assert(efs_client_rpc_symlink(1,1,"unique",target,sizeof(target),0,0,NULL)==EFS_ERR_INVAL);
+ target[1]=0;
+ assert(efs_client_rpc_symlink(1,1,"unique",target,2,0,0,NULL)==EFS_ERR_INVAL);
+ assert(begins==before&&checks==session_checks&&sends==0);
+ puts("CREATE retry identity: send/recv loss, BUSY, leader redirect, real EEXIST and exhausted BUSY for files/directories/maximum symlinks; invalid targets rejected before admission PASS");return 0;
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-create-retry-') as d:
