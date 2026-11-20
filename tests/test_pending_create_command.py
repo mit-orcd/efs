@@ -29,6 +29,7 @@ void efs_telemetry_log(int critical, const char *format, ...) {
 #define HOST_CREATE_F_PENDING 2
 #define HOST_CREATE_F_FENCE 4
 #define HOST_CREATE_F_PARENT 8
+#define HOST_CREATE_F_SYMLINK 16
 #define HOST_OPID_TRAILER 36
 #define HOST_CMD_MAX 1024
 #define APPLY_LOG(...) ((void)0)
@@ -53,6 +54,14 @@ int efs_meta_apply_create_file_log_lease(struct efs_kv *kv,const struct efs_meta
  (void)kv;(void)at;(void)parent;(void)mode;(void)name;(void)layout;(void)q;
  /* K5: the CREATE-time open lease is the request's own session. */
  assert(uuid&&epoch==7&&uuid[0]==21&&uuid[15]==230);legacy_calls++;*out=ino;return EFS_OK;
+}
+static unsigned symlink_calls;
+int efs_meta_apply_create_symlink(struct efs_kv *kv,const struct efs_meta_attrs *at,efs_ino_t parent,const char *name,const uint8_t *target,uint32_t length,const struct efs_opid_req *q,efs_ino_t ino,int layout,const struct efs_meta_create_parent *capture,efs_ino_t *out) {
+ (void)kv;(void)at;assert(parent==1&&!strcmp(name,"p")&&ino==4097&&q&&q->id.seq==10);
+ assert(length==3&&!memcmp(target,"abc",3));
+ if(capture)assert(capture->generation==17&&capture->mtime_gen==23&&layout==EFS_META_LAYOUT_HASHED);
+ else assert(layout==0);
+ symlink_calls++;*out=ino;return EFS_OK;
 }
 int efs_meta_apply_mkdir_log_op(struct efs_kv *kv,const struct efs_meta_attrs *at,efs_ino_t parent,uint32_t mode,const char *name,efs_ino_t ino,int layout,const struct efs_opid_req *q,efs_ino_t *out) {assert(0);return EFS_ERR_IO;}
 int efs_meta_apply_mkdir(struct efs_kv *kv,const struct efs_meta_attrs *at,efs_ino_t parent,uint32_t mode,const char *name,efs_ino_t *out) {assert(0);return EFS_ERR_IO;}
@@ -102,6 +111,40 @@ int main(void) {
   assert(rc==EFS_ERR_PROTO||rc==EFS_ERR_UNSUPPORTED);
  }
  assert(captured_calls==2);
+ /* Atomic symlink: explicit target body, no lease; local and captured. */
+ for(int captured=0;captured<2;captured++) {
+  assert(!pack_create_cmd(bytes,&n,1,S_IFLNK|0777,"p",&at,0,4097,captured?EFS_META_LAYOUT_HASHED:0,&q,0));
+  body=n-HOST_OPID_TRAILER;
+  uint32_t extra=captured?16:0;
+  memmove(bytes+body+extra+7,bytes+body,HOST_OPID_TRAILER);
+  if(captured){wr64be(bytes+body,17);wr64be(bytes+body+8,23);bytes[1]|=HOST_CREATE_F_PARENT;}
+  uint32_t off=body+extra;wr32be(bytes+off,3);memcpy(bytes+off+4,"abc",3);
+  n+=extra+7;bytes[1]|=HOST_CREATE_F_SYMLINK;
+  assert(!apply_create_cmd(&host,bytes,n,20,EFS_RAFT_GROUP_SHARD));
+  unsigned before=symlink_calls;
+  for(uint32_t length=0;length<n;length++) {
+   int rc=apply_create_cmd(&host,bytes,length,21,EFS_RAFT_GROUP_SHARD);
+   assert(rc==EFS_ERR_PROTO||rc==EFS_ERR_UNSUPPORTED);
+  }
+  for(int badcase=0;badcase<9;badcase++) {
+   memcpy(bad,bytes,n);
+   switch(badcase) {
+   case 0:wr32be(bad+off,0);break;
+   case 1:wr32be(bad+off,EFS_META_SYMLINK_MAX+1);break;
+   case 2:bad[off+4]=0;break;
+   case 3:bad[1]|=HOST_CREATE_F_PENDING;break;
+   case 4:bad[1]|=HOST_CREATE_F_FENCE;break;
+   case 5:bad[1]&=~HOST_CREATE_F_OPID;break;
+   case 6:wr32be(bad+10,S_IFREG|0777);break;
+   case 7:bad[32]=1;break;
+   case 8:wr64be(bad+52,0);break;
+   }
+   int rc=apply_create_cmd(&host,bad,n,22,EFS_RAFT_GROUP_SHARD);
+   assert(rc==EFS_ERR_PROTO||rc==EFS_ERR_UNSUPPORTED);
+  }
+  assert(symlink_calls==before);
+ }
+ assert(symlink_calls==2);
  puts("pending CREATE command: full UUID/epoch/token, strict truncation/identity rejection, expiry fence refusal before effects and session-bound CREATE lease PASS");
 }
 '''

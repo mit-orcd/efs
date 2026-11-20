@@ -642,6 +642,7 @@ static uint64_t rd64be(const uint8_t *p)
  * file only while the dentry group's anchor counts none (no birth needed). */
 #define HOST_CREATE_F_FENCE 0x04
 #define HOST_CREATE_F_PARENT 0x08 /* generation + mtime_gen in log body */
+#define HOST_CREATE_F_SYMLINK 0x10 /* u32 target length + bytes before op-id */
 #define HOST_OPID_TRAILER (EFS_OPID_UUID_LEN + 4u + 8u + 8u)
 
 static uint32_t pack_opid_trailer(uint8_t *p, const struct efs_opid_req *q)
@@ -1649,8 +1650,9 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     if (clen < HOST_CREATE_NAME_OFF)
         return EFS_ERR_UNSUPPORTED;
     int pending=!!(cmd[1]&HOST_CREATE_F_PENDING);
-    if ((cmd[1]&~(HOST_CREATE_F_OPID|HOST_CREATE_F_PENDING|HOST_CREATE_F_FENCE|HOST_CREATE_F_PARENT)) ||
+    if ((cmd[1]&~(HOST_CREATE_F_OPID|HOST_CREATE_F_PENDING|HOST_CREATE_F_FENCE|HOST_CREATE_F_PARENT|HOST_CREATE_F_SYMLINK)) ||
         (pending && !(cmd[1]&HOST_CREATE_F_OPID))) return EFS_ERR_UNSUPPORTED;
+    int symlink=!!(cmd[1]&HOST_CREATE_F_SYMLINK);
     parent = rd64be(cmd + 2);
     mode = rd32be(cmd + 10);
     memset(&at, 0, sizeof(at));
@@ -1659,8 +1661,9 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     at.now = rd64be(cmd + 22);
     nl = cmd[30];
     if ((uint32_t)HOST_CREATE_NAME_OFF + nl + EFS_OPID_UUID_LEN + 4 > clen)
-        return pending || (cmd[1] & HOST_CREATE_F_PARENT) ? EFS_ERR_PROTO : EFS_OK;
+        return pending || symlink || (cmd[1] & HOST_CREATE_F_PARENT) ? EFS_ERR_PROTO : EFS_OK;
     if ((pending || (cmd[1] & HOST_CREATE_F_PARENT)) && !nl) return EFS_ERR_PROTO;
+    if (symlink && (!nl || memchr(cmd + HOST_CREATE_NAME_OFF, 0, nl))) return EFS_ERR_PROTO;
     memset(name, 0, sizeof(name));
     memcpy(name, cmd + HOST_CREATE_NAME_OFF, nl);
     {
@@ -1679,10 +1682,30 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
             unpack_opid_trailer(cmd + body, &q);
             qp = &q;
         }
+        const uint8_t *target = NULL;
+        uint32_t target_len = 0;
+        if (symlink) {
+            uint32_t prefix = tail + (captured ? 25u : 9u);
+            if (!qp || !efs_opid_req_valid(qp) || qp->ack >= qp->id.seq ||
+                pending || (cmd[1] & HOST_CREATE_F_FENCE) ||
+                mode != (S_IFLNK | 0777) || body < prefix + 4)
+                return EFS_ERR_PROTO;
+            const uint8_t *owner = cmd + HOST_CREATE_NAME_OFF + nl;
+            for (uint32_t i=0;i<EFS_OPID_UUID_LEN+4;i++)
+                if (owner[i]) return EFS_ERR_PROTO;
+            target_len = rd32be(cmd + prefix);
+            if (!target_len || target_len > EFS_META_SYMLINK_MAX ||
+                body - prefix - 4 != target_len)
+                return EFS_ERR_PROTO;
+            target = cmd + prefix + 4;
+            if (memchr(target, 0, target_len)) return EFS_ERR_PROTO;
+            body = prefix;
+        }
         if (body >= tail + 9) {
             want = rd64be(cmd + tail);
             lay = cmd[tail + 8];
         }
+        if (symlink && (!want || lay < 0 || lay > EFS_META_LAYOUT_HASHED)) return EFS_ERR_PROTO;
         if (captured) {
             if (body != tail + 25 || !want || S_ISDIR(mode) ||
                 lay != EFS_META_LAYOUT_HASHED)
@@ -1698,7 +1721,10 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
             return EFS_ERR_PROTO;
         if (pending && (!qp || !want || body!=tail+(captured ? 25u : 9u) || S_ISDIR(mode)))
             return EFS_ERR_PROTO;
-        if (S_ISDIR(mode)) {
+        if (symlink) {
+            rc = efs_meta_apply_create_symlink(h->kv, &at, parent, name,
+                target, target_len, qp, want, lay, captured ? &capture : NULL, &ino);
+        } else if (S_ISDIR(mode)) {
             if (qp || want)
                 rc = efs_meta_apply_mkdir_log_op(h->kv, &at, parent, mode, name,
                                                  want, lay, qp, &ino);

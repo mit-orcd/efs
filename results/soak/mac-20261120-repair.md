@@ -704,3 +704,29 @@ Production RPC/log/server/FUSE integration and live crash/replay/negative
 controls remain **OPEN**. Snapshot shape checks do not establish cross-row
 inode/target consistency. These staged storage changes do not close the
 observed partial-creation defect.
+
+
+### Atomic symlink log apply framing (staged)
+
+Base `66445e7e0`; CREATE log flag 0x10 carries a big-endian u32 target
+length and target bytes after the child inode/layout and optional captured
+parent generations, before the existing operation-id trailer. Apply requires
+an explicit child inode, valid replay identity, symlink mode 0777, no open
+lease, no pending/fence flag, exact bounded target length and non-NUL bytes.
+Captured-parent and local paths dispatch to the atomic metadata API. No
+production proposer emits this flag yet, so existing symlink behavior remains.
+
+`python3 tests/test_pending_create_command.py` **PASS** on Mac and Linux.
+The regression extracts the actual pack/apply functions, checks local and
+captured target dispatch, every truncated length and nine malformed variants
+per layout without metadata calls. Existing pending-create identity, captured
+parent, lease and expiry-fence checks remain passing. The initial test caught
+an incorrect layout bound excluding HASHED; the bound was corrected before
+these passing runs. Metadata persistence is covered separately by the atomic
+symlink memory/LSM tests; this decoder test uses a recording metadata stub.
+
+Production proposal buffers, RPC framing, cross-group first-use transactions,
+FUSE symlink/readlink integration and live fault/replay validation remain
+**OPEN**. The 512-byte small-command stack buffer cannot hold maximum-length
+targets; future proposal wiring must allocate a bounded larger command.
+No live partial-creation fix or continuous deployment is claimed.
