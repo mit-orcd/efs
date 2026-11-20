@@ -77,3 +77,7 @@ rotation checks; distributed performance qualification is pending.
 Captured-prefix repair `4d4062bb9` passed attempt 07 (192/192 functional,
 clean closure), but 80 appends still took 32.66 s: no deadline improvement
 claimed, and continuous deployment remains pending.
+
+Continuous coverage retention and shutdown runner now passes six lifecycle
+regressions; it is not deployed. Owned deployment/revision orchestration
+and unresolved original repairs remain pending.

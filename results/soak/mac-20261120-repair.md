@@ -303,3 +303,37 @@ regression proves the defect and preserves exact durable boundaries.
 Remaining timeout investigation must address the underlying publication
 and completion round trips under loaded storage; continuous deployment
 remains pending.
+
+
+### Continuous coverage lifecycle (not deployed)
+
+Added `scripts/soak/continuous_coverage.py ROOT` for the future explicit
+continuous manifest. It runs the unchanged POSIX `--suite all --jobs 1`
+every 80 minutes, with the original 1200-second outer safety ceiling and
+current write-lease admission. There are 32 compact round slots, cumulative
+PASS/FAIL/SKIP/NOTRUN totals, bounded failure examples/counts and explicit
+safety/missed-round counters. Slot reuse never resets cumulative failures.
+Per-case verdicts remain in round receipts; transient TSVs are removed.
+The 1 MiB input bound halts malformed/oversized coverage rather than
+allowing unbounded result storage.
+
+A lifetime exclusive file lock prevents duplicate runners. A persisted
+RUNNING receipt after interruption, incomplete TSV/denominator, revision
+change without a new identity, or outer suite timeout cannot become PASS.
+Interrupted/timeout/harness failures halt only coverage; the main workload
+is independent. `drain.request` prevents another suite. Service termination
+forwards to the suite's private process group and reaps its direct child;
+remaining owned group members are killed after the grace period.
+
+Validation: `python3 tests/test_soak_continuous_coverage.py` **PASS 6 tests**
+on macOS. Tests cover more than one full ring of failures with unchanged
+denominators, duplicate due checks, stale/missing lease, missed rounds,
+drain, interrupted/timeout refusal, partial results, revision mismatch,
+real child timeout and real SIGTERM cleanup. The initial stop test exposed
+subprocess retrying an InterruptedError from a signal handler; a dedicated
+CoverageStop exception fixed it and the test passes. The new test is wired
+into Makefile and budgets.tsv.
+
+No continuous fixture was launched. Deployment still needs the owned
+controller, monitor stop/lease shutdown and revision-boundary integration;
+this runner alone does not establish continuous-run readiness.

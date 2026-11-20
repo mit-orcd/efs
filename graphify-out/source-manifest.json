@@ -557,6 +557,7 @@
     "scripts/server_processes.py": 17,
     "scripts/soak.py": 49,
     "scripts/soak/collect_profile.py": 1,
+    "scripts/soak/continuous_coverage.py": 10,
     "scripts/soak/distributed_profile.py": 8,
     "scripts/soak/lease_writer.py": 2,
     "scripts/soak/measure_mtime.py": 3,
@@ -1691,6 +1692,7 @@
     "tests/test_snap_import_host.c": 13,
     "tests/test_snap_import_pump.c": 56,
     "tests/test_soak.py": 1,
+    "tests/test_soak_continuous_coverage.py": 11,
     "tests/test_soak_driver.py": 20,
     "tests/test_soak_lease_writer.py": 2,
     "tests/test_soak_retry_tracker.py": 5,
@@ -1798,7 +1800,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "ab7b884aac1d77fed531edd7b18ecac257483f35bc3382e3d854efded34ad523",
+    "Makefile": "e0fa625bf281b13e5b906c0b88face6d7652a2637562f2ed2af3e3a026d89055",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -2401,6 +2403,7 @@
     "scripts/server_processes.py": "5055d053955bc70aa9cebec6d2de180e6e4068663e22e26933cd3232041263c0",
     "scripts/soak.py": "c768d1d7b10b78267b28912e10cca45a1f58c800a5c6185c144909f0d32b683c",
     "scripts/soak/collect_profile.py": "6997885e57e3490dafc58da9f86876a88329c4eb175e756f93c3e5ad6c6109b5",
+    "scripts/soak/continuous_coverage.py": "73d545f1eb9d0ce70943d159a25f89eba00ff34c990547a275cb2a550fb94ccb",
     "scripts/soak/distributed_profile.py": "e72ef37863d757c4840209aae3dd02d382212b260135304fdd02973bcb04cd56",
     "scripts/soak/lease_writer.py": "0511b61a3b587b0a5b0eabd9dd400689c63ecfe659bc1ae425b0bd1ab5fde10b",
     "scripts/soak/measure_mtime.py": "24f781e117242547a587c1d4c7cc4e4233b89f1c84b5cba1514215a87d060527",
@@ -2658,7 +2661,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "9f762d4c31744bc726ccff3e8da47e652ab6b4a670ba826930ffde26d3762734",
+    "tests/budgets.tsv": "f5d3ce9e0787c6454923a9ee378712aaba538c8542b5da8b2b4a9d2dd918543d",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -3550,6 +3553,7 @@
     "tests/test_snap_import_host.c": "a1fc16b2b700bfc96de4ee0492b3b5045e910ac410136c29fc1de7a1371a32f5",
     "tests/test_snap_import_pump.c": "8be54d481dd6710bb69695ff2caca5e309e058e3bc540438ee0d196afe8fd061",
     "tests/test_soak.py": "78b3663454c1ad3427b8b0a67a78b4051d019ed02ee846ba485968f7cebd0512",
+    "tests/test_soak_continuous_coverage.py": "e8530b91e5b3ba01f9140e48e9e83b6cf31e343c13f1a1c17418a1c6cadc11bc",
     "tests/test_soak_driver.py": "ff5d337734897f5e890847bcf7e997a62bb6ed1361ea339b8faa81d7e38988f4",
     "tests/test_soak_lease_writer.py": "702bb2e7b1ea5917fa8861545ad8932253b7b018e04e080d1aaaffe72ef1ad2d",
     "tests/test_soak_retry_tracker.py": "7c968b500ca45ac9b11412ca27b91080601c8d8078a16445c2b7dc505f4128bf",
@@ -3656,10 +3660,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2377
+    "calls": 2386
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "4d4062bb922923d878c1be2495502d5208d905c8"
+  "source_commit": "ea247f8818d7d8d8e1bb84f6fe3f7d8ede7bb95d"
 }
