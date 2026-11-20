@@ -238,7 +238,7 @@ State: `host_command_capture` (thread-local pointer to the active `struct host_c
 
 Entry points: none public. In file: `host_txn_commit`, `host_txn_batch_submit`, `host_prep` (every multi-shard handler).
 
-Functions: `host_txn_coord` `host_txn_read_coord` `host_parts_add` `host_pver_guard_chain` `host_command_cohort_flush` `host_command_cohort_add` `host_command_cohort_begin` `host_command_cohort_end` `host_txn_fault_barrier` `host_decide_lost_fault` `host_txn_batch_init` `host_txn_batch_drop` `host_txn_batch_submit` `host_txn_batch_close` `host_txn_batch_add` `host_txn_batch_flush` `host_fault_dup_entry` `host_fault_hold_file` `host_txn_commit_ex` `host_txn_commit` `host_prep` `host_prep_async` `host_prep_raw_pack` `host_prep_raw` `host_prep_value` `host_alloc_capture` `host_prep_alloc_value` `host_mkdir_alloc_reserve` `host_prep_ino_delta` `host_prep_dseq_bump` `host_has_opid` `host_prep_opid` `host_prep_lane_stamp` `host_drop_parts` `host_resize_decide` `host_resize_resolve` `host_resize_resolve_x` `host_resize_resolve_at` `host_mtime_prepare` `host_mtime_decide` `host_mtime_resolve`
+Functions: `host_txn_coord` `host_txn_read_coord` `host_parts_add` `host_pver_guard_chain` `host_command_cohort_flush` `host_command_cohort_add` `host_command_cohort_begin` `host_command_cohort_end` `host_txn_fault_barrier` `host_decide_lost_fault` `host_txn_batch_init` `host_txn_batch_drop` `host_txn_batch_submit` `host_txn_batch_close` `host_txn_batch_add` `host_txn_batch_flush` `host_fault_dup_entry` `host_fault_hold_file` `host_txn_commit_ex` `host_txn_commit` `host_prep` `host_prep_async` `host_prep_raw_pack` `host_prep_raw` `host_prep_value` `host_alloc_capture` `host_prep_alloc_value` `host_mkdir_alloc_reserve` `host_prep_ino_delta` `host_prep_dseq_bump` `host_has_opid` `host_prep_opid` `host_prep_lane_stamp` `host_drop_parts` `host_resize_decide` `host_resize_resolve` `host_resize_resolve_at` `host_mtime_prepare` `host_mtime_decide` `host_mtime_resolve`
 
 Logs: `raft-host` lines from `host_decide_lost_fault`, `host_txn_commit`, `host_drop_parts`, `host_resize_decide`
 
@@ -246,13 +246,13 @@ Tests: `tests/test_append_prepare_batch.py` `tests/test_prepare_cohort.py` `test
 
 ## Transaction recovery and finisher
 
-Does: Completes transactions a crash or a lost reply left half-done. The finisher thread (`host_fin_thread`) finishes a coordinator whose DECIDE is in the log; for a guarded truncate or single-entry unlink it also waits (`HOST_FIN_AWAIT`) for the pins' RESOLVE proposals, which the handler proposed in order behind the verdict and did not wait for (`host_resize_resolve_x`), then retires the decision, or finishes it from the decision row when one did not confirm; the GC thread's recovery pass marks, scans and resolves stranded participants (`host_txn_recover_*`) and sweeps live decisions for retirement.
+Does: Completes transactions a crash or a lost reply left half-done. The finisher thread (`host_fin_thread`) finishes a coordinator whose DECIDE is in the log; the GC thread's recovery pass marks, scans and resolves stranded participants (`host_txn_recover_*`) and sweeps live decisions for retirement.
 
 State: the finisher ring under `h->fin_mu` with `fin_cv`; `h->rec_mark[]` under `h->rec_mu` (set by the apply path under `h->mu`, read by the GC thread); `rec_hot_next`/`rec_cold_next` are GC-thread cursors; decision-sweep continuations are GC-thread-only.
 
 Entry points: none public.
 
-Functions: `host_fin_push` `host_fin_await` `host_fin_add` `host_txn_retire` `host_fin_one` `host_fin_thread` `host_rec_mark` `host_rec_mark_all` `txid_ns` `host_leads` `host_txn_recover_one` `host_txn_decision_sweep` `host_txn_recover_pass` `host_recover_thread`
+Functions: `host_fin_add` `host_txn_retire` `host_fin_one` `host_fin_thread` `host_rec_mark` `host_rec_mark_all` `txid_ns` `host_leads` `host_txn_recover_one` `host_txn_decision_sweep` `host_txn_recover_pass` `host_recover_thread`
 
 Logs: `raft-host` lines from `host_fin_one`, `host_txn_recover_one`
 
