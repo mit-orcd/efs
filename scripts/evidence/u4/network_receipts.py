@@ -3,6 +3,7 @@
 Usage: python3 scripts/evidence/u4/network_receipts.py NEW_RAW_DIRECTORY
 The caller must reserve/inventory the host. EFS_U4_BUILD may name the exact
 Linux build; EFS_U4_NETWORK_SOURCE may name this script's committed C driver.
+EFS_U4_SOURCE_COMMIT names the commit when the build tree is a git archive.
 EFS_U4_ABRUPT=1 replaces the clean stop of the three stores by SIGKILL (abrupt loss of every
 replica at once, loopback); the verdict then needs exit -9 for each. No packet-loss, FUSE or
 reply-cut qualification is inferred.
@@ -16,7 +17,7 @@ if len(sys.argv)!=2:raise SystemExit(__doc__)
 out=Path(sys.argv[1]).resolve()
 if out.exists() or out==root or root in out.parents:raise SystemExit('new raw directory outside Git required')
 out.mkdir(parents=True);source=Path(os.environ.get('EFS_U4_NETWORK_SOURCE',Path(__file__).with_suffix('.c')))
-record={'source_commit':subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip(),'driver_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'harness_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'uid':os.getuid(),'transport':'tcp','faults':False,'topology':'three private loopback members, one retained library client','quota_per_member':'1G','proof_loss':'controlled callback after actual network receipt; unseen first submit modeled by callback','restart':'SIGKILL then start of all three replica stores' if os.environ.get('EFS_U4_ABRUPT') else 'clean stop/start of all three replica stores','start_epoch':time.time()}
+record={'source_commit':os.environ.get('EFS_U4_SOURCE_COMMIT') or subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip(),'driver_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'harness_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'uid':os.getuid(),'transport':'tcp','faults':False,'topology':'three private loopback members, one retained library client','quota_per_member':'1G','proof_loss':'controlled callback after actual network receipt; unseen first submit modeled by callback','restart':'SIGKILL then start of all three replica stores' if os.environ.get('EFS_U4_ABRUPT') else 'clean stop/start of all three replica stores','start_epoch':time.time()}
 cmd=['cc','-O2','-g','-std=gnu11','-D_GNU_SOURCE','-I'+str(root/'include'),'-I'+str(root/'src/client'),'-I'+str(root/'src/common'),str(source),str(root/'libefs.a'),'-lpthread','-lm','-ldl','-libverbs','-o',str(out/'driver')];record['compile']=cmd
 with (out/'build.log').open('w') as log:record['build_exit']=subprocess.run(cmd,stdout=log,stderr=subprocess.STDOUT).returncode
 if record['build_exit']:

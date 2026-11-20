@@ -895,20 +895,6 @@ static int rpc_type_mutates(uint8_t type, const void *req, uint32_t req_len)
     }
 }
 
-/* The SETATTR masks the host executes (raft_host setattr): a truncate (SIZE, with MTIME at most), a
- * chmod/chown (MODE, UID, GID) or a utimens (MTIME, ATIME), never two kinds. Any other mask is INVAL. */
-static int rpc_setattr_receipted(uint32_t mask)
-{
-    uint32_t own = mask & (EFS_SETATTR_MODE | EFS_SETATTR_UID | EFS_SETATTR_GID);
-    uint32_t times = mask & (EFS_SETATTR_MTIME | EFS_SETATTR_ATIME);
-
-    if (mask & ~(own | times | EFS_SETATTR_SIZE))
-        return 0;
-    if (mask & EFS_SETATTR_SIZE)
-        return !own && !(mask & EFS_SETATTR_ATIME);
-    return (own != 0) != (times != 0);
-}
-
 /* K106 (a), K114 fix 1: 1 when a silent member's verdict may cut the wait for this reply:
  * a read, or a mutation whose identity makes a second execution harmless: a directory op with
  * its op-id, a truncate (SETATTR with mask SIZE or SIZE|MTIME and its op-id: the truncate receipt), an APPEND with
@@ -924,9 +910,21 @@ static int rpc_reply_wait_cut(uint8_t type, const void *req, uint32_t req_len)
     if (!rpc_type_mutates(type, req, req_len) || rpc_identified(type, req_len))
         return 1;
     switch (type) {
-    case EFS_MSG_INODE_SETATTR:
-        return req && req_len == sizeof(struct efs_msg_inode_setattr) + EFS_OPID_WIRE_LEN &&
-               rpc_setattr_receipted(((const struct efs_msg_inode_setattr *)req)->mask);
+    case EFS_MSG_INODE_SETATTR: {
+        /* The masks the host executes (raft_host setattr): a truncate (SIZE, MTIME at most), a chmod/chown
+         * (MODE, UID, GID) or a utimens (MTIME, ATIME), never two kinds; any other mask is INVAL there. */
+        uint32_t mask, own, times;
+        if (!req || req_len != sizeof(struct efs_msg_inode_setattr) + EFS_OPID_WIRE_LEN)
+            return 0;
+        mask = ((const struct efs_msg_inode_setattr *)req)->mask;
+        own = mask & (EFS_SETATTR_MODE | EFS_SETATTR_UID | EFS_SETATTR_GID);
+        times = mask & (EFS_SETATTR_MTIME | EFS_SETATTR_ATIME);
+        if (mask & ~(own | times | EFS_SETATTR_SIZE))
+            return 0;
+        if (mask & EFS_SETATTR_SIZE)
+            return !own && !(mask & EFS_SETATTR_ATIME);
+        return (own != 0) != (times != 0);
+    }
     case EFS_MSG_INODE_HOLD:
         return req_len == sizeof(struct efs_msg_inode_hold) + EFS_OPID_WIRE_LEN;
     case EFS_MSG_INODE_FLOCK: {
