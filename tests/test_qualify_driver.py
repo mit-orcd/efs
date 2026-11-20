@@ -635,11 +635,16 @@ try:
         commands = SimpleNamespace(commands=[])
         rc, why = Q.Loopback._logged(loop, commands, 'controller-result', lambda: value)
         assert rc == expected and commands.commands[-1]['rc'] == expected, (value, rc)
-    four = matrix['topologies']['fcstor-4x1-tcp']
+    assert 'fcstor-4x1-tcp' not in matrix['topologies'], 'fcstor hosts are withdrawn (Nov 12)'
+    allowed = set(matrix['allowed_hosts']['hosts'])
+    for name, topo in matrix['topologies'].items():
+        hosts = {n['host'] for n in topo.get('cluster', {}).get('nodes', [])}
+        assert all(h.split('_')[0] in allowed for h in hosts), (name, hosts)
+    assert len(matrix['topologies']['orcd-mini-rdma']['cluster']['nodes']) == 4
+    four = matrix['topologies']['bare-metal-4-tcp']
     assert len(Q.distinct_hosts(four['cluster'])) == 4
     assert len({m['host'] for m in four['cluster']['mounts']}) == 2
-    assert four['fixture'] == matrix['topologies']['loopback-5']['fixture']
-    assert four['cluster']['seed'] == '10.1.223.66:19340'
+    assert four['cluster']['seed'] == '10.1.0.204:18960'
     assert not four.get('live_user_cluster')
     assert 'soak' in four['gates'], 'E4 topologies retain the endurance companion in their full plan'
     five = matrix['topologies']['loopback-5']
