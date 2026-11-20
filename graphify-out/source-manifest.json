@@ -422,7 +422,9 @@
     "scripts/evidence/task-gh/k132_verify.sh": 2,
     "scripts/evidence/task-gh/k137_hold.py": 4,
     "scripts/evidence/task-gh/k137_mutants.py": 3,
+    "scripts/evidence/task-gh/k137_order.py": 0,
     "scripts/evidence/task-gh/k137_shared.py": 8,
+    "scripts/evidence/task-gh/k137_shared16.py": 8,
     "scripts/evidence/task-gh/stall_build.sh": 2,
     "scripts/evidence/task-gh/stall_isolate.sh": 2,
     "scripts/evidence/task-gh/stall_run.sh": 3,
@@ -1125,7 +1127,7 @@
     "tests/test_append_queue.c": 3,
     "tests/test_append_receipt.c": 6,
     "tests/test_append_reservation_reply.py": 1,
-    "tests/test_append_reserve_budget.py": 2,
+    "tests/test_append_reserve_budget.py": 3,
     "tests/test_append_sequence.py": 2,
     "tests/test_append_session_admission.py": 1,
     "tests/test_append_session_host.py": 1,
@@ -1763,7 +1765,7 @@
   },
   "extraction_warnings": [
     "warning: 1 file(s) had syntax errors and may be partially extracted: include/efs/protocol.h (error region at line 383, 903 symbol(s) extracted)",
-    "warning: 83 code file(s) yielded no symbols (0.27 MB) \u2014 a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+78 more)"
+    "warning: 84 code file(s) yielded no symbols (0.27 MB) \u2014 a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+79 more)"
   ],
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
@@ -2236,7 +2238,9 @@
     "scripts/evidence/task-gh/k132_verify.sh": "08a7597e11a7d98f8b27211fac2311973fd9ba48307dcc264ef3e0702a4dbc00",
     "scripts/evidence/task-gh/k137_hold.py": "a99dee59131179bc046818b50c1230354b259adcde694e1898dd15803d0bea79",
     "scripts/evidence/task-gh/k137_mutants.py": "566a412f2da3a52b767177a7313e4163176ea4878b7518106ff844d6160a6d0b",
+    "scripts/evidence/task-gh/k137_order.py": "34ba9843e26c52308a053d8647922c55ad1210c4cf3d5821fc0d1445125fc7db",
     "scripts/evidence/task-gh/k137_shared.py": "5bd02590aae1de3e3aa5b6a0efcafc6422ad9863e7241a98a92e4cdc08a42ad9",
+    "scripts/evidence/task-gh/k137_shared16.py": "1bcd95004dc9c7a7b6edfbd34986d6aa2492b264e2c8455e8bde1147ff2c73a7",
     "scripts/evidence/task-gh/stall_build.sh": "fc1f9d9b5a870f5c087f207c1532f024c0c04bd621d4238ce484cbcda3d68d2f",
     "scripts/evidence/task-gh/stall_isolate.sh": "c2fe4cc75cf125b2e10b83fc25e5a589c38d96266d0581ce8ad937c030f3aa2f",
     "scripts/evidence/task-gh/stall_run.sh": "f1cc28952458cd25754dbbee44ceb3194d1400446c4746255f453e2365ebb0d6",
@@ -2392,7 +2396,7 @@
     "src/client/data_commit.c": "6661ce78a4f9ff5d8bfddd9caab95d306b7ea3a68cac79a422f8ecdd75587412",
     "src/client/efs_bench.c": "091fe2008f3b5efbea0d4283baf6f2b0ea51ace9963073533be2814373a31f3e",
     "src/client/efs_fuse/README.md": "d4ac2f89a0bc76665ba62f69b5aa6f24ef996b6479a8555ea6893d9ca59f3bdf",
-    "src/client/efs_fuse/append.c": "aa8cd3c53398b722acbb7fb6982f73a8d7e02b4bd844e387745f102a4be98297",
+    "src/client/efs_fuse/append.c": "9d3978c846e0c72d2505ac94773a6607806404c05168f35b87da63f6fdba1d32",
     "src/client/efs_fuse/append.h": "f5f4ae16b931261d7f9ec7de6691bd487027185345de89c8cf39beee79e6f138",
     "src/client/efs_fuse/find_res.c": "743e3ae0cbe76c8558f379e311b877bf65e509490519df2a5c5f0a9dbbdab96f",
     "src/client/efs_fuse/find_res.h": "12b08e66252834d93ae5be58817a5a311437ea67681a354d4217a856a48160dc",
@@ -2406,7 +2410,7 @@
     "src/client/efs_fuse/main.c": "f88b30955cf61c5df54df1bc245d2cb20d6f26f354096e37fb787591f6644c7c",
     "src/client/efs_fuse/namespace.c": "b21883d85f01070260aa5a163883664cabbce45dad910fe97640deb3a867eccd",
     "src/client/efs_fuse/namespace.h": "e49639cf888480750639e2ccf1f94cac123a81836ff275a617903440e9d600e8",
-    "src/client/efs_fuse/open.c": "ea8ad83b4871c4e42e8142a964dcc5cf5b7d64b625445e4082032c7c6cbd97c6",
+    "src/client/efs_fuse/open.c": "18555fd542ee310497f7b30bbb298e3b1d8ee4ea505d00117f4fe74fa2f81924",
     "src/client/efs_fuse/open.h": "ca79c7635ca092e4ca9c36f44fa9ca4a6da4af9edab08f89db083768fcf09a24",
     "src/client/efs_fuse/plock_init.c": "658837a892bdd85820986713bcb0b7e82c5a1075baec8d431b22b28e1f4ede0c",
     "src/client/efs_fuse/plock_init.h": "daa103bc6bd76b15233edfd7420bb09d95beb4412b0f220b29255913bae05af7",
@@ -2954,7 +2958,7 @@
     "tests/test_append_queue.c": "0ed25bf26f495b06b56d0057cf44a6e9c52d96db77692b1e8a9b2da85047eba6",
     "tests/test_append_receipt.c": "b9e1f3190ec224c8a733d6d93b9643495284a69c8d24189b6d7e24983610494b",
     "tests/test_append_reservation_reply.py": "bb0fc6a79c2fb202bc38aa388e2ddcceccba3aa0d459e431e5ca3e647c1a43ed",
-    "tests/test_append_reserve_budget.py": "5b7ae4ee7fe75b8bec56e5880bcce5dff924ad09b832b1da9665978f4d5a91f0",
+    "tests/test_append_reserve_budget.py": "c114307df74a966521d43ebef383afde960b4c1dea9e7f20c86c4fd8b4fd3f79",
     "tests/test_append_sequence.py": "9cfc1c6b247932ddb5211ca160d8cd34cad8cb5768f87a9ad9bd0cb9b537fa5b",
     "tests/test_append_session_admission.py": "a8a6176d981ac550b3457e3583523cac691abcc6a0fd497f17a5d90b85a1d26c",
     "tests/test_append_session_host.py": "2b50dbf9ee2e189770bb5ff79b9e374347cc35bfa8410b9b7645792c60f3f386",
@@ -3596,10 +3600,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2317
+    "calls": 2326
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "3d66432c8fb6d4bc799829b7e2ac688e99444b7e"
+  "source_commit": "309d19750836bfa7fff7f60e23f7dd1698e35bf4"
 }
