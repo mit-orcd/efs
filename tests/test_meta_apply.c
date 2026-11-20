@@ -6611,14 +6611,71 @@ static void test_gc_last_close_before_resolve(void)
 
 
 static int (*create_batch_original)(void *,const struct efs_kv_item *,uint32_t);
-static int create_batch_fail,create_batch_calls,create_lease_items;
+static int create_batch_fail,create_batch_calls,create_lease_items,create_symlink_items;
 static int create_batch_fault(void *ctx,const struct efs_kv_item *items,uint32_t n)
 {
-    create_batch_calls++;create_lease_items=0;
+    create_batch_calls++;create_lease_items=0;create_symlink_items=0;
+    for(uint32_t i=0;i<n;i++)if(items[i].klen>=3 && items[i].key[2]==EFS_KV_KIND_SYMLINK)create_symlink_items++;
     for(uint32_t i=0;i<n;i++)if(items[i].klen>=3 && items[i].key[2]==EFS_KV_KIND_LEASE)create_lease_items++;
     if(create_batch_fail)return EFS_ERR_IO;
     return create_batch_original(ctx,items,n);
 }
+static void test_atomic_symlink_backend(int durable)
+{
+    char dir[EFS_TEST_PATH];
+    struct efs_kv_lsm_cfg cfg={EFS_KV_LSM_SYNC,0,4,0};
+    if(durable) {
+        efs_test_path(dir,sizeof(dir),"efs-atomic-symlink-XXXXXX");
+        CHECK(efs_test_mkdtemp(dir)!=NULL,"symlink durable directory");
+    }
+    struct efs_kv *kv=durable?efs_kv_lsm_open(dir,&cfg):efs_kv_mem_create();
+    CHECK(kv && efs_meta_apply_init(kv,T0)==EFS_OK,"symlink init");
+    if(!kv)return;
+    struct efs_opid_req q={.id={.client_uuid={91},.session_epoch=1,.seq=1}};
+    uint32_t shard=efs_kv_inode_shard(EFS_ROOT_INO);
+    CHECK(efs_session_establish(kv,shard,q.id.client_uuid,1)==EFS_OK,"symlink session");
+    efs_ino_t out=0,original=0;
+    struct efs_meta_dentry dent;struct efs_meta_row row;struct efs_opid_reply reply;
+    const uint8_t target[]="../target";uint8_t got[EFS_META_SYMLINK_MAX];uint32_t n;
+    const struct efs_kv_ops *ops=kv->ops;struct efs_kv_ops fault=*ops;
+    create_batch_original=ops->batch;fault.batch=create_batch_fault;
+    create_batch_calls=0;create_batch_fail=1;kv->ops=&fault;
+    CHECK(efs_meta_apply_create_symlink(kv,&g_at,1,"atomic-link",target,sizeof(target)-1,&q,0,-1,NULL,&out)==EFS_ERR_IO,"symlink failed atomic batch");
+    kv->ops=ops;create_batch_fail=0;
+    CHECK(!out && create_batch_calls==1 && create_symlink_items==1,"target in one refused batch, no returned inode");
+    CHECK(efs_meta_apply_lookup(kv,1,"atomic-link",&dent)==EFS_ERR_NOT_FOUND,"failed batch exposes no name");
+    CHECK(efs_meta_apply_opid_probe(kv,shard,&q.id,&reply)==0,"failed batch has no success receipt");
+    CHECK(efs_meta_apply_create_symlink(kv,&g_at,1,"atomic-link",target,sizeof(target)-1,&q,0,-1,NULL,&out)==EFS_OK && out,"atomic symlink create");
+    original=out;
+    if(durable) {efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(dir,&cfg);CHECK(kv!=NULL,"symlink reopen");if(!kv)return;}
+    CHECK(efs_meta_apply_lookup(kv,1,"atomic-link",&dent)==EFS_OK && dent.ino==original,"name and inode durable");
+    CHECK(efs_meta_apply_get_inode(kv,original,&row)==EFS_OK && S_ISLNK(row.mode) && row.base_size==sizeof(target)-1,"target size atomic");
+    n=sizeof(got);CHECK(efs_meta_apply_readlink(kv,original,got,&n)==EFS_OK && n==sizeof(target)-1 && !memcmp(got,target,n),"target durable");
+    uint8_t target_key[EFS_KV_KEY_MAX];uint32_t target_kl=0;
+    CHECK(efs_kv_key_symlink(shard,original,row.generation,target_key,&target_kl)==EFS_OK,"target key");
+    CHECK(efs_kv_put(kv,target_key,target_kl,"xx",2)==EFS_OK,"corrupt target fixture");
+    n=sizeof(got);CHECK(efs_meta_apply_readlink(kv,original,got,&n)==EFS_ERR_PROTO,"malformed target fails closed");
+    CHECK(efs_kv_put(kv,target_key,target_kl,target,sizeof(target)-1)==EFS_OK,"restore target fixture");
+    n=1;CHECK(efs_meta_apply_readlink(kv,original,got,&n)==EFS_ERR_OVERFLOW && n==sizeof(target)-1,"bounded target read");
+    out=0;
+    CHECK(efs_meta_apply_create_symlink(kv,&g_at,1,"atomic-link",(const uint8_t*)"changed",7,&q,0,-1,NULL,&out)==EFS_OK && out==original,"lost reply returns prior inode");
+    n=sizeof(got);CHECK(efs_meta_apply_readlink(kv,original,got,&n)==EFS_OK && !memcmp(got,target,n),"replay never changes target");
+    q.id.seq=2;q.ack=1;out=0;
+    CHECK(efs_meta_apply_create_symlink(kv,&g_at,1,"atomic-link",target,sizeof(target)-1,&q,0,-1,NULL,&out)==EFS_ERR_EXIST,"distinct create sees existing");
+    CHECK(efs_meta_apply_unlink(kv,1,"atomic-link",T0+1)==EFS_OK,"remove private name");
+    CHECK(efs_meta_apply_create_symlink(kv,&g_at,1,"atomic-link",target,sizeof(target)-1,&q,0,-1,NULL,&out)==EFS_ERR_EXIST,"negative replay cannot recreate");
+    CHECK(efs_meta_apply_lookup(kv,1,"atomic-link",&dent)==EFS_ERR_NOT_FOUND,"negative replay keeps absent");
+    CHECK(efs_meta_apply_create_symlink(kv,&g_at,1,"invalid",target,0,&q,0,-1,NULL,&out)==EFS_ERR_INVAL,"empty target refused");
+    CHECK(efs_meta_apply_create_symlink(kv,&g_at,1,"invalid",(const uint8_t*)"a\0b",3,&q,0,-1,NULL,&out)==EFS_ERR_INVAL,"embedded nul refused");
+    CHECK(efs_meta_apply_create_symlink(kv,&g_at,1,"invalid",target,EFS_META_SYMLINK_MAX+1,&q,0,-1,NULL,&out)==EFS_ERR_INVAL,"oversize before target read");
+    if(durable)efs_kv_lsm_close(kv);else efs_kv_mem_free(kv);
+}
+static void test_atomic_symlink(void)
+{
+    test_atomic_symlink_backend(0);
+    test_atomic_symlink_backend(1);
+}
+
 static int test_create_lease_apply(int pending, struct efs_kv *kv,
                                     const struct efs_opid_req *q,
                                     const uint8_t *uuid, efs_ino_t *out)
@@ -8782,6 +8839,7 @@ int main(int argc, char **argv)
     RUN(test_orphan_unlink);
     RUN(test_create_initial_lease_atomic);
     RUN(test_stored_decode_owner);
+    RUN(test_atomic_symlink);
     RUN(test_create_lookup_unlink);
     RUN(test_k136_create_captured_parent);
     RUN(test_xattr);

@@ -600,3 +600,34 @@ Harness regression `python3 tests/test_soak_symlink_probe.py`: **PASS 3 tests**
 (expired lease, missing hook, known-failure classification/cleanup); test
 catalog **PASS**. This finding requires an atomic publication/recovery design,
 not merely errno changes or blind unlink on failure.
+
+
+### Atomic symlink metadata foundation (staged, not production-wired)
+
+Base `d73180d8c`; added an unused-by-production metadata API which puts
+immutable symlink target bytes and inode target length into the existing
+CREATE atomic batch, alongside dentry, allocation, parent/lane updates and
+operation replay receipt. A FileID-keyed target uses new kind 58, key
+`shard:2/kind:1/ino:8/generation:8`, value the 1–4095 non-NUL target bytes.
+The new read helper validates inode type/length, FileID and target size,
+fails closed on absent/corrupt target, and reports required buffer size.
+Existing CREATE entry points pass no target and retain their behavior.
+
+`make -j2 tests/test_meta_apply` followed by
+`./tests/test_meta_apply test_atomic_symlink test_create_lookup_unlink test_create_negative_replay test_create_log_at_matches`
+**PASS** on Linux efs1. The new test runs memory and synchronous-LSM backends,
+injects whole-batch failure (asserting the target is in that same batch),
+checks no visible name or success receipt after failure, closes/reopens LSM
+after successful create, and checks target length/content, undersized read,
+corruption refusal, successful replay without target mutation, stable EEXIST
+replay after external unlink, and empty/NUL/oversized target rejection.
+Temporary stores use test_tmpdir cleanup and were removed on successful exit.
+Local syntax compilation also **PASS**. The Linux investigation tree is a
+candidate overlay labelled `d73180d8c-symlink-storage`, not a deployment build.
+
+**OPEN / NOT DEPLOYABLE:** production RPC and log framing, server proposal
+validation, FUSE symlink/readlink integration, target reclamation, snapshot
+validation and format gates, plus crash/replay/negative live controls remain.
+The prior chunk-based symlink path is still active; no live defect is marked
+fixed. Format changes will require a fresh matching cluster, with no migration
+or mixed-version fallback. Preserve attempt 08 as the failure acceptance test.

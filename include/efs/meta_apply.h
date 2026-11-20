@@ -645,6 +645,17 @@ int efs_meta_apply_create_refusal(struct efs_kv *,uint32_t shard,const struct ef
 int efs_meta_apply_create_expiring(struct efs_kv *,const struct efs_meta_attrs *,
                                      efs_ino_t parent,uint32_t mode,
                                      const char *name,efs_ino_t *out);
+/* Staged atomic symlink storage API. Wire/log/readlink/reap integration is
+ * required before production use; target is never a separately published body. */
+#define EFS_META_SYMLINK_MAX 4095u
+struct efs_meta_create_parent;
+int efs_meta_apply_create_symlink(struct efs_kv *, const struct efs_meta_attrs *,
+    efs_ino_t parent, const char *name, const uint8_t *target, uint32_t target_len,
+    const struct efs_opid_req *, efs_ino_t ino, int layout,
+    const struct efs_meta_create_parent *, efs_ino_t *out);
+int efs_meta_apply_readlink(struct efs_kv *, efs_ino_t ino,
+                            uint8_t *target, uint32_t *length);
+
 int efs_meta_apply_create_file(struct efs_kv *kv, const struct efs_meta_attrs *at,
                                efs_ino_t parent, uint32_t mode,
                                const char *name, efs_ino_t *out);
