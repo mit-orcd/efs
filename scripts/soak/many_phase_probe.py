@@ -21,12 +21,27 @@ EVENTS = {'create-write-close', 'list-created', 'unlink', 'list-empty', 'case-co
 
 class Summary:
     def __init__(self):
-        self.phases = []; self.invalid = 0; self.dropped = 0
+        self.phases = []; self.invalid = 0; self.dropped = 0; self.operations = {}
 
     def add(self, data):
         try:
             if len(data) > 512: raise ValueError('oversize')
-            fields = dict(word.split('=', 1) for word in data.decode('ascii').split())
+            words = data.decode('ascii').split()
+            if words and words[0] == 'manyop':
+                fields = dict(word.split('=', 1) for word in words[1:])
+                op = fields['op']
+                row = {key: int(fields[key]) for key in ('count', 'errors', 'total_ns', 'max_ns')}
+                if (op not in ('open', 'write', '__exit__') or
+                        not 1 <= row['count'] <= 300 or
+                        not 0 <= row['errors'] <= row['count'] or
+                        not 0 <= row['max_ns'] <= row['total_ns'] <= 120 * 10**9):
+                    raise ValueError('operation bounds')
+                previous = self.operations.get(op)
+                if previous and any(row[key] < previous[key] for key in row):
+                    raise ValueError('nonmonotonic aggregate')
+                self.operations[op] = row
+                return
+            fields = dict(word.split('=', 1) for word in words)
             if fields['test'] not in CASES or fields['event'] not in EVENTS:
                 raise ValueError('case or phase')
             row = dict(event=fields['event'], mono_ns=int(fields['mono_ns']))
@@ -36,7 +51,7 @@ class Summary:
             self.invalid += 1
 
     def result(self):
-        return dict(phases=self.phases, invalid_datagrams=self.invalid,
+        return dict(phases=self.phases, operations=self.operations, invalid_datagrams=self.invalid,
                     dropped_phases=self.dropped,
                     interpretation='Nonblocking markers may be lost; last marker is a lower bound on progress, not proof of a stuck syscall.')
 
@@ -57,7 +72,10 @@ def cleanup_process_group(proc):
 
 
 def run(root, start_at=None):
-    root=Path(root).resolve(); out=root/'diag-many.json'; tsv=root/'diag-many.tsv'; address=root/'diag-many.sock'
+    root=Path(root).resolve()
+    observer = root/'many-observer/sitecustomize.py'
+    label = 'diag-many-native' if observer.exists() else 'diag-many'
+    out=root/(label+'.json'); tsv=root/(label+'.tsv'); address=root/(label+'.sock')
     if out.exists() or tsv.exists() or address.exists():raise ValueError('existing diagnostic; inspect instead of rerunning')
     if start_at is not None:
         if start_at-time.time()>60:raise ValueError('diagnostic start too far away')
@@ -67,13 +85,16 @@ def run(root, start_at=None):
     manifest=json.loads((root/'run.json').read_text())
     if manifest['remote_root']!=str(root):raise ValueError('foreign fixture')
     suite=root/'many-observer/posix_suite.py'; digest=hashlib.sha256(suite.read_bytes()).hexdigest()
-    with (root/'diag-many-attempt.json').open('x') as f:
-        json.dump(dict(source=manifest['source'],suite_sha256=digest,time=time.time()),f)
+    observer_digest = hashlib.sha256(observer.read_bytes()).hexdigest() if observer.exists() else None
+    with (root/(label+'-attempt.json')).open('x') as f:
+        json.dump(dict(source=manifest['source'],suite_sha256=digest,observer_sha256=observer_digest,time=time.time()),f)
     summary=Summary(); proc=None; timed_out=False
     with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as receiver:
         receiver.bind(str(address));receiver.settimeout(.1)
         try:
             env=dict(os.environ,EFS_POSIX_PHASE_SOCKET=str(address),EFS_POSIX_PHASE_CLIENT='qualification-diag')
+            if observer_digest:
+                env['PYTHONPATH'] = str(observer.parent)
             cmd=[sys.executable,str(suite),str(root/'mount-b'),'--filter','dir_many_files','--jobs','1','--results',str(tsv)]
             proc=subprocess.Popen(cmd,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
             deadline=time.monotonic()+90
@@ -86,7 +107,7 @@ def run(root, start_at=None):
         finally:
             try: cleanup_process_group(proc)
             finally: address.unlink(missing_ok=True)
-    result=dict(source=manifest['source'],suite_sha256=digest,diagnostic=True,
+    result=dict(source=manifest['source'],suite_sha256=digest,observer_sha256=observer_digest,diagnostic=True,
                 outer_timeout=timed_out,exit=None if proc is None else proc.returncode,summary=summary.result())
     try:
         result['cases']=parse_results(tsv)

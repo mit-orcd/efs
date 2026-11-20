@@ -13,6 +13,53 @@ from mkdir_profile import summarize
 
 
 class PhaseTest(unittest.TestCase):
+    def test_many_native_profiler_preserves_actual_case(self):
+        import importlib.util, os
+        root = Path(__file__).resolve().parents[1]
+        spec = importlib.util.spec_from_file_location('native_many_suite', root/'tests/posix/posix_suite.py')
+        suite = importlib.util.module_from_spec(spec); spec.loader.exec_module(suite)
+        with patch.dict(os.environ, {}, clear=True):
+            observer = runpy.run_path(str(root/'scripts/soak/many_steps_sitecustomize.py'))
+        profile = observer['_profile']
+        emitted = []
+        profile.__globals__['_emit'] = lambda op, row: emitted.append((op, dict(row)))
+        previous = sys.getprofile()
+        original_open, original_write = open, suite.wr
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                sys.setprofile(profile)
+                suite.dir_many_files(tmp)
+                sys.setprofile(previous)
+                self.assertEqual(list(Path(tmp).iterdir()), [])
+            self.assertIs(open, original_open)
+            self.assertIs(suite.wr, original_write)
+            self.assertEqual(len(emitted), 36)
+            for op in ('open', 'write', '__exit__'):
+                rows = [row for key, row in emitted if key == op]
+                self.assertEqual([row['count'] for row in rows], list(range(25, 301, 25)))
+                self.assertEqual(rows[-1]['errors'], 0)
+                self.assertGreater(rows[-1]['total_ns'], 0)
+            with tempfile.TemporaryDirectory() as tmp:
+                sys.setprofile(profile)
+                with self.assertRaises(FileNotFoundError):
+                    suite.dir_many_files(str(Path(tmp)/'missing'))
+                sys.setprofile(previous)
+            self.assertEqual(observer['_stats']['open']['errors'], 1)
+        finally:
+            sys.setprofile(previous)
+
+    def test_many_cumulative_native_summary_rejects_unbounded_input(self):
+        summary = ManySummary()
+        for count in (25, 50, 75):
+            summary.add(('manyop op=open count=%d errors=0 total_ns=%d max_ns=10' % (count, count)).encode())
+        self.assertEqual(summary.operations['open']['count'], 75)
+        for data in (b'manyop op=other count=1 errors=0 total_ns=1 max_ns=1',
+                     b'manyop op=open count=301 errors=0 total_ns=301 max_ns=10',
+                     b'manyop op=open count=25 errors=0 total_ns=25 max_ns=10'):
+            summary.add(data)
+        self.assertEqual(summary.invalid, 3)
+        self.assertEqual(len(summary.operations), 1)
+
     def test_many_cleanup_signals_exited_leader_group(self):
         proc = Mock(pid=123)
         proc.poll.return_value = 0
