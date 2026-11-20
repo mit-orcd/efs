@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `f105de549337fe84012f1234460481dc491303e5`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 21,593 nodes, 90,922 directed typed edges, 785 communities.
+Source base: `0be0d04da71f7e6796b8287759910f8ad303143c`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 21,602 nodes, 90,945 directed typed edges, 772 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -20,23 +20,23 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 - `affects`: 8
 - `answered_by`: 16
-- `calls`: 30739
+- `calls`: 30742
 - `case_of`: 122
-- `contains`: 31616
+- `contains`: 31624
 - `contract`: 48
 - `defines`: 2151
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 186
 - `implemented_by`: 144
-- `imports`: 9816
-- `imports_from`: 1289
-- `indirect_call`: 871
+- `imports`: 9819
+- `imports_from`: 1292
+- `indirect_call`: 872
 - `inherits`: 20
 - `invokes`: 2
 - `mentions_symbol`: 5813
-- `method`: 861
-- `rationale_for`: 1716
+- `method`: 865
+- `rationale_for`: 1717
 - `references`: 2341
 - `references_path`: 1522
 - `regression_for`: 8
@@ -51,7 +51,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Limits
 
 Health warning: 34 self-call edges retained. These can be recursion or ambiguous callback resolution; inspect source before interpreting them.
-Unresolved edges omitted: {'calls': 2447}. These are extraction gaps, not absent dependencies.
+Unresolved edges omitted: {'calls': 2448}. These are extraction gaps, not absent dependencies.
 Literal mentions and reviewed exercises links are not calls or runtime coverage. AST edges retain their confidence labels.
 Component nodes come from the source layout and scripts/tests_for.py's answer over the test catalogue (tests/budgets.tsv): tested_by is a catalogue route, not measured coverage; a route inherited from the parent tag is INFERRED with evidence_method inherited:<parent>.
 No automatic lock ownership, shared-state access, persistence-order, happens-before, or exhaustive build-variant analysis.

@@ -56,9 +56,12 @@ class Summary:
                     dropped_phases=self.dropped,interpretation='nonblocking datagrams may be lost; enters minus completions is not proof of an outstanding syscall')
 
 
-def run(root):
+def run(root, start_at=None):
     root=Path(root).resolve(); out=root/'diag-deep.json'; tsv=root/'diag-deep.tsv'; address=root/'diag-deep.sock'
     if out.exists() or tsv.exists() or address.exists():raise ValueError('existing diagnostic; inspect instead of rerunning')
+    if start_at is not None:
+        if start_at-time.time()>60:raise ValueError('diagnostic start too far away')
+        while time.time()<start_at:time.sleep(max(0,min(.2,start_at-time.time())))
     lease=json.loads((root/'lease.json').read_text())
     if lease['allow_write'] is not True or lease['valid_until']<=time.time():raise ValueError('lease denies diagnostic')
     manifest=json.loads((root/'run.json').read_text())
@@ -98,4 +101,4 @@ def run(root):
 
 
 if __name__=='__main__':
-    print(json.dumps(run(sys.argv[1])))
+    print(json.dumps(run(sys.argv[1],float(sys.argv[2]) if len(sys.argv)>2 else None)))

@@ -1371,3 +1371,33 @@ phase receipts remain at the qualification local/remote roots. No permanent run 
 active. Scoped diagnostics were sent to the tracked fix chat; product cause/fix
 remains OPEN. Next attribution requires a fresh identity and bounded namespace/
 client timing, never restarting or reusing this closed fixture.
+
+
+## Loaded namespace/callback diagnostic harness (2026-11-20)
+
+**Unit PASS8/8; live run NOTRUN.** Parent0be0d04da plus this commit extends the
+existing finite prepare/controller with `probe:deep-phase`, optional checked
+port19434, and separately recorded harness source. Production source/binary hashes
+remain those in build.json; the POSIX suite is read from that exact git revision.
+This mode retains eight workers for the complete120-second window, three nodes,
+four mounts, 2GiB quotas and existing guards/memory limits. The original deep-case
+filter starts20seconds into load, still with15s case deadlines and75s outer
+observer protection. No optional second rerun is implemented. Existing symlink
+probe behavior and default19433 are retained.
+
+Nodes enable EFS_READ_PROF; clients enable EFS_RPC_PROF/EFS_DEEP_PATH_PROF.
+The collector aggregates sampled namespace total/session/prep/wait/commit by
+explicit shard tuple, and callback elapsed/reply by operation only for phase
+worker-entry PIDs. It does not infer group placement, assign all namespace samples
+to the test, or identify allocator latency from residual time. At most64 groups
+are retained with overflow counts; no individual callback/namespace lines copied.
+The existing bounded raw logs are removed on verified closure. Private observer
+copies and staged binaries must also be removed after independent closure checks.
+
+`python3 tests/test_soak_deep_phase.py` PASS8/8 covers actual collector execution,
+selected-caller filtering, cardinality, malformed events, denied leases, diagnostic
+flags/memory limit and invalid port refusal. Existing symlink probe tests:
+Mac16PASS/1APFS-limitSKIP. Catalog PASS. Reproduce using a fresh unused validation
+identity and exact normal build receipt with probe deep-phase/port19434, then
+prepare_distributed_profile.py and distributed_profile.py as recorded above.
+No live fixture or product change is included in this harness checkpoint.

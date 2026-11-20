@@ -3,8 +3,12 @@ from pathlib import Path
 import tempfile
 import json
 import unittest
+import runpy
+import io
+from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts/soak'))
 from deep_phase_probe import Summary,run
+from mkdir_profile import summarize
 
 
 class PhaseTest(unittest.TestCase):
@@ -36,6 +40,46 @@ class PhaseTest(unittest.TestCase):
             r=Path(tmp);(r/'lease.json').write_text(json.dumps(dict(allow_write=False,valid_until=0)))
             with self.assertRaises(ValueError):run(r)
             self.assertFalse((r/'diag-deep-attempt.json').exists())
+
+    def test_sampled_namespace_and_selected_callback(self):
+        lines=['namespace-prof: mkdir rc=0 psh=1 csh=2 dsh=1 total_us=100 session_us=10 prep_us=20 wait_us=30 commit_us=5',
+               'PATH-PROF op=MKDIR pid=12 elapsed_ns=500 reply_ns=20 rc=0',
+               'PATH-PROF op=MKDIR pid=99 elapsed_ns=900 reply_ns=40 rc=0',
+               'namespace-prof: mkdir broken']
+        result=summarize(lines,{12})
+        self.assertEqual(result['invalid'],1)
+        self.assertEqual(result['groups']['callback/mkdir']['totals']['elapsed_ns'],500)
+        self.assertEqual(result['groups']['namespace/shards=1,2,1']['totals']['total_us'],100)
+
+    def test_namespace_cardinality_is_bounded(self):
+        result=summarize([f'namespace-prof: mkdir rc=0 psh={i} csh=1 dsh=1 total_us=1 session_us=0 prep_us=0 wait_us=0 commit_us=0' for i in range(100)])
+        self.assertEqual(len(result['groups']),64);self.assertEqual(result['overflow'],36)
+
+    def test_remote_profile_collector_includes_mkdir_summary(self):
+        script=Path(__file__).resolve().parents[1]/'scripts/soak/collect_profile.py'
+        with patch.object(sys,'argv',[str(script),'/data1/efs/evidence/test']),patch('sys.stdout',io.StringIO()):
+            ns=runpy.run_path(str(script),run_name='test_collector')
+        with tempfile.TemporaryDirectory() as tmp:
+            r=Path(tmp);(r/'node.log').write_text('namespace-prof: mkdir rc=0 psh=1 csh=1 dsh=1 total_us=100 session_us=10 prep_us=20 wait_us=30 commit_us=5\n')
+            output=io.StringIO()
+            with patch('sys.stdout',output):exec(ns['script'],dict(ROOT=str(r),summarize=summarize))
+            data=json.loads(output.getvalue())
+            self.assertEqual(data['logs']['node']['mkdir_profile']['groups']['namespace/shards=1,1,1']['samples'],1)
+
+    def test_deep_controller_diagnostic_flags_and_port(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r=Path(tmp);m=dict(identity='mac-validation-deep-test',remote_root='/data1/efs/evidence/mac-validation-deep-test',hosts=['efs1','efs2','efs3'],probe='deep-phase',port=19434)
+            (r/'prepared.json').write_text(json.dumps(m))
+            script=Path(__file__).resolve().parents[1]/'scripts/soak/distributed_profile.py'
+            with patch.object(sys,'argv',[str(script),str(r)]):ns=runpy.run_path(str(script),run_name='test_controller')
+            self.assertEqual(ns['PORT'],19434)
+            commands=[];ns['unit'].__globals__['ssh']=lambda h,c:commands.append(c)
+            ns['unit']('efs1','node',['efsd'],'512M')
+            ns['unit']('efs1','client-a',['efs-fuse'],'250M')
+            self.assertIn('EFS_READ_PROF=1',commands[0]);self.assertNotIn('EFS_DEEP_PATH_PROF',commands[0])
+            self.assertIn('EFS_DEEP_PATH_PROF=1',commands[1]);self.assertIn('MemoryMax=250M',commands[1])
+            m['port']=19435;(r/'prepared.json').write_text(json.dumps(m))
+            with patch.object(sys,'argv',[str(script),str(r)]),self.assertRaises(AssertionError):runpy.run_path(str(script),run_name='test_controller')
 
 
 if __name__=='__main__':unittest.main()
