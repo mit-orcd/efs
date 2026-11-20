@@ -260,3 +260,23 @@ fuse9b6649fa648de59fce70527288872a62ffaf06160842f1010f8da87b5526932d.
 Qualification06 is staged separately with denied leases; not deployed at this
 report. Original75-second acceptance remains OPEN/NOTRUN on this revision.
 The build is temporarily retained for deployment; no raw payload committed.
+
+## Qualification06 acceptance recurrence
+
+Normal a6071ad352df9402a3f64c509349d0e4f122b147 still FAILS the unchanged
+300-file/75-second gate. Five-minute checkpoint partial149PASS3FAIL1SKIP/153;
+other failures names_crazy_dirs15s and concurrent_creates_same_dir15s.
+634/634 background transactions PASS/cleaned; guards healthy. No concurrent
+build in this run. Full coverage is still incomplete at this report.
+
+Existing bounded slow REPORT logs:135 single-record samples,zero errors;
+total34,258,548us,admit69,863,pack_push3,323,submit4,207,906,sync755,
+wait6,127,385,units9,resolve23,849,307. Efs2/3 no retained single samples.
+These threshold-selected aggregates are not case-correlated and cannot be
+compared as whole-case fractions against run04. In this sample, resolve
+accounts for most accumulated time; causality needs source/phase investigation.
+The source-level hold regression is a scoped improvement, not timeout closure.
+
+Compact receipts: /Users/mike/Documents/Codex/efs-soak-continuous-qual-live-20261120-06/
+analysis-0005.json and report-profile.json. Existing many-file fix chat resumed;
+active run continues deleting/reusing under unchanged guards.
