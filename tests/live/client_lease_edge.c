@@ -22,18 +22,17 @@ int main(int argc,char **argv)
  int opening=!strcmp(argv[4],"open"),replay=!strcmp(argv[4],"replay"),revoked=!strcmp(argv[4],"revoked");
  assert(opening || replay || revoked || !strcmp(argv[4],"close"));
  if(revoked) {
-  /* Complete the barrier with the operator CLI, then the mount's HOLD and
-   * FLOCK are refused FENCED and nothing is resent under epoch 1. */
+  /* Complete the barrier with the operator CLI, then the mount's FLOCK
+   * is refused FENCED and nothing is resent under epoch 1. */
   assert(argc==6);char address[64];snprintf(address,sizeof(address),"127.0.0.1:%u",port);
   pid_t child=fork();assert(child>=0);
   if(!child){execl(argv[5],argv[5],"raft-session",address,"fence",argv[3],(char *)NULL);_exit(127);}
   int status;assert(waitpid(child,&status,0)==child && WIFEXITED(status) && !WEXITSTATUS(status));
   uint64_t owner=0;for(unsigned i=0;i<8;i++)owner=owner<<8|q.id.client_uuid[i];
   assert(owner && !memcmp(q.id.client_uuid+8,(uint8_t[8]){0},8));
-  assert(efs_client_rpc_hold(1,ino,1,owner)==EFS_ERR_FENCED);
   assert(efs_client_rpc_flock(1,ino,EFS_FLOCK_EX,owner)==EFS_ERR_FENCED);
   assert(efs_client_session_fenced());
-  puts("actual full-UUID HOLD/FLOCK after durable revocation rejected FENCED, mount latched PASS");return 0;
+  puts("actual full-UUID FLOCK after durable revocation rejected FENCED, mount latched PASS");return 0;
  }
  assert(efs_client_session_start()==EFS_OK);
  q.id.seq=opening?1:2;q.ack=opening?0:1;unsigned flags=opening?EFS_LEASE_EDGE_OPEN:EFS_LEASE_EDGE_CLOSE;

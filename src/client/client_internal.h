@@ -465,8 +465,6 @@ int efs_client_rpc_append_probe(efs_export_id_t export_id, efs_ino_t ino,
 int efs_client_rpc_append_reserve(efs_export_id_t export_id, efs_ino_t ino,
                                   uint64_t len, const struct efs_opid_req *q,
                                   uint64_t *new_size_out, uint64_t *start_out);
-int efs_client_rpc_hold(efs_export_id_t export_id, efs_ino_t ino, int open,
-                        uint64_t owner);
 int efs_client_rpc_flock(efs_export_id_t export_id, efs_ino_t ino, uint32_t op,
                          uint64_t owner);
 /* Byte-range fcntl (EFS_FLOCK_FCNTL). start/end are half-open. reply_out

@@ -2924,6 +2924,43 @@ static void test_k136_retired_parent(void)
     efs_kv_mem_free(kv);efs_kv_mem_free(snapshot);
 }
 
+/* N2: a HASHED directory removed on the single-group log path leaves retired
+ * lanes keyed (ino, generation 1). Reusing that inode would refuse every
+ * stamp of the new directory for good, so the allocator must skip it. */
+static void test_k136_alloc_skips_removed_hashed(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create();
+    struct efs_meta_row dir,root;
+    uint8_t k[EFS_KV_KEY_MAX],v[8];uint32_t kl=0;efs_ino_t peek=0;
+    CHECK(kv && !efs_meta_apply_init(kv,T0),"reuse init");
+    plant_dir(kv,EFS_ROOT_INO,"gone",3,S_IFDIR|0755);
+    CHECK(!efs_meta_apply_get_inode(kv,3,&dir),"reuse directory");
+    dir.layout=EFS_META_LAYOUT_HASHED;dir.used_shards=1ull<<5;put_row(kv,&dir);
+    CHECK(!efs_meta_apply_get_inode(kv,EFS_ROOT_INO,&root),"reuse root");
+    root.nlink+=2;put_row(kv,&root);
+    CHECK(!efs_meta_apply_rmdir_op(kv,EFS_ROOT_INO,"gone",T0,NULL),"log-path rmdir of hashed directory");
+    CHECK(!efs_kv_key_alloc(efs_kv_inode_shard(3),k,&kl),"reuse alloc key");
+    wr64_test(v,3);CHECK(!efs_kv_put(kv,k,kl,v,8),"rewind watermark");
+    CHECK(!efs_meta_apply_peek_alloc(kv,efs_kv_inode_shard(3),&peek) && peek && peek!=3,
+          "allocator skips an inode with retired lanes");
+    efs_kv_mem_free(kv);
+}
+
+/* A close obligation names a client edge or revocation identity: nonzero
+ * generation, session epoch and sequence; no internal log-index domain. */
+static void test_k136_close_identity(void)
+{
+    uint8_t id[EFS_CLOSE_STEP_VALUE]={0};
+    id[7]=7;id[27]=1;id[35]=41;
+    CHECK(efs_close_step_identity_valid(id),"client edge identity valid");
+    id[27]=0;
+    CHECK(!efs_close_step_identity_valid(id),"zero epoch with zero uuid is not an identity");
+    id[27]=1;id[35]=0;
+    CHECK(!efs_close_step_identity_valid(id),"zero sequence is not an identity");
+    id[35]=41;id[7]=0;
+    CHECK(!efs_close_step_identity_valid(id),"zero generation is not an identity");
+}
+
 static void test_k136_rmdir_group(void)
 {
     struct efs_kv *a=efs_kv_mem_create(), *b=efs_kv_mem_create();
@@ -8826,6 +8863,8 @@ int main(int argc, char **argv)
     RUN(test_rmdir_hashed);
     RUN(test_k136_rmdir_group);
     RUN(test_k136_retired_parent);
+    RUN(test_k136_alloc_skips_removed_hashed);
+    RUN(test_k136_close_identity);
     RUN(test_link_hashed);
     RUN(test_link_splitting);
     RUN(test_rename_splitting);

@@ -1356,12 +1356,6 @@ check_sess_ident() {
     out=$(g0_mgmt raft-session establish "$SESS_UUID" "$ish" 1)
     say "$tag sess-ident establish inode-shard: $out"
     echo "$out" | grep -q 'status=0' || bad "$tag sess-ident establish not OK"
-    out=$(g0_mgmt raft-hold "$ino" open 1 "$SESS_UUID" 1)
-    say "$tag sess-ident hold open: $out"
-    echo "$out" | grep -q 'status=0' || bad "$tag sess-ident hold open not OK"
-    out=$(g0_mgmt raft-hold "$ino" open 1 "$SESS_UUID" 2)
-    say "$tag sess-ident hold wrong-epoch: $out"
-    echo "$out" | grep -q 'status=15' || bad "$tag sess-ident hold wrong-epoch not UNREGISTERED"
     out=$(g0_mgmt raft-flock "$ino" ex 1 "$SESS_UUID" 1)
     say "$tag sess-ident flock ex: $out"
     echo "$out" | grep -q 'status=0' || bad "$tag sess-ident flock ex not OK"
@@ -1371,9 +1365,6 @@ check_sess_ident() {
     out=$(g0_mgmt raft-flock "$ino" un 1 "$SESS_UUID" 1)
     say "$tag sess-ident flock un: $out"
     echo "$out" | grep -q 'status=0' || bad "$tag sess-ident flock un not OK"
-    out=$(g0_mgmt raft-hold "$ino" close 1 "$SESS_UUID" 1)
-    say "$tag sess-ident hold close: $out"
-    echo "$out" | grep -q 'status=0' || bad "$tag sess-ident hold close not OK"
     out=$(g0_mgmt raft-unlink 1 raft-smoke-u)
     say "$tag sess-ident unlink: $out"
     echo "$out" | grep -q 'status=0' || bad "$tag sess-ident unlink not OK"
@@ -1493,25 +1484,15 @@ check_hold() {
     echo "$out" | grep -q 'status=0' || bad "$tag hold-prep create not OK"
     HOLD_INO=$(echo "$out" | awk '{for(i=1;i<=NF;i++) if($i ~ /^ino=/) {split($i,a,"="); print a[2]}}')
     [ -n "$HOLD_INO" ] && [ "$HOLD_INO" != "0" ] || { bad "$tag hold-prep ino"; return; }
-    out=$(g0_mgmt raft-hold "$HOLD_INO" open)
-    say "$tag hold open: $out"
-    echo "$out" | grep -q 'status=0' || bad "$tag hold open not OK"
     out=$(g0_mgmt raft-unlink 1 "$HOLD_NAME")
     say "$tag hold unlink: $out"
     echo "$out" | grep -q 'status=0' || bad "$tag hold unlink not OK"
     out=$(g0_mgmt raft-lookup 1 "$HOLD_NAME")
-    say "$tag hold lookup unlinked: $out"
-    echo "$out" | grep -q 'status=1' || bad "$tag hold lookup unlinked not NOT_FOUND"
+    say "$tag unlink lookup: $out"
+    echo "$out" | grep -q 'status=1' || bad "$tag unlink lookup not NOT_FOUND"
     out=$(g0_mgmt raft-getattr "$HOLD_INO")
-    say "$tag hold getattr nlink0: $out"
-    echo "$out" | grep -q 'status=0' || bad "$tag hold getattr not OK"
-    echo "$out" | grep -q 'nlink=0' || bad "$tag hold getattr not nlink=0"
-    out=$(g0_mgmt raft-hold 0 open)
-    say "$tag hold ino0: $out"
-    echo "$out" | grep -q 'status=6' || bad "$tag hold ino0 not INVAL"
-    out=$(g0_mgmt raft-hold 999999999 open)
-    say "$tag hold miss: $out"
-    echo "$out" | grep -q 'status=1' || bad "$tag hold miss not NOT_FOUND"
+    say "$tag unlink reclaim getattr: $out"
+    echo "$out" | grep -q 'status=1' || bad "$tag unlink without an open lease did not reclaim"
 }
 
 # Non-blocking flock on the inode shard. Dedicated raft-smoke-w (not a
@@ -2694,18 +2675,6 @@ if [ -n "${HOLD_NAME:-}" ]; then
     out=$(g0_mgmt raft-lookup 1 "$HOLD_NAME")
     say "after-crash lookup hold-unlinked: $out"
     echo "$out" | grep -q 'status=1' || bad "after-crash hold name came back"
-fi
-if [ -n "${HOLD_INO:-}" ]; then
-    out=$(g0_mgmt raft-getattr "$HOLD_INO")
-    say "after-crash getattr hold: $out"
-    echo "$out" | grep -q 'status=0' || bad "after-crash hold inode missing"
-    echo "$out" | grep -q 'nlink=0' || bad "after-crash hold nlink not 0"
-    out=$(g0_mgmt raft-hold "$HOLD_INO" close)
-    say "after-crash hold close: $out"
-    echo "$out" | grep -q 'status=0' || bad "after-crash hold close not OK"
-    out=$(g0_mgmt raft-getattr "$HOLD_INO")
-    say "after-crash getattr hold reclaimed: $out"
-    echo "$out" | grep -q 'status=1' || bad "after-crash hold close did not reclaim"
 fi
 if [ -n "${FLOCK_NAME:-}" ]; then
     out=$(g0_mgmt raft-lookup 1 "$FLOCK_NAME")

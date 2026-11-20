@@ -365,15 +365,19 @@
     X(PUT_TICKET_DRAIN) X(DEGRADED_MARK) X(RECOVERY_MARK) X(PACK_DEGRADED) \
     X(UNLINK_GUARD) X(DECIDE_GUARD)
 
-/* Retired direct cleanup bypasses exact-image per-group transactions.
- * There is no compatibility replay: refuse before the log and fail closed
- * if persisted bytes name one of these operations. */
-static inline int efs_md_close_command_retired(const uint8_t *cmd, uint32_t len)
+/* One retired list: single tags (EFS_MD_CMD_IS_RETIRED) and the SESSION
+ * sub-commands below. HOLD's direct lease OPEN/CLOSE, the LEASE_DROP barrier
+ * step and the non-deferred EDGE/PROBE bypass exact-image per-group
+ * transactions. There is no compatibility replay: refuse before the log and
+ * fail closed if persisted bytes name one of these operations. */
+#define EFS_MD_SESS_IS_RETIRED(s) \
+    ((s) == EFS_MD_SESS_LEASE_OPEN || (s) == EFS_MD_SESS_LEASE_CLOSE || \
+     (s) == EFS_MD_SESS_LEASE_DROP || (s) == EFS_MD_SESS_LEASE_EDGE || \
+     (s) == EFS_MD_SESS_LEASE_PROBE)
+static inline int efs_md_cmd_retired(const uint8_t *cmd, uint32_t len)
 {
-    return cmd && len && (cmd[0]==32 /* retired CLOSE_CLEANUP */ ||
-        (len>=2 && cmd[0]==EFS_MD_CMD_SESSION &&
-         (cmd[1]==EFS_MD_SESS_LEASE_DROP || cmd[1]==EFS_MD_SESS_LEASE_EDGE ||
-          cmd[1]==EFS_MD_SESS_LEASE_PROBE)));
+    return cmd && len && (EFS_MD_CMD_IS_RETIRED(cmd[0]) ||
+        (len>=2 && cmd[0]==EFS_MD_CMD_SESSION && EFS_MD_SESS_IS_RETIRED(cmd[1])));
 }
 
 /* 1 when byte 0 of a log command names a command this build applies. */

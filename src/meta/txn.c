@@ -948,6 +948,17 @@ int efs_txn_prepare_ino_delta(struct efs_kv *kv, const struct efs_txid *t,
      * the same transaction creates a child on another participant. */
     uint8_t inode[EFS_META_INO_BYTES];uint32_t bytes=sizeof(inode);
     int rc=efs_kv_get(kv,key,klen,inode,&bytes);
+    if(rc==EFS_ERR_NOT_FOUND){
+        /* A pending intent on the key means the row may still be coming
+         * (a creator whose resolve is late): the intent check in the
+         * prepare owns that answer, a retryable BUSY, not a definite
+         * NOT_FOUND. */
+        uint8_t ik[KEY_MAX],iv[VAL_MAX];uint32_t il=0,ivl=VAL_MAX;
+        if(efs_kv_key_intent(key,klen,ik,&il)==EFS_OK&&efs_kv_get(kv,ik,il,iv,&ivl)==EFS_OK){
+            efs_txn_encode_ino_delta(pay, d);
+            return prepare_reduce_rec(kv, t, p, key, klen, pay, sizeof(pay));
+        }
+    }
     if(rc!=EFS_OK)return rc;
     struct efs_meta_row row;
     rc=efs_meta_unpack_inode(inode,bytes,&row);

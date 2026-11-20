@@ -23,10 +23,9 @@ int main(void){struct efs_raft_host h={0};uint8_t c[66]={EFS_MD_CMD_SESSION,EFS_
  for(unsigned i=0;i<4;i++){known=99;assert(host_lease_submission_result(&h,c,66,group,&hint,&known,errors[i])==errors[i]&&!known&&!reads);}
  unpack_rc=EFS_ERR_PROTO;assert(host_lease_submission_result(&h,c,66,group,&hint,&known,0)==EFS_ERR_PROTO&&!known&&!reads);unpack_rc=0;
  assert(host_lease_submission_result(&h,c,66,group^2,&hint,&known,0)==EFS_ERR_INVAL&&!known&&!reads);
- c[1]=EFS_MD_SESS_LEASE_EDGE;assert(!host_lease_submission_result(&h,c,66,group,&hint,&known,0)&&known&&reads==1);
  c[1]=EFS_MD_SESS_LEASE_PROBE_DEFERRED;legacy_rc=EFS_ERR_BUSY;
- assert(host_lease_submission_result(&h,c,66,group,&hint,&known,0)==EFS_ERR_BUSY&&!known&&reads==2);
- puts("lease submission: exact settled success only, refusal/ambiguity retains identity, legacy/probe quorum preserved PASS");}
+ assert(host_lease_submission_result(&h,c,66,group,&hint,&known,0)==EFS_ERR_BUSY&&!known&&reads==1);
+ puts("lease submission: exact settled success only, refusal/ambiguity retains identity, probe quorum preserved PASS");}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-lease-proof-') as d:
  p=Path(d)/'t.c';p.write_text(code)

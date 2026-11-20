@@ -48,7 +48,7 @@ for name in applied:
 dispatch = function('static int host_apply_dispatch(')
 assert dispatch.split('{', 1)[1].lstrip().startswith(
     '/* W140'), 'dispatcher must check efs_md_cmd_applicable before any handler'
-assert 'if (!efs_md_cmd_applicable(cmd[0]) || efs_md_close_command_retired(cmd,clen))\n        return EFS_ERR_UNSUPPORTED;' in dispatch
+assert 'if (!efs_md_cmd_applicable(cmd[0]) || efs_md_cmd_retired(cmd,clen))\n        return EFS_ERR_UNSUPPORTED;' in dispatch
 assert dispatch.rstrip().endswith('return EFS_ERR_UNSUPPORTED;\n}'), dispatch[-200:]
 handled = set(re.findall(r'cmd\[0\]\s*==\s*EFS_MD_CMD_(\w+)', dispatch))
 assert handled == set(applied), ('dispatcher and EFS_MD_CMD_APPLIED differ',
@@ -157,7 +157,7 @@ int main(void){
     clock_us+=999999;assert(propose(r,unknown,sizeof unknown,&got)==EFS_ERR_PROTO);
     assert(last_index(st)==before+1);
     uint8_t oldclose[38]={EFS_MD_CMD_SESSION,EFS_MD_SESS_LEASE_DROP};
-    const uint8_t oldkinds[]={EFS_MD_SESS_LEASE_DROP,EFS_MD_SESS_LEASE_EDGE,EFS_MD_SESS_LEASE_PROBE};
+    const uint8_t oldkinds[]={EFS_MD_SESS_LEASE_OPEN,EFS_MD_SESS_LEASE_CLOSE,EFS_MD_SESS_LEASE_DROP,EFS_MD_SESS_LEASE_EDGE,EFS_MD_SESS_LEASE_PROBE};
     for(unsigned i=0;i<sizeof(oldkinds);i++) {
         oldclose[1]=oldkinds[i];uint64_t untouched=91;
         assert(propose(r,oldclose,sizeof(oldclose),&untouched)==EFS_ERR_PROTO);

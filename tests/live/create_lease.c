@@ -1,4 +1,5 @@
-/* CREATE initial lease: lost adoption, cold replay, unlink and last close. */
+/* CREATE initial lease: lost adoption, cold replay and unlink while open. The
+ * close edge is a deferred lease edge (lease_edges.c, client_lease_edge.c). */
 #include "efs/protocol.h"
 #include "efs/network.h"
 #include "efs/opid.h"
@@ -14,7 +15,7 @@
 #include <sys/stat.h>
 static unsigned port;
 static uint64_t owner;
-/* K5: the CREATE-time open lease belongs to this session; HOLD names it. */
+/* K5: the CREATE-time open lease belongs to this session. */
 static void session_uuid(uint8_t uuid[16]){memset(uuid,0,16);memcpy(uuid,&owner,sizeof(owner));uuid[15]=93;}
 static struct efs_msg_inode_reply call(unsigned type,const void *request,unsigned size,unsigned seq)
 {
@@ -22,8 +23,6 @@ static struct efs_msg_inode_reply call(unsigned type,const void *request,unsigne
     memcpy(packet,request,size);
     unsigned length=size;
     if(seq){struct efs_opid_req q={0};session_uuid(q.id.client_uuid);q.id.session_epoch=1;q.id.seq=seq;efs_opid_req_pack(&q,packet+size);length+=EFS_OPID_WIRE_LEN;}
-    if(type==EFS_MSG_INODE_HOLD){uint8_t uuid[16];uint32_t epoch=1;session_uuid(uuid);
-        memcpy(packet+length,uuid,16);memcpy(packet+length+16,&epoch,4);length+=EFS_SESS_WIRE_LEN;}
     for(unsigned attempt=0;attempt<400;attempt++){
         int fd=efs_connect_declared("127.0.0.1",port+attempt%4);
         if(fd<0){usleep(10000);continue;}
@@ -71,12 +70,5 @@ int main(int argc,char **argv)
     struct efs_msg_inode_getattr getattr={0};getattr.export_id=1;getattr.ino=ino;
     reply=call(EFS_MSG_INODE_GETATTR,&getattr,sizeof(getattr),0);
     assert(reply.status==EFS_INODE_RPC_OK && reply.inode.ino==ino && reply.inode.nlink==0);
-    struct efs_msg_inode_hold close={0};close.export_id=1;close.ino=ino;close.owner=owner;
-    reply=call(EFS_MSG_INODE_HOLD,&close,sizeof(close),0);assert(reply.status==EFS_INODE_RPC_OK);
-    for(unsigned i=0;i<1000;i++){
-        reply=call(EFS_MSG_INODE_GETATTR,&getattr,sizeof(getattr),0);
-        if(reply.status==EFS_INODE_RPC_NOT_FOUND){puts("cold CREATE replay/open-unlinked/last-close PASS");return 0;}
-        assert(reply.status==EFS_INODE_RPC_OK);usleep(10000);
-    }
-    abort();
+    puts("cold CREATE replay/open-unlinked PASS");return 0;
 }

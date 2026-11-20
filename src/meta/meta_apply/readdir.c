@@ -572,7 +572,8 @@ int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *nam
     uint8_t k_opid[EFS_KV_KEY_MAX], v_opid[EFS_OPID_VAL_MAX];
     uint8_t k_xa[EFS_KV_KEY_MAX];
     uint32_t kl = 0, kh = 0, ki = 0, kp = 0, kln = 0, ks = 0, kxa = 0, dsh;
-    struct efs_kv_item it[EFS_META_LANES+12];
+    struct efs_kv_item it[EFS_META_LANES+13];
+    uint8_t k_ver[EFS_KV_KEY_MAX],v_ver[8];
     uint8_t retire_key[EFS_META_LANES][EFS_KV_KEY_MAX];
     uint8_t retire_value[EFS_META_LANES][EFS_META_LANE_BYTES];
     uint32_t n = 0;
@@ -702,6 +703,18 @@ int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *nam
             it[n++]=(struct efs_kv_item){EFS_KV_PUT,retire_key[lane],kn,
                                        retire_value[lane],EFS_META_LANE_BYTES};
         }
+    if(row.layout==EFS_META_LAYOUT_HASHED) {
+        /* The retired lanes are keyed (ino, generation): a later directory
+         * reusing this inode at generation 1 would refuse every stamp for
+         * good. The transaction-version history keeps the allocator off a
+         * removed inode, as for the cross-group removal. */
+        uint64_t version=0;uint32_t kv_len=0;
+        rc=efs_txn_ver_get(kv,k_ino,ki,&version);
+        if(rc==EFS_OK)rc=efs_kv_key_ver(k_ino,ki,k_ver,&kv_len);
+        if(rc!=EFS_OK)return rc;
+        be64(v_ver,version+1);
+        it[n++]=(struct efs_kv_item){EFS_KV_PUT,k_ver,kv_len,v_ver,8};
+    }
     return meta_write_batch(kv, it, n);
 }
 
