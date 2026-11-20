@@ -136,6 +136,12 @@ int main(void) {
     assert(!wb_error_record_add(42));
     assert(!g_wb_errors[42%WB_ERROR_BUCKETS]);
     allocation_failure=0;
+    /* U1: a refused cache patch reaches every open description once */
+    assert(!efs_file_open(&d1,42)&&!efs_file_open(&d2,42));
+    wb_error_record_lost(42);
+    assert(efs_file_sync_error(&d1,42,0,EFS_OK)!=EFS_OK&&efs_file_sync_error(&d2,42,0,EFS_OK)!=EFS_OK);
+    assert(efs_file_sync_error(&d1,42,0,EFS_OK)==EFS_OK);
+    efs_file_close(&d1);efs_file_close(&d2);
     puts("D27 runtime: sent snapshots, contention, mutations, sticky descriptions and partial recovery PASS");
 }
 '''
