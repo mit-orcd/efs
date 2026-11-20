@@ -41,6 +41,11 @@ int main(void){struct efs_raft_host h;struct efs_msg_raft_mkfs_reply reply;uint8
  deadline=10100;assert(!host_remote_cmd(&h,2,&cmd,1,&reply,3) && observed==10100 && deadline==10100);
  now_ms=10000;deadline=15000;expire=1;status=EFS_ERR_IO;
  assert(host_remote_cmd(&h,2,&cmd,1,&reply,3)==EFS_ERR_BUSY && deadline==15000);
+ /* K139: the orphan proof is a read as well: the 400 ms read budget, not the mutation timeout. */
+ now_ms=10000;deadline=15000;cmd=EFS_MD_REQ_PUT_ORPHAN_PROOF;expire=0;status=EFS_OK;
+ assert(!host_remote_cmd(&h,2,&cmd,1,&reply,3) && observed==10400 && deadline==15000);
+ now_ms=10000;deadline=15000;expire=1;status=EFS_ERR_IO;
+ assert(host_remote_cmd(&h,2,&cmd,1,&reply,3)==EFS_ERR_BUSY && deadline==15000);
  puts("read scope: one absolute400ms budget, shorter inherited/expired budgets, restoration, semantic/hard refusal and unchanged mutation uncertainty PASS");}
 '''
 rpc=r'''

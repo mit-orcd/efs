@@ -2481,6 +2481,48 @@ static uint8_t put_ticket_group(const struct efs_put_ticket *t)
     return efs_raft_shard_group(efs_kv_lane_shard(t->ino, (uint8_t)(t->ci % EFS_META_LANES)));
 }
 
+/* K139: the member's proof that tickets are retired orphans: one query per batch. */
+int server_raft_host_put_orphan_proof(const struct efs_put_ticket *t, const uint32_t *at, unsigned n, uint64_t *mask)
+{
+    uint8_t query[3 + EFS_PUT_ORPHAN_BATCH_MAX * EFS_PUT_TICKET_WIRE_LEN];
+    struct efs_msg_raft_mkfs_reply out;
+    *mask = 0;
+    if (!n || n > EFS_PUT_ORPHAN_BATCH_MAX)
+        return EFS_ERR_INVAL;
+    query[0] = put_ticket_group(&t[at[0]]);
+    query[1] = EFS_MD_REQ_PUT_ORPHAN_PROOF;
+    query[2] = (uint8_t)n;
+    for (unsigned i = 0; i < n; i++)
+        if (efs_put_ticket_encode(&t[at[i]], query + 3 + i * EFS_PUT_TICKET_WIRE_LEN) != EFS_OK)
+            return EFS_ERR_INVAL;
+    server_raft_host_submit(query, 3 + n * EFS_PUT_TICKET_WIRE_LEN, &out);
+    if (out.rc == EFS_OK)
+        *mask = out.salt;
+    return out.rc;
+}
+
+static int host_put_orphan_proof(struct efs_raft_host *h, const uint8_t *cmd, uint32_t clen,
+                                 uint8_t group, int *hint, uint64_t *mask)
+{
+    struct efs_put_ticket t[EFS_PUT_ORPHAN_BATCH_MAX];
+    uint32_t n = clen >= 2 ? cmd[1] : 0;
+    if (!n || n > EFS_PUT_ORPHAN_BATCH_MAX || clen != 2u + n * EFS_PUT_TICKET_WIRE_LEN)
+        return EFS_ERR_INVAL;
+    for (uint32_t i = 0; i < n; i++)
+        if (efs_put_ticket_decode(cmd + 2 + i * EFS_PUT_TICKET_WIRE_LEN, EFS_PUT_TICKET_WIRE_LEN,
+                                  &t[i]) != EFS_OK || put_ticket_group(&t[i]) != group)
+            return EFS_ERR_INVAL;
+    int rc = host_read_index(h, group, hint);
+    for (uint32_t i = 0; rc == EFS_OK && i < n; i++) {
+        int r = efs_put_ticket_orphan_get(h->kv, &t[i], NULL);
+        if (r == EFS_OK)
+            *mask |= 1ull << i;
+        else if (r == EFS_ERR_IO || r == EFS_ERR_NOMEM)
+            rc = r; /* any other verdict is "no record": no proof, never a delete */
+    }
+    return rc;
+}
+
 /* K133: the live ledger sizes for gc-status and status, counted on this
  * replica's KV at the time of the call (the stored counters were a cycle
  * snapshot and an apply-side watermark that overshoots). kind 0: superseded
@@ -4886,7 +4928,7 @@ static int host_report_primary_pick(struct efs_raft_host *h,
  * Keep its route off the mutation pool and within the read budget. */
 static int host_submit_read_only(const uint8_t *cmd,uint32_t clen)
 {
-    return !clen || (cmd && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS);
+    return !clen || (cmd && (cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS || cmd[0]==EFS_MD_REQ_PUT_ORPHAN_PROOF));
 }
 
 static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
@@ -15709,6 +15751,17 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
             return;
         }
         out->rc=host_degraded_check(h,cmd,clen,group,&hint);out->leader_hint=hint;return;
+    }
+    if(clen && cmd[0]==EFS_MD_REQ_PUT_ORPHAN_PROOF) {
+        uint64_t mask=0;
+        if(clen<2 || cmd[1]==0 || cmd[1]>EFS_PUT_ORPHAN_BATCH_MAX){out->rc=EFS_ERR_INVAL;return;}
+        if(!host_hosts(h,group)) {
+            rc=host_remote_cmd(h,group,cmd,clen,out,-1);
+            if(rc!=EFS_OK)out->rc=rc;
+            return;
+        }
+        out->rc=host_put_orphan_proof(h,cmd,clen,group,&hint,&mask);
+        out->salt=out->rc==EFS_OK?mask:0;out->leader_hint=hint;return;
     }
     if(clen && cmd[0]==EFS_MD_CMD_DEGRADED_MARK) {
         if(clen!=EFS_MD_DEGRADED_MARK_LEN || group!=degraded_mark_cmd_group(cmd)){out->rc=EFS_ERR_INVAL;return;}

@@ -2,12 +2,23 @@
  * and delete order of server_put_orphan_delete; mock disk. */
 #include "../src/server/put_fence.c"
 #include "../src/server/put_orphan.c"
+#include "efs/put_orphan.h"
 #include <assert.h>
 #include "test_tmpdir.h"
 static struct efsd_server server;
 static struct efs_put_ticket expected;
 static uint8_t expected_wire[EFS_PUT_TICKET_WIRE_LEN];
 static int delete_rc, deletes, cleanups, syncs, sync_rc, deletes_at_sync;
+/* K139: the group's answer to the member's one proof query per request. */
+static int proof_rc, proof_calls;
+static uint64_t proof_mask = 1;
+int server_raft_host_put_orphan_proof(const struct efs_put_ticket *t, const uint32_t *at, unsigned n, uint64_t *mask)
+{
+    assert(n && n <= EFS_PUT_ORPHAN_BATCH_MAX && !memcmp(t[at[0]].checksums, expected.checksums, sizeof(expected.checksums)));
+    proof_calls++;
+    *mask = proof_rc == EFS_OK ? proof_mask : 0;
+    return proof_rc;
+}
 __thread uint64_t efs_tls_chunk_gen;
 /* The verdict of a one-item request: the request's, else the item's. */
 static int del(const uint8_t *frame, uint32_t len)
@@ -100,7 +111,16 @@ int main(void)
     frame[12 + 16] ^= 0xff; /* epoch: the object name no longer derives */
     assert(del(frame, len) == EFS_ERR_INVAL);
     frame[12 + 16] ^= 0xff;
-    assert(!deletes && !stream_floor());
+    assert(!deletes && !stream_floor() && !proof_calls); /* malformed items are never queried */
+    /* K139: a well-formed ticket without an orphan record (a forged or stale ticket of a live
+     * fragment) is refused before the seal and the delete; no answer from the group is no proof. */
+    proof_mask = 0;
+    assert(del(frame, len) == EFS_ERR_STALE && proof_calls == 1);
+    proof_rc = EFS_ERR_BUSY;
+    proof_mask = 1;
+    assert(del(frame, len) == EFS_ERR_BUSY && proof_calls == 2);
+    assert(!deletes && !cleanups && !stream_floor());
+    proof_rc = EFS_OK;
     /* K133: a seal that fails deletes nothing (the certificate directory cannot be made). */
     {
         char blk[EFS_MAX_PATH + 80];
@@ -155,6 +175,14 @@ int main(void)
     assert(server_put_orphan_delete(&server, two, sizeof(two), &br) == EFS_OK && br.rc == EFS_OK);
     assert(br.item_rc[0] == EFS_OK && br.item_rc[1] == EFS_ERR_INVAL);
     assert(syncs == 4); /* one per request, whatever its item count */
+    /* One proof query per request, and each item needs its own bit: item 0 has no record. */
+    for (unsigned i = 0; i < 2; i++)
+        efs_put_upload_wr32(two + 8 + i * EFS_PUT_ORPHAN_ITEM_LEN, 0);
+    proof_calls = 0;
+    proof_mask = 2;
+    deletes = 0;
+    assert(server_put_orphan_delete(&server, two, sizeof(two), &br) == EFS_OK);
+    assert(proof_calls == 1 && br.item_rc[0] == EFS_ERR_STALE && br.item_rc[1] == EFS_OK && deletes == 1);
     char cert[EFS_MAX_PATH + 80];
     pthread_mutex_t *mu;
     assert(!stream_floor_path(&server, expected.id.client_uuid, 3, sh, cert, &mu));
@@ -164,7 +192,7 @@ int main(void)
     *strrchr(cert, '/') = 0;
     assert(!rmdir(cert));
     assert(!rmdir(root));
-    puts("D31 member delete: own fragment only, the collector's orphan record is the authority (no per-request re-read, K133), stream floor sealed before the checksum-guarded durable delete, late PUT "
+    puts("D31 member delete: own fragment only, the orphan record is proven by one batched group query before any seal or delete (K139), stream floor sealed before the checksum-guarded durable delete, late PUT "
          "refused afterwards, idempotent retry PASS");
     return 0;
 }
