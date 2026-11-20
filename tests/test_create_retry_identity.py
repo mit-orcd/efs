@@ -35,7 +35,7 @@ static int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
 static void rpc_learn_leader(const struct efs_msg_inode_reply*r){(void)r;}
 static unsigned g_group_leader[2];
 static unsigned mode,sends,begins,ends,pauses;
-static unsigned char original[2048];static uint32_t original_len;
+static unsigned char original[sizeof(struct efs_msg_inode_create)+EFS_OPID_WIRE_LEN];static uint32_t original_len;
 static int active;
 static void opid_retry_ack(void *packet,uint32_t length){(void)packet;(void)length;}
 static int opid_begin(struct efs_opid_req *q) {

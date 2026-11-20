@@ -17,6 +17,7 @@ code=r'''
 #include "efs/opid.h"
 #include "efs/expiry.h"
 #include "efs/txn.h"
+#include "efs/protocol.h"
 #include "efs/raft.h"
 #include "efs/kv_key.h"
 #include <assert.h>
@@ -77,7 +78,19 @@ static int host_prep_raw(struct efs_raft_host *h,uint32_t shard,int kind,const s
  for(unsigned i=9;i<pn;i++){assert(pay[i]=='x');}
  raw_calls++;return EFS_OK;
 }
-'''+encode+fn('int host_prep_value')+valid+fn('uint32_t pack_opid_trailer')+fn('void unpack_opid_trailer')+fn('int pack_create_cmd')+fn('int apply_create_cmd')+r'''
+static unsigned forwards;
+static uint32_t host_fwd_opid(uint8_t *buf,uint32_t base,const struct efs_opid_req *q) {
+ assert(q&&q->id.seq==10);memset(buf+base,0xa5,EFS_OPID_WIRE_LEN);return base+EFS_OPID_WIRE_LEN;
+}
+static void host_inode_forward(struct efs_raft_host *h,uint8_t type,const void *buf,uint32_t len,uint8_t reply,struct efs_msg_inode_reply *out,const uint8_t *groups,int ng) {
+ (void)h;(void)out;assert(type==EFS_MSG_INODE_CREATE&&reply==EFS_MSG_INODE_CREATE_REPLY&&ng==1&&groups[0]==0);
+ const struct efs_msg_inode_create *r=buf;assert(len==sizeof(*r)+EFS_OPID_WIRE_LEN);
+ assert(r->parent==1&&!strcmp(r->name,"p")&&r->flags==EFS_CREATE_F_SYMLINK&&!r->owner&&r->target_len==EFS_META_SYMLINK_MAX);
+ for(unsigned i=0;i<r->target_len;i++){assert(r->target[i]=='x');}
+ for(unsigned i=sizeof(*r);i<len;i++){assert(((const uint8_t*)buf)[i]==0xa5);}
+ forwards++;
+}
+'''+fn('void host_fwd_create')+encode+fn('int host_prep_value')+valid+fn('uint32_t pack_opid_trailer')+fn('void unpack_opid_trailer')+fn('int pack_create_cmd')+fn('int apply_create_cmd')+r'''
 int main(void) {
  uint8_t bytes[1024],bad[1024];uint32_t n;struct efs_meta_attrs at={0};struct efs_raft_host host={0};
  struct efs_opid_req q={.id={.client_uuid={21,[15]=230},.session_epoch=7,.seq=10},.ack=9};
@@ -161,6 +174,12 @@ int main(void) {
  assert(!host_prep_value(&host,1,NULL,NULL,NULL,0,NULL,EFS_TXN_ABSENT,EFS_TXN_PUT,target,EFS_META_SYMLINK_MAX,NULL));
  assert(host_prep_value(&host,1,NULL,NULL,NULL,0,NULL,EFS_TXN_ABSENT,EFS_TXN_PUT,target,sizeof(target),NULL)==EFS_ERR_INVAL);
  assert(raw_calls==1);
+ struct efs_msg_inode_reply reply={0};uint8_t groups[]={0};
+ host_fwd_create(&host,1,"p",S_IFLNK|0777,0,0,EFS_CREATE_F_SYMLINK,0,&q,&reply,groups,1,target,EFS_META_SYMLINK_MAX);
+ assert(forwards==1);
+ host_fwd_create(&host,1,"p",S_IFLNK|0777,0,0,EFS_CREATE_F_SYMLINK,0,&q,&reply,groups,1,target,EFS_META_SYMLINK_MAX+1);
+ assert(forwards==1&&reply.status==EFS_INODE_RPC_INVAL);
+
 
  puts("pending CREATE command: full UUID/epoch/token, strict truncation/identity rejection, expiry fence refusal before effects and session-bound CREATE lease PASS");
 }

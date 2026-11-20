@@ -457,7 +457,7 @@ struct efs_msg_pack_compact_reply {
  * Version history: 2 = packed references in GETCHUNKS (W125);
  * 3 = every request gated, exact version match (W133);
  * 4 = every metadata mutation carries a registered session (K5/W134). */
-#define EFS_PROTOCOL_VERSION 5u
+#define EFS_PROTOCOL_VERSION 6u /* bounded atomic symlink CREATE payload */
 struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };
 struct efs_msg_client_hello_reply { int32_t rc; uint32_t version; };
 /* Send the declaration and check the reply; 0 when accepted. */
@@ -1261,6 +1261,7 @@ struct efs_msg_inode_lookup_path_reply {
 #define EFS_CREATE_F_HOLD (1u << 0)
 /* Opt-in pending adoption, requires exact op-id and established shard session. */
 #define EFS_CREATE_F_PENDING (1u << 1)
+#define EFS_CREATE_F_SYMLINK (1u << 2)
 
 struct efs_msg_inode_create {
     efs_export_id_t export_id;
@@ -1273,6 +1274,9 @@ struct efs_msg_inode_create {
     /* flock_token; CREATE_F_HOLD writes this into the Raft CREATE uuid so
      * apply can LEASE_OPEN in the same entry. Close still uses HOLD. */
     uint64_t owner;
+    /* Version 6: target bytes travel with the identified CREATE. */
+    uint32_t target_len;
+    uint8_t target[EFS_MAX_PATH];
 };
 
 struct efs_msg_inode_getattr {

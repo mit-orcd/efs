@@ -56,7 +56,7 @@ a=s.index('void server_raft_host_create_retained(');b=s.index('\n}',a);body=s[a:
 assert body.index('covered=submitted.status==EFS_INODE_RPC_OK?settled:0;')>body.index('host_create(')
 assert body.count('host_retained_create_proof(h,request,out,&hint,&covered)')==2
 assert 'request->shard,1,covered,&out->rpc,&settled)' in body
-assert 'owner,q,0,0,0,out,NULL)' in s
+assert 'owner,q,0,0,0,out,NULL,0,' in s
 a=s.index('static void host_create_ex(');b=s.index('\nstatic void host_create(',a);mutation=s[a:b]
 assert mutation.index('if(settled)*settled=0;')<mutation.index('host_fwd_create(')
 assert mutation.index('if(rc==EFS_OK && settled)*settled=(uint8_t)(1u<<dg);')>mutation.index('rc = host_wait_verdict(h, dg, idx, term, &hint);')

@@ -1112,7 +1112,7 @@ void server_handle_conn(struct efs_conn *conn)
                                             req->owner,
                                             dirop_opid(payload, payload_len,
                                                        sizeof(*req), &q),
-                                            &r);
+                                            req->target, req->target_len, &r);
                     rtype = EFS_MSG_INODE_CREATE_REPLY;
                 } else if (type == EFS_MSG_INODE_UNLINK &&
                            payload_len >= sizeof(struct efs_msg_inode_unlink)) {

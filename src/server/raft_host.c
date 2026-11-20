@@ -6103,7 +6103,8 @@ static void host_fwd_create(struct efs_raft_host *h, efs_ino_t parent,
                             uint32_t gid, uint32_t flags, uint64_t owner,
                             const struct efs_opid_req *q,
                             struct efs_msg_inode_reply *out,
-                            const uint8_t *groups, int ng)
+                            const uint8_t *groups, int ng,
+                            const uint8_t *target, uint32_t target_len)
 {
     uint8_t buf[sizeof(struct efs_msg_inode_create) + EFS_OPID_WIRE_LEN];
     struct efs_msg_inode_create *req = (struct efs_msg_inode_create *)buf;
@@ -6117,6 +6118,11 @@ static void host_fwd_create(struct efs_raft_host *h, efs_ino_t parent,
     req->gid = gid;
     req->flags = flags;
     req->owner = owner;
+    if (target_len > EFS_META_SYMLINK_MAX || (target_len && !target)) {
+        memset(out,0,sizeof(*out));out->status=EFS_INODE_RPC_INVAL;return;
+    }
+    req->target_len=target_len;
+    if(target_len)memcpy(req->target,target,target_len);
     slen = host_fwd_opid(buf, sizeof(*req), q);
     host_inode_forward(h, EFS_MSG_INODE_CREATE, buf, slen,
                        EFS_MSG_INODE_CREATE_REPLY, out, groups, ng);
@@ -18328,14 +18334,15 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
                              uint32_t uid, uint32_t gid, uint32_t flags,
                              uint64_t owner, const struct efs_opid_req *q,
                              uint32_t expected_shard, int pinned_route, uint8_t covered,
-                             struct efs_msg_inode_reply *out,uint8_t *settled,int births)
+                             struct efs_msg_inode_reply *out,uint8_t *settled,int births,
+                             const uint8_t *target,uint32_t target_len)
 {
     struct efs_raft_host *h = g_host;
     struct efs_meta_row prow;
     struct efs_meta_dentry dent;
     struct efs_meta_stat st;
     struct efs_meta_attrs at;
-    uint8_t cmd[HOST_CMD_MAX];
+    uint8_t cmd[HOST_CMD_MAX+EFS_META_SYMLINK_MAX+4];
     uint32_t clen = 0;
     uint64_t idx = 0, term = 0;
     uint32_t dsh = 0;
@@ -18354,7 +18361,14 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
-    if ((flags & ~(EFS_CREATE_F_HOLD|EFS_CREATE_F_PENDING)) ||
+    int symlink=!!(flags&EFS_CREATE_F_SYMLINK);
+    if ((symlink && (!target || !target_len || target_len>EFS_META_SYMLINK_MAX ||
+         memchr(target,0,target_len) || mode!=(S_IFLNK|0777) || owner ||
+         flags!=EFS_CREATE_F_SYMLINK || !q || !efs_opid_req_valid(q) || q->ack>=q->id.seq)) ||
+        (!symlink && (target || target_len))) {
+        out->status=EFS_INODE_RPC_INVAL;return;
+    }
+    if ((flags & ~(EFS_CREATE_F_HOLD|EFS_CREATE_F_PENDING|EFS_CREATE_F_SYMLINK)) ||
         (pending && ((flags&EFS_CREATE_F_HOLD) || !q ||
                      !efs_opid_req_valid(q) || !q->id.session_epoch ||
                      q->ack>=q->id.seq || S_ISDIR(mode)))) {
@@ -18386,7 +18400,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
         need[0] = pg;
         need[1] = EFS_RAFT_GROUP_SHARD2;
         host_fwd_create(h, parent, name, mode, uid, gid, flags, owner, q, out,
-                        need, 2);
+                        need, 2, target, target_len);
         return;
     }
     rc = (covered&(1u<<pg))?EFS_OK:host_read_index(h, pg, &hint);
@@ -18415,7 +18429,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
             if (dg != pg)
                 need[nn++] = dg;
             host_fwd_create(h, parent, name, mode, uid, gid, flags, owner, q,
-                            out, need, nn);
+                            out, need, nn, target, target_len);
             return;
         }
         if (!(covered&(1u<<dg))) {
@@ -18464,7 +18478,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
     if(rc==EFS_OK && births) {
         if(!host_hosts(h,EFS_RAFT_GROUP_SHARD) || !host_hosts(h,EFS_RAFT_GROUP_SHARD2)) {
             uint8_t need[2];host_need_both(need);
-            host_fwd_create(h,parent,name,mode,uid,gid,flags,owner,q,out,need,2);return;
+            host_fwd_create(h,parent,name,mode,uid,gid,flags,owner,q,out,need,2, target, target_len);return;
         }
         struct host_expiry_birth *birth=calloc(1,sizeof(*birth));
         if(!birth)rc=EFS_ERR_NOMEM;
@@ -18483,7 +18497,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
          prow.layout == EFS_META_LAYOUT_SPLITTING) && pg != dg) {
         hashed = 1;
         rc = host_hashed_create_txn(h, parent, name, mode, &at, &prow, dsh, q,
-                                    hold, pending, NULL, fence, NULL, 0, &hint);
+                                    hold, pending, NULL, fence, target, target_len, &hint);
     } else if (rc == EFS_OK) {
         efs_ino_t next = 0;
 
@@ -18506,6 +18520,15 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
                 clen += 16;
             }
         }
+        if (rc == EFS_OK && symlink) {
+            uint32_t body=clen-HOST_OPID_TRAILER;
+            if(clen+4+target_len>sizeof(cmd))rc=EFS_ERR_INVAL;
+            else {
+                memmove(cmd+body+4+target_len,cmd+body,HOST_OPID_TRAILER);
+                wr32be(cmd+body,target_len);memcpy(cmd+body+4,target,target_len);
+                clen+=4+target_len;cmd[1]|=HOST_CREATE_F_SYMLINK;
+            }
+        }
         if (rc == EFS_OK && fence)
             cmd[1] |= HOST_CREATE_F_FENCE;
         if (rc == EFS_OK)
@@ -18520,7 +18543,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
     if (rc == EFS_ERR_AGAIN && fence) {
         __atomic_store_n(&h->expiry_folders, 1, __ATOMIC_RELEASE);
         host_create_ex(parent, name, mode, uid, gid, flags, owner, q,
-                       expected_shard, pinned_route, covered, out, settled, 1);
+                       expected_shard, pinned_route, covered, out, settled, 1,target,target_len);
         return;
     }
     if (rc == EFS_OK) {
@@ -18543,7 +18566,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
         host_stat_from_row(&prow, &st);
     if (rc!=EFS_OK && txn.unhosted_coordinator) {
         uint8_t need[2];host_need_both(need);
-        host_fwd_create(h,parent,name,mode,uid,gid,flags,owner,q,out,need,2);
+        host_fwd_create(h,parent,name,mode,uid,gid,flags,owner,q,out,need,2, target, target_len);
         return;
     }
     if (dirop_fail_on(rc))
@@ -18567,14 +18590,16 @@ static void host_create(efs_ino_t parent, const char *name, uint32_t mode,
                         struct efs_msg_inode_reply *out,uint8_t *settled)
 {
     host_create_ex(parent,name,mode,uid,gid,flags,owner,q,expected_shard,
-                   pinned_route,covered,out,settled,0);
+                   pinned_route,covered,out,settled,0,NULL,0);
 }
 
 void server_raft_host_create(efs_ino_t parent,const char *name,uint32_t mode,
     uint32_t uid,uint32_t gid,uint32_t flags,uint64_t owner,
-    const struct efs_opid_req *q,struct efs_msg_inode_reply *out)
+    const struct efs_opid_req *q,const uint8_t *target,uint32_t target_len,
+    struct efs_msg_inode_reply *out)
 {
-    host_create(parent,name,mode,uid,gid,flags,owner,q,0,0,0,out,NULL);
+    host_create_ex(parent,name,mode,uid,gid,flags,owner,q,0,0,0,out,NULL,0,
+        (flags&EFS_CREATE_F_SYMLINK)?target:NULL,target_len);
 }
 
 static void host_retained_create_forward(struct efs_raft_host *h,
@@ -21265,7 +21290,7 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         uint8_t need[2];
         need[0] = EFS_RAFT_GROUP_SHARD;
         need[1] = EFS_RAFT_GROUP_SHARD2;
-        host_fwd_create(h, parent, name, mode, uid, gid, 0, 0, q, out, need, 2);
+        host_fwd_create(h, parent, name, mode, uid, gid, 0, 0, q, out, need, 2, NULL, 0);
         return;
     }
     stage = 1;
@@ -21279,7 +21304,7 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         need[0] = efs_raft_shard_group(psh);
         if (efs_raft_shard_group(csh) != need[0])
             need[nn++] = efs_raft_shard_group(csh);
-        host_fwd_create(h, parent, name, mode, uid, gid, 0, 0, q, out, need, nn);
+        host_fwd_create(h, parent, name, mode, uid, gid, 0, 0, q, out, need, nn, NULL, 0);
         return;
     }
     if (rc == EFS_OK) {
@@ -21310,7 +21335,7 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
             bounce_add(need, &nn, 3, efs_raft_shard_group(csh));
             bounce_add(need, &nn, 3, efs_raft_shard_group(dsh));
             host_fwd_create(h, parent, name, mode, uid, gid, 0, 0, q, out, need,
-                            nn);
+                            nn, NULL, 0);
             return;
         }
         if (efs_raft_shard_group(dsh) != efs_raft_shard_group(psh) &&

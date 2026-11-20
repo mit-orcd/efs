@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `6314a8cfee4b5d4fe3d26e4ac183b42c891f9cce`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 21,443 nodes, 90,448 directed typed edges, 734 communities.
+Source base: `b03c4a399b97baa11d1f8c14e469ec2831af8f32`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 21,445 nodes, 90,452 directed typed edges, 736 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -22,9 +22,9 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 - `answered_by`: 16
 - `calls`: 30656
 - `case_of`: 120
-- `contains`: 31423
+- `contains`: 31425
 - `contract`: 48
-- `defines`: 2146
+- `defines`: 2148
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 185
@@ -45,7 +45,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 ## Extraction warnings
 
-- warning: 1 file(s) had syntax errors and may be partially extracted: include/efs/protocol.h (error region at line 383, 903 symbol(s) extracted)
+- warning: 1 file(s) had syntax errors and may be partially extracted: include/efs/protocol.h (error region at line 383, 905 symbol(s) extracted)
 - warning: 85 code file(s) yielded no symbols (0.27 MB) — a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+80 more)
 
 ## Limits

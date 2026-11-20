@@ -835,3 +835,31 @@ buffer replaced by `9 + 2 * EFS_TXN_VALUE_MAX`. The extracted real encoder and
 host helper now have a maximum-target and one-byte-oversize regression in
 `test_pending_create_command.py`; the recording transport checks all bytes.
 A Linux test-only indentation warning was corrected before final validation.
+
+
+### Versioned target-bearing CREATE server path (staged)
+
+Base `b03c4a399`; protocol version 6 extends CREATE with a bounded target
+length/byte field and explicit symlink flag. The existing exact-version
+connection declaration rejects older layouts; no mixed-version fallback is
+provided. Server handling validates target/mode/identity/lease combinations,
+forwards target bytes alongside the same op-id suffix, and inserts the target
+before the log trailer after any captured-parent fields. The bounded command
+buffer accommodates the maximum target. First-use cross-group lanes pass the
+target to the transaction helper; regular/retained CREATE and MKDIR pass none.
+Nineteen hand-built declaration/reply sites now name version 6.
+
+Candidate `b03c4a399-target-rpc`: Linux daemon and FUSE client builds **PASS**.
+Extracted production forwarding checks retain all 4095 target bytes and the
+operation suffix and reject oversize before transport. Existing CREATE retry
+identity/ACK and retained-authority tests **PASS** on Linux. Mac forwarding/
+log/helper, retained request/authority, route coverage, client-memory/read-
+pressure and protocol-version checks **PASS**; catalog **PASS**. The initial
+Mac retry-identity invocation lacked libefs.a and was rerun successfully on
+Linux; a fixed-size test capture buffer and an outdated wrapper-source
+assertion were updated for the new request layout.
+
+The server path has not yet been exercised through a live target-bearing RPC.
+The client still sends ordinary CREATE for symlinks: target-aware client RPC,
+readlink RPC/FUSE wiring and live fault/replay acceptance remain **OPEN**.
+No original evidence was changed and no fixture/continuous run was launched.
