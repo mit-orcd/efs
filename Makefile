@@ -1333,6 +1333,13 @@ tests/faults/symlink_namespace.o: src/client/efs_fuse/namespace.c $(wildcard src
 tests/faults/symlink-client: tests/faults/symlink_namespace.o $(filter-out src/client/efs_fuse/namespace.o,$(CLIENT_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $^ $(LDFLAGS) $(FUSE_LIBS)
 
+# Reply-loss probe: enable only inode RPC faults, leaving normal client intact.
+tests/faults/symlink_rpc.o: src/client/inode_rpc.c src/client/metadata_read_route.h $(wildcard src/client/*.h) $(wildcard include/efs/*.h) .build_id.stamp
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) -Isrc/client -c -o $@ $<
+tests/faults/symlink-replay-client: tests/faults/symlink_rpc.o $(filter-out src/client/inode_rpc.o,$(CLIENT_OBJS)) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $^ $(LDFLAGS) $(FUSE_LIBS)
+
 tests/faults/efsd: $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(LIB) $(LDFLAGS)
 # Task W: exercise the parked real LSM compactor, not a plain library whose

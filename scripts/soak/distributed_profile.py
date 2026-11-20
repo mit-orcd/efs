@@ -9,7 +9,7 @@ assert M['identity'].startswith('mac-validation-') and all(c.isalnum() or c=='-'
 assert HOSTS==['efs1','efs2','efs3'] and R=='/data1/efs/evidence/'+M['identity']
 IP={'efs1':'192.168.2.11','efs2':'192.168.2.12','efs3':'192.168.2.13'}
 PROBE=M.get('probe')
-assert PROBE in (None,'symlink-postcreate','symlink-atomic')
+assert PROBE in (None,'symlink-postcreate','symlink-atomic','symlink-replay')
 USAGE=(S/'scripts/soak/store_usage.py').read_text()
 owned={h:[] for h in HOSTS}
 def ssh(h,c,data=None,timeout=30):
@@ -41,7 +41,7 @@ def unit(h,name,cmd,mem):
  u=TAG+'-'+name;owned[h].append(u);write('owned.json',owned)
  fault_env=''
  if PROBE and name.startswith('client-'):
-  fault_env=(' --setenv=EFS_FAULT_SYMLINK_CREATE_FILE='+R+'/symlink-create.refuse') if PROBE=='symlink-atomic' else (' --setenv=EFS_FAULT_SYMLINK_TARGET_FILE='+R+'/symlink-target.refuse')
+  fault_env=(' --setenv=EFS_FAULT_CREATE_RETRY_FILE='+R+'/symlink-replay.refuse') if PROBE=='symlink-replay' else (' --setenv=EFS_FAULT_SYMLINK_CREATE_FILE='+R+'/symlink-create.refuse') if PROBE=='symlink-atomic' else (' --setenv=EFS_FAULT_SYMLINK_TARGET_FILE='+R+'/symlink-target.refuse')
  ssh(h,'sudo -n systemd-run --unit='+u+' --uid=efs --gid=efs -p RuntimeMaxSec=780 -p MemoryMax='+mem+' -p StandardOutput=null --setenv=EFS_TRANSPORT=tcp --setenv=EFS_RPC_PROF=1 --setenv=EFS_WRITE_PROF=1 --setenv=EFS_BATCH_OBS=1 --setenv=EFS_RAFT_OBS=1'+fault_env+' /usr/bin/python3 '+R+'/service.py '+R+' '+name+' '+shlex.join(cmd))
 
 def main():
@@ -103,7 +103,7 @@ def main():
       if ssh(h,'systemctl show '+u+' -p ActiveState --value').decode().strip()!='active':break
       time.sleep(1)
     ssh(h,'sudo -n systemctl stop '+u)
-   script='import pathlib,json,shutil\nr=pathlib.Path('+repr(R)+')\nassert str(r) not in pathlib.Path("/proc/mounts").read_text()\nfor p in pathlib.Path("/proc").glob("[0-9]*/cmdline"):\n try:b=p.read_bytes()\n except OSError:continue\n assert str(r).encode() not in b, "owned process still live"\nd={"closed":True,"files":{}}\nfor p in r.glob("*.exit"):d["files"][p.name]=p.read_text()[:100]\nfor n in ("coverage.json","failure-detail.json","workload/status.json"):\n p=r/n\n if p.exists():d["files"][n]=json.loads(p.read_text())\nd["error_lines"]=[]\nfor p in r.glob("*.log"):\n for line in p.read_text(errors="replace").splitlines():\n  if any(x in line for x in ("RPC-PROF", "symlink-fail", "dcache-pressure", "report-slot-timeout", "report-sync-fail", "outcome=unknown", "UNMOUNT DATA LOSS", "force-discard")):d["error_lines"].append(line[:600])\nd["error_lines"]=d["error_lines"][-64:]\nshutil.rmtree(r/"store")\nfor p in r.glob("*.log"):p.unlink()\nprint(json.dumps(d))\n'
+   script='import pathlib,json,shutil\nr=pathlib.Path('+repr(R)+')\nassert str(r) not in pathlib.Path("/proc/mounts").read_text()\nfor p in pathlib.Path("/proc").glob("[0-9]*/cmdline"):\n try:b=p.read_bytes()\n except OSError:continue\n assert str(r).encode() not in b, "owned process still live"\nd={"closed":True,"files":{}}\nfor p in r.glob("*.exit"):d["files"][p.name]=p.read_text()[:100]\nfor n in ("coverage.json","failure-detail.json","workload/status.json"):\n p=r/n\n if p.exists():d["files"][n]=json.loads(p.read_text())\nd["error_lines"]=[]\nfor p in r.glob("*.log"):\n for line in p.read_text(errors="replace").splitlines():\n  if any(x in line for x in ("RPC-PROF", "test-create-retry:", "symlink-fail", "dcache-pressure", "report-slot-timeout", "report-sync-fail", "outcome=unknown", "UNMOUNT DATA LOSS", "force-discard")):d["error_lines"].append(line[:600])\nd["error_lines"]=d["error_lines"][-64:]\nshutil.rmtree(r/"store")\nfor p in r.glob("*.log"):p.unlink()\nprint(json.dumps(d))\n'
    closure[h]=json.loads(ssh(h,'sudo -n -u efs python3 -',script.encode()))
   write('closure.json',closure)
 

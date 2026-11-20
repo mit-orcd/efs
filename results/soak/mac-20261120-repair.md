@@ -1011,3 +1011,31 @@ is open. No original evidence changed and no continuous run was launched.
 Remaining **OPEN**: live lost-successful-reply replay, forced cross-group
 orchestration and broader workload/continuous lifecycle qualification. The
 four original natural symlink EIOs still have no exact causal reproduction.
+
+## Atomic symlink committed-reply replay probe (2026-11-20)
+
+Base `6d929626e`, build candidate `6d929626e-replay-probe`. The separate
+`tests/faults/symlink-replay-client` enables faults only in inode_rpc.c. It
+uses the existing `EFS_FAULT_CREATE_RETRY_FILE` hook on `w58-live-retry`: drop
+a received successful CREATE reply, replace the next successful replay with
+BUSY, then accept the third. The hook asserts the whole CREATE request,
+operation identity and returned inode remain identical; no production mutation
+code changed. The normal and namespace-only fault clients remain separate.
+
+New leased `scripts/soak/symlink_replay_on_mount.py`, selected by
+`probe: symlink-replay`, requires all three distinct hook stages with one
+sequence/inode, peer target visibility, EEXIST on a fresh create, and target
+survival through hardlink/unlink. It reads only the final64KiB of the bounded
+client log, allows2seconds for log delivery, keeps compact stage proofs, and
+uses the existing120-second alarm and private-name cleanup. Controller guards,
+service caps and normal closure remain unchanged; compact collection now
+includes the hook's stage lines. Missing/duplicate stages or mismatched
+identities are failures, not a successful replay claim.
+
+**PASS**: Linux `make -j2 tests/faults/symlink-replay-client`;
+`python3 tests/test_soak_symlink_probe.py`13/13 on Linux,12PASS/1APFS-limit
+SKIP on Mac (the existing maximum-target filesystem case). Tests cover proof
+rejection, missing-hook cleanup, denied lease, peer target and hardlink checks;
+synthetic stage lines in these tests are orchestration evidence only. Catalog
+PASS. Temporary filesystem fixtures are deleted automatically. Live replay
+acceptance remains NOTRUN at this implementation checkpoint.

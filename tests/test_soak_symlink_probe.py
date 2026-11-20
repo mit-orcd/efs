@@ -83,4 +83,38 @@ class AtomicProbeTest(ProbeTest):
             create.assert_not_called()
 
 
+spec=importlib.util.spec_from_file_location('replay_probe',Path(__file__).resolve().parents[1]/'scripts/soak/symlink_replay_on_mount.py')
+replay=importlib.util.module_from_spec(spec);spec.loader.exec_module(replay)
+
+class ReplayProbeTest(unittest.TestCase):
+    setUp=ProbeTest.setUp
+    def proof(self):
+        return ''.join(f'test-create-retry: stage={i} seq=17 ino=42 identical=1\n' for i in range(3))
+
+    def test_proof_requires_all_stages_and_same_identity(self):
+        self.assertEqual(replay.replay_proof(self.proof())['stages'],[0,1,2])
+        for bad in ('',self.proof().splitlines()[0],self.proof()+self.proof(),self.proof().replace('stage=1 seq=17','stage=1 seq=18'),self.proof().replace('stage=2 seq=17 ino=42','stage=2 seq=17 ino=43')):
+            with self.assertRaises(AssertionError):replay.replay_proof(bad)
+
+    def test_replay_target_and_fresh_identity(self):
+        (self.root/'client-a.log').write_text(self.proof())
+        result=replay.run(self.root)
+        self.assertEqual(result['verdict'],'PASS',result)
+        self.assertEqual(result['fresh_identity_errno'],errno.EEXIST)
+        self.assertTrue(result['hardlink_survived_unlink'])
+        self.assertFalse((self.root/'mount-a/w58-live-retry').is_symlink())
+        self.assertFalse((self.root/'mount-a/soak-symlink-replay-alias').is_symlink())
+
+    def test_denied_lease(self):
+        (self.root/'lease.json').write_text('{"allow_write":true,"valid_until":0}')
+        with patch.object(replay.os,'symlink') as create:
+            self.assertEqual(replay.run(self.root)['verdict'],'PROBE_ERROR')
+            create.assert_not_called()
+
+    def test_missing_hook_fails_and_cleans(self):
+        with patch.object(replay.time,'monotonic',side_effect=[0,3]):
+            self.assertEqual(replay.run(self.root)['verdict'],'PROBE_ERROR')
+        self.assertFalse((self.root/'mount-a/w58-live-retry').is_symlink())
+
+
 if __name__=='__main__':unittest.main()
