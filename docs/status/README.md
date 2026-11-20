@@ -73,3 +73,7 @@ were dominated by apply wait, sync and append completion; timeouts remain open.
 A real-disk regression reproduced a redundant Raft sync for an already
 durable waiting prefix. The captured-prefix repair passes durability and
 rotation checks; distributed performance qualification is pending.
+
+Captured-prefix repair `4d4062bb9` passed attempt 07 (192/192 functional,
+clean closure), but 80 appends still took 32.66 s: no deadline improvement
+claimed, and continuous deployment remains pending.

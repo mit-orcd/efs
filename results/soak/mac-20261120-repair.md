@@ -271,3 +271,35 @@ removed after process/mount checks; successful fixtures self-cleaned.
 This fixes a demonstrated extra barrier, not a proven explanation of the
 original timeout. Normal committed-revision build and bounded distributed
 remeasurement remain required before deployment or a performance claim.
+
+
+### Attempt 07: captured-prefix repair, no deadline improvement
+
+Normal exact source `4d4062bb922923d878c1be2495502d5208d905c8`; all three
+binary versions matched and hashes are in local
+`efs-soak-validation-20261120-07/build.json`. Same environment, workload,
+profiling, quotas and unchanged guards as attempt 06. Reproduce with the
+same prepare/controller commands above using a distinct run identity.
+
+Functional **PASS 192/192** (98 + 94), all transactions cleaned. All owned
+services exited 0; all three hosts verified no owned mount/process, then
+removed raw stores/logs. No safety intervention. Compact build, final,
+profile and closure receipts remain in the attempt 07 local directory.
+
+80-append diagnostic: **32.663 s**, versus attempt 06's 32.232 s. Close
+22.945 s, open 8.708 s, stat 0.517 s. This supplies no meaningful timing
+improvement and remains above the original 15-second limit. Do not claim
+the original timeout fixed by the independently reproduced sync repair.
+
+66 slow single-record REPORT samples totaled 11.385 s: log sync 2.094 s,
+apply wait 6.222 s, append resolution/bookkeeping 3.019 s, admission
+0.045 s, packing/push + submission 0.005 s. Zero sampled nonzero verdicts.
+192 slow multi-record samples totaled 90.971 s, including packing/push
+29.819 s and units 60.817 s. Different sample counts and overlapping
+requests prevent treating these aggregate differences as a speedup.
+
+The redundant-barrier repair is retained because its deterministic
+regression proves the defect and preserves exact durable boundaries.
+Remaining timeout investigation must address the underlying publication
+and completion round trips under loaded storage; continuous deployment
+remains pending.
