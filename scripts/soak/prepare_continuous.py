@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Stage one fresh continuous identity; never start services or grant leases.
+
+Usage: prepare_continuous.py LOCAL IDENTITY BUILD_DIRECTORY
+LOCAL/build.json supplies the exact source and three normal binary hashes.
+Harness files come from that same committed revision. Partial staging is
+recorded and cannot be repeated automatically under the same identity.
+"""
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from close_continuous import HOSTS, NAMES, validate
+
+REPO = Path(__file__).resolve().parents[2]
+HARNESSES = ('service.py', 'workload.py', 'retry_tracker.py', 'lease_writer.py',
+             'store_usage.py', 'continuous_coverage.py', 'fixture_archive.py')
+LOCAL_FILES = ('monitor.py', 'store_usage.py', 'snapshot_ring.py')
+
+
+def ssh(host, command, data=None):
+    return subprocess.run(['ssh', '-o', 'ConnectTimeout=8', host, command],
+                          input=data, capture_output=True, check=True, timeout=60).stdout
+
+
+def committed(source, name):
+    return subprocess.run(['git', 'show', source+':'+name], cwd=REPO,
+                          capture_output=True, check=True).stdout
+
+
+def manifest(build, identity, directory):
+    if not re.fullmatch(r'mac-continuous-[A-Za-z0-9-]+', identity):
+        raise ValueError('invalid fresh continuous identity')
+    if not re.fullmatch(r'/data1/efs/evidence/[A-Za-z0-9_/-]+', directory) or '..' in Path(directory).parts:
+        raise ValueError('invalid build directory')
+    if not re.fullmatch(r'[0-9a-f]{40}', build['source']):
+        raise ValueError('exact source required')
+    hashes = build['hashes']
+    if set(hashes) != {'efsd', 'efs-fuse', 'efs-mgmt'} or any(
+            not re.fullmatch(r'[0-9a-f]{64}', value) for value in hashes.values()):
+        raise ValueError('exact binary hashes required')
+    if build.get('probe') is not None or build.get('fault_scope') != 'none; normal binaries':
+        raise ValueError('continuous deployment requires normal binaries')
+    prefix = identity.replace('mac-continuous-', 'efs-continuous-', 1)
+    m = dict(identity=identity, source=build['source'], mode='continuous', end=None,
+             remote_root='/data1/efs/evidence/'+identity, hosts=list(HOSTS),
+             binaries=hashes, services_started=False,
+             units={h: {n: prefix+'-'+n+'.service' for n in NAMES[h]} for h in HOSTS},
+             guards=dict(mac_free=100*1024**3, data_free=5*1024**3,
+                         os_free=1024**3, mem_available_kib=200*1024,
+                         store_limit=6*1024**3, lease_seconds=90),
+             quota='2G', memory_max=dict(node='512M', client='250M', workload='250M', coverage='250M'))
+    validate(m)
+    return m
+
+
+def prepare(local, identity, directory, remote=ssh, read_source=committed):
+    local = Path(local).resolve()
+    build = json.loads((local/'build.json').read_text())
+    m = manifest(build, identity, directory)
+    for name in ('prepare-attempt.json', 'prepared.json', 'run.json'):
+        if (local/name).exists():
+            raise ValueError('existing attempt: inspect; never restage or restart')
+    # Validate every byte and prerequisite before creating any remote path.
+    files = {name: read_source(m['source'], 'scripts/soak/'+name) for name in set(HARNESSES+LOCAL_FILES)}
+    files['posix/posix_suite.py'] = read_source(m['source'], 'tests/posix/posix_suite.py')
+    binaries = {}
+    for name, digest in m['binaries'].items():
+        data = remote('efs1', 'sudo -n -u efs cat '+directory+'/'+name)
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError('binary hash mismatch: '+name)
+        binaries[name] = data
+    r = m['remote_root']
+    for host in HOSTS:
+        remote(host, 'test ! -e '+r)
+    m['harness_hashes'] = {n: hashlib.sha256(b).hexdigest() for n,b in files.items()}
+    receipt = dict(source=m['source'], remote_root=r, time=time.time(), state='STAGING', hosts=[])
+    # Exclusive claim also prevents concurrent controllers using this local root.
+    with (local/'prepare-attempt.json').open('x') as f:
+        json.dump(receipt, f)
+    try:
+        for host in HOSTS:
+            # mkdir without -p is an exclusive remote identity claim.
+            remote(host, 'sudo -n mkdir '+r+' && sudo -n chown efs:efs '+r)
+            remote(host, 'sudo -n -u efs mkdir '+ ' '.join(r+'/'+n for n in ('bin','store','mount-a','mount-b','posix')))
+            payloads = {n: files[n] for n in HARNESSES}
+            payloads['posix/posix_suite.py'] = files['posix/posix_suite.py']
+            payloads.update({'bin/'+n:b for n,b in binaries.items()})
+            payloads['lease.json'] = b'{"valid_until":0,"allow_write":false}\n'
+            for name, data in payloads.items():
+                remote(host, 'sudo -n -u efs tee '+r+'/'+name+' >/dev/null', data)
+                actual = remote(host, 'sha256sum '+r+'/'+name).decode().split()[0]
+                if actual != hashlib.sha256(data).hexdigest():
+                    raise ValueError('staged hash mismatch: '+host+'/'+name)
+            remote(host, 'sudo -n chmod 755 '+ ' '.join(r+'/bin/'+n for n in binaries))
+            remote(host, 'sudo -n -u efs tee '+r+'/prepared.json >/dev/null', json.dumps(m).encode())
+            receipt['hosts'].append(host)
+        for name in LOCAL_FILES:
+            with (local/name).open('xb') as f:
+                f.write(files[name])
+        m['prepared_at'] = time.time()
+        with (local/'prepared.json').open('x') as f:
+            json.dump(m, f, indent=2)
+        receipt['state'] = 'PREPARED_NO_SERVICES'
+        return m
+    except BaseException:
+        receipt['state'] = 'PARTIAL_INSPECT_REQUIRED'
+        raise
+    finally:
+        (local/'prepare-attempt.json').write_text(json.dumps(receipt, indent=2)+'\n')
+
+
+if __name__ == '__main__':
+    print(json.dumps(prepare(*sys.argv[1:])))

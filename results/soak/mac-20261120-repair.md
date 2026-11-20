@@ -1107,3 +1107,75 @@ and check both expected path outcomes and cleanup with mocked placement.
 Linux17/17PASS. Catalog PASS. These unit tests are not live transaction proof;
 live validation is NOTRUN at this implementation checkpoint. No product
 mutation code or existing run result changed.
+
+## Forced cross-group live validation — attempt 11 (2026-11-20)
+
+**PASS2/2**, normal binaries from exact
+`c3d77880a9e4bdcdde2d67f3b7d3d0f3bda4be9f`, built on efs1 at
+`2026-11-20T20:19:37Z` with `make -j2 efsd efs-mgmt efs-fuse
+EFS_GIT_ID=c3d77880a EFS_GIT_DESCRIBE=c3d77880a
+EFS_GIT_BRANCH=codex/mac-soak-repair-20261120`. No fault objects or environment.
+SHA256 efsd/server `04dbf1b47f497d6605ba734fc3865de9cc737efbc856c1f1adf3411c99d7481c`,
+client `14d4c19a1a500af7b9e0662f04437ad8f38a90bf2001a196edd09a1a0993fc91`,
+management `42434dceca77cd0cda328aa061c5530c6af101f79cf0dd765b9cef9e1f8cfc09`.
+
+Fresh `mac-validation-20261120-11`, same three VMs/TCP/two groups0x7,
+2GiB/member stores, buffered I/O, four mounts, fixed guards/caps/leases and
+120-second probe deadline. No background workload. `probe: symlink-crossgroup`
+uses the existing prepare/controller commands. Successful begin/finish switched
+the private empty directory to HASHED; its parent group was0, chosen lane31.
+Both created child inodes landed in opposite group2. The first4095-byte target
+exercised first-use transaction creation; the relative second target on the
+same lane exercised established remote-lane creation. Peer size and readlink
+passed for both. Private children and directory were deleted.
+
+All3nodes,4clients and probe exited0, normal unmount completed, and independent
+root process/mount absence checks passed. Stores/logs and copied binaries were
+pruned; compact receipts reside at
+`/Users/mike/Documents/Codex/efs-soak-validation-20261120-11` and remote harness/
+receipt roots `/data1/efs/evidence/mac-validation-20261120-11`. No raw payloads
+remain. Together with attempts09/10, this validates the scoped partial-symlink
+repair for bounded targets, negative refusal, committed replay, hardlinks and
+both remote creation paths. Original natural EIO causality remains unproven.
+
+
+## Mixed validation — attempt 12 (2026-11-20)
+
+**Functional PASS183/183; original latency gate remains FAIL.** Exact source,
+normal binary hashes and build identity are identical to attempt11 above.
+Fresh identity `mac-validation-20261120-12` used three VMs, TCP, two Raft groups
+with voters0x7, 2GiB/member quota, four buffered FUSE mounts, eight workload
+workers across two hosts for120seconds, and unchanged resource guards/90s leases.
+Reproduce with `prepare_distributed_profile.py LOCAL mac-validation-20261120-12
+/data1/efs/evidence/mac-repair-20261120/src` then `distributed_profile.py LOCAL`,
+using a fresh unused identity and `build.json` with the source/hashes above and
+`probe:null`. Never rerun an existing identity.
+
+Host1 completed92/92 and host2 completed91/91 transactions; all183 were cleaned,
+with zero recorded failures or retries. The separate80-append/close/stat diagnostic
+completed in28.8783896seconds, monotonic mtime and cleanup successful. This exceeds
+the original15-second acceptance gate; the diagnostic60-second deadline does not
+replace that gate. Close consumed19.743246seconds total (median189.25ms), open
+5.719896seconds and stat2.608434seconds. No full POSIX suite or sustained stability
+claim follows from this bounded run; original unreproduced issues remain OPEN.
+
+All3nodes,4clients,2workloads and coverage exited0. Normal unmount and independent
+root process/mount absence checks passed. Stores/logs/copied binaries pruned;
+compact local receipts at `/Users/mike/Documents/Codex/efs-soak-validation-20261120-12`
+and remote harness/receipts at `/data1/efs/evidence/mac-validation-20261120-12`.
+Post-prune free bytes: efs1=13601300480, efs2=16872050688, efs3=20294647808.
+
+## Continuous preparation guard (2026-11-20)
+
+**Unit PASS5/5; live staging/startup NOTRUN.** `scripts/soak/prepare_continuous.py`
+adds staging only, on parent source c3d77880a plus this commit. It reads committed
+harness/suite files from the exact binary source revision, verifies all binary
+hashes before remote mutation, exclusively claims a fresh identity, verifies
+staged hashes, installs denied leases and records partial attempts without
+restarting or deleting them. It preserves the existing fixed guards, memory caps
+and 2GiB/member quota; it starts no service. Normal-build metadata is required.
+Run `python3 tests/test_soak_prepare_continuous.py` on Mac/Linux; injected hash,
+foreign-root and transport refusals verify no launch/grant/retry through partial
+staging. `python3 tests/test_make_test_recipe.py` PASS. These mocked tests do not
+prove host deployment. Startup orchestration and live continuous lifecycle
+qualification remain pending; no continuous run has been started.

@@ -615,6 +615,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_soak_symlink_probe.py
 	python3 tests/test_soak_fixture_archive.py
 	python3 tests/test_soak_close_continuous.py
+	python3 tests/test_soak_prepare_continuous.py
 	python3 tests/test_soak_closure_gate.py
 	python3 tests/test_soak_monitor_shutdown.py
 	python3 tests/test_soak_continuous_coverage.py
