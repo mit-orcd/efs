@@ -1513,6 +1513,7 @@
     "tests/test_pressure_cohort.py": 2,
     "tests/test_pressure_contention.py": 2,
     "tests/test_pressure_index.py": 2,
+    "tests/test_pressure_wait_budget.py": 2,
     "tests/test_propose_hold_ownership.py": 1,
     "tests/test_pub_stage.c": 28,
     "tests/test_pub_unit_forward_abort.py": 1,
@@ -1825,7 +1826,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "6b78e70eaca1e8a3adb4c98ae2c5cd19dfc309d9ee7572672fbd3828ddf36725",
+    "Makefile": "f57ac649153f5e45941cdaf64252696f70cfff1077e5d62faa89e9ae00487fed",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -1835,7 +1836,7 @@
     "docs/how-it-works/architecture.md": "da3431b6806a943bf62c56d79a334fadb41acb1cef32b57ac4459c5d82944a0c",
     "docs/how-it-works/design-rationale.md": "fed1250fdfcd780a8a62f695783a9aa8531217b703b44ab743eddd99625cb701",
     "docs/how-it-works/developing.md": "d964650c84fa66fdb4ea38b4500d6519bf76957538f5a1fdb4086a2f0de48c2e",
-    "docs/how-it-works/diagnostics.md": "5c9641fd5303bb8068a7204d31c8b7c11dde29f8d0b66b05972e72f308026d74",
+    "docs/how-it-works/diagnostics.md": "be974255a429cef958a210c5329bf11372ddb17796ba61a3e144e217bda98ab8",
     "docs/how-it-works/failure-routes.md": "2b4192ff9b1840b042417455ec8b78c36b62eb36612dd7e99ce39538d1ee436b",
     "docs/how-it-works/failure-tolerance.md": "39d472b112513e0741ab6cf88c5372bce0f1a306aa0aae733e191148efb9ebb2",
     "docs/how-it-works/metrics.md": "f513f16faf6b137f56f6570ad19a5ef63930a79c470ba270487b8fade5a0c3b7",
@@ -2505,8 +2506,8 @@
     "src/client/efs_fuse/release.h": "75b59f0a6f9692d79d494cb2201a52dbacb6cb6939481b865506830c14705921",
     "src/client/efs_fuse/support.c": "0ded9093e0c732b38e25550df88331b778d53a8a431bda93404e9b280f5d4689",
     "src/client/efs_fuse/support.h": "4392e4879773b2a3580a62847eaa7f943403c50662e9d510c7c5fbf2ca53a0d6",
-    "src/client/efs_fuse/write.c": "7b407026358ce122665e001d86ed0b80d1312930e489c859cb52119b37751965",
-    "src/client/efs_fuse/write.h": "8ccc45438b7c5ad4b1a325fa0f207fdc0caed1a9fb71a1333ef4528e42ff9f0b",
+    "src/client/efs_fuse/write.c": "b55fb279ffd95c308649bf86d3e5b692bb04e0493ed27b011a083bf11d4b1215",
+    "src/client/efs_fuse/write.h": "aca14faf85d86ac3e3b5f1827e354b79f85df8ce4976c82770311da97f302c45",
     "src/client/efs_fuse/writeback.c": "3620a49fbe77ea8079f090d28c23dd38b360ba97fa2c4a62a1f917568f8608d8",
     "src/client/efs_fuse/writeback.h": "af65065a23da48e14ac771ba24ffd00cfef34aa2d945628ee7bfacf7b47e0d7d",
     "src/client/inode_rpc.c": "99ababd72d781ec7db1e5958177bfc1ee58bf074499ae717498430407f425926",
@@ -2700,7 +2701,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "393c39fb10618233652f5327969b24b5fde548f10c584d8c64d1333f3ed6b38c",
+    "tests/budgets.tsv": "1cbb044d576dfccb7bb4461b22c1a6593fac5c9a53587f8b0e3360c466416ca0",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -3399,6 +3400,7 @@
     "tests/test_pressure_cohort.py": "2bf81679de78a7017d416a21f93e027c9cc6a98adc500dd91f76a47b66c71b5c",
     "tests/test_pressure_contention.py": "012e7582a8bbba97964406850541aa461a5658bda12054df8d7cdcf4b15a91ce",
     "tests/test_pressure_index.py": "5cf796e373e77474edf73a4ee9d1a82f90853556be5f52b1ffe3e18c2543a83c",
+    "tests/test_pressure_wait_budget.py": "3d31367de871be120bc3804475538e5f196ecbc1686cf864b99233d0ca52f38f",
     "tests/test_propose_hold_ownership.py": "dc97a7c65547ecaaa3328995bb145be97ab69ea77dc801c5e599c0482a8bfe5c",
     "tests/test_pub_stage.c": "883d78df5f91ced44917a0af94b624951521a08d76ef7820b201638433e82d13",
     "tests/test_pub_unit_forward_abort.py": "4d1a2e1b5d6ab1a52e38a6e21996f835c370bcc686599fb0ef22ab6afaf4d20d",
@@ -3710,10 +3712,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2457
+    "calls": 2458
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "dfe1dcb3f42b79bb4304d0b0ddc782aed1dbad2f"
+  "source_commit": "605b6054e937350e076ee867a26a78bcd366bd0e"
 }
