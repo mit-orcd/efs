@@ -72,26 +72,26 @@ int server_put_orphan_delete(struct efsd_server *s, const uint8_t *body, uint32_
     uint32_t export_id = efs_put_upload_rd32(body), n = efs_put_upload_rd32(body + 4);
     if (!n || n > EFS_PUT_ORPHAN_DELETE_MAX || bytes != EFS_PUT_ORPHAN_DELETE_LEN(n))
         return reply->rc = EFS_ERR_INVAL;
-    struct efs_put_ticket t[EFS_PUT_ORPHAN_DELETE_MAX], q[EFS_PUT_ORPHAN_DELETE_MAX];
-    uint32_t at[EFS_PUT_ORPHAN_DELETE_MAX], nq = 0;
+    struct efs_put_ticket t[EFS_PUT_ORPHAN_DELETE_MAX];
+    uint32_t fi[EFS_PUT_ORPHAN_DELETE_MAX], at[EFS_PUT_ORPHAN_DELETE_MAX], nq = 0;
     for (uint32_t i = 0; i < n; i++) {
         const uint8_t *item = body + 8 + i * EFS_PUT_ORPHAN_ITEM_LEN;
-        reply->item_rc[i] = put_orphan_check(s, export_id, efs_put_upload_rd32(item), item + 4, &t[i]);
+        fi[i] = efs_put_upload_rd32(item);
+        reply->item_rc[i] = put_orphan_check(s, export_id, fi[i], item + 4, &t[i]);
         if (reply->item_rc[i] == EFS_OK) {
-            q[nq] = t[i];
             at[nq++] = i;
             reply->item_rc[i] = EFS_ERR_STALE; /* until the orphan record is proven */
         }
     }
     uint64_t proven = 0;
-    int prc = nq ? server_raft_host_put_orphan_proof(q, nq, &proven) : EFS_OK;
+    /* One query: the member asks t[at[0]]'s group only; the group answers INVAL for a mixed batch. */
+    int prc = nq ? server_raft_host_put_orphan_proof(t, at, nq, &proven) : EFS_OK;
     for (uint32_t k = 0; k < nq; k++) {
         uint32_t i = at[k];
         if (prc != EFS_OK)
             reply->item_rc[i] = prc;
         else if (proven >> k & 1)
-            reply->item_rc[i] = put_orphan_delete_one(s, export_id,
-                    efs_put_upload_rd32(body + 8 + i * EFS_PUT_ORPHAN_ITEM_LEN), &t[i]);
+            reply->item_rc[i] = put_orphan_delete_one(s, export_id, fi[i], &t[i]);
     }
     /* One syncfs per filesystem makes the whole batch's unlinks durable (the
      * deletes above skipped their directory syncs): OK means durably gone. */

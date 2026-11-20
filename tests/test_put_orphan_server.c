@@ -12,9 +12,9 @@ static int delete_rc, deletes, cleanups, syncs, sync_rc, deletes_at_sync;
 /* K139: the group's answer to the member's one proof query per request. */
 static int proof_rc, proof_calls;
 static uint64_t proof_mask = 1;
-int server_raft_host_put_orphan_proof(const struct efs_put_ticket *t, unsigned n, uint64_t *mask)
+int server_raft_host_put_orphan_proof(const struct efs_put_ticket *t, const uint32_t *at, unsigned n, uint64_t *mask)
 {
-    assert(n && n <= EFS_PUT_ORPHAN_BATCH_MAX && !memcmp(t[0].checksums, expected.checksums, sizeof(expected.checksums)));
+    assert(n && n <= EFS_PUT_ORPHAN_BATCH_MAX && !memcmp(t[at[0]].checksums, expected.checksums, sizeof(expected.checksums)));
     proof_calls++;
     *mask = proof_rc == EFS_OK ? proof_mask : 0;
     return proof_rc;

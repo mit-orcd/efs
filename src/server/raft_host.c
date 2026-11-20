@@ -2472,18 +2472,18 @@ static uint8_t put_ticket_group(const struct efs_put_ticket *t)
 }
 
 /* K139: the member's proof that tickets are retired orphans: one query per batch. */
-int server_raft_host_put_orphan_proof(const struct efs_put_ticket *t, unsigned n, uint64_t *mask)
+int server_raft_host_put_orphan_proof(const struct efs_put_ticket *t, const uint32_t *at, unsigned n, uint64_t *mask)
 {
     uint8_t query[3 + EFS_PUT_ORPHAN_BATCH_MAX * EFS_PUT_TICKET_WIRE_LEN];
     struct efs_msg_raft_mkfs_reply out;
     *mask = 0;
     if (!n || n > EFS_PUT_ORPHAN_BATCH_MAX)
         return EFS_ERR_INVAL;
-    query[0] = put_ticket_group(&t[0]);
+    query[0] = put_ticket_group(&t[at[0]]);
     query[1] = EFS_MD_REQ_PUT_ORPHAN_PROOF;
     query[2] = (uint8_t)n;
     for (unsigned i = 0; i < n; i++)
-        if (efs_put_ticket_encode(&t[i], query + 3 + i * EFS_PUT_TICKET_WIRE_LEN) != EFS_OK)
+        if (efs_put_ticket_encode(&t[at[i]], query + 3 + i * EFS_PUT_TICKET_WIRE_LEN) != EFS_OK)
             return EFS_ERR_INVAL;
     server_raft_host_submit(query, 3 + n * EFS_PUT_TICKET_WIRE_LEN, &out);
     if (out.rc == EFS_OK)
@@ -4921,7 +4921,7 @@ static int host_report_primary_pick(struct efs_raft_host *h,
  * Keep its route off the mutation pool and within the read budget. */
 static int host_submit_read_only(const uint8_t *cmd,uint32_t clen)
 {
-    return !clen || (cmd && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS);
+    return !clen || (cmd && (cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS || cmd[0]==EFS_MD_REQ_PUT_ORPHAN_PROOF));
 }
 
 static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
