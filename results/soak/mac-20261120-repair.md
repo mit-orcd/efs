@@ -133,3 +133,38 @@ Distributed profile reproduction: build the cited source normally on efs1 in an 
 Attempt04 (2026-11-20) tested normal source e581f048c063d8002c06596df20733ba578edcbc, three Fedora ARM64 VMs/TCP, same2GiB/member quotas/four mounts/eight workers and fixed guards, with EFS_RPC_PROF=1/EFS_WRITE_PROF=1. Workload204/204transactionsPASS (102per host), every owned node/client/workload/coverage exit0, normal unmounts and no owned processes verified before raw stores/logs deletion. Diagnostic80appends completed34.480s (close24.281s,open9.288s); the original15s gate is still not met. The last available leader write-phase snapshot covers only about1000proposals: persist1001samples21.716s total (21.7ms mean), commit_apply780samples44.832s total (57.5ms mean); mutex acquisition1003samples2.215ms total and wake780samples61.295ms total. Histogram p50 upper bounds are32.767ms persist and65.535ms commit_apply. These overlapping cumulative early samples include startup and cannot prove the full run's bottleneck or justify weakening durability. No new product fix claimed; next trace quorum/durable publication stages with fuller interval coverage. Binaries SHA256: efsd85a95ac5d7c988616e31b4e04a234c959751aeb555b621b7b93efed3b5aacbb7; efs-fuse d7bfdf76d2993e02f612fda598f2db48f51359416e83c50ff64218844b57b637; efs-mgmt ee40697cdbcb76c640d1eacc91c8d825530cf8a850e09692df58e7105a67baa2. Compact local evidence: `/Users/mike/Documents/Codex/efs-soak-validation-20261120-04`. Generic reproduction scripts preserve the tested controller's guards and lifecycle; their CLI parameterization was compile-checked, with underlying service2tests and scheduler3testsPASS.
 
 Attempt05 repeats the same normal e581f048c binaries/topology/guards, adding existing EFS_BATCH_OBS=1/EFS_RAFT_OBS=1. Generic prepare/controller execution PASS:174/174transactionsPASS (87perhost), all owned service exits0 and normal closure verified; raw stores/logs removed. Diagnostic80appends took52.904s, with42.536s in close; instrumentation and run variability prevent a clean performance comparison to attempt04. Compact profile-summary.json retains one cumulative batch histogram and at most16Raft-summary lines per service. Live collection validated those bounds and all three hosts. Final sync errors:0/5915,0/5860,0/5941syncs; follower errors and inbox drops zero. AppendEntries timeout counters:1/5388initial windows on efs1,1/7389 on efs2,0/0 on efs3; these are protocol counters including startup, not failed workload transactions. Mean sync times16.143/16.193/15.781ms and inbox ages11.505/9.862/34.457ms; sampled transport averages below1ms. Follower receive batches cross a synchronous durable-log barrier under the host mutex, with handoff only after each completed batch. Publication preserves PREPARE/DECIDE/RESOLVE barriers. These observations do not establish a safe fix; neither barrier may simply be removed to meet the15s gate. Four original deadline failures remain open; no continuous deployment or performance-fix claim.
+
+
+### Withdrawn same-group publication experiment (2026-11-20)
+
+Verdict: **NOT A FIX** for the distributed 80-append deadline failure. An
+uncommitted overlay on `139121369` combined a same-group transaction's DECIDE
+and RESOLVEs after PREPARE. Memory and synchronous-LSM rollback/replay tests
+passed, as did the existing cross-group forward-abort live test (12/12 forced
+refusals, maximum write+fsync 0.5 s within 3 s). These establish only the
+experiment's tested behavior, not relevance to the original failure.
+
+A new three-member TCP loopback, 1 GiB/member, buffered FUSE gate on efs1
+attempted to kill the coordinator after the compound command applied and
+before its reply. Its 4 KiB overwrite never reached the fault barrier; the
+gate **FAILed** after 36.29 s, before any deliberate coordinator kill. No
+safety intervention occurred. All owned processes/mounts closed and raw
+fixture stores/logs were removed; compact receipt remains at
+`/data1/efs/evidence/mac-repair-20261120/local-commit-crash/result.json`.
+Binary label was `139121369-local-prototype`, not a qualified commit.
+
+Source inspection explains the missing trigger: the REPORT unit packing
+path queues a transaction only for `u->n >= 2`; one mapping is submitted
+directly through `host_pub_batch_push`. The original 80 one-byte appends
+stay within one chunk. Combining that unused transaction path therefore
+cannot remove their measured latency. The candidate was withdrawn without
+commit/deployment; its source/test patch is preserved locally as
+`efs-soak-20261119/undeployed-local-commit-experiment.patch`. The owned remote
+build is experimental and must be replaced from committed source before
+further acceptance/deployment.
+
+Reproduce the relevant path with `python3 scripts/soak/measure_mtime.py MOUNT`
+and inspect `server_raft_host_report` unit packing and
+`host_complete_single_append`. The diagnostic's 60-second bound is not the
+original 15-second acceptance gate. Remaining work is the actual single-map
+REPORT/append path; all original timeout verdicts remain open.

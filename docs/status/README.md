@@ -60,3 +60,7 @@ gate or authorize deployment. Keep unresolved work linked from its queue/ledger.
 ## Mac deleting-soak repair branch
 
 [Harness groundwork and unresolved product findings](../../results/soak/mac-20261120-repair.md): original functional gate FAIL; replacement continuous run NOTRUN. Harness regressions pass; xattr lost-reply defect reproduced on the frozen original and repaired in live validation. Xattr repair committed as a1beae97f; distributed validation reproduced all four recurring POSIX deadlines; diagnostic timing is dominated by close; attempt04 phase samples show persistence and commit/apply waits, with no performance fix yet. Remaining write/namespace/timeout causes are under investigation. Continuous workload drain and bounded service groundwork tested; no continuous redeployment claimed.
+
+Mac soak repair: same-group publication experiment withdrawn; single-map
+REPORTs bypass that transaction path, so no original timeout fix is claimed.
+See [repair evidence](../../results/soak/mac-20261120-repair.md).
