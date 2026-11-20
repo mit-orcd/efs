@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -115,6 +116,42 @@ class ReplayProbeTest(unittest.TestCase):
         with patch.object(replay.time,'monotonic',side_effect=[0,3]):
             self.assertEqual(replay.run(self.root)['verdict'],'PROBE_ERROR')
         self.assertFalse((self.root/'mount-a/w58-live-retry').is_symlink())
+
+
+spec=importlib.util.spec_from_file_location('cross_probe',Path(__file__).resolve().parents[1]/'scripts/soak/symlink_crossgroup_on_mount.py')
+cross=importlib.util.module_from_spec(spec);spec.loader.exec_module(cross)
+
+class CrossProbeTest(unittest.TestCase):
+    setUp=ProbeTest.setUp
+    def test_names_match_production_lanes(self):
+        root=Path(__file__).resolve().parents[1]
+        p=self.root/'lane.c';p.write_text('#include "efs/kv_key.h"\n#include <stdio.h>\nint main(int argc,char **argv){for(int i=1;i<argc;i++)printf("%u\\n",efs_kv_dir_lane(argv[i]));}\n')
+        subprocess.run(['cc','-I'+str(root/'include'),str(p),str(root/'src/kv/kv_key.c'),'-o',str(self.root/'lane')],check=True)
+        chosen=cross.names();actual=subprocess.check_output([str(self.root/'lane')]+chosen,text=True).splitlines()
+        self.assertEqual([int(x) for x in actual],[cross.lane(x) for x in chosen])
+        self.assertEqual(len(set(actual)),1);self.assertEqual(int(actual[0])%2,1)
+
+    def test_ambiguous_admin_reply_is_not_retried(self):
+        with patch.object(cross.subprocess,'run',return_value=SimpleNamespace(returncode=1,stdout='')) as admin,patch.object(cross.os,'symlink') as create:
+            result=cross.run(self.root)
+        self.assertEqual(result['verdict'],'PROBE_ERROR');self.assertEqual(admin.call_count,1);create.assert_not_called()
+
+    def test_guard_refusal(self):
+        (self.root/'lease.json').write_text('{"allow_write":true,"valid_until":0}')
+        with patch.object(cross.subprocess,'run') as admin:
+            self.assertEqual(cross.run(self.root)['verdict'],'PROBE_ERROR');admin.assert_not_called()
+
+    def test_both_paths_and_cleanup(self):
+        targets={};original=os.symlink
+        def create(target,path):targets[path.name]=target;original('placeholder',path)
+        def row(path):
+            parent=(self.root/'mount-a/soak-symlink-crossgroup').stat().st_ino
+            return SimpleNamespace(st_ino=parent^1,st_size=len(targets[path.name]))
+        with patch.object(cross.subprocess,'run',return_value=SimpleNamespace(returncode=0,stdout='raft-dir status=0 rc=0')) as admin,patch.object(cross.os,'symlink',create),patch.object(cross.os,'readlink',side_effect=lambda p:targets[p.name]),patch.object(cross.os,'lstat',side_effect=row):
+            result=cross.run(self.root)
+        self.assertEqual(result['verdict'],'PASS',result);self.assertEqual(result['targets_passed'],2)
+        self.assertEqual([c.args[0][-1] for c in admin.call_args_list],['begin','finish'])
+        self.assertFalse((self.root/'mount-a/soak-symlink-crossgroup').exists())
 
 
 if __name__=='__main__':unittest.main()

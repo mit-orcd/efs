@@ -575,6 +575,7 @@
     "scripts/soak/snapshot_ring.py": 4,
     "scripts/soak/store_usage.py": 3,
     "scripts/soak/symlink_atomic_on_mount.py": 4,
+    "scripts/soak/symlink_crossgroup_on_mount.py": 6,
     "scripts/soak/symlink_failure_on_mount.py": 4,
     "scripts/soak/symlink_replay_on_mount.py": 5,
     "scripts/soak/workload.py": 6,
@@ -1710,7 +1711,7 @@
     "tests/test_soak_service.py": 4,
     "tests/test_soak_snapshot_ring.py": 4,
     "tests/test_soak_store_usage.py": 6,
-    "tests/test_soak_symlink_probe.py": 17,
+    "tests/test_soak_symlink_probe.py": 24,
     "tests/test_soak_workload_accounting.py": 17,
     "tests/test_soak_write_diagnostics.py": 8,
     "tests/test_span_selection.py": 1,
@@ -2419,12 +2420,12 @@
     "scripts/soak/closure_gate.py": "dc690e6c249861a16f0264642907c08f0e3e52e3caaa1dbe284710fff25118b3",
     "scripts/soak/collect_profile.py": "6997885e57e3490dafc58da9f86876a88329c4eb175e756f93c3e5ad6c6109b5",
     "scripts/soak/continuous_coverage.py": "73d545f1eb9d0ce70943d159a25f89eba00ff34c990547a275cb2a550fb94ccb",
-    "scripts/soak/distributed_profile.py": "a29a546e6ceb8823f65d9cbb2e1b55aa2b81446c6040098492a2b4db3b93d827",
+    "scripts/soak/distributed_profile.py": "8742f39eef27d79cdb07e5e882a533539e6cb6c8eff46bbd0cd5c9a6adcc2ac1",
     "scripts/soak/fixture_archive.py": "4690b641f779425af801f7bae76e0ae23b361a5c2f091b84ca6c0920f89b28ca",
     "scripts/soak/lease_writer.py": "0511b61a3b587b0a5b0eabd9dd400689c63ecfe659bc1ae425b0bd1ab5fde10b",
     "scripts/soak/measure_mtime.py": "24f781e117242547a587c1d4c7cc4e4233b89f1c84b5cba1514215a87d060527",
     "scripts/soak/monitor.py": "24eb943a429bcfaf755d9503500b95fa6566ed9d14cda12e76fa64f6e116c064",
-    "scripts/soak/prepare_distributed_profile.py": "7d54dda7a193814d35c306fa16f7290a165091a4155e259b36a9625e52fed503",
+    "scripts/soak/prepare_distributed_profile.py": "398bd494607da32c5e1a8f65938b9b05d486258d7ff399c685506dd0f9481162",
     "scripts/soak/prepare_xattr_baseline_control.py": "d2bdee67c47c56084bfd44c47413aace19ca28b1b30f6267b8f0ed6c77f50cb5",
     "scripts/soak/probe_posix.py": "837523fb18c113f97a8716bc0a6821ca5afdbc74d3a3878ffdd4b7a4cf67231c",
     "scripts/soak/profile_coverage.py": "660219320932f9983a8fb16aec2fc5c8ce5a93470ab05a74b49eb75a126395cc",
@@ -2434,6 +2435,7 @@
     "scripts/soak/snapshot_ring.py": "3bc20bfd3ba9992185dc2808a76106e64babdbeec5f8d9a86488d9a6570de9e6",
     "scripts/soak/store_usage.py": "562c73721773802da877b25908c23afb36d199bdf4abeb0544fdb90749ce6c2e",
     "scripts/soak/symlink_atomic_on_mount.py": "717016ab97aa3dfe99233427b23e93baeb77c6f832d6204d85cce44763727ad4",
+    "scripts/soak/symlink_crossgroup_on_mount.py": "fe2cf1e1ca9d351ae80cbd1ce0b0738fe2a8902d83df5cd3da538e82d056a55a",
     "scripts/soak/symlink_failure_on_mount.py": "dafdccecfce72a8f9fdcbfa79e864e73747d6c8fbbe6147bd571ff00b464d14f",
     "scripts/soak/symlink_replay_on_mount.py": "d4bd01ca0051ffd7e1d85b57a1252c9225efc2d32a59d25bf1a8a3941b049d14",
     "scripts/soak/workload.py": "a60cbeb8d202910e1867990ff5f6ea13a9e764bf262f8598e3887110a20e3744",
@@ -3584,7 +3586,7 @@
     "tests/test_soak_service.py": "e88837c24d67e1988a1512c522672337ea5c8b6251688d9c54576c8e077d9e25",
     "tests/test_soak_snapshot_ring.py": "4e600ea828b0197bc9761811904c37da378aeaca41703e203131a627a61f1623",
     "tests/test_soak_store_usage.py": "dd2af4c334436148db6f4bce62c6e35b371727af0353dbe8972a2d2561ab8280",
-    "tests/test_soak_symlink_probe.py": "af80a3cec100cdb1bf96f3333a8f0647cb10df1835a22566eecf856c220fc8a5",
+    "tests/test_soak_symlink_probe.py": "ca811bebf9f841f4a74afe5d6bf172bfbb838a2cb9fa6bb45cddc6e4231cb0f7",
     "tests/test_soak_workload_accounting.py": "92fab9f6d145dc449101578a70284335e698b75b0cc51a481deba8707a74a00e",
     "tests/test_soak_write_diagnostics.py": "429f8c06e2ba9ae30a6131762aaa959c6dbfcde7160d421c2f202026f109f2d5",
     "tests/test_span_selection.py": "bced037667e2d94aa6921ee6583efb27a4e299114e72241f962ae511e7df7bb1",
@@ -3686,10 +3688,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2429
+    "calls": 2434
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "b30de972ec409ab35bb7403673654af8a011d3a9"
+  "source_commit": "78562e91f43cc68fa7f945f3075b55d867f1a6c5"
 }

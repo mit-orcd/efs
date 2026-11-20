@@ -1085,3 +1085,25 @@ Remaining gates: forced cross-group orchestration, broader functional/workload
 coverage and live continuous lifecycle qualification. Original unreproduced
 failures and timeout causes remain OPEN; this scoped pass does not label them
 fixed.
+
+## Forced cross-group symlink probe (2026-11-20)
+
+Base `78562e91f`. New `scripts/soak/symlink_crossgroup_on_mount.py` uses a
+private empty directory, successful `raft-dir begin/finish`, and two names on
+the same odd lane. Because the lane stride is odd, that lane maps to the group
+opposite the parent's inode shard. It requires opposite child-inode parity,
+peer readlink and exact size for a4095-byte first target and a second relative
+target while the first remains present. This exercises first-use transaction
+creation then established remote-lane creation. It uses normal binaries,
+no fault environment, the existing120-second alarm/lease and fixed controller
+guards. Ambiguous administrative replies stop without retry; only explicit
+NOT_PRIMARY permits trying another member. Cleanup deletes only the private
+children/directory. `probe: symlink-crossgroup` selects this bounded mode.
+
+Tests compare Python witness selection with compiled production
+`efs_kv_dir_lane`, refuse expired leases and ambiguous administrative replies,
+and check both expected path outcomes and cleanup with mocked placement.
+`python3 tests/test_soak_symlink_probe.py`: Mac16PASS/1existingAPFS-limitSKIP;
+Linux17/17PASS. Catalog PASS. These unit tests are not live transaction proof;
+live validation is NOTRUN at this implementation checkpoint. No product
+mutation code or existing run result changed.

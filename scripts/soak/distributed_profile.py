@@ -9,7 +9,7 @@ assert M['identity'].startswith('mac-validation-') and all(c.isalnum() or c=='-'
 assert HOSTS==['efs1','efs2','efs3'] and R=='/data1/efs/evidence/'+M['identity']
 IP={'efs1':'192.168.2.11','efs2':'192.168.2.12','efs3':'192.168.2.13'}
 PROBE=M.get('probe')
-assert PROBE in (None,'symlink-postcreate','symlink-atomic','symlink-replay')
+assert PROBE in (None,'symlink-postcreate','symlink-atomic','symlink-replay','symlink-crossgroup')
 USAGE=(S/'scripts/soak/store_usage.py').read_text()
 owned={h:[] for h in HOSTS}
 def ssh(h,c,data=None,timeout=30):
@@ -40,7 +40,7 @@ def guard(end):
 def unit(h,name,cmd,mem):
  u=TAG+'-'+name;owned[h].append(u);write('owned.json',owned)
  fault_env=''
- if PROBE and name.startswith('client-'):
+ if PROBE in ('symlink-postcreate','symlink-atomic','symlink-replay') and name.startswith('client-'):
   fault_env=(' --setenv=EFS_FAULT_CREATE_RETRY_FILE='+R+'/symlink-replay.refuse') if PROBE=='symlink-replay' else (' --setenv=EFS_FAULT_SYMLINK_CREATE_FILE='+R+'/symlink-create.refuse') if PROBE=='symlink-atomic' else (' --setenv=EFS_FAULT_SYMLINK_TARGET_FILE='+R+'/symlink-target.refuse')
  ssh(h,'sudo -n systemd-run --unit='+u+' --uid=efs --gid=efs -p RuntimeMaxSec=780 -p MemoryMax='+mem+' -p StandardOutput=null --setenv=EFS_TRANSPORT=tcp --setenv=EFS_RPC_PROF=1 --setenv=EFS_WRITE_PROF=1 --setenv=EFS_BATCH_OBS=1 --setenv=EFS_RAFT_OBS=1'+fault_env+' /usr/bin/python3 '+R+'/service.py '+R+' '+name+' '+shlex.join(cmd))
 

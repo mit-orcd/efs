@@ -12,7 +12,7 @@ assert B.startswith('/data1/efs/evidence/') and all(c.isalnum() or c in '/-_' fo
 HOSTS=['efs1','efs2','efs3']
 BUILD=json.loads((L/'build.json').read_text());EXPECTED=BUILD['hashes']
 PROBE=BUILD.get('probe')
-assert PROBE in (None,'symlink-postcreate','symlink-atomic','symlink-replay')
+assert PROBE in (None,'symlink-postcreate','symlink-atomic','symlink-replay','symlink-crossgroup')
 assert set(EXPECTED)=={'efsd','efs-fuse','efs-mgmt'}
 assert len(BUILD['source'])==40 and all(c in '0123456789abcdef' for c in BUILD['source'])
 def ssh(h,c,data=None):
@@ -34,6 +34,6 @@ for name,digest in EXPECTED.items():
   assert ssh(h,f'sha256sum {R}/bin/{name}').decode().split()[0]==digest
 manifest={'identity':IDENTITY,'purpose':'bounded distributed repair validation; not continuous run','source':BUILD['source'],'remote_root':R,'prepared_at':time.time(),'binaries':EXPECTED,'hosts':HOSTS,'services_started':False,'original_untouched':True,'probe':PROBE}
 ssh('efs1',f'sudo -n -u efs tee {R}/measure_mtime.py >/dev/null',(S/'scripts/soak/measure_mtime.py').read_bytes())
-ssh('efs1',f'sudo -n -u efs tee {R}/coverage.py >/dev/null',(S/'scripts/soak'/('symlink_replay_on_mount.py' if PROBE=='symlink-replay' else 'symlink_atomic_on_mount.py' if PROBE=='symlink-atomic' else 'symlink_failure_on_mount.py' if PROBE else 'profile_coverage.py')).read_bytes())
+ssh('efs1',f'sudo -n -u efs tee {R}/coverage.py >/dev/null',(S/'scripts/soak'/('symlink_crossgroup_on_mount.py' if PROBE=='symlink-crossgroup' else 'symlink_replay_on_mount.py' if PROBE=='symlink-replay' else 'symlink_atomic_on_mount.py' if PROBE=='symlink-atomic' else 'symlink_failure_on_mount.py' if PROBE else 'profile_coverage.py')).read_bytes())
 (L/'prepared.json').write_text(json.dumps(manifest,indent=2)+'\n')
 print(json.dumps(manifest))
