@@ -3,7 +3,7 @@
 from pathlib import Path
 import os,subprocess,tempfile,shlex
 import csrc
-root=Path(__file__).resolve().parents[1];s=csrc.module('raft_host','EFS_CLOSE_GC_SOURCE');a=s.index('struct close_step_scan {');b=s.index('static void host_gc_close_pass(',a)
+root=Path(__file__).resolve().parents[1];s=csrc.module('raft_host','EFS_CLOSE_GC_SOURCE');a=s.index('struct close_step_scan {');b=s.index('static void host_gc_orphan_pass(',a)
 code=r'''
 #include "efs/common.h"
 #include "efs/session.h"
@@ -17,7 +17,6 @@ struct efs_raft_host {void *kv;struct stats *s;uint32_t close_step_cursor_len[2]
 static unsigned phases[8],proposals,append_calls;static int initial_rc,lock_rc,append_rc;
 static int gc_gi(uint8_t group){return group==0?0:1;}
 static uint64_t rd64be(const uint8_t*p){uint64_t v=0;for(unsigned i=0;i<8;i++)v=v<<8|p[i];return v;}
-static uint32_t rd32be(const uint8_t*p){uint32_t v=0;for(unsigned i=0;i<4;i++)v=v<<8|p[i];return v;}
 static void wr64be(uint8_t*p,uint64_t v){for(unsigned i=8;i;i--){p[i-1]=v;v>>=8;}}
 #define efs_kv_lsm_scan_work fake_kv_scan_work
 static int work_stop;

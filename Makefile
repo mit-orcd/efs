@@ -556,6 +556,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k_register.py
 	python3 tests/test_k136_digest_verdict.py
 	python3 tests/test_k136_create_capture.py
+	python3 tests/test_k136_own_group.py
+	python3 tests/test_k136_parent_lifetime.py
 	python3 tests/test_k136_create_stamp.py
 	python3 tests/test_k136_digest_kinds.py
 	python3 tests/test_k136_stage_hint_fill.py
@@ -1446,6 +1448,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_e3_catchup.py 3
 	python3 tests/test_e3_catchup.py 4
 	python3 tests/test_e3_catchup.py 5
+	python3 tests/test_k136_removed_parent.py
 	python3 tests/test_conn_idle_reap.py
 	python3 tests/test_report_stepdown.py
 	python3 tests/test_w159_apply_wait.py

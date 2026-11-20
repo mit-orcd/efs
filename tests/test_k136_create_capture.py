@@ -5,7 +5,7 @@ are controlled stand-ins; their own algorithms are tested by test_meta_apply.
 This unit guards actual batch routing, not Linux daemon transport/snapshots.
 """
 from pathlib import Path
-import os, shlex, subprocess, tempfile
+import os, shlex, subprocess, tempfile, contextlib, json, hashlib
 import csrc
 root=Path(__file__).resolve().parents[1]
 s=csrc.module('meta_apply')
@@ -17,7 +17,7 @@ code=r'''
 #include "rows.h"
 #include "init.h"
 #include "lookup.h"
-static uint8_t group;static int replay;static efs_ino_t saved;
+static uint8_t group;static int missing_parent;static int replay;static efs_ino_t saved;
 static void own(const uint8_t *key,uint32_t n) {
  assert(n>=3 && efs_raft_shard_group(((uint32_t)key[0]<<8)|key[1])==group);
 }
@@ -29,8 +29,9 @@ int meta_write_batch(struct efs_kv *kv,const struct efs_kv_item *it,uint32_t n) 
  for(uint32_t i=0;i<n;i++)own(it[i].key,it[i].klen);
  return efs_kv_batch(kv,it,n);
 }
-int efs_meta_apply_get_inode(struct efs_kv *kv,efs_ino_t ino,struct efs_meta_row *out) {assert(0 && "foreign parent read");return EFS_ERR_IO;}
+int efs_meta_apply_get_inode(struct efs_kv *kv,efs_ino_t ino,struct efs_meta_row *out) {if(missing_parent)return EFS_ERR_NOT_FOUND;assert(0 && "foreign parent read");return EFS_ERR_IO;}
 int efs_meta_apply_lookup(struct efs_kv *kv,efs_ino_t parent,const char *name,struct efs_meta_dentry *out) {assert(0 && "foreign lookup");return EFS_ERR_IO;}
+int efs_meta_apply_export_salt(struct efs_kv *kv,uint64_t *salt) {assert(0 && "missing mkdir parent passed validation");return EFS_ERR_IO;}
 void efs_meta_dir_note_entry(struct efs_meta_row *row,int delta) {assert(0 && "foreign parent write");}
 void efs_dir_spread_note(efs_ino_t ino) {assert(0 && "SPLITTING needs transaction");}
 int efs_session_accept(struct efs_kv *kv,uint32_t sh,const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t epoch) {assert(efs_raft_shard_group(sh)==group);return EFS_OK;}
@@ -56,14 +57,15 @@ int efs_lease_pending_value(uint64_t token,uint8_t out[EFS_LEASE_PENDING_VALUE_L
 # Keep the actual batch, lane codecs, routing and dentry lookup. Omit only
 # collaborators named above, rather than substituting an alternate CREATE.
 code+='\n'.join(fn(x) for x in ('void pack_lane(', 'int unpack_lane(', 'void pack_inode(',
-    'void pack_dentry(', 'int unpack_dentry(', 'int dir_lane_stamp(', 'int dseq_bump('))
+    'void pack_dentry(', 'int unpack_dentry(', 'int dir_lane_stamp(', 'int dseq_bump(',
+    'int efs_meta_capture_dir_retire_lane('))
 code+=r'''
 int dent_get(struct efs_kv *kv,uint32_t sh,efs_ino_t p,const char *name,struct efs_meta_dentry *out) {
  uint8_t key[EFS_KV_KEY_MAX],val[DENT_VAL];uint32_t kn=0,vn=sizeof(val);
  int rc=efs_kv_key_dentry(sh,p,name,key,&kn);if(!rc)rc=efs_kv_get(kv,key,kn,val,&vn);
  return rc?rc:unpack_dentry(val,vn,out);
 }
-'''+fn('static int create_file_batch(')+fn('int efs_meta_apply_create_file_captured(')+r'''
+'''+fn('static int create_file_batch(')+fn('int efs_meta_apply_create_file_captured(')+fn('static int mkdir_batch(')+r'''
 int main(void) {
  struct efs_kv *kv=efs_kv_mem_create();char name[32];uint32_t sh;
  for(unsigned i=0;;i++) {snprintf(name,sizeof(name),"n%u",i);sh=efs_kv_dentry_shard(1,name,EFS_META_LAYOUT_HASHED);if(efs_raft_shard_group(sh)!=efs_raft_shard_group(1))break;}
@@ -86,13 +88,55 @@ int main(void) {
  assert(efs_kv_mem_batches(kv)==writes);
  capture.group=efs_raft_shard_group(1);
  assert(efs_meta_apply_create_file_captured(kv,&at,1,S_IFREG|0644,name,want,&capture,NULL,NULL,0,0,&ino)==EFS_ERR_INVAL);
+ assert(efs_kv_mem_batches(kv)==writes);
+ /* The parent has been removed by a transaction whose lane participant
+  * installs this retained marker. A previously captured CREATE must refuse
+  * using only that lane's state, including after an own-group snapshot copy. */
+ struct efs_meta_row retired={.ino=1,.generation=1,.mode=S_IFDIR|0755,
+     .layout=EFS_META_LAYOUT_HASHED,.used_shards=1ull<<efs_kv_dir_lane(name)};
+ uint8_t rk[EFS_KV_KEY_MAX],before[LANE_VAL],after[LANE_VAL];uint32_t rkn=0,bn=0;
+ assert(!efs_meta_capture_dir_retire_lane(kv,&retired,efs_kv_dir_lane(name),rk,&rkn,before,&bn,after));
+ assert(!efs_kv_put(kv,rk,rkn,after,sizeof(after)));
+ char late[32];for(unsigned j=0;;j++){snprintf(late,sizeof(late),"late%u",j);if(efs_kv_dir_lane(late)==efs_kv_dir_lane(name))break;}
+ capture.group=group;
+ writes=efs_kv_mem_batches(kv);
+ assert(efs_meta_apply_create_file_captured(kv,&at,1,S_IFREG|0644,late,want,&capture,NULL,NULL,0,0,&ino)==EFS_ERR_NOT_FOUND && "removed directory lane refuses captured create");
+ assert(efs_kv_mem_batches(kv)==writes);
+ struct efs_kv *snapshot=efs_kv_mem_create();assert(snapshot);
+ assert(!efs_kv_put(snapshot,rk,rkn,after,sizeof(after)));
+ assert(efs_meta_apply_create_file_captured(snapshot,&at,1,S_IFREG|0644,late,want,&capture,NULL,NULL,0,0,&ino)==EFS_ERR_NOT_FOUND && "own-group snapshot retains removed-directory authority");
+ efs_kv_mem_free(snapshot);
+ /* These ordinary/log helpers have no foreign-parent capture. Missing is
+  * refusal even with a leader-selected FileID and layout. */
+ missing_parent=1;replay=0;
+ assert(create_file_batch(kv,&at,1,S_IFREG|0644,"absent",NULL,1,want,
+     EFS_META_LAYOUT_HASHED,NULL,0,0,0,NULL,&ino)==EFS_ERR_NOT_FOUND);
+ assert(mkdir_batch(kv,&at,1,S_IFDIR|0755,"absent-dir",1,want,
+     EFS_META_LAYOUT_LOCAL,NULL,&ino)==EFS_ERR_NOT_FOUND);
  assert(efs_kv_mem_batches(kv)==writes);efs_kv_mem_free(kv);
  puts("K136 captured CREATE: own-group reads/writes, lane stamp, duplicate, receipt hit, wrong-group refusal PASS");
 }
 '''
-with tempfile.TemporaryDirectory(prefix='efs-k136-capture-',dir=os.environ.get('TMPDIR')) as d:
+artifact = os.environ.get('EFS_K136_ARTIFACT_DIR')
+if artifact:
+    Path(artifact).mkdir(parents=True, exist_ok=False)
+with (contextlib.nullcontext(artifact) if artifact else
+      tempfile.TemporaryDirectory(prefix='efs-k136-capture-',dir=os.environ.get('TMPDIR'))) as d:
     p=Path(d)/'t.c';p.write_text(code)
-    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror',
+    command = shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror',
         '-Wno-unused-parameter','-I'+str(root/'include'),'-I'+str(root/'src/meta/meta_apply'),str(p),
-        str(root/'src/kv/kv_mem.c'),str(root/'src/kv/kv_key.c'),'-o',str(p.with_suffix(''))],check=True)
-    subprocess.run([str(p.with_suffix(''))],check=True)
+        str(root/'src/kv/kv_mem.c'),str(root/'src/kv/kv_key.c'),'-o',str(p.with_suffix(''))]
+    def run(command, label):
+        result = subprocess.run(command, capture_output=True, text=True)
+        print(result.stdout, end='')
+        print(result.stderr, end='', file=__import__('sys').stderr)
+        if artifact:
+            (Path(d)/(label+'.json')).write_text(json.dumps({'command':command,
+                'exit':result.returncode,'stdout':result.stdout,'stderr':result.stderr},indent=2))
+        return result.returncode
+    if run(command, 'compile'):
+        raise SystemExit(2)
+    if artifact:
+        (Path(d)/'SHA256SUMS').write_text(''.join(hashlib.sha256(f.read_bytes()).hexdigest()+'  '+f.name+'\n'
+            for f in (p,p.with_suffix(''))))
+    raise SystemExit(1 if run([str(p.with_suffix(''))], 'run') else 0)

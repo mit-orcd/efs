@@ -106,7 +106,7 @@ and `test_meta_cmd_namespace.py` (command tags).
   splice source text (`csrc.module('meta_apply')`).
 - Contract → case map (Task EU): the operations
   [`efs/meta_apply.h`](../../../include/efs/meta_apply.h) declares and this
-  directory defines (153; the 22 it declares for `../append_plan.c` and
+  directory defines (155; the 22 it declares for `../append_plan.c` and
   `common/publication.c` belong to those owners), grouped by area, and the
   invariants above. A case is listed when it calls the operation (directly
   or through a test helper); where many cases do, the ones named after the
@@ -130,6 +130,7 @@ and `test_meta_cmd_namespace.py` (command tags).
   | I5, I6, I17, I18, I19, I23, I24: no case of `tests/test_meta_apply.c` names them | none; whole-module fallback | `python3 scripts/tests_for.py meta/meta_apply` |
   | `rows.c`: `efs_meta_get_fence_history`, `efs_meta_pack_fence_history`, `efs_meta_unpack_fence_history` | `test_content_fence_history` | `./tests/test_meta_apply test_content_fence_history` |
   | `rows.c`: `efs_meta_stamp_dir_lane` | none; whole-module fallback | `python3 scripts/tests_for.py meta/meta_apply` |
+  | `rows.c`: `efs_meta_capture_dir_retire_lane` | `test_k136_retired_parent` | `./tests/test_meta_apply test_k136_retired_parent` |
   | `lookup.c`: `efs_meta_apply_get_inode`, `efs_meta_apply_lookup` | `test_create_lookup_unlink`, `test_mkdir` | `./tests/test_meta_apply test_create_lookup_unlink test_mkdir` |
   | `lookup.c`: `efs_meta_apply_lookup_path` | `test_lookup_path` | `./tests/test_meta_apply test_lookup_path` |
   | `lookup.c`: `efs_meta_apply_get_inode_tx`, `efs_meta_apply_lookup_tx`, `efs_meta_apply_lookup_row_tx`, `efs_meta_apply_resolve_tx` | `test_stat_committed_unresolved_row`, `test_lookup_committed_unresolved_dentry`, `test_readdir_spread` | `./tests/test_meta_apply test_stat_committed_unresolved_row test_lookup_committed_unresolved_dentry test_readdir_spread` |
@@ -153,6 +154,7 @@ and `test_meta_cmd_namespace.py` (command tags).
   | `readdir.c`: `efs_meta_apply_readdir`, `efs_meta_apply_readdir_bounded` | `test_readdir_local`, `test_readdir_tombstone_budget`, `test_readdir_concurrent_split` | `./tests/test_meta_apply test_readdir_local test_readdir_tombstone_budget test_readdir_concurrent_split` |
   | `readdir.c`: `efs_meta_apply_readdir_tx_bounded` | `test_readdir_intent_frontier`, `test_readdir_migration_participant_cuts` | `./tests/test_meta_apply test_readdir_intent_frontier test_readdir_migration_participant_cuts` |
   | `readdir.c`: `efs_meta_apply_rmdir` | `test_rmdir_hashed`, `test_rmdir_rename` | `./tests/test_meta_apply test_rmdir_` |
+  | `readdir.c`: `efs_meta_apply_rmdir_group` (single-group log entry validates current victim and all used lanes before reading victim state) | `test_k136_rmdir_group` | `./tests/test_meta_apply test_k136_rmdir_group` |
   | `reclaim.c`: `efs_meta_apply_reclaim`, `efs_meta_apply_orphan_reclaim` | `test_gc_last_close_before_resolve` | `./tests/test_meta_apply test_gc_last_close_before_resolve` |
   | `gc.c`: the pending-GC watermark (`efs_meta_gc_pending_apply_start`, `efs_meta_gc_pending_begin`, `efs_meta_gc_pending_derived`, `efs_meta_gc_pending_invalidate`, `efs_meta_gc_pending_note`, `efs_meta_gc_pending_peek`, `efs_meta_gc_pending_zero_if`, seven operations) | `test_gc_watermark`, `test_gc_pending_follower_derive` | `./tests/test_meta_apply test_gc_watermark test_gc_pending_follower_derive` |
   | `gc.c`: aborted-scope counter invalidation (`efs_meta_gc_pending_apply_abort`) | `test_apply_counter_abort`, `test_apply_counter_derive_abort` (real LSM) | `./tests/test_kv_lsm test_apply_counter`; `python3 tests/test_apply_unsupported.py` |

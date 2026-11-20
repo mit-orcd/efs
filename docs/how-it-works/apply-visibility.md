@@ -180,3 +180,54 @@ Detector: `efs-mgmt kvdigest` (per-kind digest of a group's keys under `h->mu`)
 and `assert_replicas_identical` in `tests/k33_daemons.py`; unit test
 `test_two_kvs_decide_positions` in `tests/test_pub_stage.c`. See
 [K136](../status/k/K136.md).
+
+### U2 incremental group guards
+
+The single-entry RMDIR apply uses `efs_meta_apply_rmdir_group`: the current
+parent/name must belong to the entry's group; the current dentry's victim
+must belong to that group before its inode is read; every used lane of a
+HASHED victim must also belong to that group before emptiness or intent
+probes. Placement changed since the proposer checked it returns BUSY for
+transaction retry. Receipt replay precedes the victim lookup. This guard
+does not serialize a previously captured CREATE against parent removal.
+
+`lookup_at` returns an absent parent without guessing HASHED or LOCAL
+placement. Ordinary/log CREATE and MKDIR refuse absent parents rather than
+fabricating their generation or layout. Explicit captured parent authority is passed to
+`efs_meta_apply_lookup_row_tx`; absence alone supplies no such authority.
+Local regression scope and outstanding close-drain/lifetime work are recorded
+in [U2 evidence](../status/2026-11/u2-k136-group-guards-20261118.md).
+
+### Directory lifetime and deferred close (U2 continuation)
+
+A directory lane whose `fenced_epoch` is UINT64_MAX is a retained removal
+marker for that directory generation. Directory stamping refuses the marker;
+mtime reductions preserve the lane tail, so an older captured parent cannot
+revive it. RMDIR includes an exact-image replacement of every used HASHED lane
+in the transaction holding its dseq emptiness witnesses and deleting the
+victim inode. The victim delete compares captured inode bytes, including
+used_shards: a lane introduced since capture invalidates the removal attempt.
+The same-group batch installs those markers atomically with deletion.
+
+First-use transactions must prepare their inode reduction while the parent
+exists. Once prepared, that reduction prevents a competing exclusive inode
+delete; once deleted, a late reduction refuses NOT_FOUND. A committed inode
+fold finding the row missing is PROTO, never silently dropped. Combined with
+the per-lane marker this orders both established-lane captured CREATE and
+first-use CREATE against RMDIR without an apply-time foreign-parent read.
+These changes qualify RMDIR's lifetime path only; other directory removal
+algorithms require their own audit and gates.
+
+Legacy HOLD close no longer drains append lanes in apply. It records a
+CLOSE_STEP identity `(generation, uuid=0, epoch=0, seq=Raft index)` on the
+inode's anchor. Client epochs are nonzero, so this internal domain is disjoint
+from client/revocation identities. The same inode's later close has a later
+index; replay and snapshot continuation preserve the log position. The close
+marker's exclusive transaction owner is checked before the lease mutation.
+Existing deferred cleanup captures exact images off apply, and each participant
+applies only its own images. Unsafe direct cleanup tag 32 and the old server
+LEASE_DROP/nondeferred EDGE/PROBE subcommands are refused before the log and
+at apply. No old store/log migration or compatibility replay is provided.
+
+Portable tests and unresolved Linux/live gates are recorded in the
+[U2 task evidence](../status/2026-11/u2-k136-group-guards-20261118.md).

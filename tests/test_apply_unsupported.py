@@ -38,8 +38,16 @@ for f in (root / 'src/server').rglob('*.[ch]'):
 for kind in ('unlink', 'rmdir'):
     fn = function('static int apply_%s_cmd(' % kind)
     assert 'uint8_t group)' in fn.split('{', 1)[0], kind
-    chk = fn.index('efs_meta_apply_name_in_group(h->kv, parent, name, group)')
-    assert chk < fn.index('efs_meta_apply_%s_op(' % kind) and 'EFS_ERR_BUSY' in fn[chk:chk + 120], kind
+    if kind == 'unlink':
+        chk = fn.index('efs_meta_apply_name_in_group(h->kv, parent, name, group)')
+        assert chk < fn.index('efs_meta_apply_unlink_op(') and 'EFS_ERR_BUSY' in fn[chk:chk + 120], kind
+    else:
+        # RMDIR now validates the victim and its used lanes in the metadata
+        # group entry point, before any victim read. The real linked fixture
+        # below exercises the same name-placement refusal through this call.
+        assert 'efs_meta_apply_rmdir_group(h->kv, parent, name, now,' in fn
+        assert 'unlink_cmd_opid(cmd, clen, nl, &q), group)' in fn
+        assert 'efs_meta_apply_rmdir_op(' not in fn
     assert 'apply_%s_cmd(h, cmd, clen, index, group)' % kind in dispatch, kind
 # K136 N5: a UTIMENS home entry (no lane bits) is refused when its inode shard is not the applying group's.
 ut = function('static int apply_utimens_cmd(')
@@ -276,6 +284,8 @@ int main(void)
             assert(efs_kv_get(kv, hk, hl, now_v, &nvl) == EFS_OK && nvl == hvl && !memcmp(now_v, hv, hvl));
         } else if (!same) {
             assert(rc == EFS_ERR_BUSY || rc == EFS_OK);  /* SPLITTING: the layout decides; never a crash, checked above */
+        } else if (dir && efs_raft_shard_group(efs_kv_inode_shard(ino)) != pg) {
+            assert(rc == EFS_ERR_BUSY);                  /* victim is owned by a different group */
         } else {
             assert(rc == EFS_OK);                        /* the entry's own group: applies as before */
         }

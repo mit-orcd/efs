@@ -943,6 +943,31 @@ int efs_txn_prepare_ino_delta(struct efs_kv *kv, const struct efs_txid *t,
 
     if (!d || key_kind(key, klen) != EFS_KV_KIND_INODE)
         return EFS_ERR_INVAL;
+    /* Existence is part of the prepared lifetime guard. A deleted parent
+     * cannot acquire a late reduce record and silently lose its fold while
+     * the same transaction creates a child on another participant. */
+    uint8_t inode[EFS_META_INO_BYTES];uint32_t bytes=sizeof(inode);
+    int rc=efs_kv_get(kv,key,klen,inode,&bytes);
+    if(rc==EFS_ERR_NOT_FOUND){
+        /* Another transaction's pending intent on the key means the row may
+         * still be coming (a creator whose resolve is late): a retryable
+         * BUSY, not a definite NOT_FOUND. Our own intent or none is
+         * NOT_FOUND; an unreadable intent fails closed as busy, as
+         * efs_txn_key_busy treats INVAL. */
+        uint8_t ik[KEY_MAX],iv[VAL_MAX];uint32_t il=0,ivl=VAL_MAX;
+        int ir=efs_kv_key_intent(key,klen,ik,&il);
+        if(ir==EFS_OK)ir=efs_kv_get(kv,ik,il,iv,&ivl);
+        if(ir==EFS_OK){
+            struct efs_txid have;
+            if(parse_excl(iv,ivl,&have,NULL,NULL,NULL,NULL)!=EFS_OK||!same_txid(have.bytes,t))
+                return EFS_ERR_BUSY;
+        }else if(ir!=EFS_ERR_NOT_FOUND)return EFS_ERR_BUSY;
+        return EFS_ERR_NOT_FOUND;
+    }
+    if(rc!=EFS_OK)return rc;
+    struct efs_meta_row row;
+    rc=efs_meta_unpack_inode(inode,bytes,&row);
+    if(rc!=EFS_OK)return efs_kv_decode_result(kv,key,klen,rc);
     efs_txn_encode_ino_delta(pay, d);
     return prepare_reduce_rec(kv, t, p, key, klen, pay, sizeof(pay));
 }
@@ -2005,10 +2030,12 @@ static int fold_reduce(struct res_acc *a, const uint8_t *key, uint32_t klen,
         int64_t nl;
         int32_t i;
 
-        if (plen < EFS_TXN_REDUCE_INO_WIRE || cn == 0)
-            return 0;
-        if (efs_meta_unpack_inode(cur, cn, &r) != EFS_OK)
-            return 0;
+        if (plen < EFS_TXN_REDUCE_INO_WIRE || cn == 0 ||
+            efs_meta_unpack_inode(cur, cn, &r) != EFS_OK) {
+            /* Fence the owning replica on a violated stored lifetime image. */
+            a->rc=efs_kv_decode_result(a->kv,key,klen,EFS_ERR_PROTO);
+            return 1;
+        }
         decode_ino_delta(pay, &d);
         nl = (int64_t)r.nlink + d.d_nlink;
         r.nlink = nl < 0 ? 0 : (nl > UINT32_MAX ? UINT32_MAX : (uint32_t)nl);

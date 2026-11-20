@@ -20,7 +20,8 @@
  * on them; submit refuses. Retired tags are refused the same way:
  * APPEND_RSV 16 (K136: its apply read both groups' lanes; nothing proposes it),
  * APPEND_RES 17 (folded into APPEND_CATCHUP), LANE_FENCE 20 (D25 logical
- * truncate), LANE_SWEEP 21 and REAP_DONE 22, LANE_SWEEP_BATCH 33 and
+ * truncate), LANE_SWEEP 21 and REAP_DONE 22, direct CLOSE_CLEANUP 32
+ * (K136: replaced by identified transaction cleanup), LANE_SWEEP_BATCH 33 and
  * REAP_BATCH 34 (replaced by the W124 *_MULTI forms). The refusal stays until a format-marker change retires these
  * values; do not assign them to new commands before that. */
 #define EFS_MD_CMD_RESERVED_MIN 45
@@ -28,7 +29,7 @@
 #define EFS_MD_CMD_RESERVED2_MIN 55
 #define EFS_MD_CMD_RESERVED2_MAX 57
 #define EFS_MD_CMD_IS_RETIRED(c) \
-    ((c) == 16 || (c) == 17 || (c) == 20 || (c) == 21 || (c) == 22 || (c) == 33 || (c) == 34)
+    ((c) == 16 || (c) == 17 || (c) == 20 || (c) == 21 || (c) == 22 || (c) == 32 || (c) == 33 || (c) == 34)
 #define EFS_MD_CMD_IS_RESERVED(c) \
     (((c) >= EFS_MD_CMD_RESERVED_MIN && (c) <= EFS_MD_CMD_RESERVED_MAX) || \
      ((c) >= EFS_MD_CMD_RESERVED2_MIN && (c) <= EFS_MD_CMD_RESERVED2_MAX) || \
@@ -91,7 +92,6 @@
 #define EFS_MD_REQ_CLOSE_APPEND_NEXT 37 /* RPC only: [ino:8][identity:36] */
 #define EFS_MD_CMD_CLOSE_STEP 36 /* [ino:8][identity:36][phase:1], 46 bytes */
 #define EFS_MD_REQ_SWEEP_NEXT 35 /* RPC only: leader selects exact keys; never log */
-#define EFS_MD_CMD_CLOSE_CLEANUP 32 /* [ino:8][generation:8], retry deferred close */
 #define EFS_MD_CMD_PUBLICATION_ADMIT 31 /* immutable durable pending intent */
 #define EFS_MD_CMD_ORPHAN_REAP 30 /* [ino:8][generation:8], recheck leases/intents */
 #define EFS_MD_CMD_CREATE 1 /* matches sim CMD_CREATE; see pack in raft_host.c */
@@ -352,7 +352,7 @@
     X(SESSION) X(DIR) X(LOCK) X(SETATTR) X(UTIMENS) X(TRUNCATE) \
     X(MKFS) X(ACTIVATE_LANE) X(GC_ACK) X(RMDIR) X(SALT) \
     X(XATTR) X(PUBLICATION) X(PUBLICATION_RETIRE) X(ORPHAN_REAP) \
-    X(PUBLICATION_ADMIT) X(CLOSE_CLEANUP) X(CLOSE_STEP) X(PUT_TICKET_ADMIT) \
+    X(PUBLICATION_ADMIT) X(CLOSE_STEP) X(PUT_TICKET_ADMIT) \
     X(REPORT_PUBLISH) X(PUT_TICKET_SETTLE) X(QUERY_POLICY) \
     X(APPEND_CATCHUP) X(APPEND_ATOMIC) X(APPEND_COMPLETE_ATOMIC) \
     X(EXPIRY_RENEW) X(CREATE_REFUSAL) X(EXPIRY_SWITCH) \
@@ -364,6 +364,19 @@
     X(PUT_TICKET_ADMIT_BATCH) X(PUT_TICKET_SETTLE_BATCH) X(MEMBERS) \
     X(PUT_TICKET_DRAIN) X(DEGRADED_MARK) X(RECOVERY_MARK) X(PACK_DEGRADED) \
     X(UNLINK_GUARD) X(DECIDE_GUARD)
+
+/* One retired list: single tags (EFS_MD_CMD_IS_RETIRED) and the SESSION
+ * sub-commands below. The LEASE_DROP barrier step and the non-deferred
+ * EDGE/PROBE bypass exact-image per-group transactions. There is no compatibility replay: refuse before the log and
+ * fail closed if persisted bytes name one of these operations. */
+#define EFS_MD_SESS_IS_RETIRED(s) \
+    ((s) == EFS_MD_SESS_LEASE_DROP || (s) == EFS_MD_SESS_LEASE_EDGE || \
+     (s) == EFS_MD_SESS_LEASE_PROBE)
+static inline int efs_md_cmd_retired(const uint8_t *cmd, uint32_t len)
+{
+    return cmd && len && (EFS_MD_CMD_IS_RETIRED(cmd[0]) ||
+        (len>=2 && cmd[0]==EFS_MD_CMD_SESSION && EFS_MD_SESS_IS_RETIRED(cmd[1])));
+}
 
 /* 1 when byte 0 of a log command names a command this build applies. */
 static inline int efs_md_cmd_applicable(uint8_t tag)
