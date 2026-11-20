@@ -510,12 +510,13 @@ class Loopback(Controller):
         return rc, entry.get('error', '')
 
     def client_stop(self, g, m):
-        return g.run('client-stop', 'local', f'cd {shlex.quote(str(ROOT))} && '
-                     f'scripts/client.sh stop {shlex.quote(m["path"])}', 300)
+        # The mounts keep their stop endpoint under self.env's TMPDIR (K145); stop with the same one.
+        return g.run('client-stop', 'local', f'cd {shlex.quote(str(ROOT))} && export '
+                     f'TMPDIR={shlex.quote(self.env["TMPDIR"])} && scripts/client.sh stop {shlex.quote(m["path"])}', 300)
 
     def client_start(self, g, m):
         return g.run('client-start', 'local', f'cd {shlex.quote(str(ROOT))} && export '
-                     f'EFS_TRANSPORT={self.transport} && {"EFS_RDMA_DEV=" + self.rdma_dev + " " if self.rdma_dev else ""}scripts/client.sh {self.addrs[0]} {shlex.quote(m["path"])}',
+                     f'TMPDIR={shlex.quote(self.env["TMPDIR"])} EFS_TRANSPORT={self.transport} && {"EFS_RDMA_DEV=" + self.rdma_dev + " " if self.rdma_dev else ""}scripts/client.sh {self.addrs[0]} {shlex.quote(m["path"])}',
                      300)
 
     def stop_cluster(self, g):
