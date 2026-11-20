@@ -714,28 +714,31 @@ int __wrap_pthread_cond_wait(pthread_cond_t *c, pthread_mutex_t *m)
     return __real_pthread_cond_wait(c, m);
 }
 
+/* One releaser per worker, so a settle that skips one of them still ends. */
+struct q_rel { struct host_kv_worker *kv; struct host_checkpoint_worker *ck; int *saw; };
 static void *q_release(void *arg)
 {
-    (void)arg;
-    while (!__atomic_load_n(&q_saw_kv, __ATOMIC_ACQUIRE) && !__atomic_load_n(&q_done, __ATOMIC_ACQUIRE))
+    struct q_rel *q = arg;
+    pthread_mutex_t *mu = q->kv ? &q->kv->mu : &q->ck->mu;
+    pthread_cond_t *cv = q->kv ? &q->kv->cv : &q->ck->cv;
+
+    while (!__atomic_load_n(q->saw, __ATOMIC_ACQUIRE) && !__atomic_load_n(&q_done, __ATOMIC_ACQUIRE))
         sched_yield();
-    pthread_mutex_lock(&q_kv.mu);
-    q_kv.busy = 0;
-    pthread_cond_broadcast(&q_kv.cv);
-    pthread_mutex_unlock(&q_kv.mu);
-    while (!__atomic_load_n(&q_saw_ck, __ATOMIC_ACQUIRE) && !__atomic_load_n(&q_done, __ATOMIC_ACQUIRE))
-        sched_yield();
-    pthread_mutex_lock(&q_ck.mu);
-    q_ck.busy = 0;
-    pthread_cond_broadcast(&q_ck.cv);
-    pthread_mutex_unlock(&q_ck.mu);
+    pthread_mutex_lock(mu);
+    if (q->kv)
+        q->kv->busy = 0;
+    else
+        q->ck->busy = 0;
+    pthread_cond_broadcast(cv);
+    pthread_mutex_unlock(mu);
     return NULL;
 }
 
 static void test_settle_quiesces_workers(void)
 {
     struct fixture f;
-    pthread_t t;
+    pthread_t t1, t2;
+    struct q_rel r1 = {&q_kv, NULL, &q_saw_kv}, r2 = {NULL, &q_ck, &q_saw_ck};
 
     fixture_make(&f);
     f.h->g[0].r = (struct efs_raft *)&f;
@@ -751,14 +754,16 @@ static void test_settle_quiesces_workers(void)
     f.h->kv_worker_p = &q_kv;
     f.h->ckpt_worker_p = &q_ck;
     CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
-    CHECK(pthread_create(&t, NULL, q_release, NULL) == 0, "release thread");
+    CHECK(pthread_create(&t1, NULL, q_release, &r1) == 0 && pthread_create(&t2, NULL, q_release, &r2) == 0,
+          "release threads");
     stub_snap_index = INCL;
     stub_applied = INCL;
     host_snap_import_pump(f.h);
     stub_snap_index = 0;
     stub_applied = 0;
     __atomic_store_n(&q_done, 1, __ATOMIC_RELEASE);
-    pthread_join(t, NULL);
+    pthread_join(t1, NULL);
+    pthread_join(t2, NULL);
     CHECK(q_saw_kv, "the settle waited for the busy KV-barrier worker");
     CHECK(q_saw_ck, "the settle waited for the busy checkpoint worker");
     f.h->kv_worker_p = NULL;
