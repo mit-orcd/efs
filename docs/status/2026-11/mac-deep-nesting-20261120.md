@@ -1,6 +1,6 @@
 # Mac continuous soak: deep-directory timeout investigation
 
-Verdict: **OPEN / product fix NOTRUN**. Gate: both original POSIX deep-directory
+Verdict: **OPEN / candidate unit validation PASS; loaded validation NOTRUN**. Gate: both original POSIX deep-directory
 cases must finish within their unchanged 15-second deadlines under the guarded,
 loaded distributed topology. Observer regression: **PASS**; not a product fix.
 
@@ -54,7 +54,266 @@ guards. Summarize enter/exit/error durations by case, operation and depth; prune
 raw output and the temporary observer directory after summarizing. Never count
 an observer run as normal-binary performance acceptance.
 
-Remaining: coordinated phase attribution, targeted product change if justified,
+## Coordinated syscall phase result
+
+The coordinator ran the unchanged suite and 15-second deadlines against the
+same frozen source with observer SHA256
+`c584a170677638768d80dc7e38834198e27ecc7e1758f5025f913f574b0a3c14`
+(the observer-only correction `525bfe96ba6d2a40ebe9a22124a13321127fdd27`).
+Compact receipt: the local evidence root above, `diag-deep.json`.
+Both cases again FAIL timeout; service exit 1, no outer timeout. The observer
+reported no invalid datagrams; nonblocking datagrams can still be lost.
+
+- 60-level case: 58 completed MKDIR calls total 14.467033349 seconds,
+  maximum 0.730643097 seconds. The last case phase was `create`; no leaf-write
+  phase was received. Failed setup STAT calls totaled 0.224907358 seconds.
+- 100-level case: 50 completed MKDIR calls total 13.956547648 seconds,
+  maximum 1.175936402 seconds. Its first 99 levels use descriptor-relative
+  creation, so repeated full-path traversal alone does not explain its timeout.
+
+These observations locate the delay in creation for this diagnostic run, not
+in leaf data publication. They do not distinguish client callback admission,
+parent authorization, allocator reservation, distributed preparation, commit,
+or reply latency. Cleanup calls in the aggregated observer receipt can occur
+after the case timeout; their totals are not part of the timed case by inference.
+No absent completion datagram proves a stuck syscall.
+
+Canonical graph rebuilt into an external review directory: eight known-bug
+navigation checks PASS; `python3 tests/test_code_graph.py`: 13 tests PASS.
+The builder reports one partially parsed header (`include/efs/protocol.h`),
+85 symbol-free inputs and 2441 unresolved calls; graph edges are navigation,
+not runtime attribution. The generated graph is not part of this targeted fix.
+A local-filesystem observer smoke run with absolute worker paths passed 2/2,
+but produced no datagrams on macOS; it is not Linux observer validation or EFS
+acceptance. An initial relative-path smoke attempt failed worker startup and
+was corrected to absolute paths. Portable wrapper regressions remain PASS.
+
+Remaining: coordinated server/client phase attribution, targeted product change if justified,
 regression proof, and normal diagnostic-off loaded validation. The coordinating
 chat owns fixture closure, repair-branch integration and redeployment. No live
 services, guards, binaries, leases or coordinator ledger were changed here.
+
+
+## Proposed next validation window (not launched)
+
+One fresh bounded diagnostic identity, proposed
+`mac-validation-deep-profile-20261120-01`; never reuse the closed continuous
+identity. The coordinator must review/admit this window before staging or
+starting it. Purpose: distinguish client queue/permission overhead from MKDIR
+allocator, preparation and commit costs. No speculative product patch.
+
+- Use the existing exact normal binaries from source
+  `4b80e36f27d5a70526f3bc24592e07cd9cf8ef30`, verify all three hashes against
+  the coordinator build receipt before staging. Use the committed POSIX suite
+  from that same source. Diagnostic wrapper/observer source is recorded
+  separately; no fault injection and no deadline override.
+- Three VM nodes, two groups/voters `0x7`, TCP, 2 GiB/member, four buffered
+  mounts, eight deleting/reusing workers. One 120-second loaded window after
+  readiness, not full coverage or a replacement continuous campaign. Use a
+  reviewed variant of `distributed_profile.py` with private port 19434 checked
+  free on all three hosts; do not run its hardcoded port-19433 version unchanged.
+- Keep Mac free >100 GiB, data free >5 GiB, OS free >1 GiB,
+  MemAvailable >200 MiB, total store <6 GiB, 90-second leases, node 512 MiB,
+  client/workload/observer 250 MiB and two 1 MiB log segments per process.
+  Any failed guard denies admissions and proceeds to owned closure.
+- Enable existing `EFS_READ_PROF=1` on nodes and `EFS_RPC_PROF=1`,
+  `EFS_DEEP_PATH_PROF=1` on clients. Existing namespace logs sample at most
+  once per second and include parent/shards plus total/session/prep/wait/commit.
+  The existing callback name filter selects `dNN`, so callback timing applies
+  to the 60-level case only; the extended syscall observer covers both cases.
+  The unaccounted namespace total includes allocator reservation and other
+  setup, so a residual alone does not prove allocator cost.
+- At approximately load second 20, run the original suite through the bounded
+  observer with `--filter dir_deep_nesting --jobs 1 --results <owned TSV>`.
+  Each case retains its 15-second deadline; a 60-second outer service bound
+  is cleanup protection, not an increased per-case budget. One repeat may run
+  after the first worker group is verified absent, only if enough of the
+  120-second lease-controlled window remains. Otherwise record NOTRUN.
+- Collect compact per-case/syscall counts and durations, callback elapsed vs
+  reply time for the selected worker PID, namespace timing split by same- vs
+  cross-group placement, read-proof/RPC aggregate counters, guard snapshots,
+  exact sources/hashes and selected denominator. Missing/truncated samples
+  remain explicit. This is diagnostic attribution, never performance acceptance.
+- Deny leases, drain workers, normal unmount, stop only owned services, verify
+  process/mount/unit absence and exit records. Preserve failed closure for
+  intervention. Only after verified closure and compact summary, remove stores,
+  generated payloads, binaries and raw logs; keep bounded text receipts.
+
+Decision rule: choose a product change only after the measured expensive stage
+is identified and its safety invariant has a discriminating regression. After
+review/merge, a separate diagnostic-OFF loaded rerun with both original 15-second
+cases is required before claiming the timeout fixed. This proposal does not
+authorize deployment or close the other timeout/write failures.
+
+
+## Fresh loaded profile and targeted candidate
+
+The coordinator subsequently admitted and closed diagnostic identity
+`mac-validation-deep-profile-20261120-01`, frozen normal product
+`4b80e36f27d5a70526f3bc24592e07cd9cf8ef30`, harness `eb1ae7932`, private TCP
+port 19434, unchanged topology/guards and 120-second eight-worker load.
+Local compact evidence:
+`/Users/mike/Documents/Codex/efs-soak-validation-deep-profile-20261120-01/`
+(`profile-summary.json`, `diag-deep.json`, `closure.json`, `pruned.json`).
+Both deep cases FAIL at 15 seconds; 198/198 background transactions PASS and
+cleaned. All owned service exits are zero, normal unmount and absence verified;
+stores, logs, binaries and observer were removed. Diagnostic collector success
+means collection completed, not that either POSIX case passed.
+
+The base case now reached leaf-read and recursive-cleanup. Its 60 observed
+MKDIR syscalls totaled 13.335 seconds; selected-PID callbacks totaled 7.703
+seconds for 60 MKDIRs and 6.170 seconds for 2390 LOOKUPs, plus 0.097 seconds
+for 184 GETATTRs. Syscall MKDIR includes ancestor traversal; do not add the
+syscall and callback totals. Beyond-64 observed 88 MKDIR completions totaling
+14.300 seconds. This is a different run from the first creation-only failure.
+
+Using the actual `efs_raft_shard_group` mapping in `include/efs/raft.h`
+(odd shard -> group 0, even -> group 2), the final node samples classify as:
+
+| Placement of parent, child, dentry | Samples | Total s | Session s | Commit s | Prep s | Wait s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Same group | 63 | 5.747383 | 3.239830 | 2.325699 | 0 | 0 |
+| Cross group | 1 | 0.157685 | 0.020260 | 0.073161 | 0.039915 | 0.000409 |
+
+These are sampled operations across the workload, not same-call correlation
+with the selected PID. `efs_kv_mkdir_shard` in `src/kv/kv_key.c` explicitly
+preserves a nested directory's parent group while spreading shards. Thus
+cross-group allocator reservation is not supported as the primary target by
+this sample. Session admission and the subsequent CREATE commit are separate
+ordered operations in `server_raft_host_mkdir`.
+
+Candidate (not implemented or qualified): for a single-group MKDIR whose
+session floor is absent, commit participant establishment with the existing
+MKDIR entry. Keep ordinary established-session calls at one CREATE entry.
+When the session owner is in that same group, the combined apply can check
+ACTIVE/epoch and register/establish before the mkdir. When the owner is foreign,
+its REGISTER must remain a preceding durable operation, with ACTIVE/current-
+epoch admission checked before proposing the combined participant entry.
+Forwarded commands must perform their own validated admission; a request flag
+is not proof. The participant apply still checks its durable rejection floor
+before namespace/receipt effects. Cross-group namespace transactions retain
+their existing protocol. No placement change, TTL, owner cache or deadline change.
+
+The discriminating regression should execute the actual host/apply paths and
+assert these ordered-submission counts, excluding ReadIndex:
+
+| First-touch state | Current | Candidate |
+| --- | ---: | ---: |
+| Same-group owner, floor absent | REGISTER_ESTABLISH + CREATE (2) | combined (1) |
+| Foreign owner, not registered, floor absent | REGISTER + ESTABLISH + CREATE (3) | REGISTER + combined (2) |
+| Foreign owner, already registered, floor absent | ESTABLISH + CREATE (2) | combined (1) |
+| Established valid participant | CREATE (1) | CREATE (1) |
+
+Before performance validation, the regression must also distinguish: unknown
+owner, mismatched epoch, owner fencing before admission, fencing after durable
+registration with a delayed participant command, higher local rejection floor,
+malformed/truncated/foreign-group command, missing/mismatched operation identity,
+duplicate receipt replay, name conflict and storage failure/replay. Every
+refusal must preserve namespace and receipt ownership. A successful admission
+followed by a refused mkdir may retain session registration, as the current
+separate protocol does; it must not imply successful creation. Cold replay must
+prove the combined entry cannot expose an unfenced namespace effect.
+
+Current baseline executable checks:
+`python3 tests/test_namespace_admission_rounds.py` and
+`python3 tests/test_namespace_authority.py`: PASS on the isolated Mac checkout.
+These validate existing fresh-authority/refusal behavior, not the proposed
+combined encoding. A fresh Linux build, causal regression, review and normal
+profiling-OFF loaded rerun of both unchanged 15-second cases remain required.
+No product fix has been committed or accepted by this investigation.
+
+
+## Single-group admission co-commit candidate
+
+Candidate source `81de8b68df2f6d561eba194c166c149b7f2cc04e`, based on
+`42676f5875ad9410daa857faf3a03b9c462c2a86` plus the diagnostic/evidence commits
+above. Verdict: focused regressions **PASS**, original loaded 15-second gate
+**NOTRUN**. This targets the observed session-admission cost; it does not prove
+that admission alone explains the timeouts.
+
+For a first-touch MKDIR whose parent, child and dentry share a Raft group,
+the CREATE log entry now also establishes participant admission. A same-group
+owner is checked and REGISTER_ESTABLISH applied in that entry's atomic KV
+scope. A foreign owner still durably registers the participant before proposal;
+fresh ACTIVE/epoch/registration authority is checked on forwarding, and ordered
+apply checks the participant rejection floor. Already-established admission and
+cross-group namespace transactions retain their existing paths. This removes
+one participant admission entry from the first-touch same-group path, without
+removing the foreign owner REGISTER. Deferred duplicates reach ordered receipt
+replay before name-conflict handling. The new internal CREATE flag has strict
+framing/group checks; no retained-store or mixed-build compatibility is intended.
+
+Validation environment: `efs1`, Linux `6.19.14-108.fc42.aarch64`, aarch64,
+GCC `15.2.1 20260123 (Red Hat 15.2.1-7)`. Source-only scratch build, default
+Makefile flags, fault-enabled build unset, build ID `unknown` because the staged
+source has no `.git`; no deployable daemon was produced. No cluster, transport,
+mount, I/O mode, payload quota or live fixture applies to these unit tests.
+Final build/test unit used `MemoryMax=512M`, `RuntimeMaxSec=600`, one make job:
+10.632 seconds, peak 332 MiB, no swap, exit 0. Initial full library/object build
+also passed (34.465 seconds, peak 355.7 MiB). Final identities:
+
+- `src/server/raft_host.c` SHA256: `a11e10d7e1b9c026c6def84054b30b3416413855f0af57c137886e36f1b679e5`.
+- `src/server/raft_host.o` SHA256: `5304bac8a4c2d1c1e4725d0ad856a32d277c04d5b325da3965558879c4582f5d`.
+- `libefs.a` SHA256: `85d90872ca7371c60ac3c95983b81bcd093a2e44872ff4b4bf8dad5700580a08`.
+
+Reproduce from the candidate commit on Linux with the repository's C build
+prerequisites, in a disposable checkout, under the resource bounds above:
+
+```sh
+make -j1 libefs.a src/server/raft_host.o
+for t in test_mkdir_admission_apply test_namespace_admission_rounds \
+  test_namespace_owner_once test_namespace_leader_route \
+  test_namespace_authority test_pending_create_command \
+  test_mkdir_committed_reply test_committed_directory_stage; do
+  python3 tests/$t.py || exit 1
+done
+python3 tests/test_refit_test_budgets.py
+sh scripts/rebuild-code-graph.sh --out ../graph-review
+python3 tests/test_code_graph.py
+```
+
+All eight focused tests PASS on Linux. Budget regression PASS locally; graph
+rebuild: 21,585 nodes, 90,917 edges, eight known-bug checks PASS; all 13 graph
+tests PASS. Existing coverage warnings remain one partially parsed header,
+85 symbol-free inputs and 2,441 unresolved calls. The new regression is included
+in Makefile and the test-budget catalogue (60 seconds).
+
+The executable regression uses production decode/apply functions with real
+session, namespace, receipt and LSM implementations. It executes the unchanged
+final submit branch through ordered submission/reply, with the proposal primitive
+counted and unrelated routes stubbed to abort. Foreign missing owner/registration,
+FENCING/stale epoch and authority-read IO produce zero submissions and no namespace
+or receipt effects. Same-group unknown/fenced owners refuse in ordered apply.
+Successful submit, competing identity EXIST, replay identity, parent link count,
+participant rejection/newer-epoch floors, truncation, extra bytes, invalid flags,
+identity/mode, parent/child/dentry wrong-group, zero child and invalid layout pass.
+
+Storage failures are injected at MKDIR apply after admission. The first version
+manually selected `efs_kv_lsm_apply_end(kv,NULL)`; the final test instead executes
+the production `host_apply` verdict-classification and scope-finish block. IO,
+NOMEM and UNSUPPORTED each select the real LSM abort, and cold reopen confirms
+no namespace, receipt or participant admission persisted. Successful atomic
+commit survives cold reopen and replays once. This is a source-spliced unit
+harness, not a full Raft/network/crash-interleaving or live performance test.
+
+The unchanged-source negative control is reproducible without private captures:
+
+```sh
+git show 42676f5875ad9410daa857faf3a03b9c462c2a86:src/server/raft_host.c > /tmp/efs-mkdir-baseline.c
+EFS_RAFT_HOST_SOURCE=/tmp/efs-mkdir-baseline.c python3 tests/test_namespace_admission_rounds.py
+```
+
+Expected result: compilation succeeds, then the first deferred-admission/count
+assertion fails. Observed exactly that; candidate passes. The old implementation
+submits REGISTER_ESTABLISH where the candidate defers admission to CREATE.
+The count harness measures production admission helper calls, not end-to-end
+Raft round trips or latency.
+
+Cleanup complete: the isolated 49 MiB source/build tree
+`/tmp/efs-deep-mkdir-unit-20261120-01` was deleted and absence checked; transient
+systemd units used `--collect`, and test-owned temporary LSM directories clean up
+on exit. Remove the negative-control file and disposable checkout after reproducing.
+No raw artifacts are committed or required. No fixture, mount, daemon, deployment,
+push or shared repair checkout modification was performed by this candidate work.
+Coordinator review/integration and fresh normal-binary loaded validation of both
+original cases at 15 seconds remain required before closing this gate.
