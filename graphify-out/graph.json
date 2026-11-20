@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 34,
-      "source_commit": "eadbfe9725e1e2c7e43d966ae3fe06e51af1b387"
+      "source_commit": "027446f687f689f568d55db965ae66c6a8daa80d"
     }
   },
   "links": [
@@ -385684,6 +385684,18 @@
       "source_file": "src/client/efs_fuse/namespace.c",
       "source_location": "L445",
       "target": "src_client_efs_fuse_namespace_c_fuse_ino_t",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_namespace_efs_fuse_symlink_at",
+      "source_file": "src/client/efs_fuse/namespace.c",
+      "source_location": "L472",
+      "target": "src_client_efs_fuse_namespace_efs_rc_to_errno",
       "weight": 1.0
     },
     {

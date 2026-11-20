@@ -27,7 +27,7 @@ struct fuse_ctx {uid_t uid;gid_t gid;};
 struct fuse_file_info {int flags;};
 static struct fuse_ctx creator={1001,2001};
 static int has_context=1;
-static int symlink_write_rc, symlink_report_rc;
+static int symlink_write_rc, symlink_report_rc, symlink_truncate_rc;
 static int create_rc, lookup_rc=EFS_OK, fallback_opens, fallback_rc, fallback_flags;
 static const struct fuse_ctx *ll_ctx(void){return has_context?&creator:NULL;}
 static mode_t parent_mode,captured_mode;
@@ -50,7 +50,7 @@ static int efs_fuse_release_ino(fuse_ino_t ino,struct fuse_file_info *fi){(void)
 static int efs_client_create_reset(struct request *r){(void)r;return EFS_OK;}
 static int efs_client_create_cancel(struct request *r){(void)r;return EFS_OK;}
 static int efs_client_rpc_lookup(uint64_t ex,efs_ino_t p,const char*n,struct efs_inode*out){(void)ex;(void)p;(void)n;if(out){out->ino=42;out->mode=S_IFDIR|0755;}return lookup_rc;}
-static int __attribute__((unused)) efs_client_truncate(efs_ino_t ino,uint64_t size){(void)ino;(void)size;return EFS_OK;}
+static int __attribute__((unused)) efs_client_truncate(efs_ino_t ino,uint64_t size){(void)ino;(void)size;return symlink_truncate_rc;}
 static int __attribute__((unused)) efs_fuse_open_ino(fuse_ino_t ino,struct fuse_file_info *fi){assert(ino==42);fallback_opens++;fallback_flags=fi->flags;return fallback_rc;}
 static int efs_file_open(struct fuse_file_info *fi,efs_ino_t ino){(void)fi;(void)ino;return 0;}
 static void efs_file_close(struct fuse_file_info *fi){(void)fi;}
@@ -61,7 +61,7 @@ static int efs_client_create_result(efs_ino_t p,const char *name,mode_t mode,uid
 static int efs_client_create_result_inode(efs_ino_t p,const char *name,mode_t mode,uid_t uid,gid_t gid,int flags,efs_ino_t *out,struct efs_inode *created){int rc=efs_client_create_result(p,name,mode,uid,gid,flags,out);if(created){memset(created,0,sizeof(*created));if(!rc){created->ino=*out;created->mode=mode;created->uid=uid;created->gid=gid;}}return rc;}
 static int efs_client_write(efs_ino_t ino,uint64_t off,size_t n,const void *data){(void)ino;(void)off;(void)n;(void)data;return symlink_write_rc;}
 static int efs_client_report_dirty_ino(efs_ino_t ino,int all){(void)ino;(void)all;return symlink_report_rc;}
-''' + '\n'.join(fn(n) for n in ['efs_create_credentials','fuse_stat_errno','fuse_create_errno','efs_fuse_create_at','efs_fuse_mkdir_at','efs_fuse_symlink_at']) + r'''
+''' + '\n'.join(fn(n) for n in ['efs_create_credentials','efs_rc_to_errno','fuse_stat_errno','fuse_create_errno','efs_fuse_create_at','efs_fuse_mkdir_at','efs_fuse_symlink_at']) + r'''
 static void check_all(int setgid,int context){
  parent_mode=S_IFDIR|0777|(setgid?S_ISGID:0);has_context=context;
  gid_t expected_gid=setgid?3001:(context?2001:0);uid_t expected_uid=context?1001:0;
@@ -78,10 +78,21 @@ int main(void){
  struct fuse_file_info fi={0};efs_ino_t ino=999;
  stage_rc=EFS_ERR_BUSY;assert(efs_fuse_create_at(1,"stage-refused",0640,&fi,&ino,NULL)==-EBUSY&&releases==1&&!open_acquired);stage_rc=0;
  symlink_write_rc=EFS_ERR_BUSY;
- assert(efs_fuse_symlink_at("file",1,"refused-write",&ino)==-EIO && ino==999);
+ assert(efs_fuse_symlink_at("file",1,"refused-write",&ino)==-EBUSY && ino==999);
  symlink_write_rc=0;symlink_report_rc=EFS_ERR_IO;
  assert(efs_fuse_symlink_at("file",1,"refused-report",&ino)==-EIO && ino==999);
  symlink_report_rc=0;
+ int errors[]={EFS_ERR_QUOTA,EFS_ERR_NOMEM,EFS_ERR_BUSY,EFS_ERR_NET,EFS_ERR_IO};
+ int expected[]={-ENOSPC,-ENOMEM,-EBUSY,-EIO,-EIO};
+ for(unsigned i=0;i<sizeof(errors)/sizeof(errors[0]);i++) {
+  symlink_write_rc=errors[i];
+  assert(efs_fuse_symlink_at("file",1,"target-failure",&ino)==expected[i] && ino==999);
+  symlink_write_rc=0;symlink_report_rc=errors[i];
+  assert(efs_fuse_symlink_at("file",1,"publish-failure",&ino)==expected[i] && ino==999);
+  symlink_report_rc=0;symlink_truncate_rc=errors[i];
+  assert(efs_fuse_symlink_at("",1,"empty-failure",&ino)==expected[i] && ino==999);
+  symlink_truncate_rc=0;
+ }
  create_rc=EFS_ERR_EXIST;
  assert(efs_fuse_mkdir_at(1,"raced",0755,&ino,NULL)==-EEXIST && ino==999);
  /* A non-exclusive CREATE racing an existing file delegates to protected

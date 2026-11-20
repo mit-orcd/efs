@@ -480,3 +480,40 @@ two changed files overlaid, labelled `eadbfe972-pressure-candidate`; it is
 not a clean-source deployment receipt. No service was launched or replaced.
 Exact committed-source build/deployment and live workload validation remain
 required before claiming run qualification.
+
+
+### Symlink error classification; publication failure remains open
+
+On base `027446f687f689f568d55db965ae66c6a8daa80d`, symlink target-write,
+empty-target truncate and final publication failures all returned EIO. This
+masked known QUOTA/NOMEM/BUSY as storage I/O failure. These three paths now
+use the existing shared EFS-to-errno mapping: ENOSPC, ENOMEM and EBUSY remain
+distinct; NET and IO still return EIO. Error-stage diagnostics remain, and
+failed calls still leave the output inode untouched. No retry, success or
+cleanup is invented after an unknown outcome.
+
+`python3 tests/test_create_credentials.py` with its expanded matrix **FAILS**
+on unchanged `027446f68` at the BUSY target-write assertion and **PASSES**
+with this repair. It compiles actual namespace functions with controlled
+backend returns; all three stages exercise QUOTA, NOMEM, BUSY, NET and IO.
+Existing creation credentials, mkdir and protected existing-file OPEN checks
+remain. `test_create_admission_wait.py`, `test_attribute_authority_errno.py`
+and `test_unlink_authority_errno.py` also **PASS** on macOS. Temporary compiled
+fixtures auto-clean; no mount or service is involved.
+
+This fixes error classification, not the cause of the four original symlink
+failures. Source trace also shows the directory entry is created before
+target write/publication, so failure can follow successful CREATE. Atomic
+symlink publication and recovery need separate design and live fault
+validation; blindly unlinking on error could erase an unknown successful
+outcome or race another namespace mutation. That issue remains OPEN.
+
+The preceding exact `027446f68` normal build completed on Linux efs1, all three
+version strings matching, built 2026-11-20T18:24:36Z. SHA-256: efsd
+`58021ec59790577ffb6cb9ef134757e46a417c6b28af9dc08ea1001d34caa9cc`,
+efs-fuse `8cebe928a78127a5a0e22c93da8e00065ec1a5afc28085824b3014f3cff5416c`,
+efs-mgmt `65040d7ed3d60b1f996b6462beffe6e7d49ba231ef8dffc80e4c84c79bb40a44`.
+Method: `git archive 027446f68` into the existing owned investigation source
+tree, `make -j2 all` with EFS_GIT_ID/EFS_GIT_DESCRIBE=027446f68 and the repair
+branch label. This build predates the errno change and is not its binary
+validation. Nothing has been deployed.

@@ -2466,7 +2466,7 @@
     "src/client/efs_fuse/lookup.c": "6849e23beeaa603b9ce596aca78abb89d1d490e9caab30759ebc0b9c09e2ed9f",
     "src/client/efs_fuse/lookup.h": "7a1687c79d6486a20e278e1ab21ae7d870a1ea24da1abe9e8d11ca2fecc6f147",
     "src/client/efs_fuse/main.c": "f88b30955cf61c5df54df1bc245d2cb20d6f26f354096e37fb787591f6644c7c",
-    "src/client/efs_fuse/namespace.c": "22a81e7cf2184ff4de982dcbf1c6098070b400c03dbd5ca48fead79027028a33",
+    "src/client/efs_fuse/namespace.c": "e3003815c4b97a95a18eb1d48999b7897c245c097dc21746594fbf8c6fac410e",
     "src/client/efs_fuse/namespace.h": "e49639cf888480750639e2ccf1f94cac123a81836ff275a617903440e9d600e8",
     "src/client/efs_fuse/open.c": "18555fd542ee310497f7b30bbb298e3b1d8ee4ea505d00117f4fe74fa2f81924",
     "src/client/efs_fuse/open.h": "ca79c7635ca092e4ca9c36f44fa9ca4a6da4af9edab08f89db083768fcf09a24",
@@ -3073,7 +3073,7 @@
     "tests/test_connect_deadline.py": "e4a41f957676721537b905037596ee0caa9c16105236d9ff52fa26270c441f07",
     "tests/test_crc32.c": "11ff3ec298a89d860ec441ed86c60167f2243ac53d855c3f1ef03d1d984fd05a",
     "tests/test_create_admission_wait.py": "deb7dcd0ef85426a45006742298c7553067fd9bae73c9bee646b84a537f66abd",
-    "tests/test_create_credentials.py": "5eab886c29022d08c6192045095cc48b30056d61a4efc712b80c83fffcdeaea1",
+    "tests/test_create_credentials.py": "81d86119963cd08a44effaebf07a198fa5d66c643b66a8b804784d6c6ff938b7",
     "tests/test_create_errors.py": "71effbd749cde079b0b1863f3118db575b081e16b06b09afc18c828712050e0c",
     "tests/test_create_request.py": "8249c857cfabfb49778c33f36f63e0da9c30d7b805f186c32def587d033c5870",
     "tests/test_create_retry_ack.py": "eb30ac311678cbf6ebde3c7b5fb3803db0f73bb472503f5587c68a48a93594e8",
@@ -3679,5 +3679,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "eadbfe9725e1e2c7e43d966ae3fe06e51af1b387"
+  "source_commit": "027446f687f689f568d55db965ae66c6a8daa80d"
 }
