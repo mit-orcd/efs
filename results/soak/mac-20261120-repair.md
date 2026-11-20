@@ -1312,3 +1312,24 @@ investigating in isolation, tracked under deep-directory-timeout-4b80e36f2 in th
 local repair ledger to avoid duplicates. No fix, merge or redeployment claimed.
 The original frozen qualification continues unaffected while the full coverage
 round completes. dir_many_files has not yet had this separate rerun.
+
+
+## Bounded phase diagnostic preparation (2026-11-20)
+
+**Diagnostic tests PASS; product cause/fix OPEN.** Reviewed fix-chat commit
+525bfe96ba6d2a40ebe9a22124a13321127fdd27 and integrated as8a6fe5b38: transparent
+observer recognizes both exact deep-directory case names and preserves native
+arguments, exceptions, iterator/capability semantics and nonblocking emission.
+`test_deepsteps_transparent.py` independently PASS in the repair checkout.
+This corrects diagnostic coverage, not filesystem performance.
+
+Added scripts/soak/deep_phase_probe.py for a future coordinated diagnostic. It
+requires a current write lease and fresh diagnostic identity, hashes the separately
+staged observer, runs the unchanged case filter/jobs/deadlines, enforces75s outer
+safety termination, and aggregates nonblocking datagrams into at most64 operation/
+depth buckets and32 phase markers. No paths or per-operation dumps are retained.
+Datagram loss is explicitly reported as a limitation; mismatched enter/completion
+counts are not proof of stuck syscalls. Compact verdicts retain complete-case
+validation; interrupted/malformed output is recorded incomplete. Tests4/4 PASS
+for aggregation, bounds, malformed input and denied admission; catalog PASS.
+Live diagnostic NOTRUN at this checkpoint; qualification remains frozen4b80e36f2.

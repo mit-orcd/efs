@@ -560,6 +560,7 @@
     "scripts/soak/closure_gate.py": 4,
     "scripts/soak/collect_profile.py": 1,
     "scripts/soak/continuous_coverage.py": 10,
+    "scripts/soak/deep_phase_probe.py": 6,
     "scripts/soak/distributed_profile.py": 8,
     "scripts/soak/fixture_archive.py": 7,
     "scripts/soak/lease_writer.py": 2,
@@ -1705,6 +1706,7 @@
     "tests/test_soak_close_continuous.py": 26,
     "tests/test_soak_closure_gate.py": 10,
     "tests/test_soak_continuous_coverage.py": 11,
+    "tests/test_soak_deep_phase.py": 5,
     "tests/test_soak_driver.py": 20,
     "tests/test_soak_fixture_archive.py": 13,
     "tests/test_soak_lease_writer.py": 2,
@@ -1818,7 +1820,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "4ba7d5adb429eb8ca8c0a806ba21aa25066c13c5901e81260559945d15af5a87",
+    "Makefile": "1211a9ea977402ae973ef521e6657e046e169629cce9c3e916cbd4ce4e1443d1",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -2065,7 +2067,7 @@
     "scripts/evidence/hd/hd_san.sh": "849facdaca65e9185c80db6e8d5e6967245efda46c96520245f3a09740fa0702",
     "scripts/evidence/hd/hd_splice.sh": "024d5464de2f9eea48a63b3a715fbd33d38a2047fb591bc5f235e32c236e3bbf",
     "scripts/evidence/intel/capture_intel_put_stages.sh": "49e971a21f6e7bd4c3b4632336646d82286abc5a3ee9640c20a85f934d2d2cb8",
-    "scripts/evidence/intel/deepsteps_sitecustomize.py": "0c53a7cb36131814bb6ed40732261c28e6095b5371cc8868dffdf48c370ee490",
+    "scripts/evidence/intel/deepsteps_sitecustomize.py": "c584a170677638768d80dc7e38834198e27ecc7e1758f5025f913f574b0a3c14",
     "scripts/evidence/intel/intel_external_client.sh": "8957ac49eaa025bdd2b9077f2c4767e9f298ade84b304c87ab89cd621994e88c",
     "scripts/evidence/intel/intel_network_workload.py": "72f314b0f4ed859a1baab2c7484e575a49bcdfb27dc8fb723b64813d004a2e07",
     "scripts/evidence/intel/intel_offcpu_profile.sh": "7ca454908628958c04028cf25bca9bd3e222beb3edcb0464245a89ffdff6fca3",
@@ -2424,6 +2426,7 @@
     "scripts/soak/closure_gate.py": "dc690e6c249861a16f0264642907c08f0e3e52e3caaa1dbe284710fff25118b3",
     "scripts/soak/collect_profile.py": "6997885e57e3490dafc58da9f86876a88329c4eb175e756f93c3e5ad6c6109b5",
     "scripts/soak/continuous_coverage.py": "73d545f1eb9d0ce70943d159a25f89eba00ff34c990547a275cb2a550fb94ccb",
+    "scripts/soak/deep_phase_probe.py": "0af3b22dff18c15542f56d5fffb36c6fcdc230947110b2786fff49190ac8a879",
     "scripts/soak/distributed_profile.py": "8742f39eef27d79cdb07e5e882a533539e6cb6c8eff46bbd0cd5c9a6adcc2ac1",
     "scripts/soak/fixture_archive.py": "4690b641f779425af801f7bae76e0ae23b361a5c2f091b84ca6c0920f89b28ca",
     "scripts/soak/lease_writer.py": "0511b61a3b587b0a5b0eabd9dd400689c63ecfe659bc1ae425b0bd1ab5fde10b",
@@ -2689,7 +2692,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "5cb379981bb9cf8dc11e11f1d7fa2de08506d6f0a3bebd27f01a4e901fe1ffd6",
+    "tests/budgets.tsv": "928f58175b05ceaad00eabd65f25970709d0736eb46a0ca458d51a707ef3beb6",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -3109,7 +3112,7 @@
     "tests/test_declaration_gate_handler.py": "fb1e58c3ad6876e78330e1d3c8debfd973b9d638a65aa90d18c9892b664967c2",
     "tests/test_decoder_inputs.py": "d41d8a71949ed3e36db7aa0f0cc88d921ac86d0594504ce566bdc745b2028663",
     "tests/test_decoder_refusal.py": "af68e54e6c5d3cdb0a9778b877bb4fb3b8ecbbde08cd1389bed81c764aa31bd8",
-    "tests/test_deepsteps_transparent.py": "95c5ab792d0b141e8175cd38bfe9d5bd33a331ecb0f0c09f4ba913984f077772",
+    "tests/test_deepsteps_transparent.py": "a9d1a94322d1ed4f0c7fb0401c99825a70ffe63dc7896e11bf50db9112296c6f",
     "tests/test_dir_migrate_route.py": "5c7ec600041172f553f493c950468333408f6753376ad3c0601c6c0d0d044a88",
     "tests/test_dir_migrate_visibility.py": "8e962478809b7b74c53db569639ba4014deba0ee7505340e7b1f7266f0234c85",
     "tests/test_dir_ops_busy.py": "4b1805738f6eb2dab4b509b785c966bc7eeafc8a40de13802574e4cd3a646f70",
@@ -3584,6 +3587,7 @@
     "tests/test_soak_close_continuous.py": "6a6ff0ee1934a4b348cc06f63e8842777223d2326e9e72134933fdb41019c3c7",
     "tests/test_soak_closure_gate.py": "2915745230c0b8201968c794af28b6ad2691a657ec0e62115083867829dca548",
     "tests/test_soak_continuous_coverage.py": "e8530b91e5b3ba01f9140e48e9e83b6cf31e343c13f1a1c17418a1c6cadc11bc",
+    "tests/test_soak_deep_phase.py": "56e48704acf4a60b4038114b047c3cbd8a0118814a03309781ed9c43a4f73ad8",
     "tests/test_soak_driver.py": "ff5d337734897f5e890847bcf7e997a62bb6ed1361ea339b8faa81d7e38988f4",
     "tests/test_soak_fixture_archive.py": "cc2f61013452f262e212280bc89b62ce68f7a70961bddd4baf28aa9515a76d90",
     "tests/test_soak_lease_writer.py": "702bb2e7b1ea5917fa8861545ad8932253b7b018e04e080d1aaaffe72ef1ad2d",
@@ -3696,10 +3700,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2441
+    "calls": 2447
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "42676f5875ad9410daa857faf3a03b9c462c2a86"
+  "source_commit": "8a6fe5b3847b610bc89fdb17819acb7083b5cff1"
 }
