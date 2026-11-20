@@ -743,7 +743,7 @@
     "src/meta/query_policy.c": 4,
     "src/meta/query_walk.h": 1,
     "src/meta/session.c": 62,
-    "src/meta/txn.c": 89,
+    "src/meta/txn.c": 90,
     "src/mgmt/efs_mgmt.c": 76,
     "src/raft/raft.c": 125,
     "src/raft/raft_disk.c": 37,
@@ -2607,7 +2607,7 @@
     "src/meta/query_policy.c": "f000d0949bfb2f04a84d60470914039da2f6e1a9a3b9f93410b719703e3ef6f9",
     "src/meta/query_walk.h": "478cf84a1cd5e25a349174e2d0b52e756fb932ab69e8c66d42b68c2c3b344caa",
     "src/meta/session.c": "de92950584a302ea8de34ca8df32b2a6417cca9752079e0d3cfc88e55fd51786",
-    "src/meta/txn.c": "456e238635f6b808a3f9685b3dbbc64d0d1f122e7eafc11f3be781a15667b6ce",
+    "src/meta/txn.c": "177185e9b52fa09f6a204be22d4a7ef9793a0bc8ba58a1ca66c59be87a88e0d2",
     "src/mgmt/README.md": "397d5285a0af929c47d1d73b94372ee172512bd73154a56a70d1656ca251ac94",
     "src/mgmt/efs_mgmt.c": "964e57defed9c8ef854d730f8f8d839cdbde2fdb6d2de77e647e411031b36aef",
     "src/raft/README.md": "486f9c0640cb38e6a5795a93e0d9602d29d667c909b69a6513db8cc830b83f09",
@@ -3261,7 +3261,7 @@
     "tests/test_kv_manifest_order.c": "3c8e23075ecc97a6537cc9c02491600115386f93b4ee450510b1de2fc5c51566",
     "tests/test_kv_mtab_batch.py": "23456c6d33fa8184b226d4d3095b0b55fdc3b8a7801be21d2453121d5eba1f8a",
     "tests/test_kv_prefix_worker.py": "ca0a3a671b77f4f9fd3abd7a9541ecb318fe9d309943134d2350d4c0cfbb4811",
-    "tests/test_kv_reader_gate.c": "b5fe697509bb56a09d8effe22c9f64cbb12e35db254ffc4278b4c0afd6f33b9a",
+    "tests/test_kv_reader_gate.c": "e9e1cf5ce10788f2abbb515c055d1449e27de81a76e8e666624b9e72402e18c4",
     "tests/test_kv_seg_bloom.c": "2d2fa10e8ea24eb39b7f15b24ef1411cc3499cbe071ed28a792a1b2ddfaa8763",
     "tests/test_kv_seg_index.c": "6c0e97c06f27d9b740f003b2fa13c016898296c205d3d877ccc51db4472f3fc4",
     "tests/test_kv_seg_stdio.c": "782bdd2c2f956b1c69394b11a7b65d70d26307ba89576e71501e9d3a3ac288af",
@@ -3685,5 +3685,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "6510712a017327d5a91324268534637dfd6411bf"
+  "source_commit": "001695c3a9cf437e5947b4958aa26281a93181c1"
 }

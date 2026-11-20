@@ -754,3 +754,23 @@ so the 4095-byte target limit is not yet representable by that transaction
 path. Bounded intent capacity, durable reader gating before intent persistence,
 proposal/RPC/FUSE integration and live acceptance remain **OPEN**. No service
 or continuous workload was launched; no live defect closure is claimed.
+
+
+### Durable target-intent preparation gate (staged)
+
+Base `001695c3a`; transaction PREPARE now validates symlink FileID keys and
+nonempty bounded non-NUL target values, then establishes the symlink reader
+requirement before persisting an intent. The exact-value batch path repeats
+the gate against the underlying KV before its final batch: its staging KV
+wrapper is not an LSM and cannot persist the requirement itself.
+
+Linux overlay `001695c3a-intent-gate`: `test_kv_reader_gate` and the full
+`test_txn` suite **PASS**. New direct and staged-batch cases reject a NUL
+target without an intent, assert the actual durable manifest requirement,
+close/reopen with the unresolved intent, then COMMIT/RESOLVE and verify the
+target. Existing transaction replay, conflict, atomic batch and bounded
+encoding regressions pass. Successful test stores were cleaned.
+
+The transaction value bound remains 784 bytes; full-length targets, incoming
+snapshot intent validation/gating, production proposal/RPC/FUSE wiring and
+live controls are still **OPEN**. No continuous run or service was started.
