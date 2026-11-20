@@ -42,9 +42,11 @@ def operation(m,p,prefix,slot,seed,profile):
             expected=payload[:4096]+b'updated'+payload[4103:16384]
             assert (q/'a').read_bytes()==expected,'truncate/overwrite mismatch'
         elif profile=='namespace':
-            os.link(d/'a',d/'hard'); os.symlink('hard',d/'sym'); (d/'a').unlink()
+            os.link(d/'a',d/'hard')
+            os.symlink('hard',d/'sym')
+            (d/'a').unlink()
             assert (q/'sym').read_bytes()==payload,'link content mismatch'
-            assert os.readlink(q/'sym')=='hard'
+            assert os.readlink(q/'sym')=='hard','symlink target mismatch'
             assert set(os.listdir(q))=={'hard','sym'},'directory listing mismatch'
         elif profile=='attributes':
             os.chmod(d/'a',0o640); os.setxattr(d/'a','user.soak',b'bounded')
@@ -58,11 +60,14 @@ def operation(m,p,prefix,slot,seed,profile):
             with open(d/'a','r+b',buffering=0) as f:
                 f.truncate(0); assert os.pwrite(f.fileno(),b'end',1048576)==3; os.fsync(f.fileno())
             with open(q/'a','rb',buffering=0) as f:
-                assert f.read(4096)==bytes(4096),'hole not zero'; f.seek(1048576); assert f.read()==b'end'
+                assert f.read(4096)==bytes(4096),'hole not zero'; f.seek(1048576); assert f.read()==b'end','sparse tail mismatch'
         elif profile=='unlink_open':
             with open(d/'a','r+b',buffering=0) as f:
                 (d/'a').unlink(); assert f.read()==payload,'unlinked descriptor content mismatch'
-                f.seek(0); assert f.write(b'last')==4; os.fsync(f.fileno())
+                f.seek(0)
+                n=f.write(b'last')
+                assert n==4, f'unlink-open write returned {n!r}, requested 4'
+                os.fsync(f.fileno())
         result={'ok':True,'written':written,'deleted':True}
     except Exception as e:
         result={'ok':False,'error':type(e).__name__,'errno':getattr(e,'errno',None),'message':str(e)[:250],'written':written}

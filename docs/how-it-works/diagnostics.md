@@ -299,6 +299,7 @@ Found: 110 diagnostic keys in 275 (key, function) rows, 30 error codes; 387 `fpr
 | `report-stale` | `src/client/write.c` | `stale_repull_replay` | `client/write` |
 | `report-stuck` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-sync-fail` | `src/client/write.c` | `report_dirty_ino_complete` | `client/write` |
+| `symlink-fail` | `src/client/efs_fuse/namespace.c` | `efs_fuse_symlink_at` | `client/efs_fuse.namespace` |
 | `rpc-create` | `src/client/inode_rpc.c` | `efs_client_rpc_create` | `client/inode_rpc` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `server_segment_rebuild_pass` | `server/segment_rebuild` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `sr_audit_node` | `server/segment_rebuild` |

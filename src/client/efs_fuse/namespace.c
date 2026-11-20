@@ -466,12 +466,25 @@ int efs_fuse_symlink_at(const char *link, fuse_ino_t parent_ino,
     size_t len = strlen(link);
     if (len > 0) {
         rc = efs_client_write(ino, 0, len, link);
-        if (rc != 0)
+        if (rc != 0) {
+            fprintf(stderr, "symlink-fail ino=%llu stage=target-write rc=%d\n",
+                    (unsigned long long)ino, rc);
             return -EIO;
-    } else if (efs_client_truncate(ino, 0) != 0)
+        }
+    } else {
+        rc = efs_client_truncate(ino, 0);
+        if (rc != EFS_OK) {
+            fprintf(stderr, "symlink-fail ino=%llu stage=empty-target rc=%d\n",
+                    (unsigned long long)ino, rc);
+            return -EIO;
+        }
+    }
+    rc = efs_client_report_dirty_ino(ino, 1);
+    if (rc != EFS_OK) {
+        fprintf(stderr, "symlink-fail ino=%llu stage=publication rc=%d\n",
+                (unsigned long long)ino, rc);
         return -EIO;
-    if (efs_client_report_dirty_ino(ino, 1) != EFS_OK)
-        return -EIO;
+    }
     if (out_ino)
         *out_ino = ino;
     return 0;

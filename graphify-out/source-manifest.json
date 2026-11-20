@@ -559,6 +559,7 @@
     "scripts/soak/lease_writer.py": 2,
     "scripts/soak/monitor.py": 4,
     "scripts/soak/prepare_xattr_baseline_control.py": 1,
+    "scripts/soak/probe_posix.py": 3,
     "scripts/soak/retry_tracker.py": 4,
     "scripts/soak/store_usage.py": 3,
     "scripts/soak/workload.py": 6,
@@ -1798,8 +1799,8 @@
     "docs/how-it-works/architecture.md": "da3431b6806a943bf62c56d79a334fadb41acb1cef32b57ac4459c5d82944a0c",
     "docs/how-it-works/design-rationale.md": "fed1250fdfcd780a8a62f695783a9aa8531217b703b44ab743eddd99625cb701",
     "docs/how-it-works/developing.md": "d964650c84fa66fdb4ea38b4500d6519bf76957538f5a1fdb4086a2f0de48c2e",
-    "docs/how-it-works/diagnostics.md": "5f1609a76ab19d2bcfbbf82c26cba1b818a8fe37aa2d5b34343076ec0edb19c9",
-    "docs/how-it-works/failure-routes.md": "8f86b53d22d2876f65eede9bcea5af34e5b1a4c57188d49daac70fb1bb766629",
+    "docs/how-it-works/diagnostics.md": "90aad7a54ff08ccd809d345f6172a22df904fbf0c5d39329cdb468999109cb87",
+    "docs/how-it-works/failure-routes.md": "2b4192ff9b1840b042417455ec8b78c36b62eb36612dd7e99ce39538d1ee436b",
     "docs/how-it-works/failure-tolerance.md": "39d472b112513e0741ab6cf88c5372bce0f1a306aa0aae733e191148efb9ebb2",
     "docs/how-it-works/metrics.md": "f513f16faf6b137f56f6570ad19a5ef63930a79c470ba270487b8fade5a0c3b7",
     "docs/how-it-works/naming.md": "e71f66d282fe0ee6ee9f8fae4e37c6eeafa2d1948b10de267ad2586721ce8a3c",
@@ -2393,9 +2394,10 @@
     "scripts/soak/lease_writer.py": "0511b61a3b587b0a5b0eabd9dd400689c63ecfe659bc1ae425b0bd1ab5fde10b",
     "scripts/soak/monitor.py": "a00ee8cbecddc4f3a210532fffc571d9a90654f217dfd6ebc0037966bd96b99a",
     "scripts/soak/prepare_xattr_baseline_control.py": "d2bdee67c47c56084bfd44c47413aace19ca28b1b30f6267b8f0ed6c77f50cb5",
+    "scripts/soak/probe_posix.py": "837523fb18c113f97a8716bc0a6821ca5afdbc74d3a3878ffdd4b7a4cf67231c",
     "scripts/soak/retry_tracker.py": "ac139d03df00470d7e1f86059496dc2985f7e96e66fffc7b885488b67064d6f9",
     "scripts/soak/store_usage.py": "562c73721773802da877b25908c23afb36d199bdf4abeb0544fdb90749ce6c2e",
-    "scripts/soak/workload.py": "795b39b96114eb42e0ee906a8bbbae45f670b44e3feb8f334131628d0786c0e2",
+    "scripts/soak/workload.py": "49d4711a247d0f1616dc3276c4ab8f36a51e832ff0f348465127168dbe340cc1",
     "scripts/stage2_helpers.py": "743dc61d1ca457d2948bcfd8652ae8756572a1d505f3c5b97bbd6e8211ff9ae1",
     "scripts/status_layout.py": "8aec38640c928792eb4e88db61e90030ccdd134e49546ba7915d7c7806240496",
     "scripts/task_i_host_sample.py": "7f28056743b4ae90e1cdab44806541df9a289dccb7065cd900e43f44da0bec20",
@@ -2435,7 +2437,7 @@
     "src/client/efs_fuse/lookup.c": "6849e23beeaa603b9ce596aca78abb89d1d490e9caab30759ebc0b9c09e2ed9f",
     "src/client/efs_fuse/lookup.h": "7a1687c79d6486a20e278e1ab21ae7d870a1ea24da1abe9e8d11ca2fecc6f147",
     "src/client/efs_fuse/main.c": "f88b30955cf61c5df54df1bc245d2cb20d6f26f354096e37fb787591f6644c7c",
-    "src/client/efs_fuse/namespace.c": "b21883d85f01070260aa5a163883664cabbce45dad910fe97640deb3a867eccd",
+    "src/client/efs_fuse/namespace.c": "22a81e7cf2184ff4de982dcbf1c6098070b400c03dbd5ca48fead79027028a33",
     "src/client/efs_fuse/namespace.h": "e49639cf888480750639e2ccf1f94cac123a81836ff275a617903440e9d600e8",
     "src/client/efs_fuse/open.c": "18555fd542ee310497f7b30bbb298e3b1d8ee4ea505d00117f4fe74fa2f81924",
     "src/client/efs_fuse/open.h": "ca79c7635ca092e4ca9c36f44fa9ca4a6da4af9edab08f89db083768fcf09a24",
@@ -3042,7 +3044,7 @@
     "tests/test_connect_deadline.py": "e4a41f957676721537b905037596ee0caa9c16105236d9ff52fa26270c441f07",
     "tests/test_crc32.c": "11ff3ec298a89d860ec441ed86c60167f2243ac53d855c3f1ef03d1d984fd05a",
     "tests/test_create_admission_wait.py": "deb7dcd0ef85426a45006742298c7553067fd9bae73c9bee646b84a537f66abd",
-    "tests/test_create_credentials.py": "5f520a2d27fff90b51bccdb7f0652ce3d208283f4d77afb3e485ac14ba70afe4",
+    "tests/test_create_credentials.py": "5eab886c29022d08c6192045095cc48b30056d61a4efc712b80c83fffcdeaea1",
     "tests/test_create_errors.py": "71effbd749cde079b0b1863f3118db575b081e16b06b09afc18c828712050e0c",
     "tests/test_create_request.py": "8249c857cfabfb49778c33f36f63e0da9c30d7b805f186c32def587d033c5870",
     "tests/test_create_retry_ack.py": "eb30ac311678cbf6ebde3c7b5fb3803db0f73bb472503f5587c68a48a93594e8",
@@ -3636,10 +3638,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2355
+    "calls": 2362
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "59a3606ad7526567701c34476cc5f4eab2894465"
+  "source_commit": "a1beae97f736e3ca7c59b313b3f25adf6bb482b4"
 }
