@@ -2578,7 +2578,7 @@
     "src/server/iostats.c": "2680a7ae29337c1f856049a02eec7dd8e9cd624235b2f49c2f1a1a2b15162218",
     "src/server/member_store.c": "9d8a34d3f63d61d26a5aab5f0672fef1aa163c8a3b6ed9d3273c80ab6942d8ca",
     "src/server/member_store.h": "5c9a44e68077fdd62e599aa0330969796c42abef86b866e1463a0d5632b8a0e1",
-    "src/server/packer.c": "bcd9383856f009bac61d0352fb39c74139e4bdac538298e7be906fdd705d6b16",
+    "src/server/packer.c": "8553cd92db358c7a5398181138c5f90e972f752cf63caeeeda81be1b0c4e6f92",
     "src/server/peer_pool.c": "524f3c96438f1a7d647f2428ebd1382cd667cbc1d446d584104a39d083a234de",
     "src/server/publication_session_fast.h": "a6d6c630919f888157eaf96725e1852297bd67aec2574cdf024687b3e9687fd8",
     "src/server/put_fence.c": "619e47d33624dc06f61cc10f1d926f7b38a25686af3f73468cccd610d3bcc488",
@@ -3613,5 +3613,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "f76b429f460ac7c56049beb93bc56f9da2316567"
+  "source_commit": "98872294b4255f78901caf47453925110ef1d687"
 }
