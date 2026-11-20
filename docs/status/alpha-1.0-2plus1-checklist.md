@@ -250,7 +250,7 @@ Historical October 22 legend (retained):
 | K124 | TSan: unsynchronized retire counters (finisher against recovery thread) | data race on statistics counters (TSan lane) | FIXED | no | [K124](k/K124.md) |
 | K125 | fsync in a member outage is EIO although the missing slot was rebuilt | durability proof / fsync availability across member restarts | OPEN | no | [K125](k/K125.md) |
 | K126 | An UNLINK or RENAME the caller gave up on is applied later | client, metadata / late execution after a failed retry | OPEN | yes | [K126](k/K126.md) |
-| K127 | A dirty member at the image's own index is not repaired by that image | server / Raft snapshot import, failed state | OPEN | no | [K127](k/K127.md) |
+| K127 | A dirty member at the image's own index is not repaired by that image | server / Raft snapshot import, failed state | FIXED | no | [K127](k/K127.md) |
 | K128 | utimens on a file under write returns EIO and stalls the writer | metadata / transaction under concurrent publication | FIXED | yes | [K128](k/K128.md) |
 | K129 | An idle appender with its file open makes other clients' appends fail | client, metadata / append reservation across clients | OPEN | yes | [K129](k/K129.md) |
 | K130 | A whole-chunk rewrite after a small write of the chunk fails fsync | client, metadata / publication of a rewrite over a span | FIXED | yes | [K130](k/K130.md) |
@@ -266,13 +266,13 @@ Historical October 22 legend (retained):
 | K140 | K133 stream certificate files are never removed | server, storage / metadata files of the stream floor | FIXED | no | [K140](k/K140.md) |
 | K141 | TSan lane cannot build test_apply_ring on amd: metrics.c unused result | tests, sanitizer lane build / compiler warning | CLOSED | no | [K141](k/K141.md) |
 | K142 | Appenders waiting on a shared file are served in no order | client and server, append fairness / shared-file appends | FIXED | no | [K142](k/K142.md) |
-| K143 | Ordered appends hand a shared file over after one or two records | client, append throughput / shared-file appends under the K142 queue | OPEN | no | [K143](k/K143.md) |
+| K143 | Ordered appends hand a shared file over after one or two records | client, append throughput / shared-file appends under the K142 queue | FIXED | no | [K143](k/K143.md) |
 | K144 | A returning member served wrong bytes for an acknowledged file shortly after restart | server, member catch-up / read readiness after restart (E3) | OPEN | yes | [K144](k/K144.md) |
 | K145 | qualify.py loopback stop gates refuse the stop when the caller's TMPDIR differs | harness, `scripts/qualify.py` loopback gates / client stop control socket | OPEN | yes | [K145](k/K145.md) |
 | K146 | The K5 fence gate's POSIX step fails flock_unlock_on_close with EAGAIN | client, flock release on close / the K5 session fence gate | OPEN | yes | [K146](k/K146.md) |
 | K147 | The D4 gate gets ENOSPC on five loopback members far below quota | server, space admission under create load / the D4 progress gate | OPEN | yes | [K147](k/K147.md) |
 
-Current counts: 56 FIXED / 21 VERIFIED / 40 VERIFY / 4 CLOSED / 4 DECIDED / 22 OPEN (147 rows).
+Current counts: 58 FIXED / 21 VERIFIED / 40 VERIFY / 4 CLOSED / 4 DECIDED / 20 OPEN (147 rows).
 <!-- K-REGISTER:END -->
 
 
