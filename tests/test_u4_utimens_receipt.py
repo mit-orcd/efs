@@ -87,6 +87,13 @@ int main(void){struct efs_kv*kv=efs_kv_mem_create();assert(kv);seed(kv,42,0);
  struct efs_meta_utimens old={.mask=EFS_META_SET_MTIME,.mtime=1,.mtime_gen=1,.request=request(5,0)};
  assert(!efs_meta_apply_utimens(kv,42,4,&old));struct efs_opid_reply orep={0};assert(efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(42),&old.request.id,&orep)==1&&orep.rc==0);
  assert(!efs_meta_apply_utimens(kv,42,5,&old));
+ /* ATIME|MTIME with an older MTIME: the ATIME still lands, only the MTIME is dropped, and the answer is OK. */
+ struct efs_meta_row pre,after;assert(!efs_meta_apply_get_inode(kv,42,&pre));
+ struct efs_meta_utimens both={.mask=EFS_META_SET_MTIME|EFS_META_SET_ATIME,.mtime=7,.mtime_gen=1,.atime=77,.request=request(6,0)};
+ assert(!efs_meta_apply_utimens(kv,42,7,&both));assert(!efs_meta_apply_get_inode(kv,42,&after)&&after.base_atime==77&&after.base_mtime==pre.base_mtime&&after.mtime_gen==pre.mtime_gen);
+ /* Another inode's generation is never answered OK: STALE, nothing recorded. */
+ struct efs_meta_utimens wrong={.mask=EFS_META_SET_MTIME,.mtime=1,.mtime_gen=1,.expect_gen=pre.generation+99,.request=request(7,0)};
+ assert(efs_meta_apply_utimens(kv,42,8,&wrong)==EFS_ERR_STALE&&efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(42),&wrong.request.id,&orep)==0);
  struct efs_meta_utimens bare={.mask=EFS_META_SET_MTIME,.mtime=1,.mtime_gen=1};assert(efs_meta_apply_utimens(kv,42,6,&bare)==EFS_ERR_STALE);
  efs_kv_mem_free(kv);puts("UTIMENS: receipt/inode/lanes share staged COMMIT, regular/directory duplicate replay, intent guard, full window, failed prepare, byte-restart and ATIME PASS");}
 '''

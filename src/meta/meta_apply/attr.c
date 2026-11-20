@@ -356,7 +356,7 @@ int efs_meta_apply_utimens(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
     struct efs_kv_item it[EFS_META_LANES + 2];
     uint8_t receipt_key[EFS_KV_KEY_MAX],receipt_value[EFS_OPID_VAL_MAX];
     struct efs_opid_reply receipt={0};
-    int identified=u && u->request.id.seq!=0;
+    int identified=u && u->request.id.seq!=0,lost=0;
     uint32_t ki = 0, n = 0;
     uint64_t bits;
     int rc;
@@ -403,21 +403,24 @@ int efs_meta_apply_utimens(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
     }
     if(rc==EFS_ERR_NOT_FOUND && identified)goto record;
     if (rc != EFS_OK)return rc;
-    if ((u->expect_gen != 0 && u->expect_gen != row.generation) ||
-        ((u->mask & EFS_META_SET_MTIME) && u->mtime_gen < row.mtime_gen)) {
-        /* A newer stamp already landed: POSIX keeps it (W45), so an identified
-         * caller is answered OK, and its receipt says OK. */
+    if (u->expect_gen != 0 && u->expect_gen != row.generation)
+        return EFS_ERR_STALE; /* another inode: never an answer, identified or not */
+    if ((u->mask & EFS_META_SET_MTIME) && u->mtime_gen < row.mtime_gen) {
+        /* A newer stamp of this inode already landed: POSIX keeps it (W45),
+         * so an identified caller is answered OK. An ATIME that came with it
+         * is still applied; only the older MTIME is dropped. */
         if(!identified)return EFS_ERR_STALE;
-        rc=EFS_OK;goto record;
+        if(!(u->mask&EFS_META_SET_ATIME)){rc=EFS_OK;goto record;}
+        lost=1;
     }
-    if((u->mask&EFS_META_SET_MTIME) && !u->mtime_gen){rc=EFS_ERR_INVAL;goto record;}
+    if(!lost && (u->mask&EFS_META_SET_MTIME) && !u->mtime_gen){rc=EFS_ERR_INVAL;goto record;}
     if (u->mask & EFS_META_SET_ATIME)
         row.base_atime = u->atime;
-    if (u->mask & EFS_META_SET_MTIME)
+    if (!lost && (u->mask & EFS_META_SET_MTIME))
         row.base_mtime = u->mtime;
     /* ctime always moves (POSIX), MAX-clamped like every implicit stamp. */
     row.base_ctime = max_u64(row.base_ctime, now);
-    if (u->mask & EFS_META_SET_MTIME)
+    if (!lost && (u->mask & EFS_META_SET_MTIME))
         row.mtime_gen = u->mtime_gen;
     pack_inode(v_ino, &row);
     rc = efs_kv_key_inode(efs_kv_inode_shard(ino), ino, k_ino, &ki);
@@ -430,7 +433,7 @@ int efs_meta_apply_utimens(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
     it[n].val = v_ino;
     it[n].vlen = INO_VAL;
     n++;
-    if (u->mask & EFS_META_SET_MTIME) {
+    if (!lost && (u->mask & EFS_META_SET_MTIME)) {
         bits = S_ISDIR(row.mode) && row.layout != EFS_META_LAYOUT_LOCAL
                    ? row.used_shards
                    : row.active_lanes;
