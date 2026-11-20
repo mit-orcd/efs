@@ -17,6 +17,7 @@ code=r'''
 #include <stdlib.h>
 #include <unistd.h>
 struct efs_client g_client;
+static void opid_refresh_wait_ack(struct efs_opid_req*q){(void)q;}
 static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;
 int efs_client_rpc_past_deadline(void) {return 0;}

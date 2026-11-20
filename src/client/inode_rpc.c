@@ -591,6 +591,15 @@ static void opid_refresh_ack(struct efs_opid_req *q)
         q->ack=low-1;
     pthread_mutex_unlock(&opid_mu);
 }
+static void opid_retry_ack(void *packet, uint32_t length)
+{
+    struct efs_opid_req q;
+    uint8_t *suffix=(uint8_t *)packet+length-EFS_OPID_WIRE_LEN;
+    efs_opid_req_unpack(&q,suffix);
+    opid_refresh_ack(&q);
+    efs_opid_req_pack(&q,suffix);
+}
+
 /* The blocking-WAIT window acks only its own sequence space. */
 static void opid_refresh_wait_ack(struct efs_opid_req *q)
 {
@@ -608,15 +617,6 @@ static void opid_refresh_wait_ack(struct efs_opid_req *q)
         q->ack=low-1;
     pthread_mutex_unlock(&opid_mu);
 }
-static void opid_retry_ack(void *packet, uint32_t length)
-{
-    struct efs_opid_req q;
-    uint8_t *suffix=(uint8_t *)packet+length-EFS_OPID_WIRE_LEN;
-    efs_opid_req_unpack(&q,suffix);
-    opid_refresh_ack(&q);
-    efs_opid_req_pack(&q,suffix);
-}
-
 /* Phase 2b: the metadata primary is the lowest-id live node. Mutations must
  * reach it (the meta-flush thread is primary-only). */
 static struct efs_conn *rpc_primary_conn(efs_node_id_t *nid_out)
