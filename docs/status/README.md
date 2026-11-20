@@ -56,3 +56,7 @@ is not completed implementation; close only against the named acceptance gates.
 Archive only superseded records, preserve their findings and source-specific
 verdicts, and update incoming links. Archiving does not close an item, cancel a
 gate or authorize deployment. Keep unresolved work linked from its queue/ledger.
+
+## Mac deleting-soak repair branch
+
+[Harness groundwork and unresolved product findings](../../results/soak/mac-20261120-repair.md): original functional gate FAIL; replacement continuous run NOTRUN. Nine harness regressions pass; no product fix or redeployment claimed.
