@@ -10,8 +10,8 @@ step() { local n=$1 d=$2; shift 2; local t0=$(date +%s)
 step br-build "$BR" make -j16 tests/test_raft tests/test_snap_import_pump
 step br-test_raft "$BR" ./tests/test_raft
 step br-test_pump "$BR" ./tests/test_snap_import_pump
-for m in m1 m2 m3 m4 m5 m6 m7 m8 m9; do
-  D=$BR-$m; rm -rf "$D"; cp -a "$BR" "$D"
+for m in m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11 m12 m13 m14 m15; do
+  D=$BR-$m; [ -d "$D" ] && ~/bin/edelete --force --delete "$D"; cp -a "$BR" "$D"
   python3 - "$D" "$m" > "$A/$m-patch.log" 2>&1 <<'PY'
 import sys
 d, m = sys.argv[1], sys.argv[2]
@@ -34,6 +34,18 @@ rep = {
  'm8': (raft, 'if (rolled_back && r->commit_index > incl)', 'if (0 && rolled_back && r->commit_index > incl)'),
  # the no-resync equal-index drop removed from the host pass
  'm9': (host, 'if ((applied >= incl && !efs_raft_resync_pending(h->g[gi].r)) ||', 'if (applied > incl ||'),
+ # no wait for the KV-barrier and checkpoint workers before the rewind
+ 'm10': (host, '    host_workers_quiesce(h);\n    host_kv_cursor(g->group, 0, key, v);', '    host_kv_cursor(g->group, 0, key, v);'),
+ # applied.N never lowered
+ 'm11': (host, 'return persist_applied(h, gi, a, now_us_(), 1);', 'return EFS_OK;'),
+ # published durable cursor never lowered
+ 'm12': (host, 'if (__atomic_load_n(&g->cursor_durable, __ATOMIC_ACQUIRE) > a)', 'if (0)'),
+ # no view: the rewind reports success without writing applied.N
+ 'm13': (host, 'if (!a || !view.has)', 'if (0)'),
+ # only the KV-barrier worker is waited for
+ 'm14': (host, '    if (c && c->started) {\n        pthread_mutex_lock(&c->mu);', '    if (0 && c && c->started) {\n        pthread_mutex_lock(&c->mu);'),
+ # only the checkpoint worker is waited for
+ 'm15': (host, '    if (k && k->started) {\n        pthread_mutex_lock(&k->mu);', '    if (0 && k && k->started) {\n        pthread_mutex_lock(&k->mu);'),
  'm6': (raft, '    if (r->resync_deferred) {\n        r->resync_deferred = 0;\n        (void)efs_raft_request_resync(r);\n    }\n', ''),
 }[m]
 s = open(rep[0]).read()
@@ -44,5 +56,6 @@ PY
   step $m-build "$D" make -j16 tests/test_raft tests/test_snap_import_pump
   step $m-test_raft "$D" ./tests/test_raft
   step $m-test_pump "$D" ./tests/test_snap_import_pump
+  ~/bin/edelete --force --delete "$D"
 done
 echo done > "$A/ALLDONE"

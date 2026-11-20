@@ -645,6 +645,127 @@ static void test_settle_rewind_failure_keeps_mark(void)
     fixture_free(&f);
 }
 
+/* K127: the rewind also lowers the applied.N checkpoint file, the in-memory
+ * marks and the published durable cursor; without a published view it cannot
+ * write applied.N, so it fails closed (mark stays, image requested again). */
+static uint64_t applied_file_of(struct fixture *f)
+{
+    char path[EFS_MAX_PATH];
+    uint8_t buf[16];
+    int fd;
+    ssize_t n;
+
+    applied_path(f->h, 0, path, sizeof(path));
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return 0;
+    n = read(fd, buf, sizeof(buf));
+    close(fd);
+    return n == (ssize_t)sizeof(buf) ? rd64be(buf) : 0;
+}
+
+static void test_settle_rewinds_applied_file(int has_view)
+{
+    struct fixture f;
+    struct host_group *g;
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    g->applied_fd = -1;
+    g->applied_saved = INCL + 5;
+    g->cursor_durable = INCL + 5;
+    f.h->gv.slot[0].v_has = has_view;
+    CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
+    stub_snap_index = INCL;
+    stub_applied = INCL;
+    resync_calls = 0;
+    host_snap_import_pump(f.h);
+    stub_snap_index = 0;
+    stub_applied = 0;
+    if (has_view) {
+        CHECK(!g->import_dirty && !mark_present(&f, 0), "settled and cleared");
+        CHECK(g->applied_saved == INCL && applied_file_of(&f) == INCL, "applied.N lowered");
+        CHECK(g->cursor_durable == INCL, "durable cursor mark lowered");
+    } else {
+        CHECK(g->import_dirty && mark_present(&f, 0) && resync_calls == 1,
+              "no view: applied.N cannot be lowered, fail closed and ask again");
+        CHECK(applied_file_of(&f) == 0, "nothing written");
+    }
+    if (g->applied_fd >= 0)
+        close(g->applied_fd);
+    fixture_free(&f);
+}
+
+/* K127: the rewind waits for a KV-barrier or checkpoint job dispatched before
+ * the install. The fakes stay busy until the settle is seen blocked in
+ * pthread_cond_wait on their mutex (or, without a quiesce, has returned). */
+static struct host_kv_worker q_kv;
+static struct host_checkpoint_worker q_ck;
+static int q_saw_kv, q_saw_ck, q_done;
+int __real_pthread_cond_wait(pthread_cond_t *, pthread_mutex_t *);
+int __wrap_pthread_cond_wait(pthread_cond_t *c, pthread_mutex_t *m)
+{
+    if (m == &q_kv.mu)
+        __atomic_store_n(&q_saw_kv, 1, __ATOMIC_RELEASE);
+    if (m == &q_ck.mu)
+        __atomic_store_n(&q_saw_ck, 1, __ATOMIC_RELEASE);
+    return __real_pthread_cond_wait(c, m);
+}
+
+static void *q_release(void *arg)
+{
+    (void)arg;
+    while (!__atomic_load_n(&q_saw_kv, __ATOMIC_ACQUIRE) && !__atomic_load_n(&q_done, __ATOMIC_ACQUIRE))
+        sched_yield();
+    pthread_mutex_lock(&q_kv.mu);
+    q_kv.busy = 0;
+    pthread_cond_broadcast(&q_kv.cv);
+    pthread_mutex_unlock(&q_kv.mu);
+    while (!__atomic_load_n(&q_saw_ck, __ATOMIC_ACQUIRE) && !__atomic_load_n(&q_done, __ATOMIC_ACQUIRE))
+        sched_yield();
+    pthread_mutex_lock(&q_ck.mu);
+    q_ck.busy = 0;
+    pthread_cond_broadcast(&q_ck.cv);
+    pthread_mutex_unlock(&q_ck.mu);
+    return NULL;
+}
+
+static void test_settle_quiesces_workers(void)
+{
+    struct fixture f;
+    pthread_t t;
+
+    fixture_make(&f);
+    f.h->g[0].r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    memset(&q_kv, 0, sizeof(q_kv));
+    memset(&q_ck, 0, sizeof(q_ck));
+    pthread_mutex_init(&q_kv.mu, NULL);
+    pthread_cond_init(&q_kv.cv, NULL);
+    pthread_mutex_init(&q_ck.mu, NULL);
+    pthread_cond_init(&q_ck.cv, NULL);
+    q_kv.started = q_kv.busy = q_ck.started = q_ck.busy = 1;
+    q_saw_kv = q_saw_ck = q_done = 0;
+    f.h->kv_worker_p = &q_kv;
+    f.h->ckpt_worker_p = &q_ck;
+    CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
+    CHECK(pthread_create(&t, NULL, q_release, NULL) == 0, "release thread");
+    stub_snap_index = INCL;
+    stub_applied = INCL;
+    host_snap_import_pump(f.h);
+    stub_snap_index = 0;
+    stub_applied = 0;
+    __atomic_store_n(&q_done, 1, __ATOMIC_RELEASE);
+    pthread_join(t, NULL);
+    CHECK(q_saw_kv, "the settle waited for the busy KV-barrier worker");
+    CHECK(q_saw_ck, "the settle waited for the busy checkpoint worker");
+    f.h->kv_worker_p = NULL;
+    f.h->ckpt_worker_p = NULL;
+    fixture_free(&f);
+}
+
 /* K119 round 3: a settle left over from image N must not clear the mark over
  * a store that image N2 has since written to. N completes through the leader's
  * retry (settle pending, installed), N2 is accepted in the same drain, N2's
@@ -980,6 +1101,9 @@ int main(void)
     test_settle_rewinds_cursor(INCL + 5, INCL, INCL);
     test_settle_rewinds_cursor(INCL - 3, INCL, INCL - 3);
     test_settle_rewind_failure_keeps_mark();
+    test_settle_rewinds_applied_file(1);
+    test_settle_rewinds_applied_file(0);
+    test_settle_quiesces_workers();
     test_stale_settle_cannot_clear_mixed_store();
     test_unreadable_mark_is_written();
     test_dirty_without_mark_marks_before_first_batch();

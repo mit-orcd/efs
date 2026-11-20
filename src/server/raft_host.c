@@ -366,7 +366,8 @@ struct host_lock_wait {
 
 struct efs_raft_host {
     struct efs_telemetry *telemetry; /* immutable until host workers stop */
-    void *kv_worker_p, *ckpt_worker_p; /* pump-owned workers, for host_workers_quiesce (K127) */
+    struct host_kv_worker *kv_worker_p;           /* pump only (K127): the pump's workers, */
+    struct host_checkpoint_worker *ckpt_worker_p; /* read by host_workers_quiesce on the pump */
     struct efsd_server *s;
     int raft_id;
     /* W153/K33: member count. Before formation EFS_FORMATION_MIN (group 0
@@ -8361,8 +8362,8 @@ static void host_pending_reads(struct efs_raft_host *h)
 
 static void host_workers_quiesce(struct efs_raft_host *h)
 {
-    struct host_kv_worker *k = __atomic_load_n(&h->kv_worker_p, __ATOMIC_ACQUIRE);
-    struct host_checkpoint_worker *c = __atomic_load_n(&h->ckpt_worker_p, __ATOMIC_ACQUIRE);
+    struct host_kv_worker *k = h->kv_worker_p;
+    struct host_checkpoint_worker *c = h->ckpt_worker_p;
 
     if (k && k->started) {
         pthread_mutex_lock(&k->mu);
@@ -8403,8 +8404,16 @@ static int host_applied_rewind(struct efs_raft_host *h, struct host_group *g)
         return rc;
     if (__atomic_load_n(&g->cursor_durable, __ATOMIC_ACQUIRE) > a)
         __atomic_store_n(&g->cursor_durable, a, __ATOMIC_RELEASE);
-    if (g->applied_saved > a)
+    if (g->applied_saved > a) {
+        struct host_view view;
+
+        /* persist_applied returns OK without writing for index 0 or when no
+         * view is published: applied.N would stay high. Fail closed instead. */
+        host_view_get(&h->gv, (uint8_t)(gi << 1), &view);
+        if (!a || !view.has)
+            return EFS_ERR_IO;
         return persist_applied(h, gi, a, now_us_(), 1);
+    }
     return EFS_OK;
 }
 
@@ -8476,8 +8485,8 @@ static void *host_pump(void *arg)
     struct host_kv_worker kv_worker;
     if(host_kv_start(&kv_worker,h,&checkpoint)!=EFS_OK)
         efs_telemetry_log(0,"raft-host: KV worker unavailable; using synchronous persistence\n");
-    __atomic_store_n(&h->ckpt_worker_p, &checkpoint, __ATOMIC_RELEASE);
-    __atomic_store_n(&h->kv_worker_p, &kv_worker, __ATOMIC_RELEASE);
+    h->ckpt_worker_p = &checkpoint;
+    h->kv_worker_p = &kv_worker;
 
     while (__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
         struct pollfd pfd;
@@ -8718,8 +8727,8 @@ static void *host_pump(void *arg)
         uint64_t idx[HOST_NGROUPS];
         int i;
 
-        __atomic_store_n(&h->kv_worker_p, NULL, __ATOMIC_RELEASE);
-        __atomic_store_n(&h->ckpt_worker_p, NULL, __ATOMIC_RELEASE);
+        h->kv_worker_p = NULL;
+        h->ckpt_worker_p = NULL;
         if(host_kv_stop(&kv_worker)!=EFS_OK)
             efs_telemetry_log(0,"raft-host: KV worker persistence failed during drain\n");
         if(host_checkpoint_stop(&checkpoint)!=EFS_OK)
