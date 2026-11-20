@@ -777,3 +777,4 @@ python3 tests/test_xattr_wire.py	30	1	fast suite, 30 s ceiling	test	server/handl
 python3 tests/test_soak_snapshot_ring.py	30	1	fast suite, 30 s ceiling	test	harness	Bounded continuous snapshot retention and restart idempotence
 python3 tests/test_soak_service.py	30	1	fast suite, 30 s ceiling	test	harness	Continuous owned service preserves disk cutoff and bounded logs
 python3 tests/test_soak_continuous_coverage.py	30	1	fast suite, 30 s ceiling	test	harness	Continuous coverage preserves denominators, bounds history, refuses ambiguous restart and reaps timed-out children
+python3 tests/test_soak_monitor_shutdown.py	30	1	fast suite, 30 s ceiling	test	harness	Stop race, revocation failure, durable lease expiry and unchanged safety floors

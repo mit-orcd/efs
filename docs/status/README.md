@@ -81,3 +81,7 @@ claimed, and continuous deployment remains pending.
 Continuous coverage retention and shutdown runner now passes six lifecycle
 regressions; it is not deployed. Owned deployment/revision orchestration
 and unresolved original repairs remain pending.
+
+Future monitor shutdown now records per-host lease revocation and a
+persisted expiry bound, with eight passing tests. No fixture closure or
+continuous deployment is inferred from monitor shutdown alone.

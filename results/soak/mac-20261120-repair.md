@@ -337,3 +337,36 @@ into Makefile and budgets.tsv.
 No continuous fixture was launched. Deployment still needs the owned
 controller, monitor stop/lease shutdown and revision-boundary integration;
 this runner alone does not establish continuous-run readiness.
+
+
+### Monitor stop and lease-revocation handshake (not deployed)
+
+Refactored the future monitor into an importable `Monitor` plus the existing
+script entry point. Fixed Mac/guest disk, memory and store thresholds remain
+unchanged, as do 90-second leases and approximately 15-second polling.
+Continuous snapshots retain the bounded ring; finite checkpoints remain.
+
+A lifetime exclusive file lock refuses duplicate monitors. `monitor.stop`,
+an existing completion receipt, or SIGTERM latches stopping. The monitor
+checks that latch before each lease write, including after inspection or an
+earlier SSH call. Final shutdown persists the latch, attempts deny/expiry-0
+leases on both clients, and writes a source/root-labelled completion
+receipt. Each host's acknowledgement is explicit; an SSH error is never
+reported as successful revocation. `fixture_closed` remains false: the
+controller must still drain workers, unmount and verify owned processes.
+
+Before any potentially successful grant, `lease-deadline.json` atomically
+records its maximum expiry. If revocation fails, `safe_after` conservatively
+uses the greater of that persisted bound and current time +90 seconds. This
+preserves unknown outcomes across restart and clock rollback. A stopped
+monitor cannot resume lease grants merely by restarting the script.
+
+Validation: `python3 tests/test_soak_monitor_shutdown.py` **PASS 8 tests**
+on macOS, including every unchanged guard boundary, inspection failure,
+finite end, stop during first grant, both revocations, failed revocation,
+persisted unknown-grant expiry across clock rollback, and a subprocess
+integration test for duplicate locking + SIGTERM. Remote SSH is replaced
+by an explicit test executable; these tests contact no EFS fixture.
+`test_soak_snapshot_ring.py` and test-catalog checks also **PASS**.
+No production monitor or fixture was changed. Controller integration and
+the unresolved product fixes remain pending.
