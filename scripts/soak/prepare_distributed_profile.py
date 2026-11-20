@@ -34,7 +34,7 @@ for name,digest in EXPECTED.items():
   ssh(h,f'sudo -n -u efs tee {R}/bin/{name} >/dev/null',data)
   ssh(h,f'sudo -n chmod 755 {R}/bin/{name}')
   assert ssh(h,f'sha256sum {R}/bin/{name}').decode().split()[0]==digest
-manifest={'identity':IDENTITY,'purpose':'bounded distributed repair validation; not continuous run','source':BUILD['source'],'remote_root':R,'prepared_at':time.time(),'binaries':EXPECTED,'hosts':HOSTS,'services_started':False,'original_untouched':True,'probe':PROBE,'port':PORT,'harness_source':subprocess.check_output(['git','rev-parse','HEAD'],cwd=S,text=True).strip()}
+manifest={'identity':IDENTITY,'purpose':'bounded distributed repair validation; not continuous run','source':BUILD['source'],'remote_root':R,'prepared_at':time.time(),'binaries':EXPECTED,'hosts':HOSTS,'services_started':False,'original_untouched':True,'probe':PROBE,'port':PORT,'diagnostic':BUILD.get('diagnostic',True),'harness_source':subprocess.check_output(['git','rev-parse','HEAD'],cwd=S,text=True).strip()}
 ssh('efs1',f'sudo -n -u efs tee {R}/measure_mtime.py >/dev/null',(S/'scripts/soak/measure_mtime.py').read_bytes())
 ssh('efs1',f'sudo -n -u efs tee {R}/coverage.py >/dev/null',(S/'scripts/soak'/('deep_phase_probe.py' if PROBE=='deep-phase' else 'symlink_crossgroup_on_mount.py' if PROBE=='symlink-crossgroup' else 'symlink_replay_on_mount.py' if PROBE=='symlink-replay' else 'symlink_atomic_on_mount.py' if PROBE=='symlink-atomic' else 'symlink_failure_on_mount.py' if PROBE else 'profile_coverage.py')).read_bytes())
 if PROBE=='deep-phase':

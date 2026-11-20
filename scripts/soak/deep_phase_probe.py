@@ -13,7 +13,7 @@ import socket
 import subprocess
 import sys
 import time
-from continuous_coverage import parse_results
+from continuous_coverage import parse_results, run_suite
 
 CASES = ('dir_deep_nesting', 'dir_deep_nesting_beyond_64')
 OPS = ('mkdir','stat','open','lstat','fstat','rmdir','unlink','scandir_open')
@@ -66,6 +66,21 @@ def run(root, start_at=None):
     if lease['allow_write'] is not True or lease['valid_until']<=time.time():raise ValueError('lease denies diagnostic')
     manifest=json.loads((root/'run.json').read_text())
     if manifest['remote_root']!=str(root):raise ValueError('foreign fixture')
+    if manifest.get('diagnostic', True) is False:
+        if any(os.environ.get(k) for k in ('PYTHONPATH','EFS_POSIX_PHASE_SOCKET','EFS_READ_PROF','EFS_RPC_PROF','EFS_WRITE_PROF','EFS_DEEP_PATH_PROF')):
+            raise ValueError('acceptance must run without diagnostic environment')
+        with (root/'diag-deep-attempt.json').open('x') as f:
+            json.dump(dict(source=manifest['source'],diagnostic=False,time=time.time()),f)
+        cmd=[sys.executable,str(root/'posix/posix_suite.py'),str(root/'mount-b'),
+             '--filter','dir_deep_nesting','--jobs','1','--results',str(tsv)]
+        rc=run_suite(cmd,timeout=75)
+        result=dict(source=manifest['source'],diagnostic=False,outer_timeout=rc is None,exit=rc)
+        try:
+            result['cases']=parse_results(tsv)
+            if set(result['cases'])!=set(CASES):raise ValueError('unexpected selected cases')
+        except (OSError,ValueError) as exc:result['incomplete']=str(exc)[:200]
+        out.write_text(json.dumps(result,indent=2)+'\n');tsv.unlink(missing_ok=True)
+        return result
     observer=root/'observer/sitecustomize.py'; digest=hashlib.sha256(observer.read_bytes()).hexdigest()
     with (root/'diag-deep-attempt.json').open('x') as f:
         json.dump(dict(source=manifest['source'],observer_sha256=digest,time=time.time()),f)

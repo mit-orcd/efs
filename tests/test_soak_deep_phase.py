@@ -78,8 +78,30 @@ class PhaseTest(unittest.TestCase):
             ns['unit']('efs1','client-a',['efs-fuse'],'250M')
             self.assertIn('EFS_READ_PROF=1',commands[0]);self.assertNotIn('EFS_DEEP_PATH_PROF',commands[0])
             self.assertIn('EFS_DEEP_PATH_PROF=1',commands[1]);self.assertIn('MemoryMax=250M',commands[1])
+            ns['unit'].__globals__['M']['diagnostic']=False
+            commands.clear()
+            ns['unit']('efs1','node',['efsd'],'512M')
+            ns['unit']('efs1','client-a',['efs-fuse'],'250M')
+            self.assertTrue(all('_PROF=' not in c and '_OBS=' not in c for c in commands))
             m['port']=19435;(r/'prepared.json').write_text(json.dumps(m))
             with patch.object(sys,'argv',[str(script),str(r)]),self.assertRaises(AssertionError):runpy.run_path(str(script),run_name='test_controller')
 
+    def test_acceptance_keeps_original_cases_and_verdicts_without_observer(self):
+        import os,time
+        with tempfile.TemporaryDirectory() as tmp:
+            r=Path(tmp).resolve()
+            (r/'lease.json').write_text(json.dumps(dict(allow_write=True,valid_until=time.time()+90)))
+            (r/'run.json').write_text(json.dumps(dict(remote_root=str(r),source='a'*40,diagnostic=False)))
+            def runner(cmd,timeout):
+                self.assertEqual(timeout,75)
+                self.assertEqual(cmd[cmd.index('--filter')+1],'dir_deep_nesting')
+                self.assertEqual(cmd[cmd.index('--jobs')+1],'1')
+                (r/'diag-deep.tsv').write_text('# select\tdir_deep_nesting\n# select\tdir_deep_nesting_beyond_64\ndir_deep_nesting\tPASS\tok\ndir_deep_nesting_beyond_64\tFAIL\ttimeout after 15s\n# complete\n')
+                return 1
+            with patch.dict(os.environ,{},clear=True),patch('deep_phase_probe.run_suite',runner):result=run(r)
+            self.assertFalse(result['diagnostic']);self.assertEqual(result['exit'],1)
+            self.assertEqual(result['cases']['dir_deep_nesting_beyond_64'][0],'FAIL')
+            self.assertFalse((r/'diag-deep.tsv').exists())
+            self.assertNotIn('observer_sha256',result)
 
 if __name__=='__main__':unittest.main()

@@ -42,11 +42,11 @@ def guard(end):
 def unit(h,name,cmd,mem):
  u=TAG+'-'+name;owned[h].append(u);write('owned.json',owned)
  fault_env=''
- if PROBE=='deep-phase':
+ if PROBE=='deep-phase' and M.get('diagnostic',True):
   fault_env=' --setenv=EFS_READ_PROF=1' if name=='node' else (' --setenv=EFS_DEEP_PATH_PROF=1' if name.startswith('client-') else '')
  if PROBE in ('symlink-postcreate','symlink-atomic','symlink-replay') and name.startswith('client-'):
   fault_env=(' --setenv=EFS_FAULT_CREATE_RETRY_FILE='+R+'/symlink-replay.refuse') if PROBE=='symlink-replay' else (' --setenv=EFS_FAULT_SYMLINK_CREATE_FILE='+R+'/symlink-create.refuse') if PROBE=='symlink-atomic' else (' --setenv=EFS_FAULT_SYMLINK_TARGET_FILE='+R+'/symlink-target.refuse')
- ssh(h,'sudo -n systemd-run --unit='+u+' --uid=efs --gid=efs -p RuntimeMaxSec=780 -p MemoryMax='+mem+' -p StandardOutput=null --setenv=EFS_TRANSPORT=tcp --setenv=EFS_RPC_PROF=1 --setenv=EFS_WRITE_PROF=1 --setenv=EFS_BATCH_OBS=1 --setenv=EFS_RAFT_OBS=1'+fault_env+' /usr/bin/python3 '+R+'/service.py '+R+' '+name+' '+shlex.join(cmd))
+ ssh(h,'sudo -n systemd-run --unit='+u+' --uid=efs --gid=efs -p RuntimeMaxSec=780 -p MemoryMax='+mem+' -p StandardOutput=null --setenv=EFS_TRANSPORT=tcp'+(' --setenv=EFS_RPC_PROF=1 --setenv=EFS_WRITE_PROF=1 --setenv=EFS_BATCH_OBS=1 --setenv=EFS_RAFT_OBS=1' if M.get('diagnostic',True) else '')+fault_env+' /usr/bin/python3 '+R+'/service.py '+R+' '+name+' '+shlex.join(cmd))
 
 def main():
  assert not (L/'run.json').exists(),'already launched: inspect existing run'
