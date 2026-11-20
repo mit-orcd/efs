@@ -463,6 +463,17 @@ int efs_fuse_symlink_at(const char *link, fuse_ino_t parent_ino,
                                               uid, gid, 0, &ino);
     if (create_rc != EFS_OK)
         return fuse_create_errno(create_rc, parent.ino, name);
+#if EFS_FAULTS
+    /* One-shot reproduction of failure after CREATE, before target storage.
+     * Normal clients contain no environment-triggered fault behavior. */
+    const char *fault_marker = getenv("EFS_FAULT_SYMLINK_TARGET_FILE");
+    if (!strcmp(name, "soak-symlink-fault") && fault_marker &&
+        !unlink(fault_marker)) {
+        fprintf(stderr, "test-symlink-target-refused ino=%llu\n",
+                (unsigned long long)ino);
+        return -EBUSY;
+    }
+#endif
     size_t len = strlen(link);
     if (len > 0) {
         rc = efs_client_write(ino, 0, len, link);

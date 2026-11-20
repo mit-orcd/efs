@@ -1324,6 +1324,13 @@ tests/faults/meta/%.o: src/meta/%.c $(wildcard src/meta/meta_apply/*.h) $(wildca
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) -c -o $@ $<
 
+# Narrow symlink failure probe: only the namespace object has fault hooks.
+tests/faults/symlink_namespace.o: src/client/efs_fuse/namespace.c $(wildcard src/client/efs_fuse/*.h) $(wildcard include/efs/*.h) .build_id.stamp
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client/efs_fuse -c -o $@ $<
+tests/faults/symlink-client: tests/faults/symlink_namespace.o $(filter-out src/client/efs_fuse/namespace.o,$(CLIENT_OBJS)) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $^ $(LDFLAGS) $(FUSE_LIBS)
+
 tests/faults/efsd: $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(LIB) $(LDFLAGS)
 # Task W: exercise the parked real LSM compactor, not a plain library whose

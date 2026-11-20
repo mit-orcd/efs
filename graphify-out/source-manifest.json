@@ -569,6 +569,7 @@
     "scripts/soak/prepare_xattr_baseline_control.py": 1,
     "scripts/soak/probe_posix.py": 3,
     "scripts/soak/profile_coverage.py": 0,
+    "scripts/soak/reproduce_symlink_failure.py": 2,
     "scripts/soak/retry_tracker.py": 4,
     "scripts/soak/service.py": 4,
     "scripts/soak/snapshot_ring.py": 4,
@@ -1807,7 +1808,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "eff5f0ca2c0b07a95805df37c1891bcac13d1183003dd208996843e2d2fd97c5",
+    "Makefile": "7384b12b748ca8a1bb086fb1ef024a6ec2a6347e070ba07ad0c86dd5542a9e79",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -2422,6 +2423,7 @@
     "scripts/soak/prepare_xattr_baseline_control.py": "d2bdee67c47c56084bfd44c47413aace19ca28b1b30f6267b8f0ed6c77f50cb5",
     "scripts/soak/probe_posix.py": "837523fb18c113f97a8716bc0a6821ca5afdbc74d3a3878ffdd4b7a4cf67231c",
     "scripts/soak/profile_coverage.py": "660219320932f9983a8fb16aec2fc5c8ce5a93470ab05a74b49eb75a126395cc",
+    "scripts/soak/reproduce_symlink_failure.py": "0c6e7bcc0da3c44a652ff22b7fbfa03c901f093f615978fecc307339ac34c346",
     "scripts/soak/retry_tracker.py": "ac139d03df00470d7e1f86059496dc2985f7e96e66fffc7b885488b67064d6f9",
     "scripts/soak/service.py": "08d713b206c64c0bb29c47fb27e3706f41657ff4c4bf0fd365f229fdbca632b7",
     "scripts/soak/snapshot_ring.py": "3bc20bfd3ba9992185dc2808a76106e64babdbeec5f8d9a86488d9a6570de9e6",
@@ -2466,7 +2468,7 @@
     "src/client/efs_fuse/lookup.c": "6849e23beeaa603b9ce596aca78abb89d1d490e9caab30759ebc0b9c09e2ed9f",
     "src/client/efs_fuse/lookup.h": "7a1687c79d6486a20e278e1ab21ae7d870a1ea24da1abe9e8d11ca2fecc6f147",
     "src/client/efs_fuse/main.c": "f88b30955cf61c5df54df1bc245d2cb20d6f26f354096e37fb787591f6644c7c",
-    "src/client/efs_fuse/namespace.c": "e3003815c4b97a95a18eb1d48999b7897c245c097dc21746594fbf8c6fac410e",
+    "src/client/efs_fuse/namespace.c": "d9d7aac5554bb814d2bb80924392314bbab6aa16b488c515d9502f92b009cb61",
     "src/client/efs_fuse/namespace.h": "e49639cf888480750639e2ccf1f94cac123a81836ff275a617903440e9d600e8",
     "src/client/efs_fuse/open.c": "18555fd542ee310497f7b30bbb298e3b1d8ee4ea505d00117f4fe74fa2f81924",
     "src/client/efs_fuse/open.h": "ca79c7635ca092e4ca9c36f44fa9ca4a6da4af9edab08f89db083768fcf09a24",
@@ -3674,10 +3676,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2409
+    "calls": 2415
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "027446f687f689f568d55db965ae66c6a8daa80d"
+  "source_commit": "809cac8dcda114a904f3b187aa1c11817c17bcac"
 }

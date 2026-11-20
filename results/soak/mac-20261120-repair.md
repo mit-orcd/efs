@@ -517,3 +517,37 @@ Method: `git archive 027446f68` into the existing owned investigation source
 tree, `make -j2 all` with EFS_GIT_ID/EFS_GIT_DESCRIBE=027446f68 and the repair
 branch label. This build predates the errno change and is not its binary
 validation. Nothing has been deployed.
+
+
+### Prepared symlink partial-create reproduction (live NOTRUN)
+
+Base `809cac8dc`. Added a narrow `EFS_FAULTS`-only namespace hook: when name
+is exactly `soak-symlink-fault`, consume the configured
+`EFS_FAULT_SYMLINK_TARGET_FILE` marker after successful CREATE, then return
+EBUSY before target storage. Normal builds compile the hook out. The new
+`tests/faults/symlink-client` target replaces only the namespace object with
+a fault-enabled object; it does not replace the normal `efs-fuse` binary.
+
+Manual probe: build `make -j2 all tests/faults/symlink-client`, then run
+`python3 scripts/soak/reproduce_symlink_failure.py` on a qualified Linux FUSE
+fixture host as efs, with the owned fixture memory/runtime supervision in
+place. Three private loopback members use TCP and 1 GiB quota each, two
+mounts and one test symlink. Initial data/OS/memory floors are checked; this
+script alone is not a continuous safety monitor or memory limiter. It must
+not be used to bypass the fixed fixture guards.
+
+The probe checks that the failed call returned EBUSY and consumed one marker,
+then records whether a peer sees an empty symlink. Its expected diagnostic
+verdict is `KNOWN_PARTIAL_CREATE_REPRODUCED`, explicitly not a fixed/PASS
+product verdict. It removes only its private name, verifies a later ordinary
+symlink, normally unmounts, waits for client exit, stops owned nodes and
+prunes raw test stores after closure. Cleanup failure retains the fixture
+path in the compact receipt; it never forces/lazily unmounts.
+
+Existing `test_create_credentials.py` and test-catalog checks **PASS** on
+macOS. The exact `809cac8dc` normal Linux build **PASS** before the probe
+overlay. The isolated fault-client build also **PASS** on Linux, labelled
+`809cac8dc-symlink-probe` (base plus this test-only overlay); live probe
+execution is **NOTRUN**, pending guarded fixture launch. Source order
+suggests partial namespace publication, but no live reproduction or original
+soak attribution is claimed here. Atomic symlink publication remains OPEN.
