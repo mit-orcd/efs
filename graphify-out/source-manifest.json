@@ -2596,7 +2596,7 @@
     "src/raft/raft.c": "a3e4821e3c679fbdac862bc7f98fb9fb6dd89d8e46e84aeba28f9447d2021c95",
     "src/raft/raft_disk.c": "a15c3fab03707e53c024f74b0541ac7c3dd142303e29d86e8e765c7ca21ec590",
     "src/raft/raft_disk_internal.h": "9ff9eec41773a463fff79b35deac363bf60d7666f0fee4461f0485a4e21176e3",
-    "src/raft/raft_log.c": "7cf58640497e69d86b132ae5e4cb9b649efdf03464b4cdbbe1e27b42a22e14fa",
+    "src/raft/raft_log.c": "1b59c75951d6645752a2d8e348c44e139c659de476742eeb18cefae3ccca6c69",
     "src/raft/raft_mem.c": "b7ce9d87e2f93f351720b9429ed452a5d7db8a83f93d48a44697a447150a2a5f",
     "src/server/README.md": "297a6b289fdad0e88c5f634ca6db4aa5354f582d3479589aab1a911f4040158f",
     "src/server/append_queue.c": "ae1ab085b951df26fff51d510b7b0949c70a87ea57ef0123bce8249a6b272534",
@@ -3435,7 +3435,7 @@
     "tests/test_raft_rotate_stall.py": "cd6d8a48d5819c3da284bbb1ee81c657e234f03500bd60860b5e49ea3ed0fea6",
     "tests/test_raft_slow_sync.py": "504fc293d89215672afb77372fe66b72a9279248378b35cd774c3f08250ecdf3",
     "tests/test_raft_store.c": "9c4cf892be40ca1588c81388413d44ad5e55b74418a460a95d47283c50ec0029",
-    "tests/test_raft_sync_rotation.py": "1b9092cc5a0605a8061a1b7bebbe09c0dde4837bfee5a353c802cb60552500a3",
+    "tests/test_raft_sync_rotation.py": "acc08a142b8fdcd37492e6921150cb20129f4770db0eae59a803a50fb10a2bfe",
     "tests/test_raft_tail.py": "a6c5f27b3b6e3b6c6d73a0c1e448ffb426a79e21bed5db47d2ea6ee53ba3e84a",
     "tests/test_rdcache_steal.py": "d724c0d2dc69a7287a1b285bc60a600dad69d8bde8f7b3775c299fe3241b0372",
     "tests/test_rdma_arena.py": "6894a4e47f564682fc0c908e80fd01fb598caa7d09befa196eebcbebc2247d1c",
@@ -3661,5 +3661,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "a60d9df3cfb7d32a03c7784fd2b35dff07e78ed0"
+  "source_commit": "4c0d8aa852097e6c0d58048ee77d1e0d0a8c4e8c"
 }

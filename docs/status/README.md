@@ -69,3 +69,7 @@ REPORT diagnostics now separate admission, sync, apply wait and append
 completion. Attempt 06 passed 195/195 functional transactions and closed
 cleanly; 80 appends still took 32.23 s. Slow single-record REPORT samples
 were dominated by apply wait, sync and append completion; timeouts remain open.
+
+A real-disk regression reproduced a redundant Raft sync for an already
+durable waiting prefix. The captured-prefix repair passes durability and
+rotation checks; distributed performance qualification is pending.

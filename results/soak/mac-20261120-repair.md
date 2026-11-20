@@ -235,3 +235,39 @@ Next investigate interaction with background multi-record persistence and
 apply scheduling. Collector now partitions single/multi record samples;
 synthetic partition counts, negative statuses and aggregate conservation
 checks **PASS**. Graph checks and test-catalog checks passed for a60d9df3c.
+
+
+### Redundant log barrier for an already-covered waiter
+
+Purpose: investigate attempt 06's sync/apply latency without weakening
+durable acknowledgement. Baseline `4c0d8aa85` has a reproducible redundant
+`fdatasync`: a batch ending while another sync is in flight allocates a
+newer sync round, then performs another barrier even when the first syscall
+already covers the batch's complete byte prefix.
+
+Repair: capture that caller's logical byte boundary on entry to
+`log_sync_locked`, and after every wake check the persisted boundary before
+starting another syscall. Check the I/O-failed latch first. A later appended
+tail is not covered by this return and retains its own sync requirement.
+No batching delay, timeout, guard, persistence mode or ACK barrier is relaxed.
+
+Regression: `python3 tests/test_raft_sync_rotation.py` on Linux efs1 with
+real synchronous disk stores and linker-wrapped `fdatasync`. The first
+syscall is stalled; a second batch waits for that same prefix; an unrelated
+record is appended while it waits. The unchanged baseline **FAILs** the
+assertion that only one syscall occurred. The repaired source **PASSes**,
+including exact durable indexes excluding the newer record, its subsequent
+required sync, cold reopen, rotation exclusion, and failed-sync fencing.
+The test deterministically waits for the second caller to join the sync
+round; it does not depend on timing a scheduler race.
+
+The tested source is `4c0d8aa85` plus the accompanying raft_log.c patch and
+extended existing test; the test compiles production sources directly,
+not a separately labelled daemon. `test_raft_rotate_stall.py`,
+`test_report_log_coverage.py`, `test_propose_hold_ownership.py` and the test
+catalog gate also **PASS**. The failed baseline's owned temporary store was
+removed after process/mount checks; successful fixtures self-cleaned.
+
+This fixes a demonstrated extra barrier, not a proven explanation of the
+original timeout. Normal committed-revision build and bounded distributed
+remeasurement remain required before deployment or a performance claim.
