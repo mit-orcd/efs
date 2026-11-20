@@ -958,3 +958,56 @@ host-filesystem test of the probe, not a mounted EFS result. Catalog **PASS**.
 fresh matching cluster. The repair remains open until those gates pass; this
 commit launches no services and does not declare the original four natural
 symlink EIOs reproduced or fixed. Continuous deployment remains pending.
+
+## Guarded atomic symlink live acceptance — attempt 09 (2026-11-20)
+
+**PASS within the scope below**, exact source
+`d0cc2341254757e9b5cc8dadeb73d64cbdae8bcc`, build time
+`2026-11-20T19:58:06Z` on efs1. `make -j2 all tests/faults/symlink-client`
+with `EFS_GIT_ID=d0cc23412 EFS_GIT_DESCRIBE=d0cc23412
+EFS_GIT_BRANCH=codex/mac-soak-repair-20261120` succeeded after exporting this
+commit with `git archive`. Only the namespace object in the fault client has
+EFS_FAULTS enabled. SHA256:
+
+| Binary | SHA256 |
+| --- | --- |
+| efsd | `1f75e3ca4cac2583134a907eda31b4a1979a18b4fef46a0cba84b5b1562c0aa9` |
+| fault efs-fuse | `02499f33a5fbe56ccb08cfd15add2d0e8e1b0b98a8719d67ef3a9330103d510e` |
+| efs-mgmt | `35f4a60b76576422286d134d5a0a08ebdd8c557a8a6c538baa21efbd214cef11` |
+
+Fresh identity `mac-validation-20261120-09` used efs1/2/3, TCP, two Raft groups
+with voters 0x7, private 2GiB/member stores, buffered I/O and four FUSE mounts.
+No background workload. The existing controller retained Mac free-space100GiB,
+guest data5GiB/OS1GiB, available-memory200MiB, store6GiB guards and 90-second
+leases; nodes512MiB/client and probe250MiB service caps and780-second lifetime.
+The probe has a120-second alarm. Sampled guards remained admitted.
+
+Results: **1/1 pre-create EBUSY refusal left no entry on either mount**.
+Fresh creation then succeeded without cleanup. **4/4 targets passed** peer
+lstat size and readlink, then rename/peer readlink/delete: one byte, relative
+path, UTF-8 and4095 bytes. This replaces the old mandatory second target-write
+step; attempt08's1/1 empty-visible-symlink failure remains preserved separately.
+The current negative control is before mutation, so this comparison does not
+prove that every ambiguous failed CREATE leaves no entry. No REPORT calls were
+observed in the compact RPC totals for the probe.
+
+Reproduce on a new identity only: stage normal efsd/efs-mgmt and the fault client
+(as `efs-fuse`) in an owned build directory; write local `build.json` with source,
+SHA256 hashes and `probe: symlink-atomic`; run
+`python3 scripts/soak/prepare_distributed_profile.py LOCAL NEW_ID BUILD_DIR`,
+then `python3 scripts/soak/distributed_profile.py LOCAL`. Inspect compact
+`closure.json` and require PASS rather than inferring it from controller exit.
+The controller revokes leases, stops only owned services, normally unmounts,
+verifies process/mount absence, collects compact results and prunes stores/logs.
+
+All three nodes, four clients and the probe exited0. Closure was independently
+rechecked as root on all three VMs, then copied fixture/staging binaries were
+removed. Final data free space was13.61/16.87/20.29GB. Compact receipts are in
+`/Users/mike/Documents/Codex/efs-soak-validation-20261120-09`; remote receipt and
+harness roots `/data1/efs/evidence/mac-validation-20261120-09` contain no stores,
+logs or copied binaries. The common investigation build remains while repair
+is open. No original evidence changed and no continuous run was launched.
+
+Remaining **OPEN**: live lost-successful-reply replay, forced cross-group
+orchestration and broader workload/continuous lifecycle qualification. The
+four original natural symlink EIOs still have no exact causal reproduction.
