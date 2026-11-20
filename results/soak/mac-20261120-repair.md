@@ -921,3 +921,40 @@ Live read authority/forwarding with target-bearing CREATE is **NOTRUN**.
 These stubs do not prove distributed linearizability. FUSE activation, guarded
 fault/replay acceptance and continuous lifecycle qualification remain **OPEN**;
 no fixture or continuous run was launched and original evidence is unchanged.
+
+
+## FUSE atomic symlinks and guarded acceptance probe (2026-11-20)
+
+Base `c6eeff965`; candidate `c6eeff965-atomic-fuse`. FUSE now invokes the
+single target-bearing metadata CREATE and reads targets through READLINK,
+without a data write, truncate or REPORT. It rejects empty and oversized
+targets before mutation; readlink copies at most buffer-size minus one and
+terminates with NUL. Credentials retain parent-setgid group inheritance.
+The fault-only hook is now `EFS_FAULT_SYMLINK_CREATE_FILE`, consumed before
+mutation, returning EBUSY. The old post-CREATE hook is removed from this source;
+original attempt 08 and its historical reproduction scripts remain evidence
+of the old behavior, not acceptance tests for this candidate.
+
+**PASS**: Linux `make -j2 efs-fuse`; on Mac and Linux,
+`python3 tests/test_create_credentials.py` (normal and EFS_FAULTS builds) and
+`python3 tests/test_create_admission_wait.py`. Extracted production FUSE code
+checks credentials, quota/memory/BUSY/network/I/O error propagation, no inode
+output on failure, maximum target, empty/oversize refusal, readlink truncation,
+NUL termination, untouched output on read errors, and one-shot refusal before
+the create stub is called. Test fixtures are automatically deleted.
+
+`scripts/soak/symlink_atomic_on_mount.py` is a separate 120-second leased probe
+selected by build manifest `probe: symlink-atomic`. The existing finite controller
+retains all guards and service caps and supplies the new marker environment.
+It verifies EBUSY with absence on both mounts, fresh creation without cleanup,
+then four target lengths/encodings including 4095 bytes, peer lstat/readlink,
+rename and delete. It retains counters and errno only, not payloads. Its
+orchestration tests (`python3 tests/test_soak_symlink_probe.py`) **PASS 9/9 on
+Linux**. Mac **8 PASS/1 SKIP**: initial execution showed APFS refuses the maximum
+host-filesystem target; that test now explicitly requires Linux. This is a
+host-filesystem test of the probe, not a mounted EFS result. Catalog **PASS**.
+
+**NOTRUN**: live atomic FUSE acceptance and lost-successful-reply replay on a
+fresh matching cluster. The repair remains open until those gates pass; this
+commit launches no services and does not declare the original four natural
+symlink EIOs reproduced or fixed. Continuous deployment remains pending.

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
+import errno
 import importlib.util
 import json
 import os
 from pathlib import Path
 import stat
+import sys
 import tempfile
 import time
 from types import SimpleNamespace
@@ -46,6 +48,39 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(len(calls),2)
         self.assertEqual(json.loads((self.root/'coverage.json').read_text()),result)
         self.assertFalse((self.root/'mount-a/soak-symlink-fault').is_symlink())
+
+
+spec=importlib.util.spec_from_file_location('atomic_probe',Path(__file__).resolve().parents[1]/'scripts/soak/symlink_atomic_on_mount.py')
+atomic=importlib.util.module_from_spec(spec);spec.loader.exec_module(atomic)
+
+class AtomicProbeTest(ProbeTest):
+    @unittest.skipIf(sys.platform == "darwin", "APFS target limit is below the EFS 4095-byte limit; run this probe test on Linux")
+    def test_atomic_refusal_and_targets(self):
+        original=os.symlink;calls=[]
+        def injected(target,path):
+            calls.append(path)
+            if len(calls)==1:
+                (self.root/'symlink-create.refuse').unlink()
+                raise OSError(errno.EBUSY,'injected')
+            original(target,path)
+        with patch.object(atomic.os,'symlink',injected):
+            result=atomic.run(self.root)
+        self.assertEqual(result['verdict'],'PASS',result)
+        self.assertTrue(result['refusal_left_no_entry'])
+        self.assertEqual(result['targets_passed'],4)
+        self.assertEqual(result['targets_attempted'],4)
+        self.assertEqual(len(calls),5)
+        self.assertFalse((self.root/'mount-a/soak-symlink-alias').is_symlink())
+
+    def test_atomic_missing_hook_fails(self):
+        self.assertEqual(atomic.run(self.root)['verdict'],'PROBE_ERROR')
+        self.assertFalse((self.root/'mount-a/soak-symlink-fault').is_symlink())
+
+    def test_atomic_denied_lease_never_creates(self):
+        (self.root/'lease.json').write_text('{"allow_write":true,"valid_until":0}')
+        with patch.object(atomic.os,'symlink') as create:
+            self.assertEqual(atomic.run(self.root)['verdict'],'PROBE_ERROR')
+            create.assert_not_called()
 
 
 if __name__=='__main__':unittest.main()
