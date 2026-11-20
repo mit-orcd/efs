@@ -1280,6 +1280,16 @@ static uint32_t pk_minute_of_day(void)
 
 /* One pass over a group. Returns 1 when it stopped at the per-pass segment
  * cap with eligible files and budget left, so the caller does not sleep. */
+/* K147: a file is a candidate only after min_age of quiet, so create rate x min_age x ~41 KiB per
+ * member (each tiny file holds a 68 KiB fragment on three members) cannot be packed and filled a
+ * 4 G quota (D4: 1000 creates/s, 60 s). Past space_start the age shrinks linearly to 0 at
+ * space_full; open files stay out through the lease check. */
+static uint64_t pk_min_age(double used_frac)
+{
+    if (used_frac <= pk.space_start) return pk.min_age_ns;
+    if (used_frac >= pk.space_full) return 0;
+    return (uint64_t)((double)pk.min_age_ns * (pk.space_full - used_frac) / (pk.space_full - pk.space_start));
+}
 static int pk_group(uint8_t group, uint64_t term)
 {
     if (pk_now_ns() < pk.g[pk_gi(group)].backoff_until_ns) return 0;
@@ -1379,7 +1389,7 @@ static int pk_group(uint8_t group, uint64_t term)
         pk.g[pk_gi(group)].fsum_ns = pk_now_ns();
     }
     STAT_ADD(candidates, sc.n);
-    uint64_t now = pk_now_ns();
+    uint64_t now = pk_now_ns(), min_age = pk_min_age(pk.g[pk_gi(group)].used_frac);
     for (uint32_t i = 0; i < sc.n; i++) {
         struct pk_file *f = &files[nfiles];
         int rc = efs_meta_pack_candidate(kv, sc.e[i].ino, sc.e[i].gen, &f->c);
@@ -1399,14 +1409,14 @@ static int pk_group(uint8_t group, uint64_t term)
             continue;
         }
         if (rc != EFS_OK) continue;
-        if (f->c.mtime + pk.min_age_ns > now) continue; /* not quiet yet */
+        if (f->c.mtime + min_age > now) continue; /* not quiet yet */
         if (efs_lease_any(kv, f->c.ino, f->c.inode_generation) != 0) continue; /* open */
         f->epoch = sc.e[i].epoch;
         f->stamp = sc.e[i].stamp;
         if (!oldest || f->c.mtime < oldest) oldest = f->c.mtime;
         nfiles++;
     }
-    __atomic_store_n(&pk.g[pk_gi(group)].lag_ns, oldest && now > oldest + pk.min_age_ns ? now - oldest - pk.min_age_ns : 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&pk.g[pk_gi(group)].lag_ns, oldest && now > oldest + min_age ? now - oldest - min_age : 0, __ATOMIC_RELAXED);
     /* One entry per file, its oldest. A file republished in a later epoch
      * before it packed has a key per epoch, all valid, and a segment
      * cannot hold one inode twice (efs_pack_build refuses it): two keys in
