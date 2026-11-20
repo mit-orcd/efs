@@ -154,7 +154,7 @@ int efs_fuse_setlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
     end = (re == ~(uint64_t)0) ? OFF_MAX : (off_t)re;
     if (lock->l_type == F_UNLCK) {
         op = EFS_FLOCK_UN | EFS_FLOCK_FCNTL;
-        rc = efs_client_rpc_flock_range(g_client.export_id, inum, op,
+        rc = efs_open_lock_call(g_client.export_id, inum, op,
                                         plock_rpc_owner(fi), rs, re, NULL);
         pthread_mutex_lock(&g_plock_mu);
         struct efs_plock **pp = &g_plocks;
@@ -193,11 +193,12 @@ int efs_fuse_setlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
         op = EFS_FLOCK_FCNTL;
         op |= (lock->l_type == F_RDLCK) ? EFS_FLOCK_SH : EFS_FLOCK_EX;
         op |= sleep ? EFS_FLOCK_WAIT : EFS_FLOCK_NB;
-        rc = efs_client_rpc_flock_range(g_client.export_id, inum, op,
+        rc = efs_open_lock_call(g_client.export_id, inum, op,
                                         plock_rpc_owner(fi), rs, re, NULL);
         if (rc == EFS_ERR_BUSY || rc == EFS_ERR_AGAIN) {
             if (!sleep)
                 return -EAGAIN;
+            if(efs_client_rpc_past_deadline())return efs_rc_to_errno(EFS_ERR_NET);
             usleep(2000);
             continue;
         }
@@ -207,7 +208,7 @@ int efs_fuse_setlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
         pthread_mutex_lock(&g_plock_mu);
         if (plock_find_conflict(inum, start, end, lock->l_type, owner)) {
             pthread_mutex_unlock(&g_plock_mu);
-            (void)efs_client_rpc_flock_range(g_client.export_id, inum,
+            (void)efs_open_lock_call(g_client.export_id, inum,
                                              EFS_FLOCK_UN | EFS_FLOCK_FCNTL,
                                              plock_rpc_owner(fi), rs, re,
                                              NULL);
@@ -218,7 +219,7 @@ int efs_fuse_setlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
         struct efs_plock *n = calloc(1, sizeof(*n));
         if (!n) {
             pthread_mutex_unlock(&g_plock_mu);
-            (void)efs_client_rpc_flock_range(g_client.export_id, inum,
+            (void)efs_open_lock_call(g_client.export_id, inum,
                                              EFS_FLOCK_UN | EFS_FLOCK_FCNTL,
                                              plock_rpc_owner(fi), rs, re,
                                              NULL);
@@ -247,7 +248,21 @@ int efs_fuse_flock_ino(fuse_ino_t ino, struct fuse_file_info *fi, int op)
     if (getenv("EFS_FLOCK_DBG"))
         fprintf(stderr, "flock: ino=%llu op=%u owner=%llu\n",
                 (unsigned long long)fh, op, (unsigned long long)owner);
-    rc = efs_client_rpc_flock(g_client.export_id, fh, rpc_op, owner);
+    for(;;) {
+        uint64_t sig=efs_client_opid_sig(); /* before the attempt: an identity ending during it is not missed */
+        rc=efs_open_flock_call(fh,rpc_op,owner,efs_file_handle(fi));
+        if(rc!=EFS_ERR_BUSY || !(rpc_op&EFS_FLOCK_WAIT) || efs_client_rpc_past_deadline())break;
+        /* Sleep until an identity ends or a lock-wait node or busy ledger is
+         * released (both call efs_client_opid_notify) for at most the caller's
+         * remaining budget: no polling, and no budget at all means no retry.
+         * BUSY that nothing of those clears (an unproven WAIT) waits out the
+         * budget. */
+        uint64_t dl=efs_client_rpc_deadline_ms();
+        struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);
+        uint64_t now=(uint64_t)ts.tv_sec*1000+(uint64_t)ts.tv_nsec/1000000;
+        if(!dl || now>=dl)break;
+        efs_client_opid_wait_changed(sig,(unsigned)(dl-now));
+    }
     if (rc == EFS_ERR_BUSY || rc == EFS_ERR_AGAIN)
         return -EAGAIN;
     return efs_rc_to_errno(rc);

@@ -22,7 +22,12 @@ code=r'''
 #include <stdio.h>
 #include <assert.h>
 static int prepared, executor;
-int efs_session_accept(struct efs_kv *kv,uint32_t s,const uint8_t *u,uint32_t e){(void)kv;(void)s;(void)u;assert(e==1);return EFS_OK;}
+/* This regression uses the no-receipt ownership API. Receipt branches must
+ * remain unreachable; their actual behavior is tested by U4 receipt controls. */
+int efs_meta_apply_opid_probe(struct efs_kv *kv,uint32_t shard,const struct efs_opid *id,struct efs_opid_reply *out){(void)kv;(void)shard;(void)id;(void)out;assert(0);return EFS_ERR_UNSUPPORTED;}
+int efs_kv_key_opid(uint32_t shard,const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t epoch,uint8_t *out,uint32_t *len){(void)shard;(void)uuid;(void)epoch;(void)out;(void)len;assert(0);return EFS_ERR_UNSUPPORTED;}
+int efs_txn_key_busy(struct efs_kv *kv,const uint8_t *key,uint32_t len){(void)kv;(void)key;(void)len;assert(0);return EFS_ERR_UNSUPPORTED;}
+int efs_session_accept(struct efs_kv *kv,uint32_t s,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t e){(void)kv;(void)s;(void)u;assert(e==1);return EFS_OK;}
 int efs_kv_key_sess_local(uint32_t s,const uint8_t *u,uint8_t *out,uint32_t *n){(void)u;out[0]=s>>8;out[1]=s;*n=2;return EFS_OK;}
 static int get(void *c,const uint8_t *k,uint32_t n,uint8_t *v,uint32_t *len){(void)c;(void)k;(void)n;assert(*len>=8);memset(v,0,8);v[3]=1;v[7]=2;*len=8;return EFS_OK;}
 static int prepare(void *c,const struct efs_txid *t,const struct efs_txn_parts *p,const struct efs_meta_mtime_image *i){(void)c;(void)t;(void)p;if(!prepared){assert(i->expected_len==8);assert(i->expected[7]==2);assert(!memcmp(i->expected,i->value,8));}prepared++;return EFS_OK;}
@@ -42,5 +47,5 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory() as d:
  p=Path(d)/'r.c';p.write_text(code)
- subprocess.run(['cc','-std=gnu11','-I'+str(root/'include'),str(p),'-o',d+'/r'],check=True)
+ subprocess.run(['cc','-std=gnu11','-I'+str(root/'include'),str(p),str(root/'src/sim/opid.c'),'-o',d+'/r'],check=True)
  subprocess.run([d+'/r'],check=True)

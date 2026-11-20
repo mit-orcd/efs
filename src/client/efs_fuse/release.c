@@ -15,13 +15,14 @@ int efs_fuse_release_ino(fuse_ino_t ino, struct fuse_file_info *fi)
     if (!fh) { efs_file_close(fi); return 0; }
     pthread_mutex_t *edge = open_edge_mu(fh);
     pthread_mutex_lock(edge);
-    /* The kernel supplies this open description's valid owner at final
-     * RELEASE. Other opens of the inode must neither delay its unlock nor
-     * select a different owner's lock. Serialize with the existing OPEN edge. */
-    if (fi && fi->flock_release) {
-        uint64_t owner = g_client.flock_token ^ fi->lock_owner;
-        lock_rc = efs_client_rpc_flock(g_client.export_id, fh,
-                                       EFS_FLOCK_UN, owner);
+    /* Keep the recorded owner even when a failed FLOCK left the kernel's
+     * release flag unset. The row-owned ledger survives freeing this handle;
+     * another description's lock is never selected. */
+    struct efs_file_handle *description=efs_file_handle(fi);
+    if (fi && (fi->flock_release || (description && description->flock_owner_known))) {
+        uint64_t owner=description && description->flock_owner_known?
+            description->flock_owner:g_client.flock_token^fi->lock_owner;
+        lock_rc = efs_open_flock_release_locked(fh,owner);
         if (lock_rc != EFS_OK)
             efs_fuse_log_err("release-flock", lock_rc, fh, 0, 0, NULL);
     }

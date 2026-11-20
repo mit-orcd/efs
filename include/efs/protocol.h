@@ -1530,7 +1530,9 @@ struct efs_msg_inode_hold {
  * uint32 epoch) after the struct, or after the range suffix. Mandatory for
  * every grant and release; GETLK is a read and needs none. Absent on a
  * grant or release is refused UNREGISTERED; there is no stand-in owner.
- * HOLD takes the same mandatory suffix after struct efs_msg_inode_hold. */
+ * HOLD and nonblocking FLOCK mutations require the full EFS_OPID_WIRE_LEN
+ * suffix. GETLK carries the session-only suffix; WAIT requires the full identity plus
+ * EFS_FLOCK_WAIT_EXTRA_LEN. Session-only WAIT is refused. */
 #define EFS_FLOCK_SH 1u
 #define EFS_FLOCK_EX 2u
 #define EFS_FLOCK_NB 4u
@@ -1538,6 +1540,13 @@ struct efs_msg_inode_hold {
 #define EFS_FLOCK_FCNTL 16u
 #define EFS_FLOCK_GETLK 32u
 #define EFS_FLOCK_WAIT 64u
+#define EFS_FLOCK_RETAINED 128u /* full identity/generation and terminal proof */
+/* WAIT: range + full opid + native generation[8] + control[1]. */
+#define EFS_FLOCK_WAIT_EXTRA_LEN 9u
+#define EFS_FLOCK_WAIT_SUBMIT 0u
+#define EFS_FLOCK_WAIT_CANCEL 1u
+#define EFS_FLOCK_WAIT_PROBE 2u
+#define EFS_FLOCK_WAIT_KNOWN 1u /* reply inode.nlink: exact terminal proof */
 #define EFS_FLOCK_RANGE_LEN 16u
 #define EFS_SESS_WIRE_LEN 20u
 #define EFS_APPEND_OPID_LEN (EFS_SESS_WIRE_LEN + 8u)

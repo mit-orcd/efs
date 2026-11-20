@@ -197,7 +197,64 @@ int efs_lock_owner_blocks(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     return 0;
 }
 
-int efs_lock_grant(struct efs_kv *kv, const struct efs_lock_req *req)
+
+/* Identity is independent of owner/range, but must belong to that session.
+ * The current window, effect and outcome are committed in one batch. */
+static int lock_receipt_probe(struct efs_kv *kv,const struct efs_lock_req *r,int wait,
+                               struct efs_opid_reply *reply)
+{
+    if(!r->request.id.seq)return 0; /* trusted internal apply / unchanged WAIT */
+    const struct efs_opid_req *q=&r->request;
+    if(!efs_opid_req_valid(q) || !q->id.session_epoch || q->ack>=q->id.seq ||
+       q->id.session_epoch!=r->owner.epoch || memcmp(q->id.client_uuid,r->owner.uuid,16))
+        return EFS_ERR_INVAL;
+    return wait?efs_meta_apply_opid_probe_wait(kv,efs_kv_inode_shard(r->ino),&q->id,reply)
+               :efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(r->ino),&q->id,reply);
+}
+static int lock_complete(struct efs_kv *kv,const struct efs_lock_req *r,int wait,int verdict,
+                          const struct efs_kv_item *effect,uint32_t count)
+{
+    if(!r->request.id.seq)return count?efs_kv_batch(kv,effect,count):verdict;
+    if(verdict!=EFS_OK && verdict!=EFS_ERR_AGAIN && verdict!=EFS_ERR_NOLCK &&
+       verdict!=EFS_ERR_STALE && verdict!=EFS_ERR_NOT_FOUND && verdict!=EFS_ERR_INVAL)return verdict;
+    uint8_t key[EFS_KV_KEY_MAX],current[EFS_OPID_VAL_MAX],value[EFS_OPID_VAL_MAX];
+    uint32_t kn=0,cn=sizeof(current),vn=sizeof(value);
+    int rc=wait?efs_kv_key_wait_window(efs_kv_inode_shard(r->ino),r->request.id.client_uuid,
+                                       r->request.id.session_epoch,key,&kn)
+               :efs_kv_key_opid(efs_kv_inode_shard(r->ino),r->request.id.client_uuid,
+                                r->request.id.session_epoch,key,&kn);
+    if(rc==EFS_OK)rc=efs_txn_key_exclusive(kv,key,kn);
+    if(rc!=EFS_OK)return rc;
+    rc=efs_kv_get(kv,key,kn,current,&cn);
+    if(rc==EFS_ERR_NOT_FOUND){rc=EFS_OK;cn=0;}
+    if(rc!=EFS_OK)return rc;
+    struct efs_opid_reply reply={.rc=verdict,.ino=r->ino,.extra=r->generation};
+    rc=efs_opid_fold(current,cn,r->request.id.client_uuid,r->request.id.session_epoch,
+                     &r->request,&reply,value,&vn);
+    if(rc==EFS_ERR_NOMEM)return EFS_ERR_BUSY;
+    if(rc!=EFS_OK)return rc;
+    if(count>SCAN_MAX+1)return EFS_ERR_OVERFLOW;
+    struct efs_kv_item items[SCAN_MAX+2];
+    if(count)memcpy(items,effect,count*sizeof(*effect));
+    items[count]=(struct efs_kv_item){EFS_KV_PUT,key,kn,value,vn};
+    rc=efs_kv_batch(kv,items,count+1);
+    return rc==EFS_OK?verdict:rc;
+}
+static int lock_refuse(struct efs_kv *kv,const struct efs_lock_req *r,int wait)
+{
+    if(!kv || !r || !r->ino || !r->request.id.seq)return EFS_ERR_INVAL;
+    struct efs_opid_reply reply;
+    int known=lock_receipt_probe(kv,r,wait,&reply);
+    if(known<0)return known;
+    if(known)return reply.rc;
+    return lock_complete(kv,r,wait,EFS_ERR_AGAIN,NULL,0);
+}
+int efs_lock_refuse(struct efs_kv *kv,const struct efs_lock_req *r)
+{
+    return lock_refuse(kv,r,0);
+}
+
+static int lock_grant(struct efs_kv *kv, const struct efs_lock_req *req, int waiting)
 {
     struct scan_acc a;
     struct efs_kv_item it[SCAN_MAX + 1];
@@ -210,28 +267,32 @@ int efs_lock_grant(struct efs_kv *kv, const struct efs_lock_req *req)
         return EFS_ERR_INVAL;
     if (req->domain != EFS_LOCK_FCNTL && req->domain != EFS_LOCK_FLOCK)
         return EFS_ERR_INVAL;
+    struct efs_opid_reply receipt;
+    rc=lock_receipt_probe(kv,req,waiting,&receipt);
+    if(rc<0)return rc;
+    if(rc)return receipt.rc;
     rc = check_gen(kv, req);
     if (rc != EFS_OK)
-        return rc;
+        return lock_complete(kv,req,waiting,rc,NULL,0);
     rc=efs_session_accept(kv,efs_kv_inode_shard(req->ino),
                                  req->owner.uuid,req->owner.epoch);
     if(rc!=EFS_OK)return rc;
     rc = load_domain(kv, req, &a);
     if (rc != EFS_OK)
-        return rc;
+        return lock_complete(kv,req,waiting,rc,NULL,0);
     for (i = 0; i < a.n; i++) {
         if (conflicts(req, &a.recs[i]))
-            return EFS_ERR_AGAIN;
+            return waiting ? EFS_ERR_AGAIN : lock_complete(kv,req,waiting,EFS_ERR_AGAIN,NULL,0);
         if (owner_eq(&req->owner, &a.recs[i].owner) &&
             overlap(req->start, req->end, a.recs[i].start, a.recs[i].end)) {
             if (a.recs[i].start == req->start && a.recs[i].end == req->end &&
                 a.recs[i].type == req->type)
-                return EFS_OK;
+                return lock_complete(kv,req,waiting,EFS_OK,NULL,0);
             ndel++;
         }
     }
     if ((uint32_t)(a.n - ndel + 1) > EFS_LOCK_CAP)
-        return EFS_ERR_NOLCK;
+        return lock_complete(kv,req,waiting,EFS_ERR_NOLCK,NULL,0);
     rc = efs_kv_key_lock(efs_kv_inode_shard(req->ino), req->ino, req->generation,
                          req->domain, req->start, req->end, req->owner.kind,
                          req->owner.id, req->owner.uuid, req->owner.epoch, key,
@@ -257,7 +318,29 @@ int efs_lock_grant(struct efs_kv *kv, const struct efs_lock_req *req)
     it[n].val = &one;
     it[n].vlen = 1;
     n++;
-    return efs_kv_batch(kv, it, n);
+    return lock_complete(kv,req,waiting,EFS_OK,it,n);
+}
+
+int efs_lock_grant(struct efs_kv *kv, const struct efs_lock_req *req)
+{
+    return lock_grant(kv, req, 0);
+}
+
+/* A conflicting WAIT is still pending, not a completed refusal. GRANT and
+ * CANCEL are serialized by the same apply stream and probe the same identity:
+ * whichever terminal entry applies first is replayed by the other. */
+int efs_lock_wait_grant(struct efs_kv *kv, const struct efs_lock_req *req)
+{
+    if (!req || !req->request.id.seq)
+        return EFS_ERR_INVAL;
+    return lock_grant(kv, req, 1);
+}
+
+int efs_lock_wait_cancel(struct efs_kv *kv, const struct efs_lock_req *req)
+{
+    /* AGAIN is the durable no-grant outcome. An earlier successful GRANT
+     * returns its stored OK; cancellation must never undo that grant. */
+    return lock_refuse(kv, req, 1);
 }
 
 int efs_lock_release(struct efs_kv *kv, const struct efs_lock_req *req)
@@ -269,12 +352,16 @@ int efs_lock_release(struct efs_kv *kv, const struct efs_lock_req *req)
 
     if (!kv || !req || req->ino == 0)
         return EFS_ERR_INVAL;
+    struct efs_opid_reply receipt;
+    rc=lock_receipt_probe(kv,req,0,&receipt);
+    if(rc<0)return rc;
+    if(rc)return receipt.rc;
     rc = check_gen(kv, req);
     if (rc != EFS_OK)
-        return rc;
+        return lock_complete(kv,req,0,rc,NULL,0);
     rc = load_domain(kv, req, &a);
     if (rc != EFS_OK)
-        return rc;
+        return lock_complete(kv,req,0,rc,NULL,0);
     memset(it, 0, sizeof(it));
     for (i = 0; i < a.n; i++) {
         if (!owner_eq(&req->owner, &a.recs[i].owner))
@@ -294,8 +381,8 @@ int efs_lock_release(struct efs_kv *kv, const struct efs_lock_req *req)
         }
     }
     if (n == 0)
-        return EFS_OK;
-    return efs_kv_batch(kv, it, n);
+        return lock_complete(kv,req,0,EFS_OK,NULL,0);
+    return lock_complete(kv,req,0,EFS_OK,it,n);
 }
 
 int efs_lock_count(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)

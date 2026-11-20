@@ -27,8 +27,8 @@ Symptom → file → tests (`python3 scripts/tests_for.py meta/meta_apply.<file>
 | Inode or dentry reads, LOOKUP, RESOLVE, path walks, the writer view of an inode | `lookup.c` | `lookup.h` | — | bare tag |
 | Inode number allocation, the ALLOC key, opid replay records, mkfs/init, salt, membership | `init.c` | `init.h` | — | bare tag |
 | CREATE, MKDIR (local, log, lease, pending and expiring paths), create refusal | `create.c` | — | — | bare tag |
-| Extended attributes | `xattr.c` | `xattr.h` | — | bare tag |
-| UNLINK, expiry policy and renew, LINK, RENAME, SETATTR | `namespace.c` | `namespace.h` | — | bare tag |
+| Extended attributes | `xattr.c` | `xattr.h` | — | `.xattr` |
+| UNLINK, expiry policy and renew, LINK, RENAME, SETATTR | `namespace.c` | `namespace.h` | — | `.namespace` |
 | READDIR (bounded, transactional, hashed and splitting directories), RMDIR | `readdir.c` | — | the `EFS_FAULTS` READDIR layout pause | `.readdir` |
 | Inode reclaim and orphan reclaim | `reclaim.c` | — | — | bare tag |
 | GC and reap records, the pending-GC watermark, degraded marks (W154) and their count, recovery marks (K36), chunk reference scans | `gc.c` | `gc.h` | `gc_wm_*` under `gc_wm_mu`, `dg_wm_*` under `dg_wm_mu` | bare tag |
@@ -37,7 +37,7 @@ Symptom → file → tests (`python3 scripts/tests_for.py meta/meta_apply.<file>
 | Lane activation, content fences, resize, lane bootstrap, lane and chunk writer views | `lanes.c` | `lanes.h` | — | `.lanes` |
 | The exact-image mtime capture and execute | `mtime.c` | — | — | `.mtime` |
 | Lane sweep, reap selection and batches, reap done, GC ACK | `sweep.c` | `sweep.h` | `struct packed_retirement` | bare tag |
-| GETATTR, the content-epoch fence, UTIMENS | `attr.c` | `attr.h` | — | bare tag |
+| GETATTR, the content-epoch fence, UTIMENS | `attr.c` | `attr.h` | — | `.attr` |
 | APPEND reserve, capture and execute, completion, catch-up, open state, the per-session drain, lazy truncate | `append.c` | `append.h` | `struct append_cur` | `.append` |
 | Chunk rows, deltas and holds, chunk views, inode authority, lane epoch, bootstrap lane, chunk sweep | `chunk.c` | — | — | bare tag |
 | The whole-store consistency check | `check.c` | — | — | bare tag |
@@ -192,3 +192,7 @@ and `test_meta_cmd_namespace.py` (command tags).
 ## Open findings
 
 - None owned here; see [`../README.md`](../README.md) for the `meta/` rows.
+
+**K114 U4 mode/owner receipts.** `efs_meta_apply_setattr` probes the request on the inode shard before reading the inode, then writes its reply and inode update in one batch. Missing-inode and generation-mismatch results are also receipts. Unlike unprotected internal work, a client request cannot mutate with a full receipt window: it returns BUSY. The shared SETATTR command carries sequence and ack and refuses old/invalid lengths. Reply-wait cut eligibility is unchanged pending live qualification. `python3 tests/test_u4_setattr_receipt.py` executes apply, host dispatch/handler and codec with real opid/window and memory KV, controlled session/intent/inode-codec seams; its byte-restart test is not a durable LSM crash test.
+
+**UTIMENS identities (K114/U4).** `efs_meta_execute_mtime_identified` prepares an exact receipt-window image before the inode/lane images under the same COMMIT. Receipt capacity is proved before any prepare; ordinary `opid_item` folds honor that EXCL intent. `host_utimens` reads the window through transaction visibility before recapture, including a committed receipt not yet materialized. Directory mtime uses the same atomic barrier over `used_shards`, preserving directory lane content epochs/counts; regular lanes retain content-epoch adoption. ATIME and single-home effects use strict atomic receipts; terminal missing-inode/invalid-generation-capacity observations are replicated refusals. The command has exact length 109 with full sequence/ack; old lengths and nonzero reserved bytes are unsupported. Existing receipt/cache/transaction-participant bounds are unchanged. Mtime image storage can hold the existing 512-byte window. No mutation cuts are enabled. `python3 tests/test_u4_utimens_receipt.py` runs actual capture/execute/codecs/host paths over a deterministic transaction staging seam and real memory KV; distributed commit recovery, LSM durability and live Linux tests remain owed.

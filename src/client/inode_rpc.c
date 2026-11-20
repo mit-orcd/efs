@@ -478,11 +478,14 @@ static void opid_end(int slot)
         env_opid_verbose = getenv("EFS_OPID_TRACE_VERBOSE") != NULL;
         __atomic_store_n(&env_opid_verbose_s, env_opid_verbose, __ATOMIC_RELEASE);
     }
-    if (slot < 0)
+    if (slot < 0 || slot >= 2 * EFS_OPID_INFLIGHT)
         return;
     pthread_mutex_lock(&opid_mu);
-    uint64_t seq = g_client.opid_inflight[slot];
-    g_client.opid_inflight[slot] = 0;
+    uint64_t *cell = slot >= EFS_OPID_INFLIGHT ? &g_client.wait_inflight[slot - EFS_OPID_INFLIGHT]
+                                              : &g_client.opid_inflight[slot];
+    uint64_t seq = *cell;
+    *cell = 0;
+    g_client.opid_changes++;
     pthread_cond_broadcast(&opid_cv);
     pthread_mutex_unlock(&opid_mu);
     if (env_opid_verbose)
@@ -502,6 +505,40 @@ void efs_client_opid_wait(unsigned max_ms)
     until.tv_nsec %= 1000000000;
     pthread_mutex_lock(&opid_mu);
     pthread_cond_timedwait(&opid_cv, &opid_mu, &until);
+    pthread_mutex_unlock(&opid_mu);
+}
+
+/* Change counter: bumped when an identity ends and by efs_client_opid_notify.
+ * Read it before an attempt and hand it to efs_client_opid_wait_changed: a
+ * change that lands between the attempt's BUSY and the wait is seen and
+ * nothing sleeps. */
+uint64_t efs_client_opid_sig(void)
+{
+    pthread_mutex_lock(&opid_mu);
+    uint64_t sig=g_client.opid_changes;
+    pthread_mutex_unlock(&opid_mu);
+    return sig;
+}
+
+/* Something a BUSY retry waits on moved outside the identity set (a lock-wait
+ * node freed, a ledger no longer busy): wake the sleepers. */
+void efs_client_opid_notify(void)
+{
+    pthread_mutex_lock(&opid_mu);
+    g_client.opid_changes++;
+    pthread_cond_broadcast(&opid_cv);
+    pthread_mutex_unlock(&opid_mu);
+}
+
+void efs_client_opid_wait_changed(uint64_t sig,unsigned max_ms)
+{
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_nsec += (long)max_ms * 1000000;
+    until.tv_sec += until.tv_nsec / 1000000000;
+    until.tv_nsec %= 1000000000;
+    pthread_mutex_lock(&opid_mu);
+    while (g_client.opid_changes==sig && pthread_cond_timedwait(&opid_cv, &opid_mu, &until)==0) {}
     pthread_mutex_unlock(&opid_mu);
 }
 
@@ -566,6 +603,23 @@ static void opid_retry_ack(void *packet, uint32_t length)
     efs_opid_req_pack(&q,suffix);
 }
 
+/* The blocking-WAIT window acks only its own sequence space. */
+static void opid_refresh_wait_ack(struct efs_opid_req *q)
+{
+    if (!efs_opid_req_valid(q)) return;
+    uint64_t low=0;int owned=0;
+    pthread_mutex_lock(&opid_mu);
+    for (unsigned i=0;i<EFS_OPID_INFLIGHT;i++) {
+        uint64_t seq=g_client.wait_inflight[i];
+        if (seq==q->id.seq) owned=1;
+        if (seq && (!low || seq<low)) low=seq;
+    }
+    if (owned && low && low-1>q->ack && low<=q->id.seq &&
+        q->id.session_epoch==g_client.opid_epoch &&
+        !memcmp(q->id.client_uuid,g_client.opid_uuid,EFS_OPID_UUID_LEN))
+        q->ack=low-1;
+    pthread_mutex_unlock(&opid_mu);
+}
 /* Phase 2b: the metadata primary is the lowest-id live node. Mutations must
  * reach it (the meta-flush thread is primary-only). */
 static struct efs_conn *rpc_primary_conn(efs_node_id_t *nid_out)
@@ -899,7 +953,10 @@ static int rpc_type_mutates(uint8_t type, const void *req, uint32_t req_len)
  * a read, or a mutation whose identity makes a second execution harmless: a directory op with
  * its op-id, a truncate (SETATTR with mask SIZE or SIZE|MTIME and its op-id: the truncate receipt), an APPEND with
  * its ack suffix (append receipt), CREATE_RETAINED with probe=0 (directory op-id window).
- * chmod, chown, utimens, XATTR, HOLD and FLOCK carry no such record and are never cut. A REPORT is
+ * chmod, chown and utimens (every valid SETATTR mask with its op-id), XATTR set and remove, HOLD and
+ * nonblocking FLOCK (grant or unlock) join with their full op-id suffix (K114, U4 receipts: a stored
+ * terminal result answers a delayed first copy, tests/test_k114_false_cut.py). A blocking WAIT never
+ * joins: it needs cancellation and duplicate-waiter semantics. A REPORT is
  * not cut either: its records are guarded by their PUT tickets only, and a late first copy can
  * meet a superseded ticket that is not settled yet (K122). */
 static int rpc_reply_wait_cut(uint8_t type, const void *req, uint32_t req_len)
@@ -907,9 +964,36 @@ static int rpc_reply_wait_cut(uint8_t type, const void *req, uint32_t req_len)
     if (!rpc_type_mutates(type, req, req_len) || rpc_identified(type, req_len))
         return 1;
     switch (type) {
-    case EFS_MSG_INODE_SETATTR:
-        return req && req_len == sizeof(struct efs_msg_inode_setattr) + EFS_OPID_WIRE_LEN &&
-               (((const struct efs_msg_inode_setattr *)req)->mask & ~EFS_SETATTR_MTIME) == EFS_SETATTR_SIZE;
+    case EFS_MSG_INODE_SETATTR: {
+        /* The masks the host executes (raft_host setattr): a truncate (SIZE, MTIME at most), a chmod/chown
+         * (MODE, UID, GID) or a utimens (MTIME, ATIME), never two kinds; any other mask is INVAL there. */
+        uint32_t mask, own, times;
+        if (!req || req_len != sizeof(struct efs_msg_inode_setattr) + EFS_OPID_WIRE_LEN)
+            return 0;
+        mask = ((const struct efs_msg_inode_setattr *)req)->mask;
+        own = mask & (EFS_SETATTR_MODE | EFS_SETATTR_UID | EFS_SETATTR_GID);
+        times = mask & (EFS_SETATTR_MTIME | EFS_SETATTR_ATIME);
+        if (mask & ~(own | times | EFS_SETATTR_SIZE))
+            return 0;
+        if (mask & EFS_SETATTR_SIZE)
+            return !own && !(mask & EFS_SETATTR_ATIME);
+        return (own != 0) != (times != 0);
+    }
+    case EFS_MSG_INODE_HOLD:
+        return req_len == sizeof(struct efs_msg_inode_hold) + EFS_OPID_WIRE_LEN;
+    case EFS_MSG_INODE_FLOCK: {
+        uint32_t op = 0;
+        if (!req || req_len < sizeof(struct efs_msg_inode_flock))
+            return 0;
+        memcpy(&op, (const uint8_t *)req + offsetof(struct efs_msg_inode_flock, op), sizeof(op));
+        return !(op & (EFS_FLOCK_WAIT | EFS_FLOCK_RETAINED)) && (op & (EFS_FLOCK_NB | EFS_FLOCK_UN)) &&
+               req_len == sizeof(struct efs_msg_inode_flock) + EFS_FLOCK_RANGE_LEN + EFS_OPID_WIRE_LEN;
+    }
+    case EFS_MSG_XATTR: {
+        const struct efs_msg_xattr *x = req;
+        return x && req_len >= sizeof(*x) && (x->op == EFS_XATTR_SET || x->op == EFS_XATTR_REMOVE) &&
+               req_len == sizeof(*x) + (uint32_t)x->nlen + x->vlen + EFS_OPID_WIRE_LEN;
+    }
     case EFS_MSG_INODE_APPEND:
         return req_len == sizeof(struct efs_msg_inode_append) + EFS_APPEND_ACK_LEN;
     case EFS_MSG_CREATE_RETAINED:
@@ -1696,7 +1780,7 @@ int efs_client_rpc_readdir_cur(efs_export_id_t export_id, efs_ino_t parent,
 {
     struct efs_msg_inode_readdir req;
     struct efs_conn *conn;
-    efs_node_id_t nid = 0;
+    efs_node_id_t nid = 0, target = 0, skip = 0;
     uint8_t rtype = 0;
     void *payload = NULL;
     uint32_t plen = 0;
@@ -1704,7 +1788,8 @@ int efs_client_rpc_readdir_cur(efs_export_id_t export_id, efs_ino_t parent,
     int rc;
     unsigned attempt = 0;
 retry:
-
+    payload = NULL;
+    plen = 0;
     if (efs_client_rpc_past_deadline())
         return EFS_ERR_BUSY;
     if (inout_count && !*inout_count)
@@ -1721,15 +1806,20 @@ retry:
         strncpy(req.after_name, name_io, EFS_MAX_NAME - 1);
     int prof = rpc_prof_enabled();
     unsigned long long t0 = prof ? rpc_prof_now_us() : 0;
-    conn = rpc_owner_conn_shard(shard, &nid);
+    conn = attempt ? raft_voter_conn_skip(shard, &nid, skip) :
+                     rpc_owner_conn_shard(shard, &nid);
     unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
     if (!conn)
-        return EFS_ERR_NET;
+        goto transport_retry;
     if (efs_conn_send_msg(conn, EFS_MSG_INODE_READDIR, &req, sizeof(req)) != 0) {
         efs_client_conn_drop(nid, conn);
-        return EFS_ERR_NET;
+        goto transport_retry;
     }
     unsigned long long t2 = prof ? rpc_prof_now_us() : 0;
+    /* A failed attempt publishes neither entries nor a cursor. Repeating
+     * this read starts at the same name/source cookie; the server supplies
+     * fresh page proofs, not a mutation receipt or a pinned snapshot. */
+    efs_client_conn_await_reply(nid, conn);
     rc = efs_conn_recv_msg(conn, &rtype, &payload, &plen);
     unsigned long long t3 = prof ? rpc_prof_now_us() : 0;
     if (rc != 0) {
@@ -1737,7 +1827,7 @@ retry:
                           req.after_name, EFS_ERR_NET, NULL);
         free(payload);
         efs_client_conn_drop(nid, conn);
-        return EFS_ERR_NET;
+        goto transport_retry;
     }
     efs_client_conn_release(nid, conn);
     if (efs_client_rpc_past_deadline()) {
@@ -1803,6 +1893,14 @@ retry:
     }
     free(payload);
     return EFS_OK;
+transport_retry:
+    rpc_retry_peer(shard, nid, &target, &skip, conn != NULL);
+    /* One immediate retry per other voter, no pause: the next pick skips the
+     * peer that just failed, and the caller's deadline still bounds it. */
+    if (++attempt < (unsigned)__builtin_popcount(raft_group_voters(
+            efs_raft_shard_group(shard), (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE))))
+        goto retry;
+    return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_ERR_NET;
 }
 
 int efs_client_rpc_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci,
@@ -2235,6 +2333,93 @@ static int opid_try_begin(struct efs_opid_req *q)
             (unsigned long long)q->id.seq,(unsigned long long)q->ack,slot,
             (unsigned long)pthread_self(),(unsigned long long)efs_client_rpc_deadline_ms());
     return slot;
+}
+
+/* This owner uses the same admission/ACK lifetime as retained lease edges.
+ * The transport callback is deliberately separate from the old stateless WAIT
+ * wire; wiring FUSE must retain this object through close and drain. */
+int efs_client_wait_begin(struct efs_client_wait_request *r,efs_export_id_t export_id,
+                           efs_ino_t ino,uint64_t generation,uint32_t op,
+                           uint64_t owner,uint64_t start,uint64_t end)
+{
+    uint32_t allowed=EFS_FLOCK_WAIT|EFS_FLOCK_FCNTL|EFS_FLOCK_SH|EFS_FLOCK_EX|EFS_FLOCK_UN|EFS_FLOCK_NB;
+    if(!r || !ino || !generation || (op&~allowed) ||
+       ((op&EFS_FLOCK_UN)?!!(op&(EFS_FLOCK_WAIT|EFS_FLOCK_SH|EFS_FLOCK_EX)):
+        !!(op&EFS_FLOCK_SH)==!!(op&EFS_FLOCK_EX)) ||
+       ((op&EFS_FLOCK_WAIT) && (op&EFS_FLOCK_NB)) || start>=end ||
+       (!(op&EFS_FLOCK_FCNTL) && (start || end!=UINT64_MAX)))return EFS_ERR_INVAL;
+    if(r->active)return EFS_ERR_BUSY;
+    struct efs_opid_req q;int slot;
+    if(op&EFS_FLOCK_WAIT) {
+        /* Blocking WAIT: own sequence space and window (see client_internal.h).
+         * At most EFS_OPID_REPLY_CACHE of them; ordinary requests never see them. */
+        memset(&q,0,sizeof(q));
+        if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;
+        pthread_mutex_lock(&opid_mu);
+        slot=-1;uint64_t low=0;
+        opid_seed_locked();
+        if(!g_client.wait_next)g_client.wait_next=1;
+        for(unsigned i=0;i<EFS_OPID_INFLIGHT;i++) {
+            uint64_t s=g_client.wait_inflight[i];
+            if(!s){if(slot<0)slot=(int)i;}
+            else if(!low || s<low)low=s;
+        }
+        if(slot>=0 && g_client.wait_next!=UINT64_MAX &&
+           !(low && g_client.wait_next-low>=EFS_OPID_REPLY_CACHE)) {
+            uint64_t seq=g_client.wait_next++;
+            g_client.wait_inflight[slot]=seq;
+            memcpy(q.id.client_uuid,g_client.opid_uuid,EFS_OPID_UUID_LEN);
+            q.id.session_epoch=g_client.opid_epoch;q.id.seq=seq;q.ack=(low?low:seq)-1;
+            slot+=EFS_OPID_INFLIGHT;
+        } else slot=-1;
+        pthread_mutex_unlock(&opid_mu);
+    } else slot=opid_try_begin(&q);
+    if(slot<0)return EFS_ERR_BUSY;
+    *r=(struct efs_client_wait_request){.q=q,.export_id=export_id,.ino=ino,
+        .generation=generation,.op=op,.owner=owner,.start=start,.end=end,
+        .slot=slot,.active=1};
+    return EFS_OK;
+}
+
+static int wait_request_complete(struct efs_client_wait_request *r,int rc)
+{
+    r->result=rc;r->complete=1;opid_end(r->slot);r->slot=-1;
+    return rc;
+}
+
+int efs_client_wait_resume(struct efs_client_wait_request *r,
+                            efs_client_wait_submit_fn submit,void *ctx)
+{
+    if(!r || !r->active)return EFS_ERR_INVAL;
+    if(r->complete)return r->result;
+    if(!submit)return EFS_ERR_INVAL;
+    if(efs_client_rpc_past_deadline())return EFS_ERR_NET;
+    if(r->op&EFS_FLOCK_WAIT)opid_refresh_wait_ack(&r->q);else opid_refresh_ack(&r->q);
+    int known=0;r->attempted=1;
+    int rc=submit(ctx,r,r->cancel_requested,&known);
+    if(!known)return rc==EFS_OK?EFS_ERR_BUSY:rc; /* no proof, no success */
+    if(known!=1 || (rc!=EFS_OK && rc!=EFS_ERR_AGAIN && rc!=EFS_ERR_NOLCK &&
+       rc!=EFS_ERR_STALE && rc!=EFS_ERR_NOT_FOUND && rc!=EFS_ERR_INVAL))
+        return EFS_ERR_PROTO;
+    return wait_request_complete(r,rc);
+}
+
+int efs_client_wait_cancel(struct efs_client_wait_request *r,
+                            efs_client_wait_submit_fn submit,void *ctx)
+{
+    if(!r || !r->active)return EFS_ERR_INVAL;
+    if(r->complete)return r->result;
+    if(r->attempted && !(r->op&EFS_FLOCK_WAIT))return EFS_ERR_INVAL;
+    r->cancel_requested=1; /* sticky even when the cancel reply is unknown */
+    if(!r->attempted)return wait_request_complete(r,EFS_ERR_AGAIN);
+    return efs_client_wait_resume(r,submit,ctx);
+}
+
+int efs_client_wait_reset(struct efs_client_wait_request *r)
+{
+    if(!r)return EFS_ERR_INVAL;
+    if(r->active && !r->complete)return EFS_ERR_BUSY;
+    memset(r,0,sizeof(*r));return EFS_OK;
 }
 
 int efs_client_lease_begin(struct efs_client_lease_request *r,efs_ino_t ino,
@@ -3260,21 +3445,62 @@ int efs_client_rpc_append_probe(efs_export_id_t export_id, efs_ino_t ino,
 int efs_client_rpc_hold(efs_export_id_t export_id, efs_ino_t ino, int open,
                         uint64_t owner)
 {
-    uint8_t buf[sizeof(struct efs_msg_inode_hold)+EFS_SESS_WIRE_LEN];
+    uint8_t buf[sizeof(struct efs_msg_inode_hold)+EFS_OPID_WIRE_LEN];
     struct efs_msg_inode_hold *req=(struct efs_msg_inode_hold *)buf;
-    struct efs_opid identity;
-    int rc=efs_client_publication_id(1,&identity);
-    if (rc!=EFS_OK) return rc;
+    struct efs_opid_req q;
+    int slot=opid_begin(&q);
+    if(slot<0)return EFS_ERR_BUSY;
+    int rc;
+    opid_refresh_ack(&q);
     memset(buf,0,sizeof(buf));
     req->export_id=export_id;req->ino=ino;req->flags=open?1u:0u;
     req->owner=owner?owner:g_client.flock_token;
-    memcpy(buf+sizeof(*req),identity.client_uuid,EFS_OPID_UUID_LEN);
-    memcpy(buf+sizeof(*req)+EFS_OPID_UUID_LEN,&identity.session_epoch,4);
+    opid_suffix(buf,sizeof(*req),&q);
     struct efs_msg_inode_reply reply;
-    rc=rpc_send_recv_admitted(efs_kv_inode_shard(ino),&identity,EFS_MSG_INODE_HOLD,
+    rc=rpc_send_recv_admitted(efs_kv_inode_shard(ino),&q.id,EFS_MSG_INODE_HOLD,
                               buf,sizeof(buf),EFS_MSG_INODE_HOLD_REPLY,&reply,
                               sizeof(reply),0,NULL);
+    opid_end(slot);
     return rc==EFS_OK?rpc_status_to_efs(reply.status):rc;
+}
+
+int efs_client_wait_submit_rpc(void *ctx,const struct efs_client_wait_request *r,
+                                  int cancel,int *known)
+{
+    (void)ctx;
+    if(!r || !known || cancel<0 || cancel>1 || (cancel && !(r->op&EFS_FLOCK_WAIT)))return EFS_ERR_INVAL;
+    *known=0;
+    uint8_t buf[sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN+
+                EFS_OPID_WIRE_LEN+EFS_FLOCK_WAIT_EXTRA_LEN];
+    struct efs_msg_inode_flock req;memset(&req,0,sizeof(req));
+    req.export_id=r->export_id;req.ino=r->ino;req.op=r->op|EFS_FLOCK_RETAINED;req.owner=r->owner;
+    memcpy(buf,&req,sizeof(req));uint8_t *tail=buf+sizeof(req);
+    memcpy(tail,&r->start,8);memcpy(tail+8,&r->end,8);
+    efs_opid_req_pack(&r->q,tail+16);memcpy(tail+16+EFS_OPID_WIRE_LEN,&r->generation,8);
+    tail[16+EFS_OPID_WIRE_LEN+8]=cancel?EFS_FLOCK_WAIT_CANCEL:EFS_FLOCK_WAIT_SUBMIT;
+    struct efs_msg_inode_reply reply={0};
+    int rc=rpc_send_recv_admitted(efs_kv_inode_shard(r->ino),&r->q.id,
+          EFS_MSG_INODE_FLOCK,buf,sizeof(buf),EFS_MSG_INODE_FLOCK_REPLY,
+          &reply,sizeof(reply),0,NULL);
+    if(rc==EFS_OK) {
+        rc=rpc_status_to_efs(reply.status);
+        if(reply.inode.nlink>EFS_FLOCK_WAIT_KNOWN)return EFS_ERR_PROTO;
+        if(reply.inode.nlink==EFS_FLOCK_WAIT_KNOWN) {
+            if(reply.inode.ino!=r->q.id.seq || reply.inode.generation!=r->generation)
+                return EFS_ERR_PROTO;
+            *known=1;return rc;
+        }
+    }
+    /* A completed global revocation also proves this identity can never
+     * grant later. Querying it never initiates or infers session fencing. */
+    if((rc==EFS_ERR_STALE || rc==EFS_ERR_FENCED || rc==EFS_ERR_NOT_FOUND) &&
+       !efs_client_rpc_past_deadline()) {
+        int revoked=0;
+        if(efs_client_rpc_identity_revoked(&r->q.id,&revoked)==EFS_OK && revoked) {
+            *known=1;return EFS_ERR_STALE;
+        }
+    }
+    return rc;
 }
 
 int efs_client_rpc_flock(efs_export_id_t export_id, efs_ino_t ino, uint32_t op,
@@ -3287,15 +3513,25 @@ int efs_client_rpc_flock_range(efs_export_id_t export_id, efs_ino_t ino,
                                uint32_t op, uint64_t owner, uint64_t start,
                                uint64_t end, struct efs_msg_inode_reply *reply_out)
 {
-    uint8_t buf[sizeof(struct efs_msg_inode_flock) + EFS_FLOCK_RANGE_LEN + EFS_SESS_WIRE_LEN];
+    uint8_t buf[sizeof(struct efs_msg_inode_flock) + EFS_FLOCK_RANGE_LEN + EFS_OPID_WIRE_LEN];
     struct efs_msg_inode_flock *req = (struct efs_msg_inode_flock *)buf;
     struct efs_msg_inode_reply r;
     uint32_t slen = sizeof(*req);
     int rc;
 
+    /* Blocking callers must retain a request owner; this stateless API is
+     * only for nonblocking mutation and GETLK. */
+    if(op&EFS_FLOCK_WAIT)return EFS_ERR_INVAL;
     struct efs_opid identity;
-    rc=efs_client_publication_id(1,&identity);
-    if (rc!=EFS_OK) return rc;
+    struct efs_opid_req q;
+    int slot=-1;
+    if(!(op&(EFS_FLOCK_GETLK|EFS_FLOCK_WAIT))) {
+        slot=opid_begin(&q);if(slot<0)return EFS_ERR_BUSY;
+        opid_refresh_ack(&q);identity=q.id;
+    } else {
+        rc=efs_client_publication_id(1,&identity);
+        if(rc!=EFS_OK)return rc;
+    }
     memset(buf, 0, sizeof(buf));
     req->export_id = export_id;
     req->ino = ino;
@@ -3310,9 +3546,12 @@ int efs_client_rpc_flock_range(efs_export_id_t export_id, efs_ino_t ino,
     memcpy(buf + sizeof(*req), &start, 8);
     memcpy(buf + sizeof(*req) + 8, &end, 8);
     slen += EFS_FLOCK_RANGE_LEN;
-    memcpy(buf+slen,identity.client_uuid,EFS_OPID_UUID_LEN);
-    memcpy(buf+slen+EFS_OPID_UUID_LEN,&identity.session_epoch,4);
-    slen += EFS_SESS_WIRE_LEN;
+    if(slot>=0)slen=opid_suffix(buf,slen,&q);
+    else {
+        memcpy(buf+slen,identity.client_uuid,EFS_OPID_UUID_LEN);
+        memcpy(buf+slen+EFS_OPID_UUID_LEN,&identity.session_epoch,4);
+        slen += EFS_SESS_WIRE_LEN;
+    }
     /* GETLK is a leader read: it carries the identity but needs no
      * admission. Every grant and release is session-checked. */
     rc = (op & EFS_FLOCK_GETLK)
@@ -3322,6 +3561,7 @@ int efs_client_rpc_flock_range(efs_export_id_t export_id, efs_ino_t ino,
                                       EFS_MSG_INODE_FLOCK, buf, slen,
                                       EFS_MSG_INODE_FLOCK_REPLY, &r, sizeof(r),
                                       0, NULL);
+    if(slot>=0)opid_end(slot);
     if (rc != EFS_OK)
         return rc;
     if (reply_out)
@@ -3954,7 +4194,7 @@ int efs_client_rpc_xattr(efs_export_id_t export_id, efs_ino_t ino, uint8_t op,
                          uint32_t *out_len)
 {
     uint8_t reqbuf[sizeof(struct efs_msg_xattr) + EFS_XATTR_NAME_MAX +
-                   EFS_XATTR_VALUE_MAX + EFS_SESS_WIRE_LEN];
+                   EFS_XATTR_VALUE_MAX + EFS_OPID_WIRE_LEN];
     struct efs_msg_xattr_reply rep;
     struct efs_msg_xattr *req;
     uint32_t req_len, got = 0, hdr;
@@ -3980,18 +4220,17 @@ int efs_client_rpc_xattr(efs_export_id_t export_id, efs_ino_t ino, uint8_t op,
     hdr = (uint32_t)offsetof(struct efs_msg_xattr_reply, data);
     memset(&rep, 0, hdr);
     if (op == EFS_XATTR_SET || op == EFS_XATTR_REMOVE) {
-        /* Mutations carry the mount session (K5); GET/LIST are reads. */
-        struct efs_opid identity;
-        rc = efs_client_publication_id(1, &identity);
-        if (rc != EFS_OK)
-            return rc;
-        memcpy(reqbuf + req_len, identity.client_uuid, EFS_OPID_UUID_LEN);
-        memcpy(reqbuf + req_len + EFS_OPID_UUID_LEN, &identity.session_epoch, 4);
-        req_len += EFS_SESS_WIRE_LEN;
-        rc = rpc_send_recv_admitted(efs_kv_inode_shard(ino), &identity,
+        /* One identity survives every transport retry. GET/LIST stay reads. */
+        struct efs_opid_req q;
+        int slot = opid_begin(&q);
+        if (slot < 0) return EFS_ERR_BUSY;
+        opid_refresh_ack(&q);
+        req_len = opid_suffix(reqbuf, req_len, &q);
+        rc = rpc_send_recv_admitted(efs_kv_inode_shard(ino), &q.id,
                                     EFS_MSG_XATTR, reqbuf, req_len,
                                     EFS_MSG_XATTR_REPLY, &rep, hdr, sizeof(rep),
                                     &got);
+        opid_end(slot);
     } else
         rc = rpc_send_recv_shard(efs_export_shard_of(ino, EFS_KV_SHARD_BITS),
                                  EFS_MSG_XATTR, reqbuf, req_len,

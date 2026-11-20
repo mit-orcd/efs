@@ -18,7 +18,7 @@ code=r'''
 #define EFS_OPID_INFLIGHT 512
 #define N 8
 #define M 100000
-static struct {uint64_t opid_next,opid_inflight[EFS_OPID_INFLIGHT],flock_token;
+static struct {uint64_t opid_next,opid_inflight[EFS_OPID_INFLIGHT],wait_inflight[EFS_OPID_INFLIGHT],opid_changes,flock_token;
  uint8_t opid_uuid[16];uint32_t opid_epoch;} g_client={.opid_next=1,.opid_epoch=1,.opid_uuid={1,[15]=77},.flock_token=42};
 static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;

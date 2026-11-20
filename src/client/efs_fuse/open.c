@@ -7,7 +7,16 @@
 #include "namespace.h"
 #include "release.h"
 #include "append.h"
+#include "efs/lock.h"
 #include "../commands/source.h"
+
+struct efs_open_wait {
+    struct efs_client_wait_request request;
+    int busy; /* owner RPC is outside the edge stripe */
+    uint64_t sequence; /* published under g_open_mu, never read busy request state */
+    int held,release_after,pending,scheduled;
+    struct efs_open_wait *next;
+};
 
 struct efs_open_ref {
     efs_ino_t ino;
@@ -26,6 +35,8 @@ struct efs_open_ref {
     uint64_t retry_turn; /* fair retry visits, protected by g_open_mu */
     struct efs_client_lease_request edge; /* immutable OPEN or CLOSE identity */
     struct efs_client_lease_request adoption; /* clear pending before CLOSE */
+    struct efs_open_wait *waits; /* edge stripe owns requests and list */
+    unsigned wait_count,wait_pending; /* table-published ledgers vs scheduled work */
     struct efs_open_ref *next, *prev; /* every row, for retry scans */
     struct efs_open_ref *hnext; /* inode hash chain */
     struct efs_open_ref *anext, *aprev; /* append-active list (g_open_mu) */
@@ -39,6 +50,7 @@ struct efs_open_ref {
  * the inode's server-side locks. */
 static pthread_mutex_t g_open_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct efs_open_ref *g_open_refs;
+static unsigned g_open_wait_nodes; /* g_open_mu; cap is existing 16-position window */
 
 /* At most one row per inode. Rows retained for an unconfirmed last close
  * stay until the CLOSE edge is proven, so the table can hold far more rows
@@ -167,7 +179,215 @@ static uint64_t efs_open_retry_order(const struct efs_open_ref *r)
     if (r->adoption.active && !r->adoption.complete &&
         r->adoption.q.id.seq && r->adoption.q.id.seq < order)
         order = r->adoption.q.id.seq;
+    for(struct efs_open_wait *w=r->waits;w;w=w->next)
+        if(w->scheduled && w->sequence<order)order=w->sequence;
     return order;
+}
+
+/* Stripe plus table mutex publish list/scheduling fields. Busy request bodies
+ * belong to the foreground RPC until its release-store clears busy. */
+static void open_wait_schedule(struct efs_open_ref *r,struct efs_open_wait *w,int on)
+{
+    pthread_mutex_lock(&g_open_mu);
+    if(on!=w->scheduled) {if(on)r->wait_pending++;else r->wait_pending--;}
+    w->scheduled=on;
+    if(!w->pending)w->sequence=UINT64_MAX;
+    r->retry_order=efs_open_retry_order(r);
+    pthread_mutex_unlock(&g_open_mu);
+}
+
+static void open_wait_remove(struct efs_open_ref *r,struct efs_open_wait **link)
+{
+    struct efs_open_wait *w=*link;
+    pthread_mutex_lock(&g_open_mu);
+    *link=w->next;r->wait_count--;
+    if(w->pending)g_open_wait_nodes--;
+    if(w->scheduled)r->wait_pending--;
+    r->retry_order=efs_open_retry_order(r);
+    pthread_mutex_unlock(&g_open_mu);
+    efs_client_opid_notify();
+    free(w);
+}
+
+/* Reserve request capacity before any send. A held FLOCK ledger is reused:
+ * its preallocated node guarantees CLOSE can retain an unissued UNLOCK even
+ * when all 16 request positions are occupied. Held ledgers are bounded by the
+ * existing 32 lock owners per inode; no ACK slot or server limit grows. */
+static int open_wait_start(struct efs_open_ref *r,struct efs_open_wait **owned,
+                            efs_export_id_t export_id,uint64_t generation,
+                            uint32_t op,uint64_t owner,uint64_t start,uint64_t end,int busy)
+{
+    struct efs_open_wait *w=*owned;
+    if(!w && !(op&EFS_FLOCK_FCNTL)) {
+        unsigned count=0;
+        for(struct efs_open_wait *p=r->waits;p;p=p->next)
+            if(!(p->request.op&EFS_FLOCK_FCNTL))count++;
+        if(count>=EFS_LOCK_CAP)return EFS_ERR_NOLCK;
+    }
+    pthread_mutex_lock(&g_open_mu);
+    if(g_open_wait_nodes>=EFS_OPID_REPLY_CACHE) {
+        pthread_mutex_unlock(&g_open_mu);return EFS_ERR_BUSY;
+    }
+    g_open_wait_nodes++;pthread_mutex_unlock(&g_open_mu);
+    struct efs_client_wait_request next={0};
+    int rc=efs_client_wait_begin(&next,export_id,r->ino,generation,op,owner,start,end);
+    if(rc==EFS_OK && !w) {
+        w=calloc(1,sizeof(*w));
+        if(!w){(void)efs_client_wait_cancel(&next,NULL,NULL);rc=EFS_ERR_NOMEM;}
+    }
+    if(rc!=EFS_OK) {
+        pthread_mutex_lock(&g_open_mu);g_open_wait_nodes--;pthread_mutex_unlock(&g_open_mu);efs_client_opid_notify();
+        return rc;
+    }
+    int fresh=*owned==NULL;
+    if(!fresh) {
+        rc=efs_client_wait_reset(&w->request);
+        if(rc!=EFS_OK) {
+            (void)efs_client_wait_cancel(&next,NULL,NULL);
+            pthread_mutex_lock(&g_open_mu);g_open_wait_nodes--;pthread_mutex_unlock(&g_open_mu);efs_client_opid_notify();
+            return rc;
+        }
+    }
+    w->request=next;w->pending=1;w->busy=busy;
+    pthread_mutex_lock(&g_open_mu);
+    w->sequence=next.q.id.seq;
+    if(fresh){w->next=r->waits;r->waits=w;r->wait_count++;}
+    if(!w->scheduled){w->scheduled=1;r->wait_pending++;}
+    r->retry_order=efs_open_retry_order(r);
+    pthread_mutex_unlock(&g_open_mu);
+    *owned=w;return EFS_OK;
+}
+
+/* Resolve before conflicting work or CLOSE. A known FLOCK grant retains an
+ * idle ownership ledger, not an ACK position. Only explicit UNLOCK/RELEASE
+ * or last CLOSE converts that ledger to a retained release obligation. */
+static int open_wait_barrier(struct efs_open_ref *r,uint64_t owner,uint32_t op,
+                              uint64_t start,uint64_t end,int all)
+{
+    int busy=0;
+    for(struct efs_open_wait **pp=&r->waits;*pp;) {
+        struct efs_open_wait *w=*pp;
+        struct efs_client_wait_request *q=&w->request;
+        if(!all && (q->owner!=owner || ((q->op^op)&EFS_FLOCK_FCNTL) ||
+                    q->start>=end || start>=q->end)) {pp=&w->next;continue;}
+        if(all && r->close_pending && !(q->op&EFS_FLOCK_FCNTL)) {
+            w->release_after=1;open_wait_schedule(r,w,1);
+        }
+        if(__atomic_load_n(&w->busy,__ATOMIC_ACQUIRE)) {
+            busy=1;pp=&w->next;continue;
+        }
+        for(;;) {
+            q=&w->request;
+            if(!q->complete) {
+                int rc=q->op&EFS_FLOCK_WAIT?
+                    efs_client_wait_cancel(q,efs_client_wait_submit_rpc,NULL):
+                    efs_client_wait_resume(q,efs_client_wait_submit_rpc,NULL);
+                if(!q->complete)return rc==EFS_OK?EFS_ERR_BUSY:rc;
+            }
+            if(w->pending) {
+                if(q->op&EFS_FLOCK_UN) {
+                    if(q->result!=EFS_OK && q->result!=EFS_ERR_STALE &&
+                       q->result!=EFS_ERR_NOT_FOUND)return q->result;
+                    w->held=0;
+                } else if(!(q->op&EFS_FLOCK_FCNTL) && q->result==EFS_OK)w->held=1;
+                pthread_mutex_lock(&g_open_mu);
+                w->pending=0;g_open_wait_nodes--;w->sequence=UINT64_MAX;
+                r->retry_order=efs_open_retry_order(r);
+                pthread_mutex_unlock(&g_open_mu);
+                efs_client_opid_notify();
+            }
+            if(w->release_after && w->held) {
+                uint64_t generation=q->generation,who=q->owner;
+                efs_export_id_t ex=q->export_id;
+                int rc=open_wait_start(r,&w,ex,generation,EFS_FLOCK_UN,who,0,UINT64_MAX,0);
+                if(rc!=EFS_OK)return rc;
+                continue;
+            }
+            if(!w->held) {open_wait_remove(r,pp);break;}
+            open_wait_schedule(r,w,0);
+            pp=&w->next;break;
+        }
+    }
+    return busy?EFS_ERR_BUSY:EFS_OK;
+}
+
+/* RELEASE always consults the description's recorded owner, even if the
+ * kernel did not mark a failed FLOCK as held. No allocation is needed here. */
+int efs_open_flock_release_locked(efs_ino_t ino,uint64_t owner)
+{
+    pthread_mutex_lock(&g_open_mu);struct efs_open_ref *r=open_ref_find(ino);
+    pthread_mutex_unlock(&g_open_mu);
+    if(!r)return EFS_OK;
+    for(struct efs_open_wait *w=r->waits;w;w=w->next)
+        if(!(w->request.op&EFS_FLOCK_FCNTL) && w->request.owner==owner) {
+            w->release_after=1;open_wait_schedule(r,w,1);
+        }
+    return open_wait_barrier(r,owner,0,0,UINT64_MAX,0);
+}
+
+/* Returns with the stripe released. Caller has already recorded this
+ * description's FLOCK owner while holding this same stripe. */
+static int open_lock_call_locked(efs_export_id_t export_id,efs_ino_t ino,uint32_t op,
+                                  uint64_t owner,uint64_t start,uint64_t end,
+                                  struct efs_msg_inode_reply *out,pthread_mutex_t *edge)
+{
+    if(!start && !end)end=UINT64_MAX;
+    if(out)memset(out,0,sizeof(*out));
+    pthread_mutex_lock(&g_open_mu);struct efs_open_ref *r=open_ref_find(ino);
+    pthread_mutex_unlock(&g_open_mu);
+    if(!r || !r->n || !r->leased || r->close_pending) {
+        pthread_mutex_unlock(edge);return EFS_ERR_STALE;
+    }
+    if(!(op&EFS_FLOCK_FCNTL) && (op&EFS_FLOCK_UN)) {
+        int rc=efs_open_flock_release_locked(ino,owner);
+        pthread_mutex_unlock(edge);return rc;
+    }
+    int rc=open_wait_barrier(r,owner,op,start,end,0);
+    if(rc!=EFS_OK){pthread_mutex_unlock(edge);return rc;}
+    if((op&EFS_FLOCK_FCNTL) && !(op&EFS_FLOCK_WAIT)) {
+        rc=efs_client_rpc_flock_range(export_id,ino,op,owner,start,end,out);
+        pthread_mutex_unlock(edge);return rc;
+    }
+    struct efs_open_wait *w=NULL;
+    if(!(op&EFS_FLOCK_FCNTL)) {
+        for(struct efs_open_wait *p=r->waits;p;p=p->next)
+            if(!(p->request.op&EFS_FLOCK_FCNTL) && p->request.owner==owner){w=p;break;}
+    }
+    rc=open_wait_start(r,&w,export_id,r->lease_generation,op,owner,start,end,1);
+    if(rc!=EFS_OK){pthread_mutex_unlock(edge);return rc;}
+    int waiting=!!(op&EFS_FLOCK_WAIT);
+    if(waiting)pthread_mutex_unlock(edge);
+    rc=efs_client_wait_resume(&w->request,efs_client_wait_submit_rpc,NULL);
+    if(!w->request.complete && ((op&EFS_FLOCK_WAIT) || !w->request.attempted))
+        rc=efs_client_wait_cancel(&w->request,efs_client_wait_submit_rpc,NULL);
+    /* Publish without waiting for a stripe after deadline. The row owns w;
+     * no access to w, r or a file-handle pointer follows the release-store. */
+    rc=w->request.complete?w->request.result:EFS_ERR_NET;
+    __atomic_store_n(&w->busy,0,__ATOMIC_RELEASE);
+    efs_client_opid_notify(); /* a retry that saw this ledger busy is waiting for exactly this */
+    if(!waiting)pthread_mutex_unlock(edge);
+    return rc;
+}
+
+int efs_open_lock_call(efs_export_id_t export_id,efs_ino_t ino,uint32_t op,
+                        uint64_t owner,uint64_t start,uint64_t end,
+                        struct efs_msg_inode_reply *out)
+{
+    pthread_mutex_t *edge=open_edge_mu(ino);int rc=wb_lock_budget(edge);
+    if(rc!=EFS_OK)return rc;
+    return open_lock_call_locked(export_id,ino,op,owner,start,end,out,edge);
+}
+
+int efs_open_flock_call(efs_ino_t ino,uint32_t op,uint64_t owner,struct efs_file_handle *h)
+{
+    if(!h || h->ino!=ino)return EFS_ERR_INVAL;
+    pthread_mutex_t *edge=open_edge_mu(ino);int rc=wb_lock_budget(edge);
+    if(rc!=EFS_OK)return rc;
+    if(h->flock_owner_known && h->flock_owner!=owner) {
+        pthread_mutex_unlock(edge);return EFS_ERR_STALE;
+    }
+    h->flock_owner=owner;h->flock_owner_known=1;
+    return open_lock_call_locked(g_client.export_id,ino,op,owner,0,UINT64_MAX,NULL,edge);
 }
 
 int efs_close_note(efs_ino_t ino, int *leased)
@@ -184,7 +404,7 @@ int efs_close_note(efs_ino_t ino, int *leased)
         if (r->n == 0) {
             if (leased)
                 *leased = r->leased;
-            if (r->leased) {
+            if (r->leased || r->wait_count) {
                 r->close_pending = 1;
                 r->retry_order = efs_open_retry_order(r);
                 r->retry_turn = 0;
@@ -215,7 +435,10 @@ static int efs_open_release_pending_run(efs_ino_t ino)
     pthread_mutex_lock(&g_open_mu);
     owner = open_ref_find(ino);
     pthread_mutex_unlock(&g_open_mu);
-    if (!owner || !owner->close_pending) return EFS_OK;
+    if(!owner)return EFS_OK;
+    int wait_rc=open_wait_barrier(owner,0,0,0,0,1);
+    if(wait_rc!=EFS_OK)return wait_rc;
+    if(!owner->close_pending)return EFS_OK;
     /* The stripe keeps this row stable. Resolve a possibly committed OPEN
      * before creating its compensating CLOSE; never replace unknown identity. */
     if (owner->adoption.active) {
@@ -271,7 +494,7 @@ static int efs_open_release_pending_run(efs_ino_t ino)
     }
     pthread_mutex_lock(&g_open_mu);
     struct efs_open_ref *done = open_ref_find(ino);
-    if (done && !done->n && done->close_pending) {
+    if (done && !done->n && done->close_pending && !done->wait_count) {
         open_ref_unlink(done);
         free(done);
     }
@@ -330,7 +553,7 @@ static int efs_open_drain_pending(void)
     struct efs_open_ref *selected = NULL;
     pthread_mutex_lock(&g_open_mu);
     for (struct efs_open_ref *r = g_open_refs; r; r = r->next)
-        if (r->close_pending && (!ino || (r->retry_order != UINT64_MAX && oldest == UINT64_MAX) ||
+        if ((r->close_pending || r->wait_pending) && (!ino || (r->retry_order != UINT64_MAX && oldest == UINT64_MAX) ||
             ((r->retry_order == UINT64_MAX) == (oldest == UINT64_MAX) &&
             (r->retry_turn < turn ||
             (r->retry_turn == turn && r->retry_order < oldest))))) {
@@ -356,7 +579,11 @@ static int efs_open_drain_pending(void)
     if (rc != EFS_OK)
         return rc;
     rc = efs_open_release_pending(ino);
+    pthread_mutex_lock(&g_open_mu);struct efs_open_ref *waiting=open_ref_find(ino);
+    int wait_pending=waiting && waiting->wait_pending;
+    pthread_mutex_unlock(&g_open_mu);
     pthread_mutex_unlock(edge);
+    if(rc==EFS_ERR_BUSY && wait_pending)return EFS_ERR_AGAIN;
     if (rc == EFS_ERR_BUSY) {
         /* Selection prioritizes every already-identified release. If this
          * row still has no identity, another queue/foreground owner holds
@@ -726,9 +953,10 @@ unsigned efs_open_retained(void)
     unsigned retained = 0;
 
     pthread_mutex_lock(&g_open_mu);
-    for (struct efs_open_ref *r = g_open_refs; r; r = r->next)
-        if (!r->n && r->close_pending)
-            retained++;
+    for (struct efs_open_ref *r = g_open_refs; r; r = r->next) {
+        retained+=r->wait_pending;
+        if (!r->n && r->close_pending)retained++;
+    }
     pthread_mutex_unlock(&g_open_mu);
     return retained;
 }

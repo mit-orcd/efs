@@ -27,6 +27,9 @@ struct efs_lock_owner {
 };
 
 struct efs_lock_req {
+    /* Full identity for nonblocking client mutations; zero for trusted
+     * internal/unchanged WAIT apply. No cut is implied by this field. */
+    struct efs_opid_req request;
     efs_ino_t ino;
     uint64_t generation;
     uint8_t domain;
@@ -41,7 +44,14 @@ struct efs_lock_rec {
 };
 
 int efs_lock_grant(struct efs_kv *kv, const struct efs_lock_req *req);
+/* Preparatory state-machine primitives; not yet enabled on the WAIT wire.
+ * Conflict leaves WAIT pending. CANCEL stores AGAIN unless GRANT already won.
+ * Caller must retain the identity/ACK slot until a terminal proof is received. */
+int efs_lock_wait_grant(struct efs_kv *, const struct efs_lock_req *);
+int efs_lock_wait_cancel(struct efs_kv *, const struct efs_lock_req *);
 int efs_lock_release(struct efs_kv *kv, const struct efs_lock_req *req);
+/* Persist a leader-observed FIFO refusal without granting a lock. */
+int efs_lock_refuse(struct efs_kv *, const struct efs_lock_req *);
 int efs_lock_blocked(struct efs_kv *kv, const struct efs_lock_req *req,
                      struct efs_lock_owner *by);
 /* F_GETLK: no KV write. On OK, out->type is 0 (F_UNLCK) or the first

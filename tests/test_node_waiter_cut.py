@@ -17,9 +17,10 @@ Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|tick
  deadline a real operation deadline 20 s away and a halted member: the wait ends at the exchange verdict;
  race     two waiters, the exchange runs, one reply is readable before the cut: that waiter is not shut down and
           keeps its pool slot; the other is cut and its conn does not return to the pool;
- gating   which request types reach the hook: reads, the four directory mutations with an op-id, a truncate SETATTR with
-          its op-id, an APPEND with its ack suffix and CREATE_RETAINED probe=0; chmod, chown, utimens, XATTR, HOLD,
-          FLOCK (non-GETLK) and REPORT (with or without a publication id, K122) are never cut;
+ gating   which request types reach the hook: reads, the four directory mutations with an op-id, SETATTR with its op-id
+          and a mask the host executes (truncate, chmod/chown, utimens), an APPEND with its ack suffix, CREATE_RETAINED
+          probe=0, XATTR set/remove, HOLD and nonblocking FLOCK with their full op-id suffix (K114 receipts); a WAIT or
+          retained FLOCK, a blocking FLOCK, any of these without its suffix and REPORT (K122) are never cut;
  ticket_halted  the PUT ticket exchange (rpc_mkfs_exchange, inode_rpc.c) against a halted leader: the wait
           ends at the exchange verdict with a transport error, so the caller's re-pick of another voter runs (K106, batch R);
  ticket_slow    the same exchange against a slow live member: the declaration is answered, the wait goes on and the reply is read;
@@ -69,22 +70,44 @@ int main(void){
  struct efs_msg_inode_flock fl;memset(&fl,0,sizeof fl);
  fl.op=EFS_FLOCK_GETLK;assert(rpc_reply_wait_cut(EFS_MSG_INODE_FLOCK,&fl,sizeof fl));
  fl.op=EFS_FLOCK_SH;assert(!rpc_reply_wait_cut(EFS_MSG_INODE_FLOCK,&fl,sizeof fl));
+ {uint8_t fb[sizeof fl+EFS_FLOCK_RANGE_LEN+EFS_OPID_WIRE_LEN+EFS_FLOCK_WAIT_EXTRA_LEN];memset(fb,0,sizeof fb);
+  uint32_t full=sizeof fl+EFS_FLOCK_RANGE_LEN+EFS_OPID_WIRE_LEN;
+  uint32_t ops[]={EFS_FLOCK_EX|EFS_FLOCK_NB,EFS_FLOCK_SH|EFS_FLOCK_NB,EFS_FLOCK_UN,EFS_FLOCK_EX|EFS_FLOCK_NB|EFS_FLOCK_FCNTL,
+   EFS_FLOCK_EX,EFS_FLOCK_SH,EFS_FLOCK_EX|EFS_FLOCK_WAIT,EFS_FLOCK_EX|EFS_FLOCK_NB|EFS_FLOCK_WAIT,EFS_FLOCK_EX|EFS_FLOCK_NB|EFS_FLOCK_RETAINED,
+   EFS_FLOCK_UN|EFS_FLOCK_RETAINED};
+  for(unsigned i=0;i<sizeof ops/sizeof*ops;i++){
+   memcpy(fb+offsetof(struct efs_msg_inode_flock,op),&ops[i],4);
+   int want=i<4;
+   if(rpc_reply_wait_cut(EFS_MSG_INODE_FLOCK,fb,full)!=want){fprintf(stderr,"flock op %x cut=%d\n",ops[i],!want);return 1;}
+   assert(!rpc_reply_wait_cut(EFS_MSG_INODE_FLOCK,fb,full-1));   /* no full op-id */
+   assert(!rpc_reply_wait_cut(EFS_MSG_INODE_FLOCK,fb,full-EFS_OPID_WIRE_LEN+EFS_SESS_WIRE_LEN)); /* session-only suffix */
+   assert(!rpc_reply_wait_cut(EFS_MSG_INODE_FLOCK,fb,full+EFS_FLOCK_WAIT_EXTRA_LEN));
+  }}
  struct efs_msg_xattr xa;memset(&xa,0,sizeof xa);
  xa.op=EFS_XATTR_GET;assert(rpc_reply_wait_cut(EFS_MSG_XATTR,&xa,sizeof xa));
  xa.op=EFS_XATTR_SET;assert(!rpc_reply_wait_cut(EFS_MSG_XATTR,&xa,sizeof xa));
  xa.op=EFS_XATTR_REMOVE;assert(!rpc_reply_wait_cut(EFS_MSG_XATTR,&xa,sizeof xa));
+ {uint8_t xb[sizeof xa+300];memset(xb,0,sizeof xb);struct efs_msg_xattr *xp=(struct efs_msg_xattr*)xb;xp->nlen=5;xp->vlen=17;
+  uint32_t full=sizeof xa+5+17+EFS_OPID_WIRE_LEN;
+  uint8_t xops[]={EFS_XATTR_SET,EFS_XATTR_REMOVE,EFS_XATTR_GET,EFS_XATTR_LIST};
+  for(unsigned i=0;i<4;i++){xp->op=xops[i];
+   if(i<2){assert(rpc_reply_wait_cut(EFS_MSG_XATTR,xb,full));
+    assert(!rpc_reply_wait_cut(EFS_MSG_XATTR,xb,full-1));assert(!rpc_reply_wait_cut(EFS_MSG_XATTR,xb,full+1));
+    assert(!rpc_reply_wait_cut(EFS_MSG_XATTR,xb,full-EFS_OPID_WIRE_LEN+EFS_SESS_WIRE_LEN));assert(!rpc_reply_wait_cut(EFS_MSG_XATTR,xb,full-EFS_OPID_WIRE_LEN));}
+   else assert(rpc_reply_wait_cut(EFS_MSG_XATTR,xb,full)); /* a read */
+  }}
  struct efs_msg_create_retained cr;memset(&cr,0,sizeof cr);
  cr.probe=0;assert(rpc_reply_wait_cut(EFS_MSG_CREATE_RETAINED,&cr,sizeof cr));      /* K114: its op-id window */
  cr.probe=1;assert(rpc_reply_wait_cut(EFS_MSG_CREATE_RETAINED,&cr,sizeof cr));
  assert(!rpc_reply_wait_cut(EFS_MSG_CREATE_RETAINED,&cr,sizeof cr-1));
- /* SETATTR: only a truncate (SIZE in the mask) carrying its op-id; the same type for chmod, chown, utimens is not */
+ /* SETATTR: every mask the host executes (truncate, chmod/chown, utimens) carrying its op-id; mixed or unknown masks are INVAL there */
  struct efs_msg_inode_setattr sa;memset(&sa,0,sizeof sa);uint8_t sb[sizeof sa+EFS_OPID_WIRE_LEN];
  uint32_t masks[]={EFS_SETATTR_SIZE|EFS_SETATTR_MTIME,EFS_SETATTR_SIZE,EFS_SETATTR_MODE,EFS_SETATTR_UID,EFS_SETATTR_GID,
   EFS_SETATTR_MODE|EFS_SETATTR_UID|EFS_SETATTR_GID,EFS_SETATTR_MTIME,EFS_SETATTR_ATIME,EFS_SETATTR_MTIME|EFS_SETATTR_ATIME,0,EFS_SETATTR_SIZE|EFS_SETATTR_MODE,EFS_SETATTR_SIZE|EFS_SETATTR_ATIME,
-  EFS_SETATTR_SIZE|EFS_SETATTR_MTIME|EFS_SETATTR_ATIME};
+  EFS_SETATTR_SIZE|EFS_SETATTR_MTIME|EFS_SETATTR_ATIME,EFS_SETATTR_MODE|EFS_SETATTR_MTIME,EFS_SETATTR_UID|EFS_SETATTR_ATIME,0x100u,0x80000000u|EFS_SETATTR_MODE};
  for(unsigned i=0;i<sizeof masks/sizeof*masks;i++){
   sa.mask=masks[i];memcpy(sb,&sa,sizeof sa);
-  int want=i<2;
+  int want=i<9;
   if(rpc_reply_wait_cut(EFS_MSG_INODE_SETATTR,sb,sizeof sb)!=want){fprintf(stderr,"setattr mask %x cut=%d\n",masks[i],!want);return 1;}
   assert(!rpc_reply_wait_cut(EFS_MSG_INODE_SETATTR,sb,sizeof sa));                /* no op-id suffix: waits */
  }
@@ -93,8 +116,8 @@ int main(void){
  assert(!rpc_reply_wait_cut(EFS_MSG_INODE_APPEND,buf,sizeof(struct efs_msg_inode_append)+EFS_APPEND_OPID_LEN));
  assert(!rpc_reply_wait_cut(EFS_MSG_INODE_APPEND,buf,sizeof(struct efs_msg_inode_append)+EFS_SESS_WIRE_LEN));
  assert(!rpc_reply_wait_cut(EFS_MSG_INODE_APPEND,buf,sizeof(struct efs_msg_inode_append)));
- /* HOLD in every length: never */
- for(uint32_t n=0;n<200;n++)assert(!rpc_reply_wait_cut(EFS_MSG_INODE_HOLD,buf,n));
+ /* HOLD: only with its full op-id suffix, in no other length */
+ for(uint32_t n=0;n<200;n++)assert(rpc_reply_wait_cut(EFS_MSG_INODE_HOLD,buf,n)==(n==sizeof(struct efs_msg_inode_hold)+EFS_OPID_WIRE_LEN));
  /* REPORT: never, with or without a publication id (K122) */
  struct efs_msg_report_chunks rp;memset(&rp,0,sizeof rp);
  rp.sync=EFS_REPORT_F_SESSION;assert(!rpc_reply_wait_cut(EFS_MSG_REPORT_CHUNKS,&rp,sizeof rp));

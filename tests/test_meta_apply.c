@@ -8556,8 +8556,11 @@ static void test_mtime_capture_execute(void)
     CHECK(efs_meta_apply_activate_lanes(kv, ino, (1ull << 3) | (1ull << 9)) == EFS_OK, "lanes");
     CHECK(efs_meta_capture_mtime(kv, ino, T0 + 5, EFS_META_SET_ATIME, 1, 1, coord_fn, &cc,
                                  &plan) == EFS_ERR_INVAL, "mtime is mandatory");
+    /* K114/U4: a directory takes the same exact-image capture (UTIMENS receipt); a local root has no lanes. */
     CHECK(efs_meta_capture_mtime(kv, EFS_ROOT_INO, T0 + 5, EFS_META_SET_MTIME, 1, 0, coord_fn,
-                                 &cc, &plan) == EFS_ERR_INVAL, "directories have no barrier");
+                                 &cc, &plan) == EFS_OK && plan.count == 1, "directory: inode image only");
+    CHECK(efs_meta_capture_mtime(kv, EFS_ROOT_INO, T0 + 5, EFS_META_SET_ATIME, 1, 0, coord_fn,
+                                 &cc, &plan) == EFS_ERR_INVAL, "a directory also needs the mtime bit");
     CHECK(efs_meta_capture_mtime(kv, ino, T0 + 5, EFS_META_SET_MTIME, T0 + 4, 0, coord_fn, &cc,
                                  &plan) == EFS_OK && plan.count == 3, "inode plus two lanes");
     bad = plan;

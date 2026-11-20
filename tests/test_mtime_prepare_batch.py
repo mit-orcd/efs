@@ -5,7 +5,7 @@ host_mtime_prepare buffers the images of one regular-file utimens (session owner
 active lane) and host_mtime_decide proposes them as one TXN_BATCH entry per Raft group (a lone command goes
 unbatched) with one wait. Before, each image was its own proposal with its own wait, so the intents stood for
 N + 1 waits and the transaction cost N + 6 Raft entries. Checked here, for N = 1, 2, 8 images in one group and
-split over both groups (N = 66 is the most a file can have: owner, inode and 64 lanes):
+split over both groups (N = 67 includes owner, receipt, inode and 64 lanes):
   - the same PREPARE commands (K132: the session owner row, rewritten with its own bytes, as a GUARD_VALUE)
     are proposed as by the one-per-image reference (compared as a multiset), in one
     entry per group, with one wait per group;
@@ -55,7 +55,7 @@ if os.environ.get('EFS_MTIME_OWNER_SKIP')=='1':
  assert 'int kind = EFS_TXN_EXCL_VALUE, rc;' in mtime
  mtime=mtime.replace('int kind = EFS_TXN_EXCL_VALUE, rc;','int kind = EFS_TXN_EXCL_VALUE, rc;\n    if (host_owner_row_unchanged(image->key, image->klen, EFS_TXN_PUT, image->expected, image->expected_len, image->value, image->new_len)) return EFS_OK;',1)
 rstubs=r'''typedef uint64_t efs_ino_t;
-struct efs_opid {int x;};
+struct efs_opid_req {int x;};
 struct efs_kv {int x;};
 struct efs_meta_utimens {uint32_t mask;uint64_t mtime,atime;};
 struct efs_meta_mtime_plan {int x;};
@@ -68,7 +68,7 @@ static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint){(void)h;
 static void fill_txid(struct efs_raft_host *h,struct efs_txid *t){(void)h;t->id=19;}
 static int efs_meta_capture_mtime(struct efs_kv *kv,efs_ino_t ino,uint64_t now,uint32_t mask,uint64_t mtime,uint64_t atime,efs_txn_coord_fn coord,void *ctx,struct efs_meta_mtime_plan *out){
  (void)kv;(void)ino;(void)now;(void)mask;(void)mtime;(void)atime;(void)coord;(void)ctx;(void)out;return capture_rc;}
-static int efs_meta_execute_mtime_owned(struct efs_kv *kv,const struct efs_meta_mtime_plan *plan,const struct efs_opid *id,const struct efs_txid *t,const struct efs_meta_mtime_ops *ops,void *ctx){
+static int efs_meta_execute_mtime_identified(struct efs_kv *kv,const struct efs_meta_mtime_plan *plan,const struct efs_opid_req *id,const struct efs_txid *t,const struct efs_meta_mtime_ops *ops,void *ctx){
  (void)kv;(void)plan;(void)id;(void)t;(void)ops;(void)ctx;exec_calls++;return exec_rc;}
 '''
 code=r'''
@@ -88,6 +88,7 @@ code=r'''
 #define EFS_ERR_STALE -14
 #define EFS_ERR_OVERFLOW -22
 #define EFS_META_LANES 64
+#define EFS_OPID_VAL_MAX 512
 #define EFS_META_INO_BYTES 128
 #define EFS_TXN_PREPARE_MAX 4096
 #define EFS_TXN_VALUE_MAX 1024
@@ -188,7 +189,7 @@ static void prepare_n(struct host_mtime_ctx *c,unsigned n,int split) {
 static unsigned groups_used(unsigned n,int split){return split&&n>1?2:1;}
 int main(void) {
  struct host_mtime_ctx c;
- static const unsigned counts[]={1,2,8,66};
+ static const unsigned counts[]={1,2,8,66,67};
  for(int split=0;split<2;split++)for(unsigned k=0;k<4;k++) {
   unsigned n=counts[k],g=groups_used(n,split);
   prepare_n(&c,n,split);
@@ -271,7 +272,7 @@ int main(void) {
  host_txn_batch_drop(&c.batch);
 
  /* host_regular_mtime itself: a refused member (the executor returns STALE) is BUSY to the caller, never EIO */
- {struct efs_meta_utimens u={0,0,0};struct efs_opid id={0};int h2=-1;
+ {struct efs_meta_utimens u={0,0,0};struct efs_opid_req id={0};int h2=-1;
   exec_rc=EFS_ERR_STALE;exec_calls=0;capture_rc=read_rc=0;
   assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_ERR_BUSY&&exec_calls==1);
   exec_rc=EFS_OK;assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_OK);

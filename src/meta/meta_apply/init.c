@@ -203,11 +203,12 @@ int opid_hosted(const struct efs_opid *op)
 }
 
 static int opid_get(struct efs_kv *kv, uint32_t shard, const struct efs_opid *id,
-                    uint8_t *key, uint32_t *klen, uint8_t *val, uint32_t *vlen)
+                    int wait, uint8_t *key, uint32_t *klen, uint8_t *val, uint32_t *vlen)
 {
     int rc;
 
-    rc = efs_kv_key_opid(shard, id->client_uuid, id->session_epoch, key, klen);
+    rc = wait ? efs_kv_key_wait_window(shard, id->client_uuid, id->session_epoch, key, klen)
+              : efs_kv_key_opid(shard, id->client_uuid, id->session_epoch, key, klen);
     if (rc != EFS_OK)
         return rc;
     rc = efs_kv_get(kv, key, *klen, val, vlen);
@@ -218,9 +219,8 @@ static int opid_get(struct efs_kv *kv, uint32_t shard, const struct efs_opid *id
     return rc;
 }
 
-int efs_meta_apply_opid_probe(struct efs_kv *kv, uint32_t shard,
-                              const struct efs_opid *id,
-                              struct efs_opid_reply *out)
+static int opid_probe(struct efs_kv *kv, uint32_t shard, const struct efs_opid *id,
+                      int wait, struct efs_opid_reply *out)
 {
     uint8_t key[EFS_KV_KEY_MAX], val[EFS_OPID_VAL_MAX];
     uint32_t klen = 0, vlen = sizeof(val);
@@ -230,10 +230,24 @@ int efs_meta_apply_opid_probe(struct efs_kv *kv, uint32_t shard,
         return 0;
     rc=efs_session_accept(kv,shard,id->client_uuid,id->session_epoch);
     if(rc!=EFS_OK)return rc;
-    rc = opid_get(kv, shard, id, key, &klen, val, &vlen);
+    rc = opid_get(kv, shard, id, wait, key, &klen, val, &vlen);
     if (rc != EFS_OK)
         return rc;
     return efs_opid_probe(val, vlen, id, out);
+}
+
+int efs_meta_apply_opid_probe(struct efs_kv *kv, uint32_t shard,
+                              const struct efs_opid *id,
+                              struct efs_opid_reply *out)
+{
+    return opid_probe(kv, shard, id, 0, out);
+}
+
+int efs_meta_apply_opid_probe_wait(struct efs_kv *kv, uint32_t shard,
+                                   const struct efs_opid *id,
+                                   struct efs_opid_reply *out)
+{
+    return opid_probe(kv, shard, id, 1, out);
 }
 
 /* Fill the batch item that records `rep` for q in the window on `shard`.
@@ -251,7 +265,12 @@ int opid_item(struct efs_kv *kv, uint32_t shard,
         return 0;
     rc=efs_session_accept(kv,shard,q->id.client_uuid,q->id.session_epoch);
     if(rc!=EFS_OK)return rc;
-    rc = opid_get(kv, shard, &q->id, key, &klen, cur, &cn);
+    /* Exact-image receipt transactions freeze the window. Ordinary log
+     * folds must not overwrite that intent's captured result. */
+    rc=efs_kv_key_opid(shard,q->id.client_uuid,q->id.session_epoch,key,&klen);
+    if(rc==EFS_OK)rc=efs_txn_key_exclusive(kv,key,klen);
+    if(rc!=EFS_OK)return rc;
+    rc = opid_get(kv, shard, &q->id, 0, key, &klen, cur, &cn);
     if (rc != EFS_OK)
         return rc;
     rc = efs_opid_fold(cur, cn, q->id.client_uuid, q->id.session_epoch, q, rep,

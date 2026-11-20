@@ -235,6 +235,8 @@
  * Reply salt=1 means this phase is empty; salt=0 means one batch progressed. */
 #define EFS_MD_SESS_LEASE_EDGE_DEFERRED 16 /* staged atomic close obligation */
 #define EFS_MD_SESS_LEASE_PROBE_DEFERRED 17 /* read-only matching identity domain */
+#define EFS_MD_SESS_HOLD 20 /* full-identity legacy HOLD, exact 55-byte log record */
+#define EFS_MD_SESS_HOLD_LEN 55u
 #define EFS_MD_SESS_REGISTER_ESTABLISH 19 /* atomic admission, same Raft group only */
 #define EFS_MD_SESS_LEASE_LOCK_NEXT 14
 #define EFS_MD_SESS_LEASE_LOCK_BATCH 15
@@ -257,6 +259,11 @@
 #define EFS_MD_CMD_LOCK   12 /* matches sim SIM_CMD_LOCK; flock/fcntl */
 #define EFS_MD_LOCK_GRANT   1
 #define EFS_MD_LOCK_RELEASE 2
+#define EFS_MD_LOCK_IDENT_GRANT 3
+#define EFS_MD_LOCK_IDENT_RELEASE 4
+#define EFS_MD_LOCK_IDENT_REFUSAL 5
+#define EFS_MD_LOCK_WAIT_GRANT 6 /* conflict stays pending, full identity */
+#define EFS_MD_LOCK_WAIT_CANCEL 7 /* first terminal receipt wins */
 #define EFS_MD_CMD_SETATTR 13 /* matches sim SIM_CMD_SETATTR */
 #define EFS_MD_CMD_UTIMENS 14 /* matches sim SIM_CMD_UTIMENS */
 #define EFS_MD_CMD_TRUNCATE 15 /* D25 logical truncate, exactly 86 B (protocol

@@ -5,6 +5,11 @@
 
 /* namespace.c: UNLINK, expiry, LINK, RENAME and SETATTR.
  *
+ * SETATTR carries request in efs_meta_setattr. A client receipt and inode
+ * change are one batch; a full opid window returns BUSY without either.
+ * Probe precedes inode reads, and NOT_FOUND/STALE are recorded outcomes.
+ * Zero request is trusted internal apply only, never a client command.
+ *
  * Owns no state.
  * Locks: none of its own. Every mutation runs inside the participant's
  *   serialized Raft apply (or a coordinator-checked transaction step), and

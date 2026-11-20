@@ -28,6 +28,7 @@
 #define EFS_KV_KIND_QUERY_POLICY 35 /* root export: version:8, mask:4 */
 #define EFS_KV_KIND_CLOSE_STEP 34 /* staged replay-identified bounded close obligation */
 #define EFS_KV_KIND_CLOSE_CLEANUP 33 /* durable deferred final-close effects */
+#define EFS_KV_KIND_WAIT_WINDOW 58 /* session/epoch on the inode shard: blocking-WAIT opid window, own seq and ack space */
 #define EFS_KV_KIND_LEASE_EDGE 32 /* bounded staged session/shard lease replay */
 
 #define EFS_KV_KIND_APPEND_RECEIPT 31 /* inode/session: bounded reservation results */
@@ -113,6 +114,10 @@ int efs_kv_key_lane(uint32_t shard, efs_ino_t ino, uint64_t gen, uint8_t lane,
                     uint8_t *out, uint32_t *len);
 int efs_kv_key_opid(uint32_t shard, const uint8_t uuid[EFS_OPID_UUID_LEN],
                     uint32_t epoch, uint8_t *out, uint32_t *len);
+/* The blocking-WAIT window of one session epoch: same layout as the ordinary
+ * window under its own kind, so its sequence numbers and ack are independent. */
+int efs_kv_key_wait_window(uint32_t shard, const uint8_t uuid[EFS_OPID_UUID_LEN],
+                           uint32_t epoch, uint8_t *out, uint32_t *len);
 /* Salted MKDIR placement: root children scatter; nested children retain the
  * parent metadata group. Recorded legacy FileIDs keep their original shard. */
 uint32_t efs_kv_mkdir_shard(efs_ino_t parent, const char *name, uint64_t salt);

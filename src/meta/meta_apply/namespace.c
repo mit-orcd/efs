@@ -1008,31 +1008,56 @@ int efs_meta_apply_setattr(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
 {
     struct efs_meta_row row;
     uint8_t key[EFS_KV_KEY_MAX], val[INO_VAL];
-    uint32_t klen = 0;
-    int rc;
+    uint8_t receipt_key[EFS_KV_KEY_MAX], receipt_val[EFS_OPID_VAL_MAX];
+    struct efs_kv_item items[2];
+    struct efs_opid_reply reply = {0};
+    uint32_t klen = 0, count = 0, shard = efs_kv_inode_shard(ino);
+    int rc, identified;
 
     if (!kv || !sa || ino == 0)
         return EFS_ERR_INVAL;
     if (sa->mask & ~(EFS_META_SET_MODE | EFS_META_SET_UID | EFS_META_SET_GID))
         return EFS_ERR_INVAL;
+    identified = sa->request.id.seq != 0;
+    if (identified) {
+        if (!efs_opid_req_valid(&sa->request) || !sa->request.id.session_epoch ||
+            sa->request.ack >= sa->request.id.seq)
+            return EFS_ERR_INVAL;
+        /* This precedes inode reads and generation checks: a delayed copy
+         * cannot undo a later chmod/chown or turn its old result into STALE. */
+        rc = efs_meta_apply_opid_probe(kv, shard, &sa->request.id, &reply);
+        if (rc < 0) return rc;
+        if (rc) return reply.rc;
+    }
     rc = efs_meta_apply_get_inode(kv, ino, &row);
-    if (rc != EFS_OK)
-        return rc;
-    if (sa->expect_gen != 0 && sa->expect_gen != row.generation)
-        return EFS_ERR_STALE;
-    if (sa->mask & EFS_META_SET_MODE)
-        row.mode = (row.mode & ~07777u) | (sa->mode & 07777u);
-    if (sa->mask & EFS_META_SET_UID)
-        row.uid = sa->uid;
-    if (sa->mask & EFS_META_SET_GID)
-        row.gid = sa->gid;
-    /* A metadata change stamps ctime and leaves mtime alone. MAX-clamped, so
-     * a backwards CLOCK_REALTIME cannot walk ctime back, and so re-applying
-     * the same committed entry is a no-op. */
-    row.base_ctime = max_u64(row.base_ctime, now);
-    rc = efs_kv_key_inode(efs_kv_inode_shard(ino), ino, key, &klen);
-    if (rc != EFS_OK)
-        return rc;
-    pack_inode(val, &row);
-    return meta_write_put(kv, key, klen, val, INO_VAL);
+    if (rc == EFS_OK && sa->expect_gen && sa->expect_gen != row.generation)
+        rc = EFS_ERR_STALE;
+    if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE)
+        return rc; /* storage/intent failure is retryable, never receipted */
+    reply.rc = rc;
+    reply.ino = ino;
+    if (rc == EFS_OK) {
+        if (sa->mask & EFS_META_SET_MODE)
+            row.mode = (row.mode & ~07777u) | (sa->mode & 07777u);
+        if (sa->mask & EFS_META_SET_UID) row.uid = sa->uid;
+        if (sa->mask & EFS_META_SET_GID) row.gid = sa->gid;
+        row.base_ctime = max_u64(row.base_ctime, now);
+        rc = efs_kv_key_inode(shard, ino, key, &klen);
+        if (rc != EFS_OK) return rc;
+        pack_inode(val, &row);
+        items[count++] = (struct efs_kv_item){.op=EFS_KV_PUT, .key=key,
+            .klen=klen, .val=val, .vlen=INO_VAL};
+    }
+    if (identified) {
+        rc = opid_item(kv, shard, &sa->request, &reply,
+                       receipt_key, receipt_val, &items[count]);
+        if (rc < 0) return rc;
+        /* Unlike unprotected internal work, client effects must never pass
+         * a full receipt window. The old opcode/length is refused by decode. */
+        if (!rc) return EFS_ERR_BUSY;
+        count++;
+    }
+    if (!count) return reply.rc;
+    rc = meta_write_batch(kv, items, count);
+    return rc == EFS_OK ? reply.rc : rc;
 }

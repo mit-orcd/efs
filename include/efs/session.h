@@ -192,6 +192,11 @@ int efs_lease_open(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                    const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch);
 int efs_lease_close(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                     const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch);
+/* Identified HOLD: preserve legacy/guarded adoption rules. Atomic receipt,
+ * lease effect and close obligation; a full window makes no change. */
+int efs_lease_hold_apply(struct efs_kv *, efs_ino_t, uint64_t generation,
+                         unsigned open, const struct efs_opid_req *);
+
 /* 1 = at least one lease, 0 = none, negative = error. */
 int efs_lease_any(struct efs_kv *kv, efs_ino_t ino, uint64_t gen);
 int efs_lease_drop_session(struct efs_kv *kv, uint32_t shard,

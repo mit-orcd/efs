@@ -5,6 +5,7 @@
 #include "rows.h"
 #include "lookup.h"
 #include "append.h"
+#include "init.h"
 
 /* Reads a lane's sequence number. Absent is seq 0, which is a real value:
  * a lane with no record has nothing to contribute and nothing to change. */
@@ -352,7 +353,10 @@ int efs_meta_apply_utimens(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
     uint8_t v_ino[INO_VAL];
     uint8_t k_ln[EFS_META_LANES][EFS_KV_KEY_MAX];
     uint8_t v_ln[EFS_META_LANES][LANE_VAL];
-    struct efs_kv_item it[EFS_META_LANES + 1];
+    struct efs_kv_item it[EFS_META_LANES + 2];
+    uint8_t receipt_key[EFS_KV_KEY_MAX],receipt_value[EFS_OPID_VAL_MAX];
+    struct efs_opid_reply receipt={0};
+    int identified=u && u->request.id.seq!=0,lost=0;
     uint32_t ki = 0, n = 0;
     uint64_t bits;
     int rc;
@@ -362,8 +366,19 @@ int efs_meta_apply_utimens(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
     if (u->mask == 0 ||
         (u->mask & ~(EFS_META_SET_MTIME | EFS_META_SET_ATIME)) != 0)
         return EFS_ERR_INVAL;
-    if ((u->mask & EFS_META_SET_MTIME) && u->mtime_gen == 0)
+    if(identified) {
+        if(u->lane_bits || !efs_opid_req_valid(&u->request) || !u->request.id.session_epoch ||
+           u->request.ack>=u->request.id.seq)return EFS_ERR_INVAL;
+        rc=efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(ino),&u->request.id,&receipt);
+        if(rc<0)return rc;
+        if(rc)return receipt.rc;
+    } else if ((u->mask & EFS_META_SET_MTIME) && u->mtime_gen == 0)
         return EFS_ERR_INVAL;
+    if(u->refusal) {
+        if(!identified || (u->refusal!=EFS_ERR_INVAL && u->refusal!=EFS_ERR_NOT_FOUND))
+            return EFS_ERR_INVAL;
+        rc=u->refusal;goto record;
+    }
     /* A lane_bits entry is the other group's lanes only: with the group
      * known it never reads the inode row (whether this KV holds it depends on
      * how far the other group's apply has come), without it the old
@@ -386,19 +401,26 @@ int efs_meta_apply_utimens(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
             return EFS_OK;
         return meta_write_batch(kv, it, n);
     }
-    if (rc != EFS_OK)
-        return rc;
+    if(rc==EFS_ERR_NOT_FOUND && identified)goto record;
+    if (rc != EFS_OK)return rc;
     if (u->expect_gen != 0 && u->expect_gen != row.generation)
-        return EFS_ERR_STALE;
-    if ((u->mask & EFS_META_SET_MTIME) && u->mtime_gen < row.mtime_gen)
-        return EFS_ERR_STALE;
+        return EFS_ERR_STALE; /* another inode: never an answer, identified or not */
+    if ((u->mask & EFS_META_SET_MTIME) && u->mtime_gen < row.mtime_gen) {
+        /* A newer stamp of this inode already landed: POSIX keeps it (W45),
+         * so an identified caller is answered OK. An ATIME that came with it
+         * is still applied; only the older MTIME is dropped. */
+        if(!identified)return EFS_ERR_STALE;
+        if(!(u->mask&EFS_META_SET_ATIME)){rc=EFS_OK;goto record;}
+        lost=1;
+    }
+    if(!lost && (u->mask&EFS_META_SET_MTIME) && !u->mtime_gen){rc=EFS_ERR_INVAL;goto record;}
     if (u->mask & EFS_META_SET_ATIME)
         row.base_atime = u->atime;
-    if (u->mask & EFS_META_SET_MTIME)
+    if (!lost && (u->mask & EFS_META_SET_MTIME))
         row.base_mtime = u->mtime;
     /* ctime always moves (POSIX), MAX-clamped like every implicit stamp. */
     row.base_ctime = max_u64(row.base_ctime, now);
-    if (u->mask & EFS_META_SET_MTIME)
+    if (!lost && (u->mask & EFS_META_SET_MTIME))
         row.mtime_gen = u->mtime_gen;
     pack_inode(v_ino, &row);
     rc = efs_kv_key_inode(efs_kv_inode_shard(ino), ino, k_ino, &ki);
@@ -411,7 +433,7 @@ int efs_meta_apply_utimens(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
     it[n].val = v_ino;
     it[n].vlen = INO_VAL;
     n++;
-    if (u->mask & EFS_META_SET_MTIME) {
+    if (!lost && (u->mask & EFS_META_SET_MTIME)) {
         bits = S_ISDIR(row.mode) && row.layout != EFS_META_LAYOUT_LOCAL
                    ? row.used_shards
                    : row.active_lanes;
@@ -421,5 +443,17 @@ int efs_meta_apply_utimens(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
         if (rc != EFS_OK)
             return rc;
     }
-    return meta_write_batch(kv, it, n);
+    rc=EFS_OK;
+record:
+    receipt.rc=rc;receipt.ino=ino;
+    if(identified) {
+        rc=opid_item(kv,efs_kv_inode_shard(ino),&u->request,&receipt,
+                     receipt_key,receipt_value,&it[n]);
+        if(rc<0)return rc;
+        if(!rc)return EFS_ERR_BUSY;
+        n++;
+    }
+    if(!n)return receipt.rc;
+    rc=meta_write_batch(kv,it,n);
+    return rc==EFS_OK?receipt.rc:rc;
 }

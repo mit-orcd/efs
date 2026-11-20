@@ -58,6 +58,7 @@ int efs_client_rpc_past_deadline(void)
 {
     return t_deadline && stats_now_ms() >= t_deadline;
 }
+void efs_client_opid_notify(void) {}
 /* open.c's admission wait: never with the watched inode's stripe held. */
 void efs_client_opid_wait(unsigned max_ms)
 {
@@ -69,6 +70,24 @@ void efs_client_opid_wait(unsigned max_ms)
     }
     usleep(max_ms * 1000u);
 }
+
+/* These lease-interface cases create no advisory-lock owner. Keep the new
+ * owner dependency explicit and fail if a lease test unexpectedly invokes it;
+ * the actual WAIT owner/wire/close bodies are exercised by the U4 controls. */
+int efs_client_wait_begin(struct efs_client_wait_request *r,efs_export_id_t ex,
+    efs_ino_t ino,uint64_t gen,uint32_t op,uint64_t who,uint64_t a,uint64_t b)
+{(void)r;(void)ex;(void)ino;(void)gen;(void)op;(void)who;(void)a;(void)b;assert(0);return EFS_ERR_INVAL;}
+int efs_client_wait_resume(struct efs_client_wait_request*r,efs_client_wait_submit_fn f,void*c)
+{(void)r;(void)f;(void)c;assert(0);return EFS_ERR_INVAL;}
+int efs_client_wait_cancel(struct efs_client_wait_request*r,efs_client_wait_submit_fn f,void*c)
+{(void)r;(void)f;(void)c;assert(0);return EFS_ERR_INVAL;}
+int efs_client_wait_reset(struct efs_client_wait_request*r)
+{(void)r;assert(0);return EFS_ERR_INVAL;}
+int efs_client_wait_submit_rpc(void*c,const struct efs_client_wait_request*r,int cancel,int*known)
+{(void)c;(void)r;(void)cancel;(void)known;assert(0);return EFS_ERR_INVAL;}
+int efs_client_rpc_flock_range(efs_export_id_t ex,efs_ino_t ino,uint32_t op,
+    uint64_t owner,uint64_t a,uint64_t b,struct efs_msg_inode_reply*out)
+{(void)ex;(void)ino;(void)op;(void)owner;(void)a;(void)b;(void)out;assert(0);return EFS_ERR_INVAL;}
 
 int efs_client_lease_begin(struct efs_client_lease_request *r, efs_ino_t ino,
                            uint64_t gen, unsigned flags, uint64_t token)

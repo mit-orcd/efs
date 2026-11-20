@@ -112,6 +112,12 @@ struct efs_client {
      * ACKs; only explicit ticket retirement may advance its server floor. */
     uint64_t put_next; /* opid_mu; zero initializes fresh mount stream */
     uint64_t opid_inflight[EFS_OPID_INFLIGHT]; /* 0 = free slot */
+    /* Blocking WAITs: their own seq space, in-flight set and ack (the server
+     * keeps a separate window for them), so a parked WAIT pins nothing else.
+     * Slot numbers EFS_OPID_INFLIGHT.. address this set. Guarded by opid_mu. */
+    uint64_t opid_changes; /* bumped under opid_mu when an identity ends or a lock-wait slot frees */
+    uint64_t wait_next; /* 0 = unseeded */
+    uint64_t wait_inflight[EFS_OPID_INFLIGHT];
     /* Successful append session registration, per immutable mount identity.
      * Protected by opid_mu; permission is still checked by the server. */
     uint8_t append_session_uuid[EFS_OPID_UUID_LEN];
@@ -314,6 +320,25 @@ struct efs_client_lease_request {
     unsigned flags;
     int slot, active, admitted, attempted, complete, result, revoked;
 };
+/* Retained WAIT ownership primitive. Caller serializes and owns the object
+ * across unknown outcomes; a transport callback must prove an exact terminal
+ * receipt or completed revocation before setting known=1. */
+struct efs_client_wait_request {
+    struct efs_opid_req q;
+    efs_export_id_t export_id;
+    efs_ino_t ino;
+    uint64_t generation,owner,start,end;
+    uint32_t op;
+    int slot,active,attempted,cancel_requested,complete,result;
+};
+typedef int (*efs_client_wait_submit_fn)(void *,const struct efs_client_wait_request *,
+                                        int cancel,int *known);
+int efs_client_wait_begin(struct efs_client_wait_request *,efs_export_id_t,
+                           efs_ino_t,uint64_t,uint32_t,uint64_t,uint64_t,uint64_t);
+int efs_client_wait_resume(struct efs_client_wait_request *,efs_client_wait_submit_fn,void *);
+int efs_client_wait_cancel(struct efs_client_wait_request *,efs_client_wait_submit_fn,void *);
+int efs_client_wait_reset(struct efs_client_wait_request *);
+int efs_client_wait_submit_rpc(void *,const struct efs_client_wait_request *,int,int *);
 /* Retained namespace identity and immutable pending-CREATE body. Discovery
  * and result probes do not admit sessions or mutate namespace state. */
 struct efs_client_create_request {
@@ -324,6 +349,9 @@ struct efs_client_create_request {
 };
 /* Wait until an identity ends or max_ms passes (admission retry pacing). */
 void efs_client_opid_wait(unsigned max_ms);
+uint64_t efs_client_opid_sig(void);
+void efs_client_opid_notify(void);
+void efs_client_opid_wait_changed(uint64_t sig,unsigned max_ms);
 int efs_client_create_begin(struct efs_client_create_request *,efs_ino_t,
                              const char *,uint32_t,uid_t,gid_t);
 int efs_client_create_resume(struct efs_client_create_request *,int probe_only);

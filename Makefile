@@ -435,6 +435,18 @@ test-wb-runtime:
 	python3 tests/test_metadata_retry_budget.py
 	python3 tests/test_inode_writer_view_budget.py
 	python3 tests/test_readdir_reply_boundary.py
+	python3 tests/test_u4_readdir_retry.py
+	python3 tests/test_u4_setattr_receipt.py
+	python3 tests/test_u4_xattr_receipt.py
+	python3 tests/test_u4_hold_receipt.py
+	python3 tests/test_u4_wait_owner.py
+	python3 tests/test_u4_wait_wire.py
+	python3 tests/test_u4_wait_join.py
+	python3 tests/test_u4_wait_close.py
+	python3 tests/test_u4_wait_queue.py
+	python3 tests/test_u4_wait_terminal.py
+	python3 tests/test_u4_flock_receipt.py
+	python3 tests/test_u4_utimens_receipt.py
 	python3 tests/test_report_frame_boundary.py
 	python3 tests/test_pub_units.py
 	python3 tests/test_report_forward.py
@@ -1397,6 +1409,10 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k114_false_cut.py truncate
 	python3 tests/test_k114_false_cut.py append
 	python3 tests/test_k114_false_cut.py create
+	python3 tests/test_k114_false_cut.py chmod
+	python3 tests/test_k114_false_cut.py utimens
+	python3 tests/test_k114_false_cut.py xattr
+	python3 tests/test_k114_false_cut.py flock
 	python3 tests/test_k122_late_report.py
 	python3 tests/test_k122_late_report.py two
 	python3 tests/test_k122_late_report.py delta
