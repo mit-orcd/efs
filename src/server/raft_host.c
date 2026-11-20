@@ -23694,12 +23694,14 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     uint8_t k_nino[EFS_KV_KEY_MAX], k_ndseq[EFS_KV_KEY_MAX];
     uint8_t k_dpar[EFS_KV_KEY_MAX], k_ddseq[EFS_KV_KEY_MAX];
     uint8_t v_dent[EFS_META_DENT_BYTES];
+    uint8_t dst_before[EFS_META_DENT_BYTES], dloc_before[EFS_META_DENT_BYTES];
+    uint32_t dst_bytes = sizeof(dst_before), dloc_bytes = sizeof(dloc_before);
     uint8_t v_pver[8];
     uint8_t k_reap[EFS_KV_KEY_MAX], v_reap[EFS_META_REAP_VAL];
     uint32_t kd = 0, ki = 0, kp = 0, kq = 0, kpv = 0;
     uint32_t kn = 0, knd = 0, krl = 0, kdp = 0, kdsq = 0;
     uint32_t ssh, dsh, ish, psh, dpsh, coord, nsh = 0, ash = 0;
-    uint64_t dver = 0, ever = 0;
+    uint64_t ever = 0;
     uint64_t nver = 0, gver2 = 0, rver = 0;
     uint64_t now;
     int hint = -1;
@@ -23711,10 +23713,15 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     struct efs_meta_dentry_drop drop;
     uint8_t k_dloc[EFS_KV_KEY_MAX];
     uint32_t kdl = 0;
-    uint64_t dloc_ver = 0;
     int dest_del_loc = 0;
     efs_ino_t vic_ino = 0;
     uint64_t vic_gen = 0;
+    struct host_ug ug;
+#if EFS_FAULTS
+    int guard_attempt_started = 0;
+#endif
+
+    memset(&ug, 0, sizeof(ug));
 
     g_victim_moved = 0;
     memset(out, 0, sizeof(*out));
@@ -23832,6 +23839,25 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
      * or the empty-dir checks for a dir dest). A dest dentry naming the
      * same (ino,gen) as the source is a hardlink self-rename: no dest
      * handling, the txn just moves the name (old-monolith behaviour). */
+    /* Capture exact physical destination images BEFORE logical lookup.
+     * Single-entry namespace applies need not bump the version sidecar.
+     * During a split the local fallback must also remain the captured
+     * image, even if the logical target was absent. PREPARE checks these
+     * same bytes; no fresh namespace read may authorize a late copy. */
+    if (rc == EFS_OK)
+        rc = efs_kv_key_dentry(dsh, new_parent, new_name, k_dst, &kd);
+    if (rc == EFS_OK) {
+        rc = efs_txn_read(h->kv, k_dst, kd, host_txn_coord, h, dst_before, &dst_bytes);
+        if (rc == EFS_ERR_NOT_FOUND) { dst_bytes = EFS_TXN_ABSENT; rc = EFS_OK; }
+    }
+    if (rc == EFS_OK && (same ? prow.layout : dprow.layout) == EFS_META_LAYOUT_SPLITTING) {
+        rc = efs_kv_key_dentry(dpsh, new_parent, new_name, k_dloc, &kdl);
+        if (rc == EFS_OK && !(kdl == kd && memcmp(k_dloc, k_dst, kdl) == 0)) {
+            dest_del_loc = 1;
+            rc = efs_txn_read(h->kv, k_dloc, kdl, host_txn_coord, h, dloc_before, &dloc_bytes);
+            if (rc == EFS_ERR_NOT_FOUND) { dloc_bytes = EFS_TXN_ABSENT; rc = EFS_OK; }
+        }
+    }
     if (rc == EFS_OK) {
         int xrc = efs_meta_apply_lookup_tx(h->kv, new_parent, new_name, host_txn_coord, h, &ndent);
         if (xrc == EFS_OK) {
@@ -23932,10 +23958,21 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                         out, need, 2);
         return;
     }
+    /* Capture the replacement's content before checking the caller's tuple.
+     * The decision compares this same capture, not a fresh PREPARE read.
+     * Only a last-link regular victim is destructive; other destination
+     * kinds retain their namespace/version guards. */
+    if (rc == EFS_OK && xist)
+        rc = host_ug_capture(h, &ug, &nrow, &hint,
+                             (uint8_t)((1u << efs_raft_shard_group(psh)) |
+                                       (1u << efs_raft_shard_group(dpsh)) |
+                                       (1u << efs_raft_shard_group(ssh)) |
+                                       (1u << efs_raft_shard_group(dsh)) |
+                                       (1u << efs_raft_shard_group(ish))));
     /* K126: what the caller observed at the destination name (nothing, a
      * file, or a directory) must still be there. */
     if (rc == EFS_OK)
-        rc = host_victim_check(h, v, vic_ino, vic_gen, xist ? &nrow : NULL, &hint,
+        rc = host_victim_check(h, v, vic_ino, xist ? nrow.generation : vic_gen, xist ? &nrow : NULL, &hint,
                                (uint8_t)((1u << efs_raft_shard_group(psh)) |
                                          (1u << efs_raft_shard_group(dpsh)) |
                                          (1u << efs_raft_shard_group(ssh)) |
@@ -24176,8 +24213,6 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     if (rc == EFS_OK)
         rc = efs_meta_capture_dentry_drop(h->kv, &prow, old_parent, old_name, &dent, &drop);
     if (rc == EFS_OK)
-        rc = efs_kv_key_dentry(dsh, new_parent, new_name, k_dst, &kd);
-    if (rc == EFS_OK)
         rc = efs_kv_key_inode(ish, row.ino, k_ino, &ki);
     if (rc == EFS_OK && touch_src)
         rc = efs_kv_key_inode(psh, old_parent, k_par, &kp);
@@ -24198,25 +24233,21 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         if (rc == EFS_OK)
             wr64be(v_pver, row.parent_version);
     }
-    if (rc == EFS_OK && xist) {
-        uint8_t dl = same ? prow.layout : dprow.layout;
-        if (dl == EFS_META_LAYOUT_SPLITTING) {
-            rc = efs_kv_key_dentry(dpsh, new_parent, new_name, k_dloc, &kdl);
-            if (rc == EFS_OK &&
-                !(kdl == kd && memcmp(k_dloc, k_dst, kdl) == 0)) {
-                dest_del_loc = 1;
-                rc = efs_txn_ver_get(h->kv, k_dloc, kdl, &dloc_ver);
-            }
-        }
-    }
-    if (rc == EFS_OK)
-        rc = efs_txn_ver_get(h->kv, k_dst, kd, &dver);
     if (rc == EFS_OK && xist && !xput)
         rc = efs_txn_ver_get(h->kv, k_nino, kn, &nver);
     if (rc == EFS_OK && xist && xdir && !hashed_xdir)
         rc = efs_txn_dseq_observe(h->kv, k_ndseq, knd, &gver2);
     if (rc == EFS_OK && xist && !xdir && !xput)
         rc = efs_txn_ver_get(h->kv, k_reap, krl, &rver);
+#if EFS_FAULTS
+    if (rc == EFS_OK) {
+        /* Namespace images and content capture precede this hold. No
+         * PREPARE may capture newer destination bytes after it. */
+        guard_attempt_started = 1;
+        efs_telemetry_log(0, "raft-host: rename guard attempt begin\n");
+        host_fault_hold_file("EFS_FAULT_RENAME_HOLD_CAPTURED_FILE");
+    }
+#endif
     if (rc == EFS_OK) {
         if (rc == EFS_OK && drop.del_loc)
             rc = host_parts_add(&parts, drop.psh);
@@ -24224,7 +24255,14 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             rc = host_parts_add(&parts, drop.hsh);
         if (rc == EFS_OK && dest_del_loc)
             rc = host_parts_add(&parts, dpsh);
-        fill_txid(h, &t);
+        if (rc == EFS_OK && ug.on) {
+            rc = host_ug_txid(h, &ug, &parts);
+            if (rc == EFS_OK)
+                t = ug.txid;
+        } else if (rc == EFS_OK)
+            fill_txid(h, &t);
+        if (rc != EFS_OK)
+            goto rename_done; /* no PREPARE or valid txid yet */
         for (i = 0; i < parts.n && rc == EFS_OK; i++) {
             uint32_t sh = parts.shard[i];
             if(rc==EFS_OK && expiry_anchor && sh==ish)
@@ -24237,13 +24275,13 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                      expiry_move.value,EFS_EXPIRY_RECORD_BYTES,&hint);
             if(rc==EFS_OK)rc = host_dent_drop_prep(h, sh, &drop, &t, &parts, &hint);
             if (rc == EFS_OK && dest_del_loc && sh == dpsh)
-                rc = host_prep(h, dpsh, EFS_TXN_EXCL, &t, &parts, k_dloc, kdl,
-                               dloc_ver, EFS_TXN_DEL, NULL, 0, &hint);
+                rc = host_prep_value(h, dpsh, &t, &parts, k_dloc, kdl,
+                                     dloc_before, dloc_bytes, EFS_TXN_DEL, NULL, 0, &hint);
             if (rc == EFS_OK && sh == ssh) {
                 if (dsh == ssh)
-                    rc = host_prep(h, ssh, EFS_TXN_EXCL, &t, &parts, k_dst, kd,
-                                   dver, EFS_TXN_PUT, v_dent, sizeof(v_dent),
-                                   &hint);
+                    rc = host_prep_value(h, ssh, &t, &parts, k_dst, kd,
+                                         dst_before, dst_bytes, EFS_TXN_PUT,
+                                         v_dent, sizeof(v_dent), &hint);
                 if (rc == EFS_OK)
                     rc = host_prep_dseq_bump(h, ssh, &t, &parts, k_dseq, kq,
                                              NULL, &hint);
@@ -24262,9 +24300,9 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                                         NULL, &hint);
             }
             if (rc == EFS_OK && sh == dsh && dsh != ssh) {
-                rc = host_prep(h, dsh, EFS_TXN_EXCL, &t, &parts, k_dst, kd,
-                               dver, EFS_TXN_PUT, v_dent, sizeof(v_dent),
-                               &hint);
+                rc = host_prep_value(h, dsh, &t, &parts, k_dst, kd,
+                                     dst_before, dst_bytes, EFS_TXN_PUT,
+                                     v_dent, sizeof(v_dent), &hint);
                 if (rc == EFS_OK && two_dseq)
                     rc = host_prep_dseq_bump(h, dsh, &t, &parts, k_ddseq, kdsq,
                                              NULL, &hint);
@@ -24323,13 +24361,27 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             rc = host_prep(h, xdseq[i].shard, EFS_TXN_GUARD, &t, &parts,
                            xdseq[i].key, xdseq[i].klen, xdseq[i].ver, 0, NULL, 0,
                            &hint);
+        if (rc == EFS_OK && ug.on && ug.plan->npins)
+            rc = host_ug_pin(h, &ug, &hint);
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
             coord = efs_txn_coordinator(&t, &parts);
-            rc = host_txn_commit(h, &t, &parts, coord, &hint);
+            if (ug.on) {
+                uint8_t gd[9 + EFS_META_PIN_WIRE_MAX];
+                uint32_t gn = 0;
+
+                rc = host_ug_pack(&ug, EFS_MD_CMD_DECIDE_GUARD, gd, sizeof(gd), &gn);
+                if (rc == EFS_OK)
+                    rc = host_txn_commit_ex(h, &t, &parts, coord, &hint, gd, gn);
+                else
+                    (void)host_drop_parts(h, &t, &parts, &hint);
+            } else
+                rc = host_txn_commit(h, &t, &parts, coord, &hint);
         }
     }
+rename_done:
+    host_ug_free(&ug);
     /* Only a commit that returned OK may be answered OK when the row is
      * gone. A NOT_FOUND from the commit itself is the loser of
      * peer_rename_same_src_two_dst (source already moved); turning that
@@ -24347,6 +24399,10 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             rc = EFS_OK;
         }
     }
+#if EFS_FAULTS
+    if (guard_attempt_started)
+        efs_telemetry_log(0, "raft-host: rename guard attempt done\n");
+#endif
     set_inode_rc(out, rc, hint);
     if (rc == EFS_OK) {
         stat_to_inode(&st, &out->inode);
