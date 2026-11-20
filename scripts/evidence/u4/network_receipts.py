@@ -44,6 +44,8 @@ try:
    record['restart_stop_exits'][i]=stopped.returncode;assert stopped.returncode==(-signal.SIGKILL if abrupt else 0),('replica stop',i,stopped.returncode)
   for i in (1,2,3):c.start(i,join=None if i==1 else 1)
   c.wait_voters((1,2,3),lambda i,v:v=={0:(1,7),2:(1,7)})
+  if abrupt:
+   for i in (1,2,3):c.wait_log(i,r'recovery: verified',timeout=60) # an unclean store must finish recovery before the final stop is clean
   stdout,_=child.communicate(input=b'CONTINUE\n',timeout=30)
   with (out/'driver.stdout').open('ab') as log:log.write(stdout)
   record['run_exit']=child.returncode;assert not child.returncode,(out/'driver.stderr').read_text()[-3000:]
