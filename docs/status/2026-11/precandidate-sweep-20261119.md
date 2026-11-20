@@ -2,7 +2,7 @@
 
 **Purpose:** find which of the 96 VERIFY and FIXED rows of section K would fail on today's devel, so the candidate is not frozen onto a known failure. **This sweep verifies nothing**: the tree is not a frozen candidate, no row changes status, and a PASS here is not an acceptance. Linked items: [K register](../alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope), [Stage 1 acceptance matrix](../stage1-acceptance-matrix-20261030.md).
 
-**Verdict:** FAIL (three findings, one pending run; see "Findings" and "Counts").
+**Verdict:** FAIL (three findings F1 to F3 and one load flake F4; see "Findings" and "Counts").
 
 ## Tested source and environment
 
@@ -27,7 +27,7 @@ Each run is once, from the tree root, with `EFS_FUSE_PREFIX` set (and `TMPDIR` a
 | P2f | fstor007 | the same, `--gates identity,e1-manifest`, `TMPDIR=<work>/tmp` | e1-manifest PASS, identity NOTRUN (no git identity) | about 30 | 1.4 |
 | P3 | fstor007 | `bash tests/sanitizer_check.sh asan` | PASS, 82 run, 0 failed | 593 | 10.3 |
 | P4 | fstor007 | `bash tests/sanitizer_check.sh tsan` | PASS, 68 run, 0 failed | 836 | 2.2 |
-| P5 | node9900 | `python3 scripts/decoder_check.py --jobs 8` (`make decoder-check` runs it with `--jobs 2`) | running when this page was written (started 22:33Z); final result in the report | - | 3.6 |
+| P5 | node9900 | `python3 scripts/decoder_check.py --jobs 8` (`make decoder-check` runs it with `--jobs 2`) | PASS, 26 of 26 targets rc 0 (gcc, no clang on the hosts); evidence in `~/efs-artifacts/decoder-check/run-vpduyd6r` | 7,240 | 3.6 |
 | P6, P6b, P6c, P6d | fstor007 | `bash scripts/evidence/k05/k05_session_fence_gate.sh . /tmp/efs-psw-k05 19500` (P6c with `TMPDIR` unset, P6d with `K05_POSIX_JOBS=1`) | FAIL x4 (F2) | 67, 66, 66, 85 | 2.4, 1.1, 1.6, 1.7 |
 | P7 | fstor007 | `python3 tests/live/e2_peer_stop_loop.py --runs 10 --port-base 19450` | PASS 10/10, longest revoke 6.3 s | 122 | 2.6 |
 | P8 | fstor007 | `python3 scripts/evidence/task-he/k133_run.py 900 60` | PASS: 124,649 acknowledged rewrites, 0 errors, store 11 MiB per member at the end, peak 92 MiB | 909 | 5.3 |
@@ -53,7 +53,7 @@ None is fixed here; the coordinator opens rows.
 
 ## Counts
 
-**Rows: 96 (VERIFY and FIXED). LOOPBACK 51: PASS 47, PASS\* 1, FAIL 2, PENDING 1. REAL 45** (NOTRUN, with a loopback proxy where one exists). Failing LOOPBACK rows: K5 (F2), K105 (F3). PASS\*: K11 (F1). Findings F1 to F4 and observations O1, O2 are listed above.
+**Rows: 96 (VERIFY and FIXED). LOOPBACK 51: PASS 48, PASS\* 1, FAIL 2. REAL 45** (NOTRUN, with a loopback proxy where one exists). Failing LOOPBACK rows: K5 (F2), K105 (F3). PASS\*: K11 (F1). Findings F1 to F4 and observations O1, O2 are listed above.
 
 Result values: PASS = the named runs passed once; PASS\* = passes only with the F1 workaround; FAIL = failed in every run (see Findings); NOTRUN = REAL, needs distinct hosts, RDMA, orcd-mini or the frozen candidate; PENDING = still running when the page was written.
 
@@ -64,7 +64,7 @@ LOOPBACK means the owed gate, or the named test or driver that stands for it, ru
 | Row | State | Owed (quoted) | Class | Command / loopback proxy | Result |
 | --- | --- | --- | --- | --- | --- |
 | [K1](../k/K001.md) | VERIFY | "Retained orcd-mini `stop.sh` and blocked-handler qualification (coordinator); nuc stop evidence is summary-only." | REAL: orcd-mini `stop.sh` (devops patch k01b) | proxy on loopback: P1b stuck-worker/blocked-stderr tests PASS | NOTRUN |
-| [K2](../k/K002.md) | VERIFY | "`c5-protocol-live` tag refusals in every cell and decision BT-1; F5 ran 26/26 on the candidate with gcc only (fstor007 has no clang)." | LOOPBACK | P5 `python3 scripts/decoder_check.py --jobs 8`; P2 `c5-protocol-live` PASS | PENDING |
+| [K2](../k/K002.md) | VERIFY | "`c5-protocol-live` tag refusals in every cell and decision BT-1; F5 ran 26/26 on the candidate with gcc only (fstor007 has no clang)." | LOOPBACK | P5 `python3 scripts/decoder_check.py --jobs 8`; P2 `c5-protocol-live` PASS | PASS |
 | [K4](../k/K004.md) | VERIFY | "`c5-protocol-live` `wire` refusals (undeclared, older, bad-magic) on every member of every cell." | LOOPBACK | P1b (`tests/test_declaration_gate_handler.py`, `./tests/test_declaration_gate`); P2 `c5-protocol-live` | PASS |
 | [K5](../k/K005.md) | VERIFY | "Partitioned-client and leader-change barrier gates (W72, not run in batch D); fresh raw fence qualification (H14 2/2 PASS on TCP and RDMA Nov 10, RDMA transport not in kept logs)." | LOOPBACK | P6 `bash scripts/evidence/k05/k05_session_fence_gate.sh . /tmp/efs-psw-k05 19500` (4 runs, 4 FAIL); P2 `c5-protocol-live` PASS (finding F2) | FAIL |
 | [K6](../k/K006.md) | VERIFY | "Distinct-host and RDMA decoder qualification; H3 not run on RDMA." | REAL: distinct hosts, RDMA | proxy on loopback: P1b `test_w130_dir_fault.py` PASS | NOTRUN |
