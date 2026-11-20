@@ -40,6 +40,20 @@ void efs_opid_req_unpack(struct efs_opid_req *q, const uint8_t in[EFS_OPID_WIRE_
 /* 1 when q names a real identity (non-zero uuid, seq != 0). */
 int efs_opid_req_valid(const struct efs_opid_req *q);
 
+/* Blocking WAITs have their own sequence space, window and ack: a parked WAIT
+ * must never pin the window of ordinary requests. Its identity carries the
+ * session uuid with the top bit of the last byte set; mount uuids never have
+ * it (the client clears it when it seeds the uuid). */
+#define EFS_OPID_WAIT_UUID_BIT 0x80
+static inline int efs_opid_is_wait(const uint8_t u[EFS_OPID_UUID_LEN])
+{ return (u[EFS_OPID_UUID_LEN - 1] & EFS_OPID_WAIT_UUID_BIT) != 0; }
+static inline void efs_opid_wait_uuid(uint8_t out[EFS_OPID_UUID_LEN], const uint8_t in[EFS_OPID_UUID_LEN])
+{ for (unsigned i = 0; i < EFS_OPID_UUID_LEN; i++) out[i] = in[i];
+  out[EFS_OPID_UUID_LEN - 1] |= EFS_OPID_WAIT_UUID_BIT; }
+static inline void efs_opid_session_uuid(uint8_t out[EFS_OPID_UUID_LEN], const uint8_t in[EFS_OPID_UUID_LEN])
+{ for (unsigned i = 0; i < EFS_OPID_UUID_LEN; i++) out[i] = in[i];
+  out[EFS_OPID_UUID_LEN - 1] &= (uint8_t)~EFS_OPID_WAIT_UUID_BIT; }
+
 struct efs_opid_reply {
     uint64_t seq;
     int rc;

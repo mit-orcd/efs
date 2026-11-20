@@ -438,6 +438,7 @@ test-wb-runtime:
 	python3 tests/test_u4_hold_receipt.py
 	python3 tests/test_u4_wait_owner.py
 	python3 tests/test_u4_wait_wire.py
+	python3 tests/test_u4_wait_join.py
 	python3 tests/test_u4_wait_close.py
 	python3 tests/test_u4_wait_queue.py
 	python3 tests/test_u4_wait_terminal.py

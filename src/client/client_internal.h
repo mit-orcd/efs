@@ -112,6 +112,11 @@ struct efs_client {
      * ACKs; only explicit ticket retirement may advance its server floor. */
     uint64_t put_next; /* opid_mu; zero initializes fresh mount stream */
     uint64_t opid_inflight[EFS_OPID_INFLIGHT]; /* 0 = free slot */
+    /* Blocking WAITs: their own seq space, in-flight set and ack (the server
+     * keeps a separate window for them), so a parked WAIT pins nothing else.
+     * Slot numbers EFS_OPID_INFLIGHT.. address this set. Guarded by opid_mu. */
+    uint64_t wait_next; /* 0 = unseeded */
+    uint64_t wait_inflight[EFS_OPID_INFLIGHT];
     /* Successful append session registration, per immutable mount identity.
      * Protected by opid_mu; permission is still checked by the server. */
     uint8_t append_session_uuid[EFS_OPID_UUID_LEN];

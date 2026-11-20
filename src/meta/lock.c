@@ -206,8 +206,10 @@ static int lock_receipt_probe(struct efs_kv *kv,const struct efs_lock_req *r,
     if(!r->request.id.seq)return 0; /* trusted internal apply / unchanged WAIT */
     const struct efs_opid_req *q=&r->request;
     if(!efs_opid_req_valid(q) || !q->id.session_epoch || q->ack>=q->id.seq ||
-       q->id.session_epoch!=r->owner.epoch || memcmp(q->id.client_uuid,r->owner.uuid,16))
+       q->id.session_epoch!=r->owner.epoch)
         return EFS_ERR_INVAL;
+    uint8_t session[EFS_OPID_UUID_LEN];efs_opid_session_uuid(session,q->id.client_uuid);
+    if(memcmp(session,r->owner.uuid,16))return EFS_ERR_INVAL;
     return efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(r->ino),&q->id,reply);
 }
 static int lock_complete(struct efs_kv *kv,const struct efs_lock_req *r,int verdict,

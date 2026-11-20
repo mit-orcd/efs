@@ -305,6 +305,7 @@ static void opid_seed_locked(void)
         memcpy(g_client.opid_uuid + 8, &b, 8);
     }
     g_client.opid_uuid[0] |= 1; /* never the all-zero "no identity" */
+    g_client.opid_uuid[EFS_OPID_UUID_LEN - 1] &= (uint8_t)~EFS_OPID_WAIT_UUID_BIT; /* that bit marks the WAIT space */
     g_client.opid_epoch = 1;
     g_client.opid_next = 1;
     memset(g_client.opid_inflight, 0, sizeof(g_client.opid_inflight));
@@ -478,11 +479,13 @@ static void opid_end(int slot)
         env_opid_verbose = getenv("EFS_OPID_TRACE_VERBOSE") != NULL;
         __atomic_store_n(&env_opid_verbose_s, env_opid_verbose, __ATOMIC_RELEASE);
     }
-    if (slot < 0)
+    if (slot < 0 || slot >= 2 * EFS_OPID_INFLIGHT)
         return;
     pthread_mutex_lock(&opid_mu);
-    uint64_t seq = g_client.opid_inflight[slot];
-    g_client.opid_inflight[slot] = 0;
+    uint64_t *cell = slot >= EFS_OPID_INFLIGHT ? &g_client.wait_inflight[slot - EFS_OPID_INFLIGHT]
+                                              : &g_client.opid_inflight[slot];
+    uint64_t seq = *cell;
+    *cell = 0;
     pthread_cond_broadcast(&opid_cv);
     pthread_mutex_unlock(&opid_mu);
     if (env_opid_verbose)
@@ -545,15 +548,20 @@ static void opid_refresh_ack(struct efs_opid_req *q)
 {
     if (!efs_opid_req_valid(q)) return;
     uint64_t low=0;int owned=0;
+    int ws=efs_opid_is_wait(q->id.client_uuid); /* the WAIT space acks only itself */
+    uint8_t mine[EFS_OPID_UUID_LEN];
     pthread_mutex_lock(&opid_mu);
+    const uint64_t *set=ws?g_client.wait_inflight:g_client.opid_inflight;
     for (unsigned i=0;i<EFS_OPID_INFLIGHT;i++) {
-        uint64_t seq=g_client.opid_inflight[i];
+        uint64_t seq=set[i];
         if (seq==q->id.seq) owned=1;
         if (seq && (!low || seq<low)) low=seq;
     }
+    if (ws) efs_opid_wait_uuid(mine,g_client.opid_uuid);
+    else memcpy(mine,g_client.opid_uuid,EFS_OPID_UUID_LEN);
     if (owned && low && low-1>q->ack && low<=q->id.seq &&
         q->id.session_epoch==g_client.opid_epoch &&
-        !memcmp(q->id.client_uuid,g_client.opid_uuid,EFS_OPID_UUID_LEN))
+        !memcmp(q->id.client_uuid,mine,EFS_OPID_UUID_LEN))
         q->ack=low-1;
     pthread_mutex_unlock(&opid_mu);
 }
@@ -2295,7 +2303,31 @@ int efs_client_wait_begin(struct efs_client_wait_request *r,efs_export_id_t expo
        ((op&EFS_FLOCK_WAIT) && (op&EFS_FLOCK_NB)) || start>=end ||
        (!(op&EFS_FLOCK_FCNTL) && (start || end!=UINT64_MAX)))return EFS_ERR_INVAL;
     if(r->active)return EFS_ERR_BUSY;
-    struct efs_opid_req q;int slot=opid_try_begin(&q);
+    struct efs_opid_req q;int slot;
+    if(op&EFS_FLOCK_WAIT) {
+        /* Blocking WAIT: own sequence space and window (see client_internal.h).
+         * At most EFS_OPID_REPLY_CACHE of them; ordinary requests never see them. */
+        memset(&q,0,sizeof(q));
+        if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;
+        pthread_mutex_lock(&opid_mu);
+        slot=-1;uint64_t low=0;
+        opid_seed_locked();
+        if(!g_client.wait_next)g_client.wait_next=1;
+        for(unsigned i=0;i<EFS_OPID_INFLIGHT;i++) {
+            uint64_t s=g_client.wait_inflight[i];
+            if(!s){if(slot<0)slot=(int)i;}
+            else if(!low || s<low)low=s;
+        }
+        if(slot>=0 && g_client.wait_next!=UINT64_MAX &&
+           !(low && g_client.wait_next-low>=EFS_OPID_REPLY_CACHE)) {
+            uint64_t seq=g_client.wait_next++;
+            g_client.wait_inflight[slot]=seq;
+            efs_opid_wait_uuid(q.id.client_uuid,g_client.opid_uuid);
+            q.id.session_epoch=g_client.opid_epoch;q.id.seq=seq;q.ack=(low?low:seq)-1;
+            slot+=EFS_OPID_INFLIGHT;
+        } else slot=-1;
+        pthread_mutex_unlock(&opid_mu);
+    } else slot=opid_try_begin(&q);
     if(slot<0)return EFS_ERR_BUSY;
     *r=(struct efs_client_wait_request){.q=q,.export_id=export_id,.ino=ino,
         .generation=generation,.op=op,.owner=owner,.start=start,.end=end,
@@ -3401,7 +3433,9 @@ int efs_client_wait_submit_rpc(void *ctx,const struct efs_client_wait_request *r
     efs_opid_req_pack(&r->q,tail+16);memcpy(tail+16+EFS_OPID_WIRE_LEN,&r->generation,8);
     tail[16+EFS_OPID_WIRE_LEN+8]=cancel?EFS_FLOCK_WAIT_CANCEL:EFS_FLOCK_WAIT_SUBMIT;
     struct efs_msg_inode_reply reply={0};
-    int rc=rpc_send_recv_admitted(efs_kv_inode_shard(r->ino),&r->q.id,
+    struct efs_opid session=r->q.id; /* admission and revocation name the session, not the WAIT space */
+    efs_opid_session_uuid(session.client_uuid,r->q.id.client_uuid);
+    int rc=rpc_send_recv_admitted(efs_kv_inode_shard(r->ino),&session,
           EFS_MSG_INODE_FLOCK,buf,sizeof(buf),EFS_MSG_INODE_FLOCK_REPLY,
           &reply,sizeof(reply),0,NULL);
     if(rc==EFS_OK) {
@@ -3418,7 +3452,7 @@ int efs_client_wait_submit_rpc(void *ctx,const struct efs_client_wait_request *r
     if((rc==EFS_ERR_STALE || rc==EFS_ERR_FENCED || rc==EFS_ERR_NOT_FOUND) &&
        !efs_client_rpc_past_deadline()) {
         int revoked=0;
-        if(efs_client_rpc_identity_revoked(&r->q.id,&revoked)==EFS_OK && revoked) {
+        if(efs_client_rpc_identity_revoked(&session,&revoked)==EFS_OK && revoked) {
             *known=1;return EFS_ERR_STALE;
         }
     }

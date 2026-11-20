@@ -361,6 +361,7 @@ struct host_lock_wait {
     int abort;
     int fenced; /* revocation barrier: never grant, reply STALE */
     uint64_t seq, generation; /* full identified WAIT key; zero = internal */
+    uint64_t joins; /* newest joined retry; an older joiner is released */
     unsigned refs;
     uint8_t owner_kind;
     int done, result, hint;
@@ -3144,7 +3145,10 @@ static int apply_lock_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     memcpy(r.owner.uuid, p, EFS_OPID_UUID_LEN);
     r.owner.epoch = rd32be(p + EFS_OPID_UUID_LEN);
     if(identified) {
-        memcpy(r.request.id.client_uuid,r.owner.uuid,16);r.request.id.session_epoch=r.owner.epoch;
+        if(cmd[1]==EFS_MD_LOCK_WAIT_GRANT || cmd[1]==EFS_MD_LOCK_WAIT_CANCEL)
+            efs_opid_wait_uuid(r.request.id.client_uuid,r.owner.uuid);
+        else memcpy(r.request.id.client_uuid,r.owner.uuid,16);
+        r.request.id.session_epoch=r.owner.epoch;
         r.request.id.seq=rd64be(cmd+65);r.request.ack=rd64be(cmd+73);
         if(!efs_opid_req_valid(&r.request) || !r.owner.epoch || r.request.ack>=r.request.id.seq)
             return EFS_ERR_UNSUPPORTED;
@@ -6719,8 +6723,14 @@ static int pack_lock_cmd(uint8_t *out, uint32_t *len, uint8_t kind,
     if(r->request.id.seq) {
         if(!efs_opid_req_valid(&r->request) || !r->request.id.session_epoch ||
            r->request.ack>=r->request.id.seq ||
-           r->request.id.session_epoch!=r->owner.epoch ||
-           memcmp(r->request.id.client_uuid,r->owner.uuid,16))return EFS_ERR_INVAL;
+           r->request.id.session_epoch!=r->owner.epoch)return EFS_ERR_INVAL;
+        {   /* a WAIT identity is the session uuid in the WAIT space, nothing else */
+            uint8_t session[EFS_OPID_UUID_LEN];
+            int ws=kind==EFS_MD_LOCK_WAIT_GRANT || kind==EFS_MD_LOCK_WAIT_CANCEL;
+            efs_opid_session_uuid(session,r->request.id.client_uuid);
+            if(memcmp(session,r->owner.uuid,16) || efs_opid_is_wait(r->request.id.client_uuid)!=ws)
+                return EFS_ERR_INVAL;
+        }
         if(kind==EFS_MD_LOCK_GRANT)out[1]=EFS_MD_LOCK_IDENT_GRANT;
         else if(kind==EFS_MD_LOCK_RELEASE)out[1]=EFS_MD_LOCK_IDENT_RELEASE;
         else if(kind!=EFS_MD_LOCK_IDENT_REFUSAL && kind!=EFS_MD_LOCK_WAIT_GRANT &&
@@ -17540,17 +17550,20 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
             }
             if(w->refs==UINT_MAX){pthread_mutex_unlock(&h->wait_mu);return EFS_ERR_BUSY;}
             w->refs++;
-            /* Same liveness as the owner: wake every tick and leave when the
-             * host stops or loses the group (the client re-sends to the new
-             * leader); otherwise the owner's completion ends this wait. */
-            while (!w->done) {
+            /* One live joiner per identity: a newer resend releases this one
+             * (the client abandoned its attempt). Also leave when the host
+             * stops or loses the group; otherwise the owner's completion
+             * ends this wait. */
+            uint64_t my=++w->joins;
+            pthread_cond_broadcast(&w->cv);
+            while (!w->done && w->joins==my) {
                 struct timespec ts;
                 int gone;
                 clock_gettime(CLOCK_REALTIME, &ts);
                 ts.tv_nsec += HOST_LOCK_WAIT_MS * 1000000L;
                 if (ts.tv_nsec >= 1000000000L) {ts.tv_sec++;ts.tv_nsec -= 1000000000L;}
                 pthread_cond_timedwait(&w->cv,&h->wait_mu,&ts);
-                if (w->done) break;
+                if (w->done || w->joins!=my) break;
                 pthread_mutex_unlock(&h->wait_mu);
                 gone=!__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !host_is_leader(h, ig);
                 pthread_mutex_lock(&h->wait_mu);
@@ -17559,6 +17572,11 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
                     pthread_mutex_unlock(&h->wait_mu);
                     return EFS_ERR_NOT_PRIMARY;
                 }
+            }
+            if (!w->done) { /* superseded by a newer resend: no proof, the newer one answers */
+                lock_wait_put_locked(w);
+                pthread_mutex_unlock(&h->wait_mu);
+                return EFS_ERR_BUSY;
             }
             rc=w->result;
             if(hint)*hint=w->hint;
@@ -17709,6 +17727,10 @@ void server_raft_host_wait(efs_ino_t ino,uint32_t op,uint64_t owner,
        (control==EFS_FLOCK_WAIT_CANCEL && !(op&EFS_FLOCK_WAIT)) || start>=end || (!(op&EFS_FLOCK_FCNTL) && (start || end!=UINT64_MAX)) ||
        control>EFS_FLOCK_WAIT_PROBE || !q || !efs_opid_req_valid(q) ||
        !q->id.session_epoch || q->ack>=q->id.seq)return;
+    /* A blocking WAIT (and its CANCEL) lives in the WAIT space, every other
+     * retained request in the ordinary one; the old form is refused. */
+    if(!!(op&EFS_FLOCK_WAIT)!=!!efs_opid_is_wait(q->id.client_uuid)){rc=EFS_ERR_INVAL;return;}
+    uint8_t sess[EFS_OPID_UUID_LEN];efs_opid_session_uuid(sess,q->id.client_uuid);
     uint8_t group=efs_raft_shard_group(efs_kv_inode_shard(ino));
     rc=host_hosts(h,group)?host_read_index(h,group,&hint):EFS_ERR_NOT_PRIMARY;
     if(rc==EFS_ERR_NOT_PRIMARY) {
@@ -17727,12 +17749,12 @@ void server_raft_host_wait(efs_ino_t ino,uint32_t op,uint64_t owner,
         if(known<0)rc=known;
     }
     /* A later fence cannot reinterpret an already stored terminal result. */
-    if(rc==EFS_OK && !known)rc=host_sess_gate(h,ino,q->id.client_uuid,q->id.session_epoch);
+    if(rc==EFS_OK && !known)rc=host_sess_gate(h,ino,sess,q->id.session_epoch);
     if(rc==EFS_OK && !known && control!=EFS_FLOCK_WAIT_PROBE) {
         struct efs_lock_req req;fill_flock_req(&req,ino,generation,
             op&(EFS_FLOCK_EX|EFS_FLOCK_UN)?EFS_LOCK_EX:EFS_LOCK_SH,owner,
             op&EFS_FLOCK_FCNTL?EFS_LOCK_FCNTL:EFS_LOCK_FLOCK,start,end,
-            q->id.client_uuid,q->id.session_epoch);req.request=*q;
+            sess,q->id.session_epoch);req.request=*q;
         if(control==EFS_FLOCK_WAIT_CANCEL || !(op&EFS_FLOCK_WAIT)) {
             uint8_t command[HOST_LOCK_IDENT_LEN];uint32_t n=0;
             uint8_t kind=control==EFS_FLOCK_WAIT_CANCEL?EFS_MD_LOCK_WAIT_CANCEL:

@@ -40,6 +40,7 @@ int efs_client_wait_submit_rpc(void*ctx,const struct efs_client_wait_request*r,i
 '''+''.join(fn(source,n) for n in ('static uint64_t efs_open_retry_order(','static void open_wait_schedule(','static void open_wait_remove(','static int open_wait_start(','static int open_wait_barrier(','int efs_open_flock_release_locked(','static int open_lock_call_locked(','int efs_open_lock_call(','int efs_open_flock_call('))+fn(close,'int efs_close_note(')+fn(close,'static int efs_open_release_pending_run(')+fn(source,'int efs_open_release_pending(')+r'''
 static void create_row(void){assert(!row&&!g_open_wait_nodes);row=calloc(1,sizeof(*row));assert(row);row->ino=42;row->n=1;row->leased=1;row->lease_generation=9;row->retry_order=UINT64_MAX;}
 static void*foreground(void*arg){*(int*)arg=phase==2?efs_open_flock_call(42,EFS_FLOCK_EX|EFS_FLOCK_WAIT,500,&description):efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_WAIT|EFS_FLOCK_FCNTL,500,10,20,NULL);return NULL;}
+#define WSLOT(s) g_client.wait_inflight[(s)-EFS_OPID_INFLIGHT]
 int main(void){create_row();g_client.export_id=1;pthread_t tid;int result=99;assert(!pthread_create(&tid,NULL,foreground,&result));pthread_mutex_lock(&gate);while(!entered)pthread_cond_wait(&cv,&gate);pthread_mutex_unlock(&gate);
  assert(efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_FCNTL,500,10,20,NULL)==EFS_ERR_BUSY&&!raw_calls);
  assert(!efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_FCNTL,500,30,40,NULL)&&raw_calls==1);
@@ -47,9 +48,9 @@ int main(void){create_row();g_client.export_id=1;pthread_t tid;int result=99;ass
  assert(efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_FCNTL,501,30,40,NULL)==EFS_ERR_STALE&&raw_calls==1);
  /* Foreground must publish without reacquiring a stripe after deadline. */
  pthread_mutex_lock(&edge);pthread_mutex_lock(&gate);expired=1;allow_return=1;pthread_cond_broadcast(&cv);pthread_mutex_unlock(&gate);assert(!pthread_join(tid,NULL)&&result==EFS_ERR_NET);
- assert(row&&row->wait_count==1&&g_open_wait_nodes==1&&!__atomic_load_n(&row->waits->busy,__ATOMIC_ACQUIRE));int slot=row->waits->request.slot;assert(slot>=0&&g_client.opid_inflight[slot]&&row->waits->request.cancel_requested);
+ assert(row&&row->wait_count==1&&g_open_wait_nodes==1&&!__atomic_load_n(&row->waits->busy,__ATOMIC_ACQUIRE));int slot=row->waits->request.slot;assert(slot>=0&&WSLOT(slot)&&row->waits->request.cancel_requested);
  assert(efs_open_release_pending(42)==EFS_ERR_NET&&row&&row->wait_count==1&&!lease_begins);expired=0;
- proof=1;transport_rc=EFS_ERR_AGAIN;assert(!efs_open_release_pending(42)&&!row&&!g_open_wait_nodes&&lease_begins==1&&!g_client.opid_inflight[slot]&&!raw_unlocks);pthread_mutex_unlock(&edge);
+ proof=1;transport_rc=EFS_ERR_AGAIN;assert(!efs_open_release_pending(42)&&!row&&!g_open_wait_nodes&&lease_begins==1&&!WSLOT(slot)&&!raw_unlocks);pthread_mutex_unlock(&edge);
 
  /* RELEASE of one description remains owed while another descriptor stays
   * open: cancellation can discover that GRANT won, requiring explicit UN. */
@@ -72,7 +73,7 @@ int main(void){create_row();g_client.export_id=1;pthread_t tid;int result=99;ass
  }
  assert(row->wait_count==EFS_LOCK_CAP&&!row->wait_pending&&!g_open_wait_nodes);before=calls;
  struct efs_client_wait_request pressure[EFS_OPID_REPLY_CACHE]={0};
- for(unsigned i=0;i<EFS_OPID_REPLY_CACHE;i++)assert(!efs_client_wait_begin(&pressure[i],1,42,9,EFS_FLOCK_WAIT|EFS_FLOCK_EX|EFS_FLOCK_FCNTL,9000+i,2,3));
+ for(unsigned i=0;i<EFS_OPID_REPLY_CACHE;i++)assert(!efs_client_wait_begin(&pressure[i],1,42,9,EFS_FLOCK_NB|EFS_FLOCK_EX|EFS_FLOCK_FCNTL,9000+i,2,3));
  unsigned old_allocations=allocations;pthread_mutex_lock(&edge);
  assert(efs_open_flock_release_locked(42,3000)==EFS_ERR_BUSY&&row->wait_count==EFS_LOCK_CAP&&row->wait_pending==1&&!g_open_wait_nodes&&allocations==old_allocations);pthread_mutex_unlock(&edge);
  for(unsigned i=0;i<EFS_OPID_REPLY_CACHE;i++)assert(efs_client_wait_cancel(&pressure[i],NULL,NULL)==EFS_ERR_AGAIN);
