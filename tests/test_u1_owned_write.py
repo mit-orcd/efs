@@ -165,7 +165,9 @@ static void legacy_tests(int acknowledged){
 int main(void){
  const char *audit=getenv("U1_AUDIT_CASE");
  if(audit){legacy_tests(!strcmp(audit,"legacy-acked")?1:!strcmp(audit,"legacy-retained")?2:!strcmp(audit,"legacy-dirty-only")?3:0);free(g_dcache.e[0].data);puts("U1 legacy audit PASS");return 0;}
- char dir[]="/tmp/efs-u1-gate-XXXXXX";assert(mkdtemp(dir));
+ const char *tmp=getenv("TMPDIR");if(!tmp||!*tmp)tmp="/tmp";
+ char dir[192];int dn=snprintf(dir,sizeof(dir),"%s/efs-u1-gate-XXXXXX",tmp);
+ assert(dn>0&&(size_t)dn<sizeof(dir));assert(mkdtemp(dir));
  char control[256],fifo[256],ready[288];
  snprintf(control,sizeof(control),"%s/control",dir);snprintf(fifo,sizeof(fifo),"%s/release",dir);snprintf(ready,sizeof(ready),"%s.ready",fifo);
  assert(!mkfifo(fifo,0600));int gate=open(fifo,O_RDWR|O_NONBLOCK);assert(gate>=0);
@@ -236,8 +238,10 @@ def run(out):
         '-std=gnu11', '-DEFS_FAULTS=1', '-Wall', '-Wextra', '-Werror', '-pthread', '-I' + str(root / 'include'),
         '-I' + str(root / 'src/client'), str(c), '-o', str(exe)]
     commands = {'compile': cc, 'run': wrap() + [str(exe)]}
+    git_head = subprocess.run(['git', '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True)
     (out / 'identity.json').write_text(json.dumps({
-        'head': subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip(),
+        'head': git_head.stdout.strip() if git_head.returncode == 0 else None,
+        'git_metadata_available': git_head.returncode == 0,
         'worker_source': str(worker), 'worker_sha256': hashlib.sha256(worker.read_bytes()).hexdigest(),
         'support_source': str(source), 'support_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
         'legacy_source_sha256': hashlib.sha256(legacy.read_bytes()).hexdigest(),

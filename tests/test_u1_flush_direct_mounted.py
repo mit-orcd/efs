@@ -61,6 +61,8 @@ def main():
     ap.add_argument('--zero', action='store_true')
     ap.add_argument('--restart', action='store_true')
     a = ap.parse_args()
+    build = a.build_root.resolve()
+    k.EFSD, k.FUSE, k.MGMT = build / 'tests/faults/efsd', build / 'efs-fuse', build / 'efs-mgmt'
     if not sys.platform.startswith('linux') or not k.fuse_ok():
         print('NOTRUN: Linux FUSE and a fault-enabled client are required')
         return 77
@@ -71,8 +73,6 @@ def main():
         ap.error('--out must be external to Git and the fixture')
     work.mkdir(exist_ok=False)
     out.mkdir(parents=True, exist_ok=False)
-    build = a.build_root.resolve()
-    k.EFSD, k.FUSE, k.MGMT = build / 'tests/faults/efsd', build / 'efs-fuse', build / 'efs-mgmt'
     identity = {'source': subprocess.check_output(['git', '-C', str(build), 'rev-parse', 'HEAD'], text=True).strip(),
                 'build_root': str(build), 'fixture_root': str(ROOT),
                 'status': subprocess.check_output(['git', '-C', str(build), 'status', '--porcelain'], text=True),

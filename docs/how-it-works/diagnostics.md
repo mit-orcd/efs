@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 113 diagnostic keys in 278 (key, function) rows, 30 error codes; 387 `fprintf(stderr` calls carry no key and are not listed.
+Found: 114 diagnostic keys in 279 (key, function) rows, 30 error codes; 387 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -321,6 +321,7 @@ Found: 113 diagnostic keys in 278 (key, function) rows, 30 error codes; 387 `fpr
 | `txn-fault` | `src/server/raft_host.c` | `host_apply` | `server/raft_host` |
 | `txn-stale-version` | `src/meta/txn.c` | `efs_txn_prepare_excl` | `meta/txn` |
 | `u1-held` | `src/client/write.c` | `u1_fault_hold` | `client/write` |
+| `u1-mounted` | `src/client/efs_fuse/main.c` | `efs_fuse_main_mt` | `client/efs_fuse.main` |
 | `u1-patch-refused` | `src/client/write.c` | `u1_fault_patch_refused` | `client/write` |
 | `u1-released` | `src/client/write.c` | `u1_fault_hold` | `client/write` |
 | `write-queue` | `src/client/efs_fuse/writeback.c` | `efs_wb_enqueue_owned` | `client/efs_fuse.writeback` |
