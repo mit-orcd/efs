@@ -225,12 +225,6 @@ struct host_outbox {
 };
 
 #define HOST_FIN_MAX 1024
-struct host_idx_ref {
-    uint8_t group;
-    uint64_t idx;
-    uint64_t term; /* 0 = forwarded (leader matched its own term) */
-};
-
 struct host_fin_item {
     struct efs_txid t;
     struct efs_txn_parts parts;
@@ -239,8 +233,9 @@ struct host_fin_item {
     int retire_only; /* every RESOLVE verdict seen: just propose RETIRE;
                       * HOST_FIN_ABORT: COMMIT never proposed, decide ABORT;
                       * HOST_FIN_AWAIT: the RESOLVEs are proposed (refs), wait for them, then RETIRE */
-    struct host_idx_ref refs[EFS_TXN_MAX_PART]; /* HOST_FIN_AWAIT only */
-    int nrefs;
+    int nrefs; /* HOST_FIN_AWAIT only: the proposals to wait for, as struct host_idx_ref's fields */
+    uint8_t rgroup[EFS_TXN_MAX_PART];
+    uint64_t ridx[EFS_TXN_MAX_PART], rterm[EFS_TXN_MAX_PART];
 };
 #define HOST_FIN_ABORT 2
 #define HOST_FIN_AWAIT 3
@@ -9854,7 +9849,8 @@ static void host_gc_orphan_pass(struct efs_raft_host *h, uint8_t group, uint32_t
 /* 1 = queued. cap: the queue depth at which this item is refused (HOST_FIN_MAX for the ones that must not be lost). */
 static int host_fin_push(struct efs_raft_host *h, const struct efs_txid *t,
                          const struct efs_txn_parts *p, uint32_t coord,
-                         int retire_only, const struct host_idx_ref *refs, int nrefs, int cap)
+                         int retire_only, const uint8_t *rgroup, const uint64_t *ridx,
+                         const uint64_t *rterm, int nrefs, int cap)
 {
     struct host_fin_item *it;
 
@@ -9874,8 +9870,11 @@ static int host_fin_push(struct efs_raft_host *h, const struct efs_txid *t,
     it->born_ns = now_ns();
     it->retire_only = retire_only;
     it->nrefs = nrefs;
-    if (nrefs)
-        memcpy(it->refs, refs, (size_t)nrefs * sizeof(*refs));
+    for (int i = 0; i < nrefs; i++) {
+        it->rgroup[i] = rgroup[i];
+        it->ridx[i] = ridx[i];
+        it->rterm[i] = rterm[i];
+    }
     h->fin_n++;
     __atomic_fetch_add(&h->fin_queued, 1, __ATOMIC_RELAXED);
     pthread_cond_signal(&h->fin_cv);
@@ -9887,7 +9886,7 @@ static void host_fin_add(struct efs_raft_host *h, const struct efs_txid *t,
                          const struct efs_txn_parts *p, uint32_t coord,
                          int retire_only)
 {
-    (void)host_fin_push(h, t, p, coord, retire_only, NULL, 0, HOST_FIN_MAX);
+    (void)host_fin_push(h, t, p, coord, retire_only, NULL, NULL, NULL, 0, HOST_FIN_MAX);
 }
 
 /* RETIRE at the coordinator once every RESOLVE verdict is in. Best effort:
@@ -9908,10 +9907,7 @@ static void host_txn_retire(struct efs_raft_host *h, const struct efs_txid *t,
         __atomic_fetch_add(&h->dec_retire_fail, 1, __ATOMIC_RELAXED);
 }
 
-static int host_wait_refs(struct efs_raft_host *h, struct host_idx_ref *refs, int n, int *hint);
-#if EFS_FAULTS
-static void host_fault_hold_file(const char *env);
-#endif
+static int host_fin_await(struct efs_raft_host *h, const struct host_fin_item *it);
 
 static void host_fin_one(struct efs_raft_host *h, const struct host_fin_item *it)
 {
@@ -9923,20 +9919,9 @@ static void host_fin_one(struct efs_raft_host *h, const struct host_fin_item *it
         host_txn_retire(h, &it->t, it->coord);
         return;
     }
-    if (it->retire_only == HOST_FIN_AWAIT) {
-        struct host_idx_ref refs[EFS_TXN_MAX_PART];
-
-        memcpy(refs, it->refs, (size_t)it->nrefs * sizeof(*refs));
-#if EFS_FAULTS
-        host_fault_hold_file("EFS_FAULT_RESOLVE_WAIT_HOLD_FILE"); /* tests/test_k121_resolve_defer.py */
-#endif
-        if (host_wait_refs(h, refs, it->nrefs, &hint) == EFS_OK) {
-            __atomic_fetch_add(&h->fin_done, 1, __ATOMIC_RELAXED);
-            host_txn_retire(h, &it->t, it->coord);
-            return;
-        }
-        /* a RESOLVE did not confirm: finish from the decision row like a handed-off transaction */
-    }
+    /* a RESOLVE that did not confirm falls through: finish from the decision row like a handed-off transaction */
+    if (it->retire_only == HOST_FIN_AWAIT && host_fin_await(h, it))
+        return;
     /* W64: the coordinator never proposed COMMIT and its own DECIDE ABORT
      * failed (typically NOT_PRIMARY: the coordinator group's leader stepped
      * down or died mid-transaction). Its PREPAREs would otherwise hold the
@@ -18825,6 +18810,12 @@ static int host_expiry_collect(struct efs_raft_host *h,efs_ino_t parent,
     return EFS_ERR_IO;
 }
 
+struct host_idx_ref {
+    uint8_t group;
+    uint64_t idx;
+    uint64_t term; /* 0 = forwarded (leader matched its own term) */
+};
+
 static int host_wait_refs(struct efs_raft_host *h, struct host_idx_ref *refs,
                           int n, int *hint)
 {
@@ -18863,6 +18854,31 @@ static int host_wait_refs(struct efs_raft_host *h, struct host_idx_ref *refs,
             rc = one;
     }
     return rc;
+}
+
+#if EFS_FAULTS
+static void host_fault_hold_file(const char *env);
+#endif
+
+/* The finisher's wait for the RESOLVE proposals of a deferred guard: 1 = every one applied OK and the decision is retired. */
+static int host_fin_await(struct efs_raft_host *h, const struct host_fin_item *it)
+{
+    struct host_idx_ref refs[EFS_TXN_MAX_PART];
+    int hint = -1;
+
+    for (int i = 0; i < it->nrefs; i++) {
+        refs[i].group = it->rgroup[i];
+        refs[i].idx = it->ridx[i];
+        refs[i].term = it->rterm[i];
+    }
+#if EFS_FAULTS
+    host_fault_hold_file("EFS_FAULT_RESOLVE_WAIT_HOLD_FILE"); /* tests/test_k121_resolve_defer.py */
+#endif
+    if (host_wait_refs(h, refs, it->nrefs, &hint) != EFS_OK)
+        return 0;
+    __atomic_fetch_add(&h->fin_done, 1, __ATOMIC_RELAXED);
+    host_txn_retire(h, &it->t, it->coord);
+    return 1;
 }
 
 /* Async namespace prepares used to defer only the apply wait: each still
@@ -19743,9 +19759,18 @@ static int host_resize_resolve_x(void *user, const struct efs_txid *t,
         rc = host_txn_batch_flush(ctx->host,&batch,ctx->hint);
     host_txn_batch_drop(&batch);
     rc=host_command_cohort_end(&cohort,rc,ctx->hint);
-    if (rc == EFS_OK && defer && n > 0 &&
-        host_fin_push(ctx->host, t, parts, coord, HOST_FIN_AWAIT, refs, n, HOST_FIN_MAX / 2))
-        return EFS_OK;
+    if (rc == EFS_OK && defer && n > 0) {
+        uint8_t rg[EFS_TXN_MAX_PART];
+        uint64_t ri[EFS_TXN_MAX_PART], rt[EFS_TXN_MAX_PART];
+
+        for (int i = 0; i < n; i++) {
+            rg[i] = refs[i].group;
+            ri[i] = refs[i].idx;
+            rt[i] = refs[i].term;
+        }
+        if (host_fin_push(ctx->host, t, parts, coord, HOST_FIN_AWAIT, rg, ri, rt, n, HOST_FIN_MAX / 2))
+            return EFS_OK;
+    }
 #if EFS_FAULTS
     if (rc == EFS_OK)
         host_fault_hold_file("EFS_FAULT_RESOLVE_WAIT_HOLD_FILE"); /* the caller waits here unless deferred */

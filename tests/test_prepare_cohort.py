@@ -45,7 +45,7 @@ static unsigned record(const uint8_t *cmd,uint32_t n,uint8_t group){
 #define HOST_FIN_ABORT 2
 #define HOST_FIN_AWAIT 3
 #define HOST_FIN_MAX 1024
-static int host_fin_push(struct efs_raft_host *h,const struct efs_txid *t,const struct efs_txn_parts *p,uint32_t coord,int retire_only,const struct host_idx_ref *refs,int nrefs,int cap){(void)h;(void)t;(void)p;(void)coord;(void)retire_only;(void)refs;(void)nrefs;(void)cap;return 0;} /* the deferral is tested live (test_k121_resolve_defer.py); here every wait is the caller's */
+static int host_fin_push(struct efs_raft_host *h,const struct efs_txid *t,const struct efs_txn_parts *p,uint32_t coord,int retire_only,const uint8_t *rg,const uint64_t *ri,const uint64_t *rt,int nrefs,int cap){(void)h;(void)t;(void)p;(void)coord;(void)retire_only;(void)rg;(void)ri;(void)rt;(void)nrefs;(void)cap;return 0;} /* the deferral is tested live (test_k121_resolve_defer.py); here every wait is the caller's */
 static int decide_rc,wait_rc;static unsigned decided,finished,waited,retired,aborted;
 static struct efs_raft *group_raft(struct efs_raft_host *h,uint8_t g){return &h->r[g];}
 int efs_raft_role(const struct efs_raft *r){return r->role;}

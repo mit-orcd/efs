@@ -70,6 +70,8 @@ static int efs_txn_decision_get(void *kv,uint32_t c,const struct efs_txid *t,int
 static void host_txn_retire(struct efs_raft_host *h,const struct efs_txid *t,uint32_t c){(void)h;(void)t;(void)c;retired++;}
 static int propose_wait_rc;
 static int host_propose_wait(struct efs_raft_host *h,uint8_t g,const uint8_t *cmd,uint32_t n,int *hint){(void)h;(void)g;(void)cmd;(void)n;(void)hint;return propose_wait_rc;}
+#define HOST_FIN_AWAIT 3
+static int host_fin_await(struct efs_raft_host *h,const struct host_fin_item *it){(void)h;(void)it;return 0;} /* tested live: test_k121_resolve_defer.py */
 static void host_fin_add(struct efs_raft_host *h,const struct efs_txid *t,const struct efs_txn_parts *p,uint32_t c,int mode){(void)h;(void)t;(void)p;(void)c;finished_kind=mode;}
 ''' + function('static void host_fin_one(') + '\n' + function('static int host_resize_decide(') + r'''
 static void reset(void){election=decided=propose_calls=retired=forced_rc=0;memset(resolved,0,sizeof(resolved));finished_kind=-1;clock_ns=0;}

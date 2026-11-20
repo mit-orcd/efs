@@ -171,7 +171,7 @@ DAEMON = [
      "    rc = EFS_OK;\n    if (rc == EFS_OK)\n        return efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT);", RN,
      'test_k126_rename_guard: the guarded DECIDE does not compare, so a late copy applies over newer bytes (state)'),
     ('resolve-wait-not-deferred', HOST,
-     "    if (rc == EFS_OK && defer && n > 0 &&", "    if (rc == EFS_OK && 0 && defer && n > 0 &&", RD,
+     "    if (rc == EFS_OK && defer && n > 0) {", "    if (rc == EFS_OK && 0 && defer && n > 0) {", RD,
      'test_k121_resolve_defer: the caller waits in the held RESOLVE wait and its call does not return'),
     ('deferred-resolve-left-to-the-finisher', HOST,
      "    struct host_command_cohort cohort;\n    struct host_txn_batch batch;\n    host_command_cohort_begin(&cohort,ctx->host);\n    host_txn_batch_init(&batch,EFS_TXN_PREPARE_MAX,1,refs,&n,EFS_TXN_MAX_PART);\n    for (uint32_t i = 0; i < parts->n; ++i) {",
