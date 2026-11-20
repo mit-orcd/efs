@@ -9,7 +9,7 @@
 /* Reserve worst-case chunk capacity before any append range is accepted.
  * Capacity pressure drains bounded PUT/REPORT cohorts, never future writes
  * through the full fsync path. Cycle the same inode when its publication
- * unit needs several cohorts, within the existing sixteen-round bound.
+ * unit needs several cohorts, with sixteen selections per paced pass.
  * Failure retains owned bytes and rejects this request before acceptance. */
 static int fuse_validate_write_extent(off_t offset, size_t size)
 {
@@ -91,57 +91,62 @@ static int fuse_write_admit(size_t size)
     }
     if (admission != EFS_ERR_BUSY)
         return -ENOMEM;
-    /* Finite drain work, no cache/append mutex held here.
-     * This is a pressure drain, not D27's whole-call recovery protocol. */
-    for (int i = 0; i < 16; i++) {
-        if (efs_client_rpc_past_deadline())
-            return -EAGAIN;
-        efs_ino_t ino = efs_dcache_pressure_ino(after);
-        int rc;
-        if (!ino && after) {
-            after = 0;
-            ino = efs_dcache_pressure_ino(0);
+    /* A contended stripe or in-flight REPORT can outlive one short pass.
+     * Revisit pressure after yielding, using the inherited write deadline;
+     * eight sleeps must not become a second, 800 ms admission deadline.
+     * Without a caller deadline retain the finite eight-wait fallback. */
+    unsigned waits = 0, selections = 0, contended = 0, drained = 0;
+    for (;;) {
+        /* Finite drain work per pass; no cache/append mutex held here.
+         * This is a pressure drain, not D27's whole-call recovery protocol. */
+        for (int i = 0; i < 16; i++) {
+            if (efs_client_rpc_past_deadline())
+                goto pressure_exhausted;
+            efs_ino_t ino = efs_dcache_pressure_ino(after);
+            int rc;
+            if (!ino && after) {
+                after = 0;
+                ino = efs_dcache_pressure_ino(0);
+            }
+            if (!ino)
+                break;
+            after = ino;
+            selections++;
+            efs_buf_drain_enter();
+            rc = fuse_pressure_flush(ino);
+            efs_buf_drain_leave();
+            if (rc == FUSE_PRESSURE_CONTENDED) {
+                contended++;
+                continue;
+            }
+            if (rc != EFS_OK)
+                return rc == EFS_ERR_QUOTA ? -ENOSPC :
+                       rc == EFS_ERR_NOMEM ? -ENOMEM :
+                       rc == EFS_ERR_BUSY ? -EAGAIN : -EIO;
+            drained++;
+            /* Releasing old work never authorizes a late acceptance. */
+            if (efs_client_rpc_past_deadline())
+                goto pressure_exhausted;
+            efs_rdcache_trim();
+            efs_dcache_trim_metadata();
+            admission = efs_buf_reserve_request(bytes,
+                                                chunks * EFS_DCACHE_ENTRY_BUDGET);
+            if (admission == 0)
+                return 0;
+            if (admission != EFS_ERR_BUSY)
+                return -ENOMEM;
         }
-        if (!ino)
-            break;
-        after = ino;
-        efs_buf_drain_enter();
-        rc = fuse_pressure_flush(ino);
-        efs_buf_drain_leave();
-        if (rc == FUSE_PRESSURE_CONTENDED)
-            continue; /* Still bounded by sixteen selections and the deadline. */
-        if (rc != EFS_OK)
-            return rc == EFS_ERR_QUOTA ? -ENOSPC :
-                   rc == EFS_ERR_NOMEM ? -ENOMEM :
-                   rc == EFS_ERR_BUSY ? -EAGAIN : -EIO;
-        /* A successful drain can consume the remaining call budget. It
-         * releases old work; it does not authorize accepting this write. */
-        if (efs_client_rpc_past_deadline())
-            return -EAGAIN;
-        efs_rdcache_trim();
-        efs_dcache_trim_metadata();
-        admission = efs_buf_reserve_request(bytes,
-                                            chunks * EFS_DCACHE_ENTRY_BUDGET);
-        if (admission == 0)
-            return 0;
-        if (admission != EFS_ERR_BUSY)
-            return -ENOMEM;
-    }
-    /* A concurrent reservation or REPORT may release capacity without a
-     * dirty inode left to drain. Wait briefly outside all cache locks. */
-    for (int i = 0; i < 8; ++i) {
         uint64_t deadline = efs_client_rpc_deadline_ms();
         uint64_t now = stats_now_ms();
-        if (deadline && now >= deadline)
-            return -EAGAIN;
+        if ((deadline && now >= deadline) || (!deadline && waits >= 8))
+            goto pressure_exhausted;
         unsigned wait_us = 100000;
         if (deadline && deadline - now < 100)
             wait_us = (unsigned)(deadline - now) * 1000;
         usleep(wait_us);
-        /* Capacity becoming available at the deadline must not turn an
-         * expired request into an accepted write. */
+        waits++;
         if (efs_client_rpc_past_deadline())
-            return -EAGAIN;
+            goto pressure_exhausted;
         efs_rdcache_trim();
         efs_dcache_trim_metadata();
         admission = efs_buf_reserve_request(bytes,
@@ -151,6 +156,17 @@ static int fuse_write_admit(size_t size)
         if (admission != EFS_ERR_BUSY)
             return -ENOMEM;
     }
+pressure_exhausted:
+    /* Failure-only attribution: a completed cohort is not proof that
+     * capacity was freed, and a skipped stripe is not a storage failure. */
+    efs_buf_budget_stats(&live, &reserved, &backing, &limit);
+    fprintf(stderr, "write-pressure-exhausted selections=%u contended=%u "
+            "cohorts=%u waits=%u last_ino=%llu live=%llu reserved=%llu "
+            "now_ms=%llu deadline_ms=%llu\n", selections, contended,
+            drained, waits, (unsigned long long)after,
+            (unsigned long long)live, (unsigned long long)reserved,
+            (unsigned long long)stats_now_ms(),
+            (unsigned long long)efs_client_rpc_deadline_ms());
     return -EAGAIN;
 }
 

@@ -59,6 +59,7 @@ Found: 110 diagnostic keys in 275 (key, function) rows, 30 error codes; 387 `fpr
 | `dcache-flush-fail` | `src/client/write.c` | `efs_dcache_flush_ino` | `client/write` |
 | `dcache-inode-gone` | `src/client/write.c` | `dcache_retire_gone` | `client/write` |
 | `write-admission-fail` | `src/client/efs_fuse/write.c` | `fuse_write_admission_error` (entry deadline/report/buffer refusal; no accepted bytes) | `client/efs_fuse.write` |
+| `write-pressure-exhausted` | `src/client/efs_fuse/write.c` | `fuse_write_admit` (deadline or no-deadline fallback; selections, contended stripes, completed cohorts, waits and final body charges; no accepted bytes) | `client/efs_fuse.write` |
 | `dcache-pressure` | `src/client/efs_fuse/write.c` | `fuse_write_admit` | `client/efs_fuse.write` |
 | `degraded-mark` | `src/client/inode_rpc.c` | `efs_client_rpc_degraded_mark` | `client/inode_rpc` |
 | `efs-client` | `src/client/inode_rpc.c` | `efs_client_session_fence` | `client/inode_rpc` |

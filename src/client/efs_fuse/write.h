@@ -8,7 +8,8 @@
  * Owns no state. Admission reserves worst-case chunk capacity before any
  * byte is accepted; under capacity pressure it drains bounded cohorts
  * (fuse_pressure_flush, append.h) and retries within the caller's
- * deadline. Accepted bytes go to the write-back pool
+ * deadline, yielding between sixteen-selection passes. A caller without
+ * a deadline retains the eight-wait fallback. Accepted bytes go to the write-back pool
  * (efs_wb_enqueue_owned, writeback.h) or the append path.
  *
  * Failure behaviour (negative errno to the FUSE reply)
