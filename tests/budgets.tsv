@@ -775,3 +775,4 @@ python3 tests/test_soak_write_diagnostics.py	30	1	fast suite, 30 s ceiling	test	
 python3 tests/test_xattr_rpc_identity.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	xattr rpc identity regression
 python3 tests/test_xattr_wire.py	30	1	fast suite, 30 s ceiling	test	server/handler	Xattr mutation identity framing and read wire regression
 python3 tests/test_soak_snapshot_ring.py	30	1	fast suite, 30 s ceiling	test	harness	Bounded continuous snapshot retention and restart idempotence
+python3 tests/test_soak_service.py	30	1	fast suite, 30 s ceiling	test	harness	Continuous owned service preserves disk cutoff and bounded logs

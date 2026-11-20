@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Bounded 24h workload. Fixed namespaces; deletes every transaction; no cluster reset.
+"""Bounded deleting/reusing workload. Fixed namespaces; deletes every transaction; no cluster reset.
 Repro: workload.py op MOUNT PEER PREFIX SLOT SEED PROFILE
-Run: workload.py run MOUNT PEER PREFIX OUTPUT START_EPOCH DURATION
+Run: workload.py run MOUNT PEER PREFIX OUTPUT START_EPOCH DURATION_OR_continuous
 """
 import os,sys,time,json,hashlib,subprocess,collections,concurrent.futures,fcntl,errno,shutil
 from pathlib import Path
@@ -99,7 +99,7 @@ def atomic(path,obj):
     tmp=path.with_suffix('.tmp'); tmp.write_text(json.dumps(obj,sort_keys=True)); os.replace(tmp,path)
 def run(m,p,prefix,out,start,duration):
     out=Path(out); out.mkdir(exist_ok=False)
-    stop=start+duration; stats=collections.Counter(); profiles={x:collections.Counter() for x in PROFILES}; issues={}; lat={x:[0]*25 for x in PROFILES}
+    stop=None if duration is None else start+duration; drain=out.parent/'drain.request'; stats=collections.Counter(); profiles={x:collections.Counter() for x in PROFILES}; issues={}; lat={x:[0]*25 for x in PROFILES}
     state={'start':start,'end':stop,'prefix':prefix,'profiles':profiles,'issues':issues,'stats':stats,'latency_ms_log2':lat,'simulated_sessions':100,'workers':4}
     def job(w,seq,replay=False):
         slot=w*25+seq%25; profile=PROFILES[seq%len(PROFILES)]; seed=seq*4+w
@@ -113,15 +113,17 @@ def run(m,p,prefix,out,start,duration):
         return profile,seed,slot,result,time.monotonic()-before
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         seq=[0]*4; active={}; next_at=[start]*4; retries=RetryTracker()
-        while time.time()<stop or active:
+        while True:
             now=time.time()
+            draining=drain.exists() or (stop is not None and now>=stop)
+            if draining and not active:break
             try:
                 lease=json.loads((out.parent/'lease.json').read_text()); healthy=lease['valid_until']>now and lease['allow_write']
             except Exception:healthy=False
             free=shutil.disk_usage(out).free
             healthy=healthy and free>4*1024**3
             for w in range(4):
-                if w not in active and now<stop and healthy and now>=next_at[w]:
+                if w not in active and not draining and healthy and now>=next_at[w]:
                     active[w]=pool.submit(job,w,seq[w]);seq[w]+=1
             for w,f in list(active.items()):
                 if not f.done():continue
@@ -147,10 +149,11 @@ def run(m,p,prefix,out,start,duration):
                     # One exact seed/slot retry next, counted separately by ordinal.
                     if again:seq[w]-=1
                     next_at[w]=now+10
-            state.update(now=now,status='RUNNING' if healthy else 'DRAIN_ONLY',free_bytes=free)
+            state.update(now=now,status='DRAINING' if draining else ('RUNNING' if healthy else 'DRAIN_ONLY'),free_bytes=free)
             atomic(out/'status.json',state)
             time.sleep(1)
-    state.update(now=time.time(),status='COMPLETE_WITH_ISSUES' if stats['fail'] else 'COMPLETE');atomic(out/'status.json',state)
+    terminal='STOPPED' if duration is None or drain.exists() else 'COMPLETE'
+    state.update(now=time.time(),status=terminal+'_WITH_ISSUES' if stats['fail'] else terminal);atomic(out/'status.json',state)
 if __name__=='__main__':
     if sys.argv[1]=='op':print(json.dumps(operation(*sys.argv[2:5],int(sys.argv[5]),int(sys.argv[6]),sys.argv[7])))
-    else:run(*sys.argv[2:6],float(sys.argv[6]),float(sys.argv[7]))
+    else:run(*sys.argv[2:6],float(sys.argv[6]),None if sys.argv[7]=='continuous' else float(sys.argv[7]))

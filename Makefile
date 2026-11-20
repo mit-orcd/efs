@@ -613,6 +613,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_xattr_names.py
 	python3 tests/test_soak_store_usage.py
 	python3 tests/test_soak_snapshot_ring.py
+	python3 tests/test_soak_service.py
 	python3 tests/test_soak_retry_tracker.py
 	python3 tests/test_soak_workload_accounting.py
 	python3 tests/test_soak_lease_writer.py

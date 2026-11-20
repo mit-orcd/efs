@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Read compact aggregates from bounded owned logs; never copies raw logs."""
+import json,subprocess,sys
+root=sys.argv[1]
+assert root.startswith('/data1/efs/evidence/') and all(c.isalnum() or c in '/-_' for c in root)
+script=r'''
+from pathlib import Path
+import json,re,statistics,time
+r=Path(ROOT);out={'time':time.time(),'scope':'retained bounded log window','logs':{}}
+for name in ('client-a','client-b','node'):
+ rows=[];last=None;files=[]
+ for p in (r/(name+'.previous.log'),r/(name+'.log')):
+  if not p.exists():continue
+  files.append({'name':p.name,'bytes':p.stat().st_size})
+  with p.open(errors='replace') as f:
+   for line in f:
+    if 'CLOSE-PROF ' in line or 'report-split ' in line:rows.append({k:int(v) for k,v in re.findall(r'(\w+)=(\d+)',line)})
+    if 'RPC-PROF ' in line:last=line[-1800:].strip()
+ keys=('pack_ms','push_ms','finish_ms') if name=='node' else ('total_ms','wb_ms','append_lock_ms','put_ms','report_ms')
+ out['logs'][name]={'files':files,'samples':len(rows),'ms':{k:{'sum':sum(x.get(k,0) for x in rows),'median':statistics.median([x.get(k,0) for x in rows]) if rows else 0,'max':max([x.get(k,0) for x in rows],default=0)} for k in keys},'rpc_last':last}
+print(json.dumps(out))
+'''
+out={}
+for host in sys.argv[2:]:
+ p=subprocess.run(['ssh','-o','ConnectTimeout=6',host,'sudo -n -u efs python3 -'],input=('ROOT='+repr(root)+'\n'+script).encode(),capture_output=True,check=True,timeout=20)
+ out[host]=json.loads(p.stdout)
+print(json.dumps(out,indent=2))
