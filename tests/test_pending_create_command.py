@@ -34,10 +34,14 @@ void efs_telemetry_log(int critical, const char *format, ...) {
 #define HOST_CREATE_F_FENCE 4
 #define HOST_CREATE_F_PARENT 8
 #define HOST_CREATE_F_SYMLINK 16
+#define HOST_CREATE_F_MKDIR_ADMIT 32
+#define HOST_SESS_REG_LEN 26
 #define HOST_OPID_TRAILER 36
 #define HOST_CMD_MAX 1024
 #define APPLY_LOG(...) ((void)0)
 struct efs_raft_host {struct efs_kv *kv;};
+static int host_mkdir_admission_decode(const uint8_t *cmd,uint32_t len,uint8_t group,uint8_t *admission) {assert(0);return EFS_ERR_PROTO;}
+static int host_mkdir_admission_apply(struct efs_raft_host *h,const uint8_t *admission,uint8_t group) {assert(0);return EFS_ERR_PROTO;}
 static unsigned captured_calls,pending_calls,legacy_calls,fence_calls,fence_anchor;static int fence_rc;
 int efs_expiry_folders_fence(struct efs_kv *kv,uint32_t anchor){(void)kv;fence_calls++;fence_anchor=anchor;return fence_rc;}
 static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(unsigned i=0;i<8;i++)v=v<<8|p[i];return v;}

@@ -9,7 +9,7 @@ s=csrc.module('raft_host','EFS_NAMESPACE_OWNER_SOURCE')
 # owner-preparation verdict. Fresh ACTIVE/epoch/floor behavior is exercised by
 # test_namespace_admission_rounds and test_session_read_proof.
 assert s.count('host_namespace_session_admit_after_group(h,dsh,q,0,') == 2
-assert s.count('host_namespace_session_admit_covered(h,dsh,q,') == 3
+assert s.count('host_namespace_session_admit_covered(h,dsh,q,') == 2
 start=s.index('static uint64_t host_session_register_active_proof(')
 end=s.index('static int apply_session_cmd(',start)
 code=r'''

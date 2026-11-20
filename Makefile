@@ -667,6 +667,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_namespace_leader_route.py
 	python3 tests/test_metadata_read_route.py
 	python3 tests/test_namespace_admission_rounds.py
+	python3 tests/test_mkdir_admission_apply.py
 	python3 tests/test_session_combined_group.py
 	python3 tests/test_namespace_authority.py
 	python3 tests/test_w23_samples.py

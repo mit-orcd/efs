@@ -643,6 +643,7 @@ static uint64_t rd64be(const uint8_t *p)
 #define HOST_CREATE_F_FENCE 0x04
 #define HOST_CREATE_F_PARENT 0x08 /* generation + mtime_gen in log body */
 #define HOST_CREATE_F_SYMLINK 0x10 /* u32 target length + bytes before op-id */
+#define HOST_CREATE_F_MKDIR_ADMIT 0x20 /* first-touch session + single-group mkdir */
 #define HOST_OPID_TRAILER (EFS_OPID_UUID_LEN + 4u + 8u + 8u)
 
 static uint32_t pack_opid_trailer(uint8_t *p, const struct efs_opid_req *q)
@@ -1631,6 +1632,62 @@ static int apply_members_cmd(struct efs_raft_host *h, uint8_t group, const uint8
     return rc;
 }
 
+/* Strict co-commit frame: only a single-group directory CREATE, with no
+ * open owner, extra flags or trailing bytes. Decode before any admission
+ * effects at apply and before a forwarded command consults owner authority. */
+static int host_mkdir_admission_decode(const uint8_t *cmd,uint32_t clen,
+    uint8_t group,uint8_t admission[HOST_SESS_REG_LEN])
+{
+    if(clen<HOST_CREATE_NAME_OFF || cmd[0]!=EFS_MD_CMD_CREATE ||
+       cmd[1]!=(HOST_CREATE_F_OPID|HOST_CREATE_F_MKDIR_ADMIT))return EFS_ERR_PROTO;
+    uint32_t nl=cmd[30],tail=HOST_CREATE_NAME_OFF+nl+EFS_OPID_UUID_LEN+4;
+    if(!nl || clen!=tail+9+HOST_OPID_TRAILER ||
+       memchr(cmd+HOST_CREATE_NAME_OFF,0,nl) || !S_ISDIR(rd32be(cmd+10)))return EFS_ERR_PROTO;
+    for(uint32_t i=HOST_CREATE_NAME_OFF+nl;i<tail;i++)if(cmd[i])return EFS_ERR_PROTO;
+    efs_ino_t parent=rd64be(cmd+2),child=rd64be(cmd+tail);
+    uint8_t layout=cmd[tail+8];
+    if(!parent || !child || child==EFS_ROOT_INO || layout>EFS_META_LAYOUT_HASHED)return EFS_ERR_PROTO;
+    char name[EFS_MAX_NAME]={0};memcpy(name,cmd+HOST_CREATE_NAME_OFF,nl);
+    uint32_t shard=efs_kv_dentry_shard(parent,name,layout);
+    if(group!=efs_raft_shard_group(shard) ||
+       group!=efs_raft_shard_group(efs_kv_inode_shard(parent)) ||
+       group!=efs_raft_shard_group(efs_kv_inode_shard(child)))return EFS_ERR_PROTO;
+    struct efs_opid_req q;unpack_opid_trailer(cmd+tail+9,&q);
+    if(!efs_opid_req_valid(&q) || !q.id.session_epoch || q.ack>=q.id.seq)return EFS_ERR_PROTO;
+    memset(admission,0,HOST_SESS_REG_LEN);
+    admission[0]=EFS_MD_CMD_SESSION;admission[1]=EFS_MD_SESS_ESTABLISH;
+    memcpy(admission+2,q.id.client_uuid,EFS_OPID_UUID_LEN);
+    wr32be(admission+18,q.id.session_epoch);wr32be(admission+22,shard);
+    return EFS_OK;
+}
+
+/* Inside the entry's atomic KV apply scope. The foreign owner was checked
+ * before proposal and its REGISTER is durable; a fence racing that admission
+ * includes this participant and its ordered local rejection floor wins.
+ * Never consult remote authority during deterministic replicated apply. */
+static int host_mkdir_admission_apply(struct efs_raft_host *h,
+    const uint8_t admission[HOST_SESS_REG_LEN],uint8_t group)
+{
+    const uint8_t *uuid=admission+2;
+    uint32_t epoch=rd32be(admission+18),shard=rd32be(admission+22);
+    if(efs_raft_shard_group(efs_kv_session_shard(uuid))==group) {
+        struct efs_session_rec owner;
+        int rc=efs_session_get(h->kv,uuid,&owner);
+        if(rc==EFS_ERR_NOT_FOUND)return EFS_ERR_UNREGISTERED;
+        if(rc!=EFS_OK)return rc;
+        if(owner.epoch!=epoch)return EFS_ERR_FENCED;
+        if(owner.state==EFS_SESSION_FENCING)return EFS_ERR_BUSY;
+        if(owner.state!=EFS_SESSION_ACTIVE)return EFS_ERR_PROTO;
+        rc=efs_session_register_establish(h->kv,uuid,epoch,shard);
+        return rc==EFS_ERR_STALE?EFS_ERR_FENCED:rc;
+    }
+    int rc=efs_session_accept(h->kv,shard,uuid,epoch);
+    if(rc!=EFS_ERR_UNREGISTERED)return rc;
+    rc=efs_session_establish(h->kv,shard,uuid,epoch);
+    if(rc==EFS_ERR_STALE)return EFS_ERR_FENCED;
+    return rc==EFS_OK?efs_session_accept(h->kv,shard,uuid,epoch):rc;
+}
+
 /* Same encoding as sim pack_create / apply_create_cmd. S_IFDIR is mkdir
  * (same-group fast path). A replay of this command is the opid probe
  * inside the apply (recorded OK). EXIST from the name lookup is a
@@ -1650,9 +1707,13 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     if (clen < HOST_CREATE_NAME_OFF)
         return EFS_ERR_UNSUPPORTED;
     int pending=!!(cmd[1]&HOST_CREATE_F_PENDING);
-    if ((cmd[1]&~(HOST_CREATE_F_OPID|HOST_CREATE_F_PENDING|HOST_CREATE_F_FENCE|HOST_CREATE_F_PARENT|HOST_CREATE_F_SYMLINK)) ||
+    if ((cmd[1]&~(HOST_CREATE_F_OPID|HOST_CREATE_F_PENDING|HOST_CREATE_F_FENCE|HOST_CREATE_F_PARENT|HOST_CREATE_F_SYMLINK|HOST_CREATE_F_MKDIR_ADMIT)) ||
         (pending && !(cmd[1]&HOST_CREATE_F_OPID))) return EFS_ERR_UNSUPPORTED;
     int symlink=!!(cmd[1]&HOST_CREATE_F_SYMLINK);
+    uint8_t admission[HOST_SESS_REG_LEN];
+    int mkdir_admit=!!(cmd[1]&HOST_CREATE_F_MKDIR_ADMIT);
+    if(mkdir_admit && host_mkdir_admission_decode(cmd,clen,group,admission)!=EFS_OK)
+        return EFS_ERR_PROTO;
     parent = rd64be(cmd + 2);
     mode = rd32be(cmd + 10);
     memset(&at, 0, sizeof(at));
@@ -1725,6 +1786,10 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
             rc = efs_meta_apply_create_symlink(h->kv, &at, parent, name,
                 target, target_len, qp, want, lay, captured ? &capture : NULL, &ino);
         } else if (S_ISDIR(mode)) {
+            if(mkdir_admit) {
+                rc=host_mkdir_admission_apply(h,admission,group);
+                if(rc!=EFS_OK)return rc;
+            }
             if (qp || want)
                 rc = efs_meta_apply_mkdir_log_op(h->kv, &at, parent, mode, name,
                                                  want, lay, qp, &ino);
@@ -15023,6 +15088,18 @@ static int host_session_establish_admit(struct efs_raft_host *h,
     return host_session_establish_admit_covered(h,cmd,clen,group,hint,0);
 }
 
+/* Forwarded co-commit commands need the same fresh owner proof as ESTABLISH.
+ * Same-group authority is checked in log order by the atomic apply. */
+static int host_mkdir_admission_admit(struct efs_raft_host *h,
+    const uint8_t *cmd,uint32_t clen,uint8_t group,int *hint)
+{
+    uint8_t admission[HOST_SESS_REG_LEN];
+    int rc=host_mkdir_admission_decode(cmd,clen,group,admission);
+    if(rc!=EFS_OK)return rc;
+    if(efs_raft_shard_group(efs_kv_session_shard(admission+2))==group)return EFS_OK;
+    return host_session_establish_admit(h,admission,sizeof(admission),group,hint);
+}
+
 /* Global authority is consulted before proposal, never during replicated
  * apply. A completed epoch barrier is monotonic; local apply still requires
  * its durable rejection floor. No missing owner/floor is interpreted as OK. */
@@ -16118,6 +16195,10 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         rc=host_pack_sweep_next(h,group,cmd,clen,sweep_cmd,&clen);
         if (rc != EFS_OK) { out->rc=rc;return; }
         cmd=sweep_cmd;
+    }
+    if(clen>=2 && cmd[0]==EFS_MD_CMD_CREATE && (cmd[1]&HOST_CREATE_F_MKDIR_ADMIT)) {
+        rc=host_mkdir_admission_admit(h,cmd,clen,group,&hint);
+        if(rc!=EFS_OK){out->rc=rc;out->leader_hint=hint;return;}
     }
     if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION &&
         cmd[1] == EFS_MD_SESS_ESTABLISH) {
@@ -18056,9 +18137,10 @@ static int host_namespace_session_prepare_owner(struct efs_raft_host *h,
     }
     return rc==EFS_ERR_NOT_FOUND?EFS_ERR_UNREGISTERED:rc;
 }
-static int host_namespace_session_admit_covered(struct efs_raft_host *h,uint32_t shard,
-    const struct efs_opid_req *q,int *hint,uint8_t covered)
+static int host_namespace_session_prepare(struct efs_raft_host *h,uint32_t shard,
+    const struct efs_opid_req *q,int *hint,uint8_t covered,int *deferred)
 {
+    if(deferred)*deferred=0;
     if(!q || !efs_opid_req_valid(q) || !q->id.session_epoch)return EFS_ERR_UNREGISTERED;
     if(q->ack>=q->id.seq || shard>=EFS_SESSION_BITS)return EFS_ERR_INVAL;
     uint8_t group=efs_raft_shard_group(shard);
@@ -18103,6 +18185,7 @@ static int host_namespace_session_admit_covered(struct efs_raft_host *h,uint32_t
          * Apply rechecks ACTIVE/epoch, guards both keys and publishes neither
          * row if fencing/ownership/storage rejects admission. Cross-group
          * owners still need the original REGISTER-before-ESTABLISH protocol. */
+        if(deferred){*deferred=1;return EFS_OK;}
         cmd[1]=EFS_MD_SESS_REGISTER_ESTABLISH;
         rc=host_namespace_session_command(h,group,cmd,sizeof(cmd),hint);
         if(!rc)rc=efs_session_accept(h->kv,shard,q->id.client_uuid,q->id.session_epoch);
@@ -18114,6 +18197,7 @@ static int host_namespace_session_admit_covered(struct efs_raft_host *h,uint32_t
     if(host_hosts(h,owner))covered|=(uint8_t)(1u<<owner);
     cmd[1]=EFS_MD_SESS_ESTABLISH;
     rc=host_session_establish_admit_covered(h,cmd,sizeof(cmd),group,hint,covered);
+    if(rc==EFS_OK && deferred){*deferred=1;return EFS_OK;}
     if(rc==EFS_OK)rc=host_namespace_session_command(h,group,cmd,sizeof(cmd),hint);
     /* A leader-forwarded ESTABLISH is answered by the leader's reuse path
      * (a sibling request already established this shard) with no log index,
@@ -18125,6 +18209,11 @@ static int host_namespace_session_admit_covered(struct efs_raft_host *h,uint32_t
             rc=efs_session_accept(h->kv,shard,q->id.client_uuid,q->id.session_epoch);
     }
     return rc;
+}
+static int host_namespace_session_admit_covered(struct efs_raft_host *h,uint32_t shard,
+    const struct efs_opid_req *q,int *hint,uint8_t covered)
+{
+    return host_namespace_session_prepare(h,shard,q,hint,covered,NULL);
 }
 static int host_namespace_session_admit_after_group(struct efs_raft_host *h,
     uint32_t shard,const struct efs_opid_req *q,int owner_prepared,
@@ -21333,7 +21422,7 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
     struct host_txn_read_context txn={.host=h};
     int hint = -1;
     int rc, i, np = 0;
-    int stage = 0, stamp_lane = 0;
+    int stage = 0, stamp_lane = 0, admission_deferred = 0;
     int prof=read_prof_on();
     uint64_t started=prof?now_us_():0,session_us=0,prep_us=0,wait_us=0,commit_us=0;
     uint64_t phase=0;
@@ -21415,9 +21504,13 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
     if (rc == EFS_OK) {
         struct efs_opid_reply rep;
         phase=prof?now_us_():0;
-        int admitted=host_namespace_session_admit_covered(h,dsh,q,&hint,(uint8_t)((1u<<efs_raft_shard_group(psh))|(1u<<efs_raft_shard_group(dsh))|(1u<<efs_raft_shard_group(csh))));
+        int single_group=efs_raft_shard_group(psh)==efs_raft_shard_group(csh) &&
+                         efs_raft_shard_group(psh)==efs_raft_shard_group(dsh);
+        int admitted=host_namespace_session_prepare(h,dsh,q,&hint,
+            (uint8_t)((1u<<efs_raft_shard_group(psh))|(1u<<efs_raft_shard_group(dsh))|
+                      (1u<<efs_raft_shard_group(csh))),single_group?&admission_deferred:NULL);
         if(prof)session_us=now_us_()-phase;
-        int hit=admitted==EFS_OK?host_opid_replay(h,dsh,q,&rep):admitted;
+        int hit=admitted==EFS_OK?(admission_deferred?0:host_opid_replay(h,dsh,q,&rep)):admitted;
 
         if (hit < 0) {
             rc = hit;
@@ -21430,11 +21523,13 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         stage = 5;
         rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
     }
-    if (rc == EFS_OK) {
+    if (rc == EFS_OK && !admission_deferred) {
         set_inode_rc(out, EFS_ERR_EXIST, hint);
         return;
     }
-    if (rc == EFS_ERR_NOT_FOUND)
+    /* A duplicate may commit after the floor check. With deferred admission
+     * let ordered apply check its receipt before judging an existing name. */
+    if (rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && admission_deferred))
         rc = EFS_OK;
     if (rc == EFS_OK &&
         efs_raft_shard_group(psh) == efs_raft_shard_group(csh) &&
@@ -21454,6 +21549,7 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
                                      next, prow.layout, q, 0);
         }
         if (rc == EFS_OK) {
+            if(admission_deferred)mkcmd[1]|=HOST_CREATE_F_MKDIR_ADMIT;
             phase=prof?now_us_():0;
             rc = host_propose_wait(h, efs_raft_shard_group(psh), mkcmd, mklen,
                                    &hint);
