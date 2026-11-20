@@ -109,6 +109,22 @@ void __wrap_efs_raft_snap_import_drop(struct efs_raft *r, uint64_t incl, uint64_
     drop_term = term;
 }
 
+/* K127: host_publish_view reads the core's getters; the fake core answers
+ * zeros, which is enough to publish "this replica exists". */
+uint64_t __wrap_efs_raft_term(const struct efs_raft *r) { (void)r; return 0; }
+uint64_t __wrap_efs_raft_commit(const struct efs_raft *r) { (void)r; return 0; }
+int __wrap_efs_raft_leader(const struct efs_raft *r) { (void)r; return -1; }
+uint64_t __wrap_efs_raft_read_round(const struct efs_raft *r) { (void)r; return 0; }
+int __wrap_efs_raft_read_pending(const struct efs_raft *r) { (void)r; return 0; }
+uint64_t __wrap_efs_raft_read_index(const struct efs_raft *r) { (void)r; return 0; }
+uint64_t __wrap_efs_raft_read_context(const struct efs_raft *r) { (void)r; return 0; }
+int __wrap_efs_raft_read_quorum(const struct efs_raft *r) { (void)r; return 0; }
+int __wrap_efs_raft_read_proven(const struct efs_raft *r, uint64_t *round, uint64_t *index)
+{
+    (void)r; (void)round; (void)index;
+    return 0;
+}
+
 /* Run the GC pass with stderr captured into line (the telemetry log). */
 static void run_captured(struct efs_raft_host *h, void (*fn)(struct efs_raft_host *),
                          char *line, size_t cap)
@@ -582,6 +598,197 @@ static void test_retry_completion_settles(uint64_t applied, int expect_clear)
     fixture_free(&f);
 }
 
+/* K127: an install that rolled the core back below the node-local cursor
+ * lowers the cursor to the core's applied index before the mark goes; a
+ * forward install (cursor below applied) leaves it alone. */
+static uint64_t cursor_of(struct fixture *f)
+{
+    uint8_t key[7], v[16];
+    uint32_t vl = sizeof(v);
+
+    host_kv_cursor(0, 0, key, v);
+    return efs_kv_get(f->h->kv, key, sizeof(key), v, &vl) == EFS_OK ? rd64be(v) : 0;
+}
+
+static void test_settle_rewinds_cursor(uint64_t cursor, uint64_t applied, uint64_t want)
+{
+    struct fixture f;
+    struct host_group *g;
+    uint8_t key[7], v[16];
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    host_kv_cursor(0, cursor, key, v);
+    CHECK(efs_kv_put(f.h->kv, key, sizeof(key), v, sizeof(v)) == EFS_OK, "cursor planted");
+    CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
+    stub_snap_index = INCL;
+    stub_applied = applied;
+    host_snap_import_pump(f.h);
+    stub_snap_index = 0;
+    stub_applied = 0;
+    CHECK(!g->import_dirty && !mark_present(&f, 0), "settled and cleared");
+    CHECK(cursor_of(&f) == want, "cursor after the settle");
+    fixture_free(&f);
+}
+
+/* K127: the cursor cannot be lowered (its sync fails): the mark stays, the
+ * member stays dirty and asks for an image again. */
+static void test_settle_rewind_failure_keeps_mark(void)
+{
+    struct fixture f;
+    struct host_group *g;
+    uint8_t key[7], v[16];
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    host_kv_cursor(0, INCL + 5, key, v);
+    CHECK(efs_kv_put(f.h->kv, key, sizeof(key), v, sizeof(v)) == EFS_OK, "cursor planted");
+    CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
+    stub_snap_index = INCL;
+    stub_applied = INCL;
+    resync_calls = 0;
+    sync_calls = 0; sync_fail_at = 1;
+    host_snap_import_pump(f.h);
+    sync_fail_at = 0;
+    stub_snap_index = 0;
+    stub_applied = 0;
+    CHECK(g->import_dirty && mark_present(&f, 0) && resync_calls == 1,
+          "lowering failed: still marked, dirty, a new image is requested");
+    fixture_free(&f);
+}
+
+/* K127: the rewind also lowers the applied.N checkpoint file, the in-memory
+ * marks and the published durable cursor; without a published view it cannot
+ * write applied.N, so it fails closed (mark stays, image requested again). */
+static uint64_t applied_file_of(struct fixture *f)
+{
+    char path[EFS_MAX_PATH];
+    uint8_t buf[16];
+    int fd;
+    ssize_t n;
+
+    applied_path(f->h, 0, path, sizeof(path));
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return 0;
+    n = read(fd, buf, sizeof(buf));
+    close(fd);
+    return n == (ssize_t)sizeof(buf) ? rd64be(buf) : 0;
+}
+
+static void test_settle_rewinds_applied_file(int has_view)
+{
+    struct fixture f;
+    struct host_group *g;
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    g->applied_fd = -1;
+    g->applied_saved = INCL + 5;
+    g->cursor_durable = INCL + 5;
+    group_view_init(&f.h->gv);
+    if (has_view)
+        host_publish_view(&f.h->gv, 0, g->r);
+    CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
+    stub_snap_index = INCL;
+    stub_applied = INCL;
+    resync_calls = 0;
+    host_snap_import_pump(f.h);
+    stub_snap_index = 0;
+    stub_applied = 0;
+    if (has_view) {
+        CHECK(!g->import_dirty && !mark_present(&f, 0), "settled and cleared");
+        CHECK(g->applied_saved == INCL && applied_file_of(&f) == INCL, "applied.N lowered");
+        CHECK(g->cursor_durable == INCL, "durable cursor mark lowered");
+    } else {
+        CHECK(g->import_dirty && mark_present(&f, 0) && resync_calls == 1,
+              "no view: applied.N cannot be lowered, fail closed and ask again");
+        CHECK(applied_file_of(&f) == 0, "nothing written");
+    }
+    if (g->applied_fd >= 0)
+        close(g->applied_fd);
+    fixture_free(&f);
+}
+
+/* K127: the rewind waits for a KV-barrier or checkpoint job dispatched before
+ * the install. The fakes stay busy until the settle is seen blocked in
+ * pthread_cond_wait on their mutex (or, without a quiesce, has returned). */
+static struct host_kv_worker q_kv;
+static struct host_checkpoint_worker q_ck;
+static int q_saw_kv, q_saw_ck, q_done;
+int __real_pthread_cond_wait(pthread_cond_t *, pthread_mutex_t *);
+int __wrap_pthread_cond_wait(pthread_cond_t *c, pthread_mutex_t *m)
+{
+    if (m == &q_kv.mu)
+        __atomic_store_n(&q_saw_kv, 1, __ATOMIC_RELEASE);
+    if (m == &q_ck.mu)
+        __atomic_store_n(&q_saw_ck, 1, __ATOMIC_RELEASE);
+    return __real_pthread_cond_wait(c, m);
+}
+
+/* One releaser per worker, so a settle that skips one of them still ends. */
+struct q_rel { struct host_kv_worker *kv; struct host_checkpoint_worker *ck; int *saw; };
+static void *q_release(void *arg)
+{
+    struct q_rel *q = arg;
+    pthread_mutex_t *mu = q->kv ? &q->kv->mu : &q->ck->mu;
+    pthread_cond_t *cv = q->kv ? &q->kv->cv : &q->ck->cv;
+
+    while (!__atomic_load_n(q->saw, __ATOMIC_ACQUIRE) && !__atomic_load_n(&q_done, __ATOMIC_ACQUIRE))
+        sched_yield();
+    pthread_mutex_lock(mu);
+    if (q->kv)
+        q->kv->busy = 0;
+    else
+        q->ck->busy = 0;
+    pthread_cond_broadcast(cv);
+    pthread_mutex_unlock(mu);
+    return NULL;
+}
+
+static void test_settle_quiesces_workers(void)
+{
+    struct fixture f;
+    pthread_t t1, t2;
+    struct q_rel r1 = {&q_kv, NULL, &q_saw_kv}, r2 = {NULL, &q_ck, &q_saw_ck};
+
+    fixture_make(&f);
+    f.h->g[0].r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    memset(&q_kv, 0, sizeof(q_kv));
+    memset(&q_ck, 0, sizeof(q_ck));
+    pthread_mutex_init(&q_kv.mu, NULL);
+    pthread_cond_init(&q_kv.cv, NULL);
+    pthread_mutex_init(&q_ck.mu, NULL);
+    pthread_cond_init(&q_ck.cv, NULL);
+    q_kv.started = q_kv.busy = q_ck.started = q_ck.busy = 1;
+    q_saw_kv = q_saw_ck = q_done = 0;
+    f.h->kv_worker_p = &q_kv;
+    f.h->ckpt_worker_p = &q_ck;
+    CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
+    CHECK(pthread_create(&t1, NULL, q_release, &r1) == 0 && pthread_create(&t2, NULL, q_release, &r2) == 0,
+          "release threads");
+    stub_snap_index = INCL;
+    stub_applied = INCL;
+    host_snap_import_pump(f.h);
+    stub_snap_index = 0;
+    stub_applied = 0;
+    __atomic_store_n(&q_done, 1, __ATOMIC_RELEASE);
+    pthread_join(t1, NULL);
+    pthread_join(t2, NULL);
+    CHECK(q_saw_kv, "the settle waited for the busy KV-barrier worker");
+    CHECK(q_saw_ck, "the settle waited for the busy checkpoint worker");
+    f.h->kv_worker_p = NULL;
+    f.h->ckpt_worker_p = NULL;
+    fixture_free(&f);
+}
+
 /* K119 round 3: a settle left over from image N must not clear the mark over
  * a store that image N2 has since written to. N completes through the leader's
  * retry (settle pending, installed), N2 is accepted in the same drain, N2's
@@ -914,6 +1121,12 @@ int main(void)
     test_durable_mark();
     test_retry_completion_settles(INCL, 1);
     test_retry_completion_settles(INCL - 1, 0);
+    test_settle_rewinds_cursor(INCL + 5, INCL, INCL);
+    test_settle_rewinds_cursor(INCL - 3, INCL, INCL - 3);
+    test_settle_rewind_failure_keeps_mark();
+    test_settle_rewinds_applied_file(1);
+    test_settle_rewinds_applied_file(0);
+    test_settle_quiesces_workers();
     test_stale_settle_cannot_clear_mixed_store();
     test_unreadable_mark_is_written();
     test_dirty_without_mark_marks_before_first_batch();
@@ -927,11 +1140,11 @@ int main(void)
     test_queued_import_dropped(INCL + 5, EFS_RAFT_FOLLOWER, 1);
     test_queued_import_dropped(INCL - 1, EFS_RAFT_LEADER, 1);
     test_queued_import_dropped(INCL - 1, EFS_RAFT_FOLLOWER, 0);
-    /* K127: with a resync pending, the image at the applied index runs */
+    /* K127: with a resync pending, an image at or below the applied index runs */
     stub_resync_pending = 1;
     test_queued_import_dropped(INCL, EFS_RAFT_FOLLOWER, 0);
     stub_resync_pending = 1;
-    test_queued_import_dropped(INCL + 5, EFS_RAFT_FOLLOWER, 1);
+    test_queued_import_dropped(INCL + 5, EFS_RAFT_FOLLOWER, 0);
     stub_resync_pending = 1;
     test_queued_import_dropped(INCL, EFS_RAFT_LEADER, 1);
     printf("PASS K113: newer snapshot chunk keeps the import, the pump steps and installs it without a leader retry\n");

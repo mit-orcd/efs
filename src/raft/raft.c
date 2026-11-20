@@ -89,6 +89,7 @@ struct efs_raft {
     uint64_t campaigns_held, capacity_stepdowns, capacity_log_tick;
     unsigned last_commit_bits; /* W145: quorum that made the last leader commit */
     int resync_requested;      /* W145 repair: see efs_raft_request_resync */
+    int resync_deferred;       /* K127: asked while recv_persisting; applied when it ends */
     int snap_want;             /* W130/K6: a resyncing peer pulled match 0; the
                                 * pump must export an image outside the byte
                                 * cadence so send_snap has one to ship */
@@ -275,6 +276,10 @@ static int receive_persist(struct efs_raft *r, int (*persist)(void *), void *ctx
     r->recv_persisting = 1;
     int rc = r->recv_persist ? r->recv_persist(r->net, persist, ctx) : persist(ctx);
     r->recv_persisting = 0;
+    if (r->resync_deferred) {
+        r->resync_deferred = 0;
+        (void)efs_raft_request_resync(r);
+    }
     if (r->recv_replies != owner || r->current_term != term || r->boot_id != boot)
         return EFS_ERR_IO;
     return rc;
@@ -2142,7 +2147,14 @@ static int snap_installed(struct efs_raft *r, struct efs_raft_msg *m,
                     "(applied was %llu)\n", r->group, (unsigned long long)incl,
                     (unsigned long long)incl_t, (unsigned long long)r->last_applied);
         r->resync_requested = 0;
+        /* K127: a rollback (image below applied) also drops commit to incl.
+         * The log after incl is this member's own, not yet proven against
+         * the leader's: AppendEntries proves it again (a conflict above the
+         * commit truncates normally) and re-raises commit. */
+        int rolled_back = incl < r->last_applied;
         r->last_applied = incl;
+        if (rolled_back && r->commit_index > incl)
+            r->commit_index = incl;
         r->log_old = cfg_old; __atomic_store_n(&r->app_old, r->log_old, __ATOMIC_RELEASE);
         r->log_new = cfg_new; __atomic_store_n(&r->app_new, r->log_new, __ATOMIC_RELEASE);
     }
@@ -2228,14 +2240,18 @@ static int on_snap_req(struct efs_raft *r, const struct efs_raft_msg *in)
                 (unsigned long long)offset, done, plen,
                 (unsigned long long)r->last_applied,
                 (unsigned long long)r->snap_idx);
-    /* K127: a member that asked for a resync distrusts its store at its own
-     * applied index. An image at exactly that index is the repair: the host
-     * rewrites the store to the state at incl (the same for every replica)
-     * and the install keeps last_applied and the log after incl. */
-    int same_index_repair = r->resync_requested && incl == r->last_applied &&
-                            incl >= r->snap_idx;
+    /* K127: a member that asked for a resync distrusts its store at every
+     * index up to its applied one. An image in [snap_idx, applied] is the
+     * repair: the host rewrites the store to the state at incl (the same for
+     * every replica), the install sets last_applied to incl and keeps the
+     * log after it, which the member then replays. Below snap_idx the log
+     * has a gap (the store never moves its snapshot back), so such an image
+     * stays unseen. A member with no request never takes this path: its
+     * applied index only moves forward. */
+    int repair = r->resync_requested && incl >= r->snap_idx &&
+                 incl <= r->last_applied;
     if (incl == 0 || incl < r->snap_idx ||
-        (!same_index_repair && incl <= r->last_applied && incl <= r->snap_idx)) {
+        (!repair && incl <= r->last_applied && incl <= r->snap_idx)) {
         m.success = 1;
         m.vote_granted = 1;
         m.match_index = r->snap_idx ? r->snap_idx : last_i;
@@ -2243,7 +2259,7 @@ static int on_snap_req(struct efs_raft *r, const struct efs_raft_msg *in)
     }
     /* Already applied through incl: truncate, do not import an older
      * image over a newer KV. */
-    if (!same_index_repair && r->last_applied >= incl) {
+    if (!repair && r->last_applied >= incl) {
         return snap_installed(r, &m, incl, incl_t, 0, 0, 0);
     }
     if (offset == 0) {
@@ -2324,7 +2340,8 @@ static int on_snap_req(struct efs_raft *r, const struct efs_raft_msg *in)
  * the host refused meanwhile). Installing an older complete image is valid:
  * the member's state becomes exactly the state at incl, and the log after it
  * (or a newer snapshot) follows. Applies were blocked during the import, so
- * last_applied is at most incl (equal only while a resync is pending, K127).
+ * last_applied is at most incl (at or above it only while a resync is
+ * pending: K127, the install then rolls last_applied back to incl).
  * The ack goes to the current leader. */
 int efs_raft_snap_imported(struct efs_raft *r, uint64_t incl, uint64_t term)
 {
@@ -2332,8 +2349,8 @@ int efs_raft_snap_imported(struct efs_raft *r, uint64_t incl, uint64_t term)
     int rc, to;
 
     if (!r || r->role == EFS_RAFT_LEADER || incl == 0 || incl != r->imp_incl ||
-        term != r->imp_term || incl < r->last_applied || incl < r->snap_idx ||
-        (incl == r->last_applied && !r->resync_requested))
+        term != r->imp_term || incl < r->snap_idx ||
+        (incl <= r->last_applied && !r->resync_requested))
         return EFS_ERR_INVAL;
     memset(&m, 0, sizeof(m));
     m.type = EFS_RAFT_MSG_SNAP_REP;
@@ -3228,8 +3245,12 @@ int efs_raft_request_resync(struct efs_raft *r)
 {
     if (!r)
         return EFS_ERR_INVAL;
-    if (r->recv_persisting)
+    if (r->recv_persisting) {
+        /* K127: kept, not lost: receive_persist applies it when the persist
+         * ends, so a host that ignores BUSY still ends up with the request. */
+        r->resync_deferred = 1;
         return EFS_ERR_BUSY;
+    }
     if (r->role == EFS_RAFT_LEADER)
         return EFS_ERR_NOT_PRIMARY;
     r->resync_requested = 1;

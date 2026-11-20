@@ -366,6 +366,8 @@ struct host_lock_wait {
 
 struct efs_raft_host {
     struct efs_telemetry *telemetry; /* immutable until host workers stop */
+    struct host_kv_worker *kv_worker_p;           /* pump only (K127): the pump's workers, */
+    struct host_checkpoint_worker *ckpt_worker_p; /* read by host_workers_quiesce on the pump */
     struct efsd_server *s;
     int raft_id;
     /* W153/K33: member count. Before formation EFS_FORMATION_MIN (group 0
@@ -3919,6 +3921,9 @@ static int snap_import_mark_clear(struct efs_raft_host *h, struct host_group *g)
     return rc;
 }
 
+/* K127: defined after persist_applied and the pump workers (see host_applied_rewind). */
+static int host_applied_rewind(struct efs_raft_host *h, struct host_group *g);
+
 /* attach_replica, g->r set: a mark found at startup means an import was cut
  * off. The group does not apply or campaign until a new image completes. */
 static int snap_import_mark_load(struct efs_raft_host *h, struct host_group *g)
@@ -4228,6 +4233,16 @@ static int snap_import_settle(struct efs_raft_host *h, struct host_group *g,
     /* The installed snapshot's index, not applied: apply_committed also
      * advances applied over empty and config entries. */
     ok = install_known ? install_rc == EFS_OK : efs_raft_snap_index(g->r) >= incl;
+    /* K127: an image below the old applied index rolled the core back; the
+     * node-local cursor and applied.N checkpoint must follow before the mark
+     * goes, or a restart would resume above the store and skip entries. */
+    if (ok && host_applied_rewind(h, g) != EFS_OK) {
+        efs_telemetry_log(0, "raft-snap: group=%u import incl=%llu installed but "
+                "the applied checkpoint could not be lowered: store changed, "
+                "waiting for an image\n", g->group, (unsigned long long)incl);
+        (void)efs_raft_request_resync(g->r);
+        return 1;
+    }
     if (ok && snap_import_mark_clear(h, g) == EFS_OK)
         return 1;
     efs_telemetry_log(0, "raft-snap: group=%u import incl=%llu %s: store changed, "
@@ -8345,6 +8360,63 @@ static void host_pending_reads(struct efs_raft_host *h)
     if(published)host_waiters_wake(&h->gv);
 }
 
+static void host_workers_quiesce(struct efs_raft_host *h)
+{
+    struct host_kv_worker *k = h->kv_worker_p;
+    struct host_checkpoint_worker *c = h->ckpt_worker_p;
+
+    if (k && k->started) {
+        pthread_mutex_lock(&k->mu);
+        while (k->busy) pthread_cond_wait(&k->cv, &k->mu);
+        pthread_mutex_unlock(&k->mu);
+    }
+    if (c && c->started) {
+        pthread_mutex_lock(&c->mu);
+        while (c->busy) pthread_cond_wait(&c->cv, &c->mu);
+        pthread_mutex_unlock(&c->mu);
+    }
+}
+
+/* K127, pump, h->mu held, after the core installed an image: lower the
+ * restart checkpoints (KV cursor, applied.N, in-memory marks) to the core's
+ * applied index when they are above it. A forward install leaves them alone. */
+static int host_applied_rewind(struct efs_raft_host *h, struct host_group *g)
+{
+    uint64_t a = efs_raft_applied(g->r);
+    uint8_t key[7], v[16];
+    uint32_t vl = sizeof(v);
+    int gi = (int)(g - h->g), rc;
+
+    /* A KV-barrier or checkpoint job dispatched before the import still holds
+     * the old, higher indexes and would publish or write them after this
+     * lowering: wait for both (the pump is their only dispatcher). */
+    host_workers_quiesce(h);
+    host_kv_cursor(g->group, 0, key, v);
+    rc = efs_kv_get(h->kv, key, sizeof(key), v, &vl);
+    if (rc == EFS_OK && (vl != sizeof(v) || rd64be(v) > a)) {
+        host_kv_cursor(g->group, a, key, v);
+        rc = efs_kv_put(h->kv, key, sizeof(key), v, sizeof(v));
+        if (rc == EFS_OK)
+            rc = efs_kv_lsm_sync_now(h->kv);
+    } else if (rc == EFS_ERR_NOT_FOUND)
+        rc = EFS_OK;
+    if (rc != EFS_OK)
+        return rc;
+    if (__atomic_load_n(&g->cursor_durable, __ATOMIC_ACQUIRE) > a)
+        __atomic_store_n(&g->cursor_durable, a, __ATOMIC_RELEASE);
+    if (g->applied_saved > a) {
+        struct host_view view;
+
+        /* persist_applied returns OK without writing for index 0 or when no
+         * view is published: applied.N would stay high. Fail closed instead. */
+        host_view_get(&h->gv, (uint8_t)(gi << 1), &view);
+        if (!a || !view.has)
+            return EFS_ERR_IO;
+        return persist_applied(h, gi, a, now_us_(), 1);
+    }
+    return EFS_OK;
+}
+
 /* A decoder may run under a KV scan lock. Record a bounded key and wake
  * the pump only; acquiring h->mu here would invert the apply lock order. */
 static void host_stored_decode_error(void *ctx, const uint8_t *key, uint32_t len)
@@ -8413,6 +8485,8 @@ static void *host_pump(void *arg)
     struct host_kv_worker kv_worker;
     if(host_kv_start(&kv_worker,h,&checkpoint)!=EFS_OK)
         efs_telemetry_log(0,"raft-host: KV worker unavailable; using synchronous persistence\n");
+    h->ckpt_worker_p = &checkpoint;
+    h->kv_worker_p = &kv_worker;
 
     while (__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
         struct pollfd pfd;
@@ -8653,6 +8727,8 @@ static void *host_pump(void *arg)
         uint64_t idx[HOST_NGROUPS];
         int i;
 
+        h->kv_worker_p = NULL;
+        h->ckpt_worker_p = NULL;
         if(host_kv_stop(&kv_worker)!=EFS_OK)
             efs_telemetry_log(0,"raft-host: KV worker persistence failed during drain\n");
         if(host_checkpoint_stop(&checkpoint)!=EFS_OK)
@@ -11070,11 +11146,11 @@ static void host_snap_import_pass(struct efs_raft_host *h)
              * is up), and a leader never installs one: importing would put
              * an older store under a newer Raft position. Drop it before the
              * KV is touched. h->mu is held, so no apply lands in between. */
-            /* K127: at exactly the applied index the image is the repair
-             * for a member that asked for a resync; without the request it
-             * is redundant and dropped as before. */
-            if (applied > incl ||
-                (applied == incl && !efs_raft_resync_pending(h->g[gi].r)) ||
+            /* K127: with a resync pending, an image at or below the applied
+             * index is the repair (the store is rolled back to it, the log
+             * after it replays); without the request it is redundant and
+             * dropped as before. */
+            if ((applied >= incl && !efs_raft_resync_pending(h->g[gi].r)) ||
                 efs_raft_role(h->g[gi].r) == EFS_RAFT_LEADER) {
                 uint64_t term;
 

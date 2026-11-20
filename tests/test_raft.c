@@ -2630,15 +2630,70 @@ static void test_resync_between_snapshot_and_applied(void)
     if (!r) { efs_raft_mem_free(st); return; }
     CHECK(k127_image(r, 5, 'A', 5) == EFS_OK && app.snap_at == 5, "image 5");
     CHECK(k127_ae(r, 5, 3, 7) == EFS_OK && efs_raft_applied(r) == 7, "entries 6..8, commit 7");
+    /* K127 below applied: a clean member never moves back (image 6 only
+     * compacts its log), a member with a resync pending is rolled back to
+     * the image and replays the log after it. */
+    CHECK(k127_image(r, 6, 'B', 6) == EFS_OK && app.snap_at == 5 && efs_raft_applied(r) == 7 &&
+          efs_raft_snap_index(r) == 6, "clean member: image 6 not imported, applied stays 7");
+    efs_raft_free(r); efs_raft_mem_free(st);
+    memset(&app, 0, sizeof(app));
+    r = k127_member(&app, &st, &cfg);
+    if (!r) { efs_raft_mem_free(st); return; }
+    (void)k127_image(r, 5, 'A', 5);
+    CHECK(k127_ae(r, 5, 3, 7) == EFS_OK && efs_raft_applied(r) == 7, "entries 6..8, commit 7");
     CHECK(efs_raft_request_resync(r) == EFS_OK, "resync");
-    CHECK(k127_image(r, 6, 'B', 6) == EFS_OK && app.snap_at == 5 && efs_raft_applied(r) == 7,
-          "image 6 (below applied) is not imported");
-    CHECK(efs_raft_resync_pending(r), "still pending");
-    CHECK(k127_image(r, 7, 'C', 7) == EFS_OK && app.snap_at == 7 && efs_raft_applied(r) == 7 &&
-          !efs_raft_resync_pending(r), "image 7 (applied) imported, request cleared");
-    int n7 = app.n;
-    CHECK(k127_ae(r, 8, 0, 8) == EFS_OK && efs_raft_applied(r) == 8 && app.n == n7 + 1,
-          "entry 8 applies on top of the image");
+    CHECK(k127_image(r, 4, 'Z', 4) == EFS_OK && app.snap_at == 5 && efs_raft_resync_pending(r),
+          "image 4 (below the snapshot index, log gap) stays unseen");
+    CHECK(k127_image(r, 6, 'B', 6) == EFS_OK && app.snap_at == 6 && efs_raft_applied(r) == 6 &&
+          !efs_raft_resync_pending(r), "image 6 (below applied 7) imported, applied rolled back to 6");
+    int n6 = app.n;
+    CHECK(k127_ae(r, 8, 0, 8) == EFS_OK && efs_raft_applied(r) == 8 && app.n == n6 + 2,
+          "entries 7 and 8 replay from the kept log");
+    efs_raft_free(r); efs_raft_mem_free(st);
+
+    /* the rollback drops commit to the image: the member's applied entry 7
+     * came from a log the new leader does not share; the leader's entry 7
+     * (term 2) replaces it instead of hitting a conflict at or below commit */
+    memset(&app, 0, sizeof(app));
+    r = k127_member(&app, &st, &cfg);
+    if (!r) { efs_raft_mem_free(st); return; }
+    (void)k127_image(r, 5, 'A', 5);
+    (void)k127_ae(r, 5, 3, 7);
+    (void)efs_raft_request_resync(r);
+    CHECK(k127_image(r, 6, 'B', 6) == EFS_OK && efs_raft_applied(r) == 6, "image 6 imported");
+    {
+        struct efs_raft_msg m = {0};
+        static const uint8_t bytes[] = "XY";
+        m.type = EFS_RAFT_MSG_AE_REQ; m.from = 0; m.to = 1; m.term = 2;
+        m.prev_index = 6; m.prev_term = 1; m.leader_commit = 7; m.nentries = 1;
+        m.entries[0].term = 2; m.entries[0].cmd = bytes; m.entries[0].clen = 1;
+        int n0 = app.n;
+        CHECK(efs_raft_recv(r, &m) == EFS_OK && efs_raft_applied(r) == 7 && app.n == n0 + 1,
+              "the leader's entry 7 replaces the member's and applies (no conflict below commit)");
+    }
+    efs_raft_free(r); efs_raft_mem_free(st);
+
+    /* closing chunk answered BUSY below applied: the host's later install */
+    memset(&app, 0, sizeof(app));
+    r = k127_member(&app, &st, &cfg);
+    if (!r) { efs_raft_mem_free(st); return; }
+    (void)k127_image(r, 5, 'A', 5);
+    (void)k127_ae(r, 5, 3, 7);
+    app.hold_snapshot = 1;
+    CHECK(k127_image(r, 6, 'B', 6) == EFS_OK, "image 6 queued without a resync");
+    CHECK(efs_raft_snap_imported(r, 6, 1) == EFS_ERR_INVAL && efs_raft_applied(r) == 7,
+          "no resync: a late host install below applied is refused");
+    efs_raft_free(r); efs_raft_mem_free(st);
+    memset(&app, 0, sizeof(app));
+    r = k127_member(&app, &st, &cfg);
+    if (!r) { efs_raft_mem_free(st); return; }
+    (void)k127_image(r, 5, 'A', 5);
+    (void)k127_ae(r, 5, 3, 7);
+    (void)efs_raft_request_resync(r);
+    app.hold_snapshot = 1;
+    CHECK(k127_image(r, 6, 'B', 6) == EFS_OK && efs_raft_resync_pending(r), "image 6 queued with a resync");
+    CHECK(efs_raft_snap_imported(r, 6, 1) == EFS_OK && efs_raft_applied(r) == 6 &&
+          !efs_raft_resync_pending(r), "host install below applied rolls back and clears the request");
     efs_raft_free(r); efs_raft_mem_free(st);
 
     /* the install guard: closing chunk queued at 7, applied reaches 7 by
@@ -2652,6 +2707,44 @@ static void test_resync_between_snapshot_and_applied(void)
     CHECK(k127_ae(r, 5, 2, 7) == EFS_OK && efs_raft_applied(r) == 7, "applied reaches 7");
     CHECK(!efs_raft_resync_pending(r), "no resync");
     CHECK(efs_raft_snap_imported(r, 7, 1) == EFS_ERR_INVAL, "equal-index install without resync refused");
+    efs_raft_free(r); efs_raft_mem_free(st);
+}
+
+/* K127 gap 2: a resync asked for while the receive owner is persisting
+ * (BUSY) is kept and applied when the persist ends. */
+static struct efs_raft *persist_hook_r;
+static int persist_hook_rc = -1, persist_hook_pending = -1;
+static int resync_persist_hook(void *net, int (*persist)(void *), void *ctx)
+{
+    (void)net;
+    if (persist_hook_rc == -1) { /* one-shot: the first persist of the receive */
+        persist_hook_rc = efs_raft_request_resync(persist_hook_r);
+        persist_hook_pending = efs_raft_resync_pending(persist_hook_r);
+    }
+    return persist(ctx);
+}
+
+static void test_resync_during_persist_is_kept(void)
+{
+    struct efs_raft_cfg cfg; struct efs_raft_store *st;
+    struct app app = {0};
+    struct efs_raft *r;
+
+    memset(&cfg, 0, sizeof(cfg));
+    st = efs_raft_mem_create();
+    cfg.n = 3; cfg.id = 1; cfg.voters = 7;
+    cfg.store = st; cfg.store_ctx = st; cfg.send = discard_send;
+    cfg.apply = apply_cmd; cfg.app = &app; cfg.snap_chunk = snap_chunk;
+    cfg.election_ticks = 10; cfg.heartbeat_ticks = 2;
+    cfg.recv_persist = resync_persist_hook;
+    r = test_raft_new(&cfg);
+    CHECK(r != NULL, "persist fixture");
+    if (!r) { efs_raft_mem_free(st); return; }
+    persist_hook_r = r; persist_hook_rc = -1; persist_hook_pending = -1;
+    CHECK(k127_ae(r, 0, 1, 0) == EFS_OK, "entry appended through the persist hook");
+    CHECK(persist_hook_rc == EFS_ERR_BUSY && persist_hook_pending == 0,
+          "the request made inside the persist is BUSY and not yet pending");
+    CHECK(efs_raft_resync_pending(r), "the request is pending once the persist ended");
     efs_raft_free(r); efs_raft_mem_free(st);
 }
 
@@ -4275,6 +4368,7 @@ int main(int argc, char **argv)
         RUN(test_snap_imported_guards);
         RUN(test_resync_same_index_image);
         RUN(test_resync_between_snapshot_and_applied);
+        RUN(test_resync_during_persist_is_kept);
         RUN(test_snap_imported_send_and_leader);
         RUN(test_pressure_vetoes_campaign);
         RUN(test_install_snapshot);

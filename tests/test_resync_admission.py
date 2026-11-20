@@ -24,7 +24,7 @@ void efs_telemetry_log(int critical, const char *format, ...) {
     (void)critical; va_list ap; va_start(ap, format); vfprintf(stderr, format, ap); va_end(ap);
 }
 #include <string.h>
-struct efs_raft { int recv_persisting,role,leader,resync_requested;
+struct efs_raft { int recv_persisting,role,leader,resync_requested,resync_deferred;
     unsigned group;
     uint64_t prevote_term,prevote_bits,vote_bits,commit_index,last_applied; };
 static unsigned forgets,resets;
@@ -35,7 +35,9 @@ int main(void){
  struct efs_raft r,before;memset(&r,0,sizeof(r));
  assert(EFS_ERR_BUSY==-13);r.role=EFS_RAFT_FOLLOWER;r.recv_persisting=1;
  memcpy(&before,&r,sizeof(r));assert(efs_raft_request_resync(&r)==EFS_ERR_BUSY);
- assert(!memcmp(&r,&before,sizeof(r)) && !forgets && !resets);
+ /* K127: the fence mutates nothing but the one deferral flag, which receive_persist consumes when the persist ends */
+ before.resync_deferred=1;
+ assert(!memcmp(&r,&before,sizeof(r)) && !forgets && !resets && !r.resync_requested);
  r.recv_persisting=0;assert(efs_raft_request_resync(&r)==EFS_OK);
  assert(r.resync_requested && forgets==1 && resets==1);
  r=(struct efs_raft){0};r.role=EFS_RAFT_LEADER;
