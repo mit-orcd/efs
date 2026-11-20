@@ -38,7 +38,8 @@ static int pack_lock_cmd(uint8_t*o,uint32_t*n,uint8_t k,const struct efs_lock_re
 static int host_propose_wait(struct efs_raft_host*h,uint8_t g,const uint8_t*c,uint32_t n,int*hint){(void)h;(void)g;(void)c;(void)n;(void)hint;return 0;}
 static uint32_t efs_kv_inode_shard(efs_ino_t i){(void)i;return 0;}
 static int efs_meta_apply_opid_probe(struct efs_kv*kv,uint32_t sh,const struct efs_opid*id,struct efs_opid_reply*rp){(void)kv;(void)sh;(void)id;
- if(!__atomic_load_n(&receipt_known,__ATOMIC_ACQUIRE))return 0;rp->rc=EFS_OK;return 1;}
+ if(!__atomic_load_n(&receipt_known,__ATOMIC_ACQUIRE)){return 0;}
+ rp->rc=EFS_OK;return 1;}
 '''+''.join(cut(n) for n in ('static int lock_wait_queued_locked(','static int lock_wait_is_head_locked(','static void lock_wait_signal_locked(','static void lock_wait_unlink_locked(','static void lock_wait_put_locked(','static int lock_wait_finish(','static int host_lock_wait('))+r'''
 static struct efs_raft_host h={.wait_mu=PTHREAD_MUTEX_INITIALIZER,.running=1,.leader=1};
 static struct efs_lock_req req;
