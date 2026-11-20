@@ -44,7 +44,7 @@ Option A is local to the receiver: no wire or leader change.
 
 - `tests/test_raft.c` `test_resync_between_snapshot_and_applied` (rewritten): clean member, image 6 below applied 7: not imported, applied stays 7; dirty member: image 4 (below `snap_idx`) unseen, image 6 imported and applied rolled back to 6, entries 7 and 8 replay; closing chunk queued below applied: install refused without a resync, accepted and clearing with one.
 - `test_resync_during_persist_is_kept`: a request made inside the persist hook is BUSY, then pending when the persist ended.
-- `tests/test_snap_import_pump.c`: image below applied with a pending resync runs (devel dropped it); `test_settle_rewinds_cursor`: cursor above the core's applied is lowered before the mark goes, a lower cursor is left alone.
+- `tests/test_snap_import_pump.c`: image below applied with a pending resync runs (devel dropped it); `test_settle_rewinds_cursor`: cursor above the core's applied is lowered before the mark goes, a lower cursor is left alone; `test_settle_rewind_failure_keeps_mark`: a failed cursor sync keeps the mark and asks again; `test_settle_rewinds_applied_file(1)`: `applied.N` file, `applied_saved` and `cursor_durable` lowered; `(0)`: no published view, the rewind fails closed (mark stays, image requested); `test_settle_quiesces_workers`: fake busy KV-barrier and checkpoint workers, held until the settle is seen blocked on each (`pthread_cond_wait` wrapped), so a skipped wait fails instead of racing.
 
 ## Results
 
@@ -69,6 +69,12 @@ Tested source: branch `claude/k127-below-applied-afd61b`, base devel `984751cf3`
 | m7 | install guard without the resync condition (clean member late install) | `test_raft`: refused without a resync |
 | m8 | commit not dropped on a rollback | `test_raft`: divergent entry replaced |
 | m9 | no-resync equal-index drop removed from the host pass | `test_snap_import_pump` |
+| m10 | no `host_workers_quiesce` before the rewind | `test_snap_import_pump`: waited for the KV-barrier worker |
+| m11 | `applied.N` never lowered | `test_snap_import_pump`: applied.N lowered |
+| m12 | `cursor_durable` never lowered | `test_snap_import_pump`: durable cursor mark lowered |
+| m13 | no view: rewind reports success without writing | `test_snap_import_pump`: fail closed |
+| m14 | quiesce skips the checkpoint worker | `test_snap_import_pump`: waited for the checkpoint worker |
+| m15 | quiesce skips the KV-barrier worker | `test_snap_import_pump`: waited for the KV-barrier worker |
 
 **Live, leader-change shape.** Member 2's apply of group 2 is held (`EFS_FAULT_GROUP_APPLY_FILE`), writes through member 1 raise members 1 and 3 above it, leadership of group 2 moves to member 2, member 1 stops. Member 3 gets `raft-resync` and, with member 1 gone, no commit is possible until it accepts an image. Observed 60 s.
 
@@ -89,7 +95,19 @@ Tested source: branch `claude/k127-below-applied-afd61b`, base devel `984751cf3`
 | `tests/sanitizer_check.sh asan` | PASS, 82 run, 0 failed (539 s) |
 | Mac: `sh scripts/rebuild-code-graph.sh`, `python3 tests/test_code_graph.py`, `make docs-check` | rc 0 |
 
-The nine mutants and the devel baseline ran on the head before the three source-slicing fixes (same logic, functions moved); they were not rerun.
+The devel baseline ran on the head before the three source-slicing fixes (same logic, functions moved); it was not rerun. **Review round (N1 to N7), head named in the report, fresh tree, fstor007, load about 2 (`uptime` in `gates/uptime.txt`).** Raw logs: `~/efs-artifacts/k127d-20261119/` on the ORCD home (`SHA256SUMS` inside). The quiesce runs on every settle, not only on a rollback: a known cost.
+
+| Step | Result |
+|---|---|
+| `make -j16 all`, `make -j16 efsd`, `make tests/faults/efsd` | rc 0 |
+| `make -k test` | rc 0 (208 s); a first run failed `check_group_view_privacy.py` because the new test set `v_has` through the slot table; it now publishes through `host_publish_view` with wrapped core getters |
+| `test_make_test_recipe.py`, `gen_settings.py --check`, `test_raft`, `test_snap_import_pump` | rc 0 |
+| `below_applied_mutants.sh`: baseline and m1 to m15 | baseline passes; every mutant fails one of the two tests (`mut3/times.tsv`); a first m15 run hung because one releaser thread served both workers, fixed with one releaser each |
+| `tests/sanitizer_check.sh tsan` | PASS, 68 run, 0 failed (816 s) |
+| `tests/sanitizer_check.sh asan` | PASS, 82 run, 0 failed (529 s) |
+| Mac: `sh scripts/rebuild-code-graph.sh`, `python3 tests/test_code_graph.py`, `make docs-check` | rc 0 |
+
+The live run was not repeated in this round: it exercises code the round did not change except the fail-closed return in `host_applied_rewind`.
 
 ## Limits and not verified
 
