@@ -37,7 +37,7 @@ def guard(end):
 
 def unit(h,name,cmd,mem):
  u=TAG+'-'+name;owned[h].append(u);write('owned.json',owned)
- ssh(h,'sudo -n systemd-run --unit='+u+' --uid=efs --gid=efs -p RuntimeMaxSec=780 -p MemoryMax='+mem+' -p StandardOutput=null --setenv=EFS_TRANSPORT=tcp --setenv=EFS_RPC_PROF=1 --setenv=EFS_WRITE_PROF=1 /usr/bin/python3 '+R+'/service.py '+R+' '+name+' '+shlex.join(cmd))
+ ssh(h,'sudo -n systemd-run --unit='+u+' --uid=efs --gid=efs -p RuntimeMaxSec=780 -p MemoryMax='+mem+' -p StandardOutput=null --setenv=EFS_TRANSPORT=tcp --setenv=EFS_RPC_PROF=1 --setenv=EFS_WRITE_PROF=1 --setenv=EFS_BATCH_OBS=1 --setenv=EFS_RAFT_OBS=1 /usr/bin/python3 '+R+'/service.py '+R+' '+name+' '+shlex.join(cmd))
 
 def main():
  assert not (L/'run.json').exists(),'already launched: inspect existing run'
