@@ -611,7 +611,7 @@ class PrivateCluster(Controller):
                      f'{shlex.quote(m["path"])}', 300)
 
     def client_stop(self, g, m):
-        return g.run('client-stop', m['host'], f'cd {shlex.quote(self.q.source(m["host"]))} && '
+        return g.run('client-stop', m['host'], f'cd {shlex.quote(self.q.source(m["host"]))} && {self.client_env()} '
                      f'scripts/client.sh stop {shlex.quote(m["path"])}', 300)
 
     def owned_setup(self, g):
@@ -630,7 +630,7 @@ class PrivateCluster(Controller):
         for m in self.q.cluster.get('mounts', []):
             path = shlex.quote(m['path'])
             rc, text = g.run('teardown-unmount', m['host'], f'mountpoint -q {path} || exit 0; '
-                  f'cd {shlex.quote(self.q.source(m["host"]))} && scripts/client.sh stop {path} && '
+                  f'cd {shlex.quote(self.q.source(m["host"]))} && {self.client_env()} scripts/client.sh stop {path} && '
                   f'! mountpoint -q {path}', 300)
             if rc:
                 errors.append(f'unmount {m["host"]}:{m["path"]}: exit {rc}')

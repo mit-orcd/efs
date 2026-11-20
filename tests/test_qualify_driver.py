@@ -629,6 +629,17 @@ try:
         loop.client_stop(ran, {'path': '/m'})
         loop.client_start(ran, {'path': '/m'})
     assert (k145r / 'seen').read_text().split('\n')[:2] == [str(tmp / 'run work/tmp')] * 2, (k145r / 'seen').read_text()
+    # The private (owned multi-host) controller stops and tears down with its client_env too.
+    pc = object.__new__(Q.PrivateCluster)
+    pc.q = SimpleNamespace(cluster={'transport': 'tcp', 'seed': 's:1', 'mounts': [{'host': 'h', 'path': '/m'}],
+                                    'mounts_x': 0}, source=lambda h: '/src')
+    pc.pc, pc.nodes = {'env': {'TMPDIR': '/priv/tmp'}, 'root': '/priv'}, []
+    cmds = []
+    pg = SimpleNamespace(run=lambda label, host, cmd, deadline=None: cmds.append(cmd) or (0, ''),
+                         fetch=lambda *a: None, step=lambda *a: None)
+    pc.client_stop(pg, {'host': 'h', 'path': '/m'})
+    pc.owned_teardown(pg)
+    assert len(cmds) >= 2 and all('export TMPDIR=/priv/tmp;' in c for c in cmds[:2]), cmds
     # All owned members are stopped even if the first one fails.
     loop = object.__new__(Q.Loopback)
     loop.procs = {0: object(), 1: object(), 2: object()}
