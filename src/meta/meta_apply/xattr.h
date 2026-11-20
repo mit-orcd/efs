@@ -5,6 +5,11 @@
 
 /* xattr.c: extended attributes (one blob per inode).
  *
+ * Client SET/REMOVE uses efs_meta_apply_xattr_op: the strict bounded
+ * receipt shares the inode/blob batch, including no-op/error-only receipts.
+ * Probe precedes inode/blob reads; a full window returns BUSY, no effect.
+ * The identity-less entry is trusted internal apply only.
+ *
  * Owns no state.
  * Locks: none of its own. Every mutation runs inside the participant's
  *   serialized Raft apply (or a coordinator-checked transaction step), and

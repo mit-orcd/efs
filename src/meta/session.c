@@ -668,6 +668,82 @@ int efs_lease_close(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     return rc;
 }
 
+/* Identified legacy HOLD keeps its current lease representation and its
+ * guarded-edge adoption rules. Receipt, lease effect and deferred close
+ * obligation are one batch. No inline cleanup is repeated by a late copy. */
+int efs_lease_hold_apply(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
+                         unsigned open, const struct efs_opid_req *q)
+{
+    uint32_t shard=efs_kv_inode_shard(ino), lk=0, wk=0, cn=EFS_OPID_VAL_MAX;
+    uint8_t lkey[EFS_KV_KEY_MAX], wkey[EFS_KV_KEY_MAX];
+    uint8_t value[LEASE_READ_VALUE_LEN], current[EFS_OPID_VAL_MAX], receipt[EFS_OPID_VAL_MAX];
+    struct efs_kv_item items[3];uint32_t count=0;
+    struct efs_opid_reply result={0};
+    if(!kv || !ino || open>1 || !q || !efs_opid_req_valid(q) ||
+       !q->id.session_epoch || q->ack>=q->id.seq)return EFS_ERR_INVAL;
+    int rc=efs_meta_apply_opid_probe(kv,shard,&q->id,&result);
+    if(rc<0)return rc;
+    if(rc)return result.rc;
+    if(!gen){rc=EFS_ERR_NOT_FOUND;goto record;}
+    struct efs_meta_row row;
+    rc=efs_meta_apply_get_inode(kv,ino,&row);
+    if(rc==EFS_OK && row.generation!=gen)rc=EFS_ERR_STALE;
+    if(rc==EFS_OK && S_ISDIR(row.mode))rc=EFS_ERR_INVAL;
+    if(rc==EFS_ERR_STALE || rc==EFS_ERR_INVAL || (open && rc==EFS_ERR_NOT_FOUND))goto record;
+    if(rc!=EFS_OK && rc!=EFS_ERR_NOT_FOUND)return rc;
+    if(open) {
+        rc=lease_open_guard(kv,ino);
+        if(rc!=EFS_OK)return rc;
+    }
+    rc=efs_kv_key_lease(shard,ino,gen,q->id.client_uuid,q->id.session_epoch,lkey,&lk);
+    if(rc==EFS_OK)rc=efs_txn_key_exclusive(kv,lkey,lk);
+    if(rc!=EFS_OK)return rc;
+    uint8_t flags;uint64_t token;int sequenced;
+    rc=lease_value_read(kv,lkey,lk,value,&flags,&token,&sequenced);
+    if(rc!=EFS_OK)return rc;
+    if(open && (flags&LEASE_NORMAL)){rc=EFS_OK;goto record;}
+    if(sequenced){rc=EFS_ERR_STALE;goto record;}
+    if(flags&LEASE_PENDING) {
+        if(open || (flags&LEASE_NORMAL)) {
+            value[1]=open ? flags|LEASE_NORMAL : LEASE_PENDING;
+            items[count++]=(struct efs_kv_item){EFS_KV_PUT,lkey,lk,value,EFS_LEASE_PENDING_VALUE_LEN};
+        }
+    } else if(open) {
+        value[0]=1;
+        items[count++]=(struct efs_kv_item){EFS_KV_PUT,lkey,lk,value,1};
+    } else if(flags) {
+        items[count++]=(struct efs_kv_item){EFS_KV_DEL,lkey,lk,NULL,0};
+    }
+    rc=EFS_OK;
+record:
+    result.rc=rc;result.ino=ino;
+    if(rc!=EFS_OK && rc!=EFS_ERR_NOT_FOUND && rc!=EFS_ERR_STALE && rc!=EFS_ERR_INVAL)return rc;
+    /* Cleanup is an obligation, not an unreceipted second effect. This uses
+     * the existing per-inode close-step processor and changes no policy. */
+    uint8_t close_key[EFS_KV_KEY_MAX],close_value[EFS_CLOSE_STEP_VALUE];uint32_t ck=0;
+    if(!open && gen && result.rc==EFS_OK) {
+        rc=efs_kv_key_reap(efs_kv_anchor_shard(shard),ino,close_key,&ck);
+        if(rc==EFS_OK){close_key[2]=EFS_KV_KIND_CLOSE_STEP;rc=efs_txn_key_exclusive(kv,close_key,ck);}
+        if(rc!=EFS_OK)return rc;
+        efs_store_be64(close_value,gen);memcpy(close_value+8,q->id.client_uuid,16);
+        efs_store_be32(close_value+24,q->id.session_epoch);efs_store_be64(close_value+28,q->id.seq);
+        items[count++]=(struct efs_kv_item){EFS_KV_PUT,close_key,ck,close_value,sizeof(close_value)};
+    }
+    rc=efs_kv_key_opid(shard,q->id.client_uuid,q->id.session_epoch,wkey,&wk);
+    if(rc==EFS_OK)rc=efs_txn_key_exclusive(kv,wkey,wk);
+    if(rc!=EFS_OK)return rc;
+    rc=efs_kv_get(kv,wkey,wk,current,&cn);
+    if(rc==EFS_ERR_NOT_FOUND){rc=EFS_OK;cn=0;}
+    if(rc!=EFS_OK)return rc;
+    uint32_t rn=sizeof(receipt);
+    rc=efs_opid_fold(current,cn,q->id.client_uuid,q->id.session_epoch,q,&result,receipt,&rn);
+    if(rc==EFS_ERR_NOMEM)return EFS_ERR_BUSY;
+    if(rc!=EFS_OK)return rc;
+    items[count++]=(struct efs_kv_item){EFS_KV_PUT,wkey,wk,receipt,rn};
+    rc=efs_kv_batch(kv,items,count);
+    return rc==EFS_OK?result.rc:rc;
+}
+
 static int any_cb(void *user, const uint8_t *key, uint32_t klen,
                   const uint8_t *val, uint32_t vlen)
 {

@@ -550,12 +550,15 @@ int server_raft_host_query_page(const struct efs_msg_query_snapshot_v4 *req,void
 void server_raft_host_query_reply_free(void *reply);
 void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out);
 void server_raft_host_hold(efs_ino_t ino, uint32_t flags, uint64_t owner,
-                           const uint8_t *sess_uuid, uint32_t sess_epoch,
+                           const struct efs_opid_req *q,
                            struct efs_msg_inode_reply *out);
+void server_raft_host_wait(efs_ino_t,uint32_t,uint64_t,uint64_t,uint64_t,
+                           uint64_t,uint8_t,const struct efs_opid_req *,
+                           struct efs_msg_inode_reply *);
 void server_raft_host_flock(efs_ino_t ino, uint32_t op, uint64_t owner,
                             uint64_t start, uint64_t end,
                             const uint8_t *sess_uuid, uint32_t sess_epoch,
-                            struct efs_msg_inode_reply *out);
+                            const struct efs_opid_req *q, struct efs_msg_inode_reply *out);
 void server_raft_host_lookup(efs_ino_t parent, const char *name,
                              struct efs_msg_inode_reply *out);
 /* Directory mutations take the request's op-id (`q`, NULL = none; I16):
@@ -595,7 +598,7 @@ void server_raft_host_expire(efs_ino_t parent,const char *name,
 void server_raft_host_xattr(efs_ino_t ino, uint8_t op, uint32_t flags,
                             const uint8_t *name, uint16_t nlen,
                             const uint8_t *val, uint32_t vlen,
-                            const uint8_t *sess_uuid, uint32_t sess_epoch,
+                            const struct efs_opid_req *q,
                             struct efs_msg_xattr_reply *out, uint32_t *out_len);
 void server_raft_host_append(efs_ino_t ino, uint64_t len,
                              const uint8_t *sess_uuid, uint32_t sess_epoch,

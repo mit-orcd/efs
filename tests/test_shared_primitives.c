@@ -26,12 +26,15 @@ int main(void)
     }
     uint8_t golden[EFS_META_SETATTR_COMMAND_LEN];golden[0]=EFS_MD_CMD_SETATTR;
     for(unsigned i=1;i<sizeof(golden);i++) golden[i]=(uint8_t)i;
+    efs_store_be64(golden+61,UINT64_C(0x0102030405060708));
+    efs_store_be64(golden+69,0);
     struct efs_meta_setattr_command q;
     assert(!efs_meta_setattr_command_decode(golden,sizeof(golden),&q));
     assert(q.ino==UINT64_C(0x0102030405060708) && q.now==UINT64_C(0x090a0b0c0d0e0f10));
     assert(q.attrs.expect_gen==UINT64_C(0x1112131415161718) && q.attrs.mask==UINT32_C(0x191a1b1c));
     assert(q.attrs.mode==UINT32_C(0x1d1e1f20) && q.attrs.uid==UINT32_C(0x21222324) && q.attrs.gid==UINT32_C(0x25262728));
     assert(q.uuid[0]==41 && q.uuid[15]==56 && q.epoch==UINT32_C(0x393a3b3c));
+    assert(q.attrs.request.id.seq==UINT64_C(0x0102030405060708) && !q.attrs.request.ack);
     memset(b,0xa5,sizeof(b));
     efs_meta_setattr_command_encode(b+1,q.ino,q.now,&q.attrs,q.uuid,q.epoch);
     assert(!memcmp(b+1,golden,sizeof(golden)) && b[0]==0xa5 && b[sizeof(golden)+1]==0xa5);
@@ -44,6 +47,15 @@ int main(void)
         assert(!memcmp(&q,&saved,sizeof(q)));free(short_input);
     }
     assert(efs_meta_setattr_command_decode(b+1,sizeof(golden)+1,&q)==EFS_ERR_UNSUPPORTED);
+    efs_store_be64(golden+61,0);
+    assert(efs_meta_setattr_command_decode(golden,sizeof(golden),&q)==EFS_ERR_UNSUPPORTED);
+    assert(!memcmp(&q,&saved,sizeof(q)));
+    efs_store_be64(golden+61,1);efs_store_be64(golden+69,1);
+    assert(efs_meta_setattr_command_decode(golden,sizeof(golden),&q)==EFS_ERR_UNSUPPORTED);
+    assert(!memcmp(&q,&saved,sizeof(q)));
+    efs_store_be64(golden+69,0);efs_store_be32(golden+57,0);
+    assert(efs_meta_setattr_command_decode(golden,sizeof(golden),&q)==EFS_ERR_UNSUPPORTED);
+    assert(!memcmp(&q,&saved,sizeof(q)));
     golden[0]=255;assert(efs_meta_setattr_command_decode(golden,sizeof(golden),&q)==EFS_ERR_UNSUPPORTED);
     assert(!memcmp(&q,&saved,sizeof(q)));
     assert(efs_meta_setattr_command_decode(NULL,0,&q)==EFS_ERR_UNSUPPORTED);

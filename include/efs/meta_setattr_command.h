@@ -6,9 +6,12 @@
 #include <string.h>
 
 /* SETATTR has the same current byte layout in the host and simulator.
+ * Exactly 77 bytes: fixed attributes (41), UUID/epoch (20), sequence/ack
+ * (16). Every client entry has a full valid identity. Old 61-byte entries
+ * are unsupported; fresh-format clusters only. No legacy decode path.
  * Other simulator commands have deliberately smaller formats; do not reuse
  * their decoders merely because the operation names match. */
-#define EFS_META_SETATTR_COMMAND_LEN (41u + EFS_OPID_UUID_LEN + 4u)
+#define EFS_META_SETATTR_COMMAND_LEN (41u + EFS_OPID_UUID_LEN + 4u + 16u)
 struct efs_meta_setattr_command {
     efs_ino_t ino;
     uint64_t now;
@@ -27,6 +30,13 @@ static inline int efs_meta_setattr_command_decode(const uint8_t *p, uint32_t len
     q.attrs.mode=efs_load_be32(p+29); q.attrs.uid=efs_load_be32(p+33);
     q.attrs.gid=efs_load_be32(p+37);
     memcpy(q.uuid,p+41,EFS_OPID_UUID_LEN); q.epoch=efs_load_be32(p+41+EFS_OPID_UUID_LEN);
+    memcpy(q.attrs.request.id.client_uuid,q.uuid,EFS_OPID_UUID_LEN);
+    q.attrs.request.id.session_epoch=q.epoch;
+    q.attrs.request.id.seq=efs_load_be64(p+61);
+    q.attrs.request.ack=efs_load_be64(p+69);
+    if (!efs_opid_req_valid(&q.attrs.request) || !q.epoch ||
+        q.attrs.request.ack>=q.attrs.request.id.seq)
+        return EFS_ERR_UNSUPPORTED;
     *out=q;
     return EFS_OK;
 }
@@ -38,5 +48,6 @@ static inline void efs_meta_setattr_command_encode(uint8_t *p, efs_ino_t ino,
     efs_store_be64(p+17,attrs->expect_gen); efs_store_be32(p+25,attrs->mask);
     efs_store_be32(p+29,attrs->mode); efs_store_be32(p+33,attrs->uid); efs_store_be32(p+37,attrs->gid);
     memcpy(p+41,uuid,EFS_OPID_UUID_LEN); efs_store_be32(p+41+EFS_OPID_UUID_LEN,epoch);
+    efs_store_be64(p+61,attrs->request.id.seq); efs_store_be64(p+69,attrs->request.ack);
 }
 #endif

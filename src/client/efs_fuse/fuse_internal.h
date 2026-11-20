@@ -58,6 +58,8 @@
 
 struct efs_file_handle {
     efs_ino_t ino;
+    uint64_t flock_owner;
+    int flock_owner_known; /* inode edge stripe protects owner binding */
     struct efs_wb_description *errors;
     char *snapshot; /* Immutable virtual-file bytes owned by this open. */
     size_t snapshot_len;

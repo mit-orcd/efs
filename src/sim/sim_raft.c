@@ -1176,8 +1176,28 @@ int sim_raft_setattr(struct efs_sim *sim, int client, efs_ino_t ino,
         return rc;
     uuid = sim->cli[client].win.client_uuid;
     epoch = sim->cli[client].win.session_epoch;
-    efs_meta_setattr_command_encode(cmd,ino,sim->now,sa,uuid,epoch);
-    return sim_raft_propose_group(sim, sim_shard_group(sh), cmd, sizeof(cmd));
+    struct efs_meta_setattr identified = *sa;
+    if (!identified.request.id.seq) {
+        uint64_t seq=sim->cli[client].next_seq;
+        const struct efs_opid_window *w=&sim->cli[client].win;
+        if (seq<=w->highest_contiguous_seq) seq=w->highest_contiguous_seq+1;
+        for (int i=0;i<w->ncache;i++)
+            if (seq<=w->cache[i].seq) seq=w->cache[i].seq+1;
+        if (!seq || seq==UINT64_MAX) return EFS_ERR_BUSY;
+        memcpy(identified.request.id.client_uuid,uuid,EFS_OPID_UUID_LEN);
+        identified.request.id.session_epoch=epoch;
+        identified.request.id.seq=seq;
+        identified.request.ack=w->highest_contiguous_seq;
+        sim->cli[client].next_seq=seq+1;
+    }
+    efs_meta_setattr_command_encode(cmd,ino,sim->now,&identified,uuid,epoch);
+    rc=sim_raft_propose_group(sim, sim_shard_group(sh), cmd, sizeof(cmd));
+    if (rc==EFS_OK || rc==EFS_ERR_NOT_FOUND || rc==EFS_ERR_STALE) {
+        struct efs_opid_reply reply={.rc=rc,.ino=ino};
+        int folded=efs_opid_complete(&sim->cli[client].win,&identified.request.id,&reply);
+        if (folded!=EFS_OK) return folded;
+    }
+    return rc;
 }
 
 int sim_raft_utimens(struct efs_sim *sim, int client, efs_ino_t ino,

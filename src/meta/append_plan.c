@@ -85,14 +85,17 @@ int efs_meta_execute_append_owned(struct efs_kv *kv,const struct efs_meta_append
 struct mtime_owner_context {
     const struct efs_meta_mtime_ops *ops;
     void *ctx;
-    struct efs_meta_mtime_image owner;
-    unsigned first;
+    struct efs_meta_mtime_image owner, receipt;
+    unsigned first, record;
 };
 static int mtime_owner_prepare(void *user,const struct efs_txid *tx,
     const struct efs_txn_parts *parts,const struct efs_meta_mtime_image *image)
 {
     struct mtime_owner_context *c=user;int rc=EFS_OK;
-    if(c->first) {c->first=0;rc=c->ops->prepare(c->ctx,tx,parts,&c->owner);}
+    if(c->first) {
+        c->first=0;rc=c->ops->prepare(c->ctx,tx,parts,&c->owner);
+        if(rc==EFS_OK && c->record)rc=c->ops->prepare(c->ctx,tx,parts,&c->receipt);
+    }
     return rc==EFS_OK?c->ops->prepare(c->ctx,tx,parts,image):rc;
 }
 static int mtime_owner_decide(void *user,const struct efs_txid *tx,
@@ -101,8 +104,8 @@ static int mtime_owner_decide(void *user,const struct efs_txid *tx,
 static int mtime_owner_resolve(void *user,const struct efs_txid *tx,
     const struct efs_txn_parts *parts,int decision)
 {struct mtime_owner_context *c=user;return c->ops->resolve(c->ctx,tx,parts,decision);}
-int efs_meta_execute_mtime_owned(struct efs_kv *kv,const struct efs_meta_mtime_plan *plan,
-    const struct efs_opid *id,const struct efs_txid *tx,
+static int mtime_execute_owned(struct efs_kv *kv,const struct efs_meta_mtime_plan *plan,
+    const struct efs_opid *id,const struct efs_opid_req *q,const struct efs_txid *tx,
     const struct efs_meta_mtime_ops *ops,void *ctx)
 {
     if(!kv || !plan || !id || !tx || !ops || !ops->prepare || !ops->decide ||
@@ -111,6 +114,29 @@ int efs_meta_execute_mtime_owned(struct efs_kv *kv,const struct efs_meta_mtime_p
     int rc=efs_session_accept(kv,shard,id->client_uuid,id->session_epoch);
     if(rc!=EFS_OK)return rc;
     struct mtime_owner_context c={.ops=ops,.ctx=ctx,.first=1};
+    if(q) {
+        if(!efs_opid_req_valid(q) || !q->id.session_epoch || q->ack>=q->id.seq ||
+           plan->images[0].klen!=11 || plan->images[0].key[2]!=EFS_KV_KIND_INODE)return EFS_ERR_INVAL;
+        struct efs_opid_reply reply={0};
+        rc=efs_meta_apply_opid_probe(kv,shard,&q->id,&reply);
+        if(rc<0)return rc;
+        if(rc)return reply.rc;
+        rc=efs_kv_key_opid(shard,q->id.client_uuid,q->id.session_epoch,c.receipt.key,&c.receipt.klen);
+        if(rc==EFS_OK)rc=efs_txn_key_busy(kv,c.receipt.key,c.receipt.klen);
+        if(rc!=EFS_OK)return rc;
+        uint32_t bytes=sizeof(c.receipt.expected),cur=0;
+        rc=efs_kv_get(kv,c.receipt.key,c.receipt.klen,c.receipt.expected,&bytes);
+        if(rc==EFS_ERR_NOT_FOUND){rc=EFS_OK;c.receipt.expected_len=EFS_TXN_ABSENT;}
+        else if(rc==EFS_OK){c.receipt.expected_len=bytes;cur=bytes;}
+        if(rc!=EFS_OK)return rc;
+        reply.rc=EFS_OK;reply.ino=efs_load_be64(plan->images[0].key+3);
+        bytes=sizeof(c.receipt.value);
+        rc=efs_opid_fold(c.receipt.expected,cur,q->id.client_uuid,q->id.session_epoch,
+                          q,&reply,c.receipt.value,&bytes);
+        if(rc==EFS_ERR_NOMEM)return EFS_ERR_BUSY;
+        if(rc!=EFS_OK)return rc;
+        c.receipt.new_len=bytes;c.record=1;
+    }
     rc=session_owner_capture(kv,shard,id->client_uuid,id->session_epoch,
         c.owner.key,&c.owner.klen,c.owner.expected,&c.owner.expected_len);
     if(rc!=EFS_OK)return rc;
@@ -118,6 +144,18 @@ int efs_meta_execute_mtime_owned(struct efs_kv *kv,const struct efs_meta_mtime_p
     memcpy(c.owner.value,c.owner.expected,EFS_SESS_LOCAL_VAL);
     const struct efs_meta_mtime_ops owned={mtime_owner_prepare,mtime_owner_decide,mtime_owner_resolve};
     return efs_meta_execute_mtime(plan,tx,&owned,&c);
+}
+
+int efs_meta_execute_mtime_owned(struct efs_kv *kv,const struct efs_meta_mtime_plan *plan,
+    const struct efs_opid *id,const struct efs_txid *tx,
+    const struct efs_meta_mtime_ops *ops,void *ctx)
+{return mtime_execute_owned(kv,plan,id,NULL,tx,ops,ctx);}
+int efs_meta_execute_mtime_identified(struct efs_kv *kv,const struct efs_meta_mtime_plan *plan,
+    const struct efs_opid_req *q,const struct efs_txid *tx,
+    const struct efs_meta_mtime_ops *ops,void *ctx)
+{
+    if(!q)return EFS_ERR_INVAL;
+    return mtime_execute_owned(kv,plan,&q->id,q,tx,ops,ctx);
 }
 
 struct finish_image {

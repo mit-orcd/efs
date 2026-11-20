@@ -251,6 +251,11 @@ int opid_item(struct efs_kv *kv, uint32_t shard,
         return 0;
     rc=efs_session_accept(kv,shard,q->id.client_uuid,q->id.session_epoch);
     if(rc!=EFS_OK)return rc;
+    /* Exact-image receipt transactions freeze the window. Ordinary log
+     * folds must not overwrite that intent's captured result. */
+    rc=efs_kv_key_opid(shard,q->id.client_uuid,q->id.session_epoch,key,&klen);
+    if(rc==EFS_OK)rc=efs_txn_key_exclusive(kv,key,klen);
+    if(rc!=EFS_OK)return rc;
     rc = opid_get(kv, shard, &q->id, key, &klen, cur, &cn);
     if (rc != EFS_OK)
         return rc;
