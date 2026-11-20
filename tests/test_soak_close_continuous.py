@@ -109,6 +109,26 @@ class ShutdownTest(unittest.TestCase):
             exec(close.REMOTE,{})
         self.assertEqual(run.call_args_list[-1].args[0],['sudo','-n','-u','efs','fusermount3','-u',str(self.path/'mount-a')])
 
+    def test_prune_requires_all_host_saved_closure(self):
+        (self.path/'shutdown.json').write_text(json.dumps(dict(state='ERROR',fixture_closed=False)))
+        with self.assertRaises(ValueError):close.prune_closed(self.path,self.backend)
+        self.assertEqual(self.calls,[])
+
+    def test_prune_partial_failure_and_retry(self):
+        self.run_step()
+        def backend(host,action,receipt):
+            self.assertEqual(action,'prune')
+            self.assertTrue(receipt['closed'])
+            if host==self.fail:raise RuntimeError('unreachable')
+            return dict(pruned=True,source=self.m['source'],remote_root=self.m['remote_root'])
+        self.fail='efs2'
+        with self.assertRaises(RuntimeError):close.prune_closed(self.path,backend)
+        progress=json.loads((self.path/'prune.json').read_text())
+        self.assertEqual(progress['state'],'ERROR')
+        self.assertEqual(set(progress['hosts']),{'efs1'})
+        self.fail=None
+        self.assertEqual(close.prune_closed(self.path,backend)['state'],'PRUNED')
+
     def test_remote_script_compiles(self):
         compile(close.REMOTE,'remote','exec')
 

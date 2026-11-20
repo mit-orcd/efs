@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Resumable normal shutdown of one manifest-owned continuous fixture.
 
-No forced/lazy unmount and no raw-store deletion. Closed receipts retain
-functional/coverage outcomes; a later pruning step must verify closure again.
+No forced/lazy unmount. Explicit --prune requires saved final outcomes and
+fresh remote closure verification before allowlisted raw-store deletion.
 """
 import fcntl
 import json
@@ -62,12 +62,13 @@ elif action=='stop':
  if state(name) not in ('absent','inactive','failed'):
   subprocess.run(['systemctl','stop',units[name]],check=True,timeout=40)
  out={'stopped':name}
-elif action=='final':
- states={n:state(n) for n in units};inventory=live()
- assert all(v in ('absent','inactive','failed') for v in states.values()), 'unit still active'
- assert not inventory['mounts'] and not inventory['processes'], 'owned fixture still live'
- exits={p.name:p.read_text()[:100] for p in r.glob('*.exit')}
- out=dict(closed=True,source=source,remote_root=str(r),units=states,exits=exits,workload=read('workload/status.json'),coverage=read('coverage-state.json'),live=inventory)
+elif action in ('final','prune'):
+ def verify():
+  states={n:state(n) for n in units};inventory=live()
+  assert all(v in ('absent','inactive','failed') for v in states.values()), 'unit still active'
+  assert not inventory['mounts'] and not inventory['processes'], 'owned fixture still live'
+  return dict(units=states,live=inventory)
+ out=collect(r,source,units,verify) if action=='final' else prune(r,source,units,name,verify)
 else:raise ValueError(action)
 print(json.dumps(out))
 '''
@@ -92,7 +93,8 @@ class Remote:
     def __call__(self, host, action, name=None):
         # JSON is a Python literal via repr, not shell interpolation.
         payload = json.dumps([self.manifest, host, action, name]) + '\n'
-        script = 'import io,sys\nsys.stdin=io.StringIO('+repr(payload)+')\n' + REMOTE
+        script = (Path(__file__).with_name('fixture_archive.py').read_text() + '\n' +
+                  'import io,sys\nsys.stdin=io.StringIO('+repr(payload)+')\n' + REMOTE)
         p = subprocess.run(['ssh', '-o', 'ConnectTimeout=6', '-o', 'ServerAliveInterval=5',
                             '-o', 'ServerAliveCountMax=1', host, 'sudo -n python3 -'],
                            input=script, text=True, capture_output=True, check=True, timeout=55)
@@ -154,5 +156,43 @@ def step(directory, backend=None, gate=admission_gate):
             raise
 
 
+def prune_closed(directory, backend=None):
+    directory = Path(directory)
+    manifest = json.loads((directory/'run.json').read_text())
+    validate(manifest)
+    backend = backend or Remote(manifest)
+    with (directory/'shutdown.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        final = json.loads((directory/'shutdown.json').read_text())
+        if (final.get('fixture_closed') is not True or final.get('state') != 'CLOSED' or
+            final.get('source') != manifest['source'] or
+            final.get('remote_root') != manifest['remote_root'] or
+            set(final.get('hosts', {})) != set(HOSTS)):
+            raise ValueError('complete matching all-host closure receipt required')
+        result = dict(source=manifest['source'], remote_root=manifest['remote_root'],
+                      state='PRUNING', hosts={})
+        atomic(directory/'prune.json',result)
+        try:
+            for host in HOSTS:
+                answer = backend(host,'prune',final['hosts'][host])
+                if (answer.get('pruned') is not True or answer.get('source') != manifest['source'] or
+                    answer.get('remote_root') != manifest['remote_root']):
+                    raise ValueError('invalid pruning receipt')
+                result['hosts'][host] = answer
+                atomic(directory/'prune.json',result)
+            result['state'] = 'PRUNED'
+        except Exception as exc:
+            result.update(state='ERROR',error=str(exc)[:500])
+            atomic(directory/'prune.json',result)
+            raise
+        atomic(directory/'prune.json',result)
+        return result
+
+
 if __name__ == '__main__':
-    print(json.dumps(step(sys.argv[1])))
+    if len(sys.argv) == 3 and sys.argv[2] == '--prune':
+        print(json.dumps(prune_closed(sys.argv[1])))
+    elif len(sys.argv) == 2:
+        print(json.dumps(step(sys.argv[1])))
+    else:
+        raise SystemExit('usage: close_continuous.py LOCAL_RUN [--prune]')

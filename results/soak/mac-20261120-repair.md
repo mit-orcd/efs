@@ -416,3 +416,32 @@ cgroup refusals plus normal owner unmount arguments. The remote program
 compiles; real SSH/systemd/FUSE execution is
 **NOTRUN**. No fixture or product process changed. Temporary test files are
 automatically removed. No product failure is marked fixed by these tests.
+
+
+### Final collection and guarded raw pruning (not deployed)
+
+Base `40cfb13ab`; `fixture_archive.py` records exact binary SHA-256s matched
+to the manifest, functional and coverage summaries with denominators, service
+exits, last 64 selected error lines (600 characters each), store bytes and
+data/OS free space. Oversized compact files/logs and foreign binaries fail
+collection. Closed-host receipts are saved in the local shutdown record.
+
+Explicit `python3 scripts/soak/close_continuous.py LOCAL_RUN --prune` requires
+that matching all-host CLOSED record. Each remote host independently repeats
+unit/process/mount closure verification, saves its final receipt before
+deletion, and removes only `store`, `bin`, `build`, `tmp` and the registered
+services' current/previous logs. Run identity, harness/reproduction scripts,
+compact summaries and coverage rings remain. Top-level raw target symlinks
+are refused. Interruption can resume from the preserved receipt; a final
+closure check and absence check precede PRUNED. Host-by-host progress remains
+visible on failure. Never use this command on original or validation runs.
+
+`python3 tests/test_soak_fixture_archive.py`: **PASS 6 tests**, macOS temporary
+fixtures with small synthetic binaries and payloads, automatically cleaned.
+Covers bounded errors and retained denominators, live closure refusal, changed
+binary/foreign receipt, partial deletion recovery, symlink/oversized-log
+refusal and disk-full receipt-write failure before raw deletion.
+`python3 tests/test_soak_close_continuous.py`: **PASS 12 tests**, now including
+missing all-host closure and partial host pruning/retry. Remote calls remain
+mocked; actual fixture pruning and live closure qualification are **NOTRUN**.
+No product verdict changed and no continuous run was deployed.
