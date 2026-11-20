@@ -3674,7 +3674,7 @@
     "tests/test_wb_worker_budget.py": "d09e9f1cf578b5641b14059d04cc1fc2815875a0c69676a8756fc06d0b1717a0",
     "tests/test_wire.c": "4878d92a331f842cd31c9df23e693b24175b3fa517c6a7073d701bb6cd355a52",
     "tests/test_write_acceptance_gate.py": "c65ac5120f5e129a39d414b07539d64afe5bd0e100ac548465a5b4633a768edf",
-    "tests/test_write_budget.py": "835b93395b3fc9cfb8a3e5588b4cb6f3a5e3d682d69b44d15a0258f38b0bb88c",
+    "tests/test_write_budget.py": "75ae44d03d5590c456ad658d2ab7922e4049e3910db404aee2e47d14108df363",
     "tests/test_write_cost_profile.py": "aa13f3ba93a6b532982ac4a5ed44224017b724f0468a1c3f7f42da39b2c1ae24",
     "tests/test_write_prof.py": "a64400f29457a3ac0ccf7013a1c18366ff2d5cdff3edf28162e79d37727b1714",
     "tests/test_write_queue.py": "4c5a82a7cc01cc50d73ce696dd1b1d9a9b8ef780949afbe1536604e9befec2ce",
@@ -3707,5 +3707,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "d4c56e579ceff927b0ee65ba2a6de168aa81f820"
+  "source_commit": "058cd93c967a6fab599355be9a8b7b3eb3bf4942"
 }
