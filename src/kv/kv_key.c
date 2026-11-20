@@ -177,6 +177,15 @@ int efs_kv_key_opid(uint32_t shard, const uint8_t uuid[EFS_OPID_UUID_LEN],
     return EFS_OK;
 }
 
+int efs_kv_key_wait_window(uint32_t shard, const uint8_t uuid[EFS_OPID_UUID_LEN],
+                           uint32_t epoch, uint8_t *out, uint32_t *len)
+{
+    int rc = efs_kv_key_opid(shard, uuid, epoch, out, len);
+    if (rc == EFS_OK)
+        out[2] = EFS_KV_KIND_WAIT_WINDOW;
+    return rc;
+}
+
 uint32_t efs_kv_mkdir_scattered_shard(efs_ino_t parent, const char *name, uint64_t salt)
 {
     uint32_t h = 2166136261u;

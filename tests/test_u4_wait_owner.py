@@ -21,7 +21,7 @@ static int expired;
 int efs_client_rpc_past_deadline(void){return expired;}
 uint64_t efs_client_rpc_deadline_ms(void){return 0;}
 static void opid_seed_locked(void){if(!g_client.opid_next){g_client.opid_next=1;g_client.opid_uuid[0]=1;g_client.opid_epoch=1;}}
-'''+''.join(fn(n) for n in ('static int opid_take_locked(','static int opid_try_begin(','static void opid_end(','static void opid_refresh_ack(','int efs_client_wait_begin(','static int wait_request_complete(','int efs_client_wait_resume(','int efs_client_wait_cancel(','int efs_client_wait_reset('))+r'''
+'''+''.join(fn(n) for n in ('static int opid_take_locked(','static int opid_try_begin(','static void opid_end(','static void opid_refresh_ack(','static void opid_refresh_wait_ack(','int efs_client_wait_begin(','static int wait_request_complete(','int efs_client_wait_resume(','int efs_client_wait_cancel(','int efs_client_wait_reset('))+r'''
 struct transport{int calls,known,rc,cancel;struct efs_opid id;};
 static int submit(void*ctx,const struct efs_client_wait_request*r,int cancel,int*known){struct transport*t=ctx;t->calls++;assert(cancel==t->cancel);assert(r->ino==42&&r->generation==9&&r->owner==500&&r->start==10&&r->end==20&&r->export_id==1&&r->op==(EFS_FLOCK_EX|EFS_FLOCK_WAIT|EFS_FLOCK_FCNTL));assert(!memcmp(&r->q.id,&t->id,sizeof(t->id))&&r->q.ack<r->q.id.seq);*known=t->known;return t->rc;}
 static int begin(struct efs_client_wait_request*r){return efs_client_wait_begin(r,1,42,9,EFS_FLOCK_EX|EFS_FLOCK_WAIT|EFS_FLOCK_FCNTL,500,10,20);}
@@ -42,18 +42,22 @@ int main(void){struct efs_client_wait_request r={0};struct transport t={0};asser
  struct efs_client_wait_request owners[EFS_OPID_INFLIGHT+1]={0};for(unsigned i=0;i<EFS_OPID_INFLIGHT;i++)assert(!begin(&owners[i]));assert(begin(&owners[EFS_OPID_INFLIGHT])==EFS_ERR_BUSY&&!owners[EFS_OPID_INFLIGHT].active);
  for(unsigned i=0;i<EFS_OPID_INFLIGHT;i++){assert(efs_client_wait_cancel(&owners[i],NULL,NULL)==EFS_ERR_AGAIN);}assert(!begin(&owners[EFS_OPID_INFLIGHT]));assert(efs_client_wait_cancel(&owners[EFS_OPID_INFLIGHT],NULL,NULL)==EFS_ERR_AGAIN);
  /* One blocking WAIT stays parked in its own space while 32 ordinary identified operations begin and end: it must pin nothing of theirs, and takes no ordinary slot. */
- assert(!begin(&r));slot=r.slot;assert(slot>=EFS_OPID_INFLIGHT&&r.q.id.seq==WSLOT(slot)&&efs_opid_is_wait(r.q.id.client_uuid));
+ assert(!begin(&r));slot=r.slot;assert(slot>=EFS_OPID_INFLIGHT&&r.q.id.seq==WSLOT(slot)&&!memcmp(r.q.id.client_uuid,g_client.opid_uuid,EFS_OPID_UUID_LEN));
  for(unsigned i=0;i<EFS_OPID_INFLIGHT;i++)assert(!g_client.opid_inflight[i]);
- for(int i=0;i<32;i++){struct efs_opid_req o;int os=opid_try_begin(&o);assert(os>=0&&os<EFS_OPID_INFLIGHT&&!efs_opid_is_wait(o.id.client_uuid)&&o.ack+1==o.id.seq);opid_end(os);}
+ for(int i=0;i<32;i++){struct efs_opid_req o;int os=opid_try_begin(&o);assert(os>=0&&os<EFS_OPID_INFLIGHT&&!memcmp(o.id.client_uuid,g_client.opid_uuid,EFS_OPID_UUID_LEN)&&o.ack+1==o.id.seq);opid_end(os);}
  assert(WSLOT(slot)==r.q.id.seq&&!r.complete);
  /* its own ack moves only with its own space */
  struct efs_client_wait_request w2={0};assert(!begin(&w2));assert(w2.q.ack+1==r.q.id.seq);assert(efs_client_wait_cancel(&w2,NULL,NULL)==EFS_ERR_AGAIN);
  assert(efs_client_wait_cancel(&r,NULL,NULL)==EFS_ERR_AGAIN);
  /* a request that is not a blocking WAIT stays in the ordinary space */
  assert(!efs_client_wait_reset(&r));
- assert(!efs_client_wait_begin(&r,1,42,9,EFS_FLOCK_EX|EFS_FLOCK_NB|EFS_FLOCK_FCNTL,500,10,20)&&r.slot<EFS_OPID_INFLIGHT&&!efs_opid_is_wait(r.q.id.client_uuid));
+ assert(!efs_client_wait_begin(&r,1,42,9,EFS_FLOCK_EX|EFS_FLOCK_NB|EFS_FLOCK_FCNTL,500,10,20)&&r.slot<EFS_OPID_INFLIGHT);
  assert(efs_client_wait_cancel(&r,NULL,NULL)==EFS_ERR_AGAIN);
  assert(efs_client_wait_begin(&r,1,42,0,EFS_FLOCK_EX|EFS_FLOCK_WAIT,500,0,UINT64_MAX)==EFS_ERR_INVAL);
+ /* The cap is a span of sequence numbers, not a count: one parked WAIT plus 15 finished ones refuses the next. */
+ assert(!efs_client_wait_reset(&r));assert(!begin(&r));{uint64_t parked=r.q.id.seq;struct efs_client_wait_request d={0};
+  for(int i=0;i<EFS_OPID_REPLY_CACHE-1;i++){assert(!begin(&d));assert(d.q.id.seq==parked+1+i&&d.q.ack+1<=d.q.id.seq);assert(efs_client_wait_cancel(&d,NULL,NULL)==EFS_ERR_AGAIN);assert(!efs_client_wait_reset(&d));}
+  assert(begin(&d)==EFS_ERR_BUSY&&!d.active);assert(efs_client_wait_cancel(&r,NULL,NULL)==EFS_ERR_AGAIN);assert(!begin(&d));assert(efs_client_wait_cancel(&d,NULL,NULL)==EFS_ERR_AGAIN);}
  puts("WAIT owner: immutable identity/FileID/body, bounded admission, sticky cancellation, deadline/unknown ACK retention, exact proof retirement and no compensating unlock PASS");}
 '''
 def run(d):

@@ -9,7 +9,7 @@ prefix=fixture.code[:fixture.code.index('int main(void)')]
 # The shared fixture adapts missing baseline APIs to original bodies only.
 prefix+=r'''
 #define EFS_OPID_INFLIGHT EFS_OPID_REPLY_CACHE
-static struct efs_lock_req wrequest(uint64_t seq,uint64_t ack,uint64_t owner){struct efs_lock_req r=request(seq,ack,owner);efs_opid_wait_uuid(r.request.id.client_uuid,r.owner.uuid);return r;}
+static struct efs_lock_req wrequest(uint64_t seq,uint64_t ack,uint64_t owner){return request(seq,ack,owner);}
 static struct {uint64_t opid_inflight[EFS_OPID_INFLIGHT],opid_next;uint8_t opid_uuid[16];uint32_t opid_epoch;} g_client;
 static void opid_seed_locked(void){if(!g_client.opid_next){g_client.opid_next=1;g_client.opid_uuid[0]=1;g_client.opid_epoch=1;}}
 '''+fixture.fn(source,'static int opid_take_locked(')
@@ -22,9 +22,9 @@ static void admission_capacity(void){
  for(int i=1;i<16;i++){int slot=opid_take_locked(&q[i],NULL);assert(slot>=0&&q[i].id.seq==(uint64_t)i+1&&q[i].ack==0);struct efs_lock_req r=request(q[i].id.seq,q[i].ack,700);assert(efs_lock_wait_cancel(kv,&r)==EFS_ERR_AGAIN);g_client.opid_inflight[slot]=0;}
  uint64_t next=g_client.opid_next;assert(opid_take_locked(&q[16],NULL)<0&&g_client.opid_next==next);
  struct efs_lock_req r=request(1,0,500);assert(efs_lock_wait_cancel(kv,&r)==EFS_ERR_AGAIN);
- /* the same seq in the WAIT space leaves the ordinary window untouched, and the reverse */
- {struct efs_lock_req w1=wrequest(40,0,500);assert(efs_lock_wait_cancel(kv,&w1)==EFS_ERR_AGAIN);struct efs_opid o=w1.request.id;efs_opid_session_uuid(o.client_uuid,w1.request.id.client_uuid);struct efs_opid_reply rp;assert(!efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(42),&o,&rp));assert(efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(42),&w1.request.id,&rp)==1);}
- struct efs_opid_reply reply;assert(efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(42),&q[0].id,&reply)==1&&reply.rc==EFS_ERR_AGAIN);
+ /* a WAIT receipt leaves the ordinary window of the same session untouched */
+ struct efs_opid_reply reply;assert(efs_meta_apply_opid_probe_wait(kv,efs_kv_inode_shard(42),&q[0].id,&reply)==1&&reply.rc==EFS_ERR_AGAIN);
+ {struct efs_lock_req w1=wrequest(40,16,500);struct efs_opid_reply rp;assert(!efs_meta_apply_opid_probe_wait(kv,efs_kv_inode_shard(42),&w1.request.id,&rp));assert(efs_lock_wait_cancel(kv,&w1)==EFS_ERR_AGAIN);assert(!efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(42),&w1.request.id,&rp));assert(efs_meta_apply_opid_probe_wait(kv,efs_kv_inode_shard(42),&w1.request.id,&rp)==1);}
  /* Only a proved terminal result permits release and advancing ACK. */
  g_client.opid_inflight[low]=0;int slot=opid_take_locked(&q[16],NULL);assert(slot>=0&&q[16].id.seq==17&&q[16].ack==16);
  efs_kv_mem_free(kv);
@@ -36,7 +36,7 @@ static void wait_log_commands(void){
  uint8_t cmd[HOST_LOCK_IDENT_LEN];uint32_t n=0;int hint=-1;
  assert(!pack_lock_cmd(cmd,&n,EFS_MD_LOCK_WAIT_GRANT,&wait)&&n==HOST_LOCK_IDENT_LEN);
  assert(host_propose_wait(&h,efs_raft_shard_group(efs_kv_inode_shard(42)),cmd,n,&hint)==EFS_ERR_AGAIN);
- struct efs_opid_reply reply;assert(!efs_meta_apply_opid_probe(h.kv,efs_kv_inode_shard(42),&wait.request.id,&reply));
+ struct efs_opid_reply reply;assert(!efs_meta_apply_opid_probe_wait(h.kv,efs_kv_inode_shard(42),&wait.request.id,&reply));
  assert(!pack_lock_cmd(cmd,&n,EFS_MD_LOCK_WAIT_CANCEL,&wait));
  assert(host_propose_wait(&h,(uint8_t)(efs_raft_shard_group(efs_kv_inode_shard(42))+1),cmd,n,&hint)==EFS_ERR_INVAL);
  assert(host_propose_wait(&h,efs_raft_shard_group(efs_kv_inode_shard(42)),cmd,n,&hint)==EFS_ERR_AGAIN);
@@ -53,7 +53,7 @@ int main(void){
  struct efs_lock_req holder=request(0,0,600),wait=wrequest(1,0,500);memset(&holder.request,0,sizeof(holder.request));
  assert(!efs_lock_grant(kv,&holder));
  assert(efs_lock_wait_grant(kv,&wait)==EFS_ERR_AGAIN);
- struct efs_opid_reply reply;assert(!efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(42),&wait.request.id,&reply));
+ struct efs_opid_reply reply;assert(!efs_meta_apply_opid_probe_wait(kv,efs_kv_inode_shard(42),&wait.request.id,&reply));
  assert(!efs_lock_release(kv,&holder));assert(!efs_lock_wait_grant(kv,&wait));
  /* GRANT wins: delayed CANCEL and duplicate GRANT return the same OK. */
  kv=restart(kv);assert(!efs_lock_wait_cancel(kv,&wait));assert(efs_lock_count(kv,42,1)==1);
@@ -61,7 +61,7 @@ int main(void){
  /* CANCEL wins before or after a conflicting attempt: no later grant. */
  wait=wrequest(3,0,500);assert(!efs_lock_grant(kv,&holder));assert(efs_lock_wait_grant(kv,&wait)==EFS_ERR_AGAIN);assert(efs_lock_wait_cancel(kv,&wait)==EFS_ERR_AGAIN);
  assert(!efs_lock_release(kv,&holder));kv=restart(kv);assert(efs_lock_wait_grant(kv,&wait)==EFS_ERR_AGAIN);assert(!efs_lock_count(kv,42,1));
- wait=wrequest(4,0,500);assert(!efs_kv_mem_fail_next_batch(kv));assert(efs_lock_wait_cancel(kv,&wait)==EFS_ERR_IO);assert(!efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(42),&wait.request.id,&reply));assert(!efs_lock_wait_grant(kv,&wait));
+ wait=wrequest(4,0,500);assert(!efs_kv_mem_fail_next_batch(kv));assert(efs_lock_wait_cancel(kv,&wait)==EFS_ERR_IO);assert(!efs_meta_apply_opid_probe_wait(kv,efs_kv_inode_shard(42),&wait.request.id,&reply));assert(!efs_lock_wait_grant(kv,&wait));
  struct efs_lock_req invalid=wait;memset(&invalid.request,0,sizeof(invalid.request));assert(efs_lock_wait_grant(kv,&invalid)==EFS_ERR_INVAL);
  efs_kv_mem_free(kv);admission_capacity();wait_log_commands();puts("WAIT SM: pending conflict, GRANT/CANCEL ordering, duplicates after unlock/restart, failed batch, actual bounded client admission PASS");
 }

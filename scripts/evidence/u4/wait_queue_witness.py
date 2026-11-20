@@ -51,6 +51,7 @@ int efs_lock_blocked(struct efs_kv*k,const struct efs_lock_req*r,struct efs_lock
 static int pack_lock_cmd(uint8_t*c,uint32_t*n,uint8_t kind,const struct efs_lock_req*r){(void)kind;memcpy(c,&r->request.id.seq,8);*n=8;return 0;}
 
 int efs_meta_apply_opid_probe(struct efs_kv*k,uint32_t shard,const struct efs_opid*id,struct efs_opid_reply*out){(void)k;(void)shard;uint64_t seq=__atomic_load_n(&proved_seq,__ATOMIC_ACQUIRE);if(seq&&seq==id->seq){memset(out,0,sizeof(*out));out->seq=seq;out->rc=__atomic_load_n(&proved_rc,__ATOMIC_ACQUIRE);return 1;}return 0;}
+int efs_meta_apply_opid_probe_wait(struct efs_kv*k,uint32_t shard,const struct efs_opid*id,struct efs_opid_reply*out){(void)k;(void)shard;uint64_t seq=__atomic_load_n(&proved_seq,__ATOMIC_ACQUIRE);if(seq&&seq==id->seq){memset(out,0,sizeof(*out));out->seq=seq;out->rc=__atomic_load_n(&proved_rc,__ATOMIC_ACQUIRE);return 1;}return 0;}
 static int host_propose_wait(struct efs_raft_host*h,uint8_t g,const uint8_t*c,uint32_t n,int*hint){(void)g;(void)n;(void)hint;__atomic_add_fetch(&proposals,1,__ATOMIC_SEQ_CST);if(!__atomic_load_n(&socket_alive,__ATOMIC_ACQUIRE))__atomic_add_fetch(&late,1,__ATOMIC_SEQ_CST);
  if(prove_grant){uint64_t seq;memcpy(&seq,c,8);__atomic_store_n(&proved_seq,seq,__ATOMIC_RELEASE);__atomic_store_n(&blocked,1,__ATOMIC_RELEASE);if(late_fence){pthread_mutex_lock(&h->wait_mu);h->wait_head->fenced=1;pthread_mutex_unlock(&h->wait_mu);}}
  return 0;}

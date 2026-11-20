@@ -3145,9 +3145,7 @@ static int apply_lock_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     memcpy(r.owner.uuid, p, EFS_OPID_UUID_LEN);
     r.owner.epoch = rd32be(p + EFS_OPID_UUID_LEN);
     if(identified) {
-        if(cmd[1]==EFS_MD_LOCK_WAIT_GRANT || cmd[1]==EFS_MD_LOCK_WAIT_CANCEL)
-            efs_opid_wait_uuid(r.request.id.client_uuid,r.owner.uuid);
-        else memcpy(r.request.id.client_uuid,r.owner.uuid,16);
+        memcpy(r.request.id.client_uuid,r.owner.uuid,16);
         r.request.id.session_epoch=r.owner.epoch;
         r.request.id.seq=rd64be(cmd+65);r.request.ack=rd64be(cmd+73);
         if(!efs_opid_req_valid(&r.request) || !r.owner.epoch || r.request.ack>=r.request.id.seq)
@@ -6723,14 +6721,8 @@ static int pack_lock_cmd(uint8_t *out, uint32_t *len, uint8_t kind,
     if(r->request.id.seq) {
         if(!efs_opid_req_valid(&r->request) || !r->request.id.session_epoch ||
            r->request.ack>=r->request.id.seq ||
-           r->request.id.session_epoch!=r->owner.epoch)return EFS_ERR_INVAL;
-        {   /* a WAIT identity is the session uuid in the WAIT space, nothing else */
-            uint8_t session[EFS_OPID_UUID_LEN];
-            int ws=kind==EFS_MD_LOCK_WAIT_GRANT || kind==EFS_MD_LOCK_WAIT_CANCEL;
-            efs_opid_session_uuid(session,r->request.id.client_uuid);
-            if(memcmp(session,r->owner.uuid,16) || efs_opid_is_wait(r->request.id.client_uuid)!=ws)
-                return EFS_ERR_INVAL;
-        }
+           r->request.id.session_epoch!=r->owner.epoch ||
+           memcmp(r->request.id.client_uuid,r->owner.uuid,16))return EFS_ERR_INVAL;
         if(kind==EFS_MD_LOCK_GRANT)out[1]=EFS_MD_LOCK_IDENT_GRANT;
         else if(kind==EFS_MD_LOCK_RELEASE)out[1]=EFS_MD_LOCK_IDENT_RELEASE;
         else if(kind!=EFS_MD_LOCK_IDENT_REFUSAL && kind!=EFS_MD_LOCK_WAIT_GRANT &&
@@ -17604,8 +17596,8 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
          * immutable even if a later unlock, holder or fence changes state. */
         if(req->request.id.seq) {
             struct efs_opid_reply receipt;
-            int known=efs_meta_apply_opid_probe(h->kv,efs_kv_inode_shard(req->ino),
-                                                &req->request.id,&receipt);
+            int known=efs_meta_apply_opid_probe_wait(h->kv,efs_kv_inode_shard(req->ino),
+                                                     &req->request.id,&receipt);
             if(known) return lock_wait_finish(h,w,known<0?known:receipt.rc,
                                               hint?*hint:-1,known>0,hint);
         }
@@ -17635,8 +17627,8 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
                     rc = host_propose_wait(h, ig, cmd, clen, hint);
                 if(req->request.id.seq) {
                     struct efs_opid_reply receipt;
-                    int known=efs_meta_apply_opid_probe(h->kv,efs_kv_inode_shard(req->ino),
-                                                       &req->request.id,&receipt);
+                    int known=efs_meta_apply_opid_probe_wait(h->kv,efs_kv_inode_shard(req->ino),
+                                                             &req->request.id,&receipt);
                     if(known) return lock_wait_finish(h,w,known<0?known:receipt.rc,
                                                       hint?*hint:-1,known>0,hint);
                     /* A proposal timeout is still unknown without a receipt;
@@ -17698,13 +17690,15 @@ static void host_lock_wait_drop_session(struct efs_raft_host *h,
  * This authorizes no effect. Caller holds a fresh ReadIndex and must gate
  * every absent receipt before queueing or proposing. */
 static int host_lock_receipt_proof(struct efs_raft_host *h,efs_ino_t ino,
-                                    const struct efs_opid_req *q,
+                                    const struct efs_opid_req *q,int wait,
                                     struct efs_opid_reply *receipt)
 {
     uint8_t key[EFS_KV_KEY_MAX],value[EFS_OPID_VAL_MAX];
     uint32_t kn=0,vn=sizeof(value);
-    int rc=efs_kv_key_opid(efs_kv_inode_shard(ino),q->id.client_uuid,
-                          q->id.session_epoch,key,&kn);
+    int rc=wait?efs_kv_key_wait_window(efs_kv_inode_shard(ino),q->id.client_uuid,
+                                       q->id.session_epoch,key,&kn)
+               :efs_kv_key_opid(efs_kv_inode_shard(ino),q->id.client_uuid,
+                                q->id.session_epoch,key,&kn);
     if(rc==EFS_OK)rc=efs_kv_get(h->kv,key,kn,value,&vn);
     if(rc==EFS_ERR_NOT_FOUND)return 0;
     if(rc!=EFS_OK)return rc;
@@ -17727,10 +17721,9 @@ void server_raft_host_wait(efs_ino_t ino,uint32_t op,uint64_t owner,
        (control==EFS_FLOCK_WAIT_CANCEL && !(op&EFS_FLOCK_WAIT)) || start>=end || (!(op&EFS_FLOCK_FCNTL) && (start || end!=UINT64_MAX)) ||
        control>EFS_FLOCK_WAIT_PROBE || !q || !efs_opid_req_valid(q) ||
        !q->id.session_epoch || q->ack>=q->id.seq)return;
-    /* A blocking WAIT (and its CANCEL) lives in the WAIT space, every other
-     * retained request in the ordinary one; the old form is refused. */
-    if(!!(op&EFS_FLOCK_WAIT)!=!!efs_opid_is_wait(q->id.client_uuid)){rc=EFS_ERR_INVAL;return;}
-    uint8_t sess[EFS_OPID_UUID_LEN];efs_opid_session_uuid(sess,q->id.client_uuid);
+    /* A blocking WAIT (and its CANCEL) lives in the WAIT window, every other
+     * retained request in the ordinary one: the op decides, the identity is the session's. */
+    int wait=!!(op&EFS_FLOCK_WAIT);
     uint8_t group=efs_raft_shard_group(efs_kv_inode_shard(ino));
     rc=host_hosts(h,group)?host_read_index(h,group,&hint):EFS_ERR_NOT_PRIMARY;
     if(rc==EFS_ERR_NOT_PRIMARY) {
@@ -17745,16 +17738,16 @@ void server_raft_host_wait(efs_ino_t ino,uint32_t op,uint64_t owner,
     }
     struct efs_opid_reply receipt;int known=0;
     if(rc==EFS_OK) {
-        known=host_lock_receipt_proof(h,ino,q,&receipt);
+        known=host_lock_receipt_proof(h,ino,q,wait,&receipt);
         if(known<0)rc=known;
     }
     /* A later fence cannot reinterpret an already stored terminal result. */
-    if(rc==EFS_OK && !known)rc=host_sess_gate(h,ino,sess,q->id.session_epoch);
+    if(rc==EFS_OK && !known)rc=host_sess_gate(h,ino,q->id.client_uuid,q->id.session_epoch);
     if(rc==EFS_OK && !known && control!=EFS_FLOCK_WAIT_PROBE) {
         struct efs_lock_req req;fill_flock_req(&req,ino,generation,
             op&(EFS_FLOCK_EX|EFS_FLOCK_UN)?EFS_LOCK_EX:EFS_LOCK_SH,owner,
             op&EFS_FLOCK_FCNTL?EFS_LOCK_FCNTL:EFS_LOCK_FLOCK,start,end,
-            sess,q->id.session_epoch);req.request=*q;
+            q->id.client_uuid,q->id.session_epoch);req.request=*q;
         if(control==EFS_FLOCK_WAIT_CANCEL || !(op&EFS_FLOCK_WAIT)) {
             uint8_t command[HOST_LOCK_IDENT_LEN];uint32_t n=0;
             uint8_t kind=control==EFS_FLOCK_WAIT_CANCEL?EFS_MD_LOCK_WAIT_CANCEL:
@@ -17767,7 +17760,7 @@ void server_raft_host_wait(efs_ino_t ino,uint32_t op,uint64_t owner,
             rc=pack_lock_cmd(command,&n,kind,&req);
             if(rc==EFS_OK)rc=host_propose_wait(h,group,command,n,&hint);
         } else rc=host_lock_wait(h,group,&req,&hint);
-        known=host_lock_receipt_proof(h,ino,q,&receipt);
+        known=host_lock_receipt_proof(h,ino,q,wait,&receipt);
         if(known<0)rc=known;
     }
     if(known>0) {

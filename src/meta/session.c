@@ -327,6 +327,12 @@ static int finish_fence(struct efs_kv *kv,
             if (rc == EFS_ERR_NOT_FOUND)
                 rc = EFS_OK;
         }
+        if (rc == EFS_OK) {
+            okey[2] = EFS_KV_KIND_WAIT_WINDOW;
+            rc = efs_kv_del(kv, okey, olen);
+            if (rc == EFS_ERR_NOT_FOUND)
+                rc = EFS_OK;
+        }
     }
     return rc;
 }
@@ -436,6 +442,13 @@ int efs_session_fence_local(struct efs_kv *kv, uint32_t shard,
              * Ownership still waits for the completed global barrier/drop;
              * no session-owner row is assumed present on this inode lane. */
             okey[2] = EFS_KV_KIND_LEASE_EDGE;
+            rc = efs_kv_del(kv, okey, olen);
+            if (rc == EFS_ERR_NOT_FOUND)
+                rc = EFS_OK;
+        }
+        if (rc == EFS_OK) {
+            /* The fenced epoch's blocking-WAIT window goes with it. */
+            okey[2] = EFS_KV_KIND_WAIT_WINDOW;
             rc = efs_kv_del(kv, okey, olen);
             if (rc == EFS_ERR_NOT_FOUND)
                 rc = EFS_OK;

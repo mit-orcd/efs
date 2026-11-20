@@ -18,8 +18,6 @@ static struct efs_msg_inode_reply control(struct efs_client_wait_request*r,uint8
 #define WSLOT(s) g_client.wait_inflight[(s)-EFS_OPID_INFLIGHT]
 int main(void){struct efs_raft_host h={.kv=efs_kv_mem_create(),.running=1,.wait_mu=PTHREAD_MUTEX_INITIALIZER};g_host=&h;seed(h.kv,42);allow_wait=1;
  struct efs_client_wait_request r={0};begin_wait(&r);int slot=r.slot;struct efs_msg_inode_reply p=control(&r,EFS_FLOCK_WAIT_PROBE,0);assert(p.status==EFS_INODE_RPC_BUSY&&!p.inode.nlink&&!proposals);p=control(&r,0,1);assert(p.status==EFS_INODE_RPC_INVAL&&!proposals);
- /* the old form (a blocking WAIT in the ordinary space) is refused before anything is proposed */
- struct efs_client_wait_request old=r;efs_opid_session_uuid(old.q.id.client_uuid,r.q.id.client_uuid);p=control(&old,EFS_FLOCK_WAIT_SUBMIT,0);assert(p.status==EFS_INODE_RPC_INVAL&&!proposals);p=control(&old,EFS_FLOCK_WAIT_CANCEL,0);assert(p.status==EFS_INODE_RPC_INVAL&&!proposals);
  drop=1;assert(efs_client_wait_resume(&r,efs_client_wait_submit_rpc,NULL)==EFS_ERR_NET&&!r.complete&&WSLOT(slot)&&efs_lock_count(h.kv,42,1)==1);int before=proposals;
  hosted=0;assert(!efs_client_wait_cancel(&r,efs_client_wait_submit_rpc,NULL));hosted=1;assert(r.complete&&r.slot==-1&&!WSLOT(slot)&&proposals==before&&efs_lock_count(h.kv,42,1)==1);
  admission=EFS_ERR_FENCED;int fenced_before=proposals;p=control(&r,EFS_FLOCK_WAIT_SUBMIT,0);assert(p.status==EFS_INODE_RPC_OK&&p.inode.nlink==EFS_FLOCK_WAIT_KNOWN&&proposals==fenced_before);struct efs_client_wait_request future=r;future.q.id.seq++;p=control(&future,EFS_FLOCK_WAIT_SUBMIT,0);assert(p.status==EFS_INODE_RPC_FENCED&&!p.inode.nlink&&proposals==fenced_before);admission=0;

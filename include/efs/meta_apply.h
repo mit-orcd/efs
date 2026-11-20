@@ -768,6 +768,10 @@ int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *nam
 int efs_meta_apply_opid_probe(struct efs_kv *kv, uint32_t shard,
                               const struct efs_opid *id,
                               struct efs_opid_reply *out);
+/* The same probe against the blocking-WAIT window (own seq space, same session gate). */
+int efs_meta_apply_opid_probe_wait(struct efs_kv *kv, uint32_t shard,
+                                   const struct efs_opid *id,
+                                   struct efs_opid_reply *out);
 /* MKDIR. Child inode is scattered (mkdir_shard); dentry follows the
  * parent's layout. One atomic batch — the host only proposes this when
  * parent, dentry, and child shards share a Raft group (same log). Cross-

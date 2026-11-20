@@ -29,15 +29,16 @@ code=r'''
 struct efs_kv;
 '''+cut('struct host_lock_wait {','\n};\n')+r'''
 struct efs_raft_host {pthread_mutex_t wait_mu;struct host_lock_wait *wait_head,*wait_tail;int running,leader;struct efs_kv*kv;};
-static int receipt_known;
-static int host_is_leader(struct efs_raft_host*h,uint8_t g){(void)g;return h->leader;}
+static int receipt_known,owner_seen;static pthread_mutex_t om=PTHREAD_MUTEX_INITIALIZER;static pthread_cond_t oc=PTHREAD_COND_INITIALIZER;
+static int host_is_leader(struct efs_raft_host*h,uint8_t g){(void)g;return __atomic_load_n(&h->leader,__ATOMIC_ACQUIRE);}
 static int host_leader_hint(struct efs_raft_host*h,uint8_t g){(void)h;(void)g;return -1;}
 static int host_read_index(struct efs_raft_host*h,uint8_t g,int*hint){(void)h;(void)g;(void)hint;return 0;}
 int efs_lock_blocked(struct efs_kv*kv,const struct efs_lock_req*r,struct efs_lock_owner*hit){(void)kv;(void)r;(void)hit;return 1;}
 static int pack_lock_cmd(uint8_t*o,uint32_t*n,uint8_t k,const struct efs_lock_req*r){(void)o;(void)n;(void)k;(void)r;return 0;}
 static int host_propose_wait(struct efs_raft_host*h,uint8_t g,const uint8_t*c,uint32_t n,int*hint){(void)h;(void)g;(void)c;(void)n;(void)hint;return 0;}
 static uint32_t efs_kv_inode_shard(efs_ino_t i){(void)i;return 0;}
-static int efs_meta_apply_opid_probe(struct efs_kv*kv,uint32_t sh,const struct efs_opid*id,struct efs_opid_reply*rp){(void)kv;(void)sh;(void)id;
+static int efs_meta_apply_opid_probe_wait(struct efs_kv*kv,uint32_t sh,const struct efs_opid*id,struct efs_opid_reply*rp){(void)kv;(void)sh;(void)id;
+ if(!__atomic_exchange_n(&owner_seen,1,__ATOMIC_ACQ_REL)){pthread_mutex_lock(&om);pthread_cond_broadcast(&oc);pthread_mutex_unlock(&om);} /* the owner has queued and reached its first probe */
  if(!__atomic_load_n(&receipt_known,__ATOMIC_ACQUIRE)){return 0;}
  rp->rc=EFS_OK;return 1;}
 '''+''.join(cut(n) for n in ('static int lock_wait_queued_locked(','static int lock_wait_is_head_locked(','static void lock_wait_signal_locked(','static void lock_wait_unlink_locked(','static void lock_wait_put_locked(','static int lock_wait_finish(','static int host_lock_wait('))+r'''
@@ -45,13 +46,15 @@ static struct efs_raft_host h={.wait_mu=PTHREAD_MUTEX_INITIALIZER,.running=1,.le
 static struct efs_lock_req req;
 struct res{int rc,hint;pthread_t t;};
 static void*run(void*a){struct res*r=a;r->rc=host_lock_wait(&h,0,&req,&r->hint);return NULL;}
-static void settle(int want){for(int i=0;i<4000;i++){pthread_mutex_lock(&h.wait_mu);unsigned refs=h.wait_head?h.wait_head->refs:0;uint64_t j=h.wait_head?h.wait_head->joins:0;pthread_mutex_unlock(&h.wait_mu);if(refs==(unsigned)want||(want<0&&j>0))return;usleep(1000);}}
+/* Event-driven: the owner posts a condition from its first probe (after it queued); a joiner broadcasts the wait's cv after it counted itself. */
+static void owner_ready(void){pthread_mutex_lock(&om);while(!__atomic_load_n(&owner_seen,__ATOMIC_ACQUIRE))pthread_cond_wait(&oc,&om);pthread_mutex_unlock(&om);}
+static void joiners(uint64_t n){pthread_mutex_lock(&h.wait_mu);while(!h.wait_head||h.wait_head->joins<n)pthread_cond_wait(h.wait_head?&h.wait_head->cv:&(pthread_cond_t){0},&h.wait_mu);pthread_mutex_unlock(&h.wait_mu);}
 int main(void){
  req.ino=42;req.generation=1;req.domain=EFS_LOCK_FLOCK;req.type=EFS_LOCK_EX;req.start=0;req.end=UINT64_MAX;req.owner.id=500;req.owner.epoch=1;req.owner.uuid[0]=1;
- req.request.id.seq=5;req.request.id.session_epoch=1;req.request.id.client_uuid[0]=1;req.request.id.client_uuid[15]=0x80;req.request.ack=4;
+ req.request.id.seq=5;req.request.id.session_epoch=1;req.request.id.client_uuid[0]=1;req.request.ack=4;
  struct res o={0},a={0},b={0},c={0};
- assert(!pthread_create(&o.t,NULL,run,&o));settle(1);                /* the owner queues */
- assert(!pthread_create(&a.t,NULL,run,&a));settle(2);                /* first resend parks */
+ assert(!pthread_create(&o.t,NULL,run,&o));owner_ready();                /* the owner queues */
+ assert(!pthread_create(&a.t,NULL,run,&a));joiners(1);                /* first resend parks */
  assert(!pthread_create(&b.t,NULL,run,&b));
  assert(!pthread_join(a.t,NULL));                                      /* the newer resend releases the older one */
  assert(a.rc==EFS_ERR_BUSY);
@@ -61,9 +64,9 @@ int main(void){
  __atomic_store_n(&receipt_known,1,__ATOMIC_RELEASE);
  assert(!pthread_join(o.t,NULL)&&!pthread_join(c.t,NULL));assert(o.rc==EFS_OK&&c.rc==EFS_OK);
  /* leader loss releases a parked joiner too */
- receipt_known=0;h.leader=1;struct res o2={0},j={0};req.request.id.seq=6;
- assert(!pthread_create(&o2.t,NULL,run,&o2));settle(1);assert(!pthread_create(&j.t,NULL,run,&j));settle(2);
- h.leader=0;assert(!pthread_join(j.t,NULL));assert(!pthread_join(o2.t,NULL));assert(j.rc==EFS_ERR_NOT_PRIMARY||j.rc==EFS_ERR_BUSY);
+ __atomic_store_n(&receipt_known,0,__ATOMIC_RELEASE);__atomic_store_n(&owner_seen,0,__ATOMIC_RELEASE);struct res o2={0},j={0};req.request.id.seq=6;
+ assert(!pthread_create(&o2.t,NULL,run,&o2));owner_ready();assert(!pthread_create(&j.t,NULL,run,&j));joiners(1);
+ __atomic_store_n(&h.leader,0,__ATOMIC_RELEASE);assert(!pthread_join(j.t,NULL));assert(!pthread_join(o2.t,NULL));assert(j.rc==EFS_ERR_NOT_PRIMARY||j.rc==EFS_ERR_BUSY);
  puts("WAIT join: one live joiner per identity, newer resend releases the older, owner answers the newest, leader loss releases PASS");return 0;}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-u4-wait-join-') as d:

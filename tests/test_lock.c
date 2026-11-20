@@ -208,9 +208,44 @@ static void test_rejection_floor(void)
  efs_kv_mem_free(kv);
 }
 
+/* A blocking-WAIT identity is the session's own (uuid, epoch, seq) in its own
+ * window kind: it passes the real session check and its seqs never meet the
+ * ordinary window's. No stub of efs_session_accept or the probe. */
+static void test_wait_window_real_session(void)
+{
+ struct efs_kv *kv=efs_kv_mem_create();efs_ino_t ino=0;struct efs_meta_row row;struct efs_lock_req w,o;struct efs_opid_reply rp;
+ CHECK(kv!=NULL,"wait window KV");if(!kv)return;
+ CHECK(efs_meta_apply_init(kv,1)==EFS_OK && efs_meta_apply_create_file(kv,&g_at,1,S_IFREG|0600,"wait-window",&ino)==EFS_OK && efs_meta_apply_get_inode(kv,ino,&row)==EFS_OK,"wait window file");
+ uint32_t shard=efs_kv_inode_shard(ino);
+ fill_req(&w,ino,row.generation,EFS_LOCK_FLOCK,EFS_LOCK_EX,0,~(uint64_t)0,EFS_LOCK_OFD,7,41);
+ memcpy(w.request.id.client_uuid,w.owner.uuid,EFS_OPID_UUID_LEN);w.request.id.session_epoch=1;w.request.id.seq=5;w.request.ack=4;
+ CHECK(efs_lock_wait_grant(kv,&w)==EFS_ERR_UNREGISTERED,"WAIT of an unregistered session is refused");
+ CHECK(establish(kv,ino,41)==EFS_OK,"establish WAIT owner");
+ CHECK(efs_meta_apply_opid_probe_wait(kv,shard,&w.request.id,&rp)==0,"no WAIT receipt yet, and the session check passes");
+ CHECK(efs_lock_wait_grant(kv,&w)==EFS_OK && efs_lock_count(kv,ino,row.generation)==1,"WAIT grants through the real session check");
+ CHECK(efs_meta_apply_opid_probe_wait(kv,shard,&w.request.id,&rp)==1 && rp.rc==EFS_OK,"WAIT receipt is in the WAIT window");
+ CHECK(efs_meta_apply_opid_probe(kv,shard,&w.request.id,&rp)==0,"the ordinary window never saw that seq");
+ /* the same seq in the ordinary space is a different request */
+ o=w;o.request.id.seq=5;o.request.ack=4;o.owner.id=8;
+ CHECK(efs_lock_grant(kv,&o)==EFS_ERR_AGAIN,"ordinary seq 5 is new: it is judged, not replayed from the WAIT window");
+ CHECK(efs_meta_apply_opid_probe(kv,shard,&o.request.id,&rp)==1 && rp.rc==EFS_ERR_AGAIN,"ordinary receipt lands in the ordinary window");
+ CHECK(efs_meta_apply_opid_probe_wait(kv,shard,&w.request.id,&rp)==1 && rp.rc==EFS_OK,"and left the WAIT receipt alone");
+ /* CANCEL after GRANT replays the stored grant, and a never-granted one records AGAIN in the WAIT window */
+ struct efs_lock_req c=w;CHECK(efs_lock_wait_cancel(kv,&c)==EFS_OK,"cancel of a granted WAIT answers its grant");
+ struct efs_lock_req d=w;d.request.id.seq=6;d.request.ack=5;d.owner.id=9;
+ CHECK(efs_lock_wait_cancel(kv,&d)==EFS_ERR_AGAIN && efs_meta_apply_opid_probe_wait(kv,shard,&d.request.id,&rp)==1 && rp.rc==EFS_ERR_AGAIN,"cancel records AGAIN in the WAIT window");
+ CHECK(efs_meta_apply_opid_probe(kv,shard,&d.request.id,&rp)==0,"not in the ordinary window");
+ /* a revoked epoch is fenced for WAITs too */
+ CHECK(efs_session_fence_local(kv,shard,w.owner.uuid,2)==EFS_OK,"fence the session");
+ struct efs_lock_req e=w;e.request.id.seq=7;e.request.ack=6;
+ CHECK(efs_lock_wait_grant(kv,&e)==EFS_ERR_FENCED,"fenced epoch cannot WAIT");
+ efs_kv_mem_free(kv);
+}
+
 int main(void)
 {
     test_rejection_floor();
+    test_wait_window_real_session();
     test_conflict_and_domains();
     test_cap_and_drop();
     test_atomic_final_close();
