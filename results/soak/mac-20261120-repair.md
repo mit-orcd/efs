@@ -168,3 +168,29 @@ and inspect `server_raft_host_report` unit packing and
 `host_complete_single_append`. The diagnostic's 60-second bound is not the
 original 15-second acceptance gate. Remaining work is the actual single-map
 REPORT/append path; all original timeout verdicts remain open.
+
+
+### REPORT phase coverage correction
+
+The existing `report-split finish_ms` ends before append completion and
+also excludes ReadIndex/admission. It cannot account for the complete server
+REPORT latency. Added `report-phases` for calls taking at least 100 ms, with
+disjoint microsecond intervals: admission, packing/activation/push, batch
+submission, log release/sync, apply wait, multi-chunk units, and append
+resolution. Total excludes routing before the local execution path.
+The final interval includes the existing slow-log bookkeeping as well as
+append resolution. No proposal, sync, wait, retry or deadline changed.
+
+`collect_profile.py` aggregates these samples separately from legacy
+millisecond fields and counts nonzero statuses, including negative values.
+Synthetic collector validation **PASS**: one 200000-us sample with negative
+status, phase sum exactly equal to total, and independent legacy 120-ms
+finish sample. This is log parser validation, not performance evidence.
+Reproduce live collection with
+`python3 scripts/soak/collect_profile.py /data1/efs/evidence/RUN efs1 efs2 efs3`
+after running the bounded distributed profile harness described above.
+Only slow calls present in retained bounded logs contribute to these sums;
+overlapping requests must not be interpreted as elapsed wall time.
+
+Normal Linux build and fresh distributed measurement are pending for this
+instrumentation revision. The original performance verdict remains **FAIL**.

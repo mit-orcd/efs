@@ -25646,6 +25646,7 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
         int preferred=host_report_primary_pick(h,recs,count);
         if(preferred>=0){set_inode_rc(out,EFS_ERR_NOT_PRIMARY,preferred);return;}
     }
+    uint64_t report_begin_us = now_us_();
     /* One ReadIndex per touched group for the whole batch (§8 amortize).
      * A per-rec ReadIndex is a quorum round each and times out a 2g
      * end_fsync (16k chunks) as EFS_ERR_NET. */
@@ -25656,6 +25657,7 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
      * round per chunk. Missing local state is never authority to resurrect. */
     if (session && rc == EFS_OK)
         rc = host_report_session_admit(h, recs, count, session, &hint);
+    uint64_t report_admitted_us = now_us_();
     if (rc == EFS_OK)
         host_report_note.proposed = 1;
     else
@@ -25677,6 +25679,7 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
         } ic[32];
         uint32_t nic = 0;
         uint64_t t_pack = 0, t_push = 0, t0, t_fin0, t_fin1;
+        uint64_t t_submitted, t_synced, t_waited;
         uint32_t n_skip = 0, n_stale = 0, n_inval = 0;
         struct host_pub_unit *units = NULL, **units_tail = &units;
         int held = 0;
@@ -25995,7 +25998,9 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
             if (rc == EFS_OK)
                 rc = frc;
         }
+        t_submitted = now_us_();
         int sync_rc = host_report_release(h, held);
+        t_synced = now_us_();
         if (sync_rc != EFS_OK) {
             rc = sync_rc;
             fail_phase = "log-sync"; fail_rc = rc;
@@ -26014,6 +26019,7 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
             else
                 host_pub_batch_reset(&bat[bi]);
         }
+        t_waited = now_us_();
         /* W77 units run after the batch: their PREPARE/DECIDE/RESOLVE
          * proposals wait for apply, which the REPORT log hold must not
          * cover. A STALE unit is retried by the client like a loser. */
@@ -26072,6 +26078,23 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
                 rc=rrc;
             }
         }
+        /* Same bounded slow-call policy as report-split. Unlike that line,
+         * these disjoint phases include ReadIndex/admission and append
+         * completion; finish alone must not be mistaken for all REPORT work. */
+        uint64_t report_end_us = now_us_();
+        if (report_end_us - report_begin_us >= 100000ull)
+            efs_telemetry_log(0,
+                    "report-phases nrec=%u total_us=%llu admit_us=%llu pack_push_us=%llu "
+                    "submit_us=%llu sync_us=%llu wait_us=%llu units_us=%llu resolve_us=%llu rc=%d\n",
+                    count,
+                    (unsigned long long)(report_end_us-report_begin_us),
+                    (unsigned long long)(report_admitted_us-report_begin_us),
+                    (unsigned long long)(t_fin0-report_admitted_us),
+                    (unsigned long long)(t_submitted-t_fin0),
+                    (unsigned long long)(t_synced-t_submitted),
+                    (unsigned long long)(t_waited-t_synced),
+                    (unsigned long long)(t_fin1-t_waited),
+                    (unsigned long long)(report_end_us-t_fin1), rc);
     }
     set_inode_rc(out, rc, hint);
 }

@@ -64,3 +64,6 @@ gate or authorize deployment. Keep unresolved work linked from its queue/ledger.
 Mac soak repair: same-group publication experiment withdrawn; single-map
 REPORTs bypass that transaction path, so no original timeout fix is claimed.
 See [repair evidence](../../results/soak/mac-20261120-repair.md).
+
+REPORT diagnostics now separate admission, sync, apply wait and append
+completion; distributed timing measurement of this revision is pending.

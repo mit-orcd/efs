@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 34,
-      "source_commit": "139121369b31bff5355ef04fda4c7b0eafe871f5"
+      "source_commit": "5427c30c5c511a1550db25908e6c5ae45d71cfea"
     }
   },
   "links": [
@@ -559186,7 +559186,7 @@
       "relation": "contains",
       "source": "src_server_raft_host",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26641",
+      "source_location": "L26664",
       "target": "src_server_raft_host_host_getchunks_collect",
       "weight": 1.0
     },
@@ -560462,7 +560462,7 @@
       "relation": "contains",
       "source": "src_server_raft_host",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26252",
+      "source_location": "L26275",
       "target": "src_server_raft_host_host_publication_committed",
       "weight": 1.0
     },
@@ -560814,7 +560814,7 @@
       "relation": "contains",
       "source": "src_server_raft_host",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26159",
+      "source_location": "L26182",
       "target": "src_server_raft_host_host_receipt_how_name",
       "weight": 1.0
     },
@@ -560913,7 +560913,7 @@
       "relation": "contains",
       "source": "src_server_raft_host",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26141",
+      "source_location": "L26164",
       "target": "src_server_raft_host_host_report_exec",
       "weight": 1.0
     },
@@ -560935,7 +560935,7 @@
       "relation": "contains",
       "source": "src_server_raft_host",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26102",
+      "source_location": "L26125",
       "target": "src_server_raft_host_host_report_receipt_key",
       "weight": 1.0
     },
@@ -560946,7 +560946,7 @@
       "relation": "contains",
       "source": "src_server_raft_host",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26093",
+      "source_location": "L26116",
       "target": "src_server_raft_host_host_report_receipts_init",
       "weight": 1.0
     },
@@ -561001,7 +561001,7 @@
       "relation": "contains",
       "source": "src_server_raft_host",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26125",
+      "source_location": "L26148",
       "target": "src_server_raft_host_host_report_status_rc",
       "weight": 1.0
     },
@@ -563333,7 +563333,7 @@
       "relation": "contains",
       "source": "src_server_raft_host",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26768",
+      "source_location": "L26791",
       "target": "src_server_raft_host_server_raft_host_getchunks",
       "weight": 1.0
     },
@@ -563421,7 +563421,7 @@
       "relation": "contains",
       "source": "src_server_raft_host",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26448",
+      "source_location": "L26471",
       "target": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
       "weight": 1.0
     },
@@ -563432,7 +563432,7 @@
       "relation": "contains",
       "source": "src_server_raft_host",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26506",
+      "source_location": "L26529",
       "target": "src_server_raft_host_server_raft_host_lane_writer_view",
       "weight": 1.0
     },
@@ -563476,7 +563476,7 @@
       "relation": "contains",
       "source": "src_server_raft_host",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27080",
+      "source_location": "L27103",
       "target": "src_server_raft_host_server_raft_host_lookup_path",
       "weight": 1.0
     },
@@ -563564,7 +563564,7 @@
       "relation": "contains",
       "source": "src_server_raft_host",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26345",
+      "source_location": "L26368",
       "target": "src_server_raft_host_server_raft_host_publication",
       "weight": 1.0
     },
@@ -563630,7 +563630,7 @@
       "relation": "contains",
       "source": "src_server_raft_host",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26927",
+      "source_location": "L26950",
       "target": "src_server_raft_host_server_raft_host_readdir",
       "weight": 1.0
     },
@@ -563718,7 +563718,7 @@
       "relation": "contains",
       "source": "src_server_raft_host",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26206",
+      "source_location": "L26229",
       "target": "src_server_raft_host_server_raft_host_report_receipt",
       "weight": 1.0
     },
@@ -563729,7 +563729,7 @@
       "relation": "contains",
       "source": "src_server_raft_host",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26165",
+      "source_location": "L26188",
       "target": "src_server_raft_host_server_raft_host_report_receipted",
       "weight": 1.0
     },
@@ -563861,7 +563861,7 @@
       "relation": "contains",
       "source": "src_server_raft_host",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26619",
+      "source_location": "L26642",
       "target": "src_server_raft_host_server_raft_host_writer_view",
       "weight": 1.0
     },
@@ -563872,7 +563872,7 @@
       "relation": "contains",
       "source": "src_server_raft_host",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26552",
+      "source_location": "L26575",
       "target": "src_server_raft_host_server_raft_host_writer_view_reuse",
       "weight": 1.0
     },
@@ -578172,7 +578172,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_getchunks_collect",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26665",
+      "source_location": "L26688",
       "target": "include_efs_raft_efs_raft_shard_group",
       "weight": 1.0
     },
@@ -578185,7 +578185,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_getchunks_collect",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26737",
+      "source_location": "L26760",
       "target": "src_common_packed_segment_efs_pack_ref_encode",
       "weight": 1.0
     },
@@ -578198,7 +578198,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_getchunks_collect",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26665",
+      "source_location": "L26688",
       "target": "src_kv_kv_key_efs_kv_lane_shard",
       "weight": 1.0
     },
@@ -578211,7 +578211,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_getchunks_collect",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26687",
+      "source_location": "L26710",
       "target": "src_meta_meta_apply_chunk_efs_meta_get_chunk_view_auth",
       "weight": 1.0
     },
@@ -578224,7 +578224,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_getchunks_collect",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26693",
+      "source_location": "L26716",
       "target": "src_meta_meta_apply_pub_stage_efs_meta_pub_stage_visible",
       "weight": 1.0
     },
@@ -578236,7 +578236,7 @@
       "relation": "references",
       "source": "src_server_raft_host_host_getchunks_collect",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26641",
+      "source_location": "L26664",
       "target": "src_server_raft_host_c_efs_ino_t",
       "weight": 1.0
     },
@@ -578248,7 +578248,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_getchunks_collect",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26666",
+      "source_location": "L26689",
       "target": "src_server_raft_host_host_hosts",
       "weight": 1.0
     },
@@ -578260,7 +578260,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_getchunks_collect",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26677",
+      "source_location": "L26700",
       "target": "src_server_raft_host_host_read_index",
       "weight": 1.0
     },
@@ -578272,7 +578272,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_getchunks_collect",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26675",
+      "source_location": "L26698",
       "target": "src_server_raft_host_now_ns",
       "weight": 1.0
     },
@@ -584787,7 +584787,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26302",
+      "source_location": "L26325",
       "target": "src_common_publication_efs_publication_digest",
       "weight": 1.0
     },
@@ -584800,7 +584800,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26274",
+      "source_location": "L26297",
       "target": "src_common_telemetry_efs_telemetry_log",
       "weight": 1.0
     },
@@ -584813,7 +584813,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26312",
+      "source_location": "L26335",
       "target": "src_kv_kv_key_efs_kv_lane_shard",
       "weight": 1.0
     },
@@ -584826,7 +584826,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26315",
+      "source_location": "L26338",
       "target": "src_meta_meta_apply_publish_efs_meta_publication_result",
       "weight": 1.0
     },
@@ -584839,7 +584839,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26312",
+      "source_location": "L26335",
       "target": "src_meta_session_efs_session_accept",
       "weight": 1.0
     },
@@ -584852,7 +584852,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26317",
+      "source_location": "L26340",
       "target": "src_raft_raft_disk_efs_raft_disk_group",
       "weight": 1.0
     },
@@ -584865,7 +584865,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26318",
+      "source_location": "L26341",
       "target": "src_raft_raft_efs_raft_applied",
       "weight": 1.0
     },
@@ -584878,7 +584878,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26269",
+      "source_location": "L26292",
       "target": "src_raft_raft_efs_raft_commit",
       "weight": 1.0
     },
@@ -584891,7 +584891,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26288",
+      "source_location": "L26311",
       "target": "src_raft_raft_efs_raft_read_covers",
       "weight": 1.0
     },
@@ -584904,7 +584904,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26287",
+      "source_location": "L26310",
       "target": "src_raft_raft_efs_raft_read_pending",
       "weight": 1.0
     },
@@ -584917,7 +584917,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26287",
+      "source_location": "L26310",
       "target": "src_raft_raft_efs_raft_read_quorum",
       "weight": 1.0
     },
@@ -584930,7 +584930,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26267",
+      "source_location": "L26290",
       "target": "src_raft_raft_efs_raft_read_round",
       "weight": 1.0
     },
@@ -584943,7 +584943,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26262",
+      "source_location": "L26285",
       "target": "src_raft_raft_efs_raft_role",
       "weight": 1.0
     },
@@ -584956,7 +584956,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26269",
+      "source_location": "L26292",
       "target": "src_raft_raft_efs_raft_term",
       "weight": 1.0
     },
@@ -584969,7 +584969,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26298",
+      "source_location": "L26321",
       "target": "src_server_group_view_host_waiter_sleep",
       "weight": 1.0
     },
@@ -584982,7 +584982,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26294",
+      "source_location": "L26317",
       "target": "src_server_group_view_impl_group_view_wait_lock",
       "weight": 1.0
     },
@@ -584995,7 +584995,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26299",
+      "source_location": "L26322",
       "target": "src_server_group_view_impl_group_view_wait_unlock",
       "weight": 1.0
     },
@@ -585008,7 +585008,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26264",
+      "source_location": "L26287",
       "target": "src_server_group_view_impl_host_view_get",
       "weight": 1.0
     },
@@ -585020,7 +585020,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26261",
+      "source_location": "L26284",
       "target": "src_server_raft_host_group_raft",
       "weight": 1.0
     },
@@ -585032,7 +585032,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26259",
+      "source_location": "L26282",
       "target": "src_server_raft_host_host_deadline_us",
       "weight": 1.0
     },
@@ -585044,7 +585044,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26278",
+      "source_location": "L26301",
       "target": "src_server_raft_host_host_past_deadline",
       "weight": 1.0
     },
@@ -585056,7 +585056,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26327",
+      "source_location": "L26350",
       "target": "src_server_raft_host_host_publication_command_valid",
       "weight": 1.0
     },
@@ -585068,7 +585068,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26290",
+      "source_location": "L26313",
       "target": "src_server_raft_host_host_publish_group",
       "weight": 1.0
     },
@@ -585080,7 +585080,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26293",
+      "source_location": "L26316",
       "target": "src_server_raft_host_host_pump_kick",
       "weight": 1.0
     },
@@ -585092,7 +585092,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26274",
+      "source_location": "L26297",
       "target": "src_server_raft_host_read_prof_on",
       "weight": 1.0
     },
@@ -585104,7 +585104,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26328",
+      "source_location": "L26351",
       "target": "src_server_raft_host_unpack_publication",
       "weight": 1.0
     },
@@ -585117,7 +585117,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_publication_committed",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26289",
+      "source_location": "L26312",
       "target": "src_server_read_proof_read_proof_begin",
       "weight": 1.0
     },
@@ -588132,7 +588132,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_report_exec",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26155",
+      "source_location": "L26178",
       "target": "src_server_raft_host_host_report_status_rc",
       "weight": 1.0
     },
@@ -588144,7 +588144,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_report_exec",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26150",
+      "source_location": "L26173",
       "target": "src_server_raft_host_server_raft_host_report",
       "weight": 1.0
     },
@@ -588207,7 +588207,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_report_receipts_init",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26096",
+      "source_location": "L26119",
       "target": "src_common_request_receipt_efs_receipt_table_init",
       "weight": 1.0
     },
@@ -588220,7 +588220,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_host_report_receipts_init",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26098",
+      "source_location": "L26121",
       "target": "src_common_telemetry_efs_telemetry_log",
       "weight": 1.0
     },
@@ -597524,7 +597524,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26797",
+      "source_location": "L26820",
       "target": "include_efs_kv_key_efs_kv_inode_shard",
       "weight": 1.0
     },
@@ -597537,7 +597537,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26797",
+      "source_location": "L26820",
       "target": "include_efs_raft_efs_raft_shard_group",
       "weight": 1.0
     },
@@ -597550,7 +597550,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26912",
+      "source_location": "L26935",
       "target": "src_common_telemetry_efs_telemetry_log",
       "weight": 1.0
     },
@@ -597563,7 +597563,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26834",
+      "source_location": "L26857",
       "target": "src_meta_meta_apply_chunk_efs_meta_get_inode_authority_tx",
       "weight": 1.0
     },
@@ -597576,7 +597576,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26855",
+      "source_location": "L26878",
       "target": "src_meta_txn_efs_txn_pending_recheck",
       "weight": 1.0
     },
@@ -597588,7 +597588,7 @@
       "relation": "references",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26768",
+      "source_location": "L26791",
       "target": "src_server_raft_host_c_efs_export_id_t",
       "weight": 1.0
     },
@@ -597600,7 +597600,7 @@
       "relation": "references",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26768",
+      "source_location": "L26791",
       "target": "src_server_raft_host_c_efs_ino_t",
       "weight": 1.0
     },
@@ -597612,7 +597612,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26801",
+      "source_location": "L26824",
       "target": "src_server_raft_host_host_fwd_getchunks",
       "weight": 1.0
     },
@@ -597624,7 +597624,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26846",
+      "source_location": "L26869",
       "target": "src_server_raft_host_host_getchunks_collect",
       "weight": 1.0
     },
@@ -597636,7 +597636,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26835",
+      "source_location": "L26858",
       "target": "src_server_raft_host_host_holds_chunks",
       "weight": 1.0
     },
@@ -597648,7 +597648,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26798",
+      "source_location": "L26821",
       "target": "src_server_raft_host_host_hosts",
       "weight": 1.0
     },
@@ -597660,7 +597660,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26800",
+      "source_location": "L26823",
       "target": "src_server_raft_host_host_need_both",
       "weight": 1.0
     },
@@ -597672,7 +597672,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26804",
+      "source_location": "L26827",
       "target": "src_server_raft_host_host_read_index",
       "weight": 1.0
     },
@@ -597684,7 +597684,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26903",
+      "source_location": "L26926",
       "target": "src_server_raft_host_host_reply_hint",
       "weight": 1.0
     },
@@ -597696,7 +597696,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26779",
+      "source_location": "L26802",
       "target": "src_server_raft_host_now_ns",
       "weight": 1.0
     },
@@ -597708,7 +597708,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26902",
+      "source_location": "L26925",
       "target": "src_server_raft_host_rc_to_inode_status",
       "weight": 1.0
     },
@@ -597721,7 +597721,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26790",
+      "source_location": "L26813",
       "target": "src_server_server_internal_server_data_chunk_size",
       "weight": 1.0
     },
@@ -597734,7 +597734,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26788",
+      "source_location": "L26811",
       "target": "src_server_store_server_export_acquire_locked",
       "weight": 1.0
     },
@@ -597747,7 +597747,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_getchunks",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26793",
+      "source_location": "L26816",
       "target": "src_server_store_server_export_put",
       "weight": 1.0
     },
@@ -598347,7 +598347,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26457",
+      "source_location": "L26480",
       "target": "include_efs_kv_key_efs_kv_inode_shard",
       "weight": 1.0
     },
@@ -598360,131 +598360,8 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26457",
+      "source_location": "L26480",
       "target": "include_efs_raft_efs_raft_shard_group",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
-      "source_file": "src/server/raft_host.c",
-      "source_location": "L26455",
-      "target": "src_common_common_efs_chunk_size_valid",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
-      "source_file": "src/server/raft_host.c",
-      "source_location": "L26458",
-      "target": "src_kv_kv_key_efs_kv_lane_shard",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
-      "source_file": "src/server/raft_host.c",
-      "source_location": "L26460",
-      "target": "src_server_raft_host_host_hosts",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
-      "source_file": "src/server/raft_host.c",
-      "source_location": "L26467",
-      "target": "src_server_raft_host_host_inode_rpc_peer",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
-      "source_file": "src/server/raft_host.c",
-      "source_location": "L26464",
-      "target": "src_server_raft_host_host_pick_peer",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
-      "source_file": "src/server/raft_host.c",
-      "source_location": "L26499",
-      "target": "src_server_raft_host_host_reply_hint",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
-      "source_file": "src/server/raft_host.c",
-      "source_location": "L26498",
-      "target": "src_server_raft_host_rc_to_inode_status",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
-      "source_file": "src/server/raft_host.c",
-      "source_location": "L26495",
-      "target": "src_server_raft_host_server_raft_host_lane_bootstrap",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
-      "source_file": "src/server/raft_host.c",
-      "source_location": "L26503",
-      "target": "src_server_raft_host_server_raft_host_lane_writer_view",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
-      "source_file": "src/server/raft_host.c",
-      "source_location": "L26482",
-      "target": "src_server_server_internal_server_data_chunk_size",
       "weight": 1.0
     },
     {
@@ -598497,6 +598374,129 @@
       "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
       "source_file": "src/server/raft_host.c",
       "source_location": "L26478",
+      "target": "src_common_common_efs_chunk_size_valid",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
+      "source_file": "src/server/raft_host.c",
+      "source_location": "L26481",
+      "target": "src_kv_kv_key_efs_kv_lane_shard",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
+      "source_file": "src/server/raft_host.c",
+      "source_location": "L26483",
+      "target": "src_server_raft_host_host_hosts",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
+      "source_file": "src/server/raft_host.c",
+      "source_location": "L26490",
+      "target": "src_server_raft_host_host_inode_rpc_peer",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
+      "source_file": "src/server/raft_host.c",
+      "source_location": "L26487",
+      "target": "src_server_raft_host_host_pick_peer",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
+      "source_file": "src/server/raft_host.c",
+      "source_location": "L26522",
+      "target": "src_server_raft_host_host_reply_hint",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
+      "source_file": "src/server/raft_host.c",
+      "source_location": "L26521",
+      "target": "src_server_raft_host_rc_to_inode_status",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
+      "source_file": "src/server/raft_host.c",
+      "source_location": "L26518",
+      "target": "src_server_raft_host_server_raft_host_lane_bootstrap",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
+      "source_file": "src/server/raft_host.c",
+      "source_location": "L26526",
+      "target": "src_server_raft_host_server_raft_host_lane_writer_view",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
+      "source_file": "src/server/raft_host.c",
+      "source_location": "L26505",
+      "target": "src_server_server_internal_server_data_chunk_size",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
+      "source_file": "src/server/raft_host.c",
+      "source_location": "L26501",
       "target": "src_server_store_server_export_acquire_locked",
       "weight": 1.0
     },
@@ -598509,7 +598509,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26489",
+      "source_location": "L26512",
       "target": "src_server_store_server_export_put",
       "weight": 1.0
     },
@@ -598522,7 +598522,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lane_writer_view",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26517",
+      "source_location": "L26540",
       "target": "include_efs_raft_efs_raft_shard_group",
       "weight": 1.0
     },
@@ -598535,7 +598535,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lane_writer_view",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26515",
+      "source_location": "L26538",
       "target": "src_common_common_efs_chunk_size_valid",
       "weight": 1.0
     },
@@ -598548,7 +598548,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lane_writer_view",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26517",
+      "source_location": "L26540",
       "target": "src_kv_kv_key_efs_kv_lane_shard",
       "weight": 1.0
     },
@@ -598561,7 +598561,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lane_writer_view",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26539",
+      "source_location": "L26562",
       "target": "src_meta_meta_apply_lanes_efs_meta_get_lane_writer_view",
       "weight": 1.0
     },
@@ -598573,7 +598573,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lane_writer_view",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26520",
+      "source_location": "L26543",
       "target": "src_server_raft_host_host_hosts",
       "weight": 1.0
     },
@@ -598585,7 +598585,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lane_writer_view",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26527",
+      "source_location": "L26550",
       "target": "src_server_raft_host_host_inode_rpc_peer",
       "weight": 1.0
     },
@@ -598597,7 +598597,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lane_writer_view",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26524",
+      "source_location": "L26547",
       "target": "src_server_raft_host_host_pick_peer",
       "weight": 1.0
     },
@@ -598609,7 +598609,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lane_writer_view",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26537",
+      "source_location": "L26560",
       "target": "src_server_raft_host_host_read_index",
       "weight": 1.0
     },
@@ -598621,7 +598621,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lane_writer_view",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26542",
+      "source_location": "L26565",
       "target": "src_server_raft_host_host_reply_hint",
       "weight": 1.0
     },
@@ -598633,7 +598633,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lane_writer_view",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26541",
+      "source_location": "L26564",
       "target": "src_server_raft_host_rc_to_inode_status",
       "weight": 1.0
     },
@@ -599462,7 +599462,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lookup_path",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27107",
+      "source_location": "L27130",
       "target": "include_efs_kv_key_efs_kv_inode_shard",
       "weight": 1.0
     },
@@ -599475,7 +599475,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lookup_path",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27107",
+      "source_location": "L27130",
       "target": "include_efs_raft_efs_raft_shard_group",
       "weight": 1.0
     },
@@ -599488,7 +599488,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lookup_path",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27168",
+      "source_location": "L27191",
       "target": "src_kv_kv_key_efs_kv_dentry_shard",
       "weight": 1.0
     },
@@ -599501,7 +599501,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lookup_path",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27129",
+      "source_location": "L27152",
       "target": "src_meta_meta_apply_attr_efs_meta_apply_getattr",
       "weight": 1.0
     },
@@ -599514,7 +599514,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lookup_path",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27127",
+      "source_location": "L27150",
       "target": "src_meta_meta_apply_lookup_efs_meta_apply_get_inode",
       "weight": 1.0
     },
@@ -599527,7 +599527,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lookup_path",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27183",
+      "source_location": "L27206",
       "target": "src_meta_meta_apply_lookup_efs_meta_apply_lookup_tx",
       "weight": 1.0
     },
@@ -599539,7 +599539,7 @@
       "relation": "references",
       "source": "src_server_raft_host_server_raft_host_lookup_path",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27080",
+      "source_location": "L27103",
       "target": "src_server_raft_host_c_efs_ino_t",
       "weight": 1.0
     },
@@ -599551,7 +599551,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lookup_path",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27114",
+      "source_location": "L27137",
       "target": "src_server_raft_host_host_fwd_lookup_path",
       "weight": 1.0
     },
@@ -599563,7 +599563,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lookup_path",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27110",
+      "source_location": "L27133",
       "target": "src_server_raft_host_host_hosts",
       "weight": 1.0
     },
@@ -599575,7 +599575,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lookup_path",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27108",
+      "source_location": "L27131",
       "target": "src_server_raft_host_host_namespace_leader_hint",
       "weight": 1.0
     },
@@ -599587,7 +599587,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lookup_path",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27122",
+      "source_location": "L27145",
       "target": "src_server_raft_host_host_need_both",
       "weight": 1.0
     },
@@ -599599,7 +599599,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lookup_path",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27179",
+      "source_location": "L27202",
       "target": "src_server_raft_host_host_read_index",
       "weight": 1.0
     },
@@ -599611,7 +599611,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lookup_path",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27118",
+      "source_location": "L27141",
       "target": "src_server_raft_host_host_read_inode_lanes_reuse",
       "weight": 1.0
     },
@@ -599623,7 +599623,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lookup_path",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27109",
+      "source_location": "L27132",
       "target": "src_server_raft_host_set_inode_rc",
       "weight": 1.0
     },
@@ -599635,7 +599635,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_lookup_path",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27140",
+      "source_location": "L27163",
       "target": "src_server_raft_host_stat_to_inode",
       "weight": 1.0
     },
@@ -600623,7 +600623,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26375",
+      "source_location": "L26398",
       "target": "include_efs_kv_key_efs_kv_inode_shard",
       "weight": 1.0
     },
@@ -600636,7 +600636,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26355",
+      "source_location": "L26378",
       "target": "include_efs_raft_efs_raft_shard_group",
       "weight": 1.0
     },
@@ -600649,7 +600649,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26353",
+      "source_location": "L26376",
       "target": "src_common_publication_efs_publication_digest",
       "weight": 1.0
     },
@@ -600662,7 +600662,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26352",
+      "source_location": "L26375",
       "target": "src_common_publication_efs_publication_from_request",
       "weight": 1.0
     },
@@ -600675,7 +600675,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26354",
+      "source_location": "L26377",
       "target": "src_kv_kv_key_efs_kv_lane_shard",
       "weight": 1.0
     },
@@ -600688,7 +600688,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26416",
+      "source_location": "L26439",
       "target": "src_meta_meta_apply_publish_efs_meta_publication_receipt",
       "weight": 1.0
     },
@@ -600701,7 +600701,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26369",
+      "source_location": "L26392",
       "target": "src_meta_meta_apply_publish_efs_meta_publication_result",
       "weight": 1.0
     },
@@ -600714,7 +600714,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26368",
+      "source_location": "L26391",
       "target": "src_meta_session_efs_session_accept",
       "weight": 1.0
     },
@@ -600726,7 +600726,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26356",
+      "source_location": "L26379",
       "target": "src_server_raft_host_host_hosts",
       "weight": 1.0
     },
@@ -600738,7 +600738,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26360",
+      "source_location": "L26383",
       "target": "src_server_raft_host_host_inode_rpc_peer",
       "weight": 1.0
     },
@@ -600750,7 +600750,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26359",
+      "source_location": "L26382",
       "target": "src_server_raft_host_host_pick_peer",
       "weight": 1.0
     },
@@ -600762,7 +600762,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26394",
+      "source_location": "L26417",
       "target": "src_server_raft_host_host_propose_wait",
       "weight": 1.0
     },
@@ -600774,7 +600774,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26424",
+      "source_location": "L26447",
       "target": "src_server_raft_host_host_publication_committed",
       "weight": 1.0
     },
@@ -600786,7 +600786,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26367",
+      "source_location": "L26390",
       "target": "src_server_raft_host_host_read_index",
       "weight": 1.0
     },
@@ -600798,7 +600798,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26374",
+      "source_location": "L26397",
       "target": "src_server_raft_host_now_ns",
       "weight": 1.0
     },
@@ -600810,7 +600810,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26377",
+      "source_location": "L26400",
       "target": "src_server_raft_host_pack_publish_cmd",
       "weight": 1.0
     },
@@ -600822,7 +600822,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26430",
+      "source_location": "L26453",
       "target": "src_server_raft_host_set_inode_rc",
       "weight": 1.0
     },
@@ -600834,7 +600834,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26381",
+      "source_location": "L26404",
       "target": "src_server_raft_host_wr32be",
       "weight": 1.0
     },
@@ -600846,7 +600846,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_publication",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26381",
+      "source_location": "L26404",
       "target": "src_server_raft_host_wr64be",
       "weight": 1.0
     },
@@ -601126,7 +601126,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_readdir",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26951",
+      "source_location": "L26974",
       "target": "include_efs_kv_key_efs_kv_inode_shard",
       "weight": 1.0
     },
@@ -601139,7 +601139,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_readdir",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26951",
+      "source_location": "L26974",
       "target": "include_efs_raft_efs_raft_shard_group",
       "weight": 1.0
     },
@@ -601152,7 +601152,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_readdir",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26977",
+      "source_location": "L27000",
       "target": "src_kv_kv_key_efs_kv_lane_shard",
       "weight": 1.0
     },
@@ -601165,7 +601165,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_readdir",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26968",
+      "source_location": "L26991",
       "target": "src_meta_meta_apply_lookup_efs_meta_apply_get_inode",
       "weight": 1.0
     },
@@ -601178,7 +601178,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_readdir",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27013",
+      "source_location": "L27036",
       "target": "src_meta_meta_apply_readdir_efs_meta_apply_readdir_tx_bounded",
       "weight": 1.0
     },
@@ -601190,7 +601190,7 @@
       "relation": "references",
       "source": "src_server_raft_host_server_raft_host_readdir",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26927",
+      "source_location": "L26950",
       "target": "src_server_raft_host_c_efs_ino_t",
       "weight": 1.0
     },
@@ -601202,7 +601202,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_readdir",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26960",
+      "source_location": "L26983",
       "target": "src_server_raft_host_host_fwd_readdir",
       "weight": 1.0
     },
@@ -601214,7 +601214,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_readdir",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26952",
+      "source_location": "L26975",
       "target": "src_server_raft_host_host_hosts",
       "weight": 1.0
     },
@@ -601226,7 +601226,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_readdir",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27060",
+      "source_location": "L27083",
       "target": "src_server_raft_host_host_need_both",
       "weight": 1.0
     },
@@ -601238,7 +601238,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_readdir",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26965",
+      "source_location": "L26988",
       "target": "src_server_raft_host_host_read_index",
       "weight": 1.0
     },
@@ -601250,7 +601250,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_readdir",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26994",
+      "source_location": "L27017",
       "target": "src_server_raft_host_host_read_inode_lanes_reuse",
       "weight": 1.0
     },
@@ -601262,7 +601262,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_readdir",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27068",
+      "source_location": "L27091",
       "target": "src_server_raft_host_rc_to_inode_status",
       "weight": 1.0
     },
@@ -602243,7 +602243,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L25720",
+      "source_location": "L25723",
       "target": "include_efs_protocol_efs_chunk_publish_authority",
       "weight": 1.0
     },
@@ -602256,7 +602256,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L25748",
+      "source_location": "L25751",
       "target": "include_efs_protocol_efs_report_session_pack",
       "weight": 1.0
     },
@@ -602321,7 +602321,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L25703",
+      "source_location": "L25706",
       "target": "src_meta_meta_apply_lookup_efs_meta_apply_get_inode",
       "weight": 1.0
     },
@@ -602334,7 +602334,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L25782",
+      "source_location": "L25785",
       "target": "src_raft_raft_log_efs_raft_disk_sync_hold",
       "weight": 1.0
     },
@@ -602346,7 +602346,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L25980",
+      "source_location": "L25983",
       "target": "src_server_raft_host_dirop_fail_on",
       "weight": 1.0
     },
@@ -602358,7 +602358,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L25763",
+      "source_location": "L25766",
       "target": "src_server_raft_host_host_bootstrap_lane",
       "weight": 1.0
     },
@@ -602394,7 +602394,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L25752",
+      "source_location": "L25755",
       "target": "src_server_raft_host_host_propose_wait",
       "weight": 1.0
     },
@@ -602406,7 +602406,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L25989",
+      "source_location": "L25992",
       "target": "src_server_raft_host_host_pub_batch_finish",
       "weight": 1.0
     },
@@ -602418,7 +602418,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L25883",
+      "source_location": "L25886",
       "target": "src_server_raft_host_host_pub_batch_push",
       "weight": 1.0
     },
@@ -602430,7 +602430,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26006",
+      "source_location": "L26011",
       "target": "src_server_raft_host_host_pub_batch_reset",
       "weight": 1.0
     },
@@ -602442,7 +602442,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26005",
+      "source_location": "L26010",
       "target": "src_server_raft_host_host_pub_batch_wait",
       "weight": 1.0
     },
@@ -602454,7 +602454,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L25773",
+      "source_location": "L25776",
       "target": "src_server_raft_host_host_pub_pack",
       "weight": 1.0
     },
@@ -602466,7 +602466,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L25723",
+      "source_location": "L25726",
       "target": "src_server_raft_host_host_pub_stale_note",
       "weight": 1.0
     },
@@ -602478,7 +602478,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26022",
+      "source_location": "L26028",
       "target": "src_server_raft_host_host_pub_units_publish",
       "weight": 1.0
     },
@@ -602502,7 +602502,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L25653",
+      "source_location": "L25654",
       "target": "src_server_raft_host_host_read_index",
       "weight": 1.0
     },
@@ -602526,7 +602526,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L25998",
+      "source_location": "L26002",
       "target": "src_server_raft_host_host_report_release",
       "weight": 1.0
     },
@@ -602538,7 +602538,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L25658",
+      "source_location": "L25659",
       "target": "src_server_raft_host_host_report_session_admit",
       "weight": 1.0
     },
@@ -602550,7 +602550,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26040",
+      "source_location": "L26046",
       "target": "src_server_raft_host_host_report_stale_verdict",
       "weight": 1.0
     },
@@ -602562,7 +602562,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26065",
+      "source_location": "L26071",
       "target": "src_server_raft_host_host_resolve_caught_up",
       "weight": 1.0
     },
@@ -602574,7 +602574,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L25844",
+      "source_location": "L25649",
       "target": "src_server_raft_host_now_us",
       "weight": 1.0
     },
@@ -602586,7 +602586,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L25745",
+      "source_location": "L25748",
       "target": "src_server_raft_host_pack_activate_at_cmd",
       "weight": 1.0
     },
@@ -602623,7 +602623,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report_receipt",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26242",
+      "source_location": "L26265",
       "target": "src_common_request_receipt_efs_receipt_key_format",
       "weight": 1.0
     },
@@ -602636,7 +602636,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report_receipt",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26222",
+      "source_location": "L26245",
       "target": "src_common_request_receipt_efs_receipt_lookup",
       "weight": 1.0
     },
@@ -602649,7 +602649,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report_receipt",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26244",
+      "source_location": "L26267",
       "target": "src_common_request_receipt_efs_receipt_outcome_name",
       "weight": 1.0
     },
@@ -602662,7 +602662,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report_receipt",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26243",
+      "source_location": "L26266",
       "target": "src_common_telemetry_efs_telemetry_log",
       "weight": 1.0
     },
@@ -602674,7 +602674,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report_receipt",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26220",
+      "source_location": "L26243",
       "target": "src_server_raft_host_host_report_receipt_key",
       "weight": 1.0
     },
@@ -602687,7 +602687,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report_receipted",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26195",
+      "source_location": "L26218",
       "target": "src_common_request_receipt_efs_receipt_key_format",
       "weight": 1.0
     },
@@ -602700,7 +602700,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report_receipted",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26200",
+      "source_location": "L26223",
       "target": "src_common_request_receipt_efs_receipt_outcome_name",
       "weight": 1.0
     },
@@ -602713,7 +602713,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report_receipted",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26186",
+      "source_location": "L26209",
       "target": "src_common_request_receipt_efs_receipt_run",
       "weight": 1.0
     },
@@ -602726,7 +602726,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report_receipted",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26197",
+      "source_location": "L26220",
       "target": "src_common_telemetry_efs_telemetry_log",
       "weight": 1.0
     },
@@ -602738,7 +602738,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report_receipted",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26199",
+      "source_location": "L26222",
       "target": "src_server_raft_host_host_receipt_how_name",
       "weight": 1.0
     },
@@ -602750,7 +602750,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report_receipted",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26183",
+      "source_location": "L26206",
       "target": "src_server_raft_host_host_report_receipt_key",
       "weight": 1.0
     },
@@ -602762,7 +602762,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report_receipted",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26180",
+      "source_location": "L26203",
       "target": "src_server_raft_host_server_raft_host_report",
       "weight": 1.0
     },
@@ -602774,7 +602774,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_report_receipted",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26189",
+      "source_location": "L26212",
       "target": "src_server_raft_host_set_inode_rc",
       "weight": 1.0
     },
@@ -605534,7 +605534,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_writer_view",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26623",
+      "source_location": "L26646",
       "target": "src_server_raft_host_server_raft_host_writer_view_reuse",
       "weight": 1.0
     },
@@ -605547,7 +605547,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_writer_view_reuse",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26564",
+      "source_location": "L26587",
       "target": "include_efs_kv_key_efs_kv_inode_shard",
       "weight": 1.0
     },
@@ -605560,7 +605560,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_writer_view_reuse",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26564",
+      "source_location": "L26587",
       "target": "include_efs_raft_efs_raft_shard_group",
       "weight": 1.0
     },
@@ -605573,7 +605573,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_writer_view_reuse",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26565",
+      "source_location": "L26588",
       "target": "src_kv_kv_key_efs_kv_lane_shard",
       "weight": 1.0
     },
@@ -605586,7 +605586,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_writer_view_reuse",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26604",
+      "source_location": "L26627",
       "target": "src_meta_meta_apply_lanes_efs_meta_get_writer_chunk_view_tx",
       "weight": 1.0
     },
@@ -605599,7 +605599,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_writer_view_reuse",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26599",
+      "source_location": "L26622",
       "target": "src_meta_meta_apply_lookup_efs_meta_apply_get_inode_tx",
       "weight": 1.0
     },
@@ -605611,7 +605611,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_writer_view_reuse",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26568",
+      "source_location": "L26591",
       "target": "src_server_raft_host_host_hosts",
       "weight": 1.0
     },
@@ -605623,7 +605623,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_writer_view_reuse",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26575",
+      "source_location": "L26598",
       "target": "src_server_raft_host_host_inode_rpc_peer",
       "weight": 1.0
     },
@@ -605635,7 +605635,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_writer_view_reuse",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26572",
+      "source_location": "L26595",
       "target": "src_server_raft_host_host_pick_peer",
       "weight": 1.0
     },
@@ -605647,7 +605647,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_writer_view_reuse",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26592",
+      "source_location": "L26615",
       "target": "src_server_raft_host_host_read_index",
       "weight": 1.0
     },
@@ -605659,7 +605659,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_writer_view_reuse",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26607",
+      "source_location": "L26630",
       "target": "src_server_raft_host_host_reply_hint",
       "weight": 1.0
     },
@@ -605671,7 +605671,7 @@
       "relation": "calls",
       "source": "src_server_raft_host_server_raft_host_writer_view_reuse",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26606",
+      "source_location": "L26629",
       "target": "src_server_raft_host_rc_to_inode_status",
       "weight": 1.0
     },
@@ -1141995,7 +1141995,7 @@
       "id": "src_server_raft_host_host_getchunks_collect",
       "label": "host_getchunks_collect()",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26641"
+      "source_location": "L26664"
     },
     {
       "_callable": true,
@@ -1143387,7 +1143387,7 @@
       "id": "src_server_raft_host_host_publication_committed",
       "label": "host_publication_committed()",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26252"
+      "source_location": "L26275"
     },
     {
       "_callable": true,
@@ -1143771,7 +1143771,7 @@
       "id": "src_server_raft_host_host_receipt_how_name",
       "label": "host_receipt_how_name()",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26159"
+      "source_location": "L26182"
     },
     {
       "_callable": true,
@@ -1143879,7 +1143879,7 @@
       "id": "src_server_raft_host_host_report_exec",
       "label": "host_report_exec()",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26141"
+      "source_location": "L26164"
     },
     {
       "_callable": true,
@@ -1143903,7 +1143903,7 @@
       "id": "src_server_raft_host_host_report_receipt_key",
       "label": "host_report_receipt_key()",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26102"
+      "source_location": "L26125"
     },
     {
       "_callable": true,
@@ -1143915,7 +1143915,7 @@
       "id": "src_server_raft_host_host_report_receipts_init",
       "label": "host_report_receipts_init()",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26093"
+      "source_location": "L26116"
     },
     {
       "_callable": true,
@@ -1143975,7 +1143975,7 @@
       "id": "src_server_raft_host_host_report_status_rc",
       "label": "host_report_status_rc()",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26125"
+      "source_location": "L26148"
     },
     {
       "_callable": true,
@@ -1146519,7 +1146519,7 @@
       "id": "src_server_raft_host_server_raft_host_getchunks",
       "label": "server_raft_host_getchunks()",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26768"
+      "source_location": "L26791"
     },
     {
       "_callable": true,
@@ -1146615,7 +1146615,7 @@
       "id": "src_server_raft_host_server_raft_host_lane_bootstrap_rpc",
       "label": "server_raft_host_lane_bootstrap_rpc()",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26448"
+      "source_location": "L26471"
     },
     {
       "_callable": true,
@@ -1146627,7 +1146627,7 @@
       "id": "src_server_raft_host_server_raft_host_lane_writer_view",
       "label": "server_raft_host_lane_writer_view()",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26506"
+      "source_location": "L26529"
     },
     {
       "_callable": true,
@@ -1146675,7 +1146675,7 @@
       "id": "src_server_raft_host_server_raft_host_lookup_path",
       "label": "server_raft_host_lookup_path()",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L27080"
+      "source_location": "L27103"
     },
     {
       "_callable": true,
@@ -1146771,7 +1146771,7 @@
       "id": "src_server_raft_host_server_raft_host_publication",
       "label": "server_raft_host_publication()",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26345"
+      "source_location": "L26368"
     },
     {
       "_callable": true,
@@ -1146843,7 +1146843,7 @@
       "id": "src_server_raft_host_server_raft_host_readdir",
       "label": "server_raft_host_readdir()",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26927"
+      "source_location": "L26950"
     },
     {
       "_callable": true,
@@ -1146939,7 +1146939,7 @@
       "id": "src_server_raft_host_server_raft_host_report_receipt",
       "label": "server_raft_host_report_receipt()",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26206"
+      "source_location": "L26229"
     },
     {
       "_callable": true,
@@ -1146951,7 +1146951,7 @@
       "id": "src_server_raft_host_server_raft_host_report_receipted",
       "label": "server_raft_host_report_receipted()",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26165"
+      "source_location": "L26188"
     },
     {
       "_callable": true,
@@ -1147095,7 +1147095,7 @@
       "id": "src_server_raft_host_server_raft_host_writer_view",
       "label": "server_raft_host_writer_view()",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26619"
+      "source_location": "L26642"
     },
     {
       "_callable": true,
@@ -1147107,7 +1147107,7 @@
       "id": "src_server_raft_host_server_raft_host_writer_view_reuse",
       "label": "server_raft_host_writer_view_reuse()",
       "source_file": "src/server/raft_host.c",
-      "source_location": "L26552"
+      "source_location": "L26575"
     },
     {
       "_callable": true,

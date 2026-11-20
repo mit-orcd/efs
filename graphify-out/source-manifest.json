@@ -2400,7 +2400,7 @@
     "scripts/server.sh": "43afd49312e5d8a75d75fc5bcf4ea6a2c1b132a8df8d8817944dd8b63f5cf42f",
     "scripts/server_processes.py": "5055d053955bc70aa9cebec6d2de180e6e4068663e22e26933cd3232041263c0",
     "scripts/soak.py": "c768d1d7b10b78267b28912e10cca45a1f58c800a5c6185c144909f0d32b683c",
-    "scripts/soak/collect_profile.py": "cc22d2cb7d5e4c7ae76aff88f2daeaeec14bf1a1295a7f034fc31d7bf56cec0e",
+    "scripts/soak/collect_profile.py": "03a0e878c00c952b8fba610a0051097d03e91dec7021574310a661b2adfb5880",
     "scripts/soak/distributed_profile.py": "e72ef37863d757c4840209aae3dd02d382212b260135304fdd02973bcb04cd56",
     "scripts/soak/lease_writer.py": "0511b61a3b587b0a5b0eabd9dd400689c63ecfe659bc1ae425b0bd1ab5fde10b",
     "scripts/soak/measure_mtime.py": "24f781e117242547a587c1d4c7cc4e4233b89f1c84b5cba1514215a87d060527",
@@ -2624,7 +2624,7 @@
     "src/server/put_upload.c": "52aba8996cd756ba2e091a7a375196e81b0510c472a1ff7442791ad05414307d",
     "src/server/query_export_lease.h": "c1bf2e3bd646f19595ea7519057e1e04fbc4a402aa30445efe43aad198edcac4",
     "src/server/query_refresh.h": "e9508ec752fc826ed93079d1b9a9b12589631fe6eee9e5a81eef922f65ceff16",
-    "src/server/raft_host.c": "7e24387ed0d7a8cb95c3ae048a718433f77acb180f217fc3145d26fd6dd67da9",
+    "src/server/raft_host.c": "4637f5d869c7be2c4357ee94a718aad9bc76861e3a8d7a72f3d34bd114526683",
     "src/server/read_index_pair_remote.h": "411cd6d88abfc05300d05e4a3f66bf3b10939907f7ccad55d81a66be31daf5e5",
     "src/server/read_proof.c": "5adcb2c1793a8955301c6862bf87a338f47d78c70a416daa82db7a7848dbaefa",
     "src/server/read_proof.h": "7d73f559c2252c57a06aa32809ca9f0950560949e7c55932bf81596057273eff",
@@ -3661,5 +3661,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "139121369b31bff5355ef04fda4c7b0eafe871f5"
+  "source_commit": "5427c30c5c511a1550db25908e6c5ae45d71cfea"
 }
