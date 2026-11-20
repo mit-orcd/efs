@@ -241,27 +241,31 @@ def writer_main(index, path, count, fsync_every, q, progress_dir=None, settle=No
     if settle:  # (ready, go): the controller stops and the cluster is healthy before the final fsync
         # Task GH: a finished writer must not wait with an append descriptor open. Its unpublished OPEN reservations
         # make every other client's append BUSY (meta_apply/append.c append_foreign_open), so a peer that finished
-        # first stalled the main writers for the whole wait. Close (publishes), then reopen for the final fsync, which
-        # is per inode, not per descriptor.
+        # first stalled the main writers for the whole wait. Close (publishes), wait without a descriptor, then
+        # reopen only after recovery for the final fsync (per inode). A failed reopen must still report a result.
         try:
             os.close(fd)
         except OSError as e:
             errors.append(f'close before the settle gate errno={e.errno}')
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND)
+        fd = None
         settle[0].release()
         settle[1].wait()
     b = time.monotonic()
     fsync_rc = 0
     try:
+        if fd is None:
+            fd = os.open(path, os.O_WRONLY | os.O_APPEND)
         os.fsync(fd)
     except OSError as e:
         fsync_rc = e.errno
-        errors.append(f'final fsync errno={e.errno}')
+        operation = 'reopen for final fsync' if fd is None else 'final fsync'
+        errors.append(f'{operation} errno={e.errno}')
     fsync_s = time.monotonic() - b
-    try:
-        os.close(fd)
-    except OSError as e:
-        errors.append(f'close errno={e.errno}')
+    if fd is not None:
+        try:
+            os.close(fd)
+        except OSError as e:
+            errors.append(f'close errno={e.errno}')
     note('done',count)
     if progress_dir:
         (Path(progress_dir)/f'writer-{index}-latencies.json').write_text(json.dumps(lat))
@@ -500,7 +504,7 @@ def main():
                    help='observation only (K110): fsync the shared file once after the last failover '
                         'and once after the warm reads; recorded, not part of the verdict')
     p.add_argument('--settle-before-fsync', action='store_true',
-                   help='K110: every writer waits for its final fsync until the failover controller has '
+                   help='K110: finished writers close before waiting, then reopen for the final fsync after the failover controller has '
                         'stopped and every restarted member finished verified recovery. Without it the '
                         'final fsync may land in a member outage or recovery fence, where EIO is the '
                         'deliberate answer (fail closed), not a lost fragment')
