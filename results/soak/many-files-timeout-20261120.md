@@ -280,3 +280,22 @@ The source-level hold regression is a scoped improvement, not timeout closure.
 Compact receipts: /Users/mike/Documents/Codex/efs-soak-continuous-qual-live-20261120-06/
 analysis-0005.json and report-profile.json. Existing many-file fix chat resumed;
 active run continues deleting/reusing under unchanged guards.
+
+## Run06 native follow-up
+
+Same private observer hashes as run02, exact normal producta6071ad35, after
+fullcoverage with eight background workers still running and no concurrent
+build. Original300/75s case,250MiB/110s service,90s outer diagnostic limit.
+Observed275 opens total34.210208783s,max0.883973572s;275 buffered writes
+0.001239639s;275 context exits36.658337446s,max0.891876815s. Created225 at
+51.623s,250at65.726s,275at70.895s; no list/unlink markers. Nonblocking marker
+loss remains possible. Outer timeouttrue,suite143,incomplete denominator;
+collector0 is not a completed case PASS. Both open and close remain costly;
+comparison with run02 is not a controlled same-load latency experiment.
+
+Compact local diag-many-native.json retained in run06 directory. Owned unit
+inactive/MainPID0 and private process absence verified; private observer,
+diagnostic log/previous log and TSV pruned. Initial cleanup check matched its
+own inspection shell and refused mutation; stdin-based inspection then proved
+absence and allowed cleanup. Main fixture untouched,1680/1680 transactionsPASS
+at~951s,guardshealthy. Existing fix chat continues causal investigation.
