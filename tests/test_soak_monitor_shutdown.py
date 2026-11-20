@@ -1,5 +1,6 @@
 """No lease renewal after stop, including a stop during an in-flight grant."""
 import copy
+import io
 import json
 import os
 from pathlib import Path
@@ -8,9 +9,10 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts/soak'))
-from monitor import Monitor, HOSTS
+from monitor import Monitor, HOSTS, REMOTE
 
 
 class MonitorTests(unittest.TestCase):
@@ -57,6 +59,19 @@ class MonitorTests(unittest.TestCase):
         self.hosts['efs2'] = {'inspection_error': 'injected'}
         self.tick(self.make())
         self.assertTrue(all(not v['allow_write'] for _, v in self.calls))
+
+    def test_remote_snapshot_preserves_coverage_denominators_and_failures(self):
+        coverage=dict(state='COMPLETE_WITH_ISSUES',rounds=2,totals={'PASS':420,'FAIL':6},
+                      failures={'mtime':{'count':2,'first_round':0,'last_round':1}})
+        (self.root/'coverage-state.json').write_text(json.dumps(coverage))
+        original=Path.read_text
+        def read(path,*a,**kw):
+            if str(path)=='/proc/meminfo':return 'MemAvailable: 500000 kB\n'
+            return original(path,*a,**kw)
+        output=io.StringIO()
+        with patch.object(Path,'read_text',read),patch('sys.stdout',output):
+            exec(REMOTE.replace('REMOTE_ROOT',repr(str(self.root))),{'store_bytes':lambda p:0})
+        self.assertEqual(json.loads(output.getvalue())['coverage-state.json'],coverage)
 
     def test_stop_before_tick_never_grants(self):
         (self.root / 'monitor.stop').touch()

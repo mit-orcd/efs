@@ -1708,7 +1708,7 @@
     "tests/test_soak_driver.py": 20,
     "tests/test_soak_fixture_archive.py": 13,
     "tests/test_soak_lease_writer.py": 2,
-    "tests/test_soak_monitor_shutdown.py": 18,
+    "tests/test_soak_monitor_shutdown.py": 20,
     "tests/test_soak_prepare_continuous.py": 11,
     "tests/test_soak_retry_tracker.py": 5,
     "tests/test_soak_service.py": 4,
@@ -2428,7 +2428,7 @@
     "scripts/soak/fixture_archive.py": "4690b641f779425af801f7bae76e0ae23b361a5c2f091b84ca6c0920f89b28ca",
     "scripts/soak/lease_writer.py": "0511b61a3b587b0a5b0eabd9dd400689c63ecfe659bc1ae425b0bd1ab5fde10b",
     "scripts/soak/measure_mtime.py": "24f781e117242547a587c1d4c7cc4e4233b89f1c84b5cba1514215a87d060527",
-    "scripts/soak/monitor.py": "24eb943a429bcfaf755d9503500b95fa6566ed9d14cda12e76fa64f6e116c064",
+    "scripts/soak/monitor.py": "df67a178f20299450a89ce147a8db1b47331945a7169f33885d0b19993e2432b",
     "scripts/soak/prepare_continuous.py": "3bce987b0df31c3f07971f4ea5e9e828d3d414876a435c9e87408cea5a04c08d",
     "scripts/soak/prepare_distributed_profile.py": "398bd494607da32c5e1a8f65938b9b05d486258d7ff399c685506dd0f9481162",
     "scripts/soak/prepare_xattr_baseline_control.py": "d2bdee67c47c56084bfd44c47413aace19ca28b1b30f6267b8f0ed6c77f50cb5",
@@ -3587,7 +3587,7 @@
     "tests/test_soak_driver.py": "ff5d337734897f5e890847bcf7e997a62bb6ed1361ea339b8faa81d7e38988f4",
     "tests/test_soak_fixture_archive.py": "cc2f61013452f262e212280bc89b62ce68f7a70961bddd4baf28aa9515a76d90",
     "tests/test_soak_lease_writer.py": "702bb2e7b1ea5917fa8861545ad8932253b7b018e04e080d1aaaffe72ef1ad2d",
-    "tests/test_soak_monitor_shutdown.py": "57859bc556c8efddceff866f9f1ed419ec9d40ad4cd9193826dabf902c6bddb3",
+    "tests/test_soak_monitor_shutdown.py": "ae5489599d14039af0b24357ca9897561aaf94ae387bc075a9b6eeda31e5d5da",
     "tests/test_soak_prepare_continuous.py": "6923df5dd945f82fa30cb93b6ad31dabd6535581dc6884adf118e940064a7c5d",
     "tests/test_soak_retry_tracker.py": "7c968b500ca45ac9b11412ca27b91080601c8d8078a16445c2b7dc505f4128bf",
     "tests/test_soak_service.py": "e88837c24d67e1988a1512c522672337ea5c8b6251688d9c54576c8e077d9e25",
@@ -3701,5 +3701,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "4b80e36f27d5a70526f3bc24592e07cd9cf8ef30"
+  "source_commit": "a928c0de49a0a11b0bbcb10a0e38d46072801fc7"
 }

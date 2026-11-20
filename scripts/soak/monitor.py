@@ -42,7 +42,7 @@ r=pathlib.Path(REMOTE_ROOT)
 d={"free":shutil.disk_usage(r).free,"os_free":shutil.disk_usage("/").free}
 d["mem_available_kib"]=int(next(l.split()[1] for l in pathlib.Path("/proc/meminfo").read_text().splitlines() if l.startswith("MemAvailable:")))
 d["store_bytes"]=store_bytes(r/"store")
-for name in ("node-metrics-run.json","client-a.json","client-b.json","workload/status.json"):
+for name in ("node-metrics-run.json","client-a.json","client-b.json","workload/status.json","coverage-state.json"):
  try:d[name]=json.loads((r/name).read_text())
  except Exception:pass
 print(json.dumps(d))

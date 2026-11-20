@@ -1263,3 +1263,23 @@ pruning returned PRUNED on all hosts. Data free bytes afterward:
 /data1/efs/evidence/mac-continuous-qual-failed-20261120-01; owned stores/binaries
 and bounded raw logs removed. Normal continuous workload/coverage drain and
 monitor lifecycle still need live qualification. No permanent run deployed.
+
+
+## Continuous qualification started; coverage visibility (2026-11-20)
+
+Fresh identity mac-continuous-qual-live-20261120-01 is running exact4b80e36f2
+normal binaries (same hashes/build as failed-start qualification). Stage hashes,
+fixed guards, two-group0x7 readiness, four mounts, live owned monitor and successful
+leases were verified before startup returned RUNNING. The full POSIX suite and
+eight delete/reuse workers retain their original deadlines and resource caps.
+This is lifecycle qualification, not a permanent deployment or a passing functional
+gate. Completion, coverage and normal drain results remain PENDING; compact live
+receipts reside in /Users/mike/Documents/Codex/efs-soak-continuous-qual-live-20261120-01.
+
+Source inspection found monitor snapshots omitted coverage-state.json. This commit
+adds that compact state (cumulative denominators, grouped failures and last-round
+receipt) to future monitor snapshots. `python3 tests/test_soak_monitor_shutdown.py`
+PASS9/9, including actual remote inspection code preserving failure counts and
+round denominators. Admission and fixed guards are unchanged. The active4b80e36f2
+qualification remains frozen; its coverage state is inspected directly. The change
+is not deployed in place and is not a product failure fix.
