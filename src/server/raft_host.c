@@ -26010,7 +26010,12 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
             fail_phase = "act";
             fail_rc = rc;
         }
-        if (h->disk && rc == EFS_OK) {
+        /* One record cannot amortize an outer hold. Its proposal already
+         * owns and closes its durability hold, including before forwarding.
+         * Keeping this extra hold across a remote leader's blocking submit
+         * delays our replica's log persistence while that leader waits for
+         * replication. Multi-record batches retain their shared boundary. */
+        if (h->disk && count > 1 && rc == EFS_OK) {
             rc = efs_raft_disk_sync_hold(h->disk);
             held = rc == EFS_OK;
             if (rc != EFS_OK) { fail_phase = "log-hold"; fail_rc = rc; }

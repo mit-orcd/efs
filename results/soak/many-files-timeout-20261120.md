@@ -191,3 +191,56 @@ fuse `e8c2a6fb1675081df99aa10f4ed43be1dea022128f0cc36dac2afdc208962ff1`.
 Fresh qualification04 prepared with denied leases; NOT STARTED at this report.
 Live75s acceptance remains NOTRUN/OPEN. Build tree retained temporarily for
 this pending deployment; no raw payload committed.
+
+## Single-record REPORT hold candidate
+
+Coordinator supplied normal-run04 `LOCAL/report-profile.json`, retained bounded
+log window only. Efs1 single-record REPORT:31 samples,0 errors, total4,121,628us;
+admission830,995; pack/push1,881; submit1,988,217; sync611,294; wait688,812;
+units10; resolve419. Efs2/3 retained no single-record samples. These are
+>=100ms-selected calls without case correlation; no complete-case latency
+fraction, dominant full-workload stage or missing-node zero-cost claim follows.
+
+Source inspection identified a separate avoidable persistence obstruction:
+`server_raft_host_report` opens a shared Raft-log sync hold even for one record.
+`host_pub_batch_propose` can then call blocking `host_propose` forwarding to the
+lane leader while the outer REPORT hold remains open. The coordinator's local
+replica cannot close that hold until the remote proposal returns. A remote
+leader needing this replica's durable acknowledgement must wait (or rely on a
+different quorum member). The single-record hold amortizes no batch. In contrast,
+the ordinary proposal path owns its own nested hold and releases it before
+forwarding. This is a concrete dependency in the source; these timing aggregates
+do not prove which sampled proposals took the forwarding branch.
+
+Candidate: open the outer REPORT batching hold only for count>1. A single local
+proposal still uses the existing checked disk release/wait and durable-watermark
+announcement. A forwarded single proposal has no REPORT-owned disk hold across
+its remote wait. REPORT's existing apply/verdict checks and release bookkeeping
+remain; multi-record batching is unchanged. No deadline, log sync mode, session,
+PUT receipt, quorum or flush contract changed.
+
+Validation on the same macOS/Apple clang21.0.0/Python3.15.2 environment:
+
+```
+python3 tests/test_propose_hold_ownership.py
+python3 tests/test_report_log_coverage.py
+python3 tests/test_host_durable_dispatch.py
+python3 tests/test_report_zero_eof.py
+python3 tests/test_report_inode_only.py
+EFS_TEST_SINGLE_REPORT_OUTER_HOLD=1 python3 tests/test_propose_hold_ownership.py
+```
+
+First five PASS. The last is the intentional negative control: restores the
+old REPORT hold condition and FAILS the forwarded single-record progress
+assertion. Regression executes the actual REPORT hold block and complete
+`host_propose_impl` with a controlled remote dependency on local hold release.
+It also proves single local sync failure remains EFS_ERR_IO and multiple records
+retain their outer/nested hold ownership. This is a deterministic mocked disk/
+remote schedule, not an actual multi-VM replication or fsync measurement.
+Temporary C executables removed by the tests; diff whitespace check PASS.
+
+**Candidate unit PASS; Linux build/live acceptance NOTRUN; timeout OPEN.**
+Coordinator review, Linux focused tests/full build and original loaded300/75s
+complete denominator remain required. No service launched or active fixture
+changed here. This candidate is separate from the previous duplicate-read fix;
+cherry-pick only its code/test/evidence commit onto the current repair branch.
