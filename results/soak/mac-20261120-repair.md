@@ -38,12 +38,13 @@ Reproduce locally from this checkout (Python 3; no VMs needed):
 python3 tests/test_soak_store_usage.py
 python3 tests/test_soak_retry_tracker.py
 python3 tests/test_soak_workload_accounting.py
+python3 tests/test_soak_lease_writer.py
 ```
 
 PASS: 4 measurement tests, 4 retry identity tests, 1 real-scheduler mocked-child
 integration test (>200 transactions, four injected failures, four exact retries,
 subsequent slot reuse). Tests use temporary directories and delete them on exit.
-No production latency/performance claim follows from these tests.
+One additional injected-replace-failure test passes for atomic lease publication: failed publication preserves the old lease and its original expiration, and removes its temporary file. The future monitor invokes lease_writer.py; deploy that helper alongside workload.py, retry_tracker.py and store_usage.py. No production latency/performance claim follows from these tests.
 
 Compact original observations: du can lose `.efs-reclaim-state.tmp` during
 reclamation; successful subsequent walks restore admission. One traced xattr
@@ -58,7 +59,7 @@ needs a deterministic lost-reply regression and replay-safe mutation design.
 ## Remaining gates
 
 Original run remains untouched. These scripts are not yet a deployed 24/7
-lifecycle: bounded continuous summary rotation, restart identity, atomic leases,
+lifecycle: bounded continuous summary rotation, restart identity,
 service lifetime handling, binary identity and real-VM integration remain gates.
 Do not launch them against the original fixture. Before the replacement run,
 close the original owned services/mounts, verify closure, preserve compact final

@@ -34,7 +34,7 @@ while time.time()<end+90:
  with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool: hosts=dict(zip(['efs1','efs2','efs3'],pool.map(inspect,['efs1','efs2','efs3'])))
  allow=free>100*1024**3 and all('inspection_error' not in d and d['free']>5*1024**3 and d['os_free']>1024**3 and d['mem_available_kib']>200*1024 and d['store_bytes']<6*1024**3 for d in hosts.values())
  for h in ['efs1','efs2']:
-  try:ssh(h,f'sudo -n -u efs tee {R}/lease.json >/dev/null',json.dumps({'valid_until':now+90,'allow_write':allow and now<end}).encode())
+  try:ssh(h,f'sudo -n -u efs python3 {R}/lease_writer.py {R}/lease.json',json.dumps({'valid_until':now+90,'allow_write':allow and now<end}).encode())
   except Exception:pass
  snap={'time':now,'elapsed':now-start,'mac_free':free,'allow_write':allow,'hosts':hosts}
  write(L/'latest.json',snap)
