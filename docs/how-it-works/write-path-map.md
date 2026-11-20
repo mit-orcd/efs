@@ -6,7 +6,7 @@ Mutexes in this file: `g_client.lock` (table), `g_client.idx_mu`, `g_client.dirt
 
 ## PUT pool and write entry
 
-Does: `efs_client_write` runs `client_write_run`, which PUTs each chunk in order on the calling thread and returns the first error. `efs_client_write_no_replicate` runs `write_chunks_no_replicate`, which sends batches of up to 32 chunk jobs through the persistent PUT worker pool (`put_pool_run` enqueues, `put_pool_thread` drains, `chunk_put_worker` stores one chunk into the dcache or PUTs it); the flush pipe is the pool's other caller.
+Does: Both write APIs run `write_chunks_no_replicate`, which sends bounded batches through the PUT pool. `chunk_put_worker` first accepts its range into the retained cache body, then detaches an ordered snapshot and uses the ordinary flush PUT/completion path. Another flusher may already own the accepted bytes. Cache refusal returns an error without an unordered direct PUT. The flush pipe is the pool's other caller.
 
 State: `g_put_sh[]` (per-worker FIFO of `chunk_put_job`, each with its own `mu`/`cv`); `g_put_pool` (thread ids, `ready`, `shutdown`, `rr`) started once under `g_put_init`.
 
@@ -40,7 +40,7 @@ State: slot fields of `g_dcache.e[]` under the slot's `dcache_mu`; the local chu
 
 Entry points: `efs_dcache_try_patch`, `efs_dcache_try_patch_sparse`, `efs_dcache_store_full_owned`, `efs_dcache_admit_lane_write`, `efs_dcache_write_lane`, `efs_dcache_copy`, `efs_dcache_overlay`, `efs_dcache_drop`, `efs_dcache_drop_if_clean`, `efs_dcache_has`, `efs_dcache_get`. Also called from other files: `dcache_image_current` `dcache_note_size` `efs_dcache_admit_lane_write` `efs_dcache_bind_writer` `efs_dcache_copy` `efs_dcache_copy_kept` `efs_dcache_copy_unpub` `efs_dcache_drop` `efs_dcache_drop_if_clean` `efs_dcache_get` `efs_dcache_has` `efs_dcache_overlay` `efs_dcache_overlay_lane` `efs_dcache_retire_clipped` `efs_dcache_store_full_owned` `efs_dcache_trim_metadata` `efs_dcache_try_patch` `efs_dcache_try_patch_sparse` `efs_dcache_write_lane` `efs_dcache_yield_extra`
 
-Functions: `chunk_obs_has_live_spans` `chunk_obs_masked` `efs_dcache_trim_metadata` `dcache_full_overwrite` `efs_dcache_has` `efs_dcache_get` `dcache_range_covered` `dcache_unpublished` `dcache_image_current` `efs_dcache_copy` `efs_dcache_copy_kept` `efs_dcache_copy_unpub` `efs_dcache_overlay` `efs_dcache_overlay_lane` `efs_dcache_retire_clipped` `efs_dcache_bind_writer` `efs_dcache_write_lane` `efs_dcache_drop` `efs_dcache_drop_if_clean` `dcache_store_owned_locked` `dcache_merge_owned` `dcache_add_range` `dcache_patch_full` `dcache_patch` `dcache_load_and_patch` `dcache_note_size` `dcache_store_full_chunk` `dcache_store_full_owned_run` `efs_dcache_store_full_owned` `dcache_try_patch_run` `efs_dcache_try_patch` `dcache_patch_sparse` `dcache_load_sparse` `dcache_try_patch_sparse_run` `efs_dcache_try_patch_sparse` `dcache_fill` `dcache_take` `dcache_account_extra` `efs_dcache_yield_extra` `dcache_store` `efs_dcache_admit_lane_write` `dcache_install_image` `dcache_body_to_rdcache` `dcache_img_to_rdcache` `dcache_fetch_merge_base` `span_of`
+Functions: `chunk_obs_has_live_spans` `chunk_obs_masked` `efs_dcache_trim_metadata` `dcache_full_overwrite` `efs_dcache_has` `efs_dcache_get` `dcache_range_covered` `dcache_unpublished` `dcache_image_current` `efs_dcache_copy` `efs_dcache_copy_kept` `efs_dcache_copy_unpub` `efs_dcache_overlay` `efs_dcache_overlay_lane` `efs_dcache_retire_clipped` `efs_dcache_bind_writer` `efs_dcache_write_lane` `efs_dcache_drop` `efs_dcache_drop_if_clean` `dcache_store_owned_locked` `dcache_merge_owned` `dcache_add_range` `dcache_patch_full` `dcache_patch` `dcache_load_and_patch` `dcache_note_size` `dcache_store_full_chunk` `dcache_store_full_owned_run` `efs_dcache_store_full_owned` `dcache_try_patch_run` `efs_dcache_try_patch` `dcache_patch_sparse` `dcache_load_sparse` `dcache_try_patch_sparse_run` `efs_dcache_try_patch_sparse` `dcache_take` `dcache_account_extra` `efs_dcache_yield_extra` `efs_dcache_admit_lane_write` `dcache_install_image` `dcache_body_to_rdcache` `dcache_img_to_rdcache` `dcache_fetch_merge_base` `span_of`
 
 Logs: none.
 
@@ -54,7 +54,7 @@ State: `flush_pipe` locals only; slot state under `dcache_io_mu` then `dcache_mu
 
 Entry points: `efs_dcache_flush_ino`, `efs_dcache_flush_pressure_ino`, `efs_dcache_flush_all`, `efs_dcache_drain_pending`, `efs_dcache_discard_dirty`, `efs_dcache_pending_records`, `efs_dcache_pressure_ino`. Also called from other files: `dcache_flush_ino_pass` `dcache_put_now` `dcache_steal_dirty` `efs_dcache_discard_dirty` `efs_dcache_drain_pending` `efs_dcache_flush_all` `efs_dcache_flush_ino` `efs_dcache_flush_pressure_ino` `efs_dcache_pending_records` `efs_dcache_pressure_ino`
 
-Functions: `dcache_put_now` `dcache_put_now_budgeted` `efs_dcache_pressure_ino` `dcache_steal_dirty_budgeted` `dcache_steal_dirty` `dcache_flush_keep` `dcache_retire_gone` `dcache_flush_complete` `flush_pipe_init` `flush_pipe_drain` `flush_pipe_add` `dcache_log_discard` `efs_dcache_pending_records` `dcache_chain_has` `dcache_flush_slot_inner_budgeted` `dcache_flush_slot_inner` `dcache_flush_slot` `dcache_flush_all_slots` `cmp_u32` `dcache_dirty_cis_of` `dcache_flush_ino_pass` `efs_dcache_flush_pressure_ino` `efs_dcache_flush_ino` `cmp_ino` `efs_dcache_drain_pending` `efs_dcache_discard_dirty` `efs_dcache_flush_all`
+Functions: `u1_fault_hold` `u1_fault_patch_refused` `dcache_snapshot_done_locked` `dcache_snapshot_done` `dcache_snapshot_superseded` `dcache_snapshot_committed_after` `dcache_put_now` `dcache_put_now_budgeted` `efs_dcache_pressure_ino` `dcache_steal_dirty_budgeted` `dcache_steal_dirty` `dcache_flush_keep` `dcache_retire_gone` `dcache_flush_complete` `flush_pipe_init` `flush_pipe_drain` `flush_pipe_add` `dcache_log_discard` `efs_dcache_pending_records` `dcache_chain_has` `dcache_flush_slot_inner_budgeted` `dcache_flush_slot_inner` `dcache_flush_slot` `dcache_flush_all_slots` `cmp_u32` `dcache_dirty_cis_of` `dcache_flush_ino_pass` `efs_dcache_flush_pressure_ino` `efs_dcache_flush_ino` `cmp_ino` `efs_dcache_drain_pending` `efs_dcache_discard_dirty` `efs_dcache_flush_all`
 
 Logs: `dcache-flush-fail ino= stage=put|put-window`, `dcache-inode-gone` (record a write-back error and drop the bytes), `force-discard`.
 
@@ -108,9 +108,9 @@ Does: Encodes a chunk into fragments, hashes them and sends them to the stripe m
 
 State: no file-scope state; per-call buffers.
 
-Entry points: `efs_client_put_fragments_parallel`. Also called from other files: `data_chunk_size` `data_frag_size` `efs_client_put_fragments_parallel` `frag_ptrs`
+Entry points: `efs_client_put_fragments_parallel`. Also called from other files: `data_chunk_size` `efs_client_put_fragments_parallel` `frag_ptrs`
 
-Functions: `data_chunk_size` `data_frag_size` `frag_ptrs` `put_attempt_futile` `put_early_exit_note` `put_fragments_parallel_once` `put_fragments_parallel_run` `put_fragments_parallel_body` `efs_client_put_fragments_parallel` `assemble_write_chunk` `hash_write_fragments`
+Functions: `data_chunk_size` `put_attempt_futile` `put_early_exit_note` `put_fragments_parallel_once` `put_fragments_parallel_run` `put_fragments_parallel_body` `efs_client_put_fragments_parallel` `hash_write_fragments`
 
 Logs: `put-attempt`, `put_fragments ... only N/M peers live`, `... EC needs 3 distinct nodes`, `... member(s) ... unreachable/refused; placing again`, `put quota backpressure`, `put ino= ci= seq= rc=`.
 

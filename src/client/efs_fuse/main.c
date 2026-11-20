@@ -1022,7 +1022,17 @@ static int efs_fuse_main_mt(int argc, char *argv[])
         fflush(stderr);
     }
 
-    g_fuse_se = fuse_session_new(&args, &efs_ll_ops, sizeof(efs_ll_ops), NULL);
+    struct fuse_lowlevel_ops session_ops = efs_ll_ops;
+#if EFS_FAULTS
+    /* The U1 whole-range fallback hook targets the ordinary write callback.
+     * libfuse otherwise prefers write_buf, which owns full chunks directly.
+     * Select the existing callback only for the explicit mounted fault test. */
+    if (getenv("EFS_FAULT_U1_PATCH_REFUSE")) {
+        session_ops.write_buf = NULL;
+        fprintf(stderr, "u1-mounted callback=write\n");
+    }
+#endif
+    g_fuse_se = fuse_session_new(&args, &session_ops, sizeof(session_ops), NULL);
     if (g_fuse_se == NULL) {
         ret = 1;
         goto out;
