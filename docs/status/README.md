@@ -89,3 +89,5 @@ persisted expiry bound, with eight passing tests. No fixture closure or
 continuous deployment is inferred from monitor shutdown alone.
 
 Loaded deep-directory diagnostic01 is CLOSED/PRUNED:198/198 background transactions PASS, both original15s deep cases FAIL; callback attribution collected, product cause/fix still OPEN. See [repair evidence](../../results/soak/mac-20261120-repair.md).
+
+Initial-write None failures remain OPEN; failure-only entry/report/buffer admission attribution is prepared for the next validated build, not deployed. See repair evidence above.

@@ -23,6 +23,21 @@ static int fuse_validate_write_extent(off_t offset, size_t size)
     return efs_write_extent_valid((uint64_t)offset, size, cs) == EFS_OK ? 0 : -EFBIG;
 }
 
+/* Failure-only attribution; no payload/path data and no admission changes. */
+static int fuse_write_admission_error(const char *entry, const char *stage,
+                                     int rc, size_t size, off_t offset,
+                                     struct fuse_file_info *fi)
+{
+    fprintf(stderr, "write-admission-fail entry=%s stage=%s ino=%llu "
+            "size=%llu offset=%lld flags=%u rc=%d now_ms=%llu deadline_ms=%llu\n",
+            entry, stage, (unsigned long long)efs_file_ino(fi, 0),
+            (unsigned long long)size, (long long)offset,
+            fi ? (unsigned)fi->flags : 0, rc,
+            (unsigned long long)stats_now_ms(),
+            (unsigned long long)efs_client_rpc_deadline_ms());
+    return rc;
+}
+
 static int fuse_write_admit(size_t size)
 {
     uint64_t cs = fuse_chunk_size();
@@ -296,11 +311,13 @@ static int efs_fuse_write_run(const char *path, const char *buf, size_t size,
     uint64_t cs = fuse_chunk_size();
     int admission = efs_client_report_admit(2 * (size / cs + 2) + 1);
     if (admission != EFS_OK)
-        return fuse_stat_errno(admission);
+        return fuse_write_admission_error("write", "report",
+                fuse_stat_errno(admission), size, offset, fi);
     int rc = fuse_write_admit(size);
     if (rc) {
         efs_client_report_unreserve();
-        return rc;
+        return fuse_write_admission_error("write", "buffer",
+                rc, size, offset, fi);
     }
     rc = efs_fuse_write_admitted(path, buf, size, offset, fi);
     efs_buf_unreserve();
@@ -334,7 +351,8 @@ int efs_fuse_write(const char *path, const char *buf, size_t size,
     if (previous && previous < deadline)
         deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
-    int rc = efs_client_rpc_past_deadline() ? -EAGAIN : efs_fuse_write_run(path, buf, size, offset, fi);
+    int rc = efs_client_rpc_past_deadline() ?
+        fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi) : efs_fuse_write_run(path, buf, size, offset, fi);
     rc = efs_fuse_sync_write_result(rc, fi);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
@@ -583,11 +601,13 @@ static int efs_fuse_write_buf_run(const char *path, struct fuse_bufvec *buf,
     uint64_t cs = fuse_chunk_size();
     int admission = efs_client_report_admit(2 * (size / cs + 2) + 1);
     if (admission != EFS_OK)
-        return fuse_stat_errno(admission);
+        return fuse_write_admission_error("write_buf", "report",
+                fuse_stat_errno(admission), size, offset, fi);
     int rc = fuse_write_admit(size);
     if (rc) {
         efs_client_report_unreserve();
-        return rc;
+        return fuse_write_admission_error("write_buf", "buffer",
+                rc, size, offset, fi);
     }
     rc = efs_fuse_write_buf_admitted(path, buf, offset, fi);
     efs_buf_unreserve();
@@ -603,7 +623,8 @@ int efs_fuse_write_buf(const char *path, struct fuse_bufvec *buf,
     if (previous && previous < deadline)
         deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
-    int rc = efs_client_rpc_past_deadline() ? -EAGAIN : efs_fuse_write_buf_run(path, buf, offset, fi);
+    int rc = efs_client_rpc_past_deadline() ?
+        fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi) : efs_fuse_write_buf_run(path, buf, offset, fi);
     rc = efs_fuse_sync_write_result(rc, fi);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;

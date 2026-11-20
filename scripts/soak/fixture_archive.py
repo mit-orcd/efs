@@ -8,7 +8,7 @@ import shutil
 
 RAW_DIRS = ('store', 'bin', 'build', 'tmp')
 BINARIES = ('efsd', 'efs-fuse', 'efs-mgmt')
-ERROR_KEYS = ('symlink-fail', 'dcache-pressure', 'report-slot-timeout',
+ERROR_KEYS = ('write-admission-fail', 'symlink-fail', 'dcache-pressure', 'report-slot-timeout',
               'report-sync-fail', 'outcome=unknown', 'UNMOUNT DATA LOSS', 'force-discard')
 
 
