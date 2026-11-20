@@ -1229,3 +1229,37 @@ including execution of the actual remote recovery code against mocked host state
 `test_soak_fixture_archive.py` PASS6/6 and `test_soak_start_continuous.py` PASS7/7.
 No fixture launched by these tests; exact-build live failed-start qualification
 is the next gate. Original findings and continuous deployment verdict unchanged.
+
+
+## Live failed-start qualification (2026-11-20)
+
+**PASS1/1 closure qualification; workload/coverage NOTRUN.** Exact source
+4b80e36f27d5a70526f3bc24592e07cd9cf8ef30, normal binaries built efs1 at
+2026-11-20T20:41:17Z using the recorded make command with EFS_GIT_ID and
+EFS_GIT_DESCRIBE=4b80e36f2. SHA256: efsd
+9103dcf43b51d0a5eecd06d6ff1e11ae236256675fb627e28f7083cbdfa00967;
+efs-mgmt 858f2c458c0042168e982778c95fb2d440f93aca23b2bb16dcb4c9624ef3e988;
+efs-fuse d671d7bd62dc3d2f3c2aca7f201c87eca5d5a5774a2e18b929e1abc655e04a89.
+Fresh mac-continuous-qual-failed-20261120-01, three VMs/TCP/two groups voters0x7,
+2GiB/member quotas, four buffered mounts; unchanged memory/disk guards. No faults
+in product binaries. prepare_continuous verified staging and denied leases.
+
+Reproduction: prepare a new unused identity with prepare_continuous.py and the
+normal build receipt; subclass start_continuous.Backend.ready, call super.ready,
+and raise a dedicated ExpectedStop only when phase=='mounts' and ready is true.
+Call start_continuous.start(LOCAL, subclass), catch only ExpectedStop, then call
+close_continuous.step(LOCAL) until CLOSED and prune_closed(LOCAL). Never bypass
+or fabricate readiness, manifests or terminal receipts. This interrupted startup
+after actual cluster/mount readiness and before monitor or workload admission.
+
+Startup recorded FAILED_DRAIN_REQUIRED and denied leases/drain requests. Shutdown
+first returned WAIT_CLIENT_EXIT after normal unmount, then CLOSED. All3nodes and
+4clients exited0. All owned units were absent; root-level process and mount
+inventories empty on all hosts. Both workload services and coverage recorded
+not_started, without fabricated PASS results. Archive binary hashes matched;
+pruning returned PRUNED on all hosts. Data free bytes afterward:
+13616898048 /16888008704 /20310614016. Compact receipts/harness remain under
+/Users/mike/Documents/Codex/efs-soak-continuous-qual-failed-20261120-01 and
+/data1/efs/evidence/mac-continuous-qual-failed-20261120-01; owned stores/binaries
+and bounded raw logs removed. Normal continuous workload/coverage drain and
+monitor lifecycle still need live qualification. No permanent run deployed.
