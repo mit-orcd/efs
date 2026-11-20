@@ -286,7 +286,7 @@ Metadata plane (Raft + KV):
 (`raft-getattr`, `raft-lookup`, `raft-lookup-path`, `raft-create`,
 `raft-unlink`, `raft-rmdir`, `raft-link`, `raft-setattr`, `raft-rename`,
 `raft-readdir`, `raft-publish`, `raft-getchunks`, `raft-append`,
-`raft-hold`, `raft-flock`, `raft-fcntl`) and `raft-session` for the
+`raft-flock`, `raft-fcntl`) and `raft-session` for the
 session lifecycle (`raft-session fence` resumes a failed mount-session
 revoke). Those bypass FUSE and are the fastest way to test one operation
 against one node — that is what the smoke scripts under `tests/stress/`
