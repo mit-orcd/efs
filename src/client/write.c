@@ -219,6 +219,18 @@ static int wb_error_record_add(efs_ino_t ino)
     return n != NULL;
 }
 
+/* A range acknowledged to the writer was refused by the cache and dropped:
+ * every description of this inode that has not seen it reports EIO once at
+ * its next fsync/close. No node means no description is open to tell. */
+static void wb_error_record_lost(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_wb_error_mu);
+    struct wb_inode_error *n = wb_error_get(ino, 0);
+    if (n)
+        ++n->state.sequence;
+    pthread_mutex_unlock(&g_wb_error_mu);
+}
+
 static void wb_error_record_resolve(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);
@@ -6129,11 +6141,6 @@ static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
         efs_export_present_add(&g_client.export, ino, 1, -1);
 }
 
-void efs_dcache_drop(efs_ino_t ino, uint32_t ci)
-{
-    dcache_drop_locked(ino, ci, 0);
-}
-
 void efs_dcache_drop_if_clean(efs_ino_t ino, uint32_t ci)
 {
     dcache_drop_locked(ino, ci, 1);
@@ -9396,9 +9403,12 @@ static void *chunk_put_worker(void *arg)
     job->deferred = 1; /* the cache owner, never this caller, records the PUT */
     if (dcache_try_patch_run(job->ino, lo, (uint32_t)(hi - lo),
                             (const uint8_t *)job->buf + (lo - job->offset))) {
-        /* No unowned fragment fallback on a cache refusal. Existing accepted
-         * ranges remain dirty; the writeback caller records this error. */
-        job->rc = EFS_ERR_NOMEM;
+        /* No unowned fragment fallback on a cache refusal, and the refused
+         * range is not retained: its inode records the loss itself so that
+         * its own fsync and close fail, whatever the single sticky writeback
+         * error holds for another inode. Ranges already accepted stay dirty. */
+        wb_error_record_lost(job->ino);
+        job->rc = EFS_ERR_NOMEM; /* the cache bound refused it */
         return NULL;
     }
     struct chunk_put_job snapshot = {0};
@@ -9412,9 +9422,12 @@ static void *chunk_put_worker(void *arg)
                                &snapshot.flush_delta_len, &snapshot.flush_obs,
                                &have_obs);
     if (st <= 0) {
-        /* Another flusher can already own the accepted bytes. Its window and
-         * retained body remain authoritative; fsync waits for that owner. */
-        job->rc = st < 0 ? st : EFS_OK;
+        /* Another flusher can already own the accepted bytes (st == 0), or
+         * the steal was refused (BUSY writer-owned, NOMEM copy, merge-base
+         * fetch) with the entry left or put back dirty: either way the bytes
+         * are owned, publish through the normal flush and report their own
+         * failure there. No sticky error for bytes that are not lost. */
+        job->rc = EFS_OK;
         return NULL;
     }
     snapshot.rc = dcache_put_now(job->ino, job->ci, copy,

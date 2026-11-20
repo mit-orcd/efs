@@ -63,7 +63,8 @@ pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER, io=PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t g_dcache_pin_mu=PTHREAD_MUTEX_INITIALIZER;
 uint64_t pin_keys[2],pin_counts[2],*g_dcache_pin_keys=pin_keys,*g_dcache_pin_counts=pin_counts;
 uint64_t g_dcache_pin_mask=1,g_dcache_pin_count,g_dcache_seq;
-int windows,put_error,refuse_patch,alloc_failure,another_owner,legacy_ack_race,puts;
+int windows,put_error,refuse_patch,alloc_failure,another_owner,legacy_ack_race,puts,lost;
+void wb_error_record_lost(efs_ino_t i){assert(i==7);lost++;}
 uint64_t last_order;
 uint8_t sent[CS];
 uint32_t dcache_slot(efs_ino_t i,uint32_t c){assert(i==7&&c==0);return 0;}
@@ -216,8 +217,8 @@ int main(void){
  assert(j.rc==EFS_ERR_IO&&g_dcache.e[0].dirty&&!windows&&!g_dcache.e[0].snapshots);exact(g_dcache.e[0].data,'B');
  uint64_t failed=last_order;put_error=0;chunk_put_worker(&j);
  assert(j.rc==EFS_OK&&last_order>failed&&!windows);exact(g_dcache.e[0].data,'B');
- reset();refuse_patch=1;chunk_put_worker(&j);assert(j.rc==EFS_ERR_NOMEM&&!puts&&!windows);exact(g_dcache.e[0].data,'A');assert(g_dcache.e[0].dirty);
- reset();alloc_failure=1;chunk_put_worker(&j);assert(j.rc==EFS_ERR_NOMEM&&!windows&&!g_dcache.e[0].snapshots);exact(g_dcache.e[0].data,'B');assert(g_dcache.e[0].dirty);
+ reset();refuse_patch=1;chunk_put_worker(&j);assert(j.rc==EFS_ERR_NOMEM&&!puts&&!windows&&lost==1);exact(g_dcache.e[0].data,'A');assert(g_dcache.e[0].dirty);
+ reset();alloc_failure=1;chunk_put_worker(&j);assert(j.rc==EFS_OK&&!windows&&!g_dcache.e[0].snapshots&&lost==1); /* steal refused: bytes stay dirty, no error */exact(g_dcache.e[0].data,'B');assert(g_dcache.e[0].dirty);
  alloc_failure=0;chunk_put_worker(&j);assert(j.rc==EFS_OK&&!windows&&last_order);exact(g_dcache.e[0].data,'B');
  reset();another_owner=1;chunk_put_worker(&j);assert(j.rc==EFS_OK&&j.deferred&&windows==1&&!puts);
  other.rc=EFS_ERR_IO;assert(dcache_flush_complete(&other,&other_copy,other.flush_len)==EFS_ERR_IO);assert(!windows&&g_dcache.e[0].dirty);exact(g_dcache.e[0].data,'B');
