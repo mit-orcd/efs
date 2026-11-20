@@ -117,6 +117,12 @@
  * EFS_MSG_REBUILD_PUT. OK when the mark's group, after a ReadIndex, holds
  * exactly this mark; NOT_FOUND when absent; STALE when it differs. */
 #define EFS_MD_REQ_DEGRADED_CHECK 85
+/* RPC only (K139), never logged: [n:1] then n times [ticket:224], 1 <= n <=
+ * EFS_PUT_ORPHAN_BATCH_MAX, every ticket on the request's group. After one
+ * ReadIndex the reply salt has bit i set when ticket i's orphan record exists
+ * and names exactly that ticket (the proof a member needs to delete its
+ * fragment); INVAL when a ticket is malformed or on another group. */
+#define EFS_MD_REQ_PUT_ORPHAN_PROOF 105
 /* D31 (K13) on the tickets' lane-shard group. The members holding fragments
  * `frags` deleted them durably; the apply records them
  * (efs_put_ticket_orphan_ack) and retires an orphan record with the last one. */

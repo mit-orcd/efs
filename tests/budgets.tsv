@@ -659,6 +659,7 @@ python3 tests/test_report_owner_prepare.py	30	1	fast suite, 30 s ceiling	test	se
 python3 tests/test_namespace_owner_once.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session	Applied REGISTER proof is exact
 python3 tests/test_gc_backlog_idle.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Actual GC idle policy: idle/blocked scans retain backoff
 python3 tests/test_put_orphan_spin.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc,server/put_orphan	K133: the collector reruns at once only after a full batch that retired records; a refused ACK keeps the idle wait
+python3 tests/test_put_orphan_proof.py	30	1	fast suite, 30 s ceiling	test	server/raft_host,server/put_orphan	K139: the group answers the orphan proof with one ReadIndex per batch and a bit only for an existing record
 python3 tests/test_gc_fragment_backlog.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Actual fragment-GC pass only reports successfully progressing budget stops
 python3 tests/test_gc_inode_fanout.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Compile the actual W124 all-member reclaim handoff: every remote request is sent before the local acceptance
 python3 tests/test_gc_reap_shutdown.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Actual W124 batched reaper: bounded multi-item sweeps per owning group, completion read back from lane keys,
