@@ -174,3 +174,20 @@ Coordinator independently reviewed the staged coverage change and reran
 `test_retained_create_authority.py` and `test_namespace_receipt_pending.py`:
 PASS, no scoped blocker reported. Run03 is normal bf5965795 under unchanged
 guards; this candidate has not been built into or deployed to that fixture.
+
+## Integrated Linux validation
+
+Candidate 09481099070f8a37af6fcf475ea56e6b77c39873 integrated as
+ dfe1dcb3f42b79bb4304d0b0ddc782aed1dbad2f. Normal Linux build PASS on efs1,
+`make -j1 EFS_GIT_ID=dfe1dcb3f EFS_GIT_DESCRIBE=dfe1dcb3f EFS_GIT_BRANCH=codex/mac-soak-repair-20261120`,
+in a fresh archive at `/data1/efs/evidence/mac-repair-20261120/many-candidate-src`.
+Build limited to512MiB/600s; actual124.020s,512MiB peak,no swap. Five commands
+listed above passed independently on the integrated Mac tree and on Linux
+under512MiB/180s (Linux0.760s,26.2MiB peak). Canonical graph13/13PASS.
+Normal efsd version: dfe1dcb3f, built2026-11-20T22:42:54Z on efs1.
+SHA256: efsd `6eaaa5b33e6cd83ab287ce0b91a6898f6a7e496e0f08131e5b2028989cdf51d8`;
+mgmt `0eb4d49e56df216c890d30fe0f5311880287e223e4e4602ff9554fefd95d3d6c`;
+fuse `e8c2a6fb1675081df99aa10f4ed43be1dea022128f0cc36dac2afdc208962ff1`.
+Fresh qualification04 prepared with denied leases; NOT STARTED at this report.
+Live75s acceptance remains NOTRUN/OPEN. Build tree retained temporarily for
+this pending deployment; no raw payload committed.
