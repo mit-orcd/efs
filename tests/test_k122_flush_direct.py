@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""K122 reachability observation: partial dcache acceptance falls back whole.
+"""K122 post-fix: a whole-range fallback never publishes ahead of the old flush.
 
-Execute production flush detachment, cache/FUSE routing and the direct PUT
-worker with a deterministic second-chunk allocation refusal. The worker reaches
-fragment transport for both replacement chunks while the old snapshot/window
-remain pending. This establishes client overlap, not a daemon content-safety claim. See the K122 evidence page for the unfixed zero-order apply gap.
+Execute production flush detachment, cache/FUSE routing and the chunk worker
+with a deterministic second-chunk allocation refusal while an old snapshot and
+its put window are still pending. The U1 fix removed the unordered direct
+fragment bypass: the accepted chunk goes through the ordinary cache owner as a
+new snapshot with a byte order above the old one, the refused chunk reports an
+error through the writeback path, and nothing reaches fragment transport or
+publication. Before the fix the worker PUT both replacement chunks directly with
+byte order 0 while the old window was open (the K122 overlap). Mounted proof:
+tests/test_u1_flush_direct_mounted.py; ownership details: test_u1_owned_write.py.
 """
 from pathlib import Path
 import os
@@ -53,6 +58,7 @@ static struct dcache_ent *dcache_find(uint32_t s,efs_ino_t i,uint32_t c){(void)s
 static uint64_t dcache_seq_next(struct dcache_ent *e){return ++e->snap_seq;}
 static void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s){(void)s;e->on_dirty=0;}
 static void dcache_note_dirty_bytes(int64_t n){(void)n;}
+static void dcache_snapshot_done(efs_ino_t i,uint32_t c){(void)i;(void)c;}
 static void dcache_set_dirty(struct dcache_ent *e,uint32_t s){(void)s;e->dirty=1;}
 static void put_win_open(efs_ino_t i){assert(i==7);windows++;}
 static void put_win_close(efs_ino_t i){assert(i==7);windows--;}
@@ -66,7 +72,7 @@ static uint32_t data_chunk_size(void){return CS;}
 static int dcache_store_full_chunk(efs_ino_t ino,uint32_t ci,const uint8_t *p,uint32_t n){
  assert(ino==7 && n==CS);patch_calls++;
  if(ci==1)return -1; /* the second chunk cannot allocate; first already accepted */
- assert(ci==0);memcpy(cached,p,n);return 0;
+ assert(ci==0);memcpy(cached,p,n);g_dcache.e[0].dirty=1;g_dcache.e[0].len=n;return 0;
 }
 static int dcache_patch(efs_ino_t i,uint32_t c,uint32_t o,const uint8_t *p,uint32_t n){(void)i;(void)c;(void)o;(void)p;(void)n;assert(0);return -1;}
 static int dcache_load_and_patch(efs_ino_t i,uint32_t c,uint32_t o,const uint8_t *p,uint32_t n,uint32_t cs){(void)i;(void)c;(void)o;(void)p;(void)n;(void)cs;assert(0);return -1;}
@@ -82,48 +88,67 @@ static char *bounce_alloc(size_t n,size_t *cap){*cap=n;return malloc(n);}
 static int efs_wb_sync_ino(efs_ino_t i){(void)i;assert(0);return 0;}
 static void efs_fuse_log_err(const char *a,int r,efs_ino_t i,uint64_t o,size_t n,const char *p){(void)a;(void)r;(void)i;(void)o;(void)n;(void)p;assert(0);}
 static int fuse_stat_errno(int rc){return rc;}
-static struct {struct efs_node nodes[3];uint32_t node_count;} g_client;
-static int direct_puts;
-static __thread uint64_t efs_put_snap_order;
-static uint32_t data_frag_size(void){return CS/2;}
-static int efs_bytes_are_zero(const void *p,size_t n){assert(p && n==CS);return 0;}
-static void efs_hash_zero_fragment_len(size_t n,uint8_t *o){(void)n;(void)o;assert(0);}
-static void efs_place_fragments(const struct efs_node *n,uint32_t count,efs_ino_t i,uint32_t ci,efs_node_id_t *out){(void)n;(void)count;(void)i;(void)ci;for(int k=0;k<3;k++)out[k]=k+1;}
-int efs_encode_chunk(const uint8_t *p,size_t n,size_t cs,uint8_t *out[EFS_NUM_FRAGMENTS]){assert(p && n==CS && cs==CS);memset(out[2],0,CS/2);return EFS_OK;}
-static void hash_write_fragments(const uint8_t **p,uint32_t f,uint32_t cs,int z,uint64_t start,uint64_t lo,uint64_t hi,uint8_t out[3][EFS_HASH_SIZE]){(void)p;(void)f;(void)cs;(void)z;(void)start;(void)lo;(void)hi;memset(out,0,3*EFS_HASH_SIZE);}
-static void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;}
-static void efs_dcache_drop(efs_ino_t i,uint32_t c){assert(i==7 && c<2 && windows==1 && old_snapshot[0]=='A');}
-static int efs_client_put_admit(efs_ino_t i,uint32_t c,efs_node_id_t *n,const uint8_t ck[3][EFS_HASH_SIZE],uint32_t f,uint32_t o,uint32_t l,struct efs_put_ticket *t){(void)i;(void)c;(void)n;(void)ck;(void)f;(void)o;(void)l;(void)t;assert(0);return EFS_ERR_IO;}
-static int efs_client_put_fragments_parallel(efs_ino_t i,uint32_t c,efs_node_id_t *n,const uint8_t **p,uint32_t f,uint8_t ck[3][EFS_HASH_SIZE],uint32_t o,uint32_t l,struct efs_put_ticket *t){
+static __attribute__((unused)) uint32_t data_frag_size(void){return CS/2;}
+static __attribute__((unused)) int direct_puts;
+static __attribute__((unused)) __thread uint64_t efs_put_snap_order;
+static __attribute__((unused)) struct {struct efs_node nodes[3];uint32_t node_count;} g_client;
+static __attribute__((unused)) int efs_bytes_are_zero(const void *p,size_t n){assert(p && n==CS);return 0;}
+static __attribute__((unused)) void efs_hash_zero_fragment_len(size_t n,uint8_t *o){(void)n;(void)o;assert(0);}
+static __attribute__((unused)) void efs_place_fragments(const struct efs_node *n,uint32_t count,efs_ino_t i,uint32_t ci,efs_node_id_t *out){(void)n;(void)count;(void)i;(void)ci;for(int k=0;k<3;k++)out[k]=k+1;}
+static __attribute__((unused)) void hash_write_fragments(const uint8_t **p,uint32_t f,uint32_t cs,int z,uint64_t start,uint64_t lo,uint64_t hi,uint8_t out[3][EFS_HASH_SIZE]){(void)p;(void)f;(void)cs;(void)z;(void)start;(void)lo;(void)hi;memset(out,0,3*EFS_HASH_SIZE);}
+static __attribute__((unused)) void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;}
+static __attribute__((unused)) void efs_dcache_drop(efs_ino_t i,uint32_t c){assert(i==7 && c<2 && windows==1 && old_snapshot[0]=='A');}
+static __attribute__((unused)) int efs_client_put_admit(efs_ino_t i,uint32_t c,efs_node_id_t *n,const uint8_t ck[3][EFS_HASH_SIZE],uint32_t f,uint32_t o,uint32_t l,struct efs_put_ticket *t){(void)i;(void)c;(void)n;(void)ck;(void)f;(void)o;(void)l;(void)t;assert(0);return EFS_ERR_IO;}
+static __attribute__((unused)) int efs_client_put_fragments_parallel(efs_ino_t i,uint32_t c,efs_node_id_t *n,const uint8_t **p,uint32_t f,uint8_t ck[3][EFS_HASH_SIZE],uint32_t o,uint32_t l,struct efs_put_ticket *t){
  (void)n;(void)ck;assert(i==7 && c<2 && f==CS/2 && !o && !l);
  assert(windows==1 && old_snapshot[0]=='A' && cached[0]=='B');
- assert(efs_put_snap_order==0); /* direct worker reaches transport without a flush byte-order token */
+ assert(!"K122: direct PUT reached fragment transport beside an older flush");
  assert(p[0][0]==(c?'C':'B') && p[1][0]==(c?'C':'B'));direct_puts++;t->object=100+c;return EFS_OK;
 }
-static int dcache_store(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n){(void)i;(void)c;(void)p;(void)n;assert(0);return -1;}
-static int dcache_put_now(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n,uint64_t bg,uint64_t seq,uint32_t off,uint32_t len,const struct efs_chunk_entry *obs){(void)i;(void)c;(void)p;(void)n;(void)bg;(void)seq;(void)off;(void)len;(void)obs;assert(0);return EFS_ERR_IO;}
-static void frag_ptrs(uint8_t *b,uint32_t n,uint8_t **p){(void)b;(void)n;(void)p;assert(0);}
-static int assemble_write_chunk(efs_ino_t i,uint64_t old,uint64_t off,const char *p,uint64_t start,uint64_t lo,uint64_t hi,uint32_t n,uint8_t *out,int *z){(void)i;(void)old;(void)off;(void)p;(void)start;(void)lo;(void)hi;(void)n;(void)out;(void)z;assert(0);return EFS_ERR_IO;}
-''' + job + '\n' + fn('src/client/write.c','chunk_put_worker') + r'''
+static __attribute__((unused)) int dcache_store(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n){(void)i;(void)c;(void)p;(void)n;assert(0);return -1;}
+static __attribute__((unused)) void frag_ptrs(uint8_t *b,uint32_t n,uint8_t **p){(void)b;(void)n;(void)p;assert(0);}
+static __attribute__((unused)) int assemble_write_chunk(efs_ino_t i,uint64_t old,uint64_t off,const char *p,uint64_t start,uint64_t lo,uint64_t hi,uint32_t n,uint8_t *out,int *z){(void)i;(void)old;(void)off;(void)p;(void)start;(void)lo;(void)hi;(void)n;(void)out;(void)z;assert(0);return EFS_ERR_IO;}
+
+int efs_encode_chunk(const uint8_t *p,size_t n,size_t cs,uint8_t *out[EFS_NUM_FRAGMENTS]){assert(p && n==CS && cs==CS);memset(out[2],0,CS/2);return EFS_OK;}
+static int puts_done;static uint64_t old_seq;
+static void efs_buf_drain_enter(void){}
+static void efs_buf_drain_leave(void){}
+''' + fn('src/client/write.c','dcache_steal_dirty') + r'''
+static __attribute__((unused)) void keep_unused(void);
+static int dcache_put_now(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n,uint64_t bg,uint64_t seq,uint32_t off,uint32_t len,const struct efs_chunk_entry *obs){
+ (void)bg;(void)off;(void)len;(void)obs;
+ /* the replacement chunk enters through the cache owner: a new snapshot with a byte order above the old one, old window still open */
+ assert(i==7 && c==0 && n==CS && p[0]=='B' && windows==2 && old_snapshot[0]=='A' && seq>old_seq);
+ puts_done++;return EFS_OK;
+}
+''' + job + '\n' + r'''
+static int dcache_flush_complete(struct chunk_put_job *job,uint8_t **copy,uint32_t len){
+ int rc=job->rc;efs_buf_free(*copy,len);*copy=NULL;put_win_close(job->ino);return rc;
+}
+''' + fn('src/client/write.c','chunk_put_worker') + r'''
+static __attribute__((unused)) void keep_unused(void){(void)dcache_steal_dirty;(void)dcache_flush_complete;(void)dcache_snapshot_done;}
 static int efs_wb_enqueue_owned(efs_ino_t i,uint64_t off,size_t n,char *p,char *base,size_t cap){
  assert(i==7 && off==0 && n==2*CS && cap==n && !base);
  assert(windows==1 && old_snapshot[0]=='A' && patch_calls==2); /* no wait/drain before overlapping fallback */
- assert(cached[0]=='B' && p[0]=='B' && p[CS]=='C');enqueues++;
+ assert(p[0]=='B' && p[CS]=='C');enqueues++;
  for(uint32_t ci=0;ci<2;ci++){struct chunk_put_job j={.ino=i,.ci=ci,.offset=off,.buf=p,.end=off+n};
-  chunk_put_worker(&j);assert(j.rc==EFS_OK && j.object_gen==100+ci);}
- assert(direct_puts==2 && windows==1 && old_snapshot[0]=='A');free(p);return 0;
+  chunk_put_worker(&j);
+  if(ci==0)assert(j.rc==EFS_OK && j.deferred && puts_done==1);
+  else assert(j.rc==EFS_ERR_NOMEM && puts_done==1 && windows==1);} /* refusal is an error, never a direct PUT */
+ assert(patch_calls==4 && windows==1 && old_snapshot[0]=='A');free(p);return 0;
 }
 ''' + fn('src/client/efs_fuse/write.c','efs_fuse_write_store') + r'''
 int main(void){char *p=malloc(2*CS);assert(p);memset(p,'B',CS);memset(p+CS,'C',CS);
  memset(cached,'A',CS);g_dcache.e[0]=(struct dcache_ent){.ino=7,.ci=0,.data=cached,.len=CS,.dirty=1,.have_base=1,.base_gen=EFS_CHUNK_BASE_UNCOND};
  uint32_t n,off,len;uint64_t bg,seq;struct efs_chunk_entry obs;int have;
  assert(dcache_steal_dirty_budgeted(7,0,&old_snapshot,&n,&bg,&seq,&off,&len,&obs,&have)==1);
+ old_seq=seq;
  assert(n==CS && old_snapshot[0]=='A' && windows==1 && !g_dcache.e[0].dirty);
  assert(!pthread_mutex_trylock(&cache_mu));pthread_mutex_unlock(&cache_mu);
  assert(!pthread_mutex_trylock(&cache_io));pthread_mutex_unlock(&cache_io);
  assert(efs_fuse_write_store("/f",p,2*CS,0,7,0)==2*CS);
- assert(enqueues==1 && direct_puts==2 && patch_calls==2 && windows==1 && old_snapshot[0]=='A');free(p);free(old_snapshot);put_win_close(7);assert(!windows);
- puts("K122 REACHABLE: detached old flush overlaps production direct worker at fragment transport");return 0;}
+ assert(enqueues==1 && puts_done==1 && patch_calls==4 && windows==1 && old_snapshot[0]=='A');free(p);free(old_snapshot);put_win_close(7);assert(!windows);
+ puts("K122 FIXED: whole-range fallback enters through the cache owner above the old snapshot; no direct publication");return 0;}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-k122-direct-') as d:
     p=Path(d)/'test.c';p.write_text(code)
