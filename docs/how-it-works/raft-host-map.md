@@ -210,7 +210,7 @@ State: none (pure functions over the caller's buffers).
 
 Entry points: none public.
 
-Functions: `pack_lease_cmd` `pack_opid_trailer` `unpack_opid_trailer` `unlink_cmd_opid` `host_unpack_lease_edge` `host_unpack_session_cleanup` `host_unpack_settle` `host_unpack_ticket_batch` `host_publication_command_valid` `unpack_publication` `unpack_report_ticket` `txn_batch_shard` `txn_batch_frame_check` `pack_create_cmd` `pack_unlink_cmd` `pack_rmdir_cmd` `pack_setattr_cmd` `pack_utimens_cmd` `pack_lock_cmd` `fill_flock_req` `pack_publish_cmd` `pack_report_rec` `pack_activate_at_cmd` `pack_prep` `pack_prep_raw` `pack_decide` `pack_retire` `pack_resolve` `pack_drop` `fill_txid`
+Functions: `pack_opid_trailer` `unpack_opid_trailer` `unlink_cmd_opid` `host_unpack_lease_edge` `host_unpack_session_cleanup` `host_unpack_settle` `host_unpack_ticket_batch` `host_publication_command_valid` `unpack_publication` `unpack_report_ticket` `txn_batch_shard` `txn_batch_frame_check` `pack_create_cmd` `pack_unlink_cmd` `pack_rmdir_cmd` `pack_setattr_cmd` `pack_utimens_cmd` `pack_lock_cmd` `fill_flock_req` `pack_publish_cmd` `pack_report_rec` `pack_activate_at_cmd` `pack_prep` `pack_prep_raw` `pack_decide` `pack_retire` `pack_resolve` `pack_drop` `fill_txid`
 
 Logs: no keyed lines in [diagnostics](diagnostics.md).
 

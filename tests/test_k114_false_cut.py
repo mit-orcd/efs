@@ -18,14 +18,22 @@ mount that talks to the resumed member reads the same bytes.
   truncate  truncate to 50000 bytes, then 10000 bytes written after it: a late truncate would cut them off;
   append    O_APPEND write, then a second append: a late reserve would add the first one's bytes again;
   create    create a name, then unlink it and create it again with other content: a late create would resurrect or double.
-The requests go to the leader (node 3, mount on node 1). A REPORT is not cut (K122), so it has no scenario."""
-import os, signal, subprocess, sys, tempfile, threading, time
+  chmod     chmod 0600 (a SETATTR with MODE, its receipt), then chmod 0640: a late first copy would set 0600 again;
+  utimens   utimensat to one time pair, then another: a late first copy would bring the first pair back;
+  xattr     setxattr user.k=one, then user.k=two: a late first copy would write "one" again;
+  flock     lockf(LOCK_EX|LOCK_NB), a POSIX byte-range lock (a nonblocking FLOCK with its full op-id; flock(2) goes through the
+            retained WAIT path and is not cut), then LOCK_UN: a late first copy would hold the lock again and a second
+            mount could not take it (K114 receipts of U4).
+The requests go to the leader (node 3, mount on node 1). A REPORT is not cut (K122), so it has no scenario. HOLD has no
+scenario here (the mount sends it at open and close, not on a call the test times); its cut is covered by the
+gating test (tests/test_node_waiter_cut.py gating) and by the apply-level receipt tests (tests/test_u4_hold_receipt.py)."""
+import fcntl, os, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
 root = Path(__file__).resolve().parents[1]
-KINDS = ('truncate', 'append', 'create')
+KINDS = ('truncate', 'append', 'create', 'chmod', 'utimens', 'xattr', 'flock')
 kind = sys.argv[1] if len(sys.argv) > 1 else ''
 if not kind:
     for kd in KINDS:
@@ -41,13 +49,17 @@ def layout(work):
     """Message types and body offsets from the real headers."""
     src = work / 'layout.c'
     src.write_text('#include <stddef.h>\n#include <stdio.h>\n#include "efs/protocol.h"\n'
-                   'int main(void){printf("%u %u %u %u %zu %zu %u",(unsigned)EFS_MSG_INODE_SETATTR,'
+                   'int main(void){printf("%u %u %u %u %zu %zu %u %u %u %u %zu %u %u %zu %u",(unsigned)EFS_MSG_INODE_SETATTR,'
                    '(unsigned)EFS_MSG_INODE_APPEND,(unsigned)EFS_MSG_REPORT_CHUNKS,(unsigned)EFS_MSG_CREATE_RETAINED,'
                    'offsetof(struct efs_msg_inode_setattr,mask),offsetof(struct efs_msg_create_retained,probe),'
-                   '(unsigned)(EFS_SETATTR_SIZE|EFS_SETATTR_MTIME));return 0;}\n')
+                   '(unsigned)(EFS_SETATTR_SIZE|EFS_SETATTR_MTIME),(unsigned)EFS_SETATTR_MODE,'
+                   '(unsigned)(EFS_SETATTR_MTIME|EFS_SETATTR_ATIME),(unsigned)EFS_MSG_XATTR,'
+                   'offsetof(struct efs_msg_xattr,op),(unsigned)EFS_XATTR_SET,(unsigned)EFS_MSG_INODE_FLOCK,'
+                   'offsetof(struct efs_msg_inode_flock,op),(unsigned)(EFS_FLOCK_FCNTL|EFS_FLOCK_EX|EFS_FLOCK_NB));return 0;}\n')
     subprocess.run(['cc', '-std=gnu11', '-I' + str(root / 'include'), str(src), '-o', str(work / 'layout')], check=True)
     v = subprocess.run([str(work / 'layout')], check=True, capture_output=True, text=True).stdout.split()
-    return dict(zip(('setattr', 'append', 'report', 'create', 'mask_off', 'probe_off', 'size_mtime'), map(int, v)))
+    return dict(zip(('setattr', 'append', 'report', 'create', 'mask_off', 'probe_off', 'size_mtime', 'mode', 'times', 'xattr',
+                     'xop_off', 'xset', 'flock', 'fop_off', 'ex_nb'), map(int, v)))
 
 
 def main():
@@ -60,12 +72,16 @@ def main():
     os.mkfifo(fifo)
     spec = {'truncate': f"{L['setattr']} {L['mask_off']} {L['size_mtime']} {fifo}",
             'append': f"{L['append']} -1 0 {fifo}",
-            'create': f"{L['create']} {L['probe_off']} 0 {fifo}"}[kind]
+            'create': f"{L['create']} {L['probe_off']} 0 {fifo}",
+            'chmod': f"{L['setattr']} {L['mask_off']} {L['mode']} {fifo}",
+            'utimens': f"{L['setattr']} {L['mask_off']} {L['times']} {fifo}",
+            'xattr': f"{L['xattr']} {L['xop_off']} {L['xset']} {fifo}",
+            'flock': f"{L['flock']} {L['fop_off']} {L['ex_nb']} {fifo}"}[kind]
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     ok = False
-    out = {}
+    out, held = {}, {}
     try:
         for i in (1, 2, 3):
             c.start(i, join=None if i == 1 else 1,
@@ -153,6 +169,28 @@ def main():
             want = b'B' * 1000 + b'C' * 777 + b'D' * 100
             before = release([f])
             files = {f: want}
+        elif kind in ('chmod', 'utimens', 'xattr', 'flock'):
+            f.write_bytes(b'E' * 300)
+            if kind == 'chmod':
+                run_op(lambda: os.chmod(f, 0o600))
+                assert f.stat().st_mode & 0o777 == 0o600
+                os.chmod(f, 0o640)
+            elif kind == 'utimens':
+                run_op(lambda: os.utime(f, ns=(1_700_000_000_000_000_000, 1_700_000_001_000_000_000)))
+                assert f.stat().st_mtime_ns == 1_700_000_001_000_000_000
+                os.utime(f, ns=(1_700_000_002_000_000_000, 1_700_000_003_000_000_000))
+            elif kind == 'xattr':
+                run_op(lambda: os.setxattr(f, 'user.k', b'one'))
+                assert os.getxattr(f, 'user.k') == b'one'
+                os.setxattr(f, 'user.k', b'two')
+            else:
+                fd = os.open(f, os.O_RDWR)
+                held['fd'] = fd
+                run_op(lambda: fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB))
+                fcntl.lockf(fd, fcntl.LOCK_UN)
+            want = b'E' * 300
+            before = release([f])
+            files = {f: want}
         else:
             def op():
                 fd = os.open(d / 'new', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
@@ -182,6 +220,22 @@ def main():
             assert after[:2] == before[p][:2], f'{p.name}: size and mtime moved by the late first copy: {before[p][:2]} -> {after[:2]}'
         if kind == 'create':
             assert sorted(os.listdir(m2.path / 'd')) == ['new']
+        q = m2.path / f.relative_to(m.path)
+        if kind == 'chmod':
+            assert f.stat().st_mode & 0o777 == 0o640 == q.stat().st_mode & 0o777, 'the late first copy set the mode back'
+        elif kind == 'utimens':
+            for p in (f, q):
+                assert (p.stat().st_atime_ns, p.stat().st_mtime_ns) == (1_700_000_002_000_000_000, 1_700_000_003_000_000_000), \
+                    'the late first copy brought the first time pair back'
+        elif kind == 'xattr':
+            assert os.getxattr(f, 'user.k') == b'two' == os.getxattr(q, 'user.k'), 'the late first copy wrote the first value'
+        elif kind == 'flock':
+            fd2 = os.open(q, os.O_RDWR)
+            try:
+                fcntl.lockf(fd2, fcntl.LOCK_EX | fcntl.LOCK_NB)   # a late grant would still hold it for mount 1
+            finally:
+                os.close(fd2)
+            os.close(held.pop('fd'))
         print(f"K114 false cut {kind}: operation returned in {out['seconds']} s, effect once, later operation stands after "
               f"the late first copy, resumed member reads the same bytes PASS", flush=True)
         ok = True

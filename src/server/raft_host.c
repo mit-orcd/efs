@@ -105,9 +105,6 @@ _Static_assert(HOST_NGROUPS == GROUP_VIEW_NGROUPS, "group_view.h slot count");
  * client budget instead (read EIO in 5 of 9 runs, 0 of 5 on the base). */
 #define HOST_APPLY_WAIT_CAP_US 2000000ull
 #define HOST_CREATE_NAME_OFF 31
-static int pack_lease_cmd(uint8_t *out, uint32_t *len, int open, efs_ino_t ino,
-                          uint64_t gen, const uint8_t uuid[EFS_OPID_UUID_LEN],
-                          uint32_t epoch);
 #define HOST_CMD_MAX       512 /* stack size for small cmds, not a wire cap */
 #define HOST_SETATTR_LEN   EFS_META_SETATTR_COMMAND_LEN
 #define HOST_XATTR_HDR     64 /* 28 + uuid/epoch/sequence/ack; old lengths refused */
@@ -6692,20 +6689,6 @@ static int host_sess_gate(struct efs_raft_host *h, efs_ino_t ino,
         return EFS_ERR_UNREGISTERED;
     return efs_session_accept(h->kv, efs_kv_inode_shard(ino), sess_uuid,
                               sess_epoch);
-}
-
-static int pack_lease_cmd(uint8_t *out, uint32_t *len, int open, efs_ino_t ino,
-                          uint64_t gen, const uint8_t uuid[EFS_OPID_UUID_LEN],
-                          uint32_t epoch)
-{
-    out[0] = EFS_MD_CMD_SESSION;
-    out[1] = open ? EFS_MD_SESS_LEASE_OPEN : EFS_MD_SESS_LEASE_CLOSE;
-    memcpy(out + 2, uuid, EFS_OPID_UUID_LEN);
-    wr32be(out + 18, epoch);
-    wr64be(out + 22, ino);
-    wr64be(out + 30, gen);
-    *len = HOST_SESS_LEASE_LEN;
-    return EFS_OK;
 }
 
 /* Same encoding as sim pack_lock. */

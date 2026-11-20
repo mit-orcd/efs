@@ -1402,6 +1402,10 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k114_false_cut.py truncate
 	python3 tests/test_k114_false_cut.py append
 	python3 tests/test_k114_false_cut.py create
+	python3 tests/test_k114_false_cut.py chmod
+	python3 tests/test_k114_false_cut.py utimens
+	python3 tests/test_k114_false_cut.py xattr
+	python3 tests/test_k114_false_cut.py flock
 	python3 tests/test_k122_late_report.py
 	python3 tests/test_k122_late_report.py two
 	python3 tests/test_k122_late_report.py delta

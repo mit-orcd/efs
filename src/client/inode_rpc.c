@@ -895,13 +895,28 @@ static int rpc_type_mutates(uint8_t type, const void *req, uint32_t req_len)
     }
 }
 
+/* The SETATTR masks the host executes (raft_host setattr): a truncate (SIZE, with MTIME at most), a
+ * chmod/chown (MODE, UID, GID) or a utimens (MTIME, ATIME), never two kinds. Any other mask is INVAL. */
+static int rpc_setattr_receipted(uint32_t mask)
+{
+    uint32_t own = mask & (EFS_SETATTR_MODE | EFS_SETATTR_UID | EFS_SETATTR_GID);
+    uint32_t times = mask & (EFS_SETATTR_MTIME | EFS_SETATTR_ATIME);
+
+    if (mask & ~(own | times | EFS_SETATTR_SIZE))
+        return 0;
+    if (mask & EFS_SETATTR_SIZE)
+        return !own && !(mask & EFS_SETATTR_ATIME);
+    return (own != 0) != (times != 0);
+}
+
 /* K106 (a), K114 fix 1: 1 when a silent member's verdict may cut the wait for this reply:
  * a read, or a mutation whose identity makes a second execution harmless: a directory op with
  * its op-id, a truncate (SETATTR with mask SIZE or SIZE|MTIME and its op-id: the truncate receipt), an APPEND with
  * its ack suffix (append receipt), CREATE_RETAINED with probe=0 (directory op-id window).
- * Candidate receipts for chmod/chown, utimens, XATTR, HOLD and nonblocking
- * FLOCK do not widen this policy: their live qualification is still owed,
- * and blocking WAIT still needs cancellation/duplicate-waiter semantics. A REPORT is
+ * chmod, chown and utimens (every valid SETATTR mask with its op-id), XATTR set and remove, HOLD and
+ * nonblocking FLOCK (grant or unlock) join with their full op-id suffix (K114, U4 receipts: a stored
+ * terminal result answers a delayed first copy, tests/test_k114_false_cut.py). A blocking WAIT never
+ * joins: it needs cancellation and duplicate-waiter semantics. A REPORT is
  * not cut either: its records are guarded by their PUT tickets only, and a late first copy can
  * meet a superseded ticket that is not settled yet (K122). */
 static int rpc_reply_wait_cut(uint8_t type, const void *req, uint32_t req_len)
@@ -911,7 +926,22 @@ static int rpc_reply_wait_cut(uint8_t type, const void *req, uint32_t req_len)
     switch (type) {
     case EFS_MSG_INODE_SETATTR:
         return req && req_len == sizeof(struct efs_msg_inode_setattr) + EFS_OPID_WIRE_LEN &&
-               (((const struct efs_msg_inode_setattr *)req)->mask & ~EFS_SETATTR_MTIME) == EFS_SETATTR_SIZE;
+               rpc_setattr_receipted(((const struct efs_msg_inode_setattr *)req)->mask);
+    case EFS_MSG_INODE_HOLD:
+        return req_len == sizeof(struct efs_msg_inode_hold) + EFS_OPID_WIRE_LEN;
+    case EFS_MSG_INODE_FLOCK: {
+        uint32_t op = 0;
+        if (!req || req_len < sizeof(struct efs_msg_inode_flock))
+            return 0;
+        memcpy(&op, (const uint8_t *)req + offsetof(struct efs_msg_inode_flock, op), sizeof(op));
+        return !(op & (EFS_FLOCK_WAIT | EFS_FLOCK_RETAINED)) && (op & (EFS_FLOCK_NB | EFS_FLOCK_UN)) &&
+               req_len == sizeof(struct efs_msg_inode_flock) + EFS_FLOCK_RANGE_LEN + EFS_OPID_WIRE_LEN;
+    }
+    case EFS_MSG_XATTR: {
+        const struct efs_msg_xattr *x = req;
+        return x && req_len >= sizeof(*x) && (x->op == EFS_XATTR_SET || x->op == EFS_XATTR_REMOVE) &&
+               req_len == sizeof(*x) + (uint32_t)x->nlen + x->vlen + EFS_OPID_WIRE_LEN;
+    }
     case EFS_MSG_INODE_APPEND:
         return req_len == sizeof(struct efs_msg_inode_append) + EFS_APPEND_ACK_LEN;
     case EFS_MSG_CREATE_RETAINED:
