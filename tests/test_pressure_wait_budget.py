@@ -45,7 +45,8 @@ static void release_body(void){
 }
 static int pressure_flush_locked(efs_ino_t ino){
  assert(ino==42 && t_drain==1);flushes++;
- if(!storage_rc)release_body();return storage_rc;
+ if(!storage_rc)release_body();
+ return storage_rc;
 }
 static int test_usleep(unsigned us){
  assert(us && us<=100000);sleeps++;now+=(us+999)/1000;
