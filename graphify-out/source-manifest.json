@@ -2669,7 +2669,7 @@
     "src/server/put_upload.c": "52aba8996cd756ba2e091a7a375196e81b0510c472a1ff7442791ad05414307d",
     "src/server/query_export_lease.h": "c1bf2e3bd646f19595ea7519057e1e04fbc4a402aa30445efe43aad198edcac4",
     "src/server/query_refresh.h": "e9508ec752fc826ed93079d1b9a9b12589631fe6eee9e5a81eef922f65ceff16",
-    "src/server/raft_host.c": "c06820a3570daa91894031c113423a672cc0e5c959b83cb850a3835bb28f4cd7",
+    "src/server/raft_host.c": "eee9a6a7e7aa0539dc35d91d1a0853de98a528bab4a2ff0bda5689bc4ac797bf",
     "src/server/read_index_pair_remote.h": "411cd6d88abfc05300d05e4a3f66bf3b10939907f7ccad55d81a66be31daf5e5",
     "src/server/read_proof.c": "5adcb2c1793a8955301c6862bf87a338f47d78c70a416daa82db7a7848dbaefa",
     "src/server/read_proof.h": "7d73f559c2252c57a06aa32809ca9f0950560949e7c55932bf81596057273eff",
@@ -3095,7 +3095,7 @@
     "tests/test_close_retire_batch.py": "07b5cebd47d5d88366cf7b97a8a14aead8b2cd44ea0ad5a8cc73c99d7a40f3aa",
     "tests/test_close_retire_fastpath.py": "9c83dc948aaf63c4c2d9b713cd6f553dd5ee84d08847a4268fa69ae8c9543ee3",
     "tests/test_cluster_stop.py": "a85c5e962a4603496020f7284068ada2c4d2b71934c5555516e90784ecc5b5f1",
-    "tests/test_code_graph.py": "735345e811bbeb47fe4e08aa3e0afc6bae51496785925e1d3d69232f840ef640",
+    "tests/test_code_graph.py": "d1146c9a2cca664b77c75cc87eaec3a016c5030b0440ec5ac19291c5c6566105",
     "tests/test_command_policy_mount.py": "7f814c36d19a6494f13a9e480e0749e670e0a48da22f9e2997583062fa4cff20",
     "tests/test_commands_load_payloads.py": "0c61cddf4c6b0315756cb25956806ac403cee2123be968d7140a3c5b632315fc",
     "tests/test_committed_directory_stage.py": "af962e606c6f520c340f746463ca4ecbc239a7df2911b6a8b35ddd2ed1ec68e8",
@@ -3433,7 +3433,7 @@
     "tests/test_put_seq_floor.c": "f73e5559a7e59d472602b6b41aa15e6ece1ab88764336c2f3446a51e810b1dbc",
     "tests/test_put_storage_fence.c": "ebc7e5c8f7ca4fbaa5ae4eb3158e7d245640e1acdd13220d378167594599487c",
     "tests/test_put_stream_sweep.c": "f0f79234b6e14cce29bce0a35bbc2732c5d821a8cfec49211fde003ad1c17fb5",
-    "tests/test_put_submission_proof.py": "533aadf7922794124e57c65e0c1fcfd814f6d48c8b72ad59b7b4b3e5e571729f",
+    "tests/test_put_submission_proof.py": "86714a4b15c30d682fc7f98ffa461d9931b0de74faa04aeb50b4644dfb0c8558",
     "tests/test_put_tcp_frame.py": "22f7a7de182e3c7e9b610f7c25e5a62cd534f19c18f48583de7ad87d04f03ca2",
     "tests/test_put_ticket.c": "81d1d2249da5ea02b3e72a14208cd706da48c83e176fdc8f5716e8064c512725",
     "tests/test_put_ticket_batch.py": "cdc3e2326e476e74a5ee89e544eb0b4f400f8c12d4836543ad73803e53da70a5",
@@ -3709,7 +3709,7 @@
     "tests/wipe_cluster.sh": "84c22d5dc42f3450603b956f81a965a699943591abbcb2a135a26d99b6277627",
     "tools/graphify/README.md": "d3f041e00d2e599abb76cb2f2a6a7f21eb6d0010acbed98354a11f4f3edb026c",
     "tools/graphify/known-bugs.json": "445cc560c697f28faee31a17da2f111db104a4a975501bbb1d020a6d99926088",
-    "tools/graphify/routes.json": "95ec62aaecc3ca1f66d5b06a8a07b6ea9a459564696f56297ceea7b5c680dae0",
+    "tools/graphify/routes.json": "f3c468e30c026adde4bbfd50e31dcadfdb83f7d7824b484026ffc3ad458e4fe9",
     "tools/graphify/scope.json": "b929a090439e74ae5ca60a2bef7f00015245420189cc0b27c005d938ad4f74f9"
   },
   "input_tokens": 0,
@@ -3719,5 +3719,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "edb6726f614bb830219acfdd1da3d0947057ab6e"
+  "source_commit": "52c5c54a6d3d9b84e8f4557a9b8bc8eb1b80c87e"
 }
