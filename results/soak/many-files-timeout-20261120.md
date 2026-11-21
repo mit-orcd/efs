@@ -635,3 +635,28 @@ Canonical graph rebuild PASS;13 graph tests PASS in65.121s. Existing extraction
 limitations remain (protocol.h partial syntax,85 symbol-empty files,2459
 unresolved calls). Generated graph snapshots excluded; route changes included.
 Whitespace check PASS. Normal Linux build and live elapsed validation NOTRUN.
+
+
+### Parent STATUS review and completed normal07 coverage
+
+Reviewed child91e66657e and integrated as
+`52c5c54a6d3d9b84e8f4557a9b8bc8eb1b80c87e`. The actual admission wrapper uses
+covered=0, so matching hosted owner/lane groups perform a fresh ReadIndex;
+STATUS makes no intervening proposal. Local session-floor and immutable-ticket
+checks still execute. Five parent behavior harnesses listed above PASS; canonical
+graph13/13 PASS63.949s. No live timing acceptance is inferred.
+
+Normal07 on b5462cf03 completed its first full round:214 PASS,7 FAIL,2 SKIP /223.
+Six recurring15s/75s directory/name/concurrent-create/mtime deadlines and one
+`virt_stats_readable` helper timeout failed. The stats helper's~1.54s exception
+reports its remaining allowance after earlier case work, not total case duration
+or a proven server cause. It has not been independently reproduced. Both
+large-truncate cases PASS. At868s, background1,289/1,289 transactions PASS.
+Compact receipt: local normal07 `coverage-round0-summary.json`. Workload remains
+active with unchanged guards, outcomes separate from prior profiled fixture.
+
+After this coverage round completed, started the exact52c5c54a6 normal Linux
+build at `/data1/efs/evidence/mac-repair-20261120/status-proof-src`, owned unit
+`efs-repair-status-proof-build-20261121`,512MiB/no swap/600s/make-j1. Build and
+Linux regression results pending; candidate not deployed. The active workload
+may overlap this build, but the recorded full coverage round did not.
