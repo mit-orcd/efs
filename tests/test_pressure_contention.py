@@ -56,7 +56,7 @@ static int pressure_flush_locked(efs_ino_t ino){
  assert(ino==43 && depth==1);flushes++;
  if(!result){available=1;owned=0;}return result;
 }
-''' + fn('wb_lock_budget').replace('int wb_lock_budget(', 'int __attribute__((unused)) wb_lock_budget(') + fn('fuse_pressure_flush') + fn('fuse_write_admit') + r'''
+''' + fn('wb_lock_budget_observed')+fn('wb_lock_budget').replace('int wb_lock_budget(', 'int __attribute__((unused)) wb_lock_budget(') + fn('fuse_pressure_flush') + fn('fuse_write_admit') + r'''
 static void reset(void){now=1;deadline=40;credit=available=flushes=selected=waits=depth=result=0;owned=1;}
 int main(void){
  pthread_mutex_lock(&first);

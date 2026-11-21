@@ -14,6 +14,7 @@ code=r'''
 #include <unistd.h>
 #include <assert.h>
 struct fuse_file_info{int unused;};
+#define APPEND_MU_N 64
 static uint64_t deadline;static int dirty,sync_rc,flush_rc,expire_sync;static unsigned flushes,reports,syncs;
 static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
 static uint64_t now_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
@@ -27,15 +28,15 @@ static int efs_wb_sync_ino(efs_ino_t n){(void)n;syncs++;if(expire_sync)deadline=
 static pthread_mutex_t *append_mu(efs_ino_t n){(void)n;return &stripe;}
 int efs_dcache_flush_ino(efs_ino_t n){(void)n;flushes++;return flush_rc;}
 int efs_client_report_dirty_ino(efs_ino_t n,int sync){(void)n;(void)sync;reports++;return EFS_OK;}
-'''+fn('int wb_lock_budget(')+fn('static int efs_append_flush_report_run(')+r'''
+'''+fn('int wb_lock_budget_observed(')+fn('int wb_lock_budget(')+fn('static int efs_append_flush_report_run(')+r'''
 static void reset(void){dirty=1;sync_rc=flush_rc=expire_sync=0;flushes=reports=syncs=0;deadline=now_ms()+100;}
-int main(void){reset();deadline=now_ms();assert(efs_append_flush_report_run(NULL,42)==EFS_ERR_BUSY&&!syncs&&!flushes&&!reports);
- reset();expire_sync=1;assert(efs_append_flush_report_run(NULL,42)==EFS_ERR_BUSY&&syncs==1&&!flushes&&!reports);
- reset();pthread_mutex_lock(&stripe);deadline=now_ms()+10;assert(efs_append_flush_report_run(NULL,42)==EFS_ERR_BUSY&&!flushes&&!reports);pthread_mutex_unlock(&stripe);
- reset();sync_rc=EFS_ERR_IO;assert(efs_append_flush_report_run(NULL,42)==EFS_ERR_IO&&!flushes);
- reset();flush_rc=EFS_ERR_IO;assert(efs_append_flush_report_run(NULL,42)==EFS_ERR_IO&&flushes==1&&!reports);assert(!pthread_mutex_trylock(&stripe));pthread_mutex_unlock(&stripe);
- reset();assert(!efs_append_flush_report_run(NULL,42)&&flushes==1&&reports==1);
- reset();dirty=0;deadline=now_ms();assert(!efs_append_flush_report_run(NULL,42)&&!syncs&&!flushes);return 0;}
+int main(void){reset();deadline=now_ms();assert(efs_append_flush_report_run(NULL,42,deadline,0)==EFS_ERR_BUSY&&!syncs&&!flushes&&!reports);
+ reset();expire_sync=1;assert(efs_append_flush_report_run(NULL,42,deadline,0)==EFS_ERR_BUSY&&syncs==1&&!flushes&&!reports);
+ reset();pthread_mutex_lock(&stripe);deadline=now_ms()+10;assert(efs_append_flush_report_run(NULL,42,deadline,0)==EFS_ERR_BUSY&&!flushes&&!reports);pthread_mutex_unlock(&stripe);
+ reset();sync_rc=EFS_ERR_IO;assert(efs_append_flush_report_run(NULL,42,deadline,0)==EFS_ERR_IO&&!flushes);
+ reset();flush_rc=EFS_ERR_IO;assert(efs_append_flush_report_run(NULL,42,deadline,0)==EFS_ERR_IO&&flushes==1&&!reports);assert(!pthread_mutex_trylock(&stripe));pthread_mutex_unlock(&stripe);
+ reset();assert(!efs_append_flush_report_run(NULL,42,deadline,0)&&flushes==1&&reports==1);
+ reset();dirty=0;deadline=now_ms();assert(!efs_append_flush_report_run(NULL,42,deadline,0)&&!syncs&&!flushes);return 0;}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-append-flush-') as d:
  p=Path(d)/'t.c';p.write_text(code)
@@ -45,5 +46,5 @@ with tempfile.TemporaryDirectory(prefix='efs-append-flush-') as d:
  assert 'CLOSE-PROF' not in quiet.stderr
  prof=subprocess.run([str(p.with_suffix(''))],check=True,timeout=5,env=dict(env,EFS_RPC_PROF='1'),capture_output=True,text=True)
  assert prof.stderr.count('CLOSE-PROF')==2,prof.stderr
- assert 'total_ms=160 wb_ms=40 append_lock_ms=40 put_ms=40 report_ms=40' in prof.stderr,prof.stderr
+ assert 'total_ms=200 wb_ms=40 append_lock_ms=80 put_ms=40 report_ms=40' in prof.stderr,prof.stderr
 print('append flush: expired/free/contended stripe, post-drain expiry and failed-flush retention PASS')

@@ -79,7 +79,7 @@ Found: 110 diagnostic keys in 275 (key, function) rows, 30 error codes; 387 `fpr
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `main` | `mgmt/efs_mgmt` |
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `mgmt_identify` | `mgmt/efs_mgmt` |
 | `flush-meta` | `src/client/efs_fuse/write.c` | `efs_fuse_flush_ino` | `client/efs_fuse.write` |
-| `flush-prepare-fail` | `src/client/efs_fuse/append.c` | `efs_append_flush_report_run` | `client/efs_fuse.append` |
+| `flush-prepare-fail` | `src/client/efs_fuse/append.c` | `efs_append_flush_report_run` (append-lock refusal includes phase clocks, inherited/effective deadlines, stripe and exact first-attempt expiry flag) | `client/efs_fuse.append` |
 | `force-discard` | `src/client/efs_fuse/release.c` | `efs_control_drain` | `client/efs_fuse.release` |
 | `force-discard` | `src/client/write.c` | `dcache_log_discard` | `client/write` |
 | `fsync-split` | `src/client/efs_fuse/write.c` | `efs_fuse_fsync_ino` | `client/efs_fuse.write` |

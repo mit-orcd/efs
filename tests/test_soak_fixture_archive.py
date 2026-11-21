@@ -47,6 +47,20 @@ class ArchiveTest(unittest.TestCase):
         for n in archive.RAW_DIRS:self.assertFalse((self.root/n).exists())
         self.assertFalse((self.root/'node.log').exists())
 
+    def test_append_lock_attribution_survives_compaction(self):
+        maximum=str(2**64-1)
+        line='flush-prepare-fail ino='+maximum+' stage=append-lock rc=-13 '
+        line+=' '.join(k+'='+maximum for k in ('start_ms','wb_return_ms',
+            'lock_entry_ms','lock_return_ms','inherited_deadline_ms',
+            'effective_deadline_ms'))
+        line+=' stripe=63 deadline_before_attempt=1'
+        self.assertLess(len(line),600)
+        (self.root/'node.log').write_text(line+'\n')
+        receipt=self.collect()
+        self.assertEqual(receipt['error_lines'],[line])
+        self.prune(receipt)
+        self.assertEqual(json.loads((self.root/'final-receipt.json').read_text())['error_lines'],[line])
+
     def test_live_fixture_refuses_before_delete(self):
         receipt=self.collect()
         def live():raise ValueError('still mounted')
