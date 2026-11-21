@@ -287,7 +287,7 @@
     "soak_hours": 0.25,
     "soak_profile": "rehearsal"
    },
-   "purpose": "6-member (D48) topology-independent gate cell on one host; same gates and fixture as loopback-3",
+   "purpose": "6-member (D48) gate cell on one host: the size-dependent gates only. The live harnesses and the soak start their own private clusters and do not depend on the member count: they run once, in loopback-3",
    "host": "any host: pass --work DIR for stores, mounts and logs; the default ports can be moved with --port-base/--private-port-base; RDMA: add --rdma-dev HCA on a host that has one (a topology is a property set, never a host)",
    "gates": [
     "identity",
@@ -340,7 +340,17 @@
     "clients": "1 host, 2 mounts",
     "fixture_overrides": "e4 2000 small + 2 x 32 MiB per member, soak 0.25 h rehearsal, posix_timeout_s 150"
    },
-   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity, d5-expiry stay TCP)"
+   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity, d5-expiry stay TCP)",
+   "skip": [
+    "append-failover",
+    "k14-torn-read",
+    "k13-tickets",
+    "fragment-integrity",
+    "gc-reclamation",
+    "ao-readdir",
+    "d5-expiry",
+    "soak"
+   ]
   },
   "loopback-9": {
    "loopback": 9,
@@ -356,7 +366,7 @@
     "soak_hours": 0.25,
     "soak_profile": "rehearsal"
    },
-   "purpose": "9-member (D48) topology-independent gate cell on one host; same gates and fixture as loopback-3",
+   "purpose": "9-member (D48) gate cell on one host: the size-dependent gates only. The live harnesses and the soak start their own private clusters and do not depend on the member count: they run once, in loopback-3",
    "host": "any host: pass --work DIR for stores, mounts and logs; the default ports can be moved with --port-base/--private-port-base; RDMA: add --rdma-dev HCA on a host that has one (a topology is a property set, never a host)",
    "gates": [
     "identity",
@@ -409,7 +419,17 @@
     "clients": "1 host, 2 mounts",
     "fixture_overrides": "e4 2000 small + 2 x 32 MiB per member, soak 0.25 h rehearsal, posix_timeout_s 150"
    },
-   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity, d5-expiry stay TCP)"
+   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity, d5-expiry stay TCP)",
+   "skip": [
+    "append-failover",
+    "k14-torn-read",
+    "k13-tickets",
+    "fragment-integrity",
+    "gc-reclamation",
+    "ao-readdir",
+    "d5-expiry",
+    "soak"
+   ]
   }
  },
  "items": {

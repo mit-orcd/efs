@@ -736,7 +736,10 @@ class Qualify:
             ident['daemons'].append(dict(addr=node['addr'], host=node.get('host'), rc=rc,
                                          version=line.strip(), key=identity_key(line) if rc == 0 else None))
         for m in self.cluster.get('mounts', []):
+            # A loopback mount keeps its control endpoint under the TMPDIR it started with (K145).
+            tmp = self.control.env['TMPDIR'] if isinstance(self.control, Loopback) else None
             rc, text = g.run(f'client-identity-{phase}', m['host'],
+                             (f'export TMPDIR={shlex.quote(tmp)} && ' if tmp else '') +
                              self.helper(m['host'], '_client-identity', m['path']), 60)
             try:
                 info = json.loads(text.strip().splitlines()[-1])

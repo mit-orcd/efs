@@ -629,6 +629,13 @@ try:
         loop.client_stop(ran, {'path': '/m'})
         loop.client_start(ran, {'path': '/m'})
     assert (k145r / 'seen').read_text().split('\n')[:2] == [str(tmp / 'run work/tmp')] * 2, (k145r / 'seen').read_text()
+    # X6: the identity read of a loopback mount also runs under that TMPDIR, or it finds no control endpoint.
+    seen_ident = []
+    qi = SimpleNamespace(cluster={'nodes': [], 'mounts': [{'host': 'local', 'path': '/m'}]}, control=loop,
+                         helper=lambda h, *a: 'helper ' + ' '.join(a), private={'host': 'local'}, source=lambda h: '/src')
+    gi = SimpleNamespace(run=lambda label, host, cmd, deadline: seen_ident.append(cmd) or (0, '{}'))
+    Q.Qualify.read_identity(qi, gi, 'start', harness=False)
+    assert seen_ident == [f"export TMPDIR={tmp / 'run work/tmp'} && helper _client-identity /m".replace(str(tmp / 'run work/tmp'), "'" + str(tmp / 'run work/tmp') + "'")], seen_ident
     # The private (owned multi-host) controller stops and tears down with its client_env too.
     pc = object.__new__(Q.PrivateCluster)
     pc.q = SimpleNamespace(cluster={'transport': 'tcp', 'seed': 's:1', 'mounts': [{'host': 'h', 'path': '/m'}],
