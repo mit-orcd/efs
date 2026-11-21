@@ -54,6 +54,19 @@ class PrepareTest(unittest.TestCase):
                          self.remote, lambda *args: b'', diagnostic='many-close')
         self.assertEqual(len(self.calls), before)
 
+    def test_phase_only_stages_hashed_collector_without_profile_environment(self):
+        m = prep.prepare(self.root, 'mac-continuous-diagnostic-phase-test', '/data1/efs/evidence/build/src',
+                         self.remote, lambda source,name:(source+name).encode(), diagnostic='deep-phase-only')
+        self.assertEqual(m['diagnostic'], prep.diagnostic_metadata('deep-phase-only'))
+        self.assertEqual(m['diagnostic']['environment'], {})
+        self.assertEqual(m['diagnostic']['rounds'], 1)
+        for host in prep.HOSTS:
+            payload = self.remote_files[host, m['remote_root']+'/deep_phase_only.py']
+            self.assertEqual(hashlib.sha256(payload).hexdigest(),m['harness_hashes']['deep_phase_only.py'])
+            remote = json.loads(self.remote_files[host,m['remote_root']+'/prepared.json'])
+            self.assertEqual(remote['diagnostic'],m['diagnostic'])
+        self.assertFalse(any('systemd-run' in cmd for _,cmd,_ in self.calls))
+
     def test_diagnostic_mode_rejection_precedes_remote_access(self):
         for identity, mode in [('mac-continuous-normal', 'many-close'),
                                ('mac-continuous-diagnostic-close', None),

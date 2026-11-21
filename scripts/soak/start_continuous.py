@@ -38,7 +38,7 @@ def command(m, host, name):
     else:
         raise ValueError('unknown service')
     diagnostic = m.get('diagnostic')
-    profile = ['--setenv=EFS_RPC_PROF=1'] if diagnostic and host == 'efs1' and name == 'client-b' else []
+    profile = ['--setenv=EFS_RPC_PROF=1'] if diagnostic and diagnostic['mode'] == 'many-close' and host == 'efs1' and name == 'client-b' else []
     return ['sudo','-n','systemd-run','--unit='+m['units'][host][name],
             '--uid=efs','--gid=efs','-p','MemoryMax='+memory,'-p','Restart=no',
             '-p','StandardOutput=null','-p','StandardError=null','--setenv=EFS_TRANSPORT=tcp']+profile+[

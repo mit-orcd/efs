@@ -77,7 +77,8 @@ class CoverageTests(unittest.TestCase):
     def test_service_stop_reaps_active_suite(self):
         marker = self.root / 'child.pid'
         child = ('import os,time; from pathlib import Path; '
-                 'Path(%r).write_text(str(os.getpid())); time.sleep(30)' % str(marker))
+                 'p=Path(%r);p.with_suffix(".tmp").write_text(str(os.getpid())); '
+                 'p.with_suffix(".tmp").replace(p); time.sleep(30)' % str(marker))
         code = ('import sys; sys.path.insert(0,%r); '
                 'from continuous_coverage import run_suite; run_suite(%r)' %
                 (sys.path[0], [sys.executable, '-c', child]))

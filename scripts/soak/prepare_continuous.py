@@ -19,7 +19,7 @@ from close_continuous import HOSTS, NAMES, validate
 
 REPO = Path(__file__).resolve().parents[2]
 HARNESSES = ('service.py', 'workload.py', 'retry_tracker.py', 'lease_writer.py',
-             'store_usage.py', 'continuous_coverage.py', 'fixture_archive.py')
+             'store_usage.py', 'continuous_coverage.py', 'fixture_archive.py', 'deep_phase_only.py')
 LOCAL_FILES = ('monitor.py', 'store_usage.py', 'snapshot_ring.py')
 
 
@@ -33,7 +33,10 @@ def committed(source, name):
                           capture_output=True, check=True).stdout
 
 
-def diagnostic_metadata():
+def diagnostic_metadata(mode='many-close'):
+    if mode == 'deep-phase-only':
+        from deep_phase_only import metadata
+        return metadata()
     return dict(enabled=True, mode='many-close', host='efs1', service='client-b',
                 environment={'EFS_RPC_PROF': '1'}, acceptance='attribution-only')
 
@@ -44,7 +47,7 @@ def validate_diagnostic(m):
         if diagnostic_identity:
             raise ValueError('diagnostic identity requires explicit metadata')
         return
-    if (not diagnostic_identity or m['diagnostic'] != diagnostic_metadata() or
+    if (not diagnostic_identity or not isinstance(m['diagnostic'], dict) or m['diagnostic'] != diagnostic_metadata(m['diagnostic'].get('mode')) or
             m['diagnostic'].get('enabled') is not True):
         raise ValueError('invalid diagnostic mode or scope')
 
@@ -72,9 +75,9 @@ def manifest(build, identity, directory, diagnostic=None):
                          store_limit=6*1024**3, lease_seconds=90),
              quota='2G', memory_max=dict(node='512M', client='250M', workload='250M', coverage='250M'))
     if diagnostic is not None:
-        if diagnostic != 'many-close':
+        if diagnostic not in ('many-close', 'deep-phase-only'):
             raise ValueError('unknown diagnostic mode')
-        m['diagnostic'] = diagnostic_metadata()
+        m['diagnostic'] = diagnostic_metadata(diagnostic)
     validate(m)
     validate_diagnostic(m)
     return m
@@ -144,6 +147,6 @@ if __name__ == '__main__':
     parser.add_argument('local')
     parser.add_argument('identity')
     parser.add_argument('directory')
-    parser.add_argument('--diagnostic', choices=('many-close',))
+    parser.add_argument('--diagnostic', choices=('many-close', 'deep-phase-only'))
     args = parser.parse_args()
     print(json.dumps(prepare(args.local, args.identity, args.directory, diagnostic=args.diagnostic)))

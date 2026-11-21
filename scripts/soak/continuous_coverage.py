@@ -53,12 +53,21 @@ class CoverageStop(Exception):
     pass
 
 
-def run_suite(cmd, timeout=1200):
-    p = subprocess.Popen(cmd, start_new_session=True)
+def run_suite(cmd, timeout=1200, *, env=None):
+    p = None
+    stop_requested = False
     def stop(*args):
-        raise CoverageStop('coverage service stopped')
+        nonlocal stop_requested
+        # A signal can arrive inside Popen before ownership is assigned.
+        # Remember it rather than unwinding and losing the newly born child.
+        if p is None:
+            stop_requested = True
+        else:
+            raise CoverageStop('coverage service stopped')
     old = signal.signal(signal.SIGTERM, stop)
     def terminate():
+        if p is None:
+            return
         try:
             os.killpg(p.pid, signal.SIGTERM)
         except ProcessLookupError:
@@ -75,6 +84,10 @@ def run_suite(cmd, timeout=1200):
         except ProcessLookupError:
             pass
     try:
+        options = {} if env is None else {'env': env}
+        p = subprocess.Popen(cmd, start_new_session=True, **options)
+        if stop_requested:
+            raise CoverageStop('coverage service stopped during spawn')
         return p.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         terminate()
@@ -88,6 +101,13 @@ def run_suite(cmd, timeout=1200):
 
 def step(root, manifest, now, runner=run_suite):
     """At most one due suite. Caller holds the lifetime exclusive file lock."""
+    diagnostic = manifest.get('diagnostic')
+    phase_only = isinstance(diagnostic, dict) and diagnostic.get('mode') == 'deep-phase-only'
+    if phase_only:
+        from deep_phase_only import metadata
+        if (not manifest.get('identity', '').startswith('mac-continuous-diagnostic-')
+                or manifest['diagnostic'] != metadata()):
+            raise ValueError('invalid phase-only diagnostic scope')
     root = Path(root)
     state_path = root / 'coverage-state.json'
     try:
@@ -102,6 +122,10 @@ def step(root, manifest, now, runner=run_suite):
         state['state'] = 'HALTED_INTERRUPTED'
         save(state_path, state)
     if state['state'].startswith('HALTED'):
+        return state
+    if phase_only and state['rounds'] >= 1:
+        state['state'] = 'DRAINED'
+        save(state_path, state)
         return state
     if (root / 'drain.request').exists():
         state['state'] = 'DRAINED'
@@ -133,11 +157,25 @@ def step(root, manifest, now, runner=run_suite):
                str(root / 'mount-a'), '--suite', 'all', '--jobs', '1',
                '--results', str(output)]
         try:
-            rc = runner(cmd)
+            if phase_only:
+                from deep_phase_only import Collector
+                collector = Collector()
+                try:
+                    with collector:
+                        rc = runner(cmd, timeout=1200, env=collector.env)
+                finally:
+                    if hasattr(collector, 'summary'):
+                        receipt['deep_phase'] = collector.result()
+                receipt['deep_phase']['suite_exit'] = rc
+            else:
+                rc = runner(cmd)
             if rc is None:
                 state['state'] = receipt['state'] = 'HALTED_TIMEOUT'
             else:
                 rows = parse_results(output)
+                if phase_only:
+                    receipt['deep_phase']['case_verdicts'] = {name: rows[name] for name in
+                        ('dir_deep_nesting', 'dir_deep_nesting_beyond_64') if name in rows}
                 counts = collections.Counter(v[0] for v in rows.values())
                 if rc not in (0, 1) or (rc == 0 and counts['FAIL']):
                     raise ValueError('exit/verdict mismatch')
