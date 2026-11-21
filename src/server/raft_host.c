@@ -25785,7 +25785,7 @@ static int host_pub_unit_txn(const struct host_pub_unit *u, uint32_t nunits,
     }
     memset(t, 0, sizeof(*t));
     memcpy(t->bytes, &mint, 8); /* host order: efs_txid_ns */
-    hsh &= ~HOST_TXID_NODE; /* a content hash names no issuing node */
+    hsh &= ~(1ull << 63); /* a content hash names no issuing node (HOST_TXID_NODE) */
     memcpy(t->bytes + 8, &hsh, 8);
     for (x = u, m = 0; x && m < nunits; x = x->next, m++)
         for (i = 0; i < x->n; i++) {
