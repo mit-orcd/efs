@@ -93,7 +93,7 @@ published bytes"); a published chunk could move `base_size`.
 | the three new Python tests and `test_k136_digest_kinds.py` | PASS |
 | `test_k126_victim.py` (3 daemons + mount): devel `efs_mgmt.c` / branch | rc 1 `Failed to raft-lookup` / rc 0 |
 | `tests_for kv/kv_snap`, `tests_for meta/meta_apply` | rc 0, rc 0 |
-| `tests_for mgmt/efs_mgmt` | rc 1: `test_gc_status_expiry.py` fails the same way with devel's `efs_mgmt.c` (pre-existing) |
+| `tests_for mgmt/efs_mgmt` | rc 1 at the first run: protocol 5 fixtures, fixed (see "Gate failures 142, 144, 690, 725"); the six tests of that section pass at head `2aa165774` |
 | `make test` | stops (rc 2) at pre-existing failures below; every test before it passes |
 | `tests/sanitizer_check.sh tsan` | 70 run, 1 failed (`read_sites_mkdir`, pre-existing) |
 | `tests/sanitizer_check.sh asan` | 84 run, 2 failed (`client_memory`, `identified_resolve`, pre-existing) |
@@ -112,8 +112,6 @@ them, the coordinator should route them.
   (xfs holds shorter targets); a host issue, passes on tmpfs.
 - `tests/test_fuse_lease_retention.py`: `wb_lock_budget_observed` undeclared
   (stale splice, the write-admission change).
-- `tests/test_gc_status_expiry.py`: server expects request byte 119, gets
-  another byte (efs-mgmt `gc-status`), same with devel's `efs_mgmt.c`.
 - `tests/test_k114_read_sites.py mkdir` (tsan, also plain build): MKDIR retry
   asserts two identical sends, sees one (`retry-stop reason=deadline`).
 - asan `identified_resolve` (`tests/test_w155_*`): a 1024-byte stack buffer
@@ -125,6 +123,22 @@ them, the coordinator should route them.
 Raw logs: `~/efs-artifacts/y1-merge-fixes-20261121/` on fstor007 with
 `SHA256SUMS` (build, targeted, mutants, k126, gates, tsan, asan). Trees under
 `/tmp/efs-y1-*` and `/dev/shm/efs-y1-tmp` were deleted at the end.
+
+## Gate failures 142, 144, 690, 725 (coordinator addendum): protocol 6 fixtures
+
+The merge raised `EFS_PROTOCOL_VERSION` to 6 (`include/efs/protocol.h`); four
+fixtures still declared and expected 5, so the daemon (or `efs-mgmt`) refused
+the declaration: `test_gc_status_expiry.py` (also the helper of
+`test_expiry_cli.py`), `test_k54_member_down_fence.py` and
+`test_expiry_policy_live.py` ("short reply"), and
+`tests/measure/expiry_create_cost.py`. Fixed by declaring 6 in the fixtures.
+Not the mgmt lookup defect. Checked on fstor007 at `2aa165774`: 142, 144, 690,
+725, 679 (`test_k126_victim.py`, defect 2) and 430 (`test_kv_kind_unique.py`,
+defect 1, already in the tree) and `test_live_protocol_version.py` all rc 0.
+Left alone, same cause, owned by Y2: `test_declaration_gate_handler.py` (428)
+and `test_decoder_refusal.py` (627) still assert protocol 5.
+`test_live_protocol_version.py` scans only `tests/live` and `scripts`, which is
+why these top-level fixtures were missed.
 
 ## Reproduce
 
