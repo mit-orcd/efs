@@ -1,0 +1,11 @@
+# Many-file close attribution — 2026-11-21
+
+Verdict: OPEN. Fresh diagnostic identity `mac-continuous-diagnostic-many-close-20261120-01` uses normal product `a6071ad352df9402a3f64c509349d0e4f122b147` and controller `429f49a30`; only efs1/client-b enables EFS_RPC_PROF. Results are attribution-only, not normal acceptance.
+
+Full coverage: 215 PASS, 6 FAIL, 2 SKIP / 223. Failures: readdir listing, deep nesting, many files, crazy directory names, concurrent creates, and monotonic mtime. The private original 300-file/75-second many case completed with 0 PASS, 1 FAIL / 1 (75-second timeout); outer 90-second timeout did not fire, suite exit 1. This independently repeats the case failure in the profiled fixture; it is not an exact-seed workload retry.
+
+Native markers observed 250 successful opens totaling 34.713882129 s, 250 writes totaling 0.001394511 s, and 250 context exits totaling 36.163061722 s. Created-250 occurred at 70.910 s; no listing/unlink marker was observed. Nonblocking markers can be lost.
+
+Window 123833701–123904610 monotonic milliseconds contains 165 completed CLOSE-PROF samples at least 100 ms: zero errors/invalid lines, total 30.191 s, PUT 17.303 s, REPORT 12.888 s, buffer and append-lock waits zero. Max close 362 ms, PUT 259 ms, REPORT 196 ms. Eleven samples were outside the window. These are selected shared-client samples, not a complete or case-exclusive close denominator. They support prioritizing PUT/REPORT and open costs without proving a product cause or fix.
+
+Compact source receipts are `close-window.json`, `native-prepared.json`, and `native-closure.json` in `/Users/mike/Documents/Codex/efs-soak-continuous-diagnostic-many-close-20261120-01`. The private service is inactive with MainPID 0; process absence was verified before removing observer copies and private logs. The main guarded deleting/reusing fixture continues. Existing dedicated many-file fix chat received the evidence; no duplicate chat or campaign was created.
