@@ -1509,9 +1509,94 @@ static int run_unmatched(void)
     return bad;
 }
 
+/* K150 characterisation (current behaviour, not a fix): a session's receipt
+ * windows (OPID, WAIT, LEASE_EDGE) are one row per touched inode shard each.
+ * Acknowledging every op-id never removes a row; only the revoke fence does
+ * (clean unmount runs it: efs_client_session_end -> efs_session_revoke). */
+struct win_count {unsigned rows[3],bytes[3];};
+static int count_windows(void *ctx,const uint8_t *key,uint32_t klen,const uint8_t *val,uint32_t vlen)
+{
+    struct win_count *c=ctx;(void)val;
+    int i=key[2]==EFS_KV_KIND_OPID?0:key[2]==EFS_KV_KIND_WAIT_WINDOW?1:key[2]==EFS_KV_KIND_LEASE_EDGE?2:-1;
+    if(i>=0&&klen>=3+EFS_OPID_UUID_LEN){c->rows[i]++;c->bytes[i]+=vlen;}
+    return 0;
+}
+static struct win_count windows_of(struct efs_kv *kv)
+{
+    struct win_count c={{0},{0}};uint8_t none=0;
+    CHECK(efs_kv_scan_prefix(kv,&none,0,count_windows,&c)==EFS_OK,"window scan");
+    return c;
+}
+static void put_receipt(struct efs_kv *kv,uint32_t shard,const uint8_t *uuid,int wait,uint64_t seq,uint64_t ack)
+{
+    uint8_t key[EFS_KV_KEY_MAX],cur[EFS_OPID_VAL_MAX],out[EFS_OPID_VAL_MAX];uint32_t kl=0,cn=sizeof(cur),on=sizeof(out);
+    struct efs_opid_req q={0};struct efs_opid_reply rep={.seq=seq,.rc=EFS_OK};
+    memcpy(q.id.client_uuid,uuid,EFS_OPID_UUID_LEN);q.id.session_epoch=1;q.id.seq=seq;q.ack=ack;
+    int rc=wait?efs_kv_key_wait_window(shard,uuid,1,key,&kl):efs_kv_key_opid(shard,uuid,1,key,&kl);
+    if(!rc){rc=efs_kv_get(kv,key,kl,cur,&cn);if(rc==EFS_ERR_NOT_FOUND){cn=0;rc=EFS_OK;}}
+    if(!rc)rc=efs_opid_fold(cn?cur:NULL,cn,uuid,1,&q,&rep,out,&on);
+    if(!rc)rc=efs_kv_put(kv,key,kl,out,on);
+    CHECK(rc==EFS_OK,"K150 receipt fold");
+}
+static void test_k150_window_growth(void)
+{
+    enum {N=8,FIRST=100,LOCKONLY=200};
+    struct efs_kv *kv=efs_kv_mem_create();uint8_t u[EFS_OPID_UUID_LEN],dead[EFS_OPID_UUID_LEN];
+    struct win_count c;efs_ino_t ino=0;
+    uuid_of(u,150);uuid_of(dead,151);CHECK(kv!=NULL,"kv");if(!kv)return;
+    CHECK(!efs_session_create(kv,u,1)&&!efs_session_create(kv,dead,1),"sessions");
+    CHECK(efs_meta_apply_init(kv,T0)==EFS_OK,"init");
+    CHECK(efs_meta_apply_create_file(kv,&g_at,EFS_ROOT_INO,S_IFREG|0600,"k150",&ino)==EFS_OK,"file");
+    uint32_t ish=efs_kv_inode_shard(ino);
+    for(uint32_t i=0;i<N;i++){
+        CHECK(!efs_session_register_establish(kv,u,1,FIRST+i),"establish");
+        CHECK(!efs_session_register_establish(kv,dead,1,FIRST+i),"establish dead");
+        put_receipt(kv,FIRST+i,u,0,1+i,0);put_receipt(kv,FIRST+i,dead,0,1+i,0);
+        put_receipt(kv,FIRST+i,u,1,1+i,0);
+        c=windows_of(kv);
+        CHECK(c.rows[0]==2*(i+1)&&c.rows[1]==i+1,"rows grow with every touched shard");
+    }
+    /* a shard where the session only locked: WAIT window only */
+    CHECK(!efs_session_register_establish(kv,u,1,LOCKONLY),"lock-only establish");
+    put_receipt(kv,LOCKONLY,u,1,20,0);
+    CHECK(!efs_session_register_establish(kv,u,1,ish),"edge shard establish");
+    struct efs_opid_req q={0};memcpy(q.id.client_uuid,u,16);q.id.session_epoch=1;q.id.seq=50;
+    CHECK(efs_lease_guarded_edge(kv,ino,1,&q,EFS_LEASE_EDGE_CLOSE,0)==EFS_OK,"edge window");
+    c=windows_of(kv);
+    CHECK(c.rows[0]==2*N&&c.rows[1]==N+1&&c.rows[2]==1,"one row per kind per shard: OPID,WAIT,EDGE");
+    CHECK(c.bytes[2]==13+60,"one-entry edge window is 73 bytes");
+    CHECK(c.bytes[0]==2*N*(41+28)&&c.bytes[1]==(N+1)*(41+28),"one-entry window is 69 bytes");
+    /* acknowledging every op-id never shrinks the row count */
+    for(uint32_t i=0;i<N;i++){put_receipt(kv,FIRST+i,u,0,1000+i,999);put_receipt(kv,FIRST+i,u,1,1000+i,999);}
+    struct win_count d=windows_of(kv);
+    CHECK(d.rows[0]==c.rows[0]&&d.rows[1]==c.rows[1],"K150: acked windows are not collected");
+    /* hard per-shard bound: a window holds at most 16 receipts (489 bytes) */
+    for(uint64_t s=1001;s<1030;s++){
+        uint8_t key[EFS_KV_KEY_MAX],cur[EFS_OPID_VAL_MAX],out[EFS_OPID_VAL_MAX];uint32_t kl=0,cn=sizeof(cur),on=sizeof(out);
+        struct efs_opid_req r={0};struct efs_opid_reply rep={.seq=s};
+        memcpy(r.id.client_uuid,u,16);r.id.session_epoch=1;r.id.seq=s;r.ack=999;
+        CHECK(!efs_kv_key_opid(FIRST,u,1,key,&kl)&&!efs_kv_get(kv,key,kl,cur,&cn),"cur");
+        int rc=efs_opid_fold(cur,cn,u,1,&r,&rep,out,&on);
+        if(rc==EFS_OK)CHECK(!efs_kv_put(kv,key,kl,out,on),"put");
+        else CHECK(rc==EFS_ERR_NOMEM&&on<=EFS_OPID_VAL_MAX,"full window refuses");
+    }
+    d=windows_of(kv);
+    CHECK(d.bytes[0]<=2*N*(uint32_t)EFS_OPID_VAL_MAX,"OPID bytes bounded");
+    /* clean unmount = revoke: BEGIN, FENCE_LOC + ACK every touched shard, FINISH */
+    CHECK(!efs_session_begin_fence(kv,u),"begin");
+    for(uint32_t i=0;i<N;i++)CHECK(!efs_session_fence_local(kv,FIRST+i,u,2)&&!efs_session_ack_fence(kv,u,FIRST+i),"fence shard");
+    CHECK(!efs_session_fence_local(kv,LOCKONLY,u,2)&&!efs_session_ack_fence(kv,u,LOCKONLY),"fence lock-only shard");
+    CHECK(!efs_session_fence_local(kv,ish,u,2)&&!efs_session_ack_fence(kv,u,ish),"fence edge shard");
+    CHECK(!efs_session_finish_fence_epoch(kv,u,2),"finish");
+    c=windows_of(kv);
+    CHECK(c.rows[0]==N&&c.rows[1]==0&&c.rows[2]==0,"fence removes every window of the fenced session, lock-only shards included");
+    efs_kv_mem_free(kv);
+}
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
+    RUN(test_k150_window_growth);
     RUN(test_epoch_bound_finish);
     RUN(test_legacy_sequenced_handoff);
     RUN(test_accept_refusals);
