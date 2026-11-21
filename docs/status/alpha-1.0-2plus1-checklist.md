@@ -238,7 +238,7 @@ Historical October 22 legend (retained):
 | K112 | One of three RDMA stop loops refused 20 of 20 clean stops (20 s budget) | clean stop on a healthy cluster / transaction retry | VERIFY | yes | [K112](k/K112.md) |
 | K113 | Snapshot rejoin never completes under sustained load (import restarts) | server / Raft snapshot rejoin under load | VERIFY | yes | [K113](k/K113.md) |
 | K114 | Reply waits outside the K106 (a) cut still last the 30 s timeout | availability with one member unresponsive | FIXED | yes | [K114](k/K114.md) |
-| K115 | TCP receive ignores its receive timeout under an RPC deadline | client / transport bounds | OPEN | no | [K115](k/K115.md) |
+| K115 | TCP receive ignores its receive timeout under an RPC deadline | client / transport bounds | FIXED | no | [K115](k/K115.md) |
 | K116 | After a restart older folded L0 values win over a newer flush | kv / LSM manifest order at load | FIXED | no | [K116](k/K116.md) |
 | K117 | Recovery ledger sweep removed the temp file of a seal in progress | server / recovery sweep (K36) | FIXED | no | [K117](k/K117.md) |
 | K118 | Local fragment rebuild skipped the degraded-mark check and retire mark | server / rebuild onto the rebuilding node (rest of K61) | VERIFY | no | [K118](k/K118.md) |
@@ -276,7 +276,7 @@ Historical October 22 legend (retained):
 | K150 | Receipt windows on inode shards are never collected | server, metadata / per-session receipt state growth (K114) | OPEN | no | [K150](k/K150.md) |
 | K151 | The packer runs about 50 s behind on files it may already pack | server, packing throughput under a small-file create load (D4) | OPEN | no | [K151](k/K151.md) |
 
-Current counts: 68 FIXED / 21 VERIFIED / 40 VERIFY / 4 CLOSED / 4 DECIDED / 14 OPEN (151 rows).
+Current counts: 69 FIXED / 21 VERIFIED / 40 VERIFY / 4 CLOSED / 4 DECIDED / 13 OPEN (151 rows).
 <!-- K-REGISTER:END -->
 
 
