@@ -234,7 +234,7 @@ Historical October 22 legend (retained):
 | K108 | Snapshot import holds the whole key diff in memory (13.41 GiB peak) | server / resource bound | VERIFY | yes | [K108](k/K108.md) |
 | K109 | A stalled member's storage-fence error fails every clean unmount | server, client / clean stop with one member slow | VERIFY | yes | [K109](k/K109.md) |
 | K110 | fsync returns EIO after sequential SIGKILLs of members | durability proof / fsync availability across member restarts | FIXED | yes | [K110](k/K110.md) |
-| K111 | fsync stays EIO for good after a second kill inside a barrier window | durability proof / fsync availability across member restarts | OPEN | yes | [K111](k/K111.md) |
+| K111 | fsync stays EIO for good after a second kill inside a barrier window | durability proof / fsync availability across member restarts | VERIFY | yes | [K111](k/K111.md) |
 | K112 | One of three RDMA stop loops refused 20 of 20 clean stops (20 s budget) | clean stop on a healthy cluster / transaction retry | VERIFY | yes | [K112](k/K112.md) |
 | K113 | Snapshot rejoin never completes under sustained load (import restarts) | server / Raft snapshot rejoin under load | VERIFY | yes | [K113](k/K113.md) |
 | K114 | Reply waits outside the K106 (a) cut still last the 30 s timeout | availability with one member unresponsive | FIXED | yes | [K114](k/K114.md) |
@@ -275,9 +275,10 @@ Historical October 22 legend (retained):
 | K149 | A rename reads the victim's inode row before its group's ReadIndex | server, metadata / late execution guard (K121, K126) | OPEN | yes | [K149](k/K149.md) |
 | K150 | Receipt windows on inode shards are never collected | server, metadata / per-session receipt state growth (K114) | OPEN | no | [K150](k/K150.md) |
 | K151 | The packer runs about 50 s behind on files it may already pack | server, packing throughput under a small-file create load (D4) | OPEN | no | [K151](k/K151.md) |
-| K152 | fsync returns EIO when two forwarded batches of one REPORT are answered STALE after applying | client, metadata / REPORT retry loop under lost replies (K122 family) | OPEN | yes | [K152](k/K152.md) |
+| K152 | fsync returns EIO when two forwarded batches of one REPORT are answered STALE after applying | client, metadata / REPORT retry loop under lost replies (K122 family) | FIXED | no | [K152](k/K152.md) |
+| K153 | A write under capacity pressure polls with 100 ms sleeps for up to 30 s | client, write admission under pressure (rule: no sleep-poll loops) | OPEN | no | [K153](k/K153.md) |
 
-Current counts: 70 FIXED / 21 VERIFIED / 42 VERIFY / 4 CLOSED / 4 DECIDED / 11 OPEN (152 rows).
+Current counts: 71 FIXED / 21 VERIFIED / 43 VERIFY / 4 CLOSED / 4 DECIDED / 10 OPEN (153 rows).
 <!-- K-REGISTER:END -->
 
 
