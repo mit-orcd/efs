@@ -57,11 +57,12 @@ def writer(index, path, q):
 
 
 def refsync2(path, out):
-    # a second writer's REPORT on the same file: BUSY while the parked retirement holds its intents
+    # a positional write past the last record (no append reservation of its own) and an fsync: its REPORT carries
+    # chunk records, so it reaches the barrier retirement and meets the parked coordinator's intents (BUSY)
     b = time.monotonic()
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND)
-        os.write(fd, body(WRITERS + 1, 0))
+        fd = os.open(path, os.O_WRONLY)
+        os.pwrite(fd, body(WRITERS + 1, 0), (WRITERS * PER + 1) * REC)
         os.fsync(fd)
         os.close(fd)
     except OSError as e:
