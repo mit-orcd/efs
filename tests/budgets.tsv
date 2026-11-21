@@ -681,6 +681,7 @@ python3 tests/test_namespace_receipt_pending.py	30	1	fast suite, 30 s ceiling	te
 python3 tests/test_query_loaded_oracle.py	30	1	fast suite, 30 s ceiling	test	harness	Execute the actual loaded-query convergence loop against staggered snapshots
 python3 tests/test_valgrind_verdict.py	30	1	fast suite, 30 s ceiling	test	harness	Exercise actual memcheck gates: missing/truncated/error reports cannot pass
 python3 tests/test_txn_parts_bounds.py	30	1	fast suite, 30 s ceiling	test	meta/txn	Exercise production participant encoding at exact capacity and malformed counts
+python3 tests/test_txn_stack_frames.py	30	1	fast suite, 30 s ceiling	test	meta/txn	No txn.c function may use more than 32 KB of stack; the on-stack resolve accumulator mutant is refused
 python3 tests/test_prepare_bounds.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.txn	Exercise the production PREPARE encoders with maximum participants/key/payload
 python3 tests/test_raft_tail.py	30	1	fast suite, 30 s ceiling	test	harness	Verify attribution filters uncommitted entries and obsolete truncated tails
 python3 tests/test_query_policy_forward.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.query	Actual post-leadership-check forwarding tail must not mix policy/log indices
