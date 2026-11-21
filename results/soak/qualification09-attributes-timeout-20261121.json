@@ -1,0 +1,35 @@
+{
+  "run": "efs-soak-continuous-qual-live-20261121-09",
+  "source": "48300a2bca69ac3b18d40f0d149555e533787dc8",
+  "observed_at": "2026-11-21T12:25:09.077856+00:00",
+  "host": "efs1",
+  "issues": {
+    "404ea76ce60bf363": {
+      "count": 1,
+      "example": {
+        "error": "timeout",
+        "ok": false
+      },
+      "first": 1795263351.5817115,
+      "last": 1795263351.5817115,
+      "profile": "attributes",
+      "repeated_same_slot": 0,
+      "seed": 28406,
+      "slot": 51
+    }
+  },
+  "stats": {
+    "cleaned_transactions": 28911,
+    "exact_retry_attempts": 1,
+    "fail": 1,
+    "pass": 28911,
+    "transactions": 28912,
+    "written_bytes": 7578845184
+  },
+  "assessment": "Single 45-second attributes timeout, seed 28406 slot 51. One completed exact retry passed: exact_retry_attempts increments only on completion and cumulative fail remains one. Concurrent retry evidence, not isolated reproduction. Root cause open; not fixed.",
+  "code_evidence": [
+    "scripts/soak/workload.py:141",
+    "scripts/soak/workload.py:147",
+    "scripts/soak/retry_tracker.py:10"
+  ]
+}
