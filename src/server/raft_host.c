@@ -18814,7 +18814,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
     if ((symlink && (!target || !target_len || target_len>EFS_META_SYMLINK_MAX ||
          memchr(target,0,target_len) || mode!=(S_IFLNK|0777) || owner ||
          flags!=EFS_CREATE_F_SYMLINK || !q || !efs_opid_req_valid(q) || q->ack>=q->id.seq)) ||
-        (!symlink && (target || target_len))) {
+        (!symlink && (target || target_len || S_ISLNK(mode)))) {
         out->status=EFS_INODE_RPC_INVAL;return;
     }
     if ((flags & ~(EFS_CREATE_F_HOLD|EFS_CREATE_F_PENDING|EFS_CREATE_F_SYMLINK)) ||
@@ -25288,11 +25288,11 @@ static int host_resolve_caught_up(struct efs_raft_host *h, efs_ino_t ino,
     }
 }
 
-/* Files and symlinks carry a chunk map; FUSE stores a symlink target as
- * ordinary published bytes. Directories do not. */
+/* Only regular files carry a chunk map. A symlink target is an immutable row
+ * written with CREATE, so a symlink or directory never takes chunks. */
 static int host_holds_chunks(uint32_t mode)
 {
-    return S_ISREG(mode) || S_ISLNK(mode);
+    return S_ISREG(mode);
 }
 
 /* One chunk CAS + lane MAX. First-use of a lane whose

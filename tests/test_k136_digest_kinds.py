@@ -13,7 +13,9 @@ import csrc
 
 root = Path(__file__).resolve().parents[1]
 src = csrc.module('raft_host')
-kinds = sorted({int(n) for n in re.findall(r'^#define EFS_KV_KIND_\w+\s+(\d+)', (root / 'include/efs/kv_key.h').read_text(), re.M)})
+all_kinds = [int(n) for n in re.findall(r'^#define EFS_KV_KIND_(?!RESERVED)\w+\s+(\d+)', (root / 'include/efs/kv_key.h').read_text(), re.M)]
+assert len(all_kinds) == len(set(all_kinds)), 'two EFS_KV_KIND_* share a number: %s' % sorted(k for k in set(all_kinds) if all_kinds.count(k) > 1)
+kinds = sorted(set(all_kinds))
 assert len(kinds) >= 50, kinds
 a = src.index('struct kvd_scan {')
 b = src.index('void server_raft_host_kv_digest(')

@@ -297,9 +297,9 @@ int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
             return rc;
         if (p->inode_gen && p->inode_gen != row.generation)
             return EFS_ERR_STALE;
-        /* FUSE stores a symlink target as ordinary published bytes.
-         * Directories have no chunk map. */
-        if (!S_ISREG(row.mode) && !S_ISLNK(row.mode))
+        /* A symlink target lives in its immutable row, never in a chunk map;
+         * only regular files take publications. */
+        if (!S_ISREG(row.mode))
             return EFS_ERR_INVAL;
         if ((p->durable_result && p->content_epoch != row.content_epoch) ||
             p->content_epoch < row.content_epoch)
