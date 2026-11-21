@@ -1155,6 +1155,7 @@
     "tests/test_append_host_authority.py": 2,
     "tests/test_append_idle_publish.py": 2,
     "tests/test_append_interleave.c": 24,
+    "tests/test_append_lock_attribution.py": 2,
     "tests/test_append_oracle.py": 2,
     "tests/test_append_owner_guard.py": 1,
     "tests/test_append_prepare_batch.py": 2,
@@ -1829,7 +1830,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "f1379f7605cbfc306337bdb43215b0981dc599476f2a780eaa13720442b434f0",
+    "Makefile": "c6cde65ea04bfc952c4f8d12320f86e42cbf67fb9809636de6c1f7f6a145a3fe",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -2706,7 +2707,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "fc378dc8dc02d6b01dc12c70072a0f840ccc0e5bc86a5e332a91a6a30c405088",
+    "tests/budgets.tsv": "18d8d2dca07c3c70cfabf6326e7de6f1637cf247f99cd18977aa710a7341dffb",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -3045,6 +3046,7 @@
     "tests/test_append_host_authority.py": "7573057812a55bc034beafa2c608839661a060349638a022c776ca63fdcbb9b2",
     "tests/test_append_idle_publish.py": "b689f3f310105006673198070dd968a94ed08a7ea832cddbe1083d90e77d4791",
     "tests/test_append_interleave.c": "56f6fec0bafc1e9baff9c666c1f48b77653cd73df288337c360111f85f2c418d",
+    "tests/test_append_lock_attribution.py": "61b575485ecf9a121080b18dff16929fa81fb49140828984ea0b035cc96447ad",
     "tests/test_append_oracle.py": "fe05c29a96a10599b6d1747194cfb492fa602f8c1634afec905b9333b7a753b7",
     "tests/test_append_owner_guard.py": "a8ef5a040f1e9de7a70e35620c0bbef37c5cf006f0fda14f3e8778e77307a8c5",
     "tests/test_append_prepare_batch.py": "a5ccfde9b21c5a922df8d9d83b656a9e1d7ea6fcf9e8e10576721cf5efd982ba",
@@ -3723,5 +3725,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "91a3a4ba0a042c4a430d3d4170a8b1bc8fbf3096"
+  "source_commit": "9c0bbcc9a42b8b887e0722ce034decf13943f16b"
 }
