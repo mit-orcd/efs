@@ -144,3 +144,18 @@ its failures are not results of this candidate. Loaded acceptance remains OPEN.
 The owned build is temporarily retained for this pending deployment. Compact
 binary and preparation receipts reside at
 `/Users/mike/Documents/Codex/efs-soak-continuous-qual-live-20261120-05`.
+
+
+## Normal08 new fsync refusal
+
+On52c5c54a6d3d9b84e8f4557a9b8bc8eb1b80c87e, snapshot901s has1352PASS1FAIL/1353
+transactions, one exact retry attempted and passed. Failure is unlink_open
+seed431/slot82 final fsync after writing4 bytes through an unlinked descriptor;
+initial262144 bytes succeeded. Compact event time1795224512.6010156 matches
+client-a01:28:32.599Z flush-prepare-fail inode41755, stageappend-lock rc=-13,
+followed by fsync resource busy mapped to EIO. No concurrent build; guards healthy.
+This identifies the failing preparation stage, not the lock owner or root cause.
+It does not independently reproduce the failure or disprove the earlier scoped
+buffer-pressure repair. Existing pressure chat resumed investigation. Compact
+receipt: normal08 local unlink-fsync-failure.json. Active workload continues.
+Full coverage215PASS5FAIL3SKIP/223; the five recurring timeout cases remain open.
