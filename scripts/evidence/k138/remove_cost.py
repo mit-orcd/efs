@@ -4,7 +4,7 @@
 Run from the root of an already built tree (`make all efsd tests/faults/efsd`):
     python3 scripts/evidence/k138/remove_cost.py [files]
 Three private TCP members, one FUSE mount. A directory is spread (EFS_FAULT_DIR_SPREAD_MIN=4) to
-HASHED (the script waits until both groups hold DSEQ rows), `files` one-byte files are created with a
+HASHED (16 mixed-lane seed files; the script waits until both groups gain DSEQ rows), `files` one-byte files are created with a
 nonzero even name lane (a dentry shard other than the parent's, in the parent's group: the gate pays
 the second window probe), then each is unlinked and timed with perf_counter. Prints one line with the
 files whose inode is in the parent's group (the single-entry path) and the others, p50/p90 in
@@ -41,13 +41,15 @@ try:
     d = m.path / 'd'
     d.mkdir()
     before = rows(c)
-    names = [n for n in (f'f{j}' for j in range(20 * N)) if lane(n) and not lane(n) % 2][:N]
-    for n in names:
-        (d / n).write_bytes(b'x')
+    for j in range(16):                    # mixed lanes: the split puts DSEQ rows in both groups
+        (d / f'seed{j}').write_bytes(b'y')
     t0 = time.monotonic()
     while not all(a > b for a, b in zip(rows(c), before)):
         c.check_alive()
         assert time.monotonic() - t0 < 30, 'directory did not split'
+    names = [n for n in (f'f{j}' for j in range(20 * N)) if lane(n) and not lane(n) % 2][:N]
+    for n in names:
+        (d / n).write_bytes(b'x')
     pg = d.stat().st_ino % 2
     same, other = [], []
     for n in names:
