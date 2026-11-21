@@ -267,9 +267,9 @@ Historical October 22 legend (retained):
 | K141 | TSan lane cannot build test_apply_ring on amd: metrics.c unused result | tests, sanitizer lane build / compiler warning | CLOSED | no | [K141](k/K141.md) |
 | K142 | Appenders waiting on a shared file are served in no order | client and server, append fairness / shared-file appends | FIXED | no | [K142](k/K142.md) |
 | K143 | Ordered appends hand a shared file over after one or two records | client, append throughput / shared-file appends under the K142 queue | FIXED | no | [K143](k/K143.md) |
-| K144 | A returning member served wrong bytes for an acknowledged file shortly after restart | server, member catch-up / read readiness after restart (E3) | OPEN | yes | [K144](k/K144.md) |
+| K144 | A returning member served wrong bytes for an acknowledged file shortly after restart | server, member catch-up / read readiness after restart (E3) | VERIFY | yes | [K144](k/K144.md) |
 | K145 | qualify.py loopback stop gates refuse the stop when the caller's TMPDIR differs | harness, `scripts/qualify.py` loopback gates / client stop control socket | FIXED | yes | [K145](k/K145.md) |
-| K146 | The K5 fence gate's POSIX step fails flock_unlock_on_close with EAGAIN | client, flock release on close / the K5 session fence gate | OPEN | yes | [K146](k/K146.md) |
+| K146 | The K5 fence gate's POSIX step fails flock_unlock_on_close with EAGAIN | client, flock release on close / the K5 session fence gate | VERIFY | yes | [K146](k/K146.md) |
 | K147 | The D4 gate gets ENOSPC on five loopback members far below quota | server, space admission under create load / the D4 progress gate | FIXED | yes | [K147](k/K147.md) |
 | K148 | A REPORT retried after its coordinator was SIGKILLed answers BUSY for 7 s | server, metadata / transaction recovery after a coordinator kill | FIXED | yes | [K148](k/K148.md) |
 | K149 | A rename reads the victim's inode row before its group's ReadIndex | server, metadata / late execution guard (K121, K126) | OPEN | yes | [K149](k/K149.md) |
@@ -277,7 +277,7 @@ Historical October 22 legend (retained):
 | K151 | The packer runs about 50 s behind on files it may already pack | server, packing throughput under a small-file create load (D4) | OPEN | no | [K151](k/K151.md) |
 | K152 | fsync returns EIO when two forwarded batches of one REPORT are answered STALE after applying | client, metadata / REPORT retry loop under lost replies (K122 family) | OPEN | yes | [K152](k/K152.md) |
 
-Current counts: 70 FIXED / 21 VERIFIED / 40 VERIFY / 4 CLOSED / 4 DECIDED / 13 OPEN (152 rows).
+Current counts: 70 FIXED / 21 VERIFIED / 42 VERIFY / 4 CLOSED / 4 DECIDED / 11 OPEN (152 rows).
 <!-- K-REGISTER:END -->
 
 

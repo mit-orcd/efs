@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K144 and K146 to VERIFY](ledger/20261121-003-k144-k146-verify.md): **user's decision, Nov 21**
 - [Wave 109 merge](ledger/20261121-002-wave-109.md): **merged into devel Nov 21 (gate `635356885`)**
 - [Wave 108 merge](ledger/20261121-001-wave-108.md): **merged into devel Nov 21 (gate `93506dae2`)**
 - [Wave 107 merge](ledger/20261120-002-wave-107.md): **merged into devel Nov 21 (gate `55df2f632`)**
