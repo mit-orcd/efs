@@ -631,6 +631,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_soak_monitor_shutdown.py
 	python3 tests/test_soak_continuous_coverage.py
 	python3 tests/test_soak_deep_phase_only.py
+	python3 tests/test_soak_put_attribution.py
+	python3 tests/test_put_phase.py
 	python3 tests/test_soak_snapshot_ring.py
 	python3 tests/test_soak_service.py
 	python3 tests/test_soak_retry_tracker.py

@@ -102,6 +102,12 @@ def run_suite(cmd, timeout=1200, *, env=None):
 def step(root, manifest, now, runner=run_suite):
     """At most one due suite. Caller holds the lifetime exclusive file lock."""
     diagnostic = manifest.get('diagnostic')
+    put_attribution = isinstance(diagnostic, dict) and diagnostic.get('mode') == 'put-attribution'
+    if 'instrumentation_build' in manifest and not put_attribution:
+        raise ValueError('instrumentation build requires PUT attribution coverage mode')
+    if put_attribution:
+        from put_attribution import validate_manifest
+        validate_manifest(manifest)
     phase_only = isinstance(diagnostic, dict) and diagnostic.get('mode') == 'deep-phase-only'
     if phase_only:
         from deep_phase_only import metadata
@@ -123,7 +129,7 @@ def step(root, manifest, now, runner=run_suite):
         save(state_path, state)
     if state['state'].startswith('HALTED'):
         return state
-    if phase_only and state['rounds'] >= 1:
+    if (phase_only or put_attribution) and state['rounds'] >= 1:
         state['state'] = 'DRAINED'
         save(state_path, state)
         return state
@@ -154,10 +160,24 @@ def step(root, manifest, now, runner=run_suite):
         state['state'] = 'RUNNING'
         save(state_path, state)  # crash before receipt must never be called PASS
         cmd = [sys.executable, str(root / 'posix/posix_suite.py'),
-               str(root / 'mount-a'), '--suite', 'all', '--jobs', '1',
+               str(root / ('mount-b' if put_attribution else 'mount-a')), '--suite', 'all', '--jobs', '1',
                '--results', str(output)]
         try:
-            if phase_only:
+            if put_attribution:
+                from put_attribution import Collector
+                collector = Collector(root, manifest)
+                try:
+                    if not collector.boundary('before-round'):
+                        raise ValueError('PUT attribution provenance unavailable before round')
+                    receipt['put_attribution'] = collector.result()
+                    save(slot, receipt)  # retain before boundary even if controller is killed
+                    try:
+                        rc = runner(cmd, timeout=1200)
+                    finally:
+                        collector.boundary('after-round')
+                finally:
+                    receipt['put_attribution'] = collector.result()
+            elif phase_only:
                 from deep_phase_only import Collector
                 collector = Collector()
                 try:

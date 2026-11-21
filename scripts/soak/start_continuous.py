@@ -39,6 +39,8 @@ def command(m, host, name):
         raise ValueError('unknown service')
     diagnostic = m.get('diagnostic')
     profile = ['--setenv=EFS_RPC_PROF=1'] if diagnostic and diagnostic['mode'] == 'many-close' and host == 'efs1' and name == 'client-b' else []
+    if diagnostic and diagnostic['mode'] == 'put-attribution' and host == 'efs1' and name == 'client-b':
+        profile = ['--setenv=EFS_PUT_PHASE_PATH='+r+'/put-phase.map']
     return ['sudo','-n','systemd-run','--unit='+m['units'][host][name],
             '--uid=efs','--gid=efs','-p','MemoryMax='+memory,'-p','Restart=no',
             '-p','StandardOutput=null','-p','StandardError=null','--setenv=EFS_TRANSPORT=tcp']+profile+[

@@ -106,6 +106,8 @@ def prune(root, source, names, receipt, verify):
         save_receipt(saved, receipt)
     targets = [root/n for n in RAW_DIRS]
     targets += [root/(n+s) for n in names for s in ('.log','.previous.log')]
+    if isinstance(manifest.get('diagnostic'), dict) and manifest['diagnostic'].get('mode') == 'put-attribution':
+        targets.append(root/'put-phase.map')
     # Refuse unexpected symlinks before deleting any allowlisted target.
     if any(p.is_symlink() for p in targets):
         raise ValueError('raw target is a symlink')

@@ -138,3 +138,96 @@ failure preserving the operation transcript. These are local models; they do
 not establish live performance or normal release acceptance. ON-mode overhead
 can alter scheduling or which real-time deadline is reached; modeled equivalence
 does not promise identical wall-clock outcomes under instrumentation.
+
+## Future one-round lifecycle (`put-attribution`)
+
+This opt-in lifecycle is implemented for coordinator review; it does not authorize
+building or running it. It uses a fresh `mac-continuous-diagnostic-*` identity.
+`prepare_continuous.py --diagnostic put-attribution` alone accepts the explicit
+instrumentation-ON build receipt below. Normal, many-close and deep-phase-only
+modes retain their normal-binary gate and reject this build. There is no generic
+`allow-diagnostic-binary` switch. The source/hash refers to the ON product, never
+to the current normal acceptance binary.
+
+On a separately authorized Linux build host, use a new source/object directory
+from the exact committed revision (not a normal build tree), the project's
+usual installed prerequisites, and these commands from that directory:
+
+```sh
+make EFS_PUT_PHASE_DIAGNOSTICS=1
+cc -O2 -std=gnu11 -Isrc/client scripts/soak/put_phase_read.c -o put-phase-read
+nm --defined-only efs-fuse | rg 'efs_put_phase_(init|begin|end)$'
+sha256sum efsd efs-fuse efs-mgmt put-phase-read
+cc --version
+```
+
+Require all three observer symbols, successful build exit and a clean exact
+source checkout. Record the exact source, all hashes, compiler version and build
+command. The local controller's `build.json` must use this schema (replace all
+placeholders with measured values; the reader must come from the product source):
+
+```json
+{
+  "source": "<40 lowercase hex source commit>",
+  "probe": null,
+  "fault_scope": "none; instrumentation-only",
+  "build_variant": "put-phase-instrumentation-on",
+  "compile_definitions": {"EFS_PUT_PHASE_DIAGNOSTICS": 1},
+  "build_command": ["make", "EFS_PUT_PHASE_DIAGNOSTICS=1"],
+  "hashes": {"efsd": "<sha256>", "efs-fuse": "<sha256>", "efs-mgmt": "<sha256>"},
+  "reader": {
+    "source": "<same 40 hex product source>",
+    "sha256": "<put-phase-read sha256>",
+    "compiler": "<cc version, at most 1024 characters>",
+    "command": ["cc", "-O2", "-std=gnu11", "-Isrc/client", "scripts/soak/put_phase_read.c", "-o", "put-phase-read"]
+  }
+}
+```
+
+After authorization, prepare with `python3 scripts/soak/prepare_continuous.py
+LOCAL mac-continuous-diagnostic-NAME /data1/efs/evidence/BUILD_DIRECTORY
+--diagnostic put-attribution` and optionally an exact `--harness-source COMMIT`.
+All product executables and the native reader must exist in BUILD_DIRECTORY.
+Preparation hashes every staged harness and reader byte, starts no services and
+leaves leases denied. Start with the existing `start_continuous.py LOCAL` only
+when separately authorized. The client and coverage services retain `MemoryMax=250M`;
+node limits, quota, leases, background workload and shutdown protocol are unchanged.
+
+Only efs1/client-b receives `EFS_PUT_PHASE_PATH=ROOT/put-phase.map`. The full ordered
+POSIX suite uses mount-b for this mode (normal coverage uses mount-a), with
+`--suite all --jobs 1`, original case deadlines including many-files75s, and the
+original1200s outer ceiling. Exactly one full coverage round is allowed; no
+case filter, repeated round, retry campaign or budget widening is introduced.
+Background activity remains enabled. After that round, coverage drains; the
+coordinator still initiates ordinary workload/fixture shutdown.
+
+Before and after the round, the efs1 collector verifies the native reader ELF
+hash, mapping owner/mode/size, producer PID, PID start ticks, exact command and
+mount, client-b cgroup, observer environment and running `/proc/PID/exe` path
+and SHA256. It checks identity again after reading and pins mapping device/inode
+and producer start timestamp across boundaries. A missing/wrong pre-round proof
+halts coverage before the suite. A missing post-round capture is retained as
+unavailable, never a zero-time result; suite verdicts are retained independently.
+The pre-round snapshot is saved before launching the suite. On hard termination,
+that receipt may have only one boundary; the RUNNING state is interrupted, never
+restarted or inferred complete.
+
+Each snapshot retains entered/completed/in-flight, completeness flags and scan
+windows. Two snapshots and bounded provenance together are capped at64KiB.
+They include the whole process lifetime and concurrent background work, not
+case-exclusive samples. No aggregate subtraction or nested phase sum is emitted.
+Reader identity is a checked ELF hash tied to a declared source/build receipt;
+it is not reproducible-build proof. This lifecycle adds no case event hooks,
+producer signaling, reset or mapping copy. Capacity/overflow and per-row coherence
+limitations above still apply; observer timing overhead can affect live deadlines.
+
+Close through `close_continuous.py LOCAL`. Only its explicit `--prune` path can
+remove `put-phase.map`, after fresh verification that owned units, processes and
+mounts have closed and compact receipts were saved. No reader ever truncates,
+chmods or unlinks the live map. A startup `.init.PID` orphan requires separate
+inspection after closure; this mode does not glob-delete it. Keep compact
+coverage/provenance receipts and prune raw files only through that existing path.
+
+Local regression: `python3 tests/test_soak_put_attribution.py`; also run prepare,
+start, coverage, deep-phase-only, fixture-archive and close lifecycle tests.
+These tests use local synthetic identities, not a Linux deployment or live ELF.
