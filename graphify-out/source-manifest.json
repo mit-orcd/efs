@@ -786,7 +786,7 @@
     "src/server/put_upload.c": 11,
     "src/server/query_export_lease.h": 2,
     "src/server/query_refresh.h": 11,
-    "src/server/raft_host.c": 684,
+    "src/server/raft_host.c": 687,
     "src/server/read_index_pair_remote.h": 4,
     "src/server/read_proof.c": 22,
     "src/server/read_proof.h": 0,
@@ -1355,6 +1355,7 @@
     "tests/test_k137_shared_append.py": 2,
     "tests/test_k137_status_map.py": 2,
     "tests/test_k142_ordered_wait.py": 4,
+    "tests/test_k148_dead_coordinator.py": 2,
     "tests/test_k22_leader_admission.py": 13,
     "tests/test_k22_snapshot_import.py": 17,
     "tests/test_k32_entry_count.py": 4,
@@ -1827,7 +1828,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "e2bc528af1872c2c24cae58a60e7d8c26574ddbf2ca49aaffce39e6271acbdd5",
+    "Makefile": "f592783c3bbd0586fd6c5896ed5d86a397176979169d04120628016f6f432ee1",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -2670,7 +2671,7 @@
     "src/server/put_upload.c": "52aba8996cd756ba2e091a7a375196e81b0510c472a1ff7442791ad05414307d",
     "src/server/query_export_lease.h": "c1bf2e3bd646f19595ea7519057e1e04fbc4a402aa30445efe43aad198edcac4",
     "src/server/query_refresh.h": "e9508ec752fc826ed93079d1b9a9b12589631fe6eee9e5a81eef922f65ceff16",
-    "src/server/raft_host.c": "7913b72009d9530076a4e576b0ac54bdb2605c755d55951869da7cd1c672fcea",
+    "src/server/raft_host.c": "02bd209585709981f863f4fe2f0114d7902917f889d52adeb4e1e5107f79cc99",
     "src/server/read_index_pair_remote.h": "411cd6d88abfc05300d05e4a3f66bf3b10939907f7ccad55d81a66be31daf5e5",
     "src/server/read_proof.c": "5adcb2c1793a8955301c6862bf87a338f47d78c70a416daa82db7a7848dbaefa",
     "src/server/read_proof.h": "7d73f559c2252c57a06aa32809ca9f0950560949e7c55932bf81596057273eff",
@@ -3243,6 +3244,7 @@
     "tests/test_k137_shared_append.py": "72dba647eeed89045dbf19874a593096a1c89063b679c361d629b704137d4777",
     "tests/test_k137_status_map.py": "ccfb1354a422c5b0235217c4e89866654aa175dbbc181367946e5f3edd3af450",
     "tests/test_k142_ordered_wait.py": "346813adece9da9dc5eaa754c0f94da69b4a45d345346bac1bdd241b4a278262",
+    "tests/test_k148_dead_coordinator.py": "0b0e7e6359f9ef30f2191f1b3b0f279a6f6b030495a38c4876cb520b430ca3d6",
     "tests/test_k22_leader_admission.py": "c162c0ec3f57b017888a96a719d7289c5dc957639fb311c02ed1da3e8883cd2e",
     "tests/test_k22_snapshot_import.py": "29e87cbfebf5cd3254cc22414175d0b4673cbed7f1bf1f93048b08834d4e44b3",
     "tests/test_k32_entry_count.py": "b1a1f71713ad5258568e35870f5c1872daa9eb201ad5400db47dabf620830ad4",
@@ -3714,10 +3716,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2487
+    "calls": 2489
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "da29520d7089e76fddcfb5eede347f341ca3fd0f"
+  "source_commit": "c99ba89c52ea4d8951b5e7b92d08ef62fb8da72f"
 }

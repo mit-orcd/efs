@@ -238,7 +238,7 @@ State: `host_command_capture` (thread-local pointer to the active `struct host_c
 
 Entry points: none public. In file: `host_txn_commit`, `host_txn_batch_submit`, `host_prep` (every multi-shard handler).
 
-Functions: `host_txn_coord` `host_txn_read_coord` `host_parts_add` `host_pver_guard_chain` `host_command_cohort_flush` `host_command_cohort_add` `host_command_cohort_begin` `host_command_cohort_end` `host_txn_fault_barrier` `host_decide_lost_fault` `host_txn_batch_init` `host_txn_batch_drop` `host_txn_batch_submit` `host_txn_batch_close` `host_txn_batch_add` `host_txn_batch_flush` `host_fault_dup_entry` `host_fault_hold_file` `host_txn_commit_ex` `host_txn_commit` `host_prep` `host_prep_async` `host_prep_raw_pack` `host_prep_raw` `host_prep_value` `host_alloc_capture` `host_prep_alloc_value` `host_mkdir_alloc_reserve` `host_prep_ino_delta` `host_prep_dseq_bump` `host_has_opid` `host_prep_opid` `host_prep_lane_stamp` `host_drop_parts` `host_resize_decide` `host_resize_resolve` `host_resize_resolve_at` `host_mtime_prepare` `host_mtime_decide` `host_mtime_resolve`
+Functions: `host_txn_coord` `host_txn_read_coord` `host_parts_add` `host_pver_guard_chain` `host_command_cohort_flush` `host_command_cohort_add` `host_command_cohort_begin` `host_command_cohort_end` `host_txn_fault_barrier` `host_decide_lost_fault` `host_retire_park` `host_txn_batch_init` `host_txn_batch_drop` `host_txn_batch_submit` `host_txn_batch_close` `host_txn_batch_add` `host_txn_batch_flush` `host_fault_dup_entry` `host_fault_hold_file` `host_txn_commit_ex` `host_txn_commit` `host_prep` `host_prep_async` `host_prep_raw_pack` `host_prep_raw` `host_prep_value` `host_alloc_capture` `host_prep_alloc_value` `host_mkdir_alloc_reserve` `host_prep_ino_delta` `host_prep_dseq_bump` `host_has_opid` `host_prep_opid` `host_prep_lane_stamp` `host_drop_parts` `host_resize_decide` `host_resize_resolve` `host_resize_resolve_at` `host_mtime_prepare` `host_mtime_decide` `host_mtime_resolve`
 
 Logs: `raft-host` lines from `host_decide_lost_fault`, `host_txn_commit`, `host_drop_parts`, `host_resize_decide`
 
@@ -252,7 +252,7 @@ State: the finisher ring under `h->fin_mu` with `fin_cv`; `h->rec_mark[]` under 
 
 Entry points: none public.
 
-Functions: `host_fin_add` `host_txn_retire` `host_fin_one` `host_fin_thread` `host_rec_mark` `host_rec_mark_all` `txid_ns` `host_leads` `host_txn_recover_one` `host_txn_decision_sweep` `host_txn_recover_pass` `host_recover_thread`
+Functions: `host_fin_add` `host_txn_retire` `host_fin_one` `host_fin_thread` `host_rec_mark` `host_rec_mark_all` `txid_ns` `host_leads` `host_txn_recover_one` `host_txn_decision_sweep` `host_txn_recover_pass` `host_peer_silent` `host_recover_dead_issuers` `host_recover_thread`
 
 Logs: `raft-host` lines from `host_fin_one`, `host_txn_recover_one`
 
