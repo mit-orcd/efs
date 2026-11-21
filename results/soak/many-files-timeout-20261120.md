@@ -853,3 +853,82 @@ capability gap remains pending that specific inspection. If once is absent or
 its coverage cannot be proven, keep the existing deep phase diagnostic and
 report the gap. Do not run another many case merely to collect the same coarse
 counters. No product edits, attachments, fixtures or deadline changes here.
+
+
+### Exact ELF capability gap confirmed; phase-only diagnostic next
+
+Coordinator's second read-only preflight of exact52c5c54a6 efs-fuse reports
+SHA256 `04ea130d7490e69d831982c8c97b82548ad2f4a4fbeae798d5112576b764c57e`.
+efs_client_stripe_note exists uniquely at0x46ec60, but
+put_fragments_parallel_once and all searched clones are absent, as was run.
+The numeric address is recorded only as preflight evidence, not a probe offset
+or authorization to attach. The required fragment boundary is unavailable in
+this unchanged ELF. Verdict: dynamic attribution capability BLOCKED; no tracer
+attachment, incomplete capture or additional many case should follow this plan.
+Timeout remains OPEN. Coordinator prioritizes its already-tested phase-only
+full-suite diagnostic with exact product/harness provenance and unchanged limits.
+No live actions or product changes performed by this child.
+
+Possible future instrumentation-only build, PROPOSED / NOTIMPLEMENTED / NOTRUN:
+
+Use source timing points, not noinline attributes, guessed assembly boundaries,
+or changed retry/scheduling behavior. A dedicated default-OFF diagnostic flag
+would gate monotonic clock reads and bounded aggregates. The normal product and
+its acceptance run remain separate from this diagnostic binary and build ID.
+Do not add the flag to the current fixture or implicitly authorize another build.
+
+Start with PUT only, where source-level boundaries can answer the missing split:
+
+1. In put_fragments_parallel_body, immediately bracket each
+   efs_client_put_admit call: admission attempts, return-code classes and elapsed.
+2. Immediately bracket each put_fragments_parallel_run call: complete fragment
+   phase including retries, pressure pauses, reprobes and degraded handling.
+3. In put_fragments_parallel_run, immediately bracket each
+   put_fragments_parallel_once call: individual attempt duration and outcome.
+   Separately bracket each explicit report_retry_pause call in that function.
+   These measurements are nested inside run and must not be added to its total.
+4. Immediately bracket efs_client_stripe_note in the body: post-fragment
+   bookkeeping/COMMIT time. Time the outer body once for reconciliation; report
+   the nonnegative residual as other body work, not network/storage latency.
+
+A fixed phase enum and fixed return classes (OK/BUSY/QUOTA/STALE/FENCED/other)
+feed count,total_ns,max_ns and fixed histogram bins. No dynamic labels, per-inode
+maps, names, payloads or per-call logs. Keep counters in a fixed-size structure;
+validate indexes, saturate counters with an explicit overflow flag, and cap
+output to64KiB per diagnostic invocation. Capture completed calls at every phase,
+not only >=100ms. Keep explicit entered/completed/in-flight counts so an expired
+case does not silently exclude its longest calls. Observer errors must never
+change the filesystem operation's rc, retry count or deadline. No lock or log I/O
+around the measured operation; update aggregate state only after timing ends.
+A short bounded publication mechanism for snapshots must be designed/reviewed
+before implementation; do not insert blocking stderr writes on every PUT.
+
+For any later open/REPORT extension, use similarly explicit boundaries around
+retained CREATE resume, created-file lease adoption and REPORT exchange/resolve,
+without treating nested phases as disjoint. Do not grow the initial PUT patch
+into a general profiler before the missing PUT split is answered.
+
+Meaningful implementation gates before deployment:
+
+- Execute production instrumented control flow with a deterministic fake clock
+  and controlled admission/attempt/pause/stripe-note helpers. Verify exact counts
+  and attribution for success, multiple attempts, re-placement, BUSY/QUOTA,
+  admission failure, stripe-note failure and early deadline exit.
+- Negative controls move retry-pause time into attempt time or omit stripe-note
+  accounting; expected phase totals must fail. A missing completion at cutoff
+  must report in-flight rather than a zero-time completed call.
+- Flag-OFF versus flag-ON runs of the same harness must produce identical ordered
+  helper invocations, arguments, retries, returned errors and inherited deadline.
+  OFF performs no observer clock/counter/output calls. This is control-flow
+  equivalence evidence, not a claim of zero runtime overhead when enabled.
+- Concurrent updates, fixed capacity, invalid phase, counter overflow, capped
+  output and observer failure tests must preserve operation results. Prove
+  snapshots cannot wait indefinitely or retain per-call data.
+- Build diagnostic and normal binaries separately, record source/build/harness
+  hashes and enabled flag. Run only a coordinator-authorized bounded diagnostic
+  on the instrumented build; any timing result remains attribution-ON. The
+  original normal300-file/75s acceptance remains owed regardless of that result.
+
+This proposal introduces no new code, test result, build request or campaign.
+The confirmed unchanged-binary capability gap is the current decision, and the
+phase-only full-suite diagnostic is the coordinator's selected next step.
