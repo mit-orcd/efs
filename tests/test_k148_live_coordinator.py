@@ -30,6 +30,7 @@ if not fuse_ok():
 WRITERS = 4
 PER = 8
 RETRIES = 4
+SPAN_S = 0.6   # > HOST_DEAD_AGE_NS (500 ms)
 t0 = time.time()
 work = Path(tempfile.mkdtemp(prefix='efs-k148l-', dir=os.environ.get('TMPDIR')))
 park = work / 'retire-park'
@@ -115,12 +116,29 @@ try:
     out2 = []
     wt2 = threading.Thread(target=refsync2, args=(str(mnt2.path / 'append.dat'), out2), daemon=True)
     wt2.start()
+    pat = re.compile(r'^(\S+) raft-host: report resolve ino=\d+ rc=-13 why=retire')
+
+    def stamps():
+        out = []
+        for i in (1, 2, 3):
+            for ln in c.log(i).splitlines():
+                m = pat.match(ln)
+                if m:
+                    out.append(time.mktime(time.strptime(m.group(1)[:19], '%Y-%m-%dT%H:%M:%S')) +
+                               float(m.group(1)[19:-1] or 0))
+        return sorted(out)
+
+    # the retries must outlast HOST_DEAD_AGE_NS (500 ms): from then on every one runs the assist on a record old enough
     end = time.time() + 60
-    while time.time() < end and sum(len(re.findall(r'report resolve ino=\d+ rc=-13 why=retire', c.log(i)))
-                                    for i in (1, 2, 3)) < RETRIES:
+    while time.time() < end:
+        t = stamps()
+        if len(t) >= RETRIES and t[-1] - t[0] >= SPAN_S:
+            break
         time.sleep(0.05)
-    retries = sum(len(re.findall(r'report resolve ino=\d+ rc=-13 why=retire', c.log(i))) for i in (1, 2, 3))
-    assert retries >= RETRIES, f'the second REPORT never met the parked intents ({retries} BUSY retries)'
+    t = stamps()
+    retries = len(t)
+    assert retries >= RETRIES and t[-1] - t[0] >= SPAN_S, \
+        f'the second REPORT did not retry past the dead-age threshold ({retries} BUSY retries, span {(t[-1] - t[0]) if t else 0:.2f} s)'
     park.unlink()   # release the live coordinator: its DECIDE COMMIT must go through
     wt.join(timeout=120)
     wt2.join(timeout=120)
@@ -134,7 +152,7 @@ try:
     acked[WRITERS + 1] = [0]
     ok, summary = verify(path, acked, {})
     assert ok, f'record set: {summary}'
-    print(f'K148 live coordinator: PASS, {retries} BUSY retries met the parked intents, nothing recovered, '
+    print(f'K148 live coordinator: PASS, {retries} BUSY retries over {t[-1] - t[0]:.1f} s met the parked intents, nothing recovered, '
           f'fsyncs {out[0]:.2f} s and {out2[0]:.2f} s, {sum(map(len, acked.values()))} records exact ({time.time() - t0:.1f} s)')
 finally:
     park.unlink(missing_ok=True)
