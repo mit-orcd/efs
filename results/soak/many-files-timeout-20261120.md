@@ -673,3 +673,111 @@ with its actual elapsed time near ten minutes; no historical observation was
 reconstructed. Compact receipts live in normal08 analysis-0005/0010.json.
 STATUS proof reuse passes its code-level regression but does not meet the
 original many-file deadline. Existing fix chat resumed bounded causal work.
+
+
+### Run08: attribution before further product changes
+
+Coordinator reports normal `52c5c54a6d3d9b84e8f4557a9b8bc8eb1b80c87e`
+(integrating91e66657e), successful build/five Linux regressions, no overlapping
+build during coverage. Fresh `mac-continuous-qual-live-20261121-08` at about10min:
+background883/883PASS, healthy guards; partial209PASS/5FAIL/3SKIP of217, including
+many75s, deep15s, namesdirs15s, concurrentcreates15s, mtime15s. Full round remains
+RUNNING in this checkpoint report. Same-group STATUS reuse has not met the
+many-files deadline. No additional product fix is justified by these totals.
+Timeout OPEN; this section is a bounded attribution proposal, execution NOTRUN.
+
+Existing observations cannot provide the next causal split:
+
+- CLOSE-PROF's PUT includes FileID/session/ticket admission and fragment work,
+  not merely storage transfer. It omits completed calls under100ms and early
+  failure paths. Its REPORT is client-side publication work, not just server
+  Raft wait. Native context exit also includes work outside this logger.
+- RPC-PROF is cumulative and emitted at most every2s, without an embedded
+  monotonic sample timestamp. Its listed create bucket names INODE_CREATE,
+  not retained CREATE; retained lease/session commands use another exchange
+  path. Snapshot differences are shared-client observations, neither an exact
+  case window nor a complete open/PUT decomposition. Do not turn omitted
+  categories into zero work or divide these counts by300.
+- Server report-phases selects completed calls >=100ms. Shared append traffic
+  can dominate resolve_us even while nonappend many-files takes a different
+  path. Without trustworthy log timestamps, do not claim exact native-window
+  correlation. Do not sum concurrent servers' times as application wall time.
+
+Preferred next measurement is one bounded client-b function-latency capture on
+an unchanged product binary, attached only in the coordinator's next already
+planned fresh diagnostic fixture. The existing full-suite deep phase collector
+can still run there. Do not overlap the many diagnostic with full-suite coverage,
+change the workload, stop background workers or start a separate campaign.
+Preserve original75s case and90s native runner limits, normal resource/storage
+limits, binary hashes and transport. Attribute the result as instrumentation-ON;
+release acceptance still requires a normal run.
+
+Preflight BEFORE deciding to run another many case (coordinator-owned):
+
+1. Record build.json source, exact running client-b PID and executable SHA256 /
+   build ID. Verify all three still match immediately before attach. Inspect
+   local executable symbols using readelf/nm, without rebuilding or replacing
+   it. Check available tracing tooling, kernel uprobe/return-probe support and
+   permissions. This child has not established that any such tooling exists.
+2. Resolve the exact functions below in that ELF, including any compiler clones.
+   Confirm return probes can pair their actual out-of-line entries. A missing,
+   inlined or multiply ambiguous symbol is unavailable coverage, not zero time.
+   Do not silently probe an arbitrary clone/address. A diagnostic rebuild would
+   be a different product and needs a separate explicit decision; it is not this
+   same-product plan.
+3. Require at least create-resume/adoption and PUT-admission/fragment-send splits
+   before running many again for this purpose. If preflight cannot supply those,
+   keep the planned deep phase diagnostic and report attribution blocked on
+   observer capability, without launching another uninformative many run.
+
+Trace targets, measured as inclusive entry-to-return elapsed time:
+
+| Outer operation | Targets | Discriminating question |
+|---|---|---|
+| Create/open | efs_fuse_create_at, efs_client_create_resume, efs_open_acquire_created | Retained namespace CREATE versus lease adoption versus remaining handler time? |
+| PUT | efs_client_put_fragments_parallel, efs_client_put_admit, put_fragments_parallel_run | Ticket/session admission versus fragment path including member-side STATUS/storage? |
+| REPORT | efs_client_report_dirty_ino, efs_client_rpc_report_dirty_pub, efs_client_rpc_report_resolve | Client preparation/retry versus publication exchange versus resolution? |
+| Exit residual | efs_fuse_release_ino | Is lease release substantial outside CLOSE-PROF? |
+
+Some symbols are static/optimized, so this table is a source-derived target list,
+not a promise that all are attachable. Fragment-run is deliberately a separate
+required target: subtracting admission from whole PUT also includes other local
+work and cannot by itself prove slow storage. REPORT dirty_pub and resolve may
+be nested within outer REPORT; retain each separately and never sum nested totals.
+Multiple retry invocations count separately from logical files. Return-code
+counts may use scalar return values only; no argument buffers, inode IDs, paths,
+file bytes, network payloads or stack traces are collected.
+
+Observer contract for the coordinator to implement only after preflight:
+
+- Filter the exact client-b PID in-kernel. At most10 verified function pairs.
+  Bound active (thread,function) entries to256, maximum nesting4; bounded
+  counters/histograms by function only, no unbounded per-call records.
+- At most90s attachment, at most30000 probe callbacks, at most64KiB final output,
+  at most250MiB observer service memory; no periodic per-call logging. A cap,
+  pairing failure, missed return, process/PID identity change or attachment
+  failure marks capture incomplete and detaches; never silently discard it as
+  successful evidence. Observer exit/timeout kills its own process group only.
+- Arm and record monotonic start before the native runner. After its result,
+  disarm, detach and record end; retain native markers and both timing bounds.
+  Active calls at cutoff are reported as incomplete, not zero-duration. This is
+  a shared-client enclosing window, not exact per-file correlation. Other mount-b
+  peer activity and setup/cleanup remain explicit caveats. Do not infer that
+  all release calls belong to the many case.
+- Emit per-function completed count, error count, total/max ns, fixed latency
+  bins, unmatched/overflow counters and run/source/executable/tool identities.
+  Keep the current native open/write/exit aggregates beside these values.
+  Validate tracer bookkeeping on a local synthetic nested/error/timeout program
+  before attachment; prove caps terminate collection and detach. This is a
+  prerequisite, not a claim that a tracer has been implemented or tested here.
+
+Decision rule after the single capture: choose a product change only if a
+specific code path is both exercised and dominant enough to explain material
+wall time, and a targeted regression reproduces its avoidable work/refusal.
+If admission dominates, inspect session/ticket exchanges; if fragment-run
+ dominates, next inspect member STATUS versus stream guard/store under a separate
+reviewed plan; if CREATE/adoption dominates, inspect those exact retained steps.
+If only aggregate recv time is high, it still combines queue/wire/server work and
+is not a root cause. If no split is trustworthy, stop with the remaining gap,
+not another speculative optimization. No new fixture or observer was launched,
+no daemon changed, and no deadline widened for this proposal.
