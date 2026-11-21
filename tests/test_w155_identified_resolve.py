@@ -135,7 +135,7 @@ static uint32_t packet(uint8_t type,uint8_t *buf){
  efs_opid_req_pack(&q,buf+len);return len+EFS_OPID_WIRE_LEN;}
 /* path: 0 shard, 1 dual. A 2 s caller budget, as a FUSE callback has. */
 static int call(int path,uint8_t type,struct efs_msg_inode_reply*r){
- uint8_t buf[1024];uint32_t n=packet(type,buf);deadline=now+2000;
+ uint8_t buf[sizeof(struct efs_msg_inode_create)+EFS_OPID_WIRE_LEN];uint32_t n=packet(type,buf);deadline=now+2000;
  uint8_t reply_type=type==EFS_MSG_INODE_CREATE?EFS_MSG_INODE_CREATE_REPLY:EFS_MSG_INODE_RENAME_AT_REPLY;
  int rc=path?rpc_send_recv_dual(type,buf,n,EFS_MSG_INODE_CREATE_REPLY,r,sizeof(*r),100)
             :rpc_send_recv_shard(1,type,buf,n,EFS_MSG_INODE_CREATE_REPLY,r,sizeof(*r),0,NULL);

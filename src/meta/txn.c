@@ -2171,47 +2171,62 @@ static int res_cb(void *user, const uint8_t *key, uint32_t klen,
     return 0;
 }
 
-int efs_txn_resolve(struct efs_kv *kv, const struct efs_txid *t, uint32_t shard,
-                    int decision)
+static int txn_resolve_acc(struct res_acc *pa, struct efs_kv *kv,
+                           const struct efs_txid *t, uint32_t shard,
+                           int decision)
 {
-    struct res_acc a;
     int rc, i;
 
     if (!kv || !t)
         return EFS_ERR_INVAL;
     if (decision != EFS_TXN_COMMIT && decision != EFS_TXN_ABORT)
         return EFS_ERR_INVAL;
-    memset(&a, 0, sizeof(a));
-    a.kv = kv;
-    a.t = *t;
-    a.shard = shard;
-    a.decision = decision;
-    rc = txn_scan_kinds(kv, shard, res_cb, &a);
-    if (a.rc != EFS_OK)
-        return a.rc;
+    memset(pa, 0, sizeof(*pa));
+    pa->kv = kv;
+    pa->t = *t;
+    pa->shard = shard;
+    pa->decision = decision;
+    rc = txn_scan_kinds(kv, shard, res_cb, pa);
+    if (pa->rc != EFS_OK)
+        return pa->rc;
     if (rc != EFS_OK)
         return rc;
     /* Bump versions from current, not hardcoded 1. */
-    for (i = 0; i < (int)a.n; i++) {
+    for (i = 0; i < (int)pa->n; i++) {
         uint8_t orig[KEY_MAX];
         uint32_t olen = 0;
         uint64_t ver = 0;
 
-        if (a.it[i].op != EFS_KV_PUT || a.it[i].klen < 3)
+        if (pa->it[i].op != EFS_KV_PUT || pa->it[i].klen < 3)
             continue;
-        if (a.keys[i][2] != EFS_KV_KIND_VER)
+        if (pa->keys[i][2] != EFS_KV_KIND_VER)
             continue;
-        if (efs_kv_key_unwrap(a.keys[i], a.it[i].klen, orig, &olen) != EFS_OK)
+        if (efs_kv_key_unwrap(pa->keys[i], pa->it[i].klen, orig, &olen) != EFS_OK)
             continue;
         rc = efs_txn_ver_get(kv, orig, olen, &ver);
         if (rc != EFS_OK)
             return rc; /* preserve intents/guards until an authoritative read */
-        be64(a.vals[i], ver + 1);
-        a.it[i].vlen = 8;
+        be64(pa->vals[i], ver + 1);
+        pa->it[i].vlen = 8;
     }
-    if (a.n == 0)
+    if (pa->n == 0)
         return EFS_OK;
-    return efs_kv_batch(kv, a.it, a.n);
+    return efs_kv_batch(kv, pa->it, pa->n);
+}
+
+/* The accumulator holds EFS_TXN_RESOLVE_ITEMS record-sized values (hundreds
+ * of KB): keep it off the 1 MB efsd thread stack. */
+int efs_txn_resolve(struct efs_kv *kv, const struct efs_txid *t, uint32_t shard,
+                    int decision)
+{
+    struct res_acc *a = calloc(1, sizeof(*a));
+    int rc;
+
+    if (!a)
+        return EFS_ERR_NOMEM;
+    rc = txn_resolve_acc(a, kv, t, shard, decision);
+    free(a);
+    return rc;
 }
 
 struct pend_acc {

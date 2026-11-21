@@ -91,7 +91,7 @@ if DUAL:
 #include <stdlib.h>
 #include <string.h>
 static int hook_calls, order[64], on, past, deadline_after=4, picked[8], npick, down[3], nsent;
-static uint32_t sent_len[8];static uint8_t sent[8][1024];
+static uint32_t sent_len[8];static uint8_t sent[8][sizeof(struct efs_msg_inode_create)+EFS_OPID_WIRE_LEN];
 static __thread uint64_t rpc_tl_sent;static __thread unsigned rpc_tl_lost;
 static struct efs_conn c1, c2;
 static int rpc_prof_enabled(void){return 0;}

@@ -955,6 +955,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_query_loaded_oracle.py
 	python3 tests/test_valgrind_verdict.py
 	python3 tests/test_txn_parts_bounds.py
+	python3 tests/test_txn_stack_frames.py
 	python3 tests/test_prepare_bounds.py
 	python3 tests/test_raft_tail.py
 	python3 tests/test_query_policy_forward.py
