@@ -1198,6 +1198,15 @@ int fuse_odirect_unaligned(const struct fuse_file_info *fi,
            ((offset & 4095) || (size & 4095));
 }
 
+/* OPEN names an inode, not a path. NOT_FOUND here means the inode the kernel
+ * resolved was removed after its LOOKUP (a peer renamed over the name): ESTALE
+ * makes the VFS walk the caller's own path again (do_filp_open, LOOKUP_REVAL),
+ * which returns the new file, or ENOENT if the name is truly gone (K131). */
+static int open_gone_errno(int rc)
+{
+    return rc == EFS_ERR_NOT_FOUND ? -ESTALE : fuse_stat_errno(rc);
+}
+
 static int efs_fuse_open_ino_run(fuse_ino_t ino, struct fuse_file_info *fi)
 {
     int vk = virt_kind(ino);
@@ -1246,7 +1255,7 @@ static int efs_fuse_open_ino_run(fuse_ino_t ino, struct fuse_file_info *fi)
     struct efs_inode row;
     int lrc = efs_client_stat_refresh((efs_ino_t)ino, &row);
     if (lrc != EFS_OK)
-        return fuse_stat_errno(lrc);
+        return open_gone_errno(lrc);
     {
         const struct fuse_ctx *ctx = ll_ctx();
         int accmode = fi ? (fi->flags & O_ACCMODE) : O_RDONLY;
@@ -1281,7 +1290,7 @@ static int efs_fuse_open_ino_run(fuse_ino_t ino, struct fuse_file_info *fi)
         t_open_read_size = 0;
         if (hrc != EFS_OK) {
             efs_file_close(fi);
-            return fuse_stat_errno(hrc);
+            return open_gone_errno(hrc);
         }
     }
     return 0;
