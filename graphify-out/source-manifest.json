@@ -1716,7 +1716,7 @@
     "tests/test_soak_closure_gate.py": 10,
     "tests/test_soak_continuous_coverage.py": 11,
     "tests/test_soak_deep_phase.py": 17,
-    "tests/test_soak_deep_phase_only.py": 19,
+    "tests/test_soak_deep_phase_only.py": 20,
     "tests/test_soak_driver.py": 20,
     "tests/test_soak_fixture_archive.py": 14,
     "tests/test_soak_lease_writer.py": 2,
@@ -2436,7 +2436,7 @@
     "scripts/soak/closure_gate.py": "dc690e6c249861a16f0264642907c08f0e3e52e3caaa1dbe284710fff25118b3",
     "scripts/soak/collect_profile.py": "b464c19c3238d611ddfd85fb2611f3ec6501017148b8209810b14cda204f219c",
     "scripts/soak/continuous_coverage.py": "d517a4fb51e6b2a52af56eb40495baec96237a889a73e7ee8cae12a93f56ea03",
-    "scripts/soak/deep_phase_only.py": "7c6ed5c3f22dd9ed391d131386261ad6c49cb929beb26e537165035a83dbcc9c",
+    "scripts/soak/deep_phase_only.py": "a64f4b12da2ff77ee7ea6bee2995cbf3f702475dd10ff0d849b626af0175dd12",
     "scripts/soak/deep_phase_probe.py": "b5101a1e24a856b83ea71ca638192a46a851e22804e7ff972bfb0ded0a2de0d4",
     "scripts/soak/distributed_profile.py": "752e1318bbf0eab4d151e9875621c85360cf68d2c048f463962af39e8f7e37b8",
     "scripts/soak/fixture_archive.py": "657b4a8fa30dadb77506d970665a76c307c0ff5e420b41a0127cdfe7de6f31e4",
@@ -3607,7 +3607,7 @@
     "tests/test_soak_closure_gate.py": "2915745230c0b8201968c794af28b6ad2691a657ec0e62115083867829dca548",
     "tests/test_soak_continuous_coverage.py": "a8b6bf16392910230596e19bc2976838c503f8b402166918f72202d201cf59fd",
     "tests/test_soak_deep_phase.py": "93b7e6eb85ce46d09c029f27efa8c4691b365a2fbfe300c83ccc0cb60006ca57",
-    "tests/test_soak_deep_phase_only.py": "8918d0f3a73b187b3e78be3b7190f99fee75cf3b000703519bde82d831075cfe",
+    "tests/test_soak_deep_phase_only.py": "071104958261177651dda305a4e0430b4678b473391ea3e17c0874c4e8c24c7b",
     "tests/test_soak_driver.py": "ff5d337734897f5e890847bcf7e997a62bb6ed1361ea339b8faa81d7e38988f4",
     "tests/test_soak_fixture_archive.py": "18c6e52674ffca7ba73154387847a5400c42797cf0dda339dee406be53db447a",
     "tests/test_soak_lease_writer.py": "702bb2e7b1ea5917fa8861545ad8932253b7b018e04e080d1aaaffe72ef1ad2d",
@@ -3725,5 +3725,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "106dacd11ec903d04d9fc5985f8e67b22d8a76fb"
+  "source_commit": "7c9ec75e4ca0baf339596b44ce42439bf27f81f1"
 }
