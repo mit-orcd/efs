@@ -660,3 +660,16 @@ build at `/data1/efs/evidence/mac-repair-20261120/status-proof-src`, owned unit
 `efs-repair-status-proof-build-20261121`,512MiB/no swap/600s/make-j1. Build and
 Linux regression results pending; candidate not deployed. The active workload
 may overlap this build, but the recorded full coverage round did not.
+
+
+### Normal08 initial analysis
+
+On exact52c5c54a6d3d9b84e8f4557a9b8bc8eb1b80c87e, the first partial217-case
+receipt contains209PASS5FAIL3SKIP: many-files75s, deep15s, namesdirs15s,
+concurrent creates15s, mtime15s. Background883/883 transactions PASS around600s;
+guards healthy and no build overlap. Full coverage still running. The initial
+five-minute analysis was delayed during sidecar review and explicitly recorded
+with its actual elapsed time near ten minutes; no historical observation was
+reconstructed. Compact receipts live in normal08 analysis-0005/0010.json.
+STATUS proof reuse passes its code-level regression but does not meet the
+original many-file deadline. Existing fix chat resumed bounded causal work.
