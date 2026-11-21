@@ -23,3 +23,26 @@ python3 many-observer/many_close_profile.py --start-ms 123833701 --end-ms 123904
 ```
 
 Use the new run's marker values and only log-ring members that exist; the values above reproduce this receipt's selection, not a future run's clock. Preserve compact aggregate JSON, not raw logs. Verify the private unit inactive/MainPID zero and no observer processes before pruning private files. Main fixture closure later uses `scripts/soak/closure_gate.py LOCAL`, `scripts/soak/close_continuous.py LOCAL`, then `--prune` only after verified CLOSED. The normal-run comparison is [qualification06](qualification06-final-20261120.md); these profiling observations do not establish a normal performance improvement.
+
+
+## Final closure and next revision
+
+Diagnostic fixture CLOSED and PRUNED after monitor shutdown and lease revocation,
+normal client unmount and owned-service exit verification. Final workload:
+3,117/3,117 transactions PASS and cleaned (efs1 1,554; efs2 1,563), zero workload
+failures; full coverage remains 215 PASS, 6 FAIL, 2 SKIP /223. The independent
+private many-file probe remains 0/1 PASS at75s. Compact local lifecycle receipts
+are preserved; owned raw fixture stores/binaries/logs were removed. These are
+profiled results, kept separate from normal qualification06 and future07.
+
+Next normal product candidate `b5462cf0350a4ef7bf007bba28a23620631e3d3a`
+completed its normal Linux build and six targeted Linux regressions (1.175s,
+49.1MiB peak, no swap). Canonical graph13/13 and six parent behavior harnesses
+also PASS. `mac-continuous-qual-live-20261121-07` is prepared with normal binaries
+and unchanged guards. Initial read-only preflight encountered port19433 TCP
+TIME_WAIT after closure, with no listener; no run/startup receipt was published.
+Wait for the original port to become available; do not bypass the bind check.
+The candidate removes a redundant FileID lookup; elapsed-time acceptance remains
+OPEN pending a complete normal workload/coverage window.
+
+Preflight subsequently passed without bypass. Normal run07 startup receipt is RUNNING on b5462cf03, all ten owned services launched, profiling absent from manifest. Monitor owner receipt is retained locally; analysis begins at elapsed5min. No live acceptance result yet.
