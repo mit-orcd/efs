@@ -283,7 +283,7 @@ Metadata plane (Raft + KV):
 ```
 
 `efs-mgmt` also has a `raft-<op>` for every metadata operation
-(`raft-getattr`, `raft-lookup`, `raft-lookup-path`, `raft-create`,
+(`raft-getattr`, `raft-lookup`, `raft-lookup-path`, `raft-create`, `raft-readlink`,
 `raft-unlink`, `raft-rmdir`, `raft-link`, `raft-setattr`, `raft-rename`,
 `raft-readdir`, `raft-publish`, `raft-getchunks`, `raft-append`,
 `raft-hold`, `raft-flock`, `raft-fcntl`) and `raft-session` for the

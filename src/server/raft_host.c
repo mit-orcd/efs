@@ -21496,7 +21496,7 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
     if ((target && (mode!=(S_IFLNK|0777) || !target_len ||
          target_len>EFS_META_SYMLINK_MAX || memchr(target,0,target_len) ||
          hold || pending || birth || fence || !q || !efs_opid_req_valid(q) ||
-         q->ack>=q->id.seq)) || (!target && target_len)) return EFS_ERR_INVAL;
+         q->ack>=q->id.seq)) || (!target && (target_len || S_ISLNK(mode)))) return EFS_ERR_INVAL;
     if (pending && (!q || !efs_opid_req_valid(q) || !q->id.session_epoch ||
                     q->ack>=q->id.seq || hold)) return EFS_ERR_INVAL;
     /* The ordinary-path fence as a shared guard on the dentry group's

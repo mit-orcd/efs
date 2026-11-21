@@ -1904,9 +1904,11 @@ check_append() {
     echo "$out" | grep -q 'status=1' || bad "$tag append miss not NOT_FOUND"
 }
 
-# SYMLINK is CREATE S_IFLNK + publish of the target bytes. Dedicated
-# name so raft-smoke-f / -p / -a stay. No SYMLINK opcode; no target
-# column on the inode row. File create does not bump ROOT nlink.
+# SYMLINK is CREATE with a target (flag SYMLINK, mode 0120777): the target is
+# an immutable row written atomically with the inode and read by READLINK.
+# A symlink CREATE without a target, a publish and a chunk read on a symlink
+# are refused (status 6 = INVAL). Dedicated names so raft-smoke-f / -p / -a
+# stay. File create does not bump ROOT nlink.
 check_symlink() {
     local lid=$1
     local tag=$2
@@ -1915,7 +1917,8 @@ check_symlink() {
         bad "$tag: no leader"
         return
     fi
-    out=$(ssh_to 10 "${HOSTS[$lid]}" "cd /tmp/efs && ./efs-mgmt raft-create ${ADDRS[$lid]}:${PORT} 1 raft-smoke-s 0120777" 2>/dev/null || true)
+    mg() { ssh_to 10 "${HOSTS[$lid]}" "cd /tmp/efs && ./efs-mgmt $1 ${ADDRS[$lid]}:${PORT} $2" 2>/dev/null || true; }
+    out=$(mg raft-create "1 raft-smoke-s 0120777 raft-smoke-target")
     say "$tag symlink create: $out"
     echo "$out" | grep -q 'status=0' || bad "$tag symlink create not OK"
     echo "$out" | grep -q 'mode=0120777' || bad "$tag symlink mode"
@@ -1923,24 +1926,28 @@ check_symlink() {
     ino=$(echo "$out" | awk '{for(i=1;i<=NF;i++) if($i ~ /^ino=/) {split($i,a,"="); print a[2]}}')
     [ -n "$ino" ] && [ "$ino" != "0" ] || bad "$tag symlink ino"
     SYMLINK_NAME=raft-smoke-s
-    out=$(ssh_to 10 "${HOSTS[$lid]}" "cd /tmp/efs && ./efs-mgmt raft-getattr ${ADDRS[$lid]}:${PORT} $ino" 2>/dev/null || true)
-    say "$tag getattr empty symlink: $out"
-    echo "$out" | grep -q 'status=0' || bad "$tag getattr empty symlink not OK"
-    echo "$out" | grep -q 'size=0' || bad "$tag getattr empty symlink size"
-    echo "$out" | grep -q 'mode=0120777' || bad "$tag getattr empty symlink mode"
-    out=$(ssh_to 10 "${HOSTS[$lid]}" "cd /tmp/efs && ./efs-mgmt raft-publish ${ADDRS[$lid]}:${PORT} $ino 0 11" 2>/dev/null || true)
-    say "$tag symlink publish: $out"
-    echo "$out" | grep -q 'status=0' || bad "$tag symlink publish not OK"
-    out=$(ssh_to 10 "${HOSTS[$lid]}" "cd /tmp/efs && ./efs-mgmt raft-getattr ${ADDRS[$lid]}:${PORT} $ino" 2>/dev/null || true)
+    out=$(mg raft-getattr "$ino")
     say "$tag getattr symlink: $out"
     echo "$out" | grep -q 'status=0' || bad "$tag getattr symlink not OK"
-    echo "$out" | grep -q 'size=11' || bad "$tag getattr symlink size"
     echo "$out" | grep -q 'mode=0120777' || bad "$tag getattr symlink mode"
-    out=$(ssh_to 10 "${HOSTS[$lid]}" "cd /tmp/efs && ./efs-mgmt raft-getchunks ${ADDRS[$lid]}:${PORT} $ino" 2>/dev/null || true)
+    out=$(mg raft-readlink "$ino")
+    say "$tag readlink: $out"
+    echo "$out" | grep -q 'status=0' || bad "$tag readlink not OK"
+    echo "$out" | grep -q 'target=raft-smoke-target$' || bad "$tag readlink target"
+    out=$(mg raft-create "1 raft-smoke-s-bare 0120777")
+    say "$tag targetless symlink create: $out"
+    echo "$out" | grep -q 'status=6' || bad "$tag targetless symlink create not INVAL"
+    out=$(mg raft-lookup "1 raft-smoke-s-bare")
+    echo "$out" | grep -q 'status=1' || bad "$tag refused symlink left a name"
+    out=$(mg raft-publish "$ino 0 11")
+    say "$tag symlink publish: $out"
+    echo "$out" | grep -q 'status=0' && bad "$tag symlink publish accepted"
+    out=$(mg raft-getchunks "$ino")
     say "$tag getchunks symlink: $out"
-    echo "$out" | grep -q 'status=0' || bad "$tag getchunks symlink not OK"
-    echo "$out" | grep -q 'count=1' || bad "$tag getchunks symlink count"
-    out=$(ssh_to 10 "${HOSTS[$lid]}" "cd /tmp/efs && ./efs-mgmt raft-create ${ADDRS[$lid]}:${PORT} 1 raft-smoke-s 0120777" 2>/dev/null || true)
+    echo "$out" | grep -q 'status=0' && bad "$tag getchunks symlink accepted"
+    out=$(mg raft-readlink "$ino")
+    echo "$out" | grep -q 'target=raft-smoke-target$' || bad "$tag readlink target changed"
+    out=$(mg raft-create "1 raft-smoke-s 0120777 raft-smoke-target")
     say "$tag symlink dup: $out"
     echo "$out" | grep -q 'status=2' || bad "$tag symlink dup not EXIST"
 }

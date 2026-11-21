@@ -2428,7 +2428,7 @@ static int cmd_raft_create(int argc, char **argv)
 
     if (argc < 3) {
         fprintf(stderr, "Usage:\n  efs-mgmt raft-create <node:port> <parent> <name> "
-                "[mode]\n");
+                "[mode [target]]\n");
         return 1;
     }
     if (parse_host_port(argv[0], host, sizeof(host), &port) != 0) {
@@ -2441,6 +2441,16 @@ static int cmd_raft_create(int argc, char **argv)
     if (argc >= 4)
         mode = (uint32_t)strtoul(argv[3], NULL, 0);
     req.mode = mode;
+    if (argc >= 5) { /* a symlink: the target travels with the CREATE */
+        size_t n = strlen(argv[4]);
+        if (!n || n >= EFS_MAX_PATH) {
+            fprintf(stderr, "Invalid symlink target\n");
+            return 1;
+        }
+        req.flags = EFS_CREATE_F_SYMLINK;
+        req.target_len = (uint32_t)n;
+        memcpy(req.target, argv[4], n);
+    }
     /* K5: every raw mutation names a session (see mgmt_identify). */
     uint8_t wire[sizeof(req) + EFS_OPID_WIRE_LEN];
     memcpy(wire, &req, sizeof(req));
@@ -2470,6 +2480,60 @@ static int cmd_raft_create(int argc, char **argv)
            r->status, r->primary_id,
            (unsigned long long)req.parent, req.name,
            (unsigned long long)r->inode.ino, r->inode.mode, r->inode.nlink);
+    free(reply);
+    return 0;
+}
+
+static int cmd_raft_readlink(int argc, char **argv)
+{
+    char host[64];
+    uint16_t port;
+    int fd;
+    uint8_t reply_type;
+    void *reply = NULL;
+    uint32_t reply_len = 0;
+    struct efs_msg_inode_getattr req;
+    const struct efs_msg_inode_readlink_reply *r;
+
+    if (argc < 2) {
+        fprintf(stderr, "Usage:\n  efs-mgmt raft-readlink <node:port> <ino>\n");
+        return 1;
+    }
+    if (parse_host_port(argv[0], host, sizeof(host), &port) != 0) {
+        fprintf(stderr, "Invalid address: %s\n", argv[0]);
+        return 1;
+    }
+    memset(&req, 0, sizeof(req));
+    req.ino = (efs_ino_t)strtoull(argv[1], NULL, 0);
+    fd = efs_connect_declared(host, port);
+    if (fd < 0) {
+        fprintf(stderr, "Cannot connect to %s:%u\n", host, port);
+        return 1;
+    }
+    efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
+    efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
+    if (send_recv(fd, EFS_MSG_INODE_READLINK, &req, sizeof(req), &reply_type,
+                  &reply, &reply_len) != 0 ||
+        reply_type != EFS_MSG_INODE_READLINK_REPLY ||
+        reply_len != sizeof(*r)) {
+        fprintf(stderr, "Failed to raft-readlink\n");
+        free(reply);
+        close(fd);
+        return 1;
+    }
+    close(fd);
+    r = reply;
+    if (r->rpc.status == EFS_INODE_RPC_OK &&
+        (!r->target_len || r->target_len >= EFS_MAX_PATH ||
+         memchr(r->target, 0, r->target_len))) {
+        fprintf(stderr, "Failed to raft-readlink: malformed target\n");
+        free(reply);
+        return 1;
+    }
+    printf("raft-readlink status=%u ino=%llu target=%.*s\n", r->rpc.status,
+           (unsigned long long)req.ino,
+           r->rpc.status == EFS_INODE_RPC_OK ? (int)r->target_len : 0,
+           (const char *)r->target);
     free(reply);
     return 0;
 }
@@ -3749,6 +3813,8 @@ int main(int argc, char **argv)
         return cmd_raft_lookup(argc - 2, argv + 2);
     if (strcmp(cmd, "raft-create") == 0)
         return cmd_raft_create(argc - 2, argv + 2);
+    if (strcmp(cmd, "raft-readlink") == 0)
+        return cmd_raft_readlink(argc - 2, argv + 2);
     if (strcmp(cmd, "raft-unlink") == 0)
         return cmd_raft_unlink(argc - 2, argv + 2);
     if (strcmp(cmd, "raft-rmdir") == 0)

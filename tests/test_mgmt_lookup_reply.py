@@ -8,6 +8,7 @@ s=(Path(sys.argv[1]) if len(sys.argv)>1 else root/'src/mgmt/efs_mgmt.c').read_te
 a=s.find('static const struct efs_msg_inode_reply *mgmt_lookup_reply(')
 if a<0:a=s.index('static int cmd_raft_lookup(')
 b=s.index('static int cmd_raft_create(')
+v0=s.index('static int mgmt_victim(');v1=s.index('static int cmd_raft_unlink(')
 code=r'''
 #include "efs/common.h"
 #include "efs/network.h"
@@ -28,7 +29,7 @@ static struct efs_msg_inode_lookup_reply scripted;static uint32_t scripted_len;s
 static int send_recv(int fd,uint8_t type,const void*body,uint32_t n,uint8_t*rt,void**rp,uint32_t*rn){
  (void)fd;assert(type==EFS_MSG_INODE_LOOKUP&&n==sizeof(struct efs_msg_inode_lookup));(void)body;
  void*r=calloc(1,sizeof(scripted)+8);memcpy(r,&scripted,sizeof(scripted));*rp=r;*rt=scripted_type;*rn=scripted_len;return 0;}
-'''+s[a:b]+r'''
+'''+s[a:b]+s[v0:v1]+r'''
 static void good(void){memset(&scripted,0,sizeof(scripted));scripted_type=EFS_MSG_INODE_LOOKUP_REPLY;scripted_len=sizeof(scripted);
  scripted.rpc.status=EFS_INODE_RPC_OK;scripted.rpc.inode.ino=9;scripted.rpc.inode.parent=5;strcpy(scripted.rpc.inode.name,"f");
  scripted.parent_state=EFS_LOOKUP_PARENT_PRESENT;scripted.parent.ino=5;}
@@ -41,6 +42,13 @@ int main(void){char*a[]={"peer:1234","5","f"};
  good();strcpy(scripted.rpc.inode.name,"g");assert(cmd_raft_lookup(3,a)==1);
  good();scripted.parent_state=EFS_LOOKUP_PARENT_ABSENT;assert(cmd_raft_lookup(3,a)==1);
  good();scripted.parent_state=EFS_LOOKUP_PARENT_ABSENT;scripted.rpc.status=EFS_INODE_RPC_NOT_FOUND;assert(cmd_raft_lookup(3,a)==0);
+ good();scripted.parent_state=EFS_LOOKUP_PARENT_NONE;scripted.rpc.status=EFS_INODE_RPC_BUSY;assert(cmd_raft_lookup(3,a)==0);
+ {struct efs_victim v;
+  good();assert(mgmt_victim("peer",1234,5,"f",&v)==0&&v.ino==9);
+  good();scripted_len=sizeof(struct efs_msg_inode_reply);assert(mgmt_victim("peer",1234,5,"f",&v)==1);
+  good();scripted.parent.ino=6;assert(mgmt_victim("peer",1234,5,"f",&v)==1);
+  good();scripted.parent_state=EFS_LOOKUP_PARENT_ABSENT;scripted.rpc.status=EFS_INODE_RPC_NOT_FOUND;assert(mgmt_victim("peer",1234,5,"f",&v)==0&&!v.ino);
+  good();scripted.parent_state=EFS_LOOKUP_PARENT_NONE;assert(mgmt_victim("peer",1234,5,"f",&v)==1);}
  puts("mgmt lookup reply: lookup frame accepted, parent-proof mismatches refused PASS");
 }
 '''

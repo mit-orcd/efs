@@ -1490,6 +1490,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k121_decision_rows.py
 	python3 tests/test_k121_client_refresh.py
 	python3 tests/test_k126_victim.py
+	python3 tests/test_smoke_symlink.py
 	python3 tests/test_k126_client_refresh.py unlink
 	python3 tests/test_k126_client_refresh.py rename
 	python3 tests/test_k126_rename_guard.py
