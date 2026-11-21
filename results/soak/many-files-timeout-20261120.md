@@ -537,3 +537,19 @@ Canonical graph rebuilt; all13 graph tests PASS (59.160s). Known extractor gaps
 remain: protocol.h partial syntax region,85 files without extracted symbols,
 2459 unresolved call edges. Generated graph snapshots are not part of this fix;
 route/source/test changes are committed. Whitespace checks PASS.
+
+
+### Parent integration checkpoint — 2026-11-21
+
+Child `6e09c379f9b9f10dc30139da2ea23698c8e92394` reviewed and integrated as
+`b5462cf0350a4ef7bf007bba28a23620631e3d3a`. Parent reran six behavior harnesses:
+PUT ticket owner, OPEN lease, FUSE lease retention, PUT ticket RPC, truncate
+admission and truncate read reuse; all PASS. Review confirms only a complete
+successful OPEN seeds the fixed direct-map cache; no allocation is added,
+collisions fall back to lookup, and PUT ticket admission remains mandatory.
+The Linux build is pending in the separately owned `open-fileid-src` under
+`/data1/efs/evidence/mac-repair-20261120`, unit
+`efs-repair-open-fileid-build-20261121` (512 MiB, no swap, 600 seconds, make -j1).
+Active diagnostic fixture stays frozen at a6071ad35. No elapsed-time improvement
+or timeout fix is claimed. A new normal deployment requires successful Linux
+build/tests and explicit closure of the diagnostic revision first.
