@@ -49,22 +49,24 @@ If the assist (or the scan) aborts the transaction of a coordinator that is in f
 
 ## Verification
 
-fstor007 (load 1 to 5), source from `git archive`, `EFS_FUSE_PREFIX` a private directory over the host's libfuse 3.16.2. Raw logs: `~/efs-artifacts/k148-20261119/` on fstor007 with `SHA256SUMS` (hash `6f23fc83a3b66556c3a7027e15564212fa088cb58d7c3a6506f3ebfa75aa93e0`), not committed; the trees were deleted with `edelete`.
+fstor007 (load 1 to 5), source from `git archive`, `EFS_FUSE_PREFIX` a private directory over the host's libfuse 3.16.2. Raw logs: `~/efs-artifacts/k148-20261119/` (final runs in `rev2/`) on fstor007 with `SHA256SUMS` (hash `b82fd77305d1d9ee8a1fd9965fa606a7551451c6d6a573cb4c5752282d1c3f3f`), not committed; the trees were deleted with `edelete`. Final runs used the archive of `7dcdf3f8d`; the branch head differs from it only by removing a test file (`tests/test_k148_live_coordinator.py`), its Makefile and budget rows, and this page; the product code is identical.
 
 | Check | Result |
 | --- | --- |
 | `make -j16 all`, `make -j16 efsd` | rc 0 |
 | `make test` | rc 0 |
-| `python3 tests/test_make_test_recipe.py`, `scripts/gen_settings.py --check` | rc 0 |
-| `tests/sanitizer_check.sh tsan` | PASS, 70 run, 0 failed, 823 s |
-| `tests/sanitizer_check.sh asan` | PASS, 84 run, 0 failed, 527 s |
-| K148 test, fix, 10 runs on the code before the `lead_age` change (any-led-group check) | 10 of 10 PASS, slowest fsync 0.67 to 1.88 s |
-| K148 test, final code, 3 runs | 3 of 3 PASS, 0.65 / 0.68 / 0.82 s |
-| Mutant: assist disabled (`if(1 \|\| ...)` in `host_resolve_caught_up`) | killed 2 of 2: fsync 9.51 s and 9.57 s (the base's behaviour, 7 to 10 s) |
-| Earlier code, leader-of-the-shard's-group check only | failed 2 of 12 runs (8.06 s, 9.57 s): the retry was served by the leader of the other group; fixed by the any-led-group check and recorded here because the residual below remains |
-| `combined-2k` settled TCP, 3 runs (batch R command plus `--settle-before-fsync --post-fsync`, 600 s cap) | 3 of 3 PASS (36 to 38 s each), `report_within_latency_bound` true, `report_over_latency_bound` empty, integrity PASS |
+| `python3 tests/test_make_test_recipe.py`, `scripts/gen_settings.py --check` | rc 0 (earlier head; the Makefile and budgets changed only by this branch's rows) |
+| `tests/sanitizer_check.sh tsan` | PASS, 70 run, 0 failed, 820 s |
+| `tests/sanitizer_check.sh asan` | PASS, 84 run, 0 failed, 517 s |
+| `tests/test_k148_peer_silent.py` | PASS; mutant OR (`quiet > 0`) killed, mutant without `led > 0` killed |
+| `tests/test_k148_dead_coordinator.py`, 10 runs | 10 of 10 PASS; slowest fsync across the kill 0.75, 0.79, 0.88, 1.18, 1.22, 1.48, 1.72, 1.76, 1.88, 1.88 s (bound 3 s); 3.1 to 5.0 s per run |
+| Same test, assist disabled (`if(1 \|\| ...)` in `host_resolve_caught_up`), 2 runs | killed 2 of 2: fsync 8.82 s and 7.78 s |
+| Earlier code, leader-of-the-shard's-group check only | failed 2 of 12 runs (8.06 s, 9.57 s); superseded |
+| `combined-2k` settled TCP, 3 runs at the final code (batch R command plus `--settle-before-fsync --post-fsync`) | 3 of 3 PASS (35 to 36 s), `report_within_latency_bound` true, `report_over_latency_bound` empty, integrity PASS; an earlier-head series was also 3 of 3 |
 
-Mac, worktree: `sh scripts/rebuild-code-graph.sh`, `python3 tests/test_code_graph.py`, `make docs-check` (see the report).
+The every-group rule delays the verdict by up to one election timeout after the new leader is elected (its tenure must reach 500 ms); the 3 s bound still held in all ten runs.
+
+Mac, worktree: `sh scripts/rebuild-code-graph.sh`, `python3 tests/test_code_graph.py`, `make docs-check`: rc 0 (see the report).
 
 ## Review round (B1 and nits)
 
@@ -74,7 +76,8 @@ Mac, worktree: `sh scripts/rebuild-code-graph.sh`, `python3 tests/test_code_grap
 
 - The base commit itself was not run: the "fails on the base" proof is the mutant with the assist disabled, which keeps the new hook and the txid layout but takes the base's code path (fsync 9.5 s, `txn-recover ... -> ABORT` by the scan).
 - `combined-2k` failed about 1 run in 3 on the base only when a REPORT was in flight at the kill; three passing runs do not show that one was. The deterministic test is the proof.
-- A retry served by a node that leads neither group sees no silence evidence and falls back to the 5 s scan.
-- A live but paused coordinator (longer than one election timeout) loses its transaction to the assist; its DECIDE COMMIT gets PROTO and the REPORT fails and is retried by the client. What the client reports to the application for that PROTO was not traced.
+- A retry served by a node that leads none of the issuer's groups sees no silence evidence and falls back to the 5 s scan (see Residuals).
+- No cluster test shows a live coordinator surviving the assist (see the Review round): the predicate unit test and the arbiter argument carry that claim.
+- A live but paused coordinator (longer than one election timeout) loses its transaction to the assist; its DECIDE COMMIT gets PROTO and its REPORT fails; the client does not retry it and the application's fsync gets EIO (read from the code, not run; see "What a PROTO becomes").
 - RDMA, distinct hosts, `sigkill-8k`, other BUSY paths that meet a dead issuer's intents (namespace operations) are not covered.
 - Txid minters were enumerated by grep (`fill_txid` and the publication content hash in `raft_host.c`); the simulator under `src/sim` was not read.
