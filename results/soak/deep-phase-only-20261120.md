@@ -91,3 +91,29 @@ post-fix timeout/cancellation tests verify cleanup. No live fixture was modified
 no campaign created, no profiler activated, and no acceptance claim changed.
 Parent Linux verification/review and a later selected diagnostic deployment remain
 required; a diagnostic pass will not close the original normal-binary timeout gate.
+
+## Startup marker gap follow-up
+
+Source `0923efc59bedead78620afaa7f95a2617f4d857d`: **PASS** for the scoped
+collector change; live attribution still **NOTRUN**. The suite parent emits
+`spawned` after `Popen` returns and the worker emits `worker-entry` at entry to
+`_worker_main`. Child entry can precede the parent's marker. Neither datagram
+arrival order nor the parent marker alone measures total process startup.
+
+The new `startup` object reports a measured nonnegative interval only for one
+joined spawn/worker-entry pair with ordered timestamps and valid child-phase
+order. Its scope explicitly says post-Popen parent marker to worker entry,
+not total startup. Otherwise it reports `status=unknown`, `duration_ns=null`
+and a reason: missing/ambiguous spawn, missing/duplicate entry, worker mismatch,
+invalid child-phase order, or spawn marker after worker entry. No negative or
+invented zero delay is reported. A genuine equal-timestamp pair may measure zero.
+`phase_order_scope=worker-events-only` makes the existing `phase_order_valid`
+meaning explicit; a late parent marker does not invalidate paired child phases.
+
+Reproduction: rerun `python3 tests/test_soak_deep_phase_only.py` and
+`python3 tests/test_soak_continuous_coverage.py` on the local environment above.
+All eleven collector tests PASS (1.471 seconds), including both datagram arrival
+orders, missing/duplicate/mismatched endpoints, equal timestamps and late-parent
+markers; all six lifecycle tests PASS (5.407 seconds). Retention/receive bounds,
+argv, environment, deadlines and ownership are unchanged. No new graph claim,
+Linux build, profiling activation or active-fixture access accompanies this delta.
