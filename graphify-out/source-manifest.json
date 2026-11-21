@@ -564,6 +564,7 @@
     "scripts/soak/distributed_profile.py": 8,
     "scripts/soak/fixture_archive.py": 7,
     "scripts/soak/lease_writer.py": 2,
+    "scripts/soak/many_close_profile.py": 3,
     "scripts/soak/many_phase_probe.py": 9,
     "scripts/soak/many_steps_sitecustomize.py": 3,
     "scripts/soak/measure_mtime.py": 3,
@@ -1712,7 +1713,7 @@
     "tests/test_soak_close_continuous.py": 26,
     "tests/test_soak_closure_gate.py": 10,
     "tests/test_soak_continuous_coverage.py": 11,
-    "tests/test_soak_deep_phase.py": 16,
+    "tests/test_soak_deep_phase.py": 17,
     "tests/test_soak_driver.py": 20,
     "tests/test_soak_fixture_archive.py": 13,
     "tests/test_soak_lease_writer.py": 2,
@@ -2436,6 +2437,7 @@
     "scripts/soak/distributed_profile.py": "752e1318bbf0eab4d151e9875621c85360cf68d2c048f463962af39e8f7e37b8",
     "scripts/soak/fixture_archive.py": "ae9a581d0ca686c3cacd335be011df66249090761e59ec3f42f66cd0147f9e72",
     "scripts/soak/lease_writer.py": "0511b61a3b587b0a5b0eabd9dd400689c63ecfe659bc1ae425b0bd1ab5fde10b",
+    "scripts/soak/many_close_profile.py": "502c9e5d8f067657cacc93847f3348d4437605907996d848433e752c370dfab4",
     "scripts/soak/many_phase_probe.py": "cf4466ff6ca26fdb6ac368df5e9438acdf4045e7ca5f5bf8fe97b857226a42f4",
     "scripts/soak/many_steps_sitecustomize.py": "1bbf2b0d1fbc5fd0851af11532e72f87d6d040568767e6a173d965b59dce1bbb",
     "scripts/soak/measure_mtime.py": "24f781e117242547a587c1d4c7cc4e4233b89f1c84b5cba1514215a87d060527",
@@ -3599,7 +3601,7 @@
     "tests/test_soak_close_continuous.py": "6a6ff0ee1934a4b348cc06f63e8842777223d2326e9e72134933fdb41019c3c7",
     "tests/test_soak_closure_gate.py": "2915745230c0b8201968c794af28b6ad2691a657ec0e62115083867829dca548",
     "tests/test_soak_continuous_coverage.py": "e8530b91e5b3ba01f9140e48e9e83b6cf31e343c13f1a1c17418a1c6cadc11bc",
-    "tests/test_soak_deep_phase.py": "ef6ec38988ce935a985ae778383a0a3244b54d6e3d3f82f256d5c623211dced5",
+    "tests/test_soak_deep_phase.py": "93b7e6eb85ce46d09c029f27efa8c4691b365a2fbfe300c83ccc0cb60006ca57",
     "tests/test_soak_driver.py": "ff5d337734897f5e890847bcf7e997a62bb6ed1361ea339b8faa81d7e38988f4",
     "tests/test_soak_fixture_archive.py": "cc2f61013452f262e212280bc89b62ce68f7a70961bddd4baf28aa9515a76d90",
     "tests/test_soak_lease_writer.py": "702bb2e7b1ea5917fa8861545ad8932253b7b018e04e080d1aaaffe72ef1ad2d",
@@ -3712,10 +3714,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2458
+    "calls": 2461
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "a6071ad352df9402a3f64c509349d0e4f122b147"
+  "source_commit": "8ddb16fe034ef0e75cb8c4698c150d485cc1d94c"
 }
