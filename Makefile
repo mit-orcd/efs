@@ -674,6 +674,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_fallocate_errno.py
 	python3 tests/test_virtual_export_handles.py
 	python3 tests/test_fuse_open_reply.py
+	python3 tests/test_k131_open_gone.py
 	python3 tests/test_fuse_lease_retention.py
 	python3 tests/test_inode_lock_stripes.py
 	python3 tests/test_create_admission_wait.py
@@ -1505,6 +1506,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k126_client_refresh.py unlink
 	python3 tests/test_k126_client_refresh.py rename
 	python3 tests/test_k126_rename_guard.py
+	python3 tests/test_k131_rename_open.py
 	python3 tests/test_k128_utimens_writer.py
 	python3 tests/test_k114_read_sites_live.py getchunks
 	python3 tests/test_k114_read_sites_live.py query

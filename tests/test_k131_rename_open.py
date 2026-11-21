@@ -7,7 +7,7 @@ re-walks the path once; a second replacement inside that single retry surfaces E
 Skips (NOTRUN) without FUSE."""
 import json, subprocess, sys
 from pathlib import Path
-ESTALE_BOUND = int(sys.argv[1]) if len(sys.argv) > 1 else 6
+ESTALE_BOUND = int(sys.argv[1]) if len(sys.argv) > 1 else 4
 root = Path(__file__).resolve().parents[1]
 p = subprocess.run([sys.executable, str(root / 'scripts/evidence/k126/rename_open.py')], capture_output=True, text=True, timeout=240)
 out = p.stdout + p.stderr
