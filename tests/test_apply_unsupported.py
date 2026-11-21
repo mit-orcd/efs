@@ -40,14 +40,16 @@ for kind in ('unlink', 'rmdir'):
     assert 'uint8_t group)' in fn.split('{', 1)[0], kind
     if kind == 'unlink':
         chk = fn.index('efs_meta_apply_name_in_group(h->kv, parent, name, group)')
-        assert chk < fn.index('efs_meta_apply_unlink_op(') and 'EFS_ERR_BUSY' in fn[chk:chk + 120], kind
+        assert chk < fn.index('efs_meta_apply_unlink_admitted(') and 'EFS_ERR_BUSY' in fn[chk:chk + 120], kind
     else:
         # RMDIR now validates the victim and its used lanes in the metadata
         # group entry point, before any victim read. The real linked fixture
         # below exercises the same name-placement refusal through this call.
-        assert 'efs_meta_apply_rmdir_group(h->kv, parent, name, now,' in fn
-        assert 'unlink_cmd_opid(cmd, clen, nl, &q), group)' in fn
+        assert 'efs_meta_apply_rmdir_group_admitted(h->kv, parent, name, now,' in fn
+        assert 'unlink_cmd_opid(cmd, clen, nl, &q), group, admitted)' in fn
         assert 'efs_meta_apply_rmdir_op(' not in fn
+    # K138: the immutable admission shard is validated before any metadata read.
+    assert fn.index('remove_admitted(cmd, nl, group, &admitted)') < fn.index('efs_meta_apply_'), kind
     assert 'apply_%s_cmd(h, cmd, clen, index, group)' % kind in dispatch, kind
 # K136 N5: a UTIMENS home entry (no lane bits) is refused when its inode shard is not the applying group's.
 ut = function('static int apply_utimens_cmd(')
@@ -206,6 +208,7 @@ nsprog = '#define HOST_OPID_TRAILER 0\n' + r"""
 #include "efs/meta_cmd.h"
 #include "efs/raft.h"
 #include "efs/txn.h"
+#include "efs/session.h"
 #include <assert.h>
 #include <stdarg.h>
 #include <sys/stat.h>
@@ -216,9 +219,10 @@ void efs_telemetry_log(int critical, const char *format, ...) { (void)critical; 
 #define APPLY_LOG(...) ((void)0)
 struct efs_raft_host {struct efs_kv *kv;};
 static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(int i=0;i<8;i++)v=v<<8|p[i];return v;}
+static uint32_t rd32be(const uint8_t *p){uint32_t v=0;for(int i=0;i<4;i++)v=v<<8|p[i];return v;}
 static const struct efs_opid_req *unlink_cmd_opid(const uint8_t *c, uint32_t n, uint8_t nl, struct efs_opid_req *q)
 { (void)c; (void)n; (void)nl; (void)q; return NULL; }
-""" + function('static int apply_unlink_cmd(') + '\n' + function('static int apply_rmdir_cmd(') + r"""
+""" + function('static int remove_admitted(') + '\n' + function('static int apply_unlink_cmd(') + '\n' + function('static int apply_rmdir_cmd(') + r"""
 #define T0 1000000000000000000ull
 static const struct efs_meta_attrs at = {1000, 1000, T0};
 static const char *pick(efs_ino_t parent, int same)
@@ -241,6 +245,9 @@ static uint32_t pack(uint8_t *c, uint8_t tag, efs_ino_t parent, const char *nm)
     for (int i = 0; i < 8; i++) c[1 + i] = (uint8_t)(parent >> (56 - 8 * i));
     c[17] = (uint8_t)nl;
     memcpy(c + 18, nm, nl);
+    uint32_t admitted = efs_kv_inode_shard(parent);
+    for (int i = 0; i < 4; i++) c[18 + nl + i] = (uint8_t)(admitted >> (24 - 8 * i));
+    c[18 + nl + 4] = 1;                                 /* K138 encoding version */
     return 18 + nl + EFS_OPID_UUID_LEN + 4;
 }
 int main(void)
@@ -278,6 +285,13 @@ int main(void)
             assert(efs_kv_key_dentry(hsh, parent, nm, hk, &hl) == EFS_OK && efs_kv_get(kv, hk, hl, hv, &hvl) == EFS_OK);
             assert(efs_txn_prepare_excl_value(kv, &t, &parts, hk, hl, hv, hvl, EFS_TXN_DEL, NULL, 0) == EFS_OK);
         }
+        /* K138: an unversioned entry and a foreign-group admission fail closed, before any read */
+        c[18 + strlen(nm) + 4] = 0;
+        assert((dir ? apply_rmdir_cmd(&h, c, n, 1, pg) : apply_unlink_cmd(&h, c, n, 1, pg)) == EFS_ERR_UNSUPPORTED);
+        c[18 + strlen(nm) + 4] = 1;
+        c[18 + strlen(nm) + 3] ^= 1;
+        assert((dir ? apply_rmdir_cmd(&h, c, n, 1, pg) : apply_unlink_cmd(&h, c, n, 1, pg)) == EFS_ERR_UNSUPPORTED);
+        c[18 + strlen(nm) + 3] ^= 1;
         rc = dir ? apply_rmdir_cmd(&h, c, n, 1, pg) : apply_unlink_cmd(&h, c, n, 1, pg);
         if (!same && stage) {
             assert(rc == EFS_ERR_BUSY);                  /* left the group: no read, no write of the other group's key */

@@ -1858,6 +1858,36 @@ static const struct efs_opid_req *unlink_cmd_opid(const uint8_t *cmd, uint32_t c
     return q;
 }
 
+/* K138: a REMOVE entry carries, in the bytes after the name, the shard its gate admitted the session
+ * on (BE32) and the encoding version 1. Anything else (an unversioned entry, a shard outside this
+ * group) is refused: fail closed, no old-entry fallback. */
+static int remove_admitted(const uint8_t *cmd, uint8_t nl, uint8_t group, uint32_t *admitted)
+{
+    const uint8_t *p = cmd + 18u + nl;
+
+    *admitted = rd32be(p);
+    if (p[4] != 1 || *admitted >= EFS_SESSION_BITS || efs_raft_shard_group(*admitted) != group)
+        return EFS_ERR_UNSUPPORTED;
+    return EFS_OK;
+}
+
+#if EFS_FAULTS
+/* K138 live gate: print the placement this replica sees at apply, so the test can prove the dentry
+ * shard moved (within the group) after the gate admitted the remove. */
+static void host_fault_remove_placement(struct efs_raft_host *h, efs_ino_t parent,
+                                        const char *name, uint32_t admitted, uint8_t group)
+{
+    struct efs_meta_row row;
+
+    if (getenv("EFS_FAULT_REMOVE_HOLD_ADMITTED_FILE") &&
+        efs_raft_shard_group(efs_kv_inode_shard(parent)) == group &&
+        efs_meta_apply_get_inode(h->kv, parent, &row) == EFS_OK)
+        fprintf(stderr, "K138 placement parent=%llu name=%s admitted=%u current=%u layout=%u group=%u\n",
+                (unsigned long long)parent, name, admitted,
+                efs_kv_dentry_shard(parent, name, row.layout), row.layout, group);
+}
+#endif
+
 static int apply_unlink_cmd(struct efs_raft_host *h, const uint8_t *cmd,
                             uint32_t clen, uint64_t index, uint8_t group)
 {
@@ -1866,6 +1896,7 @@ static int apply_unlink_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     uint8_t nl;
     uint64_t now;
     struct efs_opid_req q;
+    uint32_t admitted;
     int rc;
 
     if (clen < 18)
@@ -1877,12 +1908,17 @@ static int apply_unlink_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         return EFS_ERR_UNSUPPORTED;
     memset(name, 0, sizeof(name));
     memcpy(name, cmd + 18, nl);
+    if (remove_admitted(cmd, nl, group, &admitted) != EFS_OK)
+        return EFS_ERR_UNSUPPORTED;
+#if EFS_FAULTS
+    host_fault_remove_placement(h, parent, name, admitted, group);
+#endif
     /* K136: the entry is ordered by `group`'s log. If the directory left LOCAL after the leader's gate, the name's
      * dentry is a hashed key of the other group: answer BUSY without reading or writing it; the retry takes the
      * transaction path. */
     rc = !efs_meta_apply_name_in_group(h->kv, parent, name, group) ? EFS_ERR_BUSY :
-         efs_meta_apply_unlink_op(h->kv, parent, name, now,
-                                  unlink_cmd_opid(cmd, clen, nl, &q));
+         efs_meta_apply_unlink_admitted(h->kv, parent, name, now,
+                                  unlink_cmd_opid(cmd, clen, nl, &q), admitted);
     /* W45: the rc IS the ring verdict (UNLINK is on host_apply's
      * ring-only list, so it never halts the log). NOT_FOUND here means
      * the dentry went away between the leader's pre-check and the apply
@@ -1917,6 +1953,7 @@ static int apply_unlink_guard_cmd(struct efs_raft_host *h, const uint8_t *cmd, u
     efs_ino_t ino, parent;
     char name[EFS_MAX_NAME];
     struct efs_opid_req q;
+    uint32_t admitted;
     int rc;
 
     if (clen < 3 + 8)
@@ -1939,8 +1976,13 @@ static int apply_unlink_guard_cmd(struct efs_raft_host *h, const uint8_t *cmd, u
     parent = rd64be(in + 1);
     memset(name, 0, sizeof(name));
     memcpy(name, in + 18, nl);
-    rc = efs_meta_apply_unlink_guarded(h->kv, parent, name, rd64be(in + 9),
-                                       unlink_cmd_opid(in, ilen, (uint8_t)nl, &q), ino, &g);
+    if (remove_admitted(in, (uint8_t)nl, group, &admitted) != EFS_OK)
+        return EFS_ERR_UNSUPPORTED;
+#if EFS_FAULTS
+    host_fault_remove_placement(h, parent, name, admitted, group);
+#endif
+    rc = efs_meta_apply_unlink_guarded_admitted(h->kv, parent, name, rd64be(in + 9),
+                                       unlink_cmd_opid(in, ilen, (uint8_t)nl, &q), ino, &g, admitted);
     /* The decision row (COMMIT or ABORT) lives on the inode's shard: arm its recovery mark so the
      * sweep retires it if the handler that proposed this entry is gone. */
     if (g.has_txn && (rc == EFS_OK || rc == EFS_ERR_STALE))
@@ -1993,6 +2035,7 @@ static int apply_rmdir_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     uint8_t nl;
     uint64_t now;
     struct efs_opid_req q;
+    uint32_t admitted;
     int rc;
 
     if (clen < 18)
@@ -2004,8 +2047,13 @@ static int apply_rmdir_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         return EFS_ERR_UNSUPPORTED;
     memset(name, 0, sizeof(name));
     memcpy(name, cmd + 18, nl);
-    rc = efs_meta_apply_rmdir_group(h->kv, parent, name, now,
-                                   unlink_cmd_opid(cmd, clen, nl, &q), group);
+    if (remove_admitted(cmd, nl, group, &admitted) != EFS_OK)
+        return EFS_ERR_UNSUPPORTED;
+#if EFS_FAULTS
+    host_fault_remove_placement(h, parent, name, admitted, group);
+#endif
+    rc = efs_meta_apply_rmdir_group_admitted(h->kv, parent, name, now,
+                                   unlink_cmd_opid(cmd, clen, nl, &q), group, admitted);
     /* W45: NOT_FOUND is the verdict (see apply_unlink_cmd); the retry of a
      * committed rmdir is the op-id window's job. */
     if (rc != EFS_OK) {
@@ -6743,12 +6791,12 @@ static int pack_create_cmd(uint8_t *out, uint32_t *len, efs_ino_t parent,
     return EFS_OK;
 }
 
-/* Same encoding as sim pack_unlink. Session bytes are zero (not hosted).
- * An op-id trailer (I16) follows when the command is HOST_OPID_TRAILER
+/* Same encoding as sim pack_unlink, except the bytes after the name hold the admitted shard (BE32)
+ * and the encoding version 1 (K138; remove_admitted decodes them). An op-id trailer (I16) follows when the command is HOST_OPID_TRAILER
  * bytes longer than the base. */
 static int pack_unlink_cmd(uint8_t *out, uint32_t *len, efs_ino_t parent,
                            uint64_t now, const char *name,
-                           const struct efs_opid_req *q)
+                           const struct efs_opid_req *q, uint32_t admitted)
 {
     size_t nl = strlen(name);
     uint32_t n;
@@ -6768,6 +6816,8 @@ static int pack_unlink_cmd(uint8_t *out, uint32_t *len, efs_ino_t parent,
     memcpy(out + 18, name, nl);
     p = out + 18 + nl;
     memset(p, 0, EFS_OPID_UUID_LEN + 4);
+    wr32be(p, admitted);
+    p[4] = 1;
     p += EFS_OPID_UUID_LEN + 4;
     (void)pack_opid_trailer(p, q);
     *len = n;
@@ -6776,9 +6826,9 @@ static int pack_unlink_cmd(uint8_t *out, uint32_t *len, efs_ino_t parent,
 
 static int pack_rmdir_cmd(uint8_t *out, uint32_t *len, efs_ino_t parent,
                           uint64_t now, const char *name,
-                          const struct efs_opid_req *q)
+                          const struct efs_opid_req *q, uint32_t admitted)
 {
-    int rc = pack_unlink_cmd(out, len, parent, now, name, q);
+    int rc = pack_unlink_cmd(out, len, parent, now, name, q, admitted);
 
     if (rc == EFS_OK)
         out[0] = EFS_MD_CMD_RMDIR;
@@ -18671,6 +18721,22 @@ static int host_opid_replay(struct efs_raft_host *h, uint32_t shard,
     return hit;
 }
 
+/* K138: a remove's retry may meet a window its first attempt recorded on the parent's shard (the
+ * directory was LOCAL, then split). Probe the dentry shard `shard` the gate admitted this attempt
+ * on, then the parent's inode shard when it lies in the same group (a foreign group's window is
+ * never read here). The session is unregistered on a shard it was not admitted on: a miss. */
+static int host_remove_replay(struct efs_raft_host *h, uint32_t shard, efs_ino_t parent,
+                              const struct efs_opid_req *q, struct efs_opid_reply *rep)
+{
+    uint32_t old = efs_kv_inode_shard(parent);
+    int hit = host_opid_replay(h, shard, q, rep);
+
+    if (hit || old == shard || efs_raft_shard_group(old) != efs_raft_shard_group(shard))
+        return hit;
+    hit = host_opid_replay(h, old, q, rep);
+    return hit == EFS_ERR_UNREGISTERED ? 0 : hit;
+}
+
 /* Reply for a replayed directory op that created or named an inode: the
  * recorded ino's current row (stat) or, if it is already gone again, the
  * bare OK the first attempt got. */
@@ -22352,7 +22418,7 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
          * recorded OK instead of ENOENT. */
         struct efs_opid_reply rep;
         int admitted=host_namespace_session_admit_covered(h,dsh,q,&hint,(uint8_t)((1u<<efs_raft_shard_group(psh))|(1u<<efs_raft_shard_group(dsh))));
-        int hit=admitted==EFS_OK?host_opid_replay(h,dsh,q,&rep):admitted;
+        int hit=admitted==EFS_OK?host_remove_replay(h,dsh,parent,q,&rep):admitted;
 
         if (hit < 0) {
             rc = hit;
@@ -22492,7 +22558,10 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
                 same = 0;
         }
         if (same) {
-            rc = pack_rmdir_cmd(rmcmd, &rmlen, parent, now, name, q);
+#if EFS_FAULTS
+            host_fault_hold_file("EFS_FAULT_REMOVE_HOLD_ADMITTED_FILE");
+#endif
+            rc = pack_rmdir_cmd(rmcmd, &rmlen, parent, now, name, q, dsh);
             if (rc == EFS_OK)
                 rc = host_propose_wait(h, g0, rmcmd, rmlen, &hint);
             goto rmdir_done;
@@ -23090,7 +23159,7 @@ static void host_unlink_impl(efs_ino_t parent, const char *name, int is_dir,
          * the recorded OK (ino, nlink after) instead of ENOENT. */
         struct efs_opid_reply rep;
         int admitted=host_namespace_session_admit_after_group(h,dsh,q,0,efs_raft_shard_group(dsh),&hint);
-        int hit=admitted==EFS_OK?host_opid_replay(h,dsh,q,&rep):admitted;
+        int hit=admitted==EFS_OK?host_remove_replay(h,dsh,parent,q,&rep):admitted;
 
         if (hit < 0) {
             rc = hit;
@@ -23183,8 +23252,12 @@ static void host_unlink_impl(efs_ino_t parent, const char *name, int is_dir,
         row.ino = dent.ino; row.mode = dent.type;
         rc = EFS_OK;
     }
+#if EFS_FAULTS
     if (rc == EFS_OK)
-        rc = pack_unlink_cmd(cmd, &clen, parent, now_ns(), name, q);
+        host_fault_hold_file("EFS_FAULT_REMOVE_HOLD_ADMITTED_FILE");
+#endif
+    if (rc == EFS_OK)
+        rc = pack_unlink_cmd(cmd, &clen, parent, now_ns(), name, q, dsh);
     if (rc == EFS_OK && ug.on) {
         /* K121 stage 4: the entry carries its guard; the other group's lanes are pinned first. */
         uint8_t *gb = malloc(3 + 8 + EFS_META_PIN_WIRE_MAX + HOST_CMD_MAX);

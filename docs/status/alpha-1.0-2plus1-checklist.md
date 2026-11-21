@@ -261,7 +261,7 @@ Historical October 22 legend (retained):
 | K135 | A refused full-chunk PUT leaves its cache entry clean, never retried | client, data safety / write-back cache | FIXED | yes | [K135](k/K135.md) |
 | K136 | An apply reads the other Raft group: members diverge at one index | server, metadata / replicated state machine determinism | FIXED | yes | [K136](k/K136.md) |
 | K137 | Two mounts appending to shared files stall and fail with EIO | client, metadata / append reservation between two sessions | FIXED | yes | [K137](k/K137.md) |
-| K138 | Unlink or rmdir racing the start of a directory split returns EIO once | server, metadata / directory split | OPEN | no | [K138](k/K138.md) |
+| K138 | Unlink or rmdir racing the start of a directory split returns EIO once | server, metadata / directory split | FIXED | no | [K138](k/K138.md) |
 | K139 | A member deletes a fragment for any well-formed ticket from any peer | server, storage / trust of orphan delete requests | FIXED | yes | [K139](k/K139.md) |
 | K140 | K133 stream certificate files are never removed | server, storage / metadata files of the stream floor | FIXED | no | [K140](k/K140.md) |
 | K141 | TSan lane cannot build test_apply_ring on amd: metrics.c unused result | tests, sanitizer lane build / compiler warning | CLOSED | no | [K141](k/K141.md) |
@@ -277,8 +277,9 @@ Historical October 22 legend (retained):
 | K151 | The packer runs about 50 s behind on files it may already pack | server, packing throughput under a small-file create load (D4) | OPEN | no | [K151](k/K151.md) |
 | K152 | fsync returns EIO when two forwarded batches of one REPORT are answered STALE after applying | client, metadata / REPORT retry loop under lost replies (K122 family) | FIXED | no | [K152](k/K152.md) |
 | K153 | A write under capacity pressure polls with 100 ms sleeps for up to 30 s | client, write admission under pressure (rule: no sleep-poll loops) | OPEN | no | [K153](k/K153.md) |
+| K154 | A remove retried after a split to another group can delete a re-created name | server, metadata / op-id receipts across groups after a directory split | OPEN | yes | [K154](k/K154.md) |
 
-Current counts: 71 FIXED / 21 VERIFIED / 43 VERIFY / 4 CLOSED / 4 DECIDED / 10 OPEN (153 rows).
+Current counts: 72 FIXED / 21 VERIFIED / 43 VERIFY / 4 CLOSED / 4 DECIDED / 10 OPEN (154 rows).
 <!-- K-REGISTER:END -->
 
 

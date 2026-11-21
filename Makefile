@@ -950,6 +950,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_tiny_overload_oracle.py
 	python3 tests/test_session_register_verdict.py
 	python3 tests/test_namespace_session_apply.py
+	python3 tests/test_k138_replay.py
 	python3 tests/test_gc_session_admission.py
 	python3 tests/test_partition_fence_verdict.py
 	python3 tests/test_mkdir_committed_reply.py
@@ -1527,6 +1528,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_e3_catchup.py 4
 	python3 tests/test_e3_catchup.py 5
 	python3 tests/test_k136_removed_parent.py
+	python3 tests/test_k138_split_admission.py
 	python3 tests/test_conn_idle_reap.py
 	python3 tests/test_report_stepdown.py
 	python3 tests/test_k148_dead_coordinator.py

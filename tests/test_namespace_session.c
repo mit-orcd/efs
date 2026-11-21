@@ -1,4 +1,6 @@
 #include "efs/meta_apply.h"
+#include "efs/dir_layout.h"
+#include "efs/raft.h"
 #include "efs/session.h"
 #include "efs/txn.h"
 #include "efs/kv_key.h"
@@ -113,4 +115,57 @@ static void cold_shared_guards(void)
   char path[1024];assert(snprintf(path,sizeof(path),"%s/%s",root,entry->d_name)<(int)sizeof(path));assert(!unlink(path));}
  assert(!closedir(dir) && !rmdir(root));
 }
-int main(void){namespace_effects();shared_guards();cold_shared_guards();puts("namespace session: fenced replay/effects refused; concurrent shared guards block revocation through commit/abort and delayed prepare; cold WAL guards/floors PASS");}
+/* K138 (review of Nov 15): the first attempt of a remove is admitted while the directory is LOCAL (window on the parent's
+ * shard); a split begins; the client resends the same identity and the gate admits it on the new dentry shard. The retry
+ * must find the first attempt's receipt (it answers OK, applies nothing), and must never apply a second time: with the
+ * name re-created in between, the retry used to remove the new file (data loss). */
+static void split_retry_windows(void)
+{
+ for(int isdir=0;isdir<2;isdir++) for(int recreate=1;recreate>=0;recreate--) {
+  struct efs_kv *kv=efs_kv_mem_create();assert(kv);assert(!efs_meta_apply_init(kv,1));
+  uint32_t old=efs_kv_inode_shard(1);char name[32];uint32_t current=old;
+  for(unsigned i=0;current==old || efs_raft_shard_group(current)!=efs_raft_shard_group(old);i++) {
+   assert(i<1000);snprintf(name,sizeof(name),"k138r-%u",i);
+   current=efs_kv_dentry_shard(1,name,EFS_META_LAYOUT_HASHED);
+  }
+  struct efs_meta_attrs at={.now=1};efs_ino_t ino=0,ino2=0;struct efs_meta_row row;struct efs_meta_dentry dent;
+  assert(!(isdir?efs_meta_apply_mkdir(kv,&at,1,S_IFDIR|0700,name,&ino):
+                efs_meta_apply_create_file(kv,&at,1,S_IFREG|0600,name,&ino)));
+  struct efs_opid_req q={.id={.session_epoch=1,.seq=1}};q.id.client_uuid[15]=120;
+  assert(!efs_session_create(kv,q.id.client_uuid,1));
+  assert(!efs_session_register(kv,q.id.client_uuid,1,old));
+  assert(!efs_session_establish(kv,old,q.id.client_uuid,1));
+  uint8_t group=efs_raft_shard_group(old);
+  #define REMOVE(adm) (isdir?efs_meta_apply_rmdir_group_admitted(kv,1,name,2,&q,group,adm): \
+                             efs_meta_apply_unlink_admitted(kv,1,name,2,&q,adm))
+  assert(REMOVE(old)==EFS_OK);                              /* the original, admitted on `old` while LOCAL */
+  if(recreate)
+   assert(!(isdir?efs_meta_apply_mkdir(kv,&at,1,S_IFDIR|0700,name,&ino2):
+                  efs_meta_apply_create_file(kv,&at,1,S_IFREG|0600,name,&ino2)) && ino2!=ino);
+  assert(!efs_meta_dir_begin_split(kv,1));
+  assert(!efs_meta_apply_get_inode(kv,1,&row) && row.layout==EFS_META_LAYOUT_SPLITTING);
+  assert(efs_kv_dentry_shard(1,name,row.layout)==current);
+  assert(!efs_session_register(kv,q.id.client_uuid,1,current));
+  assert(!efs_session_establish(kv,current,q.id.client_uuid,1));
+  assert(REMOVE(current)==EFS_OK);                          /* the retry, admitted on the new shard: the receipt */
+  if(recreate)
+   assert(!efs_meta_apply_lookup(kv,1,name,&dent) && dent.ino==ino2);   /* the re-created name survives */
+  else
+   assert(efs_meta_apply_lookup(kv,1,name,&dent)==EFS_ERR_NOT_FOUND);
+  /* fencing stays an error: the session fenced on the parent's shard, the retry's fallback probe reports it */
+  assert(!efs_session_fence_local(kv,old,q.id.client_uuid,2));
+  assert(REMOVE(current)==EFS_ERR_FENCED);
+  /* a session unregistered on a fallback shard is a miss, not an error: a new identity admitted on `current` only */
+  q.id.client_uuid[15]=121;q.id.seq=1;
+  assert(!efs_session_create(kv,q.id.client_uuid,1));
+  assert(!efs_session_register(kv,q.id.client_uuid,1,current));
+  assert(!efs_session_establish(kv,current,q.id.client_uuid,1));
+  struct efs_opid_reply reply;
+  assert(efs_meta_apply_remove_probe(kv,1,current,current,&q.id,&reply)==0);
+  #undef REMOVE
+  efs_kv_mem_free(kv);
+ }
+ puts("K138 retry admitted on the post-split shard finds the first attempt's receipt and never removes a re-created name PASS");
+}
+
+int main(void){split_retry_windows();namespace_effects();shared_guards();cold_shared_guards();puts("namespace session: fenced replay/effects refused; concurrent shared guards block revocation through commit/abort and delayed prepare; cold WAL guards/floors PASS");}

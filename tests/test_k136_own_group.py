@@ -29,6 +29,7 @@ def function(path, signature):
 code = r'''
 #include "apply_internal.h"
 #include "init.h"
+#include "efs/session.h"
 #include <assert.h>
 #include <stdio.h>
 static struct efs_meta_row parent_row, victim_row;
@@ -54,14 +55,14 @@ int dent_get_tx(struct efs_kv *kv,uint32_t sh,efs_ino_t parent,const char *name,
     dent_reads++;*out=current;return EFS_OK;
 }
 int opid_hosted(const struct efs_opid *id) {(void)id;return 1;}
-int efs_meta_apply_opid_probe(struct efs_kv *kv,uint32_t shard,
+int efs_meta_apply_remove_probe(struct efs_kv *kv,efs_ino_t parent,uint32_t dsh,uint32_t admitted,
     const struct efs_opid *id,struct efs_opid_reply *rep) {
-    (void)kv;(void)id;
-    assert(efs_raft_shard_group(shard)==group);rep->rc=EFS_OK;return replay;
+    (void)kv;(void)parent;(void)id;
+    assert(efs_raft_shard_group(dsh)==group && efs_raft_shard_group(admitted)==group);rep->rc=EFS_OK;return replay;
 }
-int efs_meta_apply_rmdir_op(struct efs_kv *kv,efs_ino_t parent,const char *name,
-    uint64_t now,const struct efs_opid_req *q) {
-    (void)kv;(void)parent;(void)name;(void)now;(void)q;
+static int rmdir_admitted(struct efs_kv *kv,efs_ino_t parent,const char *name,
+    uint64_t now,const struct efs_opid_req *q,uint32_t admitted) {
+    (void)kv;(void)parent;(void)name;(void)now;(void)q;(void)admitted;
     assert(efs_raft_shard_group(efs_kv_inode_shard(current.ino))==group && "foreign victim read");
     for(unsigned lane=0;lane<EFS_META_LANES;lane++)
         if(victim_row.layout==EFS_META_LAYOUT_HASHED && (victim_row.used_shards&(1ull<<lane)))
@@ -123,6 +124,7 @@ if args.case in ('host','all'):
     code += r'''
 struct efs_raft_host {struct efs_kv *kv;};
 static uint64_t rd64be(const uint8_t *p) {return rd64(p);}
+static uint32_t rd32be(const uint8_t *p) {return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
 static const struct efs_opid_req *unlink_cmd_opid(const uint8_t *cmd,
     uint32_t n,uint8_t nl,struct efs_opid_req *q) {
     (void)cmd;(void)n;(void)nl;(void)q;return NULL;
@@ -131,11 +133,13 @@ static const struct efs_opid_req *unlink_cmd_opid(const uint8_t *cmd,
 #define APPLY_LOG(...) ((void)0)
 '''
     code += function('src/meta/meta_apply/namespace.c','int efs_meta_apply_name_in_group(')
+    code += function('src/server/raft_host.c','static int remove_admitted(')
     code += function('src/server/raft_host.c','static int apply_rmdir_cmd(')
     code += r'''
 static void host_case(struct efs_kv *kv) {
     struct efs_raft_host h={.kv=kv};uint8_t cmd[64]={0};
     cmd[8]=1;cmd[16]=1;cmd[17]=3;memcpy(cmd+18,"mvd",3);
+    {uint32_t adm=efs_kv_inode_shard(1);cmd[21]=(uint8_t)(adm>>24);cmd[22]=(uint8_t)(adm>>16);cmd[23]=(uint8_t)(adm>>8);cmd[24]=(uint8_t)adm;cmd[25]=1;}
     parent_absent=0;parent_row.layout=EFS_META_LAYOUT_LOCAL;
     victim_reads=removes=0;current.ino=2;
     assert(apply_rmdir_cmd(&h,cmd,sizeof(cmd),1,group)==EFS_ERR_BUSY);
