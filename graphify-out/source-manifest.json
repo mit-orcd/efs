@@ -3629,7 +3629,7 @@
     "tests/test_task_i_host_guard.py": "416a36492d71c09698bee495953a4ea100a24c99f8527225ce4574fbe2dbbabb",
     "tests/test_task_i_preserve.py": "85bfdbf86eebe7b070f423ae98e83f97a1abe7b9510f9accad0ae6cfc9db0b2d",
     "tests/test_tcp_counts.c": "cc4c08f06113616bbe466df04f3688b0c81d9ef8396ad87a7bd1cbaf6dc7b223",
-    "tests/test_tcp_recv_timeout.c": "cc586701bbb6355538d8ac8dfe4cfbf02cda97ae07939cb03fb4ecfaeb843ee3",
+    "tests/test_tcp_recv_timeout.c": "cac8a837b92fa9d1d5de8e64d3fcd9a39de70d63c95c833523c143b8b1679d3a",
     "tests/test_telemetry.c": "fca2f1ea94ad9fc19681ba61d53e5508e499e03c389ba46eaf2f547ff0d57cfc",
     "tests/test_tests_for.py": "1cd7830a049d979878fda4ab8a66b60e1f04b961cb2cfdd89334b935c80541b5",
     "tests/test_tiny_fragment_audit.py": "848d8e7615d508e91e6130af33114345c3772b3c8fa78ff0f4556d235f3d6c20",
@@ -3721,5 +3721,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "0f4280a43572c5c4e9ae41abedf19e67479ed0c1"
+  "source_commit": "1acccd3769a82bd6c244f064945c8bc6c926c287"
 }
