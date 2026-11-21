@@ -6,7 +6,7 @@ import csrc
 root = Path(__file__).resolve().parents[1]
 s = csrc.module('raft_host')
 a = s.index('static int host_namespace_session_prepare_owner(')
-b = s.index('static int host_namespace_session_admit_covered', a)
+b = s.index('static int host_namespace_session_prepare(', a)  # the owner proof ends where the participant prepare begins
 pre = r'''
 #include "efs/opid.h"
 #include "efs/session.h"

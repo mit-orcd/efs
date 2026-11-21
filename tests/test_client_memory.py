@@ -119,6 +119,7 @@ static uint32_t fuse_chunk_size(void) { return EFS_CHUNK_SIZE; }
 static int flush_error, drains, trims;
 /* Exercise the foreground fallback with background startup unavailable. The
  * worker/admission harnesses separately cover successful asynchronous startup. */
+#define FUSE_PRESSURE_CONTENDED 1  /* append.h enum value */
 static int fuse_pressure_kick(void) { return 0; }
 void efs_rdcache_trim(void) { trims++; }
 static int fuse_pressure_flush(efs_ino_t ino) {

@@ -110,7 +110,7 @@ int main(void) {
   * refusal even with a leader-selected FileID and layout. */
  missing_parent=1;replay=0;
  assert(create_file_batch(kv,&at,1,S_IFREG|0644,"absent",NULL,1,want,
-     EFS_META_LAYOUT_HASHED,NULL,0,0,0,NULL,&ino)==EFS_ERR_NOT_FOUND);
+     EFS_META_LAYOUT_HASHED,NULL,0,0,0,NULL,NULL,0,&ino)==EFS_ERR_NOT_FOUND);
  assert(mkdir_batch(kv,&at,1,S_IFDIR|0755,"absent-dir",1,want,
      EFS_META_LAYOUT_LOCAL,NULL,&ino)==EFS_ERR_NOT_FOUND);
  assert(efs_kv_mem_batches(kv)==writes);efs_kv_mem_free(kv);

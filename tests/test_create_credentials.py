@@ -98,7 +98,7 @@ int main(void){
  assert(efs_fuse_readlink_ino(42,out,0)==-EINVAL);
  ino=999;
 #if EFS_FAULTS
- char marker[]="/tmp/efs-symlink-refusal-XXXXXX";int fd=mkstemp(marker);assert(fd>=0);close(fd);
+ const char*tmp=getenv("TMPDIR");char marker[4096];snprintf(marker,sizeof(marker),"%s/efs-symlink-refusal-XXXXXX",tmp&&*tmp?tmp:"/tmp");int fd=mkstemp(marker);assert(fd>=0);close(fd);
  assert(!setenv("EFS_FAULT_SYMLINK_CREATE_FILE",marker,1));before=symlink_calls;
  assert(efs_fuse_symlink_at("file",1,"soak-symlink-fault",&ino)==-EBUSY&&ino==999&&symlink_calls==before);
  assert(access(marker,F_OK)==-1&&errno==ENOENT);
