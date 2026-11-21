@@ -10,6 +10,7 @@
 #include "plock_init.h"
 #include "ll_run.h"
 #include "../stop_control.h"
+#include "../put_phase.h"
 
 /* Canonical absolute mountpoint, set once in main and logged at startup. */
 static char g_mountpoint[EFS_MAX_PATH] = "/";
@@ -979,6 +980,11 @@ static int efs_fuse_main_mt(int argc, char *argv[])
      * after the daemon fork, so the RDMA poller it may start belongs to the
      * serving process. A failure exits the child before FUSE_INIT; the
      * waiting parent reports it. */
+#if EFS_PUT_PHASE_DIAGNOSTICS
+    /* A diagnostic-only, exclusive local file; never initialize on PUT. */
+    if (efs_put_phase_init(getenv("EFS_PUT_PHASE_PATH"))<0)
+        fprintf(stderr,"PUT-PHASE unavailable: initialization failed\n");
+#endif
     /* Start the optional reporter only in the serving process, after fork.
      * A reporter started in the launcher would disappear in the child. */
     if (efs_metrics_start()) {

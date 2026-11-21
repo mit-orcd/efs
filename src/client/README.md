@@ -23,6 +23,7 @@
   | write blocks or fails before any PUT | PUT pool and write entry, Dcache store and read |
 - `put_window.c` — the PUT window (per-inode count of PUTs between marking a slot clean and recording its chunk; contract in `put_window.h`, guide below); `writer_state.c` — per-file writer state; `data_commit.c` — per-stripe fsync commit record (K35).
 - `stage_evict.c` — staging-table evictor; `bufpool.c` — shared body/scratch budget; `node_cache.c` — peer up/down marks.
+- `put_phase.c` / `put_phase.h` — compile-OFF PUT phase observer; fixed shared atomic rows, external native bounded snapshot reader, no operation-path output. See [diagnostic contract](../../docs/how-it-works/put-phase-diagnostic.md).
 - `put_ticket_owner.c` — the active PUT ticket ledger. [PUT to REPORT ownership](../../docs/how-it-works/put-report-transfer.md) traces landed bytes, dirty snapshots, exact acknowledgement and settlement.
 - `publication_ack_owner.c`, `publication_writeback.c` — epoch-owned writer publication queues; these staged interfaces are not called by the active REPORT driver.
 - `stop_phase.c` — unmount progress observer; `commands/` — Python generators for command help (not C).

@@ -1,4 +1,6 @@
 {"routes": [
+ {"question": "PUT phase snapshot is incomplete", "component": "client/put_phase",
+  "why": "Fixed single-writer atomic rows flag capacity, nesting, clocks and overflow; the bounded native snapshot reader skips unstable rows. See docs/how-it-works/put-phase-diagnostic.md"},
  {"question": "ticket STATUS repeats ReadIndex for the same group", "component": "server/raft_host.session",
   "why": "The STATUS submit branch reuses its successful fresh session-owner ReadIndex only when owner and ticket lane share the hosted group, retaining local floor and exact-ticket reads; mutations and foreign groups still need separate proof"},
  {"question": "first PUT repeats FileID lookup after open", "component": "client/put_ticket_owner",

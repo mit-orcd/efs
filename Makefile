@@ -34,6 +34,11 @@ CFLAGS = -O3 -g -fno-omit-frame-pointer -march=native -mtune=native \
 ifeq ($(EFS_FAULTS),1)
 CFLAGS += -DEFS_FAULTS=1
 endif
+# Separate instrumentation-only build; never enable in normal acceptance.
+ifeq ($(EFS_PUT_PHASE_DIAGNOSTICS),1)
+CFLAGS += -DEFS_PUT_PHASE_DIAGNOSTICS=1
+endif
+
 ifeq ($(EFS_MEMCHECK),1)
 CFLAGS += -DEFS_MEMCHECK=1
 endif
@@ -132,7 +137,7 @@ COMMON_SRCS = src/meta/append_plan.c $(COMMON_DIR)/publication.c $(COMMON_DIR)/p
               src/client/ops.c \
               src/client/read.c \
               src/client/write.c \
-              src/client/bufpool.c src/client/writer_state.c src/client/publication_ack_owner.c src/client/publication_writeback.c src/client/put_ticket_owner.c src/client/stop_phase.c src/client/data_commit.c src/client/put_window.c \
+              src/client/bufpool.c src/client/writer_state.c src/client/publication_ack_owner.c src/client/publication_writeback.c src/client/put_ticket_owner.c src/client/stop_phase.c src/client/data_commit.c src/client/put_window.c src/client/put_phase.c \
               src/client/inode_rpc.c \
               src/client/stage_evict.c \
               src/client/node_cache.c

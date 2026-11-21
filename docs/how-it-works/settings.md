@@ -127,6 +127,7 @@ Allowed under A8. Each reader was traced to every use of its flag: all guard std
 | `EFS_OPID_TRACE_VERBOSE` | `client/inode_rpc.c:392` (opid_begin) +10 | off; every operation-id begin/end | observability | — | `intel_package3_tests.py`, `intel_w100_private.py` | Keep: trace only |
 | `EFS_PACK_DBG` | `server/packer.c:1083` (pk_group) | off; packer drop reasons | observability | — | `d25_step4_gates.sh` | Keep: trace only |
 | `EFS_PERF_PATH` | `bench/bench_local.c:1060` (run_local_bench) +4 | with `--perf`: perf output path (default under the store or /tmp) | observability | — | `fuse_client_remount.sh`, `roll_efsd.sh`; `bench_profile.py` | Keep: recorder output path |
+| `EFS_PUT_PHASE_PATH` | `client/efs_fuse/main.c` after fork | off; absolute exclusive local snapshot path, fixed262272 bytes; read-only after setup; requires diagnostic build | observability | — | `test_put_phase.py` | Instrumentation only; never normal acceptance |
 | `EFS_PUT_TICKET_DBG` | `client/put_ticket_owner.c:40` (ticket_debug) +5 | off; PUT ticket lines | observability | — | — | Keep: trace only |
 | `EFS_QUERY_STAGE_TRACE` | `common/query_stage_trace.h:15` (efs_query_stage_enabled) | off; `1` prints query capture stages | observability | — | `test_query_root_refusals.py` | Keep: trace only |
 | `EFS_QUERY_WORK_SOCKET` | `common/query_stage_trace.h:47` (efs_query_work_enabled) +1 | off; a path sends at most 512 capture-work datagrams to that socket | observability | — | `gc_reclamation.py`, `test_query_work_trace.py` | Keep: trace only |
@@ -337,6 +338,8 @@ before/after counts earlier on this page describe the original Oct 24 audit.
 
 | Setting | Where | Effect | Kind | Disposition |
 | --- | --- | --- | --- | --- |
+| `EFS_PUT_PHASE_DIAGNOSTICS` | `Makefile`, `client/put_phase.h`, `client/put_phase.c`, `client/efs_fuse/main.c` | default0; compile PUT aggregate observer for a separate diagnostic build | build variant | Keep out of normal acceptance |
+| `EFS_PUT_PHASE_TEST` | `client/put_phase.c` | deterministic observer clock supplied only by unit harness | test seam | Unit tests only |
 | `EFS_FAULTS` | `Makefile` (`EFS_FAULTS=1`), 48 sites; `tests/faults/efsd`, `test_kv_compact_crash` | compiles every fault hook in; normal builds have none | fault/test build | Keep: test builds only (K24, W149) |
 | `EFS_BUILD_EXPIRY` | `Makefile` (`EFS_BUILD_EXPIRY=1`), `meta_apply/` (`create.c`, `namespace.c`, `sweep.c`), `raft_host.c`, `efs_mgmt.c`, `store.c`, `cli_help.h`; `src/meta/expiry.c` is linked only then | compiles the D33 scratch expiry feature in; product builds have none and refuse its requests | development build | Keep out of every gate: `make test-expiry` in such a tree (D42) |
 | `EFS_BENCH_BUILD` | `src/server/store.c` (6 sites), `src/bench/*.o` | the efs-bench copy of the store/writer code without daemon startup | build variant | Keep: efs-bench only |
