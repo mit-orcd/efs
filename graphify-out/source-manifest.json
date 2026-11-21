@@ -1741,7 +1741,7 @@
     "tests/test_sanitizer_gate.py": 6,
     "tests/test_segment_reply.c": 5,
     "tests/test_server_processes.py": 4,
-    "tests/test_session.c": 43,
+    "tests/test_session.c": 47,
     "tests/test_session_admission.py": 1,
     "tests/test_session_cleanup_cli.py": 1,
     "tests/test_session_combined_group.py": 1,
@@ -3702,7 +3702,7 @@
     "tests/test_sanitizer_gate.py": "50227ad1687ad495faa5150e6f838ba46a7c963fae8a7e32f94a33ce2311302c",
     "tests/test_segment_reply.c": "e350ccb350e759f9c030dea4687ed4e5845bb7c7a0f768b5f22226ce7f499990",
     "tests/test_server_processes.py": "f85223a247f04a69460c727bd8b8143cc9b9dec443bccae326eaaa08834b7890",
-    "tests/test_session.c": "fb1baecae24e3104a1b47065dd519e6ef7ac86e9accdbfb306ddaf2601e7b69c",
+    "tests/test_session.c": "91c259831579302a23843a4cac142542e7009f9ff3df9b25004d59d03cfe7499",
     "tests/test_session_admission.py": "f8f7481acd0beb4480f70649f6fb166e3be9db04b9c0f815469027ccc59782a5",
     "tests/test_session_cleanup_cli.py": "73688834e39fda8e9c1e05f575eb071df3b42e4682fd3c44abdeb963842fa2c7",
     "tests/test_session_combined_group.py": "8dec7c682491137ae80df7b9ed5dbb91d0913f55daaa8ed0dda4d5660289d56e",
@@ -3864,5 +3864,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "3df527a82d0ca9594abd3716ca70fd2f83d37ad0"
+  "source_commit": "5a0ecccca0db5ce0e1a6ccd5b2423d554833cb15"
 }
