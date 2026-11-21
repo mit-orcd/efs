@@ -1899,7 +1899,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "3c00f450df720b3d3bab7d107b73b1d020f3742ef51be4cba87a0fc528013383",
+    "Makefile": "5800bfef31faba8fc29a1d95cb5aa7e6f27256f9a2558c625ecc386fd124ba35",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -1924,7 +1924,7 @@
     "docs/how-it-works/put-report-transfer.md": "abe100fd24f0fcc7f8f84f9a36dcd1cc9f54983797d3f45a6cf72811e4318339",
     "docs/how-it-works/raft-host-map.md": "528b3af4bb93986e200efc3d73b253e5828ba21a4af6bfafadeffab1333f87c7",
     "docs/how-it-works/read-proof-lifetime.md": "4df456cdfc112d7c86c3aa9e5173c198096ecd3939f4690db2d6930e83164e23",
-    "docs/how-it-works/settings.md": "43258a1f20fa92281619b8b867fa91df0728bd55d4ab7dff39a67b61f5c0855b",
+    "docs/how-it-works/settings.md": "d541a7615c8d0233a3f288773ad758ba56e378b7502e166ff4cb3d4b8fbc0a5a",
     "docs/how-it-works/structure-validation.md": "2697bc9d8719c0ba5c2a1b0138c2020cc76a2f65adc9c3acc428786f757ab964",
     "docs/how-it-works/test-hosts.md": "487dae0c753831b03a489a6ead53fd5b3f9910414dd3480313ef8efb3c39ddad",
     "docs/how-it-works/testing.md": "16775e222860f4ed888f6af2bd53b7a05380adb70c453ff71936f7afbd4b5e3a",
@@ -2816,7 +2816,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "9534e099498428b671ac17fdec152860d9e967bcc76c41a1c2da37be81a765dc",
+    "tests/budgets.tsv": "4c7783735a074fbac22de005763ffa974525285336727418f160afc2095e3faa",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -3530,7 +3530,7 @@
     "tests/test_pressure_wait_budget.py": "3d31367de871be120bc3804475538e5f196ecbc1686cf864b99233d0ca52f38f",
     "tests/test_propose_hold_ownership.py": "e5c6cc198b0c44f37bff483b12dd692f87f218200651c26ce3902a385b848c5e",
     "tests/test_pub_stage.c": "883d78df5f91ced44917a0af94b624951521a08d76ef7820b201638433e82d13",
-    "tests/test_pub_unit_forward_abort.py": "4d1a2e1b5d6ab1a52e38a6e21996f835c370bcc686599fb0ef22ab6afaf4d20d",
+    "tests/test_pub_unit_forward_abort.py": "3cb88b5d3c90140b642d778bed6f8c338843a8c5be15c97c6f7076c2a3fe3791",
     "tests/test_pub_unit_setup.py": "417c32dc0dfd20aeeda73eb55aaf8e34790633b19049b8c005c776e25825f5b4",
     "tests/test_pub_units.py": "71d8106b6c5b0c197293134834842a15d62ae87cc58bd8398617b7c53cb0d74c",
     "tests/test_publication_ack.c": "ee48317fcc1fd3b03ccc9ec4ad40931f059c2e0f2014995161b6d92faad294ae",
@@ -3864,5 +3864,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "3df527a82d0ca9594abd3716ca70fd2f83d37ad0"
+  "source_commit": "5a0ecccca0db5ce0e1a6ccd5b2423d554833cb15"
 }
