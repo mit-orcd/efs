@@ -9,3 +9,17 @@ Native markers observed 250 successful opens totaling 34.713882129 s, 250 writes
 Window 123833701–123904610 monotonic milliseconds contains 165 completed CLOSE-PROF samples at least 100 ms: zero errors/invalid lines, total 30.191 s, PUT 17.303 s, REPORT 12.888 s, buffer and append-lock waits zero. Max close 362 ms, PUT 259 ms, REPORT 196 ms. Eleven samples were outside the window. These are selected shared-client samples, not a complete or case-exclusive close denominator. They support prioritizing PUT/REPORT and open costs without proving a product cause or fix.
 
 Compact source receipts are `close-window.json`, `native-prepared.json`, and `native-closure.json` in `/Users/mike/Documents/Codex/efs-soak-continuous-diagnostic-many-close-20261120-01`. The private service is inactive with MainPID 0; process absence was verified before removing observer copies and private logs. The main guarded deleting/reusing fixture continues. Existing dedicated many-file fix chat received the evidence; no duplicate chat or campaign was created.
+
+## Reproduction and environment
+
+Use the three existing Linux VMs (efs1–3), TCP, two metadata groups, four FUSE mounts, and eight deleting/reusing background workers (four each on efs1/2, 100 reusable slots per host). Limits remain 512 MiB per node, 250 MiB per client/workload/diagnostic, 2 GiB per member; guards remain Mac free 100 GiB, guest data free 5 GiB, OS free 1 GiB, MemAvailable 200 MiB, store 6 GiB, and a 90-second write lease. No concurrent build ran in the diagnostic window.
+
+Prepare a **fresh** diagnostic identity using the committed `scripts/soak/prepare_continuous.py LOCAL IDENTITY BUILDDIR --diagnostic many-close`, then `scripts/soak/start_continuous.py LOCAL`, following their manifest and ownership checks. Product binaries must match the source above. Wait for full coverage to finish before launching the private probe. Follow the staging, one-shot unit, hash verification, original deadline and cleanup instructions in [the native probe reproduction](many-files-timeout-20261120.md). Stage `scripts/soak/many_close_profile.py` in the same private observer directory. Do not modify or restart an existing campaign to enable profiling.
+
+After the native receipt exists, derive an inward-rounded integer millisecond window: ceil(first create-write-close marker / 1,000,000), floor(last created marker / 1,000,000). On the profiled host, aggregate its existing bounded log ring before pruning:
+
+```sh
+python3 many-observer/many_close_profile.py --start-ms 123833701 --end-ms 123904610 client-b.previous.log client-b.log
+```
+
+Use the new run's marker values and only log-ring members that exist; the values above reproduce this receipt's selection, not a future run's clock. Preserve compact aggregate JSON, not raw logs. Verify the private unit inactive/MainPID zero and no observer processes before pruning private files. Main fixture closure later uses `scripts/soak/closure_gate.py LOCAL`, `scripts/soak/close_continuous.py LOCAL`, then `--prune` only after verified CLOSED. The normal-run comparison is [qualification06](qualification06-final-20261120.md); these profiling observations do not establish a normal performance improvement.
