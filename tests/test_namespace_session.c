@@ -121,7 +121,8 @@ static void cold_shared_guards(void)
  * name re-created in between, the retry used to remove the new file (data loss). */
 static void split_retry_windows(void)
 {
- for(int isdir=0;isdir<2;isdir++) for(int recreate=1;recreate>=0;recreate--) for(int rev=0;rev<2;rev++) {
+ for(int rev=0;rev<2;rev++) for(int isdir=0;isdir<2;isdir++) for(int recreate=1;recreate>=0;recreate--) {
+  if(isdir==0 && recreate==1) fprintf(stderr,"K138 order: %s\n",rev?"retry applies first":"original applies first");
   struct efs_kv *kv=efs_kv_mem_create();assert(kv);assert(!efs_meta_apply_init(kv,1));
   uint32_t old=efs_kv_inode_shard(1);char name[32];uint32_t current=old;
   for(unsigned i=0;current==old || efs_raft_shard_group(current)!=efs_raft_shard_group(old);i++) {
@@ -161,9 +162,10 @@ static void split_retry_windows(void)
    assert(!efs_meta_apply_lookup(kv,1,name,&dent) && dent.ino==ino2);   /* the re-created name survives */
   else
    assert(efs_meta_apply_lookup(kv,1,name,&dent)==EFS_ERR_NOT_FOUND);
-  /* fencing stays an error: the session fenced on the parent's shard, the retry's fallback probe reports it */
+  /* fencing stays an error: the session fenced on the parent's shard, the retry's fallback probe reports it
+   * (reverse order: the receipt on `current` is found first and answers OK, so there is nothing to fence-check) */
   assert(!efs_session_fence_local(kv,old,q.id.client_uuid,2));
-  assert(REMOVE(current)==EFS_ERR_FENCED);
+  assert(REMOVE(current)==(rev?EFS_OK:EFS_ERR_FENCED));
   /* a session unregistered on a fallback shard is a miss, not an error: a new identity admitted on `current` only */
   q.id.client_uuid[15]=121;q.id.seq=1;
   assert(!efs_session_create(kv,q.id.client_uuid,1));
