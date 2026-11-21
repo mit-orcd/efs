@@ -16,18 +16,18 @@ spec=importlib.util.spec_from_file_location('probe',Path(__file__).resolve().par
 probe=importlib.util.module_from_spec(spec);spec.loader.exec_module(probe)
 
 
-def scratch_dir():
-    """The EFS limit is 4095 target bytes; XFS stores only 1024. Use /dev/shm (tmpfs) when TMPDIR cannot hold one."""
+def host_holds_efs_target():
+    """EFS stores 4095-byte targets; XFS only 1024. Point TMPDIR at tmpfs or ext4 to run the 4095 case."""
     with tempfile.TemporaryDirectory() as d:
-        try:os.symlink('x'*4095,Path(d)/'l');return None
+        try:os.symlink('x'*4095,Path(d)/'l');return True
         except OSError as e:
-            if e.errno!=errno.ENAMETOOLONG or not os.path.isdir('/dev/shm'):return None
-    return '/dev/shm'
+            if e.errno!=errno.ENAMETOOLONG:raise
+            return False
 
 
 class ProbeTest(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory(dir=scratch_dir());self.addCleanup(self.tmp.cleanup)
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name);(self.root/'mount-a').mkdir()
         (self.root/'mount-b').symlink_to(self.root/'mount-a',target_is_directory=True)
         (self.root/'lease.json').write_text(json.dumps(dict(allow_write=True,valid_until=time.time()+90)))
@@ -64,7 +64,7 @@ spec=importlib.util.spec_from_file_location('atomic_probe',Path(__file__).resolv
 atomic=importlib.util.module_from_spec(spec);spec.loader.exec_module(atomic)
 
 class AtomicProbeTest(ProbeTest):
-    @unittest.skipIf(sys.platform == "darwin", "APFS target limit is below the EFS 4095-byte limit; run this probe test on Linux")
+    @unittest.skipIf(not host_holds_efs_target(), "TMPDIR's file system cannot store a 4095-byte symlink target (APFS, XFS); use TMPDIR on tmpfs or ext4")
     def test_atomic_refusal_and_targets(self):
         original=os.symlink;calls=[]
         def injected(target,path):

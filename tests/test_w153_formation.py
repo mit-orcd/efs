@@ -80,6 +80,20 @@ try:
     rc, out = mgmt('raft-getattr', c.ep(1), '1')
     assert rc != 0, out
     c.wait_log(1, r'unready: formation needs 3 members \(joined: this seed at')
+    # READLINK (179) is client metadata: an unformed daemon closes the
+    # connection without a reply and logs the refusal, as for every other one.
+    import socket, struct
+    with socket.create_connection((HOST, c.ports[1]), timeout=5) as s:
+        s.sendall(struct.pack('!IB', 17, 165) + struct.pack('@4sIQ', b'EFSP', 6, 0))
+        got = b''
+        while len(got) < 13:  # 4-byte length, type 166, rc and served version
+            chunk = s.recv(13 - len(got))
+            assert chunk, got
+            got += chunk
+        assert got[4] == 166, got
+        s.sendall(struct.pack('!IB', 17, 179) + bytes(16))
+        assert s.recv(1) == b'', 'READLINK before formation must be refused without a reply'
+    c.wait_log(1, r'handler: refused metadata message 179: the cluster is not formed')
 
     # 3. Third node; formation commits three members.
     c.start(3, join=1)
