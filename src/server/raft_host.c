@@ -6985,6 +6985,7 @@ static void pack_drop(uint8_t *out, const struct efs_txid *t, uint32_t shard)
 }
 
 #define HOST_TXID_NODE (1ull << 63)
+_Static_assert(EFS_RAFT_MAX_PEERS <= 256, "the txid names its issuer in 8 bits");
 static void fill_txid(struct efs_raft_host *h, struct efs_txid *t)
 {
     uint64_t a = now_ns();
@@ -24890,40 +24891,58 @@ static int host_fault_append_hold(efs_ino_t ino)
 #define HOST_DEAD_AGE_NS ((uint64_t)HOST_ELECT_BASE * 5000000ull)
 static int host_peer_silent(struct efs_raft_host *h, int peer)
 {
-    int silent = 0;
+    int led = 0, quiet = 0;
 
-    /* Liveness is a node's, not a group's: any group this node leads shows it. */
+    /* Liveness is a node's, not a group's, and an ack timestamp moves only on a
+     * successful AppendEntries reply: a live peer that is backtracking, taking a
+     * snapshot or behind a full outbox in one group still acks in another. So it
+     * is silent only when every group this node leads and it votes in shows it
+     * (and at least one does). */
     pthread_mutex_lock(&h->mu);
-    for (int i = 0; i < HOST_NGROUPS && !silent; i++) {
+    for (int i = 0; i < HOST_NGROUPS; i++) {
         struct efs_raft_peer_progress pp;
         struct efs_raft *r = h->g[i].hosted ? h->g[i].r : NULL;
 
         if (r && efs_raft_role(r) == EFS_RAFT_LEADER && peer != h->raft_id &&
-            (efs_raft_voters(r) & (1u << peer)) && efs_raft_peer_progress(r, peer, &pp) == EFS_OK)
+            (efs_raft_voters(r) & (1u << peer)) && efs_raft_peer_progress(r, peer, &pp) == EFS_OK) {
+            led++;
             /* a leader of under one election timeout has had no chance to hear from anyone */
-            silent = pp.lead_age >= HOST_ELECT_BASE &&
-                     (pp.ack_age == UINT64_MAX || pp.ack_age >= HOST_ELECT_BASE);
+            if (pp.lead_age >= HOST_ELECT_BASE &&
+                (pp.ack_age == UINT64_MAX || pp.ack_age >= HOST_ELECT_BASE))
+                quiet++;
+        }
     }
     pthread_mutex_unlock(&h->mu);
-    return silent;
+    return led > 0 && quiet == led;
 }
 
+/* Up to HOST_REC_MAX (32) records of the shard are recovered here, one after the
+ * other and synchronously, on the REPORT path that called. Returns the number
+ * attempted: host_txn_recover_one may fail on a proposal and leave the record to
+ * the scan, so the caller retries once whatever the outcome. */
 static int host_recover_dead_issuers(struct efs_raft_host *h, uint32_t shard)
 {
     struct efs_txn_pending_rec recs[HOST_REC_MAX];
+    int8_t silent[EFS_RAFT_MAX_PEERS];
     uint64_t now = now_ns();
     uint32_t n = 0, i;
     int done = 0;
 
+    memset(silent, -1, sizeof(silent)); /* the verdict, once per issuer */
     if (efs_txn_scan_pending(h->kv, shard, recs, HOST_REC_MAX, &n) != EFS_OK)
         return 0;
     for (i = 0; i < n; i++) {
         uint64_t born = txid_ns(&recs[i].t), hi;
+        int peer;
 
         memcpy(&hi, recs[i].t.bytes + 8, 8);
+        peer = (int)((hi >> 48) & 0xff);
         if (!(hi & HOST_TXID_NODE) || recs[i].pin_only || born > now ||
-            now - born < HOST_DEAD_AGE_NS || (int)((hi >> 48) & 0xff) >= EFS_RAFT_MAX_PEERS ||
-            !host_peer_silent(h, (int)((hi >> 48) & 0xff)))
+            now - born < HOST_DEAD_AGE_NS || peer >= EFS_RAFT_MAX_PEERS)
+            continue;
+        if (silent[peer] < 0)
+            silent[peer] = (int8_t)host_peer_silent(h, peer);
+        if (!silent[peer])
             continue;
         host_txn_recover_one(h, shard, &recs[i]);
         done++;

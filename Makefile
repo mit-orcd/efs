@@ -860,6 +860,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_meta_cmd_namespace.py
 	python3 tests/test_submit_unknown_tag.py
 	python3 tests/test_append_catchup_host.py
+	python3 tests/test_k148_peer_silent.py
 	python3 tests/test_fin_abort_handoff.py
 	python3 tests/test_append_single_host.py
 	./tests/test_retained_namespace_audit
@@ -1473,6 +1474,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_conn_idle_reap.py
 	python3 tests/test_report_stepdown.py
 	python3 tests/test_k148_dead_coordinator.py
+	python3 tests/test_k148_live_coordinator.py
 	python3 tests/test_w159_apply_wait.py
 	python3 tests/test_dir_ops_busy.py
 	python3 tests/test_query_first_catalog.py
