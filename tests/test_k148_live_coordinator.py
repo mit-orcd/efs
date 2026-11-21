@@ -36,7 +36,7 @@ park = work / 'retire-park'
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_') and not k.startswith('EFS_TEST_')}
 env['EFS_TRANSPORT'] = 'tcp'
 env['EFS_FAULT_RETIRE_PARK'] = str(park)
-c = mnt = None
+c = mnt = mnt2 = None
 
 
 def writer(index, path, q):
@@ -91,6 +91,7 @@ try:
     c.wait_members([1, 2, 3], 3)
     mnt = Mount(c, 3, 'mnt')
     path = mnt.path / 'append.dat'
+    mnt2 = Mount(c, 2, 'mnt2')   # a second client: one client serializes the REPORTs of a file itself
     path.write_bytes(b'')
     ctx = mp.get_context('fork')
     q = ctx.Queue()
@@ -112,7 +113,7 @@ try:
         time.sleep(0.02)
     assert ready.exists(), 'no barrier retirement parked after its PREPAREs'
     out2 = []
-    wt2 = threading.Thread(target=refsync2, args=(str(path), out2), daemon=True)
+    wt2 = threading.Thread(target=refsync2, args=(str(mnt2.path / 'append.dat'), out2), daemon=True)
     wt2.start()
     end = time.time() + 60
     while time.time() < end and sum(len(re.findall(r'report resolve ino=\d+ rc=-13 why=retire', c.log(i)))
@@ -137,8 +138,9 @@ try:
           f'fsyncs {out[0]:.2f} s and {out2[0]:.2f} s, {sum(map(len, acked.values()))} records exact ({time.time() - t0:.1f} s)')
 finally:
     park.unlink(missing_ok=True)
-    if mnt:
-        mnt.close()
+    for m in (mnt2, mnt):
+        if m:
+            m.close()
     if c:
         c.stop_all()
     if os.environ.get('EFS_K148_KEEP'):
