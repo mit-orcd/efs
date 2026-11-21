@@ -6984,10 +6984,14 @@ static void pack_drop(uint8_t *out, const struct efs_txid *t, uint32_t shard)
     wr32be(out + 17, shard);
 }
 
+#define HOST_TXID_NODE (1ull << 63)
 static void fill_txid(struct efs_raft_host *h, struct efs_txid *t)
 {
     uint64_t a = now_ns();
-    uint64_t b = h->boot_id ^ h->salt ^ ((uint64_t)h->raft_id << 32);
+    /* K148: bit 63 marks a node-issued txid, bits 48..55 name the issuing node
+     * (publication txids are content hashes with bit 63 clear). */
+    uint64_t b = HOST_TXID_NODE | ((uint64_t)(h->raft_id & 0xff) << 48) |
+                 ((h->boot_id ^ h->salt) & 0xffffffffffffull);
 
     memcpy(t->bytes, &a, 8);
     memcpy(t->bytes + 8, &b, 8);
@@ -20027,6 +20031,28 @@ static int host_append_prepare(void *user,const struct efs_txid *t,
 static const struct efs_meta_append_ops host_append_ops={
     host_append_prepare,host_resize_decide,host_resize_resolve};
 
+#if EFS_FAULTS
+/* K148 gate: while EFS_FAULT_RETIRE_PARK names an existing file, a barrier
+ * retirement parks after its PREPAREs and before its DECIDE (at most 15 s),
+ * creating <file>.ready; the test SIGKILLs the parked coordinator. */
+static void host_retire_park(struct efs_raft_host *h)
+{
+    const char *path = getenv("EFS_FAULT_RETIRE_PARK");
+    char ready[4096];
+    if (!path || access(path, F_OK) || snprintf(ready, sizeof(ready), "%s.ready", path) >= (int)sizeof(ready))
+        return;
+    int fd = open(ready, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd >= 0)
+        close(fd);
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr, "raft-host: K148 fault: retirement parked after PREPARE\n");
+    uint64_t end = now_us_() + 15000000;
+    while (__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) && access(path, F_OK) == 0 && now_us_() < end)
+        usleep(1000);
+    unlink(ready);
+}
+#endif
+
 /* Reservations keep their floor and inode guards synchronous and ordered.
  * The remaining exact images are buffered per Raft group and proposed as
  * TXN_BATCH entries when the decision is reached (K29: one entry per group,
@@ -20037,7 +20063,7 @@ static const struct efs_meta_append_ops host_append_ops={
 struct host_append_reserve_ctx {
     struct host_resize_ctx base;
     struct host_idx_ref refs[EFS_META_LANES+5+EFS_META_APPEND_COMPLETE_MAX];
-    int nrefs,leading,images;
+    int nrefs,leading,images,retire;
     struct host_txn_batch batch;
 };
 static int host_append_reserve_prepare(void *user,const struct efs_txid *t,
@@ -20072,6 +20098,9 @@ static int host_append_reserve_decide(void *user,const struct efs_txid *t,
     int prepared=host_wait_refs(ctx->base.host,ctx->refs,ctx->nrefs,ctx->base.hint);
     if(prepared==EFS_OK)prepared=sent;
     ctx->nrefs=ctx->images=0;
+#if EFS_FAULTS
+    if(ctx->retire && decision==EFS_TXN_COMMIT && prepared==EFS_OK)host_retire_park(ctx->base.host);
+#endif
     if(decision==EFS_TXN_COMMIT && (prepared!=EFS_OK || ctx->leading)) {
         /* COMMIT has not been proposed. A late PREPARE refusal must take the
          * same durable ABORT/cleanup path as a synchronous PREPARE failure. */
@@ -24849,6 +24878,53 @@ static int host_fault_append_hold(efs_ino_t ino)
 }
 #endif
 
+/* K148: a pending transaction on shard whose issuing node this node leads a
+ * group with and has heard nothing from for HOST_ELECT_BASE ticks (one
+ * election timeout; never heard counts as silent) and that is at least that old
+ * is aborted now through the same host_txn_recover_one the age-gated scan runs.
+ * Safety does not rest on the guess: the coordinator shard's decision row is the
+ * single arbiter. ABORT is idempotent, a COMMIT already there makes the pass
+ * resolve COMMIT, and a coordinator that was only slow then gets PROTO from its
+ * DECIDE COMMIT and fails the transaction without acknowledging it. Returns the
+ * number of transactions recovered. */
+#define HOST_DEAD_AGE_NS ((uint64_t)HOST_ELECT_BASE * 5000000ull)
+static int host_peer_silent(struct efs_raft_host *h, uint8_t group, int peer)
+{
+    struct efs_raft_peer_progress pp;
+    int silent = 0;
+
+    pthread_mutex_lock(&h->mu);
+    struct efs_raft *r = group_raft(h, group);
+    if (r && efs_raft_role(r) == EFS_RAFT_LEADER && peer != h->raft_id &&
+        (efs_raft_voters(r) & (1u << peer)) && efs_raft_peer_progress(r, peer, &pp) == EFS_OK)
+        silent = pp.ack_age == UINT64_MAX || pp.ack_age >= HOST_ELECT_BASE;
+    pthread_mutex_unlock(&h->mu);
+    return silent;
+}
+
+static int host_recover_dead_issuers(struct efs_raft_host *h, uint32_t shard)
+{
+    struct efs_txn_pending_rec recs[HOST_REC_MAX];
+    uint64_t now = now_ns();
+    uint32_t n = 0, i;
+    int done = 0;
+
+    if (efs_txn_scan_pending(h->kv, shard, recs, HOST_REC_MAX, &n) != EFS_OK)
+        return 0;
+    for (i = 0; i < n; i++) {
+        uint64_t born = txid_ns(&recs[i].t), hi;
+
+        memcpy(&hi, recs[i].t.bytes + 8, 8);
+        if (!(hi & HOST_TXID_NODE) || recs[i].pin_only || born > now ||
+            now - born < HOST_DEAD_AGE_NS || (int)((hi >> 48) & 0xff) >= EFS_RAFT_MAX_PEERS ||
+            !host_peer_silent(h, efs_raft_shard_group(shard), (int)((hi >> 48) & 0xff)))
+            continue;
+        host_txn_recover_one(h, shard, &recs[i]);
+        done++;
+    }
+    return done;
+}
+
 static int host_resolve_caught_up(struct efs_raft_host *h, efs_ino_t ino,
                                   uint64_t sz, const struct efs_opid *session, int *hint)
 {
@@ -24897,11 +24973,17 @@ static int host_resolve_caught_up(struct efs_raft_host *h, efs_ino_t ino,
     rc=efs_meta_apply_append_state(h->kv,ino,&watermark,NULL,&open);
     if(rc!=EFS_OK)return rc;
     if(open || !watermark)return EFS_OK;
-    struct efs_txid tx;fill_txid(h,&tx);
-    struct host_append_reserve_ctx batch={.base={h,hint},.leading=session?2:1};
-    host_resolve_why="retire";
-    rc=efs_meta_retire_append_barriers(h->kv,ino,session,&tx,&host_append_reserve_ops,&batch);
-    return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
+    for(int again=0;;again++) {
+        struct efs_txid tx;fill_txid(h,&tx);
+        struct host_append_reserve_ctx batch={.base={h,hint},.leading=session?2:1,.retire=1};
+        host_resolve_why="retire";
+        rc=efs_meta_retire_append_barriers(h->kv,ino,session,&tx,&host_append_reserve_ops,&batch);
+        /* K148: a BUSY from the intents of a transaction whose issuer is gone
+         * is resolved here once, not by the age-gated scan. */
+        if((rc!=EFS_ERR_BUSY && rc!=EFS_ERR_STALE) || again ||
+           !host_recover_dead_issuers(h,efs_kv_inode_shard(ino)))
+            return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
+    }
 }
 
 /* Files and symlinks carry a chunk map; FUSE stores a symlink target as
@@ -25697,6 +25779,7 @@ static int host_pub_unit_txn(const struct host_pub_unit *u, uint32_t nunits,
     }
     memset(t, 0, sizeof(*t));
     memcpy(t->bytes, &mint, 8); /* host order: efs_txid_ns */
+    hsh &= ~HOST_TXID_NODE; /* a content hash names no issuing node */
     memcpy(t->bytes + 8, &hsh, 8);
     for (x = u, m = 0; x && m < nunits; x = x->next, m++)
         for (i = 0; i < x->n; i++) {
