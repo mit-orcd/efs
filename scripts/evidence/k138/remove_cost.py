@@ -4,10 +4,11 @@
 Run from the root of an already built tree (`make all efsd tests/faults/efsd`):
     python3 scripts/evidence/k138/remove_cost.py [files]
 Three private TCP members, one FUSE mount. A directory is spread (EFS_FAULT_DIR_SPREAD_MIN=4) to
-HASHED, `files` one-byte files are created, then each is unlinked and timed with perf_counter.
-Prints one line: files whose inode lies in the parent's group (the single-entry path, which pays the
-second window probe) and the others, each with p50/p90 in microseconds. Alternate the two trees pair
-by pair and compare the same-group p50.
+HASHED (the script waits until both groups hold DSEQ rows), `files` one-byte files are created with a
+nonzero even name lane (a dentry shard other than the parent's, in the parent's group: the gate pays
+the second window probe), then each is unlinked and timed with perf_counter. Prints one line with the
+files whose inode is in the parent's group (the single-entry path) and the others, p50/p90 in
+microseconds. Alternate the two trees pair by pair and compare the same-group p50.
 """
 import os, sys, tempfile, time
 from pathlib import Path
@@ -15,6 +16,15 @@ sys.path.insert(0, str(Path.cwd() / 'tests'))
 import k33_daemons as k
 
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 300
+def lane(name):
+    h = 2166136261
+    for b in name.encode():
+        h = ((h ^ b) * 16777619) & 0xffffffff
+    return h % 64
+
+def rows(c):
+    return [((k.kv_digest(c, 1, g) or {'kinds': {}})['kinds'].get(12, (0, 0))[0]) for g in (0, 2)]
+
 def q(v, f):
     return v[min(len(v) - 1, int(len(v) * f))] if v else 0
 
@@ -30,12 +40,18 @@ try:
     m = k.Mount(c, 1, 'cost')
     d = m.path / 'd'
     d.mkdir()
-    for j in range(N):
-        (d / f'f{j}').write_bytes(b'x')
+    before = rows(c)
+    names = [n for n in (f'f{j}' for j in range(20 * N)) if lane(n) and not lane(n) % 2][:N]
+    for n in names:
+        (d / n).write_bytes(b'x')
+    t0 = time.monotonic()
+    while not all(a > b for a, b in zip(rows(c), before)):
+        c.check_alive()
+        assert time.monotonic() - t0 < 30, 'directory did not split'
     pg = d.stat().st_ino % 2
     same, other = [], []
-    for j in range(N):
-        p = d / f'f{j}'
+    for n in names:
+        p = d / n
         g = p.stat().st_ino % 2 == pg
         t = time.perf_counter()
         os.unlink(p)
