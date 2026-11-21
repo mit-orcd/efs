@@ -2,7 +2,7 @@
 """Task C/W140: refusal on three real private loopback daemons, no FUSE.
 
 Unknown declared messages and bad declarations disconnect with an audible
-reason. Unknown submit tags are refused through leader and follower RPCs;
+reason. READLINK and LOOKUP refuse a one-byte-short and one-byte-long payload with INVAL. Unknown submit tags are refused through leader and follower RPCs;
 the refused tag never enters any replica log, no group halts, a subsequent real CREATE commits.
 """
 from pathlib import Path
@@ -86,6 +86,15 @@ try:
         after=status(i)
         if before!=after:
             print('Background index movement (checked by command identity below):',i,before,after)
+        # Exact-length decoders: one byte short and one byte long are refused
+        # with an INVAL reply, never accepted and never left unanswered.
+        # READLINK takes struct efs_msg_inode_getattr (u32 export, pad, u64 ino);
+        # LOOKUP takes struct efs_msg_inode_lookup (that header plus char name[256]).
+        for tag,reply_tag,size in ((179,180,16),(43,44,16+256)):
+            for n in (size-1,size+1):
+                with connect(i)[0] as s:
+                    frame(s,tag,bytes(n));rtag,rbody=recv(s)
+                    assert rtag==reply_tag and rbody[0]==6,(tag,n,rtag,rbody[:8])  # EFS_INODE_RPC_INVAL
         assert c.alive(i)
         c.wait_log(i,'handler: refused declaration of protocol 0')
         c.wait_log(i,'handler: refused unknown message 255')
