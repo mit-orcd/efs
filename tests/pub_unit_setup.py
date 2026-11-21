@@ -53,3 +53,21 @@ def split_leaders(cluster, mgmt, timeout_s, clock=time.monotonic, sleep=time.sle
         place = cluster.leader_placement(1)
     assert place[0] != place[2], f'leaders did not separate in {timeout_s}s: {place}; requests={attempts}'
     return place
+
+
+def batch_groups(ino, chunks=8):
+    """Commands per metadata group of one REPORT unit of `chunks` chunks (efs_kv_lane_shard, efs_raft_shard_group), the
+    chunk-0 group first. A group's batch is a TXN_BATCH, the only entry EFS_FAULT_FWD_TXN_STALE answers, when it holds
+    two or more commands (one is sent as a plain PREPARE); the inode pin is one command of the inode shard's group."""
+    stride = 2 * (((ino * 2654435761) & 0xFFFFFFFF) & 0x7FF) + 1
+    n = {0: 0, 2: 0}
+    for sh in [(ino + ci * stride) & 0xFFF for ci in range(chunks)] + [ino & 0xFFF]:
+        n[0 if sh & 1 else 2] += 1
+    first = 0 if (ino & 0xFFF) & 1 else 2
+    return first, n
+
+
+def forwardable(path):
+    """Create the empty file; its path when both groups' batches are TXN_BATCHes (else None)."""
+    path.write_bytes(b'')
+    return path if min(batch_groups(path.stat().st_ino)[1].values()) >= 2 else None

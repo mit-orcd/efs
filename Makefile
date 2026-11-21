@@ -1518,6 +1518,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_d4_plateau.py
 	python3 tests/test_pack_dup_candidate.py
 	python3 tests/test_pub_unit_forward_abort.py
+	python3 tests/test_k152_double_stale.py
 	python3 tests/test_k43_coordinator_kill.py
 	python3 tests/test_k136_utimens_lanes.py
 	python3 tests/test_k136_replica_digest.py

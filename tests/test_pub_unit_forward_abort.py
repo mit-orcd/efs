@@ -17,15 +17,13 @@ and the intents stayed undecided until the 5 s recovery scan
 Three efsd of the EFS_FAULTS build and one efs-fuse on loopback (free
 ports, stores under TMPDIR). EFS_FAULT_FWD_TXN_STALE=<dir> makes a leader
 answer the next forwarded TXN_BATCH STALE after it applied, once per flag
-file <dir>/stale-<node id>. The two groups get different leaders
-(raft-step-down when one member leads both), so the leader running a REPORT forwards the other group's
-batch, and a fresh directory per round varies which group's batch is
-submitted first. For each of ROUNDS fresh 1 MiB files (8
-chunks: a unit spanning both groups) every member's flag is armed, the file
-is written and fsynced, and the test checks: write+fsync
-took under BOUND_S (the recovery scan alone takes 5 s), the file reads back
-exact, the hook fired in at least half the rounds, and no member logs a
-txn-recover ABORT within the scan period after the last round. On the
+file <dir>/stale-<node id>. Members 2 and 3 lead the two groups, so the REPORT, which
+runs on member 1, forwards both batches. For each of ROUNDS fresh 1 MiB files (8 chunks, a TXN_BATCH on both
+groups) the leader of the file's chunk-0 group, whose batch is the first one submitted, is armed (one member
+per fsync: two refusals in one fsync are K152, tests/test_k152_double_stale.py). The file is written and
+fsynced, and the test checks per round: the hook fired once, the refused unit was followed by its DECIDE ABORT
+(without the abort of d7a6eed7e it waits for the 5 s recovery scan), write+fsync took under BOUND_S, the file
+reads back exact; at the end no intent or staged publication is left on any member. On the
 unfixed server a round whose first batch is the forwarded one leaves the
 intents and fails EIO or over the bound (5 of 5 runs fail with the fix of
 `d7a6eed7e` reverted; 6 of 6 pass with it).
@@ -34,8 +32,9 @@ Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 import os, re, shutil, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from k33_daemons import Cluster, EFSD, MGMT, SLOW, Mount, fuse_ok, mgmt, payload  # noqa: E402
-from pub_unit_setup import split_leaders  # noqa: E402
+from k33_daemons import (Cluster, EFSD, MGMT, SLOW, Mount, assert_replicas_identical, fuse_ok,  # noqa: E402
+                         kv_digest, payload, place_leaders)
+from pub_unit_setup import batch_groups, forwardable  # noqa: E402
 
 for b in (EFSD, MGMT):
     if not b.exists():
@@ -51,6 +50,7 @@ flags = work / 'flags'
 flags.mkdir()
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
 env['EFS_FAULT_FWD_TXN_STALE'] = str(flags)
+env['EFS_RAFT_DBG'] = '1'   # every applied DECIDE is logged
 t0 = time.time()
 
 c = Cluster(work, 'c', [1, 2, 3], env)
@@ -63,30 +63,25 @@ try:
         c.wait_log(i, r'raft-host: formed: 3 members')
     c.wait_members([1, 2, 3], 3)
     ids = [c.node_id(i) for i in (1, 2, 3)]
-    # The REPORT runs at a group leader, which forwards the other group's
-    # batch: the two groups must have different leaders (a member leading
-    # both forwards nothing). Move group 2 off the leader of group 0.
-    # Formation can precede the target's matched tail/current-term commit.
-    # Wait through documented transfer refusals before starting the measured
-    # publication workload; the 12 rounds and 3-second bound stay unchanged.
-    place = split_leaders(c, mgmt, 30 * SLOW)
-    led = set(place.values())
-    via = next((i for i in (1, 2, 3) if c.node_id(i) not in led), None)
-    assert via, f'every member leads a group: {place}'
-    m = Mount(c, via, 'mnt')
+    # A REPORT runs on member 1 (the lowest id): it must lead neither group, so that it forwards both batches.
+    # place_leaders waits through documented transfer refusals before the measured workload; the 12 rounds and
+    # 3-second bound stay unchanged.
+    place_leaders(c, 2, groups=(0,))
+    place = place_leaders(c, 3, groups=(2,))
+    assert place == {0: ids[1], 2: ids[2]}, f'leaders are not on members 2 and 3: {place}'
+    m = Mount(c, 1, 'mnt')
     mounts.append(m)
-    fired_before = hit = 0
     took = []
+    aborts = lambda: len(re.findall(r'applied txn-decide coord=\d+ dec=2', c.log(1)))   # noqa: E731
     for r in range(ROUNDS):
-        # A fresh directory per round: inode numbers come from the parent's
-        # shard, so files of one directory put chunk 0's lane (the first
-        # batch submitted) in the same group every round.
         d = m.path / f'd{r}'
         d.mkdir()
-        name = d / f'f{r}'
-        name.write_bytes(b'')          # the create is not part of the measured unit
-        for nid in ids:
-            (flags / f'stale-{nid}').write_text('1\n')
+        # The create is not part of the measured unit. The file's chunk-0 group is the first batch the unit
+        # submits; its leader is the one armed, so the refusal leaves no ref and only the F1 abort
+        # (`k == 0 && batch.submitted`) decides the intents. Both groups carry a TXN_BATCH (else the fault is silent).
+        name = next(n for n in (forwardable(d / f'f{k}') for k in range(256)) if n)
+        (flags / f'stale-{place[batch_groups(name.stat().st_ino)[0]]}').write_text('1\n')
+        before = aborts()
         data = payload(name.name, SIZE)
         start = time.time()
         with open(name, 'r+b') as f:
@@ -94,21 +89,23 @@ try:
             f.flush()
             os.fsync(f.fileno())
         took.append(round(time.time() - start, 2))
-        for nid in ids:                # one forced refusal per round at most
+        for nid in ids:
             (flags / f'stale-{nid}').unlink(missing_ok=True)
         fired = sum(c.log(i).count('fault: EFS_FAULT_FWD_TXN_STALE') for i in (1, 2, 3))
-        hit += fired > fired_before    # a round whose writes reported without a unit fires nothing
-        fired_before = fired
+        assert fired == r + 1, f'round {r}: the hook fired {fired - r} times, want once'
+        # The unit's refusal was followed at once by its ABORT (not left to the 5 s recovery scan).
+        assert aborts() > before, f'round {r}: the refused unit was not aborted by its REPORT'
         assert name.read_bytes() == data, f'{name} differs'
-    assert hit >= ROUNDS // 2, f'the hook refused a forwarded batch in only {hit} of {ROUNDS} rounds'
     slow = [(r, s) for r, s in enumerate(took) if s > BOUND_S]
     assert not slow, f'write+fsync over {BOUND_S} s after a refused forwarded PREPARE batch: {slow} ' \
                      f'(all: {took})'
-    time.sleep(8 * SLOW)              # one recovery period past the last round
-    rec = [ln for i in (1, 2, 3) for ln in c.log(i).splitlines() if re.search(r'txn-recover .*-> ABORT', ln)]
-    assert not rec, 'undecided PREPAREs reached the recovery scan:\n' + '\n'.join(rec[:5])
-    print(f'{ROUNDS} rounds, {hit} with a forwarded PREPARE batch refused after it applied; '
-          f'write+fsync max {max(took)} s <= {BOUND_S}, no txn-recover ABORT, files exact PASS')
+    assert_replicas_identical(c)
+    for i in (1, 2, 3):
+        for g in (0, 2):
+            k = kv_digest(c, i, g)['kinds']
+            assert not k.get(8, (0,))[0] and not k.get(52, (0,))[0], f'intents or stages left on member {i} group {g}: {k}'
+    print(f'{ROUNDS} rounds, each with the first forwarded PREPARE batch refused after it applied and aborted at once; '
+          f'write+fsync max {max(took)} s <= {BOUND_S}, no intent or stage left, files exact PASS')
 finally:
     for mt in mounts:
         mt.close()
