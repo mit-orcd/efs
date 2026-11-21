@@ -119,7 +119,7 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
                              uint64_t now, const struct efs_opid_req *q,
                              const struct efs_expiry_due *expiry,
                              const struct efs_meta_pin_guard *guard, efs_ino_t gino,
-                             int *fresh)
+                             int *fresh, uint32_t admitted)
 {
     struct efs_kv_item dec_item = {0};
     uint8_t dec_key[EFS_KV_KEY_MAX], dec_val[EFS_TXN_DECISION_LIVE_MAX];
@@ -166,14 +166,14 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
             return EFS_ERR_STALE; /* the directory's layout moved after the capture (a split began): the handler captures again */
     }
     /* I16 first: after a committed unlink the dentry is gone, and the
-     * replay must answer OK, not ENOENT. The window shard is the dentry
-     * shard, which needs the parent's layout. */
+     * replay must answer OK, not ENOENT. The window is the one the gate
+     * admitted (K138), with the current placement as the fallback. */
     if (q && opid_hosted(&q->id)) {
         rc = efs_meta_apply_get_inode(kv, parent, &prow);
         if (rc != EFS_OK)
             return rc;
         dsh = efs_kv_dentry_shard(parent, name, prow.layout);
-        rc = efs_meta_apply_opid_probe(kv, dsh, &q->id, &rep);
+        rc = efs_meta_apply_remove_probe(kv, parent, dsh, admitted, &q->id, &rep);
         if (rc < 0)
             return rc;
         if (rc)
@@ -454,7 +454,7 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
         rep.rc = EFS_OK;
         rep.ino = row.ino;
         rep.extra = nlink_after;
-        rc = opid_item(kv, dsh, q, &rep, k_opid, v_opid, &it[n]);
+        rc = opid_item(kv, admitted == UINT32_MAX ? dsh : admitted, q, &rep, k_opid, v_opid, &it[n]);
         if (rc < 0)
             return rc;
         n += (uint32_t)rc;
@@ -487,19 +487,28 @@ int efs_meta_apply_name_in_group(struct efs_kv *kv, efs_ino_t parent, const char
     return efs_raft_shard_group(efs_kv_dentry_shard(parent, name, prow.layout)) == group;
 }
 
+int efs_meta_apply_unlink_admitted(struct efs_kv *kv, efs_ino_t parent, const char *name,
+                                   uint64_t now, const struct efs_opid_req *q, uint32_t admitted)
+{ return unlink_batch(kv,parent,name,now,q,NULL,NULL,0,NULL,admitted); }
+
 int efs_meta_apply_unlink_op(struct efs_kv *kv, efs_ino_t parent, const char *name,
                              uint64_t now, const struct efs_opid_req *q)
-{ return unlink_batch(kv,parent,name,now,q,NULL,NULL,0,NULL); }
+{ return unlink_batch(kv,parent,name,now,q,NULL,NULL,0,NULL,UINT32_MAX); }
 
 int efs_meta_apply_unlink_guarded(struct efs_kv *kv, efs_ino_t parent, const char *name,
                                   uint64_t now, const struct efs_opid_req *q,
                                   efs_ino_t ino, const struct efs_meta_pin_guard *g)
+{ return efs_meta_apply_unlink_guarded_admitted(kv,parent,name,now,q,ino,g,UINT32_MAX); }
+
+int efs_meta_apply_unlink_guarded_admitted(struct efs_kv *kv, efs_ino_t parent, const char *name,
+                                  uint64_t now, const struct efs_opid_req *q,
+                                  efs_ino_t ino, const struct efs_meta_pin_guard *g, uint32_t admitted)
 {
     int rc, fresh = 0;
 
     if (!kv || !name || !g || !ino)
         return EFS_ERR_INVAL;
-    rc = unlink_batch(kv, parent, name, now, q, NULL, g, ino, &fresh);
+    rc = unlink_batch(kv, parent, name, now, q, NULL, g, ino, &fresh, admitted);
     if (rc == EFS_OK && (fresh || !g->has_txn))
         return EFS_OK;
     /* A replay answered from the receipt: the caller is answered OK, so the transaction is
@@ -527,7 +536,7 @@ int efs_meta_apply_expire(struct efs_kv *kv, efs_ino_t parent, const char *name,
                           uint64_t committed_now, const struct efs_expiry_due *due)
 {
     if (!due || !due->revision || !due->deadline_ns) return EFS_ERR_INVAL;
-    return unlink_batch(kv,parent,name,committed_now,NULL,due,NULL,0,NULL);
+    return unlink_batch(kv,parent,name,committed_now,NULL,due,NULL,0,NULL,UINT32_MAX);
 }
 
 int efs_meta_apply_link(struct efs_kv *kv, efs_ino_t src_parent, const char *src_name,

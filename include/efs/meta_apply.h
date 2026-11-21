@@ -783,6 +783,21 @@ int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *nam
  * BUSY for transaction retry. Completed receipts replay before victim lookup. */
 int efs_meta_apply_rmdir_group(struct efs_kv *kv, efs_ino_t parent,
     const char *name, uint64_t now, const struct efs_opid_req *q, uint8_t group);
+/* K138: the REMOVE entries of the hosted log carry the shard their gate admitted the session
+ * on (UINT32_MAX = the current dentry shard). The receipt is recorded on that shard; the replay
+ * probe tries it first, then the current dentry shard and the parent's inode shard when they lie
+ * in its group (efs_meta_apply_remove_probe). The caller has validated admitted < EFS_SESSION_BITS
+ * and its group. */
+int efs_meta_apply_unlink_admitted(struct efs_kv *, efs_ino_t, const char *, uint64_t,
+                                   const struct efs_opid_req *, uint32_t admitted);
+int efs_meta_apply_unlink_guarded_admitted(struct efs_kv *, efs_ino_t, const char *, uint64_t,
+                                           const struct efs_opid_req *, efs_ino_t,
+                                           const struct efs_meta_pin_guard *, uint32_t admitted);
+int efs_meta_apply_rmdir_group_admitted(struct efs_kv *, efs_ino_t, const char *, uint64_t,
+                                        const struct efs_opid_req *, uint8_t group, uint32_t admitted);
+int efs_meta_apply_remove_probe(struct efs_kv *kv, efs_ino_t parent, uint32_t dsh,
+                                uint32_t admitted, const struct efs_opid *id,
+                                struct efs_opid_reply *out);
 /* Capture (not apply) each used HASHED directory lane for exact-image
  * retirement. fenced_epoch=UINT64_MAX is a retained removed-directory
  * generation marker; directory stamps refuse it. before length is ABSENT

@@ -559,8 +559,8 @@ int efs_meta_apply_rmdir(struct efs_kv *kv, efs_ino_t parent, const char *name,
     return efs_meta_apply_rmdir_op(kv, parent, name, now, NULL);
 }
 
-int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *name,
-                            uint64_t now, const struct efs_opid_req *q)
+static int rmdir_admitted(struct efs_kv *kv, efs_ino_t parent, const char *name,
+                          uint64_t now, const struct efs_opid_req *q, uint32_t admitted)
 {
     struct efs_meta_dentry dent;
     struct efs_meta_row row, prow;
@@ -587,7 +587,7 @@ int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *nam
         if (rc != EFS_OK)
             return rc;
         dsh = efs_kv_dentry_shard(parent, name, prow.layout);
-        rc = efs_meta_apply_opid_probe(kv, dsh, &q->id, &rep);
+        rc = efs_meta_apply_remove_probe(kv, parent, dsh, admitted, &q->id, &rep);
         if (rc < 0)
             return rc;
         if (rc)
@@ -688,7 +688,7 @@ int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *nam
         memset(&rep, 0, sizeof(rep));
         rep.rc = EFS_OK;
         rep.ino = row.ino;
-        rc = opid_item(kv, dsh, q, &rep, k_opid, v_opid, &it[n]);
+        rc = opid_item(kv, admitted == UINT32_MAX ? dsh : admitted, q, &rep, k_opid, v_opid, &it[n]);
         if (rc < 0)
             return rc;
         n += (uint32_t)rc;
@@ -722,8 +722,17 @@ int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *nam
  * to the applying group. Placement captured by the proposer can change
  * before this entry: validate the current dentry before reading its victim.
  * A BUSY retry is routed through the existing namespace transaction path. */
+int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *name,
+                            uint64_t now, const struct efs_opid_req *q)
+{ return rmdir_admitted(kv, parent, name, now, q, UINT32_MAX); }
+
 int efs_meta_apply_rmdir_group(struct efs_kv *kv, efs_ino_t parent,
     const char *name, uint64_t now, const struct efs_opid_req *q, uint8_t group)
+{ return efs_meta_apply_rmdir_group_admitted(kv, parent, name, now, q, group, UINT32_MAX); }
+
+int efs_meta_apply_rmdir_group_admitted(struct efs_kv *kv, efs_ino_t parent,
+    const char *name, uint64_t now, const struct efs_opid_req *q, uint8_t group,
+    uint32_t admitted)
 {
     struct efs_meta_row prow, row;
     struct efs_meta_dentry dent;
@@ -743,7 +752,7 @@ int efs_meta_apply_rmdir_group(struct efs_kv *kv, efs_ino_t parent,
         return EFS_ERR_BUSY;
     /* Replay precedes lookup: a completed removal has no current victim. */
     if (q && opid_hosted(&q->id)) {
-        rc = efs_meta_apply_opid_probe(kv, dsh, &q->id, &rep);
+        rc = efs_meta_apply_remove_probe(kv, parent, dsh, admitted, &q->id, &rep);
         if (rc < 0)
             return rc;
         if (rc)
@@ -766,5 +775,5 @@ int efs_meta_apply_rmdir_group(struct efs_kv *kv, efs_ino_t parent,
             if ((row.used_shards & (1ull << lane)) &&
                 efs_raft_shard_group(efs_kv_lane_shard(row.ino, (uint8_t)lane)) != group)
                 return EFS_ERR_BUSY;
-    return efs_meta_apply_rmdir_op(kv, parent, name, now, q);
+    return rmdir_admitted(kv, parent, name, now, q, admitted);
 }
