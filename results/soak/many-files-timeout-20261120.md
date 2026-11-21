@@ -932,3 +932,67 @@ Meaningful implementation gates before deployment:
 This proposal introduces no new code, test result, build request or campaign.
 The confirmed unchanged-binary capability gap is the current decision, and the
 phase-only full-suite diagnostic is the coordinator's selected next step.
+
+### 2026-11-20: bounded PUT observer implemented; local validation only
+
+Implementation commit: `177454e5f6ffd7082fca582f1cc7448eb29268bc`.
+The earlier proposal is now implemented behind default-OFF
+`EFS_PUT_PHASE_DIAGNOSTICS=1` plus explicit `EFS_PUT_PHASE_PATH` startup opt-in.
+The operational contract is `docs/how-it-works/put-phase-diagnostic.md`.
+No VM/product build, deployment, fixture change, tracer attach, deadline change,
+or live case run was performed. The many-files timeout remains OPEN; this is
+instrumentation, not evidence of a performance fix. Coordinator review precedes
+any separately authorized diagnostic build.
+
+The observer uses a fixed 262272-byte shared mapping with 256 lifetime thread
+rows, six fixed phases, entered/completed/in-flight counts, outcome classes,
+latency totals/maxima and histogram bins. All concurrently accessed shared words
+are atomic; compilation requires lock-free 64-bit atomics. The operation path
+has no allocation, output, mutex or unbounded retry. Slot claiming is bounded;
+rows are never recycled. A native atomic reader makes at most three attempts per
+row and marks skipped/invalid/overflowed captures incomplete. JSON output is
+capped at 64KiB. Startup publishes an initialized private file exclusively;
+setup failure leaves the observer disabled without changing PUT results.
+
+Final-source local validation on Darwin arm64, Apple clang 21.0.0
+(clang-2100.3.34.2), Python 3.15.2:
+
+- `python3 tests/test_put_phase.py`: 8 PASS (3.336s).
+- Same eight tests with ASan+UBSan: PASS (4.934s); with TSan: PASS (5.355s),
+  using `PUT_PHASE_TEST_CFLAGS` as documented in the test.
+- `python3 tests/test_put_retry_budget.py` and
+  `python3 tests/test_put_reply_deadline.py`: PASS.
+- Canonical `sh scripts/rebuild-code-graph.sh`: completed, eight known-bug
+  checks PASS. `python3 tests/test_code_graph.py`: 13 PASS (66.194s).
+  Generated graph snapshots were restored, not included in the code commit.
+- `python3 scripts/gen_settings.py --check`, concern-map validation and
+  `git diff --cached --check`: PASS.
+- Enabled and disabled `put_phase.c` compiled with `-O3 -std=c99
+  -D_GNU_SOURCE -Wall -Wextra -Werror -Iinclude -Isrc/client`: PASS.
+- Environment inventory gate: FAIL on exactly two pre-existing missing rows,
+  `EFS_FAULT_SYMLINK_CREATE_FILE` and `EFS_FAULT_XATTR_REMOVE_REPLY_FILE`;
+  both references were verified in the pre-change HEAD. No unrelated fix made.
+
+The harness executes the actual PUT retry/body functions with a deterministic
+clock. OFF/ON ordered helper transcripts, results, retries and inherited
+deadlines match across success, BUSY retries, QUOTA re-placement, admission and
+stripe failure, expiration and clipped pause. Exact phase totals are asserted.
+Negative controls misattribute pause to attempt or omit stripe accounting and
+fail expected attribution. Tests also cover abandoned in-flight work, concurrent
+writers/readers, thread exit/churn and capacity exhaustion, nesting bounds,
+clock errors, errno preservation, histogram boundaries, counter/sequence
+overflow, malformed snapshots, bounded odd-sequence reads and output caps.
+Disabled or failed setup adds no operation-path observer clock calls.
+
+Limits: no full Linux/product build has run. Deterministic equivalence and local
+sanitizers do not establish unchanged live scheduling or deadline outcomes.
+Snapshots are coherent per row, not globally instantaneous, and aggregates are
+process-lifetime rather than case-exclusive. Nested phases must not be summed;
+residual body time is emitted only for complete, quiescent, nonnegative totals.
+Exhausting 256 distinct producer threads marks capture incomplete. Read the live
+mapping on the producer host, not a concurrently copied raw file. The private
+backing file must not be truncated while mapped; external mutation/backing-store
+failure can fault the mapping and lies outside observer isolation. PID/source/
+binary provenance must be checked by the coordinator; supplied metadata is not
+an independent executable identity proof. Original normal-build acceptance is
+still owed regardless of future attribution-ON results.
