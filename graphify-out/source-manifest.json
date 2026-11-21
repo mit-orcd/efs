@@ -566,6 +566,8 @@
     "scripts/evidence/w166/w166_trace_summary.py": 1,
     "scripts/evidence/w166/w166_verify_retained.py": 3,
     "scripts/evidence/w172/counter_abort_baseline.c": 1,
+    "scripts/evidence/x6/own_runs.sh": 1,
+    "scripts/evidence/x6/run_cmds.sh": 1,
     "scripts/gen_diagnostics.py": 11,
     "scripts/gen_ledger.py": 15,
     "scripts/gen_settings.py": 7,
@@ -2512,6 +2514,8 @@
     "scripts/evidence/w166/w166_trace_summary.py": "c2679e7afb8c34b30815c450b7023b655bef5ba8636543360eec6a668b1cf91d",
     "scripts/evidence/w166/w166_verify_retained.py": "ee7564175cb51282ce515a9db31597665852a1cba06af2f8705ea6b66cc9bfe6",
     "scripts/evidence/w172/counter_abort_baseline.c": "ce339c97c16b0f925d4a93558f3f4f1e2cc4204fe30d8fbb729b4b3b449c2215",
+    "scripts/evidence/x6/own_runs.sh": "e78977b800014c9b0ae04d87e0d44573e793a191ad3ecdc6ed05fb2593361cb0",
+    "scripts/evidence/x6/run_cmds.sh": "c07c121ea32fe0bb158d58fd26dff6f6d766e15603a86adb553c2507decde14a",
     "scripts/gen_diagnostics.py": "2eb88d3cfc5b63bfa6e17ee03665d200996438145a05b7070cf6aeb1031b8fb8",
     "scripts/gen_ledger.py": "59e12cc28ecb4a145a6c590eec7168e97fa6ced8fea9bd3bc844c93e19ccf3c9",
     "scripts/gen_settings.py": "fa6bc15427c87bbc76fe67e71610321e6602db8a0b65fe5f5929eb8a11a14232",
@@ -2524,7 +2528,7 @@
     "scripts/metrics_report.py": "01e5c714c1865ba8d7f87feb18d4be23ef59e775f09e757b3ac142f281f13f76",
     "scripts/put_window_mutation.py": "0c31dbcccbb0cfe554e5db78a8ef57e2d6655d4f854ab499c5c0ded59c8f45d9",
     "scripts/qualification/lookup-parent-controls.py": "330f6534fb7e7b02baddcf2c8186afba0245e3563884bd5e0f420951db9b0fd0",
-    "scripts/qualify.py": "8df2872c9afb5f538b6a3b7b5011fc792be1a093bc5d3cd90a6b54b6f18390eb",
+    "scripts/qualify.py": "6d0752fef01d2378e2aafc760fbadfc98475dc1cf74f0d93071c304c87e45538",
     "scripts/rebuild-code-graph.sh": "9fb94cc1b977a0315416fbb9d582ac52e43056bd90cdef7ad7ffd3280e4b8d1f",
     "scripts/refit_test_budgets.py": "372d45d49cf6d9284ecb021305ebd43e51683e210fa3d927838e085555865343",
     "scripts/reviews/d38_default_voters.c": "2672b9b913e449373f8297546a2d4506ecee6bb57869d3c59c70bd6c8d01addd",
@@ -3570,7 +3574,7 @@
     "tests/test_put_window_callers.py": "2194d696223d683552dd986eb485755d809c969ec09228fe40d6e975fe8a75d5",
     "tests/test_put_window_deadline.py": "a4f0fecb9c239f3744acb2cc2c72d91242a3d22a731ccb8a52dfb32d20509fed",
     "tests/test_put_window_interface.c": "7a410cac430b1a5d38f8c738a5610b31e323799e71225e1fa61e16121677549f",
-    "tests/test_qualify_driver.py": "abdce0f0c7423332ace88f6bd00db674b28d755b8b3f561f08e3e2dee3b306a1",
+    "tests/test_qualify_driver.py": "9735e3b2e9d5906a6a7827680ed4be661017f28e409d70f78a3f7794e4c91d05",
     "tests/test_qualify_rdma_live.py": "85f62ee2ecc363a2b377a9dd4b71e4fd7560af010d8f1b006443f0fde1f6c847",
     "tests/test_qualify_standalone.py": "582ddbb6e703b5cf45bb55f468b2b60f83c6306f32c5213e6e73c0f7c86ef538",
     "tests/test_query_callback_affinity.py": "8b2bcd8c94152fb660d4ee73934e2fa8cb4759d75b15d09a046449031033cc7f",
@@ -3864,5 +3868,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "3df527a82d0ca9594abd3716ca70fd2f83d37ad0"
+  "source_commit": "03dc68690c905df189616255a9f14c587fe01917"
 }
