@@ -1,6 +1,6 @@
 {
  "version": 1,
- "about": "A11 reduced qualification matrix (docs/status/2026-10/a11-qualification-matrix-20261024.md). Run one topology: python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology NAME --out DIR; list and validate: python3 scripts/qualify.py plan. CANDIDATE is replaced by the frozen candidate commit before the run.",
+ "about": "Reduced qualification matrix (docs/status/2026-11/candidate-run-plan-20261121.md). Every topology is a property set that runs on any host: python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-N --work DIR --out DIR [--port-base P --private-port-base Q] [--rdma-dev HCA]; list and validate: python3 scripts/qualify.py plan. CANDIDATE is replaced by the frozen candidate commit before the run.",
  "dimensions": {
   "transport": {
    "values": [
@@ -8,17 +8,17 @@
     "rdma"
    ],
    "auto": "resolves to rdma when a device is configured, else tcp; qualified as the value it resolved to (identity/topology record it)",
-   "qualified": "both, every topology size"
+   "qualified": "tcp on any host; rdma on a host with an HCA (--rdma-dev), every member count"
   },
   "topology": {
-   "values": "3..16 members (EFS_MAX_NODES 16), one efsd per distinct host",
+   "values": "3..16 members (EFS_MAX_NODES 16), any number of efsd per host on private ports",
    "qualified": [
     3,
-    4,
-    5
+    6,
+    9
    ],
-   "sampled": "6..8 loopback B1-B5 only; 9..16 not run",
-   "waits_on": "D46 (user, Oct 28) topologies and transports are not ruled for the current host list; no host is invented here"
+   "sampled": "4 and 5 (loopback-4 expiry fixture, loopback-5 gc/fragment gates)",
+   "ruling": "D48 (3, 6 and 9 members) and the user, Nov 21: no particular host is needed; only whether a host has an RDMA HCA matters"
   },
   "storage": {
    "direct_io": "O_DIRECT only (D42); a root without it is refused",
@@ -46,31 +46,20 @@
   }
  },
  "cells": {
-  "3-host": {
-   "tcp": "bare-metal-3-tcp (BLOCKED by firewalld; waits for the D46 topology ruling)",
-   "rdma": "none: no three distinct RDMA hosts",
-   "nearest_today": [
-    "loopback-3",
-    "nuc-private-3"
-   ],
-   "waits_on": "D46 (user, Oct 28) topologies and transports are not ruled for the current host list; no host is invented here"
+  "3-member": {
+   "tcp": "loopback-3",
+   "rdma": "loopback-3 with --rdma-dev (host with an HCA)",
+   "waits_on": "nothing: one host, private ports"
   },
-  "4-host": {
-   "tcp": "bare-metal-4-tcp (BLOCKED by firewalld; waits for the D46 topology ruling)",
-   "rdma": "none: no four distinct RDMA hosts (D46 ruling open)",
-   "nearest_today": [
-    "orcd-mini-rdma (4 daemons on one host, RDMA)",
-    "intel-4x2-tcp"
-   ],
-   "waits_on": "D46 (user, Oct 28) topologies and transports are not ruled for the current host list; no host is invented here"
+  "6-member": {
+   "tcp": "loopback-6",
+   "rdma": "loopback-6 with --rdma-dev",
+   "waits_on": "nothing"
   },
-  "5-host": {
-   "tcp": "bare-metal-5-tcp (BLOCKED by firewalld and the Wi-Fi-only amd link; waits for the D46 topology ruling)",
-   "rdma": "none",
-   "nearest_today": [
-    "loopback-5"
-   ],
-   "waits_on": "D46 (user, Oct 28) topologies and transports are not ruled for the current host list; no host is invented here"
+  "9-member": {
+   "tcp": "loopback-9",
+   "rdma": "loopback-9 with --rdma-dev",
+   "waits_on": "nothing"
   },
   "once": {
    "tcp": "loopback-3 (live harnesses: private single-host TCP clusters) and make test-all on the candidate",
@@ -125,7 +114,7 @@
     "soak_profile": "rehearsal"
    },
    "purpose": "driver dry run and the topology-independent live harnesses, once per candidate",
-   "host": "nuc (ports 18900-18999) or any host with its own range: pass --port-base/--private-port-base",
+   "host": "any host: pass --work DIR for stores, mounts and logs; the default ports can be moved with --port-base/--private-port-base; RDMA: add --rdma-dev HCA on a host that has one (a topology is a property set, never a host)",
    "gates": [
     "identity",
     "topology",
@@ -158,7 +147,7 @@
     "turnover",
     "remount"
    ],
-   "duration": "about 26 minutes measured on nuc (append-failover 19 minutes; k14 3 minutes, k13 1 minute, fragment-integrity 10 s and gc-reclamation 4 minutes to its FAIL measured on amd); up to about 3 hours (deadlines 1 h, gc 2 h)",
+   "duration": "about 26 minutes measured on a withdrawn 8-CPU host (nuc) (append-failover 19 minutes; k14 3 minutes, k13 1 minute, fragment-integrity 10 s and gc-reclamation 4 minutes to its FAIL measured on amd); up to about 3 hours (deadlines 1 h, gc 2 h)",
    "covers": [
     "C4, B2, D2 live harnesses (TCP, one host)",
     "driver regression",
@@ -176,7 +165,8 @@
     "mounts": "two FUSE mounts mnt-a, mnt-b under the work dir",
     "clients": "1 host, 2 mounts",
     "fixture_overrides": "e4 2000 small + 2 x 32 MiB per member, soak 0.25 h rehearsal, posix_timeout_s 150"
-   }
+   },
+   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity, d5-expiry stay TCP)"
   },
   "loopback-4": {
    "loopback": 4,
@@ -188,14 +178,14 @@
     "posix_timeout_s": 150
    },
    "purpose": "D43 dry run: the d5-expiry gate (its own private four-node expiry fixture) beside a four-member driver cluster",
-   "host": "nuc (ports 18900-18999) or any host with its own range: pass --port-base/--private-port-base",
+   "host": "any host: pass --work DIR for stores, mounts and logs; the default ports can be moved with --port-base/--private-port-base; RDMA: add --rdma-dev HCA on a host that has one (a topology is a property set, never a host)",
    "gates": [
     "identity",
     "topology",
     "d5-expiry"
    ],
    "allow": [],
-   "duration": "about 10 minutes on nuc (expiry phases about 3 minutes, POSIX core with the 150 s case timeout)",
+   "duration": "about 10 minutes on a withdrawn 8-CPU host (nuc) (expiry phases about 3 minutes, POSIX core with the 150 s case timeout)",
    "covers": [
     "D5 expiry fixture and driver integration (TCP, one host)"
    ],
@@ -210,696 +200,8 @@
     "mounts": "two FUSE mounts under the work dir",
     "clients": "1 host, 2 mounts",
     "fixture_overrides": "posix_timeout_s 150 (d5-expiry fixture)"
-   }
-  },
-  "nuc-private-3": {
-   "cluster": {
-    "name": "nuc-private-3",
-    "candidate": "CANDIDATE",
-    "source": "/home/maik/efs-qual-matrix/src",
-    "seed": "127.0.0.1:18960",
-    "nodes": [
-     {
-      "addr": "127.0.0.1:18960",
-      "host": "nuc",
-      "store": "/home/maik/efs-qual-matrix/nuc-private-3/n1"
-     },
-     {
-      "addr": "127.0.0.1:18961",
-      "host": "nuc",
-      "store": "/home/maik/efs-qual-matrix/nuc-private-3/n2"
-     },
-     {
-      "addr": "127.0.0.1:18962",
-      "host": "nuc",
-      "store": "/home/maik/efs-qual-matrix/nuc-private-3/n3"
-     }
-    ],
-    "mounts": [
-     {
-      "path": "/home/maik/efs-qual-matrix/nuc-private-3/mnt-a",
-      "host": "nuc"
-     },
-     {
-      "path": "/home/maik/efs-qual-matrix/nuc-private-3/mnt-b",
-      "host": "nuc"
-     }
-    ],
-    "transport": "tcp",
-    "features": {
-     "packing": "built in (background packer)",
-     "efs_commands": "cluster commands-policy (default enabled)",
-     "expiry": "cluster expiry policy (efs-mgmt expiry-policy NODE:PORT cluster), off by default; d5-expiry turns it on and off",
-     "containers": "off"
-    },
-    "quota": "4G per node",
-    "hardware": "nuc (8 CPU, 30 GB, Rocky 10), one host",
-    "mgmt_host": "nuc",
-    "private": {
-     "host": "nuc",
-     "root": "/home/maik/efs-qual-matrix/live",
-     "port_base": 18900
-    },
-    "private_cluster": {
-     "root": "/home/maik/efs-qual-matrix/nuc-private-3",
-     "quota": "4G",
-     "ready_timeout_s": 300
-    },
-    "fixture": {
-     "posix_timeout_s": 150,
-     "remote_tmp": "/tmp"
-    },
-    "notes": "driver-owned private cluster on private ports; fresh stores every run"
    },
-   "transport": "tcp",
-   "purpose": "exercises the driver-owned multi-host controller (_node, setup/teardown, member stop/start) on one host; the bare-metal topologies differ only in hosts and addresses",
-   "gates": [
-    "identity",
-    "topology",
-    "b-checks",
-    "posix-core",
-    "posix-extras",
-    "posix-2client",
-    "posix-durability",
-    "e1-manifest",
-    "e2-client-stop",
-    "e3-turnover",
-    "a13-node-addition",
-    "b6-member-down",
-    "c5-protocol-live",
-    "d1-packing",
-    "d3-efs-load",
-    "d4-progress",
-    "e4-scale",
-    "d5-expiry",
-    "soak"
-   ],
-   "allow": [
-    "restart",
-    "turnover",
-    "remount"
-   ],
-   "duration": "about 7 minutes measured on nuc",
-   "covers": [
-    "private-cluster control path: formation, E1 restart, E3 member catch-up"
-   ],
-   "cannot_cover": [
-    "A4 (one host)",
-    "RDMA",
-    "two client hosts (two mounts on nuc)"
-   ],
-   "a5": {
-    "quota": "4G per node",
-    "disks": "nuc: not recorded (stores under /home/maik/efs-qual-matrix)",
-    "rdma_devices": "none (TCP)",
-    "mounts": "mnt-a, mnt-b on nuc",
-    "clients": "1 host, 2 mounts",
-    "fixture_overrides": "posix_timeout_s 150, remote_tmp /tmp"
-   }
-  },
-  "orcd-mini-rdma": {
-   "live_user_cluster": true,
-   "transport": "rdma",
-   "cluster": {
-    "name": "orcd-mini-rdma",
-    "candidate": "CANDIDATE",
-    "ssh": "scripts/evidence/orcd-mini/orcd_mini_ssh.sh",
-    "source": "/data1/efs/src",
-    "sources": {
-     "node9901": "/data1/efs/src",
-     "node9900": "/data1/efs/orcd-mini-client/src"
-    },
-    "seed": "10.1.99.1:17432",
-    "nodes": [
-     {
-      "addr": "10.1.99.1:17432",
-      "host": "node9901",
-      "id": 1
-     },
-     {
-      "addr": "10.1.99.1:17433",
-      "host": "node9901",
-      "id": 2
-     },
-     {
-      "addr": "10.1.99.1:17434",
-      "host": "node9901",
-      "id": 3
-     },
-     {
-      "addr": "10.1.99.1:17435",
-      "host": "node9901",
-      "id": 4
-     }
-    ],
-    "mounts": [
-     {
-      "path": "/data1/efs/mnt",
-      "host": "node9901"
-     },
-     {
-      "path": "/data1/efs/mnt",
-      "host": "node9900"
-     }
-    ],
-    "transport": "rdma",
-    "features": {
-     "packing": "built in",
-     "efs_commands": "cluster commands-policy (default enabled)",
-     "expiry": "cluster expiry policy (efs-mgmt expiry-policy NODE:PORT cluster), off by default; d5-expiry turns it on and off",
-     "containers": "off"
-    },
-    "quota": "720G per node (n1-n4)",
-    "hardware": "node9901: 4 efsd on ports 17432-17435 (192 cores, 3 TB xiRAID /data1, mlx5_0; n1-n3 by devops start.sh, n4 by hand); node9900: client (RHEL 9.8, mlx5_0)",
-    "mgmt_host": "node9901",
-    "control_host": "node9901",
-    "control": {
-     "stop_cluster": "cd /data1/efs/devops && EFS_CLUSTER=orcd-mini ./stop.sh",
-     "start_cluster": "cd /data1/efs/devops && EFS_CLUSTER=orcd-mini EFS_START_TIMEOUT=900 ./start.sh",
-     "client_stop": "cd {source} && scripts/client.sh stop {mount}",
-     "client_start": "cd {source} && export EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_0 && scripts/client.sh {seed} {mount}",
-     "stop_timeout_s": 600,
-     "ready_timeout_s": 900
-    },
-    "fixture": {
-     "posix_timeout_s": 150,
-     "remote_tmp": "/tmp"
-    },
-    "notes": "the user's live cluster of four efsd (devops orcd-mini.env manages n1-n3; n4 is started by scripts/evidence/orcd-mini/task_k_mini_fourth.sh start, store /data1/efs/n4, and stopped by its stop); node9900 mount is /data1/efs/orcd-mini-mnt: orcd_mini_ssh.sh rewrites /data1/efs/mnt for that host, so posix-2client can use one path; check the client_start line against the devops client wrapper before the first run; no per-member stop/start command: E3 catch-up NOTRUN",
-    "rdma_dev": "mlx5_0"
-   },
-   "gates": [
-    "identity",
-    "topology",
-    "b-checks",
-    "posix-core",
-    "posix-extras",
-    "posix-2client",
-    "posix-durability",
-    "e1-manifest",
-    "e2-client-stop",
-    "e3-turnover",
-    "c5-protocol-live",
-    "d1-packing",
-    "d3-efs-load",
-    "d4-progress",
-    "e4-scale",
-    "d5-expiry",
-    "soak"
-   ],
-   "allow": [
-    "remount",
-    "turnover",
-    "restart"
-   ],
-   "duration": "about 1.5 hours (two-client suite about 13 minutes there; orderly restart with a 3 minute n1 inventory)",
-   "prerequisites": [
-    "user go-ahead (live cluster, its workload, restart rule)",
-    "fuser -m idle on both mounts",
-    "fresh format when the candidate changes a store format",
-    "candidate release on node9901 and node9900 built with the same EFS_GIT_ID",
-    "n4 is outside devops start.sh/stop.sh: stop it (task_k_mini_fourth.sh stop) before control.stop_cluster and start it after control.start_cluster, on the same candidate build, or an orderly restart leaves it on the old build"
-   ],
-   "covers": [
-    "RDMA transport (mlx5_0) for C1-C3, D3 (extras), E1-E3, B1-B5 on 3 members",
-    "two client hosts"
-   ],
-   "cannot_cover": [
-    "A4: all four daemons on node9901",
-    "5 members",
-    "B5 cost figures on a busy cluster (b-checks needs a quiet cluster)",
-    "E3 member catch-up (no per-node stop)",
-    "live harnesses over RDMA"
-   ],
-   "a5": {
-    "quota": "720G per node (4 nodes)",
-    "disks": "node9901: one 3 TB xiRAID /data1 for all four stores (n1-n4)",
-    "rdma_devices": "mlx5_0 on node9901 and node9900 (cluster.rdma_dev)",
-    "mounts": "/data1/efs/mnt on node9901; node9900 mounts /data1/efs/orcd-mini-mnt (orcd_mini_ssh.sh rewrites the path)",
-    "clients": "2 hosts (node9901, node9900), 1 mount each",
-    "fixture_overrides": "posix_timeout_s 150, remote_tmp /tmp; the live cluster runs near its quota: cap E4 counts to free space"
-   }
-  },
-  "intel-4x2-tcp": {
-   "live_user_cluster": true,
-   "transport": "tcp",
-   "cluster": {
-    "name": "intel-4x2-tcp",
-    "candidate": "CANDIDATE",
-    "source": "/data1/efs/src",
-    "seed": "10.1.0.208:17432",
-    "nodes": [
-     {
-      "addr": "10.1.0.208:17432",
-      "host": "intel1_efs",
-      "id": 1
-     },
-     {
-      "addr": "10.1.0.208:17433",
-      "host": "intel1_efs",
-      "id": 2
-     },
-     {
-      "addr": "10.1.0.210:17432",
-      "host": "intel2_efs",
-      "id": 3
-     },
-     {
-      "addr": "10.1.0.210:17433",
-      "host": "intel2_efs",
-      "id": 4
-     }
-    ],
-    "mounts": [
-     {
-      "path": "/data1/efs/mnt",
-      "host": "intel1_efs"
-     },
-     {
-      "path": "/data1/efs/mnt",
-      "host": "intel2_efs"
-     }
-    ],
-    "transport": "tcp",
-    "features": {
-     "packing": "built in",
-     "efs_commands": "cluster commands-policy (default enabled)",
-     "expiry": "cluster expiry policy (efs-mgmt expiry-policy NODE:PORT cluster), off by default; d5-expiry turns it on and off"
-    },
-    "quota": "400G per node",
-    "hardware": "intel1, intel2: 8 CPU, 15 GB, Rocky 10, one storage filesystem per daemon, 10.1.0.0/24 wired",
-    "mgmt_host": "intel1_efs",
-    "control_host": "intel1_efs",
-    "control": {
-     "stop_cluster": "cd /data1/efs/devops && EFS_CLUSTER=intel ./stop.sh",
-     "start_cluster": "cd /data1/efs/devops && EFS_CLUSTER=intel ./start.sh",
-     "stop_timeout_s": 600,
-     "ready_timeout_s": 600
-    },
-    "fixture": {
-     "posix_timeout_s": 150,
-     "remote_tmp": "/tmp"
-    },
-    "notes": "the user's live cluster as the efs user; xorinox is a further client (not described); check the control lines against devops before the first run"
-   },
-   "gates": [
-    "identity",
-    "topology",
-    "b-checks",
-    "posix-core",
-    "posix-extras",
-    "posix-2client",
-    "posix-durability",
-    "e1-manifest",
-    "e2-client-stop",
-    "e3-turnover",
-    "c5-protocol-live",
-    "d1-packing",
-    "d3-efs-load",
-    "d4-progress",
-    "e4-scale",
-    "d5-expiry",
-    "soak"
-   ],
-   "allow": [
-    "remount",
-    "turnover",
-    "restart"
-   ],
-   "duration": "about 1 hour",
-   "prerequisites": [
-    "user go-ahead (live cluster)",
-    "fuser -m idle on both mounts",
-    "fresh format when the candidate changes a store format"
-   ],
-   "covers": [
-    "4-member placement rotation and C/E gates over a real network (TCP)",
-    "two client hosts"
-   ],
-   "cannot_cover": [
-    "A4: four daemons on two hosts",
-    "RDMA",
-    "5 members",
-    "E3 member catch-up (no per-node stop)"
-   ],
-   "a5": {
-    "quota": "400G per node",
-    "disks": "one filesystem per daemon: intel1 /data1/efs/n1 and /data2/efs/n2, intel2 /data1/efs/n3 and /data2/efs/n4 (devops intel.env)",
-    "rdma_devices": "none (TCP, 10.1.0.0/24 wired)",
-    "mounts": "/data1/efs/mnt on intel1_efs and intel2_efs",
-    "clients": "2 hosts, 1 mount each (xorinox is a further client, not described)",
-    "fixture_overrides": "posix_timeout_s 150, remote_tmp /tmp"
-   }
-  },
-  "bare-metal-3-tcp": {
-   "blocked": [
-    "firewalld on nuc, intel1 and intel2 rejects every probed non-ssh port from the other hosts (No route to host, Oct 24); open a private range such as 18600-19199/tcp on 10.1.0.0/24"
-   ],
-   "transport": "tcp",
-   "cluster": {
-    "name": "bare-metal-3-tcp",
-    "candidate": "CANDIDATE",
-    "source": "/home/maik/efs-qual-matrix/src",
-    "seed": "10.1.0.204:18960",
-    "nodes": [
-     {
-      "addr": "10.1.0.204:18960",
-      "host": "nuc",
-      "store": "/home/maik/efs-qual-matrix/bare-metal-3-tcp/n1"
-     },
-     {
-      "addr": "10.1.0.208:18760",
-      "host": "intel1",
-      "store": "/home/maik/efs-qual-matrix/bare-metal-3-tcp/n2"
-     },
-     {
-      "addr": "10.1.0.210:18860",
-      "host": "intel2",
-      "store": "/home/maik/efs-qual-matrix/bare-metal-3-tcp/n3"
-     }
-    ],
-    "mounts": [
-     {
-      "path": "/home/maik/efs-qual-matrix/bare-metal-3-tcp/mnt",
-      "host": "nuc"
-     },
-     {
-      "path": "/home/maik/efs-qual-matrix/bare-metal-3-tcp/mnt",
-      "host": "intel1"
-     }
-    ],
-    "transport": "tcp",
-    "features": {
-     "packing": "built in (background packer)",
-     "efs_commands": "cluster commands-policy (default enabled)",
-     "expiry": "cluster expiry policy (efs-mgmt expiry-policy NODE:PORT cluster), off by default; d5-expiry turns it on and off",
-     "containers": "off"
-    },
-    "quota": "4G per node",
-    "hardware": "nuc (8 CPU, 30 GB), intel1, intel2 (8 CPU, 15 GB); Rocky 10; 10.1.0.0/24 wired",
-    "mgmt_host": "nuc",
-    "private": {
-     "host": "nuc",
-     "root": "/home/maik/efs-qual-matrix/live",
-     "port_base": 18900
-    },
-    "private_cluster": {
-     "root": "/home/maik/efs-qual-matrix/bare-metal-3-tcp",
-     "quota": "4G",
-     "ready_timeout_s": 300
-    },
-    "fixture": {
-     "posix_timeout_s": 150,
-     "remote_tmp": "/tmp"
-    },
-    "notes": "driver-owned private cluster on private ports; fresh stores every run"
-   },
-   "gates": [
-    "identity",
-    "topology",
-    "b-checks",
-    "posix-core",
-    "posix-extras",
-    "posix-2client",
-    "posix-durability",
-    "e1-manifest",
-    "e2-client-stop",
-    "e3-turnover",
-    "a13-node-addition",
-    "b6-member-down",
-    "c5-protocol-live",
-    "d1-packing",
-    "d3-efs-load",
-    "d4-progress",
-    "e4-scale",
-    "d5-expiry",
-    "soak"
-   ],
-   "allow": [
-    "restart",
-    "turnover",
-    "remount"
-   ],
-   "duration": "about 1 hour",
-   "driver_host": "the Mac (no ssh between the hosts)",
-   "prerequisites": [
-    "candidate tree built at /home/maik/efs-qual-matrix/src on every host",
-    "firewall opened (blocked)"
-   ],
-   "covers": [
-    "A3/A4 3 distinct hosts, TCP",
-    "E3 member catch-up (driver-owned stop/start)"
-   ],
-   "cannot_cover": [
-    "RDMA"
-   ],
-   "waits_on": "D46 (user, Oct 28) topologies and transports are not ruled for the current host list; no host is invented here",
-   "a5": {
-    "quota": "4G per node",
-    "disks": "not recorded: stores under /home/maik/efs-qual-matrix",
-    "rdma_devices": "none (TCP)",
-    "mounts": "mnt on nuc and intel1",
-    "clients": "2 hosts, 1 mount each",
-    "fixture_overrides": "posix_timeout_s 150, remote_tmp /tmp"
-   }
-  },
-  "bare-metal-4-tcp": {
-   "blocked": [
-    "firewalld on nuc, intel1, intel2 and xorinox (as above)"
-   ],
-   "transport": "tcp",
-   "cluster": {
-    "name": "bare-metal-4-tcp",
-    "candidate": "CANDIDATE",
-    "source": "/home/maik/efs-qual-matrix/src",
-    "seed": "10.1.0.204:18960",
-    "nodes": [
-     {
-      "addr": "10.1.0.204:18960",
-      "host": "nuc",
-      "store": "/home/maik/efs-qual-matrix/bare-metal-4-tcp/n1"
-     },
-     {
-      "addr": "10.1.0.208:18760",
-      "host": "intel1",
-      "store": "/home/maik/efs-qual-matrix/bare-metal-4-tcp/n2"
-     },
-     {
-      "addr": "10.1.0.210:18860",
-      "host": "intel2",
-      "store": "/home/maik/efs-qual-matrix/bare-metal-4-tcp/n3"
-     },
-     {
-      "addr": "10.1.0.202:19060",
-      "host": "xorinox",
-      "store": "/home/maik/efs-qual-matrix/bare-metal-4-tcp/n4"
-     }
-    ],
-    "mounts": [
-     {
-      "path": "/home/maik/efs-qual-matrix/bare-metal-4-tcp/mnt",
-      "host": "nuc"
-     },
-     {
-      "path": "/home/maik/efs-qual-matrix/bare-metal-4-tcp/mnt",
-      "host": "xorinox"
-     }
-    ],
-    "transport": "tcp",
-    "features": {
-     "packing": "built in (background packer)",
-     "efs_commands": "cluster commands-policy (default enabled)",
-     "expiry": "cluster expiry policy (efs-mgmt expiry-policy NODE:PORT cluster), off by default; d5-expiry turns it on and off",
-     "containers": "off"
-    },
-    "quota": "4G per node",
-    "hardware": "nuc, intel1, intel2, xorinox (16 CPU, 60 GB); Rocky 10; 10.1.0.0/24 wired",
-    "mgmt_host": "nuc",
-    "private": {
-     "host": "nuc",
-     "root": "/home/maik/efs-qual-matrix/live",
-     "port_base": 18900
-    },
-    "private_cluster": {
-     "root": "/home/maik/efs-qual-matrix/bare-metal-4-tcp",
-     "quota": "4G",
-     "ready_timeout_s": 300
-    },
-    "fixture": {
-     "posix_timeout_s": 150,
-     "remote_tmp": "/tmp"
-    },
-    "notes": "driver-owned private cluster on private ports; fresh stores every run"
-   },
-   "gates": [
-    "identity",
-    "topology",
-    "b-checks",
-    "posix-core",
-    "posix-extras",
-    "posix-2client",
-    "posix-durability",
-    "e1-manifest",
-    "e2-client-stop",
-    "e3-turnover",
-    "a13-node-addition",
-    "b6-member-down",
-    "c5-protocol-live",
-    "d1-packing",
-    "d3-efs-load",
-    "d4-progress",
-    "e4-scale",
-    "d5-expiry",
-    "soak"
-   ],
-   "allow": [
-    "restart",
-    "turnover",
-    "remount"
-   ],
-   "duration": "about 1 hour",
-   "driver_host": "the Mac",
-   "prerequisites": [
-    "candidate tree on every host",
-    "firewall opened (blocked)"
-   ],
-   "covers": [
-    "A3/A4 4 distinct hosts, TCP"
-   ],
-   "cannot_cover": [
-    "RDMA"
-   ],
-   "waits_on": "D46 (user, Oct 28) topologies and transports are not ruled for the current host list; no host is invented here",
-   "a5": {
-    "quota": "4G per node",
-    "disks": "not recorded: stores under /home/maik/efs-qual-matrix",
-    "rdma_devices": "none (TCP)",
-    "mounts": "mnt on nuc and xorinox",
-    "clients": "2 hosts, 1 mount each",
-    "fixture_overrides": "posix_timeout_s 150, remote_tmp /tmp"
-   }
-  },
-  "bare-metal-5-tcp": {
-   "blocked": [
-    "firewalld on the four Rocky hosts (as above)",
-    "amd has no 10.1.0.0/24 link: the five hosts share only the 10.0.0.0/24 Wi-Fi network, so every member uses its Wi-Fi address; a wired link for amd removes this"
-   ],
-   "transport": "tcp",
-   "cluster": {
-    "name": "bare-metal-5-tcp",
-    "candidate": "CANDIDATE",
-    "source": "/home/maik/efs-qual-matrix/src",
-    "seed": "10.0.0.204:18960",
-    "nodes": [
-     {
-      "addr": "10.0.0.204:18960",
-      "host": "nuc",
-      "store": "/home/maik/efs-qual-matrix/bare-metal-5-tcp/n1"
-     },
-     {
-      "addr": "10.0.0.208:18760",
-      "host": "intel1",
-      "store": "/home/maik/efs-qual-matrix/bare-metal-5-tcp/n2"
-     },
-     {
-      "addr": "10.0.0.210:18860",
-      "host": "intel2",
-      "store": "/home/maik/efs-qual-matrix/bare-metal-5-tcp/n3"
-     },
-     {
-      "addr": "10.0.0.202:19060",
-      "host": "xorinox",
-      "store": "/home/maik/efs-qual-matrix/bare-metal-5-tcp/n4"
-     },
-     {
-      "addr": "10.0.0.206:18660",
-      "host": "amd",
-      "store": "/home/maik/efs-qual-matrix/bare-metal-5-tcp/n5"
-     }
-    ],
-    "mounts": [
-     {
-      "path": "/home/maik/efs-qual-matrix/bare-metal-5-tcp/mnt",
-      "host": "nuc"
-     },
-     {
-      "path": "/home/maik/efs-qual-matrix/bare-metal-5-tcp/mnt",
-      "host": "amd"
-     }
-    ],
-    "transport": "tcp",
-    "features": {
-     "packing": "built in (background packer)",
-     "efs_commands": "cluster commands-policy (default enabled)",
-     "expiry": "cluster expiry policy (efs-mgmt expiry-policy NODE:PORT cluster), off by default; d5-expiry turns it on and off",
-     "containers": "off"
-    },
-    "quota": "4G per node",
-    "hardware": "nuc, intel1, intel2, xorinox (Rocky 10), amd (32 CPU, 119 GB, Ubuntu); 10.0.0.0/24 Wi-Fi",
-    "mgmt_host": "nuc",
-    "private": {
-     "host": "nuc",
-     "root": "/home/maik/efs-qual-matrix/live",
-     "port_base": 18900
-    },
-    "private_cluster": {
-     "root": "/home/maik/efs-qual-matrix/bare-metal-5-tcp",
-     "quota": "4G",
-     "ready_timeout_s": 300
-    },
-    "fixture": {
-     "posix_timeout_s": 150,
-     "remote_tmp": "/tmp"
-    },
-    "notes": "driver-owned private cluster on private ports; fresh stores every run"
-   },
-   "gates": [
-    "identity",
-    "topology",
-    "b-checks",
-    "posix-core",
-    "posix-extras",
-    "posix-2client",
-    "posix-durability",
-    "e1-manifest",
-    "e2-client-stop",
-    "e3-turnover",
-    "a13-node-addition",
-    "b6-member-down",
-    "c5-protocol-live",
-    "d1-packing",
-    "d3-efs-load",
-    "d4-progress",
-    "e4-scale",
-    "d5-expiry",
-    "soak"
-   ],
-   "allow": [
-    "restart",
-    "turnover",
-    "remount"
-   ],
-   "duration": "about 1.5 hours (Wi-Fi)",
-   "driver_host": "the Mac",
-   "prerequisites": [
-    "candidate tree on every host",
-    "firewall opened and a network every host reaches (blocked)"
-   ],
-   "covers": [
-    "A3 >4 members and A4 5 distinct hosts, TCP"
-   ],
-   "cannot_cover": [
-    "RDMA"
-   ],
-   "waits_on": "D46 (user, Oct 28) topologies and transports are not ruled for the current host list; no host is invented here",
-   "a5": {
-    "quota": "4G per node",
-    "disks": "not recorded: stores under /home/maik/efs-qual-matrix",
-    "rdma_devices": "none (TCP over the 10.0.0.0/24 Wi-Fi network)",
-    "mounts": "mnt on nuc and amd",
-    "clients": "2 hosts, 1 mount each",
-    "fixture_overrides": "posix_timeout_s 150, remote_tmp /tmp"
-   }
+   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity, d5-expiry stay TCP)"
   },
   "loopback-5": {
    "loopback": 5,
@@ -916,7 +218,7 @@
     "soak_profile": "rehearsal"
    },
    "purpose": "Stage 2 five-member end-to-end rehearsal; one host, two FUSE clients, member-scaled fixtures",
-   "host": "amd private-home rehearsal (ports 19600-19849; overridable)",
+   "host": "any host: pass --work DIR for stores, mounts and logs; the default ports can be moved with --port-base/--private-port-base; RDMA: add --rdma-dev HCA on a host that has one (a topology is a property set, never a host)",
    "gates": [
     "identity",
     "topology",
@@ -968,7 +270,146 @@
     "mounts": "two FUSE mounts under the work dir",
     "clients": "1 host, 2 mounts",
     "fixture_overrides": "as loopback-3"
-   }
+   },
+   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity, d5-expiry stay TCP)"
+  },
+  "loopback-6": {
+   "loopback": 6,
+   "port_base": 19240,
+   "private_port_base": 19200,
+   "loopback_quota": "4G",
+   "transport": "tcp",
+   "fixture": {
+    "posix_timeout_s": 150,
+    "e4_small_per_member": 2000,
+    "e4_large_per_member": 2,
+    "e4_large_mib": 32,
+    "soak_hours": 0.25,
+    "soak_profile": "rehearsal"
+   },
+   "purpose": "6-member (D48) topology-independent gate cell on one host; same gates and fixture as loopback-3",
+   "host": "any host: pass --work DIR for stores, mounts and logs; the default ports can be moved with --port-base/--private-port-base; RDMA: add --rdma-dev HCA on a host that has one (a topology is a property set, never a host)",
+   "gates": [
+    "identity",
+    "topology",
+    "b-checks",
+    "posix-core",
+    "posix-extras",
+    "posix-2client",
+    "posix-durability",
+    "append-failover",
+    "k14-torn-read",
+    "k13-tickets",
+    "fragment-integrity",
+    "gc-reclamation",
+    "ao-readdir",
+    "d5-expiry",
+    "e1-manifest",
+    "e2-client-stop",
+    "b6-member-down",
+    "e3-turnover",
+    "a13-node-addition",
+    "c5-protocol-live",
+    "d1-packing",
+    "d3-efs-load",
+    "e4-scale",
+    "soak",
+    "d4-progress"
+   ],
+   "allow": [
+    "restart",
+    "turnover",
+    "remount"
+   ],
+   "duration": "estimate, not measured: loopback-3 took about 26 minutes on an 8-CPU host; 6 members add startup and per-member fixture time (dry run: docs/status/2026-11/candidate-run-plan-20261121.md)",
+   "covers": [
+    "C4, B2, D2 live harnesses (TCP, one host)",
+    "driver regression",
+    "A13 (own 5-member loopback cluster), C5, D1/D2, D3, E4 gate regression on one host"
+   ],
+   "cannot_cover": [
+    "A4 (one host)",
+    "RDMA",
+    "4 or 5 members"
+   ],
+   "a5": {
+    "quota": "4G per member",
+    "disks": "not recorded: one root per member under the run work dir",
+    "rdma_devices": "none on TCP; the rdma variant sets rdma_dev (private clusters, TCP carries setup)",
+    "mounts": "two FUSE mounts mnt-a, mnt-b under the work dir",
+    "clients": "1 host, 2 mounts",
+    "fixture_overrides": "e4 2000 small + 2 x 32 MiB per member, soak 0.25 h rehearsal, posix_timeout_s 150"
+   },
+   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity, d5-expiry stay TCP)"
+  },
+  "loopback-9": {
+   "loopback": 9,
+   "port_base": 19940,
+   "private_port_base": 19900,
+   "loopback_quota": "4G",
+   "transport": "tcp",
+   "fixture": {
+    "posix_timeout_s": 150,
+    "e4_small_per_member": 2000,
+    "e4_large_per_member": 2,
+    "e4_large_mib": 32,
+    "soak_hours": 0.25,
+    "soak_profile": "rehearsal"
+   },
+   "purpose": "9-member (D48) topology-independent gate cell on one host; same gates and fixture as loopback-3",
+   "host": "any host: pass --work DIR for stores, mounts and logs; the default ports can be moved with --port-base/--private-port-base; RDMA: add --rdma-dev HCA on a host that has one (a topology is a property set, never a host)",
+   "gates": [
+    "identity",
+    "topology",
+    "b-checks",
+    "posix-core",
+    "posix-extras",
+    "posix-2client",
+    "posix-durability",
+    "append-failover",
+    "k14-torn-read",
+    "k13-tickets",
+    "fragment-integrity",
+    "gc-reclamation",
+    "ao-readdir",
+    "d5-expiry",
+    "e1-manifest",
+    "e2-client-stop",
+    "b6-member-down",
+    "e3-turnover",
+    "a13-node-addition",
+    "c5-protocol-live",
+    "d1-packing",
+    "d3-efs-load",
+    "e4-scale",
+    "soak",
+    "d4-progress"
+   ],
+   "allow": [
+    "restart",
+    "turnover",
+    "remount"
+   ],
+   "duration": "estimate, not measured: loopback-3 took about 26 minutes on an 8-CPU host; 9 members add startup and per-member fixture time (dry run: docs/status/2026-11/candidate-run-plan-20261121.md)",
+   "covers": [
+    "C4, B2, D2 live harnesses (TCP, one host)",
+    "driver regression",
+    "A13 (own 5-member loopback cluster), C5, D1/D2, D3, E4 gate regression on one host"
+   ],
+   "cannot_cover": [
+    "A4 (one host)",
+    "RDMA",
+    "4 or 5 members"
+   ],
+   "a5": {
+    "quota": "4G per member",
+    "disks": "not recorded: one root per member under the run work dir",
+    "rdma_devices": "none on TCP; the rdma variant sets rdma_dev (private clusters, TCP carries setup)",
+    "mounts": "two FUSE mounts mnt-a, mnt-b under the work dir",
+    "clients": "1 host, 2 mounts",
+    "fixture_overrides": "e4 2000 small + 2 x 32 MiB per member, soak 0.25 h rehearsal, posix_timeout_s 150"
+   },
+   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity, d5-expiry stay TCP)"
   }
  },
  "items": {
@@ -977,9 +418,9 @@
     "qualify:identity"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -998,9 +439,9 @@
     "qualify:topology"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1016,9 +457,9 @@
     "qualify:topology"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1036,9 +477,9 @@
     "qualify:topology"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1046,7 +487,7 @@
    ],
    "duration": "under 1 minute",
    "prerequisites": [
-    "one efsd per distinct host: BLOCKED today (firewall, amd link, RDMA hosts)"
+    "D48 sizes 3, 6 and 9 members, one efsd each on private ports (no distinct hosts: the user, Nov 21)"
    ]
   },
   "A5": {
@@ -1055,9 +496,9 @@
     "qualify:identity"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1075,9 +516,9 @@
     "code:make test-all"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1086,7 +527,7 @@
    "duration": "about 5-10 minutes",
    "prerequisites": [
     "driver-owned cluster (membership changes)",
-    "spare distinct hosts for 3->4->5",
+    "a driver-owned private cluster that grows 3->4->5 on one host",
     "fresh format when the candidate changes a store, log or fragment format since the cluster was formatted (driver-owned clusters are fresh every run)"
    ],
    "note": "real gate: a13-node-addition forms its own 3-member cluster (seed + --join) on the topology hosts and grows it to 4 (interrupted join retried) and 5 (seed down) under a client load; loopback K33 tests in the code gate"
@@ -1097,9 +538,9 @@
     "b_checks:scripts/b_checks.py"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1118,9 +559,9 @@
     "live:tests/live/fragment_integrity.py"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host",
+    "3-member",
+    "6-member",
+    "9-member",
     "once"
    ],
    "transports": [
@@ -1137,9 +578,9 @@
     "qualify:b-checks"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1156,9 +597,9 @@
     "qualify:b-checks"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1176,9 +617,9 @@
     "code:make test-all"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1196,9 +637,9 @@
     "code:make test-all"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1221,17 +662,17 @@
     "posix:tests/posix/posix_2client.py"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
     "rdma"
    ],
-   "duration": "about 30 minutes on real hosts (loopback 2 minutes)",
+   "duration": "about 30 minutes (loopback 2 minutes)",
    "prerequisites": [
-    "two mounts with the same path on two client hosts for posix-2client"
+    "two mounts (mnt-a, mnt-b) on the run host for posix-2client"
    ]
   },
   "C2": {
@@ -1241,9 +682,9 @@
     "posix:tests/posix/posix_persist.py"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1262,9 +703,9 @@
     "live:tests/live/append_failover.py"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host",
+    "3-member",
+    "6-member",
+    "9-member",
     "once"
    ],
    "transports": [
@@ -1301,9 +742,9 @@
    ],
    "topologies": [
     "once",
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1321,9 +762,9 @@
     "qualify:b-checks"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1360,9 +801,9 @@
     "live:tests/live/efs_commands_load.py"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1379,9 +820,9 @@
     "qualify:d4-progress"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1401,9 +842,9 @@
     "code:make test-long"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp"
@@ -1419,9 +860,9 @@
     "qualify:e1-manifest"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1440,9 +881,9 @@
     "qualify:e1-manifest"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1459,9 +900,9 @@
     "qualify:e3-turnover"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1479,9 +920,9 @@
     "qualify:soak"
    ],
    "topologies": [
-    "3-host",
-    "4-host",
-    "5-host"
+    "3-member",
+    "6-member",
+    "9-member"
    ],
    "transports": [
     "tcp",
@@ -1495,17 +936,8 @@
   }
  },
  "allowed_hosts": {
-  "about": "Test hosts for new runs since Nov 12 (user): amd, xorinox, nuc, intel1, intel2, node9900, node9901, fstor007. No fcstorNNN host. A topology that names any other host is removed.",
-  "hosts": [
-   "amd",
-   "xorinox",
-   "nuc",
-   "intel1",
-   "intel2",
-   "node9900",
-   "node9901",
-   "fstor007"
-  ]
+  "about": "No test run needs a particular host (user, Nov 21). A topology names no host: members share one host on private ports, stores under the --work directory. The only host property that matters is an RDMA HCA (--rdma-dev); today fstor007 has mlx5_0 and mlx5_1, node9900 is TCP only.",
+  "hosts": []
  },
  "a5": {
   "about": "A5: per-topology quota, disks, RDMA devices, mounts, clients, concurrency, deadlines and fixtures, taken from the topology descriptions, DEFAULT_FIXTURE in scripts/qualify.py and the devops cluster env files. \"not recorded\" means the repo records no value; nothing is guessed.",
