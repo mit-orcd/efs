@@ -996,3 +996,79 @@ failure can fault the mapping and lies outside observer isolation. PID/source/
 binary provenance must be checked by the coordinator; supplied metadata is not
 an independent executable identity proof. Original normal-build acceptance is
 still owed regardless of future attribution-ON results.
+
+### 2026-11-20: future PUT attribution lifecycle; local PASS, live NOTRUN
+
+Purpose: prepare one bounded instrumentation-ON attribution round for the OPEN
+many-files75s failure, without changing normal acceptance or launching another
+campaign. Implementation: `d8b6af0ecd003c0db18f11c49db8bf2b38d011ad`, based on
+parent `1120de29c869a3325fafc32bbf852f0a3bda1b1b`, isolated branch
+`codex/put-attribution-lifecycle-20261120`. No product source changed in this
+lifecycle commit. The coordinator's normal09 partial report (209PASS/4FAIL/3SKIP
+of216 with many-files timeout recurring) is external, incomplete evidence, not a
+result of this patch. The timeout remains OPEN.
+
+`put-attribution` is a named diagnostic mode requiring an instrumentation-ON
+source/build-command/compile-definition receipt, all three product SHA256s,
+and independently hashed native reader with exact source, command and compiler.
+The normal/many-close/deep-phase-only gates reject that build; relabeling its
+manifest as ordinary coverage is also refused. There is no generic binary-guard
+bypass. All staged harness bytes retain their separate exact source/hashes.
+The reader is staged and verified, not compiled on the active fixture.
+
+Only efs1/client-b receives the observer path. One ordered full coverage round
+runs through mount-b so that selected client observes the exercised mount;
+normal coverage continues to use mount-a. Original all-suite, jobs1, case budgets
+(including many75s), outer1200s ceiling, background workload, quota2G, TCP and
+client/coverage/workload250M limits remain intact. No case filter or retry round
+is added. The coordinator still owns normal drain/closure after coverage ends.
+
+Before/after-round snapshots verify Linux ELF SHA256, exact command/mount,
+client-b cgroup, observer environment, PID/start ticks and reader hash. Mapping
+identity and producer-start timestamp are pinned across boundaries; identity is
+checked before and after native reading. Pre-round proof failure prevents the
+suite; post-round capture failure is explicitly unavailable while preserving
+suite verdicts. The first snapshot is saved before suite launch. Each native
+read retains in-flight/incomplete metadata and scan windows; the two-boundary
+receipt has a64KiB total cap. Counts remain process-lifetime and include concurrent
+background work. No subtraction, per-case denominator or nested-phase sum is
+reported. Mapping cleanup occurs only in the explicit existing prune path after
+fresh all-owned-process/mount/unit closure verification and receipt persistence.
+
+Local environment: Darwin arm64, Python3.15.2, Apple clang21.0.0. Synthetic local
+fixtures only; no cluster, live Linux PID/cgroup, transport, mount, direct/buffered
+I/O or production data was exercised. Exact commands and final results:
+
+- `python3 tests/test_soak_put_attribution.py`: 8 PASS (0.975s). Includes mode,
+  build/source/reader metadata, live-identity model, changed mapping/producer,
+  output cap, one-round boundary order, timeout, normal-mode isolation and
+  live-mapping prune refusal negative controls.
+- `python3 tests/test_put_phase.py`: 8 PASS (5.544s).
+- `python3 tests/test_soak_prepare_continuous.py`: 11 PASS;
+  `python3 tests/test_soak_start_continuous.py`: 13 PASS;
+  `python3 tests/test_soak_continuous_coverage.py`: 6 PASS;
+  `python3 tests/test_soak_fixture_archive.py`: 7 PASS;
+  `python3 tests/test_soak_close_continuous.py`: 17 PASS.
+- `python3 tests/test_soak_deep_phase_only.py`: 12 PASS (1.314s), outside the
+  local sandbox because it denies temporary Unix-domain socket binds. The
+  sandbox run failed on that restriction; no VM/network campaign was involved.
+- `python3 tests/test_make_test_recipe.py`: PASS. Wired both new lifecycle and
+  previously omitted PUT observer tests into `make test-all`; budget catalogue
+  passes, Linux per-host timing validation still owed.
+- `sh scripts/rebuild-code-graph.sh`: PASS, eight known-bug navigation checks;
+  `python3 tests/test_code_graph.py`: 13 PASS (68.692s). Known graph gaps remain:
+  protocol.h partial parse,86 symbol-empty files,2462 unresolved calls. Generated
+  graph snapshots were restored rather than committed. Whitespace and Python
+  syntax checks PASS.
+
+Future build, receipt schema, prerequisites, exact prepare/start commands,
+interpretation and closure/prune instructions are committed in
+`docs/how-it-works/put-phase-diagnostic.md` under “Future one-round lifecycle”.
+No Linux product/reader build or ELF identity exists for this patch yet; no
+instrumentation-ON binary is being labeled as the normal product. Live NOTRUN:
+no VM build, deployment, active fixture change, tracer, deadline extension or
+extra campaign was performed. Source/hash metadata is declared build provenance,
+not a reproducible-build proof. Linux deployment/procfs checks, actual reader
+execution there, overhead measurement and original normal acceptance remain
+coordinator gates. The observer's per-row, fixed-capacity, process-lifetime and
+live-map external-mutation limitations still apply.
