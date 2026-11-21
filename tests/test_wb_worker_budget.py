@@ -42,7 +42,7 @@ int efs_client_write_no_replicate(efs_ino_t i,uint64_t o,size_t n,const char *p)
 static void efs_fuse_log_err(const char *op,int rc,efs_ino_t i,uint64_t off,size_t n,const char *p) {(void)op;(void)rc;(void)i;(void)off;(void)n;(void)p;}
 const char *efs_strerror(int rc) {(void)rc;return "error";}
 '''
-for name in ['wb_ranges_overlap','wb_claim_span','wb_overlap_inflight','wb_wait_idle_budget','wb_lock_budget','efs_wb_thread']: code+=fn(name)
+for name in ['wb_ranges_overlap','wb_claim_span','wb_overlap_inflight','wb_wait_idle_budget','wb_lock_budget_observed','wb_lock_budget','efs_wb_thread']: code+=fn(name)
 code+=r'''
 static void run(int overlap,int locked,int expired) {
  int done=0,rc=EFS_OK;pthread_cond_t cv=PTHREAD_COND_INITIALIZER;

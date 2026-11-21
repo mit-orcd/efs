@@ -16,9 +16,18 @@ spec=importlib.util.spec_from_file_location('probe',Path(__file__).resolve().par
 probe=importlib.util.module_from_spec(spec);spec.loader.exec_module(probe)
 
 
+def scratch_dir():
+    """The EFS limit is 4095 target bytes; XFS stores only 1024. Use /dev/shm (tmpfs) when TMPDIR cannot hold one."""
+    with tempfile.TemporaryDirectory() as d:
+        try:os.symlink('x'*4095,Path(d)/'l');return None
+        except OSError as e:
+            if e.errno!=errno.ENAMETOOLONG or not os.path.isdir('/dev/shm'):return None
+    return '/dev/shm'
+
+
 class ProbeTest(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.tmp=tempfile.TemporaryDirectory(dir=scratch_dir());self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name);(self.root/'mount-a').mkdir()
         (self.root/'mount-b').symlink_to(self.root/'mount-a',target_is_directory=True)
         (self.root/'lease.json').write_text(json.dumps(dict(allow_write=True,valid_until=time.time()+90)))

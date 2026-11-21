@@ -97,7 +97,7 @@ class Summary:
 
 
 class Collector:
-    """Owns only a private /tmp socket and a receive thread, never a process."""
+    """Owns only a private temp-dir socket and a receive thread, never a process."""
     def __enter__(self):
         if any(value for key, value in os.environ.items() if key == 'PYTHONPATH'
                or key == 'EFS_POSIX_PHASE_SOCKET'
@@ -107,7 +107,7 @@ class Collector:
         self.received = 0
         self.error = None
         self.anchor = dict(wall_ns=time.time_ns(), mono_ns=time.monotonic_ns())
-        self.temp = tempfile.TemporaryDirectory(prefix='efs-deep-phase-', dir='/tmp')
+        self.temp = tempfile.TemporaryDirectory(prefix='efs-deep-phase-')
         self.address = str(Path(self.temp.name) / 'phase.sock')
         self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         try:

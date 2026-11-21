@@ -34,6 +34,7 @@ int efs_meta_apply_lookup(struct efs_kv *kv,efs_ino_t parent,const char *name,st
 int efs_meta_apply_export_salt(struct efs_kv *kv,uint64_t *salt) {assert(0 && "missing mkdir parent passed validation");return EFS_ERR_IO;}
 void efs_meta_dir_note_entry(struct efs_meta_row *row,int delta) {assert(0 && "foreign parent write");}
 void efs_dir_spread_note(efs_ino_t ino) {assert(0 && "SPLITTING needs transaction");}
+int efs_kv_lsm_require_reader(struct efs_kv *kv,uint32_t required) {(void)kv;(void)required;return EFS_OK;}  /* symlink reader gate; memory KV has no format floor */
 int efs_session_accept(struct efs_kv *kv,uint32_t sh,const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t epoch) {assert(efs_raft_shard_group(sh)==group);return EFS_OK;}
 int efs_opid_req_valid(const struct efs_opid_req *q) {return q && q->id.seq && q->id.session_epoch;}
 int efs_meta_apply_opid_probe(struct efs_kv *kv,uint32_t sh,const struct efs_opid *id,struct efs_opid_reply *out) {
