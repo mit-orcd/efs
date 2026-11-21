@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Y1: the symlink part of tests/stress/raft_host_smoke.sh (`check_symlink`) runs unchanged on a
 private three-daemon cluster (tests/k33_daemons.py, no mount): CREATE with a target, READLINK
-returns it, a targetless symlink CREATE, a publish and a chunk read on the link are refused,
+returns it, a targetless symlink CREATE, and a chunk read on the link are refused,
 the duplicate is EXIST. Needs the built efs-mgmt and the fault efsd; NOTRUN without FUSE."""
 import os, subprocess, sys, tempfile
 from pathlib import Path
@@ -44,7 +44,7 @@ echo fails=$fails
         print('PASS: smoke check_symlink on the new symlink model')
         return 0
     finally:
-        c.close()
+        c.stop_all()
 
 
 if __name__ == '__main__':

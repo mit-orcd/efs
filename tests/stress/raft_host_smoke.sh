@@ -1906,8 +1906,9 @@ check_append() {
 
 # SYMLINK is CREATE with a target (flag SYMLINK, mode 0120777): the target is
 # an immutable row written atomically with the inode and read by READLINK.
-# A symlink CREATE without a target, a publish and a chunk read on a symlink
-# are refused (status 6 = INVAL). Dedicated names so raft-smoke-f / -p / -a
+# A symlink CREATE without a target and a chunk read on a symlink are refused
+# (status 6 = INVAL). The publish refusal needs a ticketed session, which raft-publish
+# has none of: tests/test_meta_apply.c (test_symlink) pins it. Dedicated names so raft-smoke-f / -p / -a
 # stay. File create does not bump ROOT nlink.
 check_symlink() {
     local lid=$1
@@ -1939,9 +1940,6 @@ check_symlink() {
     echo "$out" | grep -q 'status=6' || bad "$tag targetless symlink create not INVAL"
     out=$(mg raft-lookup "1 raft-smoke-s-bare")
     echo "$out" | grep -q 'status=1' || bad "$tag refused symlink left a name"
-    out=$(mg raft-publish "$ino 0 11")
-    say "$tag symlink publish: $out"
-    echo "$out" | grep -q 'status=0' && bad "$tag symlink publish accepted"
     out=$(mg raft-getchunks "$ino")
     say "$tag getchunks symlink: $out"
     echo "$out" | grep -q 'status=0' && bad "$tag getchunks symlink accepted"

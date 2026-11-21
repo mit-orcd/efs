@@ -140,6 +140,32 @@ and `test_decoder_refusal.py` (627) still assert protocol 5.
 `test_live_protocol_version.py` scans only `tests/live` and `scripts`, which is
 why these top-level fixtures were missed.
 
+## Follow-up commit (coordinator review of `66ecb3ab9`)
+
+- `tests/stress/raft_host_smoke.sh` `check_symlink` now uses the new model:
+  `efs-mgmt raft-create ... 0120777 TARGET` (new optional argument, sends the
+  SYMLINK flag and target) and the new `raft-readlink`; it checks readlink,
+  the INVAL refusal of a targetless create (no name left) and of a chunk read
+  on the link, and the duplicate EXIST. The publish refusal is not in the
+  script: `raft-publish` has no ticketed session and answers UNREGISTERED
+  (status 15) whatever the inode, so it would prove nothing; the apply test
+  covers it. `tests/test_smoke_symlink.py` (new budget row, test-long) runs
+  that function unchanged on a private 3-daemon cluster: rc 0 on fstor007.
+- `scripts/stage2_helpers.py` `PROTOCOL` and the mock in
+  `tests/test_qualify_driver.py` are 6 (no existing helper derives it from the
+  header). `wire_node` against a real 3-daemon cluster, one member: all
+  protocol checks pass (older declaration answered PROTO with 6, current
+  accepted `(0, 6)`); 10 of 11 checks ok, the 11th (`unknown-tag-254-group-2`)
+  got NOT_PRIMARY (-15) because the one member queried was not that group's
+  leader, a routing limit of the single-member run, not the protocol.
+- `host_hashed_create_txn` refuses a symlink mode without a target; the gate
+  test covers it (against devel's source it aborts) and now compiles with
+  `-Wall -Wextra -Werror`.
+- `test_mgmt_lookup_reply.py` adds NONE with a BUSY status and `mgmt_victim`
+  (accepts the frame, refuses a short frame, wrong parent proof, NONE with OK).
+- asan on the raft_host change: 84 run, the same 2 failed as before
+  (`client_memory`, `identified_resolve`; Y2/Y3's), nothing new.
+
 ## Reproduce
 
 ```bash
