@@ -44,7 +44,7 @@ struct efs_meta_row {uint64_t generation,content_epoch;};
 struct efs_txid {int id;};
 struct efs_raft_host {void *kv;};
 struct host_resize_ctx {struct efs_raft_host *host;int *hint;};
-struct host_append_reserve_ctx {struct host_resize_ctx base;int leading;};
+struct host_append_reserve_ctx {struct host_resize_ctx base;int leading,retire;};
 static int host_append_reserve_ops;
 static uint64_t watermark=80000;
 static uint32_t remaining=20000, completed, proposals, retirements, authorities;
@@ -73,12 +73,14 @@ static int host_propose_wait(struct efs_raft_host *host,uint8_t group,const uint
  if(n>completed){remaining-=n-completed;completed=n;}
  return 0;
 }
+static int dead_recovered;
+static int host_recover_dead_issuers(struct efs_raft_host *h,uint32_t shard){(void)h;assert(shard==1);return dead_recovered?dead_recovered--:0;}
 static void fill_txid(struct efs_raft_host *host,struct efs_txid *tx){(void)host;tx->id=19;}
 static int efs_meta_retire_append_barriers(void *kv,efs_ino_t ino,const struct efs_opid *owner,
  const struct efs_txid *tx,const void *ops,void *user){
  (void)kv;struct host_append_reserve_ctx *c=user;
  assert(ino==11&&tx->id==19&&ops==&host_append_reserve_ops&&!remaining);
- assert(c->leading==(owner?2:1));retirements++;
+ assert(c->leading==(owner?2:1)&&c->retire);retirements++;
  if(!retirement_error)watermark=0;
  return retirement_error;
 }
@@ -114,6 +116,9 @@ int main(void){
   reset();proposal_error=EFS_ERR_IO;assert(host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint)==EFS_ERR_IO&&!completed&&!retirements);
   reset();retirement_error=EFS_ERR_IO;assert(host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint)==EFS_ERR_IO&&completed==20000&&proposals==1&&!strcmp(host_resolve_why,"retire"));
   retirement_error=0;assert(!host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint)&&proposals==1&&retirements==2);
+  /* K148: a BUSY retire retries once after a dead issuer's transaction was recovered, never otherwise */
+  reset();retirement_error=EFS_ERR_BUSY;dead_recovered=1;assert(host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint)==EFS_ERR_BUSY&&retirements==2&&!dead_recovered);
+  reset();retirement_error=EFS_ERR_STALE;dead_recovered=0;assert(host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint)==EFS_ERR_BUSY&&retirements==1);
   /* A11 finding 2: the refusing stage is named for the report resolve line. */
   reset();authority_error=EFS_ERR_BUSY;assert(host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint)==EFS_ERR_BUSY&&!proposals&&!strcmp(host_resolve_why,"authority"));
   reset();inode_error=EFS_ERR_NOT_FOUND;assert(host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint)==EFS_ERR_BUSY&&!proposals&&!strcmp(host_resolve_why,"inode"));

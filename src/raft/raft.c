@@ -64,6 +64,7 @@ struct efs_raft {
      * batch waits for its reply or the heartbeat-interval resend. */
     uint8_t ae_inflight_full[EFS_RAFT_MAX_PEERS];
     uint64_t peer_ack_tick[EFS_RAFT_MAX_PEERS]; /* transfer liveness only */
+    uint64_t lead_tick; /* ticks when this replica last became leader */
     unsigned peer_ack_bits;
     uint64_t ticks; /* efs_raft_tick count, for ae_inflight aging */
     uint64_t peer_boot[EFS_RAFT_MAX_PEERS];
@@ -1320,6 +1321,7 @@ static int become_leader(struct efs_raft *r)
     int rc;
 
     read_proof_forget(r);
+    r->lead_tick = r->ticks;
     r->role = EFS_RAFT_LEADER;
     r->leader = r->id;
     r->read_in_flight = 0;
@@ -3228,6 +3230,7 @@ int efs_raft_peer_progress(const struct efs_raft *r, int peer,
     out->inflight_end = r->ae_inflight[peer] ? r->ae_inflight_end[peer] : 0;
     out->inflight_age = r->ae_inflight[peer] ?
         r->ticks - r->ae_inflight_tick[peer] : UINT64_MAX;
+    out->lead_age = r->ticks - r->lead_tick;
     out->ack_age = r->peer_ack_tick[peer] ?
         r->ticks - r->peer_ack_tick[peer] : UINT64_MAX;
     out->batches_sent = r->peer_ae_sent[peer];
