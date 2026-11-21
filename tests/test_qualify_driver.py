@@ -629,6 +629,13 @@ try:
         loop.client_stop(ran, {'path': '/m'})
         loop.client_start(ran, {'path': '/m'})
     assert (k145r / 'seen').read_text().split('\n')[:2] == [str(tmp / 'run work/tmp')] * 2, (k145r / 'seen').read_text()
+    # X6: the identity read of a loopback mount also runs under that TMPDIR, or it finds no control endpoint.
+    seen_ident = []
+    qi = SimpleNamespace(cluster={'nodes': [], 'mounts': [{'host': 'local', 'path': '/m'}]}, control=loop,
+                         helper=lambda h, *a: 'helper ' + ' '.join(a), private={'host': 'local'}, source=lambda h: '/src')
+    gi = SimpleNamespace(run=lambda label, host, cmd, deadline: seen_ident.append(cmd) or (0, '{}'))
+    Q.Qualify.read_identity(qi, gi, 'start', harness=False)
+    assert seen_ident == [f"export TMPDIR={tmp / 'run work/tmp'} && helper _client-identity /m".replace(str(tmp / 'run work/tmp'), "'" + str(tmp / 'run work/tmp') + "'")], seen_ident
     # The private (owned multi-host) controller stops and tears down with its client_env too.
     pc = object.__new__(Q.PrivateCluster)
     pc.q = SimpleNamespace(cluster={'transport': 'tcp', 'seed': 's:1', 'mounts': [{'host': 'h', 'path': '/m'}],
@@ -663,17 +670,18 @@ try:
         rc, why = Q.Loopback._logged(loop, commands, 'controller-result', lambda: value)
         assert rc == expected and commands.commands[-1]['rc'] == expected, (value, rc)
     assert 'fcstor-4x1-tcp' not in matrix['topologies'], 'fcstor hosts are withdrawn (Nov 12)'
-    allowed = set(matrix['allowed_hosts']['hosts'])
-    for name, topo in matrix['topologies'].items():
-        hosts = {n['host'] for n in topo.get('cluster', {}).get('nodes', [])}
-        assert all(h.split('_')[0] in allowed for h in hosts), (name, hosts)
-    assert len(matrix['topologies']['orcd-mini-rdma']['cluster']['nodes']) == 4
-    four = matrix['topologies']['bare-metal-4-tcp']
-    assert len(Q.distinct_hosts(four['cluster'])) == 4
-    assert len({m['host'] for m in four['cluster']['mounts']}) == 2
-    assert four['cluster']['seed'] == '10.1.0.204:18960'
-    assert not four.get('live_user_cluster')
-    assert 'soak' in four['gates'], 'E4 topologies retain the endurance companion in their full plan'
+    # Nov 21 (user): no topology names a host; sizes 3, 6 and 9 run on any host.
+    assert all('loopback' in t and 'cluster' not in t for t in matrix['topologies'].values())
+    assert {'loopback-3', 'loopback-6', 'loopback-9'} <= set(matrix['topologies'])
+    assert [matrix['topologies'][f'loopback-{n}']['loopback'] for n in (3, 6, 9)] == [3, 6, 9]
+    assert 'soak' in matrix['topologies']['loopback-9']['gates'], 'E4 topologies retain the endurance companion'
+    # Sizes that can run side by side on one host use disjoint windows: live-harness base to the A13 cluster (base+100+members).
+    win = sorted((matrix['topologies'][k]['private_port_base'], matrix['topologies'][k]['port_base'] + 100 + 16)
+                 for k in ('loopback-3', 'loopback-5', 'loopback-6', 'loopback-9'))
+    assert all(a[1] <= b[0] for a, b in zip(win, win[1:])), win
+    for n in (6, 9):
+        assert matrix['topologies'][f'loopback-{n}']['gates'] == matrix['topologies']['loopback-3']['gates']
+        assert matrix['topologies'][f'loopback-{n}']['fixture'] == matrix['topologies']['loopback-3']['fixture']
     five = matrix['topologies']['loopback-5']
     assert five['loopback'] == 5 and five['transport'] == 'tcp'
     assert five['gates'] == matrix['topologies']['loopback-3']['gates']
@@ -695,35 +703,23 @@ try:
     broken['items']['C1']['checks'].append('qualify:no-such-gate')
     broken['items']['D2']['checks'].append('live:tests/live/no_such.py')
     broken['topologies']['loopback-3']['gates'].append('nope')
-    broken['topologies']['bare-metal-3-tcp']['cluster']['nodes'][1]['store'] = '/data1/efs/n2'
     errors = '\n'.join(Q.matrix_errors(broken))
     for want in ('item E4: not in the plan', "qualify gate 'no-such-gate' does not exist",
                  'tests/live/no_such.py does not exist', "gate 'nope' does not exist",
-                 "store '/data1/efs/n2' is not under private_cluster.root"):
+                 ):
         assert want in errors, (want, errors)
 
     # 11. run --matrix: blocked and live topologies are refused without the
     # flags; a driver-owned topology plans formation (seed, then --join) and
     # a teardown that deletes its root on every host.
-    rc, text = run('--matrix', str(root / 'scripts/qualify_matrix.json'), '--topology', 'bare-metal-5-tcp',
-                   '--out', str(tmp / 'm1'), '--plan')
-    assert rc == 2 and 'is blocked: firewalld' in text, text
-    rc, text = run('--matrix', str(root / 'scripts/qualify_matrix.json'), '--topology', 'orcd-mini-rdma',
-                   '--out', str(tmp / 'm2'), '--plan')
-    assert rc == 2 and "user's live cluster" in text, text
+    for n in (6, 9):
+        rc, text = run('--matrix', str(root / 'scripts/qualify_matrix.json'), '--topology', f'loopback-{n}',
+                       '--out', str(tmp / f'm{n}'), '--plan')
+        assert rc == 3, (rc, text)
+        assert len(load(tmp / f'm{n}/cluster.json')['nodes']) == n
     rc, text = run('--matrix', str(root / 'scripts/qualify_matrix.json'), '--topology', 'bare-metal-4-tcp',
-                   '--out', str(tmp / 'm3'), '--plan', '--ignore-blocked')
-    assert rc == 3, (rc, text)
-    setup = [c['command'] for c in load(tmp / 'm3/gates/_setup/result.json')['commands']]
-    starts = [c for c in setup if '_node start' in c]
-    assert len(starts) == 4 and '--join' not in starts[0] and all('--join 10.1.0.204:18960' in c for c in starts[1:])
-    teardown = [(c['host'], c['command']) for c in load(tmp / 'm3/gates/_teardown/result.json')['commands']]
-    deleted = {h for h, c in teardown if 'edelete --force --delete /home/maik/efs-qual-matrix/bare-metal-4-tcp' in c}
-    assert deleted == {'nuc', 'intel1', 'intel2', 'xorinox'}, teardown
-    assert load(tmp / 'm3/run.json')['allow'] == ['remount', 'restart', 'turnover']
-    a13 = [c['command'] for c in load(tmp / 'm3/gates/a13-node-addition/result.json')['commands']]
-    assert any('_node start --addr 10.1.0.204:19060 --store /home/maik/efs-qual-matrix/bare-metal-4-tcp/a13/n1'
-               in c and '--quota 2G' in c and '--join' not in c for c in a13), a13
+                   '--out', str(tmp / 'm0'), '--plan')
+    assert rc == 2 and 'not in' in text, text
 
     # The owned loopback tree excludes desktop crawlers before formation,
     # without adding a marker inside the mounted filesystem or bypassing stop.

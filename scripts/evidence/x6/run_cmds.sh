@@ -1,0 +1,28 @@
+#!/bin/bash
+# run_cmds.sh SRC FAULTS OUT NAME TRANSPORT CMDFILE : run an own-run command file (the batch D .cmds format,
+# scripts/evidence/task-ey/controller/h/*.cmds) on THIS host, any host. Lines are "label<TAB>reps<TAB>command".
+# $S = SRC (candidate tree), $F = FAULTS (EFS_FAULTS=1 tree: make EFS_FAULTS=1 efsd efs-fuse efs-mgmt), $T = a fresh
+# per-repetition TMPDIR. TRANSPORT tcp|rdma; rdma needs RDMA_DEV (HCA, e.g. mlx5_0) and RDMA_IP (that HCA's IPv4,
+# used by the pump and k05 commands) in the environment. Output: OUT/NAME/{results.tsv,label-i.log}. Exit 1 if any rep fails.
+set -u
+S=$1; F=$2; out=$3/$4; tr=$5; cmds=$6
+[ -d "$S" ] && [ -f "$cmds" ] || { echo "usage: $0 SRC FAULTS OUT NAME tcp|rdma CMDFILE" >&2; exit 2; }
+[ "$tr" = rdma ] && { : "${RDMA_DEV:?rdma needs RDMA_DEV}" "${RDMA_IP:?rdma needs RDMA_IP}"; }
+mkdir -p "$out"; fail=0
+printf 'label\ti\trc\tseconds\n' > "$out/results.tsv"
+while IFS=$'\t' read -r label reps cmd; do
+  case $label in ''|\#*) continue;; esac
+  # the batch D files name that campaign's HCA and address: map them to this host's
+  cmd=${cmd//mlx5_2/${RDMA_DEV:-mlx5_2}}; cmd=${cmd//172.16.223.66/${RDMA_IP:-172.16.223.66}}
+  for i in $(seq 1 "$reps"); do
+    T=$(mktemp -d "${TMPDIR:-/tmp}/efs-x6-$label-XXXXXX"); s0=$(date +%s)
+    ( export S F T TMPDIR=$T EFS_TRANSPORT=$tr; [ "$tr" = rdma ] && export EFS_RDMA_DEV=$RDMA_DEV
+      cd "$S" && bash -c "$cmd" ) > "$out/$label-$i.log" 2>&1; rc=$?
+    # unmount stragglers inside T, then delete the tree (edelete when present, else rm)
+    for m in $(awk -v t="$T" 'index($2,t)==1{print $2}' /proc/mounts); do fusermount3 -uz "$m"; done
+    if command -v edelete >/dev/null; then edelete --force --delete "$T" >/dev/null; else rm -rf "$T"; fi
+    printf '%s\t%s\t%s\t%s\n' "$label" "$i" "$rc" "$(( $(date +%s) - s0 ))" >> "$out/results.tsv"
+    [ "$rc" -eq 0 ] || fail=1
+  done
+done < "$cmds"
+exit $fail
