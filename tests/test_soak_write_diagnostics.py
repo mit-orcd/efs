@@ -27,4 +27,19 @@ class WriteDiagnostics(unittest.TestCase):
                 self.assertIn('requested 262144',result['message'])
                 self.assertFalse((Path(tmp)/'test/1').exists())
 
+    def test_short_pwrite_keeps_failure_and_cleanup(self):
+        for profile, size, offset in [('sparse',3,1048576),('overwrite',7,4096)]:
+            for value in [0,size-1]:
+                with self.subTest(profile=profile,value=value), tempfile.TemporaryDirectory() as tmp:
+                    with patch.object(w.os,'pwrite',return_value=value) as write, patch.object(w,'__file__',str(Path(tmp)/'workload.py')):
+                        result=w.operation(tmp,tmp,'test',1,123,profile)
+                    self.assertFalse(result['ok'])
+                    self.assertEqual(result['written'],262144)
+                    self.assertIn('pwrite returned '+repr(value),result['message'])
+                    self.assertIn(f'requested {size} at offset {offset}',result['message'])
+                    self.assertEqual(write.call_count,1)
+                    self.assertFalse((Path(tmp)/'test/1').exists())
+                    detail=__import__('json').loads((Path(tmp)/'failure-detail.json').read_text())
+                    self.assertEqual(detail['events'][0]['profile'],profile)
+
 if __name__=='__main__':unittest.main()

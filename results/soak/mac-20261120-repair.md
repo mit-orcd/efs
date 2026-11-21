@@ -1437,3 +1437,26 @@ At the10-minute checkpoint:956PASS5FAIL/961 transactions, efs1 432PASS5FAIL/437 
 Full coverage round0:214PASS6FAIL3SKIP/223. Failures:dir_many_files75s,names_crazy_dirs15s,concurrent_creates_same_dir15s,mtime_monotonic_many_writes15s,truncate_big_ftruncate_honest andtruncate_big_o_trunc_honest BlockingIOError11. Both repaired original deep-directory cases PASS again. A separate original dir_many_files rerun (`posix_suite.py ROOT/mount-b --filter dir_many_files --jobs1 --results ROOT/repro-many-01.tsv`) reproduced0PASS1FAIL/1 at75s withcomplete denominator, exit1. Ownedservice250MiB/120s was checked terminal/MainPID0/no matching process, its failed transient unit reset and its TSV/logs pruned after compact receipt collection. Main workload continued. Two prelaunch permission errors started no service and are harness issues, not product failures.
 
 Compact local evidence: `/Users/mike/Documents/Codex/efs-soak-continuous-qual-live-20261120-02/analysis-0005.json`, `analysis-0010.json`, `repro-many-01.json`, normal build/prepared/run/startup receipts. Dedicated fix chats track many-file timeout and write-buffer deadline separately, with isolated branches and coordinator review/redeploy required. Other timeout causes remain OPEN; unchanged memory/disk guards continue to pass.
+
+
+### Sparse/overwrite short-write attribution — 2026-11-21
+
+Original sparse assertions remain OPEN (2 failures /25,912 sparse attempts
+across both hosts; efs1 seed449 is a retained example, not two proven identical
+seed failures). Original summaries lacked assertion statements/return values;
+`written=0` does not identify a sparse-tail failure. Current failure-detail
+records retain the failing statement, but sparse and overwrite pwrite assertions
+still omitted the returned byte count. A diagnostic-only harness update now
+reports that count, expected length and offset. It makes exactly the same single
+pwrite, preserves short-write failure and cleanup, and adds no retry or payload
+retention. Original source was fadaf1bc80103b4d; this change is based on repair
+3817af919. It is not deployed to the frozen normal07 workload.
+
+Validation: `python3 tests/test_soak_write_diagnostics.py` PASS (2 tests, including
+four injected pwrite short-return cases), and `python3 tests/test_soak_workload_accounting.py`
+PASS (3 tests). The former performs real temporary local-file initial writes and
+peer reads, injects zero/short pwrite returns only, checks failure messages,
+retained statement/profile and transaction directory cleanup. These are macOS
+harness checks, not EFS reproduction or a product fix. Future normal revision may
+carry the diagnostic after canonical graph validation; original sparse cause
+remains unreproduced and OPEN.

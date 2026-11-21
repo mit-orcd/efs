@@ -37,7 +37,8 @@ def operation(m,p,prefix,slot,seed,profile):
             assert (q/'b').read_bytes()==payload,'published content mismatch'
         elif profile=='overwrite':
             with open(d/'a','r+b',buffering=0) as f:
-                assert os.pwrite(f.fileno(),b'updated',4096)==7
+                n=os.pwrite(f.fileno(),b'updated',4096)
+                assert n==7, f'overwrite pwrite returned {n!r}, requested 7 at offset 4096'
                 f.truncate(16384); os.fdatasync(f.fileno())
             expected=payload[:4096]+b'updated'+payload[4103:16384]
             assert (q/'a').read_bytes()==expected,'truncate/overwrite mismatch'
@@ -58,7 +59,10 @@ def operation(m,p,prefix,slot,seed,profile):
                 fcntl.lockf(f,fcntl.LOCK_EX|fcntl.LOCK_NB,32); fcntl.lockf(f,fcntl.LOCK_UN,32)
         elif profile=='sparse':
             with open(d/'a','r+b',buffering=0) as f:
-                f.truncate(0); assert os.pwrite(f.fileno(),b'end',1048576)==3; os.fsync(f.fileno())
+                f.truncate(0)
+                n=os.pwrite(f.fileno(),b'end',1048576)
+                assert n==3, f'sparse pwrite returned {n!r}, requested 3 at offset 1048576'
+                os.fsync(f.fileno())
             with open(q/'a','rb',buffering=0) as f:
                 assert f.read(4096)==bytes(4096),'hole not zero'; f.seek(1048576); assert f.read()==b'end','sparse tail mismatch'
         elif profile=='unlink_open':
