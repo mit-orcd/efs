@@ -38,6 +38,15 @@ each of the ten names, three runs each. Logs and `SHA256SUMS`:
 - `tests/sanitizer_check.sh tsan`: 70 run, 1 failed (`read_sites_mkdir`); `asan`: 84 run, 1 failed (`identified_resolve`). Both are Y3's (`test_k114_read_sites`, `test_w155_identified_resolve`), untouched here; every other case passes.
 - Mac: `test_make_test_recipe`, `gen_settings --check`, `test_code_graph`, `docs-check` pass.
 
+## Review follow-up (commit after `aa3ca9e72`)
+
+- READLINK before formation: `test_w153_formation.py` sends type 179 to the unformed seed and asserts the connection closes with no reply and the `refused metadata message 179` log line.
+- `test_decoder_refusal.py`: READLINK (179, 16 bytes) and LOOKUP (43, 272 bytes), one byte short and one byte long, must get an INVAL reply of the matching reply type.
+- Protocol regex anchored to the exact define; `test_create_credentials.py` uses `efs_tmp_path()`.
+- `test_soak_symlink_probe.py` stays under `TMPDIR` and skips the atomic case when `TMPDIR` cannot store a 4095-byte target (XFS, APFS); verified on fstor007 with `TMPDIR` on `/dev/shm`. The gate recipe needs a tmpfs or ext4 `TMPDIR` for that case to run.
+- LOOKUP with the host not active still sends no reply (pre-merge behaviour). The client then times out and retries another node (`inode_rpc.c` recv-failure branch); an INVAL reply would instead be a final EINVAL. Left unchanged.
+- fstor007: the five tests above 3 runs each PASS; ASan 84 run, 1 failed (`identified_resolve`, Y3's).
+
 ## Not verified
 
 The two Y3 sanitizer cases; node9900; a full `make test-all` Linux gate.
