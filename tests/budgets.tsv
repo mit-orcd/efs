@@ -825,4 +825,4 @@ python3 tests/test_lookup_parent_wire.py	30	1	fast suite, 30 s ceiling	test	clie
 python3 tests/test_lookup_parent_boundary.py	30	1	fast suite, 30 s ceiling	test	server/handler	Exact LOOKUP parent request and reply boundaries
 python3 tests/test_soak_put_attribution.py	30	1	new local harness; Linux budget validation owed	test	harness	PUT attribution lifecycle, provenance refusal, normal-mode isolation and closed-map pruning
 python3 tests/test_k138_replay.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K138 remove replay probes the dentry shard, then the parent shard of the same group; fencing stays an error
-python3 tests/test_k138_split_admission.py	60	2	provisional, measured on fstor007 (see page)	test-long	meta/meta_apply	K138 an unlink or rmdir held after its gate while a real split moves the dentry shard returns 0, not EIO
+python3 tests/test_k138_split_admission.py	15	2	node9900 idle: 3.9 s for eight FIFO-ordered real split races; 15 s ceiling	test-long	meta/meta_apply	K138 an unlink or rmdir held after its gate while a real split moves the dentry shard returns 0, not EIO
