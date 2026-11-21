@@ -475,6 +475,38 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
     return rc;
 }
 
+/* K138: a REMOVE entry records its receipt on the shard its gate admitted
+ * (admitted; UINT32_MAX = the current dentry shard). A split can move the
+ * dentry shard between an op's first attempt and its retry, so the window
+ * is probed on admitted first, then on the current dentry shard and the
+ * parent's inode shard when they lie in admitted's group (the shards a
+ * LOCAL or HASHED placement could have recorded on). A session unregistered
+ * on a fallback shard is a miss, not an error. */
+int efs_meta_apply_remove_probe(struct efs_kv *kv, efs_ino_t parent, uint32_t dsh,
+                                uint32_t admitted, const struct efs_opid *id,
+                                struct efs_opid_reply *out)
+{
+    uint32_t cand[3];
+    int rc;
+
+    if (admitted == UINT32_MAX)
+        admitted = dsh;
+    cand[0] = admitted;
+    cand[1] = dsh;
+    cand[2] = efs_kv_inode_shard(parent);
+    for (int i = 0; i < 3; i++) {
+        if (i && (cand[i] == cand[0] || (i == 2 && cand[2] == cand[1]) ||
+                  efs_raft_shard_group(cand[i]) != efs_raft_shard_group(admitted)))
+            continue;
+        rc = efs_meta_apply_opid_probe(kv, cand[i], id, out);
+        if (i && rc == EFS_ERR_UNREGISTERED)
+            continue;
+        if (rc)
+            return rc;
+    }
+    return 0;
+}
+
 int efs_meta_apply_name_in_group(struct efs_kv *kv, efs_ino_t parent, const char *name, uint8_t group)
 {
     struct efs_meta_row prow;

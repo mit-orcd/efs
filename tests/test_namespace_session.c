@@ -1,5 +1,6 @@
 #include "efs/meta_apply.h"
 #include "efs/dir_layout.h"
+#include "efs/raft.h"
 #include "efs/session.h"
 #include "efs/txn.h"
 #include "efs/kv_key.h"

@@ -6,7 +6,7 @@ split_retry_windows must abort (the retry misses the first attempt's receipt). A
 failure is not a kill.
 """
 from pathlib import Path
-p = Path('src/meta/meta_apply/init.c')
+p = Path('src/meta/meta_apply/namespace.c')
 s = p.read_text()
 a = '    for (int i = 0; i < 3; i++) {\n        if (i && (cand[i] == cand[0]'
 assert s.count(a) == 1
