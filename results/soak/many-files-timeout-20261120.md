@@ -446,3 +446,94 @@ windowed, >=100ms completed-sample caveat and do not call its counts a case-only
 close denominator or all context-exit time. No runtime claim or product change
 follows from this source inspection. Coordinator owns diagnostic execution;
 timeout remains OPEN.
+
+
+### Profiled diagnostic and confirmed OPEN FileID reuse
+
+Gate remains OPEN. Coordinator reports fresh fixture
+`mac-continuous-diagnostic-many-close-20261120-01`, exact normal product
+`a6071ad352df9402a3f64c509349d0e4f122b147`, controller `429f49a30`, with only
+efs1/client-b EFS_RPC_PROF=1 and no overlapping build. Same previously recorded
+three-VM/two-group TCP topology, four mounts, 2 GiB/member and eight bounded
+workers. Original 300-file/75-second case: 0/1 PASS, complete=true, exit=1,
+outer_timeout=false, timeout at75s. Native progress: 250 opens34.713882129s,
+250 writes0.001394511s, 250 exits36.163061722s, created250 at70.909927473s;
+no listing/unlink marker. Window123833701..123904610ms contains165 completed
+CLOSE-PROF samples >=100ms, errors0/invalid0, total30.191s = PUT17.303s +
+REPORT12.888s, wb/append-lock0. Selection and shared-client caveats above apply.
+Raw compact evidence is external at
+`/Users/mike/Documents/Codex/efs-soak-continuous-diagnostic-many-close-20261120-01/close-window.json`,
+SHA256 `6cc835e46872202ed9a75198bff1b0c06ba73fda1fe4efb40fdb870bb4922dae`.
+Reproduce using the existing fresh diagnostic lifecycle, original native observer
+and window collector instructions above; the coordinator owns launch and cleanup.
+These samples prioritize PUT/REPORT, but do not identify a complete cause.
+
+Source inspection finds one unnecessary first-PUT lookup: open.c has already
+obtained a server-confirmed FileID (retained CREATE or GETCHUNKS plus successful
+OPEN), while put_ticket_owner.c independently fetches that generation on its
+first cache miss. The scoped change calls efs_client_put_fileid_note only after
+OPEN resume returns OK and the request is complete. Both ordinary OPEN and the
+combined CREATE-adoption edge seed the existing cache. Failed or incomplete
+opens do not seed it. Existing owners already had a confirmed first OPEN; no
+new RPC or ownership shortcut is introduced for subsequent descriptors.
+
+Cache and locking review:
+
+- Existing fixed4096-entry direct-map array, no allocation or new capacity.
+  There is no cache-allocation failure path. Zero identities are ignored;
+  missing/evicted entries retain GETCHUNKS fallback, including its errors.
+- Exact inode tags prevent a collision from supplying another inode's identity.
+  A later confirmed note replaces that slot, including a differing generation
+  for the same inode; no merge or ordering is inferred from generation values.
+  The cache was already lifetime-based: inode numbers are not reused. A normal
+  truncate advances content_epoch (meta_apply/attr.c), not this FileID cache.
+- Successful OPEN holds its inode edge mutex, then briefly takes g_gen_mu to
+  copy two integers. No g_open_mu, RPC, allocation or condition wait is inside
+  g_gen_mu. file_generation releases g_gen_mu before GETCHUNKS and takes no
+  open edge under it, so this adds no reverse lock acquisition.
+- Cached FileID is not authority to send/publish bytes. PUT session/ticket
+  admission, immutable ticket transport, server STATUS and publication/epoch
+  checks are unchanged. Tests preserve injected STALE admission refusal and
+  exact generation transport, not a claim that admission alone checks every
+  truncate condition. Live stale/truncate and release acceptance remain gates.
+
+Local source is this change atop child74377bdade95 (normal product changes
+through5ad154d are already in coordinatora6071ad35). No product binary deployed.
+Validation on macOS, local C/Python harnesses only:
+
+```
+python3 tests/test_put_ticket_owner.py
+python3 tests/test_open_lease.py
+python3 tests/test_fuse_lease_retention.py
+python3 tests/test_put_ticket_rpc.py
+python3 tests/test_truncate_admission.py
+python3 tests/test_truncate_read_reuse.py
+cc -std=gnu11 -D_GNU_SOURCE -DO_DIRECT=0x4000 -Wall -Wextra -Werror \
+  -Iinclude -Isrc/client -I/usr/local/include/fuse3 \
+  tests/test_open_interface.c src/client/efs_fuse/open.c -pthread -lm \
+  -o /tmp/efs-many-open-interface
+/tmp/efs-many-open-interface
+sh scripts/rebuild-code-graph.sh
+python3 tests/test_code_graph.py
+```
+
+All seven behavior harnesses PASS. The direct linked OPEN harness uses a
+compile-only O_DIRECT definition on macOS; it performs no filesystem direct
+I/O. Plain make test_open_interface requires Linux O_DIRECT/link configuration
+and was NOTRUN successfully here; coordinator should use its normal Linux build.
+Tests cover ordinary/CREATE success, no seeding on failed/incomplete or STALE
+OPEN, retry until confirmed, no redundant PUT lookup, mandatory ticket admission
+with refusal, changed identity transport, collision fallback and zero identity.
+Two distinguishing negative controls: deleting the OPEN note call fails the
+linked interface assertion; running the original put_ticket_owner.c plus a
+no-op note definition fails the new6001 first-PUT assertion with GETCHUNKS
+forced to IO. Original normal-cache assertions still pass up to that assertion.
+Both controls operate on temporary sources, not product files. No fixture actions.
+Expected improvement is removal of one redundant GETCHUNKS per cache-retained
+new FileID. Elapsed saving and 300-file/75s acceptance are NOTRUN, not inferred
+from selected slow samples; open, PUT admission/data, and REPORT costs remain.
+
+Canonical graph rebuilt; all13 graph tests PASS (59.160s). Known extractor gaps
+remain: protocol.h partial syntax region,85 files without extracted symbols,
+2459 unresolved call edges. Generated graph snapshots are not part of this fix;
+route/source/test changes are committed. Whitespace checks PASS.

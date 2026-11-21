@@ -70,6 +70,13 @@ void efs_client_opid_wait(unsigned max_ms)
     usleep(max_ms * 1000u);
 }
 
+static unsigned fileid_notes;
+void efs_client_put_fileid_note(efs_ino_t ino, uint64_t gen)
+{
+    assert(ino && gen == 99);
+    __atomic_fetch_add(&fileid_notes, 1, __ATOMIC_RELAXED);
+}
+
 int efs_client_lease_begin(struct efs_client_lease_request *r, efs_ino_t ino,
                            uint64_t gen, unsigned flags, uint64_t token)
 {
@@ -267,15 +274,17 @@ static void gate_open(void)
 static void open_lease_shared_and_failed_hold(void)
 {
     reset_stub();
-    unsigned o = opens, f = fetches;
+    unsigned o = opens, f = fetches, notes = fileid_notes;
     assert(efs_open_acquire_fileid(42, 0) == EFS_OK && efs_open_acquire_fileid(42, 0) == EFS_OK);
-    assert(opens == o + 1 && fetches == f + 1);
+    assert(opens == o + 1 && fetches == f + 1 && fileid_notes == notes + 1);
     assert(!last_close(42) && efs_client_ino_is_open(42));
     drop(42);
     assert(efs_open_acquire_fileid(42, 99) == EFS_OK && fetches == f + 1);
+    assert(fileid_notes == notes + 2);
     drop(42);
     open_rc = EFS_ERR_IO;
     assert(efs_open_acquire_fileid(42, 99) == EFS_ERR_IO);
+    assert(fileid_notes == notes + 2);
     assert(efs_client_ino_is_open(42) && efs_open_retained() == 1);
     open_rc = EFS_OK;
     assert(release_pending(42) == EFS_OK && !efs_client_ino_is_open(42));
@@ -356,16 +365,18 @@ static void open_busy_admission(void)
 static void open_busy_verdicts(void)
 {
     reset_stub();
-    unsigned b = begins_open, r = resumes;
+    unsigned b = begins_open, r = resumes, notes = fileid_notes;
     open_busy = 2;
     assert(efs_open_acquire_fileid(42, 99) == EFS_OK);
     assert(begins_open == b + 1 && resumes == r + 3 && !t_deadline);
+    assert(fileid_notes == notes + 1);
     drop(42);
     b = begins_open;
     open_busy = 1;
     known = 1;
     assert(efs_open_acquire_fileid(42, 99) == EFS_ERR_BUSY);
     assert(begins_open == b + 1 && !efs_client_ino_is_open(42) && !t_deadline);
+    assert(fileid_notes == notes + 1);
     known = 0;
     b = begins_open;
     open_rc = EFS_ERR_IO;
@@ -382,12 +393,13 @@ static void open_busy_verdicts(void)
 static void open_busy_deadline(void)
 {
     reset_stub();
-    unsigned b = begins_open;
+    unsigned b = begins_open, notes = fileid_notes;
     uint64_t d = stats_now_ms() + 20;
     open_busy = -1;
     t_deadline = d;
     assert(efs_open_acquire_fileid(42, 99) == EFS_ERR_BUSY && t_deadline == d);
     assert(begins_open == b + 1 && efs_open_retained() == 1);
+    assert(fileid_notes == notes);
     open_busy = 0;
     t_deadline = 0;
     assert(release_pending(42) == EFS_OK && begins_open == b + 1 && !efs_client_ino_is_open(42));
@@ -559,9 +571,9 @@ static void fuse_lease_retention_combined(void)
 {
     reset_stub();
     int handed = 0;
-    unsigned o = opens, a = adopts, b, c;
+    unsigned o = opens, a = adopts, b, c, notes = fileid_notes;
     assert(efs_open_acquire_created(42, 99, 3, &handed) == EFS_OK && handed);
-    assert(opens == o + 1 && adopts == a + 1);
+    assert(opens == o + 1 && adopts == a + 1 && fileid_notes == notes + 1);
     assert(efs_open_acquire_created(42, 99, 3, &handed) == EFS_OK && handed);
     assert(opens == o + 1 && adopts == a + 2 && !last_close(42));
     drop(42);
@@ -569,7 +581,7 @@ static void fuse_lease_retention_combined(void)
     o = opens;
     b = begins_open;
     assert(efs_open_acquire_created(42, 99, 3, &handed) == EFS_ERR_NET && handed);
-    assert(efs_open_retained() == 1);
+    assert(efs_open_retained() == 1 && fileid_notes == notes + 1);
     assert(efs_open_acquire_fileid(42, 99) == EFS_ERR_NET && opens == o + 1 && begins_open == b + 1);
     open_rc = EFS_OK;
     assert(release_pending(42) == EFS_OK && !efs_client_ino_is_open(42));
@@ -584,9 +596,11 @@ static void fuse_lease_retention_combined(void)
     busy_flags = 0;
     drop(42);
     combined_stale = 1;
+    notes = fileid_notes;
     c = closes;
     handed = 0;
     assert(efs_open_acquire_created(42, 99, 3, &handed) == EFS_ERR_STALE && handed);
+    assert(fileid_notes == notes);
     assert(!efs_client_ino_is_open(42) && closes == c);
     combined_stale = 2;
     begin_busy = 1;

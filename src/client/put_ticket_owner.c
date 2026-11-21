@@ -51,6 +51,19 @@ static int ticket_debug(void)
 static struct { efs_ino_t ino; uint64_t gen; } g_gen[GEN_SLOTS];
 static pthread_mutex_t g_gen_mu = PTHREAD_MUTEX_INITIALIZER;
 
+/* Only a server-confirmed FileID may seed this cache, never cached attrs.
+ * This is identity reuse, not a PUT permit: admission still checks the
+ * session and exact ticket before any fragment is sent. */
+void efs_client_put_fileid_note(efs_ino_t ino, uint64_t gen)
+{
+    if (!ino || !gen) return;
+    uint32_t slot = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 52) % GEN_SLOTS;
+    pthread_mutex_lock(&g_gen_mu);
+    g_gen[slot].ino = ino;
+    g_gen[slot].gen = gen;
+    pthread_mutex_unlock(&g_gen_mu);
+}
+
 static int file_generation(efs_ino_t ino, uint64_t *gen)
 {
     uint32_t slot = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 52) % GEN_SLOTS;
@@ -67,10 +80,7 @@ static int file_generation(efs_ino_t ino, uint64_t *gen)
                                              &resolved);
     if (rc != EFS_OK) return rc;
     if (!resolved) return EFS_ERR_PROTO;
-    pthread_mutex_lock(&g_gen_mu);
-    g_gen[slot].ino = ino;
-    g_gen[slot].gen = resolved;
-    pthread_mutex_unlock(&g_gen_mu);
+    efs_client_put_fileid_note(ino, resolved);
     *gen = resolved;
     return EFS_OK;
 }

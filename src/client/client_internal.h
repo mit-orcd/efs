@@ -373,6 +373,8 @@ void efs_client_put_release(uint64_t seq, int landed);
 struct efs_put_admit_cohort {
     unsigned running; /* entered, not yet queued or left (under the admit lock) */
 };
+/* Reuse a server-confirmed immutable FileID; does not authorize a PUT. */
+void efs_client_put_fileid_note(efs_ino_t ino, uint64_t generation);
 void efs_client_put_cohort_enter(struct efs_put_admit_cohort *);
 void efs_client_put_cohort_leave(void);
 /* No REPORT will carry this object again (confirmed or superseded). */

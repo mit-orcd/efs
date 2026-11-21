@@ -461,6 +461,10 @@ static int efs_open_acquire_fileid_run(efs_ino_t ino, uint64_t create_generation
                 efs_open_set_leased(ino);
                 rc = efs_open_lease_resume_wait(request);
                 if (rc == EFS_OK && !request->complete) rc = EFS_ERR_BUSY;
+                /* OPEN has confirmed this exact FileID. The first PUT can
+                 * reuse it instead of fetching the same generation again. */
+                if (rc == EFS_OK)
+                    efs_client_put_fileid_note(ino, generation);
                 if (rc == EFS_OK && pending_token)
                     (void)efs_client_lease_reset(request);
             }
