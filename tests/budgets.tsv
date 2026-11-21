@@ -826,3 +826,4 @@ python3 tests/test_lookup_parent_boundary.py	30	1	fast suite, 30 s ceiling	test	
 python3 tests/test_soak_put_attribution.py	30	1	new local harness; Linux budget validation owed	test	harness	PUT attribution lifecycle, provenance refusal, normal-mode isolation and closed-map pruning
 python3 tests/test_mgmt_lookup_reply.py	30	1	fast suite, 30 s ceiling	test	mgmt/efs_mgmt	Y1: raft-lookup and the victim lookup accept the real lookup frame and refuse parent-proof mismatches
 python3 tests/test_symlink_create_gate.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	Y1: a targetless S_IFLNK CREATE is refused at the gate and a symlink inode never holds chunks
+python3 tests/test_smoke_symlink.py	60	1	new test, 60 s ceiling until three solo runs are timed	test-long	mgmt/efs_mgmt,server/raft_host	Y1: the smoke script check_symlink on a private cluster: create with a target, readlink, refusals of a targetless create, and a chunk read on the link
