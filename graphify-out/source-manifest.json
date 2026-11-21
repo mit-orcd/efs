@@ -1726,7 +1726,7 @@
     "tests/test_soak_store_usage.py": 6,
     "tests/test_soak_symlink_probe.py": 24,
     "tests/test_soak_workload_accounting.py": 17,
-    "tests/test_soak_write_diagnostics.py": 8,
+    "tests/test_soak_write_diagnostics.py": 9,
     "tests/test_span_selection.py": 1,
     "tests/test_sparse_metadata.py": 1,
     "tests/test_stage_evict.c": 6,
@@ -2458,7 +2458,7 @@
     "scripts/soak/symlink_crossgroup_on_mount.py": "fe2cf1e1ca9d351ae80cbd1ce0b0738fe2a8902d83df5cd3da538e82d056a55a",
     "scripts/soak/symlink_failure_on_mount.py": "dafdccecfce72a8f9fdcbfa79e864e73747d6c8fbbe6147bd571ff00b464d14f",
     "scripts/soak/symlink_replay_on_mount.py": "d4bd01ca0051ffd7e1d85b57a1252c9225efc2d32a59d25bf1a8a3941b049d14",
-    "scripts/soak/workload.py": "a60cbeb8d202910e1867990ff5f6ea13a9e764bf262f8598e3887110a20e3744",
+    "scripts/soak/workload.py": "eabeeeef9544597898a725f4197e83943805df133717fd313d5cc3ca9b50f4ea",
     "scripts/stage2_helpers.py": "743dc61d1ca457d2948bcfd8652ae8756572a1d505f3c5b97bbd6e8211ff9ae1",
     "scripts/status_layout.py": "8aec38640c928792eb4e88db61e90030ccdd134e49546ba7915d7c7806240496",
     "scripts/task_i_host_sample.py": "7f28056743b4ae90e1cdab44806541df9a289dccb7065cd900e43f44da0bec20",
@@ -3614,7 +3614,7 @@
     "tests/test_soak_store_usage.py": "dd2af4c334436148db6f4bce62c6e35b371727af0353dbe8972a2d2561ab8280",
     "tests/test_soak_symlink_probe.py": "ca811bebf9f841f4a74afe5d6bf172bfbb838a2cb9fa6bb45cddc6e4231cb0f7",
     "tests/test_soak_workload_accounting.py": "92fab9f6d145dc449101578a70284335e698b75b0cc51a481deba8707a74a00e",
-    "tests/test_soak_write_diagnostics.py": "429f8c06e2ba9ae30a6131762aaa959c6dbfcde7160d421c2f202026f109f2d5",
+    "tests/test_soak_write_diagnostics.py": "fd64b61de069996b62f2ab002d9c53818b91052bb569a3faa953e00228e7baf4",
     "tests/test_span_selection.py": "bced037667e2d94aa6921ee6583efb27a4e299114e72241f962ae511e7df7bb1",
     "tests/test_sparse_metadata.py": "3958ff4f6f5d5d643a0725779cec11431abf7e2451512fe655787e19838e3e02",
     "tests/test_stage_evict.c": "e7f7599f010e1d3efe9baf6d7a92ac0efb66dea0566d9b657461b5ea357faf24",
@@ -3719,5 +3719,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "b5462cf0350a4ef7bf007bba28a23620631e3d3a"
+  "source_commit": "edb6726f614bb830219acfdd1da3d0947057ab6e"
 }
