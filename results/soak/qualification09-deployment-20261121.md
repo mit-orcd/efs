@@ -31,3 +31,17 @@ restart occurred. Readiness and eventual outcomes remain in local09receipts.
 
 Normal09 subsequently passed full preflight and launched all10ownedunits;
 monitor leases granted. Startup is not completed loaded acceptance.
+
+## First full normal coverage round
+
+Exact48300a2bc completed216PASS4FAIL3SKIP/223. Both dir_deep_nesting
+and dir_deep_nesting_beyond_64 PASS at their original deadlines. Remaining
+failures: dir_many_files75s, names_crazy_dirs15s,
+concurrent_creates_same_dir15s, mtime_monotonic_many_writes15s.
+Background1247/1247PASS andcleaned at840.6s (618+629), fixedguardshealthy.
+No build/profiler overlap with this coverage round. This is one loaded normal
+success for deep cases, not proof the intermittent original failure is eliminated.
+Many-files timeout remains OPEN. Full compact223-case receipt in local09
+coverage-round0-summary.json; originalanddiagnostic outcomes remain separate.
+Existing many-files fix chat is validating future bounded PUT diagnostic lifecycle.
+No new campaign or product change is inferred from this result.
