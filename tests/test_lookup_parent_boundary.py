@@ -22,7 +22,9 @@ static void server_peer_conn_release(const char*h,uint16_t p,struct efs_conn*c){
 static struct efs_msg_inode_lookup_reply sent;
 int efs_conn_send_msg(struct efs_conn*c,uint8_t t,const void*p,uint32_t len){(void)c;sends++;
  if(t==EFS_MSG_INODE_LOOKUP_REPLY){assert(len==sizeof(sent));memcpy(&sent,p,len);}
- else assert(t==EFS_MSG_INODE_LOOKUP&&len==sizeof(struct efs_msg_inode_lookup));return 0;}
+ else { assert(t==EFS_MSG_INODE_LOOKUP&&len==sizeof(struct efs_msg_inode_lookup)); }
+ return 0;
+}
 int efs_conn_recv_msg(struct efs_conn*c,uint8_t*t,void**buf,uint32_t*len){(void)c;
  struct efs_msg_inode_lookup_reply*r=calloc(1,sizeof(*r)+1);assert(r);r->rpc.status=EFS_INODE_RPC_NOT_FOUND;r->parent_state=EFS_LOOKUP_PARENT_PRESENT;r->parent.ino=7;r->parent.uid=123;
  *buf=r;*len=sizeof(*r)+delta;*t=bad_type?EFS_MSG_INODE_GETATTR_REPLY:EFS_MSG_INODE_LOOKUP_REPLY;return 0;}
