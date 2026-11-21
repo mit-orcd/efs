@@ -22,7 +22,7 @@ code=r'''
 static unsigned polls;
 static int counted_poll(struct pollfd *p,nfds_t n,int ms) {polls++;return poll(p,n,ms);}
 #define poll counted_poll
-'''+fn(s,'int efs_recv_all(')+fn(r,'void efs_client_rpc_set_deadline_ms(')+fn(r,'uint64_t efs_client_rpc_deadline_ms(')+fn(r,'static int rpc_past_deadline(')+r'''
+'''+fn(s,'static int recv_timeout_ms(')+fn(s,'int efs_recv_all(')+fn(r,'void efs_client_rpc_set_deadline_ms(')+fn(r,'uint64_t efs_client_rpc_deadline_ms(')+fn(r,'static int rpc_past_deadline(')+r'''
 #undef poll
 static uint64_t now_ms(void) {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 static void *drip(void *p) {int fd=*(int *)p;assert(!efs_net_deadline_ms());for(int i=0;i<40;i++){assert(send(fd,"x",1,0)==1);usleep(4000);}return NULL;}

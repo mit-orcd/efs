@@ -1,6 +1,6 @@
 # K115: a TCP receive honours the tighter of its receive timeout and the RPC deadline (Nov 20)
 
-**Verdict: the fix and its test are in; the Linux gates (build, `make test`, TSan, ASan on fstor007 or node9900) are recorded in the checks table below, with NOTRUN for any row the ORCD helper blocked.**
+**Verdict: PASS. The test fails on the base and on the mutant and passes on the branch; build, `make test`, TSan and ASan pass on fstor007. Live-cluster effect NOTRUN.**
 This page changes no K row, ledger line, checklist item or status README. K115 stays the coordinator's to judge.
 
 Branch `claude/w3-k115-tcp-recv-timeout-1d8b59`, on top of `merge-wave107`.
@@ -53,4 +53,15 @@ No caller found that relied on a TCP receive outliving its own receive timeout. 
 | `tests/test_tcp_recv_timeout.c`, base `network.c`, Mac shim for `SOCK_CLOEXEC`/`pipe2` and the RDMA stubs (investigation only) | Mac | 1 | FAIL at the first case |
 | same, branch | Mac | 0 | OK |
 | same, mutant `if (0)` | Mac | 1 | FAIL |
+| `make -j16 all`, `make -j16 efsd`, new test, `gen_settings.py --check` | fstor007 (96 cores, load about 1), source `0f4280a43` | 0, 0, 0, 0 | |
+| `make test`, first run | fstor007 | 2 | `tests/test_net_receive_deadline.py` extracts `efs_recv_all` from the source and did not know the new `recv_timeout_ms`; the test now extracts it too (it still passes with the cap) |
+| `make test`, rerun with that test fix; `python3 tests/test_make_test_recipe.py` | fstor007 | 0, 0 | |
+| `tests/sanitizer_check.sh tsan` | fstor007 | 0 | 70 run, 0 failed, 823 s |
+| `tests/sanitizer_check.sh asan` | fstor007 | 0 | 84 run, 0 failed, 534 s |
 | `sh scripts/rebuild-code-graph.sh`, `python3 tests/test_code_graph.py` | Mac | 0, 0 | 13 tests OK |
+
+Raw logs: `~/efs-artifacts/k115-20261120/` on fstor007 with `SHA256SUMS` (first-run logs; the rerun is `test2.log`, `recipe2.log`). Trees under `/tmp/efs-k115-*` deleted. Reproduce: copy the branch with `git archive`, then run the commands in the table.
+
+## Not verified
+
+Live-cluster behaviour (receipt query and REPORT bound over a real TCP mount), node9900, and the sanitizer runs used the source before the test-file fix (product source identical).

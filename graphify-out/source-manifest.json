@@ -3361,7 +3361,7 @@
     "tests/test_namespace_receipt_pending.py": "477922551758aa46bcab997b407023ced629fae6c315e922f548d555c7d6eb05",
     "tests/test_namespace_session.c": "e342cbfd55a4b58957ba0c9f2deae88cde17686feb4ee56876279932e35c3706",
     "tests/test_namespace_session_apply.py": "52b7e4892eacb5f601ee1c8800aff992b4e5cf7c9be6deecdbb1d8f9c159e7b6",
-    "tests/test_net_receive_deadline.py": "bc473e7b5b114feeb5f41dd74813c8f1532acf89736e22e4dfb382581ca3e93f",
+    "tests/test_net_receive_deadline.py": "d84c7ef6afacc251b5d5fed8f07535db4f6307c21417d3f0f0e20780330424ec",
     "tests/test_net_send_deadline.py": "fe433b9122afdc1467d6a88e693dff09cd33aa98a7da75b0a54bc6a94be2ac9f",
     "tests/test_node_left_refused.py": "0e4dbc7592a7e87428501f958c1b149766847795eea36e896939c3fa454346e7",
     "tests/test_node_probe_exchange.py": "994d8bb2a223e9961c21800b2e0b45d5aeedba10fcf48116023d09d63768fc3e",
@@ -3721,5 +3721,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 34,
-  "source_commit": "9e2abfe338069fc76de0ba0bc303f6b587fdc690"
+  "source_commit": "0f4280a43572c5c4e9ae41abedf19e67479ed0c1"
 }
