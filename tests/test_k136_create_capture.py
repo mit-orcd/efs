@@ -60,6 +60,7 @@ code+='\n'.join(fn(x) for x in ('void pack_lane(', 'int unpack_lane(', 'void pac
     'void pack_dentry(', 'int unpack_dentry(', 'int dir_lane_stamp(', 'int dseq_bump(',
     'int efs_meta_capture_dir_retire_lane('))
 code+=r'''
+int efs_kv_lsm_require_reader(struct efs_kv *kv,uint32_t required){(void)kv;(void)required;return EFS_OK;}
 int dent_get(struct efs_kv *kv,uint32_t sh,efs_ino_t p,const char *name,struct efs_meta_dentry *out) {
  uint8_t key[EFS_KV_KEY_MAX],val[DENT_VAL];uint32_t kn=0,vn=sizeof(val);
  int rc=efs_kv_key_dentry(sh,p,name,key,&kn);if(!rc)rc=efs_kv_get(kv,key,kn,val,&vn);
@@ -110,7 +111,7 @@ int main(void) {
   * refusal even with a leader-selected FileID and layout. */
  missing_parent=1;replay=0;
  assert(create_file_batch(kv,&at,1,S_IFREG|0644,"absent",NULL,1,want,
-     EFS_META_LAYOUT_HASHED,NULL,0,0,0,NULL,&ino)==EFS_ERR_NOT_FOUND);
+     EFS_META_LAYOUT_HASHED,NULL,0,0,0,NULL,NULL,0,&ino)==EFS_ERR_NOT_FOUND);
  assert(mkdir_batch(kv,&at,1,S_IFDIR|0755,"absent-dir",1,want,
      EFS_META_LAYOUT_LOCAL,NULL,&ino)==EFS_ERR_NOT_FOUND);
  assert(efs_kv_mem_batches(kv)==writes);efs_kv_mem_free(kv);

@@ -102,7 +102,7 @@ static int create_file_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
     if (target && (!S_ISLNK(mode) || !target_len ||
                    target_len > EFS_META_SYMLINK_MAX || memchr(target, 0, target_len)))
         return EFS_ERR_INVAL;
-    if (!target && target_len) return EFS_ERR_INVAL;
+    if (!target && (target_len || S_ISLNK(mode))) return EFS_ERR_INVAL; /* a link never exists without its target */
     if (capture) {
         /* The foreign parent is proposal input, never apply-time state. Only
          * an established HASHED lane can take this one-group path. */

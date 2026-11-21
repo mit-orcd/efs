@@ -714,6 +714,30 @@ static void test_symlink_rows(void)
     }
 }
 
+/* Y1: a WAIT_WINDOW row and a symlink target row share one snapshot; both
+ * kinds must keep distinct numbers so the symlink check never sees the window. */
+static void test_wait_window_with_symlink(void)
+{
+    uint8_t wk[EFS_KV_KEY_MAX], sk[EFS_KV_KEY_MAX], uuid[EFS_OPID_UUID_LEN], got[16];
+    uint32_t wl=0, sl=0, len=0, n=sizeof(got);
+    uint8_t *data=NULL;
+    efs_ino_t ino=EFS_ROOT_INO;
+    uint32_t shard=efs_kv_inode_shard(ino);
+    uint8_t group=efs_raft_shard_group(shard);
+    memset(uuid,7,sizeof(uuid));
+    CHECK(efs_kv_key_wait_window(shard,uuid,3,wk,&wl)==EFS_OK,"wait window key");
+    CHECK(efs_kv_key_symlink(shard,ino,1,sk,&sl)==EFS_OK,"symlink key");
+    struct efs_kv *source=efs_kv_mem_create(),*kv=efs_kv_mem_create();
+    CHECK(efs_kv_put(source,wk,wl,"window",6)==EFS_OK,"put window");
+    CHECK(efs_kv_put(source,sk,sl,"target",6)==EFS_OK,"put symlink");
+    CHECK(efs_kv_group_export(source,group,16384,&data,&len)==EFS_OK,"export");
+    CHECK(efs_kv_group_import(kv,group,data,len)==EFS_OK,"import window and symlink rows");
+    CHECK(efs_kv_get(kv,wk,wl,got,&n)==EFS_OK && n==6 && !memcmp(got,"window",6),"window row imported");
+    n=sizeof(got);
+    CHECK(efs_kv_get(kv,sk,sl,got,&n)==EFS_OK && n==6 && !memcmp(got,"target",6),"symlink row imported");
+    free(data);efs_kv_mem_free(source);efs_kv_mem_free(kv);
+}
+
 int main(void)
 {
     test_bounded();
@@ -723,6 +747,7 @@ int main(void)
     test_shapes();
     test_refused_shapes();
     test_symlink_rows();
+    test_wait_window_with_symlink();
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

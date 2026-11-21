@@ -3880,43 +3880,41 @@ static void test_export_salt_anchor(void)
     efs_kv_mem_free(g2);
 }
 
-/* SYMLINK is CREATE with S_IFLNK; the target is published bytes, not a
- * column on the inode row. Directories still cannot take a chunk map. */
+/* Y1: a symlink exists only with its target, written atomically with CREATE.
+ * A targetless S_IFLNK CREATE is refused, and a symlink inode never takes a
+ * published chunk, so its target cannot be shadowed or resized. */
 static void test_symlink(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
-    struct coord_ctx cc;
     struct efs_meta_dentry d;
-    struct efs_meta_stat st;
     struct efs_meta_pub p;
     struct efs_meta_chunk ch;
-    efs_ino_t ino = 0;
+    efs_ino_t ino = 0, link = 0;
+    struct efs_opid_req q = {.id = {.client_uuid = {92}, .session_epoch = 1, .seq = 1}};
+    const uint8_t target[] = "target";
 
     CHECK(kv != NULL, "kv");
-    memset(&cc, 0, sizeof(cc));
-    cc.kv = kv;
     CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
     CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFLNK | 0777,
-                                     "s", &ino) == EFS_OK && ino,
-          "create");
-    CHECK(efs_meta_apply_lookup(kv, EFS_ROOT_INO, "s", &d) == EFS_OK &&
-              d.ino == ino && (d.type & S_IFMT) == S_IFLNK,
-          "dent");
-    CHECK(efs_meta_apply_getattr(kv, ino, coord_fn, &cc, &st) == EFS_OK &&
-              st.size == 0 && S_ISLNK(st.mode),
-          "empty");
-    pub(kv, ino, 0, 11, 0x51, 0, T0 + 1, "target");
-    CHECK(efs_meta_apply_getattr(kv, ino, coord_fn, &cc, &st) == EFS_OK &&
-              st.size == 11 && S_ISLNK(st.mode),
-          "size");
+                                     "s", &ino) == EFS_ERR_INVAL && !ino,
+          "targetless symlink CREATE refused in apply");
+    CHECK(efs_meta_apply_lookup(kv, EFS_ROOT_INO, "s", &d) == EFS_ERR_NOT_FOUND,
+          "refused symlink leaves no name");
+    CHECK(efs_session_establish(kv, efs_kv_inode_shard(EFS_ROOT_INO), q.id.client_uuid, 1) == EFS_OK,
+          "session");
+    CHECK(efs_meta_apply_create_symlink(kv, &g_at, EFS_ROOT_INO, "l", target, sizeof(target) - 1,
+                                        &q, 0, -1, NULL, &link) == EFS_OK && link,
+          "symlink with target");
     fill_ch(&ch);
     memset(&p, 0, sizeof(p));
-    p.ino = EFS_ROOT_INO;
+    p.ino = link;
     p.chunk_index = 0;
     p.new_size = 11;
     p.candidate_gen = 0x51;
     p.coding_profile_id = EFS_META_PROFILE_K2F1;
     p.ch = ch;
+    CHECK(efs_meta_apply_publish(kv, &p) == EFS_ERR_INVAL, "symlink takes no published chunk");
+    p.ino = EFS_ROOT_INO;
     CHECK(efs_meta_apply_publish(kv, &p) == EFS_ERR_INVAL, "dir");
     efs_kv_mem_free(kv);
 }

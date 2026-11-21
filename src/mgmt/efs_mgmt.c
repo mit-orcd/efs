@@ -2339,6 +2339,31 @@ static void mgmt_opid_pin(uint8_t *suffix)
     }
 }
 
+/* A LOOKUP answer is the lookup frame: the child row is trusted only with the
+ * parent proof, checked the way the client does; any mismatch fails closed. */
+static const struct efs_msg_inode_reply *mgmt_lookup_reply(efs_ino_t parent,
+    const char *name, uint8_t type, const void *reply, uint32_t len)
+{
+    const struct efs_msg_inode_lookup_reply *l = reply;
+
+    if (type != EFS_MSG_INODE_LOOKUP_REPLY || len != sizeof(*l))
+        return NULL;
+    if (l->parent_state == EFS_LOOKUP_PARENT_ABSENT) {
+        if (l->parent.ino != parent || l->rpc.status != EFS_INODE_RPC_NOT_FOUND)
+            return NULL;
+    } else if (l->parent_state == EFS_LOOKUP_PARENT_NONE) {
+        if (l->rpc.status == EFS_INODE_RPC_OK || l->rpc.status == EFS_INODE_RPC_NOT_FOUND)
+            return NULL;
+    } else if (l->parent_state != EFS_LOOKUP_PARENT_PRESENT || l->parent.ino != parent) {
+        return NULL;
+    } else if (l->rpc.status == EFS_INODE_RPC_OK &&
+               (!l->rpc.inode.ino || l->rpc.inode.parent != parent ||
+                !memchr(l->rpc.inode.name, 0, sizeof(l->rpc.inode.name)) ||
+                strcmp(l->rpc.inode.name, name)))
+        return NULL;
+    return &l->rpc;
+}
+
 static int cmd_raft_lookup(int argc, char **argv)
 {
     char host[64];
@@ -2348,7 +2373,7 @@ static int cmd_raft_lookup(int argc, char **argv)
     void *reply = NULL;
     uint32_t reply_len = 0;
     struct efs_msg_inode_lookup req;
-    struct efs_msg_inode_reply *r;
+    const struct efs_msg_inode_reply *r;
 
     if (argc < 3) {
         fprintf(stderr, "Usage:\n  efs-mgmt raft-lookup <node:port> <parent> <name>\n");
@@ -2370,15 +2395,13 @@ static int cmd_raft_lookup(int argc, char **argv)
     efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
     if (send_recv(fd, EFS_MSG_INODE_LOOKUP, &req, sizeof(req), &reply_type,
                   &reply, &reply_len) != 0 ||
-        reply_type != EFS_MSG_INODE_LOOKUP_REPLY ||
-        reply_len != sizeof(*r)) {
+        !(r = mgmt_lookup_reply(req.parent, req.name, reply_type, reply, reply_len))) {
         fprintf(stderr, "Failed to raft-lookup\n");
         free(reply);
         close(fd);
         return 1;
     }
     close(fd);
-    r = reply;
     printf("raft-lookup status=%u primary=%u parent=%llu name=%s ino=%llu "
            "mode=0%o nlink=%u generation=%llu revision=%llu size=%llu\n",
            r->status, r->primary_id,
@@ -2763,7 +2786,7 @@ static int mgmt_victim(const char *host, uint16_t port, efs_ino_t parent,
                        const char *name, struct efs_victim *v)
 {
     struct efs_msg_inode_lookup lq;
-    struct efs_msg_inode_reply *r;
+    const struct efs_msg_inode_reply *r = NULL;
     uint8_t reply_type;
     void *reply = NULL;
     uint32_t reply_len = 0;
@@ -2797,14 +2820,13 @@ static int mgmt_victim(const char *host, uint16_t port, efs_ino_t parent,
     efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
     ok = send_recv(fd, EFS_MSG_INODE_LOOKUP, &lq, sizeof(lq), &reply_type,
                    &reply, &reply_len) == 0 &&
-         reply_type == EFS_MSG_INODE_LOOKUP_REPLY && reply_len == sizeof(*r);
+         (r = mgmt_lookup_reply(lq.parent, lq.name, reply_type, reply, reply_len)) != NULL;
     close(fd);
     if (!ok) {
         free(reply);
         fprintf(stderr, "Failed to look up %s for its victim\n", name);
         return 1;
     }
-    r = reply;
     if (r->status == EFS_INODE_RPC_OK) {
         v->ino = r->inode.ino;
         v->generation = r->inode.generation;

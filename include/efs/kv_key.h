@@ -69,7 +69,7 @@
 #define EFS_KV_KIND_EXPORT   20 /* per-export salt (chosen at mkfs, §7.4) */
 #define EFS_KV_KIND_GC       21 /* dead fragment set + per-fragment acks (L7) */
 #define EFS_KV_KIND_REAP     22 /* dead inode awaiting lane sweep + frag GC */
-#define EFS_KV_KIND_SYMLINK 58 /* FileID: immutable target bytes, atomic with CREATE */
+#define EFS_KV_KIND_SYMLINK 59 /* FileID: immutable target bytes, atomic with CREATE */
 #define EFS_KV_KIND_XATTR    23 /* one extended-attribute blob per inode */
 #define EFS_KV_KIND_LANE_AUTHORITY 25 /* FileID/lane: D25 admission stamp + geometry */
 #define EFS_KV_KIND_CONTENT_FENCE 24 /* FileID + authority: durable D25 history */
