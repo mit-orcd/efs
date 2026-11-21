@@ -146,6 +146,8 @@ TEST_SRCS += tests/test_iostats_snapshot.c
 TEST_BINS += tests/test_iostats_snapshot
 TEST_SRCS += tests/test_tcp_counts.c
 TEST_BINS += tests/test_tcp_counts
+TEST_SRCS += tests/test_tcp_recv_timeout.c
+TEST_BINS += tests/test_tcp_recv_timeout
 TEST_SRCS += tests/test_kv_reader_gate.c
 TEST_SRCS += tests/test_shared_primitives.c
 TEST_BINS += tests/test_shared_primitives
@@ -779,6 +781,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_lane_bootstrap_export.py
 	./tests/test_wire
 	./tests/test_tcp_counts
+	./tests/test_tcp_recv_timeout
 	./tests/test_declaration_gate
 	python3 tests/test_declaration_gate_handler.py
 	python3 tests/test_rdma_fork_poller.py

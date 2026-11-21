@@ -349,6 +349,21 @@ int efs_tcp_keepalive(int fd)
     return 0;
 }
 
+/* SO_RCVTIMEO in ms; 0 means none (or unreadable). */
+static int recv_timeout_ms(int fd)
+{
+    struct timeval tv;
+    socklen_t tl = sizeof(tv);
+    if (getsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, &tl) != 0)
+        return 0;
+    int64_t ms = (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+    if (!ms && tv.tv_usec)
+        ms = 1;
+    return ms > INT_MAX ? INT_MAX : (int)ms;
+}
+
+/* Under an RPC deadline each wait ends at the tighter of the deadline and
+ * SO_RCVTIMEO (K115), as the RDMA wait does. */
 int efs_recv_all(int fd, void *buf, size_t len)
 {
     uint8_t *p = buf;
@@ -370,6 +385,9 @@ int efs_recv_all(int fd, void *buf, size_t len)
                 errno = ETIMEDOUT;
                 return -1;
             }
+            int idle = recv_timeout_ms(fd);
+            if (idle > 0 && idle < remaining)
+                remaining = idle;
             struct pollfd pfd = {.fd = fd, .events = POLLIN};
             int ready = poll(&pfd, 1, remaining);
             if (ready < 0 && errno == EINTR)
