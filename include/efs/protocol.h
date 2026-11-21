@@ -1334,6 +1334,19 @@ struct efs_msg_inode_reply {
     struct efs_inode inode;
 };
 
+/* LOOKUP-only parent evidence, collected under this request's fresh quorum
+ * proof. ABSENT proves the requested parent itself is missing; NONE cannot
+ * authorize a successful or negative child answer. Other inode replies do
+ * not carry this frame. Fresh-build protocol; no mixed-version fallback. */
+#define EFS_LOOKUP_PARENT_NONE 0
+#define EFS_LOOKUP_PARENT_PRESENT 1
+#define EFS_LOOKUP_PARENT_ABSENT 2
+struct efs_msg_inode_lookup_reply {
+    struct efs_msg_inode_reply rpc;
+    struct efs_lookup_path_anc parent;
+    uint8_t parent_state;
+};
+
 /* Fixed bounded target, never a chunk read. rpc is the shared retry prefix. */
 struct efs_msg_inode_readlink_reply {
     struct efs_msg_inode_reply rpc;

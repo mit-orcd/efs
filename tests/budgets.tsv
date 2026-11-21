@@ -792,3 +792,6 @@ python3 tests/test_pressure_wait_budget.py	30	1	fast suite, 30 s ceiling	test	cl
 python3 tests/test_soak_deep_phase_only.py	30	1	fast suite, 30 s ceiling	test	harness	Opt-in bounded phase-only coverage, worker join, verdicts and owned cancellation
 python3 tests/test_append_lock_attribution.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append	Distinguish expired-before-lock budget from real cross-inode append stripe collision
 python3 tests/test_put_phase.py	30	1	new bounded local diagnostic owner/reader regression; Linux budget validation owed	test	client/put_phase,client/write,harness	Default-OFF PUT aggregate timing, atomic snapshots, deterministic real-flow equivalence, negative controls, caps and failures
+python3 tests/test_lookup_parent_authority.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.lookup	Fresh parent permissions before child adoption in one LOOKUP RPC
+python3 tests/test_lookup_parent_wire.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Explicit LOOKUP parent authority and bounded forwarding
+python3 tests/test_lookup_parent_boundary.py	30	1	fast suite, 30 s ceiling	test	server/handler	Exact LOOKUP parent request and reply boundaries

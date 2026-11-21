@@ -970,6 +970,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
     int attempt = 0, tried = 0;
     unsigned last_status = 255;
     int read_route = type == EFS_MSG_INODE_LOOKUP || type == EFS_MSG_INODE_GETATTR;
+    struct efs_lookup_path_anc lookup_parent = {0};
     uint64_t failed_read_hints = 0; /* this read only; never receipt routing */
     int bypass_read_cache = 0;
     uint64_t read_key = read_route ? efs_meta_read_route_key(type,req,req_len) : 0;
@@ -1075,7 +1076,8 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             rpc_tl_lost++; /* a reply arrived too late to be used */
             goto exhausted;
         }
-        if (rtype != expect || plen < reply_len) {
+        if (rtype != expect || plen < reply_len ||
+            (expect == EFS_MSG_INODE_LOOKUP_REPLY && plen != sizeof(struct efs_msg_inode_lookup_reply))) {
             fprintf(stderr, "inode-rpc: proto type=%u rtype=%u plen=%u "
                     "reply_len=%u nid=%u\n",
                     type, rtype, plen, reply_len, nid);
@@ -1097,6 +1099,20 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
         }
         free(payload);
         struct efs_msg_inode_reply *r = reply;
+        if (type == EFS_MSG_INODE_LOOKUP && req_len == sizeof(struct efs_msg_inode_lookup) &&
+            reply_len == sizeof(struct efs_msg_inode_lookup_reply)) {
+            struct efs_msg_inode_lookup_reply *lookup = reply;
+            efs_ino_t parent = ((const struct efs_msg_inode_lookup *)req)->parent;
+            if (lookup->parent_state == EFS_LOOKUP_PARENT_PRESENT && lookup->parent.ino == parent)
+                lookup_parent = lookup->parent;
+            else if (lookup_parent.ino && lookup->parent_state == EFS_LOOKUP_PARENT_NONE &&
+                     r->status != EFS_INODE_RPC_OK && r->status != EFS_INODE_RPC_NOT_FOUND) {
+                /* Retry routing must not erase a parent proof already read
+                 * during this call. Never infer one from a child answer. */
+                lookup->parent = lookup_parent;
+                lookup->parent_state = EFS_LOOKUP_PARENT_PRESENT;
+            }
+        }
         last_status = r->status;
         if (read_route && r->status == EFS_INODE_RPC_OK && r->read_node_id &&
             r->read_node_id <= __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)) {
@@ -1423,29 +1439,65 @@ int efs_client_victim_lookup(efs_ino_t parent, const char *name, struct efs_vict
     return EFS_OK;
 }
 
+int efs_client_rpc_lookup_parent(efs_export_id_t export_id, efs_ino_t parent,
+    const char *name, struct efs_inode *out, struct efs_inode *parent_out)
+{
+    if(!parent || !name || !*name || strlen(name)>=EFS_MAX_NAME || !out || !parent_out)
+        return EFS_ERR_INVAL;
+    memset(parent_out,0,sizeof(*parent_out));
+    struct efs_msg_inode_lookup req;
+    memset(&req,0,sizeof(req));req.export_id=export_id;req.parent=parent;
+    strcpy(req.name,name);
+    struct efs_msg_inode_lookup_reply r;
+    memset(&r,0,sizeof(r));
+    int rc=rpc_send_recv_owner(parent,EFS_MSG_INODE_LOOKUP,&req,sizeof(req),
+                              EFS_MSG_INODE_LOOKUP_REPLY,&r,sizeof(r));
+    if (rc != EFS_OK) {
+        /* The bounded retry loop can finish after an earlier valid parent
+         * read. Preserve that permission proof even when its child failed. */
+        if (r.parent_state == EFS_LOOKUP_PARENT_PRESENT && r.parent.ino == parent) {
+            parent_out->ino=parent;parent_out->mode=r.parent.mode;
+            parent_out->uid=r.parent.uid;parent_out->gid=r.parent.gid;
+        }
+        return rc;
+    }
+    if(r.parent_state==EFS_LOOKUP_PARENT_ABSENT) {
+        if(r.parent.ino!=parent || r.rpc.status!=EFS_INODE_RPC_NOT_FOUND)
+            return EFS_ERR_PROTO;
+        return EFS_ERR_NOT_FOUND;
+    }
+    if(r.parent_state==EFS_LOOKUP_PARENT_NONE) {
+        if(r.rpc.status==EFS_INODE_RPC_OK || r.rpc.status==EFS_INODE_RPC_NOT_FOUND)
+            return EFS_ERR_PROTO;
+        return rpc_status_to_efs(r.rpc.status);
+    }
+    if(r.parent_state!=EFS_LOOKUP_PARENT_PRESENT || r.parent.ino!=parent)
+        return EFS_ERR_PROTO;
+    parent_out->ino=parent;parent_out->mode=r.parent.mode;
+    parent_out->uid=r.parent.uid;parent_out->gid=r.parent.gid;
+    if(r.rpc.status!=EFS_INODE_RPC_OK)return rpc_status_to_efs(r.rpc.status);
+    if(!r.rpc.inode.ino || r.rpc.inode.parent!=parent ||
+       !memchr(r.rpc.inode.name,0,sizeof(r.rpc.inode.name)) || strcmp(r.rpc.inode.name,name))
+        return EFS_ERR_PROTO;
+    rpc_learn_leader(&r.rpc);
+    *out=r.rpc.inode;
+    return EFS_OK;
+}
+
+/* Victim observation follows caller authorization; it is never name authority. */
+void efs_client_lookup_note(const struct efs_inode *row)
+{
+    vic_note(row);
+}
+
 int efs_client_rpc_lookup(efs_export_id_t export_id, efs_ino_t parent,
                           const char *name, struct efs_inode *out)
 {
-    struct efs_msg_inode_lookup req;
-    memset(&req, 0, sizeof(req));
-    req.export_id = export_id;
-    req.parent = parent;
-    if (name)
-        strncpy(req.name, name, EFS_MAX_NAME - 1);
-    struct efs_msg_inode_reply r;
-    /* The raft host resolves dentry placement (local vs hashed layout)
-     * internally and bounces when the answering node lacks a group, so the
-     * client always enters at the parent directory's shard. */
-    int rc = rpc_send_recv_owner(parent, EFS_MSG_INODE_LOOKUP, &req, sizeof(req),
-                                 EFS_MSG_INODE_LOOKUP_REPLY, &r, sizeof(r));
-    if (rc != EFS_OK)
-        return rc;
-    if (r.status != EFS_INODE_RPC_OK)
-        return rpc_status_to_efs(r.status);
-    rpc_learn_leader(&r);
-    vic_note(&r.inode);
-    if (out)
-        *out = r.inode;
+    struct efs_inode row,permission;
+    int rc=efs_client_rpc_lookup_parent(export_id,parent,name,&row,&permission);
+    if(rc!=EFS_OK)return rc;
+    efs_client_lookup_note(&row);
+    if(out)*out=row;
     return EFS_OK;
 }
 

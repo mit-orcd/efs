@@ -599,6 +599,9 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_applied_interval.py
 	python3 tests/test_cursor_checkpoint.py
 	python3 tests/test_lookup_errno.py
+	python3 tests/test_lookup_parent_authority.py
+	python3 tests/test_lookup_parent_wire.py
+	python3 tests/test_lookup_parent_boundary.py
 	python3 tests/test_storage_capacity.py
 	python3 tests/test_status_version.py
 	python3 tests/test_create_credentials.py

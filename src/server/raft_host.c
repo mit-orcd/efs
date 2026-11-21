@@ -6107,7 +6107,8 @@ static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_typ
         server_peer_conn_release(host, port, pc);
         return 0;
     }
-    if (rtype != reply_type || rlen < outlen) {
+    if (rtype != reply_type || rlen < outlen ||
+        (reply_type == EFS_MSG_INODE_LOOKUP_REPLY && rlen != sizeof(struct efs_msg_inode_lookup_reply))) {
         free(reply);
         server_peer_conn_drop(host, port, pc);
         return -1;
@@ -6194,16 +6195,45 @@ static void host_fwd_create(struct efs_raft_host *h, efs_ino_t parent,
 }
 
 static void host_fwd_lookup(struct efs_raft_host *h, efs_ino_t parent,
-                            const char *name, struct efs_msg_inode_reply *out,
+                            const char *name, struct efs_msg_inode_lookup_reply *out,
                             const uint8_t *groups, int ng)
 {
     struct efs_msg_inode_lookup req;
-
+    struct efs_lookup_path_anc permission = out->parent;
+    int have_parent = out->parent_state == EFS_LOOKUP_PARENT_PRESENT;
     memset(&req, 0, sizeof(req));
     req.parent = parent;
     strncpy(req.name, name, EFS_MAX_NAME - 1);
-    host_inode_forward(h, EFS_MSG_INODE_LOOKUP, &req, sizeof(req),
-                       EFS_MSG_INODE_LOOKUP_REPLY, out, groups, ng);
+    memset(&out->rpc, 0, sizeof(out->rpc));
+    out->rpc.status = EFS_INODE_RPC_NOT_PRIMARY;
+    int skip = -1;
+    for (int tries = 0; tries < __atomic_load_n(&h->n, __ATOMIC_ACQUIRE); tries++) {
+        int rid = host_pick_peer(h, groups, ng, skip);
+        if (rid < 0)
+            return;
+        struct efs_msg_inode_lookup_reply forwarded;
+        memset(&forwarded, 0, sizeof(forwarded));
+        if (host_inode_rpc_peer(h, rid, EFS_MSG_INODE_LOOKUP, &req, sizeof(req),
+                               EFS_MSG_INODE_LOOKUP_REPLY, &forwarded, sizeof(forwarded)) != 0) {
+            skip = rid;
+            continue;
+        }
+        /* A failed remote child read cannot erase this request's earlier
+         * parent permission proof. Successful/negative answers must carry
+         * their own proof; never manufacture it from child success. */
+        if (have_parent && forwarded.parent_state == EFS_LOOKUP_PARENT_NONE &&
+            forwarded.rpc.status != EFS_INODE_RPC_OK &&
+            forwarded.rpc.status != EFS_INODE_RPC_NOT_FOUND) {
+            forwarded.parent = permission;
+            forwarded.parent_state = EFS_LOOKUP_PARENT_PRESENT;
+        }
+        *out = forwarded;
+        if (ng == 1 && out->rpc.primary_id > 0)
+            host_fwd_leader_note(groups[0], (int)out->rpc.primary_id - 1);
+        if (out->rpc.status != EFS_INODE_RPC_NOT_PRIMARY)
+            return;
+        skip = rid;
+    }
 }
 
 static void host_fwd_getattr(struct efs_raft_host *h, efs_ino_t ino,
@@ -17918,9 +17948,10 @@ static uint8_t host_lookup_plan_group(struct efs_raft_host *h,efs_ino_t parent,
 }
 
 void server_raft_host_lookup(efs_ino_t parent, const char *name,
-                             struct efs_msg_inode_reply *out)
+                             struct efs_msg_inode_lookup_reply *reply)
 {
     struct efs_raft_host *h = g_host;
+    struct efs_msg_inode_reply *out=&reply->rpc;
     struct host_txn_read_context txn={.host=h};
     struct efs_meta_row prow;
     struct efs_meta_dentry dent;
@@ -17931,7 +17962,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
     int hint = -1;
     int rc, found_dentry = 0;
 
-    memset(out, 0, sizeof(*out));
+    memset(reply, 0, sizeof(*reply));
     out->status = EFS_INODE_RPC_ERROR;
     if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !name || parent == 0) {
         out->status = EFS_INODE_RPC_INVAL;
@@ -17950,7 +17981,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
         need[1] = EFS_RAFT_GROUP_SHARD2;
         if (prof)
             __atomic_fetch_add(&g_read_prof.lk_fwd, 1, __ATOMIC_RELAXED);
-        host_fwd_lookup(h, parent, name, out, need, 2);
+        host_fwd_lookup(h, parent, name, reply, need, 2);
         return;
     }
     uint8_t planned=host_lookup_plan_group(h,parent,name,pg);
@@ -17965,8 +17996,19 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
     uint8_t covered = rc == EFS_OK ? (uint8_t)((1u << pg)|(1u << planned)) : 0;
     if (prof)
         p1 = now_us_();
-    if (rc == EFS_OK)
-        rc = efs_meta_apply_get_inode(h->kv, parent, &prow);
+    txn.covered=covered;
+    if (rc == EFS_OK) {
+        rc = efs_meta_apply_get_inode_tx(h->kv,parent,host_txn_read_coord,&txn,&prow);
+        covered=txn.covered;
+        if(rc==EFS_OK) {
+            reply->parent_state=EFS_LOOKUP_PARENT_PRESENT;
+            reply->parent.ino=parent;reply->parent.mode=prow.mode;
+            reply->parent.uid=prow.uid;reply->parent.gid=prow.gid;
+        } else if(rc==EFS_ERR_NOT_FOUND && !txn.unhosted_coordinator) {
+            reply->parent_state=EFS_LOOKUP_PARENT_ABSENT;
+            reply->parent.ino=parent;
+        }
+    }
     if (rc == EFS_OK && prow.layout != EFS_META_LAYOUT_LOCAL) {
         uint32_t hsh = efs_kv_dentry_shard(parent, name, EFS_META_LAYOUT_HASHED);
         uint8_t hg = efs_raft_shard_group(hsh);
@@ -17976,7 +18018,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
                 uint8_t need[2];
                 need[0] = pg;
                 need[1] = hg;
-                host_fwd_lookup(h, parent, name, out, need, 2);
+                host_fwd_lookup(h, parent, name, reply, need, 2);
                 return;
             }
             rc = host_read_index(h, hg, &hh);
@@ -17991,7 +18033,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
         rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
     if (rc != EFS_OK && txn.unhosted_coordinator) {
         uint8_t need[2];host_need_both(need);
-        host_fwd_lookup(h,parent,name,out,need,2);
+        host_fwd_lookup(h,parent,name,reply,need,2);
         return;
     }
     if (prof)
@@ -18029,7 +18071,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
             host_need_both(need);
             if (prof)
                 __atomic_fetch_add(&g_read_prof.lk_fwd, 1, __ATOMIC_RELAXED);
-            host_fwd_lookup(h, parent, name, out, need, 2);
+            host_fwd_lookup(h, parent, name, reply, need, 2);
             return;
         }
     }
@@ -18039,7 +18081,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
         rc = efs_meta_apply_getattr_rev(h->kv, dent.ino, host_txn_read_coord, &txn, &st, &lk_rev);
     if (rc != EFS_OK && txn.unhosted_coordinator) {
         uint8_t need[2];host_need_both(need);
-        host_fwd_lookup(h,parent,name,out,need,2);
+        host_fwd_lookup(h,parent,name,reply,need,2);
         return;
     }
     if (found_dentry && rc == EFS_ERR_NOT_FOUND)
@@ -18049,7 +18091,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
          !host_hosts(h, EFS_RAFT_GROUP_SHARD2))) {
         uint8_t need[2];
         host_need_both(need);
-        host_fwd_lookup(h, parent, name, out, need, 2);
+        host_fwd_lookup(h, parent, name, reply, need, 2);
         return;
     }
     set_inode_rc(out, rc, hint);

@@ -21,11 +21,12 @@ code=r'''
 #include <sys/stat.h>
 static __attribute__((unused)) void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}
 static uint64_t now=1000,deadline;static unsigned calls,sleeps,freed,drops,releases;
+static int lookup_case,lookup_size_delta;
 static int reply_status,fail_recv,fail_send,bad_type,expire_recv;
 static unsigned read_hint;
 static unsigned sequence,seq_sends,seq_nodes[32];
 static unsigned mkdir_ready, mkdir_packet_len;
-static unsigned char mkdir_packet[1024];
+static unsigned char mkdir_packet[sizeof(struct efs_msg_inode_create)+EFS_OPID_WIRE_LEN];
 static unsigned failover,routing_sends,stale_hint,read_stale_loop,read_sends,read_nodes[32];
 struct efs_conn {unsigned node;};static struct efs_conn connection;
 static void rpc_learn_leader(const struct efs_msg_inode_reply*r){(void)r;}
@@ -59,16 +60,33 @@ static void efs_client_node_note_ok(efs_node_id_t n){(void)n;}
 static unsigned efs_raft_shard_group(uint32_t s){(void)s;return 0;}
 static void efs_conn_set_recv_timeout(struct efs_conn*c,int n){(void)c;(void)n;}
 int efs_conn_send_msg(struct efs_conn*c,uint8_t t,const void*p,uint32_t n){(void)t;if(sequence){assert(seq_sends<32);seq_nodes[seq_sends++]=c->node;if(sequence==3&&seq_sends==3)return 1;}if(read_stale_loop){assert(read_sends<32);read_nodes[read_sends++]=c->node;if(c->node==2 && (read_stale_loop==1 || read_sends==2))return 1;}if(stale_hint && calls)assert(c->node==3);if(mkdir_ready){assert(n<=sizeof(mkdir_packet));if(!mkdir_packet_len){memcpy(mkdir_packet,p,n);mkdir_packet_len=n;}else assert(n==mkdir_packet_len&&!memcmp(mkdir_packet,p,n));}if(failover){routing_sends++;if(routing_sends==2){assert(c->node==2);if(failover==2)return 1;}if(routing_sends==3)assert(c->node==3);}return fail_send;}
-int efs_conn_recv_msg(struct efs_conn*c,uint8_t*t,void**p,uint32_t*n){(void)c;calls++;struct efs_msg_inode_reply*r=calloc(1,sizeof(*r));assert(r);r->read_node_id=read_hint;r->status=mkdir_ready && calls>=mkdir_ready ? EFS_INODE_RPC_OK : reply_status;*p=r;*n=sizeof(*r);*t=bad_type?0:EFS_MSG_INODE_GETATTR_REPLY;if(expire_recv)now=deadline;if(stale_hint && calls==1){r->status=EFS_INODE_RPC_STALE;r->primary_id=3;}if(failover){if(calls==1){r->status=EFS_INODE_RPC_NOT_PRIMARY;r->primary_id=2;}else if(failover==1&&calls==2)return 1;else assert(c->node==3);}if(read_stale_loop){int hinted=c->node==1 || (read_stale_loop==2 && c->node==3);r->status=hinted?EFS_INODE_RPC_NOT_PRIMARY:EFS_INODE_RPC_OK;r->primary_id=hinted?2:0;}if(sequence){if(calls==1){r->status=EFS_INODE_RPC_NOT_PRIMARY;r->primary_id=2;}else if(calls==2)r->status=EFS_INODE_RPC_BUSY;else if(sequence==2&&calls==3){r->status=EFS_INODE_RPC_NOT_PRIMARY;r->primary_id=3;}else if(sequence==4&&calls==3)return 1;else r->status=EFS_INODE_RPC_OK;}return fail_recv;}
+int efs_conn_recv_msg(struct efs_conn*c,uint8_t*t,void**p,uint32_t*n){(void)c;calls++;if(lookup_case){struct efs_msg_inode_lookup_reply*r=calloc(1,sizeof(*r)+1);assert(r);*p=r;*n=sizeof(*r)+lookup_size_delta;*t=EFS_MSG_INODE_LOOKUP_REPLY;r->rpc.status=EFS_INODE_RPC_BUSY;
+ if(calls==1&&lookup_case!=4){r->parent_state=EFS_LOOKUP_PARENT_PRESENT;r->parent.ino=7;r->parent.mode=S_IFDIR|0700;r->parent.uid=123;}
+ if(calls==2&&lookup_case==2)r->rpc.status=EFS_INODE_RPC_ERROR;
+ if(calls==2&&lookup_case==3)r->rpc.status=EFS_INODE_RPC_OK;
+ return 0;}struct efs_msg_inode_reply*r=calloc(1,sizeof(*r));assert(r);r->read_node_id=read_hint;r->status=mkdir_ready && calls>=mkdir_ready ? EFS_INODE_RPC_OK : reply_status;*p=r;*n=sizeof(*r);*t=bad_type?0:EFS_MSG_INODE_GETATTR_REPLY;if(expire_recv)now=deadline;if(stale_hint && calls==1){r->status=EFS_INODE_RPC_STALE;r->primary_id=3;}if(failover){if(calls==1){r->status=EFS_INODE_RPC_NOT_PRIMARY;r->primary_id=2;}else if(failover==1&&calls==2)return 1;else assert(c->node==3);}if(read_stale_loop){int hinted=c->node==1 || (read_stale_loop==2 && c->node==3);r->status=hinted?EFS_INODE_RPC_NOT_PRIMARY:EFS_INODE_RPC_OK;r->primary_id=hinted?2:0;}if(sequence){if(calls==1){r->status=EFS_INODE_RPC_NOT_PRIMARY;r->primary_id=2;}else if(calls==2)r->status=EFS_INODE_RPC_BUSY;else if(sequence==2&&calls==3){r->status=EFS_INODE_RPC_NOT_PRIMARY;r->primary_id=3;}else if(sequence==4&&calls==3)return 1;else r->status=EFS_INODE_RPC_OK;}return fail_recv;}
 static void opid_retry_ack(void *packet,uint32_t length){(void)packet;(void)length;}
 static int efs_client_session_check(void){return EFS_OK;} /* K5 mount session, ready */
 static __thread uint64_t rpc_tl_sent;static __thread unsigned rpc_tl_lost; /* W155 */
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,uint32_t,int);
 '''+fn('static int rpc_writer_retry_pause(' ,True)+fn('static void rpc_forget_leader(')+fn('static void rpc_retry_peer(')+fn('static int rpc_type_mutates(')+fn('static int rpc_identified(')+fn('static const char *rpc_req_ident(')+fn('static uint64_t rpc_resolve_ms(')+fn('static int rpc_send_recv_shard_once(')+fn('static int rpc_resolve_identified(')+fn('static int rpc_send_recv_shard(')+fn('static int rpc_send_recv_dual_once(',True)+fn('static int rpc_send_recv_dual(',True)+r'''
-static void reset(void){calls=sleeps=freed=drops=releases=0;reply_status=EFS_INODE_RPC_OK;fail_recv=fail_send=bad_type=expire_recv=0;now=1000;deadline=0;failover=routing_sends=mkdir_ready=mkdir_packet_len=stale_hint=0;g_group_leader[0]=0;sequence=seq_sends=0;read_hint=read_stale_loop=read_sends=0;memset(g_read_routes.slot,0,sizeof(g_read_routes.slot));}
+static void reset(void){lookup_case=lookup_size_delta=0;calls=sleeps=freed=drops=releases=0;reply_status=EFS_INODE_RPC_OK;fail_recv=fail_send=bad_type=expire_recv=0;now=1000;deadline=0;failover=routing_sends=mkdir_ready=mkdir_packet_len=stale_hint=0;g_group_leader[0]=0;sequence=seq_sends=0;read_hint=read_stale_loop=read_sends=0;memset(g_read_routes.slot,0,sizeof(g_read_routes.slot));}
 static int run(int dual,struct efs_msg_inode_reply*r){return dual?rpc_send_recv_dual(EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,r,sizeof(*r),100):rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,r,sizeof(*r),0,NULL);}
 int main(void){
+ struct efs_msg_inode_lookup lreq={.parent=7};strcpy(lreq.name,"child");
+ struct efs_msg_inode_lookup_reply lreply;
+ for(int mode=1;mode<=4;mode++){
+  reset();lookup_case=mode;memset(&lreply,0,sizeof(lreply));
+  int rc=rpc_send_recv_shard(0,EFS_MSG_INODE_LOOKUP,&lreq,sizeof(lreq),EFS_MSG_INODE_LOOKUP_REPLY,&lreply,sizeof(lreply),0,NULL);
+  assert(rc==((mode==1||mode==4)?EFS_ERR_BUSY:EFS_OK));
+  assert(lreply.parent_state==((mode==1||mode==2)?EFS_LOOKUP_PARENT_PRESENT:EFS_LOOKUP_PARENT_NONE));
+  if(mode==1||mode==2)assert(lreply.parent.uid==123);
+  assert(calls==((mode==1||mode==4)?16u:2u)&&freed==calls);
+ }
+ for(int delta=-1;delta<=1;delta+=2){reset();lookup_case=1;lookup_size_delta=delta;
+  assert(rpc_send_recv_shard(0,EFS_MSG_INODE_LOOKUP,&lreq,sizeof(lreq),EFS_MSG_INODE_LOOKUP_REPLY,&lreply,sizeof(lreply),0,NULL)==EFS_ERR_PROTO&&calls==1&&freed==1);
+ }
  struct efs_msg_inode_reply route_reply;
  /* K33 live trace: a follower repeatedly redirects a read at a stopped
   * leader, while the third voter can answer. No attempt/budget increase. */

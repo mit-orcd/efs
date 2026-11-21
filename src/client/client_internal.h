@@ -242,6 +242,11 @@ int efs_client_ino_has_plock(efs_ino_t ino);
 int efs_dcache_ino_pinned(efs_ino_t ino);
 int efs_client_rpc_lookup(efs_export_id_t export_id, efs_ino_t parent,
                           const char *name, struct efs_inode *out);
+/* Fresh same-request parent attributes; caller authorizes before child adoption. */
+int efs_client_rpc_lookup_parent(efs_export_id_t export_id, efs_ino_t parent,
+    const char *name, struct efs_inode *out, struct efs_inode *parent_out);
+void efs_client_lookup_note(const struct efs_inode *row);
+
 int efs_client_rpc_lookup_path(efs_export_id_t export_id, efs_ino_t start,
                                const char *path, uint32_t flags,
                                struct efs_msg_inode_lookup_path_reply *out);
