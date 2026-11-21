@@ -16,13 +16,13 @@ import time
 from close_continuous import HOSTS, NAMES, validate
 from closure_gate import atomic
 from monitor import Monitor
-from prepare_continuous import ssh, validate_diagnostic
+from prepare_continuous import ssh, validate_harness_source
 
 IP = dict(zip(HOSTS, ('192.168.2.11', '192.168.2.12', '192.168.2.13')))
 
 
 def command(m, host, name):
-    validate_diagnostic(m)
+    validate_harness_source(m)
     r = m['remote_root']
     if name == 'node':
         child = [r+'/bin/efsd'] + ([] if host == 'efs1' else ['--join',IP['efs1']+':19433','--listen'])
@@ -148,7 +148,7 @@ s=socket.socket();s.bind(('0.0.0.0',19433));s.close()
 
 def start(local, factory=Backend, clock=time.time, sleep=time.sleep):
     local=Path(local).resolve()
-    m=json.loads((local/'prepared.json').read_text());validate(m);validate_diagnostic(m)
+    m=json.loads((local/'prepared.json').read_text());validate(m);validate_harness_source(m)
     if m.get('services_started') is not False or m.get('mode')!='continuous' or m.get('end') is not None:
         raise ValueError('not an unused continuous preparation')
     for name in ('run.json','startup.json','monitor.stop','monitor-complete.json'):
@@ -156,7 +156,8 @@ def start(local, factory=Backend, clock=time.time, sleep=time.sleep):
     backend=factory(local,m)
     backend.preflight()
     m.update(start=clock()+120,services_started=True)
-    receipt=dict(source=m['source'],remote_root=m['remote_root'],state='STARTING',attempted=[])
+    receipt=dict(source=m['source'],harness_source=m['harness_source'],
+                 harness_hashes=m.get('harness_hashes',{}),remote_root=m['remote_root'],state='STARTING',attempted=[])
     if 'diagnostic' in m:
         receipt['diagnostic'] = m['diagnostic']
     with (local/'run.json').open('x') as f:json.dump(m,f,indent=2)

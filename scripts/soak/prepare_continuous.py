@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Stage one fresh continuous identity; never start services or grant leases.
 
-Usage: prepare_continuous.py LOCAL IDENTITY BUILD_DIRECTORY [--diagnostic many-close]
+Usage: prepare_continuous.py LOCAL IDENTITY BUILD_DIRECTORY
+       [--diagnostic MODE] [--harness-source COMMIT]
 LOCAL/build.json supplies the exact source and three normal binary hashes.
-Harness files come from that same committed revision. Partial staging is
-recorded and cannot be repeated automatically under the same identity.
+Harness files default to that same committed revision. An explicit diagnostic-only
+--harness-source COMMIT selects every harness (including the POSIX suite) from
+one separately recorded exact revision; it never changes product identity.
+Partial staging is recorded and cannot be repeated automatically under the same identity.
 --diagnostic many-close requires mac-continuous-diagnostic-* and labels the
 manifest attribution-only; only efs1/client-b will receive EFS_RPC_PROF=1.
 The selected product source, binary hashes and staged harness bytes stay exact.
@@ -52,7 +55,16 @@ def validate_diagnostic(m):
         raise ValueError('invalid diagnostic mode or scope')
 
 
-def manifest(build, identity, directory, diagnostic=None):
+def validate_harness_source(m):
+    source = m.get('harness_source')
+    if not isinstance(source, str) or not re.fullmatch(r'[0-9a-f]{40}', source):
+        raise ValueError('exact harness source required')
+    validate_diagnostic(m)
+    if source != m['source'] and 'diagnostic' not in m:
+        raise ValueError('separate harness source requires diagnostic mode')
+
+
+def manifest(build, identity, directory, diagnostic=None, *, harness_source=None):
     if not re.fullmatch(r'mac-continuous-[A-Za-z0-9-]+', identity):
         raise ValueError('invalid fresh continuous identity')
     if not re.fullmatch(r'/data1/efs/evidence/[A-Za-z0-9_/-]+', directory) or '..' in Path(directory).parts:
@@ -65,8 +77,11 @@ def manifest(build, identity, directory, diagnostic=None):
         raise ValueError('exact binary hashes required')
     if build.get('probe') is not None or build.get('fault_scope') != 'none; normal binaries':
         raise ValueError('continuous deployment requires normal binaries')
+    if harness_source is not None and diagnostic is None:
+        raise ValueError('explicit harness source requires diagnostic mode')
     prefix = identity.replace('mac-continuous-', 'efs-continuous-', 1)
-    m = dict(identity=identity, source=build['source'], mode='continuous', end=None,
+    m = dict(identity=identity, source=build['source'],
+             harness_source=build['source'] if harness_source is None else harness_source, mode='continuous', end=None,
              remote_root='/data1/efs/evidence/'+identity, hosts=list(HOSTS),
              binaries=hashes, services_started=False,
              units={h: {n: prefix+'-'+n+'.service' for n in NAMES[h]} for h in HOSTS},
@@ -79,20 +94,20 @@ def manifest(build, identity, directory, diagnostic=None):
             raise ValueError('unknown diagnostic mode')
         m['diagnostic'] = diagnostic_metadata(diagnostic)
     validate(m)
-    validate_diagnostic(m)
+    validate_harness_source(m)
     return m
 
 
-def prepare(local, identity, directory, remote=ssh, read_source=committed, *, diagnostic=None):
+def prepare(local, identity, directory, remote=ssh, read_source=committed, *, diagnostic=None, harness_source=None):
     local = Path(local).resolve()
     build = json.loads((local/'build.json').read_text())
-    m = manifest(build, identity, directory, diagnostic)
+    m = manifest(build, identity, directory, diagnostic, harness_source=harness_source)
     for name in ('prepare-attempt.json', 'prepared.json', 'run.json'):
         if (local/name).exists():
             raise ValueError('existing attempt: inspect; never restage or restart')
     # Validate every byte and prerequisite before creating any remote path.
-    files = {name: read_source(m['source'], 'scripts/soak/'+name) for name in set(HARNESSES+LOCAL_FILES)}
-    files['posix/posix_suite.py'] = read_source(m['source'], 'tests/posix/posix_suite.py')
+    files = {name: read_source(m['harness_source'], 'scripts/soak/'+name) for name in set(HARNESSES+LOCAL_FILES)}
+    files['posix/posix_suite.py'] = read_source(m['harness_source'], 'tests/posix/posix_suite.py')
     binaries = {}
     for name, digest in m['binaries'].items():
         data = remote('efs1', 'sudo -n -u efs cat '+directory+'/'+name)
@@ -103,7 +118,8 @@ def prepare(local, identity, directory, remote=ssh, read_source=committed, *, di
     for host in HOSTS:
         remote(host, 'test ! -e '+r)
     m['harness_hashes'] = {n: hashlib.sha256(b).hexdigest() for n,b in files.items()}
-    receipt = dict(source=m['source'], remote_root=r, time=time.time(), state='STAGING', hosts=[])
+    receipt = dict(source=m['source'], harness_source=m['harness_source'],
+                   harness_hashes=m['harness_hashes'], remote_root=r, time=time.time(), state='STAGING', hosts=[])
     if 'diagnostic' in m:
         receipt['diagnostic'] = m['diagnostic']
     # Exclusive claim also prevents concurrent controllers using this local root.
@@ -148,5 +164,6 @@ if __name__ == '__main__':
     parser.add_argument('identity')
     parser.add_argument('directory')
     parser.add_argument('--diagnostic', choices=('many-close', 'deep-phase-only'))
+    parser.add_argument('--harness-source', help='exact diagnostic-only harness commit; defaults to product source')
     args = parser.parse_args()
-    print(json.dumps(prepare(args.local, args.identity, args.directory, diagnostic=args.diagnostic)))
+    print(json.dumps(prepare(args.local, args.identity, args.directory, diagnostic=args.diagnostic, harness_source=args.harness_source)))

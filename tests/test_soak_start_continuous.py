@@ -88,12 +88,33 @@ class StartupTest(unittest.TestCase):
         exec(inspect.getsource(launch.check_preparation), scope)
         check = scope['check_preparation']
         check(remote, m)
-        for key, value in [('diagnostic', None), ('source', 'b'*40),
+        for key, value in [('diagnostic', None), ('source', 'b'*40), ('harness_source','c'*40),
                            ('binaries', {}), ('guards', {}), ('memory_max', {}),
                            ('harness_hashes', {'wrong':'0'*64})]:
             changed = dict(remote, **{key:value})
             with self.subTest(key=key), self.assertRaises(ValueError): check(changed, m)
         self.assertIn('check_preparation(json.loads', inspect.getsource(launch.Backend.preflight))
+
+    def test_separate_harness_identity_survives_start_without_product_relabel(self):
+        m=self.diagnostic_manifest();m['harness_source']='c'*40
+        m['harness_hashes']={'deep_phase_only.py':'d'*64}
+        (self.root/'prepared.json').write_text(json.dumps(m))
+        receipt=self.run_start()
+        run=json.loads((self.root/'run.json').read_text())
+        for obj in (receipt,run,json.loads((self.root/'startup.json').read_text())):
+            self.assertEqual(obj['source'],m['source'])
+            self.assertEqual(obj['harness_source'],m['harness_source'])
+            self.assertEqual(obj['harness_hashes'],m['harness_hashes'])
+        self.assertEqual(run['binaries'],m['binaries'])
+        self.assertEqual(json.loads((self.root/'prepared.json').read_text()),m)
+
+    def test_harness_source_validation_before_backend(self):
+        for value in (None,'HEAD','b'*40):
+            m=dict(self.m,harness_source=value)
+            (self.root/'prepared.json').write_text(json.dumps(m))
+            with self.subTest(value=value),self.assertRaises(ValueError):self.run_start()
+        self.assertEqual(self.events,[])
+        self.assertFalse((self.root/'run.json').exists())
 
     def test_diagnostic_start_preserves_label_and_fresh_only_lifecycle(self):
         m = self.diagnostic_manifest()

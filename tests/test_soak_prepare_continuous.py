@@ -67,6 +67,61 @@ class PrepareTest(unittest.TestCase):
             self.assertEqual(remote['diagnostic'],m['diagnostic'])
         self.assertFalse(any('systemd-run' in cmd for _,cmd,_ in self.calls))
 
+    def test_separate_diagnostic_harness_source_is_explicit_and_complete(self):
+        reads=[]; harness='c'*40
+        def read(source,name):
+            reads.append((source,name));return (source+name).encode()
+        m=prep.prepare(self.root,'mac-continuous-diagnostic-phase-source','/data1/efs/evidence/build/src',
+                       self.remote,read,diagnostic='deep-phase-only',harness_source=harness)
+        self.assertEqual({source for source,name in reads},{harness})
+        self.assertIn((harness,'tests/posix/posix_suite.py'),reads)
+        self.assertEqual({name for source,name in reads},
+            {'scripts/soak/'+n for n in set(prep.HARNESSES+prep.LOCAL_FILES)}|{'tests/posix/posix_suite.py'})
+        self.assertEqual(m['source'],self.build['source'])
+        self.assertEqual(m['binaries'],self.build['hashes'])
+        for host in prep.HOSTS:
+            remote=json.loads(self.remote_files[host,m['remote_root']+'/prepared.json'])
+            self.assertEqual(remote['harness_source'],harness)
+            self.assertEqual(remote['harness_hashes'],m['harness_hashes'])
+        for filename in ('prepared.json','prepare-attempt.json'):
+            receipt=json.loads((self.root/filename).read_text())
+            self.assertEqual(receipt['source'],self.build['source'])
+            self.assertEqual(receipt['harness_source'],harness)
+            self.assertEqual(receipt['harness_hashes'],m['harness_hashes'])
+        self.assertEqual(json.loads((self.root/'build.json').read_text()),self.build)
+        before=len(self.calls)
+        with self.assertRaises(ValueError):
+            prep.prepare(self.root,m['identity'],'/data1/efs/evidence/build/src',self.remote,read,
+                         diagnostic='deep-phase-only',harness_source='d'*40)
+        self.assertEqual(len(self.calls),before)
+
+    def test_default_normal_harness_is_product_source_and_override_refused(self):
+        reads=[]
+        def read(source,name):reads.append(source);return (source+name).encode()
+        m=prep.prepare(self.root,'mac-continuous-normal-source','/data1/efs/evidence/build/src',self.remote,read)
+        self.assertEqual(set(reads),{self.build['source']})
+        self.assertEqual(m['harness_source'],m['source']);self.assertNotIn('diagnostic',m)
+        for override in (self.build['source'],'c'*40):
+            with self.assertRaises(ValueError):
+                prep.manifest(self.build,'mac-continuous-normal','/data1/efs/evidence/build',harness_source=override)
+
+    def test_bad_harness_revision_before_remote_and_staged_hash_refusal(self):
+        for source in ('HEAD','a'*39,'A'*40,123,[]):
+            with self.subTest(source=source),self.assertRaises(ValueError):
+                prep.prepare(self.root,'mac-continuous-diagnostic-source','/data1/efs/evidence/build/src',
+                             self.remote,lambda *args:b'',diagnostic='deep-phase-only',harness_source=source)
+        self.assertEqual(self.calls,[])
+        def wrong_hash(host,cmd,data=None):
+            result=self.remote(host,cmd,data)
+            return b'0'*64 if cmd.startswith('sha256sum ') and cmd.endswith('/deep_phase_only.py') else result
+        with self.assertRaisesRegex(ValueError,'staged hash mismatch'):
+            prep.prepare(self.root,'mac-continuous-diagnostic-source','/data1/efs/evidence/build/src',
+                         wrong_hash,lambda source,name:(source+name).encode(),
+                         diagnostic='deep-phase-only',harness_source='c'*40)
+        self.assertFalse((self.root/'prepared.json').exists())
+        self.assertEqual(json.loads((self.root/'prepare-attempt.json').read_text())['state'],'PARTIAL_INSPECT_REQUIRED')
+        self.assertFalse(any('systemd-run' in cmd for _,cmd,_ in self.calls))
+
     def test_diagnostic_mode_rejection_precedes_remote_access(self):
         for identity, mode in [('mac-continuous-normal', 'many-close'),
                                ('mac-continuous-diagnostic-close', None),
