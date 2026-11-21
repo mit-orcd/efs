@@ -68,9 +68,26 @@ class Summary:
                 if len(a) == len(b) == 1 and a[0]['mono_ns'] <= b[0]['mono_ns']:
                     intervals.append(dict(start=before, end=after,
                                           duration_ns=b[0]['mono_ns']-a[0]['mono_ns']))
+        # The parent emits spawned only AFTER Popen returns; the child may
+        # already have entered. This measures only the post-Popen marker gap,
+        # never total process startup, and arrival order is irrelevant.
+        entry = [r for r in rows if r['event'] == 'worker-entry']
+        reason = ('missing_spawn' if not spawns else
+                  'ambiguous_spawn' if len(spawns) != 1 else
+                  'worker_identity_mismatch' if not joined else
+                  'missing_worker_entry' if not entry else
+                  'duplicate_worker_entry' if len(entry) != 1 else
+                  'invalid_worker_phase_order' if not ordered else
+                  'spawn_marker_after_worker_entry' if spawns[0]['mono_ns'] > entry[0]['mono_ns'] else
+                  None)
+        startup = dict(status='unknown' if reason else 'measured', reason=reason,
+                       start='spawned', end='worker-entry',
+                       scope='post-Popen parent marker to worker entry; not total process startup',
+                       duration_ns=None if reason else entry[0]['mono_ns']-spawns[0]['mono_ns'])
         return dict(records=self.records, invalid_datagrams=self.invalid,
                     overflow_records=self.overflow, worker=worker if joined else None,
-                    intervals=intervals, phase_order_valid=ordered, interpretation='Only paired phase intervals are measured; '
+                    intervals=intervals, phase_order_valid=ordered, phase_order_scope='worker-events-only',
+                    startup=startup, interpretation='Only paired phase intervals are measured; '
                     'missing datagrams or last received phase do not prove a stuck syscall.')
 
 

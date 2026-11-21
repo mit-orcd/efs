@@ -71,6 +71,44 @@ class PhaseTests(unittest.TestCase):
         self.assertIsNone(s.result()['worker']);self.assertEqual(s.result()['intervals'],[])
         s.add(event('spawned',pid=9,worker=99));self.assertIsNone(s.result()['worker'])
 
+    def test_startup_marker_gap_uses_timestamps_not_arrival_order(self):
+        for sequence in ([event('spawned',10,pid=9),event('worker-entry',30)],
+                         [event('worker-entry',30),event('spawned',10,pid=9)]):
+            s=Summary()
+            for row in sequence:s.add(row)
+            r=s.result()
+            self.assertEqual(r['startup']['status'],'measured')
+            self.assertEqual(r['startup']['duration_ns'],20)
+            self.assertIsNone(r['startup']['reason'])
+            self.assertIn('not total process startup',r['startup']['scope'])
+        s=Summary();s.add(event('spawned',30,pid=9));s.add(event('worker-entry',30))
+        self.assertEqual(s.result()['startup']['duration_ns'],0)
+
+    def test_startup_unknown_does_not_invent_negative_delay(self):
+        cases=[([event('worker-entry',20)],'missing_spawn'),
+               ([event('spawned',10,pid=9)],'missing_worker_entry'),
+               ([event('spawned',10,pid=9)]*2+[event('worker-entry',20)],'ambiguous_spawn'),
+               ([event('spawned',10,pid=9)]+[event('worker-entry',20)]*2,'duplicate_worker_entry'),
+               ([event('spawned',10,pid=9,worker=99),event('worker-entry',20)],'worker_identity_mismatch'),
+               ([event('worker-entry',20),event('spawned',30,pid=9)],'spawn_marker_after_worker_entry'),
+               ([event('spawned',30,pid=9),event('worker-entry',20)],'spawn_marker_after_worker_entry')]
+        for sequence,reason in cases:
+            with self.subTest(reason=reason):
+                s=Summary()
+                for row in sequence:s.add(row)
+                r=s.result();self.assertEqual(r['startup']['status'],'unknown')
+                self.assertIsNone(r['startup']['duration_ns'])
+                self.assertEqual(r['startup']['reason'],reason)
+        # Late parent marker is permitted sender scheduling, not a corrupt
+        # ordering of the child's own phases or evidence of a stuck syscall.
+        s=Summary();s.add(event('worker-entry',20));s.add(event('setup',25));s.add(event('spawned',30,pid=9))
+        r=s.result();self.assertTrue(r['phase_order_valid'])
+        self.assertEqual(r['phase_order_scope'],'worker-events-only')
+        self.assertEqual(r['intervals'],[dict(start='worker-entry',end='setup',duration_ns=5)])
+        self.assertEqual(r['startup']['reason'],'spawn_marker_after_worker_entry')
+        s=Summary();s.add(event('spawned',10,pid=9));s.add(event('worker-entry',30));s.add(event('setup',20))
+        self.assertEqual(s.result()['startup']['reason'],'invalid_worker_phase_order')
+
     def test_full_suite_exact_verdicts_one_round_and_cleanup(self):
         addresses=[]
         def runner(cmd,timeout,env):
