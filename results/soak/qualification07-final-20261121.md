@@ -37,3 +37,5 @@ reuse and includes the future short-write diagnostics. Deep phase-only sidecar i
 not in that frozen source and is not enabled. Live acceptance remains OPEN.
 
 Normal08 subsequently passed unchanged preflight and is RUNNING on exact52c5c54a6, all ten owned units launched. Local08 run/startup/monitor-owner receipts preserve the revision boundary. No live acceptance claim yet.
+
+Superseded build retention: after normal08 launch, `/data1/efs/evidence/mac-repair-20261120/open-fileid-src` and preceding `report-single-src` were removed after verifying no process command/executable/cwd or mount referenced them. Their source commits and reproduction methods remain; normal08 uses private copied binaries and its current status-proof build remains available. Compact cleanup receipt: original evidence root `superseded-builds-pruned-20261121.json`.
