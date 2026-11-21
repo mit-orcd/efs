@@ -553,3 +553,22 @@ The Linux build is pending in the separately owned `open-fileid-src` under
 Active diagnostic fixture stays frozen at a6071ad35. No elapsed-time improvement
 or timeout fix is claimed. A new normal deployment requires successful Linux
 build/tests and explicit closure of the diagnostic revision first.
+
+
+### Normal07 first checkpoint — acceptance still FAIL
+
+Fresh diagnostics-off run `mac-continuous-qual-live-20261121-07` on exact
+`b5462cf0350a4ef7bf007bba28a23620631e3d3a` uses the unchanged three-VM TCP,
+two-group/four-mount/eight-worker topology and original guards. No build overlap.
+At312s the background workload passed485/485 transactions. The subsequently
+read first coverage segment completed146 PASS,4 FAIL,1 SKIP /151 in321.4s:
+`dir_many_files` still timed out75s, `dir_deep_nesting`, `names_crazy_roundtrip`
+and `names_crazy_dirs` timed out15s. Beyond64 deep case PASS. Full223-case coverage
+remains RUNNING; this segment is not the final denominator.
+
+The FileID cache regression proves removal of an unnecessary lookup, but the
+normal many-file deadline gate failed again. The existing many-file and deep
+fix chats resumed causal investigation; no duplicate campaign or deadline
+change. Compact snapshot and segment summary are in local run07
+`analysis-0005.json`. This is case recurrence under a new revision, not an exact
+seed replay. Original issues remain OPEN; the workload continues deleting/reusing.
