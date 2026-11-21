@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Distinguish writeback-spent budget from a real append-stripe collision.
+
+Production stripe hashing, budget lock and flush wrapper execute unchanged.
+A separate pthread holds the stripe; writeback/storage and time are adapters.
+Both refusal mechanisms intentionally retain the same current diagnostic.
+"""
+from pathlib import Path
+import os, shlex, subprocess, tempfile
+import csrc
+root=Path(__file__).resolve().parents[1]
+s=csrc.module('efs_fuse')
+def fn(prefix):
+    a=s.index(prefix)
+    return s[a:s.index('\n}',a)+2]
+a=s.index('#define APPEND_MU_N 64')
+b=s.index('/* Close:',a)
+code=r'''
+#include "client_internal.h"
+#include <assert.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+struct fuse_file_info {int unused;};
+static uint64_t now=100,deadline=110;
+static int spend_budget;
+static unsigned waits,syncs,flushes,reports;
+static uint64_t stats_now_ms(void){return now;}
+uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
+int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
+static int test_usleep(unsigned us){assert(us==1000);waits++;now++;return 0;}
+#define usleep test_usleep
+static int virt_kind(efs_ino_t ino){(void)ino;return 0;}
+static int efs_ino_has_unpublished(efs_ino_t ino){(void)ino;return 1;}
+static int efs_wb_sync_ino(efs_ino_t ino){(void)ino;syncs++;if(spend_budget)now=deadline;return EFS_OK;}
+int efs_dcache_flush_ino(efs_ino_t ino){(void)ino;flushes++;return EFS_OK;}
+int efs_client_report_dirty_ino(efs_ino_t ino,int sync){(void)ino;assert(sync);reports++;return EFS_OK;}
+'''+s[a:b]+fn('int wb_lock_budget(')+fn('static int efs_append_flush_report_run(')+fn('int efs_append_flush_report(')+r'''
+static pthread_mutex_t gate=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
+static int held,release_owner;
+static void *holder(void *arg){
+ efs_ino_t ino=*(efs_ino_t *)arg;
+ pthread_mutex_lock(append_mu(ino));
+ pthread_mutex_lock(&gate);held=1;pthread_cond_signal(&cv);
+ while(!release_owner)pthread_cond_wait(&cv,&gate);
+ pthread_mutex_unlock(&gate);pthread_mutex_unlock(append_mu(ino));return NULL;
+}
+int main(int argc,char **argv){
+ assert(argc==2);efs_ino_t ino=41755,other=ino+1;
+ int expired=!strcmp(argv[1],"spent-before-lock");
+ int collide=!strcmp(argv[1],"collision");
+ int disjoint=!strcmp(argv[1],"disjoint");
+ assert(expired||collide||disjoint);
+ pthread_t owner;
+ if(!expired){
+  while((append_mu(other)==append_mu(ino))!=collide)other++;
+  assert(!pthread_create(&owner,NULL,holder,&other));
+  pthread_mutex_lock(&gate);while(!held)pthread_cond_wait(&cv,&gate);pthread_mutex_unlock(&gate);
+ }else spend_budget=1;
+ int rc=efs_append_flush_report(NULL,ino);
+ assert(syncs==1 && deadline==110);
+ if(disjoint){assert(rc==EFS_OK && !waits && flushes==1 && reports==1 && now==100);}
+ else{assert(rc==EFS_ERR_BUSY && !flushes && !reports && now==110);assert(waits==(expired?0u:10u));}
+ if(expired){assert(!pthread_mutex_trylock(append_mu(ino)));pthread_mutex_unlock(append_mu(ino));}
+ else{
+  pthread_mutex_lock(&gate);release_owner=1;pthread_cond_signal(&cv);pthread_mutex_unlock(&gate);
+  assert(!pthread_join(owner,NULL));
+ }
+ assert(!pthread_mutex_trylock(append_mu(ino)));pthread_mutex_unlock(append_mu(ino));
+ printf("%s ino=%llu stripe=%u other=%llu other_stripe=%u rc=%d waits=%u flushes=%u reports=%u deadline=%llu\n",argv[1],(unsigned long long)ino,efs_ino_lock_slot(ino,APPEND_MU_N),(unsigned long long)other,efs_ino_lock_slot(other,APPEND_MU_N),rc,waits,flushes,reports,(unsigned long long)deadline);
+ return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-append-lock-attribution-') as d:
+    p=Path(d)/'t.c';p.write_text(code)
+    subprocess.run(shlex.split(os.environ.get('CC','cc'))+shlex.split(os.environ.get('EXTRA_CFLAGS',''))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
+    env=dict(os.environ);env.pop('EFS_RPC_PROF',None)
+    runs={case:subprocess.run([str(p.with_suffix('')),case],env=env,check=True,timeout=5,capture_output=True,text=True) for case in ('spent-before-lock','collision','disjoint')}
+    expected='flush-prepare-fail ino=41755 stage=append-lock rc=-13\n'
+    assert runs['spent-before-lock'].stderr==runs['collision'].stderr==expected
+    assert not runs['disjoint'].stderr
+    for r in runs.values():print(r.stdout,end='')
+print('append-lock attribution: free-but-expired and different-inode collision share diagnostic; disjoint stripe succeeds; deadline/ownership preserved PASS')

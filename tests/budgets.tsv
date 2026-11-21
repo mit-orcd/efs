@@ -790,3 +790,4 @@ python3 tests/test_mkdir_admission_apply.py	60	1	fast suite, 60 s ceiling	test	s
 python3 tests/test_pressure_contention.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append	Held pressure stripe does not starve alternative reclaim; deadlines and real errors remain honest
 python3 tests/test_pressure_wait_budget.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.write	Late pressure reclaim uses inherited deadline and real buffer credits without early refusal
 python3 tests/test_soak_deep_phase_only.py	30	1	fast suite, 30 s ceiling	test	harness	Opt-in bounded phase-only coverage, worker join, verdicts and owned cancellation
+python3 tests/test_append_lock_attribution.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append	Distinguish expired-before-lock budget from real cross-inode append stripe collision
