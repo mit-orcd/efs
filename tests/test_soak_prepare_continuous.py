@@ -35,6 +35,35 @@ class PrepareTest(unittest.TestCase):
         return prep.prepare(self.root,'mac-continuous-qualification-test','/data1/efs/evidence/build/src',
                             self.remote, lambda source,name:(source+name).encode())
 
+    def test_explicit_diagnostic_staging_keeps_product_hashes_and_guards(self):
+        normal = prep.manifest(self.build, 'mac-continuous-normal', '/data1/efs/evidence/build/src')
+        m = prep.prepare(self.root, 'mac-continuous-diagnostic-close-test', '/data1/efs/evidence/build/src',
+                         self.remote, lambda source,name:(source+name).encode(), diagnostic='many-close')
+        self.assertEqual(m['diagnostic'], prep.diagnostic_metadata())
+        for key in ('source', 'binaries', 'guards', 'quota', 'memory_max', 'mode', 'end'):
+            self.assertEqual(m[key], normal[key])
+        for host in prep.HOSTS:
+            remote = json.loads(self.remote_files[host, m['remote_root']+'/prepared.json'])
+            self.assertEqual(remote['diagnostic'], m['diagnostic'])
+        receipt = json.loads((self.root/'prepare-attempt.json').read_text())
+        self.assertEqual(receipt['diagnostic'], m['diagnostic'])
+        self.assertFalse(any('systemd-run' in cmd or 'systemctl' in cmd for _,cmd,_ in self.calls))
+        before = len(self.calls)
+        with self.assertRaises(ValueError):
+            prep.prepare(self.root, m['identity'], '/data1/efs/evidence/build/src',
+                         self.remote, lambda *args: b'', diagnostic='many-close')
+        self.assertEqual(len(self.calls), before)
+
+    def test_diagnostic_mode_rejection_precedes_remote_access(self):
+        for identity, mode in [('mac-continuous-normal', 'many-close'),
+                               ('mac-continuous-diagnostic-close', None),
+                               ('mac-continuous-diagnostic-close', 'unknown')]:
+            with self.subTest(identity=identity, mode=mode), self.assertRaises(ValueError):
+                prep.prepare(self.root, identity, '/data1/efs/evidence/build/src',
+                             self.remote, lambda *args: b'', diagnostic=mode)
+        self.assertEqual(self.calls, [])
+        self.assertFalse((self.root/'prepare-attempt.json').exists())
+
     def test_staged_bytes_denied_leases_and_no_services(self):
         m=self.run_prepare(); prep.validate(m)
         self.assertFalse(m['services_started']); self.assertIsNone(m['end'])

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+import copy
+import inspect
 import json
 from pathlib import Path
 import sys
@@ -37,6 +39,73 @@ class StartupTest(unittest.TestCase):
         self.backend=Fake
 
     def run_start(self):return launch.start(self.root,self.backend,clock=lambda:1000,sleep=lambda _:None)
+
+    def diagnostic_manifest(self):
+        return prep.manifest(dict(source=self.m['source'], hashes=self.m['binaries'],
+                                 fault_scope='none; normal binaries'),
+                             'mac-continuous-diagnostic-test', '/data1/efs/evidence/build', 'many-close')
+
+    def test_diagnostic_environment_scoped_to_one_client_only(self):
+        diagnostic = self.diagnostic_manifest()
+        diagnostic['start'] = self.m['start'] = 1120
+        profiled = []
+        for host, names in launch.NAMES.items():
+            for name in names:
+                normal = launch.command(self.m, host, name)
+                cmd = launch.command(diagnostic, host, name)
+                flag = '--setenv=EFS_RPC_PROF=1'
+                if flag in cmd: profiled.append((host, name))
+                normalized = [part.replace('mac-continuous-diagnostic-test', 'mac-continuous-test')
+                              .replace('efs-continuous-diagnostic-test', 'efs-continuous-test')
+                              for part in cmd if part != flag]
+                self.assertEqual(normalized, normal)
+                self.assertNotIn(flag, normal)
+        self.assertEqual(profiled, [('efs1', 'client-b')])
+
+    def test_invalid_diagnostic_manifest_refused_before_backend(self):
+        valid = self.diagnostic_manifest()
+        variants = [None, {}, dict(valid['diagnostic'], host='efs2'),
+                    dict(valid['diagnostic'], service='client-a'),
+                    dict(valid['diagnostic'], enabled=1),
+                    dict(valid['diagnostic'], environment={'EFS_RPC_PROF':'1','EFS_WRITE_PROF':'1'}),
+                    dict(valid['diagnostic'], acceptance='normal')]
+        for value in variants:
+            m = dict(valid, diagnostic=value)
+            (self.root/'prepared.json').write_text(json.dumps(m))
+            with self.subTest(value=value), self.assertRaises(ValueError): self.run_start()
+        del valid['diagnostic']
+        (self.root/'prepared.json').write_text(json.dumps(valid))
+        with self.assertRaises(ValueError): self.run_start()
+        self.assertEqual(self.events, [])
+        self.assertFalse((self.root/'run.json').exists())
+
+    def test_remote_preparation_cannot_change_scope_hashes_or_guards(self):
+        m = self.diagnostic_manifest()
+        remote = copy.deepcopy(m)
+        m['prepared_at'] = 1234
+        # Execute the same standalone helper embedded in remote preflight.
+        scope = {}
+        exec(inspect.getsource(launch.check_preparation), scope)
+        check = scope['check_preparation']
+        check(remote, m)
+        for key, value in [('diagnostic', None), ('source', 'b'*40),
+                           ('binaries', {}), ('guards', {}), ('memory_max', {}),
+                           ('harness_hashes', {'wrong':'0'*64})]:
+            changed = dict(remote, **{key:value})
+            with self.subTest(key=key), self.assertRaises(ValueError): check(changed, m)
+        self.assertIn('check_preparation(json.loads', inspect.getsource(launch.Backend.preflight))
+
+    def test_diagnostic_start_preserves_label_and_fresh_only_lifecycle(self):
+        m = self.diagnostic_manifest()
+        (self.root/'prepared.json').write_text(json.dumps(m))
+        result = self.run_start()
+        self.assertEqual(result['diagnostic'], m['diagnostic'])
+        run = json.loads((self.root/'run.json').read_text())
+        self.assertEqual(run['diagnostic'], m['diagnostic'])
+        self.assertEqual(run['binaries'], m['binaries'])
+        before = len(self.events)
+        with self.assertRaises(ValueError): self.run_start()
+        self.assertEqual(len(self.events), before)
 
     def test_readiness_precedes_admission_and_work(self):
         result=self.run_start();self.assertEqual(result['state'],'RUNNING')

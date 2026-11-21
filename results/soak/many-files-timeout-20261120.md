@@ -355,3 +355,69 @@ promoted to a complete case denominator.
 Local `python3 tests/test_soak_deep_phase.py`:14PASS, including window boundaries,
 phase conservation, signed errors, no inode retention, malformed and oversized
 input. No new product change, Linux build or live diagnostic performed here.
+
+## Explicit fresh diagnostic startup mode
+
+Controller-only implementation added to prepare_continuous/start_continuous.
+Normal preparation has no diagnostic metadata and emits the same service argv
+as before. Explicit `--diagnostic many-close` requires a fresh identity beginning
+`mac-continuous-diagnostic-` and records:
+
+```
+{"enabled": true, "mode": "many-close", "host": "efs1", "service": "client-b",
+ "environment": {"EFS_RPC_PROF": "1"}, "acceptance": "attribution-only"}
+```
+
+Only that host/service receives the extra systemd-run environment argument.
+Other clients, servers, workloads and coverage receive their original commands.
+Product source, normal binary hashes, staged source-revision harness hashes,
+guards, TCP, quota, memory caps, readiness waits and workload/case deadlines are
+unchanged. This is an opt-in startup mode, not a mechanism for restarting or
+modifying an active mount. The existing exclusive preparation/run/stop latches
+remain. Unknown mode/scope, extra environment settings, disabled metadata,
+missing diagnostic metadata for a reserved diagnostic identity and a normal
+identity carrying diagnostic metadata are rejected before launch/staging.
+
+Startup preflight now compares the complete remote preparation against the
+local expected manifest, except the local-only prepared_at timestamp. This
+prevents changing diagnostic scope or source/hash/guard fields between staging
+and launch. The pure comparison helper is embedded verbatim into remote
+preflight, so remote scripts do not need to be rebuilt or replaced. Diagnostic
+metadata is also retained in preparation-attempt, startup and run receipts.
+The existing normal product service wrapper inherits the scoped environment.
+
+Coordinator commands after normal closure/prune of06, with a fresh local root
+containing the verified a6071ad352 normal build.json (and the matching existing
+build directory):
+
+```
+python3 scripts/soak/prepare_continuous.py LOCAL \
+  mac-continuous-diagnostic-many-close-20261120-07 BUILD_DIRECTORY \
+  --diagnostic many-close
+python3 scripts/soak/start_continuous.py LOCAL
+```
+
+These are review/reproduction commands, NOT executed by this child. Use this
+controller revision while keeping build.json.source equal to the exact intended
+normal product revision; staging still reads all remote harness bytes from that
+product revision and verifies their hashes. Record controller commit separately
+from product identity. After full coverage completes, stage/run the previously
+documented native diagnostic and windowed close collector. All resulting
+measurements are attribution-ON and cannot close normal release acceptance.
+
+Local validation on macOS/Python3.15.2, fake backends only:
+
+```
+python3 tests/test_soak_prepare_continuous.py   # 7 PASS
+python3 tests/test_soak_start_continuous.py     # 11 PASS
+python3 tests/test_soak_close_continuous.py     # 17 PASS
+python3 tests/test_soak_monitor_shutdown.py    # 9 PASS
+python3 tests/test_soak_continuous_coverage.py # 6 PASS
+```
+
+Total50PASS; diff whitespace check PASS. Tests execute scoped command generation,
+staging/launch receipts, malformed scope rejection before backend calls, identical
+normal argv after identity normalization, exact product/hash/guard preservation,
+remote-manifest mismatch refusal and freshness latches. No remote commands,
+fixtures, mounts or services launched; no Linux product rebuild needed for this
+controller-only mode. Live diagnostic startup NOTRUN here. Timeout remains OPEN.

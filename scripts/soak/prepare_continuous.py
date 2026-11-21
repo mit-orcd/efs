@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Stage one fresh continuous identity; never start services or grant leases.
 
-Usage: prepare_continuous.py LOCAL IDENTITY BUILD_DIRECTORY
+Usage: prepare_continuous.py LOCAL IDENTITY BUILD_DIRECTORY [--diagnostic many-close]
 LOCAL/build.json supplies the exact source and three normal binary hashes.
 Harness files come from that same committed revision. Partial staging is
 recorded and cannot be repeated automatically under the same identity.
+--diagnostic many-close requires mac-continuous-diagnostic-* and labels the
+manifest attribution-only; only efs1/client-b will receive EFS_RPC_PROF=1.
+The selected product source, binary hashes and staged harness bytes stay exact.
 """
 import hashlib
 import json
 from pathlib import Path
 import re
 import subprocess
-import sys
 import time
 from close_continuous import HOSTS, NAMES, validate
 
@@ -31,7 +33,23 @@ def committed(source, name):
                           capture_output=True, check=True).stdout
 
 
-def manifest(build, identity, directory):
+def diagnostic_metadata():
+    return dict(enabled=True, mode='many-close', host='efs1', service='client-b',
+                environment={'EFS_RPC_PROF': '1'}, acceptance='attribution-only')
+
+
+def validate_diagnostic(m):
+    diagnostic_identity = m['identity'].startswith('mac-continuous-diagnostic-')
+    if 'diagnostic' not in m:
+        if diagnostic_identity:
+            raise ValueError('diagnostic identity requires explicit metadata')
+        return
+    if (not diagnostic_identity or m['diagnostic'] != diagnostic_metadata() or
+            m['diagnostic'].get('enabled') is not True):
+        raise ValueError('invalid diagnostic mode or scope')
+
+
+def manifest(build, identity, directory, diagnostic=None):
     if not re.fullmatch(r'mac-continuous-[A-Za-z0-9-]+', identity):
         raise ValueError('invalid fresh continuous identity')
     if not re.fullmatch(r'/data1/efs/evidence/[A-Za-z0-9_/-]+', directory) or '..' in Path(directory).parts:
@@ -53,14 +71,19 @@ def manifest(build, identity, directory):
                          os_free=1024**3, mem_available_kib=200*1024,
                          store_limit=6*1024**3, lease_seconds=90),
              quota='2G', memory_max=dict(node='512M', client='250M', workload='250M', coverage='250M'))
+    if diagnostic is not None:
+        if diagnostic != 'many-close':
+            raise ValueError('unknown diagnostic mode')
+        m['diagnostic'] = diagnostic_metadata()
     validate(m)
+    validate_diagnostic(m)
     return m
 
 
-def prepare(local, identity, directory, remote=ssh, read_source=committed):
+def prepare(local, identity, directory, remote=ssh, read_source=committed, *, diagnostic=None):
     local = Path(local).resolve()
     build = json.loads((local/'build.json').read_text())
-    m = manifest(build, identity, directory)
+    m = manifest(build, identity, directory, diagnostic)
     for name in ('prepare-attempt.json', 'prepared.json', 'run.json'):
         if (local/name).exists():
             raise ValueError('existing attempt: inspect; never restage or restart')
@@ -78,6 +101,8 @@ def prepare(local, identity, directory, remote=ssh, read_source=committed):
         remote(host, 'test ! -e '+r)
     m['harness_hashes'] = {n: hashlib.sha256(b).hexdigest() for n,b in files.items()}
     receipt = dict(source=m['source'], remote_root=r, time=time.time(), state='STAGING', hosts=[])
+    if 'diagnostic' in m:
+        receipt['diagnostic'] = m['diagnostic']
     # Exclusive claim also prevents concurrent controllers using this local root.
     with (local/'prepare-attempt.json').open('x') as f:
         json.dump(receipt, f)
@@ -114,4 +139,11 @@ def prepare(local, identity, directory, remote=ssh, read_source=committed):
 
 
 if __name__ == '__main__':
-    print(json.dumps(prepare(*sys.argv[1:])))
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('local')
+    parser.add_argument('identity')
+    parser.add_argument('directory')
+    parser.add_argument('--diagnostic', choices=('many-close',))
+    args = parser.parse_args()
+    print(json.dumps(prepare(args.local, args.identity, args.directory, diagnostic=args.diagnostic)))

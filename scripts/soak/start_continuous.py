@@ -5,6 +5,7 @@ On any failure admissions are revoked and owned workers asked to drain. This
 does not claim closure: inspect startup.json and use the normal shutdown path.
 """
 import hashlib
+import inspect
 import json
 from pathlib import Path
 import shlex
@@ -15,12 +16,13 @@ import time
 from close_continuous import HOSTS, NAMES, validate
 from closure_gate import atomic
 from monitor import Monitor
-from prepare_continuous import ssh
+from prepare_continuous import ssh, validate_diagnostic
 
 IP = dict(zip(HOSTS, ('192.168.2.11', '192.168.2.12', '192.168.2.13')))
 
 
 def command(m, host, name):
+    validate_diagnostic(m)
     r = m['remote_root']
     if name == 'node':
         child = [r+'/bin/efsd'] + ([] if host == 'efs1' else ['--join',IP['efs1']+':19433','--listen'])
@@ -35,10 +37,21 @@ def command(m, host, name):
         child = ['/usr/bin/python3',r+'/continuous_coverage.py',r]; memory='250M'
     else:
         raise ValueError('unknown service')
+    diagnostic = m.get('diagnostic')
+    profile = ['--setenv=EFS_RPC_PROF=1'] if diagnostic and host == 'efs1' and name == 'client-b' else []
     return ['sudo','-n','systemd-run','--unit='+m['units'][host][name],
             '--uid=efs','--gid=efs','-p','MemoryMax='+memory,'-p','Restart=no',
-            '-p','StandardOutput=null','-p','StandardError=null','--setenv=EFS_TRANSPORT=tcp',
+            '-p','StandardOutput=null','-p','StandardError=null','--setenv=EFS_TRANSPORT=tcp']+profile+[
             '/usr/bin/python3',r+'/service.py',r,name,'--continuous']+child
+
+
+def check_preparation(prepared, expected):
+    # prepared_at is written locally after remote staging. Everything else,
+    # including diagnostic scope, hashes and guards, must match exactly.
+    def stable(m):
+        return {key: value for key, value in m.items() if key != 'prepared_at'}
+    if stable(prepared) != stable(expected):
+        raise ValueError('remote preparation manifest mismatch')
 
 
 class Backend:
@@ -54,9 +67,9 @@ class Backend:
             if hashlib.sha256((self.local/name).read_bytes()).hexdigest()!=m['harness_hashes'][name]:
                 raise ValueError('local harness changed')
         # A remotely recorded run or even an inactive old unit prevents launch.
-        code = '''import hashlib,json,pathlib,shutil,socket,subprocess
+        code = inspect.getsource(check_preparation) + '\n' + '''import hashlib,json,pathlib,shutil,socket,subprocess
 m=MANIFEST;r=pathlib.Path(m['remote_root'])
-assert json.loads((r/'prepared.json').read_text())['source']==m['source']
+check_preparation(json.loads((r/'prepared.json').read_text()),m)
 assert not (r/'run.json').exists() and not (r/'drain.request').exists()
 assert not r.is_symlink() and r.resolve()==r
 assert not any((r/'store').iterdir()), 'nonempty store'
@@ -135,7 +148,7 @@ s=socket.socket();s.bind(('0.0.0.0',19433));s.close()
 
 def start(local, factory=Backend, clock=time.time, sleep=time.sleep):
     local=Path(local).resolve()
-    m=json.loads((local/'prepared.json').read_text());validate(m)
+    m=json.loads((local/'prepared.json').read_text());validate(m);validate_diagnostic(m)
     if m.get('services_started') is not False or m.get('mode')!='continuous' or m.get('end') is not None:
         raise ValueError('not an unused continuous preparation')
     for name in ('run.json','startup.json','monitor.stop','monitor-complete.json'):
@@ -144,6 +157,8 @@ def start(local, factory=Backend, clock=time.time, sleep=time.sleep):
     backend.preflight()
     m.update(start=clock()+120,services_started=True)
     receipt=dict(source=m['source'],remote_root=m['remote_root'],state='STARTING',attempted=[])
+    if 'diagnostic' in m:
+        receipt['diagnostic'] = m['diagnostic']
     with (local/'run.json').open('x') as f:json.dump(m,f,indent=2)
     def save():atomic(local/'startup.json',receipt)
     def launch(host,name):
