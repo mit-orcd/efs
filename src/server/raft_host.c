@@ -24878,9 +24878,9 @@ static int host_fault_append_hold(efs_ino_t ino)
 }
 #endif
 
-/* K148: a pending transaction on shard whose issuing node this node leads a
- * group with and has heard nothing from for HOST_ELECT_BASE ticks (one
- * election timeout; never heard counts as silent) and that is at least that old
+/* K148: a pending transaction on shard whose issuing node this node, as leader of a
+ * group, has heard nothing from for HOST_ELECT_BASE ticks (one
+ * election timeout; never heard counts, once this node has led that long) and that is at least that old
  * is aborted now through the same host_txn_recover_one the age-gated scan runs.
  * Safety does not rest on the guess: the coordinator shard's decision row is the
  * single arbiter. ABORT is idempotent, a COMMIT already there makes the pass
@@ -24888,16 +24888,22 @@ static int host_fault_append_hold(efs_ino_t ino)
  * DECIDE COMMIT and fails the transaction without acknowledging it. Returns the
  * number of transactions recovered. */
 #define HOST_DEAD_AGE_NS ((uint64_t)HOST_ELECT_BASE * 5000000ull)
-static int host_peer_silent(struct efs_raft_host *h, uint8_t group, int peer)
+static int host_peer_silent(struct efs_raft_host *h, int peer)
 {
-    struct efs_raft_peer_progress pp;
     int silent = 0;
 
+    /* Liveness is a node's, not a group's: any group this node leads shows it. */
     pthread_mutex_lock(&h->mu);
-    struct efs_raft *r = group_raft(h, group);
-    if (r && efs_raft_role(r) == EFS_RAFT_LEADER && peer != h->raft_id &&
-        (efs_raft_voters(r) & (1u << peer)) && efs_raft_peer_progress(r, peer, &pp) == EFS_OK)
-        silent = pp.ack_age == UINT64_MAX || pp.ack_age >= HOST_ELECT_BASE;
+    for (int i = 0; i < HOST_NGROUPS && !silent; i++) {
+        struct efs_raft_peer_progress pp;
+        struct efs_raft *r = h->g[i].hosted ? h->g[i].r : NULL;
+
+        if (r && efs_raft_role(r) == EFS_RAFT_LEADER && peer != h->raft_id &&
+            (efs_raft_voters(r) & (1u << peer)) && efs_raft_peer_progress(r, peer, &pp) == EFS_OK)
+            /* a leader of under one election timeout has had no chance to hear from anyone */
+            silent = pp.lead_age >= HOST_ELECT_BASE &&
+                     (pp.ack_age == UINT64_MAX || pp.ack_age >= HOST_ELECT_BASE);
+    }
     pthread_mutex_unlock(&h->mu);
     return silent;
 }
@@ -24917,7 +24923,7 @@ static int host_recover_dead_issuers(struct efs_raft_host *h, uint32_t shard)
         memcpy(&hi, recs[i].t.bytes + 8, 8);
         if (!(hi & HOST_TXID_NODE) || recs[i].pin_only || born > now ||
             now - born < HOST_DEAD_AGE_NS || (int)((hi >> 48) & 0xff) >= EFS_RAFT_MAX_PEERS ||
-            !host_peer_silent(h, efs_raft_shard_group(shard), (int)((hi >> 48) & 0xff)))
+            !host_peer_silent(h, (int)((hi >> 48) & 0xff)))
             continue;
         host_txn_recover_one(h, shard, &recs[i]);
         done++;
