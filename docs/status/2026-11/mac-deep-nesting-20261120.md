@@ -1,6 +1,6 @@
 # Mac continuous soak: deep-directory timeout investigation
 
-Verdict: **OPEN / deep-directory timeout recurred in continuous run04**. Gate: both original POSIX deep-directory
+Verdict: **OPEN / variable deep-directory timeout persists through qualification07**. Gate: both original POSIX deep-directory
 cases must finish within their unchanged 15-second deadlines under the guarded,
 loaded distributed topology. The earlier scoped 2/2 PASS remains valid, but run04 timed out the 60-level case; cause of recurrence is unproven.
 
@@ -435,3 +435,125 @@ phase attribution; this investigation did not launch a fixture, run a remote
 build, alter the live process, or claim its closure. Preserve the original
 15-second gate and obtain case phase plus host-load timing before selecting
 another performance change.
+
+
+## Qualification07 and bounded attribution plan (not launched)
+
+Normal source `b5462cf0350a4ef7bf007bba28a23620631e3d3a` again times out
+`dir_deep_nesting` at 15 seconds. The coordinator reports beyond-64 PASS,
+485/485 background transactions PASS at five minutes, healthy fixed guards,
+no concurrent build, and full coverage still running. Qualification06 on
+`a607` passed both deep cases; an intermediate profiling window failed the
+base case. These varying outcomes do not establish a FileID-cache regression.
+The qualification07 identity contains `20261121`; retain its literal identifier
+rather than interpreting its name as the user's local date.
+
+Directly inspected local evidence root:
+`/Users/mike/Documents/Codex/efs-soak-continuous-qual-live-20261121-07/`.
+`analysis-0005.json` is a partial snapshot at elapsed 312.250 seconds; its later
+TSV read has 146 PASS, four FAIL, one SKIP / 151, not a final denominator.
+Receipt SHA256: `2d1c4e84e32a8cf497cb3e4ced8bb5bc5832e3f669e5acc503cd9296dfaf7035`.
+`build.json` records normal source above and these SHA256 identities:
+
+- `efsd`: `549567d90ab57fd18675b35ba642ade40428b019467652f10d2c79ede2cb5c39`.
+- `efs-mgmt`: `c01566c0ba82157e0336ca0ef967ec88104a238dbe92069f4e5fef7499f6a216`.
+- `efs-fuse`: `c3e089c5859ac4a5217da3abb1d4ea6c94147b8d9275894c68069f3275b6fe71`.
+
+Causal source narrowing:
+
+1. The two deep test bodies are unchanged from `fdafd8248` through `b5462cf`.
+   The base case uses `os.makedirs` on a growing 60-component full path and
+   explicitly runs recursive deletion before returning. The beyond-64 case
+   builds 99 ancestors using directory descriptors, then does final full-path
+   operations; it contains no explicit recursive deletion in its timed body.
+   Thus its PASS does not measure the base case's path-walk or cleanup costs.
+2. FUSE namespace/lookup source is byte-identical to the earlier tested source.
+   Ordinary LOOKUP still refreshes parent search authority then resolves the
+   name authoritatively; kernel entry/attribute TTLs are zero. Repeated traversal
+   is a plausible cost, not permission to introduce stale namespace caching.
+   The old profile measured substantial lookup time, but cannot time run07.
+3. Server MKDIR/RMDIR code has not changed since run04. The server delta is
+   single-record REPORT durability-hold handling. FileID reuse is on successful
+   regular-file OPEN before PUT, outside the directory CREATE path; both deep
+   bodies perform leaf file I/O. It might affect a leaf phase, but these variable
+   windows alone neither implicate nor exonerate it.
+4. No concurrent build in run07 means build contention is not necessary for
+   recurrence. It still does not isolate filesystem phase, scheduling pressure,
+   or a particular product change.
+
+The same five portable checks listed for run04 passed with
+`EFS_RAFT_HOST_SOURCE` pointing to `git show b5462cf:src/server/raft_host.c`:
+admission counts, fresh authority, leader route, committed MKDIR reply and
+transparent observer. FUSE namespace/lookup byte comparisons also passed.
+No Linux build, active-fixture read/write, new campaign or product change was
+performed for this follow-up. Verdict: source/regression checks PASS; new
+attribution and latency fix NOTRUN. Existing fixture remains coordinator-owned.
+
+### Stage 1: phase-only, preserving full-suite history
+
+This is a prepared plan for the coordinator's next explicitly selected diagnostic
+window, not a request to modify qualification07 or start another campaign.
+Keep its frozen normal product/source, three VMs/two groups/four buffered mounts,
+eight workers, quotas, guards, leases and original deadlines. Admit no concurrent
+build. Record exact binaries and harness hashes. Reuse the normal full-suite
+`--suite all --jobs 1` order: a deep-only filter cannot reproduce its preceding
+operation history. Bound collection to one existing full-coverage round and its
+existing 1200-second outer limit; do not add rounds or retry until a preferred
+verdict appears. Preserve the 15-second per-case timeout, cancellation/reaping,
+normal closure and bulk-pruning procedures.
+
+Enable only the existing `EFS_POSIX_PHASE_SOCKET` case-phase datagrams, with a
+receiver on local OS storage. Leave `PYTHONPATH` observer injection and every
+server/client profiler OFF. The base case already emits spawn, worker entry,
+setup, setup-complete, create, leaf-write, leaf-read, recursive-cleanup,
+absence-check and case-complete. This distinguishes startup/setup, creation,
+leaf I/O and cleanup with roughly ten datagrams, without wrapping each syscall.
+Even this is diagnostic-ON evidence, not normal acceptance.
+
+Before use, review a bounded sidecar integration with the existing coverage
+controller: preserve its command, return code, complete TSV denominator and
+process-group ownership. The current `deep_phase_probe.py` cannot be used
+unchanged for this stage: it injects per-syscall observers, filters the cases
+and has a 75-second outer timeout. Reuse its parser concepts, not that runner.
+The collector must retain at most 32 phase records of at most 512 bytes each,
+count malformed/overflow records, use nonblocking senders, and stop with the
+owned coverage process. Preserve both `pid` and `worker`: the spawn event is
+sent by the suite parent and names the child in `worker`; the current Summary
+parser drops that field, so it cannot reliably join spawn to the worker alone.
+
+Store monotonic timestamps and one wall/monotonic anchor on the client host.
+Join child phases to the exact case verdict using worker identity. Report only
+intervals with both endpoints from that same worker and valid phase order.
+If events are missing or out of order, label the interval unknown; the last
+received phase is not proof of a stuck syscall. A timeout after entering cleanup
+establishes only that creation/leaf phases completed, not that cleanup alone
+consumed 15 seconds. Report each measured interval and unaccounted budget.
+Keep the coordinator's existing resource snapshots; avoid adding high-frequency
+host polling. Do not correlate clocks across VMs without measured offsets.
+
+Required sidecar regression checks before deployment: unchanged suite argv,
+deadlines and verdict propagation; zero diagnostic environment in normal mode;
+spawn-parent/worker join; missing, duplicate and out-of-order phase handling;
+32-record/512-byte bounds; full/missing socket cannot block a case; cancellation
+reaps only owned processes and removes its socket. These integration checks are
+plan requirements, not a claim that a new sidecar has already been implemented.
+
+### Stage 2: only if stage 1 leaves a specific phase unresolved
+
+Within a later coordinator-authorized diagnostic slot, retain the same source,
+load and relevant operation history. Use the existing transparent observer for
+one bounded deep-case attempt to separate creation MKDIR from preceding path
+STAT/LOOKUP work, or cleanup RMDIR/UNLINK from directory traversal. Retain only
+fixed operation/depth aggregates, phase events, exact verdicts and resource
+snapshots; no unbounded syscall log. `scandir_open` measures iterator creation,
+not iteration, so do not treat it as total READDIR cost. Nonblocking datagram
+loss prevents enters-minus-exits from proving outstanding calls.
+
+Only enable existing client/server sampled profiling if the selected syscall
+phase still needs RPC attribution. Keep diagnostic-off acceptance separate.
+Choose a change only after repeated same-phase evidence and a negative-control
+regression distinguish its mechanism: traversal needs fresh-authority-preserving
+RPC consolidation; creation needs measured admission/commit attribution; leaf
+I/O needs OPEN/PUT/close attribution; cleanup needs emptiness/lease/read versus
+ordered RMDIR attribution. No TTL extension, deadline increase, test rewrite or
+speculative rollback is justified by the evidence currently available.
