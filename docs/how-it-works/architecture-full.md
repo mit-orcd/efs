@@ -1651,6 +1651,12 @@ living documents stay here, including the dated
 
 ### Current
 
+[Normal09 deployed candidate](../../results/soak/qualification09-deployment-20261121.md): exact48300a2bc, Linux build and15regression scriptsPASS; first loaded round216PASS4FAIL3SKIP/223 with bothdeepcasesPASS; remainingtimeoutsOPEN. Prior diagnostic CLOSED/PRUNED4205/4205workloadPASS.
+
+[Deep phase diagnostic](../../results/soak/deep-phase-live-20261121.md): full suite214PASS7FAIL2SKIP/223; measured directory creation14.246s within15s timeout. Root cause remains OPEN; no product fix claimed.
+
+Mac soak normal08 CLOSED/PRUNED with 3428PASS1FAIL/3429 and coverage215PASS5FAIL3SKIP/223; [final evidence and fresh phase-only diagnostic boundary](../../results/soak/qualification08-final-20261121.md). Diagnostic uses unchanged52 product binaries and separately pinned38829 harness; timeout and natural fsync cause remain OPEN.
+
 Metrics integrated locally into `devel`: [review, functional coverage and host limitations](../status/2026-11/metrics-merge-20261114.md).
 Bounded thread-local phase metrics and batched I/O statistics are described in
 [the operator guide](metrics.md) and
@@ -1664,6 +1670,13 @@ One row per active effort; the linked page states the exact source, verdict, rem
 
 | Effort | Verdict | State page |
 | --- | --- | --- |
+| Mac continuous soak repair | OPEN: original, qualification01–06, and profiled diagnostic closed/pruned. Diagnostic3117/3117 transactions PASS; coverage215PASS6FAIL2SKIP/223, independent many-file timeout75s. Normal run07 closed/pruned with1986/1986 workload PASS; profiling off, guards unchanged. Full coverage214PASS7FAIL2SKIP/223; many75s and other deadlines remain. STATUS proof candidate52c5c54a6 passed five parent checks; Linux build and five Linux checks PASS; normal08 RUNNING on52c5c54a6; full215PASS5FAIL3SKIP/223; one unlink-open fsync EIO at append-lock preparation, exact retry passed, root cause open. Sparse/overwrite short-write diagnostics validated locally for a future harness revision; original sparse cause remains open. | [Close attribution and boundary](../../results/soak/many-close-profile-20261121.md), [candidate evidence](../../results/soak/many-files-timeout-20261120.md) |
+| Mac run08 final fsync append-lock refusal | OPEN: natural cause unproven. Failure-only phase/deadline/first-attempt attribution and compact retention implemented; deterministic controls PASS, Linux/live attribution pending. | [Diagnostic evidence](../../results/soak/fsync-append-lock-diagnostic-20261120.md) |
+| Mac write-buffer admission pressure | Scoped loaded PASS on7b22f9969:1423/1423 transactions, both large-truncate cases PASS; exact Linux build and regressions PASS. One window only; broader continuous validation pending. Earlier failures preserved. | [Recurrence evidence](../../results/soak/write-pressure-wait-20261120.md), [run05](../../results/soak/qualification05-final-20261120.md) |
+| Diagnostic harness provenance | Local tests PASS; explicit diagnostic-only harness revision can accompany unchanged normal product hashes. Linux/live preparation NOTRUN. | [Evidence](../../results/soak/diagnostic-harness-provenance-20261120.md) |
+| Growing-path creation attribution | OPEN: normal09 exact48300a2bc passes both deep cases in rounds0–9, then base case times out15s in round10; beyond64 still PASS. Prior regression passes preserved; recurrence phase unknown. Further attribution awaits parent diagnostic approval. | [Recurrence and bounded proposal](../../results/soak/deep-normal09-recurrence-20261121.md), [candidate](../../results/soak/deep-lookup-parent-candidate-20261120.md) |
+| Deep phase-only attribution | Harness unit/integration PASS; bounded one-round collector and explicitly scoped startup marker gap/unknown reasons tested. Linux/live attribution NOTRUN; no active fixture changes. | [Evidence](../../results/soak/deep-phase-only-20261120.md) |
+| Mac deep-directory timeout | OPEN: base deep timeout recurs through normal qualification07 while beyond-64 passes; phase/cause unproven. Prior passes preserved; exact-source regressions PASS. Bounded phase-only attribution plan prepared, not launched. | [Investigation](../status/2026-11/mac-deep-nesting-20261120.md) |
 | Alpha 1.0 Stage 1 acceptance | OPEN. Prior candidate `9bb50fe79` is superseded; its scoped passes and failures remain evidence for that build. Batch R on `60c9fcdad` failed the halted-member gate (K106); its K110 failure was a missing settle flag in the run, and the settled rerun is owed. No new candidate is qualified. | [Acceptance matrix](../status/stage1-acceptance-matrix-20261030.md), [batch R](../status/2026-11/batch-r-rdma-reruns-20261111.md), [K110 diagnosis](../status/2026-11/k110-rdma-kill-20261112.md) |
 | Alpha 1.0 known defects | OPEN. Current counts, blocking flags and owed gates live in the generated register; do not duplicate them here. | [K register](../status/alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope), [row format](../status/k/README.md) |
 | W123 crash recovery | Not accepted. The last recorded runtime and performance evidence is dated; it is not a live process inventory. Standalone ports do not qualify or merge the whole feature. | [W123 state and dated checkpoint](../status/w123-current.md) |
@@ -1689,6 +1702,43 @@ is not completed implementation; close only against the named acceptance gates.
 Archive only superseded records, preserve their findings and source-specific
 verdicts, and update incoming links. Archiving does not close an item, cancel a
 gate or authorize deployment. Keep unresolved work linked from its queue/ledger.
+
+### Mac deleting-soak repair branch
+
+[Harness groundwork and unresolved product findings](../../results/soak/mac-20261120-repair.md): original functional gate FAIL; replacement continuous run NOTRUN. Harness regressions pass; xattr lost-reply defect reproduced on the frozen original and repaired in live validation. Xattr repair committed as a1beae97f; distributed validation reproduced all four recurring POSIX deadlines; diagnostic timing is dominated by close; attempt04 phase samples show persistence and commit/apply waits, with no performance fix yet. Remaining write/namespace/timeout causes are under investigation. Continuous workload drain and bounded service groundwork tested; no continuous redeployment claimed.
+
+Mac soak repair: same-group publication experiment withdrawn; single-map
+REPORTs bypass that transaction path, so no original timeout fix is claimed.
+See [repair evidence](../../results/soak/mac-20261120-repair.md).
+
+REPORT diagnostics now separate admission, sync, apply wait and append
+completion. Attempt 06 passed 195/195 functional transactions and closed
+cleanly; 80 appends still took 32.23 s. Slow single-record REPORT samples
+were dominated by apply wait, sync and append completion; timeouts remain open.
+
+A real-disk regression reproduced a redundant Raft sync for an already
+durable waiting prefix. The captured-prefix repair passes durability and
+rotation checks; distributed performance qualification is pending.
+
+Captured-prefix repair `4d4062bb9` passed attempt 07 (192/192 functional,
+clean closure), but 80 appends still took 32.66 s: no deadline improvement
+claimed, and continuous deployment remains pending.
+
+Continuous coverage retention and shutdown runner now passes six lifecycle
+regressions; it is not deployed. Owned deployment/revision orchestration
+and unresolved original repairs remain pending.
+
+Future monitor shutdown now records per-host lease revocation and a
+persisted expiry bound, with eight passing tests. No fixture closure or
+continuous deployment is inferred from monitor shutdown alone.
+
+Loaded deep-directory diagnostic01 is CLOSED/PRUNED:198/198 background transactions PASS, both original15s deep cases FAIL; callback attribution collected, product cause/fix still OPEN. See [repair evidence](../../results/soak/mac-20261120-repair.md).
+
+Initial-write None failures remain OPEN; failure-only entry/report/buffer admission attribution is prepared for the next validated build, not deployed. See repair evidence above.
+
+Continuous qualification02 (fdafd8248) remains active: first full coverage214PASS6FAIL3SKIP/223;10-minute transactions956PASS5FAIL/961. Many-file timeout independently reproduced; write buffer deadline failure includes one failed exact retry. Dedicated fix chats active; see repair evidence.
+
+Write-pressure contention candidate4f7bef20e reviewed and integrated as289e247c6; targeted admission/background/cohort/budget and contention regressions PASS. Linux exact build and loaded natural-failure attribution remain OPEN. [Evidence](../../results/soak/write-pressure-contention-20261120.md). Many-file phase diagnostic integrated as651d71bef; attribution-only private run pending, unchanged frozen continuous workload.
 
 
 ## Appendix 2 — Work queue — ordered items and source findings

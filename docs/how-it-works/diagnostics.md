@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 114 diagnostic keys in 282 (key, function) rows, 30 error codes; 387 `fprintf(stderr` calls carry no key and are not listed.
+Found: 118 diagnostic keys in 286 (key, function) rows, 30 error codes; 388 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -58,8 +58,6 @@ Found: 114 diagnostic keys in 282 (key, function) rows, 30 error codes; 387 `fpr
 | `data-commit` | `src/client/data_commit.c` | `efs_client_stripe_note` | `client/data_commit` |
 | `dcache-flush-fail` | `src/client/write.c` | `efs_dcache_flush_ino` | `client/write` |
 | `dcache-inode-gone` | `src/client/write.c` | `dcache_retire_gone` | `client/write` |
-| `write-admission-fail` | `src/client/efs_fuse/write.c` | `fuse_write_admission_error` (entry deadline/report/buffer refusal; no accepted bytes) | `client/efs_fuse.write` |
-| `write-pressure-exhausted` | `src/client/efs_fuse/write.c` | `fuse_write_admit` (deadline or no-deadline fallback; selections, contended stripes, completed cohorts, waits and final body charges; no accepted bytes) | `client/efs_fuse.write` |
 | `dcache-pressure` | `src/client/efs_fuse/write.c` | `fuse_write_admit` | `client/efs_fuse.write` |
 | `degraded-mark` | `src/client/inode_rpc.c` | `efs_client_rpc_degraded_mark` | `client/inode_rpc` |
 | `efs-client` | `src/client/inode_rpc.c` | `efs_client_session_fence` | `client/inode_rpc` |
@@ -79,7 +77,7 @@ Found: 114 diagnostic keys in 282 (key, function) rows, 30 error codes; 387 `fpr
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `main` | `mgmt/efs_mgmt` |
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `mgmt_identify` | `mgmt/efs_mgmt` |
 | `flush-meta` | `src/client/efs_fuse/write.c` | `efs_fuse_flush_ino` | `client/efs_fuse.write` |
-| `flush-prepare-fail` | `src/client/efs_fuse/append.c` | `efs_append_flush_report_run` (append-lock refusal includes phase clocks, inherited/effective deadlines, stripe and exact first-attempt expiry flag) | `client/efs_fuse.append` |
+| `flush-prepare-fail` | `src/client/efs_fuse/append.c` | `efs_append_flush_report_run` | `client/efs_fuse.append` |
 | `force-discard` | `src/client/efs_fuse/release.c` | `efs_control_drain` | `client/efs_fuse.release` |
 | `force-discard` | `src/client/write.c` | `dcache_log_discard` | `client/write` |
 | `fsync-split` | `src/client/efs_fuse/write.c` | `efs_fuse_fsync_ino` | `client/efs_fuse.write` |
@@ -116,14 +114,14 @@ Found: 114 diagnostic keys in 282 (key, function) rows, 30 error codes; 387 `fpr
 | `opid-create-adopt` | `src/client/efs_fuse/open.c` | `efs_open_release_pending_run` | `client/efs_fuse.open` |
 | `opid-end` | `src/client/inode_rpc.c` | `opid_end` | `client/inode_rpc` |
 | `opid-lease` | `src/client/inode_rpc.c` | `lease_request_result` | `client/inode_rpc` |
-| `opid-mkdir` | `src/client/inode_rpc.c` | `efs_client_rpc_create` | `client/inode_rpc` |
+| `opid-mkdir` | `src/client/inode_rpc.c` | `rpc_create_target` | `client/inode_rpc` |
 | `opid-owner` | `src/client/inode_rpc.c` | `efs_client_append_begin` | `client/inode_rpc` |
 | `opid-owner` | `src/client/inode_rpc.c` | `efs_client_create_begin` | `client/inode_rpc` |
 | `opid-owner` | `src/client/inode_rpc.c` | `efs_client_lease_begin` | `client/inode_rpc` |
-| `opid-owner` | `src/client/inode_rpc.c` | `efs_client_rpc_create` | `client/inode_rpc` |
 | `opid-owner` | `src/client/inode_rpc.c` | `efs_client_rpc_link` | `client/inode_rpc` |
 | `opid-owner` | `src/client/inode_rpc.c` | `efs_client_rpc_rename_at` | `client/inode_rpc` |
 | `opid-owner` | `src/client/inode_rpc.c` | `efs_client_rpc_unlink` | `client/inode_rpc` |
+| `opid-owner` | `src/client/inode_rpc.c` | `rpc_create_target` | `client/inode_rpc` |
 | `opid-stats` | `src/client/inode_rpc.c` | `opid_take_locked` | `client/inode_rpc` |
 | `publish-contention` | `src/client/write.c` | `dcache_cycle_verdict` | `client/write` |
 | `publish-stalled` | `src/client/write.c` | `dcache_cycle_verdict` | `client/write` |
@@ -292,6 +290,7 @@ Found: 114 diagnostic keys in 282 (key, function) rows, 30 error codes; 387 `fpr
 | `report-landed` | `src/client/write.c` | `report_landed_note` | `client/write` |
 | `report-loop` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-no-progress` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
+| `report-phases` | `src/server/raft_host.c` | `server_raft_host_report` | `server/raft_host` |
 | `report-pressure` | `src/client/write.c` | `efs_client_report_admit` | `client/write` |
 | `report-receipt` | `src/server/raft_host.c` | `host_report_receipts_init` | `server/raft_host` |
 | `report-receipt` | `src/server/raft_host.c` | `server_raft_host_report_receipt` | `server/raft_host` |
@@ -304,8 +303,7 @@ Found: 114 diagnostic keys in 282 (key, function) rows, 30 error codes; 387 `fpr
 | `report-stale` | `src/client/write.c` | `stale_repull_replay` | `client/write` |
 | `report-stuck` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-sync-fail` | `src/client/write.c` | `report_dirty_ino_complete` | `client/write` |
-| `symlink-fail` | `src/client/efs_fuse/namespace.c` | `efs_fuse_symlink_at` | `client/efs_fuse.namespace` |
-| `rpc-create` | `src/client/inode_rpc.c` | `efs_client_rpc_create` | `client/inode_rpc` |
+| `rpc-create` | `src/client/inode_rpc.c` | `rpc_create_target` | `client/inode_rpc` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `server_segment_rebuild_pass` | `server/segment_rebuild` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `sr_audit_node` | `server/segment_rebuild` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `sr_one` | `server/segment_rebuild` |
@@ -324,10 +322,13 @@ Found: 114 diagnostic keys in 282 (key, function) rows, 30 error codes; 387 `fpr
 | `test-create-adopt-negative-request` | `src/client/inode_rpc.c` | `efs_client_lease_begin` | `client/inode_rpc` |
 | `test-create-adopt-reply-loss` | `src/client/inode_rpc.c` | `efs_client_lease_resume` | `client/inode_rpc` |
 | `test-create-retry` | `src/client/inode_rpc.c` | `rpc_fault_create_reply` | `client/inode_rpc` |
+| `test-xattr-reply-lost` | `src/client/inode_rpc.c` | `rpc_fault_xattr_reply` | `client/inode_rpc` |
 | `txn-fault` | `src/server/raft_host.c` | `host_apply` | `server/raft_host` |
 | `txn-stale-version` | `src/meta/txn.c` | `efs_txn_prepare_excl` | `meta/txn` |
 | `u1-held` | `src/client/write.c` | `u1_fault_hold` | `client/write` |
 | `u1-mounted` | `src/client/efs_fuse/main.c` | `efs_fuse_main_mt` | `client/efs_fuse.main` |
 | `u1-patch-refused` | `src/client/write.c` | `u1_fault_patch_refused` | `client/write` |
 | `u1-released` | `src/client/write.c` | `u1_fault_hold` | `client/write` |
+| `write-admission-fail` | `src/client/efs_fuse/write.c` | `fuse_write_admission_error` | `client/efs_fuse.write` |
+| `write-pressure-exhausted` | `src/client/efs_fuse/write.c` | `fuse_write_admit` | `client/efs_fuse.write` |
 | `write-queue` | `src/client/efs_fuse/writeback.c` | `efs_wb_enqueue_owned` | `client/efs_fuse.writeback` |
