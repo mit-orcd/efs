@@ -781,3 +781,75 @@ If only aggregate recv time is high, it still combines queue/wire/server work an
 is not a root cause. If no split is trustworthy, stop with the remaining gap,
 not another speculative optimization. No new fixture or observer was launched,
 no daemon changed, and no deadline widened for this proposal.
+
+
+### Observer preflight: missing run symbol, narrower candidate boundaries
+
+Coordinator's read-only preflight on efs1 reports bpftrace0.23.5, perf,
+kernel6.19.14-108.fc42.aarch64 and readable uprobe_events under sudo. Exact
+normal52c5c54a6 ELF contains the nine named public targets, but no
+put_fragments_parallel_run or clone. No attachment/case was run. This disproves
+availability of the required run-level boundary in the previous plan; it does
+not prove another function was inlined or that a guessed offset is safe.
+
+Coordinator also reports fullnormal08coverage215PASS/5FAIL/3SKIP and workload
+1845PASS/1FAIL of1846: one unlink/fsync EIO at append-lock, exact retry PASS,
+owned by the existing pressure investigation. That separate failure is not
+attributed to many-files or used as permission for a new campaign.
+
+Source-derived alternatives for one further read-only symbol/callsite inspection
+of the SAME running executable (no tracer or case yet):
+
+```
+nm -an --defined-only EXACT_ELF | rg 'put_fragments_parallel_(once|body|run)|report_retry_pause|efs_client_stripe_note'
+readelf -n EXACT_ELF
+```
+
+Record matching build ID/hash and inspect disassembly of the verified public
+PUT function and any matching local functions to establish actual out-of-line
+calls/return paths. A source function name alone does not establish that its
+symbol covers every optimized callsite. Do not attach to an arbitrary address,
+assume a clone's coverage, or treat no symbol as zero elapsed work.
+
+- `put_fragments_parallel_once` (write.c) is a real source boundary: one
+  attempt spans connection checkout, fragment sends, quorum replies and the
+  remaining-peer drain, under the inherited deadline. Its return includes
+  error/partial-attempt outcomes. `put_fragments_parallel_run` calls it up to128
+  times and also performs retry pauses, reprobes, quota handling and degraded
+  bookkeeping. An out-of-line once boundary can therefore provide trustworthy
+  ATTEMPT elapsed/count/rc, not whole logical PUT or pure device time. Sum of
+  sequential attempts per observed outer PUT may be reported only with explicit
+  pairing; retry/backoff outside attempts remains unattributed unless separately
+  measured. Never add concurrent fragment-member durations as wall time.
+- `efs_client_stripe_note` (data_commit.c) is a distinct post-attempt owner.
+  It can wait for commit_mu/sweep_mu and, when the table is full, execute
+  stripe_prove/COMMIT before retrying. This is a concrete reason that outer PUT
+  minus admission is not fragment-transfer time. Entry/return timing, if the
+  ELF callsite is verified, isolates this cost without assuming it is zero.
+- `put_fragments_parallel_body` would still include admission and stripe-note
+  work; its presence alone does not satisfy the missing fragment boundary.
+  `report_retry_pause` can separate explicit retry sleep only if its exact
+  out-of-line calls survive optimization and probes are scoped to an active
+  outer PUT on that same thread. It is not a substitute for attempt timing.
+- Admission-return to stripe-note-entry is rejected as an exact fragment-run
+  replacement: it can include re-placement/degraded bookkeeping and does not
+  cover error exits uniformly. Generic send/receive functions likewise need
+  connection/protocol correlation and omit caller polling/backoff; they are not
+  a drop-in bounded substitute under the current no-payload observer contract.
+
+If once AND stripe_note are verified out-of-line, revise the maximum10 target
+pairs to: create_at/create_resume/acquire_created (3), outer PUT/admit/once/
+stripe_note (4), report_dirty_ino/report_dirty_pub (2), release_ino (1).
+Defer report_resolve in this first capture to stay within the existing cap.
+This supplies an admission/fragment-attempt/bookkeeping split while explicitly
+leaving retry gaps and REPORT resolution unassigned. It is a narrower honest
+measurement than the unavailable complete fragment-run timing. Keep all prior
+PID, map, duration, output, memory, pairing, synthetic-validation and cleanup
+requirements. A trace with missing/ambiguous callsite coverage is incomplete.
+
+At this handoff, neither once nor stripe_note has been verified in the exact
+ELF by this child. No tracer implementation is prepared or claimed usable;
+capability gap remains pending that specific inspection. If once is absent or
+its coverage cannot be proven, keep the existing deep phase diagnostic and
+report the gap. Do not run another many case merely to collect the same coarse
+counters. No product edits, attachments, fixtures or deadline changes here.
