@@ -547,6 +547,7 @@ python3 tests/test_publication_writeback.py	30	1	fast suite, 30 s ceiling	test	c
 python3 tests/test_lane_bootstrap_export.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.lane	Actual cold bootstrap handler: no prerequisite data PUT or implicit geometry
 ./tests/test_wire	30	1	fast suite, 30 s ceiling	test	wire	Isolated pack/unpack + frame codec tests for src/wire
 ./tests/test_tcp_counts	30	1	fast suite, 30 s ceiling	test	common/tcp_counts	Real Linux sockets, actual production accounting helper
+./tests/test_tcp_recv_timeout	30	1	fast suite, 30 s ceiling	test	common/network	K115: a TCP receive honours the tighter of the socket receive timeout and the RPC deadline (about 3 s solo)
 ./tests/test_declaration_gate	30	1	fast suite, 30 s ceiling	test	common/protocol	W133 (K4): the client protocol declaration gate is fail-closed
 python3 tests/test_declaration_gate_handler.py	30	1	fast suite, 30 s ceiling	test	server/handler,client/node_cache,mgmt/efs_mgmt,server/peer_pool	W133 (K4): the handler runs every frame through the declaration gate before dispatch, and every program that
 python3 tests/test_rdma_fork_poller.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.main	K31: the mount session must start after the daemon fork, and an RDMA device must refuse use from a process
