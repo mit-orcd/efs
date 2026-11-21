@@ -39,12 +39,20 @@ Mutant: the cap `if (idle > 0 && idle < remaining)` replaced by `if (0)`. The te
 | `inode_rpc.c` default | FUSE request 30 s, `data_commit.c` sweep 60 s | 30 s (`EFS_IO_TIMEOUT_MS`) | an idle wait over 30 s now ends at 30 s on TCP, as it already did on RDMA. Only the 60 s sweep can exceed it |
 | `raft_host.c` `host_remote_cmd` (read-only proof, `io_ms`) | read budget | `io_ms` | bounded by the tighter, as RDMA |
 | `raft_host.c` peer sends (`HOST_SEND_IO_MS` 250 ms) | whatever the caller holds | 250 ms | the comment there already says every conn kind; TCP now follows |
+| `raft_host.c:1092` `host_sender` (250 ms) | none: its own thread; the only `efs_net_set_deadline_ms` sites in the file are `host_remote_cmd` (5122) and `host_formation_notify` (14240), neither on this thread | 250 ms | no deadline: unchanged (the 250 ms bound was already applied by the blocking receive) |
+| `raft_host.c:11388` `host_expiry_delete` via `host_rpc_submit` (1000 ms) | none: the expiry thread, sole caller (11432) | 1 s | unchanged |
+| `raft_host.c:14588` `host_member_add_forward` (5000 ms) | none: a server handler thread; `host_formation_notify` is a different function and does not call it | 5 s | unchanged |
+| `raft_host.c:14786` `host_notice_pump` (2000 ms) | none: the membership thread | 2 s | unchanged |
 | `cluster.c` heartbeat probe, `packer.c` `pk_probe` | `EFS_HEARTBEAT_MS`, 1 s | default 30 s | deadline tighter: unchanged |
 | `peer_pool.c`, `read_index_pair_remote.h`, `session_revoke.c`, `node_cache.c`, `read.c`, `ops.c`, `write.c`, `data_commit.c` | 5 s to 30 s | default 30 s | deadline tighter or equal: unchanged |
 | `efs_mgmt.c` verdict loop | `EFS_IO_TIMEOUT_MS` | set to the time left | equal: unchanged |
 | `efs_set_recv_timeout` with other values (mgmt, tests/live, `efs_fuse/main.c`) | none on those threads | any | no deadline: unchanged |
 
-No caller found that relied on a TCP receive outliving its own receive timeout. The one behaviour change with reach is the 60 s `data_commit.c` sweep, whose idle wait on TCP is now cut at 30 s, the same as RDMA. A silent member that long is already the case K114 and the connection checks treat as lost.
+Read, not run: the raft_host sites above hold no deadline, so `efs_recv_all` takes its unbounded path there.
+
+No caller found that relied on a TCP receive outliving its own receive timeout. The one behaviour change with reach is the 60 s `data_commit.c` sweep, whose idle wait on TCP is now cut at 30 s, the same as RDMA. **The one behaviour change:** a COMMIT silent for more than 30 s on TCP under the 60 s sweep (`data_commit.c:432`) is now cut at 30 s and retried once on a fresh connection (`commit_one`, `data_commit.c:316-320`, inside the same deadline). COMMIT is idempotent and a verifier or error reply is never retried, and RDMA already behaves this way.
+
+With no deadline a receive timeout still gives `EAGAIN`, not `ETIMEDOUT` (blocking `recv`; predates this branch, unchanged); the test now asserts it.
 
 ## Checks
 

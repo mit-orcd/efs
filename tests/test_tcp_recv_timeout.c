@@ -100,6 +100,7 @@ int main(void)
 
     /* Without a deadline the socket timeout is unchanged (blocking recv). */
     CHECK(run(300, 0, 1, none, &err, &ms) == -1);
+    CHECK(err == EAGAIN); /* blocking recv: EAGAIN, not ETIMEDOUT (as before K115) */
     CHECK(ms >= 250 && ms < 1500);
 
     puts("test_tcp_recv_timeout: OK");
