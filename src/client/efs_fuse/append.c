@@ -47,7 +47,8 @@ static int efs_ino_has_unpublished(efs_ino_t ino)
            efs_client_ino_has_unpublished_data(ino);
 }
 
-static int efs_append_flush_report_run(struct fuse_file_info *fi, efs_ino_t ino)
+static int efs_append_flush_report_run(struct fuse_file_info *fi, efs_ino_t ino,
+                                       uint64_t inherited, uint64_t started)
 {
     static int env_rpc_prof = -1; /* W143: read once, per-op path; any thread may be first */
     if (__atomic_load_n(&env_rpc_prof, __ATOMIC_ACQUIRE) < 0)
@@ -80,12 +81,24 @@ static int efs_append_flush_report_run(struct fuse_file_info *fi, efs_ino_t ino)
                 (unsigned long long)ino, rc);
         return rc;
     }
-    if(profile)t1=stats_now_ms();
+    t1=stats_now_ms();
     amu = append_mu(ino);
-    rc = wb_lock_budget(amu);
+    uint64_t lock_entry = stats_now_ms();
+    uint64_t effective = efs_client_rpc_deadline_ms();
+    int attempted = 0;
+    rc = wb_lock_budget_observed(amu, &attempted);
     if (rc != EFS_OK) {
-        fprintf(stderr, "flush-prepare-fail ino=%llu stage=append-lock rc=%d\n",
-                (unsigned long long)ino, rc);
+        uint64_t lock_return = stats_now_ms();
+        fprintf(stderr, "flush-prepare-fail ino=%llu stage=append-lock rc=%d "
+                "start_ms=%llu wb_return_ms=%llu lock_entry_ms=%llu "
+                "lock_return_ms=%llu inherited_deadline_ms=%llu "
+                "effective_deadline_ms=%llu stripe=%u deadline_before_attempt=%d\n",
+                (unsigned long long)ino, rc, (unsigned long long)started,
+                (unsigned long long)t1, (unsigned long long)lock_entry,
+                (unsigned long long)lock_return, (unsigned long long)inherited,
+                (unsigned long long)effective,
+                efs_ino_lock_slot(ino, APPEND_MU_N),
+                rc == EFS_ERR_BUSY && !attempted);
         return rc;
     }
     if(profile)t2=stats_now_ms();
@@ -111,11 +124,12 @@ static int efs_append_flush_report_run(struct fuse_file_info *fi, efs_ino_t ino)
 int efs_append_flush_report(struct fuse_file_info *fi, efs_ino_t ino)
 {
     uint64_t previous = efs_client_rpc_deadline_ms();
-    uint64_t deadline = stats_now_ms() + 30000;
+    uint64_t started = stats_now_ms();
+    uint64_t deadline = started + 30000;
     if (previous && previous < deadline)
         deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
-    int rc = efs_append_flush_report_run(fi, ino);
+    int rc = efs_append_flush_report_run(fi, ino, previous, started);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }
@@ -138,10 +152,19 @@ int fuse_pressure_flush(efs_ino_t ino)
         deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
     pthread_mutex_t *amu = append_mu(ino);
-    int rc = wb_lock_budget(amu);
-    if (rc == EFS_OK) {
-        rc = pressure_flush_locked(ino);
-        pthread_mutex_unlock(amu);
+    /* Reclaim may choose another inode. Never spend the write's entire
+     * budget waiting behind a close/append (or another pressure drainer).
+     * A skipped stripe owns no new bytes and is not a successful flush. */
+    int rc = EFS_ERR_BUSY;
+    if (!efs_client_rpc_past_deadline()) {
+        int locked = pthread_mutex_trylock(amu);
+        if (!locked) {
+            rc = efs_client_rpc_past_deadline() ? EFS_ERR_BUSY :
+                 pressure_flush_locked(ino);
+            pthread_mutex_unlock(amu);
+        } else {
+            rc = locked == EBUSY ? FUSE_PRESSURE_CONTENDED : EFS_ERR_IO;
+        }
     }
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
@@ -189,6 +212,8 @@ static void *fuse_pressure_main(void *unused)
             efs_buf_drain_enter();
             int rc = fuse_pressure_flush(ino);
             efs_buf_drain_leave();
+            if (rc == FUSE_PRESSURE_CONTENDED)
+                continue;
             if (rc != EFS_OK) {
                 /* No success acknowledgement or retirement on failure. The
                  * existing drain retains data and uncertain REPORT ownership;

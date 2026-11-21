@@ -553,6 +553,18 @@ int efs_kv_key_reap(uint32_t shard, efs_ino_t ino, uint8_t *out,
     return EFS_OK;
 }
 
+int efs_kv_key_symlink(uint32_t shard, efs_ino_t ino, uint64_t generation,
+                       uint8_t *out, uint32_t *len)
+{
+    if (!ino || !generation || efs_kv_inode_shard(ino) != shard)
+        return EFS_ERR_INVAL;
+    int rc = start(out, len, shard, EFS_KV_KIND_SYMLINK, 16, EFS_KV_KEY_MAX);
+    if (rc != EFS_OK) return rc;
+    be64(out + 3, ino);
+    be64(out + 11, generation);
+    return EFS_OK;
+}
+
 int efs_kv_key_xattr(uint32_t shard, efs_ino_t ino, uint8_t *out,
                      uint32_t *len)
 {

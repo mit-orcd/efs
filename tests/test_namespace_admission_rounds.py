@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1];s=csrc.module('raft_host')
-a=s.index('static int host_namespace_session_admit_covered(');b=s.index('\n}',s.index('static int host_namespace_session_admit(',a))+2
+a=s.index('static int host_namespace_session_prepare(') if 'static int host_namespace_session_prepare(' in s else s.index('static int host_namespace_session_admit_covered(');b=s.index('\n}',s.index('static int host_namespace_session_admit(',a))+2
 code=r'''
 #include "efs/session.h"
 #include "efs/opid.h"
@@ -45,7 +45,9 @@ static int host_namespace_session_command(struct efs_raft_host *h,uint8_t group,
 static int host_session_establish_admit_covered(struct efs_raft_host *h,const uint8_t *q,uint32_t n,uint8_t group,int *hint,uint8_t covered){(void)h;(void)q;(void)n;(void)group;(void)hint;(void)covered;est_checks++;return est_rc;}
 int efs_opid_req_valid(const struct efs_opid_req *q){return q!=NULL;}
 static int host_session_get_covered(struct efs_raft_host *h,const uint8_t *q,uint32_t n,uint8_t group,int *hint,uint64_t *out,uint8_t covered){if(!(covered&(1u<<group))){int rc=host_read_index(h,group,hint);if(rc)return rc;}return host_session_get(h,q,n,group,hint,out);}
-'''+s[a:b]+r'''
+'''+s[a:b]+('' if 'static int host_namespace_session_prepare(' in s else r'''
+static int host_namespace_session_prepare(struct efs_raft_host *h,uint32_t shard,const struct efs_opid_req *q,int *hint,uint8_t covered,int *deferred) {if(deferred)*deferred=0;return host_namespace_session_admit_covered(h,shard,q,hint,covered);}
+''')+r'''
 static void reset(void){local_floor=accept_rc=local_error=owner_rc=est_rc=command_rc=0;owner_value=7ull|((uint64_t)EFS_SESSION_ACTIVE<<32);creates=registers=establishes=owner_reads=est_checks=accepts=fences=combined=0;read_error=0;}
 int main(void){struct efs_raft_host h={0};struct efs_opid_req q={0};int hint=-1;q.id.seq=1;q.id.session_epoch=7;
  for(unsigned remote=0;remote<2;remote++){owner_hosted=!remote;
@@ -83,6 +85,21 @@ int main(void){struct efs_raft_host h={0};struct efs_opid_req q={0};int hint=-1;
  reset();est_rc=EFS_ERR_STALE;assert(host_namespace_session_admit(&h,2,&q,&hint)==EFS_ERR_STALE);assert(registers==1&&est_checks==1&&!establishes&&!accepts);
  assert(host_namespace_session_admit(&h,2,NULL,&hint)==EFS_ERR_UNREGISTERED); /* no identity */
  struct efs_opid_req none={0};assert(host_namespace_session_admit(&h,2,&none,&hint)==EFS_ERR_UNREGISTERED);
+ /* Co-commit keeps REGISTER ordering but defers only the participant entry.
+  * An unchanged-source control executes the old admission and fails these counts. */
+ owner_hosted=1;int deferred=-1;reset();
+ assert(!host_namespace_session_prepare(&h,1,&q,&hint,1,&deferred));
+ assert(deferred==1 && combined==0 && registers==0 && establishes==0 && owner_reads==1 && accepts==0);
+ reset();assert(!host_namespace_session_prepare(&h,2,&q,&hint,5,&deferred));
+ assert(deferred==1 && registers==1 && establishes==0 && est_checks==1 && accepts==0);
+ reset();owner_value|=1ull<<40;assert(!host_namespace_session_prepare(&h,2,&q,&hint,5,&deferred));
+ assert(deferred==1 && registers==0 && establishes==0 && est_checks==1);
+ reset();local_floor=1;assert(!host_namespace_session_prepare(&h,2,&q,&hint,5,&deferred));
+ assert(deferred==0 && accepts==1 && owner_reads==0 && registers==0 && establishes==0);
+ reset();est_rc=EFS_ERR_BUSY;assert(host_namespace_session_prepare(&h,2,&q,&hint,5,&deferred)==EFS_ERR_BUSY && !deferred && registers==1 && !establishes);
+ reset();command_rc=EFS_ERR_IO;assert(host_namespace_session_prepare(&h,2,&q,&hint,5,&deferred)==EFS_ERR_IO && !deferred && !est_checks);
+ reset();owner_value=7ull|((uint64_t)EFS_SESSION_FENCING<<32);
+ assert(host_namespace_session_prepare(&h,1,&q,&hint,1,&deferred)==EFS_ERR_BUSY && !deferred && !combined);
  puts("namespace admission: fresh local/remote authority, unknown owner and missing identity UNREGISTERED, ACTIVE/touched shortcuts, fenced/error rejection and final durable floor PASS");
 }
 '''

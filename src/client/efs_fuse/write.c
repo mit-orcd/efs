@@ -9,7 +9,7 @@
 /* Reserve worst-case chunk capacity before any append range is accepted.
  * Capacity pressure drains bounded PUT/REPORT cohorts, never future writes
  * through the full fsync path. Cycle the same inode when its publication
- * unit needs several cohorts, within the existing sixteen-round bound.
+ * unit needs several cohorts, with sixteen selections per paced pass.
  * Failure retains owned bytes and rejects this request before acceptance. */
 static int fuse_validate_write_extent(off_t offset, size_t size)
 {
@@ -21,6 +21,21 @@ static int fuse_validate_write_extent(off_t offset, size_t size)
     if (!efs_chunk_size_valid(cs))
         return -EIO;
     return efs_write_extent_valid((uint64_t)offset, size, cs) == EFS_OK ? 0 : -EFBIG;
+}
+
+/* Failure-only attribution; no payload/path data and no admission changes. */
+static int fuse_write_admission_error(const char *entry, const char *stage,
+                                     int rc, size_t size, off_t offset,
+                                     struct fuse_file_info *fi)
+{
+    fprintf(stderr, "write-admission-fail entry=%s stage=%s ino=%llu "
+            "size=%llu offset=%lld flags=%u rc=%d now_ms=%llu deadline_ms=%llu\n",
+            entry, stage, (unsigned long long)efs_file_ino(fi, 0),
+            (unsigned long long)size, (long long)offset,
+            fi ? (unsigned)fi->flags : 0, rc,
+            (unsigned long long)stats_now_ms(),
+            (unsigned long long)efs_client_rpc_deadline_ms());
+    return rc;
 }
 
 static int fuse_write_admit(size_t size)
@@ -76,47 +91,62 @@ static int fuse_write_admit(size_t size)
     }
     if (admission != EFS_ERR_BUSY)
         return -ENOMEM;
-    /* Finite drain work, no cache/append mutex held here.
-     * This is a pressure drain, not D27's whole-call recovery protocol. */
-    for (int i = 0; i < 16; i++) {
-        if (efs_client_rpc_past_deadline())
-            return -EAGAIN;
-        efs_ino_t ino = efs_dcache_pressure_ino(after);
-        int rc;
-        if (!ino && after) {
-            after = 0;
-            ino = efs_dcache_pressure_ino(0);
+    /* A contended stripe or in-flight REPORT can outlive one short pass.
+     * Revisit pressure after yielding, using the inherited write deadline;
+     * eight sleeps must not become a second, 800 ms admission deadline.
+     * Without a caller deadline retain the finite eight-wait fallback. */
+    unsigned waits = 0, selections = 0, contended = 0, drained = 0;
+    for (;;) {
+        /* Finite drain work per pass; no cache/append mutex held here.
+         * This is a pressure drain, not D27's whole-call recovery protocol. */
+        for (int i = 0; i < 16; i++) {
+            if (efs_client_rpc_past_deadline())
+                goto pressure_exhausted;
+            efs_ino_t ino = efs_dcache_pressure_ino(after);
+            int rc;
+            if (!ino && after) {
+                after = 0;
+                ino = efs_dcache_pressure_ino(0);
+            }
+            if (!ino)
+                break;
+            after = ino;
+            selections++;
+            efs_buf_drain_enter();
+            rc = fuse_pressure_flush(ino);
+            efs_buf_drain_leave();
+            if (rc == FUSE_PRESSURE_CONTENDED) {
+                contended++;
+                continue;
+            }
+            if (rc != EFS_OK)
+                return rc == EFS_ERR_QUOTA ? -ENOSPC :
+                       rc == EFS_ERR_NOMEM ? -ENOMEM :
+                       rc == EFS_ERR_BUSY ? -EAGAIN : -EIO;
+            drained++;
+            /* Releasing old work never authorizes a late acceptance. */
+            if (efs_client_rpc_past_deadline())
+                goto pressure_exhausted;
+            efs_rdcache_trim();
+            efs_dcache_trim_metadata();
+            admission = efs_buf_reserve_request(bytes,
+                                                chunks * EFS_DCACHE_ENTRY_BUDGET);
+            if (admission == 0)
+                return 0;
+            if (admission != EFS_ERR_BUSY)
+                return -ENOMEM;
         }
-        if (!ino)
-            break;
-        after = ino;
-        efs_buf_drain_enter();
-        rc = fuse_pressure_flush(ino);
-        efs_buf_drain_leave();
-        if (rc != EFS_OK)
-            return rc == EFS_ERR_QUOTA ? -ENOSPC :
-                   rc == EFS_ERR_NOMEM ? -ENOMEM :
-                   rc == EFS_ERR_BUSY ? -EAGAIN : -EIO;
-        efs_rdcache_trim();
-        efs_dcache_trim_metadata();
-        admission = efs_buf_reserve_request(bytes,
-                                            chunks * EFS_DCACHE_ENTRY_BUDGET);
-        if (admission == 0)
-            return 0;
-        if (admission != EFS_ERR_BUSY)
-            return -ENOMEM;
-    }
-    /* A concurrent reservation or REPORT may release capacity without a
-     * dirty inode left to drain. Wait briefly outside all cache locks. */
-    for (int i = 0; i < 8; ++i) {
         uint64_t deadline = efs_client_rpc_deadline_ms();
         uint64_t now = stats_now_ms();
-        if (deadline && now >= deadline)
-            return -EAGAIN;
+        if ((deadline && now >= deadline) || (!deadline && waits >= 8))
+            goto pressure_exhausted;
         unsigned wait_us = 100000;
         if (deadline && deadline - now < 100)
             wait_us = (unsigned)(deadline - now) * 1000;
         usleep(wait_us);
+        waits++;
+        if (efs_client_rpc_past_deadline())
+            goto pressure_exhausted;
         efs_rdcache_trim();
         efs_dcache_trim_metadata();
         admission = efs_buf_reserve_request(bytes,
@@ -126,6 +156,17 @@ static int fuse_write_admit(size_t size)
         if (admission != EFS_ERR_BUSY)
             return -ENOMEM;
     }
+pressure_exhausted:
+    /* Failure-only attribution: a completed cohort is not proof that
+     * capacity was freed, and a skipped stripe is not a storage failure. */
+    efs_buf_budget_stats(&live, &reserved, &backing, &limit);
+    fprintf(stderr, "write-pressure-exhausted selections=%u contended=%u "
+            "cohorts=%u waits=%u last_ino=%llu live=%llu reserved=%llu "
+            "now_ms=%llu deadline_ms=%llu\n", selections, contended,
+            drained, waits, (unsigned long long)after,
+            (unsigned long long)live, (unsigned long long)reserved,
+            (unsigned long long)stats_now_ms(),
+            (unsigned long long)efs_client_rpc_deadline_ms());
     return -EAGAIN;
 }
 
@@ -288,11 +329,13 @@ static int efs_fuse_write_run(const char *path, const char *buf, size_t size,
     uint64_t cs = fuse_chunk_size();
     int admission = efs_client_report_admit(2 * (size / cs + 2) + 1);
     if (admission != EFS_OK)
-        return fuse_stat_errno(admission);
+        return fuse_write_admission_error("write", "report",
+                fuse_stat_errno(admission), size, offset, fi);
     int rc = fuse_write_admit(size);
     if (rc) {
         efs_client_report_unreserve();
-        return rc;
+        return fuse_write_admission_error("write", "buffer",
+                rc, size, offset, fi);
     }
     rc = efs_fuse_write_admitted(path, buf, size, offset, fi);
     efs_buf_unreserve();
@@ -326,7 +369,8 @@ int efs_fuse_write(const char *path, const char *buf, size_t size,
     if (previous && previous < deadline)
         deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
-    int rc = efs_client_rpc_past_deadline() ? -EAGAIN : efs_fuse_write_run(path, buf, size, offset, fi);
+    int rc = efs_client_rpc_past_deadline() ?
+        fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi) : efs_fuse_write_run(path, buf, size, offset, fi);
     rc = efs_fuse_sync_write_result(rc, fi);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
@@ -575,11 +619,13 @@ static int efs_fuse_write_buf_run(const char *path, struct fuse_bufvec *buf,
     uint64_t cs = fuse_chunk_size();
     int admission = efs_client_report_admit(2 * (size / cs + 2) + 1);
     if (admission != EFS_OK)
-        return fuse_stat_errno(admission);
+        return fuse_write_admission_error("write_buf", "report",
+                fuse_stat_errno(admission), size, offset, fi);
     int rc = fuse_write_admit(size);
     if (rc) {
         efs_client_report_unreserve();
-        return rc;
+        return fuse_write_admission_error("write_buf", "buffer",
+                rc, size, offset, fi);
     }
     rc = efs_fuse_write_buf_admitted(path, buf, offset, fi);
     efs_buf_unreserve();
@@ -595,7 +641,8 @@ int efs_fuse_write_buf(const char *path, struct fuse_bufvec *buf,
     if (previous && previous < deadline)
         deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
-    int rc = efs_client_rpc_past_deadline() ? -EAGAIN : efs_fuse_write_buf_run(path, buf, offset, fi);
+    int rc = efs_client_rpc_past_deadline() ?
+        fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi) : efs_fuse_write_buf_run(path, buf, offset, fi);
     rc = efs_fuse_sync_write_result(rc, fi);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;

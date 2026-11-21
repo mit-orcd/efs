@@ -21,7 +21,7 @@ static unsigned reply_status;
 static struct efs_opid_reply receipt;
 static int host_read_index(struct efs_raft_host*h,uint8_t g,int*hint){(void)h;(void)hint;assert(g==0 || g==2);reads++;return read_rc;}
 static int host_opid_replay(struct efs_raft_host*h,uint32_t sh,const struct efs_opid_req*q,struct efs_opid_reply*r){(void)h;assert(sh==1 || sh==2);assert(q->id.seq==9);replays++;*r=receipt;return hit;}
-static void host_opid_reply_ino(struct efs_raft_host*h,efs_ino_t parent,const char*name,const struct efs_opid_reply*r,struct efs_msg_inode_reply*out){(void)h;assert(parent==4097 && !strcmp(name,"f"));out->inode.ino=r->ino;out->status=reply_status;}
+static void host_opid_reply_ino(struct efs_raft_host*h,efs_ino_t parent,const char*name,const struct efs_opid_reply*r,uint8_t covered,struct efs_msg_inode_reply*out){(void)h;assert(covered&(1u<<efs_raft_shard_group(1)));assert(parent==4097 && !strcmp(name,"f"));out->inode.ino=r->ino;out->status=reply_status;}
 int efs_meta_apply_get_inode(struct efs_kv*kv,efs_ino_t ino,struct efs_meta_row*row){(void)kv;assert(ino==8193);fetches++;row->generation=7;return fetch_rc;}
 ''' + s[a:b] + r'''
 int main(void){struct efs_raft_host h={0};int hint=-1;uint8_t covered=0;
@@ -56,7 +56,7 @@ a=s.index('void server_raft_host_create_retained(');b=s.index('\n}',a);body=s[a:
 assert body.index('covered=submitted.status==EFS_INODE_RPC_OK?settled:0;')>body.index('host_create(')
 assert body.count('host_retained_create_proof(h,request,out,&hint,&covered)')==2
 assert 'request->shard,1,covered,&out->rpc,&settled)' in body
-assert 'owner,q,0,0,0,out,NULL)' in s
+assert 'owner,q,0,0,0,out,NULL,0,' in s
 a=s.index('static void host_create_ex(');b=s.index('\nstatic void host_create(',a);mutation=s[a:b]
 assert mutation.index('if(settled)*settled=0;')<mutation.index('host_fwd_create(')
 assert mutation.index('if(rc==EFS_OK && settled)*settled=(uint8_t)(1u<<dg);')>mutation.index('rc = host_wait_verdict(h, dg, idx, term, &hint);')

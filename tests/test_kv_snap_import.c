@@ -11,6 +11,7 @@
 #include "efs/kv_key.h"
 #include "efs/kv_lsm.h"
 #include "efs/kv_snap.h"
+#include "efs/meta_apply.h"
 #include "efs/raft.h"
 #include "test_tmpdir.h"
 
@@ -641,6 +642,78 @@ static void test_refused_shapes(void)
     refuse_case(ok, 3, ok, 3, -1, 2, 0, "local key outside the group");
 }
 
+/* Validate every target before mutation, even if the streaming diff would
+ * omit an unchanged malformed row. Both import entry points share the gate. */
+static void test_symlink_rows(void)
+{
+    char dir[EFS_TEST_PATH], inp[EFS_TEST_PATH+16], locp[EFS_TEST_PATH+16];
+    efs_test_path(dir,sizeof(dir),"efs-snaplink-XXXXXX");
+    CHECK(efs_test_mkdtemp(dir)!=NULL,"symlink snapshot directory");
+    snprintf(inp,sizeof(inp),"%s/in.kvx",dir);
+    snprintf(locp,sizeof(locp),"%s/local.kvx",dir);
+    for(int shape=0;shape<9;shape++)for(int api=0;api<3;api++) {
+        uint8_t key[EFS_KV_KEY_MAX], value[EFS_META_SYMLINK_MAX+1], sentinel[64];
+        uint32_t kl=0,vl=3,sl=0,len=0,n;uint8_t *data=NULL,got[8];
+        efs_ino_t ino=EFS_ROOT_INO;
+        uint32_t shard=efs_kv_inode_shard(ino);
+        uint8_t group=efs_raft_shard_group(shard);
+        CHECK(efs_kv_key_symlink(shard,ino,1,key,&kl)==EFS_OK,"snapshot target key");
+        memset(value,'x',sizeof(value));
+        switch(shape) {
+        case 1: kl--;break;
+        case 2: key[kl++]=1;break;
+        case 3: memset(key+3,0,8);break;
+        case 4: memset(key+11,0,8);break;
+        case 5: key[1]^=2;break; /* wrong shard, same Raft group */
+        case 6: vl=0;break;
+        case 7: vl=sizeof(value);break;
+        case 8: value[1]=0;break;
+        }
+        char store[EFS_TEST_PATH];
+        if(!shape) {efs_test_path(store,sizeof(store),"efs-snaplink-gate-XXXXXX");CHECK(efs_test_mkdtemp(store)!=NULL,"gate store");}
+        struct efs_kv *source=efs_kv_mem_create(),*kv=shape?efs_kv_mem_create():efs_kv_lsm_open(store,NULL);
+        CHECK(kv!=NULL,"snapshot destination");
+
+        CHECK(efs_kv_put(source,key,kl,value,vl)==EFS_OK,"raw snapshot row");
+        CHECK(efs_kv_group_export(source,group,16384,&data,&len)==EFS_OK,"export raw image");
+        CHECK(efs_kv_key_inode(shard,77,sentinel,&sl)==EFS_OK,"sentinel key");
+        CHECK(efs_kv_put(kv,sentinel,sl,"keep",4)==EFS_OK,"existing data");
+        int rc;
+        if(!api)rc=efs_kv_group_import(kv,group,data,len);
+        else {
+            FILE *f=fopen(inp,"wb");CHECK(f!=NULL,"incoming file");
+            fwrite(data,1,len,f);fclose(f);
+            f=fopen(locp,"wb");CHECK(f!=NULL,"local file");
+            if(api==2)fwrite(data,1,len,f);else put_le32(f,0);
+            fclose(f);
+            struct efs_kv_import *im=NULL;
+            rc=efs_kv_import_open(kv,group,inp,locp,&im);
+            if(shape)CHECK(!im,"malformed image yields no importer");
+            else if(rc==EFS_OK) {
+                int done=0;
+                while(!done && rc==EFS_OK)rc=efs_kv_import_step(im,&done);
+            }
+            efs_kv_import_close(im);
+        }
+        CHECK(rc==(shape?EFS_ERR_PROTO:EFS_OK),"target shape validated");
+        if(shape) {
+            n=sizeof(got);CHECK(efs_kv_get(kv,sentinel,sl,got,&n)==EFS_OK && n==4 && !memcmp(got,"keep",4),"refusal before existing data changes");
+            n=sizeof(got);CHECK(efs_kv_get(kv,key,kl,got,&n)==EFS_ERR_NOT_FOUND,"refused target not written");
+        }
+        free(data);efs_kv_mem_free(source);
+        if(shape)efs_kv_mem_free(kv);
+        else {
+            char manifest[EFS_TEST_PATH+16],line[128];unsigned long long seq;unsigned req=0;
+            snprintf(manifest,sizeof(manifest),"%s/MANIFEST",store);
+            FILE *f=fopen(manifest,"r");CHECK(f!=NULL,"import manifest");
+            if(f) {CHECK(fgets(line,sizeof(line),f)!=NULL && sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==EFS_KV_READER_SYMLINK,"import durable reader gate");fclose(f);}
+            efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(store,NULL);CHECK(kv!=NULL,"gated import reopens");
+            if(kv)efs_kv_lsm_close(kv);
+        }
+
+    }
+}
+
 int main(void)
 {
     test_bounded();
@@ -649,6 +722,7 @@ int main(void)
     test_refused();
     test_shapes();
     test_refused_shapes();
+    test_symlink_rows();
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

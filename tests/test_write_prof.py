@@ -16,6 +16,15 @@ static void *adder(void *arg) {
     return NULL;
 }
 int main(void) {
+    uint64_t expected[] = {1, 100, 1000, 10000, 20000, 30000};
+    unsigned emitted = 0;
+    for (uint64_t n = 0; n <= 30001; n++) {
+        if (!efs_wprof_should_emit(n)) continue;
+        assert(emitted < sizeof(expected) / sizeof(expected[0]));
+        assert(n == expected[emitted++]);
+    }
+    assert(emitted == sizeof(expected) / sizeof(expected[0]));
+    assert(!efs_wprof_should_emit(UINT64_MAX));
     assert(efs_wprof_bucket(0) == 0 && efs_wprof_bucket(1) == 1);
     assert(efs_wprof_bucket(2) == 2 && efs_wprof_bucket(3) == 2 && efs_wprof_bucket(4) == 3);
     assert(efs_wprof_bucket(UINT64_MAX) == WPROF_BUCKETS - 1);
@@ -57,3 +66,5 @@ for name in ['WP_HOLD', 'WP_MU', 'WP_APPEND', 'WP_SPIN', 'WP_PERSIST', 'WP_MU_AF
              'WP_PROPOSE', 'WP_APPLY', 'WP_COVER', 'WP_REPORT_MU']:
     assert 'wprof_add(' + name + ',' in src.replace(' ', ''), name
 assert 'wprof_add(WP_COMMIT_APPLY' in src and 'wprof_add(WP_WAKE' in src and 'wprof_add(WP_VERDICT' in src
+
+assert "efs_wprof_should_emit(t)" in src

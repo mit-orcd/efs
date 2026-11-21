@@ -11,11 +11,11 @@ import time,re
 _original_mkdir=os.mkdir
 _original_stat=os.stat
 _original_readlink=os.readlink
-def _send_step(op,event,depth,elapsed=0):
+def _send_step(op,event,depth,elapsed=0,test_name='dir_deep_nesting'):
  try:
   with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as emitter:
    emitter.setblocking(False)  # A full observer queue must not stall the case.
-   emitter.sendto(('deepstep op=%s event=%s depth=%d pid=%d mono_ns=%d elapsed_ns=%d\n'%(op,event,depth,os.getpid(),time.monotonic_ns(),elapsed)).encode(),address)
+   emitter.sendto(('deepstep op=%s event=%s depth=%d pid=%d mono_ns=%d elapsed_ns=%d test=%s\n'%(op,event,depth,os.getpid(),time.monotonic_ns(),elapsed,test_name)).encode(),address)
  except OSError:pass
 def _diagnostic_path(path,kwargs):
  # Resolve descriptor-relative cleanup names using local procfs only. Never
@@ -35,14 +35,18 @@ def _observe(original,op):
  def wrapped(path,*args,**kwargs):
   if not address:return original(path,*args,**kwargs)
   text_path=_diagnostic_path(path,kwargs)
-  if not text_path or '/dir_deep_nesting/' not in text_path:return original(path,*args,**kwargs)
-  depth=sum(bool(re.fullmatch('d[0-9]{2}',part)) for part in text_path.split('/'))
+  if not text_path:return original(path,*args,**kwargs)
+  match=re.search(r'/(dir_deep_nesting(?:_beyond_64)?)/',text_path)
+  if not match:return original(path,*args,**kwargs)
+  test_name=match.group(1)
+  pattern='d' if test_name.endswith('_beyond_64') else 'd[0-9]{2}'
+  depth=sum(bool(re.fullmatch(pattern,part)) for part in text_path[match.end():].split('/'))
   if not depth:return original(path,*args,**kwargs)
-  started=time.monotonic_ns();_send_step(op,'enter',depth)
+  started=time.monotonic_ns();_send_step(op,'enter',depth,0,test_name)
   try:result=original(path,*args,**kwargs)
   except BaseException:
-   _send_step(op,'error',depth,time.monotonic_ns()-started);raise
-  _send_step(op,'exit',depth,time.monotonic_ns()-started);return result
+   _send_step(op,'error',depth,time.monotonic_ns()-started,test_name);raise
+  _send_step(op,'exit',depth,time.monotonic_ns()-started,test_name);return result
  return wrapped
 def _install(name,op):
  original=getattr(os,name);wrapped=_observe(original,op)

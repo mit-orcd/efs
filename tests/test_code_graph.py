@@ -176,6 +176,11 @@ class GraphChecks(unittest.TestCase):
     # Task V7: one paraphrase per route, kept here and not in routes.json, so the
     # behaviour test does not pass by string identity alone.
     PARAPHRASES = {
+        "PUT attribution lifecycle rejects provenance": "why does the PUT diagnostic round reject its running ELF identity",
+        "PUT phase snapshot is incomplete": "why did bounded PUT timing lose a producer row",
+        "ticket STATUS repeats ReadIndex for the same group": "does a PUT ticket status need two same-group quorum reads",
+        "first PUT repeats FileID lookup after open": "why does PUT fetch a generation already confirmed by OPEN",
+        "dir_many_files timeout": "creating many files times out during regular CREATE",
         "after a fragment PUT lands who owns retrying its REPORT until metadata publication acknowledges it": "who retains a landed upload when its metadata report fails",
         "can shutdown free a read request": "does stopping the host wait for an outstanding read proof",
         "For a metadata command that stages changes and then aborts, what can other threads observe before and after the abort?": "can another reader see metadata changes from an aborted apply",

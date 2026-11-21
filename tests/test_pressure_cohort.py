@@ -17,18 +17,20 @@ def fn(s,name):
  return s[m.start():s.index('\n}',m.end())+2]
 code=r'''
 #include <stdint.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <pthread.h>
 #include <assert.h>
 #include <stdio.h>
 #define EFS_OK 0
+#define FUSE_PRESSURE_CONTENDED 1
 #define EFS_ERR_BUSY -13
 #define EFS_ERR_IO -1
 #define EFS_ERR_AGAIN -18
 #define EFS_WRITE_PIPELINE 32
 typedef uint64_t efs_ino_t;typedef unsigned efs_node_id_t;
 struct efs_chunk_entry {int unused;};struct flush_pipe {int rc;};
-static int stolen,drained,reports,fail_at,lock_rc,waits,whole_flushes,held,foreground,whole_fail;static uint64_t deadline;
+static int stolen,drained,reports,fail_at,waits,whole_flushes,held,foreground,whole_fail;static uint64_t deadline;
 static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static int efs_client_rpc_past_deadline(void){return deadline==1;}
@@ -57,15 +59,15 @@ static int flush_pipe_add(struct flush_pipe*p,efs_ino_t ino,uint32_t ci,uint8_t*
 (void)p;(void)ino;(void)ci;(void)l;(void)bg;(void)seq;(void)off;(void)len;(void)obs;free(b);return 0;}
 static int flush_pipe_drain(struct flush_pipe*p){drained++;return p->rc;}
 static pthread_mutex_t *append_mu(efs_ino_t ino){assert(ino==42);return &mu;}
-static int wb_lock_budget(pthread_mutex_t*m){if(lock_rc)return lock_rc;pthread_mutex_lock(m);return 0;}
+
 '''+fn(w,'report_dirty_ino_complete')+fn(w,'efs_client_report_dirty_ino')+fn(w,'efs_client_report_pressure_ino')+fn(w,'dcache_flush_ino_pass')+fn(w,'efs_dcache_flush_pressure_ino')+fn(f,'pressure_flush_locked')+fn(f,'fuse_pressure_flush')+r'''
-static void reset(void){stolen=drained=reports=fail_at=lock_rc=waits=whole_flushes=foreground=0;held=1;whole_fail=1;deadline=200;}
+static void reset(void){stolen=drained=reports=fail_at=waits=whole_flushes=foreground=0;held=1;whole_fail=1;deadline=200;}
 int main(void){
 reset();assert(!fuse_pressure_flush(42));assert(stolen==32&&drained==1&&reports==1&&deadline==200&&held&&!waits&&!whole_flushes);
 reset();assert(!dcache_flush_ino_pass(42,0)&&stolen==100&&drained==1);
 reset();fail_at=7;assert(fuse_pressure_flush(42)==EFS_ERR_IO&&stolen==7&&drained==1&&!reports&&deadline==200);
 assert(!pthread_mutex_trylock(&mu));pthread_mutex_unlock(&mu);
-reset();lock_rc=EFS_ERR_BUSY;assert(fuse_pressure_flush(42)==EFS_ERR_BUSY&&!stolen&&!reports&&deadline==200);
+reset();pthread_mutex_lock(&mu);assert(fuse_pressure_flush(42)==FUSE_PRESSURE_CONTENDED&&!stolen&&!reports&&deadline==200);pthread_mutex_unlock(&mu);
 reset();deadline=1;assert(fuse_pressure_flush(42)==EFS_ERR_BUSY&&!stolen&&!reports&&deadline==1);
 /* A real fsync still waits and flushes held units before success. */
 reset();foreground=1;whole_fail=0;assert(efs_client_report_dirty_ino(42,1)==EFS_OK);

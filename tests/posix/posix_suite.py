@@ -956,12 +956,21 @@ def dir_deep_nesting(d):
 @budget(75)
 def dir_many_files(d):
     n = 300
+    _deep_phase("create-write-close", test_name="dir_many_files")
     for i in range(n):
         wr(os.path.join(d, "f%04d" % i), b"x")
+        if (i + 1) % 25 == 0:
+            _deep_phase("created-%03d" % (i + 1), test_name="dir_many_files")
+    _deep_phase("list-created", test_name="dir_many_files")
     eq(len(os.listdir(d)), n, "many files listed")
+    _deep_phase("unlink", test_name="dir_many_files")
     for i in range(n):
         os.unlink(os.path.join(d, "f%04d" % i))
+        if (i + 1) % 25 == 0:
+            _deep_phase("unlinked-%03d" % (i + 1), test_name="dir_many_files")
+    _deep_phase("list-empty", test_name="dir_many_files")
     eq(len(os.listdir(d)), 0, "many files removed")
+    _deep_phase("case-complete", test_name="dir_many_files")
 
 
 # ==========================================================================

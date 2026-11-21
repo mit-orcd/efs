@@ -148,10 +148,13 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
             up = (fuse_ino_t)prow.parent;
         return lookup_fill(up, e, NULL);
     }
-    /* Parent search permission must not come from the staging cache. */
-    rc = efs_client_stat_refresh((efs_ino_t)parent, &prow);
-    if (rc != EFS_OK)
-        return fuse_stat_errno(rc);
+    /* LOOKUP returns its freshly fenced parent permission row, including
+     * negative child answers. Authorize before interpreting or adopting the
+     * child; this is request-local evidence, never a staging/TTL shortcut. */
+    memset(&prow,0,sizeof(prow));
+    int lookup_rc=efs_client_rpc_lookup_parent(g_client.export_id,(efs_ino_t)parent,name,&row,&prow);
+    if(!prow.ino)return fuse_stat_errno(lookup_rc==EFS_OK?EFS_ERR_PROTO:lookup_rc);
+    if(prow.ino!=(efs_ino_t)parent)return fuse_stat_errno(EFS_ERR_PROTO);
     if (!efs_mode_is_dir(prow.mode))
         return -ENOTDIR;
     rc = check_dir_x(&prow);
@@ -161,7 +164,7 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
      * rename a directory while its inode still exists: GETATTR cannot
      * validate the cached parent/name binding. Resolve every ordinary name
      * through authoritative LOOKUP before adopting its row. */
-    rc = efs_client_rpc_lookup(g_client.export_id, (efs_ino_t)parent, name, &row);
+    rc = lookup_rc;
     if (!strcmp(name,".efs") && commands_enabled()) {
         if (rc==EFS_ERR_NOT_FOUND) return lookup_fill(virt_commands_ino(parent),e,NULL);
         if (rc==EFS_OK) {
@@ -175,6 +178,7 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
         return fuse_stat_errno(rc);
     /* Adopt the LOOKUP row (full resolved inode) instead of throwing it
      * away and re-statting locally — that hid peer size/nlink growth. */
+    efs_client_lookup_note(&row);
     efs_client_adopt_lookup(&row, &row);
     fill_entry_row((fuse_ino_t)row.ino, e, &row);
     return 0;

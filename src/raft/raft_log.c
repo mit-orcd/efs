@@ -145,7 +145,7 @@ static int write_all(int fd, const uint8_t *p, size_t n, uint64_t off)
 static int log_sync_locked(struct efs_raft_disk *d, int honor_hold)
 {
     EFS_METRIC_SCOPE(EM_RAFT_SYNC);
-    uint64_t want;
+    uint64_t want, target;
 
     if (d->sync_mode != EFS_RAFT_DISK_SYNC)
         return EFS_OK;
@@ -161,10 +161,17 @@ static int log_sync_locked(struct efs_raft_disk *d, int honor_hold)
         BO_COUNT(BO_SYNC_DURABLE_SKIP);
         return EFS_OK;
     }
+    target = d->base + d->bytes; /* this caller's logical prefix, across rotation */
     want = ++d->sync_want;
     for (;;) {
         if (d->io_failed)
             return EFS_ERR_IO;
+        /* A syscall already in flight may cover this caller's entire
+         * prefix even though its round was allocated before our request.
+         * Do not sync a later caller's tail merely because our round number
+         * is newer. That tail still needs its own coverage before ACK. */
+        if (d->base + d->synced_bytes >= target)
+            return EFS_OK;
         if (d->sync_done >= want)
             return EFS_OK;
         if (d->syncing) {

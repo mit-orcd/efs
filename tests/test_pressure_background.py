@@ -12,18 +12,21 @@ code=r'''
 #include <assert.h>
 #include <unistd.h>
 #define EFS_OK 0
+#define FUSE_PRESSURE_CONTENDED 1
 typedef uint64_t efs_ino_t;
 static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
+static int skip_first=1,skipped;
 static int pressure=1,calls,completed,release_call,result,owned=1,entered,active,peak;
 static int efs_buf_should_drain(void) {pthread_mutex_lock(&mu);int p=pressure;pthread_mutex_unlock(&mu);return p;}
-static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after) {return after<42?42:0;}
+static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after) {return after<42?42:skip_first&&after<43?43:0;}
 static void efs_buf_drain_enter(void) {entered++;}
 static void efs_buf_drain_leave(void) {entered--;}
 static void efs_rdcache_trim(void) {}
 static void efs_dcache_trim_metadata(void) {}
 static int fuse_pressure_flush(efs_ino_t ino) {
-assert(ino==42 && entered==1);pthread_mutex_lock(&mu);
+assert(entered==1);if(skip_first && ino==42){skipped++;return FUSE_PRESSURE_CONTENDED;}
+assert(ino==(skip_first?43:42));pthread_mutex_lock(&mu);
 calls++;active++;if(active>peak)peak=active;pthread_cond_broadcast(&cv);
 while(release_call<calls)pthread_cond_wait(&cv,&mu);
 int rc=result;if(!rc)owned=0;active--;completed++;pthread_cond_broadcast(&cv);
@@ -41,7 +44,7 @@ assert(fuse_pressure_kick());wait_calls(2);complete(2,0);
 /* Stop joins even if a coalesced wake is still pending. No detached thread or
  * queued identity can access freed client state. New kicks must be refused. */
 fuse_pressure_stop();assert(!fuse_pressure_kick());
-assert(!entered && !owned && completed==2 && peak==1);
+assert(!entered && !owned && completed==2 && peak==1 && skipped);
 puts("background pressure: bounded wakeup, no concurrent drains, failure retention/retry, shutdown join PASS");
 }
 '''

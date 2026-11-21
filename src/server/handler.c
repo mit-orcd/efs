@@ -1048,6 +1048,18 @@ void server_handle_conn(struct efs_conn *conn)
             efs_conn_send_msg(conn, EFS_MSG_SHRINK_QUOTA_REPLY, &reply, 1);
             break;
         }
+        case EFS_MSG_INODE_READLINK: {
+            struct efs_msg_inode_readlink_reply reply;
+            memset(&reply, 0, sizeof(reply));
+            reply.rpc.status = EFS_INODE_RPC_INVAL;
+            if (payload_len == sizeof(struct efs_msg_inode_getattr) &&
+                server_raft_host_active()) {
+                const struct efs_msg_inode_getattr *req = payload;
+                server_raft_host_readlink(req->ino, &reply);
+            }
+            efs_conn_send_msg(conn, EFS_MSG_INODE_READLINK_REPLY, &reply, sizeof(reply));
+            break;
+        }
         case EFS_MSG_CREATE_RETAINED: {
             struct efs_msg_create_retained_reply reply;
             memset(&reply,0,sizeof(reply));reply.rpc.status=EFS_INODE_RPC_INVAL;
@@ -1056,7 +1068,19 @@ void server_handle_conn(struct efs_conn *conn)
             efs_conn_send_msg(conn,EFS_MSG_CREATE_RETAINED_REPLY,&reply,sizeof(reply));
             break;
         }
-        case EFS_MSG_INODE_LOOKUP:
+        case EFS_MSG_INODE_LOOKUP: {
+            struct efs_msg_inode_lookup_reply r;
+            if (!server_raft_host_active())
+                break;
+            memset(&r,0,sizeof(r));r.rpc.status=EFS_INODE_RPC_INVAL;
+            if(payload_len==sizeof(struct efs_msg_inode_lookup)) {
+                const struct efs_msg_inode_lookup *req=payload;
+                if(req->parent && req->name[0] && memchr(req->name,0,sizeof(req->name)))
+                    server_raft_host_lookup(req->parent,req->name,&r);
+            }
+            efs_conn_send_msg(conn,EFS_MSG_INODE_LOOKUP_REPLY,&r,sizeof(r));
+            break;
+        }
         case EFS_MSG_INODE_CREATE:
         case EFS_MSG_INODE_GETATTR:
         case EFS_MSG_INODE_UNLINK:
@@ -1093,12 +1117,7 @@ void server_handle_conn(struct efs_conn *conn)
                     efs_conn_send_msg(conn, rtype, &r, sizeof(r));
                     break;
                 }
-                if (type == EFS_MSG_INODE_LOOKUP &&
-                    payload_len >= sizeof(struct efs_msg_inode_lookup)) {
-                    struct efs_msg_inode_lookup *req = payload;
-                    server_raft_host_lookup(req->parent, req->name, &r);
-                    rtype = EFS_MSG_INODE_LOOKUP_REPLY;
-                } else if (type == EFS_MSG_INODE_GETATTR &&
+                if (type == EFS_MSG_INODE_GETATTR &&
                            payload_len >= sizeof(struct efs_msg_inode_getattr)) {
                     struct efs_msg_inode_getattr *req = payload;
                     server_raft_host_getattr(req->ino, &r);
@@ -1113,7 +1132,7 @@ void server_handle_conn(struct efs_conn *conn)
                                             req->owner,
                                             dirop_opid(payload, payload_len,
                                                        sizeof(*req), &q),
-                                            &r);
+                                            req->target, req->target_len, &r);
                     rtype = EFS_MSG_INODE_CREATE_REPLY;
                 } else if (type == EFS_MSG_INODE_UNLINK &&
                            payload_len >= sizeof(struct efs_msg_inode_unlink)) {
@@ -1226,9 +1245,7 @@ void server_handle_conn(struct efs_conn *conn)
                     } else r.status=EFS_INODE_RPC_INVAL;
                 } else {
                     r.status = EFS_INODE_RPC_INVAL;
-                    rtype = (type == EFS_MSG_INODE_LOOKUP)
-                                ? EFS_MSG_INODE_LOOKUP_REPLY
-                                : (type == EFS_MSG_INODE_GETATTR)
+                    rtype = (type == EFS_MSG_INODE_GETATTR)
                                       ? EFS_MSG_INODE_GETATTR_REPLY
                                       : (type == EFS_MSG_INODE_UNLINK)
                                             ? EFS_MSG_INODE_UNLINK_REPLY

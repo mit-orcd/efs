@@ -1,11 +1,13 @@
 /* A KVLSM2 MANIFEST carries reader requirements. This build implements
- * only PACK_V2 (W125 packed rows): it refuses capability 1 (the archived
- * packing format), every other requirement and malformed headers rather
+ * PACK_V2 and atomic symlink targets: it refuses capability 1 (the archived
+ * packing format), unknown requirements and malformed headers rather
  * than misread them, keeps writing plain KVLSM1 until a requirement is
  * set, and keeps a set requirement across writes and reopen. */
 #include "efs/kv.h"
 #include "efs/kv_key.h"
 #include "efs/kv_lsm.h"
+#include "efs/txn.h"
+#include "efs/kv_snap.h"
 #include <assert.h>
 #include <ftw.h>
 #include <stdio.h>
@@ -45,7 +47,7 @@ int main(void)
     char padded[128];snprintf(padded,sizeof(padded),"KVLSM2 %llu 02\n",seq);
     char three[128];snprintf(three,sizeof(three),"KVLSM2 %llu 3\n",seq);
     const char *bad[]={required,padded,three,"KVLSM3 1 1\n","KVLSM2 1 0\n",
-        "KVLSM2 1 4294967298\n","KVLSM2 1 2 extra\n","KVLSM2 1 -1\n"};
+        "KVLSM2 1 4294967298\n","KVLSM2 1 2 extra\n","KVLSM2 1 -1\n","KVLSM2 1 8\n","KVLSM2 1 7\n"};
     for(unsigned i=0;i<sizeof(bad)/sizeof(bad[0]);i++) {
         replace_header(dir,bad[i]);assert(!efs_kv_lsm_open(dir,NULL));
     }
@@ -74,7 +76,70 @@ int main(void)
     assert(!efs_kv_get(kv,key,sizeof(key),got,&bytes) && got[0]==41);
     efs_kv_lsm_close(kv);
     header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2);
+    kv=efs_kv_lsm_open(dir,NULL);assert(kv);
+    assert(efs_kv_lsm_require_reader(kv,8)==EFS_ERR_INVAL);
+    assert(!efs_kv_lsm_require_reader(kv,EFS_KV_READER_SYMLINK));
+    header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==6);
+    efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(dir,NULL);assert(kv);
+    assert(!efs_kv_lsm_require_reader(kv,EFS_KV_READER_PACK_V2));
+    header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==6);
+    bytes=sizeof(got);assert(!efs_kv_get(kv,key,sizeof(key),got,&bytes) && got[0]==41);
+    efs_kv_lsm_close(kv);
     assert(!nftw(dir,cleanup,32,FTW_DEPTH|FTW_PHYS));
-    puts("KV reader gate: unsupported KVLSM2 and malformed MANIFESTs refused, plain store stays KVLSM1, PACK_V2 requirement durable PASS");
+    efs_test_path(dir,sizeof(dir),"efs-kv-link-gate-XXXXXX");assert(efs_test_mkdtemp(dir));
+    kv=efs_kv_lsm_open(dir,NULL);assert(kv);
+    assert(!efs_kv_lsm_require_reader(kv,EFS_KV_READER_SYMLINK));
+    header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==4);
+    efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(dir,NULL);assert(kv);efs_kv_lsm_close(kv);
+    assert(!nftw(dir,cleanup,32,FTW_DEPTH|FTW_PHYS));
+    for(int batch=0;batch<2;batch++) {
+        efs_test_path(dir,sizeof(dir),"efs-kv-intent-gate-XXXXXX");assert(efs_test_mkdtemp(dir));
+        kv=efs_kv_lsm_open(dir,NULL);assert(kv);
+        uint8_t tk[EFS_KV_KEY_MAX],ik[EFS_KV_KEY_MAX],buf[EFS_TXN_RECORD_MAX];
+        uint32_t tl=0,il=0,bn=sizeof(buf);
+        efs_ino_t ino=1;uint32_t sh=efs_kv_inode_shard(ino);
+        assert(!efs_kv_key_symlink(sh,ino,1,tk,&tl));
+        assert(!efs_kv_key_intent(tk,tl,ik,&il));
+        struct efs_txid t={.bytes={88}};struct efs_txn_parts parts={.n=1,.shard={sh}};
+        struct efs_txn_value_cas q={.key=tk,.klen=tl,.expected_len=EFS_TXN_ABSENT,.op=EFS_TXN_PUT,.new_value=(const uint8_t *)"a",.new_len=1};
+        q.new_value=(const uint8_t *)"";
+        int rc=batch?efs_txn_prepare_excl_batch(kv,&t,&parts,&q,1):efs_txn_prepare_excl(kv,&t,&parts,tk,tl,0,EFS_TXN_PUT,q.new_value,1);
+        assert(rc==EFS_ERR_INVAL);
+        assert(efs_kv_get(kv,ik,il,buf,&bn)==EFS_ERR_NOT_FOUND);
+        uint8_t target[EFS_TXN_VALUE_MAX];memset(target,'a',sizeof(target));
+        q.new_value=target;q.new_len=sizeof(target);
+        rc=batch?efs_txn_prepare_excl_batch(kv,&t,&parts,&q,1):efs_txn_prepare_excl(kv,&t,&parts,tk,tl,0,EFS_TXN_PUT,q.new_value,q.new_len);
+        assert(!rc);header(dir,line);
+        assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==EFS_KV_READER_SYMLINK);
+        efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(dir,NULL);assert(kv);
+        bn=sizeof(buf);assert(!efs_kv_get(kv,ik,il,buf,&bn));
+        uint8_t *image=NULL;uint32_t image_len=0;
+        assert(!efs_kv_group_export(kv,efs_raft_shard_group(sh),16384,&image,&image_len));
+        char dest[EFS_TEST_PATH],input[EFS_TEST_PATH+16],local[EFS_TEST_PATH+16];
+        efs_test_path(dest,sizeof(dest),"efs-kv-intent-import-XXXXXX");assert(efs_test_mkdtemp(dest));
+        struct efs_kv *copy=efs_kv_lsm_open(dest,NULL);assert(copy);
+        image[image_len-1]=0;
+        assert(efs_kv_group_import(copy,efs_raft_shard_group(sh),image,image_len)==EFS_ERR_PROTO);
+        image[image_len-1]='a';
+        if(!batch)assert(!efs_kv_group_import(copy,efs_raft_shard_group(sh),image,image_len));
+        else {
+            snprintf(input,sizeof(input),"%s/in.kvx",dest);snprintf(local,sizeof(local),"%s/lo.kvx",dest);
+            FILE *f=fopen(input,"wb");assert(f&&fwrite(image,1,image_len,f)==image_len);fclose(f);
+            uint32_t zero=0;f=fopen(local,"wb");assert(f&&fwrite(&zero,1,4,f)==4);fclose(f);
+            struct efs_kv_import *im=NULL;assert(!efs_kv_import_open(copy,efs_raft_shard_group(sh),input,local,&im));
+            int done=0;while(!done)assert(!efs_kv_import_step(im,&done));efs_kv_import_close(im);
+        }
+        free(image);header(dest,line);
+        assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==EFS_KV_READER_SYMLINK);
+        efs_kv_lsm_close(copy);copy=efs_kv_lsm_open(dest,NULL);assert(copy);
+        assert(!efs_txn_decide(copy,sh,&t,EFS_TXN_COMMIT));assert(!efs_txn_resolve(copy,&t,sh,EFS_TXN_COMMIT));
+        bn=sizeof(buf);assert(!efs_kv_get(copy,tk,tl,buf,&bn)&&bn==sizeof(target)&&!memcmp(buf,target,bn));
+        efs_kv_lsm_close(copy);assert(!nftw(dest,cleanup,32,FTW_DEPTH|FTW_PHYS));
+        assert(!efs_txn_decide(kv,sh,&t,EFS_TXN_COMMIT));
+        assert(!efs_txn_resolve(kv,&t,sh,EFS_TXN_COMMIT));
+        bn=sizeof(buf);assert(!efs_kv_get(kv,tk,tl,buf,&bn) && bn==sizeof(target) && !memcmp(buf,target,bn));
+        efs_kv_lsm_close(kv);assert(!nftw(dir,cleanup,32,FTW_DEPTH|FTW_PHYS));
+    }
+    puts("KV reader gate: unsupported KVLSM2 and malformed MANIFESTs refused, plain store stays KVLSM1, PACK_V2/SYMLINK requirements durable PASS");
     return 0;
 }

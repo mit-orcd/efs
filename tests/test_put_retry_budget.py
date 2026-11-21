@@ -10,6 +10,7 @@ def fn(name):
 code=r'''
 #include "efs/protocol.h"
 #include "efs/put_ticket.h"
+#include "put_phase.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -218,6 +219,6 @@ int main(void){
 assert 'rc = put_fragments_parallel_once(ticket, fragments, failed, acked, quota, seq, epoch, pos);' in s
 with tempfile.TemporaryDirectory(prefix='efs-put-retry-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
 print('PUT retry: admission inside the budget, one ticket per object across retries, inherited backoff, no expired sends/reprobes, terminal STALE/QUOTA/NET release the ticket, a full member is placed around or ENOSPC, a BUSY third member completed or the write failed, never degraded, a down-marked third member probed once (K34), an unreachable one resent once, then placed around where a spare exists (K35) PASS')

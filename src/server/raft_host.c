@@ -644,6 +644,8 @@ static uint64_t rd64be(const uint8_t *p)
  * file only while the dentry group's anchor counts none (no birth needed). */
 #define HOST_CREATE_F_FENCE 0x04
 #define HOST_CREATE_F_PARENT 0x08 /* generation + mtime_gen in log body */
+#define HOST_CREATE_F_SYMLINK 0x10 /* u32 target length + bytes before op-id */
+#define HOST_CREATE_F_MKDIR_ADMIT 0x20 /* first-touch session + single-group mkdir */
 #define HOST_OPID_TRAILER (EFS_OPID_UUID_LEN + 4u + 8u + 8u)
 
 static uint32_t pack_opid_trailer(uint8_t *p, const struct efs_opid_req *q)
@@ -710,7 +712,7 @@ static int raft_dbg_on(void)
 #define APPLY_LOG(...) do { if (raft_dbg_on()) efs_telemetry_log(0, __VA_ARGS__); } while (0)
 
 /* EFS_WRITE_PROF=1: write-path phase histograms (write_prof.h), one
- * "write-phase-prof" stderr line per 10,000 local-leader proposals.
+ * "write-phase-prof" line at proposals 1/100/1000, then every 10,000.
  * Monotonic microseconds; relaxed atomics; clock reads only when on. */
 static struct efs_wprof_hist g_wprof[WP_N];
 static uint64_t g_wprof_ticks;
@@ -743,7 +745,7 @@ static void wprof_tick(void)
     char line[2048];
     uint64_t t = __atomic_add_fetch(&g_wprof_ticks, 1, __ATOMIC_RELAXED);
 
-    if (t % 10000 != 0)
+    if (!efs_wprof_should_emit(t))
         return;
     if (efs_wprof_format(line, sizeof(line), g_wprof, wprof_now(),
                          __atomic_load_n(&g_wprof_arc_fallback,
@@ -1632,6 +1634,62 @@ static int apply_members_cmd(struct efs_raft_host *h, uint8_t group, const uint8
     return rc;
 }
 
+/* Strict co-commit frame: only a single-group directory CREATE, with no
+ * open owner, extra flags or trailing bytes. Decode before any admission
+ * effects at apply and before a forwarded command consults owner authority. */
+static int host_mkdir_admission_decode(const uint8_t *cmd,uint32_t clen,
+    uint8_t group,uint8_t admission[HOST_SESS_REG_LEN])
+{
+    if(clen<HOST_CREATE_NAME_OFF || cmd[0]!=EFS_MD_CMD_CREATE ||
+       cmd[1]!=(HOST_CREATE_F_OPID|HOST_CREATE_F_MKDIR_ADMIT))return EFS_ERR_PROTO;
+    uint32_t nl=cmd[30],tail=HOST_CREATE_NAME_OFF+nl+EFS_OPID_UUID_LEN+4;
+    if(!nl || clen!=tail+9+HOST_OPID_TRAILER ||
+       memchr(cmd+HOST_CREATE_NAME_OFF,0,nl) || !S_ISDIR(rd32be(cmd+10)))return EFS_ERR_PROTO;
+    for(uint32_t i=HOST_CREATE_NAME_OFF+nl;i<tail;i++)if(cmd[i])return EFS_ERR_PROTO;
+    efs_ino_t parent=rd64be(cmd+2),child=rd64be(cmd+tail);
+    uint8_t layout=cmd[tail+8];
+    if(!parent || !child || child==EFS_ROOT_INO || layout>EFS_META_LAYOUT_HASHED)return EFS_ERR_PROTO;
+    char name[EFS_MAX_NAME]={0};memcpy(name,cmd+HOST_CREATE_NAME_OFF,nl);
+    uint32_t shard=efs_kv_dentry_shard(parent,name,layout);
+    if(group!=efs_raft_shard_group(shard) ||
+       group!=efs_raft_shard_group(efs_kv_inode_shard(parent)) ||
+       group!=efs_raft_shard_group(efs_kv_inode_shard(child)))return EFS_ERR_PROTO;
+    struct efs_opid_req q;unpack_opid_trailer(cmd+tail+9,&q);
+    if(!efs_opid_req_valid(&q) || !q.id.session_epoch || q.ack>=q.id.seq)return EFS_ERR_PROTO;
+    memset(admission,0,HOST_SESS_REG_LEN);
+    admission[0]=EFS_MD_CMD_SESSION;admission[1]=EFS_MD_SESS_ESTABLISH;
+    memcpy(admission+2,q.id.client_uuid,EFS_OPID_UUID_LEN);
+    wr32be(admission+18,q.id.session_epoch);wr32be(admission+22,shard);
+    return EFS_OK;
+}
+
+/* Inside the entry's atomic KV apply scope. The foreign owner was checked
+ * before proposal and its REGISTER is durable; a fence racing that admission
+ * includes this participant and its ordered local rejection floor wins.
+ * Never consult remote authority during deterministic replicated apply. */
+static int host_mkdir_admission_apply(struct efs_raft_host *h,
+    const uint8_t admission[HOST_SESS_REG_LEN],uint8_t group)
+{
+    const uint8_t *uuid=admission+2;
+    uint32_t epoch=rd32be(admission+18),shard=rd32be(admission+22);
+    if(efs_raft_shard_group(efs_kv_session_shard(uuid))==group) {
+        struct efs_session_rec owner;
+        int rc=efs_session_get(h->kv,uuid,&owner);
+        if(rc==EFS_ERR_NOT_FOUND)return EFS_ERR_UNREGISTERED;
+        if(rc!=EFS_OK)return rc;
+        if(owner.epoch!=epoch)return EFS_ERR_FENCED;
+        if(owner.state==EFS_SESSION_FENCING)return EFS_ERR_BUSY;
+        if(owner.state!=EFS_SESSION_ACTIVE)return EFS_ERR_PROTO;
+        rc=efs_session_register_establish(h->kv,uuid,epoch,shard);
+        return rc==EFS_ERR_STALE?EFS_ERR_FENCED:rc;
+    }
+    int rc=efs_session_accept(h->kv,shard,uuid,epoch);
+    if(rc!=EFS_ERR_UNREGISTERED)return rc;
+    rc=efs_session_establish(h->kv,shard,uuid,epoch);
+    if(rc==EFS_ERR_STALE)return EFS_ERR_FENCED;
+    return rc==EFS_OK?efs_session_accept(h->kv,shard,uuid,epoch):rc;
+}
+
 /* Same encoding as sim pack_create / apply_create_cmd. S_IFDIR is mkdir
  * (same-group fast path). A replay of this command is the opid probe
  * inside the apply (recorded OK). EXIST from the name lookup is a
@@ -1651,8 +1709,13 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     if (clen < HOST_CREATE_NAME_OFF)
         return EFS_ERR_UNSUPPORTED;
     int pending=!!(cmd[1]&HOST_CREATE_F_PENDING);
-    if ((cmd[1]&~(HOST_CREATE_F_OPID|HOST_CREATE_F_PENDING|HOST_CREATE_F_FENCE|HOST_CREATE_F_PARENT)) ||
+    if ((cmd[1]&~(HOST_CREATE_F_OPID|HOST_CREATE_F_PENDING|HOST_CREATE_F_FENCE|HOST_CREATE_F_PARENT|HOST_CREATE_F_SYMLINK|HOST_CREATE_F_MKDIR_ADMIT)) ||
         (pending && !(cmd[1]&HOST_CREATE_F_OPID))) return EFS_ERR_UNSUPPORTED;
+    int symlink=!!(cmd[1]&HOST_CREATE_F_SYMLINK);
+    uint8_t admission[HOST_SESS_REG_LEN];
+    int mkdir_admit=!!(cmd[1]&HOST_CREATE_F_MKDIR_ADMIT);
+    if(mkdir_admit && host_mkdir_admission_decode(cmd,clen,group,admission)!=EFS_OK)
+        return EFS_ERR_PROTO;
     parent = rd64be(cmd + 2);
     mode = rd32be(cmd + 10);
     memset(&at, 0, sizeof(at));
@@ -1661,8 +1724,9 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     at.now = rd64be(cmd + 22);
     nl = cmd[30];
     if ((uint32_t)HOST_CREATE_NAME_OFF + nl + EFS_OPID_UUID_LEN + 4 > clen)
-        return pending || (cmd[1] & HOST_CREATE_F_PARENT) ? EFS_ERR_PROTO : EFS_OK;
+        return pending || symlink || (cmd[1] & HOST_CREATE_F_PARENT) ? EFS_ERR_PROTO : EFS_OK;
     if ((pending || (cmd[1] & HOST_CREATE_F_PARENT)) && !nl) return EFS_ERR_PROTO;
+    if (symlink && (!nl || memchr(cmd + HOST_CREATE_NAME_OFF, 0, nl))) return EFS_ERR_PROTO;
     memset(name, 0, sizeof(name));
     memcpy(name, cmd + HOST_CREATE_NAME_OFF, nl);
     {
@@ -1681,10 +1745,30 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
             unpack_opid_trailer(cmd + body, &q);
             qp = &q;
         }
+        const uint8_t *target = NULL;
+        uint32_t target_len = 0;
+        if (symlink) {
+            uint32_t prefix = tail + (captured ? 25u : 9u);
+            if (!qp || !efs_opid_req_valid(qp) || qp->ack >= qp->id.seq ||
+                pending || (cmd[1] & HOST_CREATE_F_FENCE) ||
+                mode != (S_IFLNK | 0777) || body < prefix + 4)
+                return EFS_ERR_PROTO;
+            const uint8_t *owner = cmd + HOST_CREATE_NAME_OFF + nl;
+            for (uint32_t i=0;i<EFS_OPID_UUID_LEN+4;i++)
+                if (owner[i]) return EFS_ERR_PROTO;
+            target_len = rd32be(cmd + prefix);
+            if (!target_len || target_len > EFS_META_SYMLINK_MAX ||
+                body - prefix - 4 != target_len)
+                return EFS_ERR_PROTO;
+            target = cmd + prefix + 4;
+            if (memchr(target, 0, target_len)) return EFS_ERR_PROTO;
+            body = prefix;
+        }
         if (body >= tail + 9) {
             want = rd64be(cmd + tail);
             lay = cmd[tail + 8];
         }
+        if (symlink && (!want || lay < 0 || lay > EFS_META_LAYOUT_HASHED)) return EFS_ERR_PROTO;
         if (captured) {
             if (body != tail + 25 || !want || S_ISDIR(mode) ||
                 lay != EFS_META_LAYOUT_HASHED)
@@ -1700,7 +1784,14 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
             return EFS_ERR_PROTO;
         if (pending && (!qp || !want || body!=tail+(captured ? 25u : 9u) || S_ISDIR(mode)))
             return EFS_ERR_PROTO;
-        if (S_ISDIR(mode)) {
+        if (symlink) {
+            rc = efs_meta_apply_create_symlink(h->kv, &at, parent, name,
+                target, target_len, qp, want, lay, captured ? &capture : NULL, &ino);
+        } else if (S_ISDIR(mode)) {
+            if(mkdir_admit) {
+                rc=host_mkdir_admission_apply(h,admission,group);
+                if(rc!=EFS_OK)return rc;
+            }
             if (qp || want)
                 rc = efs_meta_apply_mkdir_log_op(h->kv, &at, parent, mode, name,
                                                  want, lay, qp, &ino);
@@ -6065,7 +6156,8 @@ static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_typ
         server_peer_conn_release(host, port, pc);
         return 0;
     }
-    if (rtype != reply_type || rlen < outlen) {
+    if (rtype != reply_type || rlen < outlen ||
+        (reply_type == EFS_MSG_INODE_LOOKUP_REPLY && rlen != sizeof(struct efs_msg_inode_lookup_reply))) {
         free(reply);
         server_peer_conn_drop(host, port, pc);
         return -1;
@@ -6126,7 +6218,8 @@ static void host_fwd_create(struct efs_raft_host *h, efs_ino_t parent,
                             uint32_t gid, uint32_t flags, uint64_t owner,
                             const struct efs_opid_req *q,
                             struct efs_msg_inode_reply *out,
-                            const uint8_t *groups, int ng)
+                            const uint8_t *groups, int ng,
+                            const uint8_t *target, uint32_t target_len)
 {
     uint8_t buf[sizeof(struct efs_msg_inode_create) + EFS_OPID_WIRE_LEN];
     struct efs_msg_inode_create *req = (struct efs_msg_inode_create *)buf;
@@ -6140,22 +6233,56 @@ static void host_fwd_create(struct efs_raft_host *h, efs_ino_t parent,
     req->gid = gid;
     req->flags = flags;
     req->owner = owner;
+    if (target_len > EFS_META_SYMLINK_MAX || (target_len && !target)) {
+        memset(out,0,sizeof(*out));out->status=EFS_INODE_RPC_INVAL;return;
+    }
+    req->target_len=target_len;
+    if(target_len)memcpy(req->target,target,target_len);
     slen = host_fwd_opid(buf, sizeof(*req), q);
     host_inode_forward(h, EFS_MSG_INODE_CREATE, buf, slen,
                        EFS_MSG_INODE_CREATE_REPLY, out, groups, ng);
 }
 
 static void host_fwd_lookup(struct efs_raft_host *h, efs_ino_t parent,
-                            const char *name, struct efs_msg_inode_reply *out,
+                            const char *name, struct efs_msg_inode_lookup_reply *out,
                             const uint8_t *groups, int ng)
 {
     struct efs_msg_inode_lookup req;
-
+    struct efs_lookup_path_anc permission = out->parent;
+    int have_parent = out->parent_state == EFS_LOOKUP_PARENT_PRESENT;
     memset(&req, 0, sizeof(req));
     req.parent = parent;
     strncpy(req.name, name, EFS_MAX_NAME - 1);
-    host_inode_forward(h, EFS_MSG_INODE_LOOKUP, &req, sizeof(req),
-                       EFS_MSG_INODE_LOOKUP_REPLY, out, groups, ng);
+    memset(&out->rpc, 0, sizeof(out->rpc));
+    out->rpc.status = EFS_INODE_RPC_NOT_PRIMARY;
+    int skip = -1;
+    for (int tries = 0; tries < __atomic_load_n(&h->n, __ATOMIC_ACQUIRE); tries++) {
+        int rid = host_pick_peer(h, groups, ng, skip);
+        if (rid < 0)
+            return;
+        struct efs_msg_inode_lookup_reply forwarded;
+        memset(&forwarded, 0, sizeof(forwarded));
+        if (host_inode_rpc_peer(h, rid, EFS_MSG_INODE_LOOKUP, &req, sizeof(req),
+                               EFS_MSG_INODE_LOOKUP_REPLY, &forwarded, sizeof(forwarded)) != 0) {
+            skip = rid;
+            continue;
+        }
+        /* A failed remote child read cannot erase this request's earlier
+         * parent permission proof. Successful/negative answers must carry
+         * their own proof; never manufacture it from child success. */
+        if (have_parent && forwarded.parent_state == EFS_LOOKUP_PARENT_NONE &&
+            forwarded.rpc.status != EFS_INODE_RPC_OK &&
+            forwarded.rpc.status != EFS_INODE_RPC_NOT_FOUND) {
+            forwarded.parent = permission;
+            forwarded.parent_state = EFS_LOOKUP_PARENT_PRESENT;
+        }
+        *out = forwarded;
+        if (ng == 1 && out->rpc.primary_id > 0)
+            host_fwd_leader_note(groups[0], (int)out->rpc.primary_id - 1);
+        if (out->rpc.status != EFS_INODE_RPC_NOT_PRIMARY)
+            return;
+        skip = rid;
+    }
 }
 
 static void host_fwd_getattr(struct efs_raft_host *h, efs_ino_t ino,
@@ -6168,6 +6295,30 @@ static void host_fwd_getattr(struct efs_raft_host *h, efs_ino_t ino,
     req.ino = ino;
     host_inode_forward(h, EFS_MSG_INODE_GETATTR, &req, sizeof(req),
                        EFS_MSG_INODE_GETATTR_REPLY, out, groups, ng);
+}
+
+static void host_fwd_readlink(struct efs_raft_host *h, efs_ino_t ino,
+                              struct efs_msg_inode_readlink_reply *out,
+                              const uint8_t *groups, int ng)
+{
+    struct efs_msg_inode_getattr req = {0};
+    req.ino = ino;
+    int skip = -1;
+    memset(out, 0, sizeof(*out));
+    out->rpc.status = EFS_INODE_RPC_NOT_PRIMARY;
+    for (int tries = 0; tries < __atomic_load_n(&h->n, __ATOMIC_ACQUIRE); tries++) {
+        int rid = host_pick_peer(h, groups, ng, skip);
+        if (rid < 0) return;
+        if (host_inode_rpc_peer(h, rid, EFS_MSG_INODE_READLINK, &req, sizeof(req),
+                               EFS_MSG_INODE_READLINK_REPLY, out, sizeof(*out)) != 0) {
+            memset(out, 0, sizeof(*out));
+            out->rpc.status = EFS_INODE_RPC_NOT_PRIMARY;
+        }
+        if (ng == 1 && out->rpc.primary_id > 0)
+            host_fwd_leader_note(groups[0], (int)out->rpc.primary_id - 1);
+        if (out->rpc.status != EFS_INODE_RPC_NOT_PRIMARY) return;
+        skip = rid;
+    }
 }
 
 static void host_fwd_hold(struct efs_raft_host *h, efs_ino_t ino, uint32_t flags,
@@ -14999,6 +15150,18 @@ static int host_session_establish_admit(struct efs_raft_host *h,
     return host_session_establish_admit_covered(h,cmd,clen,group,hint,0);
 }
 
+/* Forwarded co-commit commands need the same fresh owner proof as ESTABLISH.
+ * Same-group authority is checked in log order by the atomic apply. */
+static int host_mkdir_admission_admit(struct efs_raft_host *h,
+    const uint8_t *cmd,uint32_t clen,uint8_t group,int *hint)
+{
+    uint8_t admission[HOST_SESS_REG_LEN];
+    int rc=host_mkdir_admission_decode(cmd,clen,group,admission);
+    if(rc!=EFS_OK)return rc;
+    if(efs_raft_shard_group(efs_kv_session_shard(admission+2))==group)return EFS_OK;
+    return host_session_establish_admit(h,admission,sizeof(admission),group,hint);
+}
+
 /* Global authority is consulted before proposal, never during replicated
  * apply. A completed epoch barrier is monotonic; local apply still requires
  * its durable rejection floor. No missing owner/floor is interpreted as OK. */
@@ -15843,12 +16006,18 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         /* A successful exact-index waiter already proves this command's
          * committed apply. Recheck the local floor and immutable ticket
          * below; another quorum round adds no proof to that submission.
-         * Pure STATUS and ambiguous/negative submissions still need their
-         * independent fresh participant read. Never reuse pre-submit owner
-         * authority as settlement, or infer success from a zero index. */
+         * Ambiguous/negative submissions still need their independent
+         * fresh participant read. Never reuse pre-submit owner authority
+         * as settlement, or infer success from a zero index. */
         int settled=cmd[0]!=EFS_MD_REQ_PUT_TICKET_STATUS && rc==EFS_OK && idx;
+        /* STATUS has performed no proposal since its fresh owner read.
+         * When owner and lane share this hosted group, that same request's
+         * ReadIndex covers the local floor and exact ticket too. A foreign
+         * owner or any ambiguous mutation still needs its own lane proof. */
+        int status_covered=cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS && rc==EFS_OK &&
+            group==efs_raft_shard_group(efs_kv_session_shard(ticket->id.client_uuid));
         if(rc==EFS_OK || rc==EFS_ERR_BUSY || rc==EFS_ERR_STALE) {
-            int proof=settled?EFS_OK:host_read_index(h,group,&hint);uint32_t state=0;
+            int proof=(settled || status_covered)?EFS_OK:host_read_index(h,group,&hint);uint32_t state=0;
             if(proof==EFS_OK)proof=efs_session_accept(h->kv,shard,ticket->id.client_uuid,ticket->id.session_epoch);
             if(proof==EFS_OK && cmd[0]==EFS_MD_CMD_PUT_TICKET_SETTLE) {
                 /* Reply: how many leading tickets are now retired. */
@@ -16103,6 +16272,10 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         rc=host_pack_sweep_next(h,group,cmd,clen,sweep_cmd,&clen);
         if (rc != EFS_OK) { out->rc=rc;return; }
         cmd=sweep_cmd;
+    }
+    if(clen>=2 && cmd[0]==EFS_MD_CMD_CREATE && (cmd[1]&HOST_CREATE_F_MKDIR_ADMIT)) {
+        rc=host_mkdir_admission_admit(h,cmd,clen,group,&hint);
+        if(rc!=EFS_OK){out->rc=rc;out->leader_hint=hint;return;}
     }
     if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION &&
         cmd[1] == EFS_MD_SESS_ESTABLISH) {
@@ -17320,6 +17493,48 @@ void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out)
     }
 }
 
+/* Same fresh inode/lane and coordinator authority as GETATTR. The target
+ * is immutable for this FileID; pending cross-group intents use the decision
+ * reader, never an unfenced replica-local target lookup. */
+void server_raft_host_readlink(efs_ino_t ino,
+                               struct efs_msg_inode_readlink_reply *out)
+{
+    struct efs_raft_host *h = g_host;
+    struct host_txn_read_context txn = {.host = h};
+    memset(out, 0, sizeof(*out));
+    out->rpc.status = EFS_INODE_RPC_INVAL;
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !ino) return;
+    uint8_t ig = efs_raft_shard_group(efs_kv_inode_shard(ino));
+    int hint = host_namespace_leader_hint(h, ig);
+    if (hint >= 0) { set_inode_rc(&out->rpc, EFS_ERR_NOT_PRIMARY, hint); return; }
+    if (!host_hosts(h, ig)) {
+        host_fwd_readlink(h, ino, out, &ig, 1);
+        return;
+    }
+    int rc = host_read_inode_lanes_mask(h, ino, &hint, &txn.covered);
+    if (rc == EFS_ERR_NOT_PRIMARY) {
+        uint8_t need[2]; host_need_both(need);
+        host_fwd_readlink(h, ino, out, need, 2);
+        return;
+    }
+    uint32_t length = sizeof(out->target);
+    if (rc == EFS_OK)
+        rc = efs_meta_apply_readlink_tx(h->kv, ino, host_txn_read_coord, &txn,
+                                      out->target, &length);
+    if (rc != EFS_OK && txn.unhosted_coordinator) {
+        uint8_t need[2]; host_need_both(need);
+        host_fwd_readlink(h, ino, out, need, 2);
+        return;
+    }
+    set_inode_rc(&out->rpc, rc, hint);
+    if (rc == EFS_OK) {
+        out->target_len = length;
+        out->rpc.read_node_id = h->s ? h->s->id : 0;
+    } else {
+        memset(out->target, 0, sizeof(out->target));
+    }
+}
+
 /* Open lease (I19): one Raft entry on the inode shard. flags=1 open,
  * flags=0 close. owner is the process/ofd id. sess_uuid/sess_epoch is the
  * mount session (mandatory, K5): checked before propose and again by the
@@ -17973,9 +18188,10 @@ static uint8_t host_lookup_plan_group(struct efs_raft_host *h,efs_ino_t parent,
 }
 
 void server_raft_host_lookup(efs_ino_t parent, const char *name,
-                             struct efs_msg_inode_reply *out)
+                             struct efs_msg_inode_lookup_reply *reply)
 {
     struct efs_raft_host *h = g_host;
+    struct efs_msg_inode_reply *out=&reply->rpc;
     struct host_txn_read_context txn={.host=h};
     struct efs_meta_row prow;
     struct efs_meta_dentry dent;
@@ -17986,7 +18202,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
     int hint = -1;
     int rc, found_dentry = 0;
 
-    memset(out, 0, sizeof(*out));
+    memset(reply, 0, sizeof(*reply));
     out->status = EFS_INODE_RPC_ERROR;
     if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !name || parent == 0) {
         out->status = EFS_INODE_RPC_INVAL;
@@ -18005,7 +18221,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
         need[1] = EFS_RAFT_GROUP_SHARD2;
         if (prof)
             __atomic_fetch_add(&g_read_prof.lk_fwd, 1, __ATOMIC_RELAXED);
-        host_fwd_lookup(h, parent, name, out, need, 2);
+        host_fwd_lookup(h, parent, name, reply, need, 2);
         return;
     }
     uint8_t planned=host_lookup_plan_group(h,parent,name,pg);
@@ -18020,8 +18236,19 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
     uint8_t covered = rc == EFS_OK ? (uint8_t)((1u << pg)|(1u << planned)) : 0;
     if (prof)
         p1 = now_us_();
-    if (rc == EFS_OK)
-        rc = efs_meta_apply_get_inode(h->kv, parent, &prow);
+    txn.covered=covered;
+    if (rc == EFS_OK) {
+        rc = efs_meta_apply_get_inode_tx(h->kv,parent,host_txn_read_coord,&txn,&prow);
+        covered=txn.covered;
+        if(rc==EFS_OK) {
+            reply->parent_state=EFS_LOOKUP_PARENT_PRESENT;
+            reply->parent.ino=parent;reply->parent.mode=prow.mode;
+            reply->parent.uid=prow.uid;reply->parent.gid=prow.gid;
+        } else if(rc==EFS_ERR_NOT_FOUND && !txn.unhosted_coordinator) {
+            reply->parent_state=EFS_LOOKUP_PARENT_ABSENT;
+            reply->parent.ino=parent;
+        }
+    }
     if (rc == EFS_OK && prow.layout != EFS_META_LAYOUT_LOCAL) {
         uint32_t hsh = efs_kv_dentry_shard(parent, name, EFS_META_LAYOUT_HASHED);
         uint8_t hg = efs_raft_shard_group(hsh);
@@ -18031,7 +18258,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
                 uint8_t need[2];
                 need[0] = pg;
                 need[1] = hg;
-                host_fwd_lookup(h, parent, name, out, need, 2);
+                host_fwd_lookup(h, parent, name, reply, need, 2);
                 return;
             }
             rc = host_read_index(h, hg, &hh);
@@ -18046,7 +18273,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
         rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
     if (rc != EFS_OK && txn.unhosted_coordinator) {
         uint8_t need[2];host_need_both(need);
-        host_fwd_lookup(h,parent,name,out,need,2);
+        host_fwd_lookup(h,parent,name,reply,need,2);
         return;
     }
     if (prof)
@@ -18084,7 +18311,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
             host_need_both(need);
             if (prof)
                 __atomic_fetch_add(&g_read_prof.lk_fwd, 1, __ATOMIC_RELAXED);
-            host_fwd_lookup(h, parent, name, out, need, 2);
+            host_fwd_lookup(h, parent, name, reply, need, 2);
             return;
         }
     }
@@ -18094,7 +18321,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
         rc = efs_meta_apply_getattr_rev(h->kv, dent.ino, host_txn_read_coord, &txn, &st, &lk_rev);
     if (rc != EFS_OK && txn.unhosted_coordinator) {
         uint8_t need[2];host_need_both(need);
-        host_fwd_lookup(h,parent,name,out,need,2);
+        host_fwd_lookup(h,parent,name,reply,need,2);
         return;
     }
     if (found_dentry && rc == EFS_ERR_NOT_FOUND)
@@ -18104,7 +18331,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
          !host_hosts(h, EFS_RAFT_GROUP_SHARD2))) {
         uint8_t need[2];
         host_need_both(need);
-        host_fwd_lookup(h, parent, name, out, need, 2);
+        host_fwd_lookup(h, parent, name, reply, need, 2);
         return;
     }
     set_inode_rc(out, rc, hint);
@@ -18151,7 +18378,8 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
                                   struct efs_meta_row *prow, uint32_t dsh,
                                   const struct efs_opid_req *q, uint64_t hold,
                                   int pending, const struct host_expiry_birth *birth,
-                                  int fence, int *hint);
+                                  int fence, const uint8_t *target, uint32_t target_len,
+                                  int *hint);
 
 /* First mutation on a namespace shard registers the full identity before
  * any effect. Established shards use their authoritative local floor; the
@@ -18197,9 +18425,10 @@ static int host_namespace_session_prepare_owner(struct efs_raft_host *h,
     }
     return rc==EFS_ERR_NOT_FOUND?EFS_ERR_UNREGISTERED:rc;
 }
-static int host_namespace_session_admit_covered(struct efs_raft_host *h,uint32_t shard,
-    const struct efs_opid_req *q,int *hint,uint8_t covered)
+static int host_namespace_session_prepare(struct efs_raft_host *h,uint32_t shard,
+    const struct efs_opid_req *q,int *hint,uint8_t covered,int *deferred)
 {
+    if(deferred)*deferred=0;
     if(!q || !efs_opid_req_valid(q) || !q->id.session_epoch)return EFS_ERR_UNREGISTERED;
     if(q->ack>=q->id.seq || shard>=EFS_SESSION_BITS)return EFS_ERR_INVAL;
     uint8_t group=efs_raft_shard_group(shard);
@@ -18244,6 +18473,7 @@ static int host_namespace_session_admit_covered(struct efs_raft_host *h,uint32_t
          * Apply rechecks ACTIVE/epoch, guards both keys and publishes neither
          * row if fencing/ownership/storage rejects admission. Cross-group
          * owners still need the original REGISTER-before-ESTABLISH protocol. */
+        if(deferred){*deferred=1;return EFS_OK;}
         cmd[1]=EFS_MD_SESS_REGISTER_ESTABLISH;
         rc=host_namespace_session_command(h,group,cmd,sizeof(cmd),hint);
         if(!rc)rc=efs_session_accept(h->kv,shard,q->id.client_uuid,q->id.session_epoch);
@@ -18255,6 +18485,7 @@ static int host_namespace_session_admit_covered(struct efs_raft_host *h,uint32_t
     if(host_hosts(h,owner))covered|=(uint8_t)(1u<<owner);
     cmd[1]=EFS_MD_SESS_ESTABLISH;
     rc=host_session_establish_admit_covered(h,cmd,sizeof(cmd),group,hint,covered);
+    if(rc==EFS_OK && deferred){*deferred=1;return EFS_OK;}
     if(rc==EFS_OK)rc=host_namespace_session_command(h,group,cmd,sizeof(cmd),hint);
     /* A leader-forwarded ESTABLISH is answered by the leader's reuse path
      * (a sibling request already established this shard) with no log index,
@@ -18266,6 +18497,11 @@ static int host_namespace_session_admit_covered(struct efs_raft_host *h,uint32_t
             rc=efs_session_accept(h->kv,shard,q->id.client_uuid,q->id.session_epoch);
     }
     return rc;
+}
+static int host_namespace_session_admit_covered(struct efs_raft_host *h,uint32_t shard,
+    const struct efs_opid_req *q,int *hint,uint8_t covered)
+{
+    return host_namespace_session_prepare(h,shard,q,hint,covered,NULL);
 }
 static int host_namespace_session_admit_after_group(struct efs_raft_host *h,
     uint32_t shard,const struct efs_opid_req *q,int owner_prepared,
@@ -18440,7 +18676,7 @@ static int host_opid_replay(struct efs_raft_host *h, uint32_t shard,
  * bare OK the first attempt got. */
 static void host_opid_reply_ino(struct efs_raft_host *h, efs_ino_t parent,
                                 const char *name, const struct efs_opid_reply *rep,
-                                struct efs_msg_inode_reply *out)
+                                uint8_t covered, struct efs_msg_inode_reply *out)
 {
     struct efs_meta_row row;
     struct efs_meta_stat st;
@@ -18466,10 +18702,13 @@ static void host_opid_reply_ino(struct efs_raft_host *h, efs_ino_t parent,
         host_fwd_getattr(h,rep->ino,out,&group,1);
         gone=out->status==EFS_INODE_RPC_NOT_FOUND;
     } else {
-        struct host_txn_read_context txn={.host=h};
-        int rc=host_read_index(h,group,&hint);
+        /* Only the current RPC's successful quorum boundary or exact settled
+         * entry supplies coverage. A different child group still needs its
+         * own fence; independent callers pass zero. */
+        struct host_txn_read_context txn={.host=h,.covered=covered};
+        int rc=(covered&(1u<<group))?EFS_OK:host_read_index(h,group,&hint);
         if (rc==EFS_OK) {
-            txn.covered=(uint8_t)(1u<<group);
+            txn.covered|=(uint8_t)(1u<<group);
             rc=efs_meta_apply_get_inode_tx(h->kv,rep->ino,host_txn_read_coord,&txn,&row);
             gone=rc==EFS_ERR_NOT_FOUND;
         }
@@ -18544,14 +18783,15 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
                              uint32_t uid, uint32_t gid, uint32_t flags,
                              uint64_t owner, const struct efs_opid_req *q,
                              uint32_t expected_shard, int pinned_route, uint8_t covered,
-                             struct efs_msg_inode_reply *out,uint8_t *settled,int births)
+                             struct efs_msg_inode_reply *out,uint8_t *settled,int births,
+                             const uint8_t *target,uint32_t target_len)
 {
     struct efs_raft_host *h = g_host;
     struct efs_meta_row prow;
     struct efs_meta_dentry dent;
     struct efs_meta_stat st;
     struct efs_meta_attrs at;
-    uint8_t cmd[HOST_CMD_MAX];
+    uint8_t cmd[HOST_CMD_MAX+EFS_META_SYMLINK_MAX+4];
     uint32_t clen = 0;
     uint64_t idx = 0, term = 0;
     uint32_t dsh = 0;
@@ -18570,7 +18810,14 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
-    if ((flags & ~(EFS_CREATE_F_HOLD|EFS_CREATE_F_PENDING)) ||
+    int symlink=!!(flags&EFS_CREATE_F_SYMLINK);
+    if ((symlink && (!target || !target_len || target_len>EFS_META_SYMLINK_MAX ||
+         memchr(target,0,target_len) || mode!=(S_IFLNK|0777) || owner ||
+         flags!=EFS_CREATE_F_SYMLINK || !q || !efs_opid_req_valid(q) || q->ack>=q->id.seq)) ||
+        (!symlink && (target || target_len))) {
+        out->status=EFS_INODE_RPC_INVAL;return;
+    }
+    if ((flags & ~(EFS_CREATE_F_HOLD|EFS_CREATE_F_PENDING|EFS_CREATE_F_SYMLINK)) ||
         (pending && ((flags&EFS_CREATE_F_HOLD) || !q ||
                      !efs_opid_req_valid(q) || !q->id.session_epoch ||
                      q->ack>=q->id.seq || S_ISDIR(mode)))) {
@@ -18602,7 +18849,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
         need[0] = pg;
         need[1] = EFS_RAFT_GROUP_SHARD2;
         host_fwd_create(h, parent, name, mode, uid, gid, flags, owner, q, out,
-                        need, 2);
+                        need, 2, target, target_len);
         return;
     }
     rc = (covered&(1u<<pg))?EFS_OK:host_read_index(h, pg, &hint);
@@ -18631,7 +18878,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
             if (dg != pg)
                 need[nn++] = dg;
             host_fwd_create(h, parent, name, mode, uid, gid, flags, owner, q,
-                            out, need, nn);
+                            out, need, nn, target, target_len);
             return;
         }
         if (!(covered&(1u<<dg))) {
@@ -18655,7 +18902,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
         if (hit < 0) {
             rc = hit;
         } else if (hit) {
-            host_opid_reply_ino(h, parent, name, &rep, out);
+            host_opid_reply_ino(h, parent, name, &rep, 0, out);
             return;
         }
     }
@@ -18680,7 +18927,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
     if(rc==EFS_OK && births) {
         if(!host_hosts(h,EFS_RAFT_GROUP_SHARD) || !host_hosts(h,EFS_RAFT_GROUP_SHARD2)) {
             uint8_t need[2];host_need_both(need);
-            host_fwd_create(h,parent,name,mode,uid,gid,flags,owner,q,out,need,2);return;
+            host_fwd_create(h,parent,name,mode,uid,gid,flags,owner,q,out,need,2, target, target_len);return;
         }
         struct host_expiry_birth *birth=calloc(1,sizeof(*birth));
         if(!birth)rc=EFS_ERR_NOMEM;
@@ -18689,7 +18936,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
             birth->record.parent=parent;memcpy(birth->record.name,name,strlen(name)+1);
         }
         if(rc==EFS_OK)rc=host_hashed_create_txn(h,parent,name,mode,&at,&prow,dsh,q,
-                                               hold,pending,birth,0,&hint);
+                                               hold,pending,birth,0,NULL,0,&hint);
         free(birth);hashed=1;
     } else
     if (rc == EFS_OK &&
@@ -18699,7 +18946,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
          prow.layout == EFS_META_LAYOUT_SPLITTING) && pg != dg) {
         hashed = 1;
         rc = host_hashed_create_txn(h, parent, name, mode, &at, &prow, dsh, q,
-                                    hold, pending, NULL, fence, &hint);
+                                    hold, pending, NULL, fence, target, target_len, &hint);
     } else if (rc == EFS_OK) {
         efs_ino_t next = 0;
 
@@ -18722,6 +18969,15 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
                 clen += 16;
             }
         }
+        if (rc == EFS_OK && symlink) {
+            uint32_t body=clen-HOST_OPID_TRAILER;
+            if(clen+4+target_len>sizeof(cmd))rc=EFS_ERR_INVAL;
+            else {
+                memmove(cmd+body+4+target_len,cmd+body,HOST_OPID_TRAILER);
+                wr32be(cmd+body,target_len);memcpy(cmd+body+4,target,target_len);
+                clen+=4+target_len;cmd[1]|=HOST_CREATE_F_SYMLINK;
+            }
+        }
         if (rc == EFS_OK && fence)
             cmd[1] |= HOST_CREATE_F_FENCE;
 #if EFS_FAULTS
@@ -18740,7 +18996,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
     if (rc == EFS_ERR_AGAIN && fence) {
         __atomic_store_n(&h->expiry_folders, 1, __ATOMIC_RELEASE);
         host_create_ex(parent, name, mode, uid, gid, flags, owner, q,
-                       expected_shard, pinned_route, covered, out, settled, 1);
+                       expected_shard, pinned_route, covered, out, settled, 1,target,target_len);
         return;
     }
     if (rc == EFS_OK) {
@@ -18763,7 +19019,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
         host_stat_from_row(&prow, &st);
     if (rc!=EFS_OK && txn.unhosted_coordinator) {
         uint8_t need[2];host_need_both(need);
-        host_fwd_create(h,parent,name,mode,uid,gid,flags,owner,q,out,need,2);
+        host_fwd_create(h,parent,name,mode,uid,gid,flags,owner,q,out,need,2, target, target_len);
         return;
     }
     if (dirop_fail_on(rc))
@@ -18787,14 +19043,16 @@ static void host_create(efs_ino_t parent, const char *name, uint32_t mode,
                         struct efs_msg_inode_reply *out,uint8_t *settled)
 {
     host_create_ex(parent,name,mode,uid,gid,flags,owner,q,expected_shard,
-                   pinned_route,covered,out,settled,0);
+                   pinned_route,covered,out,settled,0,NULL,0);
 }
 
 void server_raft_host_create(efs_ino_t parent,const char *name,uint32_t mode,
     uint32_t uid,uint32_t gid,uint32_t flags,uint64_t owner,
-    const struct efs_opid_req *q,struct efs_msg_inode_reply *out)
+    const struct efs_opid_req *q,const uint8_t *target,uint32_t target_len,
+    struct efs_msg_inode_reply *out)
 {
-    host_create(parent,name,mode,uid,gid,flags,owner,q,0,0,0,out,NULL);
+    host_create_ex(parent,name,mode,uid,gid,flags,owner,q,0,0,0,out,NULL,0,
+        (flags&EFS_CREATE_F_SYMLINK)?target:NULL,target_len);
 }
 
 static void host_retained_create_forward(struct efs_raft_host *h,
@@ -18832,7 +19090,7 @@ static int host_retained_create_proof(struct efs_raft_host *h,
     if(hit==EFS_ERR_UNREGISTERED)return EFS_ERR_BUSY;
     if(hit<0)return hit;
     if(!hit)return EFS_ERR_BUSY;
-    host_opid_reply_ino(h,request->create.parent,request->create.name,&receipt,&out->rpc);
+    host_opid_reply_ino(h,request->create.parent,request->create.name,&receipt,*covered,&out->rpc);
     /* The receipt is durable, but its row-authority result may still be
      * transient. A known reply must be terminal on the wire. Preserve this
      * refusal and tell the handler not to submit again in this call. */
@@ -19696,7 +19954,7 @@ static int host_prep_value(struct efs_raft_host *h, uint32_t shard,
                            const uint8_t *expected, uint32_t en, int op,
                            const uint8_t *value, uint32_t vn, int *hint)
 {
-    uint8_t pay[9 + 2 * EFS_EXPIRY_RECORD_BYTES];
+    uint8_t pay[9 + 2 * EFS_TXN_VALUE_MAX];
     uint32_t pn = 0;
     int rc = efs_txn_encode_excl_value(pay, sizeof(pay), &pn, expected, en,
                                        op, value, vn);
@@ -21203,8 +21461,10 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
                                   struct efs_meta_row *prow, uint32_t dsh,
                                   const struct efs_opid_req *q, uint64_t hold,
                                   int pending, const struct host_expiry_birth *birth,
-                                  int fence, int *hint)
+                                  int fence, const uint8_t *target, uint32_t target_len,
+                                  int *hint)
 {
+    uint8_t k_target[EFS_KV_KEY_MAX]; uint32_t kt=0;
     struct efs_meta_row crow;
     struct efs_meta_dentry dent;
     struct efs_txid t;
@@ -21233,6 +21493,10 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
     uint8_t fence_key[EFS_EXPIRY_FOLDERS_KEY_BYTES];
     uint64_t fence_ver=0;
 
+    if ((target && (mode!=(S_IFLNK|0777) || !target_len ||
+         target_len>EFS_META_SYMLINK_MAX || memchr(target,0,target_len) ||
+         hold || pending || birth || fence || !q || !efs_opid_req_valid(q) ||
+         q->ack>=q->id.seq)) || (!target && target_len)) return EFS_ERR_INVAL;
     if (pending && (!q || !efs_opid_req_valid(q) || !q->id.session_epoch ||
                     q->ack>=q->id.seq || hold)) return EFS_ERR_INVAL;
     /* The ordinary-path fence as a shared guard on the dentry group's
@@ -21270,6 +21534,7 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
         crow.generation = 1;
         crow.mode = mode;
         crow.nlink = 1;
+        if(target)crow.base_size=target_len;
         crow.parent = parent;
         crow.uid = at->uid;
         crow.gid = at->gid;
@@ -21291,6 +21556,8 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
         rc = efs_kv_key_inode(psh, parent, k_pino, &kpi);
     if (rc == EFS_OK)
         rc = efs_kv_key_inode(dsh, ino, k_cino, &kci);
+    if (rc == EFS_OK && target)
+        rc = efs_kv_key_symlink(dsh,ino,crow.generation,k_target,&kt);
     if (rc == EFS_OK)
         rc = efs_kv_key_dseq(dsh, parent, lane, k_dseq, &ks);
     if (rc == EFS_OK)
@@ -21378,6 +21645,9 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
                     rc = host_prep(h, dsh, EFS_TXN_EXCL, &t, &parts, k_cino,
                                    kci, 0, EFS_TXN_PUT, v_cino, sizeof(v_cino),
                                    hint);
+                if (rc == EFS_OK && target)
+                    rc = host_prep_value(h,dsh,&t,&parts,k_target,kt,NULL,
+                        EFS_TXN_ABSENT,EFS_TXN_PUT,target,target_len,hint);
                 if (rc == EFS_OK)
                     rc = host_prep_alloc_value(h, dsh, &t, &parts, k_alloc,
                                    ka, alloc_before, alloc_before_bytes, v_alloc,
@@ -21475,7 +21745,7 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
     struct host_txn_read_context txn={.host=h};
     int hint = -1;
     int rc, i, np = 0;
-    int stage = 0, stamp_lane = 0;
+    int stage = 0, stamp_lane = 0, admission_deferred = 0;
     int prof=read_prof_on();
     uint64_t started=prof?now_us_():0,session_us=0,prep_us=0,wait_us=0,commit_us=0;
     uint64_t phase=0;
@@ -21498,7 +21768,7 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         uint8_t need[2];
         need[0] = EFS_RAFT_GROUP_SHARD;
         need[1] = EFS_RAFT_GROUP_SHARD2;
-        host_fwd_create(h, parent, name, mode, uid, gid, 0, 0, q, out, need, 2);
+        host_fwd_create(h, parent, name, mode, uid, gid, 0, 0, q, out, need, 2, NULL, 0);
         return;
     }
     stage = 1;
@@ -21512,7 +21782,7 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         need[0] = efs_raft_shard_group(psh);
         if (efs_raft_shard_group(csh) != need[0])
             need[nn++] = efs_raft_shard_group(csh);
-        host_fwd_create(h, parent, name, mode, uid, gid, 0, 0, q, out, need, nn);
+        host_fwd_create(h, parent, name, mode, uid, gid, 0, 0, q, out, need, nn, NULL, 0);
         return;
     }
     if (rc == EFS_OK) {
@@ -21543,7 +21813,7 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
             bounce_add(need, &nn, 3, efs_raft_shard_group(csh));
             bounce_add(need, &nn, 3, efs_raft_shard_group(dsh));
             host_fwd_create(h, parent, name, mode, uid, gid, 0, 0, q, out, need,
-                            nn);
+                            nn, NULL, 0);
             return;
         }
         if (efs_raft_shard_group(dsh) != efs_raft_shard_group(psh) &&
@@ -21557,14 +21827,18 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
     if (rc == EFS_OK) {
         struct efs_opid_reply rep;
         phase=prof?now_us_():0;
-        int admitted=host_namespace_session_admit_covered(h,dsh,q,&hint,(uint8_t)((1u<<efs_raft_shard_group(psh))|(1u<<efs_raft_shard_group(dsh))|(1u<<efs_raft_shard_group(csh))));
+        int single_group=efs_raft_shard_group(psh)==efs_raft_shard_group(csh) &&
+                         efs_raft_shard_group(psh)==efs_raft_shard_group(dsh);
+        int admitted=host_namespace_session_prepare(h,dsh,q,&hint,
+            (uint8_t)((1u<<efs_raft_shard_group(psh))|(1u<<efs_raft_shard_group(dsh))|
+                      (1u<<efs_raft_shard_group(csh))),single_group?&admission_deferred:NULL);
         if(prof)session_us=now_us_()-phase;
-        int hit=admitted==EFS_OK?host_opid_replay(h,dsh,q,&rep):admitted;
+        int hit=admitted==EFS_OK?(admission_deferred?0:host_opid_replay(h,dsh,q,&rep)):admitted;
 
         if (hit < 0) {
             rc = hit;
         } else if (hit) {
-            host_opid_reply_ino(h, parent, name, &rep, out);
+            host_opid_reply_ino(h, parent, name, &rep, 0, out);
             return;
         }
     }
@@ -21572,11 +21846,13 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         stage = 5;
         rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
     }
-    if (rc == EFS_OK) {
+    if (rc == EFS_OK && !admission_deferred) {
         set_inode_rc(out, EFS_ERR_EXIST, hint);
         return;
     }
-    if (rc == EFS_ERR_NOT_FOUND)
+    /* A duplicate may commit after the floor check. With deferred admission
+     * let ordered apply check its receipt before judging an existing name. */
+    if (rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && admission_deferred))
         rc = EFS_OK;
     if (rc == EFS_OK &&
         efs_raft_shard_group(psh) == efs_raft_shard_group(csh) &&
@@ -21596,6 +21872,7 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
                                      next, prow.layout, q, 0);
         }
         if (rc == EFS_OK) {
+            if(admission_deferred)mkcmd[1]|=HOST_CREATE_F_MKDIR_ADMIT;
             phase=prof?now_us_():0;
             rc = host_propose_wait(h, efs_raft_shard_group(psh), mkcmd, mklen,
                                    &hint);
@@ -23917,7 +24194,7 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
         if (hit < 0) {
             rc = hit;
         } else if (hit) {
-            host_opid_reply_ino(h, new_parent, new_name, &rep, out);
+            host_opid_reply_ino(h, new_parent, new_name, &rep, 0, out);
             return;
         }
     }
@@ -24205,7 +24482,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         if (hit < 0) {
             rc = hit;
         } else if (hit) {
-            host_opid_reply_ino(h, new_parent, new_name, &rep, out);
+            host_opid_reply_ino(h, new_parent, new_name, &rep, 0, out);
             return;
         }
     }
@@ -26162,6 +26439,7 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
         int preferred=host_report_primary_pick(h,recs,count);
         if(preferred>=0){set_inode_rc(out,EFS_ERR_NOT_PRIMARY,preferred);return;}
     }
+    uint64_t report_begin_us = now_us_();
     /* One ReadIndex per touched group for the whole batch (§8 amortize).
      * A per-rec ReadIndex is a quorum round each and times out a 2g
      * end_fsync (16k chunks) as EFS_ERR_NET. */
@@ -26172,6 +26450,7 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
      * round per chunk. Missing local state is never authority to resurrect. */
     if (session && rc == EFS_OK)
         rc = host_report_session_admit(h, recs, count, session, &hint);
+    uint64_t report_admitted_us = now_us_();
     if (rc == EFS_OK)
         host_report_note.proposed = 1;
     else
@@ -26193,6 +26472,7 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
         } ic[32];
         uint32_t nic = 0;
         uint64_t t_pack = 0, t_push = 0, t0, t_fin0, t_fin1;
+        uint64_t t_submitted, t_synced, t_waited;
         uint32_t n_skip = 0, n_stale = 0, n_inval = 0;
         struct host_pub_unit *units = NULL, **units_tail = &units;
         int held = 0;
@@ -26294,7 +26574,12 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
             fail_phase = "act";
             fail_rc = rc;
         }
-        if (h->disk && rc == EFS_OK) {
+        /* One record cannot amortize an outer hold. Its proposal already
+         * owns and closes its durability hold, including before forwarding.
+         * Keeping this extra hold across a remote leader's blocking submit
+         * delays our replica's log persistence while that leader waits for
+         * replication. Multi-record batches retain their shared boundary. */
+        if (h->disk && count > 1 && rc == EFS_OK) {
             rc = efs_raft_disk_sync_hold(h->disk);
             held = rc == EFS_OK;
             if (rc != EFS_OK) { fail_phase = "log-hold"; fail_rc = rc; }
@@ -26511,7 +26796,9 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
             if (rc == EFS_OK)
                 rc = frc;
         }
+        t_submitted = now_us_();
         int sync_rc = host_report_release(h, held);
+        t_synced = now_us_();
         if (sync_rc != EFS_OK) {
             rc = sync_rc;
             fail_phase = "log-sync"; fail_rc = rc;
@@ -26530,6 +26817,7 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
             else
                 host_pub_batch_reset(&bat[bi]);
         }
+        t_waited = now_us_();
         /* W77 units run after the batch: their PREPARE/DECIDE/RESOLVE
          * proposals wait for apply, which the REPORT log hold must not
          * cover. A STALE unit is retried by the client like a loser. */
@@ -26588,6 +26876,23 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
                 rc=rrc;
             }
         }
+        /* Same bounded slow-call policy as report-split. Unlike that line,
+         * these disjoint phases include ReadIndex/admission and append
+         * completion; finish alone must not be mistaken for all REPORT work. */
+        uint64_t report_end_us = now_us_();
+        if (report_end_us - report_begin_us >= 100000ull)
+            efs_telemetry_log(0,
+                    "report-phases nrec=%u total_us=%llu admit_us=%llu pack_push_us=%llu "
+                    "submit_us=%llu sync_us=%llu wait_us=%llu units_us=%llu resolve_us=%llu rc=%d\n",
+                    count,
+                    (unsigned long long)(report_end_us-report_begin_us),
+                    (unsigned long long)(report_admitted_us-report_begin_us),
+                    (unsigned long long)(t_fin0-report_admitted_us),
+                    (unsigned long long)(t_submitted-t_fin0),
+                    (unsigned long long)(t_synced-t_submitted),
+                    (unsigned long long)(t_waited-t_synced),
+                    (unsigned long long)(t_fin1-t_waited),
+                    (unsigned long long)(report_end_us-t_fin1), rc);
     }
     set_inode_rc(out, rc, hint);
 }

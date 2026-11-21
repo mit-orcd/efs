@@ -264,6 +264,9 @@ enum efs_msg_type {
      * OK when no copy of item i remains, durably. */
     EFS_MSG_PUT_ORPHAN_DELETE = 177,
     EFS_MSG_PUT_ORPHAN_DELETE_REPLY = 178,
+    /* Atomic metadata symlink target; request uses inode_getattr framing. */
+    EFS_MSG_INODE_READLINK = 179,
+    EFS_MSG_INODE_READLINK_REPLY = 180,
     /* K33 live client view: this node's committed membership record, for a
      * mounted client to install a later revision without a remount
      * (efs/member_view.h). No request payload; reply
@@ -457,7 +460,7 @@ struct efs_msg_pack_compact_reply {
  * Version history: 2 = packed references in GETCHUNKS (W125);
  * 3 = every request gated, exact version match (W133);
  * 4 = every metadata mutation carries a registered session (K5/W134). */
-#define EFS_PROTOCOL_VERSION 5u
+#define EFS_PROTOCOL_VERSION 6u /* bounded atomic symlink CREATE payload */
 struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };
 struct efs_msg_client_hello_reply { int32_t rc; uint32_t version; };
 /* Send the declaration and check the reply; 0 when accepted. */
@@ -1261,6 +1264,7 @@ struct efs_msg_inode_lookup_path_reply {
 #define EFS_CREATE_F_HOLD (1u << 0)
 /* Opt-in pending adoption, requires exact op-id and established shard session. */
 #define EFS_CREATE_F_PENDING (1u << 1)
+#define EFS_CREATE_F_SYMLINK (1u << 2)
 
 struct efs_msg_inode_create {
     efs_export_id_t export_id;
@@ -1273,6 +1277,9 @@ struct efs_msg_inode_create {
     /* flock_token; CREATE_F_HOLD writes this into the Raft CREATE uuid so
      * apply can LEASE_OPEN in the same entry. Close still uses HOLD. */
     uint64_t owner;
+    /* Version 6: target bytes travel with the identified CREATE. */
+    uint32_t target_len;
+    uint8_t target[EFS_MAX_PATH];
 };
 
 struct efs_msg_inode_getattr {
@@ -1325,6 +1332,26 @@ struct efs_msg_inode_reply {
      * metadata primary (lowest-id live node) so the client can retry there. */
     efs_node_id_t primary_id;
     struct efs_inode inode;
+};
+
+/* LOOKUP-only parent evidence, collected under this request's fresh quorum
+ * proof. ABSENT proves the requested parent itself is missing; NONE cannot
+ * authorize a successful or negative child answer. Other inode replies do
+ * not carry this frame. Fresh-build protocol; no mixed-version fallback. */
+#define EFS_LOOKUP_PARENT_NONE 0
+#define EFS_LOOKUP_PARENT_PRESENT 1
+#define EFS_LOOKUP_PARENT_ABSENT 2
+struct efs_msg_inode_lookup_reply {
+    struct efs_msg_inode_reply rpc;
+    struct efs_lookup_path_anc parent;
+    uint8_t parent_state;
+};
+
+/* Fixed bounded target, never a chunk read. rpc is the shared retry prefix. */
+struct efs_msg_inode_readlink_reply {
+    struct efs_msg_inode_reply rpc;
+    uint32_t target_len;
+    uint8_t target[EFS_MAX_PATH];
 };
 
 /* Separate framing keeps historical inode replies unchanged. A read-only

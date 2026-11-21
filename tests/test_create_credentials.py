@@ -27,6 +27,7 @@ struct fuse_ctx {uid_t uid;gid_t gid;};
 struct fuse_file_info {int flags;};
 static struct fuse_ctx creator={1001,2001};
 static int has_context=1;
+static int symlink_rc, symlink_calls, readlink_rc;
 static int create_rc, lookup_rc=EFS_OK, fallback_opens, fallback_rc, fallback_flags;
 static const struct fuse_ctx *ll_ctx(void){return has_context?&creator:NULL;}
 static mode_t parent_mode,captured_mode;
@@ -49,7 +50,6 @@ static int efs_fuse_release_ino(fuse_ino_t ino,struct fuse_file_info *fi){(void)
 static int efs_client_create_reset(struct request *r){(void)r;return EFS_OK;}
 static int efs_client_create_cancel(struct request *r){(void)r;return EFS_OK;}
 static int efs_client_rpc_lookup(uint64_t ex,efs_ino_t p,const char*n,struct efs_inode*out){(void)ex;(void)p;(void)n;if(out){out->ino=42;out->mode=S_IFDIR|0755;}return lookup_rc;}
-static int __attribute__((unused)) efs_client_truncate(efs_ino_t ino,uint64_t size){(void)ino;(void)size;return EFS_OK;}
 static int __attribute__((unused)) efs_fuse_open_ino(fuse_ino_t ino,struct fuse_file_info *fi){assert(ino==42);fallback_opens++;fallback_flags=fi->flags;return fallback_rc;}
 static int efs_file_open(struct fuse_file_info *fi,efs_ino_t ino){(void)fi;(void)ino;return 0;}
 static void efs_file_close(struct fuse_file_info *fi){(void)fi;}
@@ -58,9 +58,9 @@ static int efs_open_acquire_fileid(efs_ino_t ino,uint64_t gen){(void)ino;(void)g
 static int efs_open_acquire_created(efs_ino_t ino,uint64_t gen,uint64_t token,int *handoff){(void)ino;(void)gen;(void)token;*handoff=1;open_acquired=1;return EFS_OK;}
 static int efs_client_create_result(efs_ino_t p,const char *name,mode_t mode,uid_t uid,gid_t gid,int flags,efs_ino_t *out){(void)p;(void)name;(void)flags;capture(mode,uid,gid);if(create_rc)return create_rc;*out=42;return EFS_OK;}
 static int efs_client_create_result_inode(efs_ino_t p,const char *name,mode_t mode,uid_t uid,gid_t gid,int flags,efs_ino_t *out,struct efs_inode *created){int rc=efs_client_create_result(p,name,mode,uid,gid,flags,out);if(created){memset(created,0,sizeof(*created));if(!rc){created->ino=*out;created->mode=mode;created->uid=uid;created->gid=gid;}}return rc;}
-static int efs_client_write(efs_ino_t ino,uint64_t off,size_t n,const void *data){(void)ino;(void)off;(void)n;(void)data;return EFS_OK;}
-static int efs_client_report_dirty_ino(efs_ino_t ino,int all){(void)ino;(void)all;return EFS_OK;}
-''' + '\n'.join(fn(n) for n in ['efs_create_credentials','fuse_stat_errno','fuse_create_errno','efs_fuse_create_at','efs_fuse_mkdir_at','efs_fuse_symlink_at']) + r'''
+static int efs_client_symlink_result(efs_ino_t p,const char *name,const uint8_t *target,uint32_t len,uid_t uid,gid_t gid,efs_ino_t *out){(void)p;(void)name;assert(len&&len<EFS_MAX_PATH&&!memchr(target,0,len));capture(S_IFLNK|0777,uid,gid);symlink_calls++;if(symlink_rc)return symlink_rc;*out=42;return EFS_OK;}
+static int efs_client_rpc_readlink(uint64_t ex,efs_ino_t ino,uint8_t *target,uint32_t *length){assert(ex==1&&ino==42&&*length>=4095);if(readlink_rc)return readlink_rc;memset(target,'t',4095);*length=4095;return EFS_OK;}
+''' + '\n'.join(fn(n) for n in ['efs_create_credentials','efs_rc_to_errno','fuse_stat_errno','fuse_create_errno','efs_fuse_create_at','efs_fuse_mkdir_at','efs_fuse_symlink_at','efs_fuse_readlink_ino']) + r'''
 static void check_all(int setgid,int context){
  parent_mode=S_IFDIR|0777|(setgid?S_ISGID:0);has_context=context;
  gid_t expected_gid=setgid?3001:(context?2001:0);uid_t expected_uid=context?1001:0;
@@ -76,6 +76,35 @@ int main(void){
  check_all(1,1);check_all(0,1);check_all(1,0);check_all(0,0);
  struct fuse_file_info fi={0};efs_ino_t ino=999;
  stage_rc=EFS_ERR_BUSY;assert(efs_fuse_create_at(1,"stage-refused",0640,&fi,&ino,NULL)==-EBUSY&&releases==1&&!open_acquired);stage_rc=0;
+ int errors[]={EFS_ERR_QUOTA,EFS_ERR_NOMEM,EFS_ERR_BUSY,EFS_ERR_NET,EFS_ERR_IO};
+ int expected[]={-ENOSPC,-ENOMEM,-EBUSY,-EIO,-EIO};
+ for(unsigned i=0;i<sizeof(errors)/sizeof(errors[0]);i++) {
+  symlink_rc=errors[i];
+  assert(efs_fuse_symlink_at("file",1,"atomic-failure",&ino)==expected[i] && ino==999);
+  char out[4]="zzz";readlink_rc=errors[i];
+  assert(efs_fuse_readlink_ino(42,out,sizeof(out))==expected[i]&&!strcmp(out,"zzz"));
+ }
+ symlink_rc=readlink_rc=0;
+ int before=symlink_calls;
+ assert(efs_fuse_symlink_at("",1,"empty",&ino)==-ENOENT&&ino==999&&symlink_calls==before);
+ char target[EFS_MAX_PATH+1];memset(target,'x',sizeof(target));target[EFS_MAX_PATH]=0;
+ assert(efs_fuse_symlink_at(target,1,"oversized",&ino)==-ENAMETOOLONG&&symlink_calls==before);
+ target[EFS_MAX_PATH-1]=0;
+ assert(!efs_fuse_symlink_at(target,1,"maximum",&ino)&&ino==42&&symlink_calls==before+1);
+ char out[EFS_MAX_PATH+1];memset(out,'z',sizeof(out));
+ assert(!efs_fuse_readlink_ino(42,out,sizeof(out))&&out[4094]=='t'&&out[4095]==0&&out[4096]=='z');
+ memset(out,'z',sizeof(out));assert(!efs_fuse_readlink_ino(42,out,4)&&!strcmp(out,"ttt")&&out[4]=='z');
+ assert(!efs_fuse_readlink_ino(42,out,1)&&out[0]==0);
+ assert(efs_fuse_readlink_ino(42,out,0)==-EINVAL);
+ ino=999;
+#if EFS_FAULTS
+ char marker[]="/tmp/efs-symlink-refusal-XXXXXX";int fd=mkstemp(marker);assert(fd>=0);close(fd);
+ assert(!setenv("EFS_FAULT_SYMLINK_CREATE_FILE",marker,1));before=symlink_calls;
+ assert(efs_fuse_symlink_at("file",1,"soak-symlink-fault",&ino)==-EBUSY&&ino==999&&symlink_calls==before);
+ assert(access(marker,F_OK)==-1&&errno==ENOENT);
+ assert(!efs_fuse_symlink_at("file",1,"soak-symlink-fault",&ino)&&ino==42&&symlink_calls==before+1);
+ unsetenv("EFS_FAULT_SYMLINK_CREATE_FILE");ino=999;
+#endif
  create_rc=EFS_ERR_EXIST;
  assert(efs_fuse_mkdir_at(1,"raced",0755,&ino,NULL)==-EEXIST && ino==999);
  /* A non-exclusive CREATE racing an existing file delegates to protected
@@ -99,6 +128,7 @@ int main(void){
 with tempfile.TemporaryDirectory(prefix='efs-create-credentials-') as d:
     p = Path(d) / 'test.c'
     p.write_text(code)
-    subprocess.run(['cc','-O2','-Wall','-Wextra','-Werror','-D_GNU_SOURCE','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
-    subprocess.run([str(p.with_suffix(''))],check=True,timeout=10)
-print('FUSE creation credentials: parent setgid inheritance, directory-only bit, distinct caller groups internal context refused mkdir verdicts and protected existing-file OPEN fallback PASS')
+    for faults in (0,1):
+        subprocess.run(['cc','-DEFS_FAULTS='+str(faults),'-O2','-Wall','-Wextra','-Werror','-D_GNU_SOURCE','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
+        subprocess.run([str(p.with_suffix(''))],check=True,timeout=10)
+print('FUSE atomic symlink targets/readlink bounds and pre-create fault control; creation credentials: parent setgid inheritance, directory-only bit, distinct caller groups internal context refused mkdir verdicts and protected existing-file OPEN fallback PASS')

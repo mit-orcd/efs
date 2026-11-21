@@ -458,20 +458,22 @@ int efs_fuse_symlink_at(const char *link, fuse_ino_t parent_ino,
     uid_t uid;
     gid_t gid;
     efs_create_credentials(&parent, &create_mode, &uid, &gid);
+    size_t len = strnlen(link, EFS_MAX_PATH);
+    if (!len) return -ENOENT;
+    if (len >= EFS_MAX_PATH) return -ENAMETOOLONG;
+#if EFS_FAULTS
+    /* Negative control before the atomic mutation, never after a partial
+     * namespace publication. Normal clients contain no fault hook. */
+    const char *fault_marker = getenv("EFS_FAULT_SYMLINK_CREATE_FILE");
+    if (!strcmp(name, "soak-symlink-fault") && fault_marker &&
+        !unlink(fault_marker))
+        return -EBUSY;
+#endif
     efs_ino_t ino = 0;
-    int create_rc = efs_client_create_result(parent.ino, name, create_mode,
-                                              uid, gid, 0, &ino);
+    int create_rc = efs_client_symlink_result(parent.ino, name,
+                        (const uint8_t *)link, (uint32_t)len, uid, gid, &ino);
     if (create_rc != EFS_OK)
         return fuse_create_errno(create_rc, parent.ino, name);
-    size_t len = strlen(link);
-    if (len > 0) {
-        rc = efs_client_write(ino, 0, len, link);
-        if (rc != 0)
-            return -EIO;
-    } else if (efs_client_truncate(ino, 0) != 0)
-        return -EIO;
-    if (efs_client_report_dirty_ino(ino, 1) != EFS_OK)
-        return -EIO;
     if (out_ino)
         *out_ino = ino;
     return 0;
@@ -479,24 +481,17 @@ int efs_fuse_symlink_at(const char *link, fuse_ino_t parent_ino,
 
 int efs_fuse_readlink_ino(fuse_ino_t ino, char *buf, size_t size)
 {
-    struct efs_inode row;
-    int rc = efs_client_stat_ino((efs_ino_t)ino, &row);
+    if (!buf || size == 0)
+        return -EINVAL;
+    uint8_t target[EFS_MAX_PATH];
+    uint32_t length = sizeof(target);
+    int rc = efs_client_rpc_readlink(g_client.export_id, (efs_ino_t)ino,
+                                    target, &length);
     if (rc != EFS_OK)
-        return fuse_stat_errno(rc);
-    if (!efs_mode_is_lnk(row.mode))
-        return -EINVAL;
-    if (size == 0)
-        return -EINVAL;
-    size_t got = 0;
-    size_t want = size - 1;
-    if (want > row.size)
-        want = (size_t)row.size;
-    if (want > 0) {
-        rc = efs_client_read(row.ino, 0, want, buf, &got);
-        if (rc != 0)
-            return -EIO;
-    }
-    buf[got] = '\0';
+        return efs_rc_to_errno(rc);
+    size_t copied = length < size - 1 ? length : size - 1;
+    memcpy(buf, target, copied);
+    buf[copied] = '\0';
     return 0;
 }
 

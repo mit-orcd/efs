@@ -528,13 +528,17 @@ int efs_open_close_unadmitted(efs_ino_t ino)
     return waiting;
 }
 
-int wb_lock_budget(pthread_mutex_t *mu)
+int wb_lock_budget_observed(pthread_mutex_t *mu, int *attempted)
 {
-    if (!efs_client_rpc_deadline_ms())
+    if (attempted) *attempted = 0;
+    if (!efs_client_rpc_deadline_ms()) {
+        if (attempted) *attempted = 1;
         return pthread_mutex_lock(mu) == 0 ? EFS_OK : EFS_ERR_IO;
+    }
     for (;;) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
+        if (attempted) *attempted = 1;
         int rc = pthread_mutex_trylock(mu);
         if (!rc)
             return EFS_OK;
@@ -542,6 +546,11 @@ int wb_lock_budget(pthread_mutex_t *mu)
             return EFS_ERR_IO;
         usleep(1000);
     }
+}
+
+int wb_lock_budget(pthread_mutex_t *mu)
+{
+    return wb_lock_budget_observed(mu, NULL);
 }
 
 /* One retained release per iteration, with no RPC under the table mutex. */
@@ -688,6 +697,10 @@ static int efs_open_acquire_fileid_run(efs_ino_t ino, uint64_t create_generation
                 efs_open_set_leased(ino);
                 rc = efs_open_lease_resume_wait(request);
                 if (rc == EFS_OK && !request->complete) rc = EFS_ERR_BUSY;
+                /* OPEN has confirmed this exact FileID. The first PUT can
+                 * reuse it instead of fetching the same generation again. */
+                if (rc == EFS_OK)
+                    efs_client_put_fileid_note(ino, generation);
                 if (rc == EFS_OK && pending_token)
                     (void)efs_client_lease_reset(request);
             }

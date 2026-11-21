@@ -553,6 +553,8 @@ int server_raft_host_query_snapshot(const struct efs_msg_query_snapshot *req, vo
 int server_raft_host_query_page(const struct efs_msg_query_snapshot_v4 *req,void **reply,uint32_t *len);
 void server_raft_host_query_reply_free(void *reply);
 void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out);
+void server_raft_host_readlink(efs_ino_t ino,
+                               struct efs_msg_inode_readlink_reply *out);
 void server_raft_host_hold(efs_ino_t ino, uint32_t flags, uint64_t owner,
                            const struct efs_opid_req *q,
                            struct efs_msg_inode_reply *out);
@@ -564,13 +566,14 @@ void server_raft_host_flock(efs_ino_t ino, uint32_t op, uint64_t owner,
                             const uint8_t *sess_uuid, uint32_t sess_epoch,
                             const struct efs_opid_req *q, struct efs_msg_inode_reply *out);
 void server_raft_host_lookup(efs_ino_t parent, const char *name,
-                             struct efs_msg_inode_reply *out);
+                             struct efs_msg_inode_lookup_reply *out);
 /* Directory mutations take the request's op-id (`q`, NULL = none; I16):
  * a retry with the same identity gets the recorded verdict. */
 struct efs_opid_req;
 void server_raft_host_create(efs_ino_t parent, const char *name, uint32_t mode,
                              uint32_t uid, uint32_t gid, uint32_t flags,
                              uint64_t owner, const struct efs_opid_req *q,
+                             const uint8_t *target, uint32_t target_len,
                              struct efs_msg_inode_reply *out);
 void server_raft_host_create_retained(const struct efs_msg_create_retained *,
                                       struct efs_msg_create_retained_reply *);

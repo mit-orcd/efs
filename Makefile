@@ -34,6 +34,11 @@ CFLAGS = -O3 -g -fno-omit-frame-pointer -march=native -mtune=native \
 ifeq ($(EFS_FAULTS),1)
 CFLAGS += -DEFS_FAULTS=1
 endif
+# Separate instrumentation-only build; never enable in normal acceptance.
+ifeq ($(EFS_PUT_PHASE_DIAGNOSTICS),1)
+CFLAGS += -DEFS_PUT_PHASE_DIAGNOSTICS=1
+endif
+
 ifeq ($(EFS_MEMCHECK),1)
 CFLAGS += -DEFS_MEMCHECK=1
 endif
@@ -132,7 +137,7 @@ COMMON_SRCS = src/meta/append_plan.c $(COMMON_DIR)/publication.c $(COMMON_DIR)/p
               src/client/ops.c \
               src/client/read.c \
               src/client/write.c \
-              src/client/bufpool.c src/client/writer_state.c src/client/publication_ack_owner.c src/client/publication_writeback.c src/client/put_ticket_owner.c src/client/stop_phase.c src/client/data_commit.c src/client/put_window.c \
+              src/client/bufpool.c src/client/writer_state.c src/client/publication_ack_owner.c src/client/publication_writeback.c src/client/put_ticket_owner.c src/client/stop_phase.c src/client/data_commit.c src/client/put_window.c src/client/put_phase.c \
               src/client/inode_rpc.c \
               src/client/stage_evict.c \
               src/client/node_cache.c
@@ -303,6 +308,7 @@ test-report-pressure:
 	python3 tests/test_wb_worker_budget.py
 	python3 tests/test_wb_drain_budget.py
 	python3 tests/test_append_flush_budget.py
+	python3 tests/test_append_lock_attribution.py
 	python3 tests/test_append_burst_clock.py
 	python3 tests/test_append_oracle.py
 	python3 tests/test_append_failover_accounting.py
@@ -612,6 +618,9 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_applied_interval.py
 	python3 tests/test_cursor_checkpoint.py
 	python3 tests/test_lookup_errno.py
+	python3 tests/test_lookup_parent_authority.py
+	python3 tests/test_lookup_parent_wire.py
+	python3 tests/test_lookup_parent_boundary.py
 	python3 tests/test_storage_capacity.py
 	python3 tests/test_status_version.py
 	python3 tests/test_create_credentials.py
@@ -630,6 +639,27 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_read_errno.py
 	python3 tests/test_opendir_authority_errno.py
 	python3 tests/test_xattr_names.py
+	python3 tests/test_soak_store_usage.py
+	python3 tests/test_soak_symlink_probe.py
+	python3 tests/test_soak_fixture_archive.py
+	python3 tests/test_soak_close_continuous.py
+	python3 tests/test_soak_prepare_continuous.py
+	python3 tests/test_soak_start_continuous.py
+	python3 tests/test_soak_deep_phase.py
+	python3 tests/test_soak_closure_gate.py
+	python3 tests/test_soak_monitor_shutdown.py
+	python3 tests/test_soak_continuous_coverage.py
+	python3 tests/test_soak_deep_phase_only.py
+	python3 tests/test_soak_put_attribution.py
+	python3 tests/test_put_phase.py
+	python3 tests/test_soak_snapshot_ring.py
+	python3 tests/test_soak_service.py
+	python3 tests/test_soak_retry_tracker.py
+	python3 tests/test_soak_workload_accounting.py
+	python3 tests/test_soak_lease_writer.py
+	python3 tests/test_soak_write_diagnostics.py
+	python3 tests/test_xattr_rpc_identity.py
+	python3 tests/test_xattr_wire.py
 	python3 tests/test_unlink_authority_errno.py
 	python3 tests/test_fallocate_errno.py
 	python3 tests/test_virtual_export_handles.py
@@ -668,6 +698,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_namespace_leader_route.py
 	python3 tests/test_metadata_read_route.py
 	python3 tests/test_namespace_admission_rounds.py
+	python3 tests/test_mkdir_admission_apply.py
 	python3 tests/test_session_combined_group.py
 	python3 tests/test_namespace_authority.py
 	python3 tests/test_w23_samples.py
@@ -713,6 +744,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_flock_description_release.py
 	python3 tests/test_readdir_permission_authority.py
 	python3 tests/test_pending_create_command.py
+	python3 tests/test_symlink_read_rpc.py
 	python3 tests/test_lock_apply_verdict.py
 	python3 tests/test_applied_cursor.py
 	python3 tests/test_tiny_fragment_audit.py
@@ -740,6 +772,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_orcd_ready.py
 	python3 tests/test_pressure_admission.py
 	python3 tests/test_pressure_background.py
+	python3 tests/test_pressure_contention.py
+	python3 tests/test_pressure_wait_budget.py
 	python3 tests/test_pressure_index.py
 	python3 tests/test_query_node_warmup.py
 	python3 tests/test_runtime_exe_identity.py
@@ -1332,6 +1366,20 @@ tests/faults/raft/%.o: src/raft/%.c src/raft/raft_disk_internal.h $(wildcard inc
 tests/faults/meta/%.o: src/meta/%.c $(wildcard src/meta/meta_apply/*.h) $(wildcard include/efs/*.h) .build_id.stamp
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) -c -o $@ $<
+
+# Narrow symlink failure probe: only the namespace object has fault hooks.
+tests/faults/symlink_namespace.o: src/client/efs_fuse/namespace.c $(wildcard src/client/efs_fuse/*.h) $(wildcard include/efs/*.h) .build_id.stamp
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client/efs_fuse -c -o $@ $<
+tests/faults/symlink-client: tests/faults/symlink_namespace.o $(filter-out src/client/efs_fuse/namespace.o,$(CLIENT_OBJS)) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $^ $(LDFLAGS) $(FUSE_LIBS)
+
+# Reply-loss probe: enable only inode RPC faults, leaving normal client intact.
+tests/faults/symlink_rpc.o: src/client/inode_rpc.c src/client/metadata_read_route.h $(wildcard src/client/*.h) $(wildcard include/efs/*.h) .build_id.stamp
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) -Isrc/client -c -o $@ $<
+tests/faults/symlink-replay-client: tests/faults/symlink_rpc.o $(filter-out src/client/inode_rpc.o,$(CLIENT_OBJS)) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $^ $(LDFLAGS) $(FUSE_LIBS)
 
 tests/faults/efsd: $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(LIB) $(LDFLAGS)

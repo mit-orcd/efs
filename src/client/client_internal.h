@@ -248,6 +248,11 @@ int efs_client_ino_has_plock(efs_ino_t ino);
 int efs_dcache_ino_pinned(efs_ino_t ino);
 int efs_client_rpc_lookup(efs_export_id_t export_id, efs_ino_t parent,
                           const char *name, struct efs_inode *out);
+/* Fresh same-request parent attributes; caller authorizes before child adoption. */
+int efs_client_rpc_lookup_parent(efs_export_id_t export_id, efs_ino_t parent,
+    const char *name, struct efs_inode *out, struct efs_inode *parent_out);
+void efs_client_lookup_note(const struct efs_inode *row);
+
 int efs_client_rpc_lookup_path(efs_export_id_t export_id, efs_ino_t start,
                                const char *path, uint32_t flags,
                                struct efs_msg_inode_lookup_path_reply *out);
@@ -255,8 +260,14 @@ int efs_client_rpc_create(efs_export_id_t export_id, efs_ino_t parent,
                           const char *name, uint32_t mode, uid_t uid, gid_t gid,
                           uint32_t flags, efs_ino_t *out_ino,
                           struct efs_inode *out);
+int efs_client_rpc_symlink(efs_export_id_t export_id, efs_ino_t parent,
+                           const char *name, const uint8_t *target,
+                           uint32_t target_len, uid_t uid, gid_t gid,
+                           struct efs_inode *out);
 int efs_client_rpc_getattr(efs_export_id_t export_id, efs_ino_t ino,
                            struct efs_inode *out);
+int efs_client_rpc_readlink(efs_export_id_t export_id, efs_ino_t ino,
+                            uint8_t *target, uint32_t *length);
 /* Local-first getattr (open fd). RPC only on a table miss. */
 int efs_client_stat_ino(efs_ino_t ino, struct efs_inode *out);
 /* Open fd: local size, server nlink. A peer unlink is invisible in the
@@ -395,6 +406,8 @@ void efs_client_put_release(uint64_t seq, int landed);
 struct efs_put_admit_cohort {
     unsigned running; /* entered, not yet queued or left (under the admit lock) */
 };
+/* Reuse a server-confirmed immutable FileID; does not authorize a PUT. */
+void efs_client_put_fileid_note(efs_ino_t ino, uint64_t generation);
 void efs_client_put_cohort_enter(struct efs_put_admit_cohort *);
 void efs_client_put_cohort_leave(void);
 /* No REPORT will carry this object again (confirmed or superseded). */
@@ -789,6 +802,10 @@ int efs_client_create_result(efs_ino_t parent, const char *name, uint32_t mode,
 int efs_client_create_result_inode(efs_ino_t parent, const char *name, uint32_t mode,
                                    uid_t uid, gid_t gid, uint32_t flags,
                                    efs_ino_t *ino, struct efs_inode *created);
+
+int efs_client_symlink_result(efs_ino_t parent, const char *name,
+                               const uint8_t *target, uint32_t target_len,
+                               uid_t uid, gid_t gid, efs_ino_t *ino);
 
 /* Remove a file or directory. */
 int efs_client_unlink(efs_ino_t parent, const char *name, bool is_dir);

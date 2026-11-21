@@ -795,3 +795,32 @@ python3 tests/test_u4_wait_join.py	5	1	U4 joined WAIT retries on the real host_l
 python3 tests/test_u4_wait_close.py	5	1	U4 bounded threaded ownership harness; controlled transport/lease seams, Linux/live excluded	test	client/efs_fuse.open	K114 close ordering, unknown retention, description release and fixed resource caps
 python3 tests/test_k148_dead_coordinator.py	10	3	K148: ten passing runs on fstor007 (load 1 to 5), 3.1 to 5.0 s each -> 10 s (1.25x rounded up to 5 s); three daemons, one mount, four writers	test-long	server/raft_host.report	K148: a REPORT retried after its coordinator was SIGKILLed between PREPARE and DECIDE finishes within the 3 s bound
 python3 tests/test_k148_peer_silent.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.txn	K148: a peer is silent only in every led group, never on tenure under one election timeout
+python3 tests/test_soak_store_usage.py	30	1	fast suite, 30 s ceiling	test	harness	soak store usage regression
+python3 tests/test_soak_retry_tracker.py	30	1	fast suite, 30 s ceiling	test	harness	soak retry tracker regression
+python3 tests/test_soak_workload_accounting.py	30	1	fast suite, 30 s ceiling	test	harness	soak workload accounting regression
+python3 tests/test_soak_lease_writer.py	30	1	fast suite, 30 s ceiling	test	harness	soak lease writer regression
+python3 tests/test_soak_write_diagnostics.py	30	1	fast suite, 30 s ceiling	test	harness	soak write diagnostics regression
+python3 tests/test_xattr_rpc_identity.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	xattr rpc identity regression
+python3 tests/test_xattr_wire.py	30	1	fast suite, 30 s ceiling	test	server/handler	Xattr mutation identity framing and read wire regression
+python3 tests/test_soak_snapshot_ring.py	30	1	fast suite, 30 s ceiling	test	harness	Bounded continuous snapshot retention and restart idempotence
+python3 tests/test_soak_service.py	30	1	fast suite, 30 s ceiling	test	harness	Continuous owned service preserves disk cutoff and bounded logs
+python3 tests/test_soak_continuous_coverage.py	30	1	fast suite, 30 s ceiling	test	harness	Continuous coverage preserves denominators, bounds history, refuses ambiguous restart and reaps timed-out children
+python3 tests/test_soak_monitor_shutdown.py	30	1	fast suite, 30 s ceiling	test	harness	Stop race, revocation failure, durable lease expiry and unchanged safety floors
+python3 tests/test_soak_closure_gate.py	30	1	fast suite, 30 s ceiling	test	harness	Closure receipt identity, monitor lock release, expiry and drain failure gates
+python3 tests/test_soak_close_continuous.py	30	1	fast suite, 30 s ceiling	test	harness	Owned continuous shutdown ordering, failed drain/unmount and final verification
+python3 tests/test_soak_prepare_continuous.py	30	1	fast suite, 30 s ceiling	test	harness	Continuous staging identity and hash refusal, denied leases and partial-attempt latch
+python3 tests/test_soak_start_continuous.py	30	1	fast suite, 30 s ceiling	test	harness	Continuous startup readiness, admission ordering and ambiguous launch failure latch
+python3 tests/test_soak_deep_phase.py	30	1	fast suite, 30 s ceiling	test	harness	Bounded deep-directory phase aggregation and diagnostic lease refusal
+python3 tests/test_soak_fixture_archive.py	30	1	fast suite, 30 s ceiling	test	harness	Bounded final evidence and verified allowlisted raw fixture pruning
+python3 tests/test_soak_symlink_probe.py	30	1	fast suite, 30 s ceiling	test	harness	Symlink probe refuses expired leases and distinguishes known failures from harness errors
+python3 tests/test_symlink_read_rpc.py	30	1	fast suite, 30 s ceiling	test	server/raft_host,client	Metadata symlink read authority, forwarding and client bounds
+python3 tests/test_mkdir_admission_apply.py	60	1	fast suite, 60 s ceiling	test	server/raft_host.session,server/raft_host	MKDIR co-commit authority, real namespace receipts and cold atomic rollback
+python3 tests/test_pressure_contention.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append	Held pressure stripe does not starve alternative reclaim; deadlines and real errors remain honest
+python3 tests/test_pressure_wait_budget.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.write	Late pressure reclaim uses inherited deadline and real buffer credits without early refusal
+python3 tests/test_soak_deep_phase_only.py	30	1	fast suite, 30 s ceiling	test	harness	Opt-in bounded phase-only coverage, worker join, verdicts and owned cancellation
+python3 tests/test_append_lock_attribution.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append	Distinguish expired-before-lock budget from real cross-inode append stripe collision
+python3 tests/test_put_phase.py	30	1	new bounded local diagnostic owner/reader regression; Linux budget validation owed	test	client/put_phase,client/write,harness	Default-OFF PUT aggregate timing, atomic snapshots, deterministic real-flow equivalence, negative controls, caps and failures
+python3 tests/test_lookup_parent_authority.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.lookup	Fresh parent permissions before child adoption in one LOOKUP RPC
+python3 tests/test_lookup_parent_wire.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Explicit LOOKUP parent authority and bounded forwarding
+python3 tests/test_lookup_parent_boundary.py	30	1	fast suite, 30 s ceiling	test	server/handler	Exact LOOKUP parent request and reply boundaries
+python3 tests/test_soak_put_attribution.py	30	1	new local harness; Linux budget validation owed	test	harness	PUT attribution lifecycle, provenance refusal, normal-mode isolation and closed-map pruning

@@ -13,6 +13,7 @@ code=r'''
 #include <assert.h>
 #include <unistd.h>
 #define EFS_OK 0
+#define FUSE_PRESSURE_CONTENDED 1
 #define EFS_ERR_BUSY -13
 #define EFS_ERR_NOMEM -4
 #define EFS_ERR_QUOTA -5
@@ -20,10 +21,13 @@ code=r'''
 #define EFS_DCACHE_ENTRY_BUDGET 1024
 typedef uint64_t efs_ino_t;
 static int expired,available=1,credit,kicks,worker=1,high=1,drains,drain_rc,unreserves,cohorts_to_free=1,whole_drains;
-static int efs_client_rpc_past_deadline(void){return expired;}
+static uint64_t now=1,deadline;static int no_dirty,expire_drain,waits;
+static int efs_client_rpc_past_deadline(void){return expired||(deadline&&now>=deadline);}
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
-static uint64_t efs_client_rpc_deadline_ms(void){return 0;}
-static uint64_t stats_now_ms(void){return 1;}
+static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+static uint64_t stats_now_ms(void){return now;}
+static int test_usleep(unsigned us){waits++;now+=(us+999)/1000;available=1;return 0;}
+#define usleep test_usleep
 static int efs_buf_reserve_request(uint64_t b,uint64_t m){assert(b&&m&&!credit);if(!available)return EFS_ERR_BUSY;credit=1;return 0;}
 static void efs_buf_unreserve(void){assert(credit);credit=0;unreserves++;}
 static int efs_buf_should_drain(void){return high;}
@@ -32,11 +36,11 @@ static void efs_buf_budget_stats(uint64_t*a,uint64_t*b,uint64_t*c,uint64_t*d){*a
 static void efs_buf_metadata_stats(uint64_t*a,uint64_t*b,uint64_t*c){*a=*b=*c=0;}
 static void efs_rdcache_trim(void){}
 static void efs_dcache_trim_metadata(void){}
-static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){return after?0:42;}
+static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){return no_dirty||after?0:42;}
 static void efs_buf_drain_enter(void){}
 static void efs_buf_drain_leave(void){}
 static int __attribute__((unused)) efs_append_flush_report(void*f,efs_ino_t ino){(void)f;assert(ino==42);whole_drains++;return EFS_ERR_BUSY;}
-static int __attribute__((unused)) fuse_pressure_flush(efs_ino_t ino){assert(ino==42);drains++;if(!drain_rc&&!--cohorts_to_free){available=1;high=0;}return drain_rc;}
+static int __attribute__((unused)) fuse_pressure_flush(efs_ino_t ino){assert(ino==42);drains++;if(expire_drain)now=deadline;if(!drain_rc&&!--cohorts_to_free){available=1;high=0;}return drain_rc;}
 '''+s[a:b]+r'''
 int main(void){
 assert(!fuse_write_admit(1048576)&&credit&&kicks==1&&!drains&&!unreserves);
@@ -50,6 +54,12 @@ drain_rc=0;cohorts_to_free=1;assert(!fuse_write_admit(1048576)&&credit);efs_buf_
 available=0;cohorts_to_free=3;int before=drains;
 assert(!fuse_write_admit(1048576)&&credit&&drains==before+3&&!whole_drains);efs_buf_unreserve();
 expired=1;assert(fuse_write_admit(1)==-EAGAIN&&!credit);
+expired=0;available=0;no_dirty=1;deadline=100;now=1;waits=0;
+assert(fuse_write_admit(1)==-EAGAIN&&!credit&&waits==1&&now==deadline);
+available=0;no_dirty=0;deadline=200;now=101;expire_drain=1;cohorts_to_free=1;
+assert(fuse_write_admit(1)==-EAGAIN&&!credit&&now==deadline);
+expire_drain=0;available=0;no_dirty=1;deadline=1000;now=1;waits=0;
+assert(!fuse_write_admit(1)&&credit&&waits==1&&now<deadline);efs_buf_unreserve();
 puts("pressure admission: reserved success, worker failure fallback, real budget refusal, error propagation, deadline PASS");
 }
 '''

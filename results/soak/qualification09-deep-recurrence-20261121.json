@@ -1,0 +1,52 @@
+{
+  "counts": {
+    "FAIL": 5,
+    "PASS": 215,
+    "SKIP": 3
+  },
+  "rc": 1,
+  "round": 10,
+  "selected": 223,
+  "source": "48300a2bca69ac3b18d40f0d149555e533787dc8",
+  "state": "COMPLETE_WITH_ISSUES",
+  "time": 1795277121.8858364,
+  "failures": {
+    "concurrent_creates_same_dir": {
+      "count": 11,
+      "example": "timeout after 15s",
+      "first_round": 0,
+      "last_round": 10
+    },
+    "dir_deep_nesting": {
+      "count": 1,
+      "example": "timeout after 15s",
+      "first_round": 10,
+      "last_round": 10
+    },
+    "dir_many_files": {
+      "count": 11,
+      "example": "timeout after 75s",
+      "first_round": 0,
+      "last_round": 10
+    },
+    "mtime_monotonic_many_writes": {
+      "count": 11,
+      "example": "timeout after 15s",
+      "first_round": 0,
+      "last_round": 10
+    },
+    "names_crazy_dirs": {
+      "count": 11,
+      "example": "timeout after 15s",
+      "first_round": 0,
+      "last_round": 10
+    }
+  },
+  "deep_cases": {
+    "dir_deep_nesting": "FAIL",
+    "dir_deep_nesting_beyond_64": "PASS"
+  },
+  "run": "mac-continuous-qual-live-20261121-09",
+  "assessment": "Intermittent dir_deep_nesting timeout remains open after rounds 0\u20139 passed. Beyond-64 passed in round 10. No root cause inferred.",
+  "fix_chat": "01a1fabc-1a72-7fe3-a905-e5852207bcea"
+}

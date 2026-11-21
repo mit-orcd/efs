@@ -14,6 +14,8 @@ def function(name):
 ops=Path(os.environ.get('OPID_CREATE_OPS_SOURCE',root/'src/client/ops.c')).read_text()
 a=ops.index('int efs_client_create_result_inode(');b=ops.index('\n}',a)+2
 create_api=ops[a:b]
+a=ops.index('int efs_client_symlink_result(');b=ops.index('\n}',a)+2
+create_api+=ops[a:b]
 namespace_api=[]
 for name in ('first_child_name_cb','efs_client_unlink','efs_client_link'):
     m=re.search(r'^(?:static )?[^\n;]*\b'+name+r'\([^;]+?\)\n\{',ops,re.M)
@@ -48,7 +50,8 @@ void efs_client_rpc_set_deadline_ms(uint64_t d) {test_deadline=d;}
 static int admit_rc;
 int efs_client_report_admit(uint64_t n) {(void)n;return admit_rc;}
 void efs_client_report_unreserve(void) {}
-static void create_stage_inode(efs_ino_t p,const char *n,uint32_t m,uid_t u,gid_t g,const struct efs_inode *o,int publish) {(void)p;(void)n;(void)m;(void)u;(void)g;(void)o;(void)publish;}
+static unsigned clean_stages;
+static void create_stage_inode(efs_ino_t p,const char *n,uint32_t m,uid_t u,gid_t g,const struct efs_inode *o,int publish) {(void)p;(void)n;(void)m;(void)u;(void)g;(void)o;if(!publish)clean_stages++;}
 static unsigned pins,dir_locks;
 void efs_client_stage_pin(efs_ino_t ino) {(void)ino;pins++;}
 void efs_client_stage_unpin(efs_ino_t ino) {(void)ino;assert(pins);pins--;}
@@ -95,7 +98,7 @@ static int rpc_send_recv_dual(uint8_t type,const void *buf,uint32_t length,uint8
     (void)reply;(void)unused;return send(type,buf,length,out,outlen);
 }
 '''+'\n'.join(function(name) for name in ('opid_seed_locked','opid_take_locked','opid_begin','opid_end','opid_suffix',
-                                        'efs_client_rpc_create','efs_client_rpc_unlink',
+                                        'rpc_create_target','efs_client_rpc_create','efs_client_rpc_symlink','efs_client_rpc_unlink',
                                         'efs_client_rpc_rename_at','efs_client_rpc_link'))+create_api+'\n'.join(namespace_api)+r'''
 static pthread_mutex_t hold_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t hold_cv=PTHREAD_COND_INITIALIZER;
@@ -245,6 +248,18 @@ int main(void) {
         for(int i=0;i<EFS_OPID_REPLY_CACHE;i++)opid_end(i);
     }
     puts("public UNLINK/RMDIR/LINK: healthy delayed frontier, one identity, inherited deadline and pin cleanup PASS");
+    before=calls;
+    admit_rc=EFS_ERR_BUSY; /* Metadata symlinks need no data-publication credit. */
+    unsigned clean_before=clean_stages;created=0;
+    assert(efs_client_symlink_result(1,"test",(const uint8_t*)"target",6,0,0,&created)==EFS_OK);
+    assert(created==42 && calls==before+1 && clean_stages==clean_before+1 && !test_deadline);
+    for(int i=0;i<EFS_OPID_REPLY_CACHE;i++)assert(opid_begin(&held[i])>=0);
+    before=calls;test_deadline=mono_ms()+20;inherited=test_deadline;created=42;
+    assert(efs_client_symlink_result(1,"test",(const uint8_t*)"target",6,0,0,&created)==EFS_ERR_BUSY);
+    assert(!created && calls==before && clean_stages==clean_before+1 && test_deadline==inherited);
+    test_deadline=0;admit_rc=0;
+    for(int i=0;i<EFS_OPID_REPLY_CACHE;i++)opid_end(i);
+    puts("atomic symlink: clean staging without REPORT admission; failed admission restores inherited deadline PASS");
     before=calls;
     g_client.opid_next=UINT64_MAX;
     begin=mono_ms();test_deadline=begin+3000;

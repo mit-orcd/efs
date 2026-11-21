@@ -2,6 +2,7 @@
 #include "efs/settings.h"
 #include "client_internal.h"
 #include "put_window.h"
+#include "put_phase.h"
 #include "sparse_metadata.h"
 #include "efs/protocol.h"
 #include "efs/network.h"
@@ -4167,7 +4168,9 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
     for (int attempt = 1; attempt <= 128; attempt++) {
         memset(quota, 0, sizeof(quota));
         *quota_mask = 0;
+        struct efs_put_phase_token attempt_phase=efs_put_phase_begin(EFS_PP_ATTEMPT);
         rc = put_fragments_parallel_once(ticket, fragments, failed, acked, quota, seq, epoch, pos);
+        efs_put_phase_end(attempt_phase,rc);
         for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
             if (acked[i])
                 node_note_back(nodes[i]);
@@ -4213,7 +4216,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             if (missing & *quota_mask) rc = EFS_ERR_QUOTA;
             if (rc == EFS_ERR_QUOTA) {
                 if (put_quota_has_spares(nodes, *quota_mask)) return rc;
-                if (efs_client_rpc_past_deadline() || report_retry_pause(50000) != EFS_OK)
+                if (efs_client_rpc_past_deadline() || EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000)) != EFS_OK)
                     return rc;
                 continue;
             }
@@ -4227,7 +4230,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             if (failed[mi] == 3 && nodes[mi] != 0 && !efs_client_node_is_down(nodes[mi])) {
                 if (efs_client_rpc_past_deadline())
                     return EFS_ERR_BUSY;
-                int pause_rc = report_retry_pause(50000);
+                int pause_rc = EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000));
                 if (pause_rc != EFS_OK) return pause_rc;
                 continue;
             }
@@ -4250,7 +4253,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                                    failed[mi]);
         }
         if (rc == EFS_ERR_QUOTA && *quota_mask && !put_quota_has_spares(nodes, *quota_mask)) {
-            if (efs_client_rpc_past_deadline() || report_retry_pause(50000) != EFS_OK)
+            if (efs_client_rpc_past_deadline() || EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000)) != EFS_OK)
                 return rc;
             continue;
         }
@@ -4261,7 +4264,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
         /* Pressure is a healthy negative reply. Keep the same ticket and
          * placement, retry only inside the inherited whole-operation budget. */
         if (rc == EFS_ERR_BUSY) {
-            int pause_rc = report_retry_pause(50000);
+            int pause_rc = EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000));
             if (pause_rc != EFS_OK) return pause_rc;
             continue;
         }
@@ -4312,7 +4315,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
         if (hard_attempts < 4) {
             useconds_t base = 100000u << (hard_attempts - 1); /* 100,200,400ms */
             useconds_t jitter = (useconds_t)(rand() % 50000);
-            int pause_rc = report_retry_pause(base + jitter);
+            int pause_rc = EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(base + jitter));
             if (pause_rc != EFS_OK) return pause_rc;
         }
     }
@@ -4370,12 +4373,16 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
         uint64_t ack_seq[EFS_NUM_FRAGMENTS], ack_epoch[EFS_NUM_FRAGMENTS],
             ack_pos[EFS_NUM_FRAGMENTS];
         efs_put_snap_order = snap_order;
+        struct efs_put_phase_token admit_phase=efs_put_phase_begin(EFS_PP_ADMIT);
         rc = efs_client_put_admit(ino, chunk_index, nodes, checksums, frag_len,
                                   delta_off, delta_len, ticket);
+        efs_put_phase_end(admit_phase,rc);
         if (rc != EFS_OK)
             break;
+        struct efs_put_phase_token run_phase=efs_put_phase_begin(EFS_PP_RUN);
         rc = put_fragments_parallel_run(ticket, fragments, &quota_mask, ack_seq, ack_epoch,
                                         ack_pos, &away_mask);
+        efs_put_phase_end(run_phase,rc);
         if (rc == EFS_OK && away_mask && placement < EFS_NUM_FRAGMENTS - 1 &&
             !efs_client_rpc_past_deadline()) {
             /* K35: a member failed hard and the stripe was acknowledged on
@@ -4410,7 +4417,9 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
             rc = degraded_record(ino, chunk_index, ticket->object, ticket->nodes, away_mask, -1);
         if (rc == EFS_OK) {
             /* K35: fsync proves this object from its acknowledgements. */
+            struct efs_put_phase_token stripe_phase=efs_put_phase_begin(EFS_PP_STRIPE);
             rc = efs_client_stripe_note(ticket, ack_seq, ack_epoch, ack_pos);
+            efs_put_phase_end(stripe_phase,rc);
             if (rc == EFS_OK)
                 break;
             efs_client_degraded_drop(ino, chunk_index, ticket->object);
@@ -4457,10 +4466,12 @@ int efs_client_put_fragments_parallel(efs_ino_t ino, uint32_t chunk_index,
                                       uint32_t delta_off, uint32_t delta_len,
                                       struct efs_put_ticket *ticket)
 {
+    struct efs_put_phase_token body_phase=efs_put_phase_begin(EFS_PP_BODY);
     efs_client_op_silent_clear();
     int rc = put_fragments_parallel_body(ino, chunk_index, nodes, fragments, frag_len, checksums,
                                          delta_off, delta_len, ticket);
     efs_client_op_silent_clear();
+    efs_put_phase_end(body_phase,rc);
     return rc;
 }
 

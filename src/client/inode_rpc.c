@@ -835,6 +835,36 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
 static int rpc_writer_retry_pause(unsigned attempt);
 
 #if EFS_FAULTS
+/* Test-only one-shot loss of a successful REMOVE reply. The ordinary RPC
+ * loop must resend the same operation identity; no production retry policy
+ * or verdict is changed. Marker is consumed only for the named test xattr. */
+static int rpc_fault_xattr_reply(uint8_t type, const void *buf, uint32_t len,
+                                 uint8_t rtype, const void *payload, uint32_t plen)
+{
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    const char *marker = getenv("EFS_FAULT_XATTR_REMOVE_REPLY_FILE");
+    const char name[] = "user.soak-replay";
+    if (!marker || type != EFS_MSG_XATTR || rtype != EFS_MSG_XATTR_REPLY ||
+        len < sizeof(struct efs_msg_xattr) ||
+        plen < offsetof(struct efs_msg_xattr_reply, data)) return 0;
+    const struct efs_msg_xattr *req = buf;
+    const struct efs_msg_xattr_reply *reply = payload;
+    if (req->op != EFS_XATTR_REMOVE || req->nlen != sizeof(name)-1 || req->vlen ||
+        len != sizeof(*req)+req->nlen+EFS_OPID_WIRE_LEN ||
+        memcmp((const uint8_t *)buf+sizeof(*req),name,sizeof(name)-1) ||
+        reply->status != EFS_INODE_RPC_OK) return 0;
+    int dropped = 0;
+    pthread_mutex_lock(&mu);
+    if (!unlink(marker)) {
+        struct efs_opid_req q;
+        efs_opid_req_unpack(&q,(const uint8_t *)buf+len-EFS_OPID_WIRE_LEN);
+        fprintf(stderr,"test-xattr-reply-lost seq=%llu\n",(unsigned long long)q.id.seq);
+        dropped = EFS_ERR_NET;
+    }
+    pthread_mutex_unlock(&mu);
+    return dropped;
+}
+
 /* Test-only: consume a committed CREATE reply, then hide a replay as BUSY.
  * Retained FUSE CREATE uses separate framing and may switch submit/probe or
  * advance its ACK. Its creation arguments, identity and durable result must
@@ -1023,6 +1053,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
     int attempt = 0, tried = 0;
     unsigned last_status = 255;
     int read_route = type == EFS_MSG_INODE_LOOKUP || type == EFS_MSG_INODE_GETATTR;
+    struct efs_lookup_path_anc lookup_parent = {0};
     uint64_t failed_read_hints = 0; /* this read only; never receipt routing */
     int bypass_read_cache = 0;
     uint64_t read_key = read_route ? efs_meta_read_route_key(type,req,req_len) : 0;
@@ -1099,6 +1130,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
         int rc = efs_conn_recv_msg(conn, &rtype, &payload, &plen);
         efs_metric_end(&wait_metric);
 #if EFS_FAULTS
+        if (!rc) rc=rpc_fault_xattr_reply(type,req,req_len,rtype,payload,plen);
         if (!rc) rc=rpc_fault_create_reply(type,req,req_len,rtype,payload,plen);
 #endif
         unsigned long long t3 = prof ? rpc_prof_now_us() : 0;
@@ -1127,7 +1159,8 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             rpc_tl_lost++; /* a reply arrived too late to be used */
             goto exhausted;
         }
-        if (rtype != expect || plen < reply_len) {
+        if (rtype != expect || plen < reply_len ||
+            (expect == EFS_MSG_INODE_LOOKUP_REPLY && plen != sizeof(struct efs_msg_inode_lookup_reply))) {
             fprintf(stderr, "inode-rpc: proto type=%u rtype=%u plen=%u "
                     "reply_len=%u nid=%u\n",
                     type, rtype, plen, reply_len, nid);
@@ -1149,6 +1182,20 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
         }
         free(payload);
         struct efs_msg_inode_reply *r = reply;
+        if (type == EFS_MSG_INODE_LOOKUP && req_len == sizeof(struct efs_msg_inode_lookup) &&
+            reply_len == sizeof(struct efs_msg_inode_lookup_reply)) {
+            struct efs_msg_inode_lookup_reply *lookup = reply;
+            efs_ino_t parent = ((const struct efs_msg_inode_lookup *)req)->parent;
+            if (lookup->parent_state == EFS_LOOKUP_PARENT_PRESENT && lookup->parent.ino == parent)
+                lookup_parent = lookup->parent;
+            else if (lookup_parent.ino && lookup->parent_state == EFS_LOOKUP_PARENT_NONE &&
+                     r->status != EFS_INODE_RPC_OK && r->status != EFS_INODE_RPC_NOT_FOUND) {
+                /* Retry routing must not erase a parent proof already read
+                 * during this call. Never infer one from a child answer. */
+                lookup->parent = lookup_parent;
+                lookup->parent_state = EFS_LOOKUP_PARENT_PRESENT;
+            }
+        }
         last_status = r->status;
         if (read_route && r->status == EFS_INODE_RPC_OK && r->read_node_id &&
             r->read_node_id <= __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)) {
@@ -1475,37 +1522,82 @@ int efs_client_victim_lookup(efs_ino_t parent, const char *name, struct efs_vict
     return EFS_OK;
 }
 
-int efs_client_rpc_lookup(efs_export_id_t export_id, efs_ino_t parent,
-                          const char *name, struct efs_inode *out)
+int efs_client_rpc_lookup_parent(efs_export_id_t export_id, efs_ino_t parent,
+    const char *name, struct efs_inode *out, struct efs_inode *parent_out)
 {
+    if(!parent || !name || !*name || strlen(name)>=EFS_MAX_NAME || !out || !parent_out)
+        return EFS_ERR_INVAL;
+    memset(parent_out,0,sizeof(*parent_out));
     struct efs_msg_inode_lookup req;
-    memset(&req, 0, sizeof(req));
-    req.export_id = export_id;
-    req.parent = parent;
-    if (name)
-        strncpy(req.name, name, EFS_MAX_NAME - 1);
-    struct efs_msg_inode_reply r;
-    /* The raft host resolves dentry placement (local vs hashed layout)
-     * internally and bounces when the answering node lacks a group, so the
-     * client always enters at the parent directory's shard. */
-    int rc = rpc_send_recv_owner(parent, EFS_MSG_INODE_LOOKUP, &req, sizeof(req),
-                                 EFS_MSG_INODE_LOOKUP_REPLY, &r, sizeof(r));
-    if (rc != EFS_OK)
+    memset(&req,0,sizeof(req));req.export_id=export_id;req.parent=parent;
+    strcpy(req.name,name);
+    struct efs_msg_inode_lookup_reply r;
+    memset(&r,0,sizeof(r));
+    int rc=rpc_send_recv_owner(parent,EFS_MSG_INODE_LOOKUP,&req,sizeof(req),
+                              EFS_MSG_INODE_LOOKUP_REPLY,&r,sizeof(r));
+    if (rc != EFS_OK) {
+        /* The bounded retry loop can finish after an earlier valid parent
+         * read. Preserve that permission proof even when its child failed. */
+        if (r.parent_state == EFS_LOOKUP_PARENT_PRESENT && r.parent.ino == parent) {
+            parent_out->ino=parent;parent_out->mode=r.parent.mode;
+            parent_out->uid=r.parent.uid;parent_out->gid=r.parent.gid;
+        }
         return rc;
-    if (r.status != EFS_INODE_RPC_OK)
-        return rpc_status_to_efs(r.status);
-    rpc_learn_leader(&r);
-    vic_note(&r.inode);
-    if (out)
-        *out = r.inode;
+    }
+    if(r.parent_state==EFS_LOOKUP_PARENT_ABSENT) {
+        if(r.parent.ino!=parent || r.rpc.status!=EFS_INODE_RPC_NOT_FOUND)
+            return EFS_ERR_PROTO;
+        return EFS_ERR_NOT_FOUND;
+    }
+    if(r.parent_state==EFS_LOOKUP_PARENT_NONE) {
+        if(r.rpc.status==EFS_INODE_RPC_OK || r.rpc.status==EFS_INODE_RPC_NOT_FOUND)
+            return EFS_ERR_PROTO;
+        return rpc_status_to_efs(r.rpc.status);
+    }
+    if(r.parent_state!=EFS_LOOKUP_PARENT_PRESENT || r.parent.ino!=parent)
+        return EFS_ERR_PROTO;
+    parent_out->ino=parent;parent_out->mode=r.parent.mode;
+    parent_out->uid=r.parent.uid;parent_out->gid=r.parent.gid;
+    if(r.rpc.status!=EFS_INODE_RPC_OK)return rpc_status_to_efs(r.rpc.status);
+    if(!r.rpc.inode.ino || r.rpc.inode.parent!=parent ||
+       !memchr(r.rpc.inode.name,0,sizeof(r.rpc.inode.name)) || strcmp(r.rpc.inode.name,name))
+        return EFS_ERR_PROTO;
+    rpc_learn_leader(&r.rpc);
+    *out=r.rpc.inode;
     return EFS_OK;
 }
 
-int efs_client_rpc_create(efs_export_id_t export_id, efs_ino_t parent,
-                          const char *name, uint32_t mode, uid_t uid, gid_t gid,
-                          uint32_t flags, efs_ino_t *out_ino,
-                          struct efs_inode *out)
+/* Victim observation follows caller authorization; it is never name authority. */
+void efs_client_lookup_note(const struct efs_inode *row)
 {
+    vic_note(row);
+}
+
+int efs_client_rpc_lookup(efs_export_id_t export_id, efs_ino_t parent,
+                          const char *name, struct efs_inode *out)
+{
+    struct efs_inode row,permission;
+    int rc=efs_client_rpc_lookup_parent(export_id,parent,name,&row,&permission);
+    if(rc!=EFS_OK)return rc;
+    efs_client_lookup_note(&row);
+    if(out)*out=row;
+    return EFS_OK;
+}
+
+static int rpc_create_target(efs_export_id_t export_id, efs_ino_t parent,
+                             const char *name, uint32_t mode, uid_t uid, gid_t gid,
+                             uint32_t flags, const uint8_t *target,
+                             uint32_t target_len, efs_ino_t *out_ino,
+                             struct efs_inode *out)
+{
+    if (flags & EFS_CREATE_F_SYMLINK) {
+        if (flags != EFS_CREATE_F_SYMLINK || mode != (S_IFLNK | 0777) ||
+            !target || !target_len || target_len >= EFS_MAX_PATH ||
+            memchr(target, 0, target_len))
+            return EFS_ERR_INVAL;
+    } else if (target || target_len) {
+        return EFS_ERR_INVAL;
+    }
     /* W143: read once, per-op path. Any thread may be first: the static is
      * read and set atomically and the function uses its local copy (TSan). */
     static int env_opid_trace_s = -1;
@@ -1539,7 +1631,10 @@ int efs_client_rpc_create(efs_export_id_t export_id, efs_ino_t parent,
     req->flags = flags;
     if ((flags & EFS_CREATE_F_HOLD) && !g_client.flock_token)
         g_client.flock_token = 1;
-    req->owner = g_client.flock_token;
+    req->owner = (flags & EFS_CREATE_F_SYMLINK) ? 0 : g_client.flock_token;
+    req->target_len = target_len;
+    if (target_len)
+        memcpy(req->target, target, target_len);
     /* Establish the mount before allocating a file-mutation identity. A
      * BUSY bootstrap has sent no CREATE, so it can wait inside the caller's
      * existing envelope without consuming the finite receipt window. */
@@ -1603,6 +1698,24 @@ int efs_client_rpc_create(efs_export_id_t export_id, efs_ino_t parent,
     if (out)
         *out = r.inode;
     return EFS_OK;
+}
+
+int efs_client_rpc_create(efs_export_id_t export_id, efs_ino_t parent,
+                          const char *name, uint32_t mode, uid_t uid, gid_t gid,
+                          uint32_t flags, efs_ino_t *out_ino,
+                          struct efs_inode *out)
+{
+    return rpc_create_target(export_id, parent, name, mode, uid, gid, flags,
+                             NULL, 0, out_ino, out);
+}
+
+int efs_client_rpc_symlink(efs_export_id_t export_id, efs_ino_t parent,
+                           const char *name, const uint8_t *target,
+                           uint32_t target_len, uid_t uid, gid_t gid,
+                           struct efs_inode *out)
+{
+    return rpc_create_target(export_id, parent, name, S_IFLNK | 0777, uid, gid,
+                             EFS_CREATE_F_SYMLINK, target, target_len, NULL, out);
 }
 
 /* Remember established participant floors, not ACTIVE authority or ticket
@@ -1765,6 +1878,26 @@ int efs_client_rpc_getattr(efs_export_id_t export_id, efs_ino_t ino,
     vic_note(&r.inode);
     if (out)
         *out = r.inode;
+    return EFS_OK;
+}
+
+int efs_client_rpc_readlink(efs_export_id_t export_id, efs_ino_t ino,
+                            uint8_t *target, uint32_t *length)
+{
+    if (!ino || !target || !length) return EFS_ERR_INVAL;
+    struct efs_msg_inode_getattr req = {0};
+    req.export_id = export_id;
+    req.ino = ino;
+    struct efs_msg_inode_readlink_reply r;
+    int rc = rpc_send_recv_owner(ino, EFS_MSG_INODE_READLINK, &req, sizeof(req),
+                                EFS_MSG_INODE_READLINK_REPLY, &r, sizeof(r));
+    if (rc != EFS_OK) return rc;
+    if (r.rpc.status != EFS_INODE_RPC_OK) return rpc_status_to_efs(r.rpc.status);
+    if (!r.target_len || r.target_len >= EFS_MAX_PATH ||
+        memchr(r.target, 0, r.target_len)) return EFS_ERR_PROTO;
+    if (*length < r.target_len) { *length = r.target_len; return EFS_ERR_OVERFLOW; }
+    memcpy(target, r.target, r.target_len);
+    *length = r.target_len;
     return EFS_OK;
 }
 

@@ -27,6 +27,7 @@ code=r'''
 #include <string.h>
 #include <stdio.h>
 struct efs_client g_client;
+static uint64_t expected_gen=7;
 static uint64_t next_seq=1;static unsigned gen_rpcs,admits,sessions,settles;
 static int admit_rc,admit_lost,session_rc,unregistered,settle_rc,gen_rc;
 static int probe_rc,probe_done;static unsigned probes;
@@ -51,7 +52,7 @@ int efs_client_rpc_put_ticket(const struct efs_put_ticket *t,int probe,uint32_t 
   return probe_rc;}
  assert(!probe);*state=0;struct efs_meta_pub p={0};(void)p;
  /* The admitted body is exactly the immutable PUT identity. */
- assert(t->inode_gen==7 && t->member_mask==15 && t->fragment_len==32 && t->coding_profile==EFS_META_PROFILE_K2F1);
+ assert(t->inode_gen==expected_gen && t->member_mask==15 && t->fragment_len==32 && t->coding_profile==EFS_META_PROFILE_K2F1);
  assert(t->object==efs_meta_candidate_gen(t->id.client_uuid,1,t->id.seq,t->ci,0));
  admits++;
  if(unregistered){unregistered--;return EFS_ERR_UNREGISTERED;}
@@ -292,6 +293,33 @@ int main(void){
  efs_put_snap_order=777;assert(efs_client_put_admit(4098,0,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,&a)==EFS_ERR_PROTO && !efs_put_snap_order);
  efs_put_snap_order=777;assert(!admit(30,&a) && a.order==777 && !efs_put_snap_order);
  assert(!admit(31,&a) && a.order==0);
+ /* OPEN's confirmed immutable FileID avoids the first PUT lookup, while
+  * admission remains mandatory and its negative verdict is preserved. */
+ unsigned before_gen=gen_rpcs, before_admit=admits;
+ efs_client_put_fileid_note(6001,7);
+ gen_rc=EFS_ERR_IO;
+ assert(!efs_client_put_admit(6001,0,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,&b));
+ assert(b.inode_gen==7 && gen_rpcs==before_gen && admits==before_admit+1);
+ admit_rc=EFS_ERR_STALE;
+ assert(efs_client_put_admit(6001,1,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,&c)==EFS_ERR_STALE);
+ assert(gen_rpcs==before_gen && admits==before_admit+2);admit_rc=0;
+ /* A newer confirmed identity replaces the slot but is not authority:
+  * even that exact generation must still survive server admission. */
+ efs_client_put_fileid_note(6001,8);expected_gen=8;admit_rc=EFS_ERR_STALE;
+ assert(efs_client_put_admit(6001,2,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,&c)==EFS_ERR_STALE);
+ assert(gen_rpcs==before_gen && admits==before_admit+3);admit_rc=0;expected_gen=7;
+ /* Direct-map eviction only loses the optimization: exact inode tags
+  * prevent another inode's generation from becoming this one's FileID. */
+ uint64_t collision=6002;
+ while(((collision*0x9E3779B97F4A7C15ull)>>52)!=((6001ull*0x9E3779B97F4A7C15ull)>>52))collision++;
+ efs_client_put_fileid_note(collision,7);
+ assert(efs_client_put_admit(6001,0,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,&c)==EFS_ERR_IO);
+ assert(gen_rpcs==++before_gen);
+ /* Zero identities cannot seed; a different inode still resolves normally. */
+ efs_client_put_fileid_note(6002,0);efs_client_put_fileid_note(0,7);
+ assert(efs_client_put_admit(6002,0,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,&c)==EFS_ERR_IO);
+ assert(gen_rpcs==before_gen+1);gen_rc=0;
+ puts("confirmed OPEN FileID reuse: no redundant lookup, admission refusal preserved PASS");
  puts("K13 ticket ledger: FileID binding, admission before PUT, lost/stale admission retention, putting protection, sweep, ordered per-stream batched settle, partial and fenced retirement; K32 cohort ADMIT_BATCH per group, single-ADMIT fallback, multi-stream SETTLE_BATCH PASS");
 }
 '''

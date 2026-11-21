@@ -69,6 +69,7 @@
 #define EFS_KV_KIND_EXPORT   20 /* per-export salt (chosen at mkfs, §7.4) */
 #define EFS_KV_KIND_GC       21 /* dead fragment set + per-fragment acks (L7) */
 #define EFS_KV_KIND_REAP     22 /* dead inode awaiting lane sweep + frag GC */
+#define EFS_KV_KIND_SYMLINK 58 /* FileID: immutable target bytes, atomic with CREATE */
 #define EFS_KV_KIND_XATTR    23 /* one extended-attribute blob per inode */
 #define EFS_KV_KIND_LANE_AUTHORITY 25 /* FileID/lane: D25 admission stamp + geometry */
 #define EFS_KV_KIND_CONTENT_FENCE 24 /* FileID + authority: durable D25 history */
@@ -186,6 +187,8 @@ int efs_kv_key_reap(uint32_t shard, efs_ino_t ino, uint8_t *out,
                     uint32_t *len);
 /* One blob of every extended attribute on an inode. `shard` is the inode
  * shard. The value format lives with efs_meta_apply_xattr. */
+int efs_kv_key_symlink(uint32_t shard, efs_ino_t ino, uint64_t generation,
+                       uint8_t *out, uint32_t *len);
 int efs_kv_key_xattr(uint32_t shard, efs_ino_t ino, uint8_t *out,
                      uint32_t *len);
 int efs_kv_key_reap_prefix(uint32_t shard, uint8_t *out, uint32_t *len);

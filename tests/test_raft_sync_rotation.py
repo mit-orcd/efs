@@ -21,26 +21,36 @@ code=r'''
 #include <unistd.h>
 #include "test_tmpdir.h"
 static pthread_mutex_t gate_mu=PTHREAD_MUTEX_INITIALIZER;
-static int stall,began,release,fail_sync;
+static int stall,began,release,fail_sync,sync_calls;
 int __real_fdatasync(int fd);
-int __wrap_fdatasync(int fd){pthread_mutex_lock(&gate_mu);if(stall){began=1;while(!release){pthread_mutex_unlock(&gate_mu);usleep(1000);pthread_mutex_lock(&gate_mu);}}int fail=fail_sync;pthread_mutex_unlock(&gate_mu);if(fail){errno=EIO;return -1;}return __real_fdatasync(fd);}
+int __wrap_fdatasync(int fd){pthread_mutex_lock(&gate_mu);sync_calls++;if(stall){began=1;while(!release){pthread_mutex_unlock(&gate_mu);usleep(1000);pthread_mutex_lock(&gate_mu);}}int fail=fail_sync;pthread_mutex_unlock(&gate_mu);if(fail){errno=EIO;return -1;}return __real_fdatasync(fd);}
 struct writer {struct efs_raft_store*s;int rc;};
+struct syncer {struct efs_raft_disk*d;int rc;};
+static void *sync_same_prefix(void*p){struct syncer*w=p;w->rc=raft_log_defer_end(w->d);return NULL;}
 static void *write_one(void*p){struct writer*w=p;w->rc=w->s->append(w->s,1,2,(uint8_t*)"target",6);return NULL;}
 static void check(struct efs_raft_store*s,uint64_t index,const uint8_t*want,uint32_t n){uint8_t b[256];uint32_t len=sizeof(b);uint64_t term;assert(s->get(s,index,&term,b,&len)==EFS_OK&&len==n&&!memcmp(b,want,n));}
 int main(void){char dir[EFS_TEST_PATH];efs_test_path(dir,sizeof(dir),"efs-sync-rotate-XXXXXX");assert(efs_test_mkdtemp(dir));struct efs_raft_disk*d=efs_raft_disk_open(dir,EFS_RAFT_DISK_SYNC);assert(d);
  struct efs_raft_store*a=efs_raft_disk_group(d,0),*b=efs_raft_disk_group(d,2);assert(a&&b);uint8_t payload[256];memset(payload,'b',sizeof(payload));
  for(uint64_t i=1;i<=32;i++)assert(b->append(b,i,2,payload,sizeof(payload))==EFS_OK);
  assert(b->truncate_from(b,2)==EFS_OK);
- pthread_mutex_lock(&gate_mu);stall=1;pthread_mutex_unlock(&gate_mu);
+ pthread_mutex_lock(&gate_mu);int calls_before=sync_calls;stall=1;pthread_mutex_unlock(&gate_mu);
  struct writer w={a,999};pthread_t thread;assert(!pthread_create(&thread,NULL,write_one,&w));
  int seen=0;for(int i=0;i<1000;i++){pthread_mutex_lock(&gate_mu);seen=began;pthread_mutex_unlock(&gate_mu);if(seen)break;usleep(1000);}assert(seen);
  pthread_mutex_lock(&d->mu);assert(d->syncing);int original=d->fd;struct stat before;assert(!fstat(original,&before));pthread_mutex_unlock(&d->mu);
  assert(efs_raft_disk_rotate(d)==EFS_ERR_BUSY);
+ /* A second batch ending during the first syscall owns the same prefix.
+  * Wait until it joins the sync round, then append a newer unrelated tail.
+  * Its return must require only its captured prefix, not another barrier. */
+ pthread_mutex_lock(&d->mu);uint64_t wanted=d->sync_want;pthread_mutex_unlock(&d->mu);
+ struct syncer same={d,999};pthread_t waiter;assert(!pthread_create(&waiter,NULL,sync_same_prefix,&same));
+ seen=0;for(int i=0;i<1000;i++){pthread_mutex_lock(&d->mu);seen=d->sync_want>wanted;pthread_mutex_unlock(&d->mu);if(seen)break;usleep(1000);}assert(seen);
  assert(efs_raft_disk_sync_hold(d)==EFS_OK);
  pthread_mutex_lock(&d->mu);d->check_at=0;pthread_mutex_unlock(&d->mu);
  assert(b->append(b,2,2,payload,sizeof(payload))==EFS_OK);
  pthread_mutex_lock(&d->mu);struct stat after;assert(d->fd==original&&!fstat(d->fd,&after)&&before.st_ino==after.st_ino&&d->check_at==0);d->check_at=UINT64_MAX;pthread_mutex_unlock(&d->mu);
  pthread_mutex_lock(&gate_mu);release=1;pthread_mutex_unlock(&gate_mu);assert(!pthread_join(thread,NULL)&&w.rc==EFS_OK);
+ assert(!pthread_join(waiter,NULL)&&same.rc==EFS_OK);
+ assert(sync_calls==calls_before+1 && "same-prefix waiter issued an extra fdatasync");
  uint64_t first=efs_raft_disk_synced_bytes(d);assert(efs_raft_disk_covered_index(d,0,first)==1&&efs_raft_disk_covered_index(d,2,first)==1);
  pthread_mutex_lock(&gate_mu);stall=0;pthread_mutex_unlock(&gate_mu);
  assert(efs_raft_disk_sync_release_wait(d)==EFS_OK&&efs_raft_disk_covered_index(d,2,efs_raft_disk_synced_bytes(d))==2);
@@ -59,7 +69,7 @@ int main(void){char dir[EFS_TEST_PATH];efs_test_path(dir,sizeof(dir),"efs-sync-r
  pthread_mutex_lock(&gate_mu);fail_sync=0;pthread_mutex_unlock(&gate_mu);
  d=efs_raft_disk_open(bad,EFS_RAFT_DISK_SYNC);assert(d);a=efs_raft_disk_group(d,0);check(a,1,(uint8_t*)"good",4);efs_raft_disk_close(d);
  dp=opendir(bad);assert(dp);while((e=readdir(dp))){if(e->d_name[0]=='.')continue;snprintf(path,sizeof(path),"%s/%s",bad,e->d_name);assert(!unlink(path));}closedir(dp);assert(!rmdir(bad));
- puts("Raft sync/rotation: stalled syscall, rotation exclusion, exact watermarks, cold bytes and failed-sync durable-prefix fencing PASS");
+ puts("Raft sync/rotation: same-prefix sync coalescing, stalled syscall, rotation exclusion, exact watermarks, cold bytes and failed-sync durable-prefix fencing PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-sync-rotate-build-') as d:

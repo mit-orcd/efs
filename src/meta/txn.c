@@ -378,6 +378,25 @@ int efs_txn_record_head_parse(const uint8_t *in, uint32_t n, struct efs_txid *t,
     return rc;
 }
 
+/* Gate target intents before they can survive a crash, including batches
+ * staged through a non-LSM KV wrapper. The intent carries the new format
+ * even before the coordinator commits or materializes the target row. */
+static int symlink_intent_gate(struct efs_kv *kv, const uint8_t *key,
+                              uint32_t klen, int op, const uint8_t *value,
+                              uint32_t length)
+{
+    if (klen < 3 || key[2] != EFS_KV_KIND_SYMLINK)
+        return length > EFS_TXN_BASE_VALUE_MAX ?
+            efs_kv_lsm_require_reader(kv,EFS_KV_READER_SYMLINK) : EFS_OK;
+    if (klen != 19 || !efs_load_be64(key+3) || !efs_load_be64(key+11) ||
+        efs_kv_inode_shard(efs_load_be64(key+3)) != key_shard(key) ||
+        (op == EFS_TXN_PUT && (!value || !length ||
+         length > EFS_META_SYMLINK_MAX || memchr(value,0,length))) ||
+        (op == EFS_TXN_DEL && length))
+        return EFS_ERR_INVAL;
+    return efs_kv_lsm_require_reader(kv,EFS_KV_READER_SYMLINK);
+}
+
 int efs_txn_prepare_excl(struct efs_kv *kv, const struct efs_txid *t,
                          const struct efs_txn_parts *p, const uint8_t *key,
                          uint32_t klen, uint64_t expected_ver, int op,
@@ -436,6 +455,8 @@ int efs_txn_prepare_excl(struct efs_kv *kv, const struct efs_txid *t,
                    nlen);
     if (rc != EFS_OK)
         return rc;
+    rc = symlink_intent_gate(kv,key,klen,op,new_val,nlen);
+    if (rc != EFS_OK) return rc;
     return efs_kv_put(kv, ik, il, packed, pn);
 }
 
@@ -606,6 +627,11 @@ int efs_txn_prepare_excl_batch(struct efs_kv *kv, const struct efs_txid *t,
                                         q->op, q->new_value, q->new_len);
         if (rc != EFS_OK)
             return rc;
+    }
+    for (uint32_t i=0;i<count;i++) {
+        const struct efs_txn_value_cas *q=&requests[i];
+        rc=symlink_intent_gate(kv,q->key,q->klen,q->op,q->new_value,q->new_len);
+        if(rc!=EFS_OK)return rc;
     }
     return plan.count ? efs_kv_batch(kv, plan.items, plan.count) : EFS_OK;
 }
