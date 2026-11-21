@@ -21,7 +21,7 @@ file <dir>/stale-<node id>. The two groups get different leaders
 (raft-step-down when one member leads both), so the leader running a REPORT forwards the other group's
 batch, and a fresh directory per round varies which group's batch is
 submitted first. For each of ROUNDS fresh 1 MiB files (8
-chunks: a unit spanning both groups) every member's flag is armed, the file
+chunks: a unit spanning both groups) one member's flag is armed (K152), the file
 is written and fsynced, and the test checks: write+fsync
 took under BOUND_S (the recovery scan alone takes 5 s), the file reads back
 exact, the hook fired in at least half the rounds, and no member logs a
@@ -85,8 +85,10 @@ try:
         d.mkdir()
         name = d / f'f{r}'
         name.write_bytes(b'')          # the create is not part of the measured unit
-        for nid in ids:
-            (flags / f'stale-{nid}').write_text('1\n')
+        # One member per fsync, alternating the groups: two refusals in one fsync are K152's double
+        # fire (tests/test_k152_double_stale.py). The rounds that arm the first batch's group exercise
+        # the F1 abort; the others refuse a later batch, which holds a ref.
+        (flags / f'stale-{place[(0, 2)[r % 2]]}').write_text('1\n')
         data = payload(name.name, SIZE)
         start = time.time()
         with open(name, 'r+b') as f:
@@ -94,7 +96,7 @@ try:
             f.flush()
             os.fsync(f.fileno())
         took.append(round(time.time() - start, 2))
-        for nid in ids:                # one forced refusal per round at most
+        for nid in ids:
             (flags / f'stale-{nid}').unlink(missing_ok=True)
         fired = sum(c.log(i).count('fault: EFS_FAULT_FWD_TXN_STALE') for i in (1, 2, 3))
         hit += fired > fired_before    # a round whose writes reported without a unit fires nothing
