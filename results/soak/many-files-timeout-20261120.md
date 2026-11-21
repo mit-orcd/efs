@@ -572,3 +572,66 @@ fix chats resumed causal investigation; no duplicate campaign or deadline
 change. Compact snapshot and segment summary are in local run07
 `analysis-0005.json`. This is case recurrence under a new revision, not an exact
 seed replay. Original issues remain OPEN; the workload continues deleting/reusing.
+
+
+### Normal run07 failure and same-group ticket STATUS proof reuse
+
+Coordinator reports normal candidate `b5462cf0350a4ef7bf007bba28a23620631e3d3a`
+built and passed six Linux checks, then launched fresh
+`mac-continuous-qual-live-20261121-07` after closing/pruning the profiled fixture.
+At the first checkpoint background485/485 PASS, healthy guards, no build overlap.
+Partial coverage146PASS/4FAIL/1SKIP of151: many-files timeout75s, deep15s,
+names_crazy_roundtrip15s, names_crazy_dirs15s; full coverage still RUNNING at
+handoff. These are coordinator-reported checkpoint results, not final coverage.
+FileID reuse has not met original many-files acceptance. Timeout remains OPEN.
+
+Next narrow source finding is in the PUT path: put_upload.c submits an exact
+PUT_TICKET_STATUS before accepting a fragment. The receiving lane leader's
+STATUS branch calls host_session_establish_admit (fresh session-owner
+ReadIndex, ACTIVE/epoch/registration checks) and then unconditionally requested
+another lane ReadIndex before reading the local rejection floor and exact ticket.
+When owner and lane are the same hosted group, the first ReadIndex already
+covers both reads in this request. STATUS performs no intervening proposal.
+
+The scoped change reuses only that successful same-group read boundary for
+STATUS. It still reads efs_session_accept and the exact immutable ticket from KV;
+no ticket/session/result caching and no success by absence. Owner-gate errors
+return before reuse. Cross-group STATUS still performs its independent lane
+ReadIndex. Mutating ADMIT/SETTLE reuse only their own successful nonzero exact
+apply index; ambiguous/negative or zero-index mutations still take a fresh lane
+proof, even when the owner happens to share the group. Hosted-leader routing
+and one-hop delegation, storage/session stream fences and REPORT are unchanged.
+No lock lifetime changes. A later term/fence is subject to the same local floor
+checks as other existing request-local ReadIndex reuse: no authority crosses
+requests. No mutation settlement or durability proof is bypassed.
+
+Local change is atop child `6e09c379f9b9f10dc30139da2ea23698c8e92394`;
+coordinator integration/build is still owed. Local macOS C/Python checks:
+
+```
+python3 tests/test_put_submission_proof.py
+EFS_TEST_DUPLICATE_STATUS_READ=1 python3 tests/test_put_submission_proof.py
+python3 tests/test_session_read_proof.py
+python3 tests/test_session_admission.py
+python3 tests/test_forward_once.py
+python3 tests/test_host_read_deadline.py
+```
+
+Five positive harnesses PASS. Negative control reinstates the duplicate read
+and fails the same-group STATUS assertion when that unnecessary second round
+would answer BUSY. Cross-group BUSY, local FENCED, absent ticket, mutation
+ambiguity, zero index and exact settlement remain checked. The submission
+harness executes the production result block after a successful owner gate;
+the separate admission/reader tests execute the actual gate and read helpers,
+and forwarding tests execute the production STATUS routing block. This is
+controlled source-level evidence, not a live partition/performance result.
+Use the coordinator's normal Linux build and these same tests, then a fresh
+normal fixture with unchanged300-file/75s workload for acceptance. Expected
+change: one fewer quorum-read request per matching-group ticket STATUS, not
+fewer logical tickets or weaker durability. Elapsed effect and original case
+acceptance are NOTRUN here. No active fixture, deadline or quota changed.
+
+Canonical graph rebuild PASS;13 graph tests PASS in65.121s. Existing extraction
+limitations remain (protocol.h partial syntax,85 symbol-empty files,2459
+unresolved calls). Generated graph snapshots excluded; route changes included.
+Whitespace check PASS. Normal Linux build and live elapsed validation NOTRUN.

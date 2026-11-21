@@ -176,6 +176,7 @@ class GraphChecks(unittest.TestCase):
     # Task V7: one paraphrase per route, kept here and not in routes.json, so the
     # behaviour test does not pass by string identity alone.
     PARAPHRASES = {
+        "ticket STATUS repeats ReadIndex for the same group": "does a PUT ticket status need two same-group quorum reads",
         "first PUT repeats FileID lookup after open": "why does PUT fetch a generation already confirmed by OPEN",
         "dir_many_files timeout": "creating many files times out during regular CREATE",
         "after a fragment PUT lands who owns retrying its REPORT until metadata publication acknowledges it": "who retains a landed upload when its metadata report fails",

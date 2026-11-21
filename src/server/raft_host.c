@@ -15934,12 +15934,18 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         /* A successful exact-index waiter already proves this command's
          * committed apply. Recheck the local floor and immutable ticket
          * below; another quorum round adds no proof to that submission.
-         * Pure STATUS and ambiguous/negative submissions still need their
-         * independent fresh participant read. Never reuse pre-submit owner
-         * authority as settlement, or infer success from a zero index. */
+         * Ambiguous/negative submissions still need their independent
+         * fresh participant read. Never reuse pre-submit owner authority
+         * as settlement, or infer success from a zero index. */
         int settled=cmd[0]!=EFS_MD_REQ_PUT_TICKET_STATUS && rc==EFS_OK && idx;
+        /* STATUS has performed no proposal since its fresh owner read.
+         * When owner and lane share this hosted group, that same request's
+         * ReadIndex covers the local floor and exact ticket too. A foreign
+         * owner or any ambiguous mutation still needs its own lane proof. */
+        int status_covered=cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS && rc==EFS_OK &&
+            group==efs_raft_shard_group(efs_kv_session_shard(ticket->id.client_uuid));
         if(rc==EFS_OK || rc==EFS_ERR_BUSY || rc==EFS_ERR_STALE) {
-            int proof=settled?EFS_OK:host_read_index(h,group,&hint);uint32_t state=0;
+            int proof=(settled || status_covered)?EFS_OK:host_read_index(h,group,&hint);uint32_t state=0;
             if(proof==EFS_OK)proof=efs_session_accept(h->kv,shard,ticket->id.client_uuid,ticket->id.session_epoch);
             if(proof==EFS_OK && cmd[0]==EFS_MD_CMD_PUT_TICKET_SETTLE) {
                 /* Reply: how many leading tickets are now retired. */

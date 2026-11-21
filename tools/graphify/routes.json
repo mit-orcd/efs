@@ -1,4 +1,6 @@
 {"routes": [
+ {"question": "ticket STATUS repeats ReadIndex for the same group", "component": "server/raft_host.session",
+  "why": "The STATUS submit branch reuses its successful fresh session-owner ReadIndex only when owner and ticket lane share the hosted group, retaining local floor and exact-ticket reads; mutations and foreign groups still need separate proof"},
  {"question": "first PUT repeats FileID lookup after open", "component": "client/put_ticket_owner",
   "why": "file_generation uses a bounded identity cache; successful confirmed OPEN seeds it through efs_client_put_fileid_note, while ticket admission and publication checks remain mandatory"},
  {"question": "dir_many_files timeout", "component": "server/raft_host.namespace",
