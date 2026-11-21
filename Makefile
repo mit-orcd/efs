@@ -706,6 +706,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_atomic_append_host.py
 	python3 tests/test_host_cover_route.py
 	python3 tests/test_namespace_leader_route.py
+	python3 tests/test_k149_rename_victim_order.py
 	python3 tests/test_metadata_read_route.py
 	python3 tests/test_namespace_admission_rounds.py
 	python3 tests/test_mkdir_admission_apply.py

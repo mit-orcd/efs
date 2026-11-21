@@ -24672,6 +24672,11 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                         out, need, 2);
         return;
     }
+    /* K149: nrow decides the guard (host_ug_capture skips a victim with nlink > 1) and
+     * the nlink delta, so it is read after the ReadIndex of the victim's group. */
+    if (rc == EFS_OK && xist && efs_raft_shard_group(nsh) != efs_raft_shard_group(psh) &&
+        efs_raft_shard_group(nsh) != efs_raft_shard_group(ish))
+        rc = host_read_index(h, efs_raft_shard_group(nsh), &hint);
     if (rc == EFS_OK && xist) {
         rc = efs_meta_apply_get_inode(h->kv, ndent.ino, &nrow);
         /* The dest dentry was here; an unlink of it committing between
@@ -24709,10 +24714,6 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                                          (1u << efs_raft_shard_group(ssh)) |
                                          (1u << efs_raft_shard_group(dsh)) |
                                          (1u << efs_raft_shard_group(ish))));
-    if (rc == EFS_OK && xist && efs_raft_shard_group(nsh) !=
-        efs_raft_shard_group(psh) && efs_raft_shard_group(nsh) !=
-        efs_raft_shard_group(ish))
-        rc = host_read_index(h, efs_raft_shard_group(nsh), &hint);
     if (rc == EFS_OK && xist && xdir) {
         struct efs_meta_dir_cursor cur;
         struct efs_meta_dir_ent one;
