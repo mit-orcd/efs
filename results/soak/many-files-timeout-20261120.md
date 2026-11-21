@@ -421,3 +421,28 @@ normal argv after identity normalization, exact product/hash/guard preservation,
 remote-manifest mismatch refusal and freshness latches. No remote commands,
 fixtures, mounts or services launched; no Linux product rebuild needed for this
 controller-only mode. Live diagnostic startup NOTRUN here. Timeout remains OPEN.
+
+
+### CLOSE-PROF peer-read attribution boundary
+
+Source inspection for the coordinator's fresh attribution fixture confirms a
+conditional bypass, not traffic exclusivity. In
+`src/client/efs_fuse/append.c`, `efs_append_flush_report_run` returns before the
+CLOSE-PROF site when `efs_ino_has_unpublished(ino)` is false. That predicate
+checks this client's queued/in-flight writeback, dirty inode set and pinned
+dcache ownership (`writeback.c:efs_wb_pending` and
+`src/client/write.c:efs_client_ino_has_unpublished_data`). A clean peer-read
+inode therefore cannot emit this sample. The bypass does not inspect descriptor
+read-only flags: a read-only descriptor on an inode with local unpublished data
+can still enter the measured path.
+
+`scripts/soak/workload.py:operation` mutates its primary mount and uses the peer
+mount for reads, stat, listing and attribute checks. This supports excluding
+ordinary clean peer reads from CLOSE-PROF, but does not prove runtime absence of
+other dirty ownership or all other callers. The same helper is invoked by fsync,
+flush, metadata preparation and append-burst publication; the label is not an
+exclusive close-operation identifier. Keep the collector's shared-client,
+windowed, >=100ms completed-sample caveat and do not call its counts a case-only
+close denominator or all context-exit time. No runtime claim or product change
+follows from this source inspection. Coordinator owns diagnostic execution;
+timeout remains OPEN.
