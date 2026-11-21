@@ -18,6 +18,8 @@ living documents stay here, including the dated
 
 ## Current
 
+Mac soak normal08 CLOSED/PRUNED with 3428PASS1FAIL/3429 and coverage215PASS5FAIL3SKIP/223; [final evidence and fresh phase-only diagnostic boundary](../../results/soak/qualification08-final-20261121.md). Diagnostic uses unchanged52 product binaries and separately pinned38829 harness; timeout and natural fsync cause remain OPEN.
+
 Metrics integrated locally into `devel`: [review, functional coverage and host limitations](2026-11/metrics-merge-20261114.md).
 Bounded thread-local phase metrics and batched I/O statistics are described in
 [the operator guide](../how-it-works/metrics.md) and
