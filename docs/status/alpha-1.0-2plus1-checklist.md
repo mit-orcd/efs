@@ -275,8 +275,9 @@ Historical October 22 legend (retained):
 | K149 | A rename reads the victim's inode row before its group's ReadIndex | server, metadata / late execution guard (K121, K126) | OPEN | yes | [K149](k/K149.md) |
 | K150 | Receipt windows on inode shards are never collected | server, metadata / per-session receipt state growth (K114) | OPEN | no | [K150](k/K150.md) |
 | K151 | The packer runs about 50 s behind on files it may already pack | server, packing throughput under a small-file create load (D4) | OPEN | no | [K151](k/K151.md) |
+| K152 | fsync returns EIO when two forwarded batches of one REPORT are answered STALE after applying | client, metadata / REPORT retry loop under lost replies (K122 family) | OPEN | yes | [K152](k/K152.md) |
 
-Current counts: 69 FIXED / 21 VERIFIED / 40 VERIFY / 4 CLOSED / 4 DECIDED / 13 OPEN (151 rows).
+Current counts: 69 FIXED / 21 VERIFIED / 40 VERIFY / 4 CLOSED / 4 DECIDED / 14 OPEN (152 rows).
 <!-- K-REGISTER:END -->
 
 
