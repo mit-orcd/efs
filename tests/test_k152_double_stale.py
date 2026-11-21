@@ -8,10 +8,13 @@ against an unchanged host view and is refused by the other leader. Two STALE rou
 records against the same pulled state are the constant refusal the REPORT loop's no-progress exit ends
 (K122), so the first fsync returns EIO. The test proves the EIO is the clean abort of two refused units and nothing worse:
   - the mount logged report-no-progress and both leaders fired the fault;
-  - the mount republishes the retained records at once (it logs a third REPORT; the units never
-    reached the recovery scan), so nothing is lost and no unit is stuck;
-  - after the next fsync (no fault armed) succeeds, every member of both groups holds no exclusive intent
-    and no staged publication, exactly the file's 8 chunk rows, and the members' key spaces are equal;
+  - both units were aborted whole: member 1's log shows two DECIDE ABORT (and RETIRE) and no DECIDE COMMIT between the
+    two refusals, and right after the EIO every member holds no intent or stage and 0 or all 8 chunk rows (never a
+    half-applied unit, which the later publication would heal);
+  - the records are retained: the mount republishes them at once (a third REPORT reaches the server, after two
+    `report-stale retained=8` lines) and nothing reaches the recovery scan;
+  - after the next fsync (no fault armed) succeeds, every member holds no intent and no staged publication,
+    exactly the file's 8 chunk rows, and the members' key spaces are equal;
   - a second mount, on another member, reads the exact bytes.
 The fault answers STALE for a batch the leader applied OK; without the hook no path produces that (a
 lost reply is a transport error, an apply wait that times out is BUSY, which resets the no-progress
@@ -23,6 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import (Cluster, EFSD, MGMT, SLOW, Mount, assert_replicas_identical, fuse_ok,  # noqa: E402
                          kv_digest, payload, place_leaders)
+from pub_unit_setup import forwardable  # noqa: E402
 
 for b in (EFSD, MGMT):
     if not b.exists():
@@ -37,24 +41,8 @@ flags = work / 'flags'
 flags.mkdir()
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
 env['EFS_FAULT_FWD_TXN_STALE'] = str(flags)
+env['EFS_RAFT_DBG'] = '1'   # the daemons log every applied DECIDE and every REPORT
 t0 = time.time()
-
-
-def batch_groups(ino, chunks=SIZE // (128 * 1024)):
-    """Commands per group of one REPORT unit (efs_kv_lane_shard, efs_raft_shard_group): a group's batch is a
-    TXN_BATCH, the only entry the fault answers, when it holds two or more (one is sent as a plain PREPARE)."""
-    stride = 2 * (((ino * 2654435761) & 0xFFFFFFFF) & 0x7FF) + 1
-    n = {0: 0, 2: 0}
-    for sh in [(ino + ci * stride) & 0xFFF for ci in range(chunks)] + [ino & 0xFFF]:
-        n[0 if sh & 1 else 2] += 1
-    return n
-
-
-def touch(path):
-    """Create an empty file whose unit puts a TXN_BATCH on both groups (else None)."""
-    path.write_bytes(b'')
-    n = batch_groups(path.stat().st_ino)
-    return path if min(n.values()) >= 2 else None
 
 
 def held(c, nodes):
@@ -86,7 +74,7 @@ try:
     m2 = Mount(c, other, 'mnt2')
     d = m.path / 'd'
     d.mkdir()
-    name = next(n for n in (touch(d / f'f{k}') for k in range(256)) if n)
+    name = next(n for n in (forwardable(d / f'f{k}') for k in range(256)) if n)
     assert c.leader_placement(1) == place, f'leaders moved: {place} -> {c.leader_placement(1)}'
     data = payload('f', SIZE)
     members = [1, 2, 3]
@@ -104,6 +92,18 @@ try:
     fired = [i for i in (1, 2, 3) if 'fault: EFS_FAULT_FWD_TXN_STALE' in c.log(i)]
     assert len(fired) == 2 and via not in fired, f'the hook must fire on both leaders: {fired}; place {place}'
     assert 'report-no-progress' in m.text(), 'EIO without the no-progress exit:\n' + m.text()[-2000:]
+    # Whole-unit abort, before anything heals it: a unit that committed on one group only would show 4 chunk
+    # rows on a member, and leave intents or stages until the recovery scan.
+    now = held(c, members)
+    assert all(v[1] == 0 and v[2] == 0 for v in now.values()), f'intents or stages left: {now}'
+    assert all(sum(now[i, g][0] for g in (0, 2)) in (0, 8) for i in members), f'half-applied unit: {now}'
+    n1 = c.log(1)
+    n1 = n1[n1.index('raft-host: report count=8'):]   # from the first REPORT of the file on
+    ev = [m_.group(1) for m_ in re.finditer(r'applied txn-decide coord=\d+ dec=(\d)', n1)]
+    assert ev[:2] == ['2', '2'], f'the two refused units were not both aborted before anything else: {ev}'
+    stale = re.findall(r'report-stale: .* retained=(\d+)', m.text())
+    assert stale[:2] == ['8', '8'], f'the records were not retained: {stale}'
+    assert n1.count('raft-host: report count=8') >= 3, 'no third REPORT: the retained records were not republished'
     for nid in ids:
         (flags / f'stale-{nid}').unlink(missing_ok=True)
     os.fsync(f.fileno())   # the records are retained: no fault armed, the REPORT publishes
