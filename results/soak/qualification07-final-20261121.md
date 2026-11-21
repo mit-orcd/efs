@@ -35,3 +35,5 @@ Next normal08 is prepared on52c5c54a6d3d9b84e8f4557a9b8bc8eb1b80c87e with
 normal Linux build and five Linux checks PASS. It changes same-group STATUS proof
 reuse and includes the future short-write diagnostics. Deep phase-only sidecar is
 not in that frozen source and is not enabled. Live acceptance remains OPEN.
+
+Normal08 subsequently passed unchanged preflight and is RUNNING on exact52c5c54a6, all ten owned units launched. Local08 run/startup/monitor-owner receipts preserve the revision boundary. No live acceptance claim yet.
