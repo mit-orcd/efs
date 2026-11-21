@@ -121,7 +121,7 @@ static void cold_shared_guards(void)
  * name re-created in between, the retry used to remove the new file (data loss). */
 static void split_retry_windows(void)
 {
- for(int isdir=0;isdir<2;isdir++) for(int recreate=1;recreate>=0;recreate--) {
+ for(int isdir=0;isdir<2;isdir++) for(int recreate=1;recreate>=0;recreate--) for(int rev=0;rev<2;rev++) {
   struct efs_kv *kv=efs_kv_mem_create();assert(kv);assert(!efs_meta_apply_init(kv,1));
   uint32_t old=efs_kv_inode_shard(1);char name[32];uint32_t current=old;
   for(unsigned i=0;current==old || efs_raft_shard_group(current)!=efs_raft_shard_group(old);i++) {
@@ -138,16 +138,25 @@ static void split_retry_windows(void)
   uint8_t group=efs_raft_shard_group(old);
   #define REMOVE(adm) (isdir?efs_meta_apply_rmdir_group_admitted(kv,1,name,2,&q,group,adm): \
                              efs_meta_apply_unlink_admitted(kv,1,name,2,&q,adm))
-  assert(REMOVE(old)==EFS_OK);                              /* the original, admitted on `old` while LOCAL */
-  if(recreate)
-   assert(!(isdir?efs_meta_apply_mkdir(kv,&at,1,S_IFDIR|0700,name,&ino2):
-                  efs_meta_apply_create_file(kv,&at,1,S_IFREG|0600,name,&ino2)) && ino2!=ino);
+  #define RECREATE() assert(!(isdir?efs_meta_apply_mkdir(kv,&at,1,S_IFDIR|0700,name,&ino2):\
+                  efs_meta_apply_create_file(kv,&at,1,S_IFREG|0600,name,&ino2)) && ino2!=ino)
+  /* rev=0: the original applies (admitted on `old` while LOCAL), then the split, then the retry (admitted on `current`).
+   * rev=1: the split, then the retry applies first, then the original, whose probe must find the retry's receipt. */
+  if(!rev) {
+   assert(REMOVE(old)==EFS_OK);
+   if(recreate) RECREATE();
+  }
   assert(!efs_meta_dir_begin_split(kv,1));
   assert(!efs_meta_apply_get_inode(kv,1,&row) && row.layout==EFS_META_LAYOUT_SPLITTING);
   assert(efs_kv_dentry_shard(1,name,row.layout)==current);
   assert(!efs_session_register(kv,q.id.client_uuid,1,current));
   assert(!efs_session_establish(kv,current,q.id.client_uuid,1));
-  assert(REMOVE(current)==EFS_OK);                          /* the retry, admitted on the new shard: the receipt */
+  if(!rev) assert(REMOVE(current)==EFS_OK);                 /* the retry: the receipt on the parent's shard */
+  else {
+   assert(REMOVE(current)==EFS_OK);                         /* the retry removes for real, receipt on `current` */
+   if(recreate) RECREATE();
+   assert(REMOVE(old)==EFS_OK);                             /* the original: the receipt on `current`, applies nothing */
+  }
   if(recreate)
    assert(!efs_meta_apply_lookup(kv,1,name,&dent) && dent.ino==ino2);   /* the re-created name survives */
   else
@@ -163,9 +172,34 @@ static void split_retry_windows(void)
   struct efs_opid_reply reply;
   assert(efs_meta_apply_remove_probe(kv,1,current,current,&q.id,&reply)==0);
   #undef REMOVE
+  #undef RECREATE
   efs_kv_mem_free(kv);
  }
  puts("K138 retry admitted on the post-split shard finds the first attempt's receipt and never removes a re-created name PASS");
 }
 
-int main(void){split_retry_windows();namespace_effects();shared_guards();cold_shared_guards();puts("namespace session: fenced replay/effects refused; concurrent shared guards block revocation through commit/abort and delayed prepare; cold WAL guards/floors PASS");}
+/* K154 (found while fixing K138): a LOCAL remove commits its receipt on the parent's shard P; a split moves the name to a shard
+ * H in ANOTHER group; the retry is admitted on H, and no probe reads P's group (host_remove_replay and the apply probe skip a
+ * foreign group, and host_unlink_txn makes no op-id check of its own). The probe misses, so the lookup would find a re-created
+ * name and remove it. This asserts the MISS the data loss starts from; the fix flips it. */
+static void foreign_group_receipt_miss(void)
+{
+ struct efs_kv *kv=efs_kv_mem_create();assert(kv);assert(!efs_meta_apply_init(kv,1));
+ uint32_t old=efs_kv_inode_shard(1);char name[32];uint32_t current=old;
+ for(unsigned i=0;efs_raft_shard_group(current)==efs_raft_shard_group(old);i++) {
+  assert(i<1000);snprintf(name,sizeof(name),"k154-%u",i);current=efs_kv_dentry_shard(1,name,EFS_META_LAYOUT_HASHED);
+ }
+ struct efs_meta_attrs at={.now=1};efs_ino_t ino=0;
+ assert(!efs_meta_apply_create_file(kv,&at,1,S_IFREG|0600,name,&ino));
+ struct efs_opid_req q={.id={.session_epoch=1,.seq=1}};q.id.client_uuid[15]=130;
+ assert(!efs_session_create(kv,q.id.client_uuid,1));
+ assert(!efs_session_register(kv,q.id.client_uuid,1,old));assert(!efs_session_establish(kv,old,q.id.client_uuid,1));
+ assert(efs_meta_apply_unlink_admitted(kv,1,name,2,&q,old)==EFS_OK);
+ struct efs_opid_reply reply;
+ assert(efs_meta_apply_remove_probe(kv,1,old,old,&q.id,&reply)==1);        /* the receipt is there... */
+ assert(!efs_session_register(kv,q.id.client_uuid,1,current));assert(!efs_session_establish(kv,current,q.id.client_uuid,1));
+ assert(efs_meta_apply_remove_probe(kv,1,current,current,&q.id,&reply)==0); /* ...and the retry on H cannot see it (K154) */
+ efs_kv_mem_free(kv);
+ puts("K154 foreign-group retry misses the first attempt's receipt (documented, not fixed) PASS");
+}
+int main(void){split_retry_windows();foreign_group_receipt_miss();namespace_effects();shared_guards();cold_shared_guards();puts("namespace session: fenced replay/effects refused; concurrent shared guards block revocation through commit/abort and delayed prepare; cold WAL guards/floors PASS");}
