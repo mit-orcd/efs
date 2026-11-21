@@ -117,3 +117,5 @@ orders, missing/duplicate/mismatched endpoints, equal timestamps and late-parent
 markers; all six lifecycle tests PASS (5.407 seconds). Retention/receive bounds,
 argv, environment, deadlines and ownership are unchanged. No new graph claim,
 Linux build, profiling activation or active-fixture access accompanies this delta.
+
+Parent integrated startup correction as eea12c68e and evidence e3087ce95. A parent baseline run exposed a test-only publication race: owned.json existed before its JSON write completed. Test marker publication now writes a sibling temporary file and atomically replaces it. No product/collector behavior changed for that correction. Updated collector11 and coverage6 tests PASS; active normal08 remains frozen and the diagnostic is undeployed.

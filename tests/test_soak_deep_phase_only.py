@@ -213,7 +213,7 @@ class PhaseTests(unittest.TestCase):
               ' import continuous_coverage as cc\n'
               ' original=cc.subprocess.Popen\n'
               ' def spawn(*a,**kw):\n'
-              '  p=original(*a,**kw);Path(%r).write_text(json.dumps(dict(pid=p.pid,address=c.address)));return p\n'
+              '  p=original(*a,**kw);marker=Path(%r);tmp=marker.with_suffix(".tmp");tmp.write_text(json.dumps(dict(pid=p.pid,address=c.address)));tmp.replace(marker);return p\n'
               ' cc.subprocess.Popen=spawn\n'
               ' run_suite(%r,env=c.env)\n')%(sys.path[0],str(marker),[sys.executable,'-c',child])
         parent=subprocess.Popen([sys.executable,'-c',code],stderr=subprocess.DEVNULL)
