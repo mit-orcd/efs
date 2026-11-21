@@ -28,3 +28,6 @@ not a comparable new normal verdict. Evidence remains separate.
 Initial startup preflight refused port19433 while oldconnections wereTIME_WAIT;
 no listener,run.json orstartup.json existed. No portguard bypass or identity
 restart occurred. Readiness and eventual outcomes remain in local09receipts.
+
+Normal09 subsequently passed full preflight and launched all10ownedunits;
+monitor leases granted. Startup is not completed loaded acceptance.
