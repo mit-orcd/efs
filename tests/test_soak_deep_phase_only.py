@@ -71,6 +71,21 @@ class PhaseTests(unittest.TestCase):
         self.assertIsNone(s.result()['worker']);self.assertEqual(s.result()['intervals'],[])
         s.add(event('spawned',pid=9,worker=99));self.assertIsNone(s.result()['worker'])
 
+    def test_full_suite_other_case_phases_are_ignored_not_malformed(self):
+        s=Summary()
+        for case,phase in [('dir_many_files','create-write-close'),('dir_many_files','created-025'),
+                           ('names_crazy_dirs','create-read-list')]:
+            s.add(event(phase).replace(b'test=dir_deep_nesting',('test='+case).encode()))
+        self.assertEqual(s.result()['invalid_datagrams'],0)
+        self.assertEqual(s.result()['ignored_other_case_datagrams'],3)
+        self.assertEqual(s.result()['records'],[])
+        # Foreign identities do not excuse bad framing or take record slots.
+        s.add(b'test=dir_many_files event=create pid=no worker=42 mono_ns=1')
+        s.add(event('unknown-deep-phase'))
+        self.assertEqual(s.result()['invalid_datagrams'],2)
+        s.add(event('spawned',pid=9));s.add(event('worker-entry',20))
+        self.assertEqual(s.result()['startup']['duration_ns'],10)
+
     def test_startup_marker_gap_uses_timestamps_not_arrival_order(self):
         for sequence in ([event('spawned',10,pid=9),event('worker-entry',30)],
                          [event('worker-entry',30),event('spawned',10,pid=9)]):

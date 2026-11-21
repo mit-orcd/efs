@@ -22,7 +22,7 @@ def metadata():
 class Summary:
     def __init__(self):
         self.records = []
-        self.invalid = self.overflow = 0
+        self.invalid = self.overflow = self.ignored_other_case = 0
 
     def add(self, data):
         try:
@@ -30,11 +30,11 @@ class Summary:
                 raise ValueError('oversize')
             pairs = [word.split('=', 1) for word in data.decode('ascii').split()]
             fields = dict(pairs)
-            if len(fields) != len(pairs) or fields['test'] != CASE:
+            if len(fields) != len(pairs) or not 0 < len(fields['test']) <= 128:
                 raise ValueError('identity')
             event = fields['event']
-            if event not in ('spawned',) + PHASES:
-                raise ValueError('phase')
+            if not 0 < len(event) <= 64:
+                raise ValueError('event length')
             row = dict(event=event, pid=int(fields['pid']),
                        worker=int(fields['worker']), mono_ns=int(fields['mono_ns']))
             if not (0 < row['pid'] < 2**31 and 0 < row['worker'] < 2**31
@@ -42,6 +42,11 @@ class Summary:
                 raise ValueError('range')
             if event != 'spawned' and row['pid'] != row['worker']:
                 raise ValueError('worker identity')
+            if fields['test'] != CASE:
+                self.ignored_other_case += 1
+                return
+            if event not in ('spawned',) + PHASES:
+                raise ValueError('phase')
             if len(self.records) < MAX_RECORDS:
                 self.records.append(row)
             else:
@@ -85,7 +90,7 @@ class Summary:
                        scope='post-Popen parent marker to worker entry; not total process startup',
                        duration_ns=None if reason else entry[0]['mono_ns']-spawns[0]['mono_ns'])
         return dict(records=self.records, invalid_datagrams=self.invalid,
-                    overflow_records=self.overflow, worker=worker if joined else None,
+                    overflow_records=self.overflow, ignored_other_case_datagrams=self.ignored_other_case, worker=worker if joined else None,
                     intervals=intervals, phase_order_valid=ordered, phase_order_scope='worker-events-only',
                     startup=startup, interpretation='Only paired phase intervals are measured; '
                     'missing datagrams or last received phase do not prove a stuck syscall.')
