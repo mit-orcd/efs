@@ -1,8 +1,10 @@
 # Reviewed cgroup fix integration — 2026-11-22
 
 Status: scoped Linux memory/live regression PASS; full Linux suite FAIL/INCOMPLETE.
-Integration held: the fresh full catalogue on `b54446d55` reached the retained
-6GiB scratch limit. It includes the reviewed stack repair, wave 115 and the
+Integration held pending bounded catalogue completion: the uninterrupted run on
+`b54446d55` reached the retained6GiB scratch limit; the authorized separately
+bounded run is active, with724/817 commands complete and no test failures.
+Three instrumentation refusals and three canonical host limits remain explicit. It includes the reviewed stack repair, wave 115 and the
 test-runner corrections below;
 no devel or repair merge, push or active-soak deployment performed.
 Initial combined source: `aa0644dcb936b48e1c3cf0ffd0d73aa5a78fd46e`.
@@ -517,3 +519,24 @@ the external session cgroup and no fixture reference. Unknown users, extra
 arguments and owned test cgroups are refused by controls. This is a login
 helper lifecycle correction, not a test-result change; the original closure
 refusal and scratch stay, and closure is appended separately before resume.
+
+
+The retained plan has28 batches covering IDs0–816 exactly once; catalogue
+SHA256 is `7fad2da693f6990eaa075786272ddb1f1c940ef6ce20f65045ba4b953fae4384`.
+Tracked source verification covers3913 Git blobs against full commit
+`b54446d5555702aa8880ca999c0ac0582b4206bc`. At the first long-batch admission, IDs0–657 have completed with
+no test failure. Six commands retain limits: ID120 readindex-pair,466
+host-outbox and484 KV-key-prefix report the independent LSan attachment
+refusal;232 external cluster-stop scripts,233 RDMA Memcheck headers and237
+the hardware-specific RDMA lane are canonical host limits. Functional controls
+inside those commands are not substitutes for the omitted instrumentation or
+hardware gate. Batches0,1,6 retain original closure refusals and hashed
+follow-up receipts; completed commands were not rerun. Successful closed
+batches2–3 have PRUNED.txt receipts; batches4–5 retain their instrumentation-limited scratch, as do unsuccessful/uncertain batches.
+Eight local and Linux tooling controls PASS. Remaining live batches are RUNNING.
+
+The repair branch `6ca43e2bc` is not an ancestor of this integration tree: it
+contains additional pressure-admission and diagnostic work. Its eventual merge
+is a separate combined-tree validation step; this pinned catalogue does not
+qualify that combination. Devel `620c46c37` is an ancestor. No shared branch
+has moved during this qualification.
