@@ -77,6 +77,7 @@ static int efs_client_append_begin(struct efs_opid_req *q) {
   if(begin_release_after && begins>=(unsigned)begin_release_after)begin_failure=0;
   else {q->id.seq=0;if(begin_release_after)now+=600;return -1;}
  }
+ memset(q->id.client_uuid,0,16);q->id.client_uuid[0]=7;
  inflight++;assert(inflight<=1);return 7;
 }
 static void efs_client_append_end(int slot) {assert(slot==7);ends++;inflight--;}
@@ -99,14 +100,33 @@ static int efs_client_rpc_append_probe(uint32_t export,efs_ino_t ino,uint64_t le
  if(probes<=(unsigned)probe_foreign){last_foreign=1;return EFS_ERR_FOREIGN_OPEN;}
  return probe_rc;
 }
-/* K155: the holder query is asked only when the cause line is printed (the last refusal was FOREIGN_OPEN); it fails here, so the line says holder=unknown. */
-static unsigned holder_asks;
+/* K155: the holder query is asked only when the cause line is printed (the last refusal was
+ * FOREIGN_OPEN). It is scripted here (hold_*); append_holder_query itself is the real one, so
+ * the deadline save/restore and the unlock before the query are observed (stripe_free_at_query,
+ * deadline_at_query). The caller's own uuid is byte 0 = 7 (efs_client_append_begin). */
+static unsigned holder_asks,hold_n,hold_epoch[4],stripe_free_at_query,cause_lines;
+static int hold_rc;static uint8_t hold_more,hold_uuid[4][16];static uint64_t deadline_at_query;
+static char cause_line[600];
 struct efs_append_holder {uint8_t uuid[16];uint32_t epoch;};
-struct efs_msg_append_holders_reply {uint32_t n,shard;uint8_t more;struct efs_append_holder h[1];};
+struct efs_msg_append_holders_reply {uint32_t n,shard;uint8_t more;struct efs_append_holder h[4];};
 static int efs_client_rpc_append_holders(uint32_t export,efs_ino_t ino,struct efs_msg_append_holders_reply *out) {
- (void)export;(void)ino;(void)out;holder_asks++;return EFS_ERR_IO;
+ (void)export;(void)ino;holder_asks++;
+ stripe_free_at_query=!pthread_mutex_trylock(&stripe);if(stripe_free_at_query)pthread_mutex_unlock(&stripe);
+ deadline_at_query=deadline;
+ if(hold_rc)return hold_rc;
+ out->n=hold_n;out->shard=9;out->more=hold_more;
+ for(unsigned i=0;i<hold_n;i++){memcpy(out->h[i].uuid,hold_uuid[i],16);out->h[i].epoch=hold_epoch[i];}
+ return EFS_OK;
 }
-static int append_holder_query(efs_ino_t ino,struct efs_msg_append_holders_reply *out) {return efs_client_rpc_append_holders(0,ino,out);}
+static void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
+#define EFS_APPEND_HOLDER_MS 1000u
+#include <stdarg.h>
+static int cause_fprintf(FILE *f,const char *fmt,...) {
+ (void)f;char b[sizeof(cause_line)];va_list ap;va_start(ap,fmt);int n=vsnprintf(b,sizeof(b),fmt,ap);va_end(ap);
+ if(!strncmp(b,"append-foreign-open",19)){memcpy(cause_line,b,sizeof(b));cause_lines++;}
+ return n;
+}
+#define fprintf cause_fprintf
 static int efs_dcache_trace_on(void) {return 0;}
 static int efs_write_extent_valid(uint64_t off,uint64_t len,uint32_t cs) {(void)off;(void)len;(void)cs;return extent_failure;}
 static void efs_client_stage_pin(efs_ino_t ino) {(void)ino;}
@@ -116,11 +136,12 @@ static void efs_client_unlock_dir(efs_ino_t ino) {(void)ino;}
 static int efs_export_get_inode(struct test_export *e,efs_ino_t ino,struct efs_inode *row) {(void)e;(void)ino;row->size=cached_size;return 0;}
 static void efs_export_set_size(struct test_export *e,efs_ino_t ino,uint64_t size) {(void)e;(void)ino;cached_size=size;}
 static int efs_append_flush_report(void *fi,efs_ino_t ino) {(void)fi;(void)ino;flush_calls++;assert(open_ref.append_publishing);assert(!pthread_mutex_trylock(&stripe));pthread_mutex_unlock(&stripe);return flush_rc;}
-'''+fn('efs_open_append_handoff')+fn('efs_open_append_burst_note')+fn('efs_open_append_burst_begin')+fn('efs_open_append_burst_published')+fn('wb_lock_budget_observed')+fn('wb_lock_budget')+fn('append_retry_wait')+fn('append_publication_wait')+fn('append_identity_begin')+reserve()+fn('append_publish_burst')+r'''
+'''+fn('efs_open_append_handoff')+fn('efs_open_append_burst_note')+fn('efs_open_append_burst_begin')+fn('efs_open_append_burst_published')+fn('wb_lock_budget_observed')+fn('wb_lock_budget')+fn('append_retry_wait')+fn('append_holder_query')+fn('append_publication_wait')+fn('append_identity_begin')+reserve()+fn('append_publish_burst')+r'''
 static void reset(void) {
  now=1000;deadline=1100;calls=begins=ends=sleeps=last_sleep=0;
  accept_after=rpc_expires=contend=begin_failure=begin_release_after=extent_failure=other_held=0;
  rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=last_foreign=0;abandon_ok=1;abandons=bounded_abandons=probes=holder_asks=0;
+ hold_rc=EFS_ERR_IO;hold_n=hold_more=cause_lines=stripe_free_at_query=0;cause_line[0]=0;memset(hold_uuid,0,sizeof(hold_uuid));memset(hold_epoch,0,sizeof(hold_epoch));
  cached_size=flush_calls=flush_rc=clear_publish_on_sleep=0;open_ref=(struct efs_open_ref){.ino=1};
  assert(!pthread_mutex_lock(&stripe));
 }
@@ -185,6 +206,10 @@ int main(void) {
  assert(!append_reserve_offset(1,8,&off) && off==100 && calls==2 && abandons==1 && probes==8 && begins==9 && ends==9 && !inflight);
  assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
  /* The hold never ends: still one abandon, every poll a probe, no slot left. */
+ /* K155: the attempt cap ends the wait while the caller owns the stripe (held at the print): the query runs with it released. */
+ reset();deadline=0;foreign_calls=1;probe_foreign=100000;hold_rc=0;hold_n=1;hold_uuid[0][0]=1;
+ assert(append_reserve_offset(1,8,&off)==-EIO && cause_lines==1 && holder_asks==1);
+ assert(stripe_free_at_query && deadline_at_query==now+1000 && deadline==0);free_stripe();
  reset();deadline=0;foreign_calls=1;probe_foreign=100000;
  assert(append_reserve_offset(1,8,&off)==-EIO && calls==1 && abandons==1 && probes>=300 && probes<=400 && begins==ends && !inflight);free_stripe();
  /* The budget ends while probing: no final abandon, nothing left to end. */
@@ -197,6 +222,21 @@ int main(void) {
   * but no cause line (no holder query) blames a session that holds nothing now. */
  reset();deadline=1050;foreign_calls=1;probe_foreign=0;probe_rc=EFS_ERR_BUSY;
  assert(append_reserve_offset(1,8,&off)==-EIO && calls>=2 && holder_asks==0);free_stripe();
+/* K155: the cause line. The budget ends while probing (last refusal FOREIGN_OPEN): the query runs once, with the stripe
+  * released, inside its own bound (deadline restored afterwards); the caller's own uuid is skipped. */
+ reset();deadline=1050;foreign_calls=1;probe_foreign=100000;hold_rc=0;hold_n=1;hold_uuid[0][0]=7;
+ assert(append_reserve_offset(1,8,&off)==-EIO && holder_asks==1 && cause_lines==1);
+ assert(stripe_free_at_query && deadline_at_query==now+1000 && deadline==1050);
+ assert(strstr(cause_line,"holder=none ") && strstr(cause_line,"holders=0 more=0") && strstr(cause_line,"may be retried"));free_stripe();
+ reset();deadline=1050;foreign_calls=1;probe_foreign=100000;hold_rc=0;hold_n=2;hold_uuid[0][0]=7;hold_uuid[1][0]=1;hold_epoch[1]=5;
+ assert(append_reserve_offset(1,8,&off)==-EIO && cause_lines==1);
+ assert(strstr(cause_line,"holder=01000000000000000000000000000000 epoch=5 shard=9 holders=1 more=0") && strstr(cause_line,"fence it if it is dead"));free_stripe();
+ reset();deadline=1050;foreign_calls=1;probe_foreign=100000;hold_rc=0;hold_n=3;hold_more=1;hold_uuid[0][0]=1;hold_epoch[0]=2;hold_uuid[1][0]=7;hold_uuid[2][0]=2;
+ assert(append_reserve_offset(1,8,&off)==-EIO && cause_lines==1);
+ assert(strstr(cause_line,"holder=01000000000000000000000000000000 epoch=2 shard=9 holders=2 more=1"));free_stripe();
+ reset();deadline=1050;foreign_calls=1;probe_foreign=100000;
+ assert(append_reserve_offset(1,8,&off)==-EIO && cause_lines==1);
+ assert(strstr(cause_line,"holder=unknown ") && strstr(cause_line,"holders=0 more=0") && strstr(cause_line,"query failed") && deadline==1050);free_stripe();
  reset();deadline=100000;foreign_calls=1;probe_foreign=0;probe_rc=EFS_ERR_BUSY;accept_after=2;
  assert(!append_reserve_offset(1,8,&off) && off==100 && calls==2 && abandons==1 && probes==1 && begins==2 && ends==2 && !inflight);
  assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
