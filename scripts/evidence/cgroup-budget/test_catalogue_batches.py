@@ -46,7 +46,9 @@ class Batches(unittest.TestCase):
             self.assertEqual([r['exit'] for r in rows],[0,0,0,7])
             self.assertEqual(rows[2]['markers'],['SKIP: unavailable'])
             self.assertIn('TOTAL 4 FAIL 1 NOTRUN 1 STATUS FAIL',(root/'summary.txt').read_text())
-            self.assertEqual((out/'command-0014.log').read_text(),'failed\n')
+            captured=(out/'command-0014.log').read_bytes()
+            self.assertEqual(captured.decode().splitlines()[-1],'failed')
+            self.assertEqual(rows[3]['output_sha256'],m.digest(captured))
 
     def test_source_mutation_refused(self):
         import hashlib

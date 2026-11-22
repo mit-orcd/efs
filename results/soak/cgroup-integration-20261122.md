@@ -466,3 +466,12 @@ a success count. SKIP/NOTRUN markers remain explicit. Five local controls PASS,
 including the real canonical scheduler with duplicate command text, a failure,
 a SKIP, missing/duplicate aggregate receipts and source mutation refusal.
 Live batched qualification is NOTRUN until its retained plan is admitted.
+
+
+The first Linux tooling control on fb493948b exposed a fixture assumption:
+the remote account's shell startup adds missing-cargo-environment warnings to
+captured output, so exact equality to just `failed\n` was wrong. The original
+failed control remains in the local transfer transcript and staged tooling.
+The control now checks the requested final line and the digest of the entire
+retained output; it neither filters startup output nor changes command exit
+handling. No catalogue batch ran before this control was corrected.
