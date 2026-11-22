@@ -3893,8 +3893,8 @@
     "tests/test_txn_coord_read_index.py": "8b08bd5ead058b5db25148356ec008987714199f9b5093a56c3997c1923fe455",
     "tests/test_txn_decision_sweep.py": "a37c0e8c04dd6d4487396f4c3995cf04ede71c38d93ac43d866d6a4e96bd8065",
     "tests/test_txn_parts_bounds.py": "a950ad28fec2bfce102ec5fee7bd75d04f4a6ccbb8778b244498a91dab300d28",
-    "tests/test_txn_read_authority.py": "98971c6b3a93fe99b5a6ab8492838ad406b8c557ae5a1149b6966b6d049f5c99",
-    "tests/test_txn_read_reuse.py": "1509bc980bd136f12fe991626acae4b669f87591374980bfb10b3f87f1f29244",
+    "tests/test_txn_read_authority.py": "b091749c13239ec84c7219e3fbc384c07f0c7c930252942006ee2b4b43008af8",
+    "tests/test_txn_read_reuse.py": "0398241ccd98fbc6c699b0fc45eb58c73ae2b489c9a30c31e3676cb13ad38a49",
     "tests/test_txn_recover_thread.py": "ed3b9a9f05a67dc8c8aa926bf14adc66d9ccb798c2906d92e445ba0bf0716be9",
     "tests/test_txn_recovery_priority.py": "0be9dc8d6bfa7f37f50e0a34c31d2ce6d4f4494af5f7e019f6480edd72eca948",
     "tests/test_txn_resolve_faults.c": "d854b82859e6f55284615bc100ba84073212cc3acb25bb0c25f06e5cc366436e",
@@ -3970,5 +3970,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "25837f9eb5192a7ea35fd0f58ccd6af99dd79c9b"
+  "source_commit": "a21908cc04587c7e66f2a959c21dc3a341f6b570"
 }
