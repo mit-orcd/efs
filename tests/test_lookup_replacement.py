@@ -30,6 +30,7 @@ static int host_read_index_pair(struct efs_raft_host*p,uint8_t first,uint8_t sec
 
 static void host_fwd_lookup(struct efs_raft_host*p,efs_ino_t i,const char*n,struct efs_msg_inode_lookup_reply*reply,const uint8_t*g,int c){struct efs_msg_inode_reply*r=&reply->rpc;(void)p;(void)g;(void)c;reply->parent_state=EFS_LOOKUP_PARENT_PRESENT;reply->parent.ino=i;reply->parent.mode=S_IFDIR|0755;forwarded_lookups++;r->status=EFS_INODE_RPC_OK;r->inode.ino=2;r->inode.parent=i;strcpy(r->inode.name,n);}
 static void host_fwd_getattr(struct efs_raft_host*p,efs_ino_t i,struct efs_msg_inode_reply*r,const uint8_t*g,int c){(void)p;(void)g;(void)c;r->status=child_forward_error?EFS_INODE_RPC_ERROR:missing_inode?EFS_INODE_RPC_NOT_FOUND:EFS_INODE_RPC_OK;r->inode.ino=i;}
+static int host_read_refusal(int rc){return rc==EFS_ERR_NET||rc==EFS_ERR_NO_QUORUM?EFS_ERR_BUSY:rc;}
 static int host_txn_coord(void*u,const struct efs_txid*t,uint32_t sh,int*d){(void)t;if(!host_hosts(u,efs_raft_shard_group(sh)))return EFS_ERR_IO;*d=EFS_TXN_COMMIT;return coord_error;}
 int efs_txn_decision_get(struct efs_kv*k,uint32_t sh,const struct efs_txid*t,int*d){(void)k;(void)sh;(void)t;*d=EFS_TXN_COMMIT;return coord_error;}
 int efs_meta_apply_get_inode_tx(struct efs_kv*k,efs_ino_t i,efs_txn_coord_fn f,void*u,struct efs_meta_row*r){(void)k;(void)i;parent_reads++;assert(fences);if(pending_phase==3){struct efs_txid t={{0}};int d;int rc=f(u,&t,2,&d);if(rc)return rc;}if(parent_error)return parent_error;memset(r,0,sizeof(*r));r->layout=EFS_META_LAYOUT_LOCAL;r->mode=S_IFDIR|0755;r->uid=123;r->gid=456;return 0;}
