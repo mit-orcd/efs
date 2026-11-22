@@ -90,3 +90,26 @@ VM failure. Its logs and failed stores remain unchanged under
 This evidence-only follow-up also adds the missing Make dependency from
 `src/client/bufpool.o` to its new helper header, preventing stale incremental
 objects. It does not change the tested product implementation.
+
+## Mount-root review follow-up
+
+The first candidate assumed the conventional full `/sys/fs/cgroup` mount.
+The follow-up reads `/proc/self/mountinfo`, maps the membership path relative
+to each cgroup2 mount's root, walks only visible ancestors, and takes the
+smallest visible ceiling. A detected v2 membership with no resolvable mount
+gets a zero body budget rather than silently restoring 384MiB. Hidden ancestors
+above a namespace/subtree mount are not observable; this is not a promise to
+account for hidden limits or memory shared with sibling processes.
+
+New native fixtures cover subtree mounts, namespace root, nonstandard mount
+location, prefix mismatch, mount escapes, malformed and overflowing numbers,
+small explicit overrides and large overrides. Overrides are upper bounds, not
+permission to exceed the cgroup-derived pool cap. Below three allocation quanta
+the pool refuses body allocations; at three quanta each role retains one.
+Other client memory is outside this accounting. Local native checks PASS;
+Linux/live results above belong to b2a6111ee only until this follow-up is tested.
+
+The latency guard's original receipt conflated threshold and inspection error.
+A post-cleanup `du -sx -B1` succeeded at 86237184 bytes, well below 6GiB, but
+cannot prove the earlier value. The original cause is unresolved; a fresh
+experiment must retain rc/stdout/stderr before making that distinction.

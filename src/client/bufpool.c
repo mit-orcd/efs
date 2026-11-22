@@ -69,7 +69,7 @@ static void buf_init(void)
     g_read = budget_env("EFS_DCACHE_READ_BYTES", 64ull << 20,
                          SLAB_BYTES, 1ull << 30);
 #ifdef __linux__
-    uint64_t memory=efs_buf_cgroup_limit_at("/proc/self/cgroup","/sys/fs/cgroup");
+    uint64_t memory=efs_buf_cgroup_limit("/proc/self/cgroup","/proc/self/mountinfo");
     efs_buf_fit_memory(memory,EFS_CHUNK_SIZE,&g_hard,&g_drain,&g_read);
     efs_setting_u64("EFS_DCACHE_HARD_BYTES",g_hard);
     efs_setting_u64("EFS_DCACHE_DRAIN_BYTES",g_drain);

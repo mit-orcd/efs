@@ -9,51 +9,128 @@
 #include <string.h>
 #include <errno.h>
 #include <limits.h>
-static inline uint64_t efs_buf_cgroup_limit_at(const char *membership, const char *root)
+/* Only kernel-produced absolute paths are accepted. */
+static inline int efs_buf_cgroup_path(const char *p)
+{
+    if (*p != '/') return 0;
+    for (const char *q=p; *q;) {
+        while (*q=='/') q++;
+        const char *end=strchr(q,'/');
+        size_t n=end ? (size_t)(end-q) : strlen(q);
+        if ((n==1 && q[0]=='.') || (n==2 && q[0]=='.' && q[1]=='.')) return 0;
+        if (!end) break;
+        q=end;
+    }
+    return 1;
+}
+static inline int efs_buf_cgroup_member(const char *membership, char *path, size_t cap)
 {
     FILE *f=fopen(membership,"r");
-    if(!f)return UINT64_MAX;
-    char line[PATH_MAX],path[PATH_MAX],file[PATH_MAX];
-    int found=0;
-    while(fgets(line,sizeof(line),f)) {
-        if(strncmp(line,"0::/",4))continue;
+    if (!f) return 0;
+    char line[PATH_MAX]; int found=0;
+    while (fgets(line,sizeof(line),f)) {
+        if (strncmp(line,"0::",3)) continue;
+        /* A truncated record is not a shorter cgroup name. */
+        if (!strchr(line,'\n') && !feof(f)) break;
         line[strcspn(line,"\r\n")]=0;
-        const char *part=line+3;
-        if(strstr(part,"/../") || strstr(part,"/./") ||
-           (strlen(part)>=3 && !strcmp(part+strlen(part)-3,"/..")) ||
-           (strlen(part)>=2 && !strcmp(part+strlen(part)-2,"/.")))break;
-        int n=snprintf(path,sizeof(path),"%s%s",root,part);
-        if(n>0 && (size_t)n<sizeof(path))found=1;
+        size_t n=strlen(line+3);
+        if (n<cap && efs_buf_cgroup_path(line+3)) {
+            memcpy(path,line+3,n+1); found=1;
+        }
         break;
     }
-    fclose(f);
-    if(!found)return UINT64_MAX;
+    fclose(f); return found;
+}
+static inline uint64_t efs_buf_cgroup_walk(const char *root, const char *relative)
+{
+    char path[PATH_MAX],file[PATH_MAX],line[128];
+    int len=snprintf(path,sizeof(path),"%s%s",root,relative);
+    if (len<=0 || (size_t)len>=sizeof(path)) return 0;
     size_t base=strlen(root),n=strlen(path);
-    while(n>base && path[n-1]=='/')path[--n]=0;
+    while (base>1 && root[base-1]=='/') base--;
+    while (n>base && path[n-1]=='/') path[--n]=0;
     uint64_t limit=UINT64_MAX;
-    for(;;) {
-        int len=snprintf(file,sizeof(file),"%s/memory.max",path);
-        if(len<=0 || (size_t)len>=sizeof(file))return UINT64_MAX;
-        f=fopen(file,"r");
-        if(f) {
-            if(fgets(line,sizeof(line),f)) {
+    for (;;) {
+        len=snprintf(file,sizeof(file),"%s/memory.max",path);
+        if (len<=0 || (size_t)len>=sizeof(file)) return 0;
+        FILE *f=fopen(file,"r");
+        if (f) {
+            if (!fgets(line,sizeof(line),f)) limit=0;
+            else {
                 line[strcspn(line,"\r\n")]=0;
-                if(strcmp(line,"max")) {
-                    char *end;errno=0;
+                if (strcmp(line,"max")) {
+                    char *end; errno=0;
                     unsigned long long value=strtoull(line,&end,10);
-                    while(*end==' ' || *end=='\n' || *end=='\r')end++;
-                    if(errno || end==line || *end || line[0]=='-')value=0;
-                    if(value<limit)limit=value;
+                    if (errno || end==line || *end || line[0]<'0' || line[0]>'9') value=0;
+                    if (value<limit) limit=value;
                 }
-            } else limit=0;
+            }
             fclose(f);
-        }
-        if(n<=base)break;
+        } else if (errno!=ENOENT) return 0;
+        /* memory.max is absent at the hierarchy root and can also be absent
+         * when the memory controller is not enabled in this subtree. */
+        if (n<=base) break;
         char *slash=strrchr(path,'/');
-        if(!slash || (size_t)(slash-path)<base)break;
+        if (!slash || (size_t)(slash-path)<base) break;
         *slash=0;n=(size_t)(slash-path);
     }
     return limit;
+}
+static inline uint64_t efs_buf_cgroup_limit_at(const char *membership,const char *root)
+{
+    char path[PATH_MAX];
+    return efs_buf_cgroup_member(membership,path,sizeof(path)) ?
+        efs_buf_cgroup_walk(root,path) : UINT64_MAX;
+}
+/* mountinfo escapes whitespace and backslash with octal codes. */
+static inline int efs_buf_mount_unescape(char *s)
+{
+    char *out=s;
+    for (char *in=s; *in; in++) {
+        if (*in=='\\') {
+            if (!in[1] || !in[2] || !in[3] ||
+                in[1]<'0' || in[1]>'7' || in[2]<'0' || in[2]>'7' ||
+                in[3]<'0' || in[3]>'7') return 0;
+            unsigned value=(in[1]-'0')*64+(in[2]-'0')*8+in[3]-'0';
+            if (!value || value>255) return 0;
+            *out++=(char)value; in+=3;
+        } else *out++=*in;
+    }
+    *out=0; return 1;
+}
+static inline uint64_t efs_buf_cgroup_limit(const char *membership,const char *mountinfo)
+{
+    char member[PATH_MAX];
+    if (!efs_buf_cgroup_member(membership,member,sizeof(member))) return UINT64_MAX;
+    FILE *f=fopen(mountinfo,"r");
+    if (!f) return 0; /* v2 detected, but cannot inspect its visible mounts */
+    char line[4*PATH_MAX]; uint64_t limit=UINT64_MAX; int found=0;
+    while (fgets(line,sizeof(line),f)) {
+        if (!strchr(line,'\n') && !feof(f)) {
+            int ch; while ((ch=fgetc(f))!=EOF && ch!='\n') {} continue;
+        }
+        char *sep=strstr(line," - cgroup2 ");
+        if (!sep) continue;
+        *sep=0;
+        char *save=NULL,*field=strtok_r(line," ",&save),*root=NULL,*mount=NULL;
+        for (int col=1;field;field=strtok_r(NULL," ",&save),col++) {
+            if (col==4) root=field;
+            if (col==5) { mount=field; break; }
+        }
+        if (!root || !mount || !efs_buf_mount_unescape(root) ||
+            !efs_buf_mount_unescape(mount) || !efs_buf_cgroup_path(root) ||
+            !efs_buf_cgroup_path(mount)) continue;
+        size_t n=strlen(root); const char *relative;
+        if (!strcmp(root,"/")) relative=member;
+        else if (!strncmp(member,root,n) && (!member[n] || member[n]=='/')) relative=member+n;
+        else continue;
+        uint64_t value=efs_buf_cgroup_walk(mount,relative);
+        if (value<limit) limit=value;
+        found=1;
+    }
+    fclose(f);
+    /* An unresolvable v2 mount must not silently restore the large default. */
+    return found ? limit : 0;
 }
 /* Keep half of the enforced resident limit for stacks, FUSE, transport,
  * mappings and non-body metadata. Preserve write/drain/read proportions;

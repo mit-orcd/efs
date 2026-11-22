@@ -17,10 +17,44 @@ int main(void)
  put(file,"maxjunk\n");assert(efs_buf_cgroup_limit_at(membership,root)==0);
  put(file,"max\n");put(membership,"0::/../../outside\n");assert(efs_buf_cgroup_limit_at(membership,root)==UINT64_MAX);
  put(membership,"7:memory:/p/c\n");assert(efs_buf_cgroup_limit_at(membership,root)==UINT64_MAX);
+ /* A subtree mount must subtract its hierarchy root exactly once. */
+ char mounts[PATH_MAX],record[4*PATH_MAX];
+ snprintf(mounts,sizeof(mounts),"%s/mountinfo",temp);
+ put(membership,"0::/p/c\n");
+ snprintf(record,sizeof(record),"42 1 0:1 /p %s rw - cgroup2 cgroup rw\n",parent);
+ put(mounts,record);assert(efs_buf_cgroup_limit(membership,mounts)==262144000);
+ /* Prefix /p is not an ancestor of /prefix. */
+ put(membership,"0::/prefix/c\n");assert(efs_buf_cgroup_limit(membership,mounts)==0);
+ /* Cgroup namespace root: membership and mount root both become /. */
+ put(membership,"0::/\n");
+ snprintf(record,sizeof(record),"42 1 0:1 / %s rw - cgroup2 cgroup rw\n",parent);
+ put(mounts,record);assert(efs_buf_cgroup_limit(membership,mounts)==262144000);
+ /* Nonstandard mountpoint, inherited root limit and unlimited leaf. */
+ put(membership,"0::/c\n");assert(efs_buf_cgroup_limit(membership,mounts)==262144000);
+ put(file,"+123\n");assert(efs_buf_cgroup_limit(membership,mounts)==0);
+ put(file,"18446744073709551616\n");assert(efs_buf_cgroup_limit(membership,mounts)==0);
+ put(file,"max\n");
+ char escaped[]="/mount\\040with\\134escape";
+ assert(efs_buf_mount_unescape(escaped));assert(!strcmp(escaped,"/mount with\\escape"));
+ char invalid[]="/bad\\0";assert(!efs_buf_mount_unescape(invalid));
+ unlink(mounts);
  uint64_t h=256ull<<20,d=64ull<<20,r=64ull<<20;
  efs_buf_fit_memory(250ull<<20,128*1024,&h,&d,&r);assert(h+d+r<=125ull<<20);assert(h && d && r);
  h=256ull<<20;d=r=64ull<<20;efs_buf_fit_memory(UINT64_MAX,128*1024,&h,&d,&r);assert(h==256ull<<20 && d==64ull<<20 && r==64ull<<20);
  h=256ull<<20;d=r=64ull<<20;efs_buf_fit_memory(64ull<<20,128*1024,&h,&d,&r);assert(h+d+r<=32ull<<20 && h && d && r);
+ /* Explicit smaller budgets stay exact; large overrides still fit. */
+ h=3*128*1024;d=r=128*1024;
+ efs_buf_fit_memory(64ull<<20,128*1024,&h,&d,&r);
+ assert(h==3*128*1024 && d==128*1024 && r==128*1024);
+ h=4ull<<30;d=r=1ull<<30;
+ efs_buf_fit_memory(250ull<<20,128*1024,&h,&d,&r);
+ assert(h+d+r<=125ull<<20 && h && d && r);
+ /* Below three quanta no progress reserve can be promised. */
+ h=256ull<<20;d=r=64ull<<20;
+ efs_buf_fit_memory(5*128*1024,128*1024,&h,&d,&r);assert(!h && !d && !r);
+ h=256ull<<20;d=r=64ull<<20;
+ efs_buf_fit_memory(6*128*1024,128*1024,&h,&d,&r);
+ assert(h==128*1024 && d==128*1024 && r==128*1024);
  unlink(file);snprintf(file,sizeof(file),"%s/root/p/memory.max",temp);unlink(file);unlink(membership);rmdir(leaf);rmdir(parent);rmdir(root);rmdir(temp);
  puts("PASS: ancestor ceilings, malformed limits, containment, budget scaling");return 0;
 }
