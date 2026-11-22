@@ -117,7 +117,7 @@ no cluster, transport, EFS features, EFS quota or direct I/O exercised.
 - Initial sandbox run could not bind Unix sockets (EPERM); rerun with approved
   local socket/process permissions passed. This was an environment restriction.
 
-NOTRUN: Linux validation, normal EFS build, live phase attribution, loaded
+At initial delivery, NOTRUN: Linux validation, normal EFS build, live phase attribution, loaded
 multi-host full suite, concurrency/topology comparison, and original soak
 acceptance. No product optimization is justified by these controls. If future
 records isolate write-close, read-close or rmdir-retry, independently reproduce
@@ -131,3 +131,28 @@ the graph test catalogue; the companion paraphrase was added before final checks
 Final graph regression: 13 tests PASS in 74.181 s; all exact route questions
 name their owners first. Paraphrase coverage is only 4/22 (reported, not a
 passing runtime inference). Final staged/working diff whitespace checks PASS.
+
+
+## Parent Linux validation (November 22)
+
+Integrated devel source `9c5314893c8e68cd4fade554bea6bc1d3e5176c4`:
+`python3 tests/test_soak_names_phase_only.py` PASS, six tests in 15.508 s
+(15.724 s including Python launch). Fedora efs3 ARM64 VM, kernel
+6.14.0-63.fc42.aarch64, glibc 2.41, Python 3.13.13; native temporary
+filesystem, no EFS fixture. The original-deadline injected failure completed
+in 15.154 s with last marker `write-close-00`; native control received all
+188 records with zero missing, invalid or overflow records.
+
+Method: `git archive` only `scripts/soak/{deep_phase_only,names_phase_only}.py`,
+`tests/posix/posix_suite.py`, and `tests/test_soak_names_phase_only.py` from the
+exact revision. Transfer over SSH into a private TemporaryDirectory on efs3;
+accept only the four allowlisted regular files. Run the command above in that
+root with a 40-second outer subprocess timeout, RLIMIT_AS 256 MiB and
+MALLOC_ARENA_MAX=2 for the native Python control. The test retains its original
+15-second worker deadline; no active service configuration changes. Temporary
+source, socket and payload trees were removed. Compact hashes and output:
+`/Users/mike/Documents/Codex/efs-soak-devel-24h-20261121-01/names-phase-linux-control.json`.
+
+Linux diagnostic portability is now PASS. Normal EFS build, controlled live
+phase attribution, loaded topology comparison and original latency acceptance
+remain NOTRUN. Active soak source remains `5a0ecccca0db5ce0e1a6ccd5b2423d554833cb15`.
