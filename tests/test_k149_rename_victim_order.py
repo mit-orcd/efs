@@ -3,7 +3,7 @@
 
 host_ug_capture skips the RENAME guard for a victim with nlink > 1 and the destination
 delta (xput) carries no EXCL, so a stale nrow with nlink > 1 turns the last link of a file
-into nlink 0 with no DEL and no reap marker. The order is checked on the source of
+into nlink 0 (ORPHAN marker from fold_reduce) with no content guard. The order is checked on the source of
 server_raft_host_rename_at: the ReadIndex of the group of nsh precedes the nrow read. The
 test also runs two mutants of the fix (ReadIndex removed, ReadIndex after the read) and
 requires the check to refuse both. Fast: it reads the source only.

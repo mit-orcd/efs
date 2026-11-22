@@ -6,7 +6,9 @@
 
 ## What was wrong
 
-`nrow` is the row of the destination dentry's inode. It was read from the local KV before any ReadIndex of the victim's group (`nsh`). `nrow.nlink > 1` makes `host_ug_capture` skip the guard and makes the destination a plain `nlink - 1` delta (`xput`, no EXCL, no DEL, no reap marker). If the member lagged in `nsh`'s group, `nrow` could show `nlink = 2` for a file that already had one link; the caller's tuple (taken before the other name was unlinked) matched the stale row, and the delta then took the real row to `nlink 0` with no DEL and no reap marker: the last link gone, inode and content never collected. (The old ReadIndex of `nsh` came after the check and before PREPARE, so it did not help: once the member caught up it succeeded.)
+`nrow` is the row of the destination dentry's inode. It was read from the local KV before any ReadIndex of the victim's group (`nsh`). `nrow.nlink > 1` makes `host_ug_capture` skip the guard (it only captures a one-link regular file), makes `host_victim_check` return after the link-count compare (revision and size are compared only at one link), and makes the destination a plain `nlink - 1` delta (`xput`: no nver EXCL, no DEL, no REAP marker). If the member lagged in `nsh`'s group, `nrow` could show `nlink = 2` for a file that already had one link; the caller's tuple (taken before the other name was unlinked) matched the stale row.
+
+What the delta then does (traced by reading): PREPARE carries the delta (`host_prep_ino_delta`); at COMMIT `fold_reduce` (`src/meta/txn.c`, `EFS_KV_KIND_INODE`) applies `nlink = max(0, nlink - 1)` to the real row, and `res_add_put` (`txn.c:1944`) sees a put of an inode row with `nlink == 0` and queues an ORPHAN marker (the reap key retyped to `EFS_KV_KIND_ORPHAN`, value = the generation). So the file is not leaked: the orphan path reclaims it later. The harm is that the last link is retired without the K121/K126 destination guard: no lane-pin capture, no revision and size compare, no EXCL on the row version. A write, append or overwrite published between the caller's look and the decision is reclaimed together with the file, so acknowledged bytes are lost. (An earlier version of this page said "no reap marker, never collected"; that was wrong.) The old ReadIndex of `nsh` came after the check and before PREPARE, so it did not help: once the member caught up it succeeded.
 
 ## Fix
 
@@ -39,11 +41,15 @@ Not changed, not the victim: the source row `row` is also read before the ReadIn
 
 `tests/test_k149_rename_victim_order.py` (fast, source order) still checks the order and kills two mutants (removed, moved after the read).
 
-Reproduce: build a tree on a Linux host (`EFS_FUSE_PREFIX=<libfuse dir> make -j16 all tests/faults/efsd`), then `python3 tests/test_k149_rename_stale_victim.py`. For the devel order, patch `raft_host.c` to move the `host_read_index(nsh)` block after `host_victim_check`; for the mutant, delete it.
+Live mutants (`scripts/evidence/k149/mutant.py TREE remove|late`, patches a built disposable tree, rebuilds the daemon, runs the test, restores): see "Live mutant run" below. Reproduce: build a tree on a Linux host (`EFS_FUSE_PREFIX=<libfuse dir> make -j16 all tests/faults/efsd`), then `python3 tests/test_k149_rename_stale_victim.py`. For the devel order, patch `raft_host.c` to move the `host_read_index(nsh)` block after `host_victim_check`; for the mutant, delete it.
+
+## Live mutant run
+
+Filled in by the Z1 follow-up: see the report (the run is on a built tree, results in `~/efs-artifacts/z1-k149-20261122/`).
 
 ## Cost
 
-A rename over an existing file now takes no ReadIndex that devel did not take: W1's move keeps one ReadIndex of `nsh`, and Z1's mask makes it, and the capture's re-read of the same group, disappear when another group read of this attempt already covers it. `scripts/evidence/k149_rename_latency.py`: 3 members, TCP, one mount, 200 `os.rename` over an existing one-link file per case; devel and branch alternated, 6 pairs on node9900 (load average 40 from other sessions; fstor007's first 4 pairs ran at load 18 to 34 and swung 2.5 to 16 ms, discarded as unusable).
+A rename over an existing file now takes no ReadIndex that devel did not take: W1's move keeps one ReadIndex of `nsh`, and Z1's mask makes it, and the capture's re-read of the same group, disappear when another group read of this attempt already covers it. `scripts/evidence/k149/rename_latency.py`: 3 members, TCP, one mount, 200 `os.rename` over an existing one-link file per case; devel and branch alternated, 6 pairs on node9900 (load average 40 from other sessions; fstor007's first 4 pairs ran at load 18 to 34 and swung 2.5 to 16 ms, discarded as unusable).
 
 | Case | devel median of pair medians (µs) | branch (µs) |
 | --- | --- | --- |
@@ -74,6 +80,12 @@ Branch code `913b5380d` (tests and settings at `a345a8208`), trees built on fsto
 - The `nlink` delta at nlink 1 without an EXCL when `nrow` is current but an unlink commits between the read and PREPARE is the K121 late-execution window (a separate guard, not this row).
 - The source-row read order (`row` before the `ish` ReadIndex) is not changed.
 - `test_pump_logging` failed twice under heavy load on the branch (selector and asan) and passes alone on both the branch and devel; not related to rename.
+
+## Reported by reading, not fixed (Z1 follow-up; the coordinator opens rows for the real ones)
+
+1. Source row `row` read before the `ish` ReadIndex (`resolve_tx`, about line 24654, then the ReadIndex at 24660). REAL for a directory source, by reading: `row.parent_version` feeds `row.parent_version++` and `v_pver` (about 24934 and 24968), the value PUT under the pver EXCL; the EXCL's version (`efs_txn_ver_get(k_pver)`, 24964) is read after the ReadIndex and so is current, and nothing compares the row's stale `parent_version` with it, so a lagging member can write a `parent_version` lower than the real one. Also `row.nlink == 1` decides an expiry move (24899). A file source's stale row cannot change a guard decision (the type comes from the dentry, the moves are commutative deltas); a stale `active_lanes` only mis-decides hosting, which ends in NOT_PRIMARY.
+2. `nver` read after `nrow` (the `efs_txn_ver_get(k_nino)` at about 24970 against the `nrow` read at 24687). REAL only for a non-regular last-link victim: a regular one-link file has the `host_ug_capture` compare (identity and link count copied from the `nrow` read), so a `link()` committing between the two reads is refused at decide. A symlink with nlink 1 gets no capture (`!S_ISREG` returns), and `host_victim_check` returns OK after the (ino, generation) compare for non-regular rows, so a `link()` between the reads (its fold bumps the row version before `nver` is read) lets the EXCL DEL pass against a two-link row: the other name dangles (if `link()` of a symlink is accepted, which I did not check). No guard refuses it.
+3. Same shape for a directory victim: the readdir emptiness check (about 24760) precedes `efs_txn_dseq_observe(k_ndseq)` (about 24972), so an entry created in between is observed as the baseline and the GUARD passes. By reading only; not run, and I did not check whether the create's single-entry apply bumps the dseq before the observe.
 
 ## What the K row should say
 

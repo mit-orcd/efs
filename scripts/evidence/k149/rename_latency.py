@@ -2,7 +2,7 @@
 """K149 cost: latency of `rename over an existing file` on a 3-member loopback cluster (TCP, one mount on node 1).
 
 Run from the root of a built tree (the script uses that tree's efsd/efs-fuse), once per tree, alternating trees:
-  python3 scripts/evidence/k149_rename_latency.py OUT.json [N]
+  python3 scripts/evidence/k149/rename_latency.py OUT.json [N]
 Cases (N renames each, microseconds per rename, os.rename through the mount):
   same    : source and one-link victim in the directory's group (no extra ReadIndex before or after the fix);
   other   : the victim's inode in the other group, both groups led by node 3 (local ReadIndex);

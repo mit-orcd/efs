@@ -10,7 +10,7 @@ unlinked through group B alone, so node 3 holds a victim row with nlink 2 while 
     effect (it never reaches the row read);
   * order of devel: the handler reads the stale row (the tuple matches), and is held right after the read
     (EFS_FAULT_RENAME_HOLD_VICTIM_FILE). The test lets node 3 catch up, releases the hold, and devel then applies the delta
-    to the real row: nlink 0, no DEL, no reap marker, status 0.
+    to the real row: nlink 0 and an ORPHAN marker (txn.c fold_reduce, res_add_put) with no content guard, status 0.
 The test requires: the rename with the stale tuple does not return 0, `v` and `s` are intact, and after the member caught up
 the same request returns EFS_INODE_RPC_MOVED (16); then the fresh tuple is applied. NOTRUN without FUSE."""
 import os, re, subprocess, sys, tempfile, threading, time
