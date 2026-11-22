@@ -1,9 +1,10 @@
 # K154: a retried remove must see its first copy's receipt in the other group (Task X3)
 
-**Status: option (a) IMPLEMENTED on the K138 branch (commit `27fead2ba` and the test commits after it). The reproducer
-`tests/test_k154_foreign_retry.py` fails on devel (re-created name removed, 4 of 4) and passes on the branch (cross-group
-unlink 3 of 3, rmdir 1 of 1, same-group controls 2 of 2). Cost: cross-group unlink p50 +77 µs median (4 pairs, noise as
-large), same-group p50 +16 µs (noise). Linux gates in [Results](#results). K row: coordinator.**
+**Status: option (a) IMPLEMENTED on the K138 branch (commit `27fead2ba`, tests and wiring after it). The reproducer
+`tests/test_k154_foreign_retry.py` removes the re-created name on devel (cross-group unlink, unlink with a transaction first
+copy, rmdir) and leaves it on the branch; a mutant without the probe removes it again. Cost of the new probe: within noise
+(see [Cost](#cost-requirement-4)). The transaction-first-copy hole raised in review is NOT real; the deciding lines are in
+[the transaction path](#a-first-copy-that-is-still-uncommitted-requirement-2). K row: coordinator.**
 The page below keeps the design as decided.
 Evidence that the bug is real: [K138 page](k138-split-race-20261121.md#k154-live-confirmation-and-fix-design) and
 `tests/test_k154_foreign_retry.py` (re-created file removed, 4 of 4 cross-group runs on the K138 branch, and 4 of 4 on devel
@@ -44,12 +45,8 @@ ordinary rows in the group that applied the first copy, replicated on every memb
 - **rmdir.** The same function and the same fences (`server_raft_host_rmdir` admits with the `pg|dg` coverage
   mask and calls `host_remove_replay`), so the same change covers it. The rmdir transaction has no probe of its
   own either. The reproducer has an rmdir mode.
-- **Residual race (not closed by the gate probe alone).** A first copy still in flight on P while the retry
-  passes the gate on a miss. The retry then records its receipt on `dsh`; the late first copy applies on P, whose
-  group no longer holds the name, and is refused or finds nothing; it cannot remove the re-created name because
-  the name is no longer in its group. Full atomicity would put an absent-check of P's receipt into the retry's
-  transaction as a participant; that is a larger change and is not part of this design. (This paragraph is
-  reasoning from the code, not tested.)
+- **A first copy still in flight.** See [the section below](#a-first-copy-that-is-still-uncommitted-requirement-2): the
+  gate's read of P also sees a PREPAREd receipt, so a transaction first copy is covered too.
 - **Tests planned.** The live reproducer flips to PASS; a unit test with receipt on P and the retry admitted on a
   foreign-group `dsh` (the existing `foreign_group_receipt_miss` flips from miss to hit); a mutant that drops the
   P probe must fail both; a cost run on the first-attempt path.
@@ -92,27 +89,71 @@ unit and gate runs. Host node9900, logs `k154f-*.log` and `g-*.log` in `~/efs-ar
 
 Not run under a sanitizer: the K154 live test (the fault client `tests/faults/symlink-replay-client` is not a sanitizer build).
 
-### Fenced session (requirement 1)
+### Review round (Nov 22): transaction first copy, content check, wiring
 
-`foreign_group_receipt` fences the session on P (and on H) and finishes the fence: the gate's read of P
-(`efs_meta_apply_opid_probe`) answers `EFS_ERR_FENCED`, before and after the finish. The gate returns it as an
-error (`host_remove_replay` maps only UNREGISTERED to a miss), so a retry of a fenced session is refused and never
-treated as a first attempt. The reclamation collector needs the completed global barrier and a durable floor above
-the epoch; the floor row stays after the receipts go, so the same probe still answers FENCED. (The unit test covers the
-fence, not the collector's deletion of receipts.)
+Tree: the branch at the commit that adds the txn log assertion (test-only commits plus one `EFS_FAULTS` log line in
+`raft_host.c`), devel `8f2ac6540` plus the client hook, the test and the same log line. node9900, logs `k154i-*.log`.
+
+| Check | Result |
+|---|---|
+| `tests/test_k154_foreign_retry.py cross unlink`, `cross unlink txn` (3 runs each), `cross rmdir` (2) on the branch | all SURVIVED: the re-created file keeps its inode and the content `second` (asserted), exit 0, 3 to 6 s each |
+| same-group controls (unlink, rmdir, unlink txn) | SURVIVED |
+| same three on devel | cross unlink 2 of 2, cross unlink txn 2 of 2, cross rmdir 1 of 1: REMOVED, exit 1 |
+| mutant `scripts/evidence/k138/p_probe_mutant.py` (a script; it edits a disposable copy, the daemon is rebuilt, then the live test runs) | cross unlink, cross unlink txn and cross rmdir: REMOVED, exit 1: killed |
+| `test_namespace_session` (now with the collected-window and `txn_first_copy_receipt` cases) and `test_k138_replay`, 3 runs | pass |
+| K138 live test, unlink-first and rmdir-first | pass |
+| `python3 tests/test_make_test_recipe.py` with three new `test-long` lines and budget rows (15 s, 2 slots) | PASS, budgeted gate 1584 s of 1750 s |
+
+The product code is unchanged since the first K154 gates (TSan, ASan, `make test`, `tests_for` in the section below);
+those were not rerun.
+
+### Fenced session and collected receipts (requirement 1)
+
+`efs_session_fence_local` (`src/meta/session.c`, about line 430) deletes the fenced epoch's op-id window on that shard
+itself, in the same apply that raises the rejection floor; there is no separate later collector for the window. So
+"collected" means: receipt gone, floor `reject_below` raised. `efs_meta_apply_opid_probe` calls `efs_session_accept`
+first, so a request with the old epoch answers `EFS_ERR_FENCED`, never "no receipt". `foreign_group_receipt` asserts the
+receipt is stored, runs `fence_local` on P, asserts the window key is NOT_FOUND, and then asserts the probe answers FENCED;
+it finishes the fence (ack on both shards) and asserts FENCED again. The gate returns it as an error
+(`host_remove_replay` maps only UNREGISTERED to a miss), so a retry of a fenced session is refused and never treated as a
+first attempt. A shard the session never registered is not visited by the fence ("its window stays until it is"); the
+retry is admitted on H, where the session registers at the current epoch, and a globally fenced session cannot register.
 
 ### A first copy that is still uncommitted (requirement 2)
 
-All three writes are entries of group A's log: the split (the parent row lives in group A), the first copy, and its
-receipt. They are totally ordered.
-- The first copy ordered BEFORE the split entry has applied, with its receipt on P, before the gate can read the split
-  layout (the gate's read is a ReadIndex on A), so the gate's probe of P hits.
-- The first copy ordered AFTER the split entry applies with the layout already SPLITTING: the apply's own-group check
-  (`efs_meta_apply_name_in_group`, K136, in `apply_unlink_cmd`; the same guard inside `efs_meta_apply_rmdir_group_admitted`)
-  finds the name's dentry shard in group B and answers BUSY without reading or writing the dentry. It cannot remove the
-  re-created name. Unit test: after the split the unlink check is false and the rmdir apply answers BUSY, the directory
-  stays.
-So no ordering lets the late first copy remove anything after the retry passed the gate on a miss.
+Single-entry first copy: all three writes are entries of group A's log (the split, since the parent row lives in group A,
+the first copy, its receipt), so they are totally ordered. Ordered before the split it has applied, with its receipt on
+P, before the gate can read the split layout (a ReadIndex on A): the probe of P hits. Ordered after the split it applies
+with the layout SPLITTING, and the own-group check (`efs_meta_apply_name_in_group` in `apply_unlink_cmd`, the same guard in
+`efs_meta_apply_rmdir_group_admitted`) finds the name's dentry shard in group B and answers BUSY without touching it.
+
+**Transaction first copy (`host_unlink_txn`; the rmdir transaction in `server_raft_host_rmdir`): not a hole.** The review
+supposed the receipt is folded on P only at COMMIT. It is not: PREPARE already writes it.
+1. `host_unlink_txn` PREPAREs, for every participant, `host_dent_drop_prep` (an exact-value DEL intent on the P dentry
+   key) and `host_prep_opid(h, dsh, ...)` (`raft_host.c`, the loop after `fill_txid`; in the rmdir transaction the same
+   calls at about lines 22605 and 22628). `host_prep_opid` calls `host_prep_raw(..., EFS_TXN_REDUCE_OPID, ...)`: a
+   PENDING reduction record on the window key of `dsh`. In a LOCAL directory `dsh` is P.
+2. The gate reads P through `host_opid_replay` (`raft_host.c`, at about 18684): a raw probe miss is followed by
+   `efs_txn_opid_replay` on the same window key (`src/meta/txn.c`, `opid_pending_cb`, about 834 to 893). A pending record
+   for this seq is answered BUSY unless the coordinator's fresh decision is COMMIT, in which case it is a hit with the
+   recorded reply. BUSY stops the retry before any lookup. After RESOLVE the window itself holds the receipt (hit).
+   `host_remove_replay` now calls `host_opid_replay` on P in either group, so this check runs for P as well.
+3. A first copy that PREPAREs only after the retry has passed the gate is stopped by its own intent: the exact-value
+   intent on the P dentry (`host_dent_drop_prep` passes the dentry value captured under the old layout) cannot match once
+   the retry removed the name and another client re-created it under the new layout, and the retry's and the first copy's
+   transactions that both want the same dentry meet an EXCL intent (BUSY) instead of both committing. The split itself
+   does not refuse the prepared drop (the parent update is a commutative delta), but it does not need to: the migration of
+   that one name returns BUSY while an intent stays on its source key (`efs_txn_key_busy` on the source dentry in
+   `src/meta/dir_layout.c`, about line 224).
+
+Tests: `txn_first_copy_receipt` in `tests/test_namespace_session.c` PREPAREs an op-id receipt on P with the real
+`efs_txn_prepare_opid`: the plain probe misses (the case the review feared), `efs_txn_opid_replay` answers BUSY while the
+coordinator is undecided, a hit once it is COMMIT, and the window holds it after RESOLVE. Live: `test_k154_foreign_retry.py
+cross unlink txn` forces the first copy down the transaction path (`EFS_FAULT_UNLINK_TXN_FILE`; the test asserts the
+server logged it), loses its reply, splits, re-creates the name and resends: devel removes the new file, the branch and
+the mutant behave as in the single-entry case (see Results). Not covered live: a retry that overtakes a first copy
+between its gate and its PREPARE (argued in 3, no test); the rmdir transaction path (code lines above, no forced-transaction
+hook for rmdir).
 
 ### Cost (requirement 4)
 
@@ -124,7 +165,7 @@ So no ordering lets the late first copy remove anything after the retry passed t
 | even lane (dentry in the parent's group; unchanged path) | 647/698, 676/724, 660/696, 670/703 | 696/732, 631/697, 697/746, 665/716 | p50 665 -> 680.5, p90 700.5 -> 724 |
 | odd lane (dentry in the other group; the new probe) | 1767/1912, 1899/2078, 1858/1993, 1708/1842 | 1908/2032, 1872/2028, 1866/2042, 1973/2097 | p50 1812.5 -> 1890, p90 1952.5 -> 2037 |
 
-The same-group (even) path does not execute the new probe; its +15.5 µs median p50 difference is noise (the pair
-differences are +49, -45, +37, -5). The cross-group path pays one local key read: +77.5 µs at the median p50 (+4.3 %),
-with pair differences +141, -27, +8, +265 µs: the spread is larger than the difference, so four pairs do not prove a
-cost of that size. The host was shared (load about 30 of 192 cores).
+Both differences are within noise. The same-group (even) path does not execute the new probe; its median p50 moved
++15.5 µs with pair differences +49, -45, +37, -5. The cross-group path reads one more local key; its median p50 moved
++77.5 µs (+4.3 %) with pair differences +141, -27, +8, +265 µs, a spread larger than the difference: four pairs do not
+show a cost of that size, and more pairs have not been run. The host was shared (load about 30 of 192 cores).
