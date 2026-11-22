@@ -2521,6 +2521,32 @@ static int opid_try_begin(struct efs_opid_req *q)
     return slot;
 }
 
+#if EFS_FAULTS
+/* K21 test hook: the file named by EFS_FAULT_FLOCK_ADMIT_BUSY_FILE holds a count; while it is above zero every
+ * non-WAIT admission is refused with BUSY (a full identity window) and the count goes down. */
+static int flock_admit_fault(void)
+{
+    static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
+    const char *f=getenv("EFS_FAULT_FLOCK_ADMIT_BUSY_FILE");
+    if(!f)return 0;
+    int hit=0;
+    pthread_mutex_lock(&mu);
+    FILE *fp=fopen(f,"r");
+    if(fp) {
+        unsigned n=0;
+        if(fscanf(fp,"%u",&n)==1 && n) {
+            hit=1;fclose(fp);fp=fopen(f,"w");
+            if(fp){fprintf(fp,"%u\n",n-1);}
+        }
+        if(fp)fclose(fp);
+    }
+    pthread_mutex_unlock(&mu);
+    return hit;
+}
+#else
+#define flock_admit_fault() 0
+#endif
+
 /* This owner uses the same admission/ACK lifetime as retained lease edges.
  * The transport callback is deliberately separate from the old stateless WAIT
  * wire; wiring FUSE must retain this object through close and drain. */
@@ -2559,7 +2585,7 @@ int efs_client_wait_begin(struct efs_client_wait_request *r,efs_export_id_t expo
             slot+=EFS_OPID_INFLIGHT;
         } else slot=-1;
         pthread_mutex_unlock(&opid_mu);
-    } else slot=opid_try_begin(&q);
+    } else slot=flock_admit_fault()?-1:opid_try_begin(&q);
     if(slot<0)return EFS_ERR_BUSY;
     *r=(struct efs_client_wait_request){.q=q,.export_id=export_id,.ino=ino,
         .generation=generation,.op=op,.owner=owner,.start=start,.end=end,

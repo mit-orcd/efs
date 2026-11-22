@@ -248,10 +248,20 @@ int efs_fuse_flock_ino(fuse_ino_t ino, struct fuse_file_info *fi, int op)
     if (getenv("EFS_FLOCK_DBG"))
         fprintf(stderr, "flock: ino=%llu op=%u owner=%llu\n",
                 (unsigned long long)fh, op, (unsigned long long)owner);
+    /* K21: BUSY from a full identity window is not contention. A NB or UN request waits for the window within the
+     * 30 s a namespace callback has (7 mounts at once made flock(LOCK_EX|LOCK_NB) answer EAGAIN on a free lock);
+     * a blocking request keeps no bound, it may wait for ever. */
+    uint64_t previous=efs_client_rpc_deadline_ms();
+    int bounded=!(rpc_op&EFS_FLOCK_WAIT);
+    if(bounded) {
+        uint64_t limit=stats_now_ms()+30000;
+        if(previous && previous<limit)limit=previous;
+        efs_client_rpc_set_deadline_ms(limit);
+    }
     for(;;) {
         uint64_t sig=efs_client_opid_sig(); /* before the attempt: an identity ending during it is not missed */
         rc=efs_open_flock_call(fh,rpc_op,owner,efs_file_handle(fi));
-        if(rc!=EFS_ERR_BUSY || !(rpc_op&EFS_FLOCK_WAIT) || efs_client_rpc_past_deadline())break;
+        if(rc!=EFS_ERR_BUSY || efs_client_rpc_past_deadline())break;
         /* Sleep until an identity ends or a lock-wait node or busy ledger is
          * released (both call efs_client_opid_notify) for at most the caller's
          * remaining budget: no polling, and no budget at all means no retry.
@@ -263,6 +273,7 @@ int efs_fuse_flock_ino(fuse_ino_t ino, struct fuse_file_info *fi, int op)
         if(!dl || now>=dl)break;
         efs_client_opid_wait_changed(sig,(unsigned)(dl-now));
     }
+    if(bounded)efs_client_rpc_set_deadline_ms(previous);
     if (rc == EFS_ERR_BUSY || rc == EFS_ERR_AGAIN)
         return -EAGAIN;
     return efs_rc_to_errno(rc);

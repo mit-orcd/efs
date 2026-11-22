@@ -1493,6 +1493,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k120_flock_resend.py granted
 	python3 tests/test_k120_flock_resend.py leader
 	python3 tests/test_k146_flock_release_retry.py
+	python3 tests/test_k21_flock_admission.py
 	python3 tests/test_k122_late_report.py
 	python3 tests/test_k122_late_report.py two
 	python3 tests/test_k122_late_report.py delta

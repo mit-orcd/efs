@@ -10,6 +10,7 @@
  * scripts/gen_settings.py keeps them equal to it). */
 #define EFS_SETTINGS_OBSERVABILITY 39
 #define EFS_SETTINGS_FAULT_HOOKS 93
+#define EFS_SETTINGS_FAULT_HOOKS 92
 
 /* Start the table for this process: rows for `role` take the environment
  * text (or the default) until their reader notes the effective value. */
