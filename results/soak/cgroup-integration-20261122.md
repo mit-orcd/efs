@@ -1,12 +1,12 @@
 # Reviewed cgroup fix integration — 2026-11-22
 
-Status: scoped Linux memory/live regression PASS; full Linux suite FAIL/INCOMPLETE.
-Integration held pending bounded catalogue completion: the uninterrupted run on
-`b54446d55` reached the retained6GiB scratch limit; the authorized separately
-bounded run is active, with724/817 commands complete and no test failures.
-Three instrumentation refusals and three canonical host limits remain explicit. It includes the reviewed stack repair, wave 115 and the
-test-runner corrections below;
-no devel or repair merge, push or active-soak deployment performed.
+Status: scoped Linux memory/live regression PASS; exact batched catalogue
+FAIL/INCOMPLETE:817/817 entries observed exactly once,806 PASS,9 NOTRUN,2 FAIL.
+Both failures are missing-TSan-runtime link failures, not passing gates. Five
+LSan attachment refusals, the sanitizer fixture probe and three external/hardware
+limits remain. Four timing-budget overruns are recorded below. All28 batches
+have verified closure; original failures and incomplete scratch remain on fcstor013.
+No shared merge, push or active-soak deployment performed.
 Initial combined source: `aa0644dcb936b48e1c3cf0ffd0d73aa5a78fd46e`.
 Parents: devel `f82e40dde0c5bc92ab34395a724366d58525ff12` and reviewed branch
 `ba7502d2b9a3f764a46e76ca1b9476fc4be51244` (product a4a43451b).
@@ -540,3 +540,54 @@ contains additional pressure-admission and diagnostic work. Its eventual merge
 is a separate combined-tree validation step; this pinned catalogue does not
 qualify that combination. Devel `620c46c37` is an ancestor. No shared branch
 has moved during this qualification.
+
+## Closed batched catalogue — 2026-11-22
+
+Pinned product/test source `b54446d5555702aa8880ca999c0ac0582b4206bc`,
+unchanged across all28 batches. The canonical817-command catalogue ran exactly
+once with no omitted or duplicated IDs. Verdict **FAIL/INCOMPLETE**:806 PASS,
+9 NOTRUN,2 FAIL. This is separately bounded functional evidence, not an
+uninterrupted `make test-all` PASS or timing qualification. Native scheduler
+assertions, command deadlines,2CPU/2GiB/6GiB limits and fixture sizes stayed
+unchanged. Controllers used the tooling revisions recorded per batch; the final
+one is `cae319f64`. The8 tooling controls passed locally and on Linux.
+
+The failures are ID805 `tests/test_session_latch_tsan.py` and ID815
+`tests/test_apply_ring.py`: the linker cannot find
+`/usr/lib64/libtsan.so.0.0.0`. Their native checks passed (session latch:
+156692222 checks,200 rounds,zero regressions/unfenced; apply ring:46333287
+concurrent copies,zero torn copies). Neither native result substitutes for
+TSan. Read-only host inspection confirms `libtsan` is not installed, GCC11.5's
+linker script refers to the absent runtime, and clang is absent. No test was
+changed to skip or pass this failure.
+
+NOTRUN: IDs120 readindex-pair,466 host-outbox,484 KV-key-prefix,773 Raft-ACK-window
+and813 stage-evict-LRU independently report LSan thread-attachment refusal;
+798 sanitizer-gate cannot run its real TSan/ASan fixtures;232 needs the external
+cluster stop/remount scripts,233 lacks `valgrind/memcheck.h`, and237 leaves the
+RDMA hardware lane unrun. The host retains `ptrace_scope=2`; no security setting
+was changed. Functional subchecks are not instrumentation acceptance.
+
+Four passing commands exceeded catalogue timing budgets: txn-retire10.2s/10s,
+D39 model shards0,1,2 respectively56.3s/45s,32.0s/25s,10.8s/10s. They did not
+hit the scheduler's failure deadlines. These overruns remain open timing evidence;
+no unchanged repeat or budget increase was used to hide them.
+
+The previously space-conflicting E3 catch-up tests pass separately:3 nodes159s,
+4 nodes186s,5 nodes212s. All28 unit/process/mount closures are proven, including
+the immutable follow-ups for original closure refusals. Every command-log hash
+was independently checked after completion. Successful scratch has PRUNED.txt
+receipts; batches0,1,4,5,6,25,27 retain scratch with refusal/incomplete/failure
+evidence. The earlier uninterrupted38-command capacity stop remains unchanged.
+
+Raw evidence on fcstor013:
+`/home/erbmi1/efs-artifacts/four-timeouts-20261122/batches-b54446d55-9d92be18e/`.
+`aggregate.json` SHA256
+`ee8616d5e22a783fdfec184b64069a1b1230d55dc5862eeae360bc5f1014e338`;
+`plan.json` SHA256
+`bb2679f5e75f5d3f3146b3f131de847bc09e0ce4c9d8a8341aa8f162e933ccaf`.
+The committed batch controller's `prepare`, `batch` and `summarize` commands
+above reproduce the partition and checks. Host prerequisites must be supplied
+for the outstanding gates; no full-suite or release acceptance is claimed.
+Integration remains held pending that disposition. The repair merge also has
+real code/test conflicts and requires separate combined-tree validation.
