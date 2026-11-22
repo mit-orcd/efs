@@ -13,6 +13,7 @@ code=client.code[:client.code.index('struct transport{')]+r'''
 #include "efs/session.h"
 #include "efs/lock.h"
 static int notified;void efs_client_opid_notify(void){notified++;}
+static void efs_fuse_log_err(const char*w,int rc,efs_ino_t ino,uint64_t a,uint64_t b,const char*c){(void)w;(void)rc;(void)ino;(void)a;(void)b;(void)c;}
 struct efs_file_handle{efs_ino_t ino;uint64_t flock_owner;int flock_owner_known;};
 static struct efs_file_handle description={.ino=42};
 '''+struct(source,'efs_open_wait')+struct(source,'efs_open_ref')+r'''

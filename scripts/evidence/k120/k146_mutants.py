@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K146 mutants of open_flock_release_drain (src/client/efs_fuse/open.c): each must make tests/test_k146_flock_release_retry.py
+"""K146 mutants of open_flock_release_drain and the retry worker's selection (src/client/efs_fuse/open.c): each must make tests/test_k146_flock_release_retry.py
 fail on a Linux build tree (libefs.a, tests/faults/efsd, efs-fuse built; EFS_FUSE_PREFIX in the environment if fuse3 needs it).
 Usage: python3 scripts/evidence/k120/k146_mutants.py   (exit 0: clean passes, every mutant killed; the source is restored)"""
 import os, subprocess, sys
@@ -11,7 +11,8 @@ prefix = os.environ.get('EFS_FUSE_PREFIX')
 M = {
  'no drain before an acquire': [("int rc=(op&EFS_FLOCK_FCNTL)?EFS_OK:open_flock_release_drain(r,owner);", "int rc=EFS_OK;")],
  'drain skips the pending release (wrong filter)': [("!w->release_after || w->request.owner==owner) {w=w->next;continue;}", "1) {w=w->next;continue;}")],
- 'drain only the acquirer\'s own ledger': [("open_wait_barrier(r,w->request.owner,0,0,UINT64_MAX,0);\n        if(rc!=EFS_OK)return rc;\n        w=r->waits;", "open_wait_barrier(r,owner,0,0,UINT64_MAX,0);\n        if(rc!=EFS_OK)return rc;\n        w=r->waits;")],
+ 'drain only the acquirer\'s own ledger': [("open_wait_barrier(r,w->request.owner,0,0,UINT64_MAX,0);\n        /* BUSY", "open_wait_barrier(r,owner,0,0,UINT64_MAX,0);\n        /* BUSY")],
+ 'retry worker ignores rows that only have a pending flock release': [("if ((r->close_pending || r->wait_pending) && open_retry_better(r, selected))", "if (r->close_pending && open_retry_better(r, selected))")],
 }
 def build():
     cmd = ['make', '-j8'] + (['EFS_FUSE_PREFIX=' + prefix] if prefix else []) + ['efs-fuse']

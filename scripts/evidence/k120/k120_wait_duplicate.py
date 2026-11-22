@@ -39,6 +39,7 @@ struct efs_raft_host {
     struct efs_kv *kv;
     pthread_mutex_t wait_mu;
     struct host_lock_wait *wait_head, *wait_tail;
+    uint64_t wait_grants;
     int running;
 };
 static int holder = 1, grants;

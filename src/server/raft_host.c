@@ -431,6 +431,7 @@ struct efs_raft_host {
     pthread_mutex_t wait_mu; /* lock wait queue; never held while sleeping */
     struct host_lock_wait *wait_head;
     struct host_lock_wait *wait_tail;
+    uint64_t wait_grants; /* queued blocking requests completed with a grant (test counter) */
     pthread_t tid;
     int running;
     int started;
@@ -17766,7 +17767,7 @@ static void lock_wait_signal_locked(struct efs_raft_host *h, efs_ino_t ino)
 }
 
 /* K120 (test only): EFS_FAULT_LOCK_WAITERS_FILE names a file that always holds the queue as it is:
- * "n=<queued nodes>" then one "ino= owner= seq= refs= joins=" line per node. Written to a temporary
+ * "n=<queued nodes>", "grants=<requests granted from the queue>", then one "ino= owner= seq= refs= joins=" line per node. Written to a temporary
  * name and renamed, so a reader sees a whole state, never a log line. Caller holds wait_mu. */
 #if EFS_FAULTS
 static void lock_wait_publish_locked(struct efs_raft_host *h)
@@ -17784,7 +17785,7 @@ static void lock_wait_publish_locked(struct efs_raft_host *h)
     f = fopen(tmp, "w");
     if (!f)
         return;
-    fprintf(f, "n=%u\n", n);
+    fprintf(f, "n=%u\ngrants=%llu\n", n, (unsigned long long)h->wait_grants);
     for (w = h->wait_head; w; w = w->next)
         fprintf(f, "ino=%llu owner=%llu seq=%llu refs=%u joins=%llu\n", (unsigned long long)w->ino,
                 (unsigned long long)w->owner, (unsigned long long)w->seq, w->refs,
@@ -17830,6 +17831,7 @@ static int lock_wait_finish(struct efs_raft_host *h,struct host_lock_wait *w,
 {
     pthread_mutex_lock(&h->wait_mu);
     if(w->fenced && !terminal)rc=EFS_ERR_STALE;
+    if(rc==EFS_OK)h->wait_grants++;
     lock_wait_unlink_locked(h,w);
     w->done=1;w->result=rc;w->hint=leader;
     pthread_cond_broadcast(&w->cv);

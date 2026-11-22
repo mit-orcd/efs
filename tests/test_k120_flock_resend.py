@@ -42,7 +42,18 @@ def waiters(c, i):
         t = (c.dir / f'w{i}').read_text().splitlines()
     except FileNotFoundError:
         return 0, []
-    return int(t[0].split('=')[1]), t[1:]
+    return int(t[0].split('=')[1]), t[2:]
+
+
+def grants(c):
+    """Blocking requests the members granted from their queues (the hook's grants= line)."""
+    s = 0
+    for i in (1, 2, 3):
+        try:
+            s += int((c.dir / f'w{i}').read_text().splitlines()[1].split('=')[1])
+        except FileNotFoundError:
+            pass
+    return s
 
 
 def total(c):
@@ -148,9 +159,10 @@ with tempfile.TemporaryDirectory(prefix='efs-k120-', dir=os.environ.get('TMPDIR'
             # the first copy was granted; its answer is the lost reply (here: the driver never records it)
             d.want('SUBMIT 0 lost')
             until('queue empty after the grant', none)
+            assert grants(c) == 1, f'one queued request was granted {grants(c)} times'
             d.say('resume 0')   # the resend after the grant
             assert d.want('RESUME 0').split()[2:] == ['0', 'complete=1', 'result=0']
-            assert none() and total(c) == 0
+            assert none() and total(c) == 0 and grants(c) == 1, 'the resend granted or queued again'
             single_grant(501, 502)
             # the resend arrives after the grant AND after the unlock: it must not take the released lock again
             assert d.rc('hold 500', 'hold') == 0

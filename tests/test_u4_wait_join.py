@@ -28,7 +28,7 @@ code=r'''
 #define HOST_LOCK_IDENT_LEN 81
 struct efs_kv;
 '''+cut('struct host_lock_wait {','\n};\n')+r'''
-struct efs_raft_host {pthread_mutex_t wait_mu;struct host_lock_wait *wait_head,*wait_tail;int running,leader;struct efs_kv*kv;};
+struct efs_raft_host {pthread_mutex_t wait_mu;struct host_lock_wait *wait_head,*wait_tail;uint64_t wait_grants;int running,leader;struct efs_kv*kv;};
 static void lock_wait_publish_locked(struct efs_raft_host*h){(void)h;} /* the EFS_FAULTS queue-state hook (K120) */
 static void efs_telemetry_log(int c,const char*f,...){(void)c;(void)f;}
 static int owner_seen;static pthread_mutex_t om=PTHREAD_MUTEX_INITIALIZER;static pthread_cond_t oc=PTHREAD_COND_INITIALIZER;
