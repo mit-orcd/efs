@@ -291,6 +291,7 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py dial_deadline
 	python3 tests/test_report_inode_only.py
 	python3 tests/test_pack_budget.py
+	python3 tests/test_pack_select.py
 	python3 tests/test_pack_compact_schedule.py
 	python3 tests/test_pack_base_reads.py
 	python3 tests/test_net_receive_deadline.py

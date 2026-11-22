@@ -100,9 +100,15 @@ try:
         time.sleep(max(0.0, start + ROUND_S - time.time()))
     t_rounds = time.time()
     quiet = t_rounds + MIN_AGE_S
-    time.sleep(2)                   # a packer pass recounts the index
-    backlog, before = pack(c)
-    assert sum(backlog.values()) >= 2 * FILES, f'expected two candidate entries per file: {backlog}'
+    # K151: the packer unindexes a young file's superseded key (the older epoch's) when it skips it,
+    # so the two keys per file shrink to one; the newest stays and the file still packs below.
+    prune_end = time.time() + 10
+    while True:
+        time.sleep(1)               # a packer pass recounts the index
+        backlog, before = pack(c)
+        if sum(backlog.values()) == FILES or time.time() > prune_end:
+            break
+    assert sum(backlog.values()) == FILES, f'expected one candidate entry per file once superseded keys are removed: {backlog}'
     while time.time() < quiet:
         time.sleep(0.5)
     t_quiet = time.time()
@@ -123,7 +129,7 @@ try:
     assert not tot['put_errors'] and not tot['read_errors'], f'packer errors: {tot}'
     for p in names:
         assert p.read_bytes() == payload(f'{p.name}.v{v}', 2048), f'{p} differs'
-    print(f'{FILES} files with two candidate entries each ({v} rounds): backlog 0 {waited} s after quiet '
+    print(f'{FILES} files with two candidate entries each ({v} rounds, superseded keys removed while young): backlog 0 {waited} s after quiet '
           f'(bound {BOUND_S}), {packed} packed, 0 put/read errors, contents exact PASS')
     print(f'phases: setup {t_setup - t0:.1f} s, rounds {t_rounds - t_setup:.1f} s, '
           f'min age {t_quiet - t_rounds:.1f} s, drain {time.time() - t_quiet:.1f} s')

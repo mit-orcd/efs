@@ -270,6 +270,7 @@ class Run:
         self.counts = {'created': 0, 'unlinked': 0, 'create_errors': 0,
                        'overwritten': 0, 'truncated': 0, 'rewritten': 0}
         self.ops = {}           # kind -> [latencies]
+        self.create_lat = []    # load create+write+close latencies, seconds (K151: writers must not starve)
         self.overdue = []       # (kind, seconds) over the deadline
         self.errors = []
         self.samples = []
@@ -302,11 +303,14 @@ class Run:
             name.parent.mkdir(parents=True, exist_ok=True)
             size = self.ws_size(rnd, i)
             try:
+                tc = time.monotonic()
                 with open(name, 'wb') as f:
                     f.write(payload(str(name.relative_to(self.dir)), size))
+                tc = time.monotonic() - tc
                 with self.lock:
                     self.live[name] = size
                     self.counts['created'] += 1
+                    self.create_lat.append(tc)
             except OSError as e:
                 with self.lock:
                     self.counts['create_errors'] += 1
@@ -365,6 +369,11 @@ class Run:
                     self.errors.append(f'load {("overwrite", "truncate", "rewrite")[op]} {name}: {e}')
             k += 1
 
+    def create_latency(self):
+        lat = sorted(getattr(self, 'create_lat', []))
+        return {q: round(lat[min(len(lat) - 1, int(len(lat) * f))], 4)
+                for q, f in (('p50', .5), ('p99', .99), ('p999', .999))} if lat else {}
+
     def writer(self, t):
         if self.a.working_set:
             return self.writer_fixed(t)
@@ -379,11 +388,14 @@ class Run:
             name = sub / f'f{k}'
             size = rnd.randint(1, 8192)
             try:
+                tc = time.monotonic()
                 with open(name, 'wb') as f:
                     f.write(payload(str(name.relative_to(self.dir)), size))
+                tc = time.monotonic() - tc
                 with self.lock:
                     self.live[name] = size
                     self.counts['created'] += 1
+                    self.create_lat.append(tc)
                 mine.append(name)
             except OSError as e:
                 with self.lock:
@@ -691,6 +703,7 @@ class Run:
              'index_pending_age_ms_max': index_age, 'drain_s': drained_at and round(drained_at, 1),
              'index_first_ready_s': self.index_ready and round(self.index_ready, 2),
              'index_not_ready_initial': self.index_not_ready[:20],
+             'load_create_latency_s': self.create_latency(),
              'load_created': self.counts['created'], 'load_unlinked': self.counts['unlinked'],
              'load_create_errors': self.counts['create_errors'], 'load_live_files': len(self.live),
              'fg_files': len(self.fg_files), 'verify_s': round(verify_s, 1), 'verify_bad': bad[:20],
