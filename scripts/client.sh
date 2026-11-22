@@ -342,6 +342,14 @@ PY
         echo "Not mounted: $mnt (cleared any stale FUSE handle)"
     fi
     finish_recorders "$mnt" || echo "WARNING: some recorder reports were not written" >&2
+    if [ "$process_rc" -eq 0 ]; then
+        # K157: fail closed for a holder the process check cannot see (a recorder or any other inheritor of descriptor 9).
+        lock="$(dirname "$mnt")/.efs-$(basename "$mnt").lock"
+        if [ -e "$lock" ] && ! flock -n "$lock" true; then
+            echo "ERROR: the mount lock $lock is still held after the client stop (a process that inherited it is still running)" >&2
+            return 1
+        fi
+    fi
 }
 
 if [ $# -lt 1 ]; then

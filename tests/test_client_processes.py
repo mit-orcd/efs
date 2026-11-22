@@ -134,6 +134,15 @@ with tempfile.TemporaryDirectory(prefix='efs-processes-') as directory:
     (proc/'100/task/101/stat').write_text('101 (efs-fuse) '+' '.join(['Z']+['0']*18+['99']))
     (proc/'100/task/100').mkdir();(proc/'100/task/100/stat').write_text('100 (efs-fuse) '+' '.join(['Z']+['0']*18+['99']))
     assert not m.alive(100,'99',proc)
+    # A thread listed but gone before its stat is read (listed first) must not hide a thread that still runs.
+    (proc/'100/task/101/stat').write_text('101 (efs-fuse) '+' '.join(['D']+['0']*18+['99']))
+    (proc/'100/task/099').mkdir()
+    listed=Path.iterdir
+    def missing_first(path):
+        if path==proc/'100/task': return iter([proc/'100/task/099',proc/'100/task/101'])  # readdir order is not ours to choose
+        return listed(path)
+    with patch.object(Path,'iterdir',missing_first): assert m.alive(100,'99',proc)
+    (proc/'100/task/099').rmdir()
     (proc/'100/task/101/stat').unlink();(proc/'100/task/101').rmdir()
     assert not m.alive(100,'99',proc)
     guarded[4].stop()
