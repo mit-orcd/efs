@@ -77,6 +77,7 @@ efs_ino_t efs_file_ino(const struct fuse_file_info *fi, efs_ino_t fallback);
 uint64_t stats_now_ms(void);
 int virt_kind(fuse_ino_t ino);
 int fuse_stat_errno(int rc);
+int fuse_stat_errno_create(int rc, const char *stage, efs_ino_t parent, const char *name);
 int efs_rc_to_errno(int rc);
 
 #endif

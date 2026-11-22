@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 119 diagnostic keys in 287 (key, function) rows, 30 error codes; 395 `fprintf(stderr` calls carry no key and are not listed.
+Found: 120 diagnostic keys in 290 (key, function) rows, 30 error codes; 395 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -55,6 +55,8 @@ Found: 119 diagnostic keys in 287 (key, function) rows, 30 error codes; 395 `fpr
 | `background-pressure` | `src/client/efs_fuse/append.c` | `fuse_pressure_main` | `client/efs_fuse.append` |
 | `buf-budget` | `src/client/bufpool.c` | `buf_init` | `client/bufpool` |
 | `buf-fault` | `src/client/bufpool.c` | `fault_drain_update` | `client/bufpool` |
+| `create-eio` | `src/client/efs_fuse/namespace.c` | `efs_fuse_create_at` | `client/efs_fuse.namespace` |
+| `create-eio` | `src/client/efs_fuse/support.c` | `fuse_stat_errno_create` | `client/efs_fuse.support` |
 | `cwi-fail` | `src/meta/metadata.c` | `efs_export_create_with_ino` | `meta/metadata` |
 | `data-commit` | `src/client/data_commit.c` | `efs_client_stripe_note` | `client/data_commit` |
 | `dcache-flush-fail` | `src/client/write.c` | `efs_dcache_flush_ino` | `client/write` |
@@ -199,6 +201,7 @@ Found: 119 diagnostic keys in 287 (key, function) rows, 30 error codes; 395 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_decide_lost_fault` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_dir_spread_pass` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_drop_parts` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_error_note` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_expiry_delete` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_fault_append_hold` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_fault_dup_entry` | `server/raft_host` |

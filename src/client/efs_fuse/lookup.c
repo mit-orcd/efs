@@ -153,8 +153,8 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
      * child; this is request-local evidence, never a staging/TTL shortcut. */
     memset(&prow,0,sizeof(prow));
     int lookup_rc=efs_client_rpc_lookup_parent(g_client.export_id,(efs_ino_t)parent,name,&row,&prow);
-    if(!prow.ino)return fuse_stat_errno(lookup_rc==EFS_OK?EFS_ERR_PROTO:lookup_rc);
-    if(prow.ino!=(efs_ino_t)parent)return fuse_stat_errno(EFS_ERR_PROTO);
+    if(!prow.ino)return fuse_stat_errno_create(lookup_rc==EFS_OK?EFS_ERR_PROTO:lookup_rc,"lookup-no-parent-row",(efs_ino_t)parent,name);
+    if(prow.ino!=(efs_ino_t)parent)return fuse_stat_errno_create(EFS_ERR_PROTO,"lookup-wrong-parent-row",(efs_ino_t)parent,name);
     if (!efs_mode_is_dir(prow.mode))
         return -ENOTDIR;
     rc = check_dir_x(&prow);
@@ -175,7 +175,7 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
         }
     }
     if (rc != EFS_OK)
-        return fuse_stat_errno(rc);
+        return fuse_stat_errno_create(rc, "lookup", (efs_ino_t)parent, name);
     /* Adopt the LOOKUP row (full resolved inode) instead of throwing it
      * away and re-statting locally — that hid peer size/nlink growth. */
     efs_client_lookup_note(&row);

@@ -114,11 +114,12 @@ Shared state the cut must declare in host_internal.h (the header 2b plans; not i
 | `tests/test_read_control_host.py` | `host_read_control` |
 | `tests/test_queued_read_control.py` | queued read controls in the inbox |
 | `tests/test_raft_pending_reads.py` | core pending-read rounds |
+| `tests/test_txn_coord_read_index.py` | `host_txn_coord`: NOT_PRIMARY and BUSY from `host_read_index` pass through, other refusals stay IO (Task Y3) |
 | `tests/test_raft_read_probe.py` | core read probe |
 | `tests/test_raft_read_admission.py` | splices `host_read_note_begin` to `host_read_index_admitted` |
 | `tests/test_follower_read_redirect.py` | `host_follower_read_result`; asserts the exact text of the remote-authority branch |
 
-All 18 rows run through `make test` and splice the `raft_host` module text through `tests/csrc.py` except `tests/test_k96_status_slots_live.py` (live) and the two that compile `read_index_pair_remote.h`, which splice too. None compiles `raft_host.c` through an interface. `tests/test_follower_read_redirect.py` is the row the Nov 4 baseline (17 rows) did not have.
+All 19 rows run through `make test` and splice the `raft_host` module text through `tests/csrc.py` except `tests/test_k96_status_slots_live.py` (live) and the two that compile `read_index_pair_remote.h`, which splice too. None compiles `raft_host.c` through an interface. `tests/test_follower_read_redirect.py` is the row the Nov 4 baseline (17 rows) did not have.
 
 ## Self-check
 
