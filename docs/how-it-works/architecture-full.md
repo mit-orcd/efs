@@ -1651,9 +1651,20 @@ living documents stay here, including the dated
 
 ### Current
 
+[Mtime close attribution](../../results/soak/mtime-close-profile-20261122.md): diagnostic prepared; split Python buffer flush from close and correlate existing CLOSE-PROF fields. Original timeout OPEN; no active-soak change.
+
 [Cgroup integration](../../results/soak/cgroup-integration-20261122.md): scoped Linux memory/live PASS; full suite FAIL at inherited host_apply_dispatch stack-frame limit (8536 > 8192). Test hygiene and guard race corrected with retained failures. Integration held; no merge or soak deployment.
 
-Integration guard reproducer: `scripts/evidence/cgroup-budget/integration-scanfix-full.py`, with `scripts/evidence/cgroup-budget/store_inspection.py`; see the linked integration evidence for retained failures and bounds.
+Integration guard reproducer: `scripts/evidence/cgroup-budget/integration-scanfix-full.py`, with `scripts/evidence/cgroup-budget/store_inspection.py`; see the linked integration evidence for retained failures and bounds. Earlier source-bound runs use
+`scripts/evidence/cgroup-budget/integration-history.py`,
+`scripts/evidence/cgroup-budget/integration-memory.py`,
+`scripts/evidence/cgroup-budget/integration-full.py`,
+`scripts/evidence/cgroup-budget/integration-hygiene-memory.py` and
+`scripts/evidence/cgroup-budget/integration-hygiene-full.py`.
+The separate phase diagnostic uses
+`scripts/evidence/cgroup-budget/measure-mtime-close-profile.py` and
+`scripts/evidence/cgroup-budget/mtime-close-profile.py`.
+
 
 [Concurrent-create provenance repair](../evidence/concurrent-create-provenance-20261122.md): reviewed suite hash and negative controls preserve fail-closed validation; native regression PASS, no product or live-soak fix claim.
 
