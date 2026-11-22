@@ -69,6 +69,27 @@ Linux checks on the final code head (fstor007, tree exported from the commit; lo
   test's documented rare miss); final run VERDICT PASS (70 run, 0 failed, 850 s).
 - `tests/sanitizer_check.sh asan`: VERDICT PASS (84 run, 0 failed, 523 s) on the tree before the query-route fixture fix (a test file; no product source changed after).
 
+## Review round (Nov 22)
+
+1. **Plain reads of `hosted`.** Three lock-free reads raced the atomic store in `attach_replica` the same way and now use the acquire load: `host_stored_decode_error`
+   (decode-error callback, no mu), `host_gc_expiry_groups` (GC thread), and the `EFS_GC_DBG` line in `host_gc_thread`, which read `h->g[g].r` and
+   `efs_raft_role(r)` outside mu: it now reuses the `r` and role read inside the existing mu section. `group_raft` (about 20 callers, some on request threads) goes through
+   `host_slot_raft`. The other plain `hosted` reads are in functions documented "h->mu held" or inside the pump's, status's and the membership thread's mu sections
+   (`host_pump`, `server_raft_host_status`, `_expiry_status`, `_kv_digest`, `_resync`, `_step_down`, `host_peer_silent`); the startup log at `server_raft_host_start` runs
+   before any other thread exists. Not changed.
+2. **The test fails closed.** The rule followed is W138 (`tests/test_apply_ring.py`, the TSan-lane comment "run or fail"): a TSan program that cannot be built or run is a
+   failure of the test, never NOTRUN. `sanitizer_check.sh` exits 3 NOTRUN only for the whole lane when the runtime is missing.
+3. **The source check is scoped.** It covers `host_hosts`, `group_raft`, `host_fwd_leader_pick`, `host_pick_peer`, `host_stored_decode_error`, `host_gc_expiry_groups` and
+   `host_gc_thread`; it removes every `h->mu` critical section and fails on any remaining `s->r`, `g->r`, `dg->r`, `h->g[i].r` (so `s ? s->r : ..` and `s && s->r` too)
+   or a `hosted` read that is not an `__atomic_load_n(&...)`. Reads under mu (for example the membership thread's `g && g->r`) are not flagged.
+4. **Trace: `server_raft_host_stop` frees `r` and leaves `hosted` 1.** No finding in the orderly path. `efsd.c` runs `shutdown_bounded`: `server_handlers_begin_stop`,
+   `conn_wake_readers`, `shutdown_drain` (waits for `g_live_conns` to reach 0, which each `conn_thread` decrements after its handler and TLS cleanup), then the
+   teardown phases; `raft-host` is phase 9 (`sd_raft`: `server_stop_heartbeat`, `server_raft_host_stop`). A drain that times out goes to `shutdown_forced`, which ends the process
+   without calling stop. Inside stop, the query thread, membership thread, GC reaper, recorder, fin thread and the pump are joined and the senders stopped before
+   `efs_raft_free`. The other callers are startup failures (`raft-host` start, packer start) before the accept loop exists. So no request or GC thread is live at the free.
+   Not covered: a thread of this process that is not counted in `g_live_conns` and not joined above (a detached worker spawned by a handler); none was found by reading,
+   and none was exercised. Setting `hosted` to 0 before the free would not help such a thread (it reads `hosted` then `r`), so no change was made.
+
 ## Reproduce
 
 ```bash
