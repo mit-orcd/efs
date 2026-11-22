@@ -82,6 +82,10 @@ Branch code `913b5380d` (tests and settings at `a345a8208`), trees built on fsto
 | `tests/sanitizer_check.sh asan` | fstor007 | first run FAIL (84 run, 1 failed: `pump_logging` under load); rerun PASS, 84 run, 0 failed, 569 s |
 | `rebuild-code-graph.sh`, `test_code_graph.py` | Mac | PASS |
 
+## Rerun on devel `b5ba068df` (wave 113)
+
+Rebased onto devel `b5ba068df` (one conflict: both sides appended rows to `tests/budgets.tsv`; both kept). fstor007, tree built from the rebased head, load about 1: `make all tests/faults/efsd`, `gen_settings.py --check`, `test_k149_rename_victim_order.py`, `test_k149_rename_stale_victim.py` (PASS, refused before the row read), `test_k126_victim.py`: all rc 0. `make test` stops at `test_concurrent_create_observer.py` (stale pinned hash, another agent's test, known to the coordinator); `make -i test` runs the rest with that one error and no other. Logs: `final-*.log` in `~/efs-artifacts/z1-k149-20261122/`.
+
 ## Limits
 
 - The test depends on a lagging member (a stalled apply); it is deterministic in outcome (the stale-tuple rename never returns 0 on the branch) but its devel-order failure needs the hold hook, which devel does not have.
