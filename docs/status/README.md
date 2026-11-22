@@ -18,6 +18,8 @@ living documents stay here, including the dated
 
 ## Current
 
+[Dispatch stack-frame repair](../../results/soak/dispatch-stack-frame-20261122.md): isolated GCC 11.5.0 baseline 8536 >8192 reproduced; extracted SETTLE helper and dispatcher pass unchanged limits, targeted native and graph checks PASS. Full-suite/distributed qualification pending; active soak unchanged.
+
 [Cgroup integration](../../results/soak/cgroup-integration-20261122.md): isolated merge with f82e40dde; native allocator, notification and repaired K136 checks PASS; Linux qualification NOTRUN. Active soak unchanged.
 
 [Concurrent-create provenance repair](../evidence/concurrent-create-provenance-20261122.md): reviewed suite hash and negative controls preserve fail-closed validation; native regression PASS, no product or live-soak fix claim.
