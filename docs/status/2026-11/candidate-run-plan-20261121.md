@@ -2,7 +2,7 @@
 
 **Verdict: NOTRUN for the plan itself (nothing owed here ran on a frozen candidate); PASS for the three dry runs (3, 6 and 9 members start, mount, pass POSIX core, stop).** Planning page: no K row changes status because of it.
 
-**Result:** the 42 VERIFY rows collapse into **16 runs** and **8 owed harnesses**. The 16 runs take **about 31 hours** in sequence (1,884 minutes, estimates except where a batch page measured them) and **about 17 hours of wall time** on two hosts (node9900 TCP about 14 hours, fstor007 RDMA about 17 hours).
+**Result:** the 42 VERIFY rows collapse into **16 runs** and **8 harnesses that were owed and are now built** (Task V1, [page](owed-harnesses-20261122.md)). The 16 runs take **about 31 hours** in sequence (1,884 minutes, estimates except where a batch page measured them) and **about 17 hours of wall time** on two hosts (node9900 TCP about 14 hours, fstor007 RDMA about 17 hours).
 
 - **Purpose and gate:** make the Stage 1 VERIFY rows and the Stage 2 matrix runnable on any host, per the user's rule of Nov 21: "we dont need specific hosts available to reproduce / gate issues, the only exception is, whether a host supports rdma or not". Linked: [checklist section A](../alpha-1.0-2plus1-checklist.md#a-stage-2-freeze-a-reproducible-candidate-and-support-matrix), [D48](../decisions.md) (3, 6 and 9 members), [acceptance matrix](../stage1-acceptance-matrix-20261030.md), [VERIFY-row audit](verify-row-audit-20261113.md).
 - **Tested source:** devel `5a0ecccca` plus branch `claude/x6-candidate-run-plan-538e1a`: `6e120d58f` (matrix, test) and `03dc68690` (identity fix, runner), built `make -j8 all efsd` on node9900 from `git archive`, `EFS_GIT_ID=6e120d58ff83…`, gcc 11.5.0. The dry runs used `6e120d58f` with the `scripts/qualify.py`, matrix and test files of `03dc68690` copied over it.
@@ -27,7 +27,7 @@ Commands use `SRC` (candidate tree), `FAULTS` (a second tree built with `make EF
 | CT3 | 3 members, TCP | `python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate SHA --work DIR/w --out DIR/o` | 26 min (measured on a withdrawn 8-CPU host) | every gate PASS except `topology` (see finding 1); includes append-failover, k14, k13, fragment-integrity, gc-reclamation, ao-readdir, d5-expiry and the 15-minute soak rehearsal |
 | CT6, CT9 | 6, 9 members, TCP | same with `--topology loopback-6` / `loopback-9` | 60, 90 min (estimate) | same, size-dependent gates only |
 | CR3, CR6, CR9 | 3, 6, 9 members, RDMA | the CT command plus `--rdma-dev mlx5_0` on fstor007 | 26, 60, 90 min | same; the RDMA-up lines are in the daemon logs |
-| OT | 3 members (6 for K43), TCP, own runs | `scripts/evidence/x6/own_runs.sh SRC FAULTS DIR/ot tcp` | 65 min (batch D wall times) | every line of `results.tsv` has rc 0 (append, k14/k13/fragment, w130, member-down family, recovery, gc, namespace, k05 fence) |
+| OT | 3 members (6 for K43), TCP, own runs | `scripts/evidence/x6/own_runs.sh SRC FAULTS DIR/ot tcp` | 65 min (batch D wall times) plus about 7 min for H-a to H-f | every line of `results.tsv` has rc 0 (append, k14/k13/fragment, w130, member-down family, recovery, gc, namespace, k05 fence, clean-stop and the five owed harnesses) |
 | OR | same, RDMA | `RDMA_DEV=mlx5_0 RDMA_IP=… scripts/evidence/x6/own_runs.sh SRC FAULTS DIR/or rdma` | 74 min | same; includes 3 x 20 clean stops (K42, K112) |
 | SCt, SCr | 3 members, 2 mounts, TCP / RDMA | `python3 tests/test_k38_shared_chunk_pressure.py --clients 2` at least 10 times, `EFS_TRANSPORT` set | 10 min each | 0 EIO, no torn read |
 | DC | decoder gates | `make decoder-check` | 120 min | 26 of 26 targets rc 0 |
@@ -35,17 +35,16 @@ Commands use `SRC` (candidate tree), `FAULTS` (a second tree built with `make EF
 | E3 | 3 and 5 members | `python3 tests/test_e3_catchup.py 3` and `5` | 5 min | PASS, 0 mismatches |
 | SIt, SIr | 3 members, stalled follower, production caps | `scripts/evidence/task-ey/controller/h/tcp-h15.cmds` through `run_cmds.sh`, TCP / RDMA | up to 8 h each (batch D deadline 28,800 s) | RSS within bound through drain; every clean unmount rc 0 during the stall |
 | SKr | 5 to 7 members, RDMA, 4 h | `python3 scripts/soak.py --work DIR/s --out DIR/so --hours 4 --profile endurance --source SHA`, `EFS_TRANSPORT=rdma` | 4.5 h | every acknowledged version and append reads back exact; no writer error |
+| H-a | K12, 3 members, TCP or RDMA | `cd FAULTS && python3 scripts/evidence/k12/create_lost_reply.py --work DIR/w` | 6 s | `VERDICT K12 PASS`: 5 lost-reply O_EXCL creates, no EEXIST, cold read exact |
+| H-b | K5, 3 members, SIGSTOP or netns partition | `cd FAULTS && python3 scripts/evidence/k05/partition_client.py --work DIR/w [--partition netns]` | 7 s (netns 6 s) | two `VERDICT K5 PASS` lines (partition, leader-change) |
+| H-c | K21, 7 clients, TCP or RDMA | `cd FAULTS && python3 scripts/evidence/k21/seven_clients.py --work DIR/w` | 1 min | `K21-suites` and `K21-stop` PASS (7 suites rc 0, 7 clean stops); the flock tests failed in 6 of 11 dry runs (finding 5) |
+| H-d | K33, K44, 3 to 4 members | `cd FAULTS && python3 scripts/evidence/k33/addition_under_load.py --work DIR/w` | 70 s | `VERDICT K33 PASS` and `VERDICT K44 PASS` |
+| H-e | K118, 3 members | `cd FAULTS && python3 scripts/evidence/k118/local_rebuild.py --work DIR/w` | 10 s | `VERDICT K118 PASS`: node 3 leads both groups and rebuilds its own fragments |
+| H-f | K1, K102 | `scripts/evidence/x6/run_cmds.sh SRC FAULTS DIR/cs cs tcp scripts/evidence/x6/clean-stop.cmds` | 3 min | 12 of 12 rc 0 |
+| H-g | K17, 3 members, 2 mounts | `cd FAULTS && python3 scripts/evidence/k17/c1_one_host.py --work DIR/w --seconds 3600` | 62 min (150 s dry run took 2 min 44 s) | `VERDICT K17 PASS`; pub-stale count printed, criterion still the coordinator's |
+| H-h | K18, K38 ior hard | `cd FAULTS && python3 scripts/evidence/k18/ior_hard.py --work DIR/w` (K38: `--cases 8:2 --no-restart-scan`) | see page | `VERDICT K18 PASS` for 4 ranks on 1 mount and 36 ranks on 9; `VERDICT K38 PASS` |
 
-Owed harnesses (no host-free command is committed; each needs code, not a host):
-
-- **H-a** (K12): CREATE reply drop under `EFS_FAULTS`.
-- **H-b** (K5): partitioned-client and leader-change barrier gates (W72).
-- **H-c** (K21): seven POSIX clients, `--suite all`, query load, blocked clean stop, RDMA.
-- **H-d** (K33, K44): node addition under client load, retired-seed MKFS and cold query.
-- **H-e** (K118): a rebuild whose target leads the mark's group.
-- **H-f** (K1, K102): a command list around the existing clean-stop tests (no new code).
-- **H-g** (K17): a host-free port of `scripts/evidence/orcd-mini/orcd_mini_c1.sh`, after the coordinator decides the `pub-stale` criterion.
-- **H-h** (K18, K38 ior): `ior` is not installed on node9900 or fstor007 (`mpiexec` is on node9900); build or install it.
+Harnesses H-a to H-h were owed (no host-free command existed) and are built by Task V1: scripts, dry runs on node9900 and what each does not prove are on [owed-harnesses-20261122.md](owed-harnesses-20261122.md). H-a to H-e are in the own-run batch through `scripts/evidence/x6/owed-harnesses.cmds`, H-f through `scripts/evidence/x6/clean-stop.cmds` (TCP only); H-g and H-h are long and run by hand.
 
 ## Where distinct hosts were essential
 
@@ -132,7 +131,7 @@ For the coordinator to apply to the K row files (not edited here). Old text is t
 
 - **K1**
   - Old: Retained orcd-mini `stop.sh` and blocked-handler qualification (coordinator); nuc stop evidence is summary-only.
-  - Proposed (171): Clean stop with a blocked handler on one host: tests/test_k102_removed_inode_flush.py family plus the EFS_FAULTS stuck-worker test; stop path is the same code on any host.
+  - Proposed (169): Clean stop on one host: x6/clean-stop.cmds (stuck worker, blocked handler, blocked stderr, removed-inode flush) 3 of 3 each on TCP (H-f, OT); same stop path on any host.
 - **K2**
   - Old: `c5-protocol-live` tag refusals in every cell and decision BT-1; F5 ran 26/26 on the candidate with gcc only (fstor007 has no clang).
   - Proposed (172): F5 `make decoder-check` (gcc; no clang on either host) plus c5-protocol-live tag refusals in every cell CT3, CT6, CT9, CR3, CR6, CR9; decision BT-1 stays the coordinator's.
@@ -141,7 +140,7 @@ For the coordinator to apply to the K row files (not edited here). Old text is t
   - Proposed (139): c5-protocol-live `wire` refusals (undeclared, older, bad-magic) pass on every member in cells CT3, CT6, CT9 (TCP) and CR3, CR6, CR9 (RDMA).
 - **K5**
   - Old: Partitioned-client and leader-change barrier gates (W72, not run in batch D); fresh raw fence qualification (H14 2/2 PASS on TCP and RDMA Nov 10, RDMA transport not in kept logs).
-  - Proposed (171): k05 fence gate 2/2 on TCP and RDMA (OT, OR; RDMA lines kept). Partitioned-client and leader-change barrier gates (W72) need harness H-b; one-host form: SIGSTOP the client.
+  - Proposed (183): k05 fence gate 2/2 on TCP and RDMA (OT, OR). Partitioned client and leader-change barrier: k05/partition_client.py, SIGSTOP and netns packet drop (H-b); a physical link is not proven.
 - **K6**
   - Old: Distinct-host and RDMA decoder qualification; H3 not run on RDMA.
   - Proposed (123): W130 dir fault (tests/test_w130_dir_fault.py) 3/3 on TCP (OT) and on RDMA (OR); the RDMA pass is new, batch D never ran it.
@@ -150,7 +149,7 @@ For the coordinator to apply to the K row files (not edited here). Old text is t
   - Proposed (163): Cells e1-manifest, e4-scale, posix-durability pass with no `fetch published .* rc=-9` in any client log, in CT3, CT6, CT9 and CR3, CR6, CR9. BT-2 stays a decision.
 - **K12**
   - Old: Live W58 exclusive-create and lost-reply recheck (coordinator); H9 exclusive create passed but the lost-reply recheck was not run.
-  - Proposed (173): Lost-reply O_EXCL create: no committed command. Needs harness H-a (EFS_FAULTS reply drop on CREATE, 3 members); the exclusive-create pass itself is in the cells' posix-core.
+  - Proposed (191): Lost-reply O_EXCL create: scripts/evidence/k12/create_lost_reply.py (H-a, EFS_FAULTS client, 5 creates, no EEXIST, cold read exact); posix-core in the cells covers the plain exclusive create.
 - **K13**
   - Old: Live abandoned-upload collection, RDMA and distinct-host acceptance.
   - Proposed (175): k13-tickets pass in OT (TCP only: the harness has no RDMA mode, so the RDMA part is a harness gap, not NOTRUN on a host); abandoned-upload collection on kill -9 of the client.
@@ -165,10 +164,10 @@ For the coordinator to apply to the K row files (not edited here). Old text is t
   - Proposed (136): RDMA cells CR3, CR6, CR9 read through the checked GET; fragment-integrity passes in OT (TCP only); fresh format on the frozen candidate.
 - **K17**
   - Old: The coordinator's decision on the `pub-stale` criterion, and decision BT-4 on the unnamed gates.
-  - Proposed (181): Decision on the pub-stale criterion first (coordinator). Then the C1 run needs a host-free port of orcd_mini_c1.sh (two mounts of one cluster): harness H-g; no run until both exist.
+  - Proposed (199): Decide the pub-stale criterion (coordinator). Then k17/c1_one_host.py --seconds 3600 (H-g, 3 members, 2 mounts): errors 0, cross-check rc 0, no publish-stalled or flush-meta; pub-stale count printed.
 - **K18**
   - Old: The fold/GC hardware gate on distinct RDMA hosts (IOR cold verification, hardscan).
-  - Proposed (196): Fold/GC gate with IOR cold verification and hardscan (4 and 36 ranks) on one host and RDMA: needs `ior` (not installed on node9900 or fstor007; mpiexec exists) and a host-free script, harness H-h.
+  - Proposed (188): Fold/GC gate: k18/ior_hard.py (H-h) with ior from the shared ORCD home: 4 ranks on 1 mount and 36 on 9, cold verify, restart, hardscan bad=0 short=0, unlink reclaimed. One host, no fabric.
 - **K19**
   - Old: The final-drain and lost-ledger reconciliation gate on the alpha profile; decision BT-5.
   - Proposed (168): gc-reclamation (--posix and --put-barrier-fault) passes in OT and in CT3's live gates; final-drain and lost-ledger reconciliation on the alpha profile is decision BT-5.
@@ -177,7 +176,7 @@ For the coordinator to apply to the K row files (not edited here). Old text is t
   - Proposed (170): b-checks pass at 3, 6 and 9 members on a quiet host (quota-bounded capacity and protection debt). Per-device free space of separate disks is not proven on one filesystem.
 - **K21**
   - Old: Rerun the original W119 RDMA, query and blocked-stop gates (the seven-client shape with query load); W65 beyond TCP.
-  - Proposed (184): W119 shape: seven POSIX clients (--suite all) on one host over RDMA with query load and a blocked clean stop; no committed command (h12 only ran as a cluster-json plugin): harness H-c.
+  - Proposed (181): W119 shape: k21/seven_clients.py (H-c): 7 clients --suite all with query load, then 7 concurrent clean stops, TCP or RDMA. The flock tests failed in 6 of 11 dry runs (finding 5).
 - **K22**
   - Old: Snapshot-import bound at production caps; the H15 import rerun after the snapshot-import memory fix (the Nov 10 run never reached the import path); RDMA.
   - Proposed (175): Snapshot import at production caps, ring fixture (k22_snapshot_import.sh, tcp-h15.cmds) passes on TCP (SIt) and RDMA (SIr): RSS bound held through drain, leader admission 3/3.
@@ -186,7 +185,7 @@ For the coordinator to apply to the K row files (not edited here). Old text is t
   - Proposed (150): Append gates in OT and OR pass; 4-hour endurance soak over RDMA (SKr) shows no append stall near zero (no leader change); no global performance claim.
 - **K33**
   - Old: Addition under client load (H10, not run), cross-subnet (not coverable on the batch D hosts), RDMA and orcd-mini live gates; the fatal-read subfinding stays OPEN.
-  - Proposed (161): a13-node-addition passes in every cell; addition under client load needs harness H-d. Cross-subnet cannot run on one host: drop it by decision or keep it NOTRUN.
+  - Proposed (194): a13-node-addition passes in every cell; addition under client load: k33/addition_under_load.py (H-d, no load error, 20+ acked files across the move). Cross-subnet cannot run on one host: decide.
 - **K34**
   - Old: Live multi-host stop under load; `b6-member-down` cascade in cell `rdma-4x1`.
   - Proposed (133): tests/test_k33_payload.py x20 and the loaded clean-stop loop pass in OT and OR; b6-member-down cascade passes in CT3/6/9 and CR3/6/9.
@@ -201,7 +200,7 @@ For the coordinator to apply to the K row files (not edited here). Old text is t
   - Proposed (96): test_k37_segment_rebuild 3 of 3 on TCP (OT) and RDMA (OR), one host, members on separate stores.
 - **K38**
   - Old: The orcd-mini `ior hard` rerun (O1) on a build that contains wave 91 (the user confirms a redeploy first), then the user's acceptance.
-  - Proposed (164): tests/test_k38_shared_chunk_pressure.py --clients 2, at least 10 runs per transport, no EIO; the ior hard rerun needs `ior` (harness H-h) and the user's acceptance.
+  - Proposed (192): tests/test_k38_shared_chunk_pressure.py --clients 2, 10 runs per transport, no EIO; ior hard rerun: k18/ior_hard.py --cases 8:2 --no-restart-scan (H-h, 2 mounts). User's acceptance still owed.
 - **K39**
   - Old: Live multi-host stop, RDMA and orcd-mini checks; the K33 payload read EIO stays a separate item.
   - Proposed (159): test_k35_fsync_degraded.py cases 7 and 8 at the 10 s default pass in OT and OR (member stopped with one down of four); the K33 payload read EIO stays separate.
@@ -219,7 +218,7 @@ For the coordinator to apply to the K row files (not edited here). Old text is t
   - Proposed (147): Coordinator-kill test 3 of 3 on TCP (OT); RDMA variant needs the one-line transport edit; 4-hour RDMA soak with the kill schedule (SKr) ends clean.
 - **K44**
   - Old: Merged-candidate qualification and the cold-query cases (INCOMPLETE); H10 was not run.
-  - Proposed (135): a13-node-addition (seed down) passes in every cell; cold-query cases and retired-seed MKFS under load need harness H-d (H10 never ran).
+  - Proposed (199): a13-node-addition (seed down) passes in every cell; k33/addition_under_load.py (H-d): retired seed answers mkfs/policy/resync, seed stopped, cold mount via node 4 exact, cold query counts every file.
 - **K48**
   - Old: The W130 storm gate on the frozen candidate and the K74 ORCD live listing; the original incident stays unattributed.
   - Proposed (163): W130 listing storm (test_w130_dir_fault.py) 3 of 3 on TCP and RDMA, plus ao-readdir-live (tests/test_ao_readdir_live.py) in OT and OR; incident stays unattributed.
@@ -231,7 +230,7 @@ For the coordinator to apply to the K row files (not edited here). Old text is t
   - Proposed (140): dir-ops-busy x3, dir-ops-core and ao-readdir-live pass on TCP (OT) and RDMA (OR rdma-dirops); latency numbers from the run, no global claim.
 - **K102**
   - Old: The clean stop on orcd-mini on the fixed candidate.
-  - Proposed (161): Clean stop with a failed write of a removed inode: tests/test_k102_removed_inode_flush.py on the candidate plus e2-client-stop in the cells; no orcd-mini needed.
+  - Proposed (177): Clean stop with a failed write of a removed inode: tests/test_k102_removed_inode_flush.py 3 of 3 (x6/clean-stop.cmds, H-f) plus e2-client-stop in the cells; no orcd-mini needed.
 - **K105**
   - Old: A `candidate-gone` line observed in a run, or the next sighting explained; the wave 73 TSan-lane sighting on amd is still being checked against the inferred cause.
   - Proposed (148): Scan the logs of every run above for `candidate-gone`; a sighting must be explained; none seen across the 16 runs closes the row. No run of its own.
@@ -249,7 +248,7 @@ For the coordinator to apply to the K row files (not edited here). Old text is t
   - Proposed (150): Snapshot rejoin under sustained load at the 512 MiB production window on TCP and RDMA converges while the leader keeps moving; the FAIL state is K119.
 - **K118**
   - Old: A real run of a rebuild whose target leads the mark's group (only stubs ran); the length check answers INVAL on an export with a non-default chunk size until a client PUT sets the geometry.
-  - Proposed (176): Rebuild whose target leads the mark's group on a real cluster: no committed command, harness H-e (3 members, kill and restart one); the INVAL on a non-default chunk size stays.
+  - Proposed (173): Rebuild whose target leads the mark's group on a real cluster: k118/local_rebuild.py (H-e, 3 members, node 3 leads both groups); the INVAL on a non-default chunk size stays.
 - **K144**
   - Old: Candidate runs: `tests/test_e3_catchup.py` at 3 and 5 members with the mismatch diagnostic, 0 mismatches; a mismatch reopens the row.
   - Proposed (169): `python3 tests/test_e3_catchup.py 3` and `... 5` on the frozen candidate: 0 mismatches with the diagnostic on, plus the cells' e3-turnover; one mismatch reopens the row.
@@ -264,9 +263,11 @@ For the coordinator to apply to the K row files (not edited here). Old text is t
 3. Gaps the plan exposes: k13-tickets, fragment-integrity and d5-expiry have no RDMA mode; `scripts/evidence/dw/k38_dw_campaign.py` hardcodes fcstor hosts (replaced here by the one-host pressure test); the batch D `.cmds` files carry that campaign's HCA and address (the runner maps them through `RDMA_DEV` and `RDMA_IP`); the `tcp-h03` (w130) lines run under RDMA through the environment only, which batch D never tried.
 4. Estimates for CT6, CT9 and SKr are not measured. CT3's 26 minutes was measured on a withdrawn 8-CPU host.
 
+5. Task V1 dry runs ([page](owed-harnesses-20261122.md#findings)): H-c found `flock_unlock_on_close` and `flock_second_fd_exclusive` failing in 6 of 11 runs (`release-flock: resource busy`), which K146 says reopens the row; and `ior` exists in the shared ORCD home (`$HOME/orcd/scratch/efs-io500/io500/bin/ior`), so H-h needed no install.
+
 ## Limitations and remaining gates
 
-No candidate is frozen, so none of the 16 runs ran. The dry runs prove startup, mount, a POSIX write load and a clean stop at three sizes on TCP only; RDMA was not run. The eight owed harnesses block the rows that name them.
+No candidate is frozen, so none of the 16 runs ran. The dry runs prove startup, mount, a POSIX write load and a clean stop at three sizes on TCP only; RDMA was not run. The eight harnesses are built and dry-run (Task V1); none has run on a frozen candidate, so the rows that name them stay VERIFY.
 
 ## Reproduction
 

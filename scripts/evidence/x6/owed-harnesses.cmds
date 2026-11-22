@@ -1,0 +1,7 @@
+# V1 owed harnesses that fit the own-run batch (docs/status/2026-11/owed-harnesses-20261122.md). label<TAB>reps<TAB>command (run_cmds.sh).
+# Every harness takes --work (an empty directory) and, on RDMA, --rdma-dev/--rdma-ip; tests/faults/efsd and the EFS_FAULTS client come from $F.
+k12-lost-reply	1	cd $F && python3 scripts/evidence/k12/create_lost_reply.py --work $T/w $([ "$EFS_TRANSPORT" = rdma ] && echo --rdma-dev $RDMA_DEV --rdma-ip $RDMA_IP)
+k05-partition	1	cd $F && python3 scripts/evidence/k05/partition_client.py --work $T/w $([ "$EFS_TRANSPORT" = rdma ] && echo --rdma-dev $RDMA_DEV --rdma-ip $RDMA_IP)
+k118-local-rebuild	1	cd $F && python3 scripts/evidence/k118/local_rebuild.py --work $T/w $([ "$EFS_TRANSPORT" = rdma ] && echo --rdma-dev $RDMA_DEV --rdma-ip $RDMA_IP)
+k33-addition-load	1	cd $F && python3 scripts/evidence/k33/addition_under_load.py --work $T/w $([ "$EFS_TRANSPORT" = rdma ] && echo --rdma-dev $RDMA_DEV --rdma-ip $RDMA_IP)
+k21-seven-clients	1	cd $F && python3 scripts/evidence/k21/seven_clients.py --work $T/w $([ "$EFS_TRANSPORT" = rdma ] && echo --rdma-dev $RDMA_DEV --rdma-ip $RDMA_IP)
