@@ -131,6 +131,7 @@
     "scripts/evidence/aw/aw_measure.c": 4,
     "scripts/evidence/ax/ax_alias_bench.c": 2,
     "scripts/evidence/b6/b6_full_loop.sh": 2,
+    "scripts/evidence/cgroup-budget/catalogue_batches.py": 27,
     "scripts/evidence/cgroup-budget/combined-full.py": 2,
     "scripts/evidence/cgroup-budget/frozen-history.py": 10,
     "scripts/evidence/cgroup-budget/full-suite.py": 1,
@@ -149,6 +150,7 @@
     "scripts/evidence/cgroup-budget/mtime-close-profile.py": 10,
     "scripts/evidence/cgroup-budget/store_inspection.py": 11,
     "scripts/evidence/cgroup-budget/sync-delay.c": 6,
+    "scripts/evidence/cgroup-budget/test_catalogue_batches.py": 10,
     "scripts/evidence/d25/d25_step2_gates.sh": 6,
     "scripts/evidence/d25/d25_step3_gates.sh": 11,
     "scripts/evidence/d25/d25_step4_gates.sh": 20,
@@ -2159,6 +2161,7 @@
     "scripts/evidence/aw/aw_measure.c": "bf511ebefbf79eb71e7aad1e7f85430b5dd8b88402bffd9d65e0ad944581e53a",
     "scripts/evidence/ax/ax_alias_bench.c": "12e64ec322a5704a46a7623fba327b8953ab9a705327b8c445fb7648e3ee76c9",
     "scripts/evidence/b6/b6_full_loop.sh": "50da204dd0b7263b19b60cbe8aedfcbcf2ea8198b183a1d6b9a3893cbcb25201",
+    "scripts/evidence/cgroup-budget/catalogue_batches.py": "85b9a00f7a637ff1c91420b86429031a475689461fb13b093a68f71edb8cea9e",
     "scripts/evidence/cgroup-budget/combined-full.py": "ffa782d44357271f852cf220d53e4fa5b3ffed9edffeecd51ee8efee8ae94010",
     "scripts/evidence/cgroup-budget/frozen-history.py": "c536d857700eebc8b47d4d3c7d40e06f9b5cc6d543f9ddd1f2bbe4d7bb185923",
     "scripts/evidence/cgroup-budget/full-suite.py": "097759e32905a59bb854eb65a95953d86c4a361c2538ffde8cea17e3cd75a88e",
@@ -2177,6 +2180,7 @@
     "scripts/evidence/cgroup-budget/mtime-close-profile.py": "ddf1c34517603a2a684978bf1d14192f50ea588af2eb776cb183552d834987a8",
     "scripts/evidence/cgroup-budget/store_inspection.py": "4c5a17b6c9028ed626ec603fcd738a95f1caefbf30c8543958ae5c0661fd4c39",
     "scripts/evidence/cgroup-budget/sync-delay.c": "92b8d6d453df98c5b63b2bfa5406862107998049ae1db036975a01966dc14c02",
+    "scripts/evidence/cgroup-budget/test_catalogue_batches.py": "0db58aaf7d05824e25e435721a1f197b06597dd73942b92361fc703b1428f085",
     "scripts/evidence/d25/d25_step2_gates.sh": "474453cd53513e11b5cdf26e5b8c8102a638d4355a407c43e8499762cfec563a",
     "scripts/evidence/d25/d25_step3_gates.sh": "2771ae4d4afe1e159f78dbe1eff8f0be5817a3495b3211471f36c23ea630ece4",
     "scripts/evidence/d25/d25_step4_gates.sh": "eb7efa7f46d9d603eaf775ff399e84b16e69df1b92d3edecd561fb83a4082159",
@@ -4028,5 +4032,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "b54446d5555702aa8880ca999c0ac0582b4206bc"
+  "source_commit": "4216e5f19505a2263c5e37c516f7e5c5f04f8993"
 }
