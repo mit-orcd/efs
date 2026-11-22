@@ -146,3 +146,60 @@ The mode0770/group-efs correction applied only to the fresh native test root.
 Receipts: local active-run `native-unit-containment-control.json` and
 `native-unit-containment-control02.json`. Active EFS units and guards unchanged.
 Full names diagnostic contained run and live EFS attribution remain NOTRUN.
+
+## Real native launcher lifecycle controls
+
+PASS for revocation and one-round drain, using actual coverage, collector,
+lease and containment modules from exact source
+`04e0f9ed5fea9d1f344dd156972edc072a367dfd` on efs3, Fedora ARM64/Python3.13.13.
+These use synthetic suite programs; their PASS rows are fabricated inputs to
+receipt handling, not POSIX or EFS correctness results. No EFS binary, mount
+or runtime store participates.
+
+Reproduction uses the same native-only unit properties, directory permissions,
+55-second caller timeout and closure procedure in the preceding section.
+Copy the exact five modules `continuous_coverage.py`, `names_phase_only.py`,
+`deep_phase_only.py`, `diagnostic_lease.py`, `diagnostic_containment.py` into
+ROOT. Write run.json with fresh diagnostic identity, matching canonical unit,
+source/harness_source set to the revision, mode continuous, end null,
+remote_root ROOT, start now-1, guards.lease_seconds90, and diagnostic metadata
+from names_phase_only.metadata(). Write lease.json with boolean allow_write true
+and valid_until now+60. Create empty native mount-a and posix directories.
+Launch `/usr/bin/python3 ROOT/continuous_coverage.py ROOT` in that owned unit.
+The synthetic program at ROOT/posix/posix_suite.py must implement one of:
+
+- Revocation: start a Python60-second sleeper with start_new_session=True;
+  save suite/child PID and session IDs. Write false/expiry0 lease to a new
+  ROOT/lease.native.tmp, atomically replace ROOT/lease.json, then sleep60s.
+  Expected: CoverageStop authorization revoked, HALTED_HARNESS, zero rounds,
+  empty totals, launcher exit1; both PIDs gone after systemd stops the unit.
+- Success: increment ROOT/calls; write a TSV to the argv --results path with
+  `# select` lines for names_crazy_dirs and native_sentinel, the standard
+  test/result/detail header, two PASS rows, and `# complete`. No operation
+  markers are emitted; their absence remains unknown. Expected: one invocation,
+  two declared rows retained, then DRAINED/one round and launcher exit0 after
+  the ordinary10-second loop interval. No extended case deadlines or filters.
+
+Revocation identity `mac-continuous-diagnostic-native-revocation-20261122-02`:
+PASS expected refusal,0.304s caller elapsed; suite1100063 and child1100064 had
+separate sessions and were absent after exit. Unit failed as expected, cgroup
+absent, no occupants; exact temporary root pruned and failed unit reset to
+not-found only after compact evidence was captured. Prior identity01 could
+not overwrite an admin0644 lease, so it tested only incomplete-result refusal
+and cleanup, not revocation. The fresh02 atomic replacement matches monitor
+publication and passed. Both initial and corrected outcomes are retained.
+
+Success identity `mac-continuous-diagnostic-native-drain-20261122-01`:
+PASS lifecycle,10.137s caller elapsed, exactly one invocation, DRAINED/rounds1,
+two synthetic PASS rows. The observed argv retained --suite all --jobs1.
+Unit inactive/not-found/MainPID0, suite PID1101954 gone, cgroup absent before
+pruning the exact owned native root. Peak unit memory12.4MiB; fixed cap250MiB.
+
+Compact module hashes and receipts in local active-run directory:
+`native-launcher-revocation-control.json`,
+`native-launcher-revocation-control02.json`, and
+`native-launcher-drain-control.json`. Source, socket, result and fixture trees
+removed after closure; active EFS run settings and guards unchanged.
+Real full POSIX/EFS diagnostic attribution, loaded comparison and original
+latency acceptance remain NOTRUN. These controls do not test a SIGTERM-ignoring
+child, forced runtime expiry, or full EFS store/mount cleanup.
