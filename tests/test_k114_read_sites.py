@@ -66,7 +66,7 @@ def build2(code):
 if case in('view','lane_view','publication'):
  fnname={'view':'int efs_client_rpc_writer_view(','lane_view':'int efs_client_rpc_lane_writer_view(','publication':'int efs_client_rpc_publication('}[case]
  end={'view':'static int rpc_writer_retry_pause(unsigned attempt)\n{','lane_view':'int efs_client_rpc_lane_bootstrap(','publication':'\n}\n'}[case]
- fn=cut(r,fnname,end)
+ fn=cut(r,'static struct efs_conn *rpc_hint_or_voter(','static int rpc_send_recv_dual(uint8_t type')+'\n'+cut(r,fnname,end)
  if case=='publication':fn+='\n}\n'
  call={'view':'struct efs_msg_inode_writer_view_reply o;int rc=efs_client_rpc_writer_view(5,1,0,&o);',
        'lane_view':'struct efs_msg_lane_writer_view_reply o;int rc=efs_client_rpc_lane_writer_view(5,1,0,1<<20,&o);',
@@ -95,7 +95,8 @@ void efs_client_session_fence(int rc){(void)rc;}
 int efs_publication_from_request(const struct efs_msg_publication *q,struct efs_meta_pub *p){(void)q;(void)p;return EFS_OK;}
 int efs_publication_digest(const struct efs_meta_pub *p,uint8_t d[EFS_HASH_SIZE]){(void)p;(void)d;return EFS_OK;}
 /* like the real owner pick: the first voter not marked down; the hook marks a silent member down */
-static struct efs_conn *rpc_owner_conn_shard(uint32_t sh,efs_node_id_t *n){(void)sh;*n=down[1]?2:1;picked[npick++]=(int)*n;return *n==1?&c1:&c2;}
+static struct efs_conn *raft_voter_conn_skip(uint32_t sh,efs_node_id_t *n,efs_node_id_t skip){(void)sh;(void)skip;*n=down[1]?2:1;picked[npick++]=(int)*n;return *n==1?&c1:&c2;}
+int efs_client_node_is_down(efs_node_id_t n){return down[n];}
 struct efs_conn *efs_client_conn_get(efs_node_id_t n){(void)n;return &c2;}
 static void rpc_retry_peer(uint32_t sh,efs_node_id_t n,efs_node_id_t *t,efs_node_id_t *s,int f){(void)sh;(void)f;*t=0;*s=n;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t l){(void)c;(void)t;(void)b;(void)l;order[on++]='s';return 0;}
