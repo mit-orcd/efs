@@ -55,9 +55,12 @@ class Batches(unittest.TestCase):
         session='0::/user.slice/user-42.slice/session-123.scope'
         owned='0::/user.slice/user-42.slice/user@42.service/app.slice/efs-four-timeouts-batch.service'
         self.assertTrue(m.connection_helper('(sd-pam)','(sd-pam) ',init,uid))
-        self.assertTrue(m.connection_helper('sshd-session','sshd-session: user@notty ',session,uid))
+        self.assertTrue(m.connection_helper('sshd-session','sshd-session: user@notty ',session,uid,user='user'))
         self.assertFalse(m.connection_helper('(sd-pam)','(sd-pam) ',owned,uid))
-        self.assertFalse(m.connection_helper('sshd-session','sshd-session: user@notty ',owned,uid))
+        self.assertFalse(m.connection_helper('sshd-session','sshd-session: user@notty ',owned,uid,user='user'))
+        self.assertTrue(m.connection_helper('sshd-session','sshd-session: user  ',session,uid,user='user'))
+        self.assertFalse(m.connection_helper('sshd-session','sshd-session: other  ',session,uid,user='user'))
+        self.assertFalse(m.connection_helper('sshd-session','sshd-session: user /tmp/fixture',session,uid,user='user'))
         self.assertFalse(m.connection_helper('efsd','efsd ',session,uid))
         self.assertFalse(m.connection_helper('(sd-pam)','(sd-pam) ',init,43))
 

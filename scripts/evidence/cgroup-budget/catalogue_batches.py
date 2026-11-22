@@ -10,6 +10,7 @@ import collections
 import hashlib
 import json
 import os
+import pwd
 from pathlib import Path
 import re
 import shutil
@@ -148,13 +149,15 @@ def run_worker(out, index):
     assert commands(Path('cmds.txt').read_text()) == selected
     return observed_scheduler(block, selected, ids, out / ('batch-%03d' % index))
 
-def connection_helper(comm, text, cgroup, uid):
+def connection_helper(comm, text, cgroup, uid, user=None):
     """Recognize protected login helpers outside any owned test unit."""
     prefix = '/user.slice/user-%d.slice/' % uid
     if comm == '(sd-pam)' and text.strip() == '(sd-pam)':
         return cgroup.strip() == '0::' + prefix + 'user@%d.service/init.scope' % uid
-    if comm == 'sshd-session' and text.startswith('sshd-session: ') and '@notty' in text:
-        return bool(re.fullmatch('0::' + re.escape(prefix) + r'session-[0-9]+\.scope', cgroup.strip()))
+    if comm == 'sshd-session':
+        if user is None: user = pwd.getpwuid(uid).pw_name
+        identity = re.fullmatch(r'sshd-session: ' + re.escape(user) + r'(?:@notty)?\s*', text)
+        return bool(identity and re.fullmatch('0::' + re.escape(prefix) + r'session-[0-9]+\.scope', cgroup.strip()))
     return False
 
 

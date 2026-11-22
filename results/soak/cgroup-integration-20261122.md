@@ -507,3 +507,13 @@ deactivating, populated or unknown states refuse. This permits continuing
 the remaining catalogue after a closed failure; it does not change the
 NOTRUN verdict or prune unsuccessful scratch. Eight tooling controls cover
 this distinction. Original receipts remain unchanged.
+
+
+Batch6 completes IDs576–657 with82PASS and no guard failure, but its first
+closure scan sees a protected SSH helper during its title transition:
+`sshd-session: erbmi1` before the `@notty` suffix. The helper classifier now
+accepts either exact title for the UID's actual account only, still requiring
+the external session cgroup and no fixture reference. Unknown users, extra
+arguments and owned test cgroups are refused by controls. This is a login
+helper lifecycle correction, not a test-result change; the original closure
+refusal and scratch stay, and closure is appended separately before resume.
