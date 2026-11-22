@@ -3316,7 +3316,7 @@
     "tests/test_create_errors.py": "71effbd749cde079b0b1863f3118db575b081e16b06b09afc18c828712050e0c",
     "tests/test_create_request.py": "8249c857cfabfb49778c33f36f63e0da9c30d7b805f186c32def587d033c5870",
     "tests/test_create_retry_ack.py": "eb30ac311678cbf6ebde3c7b5fb3803db0f73bb472503f5587c68a48a93594e8",
-    "tests/test_create_retry_identity.py": "d2622072e4ae25ea5a60e7cc1dbc690fb2f009e0439ecf5e719ab9b41cf51b63",
+    "tests/test_create_retry_identity.py": "fca6934dd34196bb011ac02fec503bee0e6220fce60540c443da8fafa2ac3c70",
     "tests/test_cursor_checkpoint.py": "58c47d25681fd5d16f5381ecc069f802156cf3036e7d421771dcf84e981660cd",
     "tests/test_d39_model.py": "fb6e0de0fbae8f6662709a6bd7dc7db6ac7d8ef7cd009f17fa7367577c7dee7c",
     "tests/test_d4_driver.py": "7e79ea6db02a662b38ebc630ab3c12fbf2fe4e9f8b6524578717c3c6ef3d7174",
@@ -3436,7 +3436,7 @@
     "tests/test_k129_dead_appender.py": "e2a260dd269cbc4a2064f8c29b27b4acbcb4e1d8eb86fdd1ceb31b87ec9133de",
     "tests/test_k129_idle_appender.py": "cbb79f70674d39af035cff8ad012df344a15cae565321e3a5cc57582b1feeb10",
     "tests/test_k130_rewrite_after_span.py": "31bd127a4b11a983b49ac03b7e56f43f07326dfee3fb3c1ae539a9bea2ada973",
-    "tests/test_k131_open_gone.py": "facdbf7039ba19dca3276c1c4687c3ca3194df3698f4c296646f509bcc8b83a7",
+    "tests/test_k131_open_gone.py": "dc967bd73a34770f105dfe1683b78e3a47809c75cdf53da5183871d1174a8b70",
     "tests/test_k131_rename_open.py": "45fbbe0fa8c8df6eefdfbe71c69f4b50210fa6209a4d2b983bd4caf88731c864",
     "tests/test_k133_orphan_bodies.py": "0b6c4a96370eaf3da9bf2e7d7432eb1a88def7b847bee1d1f1d334ee23cf09a9",
     "tests/test_k136_create_capture.py": "86a801d0bdc1f05966efa87b9936be9ad49787e1f97c3e8e30231b46daac7861",
@@ -3982,5 +3982,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "70e986c1f67a667da3d9a23169816655803cfff3"
+  "source_commit": "229d3bc4ffcd3b525edee1fafb9bcbcd178872c6"
 }
