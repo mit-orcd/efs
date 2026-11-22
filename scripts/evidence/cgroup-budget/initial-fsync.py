@@ -8,7 +8,7 @@ from store_inspection import inspect_store
 R=Path('/tmp/efs-four-timeouts-20261122')
 O=Path.home()/'efs-artifacts/four-timeouts-20261122'
 S=R/'source'; label=sys.argv[1]
-assert label=='baseline-initial-fsync-repro'
+assert label in ('baseline-initial-fsync-repro','baseline-initial-fsync-repro-v2')
 W=R/label;W.mkdir();out=O/label;out.mkdir()
 assert hashlib.sha256((S/'tests/posix/posix_suite.py').read_bytes()).hexdigest()=='1dad29933d47cbf06678f640a1075fb5c6f1ba557c722b2001dab522c604a9cd'
 sys.path.insert(0,str(S/'tests'));import k33_daemons as k
@@ -126,13 +126,20 @@ try:
   if bad:raise RuntimeError('guard refused during warmup')
   sample();time.sleep(10)
  sample()
+ # The controller is itself a bounded250MiB unit. Run the very short
+ # operations inside it rather than racing a finished transient child unit's
+ # admission inspection. subprocess retains the original45s operation bound.
+ cg=next(x.split(':',2)[2] for x in Path('/proc/self/cgroup').read_text().splitlines() if x.startswith('0::'))
+ cap=(Path('/sys/fs/cgroup')/cg.lstrip('/')/'memory.max').read_text().strip()
+ assert cap=='262144000',(cg,cap)
+ result['operation_cgroup']={'path':cg,'memory.max':cap,'timeout_s':45}
  for profile,slot,seed,left,right in [('sparse',73,72594,m.path,peer.path),('namespace',42,68769,peer.path,m.path)]:
   begin=time.monotonic()
+  cmd=[sys.executable,S/'scripts/soak/workload.py','op',left,right,'initial-fsync-repro',str(slot),str(seed),profile]
   with open(out/(profile+'-repro.log'),'w') as log:
-   p,u=start_owned(profile+'-repro',[sys.executable,S/'scripts/soak/workload.py','op',left,right,'initial-fsync-repro',str(slot),str(seed),profile],'250M',45,log)
-   rc=p.wait(timeout=60)
+   p=run([str(x) for x in cmd],stdout=log,stderr=subprocess.STDOUT,timeout=45)
   raw=(out/(profile+'-repro.log')).read_text()
-  result['cases'].append({'profile':profile,'seed':seed,'slot':slot,'exit':rc,'seconds':time.monotonic()-begin,'output':raw,'unit':inspect(u)})
+  result['cases'].append({'profile':profile,'seed':seed,'slot':slot,'exit':p.returncode,'seconds':time.monotonic()-begin,'output':raw})
   (out/'progress.json').write_text(json.dumps(result,indent=2))
 
 except BaseException as e:

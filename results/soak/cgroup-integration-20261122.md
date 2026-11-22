@@ -284,3 +284,13 @@ private pkg-config/library environment. The local negative and full corrected
 runner outputs are retained as `fuse-layout-before-failure.log` and
 `fuse-layout-runner-test.log` under the local artifact root. A fresh full
 catalogue is still required, not an unchanged retry.
+
+The first original-source initial-fsync replay returned successful payload and
+sparse checks for seed72594/slot73 (0.092s), but the namespace child exited
+before the transient-unit admission poll, so that controller ended incomplete.
+56 background transactions passed, no guard failed and all mounts retired.
+The first run remains `baseline-initial-fsync-repro/`. The diagnostic now
+executes these short operations inside the already bounded controller cgroup,
+checks its actual250MiB limit and retains the original45s subprocess timeout;
+it does not infer failure from a successfully finished transient unit. A new
+v2 output is required. Neither result establishes the original soak cause.
