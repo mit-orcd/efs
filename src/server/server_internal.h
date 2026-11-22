@@ -555,6 +555,8 @@ void server_raft_host_query_reply_free(void *reply);
 void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out);
 void server_raft_host_readlink(efs_ino_t ino,
                                struct efs_msg_inode_readlink_reply *out);
+void server_raft_host_append_holders(efs_ino_t ino,
+                                     struct efs_msg_append_holders_reply *out);
 void server_raft_host_hold(efs_ino_t ino, uint32_t flags, uint64_t owner,
                            const struct efs_opid_req *q,
                            struct efs_msg_inode_reply *out);

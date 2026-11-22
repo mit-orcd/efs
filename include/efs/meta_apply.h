@@ -1523,6 +1523,11 @@ int efs_meta_apply_append_state(struct efs_kv *kv, efs_ino_t ino,
 /* OPEN reservations only. *n is capacity in, count out (capped). */
 int efs_meta_apply_append_open(struct efs_kv *kv, efs_ino_t ino, uint64_t *offs,
                                uint64_t *lens, uint32_t *n);
+/* K155: the distinct sessions with OPEN rows, at most *n (capacity in, count
+ * out); *more=1 when others exist; *nopen = all OPEN rows. Read-only. */
+int efs_meta_apply_append_holders(struct efs_kv *kv, efs_ino_t ino,
+                                  struct efs_append_holder *out, uint32_t *n,
+                                  uint8_t *more, uint32_t *nopen);
 /* Select one exact old-session OPEN reservation; requires durable local floor.
  * Caller must prove global revocation and hold fresh authoritative views.
  * Fixed memory, streaming scan; not a whole-shard CPU deadline guarantee. */

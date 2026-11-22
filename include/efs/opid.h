@@ -99,4 +99,14 @@ int efs_opid_fold(const uint8_t *cur, uint32_t cn,
 int efs_opid_probe(const uint8_t *cur, uint32_t cn, const struct efs_opid *id,
                    struct efs_opid_reply *out);
 
+/* K155: one session with OPEN append rows on the inode. rows = its OPEN rows,
+ * first_off = the lowest OPEN offset, seq = that row's operation sequence. */
+#define EFS_APPEND_HOLDERS_MAX 8
+struct efs_append_holder {
+    uint8_t uuid[16];
+    uint32_t epoch;
+    uint32_t rows;
+    uint64_t first_off;
+    uint64_t seq;
+};
 #endif

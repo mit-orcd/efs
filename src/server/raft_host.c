@@ -6369,6 +6369,28 @@ static void host_fwd_readlink(struct efs_raft_host *h, efs_ino_t ino,
     }
 }
 
+static void host_fwd_append_holders(struct efs_raft_host *h, efs_ino_t ino,
+                                    struct efs_msg_append_holders_reply *out,
+                                    const uint8_t *groups, int ng)
+{
+    struct efs_msg_inode_getattr req = {0};
+    req.ino = ino;
+    int skip = -1;
+    memset(out, 0, sizeof(*out));
+    out->rpc.status = EFS_INODE_RPC_NOT_PRIMARY;
+    for (int tries = 0; tries < __atomic_load_n(&h->n, __ATOMIC_ACQUIRE); tries++) {
+        int rid = host_pick_peer(h, groups, ng, skip);
+        if (rid < 0) return;
+        if (host_inode_rpc_peer(h, rid, EFS_MSG_INODE_APPEND_HOLDERS, &req, sizeof(req),
+                               EFS_MSG_INODE_APPEND_HOLDERS_REPLY, out, sizeof(*out)) != 0) {
+            memset(out, 0, sizeof(*out));
+            out->rpc.status = EFS_INODE_RPC_NOT_PRIMARY;
+        }
+        if (out->rpc.status != EFS_INODE_RPC_NOT_PRIMARY) return;
+        skip = rid;
+    }
+}
+
 static void host_fwd_hold(struct efs_raft_host *h, efs_ino_t ino, uint32_t flags,
                           uint64_t owner, const struct efs_opid_req *q, struct efs_msg_inode_reply *out,
                           const uint8_t *groups, int ng)
@@ -24218,6 +24240,38 @@ void server_raft_host_append(efs_ino_t ino, uint64_t len,
     }
     host_append_owner(h, ino, len, sess_uuid, sess_epoch, op_seq, ack, out);
     pthread_mutex_unlock(lock);
+}
+
+/* K155: the sessions with OPEN append rows on ino. Read-only; the same
+ * ReadIndex pair as an append reserve covers it, nothing is proposed. */
+void server_raft_host_append_holders(efs_ino_t ino,
+                                     struct efs_msg_append_holders_reply *out)
+{
+    struct efs_raft_host *h = g_host;
+    uint8_t need[2];
+    int hint = -1;
+
+    memset(out, 0, sizeof(*out));
+    out->rpc.status = EFS_INODE_RPC_INVAL;
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !ino) return;
+    host_need_both(need);
+    if (!host_hosts(h, need[0]) || !host_hosts(h, need[1])) {
+        host_fwd_append_holders(h, ino, out, need, 2);
+        return;
+    }
+    int rc = host_append_authority(h, &hint);
+    uint32_t n = EFS_APPEND_HOLDERS_MAX;
+    if (rc == EFS_OK)
+        rc = efs_meta_apply_append_holders(h->kv, ino, out->h, &n, &out->more, &out->nopen);
+    set_inode_rc(&out->rpc, rc, hint);
+    if (rc == EFS_OK) {
+        out->n = n;
+        out->shard = efs_kv_inode_shard(ino);
+        out->rpc.read_node_id = h->s ? h->s->id : 0;
+    } else {
+        memset(out->h, 0, sizeof(out->h));
+        out->n = out->nopen = 0;
+    }
 }
 
 /* Hard link: dest dentry + inode nlink++ as a txn (same PREPARE/DECIDE/

@@ -557,8 +557,46 @@ static void dead_inode_retired(void)
  efs_kv_mem_free(kv);
 }
 
+/* K155: the listing of sessions with OPEN rows: one real holder with three
+ * rows, nine crafted ones (the API admits one holder at a time), cap 8 sets
+ * `more`, a larger cap lists all, and a cursor whose count the scan cannot
+ * reach (it moved) is BUSY, never a partial list. */
+static void holders_list(void)
+{
+ efs_ino_t ino;uint64_t gen;struct efs_kv *kv=fixture(&ino,&gen);
+ uint32_t shard=efs_kv_inode_shard(ino);
+ struct efs_opid_req a=identity(42,1,0);
+ for(unsigned i=0;i<3;++i){a=identity(42,1+i,i);assert(grant(kv,ino,&a)==200+8*i);}
+ uint8_t key[EFS_KV_KEY_MAX],body[48],cur[64];uint32_t kl,vl=sizeof(body),cl=sizeof(cur);
+ assert(efs_kv_key_append_rsv(shard,ino,gen,200,key,&kl)==EFS_OK && efs_kv_get(kv,key,kl,body,&vl)==EFS_OK && vl==48);
+ for(unsigned i=0;i<9;++i){
+  uint8_t row[48];memcpy(row,body,48);memset(row+16,0,16);row[16]=(uint8_t)(100+i);row[35]=(uint8_t)(i+1);
+  uint64_t off=300+8*i;for(unsigned b=0;b<8;++b)row[b]=(uint8_t)(off>>(56-8*b));
+  row[43]=(uint8_t)(50+i); /* seq */
+  assert(efs_kv_key_append_rsv(shard,ino,gen,off,key,&kl)==EFS_OK && efs_kv_put(kv,key,kl,row,48)==EFS_OK);
+ }
+ uint8_t ckey[EFS_KV_KEY_MAX];uint32_t ckl;
+ assert(efs_kv_key_append_cur(shard,ino,gen,ckey,&ckl)==EFS_OK && efs_kv_get(kv,ckey,ckl,cur,&cl)==EFS_OK);
+ uint32_t nopen=((uint32_t)cur[16]<<24)|((uint32_t)cur[17]<<16)|((uint32_t)cur[18]<<8)|cur[19];
+ assert(nopen==3);nopen+=9;cur[16]=(uint8_t)(nopen>>24);cur[17]=(uint8_t)(nopen>>16);cur[18]=(uint8_t)(nopen>>8);cur[19]=(uint8_t)nopen;
+ assert(efs_kv_put(kv,ckey,ckl,cur,cl)==EFS_OK);
+ struct efs_append_holder h[16];uint32_t n=8,open=0;uint8_t more=9;
+ assert(efs_meta_apply_append_holders(kv,ino,h,&n,&more,&open)==EFS_OK);
+ assert(n==8 && more==1 && open==12);
+ assert(h[0].uuid[0]==42 && h[0].rows==3 && h[0].first_off==200 && h[0].seq==1 && h[0].epoch==1);
+ assert(h[1].uuid[0]==100 && h[1].rows==1 && h[1].first_off==300 && h[1].seq==50 && h[1].epoch==1);
+ assert(h[7].uuid[0]==106 && h[7].first_off==348);
+ n=16;more=9;assert(efs_meta_apply_append_holders(kv,ino,h,&n,&more,&open)==EFS_OK && n==10 && !more && open==12);
+ assert(h[9].uuid[0]==108 && h[9].rows==1 && h[9].epoch==9);
+ /* the cursor says one more OPEN row than exists: the scan cannot account for it */
+ nopen+=1;cur[19]=(uint8_t)nopen;assert(efs_kv_put(kv,ckey,ckl,cur,cl)==EFS_OK);
+ n=16;assert(efs_meta_apply_append_holders(kv,ino,h,&n,&more,&open)==EFS_ERR_BUSY && !n);
+ efs_kv_mem_free(kv);
+}
+
 int main(void)
 {
+ holders_list();
  fenced_lost_reply();
  abandoned_lost_reply();
  completed_then_cleanup();
@@ -573,6 +611,7 @@ int main(void)
  dead_inode_retired();
  puts("append cleanup (K15/W64): lost reply retired by fence or abandon, frontier advances, late completion/replay refused, completion never overtaken, live owner untouched PASS");
  puts("append cleanup (K42 reopened): a dead inode's rows of the revoked session are deleted by the step itself, not left to the reaper; the other session's rows and the reap completion stay PASS");
+ puts("append cleanup (K155): the holders listing: tallies per session, cap 8 sets more, a cursor that cannot be accounted for is BUSY PASS");
  puts("append cleanup (K112): rows of the revoked session wholly below min(base_size, frontier) retire under a foreign OPEN; other sessions, other epochs, straddling and higher rows stay; pages of 8 PASS");
  puts("append cleanup (K42): a row of the revoked session above the floor waits on a foreign OPEN (named), aborted PREPARE named (also with a failed ABORT decide) PASS");
  return 0;
