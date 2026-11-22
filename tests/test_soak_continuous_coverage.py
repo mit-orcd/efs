@@ -9,7 +9,7 @@ import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts/soak'))
-from continuous_coverage import INTERVAL, SLOTS, run_suite, save, step
+from continuous_coverage import CoverageStop, INTERVAL, SLOTS, run_suite, save, step
 
 
 class CoverageTests(unittest.TestCase):
@@ -73,6 +73,44 @@ class CoverageTests(unittest.TestCase):
 
     def test_real_timeout_reaps_child(self):
         self.assertIsNone(run_suite([sys.executable, '-c', 'import time; time.sleep(30)'], timeout=.05))
+
+    def test_authorization_refuses_before_spawn(self):
+        marker = self.root / 'must-not-exist'
+        with self.assertRaises(CoverageStop):
+            run_suite([sys.executable, '-c',
+                       'from pathlib import Path; Path(%r).touch()' % str(marker)],
+                      allow_continue=lambda: False)
+        self.assertFalse(marker.exists())
+
+    def test_authorization_revocation_and_exception_reap_child(self):
+        for throws in (False, True):
+            with self.subTest(throws=throws):
+                marker = self.root / ('pid-%s' % throws)
+                child = ('import os,time; from pathlib import Path; '
+                         'p=Path(%r);p.with_suffix(".tmp").write_text(str(os.getpid())); '
+                         'p.with_suffix(".tmp").replace(p);time.sleep(30)' % str(marker))
+                def allowed():
+                    if marker.exists():
+                        if throws:
+                            raise ValueError('unreadable lease')
+                        return False
+                    return True
+                started = time.monotonic()
+                with self.assertRaises(ValueError if throws else CoverageStop):
+                    run_suite([sys.executable, '-c', child], timeout=3,
+                              allow_continue=allowed)
+                self.assertLess(time.monotonic()-started, 3)
+                self.assertTrue(marker.exists())
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int(marker.read_text()), 0)
+
+    def test_authorized_wait_preserves_deadline_and_success(self):
+        self.assertEqual(run_suite([sys.executable, '-c', 'pass'], timeout=3,
+                                   allow_continue=lambda: True), 0)
+        started = time.monotonic()
+        self.assertIsNone(run_suite([sys.executable, '-c', 'import time; time.sleep(30)'],
+                                    timeout=.05, allow_continue=lambda: True))
+        self.assertLess(time.monotonic()-started, 2)
 
     def test_service_stop_reaps_active_suite(self):
         marker = self.root / 'child.pid'
