@@ -130,6 +130,14 @@ PASS; `test_k114_read_sites.py view lane_view publication report` PASS (the firs
 fixed tree; `tests/sanitizer_check.sh asan` VERDICT PASS (84 run, 0 failed, 535 s) on the tree before the one-file test fix. tsan was not rerun (the
 round changed one product function and tests; the tsan PASS above is for the previous head). Logs `r2-*.log`, `r3-*.log` in the artifact directory.
 
+Final run on devel `b5ba068df` (branch head `a7ad873ce`, fstor007, tree exported from the commit): build rc 0; the four edited unit tests, `test_k106_commit_cut.py` and
+`test_k114_read_sites.py view lane_view publication report` PASS; live `K106_EXPECT_VERDICTS=2 ... commit` 3 of 3 rc 0 (6.02, 6.07, 6.02 s); `tests/sanitizer_check.sh asan`
+PASS (84 run, 0 failed, 529 s); `make -k test` rc 2 with exactly one failure, the other agent's stale hash pin `test_concurrent_create_observer.py` (`unreviewed suite`), not this
+branch. `tests/sanitizer_check.sh tsan`: FAIL, one test of 70, `k38_swept_hint_live`: a ThreadSanitizer data race in the server (`host_hosts`, `raft_host.c:4888`, read by
+`server_raft_host_report`, against `attach_replica`, `raft_host.c:9121`, written under the host mutex by `host_learn_membership`). The branch changes only
+`src/client/inode_rpc.c` and `src/client/data_commit.c`, neither on that stack; the report is kept as `r4-tsan-k38-report.txt`. It was not run on plain devel here, so
+whether devel carries it is unconfirmed; it needs an owner (raft_host.c) and is not a K106 finding. The previous head's tsan was PASS (70 run, 0 failed).
+
 Budget rows added to `tests/budgets.tsv`; the unit test is in `make test-report-pressure`, the live gate in `make test-long`.
 
 ## Reproduce
