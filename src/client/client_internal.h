@@ -377,6 +377,8 @@ struct efs_client_create_request {
 };
 /* Wait until an identity ends or max_ms passes (admission retry pacing). */
 void efs_client_opid_wait(unsigned max_ms);
+void efs_client_busy_retry_note(void);
+int efs_client_busy_retry_take(void);
 uint64_t efs_client_opid_sig(void);
 void efs_client_opid_notify(void);
 void efs_client_opid_wait_changed(uint64_t sig,unsigned max_ms);

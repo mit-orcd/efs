@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """K146 mutants of open_flock_release_drain and the retry worker's selection (src/client/efs_fuse/open.c): each must make tests/test_k146_flock_release_retry.py
-fail on a Linux build tree (libefs.a, tests/faults/efsd, efs-fuse built; EFS_FUSE_PREFIX in the environment if fuse3 needs it).
+fail on a Linux build tree (libefs.a, tests/faults/efsd, tests/faults/flock-client built; EFS_FUSE_PREFIX in the environment if fuse3 needs it).
 Usage: python3 scripts/evidence/k120/k146_mutants.py   (exit 0: clean passes, every mutant killed; the source is restored)"""
 import os, subprocess, sys
 from pathlib import Path
@@ -15,7 +15,7 @@ M = {
  'retry worker ignores rows that only have a pending flock release': [("if ((r->close_pending || r->wait_pending) && open_retry_better(r, selected))", "if (r->close_pending && open_retry_better(r, selected))")],
 }
 def build():
-    cmd = ['make', '-j8'] + (['EFS_FUSE_PREFIX=' + prefix] if prefix else []) + ['efs-fuse']
+    cmd = ['make', '-j8'] + (['EFS_FUSE_PREFIX=' + prefix] if prefix else []) + ['tests/faults/flock-client']
     subprocess.run(cmd, cwd=root, check=True, capture_output=True)
 def run():
     try:

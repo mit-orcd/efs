@@ -2521,6 +2521,13 @@ static int opid_try_begin(struct efs_opid_req *q)
     return slot;
 }
 
+/* K21: set when an admission or a release in this thread's call was refused only because something has to end first
+ * (a full identity window, a release still in flight): the caller may wait for a change and ask again. Any other BUSY
+ * (a request of the same owner in flight) is an answer. */
+static __thread int t_busy_retry;
+void efs_client_busy_retry_note(void){t_busy_retry=1;}
+int efs_client_busy_retry_take(void){int v=t_busy_retry;t_busy_retry=0;return v;}
+
 #if EFS_FAULTS
 /* K21 test hook: the file named by EFS_FAULT_FLOCK_ADMIT_BUSY_FILE holds a count; while it is above zero every
  * non-WAIT admission is refused with BUSY (a full identity window) and the count goes down. */
@@ -2586,7 +2593,7 @@ int efs_client_wait_begin(struct efs_client_wait_request *r,efs_export_id_t expo
         } else slot=-1;
         pthread_mutex_unlock(&opid_mu);
     } else slot=flock_admit_fault()?-1:opid_try_begin(&q);
-    if(slot<0)return EFS_ERR_BUSY;
+    if(slot<0){if(!(op&EFS_FLOCK_WAIT))efs_client_busy_retry_note();return EFS_ERR_BUSY;}
     *r=(struct efs_client_wait_request){.q=q,.export_id=export_id,.ino=ino,
         .generation=generation,.op=op,.owner=owner,.start=start,.end=end,
         .slot=slot,.active=1};

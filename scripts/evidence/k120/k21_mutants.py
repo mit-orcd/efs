@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """K21 mutants of efs_fuse_flock_ino (src/client/efs_fuse/plock_init.c): each must make tests/test_k21_flock_admission.py
-fail on a Linux build tree (libefs.a, tests/faults/efsd, efs-fuse built; EFS_FUSE_PREFIX in the environment if fuse3 needs it).
+fail on a Linux build tree (libefs.a, tests/faults/efsd, tests/faults/flock-client built; EFS_FUSE_PREFIX in the environment if fuse3 needs it).
 Usage: python3 scripts/evidence/k120/k21_mutants.py   (exit 0: clean passes, every mutant killed; the source is restored)"""
 import os, subprocess, sys
 from pathlib import Path
@@ -9,11 +9,12 @@ src = root / 'src/client/efs_fuse/plock_init.c'
 orig = src.read_text()
 prefix = os.environ.get('EFS_FUSE_PREFIX')
 M = {
- 'retry only a blocking request (the old condition)': [("if(rc!=EFS_ERR_BUSY || efs_client_rpc_past_deadline())break;", "if(rc!=EFS_ERR_BUSY || !(rpc_op&EFS_FLOCK_WAIT) || efs_client_rpc_past_deadline())break;")],
- 'no budget for a NB or UN request': [("int bounded=!(rpc_op&EFS_FLOCK_WAIT);", "int bounded=0;")],
+ 'no wait for a refused admission': [("if(rc!=EFS_ERR_BUSY || !windowed || !efs_client_busy_retry_take())break;", "break;")],
+ 'no time to wait (the limit is already past)': [("uint64_t limit=stats_now_ms()+EFS_FLOCK_ADMISSION_MS;", "uint64_t limit=stats_now_ms();")],
+ 'every BUSY of a NB request is waited for, not only the window': [("if(rc!=EFS_ERR_BUSY || !windowed || !efs_client_busy_retry_take())break;", "if(rc!=EFS_ERR_BUSY || !windowed)break;")],
 }
 def build():
-    cmd = ['make', '-j8'] + (['EFS_FUSE_PREFIX=' + prefix] if prefix else []) + ['efs-fuse']
+    cmd = ['make', '-j8'] + (['EFS_FUSE_PREFIX=' + prefix] if prefix else []) + ['tests/faults/flock-client']
     subprocess.run(cmd, cwd=root, check=True, capture_output=True)
 def run():
     try:

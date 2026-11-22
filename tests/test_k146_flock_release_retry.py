@@ -29,6 +29,10 @@ with tempfile.TemporaryDirectory(prefix='efs-k146-', dir=os.environ.get('TMPDIR'
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
     k.EFSD = k.root / 'tests/faults/efsd'
+    k.FUSE = k.root / 'tests/faults/flock-client'  # the client with the flock hooks; efs-fuse has none
+    if not k.FUSE.exists():
+        print('NOTRUN: needs tests/faults/flock-client (make tests/faults/flock-client)')
+        sys.exit(3)
     c = k.Cluster(work, 'c', (1, 2, 3), env)
 
     def refusals():

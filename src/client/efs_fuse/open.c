@@ -33,7 +33,7 @@ struct efs_open_ref {
     uint64_t lease_generation;
     uint64_t retry_order; /* published under g_open_mu; edge is stripe-owned */
     uint64_t retry_turn; /* fair retry visits, protected by g_open_mu */
-    int urgent; /* a flock release is pending on this row: the retry worker takes it first; g_open_mu */
+    int urgent; /* one priority visit for a newly owed flock release; the worker's selection consumes it; g_open_mu */
     struct efs_client_lease_request edge; /* immutable OPEN or CLOSE identity */
     struct efs_client_lease_request adoption; /* clear pending before CLOSE */
     struct efs_open_wait *waits; /* edge stripe owns requests and list */
@@ -175,7 +175,6 @@ static void efs_open_set_leased(efs_ino_t ino)
 static uint64_t efs_open_retry_order(struct efs_open_ref *r)
 {
     uint64_t order = UINT64_MAX;
-    r->urgent = 0;
     if (r->edge.active && !r->edge.complete && r->edge.q.id.seq)
         order = r->edge.q.id.seq;
     if (r->adoption.active && !r->adoption.complete &&
@@ -184,13 +183,23 @@ static uint64_t efs_open_retry_order(struct efs_open_ref *r)
     for(struct efs_open_wait *w=r->waits;w;w=w->next)
         if(w->scheduled) {
             if(w->sequence<order)order=w->sequence;
-            if(w->release_after)r->urgent=1;
         }
     return order;
 }
 
 /* Stripe plus table mutex publish list/scheduling fields. Busy request bodies
  * belong to the foreground RPC until its release-store clears busy. */
+static void open_wait_schedule(struct efs_open_ref *r,struct efs_open_wait *w,int on);
+
+/* A flock release newly owed on this row earns the retry worker's next visit, once: a release that keeps failing then
+ * waits its fair turn, it never keeps the row first (K21). */
+static void open_release_owed(struct efs_open_ref *r,struct efs_open_wait *w)
+{
+    if(w->release_after)return;
+    w->release_after=1;
+    pthread_mutex_lock(&g_open_mu);r->urgent=1;pthread_mutex_unlock(&g_open_mu);
+}
+
 static void open_wait_schedule(struct efs_open_ref *r,struct efs_open_wait *w,int on)
 {
     pthread_mutex_lock(&g_open_mu);
@@ -276,7 +285,7 @@ static int open_wait_barrier(struct efs_open_ref *r,uint64_t owner,uint32_t op,
         if(!all && (q->owner!=owner || ((q->op^op)&EFS_FLOCK_FCNTL) ||
                     q->start>=end || start>=q->end)) {pp=&w->next;continue;}
         if(all && r->close_pending && !(q->op&EFS_FLOCK_FCNTL)) {
-            w->release_after=1;open_wait_schedule(r,w,1);
+            open_release_owed(r,w);open_wait_schedule(r,w,1);
         }
         if(__atomic_load_n(&w->busy,__ATOMIC_ACQUIRE)) {
             busy=1;pp=&w->next;continue;
@@ -291,10 +300,9 @@ static int open_wait_barrier(struct efs_open_ref *r,uint64_t owner,uint32_t op,
             }
             if(w->pending) {
                 if(q->op&EFS_FLOCK_UN) {
-                    /* STALE, NOT_FOUND and a fence (the session's locks are revoked on the server): nothing is held. */
-                    if(q->result==EFS_ERR_FENCED || q->result==EFS_ERR_UNREGISTERED)
-                        efs_fuse_log_err("release-flock-dropped",q->result,r->ino,0,0,NULL);
-                    else if(q->result!=EFS_OK && q->result!=EFS_ERR_STALE &&
+                    /* STALE and NOT_FOUND: nothing is held. A fence or an unregistered session is not proof: the server
+                     * keeps locks by session epoch, so the refusal stays this ledger's answer. */
+                    if(q->result!=EFS_OK && q->result!=EFS_ERR_STALE &&
                        q->result!=EFS_ERR_NOT_FOUND)return q->result;
                     w->held=0;
                 } else if(!(q->op&EFS_FLOCK_FCNTL) && q->result==EFS_OK)w->held=1;
@@ -328,7 +336,7 @@ int efs_open_flock_release_locked(efs_ino_t ino,uint64_t owner)
     if(!r)return EFS_OK;
     for(struct efs_open_wait *w=r->waits;w;w=w->next)
         if(!(w->request.op&EFS_FLOCK_FCNTL) && w->request.owner==owner) {
-            w->release_after=1;open_wait_schedule(r,w,1);
+            open_release_owed(r,w);open_wait_schedule(r,w,1);
         }
     return open_wait_barrier(r,owner,0,0,UINT64_MAX,0);
 }
@@ -346,7 +354,7 @@ static int open_flock_release_drain(struct efs_open_ref *r,uint64_t owner)
         int rc=open_wait_barrier(r,w->request.owner,0,0,UINT64_MAX,0);
         /* BUSY is not now: the acquire waits (efs_fuse_flock_ino). A release the server refuses for good is the
          * owner's and the worker's business: the server's own answer decides this acquire, it never blocks it. */
-        if(rc==EFS_ERR_BUSY)return rc;
+        if(rc==EFS_ERR_BUSY){efs_client_busy_retry_note();return rc;}
         w=nx;
     }
     return EFS_OK;
@@ -613,6 +621,7 @@ static int efs_open_drain_pending(void)
         /* Give every retained identity a turn even when an older CLOSE has
          * an unresolved or negative verdict. Never discard that old owner. */
         selected->retry_turn = ++counter;
+        selected->urgent = 0;
     }
     pthread_mutex_unlock(&g_open_mu);
     if (!ino) return EFS_OK;
