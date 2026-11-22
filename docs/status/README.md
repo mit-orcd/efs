@@ -18,7 +18,7 @@ living documents stay here, including the dated
 
 ## Current
 
-[Concurrent-create provenance repair](../../docs/evidence/concurrent-create-provenance-20261122.md): reviewed suite hash and negative controls preserve fail-closed validation; native regression PASS, no product or live-soak fix claim.
+[Concurrent-create provenance repair](../evidence/concurrent-create-provenance-20261122.md): reviewed suite hash and negative controls preserve fail-closed validation; native regression PASS, no product or live-soak fix claim.
 
 [Listing timeout attribution](../../results/readdir-listing-phase-20261122.md): native diagnostic controls PASS; repeated EFS timeout cause OPEN, live attribution NOTRUN. No product fix or deployment.
 

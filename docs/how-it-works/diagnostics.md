@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 120 diagnostic keys in 290 (key, function) rows, 30 error codes; 395 `fprintf(stderr` calls carry no key and are not listed.
+Found: 120 diagnostic keys in 291 (key, function) rows, 30 error codes; 397 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -87,6 +87,7 @@ Found: 120 diagnostic keys in 290 (key, function) rows, 30 error codes; 395 `fpr
 | `gc-health` | `src/server/cluster.c` | `heartbeat_thread` | `server/cluster` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_hold_file` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_mark` | `server/raft_host` |
+| `host-fault` | `src/server/raft_host.c` | `host_unlink_impl` | `server/raft_host` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_note_slow_ok` | `client/inode_rpc` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_resolve_identified` | `client/inode_rpc` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_send_recv_dual_once` | `client/inode_rpc` |

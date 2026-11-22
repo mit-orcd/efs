@@ -277,13 +277,13 @@ Historical October 22 legend (retained):
 | K151 | The packer runs about 50 s behind on files it may already pack | server, packing throughput under a small-file create load (D4) | OPEN | no | [K151](k/K151.md) |
 | K152 | fsync returns EIO when two forwarded batches of one REPORT are answered STALE after applying | client, metadata / REPORT retry loop under lost replies (K122 family) | FIXED | no | [K152](k/K152.md) |
 | K153 | A write under capacity pressure polls with 100 ms sleeps for up to 30 s | client, write admission under pressure (rule: no sleep-poll loops) | OPEN | no | [K153](k/K153.md) |
-| K154 | A remove retried after a split to another group can delete a re-created name | server, metadata / op-id receipts across groups after a directory split | OPEN | yes | [K154](k/K154.md) |
+| K154 | A remove retried after a split to another group can delete a re-created name | server, metadata / op-id receipts across groups after a directory split | FIXED | no | [K154](k/K154.md) |
 | K155 | No server-side way to find the session that holds an append reservation | operations, mgmt / the operator fence of a dead appender (K129) | OPEN | yes | [K155](k/K155.md) |
 | K156 | A LOOKUP of an existing directory can return EIO with no cause logged | server, metadata / LOOKUP during a directory split under load | OPEN | yes | [K156](k/K156.md) |
 | K157 | Client stop returns while the old efs-fuse still holds the mount lock | operations, client stop and restart (E2) | OPEN | yes | [K157](k/K157.md) |
 | K158 | link() of a symlink followed the target, once | client or metadata, POSIX link semantics for symlinks | OPEN | no | [K158](k/K158.md) |
 
-Current counts: 73 FIXED / 21 VERIFIED / 42 VERIFY / 4 CLOSED / 5 DECIDED / 13 OPEN (158 rows).
+Current counts: 74 FIXED / 21 VERIFIED / 42 VERIFY / 4 CLOSED / 5 DECIDED / 12 OPEN (158 rows).
 <!-- K-REGISTER:END -->
 
 
