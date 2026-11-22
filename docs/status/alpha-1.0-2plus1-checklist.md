@@ -279,8 +279,9 @@ Historical October 22 legend (retained):
 | K153 | A write under capacity pressure polls with 100 ms sleeps for up to 30 s | client, write admission under pressure (rule: no sleep-poll loops) | OPEN | no | [K153](k/K153.md) |
 | K154 | A remove retried after a split to another group can delete a re-created name | server, metadata / op-id receipts across groups after a directory split | OPEN | yes | [K154](k/K154.md) |
 | K155 | No server-side way to find the session that holds an append reservation | operations, mgmt / the operator fence of a dead appender (K129) | OPEN | yes | [K155](k/K155.md) |
+| K156 | A LOOKUP of an existing directory can return EIO with no cause logged | server, metadata / LOOKUP during a directory split under load | OPEN | yes | [K156](k/K156.md) |
 
-Current counts: 72 FIXED / 21 VERIFIED / 42 VERIFY / 4 CLOSED / 5 DECIDED / 11 OPEN (155 rows).
+Current counts: 72 FIXED / 21 VERIFIED / 42 VERIFY / 4 CLOSED / 5 DECIDED / 12 OPEN (156 rows).
 <!-- K-REGISTER:END -->
 
 
