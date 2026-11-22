@@ -177,6 +177,7 @@ class GraphChecks(unittest.TestCase):
     # behaviour test does not pass by string identity alone.
     PARAPHRASES = {
         "concurrent_creates_same_dir timeout": "eight threads creating one-byte files in one directory exceed fifteen seconds",
+        "names_crazy_dirs timeout": "which filename directory operation exceeded the case deadline",
         "PUT attribution lifecycle rejects provenance": "why does the PUT diagnostic round reject its running ELF identity",
         "PUT phase snapshot is incomplete": "why did bounded PUT timing lose a producer row",
         "ticket STATUS repeats ReadIndex for the same group": "does a PUT ticket status need two same-group quorum reads",

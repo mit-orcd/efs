@@ -20,7 +20,8 @@ def metadata():
 
 
 class Summary:
-    def __init__(self):
+    def __init__(self, case=CASE, phases=PHASES, max_records=MAX_RECORDS):
+        self.case, self.phases, self.max_records = case, phases, max_records
         self.records = []
         self.invalid = self.overflow = self.ignored_other_case = 0
 
@@ -42,12 +43,12 @@ class Summary:
                 raise ValueError('range')
             if event != 'spawned' and row['pid'] != row['worker']:
                 raise ValueError('worker identity')
-            if fields['test'] != CASE:
+            if fields['test'] != self.case:
                 self.ignored_other_case += 1
                 return
-            if event not in ('spawned',) + PHASES:
+            if event not in ('spawned',) + self.phases:
                 raise ValueError('phase')
-            if len(self.records) < MAX_RECORDS:
+            if len(self.records) < self.max_records:
                 self.records.append(row)
             else:
                 self.overflow += 1
@@ -62,11 +63,11 @@ class Summary:
         rows = [r for r in self.records if r['event'] != 'spawned']
         joined = joined and all(r['worker'] == worker for r in rows)
         intervals = []
-        ordered_rows = sorted(rows, key=lambda r: PHASES.index(r['event']))
+        ordered_rows = sorted(rows, key=lambda r: self.phases.index(r['event']))
         ordered = (len({r['event'] for r in rows}) == len(rows) and
                    all(a['mono_ns'] <= b['mono_ns'] for a, b in zip(ordered_rows, ordered_rows[1:])))
         if joined and ordered:
-            for before, after in zip(PHASES, PHASES[1:]):
+            for before, after in zip(self.phases, self.phases[1:]):
                 a = [r for r in rows if r['event'] == before]
                 b = [r for r in rows if r['event'] == after]
                 # Missing/duplicate endpoints or reversed clocks are unknown.
@@ -98,12 +99,14 @@ class Summary:
 
 class Collector:
     """Owns only a private temp-dir socket and a receive thread, never a process."""
+    summary_factory = Summary
+    mode = 'deep-phase-only'
     def __enter__(self):
         if any(value for key, value in os.environ.items() if key == 'PYTHONPATH'
                or key == 'EFS_POSIX_PHASE_SOCKET'
                or (key.startswith('EFS_') and ('_PROF' in key or '_OBS' in key))):
             raise ValueError('phase-only mode requires no inherited observer/profiler')
-        self.summary = Summary()
+        self.summary = self.summary_factory()
         self.received = 0
         self.error = None
         self.anchor = dict(wall_ns=time.time_ns(), mono_ns=time.monotonic_ns())
@@ -126,7 +129,7 @@ class Collector:
 
     def receive(self):
         # A bounded final drain handles queued datagrams after suite exit.
-        drain = MAX_RECORDS
+        drain = self.summary.max_records
         while self.received < MAX_DATAGRAMS:
             if self.stop.is_set():
                 drain -= 1
@@ -146,7 +149,7 @@ class Collector:
 
     def __exit__(self, *args):
         self.stop.set()
-        self.thread.join()  # recv is bounded by 50 ms, final drain by 32 records
+        self.thread.join()  # recv is bounded by 50 ms, final drain by max_records
         self.socket.close()
         self.temp.cleanup()
 
@@ -154,5 +157,5 @@ class Collector:
         return dict(self.summary.result(), anchor=self.anchor,
                     received_datagrams=self.received,
                     receive_limit_reached=self.received == MAX_DATAGRAMS,
-                    collector_error=self.error, mode='deep-phase-only',
+                    collector_error=self.error, mode=self.mode,
                     acceptance='attribution-only')

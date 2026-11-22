@@ -835,3 +835,4 @@ python3 tests/test_k138_split_admission.py	15	2	node9900 idle: 3.9 s for eight F
 python3 tests/test_pressure_notifications.py	30	1	fast suite, 30 s ceiling	test	client/bufpool	Capacity and reclaim notifications cannot be missed; deadline, contention and cancellation
 python3 tests/test_readdir_phase_observer.py	30	1	fast suite, 30 s ceiling	test	harness	thread-scoped readdir phase observer native control
 python3 tests/test_concurrent_create_observer.py	30	1	new native observer test; includes unchanged 15s timeout gate	test-long	harness	Concurrent-create diagnostic preserves actual case and watchdog, error propagation and nonblocking bounded observations
+python3 tests/test_soak_names_phase_only.py	30	1	local native controls and 15 s injected worker timeout; Linux budget validation owed	test	harness	Bounded filename operation phases and original deadline

@@ -2038,16 +2038,22 @@ def names_unicode_nfc_nfd_coexist(d):
 def names_crazy_dirs(d):
     # Crazy names as DIRECTORIES: mkdir, a file inside, readdir, then remove.
     _deep_phase("create-read-list", test_name="names_crazy_dirs")
-    for n in CRAZY_NAMES:
+    for index, n in enumerate(CRAZY_NAMES):
         sub = os.path.join(d, n)
+        _deep_phase("mkdir-%02d" % index, test_name="names_crazy_dirs")
         os.mkdir(sub)
+        _deep_phase("write-close-%02d" % index, test_name="names_crazy_dirs")
         wr(os.path.join(sub, "inner"), b"y")
+        _deep_phase("read-close-%02d" % index, test_name="names_crazy_dirs")
         eq(rd(os.path.join(sub, "inner")), b"y", "file inside crazy dir %r" % n)
+        _deep_phase("list-%02d" % index, test_name="names_crazy_dirs")
         eq(os.listdir(sub), ["inner"], "readdir crazy dir %r" % n)
     _deep_phase("remove", test_name="names_crazy_dirs")
-    for n in CRAZY_NAMES:
+    for index, n in enumerate(CRAZY_NAMES):
         sub = os.path.join(d, n)
+        _deep_phase("unlink-%02d" % index, test_name="names_crazy_dirs")
         os.unlink(os.path.join(sub, "inner"))
+        _deep_phase("rmdir-retry-%02d" % index, test_name="names_crazy_dirs")
         rmdir_rideout_sillyrename(sub)
     _deep_phase("absence-check", test_name="names_crazy_dirs")
     eq(os.listdir(d), [], "crazy dirs removed: leftover %r" % os.listdir(d))
@@ -3941,10 +3947,10 @@ def write_beyond_eof_then_seek_end(d):
 # Runner
 # ==========================================================================
 def invoke(fn, tdir):
-    deep_case = fn.__name__ == "dir_deep_nesting"
-    if deep_case: _deep_phase("setup")
+    deep_case = fn.__name__ in ("dir_deep_nesting", "names_crazy_dirs")
+    if deep_case: _deep_phase("setup", test_name=fn.__name__)
     os.makedirs(tdir, exist_ok=True)
-    if deep_case: _deep_phase("setup-complete")
+    if deep_case: _deep_phase("setup-complete", test_name=fn.__name__)
     try:
         fn(tdir)
     except Fail as e:
@@ -4436,7 +4442,8 @@ def _posix_hold(name):
 
 
 def _worker_main(name, tdir, result_path):
-    if name == "dir_deep_nesting": _deep_phase("worker-entry")
+    if name in ("dir_deep_nesting", "names_crazy_dirs"):
+        _deep_phase("worker-entry", test_name=name)
     _posix_hold(name)
     try:
         fns = dict(TESTS)
@@ -5332,7 +5339,8 @@ def main(argv=None):
             [sys.executable, script, "--worker", name, tdir, result],
             start_new_session=True, env=child_env)
         live.append(proc)
-        if name == "dir_deep_nesting": _deep_phase("spawned", proc.pid)
+        if name in ("dir_deep_nesting", "names_crazy_dirs"):
+            _deep_phase("spawned", proc.pid, test_name=name)
         pidfile = os.environ.get("EFS_POSIX_SPAWN_PID")
         if pidfile:
             with open(pidfile, "a") as f:
