@@ -26,10 +26,11 @@ static inline int efs_buf_cgroup_path(const char *p)
 static inline int efs_buf_cgroup_member(const char *membership, char *path, size_t cap)
 {
     FILE *f=fopen(membership,"r");
-    if (!f) return 0;
+    if (!f) return -1;
     char line[PATH_MAX]; int found=0;
     while (fgets(line,sizeof(line),f)) {
         if (strncmp(line,"0::",3)) continue;
+        found=-1;
         /* A truncated record is not a shorter cgroup name. */
         if (!strchr(line,'\n') && !feof(f)) break;
         line[strcspn(line,"\r\n")]=0;
@@ -39,6 +40,7 @@ static inline int efs_buf_cgroup_member(const char *membership, char *path, size
         }
         break;
     }
+    if (ferror(f)) found=-1;
     fclose(f); return found;
 }
 static inline uint64_t efs_buf_cgroup_walk(const char *root, const char *relative)
@@ -79,8 +81,9 @@ static inline uint64_t efs_buf_cgroup_walk(const char *root, const char *relativ
 static inline uint64_t efs_buf_cgroup_limit_at(const char *membership,const char *root)
 {
     char path[PATH_MAX];
-    return efs_buf_cgroup_member(membership,path,sizeof(path)) ?
-        efs_buf_cgroup_walk(root,path) : UINT64_MAX;
+    int member=efs_buf_cgroup_member(membership,path,sizeof(path));
+    return member>0 ? efs_buf_cgroup_walk(root,path) :
+        (member<0 ? 0 : UINT64_MAX);
 }
 /* mountinfo escapes whitespace and backslash with octal codes. */
 static inline int efs_buf_mount_unescape(char *s)
@@ -101,7 +104,8 @@ static inline int efs_buf_mount_unescape(char *s)
 static inline uint64_t efs_buf_cgroup_limit(const char *membership,const char *mountinfo)
 {
     char member[PATH_MAX];
-    if (!efs_buf_cgroup_member(membership,member,sizeof(member))) return UINT64_MAX;
+    int state=efs_buf_cgroup_member(membership,member,sizeof(member));
+    if (state<=0) return state<0 ? 0 : UINT64_MAX;
     FILE *f=fopen(mountinfo,"r");
     if (!f) return 0; /* v2 detected, but cannot inspect its visible mounts */
     char line[4*PATH_MAX]; uint64_t limit=UINT64_MAX; int found=0;
@@ -146,9 +150,8 @@ static inline void efs_buf_fit_memory(uint64_t memory, uint64_t quantum,
     uint64_t hw=*hard/quantum,dw=*drain/quantum,rw=*read/quantum;
     uint64_t weights=hw+dw+rw;
     if(!weights){*hard=*drain=*read=0;return;}
-    uint64_t d=units*dw/weights,r=units*rw/weights;
-    if(!d)d=1;
-    if(!r)r=1;
+    /* Reserve progress for all three roles before dividing the remainder. */
+    uint64_t d=1+(units-3)*dw/weights,r=1+(units-3)*rw/weights;
     *hard=(units-d-r)*quantum;*drain=d*quantum;*read=r*quantum;
 }
 #endif

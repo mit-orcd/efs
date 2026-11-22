@@ -71,6 +71,8 @@ static void buf_init(void)
 #ifdef __linux__
     uint64_t memory=efs_buf_cgroup_limit("/proc/self/cgroup","/proc/self/mountinfo");
     efs_buf_fit_memory(memory,EFS_CHUNK_SIZE,&g_hard,&g_drain,&g_read);
+    if (!g_hard || !g_drain || !g_read)
+        fprintf(stderr,"buf-budget: cgroup memory limit unavailable, unsupported or too small; body allocations refused\n");
     efs_setting_u64("EFS_DCACHE_HARD_BYTES",g_hard);
     efs_setting_u64("EFS_DCACHE_DRAIN_BYTES",g_drain);
     efs_setting_u64("EFS_DCACHE_READ_BYTES",g_read);

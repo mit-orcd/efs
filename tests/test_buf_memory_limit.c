@@ -15,7 +15,7 @@ int main(void)
  snprintf(file,sizeof(file),"%s/root/p/c/memory.max",temp);put(file,"67108864\n");assert(efs_buf_cgroup_limit_at(membership,root)==67108864);
  put(file,"invalid\n");assert(efs_buf_cgroup_limit_at(membership,root)==0);
  put(file,"maxjunk\n");assert(efs_buf_cgroup_limit_at(membership,root)==0);
- put(file,"max\n");put(membership,"0::/../../outside\n");assert(efs_buf_cgroup_limit_at(membership,root)==UINT64_MAX);
+ put(file,"max\n");put(membership,"0::/../../outside\n");assert(efs_buf_cgroup_limit_at(membership,root)==0);
  put(membership,"7:memory:/p/c\n");assert(efs_buf_cgroup_limit_at(membership,root)==UINT64_MAX);
  /* A subtree mount must subtract its hierarchy root exactly once. */
  char mounts[PATH_MAX],record[4*PATH_MAX];
@@ -23,6 +23,11 @@ int main(void)
  put(membership,"0::/p/c\n");
  snprintf(record,sizeof(record),"42 1 0:1 /p %s rw - cgroup2 cgroup rw\n",parent);
  put(mounts,record);assert(efs_buf_cgroup_limit(membership,mounts)==262144000);
+ put(file,"67108864\n");
+ assert(efs_buf_cgroup_limit(membership,mounts)==67108864);
+ /* The original root+membership concatenation misses this leaf. */
+ assert(efs_buf_cgroup_limit_at(membership,parent)==262144000);
+ put(file,"max\n");
  /* Prefix /p is not an ancestor of /prefix. */
  put(membership,"0::/prefix/c\n");assert(efs_buf_cgroup_limit(membership,mounts)==0);
  /* Cgroup namespace root: membership and mount root both become /. */
@@ -37,6 +42,13 @@ int main(void)
  char escaped[]="/mount\\040with\\134escape";
  assert(efs_buf_mount_unescape(escaped));assert(!strcmp(escaped,"/mount with\\escape"));
  char invalid[]="/bad\\0";assert(!efs_buf_mount_unescape(invalid));
+ /* Discovery errors are not unlimited; valid v1 remains unchanged. */
+ assert(efs_buf_cgroup_limit("/nonexistent-efs-cgroup-membership",mounts)==0);
+ put(membership,"0::relative-invalid\n");assert(efs_buf_cgroup_limit(membership,mounts)==0);
+ put(membership,"7:memory:/p/c\n");assert(efs_buf_cgroup_limit(membership,mounts)==UINT64_MAX);
+ put(membership,"0::/\n");
+ snprintf(record,sizeof(record),"42 1 0:1 /.. %s rw - cgroup2 cgroup rw\n",parent);
+ put(mounts,record);assert(efs_buf_cgroup_limit(membership,mounts)==0);
  unlink(mounts);
  uint64_t h=256ull<<20,d=64ull<<20,r=64ull<<20;
  efs_buf_fit_memory(250ull<<20,128*1024,&h,&d,&r);assert(h+d+r<=125ull<<20);assert(h && d && r);
@@ -53,6 +65,9 @@ int main(void)
  h=256ull<<20;d=r=64ull<<20;
  efs_buf_fit_memory(5*128*1024,128*1024,&h,&d,&r);assert(!h && !d && !r);
  h=256ull<<20;d=r=64ull<<20;
+ efs_buf_fit_memory(6*128*1024,128*1024,&h,&d,&r);
+ assert(h==128*1024 && d==128*1024 && r==128*1024);
+ h=32ull<<20;d=1ull<<30;r=32ull<<20;
  efs_buf_fit_memory(6*128*1024,128*1024,&h,&d,&r);
  assert(h==128*1024 && d==128*1024 && r==128*1024);
  unlink(file);snprintf(file,sizeof(file),"%s/root/p/memory.max",temp);unlink(file);unlink(membership);rmdir(leaf);rmdir(parent);rmdir(root);rmdir(temp);

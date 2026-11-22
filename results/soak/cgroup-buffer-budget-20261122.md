@@ -113,3 +113,23 @@ The latency guard's original receipt conflated threshold and inspection error.
 A post-cleanup `du -sx -B1` succeeded at 86237184 bytes, well below 6GiB, but
 cannot prove the earlier value. The original cause is unresolved; a fresh
 experiment must retain rc/stdout/stderr before making that distinction.
+
+The independent review chat `01a203ee-676e-7663-98ad-7f709f565a8c`
+reviewed fc563e886 and reproduced two further edge cases. Membership discovery
+errors now produce a conservative zero budget, while successfully inspected
+v1-only membership retains the existing policy. Distribution reserves one
+quantum for each of write/drain/read before sharing the remainder, including
+skewed valid overrides. Native regressions cover both failures. An inherited
+namespace mount whose root is `/..` remains unsupported: containment is not
+relaxed, and zero-budget initialization emits a diagnostic and refuses body
+allocations. It does not claim a startup exit or support for hidden ancestors.
+The independent review files remain at
+`/Users/mike/Documents/Codex/2026-11-22/efs-cgroup-memory-review-20261122/outputs/`.
+Final Linux qualification of these review corrections is pending.
+
+The fresh diagnostic latency/load control completed with no guard failures:
+concurrent creates and mtime each timed out at their original 15s; directory
+work passed in 74.6s against 75s, and name variants in 13.0s against 15s.
+Client exit0 and no owned mounts were recorded. The guard now preserves
+inspection rc/stdout/stderr; the original conflated receipt remains
+unresolved, not retroactively declared a threshold or inspection error.

@@ -9,8 +9,8 @@ int efs_rdma_zc_region_add(void *p,size_t n){(void)p;(void)n;return 0;}
 #include "../src/client/bufpool.c"
 int main(int argc,char **argv)
 {
-    assert(argc==2);
-    unsetenv("EFS_DCACHE_HARD_BYTES");unsetenv("EFS_DCACHE_DRAIN_BYTES");unsetenv("EFS_DCACHE_READ_BYTES");
+    assert(argc==2 || (argc==3 && !strcmp(argv[2],"keep-env")));
+    if(argc==2) { unsetenv("EFS_DCACHE_HARD_BYTES");unsetenv("EFS_DCACHE_DRAIN_BYTES");unsetenv("EFS_DCACHE_READ_BYTES"); }
     uint64_t live,reserved,backing,limit,expected=strtoull(argv[1],NULL,10);
     efs_buf_budget_stats(&live,&reserved,&backing,&limit);
     printf("body_limit=%llu expected_max=%llu\n",(unsigned long long)limit,(unsigned long long)expected);fflush(stdout);
