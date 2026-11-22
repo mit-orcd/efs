@@ -33,6 +33,8 @@ In the six suite-shaped loop runs, `open(t, 'wb')` returned ENOENT right after a
 
 ## Change
 
+Not merged in wave 116: the edit of `tests/posix/posix_suite.py` described here. That file is hash-pinned by the soak observer (`scripts/soak/concurrent_create_observer.py`), so the diagnostic waits for that owner's re-pin; it is on branch commit `f3b74addf`. The loop script and this page are merged.
+
 `link_of_symlink` now reports the inode numbers of `t`, `l` and `h`, the mode of `h` and the three link counts when `h` is not a symlink, so a recurrence shows a wrong link (`h` equals `t`) apart from a wrong lstat. `posix_suite.py --self-test` passes. No product code changed, so no sanitizer run and no mutant apply.
 
 ## Reproduce

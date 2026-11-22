@@ -284,8 +284,9 @@ Historical October 22 legend (retained):
 | K158 | link() of a symlink followed the target, once | client or metadata, POSIX link semantics for symlinks | OPEN | no | [K158](k/K158.md) |
 | K159 | An open that meets a second replacement of the name returns ESTALE | client, namespace / open under repeated rename over the name (residue of K131) | OPEN | no | [K159](k/K159.md) |
 | K160 | TSan data race between host_hosts and attach_replica | server, membership learning against request routing (TSan) | OPEN | no | [K160](k/K160.md) |
+| K161 | A create returns ENOENT right after a successful mkdir of its parent, under load | client or metadata, namespace / read-your-writes after mkdir | OPEN | yes | [K161](k/K161.md) |
 
-Current counts: 75 FIXED / 21 VERIFIED / 43 VERIFY / 4 CLOSED / 5 DECIDED / 12 OPEN (160 rows).
+Current counts: 75 FIXED / 21 VERIFIED / 43 VERIFY / 4 CLOSED / 5 DECIDED / 13 OPEN (161 rows).
 <!-- K-REGISTER:END -->
 
 
