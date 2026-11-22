@@ -124,6 +124,12 @@ Linux checks on a tree exported from the committed head (fstor007; overlay on th
 (`test_k114_read_sites_live.py getchunks query mkdir`, `test_k114_false_cut.py` truncate, append, create, chmod, xattr, utimens, flock)
 all rc 0; `tests/test_data_commit` and `_index` PASS. `tests/sanitizer_check.sh tsan`: VERDICT PASS (70 run, 0 failed, 877 s); `asan`: VERDICT PASS (84 run, 0 failed, 546 s).
 
+Review round (head `57b40f111` minus the page; fstor007, tree exported from the commit): build rc 0; the four edited unit tests, `test_k106_commit_cut.py`
+PASS; `test_k114_read_sites.py view lane_view publication report` PASS (the first run failed: its compiled copy of the three functions lacked
+`rpc_hint_or_voter`, fixed in `57b40f111`); live `K106_EXPECT_VERDICTS=2 ... commit` 3 of 3 rc 0 at 6.03 s each (bound 12 s); `make -k test` rc 0 on the
+fixed tree; `tests/sanitizer_check.sh asan` VERDICT PASS (84 run, 0 failed, 535 s) on the tree before the one-file test fix. tsan was not rerun (the
+round changed one product function and tests; the tsan PASS above is for the previous head). Logs `r2-*.log`, `r3-*.log` in the artifact directory.
+
 Budget rows added to `tests/budgets.tsv`; the unit test is in `make test-report-pressure`, the live gate in `make test-long`.
 
 ## Reproduce
