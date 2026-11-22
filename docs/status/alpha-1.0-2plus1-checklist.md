@@ -286,8 +286,9 @@ Historical October 22 legend (retained):
 | K160 | TSan data race between host_hosts and attach_replica | server, membership learning against request routing (TSan) | FIXED | no | [K160](k/K160.md) |
 | K161 | A create returns ENOENT right after a successful mkdir of its parent, under load | client or metadata, namespace / read-your-writes after mkdir | OPEN | yes | [K161](k/K161.md) |
 | K162 | An unlock while the same descriptor's lock request waits later releases the granted lock | client, flock / mutual exclusion across descriptors | FIXED | no | [K162](k/K162.md) |
+| K163 | A session fence right after a member is killed can end incomplete with NOT_PRIMARY | operations, mgmt / session fence with one member down (K54 gate) | OPEN | no | [K163](k/K163.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 44 VERIFY / 4 CLOSED / 5 DECIDED / 9 OPEN (162 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 44 VERIFY / 4 CLOSED / 5 DECIDED / 10 OPEN (163 rows).
 <!-- K-REGISTER:END -->
 
 
