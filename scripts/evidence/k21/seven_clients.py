@@ -12,7 +12,7 @@ Pass: all seven suites exit 0, no query rc other than 0/75, seven clean stops, d
 Proves: the original W119 gates (RDMA with --rdma-dev, TCP otherwise) on a candidate, one host.
 Does not prove: seven physical hosts or a fabric; the W119 evidence of Oct 15 had a different build, so a failure
 here is a finding on the candidate, not a reproduction of that run.
-Usage: seven_clients.py --work EMPTY_DIR [--members 3] [--jobs 8] [--rdma-dev HCA --rdma-ip IP]
+Usage: seven_clients.py --work EMPTY_DIR [--members 3] [--jobs 8] [--quota 16G] [--rdma-dev HCA --rdma-ip IP]
 """
 import re, subprocess, sys, threading, time
 from pathlib import Path
@@ -20,7 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'v1'))
 import common as h  # noqa: E402
 
 a = h.parse(__doc__, lambda p: [p.add_argument('--members', type=int, default=3),
-                                p.add_argument('--jobs', type=int, default=8)])
+                                p.add_argument('--jobs', type=int, default=8),
+                                p.add_argument('--quota', default='16G', help='per-member quota: 7 suites write large files at once')])
 v = h.Verdicts()
 env = h.base_env(a)
 ids = list(range(1, a.members + 1))
@@ -41,7 +42,7 @@ def query_loop(mounts, stop, bad, seen):
 
 
 def body():
-    h.form(c, ids)
+    h.form(c, ids, quota=a.quota)
     mounts = [h.Mount(c, 1 + k % a.members, f'm{k}') for k in range(CLIENTS)]
     suites = [subprocess.Popen([sys.executable, str(h.ROOT / 'tests/posix/posix_suite.py'), str(m.path), '--suite', 'all',
                                 '--jobs', str(a.jobs), '--timeout-s', '30', '--tag', f'k21-{m.path.name}',
