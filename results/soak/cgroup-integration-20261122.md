@@ -268,3 +268,19 @@ from the matching export with the documented lease; the memory control uses
 changed to19d69036b/wave115 and TMPDIR set to the owned root's tmp directory.
 The exact executed control is also retained at
 `/tmp/efs-four-timeouts-20261122/wave115-memory-gates.py`.
+
+The first canonical-catalogue run on19d69036b FAILED before test execution:
+90.768s, TOTAL0 FAIL1, no guard failure or residual mount. Its retained
+`full-19d69036b/build.log` shows private FUSE3.16 headers but the system
+FUSE3.10 library at the symlink-replay-client link, leaving
+`fuse_loop_cfg_create` and companion symbols unresolved. The runner only
+recognized `$EFS_FUSE_PREFIX/lib64/pkgconfig`; this fixture installs in lib.
+The correction selects either private lib64 or lib and passes the matching
+pkg-config, library search and rpath to both build and enumeration. Product
+code is unchanged. An actual shell-entry-point regression with observable
+make/pkg-config tools passes both layouts after the fix; against the pinned
+old runner it fails on lib, showing `FUSE_LIBS=-L/system -lfuse3` and no
+private pkg-config/library environment. The local negative and full corrected
+runner outputs are retained as `fuse-layout-before-failure.log` and
+`fuse-layout-runner-test.log` under the local artifact root. A fresh full
+catalogue is still required, not an unchanged retry.
