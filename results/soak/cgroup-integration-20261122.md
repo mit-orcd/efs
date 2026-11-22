@@ -1,8 +1,9 @@
 # Reviewed cgroup fix integration — 2026-11-22
 
 Status: scoped Linux memory/live regression PASS; full Linux suite FAIL/INCOMPLETE.
-Integration held pending the fresh full catalogue on `b54446d55`, which includes
-the reviewed stack repair, wave 115 and the test-runner corrections below;
+Integration held: the fresh full catalogue on `b54446d55` reached the retained
+6GiB scratch limit. It includes the reviewed stack repair, wave 115 and the
+test-runner corrections below;
 no devel or repair merge, push or active-soak deployment performed.
 Initial combined source: `aa0644dcb936b48e1c3cf0ffd0d73aa5a78fd46e`.
 Parents: devel `f82e40dde0c5bc92ab34395a724366d58525ff12` and reviewed branch
@@ -363,7 +364,8 @@ finally path before workload admission. Combined live controls then PASS:
 exit0 and no remaining mount. Retained raw evidence is
 `mountguard-b54446d55/`, especially `mount-inspection-proof.json` and
 `result.json`; build identity is in `mountsafe-integration-binaries.sha256`.
-The canonical complete catalogue is RUNNING in fresh `full-b54446d55/`.
+The canonical complete catalogue ran in fresh `full-b54446d55/`; its
+subsequent guard stop is recorded below.
 Canonical graph rebuild and13 navigation tests PASS; parser coverage gaps
 remain. No shared merge or deployment has occurred.
 
@@ -386,3 +388,48 @@ Closed receipt SHA256s: `full-dc3d47c6e/result.json`
 `6f57a491b59fcb4e088b94366960f7a8d00b11b52736e404a06c6ed4ea9a66c7`;
 `mountguard-b54446d55/mount-inspection-proof.json`
 `5f6988917ff003a52b53920f0446c0ce37e588dcd09c20d70b60ffaf1590474f`.
+
+
+A later coordinator observation remains outside that closed window: efs1,
+unlink_open seed72790/slot72, epoch1795373929.2049994,
+signature0eb704ae88077881, errno5 at the same initial256KiB fsync on line30.
+Reported guards remain PASS; the ongoing workload total is17 failures while
+the first24h count stays16. The compact observation was added to
+`sparse-fsync-observation-1795369097.json` in the local artifact root. Profile
+names do not establish distinct causes here: none has reached its
+profile-specific operations at the failing statement. The first two fresh
+replays did not reproduce; no third replay or common-cause attribution is
+claimed. The active soak is unchanged.
+
+
+The b54446d55 full catalogue ended INCOMPLETE at684.396s when the collector
+successfully measured6,463,565,824 allocated bytes, above the unchanged6GiB
+limit.38 of817 commands had completed, with0 reported failures and0NOTRUN,
+but there is no full summary: interrupted commands and the remainder are not
+passing evidence. The guard stopped only its owned unit; the final receipt
+reports no remaining mounts. No failed output or store was removed.
+
+A post-stop, mount-free allocation census found case742 (E3 catch-up4)
+3,886,157,824 bytes, case741 (E3 catch-up3)1,486,614,528 and case739
+(K136 utimens lanes)820,580,352. These were concurrent active fixtures, not
+an established leak in a completed test. The E3 source keeps acknowledged
+payloads through all stop/restart rounds and final full verification, then
+removes its fixture only on success. Deleting them mid-test would weaken the
+oracle. The collector is now operating correctly; this failure is a capacity
+limit, not another reason to suppress its result.
+
+Pending qualification-plan choice: run the exact complete catalogue in
+separately bounded batches with an explicit union/coverage manifest and
+unchanged workloads/per-test deadlines, or reserve enough scratch for one
+complete run. A partitioned result must be labelled as such and cannot claim
+the original one-run wall time. No choice has been implemented, no limit has
+been raised, and no shared branch has been merged. The original four timeout
+causes and initial-fsync EIO causes remain OPEN.
+
+Capacity-stop receipt SHA256: `full-b54446d55/result.json`
+`849949ee3259ea6146922c468327f313ae009fb51b3485a32ab14e401124bc68`;
+`full-b54446d55/last-store-inspection.json`
+`baff9517fbd85d22ffeaee62127585530c65ba9b38208bf80d86e95b775b56f6`.
+Checked retirement: unit inactive/MainPID0, no matching EFS/runner processes
+in all-user process metadata and no owned mounts. The active Mac soak and
+other agents' clusters were not touched.
