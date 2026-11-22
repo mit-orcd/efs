@@ -1651,9 +1651,11 @@ living documents stay here, including the dated
 
 ### Current
 
+[Dispatch stack-frame repair](../../results/soak/dispatch-stack-frame-20261122.md): isolated GCC 11.5.0 baseline 8536 >8192 reproduced; extracted SETTLE helper and dispatcher pass unchanged limits, targeted native and graph checks PASS. Full-suite/distributed qualification pending; active soak unchanged.
+
 [Mtime close attribution](../../results/soak/mtime-close-profile-20261122.md): diagnostic80/80 complete;69 sampled slow closes attribute10.261s to REPORT and5.532s to PUT, no measured wb/append-lock wait. Synthetic/profiling limits retained; original timeout OPEN, no active-soak change.
 
-[Cgroup integration](../../results/soak/cgroup-integration-20261122.md): scoped Linux memory/live PASS; full suite FAIL at inherited host_apply_dispatch stack-frame limit (8536 > 8192). Test hygiene and guard race corrected with retained failures. Integration held; no merge or soak deployment.
+[Cgroup integration](../../results/soak/cgroup-integration-20261122.md): scoped Linux memory/live PASS; full suite FAIL at inherited host_apply_dispatch stack-frame limit (8536 > 8192). Test hygiene and guard race corrected with retained failures. Reviewed stack fix integrated in isolated candidate; fresh full qualification pending, no devel merge or soak deployment.
 
 Integration guard reproducer: `scripts/evidence/cgroup-budget/integration-scanfix-full.py`, with `scripts/evidence/cgroup-budget/store_inspection.py`; see the linked integration evidence for retained failures and bounds. Earlier source-bound runs use
 `scripts/evidence/cgroup-budget/integration-history.py`,

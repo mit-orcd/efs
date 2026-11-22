@@ -743,6 +743,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k33_setup.py
 	python3 tests/test_put_ticket_owner.py
 	python3 tests/test_put_ticket_batch.py
+	python3 tests/test_put_ticket_settle_apply.py
 	python3 tests/test_put_drain.py
 	python3 tests/test_k32_entry_count.py
 	python3 tests/test_faults_env_ignored.py

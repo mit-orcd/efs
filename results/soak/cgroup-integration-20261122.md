@@ -1,8 +1,8 @@
 # Reviewed cgroup fix integration — 2026-11-22
 
 Status: scoped Linux memory/live regression PASS; full Linux suite FAIL/INCOMPLETE.
-Integration BLOCKED by the inherited transaction stack-frame gate; no devel or
-repair merge, push or active-soak deployment performed.
+Integration held pending a fresh combined full gate after reviewed stack repair;
+no devel or repair merge, push or active-soak deployment performed.
 Exact combined source: `aa0644dcb936b48e1c3cf0ffd0d73aa5a78fd46e`.
 Parents: devel `f82e40dde0c5bc92ab34395a724366d58525ff12` and reviewed branch
 `ba7502d2b9a3f764a46e76ca1b9476fc4be51244` (product a4a43451b).
@@ -156,3 +156,19 @@ and verified unchanged; none was stashed, discarded or merged over.
 
 Closed cleanup receipt: `integration-closure.json` in the same remote evidence
 root confirms no owned processes/mounts and the write lease withdrawn.
+
+## Reviewed stack repair integrated privately
+
+The separate [dispatch-frame repair](dispatch-stack-frame-20261122.md),
+fix `80afdd65f1a93ceefe56d5c59e4a715082e31a10` and evidence
+`f343daf3303570a5171089731e22fda411bffe74`, was reviewed and merged into this
+isolated candidate. The SETTLE body is unchanged in a noinline helper; no
+frame threshold, wire encoding, mutation ordering or error behavior changes.
+Its targeted Linux measurements and negative controls are recorded on that
+page. Local helper semantics PASS; the real-KV batch check requires a built
+libefs.a and is left to Linux qualification here, not claimed as a local pass.
+The status-index conflict retains both the newer integration evidence and the
+repair entry. Canonical docs/graph are regenerated. Repository connectivity
+check PASS after transient fetch pack-index warnings. A new immutable export
+must pass the complete Linux suite and the combined memory/live controls
+before the shared branches move. Earlier failed and interrupted runs remain.
