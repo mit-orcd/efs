@@ -66,22 +66,27 @@ def check_collector():
     assert not Path(address).parent.exists()
 
 
+# threading.getprofile() exists from Python 3.12; the hook attribute is older.
+def thread_profile():
+    return getattr(threading, 'getprofile', lambda: threading._profile_hook)()
+
+
 def main():
     check_summary()
     check_collector()
     old_env = os.environ.pop('EFS_POSIX_PHASE_SOCKET', None)
-    old_profile = threading.getprofile()
+    old_profile = thread_profile()
     assert old_profile is None, 'run in a fresh Python process'
     try:
         runpy.run_path(str(OBSERVER))
-        assert threading.getprofile() is None, 'normal suite must remain unobserved'
+        assert thread_profile() is None, 'normal suite must remain unobserved'
         with tempfile.TemporaryDirectory(prefix='efs-rd-phase-') as temp:
             address = str(Path(temp) / 'phase.sock')
             os.environ['EFS_POSIX_PHASE_SOCKET'] = address
             sentinel = lambda frame, event, arg: None
             threading.setprofile(sentinel)
             runpy.run_path(str(OBSERVER))
-            assert threading.getprofile() is sentinel, 'preserve existing thread profiler'
+            assert thread_profile() is sentinel, 'preserve existing thread profiler'
             threading.setprofile(None)
             received = []
             stopped = threading.Event()

@@ -32,7 +32,7 @@ strict.add(json.dumps(extra).encode())
 assert strict.invalid == 1 and not strict.rows
 optimized = "import runpy,json; m=runpy.run_path(%r); s=m['Summary'](); r=m['State'](0,'unused').row; r['unexpected_payload']='x'; s.add(json.dumps(r).encode()); s.add(b'{}');\nif s.rows or s.invalid != 2: raise RuntimeError('optimized validation bypass')" % str(SCRIPT)
 subprocess.run([sys.executable, '-O', '-c', optimized], check=True, timeout=5)
-with tempfile.TemporaryDirectory(prefix='cc-observer-', dir='/tmp') as temp:
+with tempfile.TemporaryDirectory(prefix='cc-observer-') as temp:
     root = Path(temp)
     prepared = root/'prepared'
     observer.prepare(SUITE, prepared)
