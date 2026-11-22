@@ -216,7 +216,9 @@ static void foreign_group_receipt(void)
   q.id.seq=1;
   assert(!efs_session_begin_fence(kv,q.id.client_uuid));assert(!efs_session_fence_local(kv,old,q.id.client_uuid,2));
   assert(efs_meta_apply_opid_probe(kv,old,&q.id,&reply)==EFS_ERR_FENCED);
-  assert(!efs_session_ack_fence(kv,q.id.client_uuid,old));assert(!efs_session_finish_fence(kv,q.id.client_uuid));
+  assert(!efs_session_fence_local(kv,current,q.id.client_uuid,2));
+  assert(!efs_session_ack_fence(kv,q.id.client_uuid,old));assert(!efs_session_ack_fence(kv,q.id.client_uuid,current));
+  assert(!efs_session_finish_fence(kv,q.id.client_uuid));
   assert(efs_meta_apply_opid_probe(kv,old,&q.id,&reply)==EFS_ERR_FENCED);
   efs_kv_mem_free(kv);
  }
