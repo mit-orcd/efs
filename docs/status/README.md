@@ -18,7 +18,7 @@ living documents stay here, including the dated
 
 ## Current
 
-[Client cgroup budget candidate](../../results/soak/cgroup-buffer-budget-20261122.md): isolated baseline large-file OOM reproduced; local unit checks PASS, Linux fix qualification NOTRUN. Original four soak timeouts remain OPEN.
+[Client cgroup budget candidate](../../results/soak/cgroup-buffer-budget-20261122.md): isolated baseline large-file OOM reproduced; native and scoped Linux live fix checks PASS; leak qualification incomplete. Original four soak timeouts remain OPEN.
 
 [Normal09 deployed candidate](../../results/soak/qualification09-deployment-20261121.md): exact48300a2bc, Linux build and15regression scriptsPASS; first loaded round216PASS4FAIL3SKIP/223 with bothdeepcasesPASS; remainingtimeoutsOPEN. Prior diagnostic CLOSED/PRUNED4205/4205workloadPASS.
 

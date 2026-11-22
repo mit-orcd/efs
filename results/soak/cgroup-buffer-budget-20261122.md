@@ -1,6 +1,6 @@
 # Client body budget under a cgroup cap — 2026-11-22
 
-Status: candidate, Linux qualification NOTRUN. Separate from the still-OPEN
+Status: scoped Linux regression and live qualification PASS; leak check NOT QUALIFIED. Separate from the still-OPEN
 four distributed-soak timeouts. Baseline source:
 `5a0ecccca0db5ce0e1a6ccd5b2423d554833cb15`.
 
@@ -46,5 +46,47 @@ reserve/failure/concurrency/metadata/read headroom. Linux regression:
 run `tests/test_bufpool_cgroup 131072000`. It must reject the pre-fix384MiB
 ceiling before allocating payload, then pass capped demand allocation/free and
 subsequent write reservation on the candidate. Also run with64MiB and expected
-32MiB to check small-budget slab arithmetic. These Linux gates and the original
-large-file/four-case qualification are still NOTRUN at this commit.
+32MiB to check small-budget slab arithmetic. These Linux gates and the original large-file/four-case qualification passed
+on candidate `b2a6111ee67ea4a9001a7c0ce3738e778a51a2b5`.
+
+
+## Linux qualification
+
+Candidate source archive SHA256:
+`efbc07afd5fa23efd22479ba5df0ebd201a48795aa59125526a1fbd51d006c1c`.
+Build identity `b2a6111ee-isolated`; private libfuse 3.16.2, x86_64 EPYC
+7402P, XFS on fcstor013, TCP loopback, direct fragment I/O. This is a
+single-host control, not distributed or RDMA qualification.
+
+The same ceiling regression rejected the baseline's 402653184-byte budget.
+Candidate 250MiB and 64MiB services passed with combined budgets of
+131072000 and 33554432 bytes respectively. Linux parser and existing allocator
+regressions also passed. These tests establish accounting, not total RSS.
+
+In a fresh private fixture the unchanged 300MiB truncate case passed in 1.9s.
+The four subsequent cases passed with runner wall times 0.4884, 1.2006,
+0.6983 and 0.4373s, in the order concurrent creates, many files, mtime,
+name variants. All 72 background transactions passed. Sampled client memory
+was 161796096 bytes; recorded max/oom events were zero. Client exit was 0,
+resource guards stayed clear, and owned mounts were absent after cleanup.
+Raw admissions, memory samples, results and logs remain in the remote
+`candidate-history/` directory alongside the original `baseline-history/`
+failure. Stores remain retained while the broader investigation is OPEN.
+
+ASan/UBSan passed the existing allocator regression with leak detection
+explicitly disabled. The separate leak-enabled attempt terminated with a
+LeakSanitizer fatal diagnostic; its stderr is retained as
+`budget-lsan-fatal.txt` in the local artifact directory. It is not a leak PASS.
+Full test-all and distributed soak qualification are NOTRUN on this candidate.
+
+Separately, adding 16ms before each real daemon fsync/fdatasync passed all
+four cases without background load. With eight background workers it produced
+the 15s concurrent-create timeout; the resource guard then stopped the run
+(`store bound/inspection`). The directory case was interrupted, and the last
+two were NOTRUN. This synthetic latency model is not proof of the original
+VM failure. Its logs and failed stores remain unchanged under
+`baseline-sync16ms-loaded/`; cleanup recorded no remaining owned mounts.
+
+This evidence-only follow-up also adds the missing Make dependency from
+`src/client/bufpool.o` to its new helper header, preventing stale incremental
+objects. It does not change the tested product implementation.
