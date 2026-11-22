@@ -657,6 +657,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_soak_lock_failure_attribution.py
 	python3 tests/test_soak_names_phase_only.py
 	python3 tests/test_soak_mtime_phase_only.py
+	python3 tests/test_soak_listing_phase_only.py
 	python3 tests/test_soak_names_launch.py
 	python3 tests/test_soak_put_attribution.py
 	python3 tests/test_readdir_phase_observer.py

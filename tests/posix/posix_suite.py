@@ -649,12 +649,18 @@ def dir_mkdir_p_terminal(d):
 def dir_readdir_listing(d):
     names = ["f%d" % i for i in range(50)]
     for n in names:
+        _deep_phase("write-close-%02d" % names.index(n), test_name="dir_readdir_listing")
         wr(os.path.join(d, n), b"x")
+    _deep_phase("listdir", test_name="dir_readdir_listing")
     listed = set(os.listdir(d))
+    _deep_phase("listdir-check", test_name="dir_readdir_listing")
     eq(listed, set(names), "readdir returns all entries")
     # ls terminal command agrees
+    _deep_phase("ls-launch-wait", test_name="dir_readdir_listing")
     r = sh("ls", cwd=d)
+    _deep_phase("ls-check", test_name="dir_readdir_listing")
     eq(set(r.stdout.decode().split()), set(names), "ls listing")
+    _deep_phase("case-complete", test_name="dir_readdir_listing")
 
 
 @test
@@ -3955,7 +3961,7 @@ def write_beyond_eof_then_seek_end(d):
 # Runner
 # ==========================================================================
 def invoke(fn, tdir):
-    deep_case = fn.__name__ in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes")
+    deep_case = fn.__name__ in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes", "dir_readdir_listing")
     if deep_case: _deep_phase("setup", test_name=fn.__name__)
     os.makedirs(tdir, exist_ok=True)
     if deep_case: _deep_phase("setup-complete", test_name=fn.__name__)
@@ -4450,7 +4456,7 @@ def _posix_hold(name):
 
 
 def _worker_main(name, tdir, result_path):
-    if name in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes"):
+    if name in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes", "dir_readdir_listing"):
         _deep_phase("worker-entry", test_name=name)
     _posix_hold(name)
     try:
@@ -5347,7 +5353,7 @@ def main(argv=None):
             [sys.executable, script, "--worker", name, tdir, result],
             start_new_session=True, env=child_env)
         live.append(proc)
-        if name in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes"):
+        if name in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes", "dir_readdir_listing"):
             _deep_phase("spawned", proc.pid, test_name=name)
         pidfile = os.environ.get("EFS_POSIX_SPAWN_PID")
         if pidfile:
