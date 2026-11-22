@@ -1,0 +1,57 @@
+Purpose / gate: repair the reproducible native phase-trace test regression
+found during soak validation. PASS for this test oracle only; no product/EFS
+fix or live soak gate claim. No W/D ledger item changed.
+
+Source: unchanged devel 944a4cf4d0859cc355b48683285a81055d568026 fails
+python3 tests/test_posix_phase_trace.py at the names_crazy_dirs AST checksum.
+Diagnostic 9c5314893c8e68cd4fade554bea6bc1d3e5176c4 added nested calls,
+enumerate ordinals, setup phases and 180 operation phases.
+Test repair: 943090c7d354ba7da1f31fd1218eeefe6c40a49e (tested bytes).
+Original b239dc7d AST checksum constants remain unchanged. Normalization
+removes only phase expression statements and restores the two exact names
+loop forms after rejecting any remaining use of the ordinal. Five negative
+controls reject changed bytes, assertions, iteration order, ordinal use and
+removed unlink. Exact names order now checks 186 events with identity,
+monotonic timestamps, counts and observer cleanup. Only this complete-order
+collector gets a 186 limit; the default 128 retention control is unchanged.
+All existing quiet, missing/full socket, failure and cleanup checks remain.
+
+Environment: native macOS 26.6.2, Darwin arm64, Python 3.15.2; private local
+clone, native buffered filesystem operations, temporary Unix datagram sockets.
+No cluster, EFS binary/build, mount, transport, quota, VM or service involved.
+Fixtures: original deep60, 30 crazy names with one-byte inner files, original
+300-file case. Single runner job; original 15-second names case deadline.
+
+Reproduction from repository root (Python 3 and installed graphify required):
+  python3 tests/test_posix_phase_trace.py
+  python3 tests/test_soak_names_phase_only.py
+  python3 tests/test_soak_names_launch.py
+  sh scripts/rebuild-code-graph.sh
+  python3 tests/test_code_graph.py
+  python3 tests/test_graph_community_labels.py
+Native socket binding requires permission outside the desktop sandbox here.
+The initial repaired sandbox run reached socket bind and failed EPERM; the
+same test with authorized native socket access passed. This was an environment
+restriction, not an EFS or test-oracle failure.
+
+Results: phase oracle PASS including expected injected write/cleanup errors.
+Names native controls: 6 tests PASS; 188 datagrams, zero missing/invalid/
+overflow records; injected stall FAIL at original deadline after 15.180s with
+last phase write-close-00, no synthesized completion, socket and payload cleanup.
+Launch controls: 4 tests PASS (simulated containment, no service launch).
+Canonical graph rebuild PASS: 22514 nodes, 93765 edges, eight known-bug checks.
+Coverage limitations: protocol.h parser error region at line 386, 86 source
+files with no extracted symbols, 2675 unresolved calls. Graph is navigation,
+not runtime proof. Generated graph outputs are not part of this narrow patch;
+integrator must rebuild on its final combined tree.
+Graph tests: 13 PASS in 82.665s; community labels: 4 PASS. Query paraphrase
+coverage reported 4/23 owners within ten nodes (not asserted by that test).
+All scratch fixtures are TemporaryDirectory-managed and removed by controls;
+the injected timeout verifies its native mount directory is empty. Existing
+worker timeout, two-second sender bounds and observer join remain unchanged.
+No raw run artifacts committed. Live EFS/TCP/RDMA/soak and the parent's concurrent
+mtime diagnostic are NOTRUN here and remain separate integration gates.
+
+Parent validation: phase oracle PASS on repair1006b3f57 and develb0e7298a1
+with this patch, including the concurrent mtime diagnostic. Expected injected
+write and cleanup errors were observed; process exit0. No active deployment.
