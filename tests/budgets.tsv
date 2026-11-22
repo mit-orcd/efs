@@ -849,3 +849,5 @@ python3 tests/test_k149_rename_stale_victim.py	90	1	provisional until three solo
 python3 tests/test_k154_foreign_retry.py cross unlink	15	2	node9900 shared: 4 s for a lost reply, a real split and a re-create; 15 s ceiling	test-long	server/raft_host	K154 a retried unlink whose first copy committed in the other group must not remove the re-created name
 python3 tests/test_k154_foreign_retry.py cross rmdir	15	2	node9900 shared: 4 s; 15 s ceiling	test-long	server/raft_host	K154 the same for rmdir
 python3 tests/test_k154_foreign_retry.py cross unlink txn	15	2	node9900 shared: 5 s; 15 s ceiling	test-long	server/raft_host	K154 the same when the first copy was a transaction (receipt folded at COMMIT)
+
+./tests/test_buf_memory_limit	30	1	Startup cgroup budget parsing and scaling	test	client/bufpool	Ancestor limits and bounded allocation budgets

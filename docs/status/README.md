@@ -18,6 +18,8 @@ living documents stay here, including the dated
 
 ## Current
 
+[Cgroup integration](../../results/soak/cgroup-integration-20261122.md): isolated merge with f82e40dde; native allocator, notification and repaired K136 checks PASS; Linux qualification NOTRUN. Active soak unchanged.
+
 [Concurrent-create provenance repair](../evidence/concurrent-create-provenance-20261122.md): reviewed suite hash and negative controls preserve fail-closed validation; native regression PASS, no product or live-soak fix claim.
 
 [Listing timeout attribution](../../results/readdir-listing-phase-20261122.md): native diagnostic controls PASS; repeated EFS timeout cause OPEN, live attribution NOTRUN. No product fix or deployment.
@@ -29,6 +31,14 @@ living documents stay here, including the dated
 [Concurrent-create timeout](../../results/soak/concurrent-create-timeout-20261122.md): native bounded observer PASS; six recorded15s timeouts remain OPEN, live phase attribution NOTRUN. No product fix or deployment.
 
 [K153 local notification candidate](k/K153.md): deterministic/native regression PASS; independent review, Linux build and live acceptance pending. No active run changed.
+[Client cgroup budget candidate](../../results/soak/cgroup-buffer-budget-20261122.md): isolated baseline large-file OOM reproduced; a4a43451b native/live and scoped Memcheck PASS; full Linux suite stopped on inherited K136 harness compile failure. Original four soak timeouts remain OPEN.
+Replay scripts: [history](../../scripts/evidence/cgroup-budget/frozen-history.py),
+[memory gates](../../scripts/evidence/cgroup-budget/memory-gates.py),
+[full suite](../../scripts/evidence/cgroup-budget/full-suite.py),
+[latency control](../../scripts/evidence/cgroup-budget/latency-control.py),
+[mtime attribution](../../scripts/evidence/cgroup-budget/mtime-attribution.py),
+[diagnostic sync shim](../../scripts/evidence/cgroup-budget/sync-delay.c).
+
 
 [Normal09 deployed candidate](../../results/soak/qualification09-deployment-20261121.md): exact48300a2bc, Linux build and15regression scriptsPASS; first loaded round216PASS4FAIL3SKIP/223 with bothdeepcasesPASS; remainingtimeoutsOPEN. Prior diagnostic CLOSED/PRUNED4205/4205workloadPASS.
 
