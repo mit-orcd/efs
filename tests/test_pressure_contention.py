@@ -40,7 +40,7 @@ static void efs_buf_pressure_watch(pthread_mutex_t *m,int w){(void)m;(void)w;}
 static void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);}
 static pthread_mutex_t first=PTHREAD_MUTEX_INITIALIZER, second=PTHREAD_MUTEX_INITIALIZER;
 static uint64_t now, deadline;
-static int chain, credit, available, flushes, selected, waits, depth, result, owned;
+static int hint, kick_rc=1, cand_calls, one_cand, chain, credit, available, flushes, selected, waits, depth, result, owned;
 static uint64_t stats_now_ms(void){return now;}
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
@@ -52,13 +52,13 @@ static pthread_mutex_t *append_mu(efs_ino_t ino){assert(ino==42||ino==43);return
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
 static int efs_buf_reserve_request(uint64_t b,uint64_t m){assert(b&&m&&!credit);if(!available)return EFS_ERR_BUSY;credit=1;return 0;}
 static void efs_buf_unreserve(void){assert(credit);credit=0;}
-static int efs_buf_should_drain(void){return !available;}
-static int fuse_pressure_kick(void){return 1;}
+static int efs_buf_should_drain(void){return !available||hint;}
+static int fuse_pressure_kick(void){return kick_rc;}
 static void efs_buf_budget_stats(uint64_t*a,uint64_t*b,uint64_t*c,uint64_t*d){*a=*b=*c=*d=0;}
 static void efs_buf_metadata_stats(uint64_t*a,uint64_t*b,uint64_t*c){*a=*b=*c=0;}
 static void efs_rdcache_trim(void){}
 static void efs_dcache_trim_metadata(void){}
-static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){selected++;return after<42?42:after<43?43:0;}
+static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){selected++;if(one_cand)return cand_calls++?0:42;return after<42?42:after<43?43:0;}
 static void efs_buf_drain_enter(void){assert(!depth);depth++;}
 static void efs_buf_drain_leave(void){assert(depth==1);depth--;}
 static int pressure_flush_locked(efs_ino_t ino){
@@ -68,7 +68,7 @@ static int pressure_flush_locked(efs_ino_t ino){
  if(!result){available=1;owned=0;}return result;
 }
 ''' + fn('wb_lock_budget_observed')+fn('wb_lock_budget').replace('int wb_lock_budget(', 'int __attribute__((unused)) wb_lock_budget(') + fn('fuse_pressure_flush') + fn('fuse_write_admit_run').replace('fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)', 'fuse_write_admit(size_t size)') + r'''
-static void reset(void){now=1;deadline=40;chain=credit=available=flushes=selected=waits=depth=result=0;owned=1;}
+static void reset(void){now=1;deadline=40;hint=one_cand=cand_calls=0;kick_rc=1;chain=credit=available=flushes=selected=waits=depth=result=0;owned=1;}
 int main(void){
  pthread_mutex_lock(&first);
  reset();int rc=fuse_write_admit(262144);
@@ -80,6 +80,11 @@ int main(void){
  reset();chain=1;assert(!fuse_write_admit(4));
  assert(flushes==2 && credit && !waits && !depth);
  efs_buf_unreserve();chain=0;pthread_mutex_lock(&first);
+ /* Early drain: room exists at entry, a candidate exists at the check, another thread drains it, and
+  * the pass finds none. The skipped reserve must be made, armed, before sleeping (not wait to the deadline). */
+ reset();available=1;hint=1;kick_rc=0;one_cand=1;
+ assert(!fuse_write_admit(4));assert(credit&&!waits&&!depth);
+ efs_buf_unreserve();
  /* A real selected-inode refusal must not be relabelled contention. */
  const int errors[]={EFS_ERR_BUSY,EFS_ERR_IO,EFS_ERR_QUOTA,EFS_ERR_NOMEM};
  const int expected[]={-EAGAIN,-EIO,-ENOSPC,-ENOMEM};

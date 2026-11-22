@@ -31,6 +31,8 @@ code = r'''
 #include <assert.h>
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <time.h>
@@ -138,37 +140,41 @@ static void *fence_and_free(void *b){
  __atomic_store_n(&fenced,1,__ATOMIC_RELEASE);efs_buf_free(b,32u<<20);efs_buf_pressure_progress();return NULL;
 }
 /* Lost-wake race, the store-buffer pattern: after a rendezvous the signaler publishes `flag` with a
- * RELEASE store (a plain MOV on x86-64, as efs_client_session_end's latch is) and signals, while the
- * waiter registers (begin), re-arms (reset), checks `flag`, and otherwise sleeps. Without the
- * signaler's fence the store can wait in the store buffer while the count is read as 0, and the
- * waiter reads flag as 0: a miss, a 50 ms stall, counted. Many rounds; stops at the first misses. */
-#ifndef RACE_ROUNDS
-#define RACE_ROUNDS 4000000
-#endif
-static int flag,arrive,stress_miss,stress_quit,stress_rounds;
+ * RELEASE store (a plain MOV on x86-64, as efs_client_session_end's latch is) and signals, then sets
+ * `done`; the waiter registers (begin), re-arms (reset), checks `flag`, and otherwise sleeps in short
+ * slices. A slow signaler is not a miss: only once `done` shows the signal completed while the waiter was
+ * registered, a waiter that is still not marked changed is a lost wake (the latched flag makes the check
+ * immediate). Rounds: PRESSURE_RACE_ROUNDS (default small for the gate; the mutant script sets millions). */
+static int flag,done,arrive,stress_miss,stress_quit,stress_rounds,race_rounds;
 static void rendezvous(int k){
  __atomic_fetch_add(&arrive,1,__ATOMIC_SEQ_CST);
- while(__atomic_load_n(&arrive,__ATOMIC_SEQ_CST)<2*(k+1)){}
+ for(unsigned spin=0;__atomic_load_n(&arrive,__ATOMIC_SEQ_CST)<2*(k+1);spin++)if(spin>2000)sched_yield();
 }
 static void *stress_waiter(void *unused){
  (void)unused;
- for(int k=0;k<RACE_ROUNDS;k++){
+ for(int k=0;k<race_rounds;k++){
   rendezvous(2*k);
   struct efs_buf_pressure_waiter w;efs_buf_pressure_begin(&w);efs_buf_pressure_reset();
-  if(__atomic_load_n(&flag,__ATOMIC_ACQUIRE)!=k+1&&efs_buf_pressure_wait(ms()+50)!=EFS_OK&&++stress_miss>=3)
-   __atomic_store_n(&stress_quit,1,__ATOMIC_SEQ_CST);
+  if(__atomic_load_n(&flag,__ATOMIC_ACQUIRE)!=k+1){
+   int rc;
+   do rc=efs_buf_pressure_wait(ms()+20);
+   while(rc!=EFS_OK&&__atomic_load_n(&done,__ATOMIC_ACQUIRE)!=k+1);
+   if(rc!=EFS_OK&&efs_buf_pressure_wait(ms()+1)!=EFS_OK&&++stress_miss>=3)
+    __atomic_store_n(&stress_quit,1,__ATOMIC_SEQ_CST);
+  }
   efs_buf_pressure_end(&w);
   rendezvous(2*k+1);
-  if(__atomic_load_n(&stress_quit,__ATOMIC_SEQ_CST)){stress_rounds=k+1;break;}
   stress_rounds=k+1;
+  if(__atomic_load_n(&stress_quit,__ATOMIC_SEQ_CST))break;
  }
  return NULL;
 }
 static void *stress_signaler(void *unused){
  (void)unused;
- for(int k=0;k<RACE_ROUNDS;k++){
+ for(int k=0;k<race_rounds;k++){
   rendezvous(2*k);
   __atomic_store_n(&flag,k+1,__ATOMIC_RELEASE);efs_buf_pressure_progress();
+  __atomic_store_n(&done,k+1,__ATOMIC_RELEASE);
   rendezvous(2*k+1);
   if(__atomic_load_n(&stress_quit,__ATOMIC_SEQ_CST))break;
  }
@@ -234,6 +240,7 @@ int main(void){
  }
  /* (6b) the same, from two threads: no round may end in a stall */
  {
+  const char *rr=getenv("PRESSURE_RACE_ROUNDS");race_rounds=rr?atoi(rr):20000;
   pthread_t a,b;assert(!pthread_create(&a,NULL,stress_waiter,NULL));assert(!pthread_create(&b,NULL,stress_signaler,NULL));
   assert(!pthread_join(a,NULL));assert(!pthread_join(b,NULL));printf("race rounds=%d misses=%d\n",stress_rounds,stress_miss);assert(!stress_miss&&!g_pressure_nwaiters);
  }
