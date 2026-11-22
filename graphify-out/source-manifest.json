@@ -1958,7 +1958,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "e01f30f688f3088517e274619d4f026f7d34e18b516a033bb300d8ae92565535",
+    "Makefile": "c495d3fd2b8d0e75caba5665edcd5d1520b1bcd2699e0aa81695cd1c30b401eb",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -2087,7 +2087,7 @@
     "scripts/check_k_register.py": "bb253cb7def5f61a252c9a86d5da26e111ea62b3c0ecc248a7c5694f1251d080",
     "scripts/check_put_lifecycle.py": "c826d860f3709eebd8718e74fb2ad43621a089063c75df72c364f860d984f933",
     "scripts/client.sh": "155b5db39a1e7e0375c38421748753eb8cce5b2ccadba0484ccea6937b24998a",
-    "scripts/client_processes.py": "1b9932d269de883629fb02e961f5118df58cff5b34144ce3b56e2acd16434c61",
+    "scripts/client_processes.py": "3973e49fb3ac8e24b08057d1b10de2f52d4e657037bf06b505188b877edd5240",
     "scripts/d4_progress.py": "1cca1479bebb6b380dd53267a13f67dba60c7f0fb815df7efdf8d5f14aa7a15b",
     "scripts/dead_symbols.sh": "74a9b1c2d33c320406ce6e02c5a00567875caffbeae786407c8f5a8eda85213d",
     "scripts/decoder_check.py": "d6ef4e09acd7bbf282685a5e4d4cda872ceff2a046619088e9adea8018793dda",
@@ -2906,7 +2906,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "3a9f7f0465925fc9e3cc61b972b831d1256f495ab007d8e31e87ec7361f76224",
+    "tests/budgets.tsv": "406bb6f08b411932f2111eadcd2ebc9ac5956eba100670a6dedf949a843549b2",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -3292,7 +3292,7 @@
     "tests/test_client_leader_forget.py": "76f82f0d1411e19835693bcdf4cbade26c350051d5c90b0e8d3abac6baeb656e",
     "tests/test_client_memory.py": "0876620685b256526959e3c2c301d096dce24ea65c6c4578748b8b8f5c30ea8b",
     "tests/test_client_metadata_authority.py": "9c9e6ad38874730337750481a23f665310d8b66ad8177d6c4e8bb070f19fdf6e",
-    "tests/test_client_processes.py": "c0955534003b1247c4ebd6bf7cec7525309303a488ab023ede6ee62c53026b42",
+    "tests/test_client_processes.py": "073f197b50f6123687fe366e0a0b96c046f8cf3f42a2f9d4ff2d0c51c6f7ca35",
     "tests/test_client_ready.py": "85ada89979d600696b29fd3b67786cfe70543dfbc47e17e7188a10176e123fed",
     "tests/test_client_stop.py": "a724f388efffbdbae670e52b2e700f642da6f67d89d22a271c4cf7591301f4fb",
     "tests/test_close_effects.py": "30edb219ab32b4adfdf6e7693e732c2617f2c82d7fdd7a761a0a58bc2015cbcb",
@@ -3982,5 +3982,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "229d3bc4ffcd3b525edee1fafb9bcbcd178872c6"
+  "source_commit": "620c46c37f0cb21aaaa39c6f842ff569ec81ca70"
 }
