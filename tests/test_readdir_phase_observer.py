@@ -5,14 +5,43 @@ import os
 from pathlib import Path
 import runpy
 import socket
+import sys
 import tempfile
 import threading
 
 ROOT = Path(__file__).resolve().parents[1]
 OBSERVER = ROOT / 'scripts/soak/readdir_steps_sitecustomize.py'
+sys.path.insert(0, str(ROOT / 'scripts/soak'))
+from readdir_phase_summary import Summary
+
+
+def check_summary():
+    def message(op='writer.open', count=10, errors=0, total=100, maximum=20):
+        return ('readdirop op=%s count=%d errors=%d total_ns=%d max_ns=%d' %
+                (op, count, errors, total, maximum)).encode()
+    summary = Summary()
+    summary.add(message(count=20))  # Lost earlier datagram is allowed.
+    summary.add(message(count=20))  # Duplicate cumulative sample is harmless.
+    before = summary.result()['operations']
+    bad = [b'x' * 513, b'\xff', message(op='foreign'), message(count=50),
+           message(errors=11), message(total=91 * 10**9), message(total=1),
+           message(total=300), message(count=10),
+           b'readdirop op=writer.open count=10 errors=0 total_ns=10 total_ns=10']
+    for data in bad:
+        summary.add(data)
+    assert summary.invalid == len(bad)
+    assert summary.result()['operations'] == before
+    # Returned receipts cannot mutate the parser, and floods retain bounded state.
+    before['writer.open']['count'] = 999
+    assert summary.operations['writer.open']['count'] == 20
+    for _ in range(1000):
+        summary.add(b'invalid')
+    assert summary.received == 128 and summary.overflow
+    assert summary.invalid <= 128 and len(summary.operations) == 1
 
 
 def main():
+    check_summary()
     old_env = os.environ.pop('EFS_POSIX_PHASE_SOCKET', None)
     old_profile = threading.getprofile()
     assert old_profile is None, 'run in a fresh Python process'
@@ -60,6 +89,12 @@ def main():
                     stopped.set()
                     collector.join(timeout=1)
                     assert not collector.is_alive()
+            summary = Summary()
+            for line in received:
+                summary.add(line.encode())
+            assert summary.invalid == 0
+            assert all(row['count'] == 40 for row in summary.operations.values())
+            assert len(summary.operations) == 4
             rows = {}
             for line in received:
                 fields = dict(item.split('=', 1) for item in line.split()[1:])

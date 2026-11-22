@@ -44,3 +44,20 @@ summaries; remove the owned case directory after process closure.
 A complete observer rollout still requires a source-matched bounded collector
 and controlled EFS reproduction. This module alone is not a launch procedure
 and does not fix or close the original timeout.
+
+## Bounded summary parser follow-up
+
+On observer repair revision `4c5feacd4`, added
+`scripts/soak/readdir_phase_summary.py`. It retains at most four aggregate rows,
+processes at most 128 datagrams of at most 512 bytes each, rejects foreign
+operations/fields, invalid counters, regressing aggregates and impossible timing
+bounds, and stores no raw messages. Lost earlier samples and duplicate cumulative
+samples are accepted. The 90-second aggregate ceiling is a parser sanity bound,
+not a changed case deadline or permission to extend a run.
+
+`python3 tests/test_readdir_phase_observer.py`: PASS on native macOS, including
+real observer datagrams plus malformed/oversized/non-ASCII/foreign/regressing
+inputs, duplicate/missing samples, receipt-copy isolation, and a 1,000-message
+flood. No EFS execution or live deployment occurred. A manifest/lease-aware
+launcher and controlled EFS run remain NOTRUN; the parser alone does not authorize
+or schedule them.
