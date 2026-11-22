@@ -3,6 +3,7 @@ import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+import sys
 
 spec = importlib.util.spec_from_file_location('inspection', Path(__file__).resolve().parents[1] / 'scripts/evidence/cgroup-budget/store_inspection.py')
 module = importlib.util.module_from_spec(spec)
@@ -57,18 +58,19 @@ class Inspection(unittest.TestCase):
         self.assertEqual(calls[0][-1], '/owned/run/mnt')
         self.assertEqual(r['attempts'][0]['excluded_mounts'], ['/owned/run/mnt'])
 
-    def test_mount_change_requires_rescan(self):
+    def test_mount_change_does_not_invalidate_kernel_bounded_walk(self):
         text = '42 1 0:9 / /owned/run/mnt rw - fuse.efs-fuse efs rw\n'
         rows = iter(['', text, text, text])
         r = module.inspect_store('/owned/run', run=lambda *a, **k: SimpleNamespace(returncode=0, stdout='42\t/owned/run\n', stderr=''), clock=lambda: 0, mount_reader=lambda: next(rows))
-        self.assertTrue(r['ok']); self.assertEqual(len(r['attempts']), 2)
+        self.assertTrue(r['ok']); self.assertEqual(len(r['attempts']), 1)
 
     def test_mount_parse_fail_closed(self):
         for text in ['garbage', '42 1 0:9 / /owned/run rw - fuse.efs-fuse efs rw']:
             with self.assertRaises(ValueError): module.mounted_children('/owned/run', text)
         self.assertEqual(module.mounted_children('/owned/run', '42 1 0:9 / /owned/run-other/mnt rw - fuse.efs-fuse efs rw'), [])
 
-    def test_real_walk_matches_blocks_and_excludes_before_stat(self):
+    @unittest.skipUnless(sys.platform == "linux", "collector requires Linux openat2")
+    def test_real_walk_matches_blocks_and_refuses_mount_before_stat(self):
         import os, tempfile
         from unittest.mock import patch
         with tempfile.TemporaryDirectory(prefix='efs-inspection-') as root:
@@ -77,37 +79,56 @@ class Inspection(unittest.TestCase):
             (base/'link').symlink_to(base/'store')
             (base/'mnt').mkdir(); (base/'mnt'/'payload').write_bytes(b'x'*8192)
             expected = sum(p.lstat().st_blocks*512 for p in [base,base/'store',base/'store'/'data',base/'link'])
-            real_stat = os.stat
-            def guarded_stat(name, *a, **k):
-                if name == 'mnt': raise AssertionError('mount root stat')
-                return real_stat(name, *a, **k)
-            with patch.object(module.os, 'stat', side_effect=guarded_stat):
+            real_open = module.open_local_entry
+            def guarded_open(fd, name):
+                if name == 'mnt': raise OSError(module.errno.EXDEV, 'mount crossing')
+                return real_open(fd, name)
+            with patch.object(module, 'open_local_entry', side_effect=guarded_open):
                 self.assertEqual(module.allocated_bytes(root, [str(base/'mnt')]), expected)
 
+    @unittest.skipUnless(sys.platform == "linux", "collector requires Linux openat2")
     def test_removed_entry_is_recorded_but_other_files_count(self):
         import os, tempfile
         from unittest.mock import patch
         with tempfile.TemporaryDirectory(prefix='efs-inspection-') as root:
             base=Path(root); (base/'stable').write_bytes(b'x'*8192); (base/'gone').write_bytes(b'y'*8192)
-            real_stat=os.stat
-            def disappearing(name,*a,**kw):
+            real_open=module.open_local_entry
+            def disappearing(fd,name):
                 if name=='gone':
                     (base/'gone').unlink()
                     raise FileNotFoundError(2,'gone',name)
-                return real_stat(name,*a,**kw)
+                return real_open(fd,name)
             removals={'count':0,'examples':[]}
-            with patch.object(module.os,'stat',side_effect=disappearing):
+            with patch.object(module,'open_local_entry',side_effect=disappearing):
                 count=module.allocated_bytes(root,[],removals)
             self.assertEqual(count,sum(p.lstat().st_blocks*512 for p in [base,base/'stable']))
             self.assertEqual(removals,{'count':1,'examples':[str(base/'gone')]})
 
+    @unittest.skipUnless(sys.platform == "linux", "collector requires Linux openat2")
     def test_inaccessible_entry_and_missing_root_refuse(self):
         import tempfile
         from unittest.mock import patch
         with tempfile.TemporaryDirectory(prefix='efs-inspection-') as root:
             (Path(root)/'denied').touch()
-            with patch.object(module.os,'stat',side_effect=PermissionError(13,'denied')):
+            with patch.object(module,'open_local_entry',side_effect=PermissionError(13,'denied')):
                 with self.assertRaises(PermissionError): module.allocated_bytes(root,[])
         with self.assertRaises(FileNotFoundError): module.allocated_bytes(root,[])
+
+    @unittest.skipUnless(sys.platform == "linux", "collector requires Linux openat2")
+    def test_real_kernel_mount_crossing_refused(self):
+        import os, errno
+        fd=os.open('/', os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with self.assertRaises(OSError) as caught: module.open_local_entry(fd, 'proc')
+            self.assertEqual(caught.exception.errno, errno.EXDEV)
+        finally: os.close(fd)
+
+    @unittest.skipUnless(sys.platform == "linux", "collector requires Linux openat2")
+    def test_stale_exclusion_does_not_hide_unmounted_data(self):
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix='efs-inspection-') as root:
+            base=Path(root); (base/'mnt').mkdir(); (base/'mnt'/'payload').write_bytes(b'x'*8192)
+            expected=sum(p.lstat().st_blocks*512 for p in [base,base/'mnt',base/'mnt'/'payload'])
+            self.assertEqual(module.allocated_bytes(root,[str(base/'mnt')]),expected)
 
 if __name__ == '__main__': unittest.main()

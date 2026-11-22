@@ -1,9 +1,10 @@
 # Reviewed cgroup fix integration — 2026-11-22
 
 Status: scoped Linux memory/live regression PASS; full Linux suite FAIL/INCOMPLETE.
-Integration held pending a fresh combined full gate after reviewed stack repair;
+Integration held pending the fresh full catalogue on `dc3d47c6e`, which includes
+the reviewed stack repair, wave 115 and the test-runner corrections below;
 no devel or repair merge, push or active-soak deployment performed.
-Exact combined source: `aa0644dcb936b48e1c3cf0ffd0d73aa5a78fd46e`.
+Initial combined source: `aa0644dcb936b48e1c3cf0ffd0d73aa5a78fd46e`.
 Parents: devel `f82e40dde0c5bc92ab34395a724366d58525ff12` and reviewed branch
 `ba7502d2b9a3f764a46e76ca1b9476fc4be51244` (product a4a43451b).
 The [original qualification](cgroup-buffer-budget-20261122.md) remains scoped:
@@ -298,7 +299,10 @@ v2 output is required. Neither result establishes the original soak cause.
 The cb1760465 run passed the previously failing private-FUSE link, then was
 interrupted by inspection after146.833s. Three whole-walk retries each met a
 different entry removed by concurrent reclaim; the retained receipt names
-these ENOENT paths. This is INCOMPLETE, not a product-test failure or a quota
+the ENOENT leaves. That worker formatted relative directory-FD leaf names
+against the root, so its displayed paths do not establish the exact nested
+ancestry. The corrected worker records the full lexical path. This is
+INCOMPLETE, not a product-test failure or a quota
 breach. No mount remained. All partial output stays in `full-cb1760465/` and
 its source/TMPDIR; it will not be rerun in place.
 
@@ -323,3 +327,27 @@ remain OPEN. The complete records are `baseline-initial-fsync-repro-v2/` in
 the remote evidence root; reproduction uses the committed `initial-fsync.py`
 with that label and the retained original-source binaries. No active-soak
 service or store was inspected or changed.
+
+
+The dc3d47c6e catalogue was interrupted at313.390s by mount-inventory churn,
+not a size breach: three successful walks counted1,520,242,688,
+1,533,296,640 and1,550,016,512 bytes, but private tests mounted or unmounted
+between every before/after inventory. Seven commands had completed without
+reported failures before the guard stopped the unit; no full summary exists
+and no mount remained. The original receipt and partial logs remain in
+`full-dc3d47c6e/`. This is INCOMPLETE; the catalogue is not qualified.
+
+The collector now uses Linux openat2 RESOLVE_NO_XDEV|RESOLVE_BENEATH with
+O_PATH|O_NOFOLLOW to pin each entry before fstat. It never traverses a child
+mount, including a same-device bind mount, even when the mount list changes.
+Directories are read relative to their pinned local inode; stale exclusion
+names cannot hide newly unmounted backing data. Mount inventories are retained
+as diagnostic context rather than requiring the entire namespace to be quiet.
+Unsupported kernels, permission/I/O errors and missing roots still refuse;
+the4s deadline, three retry ceiling and6GiB limit are unchanged. The sample
+remains non-atomic, as before. This is Linux-only evidence tooling, not a
+product I/O change. Fourteen controls PASS on fcstor013 kernel
+5.14.0-687.39.1.el9_8.x86_64, including a real kernel crossing refusal at/proc,
+stale-exclusion accounting and removed-entry/permission tests. On Mac, nine
+portable controls pass and five Linux controls are explicitly skipped. Live
+paused-FUSE proof and a fresh full catalogue remain required.

@@ -1,4 +1,7 @@
 """Bounded allocated-block inspection, never traversing child mounts."""
+import ctypes
+import errno
+import platform
 import json
 import os
 import stat
@@ -24,22 +27,45 @@ def mounted_children(path, text):
     return sorted(set(result))
 
 
-def allocated_bytes(root, excluded, removals=None):
-    """Count local allocated blocks without issuing getattr on child mounts.
+class OpenHow(ctypes.Structure):
+    _fields_ = [('flags', ctypes.c_uint64), ('mode', ctypes.c_uint64),
+                ('resolve', ctypes.c_uint64)]
 
-    Open directories relative to their parent FD without following symlinks.
-    Hard links count once, matching du's physical allocated-block accounting.
-    Readdir entries removed before stat/open are recorded as absent. Other
-    errors refuse; this is a live allocation sample, not an atomic snapshot.
+
+_libc = ctypes.CDLL(None, use_errno=True)
+
+
+def open_local_entry(parent, name):
+    """Pin an entry without crossing a mount or following a final symlink.
+
+    This evidence collector requires Linux openat2. Unsupported kernels fail
+    closed; there is no stat-first fallback into a possibly stalled FUSE mount.
+    """
+    if sys.platform != 'linux' or platform.machine() not in ('x86_64', 'aarch64'):
+        raise OSError(errno.ENOSYS, 'openat2 collector requires Linux x86_64/aarch64')
+    how = OpenHow(os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, 0, 0x01 | 0x08)
+    # RESOLVE_NO_XDEV | RESOLVE_BENEATH; these architectures use syscall 437.
+    fd = _libc.syscall(437, parent, os.fsencode(name), ctypes.byref(how), ctypes.sizeof(how))
+    if fd < 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), name)
+    return fd
+
+
+def allocated_bytes(root, excluded=(), removals=None):
+    """Count local blocks through pinned descriptors, independent of mount churn.
+
+    The historical excluded list is not an authority: an unmounted directory
+    must be counted. openat2 refuses every current child mount, including bind
+    mounts on the same device, before getattr/open can enter that filesystem.
     """
     if removals is None: removals = {"count": 0, "examples": []}
     def removed(path):
         removals["count"] += 1
         if len(removals["examples"]) < 32: removals["examples"].append(path)
     seen = set()
-    excluded = set(excluded)
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    def visit(fd, path, device):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    def visit(fd, path):
         row = os.fstat(fd)
         key = (row.st_dev, row.st_ino)
         if key in seen: return 0
@@ -48,24 +74,27 @@ def allocated_bytes(root, excluded, removals=None):
         with os.scandir(fd) as entries:
             for entry in entries:
                 name = path + '/' + entry.name
-                if name in excluded: continue  # before any stat/open of mount root
-                try: row = os.stat(entry.name, dir_fd=fd, follow_symlinks=False)
+                try: pinned = open_local_entry(fd, entry.name)
                 except FileNotFoundError:
                     removed(name); continue
-                if row.st_dev != device: continue
-                if stat.S_ISDIR(row.st_mode):
-                    try: child = os.open(entry.name, flags, dir_fd=fd)
-                    except FileNotFoundError:
-                        removed(name); continue
-                    try: total += visit(child, name, device)
-                    finally: os.close(child)
-                else:
-                    key = (row.st_dev, row.st_ino)
-                    if key not in seen:
-                        seen.add(key); total += row.st_blocks * 512
+                except OSError as error:
+                    if error.errno == errno.EXDEV: continue  # kernel refused a mount crossing
+                    raise
+                try:
+                    row = os.fstat(pinned)
+                    if stat.S_ISDIR(row.st_mode):
+                        # '.' resolves from the pinned local inode, not its path.
+                        child = os.open('.', flags, dir_fd=pinned)
+                        try: total += visit(child, name)
+                        finally: os.close(child)
+                    else:
+                        key = (row.st_dev, row.st_ino)
+                        if key not in seen:
+                            seen.add(key); total += row.st_blocks * 512
+                finally: os.close(pinned)
         return total
     fd = os.open(root, flags)
-    try: return visit(fd, str(root).rstrip('/'), os.fstat(fd).st_dev)
+    try: return visit(fd, str(root).rstrip('/'))
     finally: os.close(fd)
 
 
@@ -78,8 +107,8 @@ def inspect_store(path, run=subprocess.run, clock=time.monotonic,
         if remaining <= 0:
             raise TimeoutError('store inspection deadline')
         mounts = mounted_children(path, mount_reader())
-        # GNU du/fts can stat even excluded mount roots. The worker filters
-        # names first and counts only physical backing storage.
+        # The worker's kernel-enforced no-crossing rule handles mount changes.
+        # The inventory is retained for diagnosis, not as a race-prone allowlist.
         remaining = deadline - clock()
         if remaining <= 0:
             raise TimeoutError('store inspection deadline')
@@ -88,9 +117,6 @@ def inspect_store(path, run=subprocess.run, clock=time.monotonic,
                 text=True, timeout=remaining, env={'LC_ALL': 'C', 'PATH': '/usr/bin:/bin'})
         attempts.append({'rc': p.returncode, 'stdout': p.stdout, 'stderr': p.stderr,
                          'excluded_mounts': mounts})
-        if mounted_children(path, mount_reader()) != mounts:
-            # Concurrent mounting cannot produce an accepted partial inventory.
-            continue
         if p.returncode == 0:
             fields = p.stdout.rstrip('\n').split('\t')
             if len(fields) != 2 or fields[1] != str(path) or not fields[0].isdigit():
