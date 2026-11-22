@@ -10,12 +10,12 @@
       "graphify_version": "0.9.97",
       "input_tokens": 0,
       "omitted_unresolved_edges": {
-        "calls": 2777
+        "calls": 2776
       },
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "c1d21d06de17d381d5a963f86d74b3716c72079c"
+      "source_commit": "cff8e2759bf2092c7984a3ef06955af33f9e7756"
     }
   },
   "links": [
@@ -324233,7 +324233,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k129_mutants",
       "source_file": "scripts/evidence/k129/mutants.py",
-      "source_location": "L55",
+      "source_location": "L67",
       "target": "efs:import-boundary:re",
       "weight": 1.0
     },
@@ -324268,7 +324268,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k129_mutants",
       "source_file": "scripts/evidence/k129/mutants.py",
-      "source_location": "L50",
+      "source_location": "L62",
       "target": "scripts_evidence_k129_mutants_sh",
       "weight": 1.0
     },
@@ -397910,7 +397910,7 @@
       "relation": "references",
       "source": "src_client_efs_fuse_append_append_publish_burst",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L600",
+      "source_location": "L604",
       "target": "src_client_efs_fuse_append_c_efs_ino_t",
       "weight": 1.0
     },
@@ -397922,7 +397922,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_publish_burst",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L604",
+      "source_location": "L608",
       "target": "src_client_efs_fuse_append_efs_append_flush_report",
       "weight": 1.0
     },
@@ -397935,7 +397935,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_publish_burst",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L602",
+      "source_location": "L606",
       "target": "src_client_efs_fuse_open_efs_open_append_burst_note",
       "weight": 1.0
     },
@@ -397948,7 +397948,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_publish_burst",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L605",
+      "source_location": "L609",
       "target": "src_client_efs_fuse_open_efs_open_append_burst_published",
       "weight": 1.0
     },
@@ -397961,7 +397961,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_publish_burst",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L602",
+      "source_location": "L606",
       "target": "src_client_efs_fuse_support_stats_now_ms",
       "weight": 1.0
     },
@@ -397974,7 +397974,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_publish_idle",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L634",
+      "source_location": "L638",
       "target": "src_client_bufpool_efs_buf_pressure_unlock",
       "weight": 1.0
     },
@@ -397986,7 +397986,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_publish_idle",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L630",
+      "source_location": "L634",
       "target": "src_client_efs_fuse_append_append_mu",
       "weight": 1.0
     },
@@ -397998,7 +397998,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_publish_idle",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L638",
+      "source_location": "L642",
       "target": "src_client_efs_fuse_append_efs_ino_has_unpublished",
       "weight": 1.0
     },
@@ -398010,7 +398010,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_publish_idle",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L639",
+      "source_location": "L643",
       "target": "src_client_efs_fuse_append_pressure_flush_locked",
       "weight": 1.0
     },
@@ -398023,7 +398023,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_publish_idle",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L633",
+      "source_location": "L637",
       "target": "src_client_efs_fuse_open_efs_open_append_idle_begin",
       "weight": 1.0
     },
@@ -398036,7 +398036,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_publish_idle",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L651",
+      "source_location": "L655",
       "target": "src_client_efs_fuse_open_efs_open_append_idle_done",
       "weight": 1.0
     },
@@ -398049,7 +398049,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_publish_idle",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L629",
+      "source_location": "L633",
       "target": "src_client_efs_fuse_open_efs_open_append_idle_take",
       "weight": 1.0
     },
@@ -398062,7 +398062,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_publish_idle",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L623",
+      "source_location": "L627",
       "target": "src_client_efs_fuse_support_stats_now_ms",
       "weight": 1.0
     },
@@ -398075,7 +398075,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_publish_idle",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L643",
+      "source_location": "L647",
       "target": "src_client_efs_fuse_writeback_efs_wb_pending",
       "weight": 1.0
     },
@@ -398088,7 +398088,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_publish_idle",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L622",
+      "source_location": "L626",
       "target": "src_client_inode_rpc_efs_client_rpc_deadline_ms",
       "weight": 1.0
     },
@@ -398101,7 +398101,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_publish_idle",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L628",
+      "source_location": "L632",
       "target": "src_client_inode_rpc_efs_client_rpc_past_deadline",
       "weight": 1.0
     },
@@ -398114,7 +398114,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_publish_idle",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L627",
+      "source_location": "L631",
       "target": "src_client_inode_rpc_efs_client_rpc_set_deadline_ms",
       "weight": 1.0
     },
@@ -398127,7 +398127,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_reserve_offset",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L564",
+      "source_location": "L568",
       "target": "include_efs_write_extent_efs_write_extent_valid",
       "weight": 1.0
     },
@@ -398164,7 +398164,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_reserve_offset",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L524",
+      "source_location": "L525",
       "target": "src_client_efs_fuse_append_append_holder_query",
       "weight": 1.0
     },
@@ -398249,7 +398249,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_reserve_offset",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L562",
+      "source_location": "L566",
       "target": "src_client_efs_fuse_open_efs_open_append_burst_begin",
       "weight": 1.0
     },
@@ -398275,7 +398275,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_reserve_offset",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L562",
+      "source_location": "L566",
       "target": "src_client_efs_fuse_support_stats_now_ms",
       "weight": 1.0
     },
@@ -398340,7 +398340,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_reserve_offset",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L511",
+      "source_location": "L510",
       "target": "src_client_inode_rpc_efs_client_session_fenced",
       "weight": 1.0
     },
@@ -398353,7 +398353,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_reserve_offset",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L580",
+      "source_location": "L584",
       "target": "src_client_ops_efs_client_lock_dir",
       "weight": 1.0
     },
@@ -398366,7 +398366,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_reserve_offset",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L588",
+      "source_location": "L592",
       "target": "src_client_ops_efs_client_unlock_dir",
       "weight": 1.0
     },
@@ -398379,7 +398379,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_reserve_offset",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L572",
+      "source_location": "L576",
       "target": "src_client_read_efs_rdcache_invalidate",
       "weight": 1.0
     },
@@ -398392,7 +398392,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_reserve_offset",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L567",
+      "source_location": "L571",
       "target": "src_client_stage_evict_efs_client_stage_pin",
       "weight": 1.0
     },
@@ -398405,7 +398405,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_reserve_offset",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L556",
+      "source_location": "L560",
       "target": "src_client_write_efs_dcache_trace_on",
       "weight": 1.0
     },
@@ -398418,7 +398418,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_reserve_offset",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L585",
+      "source_location": "L589",
       "target": "src_meta_metadata_efs_export_get_inode",
       "weight": 1.0
     },
@@ -398431,7 +398431,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_append_append_reserve_offset",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L586",
+      "source_location": "L590",
       "target": "src_meta_metadata_efs_export_set_size",
       "weight": 1.0
     },
@@ -398595,7 +398595,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_append_c_src_client_efs_fuse_append",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L600",
+      "source_location": "L604",
       "target": "src_client_efs_fuse_append_append_publish_burst",
       "weight": 1.0
     },
@@ -398606,7 +398606,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_append_c_src_client_efs_fuse_append",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L619",
+      "source_location": "L623",
       "target": "src_client_efs_fuse_append_append_publish_idle",
       "weight": 1.0
     },
@@ -793286,7 +793286,7 @@
       "relation": "contains",
       "source": "tests_test_append_cleanup",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L597",
+      "source_location": "L599",
       "target": "tests_test_append_cleanup_main",
       "weight": 1.0
     },
@@ -795465,7 +795465,7 @@
       "relation": "calls",
       "source": "tests_test_append_cleanup_holders_list",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L576",
+      "source_location": "L577",
       "target": "include_efs_kv_efs_kv_put",
       "weight": 1.0
     },
@@ -795491,7 +795491,7 @@
       "relation": "calls",
       "source": "tests_test_append_cleanup_holders_list",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L579",
+      "source_location": "L580",
       "target": "src_kv_kv_key_efs_kv_key_append_cur",
       "weight": 1.0
     },
@@ -795517,7 +795517,7 @@
       "relation": "calls",
       "source": "tests_test_append_cleanup_holders_list",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L594",
+      "source_location": "L596",
       "target": "src_kv_kv_mem_efs_kv_mem_free",
       "weight": 1.0
     },
@@ -795530,7 +795530,7 @@
       "relation": "calls",
       "source": "tests_test_append_cleanup_holders_list",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L584",
+      "source_location": "L585",
       "target": "src_meta_meta_apply_append_efs_meta_apply_append_holders",
       "weight": 1.0
     },
@@ -795851,7 +795851,7 @@
       "relation": "calls",
       "source": "tests_test_append_cleanup_main",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L601",
+      "source_location": "L603",
       "target": "tests_test_append_cleanup_abandoned_lost_reply",
       "weight": 1.0
     },
@@ -795863,7 +795863,7 @@
       "relation": "calls",
       "source": "tests_test_append_cleanup_main",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L602",
+      "source_location": "L604",
       "target": "tests_test_append_cleanup_completed_then_cleanup",
       "weight": 1.0
     },
@@ -795875,7 +795875,7 @@
       "relation": "calls",
       "source": "tests_test_append_cleanup_main",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L611",
+      "source_location": "L613",
       "target": "tests_test_append_cleanup_dead_inode_retired",
       "weight": 1.0
     },
@@ -795887,7 +795887,7 @@
       "relation": "calls",
       "source": "tests_test_append_cleanup_main",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L600",
+      "source_location": "L602",
       "target": "tests_test_append_cleanup_fenced_lost_reply",
       "weight": 1.0
     },
@@ -795899,7 +795899,7 @@
       "relation": "calls",
       "source": "tests_test_append_cleanup_main",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L608",
+      "source_location": "L610",
       "target": "tests_test_append_cleanup_floor_is_min",
       "weight": 1.0
     },
@@ -795911,7 +795911,7 @@
       "relation": "calls",
       "source": "tests_test_append_cleanup_main",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L607",
+      "source_location": "L609",
       "target": "tests_test_append_cleanup_floor_owner_filter",
       "weight": 1.0
     },
@@ -795923,7 +795923,7 @@
       "relation": "calls",
       "source": "tests_test_append_cleanup_main",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L610",
+      "source_location": "L612",
       "target": "tests_test_append_cleanup_floor_pages",
       "weight": 1.0
     },
@@ -795935,7 +795935,7 @@
       "relation": "calls",
       "source": "tests_test_append_cleanup_main",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L606",
+      "source_location": "L608",
       "target": "tests_test_append_cleanup_floor_split",
       "weight": 1.0
     },
@@ -795947,7 +795947,7 @@
       "relation": "calls",
       "source": "tests_test_append_cleanup_main",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L609",
+      "source_location": "L611",
       "target": "tests_test_append_cleanup_floor_straddle",
       "weight": 1.0
     },
@@ -795959,7 +795959,7 @@
       "relation": "calls",
       "source": "tests_test_append_cleanup_main",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L604",
+      "source_location": "L606",
       "target": "tests_test_append_cleanup_foreign_open_wait",
       "weight": 1.0
     },
@@ -795971,7 +795971,7 @@
       "relation": "calls",
       "source": "tests_test_append_cleanup_main",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L599",
+      "source_location": "L601",
       "target": "tests_test_append_cleanup_holders_list",
       "weight": 1.0
     },
@@ -795983,7 +795983,7 @@
       "relation": "calls",
       "source": "tests_test_append_cleanup_main",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L605",
+      "source_location": "L607",
       "target": "tests_test_append_cleanup_hole_row_kept",
       "weight": 1.0
     },
@@ -795995,7 +795995,7 @@
       "relation": "calls",
       "source": "tests_test_append_cleanup_main",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L603",
+      "source_location": "L605",
       "target": "tests_test_append_cleanup_live_owner_untouched",
       "weight": 1.0
     },
@@ -1123708,7 +1123708,7 @@
       "id": "scripts_evidence_k129_mutants_sh",
       "label": "sh()",
       "source_file": "scripts/evidence/k129/mutants.py",
-      "source_location": "L50"
+      "source_location": "L62"
     },
     {
       "_origin": "ast",
@@ -1157446,7 +1157446,7 @@
       "id": "src_client_efs_fuse_append_append_publish_burst",
       "label": "append_publish_burst()",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L600"
+      "source_location": "L604"
     },
     {
       "_callable": true,
@@ -1157458,7 +1157458,7 @@
       "id": "src_client_efs_fuse_append_append_publish_idle",
       "label": "append_publish_idle()",
       "source_file": "src/client/efs_fuse/append.c",
-      "source_location": "L619"
+      "source_location": "L623"
     },
     {
       "_callable": true,
@@ -1264199,7 +1264199,7 @@
       "id": "tests_test_append_cleanup_main",
       "label": "main()",
       "source_file": "tests/test_append_cleanup.c",
-      "source_location": "L597"
+      "source_location": "L599"
     },
     {
       "_callable": true,
