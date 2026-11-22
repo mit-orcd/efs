@@ -61,6 +61,16 @@ class Batches(unittest.TestCase):
         self.assertFalse(m.connection_helper('efsd','efsd ',session,uid))
         self.assertFalse(m.connection_helper('(sd-pam)','(sd-pam) ',init,43))
 
+    def test_failed_completed_unit_can_close_without_hiding_failure(self):
+        group='/user.slice/user-42.slice/user@42.service/app.slice/efs-four-timeouts-20261122-batch-123abcdef-001.service'
+        for state in ('inactive','failed'):
+            value='MainPID=0\nActiveState='+state+'\nControlGroup='+group+'\n'
+            self.assertTrue(m.quiescent_unit(value,lambda _:''))
+            self.assertFalse(m.quiescent_unit(value,lambda _:'123\n'))
+        self.assertFalse(m.quiescent_unit('MainPID=0\nActiveState=deactivating\nControlGroup=\n'))
+        self.assertFalse(m.quiescent_unit('MainPID=1\nActiveState=failed\nControlGroup=\n'))
+        self.assertFalse(m.quiescent_unit('MainPID=0\nActiveState=failed\n'))
+
     def test_source_mutation_refused(self):
         import hashlib
         with tempfile.TemporaryDirectory(prefix='efs-batch-source-') as td:

@@ -191,6 +191,28 @@ def owned_processes(paths, external=None):
             else: matches.append({'pid': int(entry.name), 'command':text,'error': 'unreadable same-user process'})
     return matches
 
+def quiescent_unit(state, read_procs=None):
+    fields = dict(line.split('=',1) for line in state.splitlines() if '=' in line)
+    if fields.get('MainPID') != '0' or fields.get('ActiveState') not in ('inactive','failed'):
+        return False
+    group = fields.get('ControlGroup')
+    if group is None: return False
+    if not group: return True
+    if not re.fullmatch(r'/user\.slice/user-[0-9]+\.slice/user@[0-9]+\.service/app\.slice/efs-four-timeouts-20261122-batch-[0-9a-f]{9}-[0-9]{3}\.service',group):
+        return False
+    if read_procs is not None: return not read_procs(group).strip()
+    root=Path('/sys/fs/cgroup')/group.lstrip('/')
+    def refuse(error): raise error
+    try:
+        root.stat()
+        for directory, _, files in os.walk(root, onerror=refuse):
+            if 'cgroup.procs' not in files: return False
+            if (Path(directory)/'cgroup.procs').read_text().strip(): return False
+        return True
+    except FileNotFoundError:
+        return not root.exists()
+
+
 def batch(out, index):
     check_owner()
     plan = json.loads((out / 'plan.json').read_text()); source = Path(plan['source_path'])
@@ -242,11 +264,11 @@ def batch(out, index):
     mounts = [line for line in Path('/proc/self/mountinfo').read_text().splitlines() if str(scratch) in line]
     external = []
     procs = owned_processes([scratch], external)
-    unit_state = subprocess.run(['systemctl','--user','show',unit,'-p','ActiveState','-p','MainPID'],capture_output=True,text=True,check=True).stdout
+    unit_state = subprocess.run(['systemctl','--user','show',unit,'-p','ActiveState','-p','MainPID','-p','ControlGroup'],capture_output=True,text=True,check=True).stdout
     summary = (dest/'summary.txt').read_text() if (dest/'summary.txt').exists() else ''
     records = [json.loads(p.read_text()) for p in dest.glob('command-*.json')]
     covered = sorted(r['id'] for r in records)
-    closed = not mounts and not procs and 'MainPID=0\n' in unit_state and 'ActiveState=inactive\n' in unit_state
+    closed = not mounts and not procs and quiescent_unit(unit_state)
     # A command with SKIP/NOTRUN is retained as limited evidence, never plain PASS.
     for record in records:
         record['status'] = 'FAIL' if record['exit'] else ('NOTRUN' if any('NOTRUN' in m for m in record['markers']) else 'SKIP' if record['markers'] else 'PASS')
@@ -277,8 +299,8 @@ def recheck_closure(out, index):
     unit = 'efs-four-timeouts-20261122-batch-%s-%03d'%(plan['source'],index)
     mounts = [line for line in Path('/proc/self/mountinfo').read_text().splitlines() if str(scratch) in line]
     external=[]; procs=owned_processes([scratch],external)
-    state=subprocess.run(['systemctl','--user','show',unit,'-p','ActiveState','-p','MainPID'],capture_output=True,text=True,check=True).stdout
-    closed=not mounts and not procs and 'MainPID=0\n' in state and 'ActiveState=inactive\n' in state
+    state=subprocess.run(['systemctl','--user','show',unit,'-p','ActiveState','-p','MainPID','-p','ControlGroup'],capture_output=True,text=True,check=True).stdout
+    closed=not mounts and not procs and quiescent_unit(state)
     verify_source(Path(plan['source_path']),json.loads((out/'source-tree.json').read_text()))
     receipt={'original_sha256':digest((dest/'result.json').read_bytes()),'closed':closed,
              'mounts':mounts,'processes':procs,'unit':state,'external_connection_helpers':external,

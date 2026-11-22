@@ -494,3 +494,16 @@ command already succeeded and no resource guard failed; it never replaces
 an execution failure or reruns a command. Original refused receipts and their
 scratch remain. Seven controls cover the helper classification and ensure a
 closure follow-up cannot override a test failure or guard failure.
+
+
+Batch1 executes IDs96–191:96 commands,0FAIL and1NOTRUN (readindex-pair's
+independent ASan/LSan probe reports the host refuses LeakSanitizer thread
+attachment). Its functional controls still run, but that is not a passing
+leak gate. The canonical runner exits3/INCOMPLETE. The ownership checker
+initially mistook systemd's failed state for a live unit despite MainPID0,
+no mounts and no fixture-referencing processes. It now accepts inactive or
+failed only with MainPID0 and an empty/removed owned cgroup; active,
+deactivating, populated or unknown states refuse. This permits continuing
+the remaining catalogue after a closed failure; it does not change the
+NOTRUN verdict or prune unsuccessful scratch. Eight tooling controls cover
+this distinction. Original receipts remain unchanged.
