@@ -777,6 +777,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k42_fixture_cleanup.py
 	python3 tests/test_read_recorded_nodes.py
 	python3 tests/test_tmpdir_hygiene.py
+	python3 tests/test_cgroup_store_inspection.py
 	python3 tests/test_pressure_cohort.py
 	python3 tests/test_alloc_value_guard.py
 	python3 tests/test_commands_load_payloads.py
