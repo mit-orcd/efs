@@ -8,6 +8,8 @@ start=text.index('int efs_client_rpc_publication(')
 function=text[start:text.index('\n}',start)+2]
 a=text.index('int efs_client_publication_id(')
 identity=text[a:text.index('\n}',a)+2]
+hint_start = text.index('static struct efs_conn *rpc_hint_or_voter(')
+hint = text[hint_start:text.index('\n}', hint_start) + 2]
 source=r'''
 #include "efs/publication.h"
 static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint64_t i){(void)i;}
@@ -31,12 +33,22 @@ static struct efs_msg_publication request;
 static unsigned calls,sleeps,drops,releases,targets;
 static int fail_send,fail_recv,bad_type,bad_length,expired,query;
 static efs_node_id_t last_target;
+/* K106: the reply-wait hook (a real exchange in production) and the retry-peer skip */
+void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
+static void rpc_retry_peer(uint32_t sh,efs_node_id_t n,efs_node_id_t *t,efs_node_id_t *k,int f){(void)sh;(void)f;*t=0;*k=n;}
 int efs_chunk_size_valid(uint32_t s){return s==EFS_MIN_CHUNK_SIZE;}
 int efs_client_rpc_past_deadline(void){return expired;}
 static int rpc_writer_retry_pause(unsigned n){(void)n;sleeps++;return EFS_OK;}
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n){last_target=n;targets++;return &conn;}
-static struct efs_conn *rpc_owner_conn_shard(uint32_t s,efs_node_id_t *n)
-{assert(s==efs_kv_lane_shard(123,17));*n=1;return &conn;}
+/* K106: the hinted-member-or-voter pick under test (production text below) needs the node table and the voter pick */
+static unsigned down_mask; static efs_node_id_t picked;
+int efs_client_node_is_down(efs_node_id_t n) { return !!(down_mask & (1u << n)); }
+static struct efs_conn *raft_voter_conn_skip(uint32_t shard, efs_node_id_t *nid, efs_node_id_t skip) {
+    assert(shard==efs_kv_lane_shard(123,17));
+    for (efs_node_id_t i = 1; i <= 3; ++i)
+        if (i != skip && !efs_client_node_is_down(i)) { picked = *nid = i; return &conn; }
+    return NULL;
+}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;drops++;}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;releases++;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *p,uint32_t n)
@@ -60,10 +72,10 @@ static void efs_client_degraded_drop(efs_ino_t i,uint32_t c,uint64_t g){(void)i;
 static int rpc_status_to_efs(uint8_t s)
 {switch(s){case EFS_INODE_RPC_OK:return EFS_OK;case EFS_INODE_RPC_BUSY:return EFS_ERR_BUSY;
 case EFS_INODE_RPC_NOT_FOUND:return EFS_ERR_NOT_FOUND;case EFS_INODE_RPC_STALE:return EFS_ERR_STALE;default:return EFS_ERR_PROTO;}}
-''' + function + r'''
+''' + hint + '\n' + function + r'''
 static void reset(void)
 {
- calls=sleeps=drops=releases=targets=0;fail_send=fail_recv=bad_type=bad_length=expired=query=0;last_target=0;
+ calls=sleeps=drops=releases=targets=0;down_mask=0;picked=0;fail_send=fail_recv=bad_type=bad_length=expired=query=0;last_target=0;
  session_checks=fences=0;session_ready=EFS_OK;
  struct efs_meta_pub p;assert(efs_publication_from_rec(&rec,100,&p)==EFS_OK);p.publication_id=request.id;
  for(unsigned i=0;i<8;i++) {memset(&replies[i],0,sizeof(replies[i]));replies[i].state=EFS_PUBLICATION_COMMITTED;
@@ -84,6 +96,9 @@ int main(void)
  replies[1].rpc.status=EFS_INODE_RPC_BUSY;
  assert(efs_client_rpc_publication(&request,0,&out)==EFS_OK && out.state==EFS_PUBLICATION_COMMITTED);
  assert(calls==3 && sleeps==1 && last_target==2 && releases==3 && !drops);
+ reset();down_mask=1u<<2;replies[0].rpc.status=EFS_INODE_RPC_NOT_PRIMARY;replies[0].rpc.primary_id=2;
+ assert(efs_client_rpc_publication(&request,0,&out)==EFS_OK);
+ assert(calls==2 && picked!=2 && last_target==0 && !drops);
  reset();replies[0].receipt_group=efs_raft_shard_group(efs_kv_lane_shard(123,17));
  replies[0].receipt_index=55;replies[0].receipt_term=8;
  assert(efs_client_rpc_publication(&request,0,&out)==EFS_OK && out.receipt_index==55 && out.receipt_term==8);
@@ -121,7 +136,9 @@ int main(void)
  reset();for(unsigned i=0;i<8;i++)replies[i].rpc.status=EFS_INODE_RPC_BUSY;
  assert(efs_client_rpc_publication(&request,0,&out)==EFS_ERR_BUSY && calls==8 && out.state==0);
  reset();fail_send=1;assert(efs_client_rpc_publication(&request,0,&out)==EFS_ERR_NET && drops==1);
- reset();fail_recv=1;assert(efs_client_rpc_publication(&request,0,&out)==EFS_ERR_NET && drops==1);
+ /* K106: submit and status repeat after a failed receive (a halted member's cut) up to the attempt bound; retire is not repeated */
+ reset();fail_recv=1;assert(efs_client_rpc_publication(&request,0,&out)==EFS_ERR_BUSY && drops==8 && calls==8);
+ reset();query=2;fail_recv=1;assert(efs_client_rpc_publication(&request,2,&out)==EFS_ERR_NET && drops==1 && calls==1);
  reset();expired=1;assert(efs_client_rpc_publication(&request,0,&out)==EFS_ERR_BUSY && !calls);
  reset();request.id.seq=0;out.state=EFS_PUBLICATION_COMMITTED;
  assert(efs_client_rpc_publication(&request,0,&out)==EFS_ERR_INVAL && out.state==EFS_PUBLICATION_UNKNOWN && !calls);

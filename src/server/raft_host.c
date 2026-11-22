@@ -18775,10 +18775,17 @@ static int host_remove_replay(struct efs_raft_host *h, uint32_t shard, efs_ino_t
     uint32_t old = efs_kv_inode_shard(parent);
     int hit = host_opid_replay(h, shard, q, rep);
 
-    if (hit || old == shard)
-        return hit;
-    hit = host_opid_replay(h, old, q, rep);
-    return hit == EFS_ERR_UNREGISTERED ? 0 : hit;
+    if (!hit && old != shard) {
+        hit = host_opid_replay(h, old, q, rep);
+        if (hit == EFS_ERR_UNREGISTERED)
+            hit = 0;
+    }
+#if EFS_FAULTS
+    /* test marker (tests/test_k154_prepared_retry.py): the retry met a first copy that is PREPAREd, not decided */
+    if (hit == EFS_ERR_BUSY && getenv("EFS_FAULT_REMOVE_HOLD_PREPARED_FILE"))
+        fprintf(stderr, "host-fault: remove replay BUSY\n");
+#endif
+    return hit;
 }
 
 /* Reply for a replayed directory op that created or named an inode: the
@@ -22753,6 +22760,9 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
+#if EFS_FAULTS
+            host_fault_hold_file("EFS_FAULT_REMOVE_HOLD_PREPARED_FILE");
+#endif
             coord = efs_txn_coordinator(&t, &parts);
             rc = host_txn_commit(h, &t, &parts, coord, &hint);
         }
@@ -23054,6 +23064,9 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
+#if EFS_FAULTS
+            host_fault_hold_file("EFS_FAULT_REMOVE_HOLD_PREPARED_FILE");
+#endif
             coord = efs_txn_coordinator(&t, &parts);
             if (ug.on) {
                 uint8_t gd[9 + EFS_META_PIN_WIRE_MAX];

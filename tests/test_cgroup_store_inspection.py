@@ -23,7 +23,7 @@ class Inspection(unittest.TestCase):
         self.assertTrue(r['ok']); self.assertEqual(n, 2); self.assertEqual(r['bytes'], 70385664)
 
     @staticmethod
-    def error(message="du: cannot access '/owned/run/control.stop': No such file or directory\n"):
+    def error(message="inspection: cannot access '/owned/run/control.stop': No such file or directory\n"):
         return dict(returncode=1, stdout='1\t/owned/run\n', stderr=message)
 
     def test_persistent_disappearance_refused(self):
@@ -31,7 +31,7 @@ class Inspection(unittest.TestCase):
         self.assertFalse(r['ok']); self.assertEqual(n, 3)
 
     def test_other_errors_refused(self):
-        for msg in ["du: cannot access '/owned/run/a': Permission denied\n", "du: cannot access '/foreign/a': No such file or directory\n", "du: cannot access '/owned/run/../a': No such file or directory\n", '']:
+        for msg in ["inspection: cannot access '/owned/run/a': Permission denied\n", "inspection: cannot access '/foreign/a': No such file or directory\n", "inspection: cannot access '/owned/run/../a': No such file or directory\n", '']:
             r,n = self.check([self.error(msg)]); self.assertFalse(r['ok']); self.assertEqual(n, 1)
 
     def test_large_size_not_hidden(self):
@@ -46,7 +46,7 @@ class Inspection(unittest.TestCase):
     def test_bad_success_output_refused(self):
         r,n = self.check([dict(returncode=0, stdout='garbage', stderr='')]); self.assertFalse(r['ok'])
 
-    def test_mount_roots_excluded_before_du_stat(self):
+    def test_mount_roots_passed_to_worker(self):
         text = '42 1 0:9 / /owned/run/mnt rw - fuse.efs-fuse efs rw\n'
         calls = []
         def run(args, **kwargs):
@@ -54,7 +54,7 @@ class Inspection(unittest.TestCase):
             return SimpleNamespace(returncode=0, stdout='42\t/owned/run\n', stderr='')
         r = module.inspect_store('/owned/run', run=run, clock=lambda: 0, mount_reader=lambda: text)
         self.assertTrue(r['ok']); self.assertEqual(r['bytes'], 42)
-        self.assertIn('--exclude=/owned/run/mnt', calls[0])
+        self.assertEqual(calls[0][-1], '/owned/run/mnt')
         self.assertEqual(r['attempts'][0]['excluded_mounts'], ['/owned/run/mnt'])
 
     def test_mount_change_requires_rescan(self):
@@ -68,11 +68,20 @@ class Inspection(unittest.TestCase):
             with self.assertRaises(ValueError): module.mounted_children('/owned/run', text)
         self.assertEqual(module.mounted_children('/owned/run', '42 1 0:9 / /owned/run-other/mnt rw - fuse.efs-fuse efs rw'), [])
 
-    def test_literal_mount_pattern(self):
-        import fnmatch
-        name = '/owned/run/a[*?]'
-        pattern = module.du_literal(name)
-        self.assertTrue(fnmatch.fnmatchcase(name, pattern))
-        self.assertFalse(fnmatch.fnmatchcase('/owned/run/abc', pattern))
+    def test_real_walk_matches_blocks_and_excludes_before_stat(self):
+        import os, tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory(prefix='efs-inspection-') as root:
+            base = Path(root); (base/'store').mkdir(); (base/'store'/'data').write_bytes(b'a'*8192)
+            os.link(base/'store'/'data', base/'hard')
+            (base/'link').symlink_to(base/'store')
+            (base/'mnt').mkdir(); (base/'mnt'/'payload').write_bytes(b'x'*8192)
+            expected = sum(p.lstat().st_blocks*512 for p in [base,base/'store',base/'store'/'data',base/'link'])
+            real_stat = os.stat
+            def guarded_stat(name, *a, **k):
+                if name == 'mnt': raise AssertionError('mount root stat')
+                return real_stat(name, *a, **k)
+            with patch.object(module.os, 'stat', side_effect=guarded_stat):
+                self.assertEqual(module.allocated_bytes(root, [str(base/'mnt')]), expected)
 
 if __name__ == '__main__': unittest.main()

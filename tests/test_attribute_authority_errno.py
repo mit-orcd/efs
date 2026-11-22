@@ -56,12 +56,12 @@ static int efs_file_open(struct fuse_file_info *fi,uint64_t ino){eviction_bounda
 static __thread uint64_t t_open_read_size;
 static int efs_open_acquire(uint64_t ino){(void)ino;eviction_boundary();lease_opens++;if(!lease_rc)open_refs++;return lease_rc;}
 static void efs_file_close(struct fuse_file_info *fi){fi->fh=0;file_closes++;}
-'''+function('fuse_stat_errno')+function('efs_rc_to_errno')+function('fuse_fi_direct_io')+(function('efs_fuse_open_ino_run') if 'static int efs_fuse_open_ino_run(' in s else '')+function('efs_fuse_open_ino')+function('efs_fuse_chown_ino')+function('efs_fuse_link_at')+r'''
+'''+function('fuse_stat_errno')+function('efs_rc_to_errno')+function('fuse_fi_direct_io')+(function('open_gone_errno')+function('efs_fuse_open_ino_run') if 'static int efs_fuse_open_ino_run(' in s else '')+function('efs_fuse_open_ino')+function('efs_fuse_chown_ino')+function('efs_fuse_link_at')+r'''
 int main(void){
  int cases[][2]={{EFS_ERR_IO,-EIO},{EFS_ERR_NET,-EIO},{EFS_ERR_NO_QUORUM,-EIO},{EFS_ERR_BUSY,-EBUSY},{EFS_ERR_NOT_PRIMARY,-EBUSY},{EFS_ERR_NOMEM,-ENOMEM},{EFS_ERR_ACCES,-EACCES},{EFS_ERR_NOT_FOUND,-ENOENT}};
  for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);i++){
   struct fuse_file_info fi={.fh=999,.flags=O_RDONLY};
-  stat_rc=cases[i][0];assert(efs_fuse_open_ino(42,&fi)==cases[i][1]);assert(fi.fh==999 && !file_opens && !lease_opens);assert(efs_fuse_chown_ino(42,1,2)==cases[i][1]);assert(efs_fuse_link_at(42,43,"target")==cases[i][1]);assert(!mutations);
+  stat_rc=cases[i][0];assert(efs_fuse_open_ino(42,&fi)==(cases[i][0]==EFS_ERR_NOT_FOUND?-ESTALE:cases[i][1]));assert(fi.fh==999 && !file_opens && !lease_opens);assert(efs_fuse_chown_ino(42,1,2)==cases[i][1]);assert(efs_fuse_link_at(42,43,"target")==cases[i][1]);assert(!mutations);
  }
  stat_rc=0;permission_rc=-EPERM;assert(efs_fuse_chown_ino(42,1,2)==-EPERM);assert(efs_fuse_link_at(42,43,"target")==-EPERM);assert(!mutations);
  permission_rc=0;source_dir=1;assert(efs_fuse_link_at(42,43,"target")==-EPERM);assert(!mutations);source_dir=0;
@@ -90,4 +90,4 @@ with tempfile.TemporaryDirectory(prefix='efs-attribute-authority-') as d:
     p=Path(d)/'test.c';p.write_text(code)
     subprocess.run(['cc','-O2','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix('')),'-lpthread'],check=True)
     subprocess.run([str(p.with_suffix(''))],check=True,timeout=10)
-print('OPEN/CHOWN/LINK: only actual absence ENOENT; unavailable authority, permissions and mutation errors and staged OPEN eviction handoff preserved PASS')
+print('OPEN/CHOWN/LINK: only actual absence ENOENT (OPEN: ESTALE, K131); unavailable authority, permissions and mutation errors and staged OPEN eviction handoff preserved PASS')

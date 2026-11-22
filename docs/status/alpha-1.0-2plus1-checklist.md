@@ -229,7 +229,7 @@ Historical October 22 legend (retained):
 | K103 | Task FB (found while diagnosing K38, Nov 10) | performance / Raft read path | FIXED | no | [K103](k/K103.md) |
 | K104 | Wave 70 merge gate (Nov 10, node9900, `b4bafedae`) | availability with one member unresponsive | FIXED | no | [K104](k/K104.md) |
 | K105 | Packer read error on a fresh small file fails D4 (cause inferred) | packer / small-file read, possibly data availability | VERIFY | no | [K105](k/K105.md) |
-| K106 | Request in flight to a halted member waits the 30 s transport timeout | availability with one member unresponsive | OPEN | yes | [K106](k/K106.md) |
+| K106 | Request in flight to a halted member waits the 30 s transport timeout | availability with one member unresponsive | VERIFY | yes | [K106](k/K106.md) |
 | K107 | Wave 72 merge (Nov 10, amd, TSan lane) | server / Raft host view, TSan lane | FIXED | no | [K107](k/K107.md) |
 | K108 | Snapshot import holds the whole key diff in memory (13.41 GiB peak) | server / resource bound | VERIFY | yes | [K108](k/K108.md) |
 | K109 | A stalled member's storage-fence error fails every clean unmount | server, client / clean stop with one member slow | VERIFY | yes | [K109](k/K109.md) |
@@ -254,7 +254,7 @@ Historical October 22 legend (retained):
 | K128 | utimens on a file under write returns EIO and stalls the writer | metadata / transaction under concurrent publication | FIXED | yes | [K128](k/K128.md) |
 | K129 | An idle appender with its file open makes other clients' appends fail | client, metadata / append reservation across clients | DECIDED | yes | [K129](k/K129.md) |
 | K130 | A whole-chunk rewrite after a small write of the chunk fails fsync | client, metadata / publication of a rewrite over a span | FIXED | yes | [K130](k/K130.md) |
-| K131 | open() fails ENOENT while another mount renames over the name | client, namespace / rename atomicity across mounts | OPEN | yes | [K131](k/K131.md) |
+| K131 | open() fails ENOENT while another mount renames over the name | client, namespace / rename atomicity across mounts | FIXED | no | [K131](k/K131.md) |
 | K132 | A session's own append and REPORT transactions block each other | server, metadata / transaction intents on the session row | FIXED | yes | [K132](k/K132.md) |
 | K133 | Stores grow without bound while mounted clients rewrite one chunk | server, storage / collection of rejected and replaced objects | FIXED | yes | [K133](k/K133.md) |
 | K134 | A writer is starved beside a continuous utimens loop on its file | client, metadata / fairness between a publication and a metadata transaction | OPEN | no | [K134](k/K134.md) |
@@ -282,8 +282,10 @@ Historical October 22 legend (retained):
 | K156 | A LOOKUP of an existing directory can return EIO with no cause logged | server, metadata / LOOKUP during a directory split under load | OPEN | yes | [K156](k/K156.md) |
 | K157 | Client stop returns while the old efs-fuse still holds the mount lock | operations, client stop and restart (E2) | OPEN | yes | [K157](k/K157.md) |
 | K158 | link() of a symlink followed the target, once | client or metadata, POSIX link semantics for symlinks | OPEN | no | [K158](k/K158.md) |
+| K159 | An open that meets a second replacement of the name returns ESTALE | client, namespace / open under repeated rename over the name (residue of K131) | OPEN | no | [K159](k/K159.md) |
+| K160 | TSan data race between host_hosts and attach_replica | server, membership learning against request routing (TSan) | OPEN | no | [K160](k/K160.md) |
 
-Current counts: 74 FIXED / 21 VERIFIED / 42 VERIFY / 4 CLOSED / 5 DECIDED / 12 OPEN (158 rows).
+Current counts: 75 FIXED / 21 VERIFIED / 43 VERIFY / 4 CLOSED / 5 DECIDED / 12 OPEN (160 rows).
 <!-- K-REGISTER:END -->
 
 

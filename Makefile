@@ -276,6 +276,10 @@ test-report-pressure:
 	python3 tests/test_k114_read_sites.py report
 	python3 tests/test_k114_read_sites.py mkdir
 	python3 tests/test_k114_read_sites.py bounded
+	python3 tests/test_k114_read_sites.py view
+	python3 tests/test_k114_read_sites.py lane_view
+	python3 tests/test_k114_read_sites.py publication
+	python3 tests/test_k106_commit_cut.py
 	python3 tests/test_node_waiter_cut.py ticket_halted
 	python3 tests/test_node_waiter_cut.py ticket_slow
 	python3 tests/test_node_waiter_cut.py ticket_src
@@ -675,6 +679,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_fallocate_errno.py
 	python3 tests/test_virtual_export_handles.py
 	python3 tests/test_fuse_open_reply.py
+	python3 tests/test_k131_open_gone.py
 	python3 tests/test_fuse_lease_retention.py
 	python3 tests/test_inode_lock_stripes.py
 	python3 tests/test_create_admission_wait.py
@@ -1523,10 +1528,12 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k126_client_refresh.py rename
 	python3 tests/test_k126_rename_guard.py
 	python3 tests/test_k149_rename_stale_victim.py
+	python3 tests/test_k131_rename_open.py
 	python3 tests/test_k128_utimens_writer.py
 	python3 tests/test_k114_read_sites_live.py getchunks
 	python3 tests/test_k114_read_sites_live.py query
 	python3 tests/test_k114_read_sites_live.py mkdir
+	K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py commit
 	python3 tests/test_k130_rewrite_after_span.py
 	python3 tests/test_k133_orphan_bodies.py
 	python3 tests/test_k42_reap_owed.py
@@ -1559,6 +1566,8 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k154_foreign_retry.py cross unlink
 	python3 tests/test_k154_foreign_retry.py cross rmdir
 	python3 tests/test_k154_foreign_retry.py cross unlink txn
+	python3 tests/test_k154_prepared_retry.py unlink
+	python3 tests/test_k154_prepared_retry.py rmdir
 	python3 tests/test_conn_idle_reap.py
 	python3 tests/test_report_stepdown.py
 	python3 tests/test_k148_dead_coordinator.py

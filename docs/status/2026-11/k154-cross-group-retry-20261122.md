@@ -61,7 +61,7 @@ name. Placement: the group of a shard is its parity (`efs_raft_shard_group`); a 
 `parent shard + lane * odd stride` (`efs_kv_lane_shard`), so its parity is the parent's xor the lane's: the test
 picks an odd-lane name for the other group and an even-lane name for the control (the control survives, the cross
 name is removed). Barriers
-are the `.held` marker and the DSEQ rows of both groups, no timer.
+are the client's stderr line `test-unlink-reply-parked` (`Mount.wait_log`) and the DSEQ rows of both groups, no timer.
 
 Devel baseline (tree `8f2ac6540` plus only the client hook of `inode_rpc.c` and the test, node9900, logs
 `k154dev-*.log`, `SHA256SUMS` in `~/efs-artifacts/x3-k138-20261121/`): cross-group unlink 3 of 3 and cross-group
@@ -98,6 +98,8 @@ Tree: the branch at the commit that adds the txn log assertion (test-only commit
 |---|---|
 | `tests/test_k154_foreign_retry.py cross unlink`, `cross unlink txn` (3 runs each), `cross rmdir` (2) on the branch | all SURVIVED: the re-created file keeps its inode and the content `second` (asserted), exit 0, 3 to 6 s each |
 | same-group controls (unlink, rmdir, unlink txn) | SURVIVED |
+| `tests/test_k154_prepared_retry.py unlink` and `rmdir` (3 runs each, node9900, commit of this page's follow-up; logs `k154j-*`) | all PASS, 4 to 7 s: BUSY while PREPAREd, the call returns 0 with the recorded answer after COMMIT; the rmdir case splits the directory and removes an odd-lane child (transaction path) |
+| mutant, one command: `python3 scripts/evidence/k138/p_probe_mutant.py [LOG]` on a build host (copies the tree, mutates, builds, runs `cross unlink`, deletes the copy; log `k154j-p-probe-mutant.log`) | KILLED (exit 0; 1 = survived, 2 = build/setup failure) |
 | same three on devel | cross unlink 2 of 2, cross unlink txn 2 of 2, cross rmdir 1 of 1: REMOVED, exit 1 |
 | mutant `scripts/evidence/k138/p_probe_mutant.py` (a script; it edits a disposable copy, the daemon is rebuilt, then the live test runs) | cross unlink, cross unlink txn and cross rmdir: REMOVED, exit 1: killed |
 | `test_namespace_session` (now with the collected-window and `txn_first_copy_receipt` cases) and `test_k138_replay`, 3 runs | pass |
@@ -143,17 +145,21 @@ supposed the receipt is folded on P only at COMMIT. It is not: PREPARE already w
    the retry removed the name and another client re-created it under the new layout, and the retry's and the first copy's
    transactions that both want the same dentry meet an EXCL intent (BUSY) instead of both committing. The split itself
    does not refuse the prepared drop (the parent update is a commutative delta), but it does not need to: the migration of
-   that one name returns BUSY while an intent stays on its source key (`efs_txn_key_busy` on the source dentry in
-   `src/meta/dir_layout.c`, about line 224).
+   that one name returns BUSY while an intent stays on its source key: the cross-group migration is a transaction
+   (`host_dir_migrate_txn`, PREPARE at `raft_host.c:21152`), and its PREPARE meets the pending intent at `txn.c:511`
+   (`same_txid` mismatch, `EFS_ERR_BUSY`). The same-group single-KV migration (`dir_layout.c:224`) is not this case.
 
 Tests: `txn_first_copy_receipt` in `tests/test_namespace_session.c` PREPAREs an op-id receipt on P with the real
 `efs_txn_prepare_opid`: the plain probe misses (the case the review feared), `efs_txn_opid_replay` answers BUSY while the
 coordinator is undecided, a hit once it is COMMIT, and the window holds it after RESOLVE. Live: `test_k154_foreign_retry.py
 cross unlink txn` forces the first copy down the transaction path (`EFS_FAULT_UNLINK_TXN_FILE`; the test asserts the
 server logged it), loses its reply, splits, re-creates the name and resends: devel removes the new file, the branch and
-the mutant behave as in the single-entry case (see Results). Not covered live: a retry that overtakes a first copy
-between its gate and its PREPARE (argued in 3, no test); the rmdir transaction path (code lines above, no forced-transaction
-hook for rmdir).
+the mutant behave as in the single-entry case (see Results). Live, the pending first copy: `test_k154_prepared_retry.py [unlink|rmdir]` holds the first copy
+between PREPARE and COMMIT (`EFS_FAULT_REMOVE_HOLD_PREPARED_FILE`; unlink forced onto the transaction path, rmdir of a
+scattered child, which takes it by itself), cuts the client's reply wait to 1 s (`EFS_FAULT_REMOVE_RECV_MS`; the server's transaction recovery aborts an undecided PREPARE after about 6 s, so the natural 30 s resend would find it gone: the first attempt at this test, with the 30 s wait, did exactly that and the retry ran the unlink afresh), waits for the resend to reach `host_remove_replay` (barrier: the
+stderr line `host-fault: remove replay BUSY`), releases the first copy and checks that the call returns 0 with a recorded
+answer (`opid-receipt: replay`) after the BUSY. Not covered live: a retry that overtakes a first copy between its gate and
+its PREPARE (argued in 3, no test).
 
 ### Cost (requirement 4)
 

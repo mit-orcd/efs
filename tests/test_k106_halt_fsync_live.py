@@ -11,7 +11,7 @@ changes in 4 of 30 runs (2 put-window, 2 REPORT in flight), see docs/status/2026
 reasons are printed: `stage=put-window` (the PUT window outlasting its 8 s waiter) and `report-slot-timeout`/`report-sync-fail`
 (a REPORT already in flight to the halted leader, K122: not cut). K106_PUTWINDOW_ONLY=1 fails only on `stage=put-window`. Any
 operation longer than K106_HOLD + the node-waiter verdict (EFS_NODE_PROBE_MS + EFS_NODE_ADMISSION_MS, 6 s) fails the run.
-Variants for investigation only: K106_THREADS, K106_SIZE (bytes), K106_STOP (node 1..3), K106_QUOTA (per-member quota, default 1G: a long 16-thread run fills it, errno 28), K106_KEEP=1 keeps the work dir.
+Variants for investigation only: K106_META=1 (adds mkdir, stat, readdir, rename, unlink, rmdir to every iteration), K106_THREADS, K106_SIZE (bytes), K106_STOP (node 1..3), K106_QUOTA (per-member quota, default 1G: a long 16-thread run fills it, errno 28), K106_KEEP=1 keeps the work dir.
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse. Usage: test_k106_halt_fsync_live.py (run by hand on a Linux host with FUSE, about 40 s)."""
 import json, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -29,6 +29,7 @@ BASE, HOLD, TAIL = (float(os.environ.get(n, d)) for n, d in (('K106_BASE', 5), (
 THREADS = int(os.environ.get('K106_THREADS', 4))
 SIZE = int(os.environ.get('K106_SIZE', 256 * 1024))
 STOP = int(os.environ.get('K106_STOP', 3))
+META = bool(os.environ.get('K106_META'))  # also run the metadata requests (mkdir, stat, readdir, rename, unlink, rmdir) per iteration
 MOUNT_NODE = 1 if STOP != 1 else 2
 # No operation may outlast the hold by more than the node-waiter verdict (EFS_NODE_PROBE_MS + EFS_NODE_ADMISSION_MS, read from
 # the source): a longer one waited on the halted member beyond the point where the client declares it down.
@@ -42,6 +43,19 @@ def load(root, end, ops, lock):
     def run(t):
         d = root / f't{t}'
         d.mkdir()
+        def meta_ops(n):
+            for op, fn in (('mkdir', lambda: os.mkdir(d / f'm{n}')), ('stat', lambda: os.stat(d / f'f{n}')),
+                           ('readdir', lambda: os.listdir(d)), ('rename', lambda: os.rename(d / f'f{n}', d / f'g{n}')),
+                           ('unlink', lambda: os.unlink(d / f'g{n}')), ('rmdir', lambda: os.rmdir(d / f'm{n}'))):
+                t0 = time.time()
+                e = 0
+                try:
+                    fn()
+                except OSError as x:
+                    e = x.errno
+                with lock:
+                    ops.append((t, op, t0, round(time.time() - t0, 4), e))
+
         n = 0
         while time.time() < end:
             n += 1
@@ -62,6 +76,8 @@ def load(root, end, ops, lock):
                 if e and op != 'close':
                     break
             else:
+                if META:
+                    meta_ops(n)
                 continue
             if fd >= 0 and op != 'close':
                 try:

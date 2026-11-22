@@ -1655,7 +1655,7 @@ living documents stay here, including the dated
 
 [Mtime close attribution](../../results/soak/mtime-close-profile-20261122.md): diagnostic80/80 complete;69 sampled slow closes attribute10.261s to REPORT and5.532s to PUT, no measured wb/append-lock wait. Synthetic/profiling limits retained; original timeout OPEN, no active-soak change.
 
-[Cgroup integration](../../results/soak/cgroup-integration-20261122.md): reviewed stack repair and combined memory/live controls PASS; full serial Linux gate interrupted by resource-inspection timeout during K35. Failure and checked mount cleanup retained; mount-aware inspection and catalogue correction await fresh full qualification. No shared merge or soak deployment.
+[Cgroup integration](../../results/soak/cgroup-integration-20261122.md): reviewed stack repair and combined memory/live controls PASS; full serial Linux gate interrupted by resource-inspection timeout during K35. Failure and checked mount cleanup retained; excluded-du experiment failed; replacement no-follow block walker and catalogue correction await fresh full qualification. No shared merge or soak deployment.
 
 Integration guard reproducer: `scripts/evidence/cgroup-budget/integration-scanfix-full.py`, with `scripts/evidence/cgroup-budget/store_inspection.py`; see the linked integration evidence for retained failures and bounds. Earlier source-bound runs use
 `scripts/evidence/cgroup-budget/integration-history.py`,
@@ -1778,6 +1778,8 @@ Continuous qualification02 (fdafd8248) remains active: first full coverage214PAS
 Write-pressure contention candidate4f7bef20e reviewed and integrated as289e247c6; targeted admission/background/cohort/budget and contention regressions PASS. Linux exact build and loaded natural-failure attribution remain OPEN. [Evidence](../../results/soak/write-pressure-contention-20261120.md). Many-file phase diagnostic integrated as651d71bef; attribution-only private run pending, unchanged frozen continuous workload.
 
 - [Filename directory diagnostic](../../results/soak/names-crazy-dirs-diagnostic-20261122.md): bounded native controls PASS; live EFS attribution and original latency acceptance NOTRUN.
+
+Combined integration full-gate controller: `scripts/evidence/cgroup-budget/combined-full.py`.
 
 
 ## Appendix 2 — Work queue — ordered items and source findings

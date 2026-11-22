@@ -23,7 +23,7 @@ fresh immutable export and retain failures under
 `/home/erbmi1/efs-artifacts/four-timeouts-20261122/` on the owned fcstor013
 fixture. Use the prior source-bound controls with fresh output names, the same
 250MiB client/512MiB daemon limits,2GiB/member, TCP/direct I/O, guards and
-original deadlines. A serial `make test-all` is required before integration
+original deadlines. The complete `make test-all` command catalogue is required before integration
 is described as fully qualified. No push or active-soak restart is authorized.
 
 ## Combined-candidate qualification
@@ -212,3 +212,31 @@ specific operations. Different profile signatures do not establish different
 causes, and the common statement does not prove a shared cause. Exact source
 is5a0ecccca; an isolated reproduction is NOTRUN. No active-soak service was
 accessed or changed.
+
+The next private integration also incorporates devel wave115
+`620c46c37f0cb21aaaa39c6f842ff569ec81ca70`; its client reply-wait changes
+require a new combined gate. The only textual merge conflict is additive
+budget rows, all retained. The complete code gate uses the repository's
+`scripts/make_test_summary.sh` with `EFS_TEST_TARGET=test-all`, eight test
+slots and two build jobs, rather than a serial Make invocation. This is the
+canonical catalogue runner: it records every command, continues past failures
+and distinguishes NOTRUN. Its command set includes test and test-long; no
+case or timeout is removed. The private unit remains limited to2GiB,200%CPU
+and1200s, with the same guards. Exact entry point is
+`scripts/evidence/cgroup-budget/combined-full.py SOURCE_PREFIX`. Any timeout,
+missing command or unexpected skip keeps qualification incomplete.
+
+The first mount-exclusion experiment onfd7589a0d FAILED: pausing the
+positively identified private FUSE client made both plain du and the
+background excluded-du inspection time out at4s. The guard stopped that
+fixture; four background operations then reported ENOENT and no qualification
+case ran. The foreground excluded-du receipt appeared after that stop and is
+not an independent success. All data is retained in
+`mountguard-integration-history/`; its final record reports no owned mounts.
+This falsifies the proposed excluded-du mechanism. The replacement worker
+walks directory FDs with no-follow opens, filters mount paths before stat,
+counts allocated blocks and deduplicates hard links. The bounded parent still
+requires a stable mount inventory, retries disappearance at most three times
+and refuses any unknown error. Ten tests PASS, including a real file/hard-link/
+symlink inventory whose mount-root stat is made to fail if attempted. Live
+confirmation and the final full gate remain pending.

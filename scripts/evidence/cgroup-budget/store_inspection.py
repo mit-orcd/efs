@@ -1,4 +1,7 @@
-"""Bounded du rescan when this fixture removes a file during inspection."""
+"""Bounded allocated-block inspection, never traversing child mounts."""
+import os
+import stat
+import sys
 import re
 from pathlib import Path
 import subprocess
@@ -20,9 +23,40 @@ def mounted_children(path, text):
     return sorted(set(result))
 
 
-def du_literal(path):
-    # GNU du exclusions are fnmatch patterns; do not turn fixture names into globs.
-    return ''.join({'*': '[*]', '?': '[?]', '[': '[[]', '\\': '[\\]'}.get(c, c) for c in path)
+def allocated_bytes(root, excluded):
+    """Count local allocated blocks without issuing getattr on child mounts.
+
+    Open directories relative to their parent FD without following symlinks.
+    Hard links count once, matching du's physical allocated-block accounting.
+    A changing/unreadable tree refuses; the caller owns the bounded rescan.
+    """
+    seen = set()
+    excluded = set(excluded)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    def visit(fd, path, device):
+        row = os.fstat(fd)
+        key = (row.st_dev, row.st_ino)
+        if key in seen: return 0
+        seen.add(key)
+        total = row.st_blocks * 512
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                name = path + '/' + entry.name
+                if name in excluded: continue  # before any stat/open of mount root
+                row = os.stat(entry.name, dir_fd=fd, follow_symlinks=False)
+                if row.st_dev != device: continue
+                if stat.S_ISDIR(row.st_mode):
+                    child = os.open(entry.name, flags, dir_fd=fd)
+                    try: total += visit(child, name, device)
+                    finally: os.close(child)
+                else:
+                    key = (row.st_dev, row.st_ino)
+                    if key not in seen:
+                        seen.add(key); total += row.st_blocks * 512
+        return total
+    fd = os.open(root, flags)
+    try: return visit(fd, str(root).rstrip('/'), os.fstat(fd).st_dev)
+    finally: os.close(fd)
 
 
 def inspect_store(path, run=subprocess.run, clock=time.monotonic,
@@ -34,9 +68,12 @@ def inspect_store(path, run=subprocess.run, clock=time.monotonic,
         if remaining <= 0:
             raise TimeoutError('store inspection deadline')
         mounts = mounted_children(path, mount_reader())
-        # -x still stats mount roots before checking their device. Exclude them
-        # before that stat; physical backing stores elsewhere remain counted.
-        args = ['du', '-sx', '-B1'] + ['--exclude=' + du_literal(p) for p in mounts] + [str(path)]
+        # GNU du/fts can stat even excluded mount roots. The worker filters
+        # names first and counts only physical backing storage.
+        remaining = deadline - clock()
+        if remaining <= 0:
+            raise TimeoutError('store inspection deadline')
+        args = [sys.executable, str(Path(__file__).resolve()), '--walk', str(path)] + mounts
         p = run(args, capture_output=True,
                 text=True, timeout=remaining, env={'LC_ALL': 'C', 'PATH': '/usr/bin:/bin'})
         attempts.append({'rc': p.returncode, 'stdout': p.stdout, 'stderr': p.stderr,
@@ -50,11 +87,24 @@ def inspect_store(path, run=subprocess.run, clock=time.monotonic,
                 return {'ok': False, 'attempts': attempts}
             return {'ok': True, 'bytes': int(fields[0]), 'attempts': attempts}
         errors = p.stderr.splitlines()
-        prefix = "du: cannot access '" + str(path) + '/'
+        prefix = "inspection: cannot access '" + str(path) + '/'
         suffix = "': No such file or directory"
         if p.returncode != 1 or not errors or not all(
                 line.startswith(prefix) and line.endswith(suffix) and
-                '/../' not in line[len("du: cannot access '"):-len(suffix)]
+                '/../' not in line[len("inspection: cannot access '"):-len(suffix)]
                 for line in errors):
             break
     return {'ok': False, 'attempts': attempts}
+
+if __name__ == '__main__':
+    assert len(sys.argv) >= 3 and sys.argv[1] == '--walk'
+    try:
+        print(str(allocated_bytes(sys.argv[2], sys.argv[3:])) + '\t' + sys.argv[2])
+    except FileNotFoundError as e:
+        # dirfd operations report a relative filename. Preserve a safe owned
+        # path only for the caller's whole-walk retry; never accept its subtotal.
+        name = str(e.filename)
+        if not name.startswith('/'):
+            name = sys.argv[2].rstrip('/') + '/' + name
+        print("inspection: cannot access '" + name + "': No such file or directory", file=sys.stderr)
+        sys.exit(1)

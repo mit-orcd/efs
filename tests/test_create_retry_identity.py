@@ -29,6 +29,7 @@ static __attribute__((unused)) void efs_setting_u64(const char *n, unsigned long
 #include <sys/stat.h>
 struct efs_conn {int fd;};
 static struct efs_conn connection;
+static void efs_conn_set_recv_timeout(struct efs_conn *c,int ms){(void)c;(void)ms;} /* K106 reply bound */
 static struct {uint64_t flock_token;unsigned node_count;} g_client={.node_count=4};
 static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER};
 static int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
