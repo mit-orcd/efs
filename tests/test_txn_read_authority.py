@@ -21,12 +21,13 @@ static int host_read_index(struct efs_raft_host *h,uint8_t group,int *hint) {
 int efs_txn_decision_get(struct efs_kv *kv,uint32_t shard,const struct efs_txid *id,int *decision) {
  (void)kv;(void)shard;(void)id;gets++;*decision=1;return decision_rc;
 }
+static void host_error_note(const char *what,int rc,int hint,void *from){(void)what;(void)rc;(void)hint;(void)from;}
 '''+function+r'''
 int main(void) {
  struct efs_raft_host host={.kv=(struct efs_kv *)1};struct efs_txid id={{1}};int decision=0;
  int refusals[]={EFS_ERR_BUSY,EFS_ERR_NOT_PRIMARY,EFS_ERR_IO};
  for(unsigned i=0;i<3;i++) {
-  read_rc=refusals[i];assert(host_txn_coord(&host,&id,1,&decision)==(read_rc==EFS_ERR_BUSY?EFS_ERR_BUSY:EFS_ERR_IO));
+  read_rc=refusals[i];assert(host_txn_coord(&host,&id,1,&decision)==read_rc);
   assert(!gets && !decision);
  }
  read_rc=EFS_OK;decision_rc=EFS_ERR_NOT_FOUND;
