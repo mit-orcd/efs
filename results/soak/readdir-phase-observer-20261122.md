@@ -61,3 +61,17 @@ inputs, duplicate/missing samples, receipt-copy isolation, and a 1,000-message
 flood. No EFS execution or live deployment occurred. A manifest/lease-aware
 launcher and controlled EFS run remain NOTRUN; the parser alone does not authorize
 or schedule them.
+
+## Private receiver follow-up
+
+On repair base `c65e49dba`, added a `Collector` context to the summary module.
+It owns only a temporary Unix datagram socket and receive thread, drains at most
+129 messages (the final one detects the 128-message parsing limit), and closes
+both on normal exit or exceptions. A 50ms socket timeout bounds idle shutdown;
+no raw datagrams survive parsing. Results are refused until receiver closure.
+
+Native macOS `python3 tests/test_readdir_phase_observer.py`: PASS, including
+queued-message drain, premature-result refusal, exception cleanup and temporary
+socket-directory absence. Existing observer/parser controls still pass. Linux
+receiver validation and the manifest/lease-aware process launcher remain NOTRUN.
+This context must not be mistaken for process, mount or fixture cleanup.

@@ -12,7 +12,7 @@ import threading
 ROOT = Path(__file__).resolve().parents[1]
 OBSERVER = ROOT / 'scripts/soak/readdir_steps_sitecustomize.py'
 sys.path.insert(0, str(ROOT / 'scripts/soak'))
-from readdir_phase_summary import Summary
+from readdir_phase_summary import Summary, Collector
 
 
 def check_summary():
@@ -40,8 +40,35 @@ def check_summary():
     assert summary.invalid <= 128 and len(summary.operations) == 1
 
 
+def check_collector():
+    with Collector() as collector:
+        address = collector.address
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sender:
+            sender.sendto(b'readdirop op=reader.listdir count=40 errors=0 total_ns=400 max_ns=10', address)
+        try:
+            collector.result()
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError('live receipt must be refused')
+    result = collector.result()
+    assert result['operations']['reader.listdir']['count'] == 40
+    assert result['receive_error'] is None
+    assert not Path(address).parent.exists()
+    # Error paths close the owned receiver as well as normal completion.
+    try:
+        with Collector() as collector:
+            address = collector.address
+            raise ValueError('simulated launcher failure')
+    except ValueError:
+        pass
+    assert not collector.thread.is_alive()
+    assert not Path(address).parent.exists()
+
+
 def main():
     check_summary()
+    check_collector()
     old_env = os.environ.pop('EFS_POSIX_PHASE_SOCKET', None)
     old_profile = threading.getprofile()
     assert old_profile is None, 'run in a fresh Python process'
