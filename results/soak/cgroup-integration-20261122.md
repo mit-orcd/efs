@@ -240,3 +240,31 @@ requires a stable mount inventory, retries disappearance at most three times
 and refuses any unknown error. Ten tests PASS, including a real file/hard-link/
 symlink inventory whose mount-root stat is made to fail if attempted. Live
 confirmation and the final full gate remain pending.
+
+## Wave115 combined candidate
+
+Exact immutable source `19d69036b` includes wave115, the reviewed cgroup
+fix, SETTLE helper and corrected inspection worker. Build and native parser,
+allocator, pressure notification, K136 capture, SETTLE semantics, frame and
+catalogue checks PASS on fcstor013 (59.757s build/controller run).
+The private mount test now demonstrates the intended distinction: a positively
+identified paused client makes original du time out at4s, while the FD walker
+returns10256384 bytes without accessing its mount. The background guard also
+remains healthy; the client is resumed in finally and no unit is killed by the
+guard. This verifies the harness mechanism, not attribution of the earlier
+untraced K35 interruption.
+
+Combined live controls PASS:300MiB truncate1.9s; original four cases
+0.439/1.139/0.701/0.401s under their unchanged15/75/15/15s deadlines;
+72/72 background transactions; client exit0 and no remaining mounts.
+All four real cgroup budget controls and both scoped Memcheck controls PASS.
+The canonical full catalogue is running separately; these controls do not
+stand in for it. Raw files are `mountguard-19d69036b/`,
+`wave115-memory-gates/`, `build-wave115-integration.log`, and
+`full-19d69036b/` in the retained remote evidence root. Run
+`python3 scripts/evidence/cgroup-budget/mountguard-live.py 19d69036b`
+from the matching export with the documented lease; the memory control uses
+`scripts/evidence/cgroup-budget/integration-memory.py` with the source/label
+changed to19d69036b/wave115 and TMPDIR set to the owned root's tmp directory.
+The exact executed control is also retained at
+`/tmp/efs-four-timeouts-20261122/wave115-memory-gates.py`.

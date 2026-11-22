@@ -22,7 +22,7 @@ living documents stay here, including the dated
 
 [Mtime close attribution](../../results/soak/mtime-close-profile-20261122.md): diagnostic80/80 complete;69 sampled slow closes attribute10.261s to REPORT and5.532s to PUT, no measured wb/append-lock wait. Synthetic/profiling limits retained; original timeout OPEN, no active-soak change.
 
-[Cgroup integration](../../results/soak/cgroup-integration-20261122.md): reviewed stack repair and combined memory/live controls PASS; full serial Linux gate interrupted by resource-inspection timeout during K35. Failure and checked mount cleanup retained; excluded-du experiment failed; replacement no-follow block walker and catalogue correction await fresh full qualification. No shared merge or soak deployment.
+[Cgroup integration](../../results/soak/cgroup-integration-20261122.md): wave115 combined source19d69036b build, live controls, real cgroup budgets and scoped Memcheck PASS. FD-walker guard live proof PASS after retained excluded-du failure. Complete test-all catalogue RUNNING; no shared merge or active-soak deployment.
 
 Integration guard reproducer: `scripts/evidence/cgroup-budget/integration-scanfix-full.py`, with `scripts/evidence/cgroup-budget/store_inspection.py`; see the linked integration evidence for retained failures and bounds. Earlier source-bound runs use
 `scripts/evidence/cgroup-budget/integration-history.py`,
