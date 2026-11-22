@@ -58,7 +58,7 @@ Found: 118 diagnostic keys in 286 (key, function) rows, 30 error codes; 395 `fpr
 | `data-commit` | `src/client/data_commit.c` | `efs_client_stripe_note` | `client/data_commit` |
 | `dcache-flush-fail` | `src/client/write.c` | `efs_dcache_flush_ino` | `client/write` |
 | `dcache-inode-gone` | `src/client/write.c` | `dcache_retire_gone` | `client/write` |
-| `dcache-pressure` | `src/client/efs_fuse/write.c` | `fuse_write_admit` | `client/efs_fuse.write` |
+| `dcache-pressure` | `src/client/efs_fuse/write.c` | `fuse_write_admit_run` | `client/efs_fuse.write` |
 | `degraded-mark` | `src/client/inode_rpc.c` | `efs_client_rpc_degraded_mark` | `client/inode_rpc` |
 | `efs-client` | `src/client/inode_rpc.c` | `efs_client_session_fence` | `client/inode_rpc` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_destroy` | `client/efs_fuse.main` |
@@ -330,5 +330,5 @@ Found: 118 diagnostic keys in 286 (key, function) rows, 30 error codes; 395 `fpr
 | `u1-patch-refused` | `src/client/write.c` | `u1_fault_patch_refused` | `client/write` |
 | `u1-released` | `src/client/write.c` | `u1_fault_hold` | `client/write` |
 | `write-admission-fail` | `src/client/efs_fuse/write.c` | `fuse_write_admission_error` | `client/efs_fuse.write` |
-| `write-pressure-exhausted` | `src/client/efs_fuse/write.c` | `fuse_write_admit` | `client/efs_fuse.write` |
+| `write-pressure-exhausted` | `src/client/efs_fuse/write.c` | `fuse_write_admit_run` | `client/efs_fuse.write` |
 | `write-queue` | `src/client/efs_fuse/writeback.c` | `efs_wb_enqueue_owned` | `client/efs_fuse.writeback` |

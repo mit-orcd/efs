@@ -1651,6 +1651,10 @@ living documents stay here, including the dated
 
 ### Current
 
+[Concurrent-create timeout](../../results/soak/concurrent-create-timeout-20261122.md): native bounded observer PASS; six recorded15s timeouts remain OPEN, live phase attribution NOTRUN. No product fix or deployment.
+
+[K153 local notification candidate](../status/k/K153.md): deterministic/native regression PASS; independent review, Linux build and live acceptance pending. No active run changed.
+
 [Normal09 deployed candidate](../../results/soak/qualification09-deployment-20261121.md): exact48300a2bc, Linux build and15regression scriptsPASS; first loaded round216PASS4FAIL3SKIP/223 with bothdeepcasesPASS; remainingtimeoutsOPEN. Prior diagnostic CLOSED/PRUNED4205/4205workloadPASS.
 
 [Deep phase diagnostic](../../results/soak/deep-phase-live-20261121.md): full suite214PASS7FAIL2SKIP/223; measured directory creation14.246s within15s timeout. Root cause remains OPEN; no product fix claimed.
