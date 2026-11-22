@@ -12,7 +12,8 @@ measured wait (see "The W5 commit").
   mount on node 1 (a second mount for reads), TCP, buffered I/O, 1 GiB quota per member, 276,100-byte files (three chunks, a fragment on
   every member). Work under `/tmp/efs-z2-*`, removed at the end.
 - Raw logs: `~/efs-artifacts/z2-k106-20261122/` on fstor007 with `SHA256SUMS` (build logs, `run-*`, `inflight-*`, `gate-fix.log`,
-  `halt-*`, `ops-*.jsonl`). Not committed; not needed to reproduce.
+  `halt-*`, `ops-*.jsonl`, `make-test*.log`, `san-tsan.log`, `san-asan.log`). Not committed; not needed to reproduce. The kept work
+  directories (client and daemon logs) and the three source trees were deleted after the runs; `work-dirs-removed.txt` lists them.
 
 ## The mechanism (what notices a halted member before 30 s)
 
@@ -91,6 +92,18 @@ Findings:
 | mutant: hook removed from `commit_one` | FAIL (killed) | |
 | `K106_EXPECT_MAX=20 python3 tests/test_k106_inflight_live.py commit` (live: DATA_COMMIT held in node 1, node 1 stopped, the write and fsync return the same bytes in about 6 s) | FAIL (39.05 s, rc 1) | PASS (6.03 to 6.10 s, wall 10 to 13 s) |
 | W5's `test_k114_read_sites.py view lane_view publication report` | FAIL | PASS |
+
+W5's commit was never run on Linux and broke four existing unit tests that compile the production text of the functions it changed
+(`test_writer_view_rpc.py`, `test_lane_writer_view_rpc.py`, `test_publication_rpc.py`, `test_inode_writer_view_budget.py`: no stub for
+the hook and the peer skip, and the old `EFS_ERR_NET` assertion on a failed receive) and the `data_commit.c` unit fixtures needed the
+hook stub (`tests/test_data_commit.c`, the review-graph fixture). All are updated: a failed receive now repeats on another voter (BUSY at
+the attempt bound, OK when the second attempt answers); a publication retire still returns the network error after one receive.
+
+Linux checks on a tree exported from the committed head (fstor007; overlay on the devel export, every changed file's sha256 compared with
+`git show HEAD:<file>`): `make -j8 all efsd tests/faults/efsd` rc 0; `make -k test` rc 0; `python3 tests/test_make_test_recipe.py` PASS;
+`python3 scripts/gen_settings.py --check` PASS; the live regression of the earlier cuts
+(`test_k114_read_sites_live.py getchunks query mkdir`, `test_k114_false_cut.py` truncate, append, create, chmod, xattr, utimens, flock)
+all rc 0; `tests/test_data_commit` and `_index` PASS. `tests/sanitizer_check.sh tsan`: VERDICT PASS (70 run, 0 failed, 877 s); `asan`: VERDICT PASS (84 run, 0 failed, 546 s).
 
 Budget rows added to `tests/budgets.tsv`; the unit test is in `make test-report-pressure`, the live gate in `make test-long`.
 
