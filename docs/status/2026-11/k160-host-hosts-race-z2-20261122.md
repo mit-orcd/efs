@@ -90,6 +90,10 @@ Linux checks on the final code head (fstor007, tree exported from the commit; lo
    Not covered: a thread of this process that is not counted in `g_live_conns` and not joined above (a detached worker spawned by a handler); none was found by reading,
    and none was exercised. Setting `hosted` to 0 before the free would not help such a thread (it reads `hosted` then `r`), so no change was made.
 
+Linux checks on the review-round code (commit `618c6ba2c`, fstor007, tree exported from it; logs `k160d-*`): `tests/test_k160_hosted_slot.py` PASS 3 of 3;
+build rc 0; `make -i test` rc 0, no failing recipe line; `tests/sanitizer_check.sh tsan` VERDICT PASS (70 run, 0 failed, 866 s); `asan` VERDICT PASS (84 run, 0 failed, 537 s).
+The commits after it change the page and the graph only.
+
 ## Reproduce
 
 ```bash
