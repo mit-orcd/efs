@@ -40,7 +40,7 @@ static void efs_buf_pressure_watch(pthread_mutex_t *m,int w){(void)m;(void)w;}
 static void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);}
 static pthread_mutex_t first=PTHREAD_MUTEX_INITIALIZER, second=PTHREAD_MUTEX_INITIALIZER;
 static uint64_t now, deadline;
-static int credit, available, flushes, selected, waits, depth, result, owned;
+static int chain, credit, available, flushes, selected, waits, depth, result, owned;
 static uint64_t stats_now_ms(void){return now;}
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
@@ -62,17 +62,24 @@ static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){selected++;return afte
 static void efs_buf_drain_enter(void){assert(!depth);depth++;}
 static void efs_buf_drain_leave(void){assert(depth==1);depth--;}
 static int pressure_flush_locked(efs_ino_t ino){
- assert(ino==43 && depth==1);flushes++;
+ assert((ino==43||(chain&&ino==42)) && depth==1);flushes++;
+ if(chain&&ino==43){pthread_mutex_unlock(&first);return 0;} /* 42's holder lets go; no room yet */
+ if(chain&&ino==42){available=1;return 0;}
  if(!result){available=1;owned=0;}return result;
 }
 ''' + fn('wb_lock_budget_observed')+fn('wb_lock_budget').replace('int wb_lock_budget(', 'int __attribute__((unused)) wb_lock_budget(') + fn('fuse_pressure_flush') + fn('fuse_write_admit_run').replace('fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)', 'fuse_write_admit(size_t size)') + r'''
-static void reset(void){now=1;deadline=40;credit=available=flushes=selected=waits=depth=result=0;owned=1;}
+static void reset(void){now=1;deadline=40;chain=credit=available=flushes=selected=waits=depth=result=0;owned=1;}
 int main(void){
  pthread_mutex_lock(&first);
  reset();int rc=fuse_write_admit(262144);
  printf("held-first available-second: rc=%d flushes=%d waits=%d now=%llu credit=%d\n",rc,flushes,waits,(unsigned long long)now,credit);fflush(stdout);
  assert(!rc && credit && flushes==1 && !waits && now==1 && deadline==40 && !owned && !depth);
  efs_buf_unreserve();
+ /* Progress clears the cycle mark: 42 held, 43 drains without making room and its flush lets 42 go;
+  * the pass returns to 42 and must flush it, not stop as if every candidate were still held. */
+ reset();chain=1;assert(!fuse_write_admit(4));
+ assert(flushes==2 && credit && !waits && !depth);
+ efs_buf_unreserve();chain=0;pthread_mutex_lock(&first);
  /* A real selected-inode refusal must not be relabelled contention. */
  const int errors[]={EFS_ERR_BUSY,EFS_ERR_IO,EFS_ERR_QUOTA,EFS_ERR_NOMEM};
  const int expected[]={-EAGAIN,-EIO,-ENOSPC,-ENOMEM};

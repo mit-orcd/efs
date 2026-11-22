@@ -20,6 +20,8 @@ s = (root / 'src/client/inode_rpc.c').read_text()
 a = s.index('void efs_client_session_fence(int rc)')
 b = s.index('/* REGISTER/ESTABLISH refuse', a)
 latch = s[a:b]
+e0 = s.index('int efs_client_session_end(void)')
+endfn = s[e0:s.index('\n}\n', e0) + 3]
 # Production must not touch either latch with a plain access: every use is
 # the operand of an __atomic builtin.
 for field in ('started', 'fenced'):
@@ -31,6 +33,7 @@ harness = r'''
 #include "efs/protocol.h"
 #include "efs/meta_cmd.h"
 #include "efs/session.h"
+#include "efs/session_revoke.h"
 #include <assert.h>
 #include <errno.h>
 #include <unistd.h>
@@ -42,7 +45,8 @@ static pthread_mutex_t opid_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct { uint8_t opid_uuid[EFS_OPID_UUID_LEN]; uint32_t opid_epoch;
     int session_started, session_fenced; uint8_t append_session_shards[512]; } g_client;
 const char *efs_strerror(int rc) { (void)rc; return "test"; }
-void efs_buf_pressure_progress(void) {}
+static unsigned long progress_calls;
+void efs_buf_pressure_progress(void) { __atomic_fetch_add(&progress_calls, 1, __ATOMIC_RELAXED); }
 static int efs_client_publication_id(uint64_t sequence, struct efs_opid *out) {
     memset(out, 0, sizeof(*out)); out->client_uuid[0] = 9; out->session_epoch = 1;
     out->seq = sequence; return EFS_OK;
@@ -63,7 +67,19 @@ static int session_command_reply(uint32_t shard, const uint8_t *command, uint32_
 static int publication_session_command(uint32_t shard, const uint8_t *command, uint32_t bytes) {
     (void)shard; (void)command; (void)bytes; assert(0); return EFS_ERR_INVAL;
 }
-''' + latch + r'''
+static int session_revoke_submit(void *c, const uint8_t *p, uint32_t n, struct efs_msg_raft_mkfs_reply *o)
+{ (void)c; (void)p; (void)n; (void)o; return EFS_OK; }
+static void session_revoke_progress(void *c, const char *st, uint32_t d, uint32_t t)
+{ (void)c; (void)st; (void)d; (void)t; }
+int efs_session_revoke(const struct efs_session_rpc *r, const uint8_t u[EFS_OPID_UUID_LEN],
+                       struct efs_session_revoke_result *res)
+{ (void)r; (void)u; memset(res, 0, sizeof(*res)); res->phase = ""; res->reason = ""; return EFS_OK; }
+static uint64_t rpc_deadline;
+uint64_t efs_client_rpc_deadline_ms(void) { return rpc_deadline; }
+void efs_client_rpc_set_deadline_ms(uint64_t m) { rpc_deadline = m; }
+static char g_session_end_reason[128];
+#define EFS_CLIENT_REVOKE_PARALLEL 16u
+''' + latch + '\n' + endfn + r'''
 #ifndef ROUNDS
 #define ROUNDS 200
 #endif
@@ -112,6 +128,14 @@ int main(void) {
     }
     printf("checks=%lu regressions=%lu unfenced=%lu owner_queries=%lu rounds=%u\n",
            checks, regressions, unfenced, owner_queries, (unsigned)ROUNDS);
+    /* Every fencer's latch signals pressure waiters (they re-check the fence). */
+    assert(progress_calls >= (unsigned long)ROUNDS * FENCERS);
+    /* The unmount path latches fenced and signals, through the production function. */
+    __atomic_store_n(&g_client.session_started, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_client.session_fenced, 0, __ATOMIC_RELEASE);
+    unsigned long before = progress_calls;
+    assert(efs_client_session_end() == EFS_OK);
+    assert(efs_client_session_fenced() && progress_calls == before + 1);
     assert(checks > 0 && !regressions && !unfenced && owner_queries > 0);
     return 0;
 }

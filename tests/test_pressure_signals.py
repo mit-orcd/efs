@@ -129,7 +129,7 @@ static void woken_by(void (*act)(void)){
  assert(wait_rc==EFS_OK);assert(wait_ms<1500);assert(!g_pressure_waiters);
 }
 static void act_unreserve(void){efs_buf_unreserve();}
-static void act_meta(void){efs_buf_pressure_progress_metadata();}
+static void act_commit(void){efs_buf_pressure_progress();}
 static struct rdcache_ent rd;
 static void act_unpin(void){efs_rdcache_unpin(&rd);}
 static struct dcache_ent dc;
@@ -137,31 +137,40 @@ static void act_dcache(void){pthread_mutex_lock(&rd_mu);pthread_mutex_unlock(&rd
 static void *fence_and_free(void *b){
  __atomic_store_n(&fenced,1,__ATOMIC_RELEASE);efs_buf_free(b,32u<<20);efs_buf_pressure_progress();return NULL;
 }
-/* Lost-wake stress: per round the signaler publishes `flag` then signals; the waiter arms
- * (begin, reset), checks `flag`, and otherwise sleeps. A miss is a 2 s stall, not a pass. */
-enum {ROUNDS=20000};
-static int flag,arrive,stress_miss;
+/* Lost-wake race, the store-buffer pattern: after a rendezvous the signaler publishes `flag` with a
+ * RELEASE store (a plain MOV on x86-64, as efs_client_session_end's latch is) and signals, while the
+ * waiter registers (begin), re-arms (reset), checks `flag`, and otherwise sleeps. Without the
+ * signaler's fence the store can wait in the store buffer while the count is read as 0, and the
+ * waiter reads flag as 0: a miss, a 50 ms stall, counted. Many rounds; stops at the first misses. */
+#ifndef RACE_ROUNDS
+#define RACE_ROUNDS 1000000
+#endif
+static int flag,arrive,stress_miss,stress_quit,stress_rounds;
 static void rendezvous(int k){
  __atomic_fetch_add(&arrive,1,__ATOMIC_SEQ_CST);
  while(__atomic_load_n(&arrive,__ATOMIC_SEQ_CST)<2*(k+1)){}
 }
 static void *stress_waiter(void *unused){
  (void)unused;
- for(int k=0;k<ROUNDS;k++){
-  struct efs_buf_pressure_waiter w;efs_buf_pressure_begin(&w);efs_buf_pressure_reset();
+ for(int k=0;k<RACE_ROUNDS;k++){
   rendezvous(2*k);
-  if(__atomic_load_n(&flag,__ATOMIC_ACQUIRE)!=k+1&&efs_buf_pressure_wait(ms()+2000)!=EFS_OK)stress_miss++;
+  struct efs_buf_pressure_waiter w;efs_buf_pressure_begin(&w);efs_buf_pressure_reset();
+  if(__atomic_load_n(&flag,__ATOMIC_ACQUIRE)!=k+1&&efs_buf_pressure_wait(ms()+50)!=EFS_OK&&++stress_miss>=3)
+   __atomic_store_n(&stress_quit,1,__ATOMIC_SEQ_CST);
   efs_buf_pressure_end(&w);
   rendezvous(2*k+1);
+  if(__atomic_load_n(&stress_quit,__ATOMIC_SEQ_CST)){stress_rounds=k+1;break;}
+  stress_rounds=k+1;
  }
  return NULL;
 }
 static void *stress_signaler(void *unused){
  (void)unused;
- for(int k=0;k<ROUNDS;k++){
+ for(int k=0;k<RACE_ROUNDS;k++){
   rendezvous(2*k);
   __atomic_store_n(&flag,k+1,__ATOMIC_RELEASE);efs_buf_pressure_progress();
   rendezvous(2*k+1);
+  if(__atomic_load_n(&stress_quit,__ATOMIC_SEQ_CST))break;
  }
  return NULL;
 }
@@ -215,19 +224,18 @@ int main(void){
   assert(!efs_buf_reserve_request(30u<<20,0));need_bytes=16u<<20;
   woken_by(act_unreserve);need_bytes=0;
  }
- /* (5c) A commit's signal wakes a waiter the metadata budget blocks, and not one it does not. */
+ /* (5c) A commit makes an idle bodyless entry the waiter's own trim could free. The waiter is blocked
+  * on body room with metadata room to spare; the commit signal must wake it anyway, because another
+  * thread can take the metadata afterwards and no later event would be judged in its favour. */
  {
-  void *m=efs_buf_metadata_alloc(8u<<20);assert(m);need_meta=4096;need_bytes=0;
-  woken_by(act_meta);
-  efs_buf_metadata_free(m,8u<<20);need_meta=0;
-  struct efs_buf_pressure_waiter w;efs_buf_pressure_begin(&w);efs_buf_pressure_need(1u<<20,4096);efs_buf_pressure_reset();
-  efs_buf_pressure_progress_metadata();assert(!w.changed);  /* metadata has room: nothing to reclaim for it */
-  efs_buf_pressure_end(&w);
+  assert(!efs_buf_reserve_request(30u<<20,0));need_bytes=16u<<20;need_meta=4096;
+  woken_by(act_commit);
+  efs_buf_unreserve();need_bytes=0;need_meta=0;
  }
  /* (6b) the same, from two threads: no round may end in a stall */
  {
   pthread_t a,b;assert(!pthread_create(&a,NULL,stress_waiter,NULL));assert(!pthread_create(&b,NULL,stress_signaler,NULL));
-  assert(!pthread_join(a,NULL));assert(!pthread_join(b,NULL));assert(!stress_miss&&!g_pressure_nwaiters);
+  assert(!pthread_join(a,NULL));assert(!pthread_join(b,NULL));printf("race rounds=%d misses=%d\n",stress_rounds,stress_miss);assert(!stress_miss&&!g_pressure_nwaiters);
  }
  /* (6) A signaler that finds a registered waiter wakes it through the lock-free count. */
  {
@@ -257,7 +265,7 @@ with tempfile.TemporaryDirectory(prefix='efs-pressure-signals-') as d:
 w = (root / 'src/client/write.c').read_text()
 m = re.search(r"^static int dcache_note_committed\([^;]+?\)\n\{", w, re.M)
 body = w[m.start():w.index("\n}\n", m.end())]
-assert 'if (hit)\n        efs_buf_pressure_progress_metadata();' in body, 'a commit must signal pressure waiters'
+assert 'if (hit)\n        efs_buf_pressure_progress();' in body, 'a commit must signal pressure waiters'
 i = open(root / 'src/client/inode_rpc.c').read()
 for latch in ('__atomic_exchange_n(&g_client.session_fenced,1,__ATOMIC_ACQ_REL);',
               '__atomic_store_n(&g_client.session_fenced,1,__ATOMIC_RELEASE);'):
