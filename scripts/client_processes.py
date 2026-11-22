@@ -183,7 +183,23 @@ def alive(pid, stamp, proc=Path('/proc')):
         fields = stat_fields(proc, pid)
     except (FileNotFoundError, ProcessLookupError):
         return False
-    return fields[0] not in ('Z', 'X') and fields[19] == stamp
+    if fields[19] != stamp:
+        return False
+    if fields[0] not in ('Z', 'X'):
+        return True
+    # K157: a zombie leader is still the process while another thread runs: the threads share the
+    # descriptor table, so the mount lock (descriptor 9 of client.sh) is held until the last one is gone.
+    try:
+        tasks = list((proc/str(pid)/'task').iterdir())
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    for task in tasks:
+        try:  # one thread gone before its stat is read says nothing about the others
+            if task.name != str(pid) and stat_fields(proc/str(pid)/'task', task.name)[0] not in ('Z', 'X'):
+                return True
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    return False
 
 
 def euid(proc, pid):
