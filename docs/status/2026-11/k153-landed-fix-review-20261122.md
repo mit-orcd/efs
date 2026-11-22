@@ -5,7 +5,7 @@ Linked row: [K153](../k/K153.md).
 
 ## Source and environment
 
-- Tested head: branch `z5b-k153-devel` at `c9a123ce8`, cut from devel `3dcd30184`
+- Tested head: branch `z5c-k153-b5ba` (cut from devel `b5ba068df`; the measured code is the `3dcd30184` client code plus the four gate-fix commits)
   (four test/soak commits and one admission-constant commit).
 - Compared trees on fstor007 (Linux, 96 CPUs, TCP loopback, buffered I/O):
   `8f2ac6540` (poll, wave 111), devel `3dcd30184` plus the repairs ("landed"),
