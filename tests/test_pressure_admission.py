@@ -22,6 +22,7 @@ code=r'''
 typedef uint64_t efs_ino_t;
 static int expired,available=1,credit,kicks,worker=1,high=1,drains,drain_rc,unreserves,cohorts_to_free=1,whole_drains;
 static uint64_t now=1,deadline;static int no_dirty,expire_drain,waits;
+static int efs_client_session_fenced(void){return 0;}
 static int efs_client_rpc_past_deadline(void){return expired||(deadline&&now>=deadline);}
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
