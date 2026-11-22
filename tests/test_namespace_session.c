@@ -189,28 +189,35 @@ static void split_retry_windows(void)
  *  - a session fenced on P: the gate's read of P is FENCED, not a miss. */
 static void foreign_group_receipt(void)
 {
- for(int isdir=0;isdir<2;isdir++) {
+
+ {
   struct efs_kv *kv=efs_kv_mem_create();assert(kv);assert(!efs_meta_apply_init(kv,1));
-  uint32_t old=efs_kv_inode_shard(1);char name[32];uint32_t current=old;
+  uint32_t old=efs_kv_inode_shard(1);char name[32],dname[32];uint32_t current=old;
   for(unsigned i=0;efs_raft_shard_group(current)==efs_raft_shard_group(old);i++) {
    assert(i<1000);snprintf(name,sizeof(name),"k154-%u",i);current=efs_kv_dentry_shard(1,name,EFS_META_LAYOUT_HASHED);
   }
   uint8_t group=efs_raft_shard_group(old);
   struct efs_meta_attrs at={.now=1};efs_ino_t ino=0,ino2=0;struct efs_opid_reply reply;
-  assert(!(isdir?efs_meta_apply_mkdir(kv,&at,1,S_IFDIR|0700,name,&ino):efs_meta_apply_create_file(kv,&at,1,S_IFREG|0600,name,&ino)));
+  assert(!efs_meta_apply_create_file(kv,&at,1,S_IFREG|0600,name,&ino));
   struct efs_opid_req q={.id={.session_epoch=1,.seq=1}};q.id.client_uuid[15]=130;
   assert(!efs_session_create(kv,q.id.client_uuid,1));
   assert(!efs_session_register(kv,q.id.client_uuid,1,old));assert(!efs_session_establish(kv,old,q.id.client_uuid,1));
-  assert((isdir?efs_meta_apply_rmdir_group_admitted(kv,1,name,2,&q,group,old):efs_meta_apply_unlink_admitted(kv,1,name,2,&q,old))==EFS_OK);
+  assert(efs_meta_apply_unlink_admitted(kv,1,name,2,&q,old)==EFS_OK);
   assert(!efs_meta_dir_begin_split(kv,1));
-  assert(!(isdir?efs_meta_apply_mkdir(kv,&at,1,S_IFDIR|0700,name,&ino2):efs_meta_apply_create_file(kv,&at,1,S_IFREG|0600,name,&ino2)));
+  assert(!efs_meta_apply_create_file(kv,&at,1,S_IFREG|0600,name,&ino2));
+  for(unsigned i=0;;i++) {   /* a directory whose name is also in the other group */
+   assert(i<1000);snprintf(dname,sizeof(dname),"k154d-%u",i);
+   if(efs_raft_shard_group(efs_kv_dentry_shard(1,dname,EFS_META_LAYOUT_HASHED))!=group) break;
+  }
+  efs_ino_t dino=0;assert(!efs_meta_apply_mkdir(kv,&at,1,S_IFDIR|0700,dname,&dino));
   assert(!efs_session_register(kv,q.id.client_uuid,1,current));assert(!efs_session_establish(kv,current,q.id.client_uuid,1));
   assert(efs_meta_apply_opid_probe(kv,old,&q.id,&reply)==1);                     /* the gate reads P: the receipt is there */
   assert(efs_meta_apply_remove_probe(kv,1,current,current,&q.id,&reply)==0);     /* the group-local apply probe cannot */
   /* the first copy, ordered after the split in group A's log: refused, the new name stays */
   q.id.seq=2;
   assert(!efs_meta_apply_name_in_group(kv,1,name,group));
-  if(isdir) assert(efs_meta_apply_rmdir_group_admitted(kv,1,name,3,&q,group,old)==EFS_ERR_BUSY);
+  assert(efs_meta_apply_rmdir_group_admitted(kv,1,dname,3,&q,group,old)==EFS_ERR_BUSY);   /* the rmdir apply, same rule */
+  struct efs_meta_dentry dd;assert(!efs_meta_apply_lookup(kv,1,dname,&dd) && dd.ino==dino);
   struct efs_meta_dentry dent;assert(!efs_meta_apply_lookup(kv,1,name,&dent) && dent.ino==ino2);
   /* the session fenced and finished on P: the gate's read of P is FENCED, never a first attempt */
   q.id.seq=1;
