@@ -1139,8 +1139,8 @@ tests/test_open_interface: tests/test_open_interface.c src/client/efs_fuse/open.
 tests/test_find_res_interface: tests/test_find_res_interface.c src/client/efs_fuse/find_res.c $(wildcard src/client/efs_fuse/*.h) src/client/client_internal.h
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client -o $@ $< src/client/efs_fuse/find_res.c $(LDFLAGS)
 
-# Task U1: the real PUT window through put_window.h; the test defines the one
-# symbol the module takes from elsewhere (the RPC deadline), so no $(LIB).
+# Task U1: the real PUT window through put_window.h; the test defines the two
+# symbols the module takes from elsewhere (RPC deadline, pressure notify), so no $(LIB).
 tests/test_put_window_interface: tests/test_put_window_interface.c src/client/put_window.c src/client/put_window.h src/client/client_internal.h
 	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/client -o $@ $< src/client/put_window.c $(LDFLAGS)
 

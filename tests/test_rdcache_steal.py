@@ -54,6 +54,7 @@ static void *efs_buf_alloc_prefetch(uint32_t n)
     live++; allocs++;
     return malloc(n);
 }
+static void efs_buf_pressure_progress(void) {}
 static void efs_buf_free(void *p, uint32_t n)
 {
     assert(p && n == LEN && live > 0);

@@ -1,7 +1,8 @@
 /* Task U1: the PUT window through its owner interface (put_window.h).
  *
  * Links the real src/client/put_window.c and nothing else of the client; the
- * only symbol it takes from elsewhere is efs_client_rpc_deadline_ms, defined
+ * only symbols it takes from elsewhere are efs_client_rpc_deadline_ms and
+ * efs_buf_pressure_progress, defined
  * here as a settable stub. Each case leaves every window closed.
  *
  * Cases: open then close leaves the window closed; two opens need two
@@ -24,6 +25,8 @@
 
 static uint64_t rpc_deadline; /* 0 = none */
 
+/* put_win_close() notifies pressure waiters; none exist in this test. */
+void efs_buf_pressure_progress(void) {}
 uint64_t efs_client_rpc_deadline_ms(void) { return __atomic_load_n(&rpc_deadline, __ATOMIC_ACQUIRE); }
 
 static uint64_t now_ms(void)
