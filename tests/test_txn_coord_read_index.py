@@ -72,7 +72,7 @@ def run(src, d, name):
 MUTANTS = {
     'old mapping: only BUSY passes': ('if (rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY) {', 'if (rc == EFS_ERR_BUSY) {'),
     'NET and NO_QUORUM become IO': ('return rc == EFS_ERR_NET || rc == EFS_ERR_NO_QUORUM ? EFS_ERR_BUSY : rc;', 'return rc;'),
-    'hint not carried': ('g_coord_hint = hint;', ';'),
+    'hint not carried': ('g_coord_hint = hint;', '(void)hint;'),
     'own id carried as hint': ('hint >= 0 && hint != h->raft_id', 'hint >= 0'),
     'hint kept for the next reply': ('    g_coord_hint = -1;\n    if (out->status', '    if (out->status'),
 }
