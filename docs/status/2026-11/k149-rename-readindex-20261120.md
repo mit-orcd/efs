@@ -45,7 +45,15 @@ Live mutants (`scripts/evidence/k149/mutant.py TREE remove|late`, patches a buil
 
 ## Live mutant run
 
-Filled in by the Z1 follow-up: see the report (the run is on a built tree, results in `~/efs-artifacts/z1-k149-20261122/`).
+Tree built from the branch head on fstor007 (load about 20 from other sessions); `mutant.py` patched `raft_host.c`, rebuilt `tests/faults/efsd`, ran the live test, restored the source.
+
+| Mutant | Live test | Evidence |
+| --- | --- | --- |
+| `remove`: victim-group ReadIndex deleted | FAIL, KILLED | the rename was held after reading the stale row, then returned `status=0` ("acted on a victim row older than the ReadIndex of its group") |
+| `late`: ReadIndex after `host_victim_check` (the devel order) | FAIL, KILLED | same: held after the row read, `status=0` |
+| none (fixed tree, control) | PASS | refused before the row read, `status=7` |
+
+Logs: `~/efs-artifacts/z1-k149-20261122/mutant-*.log` with `SHA256SUMS`.
 
 ## Cost
 
