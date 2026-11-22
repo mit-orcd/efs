@@ -429,7 +429,6 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
         int delay_us = 2000;
         for (int attempt = 0; attempt < 400; attempt++) {
             if(efs_client_rpc_past_deadline()){rc=EFS_ERR_BUSY;break;}
-            foreign = 0; /* K129: only the last refusal counts for the cause line */
             rc=append_publication_wait(ino,&held);
             if(rc!=EFS_OK)break;
             if (slot < 0) {
@@ -471,7 +470,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
                  * replayed like a BUSY and learns that offset, no hole. */
                 if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
                 int fenced = append_abandon_identity(ino, len, &q, 1);
-                if (wb_lock_budget(append_mu(ino)) != EFS_OK) { rc = EFS_ERR_BUSY; foreign = 0; break; }
+                if (wb_lock_budget(append_mu(ino)) != EFS_OK) { rc = EFS_ERR_BUSY; break; }
                 held = 1;
                 if (fenced == 1) {
                     efs_client_append_end(slot); slot = -1; sent = 0;
@@ -483,6 +482,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
                 rc = EFS_ERR_BUSY;
             }
             if (rc != EFS_ERR_BUSY) {
+                foreign = 0; /* K129: an error of its own (own fence, RPC) ends the wait; do not blame the owner */
                 fprintf(stderr,
                         "append_rsv ino=%llu len=%llu rc=%d ns=%llu start=%llu\n",
                         (unsigned long long)ino, (unsigned long long)len, rc,
@@ -502,7 +502,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
         if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
         append_abandon_identity(ino, len, &q, 0);
     }
-    if (foreign && (rc != EFS_OK || ns < len)) {
+    if (foreign && (rc != EFS_OK || ns < len) && !efs_client_session_fenced()) {
         /* K129: the owner of the OPEN rows is another session; only its fence releases them. */
         fprintf(stderr, "append-foreign-open ino=%llu len=%llu rc=%d: another session holds OPEN appends; "
                 "fence it if it is dead (docs/how-it-works/failure-routes.md)\n",

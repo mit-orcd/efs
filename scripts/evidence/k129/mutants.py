@@ -32,7 +32,7 @@ MUTANTS = [
      r'AssertionError: B appended behind a dead appender with no fence'),
     ('fence-no-retire', 'kill', AP, RET, RET.replace('    if(rc==EFS_OK)rc=', '    if(0)rc=', 1),
      r"AssertionError: \('fence'"),
-    ('no-cause-line', 'kill', 'src/client/efs_fuse/append.c', '    if (foreign && (rc != EFS_OK || ns < len)) {',
+    ('no-cause-line', 'kill', 'src/client/efs_fuse/append.c', '    if (foreign && (rc != EFS_OK || ns < len) && !efs_client_session_fenced()) {',
      '    if (0) {', r'AssertionError: cause line missing'),
     ('watermark-rewound', 'survive', MA, BASE, BASE + '    if (hole) cur.watermark = rsv.off;\n', ''),
     ('retire-as-completed', 'survive', AP, RET, RET.replace('FENCED_HOLE', 'COMPLETED', 1), ''),
