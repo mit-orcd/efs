@@ -6,9 +6,9 @@ transaction's coordinator group for its decision (host_txn_coord ->
 host_read_index). NOT_PRIMARY there (a follower that cannot apply the leader's
 index in time, or a moved leader) is a redirect the client retries; mapping it
 to IO made the application see EIO for a name that exists. What the call can
-end with besides OK, BUSY and NOT_PRIMARY: INVAL (a stopping peer answers at
-once) and UNFORMED, which mean "this peer is not serving" and become
-NOT_PRIMARY; IO, NOMEM, NO_QUORUM, NET and PROTO stay IO (I9). An unhosted
+end with besides OK, BUSY and NOT_PRIMARY (a stopping peer answers NOT_PRIMARY itself, with no hint,
+tests/test_not_running_answer.py): INVAL, UNFORMED, IO, NOMEM, NO_QUORUM, NET and PROTO stay IO (I9);
+INVAL is a bad payload and is never retried. An unhosted
 coordinator stays NOT_PRIMARY. The coordinator's leader, when it is not this
 member, reaches host_txn_read_coord's context (and from there the LOOKUP reply,
 tests/test_lookup_replacement.py) and never outlives one call. The diagnostic
@@ -41,7 +41,7 @@ int efs_txn_decision_get(struct efs_kv*kv,uint32_t s,const struct efs_txid*t,int
 int main(void){
  struct efs_kv *kv=(struct efs_kv*)&ri_rc;struct efs_raft_host h={.kv=kv};struct efs_txid t={{1}};int dec=0;
  static const struct {int in,out;} m[]={{EFS_ERR_BUSY,EFS_ERR_BUSY},{EFS_ERR_NOT_PRIMARY,EFS_ERR_NOT_PRIMARY},
-  {EFS_ERR_INVAL,EFS_ERR_NOT_PRIMARY},{EFS_ERR_UNFORMED,EFS_ERR_NOT_PRIMARY},{EFS_ERR_IO,EFS_ERR_IO},
+  {EFS_ERR_INVAL,EFS_ERR_IO},{EFS_ERR_UNFORMED,EFS_ERR_IO},{EFS_ERR_IO,EFS_ERR_IO},
   {EFS_ERR_NOMEM,EFS_ERR_IO},{EFS_ERR_NO_QUORUM,EFS_ERR_IO},{EFS_ERR_NET,EFS_ERR_IO},{EFS_ERR_PROTO,EFS_ERR_IO}};
  ri_rc=0;assert(host_txn_coord(&h,&t,0,&dec)==0 && dec==EFS_TXN_COMMIT);
  for(unsigned i=0;i<sizeof m/sizeof *m;i++){ri_rc=m[i].in;assert(host_txn_coord(&h,&t,0,&dec)==m[i].out);}
@@ -58,7 +58,7 @@ int main(void){
  now=5000000;for(int i=0;i<50;i++)host_error_note("kind-a",1,-1,0);
  host_error_note("kind-b",1,-1,0);assert(lines_a==20 && lines_b==1);
  now=6000000;host_error_note("kind-a",1,-1,0);assert(lines_a==21);
- puts("txn coordinator read index: NOT_PRIMARY, BUSY and not-serving retry, hard failures stay IO, hint per call, one window per kind PASS");return 0;}
+ puts("txn coordinator read index: NOT_PRIMARY, BUSY retry, hard failures stay IO, hint per call, one window per kind PASS");return 0;}
 '''
 
 
@@ -73,7 +73,7 @@ def run(src, d, name):
 # each (old, new) breaks one rule of the fix; the harness must fail on every one
 MUTANTS = {
     'old mapping: only BUSY passes': ('if (rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY) {', 'if (rc == EFS_ERR_BUSY) {'),
-    'stopping peer (INVAL, UNFORMED) stays IO': ('return rc == EFS_ERR_INVAL || rc == EFS_ERR_UNFORMED ? EFS_ERR_NOT_PRIMARY : rc;', 'return rc;'),
+    'INVAL retried as NOT_PRIMARY': ('if (rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY) {', 'if (rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY || rc == EFS_ERR_INVAL) {'),
     'hint not recorded': ('g_coord_hint = hint;', '(void)hint;'),
     'own id carried as hint': ('hint >= 0 && hint != h->raft_id', 'hint >= 0'),
     'hint not cleared before the call': ('g_coord_hint=-1;\n    int rc=host_txn_coord(', 'int rc=host_txn_coord('),

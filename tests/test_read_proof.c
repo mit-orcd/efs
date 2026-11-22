@@ -205,7 +205,7 @@ int read_proof_host_remote(struct efs_raft_host *h, uint8_t group, int leader,
         h->on_remote(h);
     if (h->remote_override)
         return h->remote_override(h, group, rep);
-    if (h->remote_rc == EFS_OK) {
+    if (h->remote_rc == EFS_OK || h->remote_rc == EFS_ERR_NOT_PRIMARY) { /* the peer's own reply carries its hint */
         rep->index = h->remote_index;
         rep->leader_hint = h->remote_hint;
     }
@@ -1216,6 +1216,20 @@ static void test_follower_redirect_and_failure_matrix(void)
         assert(hint == (valid ? remote_hint : 1));
         assert(read_proof_read(&h->rp, GROUP, NULL) ==
                (valid ? EFS_ERR_NOT_PRIMARY : EFS_ERR_BUSY));
+    }
+    /* The peer that refused (NOT_PRIMARY: not the leader, or stopping) never comes back as the hint:
+     * none. A BUSY (unreached) peer is still the one to retry. */
+    h->remote_rc = EFS_ERR_NOT_PRIMARY; h->applied_rc = EFS_OK;
+    for (int remote_hint=-1; remote_hint<=2; remote_hint+=3) {
+        int hint = -9;
+        h->remote_hint = remote_hint;
+        assert(read_proof_read(&h->rp, GROUP, &hint) == EFS_ERR_NOT_PRIMARY);
+        assert(hint == -1); /* the coalescer keeps no hint on a refusal: back off, never the refuser */
+    }
+    h->remote_rc = EFS_ERR_BUSY; h->remote_hint = -1;
+    {
+        int hint = -9;
+        assert(read_proof_read(&h->rp, GROUP, &hint) == EFS_ERR_BUSY && hint == 1);
     }
     free_host(h);
 }

@@ -1067,31 +1067,34 @@ int fuse_stat_errno(int rc)
 void fuse_create_eio_note(const char *stage, efs_ino_t parent, const char *name,
                           const char *what, int val)
 {
+    /* One window per stage: a LOOKUP storm must not hide the file-open or reopen line. */
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-    static struct timespec win;
-    static unsigned lines, dropped;
+    static struct { char stage[16]; time_t sec; unsigned lines; } w[4];
     struct timespec now;
-    unsigned lost = 0;
+    unsigned i, n = 0;
     int ok;
 
     clock_gettime(CLOCK_MONOTONIC, &now);
     pthread_mutex_lock(&mu);
-    if (now.tv_sec != win.tv_sec) {
-        win = now;
-        lost = dropped;
-        dropped = lines = 0;
+    for (i = 0; i < 4 && w[i].stage[0] && strncmp(w[i].stage, stage, sizeof(w[i].stage)); i++)
+        ;
+    if (i == 4)
+        i = 3; /* shortcut: more than four stages share the last window, add a slot with a new stage */
+    if (!w[i].stage[0])
+        snprintf(w[i].stage, sizeof(w[i].stage), "%s", stage);
+    if (now.tv_sec != w[i].sec) {
+        w[i].sec = now.tv_sec;
+        w[i].lines = 0;
     }
-    ok = lines < 20;
-    if (ok)
-        lines++;
-    else
-        dropped++;
+    ok = w[i].lines < 20;
+    if (w[i].lines <= 20)
+        n = ++w[i].lines;
     pthread_mutex_unlock(&mu);
-    if (lost)
-        fprintf(stderr, "create-eio: %u lines suppressed in the previous second\n", lost);
     if (ok)
         fprintf(stderr, "create-eio stage=%s parent=%llu name=%s %s=%d\n", stage,
                 (unsigned long long)parent, name ? name : "", what, val);
+    else if (n == 21)
+        fprintf(stderr, "create-eio stage=%s: further lines suppressed for this second\n", stage);
 }
 
 int fuse_stat_errno_create(int rc, const char *stage, efs_ino_t parent, const char *name)

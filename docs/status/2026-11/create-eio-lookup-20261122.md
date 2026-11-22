@@ -112,60 +112,56 @@ Raw logs and the two retained failing fixtures from the coordinator
 with its own `TMPDIR`, until a copy fails; read `mnt.log` for `create-eio` and the
 members' logs for `inode-rpc-error` and `txn-coord-read-index`.
 
-## 7. Follow-up from the K156 review (branch `claude/y3-k156-followup`, rebased on devel `f82e40dde`)
+## 7. Follow-up from the K156 review (branch `claude/y3-k156-followup`, rebased on devel `620c46c37`)
 
-- **What a coordinator ReadIndex can return, and what is retryable.** By reading:
-  the local leader path ends OK, BUSY or NOT_PRIMARY; `host_rpc_submit` (the call to
-  the leader) adds INVAL, NOMEM and IO; `host_remote_cmd` already turns an IO at the
-  deadline into BUSY; the remote reply is OK, BUSY or NOT_PRIMARY, INVAL when the
-  peer is not running (`server_raft_host_submit` answers `running=0` at once) and
-  UNFORMED. Nothing there produces NET, NO_QUORUM or PROTO; an earlier version of
-  this page said `host_remote_cmd` returns them, which was wrong, and the mapping
-  of NET and NO_QUORUM to BUSY (and its copy in `ask_coord`) was dead code and is
-  removed. The route that remained: a coordinator leader that is shutting down
-  answers INVAL at once, `host_txn_coord` returned IO, the LOOKUP ended EIO.
-  `host_read_refusal` now turns INVAL and UNFORMED ("this peer is not serving",
-  that is, not the leader here) into NOT_PRIMARY, which the client re-resolves and
-  retries; NOMEM, IO and the rest stay IO. INVAL from a bad local argument of
-  `host_rpc_submit` is indistinguishable and would be retried too; the
-  `txn-coord-read-retry` line keeps the raw rc. It is applied where the K156 path
-  reads: `host_txn_coord` and the LOOKUP's own `host_read_index_pair` in
-  `server_raft_host_lookup`. The other callers of the pair read are unchanged.
-  Not exercised against a stopping coordinator leader on a cluster.
-- **The coordinator's leader reaches the LOOKUP reply.** After an OK pair read the
-  read-proof loop leaves the handler's hint at this member, and `set_inode_rc`
-  answers `primary_id=0` for a NOT_PRIMARY that names the member itself, so the
-  client backs off as in an election. `host_txn_coord` records the coordinator
-  group's leader (never this member) for `host_txn_read_coord`, which clears the
-  hand-off before and takes it right after the call into the LOOKUP's own
-  `struct host_txn_read_context` (`coord_leader`); the LOOKUP uses it when its hint
-  is unset or is this member. State is per call, not per thread: no other handler
-  carries it, and a swallowed hint cannot reach a later reply. Tested through the
-  real LOOKUP in `tests/test_lookup_replacement.py` (with a mutant) and in
-  `tests/test_txn_coord_read_index.py`.
-- **Diagnostics.** `txn-coord-not-primary` and `txn-coord-read-retry` lines say a
-  coordinator read was refused as retryable, so the shipped lines can confirm the
-  hypothesis as well as refute it; each kind of member line has its own window
-  (<= 20 per second), so an election storm cannot starve `inode-rpc-error`. The
-  unhosted-coordinator NOT_PRIMARY return prints nothing. The client `create-eio`
-  line is at most 20 per second (a time window, plus a count of suppressed lines at
-  the next second); `stage=reopen` (EEXIST then OPEN returned -EIO) now prints;
-  `stage=file-open` and `reopen` print `errno=` instead of a mislabeled `efs_rc=`.
-  `from=` is explained in the route.
+- **The route.** By reading: the local leader path of a ReadIndex ends OK, BUSY or
+  NOT_PRIMARY; `host_rpc_submit` adds INVAL, NOMEM and IO; `host_remote_cmd` turns an
+  IO at the deadline into BUSY; the remote reply is OK, BUSY or NOT_PRIMARY, UNFORMED
+  and, from a member that is stopping, INVAL: `server_raft_host_submit` answered
+  `running=0` with INVAL at once. Nothing there produces NET, NO_QUORUM or PROTO (an
+  earlier version of this page said `host_remote_cmd` returns them; it does not, and
+  the NET/NO_QUORUM mapping and its copy in `ask_coord` were dead code and are
+  removed). A ReadIndex that reached a stopping leader therefore ended as
+  `EFS_ERR_INVAL`, which the client never retries: EIO.
+- **Fixed at the source, not at each receiver.** Two rounds of mapping the stopping
+  peer's INVAL where it arrived (`host_read_refusal`) each left a read open: the
+  parent-only recheck, the hashed-group read and the lanes read passed the raw INVAL
+  on. Now a member that is not running answers NOT_PRIMARY with no hint, in
+  `server_raft_host_submit` and at the entry of every inode handler (the LOOKUP,
+  CREATE, GETATTR, UNLINK, RENAME, SETATTR, APPEND, HOLD, FLOCK, READDIR and the
+  chunk, publication and xattr handlers, 27 entries); INVAL is a malformed request
+  only and stays fatal. `host_read_refusal` is removed, so a real protocol INVAL is
+  no longer retried for the whole NOT_PRIMARY budget and hidden as EBUSY. Audited
+  and left alone: the Raft frame intake (`server_raft_host_receive`, no client), the
+  SALT operation and the status/query management handlers (INVAL or BUSY to an
+  operator tool, never to the FUSE path); an UNFORMED member answers UNFORMED as
+  before. No caller treats a peer's INVAL specially on a read path.
+- **No hint back to the refuser.** `host_read_index_admitted` set the hint to the
+  leader it asked before the remote read; when that peer refused (NOT_PRIMARY) the
+  hint named the refuser and the client followed `primary_id` straight back. It is
+  now cleared on a refusal; the coalescer keeps no hint on a refusal, so the caller
+  backs off (`primary_id=0`) instead. A BUSY (unreached) peer is still the hint.
+  The coordinator's leader (never this member) reaches the LOOKUP through the
+  per-call `struct host_txn_read_context`, as before.
+- **Diagnostics.** `txn-coord-not-primary` says a coordinator read was refused as
+  retryable and carries the raw rc; each kind of member line has its own window (<= 20
+  per second). The unhosted-coordinator NOT_PRIMARY prints nothing. The client
+  `create-eio` line has one window per stage (<= 20 per second each), and the 21st
+  line of a window says once that further lines are suppressed, so a burst is
+  never silent; `stage=reopen` and `stage=file-open` print `errno=`. `from=` is
+  explained in the route.
 - **Cohort bound.** `HOST_COHORT_ORDINARY_VALUE_MAX` is `EFS_TXN_BASE_VALUE_MAX`
   (784 with today's fence history), so growth of it fails the build.
-- **Frame test.** `tests/test_txn_stack_frames.py` is NOTRUN unless the compiler is
-  gcc 11 on x86-64 (the table is measured there); `make_test_summary.sh` lists any
-  line containing NOTRUN and gives such a run INCOMPLETE (read, not run); clones
-  (`.constprop`, `.part`, `.isra`, `.cold`) are matched by base name (the maximum);
-  the limit is the measured frame plus 3 KB (rounded up to a whole KB), so a 24 KB
-  local fails in every function. Only gcc 11 on node9900 was checked.
-- **Tests.** `tests/test_txn_coord_read_index.py` scripts seven mutants (old mapping,
-  stopping peer stays IO, hint not recorded, own id carried, hint not cleared before
-  the call, context never takes it, one window for every kind); the authority and
-  reuse tests assert each refusal case by case (BUSY, NOT_PRIMARY, INVAL and
-  UNFORMED to NOT_PRIMARY, IO, NOMEM, NO_QUORUM, NET, PROTO to IO) and still that no
-  decision is returned and no local read happens on any refusal.
+- **Frame test.** `tests/test_txn_stack_frames.py` is back to devel's limits and
+  compiler coverage; this branch does not change it.
+- **Tests.** `tests/test_not_running_answer.py` (the submit entry compiled from the
+  real source; a scan that no `running` guard answers INVAL; three mutants);
+  `tests/test_lookup_replacement.py` (the LOOKUP entry, and each of its reads, parent
+  pair, recheck, hashed group and lanes, ending in a retry or the real failure,
+  never IO, with mutants); `tests/test_follower_read_redirect.py` (the refuser is
+  never the hint, with a mutant); `tests/test_txn_coord_read_index.py` (INVAL and
+  UNFORMED stay IO, seven mutants); the authority and reuse tests assert each case.
+  A stopping coordinator leader or a stopping member of a live cluster was not run.
 
 ## 8. The one unexplained `efsd` exit (run 4, `w112-46-5`)
 

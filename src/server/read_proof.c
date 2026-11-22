@@ -364,6 +364,10 @@ static int host_read_index_admitted(struct read_proof *rp, uint8_t group,
             p1 = prof ? now_us_() : 0;
             if (prof)
                 read_prof_add(&g_read_proof_prof.ri_remote, p1 - p0);
+            /* The peer just said it is not the leader (or is stopping): the hint taken above names
+             * it, so it must not go back to the caller. The peer's own hint, when the reply carried one. */
+            if (rc == EFS_ERR_NOT_PRIMARY && leader_hint)
+                *leader_hint = rhint;
             if (rc == EFS_OK) {
                 rc = read_proof_host_wait_applied(rp->rp_host, group, ridx, leader_hint);
                 rc = host_follower_read_result(rc,*rp->rp_raft_id,__atomic_load_n(rp->rp_members,__ATOMIC_ACQUIRE),rhint,leader_hint);

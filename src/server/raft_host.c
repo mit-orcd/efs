@@ -7253,16 +7253,6 @@ static void host_error_note(const char *what, int rc, int leader_hint, void *fro
                 "(addr2line -e efsd)\n", what, rc, leader_hint, from);
 }
 
-/* What a ReadIndex can end with besides OK, BUSY and NOT_PRIMARY: host_rpc_submit's INVAL, NOMEM
- * and IO, and the remote reply's INVAL (the peer is stopping: running=0) and UNFORMED (host_remote_cmd
- * already turns an expired IO into BUSY). A peer that is not serving is "not the leader here": the
- * client re-resolves and retries, it is never the application's EIO. NOMEM, IO and the rest stay hard
- * failures. (INVAL from a bad local argument would be mapped too; the note line keeps the raw rc.) */
-static int host_read_refusal(int rc)
-{
-    return rc == EFS_ERR_INVAL || rc == EFS_ERR_UNFORMED ? EFS_ERR_NOT_PRIMARY : rc;
-}
-
 /* Hand-off from host_txn_coord to host_txn_read_coord only: the latter clears it before and
  * takes it right after the call, so it never outlives one coordinator read. */
 static __thread int g_coord_hint = -1;
@@ -7273,7 +7263,7 @@ static int host_txn_coord(void *user, const struct efs_txid *t,
     struct efs_raft_host *h = user;
     uint8_t group;
     int hint = -1;
-    int rc, raw;
+    int rc;
 
     if (!h || !h->kv || !t || !dec)
         return EFS_ERR_IO;
@@ -7282,8 +7272,7 @@ static int host_txn_coord(void *user, const struct efs_txid *t,
      * must route to a dual host; a missing local decision is not absence. */
     if (!host_hosts(h, group))
         return EFS_ERR_NOT_PRIMARY;
-    raw = host_read_index(h, group, &hint);
-    rc = host_read_refusal(raw);
+    rc = host_read_index(h, group, &hint);
     if (rc != EFS_OK) {
         /* A pending fresh quorum, an unreachable quorum or a moved leader is
          * retryable, never decision absence: BUSY and NOT_PRIMARY reach the
@@ -7292,9 +7281,8 @@ static int host_txn_coord(void *user, const struct efs_txid *t,
         if (rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY) {
             if (rc == EFS_ERR_NOT_PRIMARY && hint >= 0 && hint != h->raft_id)
                 g_coord_hint = hint;
-            if (raw != EFS_ERR_BUSY)
-                host_error_note(raw == rc ? "txn-coord-not-primary" : "txn-coord-read-retry",
-                                raw, hint, __builtin_return_address(0));
+            if (rc == EFS_ERR_NOT_PRIMARY)
+                host_error_note("txn-coord-not-primary", rc, hint, __builtin_return_address(0));
             return rc;
         }
         host_error_note("txn-coord-read-index", rc, hint, __builtin_return_address(0));
@@ -15794,7 +15782,13 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
 
     memset(out, 0, sizeof(*out));
     out->leader_hint = -1;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !payload || plen < 1) {
+    /* A member that is not running is simply not the primary: NOT_PRIMARY without a hint (it must
+     * not steer the caller back here). INVAL is a bad payload only and stays fatal. */
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        out->rc = EFS_ERR_NOT_PRIMARY;
+        return;
+    }
+    if (!payload || plen < 1) {
         out->rc = EFS_ERR_INVAL;
         return;
     }
@@ -17572,7 +17566,7 @@ void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out)
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_ERROR;
     if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
-        out->status = EFS_INODE_RPC_INVAL;
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
         return;
     }
     if (ino == 0) {
@@ -17692,7 +17686,7 @@ void server_raft_host_hold(efs_ino_t ino, uint32_t flags, uint64_t owner,
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_ERROR;
     if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
-        out->status = EFS_INODE_RPC_INVAL;
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
         return;
     }
     if (ino == 0 || (flags != 0 && flags != 1)) {
@@ -18063,7 +18057,8 @@ void server_raft_host_wait(efs_ino_t ino,uint32_t op,uint64_t owner,
     struct efs_raft_host *h=g_host;int hint=-1,rc=EFS_ERR_INVAL;
     uint32_t allowed=EFS_FLOCK_WAIT|EFS_FLOCK_FCNTL|EFS_FLOCK_SH|EFS_FLOCK_EX|EFS_FLOCK_UN|EFS_FLOCK_NB;
     memset(out,0,sizeof(*out));out->status=EFS_INODE_RPC_INVAL;
-    if(!h || !__atomic_load_n(&h->running,__ATOMIC_ACQUIRE) || !ino || !generation ||
+    if(!h || !__atomic_load_n(&h->running,__ATOMIC_ACQUIRE)){set_inode_rc(out,EFS_ERR_NOT_PRIMARY,-1);return;} /* stopping: not this member, no hint */
+    if(!ino || !generation ||
        (op&~allowed) || ((op&EFS_FLOCK_UN)?!!(op&(EFS_FLOCK_WAIT|EFS_FLOCK_SH|EFS_FLOCK_EX)):
        !!(op&EFS_FLOCK_SH)==!!(op&EFS_FLOCK_EX)) || ((op&EFS_FLOCK_WAIT)&&(op&EFS_FLOCK_NB)) ||
        (control==EFS_FLOCK_WAIT_CANCEL && !(op&EFS_FLOCK_WAIT)) || start>=end || (!(op&EFS_FLOCK_FCNTL) && (start || end!=UINT64_MAX)) ||
@@ -18155,7 +18150,7 @@ void server_raft_host_flock(efs_ino_t ino, uint32_t op, uint64_t owner,
     memset(&hit, 0, sizeof(hit));
     out->status = EFS_INODE_RPC_ERROR;
     if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
-        out->status = EFS_INODE_RPC_INVAL;
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
         return;
     }
     if(op&EFS_FLOCK_WAIT){out->status=EFS_INODE_RPC_INVAL;return;}
@@ -18341,7 +18336,11 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
 
     memset(reply, 0, sizeof(*reply));
     out->status = EFS_INODE_RPC_ERROR;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !name || parent == 0) {
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        return;
+    }
+    if (!name || parent == 0) {
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
@@ -18363,7 +18362,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
     }
     uint8_t planned=host_lookup_plan_group(h,parent,name,pg);
     if(!host_hosts(h,planned))planned=pg;
-    rc = host_read_refusal(host_read_index_pair(h,pg,planned,&hint));
+    rc = host_read_index_pair(h,pg,planned,&hint);
     /* A stale hint cannot make an unrelated group's route/timeout a new
      * name dependency. Recheck only the parent, then discover actual groups
      * from authoritative rows. Storage/protocol failures remain failures. */
@@ -18971,7 +18970,11 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
     if(settled)*settled=0;
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_ERROR;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !name || parent == 0) {
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        return;
+    }
+    if (!name || parent == 0) {
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
@@ -19278,7 +19281,8 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
 {
     struct efs_raft_host *h=__atomic_load_n(&g_host,__ATOMIC_ACQUIRE);int hint=-1,rc;
     memset(out,0,sizeof(*out));out->rpc.status=EFS_INODE_RPC_INVAL;
-    if(!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !request || request->probe>1 || request->routed>1 ||
+    if(!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)){set_inode_rc(&out->rpc,EFS_ERR_NOT_PRIMARY,-1);return;} /* stopping: not this member, no hint */
+    if(!request || request->probe>1 || request->routed>1 ||
        request->create.flags!=EFS_CREATE_F_PENDING || request->create.owner ||
        !request->create.parent || !request->create.name[0] ||
        !memchr(request->create.name,0,sizeof(request->create.name)) ||
@@ -21132,7 +21136,9 @@ int server_raft_host_lane_bootstrap(efs_ino_t ino, uint64_t gen,
     int ng = groups[0] == groups[1] ? 1 : 2;
     if (leader_hint)
         *leader_hint = -1;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !ino || !gen || !efs_chunk_size_valid(cs))
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE))
+        return EFS_ERR_NOT_PRIMARY; /* stopping: not this member, no hint */
+    if (!ino || !gen || !efs_chunk_size_valid(cs))
         return rc;
     if (!host_hosts(h, groups[0]) || !host_hosts(h, groups[ng - 1])) {
         hint = host_pick_peer(h, groups, ng, -1);
@@ -21933,7 +21939,11 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
 
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_ERROR;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !name || parent == 0 || name[0] == '\0') {
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        return;
+    }
+    if (!name || parent == 0 || name[0] == '\0') {
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
@@ -22482,7 +22492,11 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
     memset(out, 0, sizeof(*out));
     memset(&drop, 0, sizeof(drop));
     out->status = EFS_INODE_RPC_ERROR;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !name || parent == 0 || name[0] == '\0') {
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        return;
+    }
+    if (!name || parent == 0 || name[0] == '\0') {
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
@@ -22877,7 +22891,11 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
     memset(out, 0, sizeof(*out));
     memset(&drop, 0, sizeof(drop));
     out->status = EFS_INODE_RPC_ERROR;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !name || parent == 0 || name[0] == '\0') {
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        return;
+    }
+    if (!name || parent == 0 || name[0] == '\0') {
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
@@ -23222,7 +23240,11 @@ static void host_unlink_impl(efs_ino_t parent, const char *name, int is_dir,
     g_victim_moved = 0;
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_ERROR;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !name || parent == 0) {
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        return;
+    }
+    if (!name || parent == 0) {
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
@@ -23491,7 +23513,11 @@ static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
 
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_ERROR;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || ino == 0) {
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        return;
+    }
+    if (ino == 0) {
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
@@ -23640,7 +23666,11 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
 
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_ERROR;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || ino == 0 || !q || !ex || !efs_opid_req_valid(q) ||
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        return;
+    }
+    if (ino == 0 || !q || !ex || !efs_opid_req_valid(q) ||
         q->ack >= q->id.seq) {
         out->status = EFS_INODE_RPC_INVAL;
         return;
@@ -23907,7 +23937,11 @@ void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
 
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_ERROR;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || ino == 0) {
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        return;
+    }
+    if (ino == 0) {
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
@@ -24053,7 +24087,11 @@ void server_raft_host_xattr(efs_ino_t ino, uint8_t op, uint32_t flags,
     out->status = EFS_INODE_RPC_ERROR;
     if (out_len)
         *out_len = hdr;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || ino == 0 || !out_len) {
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        return;
+    }
+    if (ino == 0 || !out_len) {
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
@@ -24230,7 +24268,11 @@ void server_raft_host_append(efs_ino_t ino, uint64_t len,
 
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_ERROR;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || ino == 0 || len == 0) {
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        return;
+    }
+    if (ino == 0 || len == 0) {
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
@@ -24341,7 +24383,11 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
 
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_ERROR;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !new_name || src_ino == 0 || new_parent == 0 ||
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        return;
+    }
+    if (!new_name || src_ino == 0 || new_parent == 0 ||
         new_name[0] == '\0') {
         out->status = EFS_INODE_RPC_INVAL;
         return;
@@ -24613,7 +24659,11 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     memset(out, 0, sizeof(*out));
     memset(&drop, 0, sizeof(drop));
     out->status = EFS_INODE_RPC_ERROR;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !old_name || !new_name || old_parent == 0 ||
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        return;
+    }
+    if (!old_name || !new_name || old_parent == 0 ||
         new_parent == 0 || old_name[0] == '\0' || new_name[0] == '\0') {
         out->status = EFS_INODE_RPC_INVAL;
         return;
@@ -26602,7 +26652,7 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_ERROR;
     if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
-        out->status = EFS_INODE_RPC_INVAL;
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
         return;
     }
     if ((flags & ~(EFS_REPORT_F_SYNC | EFS_REPORT_F_SESSION | EFS_REPORT_F_PUBID)) ||
@@ -27400,7 +27450,8 @@ void server_raft_host_publication(const struct efs_msg_publication *req, int que
     struct efs_raft_host *h=__atomic_load_n(&g_host,__ATOMIC_ACQUIRE);struct efs_meta_pub p;int hint=-1,verdict;
     memset(out,0,sizeof(*out));out->rpc.status=EFS_INODE_RPC_INVAL;
     /* K13: no unticketed publication is accepted, submitted or answered. */
-    if(query_only<0 || query_only>2 || !h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !req ||
+    if(!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)){out->rpc.status=EFS_INODE_RPC_NOT_PRIMARY;return;} /* stopping: not this member, no hint */
+    if(query_only<0 || query_only>2 || !req ||
        efs_publication_from_request(req,&p)!=EFS_OK || !p.ticketed)return;
     if(efs_publication_digest(&p,out->digest)!=EFS_OK)return;
     uint32_t shard=efs_kv_lane_shard(p.ino,p.chunk_index%EFS_META_LANES);
@@ -27503,7 +27554,11 @@ void server_raft_host_lane_bootstrap_rpc(const struct efs_msg_lane_bootstrap *re
     struct efs_raft_host *h = g_host;
     memset(out, 0, sizeof(*out));
     out->view.status = EFS_INODE_RPC_INVAL;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !req->export_id || !req->ino || !req->generation ||
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        out->view.status = EFS_INODE_RPC_NOT_PRIMARY; /* stopping: not this member, no hint */
+        return;
+    }
+    if (!req->export_id || !req->ino || !req->generation ||
         !efs_chunk_size_valid(req->chunk_size))
         return;
     uint8_t groups[2] = {efs_raft_shard_group(efs_kv_inode_shard(req->ino)),
@@ -27563,7 +27618,11 @@ void server_raft_host_lane_writer_view(const struct efs_msg_lane_writer_view *re
     int hint = -1;
     memset(out, 0, sizeof(*out));
     out->view.status = EFS_INODE_RPC_INVAL;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !req->ino || !req->generation ||
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        out->view.status = EFS_INODE_RPC_NOT_PRIMARY; /* stopping: not this member, no hint */
+        return;
+    }
+    if (!req->ino || !req->generation ||
         !efs_chunk_size_valid(req->chunk_size))
         return;
     uint8_t group = efs_raft_shard_group(efs_kv_lane_shard(req->ino,
@@ -27610,7 +27669,11 @@ void server_raft_host_writer_view_reuse(const struct efs_msg_inode_writer_view *
     int hint = -1, rc;
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_INVAL;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !req->ino || req->reserved)
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        out->status = EFS_INODE_RPC_NOT_PRIMARY; /* stopping: not this member, no hint */
+        return;
+    }
+    if (!req->ino || req->reserved)
         return;
     uint8_t groups[2] = {
         efs_raft_shard_group(efs_kv_inode_shard(req->ino)),
@@ -27832,7 +27895,11 @@ void server_raft_host_getchunks(efs_export_id_t export_id, efs_ino_t ino, uint32
 
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_ERROR;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || ino == 0) {
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        return;
+    }
+    if (ino == 0) {
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
@@ -27993,7 +28060,11 @@ void server_raft_host_readdir(efs_ino_t parent, uint32_t max_ents,
     memset(out, 0, sizeof(*out));
     out->format = EFS_READDIR_FORMAT;
     out->status = EFS_INODE_RPC_ERROR;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || parent == 0) {
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        return;
+    }
+    if (parent == 0) {
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
@@ -28148,7 +28219,7 @@ void server_raft_host_lookup_path(efs_ino_t start, const char *path,
     out->status = EFS_INODE_RPC_ERROR;
     memset(last_name, 0, sizeof(last_name));
     if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
-        out->status = EFS_INODE_RPC_INVAL;
+        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
         return;
     }
     cur = start ? start : EFS_ROOT_INO;

@@ -35,7 +35,6 @@ Task V4 stage B: rows whose Line column names `src/server/read_proof.c` moved th
 | `host_read_pair_capacity` | `src/server/read_proof.c:446` | pair path | `HOST_READ_PAIR_LIMIT` macro, used by `host_read_pair_init` | `src/server/read_index_pair_remote.h` | none | `read_index_pair_remote.h` |
 | `host_read_pair_note` | `src/server/read_proof.c:450` | pair path | `HOST_READ_PAIR_NOTE` macro, used by `host_read_index_remote_pair` | `src/server/read_index_pair_remote.h` | `g_read_prof` (`pair_parallel`, `pair_scalar`) | `read_index_pair_remote.h` |
 | `host_read_index_pair` | 5646 | pair path | `server_raft_host_lookup`, `server_raft_host_mkdir`, `server_raft_host_query_page`, `server_raft_host_query_read`, `host_query_source_once`, `host_append_authority`, `host_read_inode_lanes_mask` | none | `h->mu`, `h->s`, view copies | `read_index_pair_remote.h` (`host_read_index_scalar_pair`, `host_read_index_remote_pair`) |
-| `host_read_refusal` | 7239 | result mapping (Task Y3, K156) | `host_txn_coord`, `server_raft_host_lookup` | none | none | none |
 | `host_wait_applied_mode` | 5740 | apply wait | `host_wait_applied`, `host_wait_applied_own` | none | `h->cv_mu`, `h->apply_progress`, `h->obs_wait_timeouts`, `h->obs_wait_timeouts_own`, `h->obs_wait_extends`, `h->telemetry`, `HOST_READ_TRIES`, `HOST_TICK_US`, `HOST_APPLY_WAIT_CAP_US` | `apply_wait.h` (`efs_apply_wait_start`, `efs_apply_wait_expired`, `efs_apply_wait_remaining_us`) |
 | `host_wait_applied` | 5808 (declared 5009) | apply wait: a ReadIndex served behind a follower's apply (one fixed budget) | `host_read_index_admitted` | none | none | none |
 | `host_wait_applied_own` | 5814 | apply wait: own committed entry (progress-renewed) | `host_wait_verdict`, `host_wait_settled`, `host_wait_refs`, `host_bg_propose`, `host_pub_batch_wait` | none | none | none |
@@ -116,11 +115,12 @@ Shared state the cut must declare in host_internal.h (the header 2b plans; not i
 | `tests/test_queued_read_control.py` | queued read controls in the inbox |
 | `tests/test_raft_pending_reads.py` | core pending-read rounds |
 | `tests/test_txn_coord_read_index.py` | `host_txn_coord`: NOT_PRIMARY and BUSY from `host_read_index` pass through, other refusals stay IO (Task Y3) |
+| `tests/test_not_running_answer.py` | a member that is not running answers NOT_PRIMARY without a hint at `server_raft_host_submit` and every inode handler entry; INVAL is a bad payload only (Task Y3) |
 | `tests/test_raft_read_probe.py` | core read probe |
 | `tests/test_raft_read_admission.py` | splices `host_read_note_begin` to `host_read_index_admitted` |
 | `tests/test_follower_read_redirect.py` | `host_follower_read_result`; asserts the exact text of the remote-authority branch |
 
-All 19 rows run through `make test` and splice the `raft_host` module text through `tests/csrc.py` except `tests/test_k96_status_slots_live.py` (live) and the two that compile `read_index_pair_remote.h`, which splice too. None compiles `raft_host.c` through an interface. `tests/test_follower_read_redirect.py` is the row the Nov 4 baseline (17 rows) did not have.
+All 20 rows run through `make test` and splice the `raft_host` module text through `tests/csrc.py` except `tests/test_k96_status_slots_live.py` (live) and the two that compile `read_index_pair_remote.h`, which splice too. None compiles `raft_host.c` through an interface. `tests/test_follower_read_redirect.py` is the row the Nov 4 baseline (17 rows) did not have.
 
 ## Self-check
 

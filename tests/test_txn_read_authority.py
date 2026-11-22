@@ -7,8 +7,6 @@ root=Path(__file__).resolve().parents[1]
 text=csrc.module('raft_host')
 match=re.search(r'^static int host_txn_coord\([^;]+?\)\n\{',text,re.M)
 function=text[match.start():text.index('\n}',match.end())+2]
-m=re.search(r'^static int host_read_refusal\(int rc\)\n\{',text,re.M)
-refusal=text[m.start():text.index('\n}',m.end())+2]
 code=r'''
 #include "efs/txn.h"
 #include "efs/raft.h"
@@ -25,14 +23,14 @@ static int host_read_index(struct efs_raft_host *h,uint8_t group,int *hint) {
 int efs_txn_decision_get(struct efs_kv *kv,uint32_t shard,const struct efs_txid *id,int *decision) {
  (void)kv;(void)shard;(void)id;gets++;*decision=1;return decision_rc;
 }
-'''+refusal+function+r'''
+'''+function+r'''
 int main(void) {
  struct efs_raft_host host={.kv=(struct efs_kv *)1};struct efs_txid id={{1}};int decision=0;
- /* what a refused ReadIndex returns: BUSY and NOT_PRIMARY pass; a peer that is not serving (INVAL when it
-  * is stopping, UNFORMED) is "not the leader here"; IO, NOMEM, NO_QUORUM, NET and PROTO stay hard failures.
+ /* what a refused ReadIndex returns: BUSY and NOT_PRIMARY pass; INVAL (a bad payload) and UNFORMED are not
+  * retried; IO, NOMEM, NO_QUORUM, NET and PROTO stay hard failures.
   * None may yield a decision or touch the store. */
  static const struct {int in,out;} refusals[]={{EFS_ERR_BUSY,EFS_ERR_BUSY},{EFS_ERR_NOT_PRIMARY,EFS_ERR_NOT_PRIMARY},
-  {EFS_ERR_INVAL,EFS_ERR_NOT_PRIMARY},{EFS_ERR_UNFORMED,EFS_ERR_NOT_PRIMARY},{EFS_ERR_IO,EFS_ERR_IO},
+  {EFS_ERR_INVAL,EFS_ERR_IO},{EFS_ERR_UNFORMED,EFS_ERR_IO},{EFS_ERR_IO,EFS_ERR_IO},
   {EFS_ERR_NOMEM,EFS_ERR_IO},{EFS_ERR_NO_QUORUM,EFS_ERR_IO},{EFS_ERR_NET,EFS_ERR_IO},{EFS_ERR_PROTO,EFS_ERR_IO}};
  for(unsigned i=0;i<sizeof refusals/sizeof *refusals;i++) {
   read_rc=refusals[i].in;assert(host_txn_coord(&host,&id,1,&decision)==refusals[i].out);
