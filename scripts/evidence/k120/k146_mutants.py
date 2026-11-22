@@ -11,7 +11,7 @@ prefix = os.environ.get('EFS_FUSE_PREFIX')
 M = {
  'no drain before an acquire': [("int rc=(op&EFS_FLOCK_FCNTL)?EFS_OK:open_flock_release_drain(r,owner);", "int rc=EFS_OK;")],
  'drain skips the pending release (wrong filter)': [("!w->release_after || w->request.owner==owner) {w=w->next;continue;}", "1) {w=w->next;continue;}")],
- 'drain only the acquirer\'s own ledger': [("open_wait_barrier(r,w->request.owner,0,0,UINT64_MAX,0);\n        /* BUSY", "open_wait_barrier(r,owner,0,0,UINT64_MAX,0);\n        /* BUSY")],
+ 'drain only the acquirer\'s own ledger': [("open_wait_barrier(r,who,0,0,UINT64_MAX,0);\n        /* BUSY", "open_wait_barrier(r,owner,0,0,UINT64_MAX,0);\n        /* BUSY")],
  'retry worker ignores rows that only have a pending flock release': [("if ((r->close_pending || r->wait_pending) && open_retry_better(r, selected))", "if (r->close_pending && open_retry_better(r, selected))")],
 }
 def build():
