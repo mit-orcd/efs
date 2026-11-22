@@ -280,7 +280,7 @@ Historical October 22 legend (retained):
 | K154 | A remove retried after a split to another group can delete a re-created name | server, metadata / op-id receipts across groups after a directory split | FIXED | no | [K154](k/K154.md) |
 | K155 | No server-side way to find the session that holds an append reservation | operations, mgmt / the operator fence of a dead appender (K129) | FIXED | no | [K155](k/K155.md) |
 | K156 | A LOOKUP of an existing directory can return EIO with no cause logged | server, metadata / LOOKUP during a directory split under load | OPEN | yes | [K156](k/K156.md) |
-| K157 | Client stop returns while the old efs-fuse still holds the mount lock | operations, client stop and restart (E2) | OPEN | yes | [K157](k/K157.md) |
+| K157 | Client stop returns while the old efs-fuse still holds the mount lock | operations, client stop and restart (E2) | VERIFY | yes | [K157](k/K157.md) |
 | K158 | link() of a symlink followed the target, once | client or metadata, POSIX link semantics for symlinks | OPEN | no | [K158](k/K158.md) |
 | K159 | An open that meets a second replacement of the name returns ESTALE | client, namespace / open under repeated rename over the name (residue of K131) | OPEN | no | [K159](k/K159.md) |
 | K160 | TSan data race between host_hosts and attach_replica | server, membership learning against request routing (TSan) | FIXED | no | [K160](k/K160.md) |
@@ -288,7 +288,7 @@ Historical October 22 legend (retained):
 | K162 | An unlock while the same descriptor's lock request waits later releases the granted lock | client, flock / mutual exclusion across descriptors | FIXED | no | [K162](k/K162.md) |
 | K163 | A session fence right after a member is killed can end incomplete with NOT_PRIMARY | operations, mgmt / session fence with one member down (K54 gate) | OPEN | no | [K163](k/K163.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 44 VERIFY / 4 CLOSED / 5 DECIDED / 10 OPEN (163 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 45 VERIFY / 4 CLOSED / 5 DECIDED / 9 OPEN (163 rows).
 <!-- K-REGISTER:END -->
 
 
