@@ -279,6 +279,7 @@ test-report-pressure:
 	python3 tests/test_k114_read_sites.py view
 	python3 tests/test_k114_read_sites.py lane_view
 	python3 tests/test_k114_read_sites.py publication
+	python3 tests/test_k106_commit_cut.py
 	python3 tests/test_node_waiter_cut.py ticket_halted
 	python3 tests/test_node_waiter_cut.py ticket_slow
 	python3 tests/test_node_waiter_cut.py ticket_src
@@ -1512,6 +1513,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k114_read_sites_live.py getchunks
 	python3 tests/test_k114_read_sites_live.py query
 	python3 tests/test_k114_read_sites_live.py mkdir
+	K106_EXPECT_MAX=20 python3 tests/test_k106_inflight_live.py commit
 	python3 tests/test_k130_rewrite_after_span.py
 	python3 tests/test_k133_orphan_bodies.py
 	python3 tests/test_k42_reap_owed.py
