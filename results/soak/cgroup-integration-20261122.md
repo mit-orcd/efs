@@ -1,13 +1,11 @@
 # Reviewed cgroup fix integration — 2026-11-22
 
-Status: scoped Linux memory/live regression PASS; exact batched catalogue
-FAIL/INCOMPLETE:817/817 entries observed exactly once,806 PASS,9 NOTRUN,2 FAIL.
-Both original failures were missing-TSan-runtime link failures; targeted reruns
-on fcstor004 now PASS after administrator runtime installation. The original
-aggregate remains unchanged. Five
-LSan attachment refusals, the sanitizer fixture probe and three external/hardware
-limits remain. Four timing-budget overruns are recorded below. All28 batches
-have verified closure; original failures and incomplete scratch remain on fcstor013.
+Status: scoped Linux memory/live regression and all8 targeted sanitizer
+follow-ups PASS. Original exact batched catalogue remains806 PASS/9 NOTRUN/2 FAIL;
+with the later same-source sanitizer evidence,814 command IDs have passing
+evidence and3 external/RDMA gates remain NOTRUN. This is not an uninterrupted
+full-suite PASS. Four original timing overruns remain. All owned batches and
+follow-up units have verified closure; original failures remain preserved.
 No shared merge, push or active-soak deployment performed.
 Initial combined source: `aa0644dcb936b48e1c3cf0ffd0d73aa5a78fd46e`.
 Parents: devel `f82e40dde0c5bc92ab34395a724366d58525ff12` and reviewed branch
@@ -664,3 +662,53 @@ The exact817-command baseline remains806 PASS/9 NOTRUN/2 FAIL. The later two
 TSan passes close those specific missing-runtime follow-ups; they do not rewrite
 the baseline or turn the nine remaining limitations into a full-suite PASS.
 The original four timeout causes and initial-fsync EIO attribution remain OPEN.
+
+## Prepared-host LSan qualification — 2026-11-22
+
+**All six remaining sanitizer commands PASS on fcstor004.** Administrator
+preparation changed its observed `ptrace_scope` from2 to0; this session made
+no host-security change. The first recheck's process filter had a shell quoting
+error (retained); a corrected all-user process inventory then showed no EFS/test
+workload before admission. A fresh clean ASan/LSan probe compiled and exited0,
+unlike the preserved earlier startup failure.
+
+The same pinned source/archive/manifest described above was reused, without
+product or test edits. New output directory, new owned TMPDIR and user unit:
+`efs-lsan-targeted-b54446d55-20261122`,2CPU/2GiB,1200s unit lifetime,900s command
+bounds plus unchanged test-internal deadlines. The source manifest again matched
+the pinned Git archive and was unchanged after testing. Six exact commands:
+
+```sh
+python3 tests/test_readindex_pair.py
+python3 tests/test_host_outbox.py
+python3 tests/test_kv_key_prefix.py
+python3 tests/test_raft_ack_window.py
+python3 tests/test_stage_evict_lru.py
+python3 tests/test_sanitizer_gate.py
+```
+
+All exited0 with real sanitizer execution and no NOTRUN marker. Durations:
+0.516,0.617,0.266,13.281,1.718,1.718s respectively; unit18.321s.
+ReadIndex/outbox ASan/UBSan paths pass; prefix and stage-LRU native and sanitized
+executions pass; Raft ACK-window real invariants and sanitizer execution pass.
+The sanitizer-gate self-test ran actual clean TSan and ASan fixtures, detected
+the deliberate data race, heap overflow, signed overflow and memory leak,
+and retained its failing-test/empty-selection/refusal controls. An expected
+negative-fixture FAIL is a successful oracle check, not a product failure.
+
+Raw logs/source manifest/result/closure:
+`fcstor004:/home/erbmi1/efs-artifacts/four-timeouts-20261122/lsan-fcstor004-b54446d55/`.
+`result.json` SHA256
+`2003bf6a850d8d5e7b3e1e5f72009708ca70acb566448c1165135bc20c2edc38`.
+All six output hashes were checked. The unit is inactive/MainPID0, with no
+fixture mounts or observed path-referencing workload. No daemon, port or mount
+was started by these microtests. The earlier probe and catalogue failures stay.
+
+This supersedes the pending sanitizer actions in the preceding handoff, not
+the historical verdicts. Combining distinct same-source observations gives
+814 command IDs with passing evidence and3 external/hardware NOTRUN IDs232,
+233,237. It is not a new817-command single-run PASS. Remaining gates are the
+external cluster-stop scripts, RDMA Memcheck headers/prerequisites and actual
+RDMA hardware lane; four original timing overruns remain separate. Shared
+merges/deployment stay held, the repair-tree conflicts still need validation,
+and the original timeout/fsync investigations remain OPEN.
