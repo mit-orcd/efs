@@ -5,7 +5,8 @@ The retry worker takes one retained row per iteration (efs_open_drain_pending). 
 first visit; if the resend fails again, the row waits its fair turn. Row A (ino 7) owes a release (efs_open_flock_release_locked
 marks it; the barrier is stubbed: every resend fails with BUSY). Row B (ino 9) has a retained CLOSE. Ten worker iterations:
 B must be visited at least four times (fair share) and A must not be visited twice in a row after its first visit.
-On the previous head the row stayed first for good: B was never visited.
+The first visit itself is tested too (the token puts A before B's older CLOSE once), and a release the barrier proves at
+once earns none. On the round-2 code the row stayed first for good: B was never visited.
 Usage: test_k21_retry_fairness.py   (make test)"""
 from pathlib import Path
 import re, shlex, os, subprocess, tempfile
@@ -40,7 +41,8 @@ static __attribute__((unused)) int efs_pending_create_drain(void){return EFS_OK;
 src += s[a:b]
 src += r'''
 static uint64_t efs_open_retry_order(struct efs_open_ref *r);
-static int open_wait_barrier(struct efs_open_ref *r,uint64_t o,uint32_t p,uint64_t x,uint64_t y,int all){(void)r;(void)o;(void)p;(void)x;(void)y;(void)all;return EFS_ERR_BUSY;}
+static int barrier_rc=EFS_ERR_BUSY;
+static int open_wait_barrier(struct efs_open_ref *r,uint64_t o,uint32_t p,uint64_t x,uint64_t y,int all){(void)r;(void)o;(void)p;(void)x;(void)y;(void)all;return barrier_rc;}
 static int visits[16];
 static int efs_open_release_pending(efs_ino_t ino){
  visits[ino]++;
@@ -50,19 +52,21 @@ static int efs_open_release_pending(efs_ino_t ino){
  return EFS_ERR_BUSY;
 }
 '''
-for name in ('wb_lock_budget_observed', 'wb_lock_budget', 'efs_open_retry_order', 'open_wait_schedule') + (('open_release_owed',) if 'open_release_owed' in s else ()) + ('efs_open_flock_release_locked', 'open_retry_better', 'efs_open_drain_pending'):
+for name in ('wb_lock_budget_observed', 'wb_lock_budget', 'efs_open_retry_order', 'open_wait_schedule') + (('open_release_owed', 'open_release_arm') if 'open_release_arm' in s else ()) + ('efs_open_flock_release_locked', 'open_retry_better', 'efs_open_drain_pending'):
     src += '\n' + function(name)
 src += r'''
 int main(void){
- struct efs_open_ref A={.ino=7,.n=1,.leased=1,.close_pending=0,.retry_order=UINT64_MAX},B={.ino=9,.n=1,.leased=1,.close_pending=1,.retry_order=8};
+ struct efs_open_ref A={.ino=7,.n=1,.leased=1,.close_pending=0,.retry_order=UINT64_MAX},B={.ino=9,.n=1,.leased=1,.close_pending=1,.retry_order=3};
  struct efs_open_wait w={.release_after=0,.held=1,.pending=1,.sequence=5};
  w.request.owner=11;w.request.op=EFS_FLOCK_EX;
  A.waits=&w;A.wait_count=1;g_open_wait_nodes=1;
  open_ref_link(&A);open_ref_link(&B);
- efs_open_flock_release_locked(7,11); /* A owes a release: scheduled, release_after, first in line once */
- assert(A.wait_pending==1);
+ efs_open_flock_release_locked(7,11); /* A owes a release the barrier could not prove: first in line once */
+ assert(A.wait_pending==1 && A.urgent);
+ efs_open_drain_pending();
+ assert(visits[7]==1 && visits[9]==0); /* B's CLOSE has the older identity: only the token puts A first */
  int last=0,run=0,maxrun=0;
- for(int i=0;i<10;i++){
+ for(int i=0;i<9;i++){
   int before7=visits[7],before9=visits[9];
   efs_open_drain_pending();
   assert(visits[7]+visits[9]==before7+before9+1);
@@ -70,6 +74,12 @@ int main(void){
   if(cur==last)run++;else run=1;
   last=cur;if(cur==7&&run>maxrun)maxrun=run;
  }
+ /* a release the barrier proves at once earns no first visit */
+ struct efs_open_ref C={.ino=5,.n=1,.leased=1,.retry_order=UINT64_MAX};
+ struct efs_open_wait wc={.held=1,.pending=1,.sequence=6};wc.request.owner=12;wc.request.op=EFS_FLOCK_EX;
+ C.waits=&wc;C.wait_count=1;g_open_wait_nodes++;open_ref_link(&C);
+ barrier_rc=EFS_OK;efs_open_flock_release_locked(5,12);
+ assert(wc.release_after && !C.urgent);
  printf("visits A=%d B=%d, longest run of A=%d\n",visits[7],visits[9],maxrun);
  assert(visits[9]>=4);assert(maxrun<=1);
  puts("K21 retry fairness: a failing flock release gets one first visit, then its turn PASS");

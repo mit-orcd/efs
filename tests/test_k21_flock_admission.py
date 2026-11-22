@@ -8,6 +8,8 @@ file nobody held, and the release at close got BUSY and left the lock held).
  A: count 3, flock(LOCK_EX|LOCK_NB) on a fresh file succeeds and all three refusals were used (it waited for the window).
  C: a blocking flock(LOCK_EX) of one fd waits for a lock another mount holds; flock(LOCK_EX|LOCK_NB) of the same fd from a
     second thread gets EAGAIN at once (its BUSY is the blocked request of its own owner, not a full window: no waiting).
+    A LOCK_UN of that fd while its LOCK_EX is blocked holds nothing: it answers 0 and owes no release (K162); once the
+    other mount lets go the blocked LOCK_EX is granted and a second fd of the file gets EAGAIN: the lock stays held.
  B: fd2 open, fd1 takes LOCK_EX and is closed with count 2: the release at close is refused once; fd2's LOCK_EX|LOCK_NB
     that follows must succeed (it sends the pending release again, is refused once more, waits, and goes through).
 Usage: test_k21_flock_admission.py   (make test-long)"""
@@ -93,9 +95,19 @@ with tempfile.TemporaryDirectory(prefix='efs-k21-', dir=os.environ.get('TMPDIR')
         took = time.monotonic() - t0
         assert blocked.is_alive(), 'C: the blocking flock returned although the other mount holds the lock'
         assert got == 'EAGAIN' and took < 5 * k.SLOW, f'C: LOCK_EX|LOCK_NB of the fd with a blocked request: {got} after {took:.2f} s'
+        try:                                # K162: nothing is held yet, so the unlock is a no-op and owes no release
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError as e:
+            raise AssertionError(f'C: LOCK_UN of an fd whose LOCK_EX is still blocked: {errno.errorcode.get(e.errno, e.errno)}')
         fcntl.flock(held, fcntl.LOCK_UN)
         blocked.join(30 * k.SLOW)
         assert not blocked.is_alive(), 'C: the blocked flock never got the lock after the other mount released'
+        fdb = os.open(pc, os.O_RDWR)
+        got = take(fdb)
+        assert got == 'EAGAIN', f'C: the blocked LOCK_EX was granted after the no-op unlock, a second fd then got the lock: {got}'
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        assert take(fdb) == 'acquired', 'C: the lock was not released by LOCK_UN of the fd that holds it'
+        os.close(fdb)
         os.close(held)
         os.close(fd)
         print('K21: a flock admission refused for a full window waits and goes through (A, B); a same-owner BUSY answers at once (C) PASS')

@@ -1406,7 +1406,7 @@ tests/faults/symlink-replay-client: tests/faults/symlink_rpc.o $(filter-out src/
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $^ $(LDFLAGS) $(FUSE_LIBS)
 
 # K21/K146 flock probe: the admission-refusal hook (inode_rpc.c) and the retry-worker hold (efs_fuse/open.c) only.
-tests/faults/flock_open.o: src/client/efs_fuse/open.c $(wildcard src/client/efs_fuse/*.h) $(wildcard include/efs/*.h) .build_id.stamp
+tests/faults/flock_open.o: src/client/efs_fuse/open.c $(wildcard src/client/efs_fuse/*.h) $(wildcard src/client/*.h) $(wildcard src/client/commands/*.h) $(wildcard include/efs/*.h) .build_id.stamp
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client/efs_fuse -c -o $@ $<
 tests/faults/flock-client: tests/faults/symlink_rpc.o tests/faults/flock_open.o $(filter-out src/client/inode_rpc.o src/client/efs_fuse/open.o,$(CLIENT_OBJS)) $(LIB)

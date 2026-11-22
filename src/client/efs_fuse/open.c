@@ -175,6 +175,7 @@ static void efs_open_set_leased(efs_ino_t ino)
 static uint64_t efs_open_retry_order(struct efs_open_ref *r)
 {
     uint64_t order = UINT64_MAX;
+    if (!r->wait_pending) r->urgent = 0; /* nothing left to resend: no first visit owed */
     if (r->edge.active && !r->edge.complete && r->edge.q.id.seq)
         order = r->edge.q.id.seq;
     if (r->adoption.active && !r->adoption.complete &&
@@ -199,13 +200,22 @@ static void open_wait_schedule(struct efs_open_ref *r,struct efs_open_wait *w,in
     pthread_mutex_unlock(&g_open_mu);
 }
 
-/* A flock release newly owed on this row earns the retry worker's next visit, once: a release that keeps failing then
- * waits its fair turn, it never keeps the row first (K21). */
-static void open_release_owed(struct efs_open_ref *r,struct efs_open_wait *w)
+/* Marks the ledger's lock as owed a release. Returns 1 when it was not owed before. */
+static int open_release_owed(struct efs_open_ref *r,struct efs_open_wait *w)
 {
-    if(w->release_after)return;
+    (void)r;
+    if(w->release_after)return 0;
     w->release_after=1;
-    pthread_mutex_lock(&g_open_mu);r->urgent=1;pthread_mutex_unlock(&g_open_mu);
+    return 1;
+}
+
+/* A release newly owed that the barrier could not prove at once earns the retry worker's next visit, once: a release
+ * that keeps failing then waits its fair turn, it never keeps the row first (K21). */
+static void open_release_arm(struct efs_open_ref *r)
+{
+    pthread_mutex_lock(&g_open_mu);
+    if(r->wait_pending)r->urgent=1;
+    pthread_mutex_unlock(&g_open_mu);
 }
 
 static void open_wait_remove(struct efs_open_ref *r,struct efs_open_wait **link)
@@ -332,11 +342,35 @@ int efs_open_flock_release_locked(efs_ino_t ino,uint64_t owner)
     pthread_mutex_lock(&g_open_mu);struct efs_open_ref *r=open_ref_find(ino);
     pthread_mutex_unlock(&g_open_mu);
     if(!r)return EFS_OK;
+    int fresh=0;
     for(struct efs_open_wait *w=r->waits;w;w=w->next)
         if(!(w->request.op&EFS_FLOCK_FCNTL) && w->request.owner==owner) {
-            open_release_owed(r,w);open_wait_schedule(r,w,1);
+            fresh|=open_release_owed(r,w);open_wait_schedule(r,w,1);
         }
-    return open_wait_barrier(r,owner,0,0,UINT64_MAX,0);
+    int rc=open_wait_barrier(r,owner,0,0,UINT64_MAX,0);
+    if(fresh && rc!=EFS_OK)open_release_arm(r);
+    return rc;
+}
+
+/* flock(LOCK_UN) of a live description (the stripe is held). Nothing is owed for a request of this owner that is in
+ * flight (a blocking LOCK_EX of another thread of the same description): its outcome is not known, and an unlock owed
+ * across it would release the lock the application is then granted (K162). With nothing held the unlock is a no-op,
+ * as on Linux: answered OK. With something held and the request in flight it is refused (BUSY) and owes nothing. */
+static int open_flock_unlock_locked(efs_ino_t ino,uint64_t owner)
+{
+    pthread_mutex_lock(&g_open_mu);struct efs_open_ref *r=open_ref_find(ino);
+    pthread_mutex_unlock(&g_open_mu);
+    if(!r)return EFS_OK;
+    int fresh=0,owed=0,flight_held=0,flight=0;
+    for(struct efs_open_wait *w=r->waits;w;w=w->next) {
+        if((w->request.op&EFS_FLOCK_FCNTL) || w->request.owner!=owner)continue;
+        if(__atomic_load_n(&w->busy,__ATOMIC_ACQUIRE)) {flight=1;flight_held|=w->held;continue;}
+        fresh|=open_release_owed(r,w);open_wait_schedule(r,w,1);owed=1;
+    }
+    if(flight && !owed)return flight_held?EFS_ERR_BUSY:EFS_OK;
+    int rc=open_wait_barrier(r,owner,0,0,UINT64_MAX,0);
+    if(fresh && rc!=EFS_OK)open_release_arm(r);
+    return rc;
 }
 
 /* K146: a flock release that failed at close is still pending on this row while its lock is held on the server.
@@ -349,10 +383,19 @@ static int open_flock_release_drain(struct efs_open_ref *r,uint64_t owner)
         /* the barrier only touches this owner's ledgers: the next other owner's one survives it */
         struct efs_open_wait *nx=w->next;
         while(nx && nx->request.owner==w->request.owner)nx=nx->next;
-        int rc=open_wait_barrier(r,w->request.owner,0,0,UINT64_MAX,0);
+        uint64_t who=w->request.owner; /* the barrier may free w */
+        int rc=open_wait_barrier(r,who,0,0,UINT64_MAX,0);
         /* BUSY is not now: the acquire waits (efs_fuse_flock_ino). A release the server refuses for good is the
          * owner's and the worker's business: the server's own answer decides this acquire, it never blocks it. */
-        if(rc==EFS_ERR_BUSY){efs_client_busy_retry_note();return rc;}
+        if(rc==EFS_ERR_BUSY) {
+            /* a resend of the release still going: wait for it. A record of that owner in flight in another thread
+             * is that thread's call, not a release: the acquire answers at once. */
+            int flight=0;
+            for(struct efs_open_wait *v=r->waits;v;v=v->next)
+                if(v->request.owner==who && __atomic_load_n(&v->busy,__ATOMIC_ACQUIRE))flight=1;
+            if(!flight)efs_client_busy_retry_note();
+            return rc;
+        }
         w=nx;
     }
     return EFS_OK;
@@ -372,7 +415,7 @@ static int open_lock_call_locked(efs_export_id_t export_id,efs_ino_t ino,uint32_
         pthread_mutex_unlock(edge);return EFS_ERR_STALE;
     }
     if(!(op&EFS_FLOCK_FCNTL) && (op&EFS_FLOCK_UN)) {
-        int rc=efs_open_flock_release_locked(ino,owner);
+        int rc=open_flock_unlock_locked(ino,owner);
         pthread_mutex_unlock(edge);return rc;
     }
     int rc=(op&EFS_FLOCK_FCNTL)?EFS_OK:open_flock_release_drain(r,owner);

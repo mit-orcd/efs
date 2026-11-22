@@ -8,11 +8,13 @@ root = Path(__file__).resolve().parents[3]
 src = root / 'src/client/efs_fuse/open.c'
 orig = src.read_text()
 M = {
- 'priority recomputed from the scheduled release at every pass (the previous head: the row stays first for good)': [
-   ("    uint64_t order = UINT64_MAX;\n", "    uint64_t order = UINT64_MAX;\n    r->urgent = 0;\n"),
+ 'priority recomputed from the scheduled release at every pass (the round-2 code: the row stays first for good)': [
+   ("    if (!r->wait_pending) r->urgent = 0; /* nothing left to resend: no first visit owed */\n", "    r->urgent = 0;\n"),
    ("            if(w->sequence<order)order=w->sequence;\n", "            if(w->sequence<order)order=w->sequence;\n            if(w->release_after)r->urgent=1;\n"),
    ("        selected->urgent = 0;\n", "")],
  'priority never consumed by the worker': [("        selected->urgent = 0;\n", "")],
+ 'no first visit (urgent not compared)': [("    if (r->urgent != s->urgent) return r->urgent;\n", "")],
+ 'armed for every owed release, proven at once or not': [("    if(fresh && rc!=EFS_OK)open_release_arm(r);\n    return rc;\n}\n\n/* flock(LOCK_UN)", "    open_release_arm(r);\n    return rc;\n}\n\n/* flock(LOCK_UN)")],
 }
 def run():
     return subprocess.run([sys.executable, str(root / 'tests/test_k21_retry_fairness.py')], capture_output=True, timeout=60).returncode
