@@ -1982,7 +1982,7 @@
     "docs/how-it-works/put-lifecycle.md": "93697735869cb61460d823c8c7a47fb8733ff59d39e02b2d8d2ac100760fe321",
     "docs/how-it-works/put-phase-diagnostic.md": "2491d98b6ea44554a2a9d2629fb79a1f4704b85dcd7c1c45cb8ed781064d243c",
     "docs/how-it-works/put-report-transfer.md": "abe100fd24f0fcc7f8f84f9a36dcd1cc9f54983797d3f45a6cf72811e4318339",
-    "docs/how-it-works/raft-host-map.md": "4404a0bed03766569bec90d8fbfa57504aeb276dfef137870e90bf23e73d3636",
+    "docs/how-it-works/raft-host-map.md": "e43a6fc3a0a7fa57ac9d7197830ccde8a5f24570f3467bdc25750fe2355dffc8",
     "docs/how-it-works/read-proof-lifetime.md": "4df456cdfc112d7c86c3aa9e5173c198096ecd3939f4690db2d6930e83164e23",
     "docs/how-it-works/settings.md": "d552b133e2a93ce6a8ac498f3878a56e78bb4570281582d410657ce56b0fbe44",
     "docs/how-it-works/structure-validation.md": "2697bc9d8719c0ba5c2a1b0138c2020cc76a2f65adc9c3acc428786f757ab964",
@@ -3984,5 +3984,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "e1c80f5be4d08bcd56b8d58648dcbc8edb764908"
+  "source_commit": "e742fedb306ca40c2215a1ca7c80c546054f82d4"
 }
