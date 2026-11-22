@@ -1,4 +1,6 @@
 {"routes": [
+ {"question": "concurrent_creates_same_dir timeout", "component": "harness",
+  "why": "scripts/soak/concurrent_create_observer.py observes the unchanged eight-thread 160-file case and 15s watchdog; results/soak/concurrent-create-timeout-20261122.md distinguishes Python phase evidence from untested EFS attribution"},
  {"question": "PUT attribution lifecycle rejects provenance", "component": "harness",
   "why": "scripts/soak/put_attribution.py validates instrumentation-only build metadata and live ELF/PID identity; prepare/start/coverage admit exactly one scoped diagnostic round"},
  {"question": "PUT phase snapshot is incomplete", "component": "client/put_phase",

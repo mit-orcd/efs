@@ -176,6 +176,7 @@ class GraphChecks(unittest.TestCase):
     # Task V7: one paraphrase per route, kept here and not in routes.json, so the
     # behaviour test does not pass by string identity alone.
     PARAPHRASES = {
+        "concurrent_creates_same_dir timeout": "eight threads creating one-byte files in one directory exceed fifteen seconds",
         "PUT attribution lifecycle rejects provenance": "why does the PUT diagnostic round reject its running ELF identity",
         "PUT phase snapshot is incomplete": "why did bounded PUT timing lose a producer row",
         "ticket STATUS repeats ReadIndex for the same group": "does a PUT ticket status need two same-group quorum reads",
