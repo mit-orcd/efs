@@ -18,7 +18,7 @@ living documents stay here, including the dated
 
 ## Current
 
-[Mtime close attribution](../../results/soak/mtime-close-profile-20261122.md): diagnostic prepared; split Python buffer flush from close and correlate existing CLOSE-PROF fields. Original timeout OPEN; no active-soak change.
+[Mtime close attribution](../../results/soak/mtime-close-profile-20261122.md): diagnostic80/80 complete;69 sampled slow closes attribute10.261s to REPORT and5.532s to PUT, no measured wb/append-lock wait. Synthetic/profiling limits retained; original timeout OPEN, no active-soak change.
 
 [Cgroup integration](../../results/soak/cgroup-integration-20261122.md): scoped Linux memory/live PASS; full suite FAIL at inherited host_apply_dispatch stack-frame limit (8536 > 8192). Test hygiene and guard race corrected with retained failures. Integration held; no merge or soak deployment.
 
