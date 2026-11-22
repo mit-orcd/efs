@@ -272,7 +272,7 @@ Historical October 22 legend (retained):
 | K146 | The K5 fence gate's POSIX step fails flock_unlock_on_close with EAGAIN | client, flock release on close / the K5 session fence gate | OPEN | yes | [K146](k/K146.md) |
 | K147 | The D4 gate gets ENOSPC on five loopback members far below quota | server, space admission under create load / the D4 progress gate | FIXED | yes | [K147](k/K147.md) |
 | K148 | A REPORT retried after its coordinator was SIGKILLed answers BUSY for 7 s | server, metadata / transaction recovery after a coordinator kill | FIXED | yes | [K148](k/K148.md) |
-| K149 | A rename reads the victim's inode row before its group's ReadIndex | server, metadata / late execution guard (K121, K126) | OPEN | yes | [K149](k/K149.md) |
+| K149 | A rename reads the victim's inode row before its group's ReadIndex | server, metadata / late execution guard (K121, K126) | FIXED | yes | [K149](k/K149.md) |
 | K150 | Receipt windows on inode shards are never collected | server, metadata / per-session receipt state growth (K114) | OPEN | no | [K150](k/K150.md) |
 | K151 | The packer runs about 50 s behind on files it may already pack | server, packing throughput under a small-file create load (D4) | OPEN | no | [K151](k/K151.md) |
 | K152 | fsync returns EIO when two forwarded batches of one REPORT are answered STALE after applying | client, metadata / REPORT retry loop under lost replies (K122 family) | FIXED | no | [K152](k/K152.md) |
@@ -280,8 +280,10 @@ Historical October 22 legend (retained):
 | K154 | A remove retried after a split to another group can delete a re-created name | server, metadata / op-id receipts across groups after a directory split | OPEN | yes | [K154](k/K154.md) |
 | K155 | No server-side way to find the session that holds an append reservation | operations, mgmt / the operator fence of a dead appender (K129) | OPEN | yes | [K155](k/K155.md) |
 | K156 | A LOOKUP of an existing directory can return EIO with no cause logged | server, metadata / LOOKUP during a directory split under load | OPEN | yes | [K156](k/K156.md) |
+| K157 | Client stop returns while the old efs-fuse still holds the mount lock | operations, client stop and restart (E2) | OPEN | yes | [K157](k/K157.md) |
+| K158 | link() of a symlink followed the target, once | client or metadata, POSIX link semantics for symlinks | OPEN | no | [K158](k/K158.md) |
 
-Current counts: 72 FIXED / 21 VERIFIED / 42 VERIFY / 4 CLOSED / 5 DECIDED / 12 OPEN (156 rows).
+Current counts: 73 FIXED / 21 VERIFIED / 42 VERIFY / 4 CLOSED / 5 DECIDED / 13 OPEN (158 rows).
 <!-- K-REGISTER:END -->
 
 

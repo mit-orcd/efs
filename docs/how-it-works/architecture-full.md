@@ -1651,6 +1651,10 @@ living documents stay here, including the dated
 
 ### Current
 
+[Concurrent-create provenance repair](../evidence/concurrent-create-provenance-20261122.md): reviewed suite hash and negative controls preserve fail-closed validation; native regression PASS, no product or live-soak fix claim.
+
+[Listing timeout attribution](../../results/readdir-listing-phase-20261122.md): native diagnostic controls PASS; repeated EFS timeout cause OPEN, live attribution NOTRUN. No product fix or deployment.
+
 [Phase-trace test repair](../../results/phase-trace-oracle-20261122/summary.txt): native regression PASS, including independent validation after mtime integration; no product or live soak fix claimed.
 
 [Mtime timeout attribution](../../results/soak/mtime-timeout-20261122.md): native phase controls PASS at unchanged15s gate; current EFS cause OPEN, live attribution NOTRUN. No product fix or deployment.
