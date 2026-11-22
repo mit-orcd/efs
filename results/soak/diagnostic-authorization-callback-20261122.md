@@ -95,3 +95,54 @@ Remaining: real contained diagnostic launch, stage allowlist/metadata wiring,
 full-suite original denominator, lease callback connection and verified empty
 owned cgroup before prune. This pre-launch check does not establish post-exit
 emptiness, authenticate the caller-supplied manifest, or claim a product fix.
+
+## Real native systemd containment control
+
+PASS on efs3 (Fedora ARM64, Python3.13.13), exact devel source
+`ce2c3a5ed5a2b5c500d414a34b166b8e5ec9ba0c`, containment helper SHA256
+`8b5c9ee3f0d2c407932c86cc5131d604979282203d644279f1f1a54b438dd5fa`.
+Fresh native-only identity `mac-continuous-diagnostic-native-containment-20261122-02`;
+no EFS binary, mount, workload or store. `verify_current` accepted the real unit's
+properties and current membership. Probe parent1098507 started child1098509
+with `start_new_session=True` (distinct session IDs1098507/1098509), wrote a compact
+receipt, then exited0. systemd completed successfully, runtime40ms, peak8.7MiB.
+After `systemd-run --wait`: unit inactive/not-found/MainPID0, cgroup absent,
+neither PID present. Only then was the exact temporary source/result root pruned.
+This proves this native child was contained across a separate session; it does
+not qualify EFS cleanup, a child ignoring SIGTERM, or a runtime-limit expiry.
+
+Reproduce with a fresh identity/unit: create an owned temporary source root;
+extract the helper above via `git show REV:scripts/soak/diagnostic_containment.py`.
+Write a manifest with that identity and `units.efs1.coverage` set to its canonical
+`efs-continuous-diagnostic-<suffix>-coverage.service`. Probe Python:
+
+```python
+r = Path(sys.argv[1])
+result = verify_current(json.loads((r/'manifest.json').read_text()))
+p = subprocess.Popen([sys.executable, '-c', 'import time;time.sleep(60)'],
+                     start_new_session=True)
+result.update(parent_pid=os.getpid(), child_pid=p.pid,
+              child_session=os.getsid(p.pid), parent_session=os.getsid(0))
+(r/'result.json').write_text(json.dumps(result))
+```
+
+Import json/os/subprocess/sys, pathlib.Path and helper.verify_current. Grant the
+root efs-group access (group efs, mode0770; copied source readable), preserving
+SSH-account ownership. Launch `sudo -n systemd-run --wait --unit=UNIT --uid=efs
+--gid=efs -p MemoryMax=250M -p Restart=no -p StandardOutput=null
+-p StandardError=append:ROOT/error.log -p KillMode=control-group
+-p SendSIGKILL=yes -p TimeoutStopSec=45s -p RuntimeMaxSec=1500s
+/usr/bin/python3 ROOT/probe.py ROOT`, with55-second caller timeout. On caller
+timeout, stop only that exact owned unit and verify closure. Query unit state,
+check `/sys/fs/cgroup/system.slice/UNIT` is absent or has no process occupants
+in it or descendants, and verify both recorded PIDs gone before pruning ROOT.
+Keep a compact receipt; do not keep copied sources or payloads.
+
+First attempt identity ending01 failed before probe execution: the SSH admin's
+mode0700 temporary root was inaccessible to uid efs. It returned exit2 with no
+probe receipt, no remaining cgroup/PIDs. Its temporary root was pruned only after
+closure; its failed-unit record was subsequently reset and verified not-found.
+The mode0770/group-efs correction applied only to the fresh native test root.
+Receipts: local active-run `native-unit-containment-control.json` and
+`native-unit-containment-control02.json`. Active EFS units and guards unchanged.
+Full names diagnostic contained run and live EFS attribution remain NOTRUN.
