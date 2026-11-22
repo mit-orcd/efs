@@ -10,6 +10,9 @@ file nobody held, and the release at close got BUSY and left the lock held).
     second thread gets EAGAIN at once (its BUSY is the blocked request of its own owner, not a full window: no waiting).
     A LOCK_UN of that fd while its LOCK_EX is blocked holds nothing: it answers 0 and owes no release (K162); once the
     other mount lets go the blocked LOCK_EX is granted and a second fd of the file gets EAGAIN: the lock stays held.
+ D: the owner holds LOCK_SH, another mount also holds LOCK_SH, an upgrade (blocked LOCK_EX of another thread) is in flight:
+    LOCK_UN answers EAGAIN (something is held, so it is refused, not a no-op) and owes nothing; after the grant a second
+    fd still gets EAGAIN.
  B: fd2 open, fd1 takes LOCK_EX and is closed with count 2: the release at close is refused once; fd2's LOCK_EX|LOCK_NB
     that follows must succeed (it sends the pending release again, is refused once more, waits, and goes through).
 Usage: test_k21_flock_admission.py   (make test-long)"""
@@ -110,6 +113,38 @@ with tempfile.TemporaryDirectory(prefix='efs-k21-', dir=os.environ.get('TMPDIR')
         os.close(fdb)
         os.close(held)
         os.close(fd)
-        print('K21: a flock admission refused for a full window waits and goes through (A, B); a same-owner BUSY answers at once (C) PASS')
+        # D (the BUSY-when-held branch of the explicit unlock): the owner holds LOCK_SH, another mount also holds LOCK_SH, a
+        # blocked LOCK_EX of another thread (the upgrade) is in flight: LOCK_UN answers EAGAIN and owes nothing; after the
+        # grant a second fd still gets EAGAIN.
+        pd = m.path / 'd'
+        pd.write_bytes(b'x')
+        held2 = os.open(other.path / 'd', os.O_RDWR)
+        fcntl.flock(held2, fcntl.LOCK_SH)
+        fd = os.open(pd, os.O_RDWR)
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        before = sum(waiting(i) for i in (1, 2, 3))
+        up = threading.Thread(target=fcntl.flock, args=(fd, fcntl.LOCK_EX))
+        up.start()
+        end = time.monotonic() + 30 * k.SLOW
+        while sum(waiting(i) for i in (1, 2, 3)) == before:
+            assert time.monotonic() < end, 'D: the upgrade never queued'
+            time.sleep(0.005)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            raise AssertionError('D: LOCK_UN answered 0 while an upgrade of the held lock is in flight')
+        except OSError as e:
+            assert e.errno == errno.EAGAIN, f'D: LOCK_UN during an upgrade: {errno.errorcode.get(e.errno, e.errno)}'
+        fcntl.flock(held2, fcntl.LOCK_UN)
+        up.join(30 * k.SLOW)
+        assert not up.is_alive(), 'D: the upgrade was never granted'
+        fdb = os.open(pd, os.O_RDWR)
+        got = take(fdb)
+        assert got == 'EAGAIN', f'D: after the upgrade a second fd got the lock: {got}'
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        assert take(fdb) == 'acquired', 'D: LOCK_UN of the holder did not free the lock'
+        os.close(fdb)
+        os.close(held2)
+        os.close(fd)
+        print('K21: a flock admission refused for a full window waits and goes through (A, B); a same-owner BUSY answers at once (C); an unlock during an upgrade is refused (D) PASS')
     finally:
         c.stop_all()

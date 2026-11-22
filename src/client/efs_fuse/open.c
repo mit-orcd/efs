@@ -12,7 +12,9 @@
 
 struct efs_open_wait {
     struct efs_client_wait_request request;
-    int busy; /* owner RPC is outside the edge stripe */
+    int busy; /* owner RPC is outside the edge stripe; while set, request.op/owner/start/end/export_id are never written (they are set
+                  * by open_wait_start under the stripe before busy is published), so the stripe holder may read them; the in-flight
+                  * thread writes only complete/result/attempted/slot/q.ack, which nobody else reads until busy is clear */
     uint64_t sequence; /* published under g_open_mu, never read busy request state */
     int held,release_after,pending,scheduled;
     struct efs_open_wait *next;

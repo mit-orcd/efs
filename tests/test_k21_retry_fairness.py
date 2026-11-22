@@ -80,6 +80,14 @@ int main(void){
  C.waits=&wc;C.wait_count=1;g_open_wait_nodes++;open_ref_link(&C);
  barrier_rc=EFS_OK;efs_open_flock_release_locked(5,12);
  assert(wc.release_after && !C.urgent);
+ /* a row whose resends all ended holds no token: urgent is cleared when wait_pending reaches 0 */
+ struct efs_open_ref D={.ino=3,.n=1,.leased=1,.retry_order=UINT64_MAX};
+ struct efs_open_wait wd={.held=1,.pending=1,.sequence=7};wd.request.owner=13;wd.request.op=EFS_FLOCK_EX;
+ D.waits=&wd;D.wait_count=1;g_open_wait_nodes++;open_ref_link(&D);
+ barrier_rc=EFS_ERR_BUSY;efs_open_flock_release_locked(3,13);
+ assert(D.urgent && D.wait_pending==1);
+ open_wait_schedule(&D,&wd,0); /* the release is proven elsewhere: nothing scheduled any more */
+ assert(D.wait_pending==0 && !D.urgent);
  printf("visits A=%d B=%d, longest run of A=%d\n",visits[7],visits[9],maxrun);
  assert(visits[9]>=4);assert(maxrun<=1);
  puts("K21 retry fairness: a failing flock release gets one first visit, then its turn PASS");
