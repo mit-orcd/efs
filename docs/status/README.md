@@ -147,3 +147,5 @@ Write-pressure contention candidate4f7bef20e reviewed and integrated as289e247c6
 - [Filename directory diagnostic](../../results/soak/names-crazy-dirs-diagnostic-20261122.md): bounded native controls PASS; live EFS attribution and original latency acceptance NOTRUN.
 
 Combined integration full-gate controller: `scripts/evidence/cgroup-budget/combined-full.py`.
+
+Private mount-inspection/live control: `scripts/evidence/cgroup-budget/mountguard-live.py`; original-source initial-fsync reproduction: `scripts/evidence/cgroup-budget/initial-fsync.py`.

@@ -1781,6 +1781,8 @@ Write-pressure contention candidate4f7bef20e reviewed and integrated as289e247c6
 
 Combined integration full-gate controller: `scripts/evidence/cgroup-budget/combined-full.py`.
 
+Private mount-inspection/live control: `scripts/evidence/cgroup-budget/mountguard-live.py`; original-source initial-fsync reproduction: `scripts/evidence/cgroup-budget/initial-fsync.py`.
+
 
 ## Appendix 2 — Work queue — ordered items and source findings
 
