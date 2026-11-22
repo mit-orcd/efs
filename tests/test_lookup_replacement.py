@@ -91,7 +91,8 @@ int main(void){struct efs_msg_inode_lookup_reply r;
  server_raft_host_lookup(1,0,&r);assert(r.rpc.status==EFS_INODE_RPC_INVAL);
  forward=0;pending_phase=0;
  char hname[16];for(int n=0;;n++){snprintf(hname,sizeof hname,"h%d",n);
-  if(efs_raft_shard_group(efs_kv_dentry_shard(1,hname,EFS_META_LAYOUT_HASHED))!=efs_raft_shard_group(efs_kv_inode_shard(1)))break;assert(n<1000);}
+  if(efs_raft_shard_group(efs_kv_dentry_shard(1,hname,EFS_META_LAYOUT_HASHED))!=efs_raft_shard_group(efs_kv_inode_shard(1)))break;
+  assert(n<1000);}
  static const struct {int rc;uint8_t status;} rd[]={{EFS_ERR_NOT_PRIMARY,EFS_INODE_RPC_NOT_PRIMARY},{EFS_ERR_BUSY,EFS_INODE_RPC_BUSY},{EFS_ERR_INVAL,EFS_INODE_RPC_INVAL}};
  for(unsigned i=0;i<3;i++) {
   read_error=rd[i].rc;server_raft_host_lookup(1,"parent-read",&r);assert(r.rpc.status==rd[i].status);read_error=0;

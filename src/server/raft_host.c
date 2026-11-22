@@ -24088,7 +24088,7 @@ void server_raft_host_xattr(efs_ino_t ino, uint8_t op, uint32_t flags,
     if (out_len)
         *out_len = hdr;
     if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
-        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        set_inode_rc((struct efs_msg_inode_reply *)out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
         return;
     }
     if (ino == 0 || !out_len) {
@@ -27896,7 +27896,7 @@ void server_raft_host_getchunks(efs_export_id_t export_id, efs_ino_t ino, uint32
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_ERROR;
     if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
-        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        set_inode_rc((struct efs_msg_inode_reply *)out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
         return;
     }
     if (ino == 0) {
@@ -28061,7 +28061,7 @@ void server_raft_host_readdir(efs_ino_t parent, uint32_t max_ents,
     out->format = EFS_READDIR_FORMAT;
     out->status = EFS_INODE_RPC_ERROR;
     if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
-        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        set_inode_rc((struct efs_msg_inode_reply *)out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
         return;
     }
     if (parent == 0) {
@@ -28219,7 +28219,7 @@ void server_raft_host_lookup_path(efs_ino_t start, const char *path,
     out->status = EFS_INODE_RPC_ERROR;
     memset(last_name, 0, sizeof(last_name));
     if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
-        set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        set_inode_rc((struct efs_msg_inode_reply *)out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
         return;
     }
     cur = start ? start : EFS_ROOT_INO;

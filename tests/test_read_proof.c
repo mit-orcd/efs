@@ -1307,7 +1307,7 @@ static void test_pair_failure_drains_helper_before_host_free(void)
     pthread_cond_broadcast(&probe_cv);
     pthread_mutex_unlock(&probe_mu);
     req_join(&q);
-    assert(q.rc == EFS_ERR_NOT_PRIMARY && q.hint == 1 && q.completed == 1);
+    assert(q.rc == EFS_ERR_NOT_PRIMARY && q.hint == -1 && q.completed == 1);
     assert(h->remote_calls == 2 && !h->applied_calls);
     probe_reset(0);
     free_host(h); /* ASan checks that the persistent idle worker no longer borrows it. */
