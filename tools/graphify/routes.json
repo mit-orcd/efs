@@ -1,4 +1,6 @@
 {"routes": [
+ {"question": "mtime_monotonic_many_writes timeout", "component": "harness",
+  "why": "scripts/soak/mtime_phase_only.py reuses bounded phase transport to distinguish initial setup, open, buffered write, context close and stat at the unchanged 15s gate; no syscall cause or product fix inferred"},
  {"question": "concurrent_creates_same_dir timeout", "component": "harness",
   "why": "scripts/soak/concurrent_create_observer.py observes the unchanged eight-thread 160-file case and 15s watchdog; results/soak/concurrent-create-timeout-20261122.md distinguishes Python phase evidence from untested EFS attribution"},
  {"question": "names_crazy_dirs timeout", "component": "harness",

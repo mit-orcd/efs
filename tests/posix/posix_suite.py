@@ -3897,16 +3897,24 @@ def concurrent_extend_high_then_low(d):
 def mtime_monotonic_many_writes(d):
     """st_mtime_ns must not go backwards across many overwrites."""
     p = os.path.join(d, "f")
+    _deep_phase("initial-write-close", test_name="mtime_monotonic_many_writes")
     wr(p, b"x")
+    _deep_phase("initial-stat", test_name="mtime_monotonic_many_writes")
     last = os.stat(p).st_mtime_ns
     for i in range(80):
+        _deep_phase("open-%02d" % i, test_name="mtime_monotonic_many_writes")
         with open(p, "ab") as f:
+            _deep_phase("write-%02d" % i, test_name="mtime_monotonic_many_writes")
             f.write(b"y")
+            _deep_phase("context-close-%02d" % i, test_name="mtime_monotonic_many_writes")
+        _deep_phase("stat-%02d" % i, test_name="mtime_monotonic_many_writes")
         now = os.stat(p).st_mtime_ns
+        _deep_phase("check-%02d" % i, test_name="mtime_monotonic_many_writes")
         if now < last:
             raise Fail("mtime went backwards at write %d (%s < %s)" %
                        (i, now, last))
         last = now
+    _deep_phase("case-complete", test_name="mtime_monotonic_many_writes")
 
 
 @test
@@ -3947,7 +3955,7 @@ def write_beyond_eof_then_seek_end(d):
 # Runner
 # ==========================================================================
 def invoke(fn, tdir):
-    deep_case = fn.__name__ in ("dir_deep_nesting", "names_crazy_dirs")
+    deep_case = fn.__name__ in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes")
     if deep_case: _deep_phase("setup", test_name=fn.__name__)
     os.makedirs(tdir, exist_ok=True)
     if deep_case: _deep_phase("setup-complete", test_name=fn.__name__)
@@ -4442,7 +4450,7 @@ def _posix_hold(name):
 
 
 def _worker_main(name, tdir, result_path):
-    if name in ("dir_deep_nesting", "names_crazy_dirs"):
+    if name in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes"):
         _deep_phase("worker-entry", test_name=name)
     _posix_hold(name)
     try:
@@ -5339,7 +5347,7 @@ def main(argv=None):
             [sys.executable, script, "--worker", name, tdir, result],
             start_new_session=True, env=child_env)
         live.append(proc)
-        if name in ("dir_deep_nesting", "names_crazy_dirs"):
+        if name in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes"):
             _deep_phase("spawned", proc.pid, test_name=name)
         pidfile = os.environ.get("EFS_POSIX_SPAWN_PID")
         if pidfile:
