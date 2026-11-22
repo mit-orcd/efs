@@ -93,7 +93,9 @@ static int fuse_write_admit_run(size_t size)
         return -ENOMEM;
     /* The fallback is one absolute 800 ms bound; notifications never renew it. */
     uint64_t wait_deadline = efs_client_rpc_deadline_ms();
-    if (!wait_deadline) wait_deadline = stats_now_ms() + 800;
+    /* Without a caller deadline: the former eight waits of 100 ms, as one bound. */
+    enum { NO_DEADLINE_WAIT_MS = 8 * 100 };
+    if (!wait_deadline) wait_deadline = stats_now_ms() + NO_DEADLINE_WAIT_MS;
     unsigned waits = 0, selections = 0, contended = 0, drained = 0;
     for (;;) {
         efs_buf_pressure_reset();
