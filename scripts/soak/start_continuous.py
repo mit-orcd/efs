@@ -41,9 +41,14 @@ def command(m, host, name):
     profile = ['--setenv=EFS_RPC_PROF=1'] if diagnostic and diagnostic['mode'] == 'many-close' and host == 'efs1' and name == 'client-b' else []
     if diagnostic and diagnostic['mode'] == 'put-attribution' and host == 'efs1' and name == 'client-b':
         profile = ['--setenv=EFS_PUT_PHASE_PATH='+r+'/put-phase.map']
+    containment = []
+    if diagnostic and diagnostic['mode'] == 'names-phase-only' and name == 'coverage':
+        from diagnostic_containment import UNIT_PROPERTIES
+        for prop in UNIT_PROPERTIES:
+            containment += ['-p', prop]
     return ['sudo','-n','systemd-run','--unit='+m['units'][host][name],
             '--uid=efs','--gid=efs','-p','MemoryMax='+memory,'-p','Restart=no',
-            '-p','StandardOutput=null','-p','StandardError=null','--setenv=EFS_TRANSPORT=tcp']+profile+[
+            '-p','StandardOutput=null','-p','StandardError=null','--setenv=EFS_TRANSPORT=tcp']+profile+containment+[
             '/usr/bin/python3',r+'/service.py',r,name,'--continuous']+child
 
 

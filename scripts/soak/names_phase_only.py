@@ -15,6 +15,11 @@ PHASES = ('worker-entry', 'setup', 'setup-complete', 'create-read-list') + tuple
 MAX_RECORDS = 256
 
 
+def metadata():
+    return dict(enabled=True, mode='names-phase-only', host='efs1', service='coverage',
+                environment={}, acceptance='attribution-only', rounds=1)
+
+
 class Summary(PhaseSummary):
     def __init__(self):
         super().__init__(CASE, PHASES, MAX_RECORDS)
