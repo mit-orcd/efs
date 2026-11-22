@@ -280,6 +280,7 @@ test-report-pressure:
 	python3 tests/test_k114_read_sites.py lane_view
 	python3 tests/test_k114_read_sites.py publication
 	python3 tests/test_k106_commit_cut.py
+	python3 tests/test_k160_hosted_slot.py
 	python3 tests/test_node_waiter_cut.py ticket_halted
 	python3 tests/test_node_waiter_cut.py ticket_slow
 	python3 tests/test_node_waiter_cut.py ticket_src
