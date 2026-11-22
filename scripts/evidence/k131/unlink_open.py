@@ -3,7 +3,8 @@
 
 Same cluster as scripts/evidence/k126/rename_open.py (3 loopback members, 2 mounts). Mount A creates `u<i>`; a thread on
 mount B opens it in a loop; A unlinks it (no replacement, so the kernel's one re-walk after ESTALE finds nothing) and B
-must end with ENOENT. Also: a file that never existed gives ENOENT for every open mode. Prints `UNLINK-OPEN {json}`;
+must end with ENOENT (O_RDONLY, O_WRONLY, O_TRUNC openers in parallel). A round counts as raced when an open that began
+before the unlink was issued ended ENOENT; exit 1 if no round raced. Also: a file that never existed gives ENOENT for every open mode. Prints `UNLINK-OPEN {json}`;
 exit 1 if any open returned ESTALE or another errno, or never reached ENOENT. TMPDIR on the test host."""
 import errno, json, os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -42,37 +43,48 @@ def main():
         for m, v in missing.items():
             if v != errno.ENOENT:
                 bad.append(('missing', m, v))
-        opens = errs = 0
+        opens = raced = 0
         for i in range(ROUNDS):
             name = 'u%d' % i
             (da / name).write_bytes(b'x' * 4096)
-            res = []
+            res = {m: [] for m in MODES}  # (start, end, errno) per open
             stop = threading.Event()
 
-            def opener():
+            def opener(m):
                 while not stop.is_set():
+                    t = time.monotonic()
                     try:
-                        os.close(os.open(db / name, os.O_RDONLY))
-                        res.append(0)
-                    except OSError as e:
-                        res.append(e.errno)
-                        if e.errno == errno.ENOENT:
-                            return
-            th = threading.Thread(target=opener)
-            th.start()
+                        os.close(os.open(db / name, MODES[m]))
+                        e = 0
+                    except OSError as x:
+                        e = x.errno
+                    res[m].append((t, time.monotonic(), e))
+                    if e == errno.ENOENT:
+                        return
+            ths = [threading.Thread(target=opener, args=(m,)) for m in MODES]
+            for th in ths:
+                th.start()
             time.sleep(0.02)
+            u0 = time.monotonic()
             os.unlink(da / name)
-            th.join(10)
+            for th in ths:
+                th.join(10)
             stop.set()
-            th.join()
-            opens += len(res)
-            if not res or res[-1] != errno.ENOENT:
-                bad.append(('no-enoent', name, res[-3:]))
-            for e in res:
-                if e not in (0, errno.ENOENT):
-                    errs += 1
-                    bad.append(('errno', name, e))
-        r = dict(rounds=ROUNDS, opens=opens, missing=missing, bad=bad[:10])
+            for th in ths:
+                th.join()
+            for m, rs in res.items():
+                opens += len(rs)
+                if not rs or rs[-1][2] != errno.ENOENT:
+                    bad.append(('no-enoent', name, m, [x[2] for x in rs[-3:]]))
+                for x in rs:
+                    if x[2] not in (0, errno.ENOENT):
+                        bad.append(('errno', name, m, x[2]))
+            # raced: an open that began before the unlink was issued yet ended ENOENT: it saw the
+            # removal mid-flight (ESTALE answer, kernel re-walk, ENOENT), the case under test
+            raced += any(x[2] == errno.ENOENT and x[0] < u0 for rs in res.values() for x in rs)
+        if not raced:
+            bad.append(('race-not-exercised', 0))
+        r = dict(rounds=ROUNDS, opens=opens, raced_rounds=raced, missing=missing, bad=bad[:10])
         print('UNLINK-OPEN ' + json.dumps(r), flush=True)
     finally:
         c.stop_all()

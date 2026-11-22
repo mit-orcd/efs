@@ -3,7 +3,7 @@
 
 1. scripts/evidence/k126/rename_open.py (3 loopback members, 2 mounts, 500 renames) with four reader threads on the
    second mount: O_RDONLY, O_WRONLY, O_WRONLY|O_TRUNC, O_WRONLY|O_CREAT. Required: 0 ENOENT in every mode, no other
-   error, no wrong content, and opens succeeded in every mode (a dead reader cannot pass).
+   error, no wrong content, and at least FLOOR opens succeeded in every mode (a dead reader cannot pass).
    ESTALE reaching the application (a second replacement inside the kernel's single re-walk) is REPORTED, not bounded
    tightly: it depends on the reader mix, not only on host speed (idle and under 8 parallel jobs the counts were
    the same). Only a sanity bound is asserted: ESTALE below SANITY of the successful opens of a mode.
@@ -11,6 +11,7 @@
 Skips (NOTRUN) without FUSE."""
 import json, os, subprocess, sys
 from pathlib import Path
+FLOOR = 100  # opens per mode: the lowest healthy run (500 renames, load 26 to 45) had 799; 8x margin
 SANITY = 0.30  # observed max 0.105 over 15 mixed runs (idle and loaded); catches ESTALE for every open
 root = Path(__file__).resolve().parents[1]
 env = dict(os.environ, K131_MODES='rdonly,wronly,trunc,creat', K126_ROUNDS='500')
@@ -28,7 +29,7 @@ for mode, c in r['modes'].items():
     other = {k: v for k, v in c['other_open'].items() if k != '116'}
     assert c['enoent'] == 0, '%s: ENOENT on open: %d' % (mode, c['enoent'])
     assert not other, (mode, other)
-    assert c['opens'] > 0, '%s: no open succeeded' % mode
+    assert c['opens'] >= FLOOR, '%s: only %d opens succeeded' % (mode, c['opens'])
     assert estale < SANITY * c['opens'], '%s: ESTALE %d of %d opens' % (mode, estale, c['opens'])
     print('K131 %s: 0 ENOENT, %d ESTALE in %d opens' % (mode, estale, c['opens']))
 u = subprocess.run([sys.executable, str(root / 'scripts/evidence/k131/unlink_open.py')], capture_output=True, text=True, timeout=240)
