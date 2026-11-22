@@ -46,6 +46,11 @@ struct fuse_entry_param { int unused; };
 #define FUSE_SET_ATTR_SIZE 1
 #define FALLOC_FL_KEEP_SIZE 1
 static fuse_req_t t_req;
+/* K159: the retry pin hooks of ll_open_run; no pin is held in this test. */
+struct fuse_ctx { pid_t pid; };
+static struct fuse_ctx *fuse_req_ctx(fuse_req_t r) { static struct fuse_ctx c; (void)r; return &c; }
+static void lookup_pin_arm(pid_t pid) { (void)pid; }
+static void lookup_pin_consume(fuse_ino_t ino) { (void)ino; }
 ''' + memo + r'''
 static struct efs_inode current = {.ino=12, .mode=S_IFREG|0644, .nlink=1};
 static int failure, stat_failure, vk;

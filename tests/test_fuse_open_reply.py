@@ -23,6 +23,13 @@ struct efs_inode { uint64_t ino; };
 static void *t_req;
 static int operation_rc,lookup_rc,reply_rc,has_created,release_count,error_count,reply_count;
 static uint64_t released_ino;
+#include <errno.h>
+#include <sys/types.h>
+struct fuse_ctx { pid_t pid; };
+static struct fuse_ctx *fuse_req_ctx(fuse_req_t req) {static struct fuse_ctx c={77};(void)req;return &c;}
+static int armed_pid,consumed_ino;
+static void lookup_pin_arm(pid_t pid) {armed_pid=pid;}
+static void lookup_pin_consume(fuse_ino_t ino) {consumed_ino=(int)ino;}
 static void lookup_memo_mutation_begin(void) {}
 static void lookup_memo_mutation_end(void) {}
 static int efs_fuse_create_at(fuse_ino_t p,const char *n,mode_t m,struct fuse_file_info *fi,void *out,struct efs_inode *created) {
@@ -57,6 +64,13 @@ int main(void) {
   release_count=error_count=reply_count=0;ll_open_run(NULL,42,&fi);
   assert(release_count==rejected&&reply_count==1&&!error_count&&!t_req);
  }
+ /* K159: an OPEN that answers ESTALE arms the caller's pid; a granted OPEN drops the lookup's held lease. */
+ fi=(struct fuse_file_info){0};armed_pid=consumed_ino=0;operation_rc=-ESTALE;reply_rc=0;error_count=0;ll_open_run(NULL,42,&fi);
+ assert(armed_pid==77&&!consumed_ino&&error_count==1);
+ fi=(struct fuse_file_info){0};armed_pid=consumed_ino=0;operation_rc=-EACCES;error_count=0;ll_open_run(NULL,42,&fi);
+ assert(!armed_pid&&!consumed_ino);
+ fi=(struct fuse_file_info){0};operation_rc=0;ll_open_run(NULL,42,&fi);
+ assert(!armed_pid&&consumed_ino==42);
  puts("FUSE CREATE/OPEN: rejected replies and failed reply construction release exactly once PASS");
 }
 '''
