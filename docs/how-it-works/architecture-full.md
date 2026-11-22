@@ -1744,6 +1744,8 @@ Continuous qualification02 (fdafd8248) remains active: first full coverage214PAS
 
 Write-pressure contention candidate4f7bef20e reviewed and integrated as289e247c6; targeted admission/background/cohort/budget and contention regressions PASS. Linux exact build and loaded natural-failure attribution remain OPEN. [Evidence](../../results/soak/write-pressure-contention-20261120.md). Many-file phase diagnostic integrated as651d71bef; attribution-only private run pending, unchanged frozen continuous workload.
 
+- [Filename directory diagnostic](../../results/soak/names-crazy-dirs-diagnostic-20261122.md): bounded native controls PASS; live EFS attribution and original latency acceptance NOTRUN.
+
 
 ## Appendix 2 — Work queue — ordered items and source findings
 
