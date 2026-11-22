@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""K129 dead-appender mutants: python3 scripts/evidence/k129/mutants.py TREE OUTDIR
+
+Each mutant is applied alone to TREE (a built EFS source tree with
+EFS_FUSE_PREFIX set if the host needs it), `make tests/faults/efsd efs-fuse` is
+rebuilt, tests/test_k129_dead_appender.py must FAIL with the message named here,
+and the tree is restored. Logs go to OUTDIR; the exit code is 0 only when every
+mutant was killed by its own check (a mutant failing elsewhere does not count)
+and the unmutated tree passes at the end. EXPECTED SURVIVORS (kind 'survive')
+are fence-side mutants the test cannot see: B's offset is max(phys,
+cur.watermark) (src/meta/meta_apply/append.c:826) and a retired range reads as
+zeros however it is retired, so the byte and size read-back is the same; a
+survivor that is killed is reported and fails the run (update the page then).
+The rewound watermark survives too (the reviewer expected it killed): the fence
+retires every row, the last resolve deletes the cursor, and B's offset comes from
+phys. Page: docs/status/2026-11/k129-dead-appender-20261120.md.
+"""
+import subprocess, sys
+from pathlib import Path
+
+tree, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+out.mkdir(parents=True, exist_ok=True)
+RET = ('    if(rc==EFS_OK)rc=efs_meta_collect_append_completion(&capture,ino,offset,\n'
+       '                                      EFS_META_APPEND_FENCED_HOLE,finish_batch,&c);\n'
+       '    if(rc==EFS_OK && c.mutations)rc=finish_refusal(&c,finish_execute(&c,t,ops,ctx),wait);\n'
+       '    finish_free(&c);return rc;\n}\n\n/* Eight deletes')
+AP, MA = 'src/meta/append_plan.c', 'src/meta/meta_apply/append.c'
+BASE = '    if (hole)\n        row.base_size = max_u64(row.base_size, rsv.off + rsv.len);\n'
+# (name, kind, file, old, new, regex the failing test output must match)
+MUTANTS = [
+    ('foreign-ignored', 'kill', MA, '    return scan.foreign;', '    return 0;',
+     r'AssertionError: B appended behind a dead appender with no fence'),
+    ('fence-no-retire', 'kill', AP, RET, RET.replace('    if(rc==EFS_OK)rc=', '    if(0)rc=', 1),
+     r"AssertionError: \('fence'"),
+    ('no-cause-line', 'kill', 'src/client/efs_fuse/append.c', '    if (foreign && (rc != EFS_OK || ns < len)) {',
+     '    if (0) {', r'AssertionError: cause line missing'),
+    ('watermark-rewound', 'survive', MA, BASE, BASE + '    if (hole) cur.watermark = rsv.off;\n', ''),
+    ('retire-as-completed', 'survive', AP, RET, RET.replace('FENCED_HOLE', 'COMPLETED', 1), ''),
+    ('hole-zero', 'survive', MA, '    hole = (outcome != EFS_META_APPEND_COMPLETED);', '    hole = 0;', ''),
+    ('base-size-not-extended', 'survive', MA, BASE, BASE.replace('if (hole)', 'if (0)', 1), ''),
+    ('frontier-halved', 'survive', MA, '                    cur.frontier = scan.r[i].off + scan.r[i].len;',
+     '                    cur.frontier = scan.r[i].off + scan.r[i].len / 2;', ''),
+]
+
+
+def sh(*a, log):
+    with open(log, 'w') as f:
+        return subprocess.run(a, cwd=tree, stdout=f, stderr=subprocess.STDOUT).returncode
+
+
+import re
+bad = 0
+for name, kind, rel, old, new, msg in MUTANTS:
+    p = tree / rel
+    orig = p.read_text()
+    assert orig.count(old) == 1, (name, 'pattern not unique')
+    try:
+        p.write_text(orig.replace(old, new))
+        assert sh('make', '-j16', 'tests/faults/efsd', 'efs-fuse', log=out / f'{name}-build.log') == 0, name
+        rc = sh('timeout', '300', 'python3', 'tests/test_k129_dead_appender.py', log=out / f'{name}.log')
+    finally:
+        p.write_text(orig)
+    tail = (out / f'{name}.log').read_text()[-3000:]
+    ok = (rc != 0 and re.search(msg, tail) is not None) if kind == 'kill' else rc == 0
+    print(f'{name} [{kind}]: test rc={rc} {"as expected" if ok else "UNEXPECTED"}', flush=True)
+    bad += not ok
+assert sh('make', '-j16', 'tests/faults/efsd', 'efs-fuse', log=out / 'restore-build.log') == 0
+rc = sh('timeout', '300', 'python3', 'tests/test_k129_dead_appender.py', log=out / 'restored.log')
+print(f'unmutated: test rc={rc}')
+sys.exit(1 if bad or rc else 0)
