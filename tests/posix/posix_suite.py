@@ -3816,14 +3816,7 @@ def link_of_symlink(d):
     os.link(os.path.join(d, "l"), os.path.join(d, "h"),
             follow_symlinks=False)
     if not os.path.islink(os.path.join(d, "h")):
-        # K158: say what h is, so a recurrence shows a wrong link (h is t's
-        # inode) apart from a wrong lstat of the right one.
-        ino = {n: os.lstat(os.path.join(d, n)) for n in ("t", "l", "h")}
-        raise Fail("link() of a symlink followed the target: ino t=%d l=%d "
-                   "h=%d, mode h=%o, nlink t=%d l=%d h=%d" % (
-                       ino["t"].st_ino, ino["l"].st_ino, ino["h"].st_ino,
-                       ino["h"].st_mode, ino["t"].st_nlink,
-                       ino["l"].st_nlink, ino["h"].st_nlink))
+        raise Fail("link() of a symlink followed the target")
     eq(os.lstat(os.path.join(d, "l")).st_ino,
        os.lstat(os.path.join(d, "h")).st_ino, "same symlink ino")
     eq(os.lstat(os.path.join(d, "l")).st_nlink, 2, "symlink nlink")
