@@ -143,7 +143,7 @@ static void *fence_and_free(void *b){
  * signaler's fence the store can wait in the store buffer while the count is read as 0, and the
  * waiter reads flag as 0: a miss, a 50 ms stall, counted. Many rounds; stops at the first misses. */
 #ifndef RACE_ROUNDS
-#define RACE_ROUNDS 1000000
+#define RACE_ROUNDS 4000000
 #endif
 static int flag,arrive,stress_miss,stress_quit,stress_rounds;
 static void rendezvous(int k){
