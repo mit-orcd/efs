@@ -2181,7 +2181,6 @@ static int txn_resolve_acc(struct res_acc *pa, struct efs_kv *kv,
         return EFS_ERR_INVAL;
     if (decision != EFS_TXN_COMMIT && decision != EFS_TXN_ABORT)
         return EFS_ERR_INVAL;
-    memset(pa, 0, sizeof(*pa));
     pa->kv = kv;
     pa->t = *t;
     pa->shard = shard;
