@@ -55,8 +55,10 @@ def operation(m,p,prefix,slot,seed,profile):
             assert (q/'a').stat().st_mode&0o777==0o640
             os.removexattr(d/'a','user.soak')
             with open(d/'a','r+b') as f:
-                fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB); fcntl.flock(f,fcntl.LOCK_UN)
-                fcntl.lockf(f,fcntl.LOCK_EX|fcntl.LOCK_NB,32); fcntl.lockf(f,fcntl.LOCK_UN,32)
+                fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                fcntl.flock(f,fcntl.LOCK_UN)
+                fcntl.lockf(f,fcntl.LOCK_EX|fcntl.LOCK_NB,32)
+                fcntl.lockf(f,fcntl.LOCK_UN,32)
         elif profile=='sparse':
             with open(d/'a','r+b',buffering=0) as f:
                 f.truncate(0)

@@ -32,3 +32,29 @@ Compact evidence; OPEN, not reproduced by one separate-prefix replay.
   "limitations": "Flock acquire and unlock share one source line; traceback does not distinguish them. Aligned release-flock BUSY is correlation, not established cause. Separate namespace replay passed under ongoing background load; not isolated-cluster proof. No code fix or duplicate fix chat; preserve for recurrence. No raw payload retained."
 }
 ```
+
+## Failure attribution preparation (2026-11-22 UTC)
+
+PASS: the harness now places flock acquire, flock unlock, lockf acquire and
+lockf unlock on separate source lines. No operation, flags, order, retry policy
+or deadline changed. This is diagnostic preparation, **not a fix** for EAGAIN.
+The running 24-hour deployment remains at `5a0ecccca0db5ce0e1a6ccd5b2423d554833cb15`;
+this change is not deployed during that window.
+
+Tested base `f9d006374` plus this commit's workload/test changes on the macOS host,
+using Python and native file-lock calls, one sequential 256-KiB temporary fixture
+per phase, no EFS cluster or network. Run:
+
+```
+python3 tests/test_soak_lock_failure_attribution.py
+python3 tests/test_soak_workload_accounting.py
+```
+
+The first test injects an invalid descriptor into each of the four calls in turn,
+executes the real workload, checks the failure record identifies exactly that
+call and checks payload cleanup. All four cases PASS; all three accounting tests
+PASS. Temporary fixtures are automatically removed. Native EBADF injection tests
+attribution only; it does not reproduce the live EAGAIN or establish its cause.
+Three natural EAGAIN events remain open (seeds 6973, 8006, 8007); their immediate
+retries passed. A controlled EAGAIN reproduction and a separate reviewed fix
+remain required before declaring the issue fixed.
