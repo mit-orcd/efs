@@ -71,8 +71,15 @@ static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
 static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t *append_mu(efs_ino_t ino){(void)ino;return &stripe;}
 static int fuse_pressure_kick(void){return 1;}
-static unsigned trims;
-void efs_rdcache_trim(void){trims++;}
+static unsigned trims,trim_calls,unpin_on_call;
+static int held_pins;
+static void *pinned_body;
+/* A trim that scans a pinned body skips it; the last unpin then signals right after the scan. */
+void efs_rdcache_trim(void){
+ trims++;
+ if(held_pins){if(++trim_calls==unpin_on_call){held_pins=0;efs_buf_pressure_progress();}}
+ else if(pinned_body){efs_buf_free(pinned_body,32u<<20);pinned_body=NULL;}
+}
 void efs_dcache_trim_metadata(void){}
 static unsigned selections, inject_progress_at;
 efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){
@@ -104,11 +111,11 @@ static uint64_t pin_keys[8],pin_counts[8],g_dcache_pin_mask=7,g_dcache_pin_count
 static uint64_t *g_dcache_pin_keys=pin_keys,*g_dcache_pin_counts=pin_counts;
 '''+cfn('src/client/write.c','dcache_pin_release')+r'''
 static int wait_rc;
-static uint64_t wait_ms,need_bytes;
+static uint64_t wait_ms,need_bytes,need_meta;
 static void *waiter(void *budget){
  struct efs_buf_pressure_waiter w;efs_buf_pressure_begin(&w);
  pthread_cleanup_push(efs_buf_pressure_end,&w);
- if(need_bytes)efs_buf_pressure_need(need_bytes,0);
+ if(need_bytes||need_meta)efs_buf_pressure_need(need_bytes,need_meta);
  efs_buf_pressure_reset();uint64_t t0=ms();
  wait_rc=efs_buf_pressure_wait(ms()+(uint64_t)(uintptr_t)budget);wait_ms=ms()-t0;
  pthread_cleanup_pop(1);return NULL;
@@ -122,10 +129,42 @@ static void woken_by(void (*act)(void)){
  assert(wait_rc==EFS_OK);assert(wait_ms<1500);assert(!g_pressure_waiters);
 }
 static void act_unreserve(void){efs_buf_unreserve();}
+static void act_meta(void){efs_buf_pressure_progress_metadata();}
 static struct rdcache_ent rd;
 static void act_unpin(void){efs_rdcache_unpin(&rd);}
 static struct dcache_ent dc;
 static void act_dcache(void){pthread_mutex_lock(&rd_mu);pthread_mutex_unlock(&rd_mu);dcache_pin_release(&dc);}
+static void *fence_and_free(void *b){
+ __atomic_store_n(&fenced,1,__ATOMIC_RELEASE);efs_buf_free(b,32u<<20);efs_buf_pressure_progress();return NULL;
+}
+/* Lost-wake stress: per round the signaler publishes `flag` then signals; the waiter arms
+ * (begin, reset), checks `flag`, and otherwise sleeps. A miss is a 2 s stall, not a pass. */
+enum {ROUNDS=20000};
+static int flag,arrive,stress_miss;
+static void rendezvous(int k){
+ __atomic_fetch_add(&arrive,1,__ATOMIC_SEQ_CST);
+ while(__atomic_load_n(&arrive,__ATOMIC_SEQ_CST)<2*(k+1)){}
+}
+static void *stress_waiter(void *unused){
+ (void)unused;
+ for(int k=0;k<ROUNDS;k++){
+  struct efs_buf_pressure_waiter w;efs_buf_pressure_begin(&w);efs_buf_pressure_reset();
+  rendezvous(2*k);
+  if(__atomic_load_n(&flag,__ATOMIC_ACQUIRE)!=k+1&&efs_buf_pressure_wait(ms()+2000)!=EFS_OK)stress_miss++;
+  efs_buf_pressure_end(&w);
+  rendezvous(2*k+1);
+ }
+ return NULL;
+}
+static void *stress_signaler(void *unused){
+ (void)unused;
+ for(int k=0;k<ROUNDS;k++){
+  rendezvous(2*k);
+  __atomic_store_n(&flag,k+1,__ATOMIC_RELEASE);efs_buf_pressure_progress();
+  rendezvous(2*k+1);
+ }
+ return NULL;
+}
 static void *fencer(void *unused){
  (void)unused;__atomic_store_n(&fenced,1,__ATOMIC_RELEASE);efs_buf_pressure_progress();return NULL;
 }
@@ -133,11 +172,11 @@ int main(void){
  assert(!setenv("EFS_DCACHE_HARD_BYTES","33554432",1));
  void *body=efs_buf_alloc(32u<<20);assert(body);pthread_t t;unsigned before;
  /* (1) One progress event during pass 1 buys exactly one more pass (trims: the
-  * entry's own pair, then one after the woken wait); a pass without a new event blocks to the deadline. A writer that never clears
+  * entry's own, then one per pass); a pass without a new event blocks to the deadline. A writer that never clears
   * its latch would spin here, trimming thousands of times. */
  pthread_mutex_lock(&stripe);before=calls;inject_progress_at=1;
  assert(!pthread_create(&t,NULL,admission,(void*)(uintptr_t)80));assert(!pthread_join(t,NULL));
- assert(result==-EAGAIN&&trims==2&&calls==before+1&&elapsed_ms>=80);
+ assert(result==-EAGAIN&&trims==3&&calls==before+1&&elapsed_ms>=80);
  /* (2) A fence ends a blocked admission with EIO, long before its deadline. */
  selections=0;inject_progress_at=0;pthread_mutex_lock(&test_mu);before=calls;pthread_mutex_unlock(&test_mu);
  assert(!pthread_create(&t,NULL,admission,(void*)(uintptr_t)5000));await_calls(before+1);
@@ -145,7 +184,21 @@ int main(void){
  assert(!pthread_join(t,NULL));
  assert(result==-EIO&&elapsed_ms<1500&&!g_reserved&&!g_pressure_waiters);
  __atomic_store_n(&fenced,0,__ATOMIC_RELEASE);
- pthread_mutex_unlock(&stripe);efs_buf_free(body,32u<<20);
+ /* (2c) A fence and room arriving together: the wake must fail closed, not admit. */
+ pthread_mutex_lock(&test_mu);before=calls;pthread_mutex_unlock(&test_mu);
+ assert(!pthread_create(&t,NULL,admission,(void*)(uintptr_t)5000));await_calls(before+1);
+ assert(!pthread_create(&f,NULL,fence_and_free,body));assert(!pthread_join(f,NULL));assert(!pthread_join(t,NULL));
+ assert(result==-EIO&&!g_reserved&&!g_live);
+ __atomic_store_n(&fenced,0,__ATOMIC_RELEASE);body=efs_buf_alloc(32u<<20);assert(body);
+ /* (2b) A progress event between a trim's scan and the wait is not lost: the last unpin of
+  * a read-cache body lands right after a trim skipped it (before the waiter registered, and
+  * so signalled nobody); the waiter must trim again before it sleeps, with every stripe held. */
+ pthread_mutex_lock(&test_mu);trim_calls=0;pthread_mutex_unlock(&test_mu);
+ held_pins=1;unpin_on_call=1;pinned_body=body;
+ assert(!pthread_create(&t,NULL,admission,(void*)(uintptr_t)5000));assert(!pthread_join(t,NULL));
+ assert(result==0&&elapsed_ms<1500&&!pinned_body&&!g_pressure_waiters);
+ body=NULL;
+ pthread_mutex_unlock(&stripe);if(body)efs_buf_free(body,32u<<20);
   /* (5) A capacity release wakes only a waiter the room can satisfy; progress wakes all. */
  {
   void *a=efs_buf_alloc(20u<<20),*b=efs_buf_alloc(12u<<20);assert(a&&b);need_bytes=16u<<20;
@@ -161,6 +214,20 @@ int main(void){
  {
   assert(!efs_buf_reserve_request(30u<<20,0));need_bytes=16u<<20;
   woken_by(act_unreserve);need_bytes=0;
+ }
+ /* (5c) A commit's signal wakes a waiter the metadata budget blocks, and not one it does not. */
+ {
+  void *m=efs_buf_metadata_alloc(8u<<20);assert(m);need_meta=4096;need_bytes=0;
+  woken_by(act_meta);
+  efs_buf_metadata_free(m,8u<<20);need_meta=0;
+  struct efs_buf_pressure_waiter w;efs_buf_pressure_begin(&w);efs_buf_pressure_need(1u<<20,4096);efs_buf_pressure_reset();
+  efs_buf_pressure_progress_metadata();assert(!w.changed);  /* metadata has room: nothing to reclaim for it */
+  efs_buf_pressure_end(&w);
+ }
+ /* (6b) the same, from two threads: no round may end in a stall */
+ {
+  pthread_t a,b;assert(!pthread_create(&a,NULL,stress_waiter,NULL));assert(!pthread_create(&b,NULL,stress_signaler,NULL));
+  assert(!pthread_join(a,NULL));assert(!pthread_join(b,NULL));assert(!stress_miss&&!g_pressure_nwaiters);
  }
  /* (6) A signaler that finds a registered waiter wakes it through the lock-free count. */
  {
@@ -190,7 +257,7 @@ with tempfile.TemporaryDirectory(prefix='efs-pressure-signals-') as d:
 w = (root / 'src/client/write.c').read_text()
 m = re.search(r"^static int dcache_note_committed\([^;]+?\)\n\{", w, re.M)
 body = w[m.start():w.index("\n}\n", m.end())]
-assert 'if (hit)\n        efs_buf_pressure_progress();' in body, 'a commit must signal pressure waiters'
+assert 'if (hit)\n        efs_buf_pressure_progress_metadata();' in body, 'a commit must signal pressure waiters'
 i = open(root / 'src/client/inode_rpc.c').read()
 for latch in ('__atomic_exchange_n(&g_client.session_fenced,1,__ATOMIC_ACQ_REL);',
               '__atomic_store_n(&g_client.session_fenced,1,__ATOMIC_RELEASE);'):

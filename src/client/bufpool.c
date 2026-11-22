@@ -169,6 +169,22 @@ void efs_buf_pressure_progress(void)
     pressure_changed_locked(1);
     pthread_mutex_unlock(&g_bp_mu);
 }
+/* A commit made a bodyless cache entry reclaimable: that only helps a waiter the metadata
+ * budget blocks (a body is freed, and signalled, by its own release). */
+void efs_buf_pressure_progress_metadata(void)
+{
+    if (!pressure_waiters()) return;
+    pthread_mutex_lock(&g_bp_mu);
+    int wake = 0;
+    for (struct efs_buf_pressure_waiter *w = g_pressure_waiters; w; w = w->next)
+        if (!w->need_set || !room_for_locked(0, w->metadata)) {
+            w->changed = 1;
+            wake = 1;
+        }
+    if (wake && !g_pressure_error)
+        pthread_cond_broadcast(&g_pressure_cv);
+    pthread_mutex_unlock(&g_bp_mu);
+}
 static void pressure_wait_unlock(void *mu) { pthread_mutex_unlock(mu); }
 int efs_buf_pressure_wait(uint64_t deadline_ms)
 {
@@ -283,9 +299,7 @@ int efs_buf_reserve_request(uint64_t bytes, uint64_t metadata)
     }
     pthread_mutex_lock(&g_bp_mu);
     ok = !t_credit_owner->body && !t_credit_owner->metadata &&
-         bytes <= g_hard && g_live + g_reserved <= g_hard - bytes &&
-         metadata <= (8ull << 20) &&
-         g_metadata + g_meta_reserved <= (8ull << 20) - metadata;
+         room_for_locked(bytes, metadata);
     if (ok) {
         t_credit_owner->body = bytes;
         g_reserved += bytes;

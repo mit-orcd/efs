@@ -44,6 +44,8 @@ void efs_buf_pressure_need(uint64_t bytes, uint64_t metadata);
 void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch);
 void efs_buf_pressure_unlock(pthread_mutex_t *stripe);
 void efs_buf_pressure_progress(void);
+/* Same, for an event that only metadata-blocked waiters can use. */
+void efs_buf_pressure_progress_metadata(void);
 int efs_buf_pressure_wait(uint64_t deadline_ms);
 void efs_buf_unreserve(void);
 int efs_buf_should_drain(void);

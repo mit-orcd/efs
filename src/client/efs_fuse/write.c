@@ -106,6 +106,10 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
         if (efs_client_session_fenced()) return -EIO;
         /* Recheck after arming, including a release before this pass. */
         if (stats_now_ms() >= wait_deadline) goto pressure_exhausted;
+        /* Trim AFTER arming: a body still pinned by an earlier scan is freed here, and
+         * its last unpin (a progress event) is either seen by this scan or latched. */
+        efs_rdcache_trim();
+        efs_dcache_trim_metadata();
         if (!early_drain) {
             admission = efs_buf_reserve_request(bytes, chunks * EFS_DCACHE_ENTRY_BUDGET);
             if (!admission) return 0;
@@ -144,6 +148,7 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
                        rc == EFS_ERR_NOMEM ? -ENOMEM :
                        rc == EFS_ERR_BUSY ? -EAGAIN : -EIO;
             drained++;
+            first_held = 0; /* progress: a later return to it is not a full cycle */
             /* Releasing old work never authorizes a late acceptance. */
             if (efs_client_rpc_past_deadline())
                 goto pressure_exhausted;
@@ -161,14 +166,7 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
         if (wait_rc == EFS_ERR_BUSY || stats_now_ms() >= wait_deadline)
             goto pressure_exhausted;
         if (wait_rc != EFS_OK) return -EIO;
-        efs_rdcache_trim();
-        efs_dcache_trim_metadata();
-        admission = efs_buf_reserve_request(bytes,
-                                            chunks * EFS_DCACHE_ENTRY_BUDGET);
-        if (!admission)
-            return 0;
-        if (admission != EFS_ERR_BUSY)
-            return -ENOMEM;
+        /* The next pass re-arms, checks the fence, trims and reserves, in that order. */
     }
 pressure_exhausted:
     /* Failure-only attribution: a completed cohort is not proof that

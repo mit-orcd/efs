@@ -11,12 +11,15 @@ M = [  # (name, file, old, new, test)
  ('drop fence check', 'src/client/efs_fuse/write.c', '        if (efs_client_session_fenced()) return -EIO;\n', '', 'test_pressure_signals.py'),
  ('drop read unpin progress', 'src/client/read.c', 'if (e->pins > 0 && --e->pins == 0)\n        efs_buf_pressure_progress();', 'if (e->pins > 0) --e->pins;', 'test_pressure_signals.py'),
  ('drop dcache pin progress', 'src/client/write.c', '    /* Bodyless committed entries can now release their metadata charge. */\n    efs_buf_pressure_progress();\n', '', 'test_pressure_signals.py'),
- ('drop commit signal', 'src/client/write.c', '    if (hit)\n        efs_buf_pressure_progress();\n    return hit;', '    return hit;', 'test_pressure_signals.py'),
+ ('drop commit signal', 'src/client/write.c', '    if (hit)\n        efs_buf_pressure_progress_metadata();\n    return hit;', '    return hit;', 'test_pressure_signals.py'),
  ('drop fence signal', 'src/client/inode_rpc.c', "    efs_buf_pressure_progress(); /* writers waiting on pressure re-check the fence */\n", '', 'test_pressure_signals.py'),
  ('wake without room filter', 'src/client/bufpool.c', '(!w->need_set || room_for_locked(w->bytes, w->metadata))', '1', 'test_pressure_signals.py'),
  ('count not raised before arming', 'src/client/bufpool.c', '    __atomic_fetch_add(&g_pressure_nwaiters, 1, __ATOMIC_SEQ_CST);\n', '', 'test_pressure_signals.py'),
  ('drop broadcast', 'src/client/bufpool.c', 'if (wake && !g_pressure_error)\n        pthread_cond_broadcast(&g_pressure_cv);\n}\nvoid efs_buf_pressure_begin', '(void)wake;\n}\nvoid efs_buf_pressure_begin', 'test_pressure_notifications.py'),
  ('unreserve notifies before the decrement', 'src/client/bufpool.c', '        g_reserved -= t_credit_owner->body;\n        t_credit_owner->body = 0;\n        g_meta_reserved -= t_credit_owner->metadata;\n        t_credit_owner->metadata = 0;\n        if (held) pressure_changed_locked(0);', '        if (held) pressure_changed_locked(0);\n        g_reserved -= t_credit_owner->body;\n        t_credit_owner->body = 0;\n        g_meta_reserved -= t_credit_owner->metadata;\n        t_credit_owner->metadata = 0;', 'test_pressure_signals.py'),
+ ('drop loop-top trims', 'src/client/efs_fuse/write.c', '        efs_rdcache_trim();\n        efs_dcache_trim_metadata();\n        if (!early_drain) {', '        if (!early_drain) {', 'test_pressure_signals.py'),
+ ('commit signal wakes every waiter', 'src/client/bufpool.c', '(!w->need_set || !room_for_locked(0, w->metadata))', '(1)', 'test_pressure_signals.py'),
+ ('drop both seq_cst fences', 'src/client/bufpool.c', '    __atomic_thread_fence(__ATOMIC_SEQ_CST);\n    return __atomic_load_n', '    return __atomic_load_n', 'test_pressure_signals.py'),
 ]
 bad = 0
 for name, f, old, new, test in M:
