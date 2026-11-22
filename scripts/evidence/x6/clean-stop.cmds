@@ -1,0 +1,6 @@
+# H-f (K1, K102): clean stop with a stuck worker, a blocked handler and a failed write of a removed inode, one host (no new code).
+# Format label<TAB>reps<TAB>command, run by run_cmds.sh; tests/faults/efsd comes from the FAULTS tree ($F: make tests/faults/efsd efs-fuse efs-mgmt).
+k1-stuck-worker	3	cd $F && python3 tests/test_shutdown_stuck_worker.py
+k1-blocked-handler	3	cd $F && python3 tests/test_shutdown_bounded.py
+k1-blocked-stderr	3	cd $F && python3 tests/test_stop_blocked_stderr.py
+k102-removed-inode	3	cd $F && python3 tests/test_k102_removed_inode_flush.py

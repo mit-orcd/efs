@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""H-g (K17, 0a/D27, W125 closure C1): packed files modified under load by two clients of one cluster, one host.
+
+Host-free port of scripts/evidence/orcd-mini/orcd_mini_c1.sh. 3 members, two mounts A (node 1) and B (node 2):
+  A  scripts/evidence/w125/w125_concurrent.py ROOT SECONDS --writers 4 --readers 4 --deleters 2 --modifiers 4
+  B  the same with --remote --readers 4 --deleters 2 --deleted-out FILE, started --b-delay s after A, for
+     SECONDS - b-delay (it discovers A's published files by listing)
+  a compaction loop `efs-mgmt pack-compact ADDR 64` every 60 s while A runs (as the original).
+When both end: cross-check (every file A lost must be one B deleted; no deleted file reappears), then the mounts
+stop. Pass (the K17 invariant, acceptance definition BT-4): both workers exit 0 with `errors=0 mismatch=0
+verified_bad=0`, cross-check rc 0, no `publish-stalled` or `flush-meta` line in either client log. The count of
+`pub-stale` refusals in the daemon logs is printed per run: the Nov 10 run met everything but showed 41
+`why=authority` ones, and whether that fails the row is the coordinator's open decision, so it is reported and
+does not change the verdict.
+Proves: the C1 workload and its convergence checks on the candidate, TCP or RDMA, on one host (the original
+two hosts were the two clients' machines, not a property of the check).
+Does not prove: cross-host timing between the clients. The original run was 3600 s (70 min with setup); the
+acceptance run uses --seconds 3600.
+Usage: c1_one_host.py --work EMPTY_DIR [--seconds 3600] [--b-delay 60] [--rdma-dev HCA --rdma-ip IP]
+"""
+import re, subprocess, sys, threading, time
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'v1'))
+import common as h  # noqa: E402
+from k33_daemons import MGMT  # noqa: E402
+
+a = h.parse(__doc__, lambda p: [p.add_argument('--seconds', type=int, default=3600),
+                                p.add_argument('--b-delay', type=int, default=60)])
+v = h.Verdicts()
+env = h.base_env(a)
+c = h.cluster(a, 'k17', [1, 2, 3], env)
+W125 = h.ROOT / 'scripts/evidence/w125/w125_concurrent.py'
+out = a.work / 'out'
+out.mkdir()
+
+
+def body():
+    h.form(c)
+    A, B = h.Mount(c, 1, 'a'), h.Mount(c, 2, 'b')
+    ra, rb = A.path / 'c1', B.path / 'c1'
+    done = threading.Event()
+
+    def compact():
+        while not done.wait(60):
+            subprocess.run([str(MGMT), 'pack-compact', c.ep(1), '64'], capture_output=True, env=env, timeout=120)
+    threading.Thread(target=compact, daemon=True).start()
+    pa = subprocess.Popen([sys.executable, str(W125), str(ra), str(a.seconds), '--writers', '4', '--readers', '4',
+                           '--deleters', '2', '--modifiers', '4'], stdout=open(out / 'a.txt', 'w'), stderr=subprocess.STDOUT)
+    time.sleep(a.b_delay)   # B starts on files A has published (the original's 60 s)
+    gone = out / 'b.gone'
+    pb = subprocess.Popen([sys.executable, str(W125), str(rb), str(a.seconds - a.b_delay), '--remote', '--readers', '4',
+                           '--deleters', '2', '--deleted-out', str(gone)], stdout=open(out / 'b.txt', 'w'),
+                          stderr=subprocess.STDOUT)
+    rcb, rca = pb.wait(), pa.wait()
+    done.set()
+    miss = set(filter(None, Path(str(ra) + '.missing').read_text().split('\n'))) if Path(str(ra) + '.missing').exists() else set()
+    deleted = set(filter(None, gone.read_text().split('\n'))) if gone.exists() else set()
+    again = [g for g in deleted if (ra / g).exists()]
+    cross = not (miss - deleted) and not again
+    finals = [next((l for l in (out / f'{n}.txt').read_text().splitlines() if l.startswith('final')), 'no final line')
+              for n in 'ab']
+    clean = all(re.search(r'errors=0\b', f) and re.search(r'mismatch=0\b', f) and re.search(r'verified_bad=0\b', f) for f in finals)
+    stalled = sum(len(re.findall(r'publish-stalled|flush-meta', m.text())) for m in (A, B))
+    stale = sum(len(re.findall(r'pub-stale', c.log(i))) for i in (1, 2, 3))
+    v.row('K17', rca == 0 and rcb == 0 and clean and cross and not stalled,
+          f'{a.seconds} s: A rc={rca} B rc={rcb}; A: {finals[0]}; B: {finals[1]}; A_missing={len(miss)} B_deleted={len(deleted)} '
+          f'missing_not_deleted_by_B={len(miss - deleted)} reappeared={len(again)}; publish-stalled/flush-meta lines {stalled}; '
+          f'pub-stale refusals {stale} (criterion open, not in the verdict)')
+    A.close()
+    B.close()
+
+
+sys.exit(h.main(body, v, [c]))
