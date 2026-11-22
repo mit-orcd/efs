@@ -75,7 +75,7 @@ class Collector:
         import threading
         self.summary = Summary()
         self.error = None
-        self.temp = tempfile.TemporaryDirectory(prefix='efs-readdir-phase-', dir='/tmp')
+        self.temp = tempfile.TemporaryDirectory(prefix='efs-readdir-phase-')
         self.address = str(pathlib.Path(self.temp.name) / 'phase.sock')
         self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         self.stop = threading.Event()

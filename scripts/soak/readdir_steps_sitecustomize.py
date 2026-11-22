@@ -69,6 +69,7 @@ def _profile(frame, event, arg):
 
 # threading.setprofile affects only subsequently started threads. Preserve any
 # existing profiler, including a default profiler registered for future threads.
+_thread_profile = getattr(threading, 'getprofile', None)  # Python 3.12+
 if (_address and sys.getprofile() is None and
-        threading.getprofile() is None):
+        (_thread_profile() if _thread_profile else threading._profile_hook) is None):
     threading.setprofile(_profile)
