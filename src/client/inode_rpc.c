@@ -1162,11 +1162,23 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
         uint32_t plen = 0;
         /* K106 (a): a halted member's silence cuts only a replay-safe wait: a read, or
          * a directory op carrying its op-id; any other mutation waits as before. */
-        if (rpc_reply_wait_cut(type, req, req_len))
+        int fault_ms = 0;
+#if EFS_FAULTS
+        /* Test-only (K154): EFS_FAULT_REMOVE_RECV_MS shortens this one reply wait of an UNLINK (rmdir is the same message) so
+         * the ordinary resend of the same op-id comes at once, while the server holds the first copy. */
+        if (type == EFS_MSG_INODE_UNLINK && getenv("EFS_FAULT_REMOVE_RECV_MS")) {
+            fault_ms = atoi(getenv("EFS_FAULT_REMOVE_RECV_MS"));
+            if (fault_ms > 0)
+                efs_conn_set_recv_timeout(conn, fault_ms);
+        }
+#endif
+        if (fault_ms <= 0 && rpc_reply_wait_cut(type, req, req_len))
             efs_client_conn_await_reply(nid, conn);
         struct efs_metric_scope wait_metric = efs_metric_begin(EM_RPC_WAIT);
         int rc = efs_conn_recv_msg(conn, &rtype, &payload, &plen);
         efs_metric_end(&wait_metric);
+        if (fault_ms > 0)
+            efs_conn_set_recv_timeout(conn, 0);
 #if EFS_FAULTS
         if (!rc) rc=rpc_fault_xattr_reply(type,req,req_len,rtype,payload,plen);
         if (!rc) rc=rpc_fault_create_reply(type,req,req_len,rtype,payload,plen);
