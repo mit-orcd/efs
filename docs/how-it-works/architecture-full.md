@@ -1651,7 +1651,14 @@ living documents stay here, including the dated
 
 ### Current
 
-[Client cgroup budget candidate](../../results/soak/cgroup-buffer-budget-20261122.md): isolated baseline large-file OOM reproduced; native and scoped Linux live fix checks PASS; leak qualification incomplete. Original four soak timeouts remain OPEN.
+[Client cgroup budget candidate](../../results/soak/cgroup-buffer-budget-20261122.md): isolated baseline large-file OOM reproduced; a4a43451b native/live and scoped Memcheck PASS; full Linux suite stopped on inherited K136 harness compile failure. Original four soak timeouts remain OPEN.
+Replay scripts: [history](../../scripts/evidence/cgroup-budget/frozen-history.py),
+[memory gates](../../scripts/evidence/cgroup-budget/memory-gates.py),
+[full suite](../../scripts/evidence/cgroup-budget/full-suite.py),
+[latency control](../../scripts/evidence/cgroup-budget/latency-control.py),
+[mtime attribution](../../scripts/evidence/cgroup-budget/mtime-attribution.py),
+[diagnostic sync shim](../../scripts/evidence/cgroup-budget/sync-delay.c).
+
 
 [Normal09 deployed candidate](../../results/soak/qualification09-deployment-20261121.md): exact48300a2bc, Linux build and15regression scriptsPASS; first loaded round216PASS4FAIL3SKIP/223 with bothdeepcasesPASS; remainingtimeoutsOPEN. Prior diagnostic CLOSED/PRUNED4205/4205workloadPASS.
 

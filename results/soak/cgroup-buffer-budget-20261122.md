@@ -1,135 +1,151 @@
-# Client body budget under a cgroup cap — 2026-11-22
+# Client cgroup memory budget — isolated qualification, 2026-11-22
 
-Status: scoped Linux regression and live qualification PASS; leak check NOT QUALIFIED. Separate from the still-OPEN
-four distributed-soak timeouts. Baseline source:
-`5a0ecccca0db5ce0e1a6ccd5b2423d554833cb15`.
+**Scoped OOM regression: PASS. Full suite: FAILED/INCOMPLETE on an inherited
+harness defect. Original four distributed-soak timeout causes: OPEN.**
+No active VM soak, shared cluster, devel merge or deployment was changed.
 
-On the owned fcstor013 loopback TCP fixture, the original
-`truncate_big_ftruncate_honest` case (300MiB, unchanged180s deadline) failed
-ENOTCONN after0.2s. The client service recorded `Result=oom-kill`, status9,
-`MemoryMax=262144000`. Four mounts/eight original background workers,
-512MiB daemon caps and2GiB/member quotas were unchanged; host swap is absent.
-The prerequisite failed, so the subsequent four-case comparison was NOTRUN.
-Normal cleanup removed owned mounts; failed stores remain for this OPEN
-investigation. No active VM soak was changed.
+## Revision and review boundary
 
-Evidence: `/home/erbmi1/efs-artifacts/four-timeouts-20261122/baseline-history/`
-on fcstor013 and compact copies under
-`/Users/mike/Documents/Codex/artifacts/four-timeouts-20261122/`.
-The reproducer is the original suite's
-`python3 tests/posix/posix_suite.py PRIVATE_MOUNT --suite all --filter truncate_big_ftruncate_honest --jobs 1 --results OUT.tsv`,
-after20s of `scripts/soak/workload.py` on two pairs of private mounts. Use the
-owned-service/lease controls recorded in the four-timeout handoff; never an
-existing campaign mount. Node, client and workload service ownership and
-results are in the retained history controller and admission receipts.
+- Deployed baseline: `5a0ecccca0db5ce0e1a6ccd5b2423d554833cb15`.
+- First fix `b2a6111ee67ea4a9001a7c0ce3738e778a51a2b5`, evidence `062ee1197`:
+  bound the combined body pool by half the visible cgroup-v2 ceiling; prevent
+  unsigned subtraction when a 32MiB slab exceeds a small derived allowance.
+- `fc563e886`: resolve membership through mountinfo roots and visible ancestors.
+- `1128a0a55` and final product source
+  **`a4a43451bd25574b8ce71f61ff9ce3bc83d17184`**: distinguish discovery failure
+  from valid v1 membership and reserve one allocation quantum per role before
+  proportional sharing, including skewed overrides.
 
-The default body ceiling is384MiB before non-pool memory, exceeding this
-250MiB cgroup. The candidate reads the visible cgroup-v2 memory.max hierarchy
-once at pool startup, bounds the combined budget to half its finite minimum,
-and preserves write/drain/read proportions at allocation granularity. Smaller
-existing configured budgets remain smaller. Half reserves room for other
-allocations; it is not a proof of a whole-process RSS bound. Ancestor limits
-matter even when the leaf says max. No new user switch or durability change.
-Unlimited/non-v2 environments keep their current behavior. Runtime cgroup
-migration/limit changes are not handled by this startup policy.
-
-Small derived budgets also require checking the slab size before subtracting
-it; otherwise unsigned subtraction could admit a32MiB slab beyond a smaller
-write/drain allowance. Actual effective settings replace pre-cap values in
-settings reporting.
-
-Local PASS: `make tests/test_buf_memory_limit tests/test_bufpool` and both
-executables. Tests cover parent/leaf limits, malformed values, path containment,
-unlimited behavior and proportional capacity; existing allocator checks cover
-reserve/failure/concurrency/metadata/read headroom. Linux regression:
-`make tests/test_bufpool_cgroup`; in an owned service with `MemoryMax=250M`,
-run `tests/test_bufpool_cgroup 131072000`. It must reject the pre-fix384MiB
-ceiling before allocating payload, then pass capped demand allocation/free and
-subsequent write reservation on the candidate. Also run with64MiB and expected
-32MiB to check small-budget slab arithmetic. These Linux gates and the original large-file/four-case qualification passed
-on candidate `b2a6111ee67ea4a9001a7c0ce3738e778a51a2b5`.
-
-
-## Linux qualification
-
-Candidate source archive SHA256:
-`efbc07afd5fa23efd22479ba5df0ebd201a48795aa59125526a1fbd51d006c1c`.
-Build identity `b2a6111ee-isolated`; private libfuse 3.16.2, x86_64 EPYC
-7402P, XFS on fcstor013, TCP loopback, direct fragment I/O. This is a
-single-host control, not distributed or RDMA qualification.
-
-The same ceiling regression rejected the baseline's 402653184-byte budget.
-Candidate 250MiB and 64MiB services passed with combined budgets of
-131072000 and 33554432 bytes respectively. Linux parser and existing allocator
-regressions also passed. These tests establish accounting, not total RSS.
-
-In a fresh private fixture the unchanged 300MiB truncate case passed in 1.9s.
-The four subsequent cases passed with runner wall times 0.4884, 1.2006,
-0.6983 and 0.4373s, in the order concurrent creates, many files, mtime,
-name variants. All 72 background transactions passed. Sampled client memory
-was 161796096 bytes; recorded max/oom events were zero. Client exit was 0,
-resource guards stayed clear, and owned mounts were absent after cleanup.
-Raw admissions, memory samples, results and logs remain in the remote
-`candidate-history/` directory alongside the original `baseline-history/`
-failure. Stores remain retained while the broader investigation is OPEN.
-
-ASan/UBSan passed the existing allocator regression with leak detection
-explicitly disabled. The separate leak-enabled attempt terminated with a
-LeakSanitizer fatal diagnostic; its stderr is retained as
-`budget-lsan-fatal.txt` in the local artifact directory. It is not a leak PASS.
-Full test-all and distributed soak qualification are NOTRUN on this candidate.
-
-Separately, adding 16ms before each real daemon fsync/fdatasync passed all
-four cases without background load. With eight background workers it produced
-the 15s concurrent-create timeout; the resource guard then stopped the run
-(`store bound/inspection`). The directory case was interrupted, and the last
-two were NOTRUN. This synthetic latency model is not proof of the original
-VM failure. Its logs and failed stores remain unchanged under
-`baseline-sync16ms-loaded/`; cleanup recorded no remaining owned mounts.
-
-This evidence-only follow-up also adds the missing Make dependency from
-`src/client/bufpool.o` to its new helper header, preventing stale incremental
-objects. It does not change the tested product implementation.
-
-## Mount-root review follow-up
-
-The first candidate assumed the conventional full `/sys/fs/cgroup` mount.
-The follow-up reads `/proc/self/mountinfo`, maps the membership path relative
-to each cgroup2 mount's root, walks only visible ancestors, and takes the
-smallest visible ceiling. A detected v2 membership with no resolvable mount
-gets a zero body budget rather than silently restoring 384MiB. Hidden ancestors
-above a namespace/subtree mount are not observable; this is not a promise to
-account for hidden limits or memory shared with sibling processes.
-
-New native fixtures cover subtree mounts, namespace root, nonstandard mount
-location, prefix mismatch, mount escapes, malformed and overflowing numbers,
-small explicit overrides and large overrides. Overrides are upper bounds, not
-permission to exceed the cgroup-derived pool cap. Below three allocation quanta
-the pool refuses body allocations; at three quanta each role retains one.
-Other client memory is outside this accounting. Local native checks PASS;
-Linux/live results above belong to b2a6111ee only until this follow-up is tested.
-
-The latency guard's original receipt conflated threshold and inspection error.
-A post-cleanup `du -sx -B1` succeeded at 86237184 bytes, well below 6GiB, but
-cannot prove the earlier value. The original cause is unresolved; a fresh
-experiment must retain rc/stdout/stderr before making that distinction.
-
-The independent review chat `01a203ee-676e-7663-98ad-7f709f565a8c`
-reviewed fc563e886 and reproduced two further edge cases. Membership discovery
-errors now produce a conservative zero budget, while successfully inspected
-v1-only membership retains the existing policy. Distribution reserves one
-quantum for each of write/drain/read before sharing the remainder, including
-skewed valid overrides. Native regressions cover both failures. An inherited
-namespace mount whose root is `/..` remains unsupported: containment is not
-relaxed, and zero-budget initialization emits a diagnostic and refuses body
-allocations. It does not claim a startup exit or support for hidden ancestors.
-The independent review files remain at
+Independent review chat `01a203ee-676e-7663-98ad-7f709f565a8c` pins a4a43451b
+and resolves its two original findings with native controls. Its files are at
 `/Users/mike/Documents/Codex/2026-11-22/efs-cgroup-memory-review-20261122/outputs/`.
-Final Linux qualification of these review corrections is pending.
+It did not perform remote qualification; the Linux results below are this
+investigation's evidence. No product changes followed the final freeze.
 
-The fresh diagnostic latency/load control completed with no guard failures:
-concurrent creates and mtime each timed out at their original 15s; directory
-work passed in 74.6s against 75s, and name variants in 13.0s against 15s.
-Client exit0 and no owned mounts were recorded. The guard now preserves
-inspection rc/stdout/stderr; the original conflated receipt remains
-unresolved, not retroactively declared a threshold or inspection error.
+The full source archive SHA256 is
+`fe18ab73ffd6bf440011957952afb674aa10a4fbcbdb2bf48a75c901f5c34d33`.
+Native Linux build identity is `a4a43451b-isolated`; binary SHA256:
+
+| Binary | SHA256 |
+|---|---|
+| efsd | `2da4f6896d673224cb4d49964a001bf0608f2f58595646c0ee6748925e62d37d` |
+| efs-fuse | `10436531357bf21ed9920781f46747e6edc693b2519cf433f60ca45133a11a90` |
+| efs-mgmt | `903cd31023d3ed46b2e8de702052e8f3c77b4b381fcb8fa56320085d52b59e83` |
+
+## Environment and results
+
+Owned fcstor013 fixture: x86_64 EPYC7402P, XFS on `/dev/md0`, no swap,
+private libfuse3.16.2; three loopback TCP daemons with direct fragment I/O,
+2GiB/member quota, 512MiB daemon and250MiB client/workload limits. Four mounts,
+eight original background workers,20s warmup for the history comparison.
+The original 300MiB truncate case retains180s; target deadlines stay15/75/15/15s.
+
+| Gate | Exact source | Result |
+|---|---|---|
+| Original large-file history | 5a0ecccca | **FAIL:** truncate ENOTCONN in0.2s; client `Result=oom-kill`, status9, `MemoryMax=262144000`; subsequent four cases NOTRUN |
+| Same history, first fix | b2a6111ee | truncate PASS1.9s; four cases PASS;72/72 background transactions PASS |
+| Same history, final fix | a4a43451b | truncate PASS1.9s; four cases PASS;72/72 background transactions PASS; no guard failures, client exit0, no owned mounts |
+| Linux native parser and allocator | a4a43451b | PASS |
+| Actual250MiB /64MiB cgroups | a4a43451b | PASS; pool ceilings131072000 /33554432 bytes |
+| Actual explicit overrides | a4a43451b | PASS;32/32/32MiB keeps96MiB;32MiB/1GiB/32MiB is capped to125MiB |
+| Valgrind parser / allocator | a4a43451b | PASS; complete zero-error reports, no definitely lost bytes |
+| LeakSanitizer attempt | b2a6111ee | **Unavailable/fatal**, retained; host `ptrace_scope=2` unchanged. Not a leak PASS |
+| Full serial `make test-all` | a4a43451b | **FAILED/INCOMPLETE** after177.47s at `test_k136_create_capture.py`; remainder NOTRUN |
+
+Final target runner wall times: concurrent creates0.4888s, many files1.1498s,
+mtime0.7040s, name variants0.4467s. Check admission receipts/live cgroup samples
+for caps: a retired systemd unit may report default/infinity values afterward.
+The nine retained snapshots show a maximum sampled client memory of162279424
+bytes and zero recorded max/oom events. Half-ceiling accounting is not a
+whole-process RSS or shared-cgroup guarantee.
+
+The full-suite error is an extracted `create_file_batch` call missing target
+arguments. That test and `src/meta/meta_apply/create.c` are byte-identical
+between5a0ecccca and a4a43451b: this is inherited, not a cgroup regression.
+Existing devel repairs5331f4c3d/96bb43e15 plus96830d044 address it. No duplicate
+issue or unrelated product fix was added. The run had no guard failures and
+no remaining mounts. Full integration qualification needs the repaired harness.
+
+## Separate timeout investigation
+
+On exact5a0, unloaded and short loaded controls passed all four cases. A300s
+warmup/four-mount/eight-worker control also passed, with816/816 background
+transactions and no memory-limit events. These single-host controls did not
+reproduce the distributed VM failures.
+
+A diagnostic shim adds16ms **before every real** daemon fsync/fdatasync,
+preserving calls/results/barriers. This models an older VM observation,
+not current VM measurements. With no load all four cases passed. With eight
+workers, the first run reproduced the create timeout, then stopped on a
+conflated `store bound/inspection` guard receipt; later cases were interrupted
+or NOTRUN. Post-cleanup usage86237184 bytes does not prove the earlier cause.
+That original receipt cannot distinguish threshold crossing from inspection
+failure and remains unresolved.
+
+A fresh diagnostic retained inspection rc/stdout/stderr. It completed without
+guard failures: creates and mtime each **FAILed at15s**, many files PASS74.6s,
+names PASS13.0s. All three daemon shim receipts report zero syscall errors.
+A separate baseline80-append timing diagnostic then completed all monotonicity
+checks in20.174s: context-close13.029s, open4.941s, stat1.233s, buffered
+write0.000113s. Its60s diagnostic bound does not replace the15s gate.
+Context-close includes buffer flush and context exit. This supports a
+publication/metadata latency mechanism in the synthetic model, not closure
+of today's four VM timeout causes. No barrier or ReadIndex removal is justified.
+
+## Reproduction and retention
+
+Raw text evidence is retained on fcstor013 at
+`/home/erbmi1/efs-artifacts/four-timeouts-20261122/`; compact local receipts are
+at `/Users/mike/Documents/Codex/artifacts/four-timeouts-20261122/`.
+Useful retained SHA256 identities:
+
+- `candidate-frozen-history/result.json`: `08fa24061eb0160f508a0e4f9e4d731254ff71ca9319a20c82fd813b70f078e4`
+- `full-a4a43451b/test-all.log`: `663d2b2cf22a291006b528003613b8a85b83932d78239f7641b6b626924fbbb5`
+- `final-closure-a4.json`: `0999c9296ca652180d50228636c45a4123535a7aaeb57cd62ca9478e8ff712d5`
+
+Relevant subdirectories: `baseline-history`, `candidate-history`,
+`candidate-frozen-history`, `frozen-memory-gates`, `full-a4a43451b`,
+`baseline-sync16ms-loaded`, `baseline-sync16ms-loaded-diagnostic`,
+`baseline-mtime-attribution`. Failed stores remain under the corresponding
+`/tmp/efs-four-timeouts-20261122/` directories for this OPEN investigation.
+
+Exact host-side reproduction scripts:
+
+- `scripts/evidence/cgroup-budget/frozen-history.py candidate-frozen-history`
+- `scripts/evidence/cgroup-budget/memory-gates.py`
+- `scripts/evidence/cgroup-budget/full-suite.py`
+- `scripts/evidence/cgroup-budget/latency-control.py baseline-sync16ms-loaded-diagnostic`
+- `scripts/evidence/cgroup-budget/mtime-attribution.py baseline-mtime-attribution`
+- `scripts/evidence/cgroup-budget/sync-delay.c` (compile with
+  `cc -shared -fPIC -O2 -pthread -ldl` to the owned `sync-delay.so`)
+
+These preserve tested private paths and refuse existing outputs. Reserve an
+unused host/path first; never aim them at a campaign cluster. Stage exact5a0
+under `source`, exacta4a43451b under `qualification-a4a43451b`, and private
+FUSE under `fuse-prefix`. Build products and `tests/test_buf_memory_limit`,
+`tests/test_bufpool`, `tests/test_bufpool_cgroup`; use the private FUSE prefix
+and owned TMPDIR. Ownership file `/tmp/efs-four-timeouts-20261122.lock/owner`
+contains `four-timeouts-20261122-5a0`; a different existing owner is a refusal.
+Invoke scripts with Python3 in bounded user services. The coordinator refreshes
+`lease.json` (`allow_write:true`, `valid_until` Unix seconds) every20s with90s
+expiry, withdrawing it when Mac free space is at/below100GiB. Host guards retain
+5GiB data/1GiB OS free,200MiB MemAvailable and6GiB fixture-store bounds.
+The full-suite service uses2GiB/200%CPU/1200s. Inspect result rows, raw logs,
+unit admissions and checked process/mount cleanup; controller exit0 is not PASS.
+
+Eighteen node stores from six successful retired fixtures were pruned after their PASS rows,
+ownership, process and mount checks; `passed-store-prune.json` and each
+`PRUNED.txt` record exact removals. Logs/results/admissions remain. Failed
+fixtures and the active soak are excluded. Replaying pruned successful fixtures
+requires regeneration from the recorded source and method.
+
+## Limits
+
+Inherited cgroup namespace roots containing `/..` remain explicitly unsupported:
+a diagnostic is emitted and body allocations are refused, not a startup exit.
+No claim covers hidden ancestors, v1 limits, runtime migration/limit changes,
+sibling memory usage or complete process memory. Final-source full-suite and
+distributed qualification remain incomplete; scoped Memcheck is not the whole
+leak gate. The independent review's original findings are resolved, but its
+native review is not live acceptance. Canonical graph rebuild/check passed
+with existing unresolved-call/parser coverage gaps; graph edges are not tests.
