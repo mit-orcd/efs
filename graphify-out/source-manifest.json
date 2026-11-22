@@ -134,6 +134,7 @@
     "scripts/evidence/cgroup-budget/combined-full.py": 2,
     "scripts/evidence/cgroup-budget/frozen-history.py": 10,
     "scripts/evidence/cgroup-budget/full-suite.py": 1,
+    "scripts/evidence/cgroup-budget/initial-fsync.py": 10,
     "scripts/evidence/cgroup-budget/integration-full.py": 1,
     "scripts/evidence/cgroup-budget/integration-history.py": 10,
     "scripts/evidence/cgroup-budget/integration-hygiene-full.py": 1,
@@ -143,6 +144,7 @@
     "scripts/evidence/cgroup-budget/latency-control.py": 10,
     "scripts/evidence/cgroup-budget/measure-mtime-close-profile.py": 3,
     "scripts/evidence/cgroup-budget/memory-gates.py": 0,
+    "scripts/evidence/cgroup-budget/mountguard-live.py": 10,
     "scripts/evidence/cgroup-budget/mtime-attribution.py": 10,
     "scripts/evidence/cgroup-budget/mtime-close-profile.py": 10,
     "scripts/evidence/cgroup-budget/store_inspection.py": 7,
@@ -2157,9 +2159,10 @@
     "scripts/evidence/aw/aw_measure.c": "bf511ebefbf79eb71e7aad1e7f85430b5dd8b88402bffd9d65e0ad944581e53a",
     "scripts/evidence/ax/ax_alias_bench.c": "12e64ec322a5704a46a7623fba327b8953ab9a705327b8c445fb7648e3ee76c9",
     "scripts/evidence/b6/b6_full_loop.sh": "50da204dd0b7263b19b60cbe8aedfcbcf2ea8198b183a1d6b9a3893cbcb25201",
-    "scripts/evidence/cgroup-budget/combined-full.py": "a208f99611f877e370d00ef54776a3752ace13a6baa978ee8df1a62997c701b4",
+    "scripts/evidence/cgroup-budget/combined-full.py": "ffa782d44357271f852cf220d53e4fa5b3ffed9edffeecd51ee8efee8ae94010",
     "scripts/evidence/cgroup-budget/frozen-history.py": "c536d857700eebc8b47d4d3c7d40e06f9b5cc6d543f9ddd1f2bbe4d7bb185923",
     "scripts/evidence/cgroup-budget/full-suite.py": "097759e32905a59bb854eb65a95953d86c4a361c2538ffde8cea17e3cd75a88e",
+    "scripts/evidence/cgroup-budget/initial-fsync.py": "3983ae4a70b5779072ebfeb5a858458a9e9f5489b9a3621a598634373ca88e6c",
     "scripts/evidence/cgroup-budget/integration-full.py": "a23b442db89036d70e73029276a2e022aaa29c6027b78b99a5ffa8b4c4c355fb",
     "scripts/evidence/cgroup-budget/integration-history.py": "45ede0a52b9b73a121b54232fabc8f65e46a30dab371cdb9b0599e538c37097b",
     "scripts/evidence/cgroup-budget/integration-hygiene-full.py": "018649faa2f32b70fc651e81f48e73f8474d3389244fec720096bb6975947732",
@@ -2169,6 +2172,7 @@
     "scripts/evidence/cgroup-budget/latency-control.py": "e336f8b7ba42f41185a43c1a6c067795853a0afa5a73e201871d1245843bed5e",
     "scripts/evidence/cgroup-budget/measure-mtime-close-profile.py": "e40c80df8d95af2dccaf1926fca182eee867863f514df3fc5b21a35c9d4b3f6b",
     "scripts/evidence/cgroup-budget/memory-gates.py": "b66f45e50541a0a19fb1fd924a1ed15bf2edc6f5595a3d6fab4b1a7b0cc9716b",
+    "scripts/evidence/cgroup-budget/mountguard-live.py": "839c56d8015380e8f0dd8104465d151596981b7a871acc1de1c4418b4ce4fa7b",
     "scripts/evidence/cgroup-budget/mtime-attribution.py": "9275732d5b006f2a48e31a884b1f39c1f5b0a21d3ae58a39844c0aa968d03f56",
     "scripts/evidence/cgroup-budget/mtime-close-profile.py": "ddf1c34517603a2a684978bf1d14192f50ea588af2eb776cb183552d834987a8",
     "scripts/evidence/cgroup-budget/store_inspection.py": "b152c1ef297834a493d1fdb96b750f8a7d3b5db5455ff2fb20e71275d3763dc1",
@@ -4019,10 +4023,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2840
+    "calls": 2856
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "8ab20eab27e04707a680e2c009bab04229ae0485"
+  "source_commit": "19d69036b07a9c41d3940e587765874de9b22077"
 }
