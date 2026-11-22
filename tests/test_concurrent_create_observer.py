@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Real case/runner control plus deterministic observer failure boundaries."""
+import hashlib
 import importlib.util
 import json
 import os
@@ -35,7 +36,11 @@ subprocess.run([sys.executable, '-O', '-c', optimized], check=True, timeout=5)
 with tempfile.TemporaryDirectory(prefix='cc-observer-') as temp:
     root = Path(temp)
     prepared = root/'prepared'
-    observer.prepare(SUITE, prepared)
+    manifest = observer.prepare(SUITE, prepared)
+    assert manifest['original_suite_sha256'] == hashlib.sha256(SUITE.read_bytes()).hexdigest()
+    assert manifest['observed_suite_sha256'] == hashlib.sha256((prepared/'posix_suite.py').read_bytes()).hexdigest()
+    assert manifest['observer_sha256'] == hashlib.sha256(SCRIPT.read_bytes()).hexdigest()
+    assert manifest['timeout_s'] == 15 and manifest['diagnostic_only'] is True
     restored = (prepared/'posix_suite.py').read_text().replace(observer.BOOTSTRAP, '')
     assert restored == SUITE.read_text()  # includes the case and full watchdog
     try:
@@ -49,6 +54,31 @@ with tempfile.TemporaryDirectory(prefix='cc-observer-') as temp:
         raise AssertionError('unknown source accepted')
     except ValueError:
         pass
+
+    # Each meaningful unreviewed edit must fail before creating a destination.
+    # Keep the whole-file guard: even edits outside the target case need review.
+    source = SUITE.read_text()
+    mutations = {
+        'threads': ('range(8)]', 'range(7)]'),
+        'files': ('for j in range(20):', 'for j in range(19):'),
+        'payload': ('"t%d-%d" % (i, j)), b"x")', '"t%d-%d" % (i, j)), b"y")'),
+        'buffering': ('def wr(path, data):\n    with open(path, "wb") as f:', 'def wr(path, data):\n    with open(path, "wb", buffering=0) as f:'),
+        'worker-group': ('start_new_session=True, env=child_env)', 'start_new_session=False, env=child_env)'),
+        'deadline': ('now - start >= timeout:', 'now - start >= timeout + 30:'),
+        'cleanup': ('shutil.rmtree(base, ignore_errors=True)', 'pass  # no cleanup'),
+        'other-case': ('names = ["f%d" % i for i in range(50)]', 'names = ["f%d" % i for i in range(49)]'),
+    }
+    for name, (old, new) in mutations.items():
+        assert source.count(old) == 1, name
+        wrong.write_text(source.replace(old, new))
+        destination = root/('rejected-' + name)
+        try:
+            observer.prepare(wrong, destination)
+            raise AssertionError('unreviewed %s accepted' % name)
+        except ValueError as exc:
+            assert 'unreviewed suite' in str(exc), name
+        assert not destination.exists(), name
+    print('PASS: manifest hashes and 8 provenance rejection controls')
 
     quiet = load(SUITE, 'quiet_suite')
     original_wr = quiet.wr

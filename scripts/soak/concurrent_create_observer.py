@@ -17,7 +17,10 @@ import threading
 import time
 
 CASE = 'concurrent_creates_same_dir'
-SUITE_SHA256 = '1dad29933d47cbf06678f640a1075fb5c6f1ba557c722b2001dab522c604a9cd'
+# Reviewed from 1273a4d26 through 165218a331432cc0e1ef45f961e72f446e245b4d.
+# Only other cases gained phase markers; case/worker/watchdog/cleanup reviewed
+# in docs/evidence/concurrent-create-provenance-20261122.md. Keep fail-closed.
+SUITE_SHA256 = '08e7c4476648cf0a7cb4090147165042e3b373687b383e76e77547624f063424'
 OPS = ('open', 'buffered-write', 'context-exit', 'listdir')
 GUARD = 'if __name__ == "__main__":\n'
 BOOTSTRAP = '''if len(sys.argv) > 2 and sys.argv[1:3] == ["--worker", "concurrent_creates_same_dir"]:
