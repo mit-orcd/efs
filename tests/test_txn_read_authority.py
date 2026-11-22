@@ -28,17 +28,19 @@ int efs_txn_decision_get(struct efs_kv *kv,uint32_t shard,const struct efs_txid 
 '''+refusal+function+r'''
 int main(void) {
  struct efs_raft_host host={.kv=(struct efs_kv *)1};struct efs_txid id={{1}};int decision=0;
- /* what a refused ReadIndex returns: BUSY, NOT_PRIMARY and an unreachable quorum (NET, NO_QUORUM)
-  * are retryable; IO and PROTO stay hard failures. None may yield a decision or touch the store. */
+ /* what a refused ReadIndex returns: BUSY and NOT_PRIMARY pass; a peer that is not serving (INVAL when it
+  * is stopping, UNFORMED) is "not the leader here"; IO, NOMEM, NO_QUORUM, NET and PROTO stay hard failures.
+  * None may yield a decision or touch the store. */
  static const struct {int in,out;} refusals[]={{EFS_ERR_BUSY,EFS_ERR_BUSY},{EFS_ERR_NOT_PRIMARY,EFS_ERR_NOT_PRIMARY},
-  {EFS_ERR_IO,EFS_ERR_IO},{EFS_ERR_NET,EFS_ERR_BUSY},{EFS_ERR_NO_QUORUM,EFS_ERR_BUSY},{EFS_ERR_PROTO,EFS_ERR_IO}};
+  {EFS_ERR_INVAL,EFS_ERR_NOT_PRIMARY},{EFS_ERR_UNFORMED,EFS_ERR_NOT_PRIMARY},{EFS_ERR_IO,EFS_ERR_IO},
+  {EFS_ERR_NOMEM,EFS_ERR_IO},{EFS_ERR_NO_QUORUM,EFS_ERR_IO},{EFS_ERR_NET,EFS_ERR_IO},{EFS_ERR_PROTO,EFS_ERR_IO}};
  for(unsigned i=0;i<sizeof refusals/sizeof *refusals;i++) {
   read_rc=refusals[i].in;assert(host_txn_coord(&host,&id,1,&decision)==refusals[i].out);
   assert(!gets && !decision);
  }
  read_rc=EFS_OK;decision_rc=EFS_ERR_NOT_FOUND;
  assert(host_txn_coord(&host,&id,1,&decision)==EFS_ERR_NOT_FOUND && gets==1);
- decision_rc=EFS_OK;assert(!host_txn_coord(&host,&id,1,&decision) && decision==1 && gets==2 && reads==8);
+ decision_rc=EFS_OK;assert(!host_txn_coord(&host,&id,1,&decision) && decision==1 && gets==2 && reads==11);
  hosted=0;gets=reads=0;decision=0;
  assert(host_txn_coord(&host,&id,1,&decision)==EFS_ERR_NOT_PRIMARY && !gets && !reads && !decision);
  puts("transaction coordinator: failed quorum authority never becomes decision absence PASS");

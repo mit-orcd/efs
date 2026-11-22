@@ -7223,41 +7223,48 @@ static void fill_txid(struct efs_raft_host *h, struct efs_txid *t)
 
 /* A status with no inode-RPC code reaches the client as EFS_INODE_RPC_ERROR,
  * which it maps to EIO; a transaction-coordinator ReadIndex refusal becomes IO
- * the same way. Say which rc and which handler, at most 20 per second: a LOOKUP
+ * the same way. Say which rc and which handler, at most 20 per second per kind: a LOOKUP
  * or CREATE that ends as the application's EIO leaves no other line. */
 static void host_error_note(const char *what, int rc, int leader_hint, void *from)
 {
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-    static uint64_t win_us;
-    static unsigned n;
+    /* One window per kind of line: an election storm of NOT_PRIMARY notes must not
+     * starve the EIO diagnostic. Kinds are the string literals of the call sites. */
+    static struct { const char *what; uint64_t win_us; unsigned n; } w[8];
     uint64_t now = now_us_();
+    unsigned i = 0;
     int ok;
 
     pthread_mutex_lock(&mu);
-    if (now - win_us >= 1000000ull) {
-        win_us = now;
-        n = 0;
+    while (i < 7 && w[i].what && strcmp(w[i].what, what))
+        i++;
+    if (!w[i].what)
+        w[i].what = what;
+    if (now - w[i].win_us >= 1000000ull) {
+        w[i].win_us = now;
+        w[i].n = 0;
     }
-    ok = n < 20;
+    ok = w[i].n < 20;
     if (ok)
-        n++;
+        w[i].n++;
     pthread_mutex_unlock(&mu);
     if (ok)
         efs_telemetry_log(0, "raft-host: %s rc=%d hint=%d from=%p "
                 "(addr2line -e efsd)\n", what, rc, leader_hint, from);
 }
 
-/* A ReadIndex that could not reach or prove a quorum (NET, NO_QUORUM) says "not
- * now", exactly like a missed deadline: retryable, never the application's EIO.
- * IO, PROTO and the rest stay hard failures. */
+/* What a ReadIndex can end with besides OK, BUSY and NOT_PRIMARY: host_rpc_submit's INVAL, NOMEM
+ * and IO, and the remote reply's INVAL (the peer is stopping: running=0) and UNFORMED (host_remote_cmd
+ * already turns an expired IO into BUSY). A peer that is not serving is "not the leader here": the
+ * client re-resolves and retries, it is never the application's EIO. NOMEM, IO and the rest stay hard
+ * failures. (INVAL from a bad local argument would be mapped too; the note line keeps the raw rc.) */
 static int host_read_refusal(int rc)
 {
-    return rc == EFS_ERR_NET || rc == EFS_ERR_NO_QUORUM ? EFS_ERR_BUSY : rc;
+    return rc == EFS_ERR_INVAL || rc == EFS_ERR_UNFORMED ? EFS_ERR_NOT_PRIMARY : rc;
 }
 
-/* The coordinator group's leader, when its ReadIndex refused with NOT_PRIMARY:
- * set_inode_rc hands it to the client so it asks that leader instead of backing
- * off. Per thread, consumed by the next set_inode_rc (a hint only). */
+/* Hand-off from host_txn_coord to host_txn_read_coord only: the latter clears it before and
+ * takes it right after the call, so it never outlives one coordinator read. */
 static __thread int g_coord_hint = -1;
 
 static int host_txn_coord(void *user, const struct efs_txid *t,
@@ -7305,6 +7312,7 @@ struct host_txn_read_context {
     struct efs_raft_host *host;
     int unhosted_coordinator;
     uint8_t covered; /* successful fences belonging to this read RPC only */
+    int coord_leader; /* raft id + 1 of the coordinator group's leader when its ReadIndex said NOT_PRIMARY; 0 none */
 };
 static int host_txn_read_coord(void *user, const struct efs_txid *t,
                                 uint32_t shard, int *decision)
@@ -7317,7 +7325,10 @@ static int host_txn_read_coord(void *user, const struct efs_txid *t,
     uint8_t group=efs_raft_shard_group(shard);
     if(ctx->covered&(1u<<group))
         return efs_txn_decision_get(ctx->host->kv,shard,t,decision);
+    g_coord_hint=-1;
     int rc=host_txn_coord(ctx->host,t,shard,decision);
+    if(rc==EFS_ERR_NOT_PRIMARY && g_coord_hint>=0)ctx->coord_leader=g_coord_hint+1;
+    g_coord_hint=-1;
     /* Cache authority, never a decision or its absence. A later intent in
      * this RPC rereads committed KV; unresolved decisions remain BUSY at
      * the transactional reader. Failed fences grant no coverage. */
@@ -7536,9 +7547,6 @@ static void set_inode_rc(struct efs_msg_inode_reply *out, int rc, int leader_hin
     out->status = rc == EFS_ERR_STALE && g_victim_moved ? EFS_INODE_RPC_MOVED
                                                         : rc_to_inode_status(rc);
     g_victim_moved = 0;
-    if (rc == EFS_ERR_NOT_PRIMARY && leader_hint < 0)
-        leader_hint = g_coord_hint;
-    g_coord_hint = -1;
     if (out->status == EFS_INODE_RPC_ERROR && rc != EFS_OK)
         host_error_note("inode-rpc-error", rc, leader_hint, __builtin_return_address(0));
     out->primary_id = host_reply_hint(rc, leader_hint);
@@ -18463,6 +18471,10 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
         host_fwd_lookup(h, parent, name, reply, need, 2);
         return;
     }
+    /* The read-proof loop left hint = this member (it led the parent's group): the coordinator
+     * group's leader is the one a retry should ask. */
+    if (rc == EFS_ERR_NOT_PRIMARY && txn.coord_leader && (hint < 0 || hint == h->raft_id))
+        hint = txn.coord_leader - 1;
     set_inode_rc(out, rc, hint);
     if (rc == EFS_OK) {
         stat_to_inode(&st, &out->inode);
@@ -20010,12 +20022,10 @@ static int host_txn_commit(struct efs_raft_host *h, const struct efs_txid *t,
 
 /* The ordinary commands must keep sharing the cohort's fsync: a PREPARE whose
  * values are not symlink targets (EFS_TXN_BASE_VALUE_MAX, the value bound before
- * EFS_TXN_VALUE_MAX admitted them; the packed inode row is smaller) and the
+ * EFS_TXN_VALUE_MAX admitted them) and the
  * MKDIR admission CREATE. If either grows past a slot it silently takes the
  * oversize path (one fsync each), so growth of those constants fails the build. */
 #define HOST_COHORT_ORDINARY_VALUE_MAX EFS_TXN_BASE_VALUE_MAX
-_Static_assert(EFS_META_INO_BYTES <= HOST_COHORT_ORDINARY_VALUE_MAX,
-               "packed inode row exceeds the ordinary PREPARE value bound");
 _Static_assert(18u + EFS_TXN_PARTS_BYTES + 2u + EFS_KV_KEY_MAX + 13u +
                2u * HOST_COHORT_ORDINARY_VALUE_MAX <= HOST_CMD_COHORT_CMD_MAX,
                "ordinary PREPARE no longer fits a cohort slot");

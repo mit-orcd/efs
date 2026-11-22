@@ -1061,18 +1061,37 @@ int fuse_stat_errno(int rc)
 }
 
 /* An open(O_CREAT) can fail in the kernel's LOOKUP of the new name or in the
- * CREATE; both end as the application's EIO. Say which exit and which status:
- * the first 10, then every 100th (a member outage makes every path lookup end
- * here), with what = "efs_rc" or "errno" so the number is named for what it is. */
+ * CREATE; both end as the application's EIO. Say which exit and which status,
+ * at most 20 lines per second (a member outage makes every path lookup end
+ * here); what = "efs_rc" or "errno" names the number for what it is. */
 void fuse_create_eio_note(const char *stage, efs_ino_t parent, const char *name,
                           const char *what, int val)
 {
-    static int lines;
-    int k = __sync_fetch_and_add(&lines, 1);
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static struct timespec win;
+    static unsigned lines, dropped;
+    struct timespec now;
+    unsigned lost = 0;
+    int ok;
 
-    if (k < 10 || (k % 100) == 0)
-        fprintf(stderr, "create-eio stage=%s parent=%llu name=%s %s=%d (line #%d)\n", stage,
-                (unsigned long long)parent, name ? name : "", what, val, k + 1);
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    pthread_mutex_lock(&mu);
+    if (now.tv_sec != win.tv_sec) {
+        win = now;
+        lost = dropped;
+        dropped = lines = 0;
+    }
+    ok = lines < 20;
+    if (ok)
+        lines++;
+    else
+        dropped++;
+    pthread_mutex_unlock(&mu);
+    if (lost)
+        fprintf(stderr, "create-eio: %u lines suppressed in the previous second\n", lost);
+    if (ok)
+        fprintf(stderr, "create-eio stage=%s parent=%llu name=%s %s=%d\n", stage,
+                (unsigned long long)parent, name ? name : "", what, val);
 }
 
 int fuse_stat_errno_create(int rc, const char *stage, efs_ino_t parent, const char *name)

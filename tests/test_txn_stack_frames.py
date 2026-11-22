@@ -13,7 +13,7 @@ table gets the file's default. A new 73 KB local in MKDIR or host_txn_commit_ex
 therefore fails. Mutants: the accumulator back on the stack, and full-size
 cohort slots, must each be refused.
 
-Requires gcc 11 (-fstack-usage; the table is measured there). clang has no
+Requires gcc 11 on x86-64 (-fstack-usage; the table is measured there). clang has no
 per-function stack report and ignores -Werror=frame-larger-than, and another gcc
 major allocates frames differently, so under any other compiler this prints
 NOTRUN with that reason and exits 0.
@@ -98,9 +98,13 @@ cc = shlex.split(os.environ.get('CC') or cc_line)
 flags = shlex.split(flag_line)
 ver = subprocess.run(cc + ['--version'], capture_output=True, text=True).stdout
 major = subprocess.run(cc + ['-dumpversion'], capture_output=True, text=True).stdout.strip().split('.')[0]
+machine = subprocess.run(cc + ['-dumpmachine'], capture_output=True, text=True).stdout.strip()
 if 'clang' in ver or 'gcc' not in ver.lower() and 'Free Software Foundation' not in ver or major != str(GCC_MAJOR):
     print('stack frames: NOTRUN (needs gcc %d -fstack-usage, the compiler FRAMES was measured with; compiler is %s)'
           % (GCC_MAJOR, ver.split('\n')[0]))
+    sys.exit(0)
+if not machine.startswith('x86_64'):
+    print('stack frames: NOTRUN (FRAMES was measured on x86-64; target is %s)' % machine)
     sys.exit(0)
 
 
@@ -121,11 +125,11 @@ def frames(rel, text, d):
 
 
 def limit(measured):
-    """Measured plus 25 % (at least 2 KB), up to a whole KB. The margin covers what moves a frame
-    without a new local: register-allocation and spill-slot differences between hosts (-march,
-    gcc patch level). The failures this test exists for are a 73 KB or 243 KB local, many times
-    the margin even in the 122 KB rename_at frame."""
-    return -(-max(measured * 5 // 4, measured + 2048) // 1024) * 1024
+    """Measured plus 3 KB, up to a whole KB. The margin covers what moves a frame without a new
+    local (register allocation and spill slots differ between hosts and gcc patch levels); the
+    failures this test exists for are tens of KB (a 73 KB or 243 KB local), and a 24 KB local in
+    even the largest frame still fails."""
+    return -(-(measured + 3072) // 1024) * 1024
 
 
 def over(rel, fr):

@@ -20,7 +20,6 @@ static int read_rc,decision_rc,current=EFS_TXN_COMMIT;
 static int host_hosts(struct efs_raft_host *h,uint8_t g){(void)h;return !!(hosted&(1u<<g));}
 static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint){(void)h;(void)hint;reads[g]++;return read_rc;}
 int efs_txn_decision_get(struct efs_kv *kv,uint32_t shard,const struct efs_txid *id,int *out){(void)kv;(void)shard;(void)id;decision_gets++;if(!decision_rc)*out=current;return decision_rc;}
-static void host_error_note(const char *what,int rc,int hint,void *from){(void)what;(void)rc;(void)hint;(void)from;}
 ''' + s[a:b] + r'''
 static void reset(void){hosted=5;reads[0]=reads[1]=reads[2]=decision_gets=0;read_rc=decision_rc=0;current=EFS_TXN_COMMIT;}
 int main(void){
@@ -38,10 +37,10 @@ int main(void){
  reset();first=(struct host_txn_read_context){.host=&h};decision_rc=EFS_ERR_NOT_FOUND;
  assert(host_txn_read_coord(&first,&id,1,&out)==EFS_ERR_NOT_FOUND&&first.covered==1&&reads[0]==1);
  decision_rc=0;assert(!host_txn_read_coord(&first,&id,1,&out)&&reads[0]==1&&decision_gets==2);
- int errors[]={EFS_ERR_BUSY,EFS_ERR_NO_QUORUM,EFS_ERR_IO};
+ int errors[]={EFS_ERR_BUSY,EFS_ERR_NO_QUORUM,EFS_ERR_IO,EFS_ERR_INVAL,EFS_ERR_UNFORMED};
  for(unsigned i=0;i<sizeof(errors)/sizeof(errors[0]);i++) {
   reset();first=(struct host_txn_read_context){.host=&h};read_rc=errors[i];
-  assert(host_txn_read_coord(&first,&id,1,&out)==(read_rc==EFS_ERR_IO?EFS_ERR_IO:EFS_ERR_BUSY));/* an unreachable quorum retries; only IO stays IO */
+  assert(host_txn_read_coord(&first,&id,1,&out)==(read_rc==EFS_ERR_BUSY?EFS_ERR_BUSY:read_rc==EFS_ERR_INVAL||read_rc==EFS_ERR_UNFORMED?EFS_ERR_NOT_PRIMARY:EFS_ERR_IO));/* a peer that is not serving is not the leader; the rest stay IO */
   assert(!first.covered&&!decision_gets&&reads[0]==1);read_rc=0;
   assert(!host_txn_read_coord(&first,&id,1,&out)&&reads[0]==2&&decision_gets==1);
  }
