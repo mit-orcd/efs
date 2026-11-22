@@ -9,6 +9,7 @@
 #include "release.h"
 #include "plock_init.h"
 #include "ll_run.h"
+#include "lookup.h"
 #include "../stop_control.h"
 #include "../put_phase.h"
 
@@ -31,6 +32,7 @@ static void unmount_unclean(const char *reason)
 static void efs_fuse_destroy(void *userdata)
 {
     (void)userdata;
+    lookup_pin_drop_all();
     efs_client_set_stop_observer(efs_stop_phase);
     efs_stop_phase("flushing", 0, 0);
     fuse_pressure_stop();

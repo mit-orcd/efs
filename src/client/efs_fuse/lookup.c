@@ -5,6 +5,8 @@
 #include "find_res.h"
 #include "getattr.h"
 #include "namespace.h"
+#include "open.h"
+#include "release.h"
 #include "../commands/source.h"
 
 void fill_entry(fuse_ino_t ino, struct fuse_entry_param *e,
@@ -36,6 +38,103 @@ static void lookup_reply_barrier(const struct efs_inode *row)
     fprintf(stderr,"lookup-reply barrier ino=%llu released\n",(unsigned long long)row->ino);
 }
 #endif
+
+/* K159: the retried LOOKUP holds the OPEN lease.
+ *
+ * An OPEN that answers ESTALE (its inode was replaced by a rename; K131) makes the kernel walk the path
+ * again: LOOKUP, then OPEN. If the name is replaced once more in between, the second OPEN is ESTALE
+ * too and the application sees it. The walk runs in the same task, so the ESTALE'd OPEN arms that pid
+ * (lookup_pin_arm); its next few LOOKUPs of a regular file then take the OPEN lease inside the LOOKUP
+ * (an internal O_RDONLY open of the nodeid, checked as the caller) and re-look-up while the file is
+ * gone, bounded by K159_TRIES. The kernel's own OPEN then finds the inode held and drops the lookup's
+ * reference (lookup_pin_consume).
+ *
+ * Cost: nothing on any LOOKUP or OPEN that did not follow an ESTALE (one relaxed load of a counter that
+ * is zero). State: at most K159_ARM armed pids with K159_CREDIT lookups each, and K159_PINS held open
+ * references; a held reference is an ordinary open lease of this client's session. It is released by the
+ * consuming OPEN, by FORGET of the inode, when the table is full (the oldest), and at unmount; a client
+ * that dies or is fenced leaves it to the session cleanup that reclaims every lease of that session. No
+ * timer, no sleep. */
+#define K159_ARM 16
+#define K159_CREDIT 4
+#define K159_PINS 16
+#define K159_TRIES 6
+static pthread_mutex_t k159_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct { pid_t pid; int credit; } k159_arm[K159_ARM];
+static struct { fuse_ino_t ino; struct fuse_file_info fi; } k159_pin[K159_PINS];
+static unsigned k159_armed_n, k159_pins_n, k159_next;
+
+void lookup_pin_arm(pid_t pid)
+{
+    pthread_mutex_lock(&k159_mu);
+    unsigned a = 0, slot = K159_ARM;
+    for (; a < K159_ARM; a++) {
+        if (k159_arm[a].credit > 0 && k159_arm[a].pid == pid) break;
+        if (k159_arm[a].credit <= 0 && slot == K159_ARM) slot = a;
+    }
+    if (a == K159_ARM) a = slot != K159_ARM ? slot : k159_next++ % K159_ARM;
+    if (k159_arm[a].credit <= 0) __atomic_fetch_add(&k159_armed_n, 1, __ATOMIC_RELAXED);
+    k159_arm[a].pid = pid;
+    k159_arm[a].credit = K159_CREDIT;
+    pthread_mutex_unlock(&k159_mu);
+}
+
+static int k159_take_credit(pid_t pid)
+{
+    int hit = 0;
+    pthread_mutex_lock(&k159_mu);
+    for (unsigned a = 0; a < K159_ARM; a++)
+        if (k159_arm[a].credit > 0 && k159_arm[a].pid == pid) {
+            if (!--k159_arm[a].credit) __atomic_fetch_sub(&k159_armed_n, 1, __ATOMIC_RELAXED);
+            hit = 1;
+            break;
+        }
+    pthread_mutex_unlock(&k159_mu);
+    return hit;
+}
+
+static void k159_pin_put(fuse_ino_t ino, const struct fuse_file_info *fi)
+{
+    struct fuse_file_info old; fuse_ino_t old_ino = 0;
+    pthread_mutex_lock(&k159_mu);
+    unsigned i = 0;
+    for (; i < K159_PINS; i++)
+        if (!k159_pin[i].ino) break;
+    if (i == K159_PINS) {
+        i = k159_next++ % K159_PINS;
+        old_ino = k159_pin[i].ino; old = k159_pin[i].fi;
+        __atomic_fetch_sub(&k159_pins_n, 1, __ATOMIC_RELAXED);
+    }
+    k159_pin[i].ino = ino; k159_pin[i].fi = *fi;
+    __atomic_fetch_add(&k159_pins_n, 1, __ATOMIC_RELAXED);
+    pthread_mutex_unlock(&k159_mu);
+    if (old_ino) (void)efs_fuse_release_ino(old_ino, &old);
+}
+
+/* Drop the lookup's reference of `ino` (all of them when ino is 0). */
+static void k159_pin_drop(fuse_ino_t ino)
+{
+    struct fuse_file_info fi[K159_PINS]; fuse_ino_t gone[K159_PINS]; unsigned n = 0;
+    pthread_mutex_lock(&k159_mu);
+    for (unsigned i = 0; i < K159_PINS; i++)
+        if (k159_pin[i].ino && (!ino || k159_pin[i].ino == ino)) {
+            gone[n] = k159_pin[i].ino; fi[n++] = k159_pin[i].fi;
+            k159_pin[i].ino = 0;
+            __atomic_fetch_sub(&k159_pins_n, 1, __ATOMIC_RELAXED);
+        }
+    pthread_mutex_unlock(&k159_mu);
+    for (unsigned i = 0; i < n; i++) (void)efs_fuse_release_ino(gone[i], &fi[i]);
+}
+
+void lookup_pin_consume(fuse_ino_t ino)
+{
+    if (__atomic_load_n(&k159_pins_n, __ATOMIC_RELAXED)) k159_pin_drop(ino);
+}
+void lookup_pin_forget(fuse_ino_t ino)
+{
+    if (__atomic_load_n(&k159_pins_n, __ATOMIC_RELAXED)) k159_pin_drop(ino);
+}
+void lookup_pin_drop_all(void) { k159_pin_drop(0); }
 
 void fill_entry_row(fuse_ino_t ino, struct fuse_entry_param *e,
                            const struct efs_inode *row)
@@ -180,6 +279,24 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
      * away and re-statting locally — that hid peer size/nlink growth. */
     efs_client_lookup_note(&row);
     efs_client_adopt_lookup(&row, &row);
+    if (__atomic_load_n(&k159_armed_n, __ATOMIC_RELAXED) && S_ISREG(row.mode) && t_req &&
+        k159_take_credit(fuse_req_ctx(t_req)->pid)) {
+        for (int t = 0; t < K159_TRIES; t++) {
+            struct fuse_file_info pfi;
+            memset(&pfi, 0, sizeof(pfi));
+            pfi.flags = O_RDONLY;
+            int orc = efs_fuse_open_ino((fuse_ino_t)row.ino, &pfi);
+            if (orc == 0) { k159_pin_put((fuse_ino_t)row.ino, &pfi); break; }
+            if (orc != -ESTALE && orc != -EBUSY && orc != -EAGAIN) break;
+            memset(&prow, 0, sizeof(prow));
+            lookup_rc = efs_client_rpc_lookup_parent(g_client.export_id, (efs_ino_t)parent, name, &row, &prow);
+            if (lookup_rc != EFS_OK)
+                return fuse_stat_errno_create(lookup_rc, "lookup", (efs_ino_t)parent, name);
+            efs_client_lookup_note(&row);
+            efs_client_adopt_lookup(&row, &row);
+            if (!S_ISREG(row.mode)) break;
+        }
+    }
     fill_entry_row((fuse_ino_t)row.ino, e, &row);
     return 0;
 }

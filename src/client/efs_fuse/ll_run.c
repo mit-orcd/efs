@@ -41,6 +41,7 @@ void ll_forget(fuse_req_t req, fuse_ino_t ino, uint64_t nlookup)
 {
     if (virt_kind(ino) == 3)
         vq_nlookup_sub(ino, nlookup);
+    lookup_pin_forget(ino);
     fuse_reply_none(req);
 }
 
@@ -51,6 +52,7 @@ void ll_forget_multi(fuse_req_t req, size_t count,
     for (i = 0; i < count; i++) {
         if (virt_kind(forgets[i].ino) == 3)
             vq_nlookup_sub(forgets[i].ino, forgets[i].nlookup);
+        lookup_pin_forget(forgets[i].ino);
     }
     fuse_reply_none(req);
 }
@@ -254,6 +256,10 @@ void ll_open_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     rc = efs_fuse_open_ino(ino, fi);
     if (mutating)
         lookup_memo_mutation_end();
+    if (rc == -ESTALE)
+        lookup_pin_arm(fuse_req_ctx(req)->pid);
+    else if (rc == 0)
+        lookup_pin_consume(ino);
     t_req = NULL;
     if (rc)
         fuse_reply_err(req, -rc);

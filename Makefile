@@ -682,6 +682,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k131_open_gone.py
 	python3 tests/test_k159_lookup_replaced.py
 	python3 tests/test_k159_lease_intent_wait.py
+	python3 tests/test_k159_lookup_pin.py
 	python3 tests/test_fuse_lease_retention.py
 	python3 tests/test_inode_lock_stripes.py
 	python3 tests/test_create_admission_wait.py
