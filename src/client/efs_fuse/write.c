@@ -38,7 +38,7 @@ static int fuse_write_admission_error(const char *entry, const char *stage,
     return rc;
 }
 
-static int fuse_write_admit_run(size_t size)
+static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)
 {
     uint64_t cs = fuse_chunk_size();
     uint64_t unit = cs < EFS_CHUNK_SIZE ? EFS_CHUNK_SIZE : cs;
@@ -97,6 +97,9 @@ static int fuse_write_admit_run(size_t size)
     enum { NO_DEADLINE_WAIT_MS = 8 * 100 };
     if (!wait_deadline) wait_deadline = stats_now_ms() + NO_DEADLINE_WAIT_MS;
     unsigned waits = 0, selections = 0, contended = 0, drained = 0;
+    /* Only a write that must wait registers: the common write takes no pool lock here. */
+    efs_buf_pressure_begin(waiter);
+    efs_buf_pressure_need(bytes, chunks * EFS_DCACHE_ENTRY_BUDGET);
     for (;;) {
         efs_buf_pressure_reset();
         /* A fenced session fails mutations with EIO; a fence wakes this wait. */
@@ -109,6 +112,7 @@ static int fuse_write_admit_run(size_t size)
             if (admission != EFS_ERR_BUSY) return -ENOMEM;
         }
         early_drain = 0;
+        efs_ino_t first_held = 0;
         /* Finite drain work per pass; no cache/append mutex held here.
          * This is a pressure drain, not D27's whole-call recovery protocol. */
         for (int i = 0; i < 16; i++) {
@@ -122,6 +126,9 @@ static int fuse_write_admit_run(size_t size)
             }
             if (!ino)
                 break;
+            /* Back at the first skipped stripe: every candidate is held; wait. */
+            if (first_held && ino == first_held)
+                break;
             after = ino;
             selections++;
             efs_buf_drain_enter();
@@ -129,6 +136,7 @@ static int fuse_write_admit_run(size_t size)
             efs_buf_drain_leave();
             if (rc == FUSE_PRESSURE_CONTENDED) {
                 contended++;
+                if (!first_held) first_held = ino;
                 continue;
             }
             if (rc != EFS_OK)
@@ -179,11 +187,10 @@ pressure_exhausted:
 /* Stack registration is removed on every return, including cancellation. */
 static int fuse_write_admit(size_t size)
 {
-    struct efs_buf_pressure_waiter waiter;
+    struct efs_buf_pressure_waiter waiter = { 0 };
     int rc;
-    efs_buf_pressure_begin(&waiter);
     pthread_cleanup_push(efs_buf_pressure_end, &waiter);
-    rc = fuse_write_admit_run(size);
+    rc = fuse_write_admit_run(size, &waiter);
     if (!rc && efs_client_rpc_past_deadline()) {
         efs_buf_unreserve();
         rc = -EAGAIN;

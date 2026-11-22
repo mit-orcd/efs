@@ -104,10 +104,11 @@ static uint64_t pin_keys[8],pin_counts[8],g_dcache_pin_mask=7,g_dcache_pin_count
 static uint64_t *g_dcache_pin_keys=pin_keys,*g_dcache_pin_counts=pin_counts;
 '''+cfn('src/client/write.c','dcache_pin_release')+r'''
 static int wait_rc;
-static uint64_t wait_ms;
+static uint64_t wait_ms,need_bytes;
 static void *waiter(void *budget){
  struct efs_buf_pressure_waiter w;efs_buf_pressure_begin(&w);
  pthread_cleanup_push(efs_buf_pressure_end,&w);
+ if(need_bytes)efs_buf_pressure_need(need_bytes,0);
  efs_buf_pressure_reset();uint64_t t0=ms();
  wait_rc=efs_buf_pressure_wait(ms()+(uint64_t)(uintptr_t)budget);wait_ms=ms()-t0;
  pthread_cleanup_pop(1);return NULL;
@@ -144,6 +145,23 @@ int main(void){
  assert(result==-EIO&&elapsed_ms<1500&&!g_reserved&&!g_pressure_waiters);
  __atomic_store_n(&fenced,0,__ATOMIC_RELEASE);
  pthread_mutex_unlock(&stripe);efs_buf_free(body,32u<<20);
+  /* (5) A capacity release wakes only a waiter the room can satisfy; progress wakes all. */
+ {
+  void *a=efs_buf_alloc(20u<<20),*b=efs_buf_alloc(12u<<20);assert(a&&b);need_bytes=16u<<20;
+  pthread_t wt;unsigned c0;pthread_mutex_lock(&test_mu);c0=calls;pthread_mutex_unlock(&test_mu);
+  assert(!pthread_create(&wt,NULL,waiter,(void*)(uintptr_t)3000));await_calls(c0+1);
+  efs_buf_free(b,12u<<20);                      /* 12 MiB of room: not enough for 16 */
+  pthread_mutex_lock(&g_bp_mu);assert(g_pressure_waiters&&!g_pressure_waiters->changed);pthread_mutex_unlock(&g_bp_mu);
+  efs_buf_free(a,20u<<20);                      /* 32 MiB: enough */
+  assert(!pthread_join(wt,NULL));assert(wait_rc==EFS_OK&&wait_ms<1500);
+  need_bytes=0;
+ }
+ /* (6) A signaler that finds a registered waiter wakes it through the lock-free count. */
+ {
+  struct efs_buf_pressure_waiter w;efs_buf_pressure_begin(&w);efs_buf_pressure_reset();
+  efs_buf_pressure_progress();assert(w.changed);efs_buf_pressure_end(&w);assert(!g_pressure_nwaiters);
+  efs_buf_pressure_progress();                  /* nobody waits: no lock, no state */
+ }
  /* (3) the last unpin of a read-cache body wakes a waiter */
  rd.pins=2;efs_rdcache_unpin(&rd);assert(rd.pins==1);
  rd.pins=1;woken_by(act_unpin);assert(rd.pins==0);

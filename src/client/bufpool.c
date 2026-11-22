@@ -34,6 +34,25 @@ static pthread_once_t g_pressure_once = PTHREAD_ONCE_INIT;
 static int g_pressure_error;
 static struct efs_buf_pressure_waiter *g_pressure_waiters;
 static __thread struct efs_buf_pressure_waiter *t_pressure_waiter;
+/* Registered waiters, readable without g_bp_mu so a release with nobody waiting
+ * (every append unlock, read-cache fill and pin release) takes no lock. A waiter
+ * increments BEFORE it arms (reset + reserve recheck, stripe trylock); a signaler
+ * changes its state BEFORE it loads the count; a full fence sits between the two
+ * on each side (store-buffer pattern). So either the signaler sees the waiter and
+ * takes the mutex, or the waiter's recheck sees the signaler's change. */
+static int g_pressure_nwaiters;
+static int pressure_waiters(void)
+{
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    return __atomic_load_n(&g_pressure_nwaiters, __ATOMIC_SEQ_CST);
+}
+/* Room for this waiter's request, as efs_buf_reserve_request decides it. */
+static int room_for_locked(uint64_t bytes, uint64_t metadata)
+{
+    return bytes <= g_hard && g_live + g_reserved <= g_hard - bytes &&
+           metadata <= (8ull << 20) &&
+           g_metadata + g_meta_reserved <= (8ull << 20) - metadata;
+}
 
 static void pressure_init(void)
 {
@@ -54,7 +73,10 @@ static void pressure_changed_locked(int progress)
 {
     int wake = 0;
     for (struct efs_buf_pressure_waiter *w = g_pressure_waiters; w; w = w->next) {
-        if (progress || w != t_pressure_waiter) {
+        /* Capacity events wake only a waiter the freed room can satisfy;
+         * progress (reclaimable memory) wakes every waiter. */
+        if (progress || (w != t_pressure_waiter &&
+                         (!w->need_set || room_for_locked(w->bytes, w->metadata)))) {
             w->changed = 1;
             wake = 1;
         }
@@ -66,6 +88,9 @@ void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w)
 {
     pthread_once(&g_pressure_once, pressure_init);
     memset(w, 0, sizeof(*w));
+    __atomic_fetch_add(&g_pressure_nwaiters, 1, __ATOMIC_SEQ_CST);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    w->registered = 1;
     pthread_mutex_lock(&g_bp_mu);
     w->next = g_pressure_waiters;
     g_pressure_waiters = w;
@@ -75,12 +100,15 @@ void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w)
 void efs_buf_pressure_end(void *arg)
 {
     struct efs_buf_pressure_waiter *w = arg;
+    if (!w->registered) return;
     pthread_mutex_lock(&g_bp_mu);
     struct efs_buf_pressure_waiter **at = &g_pressure_waiters;
     while (*at && *at != w) at = &(*at)->next;
     if (*at) *at = w->next;
     t_pressure_waiter = NULL;
     pthread_mutex_unlock(&g_bp_mu);
+    w->registered = 0;
+    __atomic_fetch_sub(&g_pressure_nwaiters, 1, __ATOMIC_SEQ_CST);
 }
 void efs_buf_pressure_reset(void)
 {
@@ -88,6 +116,16 @@ void efs_buf_pressure_reset(void)
     if (t_pressure_waiter) {
         t_pressure_waiter->changed = 0;
         memset(t_pressure_waiter->stripes, 0, sizeof(t_pressure_waiter->stripes));
+    }
+    pthread_mutex_unlock(&g_bp_mu);
+}
+void efs_buf_pressure_need(uint64_t bytes, uint64_t metadata)
+{
+    pthread_mutex_lock(&g_bp_mu);
+    if (t_pressure_waiter) {
+        t_pressure_waiter->bytes = bytes;
+        t_pressure_waiter->metadata = metadata;
+        t_pressure_waiter->need_set = 1;
     }
     pthread_mutex_unlock(&g_bp_mu);
 }
@@ -112,6 +150,7 @@ void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch)
 void efs_buf_pressure_unlock(pthread_mutex_t *stripe)
 {
     pthread_mutex_unlock(stripe);
+    if (!pressure_waiters()) return;
     pthread_mutex_lock(&g_bp_mu);
     int wake = 0;
     for (struct efs_buf_pressure_waiter *w = g_pressure_waiters; w; w = w->next)
@@ -125,6 +164,7 @@ void efs_buf_pressure_unlock(pthread_mutex_t *stripe)
 }
 void efs_buf_pressure_progress(void)
 {
+    if (!pressure_waiters()) return;
     pthread_mutex_lock(&g_bp_mu);
     pressure_changed_locked(1);
     pthread_mutex_unlock(&g_bp_mu);
@@ -263,11 +303,12 @@ void efs_buf_unreserve(void)
 {
     pthread_mutex_lock(&g_bp_mu);
     if (t_credit_owner) {
-        if (t_credit_owner->body || t_credit_owner->metadata) pressure_changed_locked(0);
+        int held = t_credit_owner->body || t_credit_owner->metadata;
         g_reserved -= t_credit_owner->body;
         t_credit_owner->body = 0;
         g_meta_reserved -= t_credit_owner->metadata;
         t_credit_owner->metadata = 0;
+        if (held) pressure_changed_locked(0);
     }
     pthread_mutex_unlock(&g_bp_mu);
 }
