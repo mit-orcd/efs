@@ -26,6 +26,7 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t id) { assert(id && id < NN); 
 int efs_client_node_reprobe(efs_node_id_t id) { return !down[id]; }
 void efs_client_conn_release(efs_node_id_t id, struct efs_conn *c) { (void)id; (void)c; }
 void efs_client_conn_drop(efs_node_id_t id, struct efs_conn *c) { (void)id; (void)c; }
+void efs_client_conn_await_reply(efs_node_id_t id, struct efs_conn *c) { (void)id; (void)c; }
 int efs_conn_send_msg(struct efs_conn *c, uint8_t type, const void *p, uint32_t n)
 {
     int id = (int)(c - conns);
