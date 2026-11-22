@@ -502,7 +502,7 @@ all: $(LIB) efsd efs-fuse efs-bench efs-mgmt tests
 # helpers built with extra flags). They are real prerequisites of test and
 # test-long, never built inside a recipe, so test-long works on its own and a
 # parallel make cannot start a test before its binary exists.
-TEST_SPECIAL_BINS = tests/test_read_proof_shutdown_client tests/faults/efsd tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/nodirect_fs tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
+TEST_SPECIAL_BINS = tests/test_read_proof_shutdown_client tests/faults/efsd tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/faults/symlink-replay-client tests/nodirect_fs tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
 
 # blake3-bench always relinks so a stale binary cannot linger after CPU changes.
 FORCE:
@@ -1228,7 +1228,7 @@ clean:
 	rm -f $(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(MGMT_OBJ)
 	rm -f src/sim/sim.o src/sim/sim_raft.o src/sim/sim_ctrl.o src/sim/sim_txn.o src/sim/sim_ns.o src/sim/sim_sess.o src/sim/sim_dir.o src/sim/sim_lock.o src/sim/sim_disk.o src/sim/opid.o
 	rm -f $(LIB) efsd efs-fuse efs-bench efs-mgmt blake3-bench
-	rm -f tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/test_follower_bound tests/faults/test_kv_compact_crash tests/faults/efsd tests/nodirect_fs
+	rm -f tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/test_follower_bound tests/faults/test_kv_compact_crash tests/faults/efsd tests/nodirect_fs
 	rm -rf tests/faults/server tests/faults/kv
 	rm -f $(TEST_BINS) tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server
 	rm -f tests/test_ba_delete_accounting tests/test_ba_upload_retire
@@ -1530,6 +1530,9 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_e3_catchup.py 5
 	python3 tests/test_k136_removed_parent.py
 	python3 tests/test_k138_split_admission.py
+	python3 tests/test_k154_foreign_retry.py cross unlink
+	python3 tests/test_k154_foreign_retry.py cross rmdir
+	python3 tests/test_k154_foreign_retry.py cross unlink txn
 	python3 tests/test_conn_idle_reap.py
 	python3 tests/test_report_stepdown.py
 	python3 tests/test_k148_dead_coordinator.py

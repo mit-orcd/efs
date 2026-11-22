@@ -10,13 +10,16 @@ the name with new content. The reply is then lost and the client resends the sam
 Correct: the retry finds the first copy's receipt, answers OK and leaves the new file. Bug (K154): the gate
 skips the foreign group, finds the new dentry and removes it.
 
-usage: test_k154_foreign_retry.py [cross|same] [unlink|rmdir]   (default: cross unlink)
+usage: test_k154_foreign_retry.py [cross|same] [unlink|rmdir] [txn]   (default: cross unlink)
+`txn` sends the first copy down the transaction path (EFS_FAULT_UNLINK_TXN_FILE; unlink only): its receipt is folded on the
+parent's shard at COMMIT, not by a single log entry.
 Exit 0: the re-created name survived. Exit 1: DATA LOSS (K154, fixed by the gate's probe of the parent's shard).
-Not in `make test-long`: it needs the EFS_FAULTS client build named above (like test_xattr_replay_live.py).
+In `make test-long` (cross unlink, cross rmdir, cross unlink txn); `make` builds the fault client as a test-special binary.
 """
 import errno
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import threading
@@ -24,6 +27,7 @@ import time
 import k33_daemons as k
 
 HOOK = 'EFS_FAULT_UNLINK_REPLY_LOST_FILE'
+FORCE_TXN = 'EFS_FAULT_UNLINK_TXN_FILE'
 
 
 def lane(name):
@@ -49,10 +53,15 @@ def main():
     args = sys.argv[1:]
     cross = 'same' not in args
     kind = 'rmdir' if 'rmdir' in args else 'unlink'
+    txn = 'txn' in args
+    assert not (txn and kind == 'rmdir'), 'txn mode is for unlink'
     work = Path(tempfile.mkdtemp(prefix='efs-k154-', dir=os.environ.get('TMPDIR')))
     gate = work / 'reply.fifo'
+    force = work / 'force-txn'
     env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
     env.update(EFS_TRANSPORT='tcp', EFS_FAULT_DIR_SPREAD_MIN='4')
+    if txn:
+        env[FORCE_TXN] = str(force)
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     verdict = 'FAIL'
     try:
@@ -71,6 +80,8 @@ def main():
         p, sd = d / name, other.path / 'd'
         p.mkdir() if kind == 'rmdir' else p.write_bytes(b'first')
         os.mkfifo(gate)
+        if txn:
+            force.touch()
         result = []
         def remove():
             try:
@@ -80,13 +91,15 @@ def main():
                 result.append(e.errno)
         t = threading.Thread(target=remove, daemon=True)
         t.start()
-        wait(c, 'first copy committed, reply parked', lambda: Path(str(gate) + '.held').exists())
+        m.wait_log('test-unlink-reply-parked')
+        force.unlink(missing_ok=True)
         before = rows()
         for j in range(16):
             (sd / f'seed{j}').write_bytes(b'y')
         wait(c, 'real split creates DSEQ rows in both groups', lambda: all(a > b for a, b in zip(rows(), before)))
         assert not (sd / name).exists(), 'the first copy did not commit'
         (sd / name).mkdir() if kind == 'rmdir' else (sd / name).write_bytes(b'second')
+        new_ino = (sd / name).stat().st_ino
         fd = os.open(gate, os.O_WRONLY)
         os.write(fd, b'1')
         os.close(fd)
@@ -94,8 +107,12 @@ def main():
         assert not t.is_alive(), 'remove did not finish'
         assert result == [0], f'{kind} returned {[errno.errorcode.get(x, x) for x in result]}'
         assert 'test-unlink-reply-lost' in m.text(), 'the reply was not lost: the hook did not fire'
-        survived = (sd / name).exists()
-        print(f'K154 {kind} {"cross" if cross else "same"}-group: re-created name {"SURVIVED" if survived else "REMOVED (data loss)"}',
+        try:
+            now = (sd / name).stat()
+            survived = now.st_ino == new_ino and (kind == 'rmdir' or (sd / name).read_bytes() == b'second')
+        except FileNotFoundError:
+            survived = False
+        print(f'K154 {kind}{" txn" if txn else ""} {"cross" if cross else "same"}-group: re-created name {"SURVIVED" if survived else "REMOVED (data loss)"}',
               flush=True)
         m.close()
         other.close()
@@ -106,7 +123,11 @@ def main():
         if gate.exists():
             gate.unlink()
         c.stop_all()
-        print('K154 retained raw fixture:', work, verdict, flush=True)
+        if verdict == 'PASS':
+            shutil.rmtree(work, ignore_errors=True)
+        else:
+            print('K154 kept the work directory', work, flush=True)
+        print('K154', verdict, flush=True)
 
 
 if __name__ == '__main__':

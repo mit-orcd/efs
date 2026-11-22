@@ -867,12 +867,12 @@ static int rpc_fault_xattr_reply(uint8_t type, const void *buf, uint32_t len,
 
 /* Test-only (K154): after a committed UNLINK/RMDIR reply, park on the FIFO named by the env var until the
  * test writes a byte, then lose that one reply so the ordinary RPC loop resends the same operation identity.
- * `<fifo>.held` is created when parked, so the test can order a split and a re-create before the resend. */
+ * The stderr line `test-unlink-reply-parked` tells the test when it may order a split and a re-create. */
 static int rpc_fault_unlink_reply(uint8_t type, const void *buf, uint32_t len,
                                   uint8_t rtype, const void *payload, uint32_t plen)
 {
     const char *gate = getenv("EFS_FAULT_UNLINK_REPLY_LOST_FILE");
-    char held[1024], b;
+    char b;
     int fd;
 
     if (!gate || type != EFS_MSG_INODE_UNLINK || rtype != EFS_MSG_INODE_UNLINK_REPLY ||
@@ -881,8 +881,7 @@ static int rpc_fault_unlink_reply(uint8_t type, const void *buf, uint32_t len,
         ((const struct efs_msg_inode_reply *)payload)->status != EFS_INODE_RPC_OK ||
         (fd = open(gate, O_RDWR)) < 0)
         return 0;
-    snprintf(held, sizeof(held), "%s.held", gate);
-    close(open(held, O_CREAT | O_WRONLY, 0600));
+    fprintf(stderr, "test-unlink-reply-parked\n");
     if (read(fd, &b, 1) == 1)
         unlink(gate); /* one shot: the resend passes */
     close(fd);
