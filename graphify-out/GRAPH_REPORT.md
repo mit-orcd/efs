@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `620c46c37f0cb21aaaa39c6f842ff569ec81ca70`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 22,772 nodes, 94,737 directed typed edges, 806 communities.
+Source base: `f5032a9a5196e16732c29b4b7f39b47e77837014`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 22,792 nodes, 94,833 directed typed edges, 791 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -20,11 +20,11 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 - `affects`: 8
 - `answered_by`: 24
-- `calls`: 31641
-- `case_of`: 122
-- `contains`: 32292
+- `calls`: 31683
+- `case_of`: 124
+- `contains`: 32324
 - `contract`: 49
-- `defines`: 2177
+- `defines`: 2183
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 187
@@ -34,10 +34,10 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 - `indirect_call`: 986
 - `inherits`: 26
 - `invokes`: 1
-- `mentions_symbol`: 6254
+- `mentions_symbol`: 6262
 - `method`: 1016
 - `rationale_for`: 1866
-- `references`: 2383
+- `references`: 2389
 - `references_path`: 1597
 - `regression_for`: 8
 - `tested_by`: 1634
@@ -45,7 +45,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 ## Extraction warnings
 
-- warning: 1 file(s) had syntax errors and may be partially extracted: include/efs/protocol.h (error region at line 386, 915 symbol(s) extracted)
+- warning: 1 file(s) had syntax errors and may be partially extracted: include/efs/protocol.h (error region at line 391, 924 symbol(s) extracted)
 - warning: 86 code file(s) yielded no symbols (0.27 MB) — a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+81 more)
 
 ## Limits
