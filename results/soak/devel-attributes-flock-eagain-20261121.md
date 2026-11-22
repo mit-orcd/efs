@@ -58,3 +58,23 @@ attribution only; it does not reproduce the live EAGAIN or establish its cause.
 Three natural EAGAIN events remain open (seeds 6973, 8006, 8007); their immediate
 retries passed. A controlled EAGAIN reproduction and a separate reviewed fix
 remain required before declaring the issue fixed.
+
+## Phase-observed replays (2026-11-22 00:17 UTC)
+
+PASS for three bounded replays; EAGAIN remains OPEN_UNREPRODUCED.
+`python3 scripts/soak/replay_attribute_locks.py REMOTE_RUN_ROOT` runs as `efs`
+on efs1 against the existing deployed `5a0ecccca0db5ce0e1a6ccd5b2423d554833cb15`
+workload and binaries. Use the remote root above. Stage the helper in a temporary
+owned directory and remove it afterward. It checks the write lease before each
+child, preserves the 45-second timeout, and wraps native flock/lockf solely to
+record which call fails. Do not rerun a timed-out namespace until its ownership
+and outstanding operations are inspected.
+
+Seeds 6973, 8006 and 8007 each PASS with 262144 bytes written and deleted, no lock
+failure recorded, exit zero. Transaction directories, empty replay parents,
+temporary helper and failure-record directories were removed. No service or
+running harness was changed. Compact output is local
+`/Users/mike/Documents/Codex/efs-soak-devel-24h-20261121-01/attribute-lock-phase-replays.txt`.
+The live cluster configuration is unchanged from the deployment section above;
+background workload and coverage remained running. This sequential replay does
+not reproduce the original concurrency/timing or prove absence of a lock defect.
