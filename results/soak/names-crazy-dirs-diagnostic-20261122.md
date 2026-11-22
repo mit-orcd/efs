@@ -156,3 +156,36 @@ source, socket and payload trees were removed. Compact hashes and output:
 Linux diagnostic portability is now PASS. Normal EFS build, controlled live
 phase attribution, loaded topology comparison and original latency acceptance
 remain NOTRUN. Active soak source remains `5a0ecccca0db5ce0e1a6ccd5b2423d554833cb15`.
+
+
+## Parent launch-mode wiring
+
+Repair base `cac5c5bd8` plus companion changes. `prepare_continuous.py` now
+accepts explicit `--diagnostic names-phase-only`, stages the collector and lease/
+containment helpers, and pins exact attribution-only one-round metadata. Existing
+preparation identity/hash checks remain. Only that diagnostic's coverage unit
+gets explicit KillMode=control-group, SendSIGKILL=yes, TimeoutStopSec=45s and
+RuntimeMaxSec=1500s; existing 250-MiB MemoryMax remains. Normal continuous units
+retain their unlimited lifetime. Runtime allowance covers120s scheduled startup,
+1200s original suite ceiling and stop/drain margin; no case deadline changes.
+
+Coverage verifies exact current unit/cgroup properties before spawn and uses
+DiagnosticLease as the optional runner callback. It runs the full `--suite all
+--jobs 1` command, preserves its complete declared denominator and ordinary
+verdicts, requires names_crazy_dirs in the receipt, and drains after one completed
+round. Refusal/revocation leaves HALTED_HARNESS with zero completed rounds and
+no invented PASS; partial observer summary remains attribution-only.
+
+Reproduce on macOS ARM64 Python3.15.2: `python3 tests/test_soak_names_launch.py`
+(4 PASS0.120s), `python3 tests/test_soak_prepare_continuous.py` (11 PASS),
+`python3 tests/test_soak_start_continuous.py` (13 PASS),
+`python3 tests/test_soak_continuous_coverage.py` (9 PASS), and
+`python3 tests/test_soak_deep_phase_only.py` (12 PASS). These tests use temporary
+native files/sockets, simulated systemd membership and fabricated test verdicts;
+they verify wiring/denominator handling, not an actual EFS suite result.
+No services were started or stopped; temporary fixtures removed.
+
+Real Linux contained launch, post-exit empty-cgroup verification and live EFS
+attribution remain NOTRUN. Do not deploy on the current normal 24h identity.
+A future diagnostic requires fresh manifest identity/source boundary and verified
+owned closure before payload pruning. Active normal source remains5a0ecccca.

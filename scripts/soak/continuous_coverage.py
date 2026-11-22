@@ -129,6 +129,12 @@ def step(root, manifest, now, runner=run_suite):
     if put_attribution:
         from put_attribution import validate_manifest
         validate_manifest(manifest)
+    names_phase = isinstance(diagnostic, dict) and diagnostic.get('mode') == 'names-phase-only'
+    if names_phase:
+        from names_phase_only import metadata
+        if (not manifest.get('identity', '').startswith('mac-continuous-diagnostic-')
+                or diagnostic != metadata()):
+            raise ValueError('invalid names diagnostic scope')
     phase_only = isinstance(diagnostic, dict) and diagnostic.get('mode') == 'deep-phase-only'
     if phase_only:
         from deep_phase_only import metadata
@@ -150,7 +156,7 @@ def step(root, manifest, now, runner=run_suite):
         save(state_path, state)
     if state['state'].startswith('HALTED'):
         return state
-    if (phase_only or put_attribution) and state['rounds'] >= 1:
+    if (phase_only or put_attribution or names_phase) and state['rounds'] >= 1:
         state['state'] = 'DRAINED'
         save(state_path, state)
         return state
@@ -198,6 +204,23 @@ def step(root, manifest, now, runner=run_suite):
                         collector.boundary('after-round')
                 finally:
                     receipt['put_attribution'] = collector.result()
+            elif names_phase:
+                from names_phase_only import Collector
+                from diagnostic_lease import DiagnosticLease
+                from diagnostic_containment import verify_current
+                authorization = DiagnosticLease(root, manifest)
+                if not authorization():
+                    raise CoverageStop('names diagnostic authorization refused')
+                receipt['containment'] = verify_current(manifest)
+                collector = Collector()
+                try:
+                    with collector:
+                        rc = runner(cmd, timeout=1200, env=collector.env,
+                                    allow_continue=authorization)
+                finally:
+                    if hasattr(collector, 'summary'):
+                        receipt['names_phase'] = collector.result()
+                receipt['names_phase']['suite_exit'] = rc
             elif phase_only:
                 from deep_phase_only import Collector
                 collector = Collector()
@@ -217,6 +240,10 @@ def step(root, manifest, now, runner=run_suite):
                 if phase_only:
                     receipt['deep_phase']['case_verdicts'] = {name: rows[name] for name in
                         ('dir_deep_nesting', 'dir_deep_nesting_beyond_64') if name in rows}
+                if names_phase:
+                    if 'names_crazy_dirs' not in rows:
+                        raise ValueError('filename case missing from suite denominator')
+                    receipt['names_phase']['case_verdict'] = rows['names_crazy_dirs']
                 counts = collections.Counter(v[0] for v in rows.values())
                 if rc not in (0, 1) or (rc == 0 and counts['FAIL']):
                     raise ValueError('exit/verdict mismatch')

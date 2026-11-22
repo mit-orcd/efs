@@ -18,6 +18,10 @@ living documents stay here, including the dated
 
 ## Current
 
+[Phase-trace test repair](../../results/phase-trace-oracle-20261122/summary.txt): native regression PASS, including independent validation after mtime integration; no product or live soak fix claimed.
+
+[Mtime timeout attribution](../../results/soak/mtime-timeout-20261122.md): native phase controls PASS at unchanged15s gate; current EFS cause OPEN, live attribution NOTRUN. No product fix or deployment.
+
 [Concurrent-create timeout](../../results/soak/concurrent-create-timeout-20261122.md): native bounded observer PASS; six recorded15s timeouts remain OPEN, live phase attribution NOTRUN. No product fix or deployment.
 
 [K153 local notification candidate](k/K153.md): deterministic/native regression PASS; independent review, Linux build and live acceptance pending. No active run changed.

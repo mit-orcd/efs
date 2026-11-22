@@ -24,7 +24,8 @@ from close_continuous import HOSTS, NAMES, validate
 
 REPO = Path(__file__).resolve().parents[2]
 HARNESSES = ('service.py', 'workload.py', 'retry_tracker.py', 'lease_writer.py',
-             'store_usage.py', 'continuous_coverage.py', 'fixture_archive.py', 'deep_phase_only.py')
+             'store_usage.py', 'continuous_coverage.py', 'fixture_archive.py', 'deep_phase_only.py',
+             'names_phase_only.py', 'diagnostic_lease.py', 'diagnostic_containment.py')
 LOCAL_FILES = ('monitor.py', 'store_usage.py', 'snapshot_ring.py')
 
 
@@ -41,6 +42,9 @@ def committed(source, name):
 def diagnostic_metadata(mode='many-close'):
     if mode == 'put-attribution':
         from put_attribution import metadata
+        return metadata()
+    if mode == 'names-phase-only':
+        from names_phase_only import metadata
         return metadata()
     if mode == 'deep-phase-only':
         from deep_phase_only import metadata
@@ -104,7 +108,7 @@ def manifest(build, identity, directory, diagnostic=None, *, harness_source=None
                          store_limit=6*1024**3, lease_seconds=90),
              quota='2G', memory_max=dict(node='512M', client='250M', workload='250M', coverage='250M'))
     if diagnostic is not None:
-        if diagnostic not in ('many-close', 'deep-phase-only', 'put-attribution'):
+        if diagnostic not in ('many-close', 'deep-phase-only', 'put-attribution', 'names-phase-only'):
             raise ValueError('unknown diagnostic mode')
         m['diagnostic'] = diagnostic_metadata(diagnostic)
         if diagnostic == 'put-attribution':
@@ -190,7 +194,7 @@ if __name__ == '__main__':
     parser.add_argument('local')
     parser.add_argument('identity')
     parser.add_argument('directory')
-    parser.add_argument('--diagnostic', choices=('many-close', 'deep-phase-only', 'put-attribution'))
+    parser.add_argument('--diagnostic', choices=('many-close', 'deep-phase-only', 'put-attribution', 'names-phase-only'))
     parser.add_argument('--harness-source', help='exact diagnostic-only harness commit; defaults to product source')
     args = parser.parse_args()
     print(json.dumps(prepare(args.local, args.identity, args.directory, diagnostic=args.diagnostic, harness_source=args.harness_source)))
