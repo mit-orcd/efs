@@ -89,7 +89,7 @@ static void wire_cases(void){
 }
 '''
 position=code.index('int main(void)')
-wire=(host_support+function(host,'static uint8_t rc_to_inode_status(')+function(host,'static int apply_xattr_cmd(')+propose+function(host,'void server_raft_host_xattr(')+transport_support+dispatch+client_support+function(client,'static uint32_t opid_suffix(')+function(client,'static int rpc_status_to_efs(')+function(client,'int efs_client_rpc_xattr(')+wire_cases)
+wire=(host_support+function(host,'static uint8_t rc_to_inode_status(')+'static void set_inode_rc(struct efs_msg_inode_reply *o,int rc,int hint){(void)hint;o->status=rc_to_inode_status(rc);}\n'+function(host,'static int apply_xattr_cmd(')+propose+function(host,'void server_raft_host_xattr(')+transport_support+dispatch+client_support+function(client,'static uint32_t opid_suffix(')+function(client,'static int rpc_status_to_efs(')+function(client,'int efs_client_rpc_xattr(')+wire_cases)
 code=code[:position]+wire+code[position:]
 code=code.replace(' efs_kv_mem_free(kv);puts(', ' efs_kv_mem_free(kv);wire_cases();puts(')
 def run(d):
