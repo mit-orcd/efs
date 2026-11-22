@@ -180,28 +180,46 @@ static void split_retry_windows(void)
  puts("K138 retry admitted on the post-split shard finds the first attempt's receipt and never removes a re-created name PASS");
 }
 
-/* K154 (found while fixing K138): a LOCAL remove commits its receipt on the parent's shard P; a split moves the name to a shard
- * H in ANOTHER group; the retry is admitted on H, and no probe reads P's group (host_remove_replay and the apply probe skip a
- * foreign group, and host_unlink_txn makes no op-id check of its own). The probe misses, so the lookup would find a re-created
- * name and remove it. This asserts the MISS the data loss starts from; the fix flips it. */
-static void foreign_group_receipt_miss(void)
+/* K154: a LOCAL remove commits its receipt on the parent's shard P; a split moves the name to a shard H in ANOTHER group; the
+ * retry is admitted on H. The gate (host_remove_replay) now also reads P under the ReadIndex it ran on P's group; the apply
+ * probe stays group-local (a group-B apply cannot read group A). What keeps the gate the only guard safe:
+ *  - receipt there: the gate's read of P hits;
+ *  - a first copy that applies after the split: the K136 own-group check (efs_meta_apply_name_in_group, used by the unlink
+ *    apply, and the guard inside rmdir_group) refuses it BUSY without touching the re-created name;
+ *  - a session fenced on P: the gate's read of P is FENCED, not a miss. */
+static void foreign_group_receipt(void)
 {
- struct efs_kv *kv=efs_kv_mem_create();assert(kv);assert(!efs_meta_apply_init(kv,1));
- uint32_t old=efs_kv_inode_shard(1);char name[32];uint32_t current=old;
- for(unsigned i=0;efs_raft_shard_group(current)==efs_raft_shard_group(old);i++) {
-  assert(i<1000);snprintf(name,sizeof(name),"k154-%u",i);current=efs_kv_dentry_shard(1,name,EFS_META_LAYOUT_HASHED);
+ for(int isdir=0;isdir<2;isdir++) {
+  struct efs_kv *kv=efs_kv_mem_create();assert(kv);assert(!efs_meta_apply_init(kv,1));
+  uint32_t old=efs_kv_inode_shard(1);char name[32];uint32_t current=old;
+  for(unsigned i=0;efs_raft_shard_group(current)==efs_raft_shard_group(old);i++) {
+   assert(i<1000);snprintf(name,sizeof(name),"k154-%u",i);current=efs_kv_dentry_shard(1,name,EFS_META_LAYOUT_HASHED);
+  }
+  uint8_t group=efs_raft_shard_group(old);
+  struct efs_meta_attrs at={.now=1};efs_ino_t ino=0,ino2=0;struct efs_opid_reply reply;
+  assert(!(isdir?efs_meta_apply_mkdir(kv,&at,1,S_IFDIR|0700,name,&ino):efs_meta_apply_create_file(kv,&at,1,S_IFREG|0600,name,&ino)));
+  struct efs_opid_req q={.id={.session_epoch=1,.seq=1}};q.id.client_uuid[15]=130;
+  assert(!efs_session_create(kv,q.id.client_uuid,1));
+  assert(!efs_session_register(kv,q.id.client_uuid,1,old));assert(!efs_session_establish(kv,old,q.id.client_uuid,1));
+  assert((isdir?efs_meta_apply_rmdir_group_admitted(kv,1,name,2,&q,group,old):efs_meta_apply_unlink_admitted(kv,1,name,2,&q,old))==EFS_OK);
+  assert(!efs_meta_dir_begin_split(kv,1));
+  assert(!(isdir?efs_meta_apply_mkdir(kv,&at,1,S_IFDIR|0700,name,&ino2):efs_meta_apply_create_file(kv,&at,1,S_IFREG|0600,name,&ino2)));
+  assert(!efs_session_register(kv,q.id.client_uuid,1,current));assert(!efs_session_establish(kv,current,q.id.client_uuid,1));
+  assert(efs_meta_apply_opid_probe(kv,old,&q.id,&reply)==1);                     /* the gate reads P: the receipt is there */
+  assert(efs_meta_apply_remove_probe(kv,1,current,current,&q.id,&reply)==0);     /* the group-local apply probe cannot */
+  /* the first copy, ordered after the split in group A's log: refused, the new name stays */
+  q.id.seq=2;
+  assert(!efs_meta_apply_name_in_group(kv,1,name,group));
+  if(isdir) assert(efs_meta_apply_rmdir_group_admitted(kv,1,name,3,&q,group,old)==EFS_ERR_BUSY);
+  struct efs_meta_dentry dent;assert(!efs_meta_apply_lookup(kv,1,name,&dent) && dent.ino==ino2);
+  /* the session fenced and finished on P: the gate's read of P is FENCED, never a first attempt */
+  q.id.seq=1;
+  assert(!efs_session_begin_fence(kv,q.id.client_uuid));assert(!efs_session_fence_local(kv,old,q.id.client_uuid,2));
+  assert(efs_meta_apply_opid_probe(kv,old,&q.id,&reply)==EFS_ERR_FENCED);
+  assert(!efs_session_ack_fence(kv,q.id.client_uuid,old));assert(!efs_session_finish_fence(kv,q.id.client_uuid));
+  assert(efs_meta_apply_opid_probe(kv,old,&q.id,&reply)==EFS_ERR_FENCED);
+  efs_kv_mem_free(kv);
  }
- struct efs_meta_attrs at={.now=1};efs_ino_t ino=0;
- assert(!efs_meta_apply_create_file(kv,&at,1,S_IFREG|0600,name,&ino));
- struct efs_opid_req q={.id={.session_epoch=1,.seq=1}};q.id.client_uuid[15]=130;
- assert(!efs_session_create(kv,q.id.client_uuid,1));
- assert(!efs_session_register(kv,q.id.client_uuid,1,old));assert(!efs_session_establish(kv,old,q.id.client_uuid,1));
- assert(efs_meta_apply_unlink_admitted(kv,1,name,2,&q,old)==EFS_OK);
- struct efs_opid_reply reply;
- assert(efs_meta_apply_remove_probe(kv,1,old,old,&q.id,&reply)==1);        /* the receipt is there... */
- assert(!efs_session_register(kv,q.id.client_uuid,1,current));assert(!efs_session_establish(kv,current,q.id.client_uuid,1));
- assert(efs_meta_apply_remove_probe(kv,1,current,current,&q.id,&reply)==0); /* ...and the retry on H cannot see it (K154) */
- efs_kv_mem_free(kv);
- puts("K154 foreign-group retry misses the first attempt's receipt (documented, not fixed) PASS");
+ puts("K154 retry in the other group: the gate reads the parent's receipt, a late first copy is refused, a fenced session is FENCED PASS");
 }
-int main(void){split_retry_windows();foreign_group_receipt_miss();namespace_effects();shared_guards();cold_shared_guards();puts("namespace session: fenced replay/effects refused; concurrent shared guards block revocation through commit/abort and delayed prepare; cold WAL guards/floors PASS");}
+int main(void){split_retry_windows();foreign_group_receipt();namespace_effects();shared_guards();cold_shared_guards();puts("namespace session: fenced replay/effects refused; concurrent shared guards block revocation through commit/abort and delayed prepare; cold WAL guards/floors PASS");}

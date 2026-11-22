@@ -18721,17 +18721,18 @@ static int host_opid_replay(struct efs_raft_host *h, uint32_t shard,
     return hit;
 }
 
-/* K138: a remove's retry may meet a window its first attempt recorded on the parent's shard (the
- * directory was LOCAL, then split). Probe the dentry shard `shard` the gate admitted this attempt
- * on, then the parent's inode shard when it lies in the same group (a foreign group's window is
- * never read here). The session is unregistered on a shard it was not admitted on: a miss. */
+/* K138/K154: a remove's retry may meet a window its first attempt recorded on the parent's shard (the
+ * directory was LOCAL, then split). Probe the dentry shard `shard` the gate admitted this attempt on, then the
+ * parent's inode shard, in whatever group it lies: both gates have run ReadIndex on the parent's group (and on the
+ * dentry's) before this, so the read is covered and costs no round. The session is unregistered on a shard it was
+ * not admitted on: a miss. FENCED and other errors are returned. */
 static int host_remove_replay(struct efs_raft_host *h, uint32_t shard, efs_ino_t parent,
                               const struct efs_opid_req *q, struct efs_opid_reply *rep)
 {
     uint32_t old = efs_kv_inode_shard(parent);
     int hit = host_opid_replay(h, shard, q, rep);
 
-    if (hit || old == shard || efs_raft_shard_group(old) != efs_raft_shard_group(shard))
+    if (hit || old == shard)
         return hit;
     hit = host_opid_replay(h, old, q, rep);
     return hit == EFS_ERR_UNREGISTERED ? 0 : hit;

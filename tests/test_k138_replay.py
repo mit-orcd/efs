@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K138: exercise the production same-group remove replay selector."""
+"""K138/K154: exercise the production remove replay selector (parent shard probed in either group)."""
 from pathlib import Path
 import os, shlex, subprocess, tempfile
 import csrc
@@ -29,8 +29,11 @@ int main(void){
  first=1;nc=0;assert(host_remove_replay(&h,now,1,&q,&r)==1 && nc==1);
  first=EFS_ERR_IO;nc=0;assert(host_remove_replay(&h,now,1,&q,&r)==EFS_ERR_IO && nc==1);
  first=0;nc=0;assert(host_remove_replay(&h,old,1,&q,&r)==0 && nc==1);
- nc=0;assert(host_remove_replay(&h,old^1u,1,&q,&r)==0 && nc==1);
- puts("K138 remove replay: current receipt, registered parent receipt, absent/fenced parent, and no foreign-group read PASS");
+ /* K154: the parent's shard in the OTHER group is probed too (both gates have read-indexed both groups) */
+ first=0;second=1;nc=0;assert(host_remove_replay(&h,old^1u,1,&q,&r)==1 && nc==2 && calls[1]==old);
+ second=EFS_ERR_UNREGISTERED;nc=0;assert(host_remove_replay(&h,old^1u,1,&q,&r)==0 && nc==2);
+ second=EFS_ERR_FENCED;nc=0;assert(host_remove_replay(&h,old^1u,1,&q,&r)==EFS_ERR_FENCED && nc==2);
+ puts("K138/K154 remove replay: current receipt, parent receipt in either group, absent/fenced parent PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-k138-replay-') as d:
