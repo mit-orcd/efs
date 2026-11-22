@@ -2,13 +2,15 @@
 """K138 gate cost: unlink latency in a HASHED directory, devel versus the fix.
 
 Run from the root of an already built tree (`make all efsd tests/faults/efsd`):
-    python3 scripts/evidence/k138/remove_cost.py [files]
+    python3 scripts/evidence/k138/remove_cost.py [files] [even|odd]
 Three private TCP members, one FUSE mount. A directory is spread (EFS_FAULT_DIR_SPREAD_MIN=4) to
 HASHED (16 mixed-lane seed files; the script waits until both groups gain DSEQ rows), `files` one-byte files are created with a
 nonzero even name lane (a dentry shard other than the parent's, in the parent's group: the gate pays
 the second window probe), then each is unlinked and timed with perf_counter. Prints one line with the
 files whose inode is in the parent's group (the single-entry path) and the others, p50/p90 in
 microseconds. Alternate the two trees pair by pair and compare the same-group p50.
+`odd` (K154) names have an odd lane: the dentry shard is in the OTHER group, where the gate also probes
+the parent's shard; `even` (default) keeps the dentry in the parent's group.
 """
 import os, sys, tempfile, time
 from pathlib import Path
@@ -16,6 +18,7 @@ sys.path.insert(0, str(Path.cwd() / 'tests'))
 import k33_daemons as k
 
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 300
+ODD = len(sys.argv) > 2 and sys.argv[2] == 'odd'
 def lane(name):
     h = 2166136261
     for b in name.encode():
@@ -47,7 +50,7 @@ try:
     while not all(a > b for a, b in zip(rows(c), before)):
         c.check_alive()
         assert time.monotonic() - t0 < 30, 'directory did not split'
-    names = [n for n in (f'f{j}' for j in range(20 * N)) if lane(n) and not lane(n) % 2][:N]
+    names = [n for n in (f'f{j}' for j in range(20 * N)) if lane(n) and lane(n) % 2 == int(ODD)][:N]
     for n in names:
         (d / n).write_bytes(b'x')
     pg = d.stat().st_ino % 2
@@ -59,7 +62,7 @@ try:
         os.unlink(p)
         (same if g else other).append((time.perf_counter() - t) * 1e6)
     same.sort(); other.sort()
-    print(f'same-group n={len(same)} p50={q(same,.5):.0f} p90={q(same,.9):.0f}  '
+    print(f'{"odd" if ODD else "even"}-lane same-group n={len(same)} p50={q(same,.5):.0f} p90={q(same,.9):.0f}  '
           f'other-group n={len(other)} p50={q(other,.5):.0f} p90={q(other,.9):.0f}')
     m.close()
 finally:

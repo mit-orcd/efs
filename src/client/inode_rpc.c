@@ -865,6 +865,30 @@ static int rpc_fault_xattr_reply(uint8_t type, const void *buf, uint32_t len,
     return dropped;
 }
 
+/* Test-only (K154): after a committed UNLINK/RMDIR reply, park on the FIFO named by the env var until the
+ * test writes a byte, then lose that one reply so the ordinary RPC loop resends the same operation identity.
+ * The stderr line `test-unlink-reply-parked` tells the test when it may order a split and a re-create. */
+static int rpc_fault_unlink_reply(uint8_t type, const void *buf, uint32_t len,
+                                  uint8_t rtype, const void *payload, uint32_t plen)
+{
+    const char *gate = getenv("EFS_FAULT_UNLINK_REPLY_LOST_FILE");
+    char b;
+    int fd;
+
+    if (!gate || type != EFS_MSG_INODE_UNLINK || rtype != EFS_MSG_INODE_UNLINK_REPLY ||
+        len != sizeof(struct efs_msg_inode_unlink) + EFS_OPID_WIRE_LEN ||
+        plen != sizeof(struct efs_msg_inode_reply) || !buf ||
+        ((const struct efs_msg_inode_reply *)payload)->status != EFS_INODE_RPC_OK ||
+        (fd = open(gate, O_RDWR)) < 0)
+        return 0;
+    fprintf(stderr, "test-unlink-reply-parked\n");
+    if (read(fd, &b, 1) == 1)
+        unlink(gate); /* one shot: the resend passes */
+    close(fd);
+    fprintf(stderr, "test-unlink-reply-lost\n");
+    return EFS_ERR_NET;
+}
+
 /* Test-only: consume a committed CREATE reply, then hide a replay as BUSY.
  * Retained FUSE CREATE uses separate framing and may switch submit/probe or
  * advance its ACK. Its creation arguments, identity and durable result must
@@ -1132,6 +1156,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
 #if EFS_FAULTS
         if (!rc) rc=rpc_fault_xattr_reply(type,req,req_len,rtype,payload,plen);
         if (!rc) rc=rpc_fault_create_reply(type,req,req_len,rtype,payload,plen);
+        if (!rc) rc=rpc_fault_unlink_reply(type,req,req_len,rtype,payload,plen);
 #endif
         unsigned long long t3 = prof ? rpc_prof_now_us() : 0;
         if (rc != 0) {
