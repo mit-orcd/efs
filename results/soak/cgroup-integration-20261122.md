@@ -433,3 +433,36 @@ Capacity-stop receipt SHA256: `full-b54446d55/result.json`
 Checked retirement: unit inactive/MainPID0, no matching EFS/runner processes
 in all-user process metadata and no owned mounts. The active Mac soak and
 other agents' clusters were not touched.
+
+
+The coordinator and user selected separately bounded batches. The committed
+controller is [catalogue_batches.py](../../scripts/evidence/cgroup-budget/catalogue_batches.py);
+its controls are [test_catalogue_batches.py](../../scripts/evidence/cgroup-budget/test_catalogue_batches.py).
+It pins the existing b54446d55 Linux enumeration, all817 original zero-based
+command IDs and their text hashes. It executes the unchanged canonical Python
+scheduler from make_test_summary.sh in independent views/TMPDIRs, retaining
+full output and return codes per ID. Batch planning follows recipe order,
+limits a batch to96 commands/400 planning seconds and isolates each E3
+catch-up case. Fast commands cost1 only for partitioning; scheduler budgets,
+per-command timeouts and8 slots stay unchanged. Each batch keeps the1200s,
+2GiB memory, two-CPU and6GiB scratch guards and1320s controller lifetime.
+
+Dependency audit: test-bins already built shared prerequisites on the exact
+candidate; five shell compile/run wrappers retain their temporary binaries
+inside their own continued command. No command text is split. The original
+runner itself isolates pooled commands in separate TMPDIRs and explicitly
+supports serial recipe order as well as its reordered pool. The batch views
+share the pinned build prerequisites, not runtime cluster fixtures. Exact
+tracked-file Git blob hashes are checked before/after batches; successful
+scratch can be pruned only after the unit is inactive, no owned mount remains
+and same-user process/fd/cwd inspection finds no reference. Failed or uncertain
+scratch stays. This does not prove the absence of hidden cross-command/order
+dependencies: the interrupted one-run evidence remains, and batched coverage
+will not count as uninterrupted gate-time or coexistence qualification.
+
+The controller's aggregate requires every ID exactly once and complete batch
+receipts; missing, duplicate, failed or limited commands cannot disappear into
+a success count. SKIP/NOTRUN markers remain explicit. Five local controls PASS,
+including the real canonical scheduler with duplicate command text, a failure,
+a SKIP, missing/duplicate aggregate receipts and source mutation refusal.
+Live batched qualification is NOTRUN until its retained plan is admitted.

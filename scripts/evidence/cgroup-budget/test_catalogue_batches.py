@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Regression controls for exact catalogue partitioning and observation."""
+import contextlib
+import importlib.util
+import json
+import io
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+HERE=Path(__file__).resolve().parent
+spec=importlib.util.spec_from_file_location('batching', HERE/'catalogue_batches.py')
+m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+ROOT=HERE.parents[2]
+
+class Batches(unittest.TestCase):
+    def test_continuations_and_incomplete_refusal(self):
+        self.assertEqual(m.commands('one \\\ntwo\n\nthree\n'), ['one \\\ntwo','three'])
+        with self.assertRaises(ValueError): m.commands('one \\')
+
+    def test_exact_once_deterministic_and_large_fixtures_alone(self):
+        cmds=['echo '+str(i) for i in range(817)]
+        for i,n in zip((741,742,743),(3,4,5)):cmds[i]='python3 tests/test_e3_catchup.py '+str(n)
+        budgets={c:40 for c in cmds[700:]}
+        plan=m.partition(cmds,budgets)
+        self.assertEqual(plan,m.partition(cmds,budgets))
+        self.assertEqual([i for b in plan for i in b],list(range(817)))
+        for i in (741,742,743):self.assertIn([i],plan)
+        for b in plan:self.assertLessEqual(len(b),96)
+
+    def test_real_canonical_scheduler_failure_and_markers(self):
+        block=m.scheduler(ROOT)
+        cmds=['echo pass','echo pass','echo SKIP: unavailable','echo failed; exit 7']
+        ids=[11,12,13,14]
+        with tempfile.TemporaryDirectory(prefix='efs-batch-control-') as td:
+            root=Path(td); out=root/'out';out.mkdir();(root/'cmds.txt').write_text('\n'.join(cmds)+'\n')
+            previous=Path.cwd(); oldenv=os.environ.copy()
+            try:
+                os.chdir(root);os.environ.update(EFS_TEST_JOBS='2',TMPDIR=str(root/'scratch'))
+                rc=m.observed_scheduler(block,cmds,ids,out)
+            finally:os.chdir(previous);os.environ.clear();os.environ.update(oldenv)
+            self.assertEqual(rc,1)
+            rows=[json.loads((out/('command-%04d.json'%i)).read_text()) for i in ids]
+            self.assertEqual([r['id'] for r in rows],ids)
+            self.assertEqual([r['exit'] for r in rows],[0,0,0,7])
+            self.assertEqual(rows[2]['markers'],['SKIP: unavailable'])
+            self.assertIn('TOTAL 4 FAIL 1 NOTRUN 1 STATUS FAIL',(root/'summary.txt').read_text())
+            self.assertEqual((out/'command-0014.log').read_text(),'failed\n')
+
+    def test_source_mutation_refused(self):
+        import hashlib
+        with tempfile.TemporaryDirectory(prefix='efs-batch-source-') as td:
+            root=Path(td);(root/'x').write_bytes(b'x')
+            manifest={'files':[{'path':'x','mode':'100644','blob':hashlib.sha1(b'blob 1\0x').hexdigest()}]}
+            m.verify_source(root,manifest);(root/'x').write_bytes(b'y')
+            with self.assertRaisesRegex(ValueError,'tracked source changed'):m.verify_source(root,manifest)
+
+    def test_aggregate_missing_or_duplicate_never_complete(self):
+        with tempfile.TemporaryDirectory(prefix='efs-batch-aggregate-') as td:
+            root=Path(td)
+            plan={'source':'abc','source_commit':'abc','catalogue_sha256':'x','scope':'batched',
+                  'commands':[{},{}],'batches':[[0],[1]]}
+            m.save(root/'plan.json',plan)
+            with contextlib.redirect_stdout(io.StringIO()):m.summarize(root)
+            self.assertEqual(json.loads((root/'aggregate.json').read_text())['omitted_ids'],[0,1])
+            for i in range(2):
+                out=root/('batch-%03d'%i);out.mkdir()
+                m.save(out/'result.json',{'batch':i,'ids':[i],'source':'abc','verdict':'BATCH_COMPLETE',
+                                       'records':[{'id':0,'status':'PASS'}]})
+            with contextlib.redirect_stdout(io.StringIO()):m.summarize(root)
+            result=json.loads((root/'aggregate.json').read_text())
+            self.assertEqual(result['verdict'],'FAIL_OR_INCOMPLETE')
+            self.assertEqual(result['duplicate_ids'],[0]);self.assertEqual(result['omitted_ids'],[1])
+
+if __name__=='__main__':unittest.main()
