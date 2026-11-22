@@ -15,6 +15,8 @@ import k33_daemons as k  # noqa: E402
 ROUNDS = int(os.environ.get('K126_ROUNDS', '1000'))
 SAME = len(sys.argv) > 1 and sys.argv[1] == 'same'
 TAGLEN = 4096
+# reader modes run as parallel threads on mount B: K131_MODES=rdonly,wronly,trunc,creat (default rdonly)
+MODES = os.environ.get('K131_MODES', 'rdonly').split(',')
 
 
 def body(i):
@@ -40,17 +42,21 @@ def main():
         da.mkdir()
         f = da / 'f'
         f.write_bytes(body(0))
+        (da / 'g').write_bytes(body(0))
         db = b.path / 'd'
         stop = threading.Event()
-        cnt = dict(opens=0, enoent=0, other_open={}, read_errors={}, bad_content=0, short=0)
         first_enoent = []
         valid = {body(0)}
         lock = threading.Lock()
+        flags = dict(rdonly=os.O_RDONLY, wronly=os.O_WRONLY, trunc=os.O_WRONLY | os.O_TRUNC,
+                     creat=os.O_WRONLY | os.O_CREAT)
+        cnts = {m: dict(opens=0, enoent=0, other_open={}, read_errors={}, bad_content=0) for m in MODES}
 
-        def reader():
+        def reader(mode):
+            cnt = cnts[mode]
             while not stop.is_set():
                 try:
-                    fd = os.open(db / 'f', os.O_RDONLY)
+                    fd = os.open(db / ('g' if mode == 'trunc' else 'f'), flags[mode], 0o644)
                 except OSError as e:
                     with lock:
                         if e.errno == errno.ENOENT:
@@ -61,18 +67,19 @@ def main():
                             cnt['other_open'][e.errno] = cnt['other_open'].get(e.errno, 0) + 1
                     continue
                 try:
-                    data = os.read(fd, TAGLEN + 16)
+                    data = os.read(fd, TAGLEN + 16) if mode == 'rdonly' else None
                     with lock:
                         cnt['opens'] += 1
-                        if data not in valid:
+                        if data is not None and data not in valid:
                             cnt['bad_content'] += 1
                 except OSError as e:
                     with lock:
                         cnt['read_errors'][e.errno] = cnt['read_errors'].get(e.errno, 0) + 1
                 finally:
                     os.close(fd)
-        th = threading.Thread(target=reader)
-        th.start()
+        ths = [threading.Thread(target=reader, args=(m,)) for m in MODES]
+        for th in ths:
+            th.start()
         t0 = time.monotonic()
         for i in range(1, ROUNDS + 1):
             tmp = da / 'tmp'
@@ -80,13 +87,23 @@ def main():
                 valid.add(body(i))
             tmp.write_bytes(body(i))
             os.rename(tmp, f)
+            if 'trunc' in MODES:  # g: only the O_TRUNC reader opens it
+                tmp.write_bytes(body(i))
+                os.rename(tmp, da / 'g')
         dt = time.monotonic() - t0
         time.sleep(0.5)
         stop.set()
-        th.join()
+        for th in ths:
+            th.join()
+        cnt = dict(opens=sum(m['opens'] for m in cnts.values()), enoent=sum(m['enoent'] for m in cnts.values()),
+                   other_open={}, read_errors={}, bad_content=sum(m['bad_content'] for m in cnts.values()))
+        for m in cnts.values():
+            for key in ('other_open', 'read_errors'):
+                for e, n in m[key].items():
+                    cnt[key][e] = cnt[key].get(e, 0) + n
         r = dict(tree=Path(__file__).resolve().parents[3].name, same_mount=SAME, rounds=ROUNDS, seconds=round(dt, 1),
                  reads_ok=cnt['opens'], enoent=cnt['enoent'], other_open_errors=cnt['other_open'],
-                 read_errors=cnt['read_errors'], bad_content=cnt['bad_content'], first_enoent_utc=[time.strftime('%H:%M:%S', time.gmtime(x)) + '.%03d' % int((x % 1) * 1000) for x in first_enoent],
+                 read_errors=cnt['read_errors'], modes=cnts, bad_content=cnt['bad_content'], first_enoent_utc=[time.strftime('%H:%M:%S', time.gmtime(x)) + '.%03d' % int((x % 1) * 1000) for x in first_enoent],
                  enoent_per_100_renames=round(100.0 * cnt['enoent'] / ROUNDS, 2))
         print('RENAME-OPEN ' + json.dumps(r), flush=True)
         if os.environ.get('K126_KEEP'):

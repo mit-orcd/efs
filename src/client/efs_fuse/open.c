@@ -1201,7 +1201,10 @@ int fuse_odirect_unaligned(const struct fuse_file_info *fi,
 /* OPEN names an inode, not a path. NOT_FOUND here means the inode the kernel
  * resolved was removed after its LOOKUP (a peer renamed over the name): ESTALE
  * makes the VFS walk the caller's own path again (do_filp_open, LOOKUP_REVAL),
- * which returns the new file, or ENOENT if the name is truly gone (K131). */
+ * which returns the new file, or ENOENT if the name is truly gone (K131).
+ * Sound only because entry_timeout and attr_timeout are 0 (lookup.c:18-19): the
+ * kernel keeps no dentry across opens, so the re-walk is a fresh LOOKUP and
+ * cannot hit the same stale nodeid again. */
 static int open_gone_errno(int rc)
 {
     return rc == EFS_ERR_NOT_FOUND ? -ESTALE : fuse_stat_errno(rc);
@@ -1276,7 +1279,7 @@ static int efs_fuse_open_ino_run(fuse_ino_t ino, struct fuse_file_info *fi)
             return -EISDIR;
         int trc = efs_fuse_truncate_ino(row.ino, 0, fi);
         if (trc != 0)
-            return trc;
+            return trc == -ENOENT ? -ESTALE : trc; /* inode removed under the truncate: re-walk */
     }
     if (fi && !efs_mode_is_dir(row.mode)) {
         int frc = efs_file_open(fi, row.ino);

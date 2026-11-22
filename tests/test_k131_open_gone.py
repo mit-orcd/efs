@@ -15,6 +15,7 @@ def function(name):
 run = s[s.index('static int efs_fuse_open_ino_run('):]
 run = run[:run.index('\n}\n')]
 assert 'open_gone_errno(lrc)' in run and 'open_gone_errno(hrc)' in run, 'both OPEN NOT_FOUND sites'
+assert 'return trc == -ENOENT ? -ESTALE : trc;' in run, 'O_TRUNC step: removed inode re-walks'
 assert 'fuse_stat_errno(lrc)' not in run and 'fuse_stat_errno(hrc)' not in run
 lk = s[s.index('int efs_fuse_lookup_at('):]
 lk = lk[:lk.index('\n}\n')]
