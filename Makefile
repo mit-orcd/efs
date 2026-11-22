@@ -696,6 +696,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_prepare_wait_progress.py
 	python3 tests/test_revoke_redirect.py
 	python3 tests/test_append_cohort.py
+	python3 tests/test_cohort_oversize.py
 	python3 tests/test_atomic_append_host.py
 	python3 tests/test_host_cover_route.py
 	python3 tests/test_namespace_leader_route.py

@@ -19921,6 +19921,18 @@ static int host_txn_commit(struct efs_raft_host *h, const struct efs_txid *t,
     return host_txn_commit_ex(h, t, parts, coord, hint, NULL, 0);
 }
 
+/* The ordinary commands must keep sharing the cohort's fsync: a PREPARE whose
+ * values are not symlink targets (784 bytes was the value bound before
+ * EFS_TXN_VALUE_MAX admitted them) and the MKDIR admission CREATE. If either
+ * grows past a slot it silently takes the oversize path (one fsync each). */
+#define HOST_COHORT_ORDINARY_VALUE_MAX 784u
+_Static_assert(18u + EFS_TXN_PARTS_BYTES + 2u + EFS_KV_KEY_MAX + 13u +
+               2u * HOST_COHORT_ORDINARY_VALUE_MAX <= HOST_CMD_COHORT_CMD_MAX,
+               "ordinary PREPARE no longer fits a cohort slot");
+_Static_assert(HOST_CREATE_NAME_OFF + EFS_MAX_NAME + EFS_OPID_UUID_LEN + 4u +
+               9u + HOST_OPID_TRAILER <= HOST_CMD_COHORT_CMD_MAX,
+               "MKDIR admission CREATE no longer fits a cohort slot");
+
 static int host_prep(struct efs_raft_host *h, uint32_t shard, int kind,
                      const struct efs_txid *t, const struct efs_txn_parts *p,
                      const uint8_t *key, uint32_t klen, uint64_t expected,
