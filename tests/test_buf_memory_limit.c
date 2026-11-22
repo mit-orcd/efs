@@ -1,11 +1,13 @@
 #include <assert.h>
+#include "test_tmpdir.h"
 #include <sys/stat.h>
 #include <unistd.h>
 #include "../src/client/buf_memory_limit.h"
 static void put(const char *path,const char *s){FILE *f=fopen(path,"w");assert(f);assert(fputs(s,f)>=0);assert(!fclose(f));}
 int main(void)
 {
- char temp[]="/tmp/efs-buf-limit-XXXXXX";assert(mkdtemp(temp));
+ char temp[EFS_TEST_PATH];
+ efs_test_path(temp,sizeof(temp),"efs-buf-limit-XXXXXX");assert(efs_test_mkdtemp(temp));
  char membership[PATH_MAX],root[PATH_MAX],parent[PATH_MAX],leaf[PATH_MAX],file[PATH_MAX];
  snprintf(membership,sizeof(membership),"%s/membership",temp);snprintf(root,sizeof(root),"%s/root",temp);assert(!mkdir(root,0700));
  snprintf(parent,sizeof(parent),"%s/root/p",temp);assert(!mkdir(parent,0700));snprintf(leaf,sizeof(leaf),"%s/root/p/c",temp);assert(!mkdir(leaf,0700));
