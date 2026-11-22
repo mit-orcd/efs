@@ -42,6 +42,7 @@ static pthread_mutex_t opid_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct { uint8_t opid_uuid[EFS_OPID_UUID_LEN]; uint32_t opid_epoch;
     int session_started, session_fenced; uint8_t append_session_shards[512]; } g_client;
 const char *efs_strerror(int rc) { (void)rc; return "test"; }
+void efs_buf_pressure_progress(void) {}
 static int efs_client_publication_id(uint64_t sequence, struct efs_opid *out) {
     memset(out, 0, sizeof(*out)); out->client_uuid[0] = 9; out->session_epoch = 1;
     out->seq = sequence; return EFS_OK;
