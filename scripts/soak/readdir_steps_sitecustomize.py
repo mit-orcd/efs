@@ -17,6 +17,11 @@ _address = os.environ.get('EFS_POSIX_PHASE_SOCKET')
 _local = threading.local()
 
 
+# co_qualname exists from Python 3.11; before it only co_name narrows the match.
+WRITER = 'concurrent_write_and_readdir.<locals>.writer'
+READER = 'concurrent_write_and_readdir.<locals>.reader'
+
+
 def _operation(frame, arg):
     if os.path.basename(frame.f_code.co_filename) != 'posix_suite.py':
         return None
@@ -25,11 +30,11 @@ def _operation(frame, arg):
     op = getattr(arg, '__name__', '')
     if (name == 'wr' and parent is not None and
             parent.f_code.co_name == 'writer' and
-            parent.f_code.co_qualname == 'concurrent_write_and_readdir.<locals>.writer' and
+            getattr(parent.f_code, 'co_qualname', WRITER) == WRITER and
             op in ('open', 'write', '__exit__')):
         return 'writer.' + op
     if (name == 'reader' and
-            frame.f_code.co_qualname == 'concurrent_write_and_readdir.<locals>.reader' and
+            getattr(frame.f_code, 'co_qualname', READER) == READER and
             op == 'listdir'):
         return 'reader.listdir'
     return None
