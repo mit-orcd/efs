@@ -97,6 +97,11 @@ static int efs_client_rpc_append_probe(uint32_t export,efs_ino_t ino,uint64_t le
  if(probes<=(unsigned)probe_foreign){last_foreign=1;return EFS_ERR_FOREIGN_OPEN;}
  return probe_rc;
 }
+/* K155: the holder query is asked once at the first FOREIGN_OPEN; here it fails, so the line says holder=unknown. */
+struct efs_msg_append_holders_reply {uint32_t n,shard;uint8_t more;struct {uint8_t uuid[16];uint32_t epoch;} h[1];};
+static int efs_client_rpc_append_holders(uint32_t export,efs_ino_t ino,struct efs_msg_append_holders_reply *out) {
+ (void)export;(void)ino;(void)out;return EFS_ERR_IO;
+}
 static int efs_dcache_trace_on(void) {return 0;}
 static int efs_write_extent_valid(uint64_t off,uint64_t len,uint32_t cs) {(void)off;(void)len;(void)cs;return extent_failure;}
 static void efs_client_stage_pin(efs_ino_t ino) {(void)ino;}
