@@ -475,3 +475,22 @@ failed control remains in the local transfer transcript and staged tooling.
 The control now checks the requested final line and the digest of the entire
 retained output; it neither filters startup output nor changes command exit
 handling. No catalogue batch ran before this control was corrected.
+
+
+Batch0 executes IDs0–95:96PASS,0FAIL,0NOTRUN in19s. Its original receipt
+refuses closure because two same-user processes could not be inspected, so
+scratch was retained and no next batch started. Both recorded PIDs had exited
+by the follow-up. A same-observation diagnostic showed protected sd-pam and
+sshd-session helpers outside the test unit produce this refusal too. The
+checker now records only these exact command/comm plus kernel-cgroup
+combinations as external connection helpers; unknown processes, matching
+fixture paths and test-unit processes still block cleanup. An audit found no
+catalogued test moving tasks into another cgroup (the matching tests contain
+negative mocked assertions, not launches). Nothing signals those helpers.
+
+Closure is rechecked separately and appended with the hash of the original
+receipt. It can complete ownership verification only if every original
+command already succeeded and no resource guard failed; it never replaces
+an execution failure or reruns a command. Original refused receipts and their
+scratch remain. Seven controls cover the helper classification and ensure a
+closure follow-up cannot override a test failure or guard failure.

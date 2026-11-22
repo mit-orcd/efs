@@ -50,6 +50,17 @@ class Batches(unittest.TestCase):
             self.assertEqual(captured.decode().splitlines()[-1],'failed')
             self.assertEqual(rows[3]['output_sha256'],m.digest(captured))
 
+    def test_connection_helper_does_not_ignore_test_or_unknown_process(self):
+        uid=42; init='0::/user.slice/user-42.slice/user@42.service/init.scope'
+        session='0::/user.slice/user-42.slice/session-123.scope'
+        owned='0::/user.slice/user-42.slice/user@42.service/app.slice/efs-four-timeouts-batch.service'
+        self.assertTrue(m.connection_helper('(sd-pam)','(sd-pam) ',init,uid))
+        self.assertTrue(m.connection_helper('sshd-session','sshd-session: user@notty ',session,uid))
+        self.assertFalse(m.connection_helper('(sd-pam)','(sd-pam) ',owned,uid))
+        self.assertFalse(m.connection_helper('sshd-session','sshd-session: user@notty ',owned,uid))
+        self.assertFalse(m.connection_helper('efsd','efsd ',session,uid))
+        self.assertFalse(m.connection_helper('(sd-pam)','(sd-pam) ',init,43))
+
     def test_source_mutation_refused(self):
         import hashlib
         with tempfile.TemporaryDirectory(prefix='efs-batch-source-') as td:
@@ -57,6 +68,21 @@ class Batches(unittest.TestCase):
             manifest={'files':[{'path':'x','mode':'100644','blob':hashlib.sha1(b'blob 1\0x').hexdigest()}]}
             m.verify_source(root,manifest);(root/'x').write_bytes(b'y')
             with self.assertRaisesRegex(ValueError,'tracked source changed'):m.verify_source(root,manifest)
+
+    def test_closure_followup_cannot_override_test_or_guard_failure(self):
+        with tempfile.TemporaryDirectory(prefix='efs-batch-followup-') as td:
+            root=Path(td);dest=root/'batch-000';dest.mkdir()
+            m.save(root/'plan.json',{'source':'abc','source_commit':'abc','catalogue_sha256':'x',
+                   'scope':'batched','commands':[{}],'batches':[[0]]})
+            for exitcode,guards,expected in [(0,[],'BATCHED_COMPLETE'),(7,[],'FAIL_OR_INCOMPLETE'),(0,['guard'],'FAIL_OR_INCOMPLETE')]:
+                row={'batch':0,'ids':[0],'source':'abc','verdict':'FAIL_OR_INCOMPLETE','exit':exitcode,
+                     'guard_failures':guards,'summary':'TOTAL 1 FAIL 0 NOTRUN 0 STATUS PASS (1s)',
+                     'records':[{'id':0,'status':'PASS' if not exitcode else 'FAIL'}]}
+                m.save(dest/'result.json',row)
+                m.save(dest/'closure-followup.json',{'closed':True,'original_sha256':m.digest((dest/'result.json').read_bytes())})
+                with contextlib.redirect_stdout(io.StringIO()):m.summarize(root)
+                self.assertEqual(json.loads((root/'aggregate.json').read_text())['verdict'],expected)
+                self.assertEqual(json.loads((dest/'result.json').read_text()),row)
 
     def test_aggregate_missing_or_duplicate_never_complete(self):
         with tempfile.TemporaryDirectory(prefix='efs-batch-aggregate-') as td:

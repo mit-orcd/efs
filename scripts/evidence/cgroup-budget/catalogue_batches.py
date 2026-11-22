@@ -148,11 +148,23 @@ def run_worker(out, index):
     assert commands(Path('cmds.txt').read_text()) == selected
     return observed_scheduler(block, selected, ids, out / ('batch-%03d' % index))
 
-def owned_processes(paths):
+def connection_helper(comm, text, cgroup, uid):
+    """Recognize protected login helpers outside any owned test unit."""
+    prefix = '/user.slice/user-%d.slice/' % uid
+    if comm == '(sd-pam)' and text.strip() == '(sd-pam)':
+        return cgroup.strip() == '0::' + prefix + 'user@%d.service/init.scope' % uid
+    if comm == 'sshd-session' and text.startswith('sshd-session: ') and '@notty' in text:
+        return bool(re.fullmatch('0::' + re.escape(prefix) + r'session-[0-9]+\.scope', cgroup.strip()))
+    return False
+
+
+def owned_processes(paths, external=None):
     """Refuse pruning on a path-referencing process or unreadable same-user process."""
     matches = []
+    if external is None: external = []
     for entry in Path('/proc').iterdir():
         if not entry.name.isdigit() or int(entry.name) == os.getpid(): continue
+        text = ''
         try:
             if entry.stat().st_uid != os.getuid(): continue
             text = (entry / 'cmdline').read_bytes().decode(errors='replace').replace('\0', ' ')
@@ -166,7 +178,17 @@ def owned_processes(paths):
             if any(str(p) in text or any(str(p) in x for x in links) for p in paths):
                 matches.append({'pid': int(entry.name), 'command': text})
         except (FileNotFoundError, ProcessLookupError): continue
-        except PermissionError: matches.append({'pid': int(entry.name), 'error': 'unreadable same-user process'})
+        except PermissionError:
+            try:
+                comm = (entry/'comm').read_text().strip()
+                group = (entry/'cgroup').read_text()
+                helper = connection_helper(comm, text, group, os.getuid())
+            except (FileNotFoundError, ProcessLookupError): continue
+            except OSError: helper = False
+            if helper and not any(str(p) in text for p in paths):
+                external.append({'pid':int(entry.name),'comm':comm,'command':text,'cgroup':group,
+                                 'scope':'protected connection helper outside test unit; not inspected or changed'})
+            else: matches.append({'pid': int(entry.name), 'command':text,'error': 'unreadable same-user process'})
     return matches
 
 def batch(out, index):
@@ -218,12 +240,13 @@ def batch(out, index):
         assert log.is_file() and not log.is_symlink()
         shutil.copy2(log, dest/log.name)
     mounts = [line for line in Path('/proc/self/mountinfo').read_text().splitlines() if str(scratch) in line]
-    procs = owned_processes([scratch])
+    external = []
+    procs = owned_processes([scratch], external)
     unit_state = subprocess.run(['systemctl','--user','show',unit,'-p','ActiveState','-p','MainPID'],capture_output=True,text=True,check=True).stdout
     summary = (dest/'summary.txt').read_text() if (dest/'summary.txt').exists() else ''
     records = [json.loads(p.read_text()) for p in dest.glob('command-*.json')]
     covered = sorted(r['id'] for r in records)
-    closed = not mounts and not procs and 'MainPID=0\n' in unit_state and 'ActiveState=active\n' not in unit_state
+    closed = not mounts and not procs and 'MainPID=0\n' in unit_state and 'ActiveState=inactive\n' in unit_state
     # A command with SKIP/NOTRUN is retained as limited evidence, never plain PASS.
     for record in records:
         record['status'] = 'FAIL' if record['exit'] else ('NOTRUN' if any('NOTRUN' in m for m in record['markers']) else 'SKIP' if record['markers'] else 'PASS')
@@ -232,7 +255,8 @@ def batch(out, index):
     verdict = 'BATCH_COMPLETE' if complete and result.returncode == 0 and not faults and closed else 'FAIL_OR_INCOMPLETE'
     receipt = {'batch':index,'ids':ids,'source':plan['source'],'command':cmd,'seconds':time.time()-started,
                'exit':result.returncode,'summary':summary,'records':records,'guard_failures':faults,
-               'mounts':mounts,'processes':procs,'unit':unit_state,'closed':closed,'verdict':verdict}
+               'mounts':mounts,'processes':procs,'external_connection_helpers':external,'unit':unit_state,
+               'tooling_sha256':digest(Path(__file__).read_bytes()),'closed':closed,'verdict':verdict}
     save(dest/'result.json',receipt)
     # Only successful, closed, entirely owned batch scratch; failed data stays.
     if verdict == 'BATCH_COMPLETE':
@@ -240,6 +264,28 @@ def batch(out, index):
         shutil.rmtree(scratch)
         (dest/'PRUNED.txt').write_text('Removed only closed successful batch view/scratch: '+str(scratch)+'\nLogs, command receipts, identity and summary retained.\n')
     print(json.dumps({'batch': index, 'verdict': verdict, 'closed': closed, 'summary': summary.splitlines()[:1]}), flush=True)
+
+def recheck_closure(out, index):
+    """Append closure evidence; never overwrite the original refused receipt."""
+    check_owner()
+    plan = json.loads((out/'plan.json').read_text())
+    dest = out/('batch-%03d'%index)
+    assert not (dest/'closure-followup.json').exists()
+    original = json.loads((dest/'result.json').read_text())
+    assert original['batch'] == index and original['ids'] == plan['batches'][index]
+    scratch = ROOT/('batch-' + plan['source'] + '-%03d'%index)
+    unit = 'efs-four-timeouts-20261122-batch-%s-%03d'%(plan['source'],index)
+    mounts = [line for line in Path('/proc/self/mountinfo').read_text().splitlines() if str(scratch) in line]
+    external=[]; procs=owned_processes([scratch],external)
+    state=subprocess.run(['systemctl','--user','show',unit,'-p','ActiveState','-p','MainPID'],capture_output=True,text=True,check=True).stdout
+    closed=not mounts and not procs and 'MainPID=0\n' in state and 'ActiveState=inactive\n' in state
+    verify_source(Path(plan['source_path']),json.loads((out/'source-tree.json').read_text()))
+    receipt={'original_sha256':digest((dest/'result.json').read_bytes()),'closed':closed,
+             'mounts':mounts,'processes':procs,'unit':state,'external_connection_helpers':external,
+             'tooling_sha256':digest(Path(__file__).read_bytes()),'scratch':'retained with original refusal evidence'}
+    save(dest/'closure-followup.json',receipt)
+    print(json.dumps(receipt),flush=True)
+
 
 def summarize(out):
     plan = json.loads((out/'plan.json').read_text())
@@ -250,6 +296,17 @@ def summarize(out):
         if not p.exists(): missing.append(i); continue
         row = json.loads(p.read_text())
         assert row['batch'] == i and row['ids'] == ids and row['source'] == plan['source']
+        followup = p.parent/'closure-followup.json'
+        if followup.exists():
+            closure=json.loads(followup.read_text())
+            assert closure['original_sha256'] == digest(p.read_bytes())
+            # Original execution must already be complete and successful.
+            successful=(row['exit']==0 and not row['guard_failures'] and
+                        sorted(r['id'] for r in row['records'])==sorted(ids) and
+                        bool(re.match(r'^TOTAL [1-9][0-9]* FAIL 0 NOTRUN [0-9]+ STATUS (PASS|COMPLETE) ',row['summary'])))
+            row['closure_followup']=closure
+            if successful and closure['closed']:
+                row['original_verdict']=row['verdict'];row['verdict']='BATCH_COMPLETE'
         results.append(row)
     records = [r for result in results for r in result['records']]
     counts = collections.Counter(r['id'] for r in records)
@@ -274,4 +331,5 @@ if __name__ == '__main__':
     elif mode == 'batch': batch(Path(sys.argv[2]), int(sys.argv[3]))
     elif mode == 'worker': sys.exit(run_worker(Path(sys.argv[2]), int(sys.argv[3])))
     elif mode == 'summarize': summarize(Path(sys.argv[2]))
+    elif mode == 'recheck': recheck_closure(Path(sys.argv[2]), int(sys.argv[3]))
     else: raise SystemExit('unknown mode')
