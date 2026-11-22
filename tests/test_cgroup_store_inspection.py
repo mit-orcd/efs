@@ -84,4 +84,30 @@ class Inspection(unittest.TestCase):
             with patch.object(module.os, 'stat', side_effect=guarded_stat):
                 self.assertEqual(module.allocated_bytes(root, [str(base/'mnt')]), expected)
 
+    def test_removed_entry_is_recorded_but_other_files_count(self):
+        import os, tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory(prefix='efs-inspection-') as root:
+            base=Path(root); (base/'stable').write_bytes(b'x'*8192); (base/'gone').write_bytes(b'y'*8192)
+            real_stat=os.stat
+            def disappearing(name,*a,**kw):
+                if name=='gone':
+                    (base/'gone').unlink()
+                    raise FileNotFoundError(2,'gone',name)
+                return real_stat(name,*a,**kw)
+            removals={'count':0,'examples':[]}
+            with patch.object(module.os,'stat',side_effect=disappearing):
+                count=module.allocated_bytes(root,[],removals)
+            self.assertEqual(count,sum(p.lstat().st_blocks*512 for p in [base,base/'stable']))
+            self.assertEqual(removals,{'count':1,'examples':[str(base/'gone')]})
+
+    def test_inaccessible_entry_and_missing_root_refuse(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory(prefix='efs-inspection-') as root:
+            (Path(root)/'denied').touch()
+            with patch.object(module.os,'stat',side_effect=PermissionError(13,'denied')):
+                with self.assertRaises(PermissionError): module.allocated_bytes(root,[])
+        with self.assertRaises(FileNotFoundError): module.allocated_bytes(root,[])
+
 if __name__ == '__main__': unittest.main()

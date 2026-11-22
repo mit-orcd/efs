@@ -294,3 +294,32 @@ executes these short operations inside the already bounded controller cgroup,
 checks its actual250MiB limit and retains the original45s subprocess timeout;
 it does not infer failure from a successfully finished transient unit. A new
 v2 output is required. Neither result establishes the original soak cause.
+
+The cb1760465 run passed the previously failing private-FUSE link, then was
+interrupted by inspection after146.833s. Three whole-walk retries each met a
+different entry removed by concurrent reclaim; the retained receipt names
+these ENOENT paths. This is INCOMPLETE, not a product-test failure or a quota
+breach. No mount remained. All partial output stays in `full-cb1760465/` and
+its source/TMPDIR; it will not be rerun in place.
+
+The FD walker now records a readdir entry that is absent at its stat/open as
+removed and continues visiting the remaining entries. It does not turn an
+I/O, permission, missing-root or malformed-mount error into a count. The
+receipt retains a removal count and up to32 exact path examples. This fixes
+continuous-deletion starvation of whole-tree rescans; twelve deterministic
+controls PASS, including forced deletion while all remaining blocks are
+counted and refusal of inaccessible entries or missing roots. Mount changes
+still require rescanning, within the unchanged4s/three-attempt bounds; the
+6GiB threshold stays. Like du on a running workload, this is a live allocation
+sample, not an atomic filesystem quota. Per-daemon quotas and filesystem
+free-space floors remain separate guards. Fresh full qualification is owed.
+
+The corrected initial-fsync diagnostic v2 on exact5a0ecccca completes both
+reported seed/slot profiles in0.065s each, with56/56 background transactions,
+no guard failure, client exit0 and no mounts. Its parent cgroup is verified
+at250MiB and each operation keeps the original45s timeout. Verdict:
+NOT REPRODUCED in this fresh loopback fixture; the long-running soak's errors
+remain OPEN. The complete records are `baseline-initial-fsync-repro-v2/` in
+the remote evidence root; reproduction uses the committed `initial-fsync.py`
+with that label and the retained original-source binaries. No active-soak
+service or store was inspected or changed.

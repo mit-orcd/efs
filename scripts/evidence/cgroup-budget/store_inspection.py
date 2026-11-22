@@ -1,4 +1,5 @@
 """Bounded allocated-block inspection, never traversing child mounts."""
+import json
 import os
 import stat
 import sys
@@ -23,13 +24,18 @@ def mounted_children(path, text):
     return sorted(set(result))
 
 
-def allocated_bytes(root, excluded):
+def allocated_bytes(root, excluded, removals=None):
     """Count local allocated blocks without issuing getattr on child mounts.
 
     Open directories relative to their parent FD without following symlinks.
     Hard links count once, matching du's physical allocated-block accounting.
-    A changing/unreadable tree refuses; the caller owns the bounded rescan.
+    Readdir entries removed before stat/open are recorded as absent. Other
+    errors refuse; this is a live allocation sample, not an atomic snapshot.
     """
+    if removals is None: removals = {"count": 0, "examples": []}
+    def removed(path):
+        removals["count"] += 1
+        if len(removals["examples"]) < 32: removals["examples"].append(path)
     seen = set()
     excluded = set(excluded)
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -43,10 +49,14 @@ def allocated_bytes(root, excluded):
             for entry in entries:
                 name = path + '/' + entry.name
                 if name in excluded: continue  # before any stat/open of mount root
-                row = os.stat(entry.name, dir_fd=fd, follow_symlinks=False)
+                try: row = os.stat(entry.name, dir_fd=fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    removed(name); continue
                 if row.st_dev != device: continue
                 if stat.S_ISDIR(row.st_mode):
-                    child = os.open(entry.name, flags, dir_fd=fd)
+                    try: child = os.open(entry.name, flags, dir_fd=fd)
+                    except FileNotFoundError:
+                        removed(name); continue
                     try: total += visit(child, name, device)
                     finally: os.close(child)
                 else:
@@ -99,7 +109,10 @@ def inspect_store(path, run=subprocess.run, clock=time.monotonic,
 if __name__ == '__main__':
     assert len(sys.argv) >= 3 and sys.argv[1] == '--walk'
     try:
-        print(str(allocated_bytes(sys.argv[2], sys.argv[3:])) + '\t' + sys.argv[2])
+        removals = {'count': 0, 'examples': []}
+        count = allocated_bytes(sys.argv[2], sys.argv[3:], removals)
+        print(str(count) + '\t' + sys.argv[2])
+        if removals['count']: print(json.dumps({'removed_before_stat_or_open': removals}), file=sys.stderr)
     except FileNotFoundError as e:
         # dirfd operations report a relative filename. Preserve a safe owned
         # path only for the caller's whole-walk retry; never accept its subtotal.
