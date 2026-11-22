@@ -26,6 +26,8 @@ static void test_free(void*p){if(p)freed++;free(p);}
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n){(void)n;return &connection;}
 static struct efs_conn *rpc_owner_conn_shard(uint32_t s,efs_node_id_t*n){(void)s;*n=1;return &connection;}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn*c){(void)n;(void)c;}
+void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn*c){(void)n;(void)c;} /* K106: the reply-wait hook */
+static void rpc_retry_peer(uint32_t sh,efs_node_id_t n,efs_node_id_t*t,efs_node_id_t*k,int f){(void)sh;(void)f;*t=0;*k=n;}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn*c){(void)n;(void)c;}
 static int rpc_status_to_efs(uint8_t s){return s==EFS_INODE_RPC_OK?EFS_OK:EFS_ERR_BUSY;}
 int efs_conn_send_msg(struct efs_conn*c,uint8_t t,const void*p,uint32_t n){(void)c;(void)p;assert(t==EFS_MSG_INODE_WRITER_VIEW&&n==sizeof(struct efs_msg_inode_writer_view));return 0;}
