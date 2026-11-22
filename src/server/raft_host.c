@@ -17765,6 +17765,37 @@ static void lock_wait_signal_locked(struct efs_raft_host *h, efs_ino_t ino)
             pthread_cond_broadcast(&w->cv);
 }
 
+/* K120 (test only): EFS_FAULT_LOCK_WAITERS_FILE names a file that always holds the queue as it is:
+ * "n=<queued nodes>" then one "ino= owner= seq= refs= joins=" line per node. Written to a temporary
+ * name and renamed, so a reader sees a whole state, never a log line. Caller holds wait_mu. */
+#if EFS_FAULTS
+static void lock_wait_publish_locked(struct efs_raft_host *h)
+{
+    const char *path = getenv("EFS_FAULT_LOCK_WAITERS_FILE");
+    char tmp[600];
+    struct host_lock_wait *w;
+    unsigned n = 0;
+    FILE *f;
+
+    if (!path || snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp))
+        return;
+    for (w = h->wait_head; w; w = w->next)
+        n++;
+    f = fopen(tmp, "w");
+    if (!f)
+        return;
+    fprintf(f, "n=%u\n", n);
+    for (w = h->wait_head; w; w = w->next)
+        fprintf(f, "ino=%llu owner=%llu seq=%llu refs=%u joins=%llu\n", (unsigned long long)w->ino,
+                (unsigned long long)w->owner, (unsigned long long)w->seq, w->refs,
+                (unsigned long long)w->joins);
+    if (fclose(f) == 0)
+        (void)rename(tmp, path); /* sync: test-only fault or debug hook */
+}
+#else
+#define lock_wait_publish_locked(h) ((void)(h))
+#endif
+
 static void lock_wait_unlink_locked(struct efs_raft_host *h,
                                     struct host_lock_wait *w)
 {
@@ -17781,6 +17812,7 @@ static void lock_wait_unlink_locked(struct efs_raft_host *h,
             if (!t->next)
                 h->wait_tail = t;
     }
+    lock_wait_publish_locked(h);
 }
 
 /* Queue behind the current holders until the request is grantable, then
@@ -17836,6 +17868,7 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
              * stops or loses the group; otherwise the owner's completion
              * ends this wait. */
             uint64_t my=++w->joins;
+            lock_wait_publish_locked(h);
             pthread_cond_broadcast(&w->cv);
             while (!w->done && w->joins==my) {
                 struct timespec ts;
@@ -17878,6 +17911,7 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
     w->seq=req->request.id.seq;w->refs=1;w->hint=-1;
     if(h->wait_tail)h->wait_tail->next=w;else h->wait_head=w;
     h->wait_tail=w;
+    lock_wait_publish_locked(h);
     pthread_mutex_unlock(&h->wait_mu);
 
     for (;;) {

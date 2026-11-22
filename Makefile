@@ -1489,6 +1489,10 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k114_false_cut.py utimens
 	python3 tests/test_k114_false_cut.py xattr
 	python3 tests/test_k114_false_cut.py flock
+	python3 tests/test_k120_flock_resend.py parked
+	python3 tests/test_k120_flock_resend.py granted
+	python3 tests/test_k120_flock_resend.py leader
+	python3 tests/test_k146_flock_release_retry.py
 	python3 tests/test_k122_late_report.py
 	python3 tests/test_k122_late_report.py two
 	python3 tests/test_k122_late_report.py delta

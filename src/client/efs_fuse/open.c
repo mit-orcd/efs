@@ -325,6 +325,22 @@ int efs_open_flock_release_locked(efs_ino_t ino,uint64_t owner)
     return open_wait_barrier(r,owner,0,0,UINT64_MAX,0);
 }
 
+/* K146: a flock release that failed at close is still pending on this row while its lock is held on the server.
+ * Another description's acquire here must not be decided before that release is proven: send those releases
+ * again now. Their failure is this call's answer (no proof, no acquire). Stripe held. */
+static int open_flock_release_drain(struct efs_open_ref *r,uint64_t owner)
+{
+    unsigned left=r->wait_count+1; /* each pass removes a ledger; never spin */
+    for(struct efs_open_wait *w=r->waits;w;) {
+        if((w->request.op&EFS_FLOCK_FCNTL) || !w->release_after || w->request.owner==owner) {w=w->next;continue;}
+        if(!left--)return EFS_ERR_BUSY;
+        int rc=open_wait_barrier(r,w->request.owner,0,0,UINT64_MAX,0);
+        if(rc!=EFS_OK)return rc;
+        w=r->waits; /* the ledger is gone: start again */
+    }
+    return EFS_OK;
+}
+
 /* Returns with the stripe released. Caller has already recorded this
  * description's FLOCK owner while holding this same stripe. */
 static int open_lock_call_locked(efs_export_id_t export_id,efs_ino_t ino,uint32_t op,
@@ -342,7 +358,8 @@ static int open_lock_call_locked(efs_export_id_t export_id,efs_ino_t ino,uint32_
         int rc=efs_open_flock_release_locked(ino,owner);
         pthread_mutex_unlock(edge);return rc;
     }
-    int rc=open_wait_barrier(r,owner,op,start,end,0);
+    int rc=(op&EFS_FLOCK_FCNTL)?EFS_OK:open_flock_release_drain(r,owner);
+    if(rc==EFS_OK)rc=open_wait_barrier(r,owner,op,start,end,0);
     if(rc!=EFS_OK){pthread_mutex_unlock(edge);return rc;}
     if((op&EFS_FLOCK_FCNTL) && !(op&EFS_FLOCK_WAIT)) {
         rc=efs_client_rpc_flock_range(export_id,ino,op,owner,start,end,out);
