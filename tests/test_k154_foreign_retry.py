@@ -93,6 +93,7 @@ def main():
         t.start()
         m.wait_log('test-unlink-reply-parked')
         force.unlink(missing_ok=True)
+        assert not txn or 'unlink forced to the transaction path' in ''.join(c.log(i) for i in (1, 2, 3)), 'the first copy did not take the transaction path'
         before = rows()
         for j in range(16):
             (sd / f'seed{j}').write_bytes(b'y')

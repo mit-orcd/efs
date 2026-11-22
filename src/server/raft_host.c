@@ -23227,6 +23227,8 @@ static void host_unlink_impl(efs_ino_t parent, const char *name, int is_dir,
                 const char *fg = getenv("EFS_FAULT_UNLINK_TXN_FILE");
 
                 force_txn = fg && access(fg, F_OK) == 0;
+                if (force_txn)
+                    fprintf(stderr, "host-fault: unlink forced to the transaction path\n");
             }
 #endif
             if (row.nlink > 1 || ig != dg || pg != dg || force_txn) {
