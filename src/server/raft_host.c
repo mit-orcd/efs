@@ -4839,6 +4839,15 @@ static struct host_group *group_slot(struct efs_raft_host *h, uint8_t group)
     return NULL;
 }
 
+/* The slot's replica for a thread that does not hold h->mu. attach_replica
+ * stores `r` under h->mu and then publishes it with a RELEASE store of
+ * `hosted`; a bare read of `r` races that store (TSan, K160) and could see the
+ * pointer before the replica it names is built. Acquire `hosted` first. */
+static struct efs_raft *host_slot_raft(const struct host_group *s)
+{
+    return s && __atomic_load_n(&s->hosted, __ATOMIC_ACQUIRE) ? s->r : NULL;
+}
+
 static int host_group_incompatible(struct efs_raft_host *h, uint8_t group)
 {
     struct host_group *g = group_slot(h, group);
@@ -4885,10 +4894,11 @@ static int host_hosts(struct efs_raft_host *h, uint8_t group)
      * inode RPCs until COLD puts this id in app_old. A retired replica
      * (K33) never serves: it may never learn the COLD that removed it.
      * A halted replica similarly routes service through a healthy voter. */
-    if (!s || !s->r || __atomic_load_n(&s->retired, __ATOMIC_ACQUIRE) ||
+    struct efs_raft *r = host_slot_raft(s);
+    if (!r || __atomic_load_n(&s->retired, __ATOMIC_ACQUIRE) ||
         host_group_incompatible(h, group))
         return 0;
-    return hosts_group(h->raft_id, efs_raft_voters(s->r));
+    return hosts_group(h->raft_id, efs_raft_voters(r));
 }
 
 /* K33 (M6): this node's replica of the group is retired (removed from its
@@ -4947,8 +4957,8 @@ static int host_fwd_leader_pick(struct efs_raft_host *h, uint8_t group,
     if (rid < 0 || rid >= __atomic_load_n(&h->n,__ATOMIC_ACQUIRE) || rid == h->raft_id || rid == skip)
         return -1;
     {
-        struct host_group *s = group_slot(h, group);
-        uint32_t voters = (s && s->r && !host_group_retired(h, group)) ? efs_raft_voters(s->r)
+        struct efs_raft *r = host_slot_raft(group_slot(h, group));
+        uint32_t voters = (r && !host_group_retired(h, group)) ? efs_raft_voters(r)
                           : group_voters(group, __atomic_load_n(&h->n,__ATOMIC_ACQUIRE));
         if (!hosts_group(rid, voters))
             return -1;
@@ -4978,8 +4988,8 @@ static int host_pick_peer(struct efs_raft_host *h, const uint8_t *groups, int ng
         if (rid == h->raft_id || rid == skip)
             continue;
         for (i = 0; i < ng; i++) {
-            struct host_group *s = group_slot(h, groups[i]);
-            uint32_t voters = (s && s->r && !host_group_retired(h, groups[i])) ? efs_raft_voters(s->r)
+            struct efs_raft *r = host_slot_raft(group_slot(h, groups[i]));
+            uint32_t voters = (r && !host_group_retired(h, groups[i])) ? efs_raft_voters(r)
                               : group_voters(groups[i], __atomic_load_n(&h->n,__ATOMIC_ACQUIRE));
             if (!hosts_group(rid, voters)) {
                 ok = 0;
