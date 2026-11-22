@@ -2,7 +2,9 @@
 
 Status: scoped Linux memory/live regression PASS; exact batched catalogue
 FAIL/INCOMPLETE:817/817 entries observed exactly once,806 PASS,9 NOTRUN,2 FAIL.
-Both failures are missing-TSan-runtime link failures, not passing gates. Five
+Both original failures were missing-TSan-runtime link failures; targeted reruns
+on fcstor004 now PASS after administrator runtime installation. The original
+aggregate remains unchanged. Five
 LSan attachment refusals, the sanitizer fixture probe and three external/hardware
 limits remain. Four timing-budget overruns are recorded below. All28 batches
 have verified closure; original failures and incomplete scratch remain on fcstor013.
@@ -591,3 +593,74 @@ above reproduce the partition and checks. Host prerequisites must be supplied
 for the outstanding gates; no full-suite or release acceptance is claimed.
 Integration remains held pending that disposition. The repair merge also has
 real code/test conflicts and requires separate combined-tree validation.
+
+## Sanitizer follow-up and remaining-gate handoff
+
+**Targeted TSan PASS; overall qualification still INCOMPLETE.** After the user
+reported runtime installation, read-only inventory found `libtsan-11.5.0-17.el9_9`
+on fcstor003–013, node9900, node9901 and fstor007. fcstor014 refused SSH host-key
+verification; no bypass was attempted. The fcstor hosts retain `ptrace_scope=2`.
+Node9900,node9901,fstor007 have0 but active EFS/test workloads. They were not
+used for tests. Automated approval rejected a small node9901 probe because of
+possible impact on the existing workload; it never ran. No security settings,
+foreign processes, mounts, cluster stores or active soak were changed.
+
+A clean threaded runtime probe on fcstor004 passed TSan; the ASan/LSan probe
+compiled but exited1 with a LeakSanitizer fatal startup error. This probe is a
+prerequisite check, not an EFS gate. Raw probe logs remain in
+`/tmp/efs-sanitizer-preflight-20261122-b544/` on fcstor004. No identical failed
+LSan gates were rerun merely to seek a pass.
+
+The two original FAIL commands were rerun once on the unchanged
+`b54446d5555702aa8880ca999c0ac0582b4206bc` export on fcstor004, after the
+runtime prerequisite changed. No EFS/test workload was observed at admission.
+The user unit retained2GiB/2CPU,1200s outer lifetime; commands retained900s
+scheduler deadline and their own internal bounds. Export plus scratch was
+19,619,584 bytes, below6GiB. These tests start no daemon, mount or network
+listener. Exact commands, in the pinned export, with an owned `TMPDIR` and
+`PYTHONDONTWRITEBYTECODE=1`:
+
+```sh
+python3 tests/test_session_latch_tsan.py
+python3 tests/test_apply_ring.py
+```
+
+Session latch PASS in0.817s:200 native rounds with146267748 checks and60 TSan
+rounds with214052 checks,zero regressions or unfenced results; deliberate
+plain-store race detected. Apply ring PASS in1.317s:33784882 native concurrent
+copies,zero torn copies; reader/term/wraparound/lock-fallback assertions pass;
+TSan finds no atomic-payload race and detects the deliberate plain-field race.
+TSan does not model the ring fences, so the native torn-record stress remains
+the ordering check. Both commands are below their5s catalogue budgets on this
+run; this does not erase the unrelated four prior overruns.
+
+Exact archive SHA256
+`ffad59c0df40de43de34dc4f38c1f9c6b34cde447effb3cc57d3fed3395fde36`.
+Every exported src/include/tests/scripts file was compared by SHA256 with the
+local pinned Git archive; the source manifest was unchanged after tests.
+Manifest SHA256
+`3f8114deb2bafb61da68ac0d84f6d0a9f58636ca64945955230dfa599dd264ab`.
+Raw logs,source manifest,result and closure receipt:
+`fcstor004:/home/erbmi1/efs-artifacts/four-timeouts-20261122/tsan-fcstor004-b54446d55/`.
+`result.json` SHA256
+`5c96e2ccc4483ae104b4fbcf31fb75f6926a721eeb8cea9d636d344321905ed9`.
+The owned test unit is inactive/MainPID0 with no fixture mounts or observed
+path-referencing workload. Original fcstor013 failures and aggregate are untouched.
+The small pinned fcstor004 export remains staged for the pending follow-up.
+
+Remaining actions (no merge/deployment acceptance):
+
+| Gate | Required next action |
+|---|---|
+| IDs120,466,484,773,813 | On an administrator-prepared attachment-capable isolated host, run `tests/test_readindex_pair.py`, `test_host_outbox.py`, `test_kv_key_prefix.py`, `test_raft_ack_window.py`, `test_stage_evict_lru.py`, each with `python3`, from the same pinned source. Require real sanitizer checks and negative controls, not exit0 containing NOTRUN. |
+| ID798 | Run `python3 tests/test_sanitizer_gate.py` on that host; require both real TSan and ASan/UBSan/leak fixtures. Its classification self-test alone does not close the gate. |
+| ID232 | Supply the approved external cluster stop/remount scripts and isolated host plan before `python3 tests/test_cluster_stop.py`. |
+| ID233 | Supply `valgrind/memcheck.h` and prerequisites before `python3 tests/test_rdma_memcheck.py`. |
+| ID237 | Plan the actual RDMA hardware lane; `test_qualify_rdma_live.py` self-tests are not the hardware result. |
+| Timing | Preserve txn-retire and three D39 model shard overruns as separate timing evidence; no functional failure was established by those overruns. |
+| Integration | Hold shared merges. Repair `6ca43e2bc` has real code/test conflicts with this integration, including client write paths; resolve and validate a separate combined tree before any claim about that combination. |
+
+The exact817-command baseline remains806 PASS/9 NOTRUN/2 FAIL. The later two
+TSan passes close those specific missing-runtime follow-ups; they do not rewrite
+the baseline or turn the nine remaining limitations into a full-suite PASS.
+The original four timeout causes and initial-fsync EIO attribution remain OPEN.
