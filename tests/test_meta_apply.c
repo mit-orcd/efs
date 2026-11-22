@@ -2088,9 +2088,21 @@ static void test_stat_committed_unresolved_row(void)
               row.ino == ino, "get_inode_tx");
     CHECK(efs_meta_apply_get_inode_tx(kv, ino, NULL, NULL, &row) ==
               EFS_ERR_NOT_FOUND, "NULL coord = plain read");
+    /* K161: a CREATE applied inside the directory while its row is still an intent is BUSY (the client
+     * retries), never NOT_FOUND: the mkdir had succeeded, the application must not see ENOENT. */
+    {
+        efs_ino_t made = 0;
+        CHECK(efs_meta_apply_create_file(kv, &g_at, ino, S_IFREG | 0644, "t", &made) == EFS_ERR_BUSY,
+              "K161 create in a committed-unresolved directory is BUSY");
+    }
     /* After RESOLVE the plain read sees it too. */
     CHECK(efs_txn_resolve(kv, &t, sh, EFS_TXN_COMMIT) == EFS_OK, "resolve");
     CHECK(efs_meta_apply_get_inode(kv, ino, &row) == EFS_OK, "materialized");
+    {
+        efs_ino_t made = 0;
+        CHECK(efs_meta_apply_create_file(kv, &g_at, ino, S_IFREG | 0644, "t", &made) == EFS_OK && made,
+              "K161 the same create succeeds once the directory is resolved");
+    }
     efs_kv_mem_free(kv);
 }
 

@@ -19263,7 +19263,15 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
         rc=host_read_index(h,groups[0],&hint);
         if(rc==EFS_OK)covered|=(uint8_t)(1u<<groups[0]);
         struct efs_meta_row parent;
-        if(rc==EFS_OK)rc=efs_meta_apply_get_inode(h->kv,request->create.parent,&parent);
+        /* K161: the parent may be a directory this mount made a moment ago by a cross-group MKDIR whose
+         * intent on this group is not resolved yet. A plain row read misses an intent and answered
+         * NOT_FOUND (the application's ENOENT) for a directory whose mkdir had succeeded. */
+        struct host_txn_read_context ptxn={.host=h,.covered=covered};
+        if(rc==EFS_OK)rc=efs_meta_apply_get_inode_tx(h->kv,request->create.parent,host_txn_read_coord,&ptxn,&parent);
+        if(rc!=EFS_OK && ptxn.unhosted_coordinator) {
+            uint8_t need[2];host_need_both(need);
+            host_retained_create_forward(h,request,out,need,2);return;
+        }
         if(rc==EFS_OK && !S_ISDIR(parent.mode))rc=EFS_ERR_INVAL;
         if(rc!=EFS_OK){set_inode_rc(&out->rpc,rc,hint);return;}
         out->shard=efs_kv_dentry_shard(request->create.parent,request->create.name,parent.layout);
