@@ -147,7 +147,7 @@
     "scripts/evidence/cgroup-budget/mountguard-live.py": 10,
     "scripts/evidence/cgroup-budget/mtime-attribution.py": 10,
     "scripts/evidence/cgroup-budget/mtime-close-profile.py": 10,
-    "scripts/evidence/cgroup-budget/store_inspection.py": 7,
+    "scripts/evidence/cgroup-budget/store_inspection.py": 11,
     "scripts/evidence/cgroup-budget/sync-delay.c": 6,
     "scripts/evidence/d25/d25_step2_gates.sh": 6,
     "scripts/evidence/d25/d25_step3_gates.sh": 11,
@@ -1283,7 +1283,7 @@
     "tests/test_buf_memory_limit.c": 2,
     "tests/test_bufpool.c": 12,
     "tests/test_bufpool_cgroup.c": 2,
-    "tests/test_cgroup_store_inspection.py": 17,
+    "tests/test_cgroup_store_inspection.py": 22,
     "tests/test_checkpoint_worker.py": 1,
     "tests/test_child_vec_index.c": 8,
     "tests/test_chown_permissions.py": 1,
@@ -2175,7 +2175,7 @@
     "scripts/evidence/cgroup-budget/mountguard-live.py": "839c56d8015380e8f0dd8104465d151596981b7a871acc1de1c4418b4ce4fa7b",
     "scripts/evidence/cgroup-budget/mtime-attribution.py": "9275732d5b006f2a48e31a884b1f39c1f5b0a21d3ae58a39844c0aa968d03f56",
     "scripts/evidence/cgroup-budget/mtime-close-profile.py": "ddf1c34517603a2a684978bf1d14192f50ea588af2eb776cb183552d834987a8",
-    "scripts/evidence/cgroup-budget/store_inspection.py": "b152c1ef297834a493d1fdb96b750f8a7d3b5db5455ff2fb20e71275d3763dc1",
+    "scripts/evidence/cgroup-budget/store_inspection.py": "4c5a17b6c9028ed626ec603fcd738a95f1caefbf30c8543958ae5c0661fd4c39",
     "scripts/evidence/cgroup-budget/sync-delay.c": "92b8d6d453df98c5b63b2bfa5406862107998049ae1db036975a01966dc14c02",
     "scripts/evidence/d25/d25_step2_gates.sh": "474453cd53513e11b5cdf26e5b8c8102a638d4355a407c43e8499762cfec563a",
     "scripts/evidence/d25/d25_step3_gates.sh": "2771ae4d4afe1e159f78dbe1eff8f0be5817a3495b3211471f36c23ea630ece4",
@@ -3326,7 +3326,7 @@
     "tests/test_buf_memory_limit.c": "5e8d85c5edda890cecef548874131b6d0d233d0a4c675e26d2520f01d5430e10",
     "tests/test_bufpool.c": "78eed9beff704ba7e4d895b359bbad25a4e3ec708b6746ae187ce63e38d30dea",
     "tests/test_bufpool_cgroup.c": "50422119f1d233ef18b6036c6e9169c8c843b3d644d6b9962868e923a8c4a6b8",
-    "tests/test_cgroup_store_inspection.py": "1dd81a3eb9dfdd7686163a181850ab4ffa176437589e5f668e286a4fd2fe656b",
+    "tests/test_cgroup_store_inspection.py": "819b17e44bd9860e478956aaa6a6a52c45edd71fcf20a36570007c11cdf62e21",
     "tests/test_checkpoint_worker.py": "9438abfa3ab4ef3a282d55dc5358c739e2292dbe1a7de09b4313c04b892793dd",
     "tests/test_child_vec_index.c": "0e094c1a5ff1cb652730dfb60732bf6d5f581c430e2ee41c58248015ef37e251",
     "tests/test_chown_permissions.py": "7faac8c2b66869b14aa224c4419dda5824dd6d7465593225900ddaa0a5288bdc",
@@ -4023,10 +4023,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2856
+    "calls": 2859
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "e3434382155c73edb0bcdf8846d47cb6b7e29206"
+  "source_commit": "b54446d5555702aa8880ca999c0ac0582b4206bc"
 }
