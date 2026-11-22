@@ -252,7 +252,7 @@ Historical October 22 legend (retained):
 | K126 | An UNLINK or RENAME the caller gave up on is applied later | client, metadata / late execution after a failed retry | FIXED | yes | [K126](k/K126.md) |
 | K127 | A dirty member at the image's own index is not repaired by that image | server / Raft snapshot import, failed state | FIXED | no | [K127](k/K127.md) |
 | K128 | utimens on a file under write returns EIO and stalls the writer | metadata / transaction under concurrent publication | FIXED | yes | [K128](k/K128.md) |
-| K129 | An idle appender with its file open makes other clients' appends fail | client, metadata / append reservation across clients | OPEN | yes | [K129](k/K129.md) |
+| K129 | An idle appender with its file open makes other clients' appends fail | client, metadata / append reservation across clients | DECIDED | yes | [K129](k/K129.md) |
 | K130 | A whole-chunk rewrite after a small write of the chunk fails fsync | client, metadata / publication of a rewrite over a span | FIXED | yes | [K130](k/K130.md) |
 | K131 | open() fails ENOENT while another mount renames over the name | client, namespace / rename atomicity across mounts | OPEN | yes | [K131](k/K131.md) |
 | K132 | A session's own append and REPORT transactions block each other | server, metadata / transaction intents on the session row | FIXED | yes | [K132](k/K132.md) |
@@ -278,8 +278,9 @@ Historical October 22 legend (retained):
 | K152 | fsync returns EIO when two forwarded batches of one REPORT are answered STALE after applying | client, metadata / REPORT retry loop under lost replies (K122 family) | FIXED | no | [K152](k/K152.md) |
 | K153 | A write under capacity pressure polls with 100 ms sleeps for up to 30 s | client, write admission under pressure (rule: no sleep-poll loops) | OPEN | no | [K153](k/K153.md) |
 | K154 | A remove retried after a split to another group can delete a re-created name | server, metadata / op-id receipts across groups after a directory split | OPEN | yes | [K154](k/K154.md) |
+| K155 | No server-side way to find the session that holds an append reservation | operations, mgmt / the operator fence of a dead appender (K129) | OPEN | yes | [K155](k/K155.md) |
 
-Current counts: 72 FIXED / 21 VERIFIED / 42 VERIFY / 4 CLOSED / 4 DECIDED / 11 OPEN (154 rows).
+Current counts: 72 FIXED / 21 VERIFIED / 42 VERIFY / 4 CLOSED / 5 DECIDED / 11 OPEN (155 rows).
 <!-- K-REGISTER:END -->
 
 

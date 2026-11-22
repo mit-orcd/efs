@@ -1470,6 +1470,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k34_stop_put.py
 	python3 tests/test_k42_peer_stop_open.py
 	python3 tests/test_k129_idle_appender.py
+	python3 tests/test_k129_dead_appender.py
 	python3 tests/test_k137_shared_append.py
 	python3 tests/test_k137_foreign_hold.py
 	python3 tests/test_k142_ordered_wait.py

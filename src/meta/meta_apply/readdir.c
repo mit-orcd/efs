@@ -718,14 +718,14 @@ static int rmdir_admitted(struct efs_kv *kv, efs_ino_t parent, const char *name,
     return meta_write_batch(kv, it, n);
 }
 
-/* The single-entry log path must prove every row it will inspect belongs
- * to the applying group. Placement captured by the proposer can change
- * before this entry: validate the current dentry before reading its victim.
- * A BUSY retry is routed through the existing namespace transaction path. */
 int efs_meta_apply_rmdir_op(struct efs_kv *kv, efs_ino_t parent, const char *name,
                             uint64_t now, const struct efs_opid_req *q)
 { return rmdir_admitted(kv, parent, name, now, q, UINT32_MAX); }
 
+/* The single-entry log path must prove every row it will inspect belongs
+ * to the applying group. Placement captured by the proposer can change
+ * before this entry: validate the current dentry before reading its victim.
+ * A BUSY retry is routed through the existing namespace transaction path. */
 int efs_meta_apply_rmdir_group(struct efs_kv *kv, efs_ino_t parent,
     const char *name, uint64_t now, const struct efs_opid_req *q, uint8_t group)
 { return efs_meta_apply_rmdir_group_admitted(kv, parent, name, now, q, group, UINT32_MAX); }

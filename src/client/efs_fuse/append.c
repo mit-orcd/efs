@@ -417,7 +417,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
     uint64_t ns = 0, start = 0, seq;
     struct efs_opid_req q;
     int slot;
-    int rc = EFS_ERR_BUSY, held = 1, sent = 0;
+    int rc = EFS_ERR_BUSY, held = 1, sent = 0, foreign = 0;
 
     slot = append_identity_begin(ino, &q, &held);
     if (slot < 0) return -EAGAIN;
@@ -429,6 +429,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
         int delay_us = 2000;
         for (int attempt = 0; attempt < 400; attempt++) {
             if(efs_client_rpc_past_deadline()){rc=EFS_ERR_BUSY;break;}
+            foreign = 0; /* K129: only the last refusal counts for the cause line */
             rc=append_publication_wait(ino,&held);
             if(rc!=EFS_OK)break;
             if (slot < 0) {
@@ -441,6 +442,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
                 seq = q.id.seq;
                 int pr = efs_client_rpc_append_probe(g_client.export_id, ino, len, &q);
                 if (pr == EFS_ERR_FOREIGN_OPEN) {
+                    foreign = 1;
                     efs_client_append_end(slot); slot = -1;
                     int wr = append_retry_wait(ino, (unsigned)delay_us, &held);
                     if (wr != EFS_OK) { rc = wr; break; }
@@ -458,6 +460,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
             if (rc == EFS_OK && ns >= len)
                 break;
             if (rc == EFS_ERR_FOREIGN_OPEN) {
+                foreign = 1;
                 /* K137: another mount's OPEN reservation. Nothing was
                  * allocated under q. Fence it once (the abandon retires a
                  * late copy), free the slot and wait by probing. If the
@@ -468,7 +471,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
                  * replayed like a BUSY and learns that offset, no hole. */
                 if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
                 int fenced = append_abandon_identity(ino, len, &q, 1);
-                if (wb_lock_budget(append_mu(ino)) != EFS_OK) { rc = EFS_ERR_BUSY; break; }
+                if (wb_lock_budget(append_mu(ino)) != EFS_OK) { rc = EFS_ERR_BUSY; foreign = 0; break; }
                 held = 1;
                 if (fenced == 1) {
                     efs_client_append_end(slot); slot = -1; sent = 0;
@@ -498,6 +501,13 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
         /* Never wait for the abandon while owning the append stripe. */
         if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
         append_abandon_identity(ino, len, &q, 0);
+    }
+    if (foreign && (rc != EFS_OK || ns < len)) {
+        /* K129: the owner of the OPEN rows is another session; only its fence releases them. */
+        fprintf(stderr, "append-foreign-open ino=%llu len=%llu rc=%d: another session holds OPEN appends; "
+                "fence it if it is dead (docs/how-it-works/failure-routes.md)\n",
+                (unsigned long long)ino, (unsigned long long)len, rc);
+        fflush(stderr);
     }
     if (slot >= 0) efs_client_append_end(slot);
     /* Never fall back to an unreserved local end: under 9-way that
