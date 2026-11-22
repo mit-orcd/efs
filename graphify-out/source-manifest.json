@@ -2681,7 +2681,7 @@
     "src/client/efs_fuse/release.h": "75b59f0a6f9692d79d494cb2201a52dbacb6cb6939481b865506830c14705921",
     "src/client/efs_fuse/support.c": "0ded9093e0c732b38e25550df88331b778d53a8a431bda93404e9b280f5d4689",
     "src/client/efs_fuse/support.h": "4392e4879773b2a3580a62847eaa7f943403c50662e9d510c7c5fbf2ca53a0d6",
-    "src/client/efs_fuse/write.c": "b2b395dc7ceb57d86938168cdac502f267535f5f011f7908dd68cc98d65a90e3",
+    "src/client/efs_fuse/write.c": "0ec9d4ca8e8afa221bac75a1ea17df59a0cae18abc37a9d0b403b52f554478e2",
     "src/client/efs_fuse/write.h": "aca14faf85d86ac3e3b5f1827e354b79f85df8ce4976c82770311da97f302c45",
     "src/client/efs_fuse/writeback.c": "3620a49fbe77ea8079f090d28c23dd38b360ba97fa2c4a62a1f917568f8608d8",
     "src/client/efs_fuse/writeback.h": "af65065a23da48e14ac771ba24ffd00cfef34aa2d945628ee7bfacf7b47e0d7d",
@@ -3944,5 +3944,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "85fd9a0a8ba037ce3d2daaf66ee6c114fed4ecb9"
+  "source_commit": "cf985a626bed0cbf5f5a1f1f0b0a34a06e6c57ae"
 }
