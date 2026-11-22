@@ -27,9 +27,18 @@ static inline int efs_buf_cgroup_member(const char *membership, char *path, size
 {
     FILE *f=fopen(membership,"r");
     if (!f) return -1;
-    char line[PATH_MAX]; int found=0;
+    char line[PATH_MAX]; int found=-1;
     while (fgets(line,sizeof(line),f)) {
-        if (strncmp(line,"0::",3)) continue;
+        if (strncmp(line,"0::",3)) {
+            found=-1;
+            char *end=NULL; errno=0;
+            long hierarchy=strtol(line,&end,10);
+            char *path=(end && *end==':') ? strchr(end+1,':') : NULL;
+            if (errno || hierarchy<=0 || !path || !strchr(line,'\n')) break;
+            path[strcspn(path,"\r\n")]=0;
+            if (!efs_buf_cgroup_path(path+1)) break;
+            found=0; continue;
+        }
         found=-1;
         /* A truncated record is not a shorter cgroup name. */
         if (!strchr(line,'\n') && !feof(f)) break;

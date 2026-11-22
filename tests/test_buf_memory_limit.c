@@ -44,6 +44,10 @@ int main(void)
  char invalid[]="/bad\\0";assert(!efs_buf_mount_unescape(invalid));
  /* Discovery errors are not unlimited; valid v1 remains unchanged. */
  assert(efs_buf_cgroup_limit("/nonexistent-efs-cgroup-membership",mounts)==0);
+ put(membership,"");assert(efs_buf_cgroup_limit(membership,mounts)==0);
+ put(membership,"7:memory:/p/c\nnot membership\n");assert(efs_buf_cgroup_limit(membership,mounts)==0);
+ put(membership,"not membership\n");assert(efs_buf_cgroup_limit(membership,mounts)==0);
+ assert(efs_buf_cgroup_limit(root,mounts)==0); /* directory read error */
  put(membership,"0::relative-invalid\n");assert(efs_buf_cgroup_limit(membership,mounts)==0);
  put(membership,"7:memory:/p/c\n");assert(efs_buf_cgroup_limit(membership,mounts)==UINT64_MAX);
  put(membership,"0::/\n");
