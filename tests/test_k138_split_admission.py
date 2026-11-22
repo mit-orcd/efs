@@ -32,6 +32,7 @@ def wait(c, what, fn, seconds=30):
     while not fn():
         c.check_alive()
         assert time.monotonic() < end, 'timed out: ' + what
+        time.sleep(0.05)  # the poll cadence of k33_daemons.wait_log: the predicates re-read three logs and digests
 
 
 def release(gate):
