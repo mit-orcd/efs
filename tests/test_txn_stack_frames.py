@@ -7,84 +7,87 @@ silently grew two stack locals: `struct res_acc` in efs_txn_resolve (243 KB,
 now heap) and `struct host_command_cohort` (eight inline PREPAREs, ~73 KB each,
 two of them live in a MKDIR; now 2,560 bytes per slot). Each source is compiled
 with the Makefile's own compiler and CFLAGS plus -fstack-usage, and every
-function's frame is compared with LIMITS: the frame measured on devel plus a
-small margin (a table of function, measured, limit). A function not in the
+function's frame is compared with a limit: the frame measured on devel plus a
+margin (FRAMES holds the measured values, limit() the margin and why). A function not in the
 table gets the file's default. A new 73 KB local in MKDIR or host_txn_commit_ex
 therefore fails. Mutants: the accumulator back on the stack, and full-size
 cohort slots, must each be refused.
 
-Requires gcc (-fstack-usage). clang has no per-function stack report and
-ignores -Werror=frame-larger-than, so under any other compiler this prints
+Requires gcc 11 (-fstack-usage; the table is measured there). clang has no
+per-function stack report and ignores -Werror=frame-larger-than, and another gcc
+major allocates frames differently, so under any other compiler this prints
 NOTRUN with that reason and exits 0.
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import os, shlex, subprocess, sys, tempfile
+import os, re, shlex, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[1]
 # source -> (default limit for a function not in FRAMES, {function: (measured, limit)})
 DEFAULT = {'src/meta/txn.c': 8192, 'src/server/raft_host.c': 8192, 'src/server/handler.c': 8192,
            'src/client/inode_rpc.c': 8192, 'src/kv/kv_snap.c': 8192, 'src/mgmt/efs_mgmt.c': 8192}
-FRAMES = {  # gcc 11, x86-64, project CFLAGS; limit = measured rounded up to 1 KB, plus 1 KB
+GCC_MAJOR = 11  # the compiler FRAMES was measured with; any other major is NOTRUN, not a guess
+# {source: {function (clone suffixes .constprop/.part/.isra/.cold dropped, clones take the max): measured bytes}}
+FRAMES = {  # gcc 11, x86-64, project CFLAGS
     'src/meta/txn.c': {
-        'efs_txn_prepare_excl_batch': (15424, 17408),
-        'efs_txn_drop': (11616, 13312),
-        'res_cb': (10864, 12288),
-        'efs_txn_prepare_excl': (9952, 11264),
+        'efs_txn_prepare_excl_batch': 15424,
+        'efs_txn_drop': 11616,
+        'res_cb': 10864,
+        'efs_txn_prepare_excl': 9952,
     },
     'src/server/raft_host.c': {
-        'server_raft_host_rename_at': (122496, 123904),
-        'host_query_thread': (103920, 105472),
-        'server_raft_host_rmdir': (80752, 81920),
-        'server_raft_host_readdir': (72368, 73728),
-        'host_send': (65696, 67584),
-        'drain_inbox': (62720, 64512),
-        'host_pending_reads': (29936, 31744),
-        'server_raft_host_report': (25176, 26624),
-        'host_txn_commit_ex': (24912, 26624),
-        'host_pub_unit_abort': (24800, 26624),
-        'host_resize_resolve_at': (24304, 25600),
-        'server_raft_host_mkdir': (23664, 25600),
-        'host_txn_recover_pass': (23552, 24576),
-        'host_unlink_txn': (22928, 24576),
-        'host_append_close_batched': (22464, 23552),
-        'host_append_prune_batched': (22416, 23552),
-        'host_resolve_caught_up': (21808, 23552),
-        'host_hashed_create_txn': (21760, 23552),
-        'host_expiry_update_txn': (21360, 22528),
-        'host_gc_expiry_pass.part.0': (21008, 22528),
-        'host_gc_close_retire_batch': (20960, 22528),
-        'server_raft_host_link': (20320, 21504),
-        'host_dir_migrate_txn': (19696, 21504),
-        'server_raft_host_submit': (19024, 20480),
-        'apply_pack_cmd': (18544, 20480),
-        'host_prep_value': (17456, 19456),
-        'server_raft_host_getchunks': (14704, 16384),
-        'server_raft_host_start': (12976, 14336),
-        'server_raft_host_lane_bootstrap': (12752, 14336),
-        'host_ug_pin': (12128, 13312),
-        'host_pub_unit_commit': (11808, 13312),
-        'host_append_prepare_ref.constprop': (10320, 12288),
-        'host_append_reserve_prepare': (10320, 12288),
-        'host_mtime_prepare': (10320, 12288),
-        'host_append_batch_prepare': (10304, 12288),
-        'host_create_ex': (9648, 11264),
-        'host_prep': (9264, 11264),
-        'host_prep_raw': (9248, 11264),
-        'host_prep_async.constprop': (9216, 10240),
-        'host_snap_export_pass': (8496, 10240),
-        'host_snap_import_pass': (8368, 10240),
+        'server_raft_host_rename_at': 122496,
+        'host_query_thread': 103920,
+        'server_raft_host_rmdir': 80752,
+        'server_raft_host_readdir': 72368,
+        'host_send': 65696,
+        'drain_inbox': 62720,
+        'host_pending_reads': 29936,
+        'server_raft_host_report': 25176,
+        'host_txn_commit_ex': 24912,
+        'host_pub_unit_abort': 24800,
+        'host_resize_resolve_at': 24304,
+        'server_raft_host_mkdir': 23664,
+        'host_txn_recover_pass': 23552,
+        'host_unlink_txn': 22928,
+        'host_append_close_batched': 22464,
+        'host_append_prune_batched': 22416,
+        'host_resolve_caught_up': 21808,
+        'host_hashed_create_txn': 21760,
+        'host_expiry_update_txn': 21360,
+        'host_gc_expiry_pass': 21008,
+        'host_gc_close_retire_batch': 20960,
+        'server_raft_host_link': 20320,
+        'host_dir_migrate_txn': 19696,
+        'server_raft_host_submit': 19024,
+        'apply_pack_cmd': 18544,
+        'host_prep_value': 17456,
+        'server_raft_host_getchunks': 14704,
+        'server_raft_host_start': 12976,
+        'server_raft_host_lane_bootstrap': 12752,
+        'host_ug_pin': 12128,
+        'host_pub_unit_commit': 11808,
+        'host_append_prepare_ref': 10320,
+        'host_append_reserve_prepare': 10320,
+        'host_mtime_prepare': 10320,
+        'host_append_batch_prepare': 10304,
+        'host_create_ex': 9648,
+        'host_prep': 9264,
+        'host_prep_raw': 9248,
+        'host_prep_async': 9216,
+        'host_snap_export_pass': 8496,
+        'host_snap_import_pass': 8368,
     },
     'src/server/handler.c': {
-        'server_handle_conn': (100368, 102400),
+        'server_handle_conn': 100368,
     },
     'src/client/inode_rpc.c': {
-        'efs_client_rpc_xattr': (20992, 22528),
+        'efs_client_rpc_xattr': 20992,
     },
     'src/mgmt/efs_mgmt.c': {
-        'cmd_status': (72256, 73728),
-        'cmd_settings': (16608, 18432),
-        'cmd_raft_create': (8992, 10240),
+        'cmd_status': 72256,
+        'cmd_settings': 16608,
+        'cmd_raft_create': 8992,
     },
 }
 made = subprocess.run(['make', '-s', '-f', 'Makefile', '-f', '-', 'print-flags'], cwd=root, input=
@@ -94,8 +97,10 @@ cc_line, flag_line = made.stdout.strip().split('\n', 1)
 cc = shlex.split(os.environ.get('CC') or cc_line)
 flags = shlex.split(flag_line)
 ver = subprocess.run(cc + ['--version'], capture_output=True, text=True).stdout
-if 'clang' in ver or 'gcc' not in ver.lower() and 'Free Software Foundation' not in ver:
-    print('stack frames: NOTRUN (needs gcc -fstack-usage; compiler is %s)' % ver.split('\n')[0])
+major = subprocess.run(cc + ['-dumpversion'], capture_output=True, text=True).stdout.strip().split('.')[0]
+if 'clang' in ver or 'gcc' not in ver.lower() and 'Free Software Foundation' not in ver or major != str(GCC_MAJOR):
+    print('stack frames: NOTRUN (needs gcc %d -fstack-usage, the compiler FRAMES was measured with; compiler is %s)'
+          % (GCC_MAJOR, ver.split('\n')[0]))
     sys.exit(0)
 
 
@@ -110,13 +115,22 @@ def frames(rel, text, d):
     out = {}
     for line in p.with_suffix('.su').read_text().splitlines():
         name, n, _ = line.split('\t')
-        out[name.split(':')[-1]] = max(int(n), out.get(name.split(':')[-1], 0))
+        fn = re.sub(r'(\.(constprop|part|isra|cold)(\.\d+)?)+$', '', name.split(':')[-1])
+        out[fn] = max(int(n), out.get(fn, 0))
     return out
+
+
+def limit(measured):
+    """Measured plus 25 % (at least 2 KB), up to a whole KB. The margin covers what moves a frame
+    without a new local: register-allocation and spill-slot differences between hosts (-march,
+    gcc patch level). The failures this test exists for are a 73 KB or 243 KB local, many times
+    the margin even in the 122 KB rename_at frame."""
+    return -(-max(measured * 5 // 4, measured + 2048) // 1024) * 1024
 
 
 def over(rel, fr):
     table = FRAMES.get(rel, {})
-    return {f: n for f, n in fr.items() if n > table.get(f, (0, DEFAULT[rel]))[1]}
+    return {f: n for f, n in fr.items() if n > (limit(table[f]) if f in table else DEFAULT[rel])}
 
 
 def mutants():

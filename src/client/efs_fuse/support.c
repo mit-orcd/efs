@@ -1061,12 +1061,24 @@ int fuse_stat_errno(int rc)
 }
 
 /* An open(O_CREAT) can fail in the kernel's LOOKUP of the new name or in the
- * CREATE; both end as the application's EIO. Say which exit and which status. */
+ * CREATE; both end as the application's EIO. Say which exit and which status:
+ * the first 10, then every 100th (a member outage makes every path lookup end
+ * here), with what = "efs_rc" or "errno" so the number is named for what it is. */
+void fuse_create_eio_note(const char *stage, efs_ino_t parent, const char *name,
+                          const char *what, int val)
+{
+    static int lines;
+    int k = __sync_fetch_and_add(&lines, 1);
+
+    if (k < 10 || (k % 100) == 0)
+        fprintf(stderr, "create-eio stage=%s parent=%llu name=%s %s=%d (line #%d)\n", stage,
+                (unsigned long long)parent, name ? name : "", what, val, k + 1);
+}
+
 int fuse_stat_errno_create(int rc, const char *stage, efs_ino_t parent, const char *name)
 {
     int e = fuse_stat_errno(rc);
     if (e == -EIO)
-        fprintf(stderr, "create-eio stage=%s parent=%llu name=%s efs_rc=%d\n", stage,
-                (unsigned long long)parent, name ? name : "", rc);
+        fuse_create_eio_note(stage, parent, name, "efs_rc", rc);
     return e;
 }

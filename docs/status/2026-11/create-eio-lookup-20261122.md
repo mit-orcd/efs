@@ -95,8 +95,9 @@ pre-soak-merge base `489f892b5` was not run: the base already fails.
 `host_txn_coord` returns NOT_PRIMARY as well as BUSY; every other failure keeps
 the I9 IO refusal and now prints `txn-coord-read-index`. Test
 `tests/test_txn_coord_read_index.py` (unit, in `make test`): NOT_PRIMARY and BUSY
-pass through, an unhosted coordinator stays NOT_PRIMARY, IO and NO_QUORUM stay IO;
-it fails on the old mapping (the mutant) and passes on the fix. The live failure
+pass through, an unhosted coordinator stays NOT_PRIMARY, IO and PROTO stay IO
+(NO_QUORUM and NET: see section 7); it fails on the old mapping (the mutant) and
+passes on the fix. The live failure
 was not reproduced with the fix: at about 1 in 2,600 a fixed tree cannot be shown
 to differ.
 
@@ -111,11 +112,71 @@ Raw logs and the two retained failing fixtures from the coordinator
 with its own `TMPDIR`, until a copy fails; read `mnt.log` for `create-eio` and the
 members' logs for `inode-rpc-error` and `txn-coord-read-index`.
 
+## 7. Follow-up from the K156 review (branch `claude/y3-k156-followup`, from wave 114 `090fd0477`)
+
+- **More coordinator refusals are retryable.** What `host_read_index` can return
+  besides OK, BUSY and NOT_PRIMARY comes only from the leader RPC
+  (`host_remote_cmd`, which already turns an expired IO into BUSY): NET, NO_QUORUM,
+  PROTO, IO. `host_read_refusal` maps NET and NO_QUORUM ("no majority answered";
+  "peer state unknown") to BUSY, which the client retries; IO and PROTO (a reply that
+  violates the format) stay IO. It is applied in `host_txn_coord`, in `ask_coord`
+  (`src/meta/txn.c`, so every coordinator callback) and to the LOOKUP's own
+  `host_read_index_pair` in `server_raft_host_lookup`. The other callers of the pair
+  (`raft_host.c` lines 7667, 13165, 13454, 13904, 20508, 21906) were not changed.
+  A coordinator leader that dies mid-read now ends a LOOKUP as a retry, not EIO;
+  not exercised live.
+- **The coordinator's leader is carried.** A coordinator NOT_PRIMARY records its
+  hint (never this member) for the next `set_inode_rc` on the thread, which gives it
+  to the client as `primary_id` instead of the hintless back-off. It is consumed
+  once; a hint left by a swallowed NOT_PRIMARY could name a stale leader on a later
+  reply of the same thread, which costs one redirect (a hint, never permission).
+- **Diagnostics.** `txn-coord-not-primary` and `txn-coord-read-retry` lines
+  (<= 20 per second) say a coordinator read was refused as retryable, so the
+  shipped lines can confirm the hypothesis as well as refute it. The client
+  `create-eio` line prints the first 10 and then every 100th (`line #`); it had no
+  limit. `stage=reopen` (EEXIST then OPEN returned -EIO) now prints; `stage=file-open`
+  and `reopen` print `errno=` instead of a mislabeled `efs_rc=`. `from=` is explained
+  in the route.
+- **Cohort bound.** `HOST_COHORT_ORDINARY_VALUE_MAX` is `EFS_TXN_BASE_VALUE_MAX`
+  (784 with today's fence history) and the packed inode row (`EFS_META_INO_BYTES`,
+  128) is asserted below it, so growth of either fails the build.
+- **Frame test.** `tests/test_txn_stack_frames.py` is NOTRUN unless the compiler is gcc 11
+  (the table is measured there); clones (`.constprop`, `.part`, `.isra`, `.cold`)
+  are matched by base name (the maximum); the limit is the measured frame plus 25 %
+  (at least 2 KB) instead of about 1 KB, because register allocation and spill slots
+  differ between hosts and a new 73 KB or 243 KB local is many times the margin.
+  Only gcc 11 on node9900 was checked.
+- **Test.** `tests/test_txn_coord_read_index.py` scripts its mutants (old mapping,
+  NET and NO_QUORUM as IO, hint not carried, own id carried, hint kept for the next
+  reply, `ask_coord` without the mapping) and each must make the harness fail.
+
+## 8. The one unexplained `efsd` exit (run 4, `w112-46-5`)
+
+`efsd` node 3 exited with status 1 0.6 s after the cluster started; the harness
+reported it ("died unexpectedly") and the test's `daemon stop` assertion in its
+cleanup saw the same exit code. Its `n3.log` sat in the run's own fixture
+(`TMPDIR` of my parallel runner) and was deleted with it, so the cause was not read.
+By reading, exit 1 that early is any failed startup step in `src/server/efsd.c`
+(about twenty `return 1` paths) and the obvious candidate is a listener refusal:
+`efs_net_listen` (`src/common/network.c`) prints `bind failed ... Address already in
+use` or `listen failed` and `efsd` returns 1. The harness (`tests/k33_daemons.py`)
+probes rather than reserves its ports: `free_ports` binds port 0 and closes it, and
+`hold_port` binds it again later with `SO_REUSEADDR` (silently giving up when that
+fails). Two parallel copies that probed the same port in that window both hold it
+(two non-listening sockets with `SO_REUSEADDR` may share a port), and the second
+`listen` fails. Not shown; no more runs were made for it. A fix would keep the
+socket `bind(0)` returned instead of closing and rebinding it.
+`test_ao_readdir_live.py` itself keeps its fixture (it prints `AO retained fixture`
+and never deletes it); the harness now also prints the last 1,500 bytes of the dead
+member's log into the test's own output, so the reason survives when the fixture
+is deleted.
+
 ## Limits
 
 - The status behind the IO was not observed; section 3 is a reading of the code
   consistent with two traces, not a measurement.
 - The live test was not shown to pass with the fix at a rate that would differ
   from 1 in 2,600.
-- The `daemon stop` failure in run 4 was not investigated; its log shows a
-  `KeyboardInterrupt`, which this run did not send.
+- The `daemon stop` failure in run 4 was an `efsd` exit with status 1 whose cause is
+  not known (section 8); the `KeyboardInterrupt` in its log is the harness
+  interrupting the main thread after the death.

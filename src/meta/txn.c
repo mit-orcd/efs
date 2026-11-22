@@ -1679,6 +1679,8 @@ static int ask_coord(efs_txn_coord_fn coord, void *ctx, const struct efs_txid *t
      * Refuse the read as retryable; never answer with the old value. */
     if (rc == EFS_ERR_STALE)
         return EFS_ERR_BUSY;
+    if (rc == EFS_ERR_NET || rc == EFS_ERR_NO_QUORUM)
+        return EFS_ERR_BUSY; /* an unreachable coordinator is retryable, not EIO */
     if (rc != EFS_OK)
         return (rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY) ? rc : EFS_ERR_IO;
     return EFS_OK;

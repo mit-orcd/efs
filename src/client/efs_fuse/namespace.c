@@ -144,8 +144,11 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
                  * staged-row pin, access checks, truncate and lease handoff;
                  * FileID acquisition alone does not stage a missing inode. */
                 int open_rc = efs_fuse_open_ino((fuse_ino_t)exist.ino, fi);
-                if (open_rc)
+                if (open_rc) {
+                    if (open_rc == -EIO)
+                        fuse_create_eio_note("reopen", parent.ino, name, "errno", open_rc);
                     return open_rc;
+                }
                 if (out_ino)
                     *out_ino = exist.ino;
                 return 0;
@@ -166,8 +169,7 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
         int frc=efs_file_open(fi,ino);
         if(frc) {
             if(pending_create)efs_pending_create_queue(pending_create);
-            if(frc==-EIO)fprintf(stderr,"create-eio stage=file-open parent=%llu name=%s efs_rc=%d\n",
-                (unsigned long long)parent.ino,name,frc);
+            if(frc==-EIO)fuse_create_eio_note("file-open",parent.ino,name,"errno",frc);
             return frc;
         }
         fuse_fi_direct_io(fi);

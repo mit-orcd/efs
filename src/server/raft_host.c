@@ -7247,13 +7247,26 @@ static void host_error_note(const char *what, int rc, int leader_hint, void *fro
                 "(addr2line -e efsd)\n", what, rc, leader_hint, from);
 }
 
+/* A ReadIndex that could not reach or prove a quorum (NET, NO_QUORUM) says "not
+ * now", exactly like a missed deadline: retryable, never the application's EIO.
+ * IO, PROTO and the rest stay hard failures. */
+static int host_read_refusal(int rc)
+{
+    return rc == EFS_ERR_NET || rc == EFS_ERR_NO_QUORUM ? EFS_ERR_BUSY : rc;
+}
+
+/* The coordinator group's leader, when its ReadIndex refused with NOT_PRIMARY:
+ * set_inode_rc hands it to the client so it asks that leader instead of backing
+ * off. Per thread, consumed by the next set_inode_rc (a hint only). */
+static __thread int g_coord_hint = -1;
+
 static int host_txn_coord(void *user, const struct efs_txid *t,
                           uint32_t coord_shard, int *dec)
 {
     struct efs_raft_host *h = user;
     uint8_t group;
     int hint = -1;
-    int rc;
+    int rc, raw;
 
     if (!h || !h->kv || !t || !dec)
         return EFS_ERR_IO;
@@ -7262,14 +7275,21 @@ static int host_txn_coord(void *user, const struct efs_txid *t,
      * must route to a dual host; a missing local decision is not absence. */
     if (!host_hosts(h, group))
         return EFS_ERR_NOT_PRIMARY;
-    rc = host_read_index(h, group, &hint);
+    raw = host_read_index(h, group, &hint);
+    rc = host_read_refusal(raw);
     if (rc != EFS_OK) {
-        /* A pending fresh quorum or a moved leader is retryable, never
-         * decision absence: BUSY and NOT_PRIMARY reach the client as a retry.
-         * Flattening NOT_PRIMARY to IO made a LOOKUP of an existing name end as
-         * the application's EIO. Hard authority failures retain I9's IO refusal. */
-        if (rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY)
+        /* A pending fresh quorum, an unreachable quorum or a moved leader is
+         * retryable, never decision absence: BUSY and NOT_PRIMARY reach the
+         * client as a retry. Flattening them to IO made a LOOKUP of an existing
+         * name end as the application's EIO. Hard failures retain I9's IO. */
+        if (rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY) {
+            if (rc == EFS_ERR_NOT_PRIMARY && hint >= 0 && hint != h->raft_id)
+                g_coord_hint = hint;
+            if (raw != EFS_ERR_BUSY)
+                host_error_note(raw == rc ? "txn-coord-not-primary" : "txn-coord-read-retry",
+                                raw, hint, __builtin_return_address(0));
             return rc;
+        }
         host_error_note("txn-coord-read-index", rc, hint, __builtin_return_address(0));
         return EFS_ERR_IO;
     }
@@ -7516,6 +7536,9 @@ static void set_inode_rc(struct efs_msg_inode_reply *out, int rc, int leader_hin
     out->status = rc == EFS_ERR_STALE && g_victim_moved ? EFS_INODE_RPC_MOVED
                                                         : rc_to_inode_status(rc);
     g_victim_moved = 0;
+    if (rc == EFS_ERR_NOT_PRIMARY && leader_hint < 0)
+        leader_hint = g_coord_hint;
+    g_coord_hint = -1;
     if (out->status == EFS_INODE_RPC_ERROR && rc != EFS_OK)
         host_error_note("inode-rpc-error", rc, leader_hint, __builtin_return_address(0));
     out->primary_id = host_reply_hint(rc, leader_hint);
@@ -18332,7 +18355,7 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
     }
     uint8_t planned=host_lookup_plan_group(h,parent,name,pg);
     if(!host_hosts(h,planned))planned=pg;
-    rc = host_read_index_pair(h,pg,planned,&hint);
+    rc = host_read_refusal(host_read_index_pair(h,pg,planned,&hint));
     /* A stale hint cannot make an unrelated group's route/timeout a new
      * name dependency. Recheck only the parent, then discover actual groups
      * from authoritative rows. Storage/protocol failures remain failures. */
@@ -19986,10 +20009,13 @@ static int host_txn_commit(struct efs_raft_host *h, const struct efs_txid *t,
 }
 
 /* The ordinary commands must keep sharing the cohort's fsync: a PREPARE whose
- * values are not symlink targets (784 bytes was the value bound before
- * EFS_TXN_VALUE_MAX admitted them) and the MKDIR admission CREATE. If either
- * grows past a slot it silently takes the oversize path (one fsync each). */
-#define HOST_COHORT_ORDINARY_VALUE_MAX 784u
+ * values are not symlink targets (EFS_TXN_BASE_VALUE_MAX, the value bound before
+ * EFS_TXN_VALUE_MAX admitted them; the packed inode row is smaller) and the
+ * MKDIR admission CREATE. If either grows past a slot it silently takes the
+ * oversize path (one fsync each), so growth of those constants fails the build. */
+#define HOST_COHORT_ORDINARY_VALUE_MAX EFS_TXN_BASE_VALUE_MAX
+_Static_assert(EFS_META_INO_BYTES <= HOST_COHORT_ORDINARY_VALUE_MAX,
+               "packed inode row exceeds the ordinary PREPARE value bound");
 _Static_assert(18u + EFS_TXN_PARTS_BYTES + 2u + EFS_KV_KEY_MAX + 13u +
                2u * HOST_COHORT_ORDINARY_VALUE_MAX <= HOST_CMD_COHORT_CMD_MAX,
                "ordinary PREPARE no longer fits a cohort slot");
