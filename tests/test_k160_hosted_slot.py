@@ -2,7 +2,7 @@
 """K160: a request thread must not read a hosted slot's replica pointer before `hosted` publishes it.
 
 attach_replica stores `g->r` under the host mutex and then publishes it with a RELEASE store of `hosted`. host_hosts (and the two
-voter lookups in host_pick_peer / host_route_voters) run on request threads without that mutex. This compiles the production text
+voter lookups in host_fwd_leader_pick / host_pick_peer) run on request threads without that mutex. This compiles the production text
 of host_hosts, group_slot, host_group_incompatible and host_slot_raft with -fsanitize=thread, runs a reader over 256 slots while a
 second thread attaches them the way attach_replica does, and requires: the production text reports nothing; the pre-fix read
 (`s->r` bare, kept here as the mutant) is reported. A source check requires that no request-thread lookup reads `s->r` bare again."""
