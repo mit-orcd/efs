@@ -1,7 +1,7 @@
 # Reviewed cgroup fix integration — 2026-11-22
 
 Status: scoped Linux memory/live regression PASS; full Linux suite FAIL/INCOMPLETE.
-Integration held pending the fresh full catalogue on `dc3d47c6e`, which includes
+Integration held pending the fresh full catalogue on `b54446d55`, which includes
 the reviewed stack repair, wave 115 and the test-runner corrections below;
 no devel or repair merge, push or active-soak deployment performed.
 Initial combined source: `aa0644dcb936b48e1c3cf0ffd0d73aa5a78fd46e`.
@@ -351,3 +351,38 @@ product I/O change. Fourteen controls PASS on fcstor013 kernel
 stale-exclusion accounting and removed-entry/permission tests. On Mac, nine
 portable controls pass and five Linux controls are explicitly skipped. Live
 paused-FUSE proof and a fresh full catalogue remain required.
+
+
+On b54446d55 the fresh Linux build and targeted gates PASS in57.649s. The
+paused-FUSE control PASS: the positively identified owned client PID1496984
+was stopped briefly; plain du timed out at4s, while the new collector returned
+10,256,384 bytes without entering its mount. The client was resumed in the
+finally path before workload admission. Combined live controls then PASS:
+300MiB truncate1.8s; four original cases0.500/1.139/0.689/0.501s at unchanged
+15/75/15/15s deadlines;72/72 background transactions; no guard errors, client
+exit0 and no remaining mount. Retained raw evidence is
+`mountguard-b54446d55/`, especially `mount-inspection-proof.json` and
+`result.json`; build identity is in `mountsafe-integration-binaries.sha256`.
+The canonical complete catalogue is RUNNING in fresh `full-b54446d55/`.
+Canonical graph rebuild and13 navigation tests PASS; parser coverage gaps
+remain. No shared merge or deployment has occurred.
+
+Separately, the coordinator closed the original5a0ecccca first24h window at
+2026-11-22T18:48:33.712553Z as COMPLETED_WITH_FAILURES_NOT_PASS:16 workload
+failures (14flock EAGAIN and2initial-fsync EIO),18 completed coverage rounds
+with3880PASS/84FAIL/50SKIP. All288 retained sampled guard observations were
+within bounds; this does not prove unsampled intervals. Endpoint transaction
+counts are bracketed between samples, not asserted exact; the later coverage
+round is excluded. The raw boundary record is
+`/Users/mike/Documents/Codex/efs-soak-devel-24h-20261121-01/first-24h-outcome.json`,
+SHA256 `708415a1ab46fabb964b01bb0dd8199cb1fd0b9d33b4d76b7b23360b0ea31ad8`.
+That campaign keeps running unchanged. These private fixes/controls neither
+qualify its revision nor close its timeout/fsync causes.
+
+
+Closed receipt SHA256s: `full-dc3d47c6e/result.json`
+`e38d60e5fe503a2e57814fc963fc297cb0357a6fffe145bbb4e2ef71545c5da6`;
+`mountguard-b54446d55/result.json`
+`6f57a491b59fcb4e088b94366960f7a8d00b11b52736e404a06c6ed4ea9a66c7`;
+`mountguard-b54446d55/mount-inspection-proof.json`
+`5f6988917ff003a52b53920f0446c0ce37e588dcd09c20d70b60ffaf1590474f`.
