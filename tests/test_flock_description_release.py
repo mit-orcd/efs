@@ -46,7 +46,10 @@ static int usleep(unsigned u){(void)u;return 0;}
 void efs_client_opid_wait(unsigned max_ms){usleep(max_ms*1000u);}
 static int efs_client_rpc_past_deadline(void){return 0;}
 static uint64_t efs_client_rpc_deadline_ms(void){return 0;}
+static uint64_t stats_now_ms(void){return 0;}
+static void efs_client_rpc_set_deadline_ms(uint64_t d){(void)d;}
 static uint64_t efs_client_opid_sig(void){return 0;}
+static int efs_client_busy_retry_take(void){return 0;}
 static void efs_client_opid_wait_changed(uint64_t s,unsigned m){(void)s;(void)m;}
 static int efs_open_close_unadmitted(efs_ino_t i){(void)i;return 0;}
 static int efs_wb_inode_stalled(efs_ino_t i){(void)i;return 0;}
@@ -57,6 +60,7 @@ static int efs_client_rpc_flock(unsigned ex,efs_ino_t i,uint32_t op,uint64_t who
 /* Ownership/barrier behavior is exercised by test_u4_wait_close; this
  * callback test checks descriptor owner and flags at that interface. */
 static int efs_open_flock_release_locked(efs_ino_t i,uint64_t who){assert(pthread_mutex_trylock(&edge)==EBUSY);return efs_client_rpc_flock(g_client.export_id,i,EFS_FLOCK_UN,who);}
+static int open_flock_unlock_locked(efs_ino_t i,uint64_t who){assert(pthread_mutex_trylock(&edge)==EBUSY);return efs_client_rpc_flock(g_client.export_id,i,EFS_FLOCK_UN,who);}
 static int efs_open_flock_call(efs_ino_t i,uint32_t op,uint64_t who,struct efs_file_handle*h){assert(h&&h->ino==i);return efs_client_rpc_flock(g_client.export_id,i,op,who);}
 /* Only the old source calls these: retain an executable negative control. */
 static int flock_armed_take(efs_ino_t i,uint64_t*o){(void)i;*o=555;old_takes++;return 1;}

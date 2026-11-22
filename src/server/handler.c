@@ -133,6 +133,21 @@ int server_handlers_stopping(void)
     return __atomic_load_n(&g_handlers_stopping, __ATOMIC_ACQUIRE);
 }
 
+#if EFS_FAULTS
+/* K146 (test only): EFS_FAULT_FLOCK_UN_FAIL_FILE names a file; the first unlock request that finds it deletes it
+ * and is answered with an error, unexecuted (the lock stays held, the caller has no proof). Fires once. */
+static int flock_un_fault(uint32_t op)
+{
+    const char *gate = getenv("EFS_FAULT_FLOCK_UN_FAIL_FILE");
+
+    if (!gate || !(op & EFS_FLOCK_UN) || unlink(gate) != 0)
+        return 0;
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr, "handler: EFS_FAULT_FLOCK_UN_FAIL_FILE refused an unlock\n");
+    return 1;
+}
+#endif
+
 static int handler_stop_gate(void)
 {
     if (!__atomic_load_n(&g_handlers_stopping, __ATOMIC_ACQUIRE))
@@ -1243,6 +1258,9 @@ void server_handle_conn(struct efs_conn *conn)
                     uint32_t suffix=(req->op&EFS_FLOCK_GETLK)?EFS_SESS_WIRE_LEN:EFS_OPID_WIRE_LEN;
                     uint32_t extra=(req->op&EFS_FLOCK_RETAINED)?EFS_FLOCK_WAIT_EXTRA_LEN:0;
                     rtype=EFS_MSG_INODE_FLOCK_REPLY;
+#if EFS_FAULTS
+                    if(flock_un_fault(req->op))r.status=EFS_INODE_RPC_ERROR; else
+#endif
                     if(payload_len==sizeof(*req)+EFS_FLOCK_RANGE_LEN+suffix+extra) {
                         const uint8_t *body=(const uint8_t*)req+sizeof(*req);
                         memcpy(&lstart,body,8);memcpy(&lend,body+8,8);
