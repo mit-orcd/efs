@@ -19406,15 +19406,22 @@ static int host_wait_refs(struct efs_raft_host *h, struct host_idx_ref *refs,
  * led nonsolo prefixes share the physical log barrier across groups. A role change
  * fails local-only submission; it cannot forward while the log is held. */
 #define HOST_CMD_COHORT_MAX 8
+#define HOST_CMD_COHORT_CMD_MAX 2560u
 struct host_command_cohort {
     struct efs_raft_host *host;
     unsigned n;
     struct {
         struct host_idx_ref *ref;
         uint32_t bytes;
-        uint8_t cmd[EFS_TXN_PREPARE_MAX];
+        uint8_t cmd[HOST_CMD_COHORT_CMD_MAX];
     } item[HOST_CMD_COHORT_MAX];
 };
+/* The cohort is a stack local (two on a MKDIR). Eight maximum-size PREPAREs
+ * (EFS_TXN_PREPARE_MAX, symlink-sized values) would cost ~73 KB each of the
+ * 1 MB efsd thread stack; a larger command flushes the cohort and goes out on
+ * its own, in order. */
+_Static_assert(sizeof(struct host_command_cohort) <= 24u * 1024u,
+               "host_command_cohort is a stack local: keep it small");
 static __thread struct host_command_cohort *host_command_capture;
 static int host_report_release(struct efs_raft_host *h, int held);
 
@@ -19464,7 +19471,11 @@ static int host_command_cohort_add(struct efs_raft_host *h,
     struct host_command_cohort *c=host_command_capture;
     if (!c || c->host!=h) return host_propose(h,ref->group,cmd,bytes,
                                             &ref->idx,&ref->term,hint);
-    if (bytes>sizeof(c->item[0].cmd)) return EFS_ERR_INVAL;
+    if (bytes>sizeof(c->item[0].cmd)) {
+        int rc=host_command_cohort_flush(c,hint);
+        if (rc!=EFS_OK) return rc;
+        return host_propose(h,ref->group,cmd,bytes,&ref->idx,&ref->term,hint);
+    }
     if (c->n==HOST_CMD_COHORT_MAX) {
         int rc=host_command_cohort_flush(c,hint);
         if (rc!=EFS_OK) return rc;
@@ -19663,16 +19674,8 @@ static int host_txn_batch_submit(struct efs_raft_host *h, const struct host_txn_
                                  struct host_idx_ref *ref, const uint8_t *cmd,
                                  uint32_t bytes, int *hint)
 {
-    struct host_command_cohort *c = host_command_capture;
-
     if (!b->cohort)
         return host_propose(h, ref->group, cmd, bytes, &ref->idx, &ref->term, hint);
-    if (c && c->host == h && bytes > sizeof(c->item[0].cmd)) {
-        int rc = host_command_cohort_flush(c, hint);
-        if (rc != EFS_OK)
-            return rc;
-        return host_propose(h, ref->group, cmd, bytes, &ref->idx, &ref->term, hint);
-    }
     return host_command_cohort_add(h, ref, cmd, bytes, hint);
 }
 

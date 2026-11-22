@@ -85,6 +85,36 @@ be refused. It is wired into `make test` and `tests/budgets.tsv`. On
 I did not narrow the symlink-target bound to one record kind: that touches
 `kv_snap.c`, `create.c` and the Y1 files.
 
+## 4. Review follow-up (stack frames beyond `res_acc`)
+
+The review of `548877b5d` found the same hazard in `struct host_command_cohort`
+(`src/server/raft_host.c`): eight inline `cmd[EFS_TXN_PREPARE_MAX]` slots, and
+`EFS_TXN_PREPARE_MAX` rose from 2,498 to 9,120, so about 73 KB per cohort, a
+stack local in six functions. A MKDIR holds one and calls `host_txn_commit`,
+which holds another.
+
+- Fix: each slot is `HOST_CMD_COHORT_CMD_MAX` = 2,560 bytes (the old maximum
+  rounded up; about 20 KB per cohort) with `_Static_assert(sizeof(cohort) <=
+  24 KB)`. A command larger than a slot (a symlink-bearing PREPARE) flushes the
+  cohort and is proposed on its own, in order, instead of failing with
+  `EFS_ERR_INVAL`; the same rule already existed in `host_txn_batch_submit`
+  and now lives once in `host_command_cohort_add`. No allocation on the hot
+  path.
+- `txn_resolve_acc` no longer `memset`s the `calloc`ed accumulator.
+- `tests/test_txn_stack_frames.py` now compiles `txn.c`, `raft_host.c`,
+  `handler.c`, `inode_rpc.c`, `kv_snap.c` and `efs_mgmt.c` with the
+  Makefile's own `CC` and `CFLAGS` (`-O3`, project defines) and
+  `-Werror=frame-larger-than`: 32 KB for `txn.c`, 128 KB (an eighth of the
+  1 MB `EFSD_THREAD_STACK`) for the others, so a handler to host to txn chain of
+  a few such frames stays under half the stack. It accepts gcc's "larger than"
+  and clang's "exceeds limit". Mutants: the on-stack `res_acc`, and full-size
+  cohort slots with the static assertion removed; both are refused.
+- Frames still large and not touched here (`-fstack-usage`, project flags):
+  `server_raft_host_rename_at` 122 KB (owned by K149), `host_query_thread`
+  104 KB, `server_raft_host_rmdir` 81 KB, `server_raft_host_readdir` 72 KB,
+  `cmd_status` in `efs_mgmt.c` 72 KB. They pass the 128 KB limit but
+  `rename_at` has little headroom; they are a separate follow-up.
+
 ## Results
 
 | Command (fstor007) | Before (`5a0ecccca`) | After |
@@ -99,6 +129,15 @@ I did not narrow the symlink-target bound to one record kind: that touches
 | `make -j16 all`, `make -j16 efsd`, `test_make_test_recipe.py`, `gen_settings.py --check` | n/a | rc 0 |
 | `make test`, each recipe command run on its own | n/a | 607 PASS, 12 FAIL: `k136_create_capture`, `soak_symlink_probe`, `fuse_lease_retention`, `tmpdir_hygiene`, `open_lease`, `wb_worker_budget`, `declaration_gate_handler`, `report_owner_prepare` (Y2); `gc_status_expiry`, `expiry_cli`, `kv_kind_unique` (Y1); `fuse_worker_options` (no named owner, not touched here) |
 | Mac: `rebuild-code-graph.sh`, `test_code_graph.py`, `make docs-check` | n/a | rc 0 |
+
+Follow-up run (base `merge-wave111` `5470a780d`, fstor007, raw logs
+`~/efs-artifacts/y3-segv-mkdir-20261121-r2/` with `SHA256SUMS`): `make -j16 all`,
+`efsd`, `test-bins` rc 0; `test_txn_stack_frames.py` PASS (6 sources, both
+mutants refused, about 10 s); `tests_for meta/txn` and `server/raft_host` rc 0;
+ASan PASS (84 run, 0 failed); TSan PASS (70 run, 0 failed); W155 and K114
+`mkdir` PASS. The 12 failures of the first table are gone on this base (Y1 and
+Y2 merged). Timing was not measured: the cohort change removes stack use and
+adds no allocation, so no cost comparison was run.
 
 ## Reproduction
 
