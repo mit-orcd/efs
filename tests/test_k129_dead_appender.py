@@ -12,9 +12,11 @@ the idle publication needs 1 s) and is SIGKILLed. Mount B's append must then:
     (`stats_now_ms() + 30000`, write.c:368); the reserve loop checks it only
     before each attempt, so an in-flight RPC may run past it by at most
     EFS_IO_TIMEOUT_MS (include/efs/common.h:75, 30000). Measured 25.5 to 25.7 s;
-  - leave `append-foreign-open ino=... rc=...` in B's mount log (the cause).
-The operator fence of A's session (uuid from A's mount log) must exit 0, and
-the file size then counts A's 4 records, and B's append lands at offset 4 records. Whole file read back: A's published
+  - leave `append-foreign-open ino=... holder=UUID epoch=E shard=S holders=1` in
+    B's mount log (the cause and the holder, K155).
+`efs-mgmt raft-append-holders NODE:PORT INO` must name the same holder (A's log
+uuid is only the oracle); the operator fence takes the uuid from that query, must
+exit 0, and the query then lists no holder. The file size then counts A's 4 records, and B's append lands at offset 4 records. Whole file read back: A's published
 records are intact, A's unpublished ranges are holes (zeros: the fence retires
 them FENCED_HOLE; the bytes died with the client), B's record follows, size
 5 records. Three loopback daemons, about 30 s; make test-long. Runbook:
@@ -51,7 +53,7 @@ def main():
             c.wait_log(i, r'raft-host: formed: 3 members')
         c.wait_members([1, 2, 3], 3)
         a, b = Mount(c, 1, 'A'), Mount(c, 1, 'B')
-        uuid = re.search(r'session uuid=([0-9a-f]{32})', a.text()).group(1)
+        a_uuid = re.search(r'session uuid=([0-9a-f]{32})', a.text()).group(1)
         fda = os.open(a.path / 'f', os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
         for i in range(2):
             os.write(fda, body('A', i))
@@ -74,10 +76,26 @@ def main():
             assert e.errno == errno.EIO, e
         refused = time.time() - t
         assert LOW_S < refused < DEADLINE_S + ATTEMPT_S, f'B refused after {refused:.1f} s, want {LOW_S}..{DEADLINE_S + ATTEMPT_S} s'
-        assert re.search(r'append-foreign-open ino=\d+ len=%d rc=' % REC, b.text()), 'cause line missing: ' + b.text()[-2000:]
+        m = re.search(r'append-foreign-open ino=(\d+) len=%d rc=\S+ holder=([0-9a-f]{32}) epoch=(\d+) shard=(\d+) holders=1' % REC, b.text())
+        assert m, 'cause line missing or without the holder: ' + b.text()[-2000:]
+        ino = os.stat(b.path / 'f').st_ino
+        assert int(m.group(1)) == ino, (m.group(1), ino)
+        # K155: the operator needs no log of the dead client: the waiter's line and the
+        # server's own query name the holder; A's log uuid only checks that they are right.
+        assert m.group(2) == a_uuid, ('waiter line names', m.group(2), 'A is', a_uuid)
+        q = subprocess.run([str(MGMT), 'raft-append-holders', c.ep(1), str(ino)], env=env,
+                           capture_output=True, text=True, timeout=120)
+        assert q.returncode == 0, ('raft-append-holders', q.stdout, q.stderr)
+        h = re.search(r'holder uuid=([0-9a-f]{32}) epoch=(\d+) shard=(\d+) rows=(\d+)', q.stdout)
+        assert h and h.group(1) == a_uuid and h.group(2) == m.group(3) and h.group(3) == m.group(4) and int(h.group(4)) >= 1, q.stdout
+        assert 'holders=1 more=0' in q.stdout, q.stdout
+        uuid = h.group(1)  # from the query, as the runbook says
         rc = subprocess.run([str(MGMT), 'raft-session', c.ep(1), 'fence', uuid], env=env,
                             capture_output=True, text=True, timeout=120)
         assert rc.returncode == 0, ('fence', rc.stdout, rc.stderr)
+        q = subprocess.run([str(MGMT), 'raft-append-holders', c.ep(1), str(ino)], env=env,
+                           capture_output=True, text=True, timeout=120)
+        assert q.returncode == 0 and 'holders=0 more=0 open_rows=0' in q.stdout, ('after the fence', q.stdout, q.stderr)
         size = os.stat(b.path / 'f').st_size  # the fence keeps A's ranges in the size as holes
         assert size == 4 * REC, f'size after the fence {size}, want {4 * REC}'
         t = time.time()

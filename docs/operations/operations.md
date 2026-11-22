@@ -285,7 +285,7 @@ Metadata plane (Raft + KV):
 `efs-mgmt` also has a `raft-<op>` for every metadata operation
 (`raft-getattr`, `raft-lookup`, `raft-lookup-path`, `raft-create`, `raft-readlink`,
 `raft-unlink`, `raft-rmdir`, `raft-link`, `raft-setattr`, `raft-rename`,
-`raft-readdir`, `raft-publish`, `raft-getchunks`, `raft-append`,
+`raft-readdir`, `raft-publish`, `raft-getchunks`, `raft-append`, `raft-append-holders`,
 `raft-hold`, `raft-flock`, `raft-fcntl`) and `raft-session` for the
 session lifecycle (`raft-session fence` resumes a failed mount-session
 revoke). Those bypass FUSE and are the fastest way to test one operation

@@ -1952,6 +1952,22 @@ int efs_client_rpc_readlink(efs_export_id_t export_id, efs_ino_t ino,
     return EFS_OK;
 }
 
+/* K155: the sessions with OPEN append rows on ino (read-only). */
+int efs_client_rpc_append_holders(efs_export_id_t export_id, efs_ino_t ino,
+                                  struct efs_msg_append_holders_reply *out)
+{
+    if (!ino || !out) return EFS_ERR_INVAL;
+    struct efs_msg_inode_getattr req = {0};
+    req.export_id = export_id;
+    req.ino = ino;
+    int rc = rpc_send_recv_owner(ino, EFS_MSG_INODE_APPEND_HOLDERS, &req, sizeof(req),
+                                EFS_MSG_INODE_APPEND_HOLDERS_REPLY, out, sizeof(*out));
+    if (rc != EFS_OK) return rc;
+    if (out->rpc.status != EFS_INODE_RPC_OK) return rpc_status_to_efs(out->rpc.status);
+    if (out->n > EFS_APPEND_HOLDERS_MAX) return EFS_ERR_PROTO;
+    return EFS_OK;
+}
+
 /* Raft-mode readdir: the KV scans a dir in NAME order, so pagination uses
  * the server's (src, name) resume cookie, not an ino cursor (name order !=
  * ino order — an ino filter skips entries). src_io/name_io are in/out:

@@ -2484,6 +2484,65 @@ static int cmd_raft_create(int argc, char **argv)
     return 0;
 }
 
+/* K155: which sessions hold OPEN append rows on an inode. Read-only. */
+static int cmd_raft_append_holders(int argc, char **argv)
+{
+    char host[64];
+    uint16_t port;
+    int fd;
+    uint8_t reply_type;
+    void *reply = NULL;
+    uint32_t reply_len = 0;
+    struct efs_msg_inode_getattr req;
+    const struct efs_msg_append_holders_reply *r;
+
+    if (argc < 2) {
+        fprintf(stderr, "Usage:\n  efs-mgmt raft-append-holders <node:port> <ino>\n");
+        return 1;
+    }
+    if (parse_host_port(argv[0], host, sizeof(host), &port) != 0) {
+        fprintf(stderr, "Invalid address: %s\n", argv[0]);
+        return 1;
+    }
+    memset(&req, 0, sizeof(req));
+    req.ino = (efs_ino_t)strtoull(argv[1], NULL, 0);
+    fd = efs_connect_declared(host, port);
+    if (fd < 0) {
+        fprintf(stderr, "Cannot connect to %s:%u\n", host, port);
+        return 1;
+    }
+    efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
+    efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
+    if (send_recv(fd, EFS_MSG_INODE_APPEND_HOLDERS, &req, sizeof(req), &reply_type,
+                  &reply, &reply_len) != 0 ||
+        reply_type != EFS_MSG_INODE_APPEND_HOLDERS_REPLY ||
+        reply_len != sizeof(*r)) {
+        fprintf(stderr, "Failed to raft-append-holders\n");
+        free(reply);
+        close(fd);
+        return 1;
+    }
+    close(fd);
+    r = reply;
+    if (r->rpc.status == EFS_INODE_RPC_OK && r->n > EFS_APPEND_HOLDERS_MAX) {
+        fprintf(stderr, "Failed to raft-append-holders: malformed reply\n");
+        free(reply);
+        return 1;
+    }
+    printf("raft-append-holders status=%u ino=%llu holders=%u more=%u open_rows=%u shard=%u\n",
+           r->rpc.status, (unsigned long long)req.ino,
+           r->rpc.status == EFS_INODE_RPC_OK ? r->n : 0, r->more, r->nopen, r->shard);
+    for (uint32_t i = 0; r->rpc.status == EFS_INODE_RPC_OK && i < r->n; i++) {
+        char hex[33];
+        for (int j = 0; j < 16; j++) snprintf(hex + 2 * j, 3, "%02x", r->h[i].uuid[j]);
+        printf("holder uuid=%s epoch=%u shard=%u rows=%u first_off=%llu seq=%llu\n", hex,
+               r->h[i].epoch, r->shard, r->h[i].rows,
+               (unsigned long long)r->h[i].first_off, (unsigned long long)r->h[i].seq);
+    }
+    free(reply);
+    return r->rpc.status == EFS_INODE_RPC_OK ? 0 : 1;
+}
+
 static int cmd_raft_readlink(int argc, char **argv)
 {
     char host[64];
@@ -3815,6 +3874,8 @@ int main(int argc, char **argv)
         return cmd_raft_create(argc - 2, argv + 2);
     if (strcmp(cmd, "raft-readlink") == 0)
         return cmd_raft_readlink(argc - 2, argv + 2);
+    if (strcmp(cmd, "raft-append-holders") == 0)
+        return cmd_raft_append_holders(argc - 2, argv + 2);
     if (strcmp(cmd, "raft-unlink") == 0)
         return cmd_raft_unlink(argc - 2, argv + 2);
     if (strcmp(cmd, "raft-rmdir") == 0)

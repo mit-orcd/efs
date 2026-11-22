@@ -34,6 +34,8 @@ MUTANTS = [
      r"AssertionError: \('fence'"),
     ('no-cause-line', 'kill', 'src/client/efs_fuse/append.c', '    if (foreign && (rc != EFS_OK || ns < len) && !efs_client_session_fenced()) {',
      '    if (0) {', r'AssertionError: cause line missing'),
+    ('holder-uuid-zeroed', 'kill', MA, '            memcpy(x->uuid,r.uuid,EFS_OPID_UUID_LEN);x->epoch=r.epoch;',
+     '            memset(x->uuid,0,EFS_OPID_UUID_LEN);x->epoch=r.epoch;', r"AssertionError: \('waiter line names'"),
     ('watermark-rewound', 'survive', MA, BASE, BASE + '    if (hole) cur.watermark = rsv.off;\n', ''),
     ('retire-as-completed', 'survive', AP, RET, RET.replace('FENCED_HOLE', 'COMPLETED', 1), ''),
     ('hole-zero', 'survive', MA, '    hole = (outcome != EFS_META_APPEND_COMPLETED);', '    hole = 0;', ''),

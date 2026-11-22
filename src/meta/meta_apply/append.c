@@ -1411,6 +1411,59 @@ int efs_meta_apply_append_open(struct efs_kv *kv,efs_ino_t ino,uint64_t *offs,
     *n=page.n;return EFS_OK;
 }
 
+struct append_holders_page {
+    struct efs_append_holder *h;
+    uint32_t n, cap, seen, want;
+    uint8_t more;
+    int rc;
+};
+static int append_holders_cb(void *user,const uint8_t *key,uint32_t kl,
+                               const uint8_t *value,uint32_t length)
+{
+    struct append_holders_page *p=user;struct append_rsv r;
+    (void)key;(void)kl;
+    p->rc=unpack_append_rsv(value,length,&r);
+    if(p->rc!=EFS_OK)return 1;
+    if(r.state>APPEND_DONE){p->rc=EFS_ERR_PROTO;return 1;}
+    if(r.state!=APPEND_OPEN)return 0;
+    uint32_t i=0;
+    while(i<p->n && (memcmp(p->h[i].uuid,r.uuid,EFS_OPID_UUID_LEN) || p->h[i].epoch!=r.epoch))i++;
+    if(i==p->n) {
+        if(p->n==p->cap)p->more=1;
+        else {
+            struct efs_append_holder *x=&p->h[p->n++];
+            memcpy(x->uuid,r.uuid,EFS_OPID_UUID_LEN);x->epoch=r.epoch;
+            x->rows=1;x->first_off=r.off;x->seq=r.seq;
+        }
+    } else p->h[i].rows++;
+    return ++p->seen==p->want;
+}
+/* K155: the rows are read in offset order from the frontier, so the first row
+ * of a session is its lowest offset. */
+int efs_meta_apply_append_holders(struct efs_kv *kv,efs_ino_t ino,
+                                    struct efs_append_holder *out,uint32_t *n,
+                                    uint8_t *more,uint32_t *nopen)
+{
+    struct efs_meta_row row;struct append_cur cur;
+    uint8_t prefix[EFS_KV_KEY_MAX],start[EFS_KV_KEY_MAX];uint32_t pl,sl;
+    if(!kv || !out || !n || !more || !nopen || !ino)return EFS_ERR_INVAL;
+    struct append_holders_page page={.h=out,.cap=*n};
+    *n=0;*more=0;*nopen=0;
+    int rc=efs_meta_apply_get_inode(kv,ino,&row);
+    if(rc==EFS_OK)rc=load_append_cur(kv,ino,row.generation,&cur);
+    if(rc!=EFS_OK)return rc;
+    *nopen=cur.nopen;
+    if(!cur.nopen)return EFS_OK;
+    page.want=cur.nopen;
+    rc=efs_kv_key_append_rsv_prefix(efs_kv_inode_shard(ino),ino,row.generation,prefix,&pl);
+    if(rc==EFS_OK)rc=efs_kv_key_append_rsv(efs_kv_inode_shard(ino),ino,row.generation,cur.frontier,start,&sl);
+    if(rc==EFS_OK)rc=efs_kv_scan_from(kv,prefix,pl,start,sl,append_holders_cb,&page);
+    if(page.rc!=EFS_OK)return page.rc;
+    if(rc!=EFS_OK && rc!=1)return rc;
+    if(page.seen!=page.want)return EFS_ERR_BUSY; /* the cursor moved under the scan */
+    *n=page.n;*more=page.more;return EFS_OK;
+}
+
 struct session_append_scan {
     uint32_t shard,epoch;
     const uint8_t *uuid;
