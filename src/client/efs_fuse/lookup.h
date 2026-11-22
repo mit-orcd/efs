@@ -5,7 +5,7 @@
 
 /* lookup.c: LOOKUP, SETATTR and deep-callback sampling.
  *
- * Owns no state beyond the sampler. fill_entry* render a fuse_entry_param
+ * Owns the sampler and the K159 pin tables (see the block comment in lookup.c). fill_entry* render a fuse_entry_param
  * with attr_timeout 0 (the kernel revalidates every attribute); lookup_fill
  * memoizes the row the current GETATTR fetched (getattr.h thread-locals).
  * struct deep_callback_sample brackets one handler
