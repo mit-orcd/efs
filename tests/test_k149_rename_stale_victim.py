@@ -24,6 +24,19 @@ HOOK = 'EFS_FAULT_RENAME_HOLD_VICTIM_FILE'
 PAYLOAD = b'V' * 70000
 
 
+def session(group, seq):
+    """A raw-tool session uuid (EFS_MGMT_SESSION) whose shard is in `group`: the handler's session admission then
+    reads a group node 3 still applies, not the stalled one (efs_kv_session_shard: FNV-1a over the 16 bytes)."""
+    for i in range(4096):
+        u = bytes([1 + seq, 0x49, 0x4b, 0x14, 9] + [0] * 9) + i.to_bytes(2, 'big')
+        h = 2166136261
+        for b in u:
+            h = ((h ^ b) * 16777619) & 0xFFFFFFFF
+        if (0 if (h & 0xFFF) & 1 else 2) == group:
+            return u.hex()
+    raise AssertionError('no session uuid')
+
+
 def main():
     if not k.fuse_ok():
         print('K149 rename stale victim: NOTRUN (FUSE unavailable)')
@@ -53,13 +66,10 @@ def main():
                 break
         else:
             raise AssertionError('no directory in the victim group')
-        for i in range(64):                      # victim inode in group B, source inode in group A
-            (d / f'v{i}').write_bytes(PAYLOAD)
-            if grp((d / f'v{i}').stat().st_ino) == gb:
-                vname = f'v{i}'
-                break
-        else:
-            raise AssertionError('no file in the victim group')
+        (d2 / 'w').write_bytes(PAYLOAD)          # a file's inode is in its directory's group: d2/w is in B
+        assert grp((d2 / 'w').stat().st_ino) == gb
+        vname = 'v'
+        os.link(d2 / 'w', d / vname)             # d/v: dentry in A, inode in B
         for i in range(64):
             (d / f's{i}').write_bytes(b'S')
             if grp((d / f's{i}').stat().st_ino) == ga:
@@ -69,7 +79,6 @@ def main():
             raise AssertionError('no source in the directory group')
         k.place_leaders(c, 3, groups=(ga,), timeout=15)
         k.place_leaders(c, 1, groups=(gb,), timeout=15)
-        os.link(d / vname, d2 / 'w')
         dino = d.stat().st_ino
         t = kv.lookup(c, 3, dino, vname)
         assert t['nlink'] == 2 and grp(t['ino']) == gb, t
@@ -85,7 +94,7 @@ def main():
 
         def rename(key):
             res[key] = kv.mgmt(c, 3, 'raft-rename', c.ep(3), str(dino), sname, str(dino), vname,
-                               env={'EFS_MGMT_VICTIM': tup})
+                               env={'EFS_MGMT_VICTIM': tup, 'EFS_MGMT_SESSION': session(ga, 0)})
         th = threading.Thread(target=rename, args=('stale',), daemon=True)
         th.start()
         end = time.monotonic() + le.DEADLINE
@@ -110,12 +119,14 @@ def main():
         now = kv.lookup(c, 1, dino, vname)
         assert now['ino'] == t['ino'] and now['nlink'] == 1, now
         assert (d / vname).read_bytes() == PAYLOAD and (d / sname).read_bytes() == b'S'
-        out = kv.mgmt(c, 3, 'raft-rename', c.ep(3), str(dino), sname, str(dino), vname, env={'EFS_MGMT_VICTIM': tup})
+        out = kv.mgmt(c, 3, 'raft-rename', c.ep(3), str(dino), sname, str(dino), vname,
+                      env={'EFS_MGMT_VICTIM': tup, 'EFS_MGMT_SESSION': session(ga, 1)})
         assert kv.status(out) == 16, f'after catch-up the stale tuple must be MOVED: {out.strip()}'
         assert (d / vname).read_bytes() == PAYLOAD and (d / sname).read_bytes() == b'S'
         now = kv.lookup(c, 1, dino, vname)
         out = kv.mgmt(c, 3, 'raft-rename', c.ep(3), str(dino), sname, str(dino), vname,
-                      env={'EFS_MGMT_VICTIM': f"{now['ino']},{now['gen']},{now['rev']},{now['size']},{now['nlink']}"})
+                      env={'EFS_MGMT_VICTIM': f"{now['ino']},{now['gen']},{now['rev']},{now['size']},{now['nlink']}",
+                           'EFS_MGMT_SESSION': session(ga, 2)})
         assert kv.status(out) == 0 and (d / vname).read_bytes() == b'S' and not (d / sname).exists(), out
         m.close()
         k.assert_replicas_identical(c)
