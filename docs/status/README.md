@@ -18,7 +18,9 @@ living documents stay here, including the dated
 
 ## Current
 
-[Cgroup integration](../../results/soak/cgroup-integration-20261122.md): isolated merge with f82e40dde; native allocator, notification and repaired K136 checks PASS; Linux qualification NOTRUN. Active soak unchanged.
+[Cgroup integration](../../results/soak/cgroup-integration-20261122.md): scoped Linux memory/live PASS; full suite FAIL at inherited host_apply_dispatch stack-frame limit (8536 > 8192). Test hygiene and guard race corrected with retained failures. Integration held; no merge or soak deployment.
+
+Integration guard reproducer: `scripts/evidence/cgroup-budget/integration-scanfix-full.py`, with `scripts/evidence/cgroup-budget/store_inspection.py`; see the linked integration evidence for retained failures and bounds.
 
 [Concurrent-create provenance repair](../evidence/concurrent-create-provenance-20261122.md): reviewed suite hash and negative controls preserve fail-closed validation; native regression PASS, no product or live-soak fix claim.
 

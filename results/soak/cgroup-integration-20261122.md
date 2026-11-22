@@ -1,6 +1,9 @@
 # Reviewed cgroup fix integration — 2026-11-22
 
-Status: isolated integration prepared; Linux qualification NOTRUN.
+Status: scoped Linux memory/live regression PASS; full Linux suite FAIL/INCOMPLETE.
+Integration BLOCKED by the inherited transaction stack-frame gate; no devel or
+repair merge, push or active-soak deployment performed.
+Exact combined source: `aa0644dcb936b48e1c3cf0ffd0d73aa5a78fd46e`.
 Parents: devel `f82e40dde0c5bc92ab34395a724366d58525ff12` and reviewed branch
 `ba7502d2b9a3f764a46e76ca1b9476fc4be51244` (product a4a43451b).
 The [original qualification](cgroup-buffer-budget-20261122.md) remains scoped:
@@ -22,3 +25,134 @@ fixture. Use the prior source-bound controls with fresh output names, the same
 250MiB client/512MiB daemon limits,2GiB/member, TCP/direct I/O, guards and
 original deadlines. A serial `make test-all` is required before integration
 is described as fully qualified. No push or active-soak restart is authorized.
+
+## Combined-candidate qualification
+
+Host fcstor013 (EPYC 7402P, Linux x86_64, XFS), three private loopback
+TCP/direct-I/O daemons, four mounts and eight background workers. All-user
+process inspection found no other EFS/test workload before admission. This
+is a functional gate, not a performance comparison or distinct-host proof.
+No active VM soak service was accessed or redeployed.
+
+The fresh Git export was built with `EFS_GIT_ID=aa0644dcb`,
+`EFS_FUSE_PREFIX=/tmp/efs-four-timeouts-20261122/fuse-prefix` (FUSE 3.16.2),
+`make -j2 efsd efs-fuse efs-mgmt tests/test_buf_memory_limit tests/test_bufpool tests/test_bufpool_cgroup`.
+Native parser, allocator, pressure notifications and repaired K136 capture PASS.
+The original 300MiB truncate PASS (1.9s); creates, many-files, mtime and names
+PASS at unchanged 15/75/15/15s deadlines. Runner elapsed times were
+0.501/1.104/0.740/0.454s. Background transactions:72/72 PASS, no guard failures,
+client exit0, no remaining owned mounts.
+
+Real cgroup controls PASS:250MiB cap gives125MiB body budget;64MiB gives32MiB;
+three32MiB overrides stay96MiB;32MiB/1GiB/32MiB overrides are capped to125MiB.
+Valgrind parser and allocator PASS with zero errors; scoped Memcheck is not
+whole-product leak qualification. The previously retained LeakSanitizer fatal
+and full-suite K136 failure remain unchanged.
+
+Exact executed controllers are in `scripts/evidence/cgroup-budget/integration-history.py`,
+`integration-memory.py` and `integration-full.py`. They require the source export
+at `/tmp/efs-four-timeouts-20261122/qualification-aa0644dcb`, the existing owned
+fixture marker, and a lease refreshed every20s with expiry90s. The history and
+full-suite guards require at least5GiB data/1GiB OS free,200MiB MemAvailable and
+less than6GiB fixture usage; loss of the lease stops only owned units. History
+uses512MiB daemon/250MiB client caps and2GiB/member; full suite uses2GiB RAM,
+CPU200%,1200s unit bound and serial `make test-all`. Run only in a new output
+namespace and do not overwrite existing evidence or concurrently run controllers.
+
+Raw logs and results stay on fcstor013 under
+`/home/erbmi1/efs-artifacts/four-timeouts-20261122/`, specifically
+`integration-history/`, `integration-memory-gates/`, and `full-aa0644dcb/`.
+SHA256 of history result: `3cd5525a26095b9c7a1757d868c1cc9e8cb8c12e019a822a86efd32d3f9ef903`;
+memory result: `794654f3bf4a810ad8e8ef1d4ef65c39b79e9d57b665410f8eefaf93eb8fbb06`.
+Built binary hashes (efsd, efs-fuse, efs-mgmt):
+
+```
+c7034f759d5347e9dc214f64fef9e69978c49322e5410d739b8df0ad7e4cc59c
+dc772b483fbd27aa4eeaf5e401601347a19505fe178d542f9fc9f49b8b993f7b
+32ba091689753ddaa4f5aefe57c964f8fe68810214c5e820c0baedea64e8bff5
+```
+
+The four original distributed-soak timeout causes remain OPEN. This integration
+preserves barriers, ReadIndex and deadlines. Cgroup v1 limits, hidden ancestors,
+sibling usage and runtime cgroup changes remain outside the scoped fix.
+
+## Preserved full-suite failure and correction
+
+The first combined-source run (`aa0644dcb`) stopped after287.244s at
+`tests/test_tmpdir_hygiene.py`: the new parser test used bare `mkdtemp()` and
+hard-coded `/tmp/efs-buf-limit-XXXXXX`. No guard failed and no mounts remained.
+The remainder was NOTRUN, not PASS. Its original log and result remain under
+`full-aa0644dcb/`. Correction `5e6b7f0b1` uses `efs_test_path` and
+`efs_test_mkdtemp`; parser and hygiene checks PASS locally. No product code,
+assertions, memory limits or test deadlines changed. A fresh source export and
+separate output `full-5e6b7f0b1/` are used for the rerun.
+
+Linux build and six memory controls also PASS on `5e6b7f0b1`; the live history
+result above remains explicitly attributed to `aa0644dcb`, whose product code
+is identical. Rerun controllers: `integration-hygiene-full.py` and
+`integration-hygiene-memory.py` in the same committed script directory, with
+fresh output names and the same guards. That rerun was interrupted as recorded below.
+
+## Inspection race, retained interruption
+
+`full-5e6b7f0b1/` was interrupted after418.148s by the external resource guard,
+not a test verdict: `du` saw an owned temporary `.stop` file disappear during
+its scan and returned1. The exact receipt records70385664bytes and ENOENT;
+no storage threshold was exceeded. Cleanup left no owned processes or mounts.
+This result remains INCOMPLETE and is not overwritten.
+
+Guard correction `c339061e8` (`scripts/evidence/cgroup-budget/store_inspection.py`) permits at most three
+complete rescans within the original four-second total inspection deadline,
+only for ENOENT of paths under the exact owned fixture. A successful rescan is
+required; repeated disappearance, foreign paths, permission failures, malformed
+output or any other error still refuse. The6GiB limit is unchanged. Six injected
+regressions PASS locally and on Linux. The corrected controller `scripts/evidence/cgroup-budget/integration-scanfix-full.py`
+runs the unchanged `5e6b7f0b1` source serially with a fresh TMPDIR and
+`full-5e6b7f0b1-scanfix/` output. Existing compiled objects are reused; neither
+source nor binaries are changed. This is a justified harness correction, not an
+unchanged repeat-until-green. The closed result is below.
+
+## Final gate blocker
+
+The corrected-inspection run on source `5e6b7f0b1` ended after280.746s with
+exit2 at `tests/test_txn_stack_frames.py` (`Makefile:975`):
+`host_apply_dispatch` in `src/server/raft_host.c` has an8536-byte frame,
+exceeding that file's default8192-byte limit. GCC is11.5.0
+(Red Hat11.5.0-14), with the project's normal optimization flags. The run passed
+the earlier hygiene failure and stop-control stages. No resource guard failed;
+no owned process or mount remained after the controller completed.
+The remaining suite, including `test-long`, is NOTRUN. This is a failing frame
+regression gate, not evidence of a stack overflow or a cgroup regression.
+
+`git diff f82e40dde 5e6b7f0b1 -- src/server include src/meta tests/test_txn_stack_frames.py`
+is empty: the server implementation, its included interfaces and frame gate
+are inherited byte-for-byte from the devel parent. No independent full run of
+that parent is claimed. The dispatcher's SETTLE arm includes a32-ticket array;
+its contribution versus compiler inlining still needs diagnosis before changing
+code or any frame budget. The integration does not change this code or relax
+the limit. A qualified resolution of this inherited gate is required before
+merging; devel and the repair branch remain at their prior tips.
+
+SHA256 of retained logs, in run order:
+
+```
+full-aa0644dcb/test-all.log       afa84558d9056442518d045bf660a889f40bda3e7ac40cee73acf68a3b230ebb
+full-5e6b7f0b1/test-all.log        1453f7abe3709bb8d752e4c349ecfdf1b6ae771003212b73aa1329969c9c4eea
+full-5e6b7f0b1-scanfix/test-all.log a4e29fed6104c4dd618c92c98d3a80adc0b8f45b0b47fb9aa1c9e75e1a7572be
+full-5e6b7f0b1-scanfix/result.json 863e1db95e39e13fc54a875def1ef85bc4282bd2546945d54f6fabda26f3144c
+```
+
+Corrected source binaries (efsd, efs-fuse, efs-mgmt):
+
+```
+61b796e9ae8038ca61e7dc27abee7c7a7a2b778f881ad71de48392b956f8f0f3
+d68d9a362b1e22757a8a2bf457c05e39c9510832fad2b1dc33b995819740f9e2
+379653f7065242fcc1505166482f0be3a23541fbd8ffe57191e8a70ba6aa01d1
+```
+
+Raw failed logs, partial fixture data and all earlier open-investigation stores
+remain on fcstor013. Main and repair uncommitted files were saved outside Git
+and verified unchanged; none was stashed, discarded or merged over.
+
+Closed cleanup receipt: `integration-closure.json` in the same remote evidence
+root confirms no owned processes/mounts and the write lease withdrawn.

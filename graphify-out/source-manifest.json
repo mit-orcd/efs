@@ -133,9 +133,11 @@
     "scripts/evidence/b6/b6_full_loop.sh": 2,
     "scripts/evidence/cgroup-budget/frozen-history.py": 10,
     "scripts/evidence/cgroup-budget/full-suite.py": 1,
+    "scripts/evidence/cgroup-budget/integration-scanfix-full.py": 1,
     "scripts/evidence/cgroup-budget/latency-control.py": 10,
     "scripts/evidence/cgroup-budget/memory-gates.py": 0,
     "scripts/evidence/cgroup-budget/mtime-attribution.py": 10,
+    "scripts/evidence/cgroup-budget/store_inspection.py": 2,
     "scripts/evidence/cgroup-budget/sync-delay.c": 6,
     "scripts/evidence/d25/d25_step2_gates.sh": 6,
     "scripts/evidence/d25/d25_step3_gates.sh": 11,
@@ -1270,6 +1272,7 @@
     "tests/test_buf_memory_limit.c": 2,
     "tests/test_bufpool.c": 12,
     "tests/test_bufpool_cgroup.c": 2,
+    "tests/test_cgroup_store_inspection.py": 11,
     "tests/test_checkpoint_worker.py": 1,
     "tests/test_child_vec_index.c": 8,
     "tests/test_chown_permissions.py": 1,
@@ -2141,9 +2144,11 @@
     "scripts/evidence/b6/b6_full_loop.sh": "50da204dd0b7263b19b60cbe8aedfcbcf2ea8198b183a1d6b9a3893cbcb25201",
     "scripts/evidence/cgroup-budget/frozen-history.py": "c536d857700eebc8b47d4d3c7d40e06f9b5cc6d543f9ddd1f2bbe4d7bb185923",
     "scripts/evidence/cgroup-budget/full-suite.py": "097759e32905a59bb854eb65a95953d86c4a361c2538ffde8cea17e3cd75a88e",
+    "scripts/evidence/cgroup-budget/integration-scanfix-full.py": "87d1a8e2b2cf014c925af7a46cdc5796f72b5c87e25e8f380a3c2d8db0dbc318",
     "scripts/evidence/cgroup-budget/latency-control.py": "e336f8b7ba42f41185a43c1a6c067795853a0afa5a73e201871d1245843bed5e",
     "scripts/evidence/cgroup-budget/memory-gates.py": "b66f45e50541a0a19fb1fd924a1ed15bf2edc6f5595a3d6fab4b1a7b0cc9716b",
     "scripts/evidence/cgroup-budget/mtime-attribution.py": "9275732d5b006f2a48e31a884b1f39c1f5b0a21d3ae58a39844c0aa968d03f56",
+    "scripts/evidence/cgroup-budget/store_inspection.py": "3ce2ffa99e6099b06598b5ba06e78875d11b23866461e4743650d8401945cd7c",
     "scripts/evidence/cgroup-budget/sync-delay.c": "92b8d6d453df98c5b63b2bfa5406862107998049ae1db036975a01966dc14c02",
     "scripts/evidence/d25/d25_step2_gates.sh": "474453cd53513e11b5cdf26e5b8c8102a638d4355a407c43e8499762cfec563a",
     "scripts/evidence/d25/d25_step3_gates.sh": "2771ae4d4afe1e159f78dbe1eff8f0be5817a3495b3211471f36c23ea630ece4",
@@ -3290,9 +3295,10 @@
     "tests/test_bench_lookup_walk.py": "ac1ac661f5529af2d4b65b811bc691d71f4e884e4b9a9eb609b6732347c7625e",
     "tests/test_bench_profile.py": "308f32aa254e79f34a3f437380d7d9422aaf4adb6f2e5e84c63a0d3db6637f63",
     "tests/test_bench_published.py": "4e5306aebe74e37a078f7b8a7aec429a6b4bb5cbd1fa86682782ec8c2e6d96d6",
-    "tests/test_buf_memory_limit.c": "904e288692d4960ddc155ade3d675108f060e3851e30fbdbbc8875a8e8ad6daf",
+    "tests/test_buf_memory_limit.c": "5e8d85c5edda890cecef548874131b6d0d233d0a4c675e26d2520f01d5430e10",
     "tests/test_bufpool.c": "78eed9beff704ba7e4d895b359bbad25a4e3ec708b6746ae187ce63e38d30dea",
     "tests/test_bufpool_cgroup.c": "50422119f1d233ef18b6036c6e9169c8c843b3d644d6b9962868e923a8c4a6b8",
+    "tests/test_cgroup_store_inspection.py": "85e12f494de158c22b70842061a02bc63668d8565eeb731f334385af47b5a362",
     "tests/test_checkpoint_worker.py": "9438abfa3ab4ef3a282d55dc5358c739e2292dbe1a7de09b4313c04b892793dd",
     "tests/test_child_vec_index.c": "0e094c1a5ff1cb652730dfb60732bf6d5f581c430e2ee41c58248015ef37e251",
     "tests/test_chown_permissions.py": "7faac8c2b66869b14aa224c4419dda5824dd6d7465593225900ddaa0a5288bdc",
@@ -3983,10 +3989,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2772
+    "calls": 2776
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "f82e40dde0c5bc92ab34395a724366d58525ff12"
+  "source_commit": "c339061e82dc5e240817d8ea11e85633863f6faf"
 }
