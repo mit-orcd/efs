@@ -237,8 +237,6 @@ int efs_fuse_setlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
     }
 }
 
-#define EFS_FLOCK_ADMISSION_MS 30000
-
 int efs_fuse_flock_ino(fuse_ino_t ino, struct fuse_file_info *fi, int op)
 {
     efs_ino_t fh = efs_file_ino(fi, (efs_ino_t)ino);
@@ -258,7 +256,8 @@ int efs_fuse_flock_ino(fuse_ino_t ino, struct fuse_file_info *fi, int op)
      * inode stripe keeps its plain lock. Not interruptible: FUSE INTERRUPT is not looked at while it waits. */
     uint64_t previous=efs_client_rpc_deadline_ms();
     int windowed=!(rpc_op&EFS_FLOCK_WAIT);
-    uint64_t limit=stats_now_ms()+EFS_FLOCK_ADMISSION_MS;
+    const uint64_t admission_ms=30000; /* the budget a namespace callback has (ll_run.c) */
+    uint64_t limit=stats_now_ms()+admission_ms;
     if(previous && previous<limit)limit=previous;
     for(;;) {
         uint64_t sig=efs_client_opid_sig(); /* before the attempt: an identity ending during it is not missed */

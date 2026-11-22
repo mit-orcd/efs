@@ -34,6 +34,7 @@ static uint64_t stats_now_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTON
 int efs_client_rpc_past_deadline(void){return mock_deadline && stats_now_ms()>=mock_deadline;}
 void efs_client_opid_wait(unsigned max_ms){usleep(max_ms*1000u);}
 void efs_client_opid_notify(void){}
+void efs_client_busy_retry_note(void){}
 struct efs_client g_client;
 struct fuse_file_info { uint64_t fh, lock_owner;unsigned flock_release; };
 struct efs_file_handle {uint64_t flock_owner;int flock_owner_known;};

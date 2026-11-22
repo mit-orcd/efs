@@ -21,6 +21,7 @@ static int expired;
 int efs_client_rpc_past_deadline(void){return expired;}
 uint64_t efs_client_rpc_deadline_ms(void){return 0;}
 static int flock_admit_fault(void){return 0;}
+void efs_client_busy_retry_note(void){}
 static void opid_seed_locked(void){if(!g_client.opid_next){g_client.opid_next=1;g_client.opid_uuid[0]=1;g_client.opid_epoch=1;}}
 '''+''.join(fn(n) for n in ('static int opid_take_locked(','static int opid_try_begin(','static void opid_end(','static void opid_refresh_ack(','static void opid_refresh_wait_ack(','int efs_client_wait_begin(','static int wait_request_complete(','int efs_client_wait_resume(','int efs_client_wait_cancel(','int efs_client_wait_reset('))+r'''
 struct transport{int calls,known,rc,cancel;struct efs_opid id;};

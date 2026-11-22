@@ -10,7 +10,7 @@ orig = src.read_text()
 prefix = os.environ.get('EFS_FUSE_PREFIX')
 M = {
  'no wait for a refused admission': [("if(rc!=EFS_ERR_BUSY || !windowed || !efs_client_busy_retry_take())break;", "break;")],
- 'no time to wait (the limit is already past)': [("uint64_t limit=stats_now_ms()+EFS_FLOCK_ADMISSION_MS;", "uint64_t limit=stats_now_ms();")],
+ 'no time to wait (the limit is already past)': [("uint64_t limit=stats_now_ms()+admission_ms;", "uint64_t limit=stats_now_ms();")],
  'every BUSY of a NB request is waited for, not only the window': [("if(rc!=EFS_ERR_BUSY || !windowed || !efs_client_busy_retry_take())break;", "if(rc!=EFS_ERR_BUSY || !windowed)break;")],
 }
 def build():

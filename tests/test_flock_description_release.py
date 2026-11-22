@@ -49,6 +49,7 @@ static uint64_t efs_client_rpc_deadline_ms(void){return 0;}
 static uint64_t stats_now_ms(void){return 0;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){(void)d;}
 static uint64_t efs_client_opid_sig(void){return 0;}
+static int efs_client_busy_retry_take(void){return 0;}
 static void efs_client_opid_wait_changed(uint64_t s,unsigned m){(void)s;(void)m;}
 static int efs_open_close_unadmitted(efs_ino_t i){(void)i;return 0;}
 static int efs_wb_inode_stalled(efs_ino_t i){(void)i;return 0;}

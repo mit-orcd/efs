@@ -189,17 +189,6 @@ static uint64_t efs_open_retry_order(struct efs_open_ref *r)
 
 /* Stripe plus table mutex publish list/scheduling fields. Busy request bodies
  * belong to the foreground RPC until its release-store clears busy. */
-static void open_wait_schedule(struct efs_open_ref *r,struct efs_open_wait *w,int on);
-
-/* A flock release newly owed on this row earns the retry worker's next visit, once: a release that keeps failing then
- * waits its fair turn, it never keeps the row first (K21). */
-static void open_release_owed(struct efs_open_ref *r,struct efs_open_wait *w)
-{
-    if(w->release_after)return;
-    w->release_after=1;
-    pthread_mutex_lock(&g_open_mu);r->urgent=1;pthread_mutex_unlock(&g_open_mu);
-}
-
 static void open_wait_schedule(struct efs_open_ref *r,struct efs_open_wait *w,int on)
 {
     pthread_mutex_lock(&g_open_mu);
@@ -208,6 +197,15 @@ static void open_wait_schedule(struct efs_open_ref *r,struct efs_open_wait *w,in
     if(!w->pending)w->sequence=UINT64_MAX;
     r->retry_order=efs_open_retry_order(r);
     pthread_mutex_unlock(&g_open_mu);
+}
+
+/* A flock release newly owed on this row earns the retry worker's next visit, once: a release that keeps failing then
+ * waits its fair turn, it never keeps the row first (K21). */
+static void open_release_owed(struct efs_open_ref *r,struct efs_open_wait *w)
+{
+    if(w->release_after)return;
+    w->release_after=1;
+    pthread_mutex_lock(&g_open_mu);r->urgent=1;pthread_mutex_unlock(&g_open_mu);
 }
 
 static void open_wait_remove(struct efs_open_ref *r,struct efs_open_wait **link)
