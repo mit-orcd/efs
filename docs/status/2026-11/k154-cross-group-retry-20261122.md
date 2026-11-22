@@ -1,7 +1,10 @@
-# K154: a retried remove must see its first copy's receipt in the other group (design, Task X3)
+# K154: a retried remove must see its first copy's receipt in the other group (Task X3)
 
-**Status: DESIGN ONLY, no product code. Recommendation: (a), the gate probes the parent's shard P also when the
-name's dentry shard is in the other group. It costs one local key read, no cross-group round.**
+**Status: option (a) IMPLEMENTED on the K138 branch (commit `27fead2ba` and the test commits after it). The reproducer
+`tests/test_k154_foreign_retry.py` fails on devel (re-created name removed, 4 of 4) and passes on the branch (cross-group
+unlink 3 of 3, rmdir 1 of 1, same-group controls 2 of 2). Cost: cross-group unlink p50 +77 µs median (4 pairs, noise as
+large), same-group p50 +16 µs (noise). Linux gates in [Results](#results). K row: coordinator.**
+The page below keeps the design as decided.
 Evidence that the bug is real: [K138 page](k138-split-race-20261121.md#k154-live-confirmation-and-fix-design) and
 `tests/test_k154_foreign_retry.py` (re-created file removed, 4 of 4 cross-group runs on the K138 branch, and 4 of 4 on devel
 `8f2ac6540`, see [Reproducer](#reproducer)).
@@ -67,4 +70,61 @@ Devel baseline (tree `8f2ac6540` plus only the client hook of `inode_rpc.c` and 
 `k154dev-*.log`, `SHA256SUMS` in `~/efs-artifacts/x3-k138-20261121/`): cross-group unlink 3 of 3 and cross-group
 rmdir 1 of 1 REMOVED the re-created name (the retry returns 0); same-group unlink control SURVIVED. Rerun:
 `make tests/faults/symlink-replay-client tests/faults/efsd`, then
-`python3 tests/test_k154_foreign_retry.py cross unlink` (exit 1 while K154 is open).
+`python3 tests/test_k154_foreign_retry.py cross unlink` (exit 1 on a tree without the K154 fix).
+
+## Results
+
+Branch tree `27fead2ba` (code) for the reproducer, mutant and cost; `a76815328`/`d170acdd5` (tests only after it) for the
+unit and gate runs. Host node9900, logs `k154f-*.log` and `g-*.log` in `~/efs-artifacts/x3-k138-20261121/`, `SHA256SUMS`.
+
+| Check | Result |
+|---|---|
+| `tests/test_k154_foreign_retry.py` on devel `8f2ac6540` (+ hook, test) | cross unlink 3 of 3 and rmdir 1 of 1 REMOVED the re-created name (exit 1) |
+| same on the branch | cross unlink 3 of 3, cross rmdir 1, same-group unlink and rmdir: SURVIVED (exit 0) |
+| mutant `scripts/evidence/k138/p_probe_mutant.py` (no probe of a foreign-group parent shard) | the live test exits 1 (REMOVED) for unlink and rmdir |
+| `tests/test_k138_replay.py` (replay selector), 3 runs | pass; the old "no foreign-group read" assertion is now "probes in either group, UNREGISTERED is a miss, FENCED is returned" |
+| `test_namespace_session` (`foreign_group_receipt`), 3 runs | pass |
+| K138 live test (unlink-first and rmdir-first) | pass, 8 of 8, 0 EIO |
+| `scripts/tests_for.py meta/meta_apply` (49) and `server/raft_host` (210) | 259 of 259 pass |
+| `make -i test` | rc 0, no failure |
+| TSan / ASan `tests/sanitizer_check.sh` | PASS (70 run, 0 failed) / PASS (84 run, 0 failed) |
+| K138 unit, replay and live test under TSan and ASan (scratch copy of the gate script, not committed) | PASS 3 of 3 each |
+
+Not run under a sanitizer: the K154 live test (the fault client `tests/faults/symlink-replay-client` is not a sanitizer build).
+
+### Fenced session (requirement 1)
+
+`foreign_group_receipt` fences the session on P (and on H) and finishes the fence: the gate's read of P
+(`efs_meta_apply_opid_probe`) answers `EFS_ERR_FENCED`, before and after the finish. The gate returns it as an
+error (`host_remove_replay` maps only UNREGISTERED to a miss), so a retry of a fenced session is refused and never
+treated as a first attempt. The reclamation collector needs the completed global barrier and a durable floor above
+the epoch; the floor row stays after the receipts go, so the same probe still answers FENCED. (The unit test covers the
+fence, not the collector's deletion of receipts.)
+
+### A first copy that is still uncommitted (requirement 2)
+
+All three writes are entries of group A's log: the split (the parent row lives in group A), the first copy, and its
+receipt. They are totally ordered.
+- The first copy ordered BEFORE the split entry has applied, with its receipt on P, before the gate can read the split
+  layout (the gate's read is a ReadIndex on A), so the gate's probe of P hits.
+- The first copy ordered AFTER the split entry applies with the layout already SPLITTING: the apply's own-group check
+  (`efs_meta_apply_name_in_group`, K136, in `apply_unlink_cmd`; the same guard inside `efs_meta_apply_rmdir_group_admitted`)
+  finds the name's dentry shard in group B and answers BUSY without reading or writing the dentry. It cannot remove the
+  re-created name. Unit test: after the split the unlink check is false and the rmdir apply answers BUSY, the directory
+  stays.
+So no ordering lets the late first copy remove anything after the retry passed the gate on a miss.
+
+### Cost (requirement 4)
+
+`scripts/evidence/k138/remove_cost.py 300 [even|odd]`, 4 alternating pairs (pair 1 devel first, pair 2 branch first,
+...), p50 / p90 per run in µs, devel `8f2ac6540` against the branch:
+
+| Names | devel p50 / p90 per pair | branch p50 / p90 per pair | medians devel -> branch |
+|---|---|---|---|
+| even lane (dentry in the parent's group; unchanged path) | 647/698, 676/724, 660/696, 670/703 | 696/732, 631/697, 697/746, 665/716 | p50 665 -> 680.5, p90 700.5 -> 724 |
+| odd lane (dentry in the other group; the new probe) | 1767/1912, 1899/2078, 1858/1993, 1708/1842 | 1908/2032, 1872/2028, 1866/2042, 1973/2097 | p50 1812.5 -> 1890, p90 1952.5 -> 2037 |
+
+The same-group (even) path does not execute the new probe; its +15.5 µs median p50 difference is noise (the pair
+differences are +49, -45, +37, -5). The cross-group path pays one local key read: +77.5 µs at the median p50 (+4.3 %),
+with pair differences +141, -27, +8, +265 µs: the spread is larger than the difference, so four pairs do not prove a
+cost of that size. The host was shared (load about 30 of 192 cores).

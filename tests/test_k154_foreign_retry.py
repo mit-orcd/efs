@@ -11,7 +11,8 @@ Correct: the retry finds the first copy's receipt, answers OK and leaves the new
 skips the foreign group, finds the new dentry and removes it.
 
 usage: test_k154_foreign_retry.py [cross|same] [unlink|rmdir]   (default: cross unlink)
-Exit 0: the re-created name survived. Exit 1: DATA LOSS. Not wired into `make test-long` while K154 is open.
+Exit 0: the re-created name survived. Exit 1: DATA LOSS (K154, fixed by the gate's probe of the parent's shard).
+Not in `make test-long`: it needs the EFS_FAULTS client build named above (like test_xattr_replay_live.py).
 """
 import errno
 import os
