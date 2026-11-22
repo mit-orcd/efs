@@ -1651,6 +1651,23 @@ living documents stay here, including the dated
 
 ### Current
 
+[Dispatch stack-frame repair](../../results/soak/dispatch-stack-frame-20261122.md): isolated GCC 11.5.0 baseline 8536 >8192 reproduced; extracted SETTLE helper and dispatcher pass unchanged limits, targeted native and graph checks PASS. Full-suite/distributed qualification pending; active soak unchanged.
+
+[Mtime close attribution](../../results/soak/mtime-close-profile-20261122.md): diagnostic80/80 complete;69 sampled slow closes attribute10.261s to REPORT and5.532s to PUT, no measured wb/append-lock wait. Synthetic/profiling limits retained; original timeout OPEN, no active-soak change.
+
+[Cgroup integration](../../results/soak/cgroup-integration-20261122.md): scoped memory/live and all8 targeted sanitizer follow-ups PASS on pinned source. Original817-command aggregate preserved; reconciled same-source evidence covers814 PASS IDs,3 external/RDMA NOTRUN, with four timing overruns retained. All owned units closed. No shared merge/deployment. Batch [controller](../../scripts/evidence/cgroup-budget/catalogue_batches.py) and [controls](../../scripts/evidence/cgroup-budget/test_catalogue_batches.py).
+
+Integration guard reproducer: `scripts/evidence/cgroup-budget/integration-scanfix-full.py`, with `scripts/evidence/cgroup-budget/store_inspection.py`; see the linked integration evidence for retained failures and bounds. Earlier source-bound runs use
+`scripts/evidence/cgroup-budget/integration-history.py`,
+`scripts/evidence/cgroup-budget/integration-memory.py`,
+`scripts/evidence/cgroup-budget/integration-full.py`,
+`scripts/evidence/cgroup-budget/integration-hygiene-memory.py` and
+`scripts/evidence/cgroup-budget/integration-hygiene-full.py`.
+The separate phase diagnostic uses
+`scripts/evidence/cgroup-budget/measure-mtime-close-profile.py` and
+`scripts/evidence/cgroup-budget/mtime-close-profile.py`.
+
+
 [Concurrent-create provenance repair](../evidence/concurrent-create-provenance-20261122.md): reviewed suite hash and negative controls preserve fail-closed validation; native regression PASS, no product or live-soak fix claim.
 
 [Listing timeout attribution](../../results/readdir-listing-phase-20261122.md): native diagnostic controls PASS; repeated EFS timeout cause OPEN, live attribution NOTRUN. No product fix or deployment.
@@ -1662,6 +1679,14 @@ living documents stay here, including the dated
 [Concurrent-create timeout](../../results/soak/concurrent-create-timeout-20261122.md): native bounded observer PASS; six recorded15s timeouts remain OPEN, live phase attribution NOTRUN. No product fix or deployment.
 
 [K153 local notification candidate](../status/k/K153.md): deterministic/native regression PASS; independent review, Linux build and live acceptance pending. No active run changed.
+[Client cgroup budget candidate](../../results/soak/cgroup-buffer-budget-20261122.md): isolated baseline large-file OOM reproduced; a4a43451b native/live and scoped Memcheck PASS; full Linux suite stopped on inherited K136 harness compile failure. Original four soak timeouts remain OPEN.
+Replay scripts: [history](../../scripts/evidence/cgroup-budget/frozen-history.py),
+[memory gates](../../scripts/evidence/cgroup-budget/memory-gates.py),
+[full suite](../../scripts/evidence/cgroup-budget/full-suite.py),
+[latency control](../../scripts/evidence/cgroup-budget/latency-control.py),
+[mtime attribution](../../scripts/evidence/cgroup-budget/mtime-attribution.py),
+[diagnostic sync shim](../../scripts/evidence/cgroup-budget/sync-delay.c).
+
 
 [Normal09 deployed candidate](../../results/soak/qualification09-deployment-20261121.md): exact48300a2bc, Linux build and15regression scriptsPASS; first loaded round216PASS4FAIL3SKIP/223 with bothdeepcasesPASS; remainingtimeoutsOPEN. Prior diagnostic CLOSED/PRUNED4205/4205workloadPASS.
 
@@ -1753,6 +1778,10 @@ Continuous qualification02 (fdafd8248) remains active: first full coverage214PAS
 Write-pressure contention candidate4f7bef20e reviewed and integrated as289e247c6; targeted admission/background/cohort/budget and contention regressions PASS. Linux exact build and loaded natural-failure attribution remain OPEN. [Evidence](../../results/soak/write-pressure-contention-20261120.md). Many-file phase diagnostic integrated as651d71bef; attribution-only private run pending, unchanged frozen continuous workload.
 
 - [Filename directory diagnostic](../../results/soak/names-crazy-dirs-diagnostic-20261122.md): bounded native controls PASS; live EFS attribution and original latency acceptance NOTRUN.
+
+Combined integration full-gate controller: `scripts/evidence/cgroup-budget/combined-full.py`.
+
+Private mount-inspection/live control: `scripts/evidence/cgroup-budget/mountguard-live.py`; original-source initial-fsync reproduction: `scripts/evidence/cgroup-budget/initial-fsync.py`.
 
 
 ## Appendix 2 — Work queue — ordered items and source findings

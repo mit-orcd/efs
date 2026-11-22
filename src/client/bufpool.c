@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <unistd.h>
 #include "client_internal.h"
+#include "buf_memory_limit.h"
 
 #define BUF_SLAB_N 256
 #define BUF_SLAB_MAX 64
@@ -195,6 +196,15 @@ static void buf_init(void)
      * Read buffers are transient; writes never spend this headroom. */
     g_read = budget_env("EFS_DCACHE_READ_BYTES", 64ull << 20,
                          SLAB_BYTES, 1ull << 30);
+#ifdef __linux__
+    uint64_t memory=efs_buf_cgroup_limit("/proc/self/cgroup","/proc/self/mountinfo");
+    efs_buf_fit_memory(memory,EFS_CHUNK_SIZE,&g_hard,&g_drain,&g_read);
+    if (!g_hard || !g_drain || !g_read)
+        fprintf(stderr,"buf-budget: cgroup memory limit unavailable, unsupported or too small; body allocations refused\n");
+    efs_setting_u64("EFS_DCACHE_HARD_BYTES",g_hard);
+    efs_setting_u64("EFS_DCACHE_DRAIN_BYTES",g_drain);
+    efs_setting_u64("EFS_DCACHE_READ_BYTES",g_read);
+#endif
     const char *trace = getenv("EFS_BUF_BUDGET_TRACE");
     if (trace && trace[0] && strcmp(trace,"0"))
         fprintf(stderr,"buf-budget hard=%llu drain=%llu slab=%llu\n",
@@ -366,6 +376,7 @@ static void *buf_alloc(uint32_t len, int speculative)
     if (len <= EFS_CHUNK_SIZE && g_bp_n) {
         p = g_bp[--g_bp_n];
     } else if (len <= EFS_CHUNK_SIZE && g_bp_slabs < BUF_SLAB_MAX &&
+               SLAB_BYTES <= g_hard + g_drain + (read ? g_read : 0) &&
                g_backing + g_heap <= g_hard + g_drain + (read ? g_read : 0) - SLAB_BYTES) {
         /* Serialize creation: the registered slab and its free-list become
          * visible together. Slabs remain registered for process lifetime. */
