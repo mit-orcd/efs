@@ -824,6 +824,20 @@ static struct efs_conn *rpc_owner_conn_shard(uint32_t shard,
 }
 
 
+/* The connection for a retry loop's next attempt: the hinted member unless it
+ * is marked down (a NOT_PRIMARY hint can name the member whose wait was just
+ * cut; its conn is refused for the down cooldown), else another live voter,
+ * the one that just failed last. */
+static struct efs_conn *rpc_hint_or_voter(uint32_t shard, efs_node_id_t *target,
+                                          efs_node_id_t skip, efs_node_id_t *nid)
+{
+    if (*target && efs_client_node_is_down(*target))
+        *target = 0;
+    *nid = *target;
+    return *target ? efs_client_conn_get(*target)
+                   : raft_voter_conn_skip(shard, nid, skip);
+}
+
 static int rpc_send_recv_dual(uint8_t type, const void *req, uint32_t req_len,
                               uint8_t expect, void *reply, uint32_t reply_len,
                               int recv_ms);
@@ -2069,13 +2083,12 @@ int efs_client_rpc_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci,
         return EFS_ERR_INVAL;
     struct efs_msg_inode_writer_view req = {ino, gen, ci, 0};
     uint32_t shard = efs_kv_inode_shard(ino);
-    efs_node_id_t target = 0;
+    efs_node_id_t target = 0, skip = 0;
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
-        efs_node_id_t nid = target;
-        struct efs_conn *conn = target ? efs_client_conn_get(target) :
-                                         rpc_owner_conn_shard(shard, &nid);
+        efs_node_id_t nid;
+        struct efs_conn *conn = rpc_hint_or_voter(shard, &target, skip, &nid);
         if (!conn)
             return EFS_ERR_NET;
         if (efs_conn_send_msg(conn, EFS_MSG_INODE_WRITER_VIEW, &req, sizeof(req))) {
@@ -2085,10 +2098,13 @@ int efs_client_rpc_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci,
         uint8_t type = 0;
         uint32_t len = 0;
         void *payload = NULL;
+        /* K106: a read; a halted member's cut fails the receive and the same view is asked of another voter. */
+        efs_client_conn_await_reply(nid, conn);
         if (efs_conn_recv_msg(conn, &type, &payload, &len)) {
             free(payload);
             efs_client_conn_drop(nid, conn);
-            return EFS_ERR_NET;
+            rpc_retry_peer(shard, nid, &target, &skip, 1);
+            continue;
         }
         efs_client_conn_release(nid, conn);
         if (efs_client_rpc_past_deadline()) {
@@ -2899,19 +2915,24 @@ int efs_client_rpc_publication(const struct efs_msg_publication *request, int qu
         if(ready!=EFS_OK)return ready;
     }
     uint32_t shard=efs_kv_lane_shard(req.rec.ino,req.rec.chunk_index%EFS_META_LANES);
-    efs_node_id_t target=0;
+    efs_node_id_t target=0,skip=0;
     for(unsigned attempt=0;attempt<8;attempt++) {
         if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;
-        efs_node_id_t nid=target;
-        struct efs_conn *conn=target?efs_client_conn_get(target):rpc_owner_conn_shard(shard,&nid);
+        efs_node_id_t nid;
+        struct efs_conn *conn=rpc_hint_or_voter(shard,&target,skip,&nid);
         if(!conn)return EFS_ERR_NET;
         uint8_t msg=query_only==2?EFS_MSG_PUBLICATION_RETIRE:query_only?EFS_MSG_PUBLICATION_STATUS:EFS_MSG_PUBLICATION;
         if(efs_conn_send_msg(conn,msg,&req,sizeof(req))) {
             efs_client_conn_drop(nid,conn);return EFS_ERR_NET;
         }
         uint8_t type=0;uint32_t len=0;void *payload=NULL;
+        /* K106: submit and status carry the digest the host answers from its stored outcome (the caller's
+         * progress re-reads it); a halted member's cut repeats the exchange on another voter. */
+        if(query_only!=2)efs_client_conn_await_reply(nid,conn);
         if(efs_conn_recv_msg(conn,&type,&payload,&len)) {
-            free(payload);efs_client_conn_drop(nid,conn);return EFS_ERR_NET;
+            free(payload);efs_client_conn_drop(nid,conn);
+            if(query_only==2)return EFS_ERR_NET;
+            rpc_retry_peer(shard,nid,&target,&skip,1);continue;
         }
         efs_client_conn_release(nid,conn);
         if(type!=(query_only==2?EFS_MSG_PUBLICATION_RETIRE_REPLY:query_only?EFS_MSG_PUBLICATION_STATUS_REPLY:EFS_MSG_PUBLICATION_REPLY) || len!=sizeof(*out)) {
@@ -2958,13 +2979,12 @@ int efs_client_rpc_lane_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci, ui
         return EFS_ERR_INVAL;
     struct efs_msg_lane_writer_view req = {ino, gen, ci, cs};
     uint32_t shard = efs_kv_lane_shard(ino, ci % 64u);
-    efs_node_id_t target = 0;
+    efs_node_id_t target = 0, skip = 0;
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
-        efs_node_id_t nid = target;
-        struct efs_conn *conn = target ? efs_client_conn_get(target) :
-                                         rpc_owner_conn_shard(shard, &nid);
+        efs_node_id_t nid;
+        struct efs_conn *conn = rpc_hint_or_voter(shard, &target, skip, &nid);
         if (!conn)
             return EFS_ERR_NET;
         if (efs_conn_send_msg(conn, EFS_MSG_LANE_WRITER_VIEW, &req, sizeof(req))) {
@@ -2974,10 +2994,13 @@ int efs_client_rpc_lane_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci, ui
         uint8_t type = 0;
         uint32_t len = 0;
         void *payload = NULL;
+        /* K106: a read; a halted member's cut fails the receive and the same view is asked of another voter. */
+        efs_client_conn_await_reply(nid, conn);
         if (efs_conn_recv_msg(conn, &type, &payload, &len)) {
             free(payload);
             efs_client_conn_drop(nid, conn);
-            return EFS_ERR_NET;
+            rpc_retry_peer(shard, nid, &target, &skip, 1);
+            continue;
         }
         efs_client_conn_release(nid, conn);
         if (efs_client_rpc_past_deadline()) {

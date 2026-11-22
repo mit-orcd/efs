@@ -8,17 +8,19 @@ Usage: test_k114_read_sites.py getchunks|query|pinned|report|mkdir|bounded (one 
  query      an unpinned query snapshot calls the hook before its receive, then repeats on another voter (skip = failed node);
  pinned     a query pinned to a token's node is not cut (its failed receive is returned, not repeated);
  report     K114 fix 3: a REPORT through rpc_send_recv_dual_once never calls the hook (K122), run by behaviour with type 67 as
-            the real caller sends it and with other lengths and bounds; and the hook is called from exactly six places in
-            the whole file (rpc_send_recv_shard_once, efs_client_rpc_getchunks_fileid, query_snapshot_rpc, rpc_send_recv_dual_once, rpc_mkfs_exchange, efs_client_rpc_readdir_cur):
-            any other receive (writer view, publication, receipt query, mutations) that gains a call fails here
-            (their failure is returned to the caller, no repeat on another member: docs/status/2026-11/k114-fix2-read-sites-20261111.md);
+            the real caller sends it and with other lengths and bounds; and the hook is called from exactly nine places in
+            the whole file (rpc_send_recv_shard_once, efs_client_rpc_getchunks_fileid, query_snapshot_rpc, rpc_send_recv_dual_once, rpc_mkfs_exchange, efs_client_rpc_readdir_cur, and since K106 efs_client_rpc_writer_view, efs_client_rpc_lane_writer_view and efs_client_rpc_publication):
+            any other receive (lane bootstrap, publication retire, revoke ladder, mutations) that gains a call fails here;
  mkdir      K114 fix 3: an identified INODE_CREATE (a directory) through rpc_send_recv_dual_once calls the hook once per attempt,
             and after the cut repeats on the other dual voter with the same op-id bytes;
+ view, lane_view, publication  K106: the writer view, the lane writer view and the publication submit/status call the hook once per
+            attempt before the receive, then repeat on another voter (the cut member is down for the next pick) instead of waiting
+            out the transport timeout or returning the error; a publication retire (query_only=2) is not cut;
  bounded    K114 fix 3: the same request with a bound of its own (recv_ms > 0) is not cut (the probe must not outlast it)."""
 from pathlib import Path
 import os,re,shlex,subprocess,sys,tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parent));from sanitize_env import cflags,wrap
-case=sys.argv[1];assert case in('getchunks','query','pinned','report','mkdir','bounded'),case
+case=sys.argv[1];assert case in('getchunks','query','pinned','report','mkdir','bounded','view','lane_view','publication'),case
 root=Path(__file__).resolve().parents[1];r=(root/'src/client/inode_rpc.c').read_text()
 def cut(t,x,y):
  """text from the definition of x (not a prototype or a call) to the next y"""
@@ -32,7 +34,8 @@ if case=='report':
  for m in re.finditer(r'efs_client_conn_await_reply\(',body):
   fns=re.findall(r'^[A-Za-z_][\w \*]*?\b(\w+)\([^;{]*?\)\s*\{',body[:m.start()],flags=re.M|re.S)
   found.append(fns[-1])
- want=['efs_client_rpc_readdir_cur','rpc_send_recv_shard_once','efs_client_rpc_getchunks_fileid','query_snapshot_rpc','rpc_send_recv_dual_once','rpc_mkfs_exchange']
+ want=['efs_client_rpc_readdir_cur','rpc_send_recv_shard_once','efs_client_rpc_getchunks_fileid','query_snapshot_rpc','rpc_send_recv_dual_once','rpc_mkfs_exchange',
+       'efs_client_rpc_writer_view','efs_client_rpc_lane_writer_view','efs_client_rpc_publication']
  assert sorted(found)==sorted(want),(found,want)
  # who may send a raw-cut exchange (K106 round 4): the helper's callers, the callers of session_command_reply, the
  # session sub-commands, and the only two senders of RAFT_MKFS. session_revoke_submit stays RAW: its BEGIN must never be
@@ -53,6 +56,67 @@ if case=='report':
  sr=cut(body,'static int session_revoke_submit(','\n}\n')
  assert 'rpc_mkfs_exchange' not in sr and 'efs_client_conn_await_reply' not in sr and 'efs_conn_send_msg(conn,EFS_MSG_RAFT_MKFS' in sr,'session_revoke_submit must stay raw'
 CC=shlex.split(os.environ.get('CC','cc'))
+
+def build2(code):
+ with tempfile.TemporaryDirectory(prefix='efs-k106-views-') as d:
+  p=Path(d)/'t.c';p.write_text(code)
+  subprocess.run(CC+['-std=gnu11','-pthread']+cflags()+['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
+  q=subprocess.run(wrap()+[str(p.with_suffix(''))],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=90)
+  print(q.stdout,end='');assert q.returncode==0,(q.returncode,q.stderr)
+if case in('view','lane_view','publication'):
+ fnname={'view':'int efs_client_rpc_writer_view(','lane_view':'int efs_client_rpc_lane_writer_view(','publication':'int efs_client_rpc_publication('}[case]
+ end={'view':'static int rpc_writer_retry_pause(unsigned attempt)\n{','lane_view':'int efs_client_rpc_lane_bootstrap(','publication':'\n}\n'}[case]
+ fn=cut(r,'static struct efs_conn *rpc_hint_or_voter(','static int rpc_send_recv_dual(uint8_t type')+'\n'+cut(r,fnname,end)
+ if case=='publication':fn+='\n}\n'
+ call={'view':'struct efs_msg_inode_writer_view_reply o;int rc=efs_client_rpc_writer_view(5,1,0,&o);',
+       'lane_view':'struct efs_msg_lane_writer_view_reply o;int rc=efs_client_rpc_lane_writer_view(5,1,0,1<<20,&o);',
+       'publication':'struct efs_msg_publication rq;struct efs_msg_publication_reply o;memset(&rq,0,sizeof rq);int rc=efs_client_rpc_publication(&rq,QO,&o);'}[case]
+ code=r"""
+#include "client_internal.h"
+#include "efs/kv_key.h"
+#include "efs/publication.h"
+#include "efs/raft.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static int calls,past,order[64],on,picked[8],npick,down[3];
+static struct efs_conn c1,c2;
+static void vic_mut(efs_ino_t i){(void)i;}
+uint32_t efs_kv_lane_shard(efs_ino_t i,uint8_t l){(void)i;(void)l;return 0;}
+int efs_chunk_size_valid(uint32_t c){(void)c;return 1;}
+static int rpc_status_to_efs(int s){return s;}
+static int rpc_writer_retry_pause(unsigned a){(void)a;return EFS_OK;}
+int efs_client_rpc_past_deadline(void){return ++past>2;}   /* two attempts, then the deadline ends the loop */
+int efs_client_session_check(void){return EFS_OK;}
+uint32_t efs_client_degraded_flags(efs_ino_t i,uint32_t c,uint64_t g){(void)i;(void)c;(void)g;return 0;}
+void efs_client_degraded_drop(efs_ino_t i,uint32_t c,uint64_t g){(void)i;(void)c;(void)g;}
+void efs_client_session_fence(int rc){(void)rc;}
+int efs_publication_from_request(const struct efs_msg_publication *q,struct efs_meta_pub *p){(void)q;(void)p;return EFS_OK;}
+int efs_publication_digest(const struct efs_meta_pub *p,uint8_t d[EFS_HASH_SIZE]){(void)p;(void)d;return EFS_OK;}
+/* like the real owner pick: the first voter not marked down; the hook marks a silent member down */
+static struct efs_conn *raft_voter_conn_skip(uint32_t sh,efs_node_id_t *n,efs_node_id_t skip){(void)sh;(void)skip;*n=down[1]?2:1;picked[npick++]=(int)*n;return *n==1?&c1:&c2;}
+int efs_client_node_is_down(efs_node_id_t n){return down[n];}
+struct efs_conn *efs_client_conn_get(efs_node_id_t n){(void)n;return &c2;}
+static void rpc_retry_peer(uint32_t sh,efs_node_id_t n,efs_node_id_t *t,efs_node_id_t *s,int f){(void)sh;(void)f;*t=0;*s=n;}
+int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t l){(void)c;(void)t;(void)b;(void)l;order[on++]='s';return 0;}
+void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){assert(c==(n==1?&c1:&c2));order[on++]='h';calls++;down[n]=1;}
+int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *l){(void)c;(void)t;(void)p;(void)l;order[on++]='r';return -1;}
+void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;order[on++]='d';}
+void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
+"""+fn+r"""
+static void expect(const char *s){order[on]=0;char got[64];int i=0;for(;i<on;i++)got[i]=(char)order[i];got[i]=0;
+ if(strcmp(got,s)){fprintf(stderr,"order %s want %s\n",got,s);exit(1);}}
+int main(void){
+ """+call+r"""
+ if(QO==2){assert(rc==EFS_ERR_NET);expect("srd");assert(calls==0);}
+ else{assert(rc==EFS_ERR_BUSY);expect("shrdshrd");assert(calls==2&&npick==2&&picked[0]==1&&picked[1]==2);}
+ puts("client read sites: scenario PASS");return 0;}
+"""
+ for qo in ((0,1,2) if case=='publication' else (0,)):
+  build2(code.replace('QO',str(qo)))
+ sys.exit(0)
+
 DUAL=case in('report','mkdir','bounded')
 def build(code):
  with tempfile.TemporaryDirectory(prefix='efs-k114-read-sites-') as d:

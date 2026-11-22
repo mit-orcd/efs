@@ -321,8 +321,14 @@ static void *commit_one(void *arg)
         struct efs_conn *conn = efs_client_conn_get(j->node);
         if (conn) {
             uint8_t type = 0; void *reply = NULL; uint32_t bytes = 0;
-            if (efs_conn_send_msg(conn, EFS_MSG_DATA_COMMIT, NULL, 0) ||
-                efs_conn_recv_msg(conn, &type, &reply, &bytes)) {
+            int sent = efs_conn_send_msg(conn, EFS_MSG_DATA_COMMIT, NULL, 0);
+            /* K106 (a): COMMIT is idempotent, so a member that halted with it in flight is cut by the node-waiter
+             * verdict like any replay-safe wait (a real exchange after EFS_NODE_PROBE_MS; silence marks the member
+             * down and shuts this conn): the recv fails at once, the stripe is not proven on this member and the
+             * caller's quorum rule takes the degraded path, instead of waiting the transport timeout. */
+            if (!sent)
+                efs_client_conn_await_reply(j->node, conn);
+            if (sent || efs_conn_recv_msg(conn, &type, &reply, &bytes)) {
                 efs_client_conn_drop(j->node, conn);
             } else {
                 efs_client_conn_release(j->node, conn);
