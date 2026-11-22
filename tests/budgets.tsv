@@ -836,3 +836,4 @@ python3 tests/test_pressure_notifications.py	30	1	fast suite, 30 s ceiling	test	
 python3 tests/test_readdir_phase_observer.py	30	1	fast suite, 30 s ceiling	test	harness	thread-scoped readdir phase observer native control
 python3 tests/test_concurrent_create_observer.py	30	1	new native observer test; includes unchanged 15s timeout gate	test-long	harness	Concurrent-create diagnostic preserves actual case and watchdog, error propagation and nonblocking bounded observations
 python3 tests/test_soak_names_phase_only.py	30	1	local native controls and 15 s injected worker timeout; Linux budget validation owed	test	harness	Bounded filename operation phases and original deadline
+python3 tests/test_soak_diagnostic_lease.py	10	1	bounded local lease and real-child revocation controls	test	harness	Manifest pinning, strict lease expiry and bounded file reads
