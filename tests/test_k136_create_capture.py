@@ -61,7 +61,6 @@ code+='\n'.join(fn(x) for x in ('void pack_lane(', 'int unpack_lane(', 'void pac
     'void pack_dentry(', 'int unpack_dentry(', 'int dir_lane_stamp(', 'int dseq_bump(',
     'int efs_meta_capture_dir_retire_lane('))
 code+=r'''
-int efs_kv_lsm_require_reader(struct efs_kv *kv,uint32_t required){(void)kv;(void)required;return EFS_OK;}
 int dent_get(struct efs_kv *kv,uint32_t sh,efs_ino_t p,const char *name,struct efs_meta_dentry *out) {
  uint8_t key[EFS_KV_KEY_MAX],val[DENT_VAL];uint32_t kn=0,vn=sizeof(val);
  int rc=efs_kv_key_dentry(sh,p,name,key,&kn);if(!rc)rc=efs_kv_get(kv,key,kn,val,&vn);
