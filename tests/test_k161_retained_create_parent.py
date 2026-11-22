@@ -9,7 +9,11 @@ raft_host.c and runs it where the plain read misses and the transactional read f
   A  the directory is only visible to the transactional read: the CREATE must be submitted;
   B  the transactional read says the directory is absent: NOT_FOUND stays the answer, nothing submitted;
   C  the intent's coordinator is on a group this replica does not host: the request is forwarded, never NOT_FOUND.
-Two mutants of the source (plain read again; no forward on an unhosted coordinator) must make it fail."""
+Two mutants of the source (plain read again; no forward on an unhosted coordinator) must make it fail.
+
+Part 2 does the same for the shared reader of the other namespace handlers, host_get_dir_row (a directory that is only
+an intent reads as present; an unhosted coordinator is NOT_PRIMARY, never absence; an absent row stays NOT_FOUND), with
+two mutants, and Part 3 checks that mkdir, link, rename_at (the new parent) and readdir take their parent row from it."""
 import os, re, shlex, subprocess, sys, tempfile
 from pathlib import Path
 import csrc
@@ -129,3 +133,65 @@ with tempfile.TemporaryDirectory(prefix='efs-k161-') as t:
         bad = run(HARNESS.replace(old, new), d, 'mut-' + label)
         assert bad.returncode != 0, 'K161 mutant %s survived: %s' % (label, bad.stdout)
         print('K161 mutant %s killed: %s' % (label, bad.stdout.strip().splitlines()[0]))
+
+# ---- Part 2: the shared reader ------------------------------------------------------------------------------
+HELPER = r'''
+#include "efs/common.h"
+#include "efs/meta_apply.h"
+#include "efs/txn.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+struct efs_kv;
+struct efs_raft_host { struct efs_kv *kv; };
+''' + struct('host_txn_read_context', text) + r'''
+static int tx_rc, tx_unhosted, tx_calls, plain_calls;
+int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t ino, struct efs_meta_row *out)
+{ (void)kv; (void)ino; (void)out; plain_calls++; return EFS_ERR_NOT_FOUND; }
+int efs_meta_apply_get_inode_tx(struct efs_kv *kv, efs_ino_t ino, efs_txn_coord_fn coord, void *ctx, struct efs_meta_row *out)
+{
+    (void)kv; (void)ino; (void)coord; tx_calls++;
+    if (tx_unhosted) ((struct host_txn_read_context *)ctx)->unhosted_coordinator = 1;
+    if (tx_rc == EFS_OK) { memset(out, 0, sizeof(*out)); out->mode = S_IFDIR | 0755; }
+    return tx_rc;
+}
+static int host_txn_read_coord(void *u, const struct efs_txid *t, uint32_t s, int *d) { (void)u; (void)t; (void)s; (void)d; return EFS_OK; }
+''' + cut(r'^static int host_get_dir_row\(', text) + r'''
+int main(void)
+{
+    struct efs_raft_host h = {0};
+    struct efs_meta_row row;
+    tx_rc = EFS_OK; tx_unhosted = 0;
+    if (host_get_dir_row(&h, 9, &row) != EFS_OK || !S_ISDIR(row.mode)) { puts("H1 FAIL: a directory that is only an intent must read as present"); return 1; }
+    tx_rc = EFS_ERR_NOT_FOUND;
+    if (host_get_dir_row(&h, 9, &row) != EFS_ERR_NOT_FOUND) { puts("H2 FAIL: an absent row stays NOT_FOUND"); return 1; }
+    tx_rc = EFS_ERR_IO; tx_unhosted = 1;
+    if (host_get_dir_row(&h, 9, &row) != EFS_ERR_NOT_PRIMARY) { puts("H3 FAIL: an unhosted coordinator is NOT_PRIMARY"); return 1; }
+    tx_unhosted = 0;
+    if (host_get_dir_row(&h, 9, &row) != EFS_ERR_IO) { puts("H4 FAIL: a hosted failure keeps its own code"); return 1; }
+    puts("K161 shared parent reader: H1 H2 H3 H4 PASS");
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-k161h-') as t:
+    d = Path(t)
+    ok = run(HELPER, d, 'helper')
+    print(ok.stdout.strip() or ok.stderr.strip())
+    assert ok.returncode == 0, 'K161: host_get_dir_row fails its own cases'
+    for label, (old, new) in (
+            ('helper-plain-read', ('efs_meta_apply_get_inode_tx(h->kv, ino, host_txn_read_coord, &txn, row)', 'efs_meta_apply_get_inode(h->kv, ino, row)')),
+            ('helper-no-not-primary', ('if (rc != EFS_OK && txn.unhosted_coordinator)', 'if (0)'))):
+        assert old in HELPER, 'K161 mutant ' + label + ': pattern missing'
+        bad = run(HELPER.replace(old, new), d, 'mut-' + label)
+        assert bad.returncode != 0, 'K161 mutant %s survived: %s' % (label, bad.stdout)
+        print('K161 mutant %s killed: %s' % (label, bad.stdout.strip().splitlines()[0]))
+
+# ---- Part 3: the handlers take their parent row from it -----------------------------------------------------
+for name, var, plain_left in (('server_raft_host_mkdir', 'parent', 0), ('server_raft_host_link', 'new_parent', 0),
+                              ('server_raft_host_rename_at', 'new_parent', 0), ('server_raft_host_readdir', 'parent', 1)):
+    body = cut(r'^void ' + name + r'\(', text)
+    assert 'host_get_dir_row(h, %s,' % var in body, 'K161: %s must read %s through host_get_dir_row' % (name, var)
+    assert body.count('efs_meta_apply_get_inode(h->kv, %s,' % var) == plain_left, \
+        'K161: %s still reads %s with the plain getter' % (name, var)
+print('K161 handlers mkdir, link, rename_at (new parent), readdir read their parent through host_get_dir_row PASS')

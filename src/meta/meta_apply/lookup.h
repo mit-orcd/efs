@@ -15,6 +15,9 @@
  *                      replacement is visible through `coord`; NULL coord is
  *                      a plain read (apply readers never contact a
  *                      coordinator).
+ *   efs_meta_apply_get_parent_row
+ *                      the parent row an apply uses: absent with an exclusive
+ *                      intent on its key is BUSY, not NOT_FOUND (K161).
  *   dent_get, dent_get_tx
  *                      one dentry on one shard; _tx sees a COMMITted EXCL
  *                      intent as the value (I17).
@@ -23,6 +26,8 @@
  * a coordinator or KV failure keeps its own code. Missing parent returns
  * NOT_FOUND without guessing dentry placement. A caller with independently
  * established parent authority uses efs_meta_apply_lookup_row_tx. */
+
+int efs_meta_apply_get_parent_row(struct efs_kv *kv, efs_ino_t ino, struct efs_meta_row *out);
 
 int inode_read_tx(struct efs_kv *kv, efs_ino_t ino,
                    efs_txn_coord_fn coord, void *ctx,

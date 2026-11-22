@@ -2,10 +2,11 @@
 """K161: does open(d/t, 'wb') ever return ENOENT right after a successful os.mkdir(d) on the same mount?
 
 Same cluster shape as scripts/evidence/k158/link_symlink_loop.py (EFS_FAULT_DIR_SPREAD_MIN=64, 3 loopback
-members, one mount). K161_WORKERS processes run K161_ROUNDS rounds each: mkdir d, open d/t. On a failure the
-script records errno, whether stat(d) succeeds at once and whether a second open succeeds. K161_SUITE=1 runs
+members, one mount). K161_WORKERS processes run K161_ROUNDS rounds each: mkdir d, then one operation that uses d at once. K161_OPS is
+a comma list of create (default), mkdir, rename, link, symlink, readdir, rmdir; every operation gets its own fresh
+directory each round. On a failure the script records the errno and whether stat(d) succeeds at once. K161_SUITE=1 runs
 the POSIX core suite beside the workers; K161_TRACE=1 sets EFS_OPID_TRACE_VERBOSE for the mount.
-Prints `MKDIR-CREATE {json}` with the loadavg; exit 1 on any failure. The work tree (mount and daemon logs)
+Prints `MKDIR-CREATE {json}` (failures per operation) with the loadavg; exit 1 on any failure. The work tree (mount and daemon logs)
 is kept when K161_KEEP=1 and its path printed. TMPDIR on the test host."""
 import json, os, subprocess, sys, tempfile, time
 from multiprocessing import get_context
@@ -17,29 +18,54 @@ WORKERS = int(os.environ.get('K161_WORKERS', '8'))
 ROUNDS = int(os.environ.get('K161_ROUNDS', '300'))
 
 
+OPS = os.environ.get('K161_OPS', 'create').split(',')
+
+
+def one(op, base, w, i):
+    """mkdir d, then one operation that uses d (or d's row) at once; returns None or the failing errno row."""
+    d = os.path.join(base, '%s-w%d-%d' % (op, w, i))
+    src = os.path.join(base, 's-%s-w%d-%d' % (op, w, i))
+    if op in ('rename', 'link'):
+        os.close(os.open(src, os.O_WRONLY | os.O_CREAT, 0o644))
+    try:
+        os.mkdir(d)
+    except OSError as e:
+        return dict(op=op, w=w, i=i, why='mkdir errno %d' % e.errno)
+    try:
+        if op == 'create':
+            os.close(os.open(os.path.join(d, 't'), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644))
+        elif op == 'mkdir':
+            os.mkdir(os.path.join(d, 'e'))
+        elif op == 'rename':
+            os.rename(src, os.path.join(d, 'g'))
+        elif op == 'link':
+            os.link(src, os.path.join(d, 'l'))
+        elif op == 'symlink':
+            os.symlink('x', os.path.join(d, 's'))
+        elif op == 'readdir':
+            os.listdir(d)
+        elif op == 'rmdir':
+            os.rmdir(d)
+        else:
+            raise SystemExit('unknown K161_OPS entry ' + op)
+    except OSError as e:
+        row = dict(op=op, w=w, i=i, why='%s errno %d' % (op, e.errno), at=round(time.time(), 3))
+        try:
+            os.stat(d); row['stat_d'] = 'ok'
+        except OSError as e2:
+            row['stat_d'] = 'errno %d' % e2.errno
+        return row
+    return None
+
+
 def worker(args):
     base, w = args
     bad = []
     for i in range(ROUNDS):
-        d = os.path.join(base, 'w%d-%d' % (w, i))
-        t = os.path.join(d, 't')
-        try:
-            os.mkdir(d)
-        except OSError as e:
-            bad.append(dict(w=w, i=i, why='mkdir errno %d' % e.errno)); continue
-        try:
-            os.close(os.open(t, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644))
-        except OSError as e:
-            row = dict(w=w, i=i, why='create errno %d' % e.errno, at=round(time.time(), 3))
-            try:
-                os.stat(d); row['stat_d'] = 'ok'
-            except OSError as e2:
-                row['stat_d'] = 'errno %d' % e2.errno
-            try:
-                os.close(os.open(t, os.O_WRONLY | os.O_CREAT, 0o644)); row['second_open'] = 'ok'
-            except OSError as e3:
-                row['second_open'] = 'errno %d' % e3.errno
-            bad.append(row)
+        for op in OPS:
+            r = one(op, base, w, i)
+            if r:
+                bad.append(r)
     return bad
 
 
@@ -76,7 +102,8 @@ def main():
         if sp:
             out = sp.communicate(timeout=900)[0]
             suite = [l for l in out.splitlines() if l.startswith('FAIL') or 'summary' in l][-8:]
-        r = dict(workers=WORKERS, rounds=ROUNDS, runs=WORKERS * ROUNDS, seconds=round(time.monotonic() - t0, 1),
+        by_op = {op: sum(1 for b in bad if b['op'] == op) for op in OPS}
+        r = dict(workers=WORKERS, rounds=ROUNDS, ops=OPS, runs=WORKERS * ROUNDS * len(OPS), failures_by_op=by_op, seconds=round(time.monotonic() - t0, 1),
                  load_start=load0, load_end=os.getloadavg()[0], failures=len(bad), first=bad[:5], suite=suite,
                  work=str(work) if os.environ.get('K161_KEEP') else None)
         print('MKDIR-CREATE ' + json.dumps(r), flush=True)

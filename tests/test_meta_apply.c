@@ -2088,20 +2088,104 @@ static void test_stat_committed_unresolved_row(void)
               row.ino == ino, "get_inode_tx");
     CHECK(efs_meta_apply_get_inode_tx(kv, ino, NULL, NULL, &row) ==
               EFS_ERR_NOT_FOUND, "NULL coord = plain read");
-    /* K161: a CREATE applied inside the directory while its row is still an intent is BUSY (the client
-     * retries), never NOT_FOUND: the mkdir had succeeded, the application must not see ENOENT. */
-    {
-        efs_ino_t made = 0;
-        CHECK(efs_meta_apply_create_file(kv, &g_at, ino, S_IFREG | 0644, "t", &made) == EFS_ERR_BUSY,
-              "K161 create in a committed-unresolved directory is BUSY");
-    }
     /* After RESOLVE the plain read sees it too. */
     CHECK(efs_txn_resolve(kv, &t, sh, EFS_TXN_COMMIT) == EFS_OK, "resolve");
     CHECK(efs_meta_apply_get_inode(kv, ino, &row) == EFS_OK, "materialized");
+    efs_kv_mem_free(kv);
+}
+
+/* K161: an apply that uses a directory as the parent of a new entry must not answer NOT_FOUND for a directory
+ * whose cross-group MKDIR succeeded but whose row is still an exclusive intent here: BUSY (the client retries),
+ * then the verdict once RESOLVE ran. A pending reduction or a DEL intent leaves the row readable and the create
+ * unchanged (D25: reductions take no exclusive guard). */
+static void k161_dir_as_intent(struct efs_kv *kv, efs_ino_t *ino, struct efs_txid *t, struct efs_txn_parts *p,
+                               uint32_t *sh)
+{
+    uint8_t key[EFS_KV_KEY_MAX], img[512];
+    uint32_t klen = 0, n = sizeof(img);
+
+    CHECK(efs_meta_apply_mkdir(kv, &g_at, EFS_ROOT_INO, S_IFDIR | 0755, "d", ino) == EFS_OK, "mkdir");
+    *sh = efs_kv_inode_shard(*ino);
+    CHECK(efs_kv_key_inode(*sh, *ino, key, &klen) == EFS_OK, "key");
+    CHECK(efs_kv_get(kv, key, klen, img, &n) == EFS_OK, "row image");
+    CHECK(efs_kv_del(kv, key, klen) == EFS_OK, "drop row");
+    memset(t, 0, sizeof(*t));
+    t->bytes[0] = 0x61;
+    *p = one_part(*sh);
+    CHECK(efs_txn_prepare_excl(kv, t, p, key, klen, 0, EFS_TXN_PUT, img, n) == EFS_OK, "intent");
+}
+
+static void test_k161_parent_row_intent(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txid t;
+    struct efs_txn_parts p;
+    efs_ino_t ino = 0, f = 0, made = 0;
+    uint32_t sh = 0;
+
+    CHECK(kv != NULL && efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "f", &f) == EFS_OK, "file f");
+    k161_dir_as_intent(kv, &ino, &t, &p, &sh);
+    /* undecided, then COMMIT decided and not yet resolved: every use of the directory as a parent is BUSY */
+    for (int decided = 0; decided < 2; decided++) {
+        if (decided)
+            CHECK(efs_txn_decide(kv, efs_txn_coordinator(&t, &p), &t, EFS_TXN_COMMIT) == EFS_OK, "decide");
+        CHECK(efs_meta_apply_create_file(kv, &g_at, ino, S_IFREG | 0644, "t", &made) == EFS_ERR_BUSY,
+              "K161 create in an unresolved directory is BUSY");
+        CHECK(efs_meta_apply_mkdir(kv, &g_at, ino, S_IFDIR | 0755, "e", &made) == EFS_ERR_BUSY,
+              "K161 mkdir in an unresolved directory is BUSY");
+        CHECK(efs_meta_apply_link(kv, EFS_ROOT_INO, "f", ino, "l", T0 + 1) == EFS_ERR_BUSY,
+              "K161 link into an unresolved directory is BUSY");
+        CHECK(efs_meta_apply_rename(kv, EFS_ROOT_INO, "f", ino, "g", T0 + 1) == EFS_ERR_BUSY,
+              "K161 rename into an unresolved directory is BUSY");
+    }
+    CHECK(efs_txn_resolve(kv, &t, sh, EFS_TXN_COMMIT) == EFS_OK, "resolve commit");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, ino, S_IFREG | 0644, "t", &made) == EFS_OK && made,
+          "K161 the create succeeds once the directory is resolved");
+    CHECK(efs_meta_apply_link(kv, EFS_ROOT_INO, "f", ino, "l", T0 + 1) == EFS_OK, "link after resolve");
+    efs_kv_mem_free(kv);
+
+    /* ABORT decided: BUSY until RESOLVE, then the directory is genuinely absent */
+    kv = efs_kv_mem_create();
+    CHECK(kv != NULL && efs_meta_apply_init(kv, T0) == EFS_OK, "init 2");
+    k161_dir_as_intent(kv, &ino, &t, &p, &sh);
+    CHECK(efs_txn_decide(kv, efs_txn_coordinator(&t, &p), &t, EFS_TXN_ABORT) == EFS_OK, "decide abort");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, ino, S_IFREG | 0644, "t", &made) == EFS_ERR_BUSY,
+          "K161 create under a decided-abort intent is BUSY");
+    CHECK(efs_txn_resolve(kv, &t, sh, EFS_TXN_ABORT) == EFS_OK, "resolve abort");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, ino, S_IFREG | 0644, "t", &made) == EFS_ERR_NOT_FOUND,
+          "K161 a directory whose mkdir aborted is NOT_FOUND once resolved");
+    efs_kv_mem_free(kv);
+
+    /* a pending reduction on the parent row, and a committed rmdir DEL intent on it, leave the create unchanged */
+    kv = efs_kv_mem_create();
+    CHECK(kv != NULL && efs_meta_apply_init(kv, T0) == EFS_OK, "init 3");
     {
-        efs_ino_t made = 0;
-        CHECK(efs_meta_apply_create_file(kv, &g_at, ino, S_IFREG | 0644, "t", &made) == EFS_OK && made,
-              "K161 the same create succeeds once the directory is resolved");
+        uint8_t key[EFS_KV_KEY_MAX];
+        uint32_t klen = 0;
+        struct efs_txn_ino_delta delta;
+        uint64_t ver = 0;
+
+        CHECK(efs_meta_apply_mkdir(kv, &g_at, EFS_ROOT_INO, S_IFDIR | 0755, "d", &ino) == EFS_OK, "mkdir d");
+        sh = efs_kv_inode_shard(ino);
+        CHECK(efs_kv_key_inode(sh, ino, key, &klen) == EFS_OK, "key");
+        memset(&t, 0, sizeof(t));
+        t.bytes[0] = 0x62;
+        p = one_part(sh);
+        memset(&delta, 0, sizeof(delta));
+        delta.d_nlink = 1;
+        delta.d_nents = 1;
+        CHECK(efs_txn_prepare_ino_delta(kv, &t, &p, key, klen, &delta) == EFS_OK, "reduce prep");
+        CHECK(efs_meta_apply_create_file(kv, &g_at, ino, S_IFREG | 0644, "a", &made) == EFS_OK && made,
+              "K161 a pending reduction on the parent does not make a create BUSY");
+        CHECK(efs_txn_drop(kv, &t, sh) == EFS_OK, "drop reduce");
+        t.bytes[0] = 0x63;
+        CHECK(efs_txn_ver_get(kv, key, klen, &ver) == EFS_OK, "ver");
+        CHECK(efs_txn_prepare_excl(kv, &t, &p, key, klen, ver, EFS_TXN_DEL, NULL, 0) == EFS_OK, "DEL intent");
+        CHECK(efs_txn_decide(kv, efs_txn_coordinator(&t, &p), &t, EFS_TXN_COMMIT) == EFS_OK, "decide del");
+        made = 0;
+        CHECK(efs_meta_apply_create_file(kv, &g_at, ino, S_IFREG | 0644, "b", &made) != EFS_ERR_NOT_FOUND,
+              "K161 a committed rmdir DEL intent leaves the row readable: no new NOT_FOUND");
     }
     efs_kv_mem_free(kv);
 }
@@ -9072,6 +9156,7 @@ int main(int argc, char **argv)
     RUN(test_setattr_mode_owner);
     RUN(test_stat_collect);
     RUN(test_stat_committed_unresolved_row);
+    RUN(test_k161_parent_row_intent);
     RUN(test_lookup_committed_unresolved_dentry);
     RUN(test_readdir_intent_frontier);
     RUN(test_readdir_migration_participant_cuts);

@@ -120,17 +120,8 @@ static int create_file_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
         parent_row.layout = EFS_META_LAYOUT_HASHED;
         parent_row.used_shards = 1ull << efs_kv_dir_lane(name);
         rc = EFS_OK;
-    } else {
-        /* K161: a directory made by a cross-group MKDIR is a PREPAREd intent on this group until its decision
-         * is applied here; the plain read does not see an intent and answered NOT_FOUND (ENOENT for a
-         * directory whose mkdir had succeeded). BUSY is retried by the client. */
-        uint8_t k_par[EFS_KV_KEY_MAX];uint32_t n_par=0;
-        rc = efs_kv_key_inode(efs_kv_inode_shard(parent), parent, k_par, &n_par);
-        if (rc == EFS_OK)
-            rc = efs_txn_key_busy(kv, k_par, n_par);
-        if (rc == EFS_OK)
-            rc = efs_meta_apply_get_inode(kv, parent, &parent_row);
-    }
+    } else
+        rc = efs_meta_apply_get_parent_row(kv, parent, &parent_row);
     /* An absent parent is not a routing hint or a live directory. A
      * foreign-parent entry must carry explicit captured authority above. */
     if (rc != EFS_OK)
@@ -560,7 +551,7 @@ static int mkdir_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
         return EFS_ERR_INVAL;
     if ((mode & 07777) == 0)
         mode |= 0755;
-    rc = efs_meta_apply_get_inode(kv, parent, &parent_row);
+    rc = efs_meta_apply_get_parent_row(kv, parent, &parent_row);
     /* A same-group MKDIR cannot outlive its parent. Cross-group mkdir
      * uses the namespace transaction, not a fabricated parent row. */
     if (rc != EFS_OK)

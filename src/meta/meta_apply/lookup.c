@@ -23,6 +23,25 @@ int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t ino,
     return efs_kv_decode_result(kv, key, klen, unpack_inode(val, vlen, out));
 }
 
+/* K161: the row of a directory an apply is about to use as a parent. A directory made by a cross-group MKDIR is an
+ * exclusive intent on its group until RESOLVE applies here, and the plain read does not see an intent: NOT_FOUND
+ * would be the application's ENOENT for a directory whose mkdir succeeded. An absent row with an exclusive intent
+ * on its key is BUSY (the client retries). A pending reduction is not an intent (D25: reductions take no
+ * exclusive guard), so only the intent probe is made and only when the row is absent. */
+int efs_meta_apply_get_parent_row(struct efs_kv *kv, efs_ino_t ino, struct efs_meta_row *out)
+{
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t klen = 0;
+    int rc = efs_meta_apply_get_inode(kv, ino, out);
+
+    if (rc != EFS_ERR_NOT_FOUND)
+        return rc;
+    rc = efs_kv_key_inode(efs_kv_inode_shard(ino), ino, key, &klen);
+    if (rc == EFS_OK)
+        rc = efs_txn_key_exclusive(kv, key, klen);
+    return rc == EFS_OK ? EFS_ERR_NOT_FOUND : rc;
+}
+
 /* Handler reads must observe committed replacements even when an old row
  * exists. Apply readers use the plain getter and never contact a coordinator. */
 int inode_read_tx(struct efs_kv *kv, efs_ino_t ino,
