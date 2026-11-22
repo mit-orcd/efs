@@ -113,17 +113,18 @@ now also runs the two trims at its top. p99 is half the poll's, p50 is twice, th
 Throughput spread is 10 to 40 percent, so no throughput difference is claimed; CPU per MiB is the
 same across trees.
 
-## Checks (fstor007, tree = this branch plus the page; raw logs in `~/efs-artifacts/z7-k153-20261122/`)
+## Checks on the final head (fstor007, full tree incl. docs; raw logs `~/efs-artifacts/z7-k153-20261122/r3/`)
 
 | Check | Result |
 | --- | --- |
-| `scripts/make_test_summary.sh`, 8 jobs | 815 commands, 4 FAIL, 3 NOTRUN (host limits), 978 s. `test_client_memory` was mine (stale trim count after the loop-top trims; fixed, 2 expected). `test_u4_wait_queue` and both `test_k122_same_chunk` cases (a 1.33 s call against a 1.00 s bound) failed under load; all three PASS alone on rerun, not investigated further |
+| `scripts/make_test_summary.sh`, 8 jobs | 815 commands, **1 FAIL**, 3 NOTRUN (host limits), 1039 s. The FAIL is `tests/test_u4_wait_queue.py`: "new raw directory outside repository required". The gate's TMPDIR is under the repo root (`/tmp/efs-z7-gate/tmp/case-N`), which the u4 witness refuses. It failed the same way in the previous round's gate on this host; with `TMPDIR=/tmp/z7flake` it passes 10 of 10. A harness/placement issue of that test (the u4 owner's), not a timing flake and not K153 |
+| 10 runs each, started 4 min into the gate, alone in their own TMPDIR | `test_u4_wait_queue` 0 failures of 10; `test_k122_same_chunk` 0 of 10; `test_k122_same_chunk 4k-disjoint` 0 of 10. The previous round's K122 failures (one call 1.33 s against a 1.00 s bound) did not recur in the gate or in these 30 runs |
 | `tests/sanitizer_check.sh tsan` | PASS, 70 run, 0 failed |
-| `tests/sanitizer_check.sh asan` | 84 run, 1 failed: `client_memory`, the same stale count; passes after the fix (`test_client_memory.py --sanitize` alone). The full ASan lane was not rerun |
-| `tests/test_pressure_*.py` on the Mac | PASS |
-| mutants | 13 of 14 killed on x86-64, survivor expected (see above) |
+| `tests/sanitizer_check.sh asan` | PASS, 84 run, 0 failed |
+| mutants on node9900 (x86-64) | 13 of 14 killed; the survivor (waiter fence) is expected |
+| `tests/test_pressure_*.py`, `test_session_latch_tsan.py` on the Mac | PASS |
 
-The gate was not rerun end to end after the one-line test fix.
+Known gap: the pressure and CPU tables above are for `5e56dbbcc`, not re-measured on the final head.
 
 Not run: a full `make test-all` on the final head; RDMA; the live `gc_reclamation.py --drain-pressure`
 gate; an unmount with a blocked writer; read-path cost with waiters present.
