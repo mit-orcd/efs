@@ -7199,6 +7199,32 @@ static void fill_txid(struct efs_raft_host *h, struct efs_txid *t)
     memcpy(t->bytes + 8, &b, 8);
 }
 
+/* A status with no inode-RPC code reaches the client as EFS_INODE_RPC_ERROR,
+ * which it maps to EIO; a transaction-coordinator ReadIndex refusal becomes IO
+ * the same way. Say which rc and which handler, at most 20 per second: a LOOKUP
+ * or CREATE that ends as the application's EIO leaves no other line. */
+static void host_error_note(const char *what, int rc, int leader_hint, void *from)
+{
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static uint64_t win_us;
+    static unsigned n;
+    uint64_t now = now_us_();
+    int ok;
+
+    pthread_mutex_lock(&mu);
+    if (now - win_us >= 1000000ull) {
+        win_us = now;
+        n = 0;
+    }
+    ok = n < 20;
+    if (ok)
+        n++;
+    pthread_mutex_unlock(&mu);
+    if (ok)
+        efs_telemetry_log(0, "raft-host: %s rc=%d hint=%d from=%p "
+                "(addr2line -e efsd)\n", what, rc, leader_hint, from);
+}
+
 static int host_txn_coord(void *user, const struct efs_txid *t,
                           uint32_t coord_shard, int *dec)
 {
@@ -7215,10 +7241,16 @@ static int host_txn_coord(void *user, const struct efs_txid *t,
     if (!host_hosts(h, group))
         return EFS_ERR_NOT_PRIMARY;
     rc = host_read_index(h, group, &hint);
-    if (rc != EFS_OK)
-        /* A pending fresh quorum is retryable, never decision absence.
-         * Hard authority failures retain I9's IO refusal. */
-        return rc == EFS_ERR_BUSY ? EFS_ERR_BUSY : EFS_ERR_IO;
+    if (rc != EFS_OK) {
+        /* A pending fresh quorum or a moved leader is retryable, never
+         * decision absence: BUSY and NOT_PRIMARY reach the client as a retry.
+         * Flattening NOT_PRIMARY to IO made a LOOKUP of an existing name end as
+         * the application's EIO. Hard authority failures retain I9's IO refusal. */
+        if (rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY)
+            return rc;
+        host_error_note("txn-coord-read-index", rc, hint, __builtin_return_address(0));
+        return EFS_ERR_IO;
+    }
     /* A reclaimed decision is STALE (unknown); efs_txn's reader refuses
      * the stale view as BUSY rather than answer the old value (W83). */
     return efs_txn_decision_get(h->kv, coord_shard, t, dec);
@@ -7462,6 +7494,8 @@ static void set_inode_rc(struct efs_msg_inode_reply *out, int rc, int leader_hin
     out->status = rc == EFS_ERR_STALE && g_victim_moved ? EFS_INODE_RPC_MOVED
                                                         : rc_to_inode_status(rc);
     g_victim_moved = 0;
+    if (out->status == EFS_INODE_RPC_ERROR && rc != EFS_OK)
+        host_error_note("inode-rpc-error", rc, leader_hint, __builtin_return_address(0));
     out->primary_id = host_reply_hint(rc, leader_hint);
     /* A NOT_PRIMARY with no hint makes the client back off as if an
      * election were running (50 ms << n, 16 tries, EBUSY). On a cluster
@@ -19920,6 +19954,18 @@ static int host_txn_commit(struct efs_raft_host *h, const struct efs_txid *t,
 {
     return host_txn_commit_ex(h, t, parts, coord, hint, NULL, 0);
 }
+
+/* The ordinary commands must keep sharing the cohort's fsync: a PREPARE whose
+ * values are not symlink targets (784 bytes was the value bound before
+ * EFS_TXN_VALUE_MAX admitted them) and the MKDIR admission CREATE. If either
+ * grows past a slot it silently takes the oversize path (one fsync each). */
+#define HOST_COHORT_ORDINARY_VALUE_MAX 784u
+_Static_assert(18u + EFS_TXN_PARTS_BYTES + 2u + EFS_KV_KEY_MAX + 13u +
+               2u * HOST_COHORT_ORDINARY_VALUE_MAX <= HOST_CMD_COHORT_CMD_MAX,
+               "ordinary PREPARE no longer fits a cohort slot");
+_Static_assert(HOST_CREATE_NAME_OFF + EFS_MAX_NAME + EFS_OPID_UUID_LEN + 4u +
+               9u + HOST_OPID_TRAILER <= HOST_CMD_COHORT_CMD_MAX,
+               "MKDIR admission CREATE no longer fits a cohort slot");
 
 static int host_prep(struct efs_raft_host *h, uint32_t shard, int kind,
                      const struct efs_txid *t, const struct efs_txn_parts *p,

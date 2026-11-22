@@ -1059,3 +1059,14 @@ int fuse_stat_errno(int rc)
         return -ENAMETOOLONG;
     return -EIO;
 }
+
+/* An open(O_CREAT) can fail in the kernel's LOOKUP of the new name or in the
+ * CREATE; both end as the application's EIO. Say which exit and which status. */
+int fuse_stat_errno_create(int rc, const char *stage, efs_ino_t parent, const char *name)
+{
+    int e = fuse_stat_errno(rc);
+    if (e == -EIO)
+        fprintf(stderr, "create-eio stage=%s parent=%llu name=%s efs_rc=%d\n", stage,
+                (unsigned long long)parent, name ? name : "", rc);
+    return e;
+}

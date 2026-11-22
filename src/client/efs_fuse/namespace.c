@@ -96,7 +96,7 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
         return -ENAMETOOLONG;
     rc = efs_client_stat_refresh((efs_ino_t)parent_ino, &parent);
     if (rc != EFS_OK)
-        return fuse_stat_errno(rc);
+        return fuse_stat_errno_create(rc, "stat-parent", (efs_ino_t)parent_ino, name);
     if (!efs_mode_is_dir(parent.mode))
         return -ENOTDIR;
     int wx = check_dir_wx(&parent);
@@ -166,6 +166,8 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
         int frc=efs_file_open(fi,ino);
         if(frc) {
             if(pending_create)efs_pending_create_queue(pending_create);
+            if(frc==-EIO)fprintf(stderr,"create-eio stage=file-open parent=%llu name=%s efs_rc=%d\n",
+                (unsigned long long)parent.ino,name,frc);
             return frc;
         }
         fuse_fi_direct_io(fi);
@@ -182,7 +184,7 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
                     efs_pending_create_free(pending_create);
                 }
             }
-            return fuse_stat_errno(hrc);
+            return fuse_stat_errno_create(hrc, "open-acquire", parent.ino, name);
         }
         if(pending_create) {
             /* Stage only after the open owner pins the committed empty row.
@@ -192,7 +194,7 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
             efs_pending_create_free(pending_create);
             if(stage_rc!=EFS_OK) {
                 (void)efs_fuse_release_ino(ino,fi);
-                return fuse_stat_errno(stage_rc);
+                return fuse_stat_errno_create(stage_rc, "stage-open", parent.ino, name);
             }
         }
     } else if(pending_create)efs_pending_create_queue(pending_create);

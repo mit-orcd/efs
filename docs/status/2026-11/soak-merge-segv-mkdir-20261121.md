@@ -101,19 +101,41 @@ which holds another.
   and now lives once in `host_command_cohort_add`. No allocation on the hot
   path.
 - `txn_resolve_acc` no longer `memset`s the `calloc`ed accumulator.
-- `tests/test_txn_stack_frames.py` now compiles `txn.c`, `raft_host.c`,
-  `handler.c`, `inode_rpc.c`, `kv_snap.c` and `efs_mgmt.c` with the
-  Makefile's own `CC` and `CFLAGS` (`-O3`, project defines) and
-  `-Werror=frame-larger-than`: 32 KB for `txn.c`, 128 KB (an eighth of the
-  1 MB `EFSD_THREAD_STACK`) for the others, so a handler to host to txn chain of
-  a few such frames stays under half the stack. It accepts gcc's "larger than"
-  and clang's "exceeds limit". Mutants: the on-stack `res_acc`, and full-size
-  cohort slots with the static assertion removed; both are refused.
-- Frames still large and not touched here (`-fstack-usage`, project flags):
-  `server_raft_host_rename_at` 122 KB (owned by K149), `host_query_thread`
-  104 KB, `server_raft_host_rmdir` 81 KB, `server_raft_host_readdir` 72 KB,
-  `cmd_status` in `efs_mgmt.c` 72 KB. They pass the 128 KB limit but
-  `rename_at` has little headroom; they are a separate follow-up.
+- `tests/test_txn_stack_frames.py` compiles `txn.c`, `raft_host.c`, `handler.c`,
+  `inode_rpc.c`, `kv_snap.c` and `efs_mgmt.c` with the Makefile's own `CC` and
+  `CFLAGS` plus `-fstack-usage` and checks every function against a table in the
+  test (function, measured, limit = measured rounded up to 1 KB plus 1 KB; gcc 11,
+  x86-64, project flags). A function not in the table gets 8 KB, so a new 73 KB
+  local in MKDIR or `host_txn_commit_ex` fails (`server_raft_host_mkdir` is
+  limited to 24 KB, `host_txn_commit_ex` to 26 KB). Mutants: the on-stack
+  `res_acc`, and full-size cohort slots with the static assertion removed; both
+  are refused. It requires gcc: clang ignores `-Werror=frame-larger-than` and
+  has no per-function report, so under another compiler the test prints NOTRUN
+  with that reason and exits 0 (Apple clang 21 checked). A different gcc may
+  size frames differently; the table then needs a re-measure, not a wider limit.
+- Cohort sizing: two more static assertions (before `host_txn_batch_submit`) tie
+  `HOST_CMD_COHORT_CMD_MAX` to the ordinary PREPARE (784-byte values, the bound
+  before symlink targets) and to the MKDIR admission CREATE, so growth of either
+  fails the build instead of silently taking the oversize path.
+- Oversize path, `tests/test_cohort_oversize.py`: one oversized command between
+  two small ones is proposed after the first and before the third; exactly
+  slot-sized stays captured; outside a cohort it is proposed at once. Mutant
+  (propose without flushing) is killed. Cost: the oversized command and the
+  cohort it flushes no longer share one fsync, so a transaction with a symlink
+  PREPARE, or more than about 106 parts in one group (2,560 bytes), pays one
+  extra fsync round for that group.
+- Deepest chain against the 1 MB `EFSD_THREAD_STACK` (one-off
+  `-fcallgraph-info=su` run, direct calls only; indirect calls and libc are not
+  in the graph): `server_handle_conn` (100 KB) through the query-page path
+  (`subtree_page` 46 KB, `private_derived` 74 KB) sums to about 288 KB, 28% of
+  the stack. The write chain `server_raft_host_rename_at` (122 KB) to
+  `host_txn_commit_ex` (25 KB) down to `kv_flush_locked` sums to about 180 KB;
+  MKDIR (`server_raft_host_mkdir` 24 KB, `host_txn_commit_ex` 25 KB, then the
+  KV flush) sums to about 81 KB.
+- Frames still large and not touched here: `server_raft_host_rename_at`
+  (K149), `host_query_thread` 104 KB, `server_raft_host_rmdir` 81 KB,
+  `server_raft_host_readdir` 72 KB, `cmd_status` 72 KB, `server_handle_conn`
+  100 KB. They are in the table at their measured size, so they can only shrink.
 
 ## Results
 
@@ -138,6 +160,19 @@ ASan PASS (84 run, 0 failed); TSan PASS (70 run, 0 failed); W155 and K114
 `mkdir` PASS. The 12 failures of the first table are gone on this base (Y1 and
 Y2 merged). Timing was not measured: the cohort change removes stack use and
 adds no allocation, so no cost comparison was run.
+
+Second follow-up run (base devel `8f2ac6540`, fstor007, gcc 11, raw logs
+`~/efs-artifacts/y3-segv-mkdir-20261121-r3/` with `SHA256SUMS`): `make -j16 all`,
+`efsd`, `test-bins` rc 0; `test_txn_stack_frames.py` PASS (6 sources, both
+mutants refused); `test_cohort_oversize.py`, `test_append_cohort.py`,
+`test_prepare_cohort.py`, `test_append_prepare_batch.py`,
+`test_mtime_prepare_batch.py`, `test_k32_entry_count.py`,
+`test_txn_parts_bounds.py`, `test_make_test_recipe.py`, `gen_settings.py --check`
+rc 0; ASan PASS (84 run, 0 failed); W155 and K114 `mkdir` PASS. TSan was not
+rerun (the changes since the TSan pass are two static assertions, a test and the
+frame test; no runtime code). An intermediate run failed four cohort-slicing
+tests because the new assertions sat inside the source range they cut out; the
+assertions moved after `host_txn_commit` and the run above is the rerun.
 
 ## Reproduction
 
