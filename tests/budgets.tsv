@@ -841,3 +841,4 @@ python3 tests/test_soak_diagnostic_lease.py	10	1	bounded local lease and real-ch
 python3 tests/test_soak_diagnostic_containment.py	10	1	local unit snapshot refusal controls	test	harness	Exact diagnostic unit membership and resource preflight
 python3 tests/test_soak_names_launch.py	10	1	local mode wiring with simulated cgroup and native socket	test	harness	Names diagnostic original denominator, lease refusal and single round
 python3 tests/test_soak_mtime_phase_only.py	30	1	native controls and original 15 s injected close timeout; Linux validation owed	test	harness	Bounded mtime open/write/context-close/stat attribution
+python3 tests/test_k149_rename_stale_victim.py	90	1	provisional until three solo runs are measured (see the K149 page); one cluster, one rename held or refused, bounded setup	test-long	server/raft_host	K149: a rename never acts on a destination victim row older than the ReadIndex of the victim's group (lagging member, hold after the row read)

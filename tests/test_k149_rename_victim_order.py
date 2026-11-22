@@ -11,8 +11,7 @@ requires the check to refuse both. Fast: it reads the source only.
 import csrc
 
 READ = 'efs_meta_apply_get_inode(h->kv, ndent.ino, &nrow)'
-RI = ('if (rc == EFS_OK && xist && efs_raft_shard_group(nsh) != efs_raft_shard_group(psh) &&\n'
-      '        efs_raft_shard_group(nsh) != efs_raft_shard_group(ish))\n'
+RI = ('if (rc == EFS_OK && xist && !(rcov & (1u << efs_raft_shard_group(nsh))))\n'
       '        rc = host_read_index(h, efs_raft_shard_group(nsh), &hint);\n')
 
 
