@@ -5,7 +5,7 @@ attach_replica stores `g->r` under the host mutex and then publishes it with a R
 voter lookups in host_fwd_leader_pick / host_pick_peer) run on request threads without that mutex. This compiles the production text
 of host_hosts, group_slot, host_group_incompatible and host_slot_raft with -fsanitize=thread, runs a reader over 256 slots while a
 second thread attaches them the way attach_replica does, and requires: the production text reports nothing; the pre-fix read
-(`s->r` bare, kept here as the mutant) is reported. A source check requires that no request-thread lookup reads `s->r` bare again."""
+(`s->r` bare, kept here as the mutant) is reported. A scoped source check requires that the lock-free functions read no slot `r` or `hosted` bare again."""
 import os, re, shlex, subprocess, sys, tempfile
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
@@ -21,7 +21,21 @@ funcs = '\n'.join(fn(s) for s in ('static struct host_group *group_slot(', 'stat
                                   'static struct efs_raft *host_slot_raft(', 'static int host_hosts('))
 assert 'host_slot_raft(s)' in funcs
 # no request-thread lookup of the replica may read the slot pointer bare: `s && s->r` was the pre-fix pattern
-assert not re.search(r's && s->r\b', text), 'a lookup reads the hosted slot replica without acquiring `hosted`'
+# Source check, scoped to the functions that read a slot's `r` or `hosted` without h->mu (request, GC and decode threads): after the
+# h->mu critical sections are removed, no spelling of a bare slot read may remain (`s && s->r`, `g->r`, `h->g[i].r`, `s ? s->r : ..`,
+# `g->hosted` outside an __atomic_load_n). The reads that hold mu (the pump, status, the membership thread) are not in the list.
+SLOT = r'(?:\b[sg]|\bdg|\bg2|\bh->g\[[^\]]+\])'
+BARE_R = re.compile(SLOT + r'\s*(?:->|\.)\s*r\b')
+BARE_HOSTED = re.compile(r'(?<!&)' + SLOT + r'\s*(?:->|\.)\s*hosted\b')
+LOCKFREE = ('static int host_hosts(', 'static struct efs_raft *group_raft(', 'static int host_fwd_leader_pick(',
+            'static int host_pick_peer(', 'static void host_stored_decode_error(', 'static int host_gc_expiry_groups(',
+            'static void *host_gc_thread(')
+for sig in LOCKFREE:
+    body = fn(sig)
+    body = re.sub(r'pthread_mutex_lock\(&h->mu\).*?pthread_mutex_unlock\(&h->mu\)', '', body, flags=re.S)
+    for rx, what in ((BARE_R, 'r'), (BARE_HOSTED, 'hosted')):
+        m = rx.search(body)
+        assert not m, f'{sig.strip()} reads a slot `{what}` without mu and without the acquire on hosted: {m and m.group(0)!r}'
 mutant = funcs.replace('struct efs_raft *r = host_slot_raft(s);', 'struct efs_raft *r = s ? s->r : NULL;')
 assert mutant != funcs
 C = r'''
@@ -74,9 +88,8 @@ def run(src, d, name):
 with tempfile.TemporaryDirectory(prefix='efs-k160-') as d:
     d = Path(d)
     good, bad = run(funcs, d, 'good'), run(mutant, d, 'mutant')
-    if good is None or bad is None:
-        print('K160 hosted slot: NOTRUN (a ThreadSanitizer program cannot be built here)')
-        sys.exit(0)
+    if good is None or bad is None:   # W138 (the gate's rule, as tests/test_apply_ring.py): it runs or fails, it never skips
+        raise SystemExit('K160 hosted slot: FAIL, the ThreadSanitizer program did not build or run (runtime missing? this gate runs or fails, it never skips)')
     assert good == (0, False), f'production text reports a race: {good}'
     assert bad[1], f'the pre-fix bare read is not reported: {bad}'
 print('K160 hosted slot: production host_hosts clean under TSan; the bare pre-fix read is reported PASS')

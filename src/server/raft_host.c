@@ -4819,12 +4819,21 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
     return EFS_ERR_UNSUPPORTED;
 }
 
+/* The slot's replica for a thread that does not hold h->mu. attach_replica
+ * stores `r` under h->mu and then publishes it with a RELEASE store of
+ * `hosted`; a bare read of `r` races that store (TSan, K160) and could see the
+ * pointer before the replica it names is built. Acquire `hosted` first. */
+static struct efs_raft *host_slot_raft(const struct host_group *s)
+{
+    return s && __atomic_load_n(&s->hosted, __ATOMIC_ACQUIRE) ? s->r : NULL;
+}
+
 static struct efs_raft *group_raft(struct efs_raft_host *h, uint8_t group)
 {
     int i;
     for (i = 0; i < HOST_NGROUPS; i++) {
-        if (h->g[i].hosted && h->g[i].group == group)
-            return h->g[i].r;
+        if (h->g[i].group == group)
+            return host_slot_raft(&h->g[i]);
     }
     return NULL;
 }
@@ -4837,15 +4846,6 @@ static struct host_group *group_slot(struct efs_raft_host *h, uint8_t group)
             return &h->g[i];
     }
     return NULL;
-}
-
-/* The slot's replica for a thread that does not hold h->mu. attach_replica
- * stores `r` under h->mu and then publishes it with a RELEASE store of
- * `hosted`; a bare read of `r` races that store (TSan, K160) and could see the
- * pointer before the replica it names is built. Acquire `hosted` first. */
-static struct efs_raft *host_slot_raft(const struct host_group *s)
-{
-    return s && __atomic_load_n(&s->hosted, __ATOMIC_ACQUIRE) ? s->r : NULL;
 }
 
 static int host_group_incompatible(struct efs_raft_host *h, uint8_t group)
@@ -8726,7 +8726,7 @@ static void host_stored_decode_error(void *ctx, const uint8_t *key, uint32_t len
     uint32_t shard = ((uint32_t)key[0] << 8) | key[1];
     if (shard > 4095) return;
     struct host_group *g = group_slot(h, efs_raft_shard_group(shard));
-    if (!g || !g->hosted) return;
+    if (!g || !__atomic_load_n(&g->hosted, __ATOMIC_ACQUIRE)) return;
     int empty = 0;
     if (__atomic_compare_exchange_n(&g->damaged_row, &empty, 1, 0,
                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -11702,7 +11702,7 @@ static int host_gc_expiry_groups(struct efs_raft_host *h)
 {
     int progress = 0;
     for (int g = 0; g < HOST_NGROUPS && h->gc_running; g++) {
-        if (!h->g[g].hosted) continue;
+        if (!__atomic_load_n(&h->g[g].hosted, __ATOMIC_ACQUIRE)) continue;
         pthread_mutex_lock(&h->mu);
         int leader = h->g[g].r && efs_raft_role(h->g[g].r) == EFS_RAFT_LEADER;
         pthread_mutex_unlock(&h->mu);
@@ -12771,19 +12771,22 @@ static void *host_gc_thread(void *arg)
         t0 = now_us_();
         for (g = 0; g < HOST_NGROUPS && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE); g++) {
             uint32_t anchor;
-            int lead = 0;
+            int lead = 0, role = -1;
+            struct efs_raft *gr;
             uint64_t ta;
 
             if (!__atomic_load_n(&h->g[g].hosted, __ATOMIC_ACQUIRE))
                 continue;
             pthread_mutex_lock(&h->mu);
-            if (h->g[g].r && efs_raft_role(h->g[g].r) == EFS_RAFT_LEADER)
-                lead = 1;
+            gr = h->g[g].r;
+            if (gr) {
+                role = efs_raft_role(gr);
+                lead = role == EFS_RAFT_LEADER;
+            }
             pthread_mutex_unlock(&h->mu);
             if (env_on("EFS_GC_DBG"))
                 efs_telemetry_log(0, "raft-host: gc loop g=%d group=%u r=%p role=%d lead=%d\n",
-                        g, h->g[g].group, (void *)h->g[g].r,
-                        h->g[g].r ? efs_raft_role(h->g[g].r) : -1, lead);
+                        g, h->g[g].group, (void *)gr, role, lead);
             if (!lead) {
                 h->orphan_discovery_done[g] = 0;
                 h->orphan_discovery_len[g] = 0;
