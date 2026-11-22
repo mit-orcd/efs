@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `d4a59861620f0e3d456fa1598d44253c3dbdacc1`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 22,358 nodes, 93,305 directed typed edges, 787 communities.
+Source base: `06484cb57f3f3f00c28ffed43ec17db19f183d82`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 22,365 nodes, 93,354 directed typed edges, 787 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -20,33 +20,33 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 - `affects`: 8
 - `answered_by`: 21
-- `calls`: 31416
+- `calls`: 31421
 - `case_of`: 122
-- `contains`: 31732
+- `contains`: 31740
 - `contract`: 49
 - `defines`: 2174
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 187
 - `implemented_by`: 145
-- `imports`: 10454
-- `imports_from`: 1395
+- `imports`: 10459
+- `imports_from`: 1396
 - `indirect_call`: 911
 - `inherits`: 20
 - `invokes`: 1
-- `mentions_symbol`: 6216
+- `mentions_symbol`: 6240
 - `method`: 942
-- `rationale_for`: 1816
-- `references`: 2364
-- `references_path`: 1572
+- `rationale_for`: 1818
+- `references`: 2365
+- `references_path`: 1573
 - `regression_for`: 8
-- `tested_by`: 1606
+- `tested_by`: 1608
 - `uses`: 131
 
 ## Extraction warnings
 
 - warning: 1 file(s) had syntax errors and may be partially extracted: include/efs/protocol.h (error region at line 386, 915 symbol(s) extracted)
-- warning: 86 code file(s) yielded no symbols (0.26 MB) — a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+81 more)
+- warning: 86 code file(s) yielded no symbols (0.27 MB) — a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+81 more)
 
 ## Limits
 
