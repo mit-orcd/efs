@@ -8477,6 +8477,9 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
     }
     pthread_mutex_unlock(dcache_mu(s));
     dcache_img_to_rdcache(ino, ci, rd_img, rd_len);
+    /* A committed bodyless entry can release its metadata charge now. */
+    if (hit)
+        efs_buf_pressure_progress();
     return hit;
 }
 

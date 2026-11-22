@@ -2342,6 +2342,7 @@ void efs_client_session_fence(int rc)
     /* Every access to both latches is atomic (S3): the exchange makes the
      * first fencer, and only it, log; checkers read without opid_mu. */
     int first=!__atomic_exchange_n(&g_client.session_fenced,1,__ATOMIC_ACQ_REL);
+    efs_buf_pressure_progress(); /* writers waiting on pressure re-check the fence */
     if (first) {
         char hex[2*EFS_OPID_UUID_LEN+1];
         for (unsigned i=0;i<EFS_OPID_UUID_LEN;i++)
@@ -4655,6 +4656,7 @@ int efs_client_session_end(void)
     efs_client_rpc_set_deadline_ms(saved);
     /* Latch: nothing may run under the revoked epoch from here on. */
     __atomic_store_n(&g_client.session_fenced,1,__ATOMIC_RELEASE);
+    efs_buf_pressure_progress();
     /* K42: a cleanup stop names its shard and the server's reason. */
     char stop[96]="";
     if (rc!=EFS_OK && !strcmp(res.phase,"cleanup"))

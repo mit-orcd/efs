@@ -99,6 +99,8 @@ static int fuse_write_admit_run(size_t size)
     unsigned waits = 0, selections = 0, contended = 0, drained = 0;
     for (;;) {
         efs_buf_pressure_reset();
+        /* A fenced session fails mutations with EIO; a fence wakes this wait. */
+        if (efs_client_session_fenced()) return -EIO;
         /* Recheck after arming, including a release before this pass. */
         if (stats_now_ms() >= wait_deadline) goto pressure_exhausted;
         if (!early_drain) {
