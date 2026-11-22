@@ -24,7 +24,8 @@ static void test_free(void*p){if(p)freed++;free(p);}
 #define usleep fake_sleep
 #define free test_free
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n){(void)n;return &connection;}
-static struct efs_conn *rpc_owner_conn_shard(uint32_t s,efs_node_id_t*n){(void)s;*n=1;return &connection;}
+int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
+static struct efs_conn *raft_voter_conn_skip(uint32_t s,efs_node_id_t*n,efs_node_id_t k){(void)s;(void)k;*n=1;return &connection;}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn*c){(void)n;(void)c;}
 void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn*c){(void)n;(void)c;} /* K106: the reply-wait hook */
 static void rpc_retry_peer(uint32_t sh,efs_node_id_t n,efs_node_id_t*t,efs_node_id_t*k,int f){(void)sh;(void)f;*t=0;*k=n;}
@@ -32,7 +33,7 @@ static void efs_client_conn_release(efs_node_id_t n,struct efs_conn*c){(void)n;(
 static int rpc_status_to_efs(uint8_t s){return s==EFS_INODE_RPC_OK?EFS_OK:EFS_ERR_BUSY;}
 int efs_conn_send_msg(struct efs_conn*c,uint8_t t,const void*p,uint32_t n){(void)c;(void)p;assert(t==EFS_MSG_INODE_WRITER_VIEW&&n==sizeof(struct efs_msg_inode_writer_view));return 0;}
 int efs_conn_recv_msg(struct efs_conn*c,uint8_t*t,void**p,uint32_t*n){(void)c;calls++;struct efs_msg_inode_writer_view_reply*r=calloc(1,sizeof(*r));r->ino=123;r->generation=456;r->chunk_index=17;r->status=busy?EFS_INODE_RPC_BUSY:EFS_INODE_RPC_OK;*p=r;*t=EFS_MSG_INODE_WRITER_VIEW_REPLY;*n=sizeof(*r);if(expire)now=deadline;return 0;}
-'''+fn('static int rpc_writer_retry_pause(unsigned attempt)\n{')+fn('int efs_client_rpc_writer_view(')+r'''
+'''+fn('static int rpc_writer_retry_pause(unsigned attempt)\n{')+fn('static struct efs_conn *rpc_hint_or_voter(')+fn('int efs_client_rpc_writer_view(')+r'''
 static void reset(void){now=1000;deadline=0;calls=sleeps=freed=0;busy=expire=0;}
 int main(void){struct efs_msg_inode_writer_view_reply out;
  reset();assert(!efs_client_rpc_writer_view(123,456,17,&out)&&calls==1&&freed==1&&out.generation==456);

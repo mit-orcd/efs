@@ -8,17 +8,21 @@ hung host), keeps it stopped until the operation returns or K106_MAXWAIT seconds
 then resumes it and lets the held first copy run late. Per kind it prints one line:
   K106 inflight KIND type=N node=M seconds=S result=ok|error:<what>|still-waiting|not-triggered
 and, on result ok, checks the effect happened once (the late first copy meets the op-id receipt or is a read).
-Usage: test_k106_inflight_live.py KIND... (no argument: every kind); with K106_EXPECT_MAX=<seconds> a kind fails when it waited longer.
+Usage: test_k106_inflight_live.py KIND... (no argument: every kind); with K106_EXPECT_VERDICTS=<n> a kind fails when it waited longer than n node-waiter verdicts.
 Not in `make test-long` as a table run; the narrow gate scenarios are tests/test_k114_read_sites_live.py (getchunks, query, mkdir) and
-`stat`, `readdir`, `create`, `rename` here with K106_EXPECT_MAX=20."""
-import os, signal, subprocess, sys, tempfile, threading, time
+`commit` here with K106_EXPECT_VERDICTS=2."""
+import os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
 root = Path(__file__).resolve().parents[1]
 MAXWAIT = float(os.environ.get('K106_MAXWAIT', 45))
-EXPECT_MAX = os.environ.get('K106_EXPECT_MAX') or None
+# The node-waiter verdict (EFS_NODE_PROBE_MS + EFS_NODE_ADMISSION_MS, read from the source) is the longest the client waits on a silent
+# member before it declares it down; the cut and the repeat's one reprobe are two such bounds, so n=2 is the gate, never a literal seconds.
+_nc = (root / 'src/client/node_cache.c').read_text()
+VERDICT = sum(int(re.search(r'#define\s+%s\s+(\d+)' % n, _nc).group(1)) for n in ('EFS_NODE_PROBE_MS', 'EFS_NODE_ADMISSION_MS')) / 1000
+EXPECT_MAX = VERDICT * int(os.environ['K106_EXPECT_VERDICTS']) if os.environ.get('K106_EXPECT_VERDICTS') else None
 DATA = bytes(range(251)) * 1100  # 276,100 bytes: a stripe with a fragment on every member
 
 # kind -> (message type name, setup(m, rd) -> None, op(m, rd) -> value, check(m, rd, value) -> None)
@@ -227,13 +231,10 @@ def run(name):
             line = f'K106 inflight {name} type={mtype} node={held} seconds={secs:.2f} result={result}'
             fd = os.open(fifo, os.O_WRONLY)  # let the held first copy run late
             os.close(fd)
-            try:
-                c.wait_log(held, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=', timeout=30)
-            except AssertionError:
-                pass
-            if result == 'ok' and name in ('create', 'createfile', 'xattr', 'append', 'unlink', 'rename', 'chmod', 'link'):  # the late first copy changes nothing
-                time.sleep(1)
-                assert check(op_state(name, m)), f'{name}: state changed after the late first copy'
+            # the held copy's dispatch line is printed after its handler returned: the late copy has run (or met its receipt)
+            c.wait_log(held, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=', timeout=30)
+            if result == 'ok':
+                assert late_state_ok(name, rd, check), f'{name}: state wrong after the late first copy'
         ok = True
     finally:
         for p in c.procs.values():
@@ -246,13 +247,26 @@ def run(name):
             pass
         c.stop_all()
         if ok and not os.environ.get('K106_KEEP'):
-            subprocess.run(['rm', '-rf', str(work)])
+            subprocess.run([os.path.expanduser('~/bin/edelete'), '--force', '--delete', str(work)])
         else:
             print(f'kept {work}', file=sys.stderr, flush=True)
     print(line, flush=True)
     if EXPECT_MAX is not None and (' result=ok' not in line or float(line.split('seconds=')[1].split()[0]) > float(EXPECT_MAX)):
         return 1
     return 0
+
+
+WRITE_KINDS = ('ticket', 'report', 'commit', 'putchunk', 'putsegment')
+META_KINDS = ('create', 'createfile', 'xattr', 'append', 'unlink', 'rename', 'chmod', 'link')
+
+
+def late_state_ok(name, rd, check):
+    """Read back through the second mount after the late first copy ran: a mutation applied once, written data intact."""
+    if name in META_KINDS:
+        return check(op_state(name, rd))
+    if name in WRITE_KINDS:
+        return (rd.path / ('w-' + name)).read_bytes() == DATA
+    return True
 
 
 def op_state(name, m):

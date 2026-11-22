@@ -83,6 +83,25 @@ Findings:
   commands carry the id), and the client already resends them after BUSY or NOT_PRIMARY.
 - Kept as is: it is small, tested by W5's four stub scenarios and four mutants, and harmless on dead code. Whether the dead publication
   client (`publication_writeback.c`, the publication RPCs) should be deleted is a separate question for the coordinator.
+- **Dead code, confirmed (review round).** `graphify explain publication_writeback` lists `efs_client_publication_writeback`, `_progress`,
+  `_admit_write` and `_retire` as its only members; `git grep` over `src` and `include` finds each of them, and
+  `efs_client_rpc_lane_writer_view` and `efs_client_rpc_publication`, only in their definitions and in `client_internal.h` declarations.
+  The file is compiled (`Makefile:140`) and unit-tested (`tests/test_publication_writeback.py`); `src/client/README.md:28` says the
+  staged interfaces "are not called by the active REPORT driver". Nothing in the client reaches it. Removal is the coordinator's decision;
+  it is not deleted here.
+- **K106 is shown fixed live for exactly these request types** (live scenario, node stopped with the request in flight): `DATA_COMMIT`
+  (the change here: 39 s to about 6 s, `commit` gate) and, already cut on devel and measured unchanged, INODE_LOOKUP, READDIR, READLINK,
+  CREATE, CREATE_RETAINED, XATTR, APPEND, UNLINK, RENAME_AT, SETATTR, LINK, the ticket (RAFT_MKFS) and GET_CHUNK. Cut by W5's commit with
+  a unit test only, no live scenario: `efs_client_rpc_writer_view` (reachable only after a refused REPORT), the lane writer view and the
+  publication RPCs (dead). Not fixed: REPORT_CHUNKS, the PUT dial of a halted member; not exercised: putsegment, readsegment, readpack.
+- **Review round (hint naming the cut member, `skip`).** After a cut, a NOT_PRIMARY from a follower could name the member just cut as
+  leader; `efs_client_conn_get` refuses a member marked down for 30 s and the three loops returned `EFS_ERR_NET` instead of asking another
+  voter. `rpc_hint_or_voter` now drops a hint that names a down member and picks `raft_voter_conn_skip(shard, nid, skip)`, so `skip` (set
+  by `rpc_retry_peer` to the member just cut) is read: the next voter is another one, bounded by the 8 attempts and the caller's deadline.
+  Unit cases in the three tests and a mutant (the down check removed) that fails each. The harness `commit` gate bound is derived
+  (`K106_EXPECT_VERDICTS=2` times EFS_NODE_PROBE_MS + EFS_NODE_ADMISSION_MS read from `node_cache.c`: the cut and the repeat's one reprobe),
+  and after SIGCONT it waits for the late copy's `dispatched` line (printed after the handler returned; a missing line now fails the
+  run) and reads the data back through a second mount instead of sleeping.
 
 ## Tests
 
@@ -90,7 +109,7 @@ Findings:
 |---|---|---|
 | `python3 tests/test_k106_commit_cut.py` (unit: production text of `commit_one`, stubbed transport; order `shrd`, hook once, one reprobe, rc NET; a failed send never reaches the hook) | FAIL | PASS |
 | mutant: hook removed from `commit_one` | FAIL (killed) | |
-| `K106_EXPECT_MAX=20 python3 tests/test_k106_inflight_live.py commit` (live: DATA_COMMIT held in node 1, node 1 stopped, the write and fsync return the same bytes in about 6 s) | FAIL (39.05 s, rc 1) | PASS (6.03 to 6.10 s, wall 10 to 13 s) |
+| `K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py commit` (live: DATA_COMMIT held in node 1, node 1 stopped, the write and fsync return the same bytes in about 6 s) | FAIL (39.05 s, rc 1) | PASS (6.03 to 6.10 s, wall 10 to 13 s) |
 | W5's `test_k114_read_sites.py view lane_view publication report` | FAIL | PASS |
 
 W5's commit was never run on Linux and broke four existing unit tests that compile the production text of the functions it changed
@@ -114,7 +133,7 @@ git archive <commit> | ssh <host> 'mkdir -p /tmp/efs-z2 && tar -x -C /tmp/efs-z2
 cd /tmp/efs-z2 && export EFS_FUSE_PREFIX=<libfuse prefix with lib64 and include> TMPDIR=/tmp
 make -j8 all efsd tests/faults/efsd
 K106_KEEP=1 python3 tests/test_k106_inflight_live.py            # every kind, one line each (about 12 minutes)
-K106_EXPECT_MAX=20 python3 tests/test_k106_inflight_live.py commit   # the gate
+K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py commit   # the gate
 python3 tests/test_k106_commit_cut.py
 K106_HOLD=45 K106_META=1 K106_KEEP=1 python3 tests/test_k106_halt_fsync_live.py   # the load run; summarise ops.jsonl by operation
 ```

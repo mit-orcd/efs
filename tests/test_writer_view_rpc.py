@@ -8,6 +8,8 @@ start = text.index('int efs_client_rpc_writer_view(')
 function = text[start:text.index('\n}', start) + 2]
 helper_start = text.index('static int rpc_writer_retry_pause(unsigned attempt)\n{')
 helper = text[helper_start:text.index('\n}', helper_start) + 2]
+hint_start = text.index('static struct efs_conn *rpc_hint_or_voter(')
+hint = text[hint_start:text.index('\n}', hint_start) + 2]
 source = r'''
 #include "efs/protocol.h"
 static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint64_t i){(void)i;}
@@ -29,8 +31,14 @@ static efs_node_id_t last_target;
 static struct efs_conn *efs_client_conn_get(efs_node_id_t nid) {
     last_target = nid; return &connection;
 }
-static struct efs_conn *rpc_owner_conn_shard(uint32_t shard, efs_node_id_t *nid) {
-    (void)shard; *nid = 1; return &connection;
+/* K106: the hinted-member-or-voter pick under test (production text below) needs the node table and the voter pick */
+static unsigned down_mask; static efs_node_id_t picked;
+int efs_client_node_is_down(efs_node_id_t n) { return !!(down_mask & (1u << n)); }
+static struct efs_conn *raft_voter_conn_skip(uint32_t shard, efs_node_id_t *nid, efs_node_id_t skip) {
+    (void)shard;
+    for (efs_node_id_t i = 1; i <= 3; ++i)
+        if (i != skip && !efs_client_node_is_down(i)) { picked = *nid = i; return &connection; }
+    return NULL;
 }
 static void efs_client_conn_drop(efs_node_id_t nid, struct efs_conn *c) {
     (void)nid; (void)c; ++drops;
@@ -68,9 +76,9 @@ static int rpc_status_to_efs(uint8_t status) {
     default: return EFS_ERR_NOT_PRIMARY;
     }
 }
-''' + helper + '\n' + function + r'''
+''' + helper + '\n' + hint + '\n' + function + r'''
 static void reset(void) {
-    calls = releases = drops = sleeps = 0;
+    calls = releases = drops = sleeps = 0; down_mask = 0; picked = 0;
     deadline_expired = 0;
     fail_send = fail_recv = fail_first = bad_type = bad_length = 0; last_target = 0;
     for (unsigned i = 0; i < 8; ++i) {
@@ -85,6 +93,10 @@ int main(void) {
     replies[1].status = EFS_INODE_RPC_BUSY;
     assert(efs_client_rpc_writer_view(123, 456, 17, &out) == EFS_OK);
     assert(calls == 3 && releases == 3 && !drops && sleeps == 1 && last_target == 2);
+    /* K106: a NOT_PRIMARY hint naming the member just cut (marked down) is not dialed: another voter is asked */
+    reset(); down_mask = 1u << 2; replies[0].status = EFS_INODE_RPC_NOT_PRIMARY; replies[0].primary_id = 2;
+    assert(efs_client_rpc_writer_view(123, 456, 17, &out) == EFS_OK);
+    assert(calls == 2 && picked != 2 && last_target == 0 && drops == 0);
     reset(); out = saved;
     for (unsigned i = 0; i < 8; ++i) replies[i].status = EFS_INODE_RPC_BUSY;
     assert(efs_client_rpc_writer_view(123, 456, 17, &out) == EFS_ERR_BUSY);
