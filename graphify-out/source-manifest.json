@@ -1552,7 +1552,7 @@
     "tests/test_lookup_read_group.py": 1,
     "tests/test_lookup_replacement.py": 1,
     "tests/test_make_test_recipe.py": 2,
-    "tests/test_make_test_summary_runner.py": 6,
+    "tests/test_make_test_summary_runner.py": 8,
     "tests/test_map_fresh_open.py": 1,
     "tests/test_member_limit.py": 1,
     "tests/test_member_view.c": 17,
@@ -2162,7 +2162,7 @@
     "scripts/evidence/cgroup-budget/combined-full.py": "ffa782d44357271f852cf220d53e4fa5b3ffed9edffeecd51ee8efee8ae94010",
     "scripts/evidence/cgroup-budget/frozen-history.py": "c536d857700eebc8b47d4d3c7d40e06f9b5cc6d543f9ddd1f2bbe4d7bb185923",
     "scripts/evidence/cgroup-budget/full-suite.py": "097759e32905a59bb854eb65a95953d86c4a361c2538ffde8cea17e3cd75a88e",
-    "scripts/evidence/cgroup-budget/initial-fsync.py": "3983ae4a70b5779072ebfeb5a858458a9e9f5489b9a3621a598634373ca88e6c",
+    "scripts/evidence/cgroup-budget/initial-fsync.py": "162c4bb7b457b7d1ad0a6f14628f31332a04f70dc76795c790ec45bf2695a889",
     "scripts/evidence/cgroup-budget/integration-full.py": "a23b442db89036d70e73029276a2e022aaa29c6027b78b99a5ffa8b4c4c355fb",
     "scripts/evidence/cgroup-budget/integration-history.py": "45ede0a52b9b73a121b54232fabc8f65e46a30dab371cdb9b0599e538c37097b",
     "scripts/evidence/cgroup-budget/integration-hygiene-full.py": "018649faa2f32b70fc651e81f48e73f8474d3389244fec720096bb6975947732",
@@ -2640,7 +2640,7 @@
     "scripts/graph-community-labels.py": "f06ed2e51fe653159b5fe9625e6731e2b86ffca1ef761fd4bfafee86f9021dd6",
     "scripts/install-code-graph-hooks.py": "76963083b38e009a044c6daf69fdc8d7e5af5c343a6cc927d8048515d62fe6f8",
     "scripts/leader_placement.py": "84cf85b8e84990501916d59e9e8ed4073cf3450ace524c1dfd3e3577bb73d503",
-    "scripts/make_test_summary.sh": "3281bfbb42825d6e8a22d5a90d565ca51b26b9d0f4036b95d823b0077249b864",
+    "scripts/make_test_summary.sh": "57bae4ca5c785d9ca218fab70d7819d241d23e08619d1e4c5e0fe7d66d1b39f2",
     "scripts/measure_question_routes.py": "d1e46d424bf3df89d7eeba0614bdbf7d4521e2a5c4a7a2ddc13e1bf126f1c76a",
     "scripts/metrics_e2e_report.py": "fd4ae41a1884f4146a286f0bcdb6a34f54626c4e653173bc9b5ebdeaecfb8d6e",
     "scripts/metrics_report.py": "01e5c714c1865ba8d7f87feb18d4be23ef59e775f09e757b3ac142f281f13f76",
@@ -3595,7 +3595,7 @@
     "tests/test_lookup_read_group.py": "2207c7b4b4057910755857bb38ad6e0fa5dd7eab6ec1a9dc4d497860cf0e77bd",
     "tests/test_lookup_replacement.py": "df53d59d366da814efdbc5faeb54f1f7a078075b690d1108f4b74835bae5eec4",
     "tests/test_make_test_recipe.py": "9557cd6f5a57f80e0917f8b597d103efa399fdfc51902ae0408eac579bd29664",
-    "tests/test_make_test_summary_runner.py": "c21e6bfb99ea32c59cc13cab1a21a365df4afac45fc41a8e0f59a7c94bd8b8b9",
+    "tests/test_make_test_summary_runner.py": "3332072fbff28d87b03b70be827947393a03031f87a7603a74d6e3423381b20c",
     "tests/test_map_fresh_open.py": "08c18cb7b0b4428a0a63f2ca6ee5703c9dc245fe681ce8b54354f0555bae5a47",
     "tests/test_member_limit.py": "ef9dac9f73620e46edf000a752917216bb80ec913f79c897048fce526f008d9b",
     "tests/test_member_view.c": "363e175b2df1f897d697d9b563004aff3745c718ee0ebbc777670d0219184810",
@@ -4028,5 +4028,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "19d69036b07a9c41d3940e587765874de9b22077"
+  "source_commit": "e3434382155c73edb0bcdf8846d47cb6b7e29206"
 }
