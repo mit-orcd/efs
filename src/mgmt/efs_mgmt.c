@@ -2539,8 +2539,9 @@ static int cmd_raft_append_holders(int argc, char **argv)
                r->h[i].epoch, r->shard, r->h[i].rows,
                (unsigned long long)r->h[i].first_off, (unsigned long long)r->h[i].seq);
     }
+    int ok = r->rpc.status == EFS_INODE_RPC_OK;
     free(reply);
-    return r->rpc.status == EFS_INODE_RPC_OK ? 0 : 1;
+    return ok ? 0 : 1;
 }
 
 static int cmd_raft_readlink(int argc, char **argv)
