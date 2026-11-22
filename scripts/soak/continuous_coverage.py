@@ -53,7 +53,13 @@ class CoverageStop(Exception):
     pass
 
 
-def run_suite(cmd, timeout=1200, *, env=None):
+def run_suite(cmd, timeout=1200, *, env=None, allow_continue=None):
+    """Optional bounded callback gates launch and each 250 ms wait.
+
+    Callback false/exception cancels the suite, never reports a complete run.
+    Caller must provide a nonblocking check and retain cgroup ownership for
+    nested sessions; process-group cleanup alone cannot cover those workers.
+    """
     p = None
     stop_requested = False
     def stop(*args):
@@ -84,11 +90,26 @@ def run_suite(cmd, timeout=1200, *, env=None):
         except ProcessLookupError:
             pass
     try:
+        if allow_continue is not None and not allow_continue():
+            raise CoverageStop('coverage authorization refused before spawn')
         options = {} if env is None else {'env': env}
         p = subprocess.Popen(cmd, start_new_session=True, **options)
         if stop_requested:
             raise CoverageStop('coverage service stopped during spawn')
-        return p.wait(timeout=timeout)
+        if allow_continue is None:
+            return p.wait(timeout=timeout)
+        deadline = time.monotonic() + timeout
+        while True:
+            if not allow_continue():
+                raise CoverageStop('coverage authorization revoked')
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            try:
+                return p.wait(timeout=min(.25, remaining))
+            except subprocess.TimeoutExpired:
+                if time.monotonic() >= deadline:
+                    raise
     except subprocess.TimeoutExpired:
         terminate()
         return None
