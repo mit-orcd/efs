@@ -16,7 +16,7 @@ M = [  # (name, file, old, new, test)
  ('wake without room filter', 'src/client/bufpool.c', '(!w->need_set || room_for_locked(w->bytes, w->metadata))', '1', 'test_pressure_signals.py'),
  ('count not raised before arming', 'src/client/bufpool.c', '    __atomic_fetch_add(&g_pressure_nwaiters, 1, __ATOMIC_SEQ_CST);\n', '', 'test_pressure_signals.py'),
  ('drop broadcast', 'src/client/bufpool.c', 'if (wake && !g_pressure_error)\n        pthread_cond_broadcast(&g_pressure_cv);\n}\nvoid efs_buf_pressure_begin', '(void)wake;\n}\nvoid efs_buf_pressure_begin', 'test_pressure_notifications.py'),
- ('unreserve notifies before the decrement', 'src/client/bufpool.c', '        if (held) pressure_changed_locked(0);\n    }\n    pthread_mutex_unlock(&g_bp_mu);\n}\n/* Keep a pressure', '    }\n    pthread_mutex_unlock(&g_bp_mu);\n}\n/* Keep a pressure', 'test_pressure_notifications.py'),
+ ('unreserve notifies before the decrement', 'src/client/bufpool.c', '        g_reserved -= t_credit_owner->body;\n        t_credit_owner->body = 0;\n        g_meta_reserved -= t_credit_owner->metadata;\n        t_credit_owner->metadata = 0;\n        if (held) pressure_changed_locked(0);', '        if (held) pressure_changed_locked(0);\n        g_reserved -= t_credit_owner->body;\n        t_credit_owner->body = 0;\n        g_meta_reserved -= t_credit_owner->metadata;\n        t_credit_owner->metadata = 0;', 'test_pressure_signals.py'),
 ]
 bad = 0
 for name, f, old, new, test in M:

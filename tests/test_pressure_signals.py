@@ -121,6 +121,7 @@ static void woken_by(void (*act)(void)){
  await_calls(before+1);act();assert(!pthread_join(t,NULL));
  assert(wait_rc==EFS_OK);assert(wait_ms<1500);assert(!g_pressure_waiters);
 }
+static void act_unreserve(void){efs_buf_unreserve();}
 static struct rdcache_ent rd;
 static void act_unpin(void){efs_rdcache_unpin(&rd);}
 static struct dcache_ent dc;
@@ -155,6 +156,11 @@ int main(void){
   efs_buf_free(a,20u<<20);                      /* 32 MiB: enough */
   assert(!pthread_join(wt,NULL));assert(wait_rc==EFS_OK&&wait_ms<1500);
   need_bytes=0;
+ }
+ /* (5b) Releasing a held credit is judged after the decrement. */
+ {
+  assert(!efs_buf_reserve_request(30u<<20,0));need_bytes=16u<<20;
+  woken_by(act_unreserve);need_bytes=0;
  }
  /* (6) A signaler that finds a registered waiter wakes it through the lock-free count. */
  {
