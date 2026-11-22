@@ -19,7 +19,8 @@ assert 'return trc == -ENOENT ? -ESTALE : trc;' in run, 'O_TRUNC step: removed i
 assert 'fuse_stat_errno(lrc)' not in run and 'fuse_stat_errno(hrc)' not in run
 lk = s[s.index('int efs_fuse_lookup_at('):]
 lk = lk[:lk.index('\n}\n')]
-assert 'if (rc != EFS_OK)\n        return fuse_stat_errno(rc);' in lk, 'LOOKUP maps NOT_FOUND via fuse_stat_errno'
+assert 'if (rc != EFS_OK)\n        return fuse_stat_errno_create(rc, "lookup", (efs_ino_t)parent, name);' in lk, 'LOOKUP maps NOT_FOUND via fuse_stat_errno'
+assert 'int e = fuse_stat_errno(rc);' in function('fuse_stat_errno_create'), 'the create-eio wrapper keeps the fuse_stat_errno mapping'
 src = r'''
 #include <assert.h>
 #include <errno.h>
