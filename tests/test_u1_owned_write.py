@@ -46,6 +46,7 @@ code = r'''
 #include <poll.h>
 #include <unistd.h>
 #include <pthread.h>
+void efs_buf_pressure_progress(void){}
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

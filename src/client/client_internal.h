@@ -24,6 +24,23 @@ void efs_buf_free(void *p, uint32_t len);
 /* Local capacity contention returns BUSY; QUOTA is reserved for backend verdicts. */
 int efs_buf_reserve(uint64_t bytes);
 int efs_buf_reserve_request(uint64_t bytes, uint64_t metadata);
+/* One stack waiter per admission; no cache/append lock across wait. The
+ * pool mutex protects registration, interests and notification predicates.
+ * Stripe interests are installed BEFORE trylock; unlock publishes afterward.
+ * Capacity notifications exclude their own thread (drain scratch is not
+ * progress); PUT-window completion includes it (another cohort may be due). */
+struct efs_buf_pressure_waiter {
+    struct efs_buf_pressure_waiter *next;
+    pthread_mutex_t *stripes[16];
+    int changed;
+};
+void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w);
+void efs_buf_pressure_end(void *w);
+void efs_buf_pressure_reset(void);
+void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch);
+void efs_buf_pressure_unlock(pthread_mutex_t *stripe);
+void efs_buf_pressure_progress(void);
+int efs_buf_pressure_wait(uint64_t deadline_ms);
 void efs_buf_unreserve(void);
 int efs_buf_should_drain(void);
 void efs_buf_drain_enter(void);

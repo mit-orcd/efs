@@ -137,7 +137,7 @@ static int fuse_pressure_flush(efs_ino_t ino) {
         }
     return EFS_OK;
 }
-'''+function(f,'fuse_validate_write_extent')+'\n'+function(f,'fuse_write_admit')
+'''+function(f,'fuse_validate_write_extent')+'\n'+function(f,'fuse_write_admit_run')+function(f,'fuse_write_admit')
 source += r'''
 static struct dcache_ent *entry(uint32_t ci) { return dcache_find_meta(dcache_slot(1,ci),1,ci); }
 int main(void) {
@@ -561,7 +561,7 @@ with tempfile.TemporaryDirectory(prefix='efs-memory-test-') as d:
 
 # Exercise the actual read-cache trim independently: pending reads and
 # zero-copy reply pins must not lose their body under writer pressure.
-source2 = source[:source.index('#define DCACHE_NR')] + r[r.index('#define RDCACHE_SLOTS'):r.index('static struct rdcache_ent *rdcache_find')] + r"""
+source2 = source[:source.index('#define DCACHE_NR')] + r[r.index('#define RDCACHE_SLOTS'):r.index('static struct rdcache_ent *rdcache_find')] + function(r,'efs_rdcache_unpin') + function(r,'rdcache_cancel') + r"""
 int main(void) {
     rdcache_ensure();
     for (int i=0;i<3;i++) {
@@ -575,7 +575,17 @@ int main(void) {
     assert(!g_rdcache.e[0][0].data);
     assert(g_rdcache.e[1][0].data && g_rdcache.e[2][0].data);
     assert(g_live==2*EFS_CHUNK_SIZE);
-    g_rdcache.e[1][0].pins=0;g_rdcache.e[2][0].pending=0;
+    struct efs_buf_pressure_waiter waiter;
+    efs_buf_pressure_begin(&waiter);
+    efs_rdcache_unpin(&g_rdcache.e[1][0]);assert(waiter.changed);
+    efs_buf_pressure_reset();
+    /* Cancellation is indexed by hash; place the retained entry there. */
+    uint32_t slot=rdcache_slot(1,2);
+    assert(slot!=1 && slot!=2);
+    g_rdcache.e[slot][0]=g_rdcache.e[2][0];g_rdcache.e[slot][0].ci=2;
+    memset(&g_rdcache.e[2][0],0,sizeof(g_rdcache.e[2][0]));
+    rdcache_cancel(1,2);assert(waiter.changed);
+    efs_buf_pressure_end(&waiter);
     efs_rdcache_trim();assert(!g_live);
     puts("test_read_pressure: OK (pin and pending-read ownership)");
 }

@@ -43,6 +43,7 @@ code=r'''
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);}
 #include <stdio.h>
 #define CS (128*1024)
 #define DCACHE_NR 32

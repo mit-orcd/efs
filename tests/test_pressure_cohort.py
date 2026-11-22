@@ -31,6 +31,8 @@ code=r'''
 typedef uint64_t efs_ino_t;typedef unsigned efs_node_id_t;
 struct efs_chunk_entry {int unused;};struct flush_pipe {int rc;};
 static int stolen,drained,reports,fail_at,waits,whole_flushes,held,foreground,whole_fail;static uint64_t deadline;
+static void efs_buf_pressure_watch(pthread_mutex_t *m,int w){(void)m;(void)w;}
+static void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);}
 static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static int efs_client_rpc_past_deadline(void){return deadline==1;}

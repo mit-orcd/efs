@@ -38,7 +38,7 @@ static int fuse_write_admission_error(const char *entry, const char *stage,
     return rc;
 }
 
-static int fuse_write_admit(size_t size)
+static int fuse_write_admit_run(size_t size)
 {
     uint64_t cs = fuse_chunk_size();
     uint64_t unit = cs < EFS_CHUNK_SIZE ? EFS_CHUNK_SIZE : cs;
@@ -91,12 +91,20 @@ static int fuse_write_admit(size_t size)
     }
     if (admission != EFS_ERR_BUSY)
         return -ENOMEM;
-    /* A contended stripe or in-flight REPORT can outlive one short pass.
-     * Revisit pressure after yielding, using the inherited write deadline;
-     * eight sleeps must not become a second, 800 ms admission deadline.
-     * Without a caller deadline retain the finite eight-wait fallback. */
+    /* The fallback is one absolute 800 ms bound; notifications never renew it. */
+    uint64_t wait_deadline = efs_client_rpc_deadline_ms();
+    if (!wait_deadline) wait_deadline = stats_now_ms() + 800;
     unsigned waits = 0, selections = 0, contended = 0, drained = 0;
     for (;;) {
+        efs_buf_pressure_reset();
+        /* Recheck after arming, including a release before this pass. */
+        if (stats_now_ms() >= wait_deadline) goto pressure_exhausted;
+        if (!early_drain) {
+            admission = efs_buf_reserve_request(bytes, chunks * EFS_DCACHE_ENTRY_BUDGET);
+            if (!admission) return 0;
+            if (admission != EFS_ERR_BUSY) return -ENOMEM;
+        }
+        early_drain = 0;
         /* Finite drain work per pass; no cache/append mutex held here.
          * This is a pressure drain, not D27's whole-call recovery protocol. */
         for (int i = 0; i < 16; i++) {
@@ -136,17 +144,11 @@ static int fuse_write_admit(size_t size)
             if (admission != EFS_ERR_BUSY)
                 return -ENOMEM;
         }
-        uint64_t deadline = efs_client_rpc_deadline_ms();
-        uint64_t now = stats_now_ms();
-        if ((deadline && now >= deadline) || (!deadline && waits >= 8))
-            goto pressure_exhausted;
-        unsigned wait_us = 100000;
-        if (deadline && deadline - now < 100)
-            wait_us = (unsigned)(deadline - now) * 1000;
-        usleep(wait_us);
+        int wait_rc = efs_buf_pressure_wait(wait_deadline);
         waits++;
-        if (efs_client_rpc_past_deadline())
+        if (wait_rc == EFS_ERR_BUSY || stats_now_ms() >= wait_deadline)
             goto pressure_exhausted;
+        if (wait_rc != EFS_OK) return -EIO;
         efs_rdcache_trim();
         efs_dcache_trim_metadata();
         admission = efs_buf_reserve_request(bytes,
@@ -168,6 +170,22 @@ pressure_exhausted:
             (unsigned long long)stats_now_ms(),
             (unsigned long long)efs_client_rpc_deadline_ms());
     return -EAGAIN;
+}
+
+/* Stack registration is removed on every return, including cancellation. */
+static int fuse_write_admit(size_t size)
+{
+    struct efs_buf_pressure_waiter waiter;
+    int rc;
+    efs_buf_pressure_begin(&waiter);
+    pthread_cleanup_push(efs_buf_pressure_end, &waiter);
+    rc = fuse_write_admit_run(size);
+    if (!rc && efs_client_rpc_past_deadline()) {
+        efs_buf_unreserve();
+        rc = -EAGAIN;
+    }
+    pthread_cleanup_pop(1);
+    return rc;
 }
 
 static int efs_fuse_write_store(const char *path, const char *buf, size_t size,
@@ -250,7 +268,7 @@ static int efs_fuse_write_admitted_run_inner(const char *path, const char *buf, 
     if (rc != 0) {
         if (append) {
             efs_client_stage_unpin(ino);
-            pthread_mutex_unlock(append_mu(ino));
+            efs_buf_pressure_unlock(append_mu(ino));
         }
         return rc;
     }
@@ -275,7 +293,7 @@ static int efs_fuse_write_store(const char *path, const char *buf, size_t size,
              * full-chunk PUT dropped their records. Close flushes+reports.
              * dcache now pins the ino, so the reservation pin can drop. */
             efs_client_stage_unpin(ino);
-            pthread_mutex_unlock(append_mu(ino));
+            efs_buf_pressure_unlock(append_mu(ino));
         }
         return (int)size;
     }
@@ -284,7 +302,7 @@ static int efs_fuse_write_store(const char *path, const char *buf, size_t size,
     if (!copy) {
         if (append) {
             efs_client_stage_unpin(ino);
-            pthread_mutex_unlock(append_mu(ino));
+            efs_buf_pressure_unlock(append_mu(ino));
         }
         return -ENOMEM;
     }
@@ -297,7 +315,7 @@ static int efs_fuse_write_store(const char *path, const char *buf, size_t size,
         /* Success marked the ino dirty inside the PUT. A failed PUT
          * leaves the open fd pin holding the reflected size. */
         efs_client_stage_unpin(ino);
-        pthread_mutex_unlock(append_mu(ino));
+        efs_buf_pressure_unlock(append_mu(ino));
     }
     if (rc == EFS_ERR_QUOTA) {
         efs_fuse_log_err("write", rc, ino, (uint64_t)offset, size, path);
@@ -430,7 +448,7 @@ static int efs_fuse_write_buf_admitted_run_inner(const char *path, struct fuse_b
     if (rc != 0) {
         if (append) {
             efs_client_stage_unpin(ino);
-            pthread_mutex_unlock(append_mu(ino));
+            efs_buf_pressure_unlock(append_mu(ino));
         }
         return rc;
     }
@@ -462,7 +480,7 @@ static int efs_fuse_write_buf_store(struct fuse_bufvec *buf, size_t size,
 
         if (!cs) {
             if (append)
-                pthread_mutex_unlock(append_mu(ino));
+                efs_buf_pressure_unlock(append_mu(ino));
             return -EIO;
         }
         while (left && !failed) {
@@ -582,7 +600,7 @@ static int efs_fuse_write_buf_store(struct fuse_bufvec *buf, size_t size,
         if (failed) {
             if (append) {
                 efs_client_stage_unpin(ino);
-                pthread_mutex_unlock(append_mu(ino));
+                efs_buf_pressure_unlock(append_mu(ino));
             }
             /* rc here is a negative POSIX errno, not an EFS verdict. */
             fprintf(stderr, "efs-fuse write_buf: %s (errno=%d) "
@@ -593,7 +611,7 @@ static int efs_fuse_write_buf_store(struct fuse_bufvec *buf, size_t size,
         efs_dcache_maybe_reclaim();
         if (append) {
             efs_client_stage_unpin(ino);
-            pthread_mutex_unlock(append_mu(ino));
+            efs_buf_pressure_unlock(append_mu(ino));
         }
         return (int)size;
     }

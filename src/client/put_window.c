@@ -75,6 +75,7 @@ void put_win_close(efs_ino_t ino)
         __atomic_fetch_sub(&put_win_total, 1, __ATOMIC_RELEASE);
     pthread_cond_broadcast(&put_win_cv);
     pthread_mutex_unlock(&put_win_mu);
+    efs_buf_pressure_progress();
 }
 
 static int put_win_busy_locked(efs_ino_t ino)

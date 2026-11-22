@@ -31,6 +31,9 @@ code = r'''
 #define EFS_DCACHE_ENTRY_BUDGET 1024
 #define FUSE_PRESSURE_CONTENDED 1
 typedef uint64_t efs_ino_t;
+static void efs_buf_pressure_reset(void){}
+static void efs_buf_pressure_watch(pthread_mutex_t *m,int w){(void)m;(void)w;}
+static void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);}
 static pthread_mutex_t first=PTHREAD_MUTEX_INITIALIZER, second=PTHREAD_MUTEX_INITIALIZER;
 static uint64_t now, deadline;
 static int credit, available, flushes, selected, waits, depth, result, owned;
@@ -38,6 +41,7 @@ static uint64_t stats_now_ms(void){return now;}
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
+static int efs_buf_pressure_wait(uint64_t d){now=d;waits++;return EFS_ERR_BUSY;}
 static int usleep(unsigned us){now+=(us+999)/1000;waits++;return 0;}
 static pthread_mutex_t *append_mu(efs_ino_t ino){assert(ino==42||ino==43);return ino==42?&first:&second;}
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
@@ -56,7 +60,7 @@ static int pressure_flush_locked(efs_ino_t ino){
  assert(ino==43 && depth==1);flushes++;
  if(!result){available=1;owned=0;}return result;
 }
-''' + fn('wb_lock_budget_observed')+fn('wb_lock_budget').replace('int wb_lock_budget(', 'int __attribute__((unused)) wb_lock_budget(') + fn('fuse_pressure_flush') + fn('fuse_write_admit') + r'''
+''' + fn('wb_lock_budget_observed')+fn('wb_lock_budget').replace('int wb_lock_budget(', 'int __attribute__((unused)) wb_lock_budget(') + fn('fuse_pressure_flush') + fn('fuse_write_admit_run').replace('fuse_write_admit_run(', 'fuse_write_admit(') + r'''
 static void reset(void){now=1;deadline=40;credit=available=flushes=selected=waits=depth=result=0;owned=1;}
 int main(void){
  pthread_mutex_lock(&first);

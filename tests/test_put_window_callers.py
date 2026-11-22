@@ -38,6 +38,7 @@ def block(start):
 source = r'''
 #include "client_internal.h"
 #include "put_window.h"
+void efs_buf_pressure_progress(void){}
 #include "efs/writer_state.h"
 #include "efs/put_ticket.h"
 #include <assert.h>

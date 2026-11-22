@@ -22,6 +22,8 @@ code = r'''
 #include "efs/protocol.h"
 #include <assert.h>
 #include <pthread.h>
+static unsigned pressure_notifications;
+void efs_buf_pressure_progress(void){pressure_notifications++;}
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -82,8 +84,8 @@ int main(void)
     assert(n == 1 && r[0].chunk_index == 5 && ns == 0 && nh == 3);
     report_units_remark(held, nh); assert(marks == 3); free(held); held = NULL; nh = 0;
     deadline_passed = 1; assert(unit_wait_idle(7) == EFS_ERR_BUSY); deadline_passed = 0;
-    efs_client_unit_end(7, CS - 10, 20);
-    efs_client_unit_end(7, CS + 5, CS);
+    efs_client_unit_end(7, CS - 10, 20);assert(!pressure_notifications);
+    efs_client_unit_end(7, CS + 5, CS);assert(pressure_notifications==1);
     assert(u->span[0].writers == 0);
 
     /* Held: chunk 1 has a PUT in flight (the record names an older object). */

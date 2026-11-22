@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Actual admission/pressure mutex and bufpool survive >800 ms reclaim.
+"""Actual admission/pressure mutex and bufpool wake after >800 ms reclaim.
 
 Clock, inode enumeration and storage completion are deterministic adapters.
 The actual pool owns a 32 MiB allocation; refusal cannot fabricate capacity,
 leak a reservation, discard it, or accept capacity released at the deadline.
-PRESSURE_WAIT_SOURCE accepts concatenated baseline append.c and write.c.
+PRESSURE_WAIT_SOURCE accepts concatenated alternate append.c and write.c.
 """
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
@@ -19,14 +19,16 @@ code=r'''
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#define efs_buf_pressure_wait native_pressure_wait
 #include "src/client/bufpool.c"
+#undef efs_buf_pressure_wait
 #define FUSE_PRESSURE_CONTENDED 1
 #define HELD_BYTES (32u << 20)
 void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}
 int efs_rdma_zc_region_add(void *p,size_t n){(void)p;(void)n;return 0;}
 static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
 static uint64_t now,deadline,ready_at;
-static unsigned sleeps,flushes,selected;
+static unsigned waits,flushes,selected;
 static int locked,inflight,storage_rc;
 static unsigned char *owned;
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
@@ -48,19 +50,21 @@ static int pressure_flush_locked(efs_ino_t ino){
  if(!storage_rc)release_body();
  return storage_rc;
 }
-static int test_usleep(unsigned us){
- assert(us && us<=100000);sleeps++;now+=(us+999)/1000;
+static int efs_test_pressure_wait(uint64_t end){
+ waits++;
+ assert(t_pressure_waiter);
+ now=ready_at && ready_at<end?ready_at:end;
  if(ready_at && now>=ready_at){
-  if(locked){pthread_mutex_unlock(&stripe);locked=0;}
+  if(locked){efs_buf_pressure_unlock(&stripe);locked=0;}
   if(inflight && owned)release_body();
  }
- return 0;
+ return now>=end?EFS_ERR_BUSY:EFS_OK;
 }
-#define usleep test_usleep
-'''+fn('fuse_pressure_flush')+fn('fuse_write_admit')+r'''
+#define efs_buf_pressure_wait efs_test_pressure_wait
+'''+fn('fuse_pressure_flush')+fn('fuse_write_admit_run')+fn('fuse_write_admit')+r'''
 static void reset(uint64_t end,uint64_t ready,int pending){
  assert(!owned && !g_live && !g_reserved && !g_meta_reserved && !t_drain);
- now=1;deadline=end;ready_at=ready;sleeps=flushes=selected=0;storage_rc=0;
+ now=1;deadline=end;ready_at=ready;waits=flushes=selected=0;storage_rc=0;
  inflight=pending;owned=efs_buf_alloc(HELD_BYTES);assert(owned);
  owned[0]=0xa5;owned[HELD_BYTES-1]=0x5a;
  if(!inflight){pthread_mutex_lock(&stripe);locked=1;}
@@ -79,19 +83,19 @@ static void cleanup(int admitted){
 }
 int main(void){
  assert(!setenv("EFS_DCACHE_HARD_BYTES","33554432",1));
- /* A transient stripe held beyond eight sleeps must be tried again. */
+ /* A transient stripe held beyond the former 800 ms cutoff is retried. */
  reset(30001,901,0);int rc=fuse_write_admit(262144);
- printf("late stripe: rc=%d sleeps=%u flushes=%u elapsed=%llu reserved=%llu\n",rc,sleeps,flushes,(unsigned long long)(now-1),(unsigned long long)g_reserved);fflush(stdout);
- assert(!rc && sleeps==9 && flushes==1 && now==901 && deadline==30001);cleanup(1);
+ printf("late stripe: rc=%d waits=%u flushes=%u elapsed=%llu reserved=%llu\n",rc,waits,flushes,(unsigned long long)(now-1),(unsigned long long)g_reserved);fflush(stdout);
+ assert(!rc && waits==1 && flushes==1 && now==901 && deadline==30001);cleanup(1);
  /* No selectable inode: an in-flight owner releases the real body later. */
  reset(30001,1201,1);assert(!fuse_write_admit(262144));
- assert(sleeps==12 && !flushes && now==1201 && deadline==30001);cleanup(1);
+ assert(waits==1 && !flushes && now==1201 && deadline==30001);cleanup(1);
  /* Permanent pressure fails at the inherited bound, never renews it. */
  reset(1001,0,0);assert(fuse_write_admit(262144)==-EAGAIN);
- assert(now==1001 && sleeps==10 && !flushes && selected<=320 && owned);cleanup(0);
+ assert(now==1001 && waits==1 && !flushes && selected<=32 && owned);cleanup(0);
  /* Capacity freed exactly at the deadline is not accepted. */
  reset(901,901,1);assert(fuse_write_admit(262144)==-EAGAIN);
- assert(now==901 && !owned && sleeps==9);cleanup(0);
+ assert(now==901 && !owned && waits==1);cleanup(0);
  /* Storage refusal is not a contended stripe and is never hidden/retried. */
  const int errors[]={EFS_ERR_BUSY,EFS_ERR_IO,EFS_ERR_QUOTA,EFS_ERR_NOMEM};
  const int expected[]={-EAGAIN,-EIO,-ENOSPC,-ENOMEM};
@@ -102,9 +106,9 @@ int main(void){
  }
  /* Internal callers without a deadline still have a finite fallback. */
  reset(0,0,1);assert(fuse_write_admit(262144)==-EAGAIN);
- assert(now==801 && sleeps==8 && owned && !deadline);cleanup(0);
+ assert(now==801 && waits==1 && owned && !deadline);cleanup(0);
  reset(1,0,1);assert(fuse_write_admit(262144)==-EAGAIN);
- assert(!selected && !sleeps && owned);cleanup(0);
+ assert(!selected && !waits && owned);cleanup(0);
  puts("pressure wait: late reclaim, real pool credit/ownership, exact deadline, permanent refusal, storage errors and finite fallback PASS");
 }
 '''

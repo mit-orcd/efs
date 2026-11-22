@@ -17,6 +17,7 @@ a=s.index('#define APPEND_MU_N 64')
 b=s.index('/* Close:',a)
 code=r'''
 #include "client_internal.h"
+void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);}
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>

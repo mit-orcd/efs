@@ -1525,6 +1525,7 @@ retry:
     e->ci = ci;
     e->gen = tg;
     e->pending = 0;
+    efs_buf_pressure_progress();
     e->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED); /* one clock, many stripe locks */
     pthread_cond_broadcast(&g_rdcache.cv[s & (RDCACHE_STRIPES - 1)]);
     pthread_mutex_unlock(mu);
@@ -1574,8 +1575,8 @@ void efs_rdcache_unpin(void *handle)
     uint32_t s = (uint32_t)((e - &g_rdcache.e[0][0]) / RDCACHE_WAYS);
     pthread_mutex_t *mu = rdcache_mu(s);
     pthread_mutex_lock(mu);
-    if (e->pins > 0)
-        e->pins--;
+    if (e->pins > 0 && --e->pins == 0)
+        efs_buf_pressure_progress();
     pthread_mutex_unlock(mu);
 }
 
@@ -1587,6 +1588,7 @@ void efs_rdcache_invalidate(efs_ino_t ino, uint32_t ci)
     struct rdcache_ent *e = rdcache_find(s, ino, ci);
     if (e) {
         e->ino = 0;
+        if (e->pending) efs_buf_pressure_progress();
         e->pending = 0;
         pthread_cond_broadcast(&g_rdcache.cv[s & (RDCACHE_STRIPES - 1)]);
     }
@@ -2109,6 +2111,7 @@ static void rdcache_cancel(efs_ino_t ino, uint32_t ci)
         struct rdcache_ent *e = &g_rdcache.e[s][w];
         if (e->ino == ino && e->ci == ci && e->pending) {
             e->pending = 0;
+            efs_buf_pressure_progress();
             if (!e->data)
                 e->ino = 0;
         }

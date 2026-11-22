@@ -777,6 +777,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_pressure_background.py
 	python3 tests/test_pressure_contention.py
 	python3 tests/test_pressure_wait_budget.py
+	python3 tests/test_pressure_notifications.py
 	python3 tests/test_pressure_index.py
 	python3 tests/test_query_node_warmup.py
 	python3 tests/test_runtime_exe_identity.py

@@ -4868,6 +4868,8 @@ static void dcache_pin_release(struct dcache_ent *e)
     }
 out:
     pthread_mutex_unlock(&g_dcache_pin_mu);
+    /* Bodyless committed entries can now release their metadata charge. */
+    efs_buf_pressure_progress();
 }
 
 /* Caller holds the cache mutex. A newer ACK may already have freed its body,
@@ -8125,7 +8127,8 @@ void efs_client_unit_end(efs_ino_t ino, uint64_t offset, uint64_t len)
     u = unit_find(ino, 0);
     for (k = 0; u && k < u->n; k++)
         if (u->span[k].lo <= lo && u->span[k].hi >= hi && u->span[k].writers) {
-            u->span[k].writers--;
+            if (--u->span[k].writers == 0)
+                efs_buf_pressure_progress();
             break;
         }
     pthread_cond_broadcast(&g_unit_cv);

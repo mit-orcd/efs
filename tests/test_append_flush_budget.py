@@ -8,6 +8,7 @@ def fn(p):
  a=s.index(p);return s[a:s.index('\n}',a)+2]
 code=r'''
 #include "client_internal.h"
+void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);}
 #include <errno.h>
 #include <stdlib.h>
 #include <time.h>

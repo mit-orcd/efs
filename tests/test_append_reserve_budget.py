@@ -23,6 +23,7 @@ code=r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <pthread.h>
+static void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);}
 #include <sys/types.h>
 #define EFS_OK 0
 #define EFS_ERR_BUSY -1

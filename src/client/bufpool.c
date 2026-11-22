@@ -28,6 +28,133 @@ static pthread_key_t g_credit_key;
 static int g_credit_key_error;
 static __thread unsigned t_drain;
 
+/* No inverse edge from this mutex to a cache, append or PUT-window lock. */
+static pthread_cond_t g_pressure_cv;
+static pthread_once_t g_pressure_once = PTHREAD_ONCE_INIT;
+static int g_pressure_error;
+static struct efs_buf_pressure_waiter *g_pressure_waiters;
+static __thread struct efs_buf_pressure_waiter *t_pressure_waiter;
+
+static void pressure_init(void)
+{
+#ifdef __APPLE__
+    g_pressure_error = pthread_cond_init(&g_pressure_cv, NULL);
+#else
+    pthread_condattr_t attr;
+    g_pressure_error = pthread_condattr_init(&attr);
+    if (!g_pressure_error) {
+        g_pressure_error = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+        if (!g_pressure_error)
+            g_pressure_error = pthread_cond_init(&g_pressure_cv, &attr);
+        pthread_condattr_destroy(&attr);
+    }
+#endif
+}
+static void pressure_changed_locked(int progress)
+{
+    int wake = 0;
+    for (struct efs_buf_pressure_waiter *w = g_pressure_waiters; w; w = w->next) {
+        if (progress || w != t_pressure_waiter) {
+            w->changed = 1;
+            wake = 1;
+        }
+    }
+    if (wake && !g_pressure_error)
+        pthread_cond_broadcast(&g_pressure_cv);
+}
+void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w)
+{
+    pthread_once(&g_pressure_once, pressure_init);
+    memset(w, 0, sizeof(*w));
+    pthread_mutex_lock(&g_bp_mu);
+    w->next = g_pressure_waiters;
+    g_pressure_waiters = w;
+    t_pressure_waiter = w;
+    pthread_mutex_unlock(&g_bp_mu);
+}
+void efs_buf_pressure_end(void *arg)
+{
+    struct efs_buf_pressure_waiter *w = arg;
+    pthread_mutex_lock(&g_bp_mu);
+    struct efs_buf_pressure_waiter **at = &g_pressure_waiters;
+    while (*at && *at != w) at = &(*at)->next;
+    if (*at) *at = w->next;
+    t_pressure_waiter = NULL;
+    pthread_mutex_unlock(&g_bp_mu);
+}
+void efs_buf_pressure_reset(void)
+{
+    pthread_mutex_lock(&g_bp_mu);
+    if (t_pressure_waiter) {
+        t_pressure_waiter->changed = 0;
+        memset(t_pressure_waiter->stripes, 0, sizeof(t_pressure_waiter->stripes));
+    }
+    pthread_mutex_unlock(&g_bp_mu);
+}
+void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch)
+{
+    pthread_mutex_lock(&g_bp_mu);
+    if (t_pressure_waiter) {
+        pthread_mutex_t **slots = t_pressure_waiter->stripes;
+        int empty = -1, found = -1;
+        for (int i = 0; i < 16; i++) {
+            if (slots[i] == stripe) found = i;
+            if (!slots[i]) empty = i;
+        }
+        if (!watch && found >= 0) slots[found] = NULL;
+        if (watch && found < 0) {
+            if (empty >= 0) slots[empty] = stripe;
+            else t_pressure_waiter->changed = 1; /* bounded-pass invariant */
+        }
+    }
+    pthread_mutex_unlock(&g_bp_mu);
+}
+void efs_buf_pressure_unlock(pthread_mutex_t *stripe)
+{
+    pthread_mutex_unlock(stripe);
+    pthread_mutex_lock(&g_bp_mu);
+    int wake = 0;
+    for (struct efs_buf_pressure_waiter *w = g_pressure_waiters; w; w = w->next)
+        for (int i = 0; i < 16; i++)
+            if (w->stripes[i] == stripe) {
+                w->stripes[i] = NULL;
+                w->changed = wake = 1;
+            }
+    if (wake && !g_pressure_error) pthread_cond_broadcast(&g_pressure_cv);
+    pthread_mutex_unlock(&g_bp_mu);
+}
+void efs_buf_pressure_progress(void)
+{
+    pthread_mutex_lock(&g_bp_mu);
+    pressure_changed_locked(1);
+    pthread_mutex_unlock(&g_bp_mu);
+}
+static void pressure_wait_unlock(void *mu) { pthread_mutex_unlock(mu); }
+int efs_buf_pressure_wait(uint64_t deadline_ms)
+{
+    int rc = 0;
+    pthread_mutex_lock(&g_bp_mu);
+    pthread_cleanup_push(pressure_wait_unlock, &g_bp_mu);
+    if (g_pressure_error || !t_pressure_waiter) rc = EIO;
+    while (!rc && !t_pressure_waiter->changed) {
+        struct timespec until = { .tv_sec = deadline_ms / 1000,
+            .tv_nsec = (long)(deadline_ms % 1000) * 1000000 };
+#ifdef __APPLE__
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        until.tv_sec -= now.tv_sec;
+        until.tv_nsec -= now.tv_nsec;
+        if (until.tv_nsec < 0) { until.tv_nsec += 1000000000; until.tv_sec--; }
+        if (until.tv_sec < 0) { rc = ETIMEDOUT; break; }
+        rc = pthread_cond_timedwait_relative_np(&g_pressure_cv, &g_bp_mu, &until);
+#else
+        rc = pthread_cond_timedwait(&g_pressure_cv, &g_bp_mu, &until);
+#endif
+    }
+    pthread_cleanup_pop(1);
+    return rc == ETIMEDOUT ? EFS_ERR_BUSY : rc ? EFS_ERR_IO : EFS_OK;
+}
+
 static uint64_t budget_env(const char *name, uint64_t fallback,
                            uint64_t min, uint64_t max)
 {
@@ -50,6 +177,7 @@ static void credit_destroy(void *unused)
     pthread_mutex_lock(&g_bp_mu);
     g_reserved -= credit->body;
     g_meta_reserved -= credit->metadata;
+    if (credit->body || credit->metadata) pressure_changed_locked(0);
     pthread_mutex_unlock(&g_bp_mu);
     free(credit);
 }
@@ -135,6 +263,7 @@ void efs_buf_unreserve(void)
 {
     pthread_mutex_lock(&g_bp_mu);
     if (t_credit_owner) {
+        if (t_credit_owner->body || t_credit_owner->metadata) pressure_changed_locked(0);
         g_reserved -= t_credit_owner->body;
         t_credit_owner->body = 0;
         g_meta_reserved -= t_credit_owner->metadata;
@@ -279,6 +408,7 @@ void efs_buf_free(void *p, uint32_t len)
     uint64_t charge = buf_charge(len);
     pthread_mutex_lock(&g_bp_mu);
     g_live -= charge;
+    pressure_changed_locked(0);
     if (len <= EFS_CHUNK_SIZE && buf_in_slab(p)) {
         g_bp[g_bp_n++] = p;
     } else {
@@ -313,6 +443,7 @@ void efs_buf_metadata_free(void *p, size_t size)
     if (!p) return;
     pthread_mutex_lock(&g_bp_mu);
     g_metadata -= size;
+    pressure_changed_locked(0);
     free(p);
     pthread_mutex_unlock(&g_bp_mu);
 }

@@ -24,6 +24,7 @@ code = r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <pthread.h>
+void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);}
 #define EFS_OK 0
 #define EFS_ERR_IO -2
 typedef uint64_t efs_ino_t;

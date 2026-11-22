@@ -106,7 +106,7 @@ static int efs_append_flush_report_run(struct fuse_file_info *fi, efs_ino_t ino,
     if(profile)t3=stats_now_ms();
     if (rc == EFS_OK)
         rc = efs_client_report_dirty_ino(ino, 1);
-    pthread_mutex_unlock(amu);
+    efs_buf_pressure_unlock(amu);
     if(profile) {
         uint64_t end=stats_now_ms();
         if(end-t0>=100)
@@ -157,11 +157,13 @@ int fuse_pressure_flush(efs_ino_t ino)
      * A skipped stripe owns no new bytes and is not a successful flush. */
     int rc = EFS_ERR_BUSY;
     if (!efs_client_rpc_past_deadline()) {
+        efs_buf_pressure_watch(amu, 1);
         int locked = pthread_mutex_trylock(amu);
         if (!locked) {
+            efs_buf_pressure_watch(amu, 0);
             rc = efs_client_rpc_past_deadline() ? EFS_ERR_BUSY :
                  pressure_flush_locked(ino);
-            pthread_mutex_unlock(amu);
+            efs_buf_pressure_unlock(amu);
         } else {
             rc = locked == EBUSY ? FUSE_PRESSURE_CONTENDED : EFS_ERR_IO;
         }
@@ -307,7 +309,7 @@ off_t append_end_offset(efs_ino_t ino)
  * inherited call budget. On timeout it stays unowned by this caller. */
 static int append_retry_wait(efs_ino_t ino,unsigned delay_us,int *held)
 {
-    pthread_mutex_unlock(append_mu(ino));*held=0;
+    efs_buf_pressure_unlock(append_mu(ino));*held=0;
     uint64_t deadline=efs_client_rpc_deadline_ms(),now=stats_now_ms();
     if(deadline && now>=deadline)return EFS_ERR_BUSY;
     if(deadline && deadline-now<(delay_us+999u)/1000u)
@@ -340,7 +342,7 @@ static int append_publication_wait(efs_ino_t ino,int *held)
  * within the caller's inherited budget. Success returns with the stripe. */
 static int append_identity_begin(efs_ino_t ino, struct efs_opid_req *q, int *held)
 {
-    pthread_mutex_unlock(append_mu(ino));
+    efs_buf_pressure_unlock(append_mu(ino));
     *held = 0;
     for (;;) {
         if (efs_client_rpc_past_deadline()) return -1;
@@ -464,7 +466,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
                  * with its reply lost, ends the write with EIO). A fence that
                  * finds a copy already applied keeps it (2): the identity is
                  * replayed like a BUSY and learns that offset, no hole. */
-                if (held) { pthread_mutex_unlock(append_mu(ino)); held = 0; }
+                if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
                 int fenced = append_abandon_identity(ino, len, &q, 1);
                 if (wb_lock_budget(append_mu(ino)) != EFS_OK) { rc = EFS_ERR_BUSY; break; }
                 held = 1;
@@ -494,7 +496,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
     if ((rc != EFS_OK || ns < len) && sent && rc != EFS_ERR_FENCED &&
         !efs_client_session_fenced()) {
         /* Never wait for the abandon while owning the append stripe. */
-        if (held) { pthread_mutex_unlock(append_mu(ino)); held = 0; }
+        if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
         append_abandon_identity(ino, len, &q, 0);
     }
     if (slot >= 0) efs_client_append_end(slot);
@@ -503,7 +505,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
      * Do not clamp to local_end either — that overwrites a peer's
      * reserved range with this client's bytes. */
     if (rc != EFS_OK || ns < len) {
-        if(held)pthread_mutex_unlock(append_mu(ino));
+        if(held)efs_buf_pressure_unlock(append_mu(ino));
         return -EIO;
     }
     /* The size below is ahead of the PUT. Pin until the caller has the
@@ -519,7 +521,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
     efs_open_append_burst_begin(ino, stats_now_ms());
     uint32_t reserve_cs = g_client.export.chunk_size ? g_client.export.chunk_size : EFS_CHUNK_SIZE;
     if (efs_write_extent_valid(off, len, reserve_cs) != EFS_OK) {
-        pthread_mutex_unlock(append_mu(ino));return -EFBIG;
+        efs_buf_pressure_unlock(append_mu(ino));return -EFBIG;
     }
     efs_client_stage_pin(ino);
     if (len > 0) {
@@ -588,7 +590,7 @@ void append_publish_idle(void)
         if (pthread_mutex_trylock(amu) != 0)
             continue;
         if (!efs_open_append_idle_begin(ino, now)) {
-            pthread_mutex_unlock(amu);
+            efs_buf_pressure_unlock(amu);
             continue;
         }
         int rc = EFS_OK;
@@ -598,7 +600,7 @@ void append_publish_idle(void)
          * slots pinned until fsync/close, so efs_ino_has_unpublished stays true after a
          * successful publication and would re-arm the row every bound for ever. */
         int left = rc == EFS_OK && efs_wb_pending(ino);
-        pthread_mutex_unlock(amu);
+        efs_buf_pressure_unlock(amu);
         if (rc != EFS_OK)
             fprintf(stderr, "append-idle-publish ino=%llu rc=%d retained\n",
                     (unsigned long long)ino, rc);

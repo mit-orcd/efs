@@ -4,7 +4,7 @@ from pathlib import Path
 import os,shlex,subprocess,tempfile
 import csrc
 s=csrc.module('efs_fuse','PRESSURE_ADMISSION_SOURCE')
-a=s.index('static int fuse_write_admit(size_t size)');b=s.index('\n}',a)+2
+a=s.index('static int fuse_write_admit_run(size_t size)');b=s.index('\n}',a)+2
 code=r'''
 #include <stdint.h>
 #include <stddef.h>
@@ -26,8 +26,8 @@ static int efs_client_rpc_past_deadline(void){return expired||(deadline&&now>=de
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static uint64_t stats_now_ms(void){return now;}
-static int test_usleep(unsigned us){waits++;now+=(us+999)/1000;available=1;return 0;}
-#define usleep test_usleep
+static void efs_buf_pressure_reset(void){}
+static int efs_buf_pressure_wait(uint64_t end){waits++;now=end-now<100?end:now+100;available=1;return now==end?EFS_ERR_BUSY:EFS_OK;}
 static int efs_buf_reserve_request(uint64_t b,uint64_t m){assert(b&&m&&!credit);if(!available)return EFS_ERR_BUSY;credit=1;return 0;}
 static void efs_buf_unreserve(void){assert(credit);credit=0;unreserves++;}
 static int efs_buf_should_drain(void){return high;}
@@ -41,7 +41,7 @@ static void efs_buf_drain_enter(void){}
 static void efs_buf_drain_leave(void){}
 static int __attribute__((unused)) efs_append_flush_report(void*f,efs_ino_t ino){(void)f;assert(ino==42);whole_drains++;return EFS_ERR_BUSY;}
 static int __attribute__((unused)) fuse_pressure_flush(efs_ino_t ino){assert(ino==42);drains++;if(expire_drain)now=deadline;if(!drain_rc&&!--cohorts_to_free){available=1;high=0;}return drain_rc;}
-'''+s[a:b]+r'''
+'''+s[a:b].replace('fuse_write_admit_run(', 'fuse_write_admit(')+r'''
 int main(void){
 assert(!fuse_write_admit(1048576)&&credit&&kicks==1&&!drains&&!unreserves);
 efs_buf_unreserve();worker=0;
