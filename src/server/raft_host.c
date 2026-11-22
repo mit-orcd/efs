@@ -24331,7 +24331,11 @@ void server_raft_host_append_holders(efs_ino_t ino,
 
     memset(out, 0, sizeof(*out));
     out->rpc.status = EFS_INODE_RPC_INVAL;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !ino) return;
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        set_inode_rc(&out->rpc, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        return;
+    }
+    if (!ino) return;
     host_need_both(need);
     if (!host_hosts(h, need[0]) || !host_hosts(h, need[1])) {
         host_fwd_append_holders(h, ino, out, need, 2);
