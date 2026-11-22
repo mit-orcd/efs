@@ -24,7 +24,7 @@ int efs_chunk_size_valid(uint32_t cs) { return cs == EFS_MIN_CHUNK_SIZE || cs ==
 static struct efs_conn connection;
 static struct efs_msg_lane_writer_view_reply replies[8];
 static unsigned calls, releases, drops, sleeps;
-static int fail_send, fail_recv, bad_type, bad_length;
+static int fail_send, fail_recv, fail_first, bad_type, bad_length;
 static efs_node_id_t last_target;
 static struct efs_conn *efs_client_conn_get(efs_node_id_t nid) {
     last_target = nid; return &connection;
@@ -51,7 +51,12 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **p, uint32_t *n) 
     *n = sizeof(replies[0]) - bad_length;
     *p = malloc(sizeof(replies[0])); assert(*p);
     memcpy(*p, &replies[calls++], sizeof(replies[0]));
-    return fail_recv;
+    return fail_recv || (fail_first && calls == 1);
+}
+/* K106: the reply-wait hook (a real exchange in production) and the retry-peer skip: the repeat asks another voter */
+void efs_client_conn_await_reply(efs_node_id_t nid, struct efs_conn *c) { (void)nid; (void)c; }
+static void rpc_retry_peer(uint32_t shard, efs_node_id_t nid, efs_node_id_t *target, efs_node_id_t *skip, int f) {
+    (void)shard; (void)f; *target = 0; *skip = nid;
 }
 static int mock_sleep(unsigned usec) { (void)usec; ++sleeps; return 0; }
 #define usleep mock_sleep
@@ -66,7 +71,7 @@ static int rpc_status_to_efs(uint8_t status) {
 ''' + helper + '\n' + function + r'''
 static void reset(void) {
     calls = releases = drops = sleeps = 0;
-    fail_send = fail_recv = bad_type = bad_length = 0; last_target = 0;
+    fail_send = fail_recv = fail_first = bad_type = bad_length = 0; last_target = 0;
     for (unsigned i = 0; i < 8; ++i) {
         replies[i] = (struct efs_msg_lane_writer_view_reply){0};
         replies[i].chunk_size = EFS_MIN_CHUNK_SIZE; replies[i].view.ino = 123; replies[i].view.generation = 456; replies[i].view.chunk_index = 17;
@@ -102,9 +107,13 @@ int main(void) {
     reset(); fail_send = 1;
     assert(efs_client_rpc_lane_writer_view(123, 456, 17, EFS_MIN_CHUNK_SIZE, &out) == EFS_ERR_NET);
     assert(drops == 1 && !releases && !calls);
+    /* K106: a failed receive (a halted member's cut) repeats on another voter; every attempt failing ends at the attempt bound */
     reset(); fail_recv = 1;
-    assert(efs_client_rpc_lane_writer_view(123, 456, 17, EFS_MIN_CHUNK_SIZE, &out) == EFS_ERR_NET);
-    assert(drops == 1 && !releases && calls == 1);
+    assert(efs_client_rpc_lane_writer_view(123, 456, 17, EFS_MIN_CHUNK_SIZE, &out) == EFS_ERR_BUSY);
+    assert(drops == 8 && !releases && calls == 8);
+    reset(); out = saved; fail_first = 1;
+    assert(efs_client_rpc_lane_writer_view(123, 456, 17, EFS_MIN_CHUNK_SIZE, &out) == EFS_OK);
+    assert(drops == 1 && releases == 1 && calls == 2);
     puts("lane writer RPC: lane routing, geometry, redirects, bounded BUSY, malformed replies and failure retention PASS");
 }
 '''

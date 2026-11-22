@@ -31,6 +31,9 @@ static struct efs_msg_publication request;
 static unsigned calls,sleeps,drops,releases,targets;
 static int fail_send,fail_recv,bad_type,bad_length,expired,query;
 static efs_node_id_t last_target;
+/* K106: the reply-wait hook (a real exchange in production) and the retry-peer skip */
+void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
+static void rpc_retry_peer(uint32_t sh,efs_node_id_t n,efs_node_id_t *t,efs_node_id_t *k,int f){(void)sh;(void)f;*t=0;*k=n;}
 int efs_chunk_size_valid(uint32_t s){return s==EFS_MIN_CHUNK_SIZE;}
 int efs_client_rpc_past_deadline(void){return expired;}
 static int rpc_writer_retry_pause(unsigned n){(void)n;sleeps++;return EFS_OK;}
@@ -121,7 +124,9 @@ int main(void)
  reset();for(unsigned i=0;i<8;i++)replies[i].rpc.status=EFS_INODE_RPC_BUSY;
  assert(efs_client_rpc_publication(&request,0,&out)==EFS_ERR_BUSY && calls==8 && out.state==0);
  reset();fail_send=1;assert(efs_client_rpc_publication(&request,0,&out)==EFS_ERR_NET && drops==1);
- reset();fail_recv=1;assert(efs_client_rpc_publication(&request,0,&out)==EFS_ERR_NET && drops==1);
+ /* K106: submit and status repeat after a failed receive (a halted member's cut) up to the attempt bound; retire is not repeated */
+ reset();fail_recv=1;assert(efs_client_rpc_publication(&request,0,&out)==EFS_ERR_BUSY && drops==8 && calls==8);
+ reset();query=2;fail_recv=1;assert(efs_client_rpc_publication(&request,2,&out)==EFS_ERR_NET && drops==1 && calls==1);
  reset();expired=1;assert(efs_client_rpc_publication(&request,0,&out)==EFS_ERR_BUSY && !calls);
  reset();request.id.seq=0;out.state=EFS_PUBLICATION_COMMITTED;
  assert(efs_client_rpc_publication(&request,0,&out)==EFS_ERR_INVAL && out.state==EFS_PUBLICATION_UNKNOWN && !calls);
