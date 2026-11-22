@@ -36,6 +36,8 @@ MUTANTS = [
      '    if (0) {', r'AssertionError: cause line missing'),
     ('holder-uuid-zeroed', 'kill', MA, '            memcpy(x->uuid,r.uuid,EFS_OPID_UUID_LEN);x->epoch=r.epoch;',
      '            memset(x->uuid,0,EFS_OPID_UUID_LEN);x->epoch=r.epoch;', r'AssertionError: cause line missing or without the holder'),
+    ('holder-first-off-shifted', 'kill', MA, 'x->rows=1;x->first_off=r.off;', 'x->rows=1;x->first_off=r.off+8;',
+     r"AssertionError: \('first_off'"),
     ('watermark-rewound', 'survive', MA, BASE, BASE + '    if (hole) cur.watermark = rsv.off;\n', ''),
     ('retire-as-completed', 'survive', AP, RET, RET.replace('FENCED_HOLE', 'COMPLETED', 1), ''),
     ('hole-zero', 'survive', MA, '    hole = (outcome != EFS_META_APPEND_COMPLETED);', '    hole = 0;', ''),

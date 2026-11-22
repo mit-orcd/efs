@@ -371,6 +371,16 @@ static int append_identity_begin(efs_ino_t ino, struct efs_opid_req *q, int *hel
  * backstop; the identity is still released (its later ACK forbids any new
  * allocation under it). */
 #define EFS_APPEND_ABANDON_MS 10000u
+/* K155: the holder query for the cause line is a diagnostic; its own bound, never the write's. */
+#define EFS_APPEND_HOLDER_MS 1000u
+static int append_holder_query(efs_ino_t ino, struct efs_msg_append_holders_reply *out)
+{
+    uint64_t saved = efs_client_rpc_deadline_ms();
+    efs_client_rpc_set_deadline_ms(stats_now_ms() + EFS_APPEND_HOLDER_MS);
+    int rc = efs_client_rpc_append_holders(g_client.export_id, ino, out);
+    efs_client_rpc_set_deadline_ms(saved);
+    return rc;
+}
 static int append_abandon_identity(efs_ino_t ino, uint64_t len,
                                    const struct efs_opid_req *q, int bounded)
 {
@@ -418,8 +428,6 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
     struct efs_opid_req q;
     int slot;
     int rc = EFS_ERR_BUSY, held = 1, sent = 0, foreign = 0;
-    struct efs_msg_append_holders_reply holder;
-    int holder_rc = 1; /* K155: 1 = not asked yet; asked once, at the first refusal, before the deadline */
 
     slot = append_identity_begin(ino, &q, &held);
     if (slot < 0) return -EAGAIN;
@@ -431,6 +439,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
         int delay_us = 2000;
         for (int attempt = 0; attempt < 400; attempt++) {
             if(efs_client_rpc_past_deadline()){rc=EFS_ERR_BUSY;break;}
+            foreign = 0; /* K129: only the last refusal counts: an ordinary BUSY after a FOREIGN_OPEN means the owner published */
             rc=append_publication_wait(ino,&held);
             if(rc!=EFS_OK)break;
             if (slot < 0) {
@@ -444,7 +453,6 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
                 int pr = efs_client_rpc_append_probe(g_client.export_id, ino, len, &q);
                 if (pr == EFS_ERR_FOREIGN_OPEN) {
                     foreign = 1;
-                    if (holder_rc == 1) holder_rc = efs_client_rpc_append_holders(g_client.export_id, ino, &holder);
                     efs_client_append_end(slot); slot = -1;
                     int wr = append_retry_wait(ino, (unsigned)delay_us, &held);
                     if (wr != EFS_OK) { rc = wr; break; }
@@ -463,7 +471,6 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
                 break;
             if (rc == EFS_ERR_FOREIGN_OPEN) {
                 foreign = 1;
-                if (holder_rc == 1) holder_rc = efs_client_rpc_append_holders(g_client.export_id, ino, &holder);
                 /* K137: another mount's OPEN reservation. Nothing was
                  * allocated under q. Fence it once (the abandon retires a
                  * late copy), free the slot and wait by probing. If the
@@ -508,16 +515,29 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
     }
     if (foreign && (rc != EFS_OK || ns < len) && !efs_client_session_fenced()) {
         /* K129: the owner of the OPEN rows is another session; only its fence releases them. */
+        /* K155: not under the stripe lock, and asked now (the holder as of the last
+         * refusal) inside its own short bound, since the write deadline has passed. */
+        if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
+        struct efs_msg_append_holders_reply holder;
         char hex[33] = "unknown";
-        unsigned epoch = 0, shard = 0, nh = 0;
-        if (holder_rc == EFS_OK && holder.n) {
-            for (int i = 0; i < 16; i++) snprintf(hex + 2 * i, 3, "%02x", holder.h[0].uuid[i]);
-            epoch = holder.h[0].epoch; shard = holder.shard; nh = holder.n + holder.more;
+        unsigned epoch = 0, shard = 0, others = 0, more = 0;
+        if (append_holder_query(ino, &holder) == EFS_OK) {
+            const struct efs_append_holder *h0 = NULL;
+            for (uint32_t i = 0; i < holder.n; i++) {
+                if (!memcmp(holder.h[i].uuid, q.id.client_uuid, EFS_OPID_UUID_LEN)) continue; /* the caller itself */
+                if (!h0) h0 = &holder.h[i];
+                others++;
+            }
+            more = holder.more;
+            if (h0) {
+                for (int i = 0; i < 16; i++) snprintf(hex + 2 * i, 3, "%02x", h0->uuid[i]);
+                epoch = h0->epoch; shard = holder.shard;
+            }
         }
-        fprintf(stderr, "append-foreign-open ino=%llu len=%llu rc=%d holder=%s epoch=%u shard=%u holders=%u: "
+        fprintf(stderr, "append-foreign-open ino=%llu len=%llu rc=%d holder=%s epoch=%u shard=%u holders=%u more=%u: "
                 "another session holds OPEN appends; fence it if it is dead "
                 "(docs/how-it-works/failure-routes.md)\n",
-                (unsigned long long)ino, (unsigned long long)len, rc, hex, epoch, shard, nh);
+                (unsigned long long)ino, (unsigned long long)len, rc, hex, epoch, shard, others, more);
         fflush(stderr);
     }
     if (slot >= 0) efs_client_append_end(slot);

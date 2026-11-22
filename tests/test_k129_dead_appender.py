@@ -86,9 +86,19 @@ def main():
         q = subprocess.run([str(MGMT), 'raft-append-holders', c.ep(1), str(ino)], env=env,
                            capture_output=True, text=True, timeout=120)
         assert q.returncode == 0, ('raft-append-holders', q.stdout, q.stderr)
-        h = re.search(r'holder uuid=([0-9a-f]{32}) epoch=(\d+) shard=(\d+) rows=(\d+)', q.stdout)
-        assert h and h.group(1) == a_uuid and h.group(2) == m.group(3) and h.group(3) == m.group(4) and int(h.group(4)) >= 1, q.stdout
+        h = re.search(r'holder uuid=([0-9a-f]{32}) epoch=(\d+) shard=(\d+) rows=(\d+) first_off=(\d+) seq=(\d+)', q.stdout)
+        assert h and h.group(1) == a_uuid and h.group(2) == m.group(3) and h.group(3) == m.group(4), q.stdout
+        # A's two unpublished records are the OPEN rows: the first starts after the two published ones.
+        assert int(h.group(3)) == ino & 0xFFF, ('shard', h.group(3), 'inode shard', ino & 0xFFF)
+        assert int(h.group(4)) == 2 and 'open_rows=2' in q.stdout, ('rows', q.stdout)
+        assert int(h.group(5)) == 2 * REC, ('first_off', h.group(5), 'want', 2 * REC)
+        assert int(h.group(6)) >= 3, ('seq', h.group(6))  # the third append of A's session at the earliest
         assert 'holders=1 more=0' in q.stdout, q.stdout
+        # a follower answers NOT_PRIMARY with the leader's hint and the command follows it
+        for node in (2, 3):
+            f = subprocess.run([str(MGMT), 'raft-append-holders', c.ep(node), str(ino)], env=env,
+                               capture_output=True, text=True, timeout=120)
+            assert f.returncode == 0 and 'holder uuid=' + a_uuid in f.stdout, ('node', node, f.stdout, f.stderr)
         uuid = h.group(1)  # from the query, as the runbook says
         rc = subprocess.run([str(MGMT), 'raft-session', c.ep(1), 'fence', uuid], env=env,
                             capture_output=True, text=True, timeout=120)
