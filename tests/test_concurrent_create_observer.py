@@ -128,11 +128,12 @@ with tempfile.TemporaryDirectory(prefix='cc-observer-', dir='/tmp') as temp:
     # Missing/full datagram sinks do not turn the workload into blocking I/O.
     start = time.monotonic()
     observer.State(0, str(root/'missing')).emit('ready')
-    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as full:
-        full.bind(str(root/'full'))
-        state = observer.State(0, str(root/'full'))
-        for _ in range(500): state.emit('ready')
-        assert state.row['dropped'] > 0
+    # Unix datagram queue capacity varies by host. Inject EAGAIN instead of
+    # assuming a fixed number of sends fills the kernel's configured queue.
+    state = observer.State(0, str(root/'full'))
+    with patch.object(socket.socket, 'sendto', side_effect=BlockingIOError(11, 'queue full')):
+        state.emit('ready')
+    assert state.row['dropped'] == 1
     assert time.monotonic() - start < 2
     for data in (b'{}', b'null', b'[]', b'x'*2049, b'bad'):
         summary.add(data)

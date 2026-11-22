@@ -181,3 +181,32 @@ also under Python `-O`, bounded flood counters, and unchanged15s gate (injected
 hold produced expected FAIL after16.126s including cleanup). Temporary native
 fixtures removed. This is diagnostic validation, not a live timeout repair.
 Linux execution and controlled EFS attribution remain NOTRUN for this revision.
+
+## Linux native validation and portability correction
+
+Linux efs3/Python3.13.13 initially failed the regression's assumption that500
+unread Unix datagrams fill every host's socket queue. This was a test assumption,
+not an EFS failure. Replaced that check with deterministic sendto EAGAIN injection;
+real sockets remain exercised by the collector and actual suite subprocess tests.
+
+The first corrected Linux run hit its private RLIMIT_AS256MiB while starting
+threads (glibc arena reservations). Repeated with `MALLOC_ARENA_MAX=2` for the
+native test process only, keeping RLIMIT_AS256MiB and the40s subprocess timeout.
+PASS: actual8x20 case, parser/exception/backpressure controls, collector cleanup,
+and original15s watchdog expected failure (16.092s including cleanup). Native
+macOS corrected test also PASS (16.211s watchdog). This is not an EFS setting or
+memory-guard change. No service or mount was changed.
+
+Reproduce on a native Linux filesystem with the three source files below in
+repository-relative positions: `ulimit -v 262144; MALLOC_ARENA_MAX=2 python3
+ tests/test_concurrent_create_observer.py` (one command line). Parent invocation
+used an allowlisted archive of only those files in an automatically removed
+private temporary directory. All source copies, sockets and test payloads removed.
+Input identities on base1273a4d26 plus the deterministic test correction:
+
+- observer SHA256 `3ad495dcbb17b0087805db09991284aa8281cf2199fd5f1e5dca94ae58963e98`
+- test SHA256 `fe6e67c102b2c15892051d101f46a28837dbb371b4820cbfcd2c6c12b0b06ee3`
+- suite SHA256 `1dad29933d47cbf06678f640a1075fb5c6f1ba557c722b2001dab522c604a9cd`
+
+Compact receipt: active run's local `concurrent-create-linux-control.txt`.
+Live EFS attribution and product fix remain OPEN/NOTRUN.
