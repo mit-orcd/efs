@@ -172,3 +172,43 @@ repair entry. Canonical docs/graph are regenerated. Repository connectivity
 check PASS after transient fetch pack-index warnings. A new immutable export
 must pass the complete Linux suite and the combined memory/live controls
 before the shared branches move. Earlier failed and interrupted runs remain.
+
+## Combined gate and inspection interruption
+
+Frozen `5c77040556608a9dea1ab446d1ef83ae9fe98d1d` passes the combined
+300MiB truncate (1.8s), four original-deadline cases
+(0.488/1.039/0.706/0.487s),72 background transactions, four real cgroup
+budget controls, two scoped Memcheck controls, and the repaired stack gate.
+The full serial suite reached `test-long` and then stopped in the K35
+member-down test after713.345s: the four-second `du -sx` resource inspection
+timed out. The last complete inventory was174166016 bytes, below6GiB;
+this is not a demonstrated quota violation. systemd returned0 after the
+requested stop, but the retained controller correctly reports
+FAIL_OR_INCOMPLETE. Neither that exit nor passing earlier cases closes the
+full gate. Raw output is `full-5c7704055/` under the remote evidence root.
+Its remaining mount was positively matched by path, FUSE type, UID246111
+and inactive owning unit, then unmounted normally; the retained
+`checked-mount-cleanup.json` records exit0 and no remaining mount.
+
+A separate local catalogue check found our six-test inspection regression
+missing from the recipe. Commit `d15386894` adds it and its budget; the local
+negative output is retained as `5c7704055-missing-guard-recipe.log` under
+`/Users/mike/Documents/Codex/artifacts/four-timeouts-20261122/`.
+
+Inspection now explicitly excludes child mount roots from proc mountinfo
+before GNU du can stat them; `-x` alone still needs a device check. The
+physical backing stores remain counted. Mount changes require a fresh scan,
+malformed inventories refuse, and the same four-second deadline, three-attempt
+bound and6GiB threshold remain. Ten deterministic regression tests PASS;
+live verification of this inspection change is pending. The interrupted
+run had no syscall trace, so this is a suspected blocking mechanism, not
+proven attribution of that particular timeout.
+
+Two new coordinator-reported soak errors remain OPEN: efs2 sparse seed72594
+slot73 at1795369097.8434987 and efs1 namespace seed68769 slot42 at
+1795369167.5631733. Both report errno5 after262144 written bytes at
+`scripts/soak/workload.py:30`, the initial common fsync, before the profile
+specific operations. Different profile signatures do not establish different
+causes, and the common statement does not prove a shared cause. Exact source
+is5a0ecccca; an isolated reproduction is NOTRUN. No active-soak service was
+accessed or changed.

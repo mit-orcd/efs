@@ -14,7 +14,7 @@ class Inspection(unittest.TestCase):
         def run(*args, **kwargs):
             calls.append(kwargs)
             return SimpleNamespace(**responses.pop(0))
-        result = module.inspect_store('/owned/run', run=run, clock=lambda: 0)
+        result = module.inspect_store('/owned/run', run=run, clock=lambda: 0, mount_reader=lambda: '')
         self.assertTrue(all(x['timeout'] <= 4 for x in calls))
         return result, len(calls)
 
@@ -41,9 +41,38 @@ class Inspection(unittest.TestCase):
     def test_total_deadline(self):
         ticks = iter([0, 1, 5])
         with self.assertRaises(TimeoutError):
-            module.inspect_store('/owned/run', run=lambda *a, **k: SimpleNamespace(**self.error()), clock=lambda: next(ticks))
+            module.inspect_store('/owned/run', run=lambda *a, **k: SimpleNamespace(**self.error()), clock=lambda: next(ticks), mount_reader=lambda: '')
 
     def test_bad_success_output_refused(self):
         r,n = self.check([dict(returncode=0, stdout='garbage', stderr='')]); self.assertFalse(r['ok'])
+
+    def test_mount_roots_excluded_before_du_stat(self):
+        text = '42 1 0:9 / /owned/run/mnt rw - fuse.efs-fuse efs rw\n'
+        calls = []
+        def run(args, **kwargs):
+            calls.append(args)
+            return SimpleNamespace(returncode=0, stdout='42\t/owned/run\n', stderr='')
+        r = module.inspect_store('/owned/run', run=run, clock=lambda: 0, mount_reader=lambda: text)
+        self.assertTrue(r['ok']); self.assertEqual(r['bytes'], 42)
+        self.assertIn('--exclude=/owned/run/mnt', calls[0])
+        self.assertEqual(r['attempts'][0]['excluded_mounts'], ['/owned/run/mnt'])
+
+    def test_mount_change_requires_rescan(self):
+        text = '42 1 0:9 / /owned/run/mnt rw - fuse.efs-fuse efs rw\n'
+        rows = iter(['', text, text, text])
+        r = module.inspect_store('/owned/run', run=lambda *a, **k: SimpleNamespace(returncode=0, stdout='42\t/owned/run\n', stderr=''), clock=lambda: 0, mount_reader=lambda: next(rows))
+        self.assertTrue(r['ok']); self.assertEqual(len(r['attempts']), 2)
+
+    def test_mount_parse_fail_closed(self):
+        for text in ['garbage', '42 1 0:9 / /owned/run rw - fuse.efs-fuse efs rw']:
+            with self.assertRaises(ValueError): module.mounted_children('/owned/run', text)
+        self.assertEqual(module.mounted_children('/owned/run', '42 1 0:9 / /owned/run-other/mnt rw - fuse.efs-fuse efs rw'), [])
+
+    def test_literal_mount_pattern(self):
+        import fnmatch
+        name = '/owned/run/a[*?]'
+        pattern = module.du_literal(name)
+        self.assertTrue(fnmatch.fnmatchcase(name, pattern))
+        self.assertFalse(fnmatch.fnmatchcase('/owned/run/abc', pattern))
 
 if __name__ == '__main__': unittest.main()
