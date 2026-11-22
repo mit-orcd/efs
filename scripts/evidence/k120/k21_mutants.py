@@ -10,7 +10,8 @@ open_c = root / 'src/client/efs_fuse/open.c'
 orig = src.read_text()
 orig_open = open_c.read_text()
 prefix = os.environ.get('EFS_FUSE_PREFIX')
-N3 = {'an unlock owes a release across a request in flight (K162)': [("if(__atomic_load_n(&w->busy,__ATOMIC_ACQUIRE)) {flight=1;flight_held|=w->held;continue;}", "flight=0;flight_held=0;")]}
+N3 = {'an unlock during an upgrade answers 0 although the lock is held (BUSY-when-held branch)': [("return flight_held?EFS_ERR_BUSY:EFS_OK;", "return EFS_OK;")],
+      'an unlock owes a release across a request in flight (K162)': [("if(__atomic_load_n(&w->busy,__ATOMIC_ACQUIRE)) {flight=1;flight_held|=w->held;continue;}", "flight=0;flight_held=0;")]}
 M = {
  'no wait for a refused admission': [("if(rc!=EFS_ERR_BUSY || !windowed || !efs_client_busy_retry_take())break;", "break;")],
  'no time to wait (the limit is already past)': [("uint64_t limit=stats_now_ms()+admission_ms;", "uint64_t limit=stats_now_ms();")],
