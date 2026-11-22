@@ -284,6 +284,7 @@ python3 tests/test_append_cohort.py	30	1	fast suite, 30 s ceiling	test	server/ra
 python3 tests/test_atomic_append_host.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.append	Actual atomic append adapter: exact authority, routing and error propagation
 python3 tests/test_host_cover_route.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	Execute production leader routing against committed group membership
 python3 tests/test_namespace_leader_route.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session	Route whole namespace writes only to a proven dual-group parent leader
+python3 tests/test_k149_rename_victim_order.py	30	1	fast suite, 30 s ceiling (source-text check, well under 1 s)	test	server/raft_host	K149: a rename reads the victim's inode row after the ReadIndex of the victim's group; two mutants killed
 python3 tests/test_metadata_read_route.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Exercise production metadata read-entry selection without a cluster
 python3 tests/test_namespace_admission_rounds.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session	Fresh owner authority admits a namespace participant
 python3 tests/test_session_combined_group.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session	The combined two-row admission must never enter another Raft group
@@ -842,3 +843,4 @@ python3 tests/test_soak_diagnostic_containment.py	10	1	local unit snapshot refus
 python3 tests/test_soak_names_launch.py	10	1	local mode wiring with simulated cgroup and native socket	test	harness	Names diagnostic original denominator, lease refusal and single round
 python3 tests/test_soak_mtime_phase_only.py	30	1	native controls and original 15 s injected close timeout; Linux validation owed	test	harness	Bounded mtime open/write/context-close/stat attribution
 python3 tests/test_soak_listing_phase_only.py	30	1	native controls and original15s injected timeout	test	harness	Bounded directory listing phase attribution
+python3 tests/test_k149_rename_stale_victim.py	90	1	provisional until three solo runs are measured (see the K149 page); one cluster, one rename held or refused, bounded setup	test-long	server/raft_host	K149: a rename never acts on a destination victim row older than the ReadIndex of the victim's group (lagging member, hold after the row read)

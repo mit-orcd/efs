@@ -24675,8 +24675,23 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                         out, need, 2);
         return;
     }
+    /* K149: nrow decides the guard (host_ug_capture skips a victim with nlink > 1) and
+     * the nlink delta, so it is read after the ReadIndex of the victim's group. */
+    /* The groups this attempt already ReadIndexed (psh, dpsh unless same, ssh, dsh, ish) are not
+     * read again; the victim's group joins the mask so the capture and the check do not either. */
+    uint8_t rcov = (uint8_t)((1u << efs_raft_shard_group(psh)) | (1u << efs_raft_shard_group(dpsh)) |
+                             (1u << efs_raft_shard_group(ssh)) | (1u << efs_raft_shard_group(dsh)) |
+                             (1u << efs_raft_shard_group(ish)));
+    if (rc == EFS_OK && xist && !(rcov & (1u << efs_raft_shard_group(nsh))))
+        rc = host_read_index(h, efs_raft_shard_group(nsh), &hint);
+    if (rc == EFS_OK && xist)
+        rcov |= (uint8_t)(1u << efs_raft_shard_group(nsh));
     if (rc == EFS_OK && xist) {
         rc = efs_meta_apply_get_inode(h->kv, ndent.ino, &nrow);
+#if EFS_FAULTS
+        if (rc == EFS_OK)
+            host_fault_hold_file("EFS_FAULT_RENAME_HOLD_VICTIM_FILE"); /* K149: after the row read */
+#endif
         /* The dest dentry was here; an unlink of it committing between
          * that read and this one is the dest moving under the txn.
          * NOT_FOUND would be ENOENT for a rename whose source is alive
@@ -24698,24 +24713,12 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
      * kinds retain their namespace/version guards. */
     if (rc == EFS_OK && xist)
         rc = host_ug_capture(h, &ug, &nrow, &hint,
-                             (uint8_t)((1u << efs_raft_shard_group(psh)) |
-                                       (1u << efs_raft_shard_group(dpsh)) |
-                                       (1u << efs_raft_shard_group(ssh)) |
-                                       (1u << efs_raft_shard_group(dsh)) |
-                                       (1u << efs_raft_shard_group(ish))));
+                             rcov);
     /* K126: what the caller observed at the destination name (nothing, a
      * file, or a directory) must still be there. */
     if (rc == EFS_OK)
         rc = host_victim_check(h, v, vic_ino, xist ? nrow.generation : vic_gen, xist ? &nrow : NULL, &hint,
-                               (uint8_t)((1u << efs_raft_shard_group(psh)) |
-                                         (1u << efs_raft_shard_group(dpsh)) |
-                                         (1u << efs_raft_shard_group(ssh)) |
-                                         (1u << efs_raft_shard_group(dsh)) |
-                                         (1u << efs_raft_shard_group(ish))));
-    if (rc == EFS_OK && xist && efs_raft_shard_group(nsh) !=
-        efs_raft_shard_group(psh) && efs_raft_shard_group(nsh) !=
-        efs_raft_shard_group(ish))
-        rc = host_read_index(h, efs_raft_shard_group(nsh), &hint);
+                               rcov);
     if (rc == EFS_OK && xist && xdir) {
         struct efs_meta_dir_cursor cur;
         struct efs_meta_dir_ent one;
