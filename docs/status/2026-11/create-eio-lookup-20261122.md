@@ -406,7 +406,7 @@ rate (about 1 in 2,600 runs).
   LOOKUP wrapper's cut by a stop), and the exemptions list. The hintless-NOT_PRIMARY ladders in
   `inode_rpc.c` (`rpc_hintless_refused`) also answer an election (a member with no leader known), a
   state a live cluster does reach, but no run has shown that either.
-- The observed EIO did not come through a path the branch left unchanged.
+- The observed EIO most likely came from the LOOKUP's coordinator ReadIndex refusal that `host_txn_coord` turned into IO; the round 1 change (`raft_host.c:7306-7320`) closes that. The status was never logged, so a KV read IO error is not excluded.
 
 **The run.** Tree: the coordinator's wave tree `78a780ce1` on node9900, `cp -a` to a private
 directory, plus `git diff --binary 78a780ce1 HEAD` (gzipped, 7.6 KB, patch rc=0; HEAD `2453461e2`),
