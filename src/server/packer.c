@@ -71,6 +71,9 @@
 #include <unistd.h>
 
 #define PK_SCAN_MAX 4096u
+#define PK_CHUNK 1024u                 /* index keys read per KV page */
+#define PK_SKIP_BUDGET (4u * PK_SCAN_MAX) /* keys examined per pass past the files it keeps */
+#define PK_PROBES 2u                   /* epochs probed for a key's successor */
 #define PK_FAIL_BACKOFF_NS pk.fail_backoff_ns /* after a failed admission or upload */
 /* A fragment PUT refused with a transient authority code is sent again,
  * PK_PUT_RETRY_US apart, until PK_PUT_RETRY_NS after the first round (one
@@ -80,6 +83,9 @@
 #define PK_PUT_RETRY_NS (2000ull * 1000000ull)
 #define PK_PUT_RETRY_US 50000
 
+/* The candidate index position a pass resumes at (inclusive); unset = the start. */
+struct pk_cur { uint64_t epoch; efs_ino_t ino; int set; };
+struct pk_lag { uint64_t wrap, prev; };
 static struct {
     struct efsd_server *s;
     pthread_t tid;
@@ -97,8 +103,10 @@ static struct {
     struct {
         uint64_t last_commit, last_ns, own;
         uint64_t backoff_until_ns; /* after a failed copy: leave the members alone */
+        uint64_t next_ns;          /* the group's next pass is due (0: at once), see pk_next_run */
         double tokens, fg_rate, rate;
         uint64_t lag_ns; /* oldest eligible candidate's wait beyond the minimum age */
+        struct pk_lag lag; /* its running maximum over the current and the last complete wrap */
         uint64_t backlog, count_ns; /* candidate-index entries, when last counted */
         uint64_t fsum_ns;           /* last fragmentation summary */
         uint64_t idle_since_ns, compact_batch_ns; /* compaction schedule */
@@ -106,6 +114,7 @@ static struct {
         uint64_t fs_segs, fs_live, fs_dead, fs_holes, fs_small; /* last summary */
         double pressure, used_frac;
         int busy;
+        struct pk_cur cur;                    /* where the next candidate scan resumes (step 2) */
         struct efs_pack_abandon_scan abandon; /* resumable sweep (step 1) */
         uint64_t abandon_term;
     } g[2];
@@ -224,16 +233,141 @@ static void pk_abandon(struct efs_kv *kv, uint8_t group, uint64_t term)
 /* ---- 2. select ---- */
 /* gen and stamp: the candidate value as read, which UNINDEX compares. */
 struct pk_entry { uint64_t epoch; efs_ino_t ino; uint64_t gen, stamp; };
-struct pk_scan { struct pk_entry *e; uint32_t n; uint32_t bad_vl; int bad; };
+struct pk_chunk { struct pk_entry *e; uint32_t n, max; int bad; uint32_t bad_vl; int over; };
 static int pk_scan_cb(void *u, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
 {
-    struct pk_scan *sc = u;
+    struct pk_chunk *sc = u;
     if (kl != EFS_PACK_CANDIDATE_KEY_BYTES || k[2] != EFS_KV_KIND_PACK_CANDIDATE) return 0;
     if (rd64(k + 3) == EFS_PACK_CURSOR_EPOCH) return 0; /* backfill cursor */
     if (vl != EFS_PACK_CANDIDATE_VAL_BYTES) { sc->bad = 1; sc->bad_vl = vl; return 1; } /* unknown encoding */
+    /* The server's KV is always the LSM, whose scan_work stops at max keys; a store that scans on
+     * past max would lose the keys beyond it, so it is refused rather than read as the index end. */
+    if (sc->n >= sc->max) { sc->over = 1; return 1; }
     sc->e[sc->n++] = (struct pk_entry){rd64(k + 3), rd64(k + 11), rd64(v), rd64(v + 8)};
-    return sc->n == PK_SCAN_MAX;
+    return 0;
 }
+/* BEGIN pk_select (tests/test_pack_select.py compiles this block against a model of the index) */
+/* K151: a pass takes the files it can pack from wherever they are in the index. The old pass
+ * took the first PK_SCAN_MAX keys and then dropped the young ones, so enough young or
+ * superseded keys in front (a 60 s epoch holds ~66k at the D4 rate, and every republish of a
+ * hot file adds one) kept every eligible file behind them out of reach. Here young keys are
+ * skipped, never counted against the files wanted, and the pass reads on until it holds `need`
+ * eligible files, the index ends, or `budget` keys were examined; the cursor remembers where it
+ * stopped, so the next pass goes on from there and the scan wraps at the end: no key starves,
+ * and a pass costs what it keeps plus a bounded skip budget. It keeps no more than `need` files or
+ * `maxbytes` of segment space, which is all a pass can pack: reading further only re-examines young
+ * keys the next pass would meet again. Keys of epoch `tail` and later are
+ * young whatever their file says: a publication stamps the file's mtime with the time the key's
+ * epoch is taken from, so mtime >= the epoch's start, and `tail` is the first epoch whose start is
+ * within min_age of now. The index ends there for this pass and those keys are not read. */
+enum { PK_KEEP, PK_YOUNG, PK_OPEN, PK_NEVER, PK_SKIP };
+struct pk_sel {
+    /* The next up to `max` index entries from `from` (inclusive), in key order; *last is the last
+     * key consumed, *end is set when the index ends. Negative on a failure. */
+    int (*chunk)(void *u, const struct pk_cur *from, struct pk_entry *e, uint32_t max, uint32_t *n,
+                 struct pk_cur *last, int *end);
+    /* The file behind an entry; PK_KEEP leaves it in slot `slot` of the caller's file table. */
+    int (*verdict)(void *u, const struct pk_entry *e, uint32_t slot);
+    /* A young or open entry whose file a later publication left a newer key for. */
+    int (*superseded)(void *u, const struct pk_entry *e, uint32_t slot);
+    /* The bytes a kept file takes in a segment (record and content). */
+    uint64_t (*weight)(void *u, uint32_t slot);
+    void *u;
+};
+/* end: the scan reached the index end (the lag and backlog signals); exhausted: and the pass did not
+ * stop on a bound after wrapping, so nothing is left to read until the index changes. */
+struct pk_selres { uint32_t examined, young, open, never, superseded, skipped, chunks; int end, exhausted, tail, from_start, err; };
+static int pk_entry_cmp_cur(const struct pk_entry *e, const struct pk_cur *c)
+{
+    if (e->epoch != c->epoch) return e->epoch < c->epoch ? -1 : 1;
+    return e->ino < c->ino ? -1 : e->ino > c->ino;
+}
+static void pk_cur_after(struct pk_cur *c, uint64_t epoch, efs_ino_t ino)
+{
+    c->set = 1;
+    if (ino == UINT64_MAX) { c->epoch = epoch + 1; c->ino = 0; }
+    else { c->epoch = epoch; c->ino = ino + 1; }
+}
+static void pk_select(const struct pk_sel *s, struct pk_cur *cur, uint32_t need, uint64_t maxbytes, uint32_t budget,
+                      uint64_t tail, struct pk_entry *keep, uint32_t *nkeep, struct pk_entry *drop, uint32_t dropmax,
+                      uint32_t *ndrop, struct pk_selres *r)
+{
+    struct pk_entry chunk[PK_CHUNK];
+    struct pk_cur start = *cur;
+    int wrapped = 0;
+    uint64_t bytes = 0;
+    memset(r, 0, sizeof(*r));
+    r->from_start = !cur->set;
+    *nkeep = *ndrop = 0;
+    /* A chunk reads at most PK_CHUNK merged keys, deleted ones included, so the chunk count bounds
+     * the keys read from the LSM even where live entries are rare. */
+    while (*nkeep < need && bytes < maxbytes && r->examined < budget && *ndrop < dropmax && r->chunks < budget / PK_CHUNK) {
+        struct pk_cur last = {0, 0, 0};
+        uint32_t n = 0;
+        int end = 0;
+        r->chunks++;
+        if (s->chunk(s->u, cur, chunk, PK_CHUNK, &n, &last, &end) < 0) { r->err = 1; return; }
+        for (uint32_t i = 0; i < n; i++) {
+            const struct pk_entry *e = &chunk[i];
+            if (e->epoch >= tail) { end = 1; r->tail = 1; break; } /* certainly young: an epoch's keys are young until it ends + min_age */
+            if (wrapped && pk_entry_cmp_cur(e, &start) >= 0) { r->exhausted = 1; return; } /* back where this pass began */
+            r->examined++;
+            int v = s->verdict(s->u, e, *nkeep);
+            if (v == PK_KEEP) { bytes += s->weight(s->u, *nkeep); keep[(*nkeep)++] = *e; }
+            else if (v == PK_NEVER) { drop[(*ndrop)++] = *e; r->never++; }
+            else if (v == PK_SKIP) r->skipped++;
+            else {
+                if (v == PK_YOUNG) r->young++; else r->open++;
+                if (s->superseded(s->u, e, *nkeep)) { drop[(*ndrop)++] = *e; r->superseded++; }
+            }
+            pk_cur_after(cur, e->epoch, e->ino);
+            if (*nkeep >= need || bytes >= maxbytes || r->examined >= budget || *ndrop >= dropmax) return;
+        }
+        if (end) {
+            cur->set = 0;
+            r->end = 1;
+            if (!start.set || wrapped) { r->exhausted = 1; return; }
+            wrapped = 1; /* began mid-index: read on from the start up to there */
+        } else if (!n && last.set) {
+            *cur = last;
+        }
+    }
+}
+/* A key a later publication of the same file superseded: the file was written after the key's
+ * epoch (mtime epoch > key epoch), and a key of that file at its mtime epoch (or the one before,
+ * for clock skew) carries the same inode generation and a newer stamp, or stamp 0: a backfill INDEX
+ * overwrote the publication's stamp, and the key at the file's own epoch still makes it a candidate. That newest key is never
+ * removed, so the file stays a candidate; the removal is UNINDEX, which deletes only when the
+ * stored value is still exactly (generation, stamp), in apply. */
+typedef int (*pk_probe_fn)(void *u, uint64_t epoch, efs_ino_t ino, uint64_t *gen, uint64_t *stamp);
+static int pk_key_superseded(pk_probe_fn probe, void *u, const struct pk_entry *e, uint64_t mtime_epoch)
+{
+    for (uint64_t ep = mtime_epoch; ep > e->epoch && mtime_epoch - ep < PK_PROBES; ep--) {
+        uint64_t gen, stamp;
+        if (probe(u, ep, e->ino, &gen, &stamp) == EFS_OK && gen == e->gen && (stamp > e->stamp || !stamp)) return 1;
+    }
+    return 0;
+}
+/* The lag signal does not depend on where a pass started: the wait of the oldest eligible file a
+ * pass kept, as a running maximum over the current wrap of the index and the last complete one (a
+ * wrap completes when a pass reaches the index end). */
+static uint64_t pk_lag_note(struct pk_lag *l, uint64_t pass, int end)
+{
+    if (pass > l->wrap) l->wrap = pass;
+    uint64_t v = l->wrap > l->prev ? l->wrap : l->prev;
+    if (end) { l->prev = l->wrap; l->wrap = 0; }
+    return v;
+}
+/* After a pass the cursor goes back to the first kept key that was never attempted (the segment or
+ * bucket cap ended the pass before it). A key whose pack was tried and failed is not rewound to:
+ * it stays behind the cursor until the next wrap, so failing files cannot pin the cursor. */
+static void pk_resume(struct pk_cur *cur, const struct pk_entry *first_unattempted)
+{
+    cur->set = 1;
+    cur->epoch = first_unattempted->epoch;
+    cur->ino = first_unattempted->ino;
+}
+/* END pk_select */
 #define PK_COUNT_NS (30ull * 1000000000ull)
 static int pk_count_cb(void *u, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
 {
@@ -246,9 +380,11 @@ static int pk_count_cb(void *u, const uint8_t *k, uint32_t kl, const uint8_t *v,
 struct pk_file {
     struct efs_pack_candidate c;
     uint64_t epoch, stamp;
+    uint32_t order; /* position among the pass's kept keys */
     uint8_t *data;
     int base_read, base_rc; /* packed base already read (pk_read_bases) */
 };
+/* BEGIN pk_dedupe (tests/test_pack_select.py compiles this block) */
 static int pk_file_cmp(const void *a, const void *b)
 {
     const struct pk_file *x = a, *y = b;
@@ -262,6 +398,100 @@ static int pk_file_ino_cmp(const void *a, const void *b)
     if (x->c.ino != y->c.ino) return x->c.ino < y->c.ino ? -1 : 1;
     return x->epoch < y->epoch ? -1 : x->epoch > y->epoch;
 }
+/* One entry per file, its oldest key. A file republished in a later epoch before it packed
+ * can have a key per epoch, all eligible (minimum age 0 under quota pressure, K147, or a file
+ * whose mtime epoch is more than one past an older key); a segment cannot hold one inode twice
+ * (efs_pack_build refuses it), so the extra keys wait: once the file is packed they are
+ * unindexed. */
+static uint32_t pk_dedupe(struct pk_file *files, uint32_t n)
+{
+    qsort(files, n, sizeof(*files), pk_file_ino_cmp);
+    uint32_t u = 0;
+    for (uint32_t x = 0; x < n; x++)
+        if (!u || files[x].c.ino != files[u - 1].c.ino) files[u++] = files[x];
+    return u;
+}
+static int pk_order_cmp(const void *a, const void *b)
+{
+    const struct pk_file *x = a, *y = b;
+    return x->order < y->order ? -1 : x->order > y->order;
+}
+/* Segments the greedy layout of f[0..n) takes, in the order given (the loop pk_group runs). */
+static uint32_t pk_segcount(const struct pk_file *f, uint32_t n)
+{
+    uint32_t segs = 0, i = 0;
+    while (i < n) {
+        uint32_t j = i, used = EFS_PACK_HEADER_BYTES + EFS_HASH_SIZE;
+        while (j < n && j - i < EFS_PACK_MAX_RECORDS &&
+               used + EFS_PACK_RECORD_BYTES + f[j].c.size <= EFS_SEGMENT_MAX_SIZE) {
+            used += EFS_PACK_RECORD_BYTES + (uint32_t)f[j].c.size;
+            j++;
+        }
+        i = j > i ? j : i + 1;
+        segs++;
+    }
+    return segs;
+}
+/* The files a pass attempts are a prefix of the kept files in key (cursor) order, so the files it
+ * leaves are a suffix and the cursor can go back to the first of them without passing an attempted
+ * file that failed (a file that cannot be read or packed stays behind the cursor until the wrap,
+ * it never pins the pass). Segments are filled in pk_file_cmp order (epoch, parent, inode), which
+ * differs from key order, so the prefix is the largest one whose own sorted layout fits `maxsegs`
+ * segments. `files` is in key order on entry (pk_order_cmp); the prefix is left sorted by pk_file_cmp.
+ * Returns its length; `tmp` holds n files; *after is the order of the first file beyond it, or
+ * UINT32_MAX when it holds them all. */
+static uint32_t pk_attempt(struct pk_file *files, uint32_t n, uint32_t maxsegs, struct pk_file *tmp, uint32_t *after)
+{
+    uint32_t lo = 0, hi = n, mid = n;
+    while (lo < hi) {
+        memcpy(tmp, files, (size_t)mid * sizeof(*tmp));
+        qsort(tmp, mid, sizeof(*tmp), pk_file_cmp);
+        if (pk_segcount(tmp, mid) <= maxsegs) lo = mid; else hi = mid - 1;
+        mid = lo + (hi - lo + 1) / 2;
+    }
+    *after = lo < n ? files[lo].order : UINT32_MAX;
+    qsort(files, lo, sizeof(*files), pk_file_cmp);
+    return lo;
+}
+/* The key a pass goes on from: the first key never attempted. files[i..n) are the files of the
+ * prefix the pass did not get to (i is 0 or n: the bucket holds `need` <= floor(tokens) files, so
+ * it stops a pass only before its first segment), else it is the first key beyond the prefix. */
+static uint32_t pk_resume_at(const struct pk_file *files, uint32_t i, uint32_t n, uint32_t after)
+{
+    for (uint32_t x = i; x < n; x++) if (files[x].order < after) after = files[x].order;
+    return after;
+}
+/* Whether the group goes straight on to another pass. It must: the pass stopped on a work bound
+ * (the index not exhausted) or left kept files unattempted (`resumed`), it packed something or had
+ * nothing to attempt (the cursor moved on through young or skipped keys), and the bucket holds a
+ * segment's worth. It must not: every attempted file failed (the next pass would read the same
+ * failing files), or the pass read the index end and packed nothing (the end rule: such a pass
+ * ends the lap, the group waits its interval). A ring of young, leased or deleted keys larger than
+ * one pass's bounds therefore costs back-to-back passes up to the one that reads the end, then one
+ * interval; a pass that packed something and read the end goes on, since its bucket may hold more. */
+static int pk_more(int exhausted, int end, uint32_t nattempted, uint32_t packed, int resumed, int tokens_ok)
+{
+    return (!exhausted || resumed) && (packed || !nattempted) && (packed || !end) && tokens_ok;
+}
+/* The backlog is the entries a pass examined only when it read the index from its start to its real
+ * end; a stop at the young tail leaves the young keys uncounted, so it is left to the periodic count. */
+static int pk_backlog_known(const struct pk_selres *r)
+{
+    return r->from_start && r->end && !r->tail;
+}
+/* A chunk that read no key, did not reach the index end and gave no key to go on from cannot move
+ * the cursor: the next read would be the same one (a spin), so the read fails closed. */
+static int pk_chunk_stuck(uint32_t n, int end, const struct pk_cur *last)
+{
+    return !n && !end && !last->set;
+}
+/* When a group may run again: a group whose pass says more runs at once; one that does not waits its
+ * interval before its next pass, whatever the other group does (the loop runs both groups). */
+static uint64_t pk_next_run(int more, uint64_t now, uint64_t interval_ns)
+{
+    return more ? 0 : now + interval_ns;
+}
+/* END pk_dedupe */
 
 /* ---- 4. copy ---- */
 static const struct efs_node *pk_node(const struct efs_node *nodes, uint32_t count, uint32_t id)
@@ -1279,6 +1509,91 @@ static uint32_t pk_minute_of_day(void)
     return (uint32_t)(tm.tm_hour * 60 + tm.tm_min);
 }
 
+struct pk_ctx {
+    struct efs_kv *kv;
+    uint8_t group;
+    uint32_t anchor;
+    uint8_t prefix[3];
+    uint64_t now, min_age;
+    struct pk_file *files;
+    int bad;
+    uint32_t bad_vl;
+};
+static int pk_op_chunk(void *u, const struct pk_cur *from, struct pk_entry *e, uint32_t max, uint32_t *n,
+                       struct pk_cur *last, int *end)
+{
+    struct pk_ctx *c = u;
+    struct pk_chunk ch = {e, 0, max, 0, 0, 0};
+    uint8_t start[EFS_PACK_CANDIDATE_KEY_BYTES], resume[EFS_KV_KEY_MAX];
+    uint32_t slen = 0, rl = 0;
+    if (from->set) {
+        if (efs_pack_candidate_key(c->anchor, from->epoch, from->ino, start) != EFS_OK) return -1;
+        slen = sizeof(start);
+    }
+    int rc = efs_kv_lsm_scan_work(c->kv, c->prefix, 3, slen ? start : NULL, slen, max, pk_scan_cb, &ch, resume, &rl);
+    *n = ch.n;
+    *end = 0;
+    last->set = 0;
+    if (ch.bad) { c->bad = 1; c->bad_vl = ch.bad_vl; return -1; }
+    if (ch.over) return -1;
+    if (rc < 0) return -1;
+    if (rc == 0) *end = 1;
+    else if (rl == EFS_PACK_CANDIDATE_KEY_BYTES && resume[2] == EFS_KV_KIND_PACK_CANDIDATE) {
+        if (rd64(resume + 3) == EFS_PACK_CURSOR_EPOCH) *end = 1;
+        else pk_cur_after(last, rd64(resume + 3), rd64(resume + 11));
+    }
+    return pk_chunk_stuck(*n, *end, last) ? -1 : 0;
+}
+static int pk_op_verdict(void *u, const struct pk_entry *e, uint32_t slot)
+{
+    struct pk_ctx *c = u;
+    struct pk_file *f = &c->files[slot];
+    int rc = efs_meta_pack_candidate(c->kv, e->ino, e->gen, &f->c);
+    int never = rc == EFS_ERR_STALE || (rc == EFS_OK &&
+        (!S_ISREG(f->c.mode) || !f->c.nlink || !f->c.size || f->c.size > EFS_PACK_THRESHOLD ||
+         (f->c.base.coding_profile_id != EFS_META_PROFILE_K2F1 &&
+          !(f->c.base.coding_profile_id == EFS_META_PROFILE_PACK && f->c.ndelta)) ||
+         (f->c.active_lanes & ~1ull) ||
+         efs_raft_shard_group(efs_kv_lane_shard(f->c.ino, 0)) != c->group));
+    if (never) {
+        if (getenv("EFS_PACK_DBG"))
+            efs_telemetry_log(0, "packer: drop ino=%llu rc=%d mode=%o nlink=%u size=%llu profile=%u ndelta=%u lanes=%llx\n",
+                    (unsigned long long)e->ino, rc, f->c.mode, f->c.nlink,
+                    (unsigned long long)f->c.size, f->c.base.coding_profile_id, f->c.ndelta,
+                    (unsigned long long)f->c.active_lanes);
+        return PK_NEVER;
+    }
+    if (rc != EFS_OK) return PK_SKIP;
+    if (f->c.mtime + c->min_age > c->now) return PK_YOUNG;
+    if (efs_lease_any(c->kv, f->c.ino, f->c.inode_generation) != 0) return PK_OPEN;
+    f->epoch = e->epoch;
+    f->stamp = e->stamp;
+    f->order = slot;
+    return PK_KEEP;
+}
+static int pk_op_probe(void *u, uint64_t epoch, efs_ino_t ino, uint64_t *gen, uint64_t *stamp)
+{
+    struct pk_ctx *c = u;
+    uint8_t key[EFS_PACK_CANDIDATE_KEY_BYTES], val[EFS_PACK_CANDIDATE_VAL_BYTES];
+    uint32_t vl = sizeof(val);
+    if (efs_pack_candidate_key(c->anchor, epoch, ino, key) != EFS_OK) return EFS_ERR_INVAL;
+    int rc = efs_kv_get(c->kv, key, sizeof(key), val, &vl);
+    if (rc != EFS_OK) return rc;
+    if (vl != EFS_PACK_CANDIDATE_VAL_BYTES) return EFS_ERR_INVAL;
+    *gen = rd64(val);
+    *stamp = rd64(val + 8);
+    return EFS_OK;
+}
+static uint64_t pk_op_weight(void *u, uint32_t slot)
+{
+    struct pk_ctx *c = u;
+    return EFS_PACK_RECORD_BYTES + c->files[slot].c.size;
+}
+static int pk_op_superseded(void *u, const struct pk_entry *e, uint32_t slot)
+{
+    struct pk_ctx *c = u;
+    return pk_key_superseded(pk_op_probe, c, e, c->files[slot].c.mtime / 1000000000ull / efs_pack_epoch_s());
+}
 /* K147: a file is a candidate only after min_age of quiet, so create rate x min_age x ~41 KiB per
  * member (each tiny file holds a 68 KiB fragment on three members) cannot be packed and filled a
  * 4 G quota (D4: 1000 creates/s, 60 s). Past space_start the age shrinks linearly to 0 at
@@ -1289,8 +1604,13 @@ static uint64_t pk_min_age(double used_frac)
     if (used_frac >= pk.space_full) return 0;
     return (uint64_t)((double)pk.min_age_ns * (pk.space_full - used_frac) / (pk.space_full - pk.space_start));
 }
-/* One pass over a group. Returns 1 when it stopped at the per-pass segment
- * cap with eligible files and budget left, so the caller does not sleep. */
+/* One pass over a group. Returns 1 (pk_more) when the pass stopped on a work bound or left kept
+ * files unattempted, packed something and the bucket holds a segment's worth, so the group runs
+ * again at once. It returns 0, and the group waits its interval (pk_next_run), when every file it
+ * attempted failed, or when it read the index end and packed nothing (the end rule: that pass
+ * closes the lap). One pass reads at most PK_SKIP_BUDGET (16,384) keys, in at most 16 chunks of
+ * 1,024 (deleted keys count), a few times the 4,096 the old pass scanned but no more than a lap
+ * can ask of it; its cost grows with the keys it reads, not with the index. */
 static int pk_group(uint8_t group, uint64_t term)
 {
     if (pk_now_ns() < pk.g[pk_gi(group)].backoff_until_ns) return 0;
@@ -1343,25 +1663,43 @@ static int pk_group(uint8_t group, uint64_t term)
     pk_abandon(kv, group, term);
     pk_backfill(kv, group);
 
-    struct pk_scan sc = {calloc(PK_SCAN_MAX, sizeof(struct pk_entry)), 0};
     struct pk_file *files = calloc(PK_SCAN_MAX, sizeof(*files));
+    struct pk_entry *keep = calloc(PK_SCAN_MAX, sizeof(*keep));
     /* drop: unindex list, then per-segment done lists for the jobs. */
     struct pk_entry *drop = calloc(PK_SCAN_MAX + (size_t)PK_SEGMENTS_MAX * EFS_PACK_MAX_RECORDS, sizeof(*drop));
-    uint32_t nfiles = 0, ndrop = 0;
+    uint32_t nfiles = 0, ndrop = 0, nkeep = 0;
     int more = 0;
     uint64_t oldest = 0, t_scan = pk_now_ns();
-    if (!sc.e || !files || !drop) goto out;
+    struct pk_selres sr;
+    struct pk_cur saved = pk.g[pk_gi(group)].cur; /* restored when the pass fails before it can use its keys */
+    memset(&sr, 0, sizeof(sr));
+    if (!files || !keep || !drop) goto out;
     uint32_t anchor = efs_pack_group_anchor(group);
     uint8_t prefix[3] = {(uint8_t)(anchor >> 8), (uint8_t)anchor, EFS_KV_KIND_PACK_CANDIDATE};
-    if (efs_kv_lsm_scan_yield(kv, prefix, 3, 4096, pk_scan_cb, &sc) < 0) goto out;
-    if (sc.bad) {
+    uint64_t now = pk_now_ns(), min_age = pk_min_age(pk.g[pk_gi(group)].used_frac);
+    struct pk_ctx ctx = {.kv = kv, .group = group, .anchor = anchor, .prefix = {prefix[0], prefix[1], prefix[2]},
+                         .now = now, .min_age = min_age, .files = files};
+    const struct pk_sel sel = {pk_op_chunk, pk_op_verdict, pk_op_superseded, pk_op_weight, &ctx};
+    {
+        /* Files wanted: what the bucket can pay for now, at most one scan window. */
+        double tk = pk.g[pk_gi(group)].tokens;
+        uint32_t need = tk >= (double)PK_SCAN_MAX ? PK_SCAN_MAX : tk >= 1.0 ? (uint32_t)tk : 1u;
+        uint64_t cap = (uint64_t)pk.segments_per_pass * (EFS_SEGMENT_MAX_SIZE - EFS_PACK_HEADER_BYTES - EFS_HASH_SIZE);
+        uint64_t es = (uint64_t)efs_pack_epoch_s() * 1000000000ull;
+        uint64_t tail = now > min_age ? (now - min_age) / es + 1 : 0; /* first epoch certainly young */
+        pk_select(&sel, &pk.g[pk_gi(group)].cur, need, cap, PK_SKIP_BUDGET, tail, keep, &nkeep, drop, PK_SCAN_MAX / 2, &ndrop, &sr);
+    }
+    if (ctx.bad) {
         efs_telemetry_log(0, "packer: group=%u candidate value of %u bytes is not this format; packing stopped\n",
-                group, sc.bad_vl);
+                group, ctx.bad_vl);
+        pk.g[pk_gi(group)].cur = saved;
         goto out;
     }
-    /* The whole index, for the unpacked-bytes signal: not every pass. */
-    if (sc.n < PK_SCAN_MAX) {
-        __atomic_store_n(&pk.g[pk_gi(group)].backlog, sc.n, __ATOMIC_RELAXED); /* the scan saw it all */
+    if (sr.err) { pk.g[pk_gi(group)].cur = saved; goto out; }
+    /* The whole index, for the unpacked-bytes signal: the entries examined when the pass read it
+     * from its start to its end, else the periodic count. */
+    if (pk_backlog_known(&sr)) { /* the real end: a tail stop leaves the young keys uncounted */
+        __atomic_store_n(&pk.g[pk_gi(group)].backlog, sr.examined, __ATOMIC_RELAXED);
         __atomic_store_n(&pk.g[pk_gi(group)].count_ns, pk_now_ns(), __ATOMIC_RELAXED);
     } else if (pk_now_ns() >= pk.g[pk_gi(group)].count_ns + PK_COUNT_NS) {
         uint64_t n = 0;
@@ -1389,49 +1727,25 @@ static int pk_group(uint8_t group, uint64_t term)
         free(fs);
         pk.g[pk_gi(group)].fsum_ns = pk_now_ns();
     }
-    STAT_ADD(candidates, sc.n);
-    uint64_t now = pk_now_ns(), min_age = pk_min_age(pk.g[pk_gi(group)].used_frac);
-    for (uint32_t i = 0; i < sc.n; i++) {
-        struct pk_file *f = &files[nfiles];
-        int rc = efs_meta_pack_candidate(kv, sc.e[i].ino, sc.e[i].gen, &f->c);
-        int never = rc == EFS_ERR_STALE || (rc == EFS_OK &&
-            (!S_ISREG(f->c.mode) || !f->c.nlink || !f->c.size || f->c.size > EFS_PACK_THRESHOLD ||
-             (f->c.base.coding_profile_id != EFS_META_PROFILE_K2F1 &&
-              !(f->c.base.coding_profile_id == EFS_META_PROFILE_PACK && f->c.ndelta)) ||
-             (f->c.active_lanes & ~1ull) ||
-             efs_raft_shard_group(efs_kv_lane_shard(f->c.ino, 0)) != group));
-        if (never) {
-            if (getenv("EFS_PACK_DBG"))
-                efs_telemetry_log(0, "packer: drop ino=%llu rc=%d mode=%o nlink=%u size=%llu profile=%u ndelta=%u lanes=%llx\n",
-                        (unsigned long long)sc.e[i].ino, rc, f->c.mode, f->c.nlink,
-                        (unsigned long long)f->c.size, f->c.base.coding_profile_id, f->c.ndelta,
-                        (unsigned long long)f->c.active_lanes);
-            drop[ndrop++] = sc.e[i];
-            continue;
-        }
-        if (rc != EFS_OK) continue;
-        if (f->c.mtime + min_age > now) continue; /* not quiet yet */
-        if (efs_lease_any(kv, f->c.ino, f->c.inode_generation) != 0) continue; /* open */
-        f->epoch = sc.e[i].epoch;
-        f->stamp = sc.e[i].stamp;
-        if (!oldest || f->c.mtime < oldest) oldest = f->c.mtime;
-        nfiles++;
+    STAT_ADD(candidates, sr.examined);
+    nfiles = nkeep;
+    for (uint32_t i = 0; i < nfiles; i++)
+        if (!oldest || files[i].c.mtime < oldest) oldest = files[i].c.mtime;
+    __atomic_store_n(&pk.g[pk_gi(group)].lag_ns,
+                     pk_lag_note(&pk.g[pk_gi(group)].lag, oldest && now > oldest + min_age ? now - oldest - min_age : 0, sr.end),
+                     __ATOMIC_RELAXED);
+    nfiles = pk_dedupe(files, nfiles);
+    qsort(files, nfiles, sizeof(*files), pk_order_cmp);
+    uint32_t after;
+    {
+        struct pk_file *tmp = nfiles ? malloc((size_t)nfiles * sizeof(*tmp)) : NULL;
+        uint32_t maxsegs = pk.segments_per_pass < PK_SEGMENTS_MAX ? pk.segments_per_pass : PK_SEGMENTS_MAX;
+        if (nfiles && !tmp) { pk.g[pk_gi(group)].cur = saved; goto out; }
+        nfiles = pk_attempt(files, nfiles, maxsegs, tmp, &after); /* files beyond it stay a suffix of key order */
+        free(tmp);
     }
-    __atomic_store_n(&pk.g[pk_gi(group)].lag_ns, oldest && now > oldest + min_age ? now - oldest - min_age : 0, __ATOMIC_RELAXED);
-    /* One entry per file, its oldest. A file republished in a later epoch
-     * before it packed has a key per epoch, all valid, and a segment
-     * cannot hold one inode twice (efs_pack_build refuses it): two keys in
-     * one segment failed that segment every pass, which held 28 files for
-     * 346 s after a rewrite load. Once the file is packed its other keys
-     * are no longer candidates and are unindexed. */
-    qsort(files, nfiles, sizeof(*files), pk_file_ino_cmp);
-    uint32_t uniq = 0;
-    for (uint32_t x = 0; x < nfiles; x++)
-        if (!uniq || files[x].c.ino != files[uniq - 1].c.ino) files[uniq++] = files[x];
-    nfiles = uniq;
-    qsort(files, nfiles, sizeof(*files), pk_file_cmp);
     uint32_t flen = EFS_FRAGMENT_SIZE;
-    uint32_t segs = 0, i = 0;
+    uint32_t segs = 0, i = 0, npacked = 0;
     uint64_t t_read = 0, t_seg = 0, t_pass = pk_now_ns();
     /* Choose this pass's segments (record and byte caps, budget), read all
      * their files in one parallel batch, then build, upload and switch the
@@ -1497,12 +1811,15 @@ static int pk_group(uint8_t group, uint64_t term)
             if (started[q]) pthread_join(th[q], NULL);
             if (!jobs[q].n) continue;
             segs++;
+            npacked += jobs[q].ndone;
             for (uint32_t d = 0; d < jobs[q].ndone && ndrop < PK_SCAN_MAX; d++) drop[ndrop++] = jobs[q].done[d];
         }
         t_seg = pk_now_ns() - t1;
     }
-    more = i < nfiles && segs >= pk.segments_per_pass &&
-           pk.g[pk_gi(group)].tokens >= (double)EFS_PACK_MAX_RECORDS / 4;
+    uint32_t resume = pk_resume_at(files, i, nfiles, after);
+    if (resume != UINT32_MAX) pk_resume(&pk.g[pk_gi(group)].cur, &keep[resume]);
+    more = pk_more(sr.exhausted, sr.end, nfiles, npacked, resume != UINT32_MAX,
+                   pk.g[pk_gi(group)].tokens >= (double)EFS_PACK_MAX_RECORDS / 4);
     pk_unindex(group, drop, ndrop);
     /* Compaction is scheduled maintenance, decoupled from foreground I/O. */
     {
@@ -1527,12 +1844,12 @@ static int pk_group(uint8_t group, uint64_t term)
         }
     }
     if (segs || ndrop)
-        efs_telemetry_log(0, "packer: group=%u term=%llu busy=%d fg_commits_per_s=%.0f lag_s=%.0f rate=%.0f pressure=%.2f unpacked_gib=%.1f used_pct=%.1f candidates=%u eligible=%u segments=%u unindexed=%u packed_total=%llu scan_ms=%llu read_ms=%llu seg_ms=%llu pass_ms=%llu\n",
+        efs_telemetry_log(0, "packer: group=%u term=%llu busy=%d fg_commits_per_s=%.0f lag_s=%.0f rate=%.0f pressure=%.2f unpacked_gib=%.1f used_pct=%.1f candidates=%u young=%u open=%u superseded=%u eligible=%u segments=%u unindexed=%u packed_total=%llu scan_ms=%llu read_ms=%llu seg_ms=%llu pass_ms=%llu\n",
                 group, (unsigned long long)term, pk.g[pk_gi(group)].busy, pk.g[pk_gi(group)].fg_rate,
                 (double)pk.g[pk_gi(group)].lag_ns / 1e9, pk.g[pk_gi(group)].rate, pk.g[pk_gi(group)].pressure,
                 (double)(pk.g[pk_gi(group)].backlog * (uint64_t)EFS_FRAGMENT_SIZE) / (double)(1ull << 30),
                 pk.g[pk_gi(group)].used_frac * 100.0,
-                sc.n, nfiles, segs, ndrop,
+                sr.examined, sr.young, sr.open, sr.superseded, nfiles, segs, ndrop,
                 (unsigned long long)__atomic_load_n(&pk.st.files_packed, __ATOMIC_RELAXED),
                 (unsigned long long)((t_pass - t_scan) / 1000000ull),
                 (unsigned long long)(t_read / 1000000ull), (unsigned long long)(t_seg / 1000000ull),
@@ -1540,7 +1857,7 @@ static int pk_group(uint8_t group, uint64_t term)
 out:
     if (files) for (uint32_t x = 0; x < PK_SCAN_MAX; x++) free(files[x].data);
     free(files);
-    free(sc.e);
+    free(keep);
     free(drop);
     return more;
 }
@@ -1585,6 +1902,7 @@ static double pk_used_frac(uint8_t group)
 static void *pk_main(void *arg)
 {
     (void)arg;
+    (void)pthread_setname_np(pthread_self(), "efs-packer"); /* CPU accounting by thread (K151) */
     while (!__atomic_load_n(&pk.stop, __ATOMIC_ACQUIRE)) {
         static const uint8_t groups[2] = {EFS_RAFT_GROUP_SHARD, EFS_RAFT_GROUP_SHARD2};
         /* Foreground load over all hosted groups: commits in the last
@@ -1621,6 +1939,10 @@ static void *pk_main(void *arg)
             if (!server_raft_host_pack_leader(groups[g], &term, NULL)) {
                 __atomic_store_n(&pk.g[g].backlog, 0, __ATOMIC_RELAXED); /* counted by that group's leader */
                 __atomic_store_n(&pk.g[g].count_ns, 0, __ATOMIC_RELAXED);
+                /* A later leadership starts from the index start, with no lag carried over. */
+                memset(&pk.g[g].cur, 0, sizeof(pk.g[g].cur));
+                memset(&pk.g[g].lag, 0, sizeof(pk.g[g].lag));
+                __atomic_store_n(&pk.g[g].lag_ns, 0, __ATOMIC_RELAXED);
                 continue;
             }
             if (measured) {
@@ -1634,7 +1956,10 @@ static void *pk_main(void *arg)
                 pk.g[g].tokens += rate * dt;
                 if (pk.g[g].tokens > cap) pk.g[g].tokens = cap;
             }
-            more |= pk_group(groups[g], term);
+            if (pk_now_ns() < pk.g[g].next_ns) continue; /* this group's lap ended; the other one's passes do not re-scan it */
+            int gm = pk_group(groups[g], term);
+            pk.g[g].next_ns = pk_next_run(gm, pk_now_ns(), pk.interval_ms * 1000000ull);
+            more |= gm;
         }
         STAT_ADD(passes, 1);
         /* Backlog and budget left: go straight into the next pass. */

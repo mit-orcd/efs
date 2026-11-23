@@ -1651,6 +1651,8 @@ living documents stay here, including the dated
 
 ### Current
 
+[Stage 3 experiment review](../status/2026-11/stage3-experiment-review-20261123.md): nine archived experiment branches of Nov 22 reviewed against current code. No product change qualifies; six are taken as documentation and tools after edits (data, commit, rounds, admission, barrier, leases), three are parked (baseline, tickets, proofs). Nothing ran on Linux; Stage 3 acceptance stays OPEN.
+
 [Fresh latest-devel VM soak](../../results/soak/devel-24h-redeployment-20261122.md): startup/progress PASS on normal08f70f629 product/harness, equal to merged devel7bed2d6c8; fresh24h window Nov22–23 22:56:23 Bogotá. Full24h acceptance pending, continuous monitoring enabled; previous failures preserved and unresolved causes remain OPEN. Build/gate reproducer: [latest-devel-build.py](../../scripts/evidence/cgroup-budget/latest-devel-build.py).
 
 [Dispatch stack-frame repair](../../results/soak/dispatch-stack-frame-20261122.md): isolated GCC 11.5.0 baseline 8536 >8192 reproduced; extracted SETTLE helper and dispatcher pass unchanged limits, targeted native and graph checks PASS. Full-suite/distributed qualification pending; active soak unchanged.

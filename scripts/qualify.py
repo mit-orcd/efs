@@ -134,10 +134,76 @@ def identity_key(version):
     return re.sub(r', built [^)]*\)', ')', text)
 
 
+def candidate_mismatch(key, candidate):
+    """('' | 'FAIL' | 'NOTRUN', reason): is the build identity KEY the frozen
+    --candidate? The binary reports EFS_GIT_DESCRIBE; only its describe part (before
+    " (branch") counts. Its commit token (9 to 40 digits, optionally after "vTAG-N-g")
+    must be a prefix of the candidate or the candidate a prefix of it (a describe is
+    an abbreviation, so one side is always the shorter). A -dirty build never matches."""
+    candidate = str(candidate) if candidate is not None else ''
+    if not candidate:
+        return 'NOTRUN', 'no frozen --candidate to compare the build identity with'
+    if not re.fullmatch(r'[0-9a-f]{9,40}', candidate):
+        return 'FAIL', f'candidate {candidate!r} is not 9 to 40 lowercase hexadecimal digits'
+    token = key.split(' (branch', 1)[0].strip()
+    if '-dirty' in token:
+        return 'FAIL', f'build identity {key!r} is a dirty build'
+    m = re.match(r'(?:v\S*-g)?([0-9a-f]{9,40})(?:-|$)', token)
+    if not m or not (candidate.startswith(m.group(1)) or m.group(1).startswith(candidate)):
+        return 'FAIL', f'build identity {key!r} does not carry the --candidate commit {candidate}'
+    return '', ''
+
+
+FAULT_GATES = ('ao-readdir', 'soak')  # need <source>/tests/faults/efsd (EFS_FAULTS=1 build)
+FAULT_EFSD = 'tests/faults/efsd'
+
+
+def mount_entry(path, mounts_text):
+    """(mount point, fs type, options) of the longest /proc/mounts entry holding PATH."""
+    best = ('unknown', 'unknown', 'unknown')
+    for line in mounts_text.splitlines():
+        f = line.split()
+        if len(f) >= 4:
+            point = re.sub(r'\\([0-7]{3})', lambda m: chr(int(m.group(1), 8)), f[1])
+            if (path == point or path.startswith(point.rstrip('/') + '/')) and (
+                    best[0] == 'unknown' or len(point) >= len(best[0])):
+                best = (point, f[2], f[3])
+    return best
+
+
+def host_env(work, rdma_dev=None):
+    """A5: filesystem, free space and mount options of the driver work directory
+    (the loopback stores live there) and the RDMA device when one is given."""
+    path = os.path.realpath(work)
+    try:
+        mounts = Path('/proc/mounts').read_text()
+    except OSError:
+        mounts = ''
+    point, fs_type, options = mount_entry(path, mounts)
+    env = dict(recorded='start of run', work_dir=path, mount_point=point, fs_type=fs_type,
+               mount_options=options, free_bytes='unavailable', total_bytes='unavailable')
+    try:
+        st = os.statvfs(path)
+        env.update(free_bytes=st.f_bavail * st.f_frsize, total_bytes=st.f_blocks * st.f_frsize)
+    except OSError:
+        pass
+    if rdma_dev:
+        ib = Path('/sys/class/infiniband') / rdma_dev
+        env['rdma'] = dict(device=rdma_dev, present=ib.is_dir())
+        for n in ('node_guid', 'fw_ver'):
+            try:
+                env['rdma'][n] = (ib / n).read_text().strip()
+            except OSError:
+                env['rdma'][n] = 'unavailable'
+    return env
+
+
 def identity_change_reason(start, end):
     """The final read is evidence only if it still matches the frozen run."""
     if not start:
         return 'starting build identity was not recorded'
+    if start.get('sha256') != end.get('sha256'):
+        return 'binary sha256 changed between the start and the end of the run'
     for role in ('daemons', 'clients', 'harness'):
         before = start.get(role, [])
         if not before:
@@ -241,7 +307,8 @@ class GateRun:
         self.commands, self.fixture, self.steps, self.raw = [], {}, [], []
         self.start = time.monotonic()
         self.record = dict(gate=gate.name, items=gate.items, ledger=gate.ledger,
-                           needs=list(gate.needs), deadline_s=deadline_s, start=now())
+                           needs=list(gate.needs), deadline_s=deadline_s, start=now(),
+                           host_env=q.host_env())
 
     def remaining(self):
         return max(1.0, self.deadline_s - (time.monotonic() - self.start))
@@ -696,6 +763,11 @@ class Qualify:
         self.identity_start = None
         self.before_sums = None
 
+    def host_env(self):
+        if not hasattr(self, '_host_env'):
+            self._host_env = host_env(self.work, self.cluster.get('rdma_dev'))
+        return self._host_env
+
     def source(self, host):
         return self.cluster.get('sources', {}).get(host or 'local', self.cluster.get('source', str(ROOT)))
 
@@ -757,6 +829,14 @@ class Qualify:
                 ident['harness'].append(dict(host=host, tree=src, program=prog, rc=rc,
                                              version=text.strip()[:200],
                                              key=identity_key(text) if rc == 0 else None))
+            # H1: the tree's binaries, and the fault tree's efsd when built, by content.
+            # A failed or partial read keeps the lines that were hashed; g_identity refuses missing ones.
+            _, text = g.run(f'tree-sha256-{phase}', host,
+                            f'cd {shlex.quote(src)} && sha256sum efsd efs-fuse efs-mgmt; '
+                            f'if [ -e {FAULT_EFSD} ]; then sha256sum {FAULT_EFSD}; fi', 60)
+            ident.setdefault('sha256', {})[host] = dict(
+                (m.group(2), m.group(1)) for m in
+                (re.fullmatch(r'([0-9a-f]{64})  (\S+)', l) for l in text.splitlines()) if m)
         return ident
 
     # -- the run ------------------------------------------------------------
@@ -775,7 +855,7 @@ class Qualify:
         (self.out / 'cluster.json').write_text(json.dumps(self.cluster, indent=2) + '\n')
         results = []
         try:
-            setup_failed = self.setup(results)
+            setup_failed = self.preflight(gates, results) or self.setup(results)
             self.run_gates(gates, results, setup_failed)
         finally:
             teardown = self.teardown()
@@ -804,6 +884,27 @@ class Qualify:
         sums = write_sums(self.out)
         write_summary(self, run, results, sums)
         return verdict
+
+    def preflight(self, gates, results):
+        """H1: one clear refusal, before any cluster starts, when a selected gate
+        needs the fault tree's efsd and the file is absent."""
+        need = [g.name for g in self.selected(gates) if g.name in FAULT_GATES]
+        self.needs_faults = bool(need)
+        if self.plan or not need:
+            return None
+        g = GateRun(self, Gate('_preflight', None, 'A1, C4, E4', 'Candidate and profile'), 120)
+        host, src = self.private['host'], self.source(self.private['host'])
+        rc, _ = g.run('fault-efsd', host, f'test -x {shlex.quote(src + "/" + FAULT_EFSD)}', 60)
+        failed = None if rc == 0 else (f'{", ".join(need)} need {src}/{FAULT_EFSD} on {host or "local"}, '
+                                       'which is missing: build it with EFS_FAULTS=1 (make EFS_FAULTS=1 efsd)')
+        g.record.update(verdict=FAIL if failed else PASS, reason=failed or '', end=now(),
+                        seconds=round(time.monotonic() - g.start, 3), commands=g.commands,
+                        fixture=g.fixture, destructive_steps=g.steps, raw=g.raw)
+        (g.dir / 'result.json').write_text(json.dumps(g.record, indent=2) + '\n')
+        print(f'[{now()}] preflight {g.record["verdict"]} {failed or ""}', flush=True)
+        if failed:
+            results.append(g.record)
+        return failed
 
     def setup(self, results):
         """Start a driver-owned multi-host cluster; a failed formation is a
@@ -843,7 +944,7 @@ class Qualify:
             if gate.name != 'identity' and not self.plan and not setup_failed:
                 g.record['identity'] = self.gate_identity(g)
             if setup_failed:
-                verdict, reason = NOTRUN, 'cluster setup failed: ' + setup_failed
+                verdict, reason = NOTRUN, 'setup refused: ' + setup_failed
             elif missing:
                 verdict, reason = NOTRUN, 'destructive step not allowed: needs ' + \
                     ' '.join(f'--allow {n}' for n in missing)
@@ -948,7 +1049,20 @@ def g_identity(q, g):
         return NOTRUN, 'identity unreadable for: ' + ', '.join(map(str, unread))
     if 'no git metadata' in keys[0]:
         return NOTRUN, 'binaries carry no git identity (build with EFS_GIT_ID/EFS_GIT_DESCRIBE set): ' + keys[0]
+    verdict, why = candidate_mismatch(keys[0], q.cluster.get('candidate'))
+    if verdict:
+        return verdict, why
+    # The fault efsd is read where the live harnesses run (the preflight checks the same host only).
+    private = (getattr(q, 'private', None) or {}).get('host') or 'local'
+    want = lambda h: ['efsd', 'efs-fuse', 'efs-mgmt'] + (
+        [FAULT_EFSD] if getattr(q, 'needs_faults', False) and h == private else [])
+    hashes = ident.get('sha256', {})
+    hosts = sorted({e['host'] or 'local' for e in ident['harness']})
+    absent = [f'{h}:{n}' for h in hosts for n in want(h) if n not in hashes.get(h, {})]
+    if absent:
+        return NOTRUN, 'no sha256 for ' + ', '.join(absent)
     g.fixture['identity'] = keys[0]
+    g.fixture['sha256'] = hashes
     return PASS, ''
 
 
