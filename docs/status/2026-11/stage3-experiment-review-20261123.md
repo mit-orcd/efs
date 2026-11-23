@@ -4,7 +4,7 @@
 
 - **Purpose:** review the nine archived Stage 3 experiment chats of November 22 (baseline, tickets, data, commit, proofs, rounds, admission, barrier, leases) against current code and merge only what is justified.
 - **Reviewed source:** each chat's private clone head, all cut from devel `620c46c37`. The heads were read through local refs `refs/stage3/<task>`; the private clones were not changed and none of the refs is merged.
-- **Compared against:** devel `c60946b3f` and the wave 117 branch as it moved during the review (`fd14c1cf3`, `9c54f8188`, `9df958e1f`).
+- **Compared against:** devel `c60946b3f` and the wave 117 branch as it moved during the review (`fd14c1cf3`, `9c54f8188`, `9df958e1f`); the finished branch was checked on a trial merge with `1e8670aa5`.
 - **Method:** five independent read-only reviews. Each classified every changed file, re-read the page's statements on the current tree, ran what runs on macOS in exported trees, tried `git merge-tree` against the wave, and ran the repository's own checks (`tests/test_make_test_recipe.py`, `tests/test_tests_for.py`, `tests/test_tmpdir_hygiene.py`, `scripts/check_doc_links.py`, `docs/check-architecture.py`). Then the pages below were edited and the checks rerun on this branch.
 - **Bar for a product change:** correctness tests, a measured before and after with pinned builds and an unchanged workload, and the affected Stage 2 gates. A fixture benchmark or a clean workload exit is not performance acceptance (P1 and P4 of the checklist).
 - **Environment:** macOS arm64, Apple clang, Python 3.9.6 and a newer Python; no cluster, no remote host. Nothing in this review ran on Linux.
@@ -32,6 +32,7 @@
 ## Related branches, not merged
 
 - `08f70f629` and `7bed2d6c8` (cgroup memory budget, SETTLE stack test) are ancestors of devel; nothing to integrate.
+- `codex/merge-soak-devel-20261121`: one commit ahead of devel by count, but its only file (`results/soak/devel-put-diagnostic-preflight-20261122.md`) is already on devel and no commit of it is patch-unique; nothing to integrate.
 - `codex/flock-full-client-diagnostic-20261122`: unfinished diagnostics with uncommitted work; not reviewed for merge.
 - `codex/mac-soak-repair-20261120` and `codex/soak-four-timeouts-20261122`: not merged. Both carry `dc9e46a24` ("wake pressure admission on capacity and reclaim changes"), a second implementation of what K153 fixes in wave 117; whoever takes these branches up must drop or reconcile it.
 
@@ -43,6 +44,7 @@
 
 ## Limitations and remaining gates
 
-- Nothing ran on Linux. The two new tests and the hook in `tests/test_data_commit.c` change what `make test` runs; they are in the last commit of the branch and need a gate-host run (gcc 11, Python 3.9) and measured times for their budget rows before a wave takes them.
+- Nothing ran on Linux. The two new tests and the hook in `tests/test_data_commit.c` change what `make test` runs; they need a gate-host run (gcc 11, Python 3.9) and measured times for their budget rows before a wave takes the branch. The branch is one unit: the P3-D probe needs the hook and this page names the tests, so the pages cannot go in without the test commit.
+- On a trial merge with wave 117 (`1e8670aa5`), on macOS: both new tests pass under Python 3.15 and 3.9.6, and `tests/test_make_test_recipe.py`, `tests/test_tests_for.py` and `tests/test_tmpdir_hygiene.py` pass. The architecture pages and the graph must be regenerated at the merge.
 - The three parked branches stay in the chats' private clones. tickets and proofs can be reconsidered when a frozen baseline exists (P1), with a pinned end-to-end before and after and the affected Stage 2 gates; proofs also needs its test repaired against current code.
 - Stage 3 acceptance gates that remain open: P1 (baseline on a frozen candidate at 3, 6 and 9 members), every P3 item, and P4 (keep or revert) for each candidate.
