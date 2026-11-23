@@ -10,7 +10,7 @@ exited 0 before the fix. Runs the extracted Python block in a temporary
 directory: no build, no make, no cluster.
 """
 from pathlib import Path
-import ast, contextlib, io, os, shlex, shutil, subprocess, sys, tempfile, time, types
+import json, ast, contextlib, io, os, shlex, shutil, subprocess, sys, tempfile, time, types
 
 root = Path(__file__).resolve().parents[1]
 source = Path(os.environ.get('EFS_SUMMARY_RUNNER_SOURCE', root / 'scripts/make_test_summary.sh')).read_text()
@@ -37,6 +37,32 @@ def head(line, total, fail, notrun, status):
     want = 'TOTAL %d FAIL %d NOTRUN %d STATUS %s (' % (total, fail, notrun, status)
     assert line.startswith(want), (line, want)
 
+
+def check_private_fuse_layout(layout):
+    """Run the real shell entry point with observable make/pkg-config tools."""
+    with tempfile.TemporaryDirectory(prefix='efs-summary-prefix-') as tmp:
+        d = Path(tmp); (d/'scripts').mkdir(); (d/'bin').mkdir()
+        prefix=d/'fuse'; lib=prefix/layout; (lib/'pkgconfig').mkdir(parents=True)
+        (d/'Makefile').write_text('# mocked build and command enumeration\n')
+        script=d/'scripts/make_test_summary.sh'; script.write_text(source)
+        (d/'bin/pkg-config').write_text('#!'+sys.executable+'\nimport os\nprint("-L"+os.path.dirname(os.environ.get("PKG_CONFIG_PATH","/system/pkgconfig"))+" -lfuse3")\n')
+        (d/'bin/make').write_text('#!'+sys.executable+'\nimport os,sys,json\nwith open("make-calls.jsonl","a") as f: f.write(json.dumps(dict(args=sys.argv[1:],pkg=os.environ.get("PKG_CONFIG_PATH"),ld=os.environ.get("LD_LIBRARY_PATH")))+"\\n")\nif "-n" in sys.argv: print("true")\n')
+        for tool in (d/'bin').iterdir(): tool.chmod(0o700)
+        env=dict(os.environ,PATH=str(d/'bin')+os.pathsep+os.environ['PATH'], EFS_FUSE_PREFIX=str(prefix),EFS_BUILD_JOBS='2',EFS_TEST_JOBS='1',TMPDIR=str(d/'tmp'))
+        env.pop('PKG_CONFIG_PATH',None);env.pop('LD_LIBRARY_PATH',None)
+        r=subprocess.run(['bash',str(script)],env=env,capture_output=True,text=True,timeout=20)
+        assert r.returncode==0,(layout,r.stdout,r.stderr)
+        rows=[json.loads(x) for x in (d/'make-calls.jsonl').read_text().splitlines()]
+        assert len(rows)==2,rows
+        for row in rows:
+            assert row['pkg']==str(lib/'pkgconfig') and row['ld']==str(lib),(layout,row)
+            flags=next(x for x in row['args'] if x.startswith('FUSE_LIBS='))
+            assert '-L'+str(lib) in flags and '-Wl,-rpath,'+str(lib) in flags,(layout,flags)
+        head((d/'summary.txt').read_text().splitlines()[0],1,0,0,'PASS')
+
+
+check_private_fuse_layout('lib64')
+check_private_fuse_layout('lib')
 
 dirs = []
 try:
