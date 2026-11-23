@@ -1714,7 +1714,7 @@
     "tests/test_put_window_callers.py": 3,
     "tests/test_put_window_deadline.py": 1,
     "tests/test_put_window_interface.c": 19,
-    "tests/test_qualify_driver.py": 17,
+    "tests/test_qualify_driver.py": 19,
     "tests/test_qualify_rdma_live.py": 5,
     "tests/test_qualify_standalone.py": 7,
     "tests/test_query_callback_affinity.py": 1,
@@ -2700,7 +2700,7 @@
     "scripts/metrics_report.py": "01e5c714c1865ba8d7f87feb18d4be23ef59e775f09e757b3ac142f281f13f76",
     "scripts/put_window_mutation.py": "0c31dbcccbb0cfe554e5db78a8ef57e2d6655d4f854ab499c5c0ded59c8f45d9",
     "scripts/qualification/lookup-parent-controls.py": "330f6534fb7e7b02baddcf2c8186afba0245e3563884bd5e0f420951db9b0fd0",
-    "scripts/qualify.py": "59139d4ebe38f563be81f365836de54d7186b3b64064a2734a1478a93f9347da",
+    "scripts/qualify.py": "4bf2269161f842bd939adfa507f64ed4d6c399ea810d23d3b0c5e9d328fba01b",
     "scripts/rebuild-code-graph.sh": "9fb94cc1b977a0315416fbb9d582ac52e43056bd90cdef7ad7ffd3280e4b8d1f",
     "scripts/refit_test_budgets.py": "372d45d49cf6d9284ecb021305ebd43e51683e210fa3d927838e085555865343",
     "scripts/reviews/d38_default_voters.c": "2672b9b913e449373f8297546a2d4506ecee6bb57869d3c59c70bd6c8d01addd",
@@ -3793,7 +3793,7 @@
     "tests/test_put_window_callers.py": "c2777096a9d164cbcbcd82f87c8b0ae546b6bbb2617484e642ff9cab35d40222",
     "tests/test_put_window_deadline.py": "a4f0fecb9c239f3744acb2cc2c72d91242a3d22a731ccb8a52dfb32d20509fed",
     "tests/test_put_window_interface.c": "7ef99c975bcb5de11c278844365b08ff4edd84b189774d2570711d268702582d",
-    "tests/test_qualify_driver.py": "0174698a0ec1ba1d8fdfec4740472e2268b06d40d5d6a3fc644ba0bc29e4658e",
+    "tests/test_qualify_driver.py": "21a6d8ef3e33b31285453bc3948f5170c957562d90c974f0650c5910829ac2a0",
     "tests/test_qualify_rdma_live.py": "85f62ee2ecc363a2b377a9dd4b71e4fd7560af010d8f1b006443f0fde1f6c847",
     "tests/test_qualify_standalone.py": "582ddbb6e703b5cf45bb55f468b2b60f83c6306f32c5213e6e73c0f7c86ef538",
     "tests/test_query_callback_affinity.py": "8b2bcd8c94152fb660d4ee73934e2fa8cb4759d75b15d09a046449031033cc7f",
@@ -4095,10 +4095,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2950
+    "calls": 2951
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "c99502431332057a9c0679c3c48eca15dd00b076"
+  "source_commit": "47ce850ba4be6e2ec6e3b70fe8b9e43c0f8cee76"
 }
