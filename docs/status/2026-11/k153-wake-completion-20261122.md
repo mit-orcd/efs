@@ -102,7 +102,7 @@ slow-path entries; not isolated by a run.
   `efs_buf_reserve_request` returns BUSY, never NOMEM. A writer then waits in the admission loop with no
   candidate; capacity releases never wake it (the room filter cannot be met) but progress events do, and the
   absolute deadline bounds it: it ends with `-EAGAIN` at the RPC deadline or after 800 ms, not a wait without
-  an end. **Run on node9900** (`scripts/evidence/k153/cgroup_zero_shim.c`, `zero_load.py`): a kernel limit that
+  an end. **Run on node9900** (`scripts/evidence/k153/cgroup_zero_shim.c`, `scripts/evidence/k153/zero_load.py`): a kernel limit that
   small (below 768 KiB at 128 KiB chunks) would OOM-kill efs-fuse, so an `LD_PRELOAD` shim answers the two
   opens of `buf_init` (`/proc/self/cgroup`, `/proc/self/mountinfo`) with ordinary files describing a cgroup-v2
   tree with `memory.max=500000`; the real fit code runs and printed "body allocations refused". One 1 MiB
