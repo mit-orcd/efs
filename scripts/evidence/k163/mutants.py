@@ -12,10 +12,10 @@ orig = {k: v.read_text() for k, v in FILES.items()}
 GET = 'rc = sess_rpc_np(rpc, payload, 1 + 18 + 4, &r);\n    if (rc != EFS_OK)\n        goto out;\n    epoch'
 # (file, anchor, replacement, occurrence)
 MUTANTS = {
-    'dead hint answers IO as before': ('m', 'out->rc=EFS_ERR_NOT_PRIMARY;return out->rc;',
-                                       'out->rc=EFS_ERR_IO;return out->rc;', 0),
-    'the seed itself is treated as a hint': ('m', 'int redirected=target_port!=port || strcmp(target,host);',
-                                             'int redirected=1;', 0),
+    'dead hint answers IO as before': ('m', 'target_port!=port || strcmp(target,host) ? EFS_ERR_NOT_PRIMARY : EFS_ERR_IO',
+                                       'EFS_ERR_IO', 0),
+    'the seed itself is treated as a hint': ('m', 'target_port!=port || strcmp(target,host) ? EFS_ERR_NOT_PRIMARY : EFS_ERR_IO',
+                                             'EFS_ERR_NOT_PRIMARY', 0),
     'BEGIN plain sess_rpc': ('r', 'rc = sess_rpc_np(rpc, payload, 1 + 18, &r);', 'rc = sess_rpc(rpc, payload, 1 + 18, &r);', 0),
     'session GET plain sess_rpc': ('r', GET, GET.replace('sess_rpc_np', 'sess_rpc'), 0),
     'final GET plain sess_rpc': ('r', GET, GET.replace('sess_rpc_np', 'sess_rpc'), 1),
