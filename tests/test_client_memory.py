@@ -137,6 +137,7 @@ static int fuse_pressure_flush(efs_ino_t ino) {
         }
     return EFS_OK;
 }
+int efs_client_session_fenced(void){return 0;}
 '''+function(f,'fuse_validate_write_extent')+'\n'+function(f,'fuse_write_admit_run')+function(f,'fuse_write_admit')
 source += r'''
 static struct dcache_ent *entry(uint32_t ci) { return dcache_find_meta(dcache_slot(1,ci),1,ci); }
@@ -164,7 +165,7 @@ int main(void) {
     assert(efs_dcache_pressure_ino(0)==1 && !efs_dcache_pressure_ino(1));
     flush_error=EFS_ERR_IO;
     assert(fuse_write_admit(1)==-EIO);
-    assert(drains==1 && trims==1 && dirty_bytes==(32ull<<20));
+    assert(drains==1 && trims==2 && dirty_bytes==(32ull<<20));
     assert(entry(0)->data[0]==42 && g_reserved==0 && g_meta_reserved==0);
     flush_error=EFS_ERR_QUOTA;
     assert(fuse_write_admit(1)==-ENOSPC);

@@ -32,11 +32,15 @@ int efs_buf_reserve_request(uint64_t bytes, uint64_t metadata);
 struct efs_buf_pressure_waiter {
     struct efs_buf_pressure_waiter *next;
     pthread_mutex_t *stripes[16];
-    int changed;
+    uint64_t bytes, metadata; /* the request, once efs_buf_pressure_need ran */
+    int changed, need_set, registered;
 };
 void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w);
 void efs_buf_pressure_end(void *w);
 void efs_buf_pressure_reset(void);
+/* The request this waiter needs room for: a capacity release wakes it only when
+ * that room exists. Without it every release wakes it. */
+void efs_buf_pressure_need(uint64_t bytes, uint64_t metadata);
 void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch);
 void efs_buf_pressure_unlock(pthread_mutex_t *stripe);
 void efs_buf_pressure_progress(void);
