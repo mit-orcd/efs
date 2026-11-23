@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """K151 reproduction of the busy-loop case (round 5 review): a pass that reads only keys it cannot keep.
-(Round 7: leases did not hold the files back, a first version that kept every file open packed them all;
-the keys are kept young instead, by setting each file's mtime an hour ahead.)
+Scope: a ring of YOUNG keys only (each file's mtime is set an hour ahead). It does not exercise leased (PK_OPEN)
+or skipped or deleted keys: a first version that kept every file open packed them all, since open fds hold no
+lease against the packer. The ring is about 1.6 times the skip budget; the CPU per lap grows with the ring size
+(keys read per pass x passes per lap), so a ring of many times the budget costs proportionally more.
 
-    TMPDIR=<work>/tmp python3 scripts/evidence/k151/open_ring.py OUT [FILES] [HOLD_S]
+    TMPDIR=<work>/tmp python3 scripts/evidence/k151/young_ring.py OUT [FILES] [HOLD_S]
 
 Three loopback members, production packer interval (1 s), a 3 s candidate epoch and a 3 s minimum age
 (EFS_FAULT_PACK_*). FILES small files (default 40000, about 20000 per group, more than the 16384-key skip
