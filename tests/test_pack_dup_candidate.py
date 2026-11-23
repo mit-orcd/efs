@@ -81,6 +81,7 @@ try:
     d = m.path / 'd'
     d.mkdir()
     names = [d / f'f{i}' for i in range(FILES)]
+    _, before = pack(c)             # files_packed baseline before any file exists
     t_setup = time.time()
     first_epoch, v = None, 0
     while True:
