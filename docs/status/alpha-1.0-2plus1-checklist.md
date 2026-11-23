@@ -287,8 +287,9 @@ Historical October 22 legend (retained):
 | K161 | A create returns ENOENT right after a successful mkdir of its parent, under load | client or metadata, namespace / read-your-writes after mkdir | OPEN | yes | [K161](k/K161.md) |
 | K162 | An unlock while the same descriptor's lock request waits later releases the granted lock | client, flock / mutual exclusion across descriptors | FIXED | no | [K162](k/K162.md) |
 | K163 | A session fence right after a member is killed can end incomplete with NOT_PRIMARY | operations, mgmt / session fence with one member down (K54 gate) | OPEN | no | [K163](k/K163.md) |
+| K164 | A create that races a prepared rmdir of a hashed directory can leave a file under a removed directory | namespace, create against rmdir of a HASHED cross-group parent (by reading, not run) | OPEN | yes | [K164](k/K164.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 46 VERIFY / 4 CLOSED / 5 DECIDED / 8 OPEN (163 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 46 VERIFY / 4 CLOSED / 5 DECIDED / 9 OPEN (164 rows).
 <!-- K-REGISTER:END -->
 
 
