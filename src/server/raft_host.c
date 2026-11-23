@@ -27046,7 +27046,7 @@ static int host_report_stale_verdict(int rc, int had_stale)
     return had_stale && (rc == EFS_OK || rc == EFS_ERR_BUSY) ? EFS_ERR_STALE : rc;
 }
 
-void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
+static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                              const struct efs_ino_size_rec *irecs,
                              uint32_t ino_count, uint32_t flags, const struct efs_opid *session,
                              const struct efs_report_pubid *pubid,
@@ -27585,6 +27585,41 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
                     (unsigned long long)(report_end_us-t_fin1), rc);
     }
     set_inode_rc(out, rc, hint);
+}
+
+/* K165: a REPORT whose publication was refused BUSY at the apply ("wait" phase) met an exclusive intent: the K165 pin
+ * of a rename's victim (inode row and lanes), or any other transaction's. The client would sleep 50 ms and send the
+ * same request again; the event that ends the BUSY is the group applying the RESOLVE. Wait for the next apply of the
+ * group that still refuses (the inode's while its row is under an intent, else the first record's lane group) and run
+ * the identical request once more, as the client's retry would (a REPORT retry carries one immutable publication
+ * identity). Bounded as host_lease_intent_wait is: one read grant (HOST_READ_TRIES x HOST_TICK_US), each wait the
+ * existing apply wait; holds no intent; BUSY goes to the client when the bound ends. */
+void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
+                             const struct efs_ino_size_rec *irecs,
+                             uint32_t ino_count, uint32_t flags, const struct efs_opid *session,
+                             const struct efs_report_pubid *pubid,
+                             struct efs_msg_inode_reply *out)
+{
+    struct efs_raft_host *h = g_host;
+    uint64_t end = now_us_() + (uint64_t)HOST_READ_TRIES * HOST_TICK_US;
+
+    host_report_once(recs, count, irecs, ino_count, flags, session, pubid, out);
+    while (h && recs && count && out->status == EFS_INODE_RPC_BUSY &&
+           host_report_note.phase && !strcmp(host_report_note.phase, "wait") && now_us_() < end) {
+        uint8_t g = efs_raft_shard_group(efs_kv_inode_shard(recs[0].ino));
+        struct host_view v;
+        int hint = -1;
+
+        if (efs_lease_open_blocked(h->kv, recs[0].ino) != EFS_ERR_BUSY)
+            g = efs_raft_shard_group(efs_kv_lane_shard(recs[0].ino,
+                                     (uint8_t)(recs[0].chunk_index % EFS_META_LANES)));
+        host_view_get(&h->gv, g, &v);
+        if (!v.has || host_wait_applied(h, g, v.applied + 1, &hint) != EFS_OK)
+            break;
+        host_report_note.phase = NULL;
+        memset(&host_report_note.stale, 0, sizeof(host_report_note.stale));
+        host_report_once(recs, count, irecs, ino_count, flags, session, pubid, out);
+    }
 }
 
 /* ---- W155 · REPORT receipts (include/efs/request_receipt.h) ----
