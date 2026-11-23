@@ -290,8 +290,9 @@ Historical October 22 legend (retained):
 | K164 | A create during rmdir's emptiness check can outlive the directory | namespace, create against the rmdir handler's emptiness check (reproduced Nov 23) | VERIFY | yes | [K164](k/K164.md) |
 | K165 | Rename over a file truncated in a loop is retried about six times | metadata, rename against concurrent writes to the replaced file (cost, not correctness) | OPEN | no | [K165](k/K165.md) |
 | K166 | A rename into a hashed directory can slip past its rmdir's guard | namespace, rename into a HASHED directory against its rmdir (reproduced Nov 23) | VERIFY | yes | [K166](k/K166.md) |
+| K167 | A write to a file that another client renames over can return EIO | client or metadata, write against a rename over the same name on another mount | OPEN | no | [K167](k/K167.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 50 VERIFY / 4 CLOSED / 5 DECIDED / 7 OPEN (166 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 50 VERIFY / 4 CLOSED / 5 DECIDED / 8 OPEN (167 rows).
 <!-- K-REGISTER:END -->
 
 
