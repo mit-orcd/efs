@@ -163,19 +163,52 @@ try:
         else:
             raise AssertionError('query child was not reaped')
 
-    # H1: the binaries' build id must carry the frozen --candidate; a mismatch fails the identity gate.
-    key = 'abcdef123-cand (branch candidate/abcdef123)'
-    ident = dict(daemons=[dict(key=key)], clients=[dict(key=key)], harness=[dict(key=key)],
-                 sha256={'local': {'efsd': 'a' * 64}})
-    def identity_gate(candidate):
-        qid = SimpleNamespace(read_identity=lambda g, phase: ident, cluster=dict(candidate=candidate))
+    # H1: the binaries' build id must carry the frozen --candidate; anything else is not a PASS.
+    C40 = 'abcdef123' + '0' * 31
+    def idkey(token, branch='candidate/x'):
+        return f'{token} (branch {branch})'
+    HASHES = {'local': {'efsd': 'a' * 64, 'efs-fuse': 'b' * 64, 'efs-mgmt': 'c' * 64}}
+    def identity_gate(candidate, key=None, hashes=HASHES, faults=False):
+        key = key or idkey('abcdef123-cand')
+        ident = dict(daemons=[dict(key=key)], clients=[dict(key=key)],
+                     harness=[dict(key=key, host='local')], sha256=hashes)
+        qid = SimpleNamespace(read_identity=lambda g, phase: ident, cluster=dict(candidate=candidate),
+                              needs_faults=faults)
         gid = SimpleNamespace(raw_file=lambda n: tmp / n, fixture={})
         return Q.g_identity(qid, gid) + (gid.fixture,)
-    verdict, reason, fixture = identity_gate('abcdef123' + '0' * 31)
-    assert verdict == 'PASS' and fixture['sha256'] == {'local': {'efsd': 'a' * 64}}, (verdict, reason)
+    verdict, reason, fixture = identity_gate(C40)
+    assert verdict == 'PASS' and fixture['sha256'] == HASHES, (verdict, reason)
+    assert identity_gate('abcdef123')[0] == 'PASS' and identity_gate(C40, idkey('abcdef1230' + '0' * 30))[0] == 'PASS'
+    assert identity_gate(C40, idkey('v1-12-gabcdef123'))[0] == 'PASS'
     verdict, reason, _ = identity_gate('fedcba987' + '0' * 31)
     assert verdict == 'FAIL' and 'does not carry the --candidate commit fedcba987' in reason, (verdict, reason)
-    assert identity_gate(None)[0] == 'PASS'  # no frozen commit given: nothing to compare
+    # a branch, tag or date that spells the candidate does not count; neither does a dirty build or a 7 digit match
+    assert identity_gate(C40, idkey('fedcba987-cand', 'abcdef123'))[0] == 'FAIL'
+    assert identity_gate(C40, idkey('abcdef123-dirty'))[0] == 'FAIL'
+    assert identity_gate(C40, idkey('abcdef1-cand'))[0] == 'FAIL'
+    # no candidate: NOTRUN; a malformed one: FAIL
+    assert identity_gate(None)[0] == 'NOTRUN' and identity_gate('')[0] == 'NOTRUN'
+    for bad in ('CANDIDATE', '<commit>', 'ABCDEF123' + '0' * 31, 'abcdef12'):
+        assert identity_gate(bad)[0] == 'FAIL', bad
+    # missing hashes are not a PASS: a binary, a host, or the fault efsd when a fault gate is selected
+    assert identity_gate(C40, hashes={'local': {'efsd': 'a' * 64}})[0] == 'NOTRUN'
+    assert identity_gate(C40, hashes={})[0] == 'NOTRUN'
+    assert identity_gate(C40, faults=True)[0] == 'NOTRUN'
+    assert identity_gate(C40, faults=True, hashes={'local': dict(HASHES['local'], **{Q.FAULT_EFSD: 'd' * 64})})[0] == 'PASS'
+    # a hash that changes between the start and the end of the run fails the end identity
+    s_ = dict(daemons=[dict(key='k')], clients=[dict(key='k')], harness=[dict(key='k')], sha256=HASHES)
+    e_ = dict(s_, sha256={'local': dict(HASHES['local'], efsd='9' * 64)})
+    assert 'sha256 changed' in Q.identity_change_reason(s_, e_) and Q.identity_change_reason(s_, s_) == ''
+    # the sha256 command and its parsing: lines hashed before an error are kept, a missing file has no entry
+    qs = object.__new__(Q.Qualify)
+    qs.cluster, qs.private = dict(source='/src', nodes=[], mounts=[]), dict(host='local')
+    cmds = []
+    def sha_run(label, host, cmd, deadline=None):
+        cmds.append(cmd)
+        return 1, ('%s  efsd\nsha256sum: efs-fuse: No such file or directory\n%s  efs-mgmt\n' % ('a' * 64, 'c' * 64))
+    got = Q.Qualify.read_identity(qs, SimpleNamespace(run=sha_run), 'start')['sha256']
+    assert got == {'local': {'efsd': 'a' * 64, 'efs-mgmt': 'c' * 64}}, got
+    assert 'sha256sum efsd efs-fuse efs-mgmt' in cmds[-1] and Q.FAULT_EFSD in cmds[-1]
 
     # H1: a selected gate that needs tests/faults/efsd fails before any cluster starts, with one message.
     tree = tmp / 'faults-tree'
@@ -193,6 +226,16 @@ try:
     msg, results = preflight(['soak', 'ao-readdir'])
     assert msg and 'soak, ao-readdir need' in msg and 'tests/faults/efsd' in msg and 'EFS_FAULTS=1' in msg, msg
     assert results[0]['gate'] == '_preflight' and results[0]['verdict'] == 'FAIL'
+    assert 'fs_type' in results[0]['host_env'] and results[0]['reason'] == msg
+    # through the CLI: exit 1 before any gate, one reason, a _preflight record
+    nofault = tmp / 'nofault.json'
+    nofault.write_text(json.dumps(dict(name='stub', source=str(tmp / 'faults-tree-empty'), nodes=[], mounts=[])))
+    (tmp / 'faults-tree-empty').mkdir()
+    rc, text = run('--cluster', str(nofault), '--out', str(tmp / 'out-nofault'), '--work', str(tmp / 'w-nofault'),
+                   '--gates', 'soak')
+    assert rc == 1 and 'tests/faults/efsd' in text and 'EFS_FAULTS=1' in text, (rc, text)
+    assert load(tmp / 'out-nofault/gates/_preflight/result.json')['verdict'] == 'FAIL'
+    assert load(tmp / 'out-nofault/gates/soak/result.json')['verdict'] == 'NOTRUN'
     assert preflight(['identity'])[0] is None  # a gate that does not need the fault tree
     (tree / 'tests/faults').mkdir(parents=True)
     (tree / 'tests/faults/efsd').write_text('#!/bin/sh\n')
@@ -212,7 +255,9 @@ try:
     env = Q.host_env(tmp, 'mlx5_9')
     for k in ('work_dir', 'mount_point', 'fs_type', 'mount_options', 'free_bytes', 'total_bytes'):
         assert k in env, k
-    assert env['free_bytes'] > 0 and env['rdma'] == dict(device='mlx5_9', present=False)
+    assert env['free_bytes'] > 0 and env['rdma'] == dict(device='mlx5_9', present=False, node_guid='unavailable', fw_ver='unavailable')
+    with patch.object(Q.os, 'statvfs', side_effect=OSError):  # never abort a run
+        assert Q.host_env(tmp)['free_bytes'] == 'unavailable'
     mounts = 'rootfs / rootfs rw 0 0\n/dev/sda2 /tmp ext4 rw,noatime 0 0\n/dev/sdb /tmp/my\\040mnt xfs ro 0 0\n'
     assert Q.mount_entry('/tmp/efs-x/w', mounts) == ('/tmp', 'ext4', 'rw,noatime')
     assert Q.mount_entry('/tmp/my mnt/a', mounts) == ('/tmp/my mnt', 'xfs', 'ro')

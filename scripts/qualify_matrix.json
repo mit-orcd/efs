@@ -871,7 +871,7 @@
    "prerequisites": [
     "FUSE on the private host"
    ],
-   "note": "D43: expiry ships, governed by the cluster expiry policy. d5-expiry runs its own private four-node TCP cluster on every topology's private host (the fixture is topology-independent); tests/test_expiry_policy_live.py (make test-long) checks zero effect while off and runtime on/off"
+   "note": "D43: expiry ships, governed by the cluster expiry policy. d5-expiry runs its own private four-node TCP cluster in loopback-3 only (skipped at 6 and 9), on that topology's private host (the fixture is topology-independent); tests/test_expiry_policy_live.py (make test-long) checks zero effect while off and runtime on/off"
   },
   "E1": {
    "checks": [
