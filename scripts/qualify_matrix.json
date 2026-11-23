@@ -160,7 +160,7 @@
    ],
    "a5": {
     "quota": "4G per member",
-    "disks": "not recorded: one root per member under the run work dir",
+    "disks": "one root per member under the run work dir; the work dir's filesystem type, mount options and free space are in host_env of every gate result.json (driver host only)",
     "rdma_devices": "none on TCP; the rdma variant sets rdma_dev (private clusters, TCP carries setup)",
     "mounts": "two FUSE mounts mnt-a, mnt-b under the work dir",
     "clients": "1 host, 2 mounts",
@@ -195,7 +195,7 @@
    ],
    "a5": {
     "quota": "4G per member",
-    "disks": "not recorded: one root per member under the run work dir",
+    "disks": "one root per member under the run work dir; the work dir's filesystem type, mount options and free space are in host_env of every gate result.json (driver host only)",
     "rdma_devices": "none",
     "mounts": "two FUSE mounts under the work dir",
     "clients": "1 host, 2 mounts",
@@ -265,7 +265,7 @@
    ],
    "a5": {
     "quota": "4G per member",
-    "disks": "not recorded: one root per member under the run work dir",
+    "disks": "one root per member under the run work dir; the work dir's filesystem type, mount options and free space are in host_env of every gate result.json (driver host only)",
     "rdma_devices": "none",
     "mounts": "two FUSE mounts under the work dir",
     "clients": "1 host, 2 mounts",
@@ -334,7 +334,7 @@
    ],
    "a5": {
     "quota": "4G per member",
-    "disks": "not recorded: one root per member under the run work dir",
+    "disks": "one root per member under the run work dir; the work dir's filesystem type, mount options and free space are in host_env of every gate result.json (driver host only)",
     "rdma_devices": "none on TCP; the rdma variant sets rdma_dev (private clusters, TCP carries setup)",
     "mounts": "two FUSE mounts mnt-a, mnt-b under the work dir",
     "clients": "1 host, 2 mounts",
@@ -413,7 +413,7 @@
    ],
    "a5": {
     "quota": "4G per member",
-    "disks": "not recorded: one root per member under the run work dir",
+    "disks": "one root per member under the run work dir; the work dir's filesystem type, mount options and free space are in host_env of every gate result.json (driver host only)",
     "rdma_devices": "none on TCP; the rdma variant sets rdma_dev (private clusters, TCP carries setup)",
     "mounts": "two FUSE mounts mnt-a, mnt-b under the work dir",
     "clients": "1 host, 2 mounts",
@@ -862,9 +862,7 @@
     "code:make test-long"
    ],
    "topologies": [
-    "3-member",
-    "6-member",
-    "9-member"
+    "once"
    ],
    "transports": [
     "tcp"

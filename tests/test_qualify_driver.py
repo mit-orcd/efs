@@ -163,6 +163,52 @@ try:
         else:
             raise AssertionError('query child was not reaped')
 
+    # H1: the binaries' build id must carry the frozen --candidate; a mismatch fails the identity gate.
+    key = 'abcdef123-cand (branch candidate/abcdef123)'
+    ident = dict(daemons=[dict(key=key)], clients=[dict(key=key)], harness=[dict(key=key)],
+                 sha256={'local': {'efsd': 'a' * 64}})
+    def identity_gate(candidate):
+        qid = SimpleNamespace(read_identity=lambda g, phase: ident, cluster=dict(candidate=candidate))
+        gid = SimpleNamespace(raw_file=lambda n: tmp / n, fixture={})
+        return Q.g_identity(qid, gid) + (gid.fixture,)
+    verdict, reason, fixture = identity_gate('abcdef123' + '0' * 31)
+    assert verdict == 'PASS' and fixture['sha256'] == {'local': {'efsd': 'a' * 64}}, (verdict, reason)
+    verdict, reason, _ = identity_gate('fedcba987' + '0' * 31)
+    assert verdict == 'FAIL' and 'does not carry the --candidate commit fedcba987' in reason, (verdict, reason)
+    assert identity_gate(None)[0] == 'PASS'  # no frozen commit given: nothing to compare
+
+    # H1: a selected gate that needs tests/faults/efsd fails before any cluster starts, with one message.
+    tree = tmp / 'faults-tree'
+    tree.mkdir()
+    def preflight(names):
+        qp = object.__new__(Q.Qualify)
+        qp.out, qp.plan, qp.work = tmp / ('pre-' + str(len(list(tmp.iterdir())))), False, tmp
+        (qp.out / 'gates').mkdir(parents=True)
+        qp.cluster, qp.private, qp.runner = dict(source=str(tree)), dict(host='local'), Q.Runner()
+        qp.args = SimpleNamespace(gates=[], skip=[])
+        results = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            msg = qp.preflight([Q.Gate(n, None, 'x', 'y') for n in names + ['identity']], results)
+        return msg, results
+    msg, results = preflight(['soak', 'ao-readdir'])
+    assert msg and 'soak, ao-readdir need' in msg and 'tests/faults/efsd' in msg and 'EFS_FAULTS=1' in msg, msg
+    assert results[0]['gate'] == '_preflight' and results[0]['verdict'] == 'FAIL'
+    assert preflight(['identity'])[0] is None  # a gate that does not need the fault tree
+    (tree / 'tests/faults').mkdir(parents=True)
+    (tree / 'tests/faults/efsd').write_text('#!/bin/sh\n')
+    (tree / 'tests/faults/efsd').chmod(0o755)
+    assert preflight(['soak'])[0] is None
+
+    # H3: every gate's result.json records the work directory's filesystem, free space, mount options, HCA.
+    env = Q.host_env(tmp, 'mlx5_9')
+    for k in ('work_dir', 'mount_point', 'fs_type', 'mount_options', 'free_bytes', 'total_bytes'):
+        assert k in env, k
+    assert env['free_bytes'] > 0 and env['rdma'] == dict(device='mlx5_9', present=False)
+    mounts = 'rootfs / rootfs rw 0 0\n/dev/sda2 /tmp ext4 rw,noatime 0 0\n/dev/sdb /tmp/my\\040mnt xfs ro 0 0\n'
+    assert Q.mount_entry('/tmp/efs-x/w', mounts) == ('/tmp', 'ext4', 'rw,noatime')
+    assert Q.mount_entry('/tmp/my mnt/a', mounts) == ('/tmp/my mnt', 'xfs', 'ro')
+    assert Q.mount_entry('/tmpx/a', mounts) == ('/', 'rootfs', 'rw')
+
     mismatch = tmp / 'mismatch'
     mismatch.write_bytes(b'bad')
     try:
@@ -184,7 +230,7 @@ try:
     qstop.cluster, qstop.allow, qstop.before_sums = {}, set(), None
     qstop.control = SimpleNamespace(owned=True)
     qstop.args = SimpleNamespace(keep_work=False)
-    qstop.setup = lambda results: None
+    qstop.preflight, qstop.setup = lambda gates, results: None, lambda results: None
     qstop.run_gates = lambda gates, results, failed: results.append(dict(
         gate='work', verdict='PASS', reason='', destructive_steps=[]))
     qstop.teardown = lambda: dict(gate='_teardown', verdict='FAIL', reason='busy mount', destructive_steps=[])
@@ -199,7 +245,7 @@ try:
     end_out = tmp / 'end-identity'
     (end_out / 'gates').mkdir(parents=True)
     q = object.__new__(Q.Qualify)
-    q.out, q.plan, q.cluster = end_out, False, dict(nodes=[dict(addr='stub')])
+    q.out, q.plan, q.cluster, q.work = end_out, False, dict(nodes=[dict(addr='stub')]), tmp
     q.identity_start = start_identity
     q.selected = lambda _: []
     q.read_identity = lambda *a, **k: dict(daemons=[dict(key='new-build')], clients=[dict(key='candidate')])
@@ -243,6 +289,7 @@ try:
     slow = load(out1 / 'gates/stub-slow/result.json')['commands'][0]
     assert slow['timed_out'] and slow['deadline_s'] == 0.3 and slow['seconds'] < 5, slow
     assert load(out1 / 'gates/stub-pass/result.json')['commands'][0]['command'] == 'echo PASS one'
+    assert {'fs_type', 'free_bytes', 'mount_options'} <= set(load(out1 / 'gates/stub-pass/result.json')['host_env'])
     # SHA256SUMS covers the raw files; tampering and an unlisted file are caught.
     assert Q.verify_sums(out1) == []
     listed = (out1 / 'SHA256SUMS').read_text()
