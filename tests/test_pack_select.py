@@ -26,6 +26,7 @@ assert 'pk_attempt(files, nfiles, maxsegs, tmp, &after)' in s and 'pk_resume_at(
 assert 'pk_lag_note(&pk.g[pk_gi(group)].lag' in s and 'pk_resume(&pk.g[pk_gi(group)].cur' in s
 assert 'pk_select(&sel, &pk.g[pk_gi(group)].cur' in s, 'pk_group must select through pk_select with the persistent cursor'
 assert 'pk_op_superseded' in s and 'efs_pack_epoch_s()' in s
+assert 'if (pk_backlog_known(&sr))' in s and 'pk.g[g].next_ns = pk_next_run(gm' in s and 'pk_chunk_stuck(*n, *end, last) ? -1 : 0' in s, 'pk_group/pk_main/pk_op_chunk no longer use the compiled helpers'
 CODE = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -391,6 +392,50 @@ int main(int argc, char **argv)
             }
         nidx = 0; cur = (struct pk_cur){0, 0, 0};
     }
+    /* (o) the backlog is taken from a pass only when it read the index from its start to its real end
+     * (a tail stop or a pass begun mid-index leaves it to the periodic count); a chunk that read nothing,
+     * did not reach the end and gave no key to go on from fails closed (it would be read again forever) */
+    if (want('o')) {
+        struct pk_selres b = {0};
+        b.from_start = 1; b.end = 1;
+        assert(pk_backlog_known(&b));
+        b.tail = 1; assert(!pk_backlog_known(&b));
+        b.tail = 0; b.from_start = 0; assert(!pk_backlog_known(&b));
+        b.from_start = 1; b.end = 0; assert(!pk_backlog_known(&b));
+        /* through the real select: a young tail stops the pass at the tail, a full index does not */
+        step = 0;
+        for (uint64_t e = 1; e <= 8; e++) for (uint32_t i = 1; i <= 5; i++) { uint32_t ino = (uint32_t)e * 10 + i; mf[ino].eligible_at = 1000; add(e, ino, 1, 1); }
+        tail = 6;
+        uint32_t nk;
+        struct pk_selres r = pass(1, &nk);
+        assert(r.from_start && r.end && r.tail && !pk_backlog_known(&r));
+        nidx = 0; cur = (struct pk_cur){0, 0, 0}; tail = UINT64_MAX;
+        for (uint32_t i = 1; i <= 5; i++) { mf[i].eligible_at = 1000; add(1, i, 1, 1); }
+        r = pass(64, &nk);
+        assert(r.from_start && r.end && !r.tail && pk_backlog_known(&r));
+        struct pk_cur set = {1, 1, 1}, unset = {0, 0, 0};
+        assert(pk_chunk_stuck(0, 0, &unset));
+        assert(!pk_chunk_stuck(0, 1, &unset) && !pk_chunk_stuck(0, 0, &set) && !pk_chunk_stuck(3, 0, &unset));
+        nidx = 0; cur = (struct pk_cur){0, 0, 0};
+    }
+    /* (p) the two groups' loop (pk_main): a group whose pass says no more waits its interval, however many
+     * passes the other group runs back to back; the clock is simulated, 1 s interval, 10 ms per pass */
+    if (want('p')) {
+        const uint64_t INTERVAL = 1000000000ull, STEP = 10000000ull;
+        uint64_t next[2] = {0, 0}, now = 0;
+        uint32_t scans[2] = {0, 0};
+        for (int it = 0; it < 1000; it++, now += STEP) {      /* 10 s */
+            for (int g = 0; g < 2; g++) {
+                if (now < next[g]) continue;
+                scans[g]++;
+                int more = g == 1;                              /* group 1 always has more, group 0 never */
+                next[g] = pk_next_run(more, now, INTERVAL);
+            }
+        }
+        assert(scans[1] == 1000);
+        assert(scans[0] <= 11);                                 /* once per interval, not once per pass of group 1 */
+        assert(pk_next_run(1, 5, INTERVAL) == 0 && pk_next_run(0, 5, INTERVAL) == 5 + INTERVAL);
+    }
     puts("pack select PASS");
     return 0;
 }
@@ -456,5 +501,13 @@ mutant('r->end = 1;\n            if (!start.set || wrapped) { r->exhausted = 1; 
        'r->end = r->exhausted = 1;\n            if (!start.set || wrapped) { return; }', 'exhausted = end', 'm')
 # 16: a lap that packed nothing and read the index end goes on at once (a ring larger than one pass spins)
 mutant('&& (packed || !end) && tokens_ok;', '&& tokens_ok;', 'no wait after an empty lap', 'n')
+# 17: a tail stop is taken as the real end for the backlog
+mutant('return r->from_start && r->end && !r->tail;', 'return r->from_start && r->end;', 'backlog from a tail stop', 'o')
+# 18: a pass begun mid-index counts as the whole index
+mutant('return r->from_start && r->end && !r->tail;', 'return r->end && !r->tail;', 'backlog from a mid-index pass', 'o')
+# 19: a chunk that cannot advance the cursor is read again (a spin)
+mutant('return !n && !end && !last->set;', 'return 0;', 'stuck chunk allowed', 'o')
+# 20: a group whose lap ended runs again at once (the other group's passes re-scan it)
+mutant('return more ? 0 : now + interval_ns;', 'return 0;', 'no per-group wait', 'p')
 for f in futs: f.result()   # each mutant run asserts that the test fails on it
-print('pack select: eligible key behind many young keys, republish leaves one key, no starvation, failing files do not pin the cursor (pass ordering compiled from packer.c), deleted-only chunks, chunk bound, young tail not read, lag independent of the start, one entry per inode; 17 mutants killed PASS')
+print('pack select: eligible key behind many young keys, republish leaves one key, no starvation, failing files do not pin the cursor (pass ordering compiled from packer.c), deleted-only chunks, chunk bound, young tail not read, lag independent of the start, one entry per inode; 21 mutants killed PASS')

@@ -103,6 +103,7 @@ static struct {
     struct {
         uint64_t last_commit, last_ns, own;
         uint64_t backoff_until_ns; /* after a failed copy: leave the members alone */
+        uint64_t next_ns;          /* the group's next pass is due (0: at once), see pk_next_run */
         double tokens, fg_rate, rate;
         uint64_t lag_ns; /* oldest eligible candidate's wait beyond the minimum age */
         struct pk_lag lag; /* its running maximum over the current and the last complete wrap */
@@ -460,16 +461,35 @@ static uint32_t pk_resume_at(const struct pk_file *files, uint32_t i, uint32_t n
     for (uint32_t x = i; x < n; x++) if (files[x].order < after) after = files[x].order;
     return after;
 }
-/* Whether the packer goes straight on to another pass. It must: the pass stopped on a work bound
+/* Whether the group goes straight on to another pass. It must: the pass stopped on a work bound
  * (the index not exhausted) or left kept files unattempted (`resumed`), it packed something or had
  * nothing to attempt (the cursor moved on through young or skipped keys), and the bucket holds a
  * segment's worth. It must not: every attempted file failed (the next pass would read the same
- * failing files), or the pass packed nothing and read the index end (a lap that found nothing; the
- * packer waits its interval once per lap, so a ring of young, leased or deleted keys larger than
- * one pass's bounds costs one lap per interval, not a spin). */
+ * failing files), or the pass read the index end and packed nothing (the end rule: such a pass
+ * ends the lap, the group waits its interval). A ring of young, leased or deleted keys larger than
+ * one pass's bounds therefore costs back-to-back passes up to the one that reads the end, then one
+ * interval; a pass that packed something and read the end goes on, since its bucket may hold more. */
 static int pk_more(int exhausted, int end, uint32_t nattempted, uint32_t packed, int resumed, int tokens_ok)
 {
     return (!exhausted || resumed) && (packed || !nattempted) && (packed || !end) && tokens_ok;
+}
+/* The backlog is the entries a pass examined only when it read the index from its start to its real
+ * end; a stop at the young tail leaves the young keys uncounted, so it is left to the periodic count. */
+static int pk_backlog_known(const struct pk_selres *r)
+{
+    return r->from_start && r->end && !r->tail;
+}
+/* A chunk that read no key, did not reach the index end and gave no key to go on from cannot move
+ * the cursor: the next read would be the same one (a spin), so the read fails closed. */
+static int pk_chunk_stuck(uint32_t n, int end, const struct pk_cur *last)
+{
+    return !n && !end && !last->set;
+}
+/* When a group may run again: a group whose pass says more runs at once; one that does not waits its
+ * interval before its next pass, whatever the other group does (the loop runs both groups). */
+static uint64_t pk_next_run(int more, uint64_t now, uint64_t interval_ns)
+{
+    return more ? 0 : now + interval_ns;
 }
 /* END pk_dedupe */
 
@@ -1522,7 +1542,7 @@ static int pk_op_chunk(void *u, const struct pk_cur *from, struct pk_entry *e, u
         if (rd64(resume + 3) == EFS_PACK_CURSOR_EPOCH) *end = 1;
         else pk_cur_after(last, rd64(resume + 3), rd64(resume + 11));
     }
-    return 0;
+    return pk_chunk_stuck(*n, *end, last) ? -1 : 0;
 }
 static int pk_op_verdict(void *u, const struct pk_entry *e, uint32_t slot)
 {
@@ -1585,8 +1605,12 @@ static uint64_t pk_min_age(double used_frac)
     return (uint64_t)((double)pk.min_age_ns * (pk.space_full - used_frac) / (pk.space_full - pk.space_start));
 }
 /* One pass over a group. Returns 1 (pk_more) when the pass stopped on a work bound or left kept
- * files unattempted, packed something and the bucket holds a segment's worth, so the caller does
- * not sleep; a pass that packed nothing from files it attempted returns 0 (the interval wait). */
+ * files unattempted, packed something and the bucket holds a segment's worth, so the group runs
+ * again at once. It returns 0, and the group waits its interval (pk_next_run), when every file it
+ * attempted failed, or when it read the index end and packed nothing (the end rule: that pass
+ * closes the lap). One pass reads at most PK_SKIP_BUDGET (16,384) keys, in at most 16 chunks of
+ * 1,024 (deleted keys count), a few times the 4,096 the old pass scanned but no more than a lap
+ * can ask of it; its cost grows with the keys it reads, not with the index. */
 static int pk_group(uint8_t group, uint64_t term)
 {
     if (pk_now_ns() < pk.g[pk_gi(group)].backoff_until_ns) return 0;
@@ -1674,7 +1698,7 @@ static int pk_group(uint8_t group, uint64_t term)
     if (sr.err) { pk.g[pk_gi(group)].cur = saved; goto out; }
     /* The whole index, for the unpacked-bytes signal: the entries examined when the pass read it
      * from its start to its end, else the periodic count. */
-    if (sr.from_start && sr.end && !sr.tail) { /* the real end: a tail stop leaves the young keys uncounted */
+    if (pk_backlog_known(&sr)) { /* the real end: a tail stop leaves the young keys uncounted */
         __atomic_store_n(&pk.g[pk_gi(group)].backlog, sr.examined, __ATOMIC_RELAXED);
         __atomic_store_n(&pk.g[pk_gi(group)].count_ns, pk_now_ns(), __ATOMIC_RELAXED);
     } else if (pk_now_ns() >= pk.g[pk_gi(group)].count_ns + PK_COUNT_NS) {
@@ -1932,7 +1956,10 @@ static void *pk_main(void *arg)
                 pk.g[g].tokens += rate * dt;
                 if (pk.g[g].tokens > cap) pk.g[g].tokens = cap;
             }
-            more |= pk_group(groups[g], term);
+            if (pk_now_ns() < pk.g[g].next_ns) continue; /* this group's lap ended; the other one's passes do not re-scan it */
+            int gm = pk_group(groups[g], term);
+            pk.g[g].next_ns = pk_next_run(gm, pk_now_ns(), pk.interval_ms * 1000000ull);
+            more |= gm;
         }
         STAT_ADD(passes, 1);
         /* Backlog and budget left: go straight into the next pass. */
