@@ -273,6 +273,14 @@ static int stale_retryable(uint8_t type)
            type == EFS_MSG_INODE_LINK || type == EFS_MSG_INODE_RENAME_AT;
 }
 
+/* K165: a rename answered STALE goes back to efs_client_rename_at at once. Its request carries the destination
+ * victim the caller observed (K126), so resending the identical request after a pause cannot succeed where a new
+ * observation might: efs_client_rename_at looks again, resends under a new identity, inside its own deadline. */
+static int stale_to_caller(uint8_t type)
+{
+    return type == EFS_MSG_INODE_RENAME_AT;
+}
+
 /* I16 op-id for the directory mutations above (§7.9). One identity per
  * mount (random uuid, epoch 1), one seq space, and an in-flight table:
  * the contiguous ack sent with every request is (lowest in-flight seq)
@@ -1296,7 +1304,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             rpc_prof_add(type, t1 - t0, t2 - t1, t3 - t2, sleep_us);
             continue;
         }
-        if (r->status == EFS_INODE_RPC_STALE && stale_retryable(type)) {
+        if (r->status == EFS_INODE_RPC_STALE && stale_retryable(type) && !stale_to_caller(type)) {
             /* PREPARE can report the participant leader whose canonical
              * version disagreed with this replica. Re-reading repeatedly on
              * the same coordinator cannot resolve that replica-local drift. */
@@ -4091,7 +4099,7 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
             rpc_prof_add(type, t1 - t0, t2 - t1, t3 - t2, sleep_us);
             continue;
         }
-        if (r->status == EFS_INODE_RPC_STALE && stale_retryable(type)) {
+        if (r->status == EFS_INODE_RPC_STALE && stale_retryable(type) && !stale_to_caller(type)) {
             /* PREPARE can report the participant leader whose canonical
              * version disagreed with this replica. Re-reading repeatedly on
              * the same coordinator cannot resolve that replica-local drift. */
