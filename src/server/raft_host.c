@@ -17217,7 +17217,9 @@ int server_raft_host_active(void)
     /* K156 live evidence (test only): while the file named by EFS_FAULT_HOST_NOT_RUNNING_FILE exists the
      * dispatcher treats this member as not running, so the not-running answer is produced by a live cluster
      * (a real stop drains every handler first, efsd.c shutdown_bounded, and never reaches it). The entries
-     * and the Raft pump are unchanged. Read per request, no pointer kept. */
+     * and the Raft pump are unchanged. Read per request, no pointer kept. Remove the file before a restart:
+     * left in place at startup it delays reclaim recovery (reclaim.c polls every 200 ms) and snapshot
+     * queries answer BUSY. */
     const char *nr_gate = getenv("EFS_FAULT_HOST_NOT_RUNNING_FILE");
     if (nr_gate && access(nr_gate, F_OK) == 0)
         return 0;
