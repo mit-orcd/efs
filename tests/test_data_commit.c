@@ -64,6 +64,9 @@ int efs_conn_send_msg(struct efs_conn *c, uint8_t type, const void *p, uint32_t 
 int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **p, uint32_t *n)
 {
     int id = (int)(c - conns);
+#ifdef EFS_COMMIT_TEST_RECV
+    if (EFS_COMMIT_TEST_RECV(id)) return -1;
+#endif
     while (__atomic_load_n(&hold[id], __ATOMIC_ACQUIRE))
         usleep(1000);
     while (mono_ms() < reply_at[id]) usleep(1000);

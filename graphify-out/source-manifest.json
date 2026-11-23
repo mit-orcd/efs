@@ -1876,6 +1876,8 @@
     "tests/test_soak_write_diagnostics.py": 9,
     "tests/test_span_selection.py": 1,
     "tests/test_sparse_metadata.py": 1,
+    "tests/test_stage3_round_phases.py": 6,
+    "tests/test_stage3_tiny_ticket_rounds.py": 1,
     "tests/test_stage_evict.c": 6,
     "tests/test_stage_evict_lru.py": 2,
     "tests/test_stale_recovery.py": 2,
@@ -1993,7 +1995,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "634f8f86427da8b6dedbcef42646134f5ace5ff7cbcc8b6d6f45d18d1ec76dfb",
+    "Makefile": "4274de8a33661e7e2921b227b45a6807e3e143a0d2e5ac55bb7ddf739e7b82cd",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -2972,7 +2974,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "6f532d6247d7bb4323f44483e499bf355b39fe6d4098846811a9d01e9b2a88a6",
+    "tests/budgets.tsv": "74c7a04dc4927f8561daa4a3a3bb0f6d4f1ad707cf19ec75de0143a86a8508ee",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -3392,7 +3394,7 @@
     "tests/test_d4_plateau.py": "1ade8f2177fa68364e8411679cfc21e6be4a32ccec24e77b79180d2641f1ee0c",
     "tests/test_d4_progress.py": "5d453ae576e6e0110d6de3c57242a36d0ef8eabd619ba63d55d9427cd8efc8b5",
     "tests/test_data.c": "d49cc31522e9b90d651b7692a363642b689f648622ca11185987960c32f2d8d7",
-    "tests/test_data_commit.c": "8de2d261451bf417d000c75fcffb2769eb7d08ac32bbb6a8aa0d49de4fe1f3b2",
+    "tests/test_data_commit.c": "b8a1865bed959c28542f7ad22ae480f9d1b26c41976a87e8c08e9903916e9396",
     "tests/test_data_commit_index.c": "fa9546a5e568ad30094552a2df2657fe61edba544e6419e485eda878fae73c13",
     "tests/test_dcache_lock_distribution.py": "51a8f54cc65a371eccadf9e6f3528e62607cfae4f0657fabb1a1d416e31ad7e9",
     "tests/test_declaration_gate.c": "0576925ea85404e1dbbf29b7218654f6a7b59d6a8a737db8408c74012258405a",
@@ -3931,6 +3933,8 @@
     "tests/test_soak_write_diagnostics.py": "fd64b61de069996b62f2ab002d9c53818b91052bb569a3faa953e00228e7baf4",
     "tests/test_span_selection.py": "bced037667e2d94aa6921ee6583efb27a4e299114e72241f962ae511e7df7bb1",
     "tests/test_sparse_metadata.py": "3958ff4f6f5d5d643a0725779cec11431abf7e2451512fe655787e19838e3e02",
+    "tests/test_stage3_round_phases.py": "ef0debda8bb22843c2fedc8449767271c9e22b6ce590fc38cc8534c6dd78cb2b",
+    "tests/test_stage3_tiny_ticket_rounds.py": "695d9d01130db9e6bfad013135bc3808fa9bad2b916c85f946f7b7195e4a06f8",
     "tests/test_stage_evict.c": "e7f7599f010e1d3efe9baf6d7a92ac0efb66dea0566d9b657461b5ea357faf24",
     "tests/test_stage_evict_lru.py": "8debc200ac23f37ce6d4c3e89d5749f0c5a7ef77b9f4f761afd6f8e92c69f535",
     "tests/test_stale_recovery.py": "fc0eba101910919a087b69e02d23b5f6759786a6667f3f93bcbba71a80045fa1",
@@ -4052,5 +4056,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "ae0597a7327647cb333ad893582e5aa8efb3401c"
+  "source_commit": "3134f4883fb5a32e7861bfb207efc7529743953d"
 }
