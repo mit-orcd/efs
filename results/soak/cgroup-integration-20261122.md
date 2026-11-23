@@ -782,3 +782,5 @@ same-source evidence and its3NOTRUN/four timing-overrun limits remain as
 recorded above; they are not a latest-develop full-suite result. Original soak
 timeouts, attributes EAGAIN and initial fsync EIO remain unresolved. The
 coordinator owns deployment and the new24h soak, neither claimed here.
+
+Deployment handoff cleanup: efs3 latest-devel build bulk was subsequently pruned after verified owned-unit, all-user process/file-descriptor and mount-namespace closure checks. Compact failed/successful logs, manifests, guards and PRUNED receipts remain; see [fresh VM deployment](devel-24h-redeployment-20261122.md). The active soak was untouched.

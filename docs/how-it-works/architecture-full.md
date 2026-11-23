@@ -1651,6 +1651,8 @@ living documents stay here, including the dated
 
 ### Current
 
+[Fresh latest-devel VM soak](../../results/soak/devel-24h-redeployment-20261122.md): startup/progress PASS on normal08f70f629 product/harness, equal to merged devel7bed2d6c8; fresh24h window Nov22–23 22:56:23 Bogotá. Full24h acceptance pending, continuous monitoring enabled; previous failures preserved and unresolved causes remain OPEN. Build/gate reproducer: [latest-devel-build.py](../../scripts/evidence/cgroup-budget/latest-devel-build.py).
+
 [Dispatch stack-frame repair](../../results/soak/dispatch-stack-frame-20261122.md): isolated GCC 11.5.0 baseline 8536 >8192 reproduced; extracted SETTLE helper and dispatcher pass unchanged limits, targeted native and graph checks PASS. Full-suite/distributed qualification pending; active soak unchanged.
 
 [Mtime close attribution](../../results/soak/mtime-close-profile-20261122.md): diagnostic80/80 complete;69 sampled slow closes attribute10.261s to REPORT and5.532s to PUT, no measured wb/append-lock wait. Synthetic/profiling limits retained; original timeout OPEN, no active-soak change.
