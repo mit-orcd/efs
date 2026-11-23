@@ -59,12 +59,16 @@ def program():
     lines = ['#include <stdio.h>', '#include "efs/network.h"', 'static int active, sent, sent_type=-1; static uint32_t sent_len;',
              'int server_raft_host_active(void){return active;}',
              'int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t l){(void)c;(void)b;sent++;sent_type=t;sent_len=l;return 0;}',
-             '#include "not_running_reply.h"', 'int main(void){uint8_t rt;uint32_t len;uint8_t *r;']
+             '#include "not_running_reply.h"', 'int main(void){uint8_t rt;uint32_t len;uint8_t *r;int nr;']
     for n, (st, field) in HOSTED.items():
+        want_len = ("offsetof(struct efs_msg_xattr_reply,data)" if n == "XATTR"
+                    else "offsetof(struct efs_msg_inode_readdir_reply,ents)" if n == "INODE_READDIR"
+                    else "EFS_GETCHUNKS_REPLY_HDR_LEN" if n == "INODE_GETCHUNKS" else "sizeof(" + st + ")")
+        status_at = "7" if n == "RAFT_MKFS" else "r[offsetof(" + st + "," + field + ")]"
         lines.append(f'r=server_not_running_reply(EFS_MSG_{n},NULL,0,&rt,&len);if(!r){{printf("{n} NONE %u\\n",len);}}else{{'
                      f'int bad=0;for(uint32_t i=0;i<len;i++)if(r[i]&&i!=offsetof({st},{field})&&!({int(n=="RAFT_MKFS")}&&(i<8))&&!({int(n=="INODE_READDIR")}&&i>=offsetof(struct efs_msg_inode_readdir_reply,format)&&i<offsetof(struct efs_msg_inode_readdir_reply,format)+4))bad++;'
                      f'printf("{n} rt=%u len=%u want_rt=%u want_len=%u status=%u bad=%d\\n",rt,len,EFS_MSG_{n}_REPLY,(unsigned)'
-                     f'{"offsetof(struct efs_msg_xattr_reply,data)" if n=="XATTR" else "offsetof(struct efs_msg_inode_readdir_reply,ents)" if n=="INODE_READDIR" else "EFS_GETCHUNKS_REPLY_HDR_LEN" if n=="INODE_GETCHUNKS" else "sizeof("+st+")"},{'7' if n=='RAFT_MKFS' else 'r[offsetof('+st+','+field+')]'},bad);'
+                     f'{want_len},{status_at},bad);'
                      + ('{struct efs_msg_inode_readdir q;memset(&q,0,sizeof(q));q.format=EFS_READDIR_FORMAT;q.max_ents=64;'
                        'printf("readdir validators len_ok=%d for_req_ok=%d\\n",efs_readdir_reply_len_ok(r,len),efs_readdir_reply_for_req_ok(&q,r,len));}' if n == 'INODE_READDIR' else '')
                      + ('printf("getchunks validator len_ok=%d\\n",efs_getchunks_reply_len_ok(r,len));' if n == 'INODE_GETCHUNKS' else '')
@@ -76,12 +80,13 @@ def program():
     # The dispatcher's step: a not-running host gets the answer sent on the connection, a running host gets nothing sent.
     for n in HOSTED:
         lines.append(f'active=0;sent=0;r=server_not_running_reply(EFS_MSG_{n},NULL,0,&rt,&len);'
+                     f'nr=server_answer_not_running((struct efs_conn*)0,EFS_MSG_{n},NULL,0);'
                      f'printf("step {n} not_running=%d sent=%d type=%d len=%u want_type=%d want_len=%u ",'
-                     f'server_answer_not_running((struct efs_conn*)0,EFS_MSG_{n},NULL,0),sent,sent_type,sent_len,rt,len);'
-                     f'active=1;sent=0;printf("running=%d rsent=%d\\n",server_answer_not_running((struct efs_conn*)0,EFS_MSG_{n},NULL,0),sent);free(r);')
+                     f'nr,sent,sent_type,sent_len,rt,len);'
+                     f'active=1;sent=0;nr=server_answer_not_running((struct efs_conn*)0,EFS_MSG_{n},NULL,0);printf("running=%d rsent=%d\\n",nr,sent);free(r);')
     for n in EXEMPT:
         if f'EFS_MSG_{n}' in enum:
-            lines.append(f'active=0;sent=0;printf("step {n} exempt not_running=%d sent=%d\\n",server_answer_not_running((struct efs_conn*)0,EFS_MSG_{n},NULL,0),sent);')
+            lines.append(f'active=0;sent=0;nr=server_answer_not_running((struct efs_conn*)0,EFS_MSG_{n},NULL,0);printf("step {n} exempt not_running=%d sent=%d\\n",nr,sent);')
     lines.append('{struct efs_msg_report_chunks q;memset(&q,0,sizeof(q));q.sync=EFS_REPORT_F_RECEIPT;'
                  'r=server_not_running_reply(EFS_MSG_REPORT_CHUNKS,&q,sizeof(q),&rt,&len);printf("receipt len=%u want=%u status=%u\\n",len,'
                  '(unsigned)sizeof(struct efs_msg_report_receipt_reply),r?r[0]:255);free(r);}return 0;}')

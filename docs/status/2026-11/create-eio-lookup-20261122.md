@@ -234,11 +234,10 @@ own, so most of round 3 did not change what a client receives.
   - *N3, known.* With every member not running the client returns BUSY at its deadline, cycling the
     members inside the existing backoff. With two members down the dual ladder's single `skip` can alternate
     between them until the deadline.
-- **Owed.** The evidence run (20 orderly and 20 SIGKILL member stops under LOOKUP,
-  readdir, xattr and create load, with the client error counts and the create-eio
-  lines) is in `tests/live/member_stop_loop.py` with
-  `tests/live/y3-not-running-diag.patch`; its results on node9900 were not read
-  yet. Peer and management replies that still say INVAL or BUSY when not running
+- **Run, Nov 23.** The evidence run (20 orderly and 20 SIGKILL member stops under LOOKUP,
+  readdir, xattr and create load) is in `tests/live/member_stop_loop.py` with
+  `tests/live/y3-not-running-diag-v2.patch`; its results are in the section
+  "Member-stop run, Nov 23" below. Peer and management replies that still say INVAL or BUSY when not running
   (mkfs entry excepted: mkfs, status, kv_digest, resync, step_down,
   recovery_group, recovery_mark, host_append_owner, the BUSY fence)
   and a fragment PUT during a stop (answers IO) are known and unchanged.
@@ -297,6 +296,77 @@ socket `bind(0)` returned instead of closing and rebinding it.
 and never deletes it); the harness now also prints the last 1,500 bytes of the dead
 member's log into the test's own output, so the reason survives when the fixture
 is deleted.
+
+## Member-stop run, Nov 23 (PASS on errors; the not-running answer was not exercised)
+
+Purpose: K156's owed live run. Verdict: **PASS** for application errors, **NOTRUN** for the
+not-running answer itself.
+
+- **Tree.** `89dde88a6` (wave 117 head, which contains `0ac925af3`), extracted with `git archive` to
+  `/tmp/efs-y3-m89` on node9900, then `patch -p1 < tests/live/y3-not-running-diag-v2.patch`
+  (the patch only prints `Y3DIAG-*` lines; `-DEFS_BUILD_ID` is "unknown"), then
+  `make -j16 all && make -j16 tests/faults/efsd`, rc=0. The first build's log was overwritten by a
+  second, no-op `make` (the patch had already been applied by the first); the binaries contain the
+  `Y3DIAG` strings (`strings`: efsd 4, efs-fuse 1, tests/faults/efsd 4). The v2 patch replaces the
+  Nov 22 patch, which no longer applies to the round-6 dispatcher.
+- **Host.** node9900, 3 members of `tests/faults/efsd` and two `efs-fuse` mounts (nodes 1 and 2) on
+  loopback ports 18700+, buffered I/O, no RDMA. `uptime` at start: load average 2.50, 4.29, 4.45;
+  at the end 7.92, 7.02, 5.58 (`uptime-stops.txt`). Nothing else of mine ran on the host; the
+  coordinator's gate had ended (`pgrep` empty).
+- **Command.** `cd /tmp/efs-y3-m89; EFS_FUSE_PREFIX=/data1/efs/deps/libfuse TMPDIR=/tmp/efs-y3-m89-tmp
+  python3 tests/live/member_stop_loop.py --stops 20 --mode both --members 3 --port-base 18700`;
+  exit 0. Load per mount: stat of an existing and of a missing name, readdir, setxattr, getxattr,
+  create (write 64 bytes), unlink. Each stop: stop the member, 2 s, restart it, wait for "listening",
+  4 s of load; stops rotate over members 1, 2, 3.
+- **Counts.** Application errors (any OSError by operation and errno), EIO, hangs: **0 in every one
+  of the 40 stops.**
+
+  | mode | stops | app errors | EIO | lookup / readdir / create ok |
+  |---|---|---|---|---|
+  | orderly (SIGTERM) | 20 | 0 | 0 | 38,184 / 38,183 / 38,182 |
+  | SIGKILL | 20 | 0 | 0 | 70,237 / 70,236 / 70,236 |
+
+  `Y3DIAG` counters over all 40 stops: `server-not-running` 0, `lookup-wait` 0,
+  `lookup-wait-on-stopping` 0, `lookup-wait-cut-by-stop` 0, `submit-not-running` 0 (pattern
+  kept, no longer printed), `client-status:7` (NOT_PRIMARY) 0, `create-eio` 0. The only non-OK
+  client statuses were `1` (NOT_FOUND: the missing-name probes, expected) and `5` (BUSY, retried
+  inside the client): orderly 46,153 and 9,231, SIGKILL 40,037 and 8,006, the same ratio (5 to 1)
+  in every stop and in both modes, so not caused by the stops (their source was not traced).
+- **What this does not show.** The run never exercised the not-running answer: no request reached a
+  member that was stopping, no client ever received a NOT_PRIMARY, and the LOOKUP wait never ran at
+  all. The criterion "the lookup wait never runs on a stopping member" is therefore true only because
+  no wait ran; it is not evidence for the round-6 wrapper change. Reading (not measured): a stopping
+  member closes its connections in one step, so a client sees a closed transport and moves to
+  another voter, and the window between `stopping` being set and the listener closing is shorter
+  than the time for a new request to arrive. The Nov 22 `r8` run (older tree, old patch, 40 stops, 0
+  errors, 0 `server-not-running`) showed the same. The orderly mode did not produce more client
+  errors than SIGKILL either, so the "orderly worse than kill" expectation was not seen.
+  A run that would exercise it: hold a member inside its stop (a fault hook in
+  `server_raft_host_stop` that sleeps after `stopping` is set, behind `EFS_FAULTS`) with many more
+  client workers and persistent connections, or send requests by a raw client at a member that is
+  held in that state, and count `Y3DIAG-SERVER not-running` and `lookup-wait-cut-by-stop`.
+  Until then the not-running answer is covered by `test_not_running_answer.py`,
+  `test_not_running_reply.py`, `test_lookup_replacement.py` and their mutants only.
+- **Gate fixes found by the coordinator's wave-117 gate** (`9fc877b21`): `test_not_running_reply.py`
+  used nested quotes in an f-string (Python 3.9 on the hosts) and read `sent` in the same `printf`
+  as the call that sets it (gcc evaluates arguments right to left); `test_k114_read_sites.py`
+  (`view`, `lane_view`, `publication`) spliced `rpc_hintless_refused` without `raft_group_voters`,
+  `rpc_forget_leader`, `g_client`. All four commands pass on node9900 (Python 3.9, gcc).
+- **My other touched tests on node9900** (`/tmp/efs-y3-fix`: `cp -a` of the tree above, diag patch
+  reversed, 5 changed files added): `python3 -m py_compile` on all 77 touched test files, no failure;
+  76 of the 77 listed tests (the live `member_stop_loop.py` and `k33_daemons.py` helper excluded
+  from the list) exit 0 except `test_k146_flock_release_retry.py` and `test_k21_flock_admission.py`,
+  which exit 3 with `NOTRUN: needs tests/faults/flock-client`. They are wave tests, not changed by K156;
+  the fix tree did not build `tests/faults/flock-client`, so they did not run (not a failure, not
+  a pass; the coordinator's gate runs them). `make test`, TSan and ASan of the merged head are the
+  coordinator's wave gate.
+- **Raw logs** (outside Git): `node9900:~/efs-artifacts/y3-k156-20261123/` (`stops.log`, `rc.txt`,
+  `uptime-*.txt`, `build.log`, `patch.log`, `fix/`, `SHA256SUMS`; `stops.log` sha256
+  `006de56132682a7da302273d33fb4a2d608a481edc0ce205a6894ed332b1ba09`, `SHA256SUMS` sha256
+  `76c6a4baaa782034677550cfe67c0f8e178935ad27f70513aeb62255d9cb1d52`). The host trees were deleted
+  after the run.
+- **Reproduce.** Extract the tree, apply the patch, build as above, run the command; delete the work
+  directory with `~/bin/edelete --force --delete`.
 
 ## Limits
 

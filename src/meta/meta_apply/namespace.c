@@ -793,7 +793,8 @@ static int dir_is_under(struct efs_kv *kv, efs_ino_t ancestor, efs_ino_t start)
     for (hops = 0; hops < 64; hops++) {
         if (cur == ancestor)
             return EFS_ERR_INVAL;
-        rc = efs_meta_apply_get_inode(kv, cur, &r);
+        /* K161: a directory on the walk that is an unresolved intent (a cross-group mkdir) is BUSY, not absent */
+        rc = efs_meta_apply_get_parent_row(kv, cur, &r);
         if (rc != EFS_OK)
             return rc;
         if (!S_ISDIR(r.mode))

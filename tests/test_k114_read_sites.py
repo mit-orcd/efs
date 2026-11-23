@@ -87,6 +87,10 @@ uint32_t efs_kv_lane_shard(efs_ino_t i,uint8_t l){(void)i;(void)l;return 0;}
 int efs_chunk_size_valid(uint32_t c){(void)c;return 1;}
 static int rpc_status_to_efs(int s){return s;}
 static int rpc_writer_retry_pause(unsigned a){(void)a;return EFS_OK;}
+struct efs_client g_client;
+static int forgets;
+static uint32_t raft_group_voters(uint8_t g,int n){(void)g;(void)n;return 3;}   /* two voters */
+static void rpc_forget_leader(uint8_t g,efs_node_id_t n,efs_node_id_t h){(void)g;(void)n;(void)h;forgets++;}
 int efs_client_rpc_past_deadline(void){return ++past>2;}   /* two attempts, then the deadline ends the loop */
 int efs_client_session_check(void){return EFS_OK;}
 uint32_t efs_client_degraded_flags(efs_ino_t i,uint32_t c,uint64_t g){(void)i;(void)c;(void)g;return 0;}
@@ -111,6 +115,7 @@ int main(void){
  """+call+r"""
  if(QO==2){assert(rc==EFS_ERR_NET);expect("srd");assert(calls==0);}
  else{assert(rc==EFS_ERR_BUSY);expect("shrdshrd");assert(calls==2&&npick==2&&picked[0]==1&&picked[1]==2);}
+ assert(forgets==0);   /* a silent member is a failed receive, not a hintless refusal: no noted leader is forgotten */
  puts("client read sites: scenario PASS");return 0;}
 """
  for qo in ((0,1,2) if case=='publication' else (0,)):
