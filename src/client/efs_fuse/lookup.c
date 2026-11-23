@@ -44,48 +44,56 @@ static void lookup_reply_barrier(const struct efs_inode *row)
  * An OPEN that answers ESTALE (its inode was replaced by a rename; K131) makes the kernel walk the path
  * again: LOOKUP, then OPEN. If the name is replaced once more in between, the second OPEN is ESTALE
  * too and the application sees it. The walk runs in the same task, so the ESTALE'd OPEN arms that pid
- * (lookup_pin_arm); its next few LOOKUPs of a regular file then take the OPEN lease inside the LOOKUP
- * (an internal O_RDONLY open of the nodeid, checked as the caller) and re-look-up while the file is
+ * (lookup_pin_open_done); its next LOOKUP of a regular file then takes the OPEN lease inside the LOOKUP
+ * (an internal O_RDONLY open of the nodeid, checked as the caller) and re-looks-up while the file is
  * gone, bounded by K159_TRIES. The kernel's own OPEN then finds the inode held and drops the lookup's
- * reference (lookup_pin_consume).
+ * reference.
  *
- * Cost: nothing on any LOOKUP or OPEN that did not follow an ESTALE (one relaxed load of a counter that
- * is zero). State: at most K159_ARM armed pids with K159_CREDIT lookups each, and K159_PINS held open
- * references; a held reference is an ordinary open lease of this client's session. It is released by the
- * consuming OPEN, by FORGET of the inode, when the table is full (the oldest), and at unmount; a client
- * that dies or is fenced leaves it to the session cleanup that reclaims every lease of that session. No
- * timer, no sleep. */
+ * Cost: nothing on any LOOKUP or OPEN that did not follow an ESTALE (one relaxed load of each of two
+ * counters that are zero). The arming ends with the pid's next terminal OPEN answer (granted, refused,
+ * or ESTALE again, which re-arms), or with its one credit; a held reference ends with the pid's next
+ * OPEN, with the pid's next LOOKUP (the OPEN did not follow: it was a stat or an unlink), FORGET of the
+ * inode (on the FUSE forget thread: it issues the release), when the table is full (the oldest), and at
+ * unmount. A held reference is an ordinary open lease of this client's session: a client that dies or
+ * is fenced leaves it to the session cleanup that reclaims every lease of that session. No timer, no
+ * sleep. At most K159_ARM armed pids and K159_PINS held references. */
 #define K159_ARM 16
-#define K159_CREDIT 4
 #define K159_PINS 16
 #define K159_TRIES 6
 static pthread_mutex_t k159_mu = PTHREAD_MUTEX_INITIALIZER;
-static struct { pid_t pid; int credit; } k159_arm[K159_ARM];
-static struct { fuse_ino_t ino; struct fuse_file_info fi; } k159_pin[K159_PINS];
-static unsigned k159_armed_n, k159_pins_n, k159_next;
+static struct { pid_t pid; int armed; } k159_arm[K159_ARM];
+static struct { fuse_ino_t ino; pid_t pid; uint64_t seq; struct fuse_file_info fi; } k159_pin[K159_PINS];
+static unsigned k159_armed_n, k159_pins_n, k159_arm_next;
+static uint64_t k159_seq;
 
-void lookup_pin_arm(pid_t pid)
+static void k159_arm_set(pid_t pid, int on)
 {
     pthread_mutex_lock(&k159_mu);
     unsigned a = 0, slot = K159_ARM;
     for (; a < K159_ARM; a++) {
-        if (k159_arm[a].credit > 0 && k159_arm[a].pid == pid) break;
-        if (k159_arm[a].credit <= 0 && slot == K159_ARM) slot = a;
+        if (k159_arm[a].armed && k159_arm[a].pid == pid) break;
+        if (!k159_arm[a].armed && slot == K159_ARM) slot = a;
     }
-    if (a == K159_ARM) a = slot != K159_ARM ? slot : k159_next++ % K159_ARM;
-    if (k159_arm[a].credit <= 0) __atomic_fetch_add(&k159_armed_n, 1, __ATOMIC_RELAXED);
-    k159_arm[a].pid = pid;
-    k159_arm[a].credit = K159_CREDIT;
+    if (on && a == K159_ARM) {
+        a = slot != K159_ARM ? slot : k159_arm_next++ % K159_ARM;
+        if (!k159_arm[a].armed) __atomic_fetch_add(&k159_armed_n, 1, __ATOMIC_RELAXED);
+        k159_arm[a].pid = pid; k159_arm[a].armed = 1;
+    } else if (!on && a < K159_ARM) {
+        k159_arm[a].armed = 0;
+        __atomic_fetch_sub(&k159_armed_n, 1, __ATOMIC_RELAXED);
+    }
     pthread_mutex_unlock(&k159_mu);
 }
 
+/* One credit: the re-walk's LOOKUP of the file. */
 static int k159_take_credit(pid_t pid)
 {
     int hit = 0;
     pthread_mutex_lock(&k159_mu);
     for (unsigned a = 0; a < K159_ARM; a++)
-        if (k159_arm[a].credit > 0 && k159_arm[a].pid == pid) {
-            if (!--k159_arm[a].credit) __atomic_fetch_sub(&k159_armed_n, 1, __ATOMIC_RELAXED);
+        if (k159_arm[a].armed && k159_arm[a].pid == pid) {
+            k159_arm[a].armed = 0;
+            __atomic_fetch_sub(&k159_armed_n, 1, __ATOMIC_RELAXED);
             hit = 1;
             break;
         }
@@ -93,31 +101,33 @@ static int k159_take_credit(pid_t pid)
     return hit;
 }
 
-static void k159_pin_put(fuse_ino_t ino, const struct fuse_file_info *fi)
+static void k159_pin_put(fuse_ino_t ino, pid_t pid, const struct fuse_file_info *fi)
 {
     struct fuse_file_info old; fuse_ino_t old_ino = 0;
     pthread_mutex_lock(&k159_mu);
-    unsigned i = 0;
-    for (; i < K159_PINS; i++)
+    unsigned i = 0, oldest = 0;
+    for (; i < K159_PINS; i++) {
         if (!k159_pin[i].ino) break;
+        if (k159_pin[i].seq < k159_pin[oldest].seq) oldest = i;
+    }
     if (i == K159_PINS) {
-        i = k159_next++ % K159_PINS;
+        i = oldest;
         old_ino = k159_pin[i].ino; old = k159_pin[i].fi;
         __atomic_fetch_sub(&k159_pins_n, 1, __ATOMIC_RELAXED);
     }
-    k159_pin[i].ino = ino; k159_pin[i].fi = *fi;
+    k159_pin[i].ino = ino; k159_pin[i].pid = pid; k159_pin[i].seq = ++k159_seq; k159_pin[i].fi = *fi;
     __atomic_fetch_add(&k159_pins_n, 1, __ATOMIC_RELAXED);
     pthread_mutex_unlock(&k159_mu);
     if (old_ino) (void)efs_fuse_release_ino(old_ino, &old);
 }
 
-/* Drop the lookup's reference of `ino` (all of them when ino is 0). */
-static void k159_pin_drop(fuse_ino_t ino)
+/* Drop the lookup's references of `ino` (any when 0) held for `pid` (any when 0). */
+static void k159_pin_drop(fuse_ino_t ino, pid_t pid)
 {
     struct fuse_file_info fi[K159_PINS]; fuse_ino_t gone[K159_PINS]; unsigned n = 0;
     pthread_mutex_lock(&k159_mu);
     for (unsigned i = 0; i < K159_PINS; i++)
-        if (k159_pin[i].ino && (!ino || k159_pin[i].ino == ino)) {
+        if (k159_pin[i].ino && (!ino || k159_pin[i].ino == ino) && (!pid || k159_pin[i].pid == pid)) {
             gone[n] = k159_pin[i].ino; fi[n++] = k159_pin[i].fi;
             k159_pin[i].ino = 0;
             __atomic_fetch_sub(&k159_pins_n, 1, __ATOMIC_RELAXED);
@@ -126,15 +136,27 @@ static void k159_pin_drop(fuse_ino_t ino)
     for (unsigned i = 0; i < n; i++) (void)efs_fuse_release_ino(gone[i], &fi[i]);
 }
 
-void lookup_pin_consume(fuse_ino_t ino)
+/* The pid's OPEN answered `rc`: its lookup references served their purpose or never will; ESTALE arms
+ * the re-walk, any other answer ends the arming. */
+void lookup_pin_open_done(fuse_req_t req, int rc)
 {
-    if (__atomic_load_n(&k159_pins_n, __ATOMIC_RELAXED)) k159_pin_drop(ino);
+    if (!__atomic_load_n(&k159_armed_n, __ATOMIC_RELAXED) && !__atomic_load_n(&k159_pins_n, __ATOMIC_RELAXED) &&
+        rc != -ESTALE)
+        return;
+    pid_t pid = fuse_req_ctx(req)->pid;
+    if (__atomic_load_n(&k159_pins_n, __ATOMIC_RELAXED)) k159_pin_drop(0, pid);
+    k159_arm_set(pid, rc == -ESTALE);
+}
+/* The pid starts a LOOKUP: a reference it still holds was not followed by an OPEN. */
+void lookup_pin_lookup_start(pid_t pid)
+{
+    if (__atomic_load_n(&k159_pins_n, __ATOMIC_RELAXED)) k159_pin_drop(0, pid);
 }
 void lookup_pin_forget(fuse_ino_t ino)
 {
-    if (__atomic_load_n(&k159_pins_n, __ATOMIC_RELAXED)) k159_pin_drop(ino);
+    if (__atomic_load_n(&k159_pins_n, __ATOMIC_RELAXED)) k159_pin_drop(ino, 0);
 }
-void lookup_pin_drop_all(void) { k159_pin_drop(0); }
+void lookup_pin_drop_all(void) { k159_pin_drop(0, 0); }
 
 void fill_entry_row(fuse_ino_t ino, struct fuse_entry_param *e,
                            const struct efs_inode *row)
@@ -200,6 +222,8 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
         return -ENOENT;
     if (strlen(name) > 255)
         return -ENAMETOOLONG;
+    if (__atomic_load_n(&k159_pins_n, __ATOMIC_RELAXED) && t_req)
+        lookup_pin_lookup_start(fuse_req_ctx(t_req)->pid);
 
     if (virt_kind(parent)==4) {
         if (!commands_enabled()) return -ENOENT;
@@ -281,12 +305,13 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
     efs_client_adopt_lookup(&row, &row);
     if (__atomic_load_n(&k159_armed_n, __ATOMIC_RELAXED) && S_ISREG(row.mode) && t_req &&
         k159_take_credit(fuse_req_ctx(t_req)->pid)) {
+        pid_t pid = fuse_req_ctx(t_req)->pid;
         for (int t = 0; t < K159_TRIES; t++) {
             struct fuse_file_info pfi;
             memset(&pfi, 0, sizeof(pfi));
             pfi.flags = O_RDONLY;
             int orc = efs_fuse_open_ino((fuse_ino_t)row.ino, &pfi);
-            if (orc == 0) { k159_pin_put((fuse_ino_t)row.ino, &pfi); break; }
+            if (orc == 0) { k159_pin_put((fuse_ino_t)row.ino, pid, &pfi); break; }
             if (orc != -ESTALE && orc != -EBUSY && orc != -EAGAIN) break;
             memset(&prow, 0, sizeof(prow));
             lookup_rc = efs_client_rpc_lookup_parent(g_client.export_id, (efs_ino_t)parent, name, &row, &prow);

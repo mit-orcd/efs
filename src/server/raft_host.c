@@ -15322,25 +15322,29 @@ static int host_pack_session_cleanup(struct efs_raft_host *h,const uint8_t *cmd,
  * RESOLVE applies, and the client's retry sleeps 50 ms (rpc_writer_retry_pause), by
  * which time a rename loop has replaced the name many times. The event that ends
  * the BUSY is the group applying the RESOLVE: wait for the next apply of this
- * group (the pump wakes the sleeper) until the intent is gone, then propose the
- * identical command once more. Passes are bounded by count; the wait is the
- * existing apply wait (one 400 ms grant), BUSY when it expires. */
-#define HOST_LEASE_INTENT_TRIES 8
+ * group (the pump wakes the sleeper) until the guard no longer answers BUSY, then
+ * propose the identical command once more. OK only when the intent was what answered:
+ * a guard that is not BUSY at the first look means the BUSY came from elsewhere
+ * (the lease or window key, an expired verdict wait) and is left to the client.
+ * No new number: the loop ends after one read grant (HOST_READ_TRIES x HOST_TICK_US,
+ * 400 ms), each wait is the existing apply wait (one grant, BUSY when it expires),
+ * so a lease edge waits at most its first verdict wait, about two grants here and
+ * its second verdict wait. */
 static int host_lease_intent_wait(struct efs_raft_host *h,uint8_t group,
                                   const uint8_t *cmd,uint32_t clen,int *hint)
 {
     struct efs_opid_req q;efs_ino_t ino;uint64_t gen,token;unsigned flags;
-    uint8_t key[EFS_KV_KEY_MAX];uint32_t klen=0;
     if(host_unpack_lease_edge(cmd,clen,&q,&ino,&gen,&flags,&token)!=EFS_OK ||
-       !(flags&EFS_LEASE_EDGE_OPEN) ||
-       efs_kv_key_inode(efs_kv_inode_shard(ino),ino,key,&klen)!=EFS_OK)return EFS_ERR_BUSY;
-    for(unsigned i=0;i<HOST_LEASE_INTENT_TRIES;i++){
-        if(efs_txn_key_exclusive(h->kv,key,klen)!=EFS_ERR_BUSY)return EFS_OK;
+       !(flags&EFS_LEASE_EDGE_OPEN))return EFS_ERR_BUSY;
+    uint64_t end=now_us_()+(uint64_t)HOST_READ_TRIES*HOST_TICK_US;
+    int waited=0;
+    for(;;){
+        if(efs_lease_open_blocked(h->kv,ino)!=EFS_ERR_BUSY)return waited?EFS_OK:EFS_ERR_BUSY;
+        if(now_us_()>=end)return EFS_ERR_BUSY;
         struct host_view v;host_view_get(&h->gv,group,&v);
-        if(!v.has)return EFS_ERR_BUSY;
-        if(host_wait_applied(h,group,v.applied+1,hint)!=EFS_OK)return EFS_ERR_BUSY;
+        if(!v.has || host_wait_applied(h,group,v.applied+1,hint)!=EFS_OK)return EFS_ERR_BUSY;
+        waited=1;
     }
-    return EFS_ERR_BUSY;
 }
 
 /* An independent result probe crosses fresh ReadIndex; a historical local
@@ -18495,17 +18499,18 @@ static void host_lookup_once(efs_ino_t parent, const char *name,
  * to a client whose retry sleeps 50 ms (rpc_writer_retry_pause) and, in a tight
  * rename loop, meets the next replacement. No timer is added: the wait is the
  * existing apply wait (host_wait_applied, one 400 ms grant) and answers BUSY
- * when it expires; passes are bounded by count. */
-#define HOST_LOOKUP_REPLACED_TRIES 8
+ * when it expires. No new number: passes end after one read grant
+ * (HOST_READ_TRIES x HOST_TICK_US) in total, so a LOOKUP waits at most the
+ * grant plus the wait in progress when it ends. */
 void server_raft_host_lookup(efs_ino_t parent, const char *name,
                              struct efs_msg_inode_lookup_reply *reply)
 {
-    for (unsigned i = 0;; i++) {
+    uint64_t end = now_us_() + (uint64_t)HOST_READ_TRIES * HOST_TICK_US;
+    for (;;) {
         struct host_view v;
         t_lookup_replaced = 0;
         host_lookup_once(parent, name, reply);
-        if (!t_lookup_replaced || reply->rpc.status != EFS_INODE_RPC_BUSY ||
-            i + 1 == HOST_LOOKUP_REPLACED_TRIES)
+        if (!t_lookup_replaced || reply->rpc.status != EFS_INODE_RPC_BUSY || now_us_() >= end)
             return;
         host_view_get(&g_host->gv, t_lookup_group, &v);
         if (v.has && v.applied <= t_lookup_applied &&
