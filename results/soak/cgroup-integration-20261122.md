@@ -712,3 +712,73 @@ external cluster-stop scripts, RDMA Memcheck headers/prerequisites and actual
 RDMA hardware lane; four original timing overruns remain separate. Shared
 merges/deployment stay held, the repair-tree conflicts still need validation,
 and the original timeout/fsync investigations remain OPEN.
+
+
+## Latest devel reconciliation and VM build — 2026-11-22
+
+**PASS, affected gates only; not a new full-suite or soak acceptance.** Source
+`08f70f62955a95ab5f14741da3462d860d71c45a` merges reviewed integration
+`ab8652d52` into wave116 devel `d5dc27c0f`. No Stage3 or full-client diagnostic
+changes are included. Cgroup budget and SETTLE helper bodies match the reviewed
+integration; APPEND_HOLDERS remains from wave116.
+
+On isolated Linux VM **efs3 (192.168.2.13)**, GCC15.0.1, normal optimized
+binaries built with `make -j1 efsd efs-fuse efs-mgmt tests/test_buf_memory_limit
+ tests/test_bufpool` in44.37s (600s bound). Each binary reports the full source
+identity above. The unit enforced2CPU,512MiB RAM,zero swap,1200s lifetime,
+6GiB scratch inspection. No cluster, FUSE fixture, transport or I/O workload ran.
+Memory hit the limit but retained samples report zero OOM/OOM-kill events.
+
+The first launcher failed before building because it parsed the TSV header as
+an integer. Its log is retained. Corrected attempt2 completed: build and three
+version checks PASS, ten affected tests PASS, stack-frame test FAIL in24.02s.
+The failure was an existing compiler-name mismatch: GCC15 emits
+`host_gc_expiry_pass` (20800bytes), whereas the table named its GCC11
+`.part.0` clone (21008measured,22528limit). The product function is identical
+to devel. The correction maps only terminal numeric `.part.N` clones to their
+base owner with exact-name precedence; all numeric limits stay unchanged.
+Boundary controls reject22529bytes, unknown owners and lookalike names.
+
+A separate fresh-source follow-up passed in22.946s under the original30s test
+budget and same resource bounds: all six translation units satisfy their
+limits and both oversized-stack mutants are rejected. The other ten tests
+were `test_put_ticket_settle_apply.py`, `test_put_ticket_batch.py`,
+`test_put_ticket_rpc.py`, `test_apply_unsupported.py`, `test_submit_unknown_tag.py`,
+`test_session_combined_group.py`, `test_append_reserve_budget.py`,
+`test_cgroup_store_inspection.py`, `test_buf_memory_limit`, `test_bufpool`.
+The first aggregate remains FAIL; the corrected follow-up supplies scoped
+passing evidence, not a rewritten aggregate.
+
+Reproduction controller: [latest-devel-build.py](../../scripts/evidence/cgroup-budget/latest-devel-build.py).
+Export its pinned commit with `git archive` over AGENTS.md,Makefile,src,include,
+tests,scripts,deps to `source.tar` under its named evidence root. The controller
+checks the recorded archive SHA and resource limits and refuses existing
+attempt2 output. Run it as an isolated systemd unit with `MemoryMax=512M`,
+`MemorySwapMax=0`, `CPUQuota=200%`, `RuntimeMaxSec=1200`, user admin.
+For the corrected gate, extract the same archive into a fresh `stack-followup`
+directory, replace only `tests/test_txn_stack_frames.py` with this committed
+version, then run `timeout -k 2s 30s python3 tests/test_txn_stack_frames.py` there,
+with `CC` set to attempt2's serial compiler wrapper. This serializes compiler
+children without changing compiler flags or the test deadline.
+
+Raw evidence stays at
+`efs3:/data1/efs/evidence/devel-soak-build-20261122/`, including both controllers,
+attempt2 logs/results/manifest/guard, original source archive and the corrected
+follow-up. Build trees are temporarily retained for the coordinator's soak
+handoff; no live stores were created. Normal binaries are staged separately
+in `verified-binaries/` with SHA256SUMS. After handoff, remove only these owned
+build trees and record pruning; preserve failure logs and manifests.
+
+Useful SHA256s:
+- attempt2/results.json: `eb256b05c0e3268cdf8775f296b928bfd53e5a4fd0ffcfdb607fb926f343a7cd`
+- attempt2/manifest.json: `9ea5d8cdd115726a1ff2d70c6aa0aa04da65dab471aba942822cde67cef09c58`
+- stack-followup.log: `cd99b62538d92ccff57e0b40571cf54ba96de2ac271cebda48de1bfb8832b3f7`
+- efsd: `73819a0a620ceb148f246aa220f76242a84a20aa55beffb3ab3ffd9b96e40b8a`
+- efs-fuse: `ded4b35f8e356a60bc7c3085ecc26f5f3bd3674a5268b47792f979f661a23824`
+- efs-mgmt: `14b22af11c446a4a68069158cd550cbcb10357250a044b7fc9d9d6577c8f6aa7`
+
+Local docs checks and canonical graph validation also PASS. Earlier814-ID
+same-source evidence and its3NOTRUN/four timing-overrun limits remain as
+recorded above; they are not a latest-develop full-suite result. Original soak
+timeouts, attributes EAGAIN and initial fsync EIO remain unresolved. The
+coordinator owns deployment and the new24h soak, neither claimed here.

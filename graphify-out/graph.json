@@ -10,12 +10,12 @@
       "graphify_version": "0.9.97",
       "input_tokens": 0,
       "omitted_unresolved_edges": {
-        "calls": 2865
+        "calls": 2866
       },
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "d5dc27c0f4fad99ec74e6ef285d68e9e0baeea2b"
+      "source_commit": "08f70f62955a95ab5f14741da3462d860d71c45a"
     }
   },
   "links": [
@@ -1045273,6 +1045273,18 @@
       "source": "tests_test_txn_stack_frames",
       "source_file": "tests/test_txn_stack_frames.py",
       "source_location": "L22",
+      "target": "efs:import-boundary:re",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "import",
+      "evidence_method": "graphify-ast",
+      "relation": "imports",
+      "source": "tests_test_txn_stack_frames",
+      "source_file": "tests/test_txn_stack_frames.py",
+      "source_location": "L22",
       "target": "efs:import-boundary:shlex",
       "weight": 1.0
     },
@@ -1045330,7 +1045342,7 @@
       "relation": "contains",
       "source": "tests_test_txn_stack_frames",
       "source_file": "tests/test_txn_stack_frames.py",
-      "source_location": "L122",
+      "source_location": "L135",
       "target": "tests_test_txn_stack_frames_mutants",
       "weight": 1.0
     },
@@ -1332414,7 +1332426,7 @@
       "id": "tests_test_txn_stack_frames_mutants",
       "label": "mutants()",
       "source_file": "tests/test_txn_stack_frames.py",
-      "source_location": "L122"
+      "source_location": "L135"
     },
     {
       "_callable": true,

@@ -3963,7 +3963,7 @@
     "tests/test_txn_recovery_priority.py": "0be9dc8d6bfa7f37f50e0a34c31d2ce6d4f4494af5f7e019f6480edd72eca948",
     "tests/test_txn_resolve_faults.c": "d854b82859e6f55284615bc100ba84073212cc3acb25bb0c25f06e5cc366436e",
     "tests/test_txn_retire.c": "ccbb41c147514a45eb432b68ec08ff16069fef76369a8fb457deb3a1bedeff6a",
-    "tests/test_txn_stack_frames.py": "86201e5886bf99f9715daaeef71a6e1ff6b48abe29967afdf0574010db7835cd",
+    "tests/test_txn_stack_frames.py": "54969936de7aae9d6790b4679cba14bf75d6d2b3029bd53c05e10f56e430d6d0",
     "tests/test_u1_flush_direct_mounted.py": "12f38e880652d0b7fbcd1ce669b71bcc36a01ed00546861b83fd09ea9a523ac7",
     "tests/test_u1_owned_write.py": "ec875c1fa81233cf64ef8d5885c2f5c2cece1952e05c7d4510d0377d7af8f5c2",
     "tests/test_u1_refusal_error.py": "b1ebab09912f36186cacb0f65de04736cfe689a822198d9a226f170906949279",
@@ -4029,10 +4029,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2865
+    "calls": 2866
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "d5dc27c0f4fad99ec74e6ef285d68e9e0baeea2b"
+  "source_commit": "08f70f62955a95ab5f14741da3462d860d71c45a"
 }
