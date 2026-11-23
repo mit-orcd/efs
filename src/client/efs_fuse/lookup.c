@@ -201,7 +201,7 @@ void lookup_pin_open_done(fuse_req_t req, int rc)
         int walked = 0;
         for (unsigned a = 0; a < K159_ARM; a++)
             if (k159_arm[a].armed && k159_arm[a].pid == pid) walked = k159_arm[a].walked;
-        if (rc == -ESTALE && !k159_arm_has_locked(pid)) k159_arm_pid(pid, now);
+        if (rc == -ESTALE && !k159_arm_has_locked(pid)) { if (efs_open_retry_running()) k159_arm_pid(pid, now); }
         else if (rc != -ESTALE || walked) n += k159_clear_locked(pid, 0, g + n);
     }
     pthread_mutex_unlock(&k159_mu);

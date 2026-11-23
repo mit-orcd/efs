@@ -32,6 +32,8 @@ struct fuse_file_info { int flags; uint64_t fh; };
 static pid_t req_pid;
 struct fuse_ctx { pid_t pid; };
 static struct fuse_ctx *fuse_req_ctx(fuse_req_t r) { static struct fuse_ctx c; (void)r; c.pid = req_pid; return &c; }
+static int worker_up = 1;
+__attribute__((unused)) static int efs_open_retry_running(void) { return worker_up; }
 static uint64_t clock_us;
 static uint64_t fuse_now_us(void) { return clock_us; }
 static int released, release_log[64];
@@ -47,6 +49,8 @@ int main(void)
     assert(!k159_armed_n && !k159_pins_n && !k159_is_armed(10));
     done(0, -ESTALE);                                              /* N5: a pid outside the namespace is never armed */
     assert(!k159_armed_n);
+    worker_up = 0; done(10, -ESTALE); assert(!k159_armed_n && !k159_is_armed(10));   /* no worker, no expiry: never armed */
+    worker_up = 1;
     done(10, -ESTALE);
     assert(k159_armed_n == 1 && k159_is_armed(10) && !k159_is_armed(11) && !k159_is_armed(0));
     assert(k159_is_armed(10));                                     /* a LOOKUP does not spend the arming: the kernel looks up twice */
@@ -118,4 +122,6 @@ assert run(src) == 0
 mut = 'void lookup_pin_expire(void)\n{'
 assert mut in src
 assert run(src.replace(mut, mut + ' return;', 1)) != 0, 'mutant: no periodic expiry must fail the idle-mount bound'
+assert run(src.replace('if (efs_open_retry_running()) k159_arm_pid', 'if (1) k159_arm_pid', 1)) != 0, 'mutant: arming without the worker'
+assert 'if (efs_open_retry_running()) k159_arm_pid' in src
 print('K159 lookup pin: one reference per armed pid, ended by the pid\'s OPEN answer, a second ESTALE, age (worker only), eviction, unmount PASS')
