@@ -1839,6 +1839,11 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
                     rd32be(uuid + EFS_OPID_UUID_LEN), pending, &ino);
         }
     }
+#if EFS_FAULTS
+    if (rc != EFS_OK && (cmd[1] & HOST_CREATE_F_PARENT) && getenv("EFS_FAULT_CREATE_HOLD_PROPOSE_FILE")) /* sync: test-only fault or debug hook */
+        fprintf(stderr, "k164: captured create apply refused rc=%d parent=%llu name=%s lane=%u\n", rc,
+                (unsigned long long)parent, name, (unsigned)efs_kv_dir_lane(name));
+#endif
     if (rc != EFS_OK) {
         efs_telemetry_log(0, "raft-host: apply create rc=%d index=%llu parent=%llu "
                 "name=%s\n",
@@ -19148,6 +19153,10 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
     int hashed = 0;
     uint64_t hold = (flags & EFS_CREATE_F_HOLD) ? owner : 0;
     int pending = !!(flags & EFS_CREATE_F_PENDING);
+#if EFS_FAULTS
+    int k164_used = -1, k164_layout = -1;
+    const char *k164_path = "none"; /* K164 trace: which create path ran (logged at the end when the hold hook is armed) */
+#endif
 
     if(settled)*settled=0;
     memset(out, 0, sizeof(*out));
@@ -19295,10 +19304,18 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
         ((prow.used_shards & (1ull << efs_kv_dir_lane(name))) == 0 ||
          prow.layout == EFS_META_LAYOUT_SPLITTING) && pg != dg) {
         hashed = 1;
+#if EFS_FAULTS
+        k164_path = "hashed-txn";
+        k164_layout = (int)prow.layout; k164_used = (int)((prow.used_shards >> efs_kv_dir_lane(name)) & 1);
+#endif
         rc = host_hashed_create_txn(h, parent, name, mode, &at, &prow, dsh, q,
                                     hold, pending, NULL, fence, target, target_len, &hint);
     } else if (rc == EFS_OK) {
         efs_ino_t next = 0;
+#if EFS_FAULTS
+        k164_path = pg != dg ? "captured" : "one-group";
+        k164_layout = (int)prow.layout; k164_used = (int)((prow.used_shards >> efs_kv_dir_lane(name)) & 1);
+#endif
 
         rc = efs_meta_apply_peek_alloc(h->kv, dsh, &next);
         if (rc == EFS_OK)
@@ -19376,6 +19393,11 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
         efs_telemetry_log(0, "raft-host: create parent=%llu name=%s rc=%d hint=%d "
                 "dsh=%u hashed=%d\n",
                 (unsigned long long)parent, name, rc, hint, dsh, hashed);
+#if EFS_FAULTS
+    if (getenv("EFS_FAULT_CREATE_HOLD_PROPOSE_FILE")) /* sync: test-only fault or debug hook */
+        fprintf(stderr, "k164: create parent=%llu name=%s path=%s layout=%d lane_used=%d rc=%d\n",
+                (unsigned long long)parent, name, k164_path, k164_layout, k164_used, rc);
+#endif
     set_inode_rc(out, rc, hint);
     if (rc == EFS_OK) {
         stat_to_inode(&st, &out->inode);
@@ -19835,7 +19857,7 @@ static void host_txn_fault_barrier(struct efs_raft_host *h,
 #if EFS_FAULTS
 /* K161 test hook (EFS_FAULTS builds only): while EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE names an existing FIFO, a cross-group MKDIR
  * (server_raft_host_mkdir sets g_fault_mkdir_defer around its commit) returns OK once its DECIDE COMMIT is durable and does not
- * propose its RESOLVEs: a detached thread holds on the FIFO (host_fault_hold_file) and then hands the transaction to the finisher,
+ * propose its RESOLVEs: a detached thread waits (at most 5 s, and not past the host stopping) for the FIFO to go away and then hands the transaction to the finisher,
  * which resolves it from the decision. Until the FIFO is released the new directory's row is a decided but unresolved intent, the state
  * every handler read of a just-made directory must see through (K161). Keep each hold under HOST_REC_AGE_NS, or recovery resolves it. */
 static __thread int g_fault_mkdir_defer;
@@ -19849,8 +19871,17 @@ struct host_fault_defer {
 static void *host_fault_defer_run(void *arg)
 {
     struct host_fault_defer *d = arg;
-    host_fault_hold_file("EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE");
-    host_fin_add(d->h, &d->t, &d->parts, d->coord, 0);
+    const char *gate = getenv("EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE");
+    /* bounded: at most 5 s (recovery resolves an older decision) and it ends when the host stops, so a held
+     * transaction is never handed to a finisher of a host that is shutting down */
+    uint64_t end = now_us_() + 5000000;
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr, "host-fault: EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE held\n");
+    while (gate && __atomic_load_n(&d->h->running, __ATOMIC_ACQUIRE) && access(gate, F_OK) == 0 && now_us_() < end)
+        usleep(1000);
+    fprintf(stderr, "host-fault: EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE released\n");
+    if (__atomic_load_n(&d->h->running, __ATOMIC_ACQUIRE))
+        host_fin_add(d->h, &d->t, &d->parts, d->coord, 0);
     free(d);
     return NULL;
 }

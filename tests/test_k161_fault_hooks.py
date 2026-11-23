@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K161: the MKDIR resolve-hold fault hook stays a fault-build-only, mkdir-only, bounded hook (source check; the live run is
+"""K161: the MKDIR resolve-hold fault hook stays a fault-build-only, mkdir-only hook with a coded 5 s bound (source check; the live run is
 scripts/evidence/k161/mkdir_hold_resolve.py on Linux).
 
 The hook (EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE) lets a cross-group MKDIR reply after its DECIDE COMMIT and defers the RESOLVEs. A product build
@@ -41,6 +41,12 @@ def check(s):
         bad.append('the flag is not cleared right after the mkdir commit')
     if sets and clears and 'host_txn_commit(h, &t, &parts, coord, &hint)' not in s[sets[0]:clears[0]]:
         bad.append('the flag does not bracket host_txn_commit')
+    m = re.search(r'static void \*host_fault_defer_run\(void \*arg\)(.*?)\n}\n', s, re.S)
+    body = m.group(1) if m else ''
+    if '5000000' not in body or 'now_us_() < end' not in body:
+        bad.append('the hold has no coded bound')
+    if body.count('->running') < 2 or body.find('host_fin_add') < body.rfind('->running'):
+        bad.append('host_fin_add is not guarded by the host still running')
     ret = re.search(r'if \(host_fault_resolve_defer\(h, t, parts, coord\)\)\s*return EFS_OK;', s)
     if not ret:
         bad.append('host_txn_commit_ex lost the deferred-resolve return')
@@ -56,11 +62,13 @@ def check(s):
 bad = check(SRC)
 assert not bad, bad
 mutants = {
-    'flag armed in an unlink path': (SRC.replace('g_fault_mkdir_defer = 0;', 'g_fault_mkdir_defer = 1;', 1), 'exactly once'),
+    'flag set where the clear was': (SRC.replace('g_fault_mkdir_defer = 0;', 'g_fault_mkdir_defer = 1;', 1), 'exactly once'),
     'flag never cleared': (SRC.replace('            g_fault_mkdir_defer = 0;\n', '', 1), 'cleared'),
     'return before the decision': (SRC.replace('    if (host_fault_resolve_defer(h, t, parts, coord))\n        return EFS_OK;\n', '', 1)
                                    .replace('    n = 0;\n#if EFS_FAULTS\n    if (rc == EFS_OK && dcmd)',
                                             '    n = 0;\n    if (host_fault_resolve_defer(h, t, parts, coord))\n        return EFS_OK;\n#if EFS_FAULTS\n    if (rc == EFS_OK && dcmd)', 1), 'precedes the DECIDE'),
+    'bound removed': (SRC.replace('access(gate, F_OK) == 0 && now_us_() < end)\n        usleep(1000);\n    fprintf(stderr, "host-fault: EFS_FAULT_MKDIR', 'access(gate, F_OK) == 0)\n        usleep(1000);\n    fprintf(stderr, "host-fault: EFS_FAULT_MKDIR', 1), 'coded bound'),
+    'finisher not guarded': (SRC.replace('    if (__atomic_load_n(&d->h->running, __ATOMIC_ACQUIRE))\n        host_fin_add(d->h, &d->t', '    host_fin_add(d->h, &d->t', 1), 'guarded'),
     'hook outside the fault guard': (SRC.replace('#if EFS_FAULTS\n/* K161 test hook (EFS_FAULTS builds only)', '#if 1\n/* K161 test hook (EFS_FAULTS builds only)', 1), 'outside an EFS_FAULTS'),
 }
 for why, (text, want) in mutants.items():

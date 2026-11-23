@@ -10,7 +10,7 @@ Fault build (`make tests/faults/symlink-replay-client tests/faults/efsd`), FUSE,
 K164_ORDER=after runs the K136 order instead (rmdir completes first, then the create is released): the control.
 Prints `K164H {json}` (create result, rmdir rc, stat(parent), fstat nlink, `unreachable_child` log lines) and a verdict line.
 DEFECT (exit 1): the create returned a descriptor, rmdir returned 0 and stat(parent) is ENOENT, or a log line says the create committed
-an unreachable child. Exit 0: no defect. Exit 2: setup failure (a park never held)."""
+an unreachable child. Exit 0: no defect. Exit 2: setup failure (a park never held, or the create did not take the captured one-group path: the fault build logs `k164: create ... path=` and `k164: captured create apply refused rc=`, which the run prints under `trace`)."""
 import errno, json, os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
@@ -117,11 +117,15 @@ def main():
             except OSError as e: out['fstat_nlink'] = errno.errorcode.get(e.errno, e.errno)
             os.close(out.pop('fd'))
         out['unreachable_child'] = sum(l.count('create committed but lookup missed parent') for l in [logs()])
+        trace = [l.strip() for l in logs().splitlines() if 'k164:' in l or 'apply create rc=' in l or 'raft-host: create parent=' in l]
+        out['trace'] = trace[-12:]  # which path the create took and which check refused its apply (fault-build log lines)
+        out['path_captured'] = any('path=captured' in l and 'lane_used=1' in l for l in trace)
         out['load'] = os.getloadavg()[0]
         defect = (out.get('create') == 'fd' and out.get('rmdir') == 0 and out.get('stat_parent') == 'ENOENT') or out['unreachable_child']
         print('K164H ' + json.dumps(out), flush=True)
         print('K164H ' + ('DEFECT' if defect else 'no defect in this run'), flush=True)
-        rc = 1 if defect else 0
+        rc = 1 if defect else (0 if out['path_captured'] else 2)
+        if not out['path_captured']: print('K164H SETUP: the create did not take the captured one-group path (no `path=captured lane_used=1` line); not a test of K164')
         m.close(); rm.close()
     except AssertionError as e:
         print('K164H SETUP: %s; out=%s' % (e, out))

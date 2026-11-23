@@ -8,7 +8,7 @@ For every operation in K161_OPS (default: create,mkdir,rename,link,symlink,readd
 (default 6): mkdir d until a mkdir is deferred (the log shows `host-fault: ...MKDIR_HOLD_RESOLVE_FILE held`), run the operation on d in a thread,
 give it K161_WAIT seconds (default 1.5), then release the FIFO and join. The operation must succeed, either at once (served from the decided intent)
 or after the release (the apply answered BUSY and the client retried): ENOENT or any other errno is a failure. Holds stay under 5 s (recovery resolves an old decision).
-Prints `K161H {json}` (per operation: rounds, deferred, served_while_held, failures) and exits 1 on a failure, 2 if no mkdir was ever deferred."""
+Prints `K161H {json}` (per operation: rounds, deferred, served_while_held, failures) and exits 1 on a failure, 2 (and a `K161H NOTRUN <op>` line) if any operation had no deferred mkdir."""
 import errno, json, os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
@@ -92,7 +92,9 @@ def main():
                     bad.append(dict(op=op, i=i, out=out or 'stuck', alive=t.is_alive()))
         out = dict(ops=OPS, results=res, failures=len(bad), first=bad[:5], load=os.getloadavg()[0])
         print('K161H ' + json.dumps(out), flush=True)
-        rc = 1 if bad else (2 if not any(v['deferred'] for v in res.values()) else 0)
+        notrun = [op for op, v in res.items() if not v['deferred']]
+        for op in notrun: print('K161H NOTRUN %s: no mkdir was deferred in %d attempts' % (op, ROUNDS * 8), flush=True)
+        rc = 1 if bad else (2 if notrun else 0)
         m.close()
     finally:
         release(gate)
