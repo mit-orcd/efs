@@ -108,6 +108,11 @@ class Cluster:
                     how = f'signal {signal.Signals(-rc).name}' if rc < 0 else f'status {rc}'
                     self.dead = f'{name} died unexpectedly: exit {how}; log {logp}'
                     print(f'[harness] {self.dead}', file=sys.stderr, flush=True)
+                    # The fixture may be deleted by whoever ran the test (a parallel runner's
+                    # TMPDIR): the reason an efsd exited must survive in the test's own output.
+                    try: tail = Path(logp).read_text(errors='replace')[-1500:]
+                    except OSError as e: tail = f'(log unreadable: {e})'
+                    print(f'[harness] end of {logp}:\n{tail}', file=sys.stderr, flush=True)
                     _thread.interrupt_main()
                     # The main thread may sit in a call that ignores the interrupt
                     # (a hung FUSE read): tear down here and exit instead of waiting.

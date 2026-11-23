@@ -95,8 +95,9 @@ pre-soak-merge base `489f892b5` was not run: the base already fails.
 `host_txn_coord` returns NOT_PRIMARY as well as BUSY; every other failure keeps
 the I9 IO refusal and now prints `txn-coord-read-index`. Test
 `tests/test_txn_coord_read_index.py` (unit, in `make test`): NOT_PRIMARY and BUSY
-pass through, an unhosted coordinator stays NOT_PRIMARY, IO and NO_QUORUM stay IO;
-it fails on the old mapping (the mutant) and passes on the fix. The live failure
+pass through, an unhosted coordinator stays NOT_PRIMARY, IO stays IO (the other
+statuses: section 7); it fails on the old mapping (the mutant) and
+passes on the fix. The live failure
 was not reproduced with the fix: at about 1 in 2,600 a fixed tree cannot be shown
 to differ.
 
@@ -111,11 +112,198 @@ Raw logs and the two retained failing fixtures from the coordinator
 with its own `TMPDIR`, until a copy fails; read `mnt.log` for `create-eio` and the
 members' logs for `inode-rpc-error` and `txn-coord-read-index`.
 
+## 7. Follow-up from the K156 review (branch `claude/y3-k156-followup`, rebased on devel `620c46c37`)
+
+- **The route.** By reading: the local leader path of a ReadIndex ends OK, BUSY or
+  NOT_PRIMARY; `host_rpc_submit` adds INVAL, NOMEM and IO; `host_remote_cmd` turns an
+  IO at the deadline into BUSY; the remote reply is OK, BUSY or NOT_PRIMARY, UNFORMED
+  and, from a member that is stopping, INVAL: `server_raft_host_submit` answered
+  `running=0` with INVAL at once. Nothing there produces NET, NO_QUORUM or PROTO (an
+  earlier version of this page said `host_remote_cmd` returns them; it does not, and
+  the NET/NO_QUORUM mapping and its copy in `ask_coord` were dead code and are
+  removed). A ReadIndex that reached a stopping leader therefore ended as
+  `EFS_ERR_INVAL`, which the client never retries: EIO.
+- **Fixed at the source, not at each receiver.** Two rounds of mapping the stopping
+  peer's INVAL where it arrived (`host_read_refusal`) each left a read open: the
+  parent-only recheck, the hashed-group read and the lanes read passed the raw INVAL
+  on. Now a member that is not running answers NOT_PRIMARY with no hint, in
+  `server_raft_host_submit` and at the entry of every inode handler (the LOOKUP,
+  CREATE, GETATTR, UNLINK, RENAME, SETATTR, APPEND, HOLD, FLOCK, READDIR and the
+  chunk, publication and xattr handlers, 27 entries); INVAL is a malformed request
+  only and stays fatal. `host_read_refusal` is removed, so a real protocol INVAL is
+  no longer retried for the whole NOT_PRIMARY budget and hidden as EBUSY. Audited
+  and left alone: the Raft frame intake (`server_raft_host_receive`, no client), the
+  SALT operation and the status/query management handlers (INVAL or BUSY to an
+  operator tool, never to the FUSE path); an UNFORMED member answers UNFORMED as
+  before. No caller treats a peer's INVAL specially on a read path.
+- **No hint back to the refuser.** `host_read_index_admitted` set the hint to the
+  leader it asked before the remote read; when that peer refused (NOT_PRIMARY) the
+  hint named the refuser and the client followed `primary_id` straight back. It is
+  now cleared on a refusal; the coalescer keeps no hint on a refusal, so the caller
+  backs off (`primary_id=0`) instead. A BUSY (unreached) peer is still the hint.
+  The coordinator's leader (never this member) reaches the LOOKUP through the
+  per-call `struct host_txn_read_context`, as before.
+- **Diagnostics.** `txn-coord-not-primary` says a coordinator read was refused as
+  retryable and carries the raw rc; each kind of member line has its own window (<= 20
+  per second). The unhosted-coordinator NOT_PRIMARY prints nothing. The client
+  `create-eio` line has one window per stage (<= 20 per second each), and the 21st
+  line of a window says once that further lines are suppressed, so a burst is
+  never silent; `stage=reopen` and `stage=file-open` print `errno=`. `from=` is
+  explained in the route.
+- **Cohort bound.** `HOST_COHORT_ORDINARY_VALUE_MAX` is `EFS_TXN_BASE_VALUE_MAX`
+  (784 with today's fence history), so growth of it fails the build.
+- **Frame test.** `tests/test_txn_stack_frames.py` is back to devel's limits and
+  compiler coverage; this branch does not change it.
+- **Tests.** `tests/test_not_running_answer.py` (the submit entry compiled from the
+  real source; a scan that no `running` guard answers INVAL; three mutants);
+  `tests/test_lookup_replacement.py` (the LOOKUP entry, and each of its reads, parent
+  pair, recheck, hashed group and lanes, ending in a retry or the real failure,
+  never IO, with mutants); `tests/test_follower_read_redirect.py` (the refuser is
+  never the hint, with a mutant); `tests/test_txn_coord_read_index.py` (INVAL and
+  UNFORMED stay IO, seven mutants); the authority and reuse tests assert each case.
+  A stopping coordinator leader or a stopping member of a live cluster was not run.
+
+## 7a. Round 4: one not-running answer in the dispatcher (host-free part)
+
+Round 3 changed 28 handler entries, but `server_handle_conn` checks
+`server_raft_host_active()` first and keeps the value it set before the check
+(INVAL for xattr, readlink, append-holders, create-retained, readdir,
+publication, the lane and writer views; ERROR for getchunks, lookup-path and
+report; no reply at all for LOOKUP and the nine create/getattr/... types). The
+handler entries were reachable only in the window between that check and their
+own, so most of round 3 did not change what a client receives.
+
+- **Source.** `src/server/not_running_reply.h` holds one table of the 25
+  host-backed request types with their reply type and size; the dispatcher calls
+  it once before its type switch and sends NOT_PRIMARY, no hint, for every type
+  in it. A report receipt query gets the receipt reply. The handler entry checks
+  stay as the answer for a direct caller and for the race after the dispatcher's
+  check. `server_raft_host_readlink` was missed in round 3 (INVAL while not
+  running) and now answers like the others; `server_raft_host_mkfs` answers
+  NOT_PRIMARY too.
+- **Dual-group ladder.** `rpc_send_recv_dual_once` paused on a hintless
+  NOT_PRIMARY but did not set `skip = nid`, so the re-pick could land on the
+  member that had just refused. It skips it now, as the single-group ladder does.
+- **`host_remote_cmd_impl`.** It set `skip = rid`, but with a live local view that
+  still named the refusing member (a stopping leader) the next round took the
+  view's leader, found it equal to `skip`, waited a tick and reset `skip` to -1,
+  and asked the same member again every tick until the election ended. The skip
+  now stays while the view names that member.
+- **Tests.** `tests/test_not_running_reply.py` runs the real builder for every
+  message type of the enum (a type that is neither answered nor exempt, with its
+  reason, fails; twelve mutants after round 5: a silent drop, INVAL, a hint, a short reply, an
+  MKFS rc and hint, the receipt reply); the dispatcher itself is not linked into a
+  test (it needs a live connection and the whole server), so its wiring is a
+  source check: one call, before the switch, the reply sent.
+  `tests/test_remote_cmd_stopping_leader.py` runs the real `host_remote_cmd_impl`
+  against a stopping leader (asked once, then skipped until the view moves; the
+  old reset is a mutant). `tests/test_dual_ladder_not_primary.py` runs the real
+  dual ladder (the re-pick skips the refuser; the missing skip is a mutant).
+- **Review of 2451da63c (B1, N1 to N3).**
+  - *B1, reply shapes.* The first table sent READDIR as the full struct with `format` 0 and GETCHUNKS as the full
+    98 KiB struct. The client, the peer forward and efs-mgmt validate those two by
+    `efs_readdir_reply_for_req_ok` and `efs_getchunks_reply_len_ok` and answered PROTO (EIO). READDIR now sends
+    the header only with `format = EFS_READDIR_FORMAT`; GETCHUNKS sends `EFS_GETCHUNKS_REPLY_HDR_LEN` bytes.
+    `tests/test_not_running_reply.py` runs those validators on the builder's bytes, and runs the dispatcher's
+    step (`server_answer_not_running`, now a function in the header: answers when the host is not serving,
+    sends nothing when it runs, returns 0 for exempt types) with a recording connection, 12 mutants. The
+    dispatcher itself (`server_handle_conn`) is still not linked into a test; only its call site is read
+    (one call, before the switch, gating it).
+  - *Other opcodes walked.* Generic client receives need `plen >= reply_len`; LOOKUP and the mutation replies
+    need the exact struct size, which the table sends; the writer, lane and publication views and
+    APPEND_HOLDERS (mgmt) check `len == sizeof` and read the status before any field; XATTR sends its header,
+    which its callers accept; REPORT_CHUNKS sends the receipt reply only for a receipt query. RDMA streaming
+    replies (chunk data) are not host-backed types and never pass through the table; the post-switch release of an
+    RDMA frame and the free run for an answered request too (read, not run).
+  - *Client ladders that returned the status.* The single-group ladder (`rpc_send_recv_shard_once`), the
+    getchunks ladder and the dual ladder already skip the refuser on a hintless NOT_PRIMARY. The writer-view,
+    publication, lane writer view and lane bootstrap ladders returned it to the caller, and the readdir ladder
+    returned it too (EBUSY at best); round 5 below replaces that first fix.
+  - *mgmt.* `efs-mgmt` `sess_rpc` retries a NOT_PRIMARY without a hint against the seed up to 8 times, 50 ms
+    apart, and returns it; raft-append-holders and the others print it. Read, not run.
+  - *N1.* The dispatcher gate is `running && !stopping`; `server_raft_host_stop` sets `stopping` first, so new
+    requests are refused from the start of the stop while `running` stays set for the joins that need the pump
+    (clearing it first would stop the pump under an in-flight propose). `running` stays 1 while the stop destroys
+    `query_lock`, finishes `fin` and frees `h`. A request that passed the dispatcher step is safe against that only
+    because the connection handlers drain before the host stops (`efsd.c`, `shutdown_bounded`), not because of an
+    ordering inside the host. Inside the switch the host-backed cases do not re-read the state; a stop that begins
+    after the step reaches the handler's own entry check, which reads `running` and `stopping` (`host_accepting`)
+    and answers NOT_PRIMARY, never an INVAL or a drop.
+  - *N2.* `server_raft_host_query_snapshot` and `server_raft_host_query_page` answer BUSY when the host is not
+    serving, since `query_lock` is destroyed during the stop.
+  - *N3, known.* With every member not running the client returns BUSY at its deadline, cycling the
+    members inside the existing backoff. With two members down the dual ladder's single `skip` can alternate
+    between them until the deadline.
+- **Owed.** The evidence run (20 orderly and 20 SIGKILL member stops under LOOKUP,
+  readdir, xattr and create load, with the client error counts and the create-eio
+  lines) is in `tests/live/member_stop_loop.py` with
+  `tests/live/y3-not-running-diag.patch`; its results on node9900 were not read
+  yet. Peer and management replies that still say INVAL or BUSY when not running
+  (mkfs entry excepted: mkfs, status, kv_digest, resync, step_down,
+  recovery_group, recovery_mark, host_append_owner, the BUSY fence)
+  and a fragment PUT during a stop (answers IO) are known and unchanged.
+  Three server-to-server types call a host entry and are exempt from the dispatcher step on purpose:
+  PACK_OBJECT_READ and RECOVERY_SCAN answer rc NOT_PRIMARY (the reading member goes on to the next hosting
+  peer; `recovery.c` treats NOT_PRIMARY as transient and retries the page after `RV_RETRY_MS`);
+  STORAGE_SESSION_FENCE answers BUSY while the host is not running (K109: not sealed is not a refusal) and
+  the fencing caller retries. The exempt list in `tests/test_not_running_reply.py` says so per type.
+
+### Round 5 (review of e1b01f571, host-free)
+
+- *B1/N3, one helper for the hintless ladders.* `rpc_hintless_refused` sets `skip` to the refuser and clears
+  the target; the next pick goes to a different voter at once with no new pause. The existing backoff
+  (`rpc_writer_retry_pause`) applies only after every voter of the group has refused in the same call. Writer
+  view, publication, lane writer view, lane bootstrap and readdir use it. Lane bootstrap now picks through
+  `rpc_hint_or_voter` with the skip (it re-picked the owner before and could ask the refuser again).
+- *B2, readdir.* A hintless NOT_PRIMARY no longer marks a live member down or ends EIO: it sets the skip, goes
+  through the existing BUSY retry (`attempt < 15`), and ends NOT_PRIMARY (a BUSY, not EIO) when every voter
+  refused; no `note_fail`.
+- *N1, readdir entry.* The not-running answer sets `out->status` directly; `set_inode_rc` stores `primary_id`
+  at the offset of this reply's `format` word. `tests/test_not_running_answer.py` checks `format` with a mutant.
+- *N2, entry checks.* Every handler entry tests `host_accepting(h)` (`running && !stopping`); a source check
+  fails an entry that tests `running` alone. The dead `serving` locals and the LOOKUP `if (!serving) break`
+  are removed. The dispatch `if` and `switch` are braced.
+- *Round 6 nits.* The helper also forgets the noted leader (`rpc_forget_leader`, not `note_fail`): every pick that
+  is not the skip asks the noted leader first, so a refusing noted leader was asked again after the skip moved on
+  (voters 1, 2, 3; noted 3 stopping, 1 in an election: picks 3, 1, 3 and voter 2 never asked; now 3, 1, 2).
+  The readdir transport retry has its own counter, so a dropped connection after two refusals no longer ends
+  NET (EIO). Readdir's hintless NOT_PRIMARY now joins the existing BUSY retry (`attempt < 15`, same deadline,
+  not a raised bound; it stopped after one round of voters before): at most about 9.6 s of backoff
+  (50, 100, 200, 400 ms, then 800 ms eleven times), cut earlier by the caller's deadline, and the answer is BUSY.
+  Known limit: the pick takes a single `skip`, so when the two lowest voters both refuse, the picks alternate
+  between them and a third voter is not asked until they answer.
+- *Tests.* `tests/test_hintless_ladders.py` now runs all five ladders with scripted refusals: one refusal then an answer (the next voter is asked at once, nobody marked down)
+  and every voter refusing (the backoff runs once, the call ends bounded, not EIO). Seven mutants: the branch result
+  ignored in each of the five ladders, the skip not set, and an unconditional wait. The first hop's wait, bootstrap's
+  skip and readdir's EIO are covered by those runs, not by their own mutants. Linux runs owed: `make test`, TSan, ASan, the member-stop loop.
+
+## 8. The one unexplained `efsd` exit (run 4, `w112-46-5`)
+
+`efsd` node 3 exited with status 1 0.6 s after the cluster started; the harness
+reported it ("died unexpectedly") and the test's `daemon stop` assertion in its
+cleanup saw the same exit code. Its `n3.log` sat in the run's own fixture
+(`TMPDIR` of my parallel runner) and was deleted with it, so the cause was not read.
+By reading, exit 1 that early is any failed startup step in `src/server/efsd.c`
+(about twenty `return 1` paths) and the obvious candidate is a listener refusal:
+`efs_net_listen` (`src/common/network.c`) prints `bind failed ... Address already in
+use` or `listen failed` and `efsd` returns 1. The harness (`tests/k33_daemons.py`)
+probes rather than reserves its ports: `free_ports` binds port 0 and closes it, and
+`hold_port` binds it again later with `SO_REUSEADDR` (silently giving up when that
+fails). Two parallel copies that probed the same port in that window both hold it
+(two non-listening sockets with `SO_REUSEADDR` may share a port), and the second
+`listen` fails. Not shown; no more runs were made for it. A fix would keep the
+socket `bind(0)` returned instead of closing and rebinding it.
+`test_ao_readdir_live.py` itself keeps its fixture (it prints `AO retained fixture`
+and never deletes it); the harness now also prints the last 1,500 bytes of the dead
+member's log into the test's own output, so the reason survives when the fixture
+is deleted.
+
 ## Limits
 
 - The status behind the IO was not observed; section 3 is a reading of the code
   consistent with two traces, not a measurement.
 - The live test was not shown to pass with the fix at a rate that would differ
   from 1 in 2,600.
-- The `daemon stop` failure in run 4 was not investigated; its log shows a
-  `KeyboardInterrupt`, which this run did not send.
+- The `daemon stop` failure in run 4 was an `efsd` exit with status 1 whose cause is
+  not known (section 8); the `KeyboardInterrupt` in its log is the harness
+  interrupting the main thread after the death.

@@ -15,6 +15,7 @@
 #include "efs/version.h"
 #include "efs/storage_capacity.h"
 #include "server_internal.h"
+#include "not_running_reply.h"
 #include "dest_fault.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -316,6 +317,12 @@ void server_handle_conn(struct efs_conn *conn)
             }
         }
 #endif
+        /* A member whose host is not running answers every host-backed request
+         * NOT_PRIMARY without a hint, here and nowhere else. */
+        int not_running = server_answer_not_running(conn, type, payload, payload_len);
+        if (not_running < 0)
+            close_conn = 1;
+        if (!not_running) {
         switch (type) {
         case EFS_MSG_HEARTBEAT: {
             efs_conn_send_msg(conn, EFS_MSG_HEARTBEAT_ACK, NULL, 0);
@@ -814,8 +821,7 @@ void server_handle_conn(struct efs_conn *conn)
 
             memset(&rep, 0, rlen);
             rep.status = EFS_INODE_RPC_INVAL;
-            if (server_raft_host_active() &&
-                payload_len >= sizeof(struct efs_msg_xattr)) {
+            if (payload_len >= sizeof(struct efs_msg_xattr)) {
                 req = payload;
                 body = (uint32_t)req->nlen + req->vlen;
                 /* SET/REMOVE require the full request identity; no legacy suffix. */
@@ -1068,8 +1074,7 @@ void server_handle_conn(struct efs_conn *conn)
             struct efs_msg_inode_readlink_reply reply;
             memset(&reply, 0, sizeof(reply));
             reply.rpc.status = EFS_INODE_RPC_INVAL;
-            if (payload_len == sizeof(struct efs_msg_inode_getattr) &&
-                server_raft_host_active()) {
+            if (payload_len == sizeof(struct efs_msg_inode_getattr)) {
                 const struct efs_msg_inode_getattr *req = payload;
                 server_raft_host_readlink(req->ino, &reply);
             }
@@ -1080,8 +1085,7 @@ void server_handle_conn(struct efs_conn *conn)
             struct efs_msg_append_holders_reply reply;
             memset(&reply, 0, sizeof(reply));
             reply.rpc.status = EFS_INODE_RPC_INVAL;
-            if (payload_len == sizeof(struct efs_msg_inode_getattr) &&
-                server_raft_host_active()) {
+            if (payload_len == sizeof(struct efs_msg_inode_getattr)) {
                 const struct efs_msg_inode_getattr *req = payload;
                 server_raft_host_append_holders(req->ino, &reply);
             }
@@ -1091,15 +1095,13 @@ void server_handle_conn(struct efs_conn *conn)
         case EFS_MSG_CREATE_RETAINED: {
             struct efs_msg_create_retained_reply reply;
             memset(&reply,0,sizeof(reply));reply.rpc.status=EFS_INODE_RPC_INVAL;
-            if(payload_len==sizeof(struct efs_msg_create_retained) && server_raft_host_active())
+            if(payload_len==sizeof(struct efs_msg_create_retained))
                 server_raft_host_create_retained(payload,&reply);
             efs_conn_send_msg(conn,EFS_MSG_CREATE_RETAINED_REPLY,&reply,sizeof(reply));
             break;
         }
         case EFS_MSG_INODE_LOOKUP: {
             struct efs_msg_inode_lookup_reply r;
-            if (!server_raft_host_active())
-                break;
             memset(&r,0,sizeof(r));r.rpc.status=EFS_INODE_RPC_INVAL;
             if(payload_len==sizeof(struct efs_msg_inode_lookup)) {
                 const struct efs_msg_inode_lookup *req=payload;
@@ -1118,7 +1120,7 @@ void server_handle_conn(struct efs_conn *conn)
         case EFS_MSG_INODE_LINK:
         case EFS_MSG_INODE_HOLD:
         case EFS_MSG_INODE_FLOCK: {
-            if (server_raft_host_active()) {
+            {
                 struct efs_msg_inode_reply r;
                 uint8_t rtype;
                 memset(&r, 0, sizeof(r));
@@ -1306,7 +1308,7 @@ void server_handle_conn(struct efs_conn *conn)
                                   sizeof(r));
                 break;
             }
-            if (server_raft_host_active()) {
+            {
                 struct efs_msg_inode_lookup_path *req = payload;
                 req->path[sizeof(req->path) - 1] = '\0';
                 server_raft_host_lookup_path(req->start, req->path, &r);
@@ -1384,13 +1386,13 @@ void server_handle_conn(struct efs_conn *conn)
                     (flags & ~(EFS_REPORT_F_SESSION | EFS_REPORT_F_PUBID |
                                EFS_REPORT_F_RECEIPT)))
                     rr.rpc.status = EFS_INODE_RPC_INVAL;
-                else if (server_raft_host_active())
+                else
                     server_raft_host_report_receipt(identity, publication, &rr);
                 efs_conn_send_msg(conn, EFS_MSG_REPORT_CHUNKS_REPLY, &rr, sizeof(rr));
                 free(recs);
                 break;
             }
-            if (server_raft_host_active()) {
+            {
                 if (bad)
                     r.status = EFS_INODE_RPC_INVAL;
                 else
@@ -1407,8 +1409,7 @@ void server_handle_conn(struct efs_conn *conn)
             memset(&r, 0, sizeof(r));
             r.format = EFS_READDIR_FORMAT;
             r.status = EFS_INODE_RPC_INVAL;
-            if (server_raft_host_active() &&
-                payload_len == sizeof(struct efs_msg_inode_readdir)) {
+            if (payload_len == sizeof(struct efs_msg_inode_readdir)) {
                 const struct efs_msg_inode_readdir *req = payload;
                 if (req->format == EFS_READDIR_FORMAT && !req->reserved &&
                     req->max_ents && req->max_ents <= EFS_READDIR_MAX &&
@@ -1430,7 +1431,7 @@ void server_handle_conn(struct efs_conn *conn)
         case EFS_MSG_PUBLICATION_RETIRE: {
             struct efs_msg_publication_reply r = {0};
             r.rpc.status = EFS_INODE_RPC_INVAL;
-            if (server_raft_host_active() && payload_len == sizeof(struct efs_msg_publication))
+            if (payload_len == sizeof(struct efs_msg_publication))
                 server_raft_host_publication(payload, type == EFS_MSG_PUBLICATION_RETIRE ? 2 : type == EFS_MSG_PUBLICATION_STATUS, &r);
             efs_conn_send_msg(conn, type == EFS_MSG_PUBLICATION_RETIRE ? EFS_MSG_PUBLICATION_RETIRE_REPLY : type == EFS_MSG_PUBLICATION_STATUS ?
                 EFS_MSG_PUBLICATION_STATUS_REPLY : EFS_MSG_PUBLICATION_REPLY, &r, sizeof(r));
@@ -1439,7 +1440,7 @@ void server_handle_conn(struct efs_conn *conn)
         case EFS_MSG_LANE_BOOTSTRAP: {
             struct efs_msg_lane_writer_view_reply r = {0};
             r.view.status = EFS_INODE_RPC_INVAL;
-            if (server_raft_host_active() && payload_len == sizeof(struct efs_msg_lane_bootstrap))
+            if (payload_len == sizeof(struct efs_msg_lane_bootstrap))
                 server_raft_host_lane_bootstrap_rpc(payload, &r);
             efs_conn_send_msg(conn, EFS_MSG_LANE_BOOTSTRAP_REPLY, &r, sizeof(r));
             break;
@@ -1447,7 +1448,7 @@ void server_handle_conn(struct efs_conn *conn)
         case EFS_MSG_LANE_WRITER_VIEW: {
             struct efs_msg_lane_writer_view_reply r = {0};
             r.view.status = EFS_INODE_RPC_INVAL;
-            if (server_raft_host_active() && payload_len == sizeof(struct efs_msg_lane_writer_view))
+            if (payload_len == sizeof(struct efs_msg_lane_writer_view))
                 server_raft_host_lane_writer_view(payload, &r);
             efs_conn_send_msg(conn, EFS_MSG_LANE_WRITER_VIEW_REPLY, &r, sizeof(r));
             break;
@@ -1456,8 +1457,7 @@ void server_handle_conn(struct efs_conn *conn)
             struct efs_msg_inode_writer_view_reply r;
             memset(&r, 0, sizeof(r));
             r.status = EFS_INODE_RPC_INVAL;
-            if (server_raft_host_active() &&
-                payload_len == sizeof(struct efs_msg_inode_writer_view))
+            if (payload_len == sizeof(struct efs_msg_inode_writer_view))
                 server_raft_host_writer_view(payload, &r);
             efs_conn_send_msg(conn, EFS_MSG_INODE_WRITER_VIEW_REPLY, &r, sizeof(r));
             break;
@@ -1466,8 +1466,7 @@ void server_handle_conn(struct efs_conn *conn)
             struct efs_msg_inode_getchunks_reply r;
             memset(&r, 0, sizeof(r));
             r.status = EFS_INODE_RPC_ERROR;
-            if (server_raft_host_active() &&
-                payload_len >= sizeof(struct efs_msg_inode_getchunks)) {
+            if (payload_len >= sizeof(struct efs_msg_inode_getchunks)) {
                 struct efs_msg_inode_getchunks *req = payload;
                 server_raft_host_getchunks(req->export_id, req->ino, req->start, req->max, req->generation, &r);
             }
@@ -1608,6 +1607,7 @@ void server_handle_conn(struct efs_conn *conn)
                         (unsigned)type,(unsigned long long)n);
             close_conn=1;
             break;
+        }
         }
         }
 

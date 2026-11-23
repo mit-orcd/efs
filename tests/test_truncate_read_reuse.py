@@ -21,6 +21,7 @@ code = r'''
 #define HOST_TRUNC_LAZY_LEN 86u
 #define HOST_TRUNC_LAZY_TRIES 16
 struct efs_raft_host {int running;struct efs_kv *kv;};
+#define host_accepting(h) ((h)->running)
 static struct efs_raft_host h={.running=1};
 static struct efs_raft_host *g_host=&h;
 static unsigned reads[3],collects,proposals,verdicts,forwarded;

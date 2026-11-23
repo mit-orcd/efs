@@ -18,6 +18,7 @@ source=r'''
 #include <pthread.h>
 struct efs_server { pthread_mutex_t lock; };
 struct efs_raft_host { int running,n,raft_id; struct efs_server *s; };
+#define host_accepting(h) ((h)->running)
 static struct efs_server server={.lock=PTHREAD_MUTEX_INITIALIZER};
 static struct efs_raft_host host={.running=1,.n=4,.s=&server}, *g_host=&host;
 static struct efs_export ex={.chunk_size=EFS_MIN_CHUNK_SIZE};

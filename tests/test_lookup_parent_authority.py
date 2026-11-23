@@ -51,7 +51,7 @@ static int __attribute__((unused)) efs_client_rpc_lookup_parent(uint64_t x,efs_i
 static void __attribute__((unused)) efs_client_lookup_note(const struct efs_inode*r){(void)r;assert(authorized);notes++;}
 static void efs_client_adopt_lookup(struct efs_inode*a,struct efs_inode*b){(void)a;(void)b;adopted++;}
 static void fill_entry_row(fuse_ino_t n,struct fuse_entry_param*e,struct efs_inode*r){(void)r;e->ino=n;}
-'''+fn('fuse_stat_errno')+fn('fuse_stat_errno_create')+fn('efs_fuse_lookup_at')+r'''
+'''+fn('fuse_stat_errno')+fn('fuse_create_eio_note')+fn('fuse_stat_errno_create')+fn('efs_fuse_lookup_at')+r'''
 int main(void){
  struct fuse_entry_param e={0};
  assert(!efs_fuse_lookup_at(7,"name",&e));

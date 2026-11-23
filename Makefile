@@ -716,6 +716,11 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_append_cohort.py
 	python3 tests/test_cohort_oversize.py
 	python3 tests/test_txn_coord_read_index.py
+	python3 tests/test_not_running_answer.py
+	python3 tests/test_not_running_reply.py
+	python3 tests/test_remote_cmd_stopping_leader.py
+	python3 tests/test_dual_ladder_not_primary.py
+	python3 tests/test_hintless_ladders.py
 	python3 tests/test_atomic_append_host.py
 	python3 tests/test_host_cover_route.py
 	python3 tests/test_namespace_leader_route.py

@@ -8,6 +8,8 @@ start=text.index('int efs_client_rpc_publication(')
 function=text[start:text.index('\n}',start)+2]
 a=text.index('int efs_client_publication_id(')
 identity=text[a:text.index('\n}',a)+2]
+hl_start = text.index('static int rpc_hintless_refused(')
+hintless = text[hl_start:text.index('\n}', hl_start) + 2]
 hint_start = text.index('static struct efs_conn *rpc_hint_or_voter(')
 hint = text[hint_start:text.index('\n}', hint_start) + 2]
 source=r'''
@@ -22,7 +24,7 @@ static void vic_note(const struct efs_inode *n) __attribute__((unused));static v
 #include <string.h>
 #include <pthread.h>
 static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;
-static struct {uint8_t opid_uuid[EFS_OPID_UUID_LEN];uint32_t opid_epoch;} g_client;
+static struct {uint8_t opid_uuid[EFS_OPID_UUID_LEN];uint32_t opid_epoch;uint32_t node_count;} g_client={.node_count=3}; static void rpc_forget_leader(uint8_t g,efs_node_id_t n,efs_node_id_t h){(void)g;(void)n;(void)h;} static uint32_t raft_group_voters(uint8_t g,int n){(void)g;(void)n;return 7;}
 static void opid_seed_locked(void){g_client.opid_uuid[0]=1;g_client.opid_epoch=1;}
 ''' + identity + r'''
 struct efs_conn { int unused; };
@@ -72,7 +74,7 @@ static void efs_client_degraded_drop(efs_ino_t i,uint32_t c,uint64_t g){(void)i;
 static int rpc_status_to_efs(uint8_t s)
 {switch(s){case EFS_INODE_RPC_OK:return EFS_OK;case EFS_INODE_RPC_BUSY:return EFS_ERR_BUSY;
 case EFS_INODE_RPC_NOT_FOUND:return EFS_ERR_NOT_FOUND;case EFS_INODE_RPC_STALE:return EFS_ERR_STALE;default:return EFS_ERR_PROTO;}}
-''' + hint + '\n' + function + r'''
+''' + hintless + '\n' + hint + '\n' + function + r'''
 static void reset(void)
 {
  calls=sleeps=drops=releases=targets=0;down_mask=0;picked=0;fail_send=fail_recv=bad_type=bad_length=expired=query=0;last_target=0;
