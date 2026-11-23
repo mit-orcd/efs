@@ -3,7 +3,7 @@
 
 Same cluster shape as scripts/evidence/k158/link_symlink_loop.py (EFS_FAULT_DIR_SPREAD_MIN=64, 3 loopback
 members, one mount). K161_WORKERS processes run K161_ROUNDS rounds each: mkdir d, then one operation that uses d at once. K161_OPS is
-a comma list of create (default), mkdir, rename, link, symlink, readdir, rmdir; every operation gets its own fresh
+a comma list of create (default), mkdir, rename, link, symlink, readdir, rmdir, chmod, utimens, setxattr, listxattr; every operation gets its own fresh
 directory each round. On a failure the script records the errno and whether stat(d) succeeds at once. K161_SUITE=1 runs
 the POSIX core suite beside the workers; K161_TRACE=1 sets EFS_OPID_TRACE_VERBOSE for the mount.
 Prints `MKDIR-CREATE {json}` (failures per operation) with the loadavg; exit 1 on any failure. The work tree (mount and daemon logs)
@@ -46,6 +46,14 @@ def one(op, base, w, i):
             os.listdir(d)
         elif op == 'rmdir':
             os.rmdir(d)
+        elif op == 'chmod':
+            os.chmod(d, 0o700)
+        elif op == 'utimens':
+            os.utime(d, ns=(1_000_000_000, 2_000_000_000))
+        elif op == 'setxattr':
+            os.setxattr(d, 'user.k161', b'v')
+        elif op == 'listxattr':
+            os.listxattr(d)
         else:
             raise SystemExit('unknown K161_OPS entry ' + op)
     except OSError as e:

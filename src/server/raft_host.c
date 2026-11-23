@@ -19833,6 +19833,48 @@ static void host_txn_fault_barrier(struct efs_raft_host *h,
 #endif
 
 #if EFS_FAULTS
+/* K161 test hook (EFS_FAULTS builds only): while EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE names an existing FIFO, a cross-group MKDIR
+ * (server_raft_host_mkdir sets g_fault_mkdir_defer around its commit) returns OK once its DECIDE COMMIT is durable and does not
+ * propose its RESOLVEs: a detached thread holds on the FIFO (host_fault_hold_file) and then hands the transaction to the finisher,
+ * which resolves it from the decision. Until the FIFO is released the new directory's row is a decided but unresolved intent, the state
+ * every handler read of a just-made directory must see through (K161). Keep each hold under HOST_REC_AGE_NS, or recovery resolves it. */
+static __thread int g_fault_mkdir_defer;
+struct host_fault_defer {
+    struct efs_raft_host *h;
+    struct efs_txid t;
+    struct efs_txn_parts parts;
+    uint32_t coord;
+};
+
+static void *host_fault_defer_run(void *arg)
+{
+    struct host_fault_defer *d = arg;
+    host_fault_hold_file("EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE");
+    host_fin_add(d->h, &d->t, &d->parts, d->coord, 0);
+    free(d);
+    return NULL;
+}
+
+static int host_fault_resolve_defer(struct efs_raft_host *h, const struct efs_txid *t,
+                                    const struct efs_txn_parts *parts, uint32_t coord)
+{
+    const char *gate = getenv("EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE");
+    struct host_fault_defer *d;
+    pthread_t th;
+
+    if (!g_fault_mkdir_defer || !gate || access(gate, F_OK) != 0 || !(d = calloc(1, sizeof(*d))))
+        return 0;
+    d->h = h; d->t = *t; d->parts = *parts; d->coord = coord;
+    if (pthread_create(&th, NULL, host_fault_defer_run, d) != 0) {
+        free(d);
+        return 0;
+    }
+    pthread_detach(th);
+    return 1;
+}
+#endif
+
+#if EFS_FAULTS
 /* A11 finding 2 gate: while EFS_FAULT_DECIDE_LOST names an existing file
  * and <file>.ready does not exist, the next DECIDE COMMIT of a transaction
  * with at least two participants steps this node down from the coordinator
@@ -20181,6 +20223,8 @@ static int host_txn_commit_ex(struct efs_raft_host *h, const struct efs_txid *t,
 #if EFS_FAULTS
     host_txn_fault_barrier(h, parts, "commit");
     (void)host_pub_fault(h, "commit");
+    if (host_fault_resolve_defer(h, t, parts, coord))
+        return EFS_OK;
 #endif
     struct host_command_cohort cohort;
     struct host_txn_batch batch;
@@ -22382,7 +22426,13 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
             stage = 10;
             coord = efs_txn_coordinator(&t, &parts);
             phase=prof?now_us_():0;
+#if EFS_FAULTS
+            g_fault_mkdir_defer = 1;
+#endif
             rc = host_txn_commit(h, &t, &parts, coord, &hint);
+#if EFS_FAULTS
+            g_fault_mkdir_defer = 0;
+#endif
             if(prof)commit_us=now_us_()-phase;
         }
     }
