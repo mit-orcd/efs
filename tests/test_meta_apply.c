@@ -2178,6 +2178,13 @@ static void test_k161_orphan_unlink(void)
     t.bytes[0] = 0x71;
     p = one_part(sh);
     CHECK(efs_txn_prepare_excl(kv, &t, &p, key, klen, 0, EFS_TXN_PUT, img, n) == EFS_OK, "intent on q");
+    {
+        struct efs_meta_dentry rd;
+        struct efs_meta_row rr;
+        /* the BUSY below must come from apply_orphan_unlink's efs_txn_key_busy(inode key), not from the resolve */
+        CHECK(efs_meta_apply_resolve(kv, EFS_ROOT_INO, "q", &rd, &rr) != EFS_ERR_BUSY,
+              "K161 the resolve of a dentry whose row is an intent does not itself answer BUSY");
+    }
     CHECK(efs_meta_apply_unlink(kv, EFS_ROOT_INO, "q", T0 + 1) == EFS_ERR_BUSY,
           "K161 a dentry whose inode row is an unresolved intent is BUSY, not repaired away");
     {

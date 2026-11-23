@@ -23753,6 +23753,9 @@ static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
     int row_found=0;memset(&row,0,sizeof(row));
     if(rc==EFS_OK){rc=host_get_dir_row(h,ino,NULL,&row);row_found=rc==EFS_OK;if(rc==EFS_ERR_NOT_FOUND)rc=EFS_OK;}
     u.request=*q;
+    /* K161: row comes from the txn-aware read, the apply compares with the plain row. They cannot differ in
+     * generation: a row an intent replaces keeps its generation (ino numbers are only reused through an absent
+     * row, where the apply answers BUSY before it compares), so STALE cannot appear here. */
     if(row_found)u.expect_gen=row.generation;
     else if(rc==EFS_OK)u.refusal=EFS_ERR_NOT_FOUND;
     if (rc == EFS_OK && row_found && (S_ISREG(row.mode) || S_ISDIR(row.mode)) && (u.mask & EFS_META_SET_MTIME)) {

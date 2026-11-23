@@ -279,7 +279,7 @@ Historical October 22 legend (retained):
 | K153 | A write under capacity pressure polls with 100 ms sleeps for up to 30 s | client, write admission under pressure (rule: no sleep-poll loops) | VERIFY | no | [K153](k/K153.md) |
 | K154 | A remove retried after a split to another group can delete a re-created name | server, metadata / op-id receipts across groups after a directory split | FIXED | no | [K154](k/K154.md) |
 | K155 | No server-side way to find the session that holds an append reservation | operations, mgmt / the operator fence of a dead appender (K129) | FIXED | no | [K155](k/K155.md) |
-| K156 | A LOOKUP of an existing directory can return EIO with no cause logged | server, metadata / LOOKUP during a directory split under load | OPEN | yes | [K156](k/K156.md) |
+| K156 | A LOOKUP of an existing directory can return EIO with no cause logged | server, metadata / LOOKUP during a directory split under load | VERIFY | yes | [K156](k/K156.md) |
 | K157 | Client stop returns while the old efs-fuse still holds the mount lock | operations, client stop and restart (E2) | VERIFY | yes | [K157](k/K157.md) |
 | K158 | link() of a symlink followed the target, once | client or metadata, POSIX link semantics for symlinks | OPEN | no | [K158](k/K158.md) |
 | K159 | An open that meets a second replacement of the name returns ESTALE | client, namespace / open under repeated rename over the name (residue of K131) | OPEN | no | [K159](k/K159.md) |
@@ -289,7 +289,7 @@ Historical October 22 legend (retained):
 | K163 | A session fence right after a member is killed can end incomplete with NOT_PRIMARY | operations, mgmt / session fence with one member down (K54 gate) | OPEN | no | [K163](k/K163.md) |
 | K164 | A create that races a prepared rmdir of a hashed directory can leave a file under a removed directory | namespace, create against rmdir of a HASHED cross-group parent (by reading, not run) | OPEN | yes | [K164](k/K164.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 47 VERIFY / 4 CLOSED / 5 DECIDED / 8 OPEN (164 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 48 VERIFY / 4 CLOSED / 5 DECIDED / 7 OPEN (164 rows).
 <!-- K-REGISTER:END -->
 
 
