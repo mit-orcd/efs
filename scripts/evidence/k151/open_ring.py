@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """K151 reproduction of the busy-loop case (round 5 review): a pass that reads only keys it cannot keep.
+(Round 7: leases did not hold the files back, a first version that kept every file open packed them all;
+the keys are kept young instead, by setting each file's mtime an hour ahead.)
 
     TMPDIR=<work>/tmp python3 scripts/evidence/k151/open_ring.py OUT [FILES] [HOLD_S]
 
 Three loopback members, production packer interval (1 s), a 3 s candidate epoch and a 3 s minimum age
 (EFS_FAULT_PACK_*). FILES small files (default 40000, about 20000 per group, more than the 16384-key skip
-budget) are created and every one is left OPEN, so each candidate key is read, found leased (PK_OPEN) and
-never kept. For HOLD_S seconds (default 90) the CPU of each member's `efs-packer` thread is sampled every
+budget) are created and each one's mtime is then set an hour ahead, so each candidate key is read, found
+young (PK_YOUNG: mtime + min age is in the future, the key's epoch is old) and never kept, and no newer key exists
+to supersede it. For HOLD_S seconds (default 90) the CPU of each member's `efs-packer` thread is sampled every
 5 s and written to OUT/cpu.tsv (epoch s, member, process ticks, packer ticks; 100 ticks = 1 CPU second);
 OUT/summary.txt has packer cores per member and the daemons' `packer:`/pass counts. A packer that spins on
 the ring shows about one core; one wait per lap shows a few percent. Run it on a base and a branch build
@@ -16,7 +19,7 @@ import os, resource, shutil, sys, tempfile, threading, time
 from pathlib import Path
 root = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(root / 'tests'))
-from k33_daemons import Cluster, Mount  # noqa: E402
+from k33_daemons import Cluster, Mount, mgmt  # noqa: E402
 
 out = Path(sys.argv[1]).resolve()
 files = int(sys.argv[2]) if len(sys.argv) > 2 else 40000
@@ -50,9 +53,9 @@ def sample():
 
 
 try:
-    c.start(1)
+    c.start(1, quota='4G')
     for i in (2, 3):
-        c.start(i, join=1)
+        c.start(i, join=1, quota='4G')
     for i in ids:
         c.wait_log(i, r'raft-host: formed: 3 members', timeout=90)
     c.wait_members(ids, 3)
@@ -62,21 +65,26 @@ try:
     d.mkdir()
     t0 = time.time()
 
+    future = time.time() + 3600
+
     def make(lo, hi):
         for n in range(lo, hi):
-            fd = os.open(d / f'f{n}', os.O_WRONLY | os.O_CREAT, 0o644)
-            os.write(fd, b'x' * 1024)
-            fds.append(fd)       # left open: the file stays leased
+            p = d / f'f{n}'
+            with open(p, 'wb') as fh:
+                fh.write(b'x' * 1024)
+            os.utime(p, (future, future))
     ts = [threading.Thread(target=make, args=(k * files // 8, (k + 1) * files // 8)) for k in range(8)]
     [t.start() for t in ts]
     [t.join() for t in ts]
     t_made = time.time()
-    time.sleep(8)                # past the 3 s age and epoch: every key is now readable and OPEN
+    time.sleep(8)                # past the 3 s age and epoch: every key is now readable and young
+    (out / 'mgmt-start.txt').write_text(mgmt(c.env, 'pack-compact', c.ep(1), '0')[1])
     sample()
     end = time.time() + hold_s
     while time.time() < end:
         time.sleep(5)
         sample()
+    (out / 'mgmt-end.txt').write_text(mgmt(c.env, 'pack-compact', c.ep(1), '0')[1])
     rc = 0
 finally:
     (out / 'uptime.txt').write_text(open('/proc/loadavg').read())
@@ -88,9 +96,6 @@ finally:
             dt = r[-1][0] - r[0][0]
             summ.append(f'member {i}: packer {(r[-1][3] - r[0][3]) / 100 / dt:.3f} cores, efsd {(r[-1][2] - r[0][2]) / 100 / dt:.3f} cores over {dt:.0f}s')
     (out / 'summary.txt').write_text('\n'.join(summ) + '\n')
-    for fd in fds:
-        try: os.close(fd)
-        except OSError: pass
     for mm in mounts:
         mm.close()
     c.stop_all()
