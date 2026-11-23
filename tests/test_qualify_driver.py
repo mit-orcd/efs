@@ -186,6 +186,17 @@ try:
     assert identity_gate(C40, idkey('fedcba987-cand', 'abcdef123'))[0] == 'FAIL'
     assert identity_gate(C40, idkey('abcdef123-dirty'))[0] == 'FAIL'
     assert identity_gate(C40, idkey('abcdef1-cand'))[0] == 'FAIL'
+    assert identity_gate(12345678901)[0] == 'FAIL'  # a JSON number: refused, not a TypeError
+    assert identity_gate(C40, idkey('v1.0'))[0] == 'FAIL'  # an exact-tag build has no commit token
+    # the fault efsd is required on the private host only, not on every harness host
+    two = dict(daemons=[dict(key=idkey('abcdef123-cand'))], clients=[dict(key=idkey('abcdef123-cand'))],
+               harness=[dict(key=idkey('abcdef123-cand'), host='local'), dict(key=idkey('abcdef123-cand'), host='h2')],
+               sha256={'local': dict(HASHES['local'], **{Q.FAULT_EFSD: 'd' * 64}), 'h2': HASHES['local']})
+    q2 = SimpleNamespace(read_identity=lambda g, phase: two, cluster=dict(candidate=C40), needs_faults=True,
+                         private=dict(host='local'))
+    assert Q.g_identity(q2, SimpleNamespace(raw_file=lambda n: tmp / n, fixture={}))[0] == 'PASS'
+    q2.private = dict(host='h2')
+    assert Q.g_identity(q2, SimpleNamespace(raw_file=lambda n: tmp / n, fixture={}))[0] == 'NOTRUN'
     # no candidate: NOTRUN; a malformed one: FAIL
     assert identity_gate(None)[0] == 'NOTRUN' and identity_gate('')[0] == 'NOTRUN'
     for bad in ('CANDIDATE', '<commit>', 'ABCDEF123' + '0' * 31, 'abcdef12'):
@@ -208,7 +219,7 @@ try:
         return 1, ('%s  efsd\nsha256sum: efs-fuse: No such file or directory\n%s  efs-mgmt\n' % ('a' * 64, 'c' * 64))
     got = Q.Qualify.read_identity(qs, SimpleNamespace(run=sha_run), 'start')['sha256']
     assert got == {'local': {'efsd': 'a' * 64, 'efs-mgmt': 'c' * 64}}, got
-    assert 'sha256sum efsd efs-fuse efs-mgmt' in cmds[-1] and Q.FAULT_EFSD in cmds[-1]
+    assert 'sha256sum efsd efs-fuse efs-mgmt' in cmds[-1] and f'[ -e {Q.FAULT_EFSD} ]' in cmds[-1] and '$(ls' not in cmds[-1]
 
     # H1: a selected gate that needs tests/faults/efsd fails before any cluster starts, with one message.
     tree = tmp / 'faults-tree'

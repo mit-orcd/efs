@@ -140,6 +140,7 @@ def candidate_mismatch(key, candidate):
     " (branch") counts. Its commit token (9 to 40 digits, optionally after "vTAG-N-g")
     must be a prefix of the candidate or the candidate a prefix of it (a describe is
     an abbreviation, so one side is always the shorter). A -dirty build never matches."""
+    candidate = str(candidate) if candidate is not None else ''
     if not candidate:
         return 'NOTRUN', 'no frozen --candidate to compare the build identity with'
     if not re.fullmatch(r'[0-9a-f]{9,40}', candidate):
@@ -1051,10 +1052,13 @@ def g_identity(q, g):
     verdict, why = candidate_mismatch(keys[0], q.cluster.get('candidate'))
     if verdict:
         return verdict, why
-    want = ['efsd', 'efs-fuse', 'efs-mgmt'] + ([FAULT_EFSD] if getattr(q, 'needs_faults', False) else [])
+    # The fault efsd is read where the live harnesses run (the preflight checks the same host only).
+    private = (getattr(q, 'private', None) or {}).get('host') or 'local'
+    want = lambda h: ['efsd', 'efs-fuse', 'efs-mgmt'] + (
+        [FAULT_EFSD] if getattr(q, 'needs_faults', False) and h == private else [])
     hashes = ident.get('sha256', {})
     hosts = sorted({e['host'] or 'local' for e in ident['harness']})
-    absent = [f'{h}:{n}' for h in hosts for n in want if n not in hashes.get(h, {})]
+    absent = [f'{h}:{n}' for h in hosts for n in want(h) if n not in hashes.get(h, {})]
     if absent:
         return NOTRUN, 'no sha256 for ' + ', '.join(absent)
     g.fixture['identity'] = keys[0]
