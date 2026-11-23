@@ -53,14 +53,18 @@ with tempfile.TemporaryDirectory(prefix='efs-k163-', dir=os.environ.get('TMPDIR'
             p.send_signal(signal.SIGKILL)
             p.wait(timeout=60)
             via = min(cluster.procs)
+            t0 = time.time()
             r = subprocess.run([str(root / 'efs-mgmt'), 'raft-session', f'127.0.0.1:{cluster.base + via}', 'fence',
                                 t.wire[:16].hex()], env=cluster.env, capture_output=True, text=True, timeout=120)
             text = r.stdout + r.stderr
             ph = re.search(r'phase=(\S+)', text)
             st = re.search(r'status=(\d+)', text)
             pr = re.search(r'primary=(\d+)', text)
+            ir = re.search(r'incomplete: phase=\S+ epoch=\d+ rc=(-?\d+)', text)
+            rs = re.search(r'reason=(\S+)', text)
             print(f'round {n} victim={victim + 1} group={group} rc={r.returncode} status={st and st.group(1)} '
-                  f'phase={ph and ph.group(1)} primary={pr and pr.group(1)}', flush=True)
+                  f'phase={ph and ph.group(1)} primary={pr and pr.group(1)} '
+                  f'inner_rc={ir and ir.group(1)} reason={rs and rs.group(1)} secs={time.time() - t0:.1f}', flush=True)
             cluster.start(victim)
             settled(cluster, via)
     finally:

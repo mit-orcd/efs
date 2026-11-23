@@ -1586,16 +1586,22 @@ static int sess_rpc(const char *host, uint16_t port, const uint8_t *payload,
     char target[64];snprintf(target,sizeof(target),"%s",host);uint16_t target_port=port;
     memset(out,0,sizeof(*out));out->leader_hint=-1;
     for(unsigned attempt=0;attempt<8;attempt++) {
-        int fd=efs_connect_declared(target,target_port);
-        if(fd<0) {
+        int redirected=target_port!=port || strcmp(target,host);
+        int fd=redirected ? efs_connect_tcp(target,target_port) : -1;
+        if(redirected && fd<0) {
             /* K163: a hint can name a member that died after it last led (an
              * election has not replaced it yet). Nothing was sent, so the
-             * request is not proposed: ask the seed again, which knows the
-             * new leader once elected. The seed itself failing stays IO. */
-            if(target_port==port && !strcmp(target,host)){out->rc=EFS_ERR_IO;return out->rc;}
-            out->rc=EFS_ERR_NOT_PRIMARY;
-            goto reseed;
+             * request was not proposed: definite non-admission, as the
+             * NOT_PRIMARY that carried the hint. The caller reselects at the
+             * seed inside its own deadline; no pause or dial is added here. */
+            out->rc=EFS_ERR_NOT_PRIMARY;return out->rc;
         }
+        if(redirected) {
+            efs_set_recv_timeout(fd,EFS_IO_TIMEOUT_MS);efs_set_send_timeout(fd,EFS_IO_TIMEOUT_MS);
+            if(efs_fd_declare(fd)!=EFS_OK){close(fd);out->rc=EFS_ERR_IO;return out->rc;}
+            efs_set_recv_timeout(fd,0);efs_set_send_timeout(fd,0);
+        } else fd=efs_connect_declared(target,target_port);
+        if(fd<0){out->rc=EFS_ERR_IO;return out->rc;}
         efs_set_recv_timeout(fd,EFS_IO_TIMEOUT_MS);efs_set_send_timeout(fd,EFS_IO_TIMEOUT_MS);
         uint8_t type;void *reply=NULL;uint32_t len=0;
         int rc=send_recv(fd,EFS_MSG_RAFT_MKFS,payload,plen,&type,&reply,&len);close(fd);
@@ -1613,7 +1619,6 @@ static int sess_rpc(const char *host, uint16_t port, const uint8_t *payload,
         }
         if(out->rc!=EFS_ERR_NOT_PRIMARY)return out->rc;
         if(out->leader_hint<0) {
-reseed:
             /* Explicit NOT_PRIMARY means this request was not proposed.
              * After cold rejoin the owner may not advertise a leader yet;
              * retry the seed within the same finite admission budget. Never

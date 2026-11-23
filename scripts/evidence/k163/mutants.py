@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K163 mutants of the sess_rpc stale-hint fix (src/mgmt/efs_mgmt.c). Each mutant must be
+"""K163 mutants of the sess_rpc stale-hint fix (src/mgmt/efs_mgmt.c). Each mutant (efs_mgmt.c, session_revoke.c) must be
 killed by tests/test_k163_stale_hint.py. Run on a build host in a scratch copy of the
 tree, never in a checkout you want to keep: python3 mutants.py TREE (needs make, efs-mgmt
 buildable with EFS_FUSE_PREFIX in the environment). Exit 0 when every mutant is killed."""
@@ -7,17 +7,29 @@ import subprocess, sys
 from pathlib import Path
 
 tree = Path(sys.argv[1]).resolve()
-src = tree / 'src/mgmt/efs_mgmt.c'
-orig = src.read_text()
+FILES = {'m': tree / 'src/mgmt/efs_mgmt.c', 'r': tree / 'src/common/session_revoke.c'}
+orig = {k: v.read_text() for k, v in FILES.items()}
+GET = 'rc = sess_rpc_np(rpc, payload, 1 + 18 + 4, &r);\n    if (rc != EFS_OK)\n        goto out;\n    epoch'
+# (file, anchor, replacement, occurrence)
 MUTANTS = {
-    'reseed keeps the dead target': (
-        'ambiguous submitted command. */\n            snprintf(target,sizeof(target),"%s",host);target_port=port;',
-        'ambiguous submitted command. */'),
-    'fallback also for the seed': (
-        'if(target_port==port && !strcmp(target,host)){', 'if(0){'),
-    'no fallback, IO as before': (
-        'goto reseed;', 'out->rc=EFS_ERR_IO;return out->rc;'),
+    'dead hint answers IO as before': ('m', 'out->rc=EFS_ERR_NOT_PRIMARY;return out->rc;',
+                                       'out->rc=EFS_ERR_IO;return out->rc;', 0),
+    'the seed itself is treated as a hint': ('m', 'int redirected=target_port!=port || strcmp(target,host);',
+                                             'int redirected=1;', 0),
+    'BEGIN plain sess_rpc': ('r', 'rc = sess_rpc_np(rpc, payload, 1 + 18, &r);', 'rc = sess_rpc(rpc, payload, 1 + 18, &r);', 0),
+    'session GET plain sess_rpc': ('r', GET, GET.replace('sess_rpc_np', 'sess_rpc'), 0),
+    'final GET plain sess_rpc': ('r', GET, GET.replace('sess_rpc_np', 'sess_rpc'), 1),
+    'bitmap word read plain sess_rpc': ('r', 'rc = sess_rpc_np(rpc, payload, 1 + 18 + 4, &r);\n        if (rc != EFS_OK)\n            goto out;\n        bits',
+                                        'rc = sess_rpc(rpc, payload, 1 + 18 + 4, &r);\n        if (rc != EFS_OK)\n            goto out;\n        bits', 0),
+    'BEGIN BUSY retried': ('r', 'return sess_retry_until(rpc,payload,plen,out,0);', 'return sess_retry_until(rpc,payload,plen,out,1);', 0),
 }
+
+
+def mutate(text, a, b, n):
+    i = -1
+    for _ in range(n + 1):
+        i = text.index(a, i + 1)
+    return text[:i] + b + text[i + len(a):]
 
 
 def build():
@@ -31,16 +43,16 @@ def run_test():
 
 survived = []
 try:
-    for name, (a, b) in MUTANTS.items():
-        assert orig.count(a) == 1, name
-        src.write_text(orig.replace(a, b))
+    for name, (f, a, b, n) in MUTANTS.items():
+        FILES[f].write_text(mutate(orig[f], a, b, n))
         build()
         rc = run_test()
         print('%-34s %s' % (name, 'killed' if rc else 'SURVIVED'), flush=True)
         if not rc:
             survived.append(name)
 finally:
-    src.write_text(orig)
+    for k, v in FILES.items():
+        v.write_text(orig[k])
     build()
 print('unmutated test rc=%d' % run_test())
 sys.exit(1 if survived else 0)

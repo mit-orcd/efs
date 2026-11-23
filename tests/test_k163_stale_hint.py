@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""K163: the mgmt submit path (`sess_rpc`, shared by `raft-session fence`) follows a
-NOT_PRIMARY hint that names a dead member back to the seed instead of failing IO.
+"""K163: a NOT_PRIMARY hint that names a dead member is definite non-admission, and the
+session fence waits out the election inside its existing 15 s deadline instead of failing.
 
-A stub seed speaks the protocol declaration, LIST_NODES and RAFT_MKFS. Its first
-RAFT_MKFS answer is NOT_PRIMARY with a hint naming member 3, which LIST_NODES places
-on a closed port (the SIGKILLed leader before an election). `efs-mgmt commands-policy
-NODE:PORT get` goes through the same `sess_rpc` as the fence stages.
+A stub seed speaks the protocol declaration, LIST_NODES and RAFT_MKFS. A stale answer is
+NOT_PRIMARY with a hint naming member 3, which LIST_NODES places on a port that refuses
+connections (the SIGKILLed leader before an election).
 
-  1. stale hint, then the seed admits: exit 0 (devel: rc=-1 EFS_ERR_IO, the fence
-     phase=participant-floor failure of the K54 gate);
-  2. the seed answers the stale hint every time: 8 attempts (4 requests, each stale hint
-     costs the request and the failed dial), rc=-15 NOT_PRIMARY (bounded as before; the barrier above retries NOT_PRIMARY inside its own deadline);
-  3. the seed itself is closed: rc=-1 at once, one connection (fail closed, not a loop).
+  1. `efs-mgmt commands-policy` (one sess_rpc, no deadline): a stale hint ends rc=-15 NOT_PRIMARY after
+     ONE request (devel: rc=-1 EFS_ERR_IO), no loop and no pause added; a second call is admitted;
+  2. a seed that is itself closed stays rc=-1;
+  3. `efs-mgmt raft-session fence`: the first request of each kind (BEGIN, the ssh GET, STORAGE_FENCE,
+     the bitmap reads, FINISH, the final GET) is answered with the stale hint; the fence completes rc=0
+     (devel: fails at BEGIN, status 3);
+  4. BEGIN answered BUSY once is NOT retried (BUSY of BEGIN is not a no-op certificate): the fence ends rc=-13.
 
 Usage: test_k163_stale_hint.py [TREE]
 """
@@ -57,11 +58,19 @@ def closed_port():
 HELD = []
 
 
-class Seed:
-    """Answers MKFS with NOT_PRIMARY hint=2 for the first `stale` requests, then OK."""
+BUSY = -13
+CMD_SESSION, SESS_BEGIN, SESS_FINISH, SESS_STORAGE_FENCE = 9, 3, 6, 18
+SESSION_BITS = 4096
 
-    def __init__(self, dead_port, stale):
-        self.dead_port, self.stale, self.mkfs = dead_port, stale, 0
+
+class Seed:
+    """Stub seed. `stale` MKFS requests answer NOT_PRIMARY hint=2 (commands-policy mode); with
+    `fence` set it plays the session fence: the first request of each kind is stale, BEGIN is
+    BUSY once when `busy_begin`, no shard is touched."""
+
+    def __init__(self, dead_port, stale=0, fence=False, busy_begin=False):
+        self.dead_port, self.stale, self.fence, self.busy_begin = dead_port, stale, fence, busy_begin
+        self.mkfs, self.seen, self.finished = 0, set(), False
         self.srv = socket.socket()
         self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.srv.bind(('127.0.0.1', 0))
@@ -78,6 +87,27 @@ class Seed:
                 return
             threading.Thread(target=self.serve, args=(conn,), daemon=True).start()
 
+    def answer(self, req):
+        """(rc, hint, salt) for one RAFT_MKFS request."""
+        self.mkfs += 1
+        if not self.fence:
+            stale = self.mkfs <= self.stale
+            return (NOT_PRIMARY, 2, 0) if stale else (0, -1, 0)
+        sub = req[2]
+        shard = struct.unpack('>I', req[19:23])[0] if sub == 0 else 0
+        kind = (sub, shard >= SESSION_BITS)
+        first = kind not in self.seen
+        self.seen.add(kind)
+        if self.busy_begin and sub == SESS_BEGIN and first:
+            return BUSY, -1, 0
+        if first:
+            return NOT_PRIMARY, 2, 0
+        if sub == SESS_FINISH:
+            self.finished = True
+        if sub == 0 and shard < SESSION_BITS:
+            return 0, -1, 1 | ((1 if self.finished else 2) << 32)
+        return 0, -1, 0
+
     def serve(self, conn):
         with conn:
             while True:
@@ -85,7 +115,7 @@ class Seed:
                 if not head:
                     return
                 n, typ = struct.unpack('>IB', head)
-                exact(conn, n - 1)
+                req = exact(conn, n - 1)
                 if typ == CLIENT_HELLO:
                     body, rt = struct.pack('=iI', 0, VERSION), CLIENT_HELLO_REPLY
                 elif typ == LIST_NODES:
@@ -94,10 +124,8 @@ class Seed:
                     nl.nodes[0].id, nl.nodes[0].addr, nl.nodes[0].port = 3, b'127.0.0.1', self.dead_port
                     body, rt = bytes(nl), LIST_NODES_REPLY
                 elif typ == MKFS:
-                    self.mkfs += 1
-                    stale = self.mkfs <= self.stale
-                    body = struct.pack('=iiQQQ', NOT_PRIMARY if stale else 0, 2 if stale else -1, 7, 3, 1)
-                    rt = MKFS_REPLY
+                    rc, hint, salt = self.answer(req)
+                    body, rt = struct.pack('=iiQQQ', rc, hint, 7, salt, 1), MKFS_REPLY
                 else:
                     return
                 conn.sendall(struct.pack('>IB', len(body) + 1, rt) + body)
@@ -115,26 +143,37 @@ def policy(port):
     return r.returncode, int(m.group(1))
 
 
+def fence(port):
+    r = subprocess.run([str(root / 'efs-mgmt'), 'raft-session', f'127.0.0.1:{port}', 'fence', '11' * 16],
+                       capture_output=True, text=True, timeout=120)
+    m = re.search(r'incomplete: phase=(\S+) epoch=\d+ rc=(-?\d+)', r.stderr)
+    return r.returncode, (m.group(1), int(m.group(2))) if m else None, r.stdout
+
+
 def main():
     dead = closed_port()
     seed = Seed(dead, stale=1)
-    exit_code, rc = policy(seed.port)
-    assert (exit_code, rc) == (0, 0), ('a hint naming a dead member must fall back to the seed', exit_code, rc)
-    assert seed.mkfs == 2, seed.mkfs
+    assert policy(seed.port) == (1, NOT_PRIMARY), 'a hint naming a dead member is NOT_PRIMARY, not IO'
+    assert seed.mkfs == 1, ('one request, no loop in sess_rpc', seed.mkfs)
+    assert policy(seed.port) == (0, 0), 'the next call, from the seed, is admitted'
     seed.close()
-    print('K163 (1): stale hint to a dead member, the seed admits on the retry: rc=0 PASS', flush=True)
+    print('K163 (1): stale hint to a dead member: rc=-15 after one request, then admitted PASS', flush=True)
 
-    seed = Seed(dead, stale=10**6)
-    exit_code, rc = policy(seed.port)
-    assert (exit_code, rc) == (1, NOT_PRIMARY), (exit_code, rc)
-    assert seed.mkfs == 4, ('8 attempts: a request and a failed dial per stale hint', seed.mkfs)
+    assert policy(closed_port()) == (1, -1), 'a closed seed stays EFS_ERR_IO'
+    print('K163 (2): the seed itself unreachable: rc=-1, fail closed PASS', flush=True)
+
+    seed = Seed(dead, fence=True)
+    code, fail, out = fence(seed.port)
+    assert code == 0 and 'status=0 rc=0' in out, ('the fence waits out the stale hints', code, fail, out)
     seed.close()
-    print('K163 (2): the seed keeps naming the dead member: 8 attempts (4 requests), rc=-15 PASS', flush=True)
+    print('K163 (3): fence completes through a stale hint at every phase PASS', flush=True)
 
-    exit_code, rc = policy(closed_port())
-    assert (exit_code, rc) == (1, -1), ('a closed seed stays EFS_ERR_IO', exit_code, rc)
-    print('K163 (3): the seed itself unreachable: rc=-1, fail closed PASS', flush=True)
-    print('K163 stale leader hint: the mgmt submit follows the election back to the seed PASS')
+    seed = Seed(dead, fence=True, busy_begin=True)
+    code, fail, out = fence(seed.port)
+    assert fail == ('begin', BUSY), ('BEGIN BUSY is not retried', code, fail, out)
+    seed.close()
+    print('K163 (4): BEGIN answered BUSY is not retried PASS', flush=True)
+    print('K163 stale leader hint: the fence follows the election inside its deadline PASS')
 
 
 if __name__ == '__main__':
