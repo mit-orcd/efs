@@ -14,6 +14,7 @@ code=r'''
 #include <stdio.h>
 #include <string.h>
 struct efs_raft_host {int running;struct efs_kv *kv;};
+#define host_accepting(h) ((h)->running)
 static struct efs_raft_host h={1,NULL},*g_host=&h;
 static int calls[3],fail,unhosted,forwarded,missing,route=-1;
 int host_namespace_leader_hint(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return route;}

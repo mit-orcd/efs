@@ -280,6 +280,7 @@ test-report-pressure:
 	python3 tests/test_k114_read_sites.py lane_view
 	python3 tests/test_k114_read_sites.py publication
 	python3 tests/test_k106_commit_cut.py
+	python3 tests/test_k160_hosted_slot.py
 	python3 tests/test_node_waiter_cut.py ticket_halted
 	python3 tests/test_node_waiter_cut.py ticket_slow
 	python3 tests/test_node_waiter_cut.py ticket_src
@@ -506,7 +507,7 @@ all: $(LIB) efsd efs-fuse efs-bench efs-mgmt tests
 # helpers built with extra flags). They are real prerequisites of test and
 # test-long, never built inside a recipe, so test-long works on its own and a
 # parallel make cannot start a test before its binary exists.
-TEST_SPECIAL_BINS = tests/test_read_proof_shutdown_client tests/faults/efsd tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/faults/symlink-replay-client tests/nodirect_fs tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
+TEST_SPECIAL_BINS = tests/test_read_proof_shutdown_client tests/faults/efsd tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/faults/symlink-replay-client tests/faults/flock-client tests/nodirect_fs tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
 
 # blake3-bench always relinks so a stale binary cannot linger after CPU changes.
 FORCE:
@@ -584,6 +585,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k_register.py
 	python3 tests/test_k136_digest_verdict.py
 	python3 tests/test_k136_create_capture.py
+	python3 tests/test_k161_retained_create_parent.py
+	python3 tests/test_k161_fault_hooks.py
 	python3 tests/test_k136_own_group.py
 	python3 tests/test_k136_parent_lifetime.py
 	python3 tests/test_k136_create_stamp.py
@@ -685,6 +688,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k159_lookup_pin.py
 	python3 tests/test_k159_lookup_retry.py
 	python3 tests/test_fuse_lease_retention.py
+	python3 tests/test_k21_retry_fairness.py
 	python3 tests/test_inode_lock_stripes.py
 	python3 tests/test_create_admission_wait.py
 	python3 tests/test_lookup_replacement.py
@@ -715,6 +719,11 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_append_cohort.py
 	python3 tests/test_cohort_oversize.py
 	python3 tests/test_txn_coord_read_index.py
+	python3 tests/test_not_running_answer.py
+	python3 tests/test_not_running_reply.py
+	python3 tests/test_remote_cmd_stopping_leader.py
+	python3 tests/test_dual_ladder_not_primary.py
+	python3 tests/test_hintless_ladders.py
 	python3 tests/test_atomic_append_host.py
 	python3 tests/test_host_cover_route.py
 	python3 tests/test_namespace_leader_route.py
@@ -800,6 +809,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_pressure_contention.py
 	python3 tests/test_pressure_wait_budget.py
 	python3 tests/test_pressure_notifications.py
+	python3 tests/test_pressure_signals.py
 	python3 tests/test_pressure_index.py
 	python3 tests/test_query_node_warmup.py
 	python3 tests/test_runtime_exe_identity.py
@@ -1096,6 +1106,7 @@ test-client-memory: tests/test_reply_buffers tests/test_bufpool tests/test_buf_m
 	python3 tests/test_fuse_worker_options.py
 	python3 tests/test_fuse_open_reply.py
 	python3 tests/test_fuse_lease_retention.py
+	python3 tests/test_k21_retry_fairness.py
 	python3 tests/test_inode_lock_stripes.py
 	python3 tests/test_create_admission_wait.py
 	./tests/test_reply_buffers
@@ -1259,7 +1270,7 @@ clean:
 	rm -f $(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(MGMT_OBJ)
 	rm -f src/sim/sim.o src/sim/sim_raft.o src/sim/sim_ctrl.o src/sim/sim_txn.o src/sim/sim_ns.o src/sim/sim_sess.o src/sim/sim_dir.o src/sim/sim_lock.o src/sim/sim_disk.o src/sim/opid.o
 	rm -f $(LIB) efsd efs-fuse efs-bench efs-mgmt blake3-bench
-	rm -f tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/test_follower_bound tests/faults/test_kv_compact_crash tests/faults/efsd tests/nodirect_fs
+	rm -f tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/test_follower_bound tests/faults/test_kv_compact_crash tests/faults/efsd tests/nodirect_fs
 	rm -rf tests/faults/server tests/faults/kv
 	rm -f $(TEST_BINS) tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server
 	rm -f tests/test_ba_delete_accounting tests/test_ba_upload_retire
@@ -1419,6 +1430,13 @@ tests/faults/symlink_rpc.o: src/client/inode_rpc.c src/client/metadata_read_rout
 tests/faults/symlink-replay-client: tests/faults/symlink_rpc.o $(filter-out src/client/inode_rpc.o,$(CLIENT_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $^ $(LDFLAGS) $(FUSE_LIBS)
 
+# K21/K146 flock probe: the admission-refusal hook (inode_rpc.c) and the retry-worker hold (efs_fuse/open.c) only.
+tests/faults/flock_open.o: src/client/efs_fuse/open.c $(wildcard src/client/efs_fuse/*.h) $(wildcard src/client/*.h) $(wildcard src/client/commands/*.h) $(wildcard include/efs/*.h) .build_id.stamp
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client/efs_fuse -c -o $@ $<
+tests/faults/flock-client: tests/faults/symlink_rpc.o tests/faults/flock_open.o $(filter-out src/client/inode_rpc.o src/client/efs_fuse/open.o,$(CLIENT_OBJS)) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $^ $(LDFLAGS) $(FUSE_LIBS)
+
 tests/faults/efsd: $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(LIB) $(LDFLAGS)
 # Task W: exercise the parked real LSM compactor, not a plain library whose
@@ -1505,6 +1523,11 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k114_false_cut.py utimens
 	python3 tests/test_k114_false_cut.py xattr
 	python3 tests/test_k114_false_cut.py flock
+	python3 tests/test_k120_flock_resend.py parked
+	python3 tests/test_k120_flock_resend.py granted
+	python3 tests/test_k120_flock_resend.py leader
+	python3 tests/test_k146_flock_release_retry.py
+	python3 tests/test_k21_flock_admission.py
 	python3 tests/test_k122_late_report.py
 	python3 tests/test_k122_late_report.py two
 	python3 tests/test_k122_late_report.py delta
@@ -1579,6 +1602,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_dir_ops_busy.py
 	python3 tests/test_query_first_catalog.py
 	python3 tests/test_client_processes.py
+	python3 tests/test_k157_stop_lock.py
 	python3 tests/test_shutdown_stuck_worker.py
 	python3 tests/test_read_proof_shutdown.py
 	python3 tests/test_k36_recovery.py

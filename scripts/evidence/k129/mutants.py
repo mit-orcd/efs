@@ -26,7 +26,11 @@ RET = ('    if(rc==EFS_OK)rc=efs_meta_collect_append_completion(&capture,ino,off
        '    finish_free(&c);return rc;\n}\n\n/* Eight deletes')
 AP, MA = 'src/meta/append_plan.c', 'src/meta/meta_apply/append.c'
 BASE = '    if (hole)\n        row.base_size = max_u64(row.base_size, rsv.off + rsv.len);\n'
-# (name, kind, file, old, new, regex the failing test output must match)
+# (name, kind, file, old, new, regex the failing test output must match[, shell command of a fast
+# unit test that compiles itself: run instead of the end-to-end test, no daemon rebuild])
+UB = 'python3 tests/test_append_reserve_budget.py'
+UC = 'make tests/test_append_cleanup >/dev/null 2>&1 && ./tests/test_append_cleanup'
+CA = 'src/client/efs_fuse/append.c'
 MUTANTS = [
     ('foreign-ignored', 'kill', MA, '    return scan.foreign;', '    return 0;',
      r'AssertionError: B appended behind a dead appender with no fence'),
@@ -38,6 +42,14 @@ MUTANTS = [
      '            memset(x->uuid,0,EFS_OPID_UUID_LEN);x->epoch=r.epoch;', r'AssertionError: cause line missing or without the holder'),
     ('holder-first-off-shifted', 'kill', MA, 'x->rows=1;x->first_off=r.off;', 'x->rows=1;x->first_off=r.off+8;',
      r"AssertionError: \('first_off'"),
+    ('cause-flag-sticky', 'kill', CA, "            foreign = 0; /* K129: only the last refusal counts: an ordinary BUSY after a FOREIGN_OPEN means the owner published */\n", '', r'ssertion', UB),
+    ('holder-counts-self', 'kill', CA, "                if (!memcmp(holder.h[i].uuid, q.id.client_uuid, EFS_OPID_UUID_LEN)) continue; /* the caller itself */\n", '', r'ssertion', UB),
+    ('holder-h0-last', 'kill', CA, '                if (!h0) h0 = &holder.h[i];', '                h0 = &holder.h[i];', r'ssertion', UB),
+    ('holder-query-under-lock', 'kill', CA, '        if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }\n        struct efs_msg_append_holders_reply holder;',
+     '        struct efs_msg_append_holders_reply holder;', r'ssertion', UB),
+    ('holder-deadline-not-restored', 'kill', CA, 'efs_client_rpc_append_holders(g_client.export_id, ino, out);\n    efs_client_rpc_set_deadline_ms(saved);',
+     'efs_client_rpc_append_holders(g_client.export_id, ino, out);\n    (void)saved;', r'ssertion', UB),
+    ('holder-epoch-ignored', 'kill', MA, ' || p->h[i].epoch!=r.epoch))i++;', '))i++;', r'ssertion', UC),
     ('watermark-rewound', 'survive', MA, BASE, BASE + '    if (hole) cur.watermark = rsv.off;\n', ''),
     ('retire-as-completed', 'survive', AP, RET, RET.replace('FENCED_HOLE', 'COMPLETED', 1), ''),
     ('hole-zero', 'survive', MA, '    hole = (outcome != EFS_META_APPEND_COMPLETED);', '    hole = 0;', ''),
@@ -54,14 +66,17 @@ def sh(*a, log):
 
 import re
 bad = 0
-for name, kind, rel, old, new, msg in MUTANTS:
+for name, kind, rel, old, new, msg, *unit in MUTANTS:
     p = tree / rel
     orig = p.read_text()
     assert orig.count(old) == 1, (name, 'pattern not unique')
     try:
         p.write_text(orig.replace(old, new))
-        assert sh('make', '-j16', 'tests/faults/efsd', 'efs-fuse', log=out / f'{name}-build.log') == 0, name
-        rc = sh('timeout', '300', 'python3', 'tests/test_k129_dead_appender.py', log=out / f'{name}.log')
+        if unit:
+            rc = sh('sh', '-c', unit[0], log=out / f'{name}.log')
+        else:
+            assert sh('make', '-j16', 'tests/faults/efsd', 'efs-fuse', log=out / f'{name}-build.log') == 0, name
+            rc = sh('timeout', '300', 'python3', 'tests/test_k129_dead_appender.py', log=out / f'{name}.log')
     finally:
         p.write_text(orig)
     tail = (out / f'{name}.log').read_text()[-3000:]

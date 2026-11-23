@@ -46,6 +46,7 @@ static int server_raft_host_query_read(int (*fn)(void *,const struct efs_server_
 static int host_read_index_pair(void *h,uint8_t first,uint8_t second,int *hint)
 {assert(h==g_host && first==0 && second==2);(void)hint;barriers++;return barrier_rc;}
 static int host_query_capable(void *h){assert(h==g_host);return capable;}
+static int server_raft_host_active(void){return 1;}
 static int query_consume(void *ctx,const struct efs_server_query_view *v,int error)
 {struct query_request *q=ctx;assert(q->auth && v==&slot.view && !error);consumed++;return consume_rc;}
 static void query_page_release(struct query_page_session *p,int clear)

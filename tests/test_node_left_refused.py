@@ -90,6 +90,8 @@ int efs_decl_gate_frame(struct efs_decl_gate *g, struct efs_conn *c, uint8_t typ
 static int handler_stop_gate(void) { return 0; }
 /* W153: a formed cluster; the unformed refusal is test_w153_formation's. */
 int server_raft_host_formed(void) { return 1; }
+static int server_answer_not_running(struct efs_conn *c, uint8_t t, const void *p, uint32_t n)
+{ (void)c; (void)t; (void)p; (void)n; return 0; }
 ''' + fn('retired_refuse') + fn('unformed_metadata') + prefix + r'''
         default:
             (void)rc;
@@ -97,6 +99,7 @@ int server_raft_host_formed(void) { return 1; }
             dispatched_type = type;
             membership--;
             break;
+        }
         }
         free(to_free);
     }

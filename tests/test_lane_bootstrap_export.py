@@ -18,6 +18,7 @@ code=r'''
 int efs_chunk_size_valid(uint32_t n){return n>=EFS_MIN_CHUNK_SIZE && n<=EFS_MAX_CHUNK_SIZE && !(n&(n-1));}
 struct server {pthread_mutex_t lock;};
 struct efs_raft_host {int running,n,raft_id;struct server *s;};
+#define host_accepting(h) ((h)->running)
 static struct server server={.lock=PTHREAD_MUTEX_INITIALIZER};
 static struct efs_raft_host host={.running=1,.n=4,.s=&server},*g_host=&host;
 static struct efs_export configured;static int present,boot_rc,boot_calls,put_calls;

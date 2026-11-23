@@ -387,7 +387,7 @@ int efs_meta_apply_utimens(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
         (!u->expect_gen || !(u->mask & EFS_META_SET_MTIME)))
         return EFS_ERR_INVAL;
     rc = u->lane_bits && u->group_set ? EFS_ERR_NOT_FOUND
-                                      : efs_meta_apply_get_inode(kv, ino, &row);
+                                      : efs_meta_apply_get_parent_row(kv, ino, &row); /* K161: an intent is BUSY, not absent */
     if (rc == EFS_ERR_NOT_FOUND && u->lane_bits && u->expect_gen &&
         (u->mask & EFS_META_SET_MTIME)) {
         memset(it, 0, sizeof(it));

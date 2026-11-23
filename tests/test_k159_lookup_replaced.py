@@ -25,16 +25,21 @@ src = r'''
 #define EFS_OK 0
 #define EFS_INODE_RPC_BUSY 7
 #define EFS_INODE_RPC_OK 0
+#define EFS_INODE_RPC_NOT_PRIMARY 9
+#define EFS_INODE_RPC_ERROR 1
+#define EFS_ERR_NOT_PRIMARY (-15)
 #define HOST_READ_TRIES 80
 #define HOST_TICK_US 5000
 typedef uint64_t efs_ino_t;
 struct efs_msg_inode_reply { int status; };
 struct efs_msg_inode_lookup_reply { struct efs_msg_inode_reply rpc; };
+static void set_inode_rc(struct efs_msg_inode_reply *r, int rc, int hint) { (void)hint; r->status = rc == EFS_ERR_NOT_PRIMARY ? EFS_INODE_RPC_NOT_PRIMARY : EFS_INODE_RPC_ERROR; }
 static __thread int t_lookup_replaced;
 static __thread uint8_t t_lookup_group;
 static __thread uint64_t t_lookup_applied;
 struct host_view { int has; uint64_t applied; };
 struct efs_raft_host { int gv; };
+#define host_accepting(h) ((void)(h),1)
 static struct efs_raft_host host_obj, *g_host = &host_obj;
 static uint64_t applied_now, clock_us;
 static uint64_t now_us_(void) { return clock_us; }
