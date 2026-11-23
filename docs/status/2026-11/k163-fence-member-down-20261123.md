@@ -2,8 +2,8 @@
 
 Verdict: FIX, with a residual. Cause traced by reading, reproduced live and with a deterministic stub; fixed in
 `sess_rpc` (`src/mgmt/efs_mgmt.c`) and in the retry of the plain fence steps (`src/common/session_revoke.c`).
-Live, one fence per kill, no retry wrapper: 3 of 36 complete on devel `c60946b3f`, 23 of 36 on the head
-(`784a7d029`). The other 13 are not stale-hint failures: 9 in cleanup and 4 BEGIN answered BUSY, see Residual.
+Live, one fence per kill, no retry wrapper, on devel `72c7fcea2` (wave 117): 4 of 36 complete; on the head
+(HEADREF, devel merged): 26 of 36. The other 10 are not stale-hint failures: 9 in cleanup and 1 BEGIN answered BUSY, see Residual.
 The K163 row is the coordinator's.
 
 ## Cause
@@ -70,50 +70,52 @@ each on plain `sess_rpc`; BEGIN BUSY retried. Not covered by the stub: ACK (need
 `scripts/evidence/k163/live_fence.py TREE ROUNDS`: four formed efsd on private ports; per round admit a ticket,
 SIGKILL the leader of group 0 or 2, run `raft-session fence` once through a survivor, no retry wrapper. Six copies in
 parallel, six rounds each (36 per tree), node9900, trees from `git archive`, built there. Load average at batch
-start 0.64 (devel) and 0.65 (head); each batch adds six clusters. Raw logs: `~/efs-artifacts/w8-k163-20261123/`
-(`lf3-dev3-*.log`, `lf3-fix3-*.log`, `lf4-1.log`, listed in `SHA256SUMS` there, which itself hashes to
-`aee4027e91aa656d...` at the time of writing).
+start 9.4 (devel) and 9.0 (head), other sessions' work on the host; each batch adds six clusters. Raw logs:
+`~/efs-artifacts/w8-k163-20261123/` (`lf5-dev4-*.log`, `lf5-fix4-*.log`, `lf4-1.log`; every file is in the
+`SHA256SUMS` there, which hashes to `02fcea45c714d216...`). Earlier batches (36 rounds each, load 0.6: devel
+`c60946b3f` 3 of 36, first head 23 of 36; first fix version 10 of 24) agree and are superseded.
 
 | Tree | Rounds | fence rc=0 | begin rc=-1 (IO) | begin rc=-13 | participant-floor rc=-1 | cleanup |
 |---|---|---|---|---|---|---|
-| devel `c60946b3f` | 36 | 3 | 23 | 3 | 6 | 1 (rc=-1) |
-| head `784a7d029` | 36 | 23 | 0 | 4 | 0 | 9 (rc=-13) |
-
-Earlier 24-round runs of the first version of the fix (`a310283bf`: 10 of 24, 7 ended `begin` status 7) are
-superseded by this table.
+| devel `72c7fcea2` | 36 | 4 | 24 | 0 | 4 | 4 (rc=-1) |
+| head HEADREF | 36 | 26 | 0 | 1 | 0 | 9 (rc=-13) |
 
 ## Residual
 
-- **BEGIN answered BUSY** (4 of 36 on the head, 3 on devel): the reply is BUSY at once (0.4 s), right after the
+- **BEGIN answered BUSY** (1 of 36 on the head): the reply is BUSY at once (0.4 s), right after the
   previous round restarted the killed member; BEGIN is not retried on BUSY by design. Not analysed further.
-- **Cleanup, 9 of 36 on the head, all with victim member 2, 20 s, rc=-13 `uncertified-busy`.** What the code does:
+- **Cleanup, 9 of 36 on the head (9 of 9 with victim member 2), 20 s, rc=-13 `uncertified-busy`.** What the code does:
   `efs_session_cleanup_bounded` retries NOT_PRIMARY every 50 ms for its 20 s budget (`EFS_SESSION_CLEANUP_BUDGET_MS`)
   and, when the budget ends with no other result, returns its initial value EFS_ERR_BUSY. So these runs got
   NOT_PRIMARY (hint naming the killed member 2) for the whole 20 s. After the failure the survivors lead both
   groups (`lf4-1.log`: groups 0 and 2 led by member 3), so the election finished, but not within 20 s for the
   groups cleanup used; which group and why was not traced. Did my change cause it? It did not create the
-  unavailability: on devel the same state ended at once as rc=-1 (IO, 1 of the 4 rounds that reached cleanup);
-  the head waits the 20 s and reports BUSY. The head reaches cleanup in 32 of 36 rounds, devel in 4 of 36, so
+  unavailability: on devel the same state ended at once as rc=-1 (IO, 4 of the 8 rounds that reached cleanup);
+  the head waits the 20 s and reports BUSY. The head reaches cleanup in 35 of 36 rounds, devel in 8 of 36, so
   the counts are not comparable as rates. The budget is unchanged.
 
 ## Host checks
 
-Head `12955198c` product code (the later commit changes tests and the driver only), node9900, Python 3.9.25,
-shared with a wave gate (load 1.5 to 18):
+Head HEADREF (devel `72c7fcea2` merged), node9900, Python 3.9.25, load 7 to 10 from other sessions; logs `r4-*.log`:
 
 | Check | Result |
 |---|---|
-| `make -j16 all` | 0 |
-| `tests/test_k163_stale_hint.py` | devel FAIL (part 1), head PASS (4 parts) |
-| mutants | 7 of 7 killed, unmutated PASS |
-| `test_make_test_recipe.py` | 0 |
-| TSan, ASan (`make tsan-check`, `asan-check`) | each 1 failed (70, 84 run): `meta_apply` at `tests/test_meta_apply.c:2193` (K161); also fails on the base `fd14c1cf3` |
-| `make test` at `12955198c` | rc=2: `tests/test_storage_fence_retry.py` sliced the barrier by its old text (my change broke it); fixed in `784a7d029` |
-| `make test` at `784a7d029` | RESULT_TEST |
+| `make -j16 all` (devel tree, head tree) | 0, 0 |
+| `tests/test_k163_stale_hint.py` | devel `72c7fcea2` FAIL (part 1), head PASS (4 parts) |
+| mutants (`mutants.py`, 7) | 7 of 7 killed, unmutated PASS, exit 0 |
+| `make -i -j16 test EFS_TEST_JOBS=8` | exit 0, no ignored errors |
+| TSan (`make tsan-check`) | PASS, 70 run, 0 failed |
+| ASan (`make asan-check`) | PASS, 84 run, 0 failed |
+
+Before the merge, `make test` on the earlier head showed that three tests slice `session_revoke.c` or `sess_rpc`
+by their text (`test_storage_fence_retry.py`, `test_session_finish_retry.py`, `test_session_fence_finish.py`,
+`test_mgmt_session_routing.py` needed no change after the `efs_connect_declared` rework; `test_declaration_gate_handler.py`
+forbids a second `efs_connect_tcp` in efs-mgmt); they were updated and now pass.
 
 ## Not verified
 
-- Why cleanup sees NOT_PRIMARY for 20 s after killing member 2, and why BEGIN is BUSY after the restart.
+- Why cleanup sees NOT_PRIMARY for 20 s after killing member 2 (9 of 9), and why BEGIN is BUSY after the restart.
+- A hinted member that refuses the declaration (version) now ends NOT_PRIMARY, not IO (see Fix); not exercised.
 - ACK on the head through the stub; the load 25 or more sighting on fstor007 (not used).
 - A member killed after the request was sent (IO from `send_recv`) is unchanged: ambiguous, not resent.
 
