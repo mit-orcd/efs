@@ -1,41 +1,53 @@
 # Stage 2 harness changes H1, H3 and H5 (Task S2, Nov 23)
 
-**Verdict: PASS for the three harness changes** (driver test, plan check and two real `identity` runs); no Stage 2 item, K row, checklist mark or ledger row changes because of it. Related: [run map](stage2-run-map-20261122.md) (items A1, A5, D5; section "Harness changes").
+**Verdict: PASS for the three harness changes** (driver test, plan check and five real `identity` runs, after the review fixes); no Stage 2 item, K row, checklist mark or ledger row changes because of it. Related: [run map](stage2-run-map-20261122.md) (items A1, A5, D5; section "Harness changes").
 
 - **Purpose:** the Stage 2 harness changes of the run map that need no user answer. No product code changed.
-- **Tested source:** branch `claude/s2-stage2-harness-228835`, commit `c99502431332057a9c0679c3c48eca15dd00b076` (changes `scripts/qualify.py`, `scripts/qualify_matrix.json`, `tests/test_qualify_driver.py`). Built on node9900 from `git archive` of that commit: `make -j16 efsd efs-fuse efs-mgmt EFS_GIT_ID=<commit> EFS_GIT_DESCRIBE=c99502431-cand EFS_GIT_BRANCH=claude/s2-stage2-harness-228835` (10.5 s, rc 0); all three report `c99502431-cand`.
-- **Environment:** node9900 (RHEL 9, Python 3.9.25, xfs), TCP loopback, three members, ports 21140 and 21100. `uptime`: load average 2.08, 3.62, 4.26 before and 2.09, 3.51, 4.21 after.
+- **Tested source:** branch `claude/s2-stage2-harness-228835`, head `583da43b77bc493057302760b7018e8f79dbec59` (changes `scripts/qualify.py`, `scripts/qualify_matrix.json`, `tests/test_qualify_driver.py`; later commits only add this page and the graph).
 
 ## What changed
 
 | Id | Change | Item |
 | --- | --- | --- |
-| H5 | Matrix item D5 lists `once` (the gate runs in `loopback-3`, skipped at 6 and 9); the five `disks` notes say what is now recorded | D5, A5 |
-| H3 | Every gate's `result.json` has `host_env`: work dir, mount point, filesystem type, mount options, free and total bytes; with `--rdma-dev` also the device's presence, GUID and firmware | A5 |
-| H1 | The `identity` gate fails when the binaries' build id carries no prefix (7 or more hex digits) of `--candidate`; it records sha256 of `efsd`, `efs-fuse`, `efs-mgmt` (and `tests/faults/efsd` when built) per host in `identity-*.json` and the gate fixture; a selected `ao-readdir` or `soak` with no `tests/faults/efsd` ends the run before any cluster starts, with one message and a `_preflight` FAIL record | A1, C4, E4 |
+| H5 | Matrix item D5 lists `once` (the gate runs in `loopback-3`, skipped at 6 and 9); the five `disks` notes and the D5 note say what is recorded and where it runs | D5, A5 |
+| H3 | Every gate's `result.json` has `host_env`, the start-of-run figure for the driver's work directory: mount point, filesystem type, mount options, free and total bytes; with `--rdma-dev` also the device's presence, GUID and firmware. An unreadable value is recorded as "unavailable", never aborts the run | A5 |
+| H1 | `identity` compares the commit token of the binaries' describe string with `--candidate` and records sha256 per host (see below); a selected `ao-readdir` or `soak` with no `tests/faults/efsd` ends the run before any cluster starts, with one message and a `_preflight` FAIL record | A1, C4, E4 |
 
-The binary reports `EFS_GIT_DESCRIBE`, not `EFS_GIT_ID`, so the comparison is against the commit prefix inside the describe string; a build whose describe carries no commit digits cannot match and fails. A build with no git metadata stays NOTRUN. A cluster description without a frozen commit compares nothing. The setup-failure gate reason now reads "setup refused:" (it also covers the preflight).
+**Identity verdicts.** PASS needs all of: a readable build id with git metadata (otherwise NOTRUN, as before); a well-formed `--candidate` of 9 to 40 lowercase hex digits (absent: NOTRUN "no frozen --candidate"; malformed, for example `CANDIDATE` or uppercase: FAIL); the describe token before ` (branch` not `-dirty` (FAIL) and carrying a commit of 9 or more digits that is a prefix of the candidate or has the candidate as its prefix (a describe abbreviates, so one side is always the shorter; anything else FAIL); sha256 of `efsd`, `efs-fuse`, `efs-mgmt` on every harness host, and of `tests/faults/efsd` when a fault gate is selected (a missing one: NOTRUN "no sha256 for HOST:FILE"). The end-of-run identity read fails the run when any hash changed since the start. Branch names, tags and dates in the key are not compared.
 
-## Runs
+## Runs (second round, head `583da43b77bc493057302760b7018e8f79dbec59`)
 
-| Run | Command (in the tree built above) | Exit | Result |
+node9900 (RHEL 9, Python 3.9.25, xfs), three members over TCP loopback, ports 21140 and 21100. Source: gzipped `git archive` of the head, no wave gate running (`ps` showed no `make_test_summary`, `sanitizer_check` or `efs-merge`). Build: `make -j16 efsd efs-fuse efs-mgmt EFS_GIT_ID=<head> EFS_GIT_DESCRIBE=... EFS_GIT_BRANCH=...` rc 0 per variant. `uptime` load average 0.91, 0.59, 0.35 before and 3.96, 1.62, 0.72 after. Raw: node9900 `~/efs-artifacts/s2-20261123-r2/` (`SHA256SUMS` sha256 `e959293ea4245d1c6525770b14e107e50ba08275421627028d2651b07af19d5c`); trees deleted.
+
+| Run | Build under test | Exit | Result |
 | --- | --- | ---: | --- |
-| Driver test | `python3 tests/test_qualify_driver.py` | 0 | PASS (Linux, at `c99502431`; the H5 matrix check was added after that run and ran on the Mac only, plus `py_compile` on node9900; on the Mac the test stops at the `/proc`-only `_node` part, after the new checks) |
-| Plan check | `python3 scripts/qualify.py plan --matrix scripts/qualify_matrix.json --check` | 0 | 26 items, 5 topologies OK |
-| `identity`, right candidate | `python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate c99502431332057a9c0679c3c48eca15dd00b076 --work W --out O --gates identity --port-base 21140 --private-port-base 21100` | 0 | gate PASS; sha256 efsd `0d2ccda3a885…`, efs-fuse `cd612ca76854…`, efs-mgmt `9f084accfd40…`; `host_env` xfs, `rw,relatime,attr2,inode64,logbufs=8,logbsize=32k,noquota`, 1.84 TB free |
-| `identity`, wrong candidate | same with `--candidate 0123456789abcdef0123456789abcdef01234567` | 1 | gate FAIL: build identity `c99502431-cand (branch claude/s2-stage2-harness-228835)` does not carry the `--candidate` commit |
+| `python3 tests/test_qualify_driver.py` | head | 0 | PASS |
+| `py_compile` of the test, Python 3.9 | head | 0 | PASS |
+| plan check | head | 0 | 26 items, 5 topologies OK |
+| `identity`, right `--candidate` (the head) | describe `583da43b7-cand` | 0 | PASS |
+| `identity`, wrong `--candidate` (`0123456789ab...`) | same | 1 | FAIL, does not carry the commit |
+| `identity`, dirty build | describe `583da43b7-dirty` | 1 | FAIL, dirty build |
+| `identity`, branch-named build | describe `0123abcde-cand`, branch named like the candidate | 1 | FAIL, does not carry the commit |
+| `identity`, unreadable `efs-mgmt` hash (`chmod 111`) | right build | 3 | NOTRUN, no sha256 for local:efs-mgmt |
+
+The command of each identity run is `python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate C --work W --out O --gates identity --port-base 21140 --private-port-base 21100`.
+The first round (head `c99502431`, before the review fixes) gave the same right and wrong results and is superseded.
 
 ## Mutants (each killed by `tests/test_qualify_driver.py`)
 
-- H1 compare: replace the prefix test in `candidate_mismatch` by `if True:` → the wrong candidate passes, assertion fails.
-- H1 early refusal: make `preflight` return at once (`if True:`) → the missing-fault-tree check gets `None`.
-- H3: drop `host_env` from the `GateRun` record → `KeyError: 'host_env'` in the stub run.
-- H5: restore the old D5 topologies (3, 6, 9) → the new matrix check in the test fails (`D5`, `6-member`, only `d5-expiry`, which is skipped there). The plan check alone does not catch it.
+- Missing sha256 not refused (`if absent:` → `if False:`) → the missing-hash cases fail.
+- Start and end hash compare removed → the changed-hash case fails.
+- Absent candidate returns no verdict → the NOTRUN case fails.
+- Compare against the whole key instead of the describe token → the branch-named case fails.
+- `-dirty` check removed → the dirty case fails.
+- Preflight disabled (returns at once) → the missing-fault-tree test and the CLI exit-1 test fail.
+- `host_env` dropped from the gate record → `KeyError: 'host_env'`.
+- D5 listing 3, 6 and 9 again → the matrix check in the test fails (the plan check alone does not catch it).
 
 ## Limitations
 
-Not run: the preflight on a host with a real missing `tests/faults/efsd` (covered by the unit test only); an RDMA run (`host_env.rdma` is unit-tested against an absent device only); six or nine members. `host_env` describes the driver's work directory, not remote hosts. Raw logs and result files: node9900 `~/efs-artifacts/s2-20261123/` (user erbmi1; `SHA256SUMS` sha256 `559a35cb9a1b0f1df2b3d5d8d6ff09235c3804626a86380cf6f8ac51fc6e80fc`); trees deleted.
+Not run: a real `soak` or `ao-readdir` without the fault build (stub tests and the CLI exit-1 test only), the end-of-run hash comparison on a real cluster that swaps a binary (unit-tested), anything over RDMA, 6 or 9 members. `host_env` covers the driver's work directory only; remote disks and HCAs stay unrecorded, so A5 stays class (b). The identity gate stays NOTRUN when the build id is missing or unreadable, before any comparison. The Mac cannot run the driver test to completion (`/proc`); the host ran it at the head.
 
 ## Reproduction
 
-Build as above, then the commands in the table; delete the work and source trees with `~/bin/edelete --force --delete`.
+Upload a gzipped `git archive` of the commit, build as above on a Linux host, run the commands in the table, delete the trees with `~/bin/edelete --force --delete`.
