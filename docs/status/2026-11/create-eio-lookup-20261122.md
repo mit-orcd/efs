@@ -191,7 +191,7 @@ own, so most of round 3 did not change what a client receives.
   now stays while the view names that member.
 - **Tests.** `tests/test_not_running_reply.py` runs the real builder for every
   message type of the enum (a type that is neither answered nor exempt, with its
-  reason, fails; seven mutants: a silent drop, INVAL, a hint, a short reply, an
+  reason, fails; twelve mutants after round 5: a silent drop, INVAL, a hint, a short reply, an
   MKFS rc and hint, the receipt reply); the dispatcher itself is not linked into a
   test (it needs a live connection and the whole server), so its wiring is a
   source check: one call, before the switch, the reply sent.
@@ -218,17 +218,17 @@ own, so most of round 3 did not change what a client receives.
   - *Client ladders that returned the status.* The single-group ladder (`rpc_send_recv_shard_once`), the
     getchunks ladder and the dual ladder already skip the refuser on a hintless NOT_PRIMARY. The writer-view,
     publication, lane writer view and lane bootstrap ladders returned it to the caller, and the readdir ladder
-    returned it too (EBUSY at best); they now pause and ask another voter (the readdir ladder uses its
-    `transport_retry`, bounded by the voter count; bootstrap has no skip and re-picks the owner).
-    `tests/test_hintless_ladders.py` runs the writer-view ladder with a mutant; the other four edits are the
-    same few lines and are not run by a test.
+    returned it too (EBUSY at best); round 5 below replaces that first fix.
   - *mgmt.* `efs-mgmt` `sess_rpc` retries a NOT_PRIMARY without a hint against the seed up to 8 times, 50 ms
     apart, and returns it; raft-append-holders and the others print it. Read, not run.
-  - *N1.* The dispatcher gate is now `running && !stopping`; `server_raft_host_stop` sets `stopping` first, so new
+  - *N1.* The dispatcher gate is `running && !stopping`; `server_raft_host_stop` sets `stopping` first, so new
     requests are refused from the start of the stop while `running` stays set for the joins that need the pump
-    (clearing it first would stop the pump under an in-flight propose). Inside the switch the host-backed
-    cases no longer re-read `server_raft_host_active()`: the request was served or answered once, and a stop that
-    begins after the step reaches the handler's own entry check (NOT_PRIMARY), never an INVAL or a drop.
+    (clearing it first would stop the pump under an in-flight propose). `running` stays 1 while the stop destroys
+    `query_lock`, finishes `fin` and frees `h`. A request that passed the dispatcher step is safe against that only
+    because the connection handlers drain before the host stops (`efsd.c`, `shutdown_bounded`), not because of an
+    ordering inside the host. Inside the switch the host-backed cases do not re-read the state; a stop that begins
+    after the step reaches the handler's own entry check, which reads `running` and `stopping` (`host_accepting`)
+    and answers NOT_PRIMARY, never an INVAL or a drop.
   - *N2.* `server_raft_host_query_snapshot` and `server_raft_host_query_page` answer BUSY when the host is not
     serving, since `query_lock` is destroyed during the stop.
   - *N3, known.* With every member not running the client returns BUSY at its deadline, cycling the
@@ -240,8 +240,33 @@ own, so most of round 3 did not change what a client receives.
   `tests/live/y3-not-running-diag.patch`; its results on node9900 were not read
   yet. Peer and management replies that still say INVAL or BUSY when not running
   (mkfs entry excepted: mkfs, status, kv_digest, resync, step_down,
-  recovery_group, recovery_scan, recovery_mark, host_append_owner, the BUSY fence)
+  recovery_group, recovery_mark, host_append_owner, the BUSY fence)
   and a fragment PUT during a stop (answers IO) are known and unchanged.
+  Three server-to-server types call a host entry and are exempt from the dispatcher step on purpose:
+  PACK_OBJECT_READ and RECOVERY_SCAN answer rc NOT_PRIMARY (the reading member goes on to the next hosting
+  peer; `recovery.c` treats NOT_PRIMARY as transient and retries the page after `RV_RETRY_MS`);
+  STORAGE_SESSION_FENCE answers BUSY while the host is not running (K109: not sealed is not a refusal) and
+  the fencing caller retries. The exempt list in `tests/test_not_running_reply.py` says so per type.
+
+### Round 5 (review of e1b01f571, host-free)
+
+- *B1/N3, one helper for the hintless ladders.* `rpc_hintless_refused` sets `skip` to the refuser and clears
+  the target; the next pick goes to a different voter at once with no new pause. The existing backoff
+  (`rpc_writer_retry_pause`) applies only after every voter of the group has refused in the same call. Writer
+  view, publication, lane writer view, lane bootstrap and readdir use it. Lane bootstrap now picks through
+  `rpc_hint_or_voter` with the skip (it re-picked the owner before and could ask the refuser again).
+- *B2, readdir.* A hintless NOT_PRIMARY no longer marks a live member down or ends EIO: it sets the skip, goes
+  through the existing BUSY retry (`attempt < 15`), and ends NOT_PRIMARY (a BUSY, not EIO) when every voter
+  refused; no `note_fail`.
+- *N1, readdir entry.* The not-running answer sets `out->status` directly; `set_inode_rc` stores `primary_id`
+  at the offset of this reply's `format` word. `tests/test_not_running_answer.py` checks `format` with a mutant.
+- *N2, entry checks.* Every handler entry tests `host_accepting(h)` (`running && !stopping`); a source check
+  fails an entry that tests `running` alone. The dead `serving` locals and the LOOKUP `if (!serving) break`
+  are removed. The dispatch `if` and `switch` are braced.
+- *Tests.* `tests/test_hintless_ladders.py` now runs all five ladders with scripted refusals: one refusal then an answer (the next voter is asked at once, nobody marked down)
+  and every voter refusing (the backoff runs once, the call ends bounded, not EIO). Seven mutants: the branch result
+  ignored in each of the five ladders, the skip not set, and an unconditional wait. The first hop's wait, bootstrap's
+  skip and readdir's EIO are covered by those runs, not by their own mutants. Linux runs owed: `make test`, TSan, ASan, the member-stop loop.
 
 ## 8. The one unexplained `efsd` exit (run 4, `w112-46-5`)
 

@@ -14,7 +14,7 @@ code=r'''
 #include <string.h>
 struct efs_raft_host {int raft_id;};
 struct efs_conn {int unused;};static struct efs_conn connection;
-static int delta,bad_type,drops,releases,sends,host_calls,active=1;
+static int delta,bad_type,drops,releases,sends,host_calls;
 static int peer_addr(struct efs_raft_host*h,int id,char*name,size_t cap,uint16_t*port){(void)h;(void)id;strncpy(name,"127.0.0.1",cap);*port=19001;return 0;}
 static struct efs_conn *server_peer_conn_get(const char*h,uint16_t p){(void)h;(void)p;return &connection;}
 static void server_peer_conn_drop(const char*h,uint16_t p,struct efs_conn*c){(void)h;(void)p;(void)c;drops++;}
@@ -28,7 +28,6 @@ int efs_conn_send_msg(struct efs_conn*c,uint8_t t,const void*p,uint32_t len){(vo
 int efs_conn_recv_msg(struct efs_conn*c,uint8_t*t,void**buf,uint32_t*len){(void)c;
  struct efs_msg_inode_lookup_reply*r=calloc(1,sizeof(*r)+1);assert(r);r->rpc.status=EFS_INODE_RPC_NOT_FOUND;r->parent_state=EFS_LOOKUP_PARENT_PRESENT;r->parent.ino=7;r->parent.uid=123;
  *buf=r;*len=sizeof(*r)+delta;*t=bad_type?EFS_MSG_INODE_GETATTR_REPLY:EFS_MSG_INODE_LOOKUP_REPLY;return 0;}
-#define serving active
 static void server_raft_host_lookup(efs_ino_t parent,const char*name,struct efs_msg_inode_lookup_reply*out){assert(parent==7&&!strcmp(name,"child"));host_calls++;out->rpc.status=EFS_INODE_RPC_NOT_FOUND;out->parent_state=EFS_LOOKUP_PARENT_PRESENT;out->parent.ino=parent;}
 '''+peer+r'''
 static void handle(uint8_t type,void*payload,uint32_t payload_len){struct efs_conn*conn=&connection;switch(type){
@@ -48,7 +47,6 @@ int main(void){struct efs_raft_host h={0};struct efs_msg_inode_lookup q={.parent
  memset(q.name,'x',sizeof(q.name));handle(EFS_MSG_INODE_LOOKUP,&q,sizeof(q));assert(host_calls==1&&sent.rpc.status==EFS_INODE_RPC_INVAL);
  q.name[0]=0;handle(EFS_MSG_INODE_LOOKUP,&q,sizeof(q));assert(host_calls==1);
  strcpy(q.name,"child");q.parent=0;handle(EFS_MSG_INODE_LOOKUP,&q,sizeof(q));assert(host_calls==1);
- int before_sends=sends;active=0;handle(EFS_MSG_INODE_LOOKUP,&q,sizeof(q));assert(sends==before_sends&&!releases);
  return 0;}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-lookup-boundary-') as d:

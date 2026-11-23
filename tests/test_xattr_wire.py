@@ -16,7 +16,6 @@ code = r'''
 #include <string.h>
 static int calls, expect_identity;
 static uint8_t status;
-static const int serving=1;
 static void server_raft_host_xattr(efs_ino_t ino,uint8_t op,uint32_t flags,
  const uint8_t *name,uint16_t nlen,const uint8_t *val,uint32_t vlen,
  const struct efs_opid_req *q,struct efs_msg_xattr_reply *out,uint32_t *len){

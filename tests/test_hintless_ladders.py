@@ -1,59 +1,123 @@
 #!/usr/bin/env python3
-"""K156 round 4: the real efs_client_rpc_writer_view ladder on a NOT_PRIMARY answer without a hint (a
-member that is stopping). It used to return that status to the caller; it now pauses and asks another
-voter, skipping the member that refused, and ends in the other voter's answer. Mutant: the new branch
-removed (the status is returned)."""
+"""K156 round 5: the real client ladders on a NOT_PRIMARY answer without a hint (a member that is stopping or an
+election): writer view, lane writer view, lane bootstrap, publication and readdir. Each asks the next voter at once
+(no new wait), skipping the member that refused, marks nobody down, and ends in that voter's answer; when every
+voter refuses the existing backoff runs once and the call ends bounded, never in EIO (NET). Mutants: the branch
+removed (the status is returned), the skip not set, an unconditional wait."""
 from pathlib import Path
-import subprocess, sys, tempfile
+import re, subprocess, sys, tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent)); from sanitize_env import cflags, wrap
-root = Path(__file__).resolve().parents[1]; r = (root / 'src/client/inode_rpc.c').read_text()
-a = r.index('int efs_client_rpc_writer_view(')
-fn = r[a:r.index('\n}\n', a) + 3]
-BRANCH = 'if (reply.status == EFS_INODE_RPC_NOT_PRIMARY) {'
-assert fn.count(BRANCH) == 1
-code = r'''
+root = Path(__file__).resolve().parents[1]; src = (root / 'src/client/inode_rpc.c').read_text()
+def func(sig):
+    a = src.index(sig); return src[a:src.index('\n}\n', a) + 3]
+helper = func('static int rpc_hintless_refused(')
+# name, signature, call, reply struct, its status field, whether the reply is read-dir shaped
+LADDERS = [
+    ('writer_view', 'int efs_client_rpc_writer_view(', 'efs_client_rpc_writer_view(7,1,0,&out)', 'struct efs_msg_inode_writer_view_reply', 'status', 'EFS_MSG_INODE_WRITER_VIEW_REPLY', 'struct efs_msg_inode_writer_view_reply out;'),
+    ('lane_writer_view', 'int efs_client_rpc_lane_writer_view(', 'efs_client_rpc_lane_writer_view(7,1,0,4194304,&out)', 'struct efs_msg_lane_writer_view_reply', 'view.status', 'EFS_MSG_LANE_WRITER_VIEW_REPLY', 'struct efs_msg_lane_writer_view_reply out;'),
+    ('lane_bootstrap', 'int efs_client_rpc_lane_bootstrap(', 'efs_client_rpc_lane_bootstrap(1,7,1,0,4194304,&out)', 'struct efs_msg_lane_writer_view_reply', 'view.status', 'EFS_MSG_LANE_BOOTSTRAP_REPLY', 'struct efs_msg_lane_writer_view_reply out;'),
+    ('publication', 'int efs_client_rpc_publication(', 'efs_client_rpc_publication(&preq,1,&out)', 'struct efs_msg_publication_reply', 'rpc.status', 'EFS_MSG_PUBLICATION_STATUS_REPLY', 'struct efs_msg_publication_reply out; struct efs_msg_publication preq; memset(&preq,0,sizeof preq); preq.rec.ino=7;'),
+    ('readdir', 'int efs_client_rpc_readdir_cur(', 'efs_client_rpc_readdir_cur(1,7,NULL,&cnt,&sr,nm,&dn)', 'struct efs_msg_inode_readdir_reply', 'status', 'EFS_MSG_INODE_READDIR_REPLY', 'struct efs_msg_inode_readdir_reply out; uint32_t cnt=4,sr=0,dn=0; char nm[EFS_MAX_NAME]="";'),
+]
+PRELUDE = r'''
 #include "client_internal.h"
+#include "efs/meta_apply.h"
+#include "efs/kv_key.h"
+#include "efs/raft.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-static int past, nrecv, picked[8], skips[8], npick;
-static struct efs_conn c1, c2;
+struct efs_client g_client;
+static int past, nrecv, npick, pauses, note_fail, retry_peer, picked[16], skips[16], all_refuse, voters_mask = 7;
+static struct efs_conn c1, c2, c3;
 static void vic_mut(efs_ino_t i){(void)i;}
-static int rpc_status_to_efs(uint8_t st){return st==EFS_INODE_RPC_OK?EFS_OK:st==EFS_INODE_RPC_NOT_PRIMARY?EFS_ERR_NOT_PRIMARY:EFS_ERR_IO;}
-int efs_client_rpc_past_deadline(void){return ++past>8;}
-static int rpc_writer_retry_pause(unsigned a){(void)a;return EFS_OK;}
-static void rpc_retry_peer(uint32_t s,efs_node_id_t n,efs_node_id_t *t,efs_node_id_t *k,int f){(void)s;(void)n;(void)t;(void)k;(void)f;}
-/* two voters; the picker never returns the skipped one while another exists */
-static struct efs_conn *rpc_hint_or_voter(uint32_t sh,efs_node_id_t *target,efs_node_id_t skip,efs_node_id_t *nid){(void)sh;(void)target;
- skips[npick]=(int)skip;*nid=skip==1?2:1;picked[npick++]=(int)*nid;return *nid==1?&c1:&c2;}
+int efs_client_rpc_past_deadline(void){return ++past>40;}
+static int rpc_writer_retry_pause(unsigned a){(void)a;pauses++;return EFS_OK;}
+static uint32_t raft_group_voters(uint8_t g,int n){(void)g;(void)n;return (uint32_t)voters_mask;}
+uint32_t efs_kv_lane_shard(efs_ino_t i,uint8_t l){(void)i;(void)l;return 0;}
+static int rpc_status_to_efs(uint8_t st){return st==EFS_INODE_RPC_OK?EFS_OK:st==EFS_INODE_RPC_NOT_FOUND?EFS_ERR_NOT_FOUND:st==EFS_INODE_RPC_NOT_PRIMARY?EFS_ERR_NOT_PRIMARY:EFS_ERR_IO;}
+static void rpc_retry_peer(uint32_t s,efs_node_id_t n,efs_node_id_t *t,efs_node_id_t *k,int f){(void)s;(void)n;(void)t;(void)k;(void)f;retry_peer++;}
+void efs_client_node_note_fail(efs_node_id_t n){(void)n;note_fail++;}
+int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
+/* three voters; every picker skips the refused one while another exists */
+static struct efs_conn *pick(efs_node_id_t *nid,efs_node_id_t skip){skips[npick]=(int)skip;*nid=skip==1?2:1;picked[npick++]=(int)*nid;return *nid==1?&c1:&c2;}
+static struct efs_conn *raft_voter_conn_skip(uint32_t sh,efs_node_id_t *n,efs_node_id_t skip){(void)sh;return pick(n,skip);}
+static struct efs_conn *rpc_owner_conn_shard(uint32_t sh,efs_node_id_t *n){(void)sh;return pick(n,0);}
+static struct efs_conn *rpc_hint_or_voter(uint32_t sh,efs_node_id_t *t,efs_node_id_t skip,efs_node_id_t *n){(void)sh;(void)t;return pick(n,skip);}
+struct efs_conn *efs_client_conn_get(efs_node_id_t n){(void)n;return &c2;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t l){(void)c;(void)t;(void)b;(void)l;return 0;}
 void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
 void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
 void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
-uint32_t efs_kv_inode_shard(efs_ino_t i){(void)i;return 0;}
-/* the first answer is NOT_PRIMARY with no hint; the second is a valid view */
-int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *l){(void)c;
- struct efs_msg_inode_writer_view_reply *v=calloc(1,sizeof(*v));
- if(nrecv++==0){v->status=EFS_INODE_RPC_NOT_PRIMARY;}
- else{v->status=EFS_INODE_RPC_OK;v->ino=7;v->generation=1;v->chunk_index=0;v->authority_epoch=1;v->oldest_complete_epoch=1;}
- *t=EFS_MSG_INODE_WRITER_VIEW_REPLY;*p=v;*l=sizeof(*v);return 0;}
-''' + fn + r'''
-int main(void){
- struct efs_msg_inode_writer_view_reply out;memset(&out,0,sizeof out);
- int rc=efs_client_rpc_writer_view(7,1,0,&out);
- assert(rc==EFS_OK);
- assert(npick==2&&picked[0]==1&&skips[1]==1&&picked[1]==2);   /* the re-pick skips the refuser */
- puts("ok");return 0;}
+void efs_readdir_trace(const char *w,uint32_t p,uint64_t pa,uint32_t m,uint32_t a,const char *n,int rc,const struct efs_msg_inode_readdir_reply *r){(void)w;(void)p;(void)pa;(void)m;(void)a;(void)n;(void)rc;(void)r;}
+int efs_chunk_size_valid(uint32_t c){return c==4194304u;}
+static int rpc_prof_enabled(void){return 0;}
+static unsigned long long rpc_prof_now_us(void){return 0;}
+static void rpc_prof_add(int t,unsigned long long a,unsigned long long b,unsigned long long c,int d){(void)t;(void)a;(void)b;(void)c;(void)d;}
+uint32_t efs_client_degraded_flags(efs_ino_t i,uint32_t c,uint64_t g){(void)i;(void)c;(void)g;return 0;}
+int efs_publication_from_request(const struct efs_msg_publication *r,struct efs_meta_pub *p){(void)r;memset(p,0,sizeof *p);return EFS_OK;}
+int efs_publication_digest(const struct efs_meta_pub *p,uint8_t *d){(void)p;memset(d,0,EFS_HASH_SIZE);return EFS_OK;}
+int efs_client_session_check(void){return EFS_OK;}
+void efs_client_degraded_drop(efs_ino_t i,uint32_t c,uint64_t g){(void)i;(void)c;(void)g;}
+void efs_client_session_fence(int rc){(void)rc;}
+'''
+def program(l, nrecv_first_refusals, mode):
+    name, sig, call, rep, field, rtype, decl = l
+    recv = f'''
+/* NOT_PRIMARY without a hint from the first answers, then (unless every voter refuses) a terminal NOT_FOUND */
+int efs_conn_send_dummy;
+int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *l){{(void)c;
+ {rep} *v=calloc(1,sizeof(*v));
+ v->{field}=(all_refuse||nrecv++<{nrecv_first_refusals})?EFS_INODE_RPC_NOT_PRIMARY:EFS_INODE_RPC_NOT_FOUND;
+ {"v->format=EFS_READDIR_FORMAT;" if name=='readdir' else ""}
+ *t={rtype};*p=v;*l={"(uint32_t)offsetof(struct efs_msg_inode_readdir_reply,ents)" if name=='readdir' else "sizeof(*v)"};return 0;}}
+'''
+    body = func(sig)
+    return PRELUDE + recv + '\n'.join(src_extra for src_extra in ()) + helper + body + f'''
+int main(void){{
+ {decl}
+ memset(&out,0,sizeof out);
+ {mode}
+ puts("ok");return 0;}}
+'''
+SINGLE = '''
+ int rc={call};
+ assert(rc==EFS_ERR_NOT_FOUND);                     /* the other voter's answer */
+ assert(npick==2&&picked[0]==1&&skips[1]==1&&picked[1]==2);   /* the next pick skips the refuser */
+ assert(pauses==0);                                 /* no new wait for the first hop to a different voter */
+ assert(note_fail==0&&retry_peer==0);               /* it answered correctly: nobody is marked down */
+'''
+ALL = '''
+ all_refuse=1;voters_mask=3;
+ int rc={call};
+ assert(rc!=EFS_ERR_NET&&rc!=EFS_ERR_IO);           /* bounded, and never EIO */
+ assert(pauses>=1);                                 /* the existing backoff runs once every voter has refused */
+ assert(note_fail==0&&retry_peer==0);
 '''
 def run(text):
     with tempfile.TemporaryDirectory(prefix='efs-hintless-') as d:
         c = Path(d) / 't.c'; c.write_text(text)
-        b = subprocess.run(['cc', '-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', *cflags(),
-                            '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), str(c), '-o', str(c.with_suffix(''))],
+        b = subprocess.run(['cc', '-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-unused-variable',
+                            *cflags(), '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), str(c), '-o', str(c.with_suffix(''))],
                            capture_output=True, text=True)
-        assert b.returncode == 0, b.stderr
-        return subprocess.run(wrap() + [str(c.with_suffix(''))], capture_output=True, text=True).returncode
-assert run(code) == 0
-assert run(code.replace(BRANCH, 'if (0) {')) != 0, 'mutant survived: the hintless NOT_PRIMARY is returned'
-print('writer view ladder: a hintless NOT_PRIMARY asks another voter, skipping the refuser, and ends in its answer; returning the status is refused PASS')
+        assert b.returncode == 0, b.stderr[:3000]
+        return subprocess.run(wrap() + [str(c.with_suffix(''))], capture_output=True, text=True, timeout=60).returncode
+muts = 0
+for l in LADDERS:
+    name, call = l[0], l[2]
+    single = program(l, 1, SINGLE.format(call=call)); both = program(l, 99, ALL.format(call=call))
+    assert run(single) == 0, (name, 'single')
+    assert run(both) == 0, (name, 'all refuse')
+    # the branch removed: the status is returned to the caller
+    mut_branch = single.replace('rpc_hintless_refused(shard, nid, &target, &skip, &refusals, attempt)', 'EFS_ERR_BUSY', 1)
+    assert mut_branch != single and run(mut_branch) != 0, (name, 'mutant survived: branch result ignored')
+    muts += 1
+# helper mutants, killed through any ladder: no skip; an unconditional wait
+l = LADDERS[0]
+single = program(l, 1, SINGLE.format(call=l[2]))
+for what, old, new in (('no skip', '    *skip = nid;\n', '    (void)nid; (void)skip;\n'), ('wait always', '    if (++*refusals < voters)\n        return EFS_OK;\n', '    (void)voters; (void)refusals;\n')):
+    assert old in single, what
+    assert run(single.replace(old, new, 1)) != 0, ('mutant survived', what); muts += 1
+print(f'client ladders: {len(LADDERS)} ladders ask the next voter at once on a hintless NOT_PRIMARY, skip the refuser, mark nobody down, '
+      f'and end bounded without EIO when all refuse; {muts} mutants refused PASS')

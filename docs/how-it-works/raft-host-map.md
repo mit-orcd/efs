@@ -98,7 +98,7 @@ State: private to the owner: the per-group slots (`v_*`, `v_seq`, written by `ho
 
 Entry points: `server_raft_host_active` `server_raft_host_formed` `server_raft_host_unresponsive_voters` `server_raft_host_group_commit` In file: `host_view_get`, `host_waiter_sleep`, `host_waiters_wake` (declared for the ReadIndex round and the apply wait).
 
-Functions: `group_raft` `group_slot` `host_publish_view` `host_publish_group` `host_publish_hosted_and_wake` `host_view_get` `host_halted_hint` `host_view_covers` `host_view_quorum_index` `host_view_wait_apply` `group_view_init` `group_view_destroy` `group_view_attach` `group_view_waiting` `group_view_slot` `group_view_wait_lock` `group_view_wait_unlock` `host_waiter_sleep` `host_waiters_wake` `host_local_leader` `host_local_view` `server_raft_host_active` `server_raft_host_formed` `server_raft_host_unresponsive_voters` `server_raft_host_group_commit` `host_is_leader` `host_leader_hint`
+Functions: `host_accepting` `group_raft` `group_slot` `host_publish_view` `host_publish_group` `host_publish_hosted_and_wake` `host_view_get` `host_halted_hint` `host_view_covers` `host_view_quorum_index` `host_view_wait_apply` `group_view_init` `group_view_destroy` `group_view_attach` `group_view_waiting` `group_view_slot` `group_view_wait_lock` `group_view_wait_unlock` `host_waiter_sleep` `host_waiters_wake` `host_local_leader` `host_local_view` `server_raft_host_active` `server_raft_host_formed` `server_raft_host_unresponsive_voters` `server_raft_host_group_commit` `host_is_leader` `host_leader_hint`
 
 Logs: no keyed lines in [diagnostics](diagnostics.md).
 

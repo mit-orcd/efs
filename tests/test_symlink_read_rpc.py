@@ -20,6 +20,7 @@ struct server { unsigned id; };
 struct efs_raft_host { int running,n; struct efs_kv *kv; struct server *s; };
 struct host_txn_read_context { struct efs_raft_host *host; uint8_t covered; int unhosted_coordinator; };
 static struct efs_raft_host *g_host;
+#define host_accepting(h) ((h)->running)
 static int hint=-1,hosted=1,proof_rc,read_rc,unhosted,proofs,reads,forwards,forward_ng,peer_fail;
 static int host_namespace_leader_hint(struct efs_raft_host*h,uint8_t g){(void)h;(void)g;return hint;}
 static int host_hosts(struct efs_raft_host*h,uint8_t g){(void)h;(void)g;return hosted;}

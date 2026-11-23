@@ -30,6 +30,7 @@ code = r'''
 #include <string.h>
 #include <stdint.h>
 struct efs_raft_host {int running;};
+#define host_accepting(h) ((h)->running)
 static int dummy;
 static void entry(struct efs_raft_host *h, const uint8_t *payload, uint32_t plen, struct efs_msg_raft_mkfs_reply *out)
 {
@@ -73,6 +74,16 @@ bad = [m.group(0)[:100] for m in guard.finditer(s)]
 assert not bad, ('a running guard still answers INVAL', bad)
 stopping = s.count('/* stopping: not this member, no hint */')
 assert stopping >= 24, ('stopping answers', stopping)
+# N2: running stays set while a stop begins (the pump needs it), so an entry that tests running alone
+# would serve a stopping member; every entry reads stopping through host_accepting.
+lines = s.split('\n')
+raw = [i + 1 for i, l in enumerate(lines)
+       if re.search(r'h->running', l) and 'stopping: not this member' in (l + ' ' + lines[i + 1] + ' ' + lines[i + 2])]
+assert not raw, ('entries that test running without stopping', raw)
+assert s.count('host_accepting(h)') >= 24, s.count('host_accepting(h)')
+accepting = s[s.index('static inline int host_accepting'):]
+accepting = accepting[:accepting.index('}')]
+assert 'h->stopping' in accepting and 'h->running' in accepting, accepting
 
 MUTANTS = {
     'stopping member answers INVAL': ('''        out->rc = EFS_ERR_NOT_PRIMARY;
@@ -98,4 +109,49 @@ with tempfile.TemporaryDirectory(prefix='efs-not-running-') as d:
     for n, (old, new) in MUTANTS.items():
         assert code.count(old) == 1, ('mutant anchor missing', n)
         assert build(code.replace(old, new), d, 'm.c') != 0, ('mutant not refused', n)
+
+# 4. The READDIR entry compiled from the real source: the reply a stopping member sends passes the client's
+#    validator (its format word is intact; set_inode_rc would zero it through primary_id).
+r0 = s.index('void server_raft_host_readdir(')
+ra = s.index('    memset(out, 0, sizeof(*out));\n    out->format = EFS_READDIR_FORMAT;', r0)
+rb = s.index('    if (parent == 0) {', ra)
+entry = s[ra:rb]
+rd = r'''
+#include "efs/protocol.h"
+#include <assert.h>
+#include <string.h>
+#include <stdint.h>
+struct efs_raft_host {int running;};
+#define host_accepting(h) ((h)->running)
+static void set_inode_rc(struct efs_msg_inode_reply *out,int rc,int hint){(void)rc;(void)hint;out->primary_id=0;out->status=EFS_INODE_RPC_NOT_PRIMARY;}
+static void entry(struct efs_raft_host *h, struct efs_msg_inode_readdir_reply *out)
+{
+    int stop = 0;
+''' + entry + r'''
+    out->status = EFS_INODE_RPC_OK;(void)stop;
+}
+int main(void)
+{
+    struct efs_msg_inode_readdir_reply out;
+    struct efs_raft_host stopping = {.running = 0};
+    entry(&stopping, &out);
+    assert(out.status == EFS_INODE_RPC_NOT_PRIMARY && out.format == EFS_READDIR_FORMAT);
+    assert(efs_readdir_reply_len_ok(&out, (uint32_t)offsetof(struct efs_msg_inode_readdir_reply, ents)) == EFS_OK);
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-not-running-readdir-') as d:
+    assert build(rd, d, 'r.c') == 0
+    old = '        out->status = EFS_INODE_RPC_NOT_PRIMARY; /* stopping: not this member, no hint */'
+    assert rd.count(old) == 1
+    assert build(rd.replace(old, '        set_inode_rc((struct efs_msg_inode_reply *)out, EFS_ERR_NOT_PRIMARY, -1);'), d, 'rm.c') != 0, \
+        'mutant survived: set_inode_rc on the readdir reply zeroes its format'
+# 5. every handler that answers through a cast to the inode reply has the same status and primary_id offsets
+cast = sorted(set(re.findall(r'set_inode_rc\(\(struct (\w+) \*\)out', s)))
+cc = '#include "efs/protocol.h"\n#include <stddef.h>\n' + ''.join(
+    '_Static_assert(offsetof(struct %s,status)==offsetof(struct efs_msg_inode_reply,status) && '
+    'offsetof(struct %s,primary_id)==offsetof(struct efs_msg_inode_reply,primary_id),"%s");\n' % (t, t, t)
+    for t in cast if t != 'efs_msg_inode_reply') + 'int main(void){return 0;}\n'
+with tempfile.TemporaryDirectory(prefix='efs-not-running-cast-') as d:
+    assert build(cc, d, 'c.c') == 0, cast
 print('not-running answer: submit and %d inode-handler entries answer NOT_PRIMARY without a hint, INVAL only for bad payloads, %d mutants refused PASS' % (stopping, len(MUTANTS)))

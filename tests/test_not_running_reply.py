@@ -39,7 +39,12 @@ EXEMPT = {  # not host-backed here: served from the store, the process or the co
     **{n: 'chunk and segment store, no host' for n in (
         'GET_CHUNK', 'PUT_CHUNK', 'REBUILD_PUT', 'PUT_ORPHAN_DELETE', 'PUT_SEGMENT', 'GET_SEGMENT',
         'SEGMENT_AUDIT', 'GC_INODE_BATCH', 'GC_SEGMENT_BATCH', 'GC_FRAG_BATCH', 'PACK_COMPACT',
-        'PACK_OBJECT_READ', 'RECOVERY_SCAN', 'DATA_COMMIT', 'STORAGE_SESSION_FENCE', 'SHRINK_QUOTA')},
+        'DATA_COMMIT', 'SHRINK_QUOTA')},
+    # Server to server: the handler calls a server_raft_host_* entry that answers for itself, so the
+    # dispatcher step does not (and must not) pre-empt it. What the calling member does is stated here.
+    'PACK_OBJECT_READ': 'server to server: the entry answers rc NOT_PRIMARY; the reading member goes on to the next hosting peer',
+    'RECOVERY_SCAN': 'server to server: the entry answers rc NOT_PRIMARY; recovery.c treats it as transient and retries the page after RV_RETRY_MS',
+    'STORAGE_SESSION_FENCE': 'server to server: a host not running answers BUSY (K109: not sealed is not a refusal); the fencing caller sees a failed attempt and retries',
     **{n: 'management or status, answers its own state (non-blocking, see the page)' for n in (
         'STATUS', 'QUERY_STATS', 'QUERY_SNAPSHOT', 'GC_STATUS', 'RAFT_STATUS', 'KV_DIGEST',
         'RAFT_RESYNC', 'RAFT_STEP_DOWN')},

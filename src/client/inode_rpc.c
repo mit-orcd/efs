@@ -838,6 +838,22 @@ static struct efs_conn *rpc_hint_or_voter(uint32_t shard, efs_node_id_t *target,
                    : raft_voter_conn_skip(shard, nid, skip);
 }
 
+static int rpc_writer_retry_pause(unsigned attempt);
+/* A NOT_PRIMARY without a hint (a stopping member, an election): the next pick skips the refuser and
+ * asks another voter at once, with no new wait. The existing backoff applies only after every voter of
+ * the group has refused. Returns EFS_OK to go on, else the backoff's refusal. */
+static int rpc_hintless_refused(uint32_t shard, efs_node_id_t nid, efs_node_id_t *target,
+                                efs_node_id_t *skip, unsigned *refusals, unsigned attempt)
+{
+    *target = 0;
+    *skip = nid;
+    unsigned voters = (unsigned)__builtin_popcount(raft_group_voters(
+        efs_raft_shard_group(shard), (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)));
+    if (++*refusals < voters)
+        return EFS_OK;
+    return rpc_writer_retry_pause(attempt);
+}
+
 static int rpc_send_recv_dual(uint8_t type, const void *req, uint32_t req_len,
                               uint8_t expect, void *reply, uint32_t reply_len,
                               int recv_ms);
@@ -846,7 +862,6 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
                                    int recv_ms);
 
 /* Send to the owner of `shard`. Retry NOT_PRIMARY. */
-static int rpc_writer_retry_pause(unsigned attempt);
 
 #if EFS_FAULTS
 /* Test-only one-shot loss of a successful REMOVE reply. The ordinary RPC
@@ -1986,7 +2001,7 @@ int efs_client_rpc_readdir_cur(efs_export_id_t export_id, efs_ino_t parent,
     uint32_t plen = 0;
     uint32_t shard = efs_kv_inode_shard(parent);
     int rc;
-    unsigned attempt = 0;
+    unsigned attempt = 0, refusals = 0;
 retry:
     payload = NULL;
     plen = 0;
@@ -2050,10 +2065,16 @@ retry:
         struct efs_msg_inode_readdir_reply *r = payload;
         uint32_t n;
         if (r->status == EFS_INODE_RPC_NOT_PRIMARY) {
-            /* A stopping member or an election: ask the next voter, bounded by the voter count. */
+            /* A stopping member or an election: the member answered correctly, so it is not marked
+             * down; the next pick skips it (see rpc_hintless_refused). */
             free(payload);
             payload = NULL;
-            goto transport_retry;
+            if (attempt < 15 &&
+                rpc_hintless_refused(shard, nid, &target, &skip, &refusals, attempt) == EFS_OK) {
+                attempt++;
+                goto retry;
+            }
+            return EFS_ERR_NOT_PRIMARY;
         }
         if (r->status != EFS_INODE_RPC_OK) {
             int st = rpc_status_to_efs(r->status);
@@ -2118,6 +2139,7 @@ int efs_client_rpc_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci,
     struct efs_msg_inode_writer_view req = {ino, gen, ci, 0};
     uint32_t shard = efs_kv_inode_shard(ino);
     efs_node_id_t target = 0, skip = 0;
+    unsigned refusals = 0;
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
@@ -2158,10 +2180,7 @@ int efs_client_rpc_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci,
             continue;
         }
         if (reply.status == EFS_INODE_RPC_NOT_PRIMARY) {
-            /* A stopping member or an election in progress: no hint, so ask another voter. */
-            target = 0;
-            skip = nid;
-            if (rpc_writer_retry_pause(attempt) != EFS_OK)
+            if (rpc_hintless_refused(shard, nid, &target, &skip, &refusals, attempt) != EFS_OK)
                 return EFS_ERR_BUSY;
             continue;
         }
@@ -2958,6 +2977,7 @@ int efs_client_rpc_publication(const struct efs_msg_publication *request, int qu
     }
     uint32_t shard=efs_kv_lane_shard(req.rec.ino,req.rec.chunk_index%EFS_META_LANES);
     efs_node_id_t target=0,skip=0;
+    unsigned refusals=0;
     for(unsigned attempt=0;attempt<8;attempt++) {
         if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;
         efs_node_id_t nid;
@@ -2985,10 +3005,7 @@ int efs_client_rpc_publication(const struct efs_msg_publication *request, int qu
             target=reply.rpc.primary_id;continue;
         }
         if (reply.rpc.status == EFS_INODE_RPC_NOT_PRIMARY) {
-            /* A stopping member or an election in progress: no hint, so ask another voter. */
-            target = 0;
-            skip = nid;
-            if (rpc_writer_retry_pause(attempt) != EFS_OK)
+            if (rpc_hintless_refused(shard, nid, &target, &skip, &refusals, attempt) != EFS_OK)
                 return EFS_ERR_BUSY;
             continue;
         }
@@ -3030,6 +3047,7 @@ int efs_client_rpc_lane_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci, ui
     struct efs_msg_lane_writer_view req = {ino, gen, ci, cs};
     uint32_t shard = efs_kv_lane_shard(ino, ci % 64u);
     efs_node_id_t target = 0, skip = 0;
+    unsigned refusals = 0;
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
@@ -3070,10 +3088,7 @@ int efs_client_rpc_lane_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci, ui
             continue;
         }
         if (reply.view.status == EFS_INODE_RPC_NOT_PRIMARY) {
-            /* A stopping member or an election in progress: no hint, so ask another voter. */
-            target = 0;
-            skip = nid;
-            if (rpc_writer_retry_pause(attempt) != EFS_OK)
+            if (rpc_hintless_refused(shard, nid, &target, &skip, &refusals, attempt) != EFS_OK)
                 return EFS_ERR_BUSY;
             continue;
         }
@@ -3101,13 +3116,13 @@ int efs_client_rpc_lane_bootstrap(efs_export_id_t export_id, efs_ino_t ino, uint
         return EFS_ERR_INVAL;
     struct efs_msg_lane_bootstrap req = {export_id, ino, gen, ci, cs};
     uint32_t shard = efs_kv_inode_shard(ino);
-    efs_node_id_t target = 0;
+    efs_node_id_t target = 0, skip = 0;
+    unsigned refusals = 0;
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
-        efs_node_id_t nid = target;
-        struct efs_conn *conn = target ? efs_client_conn_get(target) :
-                                         rpc_owner_conn_shard(shard, &nid);
+        efs_node_id_t nid;
+        struct efs_conn *conn = rpc_hint_or_voter(shard, &target, skip, &nid);
         if (!conn)
             return EFS_ERR_NET;
         if (efs_conn_send_msg(conn, EFS_MSG_LANE_BOOTSTRAP, &req, sizeof(req))) {
@@ -3140,9 +3155,7 @@ int efs_client_rpc_lane_bootstrap(efs_export_id_t export_id, efs_ino_t ino, uint
             continue;
         }
         if (reply.view.status == EFS_INODE_RPC_NOT_PRIMARY) {
-            /* A stopping member or an election in progress: no hint, so ask another voter. */
-            target = 0;
-            if (rpc_writer_retry_pause(attempt) != EFS_OK)
+            if (rpc_hintless_refused(shard, nid, &target, &skip, &refusals, attempt) != EFS_OK)
                 return EFS_ERR_BUSY;
             continue;
         }
