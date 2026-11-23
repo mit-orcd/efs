@@ -7344,6 +7344,22 @@ static void stat_to_inode(const struct efs_meta_stat *st, struct efs_inode *ino)
     ino->generation = st->generation;
 }
 
+/* K161: the row of a directory (or any inode a namespace handler names) as a handler must see it: a directory
+ * made a moment ago by a cross-group MKDIR is an intent on its group until RESOLVE applies, and the plain getter
+ * answers NOT_FOUND for it (the application's ENOENT after a successful mkdir). A coordinator on a group this
+ * replica does not host is a routing refusal the client retries, never absence. */
+static int host_get_dir_row(struct efs_raft_host *h, efs_ino_t ino, uint8_t *covered, struct efs_meta_row *row)
+{
+    struct host_txn_read_context txn = {.host = h, .covered = covered ? *covered : 0};
+    int rc = efs_meta_apply_get_inode_tx(h->kv, ino, host_txn_read_coord, &txn, row);
+
+    if (covered)
+        *covered |= txn.covered;
+    if (rc != EFS_OK && txn.unhosted_coordinator)
+        rc = EFS_ERR_NOT_PRIMARY;
+    return rc;
+}
+
 /* K136: the PREPARE of a publication stage carries, after the record, the txid of the owner of the stage
  * already on that chunk when this group's leader read its transaction decided ABORT (zero: none). The
  * apply reaps by that value alone, so every member of the group acts on the same bytes whatever the
@@ -15951,7 +15967,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
             out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=view.has?view.leader:host_pick_peer(h,&group,1,-1);return;
         }
         struct efs_meta_row row;rc=host_read_index(h,group,&hint);
-        if(rc==EFS_OK)rc=efs_meta_apply_get_inode(h->kv,rd64be(cmd+1),&row);
+        if(rc==EFS_OK)rc=host_get_dir_row(h,rd64be(cmd+1),NULL,&row);
         if(rc==EFS_OK) {
             if(cmd[0]==EFS_MD_REQ_EXPIRY_PARENT) {out->index=row.parent;out->salt=row.generation;out->term=row.mode;}
             else {out->index=row.generation;out->salt=row.uid|((uint64_t)row.mode<<32);out->term=row.nlink;}
@@ -15991,7 +16007,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         if(rc==EFS_OK)rc=host_read_index(h,group,&hint);
         if(rc==EFS_OK && (cmd[0]==EFS_MD_REQ_EXPIRY_POLICY || cmd[0]==EFS_MD_REQ_EXPIRY_RECORD ||
                           cmd[0]==EFS_MD_REQ_EXPIRY_POLICY_INFO || cmd[0]==EFS_MD_REQ_EXPIRY_ORIGIN)) {
-            struct efs_meta_row row;rc=efs_meta_apply_get_inode(h->kv,rd64be(cmd+1),&row);
+            struct efs_meta_row row;rc=host_get_dir_row(h,rd64be(cmd+1),NULL,&row);
             if(rc==EFS_OK && row.generation!=rd64be(cmd+9))rc=EFS_ERR_STALE;
             if(rc==EFS_OK && (cmd[0]==EFS_MD_REQ_EXPIRY_POLICY || cmd[0]==EFS_MD_REQ_EXPIRY_POLICY_INFO) && !S_ISDIR(row.mode))rc=EFS_ERR_INVAL;
         }
@@ -17747,7 +17763,7 @@ void server_raft_host_hold(efs_ino_t ino, uint32_t flags, uint64_t owner,
     }
     memset(&row,0,sizeof(row));
     if(rc==EFS_OK) {
-        rc=efs_meta_apply_get_inode(h->kv,ino,&row);
+        rc=host_get_dir_row(h,ino,NULL,&row);
         if(rc==EFS_ERR_NOT_FOUND)rc=EFS_OK; /* replicate a stable refusal */
     }
     if(rc==EFS_OK) {
@@ -18297,7 +18313,7 @@ void server_raft_host_flock(efs_ino_t ino, uint32_t op, uint64_t owner,
     }
     int row_found=0;memset(&row,0,sizeof(row));
     if(rc==EFS_OK) {
-        rc=efs_meta_apply_get_inode(h->kv,ino,&row);row_found=rc==EFS_OK;
+        rc=host_get_dir_row(h,ino,NULL,&row);row_found=rc==EFS_OK;
         if(q && rc==EFS_ERR_NOT_FOUND)rc=EFS_OK; /* record refusal in apply */
     }
     if (rc == EFS_OK) {
@@ -19402,7 +19418,14 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
         rc=host_read_index(h,groups[0],&hint);
         if(rc==EFS_OK)covered|=(uint8_t)(1u<<groups[0]);
         struct efs_meta_row parent;
-        if(rc==EFS_OK)rc=efs_meta_apply_get_inode(h->kv,request->create.parent,&parent);
+        /* K161: the parent may be a directory this mount made a moment ago by a cross-group MKDIR whose
+         * intent on this group is not resolved yet. A plain row read misses an intent and answered
+         * NOT_FOUND (the application's ENOENT) for a directory whose mkdir had succeeded. */
+        if(rc==EFS_OK)rc=host_get_dir_row(h,request->create.parent,&covered,&parent);
+        if(rc==EFS_ERR_NOT_PRIMARY) {
+            uint8_t need[2];host_need_both(need);
+            host_retained_create_forward(h,request,out,need,2);return;
+        }
         if(rc==EFS_OK && !S_ISDIR(parent.mode))rc=EFS_ERR_INVAL;
         if(rc!=EFS_OK){set_inode_rc(&out->rpc,rc,hint);return;}
         out->shard=efs_kv_dentry_shard(request->create.parent,request->create.name,parent.layout);
@@ -19493,7 +19516,7 @@ static int host_pver_guard_chain(struct efs_raft_host *h, efs_ino_t dst_parent,
         sh = efs_kv_inode_shard(cur);
         rc = host_read_index(h, efs_raft_shard_group(sh), hint);
         if (rc == EFS_OK)
-            rc = efs_meta_apply_get_inode(h->kv, cur, &r);
+            rc = host_get_dir_row(h, cur, NULL, &r);
         if (rc != EFS_OK)
             return rc;
         if (!S_ISDIR(r.mode))
@@ -19534,7 +19557,7 @@ static int host_expiry_collect(struct efs_raft_host *h,efs_ino_t parent,
         if(rc==EFS_OK)rc=efs_kv_key_pver(v->shard,parent,v->pver_key,&v->pver_len);
         if(rc==EFS_OK)rc=efs_txn_ver_get(h->kv,v->pver_key,v->pver_len,&v->pver);
         struct efs_meta_row row;uint64_t after=0;
-        if(rc==EFS_OK)rc=efs_meta_apply_get_inode(h->kv,parent,&row);
+        if(rc==EFS_OK)rc=host_get_dir_row(h,parent,NULL,&row);
         if(rc==EFS_OK)rc=efs_txn_ver_get(h->kv,v->pver_key,v->pver_len,&after);
         if(rc!=EFS_OK)return rc;
         if(after!=v->pver)return EFS_ERR_BUSY;
@@ -21709,7 +21732,7 @@ static int host_expiry_policy_txn(struct efs_raft_host *h,const uint8_t *cmd,int
         if(rc==EFS_OK)rc=host_read_index(h,EFS_RAFT_GROUP_SHARD2,hint);
         if(rc==EFS_OK)rc=efs_kv_key_pver(shard,root,pver_key,&pver_len);
         if(rc==EFS_OK)rc=efs_txn_ver_get(h->kv,pver_key,pver_len,&pver);
-        if(rc==EFS_OK)rc=efs_meta_apply_get_inode(h->kv,root,&row);
+        if(rc==EFS_OK)rc=host_get_dir_row(h,root,NULL,&row);
         if(rc==EFS_OK)rc=efs_txn_ver_get(h->kv,pver_key,pver_len,&after);
         if(rc==EFS_OK && after!=pver)rc=EFS_ERR_BUSY;
         if(rc==EFS_OK && row.generation!=gen)rc=EFS_ERR_STALE;
@@ -22078,7 +22101,7 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
     }
     if (rc == EFS_OK) {
         stage = 4;
-        rc = efs_meta_apply_get_inode(h->kv, parent, &prow);
+        rc = host_get_dir_row(h, parent, &txn.covered, &prow);
     }
     if (rc == EFS_OK && !S_ISDIR(prow.mode))
         rc = EFS_ERR_INVAL;
@@ -22297,7 +22320,7 @@ mkdir_done:
         rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
     }
     if (rc == EFS_OK)
-        rc = efs_meta_apply_get_inode(h->kv, dent.ino, &crow);
+        rc = host_get_dir_row(h, dent.ino, NULL, &crow);
     if (rc == EFS_OK)
         host_stat_from_row(&crow, &st);
     if (dirop_fail_on(rc))
@@ -23639,7 +23662,7 @@ static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
         }
     }
     int row_found=0;memset(&row,0,sizeof(row));
-    if(rc==EFS_OK){rc=efs_meta_apply_get_inode(h->kv,ino,&row);row_found=rc==EFS_OK;if(rc==EFS_ERR_NOT_FOUND)rc=EFS_OK;}
+    if(rc==EFS_OK){rc=host_get_dir_row(h,ino,NULL,&row);row_found=rc==EFS_OK;if(rc==EFS_ERR_NOT_FOUND)rc=EFS_OK;}
     u.request=*q;
     if(row_found)u.expect_gen=row.generation;
     else if(rc==EFS_OK)u.refusal=EFS_ERR_NOT_FOUND;
@@ -23703,7 +23726,9 @@ submit_utimens:
     if (rc == EFS_OK)
         rc = host_propose(h, g, cmd, clen, &idx, &term, &hint);
     if (rc == EFS_OK)
-        rc = host_wait_settled(h, g, idx, term, &hint);
+        /* K161: the apply's verdict, not only that our entry applied: BUSY for a directory that is still an intent must reach
+         * the client (it retries under the same op-id), not be read back as an unchanged OK. */
+        rc = host_wait_verdict(h, g, idx, term, &hint);
 collect:
     if (rc == EFS_OK)
         rc = host_read_inode_lanes_covered(h, ino, &hint, (uint8_t)(1u << g));
@@ -24100,7 +24125,7 @@ void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
     }
     int row_found = 0;
     if (rc == EFS_OK) {
-        rc = efs_meta_apply_get_inode(h->kv, ino, &row);
+        rc = host_get_dir_row(h, ino, NULL, &row);
         row_found = rc == EFS_OK;
         /* Absence is a stable business result only after replicated apply
          * records it. Otherwise a delayed same-id copy could mutate a row
@@ -24120,7 +24145,9 @@ void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
     if (rc == EFS_OK)
         rc = host_propose(h, g, cmd, clen, &idx, &term, &hint);
     if (rc == EFS_OK)
-        rc = host_wait_settled(h, g, idx, term, &hint);
+        /* K161: the apply's verdict, not only that our entry applied: BUSY for a directory that is still an intent must reach
+         * the client (it retries under the same op-id), not be read back as an unchanged OK. */
+        rc = host_wait_verdict(h, g, idx, term, &hint);
 collect_setattr:
     if (rc == EFS_OK)
         rc = host_read_inode_lanes_covered(h, ino, &hint, (uint8_t)(1u << g));
@@ -24472,7 +24499,7 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
     if (rc == EFS_OK && efs_raft_shard_group(ish) != efs_raft_shard_group(psh))
         rc = host_read_index(h, efs_raft_shard_group(ish), &hint);
     if (rc == EFS_OK)
-        rc = efs_meta_apply_get_inode(h->kv, new_parent, &dprow);
+        rc = host_get_dir_row(h, new_parent, NULL, &dprow);
     if (rc == EFS_OK && !S_ISDIR(dprow.mode))
         rc = EFS_ERR_INVAL;
     if (rc == EFS_OK && dprow.layout != EFS_META_LAYOUT_LOCAL &&
@@ -24480,7 +24507,7 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
         dprow.layout != EFS_META_LAYOUT_SPLITTING)
         rc = EFS_ERR_INVAL;
     if (rc == EFS_OK)
-        rc = efs_meta_apply_get_inode(h->kv, src_ino, &row);
+        rc = host_get_dir_row(h, src_ino, NULL, &row);
     if (rc == EFS_OK && S_ISDIR(row.mode))
         rc = EFS_ERR_INVAL;
     dsh = (rc == EFS_OK)
@@ -24764,7 +24791,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         if (efs_raft_shard_group(dpsh) != efs_raft_shard_group(psh))
             rc = host_read_index(h, efs_raft_shard_group(dpsh), &hint);
         if (rc == EFS_OK)
-            rc = efs_meta_apply_get_inode(h->kv, new_parent, &dprow);
+            rc = host_get_dir_row(h, new_parent, NULL, &dprow);
         if (rc == EFS_OK && !S_ISDIR(dprow.mode))
             rc = EFS_ERR_INVAL;
         if (rc == EFS_OK && dprow.layout != EFS_META_LAYOUT_LOCAL &&
@@ -28120,7 +28147,7 @@ void server_raft_host_readdir(efs_ino_t parent, uint32_t max_ents,
     rc = host_read_index(h, efs_raft_shard_group(efs_kv_inode_shard(parent)),
                          &hint);
     if (rc == EFS_OK)
-        rc = efs_meta_apply_get_inode(h->kv, parent, &row);
+        rc = host_get_dir_row(h, parent, NULL, &row);
     if (rc == EFS_OK && !S_ISDIR(row.mode))
         rc = EFS_ERR_INVAL;
     if (rc == EFS_OK && row.layout != EFS_META_LAYOUT_LOCAL) {
@@ -28184,7 +28211,7 @@ scan_covered:
     if (rc == EFS_OK) {
         struct efs_meta_row after;
         uint8_t need = (uint8_t)(1u << efs_raft_shard_group(efs_kv_inode_shard(parent)));
-        rc = efs_meta_apply_get_inode(h->kv, parent, &after);
+        rc = host_get_dir_row(h, parent, &covered, &after);
         if (rc == EFS_OK && after.layout != EFS_META_LAYOUT_LOCAL)
             for (uint32_t lane = 0; lane < EFS_META_LANES; lane++)
                 if (after.used_shards & (1ull << lane))

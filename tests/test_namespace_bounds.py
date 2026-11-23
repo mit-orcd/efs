@@ -43,6 +43,9 @@ int efs_meta_apply_get_inode(struct efs_kv *kv,efs_ino_t ino,struct efs_meta_row
  (void)kv;memset(r,0,sizeof(*r));r->mode=S_IFDIR|0755;
  r->parent=self_parent?ino:(ino>4096?ino-4096:EFS_ROOT_INO);return EFS_OK;
 }
+static int host_get_dir_row(struct efs_raft_host *h,efs_ino_t ino,uint8_t *covered,struct efs_meta_row *r) {
+ (void)h;(void)covered;return efs_meta_apply_get_inode(NULL,ino,r);
+}
 int efs_txn_ver_get(struct efs_kv *kv,const uint8_t *key,uint32_t n,uint64_t *v) {
  (void)kv;(void)key;(void)n;*v=1;return EFS_OK;
 }

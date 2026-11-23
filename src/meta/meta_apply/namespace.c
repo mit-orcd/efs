@@ -4,6 +4,7 @@
 #include "namespace.h"
 #include "rows.h"
 #include "init.h"
+#include "lookup.h"
 #include "xattr.h"
 
 int efs_meta_apply_unlink(struct efs_kv *kv, efs_ino_t parent, const char *name,
@@ -26,7 +27,7 @@ static int apply_orphan_unlink(struct efs_kv *kv, efs_ino_t parent,
     uint8_t ks[EFS_KV_KEY_MAX], ko[EFS_KV_KEY_MAX];
     uint8_t vp[INO_VAL], vs[8], vo[EFS_OPID_VAL_MAX];
     uint32_t nd, ni, np, ns, sh;
-    int rc = efs_meta_apply_get_inode(kv, parent, &prow);
+    int rc = efs_meta_apply_get_parent_row(kv, parent, &prow);
     if (rc != EFS_OK) return rc;
     if (!S_ISDIR(prow.mode) || prow.layout != EFS_META_LAYOUT_LOCAL)
         return EFS_ERR_NOT_FOUND;
@@ -601,7 +602,7 @@ int efs_meta_apply_link(struct efs_kv *kv, efs_ino_t src_parent, const char *src
     rc=efs_expiry_get(kv,row.ino,row.generation,&expiry);
     if(rc!=EFS_OK)return rc;
     if(expiry.deadline_ns)return EFS_ERR_INVAL;
-    rc = efs_meta_apply_get_inode(kv, dst_parent, &dprow);
+    rc = efs_meta_apply_get_parent_row(kv, dst_parent, &dprow);
     if (rc != EFS_OK)
         return rc;
     if (!S_ISDIR(dprow.mode))
@@ -845,10 +846,10 @@ int efs_meta_apply_rename(struct efs_kv *kv, efs_ino_t src_parent,
             return rc;
         row.parent_version++;
     }
-    rc = efs_meta_apply_get_inode(kv, src_parent, &sprow);
+    rc = efs_meta_apply_get_parent_row(kv, src_parent, &sprow);
     if (rc != EFS_OK)
         return rc;
-    rc = efs_meta_apply_get_inode(kv, dst_parent, &dprow);
+    rc = efs_meta_apply_get_parent_row(kv, dst_parent, &dprow);
     if (rc != EFS_OK)
         return rc;
     if (!S_ISDIR(dprow.mode))
@@ -1070,7 +1071,9 @@ int efs_meta_apply_setattr(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
         if (rc < 0) return rc;
         if (rc) return reply.rc;
     }
-    rc = efs_meta_apply_get_inode(kv, ino, &row);
+    /* K161: a directory whose cross-group mkdir is committed but not resolved is an intent, not an absent row:
+     * BUSY (never receipted, returned below), not a receipted NOT_FOUND. */
+    rc = efs_meta_apply_get_parent_row(kv, ino, &row);
     if (rc == EFS_OK && sa->expect_gen && sa->expect_gen != row.generation)
         rc = EFS_ERR_STALE;
     if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE)
