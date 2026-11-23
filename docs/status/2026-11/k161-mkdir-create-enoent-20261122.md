@@ -147,3 +147,13 @@ On a Linux host with FUSE (`EFS_FUSE_PREFIX` set, `TMPDIR` private): `make -j16 
 
 - utimens `expect_gen`: it comes from the txn-aware read while the apply compares the plain row. They cannot differ in generation, because a row an intent replaces keeps its generation and inode numbers are reused only through an absent row, where the apply answers BUSY before it compares. STALE cannot appear, so no mapping was added; a comment in `host_utimens` says so.
 - Orphan unlink: the test now also checks that `efs_meta_apply_resolve` of the dentry does not itself answer BUSY, so the BUSY must come from the `efs_txn_key_busy(ki)` line in `apply_orphan_unlink`. The Mac source check in `tests/test_k161_retained_create_parent.py` fails if that line is removed or changed. The C run of `test_meta_apply` on that mutant is owed on Linux.
+
+## K164 reproducer run (Nov 23, fstor007)
+
+Purpose: K164 (a create racing a prepared rmdir of a HASHED directory). Verdict: NOT REPRODUCED on devel `c60946b3f` and on `merge-wave117` `89dde88a6`; PASS for the invariant in those runs, not a proof for every interleaving.
+
+- Driver: `scripts/evidence/k164/rmdir_create_race.py`. Fault builds (`make -j16 all efsd tests/faults/symlink-replay-client tests/faults/efsd`, `EFS_FUSE_PREFIX` set), 3 loopback members on private TCP ports, one mount, `EFS_FAULT_DIR_SPREAD_MIN=64`, `d` made HASHED (100 files created and unlinked; DSEQ rows 30 and 29 in the two groups prove the split), rmdir parked after PREPARE (`EFS_FAULT_REMOVE_HOLD_PREPARED_FILE`), `open(d/new, O_CREAT|O_EXCL)` issued while parked, hold released after `K164_PARK` seconds (2 here), then create result, rmdir rc, `stat(d)` and `fstat` are printed. Run as `K164_PARK=2 python3 scripts/evidence/k164/rmdir_create_race.py` from the tree root with `TMPDIR` set.
+- Result, 3 runs on each tree: the create does not return while the rmdir is parked (it waits), then answers ENOENT; rmdir returns 0; `stat(d)` ENOENT. No descriptor, no dentry under the removed directory.
+- A first devel run with `K164_PARK=8` is not a test of the race: the park outlasts the server's abort of an undecided PREPARE (about 6 s), the rmdir answered EIO and `d` survived. Parks must stay under about 6 s.
+- Host load 15 to 25 (other sessions' builds). Raw logs on fstor007 `~/efs-artifacts/k161-20261123/k164-*.log`.
+- Limits: only the create issued after PREPARE was tested; a create admitted before the PREPARE and applied after it, and the mechanism by which the create waits (which BUSY or intent refuses it), were not traced in these runs.
