@@ -4,8 +4,8 @@ from pathlib import Path
 import os, shlex, subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
 s = (root / 'src/common/session_revoke.c').read_text()
-a = s.index('int efs_session_storage_barrier(')
-b = s.index('\n}', a) + 2
+a = s.index('static int sess_retry_until(')
+b = s.index('\n}', s.index('static int sess_rpc_np(')) + 2
 code = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -44,6 +44,12 @@ int main(void) {
  assert(efs_session_storage_barrier(&rpc,p,sizeof(p),&out)==EFS_ERR_BUSY&&calls==3&&deadline==original);
  calls=0;deadline=0;now_ms=1000;
  assert(efs_session_storage_barrier(&rpc,p,sizeof(p),&out)==EFS_ERR_BUSY&&calls==150&&deadline==0&&now_ms==16000);
+
+ /* K163: BEGIN/reads/ACK retry NOT_PRIMARY only, inside the same 15 s deadline */
+ calls=0;busy_count=3;terminal=EFS_OK;deadline=0;now_ms=1000;
+ assert(sess_rpc_np(&rpc,p,sizeof(p),&out)==EFS_ERR_BUSY&&calls==1&&deadline==0);
+ calls=0;busy_count=0;terminal=EFS_ERR_NOT_PRIMARY;now_ms=1000;
+ assert(sess_rpc_np(&rpc,p,sizeof(p),&out)==EFS_ERR_NOT_PRIMARY&&calls==150&&deadline==0&&now_ms==16000);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-storage-retry-') as directory:

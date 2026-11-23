@@ -65,6 +65,11 @@ with tempfile.TemporaryDirectory(prefix='efs-k163-', dir=os.environ.get('TMPDIR'
             print(f'round {n} victim={victim + 1} group={group} rc={r.returncode} status={st and st.group(1)} '
                   f'phase={ph and ph.group(1)} primary={pr and pr.group(1)} '
                   f'inner_rc={ir and ir.group(1)} reason={rs and rs.group(1)} secs={time.time() - t0:.1f}', flush=True)
+            if r.returncode:  # who leads each group right after a failed fence (survivors only)
+                try:
+                    print('  leaders after failure:', leaders(cluster, via), flush=True)
+                except Exception as e:  # noqa: BLE001
+                    print('  leaders after failure: unavailable', type(e).__name__, flush=True)
             cluster.start(victim)
             settled(cluster, via)
     finally:
