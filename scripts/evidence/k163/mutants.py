@@ -20,9 +20,12 @@ MUTANTS = {
     'final GET plain sess_rpc': ('r', GET, GET.replace('sess_rpc_np', 'sess_rpc'), 1),
     'bitmap word read plain sess_rpc': ('r', 'rc = sess_rpc_np(rpc, payload, 1 + 18 + 4, &r);\n        if (rc != EFS_OK)\n            goto out;\n        bits',
                                         'rc = sess_rpc(rpc, payload, 1 + 18 + 4, &r);\n        if (rc != EFS_OK)\n            goto out;\n        bits', 0),
+    'dead set not kept for a rotated member': ('m', 'if(cur && cur<32)dead|=1u<<cur;\n            from=named;', 'from=named;', 0),
+    'skip set ignored': ('m', '(n->id<32 && (skip>>n->id&1)) || ', '', 0),
+    'LIST_NODES failure turned into NOT_PRIMARY': ('m', 'if(rc!=EFS_OK){out->rc=rc;return rc;}\n            from=0;', 'if(rc!=EFS_OK){out->rc=EFS_ERR_NOT_PRIMARY;return out->rc;}\n            from=0;', 0),
     'ACK plain sess_rpc': ('r', 'return sess_rpc_np(st->rpc, payload, 1 + EFS_MD_SESS_ACK_LEN, r);',
                            'return sess_rpc(st->rpc, payload, 1 + EFS_MD_SESS_ACK_LEN, r);', 0),
-    'BEGIN BUSY retried': ('r', 'return sess_retry_until(rpc,payload,plen,out,0);', 'return sess_retry_until(rpc,payload,plen,out,1);', 0),
+    'BEGIN BUSY not retried': ('r', 'return sess_retry_until(rpc,payload,plen,out,1);\n}\n\nstatic void sess_pack_hdr', 'return sess_retry_until(rpc,payload,plen,out,0);\n}\n\nstatic void sess_pack_hdr', 0),
 }
 
 

@@ -4664,7 +4664,8 @@ static int session_revoke_submit(void *ctx,const uint8_t *payload,uint32_t plen,
             /* K54: a member killed while this client held a pooled connection
              * to it fails here, and its group leader hint points at it until
              * the election. Every step of the revoke ladder is idempotent and
-             * resumable (a second BEGIN only raises the epoch), so ask another
+             * resumable (a repeat BEGIN is a no-op while the session is FENCING, and raises
+             * the epoch only from ACTIVE, src/meta/session.c), so ask another
              * voter instead of failing the unmount. */
             free(reply);efs_client_conn_drop(nid,conn);
             out->rc=EFS_ERR_NET;

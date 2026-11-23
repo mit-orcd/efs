@@ -12,7 +12,7 @@ connections (the SIGKILLed leader before an election).
   3. `efs-mgmt raft-session fence`: the first request of each kind (BEGIN, the ssh GET, STORAGE_FENCE,
      the bitmap read, FENCE_LOC, ACK, FINISH, the final GET) is answered with the stale hint; the fence completes rc=0
      (devel: fails at BEGIN, status 3);
-  4. BEGIN answered BUSY once is NOT retried (BUSY of BEGIN is not a no-op certificate): the fence ends rc=-13.
+  4. BEGIN answered BUSY once is retried (a repeat BEGIN is safe in every state): the fence completes.
 
 Usage: test_k163_stale_hint.py [TREE]
 """
@@ -69,8 +69,9 @@ class Seed:
     `fence` set it plays the session fence: the first request of each kind is stale, BEGIN is
     BUSY once when `busy_begin`; shard 1 is touched so FENCE_LOC and ACK run."""
 
-    def __init__(self, dead_port, stale=0, fence=False, busy_begin=False, peers=None, always_np=None):
+    def __init__(self, dead_port, stale=0, fence=False, busy_begin=False, peers=None, always_np=None, list_limit=None):
         self.dead_port, self.stale, self.fence, self.busy_begin = dead_port, stale, fence, busy_begin
+        self.list_limit, self.lists = list_limit, 0
         self.peers, self.always_np = peers, always_np  # peers: [(id, port)] LIST_NODES; always_np: hint of every answer
         self.mkfs, self.seen, self.finished = 0, set(), False
         self.srv = socket.socket()
@@ -128,6 +129,9 @@ class Seed:
                 if typ == CLIENT_HELLO:
                     body, rt = struct.pack('=iI', 0, VERSION), CLIENT_HELLO_REPLY
                 elif typ == LIST_NODES:
+                    self.lists += 1
+                    if self.list_limit is not None and self.lists > self.list_limit:
+                        return  # a LIST_NODES that fails
                     nl = NodeList()
                     peers = self.peers or [(3, self.dead_port)]
                     nl.node_count = len(peers)
@@ -174,17 +178,31 @@ def main():
     print('K163 (2): the seed itself unreachable: rc=-1, fail closed PASS', flush=True)
 
     # placement, not an election: a seed that is not a dual host names the lowest dual host (member 2,
-    # down) for ever; the call tries the next member in list order and a live one serves it
+    # down) for ever; the call goes on to the next member by id and a live one serves it
     alt = Seed(dead)
     seed = Seed(dead, always_np=1)
     seed.peers = [(1, seed.port), (2, dead), (3, alt.port)]
     assert policy(seed.port) == (0, 0) and seed.mkfs == 1 and alt.mkfs == 1, 'a hint naming a down member moves on to the next member'
     seed.close(); alt.close()
     print('K163 (3a): hint names a down member for good: the next member serves PASS', flush=True)
-    seed = Seed(dead, always_np=1)  # no other member listed: ends NOT_PRIMARY at once, no loop
+    # a rotated member that hints the dead one too (dual hosts 2 and 7, member 2 down): 7 is reached, and
+    # the list is not in id order
+    x, y = Seed(dead, always_np=1), Seed(dead)
+    seed = Seed(dead, always_np=1)
+    seed.peers = [(7, y.port), (3, x.port), (2, dead), (1, seed.port)]
+    assert policy(seed.port) == (0, 0) and (seed.mkfs, x.mkfs, y.mkfs) == (1, 1, 1), (seed.mkfs, x.mkfs, y.mkfs)
+    seed.close(); x.close(); y.close()
+    print('K163 (3b): a rotated member that also hints the dead one: the call reaches the next dual host PASS', flush=True)
+    # no member left: ends NOT_PRIMARY after one request; a failing LIST_NODES keeps its own rc (IO)
+    seed = Seed(dead, always_np=1)
     seed.peers = [(1, seed.port), (2, dead)]
     assert policy(seed.port) == (1, NOT_PRIMARY) and seed.mkfs == 1
     seed.close()
+    seed = Seed(dead, always_np=1, list_limit=1)
+    seed.peers = [(1, seed.port), (2, dead), (3, seed.port + 1)]
+    assert policy(seed.port) == (1, -1) and seed.mkfs == 1, 'a failing LIST_NODES is IO, not NOT_PRIMARY'
+    seed.close()
+    print('K163 (3c): no member left ends NOT_PRIMARY; a failing LIST_NODES keeps its rc PASS', flush=True)
 
     seed = Seed(dead, fence=True)
     code, fail, out = fence(seed.port)
@@ -194,9 +212,9 @@ def main():
 
     seed = Seed(dead, fence=True, busy_begin=True)
     code, fail, out = fence(seed.port)
-    assert fail == ('begin', BUSY), ('BEGIN BUSY is not retried', code, fail, out)
+    assert code == 0 and 'status=0 rc=0' in out, ('BEGIN BUSY is retried in the same deadline', code, fail, out)
     seed.close()
-    print('K163 (4): BEGIN answered BUSY is not retried PASS', flush=True)
+    print('K163 (4): BEGIN answered BUSY is retried once, the fence completes PASS', flush=True)
     print('K163 stale leader hint: the fence follows the election inside its deadline PASS')
 
 

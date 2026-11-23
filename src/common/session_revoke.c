@@ -61,11 +61,25 @@ int efs_session_storage_barrier(const struct efs_session_rpc *rpc,
     return sess_retry_until(rpc,payload,plen,out,1);
 }
 
-/* BUSY of BEGIN is not a no-op certificate; only NOT_PRIMARY is retried. */
+/* Only NOT_PRIMARY is retried (the plain fence steps). */
 static int sess_rpc_np(const struct efs_session_rpc *rpc, const uint8_t *payload,
                        uint32_t plen, struct efs_msg_raft_mkfs_reply *out)
 {
     return sess_retry_until(rpc,payload,plen,out,0);
+}
+
+/* BEGIN also retries BUSY, though a BUSY of BEGIN carries no no-op certificate (the
+ * rule of cleanup steps): a repeat of the same bytes is safe in every state BEGIN
+ * can meet (efs_session_begin_fence): FENCING is a no-op OK, ACTIVE raises the
+ * epoch once, a record not found changes nothing. If another coordinator finished
+ * the fence between the two sends, the repeat opens a new epoch, which the GET
+ * that follows reads and every later step is bound to (a stale epoch is refused
+ * STALE, never completed). Server-side BUSY before an append (pool or dial
+ * failure to a dead leader, raft.c) is a definite non-admission labelled BUSY. */
+static int sess_rpc_begin(const struct efs_session_rpc *rpc, const uint8_t *payload,
+                          uint32_t plen, struct efs_msg_raft_mkfs_reply *out)
+{
+    return sess_retry_until(rpc,payload,plen,out,1);
 }
 
 static void sess_pack_hdr(uint8_t *payload, uint8_t group, uint8_t sub,
@@ -342,7 +356,7 @@ int efs_session_revoke(const struct efs_session_rpc *rpc,
     ssh = efs_kv_session_shard(uuid);
     memset(payload, 0, sizeof(payload));
     sess_pack_hdr(payload, efs_raft_shard_group(ssh), EFS_MD_SESS_BEGIN, uuid);
-    rc = sess_rpc_np(rpc, payload, 1 + 18, &r);
+    rc = sess_rpc_begin(rpc, payload, 1 + 18, &r);
     if (rc != EFS_OK)
         goto out;
     memset(payload, 0, sizeof(payload));

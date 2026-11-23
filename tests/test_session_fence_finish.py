@@ -33,6 +33,7 @@ static int sess_rpc(const struct efs_session_rpc *rpc,const uint8_t *p,uint32_t 
  return 0;
 }
 static int sess_rpc_np(const struct efs_session_rpc *rpc,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs_reply *r){return sess_rpc(rpc,p,n,r);}
+static int sess_rpc_begin(const struct efs_session_rpc *rpc,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs_reply *r){return sess_rpc(rpc,p,n,r);}
 int efs_session_storage_barrier(const struct efs_session_rpc *rpc,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs_reply *r){
  (void)r;assert(rpc->ctx==&owned&&p[1]==EFS_MD_CMD_SESSION&&p[3]==42&&read32(p+19)==2);barriers++;
  if(barriers==1){assert(p[2]==EFS_MD_SESS_STORAGE_FENCE&&n==23);return 0;}
