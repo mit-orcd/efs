@@ -321,6 +321,8 @@
     "scripts/evidence/k158/link_symlink_loop.py": 4,
     "scripts/evidence/k16/k16_identity_cluster.sh": 10,
     "scripts/evidence/k161/mkdir_create_loop.py": 5,
+    "scripts/evidence/k163/live_fence.py": 3,
+    "scripts/evidence/k163/mutants.py": 3,
     "scripts/evidence/k17/c1_one_host.py": 3,
     "scripts/evidence/k18/ior_hard.py": 6,
     "scripts/evidence/k21/seven_clients.py": 4,
@@ -1494,6 +1496,7 @@
     "tests/test_k159_lookup_replaced.py": 1,
     "tests/test_k160_hosted_slot.py": 3,
     "tests/test_k161_retained_create_parent.py": 7,
+    "tests/test_k163_stale_hint.py": 14,
     "tests/test_k21_flock_admission.py": 4,
     "tests/test_k21_retry_fairness.py": 2,
     "tests/test_k22_leader_admission.py": 13,
@@ -2385,6 +2388,8 @@
     "scripts/evidence/k158/link_symlink_loop.py": "280dad49a0326b8a8b0eb2040f4261fa5d324d91036087054a4ff415b9caeb0e",
     "scripts/evidence/k16/k16_identity_cluster.sh": "7209540466df2c1d6f888ee93ca149c8921e6c46586608e4062bc1ea78ac2788",
     "scripts/evidence/k161/mkdir_create_loop.py": "3d51abd891cbbbb908f8c4fc5468cef87563d760687a5b9c4ae86f6a8a4f21df",
+    "scripts/evidence/k163/live_fence.py": "b024bc2ff91da005f7a2ce13bb61e3a9366c0bf1b5db79fc9b7d805aa3017019",
+    "scripts/evidence/k163/mutants.py": "067d93c72df48b7c1611211faa29aa04fefd0d464dcc47c61101de076096386a",
     "scripts/evidence/k17/c1_one_host.py": "6dbe28437cfb0bf302fad40cd5ad7cd00adf936f3676423d5516c4f3c0a7b918",
     "scripts/evidence/k18/ior_hard.py": "56449ca01f3a521c55b6de7ad926c31f728f46b9a6d36bda774407b18b456c03",
     "scripts/evidence/k21/seven_clients.py": "130905dfb7ac1b78d8158b88134e4a98ffff4ac966f2303581b689d4c331cc20",
@@ -2935,7 +2940,7 @@
     "src/meta/session.c": "38892136f648b1b6467542d0538d617f0829b61db7b9bb74396a7cdfbf65c8ef",
     "src/meta/txn.c": "090ae4697da491681070cfba84fec4d29bb11845b5eb9cb8bd5aac2de4689b22",
     "src/mgmt/README.md": "397d5285a0af929c47d1d73b94372ee172512bd73154a56a70d1656ca251ac94",
-    "src/mgmt/efs_mgmt.c": "1cb29a90bbfc296c7820f3b45e3f9a098b8a4b58d91a884c0e97e2a9d4428181",
+    "src/mgmt/efs_mgmt.c": "37cb06a652ad0efd84bff6033840a4b7926109c6bdd3c597240b4d02f53f3e2f",
     "src/raft/README.md": "486f9c0640cb38e6a5795a93e0d9602d29d667c909b69a6513db8cc830b83f09",
     "src/raft/raft.c": "55d3822bb748e402bcc1e1f99a111c44ef6c2e9d228848f9e70906223a8f92d0",
     "src/raft/raft_disk.c": "a15c3fab03707e53c024f74b0541ac7c3dd142303e29d86e8e765c7ca21ec590",
@@ -3573,6 +3578,7 @@
     "tests/test_k159_lookup_replaced.py": "321cdc466b6e11698459fceae8f2bd2b05cc50eee8c13b88100a0ebc148ee11b",
     "tests/test_k160_hosted_slot.py": "5896e7a25f396139e4bc9a34b54768b8f304a126a4d429b0714f67bfcb114727",
     "tests/test_k161_retained_create_parent.py": "b5ad9c1fbc3978376d315620202d1d4e369953c6f1722d4cf69548f57f657d5b",
+    "tests/test_k163_stale_hint.py": "f3b1a85da93e2fbe24453058ae365ea6bde17a53b06ba6e614b5f0bdfb3cf9ae",
     "tests/test_k21_flock_admission.py": "de6664cdbd0c1b1d36c6589a4bb95aeb9852a39af4d127ea43655fe473944477",
     "tests/test_k21_retry_fairness.py": "b55752273f129763d04dfe1aa618c6ea84537eaabbf450914c14f8062ae0832c",
     "tests/test_k22_leader_admission.py": "c162c0ec3f57b017888a96a719d7289c5dc957639fb311c02ed1da3e8883cd2e",
@@ -4095,10 +4101,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2948
+    "calls": 2956
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "fd14c1cf3fc91b0de2b760374695a7d98cd60f21"
+  "source_commit": "a310283bf4899ea8ea89d8e11582df7d1429abc7"
 }
