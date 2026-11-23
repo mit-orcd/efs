@@ -80,7 +80,7 @@ for name in ['unlink','link','rename_at']:
  assert 'set_inode_rc(out,EFS_ERR_NOT_PRIMARY,hint);return;' in body
 
 for name in ['lookup','getattr']:
- a=s.index('void server_raft_host_'+name+'(');b=s.index('\n}',a)
+ a=s.index('static void host_lookup_once(' if name=='lookup' else 'void server_raft_host_getattr(');b=s.index('\n}',a)  # K159: lookup's read pass is host_lookup_once
  body=s[a:b];route=body.index('host_namespace_leader_hint(')
  assert route<body.index('host_hosts(')
  assert route<body.index('host_read_index_pair(' if name=='lookup' else 'host_read_inode_lanes_mask(')

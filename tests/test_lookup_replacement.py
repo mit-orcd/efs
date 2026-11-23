@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1]
-s=csrc.module('raft_host');a=s.index('void server_raft_host_lookup(');b=s.index('\n}',a)+2
+s=csrc.module('raft_host');a=s.index('static void host_lookup_once(');b=s.index('\n}',a)+2
 code=r'''
 static int host_namespace_leader_hint(void *h,unsigned g){(void)h;(void)g;return -1;}
 
@@ -14,7 +14,10 @@ static int host_namespace_leader_hint(void *h,unsigned g){(void)h;(void)g;return
 #include <assert.h>
 #include <string.h>
 struct lookup_server {efs_node_id_t id;};
-struct efs_raft_host {int running;struct efs_kv *kv;struct lookup_server *s;};
+struct host_view {int has;uint64_t applied;};
+struct efs_raft_host {int running;struct efs_kv *kv;struct lookup_server *s;int gv;};
+static __thread int t_lookup_replaced;static __thread uint8_t t_lookup_group;static __thread uint64_t t_lookup_applied;
+static void host_view_get(int*gv,uint8_t g,struct host_view*v){(void)gv;(void)g;v->has=1;v->applied=5;}
 static struct efs_raft_host h={.running=1},*g_host=&h;
 static struct {uint64_t lk_fwd,lk_total,lk_ri_parent,lk_kv,lk_lanes,lk_getattr;} g_read_prof;
 static int parent_error,parent_reads,dentry_reads,fences,child_forward_error;
@@ -42,36 +45,36 @@ static void set_inode_rc(struct efs_msg_inode_reply*r,int rc,int h){(void)h;r->s
 static void stat_to_inode(const struct efs_meta_stat*s,struct efs_inode*i){i->ino=s->ino;}
 '''.replace('int efs_meta_apply_get_inode_tx(',s[s.index('struct host_txn_read_context {'):s.index('static void stat_to_inode(')]+'int efs_meta_apply_get_inode_tx(',1)+s[a:b]+r'''
 int main(void){struct efs_msg_inode_lookup_reply r;
- parent_error=EFS_ERR_NOT_FOUND;server_raft_host_lookup(1,"absent-parent",&r);
+ parent_error=EFS_ERR_NOT_FOUND;host_lookup_once(1,"absent-parent",&r);
  assert(r.rpc.status==EFS_INODE_RPC_NOT_FOUND&&r.parent_state==EFS_LOOKUP_PARENT_ABSENT&&r.parent.ino==1&&!dentry_reads);
- parent_error=EFS_ERR_IO;server_raft_host_lookup(1,"bad-parent",&r);
+ parent_error=EFS_ERR_IO;host_lookup_once(1,"bad-parent",&r);
  assert(r.rpc.status==EFS_INODE_RPC_ERROR&&r.parent_state==EFS_LOOKUP_PARENT_NONE&&!dentry_reads);
- parent_error=0;read_error=EFS_ERR_IO;int reads=parent_reads;server_raft_host_lookup(1,"unfenced",&r);
+ parent_error=0;read_error=EFS_ERR_IO;int reads=parent_reads;host_lookup_once(1,"unfenced",&r);
  assert(r.parent_state==EFS_LOOKUP_PARENT_NONE&&parent_reads==reads&&!dentry_reads);read_error=0;
- forward=1;child_forward_error=1;server_raft_host_lookup(1,"child-error",&r);
+ forward=1;child_forward_error=1;host_lookup_once(1,"child-error",&r);
  assert(r.rpc.status==EFS_INODE_RPC_ERROR&&r.parent_state==EFS_LOOKUP_PARENT_PRESENT&&r.parent.uid==123);child_forward_error=0;
  for(forward=0;forward<2;forward++){
-  missing_name=0;missing_inode=1;server_raft_host_lookup(1,"replacement",&r);assert(r.rpc.status==EFS_INODE_RPC_BUSY);
-  missing_inode=0;server_raft_host_lookup(1,"replacement",&r);assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.inode.ino==2);
-  missing_name=1;server_raft_host_lookup(1,"absent",&r);assert(r.rpc.status==EFS_INODE_RPC_NOT_FOUND&&r.parent_state==EFS_LOOKUP_PARENT_PRESENT&&r.parent.uid==123);
-  read_error=EFS_ERR_IO;server_raft_host_lookup(1,"replacement",&r);assert(r.rpc.status==EFS_INODE_RPC_ERROR&&r.parent_state==EFS_LOOKUP_PARENT_NONE);read_error=0;
+  missing_name=0;missing_inode=1;t_lookup_replaced=0;host_lookup_once(1,"replacement",&r);assert(r.rpc.status==EFS_INODE_RPC_BUSY&&t_lookup_replaced);t_lookup_replaced=0;
+  missing_inode=0;host_lookup_once(1,"replacement",&r);assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.inode.ino==2);
+  missing_name=1;host_lookup_once(1,"absent",&r);assert(r.rpc.status==EFS_INODE_RPC_NOT_FOUND&&r.parent_state==EFS_LOOKUP_PARENT_PRESENT&&r.parent.uid==123);
+  read_error=EFS_ERR_IO;host_lookup_once(1,"replacement",&r);assert(r.rpc.status==EFS_INODE_RPC_ERROR&&r.parent_state==EFS_LOOKUP_PARENT_NONE);read_error=0;
  }
  forward=0;missing_name=missing_inode=0;
- server_raft_host_lookup(1,"identity",&r);assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.read_node_id==0);
+ host_lookup_once(1,"identity",&r);assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.read_node_id==0);
  struct lookup_server server={.id=3};h.s=&server;
- server_raft_host_lookup(1,"identity",&r);assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.read_node_id==3);h.s=0;
+ host_lookup_once(1,"identity",&r);assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.read_node_id==3);h.s=0;
  forward=1;missing_name=missing_inode=0;
  for(pending_phase=1;pending_phase<=3;pending_phase++){
-  int old=forwarded_lookups;server_raft_host_lookup(1,"pending",&r);
+  int old=forwarded_lookups;host_lookup_once(1,"pending",&r);
   assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.inode.ino==2&&forwarded_lookups==old+1);
  }
  forward=0;pending_phase=0;plan_other=1;pair_error=EFS_ERR_BUSY;
- server_raft_host_lookup(1,"stale-hint",&r);assert(r.rpc.status==EFS_INODE_RPC_OK);
- pair_error=EFS_ERR_NOT_PRIMARY;server_raft_host_lookup(1,"stale-hint",&r);assert(r.rpc.status==EFS_INODE_RPC_OK);
- pair_error=EFS_ERR_IO;server_raft_host_lookup(1,"hint-io",&r);assert(r.rpc.status==EFS_INODE_RPC_ERROR);
+ host_lookup_once(1,"stale-hint",&r);assert(r.rpc.status==EFS_INODE_RPC_OK);
+ pair_error=EFS_ERR_NOT_PRIMARY;host_lookup_once(1,"stale-hint",&r);assert(r.rpc.status==EFS_INODE_RPC_OK);
+ pair_error=EFS_ERR_IO;host_lookup_once(1,"hint-io",&r);assert(r.rpc.status==EFS_INODE_RPC_ERROR);
  plan_other=pair_error=0;
  forward=0;pending_phase=1;coord_error=EFS_ERR_IO;
- int old=forwarded_lookups;server_raft_host_lookup(1,"corrupt",&r);
+ int old=forwarded_lookups;host_lookup_once(1,"corrupt",&r);
  assert(r.rpc.status==EFS_INODE_RPC_ERROR&&forwarded_lookups==old);
  return 0;}
 '''

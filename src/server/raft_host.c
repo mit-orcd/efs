@@ -15347,6 +15347,37 @@ static int host_pack_session_cleanup(struct efs_raft_host *h,const uint8_t *cmd,
     return EFS_OK;
 }
 
+/* K159: a lease edge answers BUSY while a transaction holds an exclusive intent
+ * on the inode row (lease_open_guard: a rename or unlink of that very inode,
+ * between its PREPARE and RESOLVE). Re-sending the edge cannot succeed before the
+ * RESOLVE applies, and the client's retry sleeps 50 ms (rpc_writer_retry_pause), by
+ * which time a rename loop has replaced the name many times. The event that ends
+ * the BUSY is the group applying the RESOLVE: wait for the next apply of this
+ * group (the pump wakes the sleeper) until the guard no longer answers BUSY, then
+ * propose the identical command once more. OK only when the intent was what answered:
+ * a guard that is not BUSY at the first look means the BUSY came from elsewhere
+ * (the lease or window key, an expired verdict wait) and is left to the client.
+ * No new number: the loop ends after one read grant (HOST_READ_TRIES x HOST_TICK_US,
+ * 400 ms), each wait is the existing apply wait (one grant, BUSY when it expires),
+ * so a lease edge waits at most its first verdict wait, about two grants here and
+ * its second verdict wait. */
+static int host_lease_intent_wait(struct efs_raft_host *h,uint8_t group,
+                                  const uint8_t *cmd,uint32_t clen,int *hint)
+{
+    struct efs_opid_req q;efs_ino_t ino;uint64_t gen,token;unsigned flags;
+    if(host_unpack_lease_edge(cmd,clen,&q,&ino,&gen,&flags,&token)!=EFS_OK ||
+       !(flags&EFS_LEASE_EDGE_OPEN))return EFS_ERR_BUSY;
+    uint64_t end=now_us_()+(uint64_t)HOST_READ_TRIES*HOST_TICK_US;
+    int waited=0;
+    for(;;){
+        if(efs_lease_open_blocked(h->kv,ino)!=EFS_ERR_BUSY)return waited?EFS_OK:EFS_ERR_BUSY;
+        if(now_us_()>=end)return EFS_ERR_BUSY;
+        struct host_view v;host_view_get(&h->gv,group,&v);
+        if(!v.has || host_wait_applied(h,group,v.applied+1,hint)!=EFS_OK)return EFS_ERR_BUSY;
+        waited=1;
+    }
+}
+
 /* An independent result probe crosses fresh ReadIndex; a historical local
  * receipt alone does not establish current authority or cleanup state. */
 static int host_lease_edge_result(struct efs_raft_host *h,const uint8_t *cmd,
@@ -16426,6 +16457,10 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
          * 2-byte gap per forwarded reserve). It also let a forwarded txn
          * PREP's BUSY/STALE verdict read as OK. */
         rc = host_propose_wait_idx(h, group, cmd, clen, &hint, &idx);
+        if (rc == EFS_ERR_BUSY && clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION &&
+            cmd[1] == EFS_MD_SESS_LEASE_EDGE_DEFERRED &&
+            host_lease_intent_wait(h, group, cmd, clen, &hint) == EFS_OK)
+            rc = host_propose_wait_idx(h, group, cmd, clen, &hint, &idx);
 #if EFS_FAULTS
         /* EFS_FAULT_FWD_TXN_STALE=<dir>: while <dir>/stale-<node id> exists,
          * the next forwarded TXN_BATCH this leader applied with verdict OK
@@ -18302,7 +18337,15 @@ static uint8_t host_lookup_plan_group(struct efs_raft_host *h,efs_ino_t parent,
     return efs_raft_shard_group(efs_kv_inode_shard(dent.ino));
 }
 
-void server_raft_host_lookup(efs_ino_t parent, const char *name,
+/* K159: set by host_lookup_once when its BUSY means "the name was replaced
+ * between the dentry read and the inode read", never for any other BUSY. */
+static __thread int t_lookup_replaced;
+/* The group whose dentry the pass read and the applied index it had published
+ * before that read: the dentry is stale until that group applies past it. */
+static __thread uint8_t t_lookup_group;
+static __thread uint64_t t_lookup_applied;
+
+static void host_lookup_once(efs_ino_t parent, const char *name,
                              struct efs_msg_inode_lookup_reply *reply)
 {
     struct efs_raft_host *h = g_host;
@@ -18384,6 +18427,12 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
         }
     }
     txn.covered=covered;
+    if (rc == EFS_OK) {
+        struct host_view dv;
+        t_lookup_group = efs_raft_shard_group(efs_kv_dentry_shard(parent, name, prow.layout));
+        host_view_get(&h->gv, t_lookup_group, &dv);
+        t_lookup_applied = dv.has ? dv.applied : 0;
+    }
     if (rc == EFS_OK)
         rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
     if (rc != EFS_OK && txn.unhosted_coordinator) {
@@ -18411,8 +18460,10 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
             /* A rename can commit between the dentry and inode reads.
              * Missing the captured inode is not proof that this name is
              * absent: its replacement may already be visible. */
-            if (out->status == EFS_INODE_RPC_NOT_FOUND)
+            if (out->status == EFS_INODE_RPC_NOT_FOUND) {
                 out->status = EFS_INODE_RPC_BUSY;
+                t_lookup_replaced = 1;
+            }
             if (out->status == EFS_INODE_RPC_OK) {
                 out->inode.parent = parent;
                 strncpy(out->inode.name, name, EFS_MAX_NAME - 1);
@@ -18439,8 +18490,10 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
         host_fwd_lookup(h,parent,name,reply,need,2);
         return;
     }
-    if (found_dentry && rc == EFS_ERR_NOT_FOUND)
+    if (found_dentry && rc == EFS_ERR_NOT_FOUND) {
         rc = EFS_ERR_BUSY; /* retry the complete name lookup across replacement */
+        t_lookup_replaced = 1;
+    }
     if (rc == EFS_ERR_NOT_PRIMARY &&
         (!host_hosts(h, EFS_RAFT_GROUP_SHARD) ||
          !host_hosts(h, EFS_RAFT_GROUP_SHARD2))) {
@@ -18466,6 +18519,34 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
         read_prof_add(&g_read_prof.lk_lanes, p3 - p2);
         read_prof_add(&g_read_prof.lk_getattr, p4 - p3);
         read_prof_tick();
+    }
+}
+
+/* K159: the BUSY above is a replacement that committed between two reads of
+ * one LOOKUP: the inode read saw the removal, the dentry read did not see the
+ * replacement yet (they apply on different groups). The event that ends it is
+ * the dentry group applying past what this pass read, so the server waits for
+ * that apply (the pump wakes the sleeper) and re-reads, instead of sending BUSY
+ * to a client whose retry sleeps 50 ms (rpc_writer_retry_pause) and, in a tight
+ * rename loop, meets the next replacement. No timer is added: the wait is the
+ * existing apply wait (host_wait_applied, one 400 ms grant) and answers BUSY
+ * when it expires. No new number: passes end after one read grant
+ * (HOST_READ_TRIES x HOST_TICK_US) in total, so a LOOKUP waits at most the
+ * grant plus the wait in progress when it ends. */
+void server_raft_host_lookup(efs_ino_t parent, const char *name,
+                             struct efs_msg_inode_lookup_reply *reply)
+{
+    uint64_t end = now_us_() + (uint64_t)HOST_READ_TRIES * HOST_TICK_US;
+    for (;;) {
+        struct host_view v;
+        t_lookup_replaced = 0;
+        host_lookup_once(parent, name, reply);
+        if (!t_lookup_replaced || reply->rpc.status != EFS_INODE_RPC_BUSY || now_us_() >= end)
+            return;
+        host_view_get(&g_host->gv, t_lookup_group, &v);
+        if (v.has && v.applied <= t_lookup_applied &&
+            host_wait_applied(g_host, t_lookup_group, t_lookup_applied + 1, NULL) != EFS_OK)
+            return;
     }
 }
 

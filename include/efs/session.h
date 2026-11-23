@@ -168,6 +168,7 @@ static inline int efs_close_step_identity_valid(const uint8_t *identity)
 #define EFS_CLOSE_STEP_RETIRE 2u
 int efs_close_step_apply(struct efs_kv *kv, efs_ino_t ino,
     const uint8_t identity[EFS_CLOSE_STEP_VALUE], unsigned phase);
+int efs_lease_open_blocked(struct efs_kv *kv, efs_ino_t ino);
 int efs_lease_guarded_edge_deferred(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     const struct efs_opid_req *q, unsigned flags, uint64_t token);
 int efs_lease_guarded_probe_deferred(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
