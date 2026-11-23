@@ -104,8 +104,7 @@ try:
     # so the two keys per file shrink to one; the newest stays and the file still packs below.
     prune_end = time.time() + 10
     while True:
-        time.sleep(1)               # a packer pass recounts the index
-        backlog, before = pack(c)
+        backlog, before = pack(c)   # the mgmt call is the wait: the packer's own backlog counter
         if sum(backlog.values()) == FILES or time.time() > prune_end:
             break
     assert sum(backlog.values()) == FILES, f'expected one candidate entry per file once superseded keys are removed: {backlog}'

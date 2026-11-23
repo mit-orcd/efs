@@ -3,10 +3,13 @@
 
 Young keys in front of an eligible one must not hide it, a republished file leaves one key, no
 candidate starves across passes, failing files do not pin the cursor, the lag signal does not
-depend on where a pass started, and one inode never occupies two slots of a segment. Mutants that
-must fail: the old first-window-then-filter selection, a cursor that never wraps, no removal of
+depend on where a pass started, and one inode never occupies two slots of a segment. The pass's own ordering (parent sort, the
+attempted prefix of key order, the rewind) is compiled from packer.c and driven end to end. Mutants
+that must fail: the old first-window-then-filter selection, a cursor that never wraps, no removal of
 superseded keys, failed files counted as never attempted, a lag stored only after a pass that read
-the index end, and no per-inode dedupe."""
+the index end, no per-inode dedupe, no segment capacity, attempting the parent-sorted first files
+and rewinding to the lowest unattempted key (the pin), no chunk bound, a deleted-only chunk that
+does not advance the cursor, and keys of the young tail read."""
 from pathlib import Path
 import os, re, subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
@@ -16,9 +19,10 @@ block = s[a:b]
 pre = '\n'.join(re.search(p, s).group(0) for p in (
     r'#define PK_SCAN_MAX [^\n]*', r'#define PK_CHUNK [^\n]*', r'#define PK_SKIP_BUDGET [^\n]*',
     r'#define PK_PROBES [^\n]*', r'struct pk_cur \{[^\n]*\};', r'struct pk_lag \{[^\n]*\};', r'struct pk_entry \{[^\n]*\};'))
-d0 = s.index('static int pk_file_ino_cmp'); d1 = s.index('/* END pk_dedupe */')
+d0 = s.index('/* BEGIN pk_dedupe'); d1 = s.index('/* END pk_dedupe */')
 dedupe = s[d0:d1]
 assert 'nfiles = pk_dedupe(files, nfiles);' in s, 'pk_group must dedupe through pk_dedupe'
+assert 'pk_attempt(files, nfiles, maxsegs, tmp, &after)' in s and 'pk_resume_at(files, i, nfiles, after, npacked)' in s, 'pk_group must plan the pass through pk_attempt and pk_resume_at'
 assert 'pk_lag_note(&pk.g[pk_gi(group)].lag' in s and 'pk_resume(&pk.g[pk_gi(group)].cur' in s
 assert 'pk_select(&sel, &pk.g[pk_gi(group)].cur' in s, 'pk_group must select through pk_select with the persistent cursor'
 assert 'pk_op_superseded' in s and 'efs_pack_epoch_s()' in s
@@ -30,9 +34,15 @@ CODE = r'''
 #include <stdlib.h>
 typedef uint64_t efs_ino_t;
 #define EFS_OK 0
+#define EFS_PACK_HEADER_BYTES 16u
+#define EFS_HASH_SIZE 16u
+#define EFS_PACK_RECORD_BYTES 64u
+#define EFS_PACK_MAX_RECORDS 512u
+#define EFS_SEGMENT_MAX_SIZE (32u + 8u * (64u + 4096u))   /* room for exactly 8 files of 4 KiB */
 ''' + pre + '\n' + block + r'''
-struct pk_file { struct { efs_ino_t ino; } c; uint64_t epoch; };
+struct pk_file { struct { efs_ino_t ino, parent; uint64_t size; } c; uint64_t epoch; uint32_t order; };
 ''' + dedupe + r'''
+#define DEAD 0xdeadull
 #define MAXK 200000
 #define MAXI 400000
 struct mfile { uint64_t eligible_at, mtime_epoch; };
@@ -67,9 +77,12 @@ static int m_chunk(void *u, const struct pk_cur *from, struct pk_entry *e, uint3
                    struct pk_cur *last, int *end)
 {
     (void)u;
-    uint32_t i = from->set ? lower(from) : 0, c = 0;
-    for (; i < nidx && c < max; i++) e[c++] = idx[i];
+    /* As the LSM: up to max merged keys, deleted ones (gen DEAD) counted but not returned, so a
+     * chunk can hold no live key at all while the index goes on; *last is where it stopped. */
+    uint32_t i = from->set ? lower(from) : 0, c = 0, consumed = 0;
+    for (; i < nidx && consumed < max; i++, consumed++) if (idx[i].gen != DEAD) e[c++] = idx[i];
     *n = c; *end = i >= nidx; last->set = 0;
+    if (!*end) pk_cur_after(last, idx[i - 1].epoch, idx[i - 1].ino);
     return 0;
 }
 static int m_verdict(void *u, const struct pk_entry *e, uint32_t slot)
@@ -94,10 +107,19 @@ static int m_superseded(void *u, const struct pk_entry *e, uint32_t slot)
     return SUPERSEDED_EXPR;
 }
 static struct pk_cur cur;
+static uint64_t tail = UINT64_MAX;          /* first epoch certainly young */
 static struct pk_entry keep[PK_SCAN_MAX], drop[PK_SCAN_MAX];
 static uint32_t attempt_cap = UINT32_MAX;   /* files of a pass the segment cap lets it attempt */
 static int fail_on;                         /* inodes 100..109 never pack: their read fails every pass */
-static int failing(efs_ino_t ino) { return fail_on && ino >= 100 && ino < 110; }
+static int enum_mode;                       /* case (l): the failing files are the bits of failmask */
+static uint32_t failmask;
+static uint32_t fsize = 4096;
+static uint32_t tokcap = UINT32_MAX;        /* files the bucket lets a pass attempt */
+static int failing(efs_ino_t ino)
+{
+    if (enum_mode) return ino >= 1 && ino <= 16 && ((failmask >> (ino - 1)) & 1);
+    return fail_on && ino >= 100 && ino < 110;
+}
 /* One pass as pk_group runs it: select, attempt the first `attempt_cap` kept files (a failing file
  * stays in the index), unindex what was dropped, then resume at the first file never attempted. */
 static struct pk_selres pass(uint32_t need, uint32_t *nkeep_out)
@@ -105,7 +127,7 @@ static struct pk_selres pass(uint32_t need, uint32_t *nkeep_out)
     struct pk_sel sel = {m_chunk, m_verdict, m_superseded, m_weight, NULL};
     struct pk_selres r;
     uint32_t nk, nd;
-    pk_select(&sel, &cur, need, maxbytes, PK_SKIP_BUDGET, keep, &nk, drop, PK_SCAN_MAX / 2, &nd, &r);
+    pk_select(&sel, &cur, need, maxbytes, PK_SKIP_BUDGET, tail, keep, &nk, drop, PK_SCAN_MAX / 2, &nd, &r);
     uint32_t a = nk < attempt_cap ? nk : attempt_cap;
     for (uint32_t i = 0; i < a; i++) if (!failing(keep[i].ino)) del(&keep[i]);
     for (uint32_t i = 0; i < nd; i++) del(&drop[i]);
@@ -113,6 +135,39 @@ static struct pk_selres pass(uint32_t need, uint32_t *nkeep_out)
     LEFT_EXPR
     if (left < nk) pk_resume(&cur, &keep[left]);
     *nkeep_out = nk;
+    return r;
+}
+static uint32_t par[MAXI];                  /* parent directory of each file: the segment order's second key */
+static uint32_t maxsegs = 1;
+/* One pass as pk_group runs it: select, then dedupe, key order, the attempted prefix (parent
+ * order), the files that fail stay in the index, and the cursor resumes where pk_group puts it. */
+static struct pk_selres pass2(uint32_t need)
+{
+    struct pk_sel sel = {m_chunk, m_verdict, m_superseded, m_weight, NULL};
+    struct pk_selres r;
+    static struct pk_file f[PK_SCAN_MAX], tmp[PK_SCAN_MAX];
+    uint32_t nk, nd, K, after;
+    (void)tmp;
+    pk_select(&sel, &cur, need, maxbytes, PK_SKIP_BUDGET, tail, keep, &nk, drop, PK_SCAN_MAX / 2, &nd, &r);
+    for (uint32_t x = 0; x < nk; x++)
+        f[x] = (struct pk_file){{keep[x].ino, par[keep[x].ino], fsize}, keep[x].epoch, x};
+    uint32_t n = pk_dedupe(f, nk);
+    qsort(f, n, sizeof(f[0]), pk_order_cmp);
+    ATTEMPT_CODE
+    uint32_t att = K < tokcap ? K : tokcap, packed = 0;   /* attempted in layout order */
+    for (uint32_t x = 0; x < att; x++) if (!failing(f[x].c.ino)) { del(&keep[f[x].order]); packed++; }
+    for (uint32_t x = 0; x < nd; x++) del(&drop[x]);
+    uint32_t at = pk_resume_at(f, att, K, after, packed);
+    if (at != UINT32_MAX) pk_resume(&cur, &keep[at]);
+    /* no never-attempted file is behind the cursor, in the order the pass examined the keys (the
+     * cursor sequence; after a wrap it is not key order): those of the prefix are exempt when the pass
+     * attempted files and packed none, since every attempted file failed and rewinding in front of
+     * them would pin */
+    if (att && !packed) assert(at == after);
+    if (at != UINT32_MAX) {
+        for (uint32_t x = (att && !packed) ? K : att; x < K; x++) assert(f[x].order >= at);
+        for (uint32_t o = after; o < nk && after != UINT32_MAX; o++) assert(o >= at);
+    }
     return r;
 }
 static uint32_t keys_of(efs_ino_t ino)
@@ -126,7 +181,7 @@ static int want(char c) { return !sel || sel == c; }
 int main(int argc, char **argv)
 {
     sel = argc > 1 ? argv[1][0] : 0;
-    (void)m_probe; (void)pk_key_superseded;
+    (void)m_probe; (void)pk_key_superseded; (void)pk_attempt;
     /* (a) 3 windows of young keys in front of one old eligible key, same epoch, higher inode */
     if (want('a')) {
         uint32_t N = 3 * PK_SCAN_MAX;
@@ -228,6 +283,65 @@ int main(int argc, char **argv)
         uint32_t n = pk_dedupe(f, 4);
         assert(n == 2 && f[0].c.ino == 3 && f[1].c.ino == 5 && f[1].epoch == 1);
     }
+    /* (i) the pass's own ordering: 200 eligible keys, ten that never pack, room for 8 files in a
+     * pass; the lowest key sorts last by parent, so attempting the parent-sorted first files and
+     * rewinding to the lowest unattempted key goes back to the same keys every pass */
+    if (want('i')) {
+        step = 100; nidx = 0; cur = (struct pk_cur){0, 0, 0}; fail_on = 1; maxbytes = EFS_SEGMENT_MAX_SIZE - 32u;
+        for (uint32_t i = 100; i < 300; i++) { mf[i].eligible_at = 0; par[i] = i == 100 ? 99 : i < 110 ? 0 : 50; add(5, i, 1, 1); }
+        int p = 0;
+        for (; p < 200 && nidx > 10; p++) pass2(64);
+        assert(nidx == 10 && p < 100);                       /* only the failing ten remain, served in under 100 passes */
+        fail_on = 0; maxbytes = UINT64_MAX; nidx = 0; cur = (struct pk_cur){0, 0, 0};
+    }
+    /* (j) a chunk of deleted keys only goes on from where it stopped, and the chunks one pass reads
+     * are bounded */
+    if (want('j')) {
+        step = 100; nidx = 0; cur = (struct pk_cur){0, 0, 0};
+        for (uint32_t i = 1; i <= 5 * PK_CHUNK; i++) add(5, i, DEAD, 0);
+        mf[9000].eligible_at = 0; add(5, 9000, 1, 1);
+        uint32_t nk;
+        pass(1, &nk);
+        assert(nk == 1 && keep[0].ino == 9000);
+        nidx = 0; cur = (struct pk_cur){0, 0, 0};
+        for (uint32_t i = 1; i <= 20 * PK_CHUNK; i++) add(5, i, DEAD, 0);
+        mf[30000].eligible_at = 0; add(5, 30000, 1, 1);
+        struct pk_selres r = pass(1, &nk);
+        assert(nk == 0 && !r.end && r.chunks == PK_SKIP_BUDGET / PK_CHUNK);
+        pass(1, &nk);
+        assert(nk == 1 && keep[0].ino == 30000);
+        nidx = 0; cur = (struct pk_cur){0, 0, 0};
+    }
+    /* (k) keys of the young tail are not read: the index ends at the first epoch >= tail */
+    if (want('k')) {
+        step = 100; nidx = 0; cur = (struct pk_cur){0, 0, 0};
+        for (uint32_t e = 1; e <= 9; e++)
+            for (uint32_t j = 0; j < 10; j++) { mf[e * 100 + j].eligible_at = e >= 6 ? 1000 : 0; add(e, e * 100 + j, 1, 1); }
+        tail = 6;
+        uint32_t nk;
+        struct pk_selres r = pass(1000, &nk);
+        assert(nk == 50 && r.examined == 50 && r.young == 0 && r.end && !cur.set);
+        tail = UINT64_MAX; nidx = 0; cur = (struct pk_cur){0, 0, 0};
+    }
+    /* (l) every small case: 6 files in one epoch, parents from {0,1,2}, any subset that never
+     * packs, a pass that wants 5 and has room for 8 or 4, a bucket that lets it attempt all or 2:
+     * every healthy file packs within 18 passes (all attempted) and no never-attempted file is left behind the cursor */
+    if (want('l')) {
+        enum { N = 6, P = 18 };
+        enum_mode = 1; step = 100;
+        for (uint32_t pm = 0; pm < 729; pm++)
+            for (uint32_t fm = 0; fm < (1u << N); fm++)
+                for (int big = 0; big < 2; big++)
+                    for (int small = 0; small < 2; small++) {
+                        nidx = 0; cur = (struct pk_cur){0, 0, 0};
+                        failmask = fm; fsize = big ? 8192 : 4096; tokcap = small ? 2 : UINT32_MAX;
+                        uint32_t d = pm, nfail = 0;
+                        for (uint32_t i = 1; i <= N; i++, d /= 3) { par[i] = d % 3; mf[i].eligible_at = 0; add(5, i, 1, 1); nfail += (fm >> (i - 1)) & 1; }
+                        for (int p = 0; p < P && nidx > nfail; p++) pass2(5);
+                        if (!small) assert(nidx == nfail);   /* a bucket cutting inside the prefix cannot happen (need <= tokens); there only the cursor invariant is checked */
+                    }
+        enum_mode = 0; fsize = 4096; tokcap = UINT32_MAX; failmask = 0; nidx = 0; cur = (struct pk_cur){0, 0, 0};
+    }
     puts("pack select PASS");
     return 0;
 }
@@ -240,21 +354,24 @@ def run(code, expect_ok, label, only=''):
     assert (r.returncode == 0) == expect_ok, f'{label}: rc={r.returncode} {r.stdout}{r.stderr}'
     if expect_ok: print(r.stdout.strip())
 LEFT_REAL = ''
-real = CODE.replace('SUPERSEDED_EXPR', 'pk_key_superseded(m_probe, NULL, e, mf[e->ino].mtime_epoch)').replace('LEFT_EXPR', LEFT_REAL)
+ATTEMPT_REAL = 'K = pk_attempt(f, n, maxsegs, tmp, &after);'
+ATTEMPT_PIN = ('qsort(f, n, sizeof(f[0]), pk_file_cmp); K = n; while (K && pk_segcount(f, K) > maxsegs) K--; '
+               'after = UINT32_MAX; for (uint32_t x = K; x < n; x++) if (f[x].order < after) after = f[x].order;')
+real = CODE.replace('SUPERSEDED_EXPR', 'pk_key_superseded(m_probe, NULL, e, mf[e->ino].mtime_epoch)').replace('LEFT_EXPR', LEFT_REAL).replace('ATTEMPT_CODE', ATTEMPT_REAL)
 run(real, True, 'real')
 def mutant(old, new, label, only, code=real):
     assert old in code, label
     run(code.replace(old, new), False, label, only)
 # 1: the old selection, the first PK_SCAN_MAX keys and then the filter
-mutant('PK_SKIP_BUDGET, keep', 'PK_SCAN_MAX, keep', 'first-window selection', 'a')
+mutant('PK_SKIP_BUDGET, tail, keep', 'PK_SCAN_MAX, tail, keep', 'first-window selection', 'a')
 # 2: the cursor never goes back to the front, so keys behind it are never read again
 assert 'cur->set = 0;\n            r->end = 1;' in block
 mutant('cur->set = 0;\n            r->end = 1;', 'r->end = 1;', 'no cursor wrap', 'c')
 # 3: superseded keys are never removed
-run(CODE.replace('SUPERSEDED_EXPR', '0').replace('LEFT_EXPR', LEFT_REAL), False, 'no superseded removal', 'b')
+run(CODE.replace('SUPERSEDED_EXPR', '0').replace('LEFT_EXPR', LEFT_REAL).replace('ATTEMPT_CODE', ATTEMPT_REAL), False, 'no superseded removal', 'b')
 # 4: a file whose pack failed counts as never attempted, so the cursor goes back to it every pass
 run(CODE.replace('SUPERSEDED_EXPR', 'pk_key_superseded(m_probe, NULL, e, mf[e->ino].mtime_epoch)').replace(
-    'LEFT_EXPR', 'for (uint32_t i = 0; i < a; i++) if (failing(keep[i].ino)) { left = i; break; }'), False, 'failed files rewound to', 'e')
+    'LEFT_EXPR', 'for (uint32_t i = 0; i < a; i++) if (failing(keep[i].ino)) { left = i; break; }').replace('ATTEMPT_CODE', ATTEMPT_REAL), False, 'failed files rewound to', 'e')
 # 5: the lag is only reported by a pass that read the index end
 mutant('uint64_t v = l->wrap > l->prev ? l->wrap : l->prev;', 'uint64_t v = end ? (l->wrap > l->prev ? l->wrap : l->prev) : 0;', 'lag only at a wrap', 'd')
 # 6: no per-inode dedupe
@@ -262,4 +379,17 @@ mutant('    return u;', '    return n;', 'no dedupe', 'g')
 # 7: the pass keeps files beyond what its segments can hold
 mutant('if (*nkeep >= need || bytes >= maxbytes ||', 'if (*nkeep >= need ||', 'no segment capacity (loop exit)', 'h',
        real.replace('bytes < maxbytes && r->examined', 'r->examined').replace('uint64_t bytes = 0;', 'uint64_t bytes = 0; (void)bytes;'))
-print('pack select: eligible key behind many young keys, republish leaves one key, no starvation, failing files do not pin the cursor, lag independent of the start, one entry per inode; 7 mutants killed PASS')
+# 8: the pass attempts the parent-sorted first files and goes back to the lowest unattempted key
+run(real.replace(ATTEMPT_REAL, ATTEMPT_PIN), False, 'parent-sorted attempt with min-order rewind', 'i')
+# 9: no bound on the chunks one pass reads
+mutant(' && r->chunks < budget / PK_CHUNK', '', 'no chunk bound', 'j')
+# 10: a chunk of deleted keys does not advance the cursor
+mutant('*cur = last;', '(void)last;', 'deleted-only chunk does not advance', 'j')
+# 12: the cursor resumes at the first unattempted file of the layout, not the lowest key among them
+mutant('for (uint32_t x = i; x < n; x++) if (files[x].order < after) after = files[x].order;',
+       'if (i < n) after = files[i].order;', 'resume without the minimum', 'l')
+# 13: a pass that attempted files and packed none still rewinds in front of them
+mutant('if (i && !packed) return after;', '', 'rewind after a pass that packed nothing', 'l')
+# 11: the young tail is read
+mutant('if (e->epoch >= tail) { end = 1; break; }', '', 'young tail read', 'k')
+print('pack select: eligible key behind many young keys, republish leaves one key, no starvation, failing files do not pin the cursor (pass ordering compiled from packer.c), deleted-only chunks, chunk bound, young tail not read, lag independent of the start, one entry per inode; 13 mutants killed PASS')
