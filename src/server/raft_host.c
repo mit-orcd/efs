@@ -22899,27 +22899,8 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
         rc = EFS_ERR_PROTO;
     if (rc == EFS_OK && row.nlink > 2)
         rc = EFS_ERR_NOT_EMPTY;
-    if (rc == EFS_OK) {
-        memset(&cur, 0, sizeof(cur));
-        memset(&one, 0, sizeof(one));
-        nent = 0;
-        rc = efs_meta_apply_readdir(h->kv, row.ino, &cur, &one, 1, &nent);
-        if (rc == EFS_OK && nent > 0)
-            rc = EFS_ERR_NOT_EMPTY;
-    }
-#if EFS_FAULTS
-    /* K164 test hook: parks the handler right after its emptiness check (the window between that check and the witnesses it
-     * is validated against); a create applied while it is parked is what the rmdir must not commit over */
-    if (rc == EFS_OK)
-        host_fault_hold_file("EFS_FAULT_RMDIR_HOLD_EMPTY_FILE");
-#endif
-    if (rc == EFS_OK) {
-        held = efs_lease_any(h->kv, row.ino, row.generation);
-        if (held < 0)
-            rc = held;
-        else if (held)
-            rc = EFS_ERR_BUSY;
-    }
+    /* K164: the witnesses the PREPARE validates (a HASHED child's lane dseq values; a LOCAL child's dseq) are observed BEFORE the
+     * emptiness check below, so a create applied after this point changes a witness and fails its GUARD instead of being part of it */
     if (rc == EFS_OK && hashed_child) {
         uint8_t lane;
         for (lane = 0; lane < EFS_META_LANES && rc == EFS_OK; lane++) {
@@ -22942,6 +22923,33 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
             if (rc == EFS_OK)
                 ngv++;
         }
+    }
+    if (rc == EFS_OK && !hashed_child) {
+        rc = efs_kv_key_dseq(csh, row.ino, 0, k_cdseq, &kcs);
+        if (rc == EFS_OK)
+            rc = efs_txn_dseq_observe(h->kv, k_cdseq, kcs, &gver);
+    }
+    if (rc == EFS_OK) {
+        memset(&cur, 0, sizeof(cur));
+        memset(&one, 0, sizeof(one));
+        nent = 0;
+        rc = efs_meta_apply_readdir(h->kv, row.ino, &cur, &one, 1, &nent);
+        if (rc == EFS_OK && nent > 0)
+            rc = EFS_ERR_NOT_EMPTY;
+    }
+#if EFS_FAULTS
+    /* K164 test hook: parks the handler right after its emptiness check. The witnesses were observed before that check, so a create
+     * applied while it is parked changes one and the PREPARE's GUARD refuses the rmdir (before the fix the witnesses were taken after
+     * the check and the rmdir committed over the child) */
+    if (rc == EFS_OK)
+        host_fault_hold_file("EFS_FAULT_RMDIR_HOLD_EMPTY_FILE");
+#endif
+    if (rc == EFS_OK) {
+        held = efs_lease_any(h->kv, row.ino, row.generation);
+        if (held < 0)
+            rc = held;
+        else if (held)
+            rc = EFS_ERR_BUSY;
     }
     if (rc == EFS_OK) {
         /* Parent row delta (§7.2): nlink--, and for a LOCAL parent the
@@ -22994,8 +23002,6 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
         rc = efs_kv_key_dseq(csh, row.ino, 0, k_cdseq, &kcs);
     if (rc == EFS_OK)
         rc = efs_meta_pack_inode(&row,victim_image,sizeof(victim_image));
-    if (rc == EFS_OK && !hashed_child)
-        rc = efs_txn_dseq_observe(h->kv, k_cdseq, kcs, &gver);
     if (rc == EFS_OK) {
         memset(&parts, 0, sizeof(parts));
         rc = host_parts_add(&parts, dsh);
