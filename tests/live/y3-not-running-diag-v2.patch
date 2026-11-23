@@ -1,0 +1,41 @@
+--- a/src/client/inode_rpc.c	2026-11-23 03:06:19
++++ b/src/client/inode_rpc.c	2026-11-23 03:06:19
+@@ -237,6 +237,8 @@
+ 
+ static int rpc_status_to_efs(uint8_t st)
+ {
++    if (st != EFS_INODE_RPC_OK)
++        fprintf(stderr, "Y3DIAG-CLIENT status=%u\n", (unsigned)st);
+     switch (st) {
+     case EFS_INODE_RPC_OK:          return EFS_OK;
+     case EFS_INODE_RPC_NOT_FOUND:   return EFS_ERR_NOT_FOUND;
+--- a/src/server/handler.c	2026-11-23 03:06:12
++++ b/src/server/handler.c	2026-11-23 03:06:19
+@@ -320,6 +320,8 @@
+         /* A member whose host is not running answers every host-backed request
+          * NOT_PRIMARY without a hint, here and nowhere else. */
+         int not_running = server_answer_not_running(conn, type, payload, payload_len);
++        if (not_running)
++            fprintf(stderr, "Y3DIAG-SERVER not-running type=%u\n", (unsigned)type);
+         if (not_running < 0)
+             close_conn = 1;
+         if (!not_running) {
+--- a/src/server/raft_host.c	2026-11-23 03:06:12
++++ b/src/server/raft_host.c	2026-11-23 03:06:19
+@@ -18667,10 +18667,15 @@
+             return;
+         }
+         host_view_get(&g_host->gv, t_lookup_group, &v);
++        if (v.has && v.applied <= t_lookup_applied) {
++            fprintf(stderr, host_accepting(g_host) ? "Y3DIAG-SERVER lookup-wait\n" : "Y3DIAG-SERVER lookup-wait-on-stopping\n");
++        }
+         if (v.has && v.applied <= t_lookup_applied &&
+             host_wait_applied(g_host, t_lookup_group, t_lookup_applied + 1, NULL) != EFS_OK) {
+-            if (!host_accepting(g_host))
++            if (!host_accepting(g_host)) {
++                fprintf(stderr, "Y3DIAG-SERVER lookup-wait-cut-by-stop\n");
+                 set_inode_rc(&reply->rpc, EFS_ERR_NOT_PRIMARY, -1);
++            }
+             return;
+         }
+     }
