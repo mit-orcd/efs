@@ -81,6 +81,7 @@ try:
     d = m.path / 'd'
     d.mkdir()
     names = [d / f'f{i}' for i in range(FILES)]
+    _, before = pack(c)             # files_packed baseline before any file exists
     t_setup = time.time()
     first_epoch, v = None, 0
     while True:
@@ -100,16 +101,22 @@ try:
         time.sleep(max(0.0, start + ROUND_S - time.time()))
     t_rounds = time.time()
     quiet = t_rounds + MIN_AGE_S
-    time.sleep(2)                   # a packer pass recounts the index
-    backlog, before = pack(c)
-    assert sum(backlog.values()) >= 2 * FILES, f'expected two candidate entries per file: {backlog}'
     while time.time() < quiet:
         time.sleep(0.5)
     t_quiet = time.time()
+    # K151: the packer unindexes a young file's superseded key (the older epoch's) when it skips it,
+    # so the keys per file shrink to one before the file packs. The backlog count leaves out the
+    # young tail, so the removals are read from the packers' own pass lines (superseded=N, summed
+    # over the members): at least one per file. A smoke check, not per inode: a key counted in two
+    # passes before its UNINDEX applies could hide one unpruned file.
+    n_super = sum(int(x) for i in (1, 2, 3) for x in re.findall(r'packer: group=\d+ .*? superseded=(\d+)', c.log(i)))
+    assert n_super >= FILES, f'expected a superseded key removed for each of {FILES} files: {n_super}'
     end = quiet + BOUND_S
     while time.time() < end:
         backlog, tot = pack(c)
-        if backlog and not any(backlog.values()):
+        # A group's backlog line appears only after its first count (up to 30 s after start), so an
+        # all-zero backlog read before that says nothing: wait until every file has been packed too.
+        if backlog and not any(backlog.values()) and tot['files_packed'] - before['files_packed'] >= FILES:
             break
         time.sleep(0.5)
     waited = round(time.time() - quiet, 1)
@@ -123,7 +130,7 @@ try:
     assert not tot['put_errors'] and not tot['read_errors'], f'packer errors: {tot}'
     for p in names:
         assert p.read_bytes() == payload(f'{p.name}.v{v}', 2048), f'{p} differs'
-    print(f'{FILES} files with two candidate entries each ({v} rounds): backlog 0 {waited} s after quiet '
+    print(f'{FILES} files with two candidate entries each ({v} rounds, superseded keys removed while young): backlog 0 {waited} s after quiet '
           f'(bound {BOUND_S}), {packed} packed, 0 put/read errors, contents exact PASS')
     print(f'phases: setup {t_setup - t0:.1f} s, rounds {t_rounds - t_setup:.1f} s, '
           f'min age {t_quiet - t_rounds:.1f} s, drain {time.time() - t_quiet:.1f} s')
