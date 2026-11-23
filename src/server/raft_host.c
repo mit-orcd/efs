@@ -14322,6 +14322,7 @@ void server_raft_host_stop(void)
         return;
     __atomic_store_n(&h->stopping, 1, __ATOMIC_RELEASE);
 #if EFS_FAULTS
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
     /* a held MKDIR resolve (K161 hook) polls `stopping` and ends within a poll step; nothing it touches is freed before it is gone */
     while (__atomic_load_n(&g_fault_defer_live, __ATOMIC_ACQUIRE))
         usleep(1000);
@@ -19906,7 +19907,14 @@ static int host_fault_resolve_defer(struct efs_raft_host *h, const struct efs_tx
     if (!g_fault_mkdir_defer || !gate || access(gate, F_OK) != 0 || !(d = calloc(1, sizeof(*d))))
         return 0;
     d->h = h; d->t = *t; d->parts = *parts; d->coord = coord;
-    __atomic_fetch_add(&g_fault_defer_live, 1, __ATOMIC_ACQUIRE);
+    __atomic_fetch_add(&g_fault_defer_live, 1, __ATOMIC_SEQ_CST);
+    /* pairs with the fence in server_raft_host_stop: either stop sees this holder and waits, or this sees `stopping` and backs out */
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (!host_accepting(h)) {
+        __atomic_fetch_sub(&g_fault_defer_live, 1, __ATOMIC_RELEASE);
+        free(d);
+        return 0;
+    }
     if (pthread_create(&th, NULL, host_fault_defer_run, d) != 0) {
         __atomic_fetch_sub(&g_fault_defer_live, 1, __ATOMIC_RELEASE);
         free(d);
@@ -22998,8 +23006,6 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
         rc = efs_kv_key_inode(csh, row.ino, k_cino, &kci);
     if (rc == EFS_OK)
         rc = efs_kv_key_dseq(dsh, parent, p_lane, k_pdseq, &kps);
-    if (rc == EFS_OK && !hashed_child)
-        rc = efs_kv_key_dseq(csh, row.ino, 0, k_cdseq, &kcs);
     if (rc == EFS_OK)
         rc = efs_meta_pack_inode(&row,victim_image,sizeof(victim_image));
     if (rc == EFS_OK) {
@@ -25489,6 +25495,9 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
          * PREPARE may capture newer destination bytes after it. */
         guard_attempt_started = 1;
         efs_telemetry_log(0, "raft-host: rename guard attempt begin\n");
+        if (getenv("EFS_FAULT_RMDIR_HOLD_EMPTY_FILE")) /* sync: test-only fault or debug hook (K166 trace) */
+            fprintf(stderr, "k166: rename same=%d ssh=%u dsh=%u s_lane=%u d_lane=%u two_dseq=%d touch_dst=%d stamp_dst=%d\n",
+                    same, ssh, dsh, (unsigned)s_lane, (unsigned)d_lane, two_dseq, touch_dst, stamp_dst);
         host_fault_hold_file("EFS_FAULT_RENAME_HOLD_CAPTURED_FILE");
     }
 #endif

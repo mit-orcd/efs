@@ -22,9 +22,15 @@ def body_of(s):
 def check(s):
     bad = []
     b = body_of(s)
-    rd = [m.start() for m in re.finditer(r'efs_meta_apply_readdir\(h->kv, row\.ino', b)]
-    lane = [m.start() for m in re.finditer(r'efs_txn_dseq_observe\(h->kv, gv\[ngv\]\.key', b)]
-    loc = [m.start() for m in re.finditer(r'efs_txn_dseq_observe\(h->kv, k_cdseq', b)]
+    rd = [m.start() for m in re.finditer(r'efs_meta_apply_readdir\(\s*h->kv\s*,\s*row\.ino', b)]
+    lane = [m.start() for m in re.finditer(r'efs_txn_dseq_observe\(\s*h->kv\s*,\s*gv\[ngv\]\.key', b)]
+    loc = [m.start() for m in re.finditer(r'efs_txn_dseq_observe\(\s*h->kv\s*,\s*k_cdseq', b)]
+    allobs = [m.start() for m in re.finditer(r'efs_txn_dseq_observe\s*\(', b)]
+    if len(allobs) != 2:
+        bad.append('the handler has %d efs_txn_dseq_observe calls, not exactly the two witnesses (lane, LOCAL child)' % len(allobs))
+    for o in allobs:
+        if rd and o > rd[0]:
+            bad.append('a dseq observe follows the emptiness readdir (a create in between is part of the witness)')
     hook = [m.start() for m in re.finditer(r'EFS_FAULT_RMDIR_HOLD_EMPTY_FILE', b)]
     if len(rd) != 1: bad.append('the emptiness readdir is not exactly once (%d)' % len(rd))
     if len(lane) != 1: bad.append('the lane dseq observe is not exactly once (%d)' % len(lane))
@@ -59,6 +65,7 @@ mutants = {
     'LOCAL observe after the readdir': (sub(b.replace('    if (rc == EFS_OK && !hashed_child) {\n        rc = efs_kv_key_dseq(csh, row.ino, 0, k_cdseq, &kcs);\n        if (rc == EFS_OK)\n            rc = efs_txn_dseq_observe(h->kv, k_cdseq, kcs, &gver);\n    }\n', '', 1)
                                           .replace('#if EFS_FAULTS\n    /* K164 test hook', '    if (rc == EFS_OK && !hashed_child)\n        rc = efs_txn_dseq_observe(h->kv, k_cdseq, kcs, &gver);\n#if EFS_FAULTS\n    /* K164 test hook', 1)), 'LOCAL child dseq observe follows'),
     'hook before the readdir': (sub(b[:w0] + b[r1:b.index('    if (rc == EFS_OK) {\n        held =')] + witness + readdir + b[b.index('    if (rc == EFS_OK) {\n        held ='):]), 'hold hook precedes'),
+    'second observe after the readdir, written differently': (sub(b.replace('#if EFS_FAULTS\n    /* K164 test hook', '    if (rc == EFS_OK)\n        rc = efs_txn_dseq_observe (h->kv,\n            gv[0].key, gv[0].klen, &gv[0].ver);\n#if EFS_FAULTS\n    /* K164 test hook', 1)), 'not exactly the two'),
     'hook outside the fault guard': (sub(b.replace('#if EFS_FAULTS\n    /* K164 test hook', '#if 1\n    /* K164 test hook', 1)), 'outside an EFS_FAULTS'),
 }
 for why, (text, want) in mutants.items():
