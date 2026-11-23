@@ -100,14 +100,19 @@ try:
         time.sleep(max(0.0, start + ROUND_S - time.time()))
     t_rounds = time.time()
     quiet = t_rounds + MIN_AGE_S
-    # K151: the packer unindexes a young file's superseded key (the older epoch's) when it skips it,
-    # so the two keys per file shrink to one; the newest stays and the file still packs below.
+    # K151: the packer unindexes a young file's superseded key (the older epoch's) when it skips it, so
+    # the two keys per file shrink to one; the newest stays and the file still packs below. The
+    # backlog count leaves out the young tail, so the pruning is read from the packers' own pass
+    # lines (superseded=N), at least one removed key per file; the mgmt call is the wait.
     prune_end = time.time() + 10
+
+    def superseded():
+        return sum(int(x) for i in (1, 2, 3) for x in re.findall(r'packer: group=\d+ .*? superseded=(\d+)', c.log(i)))
     while True:
-        backlog, before = pack(c)   # the mgmt call is the wait: the packer's own backlog counter
-        if sum(backlog.values()) == FILES or time.time() > prune_end:
+        backlog, before = pack(c)
+        if superseded() >= FILES or time.time() > prune_end:
             break
-    assert sum(backlog.values()) == FILES, f'expected one candidate entry per file once superseded keys are removed: {backlog}'
+    assert superseded() >= FILES, f'expected a superseded key removed for each of {FILES} files: {superseded()}'
     while time.time() < quiet:
         time.sleep(0.5)
     t_quiet = time.time()
