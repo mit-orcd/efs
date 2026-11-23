@@ -53,15 +53,23 @@ def main():
         lock = threading.Lock()
         flags = dict(rdonly=os.O_RDONLY, wronly=os.O_WRONLY, trunc=os.O_WRONLY | os.O_TRUNC,
                      creat=os.O_WRONLY | os.O_CREAT)
-        cnts = {m: dict(opens=0, enoent=0, other_open={}, read_errors={}, write_errors={}, bad_content=0) for m in MODES}
+        BKT = (1, 5, 20, 50, 100, 250, 500, 1000)  # ms upper bounds; the last bucket is above
+        def bucket(ms):
+            return next((i for i, b in enumerate(BKT) if ms < b), len(BKT))
+        cnts = {m: dict(open_hist=[0] * (len(BKT) + 1), wc_hist=[0] * (len(BKT) + 1), opens=0, enoent=0, other_open={}, read_errors={}, write_errors={}, bad_content=0) for m in MODES}
 
         def reader(mode):
             cnt = cnts[mode]
             while not stop.is_set():
+                t_open = time.time()
                 try:
                     fd = os.open(db / ('g' if mode == 'trunc' else 'f'), flags[mode], 0o644)
                 except OSError as e:
                     with lock:
+                        if e.errno != errno.ENOENT:
+                            cnt.setdefault('other_open_utc', []).append(
+                                [e.errno, time.strftime('%H:%M:%S', time.gmtime(t_open)) + '.%03d' % int((t_open % 1) * 1000),
+                                 round((time.time() - t_open) * 1000, 1)])
                         if e.errno == errno.ENOENT:
                             cnt['enoent'] += 1
                             if len(first_enoent) < 3:
@@ -69,6 +77,9 @@ def main():
                         else:
                             cnt['other_open'][e.errno] = cnt['other_open'].get(e.errno, 0) + 1
                     continue
+                t_wc = time.time()
+                with lock:
+                    cnt['open_hist'][bucket((t_wc - t_open) * 1000)] += 1
                 try:
                     data = os.read(fd, TAGLEN + 16) if mode == 'rdonly' else None
                     if WRITE and mode != 'rdonly':
@@ -77,6 +88,7 @@ def main():
                         except OSError as e:
                             with lock:
                                 cnt['write_errors'][e.errno] = cnt['write_errors'].get(e.errno, 0) + 1
+                                cnt['write_call'] = cnt.get('write_call', 0) + 1
                     with lock:
                         cnt['opens'] += 1
                         if data is not None and data not in valid:
@@ -90,6 +102,9 @@ def main():
                     except OSError as e:
                         with lock:
                             cnt['write_errors'][e.errno] = cnt['write_errors'].get(e.errno, 0) + 1
+                            cnt['close_call'] = cnt.get('close_call', 0) + 1
+                    with lock:
+                        cnt['wc_hist'][bucket((time.time() - t_wc) * 1000)] += 1
         ths = [threading.Thread(target=reader, args=(m,)) for m in MODES for _ in range(READERS)]
         for th in ths:
             th.start()
