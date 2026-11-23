@@ -2,7 +2,7 @@
 """K166: server_raft_host_rename_at bumps the destination lane dseq and stamps the destination lane row whenever the two parents are two
 directories (source-line check; the live reproducer is scripts/evidence/k166/rename_into_rmdir.py, run on Linux).
 
-Two directories whose lane rows share a shard (inode numbers sharing their low 12 bits) are still two rows. `two_dseq` and the stamp merge
+Two directories whose lane rows share a shard (for example inode numbers sharing their low 12 bits, which is sufficient, not necessary) are still two rows. `two_dseq` and the stamp merge
 must test `same` first; without it `mv A/x B/x` bumped only A's dseq, and an rmdir of B whose witnesses predate the rename committed over x.
 Mutants (the old lines, and each half of the new ones dropped) must fail the check."""
 import re
