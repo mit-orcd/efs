@@ -1,17 +1,15 @@
-# P3-J audit handoff — 2026-11-22
+# P3-J admission audit — 2026-11-22
 
+Scope: [alpha 1.0 section P](../alpha-1.0-2plus1-checklist.md#p-stage-3-performance), P3-J.
 Verdict: audit complete; optimization and Stage 3 acceptance NOTRUN. Keep/revert:
 retain unchanged product pending measured same-session opportunity. No product
 commit, merge, push, remote operation, soak operation or runtime configuration change.
 
 Exact inspected base: 620c46c37f0cb21aaaa39c6f842ff569ec81ca70 (local devel).
-Private clone: this directory. Environment: Darwin arm64; no daemon or FUSE
+Environment: Darwin arm64; no daemon or FUSE
 fixture, no product binary built. Graph query `ADMIT ADMIT_BATCH ticket admission`
 then `graphify explain server/raft_host` preceded source inspection, against the
 canonical existing graph. Graph links are navigation, not runtime coverage.
-Ledger selected fields: phase investigate_and_fix, active_run
-/Users/mike/Documents/Codex/efs-soak-devel-24h-20261121-01,
-updated_at 2026-11-22T19:39:38.489880+00:00. No ledger changes.
 
 ## Findings
 
@@ -42,7 +40,7 @@ future queue's concurrency, leadership or waiter-lifetime safety.
 
 ## Local reproduction
 
-Run `python3 scripts/analysis/p3j_windows.py --self-test` from this clone.
+Run `python3 scripts/evidence/p3j/p3j_windows.py --self-test` from the repository root.
 PASS: seven synthetic cases (empty, 65 tickets, duplicate identity, different
 session, different group, compatible pair, separate windows). No payloads,
 processes or persistent test fixtures; no cleanup required. No throughput or
@@ -54,6 +52,8 @@ an implementation recommendation.
 For collected aggregate metadata, pipe JSON to the script; its docstring
 defines the schema. Use observed proposal windows and opaque session labels;
 never raw tickets/payloads. Preserve original per-run summaries separately.
+Input producer: none in the repository; nothing in `src`, `scripts` or `tests`
+emits proposal windows yet, so the only reproducible check is `--self-test`.
 
 ## Coordinator dependencies and next work
 
@@ -61,8 +61,7 @@ Baseline coordinator must freeze revision/build/profile and supply three
 comparable untraced runs: singleton count and total ticket count, total Raft
 entries/MiB, same-group/session/epoch concurrent queue occupancy, observed
 proposal windows, admission wait p50/p95/p99, and IOR easy throughput.
-Record all-user activity and observation overhead. No remote work is started
-while fcstor013 catalogue/cgroup/timeout qualification occupies its resources.
+Record all-user activity and observation overhead.
 
 If opportunity survives, coordinate exact raft_host base and separate commits
 with E/F and G/H owners before implementing bounded no-format-change coalescing.
@@ -74,18 +73,19 @@ then three baseline/candidate IOR runs and explicit keep/revert. All remain
 NOTRUN; P3-J and K32 are not closed. No reproducible new correctness issue
 was established by this source audit.
 
-## Disposition update — 2026-11-22
+## Disposition
 
-Evidence-only commit: 88dd614333fe56c720850af95015a14eae51043c.
-Working tree verified clean before this update; completed synthetic checks were
-not rerun. Audit/tooling is available for review, not a qualified product
-optimization ready to merge. P3-J remains unfinished at the baseline dependency.
-This audit chat can be archived with this clone and handoff preserved, provided
-the coordinator retains ownership of that pending measurement and qualification.
-No owned runtime resources require cleanup; retain the private commits and tool.
+Evidence only: audit commit 88dd614333fe56c720850af95015a14eae51043c. No product
+change. P3-J stays open at the baseline dependency.
 
-User/coordinator update: ssh orcd-login works again. No connectivity probe or
-remote workload was launched here. Host reservation/ownership checks still apply.
-The earlier ledger observation above is historical: the Mac soak is now reported
-INTERRUPTED, with efs1/2/3 VMs and monitor stopped at 21:49 UTC (16:49 Bogota).
-No restart or deployment is authorized by the connectivity update.
+## Review note (November 23, 2026)
+
+Taken into the repository by the Stage 3 experiment review
+([verdict table](stage3-experiment-review-20261123.md)) from private commits
+`88dd61433` and `bf995411d`; the page moved here from the repository root and
+the tool from `scripts/analysis/`. Re-read on the wave 117 tree, the findings
+hold: the batch encoding in `src/meta/put_ticket.c` is unchanged since the base,
+the per-ticket group check and the per-shard session establishment are in
+place in `src/server/raft_host.c`, and the wave's SETTLE refactor does not touch
+ADMIT_BATCH. The 48 to 73 percent singleton share is quoted from the checklist;
+the reviewer did not find it in those words on the Task U page.

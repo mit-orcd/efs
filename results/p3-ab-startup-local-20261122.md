@@ -1,14 +1,14 @@
 # P3-A/P3-B: startup serialization, local investigation (2026-11-22)
 
-Purpose: [alpha 1.0 section P](../docs/status/alpha-1.0-2plus1-checklist.md#p-stage-3-performance), P3-A writes and P3-B reads. **PASS for the bounded control-flow observations and eight selected local test programs; NOTRUN for live phase profiling, optimization A/B and Stage 3 acceptance.** These remain historical optimization candidates, not reproduced correctness defects.
+Purpose: [alpha 1.0 section P](../docs/status/alpha-1.0-2plus1-checklist.md#p-stage-3-performance), P3-A writes and P3-B reads. **PASS for the bounded control-flow observations and eight selected local test programs; NOTRUN for live phase profiling, optimization A/B and Stage 3 acceptance.** These remain historical optimization candidates, not reproduced correctness defects. This is preparation evidence, not performance acceptance.
 
 ## Identity and environment
 
 - Recorded devel/product source: `620c46c37f0cb21aaaa39c6f842ff569ec81ca70`.
-- Reproducer commit: `5039660882f32c9e9561bb0f942d6096e434e6a2`; no product source changes. Private branch `p3-ab-local`, isolated no-hardlinks clone at `/Users/mike/Documents/Codex/2026-11-22/efs-alpha-stage3-data-20261122/outputs/efs-p3-ab`.
+- Reproducer commit: `5039660882f32c9e9561bb0f942d6096e434e6a2`; no product source changes. The reproducer scripts are in this repository: `scripts/evidence/p3-ab/run_local.sh` and `scripts/evidence/p3-ab/startup_phases.py`.
 - Darwin arm64, Apple clang 21.0.0 (`clang-2100.3.34.2`), Python 3.15.2. Extracted C functions compiled with `-O2 -std=gnu11 -Wall -Wextra -Werror`, excluding unused fixture helpers/variables. No efsd/FUSE binary built or deployed.
 - One test process at a time. Phase fixture: two GET owners or three PUT owners, fixed arrays, fake monotonic clock and I/O. GET nominal fragment length 65536; PUT nominal length 1, no body materialized. No storage fixture, disk quota, direct/buffered I/O, or physical TCP/RDMA performance claim applies. PUT scenario 4 follows the TCP preflight branch; other PUT scenarios use an RDMA-shaped stub to bypass that check. This is not RDMA validation.
-- At the original investigation handoff, the 24/7 soak was reported running; this chat made no soak changes. This is historical context, superseded by the disposition update below. Read only ledger fields `updated_at=2026-11-22T19:39:38.489880+00:00`, `phase=investigate_and_fix`, `active_run=/Users/mike/Documents/Codex/efs-soak-devel-24h-20261121-01` (plus top-level key names). No host access, source transfer, deployment, remote benchmark, mount/process/settings changes, or merge/push.
+- No host access, source transfer, deployment, remote benchmark, mount/process/settings changes, or merge/push.
 
 ## Current implementation and evidence
 
@@ -25,7 +25,7 @@ Relevant current contracts: [client guide](../src/client/README.md), [PUT lifecy
 
 ## Reproduction and results
 
-Prerequisites: local `python3`, C compiler and repository headers; no cluster or library build for the selected lane. From this clone:
+Prerequisites: local `python3`, C compiler and repository headers; no cluster or library build for the selected lane. From the repository root:
 
 ```sh
 sh scripts/evidence/p3-ab/run_local.sh
@@ -60,7 +60,7 @@ Two possible implementation routes remain:
 
 Dependencies and remaining gates:
 
-- Baseline coordinator freezes source/build/profile and grants a resource window after the ongoing `efs-coding - graphify` cgroup/timeout and full-catalogue work on fcstor013. No remote resources requested or used here.
+- Stage 3 measurement waits for Stage 2 PASS on a frozen candidate and runs on the allowed test hosts; no remote resources were requested or used here.
 - Attribute real checkout, startup/send/backpressure, quorum reply and drain costs separately, initially via private compile-time diagnostics. Avoid per-operation logs and payload capture; count outstanding requests and bytes. Distinguish cold/warm sequential/random reads, pool pressure, slow peer, healthy writes and congestion. Profiler attribution and formal timings must be separate.
 - Only select overlap if those measurements justify it. Preserve immutable tickets, distinct recorded node identities, hashes, reply/buffer ownership, fallback decode, cancellation, original deadlines and current global queue/memory limits.
 - Qualified TCP and RDMA tests: exact payloads/digests, partial sends, pool exhaustion, stale mappings, peer failure, cancellation and fallback; applicable sanitizer/concurrency gates and affected Stage 2 gates on the new candidate.
@@ -68,11 +68,10 @@ Dependencies and remaining gates:
 
 No reproducible new correctness issue was found in this scoped investigation. P3-A/P3-B and release acceptance remain OPEN; live profiling, candidate selection and end-to-end validation are still owed.
 
+## Disposition
 
-## Disposition update — November 22, 2026
+Evidence only. P3-A/P3-B, Stage 3 acceptance and the P4 keep or revert decision remain OPEN.
 
-The coordinator relayed restored `ssh orcd-login` access and an **INTERRUPTED** Mac soak: efs1/2/3 VMs and the monitor stopped at 21:49 UTC (16:49 America/Bogota). This chat has not independently probed or restarted either environment. Connectivity does not grant host ownership or a benchmark reservation.
+## Review note (November 23, 2026)
 
-The local investigation is complete and **evidence-only, ready for review/integration as evidence**, not a product optimization ready for merge. Commits `5039660882f32c9e9561bb0f942d6096e434e6a2` (fixture) and `498ff10fa392a73673145cf40077e33c976fd011` (original handoff) remain private and unmerged. No tests were rerun for this disposition-only update. The eight PASS results, three deterministic fixture repeats, integrity setup failure and remaining NOTRUN gates above remain unchanged.
-
-This chat can be archived with this clone and committed handoff retained. P3-A/P3-B themselves remain OPEN and transfer to the baseline coordinator for reserved live profiling, justified candidate selection, qualified TCP/RDMA and affected Stage 2 validation, three comparable runs per build and explicit keep/revert. No correctness issue was discovered to transfer to a defect owner. Private uncommitted graph query metadata is incidental and is not part of the integration set. No resources need stopping or remote cleanup from this chat.
+Taken into the repository by the Stage 3 experiment review ([verdict table](../docs/status/2026-11/stage3-experiment-review-20261123.md)) from private commits `503966088`, `498ff10fa` and `934f263e3`. The reviewer ran `scripts/evidence/p3-ab/run_local.sh` against the wave 117 tree on macOS: the fixture table reproduced and the eight test programs passed. The source statements above were re-read on that tree and still hold (`read.c`, `node_cache.c` and `protocol.c` are unchanged since `620c46c37`). "Startup" here means the start of a fragment request, not the start of a member. The fixture executes the C prefix of `tests/test_get_pair_readiness.py` and `tests/test_put_reply_deadline.py`, so it breaks if either test is restructured; it is not part of `make test`. Not run: Linux and gcc.

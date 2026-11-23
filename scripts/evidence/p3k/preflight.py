@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only P3-K source preflight; never launches processes or changes settings."""
+"""Read-only P3-K source preflight: reads two source files and runs `git rev-parse` only; needs a git checkout."""
 import json
 from pathlib import Path
 import subprocess
