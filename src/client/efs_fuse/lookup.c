@@ -53,12 +53,12 @@ static void lookup_reply_barrier(const struct efs_inode *row)
  *
  * Cost: nothing on any LOOKUP or OPEN that did not follow an ESTALE (one relaxed load of each of two
  * counters that are zero). The arming and the pid's reference end together with the pid's next OPEN
- * answer: granted or refused (the OPEN took its own lease or the walk is over), or ESTALE after a pin was
- * taken (the kernel's single re-walk failed; the application sees it). Otherwise they end when they are
- * older than the client's transport receive timeout (EFS_IO_TIMEOUT_MS, the longest one step of a walk can
- * take; session leases have no term of their own, they live until the session is fenced), checked when the
- * table is next touched and on every OPEN while a reference is held; when the table is full (the oldest
- * reference); and at unmount. Pid 0 (a task outside the daemon's pid namespace) is never armed. A held
+ * answer: granted or refused (the OPEN took its own lease or the walk is over), or ESTALE after the walk was
+ * taken (the kernel's single re-walk failed; the application sees it). Otherwise each ends when it is older
+ * than the client's transport receive timeout (EFS_IO_TIMEOUT_MS, the longest one step of a walk can take;
+ * session leases have no term of their own, they live until the session is fenced): lookup_pin_expire,
+ * called every pass of the open retry worker (100 ms, also when idle), releases outside k159_mu and never
+ * on another process's request; when the table is full (the oldest reference); and at unmount. Pid 0 (a task outside the daemon's pid namespace) is never armed. A held
  * reference is an ordinary open lease of this client's session: a client that dies or is fenced leaves it
  * to the session cleanup that reclaims every lease of that session. No sleep. At most K159_ARM armed pids
  * and K159_PINS held references. */
@@ -69,7 +69,7 @@ static void lookup_reply_barrier(const struct efs_inode *row)
 static pthread_mutex_t k159_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct { pid_t pid; int armed, walked; uint64_t us; } k159_arm[K159_ARM];
 static struct { fuse_ino_t ino; pid_t pid; uint64_t seq, us; struct fuse_file_info fi; } k159_pin[K159_PINS];
-static unsigned k159_armed_n, k159_pins_n, k159_arm_next;
+static unsigned k159_armed_n, k159_pins_n;
 static uint64_t k159_seq;
 
 struct k159_gone { fuse_ino_t ino; struct fuse_file_info fi; };
@@ -122,7 +122,8 @@ static void k159_arm_pid(pid_t pid, uint64_t now)
         if (k159_arm[a].armed && k159_arm[a].pid == pid) return;
         if (!k159_arm[a].armed && slot == K159_ARM) slot = a;
     }
-    a = slot != K159_ARM ? slot : k159_arm_next++ % K159_ARM;
+    if (slot != K159_ARM) a = slot;
+    else for (a = 0, slot = 1; slot < K159_ARM; slot++) if (k159_arm[slot].us < k159_arm[a].us) a = slot;  /* oldest */
     if (!k159_arm[a].armed) __atomic_fetch_add(&k159_armed_n, 1, __ATOMIC_RELAXED);
     k159_arm[a].pid = pid; k159_arm[a].armed = 1; k159_arm[a].walked = 0; k159_arm[a].us = now;
 }
@@ -136,25 +137,30 @@ static int k159_arm_has_locked(pid_t pid)
 
 static int k159_is_armed(pid_t pid)
 {
-    struct k159_gone g[K159_PINS]; unsigned n;
-    int hit = 0;
-    uint64_t now = fuse_now_us();
+    int hit;
     pthread_mutex_lock(&k159_mu);
-    n = k159_expire_locked(now, g);
     hit = k159_arm_has_locked(pid);
     pthread_mutex_unlock(&k159_mu);
-    k159_release(g, n);
     return hit;
+}
+
+/* The walk of `pid` was taken without holding anything (the retry block ended with no pin): the next ESTALE
+ * OPEN ends the arming instead of leaving every LOOKUP of the pid to pay an internal open. */
+static void k159_walked(pid_t pid)
+{
+    pthread_mutex_lock(&k159_mu);
+    for (unsigned a = 0; a < K159_ARM; a++)
+        if (k159_arm[a].armed && k159_arm[a].pid == pid) k159_arm[a].walked = 1;
+    pthread_mutex_unlock(&k159_mu);
 }
 
 /* The armed pid's LOOKUP holds `ino`: it replaces the pid's previous reference (released after the new one
  * is held, so the pid is never unprotected), and marks the walk as taken. */
 static void k159_pin_put(fuse_ino_t ino, pid_t pid, const struct fuse_file_info *fi)
 {
-    struct k159_gone g[K159_PINS + 2]; unsigned n = 0;
+    struct k159_gone g[2]; unsigned n = 0;
     uint64_t now = fuse_now_us();
     pthread_mutex_lock(&k159_mu);
-    n = k159_expire_locked(now, g);
     unsigned i = 0, oldest = 0, mine = K159_PINS;
     for (; i < K159_PINS; i++) {
         if (k159_pin[i].ino && k159_pin[i].pid == pid) mine = i;
@@ -191,7 +197,6 @@ void lookup_pin_open_done(fuse_req_t req, int rc)
     struct k159_gone g[K159_PINS + K159_PINS]; unsigned n = 0;
     uint64_t now = fuse_now_us();
     pthread_mutex_lock(&k159_mu);
-    n = k159_expire_locked(now, g);
     if (pid) {
         int walked = 0;
         for (unsigned a = 0; a < K159_ARM; a++)
@@ -199,6 +204,17 @@ void lookup_pin_open_done(fuse_req_t req, int rc)
         if (rc == -ESTALE && !k159_arm_has_locked(pid)) k159_arm_pid(pid, now);
         else if (rc != -ESTALE || walked) n += k159_clear_locked(pid, 0, g + n);
     }
+    pthread_mutex_unlock(&k159_mu);
+    k159_release(g, n);
+}
+/* The open retry worker's pass: whatever is older than K159_AGE_US goes, released outside k159_mu. */
+void lookup_pin_expire(void)
+{
+    if (!__atomic_load_n(&k159_armed_n, __ATOMIC_RELAXED) && !__atomic_load_n(&k159_pins_n, __ATOMIC_RELAXED)) return;
+    struct k159_gone g[K159_PINS]; unsigned n;
+    uint64_t now = fuse_now_us();
+    pthread_mutex_lock(&k159_mu);
+    n = k159_expire_locked(now, g);
     pthread_mutex_unlock(&k159_mu);
     k159_release(g, n);
 }
@@ -357,26 +373,30 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
     if (__atomic_load_n(&k159_armed_n, __ATOMIC_RELAXED) && S_ISREG(row.mode) && t_req &&
         k159_is_armed(fuse_req_ctx(t_req)->pid)) {
         pid_t pid = fuse_req_ctx(t_req)->pid;
+        struct efs_inode good = row;
+        int pinned = 0;
         for (int t = 0; t < K159_TRIES; t++) {
             struct fuse_file_info pfi;
             memset(&pfi, 0, sizeof(pfi));
             pfi.flags = O_RDONLY;
             int orc = efs_fuse_open_ino((fuse_ino_t)row.ino, &pfi);
-            if (orc == 0) { k159_pin_put((fuse_ino_t)row.ino, pid, &pfi); break; }
+            if (orc == 0) { k159_pin_put((fuse_ino_t)row.ino, pid, &pfi); pinned = 1; break; }
             if (orc != -ESTALE && orc != -EBUSY && orc != -EAGAIN) break;
+            /* the same parent-row checks as the first pass; a re-lookup that fails does not undo the LOOKUP that
+             * succeeded: answer the last good row, holding nothing (the kernel's OPEN decides) */
             memset(&prow, 0, sizeof(prow));
             lookup_rc = efs_client_rpc_lookup_parent(g_client.export_id, (efs_ino_t)parent, name, &row, &prow);
-            if (lookup_rc != EFS_OK)
-                return fuse_stat_errno_create(lookup_rc, "lookup", (efs_ino_t)parent, name);
-            /* the same parent-row checks as the first pass (present, right parent, directory, search) */
-            if (prow.ino != (efs_ino_t)parent) return fuse_stat_errno_create(EFS_ERR_PROTO, "lookup-wrong-parent-row", (efs_ino_t)parent, name);
-            if (!efs_mode_is_dir(prow.mode)) return -ENOTDIR;
-            rc = check_dir_x(&prow);
-            if (rc != 0) return rc;
+            if (lookup_rc != EFS_OK || prow.ino != (efs_ino_t)parent || !efs_mode_is_dir(prow.mode) ||
+                check_dir_x(&prow) != 0) {
+                row = good;
+                break;
+            }
             efs_client_lookup_note(&row);
             efs_client_adopt_lookup(&row, &row);
+            good = row;
             if (!S_ISREG(row.mode)) break;
         }
+        if (!pinned) k159_walked(pid);
     }
     fill_entry_row((fuse_ino_t)row.ino, e, &row);
     return 0;

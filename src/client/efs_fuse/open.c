@@ -1,6 +1,7 @@
 /* efs-fuse: open references, lease acquire and retry, open and read. */
 #include "fuse_internal.h"
 #include "open.h"
+#include "lookup.h"
 #include "support.h"
 #include "find_res.h"
 #include "writeback.h"
@@ -1017,6 +1018,7 @@ static void *efs_open_retry_worker(void *unused)
     (void)unused;
     while (__atomic_load_n(&g_open_retry_running,__ATOMIC_ACQUIRE)) {
         (void)efs_open_retry_pass(stats_now_ms()+1000);
+        lookup_pin_expire();
         append_publish_idle();
         usleep(100000);
     }

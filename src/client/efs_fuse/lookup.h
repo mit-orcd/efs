@@ -37,6 +37,8 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
 /* K159 (see lookup.c): the pid's OPEN answered rc: ESTALE arms its re-walk, a granted or refused OPEN (or ESTALE
  * after a pin was taken) ends the arming and drops the pid's reference; the mount's end drops them all. */
 void lookup_pin_open_done(fuse_req_t req, int rc);
+/* The open retry worker's pass: arming and reference older than the age limit are released (no other caller). */
+void lookup_pin_expire(void);
 void lookup_pin_drop_all(void);
 int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
                                 struct fuse_file_info *fi);
