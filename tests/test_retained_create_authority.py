@@ -87,6 +87,8 @@ static int host_txn_read_coord(void*u,const struct efs_txid*t,uint32_t sh,int*d)
 int efs_meta_apply_get_inode_tx(struct efs_kv*kv,efs_ino_t ino,efs_txn_coord_fn coord,void*ctx,struct efs_meta_row*row){(void)coord;(void)ctx;return efs_meta_apply_get_inode(kv,ino,row);}
 static void host_need_both(uint8_t*need){need[0]=0;need[1]=2;}
 '''
+dir_a=s.index('static int host_get_dir_row(');dir_b=s.index('\n}',dir_a)+2
+pre+=s[dir_a:dir_b]
 pre+=r'''
 static int submits,settled_mode,hosted=1,forwards;
 int efs_opid_req_valid(const struct efs_opid_req*q){return q->id.seq&&q->id.session_epoch&&q->ack<q->id.seq;}

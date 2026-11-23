@@ -7318,11 +7318,13 @@ static int host_txn_read_coord(void *user, const struct efs_txid *t,
  * made a moment ago by a cross-group MKDIR is an intent on its group until RESOLVE applies, and the plain getter
  * answers NOT_FOUND for it (the application's ENOENT after a successful mkdir). A coordinator on a group this
  * replica does not host is a routing refusal the client retries, never absence. */
-static int host_get_dir_row(struct efs_raft_host *h, efs_ino_t ino, struct efs_meta_row *row)
+static int host_get_dir_row(struct efs_raft_host *h, efs_ino_t ino, uint8_t *covered, struct efs_meta_row *row)
 {
-    struct host_txn_read_context txn = {.host = h};
+    struct host_txn_read_context txn = {.host = h, .covered = covered ? *covered : 0};
     int rc = efs_meta_apply_get_inode_tx(h->kv, ino, host_txn_read_coord, &txn, row);
 
+    if (covered)
+        *covered |= txn.covered;
     if (rc != EFS_OK && txn.unhosted_coordinator)
         rc = EFS_ERR_NOT_PRIMARY;
     return rc;
@@ -19289,13 +19291,11 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
         /* K161: the parent may be a directory this mount made a moment ago by a cross-group MKDIR whose
          * intent on this group is not resolved yet. A plain row read misses an intent and answered
          * NOT_FOUND (the application's ENOENT) for a directory whose mkdir had succeeded. */
-        struct host_txn_read_context ptxn={.host=h,.covered=covered};
-        if(rc==EFS_OK)rc=efs_meta_apply_get_inode_tx(h->kv,request->create.parent,host_txn_read_coord,&ptxn,&parent);
-        if(rc!=EFS_OK && ptxn.unhosted_coordinator) {
+        if(rc==EFS_OK)rc=host_get_dir_row(h,request->create.parent,&covered,&parent);
+        if(rc==EFS_ERR_NOT_PRIMARY) {
             uint8_t need[2];host_need_both(need);
             host_retained_create_forward(h,request,out,need,2);return;
         }
-        covered|=ptxn.covered;
         if(rc==EFS_OK && !S_ISDIR(parent.mode))rc=EFS_ERR_INVAL;
         if(rc!=EFS_OK){set_inode_rc(&out->rpc,rc,hint);return;}
         out->shard=efs_kv_dentry_shard(request->create.parent,request->create.name,parent.layout);
@@ -19427,7 +19427,7 @@ static int host_expiry_collect(struct efs_raft_host *h,efs_ino_t parent,
         if(rc==EFS_OK)rc=efs_kv_key_pver(v->shard,parent,v->pver_key,&v->pver_len);
         if(rc==EFS_OK)rc=efs_txn_ver_get(h->kv,v->pver_key,v->pver_len,&v->pver);
         struct efs_meta_row row;uint64_t after=0;
-        if(rc==EFS_OK)rc=efs_meta_apply_get_inode(h->kv,parent,&row);
+        if(rc==EFS_OK)rc=host_get_dir_row(h,parent,NULL,&row);
         if(rc==EFS_OK)rc=efs_txn_ver_get(h->kv,v->pver_key,v->pver_len,&after);
         if(rc!=EFS_OK)return rc;
         if(after!=v->pver)return EFS_ERR_BUSY;
@@ -21971,7 +21971,7 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
     }
     if (rc == EFS_OK) {
         stage = 4;
-        rc = host_get_dir_row(h, parent, &prow);
+        rc = host_get_dir_row(h, parent, &txn.covered, &prow);
     }
     if (rc == EFS_OK && !S_ISDIR(prow.mode))
         rc = EFS_ERR_INVAL;
@@ -22190,7 +22190,7 @@ mkdir_done:
         rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
     }
     if (rc == EFS_OK)
-        rc = host_get_dir_row(h, dent.ino, &crow);
+        rc = host_get_dir_row(h, dent.ino, NULL, &crow);
     if (rc == EFS_OK)
         host_stat_from_row(&crow, &st);
     if (dirop_fail_on(rc))
@@ -24365,7 +24365,7 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
     if (rc == EFS_OK && efs_raft_shard_group(ish) != efs_raft_shard_group(psh))
         rc = host_read_index(h, efs_raft_shard_group(ish), &hint);
     if (rc == EFS_OK)
-        rc = host_get_dir_row(h, new_parent, &dprow);
+        rc = host_get_dir_row(h, new_parent, NULL, &dprow);
     if (rc == EFS_OK && !S_ISDIR(dprow.mode))
         rc = EFS_ERR_INVAL;
     if (rc == EFS_OK && dprow.layout != EFS_META_LAYOUT_LOCAL &&
@@ -24657,7 +24657,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         if (efs_raft_shard_group(dpsh) != efs_raft_shard_group(psh))
             rc = host_read_index(h, efs_raft_shard_group(dpsh), &hint);
         if (rc == EFS_OK)
-            rc = host_get_dir_row(h, new_parent, &dprow);
+            rc = host_get_dir_row(h, new_parent, NULL, &dprow);
         if (rc == EFS_OK && !S_ISDIR(dprow.mode))
             rc = EFS_ERR_INVAL;
         if (rc == EFS_OK && dprow.layout != EFS_META_LAYOUT_LOCAL &&
@@ -28013,7 +28013,7 @@ void server_raft_host_readdir(efs_ino_t parent, uint32_t max_ents,
     rc = host_read_index(h, efs_raft_shard_group(efs_kv_inode_shard(parent)),
                          &hint);
     if (rc == EFS_OK)
-        rc = host_get_dir_row(h, parent, &row);
+        rc = host_get_dir_row(h, parent, NULL, &row);
     if (rc == EFS_OK && !S_ISDIR(row.mode))
         rc = EFS_ERR_INVAL;
     if (rc == EFS_OK && row.layout != EFS_META_LAYOUT_LOCAL) {

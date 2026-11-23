@@ -20,6 +20,9 @@
 #include <sys/stat.h>
 #include "test_tmpdir.h"
 
+/* module-internal (src/meta/meta_apply/lookup.h): the parent read the applies use, probed directly by the K161 test */
+int efs_meta_apply_get_parent_row(struct efs_kv *kv, efs_ino_t ino, struct efs_meta_row *out);
+
 static int failures = 0;
 
 #define CHECK(cond, msg)                                                      \
@@ -2157,13 +2160,14 @@ static void test_k161_parent_row_intent(void)
           "K161 a directory whose mkdir aborted is NOT_FOUND once resolved");
     efs_kv_mem_free(kv);
 
-    /* a pending reduction on the parent row, and a committed rmdir DEL intent on it, leave the create unchanged */
+    /* a pending reduction on the parent row leaves the create unchanged; a committed rmdir DEL intent leaves the parent read OK */
     kv = efs_kv_mem_create();
     CHECK(kv != NULL && efs_meta_apply_init(kv, T0) == EFS_OK, "init 3");
     {
         uint8_t key[EFS_KV_KEY_MAX];
         uint32_t klen = 0;
         struct efs_txn_ino_delta delta;
+        struct efs_meta_row prow;
         uint64_t ver = 0;
 
         CHECK(efs_meta_apply_mkdir(kv, &g_at, EFS_ROOT_INO, S_IFDIR | 0755, "d", &ino) == EFS_OK, "mkdir d");
@@ -2183,9 +2187,11 @@ static void test_k161_parent_row_intent(void)
         CHECK(efs_txn_ver_get(kv, key, klen, &ver) == EFS_OK, "ver");
         CHECK(efs_txn_prepare_excl(kv, &t, &p, key, klen, ver, EFS_TXN_DEL, NULL, 0) == EFS_OK, "DEL intent");
         CHECK(efs_txn_decide(kv, efs_txn_coordinator(&t, &p), &t, EFS_TXN_COMMIT) == EFS_OK, "decide del");
-        made = 0;
-        CHECK(efs_meta_apply_create_file(kv, &g_at, ino, S_IFREG | 0644, "b", &made) != EFS_ERR_NOT_FOUND,
-              "K161 a committed rmdir DEL intent leaves the row readable: no new NOT_FOUND");
+        /* The reader only: whether a create may land under a directory whose rmdir is decided is the rmdir
+         * guard's question and is not changed here, so no create is asserted. The row exists, so the probe must
+         * not run: the answer is the plain read's OK, never a BUSY from the intent. */
+        CHECK(efs_meta_apply_get_parent_row(kv, ino, &prow) == EFS_OK,
+              "K161 a committed rmdir DEL intent on an existing row: the parent read is OK, never BUSY");
     }
     efs_kv_mem_free(kv);
 }
