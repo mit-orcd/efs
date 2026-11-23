@@ -1025,7 +1025,7 @@
     "tests/live/kv_wal_persistence.py": 4,
     "tests/live/lease_edges.c": 7,
     "tests/live/live_session.h": 4,
-    "tests/live/member_stop_loop.py": 7,
+    "tests/live/member_stop_loop.py": 8,
     "tests/live/metrics_e2e.py": 16,
     "tests/live/metrics_smoke.py": 3,
     "tests/live/mtime_barrier.py": 2,
@@ -1631,7 +1631,7 @@
     "tests/test_node_reprobe.py": 1,
     "tests/test_node_waiter_cut.py": 3,
     "tests/test_not_running_answer.py": 2,
-    "tests/test_not_running_reply.py": 6,
+    "tests/test_not_running_reply.py": 7,
     "tests/test_nuc_block_analysis.py": 4,
     "tests/test_nuc_controller_timeout.py": 1,
     "tests/test_open_interface.c": 87,
@@ -2980,7 +2980,7 @@
     "src/server/put_upload.c": "52aba8996cd756ba2e091a7a375196e81b0510c472a1ff7442791ad05414307d",
     "src/server/query_export_lease.h": "c1bf2e3bd646f19595ea7519057e1e04fbc4a402aa30445efe43aad198edcac4",
     "src/server/query_refresh.h": "e9508ec752fc826ed93079d1b9a9b12589631fe6eee9e5a81eef922f65ceff16",
-    "src/server/raft_host.c": "9c36d543eb96288be73ec3d939e9ee509ac6dd553a2e4931632f5b191f78f739",
+    "src/server/raft_host.c": "bca0bcdcab0d0101b50eac851a04e9732bb8f2987b7feee591de04e17e3bf6b8",
     "src/server/read_index_pair_remote.h": "411cd6d88abfc05300d05e4a3f66bf3b10939907f7ccad55d81a66be31daf5e5",
     "src/server/read_proof.c": "d3d8c3f9620ebf5ca665b12ce44807305748f613337902ab48f30dfd11e2f897",
     "src/server/read_proof.h": "7d73f559c2252c57a06aa32809ca9f0950560949e7c55932bf81596057273eff",
@@ -3110,7 +3110,7 @@
     "tests/live/kv_wal_persistence.py": "78b63670b897bb01a93081ac7809e2a6b26089de38223711b6caa68fdcc73b58",
     "tests/live/lease_edges.c": "13a3da0d4a7274e43bee73783c4802495a870d291b4bb93cb8479ee8ec54aa92",
     "tests/live/live_session.h": "32561d14ffed6b84a2e617f1653060a6d1dfd4908ca2f147ac47431724cb8e06",
-    "tests/live/member_stop_loop.py": "7d3882a1fd0d011ff78502ff370b6fce48b877589b02ace7acc45f9531b664b0",
+    "tests/live/member_stop_loop.py": "36c62d6c8e4c1869f71e0d77b95bf6d13f092c6e1b3d585fc12f94f16858ca5b",
     "tests/live/metrics_e2e.py": "4d4a9db983be26a60541ce747ca83198f7c57fee3fe53722cd1e0eb636709484",
     "tests/live/metrics_smoke.py": "64de5fb8f7b12c0885964eaab8e6938d41cc1fe5f397f91fdf14665d9f4723ec",
     "tests/live/mtime_barrier.py": "2d65b56af2a52123dd98cf53be428d329a407a15d04d305792a65af712ac68da",
@@ -3716,7 +3716,7 @@
     "tests/test_node_reprobe.py": "158a8de7b172dcac42043c8bfe15fb52f47a302371276fd893e99a65dfad7c9e",
     "tests/test_node_waiter_cut.py": "31318aa7a689cc48cedd55b59c25c4d026995cd17ae458044fd51cc771ebad43",
     "tests/test_not_running_answer.py": "e7492bb6ebabdca7693871ba6e0582dfacaed6dde8cf592aa779b9eb3e04ced7",
-    "tests/test_not_running_reply.py": "5647326abcb3103fe1b8121ee5c002fcf4d34aee2fd0eb8be366c8a3390e48a6",
+    "tests/test_not_running_reply.py": "52029a1aac40c00a4ddb498c4bcc47c406b57d503439baec9bb5df8c5ba13fda",
     "tests/test_nuc_block_analysis.py": "2eaa725cfaa60896885a8a8d2da27e1c259cf274d2292a067605fdf90d51f393",
     "tests/test_nuc_controller_timeout.py": "ad5bffaf59243d58e0edd05645d86ba65f5a2eb006fb1491cfce76a5d60f93c2",
     "tests/test_open_interface.c": "2f89bc9586693fd94de41190a339219ae65dd6059c92995f42e84a1e80564f3a",
@@ -4107,10 +4107,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2971
+    "calls": 2973
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "d300a45471126cd0578bb67b8e2d78e965dd0590"
+  "source_commit": "2453461e24002f294ee11461bfcb31c8dd4f34c6"
 }
