@@ -15922,7 +15922,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
             out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=view.has?view.leader:host_pick_peer(h,&group,1,-1);return;
         }
         struct efs_meta_row row;rc=host_read_index(h,group,&hint);
-        if(rc==EFS_OK)rc=efs_meta_apply_get_inode(h->kv,rd64be(cmd+1),&row);
+        if(rc==EFS_OK)rc=host_get_dir_row(h,rd64be(cmd+1),NULL,&row);
         if(rc==EFS_OK) {
             if(cmd[0]==EFS_MD_REQ_EXPIRY_PARENT) {out->index=row.parent;out->salt=row.generation;out->term=row.mode;}
             else {out->index=row.generation;out->salt=row.uid|((uint64_t)row.mode<<32);out->term=row.nlink;}
@@ -15962,7 +15962,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         if(rc==EFS_OK)rc=host_read_index(h,group,&hint);
         if(rc==EFS_OK && (cmd[0]==EFS_MD_REQ_EXPIRY_POLICY || cmd[0]==EFS_MD_REQ_EXPIRY_RECORD ||
                           cmd[0]==EFS_MD_REQ_EXPIRY_POLICY_INFO || cmd[0]==EFS_MD_REQ_EXPIRY_ORIGIN)) {
-            struct efs_meta_row row;rc=efs_meta_apply_get_inode(h->kv,rd64be(cmd+1),&row);
+            struct efs_meta_row row;rc=host_get_dir_row(h,rd64be(cmd+1),NULL,&row);
             if(rc==EFS_OK && row.generation!=rd64be(cmd+9))rc=EFS_ERR_STALE;
             if(rc==EFS_OK && (cmd[0]==EFS_MD_REQ_EXPIRY_POLICY || cmd[0]==EFS_MD_REQ_EXPIRY_POLICY_INFO) && !S_ISDIR(row.mode))rc=EFS_ERR_INVAL;
         }
@@ -17714,7 +17714,7 @@ void server_raft_host_hold(efs_ino_t ino, uint32_t flags, uint64_t owner,
     }
     memset(&row,0,sizeof(row));
     if(rc==EFS_OK) {
-        rc=efs_meta_apply_get_inode(h->kv,ino,&row);
+        rc=host_get_dir_row(h,ino,NULL,&row);
         if(rc==EFS_ERR_NOT_FOUND)rc=EFS_OK; /* replicate a stable refusal */
     }
     if(rc==EFS_OK) {
@@ -18229,7 +18229,7 @@ void server_raft_host_flock(efs_ino_t ino, uint32_t op, uint64_t owner,
     }
     int row_found=0;memset(&row,0,sizeof(row));
     if(rc==EFS_OK) {
-        rc=efs_meta_apply_get_inode(h->kv,ino,&row);row_found=rc==EFS_OK;
+        rc=host_get_dir_row(h,ino,NULL,&row);row_found=rc==EFS_OK;
         if(q && rc==EFS_ERR_NOT_FOUND)rc=EFS_OK; /* record refusal in apply */
     }
     if (rc == EFS_OK) {
@@ -19386,7 +19386,7 @@ static int host_pver_guard_chain(struct efs_raft_host *h, efs_ino_t dst_parent,
         sh = efs_kv_inode_shard(cur);
         rc = host_read_index(h, efs_raft_shard_group(sh), hint);
         if (rc == EFS_OK)
-            rc = efs_meta_apply_get_inode(h->kv, cur, &r);
+            rc = host_get_dir_row(h, cur, NULL, &r);
         if (rc != EFS_OK)
             return rc;
         if (!S_ISDIR(r.mode))
@@ -21602,7 +21602,7 @@ static int host_expiry_policy_txn(struct efs_raft_host *h,const uint8_t *cmd,int
         if(rc==EFS_OK)rc=host_read_index(h,EFS_RAFT_GROUP_SHARD2,hint);
         if(rc==EFS_OK)rc=efs_kv_key_pver(shard,root,pver_key,&pver_len);
         if(rc==EFS_OK)rc=efs_txn_ver_get(h->kv,pver_key,pver_len,&pver);
-        if(rc==EFS_OK)rc=efs_meta_apply_get_inode(h->kv,root,&row);
+        if(rc==EFS_OK)rc=host_get_dir_row(h,root,NULL,&row);
         if(rc==EFS_OK)rc=efs_txn_ver_get(h->kv,pver_key,pver_len,&after);
         if(rc==EFS_OK && after!=pver)rc=EFS_ERR_BUSY;
         if(rc==EFS_OK && row.generation!=gen)rc=EFS_ERR_STALE;
@@ -23532,7 +23532,7 @@ static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
         }
     }
     int row_found=0;memset(&row,0,sizeof(row));
-    if(rc==EFS_OK){rc=efs_meta_apply_get_inode(h->kv,ino,&row);row_found=rc==EFS_OK;if(rc==EFS_ERR_NOT_FOUND)rc=EFS_OK;}
+    if(rc==EFS_OK){rc=host_get_dir_row(h,ino,NULL,&row);row_found=rc==EFS_OK;if(rc==EFS_ERR_NOT_FOUND)rc=EFS_OK;}
     u.request=*q;
     if(row_found)u.expect_gen=row.generation;
     else if(rc==EFS_OK)u.refusal=EFS_ERR_NOT_FOUND;
@@ -23993,7 +23993,7 @@ void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
     }
     int row_found = 0;
     if (rc == EFS_OK) {
-        rc = efs_meta_apply_get_inode(h->kv, ino, &row);
+        rc = host_get_dir_row(h, ino, NULL, &row);
         row_found = rc == EFS_OK;
         /* Absence is a stable business result only after replicated apply
          * records it. Otherwise a delayed same-id copy could mutate a row
@@ -24373,7 +24373,7 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
         dprow.layout != EFS_META_LAYOUT_SPLITTING)
         rc = EFS_ERR_INVAL;
     if (rc == EFS_OK)
-        rc = efs_meta_apply_get_inode(h->kv, src_ino, &row);
+        rc = host_get_dir_row(h, src_ino, NULL, &row);
     if (rc == EFS_OK && S_ISDIR(row.mode))
         rc = EFS_ERR_INVAL;
     dsh = (rc == EFS_OK)
@@ -28077,7 +28077,7 @@ scan_covered:
     if (rc == EFS_OK) {
         struct efs_meta_row after;
         uint8_t need = (uint8_t)(1u << efs_raft_shard_group(efs_kv_inode_shard(parent)));
-        rc = efs_meta_apply_get_inode(h->kv, parent, &after);
+        rc = host_get_dir_row(h, parent, &covered, &after);
         if (rc == EFS_OK && after.layout != EFS_META_LAYOUT_LOCAL)
             for (uint32_t lane = 0; lane < EFS_META_LANES; lane++)
                 if (after.used_shards & (1ull << lane))

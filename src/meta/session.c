@@ -623,7 +623,7 @@ int efs_lease_open(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
 
     if (!kv || !uuid || ino == 0)
         return EFS_ERR_INVAL;
-    rc = efs_meta_apply_get_inode(kv, ino, &row);
+    rc = efs_meta_apply_get_parent_row(kv, ino, &row); /* K161 */
     if (rc != EFS_OK)
         return rc;
     if (row.generation != gen)

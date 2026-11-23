@@ -111,7 +111,7 @@ static int check_gen(struct efs_kv *kv, const struct efs_lock_req *req)
     struct efs_meta_row row;
     int rc;
 
-    rc = efs_meta_apply_get_inode(kv, req->ino, &row);
+    rc = efs_meta_apply_get_parent_row(kv, req->ino, &row); /* K161 */
     if (rc != EFS_OK)
         return rc;
     if (row.generation != req->generation)

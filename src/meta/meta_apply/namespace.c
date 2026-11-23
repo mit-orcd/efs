@@ -1071,7 +1071,9 @@ int efs_meta_apply_setattr(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
         if (rc < 0) return rc;
         if (rc) return reply.rc;
     }
-    rc = efs_meta_apply_get_inode(kv, ino, &row);
+    /* K161: a directory whose cross-group mkdir is committed but not resolved is an intent, not an absent row:
+     * BUSY (never receipted, returned below), not a receipted NOT_FOUND. */
+    rc = efs_meta_apply_get_parent_row(kv, ino, &row);
     if (rc == EFS_OK && sa->expect_gen && sa->expect_gen != row.generation)
         rc = EFS_ERR_STALE;
     if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE)

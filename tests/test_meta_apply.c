@@ -2118,6 +2118,37 @@ static void k161_dir_as_intent(struct efs_kv *kv, efs_ino_t *ino, struct efs_txi
     CHECK(efs_txn_prepare_excl(kv, t, p, key, klen, 0, EFS_TXN_PUT, img, n) == EFS_OK, "intent");
 }
 
+/* K161: every other use of a just-made directory as the subject of an operation: chmod, utimens, setxattr,
+ * getxattr, listxattr and listing it. `want` is the answer all of them must give in the window: BUSY while the
+ * directory is an intent, then OK once resolved (COMMIT) or NOT_FOUND once resolved (ABORT). */
+static void k161_subject_ops(struct efs_kv *kv, efs_ino_t ino, int want)
+{
+    struct efs_meta_setattr sa;
+    struct efs_meta_utimens ut;
+    struct efs_meta_dir_cursor cur = {0};
+    struct efs_meta_dir_ent ent[4];
+    uint8_t buf[64];
+    uint32_t got = 0, len = sizeof(buf);
+    const uint8_t name[] = "user.k";
+    const uint8_t val[] = "v";
+
+    memset(&sa, 0, sizeof(sa));
+    sa.mask = EFS_META_SET_MODE;
+    sa.mode = 0700;
+    CHECK(efs_meta_apply_setattr(kv, ino, T0 + 2, &sa) == want, "K161 chmod of a just-made directory");
+    memset(&ut, 0, sizeof(ut));
+    ut.mask = EFS_META_SET_ATIME;
+    ut.atime = 5;
+    CHECK(efs_meta_apply_utimens(kv, ino, T0 + 2, &ut) == want, "K161 utimens of a just-made directory");
+    CHECK(efs_meta_apply_xattr_op(kv, ino, T0 + 2, EFS_XATTR_SET, 0, name, 6, val, 1, NULL) == want,
+          "K161 setxattr on a just-made directory");
+    CHECK(efs_meta_xattr_get(kv, ino, name, 6, buf, &len) == (want == EFS_OK ? EFS_OK : want),
+          "K161 getxattr on a just-made directory");
+    len = sizeof(buf);
+    CHECK(efs_meta_xattr_list(kv, ino, buf, &len) == want, "K161 listxattr on a just-made directory");
+    CHECK(efs_meta_apply_readdir(kv, ino, &cur, ent, 4, &got) == want, "K161 listing a just-made directory");
+}
+
 static void test_k161_parent_row_intent(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
@@ -2141,11 +2172,13 @@ static void test_k161_parent_row_intent(void)
               "K161 link into an unresolved directory is BUSY");
         CHECK(efs_meta_apply_rename(kv, EFS_ROOT_INO, "f", ino, "g", T0 + 1) == EFS_ERR_BUSY,
               "K161 rename into an unresolved directory is BUSY");
+        k161_subject_ops(kv, ino, EFS_ERR_BUSY);
     }
     CHECK(efs_txn_resolve(kv, &t, sh, EFS_TXN_COMMIT) == EFS_OK, "resolve commit");
     CHECK(efs_meta_apply_create_file(kv, &g_at, ino, S_IFREG | 0644, "t", &made) == EFS_OK && made,
           "K161 the create succeeds once the directory is resolved");
     CHECK(efs_meta_apply_link(kv, EFS_ROOT_INO, "f", ino, "l", T0 + 1) == EFS_OK, "link after resolve");
+    k161_subject_ops(kv, ino, EFS_OK);
     efs_kv_mem_free(kv);
 
     /* ABORT decided: BUSY until RESOLVE, then the directory is genuinely absent */
@@ -2155,9 +2188,11 @@ static void test_k161_parent_row_intent(void)
     CHECK(efs_txn_decide(kv, efs_txn_coordinator(&t, &p), &t, EFS_TXN_ABORT) == EFS_OK, "decide abort");
     CHECK(efs_meta_apply_create_file(kv, &g_at, ino, S_IFREG | 0644, "t", &made) == EFS_ERR_BUSY,
           "K161 create under a decided-abort intent is BUSY");
+    k161_subject_ops(kv, ino, EFS_ERR_BUSY);
     CHECK(efs_txn_resolve(kv, &t, sh, EFS_TXN_ABORT) == EFS_OK, "resolve abort");
     CHECK(efs_meta_apply_create_file(kv, &g_at, ino, S_IFREG | 0644, "t", &made) == EFS_ERR_NOT_FOUND,
           "K161 a directory whose mkdir aborted is NOT_FOUND once resolved");
+    k161_subject_ops(kv, ino, EFS_ERR_NOT_FOUND);
     efs_kv_mem_free(kv);
 
     /* a pending reduction on the parent row leaves the create unchanged; a committed rmdir DEL intent leaves the parent read OK */

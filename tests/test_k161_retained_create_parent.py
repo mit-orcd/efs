@@ -202,7 +202,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k161h-') as t:
 
 # ---- Part 3: the handlers take their parent row from it -----------------------------------------------------
 for name, var, plain_left in (('server_raft_host_mkdir', 'parent', 0), ('server_raft_host_link', 'new_parent', 0),
-                              ('server_raft_host_rename_at', 'new_parent', 0), ('server_raft_host_readdir', 'parent', 1)):
+                              ('server_raft_host_rename_at', 'new_parent', 0), ('server_raft_host_readdir', 'parent', 0)):
     body = cut(r'^void ' + name + r'\(', text)
     assert 'host_get_dir_row(h, %s,' % var in body, 'K161: %s must read %s through host_get_dir_row' % (name, var)
     assert body.count('efs_meta_apply_get_inode(h->kv, %s,' % var) == plain_left, \
@@ -274,3 +274,167 @@ with tempfile.TemporaryDirectory(prefix='efs-k161e-') as t:
     bad = run(WALK.replace(old, new), d, 'mut-walk-plain')
     assert bad.returncode != 0, 'K161 mutant walk-plain-read survived: %s' % bad.stdout
     print('K161 mutant walk-plain-read killed: %s' % bad.stdout.strip().splitlines()[0])
+
+# ---- Part 5: the rename ancestry guard chain (rename a directory into a just-made directory) ----------------
+CHAIN = r'''
+#include "efs/common.h"
+#include "efs/meta_apply.h"
+#include "efs/txn.h"
+#include "efs/kv_key.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+struct efs_kv;
+struct efs_raft_host { struct efs_kv *kv; };
+''' + struct('host_txn_read_context', text) + struct('host_pver_guard', text) + r'''
+int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t ino, struct efs_meta_row *out)
+{ (void)kv; (void)ino; (void)out; return EFS_ERR_NOT_FOUND; }   /* the plain read misses the intent */
+int efs_meta_apply_get_inode_tx(struct efs_kv *kv, efs_ino_t ino, efs_txn_coord_fn coord, void *ctx, struct efs_meta_row *out)
+{
+    (void)kv; (void)coord; (void)ctx;
+    memset(out, 0, sizeof(*out)); out->mode = S_IFDIR | 0755; out->nlink = 2;
+    out->parent = ino == EFS_ROOT_INO ? 0 : EFS_ROOT_INO;
+    return EFS_OK;
+}
+static int host_txn_read_coord(void *u, const struct efs_txid *t, uint32_t s, int *d) { (void)u; (void)t; (void)s; (void)d; return EFS_OK; }
+static int host_read_index(struct efs_raft_host *h, uint8_t g, int *hint) { (void)h; (void)g; (void)hint; return EFS_OK; }
+static uint8_t efs_raft_shard_group(uint32_t s) { (void)s; return 0; }
+int efs_kv_key_pver(uint32_t shard, efs_ino_t ino, uint8_t *out, uint32_t *len) { (void)shard; out[0] = (uint8_t)ino; *len = 1; return EFS_OK; }
+int efs_txn_ver_get(struct efs_kv *kv, const uint8_t *key, uint32_t klen, uint64_t *ver) { (void)kv; (void)key; (void)klen; *ver = 7; return EFS_OK; }
+static int host_parts_add(struct efs_txn_parts *p, uint32_t shard) { (void)p; (void)shard; return EFS_OK; }
+static int host_namespace_capacity(const char *phase, uint32_t used) { (void)phase; (void)used; return EFS_ERR_BUSY; }
+''' + cut(r'^static int host_get_dir_row\(', text) + cut(r'^static int host_pver_guard_chain\(', text) + r'''
+int main(void)
+{
+    struct efs_raft_host h = {0};
+    struct efs_txn_parts parts;
+    struct host_pver_guard g[EFS_TXN_NAMESPACE_MAX_PART];
+    int ng = 0, hint = 0;
+    memset(&parts, 0, sizeof(parts));
+    int rc = host_pver_guard_chain(&h, 50, 77, &parts, g, &ng, &hint);
+    if (rc != EFS_OK || ng != 2) { printf("G1 FAIL: a rename into a directory that is only an intent was refused (rc=%d ng=%d)\n", rc, ng); return 1; }
+    puts("K161 rename ancestry guard chain through a just-made directory: G1 PASS");
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-k161g-') as t:
+    d = Path(t)
+    ok = run(CHAIN, d, 'chain')
+    print(ok.stdout.strip() or ok.stderr.strip())
+    assert ok.returncode == 0, 'K161: host_pver_guard_chain fails its own case'
+    old, new = 'rc = host_get_dir_row(h, cur, NULL, &r);', 'rc = efs_meta_apply_get_inode(h->kv, cur, &r);'
+    assert old in CHAIN, 'K161 mutant chain-plain-read: pattern missing'
+    bad = run(CHAIN.replace(old, new), d, 'mut-chain-plain')
+    assert bad.returncode != 0, 'K161 mutant chain-plain-read survived: %s' % bad.stdout
+    print('K161 mutant chain-plain-read killed: %s' % bad.stdout.strip().splitlines()[0])
+
+# ---- Part 6: the audit as a test: every plain inode-row read left in raft_host.c is named, with its reason ----
+# A directory a cross-group mkdir has committed but not resolved is only an intent. A handler that must see it reads
+# through host_get_dir_row; the plain getter stays only where NOT_FOUND is the right answer. A new plain read in any
+# function, or a fixed site turned back into a plain one, fails here until the table below says why.
+PLAIN_OK = {
+    'host_fault_remove_placement': (1, 'fault build only: a placement fault on an existing inode'),
+    'host_lease_close_effects': (1, 'NOT_FOUND means the inode is gone: nothing to close (returns OK)'),
+    'host_read_inode_lanes_mask': (1, 'a scheduling hint; the inode is re-read transactionally and fenced after it'),
+    'host_gc_trunc_pass': (1, 'collection of reaped inodes: absent means nothing to collect'),
+    'server_raft_host_status': (1, 'the root row, never an intent'),
+    'server_raft_host_inode_reaped': (1, 'NOT_FOUND is followed by the explicit intent probe (efs_txn_key_busy) in the next lines'),
+    'host_lookup_plan_group': (1, 'a routing hint only; the lookup itself runs through the resolving reader'),
+    'host_retained_create_proof': (1, 'reads the row of an already created receipt (receipt.ino); absence is a plain miss of the proof'),
+    'host_dir_migrate_txn': (1, 'migration of an existing directory under the spread pass; the row exists before the pass names it'),
+    'host_dir_migrate': (1, 'same: an existing directory; absence means the migration is moot'),
+    'host_dir_spread_pass': (1, 'same: scans existing SPLITTING directories; absence skips'),
+    'host_expiry_update_txn': (1, 'the parent of an existing expiry record, which was born in a directory that was already resolved'),
+    'server_raft_host_rmdir': (1, 'the parent of the removed name: a directory with a child is resolved (a create into an intent is BUSY), so NOT_FOUND is the true answer for a name that cannot exist yet'),
+    'host_unlink_txn': (2, 'the parent of the removed name (as rmdir), and the expiry root of an existing record (NOT_FOUND maps to STALE)'),
+    'host_unlink_impl': (2, 'the parent of the removed name (as rmdir), and the reply stat of an inode just unlinked (a miss falls back to the receipt)'),
+    'server_raft_host_setattr': (1, 'after a known receipt: NOT_FOUND answers OK because the effect already happened'),
+    'server_raft_host_rename_at': (2, 'the source parent (a resolved directory, it holds the source name) and the replaced victim (NOT_FOUND becomes STALE, the client re-runs)'),
+    'host_resolve_caught_up': (1, 'NOT_FOUND maps to BUSY: the caller retries'),
+    'host_pub_pack_inner': (1, 'publication of a file that has a lane; directories are not published'),
+    'host_pub_unit_commit': (1, 'publication of a file; directories are not published'),
+    'server_raft_host_report': (2, 'REPORT is for files (lanes and sizes); directories do not report'),
+    'server_raft_host_lookup_path': (2, 'falls back to the per-component walk, whose lookups use the resolving reader'),
+}
+# functions whose directory reads go through host_get_dir_row, and how many such reads each holds
+HELPER_USERS = {
+    'server_raft_host_create_retained': 1, 'host_expiry_collect': 1, 'host_pver_guard_chain': 1,
+    'host_expiry_policy_txn': 1, 'host_utimens': 1, 'server_raft_host_setattr': 1,
+    'server_raft_host_mkdir': 2, 'server_raft_host_link': 2, 'server_raft_host_rename_at': 1,
+    'server_raft_host_readdir': 2, 'server_raft_host_flock': 1, 'server_raft_host_hold': 1,
+    'server_raft_host_submit': 2,
+}
+
+
+def census(src):
+    plain, helper, fn = {}, {}, None
+    for line in src.split('\n'):
+        m = re.match(r'^(?:static |const )*[A-Za-z_][\w \*]*?\b(\w+)\([^;]*$', line)
+        if m and not line.startswith(('    ', '\t', '#')):
+            fn = m.group(1)
+        if fn == 'host_get_dir_row':
+            continue
+        plain[fn] = plain.get(fn, 0) + len(re.findall(r'efs_meta_apply_get_inode\(', line))
+        helper[fn] = helper.get(fn, 0) + len(re.findall(r'host_get_dir_row\(', line))
+    return ({k: v for k, v in plain.items() if v}, {k: v for k, v in helper.items() if v})
+
+
+def audit(src):
+    plain, helper = census(src)
+    bad = ['%s: %d plain reads, table says %s' % (k, v, PLAIN_OK.get(k, (0,))[0]) for k, v in plain.items()
+           if PLAIN_OK.get(k, (0,))[0] != v]
+    bad += ['%s: table lists %d plain reads, source has %d' % (k, v[0], plain.get(k, 0))
+            for k, v in PLAIN_OK.items() if plain.get(k, 0) != v[0]]
+    bad += ['%s: %d helper reads, table says %s' % (k, v, HELPER_USERS.get(k, 0))
+            for k, v in helper.items() if HELPER_USERS.get(k, 0) != v]
+    bad += ['%s: table lists %d helper reads, source has %d' % (k, v, helper.get(k, 0))
+            for k, v in HELPER_USERS.items() if helper.get(k, 0) != v]
+    return bad
+
+
+bad = audit(text)
+assert not bad, 'K161 audit of raft_host.c: ' + '; '.join(bad)
+print('K161 audit: %d plain inode-row reads in %d functions, all named; %d functions read through host_get_dir_row PASS'
+      % (sum(v[0] for v in PLAIN_OK.values()), len(PLAIN_OK), len(HELPER_USERS)))
+# mutants: turn one helper read of each function back into a plain read; the audit must notice
+for func in HELPER_USERS:
+    body = None
+    for mm in re.finditer(r'^(?:static |const )*[A-Za-z_][\w \*]*?\b' + func + r'\(', text, re.M):
+        cand = text[mm.start():text.index('\n}', mm.end()) + 2]
+        if 'host_get_dir_row(' in cand:
+            body = cand
+            break
+    assert body, 'K161 audit mutant %s: no definition with a helper call' % func
+    m = re.search(r'host_get_dir_row\(\s*h\s*,\s*([^,]+?)\s*,\s*[^,]+?\s*,\s*([^)]+?)\)', body)
+    assert m, 'K161 audit mutant %s: no helper call' % func
+    mutated = body.replace(m.group(0), 'efs_meta_apply_get_inode(h->kv, %s, %s)' % (m.group(1), m.group(2)), 1)
+    assert audit(text.replace(body, mutated, 1)), 'K161 audit mutant %s survived' % func
+print('K161 audit mutants (%d functions, helper read turned plain) killed PASS' % len(HELPER_USERS))
+
+# ---- Part 7: the applies and readers that take a directory (or any inode a client names) as their subject ----
+# Each must read through efs_meta_apply_get_parent_row (an unresolved directory is BUSY, never NOT_FOUND, never
+# receipted). The C cases in tests/test_meta_apply.c run them; this keeps a plain read from coming back.
+APPLY_READERS = (
+    ('src/meta/meta_apply/create.c', 'create_file_batch'), ('src/meta/meta_apply/create.c', 'mkdir_batch'),
+    ('src/meta/meta_apply/namespace.c', 'efs_meta_apply_setattr'), ('src/meta/meta_apply/attr.c', 'efs_meta_apply_utimens'),
+    ('src/meta/meta_apply/xattr.c', 'efs_meta_apply_xattr_op'), ('src/meta/meta_apply/xattr.c', 'efs_meta_xattr_get'),
+    ('src/meta/meta_apply/xattr.c', 'efs_meta_xattr_list'), ('src/meta/meta_apply/readdir.c', 'readdir_impl'),
+    ('src/meta/lock.c', 'check_gen'), ('src/meta/session.c', 'efs_lease_open'),
+)
+
+
+def fbody(src, func):
+    m = re.search(r'^[A-Za-z_][\w \*]*?\b' + func + r'\([^;{]*\)\s*\n\{', src, re.M)
+    assert m, 'K161 apply audit: no definition of ' + func
+    return src[m.start():src.index('\n}\n', m.end()) + 3]
+
+
+for path, func in APPLY_READERS:
+    src = (root / path).read_text()
+    body = fbody(src, func)
+    assert 'efs_meta_apply_get_parent_row(' in body, 'K161: %s in %s must read through efs_meta_apply_get_parent_row' % (func, path)
+    assert 'efs_meta_apply_get_inode(' not in body, 'K161: %s in %s still has a plain inode-row read' % (func, path)
+    mut = body.replace('efs_meta_apply_get_parent_row(', 'efs_meta_apply_get_inode(', 1)
+    assert 'efs_meta_apply_get_inode(' in mut, 'K161 apply audit mutant %s: not applicable' % func  # the mutant is what the two asserts above refuse
+print('K161 apply readers (%d functions) read through efs_meta_apply_get_parent_row, no plain read left PASS' % len(APPLY_READERS))
