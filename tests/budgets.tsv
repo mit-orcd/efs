@@ -319,6 +319,7 @@ python3 tests/test_forward_once.py	30	1	fast suite, 30 s ceiling	test	server/raf
 python3 tests/test_k33_setup.py	30	1	fast suite, 30 s ceiling	test	harness	Execute the private-cluster setup helper: catch-up BUSY is bounded, unknown management errors fail, and no
 python3 tests/test_put_ticket_owner.py	30	1	fast suite, 30 s ceiling	test	client/put_ticket_owner,meta/put_ticket,client/stop_phase,common/checksum,common/publication,kv,sim	Execute the K13 mount ticket ledger: admission before PUT, ambiguity retention, FileID binding, sweep of
 python3 tests/test_put_ticket_batch.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K32: production ADMIT_BATCH / SETTLE_BATCH (src/server/raft_host.c) on a real in-memory KV with the real
+python3 tests/test_put_ticket_settle_apply.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	SETTLE apply: validation before mutation, ordered stop and error propagation
 python3 tests/test_put_drain.py	30	1	fast suite, 30 s ceiling	test	server/raft_host,client/inode_rpc,client/node_cache,mgmt/efs_mgmt	D31 revoked-stream drain (K13): dead and departing clients' tickets
 python3 tests/test_k32_entry_count.py	30	1	fast suite, 30 s ceiling	test	server/raft_host,client/put_ticket_owner	K32: Raft entries per 1 MiB multi-chunk write, before and after
 python3 tests/test_faults_env_ignored.py	30	1	fast suite, 30 s ceiling	test	kv,server/efsd	W149: a build without EFS_FAULTS has no fault hooks
@@ -351,6 +352,7 @@ python3 tests/test_mount_idle.py	30	1	fast suite, 30 s ceiling	test	harness	A fi
 python3 tests/test_k42_fixture_cleanup.py	30	1	fast suite, 30 s ceiling	test	harness	A failed K42 unmount remains failed and closes only its synthetic peer
 python3 tests/test_read_recorded_nodes.py	30	1	fast suite, 30 s ceiling	test	client/read,common/packed_reader	B1: the client reader takes fragment nodes only from the chunk row (or the pack object) and never recomputes
 python3 tests/test_tmpdir_hygiene.py	30	1	fast suite, 30 s ceiling	test	harness	K25: `make test` scratch honours TMPDIR and is removed on success
+python3 tests/test_cgroup_store_inspection.py	30	1	fast suite, 30 s ceiling	test	harness	Bounded resource inspection retries only owned-path disappearance; limits and other errors still refuse
 python3 tests/test_pressure_cohort.py	30	1	fast suite, 30 s ceiling	test	client/write	Execute pressure -> real REPORT completion, including held-unit handling
 python3 tests/test_alloc_value_guard.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	Execute the host allocator guard with equal values/different sidecars and races
 python3 tests/test_commands_load_payloads.py	30	1	fast suite, 30 s ceiling	test	harness	Exercise the actual bounded payload oracle without launching a cluster
@@ -854,6 +856,8 @@ python3 tests/test_k149_rename_stale_victim.py	90	1	provisional until three solo
 python3 tests/test_k154_foreign_retry.py cross unlink	15	2	node9900 shared: 4 s for a lost reply, a real split and a re-create; 15 s ceiling	test-long	server/raft_host	K154 a retried unlink whose first copy committed in the other group must not remove the re-created name
 python3 tests/test_k154_foreign_retry.py cross rmdir	15	2	node9900 shared: 4 s; 15 s ceiling	test-long	server/raft_host	K154 the same for rmdir
 python3 tests/test_k154_foreign_retry.py cross unlink txn	15	2	node9900 shared: 5 s; 15 s ceiling	test-long	server/raft_host	K154 the same when the first copy was a transaction (receipt folded at COMMIT)
+
+./tests/test_buf_memory_limit	30	1	Startup cgroup budget parsing and scaling	test	client/bufpool	Ancestor limits and bounded allocation budgets
 python3 tests/test_k131_open_gone.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.open	K131: OPEN answers ESTALE when the named inode is gone (kernel re-walks the path); a missing name stays ENOENT
 python3 tests/test_k159_lookup_replaced.py	30	1	compiles one C file; <1 s on the dev Mac (Nov 22), 30 s ceiling as the fast suite	test	server/raft_host	K159: a LOOKUP whose inode a rename removed after the dentry read waits for the dentry group to apply and re-reads (bounded), never BUSY to the 50 ms client ladder
 python3 tests/test_k159_lease_intent_wait.py	30	1	compiles one C file; <1 s on the dev Mac (Nov 22), 30 s ceiling as the fast suite	test	server/raft_host.session	K159: a lease edge under a transaction intent on the inode waits for the next apply of its group and is proposed once more (bounded, OPEN edge only)

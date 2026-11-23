@@ -4638,6 +4638,28 @@ static int apply_close_step_cmd(struct efs_raft_host *h,const uint8_t *cmd,
     return rc;
 }
 
+/* Keep the bounded SETTLE scratch array out of the dispatcher frame. GCC
+ * otherwise combines it with inlined handlers' locals, exceeding the 8 KiB
+ * frame gate. Preserve full-batch decoding before the first state change. */
+__attribute__((noinline))
+static int apply_put_ticket_settle_cmd(struct efs_raft_host *h,
+        const uint8_t *cmd, uint32_t clen, uint8_t group)
+{
+    struct efs_put_ticket tickets[EFS_PUT_TICKET_SETTLE_MAX];uint32_t n=0;
+    int rc=host_unpack_settle(cmd,clen,tickets,&n);
+    if(rc!=EFS_OK)return rc;
+    if(group!=efs_raft_shard_group(efs_kv_lane_shard(tickets[0].ino,tickets[0].ci%EFS_META_LANES)))
+        return EFS_ERR_INVAL;
+    /* In sequence order; the first ticket that cannot retire stops the
+     * batch (its reject, if any, persists). The RPC reads the outcome. */
+    for(uint32_t i=0;i<n;i++){
+        rc=efs_put_ticket_settle(h->kv,&tickets[i]);
+        if(rc==EFS_ERR_IO || rc==EFS_ERR_NOMEM)return rc;
+        if(rc!=EFS_OK)break;
+    }
+    return EFS_OK;
+}
+
 static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t term, uint8_t group,
                                const uint8_t *cmd, uint32_t clen)
 {
@@ -4721,21 +4743,8 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
             return EFS_ERR_INVAL;
         return efs_put_ticket_admit(h->kv,&ticket);
     }
-    if(cmd[0]==EFS_MD_CMD_PUT_TICKET_SETTLE) {
-        struct efs_put_ticket tickets[EFS_PUT_TICKET_SETTLE_MAX];uint32_t n=0;
-        int rc=host_unpack_settle(cmd,clen,tickets,&n);
-        if(rc!=EFS_OK)return rc;
-        if(group!=efs_raft_shard_group(efs_kv_lane_shard(tickets[0].ino,tickets[0].ci%EFS_META_LANES)))
-            return EFS_ERR_INVAL;
-        /* In sequence order; the first ticket that cannot retire stops the
-         * batch (its reject, if any, persists). The RPC reads the outcome. */
-        for(uint32_t i=0;i<n;i++){
-            rc=efs_put_ticket_settle(h->kv,&tickets[i]);
-            if(rc==EFS_ERR_IO || rc==EFS_ERR_NOMEM)return rc;
-            if(rc!=EFS_OK)break;
-        }
-        return EFS_OK;
-    }
+    if(cmd[0]==EFS_MD_CMD_PUT_TICKET_SETTLE)
+        return apply_put_ticket_settle_cmd(h,cmd,clen,group);
     if(cmd[0]==EFS_MD_CMD_PUT_TICKET_ADMIT_BATCH || cmd[0]==EFS_MD_CMD_PUT_TICKET_SETTLE_BATCH)
         return apply_put_ticket_batch_cmd(h,cmd,clen,group);
     if (cmd[0] == EFS_MD_CMD_REPORT_PUBLISH) {
@@ -6364,6 +6373,28 @@ static void host_fwd_readlink(struct efs_raft_host *h, efs_ino_t ino,
         }
         if (ng == 1 && out->rpc.primary_id > 0)
             host_fwd_leader_note(groups[0], (int)out->rpc.primary_id - 1);
+        if (out->rpc.status != EFS_INODE_RPC_NOT_PRIMARY) return;
+        skip = rid;
+    }
+}
+
+static void host_fwd_append_holders(struct efs_raft_host *h, efs_ino_t ino,
+                                    struct efs_msg_append_holders_reply *out,
+                                    const uint8_t *groups, int ng)
+{
+    struct efs_msg_inode_getattr req = {0};
+    req.ino = ino;
+    int skip = -1;
+    memset(out, 0, sizeof(*out));
+    out->rpc.status = EFS_INODE_RPC_NOT_PRIMARY;
+    for (int tries = 0; tries < __atomic_load_n(&h->n, __ATOMIC_ACQUIRE); tries++) {
+        int rid = host_pick_peer(h, groups, ng, skip);
+        if (rid < 0) return;
+        if (host_inode_rpc_peer(h, rid, EFS_MSG_INODE_APPEND_HOLDERS, &req, sizeof(req),
+                               EFS_MSG_INODE_APPEND_HOLDERS_REPLY, out, sizeof(*out)) != 0) {
+            memset(out, 0, sizeof(*out));
+            out->rpc.status = EFS_INODE_RPC_NOT_PRIMARY;
+        }
         if (out->rpc.status != EFS_INODE_RPC_NOT_PRIMARY) return;
         skip = rid;
     }
@@ -24299,6 +24330,38 @@ void server_raft_host_append(efs_ino_t ino, uint64_t len,
     }
     host_append_owner(h, ino, len, sess_uuid, sess_epoch, op_seq, ack, out);
     pthread_mutex_unlock(lock);
+}
+
+/* K155: the sessions with OPEN append rows on ino. Read-only; the same
+ * ReadIndex pair as an append reserve covers it, nothing is proposed. */
+void server_raft_host_append_holders(efs_ino_t ino,
+                                     struct efs_msg_append_holders_reply *out)
+{
+    struct efs_raft_host *h = g_host;
+    uint8_t need[2];
+    int hint = -1;
+
+    memset(out, 0, sizeof(*out));
+    out->rpc.status = EFS_INODE_RPC_INVAL;
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !ino) return;
+    host_need_both(need);
+    if (!host_hosts(h, need[0]) || !host_hosts(h, need[1])) {
+        host_fwd_append_holders(h, ino, out, need, 2);
+        return;
+    }
+    int rc = host_append_authority(h, &hint);
+    uint32_t n = EFS_APPEND_HOLDERS_MAX;
+    if (rc == EFS_OK)
+        rc = efs_meta_apply_append_holders(h->kv, ino, out->h, &n, &out->more, &out->nopen);
+    set_inode_rc(&out->rpc, rc, hint);
+    if (rc == EFS_OK) {
+        out->n = n;
+        out->shard = efs_kv_inode_shard(ino);
+        out->rpc.read_node_id = h->s ? h->s->id : 0;
+    } else {
+        memset(out->h, 0, sizeof(out->h));
+        out->n = out->nopen = 0;
+    }
 }
 
 /* Hard link: dest dentry + inode nlink++ as a txn (same PREPARE/DECIDE/

@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 120 diagnostic keys in 292 (key, function) rows, 30 error codes; 397 `fprintf(stderr` calls carry no key and are not listed.
+Found: 121 diagnostic keys in 293 (key, function) rows, 30 error codes; 402 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -164,6 +164,7 @@ Found: 120 diagnostic keys in 292 (key, function) rows, 30 error codes; 397 `fpr
 | `query-stage` | `src/common/query_stage_trace.h` | `efs_query_root_stage_trace` | `common/query_stage_trace` |
 | `query-stage` | `src/common/query_stage_trace.h` | `efs_query_stage_trace` | `common/query_stage_trace` |
 | `raft-append` | `src/mgmt/efs_mgmt.c` | `cmd_raft_append` | `mgmt/efs_mgmt` |
+| `raft-append-holders` | `src/mgmt/efs_mgmt.c` | `cmd_raft_append_holders` | `mgmt/efs_mgmt` |
 | `raft-change` | `src/mgmt/efs_mgmt.c` | `cmd_raft_change` | `mgmt/efs_mgmt` |
 | `raft-dir` | `src/mgmt/efs_mgmt.c` | `cmd_raft_dir` | `mgmt/efs_mgmt` |
 | `raft-hold` | `src/mgmt/efs_mgmt.c` | `cmd_raft_hold` | `mgmt/efs_mgmt` |

@@ -182,7 +182,7 @@ State: the KV rows it writes under the writer scope (`h->mu`); lock-wait entries
 
 Entry points: none public.
 
-Functions: `apply_session_cmd` `apply_lock_cmd` `apply_one_publish` `apply_report_publish_cmd` `apply_txn_cmd` `apply_txn_batch_cmd` `apply_put_ticket_batch_cmd`
+Functions: `apply_session_cmd` `apply_lock_cmd` `apply_one_publish` `apply_report_publish_cmd` `apply_txn_cmd` `apply_txn_batch_cmd` `apply_put_ticket_batch_cmd` `apply_put_ticket_settle_cmd`
 
 Logs: `raft-host` lines from `apply_session_cmd`, `apply_one_publish`
 
@@ -292,9 +292,9 @@ Does: The O_APPEND write path: reserve and prepare, decide, resolve, the atomic 
 
 State: `host_append_locks[]` (a stripe of mutexes, initialised once under `host_append_once`; `server_raft_host_append` takes one per inode with `pthread_mutex_trylock` and answers BUSY when taken, then runs `host_append_owner` with it held); `host_append_queue` (K142, the leader-local ordered wait of `append_queue.c`: its own mutex, taken by the gate and nothing else, never with `h->mu` held); `host_append_ops` and `host_append_reserve_ops` are const tables; the rest is per call.
 
-Entry points: `server_raft_host_append`
+Entry points: `server_raft_host_append` `server_raft_host_append_holders`
 
-Functions: `host_append_close_batched` `host_close_append_step` `host_session_append_step` `host_append_session_admit_covered` `host_append_probe` `host_owner_row_unchanged` `host_append_image_payload` `host_append_prepare_ref` `host_append_prepare_pack` `host_append_prepare` `host_append_reserve_prepare` `host_append_reserve_decide` `host_append_reserve_resolve` `host_append_authority` `host_append_execute_atomic` `host_append_atomic_eligible` `host_append_batch_prepare` `host_append_batch_decide` `host_append_batch_resolve` `host_append_execute_batched` `host_append_prune_batched` `host_append_close_prepare` `host_append_transaction` `host_append_abandon` `host_append_primary` `host_append_init` `host_append_holds_open` `host_append_gate` `host_append_gate_done` `host_fault_aq_pause` `host_append_owner` `server_raft_host_append` `host_complete_single_append` `host_fault_append_hold`
+Functions: `host_append_close_batched` `host_close_append_step` `host_session_append_step` `host_append_session_admit_covered` `host_append_probe` `host_owner_row_unchanged` `host_append_image_payload` `host_append_prepare_ref` `host_append_prepare_pack` `host_append_prepare` `host_append_reserve_prepare` `host_append_reserve_decide` `host_append_reserve_resolve` `host_append_authority` `host_append_execute_atomic` `host_append_atomic_eligible` `host_append_batch_prepare` `host_append_batch_decide` `host_append_batch_resolve` `host_append_execute_batched` `host_append_prune_batched` `host_append_close_prepare` `host_append_transaction` `host_append_abandon` `host_append_primary` `host_append_init` `host_append_holds_open` `host_append_gate` `host_append_gate_done` `host_fault_aq_pause` `host_append_owner` `server_raft_host_append` `host_complete_single_append` `host_fault_append_hold` `host_fwd_append_holders` `server_raft_host_append_holders`
 
 Logs: `append-abandon` (host_append_abandon); `raft-host` lines from `host_session_append_step`, `host_fault_append_hold`
 

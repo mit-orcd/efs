@@ -267,6 +267,11 @@ enum efs_msg_type {
     /* Atomic metadata symlink target; request uses inode_getattr framing. */
     EFS_MSG_INODE_READLINK = 179,
     EFS_MSG_INODE_READLINK_REPLY = 180,
+    /* K155: which sessions hold OPEN append rows on an inode. Read-only,
+     * covered by the same ReadIndex pair as an append reserve; request uses
+     * inode_getattr framing, reply is struct efs_msg_append_holders_reply. */
+    EFS_MSG_INODE_APPEND_HOLDERS = 181,
+    EFS_MSG_INODE_APPEND_HOLDERS_REPLY = 182,
     /* K33 live client view: this node's committed membership record, for a
      * mounted client to install a later revision without a remount
      * (efs/member_view.h). No request payload; reply
@@ -1352,6 +1357,17 @@ struct efs_msg_inode_readlink_reply {
     struct efs_msg_inode_reply rpc;
     uint32_t target_len;
     uint8_t target[EFS_MAX_PATH];
+};
+
+/* n = holders listed (at most EFS_APPEND_HOLDERS_MAX; more distinct sessions
+ * set more=1), nopen = the inode's OPEN rows, shard = the inode shard that
+ * `raft-session cleanup-appends` takes. No liveness field: the server keeps
+ * no per-session activity time (K155 page). */
+struct efs_msg_append_holders_reply {
+    struct efs_msg_inode_reply rpc;
+    uint32_t n, nopen, shard;
+    uint8_t more;
+    struct efs_append_holder h[EFS_APPEND_HOLDERS_MAX];
 };
 
 /* Separate framing keeps historical inode replies unchanged. A read-only

@@ -513,6 +513,9 @@ void efs_client_append_end(int slot);
 int efs_client_rpc_append_abandon(efs_export_id_t export_id, efs_ino_t ino,
                                   uint64_t len, const struct efs_opid_req *q,
                                   int *retired);
+/* K155: the sessions with OPEN append rows on ino (read-only). */
+int efs_client_rpc_append_holders(efs_export_id_t export_id, efs_ino_t ino,
+                                  struct efs_msg_append_holders_reply *out);
 /* K137 fence of a refused reserve: *retired = 2 = an applied copy was kept
  * (replay the identity), 1 = it was retired as a hole. */
 int efs_client_rpc_append_fence(efs_export_id_t export_id, efs_ino_t ino,

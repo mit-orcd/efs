@@ -32,7 +32,9 @@ static void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);
 #define EFS_ERR_FOREIGN_OPEN -30
 #define EFS_CHUNK_SIZE 131072
 typedef uint64_t efs_ino_t;
-struct efs_opid_req {struct {uint64_t seq;} id;};
+#include <string.h>
+#define EFS_OPID_UUID_LEN 16
+struct efs_opid_req {struct {uint64_t seq;uint8_t client_uuid[EFS_OPID_UUID_LEN];} id;};
 struct efs_inode {uint64_t size;};
 struct test_export {uint32_t chunk_size;};
 static struct {struct test_export export;uint32_t export_id;pthread_mutex_t idx_mu;} g_client={.idx_mu=PTHREAD_MUTEX_INITIALIZER};
@@ -97,6 +99,14 @@ static int efs_client_rpc_append_probe(uint32_t export,efs_ino_t ino,uint64_t le
  if(probes<=(unsigned)probe_foreign){last_foreign=1;return EFS_ERR_FOREIGN_OPEN;}
  return probe_rc;
 }
+/* K155: the holder query is asked only when the cause line is printed (the last refusal was FOREIGN_OPEN); it fails here, so the line says holder=unknown. */
+static unsigned holder_asks;
+struct efs_append_holder {uint8_t uuid[16];uint32_t epoch;};
+struct efs_msg_append_holders_reply {uint32_t n,shard;uint8_t more;struct efs_append_holder h[1];};
+static int efs_client_rpc_append_holders(uint32_t export,efs_ino_t ino,struct efs_msg_append_holders_reply *out) {
+ (void)export;(void)ino;(void)out;holder_asks++;return EFS_ERR_IO;
+}
+static int append_holder_query(efs_ino_t ino,struct efs_msg_append_holders_reply *out) {return efs_client_rpc_append_holders(0,ino,out);}
 static int efs_dcache_trace_on(void) {return 0;}
 static int efs_write_extent_valid(uint64_t off,uint64_t len,uint32_t cs) {(void)off;(void)len;(void)cs;return extent_failure;}
 static void efs_client_stage_pin(efs_ino_t ino) {(void)ino;}
@@ -110,7 +120,7 @@ static int efs_append_flush_report(void *fi,efs_ino_t ino) {(void)fi;(void)ino;f
 static void reset(void) {
  now=1000;deadline=1100;calls=begins=ends=sleeps=last_sleep=0;
  accept_after=rpc_expires=contend=begin_failure=begin_release_after=extent_failure=other_held=0;
- rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=last_foreign=0;abandon_ok=1;abandons=bounded_abandons=probes=0;
+ rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=last_foreign=0;abandon_ok=1;abandons=bounded_abandons=probes=holder_asks=0;
  cached_size=flush_calls=flush_rc=clear_publish_on_sleep=0;open_ref=(struct efs_open_ref){.ino=1};
  assert(!pthread_mutex_lock(&stripe));
 }
@@ -179,10 +189,14 @@ int main(void) {
  assert(append_reserve_offset(1,8,&off)==-EIO && calls==1 && abandons==1 && probes>=300 && probes<=400 && begins==ends && !inflight);free_stripe();
  /* The budget ends while probing: no final abandon, nothing left to end. */
  reset();deadline=1050;foreign_calls=1;probe_foreign=100000;
- assert(append_reserve_offset(1,8,&off)==-EIO && abandons==1 && begins==ends && !inflight);free_stripe();
+ assert(append_reserve_offset(1,8,&off)==-EIO && abandons==1 && begins==ends && !inflight && holder_asks==1);free_stripe();
  /* Only FOREIGN_OPEN is waited out: any other probe answer (BUSY because
   * cleanup is due, an error) goes to the real reserve, which alone can finish
   * the cleanup or report the error. */
+/* K155: the owner published: the one FOREIGN_OPEN is followed by ordinary BUSY until the deadline; the write fails
+  * but no cause line (no holder query) blames a session that holds nothing now. */
+ reset();deadline=1050;foreign_calls=1;probe_foreign=0;probe_rc=EFS_ERR_BUSY;
+ assert(append_reserve_offset(1,8,&off)==-EIO && calls>=2 && holder_asks==0);free_stripe();
  reset();deadline=100000;foreign_calls=1;probe_foreign=0;probe_rc=EFS_ERR_BUSY;accept_after=2;
  assert(!append_reserve_offset(1,8,&off) && off==100 && calls==2 && abandons==1 && probes==1 && begins==2 && ends==2 && !inflight);
  assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);

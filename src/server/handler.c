@@ -96,6 +96,7 @@ static int unformed_metadata(uint8_t type)
     case EFS_MSG_INODE_WRITER_VIEW: case EFS_MSG_LANE_WRITER_VIEW: case EFS_MSG_LANE_BOOTSTRAP:
     case EFS_MSG_PUBLICATION: case EFS_MSG_PUBLICATION_STATUS: case EFS_MSG_PUBLICATION_RETIRE:
     case EFS_MSG_QUERY_SNAPSHOT: case EFS_MSG_CREATE_RETAINED: case EFS_MSG_INODE_READLINK:
+    case EFS_MSG_INODE_APPEND_HOLDERS:
         break;
     default:
         return 0;
@@ -1058,6 +1059,18 @@ void server_handle_conn(struct efs_conn *conn)
                 server_raft_host_readlink(req->ino, &reply);
             }
             efs_conn_send_msg(conn, EFS_MSG_INODE_READLINK_REPLY, &reply, sizeof(reply));
+            break;
+        }
+        case EFS_MSG_INODE_APPEND_HOLDERS: {
+            struct efs_msg_append_holders_reply reply;
+            memset(&reply, 0, sizeof(reply));
+            reply.rpc.status = EFS_INODE_RPC_INVAL;
+            if (payload_len == sizeof(struct efs_msg_inode_getattr) &&
+                server_raft_host_active()) {
+                const struct efs_msg_inode_getattr *req = payload;
+                server_raft_host_append_holders(req->ino, &reply);
+            }
+            efs_conn_send_msg(conn, EFS_MSG_INODE_APPEND_HOLDERS_REPLY, &reply, sizeof(reply));
             break;
         }
         case EFS_MSG_CREATE_RETAINED: {
