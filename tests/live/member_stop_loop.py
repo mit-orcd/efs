@@ -5,9 +5,10 @@ Usage: python3 tests/live/member_stop_loop.py [--stops 20] [--mode term|kill|bot
            [--members 3] [--port-base 18700] [--load-s 4] [--keep]
 
 Run from the root of a tree built with `make all tests/faults/efsd` after
-`patch -p1 < tests/live/y3-not-running-diag.patch` (the patch only prints
+`patch -p1 < tests/live/y3-not-running-diag-v2.patch` (v2 matches the K156 round 6 dispatcher
+and lookup wrapper; the original patch no longer applies; the patch only prints
 `Y3DIAG-SERVER not-running type=N` when the dispatcher sees a host that is
-not running, `Y3DIAG-SERVER submit-not-running`, and `Y3DIAG-CLIENT status=N`
+not running, `Y3DIAG-SERVER lookup-wait` / `lookup-wait-on-stopping` / `lookup-wait-cut-by-stop`, and `Y3DIAG-CLIENT status=N`
 for every non-OK inode status a client receives). Starts --members private
 efsd daemons on loopback, two efs-fuse mounts (nodes 1 and 2), and runs
 LOOKUP, readdir, xattr, create and unlink load through both. Then stops
@@ -74,6 +75,7 @@ def scan(text, patterns):
 PATTERNS = [('server-not-running', r'Y3DIAG-SERVER not-running type=(\d+)'),
             ('server-submit-not-running', r'Y3DIAG-SERVER submit-not-running'),
             ('client-status', r'Y3DIAG-CLIENT status=(\d+)'),
+            ('lookup-wait', r'Y3DIAG-SERVER (lookup-wait(?:-on-stopping|-cut-by-stop)?)$'),
             ('create-eio', r'create-eio stage=(\w+)'),
             ('not-primary-no-hint', r'NOT_PRIMARY without hint')]
 
