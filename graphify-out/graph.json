@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "e0533404199c7d2802d46f17ce7904d95bdaf95e"
+      "source_commit": "98791e1b83d203d815fd919b86378c25daab6b8f"
     }
   },
   "links": [
@@ -268100,15 +268100,6 @@
       "source": "efs:section:docs/status/alpha-1.0-2plus1-checklist.md:90",
       "source_file": "docs/status/alpha-1.0-2plus1-checklist.md",
       "source_location": "L144",
-      "target": "src_client_commands_command_run"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "mentions_symbol",
-      "source": "efs:section:docs/status/alpha-1.0-2plus1-checklist.md:90",
-      "source_file": "docs/status/alpha-1.0-2plus1-checklist.md",
-      "source_location": "L292",
       "target": "src_client_commands_command_run"
     },
     {
