@@ -45,8 +45,13 @@ def check(s):
     body = m.group(1) if m else ''
     if '5000000' not in body or 'now_us_() < end' not in body:
         bad.append('the hold has no coded bound')
-    if body.count('->running') < 2 or body.find('host_fin_add') < body.rfind('->running'):
-        bad.append('host_fin_add is not guarded by the host still running')
+    if body.count('host_accepting(d->h)') < 2 or body.find('host_fin_add') < body.rfind('host_accepting(d->h)'):
+        bad.append('host_fin_add is not guarded by host_accepting')
+    st = s.find('void server_raft_host_stop(void)')
+    if not (st > 0 and 'g_fault_defer_live' in s[st:st + 1500] and 'usleep' in s[st:st + 1500]):
+        bad.append('server_raft_host_stop does not wait for the live holders')
+    if s.count('g_fault_defer_live') < 5:
+        bad.append('the live-holder counter is not maintained')
     ret = re.search(r'if \(host_fault_resolve_defer\(h, t, parts, coord\)\)\s*return EFS_OK;', s)
     if not ret:
         bad.append('host_txn_commit_ex lost the deferred-resolve return')
@@ -68,7 +73,8 @@ mutants = {
                                    .replace('    n = 0;\n#if EFS_FAULTS\n    if (rc == EFS_OK && dcmd)',
                                             '    n = 0;\n    if (host_fault_resolve_defer(h, t, parts, coord))\n        return EFS_OK;\n#if EFS_FAULTS\n    if (rc == EFS_OK && dcmd)', 1), 'precedes the DECIDE'),
     'bound removed': (SRC.replace('access(gate, F_OK) == 0 && now_us_() < end)\n        usleep(1000);\n    fprintf(stderr, "host-fault: EFS_FAULT_MKDIR', 'access(gate, F_OK) == 0)\n        usleep(1000);\n    fprintf(stderr, "host-fault: EFS_FAULT_MKDIR', 1), 'coded bound'),
-    'finisher not guarded': (SRC.replace('    if (__atomic_load_n(&d->h->running, __ATOMIC_ACQUIRE))\n        host_fin_add(d->h, &d->t', '    host_fin_add(d->h, &d->t', 1), 'guarded'),
+    'finisher not guarded': (SRC.replace('    if (host_accepting(d->h))\n        host_fin_add(d->h, &d->t', '    host_fin_add(d->h, &d->t', 1), 'guarded'),
+    'stop does not wait': (SRC.replace('    while (__atomic_load_n(&g_fault_defer_live, __ATOMIC_ACQUIRE))\n        usleep(1000);\n', '', 1), 'live holders'),
     'hook outside the fault guard': (SRC.replace('#if EFS_FAULTS\n/* K161 test hook (EFS_FAULTS builds only)', '#if 1\n/* K161 test hook (EFS_FAULTS builds only)', 1), 'outside an EFS_FAULTS'),
 }
 for why, (text, want) in mutants.items():

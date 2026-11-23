@@ -602,6 +602,10 @@ static inline int host_accepting(const struct efs_raft_host *h)
 {
     return __atomic_load_n(&h->running, __ATOMIC_ACQUIRE) && !__atomic_load_n(&h->stopping, __ATOMIC_ACQUIRE);
 }
+#if EFS_FAULTS
+/* K161 test hook: detached resolve-hold threads alive (host_fault_defer_run); server_raft_host_stop waits for zero before it frees anything */
+static int g_fault_defer_live;
+#endif
 /* W155: what one REPORT attempt did, for its receipt. proposed is set once
  * the attempt may have proposed anything (forwarded, or past the ReadIndex
  * and session admission); before that a failure published nothing. */
@@ -14317,6 +14321,11 @@ void server_raft_host_stop(void)
     if (!h)
         return;
     __atomic_store_n(&h->stopping, 1, __ATOMIC_RELEASE);
+#if EFS_FAULTS
+    /* a held MKDIR resolve (K161 hook) polls `stopping` and ends within a poll step; nothing it touches is freed before it is gone */
+    while (__atomic_load_n(&g_fault_defer_live, __ATOMIC_ACQUIRE))
+        usleep(1000);
+#endif
     host_fence_drain();
     __atomic_store_n(&h->query_running,0,__ATOMIC_RELEASE);
     if (h->query_started) pthread_join(h->query_tid,NULL);
@@ -19857,7 +19866,7 @@ static void host_txn_fault_barrier(struct efs_raft_host *h,
 #if EFS_FAULTS
 /* K161 test hook (EFS_FAULTS builds only): while EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE names an existing FIFO, a cross-group MKDIR
  * (server_raft_host_mkdir sets g_fault_mkdir_defer around its commit) returns OK once its DECIDE COMMIT is durable and does not
- * propose its RESOLVEs: a detached thread waits (at most 5 s, and not past the host stopping) for the FIFO to go away and then hands the transaction to the finisher,
+ * propose its RESOLVEs: a detached thread waits (at most 5 s; it ends as soon as the host stops and stop waits for it) for the FIFO to go away and then hands the transaction to the finisher,
  * which resolves it from the decision. Until the FIFO is released the new directory's row is a decided but unresolved intent, the state
  * every handler read of a just-made directory must see through (K161). Keep each hold under HOST_REC_AGE_NS, or recovery resolves it. */
 static __thread int g_fault_mkdir_defer;
@@ -19877,12 +19886,13 @@ static void *host_fault_defer_run(void *arg)
     uint64_t end = now_us_() + 5000000;
     /* sync: test-only fault or debug hook */
     fprintf(stderr, "host-fault: EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE held\n");
-    while (gate && __atomic_load_n(&d->h->running, __ATOMIC_ACQUIRE) && access(gate, F_OK) == 0 && now_us_() < end)
+    while (gate && host_accepting(d->h) && access(gate, F_OK) == 0 && now_us_() < end)
         usleep(1000);
     fprintf(stderr, "host-fault: EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE released\n");
-    if (__atomic_load_n(&d->h->running, __ATOMIC_ACQUIRE))
+    if (host_accepting(d->h))
         host_fin_add(d->h, &d->t, &d->parts, d->coord, 0);
     free(d);
+    __atomic_fetch_sub(&g_fault_defer_live, 1, __ATOMIC_RELEASE);
     return NULL;
 }
 
@@ -19896,7 +19906,9 @@ static int host_fault_resolve_defer(struct efs_raft_host *h, const struct efs_tx
     if (!g_fault_mkdir_defer || !gate || access(gate, F_OK) != 0 || !(d = calloc(1, sizeof(*d))))
         return 0;
     d->h = h; d->t = *t; d->parts = *parts; d->coord = coord;
+    __atomic_fetch_add(&g_fault_defer_live, 1, __ATOMIC_ACQUIRE);
     if (pthread_create(&th, NULL, host_fault_defer_run, d) != 0) {
+        __atomic_fetch_sub(&g_fault_defer_live, 1, __ATOMIC_RELEASE);
         free(d);
         return 0;
     }
@@ -22895,6 +22907,12 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
         if (rc == EFS_OK && nent > 0)
             rc = EFS_ERR_NOT_EMPTY;
     }
+#if EFS_FAULTS
+    /* K164 test hook: parks the handler right after its emptiness check (the window between that check and the witnesses it
+     * is validated against); a create applied while it is parked is what the rmdir must not commit over */
+    if (rc == EFS_OK)
+        host_fault_hold_file("EFS_FAULT_RMDIR_HOLD_EMPTY_FILE");
+#endif
     if (rc == EFS_OK) {
         held = efs_lease_any(h->kv, row.ino, row.generation);
         if (held < 0)

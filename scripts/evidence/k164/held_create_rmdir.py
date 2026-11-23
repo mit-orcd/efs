@@ -126,7 +126,7 @@ def main():
                 refused[r] = refused.get(r, 0) + 1
         out['captured_apply_refused_by_rc'] = refused  # -13 BUSY (an intent on a lane row) while the rmdir is prepared, -3 NOT_FOUND (the retired lane) after
         out['create_paths'] = sorted({l.split('path=')[1].split()[0] + ' lane_used=' + l.split('lane_used=')[1].split()[0] for l in logs().splitlines() if 'k164: create parent=' in l and 'path=' in l})
-        out['path_captured'] = any('path=captured' in l and 'lane_used=1' in l for l in trace)
+        out['path_captured'] = any('k164: create ' in l and ' name=again' in l and 'path=captured' in l and 'lane_used=1' in l for l in logs().splitlines())  # the raced names only (`again*`), every line of every member
         out['load'] = os.getloadavg()[0]
         defect = (out.get('create') == 'fd' and out.get('rmdir') == 0 and out.get('stat_parent') == 'ENOENT') or out['unreachable_child']
         print('K164H ' + json.dumps(out), flush=True)
