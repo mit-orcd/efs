@@ -1242,12 +1242,19 @@ struct efs_meta_pin_plan {
     uint32_t npins;
     struct efs_meta_mtime_image pins[EFS_META_LANES]; /* expected == value */
     struct efs_meta_pin_cmp cmp;
+    /* K165, the rename only: the victim's own-group lanes as unchanged-value images (heap, EFS_META_LANES
+     * long, filled when the capture is asked for them; unlink and truncate leave it NULL and 0). */
+    uint32_t nown;
+    struct efs_meta_mtime_image *own;
 };
 /* EFS_ERR_INVAL for a row that is not a regular file; BUSY when a row the
  * capture read is under another transaction's intent that moved meanwhile. */
 int efs_meta_capture_lane_pins(struct efs_kv *kv, efs_ino_t ino,
                                efs_txn_coord_fn coord, void *ctx,
                                struct efs_meta_pin_plan *out);
+int efs_meta_capture_lane_pins_own(struct efs_kv *kv, efs_ino_t ino,
+                                   efs_txn_coord_fn coord, void *ctx,
+                                   struct efs_meta_pin_plan *out, int want_own);
 /* The inode row the plan captured (so the entry is built from exactly what it will compare). */
 int efs_meta_pin_row(const struct efs_meta_pin_cmp *cmp, struct efs_meta_row *out);
 /* The decision entry's compare, on the inode group's own state: OK when the

@@ -17,6 +17,9 @@ SAME = len(sys.argv) > 1 and sys.argv[1] == 'same'
 TAGLEN = 4096
 # reader modes run as parallel threads on mount B: K131_MODES=rdonly,wronly,trunc,creat (default rdonly)
 MODES = os.environ.get('K131_MODES', 'rdonly').split(',')
+# K131_READERS=n runs n threads per mode; K131_WRITE=1 writes one tag after each writable open (counts write errors)
+READERS = int(os.environ.get('K131_READERS', '1'))
+WRITE = os.environ.get('K131_WRITE') == '1'
 
 
 def body(i):
@@ -50,7 +53,7 @@ def main():
         lock = threading.Lock()
         flags = dict(rdonly=os.O_RDONLY, wronly=os.O_WRONLY, trunc=os.O_WRONLY | os.O_TRUNC,
                      creat=os.O_WRONLY | os.O_CREAT)
-        cnts = {m: dict(opens=0, enoent=0, other_open={}, read_errors={}, bad_content=0) for m in MODES}
+        cnts = {m: dict(opens=0, enoent=0, other_open={}, read_errors={}, write_errors={}, bad_content=0) for m in MODES}
 
         def reader(mode):
             cnt = cnts[mode]
@@ -68,6 +71,12 @@ def main():
                     continue
                 try:
                     data = os.read(fd, TAGLEN + 16) if mode == 'rdonly' else None
+                    if WRITE and mode != 'rdonly':
+                        try:
+                            os.write(fd, b'w' * 16)
+                        except OSError as e:
+                            with lock:
+                                cnt['write_errors'][e.errno] = cnt['write_errors'].get(e.errno, 0) + 1
                     with lock:
                         cnt['opens'] += 1
                         if data is not None and data not in valid:
@@ -76,8 +85,12 @@ def main():
                     with lock:
                         cnt['read_errors'][e.errno] = cnt['read_errors'].get(e.errno, 0) + 1
                 finally:
-                    os.close(fd)
-        ths = [threading.Thread(target=reader, args=(m,)) for m in MODES]
+                    try:  # buffered writes are flushed at close: count that error too
+                        os.close(fd)
+                    except OSError as e:
+                        with lock:
+                            cnt['write_errors'][e.errno] = cnt['write_errors'].get(e.errno, 0) + 1
+        ths = [threading.Thread(target=reader, args=(m,)) for m in MODES for _ in range(READERS)]
         for th in ths:
             th.start()
         t0 = time.monotonic()
@@ -96,14 +109,14 @@ def main():
         for th in ths:
             th.join()
         cnt = dict(opens=sum(m['opens'] for m in cnts.values()), enoent=sum(m['enoent'] for m in cnts.values()),
-                   other_open={}, read_errors={}, bad_content=sum(m['bad_content'] for m in cnts.values()))
+                   other_open={}, read_errors={}, write_errors={}, bad_content=sum(m['bad_content'] for m in cnts.values()))
         for m in cnts.values():
-            for key in ('other_open', 'read_errors'):
+            for key in ('other_open', 'read_errors', 'write_errors'):
                 for e, n in m[key].items():
                     cnt[key][e] = cnt[key].get(e, 0) + n
         r = dict(tree=Path(__file__).resolve().parents[3].name, same_mount=SAME, rounds=ROUNDS, seconds=round(dt, 1),
                  reads_ok=cnt['opens'], enoent=cnt['enoent'], other_open_errors=cnt['other_open'],
-                 read_errors=cnt['read_errors'], modes=cnts, bad_content=cnt['bad_content'], first_enoent_utc=[time.strftime('%H:%M:%S', time.gmtime(x)) + '.%03d' % int((x % 1) * 1000) for x in first_enoent],
+                 read_errors=cnt['read_errors'], write_errors=cnt['write_errors'], readers=READERS, modes=cnts, bad_content=cnt['bad_content'], first_enoent_utc=[time.strftime('%H:%M:%S', time.gmtime(x)) + '.%03d' % int((x % 1) * 1000) for x in first_enoent],
                  enoent_per_100_renames=round(100.0 * cnt['enoent'] / ROUNDS, 2))
         print('RENAME-OPEN ' + json.dumps(r), flush=True)
         if os.environ.get('K126_KEEP'):

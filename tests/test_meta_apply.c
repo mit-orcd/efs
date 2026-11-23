@@ -2291,6 +2291,74 @@ static void test_k161_parent_row_intent(void)
     efs_kv_mem_free(kv);
 }
 
+/* K165: the rename's pin of a leased victim is an exclusive PUT of the row folded by efs_txn_ino_fold; after the
+ * resolve the row and its version sidecar must equal the ones a REDUCE_INO of the same delta leaves, byte for byte
+ * (nlink 1 and the clamp at 0, ctime lower, equal and higher than the row's). */
+static void test_k165_ino_fold_exact(void)
+{
+    static const uint64_t dctime[3] = {1, 0, ~0ull}; /* 0: the row's own ctime; ~0: replaced by row ctime + 1000 */
+    for (int nl = 0; nl < 2; nl++) {
+        for (int ci = 0; ci < 3; ci++) {
+            uint8_t rows[2][EFS_META_INO_BYTES], key[EFS_KV_KEY_MAX], packed[EFS_META_INO_BYTES];
+            uint64_t vers[2] = {0, 0};
+            struct efs_txn_ino_delta delta;
+            struct efs_meta_row row;
+            efs_ino_t ino = 0;
+            uint32_t klen = 0, sh, n;
+
+            for (int mode = 0; mode < 2; mode++) {
+                struct efs_kv *kv = efs_kv_mem_create();
+                struct efs_txid t;
+                struct efs_txn_parts p;
+                efs_ino_t made = 0;
+
+                CHECK(kv && efs_meta_apply_init(kv, T0) == EFS_OK, "k165 init");
+                CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "f", &made) == EFS_OK && made,
+                      "k165 create");
+                ino = made;
+                CHECK(efs_meta_apply_get_inode(kv, ino, &row) == EFS_OK, "k165 row");
+                if (nl) {
+                    row.nlink = 0; /* the clamp: nlink stays 0 */
+                    CHECK(efs_meta_pack_inode(&row, packed, sizeof(packed)) == EFS_OK, "k165 pack");
+                    sh = efs_kv_inode_shard(ino);
+                    CHECK(efs_kv_key_inode(sh, ino, key, &klen) == EFS_OK, "k165 key0");
+                    CHECK(efs_kv_put(kv, key, klen, packed, sizeof(packed)) == EFS_OK, "k165 put0");
+                }
+                sh = efs_kv_inode_shard(ino);
+                CHECK(efs_kv_key_inode(sh, ino, key, &klen) == EFS_OK, "k165 key");
+                CHECK(efs_meta_apply_get_inode(kv, ino, &row) == EFS_OK, "k165 row2");
+                memset(&delta, 0, sizeof(delta));
+                delta.d_nlink = -1;
+                delta.max_ctime = dctime[ci] == ~0ull ? row.base_ctime + 1000 : dctime[ci] ? dctime[ci] : row.base_ctime;
+                CHECK(efs_meta_pack_inode(&row, packed, sizeof(packed)) == EFS_OK, "k165 pack2");
+                memset(&t, 0, sizeof(t));
+                t.bytes[0] = (uint8_t)(0x65 + mode);
+                p = one_part(sh);
+                if (mode == 0) {
+                    CHECK(efs_txn_prepare_ino_delta(kv, &t, &p, key, klen, &delta) == EFS_OK, "k165 reduce");
+                } else {
+                    struct efs_meta_row f = row;
+                    uint8_t img[EFS_META_INO_BYTES];
+
+                    efs_txn_ino_fold(&f, &delta);
+                    CHECK(efs_meta_pack_inode(&f, img, sizeof(img)) == EFS_OK, "k165 pack fold");
+                    CHECK(efs_txn_prepare_excl_value(kv, &t, &p, key, klen, packed, sizeof(packed), EFS_TXN_PUT,
+                                                     img, sizeof(img)) == EFS_OK, "k165 excl value");
+                }
+                CHECK(efs_txn_decide(kv, efs_txn_coordinator(&t, &p), &t, EFS_TXN_COMMIT) == EFS_OK, "k165 decide");
+                CHECK(efs_txn_resolve(kv, &t, sh, EFS_TXN_COMMIT) == EFS_OK, "k165 resolve");
+                n = sizeof(rows[mode]);
+                CHECK(efs_kv_get(kv, key, klen, rows[mode], &n) == EFS_OK && n == EFS_META_INO_BYTES, "k165 read");
+                CHECK(efs_txn_ver_get(kv, key, klen, &vers[mode]) == EFS_OK, "k165 ver");
+                efs_kv_mem_free(kv);
+            }
+            CHECK(!memcmp(rows[0], rows[1], EFS_META_INO_BYTES),
+                  "K165 the exclusive PUT of the folded row equals the REDUCE_INO result byte for byte");
+            CHECK(vers[0] == vers[1], "K165 the PUT resolve bumps the version sidecar as the reduce does");
+        }
+    }
+}
+
 /* Same window, on the dentry. rmdir lookup of a name whose creating txn
  * is COMMITted but not yet RESOLVEd must see the dentry; a plain lookup
  * must not. Sep 23 freeze: d-fcstor011-1-22 existed, rmdir returned
@@ -9198,6 +9266,7 @@ static void test_k136_create_captured_parent(void)
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
+    RUN(test_k165_ino_fold_exact);
     RUN(test_trunc_sweep);
     RUN(test_truncate_lazy);
     RUN(test_k114_truncate_identity);

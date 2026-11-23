@@ -16,9 +16,9 @@ static void pin_digest(const uint8_t row[INO_VAL], uint8_t out[EFS_META_PIN_DIGE
     memcpy(out, h, EFS_META_PIN_DIGEST);
 }
 
-int efs_meta_capture_lane_pins(struct efs_kv *kv, efs_ino_t ino,
-                               efs_txn_coord_fn coord, void *ctx,
-                               struct efs_meta_pin_plan *out)
+int efs_meta_capture_lane_pins_own(struct efs_kv *kv, efs_ino_t ino,
+                                   efs_txn_coord_fn coord, void *ctx,
+                                   struct efs_meta_pin_plan *out, int want_own)
 {
     struct efs_meta_row row;
     struct efs_txn_pending pending = {0};
@@ -28,6 +28,11 @@ int efs_meta_capture_lane_pins(struct efs_kv *kv, efs_ino_t ino,
     if (!kv || !ino || !coord || !out)
         return EFS_ERR_INVAL;
     memset(out, 0, sizeof(*out));
+    if (want_own) {
+        out->own = calloc(EFS_META_LANES, sizeof(*out->own));
+        if (!out->own)
+            return EFS_ERR_NOMEM;
+    }
     rc = inode_read_tx(kv, ino, coord, ctx, &pending, &row);
     if (rc != EFS_OK)
         return rc;
@@ -51,6 +56,21 @@ int efs_meta_capture_lane_pins(struct efs_kv *kv, efs_ino_t ino,
         if (efs_raft_shard_group(shard) == ig) {
             out->cmp.own_mask |= 1ull << lane;
             out->cmp.own_seq[lane] = len ? stamp.seq : UINT64_MAX;
+            if (want_own) {
+                /* K165: the rename also pins its victim's own-group lanes, value unchanged. */
+                struct efs_meta_mtime_image *oi = &out->own[out->nown];
+
+                rc = efs_kv_key_lane(shard, ino, row.generation, lane, oi->key, &oi->klen);
+                if (rc != EFS_OK)
+                    return rc;
+                oi->expected_len = oi->new_len = len ? len : EFS_TXN_ABSENT;
+                if (len) {
+                    memcpy(oi->expected, im->expected, len);
+                    memcpy(oi->value, im->expected, len);
+                }
+                rc = resize_parts_add(&out->parts, shard);
+                out->nown++;
+            }
             continue;
         }
         /* A lane of the other group: pinned, value unchanged (an absent row stays absent). */
@@ -67,6 +87,13 @@ int efs_meta_capture_lane_pins(struct efs_kv *kv, efs_ino_t ino,
     if (rc == EFS_OK)
         rc = efs_txn_pending_recheck(&pending, coord, ctx, &moved);
     return rc != EFS_OK ? rc : moved ? EFS_ERR_BUSY : EFS_OK;
+}
+
+int efs_meta_capture_lane_pins(struct efs_kv *kv, efs_ino_t ino,
+                               efs_txn_coord_fn coord, void *ctx,
+                               struct efs_meta_pin_plan *out)
+{
+    return efs_meta_capture_lane_pins_own(kv, ino, coord, ctx, out, 0);
 }
 
 int efs_meta_pin_row(const struct efs_meta_pin_cmp *cmp, struct efs_meta_row *out)

@@ -20600,15 +20600,27 @@ static int host_drop_parts(struct efs_raft_host *h, const struct efs_txid *t,
                            const struct efs_txn_parts *p, int *hint)
 {
     uint8_t cmd[21];
-    int rc = EFS_OK, i, one;
+    struct host_idx_ref refs[EFS_TXN_MAX_PART];
+    int rc = EFS_OK, i, n = 0, one;
 
+    /* K165: every shard's DROP is proposed before any is waited for (a many-lane victim's pins would
+     * otherwise stand for one round per part); DROP is by txid and idempotent. A part whose proposal
+     * failed is the error; the others are still waited for. */
+    if (p->n > EFS_TXN_MAX_PART)
+        return EFS_ERR_INVAL;
     for (i = 0; i < p->n; i++) {
         pack_drop(cmd, t, p->shard[i]);
-        one = host_propose_wait(h, efs_raft_shard_group(p->shard[i]), cmd, 21,
-                                hint);
-        if (one != EFS_OK && rc == EFS_OK)
+        memset(&refs[n], 0, sizeof(refs[n]));
+        refs[n].group = efs_raft_shard_group(p->shard[i]);
+        one = host_propose(h, refs[n].group, cmd, 21, &refs[n].idx, &refs[n].term, hint);
+        if (one == EFS_OK)
+            n++;
+        else if (rc == EFS_OK)
             rc = one;
     }
+    one = host_wait_refs(h, refs, n, hint);
+    if (rc == EFS_OK)
+        rc = one;
     /* A DROP lost to a leader change leaves that shard's PREPAREs for the
      * recovery scan; nothing is decided, so ABORT (what recovery decides)
      * at the new leaders now. */
@@ -22644,26 +22656,28 @@ struct host_ug {
 
 static void host_ug_free(struct host_ug *u)
 {
+    if (u->plan)
+        free(u->plan->own);
     free(u->plan);
     memset(u, 0, sizeof(*u));
 }
 
 /* `row` is only read: efs_meta_pin_row copies its identity and link count into the plan's compare;
  * the lane images are captured here. A rename passes nrow, so it relies on nrow.generation. */
-static int host_ug_capture(struct efs_raft_host *h, struct host_ug *u,
-                           struct efs_meta_row *row, int *hint, uint8_t covered)
+static int host_ug_capture_own(struct efs_raft_host *h, struct host_ug *u,
+                               struct efs_meta_row *row, int *hint, uint8_t covered, int own)
 {
     int rc;
 
     memset(u, 0, sizeof(*u));
     if (!S_ISREG(row->mode) || row->nlink != 1)
         return EFS_OK;
-    u->plan = malloc(sizeof(*u->plan));
+    u->plan = calloc(1, sizeof(*u->plan));
     if (!u->plan)
         return EFS_ERR_NOMEM;
     rc = host_read_inode_lanes_reuse(h, row->ino, hint, &covered);
     if (rc == EFS_OK)
-        rc = efs_meta_capture_lane_pins(h->kv, row->ino, host_txn_coord, h, u->plan);
+        rc = efs_meta_capture_lane_pins_own(h->kv, row->ino, host_txn_coord, h, u->plan, own);
     if (rc == EFS_OK)
         rc = efs_meta_pin_row(&u->plan->cmp, row);
     if (rc != EFS_OK) {
@@ -22677,6 +22691,12 @@ static int host_ug_capture(struct efs_raft_host *h, struct host_ug *u,
     u->guard.has_txn = u->plan->npins > 0;
     u->on = 1;
     return EFS_OK;
+}
+
+static int host_ug_capture(struct efs_raft_host *h, struct host_ug *u,
+                           struct efs_meta_row *row, int *hint, uint8_t covered)
+{
+    return host_ug_capture_own(h, u, row, hint, covered, 0);
 }
 
 /* The pins' shards join the participants; the txid is searched until its coordinator is the
@@ -22720,6 +22740,52 @@ static int host_ug_pin(struct efs_raft_host *h, struct host_ug *u, int *hint)
         rc = host_txn_batch_flush(h, &pctx.batch, hint);
     host_txn_batch_drop(&pctx.batch);
     w = host_wait_refs(h, pctx.refs, pctx.nrefs, hint);
+    return rc == EFS_OK ? w : rc;
+}
+
+/* K165 step A, the inode's group, one batch, one wait: the victim's inode row and its own-group lanes become exact-value
+ * EXCL intents of this transaction, so a truncate or write that arrives later is refused (BUSY) at its apply instead of
+ * moving the row under the rename's ten PREPARE rounds. The row is added first: it is in the entry's first
+ * command, and the log order decides which transaction wins it. DEL when the row dies with the rename; with a lease
+ * holder (nd) the PUT of the row folded by the same function as the resolve's REDUCE_INO. The batch is not atomic: a
+ * refused member leaves the others standing, the caller drops every part. */
+static int host_ug_pin_victim(struct efs_raft_host *h, struct host_ug *u, const struct efs_txid *t,
+                              const struct efs_txn_parts *parts, const uint8_t *key, uint32_t klen,
+                              const struct efs_txn_ino_delta *nd, int *hint)
+{
+    struct host_mtime_ctx pctx;
+    struct efs_meta_mtime_image *im = calloc(1, sizeof(*im));
+    int rc = EFS_OK, w;
+
+    if (!im)
+        return EFS_ERR_NOMEM;
+    memset(&pctx, 0, sizeof(pctx));
+    pctx.base.host = h;
+    pctx.base.hint = hint;
+    memcpy(im->key, key, klen);
+    im->klen = klen;
+    memcpy(im->expected, u->plan->cmp.row, EFS_META_INO_BYTES);
+    im->expected_len = EFS_META_INO_BYTES;
+    if (nd) {
+        struct efs_meta_row r;
+
+        rc = efs_meta_pin_row(&u->plan->cmp, &r);
+        if (rc == EFS_OK) {
+            efs_txn_ino_fold(&r, nd);
+            rc = efs_meta_pack_inode(&r, im->value, EFS_META_INO_BYTES);
+        }
+        im->new_len = EFS_META_INO_BYTES;
+    } else
+        im->new_len = EFS_TXN_ABSENT;
+    if (rc == EFS_OK)
+        rc = host_mtime_prepare(&pctx, t, parts, im);
+    for (uint32_t i = 0; i < u->plan->nown && rc == EFS_OK; i++)
+        rc = host_mtime_prepare(&pctx, t, parts, &u->plan->own[i]);
+    if (rc == EFS_OK)
+        rc = host_txn_batch_flush(h, &pctx.batch, hint);
+    host_txn_batch_drop(&pctx.batch);
+    w = host_wait_refs(h, pctx.refs, pctx.nrefs, hint);
+    free(im);
     return rc == EFS_OK ? w : rc;
 }
 
@@ -25234,8 +25300,8 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
      * Only a last-link regular victim is destructive; other destination
      * kinds retain their namespace/version guards. */
     if (rc == EFS_OK && xist)
-        rc = host_ug_capture(h, &ug, &nrow, &hint,
-                             rcov);
+        rc = host_ug_capture_own(h, &ug, &nrow, &hint,
+                                 rcov, 1);
     /* K126: what the caller observed at the destination name (nothing, a
      * file, or a directory) must still be there. */
     if (rc == EFS_OK)
@@ -25530,6 +25596,21 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             fill_txid(h, &t);
         if (rc != EFS_OK)
             goto rename_done; /* no PREPARE or valid txid yet */
+        if (ug.on) {
+            /* K165: pin the victim before any other PREPARE (step A, then the other group's lanes, step B). */
+            rc = host_ug_pin_victim(h, &ug, &t, &parts, k_nino, kn, xput ? &nd : NULL, &hint);
+            if (rc == EFS_OK && ug.plan->npins)
+                rc = host_ug_pin(h, &ug, &hint);
+            if (rc != EFS_OK) {
+                (void)host_drop_parts(h, &t, &parts, &hint);
+                goto rename_done;
+            }
+        }
+#if EFS_FAULTS
+        /* K165 test hook: the victim is pinned and nothing else is prepared yet. */
+        if (ug.on)
+            host_fault_hold_file("EFS_FAULT_RENAME_HOLD_PINNED_FILE");
+#endif
         for (i = 0; i < parts.n && rc == EFS_OK; i++) {
             uint32_t sh = parts.shard[i];
             if(rc==EFS_OK && expiry_anchor && sh==ish)
@@ -25594,7 +25675,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                     rc = host_prep(h, ish, EFS_TXN_EXCL, &t, &parts, k_pver,
                                    kpv, ever, EFS_TXN_PUT, v_pver, 8, &hint);
             }
-            if (rc == EFS_OK && xist && sh == nsh) {
+            if (rc == EFS_OK && xist && sh == nsh && !ug.on) {
                 if (xput)
                     rc = host_prep_ino_delta(h, nsh, &t, &parts, k_nino, kn,
                                              &nd, NULL, &hint);
@@ -25628,8 +25709,11 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             rc = host_prep(h, xdseq[i].shard, EFS_TXN_GUARD, &t, &parts,
                            xdseq[i].key, xdseq[i].klen, xdseq[i].ver, 0, NULL, 0,
                            &hint);
-        if (rc == EFS_OK && ug.on && ug.plan->npins)
-            rc = host_ug_pin(h, &ug, &hint);
+#if EFS_FAULTS
+        /* K165 test hook: every PREPARE of the rename stands, the decision is not proposed. */
+        if (rc == EFS_OK)
+            host_fault_hold_file("EFS_FAULT_RENAME_HOLD_PREPARED_FILE");
+#endif
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
