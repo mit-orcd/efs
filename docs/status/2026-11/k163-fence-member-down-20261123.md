@@ -1,10 +1,10 @@
 # K163: session fence after a member is killed, stale leader hint (W8, Nov 23 2026)
 
 Verdict: FIX, with a residual. Cause traced by reading, reproduced live and with a deterministic stub; fixed in
-`sess_rpc` (`src/mgmt/efs_mgmt.c`) and in the retry of the plain fence steps (`src/common/session_revoke.c`).
-Live, one fence per kill, no retry wrapper, on devel `72c7fcea2` (wave 117): 4 of 36 complete; on the head
-(`bf13ea323`, devel merged): 26 of 36. The other 10 are not stale-hint failures: 9 in cleanup and 1 BEGIN answered BUSY, see Residual.
-The K163 row is the coordinator's.
+`sess_rpc` (`src/mgmt/efs_mgmt.c`), in the retry of the plain fence steps and in the reporting of the cleanup budget
+(`src/common/session_revoke.c`, `include/efs/session_revoke.h`). Live, one fence per kill, no retry wrapper, node9900,
+36 rounds per tree: devel `72c7fcea2` 3 complete; head 31 complete. The other 5 are BEGIN answered BUSY (see Residual);
+no failure is a stale-hint or cleanup failure any more. The K163 row is the coordinator's.
 
 ## Cause
 
@@ -71,28 +71,44 @@ each on plain `sess_rpc`; BEGIN BUSY retried. Not covered by the stub: ACK (need
 SIGKILL the leader of group 0 or 2, run `raft-session fence` once through a survivor, no retry wrapper. Six copies in
 parallel, six rounds each (36 per tree), node9900, trees from `git archive`, built there. Load average at batch
 start 9.4 (devel) and 9.0 (head), other sessions' work on the host; each batch adds six clusters. Raw logs:
-`~/efs-artifacts/w8-k163-20261123/` (`lf5-dev4-*.log`, `lf5-fix4-*.log`, `lf4-1.log`; every file is in the
+`~/efs-artifacts/w8-k163-20261123/` (`r5-*.log`, `trace*.log` for the debug build; every file is in the
 `SHA256SUMS` there, which hashes to `02fcea45c714d216...`). Earlier batches (36 rounds each, load 0.6: devel
 `c60946b3f` 3 of 36, first head 23 of 36; first fix version 10 of 24) agree and are superseded.
 
-| Tree | Rounds | fence rc=0 | begin rc=-1 (IO) | begin rc=-13 | participant-floor rc=-1 | cleanup |
+| Tree | Rounds | fence rc=0 | begin IO (-1) | begin BUSY (-13) | participant-floor IO | cleanup |
 |---|---|---|---|---|---|---|
-| devel `72c7fcea2` | 36 | 4 | 24 | 0 | 4 | 4 (rc=-1) |
-| head `bf13ea323` | 36 | 26 | 0 | 1 | 0 | 9 (rc=-13) |
+| devel `72c7fcea2`, load 3.2 at start | 36 | 3 | 18 | 2 | 9 | 4 (IO) |
+| head (this page's commit), load 2.5 at start | 36 | 31 | 0 | 5 | 0 | 0 |
+
+Six copies in parallel add six clusters each; the load shown is the host's before the batch. Logs `r5-*.log`. The
+earlier head (before the next-member rotation) completed 26 of 36 with 9 cleanup failures, all victim member 2.
 
 ## Residual
 
-- **BEGIN answered BUSY** (1 of 36 on the head): the reply is BUSY at once (0.4 s), right after the
-  previous round restarted the killed member; BEGIN is not retried on BUSY by design. Not analysed further.
-- **Cleanup, 9 of 36 on the head (9 of 9 with victim member 2), 20 s, rc=-13 `uncertified-busy`.** What the code does:
-  `efs_session_cleanup_bounded` retries NOT_PRIMARY every 50 ms for its 20 s budget (`EFS_SESSION_CLEANUP_BUDGET_MS`)
-  and, when the budget ends with no other result, returns its initial value EFS_ERR_BUSY. So these runs got
-  NOT_PRIMARY (hint naming the killed member 2) for the whole 20 s. After the failure the survivors lead both
-  groups (`lf4-1.log`: groups 0 and 2 led by member 3), so the election finished, but not within 20 s for the
-  groups cleanup used; which group and why was not traced. Did my change cause it? It did not create the
-  unavailability: on devel the same state ended at once as rc=-1 (IO, 4 of the 8 rounds that reached cleanup);
-  the head waits the 20 s and reports BUSY. The head reaches cleanup in 35 of 36 rounds, devel in 8 of 36, so
-  the counts are not comparable as rates. The budget is unchanged.
+- **BEGIN answered BUSY**, 5 of 36 on the head (2 of 36 on devel), 0.4 to 0.9 s after the kill, victims 2 and 3. BEGIN is not
+  retried on BUSY by design: a BUSY of BEGIN is not a no-op certificate. Cause not traced: the candidates are the read-authority
+  expiry mapped to BUSY while the new leader is not yet readable (`host_submit_read`, `raft_host.c`) and a session still FENCING.
+  Left open; it is not a stale hint.
+
+### Cleanup after killing member 2 (traced, fixed)
+
+Not an election. A debug build (scratch copy, one `TRACE` line per `sess_rpc` attempt and reply) of the same live
+loop showed, for every failing round (victim member 2, in group 0 and in group 2 alike): the `EFS_MD_REQ_SESSION_APPEND_NEXT`
+(`c1=38`) requests of the cleanup go to the seed (member 1), which answers NOT_PRIMARY with hint 1 (member 2) every
+50 ms for the whole 20 s budget. The leaders of groups 0 and 2 were settled within 1 s (polled every second:
+`{0: 1, 2: 3}`). The hint is not a leader: `host_pick_peer` (`src/server/raft_host.c`) answers a member that does not
+host both groups of a dual-group step with the lowest member that does (`rid` order, `skip=-1`), up or down. With four
+members that is member 2, so as long as member 2 is down the seed names it. The old and the first-round code could not leave
+that: the dead hint ended the call (IO), then NOT_PRIMARY at the caller, and the caller restarted at the seed for 20 s;
+the budget ended on NOT_PRIMARY and `efs_session_cleanup_bounded` reported its initial BUSY, printed
+`uncertified-busy` (a reason that names a BUSY certificate that never existed).
+
+Fix (same rule, no new pause or attempt): `sess_rpc` takes the next member of LIST_NODES in list order, skipping the seed
+and the member just left, once per attempt of its existing eight, instead of ending the call; a member that serves
+or hints a live leader proceeds as before. With no other listed member the call still ends NOT_PRIMARY at once (the
+unit stub). `efs_session_cleanup_bounded` returns NOT_PRIMARY when its budget ends on it, and
+`efs_session_cleanup_reason` names it `no-member-admitted` (status 7, not 3). The server hint is the cause; fixing it
+(skip members that are down) belongs to `raft_host.c`, outside this task's scope: **follow-up for the coordinator**.
 
 ## Host checks
 
@@ -111,6 +127,18 @@ Before the merge, `make test` on the earlier head showed that three tests slice 
 by their text (`test_storage_fence_retry.py`, `test_session_finish_retry.py`, `test_session_fence_finish.py`,
 `test_mgmt_session_routing.py` needed no change after the `efs_connect_declared` rework; `test_declaration_gate_handler.py`
 forbids a second `efs_connect_tcp` in efs-mgmt); they were updated and now pass.
+
+## Time without progress
+
+`efs_client_session_end` reports progress only per finished fence or cleanup item. BEGIN, the two GETs, the storage-fence and the bitmap reads
+now wait for a leader up to 15 s each, so a revoke can be silent for as long as an election lasts. With today's election times
+(observed: a stale hint cleared in 0.7 s; 12 of 12 leaders settled within 1 s) that is far below the stop tooling's 30 s
+no-progress window; only an election longer than 30 s, or a lost quorum, reaches it, and then the first call that runs out its 15 s
+ends the revoke with NOT_PRIMARY (status 7, "no member admitted the request"), so the silence is at most 15 s plus the
+calls before it. I did not read the stop tooling's own window logic.
+
+A hinted member that refuses the protocol declaration (version) is now treated as a member to skip: the call goes to the next
+member and, with none left, ends NOT_PRIMARY; the fence prints "members were down, or refused the protocol declaration".
 
 ## Not verified
 

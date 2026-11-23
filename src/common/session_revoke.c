@@ -109,7 +109,7 @@ int efs_session_cleanup_bounded(const struct efs_session_rpc *rpc,
                         EFS_SESSION_CLEANUP_BUDGET_MS;
     if (saved && saved < deadline) deadline = saved;
     efs_net_set_deadline_ms(deadline);
-    int result = EFS_ERR_BUSY;
+    int result = EFS_ERR_BUSY, refused = 0;
     for (unsigned batch = 0; batch < 4096; batch++) {
         if (efs_net_remaining_ms(0x7fffffff) <= 0) break;
         memset(reply,0,sizeof(*reply));
@@ -127,6 +127,7 @@ int efs_session_cleanup_bounded(const struct efs_session_rpc *rpc,
         if (rc == EFS_ERR_NOT_PRIMARY ||
             (rc == EFS_ERR_BUSY && efs_session_cleanup_retry_ok(reply, appends))) {
             last_wait=rc==EFS_ERR_BUSY ? reply->salt : 0;
+            refused=rc==EFS_ERR_NOT_PRIMARY;
             usleep(50000);
             continue;
         }
@@ -137,9 +138,14 @@ int efs_session_cleanup_bounded(const struct efs_session_rpc *rpc,
             break;
         }
         last_wait=0; /* progress supersedes an earlier blocking observation */
+        refused=0;
         if (reply->salt == 1) { result = EFS_OK; break; }
         if (reply->salt != 0) { result = EFS_ERR_PROTO; break; }
     }
+    /* The budget ended on NOT_PRIMARY (no member admitted the step): say so,
+     * not an uncertified BUSY. */
+    if (result==EFS_ERR_BUSY && refused && efs_net_remaining_ms(0x7fffffff)<=0)
+        result=EFS_ERR_NOT_PRIMARY;
     if (last_wait_reason && result==EFS_ERR_BUSY &&
         efs_net_remaining_ms(0x7fffffff)<=0) *last_wait_reason=last_wait;
     efs_net_set_deadline_ms(saved);

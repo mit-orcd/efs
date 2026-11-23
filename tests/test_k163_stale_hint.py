@@ -10,7 +10,7 @@ connections (the SIGKILLed leader before an election).
      ONE request (devel: rc=-1 EFS_ERR_IO), no loop and no pause added; a second call is admitted;
   2. a seed that is itself closed stays rc=-1;
   3. `efs-mgmt raft-session fence`: the first request of each kind (BEGIN, the ssh GET, STORAGE_FENCE,
-     the bitmap reads, FINISH, the final GET) is answered with the stale hint; the fence completes rc=0
+     the bitmap read, FENCE_LOC, ACK, FINISH, the final GET) is answered with the stale hint; the fence completes rc=0
      (devel: fails at BEGIN, status 3);
   4. BEGIN answered BUSY once is NOT retried (BUSY of BEGIN is not a no-op certificate): the fence ends rc=-13.
 
@@ -60,16 +60,18 @@ HELD = []
 
 BUSY = -13
 CMD_SESSION, SESS_BEGIN, SESS_FINISH, SESS_STORAGE_FENCE = 9, 3, 6, 18
+SESS_FENCE_LOC, SESS_ACK = 4, 5
 SESSION_BITS = 4096
 
 
 class Seed:
     """Stub seed. `stale` MKFS requests answer NOT_PRIMARY hint=2 (commands-policy mode); with
     `fence` set it plays the session fence: the first request of each kind is stale, BEGIN is
-    BUSY once when `busy_begin`, no shard is touched."""
+    BUSY once when `busy_begin`; shard 1 is touched so FENCE_LOC and ACK run."""
 
-    def __init__(self, dead_port, stale=0, fence=False, busy_begin=False):
+    def __init__(self, dead_port, stale=0, fence=False, busy_begin=False, peers=None, always_np=None):
         self.dead_port, self.stale, self.fence, self.busy_begin = dead_port, stale, fence, busy_begin
+        self.peers, self.always_np = peers, always_np  # peers: [(id, port)] LIST_NODES; always_np: hint of every answer
         self.mkfs, self.seen, self.finished = 0, set(), False
         self.srv = socket.socket()
         self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -90,12 +92,17 @@ class Seed:
     def answer(self, req):
         """(rc, hint, salt) for one RAFT_MKFS request."""
         self.mkfs += 1
+        if self.always_np is not None:
+            return NOT_PRIMARY, self.always_np, 0
         if not self.fence:
             stale = self.mkfs <= self.stale
             return (NOT_PRIMARY, 2, 0) if stale else (0, -1, 0)
+        if req[1] != CMD_SESSION:  # cleanup probe: nothing left to clean
+            return 0, -1, 0
         sub = req[2]
         shard = struct.unpack('>I', req[19:23])[0] if sub == 0 else 0
-        kind = (sub, shard >= SESSION_BITS)
+        # the final GET (after FINISH) is its own kind: it is answered stale once too
+        kind = (sub, shard >= SESSION_BITS, sub == 0 and self.finished)
         first = kind not in self.seen
         self.seen.add(kind)
         if self.busy_begin and sub == SESS_BEGIN and first:
@@ -106,6 +113,8 @@ class Seed:
             self.finished = True
         if sub == 0 and shard < SESSION_BITS:
             return 0, -1, 1 | ((1 if self.finished else 2) << 32)
+        if sub == 0 and shard == SESSION_BITS:
+            return 0, -1, 0x2  # one touched shard: FENCE_LOC and ACK run
         return 0, -1, 0
 
     def serve(self, conn):
@@ -120,8 +129,10 @@ class Seed:
                     body, rt = struct.pack('=iI', 0, VERSION), CLIENT_HELLO_REPLY
                 elif typ == LIST_NODES:
                     nl = NodeList()
-                    nl.node_count = 1
-                    nl.nodes[0].id, nl.nodes[0].addr, nl.nodes[0].port = 3, b'127.0.0.1', self.dead_port
+                    peers = self.peers or [(3, self.dead_port)]
+                    nl.node_count = len(peers)
+                    for k, (nid, nport) in enumerate(peers):
+                        nl.nodes[k].id, nl.nodes[k].addr, nl.nodes[k].port = nid, b'127.0.0.1', nport
                     body, rt = bytes(nl), LIST_NODES_REPLY
                 elif typ == MKFS:
                     rc, hint, salt = self.answer(req)
@@ -161,6 +172,19 @@ def main():
 
     assert policy(closed_port()) == (1, -1), 'a closed seed stays EFS_ERR_IO'
     print('K163 (2): the seed itself unreachable: rc=-1, fail closed PASS', flush=True)
+
+    # placement, not an election: a seed that is not a dual host names the lowest dual host (member 2,
+    # down) for ever; the call tries the next member in list order and a live one serves it
+    alt = Seed(dead)
+    seed = Seed(dead, always_np=1)
+    seed.peers = [(1, seed.port), (2, dead), (3, alt.port)]
+    assert policy(seed.port) == (0, 0) and seed.mkfs == 1 and alt.mkfs == 1, 'a hint naming a down member moves on to the next member'
+    seed.close(); alt.close()
+    print('K163 (3a): hint names a down member for good: the next member serves PASS', flush=True)
+    seed = Seed(dead, always_np=1)  # no other member listed: ends NOT_PRIMARY at once, no loop
+    seed.peers = [(1, seed.port), (2, dead)]
+    assert policy(seed.port) == (1, NOT_PRIMARY) and seed.mkfs == 1
+    seed.close()
 
     seed = Seed(dead, fence=True)
     code, fail, out = fence(seed.port)
