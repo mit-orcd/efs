@@ -307,6 +307,7 @@
     "scripts/evidence/k149/rename_latency.py": 4,
     "scripts/evidence/k151/analyse.py": 1,
     "scripts/evidence/k151/hot_rewrite.py": 3,
+    "scripts/evidence/k151/open_ring.py": 4,
     "scripts/evidence/k151/run_lag.py": 3,
     "scripts/evidence/k151/summary.py": 1,
     "scripts/evidence/k158/link_symlink_loop.py": 4,
@@ -2344,6 +2345,7 @@
     "scripts/evidence/k149/rename_latency.py": "b4f2540a06095f00530c70d556ba428e74d572539bc6ead9ef1feeb390f933bd",
     "scripts/evidence/k151/analyse.py": "d21a51c1a71e8783c53fc728f8e009469660bdfe265d6ffce435ec98e213d3bf",
     "scripts/evidence/k151/hot_rewrite.py": "28e783a8da695b174c0e396296e9b3cb157deed89c713efa4ab7e4903a7775b6",
+    "scripts/evidence/k151/open_ring.py": "032ef16957336ed126c95393f5af901e0f0dc1eab058200e5aae156d0eb6e0be",
     "scripts/evidence/k151/run_lag.py": "b88b20b9e2859e7457d00c42be395c492ade680f9ed920b6258f66f142a3052b",
     "scripts/evidence/k151/summary.py": "00c2ec51f930ab11ae0d6a11bb737e14827a3e8743d1b7544a5459c12f9a7c3a",
     "scripts/evidence/k158/link_symlink_loop.py": "280dad49a0326b8a8b0eb2040f4261fa5d324d91036087054a4ff415b9caeb0e",
@@ -2923,7 +2925,7 @@
     "src/server/iostats.c": "2680a7ae29337c1f856049a02eec7dd8e9cd624235b2f49c2f1a1a2b15162218",
     "src/server/member_store.c": "9d8a34d3f63d61d26a5aab5f0672fef1aa163c8a3b6ed9d3273c80ab6942d8ca",
     "src/server/member_store.h": "5c9a44e68077fdd62e599aa0330969796c42abef86b866e1463a0d5632b8a0e1",
-    "src/server/packer.c": "a7fad6550d989cf596fc920ea2f1d8f750e4576d40a1c6c45645c52585706c98",
+    "src/server/packer.c": "bb888391ba0839a6335aececbeaa72d5d226ac0bde9165bf0442819a358744f3",
     "src/server/peer_pool.c": "524f3c96438f1a7d647f2428ebd1382cd667cbc1d446d584104a39d083a234de",
     "src/server/publication_session_fast.h": "a6d6c630919f888157eaf96725e1852297bd67aec2574cdf024687b3e9687fd8",
     "src/server/put_fence.c": "619e47d33624dc06f61cc10f1d926f7b38a25686af3f73468cccd610d3bcc488",
@@ -2965,7 +2967,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "18c4633a33a4f8d57cff057c103445b907d1a6d790279ab521684f61226df992",
+    "tests/budgets.tsv": "b1adf3a09cc7a99f34eb03d09b11bb4ed8233cc53d1b372b054605e81de463bc",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -3668,11 +3670,11 @@
     "tests/test_pack_budget.py": "5517db9b1b6a10f685c16f5c685ac782aa4a0dd194edef75009cd082230327eb",
     "tests/test_pack_candidate_alive.c": "8b22cdca11e120b24723178efa242f70971b5ca4e8cc609c7012dfe7a67c70e0",
     "tests/test_pack_compact_schedule.py": "1d2f64d0b33e79528678e99300c2fa554ffde09e919770298b2a78430c5117ef",
-    "tests/test_pack_dup_candidate.py": "4bc62504b8c087bfbbb854b072fc6d378296c2a9e116c5dcb7766910d7d10ac0",
+    "tests/test_pack_dup_candidate.py": "ab368705b1592fcd3c53934e2f67e47321f9472fe962619827ec941dd7368344",
     "tests/test_pack_ledger.c": "e23eb699f84a0c6b58b80dc3eb7b999c95af242b3b2f0d236e8ccacc5a1d916d",
     "tests/test_pack_ledger_recovery.c": "dda77dec3783acb39547f7f32c9da99448b05f6515d1e37b4bda7397189de501",
     "tests/test_pack_object_remote.py": "2343a6b0b12967bce554fd6eb37dd0e5ef6a2ccad96b5f6f4afe727cf8242b12",
-    "tests/test_pack_select.py": "91bbc9f9fab0751c1e3799772f2425e4e4391c09b7cc5f6fcd72cdb915bccd5f",
+    "tests/test_pack_select.py": "dad80108014c726a3a76b1a1bd2b387ea57df067c747880df1350ed55bd453ce",
     "tests/test_pack_switch.c": "621db0dee72e2f98138048d5390680a0964b68f2241f14ea8c8f11edce27c2ea",
     "tests/test_pack_validate_once.c": "4ce472a15b5c505aaf3b87301ff21954fc84f2a941ab768875e5b1eb71d60cf2",
     "tests/test_packed_reader.c": "9d9ba74903a954983b2c7dc2234f673412c78d8d92716249f7d0b25f48d90864",
@@ -4041,10 +4043,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 2878
+    "calls": 2881
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "dfb9b7a0520326f6a2fc43c3e1d826cb3e7d2d8e"
+  "source_commit": "068b551f17396fa880e784c6c774d3c1c4881198"
 }
