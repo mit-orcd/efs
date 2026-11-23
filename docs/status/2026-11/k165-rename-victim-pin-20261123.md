@@ -6,18 +6,20 @@ Source read: `98791e1b8` (wave 118, branch `claude/r1-k165-rename-pin-ca8287`), 
 `rows.c`, `src/meta/txn.c`, `src/meta/session.c`, `src/client/ops.c`. Numbers marked "X5" are from
 [the K159 page](k159-rename-open-time-20261123.md); all other numbers are counts from the code.
 
+
+Revision 2 (Nov 23, after the design review of `51b2d3bae`: PROCEED WITH CHANGES). Changed: the pin goes in two ordered steps (inode group first), the
+own-group images live in a rename-only list, a refused attempt drops in one batch per group, the pin conflict answers BUSY (no wait), the exposure is stated, and §12 fixes the order of step 2.
+Corrected: what releases a pin (§3), which code shares the capture (§2), and what a refused member of a `TXN_BATCH` leaves behind (§2).
 ## Answer in one paragraph
 
-Pinning is safe and I recommend it. The rename already captures the victim's rows (`host_ug_capture`), but it places the first
-intent on them only in the last PREPARE round (`host_ug_pin`, lanes of the other group) or in the middle of the PREPARE loop
-(`k_nino`, a version-keyed EXCL that an unversioned truncate does not move), and it compares everything again at the decision.
-The change: one batch of exact-value intents on the victim's inode row and on **all** its active lanes, proposed first, one wait;
-the rest of the transaction is unchanged, and the DECIDE_GUARD compare stays exactly as it is (it remains the authority for late
-copies). Once the pin has applied, a truncate, publication, append, open, unlink or second rename of that file meets an intent and is
-refused with BUSY instead of invalidating the rename. What is left of the window is the one round between the capture and the pin
-(about 0.3 ms by X5's 2.5 ms for the whole loop, a prediction, not a measurement), and a refused pin ends the attempt after about
-two rounds instead of about ten.
-
+Pinning is safe and I recommend it, with the changes of revision 2. The rename already captures the victim's rows (`host_ug_capture`), but it places the first intent on them
+only in the last PREPARE round (`host_ug_pin`, lanes of the other group) or in the middle of the PREPARE loop (`k_nino`, a version-keyed EXCL that an unversioned
+truncate does not move), and it compares everything again at the decision. The change: before the PREPARE loop, **step A** one batch to the inode's group with exact-value
+intents on the victim's inode row and its own-group lanes, one wait; **step B** after A applied, one batch with the other group's lanes. The rest of the transaction is unchanged and the DECIDE_GUARD compare stays exactly as it is
+(the authority for late copies). Once A has applied, a truncate, publication, append, open, unlink or second rename of that file meets an intent and is refused with BUSY instead of invalidating
+the rename. What is left of the window is the one round between the capture and step A (about 0.3 ms by X5's 2.5 ms for the whole loop, a prediction, not a measurement), and a
+refused pin ends the attempt after one DROP round per group. The price is stated in §5: writers of the victim are now refused over all the PREPARE rounds, not the last two or three, and whether that
+ends in a client-visible error has to be measured before the change is trusted (§12).
 ## 1. The current shape
 
 All lines are `src/server/raft_host.c` unless named.
@@ -66,41 +68,42 @@ What a concurrent operation does today (by reading; "moved" = row digest or lane
 
 When `ug.on` (a regular victim with one link, the case `host_ug_capture` already selects):
 
-1. **Pin batch, first, one wait.** Immediately after the `rename guard attempt begin` hold, before the PREPARE loop, one
-   `TXN_BATCH` (the `host_mtime_prepare` path of `host_ug_pin`, 21317) with an `EXCL_VALUE` intent on:
-   - the victim's inode row, expected = the captured image (`ug.plan->cmp.row`): op DEL when `!xput`, op PUT of the image folded
-     with nlink - 1 and the ctime when `xput` (the same fold the `REDUCE_INO` resolve applies; step 2 reuses that function and a test
-     compares both byte for byte). This **replaces** the `k_nino` PREPARE of 25599-25604 (one key, one intent per transaction);
-   - every active lane, own group **and** other group (today only the other group). `efs_meta_capture_lane_pins` gets the own-group
-     image too; the own-group lane shards join `parts` (lane 0 is the inode shard, so a one-lane file adds no participant).
-2. If any intent is refused the attempt ends at once: `STALE` for a moved value (free retry on the client, `ops.c:1820`),
-   `BUSY` for another transaction's intent (see §5), after a DROP of the pinned shards only (today `host_drop_parts` drops every part, one round each).
-3. The PREPARE loop, `host_ug_txid`, the reap marker, the guards (`gv`, `xdseq`) and the DECIDE_GUARD with its compare are unchanged
-   and keep their order. The compare is **kept**: it is what refuses a late copy once the pin is gone (§3, §4).
-4. `xdir`, `nlink > 1`, no victim, a non-regular victim: `ug.on` is 0, nothing changes, no pin (K164/K166 paths untouched).
+1. **Step A, the inode group, one batch, one wait**, immediately after `t = ug.txid` (the pin needs the txid and the complete `parts`), before the first `host_dent_drop_prep`:
+   an `EXCL_VALUE` intent (the `host_mtime_prepare` path, 21317) on
+   - the victim's inode row, expected = the captured image (`ug.plan->cmp.row`): op DEL when `!xput`, op PUT of the image folded with nlink - 1 and the ctime when `xput` (§10). This **replaces** the `k_nino` PREPARE of 25599-25604 (one intent per key per transaction);
+   - every active lane of the **inode's own group**, expected = captured value (unchanged value, as for the other group's pins). The own-group lane shards join `parts` (lane 0 is the inode shard: a one-lane file adds no participant).
+   Both go to one Raft group in one entry, so the log order decides: the first transaction wins the row and the loser is refused whole.
+2. **Step B, the other group, one batch, one wait**, only after A applied OK: the other group's lanes, exactly today's `host_ug_pin` batch, moved up. A victim whose lanes are all in the inode's group has no step B.
+3. **Where the images live (B1).** `host_ug_capture` / `efs_meta_capture_lane_pins` are shared with unlink: `host_unlink_txn` (23290, 23439) and `host_unlink_impl` (23689, 23728) call them, and `guard.has_txn = npins > 0` (22684) is what keeps a one-group
+   unlink a single compare-only entry (`meta_apply.h:1263`). The own-group images therefore do **not** go into `pins[EFS_META_LANES]` (`meta_apply.h:1243`; it holds 64, the row would be the 65th). They go into a
+   **rename-only list** (`struct efs_meta_pin_plan` gains `own[EFS_META_LANES + 1]` filled only when the caller passes a flag; unlink and truncate pass 0 and their plan, `npins`, `has_txn` and entries are bit-for-bit what they are now). A test asserts that an unlink of a one-group file is still one entry with no PREPARE.
+4. **A refused pin ends the attempt.** `STALE` (a value moved: a free client retry, `ops.c:1820`) or `BUSY` (another transaction's intent) is returned as it is. **BUSY stays BUSY, as `host_ug_pin` does today (option b): no wait is added.**
+   Then the whole transaction is dropped in **one DROP batch per group** (§3, C1).
+5. A `TXN_BATCH` is not atomic: `apply_txn_batch_cmd` (3657-3679) applies every member and returns the first refusal, so a refused member leaves the **other** members' intents standing (the comment at `raft_host.c:20036` says the same for a submitted entry whose answer was refused or ambiguous). Hence "any pin
+   failure, including a wait error after the entry applied, is followed by the DROP of every part", not of the failed one. DROP is by txid and idempotent.
+6. The PREPARE loop, `host_ug_txid`, the reap marker, the guards (`gv`, `xdseq`) and the DECIDE_GUARD with its compare are unchanged and keep their order. The compare is **kept** (§4).
+7. `xdir`, `nlink > 1`, no victim, a non-regular victim: `ug.on` is 0, nothing changes, no pin (K164/K166 paths untouched).
 
-Why this removes the retries: a truncate or write that arrives after the pin has applied is refused at its own apply, so the rename's
-state cannot move any more; one that applied before is caught by the pin's exact-value PREPARE (STALE) one round after the capture instead of
-at the decision ten rounds after it. The window is the capture-to-pin round, not capture-to-decision.
-
+Why this removes the retries: a truncate or write that arrives after A has applied is refused at its own apply, so the rename's state cannot move any more; one that applied before is caught by the exact-value PREPARE (STALE) one round after the capture,
+not at the decision about ten rounds after it. The window is capture-to-A.
 ## 3. How long the pin is held and what ends it
 
-Held from the pin batch's apply to the RESOLVE, about one round less than the whole transaction plus the DECIDE and RESOLVE, a few ms. Ends on every path:
+Held from step A's apply to the RESOLVE: all the PREPARE rounds, the DECIDE and the RESOLVE, a few ms uncontended. Ends on every path (revised after the review; each line was read):
 
 | path | what ends it |
 |---|---|
-| commit | RESOLVE COMMIT after the DECIDE_GUARD (20268) |
-| any later PREPARE refused | `host_drop_parts` (25634): DECIDE ABORT and RESOLVE |
-| DECIDE_GUARD STALE | the entry itself decided ABORT, `host_fin_add(... HOST_FIN_ABORT)` (20253) resolves |
-| DECIDE BUSY (wait ran out) | the finisher decides ABORT after `HOST_FIN_DECIDE_NS` (1 s) |
-| coordinator death after the pin | K148's dead-issuer recovery (`host_recover_dead_issuers`, 25806: issuer silent one election timeout, `HOST_DEAD_AGE_NS`, 0.5 s, driven by any writer that meets the BUSY on the shard) or the age scan at `HOST_REC_AGE_NS` (5 s) |
-| the leader of the pin's group changes | the intents are in the log; the same recoveries find them |
+| commit | RESOLVE COMMIT batch after the DECIDE_GUARD (20289-20300) |
+| a PREPARE or a pin step refused, or a wait error after the entry applied | `host_drop_parts` (20599-20620). **Today** it sends one propose-and-wait DROP per shard, in sequence, with **no decision row**; a many-lane victim would hold the remaining pins for up to about 65 DROP rounds. **C1**: one DROP batch per group in the pattern of the RESOLVE batch (one round for both groups). A DROP lost to a leader change goes to `host_fin_add(..., HOST_FIN_ABORT)` (20618), which decides ABORT at the coordinator and resolves |
+| DECIDE_GUARD answers STALE | the entry itself decided ABORT; `host_fin_add(..., HOST_FIN_ABORT)` (20260) resolves |
+| DECIDE answers BUSY (its wait ran out) | `host_fin_add(..., 0)` (20275) hands it to the finisher, which **reads the outcome**; with no decision `HOST_FIN_DECIDE_NS` (1 s) after the hand-off it decides ABORT (10204) |
+| the issuer died | `host_recover_dead_issuers` (25806) is called from **one place**, the append-barrier retire (25892), and only for an issuer silent for `HOST_DEAD_AGE_NS` (`host_peer_silent`, 25775). Otherwise the age scan at `HOST_REC_AGE_NS`, 5 s. A writer other than an append does not drive it |
+| the group's leader changes | the intents are in the log; the same recoveries find them |
 
-No operation waits forever: the writers listed in §1 do not wait on the pin, they get BUSY and retry on their own bounded ladders
-(truncate 16 tries; REPORT's BUSY pause; the client). The two that wait on an intent are bounded: the OPEN's `host_lease_intent_wait`
-and the LOOKUP wait end after one read grant (`HOST_READ_TRIES x HOST_TICK_US`, 400 ms). A pin therefore costs a writer one BUSY ladder step of at most
-the rename's duration unless a coordinator died, and then at most 0.5 s to 5 s.
+What this means for a writer that does not wait on the pin. The truncate loop gives up after 16 tries, about 0.7 s (`HOST_TRUNC_LAZY_TRIES`, 23960; ladder 24012) and answers BUSY to the client (`set_inode_rc`, 24224), whose ladder is 50 ms upwards (§9). A pin held longer than that
+by a **live but slow handler** is only ended by that handler's own DROP or by the finisher, not by a recovery that someone else drives; if the handler is stuck beyond about 1 s the truncate can fail where today it would have won (today nothing of the rename stands before its first PREPARE).
+I did not verify that every wait of the handler ends within a bound that keeps this under the ladder; step 2 has a test for a handler stuck for more than 1 s while a truncate runs (§11) and reports the number.
 
+No operation waits forever on a pin: the OPEN edge and the LOOKUP end after one read grant (400 ms); every other writer gets BUSY and retries on its own bounded ladder.
 ## 4. The invariants and the mechanism that keeps each
 
 | invariant | mechanism after the change |
@@ -111,41 +114,31 @@ the rename's duration unless a coordinator died, and then at most 0.5 s to 5 s.
 | K164/K166: what rmdir guards | the dentry, dseq and `two_dseq`/`xdseq` PREPAREs and their order are untouched; the pin applies only to a regular last-link victim, never to a directory, so no rmdir witness changes |
 | K149: the victim row is read after its group's ReadIndex | untouched: the pin follows the capture, the capture follows the ReadIndex |
 
-## 5. Lock order and deadlock
+## 5. Lock order, deadlock and the new exposure
 
-Every PREPARE is no-wait: a conflicting intent answers BUSY at apply and the caller aborts and goes away. Nobody waits while holding
-an intent (the rename holds its pins only while it proposes the next rounds, it never waits for another transaction), so there is no
-wait cycle.
+Every PREPARE is no-wait: a conflicting intent answers BUSY at apply and the caller aborts and goes away. Nobody waits while holding an intent, so there is no wait cycle.
 
-- A truncate or publication that already holds its own intents on the victim's lanes (multi-chunk file: `host_truncate_lazy` pins
-  the other group's lanes) when the rename's pin arrives: the rename's pin is the later arrival, BUSY, it aborts its pinned shards, the truncate finishes
-  (milliseconds). The reverse order: the truncate's pin PREPARE meets the rename's intents and the truncate retries (`rc BUSY`, backoff). Who is refused: the later arrival at the key.
-- Two renames over the same victim: both put the inode-row pin first, in one Raft group; the log order picks one. For a victim whose lanes are
-  all in the inode's group (every file below two groups' worth of chunks, in particular the one-lane case) the whole pin is one batch in one log: the loser is refused entirely, the
-  winner proceeds, no partial hold. For a victim with lanes in both groups the two batches go to two logs and can split (A wins group 0, B wins
-  group 1): both abort and retry. That livelock is possible in principle, already exists for truncate against truncate and unlink against unlink (`host_ug_pin`), is bounded by the
-  client's tries and deadline, and adds no sleep; I do not add a tie-break.
-- A victim that is also its source's hard link: `nlink > 1` (`host_ug_capture` returns at once) or the same (ino, generation) as the source (`xist = 0`): no pin.
-- A rename moving the victim (the victim is another rename's source, whose inode row carries a `REDUCE_INO`): the EXCL pin conflicts with the pending reduce, BUSY; today the same at the `k_nino` PREPARE.
-- **Starvation.** The first to PREPARE wins and the other is refused once, so a writer cannot refuse the rename forever: a writer that got BUSY backs off
-  (REPORT pause, truncate ladder) and the rename's pin is then in. In the other direction a pin ends in a few ms. The risk is the rename's client: a BUSY costs one of its eight tries (2 ms << t, `ops.c:1820`),
-  a STALE costs none. Today a write loop gives the rename free STALE retries for 8 s; with the pin a write loop whose publications hold lane intents
-  could give BUSY. **Decision for the coordinator**: (a) recommended, as in K159's `host_lease_intent_wait`: on a pin refused by another transaction's intent the handler waits for the next apply of that group
-  (`host_wait_applied`, existing wait, one read grant, no new number, no sleep) and runs the attempt again, answering BUSY only when the grant ends; (b) answer BUSY as `host_ug_pin` does today, simpler and measured
-  in step 2 under a write loop before anything else is added.
+- **Two renames over the same victim.** Step A puts the inode row and the own-group lanes in one entry in one log, so one of them wins whole and the loser is refused whole; B follows only a won A. The two-log split of revision 1 (A wins one group, B the other) **cannot happen** between renames. The loser answers BUSY; the winner commits and the loser's retry finds the victim gone.
+- **A truncate or publication that already holds its own intents** on the victim's lanes (a multi-chunk truncate pins the other group's lanes first, `host_truncate_lazy` 24104): the rename's step A (inode row, own lanes) can win, then step B meets the truncate's intents: BUSY, the rename drops A in one batch. The truncate's entry meanwhile met A's row intent and answered BUSY: **both back off**. Both retry on their ladders (truncate 2 ms upwards, client rename 2 ms upwards); a repeated collision is possible in principle and bounded by the client's eight tries. Not made worse than `host_ug_pin` against a truncate's pins today; measured in §12.
+- **utimens** (K128) uses the same mechanism: the later arrival is refused, whole, by the inode-row entry.
+- A victim that is also its source's hard link: `nlink > 1` or the same (ino, generation) as the source (`xist = 0`): no pin.
+- A rename moving the victim (the victim is another rename's source, a `REDUCE_INO` set_parent on its row): EXCL against a pending reduce is BUSY both ways (`txn.c:449-451`, `925-937`); today the same at the `k_nino` PREPARE.
+- **Starvation.** The first transaction to PREPARE wins and the other is refused once. The client's rename takes BUSY as one of eight tries with a 2 ms-and-up sleep (`ops.c:1820`) where STALE costs none, so a victim whose lanes are under another transaction's intent over and over could end the rename in EBUSY where today it takes free STALE retries for up to 8 s. **Decision taken (the review, the coordinator): BUSY as today, no wait.** A wait on an event would copy `host_lease_intent_wait` (15442-15456: re-check the refused key locally on each apply, propose once it is clear); it is not built, and the measurement of §12 says whether it is ever needed.
 
-## 6. Cost (Raft rounds on the handler's path; by reading, untraced)
+**The new exposure, stated plainly (C4).** Today a writer of the victim is refused only from the victim's `k_nino` PREPARE (the middle of the PREPARE loop; none at all for an `xput` victim, whose row carries a commutative reduce) and from `host_ug_pin` for the other group's lanes (the last round).
+With the pin it is refused from step A, over **all** the PREPARE rounds, the DECIDE and the RESOLVE, and own-group lanes are included. In the K131 swap loop the victim is the file the reader has open: every rename now puts an
+exclusive intent on the row where it used to put a reduce (`xput`) or a version-keyed EXCL. **The reader's truncate loses to the renamer instead of winning**: its OPEN waits (K159), its truncate answers BUSY and retries. The rename becomes cheaper (about one attempt instead of six), and the writer pays. Whether that ends in an error the reader's application sees (truncate EBUSY after about 0.7 s of server tries plus the client ladder, a failed open, a failed write, a read that returns BUSY: readers see the old value while the decision is UNDECIDED, `txn.h:350-357`, but a transient BUSY between COMMIT and RESOLVE is now possible on own-group lanes too; `getchunks` gives up after 4 attempts, `raft_host.c:28271`) is **not known**. It is measured on devel and on the change before the change is trusted (§12).
+## 6. Cost (Raft rounds on the handler's path; by reading, untraced: §12 traces them first)
 
 | rename | before | after |
 |---|---|---|
 | no victim, or a victim with nlink > 1 or a directory | P prepare rounds, 1 DECIDE, 1 RESOLVE (P = 5 to 8) | identical |
-| regular victim, one lane, same or cross group, uncontended | P + 2 rounds (victim row, reap marker) , 1 DECIDE_GUARD, 1 RESOLVE; no lane pin round | 1 pin round + (P + 1) rounds, 1 DECIDE_GUARD, 1 RESOLVE: **equal** (the victim-row PREPARE moves into the pin batch; lane 0 is in the same group) |
-| regular victim with lanes in the other group | as above + 1 `host_ug_pin` round | pin batch replaces both that round and the `k_nino` round: **one round fewer** |
-| regular victim, many lanes (up to 64) | the other group's lanes (up to 32) are pinned, one batch | all up to 64 are pinned (one batch, one wait) and up to 63 more participants get a RESOLVE entry in the same RESOLVE batch: **more bytes per rename, the same number of rounds**. Step 2 measures a 1-lane and a 64-lane victim against devel; if the many-lane case is slower, the own-group lanes beyond lane 0 stay compare-only (the code's existing treatment) for that case |
-| a failed attempt (state moved) | ~P + 2 rounds, then STALE at the decision, the finisher aborts | the pin round and one DROP of the pinned shards: about 2 rounds |
+| regular victim, all lanes in the inode's group (one-lane files, the common case) | P + 2 rounds (victim row, reap marker), 1 DECIDE_GUARD, 1 RESOLVE; no pin round | step A (1) + (P + 1) rounds, 1 DECIDE_GUARD, 1 RESOLVE: **equal** (the victim-row PREPARE moves into A) |
+| regular victim with lanes in the other group | P + 2 rounds + 1 `host_ug_pin` round | A (1) + B (1) + (P + 1): **equal** (A replaces the victim-row round, B is the old pin round moved up) |
+| regular victim, many lanes (up to 64) | the other group's lanes (up to 32) pinned, one batch | all lanes pinned: up to 64 + the row, in two entries (A, B), and up to 63 more participants in the same RESOLVE and DROP batches: **same rounds, more bytes per entry**. Step 2 measures a 1-lane and a 64-lane victim against devel; if the many-lane case is slower, own-group lanes beyond lane 0 stay compare-only for that case |
+| a failed attempt | P + 2 rounds, then STALE at the decision, the finisher aborts | A (1) + one DROP batch (1): **2 rounds** (C1; revision 1 said 2 without the batch, and today's per-shard DROP would be up to about 65 rounds) |
 
-An uncontended rename does not get slower in rounds; the many-lane case is the one place it can in bytes, and is gated by a measurement.
-
+An uncontended rename does not get slower in rounds. The many-lane case is the one place it can in bytes, and is gated by a measurement.
 ## 7. Options rejected
 
 - **Narrow or drop the decision compare.** A truncate is an acknowledged write; K126 (`test_k126_victim.py`) needs the compare to refuse a late copy.
@@ -155,14 +148,17 @@ An uncontended rename does not get slower in rounds; the many-lane case is the o
 - **A new "read and pin" PREPARE that returns the row image** (no window at all): needs a result payload on the PREPARE verdict (the apply-result ring carries 8 bytes) and a new wire kind; the one remaining round does not justify it.
 - **A client-side wait or sleep** after STALE: forbidden (no sleep) and it would only move the retries.
 - **GUARD_VALUE (shared guard) instead of EXCL_VALUE**: writers do not check shared guards (`efs_txn_key_guarded` is used by sessions and expiry, not by `meta_write_check`), so it would pin nothing.
+- **Wait for the next apply and run the attempt again on a refused pin (option a, K159's pattern).** Withdrawn by the review: the project's waits are events, but this one would hide the exposure of §5 behind a new wait before it has been measured. If ever built it copies `host_lease_intent_wait`.
+- **Own-group images in `pins[]`.** Rejected (B1): it turns every unlink into a transaction and overflows `pins[EFS_META_LANES]` by one.
+- **One pin batch to both groups.** Rejected (C2): it allows the two-log split between renames of a two-group victim.
+- **Per-shard DROPs as they are.** Rejected (B2): up to about 65 sequential rounds with the remaining pins standing.
+## 8. What step 2 does, and what could still break the design
 
-## 8. What step 2 would do, and what could still break the design
+Order (the coordinator's): (1) measure devel first, §12; (2) implement; (3) measure again with the stop conditions of §12; (4) tests, mutants, the K121/K126/K131/K159/K164/K166 runs and the gate checks.
 
-- Code: `host_ug_capture`/`efs_meta_capture_lane_pins` (own-group images, an `xput` image), the pin batch before the loop in `server_raft_host_rename_at`, the victim PREPARE of 25599-25604 removed for `ug.on`, a DROP limited to pinned shards, the BUSY handling chosen in §5. The decision entry, `efs_meta_apply_decide_guarded` and the wire stay unchanged.
-- Tests (fail on devel): a held truncate between capture and pin must be refused BUSY after the pin and the rename must need one attempt; guard attempts per rename with 1, 2 and 4 truncating readers (`tests/test_k131_rename_open.py`, target about 1.3); a write loop on the victim; mutants: no pin, pin released early (RESOLVE before the DECIDE), pin never released (the recovery tests of `test_k121_pin_recovery.py` style), pin on the inode row only.
-- Not checked and the first things step 2 must answer: (1) the real round count and the round time (a trace); (2) that `REDUCE_INO` and the `xput` EXCL image produce the same row, including a lease holder's later close of the nlink 0 row (an EXCL on the row for those ms may BUSY the close; it retries); (3) that a publication in flight over an own-group lane does not turn the rename's STALE-free retries into BUSY (§5); (4) the 64-lane cost; (5) the K134 REPORT BUSY pause against a pinned lane (a writer stalls for the rename's ms where it did not before for own-group lanes).
-- If (2) or (3) breaks, the answer is the inode-row-only variant of §7, which still fixes the truncate loop of this row.
-
+- Code: `host_ug_capture` / a rename-only capture of own-group images and an `xput` image; step A and step B before the loop in `server_raft_host_rename_at`; the victim PREPARE of 25599-25604 removed for `ug.on`; one DROP batch per group in `host_drop_parts` (it serves every transaction: its test runs the other handlers' drop paths too); the BUSY handling of §2. The decision entry, `efs_meta_apply_decide_guarded` and the wire stay unchanged.
+- Tests (fail on devel): a held truncate between capture and step A is refused BUSY after A and the rename needs one attempt; guard attempts per rename with 1, 2 and 4 truncating readers (target about 1.3); a write loop on the victim; an unlink of a one-group file stays one entry with no PREPARE (B1); a refused member of a batch leaves its neighbours' intents and the DROP clears them; mutants: no pin, pin released early (RESOLVE before the DECIDE), pin never released, pin on the inode row only, own-group images in `pins[]`, DROP of the failed shard only.
+- The first things step 2 answers: the real round count and round time; the 64-lane cost; the writers' errors (§12); that a pin held by a stuck handler does not fail a truncate that wins today.
 ## 9. Every writer of the victim's inode row and lanes, and what BUSY from an intent does to it (Nov 23, added for the review)
 
 Method: every `meta_write_batch`/`meta_write_check`/direct KV writer under `src/meta` was listed with its enclosing function, then reduced to
@@ -198,6 +194,18 @@ What this adds to §5 and §6: (1) only two kinds of writer pay a **sleep** for 
 measure the writer's throughput on the replaced file (a write loop over `f` while `g` is renamed over it) next to the rename's attempt count: the rename gets cheaper, the writer may not. (2) The packer, the sweeps and the
 close step lose nothing: they retry from durable state. (3) The truncating reader of K165 itself is the first case: its OPEN waits (K159), its truncate is the server loop.
 
+Added after the review (the sleeping writers it asked about, each read):
+
+| writer that sleeps and retries on BUSY | line | reached by the pin? |
+|---|---|---|
+| truncate, server loop | `raft_host.c:24012` (`usleep(1000 << attempt)`, 16 tries) | yes: its apply meets the inode-row intent (§5) |
+| client rename | `ops.c:1826` (`usleep(2000 << t)`, 8 tries) | yes: a pin refused by another transaction's intent |
+| expiry policy | `raft_host.c:21901` (50 tries x 20 ms) | no: it works on the policy root's count and pver rows, which the pin does not touch; reached only through the rename's unchanged pver and dentry PREPAREs |
+| client put ticket | `put_ticket_owner.c:312, 331` (`usleep(20000)`, 50 tries) | not by an intent on the victim: its BUSY is the ticket stream being full (`efs_client_put_settle_kick`); I did not find a lane-intent path (?) |
+| getchunks (the read of a window) | `raft_host.c:28271-28280` (4 attempts, `usleep(1000 * attempt)`) | transiently: a committed stage resolves within a round; readers see the old value while the decision is UNDECIDED (`txn.h:350`) |
+| truncate sweep | `tsweep.c:144` | a row under an intent stops the sweep, the cursor stays, a later entry retries: silent |
+| append catch-up and reserve | `append.c:1051, 1249, 1284` | `meta_write_check` on the inode row, a reservation row and the cursor: BUSY verdict to the append owner (`host_append_*`), which returns BUSY to the caller (the unflushed-reservation barrier) or retries from durable state |
+| client REPORT (publication) | `inode_rpc.c:3049` then `write.c:2595` | the client ladder 50 ms, 100, 200, 400, 800 ms, 8 attempts; at the end the progress call answers BUSY and the report loop counts it (`nbusy`) and sends again until its budget; how an fsync ends if the budget runs out was not traced to the application (?) |
 ## 10. `xput`: a commutative `REDUCE_INO` becomes an exclusive exact-value PUT
 
 Today with a lease holder on the victim (`xput`, 25340) the victim row gets `host_prep_ino_delta` (25599): a `REDUCE_INO` of nlink - 1 and ctime, which the
@@ -214,6 +222,7 @@ Can a pending reduce be lost? No, in both orders, by the apply code:
 
 What the change does cost: (a) the PUT image must equal the fold above byte for byte, so step 2 exposes the fold as one function used by both the resolve and the pin and tests that `unpack(image') == fold(captured, delta)`; (b) the version sidecar: the PUT resolve bumps it as the reduce does (`res_add_ver_bump`), checked in the test; (c) a new OPEN of the leased victim is BUSY for the rename's duration (today not), ended by the K159 wait; (d) the lease holder's close step on that row is BUSY for the same few ms and retried by the GC (§9); (e) a victim with nlink 0 after the commit is reached by reclaim exactly as today. If the review finds a lease path that cannot tolerate (c) or (d), the fallback is the inode-row-less pin for `xput` only: pin the lanes, compare the row at the decision as today.
 
+Byte-exact test (required by the review): a unit test in `tests/test_meta_apply.c` builds a row with nlink 1 and a lease holder, applies a `REDUCE_INO` of {d_nlink = -1, max_ctime = c} through the resolve, and separately computes the pin's PUT image with the shared fold function; the two packed rows must be equal byte for byte, for nlink 1 and for the clamp (nlink 0 stays 0), with ctime lower, equal and higher than the row's. A mutant (the fold without the clamp; `max` replaced by assignment) must fail it.
 ## 11. Fault hooks step 2 needs for the K126 tests
 
 Existing, all `host_fault_hold_file(env)` (FIFO read, `raft_host.c:20182`; `EFS_FAULTS` builds):
@@ -225,3 +234,19 @@ The pin adds two windows no hook reaches, and they are the two that matter:
 Keep `CAPTURED` where it is: with it before the pin, the copy held after the capture meets the exact-value pin and must be STALE after a write, which is the K126 order test as it stands.
 
 Source-order tests that assert the shape and will need the pin added: `tests/test_k121_recapture.py:77-101` (`host_ug_capture < hold < host_ug_txid`, `host_ug_pin < host_ug_pack < host_txn_commit_ex`, `t = ug.txid < host_dent_drop_prep`: the pin batch must come after `host_ug_txid` and `t = ug.txid`, because it needs the txid and the complete `parts`, and before the first `host_dent_drop_prep`; the first assertion changes from "`host_ug_pin` before pack" to "before `host_dent_drop_prep`"), `tests/test_k149_rename_victim_order.py` (the order of the victim read and capture, unchanged by the pin) and the mutant list of `scripts/evidence/k121/guard_mutants.py` (new rows for the pin). The documents `docs/how-it-works/raft-host-map.md` ("Namespace operations") and `docs/how-it-works/settings.md` (fault hooks) gain the two hooks.
+
+Added after the review, the fault points the tests need:
+- a hold between the pin's apply and the first PREPARE (`EFS_FAULT_RENAME_HOLD_PINNED_FILE`, above);
+- `EFS_FAULT_RENAME_HOLD_CAPTURED_FILE`, kept where it is;
+- an **ambiguous pin wait**: a wait error after the entry applied (a hook that makes `host_wait_refs` fail after the batch was submitted: `EFS_FAULT_RENAME_PIN_WAIT_FAIL_FILE`), which must be followed by the DROP of every part, a refused member of a batch included;
+- a **DROP lost to a leader change** (an existing style of hook: `host_decide_lost_fault`, 20248; a sibling for DROP), which must end in the finisher's ABORT;
+- the existing decide-guard duplicate (`host_fault_dup_entry(... "decide-guard")`, 20257);
+- a **live handler stuck for more than 1 s while a truncate runs**: `EFS_FAULT_RENAME_HOLD_PINNED_FILE` held for 1.5 s with a truncate issued meanwhile; the result (truncate wins, or answers BUSY) is recorded, not asserted, until the user decides the trade.
+
+## 12. Step 2 in the coordinator's order, and the stop conditions
+
+1. **On devel first, on a host** (fstor007 or node9900, through the helper, record `uptime`): (a) the Raft round count per rename (a trace line per `host_prep`, the DECIDE and the RESOLVE: with a victim, without, one lane and many lanes); (b) in the K131 swap loop (`tests/test_k131_rename_open.py` driver, `scripts/evidence/k126/rename_open.py`), per mode (rdonly, wronly, trunc, creat),
+   with one, two and four readers, the errors the reader sees today per operation (open, truncate, write, read), and the guard attempts per rename, 1,000 renames, three runs each. That is the baseline for C4.
+2. Implement the revised design.
+3. Measure the same loop again. **Stop condition**: if any reader operation that succeeds on devel fails now with a client-visible error (EBUSY from a truncate, EIO, anything else), stop and report the counts. No waits are added and no ladder is raised to hide it: whether the rename retries or the writer is refused is the user's decision.
+4. Then the tests, the mutants, the K121/K126/K131/K159/K164/K166 runs and the gate checks as in the brief.
