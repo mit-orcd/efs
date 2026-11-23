@@ -79,8 +79,16 @@ with tempfile.TemporaryDirectory(prefix='efs-create-authority-') as work:
 # Exercise the complete retained handler across the mutation boundary.
 handler=body+'\n}'
 pre=code[:code.index('int main(void)')]
-pre=pre.replace('struct efs_raft_host{struct efs_kv *kv;};','struct efs_raft_host{struct efs_kv *kv;int running;};\nstatic struct efs_raft_host *g_host;')
+pre=pre.replace('struct efs_raft_host{struct efs_kv *kv;};','struct efs_raft_host{struct efs_kv *kv;int running;};\n#define host_accepting(h) ((h)->running)\nstatic struct efs_raft_host *g_host;')
 pre=pre.replace('assert(ino==8193);fetches++;row->generation=7;return fetch_rc;','if(ino==4097){memset(row,0,sizeof(*row));row->mode=S_IFDIR|0755;row->layout=EFS_META_LAYOUT_LOCAL;return 0;}assert(ino==8193);fetches++;row->generation=7;return fetch_rc;')
+ctx_a=s.index('struct host_txn_read_context {');ctx_b=s.index('\n};',ctx_a)+4
+pre+=s[ctx_a:ctx_b]+r'''
+static int host_txn_read_coord(void*u,const struct efs_txid*t,uint32_t sh,int*d){(void)u;(void)t;(void)sh;(void)d;return EFS_OK;}
+int efs_meta_apply_get_inode_tx(struct efs_kv*kv,efs_ino_t ino,efs_txn_coord_fn coord,void*ctx,struct efs_meta_row*row){(void)coord;(void)ctx;return efs_meta_apply_get_inode(kv,ino,row);}
+static void host_need_both(uint8_t*need){need[0]=0;need[1]=2;}
+'''
+dir_a=s.index('static int host_get_dir_row(');dir_b=s.index('\n}',dir_a)+2
+pre+=s[dir_a:dir_b]
 pre+=r'''
 static int submits,settled_mode,hosted=1,forwards;
 int efs_opid_req_valid(const struct efs_opid_req*q){return q->id.seq&&q->id.session_epoch&&q->ack<q->id.seq;}

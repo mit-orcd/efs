@@ -613,6 +613,8 @@ static int lease_open_guard(struct efs_kv *kv,efs_ino_t ino)
     if(rc==EFS_OK) {key[2]=EFS_KV_KIND_CLOSE_STEP;rc=efs_txn_key_exclusive(kv,key,len);}
     return rc;
 }
+/* K159: BUSY while a transaction holds the inode row or its close-step key: what an OPEN edge would meet. */
+int efs_lease_open_blocked(struct efs_kv *kv,efs_ino_t ino){return lease_open_guard(kv,ino);}
 int efs_lease_open(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                    const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch)
 {
@@ -623,7 +625,7 @@ int efs_lease_open(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
 
     if (!kv || !uuid || ino == 0)
         return EFS_ERR_INVAL;
-    rc = efs_meta_apply_get_inode(kv, ino, &row);
+    rc = efs_meta_apply_get_parent_row(kv, ino, &row); /* K161 */
     if (rc != EFS_OK)
         return rc;
     if (row.generation != gen)
@@ -699,7 +701,9 @@ int efs_lease_hold_apply(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     if(rc)return result.rc;
     if(!gen){rc=EFS_ERR_NOT_FOUND;goto record;}
     struct efs_meta_row row;
-    rc=efs_meta_apply_get_inode(kv,ino,&row);
+    /* K161: a row that is an unresolved intent (a file or directory of a cross-group create) is BUSY, never a
+     * receipted NOT_FOUND */
+    rc=efs_meta_apply_get_parent_row(kv,ino,&row);
     if(rc==EFS_OK && row.generation!=gen)rc=EFS_ERR_STALE;
     if(rc==EFS_OK && S_ISDIR(row.mode))rc=EFS_ERR_INVAL;
     if(rc==EFS_ERR_STALE || rc==EFS_ERR_INVAL || (open && rc==EFS_ERR_NOT_FOUND))goto record;

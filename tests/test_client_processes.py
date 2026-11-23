@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Mount/control-owner proof on synthetic /proc fixtures, then actual Linux
 process discovery and endpoint-owner retirement checks."""
+import fcntl
 import importlib.util
 import os
 from pathlib import Path
@@ -126,6 +127,24 @@ with tempfile.TemporaryDirectory(prefix='efs-processes-') as directory:
     assert m.alive(100,'99',proc) and not m.alive(100,'98',proc) and not m.alive(999,'99',proc)
     (proc/'100/stat').write_text('100 (efs-fuse) '+' '.join(['Z']+['0']*18+['99']))
     assert not m.alive(100,'99',proc)
+    # K157: a zombie leader whose other threads still run holds the descriptors (the mount lock): still alive.
+    (proc/'100/task/101').mkdir(parents=True)
+    (proc/'100/task/101/stat').write_text('101 (efs-fuse) '+' '.join(['S']+['0']*18+['99']))
+    assert m.alive(100,'99',proc)
+    (proc/'100/task/101/stat').write_text('101 (efs-fuse) '+' '.join(['Z']+['0']*18+['99']))
+    (proc/'100/task/100').mkdir();(proc/'100/task/100/stat').write_text('100 (efs-fuse) '+' '.join(['Z']+['0']*18+['99']))
+    assert not m.alive(100,'99',proc)
+    # A thread listed but gone before its stat is read (listed first) must not hide a thread that still runs.
+    (proc/'100/task/101/stat').write_text('101 (efs-fuse) '+' '.join(['D']+['0']*18+['99']))
+    (proc/'100/task/099').mkdir()
+    listed=Path.iterdir
+    def missing_first(path):
+        if path==proc/'100/task': return iter([proc/'100/task/099',proc/'100/task/101'])  # readdir order is not ours to choose
+        return listed(path)
+    with patch.object(Path,'iterdir',missing_first): assert m.alive(100,'99',proc)
+    (proc/'100/task/099').rmdir()
+    (proc/'100/task/101/stat').unlink();(proc/'100/task/101').rmdir()
+    assert not m.alive(100,'99',proc)
     guarded[4].stop()
 print('client processes: synthetic mount/control-owner proof PASS')
 
@@ -159,7 +178,7 @@ signal.signal(signal.SIGTERM,finish)
 if sys.argv[3]!="nofuse": fuse=os.open("/dev/fuse",os.O_RDWR)
 s=socket.socket(socket.AF_UNIX);s.bind(sys.argv[2]);s.listen(4)
 stop_record("serving")
-if sys.argv[3] in ("closing","progress","stall","failed","norecord","forever"):
+if sys.argv[3] in ("closing","progress","stall","failed","norecord","forever","threads"):
  s.close();os.unlink(sys.argv[2])
 print("READY",flush=True)
 mode=sys.argv[3]
@@ -172,6 +191,15 @@ elif mode=="owned":
  s.close();os.unlink(sys.argv[2]);stop_record("revoking",1)
  open(sys.argv[4]+".teardown","w").close()
  time.sleep(.5);stop_record("done")
+elif mode=="threads":
+ # K157: the main thread (the thread-group leader) leaves first and becomes a zombie; another thread keeps
+ # the descriptor table, and with it the mount lock, for another second.
+ import fcntl,threading
+ lk=open(sys.argv[4]+".lock","w");fcntl.flock(lk,fcntl.LOCK_EX)
+ def hold(): time.sleep(1);os._exit(0)
+ threading.Thread(target=hold).start()
+ stop_record("done")
+ ctypes.CDLL(None).pthread_exit(None)
 elif mode=="progress":
  for step in range(1,12): stop_record("revoking",step);time.sleep(.3)
  stop_record("done")
@@ -183,7 +211,7 @@ elif mode=="forever":
  while True: step+=1;stop_record("draining",step);time.sleep(.2)
 else: time.sleep(30)
 '''
-    for case in ('owned','other','closing','denied','nofuse','progress','stall','failed','norecord','forever'):
+    for case in ('owned','other','closing','threads','denied','nofuse','progress','stall','failed','norecord','forever'):
         for suffix in ('.release','.teardown'):
             Path(record+suffix).unlink(missing_ok=True)
         bound=endpoint+'.other' if case=='other' else endpoint
@@ -217,6 +245,12 @@ else: time.sleep(30)
                     assert m.controller(mount) is None
                     m.retire(mount,process.pid,stamp)
                     assert process.wait(timeout=2)==0
+                elif case=='threads':
+                    assert m.controller(mount) is None
+                    assert m.retire(mount,process.pid,stamp)['phase']=='done'
+                    with open(record+'.lock','a') as lock:
+                        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)  # raises BlockingIOError: retire returned with the lock held
+                    assert process.wait(timeout=2)==0
                 elif case=='progress':
                     # 3.3 s of advancing steps outlasts a 1 s stall window.
                     started=time.monotonic()
@@ -242,7 +276,7 @@ else: time.sleep(30)
                     assert process.poll() is None
         finally:
             if process.poll() is None: process.terminate();process.wait()
-            for path in (bound,record,record+'.release',record+'.teardown'):
+            for path in (bound,record,record+'.release',record+'.teardown',record+'.lock'):
                 try: os.unlink(path)
                 except FileNotFoundError: pass
     # A record of another PID, or one that is not a regular file, is not this client's.

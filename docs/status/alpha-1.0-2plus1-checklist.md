@@ -243,7 +243,7 @@ Historical October 22 legend (retained):
 | K117 | Recovery ledger sweep removed the temp file of a seal in progress | server / recovery sweep (K36) | FIXED | no | [K117](k/K117.md) |
 | K118 | Local fragment rebuild skipped the degraded-mark check and retire mark | server / rebuild onto the rebuilding node (rest of K61) | VERIFY | no | [K118](k/K118.md) |
 | K119 | A failed snapshot import blocks the member until a leader sends an image | server / Raft snapshot import, failed state | FIXED | no | [K119](k/K119.md) |
-| K120 | A blocking FLOCK that is sent again queues a second waiter | client, metadata / file locks under retry | OPEN | no | [K120](k/K120.md) |
+| K120 | A blocking FLOCK that is sent again queues a second waiter | client, metadata / file locks under retry | FIXED | no | [K120](k/K120.md) |
 | K121 | A mutation the caller gave up on can still be applied later | client, metadata / late execution after a failed retry | FIXED | yes | [K121](k/K121.md) |
 | K122 | A late REPORT copy can publish a superseded object over a newer one | client, metadata / publication under retry | FIXED | yes | [K122](k/K122.md) |
 | K123 | TSan lane: packer moves none of the refused files after a member returns | test lane / packer after a member returns (TSan only) | FIXED | no | [K123](k/K123.md) |
@@ -269,24 +269,27 @@ Historical October 22 legend (retained):
 | K143 | Ordered appends hand a shared file over after one or two records | client, append throughput / shared-file appends under the K142 queue | FIXED | no | [K143](k/K143.md) |
 | K144 | A returning member served wrong bytes for an acknowledged file shortly after restart | server, member catch-up / read readiness after restart (E3) | VERIFY | yes | [K144](k/K144.md) |
 | K145 | qualify.py loopback stop gates refuse the stop when the caller's TMPDIR differs | harness, `scripts/qualify.py` loopback gates / client stop control socket | FIXED | yes | [K145](k/K145.md) |
-| K146 | The K5 fence gate's POSIX step fails flock_unlock_on_close with EAGAIN | client, flock release on close / the K5 session fence gate | OPEN | yes | [K146](k/K146.md) |
+| K146 | The K5 fence gate's POSIX step fails flock_unlock_on_close with EAGAIN | client, flock release on close / the K5 session fence gate | VERIFY | yes | [K146](k/K146.md) |
 | K147 | The D4 gate gets ENOSPC on five loopback members far below quota | server, space admission under create load / the D4 progress gate | FIXED | yes | [K147](k/K147.md) |
 | K148 | A REPORT retried after its coordinator was SIGKILLed answers BUSY for 7 s | server, metadata / transaction recovery after a coordinator kill | FIXED | yes | [K148](k/K148.md) |
 | K149 | A rename reads the victim's inode row before its group's ReadIndex | server, metadata / late execution guard (K121, K126) | FIXED | yes | [K149](k/K149.md) |
 | K150 | Receipt windows on inode shards are never collected | server, metadata / per-session receipt state growth (K114) | OPEN | no | [K150](k/K150.md) |
 | K151 | The packer runs about 50 s behind on files it may already pack | server, packing throughput under a small-file create load (D4) | OPEN | no | [K151](k/K151.md) |
 | K152 | fsync returns EIO when two forwarded batches of one REPORT are answered STALE after applying | client, metadata / REPORT retry loop under lost replies (K122 family) | FIXED | no | [K152](k/K152.md) |
-| K153 | A write under capacity pressure polls with 100 ms sleeps for up to 30 s | client, write admission under pressure (rule: no sleep-poll loops) | OPEN | no | [K153](k/K153.md) |
+| K153 | A write under capacity pressure polls with 100 ms sleeps for up to 30 s | client, write admission under pressure (rule: no sleep-poll loops) | VERIFY | no | [K153](k/K153.md) |
 | K154 | A remove retried after a split to another group can delete a re-created name | server, metadata / op-id receipts across groups after a directory split | FIXED | no | [K154](k/K154.md) |
 | K155 | No server-side way to find the session that holds an append reservation | operations, mgmt / the operator fence of a dead appender (K129) | FIXED | no | [K155](k/K155.md) |
 | K156 | A LOOKUP of an existing directory can return EIO with no cause logged | server, metadata / LOOKUP during a directory split under load | OPEN | yes | [K156](k/K156.md) |
-| K157 | Client stop returns while the old efs-fuse still holds the mount lock | operations, client stop and restart (E2) | OPEN | yes | [K157](k/K157.md) |
+| K157 | Client stop returns while the old efs-fuse still holds the mount lock | operations, client stop and restart (E2) | VERIFY | yes | [K157](k/K157.md) |
 | K158 | link() of a symlink followed the target, once | client or metadata, POSIX link semantics for symlinks | OPEN | no | [K158](k/K158.md) |
 | K159 | An open that meets a second replacement of the name returns ESTALE | client, namespace / open under repeated rename over the name (residue of K131) | OPEN | no | [K159](k/K159.md) |
-| K160 | TSan data race between host_hosts and attach_replica | server, membership learning against request routing (TSan) | OPEN | no | [K160](k/K160.md) |
-| K161 | A create returns ENOENT right after a successful mkdir of its parent, under load | client or metadata, namespace / read-your-writes after mkdir | OPEN | yes | [K161](k/K161.md) |
+| K160 | TSan data race between host_hosts and attach_replica | server, membership learning against request routing (TSan) | FIXED | no | [K160](k/K160.md) |
+| K161 | A create returns ENOENT right after a successful mkdir of its parent, under load | client or metadata, namespace / read-your-writes after mkdir | VERIFY | yes | [K161](k/K161.md) |
+| K162 | An unlock while the same descriptor's lock request waits later releases the granted lock | client, flock / mutual exclusion across descriptors | FIXED | no | [K162](k/K162.md) |
+| K163 | A session fence right after a member is killed can end incomplete with NOT_PRIMARY | operations, mgmt / session fence with one member down (K54 gate) | OPEN | no | [K163](k/K163.md) |
+| K164 | A create that races a prepared rmdir of a hashed directory can leave a file under a removed directory | namespace, create against rmdir of a HASHED cross-group parent (by reading, not run) | OPEN | yes | [K164](k/K164.md) |
 
-Current counts: 76 FIXED / 21 VERIFIED / 43 VERIFY / 4 CLOSED / 5 DECIDED / 12 OPEN (161 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 47 VERIFY / 4 CLOSED / 5 DECIDED / 8 OPEN (164 rows).
 <!-- K-REGISTER:END -->
 
 

@@ -39,6 +39,7 @@ static void wr64be(uint8_t *p,uint64_t n){for(unsigned i=0;i<8;i++)p[i]=(uint8_t
 static uint32_t rd32be(const uint8_t *p){uint32_t n=0;for(unsigned i=0;i<4;i++)n=(n<<8)|p[i];return n;}
 static uint64_t rd64be(const uint8_t *p){uint64_t n=0;for(unsigned i=0;i<8;i++)n=(n<<8)|p[i];return n;}
 struct efs_raft_host {int running,n;struct efs_kv *kv;};
+#define host_accepting(h) ((h)->running)
 static struct efs_raft_host host={.running=1,.n=3},*g_host=&host;
 static int owns=1,stored,stored_verdict,wait_rc,read_rc,store_on_propose=1;
 static int session_rc, fence_after_propose, admission_only;

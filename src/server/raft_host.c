@@ -431,6 +431,7 @@ struct efs_raft_host {
     pthread_mutex_t wait_mu; /* lock wait queue; never held while sleeping */
     struct host_lock_wait *wait_head;
     struct host_lock_wait *wait_tail;
+    uint64_t wait_grants; /* queued blocking requests completed with a grant (test counter) */
     pthread_t tid;
     int running;
     int stopping; /* set first by server_raft_host_stop: new requests are refused from here, while running stays set for the joins that still need the pump */
@@ -4836,12 +4837,21 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
     return EFS_ERR_UNSUPPORTED;
 }
 
+/* The slot's replica for a thread that does not hold h->mu. attach_replica
+ * stores `r` under h->mu and then publishes it with a RELEASE store of
+ * `hosted`; a bare read of `r` races that store (TSan, K160) and could see the
+ * pointer before the replica it names is built. Acquire `hosted` first. */
+static struct efs_raft *host_slot_raft(const struct host_group *s)
+{
+    return s && __atomic_load_n(&s->hosted, __ATOMIC_ACQUIRE) ? s->r : NULL;
+}
+
 static struct efs_raft *group_raft(struct efs_raft_host *h, uint8_t group)
 {
     int i;
     for (i = 0; i < HOST_NGROUPS; i++) {
-        if (h->g[i].hosted && h->g[i].group == group)
-            return h->g[i].r;
+        if (h->g[i].group == group)
+            return host_slot_raft(&h->g[i]);
     }
     return NULL;
 }
@@ -4902,10 +4912,11 @@ static int host_hosts(struct efs_raft_host *h, uint8_t group)
      * inode RPCs until COLD puts this id in app_old. A retired replica
      * (K33) never serves: it may never learn the COLD that removed it.
      * A halted replica similarly routes service through a healthy voter. */
-    if (!s || !s->r || __atomic_load_n(&s->retired, __ATOMIC_ACQUIRE) ||
+    struct efs_raft *r = host_slot_raft(s);
+    if (!r || __atomic_load_n(&s->retired, __ATOMIC_ACQUIRE) ||
         host_group_incompatible(h, group))
         return 0;
-    return hosts_group(h->raft_id, efs_raft_voters(s->r));
+    return hosts_group(h->raft_id, efs_raft_voters(r));
 }
 
 /* K33 (M6): this node's replica of the group is retired (removed from its
@@ -4964,8 +4975,8 @@ static int host_fwd_leader_pick(struct efs_raft_host *h, uint8_t group,
     if (rid < 0 || rid >= __atomic_load_n(&h->n,__ATOMIC_ACQUIRE) || rid == h->raft_id || rid == skip)
         return -1;
     {
-        struct host_group *s = group_slot(h, group);
-        uint32_t voters = (s && s->r && !host_group_retired(h, group)) ? efs_raft_voters(s->r)
+        struct efs_raft *r = host_slot_raft(group_slot(h, group));
+        uint32_t voters = (r && !host_group_retired(h, group)) ? efs_raft_voters(r)
                           : group_voters(group, __atomic_load_n(&h->n,__ATOMIC_ACQUIRE));
         if (!hosts_group(rid, voters))
             return -1;
@@ -4995,8 +5006,8 @@ static int host_pick_peer(struct efs_raft_host *h, const uint8_t *groups, int ng
         if (rid == h->raft_id || rid == skip)
             continue;
         for (i = 0; i < ng; i++) {
-            struct host_group *s = group_slot(h, groups[i]);
-            uint32_t voters = (s && s->r && !host_group_retired(h, groups[i])) ? efs_raft_voters(s->r)
+            struct efs_raft *r = host_slot_raft(group_slot(h, groups[i]));
+            uint32_t voters = (r && !host_group_retired(h, groups[i])) ? efs_raft_voters(r)
                               : group_voters(groups[i], __atomic_load_n(&h->n,__ATOMIC_ACQUIRE));
             if (!hosts_group(rid, voters)) {
                 ok = 0;
@@ -7363,6 +7374,22 @@ static void stat_to_inode(const struct efs_meta_stat *st, struct efs_inode *ino)
     ino->generation = st->generation;
 }
 
+/* K161: the row of a directory (or any inode a namespace handler names) as a handler must see it: a directory
+ * made a moment ago by a cross-group MKDIR is an intent on its group until RESOLVE applies, and the plain getter
+ * answers NOT_FOUND for it (the application's ENOENT after a successful mkdir). A coordinator on a group this
+ * replica does not host is a routing refusal the client retries, never absence. */
+static int host_get_dir_row(struct efs_raft_host *h, efs_ino_t ino, uint8_t *covered, struct efs_meta_row *row)
+{
+    struct host_txn_read_context txn = {.host = h, .covered = covered ? *covered : 0};
+    int rc = efs_meta_apply_get_inode_tx(h->kv, ino, host_txn_read_coord, &txn, row);
+
+    if (covered)
+        *covered |= txn.covered;
+    if (rc != EFS_OK && txn.unhosted_coordinator)
+        rc = EFS_ERR_NOT_PRIMARY;
+    return rc;
+}
+
 /* K136: the PREPARE of a publication stage carries, after the record, the txid of the owner of the stage
  * already on that chunk when this group's leader read its transaction decided ABORT (zero: none). The
  * apply reaps by that value alone, so every member of the group acts on the same bytes whatever the
@@ -8777,7 +8804,7 @@ static void host_stored_decode_error(void *ctx, const uint8_t *key, uint32_t len
     uint32_t shard = ((uint32_t)key[0] << 8) | key[1];
     if (shard > 4095) return;
     struct host_group *g = group_slot(h, efs_raft_shard_group(shard));
-    if (!g || !g->hosted) return;
+    if (!g || !__atomic_load_n(&g->hosted, __ATOMIC_ACQUIRE)) return;
     int empty = 0;
     if (__atomic_compare_exchange_n(&g->damaged_row, &empty, 1, 0,
                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -11753,7 +11780,7 @@ static int host_gc_expiry_groups(struct efs_raft_host *h)
 {
     int progress = 0;
     for (int g = 0; g < HOST_NGROUPS && h->gc_running; g++) {
-        if (!h->g[g].hosted) continue;
+        if (!__atomic_load_n(&h->g[g].hosted, __ATOMIC_ACQUIRE)) continue;
         pthread_mutex_lock(&h->mu);
         int leader = h->g[g].r && efs_raft_role(h->g[g].r) == EFS_RAFT_LEADER;
         pthread_mutex_unlock(&h->mu);
@@ -12822,19 +12849,22 @@ static void *host_gc_thread(void *arg)
         t0 = now_us_();
         for (g = 0; g < HOST_NGROUPS && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE); g++) {
             uint32_t anchor;
-            int lead = 0;
+            int lead = 0, role = -1;
+            struct efs_raft *gr;
             uint64_t ta;
 
             if (!__atomic_load_n(&h->g[g].hosted, __ATOMIC_ACQUIRE))
                 continue;
             pthread_mutex_lock(&h->mu);
-            if (h->g[g].r && efs_raft_role(h->g[g].r) == EFS_RAFT_LEADER)
-                lead = 1;
+            gr = h->g[g].r;
+            if (gr) {
+                role = efs_raft_role(gr);
+                lead = role == EFS_RAFT_LEADER;
+            }
             pthread_mutex_unlock(&h->mu);
             if (env_on("EFS_GC_DBG"))
                 efs_telemetry_log(0, "raft-host: gc loop g=%d group=%u r=%p role=%d lead=%d\n",
-                        g, h->g[g].group, (void *)h->g[g].r,
-                        h->g[g].r ? efs_raft_role(h->g[g].r) : -1, lead);
+                        g, h->g[g].group, (void *)gr, role, lead);
             if (!lead) {
                 h->orphan_discovery_done[g] = 0;
                 h->orphan_discovery_len[g] = 0;
@@ -15380,6 +15410,37 @@ static int host_pack_session_cleanup(struct efs_raft_host *h,const uint8_t *cmd,
     return EFS_OK;
 }
 
+/* K159: a lease edge answers BUSY while a transaction holds an exclusive intent
+ * on the inode row (lease_open_guard: a rename or unlink of that very inode,
+ * between its PREPARE and RESOLVE). Re-sending the edge cannot succeed before the
+ * RESOLVE applies, and the client's retry sleeps 50 ms (rpc_writer_retry_pause), by
+ * which time a rename loop has replaced the name many times. The event that ends
+ * the BUSY is the group applying the RESOLVE: wait for the next apply of this
+ * group (the pump wakes the sleeper) until the guard no longer answers BUSY, then
+ * propose the identical command once more. OK only when the intent was what answered:
+ * a guard that is not BUSY at the first look means the BUSY came from elsewhere
+ * (the lease or window key, an expired verdict wait) and is left to the client.
+ * No new number: the loop ends after one read grant (HOST_READ_TRIES x HOST_TICK_US,
+ * 400 ms), each wait is the existing apply wait (one grant, BUSY when it expires),
+ * so a lease edge waits at most its first verdict wait, about two grants here and
+ * its second verdict wait. */
+static int host_lease_intent_wait(struct efs_raft_host *h,uint8_t group,
+                                  const uint8_t *cmd,uint32_t clen,int *hint)
+{
+    struct efs_opid_req q;efs_ino_t ino;uint64_t gen,token;unsigned flags;
+    if(host_unpack_lease_edge(cmd,clen,&q,&ino,&gen,&flags,&token)!=EFS_OK ||
+       !(flags&EFS_LEASE_EDGE_OPEN))return EFS_ERR_BUSY;
+    uint64_t end=now_us_()+(uint64_t)HOST_READ_TRIES*HOST_TICK_US;
+    int waited=0;
+    for(;;){
+        if(efs_lease_open_blocked(h->kv,ino)!=EFS_ERR_BUSY)return waited?EFS_OK:EFS_ERR_BUSY;
+        if(now_us_()>=end)return EFS_ERR_BUSY;
+        struct host_view v;host_view_get(&h->gv,group,&v);
+        if(!v.has || host_wait_applied(h,group,v.applied+1,hint)!=EFS_OK)return EFS_ERR_BUSY;
+        waited=1;
+    }
+}
+
 /* An independent result probe crosses fresh ReadIndex; a historical local
  * receipt alone does not establish current authority or cleanup state. */
 static int host_lease_edge_result(struct efs_raft_host *h,const uint8_t *cmd,
@@ -15945,7 +16006,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
             out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=view.has?view.leader:host_pick_peer(h,&group,1,-1);return;
         }
         struct efs_meta_row row;rc=host_read_index(h,group,&hint);
-        if(rc==EFS_OK)rc=efs_meta_apply_get_inode(h->kv,rd64be(cmd+1),&row);
+        if(rc==EFS_OK)rc=host_get_dir_row(h,rd64be(cmd+1),NULL,&row);
         if(rc==EFS_OK) {
             if(cmd[0]==EFS_MD_REQ_EXPIRY_PARENT) {out->index=row.parent;out->salt=row.generation;out->term=row.mode;}
             else {out->index=row.generation;out->salt=row.uid|((uint64_t)row.mode<<32);out->term=row.nlink;}
@@ -15985,7 +16046,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         if(rc==EFS_OK)rc=host_read_index(h,group,&hint);
         if(rc==EFS_OK && (cmd[0]==EFS_MD_REQ_EXPIRY_POLICY || cmd[0]==EFS_MD_REQ_EXPIRY_RECORD ||
                           cmd[0]==EFS_MD_REQ_EXPIRY_POLICY_INFO || cmd[0]==EFS_MD_REQ_EXPIRY_ORIGIN)) {
-            struct efs_meta_row row;rc=efs_meta_apply_get_inode(h->kv,rd64be(cmd+1),&row);
+            struct efs_meta_row row;rc=host_get_dir_row(h,rd64be(cmd+1),NULL,&row);
             if(rc==EFS_OK && row.generation!=rd64be(cmd+9))rc=EFS_ERR_STALE;
             if(rc==EFS_OK && (cmd[0]==EFS_MD_REQ_EXPIRY_POLICY || cmd[0]==EFS_MD_REQ_EXPIRY_POLICY_INFO) && !S_ISDIR(row.mode))rc=EFS_ERR_INVAL;
         }
@@ -16465,6 +16526,10 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
          * 2-byte gap per forwarded reserve). It also let a forwarded txn
          * PREP's BUSY/STALE verdict read as OK. */
         rc = host_propose_wait_idx(h, group, cmd, clen, &hint, &idx);
+        if (rc == EFS_ERR_BUSY && clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION &&
+            cmd[1] == EFS_MD_SESS_LEASE_EDGE_DEFERRED &&
+            host_lease_intent_wait(h, group, cmd, clen, &hint) == EFS_OK)
+            rc = host_propose_wait_idx(h, group, cmd, clen, &hint, &idx);
 #if EFS_FAULTS
         /* EFS_FAULT_FWD_TXN_STALE=<dir>: while <dir>/stale-<node id> exists,
          * the next forwarded TXN_BATCH this leader applied with verdict OK
@@ -17742,7 +17807,7 @@ void server_raft_host_hold(efs_ino_t ino, uint32_t flags, uint64_t owner,
     }
     memset(&row,0,sizeof(row));
     if(rc==EFS_OK) {
-        rc=efs_meta_apply_get_inode(h->kv,ino,&row);
+        rc=host_get_dir_row(h,ino,NULL,&row);
         if(rc==EFS_ERR_NOT_FOUND)rc=EFS_OK; /* replicate a stable refusal */
     }
     if(rc==EFS_OK) {
@@ -17840,6 +17905,37 @@ static void lock_wait_signal_locked(struct efs_raft_host *h, efs_ino_t ino)
             pthread_cond_broadcast(&w->cv);
 }
 
+/* K120 (test only): EFS_FAULT_LOCK_WAITERS_FILE names a file that always holds the queue as it is:
+ * "n=<queued nodes>", "grants=<requests granted from the queue>", then one "ino= owner= seq= refs= joins=" line per node. Written to a temporary
+ * name and renamed, so a reader sees a whole state, never a log line. Caller holds wait_mu. */
+#if EFS_FAULTS
+static void lock_wait_publish_locked(struct efs_raft_host *h)
+{
+    const char *path = getenv("EFS_FAULT_LOCK_WAITERS_FILE");
+    char tmp[600];
+    struct host_lock_wait *w;
+    unsigned n = 0;
+    FILE *f;
+
+    if (!path || snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp))
+        return;
+    for (w = h->wait_head; w; w = w->next)
+        n++;
+    f = fopen(tmp, "w");
+    if (!f)
+        return;
+    fprintf(f, "n=%u\ngrants=%llu\n", n, (unsigned long long)h->wait_grants);
+    for (w = h->wait_head; w; w = w->next)
+        fprintf(f, "ino=%llu owner=%llu seq=%llu refs=%u joins=%llu\n", (unsigned long long)w->ino,
+                (unsigned long long)w->owner, (unsigned long long)w->seq, w->refs,
+                (unsigned long long)w->joins);
+    if (fclose(f) == 0)
+        (void)rename(tmp, path); /* sync: test-only fault or debug hook */
+}
+#else
+#define lock_wait_publish_locked(h) ((void)(h))
+#endif
+
 static void lock_wait_unlink_locked(struct efs_raft_host *h,
                                     struct host_lock_wait *w)
 {
@@ -17856,6 +17952,7 @@ static void lock_wait_unlink_locked(struct efs_raft_host *h,
             if (!t->next)
                 h->wait_tail = t;
     }
+    lock_wait_publish_locked(h);
 }
 
 /* Queue behind the current holders until the request is grantable, then
@@ -17873,6 +17970,7 @@ static int lock_wait_finish(struct efs_raft_host *h,struct host_lock_wait *w,
 {
     pthread_mutex_lock(&h->wait_mu);
     if(w->fenced && !terminal)rc=EFS_ERR_STALE;
+    if(rc==EFS_OK)h->wait_grants++;
     lock_wait_unlink_locked(h,w);
     w->done=1;w->result=rc;w->hint=leader;
     pthread_cond_broadcast(&w->cv);
@@ -17911,6 +18009,7 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
              * stops or loses the group; otherwise the owner's completion
              * ends this wait. */
             uint64_t my=++w->joins;
+            lock_wait_publish_locked(h);
             pthread_cond_broadcast(&w->cv);
             while (!w->done && w->joins==my) {
                 struct timespec ts;
@@ -17953,6 +18052,7 @@ static int host_lock_wait(struct efs_raft_host *h, uint8_t ig,
     w->seq=req->request.id.seq;w->refs=1;w->hint=-1;
     if(h->wait_tail)h->wait_tail->next=w;else h->wait_head=w;
     h->wait_tail=w;
+    lock_wait_publish_locked(h);
     pthread_mutex_unlock(&h->wait_mu);
 
     for (;;) {
@@ -18258,7 +18358,7 @@ void server_raft_host_flock(efs_ino_t ino, uint32_t op, uint64_t owner,
     }
     int row_found=0;memset(&row,0,sizeof(row));
     if(rc==EFS_OK) {
-        rc=efs_meta_apply_get_inode(h->kv,ino,&row);row_found=rc==EFS_OK;
+        rc=host_get_dir_row(h,ino,NULL,&row);row_found=rc==EFS_OK;
         if(q && rc==EFS_ERR_NOT_FOUND)rc=EFS_OK; /* record refusal in apply */
     }
     if (rc == EFS_OK) {
@@ -18347,7 +18447,15 @@ static uint8_t host_lookup_plan_group(struct efs_raft_host *h,efs_ino_t parent,
     return efs_raft_shard_group(efs_kv_inode_shard(dent.ino));
 }
 
-void server_raft_host_lookup(efs_ino_t parent, const char *name,
+/* K159: set by host_lookup_once when its BUSY means "the name was replaced
+ * between the dentry read and the inode read", never for any other BUSY. */
+static __thread int t_lookup_replaced;
+/* The group whose dentry the pass read and the applied index it had published
+ * before that read: the dentry is stale until that group applies past it. */
+static __thread uint8_t t_lookup_group;
+static __thread uint64_t t_lookup_applied;
+
+static void host_lookup_once(efs_ino_t parent, const char *name,
                              struct efs_msg_inode_lookup_reply *reply)
 {
     struct efs_raft_host *h = g_host;
@@ -18433,6 +18541,12 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
         }
     }
     txn.covered=covered;
+    if (rc == EFS_OK) {
+        struct host_view dv;
+        t_lookup_group = efs_raft_shard_group(efs_kv_dentry_shard(parent, name, prow.layout));
+        host_view_get(&h->gv, t_lookup_group, &dv);
+        t_lookup_applied = dv.has ? dv.applied : 0;
+    }
     if (rc == EFS_OK)
         rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
     if (rc != EFS_OK && txn.unhosted_coordinator) {
@@ -18460,8 +18574,10 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
             /* A rename can commit between the dentry and inode reads.
              * Missing the captured inode is not proof that this name is
              * absent: its replacement may already be visible. */
-            if (out->status == EFS_INODE_RPC_NOT_FOUND)
+            if (out->status == EFS_INODE_RPC_NOT_FOUND) {
                 out->status = EFS_INODE_RPC_BUSY;
+                t_lookup_replaced = 1;
+            }
             if (out->status == EFS_INODE_RPC_OK) {
                 out->inode.parent = parent;
                 strncpy(out->inode.name, name, EFS_MAX_NAME - 1);
@@ -18488,8 +18604,10 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
         host_fwd_lookup(h,parent,name,reply,need,2);
         return;
     }
-    if (found_dentry && rc == EFS_ERR_NOT_FOUND)
+    if (found_dentry && rc == EFS_ERR_NOT_FOUND) {
         rc = EFS_ERR_BUSY; /* retry the complete name lookup across replacement */
+        t_lookup_replaced = 1;
+    }
     if (rc == EFS_ERR_NOT_PRIMARY &&
         (!host_hosts(h, EFS_RAFT_GROUP_SHARD) ||
          !host_hosts(h, EFS_RAFT_GROUP_SHARD2))) {
@@ -18519,6 +18637,42 @@ void server_raft_host_lookup(efs_ino_t parent, const char *name,
         read_prof_add(&g_read_prof.lk_lanes, p3 - p2);
         read_prof_add(&g_read_prof.lk_getattr, p4 - p3);
         read_prof_tick();
+    }
+}
+
+/* K159: the BUSY above is a replacement that committed between two reads of
+ * one LOOKUP: the inode read saw the removal, the dentry read did not see the
+ * replacement yet (they apply on different groups). The event that ends it is
+ * the dentry group applying past what this pass read, so the server waits for
+ * that apply (the pump wakes the sleeper) and re-reads, instead of sending BUSY
+ * to a client whose retry sleeps 50 ms (rpc_writer_retry_pause) and, in a tight
+ * rename loop, meets the next replacement. No timer is added: the wait is the
+ * existing apply wait (host_wait_applied, one 400 ms grant) and answers BUSY
+ * when it expires. No new number: passes end after one read grant
+ * (HOST_READ_TRIES x HOST_TICK_US) in total, so a LOOKUP waits at most the
+ * grant plus the wait in progress when it ends. */
+void server_raft_host_lookup(efs_ino_t parent, const char *name,
+                             struct efs_msg_inode_lookup_reply *reply)
+{
+    uint64_t end = now_us_() + (uint64_t)HOST_READ_TRIES * HOST_TICK_US;
+    for (;;) {
+        struct host_view v;
+        t_lookup_replaced = 0;
+        host_lookup_once(parent, name, reply);
+        if (!t_lookup_replaced || reply->rpc.status != EFS_INODE_RPC_BUSY || now_us_() >= end)
+            return;
+        /* A member that began to stop after the pass answers like one: no wait on its behalf. */
+        if (!g_host || !host_accepting(g_host)) {
+            set_inode_rc(&reply->rpc, EFS_ERR_NOT_PRIMARY, -1);
+            return;
+        }
+        host_view_get(&g_host->gv, t_lookup_group, &v);
+        if (v.has && v.applied <= t_lookup_applied &&
+            host_wait_applied(g_host, t_lookup_group, t_lookup_applied + 1, NULL) != EFS_OK) {
+            if (!host_accepting(g_host))
+                set_inode_rc(&reply->rpc, EFS_ERR_NOT_PRIMARY, -1);
+            return;
+        }
     }
 }
 
@@ -19330,7 +19484,14 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
         rc=host_read_index(h,groups[0],&hint);
         if(rc==EFS_OK)covered|=(uint8_t)(1u<<groups[0]);
         struct efs_meta_row parent;
-        if(rc==EFS_OK)rc=efs_meta_apply_get_inode(h->kv,request->create.parent,&parent);
+        /* K161: the parent may be a directory this mount made a moment ago by a cross-group MKDIR whose
+         * intent on this group is not resolved yet. A plain row read misses an intent and answered
+         * NOT_FOUND (the application's ENOENT) for a directory whose mkdir had succeeded. */
+        if(rc==EFS_OK)rc=host_get_dir_row(h,request->create.parent,&covered,&parent);
+        if(rc==EFS_ERR_NOT_PRIMARY) {
+            uint8_t need[2];host_need_both(need);
+            host_retained_create_forward(h,request,out,need,2);return;
+        }
         if(rc==EFS_OK && !S_ISDIR(parent.mode))rc=EFS_ERR_INVAL;
         if(rc!=EFS_OK){set_inode_rc(&out->rpc,rc,hint);return;}
         out->shard=efs_kv_dentry_shard(request->create.parent,request->create.name,parent.layout);
@@ -19421,7 +19582,7 @@ static int host_pver_guard_chain(struct efs_raft_host *h, efs_ino_t dst_parent,
         sh = efs_kv_inode_shard(cur);
         rc = host_read_index(h, efs_raft_shard_group(sh), hint);
         if (rc == EFS_OK)
-            rc = efs_meta_apply_get_inode(h->kv, cur, &r);
+            rc = host_get_dir_row(h, cur, NULL, &r);
         if (rc != EFS_OK)
             return rc;
         if (!S_ISDIR(r.mode))
@@ -19462,7 +19623,7 @@ static int host_expiry_collect(struct efs_raft_host *h,efs_ino_t parent,
         if(rc==EFS_OK)rc=efs_kv_key_pver(v->shard,parent,v->pver_key,&v->pver_len);
         if(rc==EFS_OK)rc=efs_txn_ver_get(h->kv,v->pver_key,v->pver_len,&v->pver);
         struct efs_meta_row row;uint64_t after=0;
-        if(rc==EFS_OK)rc=efs_meta_apply_get_inode(h->kv,parent,&row);
+        if(rc==EFS_OK)rc=host_get_dir_row(h,parent,NULL,&row);
         if(rc==EFS_OK)rc=efs_txn_ver_get(h->kv,v->pver_key,v->pver_len,&after);
         if(rc!=EFS_OK)return rc;
         if(after!=v->pver)return EFS_ERR_BUSY;
@@ -21640,7 +21801,7 @@ static int host_expiry_policy_txn(struct efs_raft_host *h,const uint8_t *cmd,int
         if(rc==EFS_OK)rc=host_read_index(h,EFS_RAFT_GROUP_SHARD2,hint);
         if(rc==EFS_OK)rc=efs_kv_key_pver(shard,root,pver_key,&pver_len);
         if(rc==EFS_OK)rc=efs_txn_ver_get(h->kv,pver_key,pver_len,&pver);
-        if(rc==EFS_OK)rc=efs_meta_apply_get_inode(h->kv,root,&row);
+        if(rc==EFS_OK)rc=host_get_dir_row(h,root,NULL,&row);
         if(rc==EFS_OK)rc=efs_txn_ver_get(h->kv,pver_key,pver_len,&after);
         if(rc==EFS_OK && after!=pver)rc=EFS_ERR_BUSY;
         if(rc==EFS_OK && row.generation!=gen)rc=EFS_ERR_STALE;
@@ -22013,7 +22174,7 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
     }
     if (rc == EFS_OK) {
         stage = 4;
-        rc = efs_meta_apply_get_inode(h->kv, parent, &prow);
+        rc = host_get_dir_row(h, parent, &txn.covered, &prow);
     }
     if (rc == EFS_OK && !S_ISDIR(prow.mode))
         rc = EFS_ERR_INVAL;
@@ -22232,7 +22393,7 @@ mkdir_done:
         rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
     }
     if (rc == EFS_OK)
-        rc = efs_meta_apply_get_inode(h->kv, dent.ino, &crow);
+        rc = host_get_dir_row(h, dent.ino, NULL, &crow);
     if (rc == EFS_OK)
         host_stat_from_row(&crow, &st);
     if (dirop_fail_on(rc))
@@ -23590,7 +23751,7 @@ static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
         }
     }
     int row_found=0;memset(&row,0,sizeof(row));
-    if(rc==EFS_OK){rc=efs_meta_apply_get_inode(h->kv,ino,&row);row_found=rc==EFS_OK;if(rc==EFS_ERR_NOT_FOUND)rc=EFS_OK;}
+    if(rc==EFS_OK){rc=host_get_dir_row(h,ino,NULL,&row);row_found=rc==EFS_OK;if(rc==EFS_ERR_NOT_FOUND)rc=EFS_OK;}
     u.request=*q;
     if(row_found)u.expect_gen=row.generation;
     else if(rc==EFS_OK)u.refusal=EFS_ERR_NOT_FOUND;
@@ -23654,7 +23815,9 @@ submit_utimens:
     if (rc == EFS_OK)
         rc = host_propose(h, g, cmd, clen, &idx, &term, &hint);
     if (rc == EFS_OK)
-        rc = host_wait_settled(h, g, idx, term, &hint);
+        /* K161: the apply's verdict, not only that our entry applied: BUSY for a directory that is still an intent must reach
+         * the client (it retries under the same op-id), not be read back as an unchanged OK. */
+        rc = host_wait_verdict(h, g, idx, term, &hint);
 collect:
     if (rc == EFS_OK)
         rc = host_read_inode_lanes_covered(h, ino, &hint, (uint8_t)(1u << g));
@@ -24059,7 +24222,7 @@ void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
     }
     int row_found = 0;
     if (rc == EFS_OK) {
-        rc = efs_meta_apply_get_inode(h->kv, ino, &row);
+        rc = host_get_dir_row(h, ino, NULL, &row);
         row_found = rc == EFS_OK;
         /* Absence is a stable business result only after replicated apply
          * records it. Otherwise a delayed same-id copy could mutate a row
@@ -24079,7 +24242,9 @@ void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
     if (rc == EFS_OK)
         rc = host_propose(h, g, cmd, clen, &idx, &term, &hint);
     if (rc == EFS_OK)
-        rc = host_wait_settled(h, g, idx, term, &hint);
+        /* K161: the apply's verdict, not only that our entry applied: BUSY for a directory that is still an intent must reach
+         * the client (it retries under the same op-id), not be read back as an unchanged OK. */
+        rc = host_wait_verdict(h, g, idx, term, &hint);
 collect_setattr:
     if (rc == EFS_OK)
         rc = host_read_inode_lanes_covered(h, ino, &hint, (uint8_t)(1u << g));
@@ -24447,7 +24612,7 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
     if (rc == EFS_OK && efs_raft_shard_group(ish) != efs_raft_shard_group(psh))
         rc = host_read_index(h, efs_raft_shard_group(ish), &hint);
     if (rc == EFS_OK)
-        rc = efs_meta_apply_get_inode(h->kv, new_parent, &dprow);
+        rc = host_get_dir_row(h, new_parent, NULL, &dprow);
     if (rc == EFS_OK && !S_ISDIR(dprow.mode))
         rc = EFS_ERR_INVAL;
     if (rc == EFS_OK && dprow.layout != EFS_META_LAYOUT_LOCAL &&
@@ -24455,7 +24620,7 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
         dprow.layout != EFS_META_LAYOUT_SPLITTING)
         rc = EFS_ERR_INVAL;
     if (rc == EFS_OK)
-        rc = efs_meta_apply_get_inode(h->kv, src_ino, &row);
+        rc = host_get_dir_row(h, src_ino, NULL, &row);
     if (rc == EFS_OK && S_ISDIR(row.mode))
         rc = EFS_ERR_INVAL;
     dsh = (rc == EFS_OK)
@@ -24743,7 +24908,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         if (efs_raft_shard_group(dpsh) != efs_raft_shard_group(psh))
             rc = host_read_index(h, efs_raft_shard_group(dpsh), &hint);
         if (rc == EFS_OK)
-            rc = efs_meta_apply_get_inode(h->kv, new_parent, &dprow);
+            rc = host_get_dir_row(h, new_parent, NULL, &dprow);
         if (rc == EFS_OK && !S_ISDIR(dprow.mode))
             rc = EFS_ERR_INVAL;
         if (rc == EFS_OK && dprow.layout != EFS_META_LAYOUT_LOCAL &&
@@ -28121,7 +28286,7 @@ void server_raft_host_readdir(efs_ino_t parent, uint32_t max_ents,
     rc = host_read_index(h, efs_raft_shard_group(efs_kv_inode_shard(parent)),
                          &hint);
     if (rc == EFS_OK)
-        rc = efs_meta_apply_get_inode(h->kv, parent, &row);
+        rc = host_get_dir_row(h, parent, NULL, &row);
     if (rc == EFS_OK && !S_ISDIR(row.mode))
         rc = EFS_ERR_INVAL;
     if (rc == EFS_OK && row.layout != EFS_META_LAYOUT_LOCAL) {
@@ -28185,7 +28350,7 @@ scan_covered:
     if (rc == EFS_OK) {
         struct efs_meta_row after;
         uint8_t need = (uint8_t)(1u << efs_raft_shard_group(efs_kv_inode_shard(parent)));
-        rc = efs_meta_apply_get_inode(h->kv, parent, &after);
+        rc = host_get_dir_row(h, parent, &covered, &after);
         if (rc == EFS_OK && after.layout != EFS_META_LAYOUT_LOCAL)
             for (uint32_t lane = 0; lane < EFS_META_LANES; lane++)
                 if (after.used_shards & (1ull << lane))

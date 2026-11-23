@@ -59,6 +59,7 @@ int efs_client_rpc_past_deadline(void)
     return t_deadline && stats_now_ms() >= t_deadline;
 }
 void efs_client_opid_notify(void) {}
+void efs_client_busy_retry_note(void) {}
 /* open.c's admission wait: never with the watched inode's stripe held. */
 void efs_client_opid_wait(unsigned max_ms)
 {

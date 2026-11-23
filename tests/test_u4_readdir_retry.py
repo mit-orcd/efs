@@ -34,7 +34,8 @@ static int rpc_prof_enabled(void){return 0;} static unsigned long long rpc_prof_
 static void rpc_prof_add(int t,unsigned long long a,unsigned long long b,unsigned long long c,unsigned long long d){(void)t;(void)a;(void)b;(void)c;(void)d;}
 static int rpc_writer_retry_pause(unsigned a){(void)a;pauses++;return 0;}
 static uint32_t raft_group_voters(uint8_t g,int n){(void)g;(void)n;return 7;}
-static struct {uint32_t node_count;} g_client={3};
+static struct {uint32_t node_count;} g_client={3};static void rpc_forget_leader(uint8_t g,efs_node_id_t n,efs_node_id_t h){(void)g;(void)n;(void)h;}
+
 static int rpc_status_to_efs(uint8_t s){return s==EFS_INODE_RPC_BUSY?EFS_ERR_BUSY:EFS_ERR_IO;}
 void efs_readdir_trace(const char*w,uint32_t pe,uint64_t pa,uint32_t m,uint32_t as,const char*an,int rc,const struct efs_msg_inode_readdir_reply*r){(void)w;(void)pe;(void)pa;(void)m;(void)as;(void)an;(void)rc;(void)r;}
 int efs_conn_send_msg(struct efs_conn*c,uint8_t t,const void*p,uint32_t n){
@@ -59,7 +60,7 @@ int efs_conn_recv_msg(struct efs_conn*c,uint8_t*t,void**p,uint32_t*n){
  if(scenario==1)r->format++; /* malformed reply on the replacement member */
  return 0;
 }
-''' + s[a:b] + r'''
+''' + s[s.index('static int rpc_hintless_refused('):s.index('\n}', s.index('static int rpc_hintless_refused('))+2] + s[a:b] + r'''
 int main(void){
  for(scenario=0;scenario<5;scenario++){
   expired=sends=recvs=hooks=drops=releases=pauses=0;

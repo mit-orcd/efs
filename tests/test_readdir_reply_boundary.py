@@ -23,7 +23,8 @@ static void efs_client_conn_release(efs_node_id_t n,struct efs_conn*c){(void)n;(
 static int rpc_prof_enabled(void){return 0;}
 static unsigned long long rpc_prof_now_us(void){return 0;}
 static void rpc_prof_add(int t,unsigned long long a,unsigned long long b,unsigned long long c,unsigned long long d){(void)t;(void)a;(void)b;(void)c;(void)d;}
-static int pauses;static uint32_t raft_group_voters(uint8_t g,int n){(void)g;(void)n;return 7;}static struct {uint32_t node_count;} g_client={3};static int rpc_writer_retry_pause(unsigned attempt){(void)attempt;pauses++;return 0;}
+static int pauses;static uint32_t raft_group_voters(uint8_t g,int n){(void)g;(void)n;return 7;}static struct {uint32_t node_count;} g_client={3};static void rpc_forget_leader(uint8_t g,efs_node_id_t n,efs_node_id_t h){(void)g;(void)n;(void)h;}
+static int rpc_writer_retry_pause(unsigned attempt){(void)attempt;pauses++;return 0;}
 static int rpc_status_to_efs(uint8_t s){return s==EFS_INODE_RPC_BUSY?EFS_ERR_BUSY:EFS_ERR_IO;}
 void efs_readdir_trace(const char*w,uint32_t pe,uint64_t pa,uint32_t m,uint32_t as,const char*an,int rc,const struct efs_msg_inode_readdir_reply*r){(void)w;(void)pe;(void)pa;(void)m;(void)as;(void)an;(void)rc;(void)r;}
 static void test_free(void*p){if(p)freed++;free(p);}
@@ -32,7 +33,7 @@ int efs_conn_send_msg(struct efs_conn*c,uint8_t t,const void*p,uint32_t n){(void
 int efs_conn_recv_msg(struct efs_conn*c,uint8_t*t,void**p,uint32_t*n){(void)c;calls++;struct efs_msg_inode_readdir_reply*r=calloc(1,sizeof(*r));r->status=EFS_INODE_RPC_OK;r->format=EFS_READDIR_FORMAT;r->count=count;r->next_done=next_done;r->next_src=stuck?0:2;if(bad_name)memset(r->next_name,'a',sizeof(r->next_name));r->ents[0].ino=123;r->ents[0].mode=0100644;strcpy(r->ents[0].name,"entry");
 if(framing==1)r->format++;if(framing==4)memset(r->ents[0].name,'x',EFS_MAX_NAME);if(framing==5)r->ents[0].ino=0;if(framing==6)strcpy(r->ents[0].name,"a/b");if(framing==7)r->ents[0].reserved=1;if(framing==8)r->status=255;if(framing==9)r->next_src=65;if(framing==10)r->ents[0].mode=0;if(framing==11||(framing==12&&calls==1)){r->status=EFS_INODE_RPC_BUSY;r->count=0;}
 *p=r;*t=EFS_MSG_INODE_READDIR_REPLY;*n=efs_readdir_reply_len(r);if(framing==2)(*n)--;if(framing==3)(*n)++;if(late)expired=1;return fail;}
-'''+s[a:b]+r'''
+'''+s[s.index('static int rpc_hintless_refused('):s.index('\n}', s.index('static int rpc_hintless_refused('))+2]+s[a:b]+r'''
 static void reset(void){expired=late=fail=bad_name=stuck=framing=0;freed=calls=pauses=0;count=1;next_done=1;}
 int main(void){struct efs_inode ents[2];uint32_t n,src,done;char name[EFS_MAX_NAME];
  for(int f=0;f<17;f++){reset();n=2;src=0;done=77;memset(name,0,sizeof(name));memset(ents,0x5a,sizeof(ents));

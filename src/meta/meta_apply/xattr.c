@@ -156,7 +156,7 @@ int efs_meta_apply_xattr_op(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
         if (rc < 0) return rc;
         if (rc) return reply.rc;
     }
-    rc = efs_meta_apply_get_inode(kv, ino, &row);
+    rc = efs_meta_apply_get_parent_row(kv, ino, &row); /* K161: an unresolved directory is BUSY, not absent */
     if (rc == EFS_ERR_NOT_FOUND) goto record;
     if (rc != EFS_OK) return rc;
     rc = xattr_load(kv, ino, k_xa, &kl, blob, &blen);
@@ -266,7 +266,7 @@ int efs_meta_xattr_get(struct efs_kv *kv, efs_ino_t ino, const uint8_t *name,
     rc = xattr_name_ok(name, nlen, NULL, 0);
     if (rc != EFS_OK)
         return rc;
-    rc = efs_meta_apply_get_inode(kv, ino, &row);
+    rc = efs_meta_apply_get_parent_row(kv, ino, &row); /* K161: an unresolved directory is BUSY, not absent */
     if (rc != EFS_OK)
         return rc;
     if (row.ino != ino)
@@ -309,7 +309,7 @@ int efs_meta_xattr_list(struct efs_kv *kv, efs_ino_t ino, uint8_t *buf,
 
     if (!kv || !len || ino == 0)
         return EFS_ERR_INVAL;
-    rc = efs_meta_apply_get_inode(kv, ino, &row);
+    rc = efs_meta_apply_get_parent_row(kv, ino, &row); /* K161: an unresolved directory is BUSY, not absent */
     if (rc != EFS_OK)
         return rc;
     if (row.ino != ino)

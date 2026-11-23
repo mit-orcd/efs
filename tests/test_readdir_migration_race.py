@@ -27,6 +27,9 @@ static void migrate(void) {
  fired=1; row.layout=EFS_META_LAYOUT_SPLITTING;
  row.used_shards|=1ULL<<lane; hashed_exists=1; local_exists=0;
 }
+/* K161: readdir_impl reads the directory row through the intent-aware reader; no intent exists here. */
+int efs_meta_apply_get_inode(struct efs_kv *kv,efs_ino_t ino,struct efs_meta_row *out);
+int efs_meta_apply_get_parent_row(struct efs_kv *kv,efs_ino_t ino,struct efs_meta_row *out) {return efs_meta_apply_get_inode(kv,ino,out);}
 int efs_meta_apply_get_inode(struct efs_kv *kv,efs_ino_t ino,struct efs_meta_row *out) {
  (void)kv;assert(ino==800);row_reads++;
  if(row_reads==2 && refresh_error)return refresh_error;

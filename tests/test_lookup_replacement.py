@@ -4,7 +4,8 @@ from pathlib import Path
 import subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1]
-s=csrc.module('raft_host');a=s.index('void server_raft_host_lookup(');b=s.index('\n}',a)+2
+s=csrc.module('raft_host');ha=s.index('static inline int host_accepting');ACCEPT=s[ha:s.index('\n}\n',ha)+3]
+a=s.index('static void host_lookup_once(');b=s.index('\n}',a)+2;w=s.index('void server_raft_host_lookup(');wb=s.index('\n}',w)+2
 code=r'''
 static int host_namespace_leader_hint(void *h,unsigned g){(void)h;(void)g;return -1;}
 
@@ -15,8 +16,13 @@ static int host_namespace_leader_hint(void *h,unsigned g){(void)h;(void)g;return
 #include <string.h>
 #include <stdio.h>
 struct lookup_server {efs_node_id_t id;};
-struct efs_raft_host {int running;int raft_id;struct efs_kv *kv;struct lookup_server *s;};
-static __thread int g_coord_hint=-1;static int coord_hint_val=-1,last_hint=-2,read_hint=-1;
+struct host_view {int has;uint64_t applied;};
+struct efs_raft_host {int running,stopping;int raft_id;struct efs_kv *kv;struct lookup_server *s;int gv;};
+static __thread int g_coord_hint=-1;static int coord_hint_val=-1,last_hint=-2,read_hint=-1,waits,stop_in_wait;
+static __thread int t_lookup_replaced;static __thread uint8_t t_lookup_group;static __thread uint64_t t_lookup_applied;
+static void host_view_get(int*gv,uint8_t g,struct host_view*v){(void)gv;(void)g;v->has=1;v->applied=5;}
+#define HOST_READ_TRIES 4
+#define HOST_TICK_US 100
 static struct efs_raft_host h={.running=1},*g_host=&h;
 static struct {uint64_t lk_fwd,lk_total,lk_ri_parent,lk_kv,lk_lanes,lk_getattr;} g_read_prof;
 static int hashed,in_hashed,hashed_error,lanes_error,parent_error,parent_reads,dentry_reads,fences,child_forward_error;
@@ -40,41 +46,48 @@ static int host_read_inode_lanes_covered(struct efs_raft_host*p,efs_ino_t i,int*
 static void host_need_both(uint8_t g[2]){g[0]=0;g[1]=1;}
 int efs_meta_apply_getattr(struct efs_kv*k,efs_ino_t i,efs_txn_coord_fn f,void*u,struct efs_meta_stat*r){(void)k;memset(r,0,sizeof(*r));r->ino=i;if(pending_phase==2){struct efs_txid t={{0}};int d;return f(u,&t,2,&d);}return 0;}
 int efs_meta_apply_getattr_rev(struct efs_kv*k,efs_ino_t i,efs_txn_coord_fn f,void*u,struct efs_meta_stat*r,uint64_t*rev){*rev=1;return efs_meta_apply_getattr(k,i,f,u,r);}
+static int host_wait_applied(struct efs_raft_host*p,uint8_t g,uint64_t i,int*hint){(void)g;(void)i;(void)hint;waits++;if(stop_in_wait)p->stopping=1;else missing_inode=0;return stop_in_wait?EFS_ERR_BUSY:EFS_OK;}
 static void set_inode_rc(struct efs_msg_inode_reply*r,int rc,int h){last_hint=h;r->status=rc==0?EFS_INODE_RPC_OK:rc==EFS_ERR_BUSY?EFS_INODE_RPC_BUSY:rc==EFS_ERR_NOT_PRIMARY?EFS_INODE_RPC_NOT_PRIMARY:rc==EFS_ERR_NOT_FOUND?EFS_INODE_RPC_NOT_FOUND:rc==EFS_ERR_INVAL?EFS_INODE_RPC_INVAL:EFS_INODE_RPC_ERROR;}
 static void stat_to_inode(const struct efs_meta_stat*s,struct efs_inode*i){i->ino=s->ino;}
-'''.replace('int efs_meta_apply_get_inode_tx(',s[s.index('struct host_txn_read_context {'):s.index('static void stat_to_inode(')]+'int efs_meta_apply_get_inode_tx(',1)+s[a:b]+r'''
+'''.replace('static struct efs_raft_host h=',ACCEPT+'static struct efs_raft_host h=',1).replace('int efs_meta_apply_get_inode_tx(',s[s.index('struct host_txn_read_context {'):s.index('static void stat_to_inode(')]+'int efs_meta_apply_get_inode_tx(',1)+s[a:b]+'\n'+s[w:wb]+r'''
 int main(void){struct efs_msg_inode_lookup_reply r;
- parent_error=EFS_ERR_NOT_FOUND;server_raft_host_lookup(1,"absent-parent",&r);
+ parent_error=EFS_ERR_NOT_FOUND;host_lookup_once(1,"absent-parent",&r);
  assert(r.rpc.status==EFS_INODE_RPC_NOT_FOUND&&r.parent_state==EFS_LOOKUP_PARENT_ABSENT&&r.parent.ino==1&&!dentry_reads);
- parent_error=EFS_ERR_IO;server_raft_host_lookup(1,"bad-parent",&r);
+ parent_error=EFS_ERR_IO;host_lookup_once(1,"bad-parent",&r);
  assert(r.rpc.status==EFS_INODE_RPC_ERROR&&r.parent_state==EFS_LOOKUP_PARENT_NONE&&!dentry_reads);
- parent_error=0;read_error=EFS_ERR_IO;int reads=parent_reads;server_raft_host_lookup(1,"unfenced",&r);
+ parent_error=0;read_error=EFS_ERR_IO;int reads=parent_reads;host_lookup_once(1,"unfenced",&r);
  assert(r.parent_state==EFS_LOOKUP_PARENT_NONE&&parent_reads==reads&&!dentry_reads);read_error=0;
- forward=1;child_forward_error=1;server_raft_host_lookup(1,"child-error",&r);
+ forward=1;child_forward_error=1;host_lookup_once(1,"child-error",&r);
  assert(r.rpc.status==EFS_INODE_RPC_ERROR&&r.parent_state==EFS_LOOKUP_PARENT_PRESENT&&r.parent.uid==123);child_forward_error=0;
  for(forward=0;forward<2;forward++){
-  missing_name=0;missing_inode=1;server_raft_host_lookup(1,"replacement",&r);assert(r.rpc.status==EFS_INODE_RPC_BUSY);
-  missing_inode=0;server_raft_host_lookup(1,"replacement",&r);assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.inode.ino==2);
-  missing_name=1;server_raft_host_lookup(1,"absent",&r);assert(r.rpc.status==EFS_INODE_RPC_NOT_FOUND&&r.parent_state==EFS_LOOKUP_PARENT_PRESENT&&r.parent.uid==123);
-  read_error=EFS_ERR_IO;server_raft_host_lookup(1,"replacement",&r);assert(r.rpc.status==EFS_INODE_RPC_ERROR&&r.parent_state==EFS_LOOKUP_PARENT_NONE);read_error=0;
+  missing_name=0;missing_inode=1;t_lookup_replaced=0;host_lookup_once(1,"replacement",&r);assert(r.rpc.status==EFS_INODE_RPC_BUSY&&t_lookup_replaced);t_lookup_replaced=0;
+  missing_inode=0;host_lookup_once(1,"replacement",&r);assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.inode.ino==2);
+  missing_name=1;host_lookup_once(1,"absent",&r);assert(r.rpc.status==EFS_INODE_RPC_NOT_FOUND&&r.parent_state==EFS_LOOKUP_PARENT_PRESENT&&r.parent.uid==123);
+  read_error=EFS_ERR_IO;host_lookup_once(1,"replacement",&r);assert(r.rpc.status==EFS_INODE_RPC_ERROR&&r.parent_state==EFS_LOOKUP_PARENT_NONE);read_error=0;
  }
  forward=0;missing_name=missing_inode=0;
- server_raft_host_lookup(1,"identity",&r);assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.read_node_id==0);
+ host_lookup_once(1,"identity",&r);assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.read_node_id==0);
  struct lookup_server server={.id=3};h.s=&server;
- server_raft_host_lookup(1,"identity",&r);assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.read_node_id==3);h.s=0;
+ host_lookup_once(1,"identity",&r);assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.read_node_id==3);h.s=0;
  forward=1;missing_name=missing_inode=0;
  for(pending_phase=1;pending_phase<=3;pending_phase++){
-  int old=forwarded_lookups;server_raft_host_lookup(1,"pending",&r);
+  int old=forwarded_lookups;host_lookup_once(1,"pending",&r);
   assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.inode.ino==2&&forwarded_lookups==old+1);
  }
  forward=0;pending_phase=0;plan_other=1;pair_error=EFS_ERR_BUSY;
- server_raft_host_lookup(1,"stale-hint",&r);assert(r.rpc.status==EFS_INODE_RPC_OK);
- pair_error=EFS_ERR_NOT_PRIMARY;server_raft_host_lookup(1,"stale-hint",&r);assert(r.rpc.status==EFS_INODE_RPC_OK);
- pair_error=EFS_ERR_IO;server_raft_host_lookup(1,"hint-io",&r);assert(r.rpc.status==EFS_INODE_RPC_ERROR);
+ host_lookup_once(1,"stale-hint",&r);assert(r.rpc.status==EFS_INODE_RPC_OK);
+ pair_error=EFS_ERR_NOT_PRIMARY;host_lookup_once(1,"stale-hint",&r);assert(r.rpc.status==EFS_INODE_RPC_OK);
+ pair_error=EFS_ERR_IO;host_lookup_once(1,"hint-io",&r);assert(r.rpc.status==EFS_INODE_RPC_ERROR);
  plan_other=pair_error=0;
  forward=0;pending_phase=1;coord_error=EFS_ERR_IO;
- int old=forwarded_lookups;server_raft_host_lookup(1,"corrupt",&r);
+ int old=forwarded_lookups;host_lookup_once(1,"corrupt",&r);
  assert(r.rpc.status==EFS_INODE_RPC_ERROR&&forwarded_lookups==old);
+ /* The wrapper the dispatcher calls: a replaced name waits for the apply and re-reads; a member that begins to
+  * stop during the wait answers NOT_PRIMARY without a hint, not BUSY. */
+ forward=0;pending_phase=0;missing_name=0;missing_inode=1;waits=0;
+ server_raft_host_lookup(1,"wrapped",&r);assert(waits==1&&r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.inode.ino==2);
+ missing_inode=1;stop_in_wait=1;waits=0;last_hint=-2;server_raft_host_lookup(1,"wrapped-stop",&r);
+ assert(waits==1&&r.rpc.status==EFS_INODE_RPC_NOT_PRIMARY&&last_hint==-1);stop_in_wait=0;h.stopping=0;missing_inode=0;
  /* The coordinator group's leader reaches the reply on the real LOOKUP path, also after the
   * read-proof loop left the hint at this member (it led the parent's group). */
  forward=0;pending_phase=1;coord_error=EFS_ERR_NOT_PRIMARY;coord_hint_val=2;
@@ -104,7 +117,8 @@ int main(void){struct efs_msg_inode_lookup_reply r;
  }
  return 0;}
 '''
-MUTS={'LOOKUP hint':('hint = txn.coord_leader - 1;','(void)txn;'),
+MUTS={'stop during the wait answers BUSY':('            if (!host_accepting(g_host))\n                set_inode_rc(&reply->rpc, EFS_ERR_NOT_PRIMARY, -1);\n',''),
+ 'LOOKUP hint':('hint = txn.coord_leader - 1;','(void)txn;'),
  'stopping member answers INVAL':('set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */','set_inode_rc(out, EFS_ERR_INVAL, -1);'),
  'stopping member names a hint':('set_inode_rc(out, EFS_ERR_NOT_PRIMARY, -1); /* stopping','set_inode_rc(out, EFS_ERR_NOT_PRIMARY, 1); /* stopping')}
 def build(src,d,name):
