@@ -5218,7 +5218,10 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
             if (host_past_deadline(&end))
                 return EFS_ERR_NOT_PRIMARY;
             usleep(HOST_TICK_US);
-            skip = -1;
+            /* The view may still name the member that just refused (a stopping leader
+             * until the election ends): keep skipping it; any other view clears this. */
+            if (rid != skip)
+                skip = -1;
             prefer_rid = -1;
             continue;
         }
@@ -14779,7 +14782,7 @@ void server_raft_host_mkfs(struct efs_msg_raft_mkfs_reply *out)
     memset(out, 0, sizeof(*out));
     out->leader_hint = -1;
     if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
-        out->rc = EFS_ERR_INVAL;
+        out->rc = EFS_ERR_NOT_PRIMARY;
         return;
     }
     out->salt = h->salt;
@@ -17643,7 +17646,11 @@ void server_raft_host_readlink(efs_ino_t ino,
     struct host_txn_read_context txn = {.host = h};
     memset(out, 0, sizeof(*out));
     out->rpc.status = EFS_INODE_RPC_INVAL;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || !ino) return;
+    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+        set_inode_rc(&out->rpc, EFS_ERR_NOT_PRIMARY, -1); /* stopping: not this member, no hint */
+        return;
+    }
+    if (!ino) return;
     uint8_t ig = efs_raft_shard_group(efs_kv_inode_shard(ino));
     int hint = host_namespace_leader_hint(h, ig);
     if (hint >= 0) { set_inode_rc(&out->rpc, EFS_ERR_NOT_PRIMARY, hint); return; }

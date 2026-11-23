@@ -15,6 +15,7 @@
 #include "efs/version.h"
 #include "efs/storage_capacity.h"
 #include "server_internal.h"
+#include "not_running_reply.h"
 #include "dest_fault.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -301,6 +302,23 @@ void server_handle_conn(struct efs_conn *conn)
             }
         }
 #endif
+        /* A member whose host is not running answers every host-backed request
+         * NOT_PRIMARY without a hint, here and nowhere else. */
+        int not_running = 0;
+        if (!server_raft_host_active()) {
+            uint8_t nrtype = 0;
+            uint32_t nrlen = 0;
+            uint8_t *nr = server_not_running_reply(type, payload, payload_len, &nrtype, &nrlen);
+            if (nrlen == UINT32_MAX) {
+                close_conn = 1;
+                not_running = 1;
+            } else if (nr) {
+                efs_conn_send_msg(conn, nrtype, nr, nrlen);
+                free(nr);
+                not_running = 1;
+            }
+        }
+        if (!not_running)
         switch (type) {
         case EFS_MSG_HEARTBEAT: {
             efs_conn_send_msg(conn, EFS_MSG_HEARTBEAT_ACK, NULL, 0);

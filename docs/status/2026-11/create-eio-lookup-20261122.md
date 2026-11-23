@@ -163,6 +163,51 @@ members' logs for `inode-rpc-error` and `txn-coord-read-index`.
   UNFORMED stay IO, seven mutants); the authority and reuse tests assert each case.
   A stopping coordinator leader or a stopping member of a live cluster was not run.
 
+## 7a. Round 4: one not-running answer in the dispatcher (host-free part)
+
+Round 3 changed 28 handler entries, but `server_handle_conn` checks
+`server_raft_host_active()` first and keeps the value it set before the check
+(INVAL for xattr, readlink, append-holders, create-retained, readdir,
+publication, the lane and writer views; ERROR for getchunks, lookup-path and
+report; no reply at all for LOOKUP and the nine create/getattr/... types). The
+handler entries were reachable only in the window between that check and their
+own, so most of round 3 did not change what a client receives.
+
+- **Source.** `src/server/not_running_reply.h` holds one table of the 25
+  host-backed request types with their reply type and size; the dispatcher calls
+  it once before its type switch and sends NOT_PRIMARY, no hint, for every type
+  in it. A report receipt query gets the receipt reply. The handler entry checks
+  stay as the answer for a direct caller and for the race after the dispatcher's
+  check. `server_raft_host_readlink` was missed in round 3 (INVAL while not
+  running) and now answers like the others; `server_raft_host_mkfs` answers
+  NOT_PRIMARY too.
+- **Dual-group ladder.** `rpc_send_recv_dual_once` paused on a hintless
+  NOT_PRIMARY but did not set `skip = nid`, so the re-pick could land on the
+  member that had just refused. It skips it now, as the single-group ladder does.
+- **`host_remote_cmd_impl`.** It set `skip = rid`, but with a live local view that
+  still named the refusing member (a stopping leader) the next round took the
+  view's leader, found it equal to `skip`, waited a tick and reset `skip` to -1,
+  and asked the same member again every tick until the election ended. The skip
+  now stays while the view names that member.
+- **Tests.** `tests/test_not_running_reply.py` runs the real builder for every
+  message type of the enum (a type that is neither answered nor exempt, with its
+  reason, fails; seven mutants: a silent drop, INVAL, a hint, a short reply, an
+  MKFS rc and hint, the receipt reply); the dispatcher itself is not linked into a
+  test (it needs a live connection and the whole server), so its wiring is a
+  source check: one call, before the switch, the reply sent.
+  `tests/test_remote_cmd_stopping_leader.py` runs the real `host_remote_cmd_impl`
+  against a stopping leader (asked once, then skipped until the view moves; the
+  old reset is a mutant). `tests/test_dual_ladder_not_primary.py` runs the real
+  dual ladder (the re-pick skips the refuser; the missing skip is a mutant).
+- **Owed.** The evidence run (20 orderly and 20 SIGKILL member stops under LOOKUP,
+  readdir, xattr and create load, with the client error counts and the create-eio
+  lines) is in `tests/live/member_stop_loop.py` with
+  `tests/live/y3-not-running-diag.patch`; its results on node9900 were not read
+  yet. Peer and management replies that still say INVAL or BUSY when not running
+  (mkfs entry excepted: mkfs, status, kv_digest, resync, step_down,
+  recovery_group, recovery_scan, recovery_mark, host_append_owner, the BUSY fence)
+  and a fragment PUT during a stop (answers IO) are known and unchanged.
+
 ## 8. The one unexplained `efsd` exit (run 4, `w112-46-5`)
 
 `efsd` node 3 exited with status 1 0.6 s after the cluster started; the harness

@@ -4033,6 +4033,7 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
             unsigned long long sleep_start = rpc_prof_now_us();
             saw_busy = 1;
             target = 0;
+            skip = nid; /* the re-pick must not land on the member that just refused */
             if ((!deadline_bounded && attempt == 15) || rpc_writer_retry_pause((unsigned)attempt) != EFS_OK)
                 goto exhausted;
             unsigned long long sleep_us = rpc_prof_now_us() - sleep_start;
