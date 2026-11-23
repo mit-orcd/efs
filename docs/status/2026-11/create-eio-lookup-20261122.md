@@ -368,6 +368,95 @@ not-running answer itself.
 - **Reproduce.** Extract the tree, apply the patch, build as above, run the command; delete the work
   directory with `~/bin/edelete --force --delete`.
 
+## Not-running answer on a live member, and what K156 closes (Nov 23, second run)
+
+Purpose: K156's owed live evidence of the dispatcher's not-running answer. Verdict: **PASS** for the
+answer end to end (45 answers, 6 request types, 0 application errors, 0 EIO in 12 holds); **NOTRUN**
+for any stop race, which no orderly or SIGKILL stop can produce (below).
+
+**Why the 80 stops of Nov 22 and 23 produced no answer (by reading, with lines).**
+- A stop drains handlers before the host stops. `shutdown_bounded` clears `running` (the accept loop
+  leaves), calls `server_handlers_begin_stop()` and drains every connection handler
+  (`src/server/efsd.c:588-600`); only afterwards does the teardown thread reach `sd_raft`, which calls
+  `server_raft_host_stop()` (`efsd.c:378-382`) and sets `stopping`. A busy handler finishes its
+  request and then closes; a client sees a closed connection and moves to another voter. No
+  request is dispatched on a host that is `stopping`.
+- The start side is the same. `efs_listen_tcp` binds at `efsd.c:1449`, but `accept()` runs at
+  `efsd.c:1629`, after `server_raft_host_start` (`:1544`); a failed host start returns 1 and the
+  daemon exits (`:1544-1549`). Connections that arrive earlier wait in the kernel backlog. No request
+  is served before the host runs.
+- So the dispatcher's not-running answer, and each entry's `host_accepting` check, cover an order
+  the daemon does not produce: they are defence in depth. Paths that call a host entry without the
+  dispatcher (the host's own threads, and the three server-to-server types the page marks exempt)
+  were not audited beyond that list.
+
+**Which window produced the original EIO.** Not a stop. `test_ao_readdir_live.py` stops no member (its
+only stop is the final teardown); the two sightings ran inside injected 400 ms apply sleeps
+(section 2), and the member line named `from=server_raft_host_lookup`. The only non-BUSY to IO
+conversion on that path was `host_txn_coord` (section 3): a coordinator ReadIndex that returned
+NOT_PRIMARY (or a refusal) became `EFS_ERR_IO`, which the client never retries. That path is changed by
+this branch (section 5, `src/server/raft_host.c` `host_txn_coord`: BUSY and NOT_PRIMARY pass through
+as retries; hard failures stay IO). The exact status was never logged (section 3, "Not proven"), so
+the closure is by reading plus `test_txn_coord_read_index.py` and its mutants, not by a live
+rate (about 1 in 2,600 runs).
+- **Closes the observed defect:** the `host_txn_coord` change (round 1) and the LOOKUP entry's retry
+  mapping (`test_lookup_replacement.py`).
+- **Defence in depth, no known live trigger:** the stopping peer's INVAL becoming NOT_PRIMARY
+  (`server_raft_host_submit`, the entries, the dispatcher step, `stopping`, `host_accepting`, the
+  LOOKUP wrapper's cut by a stop), and the exemptions list. The hintless-NOT_PRIMARY ladders in
+  `inode_rpc.c` (`rpc_hintless_refused`) also answer an election (a member with no leader known), a
+  state a live cluster does reach, but no run has shown that either.
+- The observed EIO did not come through a path the branch left unchanged.
+
+**The run.** Tree: the coordinator's wave tree `78a780ce1` on node9900, `cp -a` to a private
+directory, plus `git diff --binary 78a780ce1 HEAD` (gzipped, 7.6 KB, patch rc=0; HEAD `2453461e2`),
+plus `y3-not-running-diag-v2.patch` (rc=0), `make -j16 all && make -j16 tests/faults/efsd`
+rc=0; `python3 -m py_compile` and `tests/test_not_running_reply.py` (Python 3.9, gcc) rc=0.
+Hook: under `EFS_FAULTS` only, while the file named by `EFS_FAULT_HOST_NOT_RUNNING_FILE` exists,
+`server_raft_host_active()` returns 0, so the dispatcher answers every host-backed request
+NOT_PRIMARY without a hint; handlers, entries and the Raft pump are unchanged (the entries'
+`host_accepting` is not toggled: the dispatcher answers first, and 18 tests compile that
+function's text). The file is read per request, no pointer is kept, and nothing is compiled without
+`EFS_FAULTS`; `tests/test_not_running_reply.py` builds the function both ways and has a mutant.
+**It tests the answer end to end, not a stop race.**
+Command: `python3 tests/live/member_stop_loop.py --stops 12 --mode refuse --hold-s 3 --members 3
+--port-base 18700` (EFS_FUSE_PREFIX=/data1/efs/deps/libfuse), exit 0. Per stop one member (1, 2, 3,
+1, ...) answers not-running for 3 s under load on both mounts, then 4 s of load.
+Host: node9900, load average 3.34 at the start and 11.47 at the end (`uptime-run.txt`); the
+coordinator's gate had ended.
+
+| `Y3DIAG-SERVER not-running` by request type | count (12 holds) |
+|---|---|
+| INODE_LOOKUP (43) | 18 |
+| RAFT_MKFS (95, the submit entry: creates, unlinks, xattr writes) | 16 |
+| INODE_GETATTR (47) | 6 |
+| INODE_READDIR (49) | 2 |
+| INODE_GETCHUNKS (69) | 2 |
+| REPORT_CHUNKS (67) | 1 |
+
+All 45 answers fell in the four holds of member 1 (stops 1, 4, 7, 10); members 2 and 3 got none in
+their 8 holds (reading: the clients' noted leader and owner picks go to member 1 first, so a refusing
+follower is rarely asked). Application errors and EIO: 0 in all 12 holds; 23,684 lookups, 23,683
+readdirs and creates ok. `lookup-wait`, `lookup-wait-on-stopping`, `lookup-wait-cut-by-stop`: 0 (the
+wait needs a replaced-name LOOKUP in flight; not seen). `client-status:7` (NOT_PRIMARY) is 0 because
+the ladders consume NOT_PRIMARY before `rpc_status_to_efs`; that the clients moved to another voter
+is shown only by the zero errors and the continued progress of every operation, not by a ladder
+counter. Not verified: the lookup wait never runs on a member that is not accepting (needs a stop
+race); that the hintless ladders skip the refuser at once (unit tests only).
+
+**The steady BUSY (`client-status:5`).** 5,609 over these 12 holds, 1 per 5 NOT_FOUND (28,006) in
+every hold, also with no member refusing in 8 of them (members 2 and 3), and the same ratio in the
+stop runs. It is therefore not caused by the not-running answer or by a stop. Its source I
+cannot name from this trace: `Y3DIAG-CLIENT` prints the status, not the operation. The probable
+cause is the create, unlink or xattr load meeting a normal intent or a lease on the shared directory
+(BUSY is retried inside the client), but that is a reading, not a measurement; naming it needs the
+operation in the diagnostic line.
+
+Raw logs (outside Git): `node9900:~/efs-artifacts/y3-k156-r2-20261123/` (`refuse.log` sha256
+`34d3617daa26e283426370ffc6983c2cdee1061b3ae106f1abece904895ed9d3`, `SHA256SUMS` sha256
+`a406b9632f6c742c0b704815da2b4e6fdffcbb8fdb9162bd13881eb094483e4a`). Trees deleted after the run,
+including the old `/tmp/efs-y3r*`.
+
 ## Limits
 
 - The status behind the IO was not observed; section 3 is a reading of the code
