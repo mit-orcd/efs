@@ -51,17 +51,32 @@ assert not unclassified, ('message types with no not-running answer and no exemp
 assert not (set(HOSTED) | set(EXEMPT)) - names, 'table names a message type that does not exist'
 
 def program():
-    lines = ['#include <stdio.h>', '#include "not_running_reply.h"', 'int main(void){uint8_t rt;uint32_t len;uint8_t *r;']
+    lines = ['#include <stdio.h>', '#include "efs/network.h"', 'static int active, sent, sent_type=-1; static uint32_t sent_len;',
+             'int server_raft_host_active(void){return active;}',
+             'int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t l){(void)c;(void)b;sent++;sent_type=t;sent_len=l;return 0;}',
+             '#include "not_running_reply.h"', 'int main(void){uint8_t rt;uint32_t len;uint8_t *r;']
     for n, (st, field) in HOSTED.items():
         lines.append(f'r=server_not_running_reply(EFS_MSG_{n},NULL,0,&rt,&len);if(!r){{printf("{n} NONE %u\\n",len);}}else{{'
-                     f'int bad=0;for(uint32_t i=0;i<len;i++)if(r[i]&&i!=offsetof({st},{field})&&!({int(n=="RAFT_MKFS")}&&(i<8)))bad++;'
+                     f'int bad=0;for(uint32_t i=0;i<len;i++)if(r[i]&&i!=offsetof({st},{field})&&!({int(n=="RAFT_MKFS")}&&(i<8))&&!({int(n=="INODE_READDIR")}&&i>=offsetof(struct efs_msg_inode_readdir_reply,format)&&i<offsetof(struct efs_msg_inode_readdir_reply,format)+4))bad++;'
                      f'printf("{n} rt=%u len=%u want_rt=%u want_len=%u status=%u bad=%d\\n",rt,len,EFS_MSG_{n}_REPLY,(unsigned)'
-                     f'{"offsetof(struct efs_msg_xattr_reply,data)" if n=="XATTR" else "sizeof("+st+")"},{'7' if n=='RAFT_MKFS' else 'r[offsetof('+st+','+field+')]'},bad);'
+                     f'{"offsetof(struct efs_msg_xattr_reply,data)" if n=="XATTR" else "offsetof(struct efs_msg_inode_readdir_reply,ents)" if n=="INODE_READDIR" else "EFS_GETCHUNKS_REPLY_HDR_LEN" if n=="INODE_GETCHUNKS" else "sizeof("+st+")"},{'7' if n=='RAFT_MKFS' else 'r[offsetof('+st+','+field+')]'},bad);'
+                     + ('{struct efs_msg_inode_readdir q;memset(&q,0,sizeof(q));q.format=EFS_READDIR_FORMAT;q.max_ents=64;'
+                       'printf("readdir validators len_ok=%d for_req_ok=%d\\n",efs_readdir_reply_len_ok(r,len),efs_readdir_reply_for_req_ok(&q,r,len));}' if n == 'INODE_READDIR' else '')
+                     + ('printf("getchunks validator len_ok=%d\\n",efs_getchunks_reply_len_ok(r,len));' if n == 'INODE_GETCHUNKS' else '')
                      + ('{struct efs_msg_raft_mkfs_reply m;memcpy(&m,r,sizeof(m));printf("mkfs rc=%d hint=%d\\n",m.rc,m.leader_hint);}' if n == 'RAFT_MKFS' else '')
                      + 'free(r);}')
     for n in EXEMPT:
         if f'EFS_MSG_{n}' in enum:
             lines.append(f'r=server_not_running_reply(EFS_MSG_{n},NULL,0,&rt,&len);printf("{n} exempt len=%u r=%d\\n",len,r!=NULL);free(r);')
+    # The dispatcher's step: a not-running host gets the answer sent on the connection, a running host gets nothing sent.
+    for n in HOSTED:
+        lines.append(f'active=0;sent=0;r=server_not_running_reply(EFS_MSG_{n},NULL,0,&rt,&len);'
+                     f'printf("step {n} not_running=%d sent=%d type=%d len=%u want_type=%d want_len=%u ",'
+                     f'server_answer_not_running((struct efs_conn*)0,EFS_MSG_{n},NULL,0),sent,sent_type,sent_len,rt,len);'
+                     f'active=1;sent=0;printf("running=%d rsent=%d\\n",server_answer_not_running((struct efs_conn*)0,EFS_MSG_{n},NULL,0),sent);free(r);')
+    for n in EXEMPT:
+        if f'EFS_MSG_{n}' in enum:
+            lines.append(f'active=0;sent=0;printf("step {n} exempt not_running=%d sent=%d\\n",server_answer_not_running((struct efs_conn*)0,EFS_MSG_{n},NULL,0),sent);')
     lines.append('{struct efs_msg_report_chunks q;memset(&q,0,sizeof(q));q.sync=EFS_REPORT_F_RECEIPT;'
                  'r=server_not_running_reply(EFS_MSG_REPORT_CHUNKS,&q,sizeof(q),&rt,&len);printf("receipt len=%u want=%u status=%u\\n",len,'
                  '(unsigned)sizeof(struct efs_msg_report_receipt_reply),r?r[0]:255);free(r);}return 0;}')
@@ -83,6 +98,17 @@ def verdict(out):
         f = l.split()
         if l.startswith('mkfs'):
             if l != 'mkfs rc=-15 hint=-1': return l
+        elif l.startswith('step'):
+            if ' exempt ' in l:
+                if not l.endswith('not_running=0 sent=0'): return l
+            else:
+                d = dict(x.split('=') for x in f[2:])
+                if not (d['not_running'] == '1' and d['sent'] == '1' and d['type'] == d['want_type'] and
+                        d['len'] == d['want_len'] and d['running'] == '0' and d['rsent'] == '0'): return l
+        elif l.startswith('readdir validators'):
+            if l != 'readdir validators len_ok=0 for_req_ok=0': return l
+        elif l.startswith('getchunks validator'):
+            if l != 'getchunks validator len_ok=0': return l
         elif l.startswith('receipt'):
             if f[1] != 'len=' + f[2].split('=')[1] or f[3] != 'status=7': return l
         elif 'NONE' in l: return 'silent drop: ' + l
@@ -100,6 +126,11 @@ MUTANTS = {
     'INVAL instead of NOT_PRIMARY': header.replace('r[e->status] = EFS_INODE_RPC_NOT_PRIMARY;', 'r[e->status] = EFS_INODE_RPC_INVAL;'),
     'a hint on the answer': header.replace('r[e->status] = EFS_INODE_RPC_NOT_PRIMARY;', 'r[e->status] = EFS_INODE_RPC_NOT_PRIMARY; r[e->status + 1] = 2;'),
     'short reply': header.replace('uint32_t n = e->len;', 'uint32_t n = e->len > 8 ? e->len - 1 : e->len;'),
+    'READDIR sends the full struct': header.replace('(uint32_t)offsetof(struct efs_msg_inode_readdir_reply, ents),', '(uint32_t)sizeof(struct efs_msg_inode_readdir_reply),'),
+    'READDIR without the format': header.replace('->format = EFS_READDIR_FORMAT;', '->format = 0;'),
+    'GETCHUNKS sends the full struct': header.replace('EFS_MSG_INODE_GETCHUNKS_REPLY, EFS_GETCHUNKS_REPLY_HDR_LEN,', 'EFS_MSG_INODE_GETCHUNKS_REPLY, (uint32_t)sizeof(struct efs_msg_inode_getchunks_reply),'),
+    'the step answers while the host runs': header.replace('    if (server_raft_host_active())\n        return 0;\n    uint8_t rtype', '    uint8_t rtype'),
+    'the step never sends': header.replace('    efs_conn_send_msg(conn, rtype, r, len);\n', '    (void)conn;\n'),
     'MKFS answers INVAL': header.replace('m.rc = EFS_ERR_NOT_PRIMARY;', 'm.rc = EFS_ERR_INVAL;'),
     'MKFS names a hint': header.replace('m.leader_hint = -1;', 'm.leader_hint = 1;'),
     'receipt query gets the short reply': header.replace('n = (uint32_t)sizeof(struct efs_msg_report_receipt_reply);', '(void)n;'),
@@ -107,13 +138,31 @@ MUTANTS = {
 for name, text in MUTANTS.items():
     assert text != header, name
     assert verdict(run(text)) is not None, ('mutant survived', name)
-# The dispatcher (server_handle_conn needs a live connection and the whole server, so it is not
-# linked here) must call the builder before its type switch and send what it returns.
+# server_handle_conn needs a live connection and the whole server, so it is not linked here; its step above is
+# what runs. The call site is the only text checked: one call, before the type switch, its result gating the switch.
 handler = (root / 'src/server/handler.c').read_text()
-call = 'server_not_running_reply(type, payload, payload_len, &nrtype, &nrlen)'
+call = 'server_answer_not_running(conn, type, payload, payload_len)'
 assert handler.count(call) == 1 and '#include "not_running_reply.h"' in handler
 i, sw = handler.index(call), handler.index('switch (type) {\n        case EFS_MSG_HEARTBEAT')
-assert 0 < i < sw and 'if (!not_running)' in handler[i:sw] and 'efs_conn_send_msg(conn, nrtype, nr, nrlen)' in handler[i:sw]
-assert handler.index('server_raft_host_active()') < i, 'the builder runs only when the host is not active'
+assert 0 < i < sw and 'if (!not_running)' in handler[i:sw] and 'close_conn = 1;' in handler[i:sw]
+# N1: a stop that has begun refuses new requests at once, while `running` stays set for the joins that need the pump.
+import csrc
+host = csrc.module('raft_host')
+fn = host[host.index('int server_raft_host_active(void)'):]
+fn = fn[:fn.index('\n}') + 2]
+act = ('#include <assert.h>\n#include <stdint.h>\nstruct efs_raft_host { int running, stopping; };\n'
+       'static struct efs_raft_host host, *g_host = &host;\n' + fn +
+       'int main(void){host.running=1;assert(server_raft_host_active());host.stopping=1;assert(!server_raft_host_active());'
+       'host.stopping=0;host.running=0;assert(!server_raft_host_active());g_host=0;assert(!server_raft_host_active());return 0;}\n')
+def run_act(text):
+    with tempfile.TemporaryDirectory(prefix='efs-active-') as d:
+        c = Path(d) / 't.c'; c.write_text(text)
+        b = subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', str(c), '-o', str(c.with_suffix(''))], capture_output=True, text=True)
+        assert b.returncode == 0, b.stderr
+        return subprocess.run([str(c.with_suffix(''))], capture_output=True).returncode
+assert run_act(act) == 0
+assert run_act(act.replace('&&\n           !__atomic_load_n(&h->stopping, __ATOMIC_ACQUIRE)', '')) != 0, 'mutant survived: stopping ignored'
+stop = host[host.index('void server_raft_host_stop(void)'):]
+assert stop.index('->stopping, 1,') < stop.index('host_fence_drain();') < stop.index('h->running, 0'), 'stopping must be set first'
 print(f'not-running reply: {len(HOSTED)} host-backed types answered NOT_PRIMARY without a hint in the expected reply type and size, '
       f'{len(EXEMPT)} exempt, every enum type classified; {len(MUTANTS)} mutants refused PASS')

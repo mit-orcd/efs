@@ -2049,6 +2049,12 @@ retry:
     {
         struct efs_msg_inode_readdir_reply *r = payload;
         uint32_t n;
+        if (r->status == EFS_INODE_RPC_NOT_PRIMARY) {
+            /* A stopping member or an election: ask the next voter, bounded by the voter count. */
+            free(payload);
+            payload = NULL;
+            goto transport_retry;
+        }
         if (r->status != EFS_INODE_RPC_OK) {
             int st = rpc_status_to_efs(r->status);
             free(payload);
@@ -2149,6 +2155,14 @@ int efs_client_rpc_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci,
         if (reply.status == EFS_INODE_RPC_NOT_PRIMARY && reply.primary_id &&
             reply.primary_id != nid) {
             target = reply.primary_id;
+            continue;
+        }
+        if (reply.status == EFS_INODE_RPC_NOT_PRIMARY) {
+            /* A stopping member or an election in progress: no hint, so ask another voter. */
+            target = 0;
+            skip = nid;
+            if (rpc_writer_retry_pause(attempt) != EFS_OK)
+                return EFS_ERR_BUSY;
             continue;
         }
         if (reply.status == EFS_INODE_RPC_BUSY) {
@@ -2970,6 +2984,14 @@ int efs_client_rpc_publication(const struct efs_msg_publication *request, int qu
         if(reply.rpc.status==EFS_INODE_RPC_NOT_PRIMARY && reply.rpc.primary_id && reply.rpc.primary_id!=nid) {
             target=reply.rpc.primary_id;continue;
         }
+        if (reply.rpc.status == EFS_INODE_RPC_NOT_PRIMARY) {
+            /* A stopping member or an election in progress: no hint, so ask another voter. */
+            target = 0;
+            skip = nid;
+            if (rpc_writer_retry_pause(attempt) != EFS_OK)
+                return EFS_ERR_BUSY;
+            continue;
+        }
         if(reply.rpc.status==EFS_INODE_RPC_BUSY) {
             if(rpc_writer_retry_pause(attempt)!=EFS_OK)return EFS_ERR_BUSY;
             continue;
@@ -3047,6 +3069,14 @@ int efs_client_rpc_lane_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci, ui
             target = reply.view.primary_id;
             continue;
         }
+        if (reply.view.status == EFS_INODE_RPC_NOT_PRIMARY) {
+            /* A stopping member or an election in progress: no hint, so ask another voter. */
+            target = 0;
+            skip = nid;
+            if (rpc_writer_retry_pause(attempt) != EFS_OK)
+                return EFS_ERR_BUSY;
+            continue;
+        }
         if (reply.view.status == EFS_INODE_RPC_BUSY) {
             if (rpc_writer_retry_pause(attempt) != EFS_OK)
                 return EFS_ERR_BUSY;
@@ -3107,6 +3137,13 @@ int efs_client_rpc_lane_bootstrap(efs_export_id_t export_id, efs_ino_t ino, uint
         if (reply.view.status == EFS_INODE_RPC_NOT_PRIMARY && reply.view.primary_id &&
             reply.view.primary_id != nid) {
             target = reply.view.primary_id;
+            continue;
+        }
+        if (reply.view.status == EFS_INODE_RPC_NOT_PRIMARY) {
+            /* A stopping member or an election in progress: no hint, so ask another voter. */
+            target = 0;
+            if (rpc_writer_retry_pause(attempt) != EFS_OK)
+                return EFS_ERR_BUSY;
             continue;
         }
         if (reply.view.status == EFS_INODE_RPC_BUSY) {

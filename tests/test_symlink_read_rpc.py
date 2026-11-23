@@ -72,7 +72,7 @@ int main(void){
  reset();read_rc=EFS_ERR_IO;server_raft_host_readlink(7,&r);assert(r.rpc.status==EFS_INODE_RPC_ERROR&&!r.target_len&&!r.target[4094]);
  reset();hosted=0;peer_fail=1;server_raft_host_readlink(7,&r);assert(r.rpc.status==EFS_INODE_RPC_NOT_PRIMARY&&!r.target_len&&!r.target[4094]);
  reset();server_raft_host_readlink(0,&r);assert(r.rpc.status==EFS_INODE_RPC_INVAL&&!proofs);
- h.running=0;server_raft_host_readlink(7,&r);assert(r.rpc.status==EFS_INODE_RPC_INVAL&&!proofs);h.running=1;
+ h.running=0;server_raft_host_readlink(7,&r);assert(r.rpc.status==EFS_INODE_RPC_NOT_PRIMARY&&!proofs);h.running=1;
  reset();server_raft_host_readlink(7,&wire);
  uint8_t target[4096];uint32_t n=sizeof(target);memset(target,'z',sizeof(target));
  assert(efs_client_rpc_readlink(1,7,target,&n)==EFS_OK&&n==4095&&target[4094]=='x'&&target[4095]=='z');

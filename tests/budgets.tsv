@@ -287,6 +287,7 @@ python3 tests/test_not_running_answer.py	30	1	fast suite, 30 s ceiling	test	serv
 python3 tests/test_not_running_reply.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.read_index	Every host-backed request type reaching a member whose host is not running is answered NOT_PRIMARY without a hint in its reply type and size; every message type is classified; seven mutants
 python3 tests/test_remote_cmd_stopping_leader.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	A stopping leader named by the local view is asked once and skipped until the view moves; the forgotten skip is refused
 python3 tests/test_dual_ladder_not_primary.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse	The dual-group ladder re-picks another voter after a hintless NOT_PRIMARY; the missing skip is refused
+python3 tests/test_hintless_ladders.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse	The writer-view ladder asks another voter after a hintless NOT_PRIMARY, skipping the refuser; returning the status is refused
 python3 tests/test_atomic_append_host.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.append	Actual atomic append adapter: exact authority, routing and error propagation
 python3 tests/test_host_cover_route.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	Execute production leader routing against committed group membership
 python3 tests/test_namespace_leader_route.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session	Route whole namespace writes only to a proven dual-group parent leader

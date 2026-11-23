@@ -28,7 +28,7 @@ int efs_conn_send_msg(struct efs_conn*c,uint8_t t,const void*p,uint32_t len){(vo
 int efs_conn_recv_msg(struct efs_conn*c,uint8_t*t,void**buf,uint32_t*len){(void)c;
  struct efs_msg_inode_lookup_reply*r=calloc(1,sizeof(*r)+1);assert(r);r->rpc.status=EFS_INODE_RPC_NOT_FOUND;r->parent_state=EFS_LOOKUP_PARENT_PRESENT;r->parent.ino=7;r->parent.uid=123;
  *buf=r;*len=sizeof(*r)+delta;*t=bad_type?EFS_MSG_INODE_GETATTR_REPLY:EFS_MSG_INODE_LOOKUP_REPLY;return 0;}
-static int server_raft_host_active(void){return active;}
+#define serving active
 static void server_raft_host_lookup(efs_ino_t parent,const char*name,struct efs_msg_inode_lookup_reply*out){assert(parent==7&&!strcmp(name,"child"));host_calls++;out->rpc.status=EFS_INODE_RPC_NOT_FOUND;out->parent_state=EFS_LOOKUP_PARENT_PRESENT;out->parent.ino=parent;}
 '''+peer+r'''
 static void handle(uint8_t type,void*payload,uint32_t payload_len){struct efs_conn*conn=&connection;switch(type){

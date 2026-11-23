@@ -199,6 +199,41 @@ own, so most of round 3 did not change what a client receives.
   against a stopping leader (asked once, then skipped until the view moves; the
   old reset is a mutant). `tests/test_dual_ladder_not_primary.py` runs the real
   dual ladder (the re-pick skips the refuser; the missing skip is a mutant).
+- **Review of 2451da63c (B1, N1 to N3).**
+  - *B1, reply shapes.* The first table sent READDIR as the full struct with `format` 0 and GETCHUNKS as the full
+    98 KiB struct. The client, the peer forward and efs-mgmt validate those two by
+    `efs_readdir_reply_for_req_ok` and `efs_getchunks_reply_len_ok` and answered PROTO (EIO). READDIR now sends
+    the header only with `format = EFS_READDIR_FORMAT`; GETCHUNKS sends `EFS_GETCHUNKS_REPLY_HDR_LEN` bytes.
+    `tests/test_not_running_reply.py` runs those validators on the builder's bytes, and runs the dispatcher's
+    step (`server_answer_not_running`, now a function in the header: answers when the host is not serving,
+    sends nothing when it runs, returns 0 for exempt types) with a recording connection, 12 mutants. The
+    dispatcher itself (`server_handle_conn`) is still not linked into a test; only its call site is read
+    (one call, before the switch, gating it).
+  - *Other opcodes walked.* Generic client receives need `plen >= reply_len`; LOOKUP and the mutation replies
+    need the exact struct size, which the table sends; the writer, lane and publication views and
+    APPEND_HOLDERS (mgmt) check `len == sizeof` and read the status before any field; XATTR sends its header,
+    which its callers accept; REPORT_CHUNKS sends the receipt reply only for a receipt query. RDMA streaming
+    replies (chunk data) are not host-backed types and never pass through the table; the post-switch release of an
+    RDMA frame and the free run for an answered request too (read, not run).
+  - *Client ladders that returned the status.* The single-group ladder (`rpc_send_recv_shard_once`), the
+    getchunks ladder and the dual ladder already skip the refuser on a hintless NOT_PRIMARY. The writer-view,
+    publication, lane writer view and lane bootstrap ladders returned it to the caller, and the readdir ladder
+    returned it too (EBUSY at best); they now pause and ask another voter (the readdir ladder uses its
+    `transport_retry`, bounded by the voter count; bootstrap has no skip and re-picks the owner).
+    `tests/test_hintless_ladders.py` runs the writer-view ladder with a mutant; the other four edits are the
+    same few lines and are not run by a test.
+  - *mgmt.* `efs-mgmt` `sess_rpc` retries a NOT_PRIMARY without a hint against the seed up to 8 times, 50 ms
+    apart, and returns it; raft-append-holders and the others print it. Read, not run.
+  - *N1.* The dispatcher gate is now `running && !stopping`; `server_raft_host_stop` sets `stopping` first, so new
+    requests are refused from the start of the stop while `running` stays set for the joins that need the pump
+    (clearing it first would stop the pump under an in-flight propose). Inside the switch the host-backed
+    cases no longer re-read `server_raft_host_active()`: the request was served or answered once, and a stop that
+    begins after the step reaches the handler's own entry check (NOT_PRIMARY), never an INVAL or a drop.
+  - *N2.* `server_raft_host_query_snapshot` and `server_raft_host_query_page` answer BUSY when the host is not
+    serving, since `query_lock` is destroyed during the stop.
+  - *N3, known.* With every member not running the client returns BUSY at its deadline, cycling the
+    members inside the existing backoff. With two members down the dual ladder's single `skip` can alternate
+    between them until the deadline.
 - **Owed.** The evidence run (20 orderly and 20 SIGKILL member stops under LOOKUP,
   readdir, xattr and create load, with the client error counts and the create-eio
   lines) is in `tests/live/member_stop_loop.py` with

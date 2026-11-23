@@ -5,6 +5,7 @@
  * client expects. The client re-resolves and never retries this member
  * because of a hint. A bad payload is not answered here: it reaches its
  * handler (INVAL) only on a running host. */
+#include "efs/network.h"
 #include "efs/protocol.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -35,14 +36,18 @@ static const struct not_running_entry not_running_table[] = {
     NR_INODE(EFS_MSG_INODE_FLOCK, EFS_MSG_INODE_FLOCK_REPLY, struct efs_msg_inode_reply, status),
     NR_INODE(EFS_MSG_INODE_LOOKUP_PATH, EFS_MSG_INODE_LOOKUP_PATH_REPLY, struct efs_msg_inode_lookup_path_reply, status),
     NR_INODE(EFS_MSG_REPORT_CHUNKS, EFS_MSG_REPORT_CHUNKS_REPLY, struct efs_msg_inode_reply, status),
-    NR_INODE(EFS_MSG_INODE_READDIR, EFS_MSG_INODE_READDIR_REPLY, struct efs_msg_inode_readdir_reply, status),
+    /* Variable-length replies: the header only (zero entries), in the format the validators demand. */
+    { EFS_MSG_INODE_READDIR, EFS_MSG_INODE_READDIR_REPLY,
+      (uint32_t)offsetof(struct efs_msg_inode_readdir_reply, ents),
+      (uint32_t)offsetof(struct efs_msg_inode_readdir_reply, status) },
     NR_INODE(EFS_MSG_PUBLICATION, EFS_MSG_PUBLICATION_REPLY, struct efs_msg_publication_reply, rpc.status),
     NR_INODE(EFS_MSG_PUBLICATION_STATUS, EFS_MSG_PUBLICATION_STATUS_REPLY, struct efs_msg_publication_reply, rpc.status),
     NR_INODE(EFS_MSG_PUBLICATION_RETIRE, EFS_MSG_PUBLICATION_RETIRE_REPLY, struct efs_msg_publication_reply, rpc.status),
     NR_INODE(EFS_MSG_LANE_BOOTSTRAP, EFS_MSG_LANE_BOOTSTRAP_REPLY, struct efs_msg_lane_writer_view_reply, view.status),
     NR_INODE(EFS_MSG_LANE_WRITER_VIEW, EFS_MSG_LANE_WRITER_VIEW_REPLY, struct efs_msg_lane_writer_view_reply, view.status),
     NR_INODE(EFS_MSG_INODE_WRITER_VIEW, EFS_MSG_INODE_WRITER_VIEW_REPLY, struct efs_msg_inode_writer_view_reply, status),
-    NR_INODE(EFS_MSG_INODE_GETCHUNKS, EFS_MSG_INODE_GETCHUNKS_REPLY, struct efs_msg_inode_getchunks_reply, status),
+    { EFS_MSG_INODE_GETCHUNKS, EFS_MSG_INODE_GETCHUNKS_REPLY, EFS_GETCHUNKS_REPLY_HDR_LEN,
+      (uint32_t)offsetof(struct efs_msg_inode_getchunks_reply, status) },
     NR_INODE(EFS_MSG_RAFT_MKFS, EFS_MSG_RAFT_MKFS_REPLY, struct efs_msg_raft_mkfs_reply, rc),
 };
 
@@ -74,11 +79,33 @@ static inline uint8_t *server_not_running_reply(uint8_t type, const void *payloa
             memcpy(r, &m, sizeof(m));
         } else {
             r[e->status] = EFS_INODE_RPC_NOT_PRIMARY;
+            if (type == EFS_MSG_INODE_READDIR)
+                ((struct efs_msg_inode_readdir_reply *)r)->format = EFS_READDIR_FORMAT;
         }
         *rtype = e->reply;
         *len = n;
         return r;
     }
     return NULL;
+}
+
+/* The dispatcher's one step: when the host is not running, answer a host-backed request here.
+ * Returns 0 when the request must go on to its handler (host running, or not host-backed),
+ * 1 when it was answered, -1 when it cannot be answered (out of memory: close the connection). */
+static inline int server_answer_not_running(struct efs_conn *conn, uint8_t type, const void *payload,
+                                            uint32_t plen)
+{
+    if (server_raft_host_active())
+        return 0;
+    uint8_t rtype = 0;
+    uint32_t len = 0;
+    uint8_t *r = server_not_running_reply(type, payload, plen, &rtype, &len);
+    if (len == UINT32_MAX)
+        return -1;
+    if (!r)
+        return 0;
+    efs_conn_send_msg(conn, rtype, r, len);
+    free(r);
+    return 1;
 }
 #endif

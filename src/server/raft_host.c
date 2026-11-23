@@ -433,6 +433,7 @@ struct efs_raft_host {
     struct host_lock_wait *wait_tail;
     pthread_t tid;
     int running;
+    int stopping; /* set first by server_raft_host_stop: new requests are refused from here, while running stays set for the joins that still need the pump */
     int started;
     pthread_rwlock_t query_lock;
     pthread_t query_tid;
@@ -13885,6 +13886,7 @@ int server_raft_host_query_snapshot(const struct efs_msg_query_snapshot *req,voi
 {
     if (out) *out=NULL;
     if (!g_host) return EFS_ERR_NOT_FOUND;
+    if (!server_raft_host_active()) return EFS_ERR_BUSY; /* stopping: query_lock is destroyed during the stop */
     if (!req || !out || !len || req->version!=EFS_QUERY_VERSION || !req->root ||
         req->operation!=EFS_QUERY_STATS || req->match>EFS_NAME_CONTAINS || req->ngroups>EFS_QUERY_GROUPS ||
         !req->max_output || req->max_output>EFS_QUERY_MAX_OUTPUT ||
@@ -13931,6 +13933,7 @@ int server_raft_host_query_page(const struct efs_msg_query_snapshot_v4 *req,void
 {
     if (out) *out=NULL;
     if (!g_host) return EFS_ERR_NOT_FOUND;
+    if (!server_raft_host_active()) return EFS_ERR_BUSY; /* stopping: query_lock is destroyed during the stop */
     if (!req || !out || !len || req->base.version!=EFS_QUERY_PAGE_VERSION ||
         !req->base.root || req->base.operation>EFS_QUERY_LS ||
         req->base.ngroups>EFS_QUERY_GROUPS || req->base.match>EFS_NAME_CONTAINS || req->limit>10000 ||
@@ -14271,6 +14274,7 @@ void server_raft_host_stop(void)
 
     if (!h)
         return;
+    __atomic_store_n(&h->stopping, 1, __ATOMIC_RELEASE);
     host_fence_drain();
     __atomic_store_n(&h->query_running,0,__ATOMIC_RELEASE);
     if (h->query_started) pthread_join(h->query_tid,NULL);
@@ -17122,7 +17126,8 @@ void server_raft_host_step_down(const struct efs_msg_raft_step_down *in,
 int server_raft_host_active(void)
 {
     struct efs_raft_host *h = g_host;
-    return h && __atomic_load_n(&h->running, __ATOMIC_ACQUIRE);
+    return h && __atomic_load_n(&h->running, __ATOMIC_ACQUIRE) &&
+           !__atomic_load_n(&h->stopping, __ATOMIC_ACQUIRE);
 }
 
 int server_raft_host_formed(void)
