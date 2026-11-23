@@ -2925,7 +2925,7 @@
     "src/server/put_upload.c": "52aba8996cd756ba2e091a7a375196e81b0510c472a1ff7442791ad05414307d",
     "src/server/query_export_lease.h": "c1bf2e3bd646f19595ea7519057e1e04fbc4a402aa30445efe43aad198edcac4",
     "src/server/query_refresh.h": "e9508ec752fc826ed93079d1b9a9b12589631fe6eee9e5a81eef922f65ceff16",
-    "src/server/raft_host.c": "bc0c731c44324d45840563e6b67ee555f62fe2369f5c6e668362bc2ca17aa357",
+    "src/server/raft_host.c": "b0e74e382392c3eae121bc5d8d233331b3d3a0bd4314cfd80c0460a6e0884a42",
     "src/server/read_index_pair_remote.h": "411cd6d88abfc05300d05e4a3f66bf3b10939907f7ccad55d81a66be31daf5e5",
     "src/server/read_proof.c": "5adcb2c1793a8955301c6862bf87a338f47d78c70a416daa82db7a7848dbaefa",
     "src/server/read_proof.h": "7d73f559c2252c57a06aa32809ca9f0950560949e7c55932bf81596057273eff",
@@ -3518,7 +3518,7 @@
     "tests/test_k152_double_stale.py": "c3ca098a10f850f5503023a9fedf89e6f21f785f175841f1394b5b026e5f67fc",
     "tests/test_k154_foreign_retry.py": "0fdb7cbd692c927a15523cf64e02019c3132c743f81433cad38166eae9e7a159",
     "tests/test_k154_prepared_retry.py": "90bb3b3a71e27d3d5a375732671c7eadbd0f8103716b972855e324f1c5c84009",
-    "tests/test_k161_retained_create_parent.py": "c8a5d27b586ca0fdd06992c523cba578b3ca70674e8bf69666d617344188bf24",
+    "tests/test_k161_retained_create_parent.py": "ee92118a58bc8b5de50183a119c60c9762c3c8f6b79352e75dd10fd2d87420f8",
     "tests/test_k22_leader_admission.py": "c162c0ec3f57b017888a96a719d7289c5dc957639fb311c02ed1da3e8883cd2e",
     "tests/test_k22_snapshot_import.py": "29e87cbfebf5cd3254cc22414175d0b4673cbed7f1bf1f93048b08834d4e44b3",
     "tests/test_k32_entry_count.py": "b1a1f71713ad5258568e35870f5c1872daa9eb201ad5400db47dabf620830ad4",
@@ -3612,7 +3612,7 @@
     "tests/test_member_limit.py": "ef9dac9f73620e46edf000a752917216bb80ec913f79c897048fce526f008d9b",
     "tests/test_member_view.c": "363e175b2df1f897d697d9b563004aff3745c718ee0ebbc777670d0219184810",
     "tests/test_membership.c": "baa26ace0ff158bb2f6830c2b616a0cfa10e039344c9ab0695389e5a11f77966",
-    "tests/test_meta_apply.c": "cfeeeb0c38d3566c9d2c3297c88641947a875d866649056bbe0c80cb7d807873",
+    "tests/test_meta_apply.c": "5dd5875cebd05e7a9502a9c358d5ef2bbe1cec1c5ff397b6a39c9cddd9066e46",
     "tests/test_meta_cmd_namespace.py": "4e17a77ac07601f72b8956b16d08b7b4a71e9fa003487e7c057df0467115b89c",
     "tests/test_meta_flush_batch.py": "d61ff601e129b4869301e827ea527718e460049a4b996dd47c450143072dc01c",
     "tests/test_metadata_read_route.py": "dc5c930de438c004ff72085b5a356cf0a7ba81c46a59ed6bfad0866556d72bcf",
@@ -4040,5 +4040,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "5bfff49b0df6dd5e6f68f64d4ed238318fc3250d"
+  "source_commit": "82029aca06906ec4cb9ad89cfd9cebc587e67cf4"
 }
