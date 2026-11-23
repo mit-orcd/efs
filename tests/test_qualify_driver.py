@@ -199,6 +199,15 @@ try:
     (tree / 'tests/faults/efsd').chmod(0o755)
     assert preflight(['soak'])[0] is None
 
+    # H5: an item may list an N-member topology only if one of its gates runs there.
+    matrix = load(root / 'scripts/qualify_matrix.json')
+    for name, item in matrix['items'].items():
+        for topo in item['topologies']:
+            if topo.endswith('-member'):
+                skipped = matrix['topologies'][f'loopback-{topo.split("-")[0]}'].get('skip', [])
+                gates_ = [c[8:] for c in item['checks'] if c.startswith('qualify:')]
+                assert not gates_ or any(g_ not in skipped for g_ in gates_), (name, topo, gates_)
+
     # H3: every gate's result.json records the work directory's filesystem, free space, mount options, HCA.
     env = Q.host_env(tmp, 'mlx5_9')
     for k in ('work_dir', 'mount_point', 'fs_type', 'mount_options', 'free_bytes', 'total_bytes'):
