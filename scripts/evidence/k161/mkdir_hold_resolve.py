@@ -2,13 +2,13 @@
 """K161: every operation that uses a directory at once, while its cross-group MKDIR is DECIDED but not yet RESOLVED (a live, held window).
 
 Fault build (`make tests/faults/symlink-replay-client tests/faults/efsd`), FUSE, TMPDIR on the test host. 3 loopback members, one mount,
-EFS_FAULT_DIR_SPREAD_MIN=64, EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE=<fifo>. While the FIFO exists a cross-group MKDIR replies once its DECIDE COMMIT is
+EFS_FAULT_DIR_SPREAD_MIN=4 (the base directory is made HASHED with 8 seed files first: a directory below the threshold is LOCAL and its mkdirs are one-group, never deferred; with the old 64 the first operation's 48 attempts never reached it), EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE=<fifo>. While the FIFO exists a cross-group MKDIR replies once its DECIDE COMMIT is
 durable and its RESOLVEs wait for the FIFO (src/server/raft_host.c, host_fault_resolve_defer); the new directory is an intent on its group.
 For every operation in K161_OPS (default: create,mkdir,rename,link,symlink,readdir,rmdir,chmod,utimens,setxattr,listxattr), K161_ROUNDS rounds
 (default 6): mkdir d until a mkdir is deferred (the log shows `host-fault: ...MKDIR_HOLD_RESOLVE_FILE held`), run the operation on d in a thread,
 give it K161_WAIT seconds (default 1.5), then release the FIFO and join. The operation must succeed, either at once (served from the decided intent)
 or after the release (the apply answered BUSY and the client retried): ENOENT or any other errno is a failure. Holds stay under 5 s (recovery resolves an old decision).
-Prints `K161H {json}` (per operation: rounds, deferred, served_while_held, failures) and exits 1 on a failure, 2 if no mkdir was ever deferred."""
+Prints `K161H {json}` (per operation: rounds, deferred, served_while_held, failures) and exits 1 on a failure, 2 (and a `K161H NOTRUN <op>` line) if any operation had no deferred mkdir."""
 import errno, json, os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
@@ -48,7 +48,7 @@ def main():
     work = Path(tempfile.mkdtemp(prefix='efs-k161h-', dir=os.environ.get('TMPDIR')))
     gate = work / 'resolve.fifo'
     env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
-    env.update(EFS_TRANSPORT='tcp', EFS_FAULT_DIR_SPREAD_MIN='64', **{HOLD: str(gate)})
+    env.update(EFS_TRANSPORT='tcp', EFS_FAULT_DIR_SPREAD_MIN='4', **{HOLD: str(gate)})
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     logs = lambda: ''.join(c.last_run(i) for i in (1, 2, 3))
     res, bad, rc = {}, [], 2
@@ -59,6 +59,7 @@ def main():
         k.place_leaders(c, 1, groups=(0, 2), timeout=30)
         m = k.Mount(c, 1, 'mnt', env=env)
         base = m.path / 'k161h'; base.mkdir()
+        for i in range(8): (base / ('seed%d' % i)).write_bytes(b'x')
         for op in OPS:
             r = res[op] = dict(rounds=0, deferred=0, served_while_held=0, failures=0)
             for i in range(ROUNDS * 8):  # a mkdir that is not cross-group is not deferred: try again with a fresh name
@@ -92,7 +93,9 @@ def main():
                     bad.append(dict(op=op, i=i, out=out or 'stuck', alive=t.is_alive()))
         out = dict(ops=OPS, results=res, failures=len(bad), first=bad[:5], load=os.getloadavg()[0])
         print('K161H ' + json.dumps(out), flush=True)
-        rc = 1 if bad else (2 if not any(v['deferred'] for v in res.values()) else 0)
+        notrun = [op for op, v in res.items() if not v['deferred']]
+        for op in notrun: print('K161H NOTRUN %s: no mkdir was deferred in %d attempts' % (op, ROUNDS * 8), flush=True)
+        rc = 1 if bad else (2 if notrun else 0)
         m.close()
     finally:
         release(gate)

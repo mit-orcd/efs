@@ -292,6 +292,7 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py dial_deadline
 	python3 tests/test_report_inode_only.py
 	python3 tests/test_pack_budget.py
+	python3 tests/test_pack_select.py
 	python3 tests/test_pack_compact_schedule.py
 	python3 tests/test_pack_base_reads.py
 	python3 tests/test_net_receive_deadline.py
@@ -587,6 +588,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k136_create_capture.py
 	python3 tests/test_k161_retained_create_parent.py
 	python3 tests/test_k161_fault_hooks.py
+	python3 tests/test_k164_rmdir_order.py
+	python3 tests/test_k166_rename_dseq.py
 	python3 tests/test_k136_own_group.py
 	python3 tests/test_k136_parent_lifetime.py
 	python3 tests/test_k136_create_stamp.py
@@ -759,6 +762,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_forward_once.py
 	python3 tests/test_k33_setup.py
 	python3 tests/test_put_ticket_owner.py
+	python3 tests/test_stage3_tiny_ticket_rounds.py
+	python3 tests/test_stage3_round_phases.py
 	python3 tests/test_put_ticket_batch.py
 	python3 tests/test_put_ticket_settle_apply.py
 	python3 tests/test_put_drain.py

@@ -156,6 +156,7 @@ assert handler.count(call) == 1 and '#include "not_running_reply.h"' in handler
 i, sw = handler.index(call), handler.index('switch (type) {\n        case EFS_MSG_HEARTBEAT')
 assert 0 < i < sw and 'if (!not_running)' in handler[i:sw] and 'close_conn = 1;' in handler[i:sw]
 # N1: a stop that has begun refuses new requests at once, while `running` stays set for the joins that need the pump.
+import os
 import csrc
 host = csrc.module('raft_host')
 fn = host[host.index('int server_raft_host_active(void)'):]
@@ -172,6 +173,25 @@ def run_act(text):
         return subprocess.run([str(c.with_suffix(''))], capture_output=True).returncode
 assert run_act(act) == 0
 assert run_act(act.replace('&&\n           !__atomic_load_n(&h->stopping, __ATOMIC_ACQUIRE)', '')) != 0, 'mutant survived: stopping ignored'
+# K156 live evidence: under EFS_FAULTS only, a file named by EFS_FAULT_HOST_NOT_RUNNING_FILE makes the dispatcher's
+# test report the member as not running (the answer a real stop never reaches: handlers drain first). Without
+# EFS_FAULTS the hook is not compiled; it reads the file per call and keeps no pointer.
+hook = act.replace('#include <stdint.h>', '#include <stdint.h>\n#include <stdlib.h>\n#include <unistd.h>\n#include <stdio.h>', 1)
+assert 'EFS_FAULT_HOST_NOT_RUNNING_FILE' in hook
+hook = hook.replace('int main(void){host.running=1;', 'int main(void){const char *g=getenv("EFS_FAULT_HOST_NOT_RUNNING_FILE");FILE *f;host.running=1;'
+                    'assert(g);assert(server_raft_host_active());f=fopen(g,"w");assert(f);fclose(f);ASSERT_HELD;unlink(g);assert(server_raft_host_active());', 1)
+def run_hook(text, faults, held):
+    with tempfile.TemporaryDirectory(prefix='efs-nrhook-') as d:
+        c = Path(d) / 't.c'
+        c.write_text(text.replace('ASSERT_HELD', 'assert(!server_raft_host_active())' if held else 'assert(server_raft_host_active())'))
+        b = subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror'] + (['-DEFS_FAULTS=1'] if faults else []) +
+                           [str(c), '-o', str(c.with_suffix(''))], capture_output=True, text=True)
+        assert b.returncode == 0, b.stderr
+        env = dict(os.environ, EFS_FAULT_HOST_NOT_RUNNING_FILE=str(Path(d) / 'gate'))
+        return subprocess.run([str(c.with_suffix(''))], capture_output=True, env=env).returncode
+assert run_hook(hook, True, True) == 0, 'hook: file present must make the member not running'
+assert run_hook(hook, False, False) == 0, 'hook must have no effect without EFS_FAULTS'
+assert run_hook(hook.replace('        return 0;\n#endif', '        (void)0;\n#endif'), True, True) != 0, 'mutant survived: hook ignored'
 stop = host[host.index('void server_raft_host_stop(void)'):]
 assert stop.index('->stopping, 1,') < stop.index('host_fence_drain();') < stop.index('h->running, 0'), 'stopping must be set first'
 print(f'not-running reply: {len(HOSTED)} host-backed types answered NOT_PRIMARY without a hint in the expected reply type and size, '

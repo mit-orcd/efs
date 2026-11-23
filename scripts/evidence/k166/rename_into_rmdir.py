@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""K166: a rename into a HASHED directory that an rmdir is about to commit over.
+
+The rename handler's `two_dseq = !(ssh == dsh && s_lane == d_lane)` ignored whether the two parents are one directory: for `mv A/x B/x`
+(same name, so the same lane number) with lane_shard(A,L) == lane_shard(B,L), it bumped only A's lane dseq and never B's. An rmdir of B whose
+emptiness check ran before the rename applied (its witnesses are B's lane dseq values) then committed over the moved child.
+Fault build (`make tests/faults/symlink-replay-client tests/faults/efsd`), FUSE, TMPDIR on the test host, 3 loopback members, two mounts,
+EFS_FAULT_DIR_SPREAD_MIN=4. Fixture: directories are made empty first, a pair (A, B) and a lane L with lane_shard(A,L) == lane_shard(B,L) is
+chosen by the lane functions of src/kv/kv_key.c (ported below), (two directories whose inode numbers share their low 12 bits: lane_shard is then equal for every lane; about 1 pair in 4096, so K166_DIRS=400 directories) A and B are made HASHED (16 seed files), A gets the file x (lane L), B's lane L
+is established (x created and unlinked) and B is emptied.
+  1. the rmdir of B (second mount) is parked right after its emptiness check (EFS_FAULT_RMDIR_HOLD_EMPTY_FILE);
+  2. rename(A/x, B/x) on the first mount while it is parked;
+  3. the hold is released.
+Prints `K166 {json}` and a verdict. DEFECT (exit 1): the rename returned 0 and the rmdir returned 0 (stat(B) ENOENT, x unreachable).
+Exit 0: no defect (the rmdir was refused). Exit 2: setup failure (no pair found, a hold never held, or the rename did not return while parked).
+The fault build logs `k166: rename same=.. ssh=.. dsh=.. s_lane=.. d_lane=.. two_dseq=..` (printed under `trace`)."""
+import errno, json, os, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
+import k33_daemons as k  # noqa: E402
+
+RH = 'EFS_FAULT_RMDIR_HOLD_EMPTY_FILE'
+NDIRS = int(os.environ.get('K166_DIRS', '400'))
+
+
+def lane(name):
+    h = 2166136261
+    for b in name.encode():
+        h = ((h ^ b) * 16777619) & 0xffffffff
+    return h % 64
+
+
+def lane_shard(ino, ln):
+    h = (ino * 2654435761) & 0xffffffff
+    return ((ino & 0xfff) + ln * (2 * (h & 0x7ff) + 1)) & 0xfff
+
+
+def release(gate):
+    if gate.exists():
+        fd = os.open(gate, os.O_RDWR | os.O_NONBLOCK); gate.unlink(); os.close(fd)
+
+
+def main():
+    k.FUSE = k.root / 'tests/faults/symlink-replay-client'
+    if not k.fuse_ok():
+        print('NOTRUN: needs FUSE and tests/faults/symlink-replay-client'); return 0
+    work = Path(tempfile.mkdtemp(prefix='efs-k166-', dir=os.environ.get('TMPDIR')))
+    rg = work / 'empty.fifo'
+    env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
+    env.update(EFS_TRANSPORT='tcp', EFS_FAULT_DIR_SPREAD_MIN='4', **{RH: str(rg)})
+    out, rc = {}, 2
+    c = k.Cluster(work, 'c', (1, 2, 3), env)
+    logs = lambda: ''.join(c.last_run(i) for i in (1, 2, 3))
+    def until(what, fn, seconds=30):
+        end = time.monotonic() + seconds
+        while not fn():
+            c.check_alive()
+            if time.monotonic() > end:
+                raise AssertionError('timed out: ' + what)
+            time.sleep(0.05)  # the poll cadence of k33_daemons.wait_log
+    try:
+        for i in (1, 2, 3):
+            c.start(i, join=None if i == 1 else 1, quota='8G')
+        c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+        k.place_leaders(c, 1, groups=(0, 2), timeout=15)
+        m, rm = k.Mount(c, 1, 'rename'), k.Mount(c, 2, 'remove')
+        dirs = []
+        for i in range(NDIRS):
+            d = m.path / f'd{i}'; d.mkdir(); dirs.append((d, d.stat().st_ino))
+        pick = None
+        for a, ia in dirs:
+            for b, ib in dirs:
+                if a == b:
+                    continue
+                for ln in range(64):
+                    if lane_shard(ia, ln) == lane_shard(ib, ln):
+                        pick = (a, b, ln); break
+                if pick: break
+            if pick: break
+        out['inos'] = [ia for _, ia in dirs][:12]
+        assert pick, 'no directory pair with equal lane shards in %d directories' % NDIRS
+        A, B, ln = pick
+        x = next(n for n in (f'x{j}' for j in range(1 << 14)) if lane(n) == ln)
+        out.update(A=A.name, B=B.name, lane=ln, name=x)
+        for d in (A, B):
+            for i in range(16):
+                (d / f'seed{i}').write_bytes(b'x')
+        (A / x).write_bytes(b'k166')
+        (B / x).write_bytes(b'y'); (B / x).unlink()  # B's lane ln is established
+        for ch in B.iterdir():
+            ch.unlink()
+        out['b_mtime_before'] = B.stat().st_mtime_ns
+        os.mkfifo(rg)
+        def rmd():
+            try: os.rmdir(rm.path / B.name); out['rmdir'] = 0
+            except OSError as e: out['rmdir'] = errno.errorcode.get(e.errno, e.errno)
+        tr = threading.Thread(target=rmd, daemon=True); tr.start()
+        until('the rmdir parked after its emptiness check', lambda: f'host-fault: {RH} held' in logs())
+        res = {}
+        def ren():
+            try: os.rename(A / x, B / x); res['rename'] = 0
+            except OSError as e: res['rename'] = errno.errorcode.get(e.errno, e.errno)
+        tn = threading.Thread(target=ren, daemon=True); tn.start(); tn.join(timeout=8)
+        out['rename_returned_while_parked'] = not tn.is_alive()
+        release(rg)
+        tr.join(30); tn.join(30)
+        out['rename'] = res.get('rename', 'blocked')
+        out['threads_done'] = not tr.is_alive() and not tn.is_alive()
+        try: os.stat(B); out['stat_B'] = 'ok'
+        except OSError as e: out['stat_B'] = errno.errorcode.get(e.errno, e.errno)
+        if out['stat_B'] == 'ok':
+            out['b_mtime_after'] = B.stat().st_mtime_ns
+            out['b_mtime_moved'] = out['b_mtime_after'] != out['b_mtime_before']
+            out['x_in_B'] = (B / x).exists(); out['x_in_A'] = (A / x).exists()
+        else:
+            try: (A / x).stat(); out['x_in_A'] = True
+            except OSError: out['x_in_A'] = False
+        out['trace'] = [l.strip() for l in logs().splitlines() if 'k166:' in l][-3:]
+        out['load'] = os.getloadavg()[0]
+        defect = out['rename'] == 0 and out.get('rmdir') == 0
+        print('K166 ' + json.dumps(out), flush=True)
+        print('K166 ' + ('DEFECT' if defect else 'no defect in this run'), flush=True)
+        rc = 1 if defect else (0 if out['rename_returned_while_parked'] and out['threads_done'] and out['trace'] else 2)
+        m.close(); rm.close()
+    except AssertionError as e:
+        print('K166 SETUP: %s; out=%s' % (e, out))
+    finally:
+        release(rg)
+        c.stop_all()
+        if os.environ.get('K166_KEEP'): print('K166 kept', work)
+        else: subprocess.run([os.path.expanduser('~/bin/edelete'), '--force', '--delete', str(work)])
+    return rc
+
+
+if __name__ == '__main__':
+    sys.exit(main())

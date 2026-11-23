@@ -102,3 +102,68 @@ handler does not help: the caller's tuple no longer matches (K126 refuses it), s
 
 What remains is the window. Fewer rounds between capture and decision would lower the odds; that is a change of the transaction's
 shape (pin the lanes in the first PREPARE round instead of after it), not a guard change, and was not attempted.
+
+## Step 2 evidence for the user's decision (Nov 23, node9900)
+
+Purpose: K159 step 2 (the retried LOOKUP takes the OPEN lease, branch `claude/x5-k159-fix`). Verdict for the kernel question:
+PASS (the pin survives). Step 2 itself stays unmerged. Tested source: `c7979130e` (step 2 on the first form of step 1) against
+`7a7743187` (step 1 alone, the branch merged into wave 117); the later step 1 edits of devel (K156 stop check in the lookup wait) are
+not in either. Host node9900, Linux 5.14.0-687.el9, 3 loopback members, 2 mounts, TCP, FUSE; trees: `c7979130e` shipped as one
+gzipped tree, the step 1 tree = that tree plus the gzipped diff `c7979130e` to `7a7743187`, the trace tree = that tree patched on
+the host. Raw logs: `~/efs-artifacts/x5-k159-20261123/s2/` (SHA256SUMS in the parent directory); not committed.
+
+### Does the pin survive the kernel's second LOOKUP? Yes, 90 of 90
+
+Method: trace tree = `c7979130e` with the two server waits of step 1 switched off (so OPEN meets ESTALE often; step 2 needs an
+ESTALE to arm), `K159P` stderr lines in `lookup_pin_open_done`, the retried LOOKUP and `k159_pin_put`, and libfuse `-d` on mount B
+(every request with opcode, nodeid and pid). `K131_MODES=rdonly K126_ROUNDS=900`, then 300 in an earlier run (14 events, same result).
+
+Every ESTALE OPEN (90 of 90, one reader pid) was followed by exactly this, all in the reader's pid:
+`OPEN nodeid=A` answers ESTALE (arms the pid) - `LOOKUP` of the directory - `LOOKUP` of `f` (armed: internal open, `pin_put` ino B) -
+`BATCH_FORGET` (the kernel drops its reference to A) - second `LOOKUP` of `f` (armed again: `pin_put` ino B, replacing the first
+reference) - `OPEN nodeid=B` - answered 0 and the pin ended. In all 90 events the second LOOKUP happened, the OPEN named the pinned
+inode, and it succeeded. The FORGET came between the two LOOKUPs and did not drop the pin (FORGET no longer touches it).
+
+Not verified: other kernels, a non-zero `entry_timeout`, a multi-threaded application whose threads walk with different pids (the
+FUSE request carries one pid), a hard-linked or renamed-in-flight walk deeper than one directory.
+
+### ESTALE, step 1 against step 2 (same host, 3 rounds each, interleaved, exit codes all 0)
+
+`K131_MODES=rdonly,wronly,trunc,creat K126_ROUNDS=1000` (2,000 renames: f and g), opens 58k to 73k per run:
+
+| round | step 1 ESTALE (per 1,000 renames) | step 2 ESTALE | test seconds s1 / s2 | load average before s1 / s2 |
+|---|---|---|---|---|
+| 1 | 1 (0.5) | 0 | 36.5 / 38.2 | 1.3 / 8.7 |
+| 2 | 2 (1.0) | 0 | 34.3 / 34.1 | 10.1 / 8.1 |
+| 3 | 16 (8.0) | 0 | 46.1 / 37.5 | 8.5 / 7.8 |
+
+`K131_MODES=rdonly K126_ROUNDS=5000` single reader (about 17,500 opens): 0, 0, 0 for both. The O_TRUNC mode slows both alike
+(see above); step 2 does not change the time.
+
+The step 2 numbers come from the first form of step 1 plus step 2; they say step 2 removes the residue of step 1 in these runs (0
+of about 185,000 opens against 19 of about 194,000), not that the merged form behaves the same. Three runs each is a small sample.
+
+### K165: truncating readers on one file (step 1, `K131_MODES=trunc,...`, 500 rounds = 1,000 renames, 2 runs each)
+
+Run time includes the 500 renames over `f` (about 2 s). Guard attempts counted from the members' `rename guard attempt begin` lines.
+
+| readers | seconds | guard attempts per rename | renames over `g`: median / p90 / max ms | over 40 ms of 500 |
+|---|---|---|---|---|
+| 1 | 21.9, 23.3 | 6.0, 6.8 | 10.8 / 70 / 918 and 15.6 / 94 / 1,077 | 89, 110 |
+| 2 | 27.1, 46.8 | 7.7, 12.8 | 21.2 / 109 / 623 and 33.6 / 210 / 834 | 153, 233 |
+| 4 | 31.2, 28.7 | 8.6, 7.7 | 34.1 / 127 / 561 and 28.8 / 112 / 395 | 213, 185 |
+
+Load average before the runs 5.6 to 7.7. No rename failed or hit its deadline in any run (all exit 0; the slowest single rename was
+1.08 s). The cost is bounded in these runs: 6 to 13 attempts per rename, and it did not grow from two to four readers; renames
+over `g` take 11 to 34 ms at the median and 0.4 to 1.1 s at worst. Not examined: more than four readers, readers on several
+files, a rename loop that is itself slower than 3 ms, a cluster under other load.
+
+### What merging step 2 into devel `72c7fcea2` takes
+
+Merged devel into `claude/x5-k159-fix` as `4aa0dc9b0`. Twelve files conflicted, none of them step 2's own client files
+(`lookup.c`, `lookup.h`, `ll_run.c`, `main.c` merged without a conflict): all were the first form of step 1 against its reviewed form
+(`raft_host.c` lookup wait, `raft-host-map.md`, the `test_k159_lookup_replaced.py`, `test_k131_rename_open.py` and
+`test_lookup_replacement.py` tests, the page) or lists that two branches both extend (Makefile, budgets, two READMEs with their test
+counts, the function-list stubs of `test_lookup_errno.py` and `test_lookup_parent_authority.py`). Resolution: devel's version for
+step 1, step 2's pieces kept. After it the Mac-runnable K159, lookup and open tests pass, `make docs-check` and
+`tests/test_code_graph.py` pass. Not done: a Linux build and the gate on the merged head, and the measurements above on it.

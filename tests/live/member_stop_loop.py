@@ -2,7 +2,10 @@
 """K156 round 4: what a client sees when one member of a loaded cluster stops.
 
 Usage: python3 tests/live/member_stop_loop.py [--stops 20] [--mode term|kill|both]
-           [--members 3] [--port-base 18700] [--load-s 4] [--keep]
+           [--members 3] [--port-base 18700] [--load-s 4] [--hold-s 3] [--keep]
+
+--mode refuse (tests/faults/efsd only): no stop; per stop one member answers every host-backed request NOT_PRIMARY
+without a hint for --hold-s seconds (EFS_FAULT_HOST_NOT_RUNNING_FILE), so the dispatcher's not-running answer is produced live
 
 Run from the root of a tree built with `make all tests/faults/efsd` after
 `patch -p1 < tests/live/y3-not-running-diag-v2.patch` (v2 matches the K156 round 6 dispatcher
@@ -83,15 +86,19 @@ PATTERNS = [('server-not-running', r'Y3DIAG-SERVER not-running type=(\d+)'),
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--stops', type=int, default=20)
-    ap.add_argument('--mode', default='both', choices=('term', 'kill', 'both'))
+    ap.add_argument('--mode', default='both', choices=('term', 'kill', 'both', 'refuse'))
     ap.add_argument('--members', type=int, default=3)
     ap.add_argument('--port-base', type=int, default=18700)
     ap.add_argument('--load-s', type=float, default=4.0)
+    ap.add_argument('--hold-s', type=float, default=3.0)
     ap.add_argument('--keep', action='store_true')
     a = ap.parse_args()
     work = Path(tempfile.mkdtemp(prefix='efs-y3-stop-', dir=os.environ.get('TMPDIR')))
     env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_TEST_')}
     ids = list(range(1, a.members + 1))
+
+    def gate_env(i):
+        return {'EFS_FAULT_HOST_NOT_RUNNING_FILE': str(work / f'not-running-{i}')}
     c = Cluster(work, 'c', ids, env, disc_port=a.port_base + 99)
     for h in c.held:
         h.close()
@@ -103,9 +110,9 @@ def main():
     errs, ops = collections.Counter(), collections.Counter()
     bad = False
     try:
-        c.start(1)
+        c.start(1, extra_env=gate_env(1))
         for i in ids[1:]:
-            c.start(i, join=1)
+            c.start(i, join=1, extra_env=gate_env(i))
         for i in ids:
             c.wait_log(i, r'(formed: %d members|n=%d formed|membership revision \d+: %d members)'
                        % (a.members, a.members, a.members), timeout=120, run=False)
@@ -124,16 +131,24 @@ def main():
                 sizes = {('n', i): len(c.log(i)) for i in ids}
                 sizes.update({('m', m.path.name): len(m.text()) for m in mounts})
                 errs.clear()
-                if mode == 'term':
+                if mode == 'refuse':
+                    # The member keeps running; its dispatcher answers NOT_PRIMARY without a hint (EFS_FAULTS build).
+                    gate = work / f'not-running-{node}'
+                    gate.touch()
+                    time.sleep(a.hold_s)
+                    gate.unlink()
+                    time.sleep(a.load_s)
+                elif mode == 'term':
                     c.expect_exit(node)
                     c.stop(node)
                 else:
                     c.expect_exit(node)
                     c.stop(node, signal.SIGKILL)
-                time.sleep(a.load_s / 2)
-                c.restart(node)
-                c.wait_log(node, r'node \d+ listening on', timeout=120)
-                time.sleep(a.load_s)
+                if mode != 'refuse':
+                    time.sleep(a.load_s / 2)
+                    c.restart(node, extra_env=gate_env(node))
+                    c.wait_log(node, r'node \d+ listening on', timeout=120)
+                    time.sleep(a.load_s)
                 cnt = collections.Counter()
                 for i in ids:
                     cnt += scan(c.log(i)[sizes[('n', i)]:], PATTERNS)
