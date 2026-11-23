@@ -25,6 +25,7 @@ poll (landed fix: 22 percent).** Row: [K153](../k/K153.md). Follows
 | Fence: a writer whose stripes were all held slept to its deadline (30 s) and got EAGAIN | both fence latches (`inode_rpc.c`) signal pressure waiters; the admission loop returns EIO when fenced |
 | Commit: `dcache_note_committed` made a bodyless entry metadata-idle without a signal | it signals every waiter (`efs_buf_pressure_progress`, `write.c`). A filter that woke only metadata-blocked waiters was tried and removed: a waiter judged "metadata fits" at the commit could lose that room to another thread afterwards, and no later event would be judged in its favour. Case (5c) reproduces it and failed on `9fac7e335` |
 | Missed reclaim event (review round two): a body still pinned during the waiter's trim, unpinned between the trim and the wait, was never trimmed; the waiter slept to its deadline (`result=-35 elapsed_ms=2009` at a 2000 ms deadline) | `efs_rdcache_trim` and `efs_dcache_trim_metadata` run at the top of every pass, right after `efs_buf_pressure_reset()`; the trims after the wake are gone. A progress event after the reset is now either seen by that trim or latched. Test case (2b) failed on `158dd3e3c` and passes; mutant `drop loop-top trims` |
+| Early-drain pass slept with room available (older than this branch): a candidate exists at the entry check, another thread drains it, the pass finds none, the first pass skipped its reserve and the reset cleared what the drain latched | the skipped reserve is made, armed, before the wait (`reserve_skipped`); case in `test_pressure_contention.py` and a mutant |
 | Fence with room arriving together | the fence check runs first in the pass, before the trims and the reserve: fail closed (`-EIO`), case (2c) |
 | Stall after a drain | `first_held` is cleared after a successful drain, so the cycle break cannot end a pass that made progress |
 | Duplicate predicate | `efs_buf_reserve_request` calls `room_for_locked` |
@@ -60,10 +61,10 @@ sticky error descriptions (`tests/test_wb_runtime.py`), but admission does not r
 
 ## Mutants (`scripts/evidence/k153/pressure_mutants.py`)
 
-14 mutants: drop the per-pass reset (spin), the fence check, the read unpin signal, the dcache pin
+15 mutants: drop the per-pass reset (spin), the fence check, the read unpin signal, the dcache pin
 release signal, the commit signal, the fence signal, the room filter, the count raise before arming, the
 broadcast, notify before the decrement, the loop-top trims, the `first_held` clear after a drain
-(`test_pressure_contention.py`), the signaler fence, the waiter fence. On node9900 (x86-64) 13 of 14 are
+(`test_pressure_contention.py`), the pre-wait reserve of an early-drain pass (same test), the signaler fence, the waiter fence. On node9900 (x86-64) 14 of 15 are
 killed by an aborted test binary or a source assertion; the survivor is the waiter fence (above, expected).
 Before this branch three of these (reset, read, dcache pin) survived the landed tests. The commit and fence
 signals are also held by source-text assertions; the fence latches are driven through the real functions
@@ -71,6 +72,9 @@ signals are also held by source-text assertions; the fence latches are driven th
 pool function, not by a run of the function.
 
 ## Cost of the wake design (stated, not removed)
+
+With K blocked writers, each commit of a cached entry wakes all K; each re-runs one pass: the two trims,
+one reserve under `g_bp_mu`, and up to 16 stripe trylocks.
 
 Every full progress event (`efs_buf_pressure_progress`: PUT window close, read-cache fill at `read.c`,
 last read unpin, dcache pin release, commit, fence) marks every waiter changed. Each woken waiter then
@@ -80,6 +84,21 @@ list under `g_bp_mu`: O(waiters) per freed body. A waiter blocked only on metada
 read-cache trim; that is not done, because it needs a test showing no lost wake (the filter above is the
 cautionary case). This is the likeliest remaining source of the 9 percent CPU and of 4 times the poll's
 slow-path entries; not isolated by a run.
+
+## Known limits (no code change)
+
+- A FUSE interrupt does not end the wait: a blocked writer leaves at its deadline (at most 800 ms without an
+  RPC deadline), as with the poll.
+- Case 6b in the gate is a smoke check (20000 rounds): it is unlikely to kill the dropped signaler-fence
+  mutant. Only `pressure_mutants.py` (4M rounds, x86-64) shows that kill; the gate row is 10 s (solo 0.25 s;
+  0.7 to 1.5 s in 20 runs with 24 spinners on 8 cores of node9900, all 20 passing).
+- Zero or tiny budget (devel `c60946b3f`, `buf_init` fits `g_hard`, `g_drain`, `g_read` to the cgroup limit and
+  can set them to 0): `room_for_locked` is false for any request larger than `g_hard`, so
+  `efs_buf_reserve_request` returns BUSY, never NOMEM. A writer then waits in the admission loop with no
+  candidate; capacity releases never wake it (the room filter cannot be met) but progress events do, and the
+  absolute deadline bounds it: it ends with `-EAGAIN` at the RPC deadline or after 800 ms, not a wait without
+  an end (read, not run on Linux). It does cost the whole deadline for a request that can never fit; failing
+  fast with `-ENOMEM` when `bytes > g_hard` would be a follow-up, not done here.
 
 ## Cost under pressure: 8 rounds, three trees per round, order rotated
 
@@ -121,10 +140,14 @@ same across trees.
 | 10 runs each, started 4 min into the gate, alone in their own TMPDIR | `test_u4_wait_queue` 0 failures of 10; `test_k122_same_chunk` 0 of 10; `test_k122_same_chunk 4k-disjoint` 0 of 10. The previous round's K122 failures (one call 1.33 s against a 1.00 s bound) did not recur in the gate or in these 30 runs |
 | `tests/sanitizer_check.sh tsan` | PASS, 70 run, 0 failed |
 | `tests/sanitizer_check.sh asan` | PASS, 84 run, 0 failed |
-| mutants on node9900 (x86-64) | 13 of 14 killed; the survivor (waiter fence) is expected |
+| mutants on node9900 (x86-64) | 14 of 15 killed (run on `7aaffe20b`); the survivor (waiter fence) is expected |
 | `tests/test_pressure_*.py`, `test_session_latch_tsan.py` on the Mac | PASS |
 
-Known gap: the pressure and CPU tables above are for `5e56dbbcc`, not re-measured on the final head.
+Owed on a Linux host (the hosts were unreachable when this was written): the round-4 gate, TSan, ASan and the
+8-round re-measurement for `7aaffe20b` plus the devel `c60946b3f` merge were started on fstor007 and node9900
+and their results were not read; the pressure and CPU tables above are still for `5e56dbbcc`. The 20 of 20
+loaded run and the x86 mutant run above are for `7aaffe20b`. Branch is merged with devel `c60946b3f`
+(`bufpool.c` cgroup fit; see Known limits).
 
 Not run: a full `make test-all` on the final head; RDMA; the live `gc_reclamation.py --drain-pressure`
 gate; an unmount with a blocked writer; read-path cost with waiters present.
@@ -135,7 +158,7 @@ State: VERIFY. Cause: the admission pressure wait was a 100 ms sleep-poll (since
 landed fix (`14f98d351`) replaced it with a deadline-bounded wake but missed fence, commit, read
 unpin and dcache pin release, spun without a per-pass reset test, woke every waiter on every
 release, and registered every write. Fixed in `z7-k153-wake`: all of those, with `tests/test_pressure_signals.py`
-and 14 mutants (13 killed on x86-64). Cost: under sustained pressure p99 halves against the poll and throughput cannot be told apart (spread 60 percent);
+and 15 mutants (14 killed on x86-64). Cost: under sustained pressure p99 halves against the poll and throughput cannot be told apart (spread 60 percent);
 client CPU per MiB is 9 percent higher (median of 8 rounds, per-round ratio 1.01 to 1.13),
 p50 about 3 ms against 1.4 ms. Open: `efs_rdcache_trim` scans every slot per pressure entry (5 percent
 of samples), and the pool stays full under the wake, so most writes enter the slow path; unmount with

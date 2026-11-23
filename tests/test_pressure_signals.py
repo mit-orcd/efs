@@ -144,7 +144,9 @@ static void *fence_and_free(void *b){
  * `done`; the waiter registers (begin), re-arms (reset), checks `flag`, and otherwise sleeps in short
  * slices. A slow signaler is not a miss: only once `done` shows the signal completed while the waiter was
  * registered, a waiter that is still not marked changed is a lost wake (the latched flag makes the check
- * immediate). Rounds: PRESSURE_RACE_ROUNDS (default small for the gate; the mutant script sets millions). */
+ * immediate). Rounds: PRESSURE_RACE_ROUNDS. The gate's default (20000) is only a smoke check of the
+ * harness and of the signal path: it is unlikely to kill the dropped-signaler-fence mutant, which
+ * scripts/evidence/k153/pressure_mutants.py kills with 4M rounds on x86-64. */
 static int flag,done,arrive,stress_miss,stress_quit,stress_rounds,race_rounds;
 static void rendezvous(int k){
  __atomic_fetch_add(&arrive,1,__ATOMIC_SEQ_CST);

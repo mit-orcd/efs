@@ -164,7 +164,8 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
         }
         /* An early-drain pass skipped its reserve: room may have appeared since the check at
          * entry (another thread drained the candidate), and the reset above cleared what that
-         * latched. Reserve once, armed, before sleeping. */
+         * latched. Reserve once, armed, before sleeping. Success returns 0 even if the drain hint
+         * is still set, as the entry path does. */
         if (reserve_skipped) {
             admission = efs_buf_reserve_request(bytes, chunks * EFS_DCACHE_ENTRY_BUDGET);
             if (!admission) return 0;
