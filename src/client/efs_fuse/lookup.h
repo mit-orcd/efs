@@ -34,12 +34,9 @@ int lookup_fill_committed(fuse_ino_t ino, struct fuse_entry_param *e,
                                  const char *name);
 int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
                               struct fuse_entry_param *e);
-/* K159 (see lookup.c): the pid's OPEN answered rc (ESTALE arms its re-walk, any other answer ends the arming and
- * drops its lookup references); the pid's next LOOKUP drops a reference no OPEN followed; FORGET and the mount's
- * end drop them too. */
+/* K159 (see lookup.c): the pid's OPEN answered rc: ESTALE arms its re-walk, a granted or refused OPEN (or ESTALE
+ * after a pin was taken) ends the arming and drops the pid's reference; the mount's end drops them all. */
 void lookup_pin_open_done(fuse_req_t req, int rc);
-void lookup_pin_lookup_start(pid_t pid);
-void lookup_pin_forget(fuse_ino_t ino);
 void lookup_pin_drop_all(void);
 int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
                                 struct fuse_file_info *fi);

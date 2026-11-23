@@ -41,7 +41,6 @@ void ll_forget(fuse_req_t req, fuse_ino_t ino, uint64_t nlookup)
 {
     if (virt_kind(ino) == 3)
         vq_nlookup_sub(ino, nlookup);
-    lookup_pin_forget(ino);
     fuse_reply_none(req);
 }
 
@@ -52,7 +51,6 @@ void ll_forget_multi(fuse_req_t req, size_t count,
     for (i = 0; i < count; i++) {
         if (virt_kind(forgets[i].ino) == 3)
             vq_nlookup_sub(forgets[i].ino, forgets[i].nlookup);
-        lookup_pin_forget(forgets[i].ino);
     }
     fuse_reply_none(req);
 }
