@@ -420,7 +420,7 @@ APPLY_READERS = (
     ('src/meta/meta_apply/namespace.c', 'efs_meta_apply_setattr'), ('src/meta/meta_apply/attr.c', 'efs_meta_apply_utimens'),
     ('src/meta/meta_apply/xattr.c', 'efs_meta_apply_xattr_op'), ('src/meta/meta_apply/xattr.c', 'efs_meta_xattr_get'),
     ('src/meta/meta_apply/xattr.c', 'efs_meta_xattr_list'), ('src/meta/meta_apply/readdir.c', 'readdir_impl'),
-    ('src/meta/lock.c', 'check_gen'), ('src/meta/session.c', 'efs_lease_open'),
+    ('src/meta/lock.c', 'check_gen'), ('src/meta/session.c', 'efs_lease_open'), ('src/meta/session.c', 'efs_lease_hold_apply'),
 )
 
 
@@ -438,3 +438,102 @@ for path, func in APPLY_READERS:
     mut = body.replace('efs_meta_apply_get_parent_row(', 'efs_meta_apply_get_inode(', 1)
     assert 'efs_meta_apply_get_inode(' in mut, 'K161 apply audit mutant %s: not applicable' % func  # the mutant is what the two asserts above refuse
 print('K161 apply readers (%d functions) read through efs_meta_apply_get_parent_row, no plain read left PASS' % len(APPLY_READERS))
+
+# ---- Part 8: chmod and utimens right after mkdir: the handler must hand the apply's BUSY to the client ---------
+# The apply refuses a directory that is still an intent with BUSY (and receipts nothing). A handler that only waits
+# for its entry to settle (host_wait_settled) throws that verdict away, reads the unchanged row back and answers OK:
+# a silent no-op. The harness runs the real server_raft_host_setattr (mode, and atime-only through host_utimens)
+# with a directory that is only an intent and an apply that answers BUSY.
+SETATTR = r'''
+#include "efs/common.h"
+#include "efs/protocol.h"
+#include "efs/meta_apply.h"
+#include "efs/meta_cmd.h"
+#include "efs/opid.h"
+#include "efs/session.h"
+#include "efs/txn.h"
+#include "efs/kv_key.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include "efs/meta_setattr_command.h"
+#define HOST_SETATTR_LEN EFS_META_SETATTR_COMMAND_LEN
+#define HOST_UTIMENS_LEN 109
+struct efs_kv;
+struct efs_raft_host { int running; struct efs_kv *kv; };
+static struct efs_raft_host g_h = {.running = 1}, *g_host = &g_h;
+''' + struct('host_txn_read_context', text) + r'''
+static int verdict_rc, settled_rc, proposed;
+static int host_hosts(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 1; }
+static int host_regular_mtime(struct efs_raft_host *h, efs_ino_t i, struct efs_meta_utimens *u, const struct efs_opid_req *q, int *hint) { (void)h; (void)i; (void)u; (void)q; (void)hint; return EFS_OK; }
+static int host_propose_wait(struct efs_raft_host *h, uint8_t g, const uint8_t *c, uint32_t n, int *hint) { (void)h; (void)g; (void)c; (void)n; (void)hint; return EFS_OK; }
+static int host_txn_coord(void *u, const struct efs_txid *t, uint32_t s, int *d) { (void)u; (void)t; (void)s; (void)d; return EFS_OK; }
+int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t ino, struct efs_meta_row *out)
+{ (void)kv; (void)ino; (void)out; return EFS_ERR_NOT_FOUND; }
+int efs_meta_apply_get_inode_tx(struct efs_kv *kv, efs_ino_t ino, efs_txn_coord_fn coord, void *ctx, struct efs_meta_row *out)
+{ (void)kv; (void)ino; (void)coord; (void)ctx; memset(out, 0, sizeof(*out)); out->mode = S_IFDIR | 0755; out->layout = EFS_META_LAYOUT_LOCAL; return EFS_OK; }
+static int host_txn_read_coord(void *u, const struct efs_txid *t, uint32_t s, int *d) { (void)u; (void)t; (void)s; (void)d; return EFS_OK; }
+static uint8_t efs_raft_shard_group(uint32_t s) { (void)s; return 0; }
+static uint64_t now_ns(void) { return 1; }
+static int host_read_index(struct efs_raft_host *h, uint8_t g, int *hint) { (void)h; (void)g; (void)hint; return EFS_OK; }
+static int host_sess_gate(struct efs_raft_host *h, efs_ino_t i, const uint8_t *u, uint32_t e) { (void)h; (void)i; (void)u; (void)e; return EFS_OK; }
+static int host_opid_replay(struct efs_raft_host *h, uint32_t sh, const struct efs_opid_req *q, struct efs_opid_reply *r) { (void)h; (void)sh; (void)q; (void)r; return 0; }
+int efs_kv_key_opid(uint32_t sh, const uint8_t *u, uint32_t e, uint8_t *k, uint32_t *n) { (void)sh; (void)u; (void)e; k[0] = 0; *n = 1; return EFS_OK; }
+int efs_txn_read(struct efs_kv *kv, const uint8_t *k, uint32_t kn, efs_txn_coord_fn c, void *x, uint8_t *v, uint32_t *vn) { (void)kv; (void)k; (void)kn; (void)c; (void)x; (void)v; (void)vn; return EFS_ERR_NOT_FOUND; }
+static int host_row_lanes_hosted(struct efs_raft_host *h, efs_ino_t i, const struct efs_meta_row *r) { (void)h; (void)i; (void)r; return 1; }
+static void host_need_both(uint8_t *n) { n[0] = 0; n[1] = 2; }
+static void host_fwd_setattr(struct efs_raft_host *h, efs_ino_t i, uint32_t m, uint32_t mo, uint32_t u, uint32_t g, uint64_t s, uint64_t mt, uint32_t mn, uint64_t at, uint32_t an, const struct efs_opid_req *q, struct efs_msg_inode_reply *o, const uint8_t *nd, int nn)
+{ (void)h; (void)i; (void)m; (void)mo; (void)u; (void)g; (void)s; (void)mt; (void)mn; (void)at; (void)an; (void)q; (void)o; (void)nd; (void)nn; }
+static void host_truncate_lazy(efs_ino_t i, uint64_t s, uint64_t m, uint32_t n, const struct efs_meta_trunc_expect *e, const struct efs_opid_req *q, struct efs_msg_inode_reply *o)
+{ (void)i; (void)s; (void)m; (void)n; (void)e; (void)q; (void)o; }
+static int host_propose(struct efs_raft_host *h, uint8_t g, const uint8_t *c, uint32_t n, uint64_t *i, uint64_t *t, int *hint)
+{ (void)h; (void)g; (void)c; (void)n; (void)hint; *i = 5; *t = 1; proposed++; return EFS_OK; }
+static int host_wait_verdict(struct efs_raft_host *h, uint8_t g, uint64_t i, uint64_t t, int *hint)
+{ (void)h; (void)g; (void)i; (void)t; (void)hint; return verdict_rc; }
+static int host_wait_settled(struct efs_raft_host *h, uint8_t g, uint64_t i, uint64_t t, int *hint)
+{ (void)h; (void)g; (void)i; (void)t; (void)hint; return settled_rc; }
+static int host_read_inode_lanes_covered(struct efs_raft_host *h, efs_ino_t i, int *hint, uint8_t c) { (void)h; (void)i; (void)hint; (void)c; return EFS_OK; }
+int efs_meta_apply_getattr(struct efs_kv *kv, efs_ino_t i, efs_txn_coord_fn c, void *x, struct efs_meta_stat *st)
+{ (void)kv; (void)i; (void)c; (void)x; memset(st, 0, sizeof(*st)); st->mode = S_IFDIR | 0755; return EFS_OK; }
+static void stat_to_inode(const struct efs_meta_stat *st, struct efs_inode *ino) { memset(ino, 0, sizeof(*ino)); ino->mode = st->mode; }
+static int rc_to_status(int rc) { return rc == EFS_OK ? EFS_INODE_RPC_OK : rc == EFS_ERR_BUSY ? EFS_INODE_RPC_BUSY : EFS_INODE_RPC_ERROR; }
+static void set_inode_rc(struct efs_msg_inode_reply *out, int rc, int hint) { (void)hint; out->status = rc_to_status(rc); }
+int efs_opid_req_valid(const struct efs_opid_req *q) { return q->id.seq != 0; }
+static int pack_setattr_cmd(uint8_t *out, uint32_t *len, efs_ino_t ino, uint64_t now, const struct efs_meta_setattr *sa, const struct efs_opid *id)
+{ (void)out; (void)ino; (void)now; (void)sa; (void)id; *len = HOST_SETATTR_LEN; return EFS_OK; }
+static int pack_utimens_cmd(uint8_t *out, uint32_t *len, efs_ino_t ino, uint64_t now, const struct efs_meta_utimens *u, const struct efs_opid_req *q)
+{ (void)out; (void)ino; (void)now; (void)u; (void)q; *len = HOST_UTIMENS_LEN; return EFS_OK; }
+''' + cut(r'^static int host_get_dir_row\(', text) + cut(r'^static void host_utimens\(', text) + cut(r'^void server_raft_host_setattr\(', text) + r'''
+static int one(uint32_t mask)
+{
+    struct efs_msg_inode_reply out;
+    struct efs_opid_req q;
+    memset(&q, 0, sizeof(q));
+    q.id.seq = 5; q.id.session_epoch = 1; q.ack = 4;
+    verdict_rc = EFS_ERR_BUSY; settled_rc = EFS_OK; proposed = 0;
+    server_raft_host_setattr(9, mask, 0700, 0, 0, 0, 7, 0, 7, 0, NULL, &q, &out);
+    if (!proposed) return -1;
+    return out.status;
+}
+int main(void)
+{
+    int st = one(EFS_SETATTR_MODE);
+    if (st != EFS_INODE_RPC_BUSY) { printf("S1 FAIL: chmod right after mkdir answered %d, not BUSY (the apply's BUSY was dropped)\n", st); return 1; }
+    st = one(EFS_SETATTR_ATIME);
+    if (st != EFS_INODE_RPC_BUSY) { printf("S2 FAIL: an atime-only utimens right after mkdir answered %d, not BUSY\n", st); return 1; }
+    puts("K161 chmod and utimens on a just-made directory hand the apply's BUSY to the client: S1 S2 PASS");
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-k161s-') as t:
+    d = Path(t)
+    ok = run(SETATTR, d, 'setattr')
+    print(ok.stdout.strip() or ok.stderr.strip())
+    assert ok.returncode == 0, 'K161: setattr/utimens handlers fail their own case'
+    n = SETATTR.count('host_wait_verdict(h, g, idx, term, &hint);\ncollect')
+    assert n == 2, 'K161: expected the verdict wait at both handler tails, found %d' % n
+    bad = run(SETATTR.replace('host_wait_verdict(h, g, idx, term, &hint);\ncollect', 'host_wait_settled(h, g, idx, term, &hint);\ncollect'), d, 'mut-settled')
+    assert bad.returncode != 0, 'K161 mutant settled-wait survived: %s' % bad.stdout
+    print('K161 mutant settled-wait killed: %s' % bad.stdout.strip().splitlines()[0])

@@ -7314,22 +7314,6 @@ static int host_txn_read_coord(void *user, const struct efs_txid *t,
     return rc;
 }
 
-/* K161: the row of a directory (or any inode a namespace handler names) as a handler must see it: a directory
- * made a moment ago by a cross-group MKDIR is an intent on its group until RESOLVE applies, and the plain getter
- * answers NOT_FOUND for it (the application's ENOENT after a successful mkdir). A coordinator on a group this
- * replica does not host is a routing refusal the client retries, never absence. */
-static int host_get_dir_row(struct efs_raft_host *h, efs_ino_t ino, uint8_t *covered, struct efs_meta_row *row)
-{
-    struct host_txn_read_context txn = {.host = h, .covered = covered ? *covered : 0};
-    int rc = efs_meta_apply_get_inode_tx(h->kv, ino, host_txn_read_coord, &txn, row);
-
-    if (covered)
-        *covered |= txn.covered;
-    if (rc != EFS_OK && txn.unhosted_coordinator)
-        rc = EFS_ERR_NOT_PRIMARY;
-    return rc;
-}
-
 static void stat_to_inode(const struct efs_meta_stat *st, struct efs_inode *ino)
 {
     memset(ino, 0, sizeof(*ino));
@@ -7347,6 +7331,22 @@ static void stat_to_inode(const struct efs_meta_stat *st, struct efs_inode *ino)
     ino->atime_nsec = (uint32_t)(st->atime % 1000000000ull);
     ino->alloc_chunks = st->alloc;
     ino->generation = st->generation;
+}
+
+/* K161: the row of a directory (or any inode a namespace handler names) as a handler must see it: a directory
+ * made a moment ago by a cross-group MKDIR is an intent on its group until RESOLVE applies, and the plain getter
+ * answers NOT_FOUND for it (the application's ENOENT after a successful mkdir). A coordinator on a group this
+ * replica does not host is a routing refusal the client retries, never absence. */
+static int host_get_dir_row(struct efs_raft_host *h, efs_ino_t ino, uint8_t *covered, struct efs_meta_row *row)
+{
+    struct host_txn_read_context txn = {.host = h, .covered = covered ? *covered : 0};
+    int rc = efs_meta_apply_get_inode_tx(h->kv, ino, host_txn_read_coord, &txn, row);
+
+    if (covered)
+        *covered |= txn.covered;
+    if (rc != EFS_OK && txn.unhosted_coordinator)
+        rc = EFS_ERR_NOT_PRIMARY;
+    return rc;
 }
 
 /* K136: the PREPARE of a publication stage carries, after the record, the txid of the owner of the stage
@@ -23596,7 +23596,9 @@ submit_utimens:
     if (rc == EFS_OK)
         rc = host_propose(h, g, cmd, clen, &idx, &term, &hint);
     if (rc == EFS_OK)
-        rc = host_wait_settled(h, g, idx, term, &hint);
+        /* K161: the apply's verdict, not only that our entry applied: BUSY for a directory that is still an intent must reach
+         * the client (it retries under the same op-id), not be read back as an unchanged OK. */
+        rc = host_wait_verdict(h, g, idx, term, &hint);
 collect:
     if (rc == EFS_OK)
         rc = host_read_inode_lanes_covered(h, ino, &hint, (uint8_t)(1u << g));
@@ -24013,7 +24015,9 @@ void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
     if (rc == EFS_OK)
         rc = host_propose(h, g, cmd, clen, &idx, &term, &hint);
     if (rc == EFS_OK)
-        rc = host_wait_settled(h, g, idx, term, &hint);
+        /* K161: the apply's verdict, not only that our entry applied: BUSY for a directory that is still an intent must reach
+         * the client (it retries under the same op-id), not be read back as an unchanged OK. */
+        rc = host_wait_verdict(h, g, idx, term, &hint);
 collect_setattr:
     if (rc == EFS_OK)
         rc = host_read_inode_lanes_covered(h, ino, &hint, (uint8_t)(1u << g));

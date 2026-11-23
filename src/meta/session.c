@@ -699,7 +699,9 @@ int efs_lease_hold_apply(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     if(rc)return result.rc;
     if(!gen){rc=EFS_ERR_NOT_FOUND;goto record;}
     struct efs_meta_row row;
-    rc=efs_meta_apply_get_inode(kv,ino,&row);
+    /* K161: a row that is an unresolved intent (a file or directory of a cross-group create) is BUSY, never a
+     * receipted NOT_FOUND */
+    rc=efs_meta_apply_get_parent_row(kv,ino,&row);
     if(rc==EFS_OK && row.generation!=gen)rc=EFS_ERR_STALE;
     if(rc==EFS_OK && S_ISDIR(row.mode))rc=EFS_ERR_INVAL;
     if(rc==EFS_ERR_STALE || rc==EFS_ERR_INVAL || (open && rc==EFS_ERR_NOT_FOUND))goto record;

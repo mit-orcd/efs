@@ -2149,16 +2149,57 @@ static void k161_subject_ops(struct efs_kv *kv, efs_ino_t ino, int want)
     CHECK(efs_meta_apply_readdir(kv, ino, &cur, ent, 4, &got) == want, "K161 listing a just-made directory");
 }
 
+/* K161: apply_orphan_unlink repairs a dentry whose inode row is gone, but an inode row that is an unresolved
+ * intent is not gone: BUSY (the key_busy probe runs before the plain row read). */
+static void test_k161_orphan_unlink(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txid t;
+    struct efs_txn_parts p;
+    uint8_t key[EFS_KV_KEY_MAX], img[512];
+    uint32_t klen = 0, n = sizeof(img), sh;
+    efs_ino_t o = 0, q = 0;
+    struct efs_meta_dentry dent;
+
+    CHECK(kv != NULL && efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "o", &o) == EFS_OK, "file o");
+    sh = efs_kv_inode_shard(o);
+    CHECK(efs_kv_key_inode(sh, o, key, &klen) == EFS_OK, "key o");
+    CHECK(efs_kv_del(kv, key, klen) == EFS_OK, "drop row of o");
+    CHECK(efs_meta_apply_unlink(kv, EFS_ROOT_INO, "o", T0 + 1) == EFS_OK, "K161 an orphan dentry is repaired");
+    CHECK(efs_meta_apply_lookup(kv, EFS_ROOT_INO, "o", &dent) == EFS_ERR_NOT_FOUND, "the orphan dentry is gone");
+
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "q", &q) == EFS_OK, "file q");
+    sh = efs_kv_inode_shard(q);
+    CHECK(efs_kv_key_inode(sh, q, key, &klen) == EFS_OK, "key q");
+    CHECK(efs_kv_get(kv, key, klen, img, &n) == EFS_OK, "row image q");
+    CHECK(efs_kv_del(kv, key, klen) == EFS_OK, "drop row of q");
+    memset(&t, 0, sizeof(t));
+    t.bytes[0] = 0x71;
+    p = one_part(sh);
+    CHECK(efs_txn_prepare_excl(kv, &t, &p, key, klen, 0, EFS_TXN_PUT, img, n) == EFS_OK, "intent on q");
+    CHECK(efs_meta_apply_unlink(kv, EFS_ROOT_INO, "q", T0 + 1) == EFS_ERR_BUSY,
+          "K161 a dentry whose inode row is an unresolved intent is BUSY, not repaired away");
+    {
+        struct efs_opid_req r = {.id = {.client_uuid = {73}, .session_epoch = 1, .seq = 1}};
+
+        CHECK(efs_lease_hold_apply(kv, q, 1, 1, &r) == EFS_ERR_BUSY,
+              "K161 an open-hold of a file whose row is an unresolved intent is BUSY, not a receipted NOT_FOUND");
+    }
+    efs_kv_mem_free(kv);
+}
+
 static void test_k161_parent_row_intent(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
     struct efs_txid t;
     struct efs_txn_parts p;
-    efs_ino_t ino = 0, f = 0, made = 0;
+    efs_ino_t ino = 0, f = 0, made = 0, mdir = 0;
     uint32_t sh = 0;
 
     CHECK(kv != NULL && efs_meta_apply_init(kv, T0) == EFS_OK, "init");
     CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "f", &f) == EFS_OK, "file f");
+    CHECK(efs_meta_apply_mkdir(kv, &g_at, EFS_ROOT_INO, S_IFDIR | 0755, "m", &mdir) == EFS_OK, "directory m to rename");
     k161_dir_as_intent(kv, &ino, &t, &p, &sh);
     /* undecided, then COMMIT decided and not yet resolved: every use of the directory as a parent is BUSY */
     for (int decided = 0; decided < 2; decided++) {
@@ -2172,12 +2213,20 @@ static void test_k161_parent_row_intent(void)
               "K161 link into an unresolved directory is BUSY");
         CHECK(efs_meta_apply_rename(kv, EFS_ROOT_INO, "f", ino, "g", T0 + 1) == EFS_ERR_BUSY,
               "K161 rename into an unresolved directory is BUSY");
+        CHECK(efs_meta_apply_rename(kv, EFS_ROOT_INO, "m", ino, "m", T0 + 1) == EFS_ERR_BUSY,
+              "K161 rename of a directory into an unresolved directory is BUSY");
         k161_subject_ops(kv, ino, EFS_ERR_BUSY);
     }
     CHECK(efs_txn_resolve(kv, &t, sh, EFS_TXN_COMMIT) == EFS_OK, "resolve commit");
     CHECK(efs_meta_apply_create_file(kv, &g_at, ino, S_IFREG | 0644, "t", &made) == EFS_OK && made,
           "K161 the create succeeds once the directory is resolved");
     CHECK(efs_meta_apply_link(kv, EFS_ROOT_INO, "f", ino, "l", T0 + 1) == EFS_OK, "link after resolve");
+    CHECK(efs_meta_apply_rename(kv, EFS_ROOT_INO, "m", ino, "m", T0 + 1) == EFS_OK, "directory rename after resolve");
+    {
+        struct efs_meta_dentry moved;
+        CHECK(efs_meta_apply_lookup(kv, ino, "m", &moved) == EFS_OK && moved.ino == mdir,
+              "K161 the renamed directory is in its new parent");
+    }
     k161_subject_ops(kv, ino, EFS_OK);
     efs_kv_mem_free(kv);
 
@@ -9198,6 +9247,7 @@ int main(int argc, char **argv)
     RUN(test_stat_collect);
     RUN(test_stat_committed_unresolved_row);
     RUN(test_k161_parent_row_intent);
+    RUN(test_k161_orphan_unlink);
     RUN(test_lookup_committed_unresolved_dentry);
     RUN(test_readdir_intent_frontier);
     RUN(test_readdir_migration_participant_cuts);
