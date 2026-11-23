@@ -3,7 +3,7 @@
 Verdict: FIX, with a residual. Cause traced by reading, reproduced live and with a deterministic stub; fixed in
 `sess_rpc` (`src/mgmt/efs_mgmt.c`) and in the retry of the plain fence steps (`src/common/session_revoke.c`).
 Live, one fence per kill, no retry wrapper, on devel `72c7fcea2` (wave 117): 4 of 36 complete; on the head
-(HEADREF, devel merged): 26 of 36. The other 10 are not stale-hint failures: 9 in cleanup and 1 BEGIN answered BUSY, see Residual.
+(`bf13ea323`, devel merged): 26 of 36. The other 10 are not stale-hint failures: 9 in cleanup and 1 BEGIN answered BUSY, see Residual.
 The K163 row is the coordinator's.
 
 ## Cause
@@ -78,7 +78,7 @@ start 9.4 (devel) and 9.0 (head), other sessions' work on the host; each batch a
 | Tree | Rounds | fence rc=0 | begin rc=-1 (IO) | begin rc=-13 | participant-floor rc=-1 | cleanup |
 |---|---|---|---|---|---|---|
 | devel `72c7fcea2` | 36 | 4 | 24 | 0 | 4 | 4 (rc=-1) |
-| head HEADREF | 36 | 26 | 0 | 1 | 0 | 9 (rc=-13) |
+| head `bf13ea323` | 36 | 26 | 0 | 1 | 0 | 9 (rc=-13) |
 
 ## Residual
 
@@ -96,7 +96,7 @@ start 9.4 (devel) and 9.0 (head), other sessions' work on the host; each batch a
 
 ## Host checks
 
-Head HEADREF (devel `72c7fcea2` merged), node9900, Python 3.9.25, load 7 to 10 from other sessions; logs `r4-*.log`:
+Head `bf13ea323` (devel `72c7fcea2` merged), node9900, Python 3.9.25, load 7 to 10 from other sessions; logs `r4-*.log`:
 
 | Check | Result |
 |---|---|
