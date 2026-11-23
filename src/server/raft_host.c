@@ -25405,9 +25405,11 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             else
                 touch_dst = 1;
         }
-        if (stamp_src && stamp_dst && ssh == dsh && s_lane == d_lane)
+        /* K166: one lane row and one dseq only when the two parents are ONE directory; two directories whose lane
+         * rows share a shard are still two rows (the apply side compares the keys, efs_meta_apply_rename). */
+        if (same && stamp_src && stamp_dst && ssh == dsh && s_lane == d_lane)
             stamp_dst = 0;
-        two_dseq = !(ssh == dsh && s_lane == d_lane);
+        two_dseq = !same || !(ssh == dsh && s_lane == d_lane);
     }
     if(rc==EFS_OK && !is_dir) {
         struct efs_expiry_record expiry;

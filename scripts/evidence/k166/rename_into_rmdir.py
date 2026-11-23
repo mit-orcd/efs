@@ -6,7 +6,7 @@ The rename handler's `two_dseq = !(ssh == dsh && s_lane == d_lane)` ignored whet
 emptiness check ran before the rename applied (its witnesses are B's lane dseq values) then committed over the moved child.
 Fault build (`make tests/faults/symlink-replay-client tests/faults/efsd`), FUSE, TMPDIR on the test host, 3 loopback members, two mounts,
 EFS_FAULT_DIR_SPREAD_MIN=4. Fixture: directories are made empty first, a pair (A, B) and a lane L with lane_shard(A,L) == lane_shard(B,L) is
-chosen by the lane functions of src/kv/kv_key.c (ported below), A and B are made HASHED (16 seed files), A gets the file x (lane L), B's lane L
+chosen by the lane functions of src/kv/kv_key.c (ported below), (two directories whose inode numbers share their low 12 bits: lane_shard is then equal for every lane; about 1 pair in 4096, so K166_DIRS=400 directories) A and B are made HASHED (16 seed files), A gets the file x (lane L), B's lane L
 is established (x created and unlinked) and B is emptied.
   1. the rmdir of B (second mount) is parked right after its emptiness check (EFS_FAULT_RMDIR_HOLD_EMPTY_FILE);
   2. rename(A/x, B/x) on the first mount while it is parked;
@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
 import k33_daemons as k  # noqa: E402
 
 RH = 'EFS_FAULT_RMDIR_HOLD_EMPTY_FILE'
-NDIRS = int(os.environ.get('K166_DIRS', '60'))
+NDIRS = int(os.environ.get('K166_DIRS', '400'))
 
 
 def lane(name):
@@ -77,6 +77,7 @@ def main():
                         pick = (a, b, ln); break
                 if pick: break
             if pick: break
+        out['inos'] = [ia for _, ia in dirs][:12]
         assert pick, 'no directory pair with equal lane shards in %d directories' % NDIRS
         A, B, ln = pick
         x = next(n for n in (f'x{j}' for j in range(1 << 14)) if lane(n) == ln)
