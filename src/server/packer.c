@@ -275,7 +275,7 @@ struct pk_sel {
 };
 /* end: the scan reached the index end (the lag and backlog signals); exhausted: and the pass did not
  * stop on a bound after wrapping, so nothing is left to read until the index changes. */
-struct pk_selres { uint32_t examined, young, open, never, superseded, skipped, chunks; int end, exhausted, from_start, err; };
+struct pk_selres { uint32_t examined, young, open, never, superseded, skipped, chunks; int end, exhausted, tail, from_start, err; };
 static int pk_entry_cmp_cur(const struct pk_entry *e, const struct pk_cur *c)
 {
     if (e->epoch != c->epoch) return e->epoch < c->epoch ? -1 : 1;
@@ -308,7 +308,7 @@ static void pk_select(const struct pk_sel *s, struct pk_cur *cur, uint32_t need,
         if (s->chunk(s->u, cur, chunk, PK_CHUNK, &n, &last, &end) < 0) { r->err = 1; return; }
         for (uint32_t i = 0; i < n; i++) {
             const struct pk_entry *e = &chunk[i];
-            if (e->epoch >= tail) { end = 1; break; } /* certainly young: an epoch's keys are young until it ends + min_age */
+            if (e->epoch >= tail) { end = 1; r->tail = 1; break; } /* certainly young: an epoch's keys are young until it ends + min_age */
             if (wrapped && pk_entry_cmp_cur(e, &start) >= 0) { r->exhausted = 1; return; } /* back where this pass began */
             r->examined++;
             int v = s->verdict(s->u, e, *nkeep);
@@ -452,24 +452,23 @@ static uint32_t pk_attempt(struct pk_file *files, uint32_t n, uint32_t maxsegs, 
     return lo;
 }
 /* The key a pass goes on from: the first key never attempted. files[i..n) are the files of the
- * prefix the pass did not get to (the bucket stopped it), else it is the first key beyond the
- * prefix. Those are rewound to only when the pass packed something (`packed`) or attempted nothing
- * (i == 0): else every attempted file failed, and going back in front of them repeats the pass for
- * ever, so the cursor stays after the prefix and they wait for the next wrap. */
-static uint32_t pk_resume_at(const struct pk_file *files, uint32_t i, uint32_t n, uint32_t after, uint32_t packed)
+ * prefix the pass did not get to (i is 0 or n: the bucket holds `need` <= floor(tokens) files, so
+ * it stops a pass only before its first segment), else it is the first key beyond the prefix. */
+static uint32_t pk_resume_at(const struct pk_file *files, uint32_t i, uint32_t n, uint32_t after)
 {
-    if (i && !packed) return after;
     for (uint32_t x = i; x < n; x++) if (files[x].order < after) after = files[x].order;
     return after;
 }
-/* Whether the packer goes straight on to another pass: it stopped on a work bound (the index not
- * exhausted) or left files of the index it kept unattempted (`resumed`), it packed something (or had
- * nothing to attempt: the cursor moved on through young or skipped keys), and the bucket holds a
- * segment's worth. A pass whose every attempted file failed does not: it would read the same failing
- * files again, so the packer waits its interval as before. */
-static int pk_more(int exhausted, uint32_t nattempted, uint32_t packed, int resumed, int tokens_ok)
+/* Whether the packer goes straight on to another pass. It must: the pass stopped on a work bound
+ * (the index not exhausted) or left kept files unattempted (`resumed`), it packed something or had
+ * nothing to attempt (the cursor moved on through young or skipped keys), and the bucket holds a
+ * segment's worth. It must not: every attempted file failed (the next pass would read the same
+ * failing files), or the pass packed nothing and read the index end (a lap that found nothing; the
+ * packer waits its interval once per lap, so a ring of young, leased or deleted keys larger than
+ * one pass's bounds costs one lap per interval, not a spin). */
+static int pk_more(int exhausted, int end, uint32_t nattempted, uint32_t packed, int resumed, int tokens_ok)
 {
-    return (!exhausted || resumed) && (packed || !nattempted) && tokens_ok;
+    return (!exhausted || resumed) && (packed || !nattempted) && (packed || !end) && tokens_ok;
 }
 /* END pk_dedupe */
 
@@ -1674,7 +1673,7 @@ static int pk_group(uint8_t group, uint64_t term)
     if (sr.err) { pk.g[pk_gi(group)].cur = saved; goto out; }
     /* The whole index, for the unpacked-bytes signal: the entries examined when the pass read it
      * from its start to its end, else the periodic count. */
-    if (sr.from_start && sr.end) {
+    if (sr.from_start && sr.end && !sr.tail) { /* the real end: a tail stop leaves the young keys uncounted */
         __atomic_store_n(&pk.g[pk_gi(group)].backlog, sr.examined, __ATOMIC_RELAXED);
         __atomic_store_n(&pk.g[pk_gi(group)].count_ns, pk_now_ns(), __ATOMIC_RELAXED);
     } else if (pk_now_ns() >= pk.g[pk_gi(group)].count_ns + PK_COUNT_NS) {
@@ -1792,9 +1791,9 @@ static int pk_group(uint8_t group, uint64_t term)
         }
         t_seg = pk_now_ns() - t1;
     }
-    uint32_t resume = pk_resume_at(files, i, nfiles, after, npacked);
+    uint32_t resume = pk_resume_at(files, i, nfiles, after);
     if (resume != UINT32_MAX) pk_resume(&pk.g[pk_gi(group)].cur, &keep[resume]);
-    more = pk_more(sr.exhausted, nfiles, npacked, resume != UINT32_MAX,
+    more = pk_more(sr.exhausted, sr.end, nfiles, npacked, resume != UINT32_MAX,
                    pk.g[pk_gi(group)].tokens >= (double)EFS_PACK_MAX_RECORDS / 4);
     pk_unindex(group, drop, ndrop);
     /* Compaction is scheduled maintenance, decoupled from foreground I/O. */
