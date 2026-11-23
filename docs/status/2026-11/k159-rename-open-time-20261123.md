@@ -75,3 +75,30 @@ to 0; it cannot be dropped and keep the K131 gate.
 Not examined: which write bumps the version the rename captured (inode row of the OPEN edge or of the truncate), and whether the
 rename's retry could wait for the apply that changed it instead of re-capturing at once. That would be a rename-path change, not a
 K159 one, and was not tried.
+
+## Trace of the retries (Nov 23, second part)
+
+Tree `e165478a0` + docs (`b385d8b59`), faults build, O_TRUNC mode, 500 rounds (1,000 renames), `K126_KEEP=1`, log lines added at
+the end of `server_raft_host_rename_at`, in `host_prep` and in `host_propose_wait` (not committed; tracing only).
+
+- 6,318 rename guard attempts for 1,000 renames (6.3 per rename). 5,510 end STALE in the first trace run (5,314 in the second),
+  4 end BUSY, 1,000 end OK. Every failing attempt had passed the K126 victim compare (no "victim refused" line at all), and the
+  victim inode row version was unchanged when the attempt ended (5,363 of 5,514 failures `nver` = `nver_now`).
+- The STALE comes from one command: `DECIDE_GUARD` (command byte 98) on group 2, 5,201 times with a 67-byte body and 113 times with
+  63 bytes; no PREPARE (`host_prep`) was refused. That is the K121 stage 4 guard: `host_ug_capture` took the victim's lane
+  images, the PREPAREs were applied, and the decision compares the captured lanes (revision, size) again at apply
+  (`efs_meta_apply_decide_guarded`). A truncate that applied between the capture and the decision moves them, the decision is
+  STALE, the transaction aborts and the client re-runs the rename.
+- The retry loop is the client's (re-lookup, new victim tuple, resend); the server has no loop to change.
+
+Can the guard be narrowed? Not safely. It exists for K126 and K121 (`docs/status/k/K126.md`, `K121.md`): a RENAME whose caller was
+told it failed must never take effect after a later acknowledged write to the file it replaces
+(`tests/test_k126_victim.py`: the first copy is held on a member, the caller gets EBUSY, the application writes, the held copy is
+released). The member cannot tell that copy from a live first send, so the compare covers every copy. A truncate is an acknowledged
+write: if the guard ignored a change of size or revision to zero, the late copy would replace the file and the application's
+acknowledged truncate would vanish. The window is capture to decision, three Raft rounds (about 2.5 ms measured); the O_TRUNC loop
+completes a truncate about every 2 ms, so about 80 % of the attempts meet one (1 - 1/6.3). A server-side re-capture inside the
+handler does not help: the caller's tuple no longer matches (K126 refuses it), so the client has to re-observe anyway.
+
+What remains is the window. Fewer rounds between capture and decision would lower the odds; that is a change of the transaction's
+shape (pin the lanes in the first PREPARE round instead of after it), not a guard change, and was not attempted.
