@@ -62,7 +62,7 @@ int efs_session_cleanup_bounded(const struct efs_session_rpc *rpc,const uint8_t 
  if(reason)*reason=0;
  assert(rpc->ctx==&seed);(void)r;assert(!memcmp(id,identity,16)&&old==4&&shard==1&&append==(int)cleanups);cleanups++;return EFS_OK;
 }
-'''+function('int efs_session_storage_barrier(')+'\n'+function('static void sess_pack_hdr(')+'\n'+stages+function('int efs_session_revoke(')+r'''
+'''+s[s.index('static int sess_retry_until('):s.index('\n}',s.index('static int sess_rpc_np('))+2]+'\n'+function('static void sess_pack_hdr(')+'\n'+stages+function('int efs_session_revoke(')+r'''
 int main(void){identity[0]=42;const struct efs_session_rpc rpc={&seed,NULL,0,NULL};struct efs_session_revoke_result res;
  assert(!efs_session_revoke(&rpc,identity,&res)&&res.epoch==5&&res.state==1&&res.ntouch==1);assert(begins==1&&finishes==3&&cleanups==2&&deadline==0);
  uint8_t p[35]={0};struct efs_msg_raft_mkfs_reply reply;
