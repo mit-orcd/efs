@@ -1587,7 +1587,19 @@ static int sess_rpc(const char *host, uint16_t port, const uint8_t *payload,
     memset(out,0,sizeof(*out));out->leader_hint=-1;
     for(unsigned attempt=0;attempt<8;attempt++) {
         int fd=efs_connect_declared(target,target_port);
-        if(fd<0){out->rc=EFS_ERR_IO;return out->rc;}
+        if(fd<0) {
+            /* K163: a hint can name a member that died after it last led (an
+             * election has not replaced it yet). Nothing was sent, so the
+             * request is not proposed: ask the seed again, which knows the
+             * new leader once elected. The seed itself failing stays IO. */
+            if(target_port!=port || strcmp(target,host)) {
+                snprintf(target,sizeof(target),"%s",host);target_port=port;
+                out->rc=EFS_ERR_NOT_PRIMARY;
+                usleep(50000);
+                continue;
+            }
+            out->rc=EFS_ERR_IO;return out->rc;
+        }
         efs_set_recv_timeout(fd,EFS_IO_TIMEOUT_MS);efs_set_send_timeout(fd,EFS_IO_TIMEOUT_MS);
         uint8_t type;void *reply=NULL;uint32_t len=0;
         int rc=send_recv(fd,EFS_MSG_RAFT_MKFS,payload,plen,&type,&reply,&len);close(fd);
