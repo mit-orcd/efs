@@ -602,6 +602,10 @@ static inline int host_accepting(const struct efs_raft_host *h)
 {
     return __atomic_load_n(&h->running, __ATOMIC_ACQUIRE) && !__atomic_load_n(&h->stopping, __ATOMIC_ACQUIRE);
 }
+#if EFS_FAULTS
+/* K161 test hook: detached resolve-hold threads alive (host_fault_defer_run); server_raft_host_stop waits for zero before it frees anything */
+static int g_fault_defer_live;
+#endif
 /* W155: what one REPORT attempt did, for its receipt. proposed is set once
  * the attempt may have proposed anything (forwarded, or past the ReadIndex
  * and session admission); before that a failure published nothing. */
@@ -1839,6 +1843,11 @@ static int apply_create_cmd(struct efs_raft_host *h, const uint8_t *cmd,
                     rd32be(uuid + EFS_OPID_UUID_LEN), pending, &ino);
         }
     }
+#if EFS_FAULTS
+    if (rc != EFS_OK && (cmd[1] & HOST_CREATE_F_PARENT) && getenv("EFS_FAULT_CREATE_HOLD_PROPOSE_FILE")) /* sync: test-only fault or debug hook */
+        fprintf(stderr, "k164: captured create apply refused rc=%d parent=%llu name=%s lane=%u\n", rc,
+                (unsigned long long)parent, name, (unsigned)efs_kv_dir_lane(name));
+#endif
     if (rc != EFS_OK) {
         efs_telemetry_log(0, "raft-host: apply create rc=%d index=%llu parent=%llu "
                 "name=%s\n",
@@ -14312,6 +14321,12 @@ void server_raft_host_stop(void)
     if (!h)
         return;
     __atomic_store_n(&h->stopping, 1, __ATOMIC_RELEASE);
+#if EFS_FAULTS
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    /* a held MKDIR resolve (K161 hook) polls `stopping` and ends within a poll step; nothing it touches is freed before it is gone */
+    while (__atomic_load_n(&g_fault_defer_live, __ATOMIC_ACQUIRE))
+        usleep(1000);
+#endif
     host_fence_drain();
     __atomic_store_n(&h->query_running,0,__ATOMIC_RELEASE);
     if (h->query_started) pthread_join(h->query_tid,NULL);
@@ -19148,6 +19163,10 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
     int hashed = 0;
     uint64_t hold = (flags & EFS_CREATE_F_HOLD) ? owner : 0;
     int pending = !!(flags & EFS_CREATE_F_PENDING);
+#if EFS_FAULTS
+    int k164_used = -1, k164_layout = -1;
+    const char *k164_path = "none"; /* K164 trace: which create path ran (logged at the end when the hold hook is armed) */
+#endif
 
     if(settled)*settled=0;
     memset(out, 0, sizeof(*out));
@@ -19295,10 +19314,18 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
         ((prow.used_shards & (1ull << efs_kv_dir_lane(name))) == 0 ||
          prow.layout == EFS_META_LAYOUT_SPLITTING) && pg != dg) {
         hashed = 1;
+#if EFS_FAULTS
+        k164_path = "hashed-txn";
+        k164_layout = (int)prow.layout; k164_used = (int)((prow.used_shards >> efs_kv_dir_lane(name)) & 1);
+#endif
         rc = host_hashed_create_txn(h, parent, name, mode, &at, &prow, dsh, q,
                                     hold, pending, NULL, fence, target, target_len, &hint);
     } else if (rc == EFS_OK) {
         efs_ino_t next = 0;
+#if EFS_FAULTS
+        k164_path = pg != dg ? "captured" : "one-group";
+        k164_layout = (int)prow.layout; k164_used = (int)((prow.used_shards >> efs_kv_dir_lane(name)) & 1);
+#endif
 
         rc = efs_meta_apply_peek_alloc(h->kv, dsh, &next);
         if (rc == EFS_OK)
@@ -19376,6 +19403,11 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
         efs_telemetry_log(0, "raft-host: create parent=%llu name=%s rc=%d hint=%d "
                 "dsh=%u hashed=%d\n",
                 (unsigned long long)parent, name, rc, hint, dsh, hashed);
+#if EFS_FAULTS
+    if (getenv("EFS_FAULT_CREATE_HOLD_PROPOSE_FILE")) /* sync: test-only fault or debug hook */
+        fprintf(stderr, "k164: create parent=%llu name=%s path=%s layout=%d lane_used=%d rc=%d\n",
+                (unsigned long long)parent, name, k164_path, k164_layout, k164_used, rc);
+#endif
     set_inode_rc(out, rc, hint);
     if (rc == EFS_OK) {
         stat_to_inode(&st, &out->inode);
@@ -19835,7 +19867,7 @@ static void host_txn_fault_barrier(struct efs_raft_host *h,
 #if EFS_FAULTS
 /* K161 test hook (EFS_FAULTS builds only): while EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE names an existing FIFO, a cross-group MKDIR
  * (server_raft_host_mkdir sets g_fault_mkdir_defer around its commit) returns OK once its DECIDE COMMIT is durable and does not
- * propose its RESOLVEs: a detached thread holds on the FIFO (host_fault_hold_file) and then hands the transaction to the finisher,
+ * propose its RESOLVEs: a detached thread waits (at most 5 s; it ends as soon as the host stops and stop waits for it) for the FIFO to go away and then hands the transaction to the finisher,
  * which resolves it from the decision. Until the FIFO is released the new directory's row is a decided but unresolved intent, the state
  * every handler read of a just-made directory must see through (K161). Keep each hold under HOST_REC_AGE_NS, or recovery resolves it. */
 static __thread int g_fault_mkdir_defer;
@@ -19849,9 +19881,19 @@ struct host_fault_defer {
 static void *host_fault_defer_run(void *arg)
 {
     struct host_fault_defer *d = arg;
-    host_fault_hold_file("EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE");
-    host_fin_add(d->h, &d->t, &d->parts, d->coord, 0);
+    const char *gate = getenv("EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE");
+    /* bounded: at most 5 s (recovery resolves an older decision) and it ends when the host stops, so a held
+     * transaction is never handed to a finisher of a host that is shutting down */
+    uint64_t end = now_us_() + 5000000;
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr, "host-fault: EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE held\n");
+    while (gate && host_accepting(d->h) && access(gate, F_OK) == 0 && now_us_() < end)
+        usleep(1000);
+    fprintf(stderr, "host-fault: EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE released\n");
+    if (host_accepting(d->h))
+        host_fin_add(d->h, &d->t, &d->parts, d->coord, 0);
     free(d);
+    __atomic_fetch_sub(&g_fault_defer_live, 1, __ATOMIC_RELEASE);
     return NULL;
 }
 
@@ -19865,7 +19907,16 @@ static int host_fault_resolve_defer(struct efs_raft_host *h, const struct efs_tx
     if (!g_fault_mkdir_defer || !gate || access(gate, F_OK) != 0 || !(d = calloc(1, sizeof(*d))))
         return 0;
     d->h = h; d->t = *t; d->parts = *parts; d->coord = coord;
+    __atomic_fetch_add(&g_fault_defer_live, 1, __ATOMIC_SEQ_CST);
+    /* pairs with the fence in server_raft_host_stop: either stop sees this holder and waits, or this sees `stopping` and backs out */
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (!host_accepting(h)) {
+        __atomic_fetch_sub(&g_fault_defer_live, 1, __ATOMIC_RELEASE);
+        free(d);
+        return 0;
+    }
     if (pthread_create(&th, NULL, host_fault_defer_run, d) != 0) {
+        __atomic_fetch_sub(&g_fault_defer_live, 1, __ATOMIC_RELEASE);
         free(d);
         return 0;
     }
@@ -22856,21 +22907,8 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
         rc = EFS_ERR_PROTO;
     if (rc == EFS_OK && row.nlink > 2)
         rc = EFS_ERR_NOT_EMPTY;
-    if (rc == EFS_OK) {
-        memset(&cur, 0, sizeof(cur));
-        memset(&one, 0, sizeof(one));
-        nent = 0;
-        rc = efs_meta_apply_readdir(h->kv, row.ino, &cur, &one, 1, &nent);
-        if (rc == EFS_OK && nent > 0)
-            rc = EFS_ERR_NOT_EMPTY;
-    }
-    if (rc == EFS_OK) {
-        held = efs_lease_any(h->kv, row.ino, row.generation);
-        if (held < 0)
-            rc = held;
-        else if (held)
-            rc = EFS_ERR_BUSY;
-    }
+    /* K164: the witnesses the PREPARE validates (a HASHED child's lane dseq values; a LOCAL child's dseq) are observed BEFORE the
+     * emptiness check below, so a create applied after this point changes a witness and fails its GUARD instead of being part of it */
     if (rc == EFS_OK && hashed_child) {
         uint8_t lane;
         for (lane = 0; lane < EFS_META_LANES && rc == EFS_OK; lane++) {
@@ -22893,6 +22931,33 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
             if (rc == EFS_OK)
                 ngv++;
         }
+    }
+    if (rc == EFS_OK && !hashed_child) {
+        rc = efs_kv_key_dseq(csh, row.ino, 0, k_cdseq, &kcs);
+        if (rc == EFS_OK)
+            rc = efs_txn_dseq_observe(h->kv, k_cdseq, kcs, &gver);
+    }
+    if (rc == EFS_OK) {
+        memset(&cur, 0, sizeof(cur));
+        memset(&one, 0, sizeof(one));
+        nent = 0;
+        rc = efs_meta_apply_readdir(h->kv, row.ino, &cur, &one, 1, &nent);
+        if (rc == EFS_OK && nent > 0)
+            rc = EFS_ERR_NOT_EMPTY;
+    }
+#if EFS_FAULTS
+    /* K164 test hook: parks the handler right after its emptiness check. The witnesses were observed before that check, so a create
+     * applied while it is parked changes one and the PREPARE's GUARD refuses the rmdir (before the fix the witnesses were taken after
+     * the check and the rmdir committed over the child) */
+    if (rc == EFS_OK)
+        host_fault_hold_file("EFS_FAULT_RMDIR_HOLD_EMPTY_FILE");
+#endif
+    if (rc == EFS_OK) {
+        held = efs_lease_any(h->kv, row.ino, row.generation);
+        if (held < 0)
+            rc = held;
+        else if (held)
+            rc = EFS_ERR_BUSY;
     }
     if (rc == EFS_OK) {
         /* Parent row delta (§7.2): nlink--, and for a LOCAL parent the
@@ -22941,12 +23006,8 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
         rc = efs_kv_key_inode(csh, row.ino, k_cino, &kci);
     if (rc == EFS_OK)
         rc = efs_kv_key_dseq(dsh, parent, p_lane, k_pdseq, &kps);
-    if (rc == EFS_OK && !hashed_child)
-        rc = efs_kv_key_dseq(csh, row.ino, 0, k_cdseq, &kcs);
     if (rc == EFS_OK)
         rc = efs_meta_pack_inode(&row,victim_image,sizeof(victim_image));
-    if (rc == EFS_OK && !hashed_child)
-        rc = efs_txn_dseq_observe(h->kv, k_cdseq, kcs, &gver);
     if (rc == EFS_OK) {
         memset(&parts, 0, sizeof(parts));
         rc = host_parts_add(&parts, dsh);
@@ -25344,9 +25405,11 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             else
                 touch_dst = 1;
         }
-        if (stamp_src && stamp_dst && ssh == dsh && s_lane == d_lane)
+        /* K166: one lane row and one dseq only when the two parents are ONE directory; two directories whose lane
+         * rows share a shard are still two rows (the apply side compares the keys, efs_meta_apply_rename). */
+        if (same && stamp_src && stamp_dst && ssh == dsh && s_lane == d_lane)
             stamp_dst = 0;
-        two_dseq = !(ssh == dsh && s_lane == d_lane);
+        two_dseq = !same || !(ssh == dsh && s_lane == d_lane);
     }
     if(rc==EFS_OK && !is_dir) {
         struct efs_expiry_record expiry;
@@ -25434,6 +25497,9 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
          * PREPARE may capture newer destination bytes after it. */
         guard_attempt_started = 1;
         efs_telemetry_log(0, "raft-host: rename guard attempt begin\n");
+        if (getenv("EFS_FAULT_RMDIR_HOLD_EMPTY_FILE")) /* sync: test-only fault or debug hook (K166 trace) */
+            fprintf(stderr, "k166: rename same=%d ssh=%u dsh=%u s_lane=%u d_lane=%u two_dseq=%d touch_dst=%d stamp_dst=%d\n",
+                    same, ssh, dsh, (unsigned)s_lane, (unsigned)d_lane, two_dseq, touch_dst, stamp_dst);
         host_fault_hold_file("EFS_FAULT_RENAME_HOLD_CAPTURED_FILE");
     }
 #endif

@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""K164: server_raft_host_rmdir observes its PREPARE witnesses BEFORE its emptiness check (source-order check; the live reproducer is
+scripts/evidence/k164/rmdir_window.py, run on Linux).
+
+The GUARDs of the rmdir PREPARE compare values (efs_txn_prepare_guard): the dseq of every used lane of a HASHED child, the dseq of a LOCAL child.
+A create applied after the emptiness check but before a witness was taken is part of the witness, so the rmdir committed over a live child.
+Required: in the handler, each witness is observed exactly once, before the first efs_meta_apply_readdir of the victim, and the fault hook
+EFS_FAULT_RMDIR_HOLD_EMPTY_FILE (which parks the handler after the check) sits after the readdir and inside an EFS_FAULTS block.
+Mutants (the old order and its variants) must each fail the check."""
+import re
+from pathlib import Path
+
+SRC = (Path(__file__).resolve().parents[1] / 'src/server/raft_host.c').read_text()
+FN = 'void server_raft_host_rmdir('
+
+
+def body_of(s):
+    a = s.index(FN)
+    return s[a:s.index('\n}\n', a)]
+
+
+def check(s):
+    bad = []
+    b = body_of(s)
+    rd = [m.start() for m in re.finditer(r'efs_meta_apply_readdir\(\s*h->kv\s*,\s*row\.ino', b)]
+    lane = [m.start() for m in re.finditer(r'efs_txn_dseq_observe\(\s*h->kv\s*,\s*gv\[ngv\]\.key', b)]
+    loc = [m.start() for m in re.finditer(r'efs_txn_dseq_observe\(\s*h->kv\s*,\s*k_cdseq', b)]
+    allobs = [m.start() for m in re.finditer(r'efs_txn_dseq_observe\s*\(', b)]
+    if len(allobs) != 2:
+        bad.append('the handler has %d efs_txn_dseq_observe calls, not exactly the two witnesses (lane, LOCAL child)' % len(allobs))
+    for o in allobs:
+        if rd and o > rd[0]:
+            bad.append('a dseq observe follows the emptiness readdir (a create in between is part of the witness)')
+    hook = [m.start() for m in re.finditer(r'EFS_FAULT_RMDIR_HOLD_EMPTY_FILE', b)]
+    if len(rd) != 1: bad.append('the emptiness readdir is not exactly once (%d)' % len(rd))
+    if len(lane) != 1: bad.append('the lane dseq observe is not exactly once (%d)' % len(lane))
+    if len(loc) != 1: bad.append('the LOCAL child dseq observe is not exactly once (%d)' % len(loc))
+    if len(hook) != 1: bad.append('the hold hook is not exactly once')
+    if len(rd) == 1 and len(lane) == 1 and lane[0] > rd[0]:
+        bad.append('the lane dseq observe follows the emptiness readdir (a create in between is part of the witness)')
+    if len(rd) == 1 and len(loc) == 1 and loc[0] > rd[0]:
+        bad.append('the LOCAL child dseq observe follows the emptiness readdir')
+    if len(rd) == 1 and len(hook) == 1 and hook[0] < rd[0]:
+        bad.append('the hold hook precedes the emptiness readdir')
+    if hook:
+        stack = []
+        for line in b[:hook[0]].splitlines():
+            t = line.strip()
+            if t.startswith(('#if', '#ifdef', '#ifndef')): stack.append(t == '#if EFS_FAULTS')
+            elif t.startswith('#endif') and stack: stack.pop()
+        if not any(stack): bad.append('the hold hook is outside an EFS_FAULTS block')
+    return bad
+
+
+bad = check(SRC)
+assert not bad, bad
+b = body_of(SRC)
+w0 = b.index('    /* K164: the witnesses the PREPARE validates')
+r0 = b.index('    if (rc == EFS_OK) {\n        memset(&cur, 0, sizeof(cur));')
+r1 = b.index('#if EFS_FAULTS\n    /* K164 test hook')
+witness, readdir = b[w0:r0], b[r0:r1]
+def sub(new_body): return SRC.replace(b, new_body, 1)
+mutants = {
+    'old order (readdir first)': (sub(b[:w0] + readdir + witness + b[r1:]), 'follows the emptiness readdir'),
+    'LOCAL observe after the readdir': (sub(b.replace('    if (rc == EFS_OK && !hashed_child) {\n        rc = efs_kv_key_dseq(csh, row.ino, 0, k_cdseq, &kcs);\n        if (rc == EFS_OK)\n            rc = efs_txn_dseq_observe(h->kv, k_cdseq, kcs, &gver);\n    }\n', '', 1)
+                                          .replace('#if EFS_FAULTS\n    /* K164 test hook', '    if (rc == EFS_OK && !hashed_child)\n        rc = efs_txn_dseq_observe(h->kv, k_cdseq, kcs, &gver);\n#if EFS_FAULTS\n    /* K164 test hook', 1)), 'LOCAL child dseq observe follows'),
+    'hook before the readdir': (sub(b[:w0] + b[r1:b.index('    if (rc == EFS_OK) {\n        held =')] + witness + readdir + b[b.index('    if (rc == EFS_OK) {\n        held ='):]), 'hold hook precedes'),
+    'second observe after the readdir, written differently': (sub(b.replace('#if EFS_FAULTS\n    /* K164 test hook', '    if (rc == EFS_OK)\n        rc = efs_txn_dseq_observe (h->kv,\n            gv[0].key, gv[0].klen, &gv[0].ver);\n#if EFS_FAULTS\n    /* K164 test hook', 1)), 'not exactly the two'),
+    'hook outside the fault guard': (sub(b.replace('#if EFS_FAULTS\n    /* K164 test hook', '#if 1\n    /* K164 test hook', 1)), 'outside an EFS_FAULTS'),
+}
+for why, (text, want) in mutants.items():
+    assert text != SRC, 'mutant did not apply: ' + why
+    got = check(text)
+    assert any(want in g for g in got), 'mutant survives: %s (%s)' % (why, got)
+print('K164 rmdir order: witnesses are observed before the emptiness check; %d mutants killed PASS' % len(mutants))
