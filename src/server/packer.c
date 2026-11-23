@@ -334,7 +334,8 @@ static void pk_select(const struct pk_sel *s, struct pk_cur *cur, uint32_t need,
 }
 /* A key a later publication of the same file superseded: the file was written after the key's
  * epoch (mtime epoch > key epoch), and a key of that file at its mtime epoch (or the one before,
- * for clock skew) carries the same inode generation and a newer stamp. That newest key is never
+ * for clock skew) carries the same inode generation and a newer stamp, or stamp 0: a backfill INDEX
+ * overwrote the publication's stamp, and the key at the file's own epoch still makes it a candidate. That newest key is never
  * removed, so the file stays a candidate; the removal is UNINDEX, which deletes only when the
  * stored value is still exactly (generation, stamp), in apply. */
 typedef int (*pk_probe_fn)(void *u, uint64_t epoch, efs_ino_t ino, uint64_t *gen, uint64_t *stamp);
@@ -342,7 +343,7 @@ static int pk_key_superseded(pk_probe_fn probe, void *u, const struct pk_entry *
 {
     for (uint64_t ep = mtime_epoch; ep > e->epoch && mtime_epoch - ep < PK_PROBES; ep--) {
         uint64_t gen, stamp;
-        if (probe(u, ep, e->ino, &gen, &stamp) == EFS_OK && gen == e->gen && stamp > e->stamp) return 1;
+        if (probe(u, ep, e->ino, &gen, &stamp) == EFS_OK && gen == e->gen && (stamp > e->stamp || !stamp)) return 1;
     }
     return 0;
 }

@@ -207,11 +207,14 @@ int main(int argc, char **argv)
         mf[1].eligible_at = 1000; mf[1].mtime_epoch = 100;
         add(1, 2, 1, 5); add(2, 2, 2, 9);                   /* a new generation: not superseded */
         mf[2].eligible_at = 1000; mf[2].mtime_epoch = 2;
+        mf[70].eligible_at = 1000; mf[70].mtime_epoch = 6; add(5, 70, 3, 7); add(6, 70, 3, 0); /* newest key overwritten by a backfill: stamp 0 */
         for (uint32_t i = 10; i < 60; i++) { mf[i].eligible_at = 1000; mf[i].mtime_epoch = 3; add(3, i, 1, 1); }
         uint32_t nk;
         for (int p = 0; p < 4; p++) pass(64, &nk);
         assert(keys_of(1) == 1);
         for (uint32_t i = 0; i < nidx; i++) if (idx[i].ino == 1) assert(idx[i].epoch == 100);
+        assert(keys_of(70) == 1);
+        for (uint32_t i = 0; i < nidx; i++) if (idx[i].ino == 70) assert(idx[i].epoch == 6);
         assert(keys_of(2) == 2);
         for (uint32_t i = 10; i < 60; i++) assert(keys_of(i) == 1);
         nidx = 0; cur = (struct pk_cur){0, 0, 0};
@@ -420,6 +423,8 @@ assert 'cur->set = 0;\n            r->end = 1;' in block
 mutant('cur->set = 0;\n            r->end = 1;', 'r->end = 1;', 'no cursor wrap', 'c')
 # 3: superseded keys are never removed
 run_mutant(CODE.replace('SUPERSEDED_EXPR', '0').replace('LEFT_EXPR', LEFT_REAL).replace('ATTEMPT_CODE', ATTEMPT_REAL), 'no superseded removal', 'b')
+# 3b: a backfilled (stamp 0) newest key is not taken as the successor
+mutant('(stamp > e->stamp || !stamp)', 'stamp > e->stamp', 'stamp-0 successor ignored', 'b')
 # 4: a file whose pack failed counts as never attempted, so the cursor goes back to it every pass
 run_mutant(CODE.replace('SUPERSEDED_EXPR', 'pk_key_superseded(m_probe, NULL, e, mf[e->ino].mtime_epoch)').replace(
     'LEFT_EXPR', 'for (uint32_t i = 0; i < a; i++) if (failing(keep[i].ino)) { left = i; break; }').replace('ATTEMPT_CODE', ATTEMPT_REAL), 'failed files rewound to', 'e')
@@ -452,4 +457,4 @@ mutant('r->end = 1;\n            if (!start.set || wrapped) { r->exhausted = 1; 
 # 16: a lap that packed nothing and read the index end goes on at once (a ring larger than one pass spins)
 mutant('&& (packed || !end) && tokens_ok;', '&& tokens_ok;', 'no wait after an empty lap', 'n')
 for f in futs: f.result()   # each mutant run asserts that the test fails on it
-print('pack select: eligible key behind many young keys, republish leaves one key, no starvation, failing files do not pin the cursor (pass ordering compiled from packer.c), deleted-only chunks, chunk bound, young tail not read, lag independent of the start, one entry per inode; 16 mutants killed PASS')
+print('pack select: eligible key behind many young keys, republish leaves one key, no starvation, failing files do not pin the cursor (pass ordering compiled from packer.c), deleted-only chunks, chunk bound, young tail not read, lag independent of the start, one entry per inode; 17 mutants killed PASS')
