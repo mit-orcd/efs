@@ -118,7 +118,14 @@ def main():
             os.close(out.pop('fd'))
         out['unreachable_child'] = sum(l.count('create committed but lookup missed parent') for l in [logs()])
         trace = [l.strip() for l in logs().splitlines() if 'k164:' in l or 'apply create rc=' in l or 'raft-host: create parent=' in l]
-        out['trace'] = trace[-12:]  # which path the create took and which check refused its apply (fault-build log lines)
+        out['trace'] = trace[:3] + trace[-3:]  # which path the create took and which check refused its apply (fault-build log lines)
+        refused = {}
+        for l in logs().splitlines():
+            if 'k164: captured create apply refused rc=' in l:
+                r = l.split('refused rc=')[1].split()[0]
+                refused[r] = refused.get(r, 0) + 1
+        out['captured_apply_refused_by_rc'] = refused  # -13 BUSY (an intent on a lane row) while the rmdir is prepared, -3 NOT_FOUND (the retired lane) after
+        out['create_paths'] = sorted({l.split('path=')[1].split()[0] + ' lane_used=' + l.split('lane_used=')[1].split()[0] for l in logs().splitlines() if 'k164: create parent=' in l and 'path=' in l})
         out['path_captured'] = any('path=captured' in l and 'lane_used=1' in l for l in trace)
         out['load'] = os.getloadavg()[0]
         defect = (out.get('create') == 'fd' and out.get('rmdir') == 0 and out.get('stat_parent') == 'ENOENT') or out['unreachable_child']

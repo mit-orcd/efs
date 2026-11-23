@@ -2,7 +2,7 @@
 """K161: every operation that uses a directory at once, while its cross-group MKDIR is DECIDED but not yet RESOLVED (a live, held window).
 
 Fault build (`make tests/faults/symlink-replay-client tests/faults/efsd`), FUSE, TMPDIR on the test host. 3 loopback members, one mount,
-EFS_FAULT_DIR_SPREAD_MIN=64, EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE=<fifo>. While the FIFO exists a cross-group MKDIR replies once its DECIDE COMMIT is
+EFS_FAULT_DIR_SPREAD_MIN=4 (the base directory is made HASHED with 8 seed files first: a directory below the threshold is LOCAL and its mkdirs are one-group, never deferred; with the old 64 the first operation's 48 attempts never reached it), EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE=<fifo>. While the FIFO exists a cross-group MKDIR replies once its DECIDE COMMIT is
 durable and its RESOLVEs wait for the FIFO (src/server/raft_host.c, host_fault_resolve_defer); the new directory is an intent on its group.
 For every operation in K161_OPS (default: create,mkdir,rename,link,symlink,readdir,rmdir,chmod,utimens,setxattr,listxattr), K161_ROUNDS rounds
 (default 6): mkdir d until a mkdir is deferred (the log shows `host-fault: ...MKDIR_HOLD_RESOLVE_FILE held`), run the operation on d in a thread,
@@ -48,7 +48,7 @@ def main():
     work = Path(tempfile.mkdtemp(prefix='efs-k161h-', dir=os.environ.get('TMPDIR')))
     gate = work / 'resolve.fifo'
     env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
-    env.update(EFS_TRANSPORT='tcp', EFS_FAULT_DIR_SPREAD_MIN='64', **{HOLD: str(gate)})
+    env.update(EFS_TRANSPORT='tcp', EFS_FAULT_DIR_SPREAD_MIN='4', **{HOLD: str(gate)})
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     logs = lambda: ''.join(c.last_run(i) for i in (1, 2, 3))
     res, bad, rc = {}, [], 2
@@ -59,6 +59,7 @@ def main():
         k.place_leaders(c, 1, groups=(0, 2), timeout=30)
         m = k.Mount(c, 1, 'mnt', env=env)
         base = m.path / 'k161h'; base.mkdir()
+        for i in range(8): (base / ('seed%d' % i)).write_bytes(b'x')
         for op in OPS:
             r = res[op] = dict(rounds=0, deferred=0, served_while_held=0, failures=0)
             for i in range(ROUNDS * 8):  # a mkdir that is not cross-group is not deferred: try again with a fresh name
