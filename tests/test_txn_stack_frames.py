@@ -19,7 +19,7 @@ NOTRUN with that reason and exits 0.
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import os, shlex, subprocess, sys, tempfile
+import os, re, shlex, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[1]
 # source -> (default limit for a function not in FRAMES, {function: (measured, limit)})
@@ -52,7 +52,7 @@ FRAMES = {  # gcc 11, x86-64, project CFLAGS; limit = measured rounded up to 1 K
         'host_resolve_caught_up': (21808, 23552),
         'host_hashed_create_txn': (21760, 23552),
         'host_expiry_update_txn': (21360, 22528),
-        'host_gc_expiry_pass.part.0': (21008, 22528),
+        'host_gc_expiry_pass': (21008, 22528),
         'host_gc_close_retire_batch': (20960, 22528),
         'server_raft_host_link': (20320, 21504),
         'host_dir_migrate_txn': (19696, 21504),
@@ -116,7 +116,20 @@ def frames(rel, text, d):
 
 def over(rel, fr):
     table = FRAMES.get(rel, {})
-    return {f: n for f, n in fr.items() if n > table.get(f, (0, DEFAULT[rel]))[1]}
+    # GCC may split a function into .part.N clones or keep its original name.
+    # Both represent the same owner and retain its existing byte limit.
+    return {f: n for f, n in fr.items()
+            if n > table.get(f, table.get(re.sub(r'\.part\.\d+$', '', f),
+                                         (0, DEFAULT[rel])))[1]}
+
+
+# The naming correction must neither raise the measured limit nor exempt new owners.
+for name in ('host_gc_expiry_pass', 'host_gc_expiry_pass.part.0',
+             'host_gc_expiry_pass.part.12'):
+    assert not over('src/server/raft_host.c', {name: 22528})
+    assert over('src/server/raft_host.c', {name: 22529}) == {name: 22529}
+assert over('src/server/raft_host.c', {'unknown.part.0': 8193})
+assert over('src/server/raft_host.c', {'host_gc_expiry_pass_other': 8193})
 
 
 def mutants():
