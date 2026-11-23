@@ -437,6 +437,10 @@ for path, func in APPLY_READERS:
     assert 'efs_meta_apply_get_inode(' not in body, 'K161: %s in %s still has a plain inode-row read' % (func, path)
     mut = body.replace('efs_meta_apply_get_parent_row(', 'efs_meta_apply_get_inode(', 1)
     assert 'efs_meta_apply_get_inode(' in mut, 'K161 apply audit mutant %s: not applicable' % func  # the mutant is what the two asserts above refuse
+ns = (root / 'src/meta/meta_apply/namespace.c').read_text()
+orph = fbody(ns, 'apply_orphan_unlink')
+assert 'if (rc == EFS_OK) rc = efs_txn_key_busy(kv,ki,ni);' in orph, 'K161: apply_orphan_unlink must probe the inode key for an intent'
+assert 'efs_txn_key_busy(kv,ki,ni)' not in orph.replace('if (rc == EFS_OK) rc = efs_txn_key_busy(kv,ki,ni);', ''), 'K161: probe pattern changed'
 print('K161 apply readers (%d functions) read through efs_meta_apply_get_parent_row, no plain read left PASS' % len(APPLY_READERS))
 
 # ---- Part 8: chmod and utimens right after mkdir: the handler must hand the apply's BUSY to the client ---------
