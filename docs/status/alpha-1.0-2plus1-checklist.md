@@ -291,8 +291,9 @@ Historical October 22 legend (retained):
 | K165 | Rename over a file truncated in a loop is retried about six times | metadata, rename against concurrent writes to the replaced file (cost, not correctness) | OPEN | no | [K165](k/K165.md) |
 | K166 | A rename into a hashed directory can slip past its rmdir's guard | namespace, rename into a HASHED directory against its rmdir (reproduced Nov 23) | VERIFY | yes | [K166](k/K166.md) |
 | K167 | A write to a file that another client renames over can return EIO | client or metadata, write against a rename over the same name on another mount | OPEN | no | [K167](k/K167.md) |
+| K168 | A NOT_PRIMARY hint can name a member that is down | server, leader hints with one member down | OPEN | no | [K168](k/K168.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 50 VERIFY / 4 CLOSED / 5 DECIDED / 8 OPEN (167 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 50 VERIFY / 4 CLOSED / 5 DECIDED / 9 OPEN (168 rows).
 <!-- K-REGISTER:END -->
 
 
