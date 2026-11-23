@@ -10,13 +10,13 @@ tree = Path(sys.argv[1]).resolve()
 src = tree / 'src/mgmt/efs_mgmt.c'
 orig = src.read_text()
 MUTANTS = {
-    'fallback keeps the dead target': (
-        'snprintf(target,sizeof(target),"%s",host);target_port=port;\n                out->rc=EFS_ERR_NOT_PRIMARY;',
-        'out->rc=EFS_ERR_NOT_PRIMARY;'),
+    'reseed keeps the dead target': (
+        'ambiguous submitted command. */\n            snprintf(target,sizeof(target),"%s",host);target_port=port;',
+        'ambiguous submitted command. */'),
     'fallback also for the seed': (
-        'if(target_port!=port || strcmp(target,host)) {', 'if(1) {'),
+        'if(target_port==port && !strcmp(target,host)){', 'if(0){'),
     'no fallback, IO as before': (
-        'if(target_port!=port || strcmp(target,host)) {', 'if(0) {'),
+        'goto reseed;', 'out->rc=EFS_ERR_IO;return out->rc;'),
 }
 
 
