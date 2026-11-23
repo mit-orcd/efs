@@ -17198,6 +17198,15 @@ void server_raft_host_step_down(const struct efs_msg_raft_step_down *in,
 int server_raft_host_active(void)
 {
     struct efs_raft_host *h = g_host;
+#if EFS_FAULTS
+    /* K156 live evidence (test only): while the file named by EFS_FAULT_HOST_NOT_RUNNING_FILE exists the
+     * dispatcher treats this member as not running, so the not-running answer is produced by a live cluster
+     * (a real stop drains every handler first, efsd.c shutdown_bounded, and never reaches it). The entries
+     * and the Raft pump are unchanged. Read per request, no pointer kept. */
+    const char *nr_gate = getenv("EFS_FAULT_HOST_NOT_RUNNING_FILE");
+    if (nr_gate && access(nr_gate, F_OK) == 0)
+        return 0;
+#endif
     return h && __atomic_load_n(&h->running, __ATOMIC_ACQUIRE) &&
            !__atomic_load_n(&h->stopping, __ATOMIC_ACQUIRE);
 }
