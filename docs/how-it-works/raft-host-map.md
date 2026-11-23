@@ -182,7 +182,7 @@ State: the KV rows it writes under the writer scope (`h->mu`); lock-wait entries
 
 Entry points: none public.
 
-Functions: `apply_session_cmd` `apply_lock_cmd` `apply_one_publish` `apply_report_publish_cmd` `apply_txn_cmd` `apply_txn_batch_cmd` `apply_put_ticket_batch_cmd`
+Functions: `apply_session_cmd` `apply_lock_cmd` `apply_one_publish` `apply_report_publish_cmd` `apply_txn_cmd` `apply_txn_batch_cmd` `apply_put_ticket_batch_cmd` `apply_put_ticket_settle_cmd`
 
 Logs: `raft-host` lines from `apply_session_cmd`, `apply_one_publish`
 

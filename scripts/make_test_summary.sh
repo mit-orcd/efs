@@ -46,9 +46,16 @@ mkdir -p "$TMPDIR" || exit 2
 export TMPDIR=$(cd "$TMPDIR" && pwd)
 # Private libfuse (ORCD/Intel build hosts) when present, else the system one.
 FUSE_PREFIX=${EFS_FUSE_PREFIX:-/data1/efs/deps/libfuse}
-if [ -d "$FUSE_PREFIX/lib64/pkgconfig" ]; then
-    export PKG_CONFIG_PATH=$FUSE_PREFIX/lib64/pkgconfig LD_LIBRARY_PATH=$FUSE_PREFIX/lib64
-    FL="$(pkg-config --libs fuse3) -Wl,-rpath,$FUSE_PREFIX/lib64"
+FUSE_LIBDIR=""
+for candidate in "$FUSE_PREFIX/lib64" "$FUSE_PREFIX/lib"; do
+    if [ -d "$candidate/pkgconfig" ]; then
+        FUSE_LIBDIR=$candidate
+        break
+    fi
+done
+if [ -n "$FUSE_LIBDIR" ]; then
+    export PKG_CONFIG_PATH="$FUSE_LIBDIR/pkgconfig" LD_LIBRARY_PATH="$FUSE_LIBDIR"
+    FL="$(pkg-config --libs fuse3) -Wl,-rpath,$FUSE_LIBDIR"
 else
     FL="$(pkg-config --libs fuse3)"
 fi

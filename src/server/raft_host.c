@@ -4639,6 +4639,28 @@ static int apply_close_step_cmd(struct efs_raft_host *h,const uint8_t *cmd,
     return rc;
 }
 
+/* Keep the bounded SETTLE scratch array out of the dispatcher frame. GCC
+ * otherwise combines it with inlined handlers' locals, exceeding the 8 KiB
+ * frame gate. Preserve full-batch decoding before the first state change. */
+__attribute__((noinline))
+static int apply_put_ticket_settle_cmd(struct efs_raft_host *h,
+        const uint8_t *cmd, uint32_t clen, uint8_t group)
+{
+    struct efs_put_ticket tickets[EFS_PUT_TICKET_SETTLE_MAX];uint32_t n=0;
+    int rc=host_unpack_settle(cmd,clen,tickets,&n);
+    if(rc!=EFS_OK)return rc;
+    if(group!=efs_raft_shard_group(efs_kv_lane_shard(tickets[0].ino,tickets[0].ci%EFS_META_LANES)))
+        return EFS_ERR_INVAL;
+    /* In sequence order; the first ticket that cannot retire stops the
+     * batch (its reject, if any, persists). The RPC reads the outcome. */
+    for(uint32_t i=0;i<n;i++){
+        rc=efs_put_ticket_settle(h->kv,&tickets[i]);
+        if(rc==EFS_ERR_IO || rc==EFS_ERR_NOMEM)return rc;
+        if(rc!=EFS_OK)break;
+    }
+    return EFS_OK;
+}
+
 static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t term, uint8_t group,
                                const uint8_t *cmd, uint32_t clen)
 {
@@ -4722,21 +4744,8 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
             return EFS_ERR_INVAL;
         return efs_put_ticket_admit(h->kv,&ticket);
     }
-    if(cmd[0]==EFS_MD_CMD_PUT_TICKET_SETTLE) {
-        struct efs_put_ticket tickets[EFS_PUT_TICKET_SETTLE_MAX];uint32_t n=0;
-        int rc=host_unpack_settle(cmd,clen,tickets,&n);
-        if(rc!=EFS_OK)return rc;
-        if(group!=efs_raft_shard_group(efs_kv_lane_shard(tickets[0].ino,tickets[0].ci%EFS_META_LANES)))
-            return EFS_ERR_INVAL;
-        /* In sequence order; the first ticket that cannot retire stops the
-         * batch (its reject, if any, persists). The RPC reads the outcome. */
-        for(uint32_t i=0;i<n;i++){
-            rc=efs_put_ticket_settle(h->kv,&tickets[i]);
-            if(rc==EFS_ERR_IO || rc==EFS_ERR_NOMEM)return rc;
-            if(rc!=EFS_OK)break;
-        }
-        return EFS_OK;
-    }
+    if(cmd[0]==EFS_MD_CMD_PUT_TICKET_SETTLE)
+        return apply_put_ticket_settle_cmd(h,cmd,clen,group);
     if(cmd[0]==EFS_MD_CMD_PUT_TICKET_ADMIT_BATCH || cmd[0]==EFS_MD_CMD_PUT_TICKET_SETTLE_BATCH)
         return apply_put_ticket_batch_cmd(h,cmd,clen,group);
     if (cmd[0] == EFS_MD_CMD_REPORT_PUBLISH) {
