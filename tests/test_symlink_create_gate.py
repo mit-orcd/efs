@@ -24,10 +24,12 @@ code = r'''
 #include <sys/stat.h>
 #define HOST_CMD_MAX 4096
 struct efs_raft_host { int running; };
+#define host_accepting(h) ((h)->running)
 struct host_txn_read_context { struct efs_raft_host *host; uint8_t covered; };
 static struct efs_raft_host fake = { 1 }, *g_host = &fake;
 static int efs_opid_req_valid_stub(const struct efs_opid_req *q) { (void)q; return 1; }
 #define efs_opid_req_valid efs_opid_req_valid_stub
+static void set_inode_rc(struct efs_msg_inode_reply *o, int rc, int hint) { (void)hint; o->status = rc == EFS_ERR_NOT_PRIMARY ? EFS_INODE_RPC_NOT_PRIMARY : EFS_INODE_RPC_ERROR; }
 ''' + s[a:b] + r'''
     out->status = EFS_INODE_RPC_OK; /* gate passed */
 }

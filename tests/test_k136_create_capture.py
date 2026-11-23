@@ -30,6 +30,7 @@ int meta_write_batch(struct efs_kv *kv,const struct efs_kv_item *it,uint32_t n) 
  return efs_kv_batch(kv,it,n);
 }
 int efs_meta_apply_get_inode(struct efs_kv *kv,efs_ino_t ino,struct efs_meta_row *out) {if(missing_parent)return EFS_ERR_NOT_FOUND;assert(0 && "foreign parent read");return EFS_ERR_IO;}
+int efs_meta_apply_get_parent_row(struct efs_kv *kv,efs_ino_t ino,struct efs_meta_row *out) {return efs_meta_apply_get_inode(kv,ino,out);}  /* K161: the intent-aware parent read is the plain one when this unit has no intents */
 int efs_meta_apply_lookup(struct efs_kv *kv,efs_ino_t parent,const char *name,struct efs_meta_dentry *out) {assert(0 && "foreign lookup");return EFS_ERR_IO;}
 int efs_meta_apply_export_salt(struct efs_kv *kv,uint64_t *salt) {assert(0 && "missing mkdir parent passed validation");return EFS_ERR_IO;}
 void efs_meta_dir_note_entry(struct efs_meta_row *row,int delta) {assert(0 && "foreign parent write");}

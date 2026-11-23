@@ -36,7 +36,10 @@ int efs_session_accept(struct efs_kv*kv,uint32_t shard,const uint8_t u[EFS_OPID_
 int efs_txn_key_exclusive(struct efs_kv*kv,const uint8_t*k,uint32_t n){(void)kv;(void)n;return blocked||(receipt_intent&&k[2]==EFS_KV_KIND_OPID)?EFS_ERR_BUSY:EFS_OK;}
 int efs_txn_key_busy(struct efs_kv*kv,const uint8_t*k,uint32_t n){return efs_txn_key_exclusive(kv,k,n);}
 '''+ls+bytes_code+fn(rows,'void pack_inode(')+fn(rows,'int unpack_inode(')+fn(rows,'void pack_lane(')+fn(rows,'int unpack_lane(')+fn(rows,'int lane_adopt(')+r'''
+static int intent_dir;
+int efs_meta_apply_get_parent_row(struct efs_kv*kv,efs_ino_t ino,struct efs_meta_row*r);
 int efs_meta_apply_get_inode(struct efs_kv*kv,efs_ino_t ino,struct efs_meta_row*r){uint8_t k[EFS_KV_KEY_MAX],v[INO_VAL];uint32_t kn=0,n=sizeof(v);assert(!efs_kv_key_inode(efs_kv_inode_shard(ino),ino,k,&kn));int rc=efs_kv_get(kv,k,kn,v,&n);return rc?rc:unpack_inode(v,n,r);}
+int efs_meta_apply_get_parent_row(struct efs_kv*kv,efs_ino_t ino,struct efs_meta_row*r){if(intent_dir)return EFS_ERR_BUSY;return efs_meta_apply_get_inode(kv,ino,r);}
 static int inode_read_tx(struct efs_kv*kv,efs_ino_t ino,efs_txn_coord_fn coord,void*ctx,struct efs_txn_pending*p,struct efs_meta_row*r){(void)coord;(void)ctx;(void)p;return efs_meta_apply_get_inode(kv,ino,r);}
 int efs_txn_read_ex(struct efs_kv*kv,const uint8_t*k,uint32_t kn,efs_txn_coord_fn coord,void*ctx,uint8_t*v,uint32_t*n,struct efs_txn_pending*p){(void)coord;(void)ctx;(void)p;return efs_kv_get(kv,k,kn,v,n);}
 int efs_txn_pending_recheck(const struct efs_txn_pending*p,efs_txn_coord_fn coord,void*ctx,int*moved){(void)p;(void)coord;(void)ctx;*moved=0;return 0;}
@@ -113,8 +116,10 @@ static int transactions;
 static int host_regular_mtime(struct efs_raft_host*h,efs_ino_t ino,const struct efs_meta_utimens*u,const struct efs_opid_req*q,int*hint){(void)hint;transactions++;int rc=change(h->kv,ino,q->id.seq,q->ack,u->mtime);return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;}
 '''
 propose=r'''
-static int host_propose(struct efs_raft_host*h,uint8_t g,const uint8_t*cmd,uint32_t n,uint64_t*idx,uint64_t*term,int*hint){(void)hint;proposals++;*idx=1;*term=1;return apply_utimens_cmd(h,cmd,n,1,g);}
-static int host_propose_wait(struct efs_raft_host*h,uint8_t g,const uint8_t*cmd,uint32_t n,int*hint){uint64_t idx,term;return host_propose(h,g,cmd,n,&idx,&term,hint);}
+static int last_apply_rc;
+static int host_propose(struct efs_raft_host*h,uint8_t g,const uint8_t*cmd,uint32_t n,uint64_t*idx,uint64_t*term,int*hint){(void)hint;proposals++;*idx=1;*term=1;last_apply_rc=apply_utimens_cmd(h,cmd,n,1,g);return 0;}
+static int host_propose_wait(struct efs_raft_host*h,uint8_t g,const uint8_t*cmd,uint32_t n,int*hint){uint64_t idx,term;(void)host_propose(h,g,cmd,n,&idx,&term,hint);return last_apply_rc;}
+static int host_wait_verdict(struct efs_raft_host*h,uint8_t g,uint64_t idx,uint64_t term,int*hint){(void)h;(void)g;(void)idx;(void)term;(void)hint;return last_apply_rc;}
 static int host_wait_settled(struct efs_raft_host*h,uint8_t g,uint64_t idx,uint64_t term,int*hint){(void)h;(void)g;(void)idx;(void)term;(void)hint;return 0;}
 '''
 host_cases=r'''
@@ -130,6 +135,9 @@ static void host_cases(void){
  struct efs_opid_req missing=request(6,0);host_utimens(86,EFS_SETATTR_ATIME,0,0,6,0,&missing,&out);assert(host_rc==EFS_ERR_NOT_FOUND);int proposed=proposals;seed(h.kv,86,0);host_utimens(86,EFS_SETATTR_ATIME,0,0,6,0,&missing,&out);assert(host_rc==EFS_ERR_NOT_FOUND&&proposals==proposed);
  seed(h.kv,84,0);struct efs_meta_row full;assert(!efs_meta_apply_get_inode(h.kv,84,&full));full.mtime_gen=UINT64_MAX;uint8_t inode_key[EFS_KV_KEY_MAX],inode_value[INO_VAL];uint32_t ik=0;assert(!efs_kv_key_inode(efs_kv_inode_shard(84),84,inode_key,&ik));pack_inode(inode_value,&full);assert(!efs_kv_put(h.kv,inode_key,ik,inode_value,INO_VAL));
  struct efs_opid_req invalid=request(7,0);host_utimens(84,EFS_SETATTR_MTIME,7,0,0,0,&invalid,&out);assert(host_rc==EFS_ERR_INVAL);proposed=proposals;full.mtime_gen=1;full.generation=2;pack_inode(inode_value,&full);assert(!efs_kv_put(h.kv,inode_key,ik,inode_value,INO_VAL));host_utimens(84,EFS_SETATTR_MTIME,7,0,0,0,&invalid,&out);assert(host_rc==EFS_ERR_INVAL&&proposals==proposed);
+ /* K161: a directory that is still an intent: the apply answers BUSY and writes nothing; the handler must hand BUSY to the client
+  * (a settled wait read the unchanged row back and answered OK, so `touch -a` was a silent no-op). */
+ seed(h.kv,90,0);intent_dir=1;struct efs_opid_req ir=request(8,0);host_utimens(90,EFS_SETATTR_ATIME,0,0,9,0,&ir,&out);assert(host_rc==EFS_ERR_BUSY);intent_dir=0;
  uint8_t cmd[HOST_UTIMENS_LEN]={EFS_MD_CMD_UTIMENS};assert(apply_utimens_cmd(&h,cmd,93,1,efs_raft_shard_group(efs_kv_inode_shard(42)))==EFS_ERR_UNSUPPORTED);
  cmd[65]=1;assert(apply_utimens_cmd(&h,cmd,sizeof(cmd),1,efs_raft_shard_group(efs_kv_inode_shard(42)))==EFS_ERR_UNSUPPORTED);
  efs_kv_mem_free(h.kv);h.kv=efs_kv_mem_create();seed(h.kv,42,1);host_utimens(42,EFS_SETATTR_MTIME,1,0,0,0,&a,&out);assert(!host_rc&&transactions==5);efs_kv_mem_free(h.kv);g_host=NULL;

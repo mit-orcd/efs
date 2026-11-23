@@ -19,6 +19,7 @@ code=r'''
 #include <stdio.h>
 #include <string.h>
 struct efs_raft_host {int raft_id,running;struct efs_kv *kv;};
+#define host_accepting(h) ((h)->running)
 static struct efs_raft_host *g_host;
 static uint32_t voters=0xeu;            /* nodes 2,3,4 = raft ids 1,2,3 */
 static int leader=2,hosted,read_rc,get_rc,calls,asked[EFS_RAFT_MAX_PEERS];

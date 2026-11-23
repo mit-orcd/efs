@@ -339,7 +339,7 @@ static int readdir_impl(struct efs_kv *kv, efs_ino_t dir,
     begin = *cur;
 retry:
     *cur = begin;
-    rc = efs_meta_apply_get_inode(kv, dir, &row);
+    rc = efs_meta_apply_get_parent_row(kv, dir, &row); /* K161: listing a just-made directory */
     if (rc != EFS_OK)
         return rc;
     if (!S_ISDIR(row.mode))
@@ -431,7 +431,7 @@ retry:
      * into EOF. Publish this page/cookie only under the same layout cut.
      * The bitmap gains at most 64 bits and layout transitions twice, so
      * valid monotonic migration cannot exhaust this bounded retry count. */
-    rc = efs_meta_apply_get_inode(kv, dir, &after);
+    rc = efs_meta_apply_get_parent_row(kv, dir, &after);
     if (rc != EFS_OK)
         return rc;
     if (after.layout != row.layout || after.used_shards != row.used_shards ||

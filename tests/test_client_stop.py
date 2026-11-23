@@ -33,10 +33,10 @@ echo 0 > "$STOP_STATE"
     for name,text in scripts.items():
         p=task/name if name=='efs-fuse' else task/'bin'/name
         p.write_text(text);p.chmod(0o755)
-    def run(force=False,**settings):
+    def run(force=False,mount='/efs-test-mount',**settings):
         state=task/'state';log=task/'log';state.write_text(str(settings.pop('MOUNTED',1))+'\n');log.write_text('')
         env=dict(os.environ,PATH=str(task/'bin')+':'+os.environ['PATH'],STOP_STATE=str(state),STOP_LOG=str(log),**{k:str(v) for k,v in settings.items()})
-        r=subprocess.run(['bash',str(task/'scripts/client.sh'),'stop']+(['--force-discard'] if force else [])+['/efs-test-mount'],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        r=subprocess.run(['bash',str(task/'scripts/client.sh'),'stop']+(['--force-discard'] if force else [])+[mount],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         return r.returncode,log.read_text(),state.read_text().strip()
     rc,log,state=run();assert rc==0 and state=='0' and 'CONTROL:--stop /efs-test-mount\n' in log
     for failure in (1,3):
@@ -56,4 +56,13 @@ echo 0 > "$STOP_STATE"
     assert rc!=0 and 'CONTROL:--stop' not in log and 'UNMOUNT:' not in log
     rc,log,state=run(MOUNTED=0,PROCESS_RC=0,RETIRE_RC=2)
     assert rc!=0 and 'PROCESS:retire' in log
+    # K157: after a retire the mount lock must be free; a holder the process check cannot see (a recorder, an inheritor of descriptor 9) fails the stop.
+    import fcntl
+    held=task/'.efs-held.lock'
+    with open(held,'w') as f:
+        fcntl.flock(f,fcntl.LOCK_EX)
+        rc,log,state=run(MOUNTED=0,PROCESS_RC=0,mount=str(task/'held'))
+        assert rc!=0 and 'PROCESS:retire' in log
+    rc,log,state=run(MOUNTED=0,PROCESS_RC=0,mount=str(task/'held'))
+    assert rc==0, 'a free lock must not fail the stop'
     print('client stop: preflight refusal, no implicit lazy detach, resume and explicit force PASS')

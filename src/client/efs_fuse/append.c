@@ -493,7 +493,6 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
                 rc = EFS_ERR_BUSY;
             }
             if (rc != EFS_ERR_BUSY) {
-                foreign = 0; /* K129: an error of its own (own fence, RPC) ends the wait; do not blame the owner */
                 fprintf(stderr,
                         "append_rsv ino=%llu len=%llu rc=%d ns=%llu start=%llu\n",
                         (unsigned long long)ino, (unsigned long long)len, rc,
@@ -515,12 +514,14 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
     }
     if (foreign && (rc != EFS_OK || ns < len) && !efs_client_session_fenced()) {
         /* K129: the owner of the OPEN rows is another session; only its fence releases them. */
-        /* K155: not under the stripe lock, and asked now (the holder as of the last
-         * refusal) inside its own short bound, since the write deadline has passed. */
+        /* K155: not under the stripe lock, and asked now (the holder at query time, which
+         * can differ from the one that refused) inside its own short bound, since the
+         * write deadline has passed. */
         if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
         struct efs_msg_append_holders_reply holder;
         char hex[33] = "unknown";
         unsigned epoch = 0, shard = 0, others = 0, more = 0;
+        const char *tail = "the last refusal was another session's OPEN rows, the holder query failed; fence it only if it is dead";
         if (append_holder_query(ino, &holder) == EFS_OK) {
             const struct efs_append_holder *h0 = NULL;
             for (uint32_t i = 0; i < holder.n; i++) {
@@ -532,12 +533,15 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
             if (h0) {
                 for (int i = 0; i < 16; i++) snprintf(hex + 2 * i, 3, "%02x", h0->uuid[i]);
                 epoch = h0->epoch; shard = holder.shard;
+                tail = "another session holds OPEN appends; fence it if it is dead";
+            } else {
+                snprintf(hex, sizeof(hex), "none");
+                tail = "no other session holds OPEN rows now (it published or was fenced); the write may be retried";
             }
         }
         fprintf(stderr, "append-foreign-open ino=%llu len=%llu rc=%d holder=%s epoch=%u shard=%u holders=%u more=%u: "
-                "another session holds OPEN appends; fence it if it is dead "
-                "(docs/how-it-works/failure-routes.md)\n",
-                (unsigned long long)ino, (unsigned long long)len, rc, hex, epoch, shard, others, more);
+                "%s (docs/how-it-works/failure-routes.md)\n",
+                (unsigned long long)ino, (unsigned long long)len, rc, hex, epoch, shard, others, more, tail);
         fflush(stderr);
     }
     if (slot >= 0) efs_client_append_end(slot);

@@ -80,6 +80,7 @@ static void await_calls(unsigned n){
  pthread_mutex_lock(&test_mu);while(calls<n)pthread_cond_wait(&test_cv,&test_mu);pthread_mutex_unlock(&test_mu);
 }
 #define FUSE_PRESSURE_CONTENDED 1
+int efs_client_session_fenced(void){return 0;}
 int efs_client_rpc_past_deadline(void){return deadline&&ms()>=deadline;}
 static uint64_t stats_now_ms(void){return ms();}
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}

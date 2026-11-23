@@ -1,0 +1,38 @@
+diff --git a/src/client/inode_rpc.c b/src/client/inode_rpc.c
+index b7371e930..de4e4cbbe 100644
+--- a/src/client/inode_rpc.c
++++ b/src/client/inode_rpc.c
+@@ -237,6 +237,8 @@ static void rpc_prof_add(uint8_t type, unsigned long long checkout_us,
+ 
+ static int rpc_status_to_efs(uint8_t st)
+ {
++    if (st != EFS_INODE_RPC_OK)
++        fprintf(stderr, "Y3DIAG-CLIENT status=%u\n", (unsigned)st);
+     switch (st) {
+     case EFS_INODE_RPC_OK:          return EFS_OK;
+     case EFS_INODE_RPC_NOT_FOUND:   return EFS_ERR_NOT_FOUND;
+diff --git a/src/server/handler.c b/src/server/handler.c
+index 3a2692c0e..b1c8ffc79 100644
+--- a/src/server/handler.c
++++ b/src/server/handler.c
+@@ -301,6 +301,8 @@ void server_handle_conn(struct efs_conn *conn)
+             }
+         }
+ #endif
++        if (!server_raft_host_active())
++            fprintf(stderr, "Y3DIAG-SERVER not-running type=%u\n", (unsigned)type);
+         switch (type) {
+         case EFS_MSG_HEARTBEAT: {
+             efs_conn_send_msg(conn, EFS_MSG_HEARTBEAT_ACK, NULL, 0);
+diff --git a/src/server/raft_host.c b/src/server/raft_host.c
+index 1488d6b7d..a186e6aa6 100644
+--- a/src/server/raft_host.c
++++ b/src/server/raft_host.c
+@@ -15785,6 +15785,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
+     /* A member that is not running is simply not the primary: NOT_PRIMARY without a hint (it must
+      * not steer the caller back here). INVAL is a bad payload only and stays fatal. */
+     if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
++        fprintf(stderr, "Y3DIAG-SERVER submit-not-running\n");
+         out->rc = EFS_ERR_NOT_PRIMARY;
+         return;
+     }

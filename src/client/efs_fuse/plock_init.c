@@ -248,20 +248,25 @@ int efs_fuse_flock_ino(fuse_ino_t ino, struct fuse_file_info *fi, int op)
     if (getenv("EFS_FLOCK_DBG"))
         fprintf(stderr, "flock: ino=%llu op=%u owner=%llu\n",
                 (unsigned long long)fh, op, (unsigned long long)owner);
+    /* K21: a NB or UN request refused because the identity window is full, or because a release of another
+     * description is still in flight, is not contention: it waits for an identity to end and asks again (7 mounts at
+     * once made flock(LOCK_EX|LOCK_NB) answer EAGAIN on a free lock). Any other BUSY (a request of this same owner in
+     * flight) is the answer at once, as is every BUSY of a blocking request. The wait is the 30 s a namespace
+     * callback has (ll_run.c), or the caller's own deadline when it is sooner; it sets no rpc deadline, so the
+     * inode stripe keeps its plain lock. Not interruptible: FUSE INTERRUPT is not looked at while it waits. */
+    uint64_t previous=efs_client_rpc_deadline_ms();
+    int windowed=!(rpc_op&EFS_FLOCK_WAIT);
+    const uint64_t admission_ms=30000; /* the budget a namespace callback has (ll_run.c) */
+    uint64_t limit=stats_now_ms()+admission_ms;
+    if(previous && previous<limit)limit=previous;
     for(;;) {
         uint64_t sig=efs_client_opid_sig(); /* before the attempt: an identity ending during it is not missed */
+        (void)efs_client_busy_retry_take();
         rc=efs_open_flock_call(fh,rpc_op,owner,efs_file_handle(fi));
-        if(rc!=EFS_ERR_BUSY || !(rpc_op&EFS_FLOCK_WAIT) || efs_client_rpc_past_deadline())break;
-        /* Sleep until an identity ends or a lock-wait node or busy ledger is
-         * released (both call efs_client_opid_notify) for at most the caller's
-         * remaining budget: no polling, and no budget at all means no retry.
-         * BUSY that nothing of those clears (an unproven WAIT) waits out the
-         * budget. */
-        uint64_t dl=efs_client_rpc_deadline_ms();
-        struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);
-        uint64_t now=(uint64_t)ts.tv_sec*1000+(uint64_t)ts.tv_nsec/1000000;
-        if(!dl || now>=dl)break;
-        efs_client_opid_wait_changed(sig,(unsigned)(dl-now));
+        if(rc!=EFS_ERR_BUSY || !windowed || !efs_client_busy_retry_take())break;
+        uint64_t now=stats_now_ms();
+        if(now>=limit)break;
+        efs_client_opid_wait_changed(sig,(unsigned)(limit-now));
     }
     if (rc == EFS_ERR_BUSY || rc == EFS_ERR_AGAIN)
         return -EAGAIN;

@@ -121,7 +121,7 @@ static int create_file_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
         parent_row.used_shards = 1ull << efs_kv_dir_lane(name);
         rc = EFS_OK;
     } else
-        rc = efs_meta_apply_get_inode(kv, parent, &parent_row);
+        rc = efs_meta_apply_get_parent_row(kv, parent, &parent_row);
     /* An absent parent is not a routing hint or a live directory. A
      * foreign-parent entry must carry explicit captured authority above. */
     if (rc != EFS_OK)
@@ -551,7 +551,7 @@ static int mkdir_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
         return EFS_ERR_INVAL;
     if ((mode & 07777) == 0)
         mode |= 0755;
-    rc = efs_meta_apply_get_inode(kv, parent, &parent_row);
+    rc = efs_meta_apply_get_parent_row(kv, parent, &parent_row);
     /* A same-group MKDIR cannot outlive its parent. Cross-group mkdir
      * uses the namespace transaction, not a fabricated parent row. */
     if (rc != EFS_OK)

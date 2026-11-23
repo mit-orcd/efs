@@ -838,6 +838,25 @@ static struct efs_conn *rpc_hint_or_voter(uint32_t shard, efs_node_id_t *target,
                    : raft_voter_conn_skip(shard, nid, skip);
 }
 
+static int rpc_writer_retry_pause(unsigned attempt);
+/* A NOT_PRIMARY without a hint (a stopping member, an election): the next pick skips the refuser and
+ * asks another voter at once, with no new wait. The existing backoff applies only after every voter of
+ * the group has refused. Returns EFS_OK to go on, else the backoff's refusal. */
+static int rpc_hintless_refused(uint32_t shard, efs_node_id_t nid, efs_node_id_t *target,
+                                efs_node_id_t *skip, unsigned *refusals, unsigned attempt)
+{
+    *target = 0;
+    *skip = nid;
+    /* Every pick that is not the skip tries the noted leader first, so a refusing noted leader would be asked
+     * again once the skip moves on. Forgetting it is not marking it down. */
+    rpc_forget_leader(efs_raft_shard_group(shard), nid, 0);
+    unsigned voters = (unsigned)__builtin_popcount(raft_group_voters(
+        efs_raft_shard_group(shard), (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)));
+    if (++*refusals < voters)
+        return EFS_OK;
+    return rpc_writer_retry_pause(attempt);
+}
+
 static int rpc_send_recv_dual(uint8_t type, const void *req, uint32_t req_len,
                               uint8_t expect, void *reply, uint32_t reply_len,
                               int recv_ms);
@@ -846,7 +865,6 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
                                    int recv_ms);
 
 /* Send to the owner of `shard`. Retry NOT_PRIMARY. */
-static int rpc_writer_retry_pause(unsigned attempt);
 
 #if EFS_FAULTS
 /* Test-only one-shot loss of a successful REMOVE reply. The ordinary RPC
@@ -1986,7 +2004,7 @@ int efs_client_rpc_readdir_cur(efs_export_id_t export_id, efs_ino_t parent,
     uint32_t plen = 0;
     uint32_t shard = efs_kv_inode_shard(parent);
     int rc;
-    unsigned attempt = 0;
+    unsigned attempt = 0, refusals = 0, transports = 0; /* own counter: a dropped connection is not a refusal */
 retry:
     payload = NULL;
     plen = 0;
@@ -2006,7 +2024,7 @@ retry:
         strncpy(req.after_name, name_io, EFS_MAX_NAME - 1);
     int prof = rpc_prof_enabled();
     unsigned long long t0 = prof ? rpc_prof_now_us() : 0;
-    conn = attempt ? raft_voter_conn_skip(shard, &nid, skip) :
+    conn = (attempt || transports) ? raft_voter_conn_skip(shard, &nid, skip) :
                      rpc_owner_conn_shard(shard, &nid);
     unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
     if (!conn)
@@ -2049,6 +2067,18 @@ retry:
     {
         struct efs_msg_inode_readdir_reply *r = payload;
         uint32_t n;
+        if (r->status == EFS_INODE_RPC_NOT_PRIMARY) {
+            /* A stopping member or an election: the member answered correctly, so it is not marked
+             * down; the next pick skips it (see rpc_hintless_refused). */
+            free(payload);
+            payload = NULL;
+            if (attempt < 15 &&
+                rpc_hintless_refused(shard, nid, &target, &skip, &refusals, attempt) == EFS_OK) {
+                attempt++;
+                goto retry;
+            }
+            return EFS_ERR_NOT_PRIMARY;
+        }
         if (r->status != EFS_INODE_RPC_OK) {
             int st = rpc_status_to_efs(r->status);
             free(payload);
@@ -2097,7 +2127,7 @@ transport_retry:
     rpc_retry_peer(shard, nid, &target, &skip, conn != NULL);
     /* One immediate retry per other voter, no pause: the next pick skips the
      * peer that just failed, and the caller's deadline still bounds it. */
-    if (++attempt < (unsigned)__builtin_popcount(raft_group_voters(
+    if (++transports < (unsigned)__builtin_popcount(raft_group_voters(
             efs_raft_shard_group(shard), (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE))))
         goto retry;
     return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_ERR_NET;
@@ -2112,6 +2142,7 @@ int efs_client_rpc_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci,
     struct efs_msg_inode_writer_view req = {ino, gen, ci, 0};
     uint32_t shard = efs_kv_inode_shard(ino);
     efs_node_id_t target = 0, skip = 0;
+    unsigned refusals = 0;
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
@@ -2149,6 +2180,11 @@ int efs_client_rpc_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci,
         if (reply.status == EFS_INODE_RPC_NOT_PRIMARY && reply.primary_id &&
             reply.primary_id != nid) {
             target = reply.primary_id;
+            continue;
+        }
+        if (reply.status == EFS_INODE_RPC_NOT_PRIMARY) {
+            if (rpc_hintless_refused(shard, nid, &target, &skip, &refusals, attempt) != EFS_OK)
+                return EFS_ERR_BUSY;
             continue;
         }
         if (reply.status == EFS_INODE_RPC_BUSY) {
@@ -2342,6 +2378,7 @@ void efs_client_session_fence(int rc)
     /* Every access to both latches is atomic (S3): the exchange makes the
      * first fencer, and only it, log; checkers read without opid_mu. */
     int first=!__atomic_exchange_n(&g_client.session_fenced,1,__ATOMIC_ACQ_REL);
+    efs_buf_pressure_progress(); /* writers waiting on pressure re-check the fence */
     if (first) {
         char hex[2*EFS_OPID_UUID_LEN+1];
         for (unsigned i=0;i<EFS_OPID_UUID_LEN;i++)
@@ -2537,6 +2574,39 @@ static int opid_try_begin(struct efs_opid_req *q)
     return slot;
 }
 
+/* K21: set when an admission or a release in this thread's call was refused only because something has to end first
+ * (a full identity window, a release still in flight): the caller may wait for a change and ask again. Any other BUSY
+ * (a request of the same owner in flight) is an answer. */
+static __thread int t_busy_retry;
+void efs_client_busy_retry_note(void){t_busy_retry=1;}
+int efs_client_busy_retry_take(void){int v=t_busy_retry;t_busy_retry=0;return v;}
+
+#if EFS_FAULTS
+/* K21 test hook: the file named by EFS_FAULT_FLOCK_ADMIT_BUSY_FILE holds a count; while it is above zero every
+ * non-WAIT admission is refused with BUSY (a full identity window) and the count goes down. */
+static int flock_admit_fault(void)
+{
+    static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
+    const char *f=getenv("EFS_FAULT_FLOCK_ADMIT_BUSY_FILE");
+    if(!f)return 0;
+    int hit=0;
+    pthread_mutex_lock(&mu);
+    FILE *fp=fopen(f,"r");
+    if(fp) {
+        unsigned n=0;
+        if(fscanf(fp,"%u",&n)==1 && n) {
+            hit=1;fclose(fp);fp=fopen(f,"w");
+            if(fp){fprintf(fp,"%u\n",n-1);}
+        }
+        if(fp)fclose(fp);
+    }
+    pthread_mutex_unlock(&mu);
+    return hit;
+}
+#else
+#define flock_admit_fault() 0
+#endif
+
 /* This owner uses the same admission/ACK lifetime as retained lease edges.
  * The transport callback is deliberately separate from the old stateless WAIT
  * wire; wiring FUSE must retain this object through close and drain. */
@@ -2575,8 +2645,8 @@ int efs_client_wait_begin(struct efs_client_wait_request *r,efs_export_id_t expo
             slot+=EFS_OPID_INFLIGHT;
         } else slot=-1;
         pthread_mutex_unlock(&opid_mu);
-    } else slot=opid_try_begin(&q);
-    if(slot<0)return EFS_ERR_BUSY;
+    } else slot=flock_admit_fault()?-1:opid_try_begin(&q);
+    if(slot<0){if(!(op&EFS_FLOCK_WAIT))efs_client_busy_retry_note();return EFS_ERR_BUSY;}
     *r=(struct efs_client_wait_request){.q=q,.export_id=export_id,.ino=ino,
         .generation=generation,.op=op,.owner=owner,.start=start,.end=end,
         .slot=slot,.active=1};
@@ -2944,6 +3014,7 @@ int efs_client_rpc_publication(const struct efs_msg_publication *request, int qu
     }
     uint32_t shard=efs_kv_lane_shard(req.rec.ino,req.rec.chunk_index%EFS_META_LANES);
     efs_node_id_t target=0,skip=0;
+    unsigned refusals=0;
     for(unsigned attempt=0;attempt<8;attempt++) {
         if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;
         efs_node_id_t nid;
@@ -2969,6 +3040,11 @@ int efs_client_rpc_publication(const struct efs_msg_publication *request, int qu
         struct efs_msg_publication_reply reply;memcpy(&reply,payload,sizeof(reply));free(payload);
         if(reply.rpc.status==EFS_INODE_RPC_NOT_PRIMARY && reply.rpc.primary_id && reply.rpc.primary_id!=nid) {
             target=reply.rpc.primary_id;continue;
+        }
+        if (reply.rpc.status == EFS_INODE_RPC_NOT_PRIMARY) {
+            if (rpc_hintless_refused(shard, nid, &target, &skip, &refusals, attempt) != EFS_OK)
+                return EFS_ERR_BUSY;
+            continue;
         }
         if(reply.rpc.status==EFS_INODE_RPC_BUSY) {
             if(rpc_writer_retry_pause(attempt)!=EFS_OK)return EFS_ERR_BUSY;
@@ -3008,6 +3084,7 @@ int efs_client_rpc_lane_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci, ui
     struct efs_msg_lane_writer_view req = {ino, gen, ci, cs};
     uint32_t shard = efs_kv_lane_shard(ino, ci % 64u);
     efs_node_id_t target = 0, skip = 0;
+    unsigned refusals = 0;
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
@@ -3047,6 +3124,11 @@ int efs_client_rpc_lane_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci, ui
             target = reply.view.primary_id;
             continue;
         }
+        if (reply.view.status == EFS_INODE_RPC_NOT_PRIMARY) {
+            if (rpc_hintless_refused(shard, nid, &target, &skip, &refusals, attempt) != EFS_OK)
+                return EFS_ERR_BUSY;
+            continue;
+        }
         if (reply.view.status == EFS_INODE_RPC_BUSY) {
             if (rpc_writer_retry_pause(attempt) != EFS_OK)
                 return EFS_ERR_BUSY;
@@ -3071,13 +3153,13 @@ int efs_client_rpc_lane_bootstrap(efs_export_id_t export_id, efs_ino_t ino, uint
         return EFS_ERR_INVAL;
     struct efs_msg_lane_bootstrap req = {export_id, ino, gen, ci, cs};
     uint32_t shard = efs_kv_inode_shard(ino);
-    efs_node_id_t target = 0;
+    efs_node_id_t target = 0, skip = 0;
+    unsigned refusals = 0;
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
-        efs_node_id_t nid = target;
-        struct efs_conn *conn = target ? efs_client_conn_get(target) :
-                                         rpc_owner_conn_shard(shard, &nid);
+        efs_node_id_t nid;
+        struct efs_conn *conn = rpc_hint_or_voter(shard, &target, skip, &nid);
         if (!conn)
             return EFS_ERR_NET;
         if (efs_conn_send_msg(conn, EFS_MSG_LANE_BOOTSTRAP, &req, sizeof(req))) {
@@ -3107,6 +3189,11 @@ int efs_client_rpc_lane_bootstrap(efs_export_id_t export_id, efs_ino_t ino, uint
         if (reply.view.status == EFS_INODE_RPC_NOT_PRIMARY && reply.view.primary_id &&
             reply.view.primary_id != nid) {
             target = reply.view.primary_id;
+            continue;
+        }
+        if (reply.view.status == EFS_INODE_RPC_NOT_PRIMARY) {
+            if (rpc_hintless_refused(shard, nid, &target, &skip, &refusals, attempt) != EFS_OK)
+                return EFS_ERR_BUSY;
             continue;
         }
         if (reply.view.status == EFS_INODE_RPC_BUSY) {
@@ -4033,6 +4120,7 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
             unsigned long long sleep_start = rpc_prof_now_us();
             saw_busy = 1;
             target = 0;
+            skip = nid; /* the re-pick must not land on the member that just refused */
             if ((!deadline_bounded && attempt == 15) || rpc_writer_retry_pause((unsigned)attempt) != EFS_OK)
                 goto exhausted;
             unsigned long long sleep_us = rpc_prof_now_us() - sleep_start;
@@ -4655,6 +4743,7 @@ int efs_client_session_end(void)
     efs_client_rpc_set_deadline_ms(saved);
     /* Latch: nothing may run under the revoked epoch from here on. */
     __atomic_store_n(&g_client.session_fenced,1,__ATOMIC_RELEASE);
+    efs_buf_pressure_progress();
     /* K42: a cleanup stop names its shard and the server's reason. */
     char stop[96]="";
     if (rc!=EFS_OK && !strcmp(res.phase,"cleanup"))

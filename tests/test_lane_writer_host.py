@@ -17,6 +17,7 @@ source=r'''
 #include <string.h>
 #include <stdio.h>
 struct efs_raft_host { int running, n, raft_id; struct efs_kv *kv; };
+#define host_accepting(h) ((h)->running)
 static struct efs_raft_host host = {.running=1, .n=3};
 static struct efs_raft_host *g_host=&host;
 static unsigned reads, forwards, lane_reads;

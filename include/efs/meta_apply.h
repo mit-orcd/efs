@@ -567,6 +567,10 @@ int efs_meta_membership_get(struct efs_kv *kv, uint32_t anchor, uint8_t *out,
                             uint32_t cap, uint32_t *len);
 int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t ino,
                              struct efs_meta_row *out);
+/* K161: the row an apply or a directory-facing read uses. As the plain read, but an absent row that is an
+ * exclusive intent (a directory whose cross-group MKDIR is not resolved yet) is BUSY, never NOT_FOUND. */
+int efs_meta_apply_get_parent_row(struct efs_kv *kv, efs_ino_t ino,
+                                  struct efs_meta_row *out);
 /* Handler-side row read: a committed EXCL replacement is served even when
  * the old row exists (visibility at the decision, I17).
  * NULL coord = plain read. Never from the apply. */
