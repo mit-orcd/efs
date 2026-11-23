@@ -142,3 +142,8 @@ On a Linux host with FUSE (`EFS_FUSE_PREFIX` set, `TMPDIR` private): `make -j16 
 - Invariant: A mkdir that returned success is visible to every later operation from the same mount: no operation on or inside it answers ENOENT; while its row is an unresolved intent the answer is BUSY (retried) or a routing retry, never NOT_FOUND, and never a receipted NOT_FOUND.
 - Owed: Linux build, `make test`, tsan, asan, `test_meta_apply` and the extended reproducer on the head; a live reproducer for mkdir, rename, readdir and rmdir; a HASHED-parent create under a decided rmdir (possible separate defect); a longer loaded run on 4 members.
 - Blocks alpha: no for the create, link and symlink paths once the owed Linux runs pass; yes until then.
+
+## Round 5 nits
+
+- utimens `expect_gen`: it comes from the txn-aware read while the apply compares the plain row. They cannot differ in generation, because a row an intent replaces keeps its generation and inode numbers are reused only through an absent row, where the apply answers BUSY before it compares. STALE cannot appear, so no mapping was added; a comment in `host_utimens` says so.
+- Orphan unlink: the test now also checks that `efs_meta_apply_resolve` of the dentry does not itself answer BUSY, so the BUSY must come from the `efs_txn_key_busy(ki)` line in `apply_orphan_unlink`. The Mac source check in `tests/test_k161_retained_create_parent.py` fails if that line is removed or changed. The C run of `test_meta_apply` on that mutant is owed on Linux.
