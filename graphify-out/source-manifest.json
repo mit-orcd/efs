@@ -2768,7 +2768,7 @@
     "src/client/efs_fuse/write.h": "aca14faf85d86ac3e3b5f1827e354b79f85df8ce4976c82770311da97f302c45",
     "src/client/efs_fuse/writeback.c": "3620a49fbe77ea8079f090d28c23dd38b360ba97fa2c4a62a1f917568f8608d8",
     "src/client/efs_fuse/writeback.h": "af65065a23da48e14ac771ba24ffd00cfef34aa2d945628ee7bfacf7b47e0d7d",
-    "src/client/inode_rpc.c": "5567b69a09ff4941f645fa7bc998e0360a2da74d8c6d472c59867571a86db9e2",
+    "src/client/inode_rpc.c": "cb41af1a0a3882dcbe6b960fa920287ecbcca880b80979a2dd722b11bdf0d63f",
     "src/client/metadata_read_route.h": "14d742d17370d118877ebe32e63592c95c1943656713326eb62e75b9bcc5a013",
     "src/client/node_cache.c": "8d4a6089b71c0d8825f319ee64a68c9762f2e8d0885ee6cb321e05c190b2ac33",
     "src/client/ops.c": "ee9e94bf25da5fdcc2232210a0855f5dde5ce8e1bd44465f67f11c435c84a4ac",
@@ -3451,7 +3451,7 @@
     "tests/test_group_view.c": "6b88852e71b61b11abfe809827751083efd54db9aaef778fed786366c5b3cf67",
     "tests/test_hardlink_alias.c": "df59ab5d9396fb6725d9b7b05167ab28c39d15478510d1bbbce1097e0bf69d84",
     "tests/test_heartbeat_shutdown.py": "a06ab9438462f87a4c12e98ce38e9f300d86127ad6f59b905759b9aef0846d19",
-    "tests/test_hintless_ladders.py": "e89f2a50f7be33e360e69c171ba7b1c2dadc0db3009806e36e710ce3ee963fa5",
+    "tests/test_hintless_ladders.py": "6aeccd970369c686e3944cc89737c0ffcf2569ffacdb329969244fb25f76b15f",
     "tests/test_host_batch_handoff.py": "6c54825db149040e8f123a2e7af34655adfcbc96820a5e9e564206ada3fadea4",
     "tests/test_host_checkpoint.py": "6428e606ef4fb0e056245f15c06edec6d7acfb3ce07d6a36226bb810d8d1b292",
     "tests/test_host_cover_route.py": "f019ad8d4f3c938e0c32c8ba2c5cf53cec461ec50fa3bfee047a1112fa1ed768",
@@ -3654,7 +3654,7 @@
     "tests/test_node_probe_exchange.py": "994d8bb2a223e9961c21800b2e0b45d5aeedba10fcf48116023d09d63768fc3e",
     "tests/test_node_reprobe.py": "158a8de7b172dcac42043c8bfe15fb52f47a302371276fd893e99a65dfad7c9e",
     "tests/test_node_waiter_cut.py": "31318aa7a689cc48cedd55b59c25c4d026995cd17ae458044fd51cc771ebad43",
-    "tests/test_not_running_answer.py": "e34d6d2ec0ed35e0d08580b11403cb7e45a1e2fc74d52e1dbb056e053e334374",
+    "tests/test_not_running_answer.py": "e7492bb6ebabdca7693871ba6e0582dfacaed6dde8cf592aa779b9eb3e04ced7",
     "tests/test_not_running_reply.py": "d2a4d6141b4d50eba567e85633f0d1b6eeba1abd875e698d8cba931975458658",
     "tests/test_nuc_block_analysis.py": "2eaa725cfaa60896885a8a8d2da27e1c259cf274d2292a067605fdf90d51f393",
     "tests/test_nuc_controller_timeout.py": "ad5bffaf59243d58e0edd05645d86ba65f5a2eb006fb1491cfce76a5d60f93c2",
@@ -4050,5 +4050,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "e1b01f571c42efac24ffa88ab39d8ca7b9441e10"
+  "source_commit": "dba778d5df15f89c797d8cbf77c78ae52b69f4c2"
 }

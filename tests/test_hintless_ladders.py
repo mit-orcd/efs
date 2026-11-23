@@ -29,7 +29,7 @@ PRELUDE = r'''
 #include <stdlib.h>
 #include <string.h>
 struct efs_client g_client;
-static int past, nrecv, npick, pauses, note_fail, retry_peer, picked[16], skips[16], all_refuse, voters_mask = 7;
+static int past, nrecv, npick, pauses, note_fail, retry_peer, picked[16], skips[16], all_refuse, voters_mask = 7, noted, refuse_mask, last, forgets, drop_at = -1, calls;
 static struct efs_conn c1, c2, c3;
 static void vic_mut(efs_ino_t i){(void)i;}
 int efs_client_rpc_past_deadline(void){return ++past>40;}
@@ -41,7 +41,13 @@ static void rpc_retry_peer(uint32_t s,efs_node_id_t n,efs_node_id_t *t,efs_node_
 void efs_client_node_note_fail(efs_node_id_t n){(void)n;note_fail++;}
 int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
 /* three voters; every picker skips the refused one while another exists */
-static struct efs_conn *pick(efs_node_id_t *nid,efs_node_id_t skip){skips[npick]=(int)skip;*nid=skip==1?2:1;picked[npick++]=(int)*nid;return *nid==1?&c1:&c2;}
+static void rpc_forget_leader(uint8_t g,efs_node_id_t n,efs_node_id_t h){(void)g;(void)h;forgets++;if(noted==(int)n)noted=0;}
+/* raft_voter_conn_skip: the noted leader first when it is not the skip, else the lowest voter that is not the skip */
+static struct efs_conn *pick(efs_node_id_t *nid,efs_node_id_t skip){
+ skips[npick]=(int)skip;
+ if(noted&&noted!=(int)skip&&(voters_mask&(1<<(noted-1))))*nid=(efs_node_id_t)noted;
+ else{*nid=0;for(int i=1;i<=3;i++)if((voters_mask&(1<<(i-1)))&&i!=(int)skip){*nid=(efs_node_id_t)i;break;}}
+ last=(int)*nid;picked[npick++]=last;return *nid==1?&c1:*nid==2?&c2:&c3;}
 static struct efs_conn *raft_voter_conn_skip(uint32_t sh,efs_node_id_t *n,efs_node_id_t skip){(void)sh;return pick(n,skip);}
 static struct efs_conn *rpc_owner_conn_shard(uint32_t sh,efs_node_id_t *n){(void)sh;return pick(n,0);}
 static struct efs_conn *rpc_hint_or_voter(uint32_t sh,efs_node_id_t *t,efs_node_id_t skip,efs_node_id_t *n){(void)sh;(void)t;return pick(n,skip);}
@@ -68,8 +74,9 @@ def program(l, nrecv_first_refusals, mode):
 /* NOT_PRIMARY without a hint from the first answers, then (unless every voter refuses) a terminal NOT_FOUND */
 int efs_conn_send_dummy;
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *l){{(void)c;
+ if(calls++==drop_at)return -1;
  {rep} *v=calloc(1,sizeof(*v));
- v->{field}=(all_refuse||nrecv++<{nrecv_first_refusals})?EFS_INODE_RPC_NOT_PRIMARY:EFS_INODE_RPC_NOT_FOUND;
+ v->{field}=(all_refuse||(refuse_mask?((refuse_mask>>(last-1))&1):nrecv++<{nrecv_first_refusals}))?EFS_INODE_RPC_NOT_PRIMARY:EFS_INODE_RPC_NOT_FOUND;
  {"v->format=EFS_READDIR_FORMAT;" if name=='readdir' else ""}
  *t={rtype};*p=v;*l={"(uint32_t)offsetof(struct efs_msg_inode_readdir_reply,ents)" if name=='readdir' else "sizeof(*v)"};return 0;}}
 '''
@@ -87,6 +94,18 @@ SINGLE = '''
  assert(npick==2&&picked[0]==1&&skips[1]==1&&picked[1]==2);   /* the next pick skips the refuser */
  assert(pauses==0);                                 /* no new wait for the first hop to a different voter */
  assert(note_fail==0&&retry_peer==0);               /* it answered correctly: nobody is marked down */
+'''
+THREE = '''
+ noted=3;refuse_mask=5;                             /* voters 1,2,3: the noted leader 3 stops, 1 is mid-election, 2 answers */
+ int rc={call};
+ assert(rc==EFS_ERR_NOT_FOUND);                     /* voter 2 was asked and answered */
+ assert(npick==3&&picked[0]==3&&picked[1]==1&&picked[2]==2);  /* not 3,1,3: the refusing noted leader is forgotten */
+ assert(pauses==0&&note_fail==0&&retry_peer==0&&forgets==2);
+'''
+DROP = '''
+ drop_at=2;                                         /* refused twice, then one dropped connection */
+ int rc={call};
+ assert(rc==EFS_ERR_NOT_FOUND);                     /* not NET (EIO): the transport retry has its own count */
 '''
 ALL = '''
  all_refuse=1;voters_mask=3;
@@ -109,6 +128,13 @@ for l in LADDERS:
     single = program(l, 1, SINGLE.format(call=call)); both = program(l, 99, ALL.format(call=call))
     assert run(single) == 0, (name, 'single')
     assert run(both) == 0, (name, 'all refuse')
+    if name == 'readdir':
+        drop = program(l, 2, DROP.format(call=call))
+        assert run(drop) == 0, (name, 'dropped connection after refusals')
+        assert run(drop.replace('++transports <', '++attempt <', 1)) != 0, (name, 'mutant survived: shared counter'); muts += 1
+    three = program(l, 1, THREE.format(call=call))
+    assert run(three) == 0, (name, 'noted leader')
+    assert run(three.replace('    rpc_forget_leader(efs_raft_shard_group(shard), nid, 0);\n', '', 1)) != 0, (name, 'mutant survived: the forget dropped'); muts += 1
     # the branch removed: the status is returned to the caller
     mut_branch = single.replace('rpc_hintless_refused(shard, nid, &target, &skip, &refusals, attempt)', 'EFS_ERR_BUSY', 1)
     assert mut_branch != single and run(mut_branch) != 0, (name, 'mutant survived: branch result ignored')

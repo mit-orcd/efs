@@ -263,6 +263,15 @@ own, so most of round 3 did not change what a client receives.
 - *N2, entry checks.* Every handler entry tests `host_accepting(h)` (`running && !stopping`); a source check
   fails an entry that tests `running` alone. The dead `serving` locals and the LOOKUP `if (!serving) break`
   are removed. The dispatch `if` and `switch` are braced.
+- *Round 6 nits.* The helper also forgets the noted leader (`rpc_forget_leader`, not `note_fail`): every pick that
+  is not the skip asks the noted leader first, so a refusing noted leader was asked again after the skip moved on
+  (voters 1, 2, 3; noted 3 stopping, 1 in an election: picks 3, 1, 3 and voter 2 never asked; now 3, 1, 2).
+  The readdir transport retry has its own counter, so a dropped connection after two refusals no longer ends
+  NET (EIO). Readdir's hintless NOT_PRIMARY now joins the existing BUSY retry (`attempt < 15`, same deadline,
+  not a raised bound; it stopped after one round of voters before): at most about 9.6 s of backoff
+  (50, 100, 200, 400 ms, then 800 ms eleven times), cut earlier by the caller's deadline, and the answer is BUSY.
+  Known limit: the pick takes a single `skip`, so when the two lowest voters both refuse, the picks alternate
+  between them and a third voter is not asked until they answer.
 - *Tests.* `tests/test_hintless_ladders.py` now runs all five ladders with scripted refusals: one refusal then an answer (the next voter is asked at once, nobody marked down)
   and every voter refusing (the backoff runs once, the call ends bounded, not EIO). Seven mutants: the branch result
   ignored in each of the five ladders, the skip not set, and an unconditional wait. The first hop's wait, bootstrap's

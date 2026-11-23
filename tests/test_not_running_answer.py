@@ -23,14 +23,16 @@ s = csrc.module('raft_host')
 a = s.index('/* A member that is not running is simply not the primary')
 b = s.index('host_serving_forward = host_submit_serves_forward')
 block = s[a:b]
+ha = s.index('static inline int host_accepting')
+ACCEPT = s[ha:s.index('\n}\n', ha) + 3]  # the real predicate, compiled below
 code = r'''
 #include "efs/raft.h"
 #include "efs/protocol.h"
 #include <assert.h>
 #include <string.h>
 #include <stdint.h>
-struct efs_raft_host {int running;};
-#define host_accepting(h) ((h)->running)
+struct efs_raft_host {int running, stopping;};
+''' + ACCEPT + r'''
 static int dummy;
 static void entry(struct efs_raft_host *h, const uint8_t *payload, uint32_t plen, struct efs_msg_raft_mkfs_reply *out)
 {
@@ -43,9 +45,11 @@ int main(void)
 {
     struct efs_msg_raft_mkfs_reply out;
     uint8_t payload[4] = {0};
-    struct efs_raft_host h = {.running = 1}, stopping = {.running = 0};
+    struct efs_raft_host h = {.running = 1}, stopping = {.running = 0}, stopping_run = {.running = 1, .stopping = 1};
     (void)dummy;
     entry(&stopping, payload, sizeof payload, &out);
+    assert(out.rc == EFS_ERR_NOT_PRIMARY && out.leader_hint == -1);
+    entry(&stopping_run, payload, sizeof payload, &out);  /* running stays set while a stop begins */
     assert(out.rc == EFS_ERR_NOT_PRIMARY && out.leader_hint == -1);
     entry(NULL, payload, sizeof payload, &out);
     assert(out.rc == EFS_ERR_NOT_PRIMARY && out.leader_hint == -1);
@@ -109,6 +113,9 @@ with tempfile.TemporaryDirectory(prefix='efs-not-running-') as d:
     for n, (old, new) in MUTANTS.items():
         assert code.count(old) == 1, ('mutant anchor missing', n)
         assert build(code.replace(old, new), d, 'm.c') != 0, ('mutant not refused', n)
+    drop = ' && !__atomic_load_n(&h->stopping, __ATOMIC_ACQUIRE)'
+    assert drop in ACCEPT and code.count(drop) == 1
+    assert build(code.replace(drop, ''), d, 'm.c') != 0, 'mutant survived: host_accepting ignores stopping'
 
 # 4. The READDIR entry compiled from the real source: the reply a stopping member sends passes the client's
 #    validator (its format word is intact; set_inode_rc would zero it through primary_id).
@@ -121,8 +128,8 @@ rd = r'''
 #include <assert.h>
 #include <string.h>
 #include <stdint.h>
-struct efs_raft_host {int running;};
-#define host_accepting(h) ((h)->running)
+struct efs_raft_host {int running, stopping;};
+''' + ACCEPT + r'''
 static void set_inode_rc(struct efs_msg_inode_reply *out,int rc,int hint){(void)rc;(void)hint;out->primary_id=0;out->status=EFS_INODE_RPC_NOT_PRIMARY;}
 static void entry(struct efs_raft_host *h, struct efs_msg_inode_readdir_reply *out)
 {
@@ -133,8 +140,11 @@ static void entry(struct efs_raft_host *h, struct efs_msg_inode_readdir_reply *o
 int main(void)
 {
     struct efs_msg_inode_readdir_reply out;
-    struct efs_raft_host stopping = {.running = 0};
+    struct efs_raft_host stopping = {.running = 0}, stopping_run = {.running = 1, .stopping = 1};
     entry(&stopping, &out);
+    assert(out.status == EFS_INODE_RPC_NOT_PRIMARY && out.format == EFS_READDIR_FORMAT);
+    memset(&out, 0, sizeof out);
+    entry(&stopping_run, &out);
     assert(out.status == EFS_INODE_RPC_NOT_PRIMARY && out.format == EFS_READDIR_FORMAT);
     assert(efs_readdir_reply_len_ok(&out, (uint32_t)offsetof(struct efs_msg_inode_readdir_reply, ents)) == EFS_OK);
     return 0;

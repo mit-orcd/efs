@@ -847,6 +847,9 @@ static int rpc_hintless_refused(uint32_t shard, efs_node_id_t nid, efs_node_id_t
 {
     *target = 0;
     *skip = nid;
+    /* Every pick that is not the skip tries the noted leader first, so a refusing noted leader would be asked
+     * again once the skip moves on. Forgetting it is not marking it down. */
+    rpc_forget_leader(efs_raft_shard_group(shard), nid, 0);
     unsigned voters = (unsigned)__builtin_popcount(raft_group_voters(
         efs_raft_shard_group(shard), (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)));
     if (++*refusals < voters)
@@ -2001,7 +2004,7 @@ int efs_client_rpc_readdir_cur(efs_export_id_t export_id, efs_ino_t parent,
     uint32_t plen = 0;
     uint32_t shard = efs_kv_inode_shard(parent);
     int rc;
-    unsigned attempt = 0, refusals = 0;
+    unsigned attempt = 0, refusals = 0, transports = 0; /* own counter: a dropped connection is not a refusal */
 retry:
     payload = NULL;
     plen = 0;
@@ -2021,7 +2024,7 @@ retry:
         strncpy(req.after_name, name_io, EFS_MAX_NAME - 1);
     int prof = rpc_prof_enabled();
     unsigned long long t0 = prof ? rpc_prof_now_us() : 0;
-    conn = attempt ? raft_voter_conn_skip(shard, &nid, skip) :
+    conn = (attempt || transports) ? raft_voter_conn_skip(shard, &nid, skip) :
                      rpc_owner_conn_shard(shard, &nid);
     unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
     if (!conn)
@@ -2124,7 +2127,7 @@ transport_retry:
     rpc_retry_peer(shard, nid, &target, &skip, conn != NULL);
     /* One immediate retry per other voter, no pause: the next pick skips the
      * peer that just failed, and the caller's deadline still bounds it. */
-    if (++attempt < (unsigned)__builtin_popcount(raft_group_voters(
+    if (++transports < (unsigned)__builtin_popcount(raft_group_voters(
             efs_raft_shard_group(shard), (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE))))
         goto retry;
     return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_ERR_NET;
