@@ -2190,6 +2190,10 @@ static void test_k161_orphan_unlink(void)
     {
         struct efs_opid_req r = {.id = {.client_uuid = {73}, .session_epoch = 1, .seq = 1}};
 
+        /* the apply's opid probe answers UNREGISTERED before it reads the row: the session must exist */
+        CHECK(efs_session_create(kv, r.id.client_uuid, 1) == EFS_OK &&
+              efs_session_register(kv, r.id.client_uuid, 1, sh) == EFS_OK &&
+              efs_session_establish(kv, sh, r.id.client_uuid, 1) == EFS_OK, "hold session");
         CHECK(efs_lease_hold_apply(kv, q, 1, 1, &r) == EFS_ERR_BUSY,
               "K161 an open-hold of a file whose row is an unresolved intent is BUSY, not a receipted NOT_FOUND");
     }
