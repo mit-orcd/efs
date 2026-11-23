@@ -45,12 +45,16 @@ def exact(sock, n):
     return b
 
 
-def free_port():
+def closed_port():
+    """A port that refuses connections and stays ours: bound, never listening, held
+    open for the whole test so no other test's bind(0) can take it."""
     s = socket.socket()
     s.bind(('127.0.0.1', 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
+    HELD.append(s)
+    return s.getsockname()[1]
+
+
+HELD = []
 
 
 class Seed:
@@ -112,7 +116,7 @@ def policy(port):
 
 
 def main():
-    dead = free_port()
+    dead = closed_port()
     seed = Seed(dead, stale=1)
     exit_code, rc = policy(seed.port)
     assert (exit_code, rc) == (0, 0), ('a hint naming a dead member must fall back to the seed', exit_code, rc)
@@ -127,7 +131,7 @@ def main():
     seed.close()
     print('K163 (2): the seed keeps naming the dead member: 8 attempts (4 requests), rc=-15 PASS', flush=True)
 
-    exit_code, rc = policy(free_port())
+    exit_code, rc = policy(closed_port())
     assert (exit_code, rc) == (1, -1), ('a closed seed stays EFS_ERR_IO', exit_code, rc)
     print('K163 (3): the seed itself unreachable: rc=-1, fail closed PASS', flush=True)
     print('K163 stale leader hint: the mgmt submit follows the election back to the seed PASS')

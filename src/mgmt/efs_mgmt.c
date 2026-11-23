@@ -1592,13 +1592,9 @@ static int sess_rpc(const char *host, uint16_t port, const uint8_t *payload,
              * election has not replaced it yet). Nothing was sent, so the
              * request is not proposed: ask the seed again, which knows the
              * new leader once elected. The seed itself failing stays IO. */
-            if(target_port!=port || strcmp(target,host)) {
-                snprintf(target,sizeof(target),"%s",host);target_port=port;
-                out->rc=EFS_ERR_NOT_PRIMARY;
-                usleep(50000);
-                continue;
-            }
-            out->rc=EFS_ERR_IO;return out->rc;
+            if(target_port==port && !strcmp(target,host)){out->rc=EFS_ERR_IO;return out->rc;}
+            out->rc=EFS_ERR_NOT_PRIMARY;
+            goto reseed;
         }
         efs_set_recv_timeout(fd,EFS_IO_TIMEOUT_MS);efs_set_send_timeout(fd,EFS_IO_TIMEOUT_MS);
         uint8_t type;void *reply=NULL;uint32_t len=0;
@@ -1617,6 +1613,7 @@ static int sess_rpc(const char *host, uint16_t port, const uint8_t *payload,
         }
         if(out->rc!=EFS_ERR_NOT_PRIMARY)return out->rc;
         if(out->leader_hint<0) {
+reseed:
             /* Explicit NOT_PRIMARY means this request was not proposed.
              * After cold rejoin the owner may not advertise a leader yet;
              * retry the seed within the same finite admission budget. Never
