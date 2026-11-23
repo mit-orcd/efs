@@ -1,8 +1,8 @@
 # K153: the pressure wait wakes on every event that can end it, and costs less
 
 Verdict: **PASS for the wake gaps (fence, commit, read unpin, dcache pin release, spin, missed reclaim after a pin release) with
-tests and mutants; PARTIAL on cost: client CPU per MiB under pressure is 9 percent above the
-poll (landed fix: 22 percent).** Row: [K153](../k/K153.md). Follows
+tests and mutants; PARTIAL on cost: client CPU per MiB under pressure is 8 percent above the
+poll (devel with the landed fix: 19 percent).** Row: [K153](../k/K153.md). Follows
 [the landed-fix review](k153-landed-fix-review-20261122.md).
 
 ## Source and environment
@@ -16,7 +16,9 @@ poll (landed fix: 22 percent).** Row: [K153](../k/K153.md). Follows
   private ports 17800 to 17802, `EFS_DCACHE_HARD_BYTES` and `EFS_DCACHE_DRAIN_BYTES` 32 MiB for
   the pressure load. The host is shared: `uptime` load 13 to 28 during the runs (kept per run).
 - Sanitizers and gate: fstor007, `tests/sanitizer_check.sh` and `scripts/make_test_summary.sh`.
-- Raw logs, not in Git: `~/efs-artifacts/z7-k153-20261122/` (shared home of node9900 and fstor007).
+- Raw logs, not in Git: `~/efs-artifacts/z7-k153-20261122/` (shared home of node9900 and fstor007). Round 5 (re-measurement, zero budget, mutant repeats) on the merged
+  head `89dde88a6`: `~/efs-artifacts/z5-k153-20261123/` (243 files, `SHA256SUMS`), run on node9900 alone
+  after the coordinator's gate had ended.
 
 ## What changed
 
@@ -64,8 +66,11 @@ sticky error descriptions (`tests/test_wb_runtime.py`), but admission does not r
 15 mutants: drop the per-pass reset (spin), the fence check, the read unpin signal, the dcache pin
 release signal, the commit signal, the fence signal, the room filter, the count raise before arming, the
 broadcast, notify before the decrement, the loop-top trims, the `first_held` clear after a drain
-(`test_pressure_contention.py`), the pre-wait reserve of an early-drain pass (same test), the signaler fence, the waiter fence. On node9900 (x86-64) 14 of 15 are
-killed by an aborted test binary or a source assertion; the survivor is the waiter fence (above, expected).
+(`test_pressure_contention.py`), the pre-wait reserve of an early-drain pass (same test), the signaler fence, the waiter fence. On node9900 (x86-64, 13 runs of the script on `89dde88a6`, 4M race rounds) 13 of 15 are
+killed in every run by an aborted test binary or a source assertion. The waiter fence survives in every run
+(expected, above). **The signaler fence is killed in only 5 of the 13 runs** (it was 5 of 6 on the earlier
+head on a loaded host): the 4M-round race is a probabilistic kill, not a reliable one, and the gate's 20000
+rounds are weaker still. The fence rests on the written argument plus this partial evidence.
 Before this branch three of these (reset, read, dcache pin) survived the landed tests. The commit and fence
 signals are also held by source-text assertions; the fence latches are driven through the real functions
 (above); `dcache_note_committed` itself is still covered only by the source assertion and case (5c) with the
@@ -82,7 +87,7 @@ runs the loop top: `efs_rdcache_trim` (a scan of all read-cache stripes), `efs_d
 dcache shards), the reserve, and a drain pass. Each `efs_buf_free` inside a stripe lock walks the waiter
 list under `g_bp_mu`: O(waiters) per freed body. A waiter blocked only on metadata could skip the
 read-cache trim; that is not done, because it needs a test showing no lost wake (the filter above is the
-cautionary case). This is the likeliest remaining source of the 9 percent CPU and of 4 times the poll's
+cautionary case). This is the likeliest remaining source of the 8 percent CPU and of 4 times the poll's
 slow-path entries; not isolated by a run.
 
 ## Known limits (no code change)
@@ -90,47 +95,58 @@ slow-path entries; not isolated by a run.
 - A FUSE interrupt does not end the wait: a blocked writer leaves at its deadline (at most 800 ms without an
   RPC deadline), as with the poll.
 - Case 6b in the gate is a smoke check (20000 rounds): it is unlikely to kill the dropped signaler-fence
-  mutant. Only `pressure_mutants.py` (4M rounds, x86-64) shows that kill; the gate row is 10 s (solo 0.25 s;
+  mutant. Only `pressure_mutants.py` (4M rounds, x86-64) can show that kill, and only in some runs (5 of 13); the gate row is 10 s (solo 0.25 s;
   0.7 to 1.5 s in 20 runs with 24 spinners on 8 cores of node9900, all 20 passing).
 - Zero or tiny budget (devel `c60946b3f`, `buf_init` fits `g_hard`, `g_drain`, `g_read` to the cgroup limit and
   can set them to 0): `room_for_locked` is false for any request larger than `g_hard`, so
   `efs_buf_reserve_request` returns BUSY, never NOMEM. A writer then waits in the admission loop with no
   candidate; capacity releases never wake it (the room filter cannot be met) but progress events do, and the
   absolute deadline bounds it: it ends with `-EAGAIN` at the RPC deadline or after 800 ms, not a wait without
-  an end (read, not run on Linux). It does cost the whole deadline for a request that can never fit; failing
+  an end. **Run on node9900** (`scripts/evidence/k153/cgroup_zero_shim.c`, `scripts/evidence/k153/zero_load.py`): a kernel limit that
+  small (below 768 KiB at 128 KiB chunks) would OOM-kill efs-fuse, so an `LD_PRELOAD` shim answers the two
+  opens of `buf_init` (`/proc/self/cgroup`, `/proc/self/mountinfo`) with ordinary files describing a cgroup-v2
+  tree with `memory.max=500000`; the real fit code runs and printed "body allocations refused". One 1 MiB
+  pwrite on this branch and on devel `c60946b3f` each ended with `EAGAIN` at 30.00 s, and efs-fuse used 0.0 CPU
+  seconds (tick resolution), so it does not spin. The cgroup input is simulated, not a kernel limit. It does cost the whole deadline for a request that can never fit; failing
   fast with `-ENOMEM` when `bytes > g_hard` would be a follow-up, not done here.
 
-## Cost under pressure: 8 rounds, three trees per round, order rotated
+## Cost under pressure: 8 rounds, three trees per round, order rotated (round 5, merged head)
 
 Load: `scripts/evidence/k153/pressure_load.py` (4 writers, 1 MiB pwrite, 20 s) through
-`scripts/evidence/k153/run_rounds.sh OUT 8 20 pressure TREE...` on node9900 (load average 12 at start),
-trees poll `8f2ac6540`, landed `db57f04e5`, this branch `5e56dbbcc`. Median [min..max]:
+`scripts/evidence/k153/run_rounds.sh OUT 8 20 pressure TREE...` on node9900, started with the host idle
+(no `make_test_summary` or `sanitizer_check` process; X5 was running a bisect on the hosts). Trees: poll
+`8f2ac6540`, devel `c60946b3f` (carries the landed fix), this branch `89dde88a6` (devel merged). Median
+[min..max] of 8 rounds:
 
 | Tree | p50 ms | p99 ms | max ms | CPU ms per MiB | MiB/s | slow-path entries per run |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| poll | 1.5 [1.2..1.5] | 202 [134..302] | 502 [402..703] | 3.9 [3.6..4.0] | 272 [155..356] | 1190 [749..1294] |
-| landed | 3.3 [2.8..4.1] | 132 [98..170] | 366 [233..645] | 4.7 [4.5..4.9] | 259 [189..353] | 3500 [2462..4989] |
-| this branch | 3.1 [2.8..3.6] | 101 [84..138] | 299 [227..438] | 4.2 [4.0..4.4] | 353 [250..391] | 5090 [3475..5360] |
+| poll | 1.3 [1.2..1.3] | 147 [133..201] | 432 [403..602] | 3.8 [3.6..3.9] | 333 [318..351] | 1273 [1204..1305] |
+| devel (landed) | 2.9 [2.7..3.0] | 92 [83..101] | 242 [186..284] | 4.4 [4.3..4.6] | 359 [338..391] | 4938 [4458..5127] |
+| this branch | 3.0 [2.9..3.1] | 98 [87..109] | 292 [239..360] | 4.1 [3.9..4.3] | 350 [343..375] | 5001 [4792..5296] |
 
-CPU per MiB against the poll, same round: landed 1.22 (1.16 to 1.26), this branch 1.09 (1.01 to 1.13).
-The tables are for `5e56dbbcc`, which still had the metadata-filtered commit signal; the final head wakes
-every waiter on a commit, and was **not re-measured**. The filter bought nothing: 1.09 here against 1.12 for
-`158dd3e3c` (all-waiter commit signal), inside the round spread.
-Slow-path entries (pressure log lines) are 4 times the poll's for this branch, as before: under the
-wake the pool is full whenever a writer looks, so almost every write takes the slow path, and each pass
-now also runs the two trims at its top. p99 is half the poll's, p50 is twice, throughput spread (60 to
-70 percent across rounds on this shared host) is too wide for any throughput claim. No write errors.
+CPU per MiB against the poll, same round: devel 1.19 (1.13 to 1.21), this branch 1.08 (1.02 to 1.12). The
+earlier 9 percent (`5e56dbbcc`) and 12 percent (`158dd3e3c`) are inside the same band. This branch is about
+0.3 ms per MiB cheaper than devel and its p99 is 35 percent below the poll's; devel's p99 is a little
+lower than this branch's (92 against 98 ms), inside the round spread. **Load:** the one-minute load average
+recorded at the start of each run was 3.0 to 7.4 (above 4 in 13 of the 24 runs: 4.3 to 7.4). Part of that is
+the previous run's own 4 writers and 3 daemons; the rest, including X5's bisect, is not separable. On 192 CPUs
+it is far from saturated, the per-round ratios stay in a narrow band, and the order was rotated, but
+the rounds above 4 were not repeated. Slow-path entries (pressure log lines) are 4 times the poll's:
+under the wake the pool is full whenever a writer looks, so almost every write takes the slow path, and each
+pass runs the two trees at its top. Throughput spread is too wide for any throughput claim. No write errors.
 
 ## Without pressure: 5 rounds, same trees (`scripts/evidence/k153/plain_load.py`: 4 O_APPEND writers of 128 KiB, then 4 readers)
 
-| Tree | append MiB/s | append CPU ms per MiB | read MiB/s | read CPU ms per MiB |
-| --- | ---: | ---: | ---: | ---: |
-| poll | 14.9 [12.1..15.6] | 4.5 | 2665 [1793..2827] | 2.3 |
-| landed | 14.7 [12.1..15.4] | 4.5 | 2380 [1812..3017] | 2.2 |
-| this branch | 15.1 [11.8..16.0] | 4.5 | 2564 [2071..2858] | 2.2 |
+Round 5, 5 rounds, median [min..max] (maximum load at a run start 4.6 to 10.0, the previous
+run's writers included):
 
-Throughput spread is 10 to 40 percent, so no throughput difference is claimed; CPU per MiB is the
-same across trees.
+| Tree | append MiB/s | append CPU ms per MiB | read CPU ms per MiB |
+| --- | ---: | ---: | ---: |
+| poll | 14.9 [14.5..15.8] | 4.49 [4.42..4.55] | 2.23 [2.14..2.29] |
+| devel | 15.6 [15.4..15.9] | 4.55 [4.46..4.56] | 2.27 [2.23..2.29] |
+| this branch | 15.7 [15.6..16.0] | 4.48 [4.34..4.61] | 2.21 [2.19..2.22] |
+
+No throughput difference is claimed; CPU per MiB is the same across trees.
 
 ## Checks on the final head (fstor007, full tree incl. docs; raw logs `~/efs-artifacts/z7-k153-20261122/r3/`)
 
@@ -140,14 +156,16 @@ same across trees.
 | 10 runs each, started 4 min into the gate, alone in their own TMPDIR | `test_u4_wait_queue` 0 failures of 10; `test_k122_same_chunk` 0 of 10; `test_k122_same_chunk 4k-disjoint` 0 of 10. The previous round's K122 failures (one call 1.33 s against a 1.00 s bound) did not recur in the gate or in these 30 runs |
 | `tests/sanitizer_check.sh tsan` | PASS, 70 run, 0 failed |
 | `tests/sanitizer_check.sh asan` | PASS, 84 run, 0 failed |
-| mutants on node9900 (x86-64) | 14 of 15 killed (run on `7aaffe20b`); the survivor (waiter fence) is expected |
+| mutants on node9900 (x86-64) | 13 of 15 killed in 13 of 13 runs on `89dde88a6`; signaler fence killed in 5 of 13 (probabilistic); waiter fence survives (expected) |
 | `tests/test_pressure_*.py`, `test_session_latch_tsan.py` on the Mac | PASS |
 
-Owed on a Linux host (the hosts were unreachable when this was written): the round-4 gate, TSan, ASan and the
-8-round re-measurement for `7aaffe20b` plus the devel `c60946b3f` merge were started on fstor007 and node9900
-and their results were not read; the pressure and CPU tables above are still for `5e56dbbcc`. The 20 of 20
-loaded run and the x86 mutant run above are for `7aaffe20b`. Branch is merged with devel `c60946b3f`
-(`bufpool.c` cgroup fit; see Known limits).
+Pre-merge head `7aaffe20b` (round 4, fstor007 and node9900): gate 815 commands, 0 FAIL, 3 NOTRUN (host
+limits), 956 s; ASan 84 run, 0 failed; TSan 70 run, **1 failed: `pump_logging`** (an assertion on server log
+text at `test_pump_logging.py:45`, outside the pressure code; not rerun and not compared with devel, so
+"unrelated" is a reading, not a result). The table above is the earlier round's. The merged head
+`89dde88a6` was gated by the coordinator (wave 117, 834 commands): per the coordinator nothing of K153
+failed, the failures are K156 and K161 tests; I did not read that log. TSan and ASan on `89dde88a6` are the
+coordinator's and were not run here.
 
 Not run: a full `make test-all` on the final head; RDMA; the live `gc_reclamation.py --drain-pressure`
 gate; an unmount with a blocked writer; read-path cost with waiters present.
@@ -158,9 +176,9 @@ State: VERIFY. Cause: the admission pressure wait was a 100 ms sleep-poll (since
 landed fix (`14f98d351`) replaced it with a deadline-bounded wake but missed fence, commit, read
 unpin and dcache pin release, spun without a per-pass reset test, woke every waiter on every
 release, and registered every write. Fixed in `z7-k153-wake`: all of those, with `tests/test_pressure_signals.py`
-and 15 mutants (14 killed on x86-64). Cost: under sustained pressure p99 halves against the poll and throughput cannot be told apart (spread 60 percent);
-client CPU per MiB is 9 percent higher (median of 8 rounds, per-round ratio 1.01 to 1.13),
-p50 about 3 ms against 1.4 ms. Open: `efs_rdcache_trim` scans every slot per pressure entry (5 percent
+and 15 mutants (13 always killed on x86-64, signaler fence 5 of 13 runs, waiter fence expected to survive). Cost: under sustained pressure p99 is a third lower than the poll and throughput cannot be told apart;
+client CPU per MiB is 8 percent higher (median of 8 rounds on `89dde88a6`, per-round ratio 1.02 to 1.12; devel 19 percent),
+p50 about 3 ms against 1.3 ms. Zero budget: the writer ends at its deadline with EAGAIN and uses no CPU (simulated cgroup input). Open: `efs_rdcache_trim` scans every slot per pressure entry (5 percent
 of samples), and the pool stays full under the wake, so most writes enter the slow path; unmount with
 a blocked writer waits for its deadline as before; two appends sleeps remain in `append_retry_wait`
 and `append_identity_begin`. Blocks alpha: no.
