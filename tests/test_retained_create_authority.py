@@ -79,7 +79,7 @@ with tempfile.TemporaryDirectory(prefix='efs-create-authority-') as work:
 # Exercise the complete retained handler across the mutation boundary.
 handler=body+'\n}'
 pre=code[:code.index('int main(void)')]
-pre=pre.replace('struct efs_raft_host{struct efs_kv *kv;};','struct efs_raft_host{struct efs_kv *kv;int running;};\nstatic struct efs_raft_host *g_host;')
+pre=pre.replace('struct efs_raft_host{struct efs_kv *kv;};','struct efs_raft_host{struct efs_kv *kv;int running;};\n#define host_accepting(h) ((h)->running)\nstatic struct efs_raft_host *g_host;')
 pre=pre.replace('assert(ino==8193);fetches++;row->generation=7;return fetch_rc;','if(ino==4097){memset(row,0,sizeof(*row));row->mode=S_IFDIR|0755;row->layout=EFS_META_LAYOUT_LOCAL;return 0;}assert(ino==8193);fetches++;row->generation=7;return fetch_rc;')
 ctx_a=s.index('struct host_txn_read_context {');ctx_b=s.index('\n};',ctx_a)+4
 pre+=s[ctx_a:ctx_b]+r'''

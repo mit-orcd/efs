@@ -14,6 +14,7 @@ code=r'''
 #include <string.h>
 #include <sys/stat.h>
 struct efs_raft_host {int running;struct efs_kv *kv;};
+#define host_accepting(h) ((h)->running)
 static int host_txn_coord(void *u,const struct efs_txid*t,uint32_t s,int*d){(void)u;(void)t;(void)s;(void)d;return EFS_OK;}
 static int partial,pending,fwd_calls,reads,lanes,read_fail,late,scans,late_fail,late_no_proof;
 static void host_need_both(uint8_t groups[2]){groups[0]=EFS_RAFT_GROUP_SHARD;groups[1]=EFS_RAFT_GROUP_SHARD2;}

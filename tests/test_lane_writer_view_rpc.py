@@ -8,6 +8,8 @@ start = text.index('int efs_client_rpc_lane_writer_view(')
 function = text[start:text.index('\n}', start) + 2]
 helper_start = text.index('static int rpc_writer_retry_pause(unsigned attempt)\n{')
 helper = text[helper_start:text.index('\n}', helper_start) + 2]
+hl_start = text.index('static int rpc_hintless_refused(')
+hintless = text[hl_start:text.index('\n}', hl_start) + 2]
 hint_start = text.index('static struct efs_conn *rpc_hint_or_voter(')
 hint = text[hint_start:text.index('\n}', hint_start) + 2]
 source = r'''
@@ -76,7 +78,12 @@ static int rpc_status_to_efs(uint8_t status) {
     default: return EFS_ERR_NOT_PRIMARY;
     }
 }
-''' + helper + '\n' + hint + '\n' + function + r'''
+
+#include "efs/raft.h"
+static struct {uint32_t node_count;} g_client = {3};
+static uint32_t raft_group_voters(uint8_t g, int n) { (void)g; (void)n; return 7; }
+static void rpc_forget_leader(uint8_t g, efs_node_id_t n, efs_node_id_t h) { (void)g; (void)n; (void)h; }
+''' + helper + '\n' + hintless + '\n' + hint + '\n' + function + r'''
 static void reset(void) {
     calls = releases = drops = sleeps = 0; down_mask = 0; picked = 0;
     fail_send = fail_recv = fail_first = bad_type = bad_length = 0; last_target = 0;

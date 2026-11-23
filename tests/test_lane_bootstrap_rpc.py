@@ -8,6 +8,10 @@ start = text.index('int efs_client_rpc_lane_bootstrap(')
 function = text[start:text.index('\n}', start) + 2]
 helper_start = text.index('static int rpc_writer_retry_pause(unsigned attempt)\n{')
 helper = text[helper_start:text.index('\n}', helper_start) + 2]
+hint_start = text.index('static struct efs_conn *rpc_hint_or_voter(')
+hint = text[hint_start:text.index('\n}', hint_start) + 2]
+hl_start = text.index('static int rpc_hintless_refused(')
+hintless = text[hl_start:text.index('\n}', hl_start) + 2]
 source = r'''
 #include "efs/protocol.h"
 static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint64_t i){(void)i;}
@@ -28,9 +32,6 @@ static int fail_send, fail_recv, bad_type, bad_length;
 static efs_node_id_t last_target;
 static struct efs_conn *efs_client_conn_get(efs_node_id_t nid) {
     last_target = nid; return &connection;
-}
-static struct efs_conn *rpc_owner_conn_shard(uint32_t shard, efs_node_id_t *nid) {
-    assert(shard == efs_kv_inode_shard(123)); *nid = 1; return &connection;
 }
 static void efs_client_conn_drop(efs_node_id_t nid, struct efs_conn *c) {
     (void)nid; (void)c; ++drops;
@@ -63,7 +64,16 @@ static int rpc_status_to_efs(uint8_t status) {
     default: return EFS_ERR_NOT_PRIMARY;
     }
 }
-''' + helper + '\n' + function + r'''
+
+#include "efs/raft.h"
+int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; }
+static struct efs_conn *raft_voter_conn_skip(uint32_t shard, efs_node_id_t *nid, efs_node_id_t skip) {
+    assert(shard == efs_kv_inode_shard(123)); efs_node_id_t i = skip == 1 ? 2 : 1; *nid = i; last_target = i; return &connection;
+}
+static struct {uint32_t node_count;} g_client = {3};
+static uint32_t raft_group_voters(uint8_t g, int n) { (void)g; (void)n; return 7; }
+static void rpc_forget_leader(uint8_t g, efs_node_id_t n, efs_node_id_t h) { (void)g; (void)n; (void)h; }
+''' + helper + '\n' + hintless + '\n' + hint + '\n' + function + r'''
 static void reset(void) {
     calls = releases = drops = sleeps = 0;
     fail_send = fail_recv = bad_type = bad_length = 0; last_target = 0;

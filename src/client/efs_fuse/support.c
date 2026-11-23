@@ -1061,12 +1061,46 @@ int fuse_stat_errno(int rc)
 }
 
 /* An open(O_CREAT) can fail in the kernel's LOOKUP of the new name or in the
- * CREATE; both end as the application's EIO. Say which exit and which status. */
+ * CREATE; both end as the application's EIO. Say which exit and which status,
+ * at most 20 lines per second (a member outage makes every path lookup end
+ * here); what = "efs_rc" or "errno" names the number for what it is. */
+void fuse_create_eio_note(const char *stage, efs_ino_t parent, const char *name,
+                          const char *what, int val)
+{
+    /* One window per stage: a LOOKUP storm must not hide the file-open or reopen line. */
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static struct { char stage[16]; time_t sec; unsigned lines; } w[4];
+    struct timespec now;
+    unsigned i, n = 0;
+    int ok;
+
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    pthread_mutex_lock(&mu);
+    for (i = 0; i < 4 && w[i].stage[0] && strncmp(w[i].stage, stage, sizeof(w[i].stage)); i++)
+        ;
+    if (i == 4)
+        i = 3; /* shortcut: more than four stages share the last window, add a slot with a new stage */
+    if (!w[i].stage[0])
+        snprintf(w[i].stage, sizeof(w[i].stage), "%s", stage);
+    if (now.tv_sec != w[i].sec) {
+        w[i].sec = now.tv_sec;
+        w[i].lines = 0;
+    }
+    ok = w[i].lines < 20;
+    if (w[i].lines <= 20)
+        n = ++w[i].lines;
+    pthread_mutex_unlock(&mu);
+    if (ok)
+        fprintf(stderr, "create-eio stage=%s parent=%llu name=%s %s=%d\n", stage,
+                (unsigned long long)parent, name ? name : "", what, val);
+    else if (n == 21)
+        fprintf(stderr, "create-eio stage=%s: further lines suppressed for this second\n", stage);
+}
+
 int fuse_stat_errno_create(int rc, const char *stage, efs_ino_t parent, const char *name)
 {
     int e = fuse_stat_errno(rc);
     if (e == -EIO)
-        fprintf(stderr, "create-eio stage=%s parent=%llu name=%s efs_rc=%d\n", stage,
-                (unsigned long long)parent, name ? name : "", rc);
+        fuse_create_eio_note(stage, parent, name, "efs_rc", rc);
     return e;
 }

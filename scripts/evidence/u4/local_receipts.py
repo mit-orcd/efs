@@ -54,7 +54,7 @@ mutants=[
  ('waitwire','ignore_marker','EFS_U4_WAIT_CLIENT_SOURCE',mutate('wire_ignore_marker','src/client/inode_rpc.c','if(reply.inode.nlink==EFS_FLOCK_WAIT_KNOWN)','if(reply.inode.nlink<=EFS_FLOCK_WAIT_KNOWN)','int efs_client_wait_submit_rpc(')),
  ('waitwire','omit_receipt_generation','EFS_U4_FLOCK_SOURCE',mutate('wire_omit_generation','src/meta/lock.c','.extra=r->generation','.extra=0')),
  ('waitclose','no_close_barrier','EFS_U4_WAIT_CLOSE_SOURCE',mutate('close_no_barrier','src/client/efs_fuse/open.c','int wait_rc=open_wait_barrier(owner,0,0,0,0,1);','int wait_rc=EFS_OK;','static int efs_open_release_pending_run(')),
- ('waitclose','lose_description_release','EFS_U4_WAIT_OPEN_SOURCE',mutate('close_lose_release','src/client/efs_fuse/open.c','w->release_after=1;open_wait_schedule(r,w,1);','open_wait_schedule(r,w,1);','int efs_open_flock_release_locked(')),
+ ('waitclose','lose_description_release','EFS_U4_WAIT_OPEN_SOURCE',mutate('close_lose_release','src/client/efs_fuse/open.c','open_release_owed(r,w);open_wait_schedule(r,w,1);','open_wait_schedule(r,w,1);','int efs_open_flock_release_locked(')),
  ('waitclose','no_pending_cap','EFS_U4_WAIT_OPEN_SOURCE',mutate('close_no_pending_cap','src/client/efs_fuse/open.c','if(g_open_wait_nodes>=EFS_OPID_REPLY_CACHE)','if(0)')),
  ('waitclose','no_owned_cap','EFS_U4_WAIT_OPEN_SOURCE',mutate('close_no_owned_cap','src/client/efs_fuse/open.c','if(count>=EFS_LOCK_CAP)','if(count==UINT_MAX)')),
  ('waitrelease','forget_recorded_owner','EFS_U4_RELEASE_SOURCE',mutate('release_forget_owner','src/client/efs_fuse/release.c','fi->flock_release || (description && description->flock_owner_known)','fi->flock_release')),

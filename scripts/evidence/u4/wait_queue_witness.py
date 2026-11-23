@@ -39,7 +39,8 @@ code=r'''
 #define HOST_LOCK_IDENT_LEN 81
 #define HOST_LOCK_WAIT_MS 50
 '''+host[a:b]+r'''
-struct efs_raft_host {int running;pthread_mutex_t wait_mu;struct host_lock_wait *wait_head,*wait_tail;struct efs_kv *kv;};
+struct efs_raft_host {int running;pthread_mutex_t wait_mu;struct host_lock_wait *wait_head,*wait_tail;uint64_t wait_grants;struct efs_kv *kv;};
+static void lock_wait_publish_locked(struct efs_raft_host*h){(void)h;} /* the EFS_FAULTS queue-state hook (K120) */
 static pthread_mutex_t gate=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t gate_cv=PTHREAD_COND_INITIALIZER;
 static pthread_t seen[2];static int nseen,blocked=1,proposals,socket_alive=1,late;

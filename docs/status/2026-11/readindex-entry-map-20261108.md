@@ -115,11 +115,13 @@ Shared state the cut must declare in host_internal.h (the header 2b plans; not i
 | `tests/test_queued_read_control.py` | queued read controls in the inbox |
 | `tests/test_raft_pending_reads.py` | core pending-read rounds |
 | `tests/test_txn_coord_read_index.py` | `host_txn_coord`: NOT_PRIMARY and BUSY from `host_read_index` pass through, other refusals stay IO (Task Y3) |
+| `tests/test_not_running_answer.py` | a member that is not running answers NOT_PRIMARY without a hint at `server_raft_host_submit` and every inode handler entry; INVAL is a bad payload only (Task Y3) |
+| `tests/test_not_running_reply.py` | the dispatcher's one not-running answer: every host-backed request type gets NOT_PRIMARY without a hint in its reply type and size, every message type is classified (Task Y3, round 4) |
 | `tests/test_raft_read_probe.py` | core read probe |
 | `tests/test_raft_read_admission.py` | splices `host_read_note_begin` to `host_read_index_admitted` |
 | `tests/test_follower_read_redirect.py` | `host_follower_read_result`; asserts the exact text of the remote-authority branch |
 
-All 19 rows run through `make test` and splice the `raft_host` module text through `tests/csrc.py` except `tests/test_k96_status_slots_live.py` (live) and the two that compile `read_index_pair_remote.h`, which splice too. None compiles `raft_host.c` through an interface. `tests/test_follower_read_redirect.py` is the row the Nov 4 baseline (17 rows) did not have.
+All 21 rows run through `make test` and splice the `raft_host` module text through `tests/csrc.py` except `tests/test_k96_status_slots_live.py` (live) and the two that compile `read_index_pair_remote.h`, which splice too. None compiles `raft_host.c` through an interface. `tests/test_follower_read_redirect.py` is the row the Nov 4 baseline (17 rows) did not have.
 
 ## Self-check
 

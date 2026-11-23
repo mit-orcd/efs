@@ -92,6 +92,7 @@ static int fixture_sleep(unsigned us){
 #define usleep fixture_sleep
 void efs_client_opid_wait(unsigned max_ms){usleep(max_ms*1000u);}
 void efs_client_opid_notify(void){}
+void efs_client_busy_retry_note(void){}
 static unsigned fail_open_alloc;
 static void *fixture_calloc(size_t n,size_t size) {
  if(fail_open_alloc){fail_open_alloc=0;return NULL;}
@@ -99,7 +100,7 @@ static void *fixture_calloc(size_t n,size_t size) {
 }
 #define calloc fixture_calloc
 '''
-for name in ('wb_lock_budget_observed','wb_lock_budget','efs_open_note','efs_open_set_leased','efs_open_retry_order','efs_close_note','efs_open_release_pending_run','efs_open_release_pending','efs_open_drain_pending','efs_open_lease_resume_wait','efs_open_acquire_fileid_run','efs_open_acquire_fileid_mode','efs_open_acquire_fileid','efs_open_acquire','efs_open_adopt','efs_open_acquire_created'):
+for name in ('wb_lock_budget_observed','wb_lock_budget','efs_open_note','efs_open_set_leased','efs_open_retry_order','efs_close_note','efs_open_release_pending_run','efs_open_release_pending','open_retry_better','efs_open_drain_pending','efs_open_lease_resume_wait','efs_open_acquire_fileid_run','efs_open_acquire_fileid_mode','efs_open_acquire_fileid','efs_open_acquire','efs_open_adopt','efs_open_acquire_created'):
  source+='\n'+function(name)
 w=s.index('/* A lost last-close reply must not pin')
 x=s.index('/* Client-cache design Part A, pin rule 2:',w)

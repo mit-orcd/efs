@@ -613,6 +613,8 @@ static int lease_open_guard(struct efs_kv *kv,efs_ino_t ino)
     if(rc==EFS_OK) {key[2]=EFS_KV_KIND_CLOSE_STEP;rc=efs_txn_key_exclusive(kv,key,len);}
     return rc;
 }
+/* K159: BUSY while a transaction holds the inode row or its close-step key: what an OPEN edge would meet. */
+int efs_lease_open_blocked(struct efs_kv *kv,efs_ino_t ino){return lease_open_guard(kv,ino);}
 int efs_lease_open(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                    const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch)
 {

@@ -33,7 +33,9 @@ static void efs_client_conn_release(efs_node_id_t n,struct efs_conn*c){(void)n;(
 static int rpc_status_to_efs(uint8_t s){return s==EFS_INODE_RPC_OK?EFS_OK:EFS_ERR_BUSY;}
 int efs_conn_send_msg(struct efs_conn*c,uint8_t t,const void*p,uint32_t n){(void)c;(void)p;assert(t==EFS_MSG_INODE_WRITER_VIEW&&n==sizeof(struct efs_msg_inode_writer_view));return 0;}
 int efs_conn_recv_msg(struct efs_conn*c,uint8_t*t,void**p,uint32_t*n){(void)c;calls++;struct efs_msg_inode_writer_view_reply*r=calloc(1,sizeof(*r));r->ino=123;r->generation=456;r->chunk_index=17;r->status=busy?EFS_INODE_RPC_BUSY:EFS_INODE_RPC_OK;*p=r;*t=EFS_MSG_INODE_WRITER_VIEW_REPLY;*n=sizeof(*r);if(expire)now=deadline;return 0;}
-'''+fn('static int rpc_writer_retry_pause(unsigned attempt)\n{')+fn('static struct efs_conn *rpc_hint_or_voter(')+fn('int efs_client_rpc_writer_view(')+r'''
+
+#include "efs/raft.h"
+static struct {uint32_t node_count;} g_client={3};static uint32_t raft_group_voters(uint8_t g,int n){(void)g;(void)n;return 7;} static void rpc_forget_leader(uint8_t g,efs_node_id_t n,efs_node_id_t h){(void)g;(void)n;(void)h;} '''+fn('static int rpc_writer_retry_pause(unsigned attempt)\n{')+fn('static int rpc_hintless_refused(')+fn('static struct efs_conn *rpc_hint_or_voter(')+fn('int efs_client_rpc_writer_view(')+r'''
 static void reset(void){now=1000;deadline=0;calls=sleeps=freed=0;busy=expire=0;}
 int main(void){struct efs_msg_inode_writer_view_reply out;
  reset();assert(!efs_client_rpc_writer_view(123,456,17,&out)&&calls==1&&freed==1&&out.generation==456);

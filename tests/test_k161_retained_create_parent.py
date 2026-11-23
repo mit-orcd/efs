@@ -47,6 +47,7 @@ HARNESS = r'''
 #include <sys/stat.h>
 struct efs_kv;
 struct efs_raft_host { int running; int n; struct efs_kv *kv; };
+#define host_accepting(h) ((h)->running)
 static struct efs_raft_host *g_host;
 ''' + struct('host_txn_read_context', text) + r'''
 static int tx_rc, tx_unhosted, forwards, creates, tx_calls;
@@ -467,6 +468,7 @@ SETATTR = r'''
 #define HOST_UTIMENS_LEN 109
 struct efs_kv;
 struct efs_raft_host { int running; struct efs_kv *kv; };
+#define host_accepting(h) ((h)->running)
 static struct efs_raft_host g_h = {.running = 1}, *g_host = &g_h;
 ''' + struct('host_txn_read_context', text) + r'''
 static int verdict_rc, settled_rc, proposed;

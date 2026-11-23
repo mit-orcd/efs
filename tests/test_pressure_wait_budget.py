@@ -33,6 +33,7 @@ static int locked,inflight,storage_rc;
 static unsigned char *owned;
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
+int efs_client_session_fenced(void){return 0;}
 int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 static uint64_t stats_now_ms(void){return now;}
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
