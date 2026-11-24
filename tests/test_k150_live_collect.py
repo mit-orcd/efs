@@ -6,7 +6,7 @@ op-id receipt in a window of the dentry shard it touched), takes a few flocks (l
 closes the files (lease edges). Window rows are counted with `efs-mgmt kvdigest` on member 1 for both groups,
 kinds OPID (6), WAIT_WINDOW (58), LEASE_EDGE (32) and the per-shard local rows SESS_LOCAL (14).
 
-  python3 tests/test_k150_live_collect.py [collect|none|wide|leaderless]
+  python3 tests/test_k150_live_collect.py [collect|none|wide|leaderless|leaderless0]
 
 collect (default): with the mount idle and still mounted, OPID, WAIT and EDGE rows fall to 0 within IDLE_S
 seconds and the local rows stay (one per touched shard); a second mount killed with SIGKILL after the same
@@ -18,6 +18,7 @@ EFS_OPEN_RETRY_STATS lines, with the longest pass of the open-retry worker.
 leaderless: a small workload, then members 2 and 3 are killed (no quorum, no leader in either group) for
 OUT_S seconds while the mount idles, then restarted: the collector's attempts must not slow the open-retry
 worker (max_pass_ms is printed and bounded) and the windows must be collected after the groups recover.
+leaderless0: the same outage with no workload (nothing to sweep): the control for max_pass_ms.
 Skipped (NOTRUN) without FUSE. Output: one `k150-live:` line per sample."""
 import os, signal, sys, tempfile, time
 from pathlib import Path
@@ -88,15 +89,18 @@ try:
         c.wait_log(i, r'raft-host: formed: 3 members')
     c.wait_members([1, 2, 3], 3)
     base = counts(); say('baseline', base)
-    if MODE in ('wide', 'leaderless'):
+    if MODE in ('wide', 'leaderless', 'leaderless0'):
         live = Mount(c, 1, 'ma', env=dict(c.env, EFS_OPEN_RETRY_STATS='1'))
         if MODE == 'wide':
             t0 = time.time()
             for d in range(WIDE_DIRS):
-                (live.path / ('w%05d' % d)).mkdir()
-            print('k150-live: wide workload %d directories in %.1f s' % (WIDE_DIRS, time.time() - t0), flush=True)
+                p = live.path / ('w%05d' % d)
+                p.mkdir()
+                os.close(os.open(p / 'f', os.O_CREAT | os.O_WRONLY, 0o644))
+            print('k150-live: wide workload %d directories with one file each in %.1f s' % (WIDE_DIRS, time.time() - t0), flush=True)
         else:
-            workload(live, 'a')
+            if MODE == 'leaderless':
+                workload(live, 'a')
             for i in (2, 3):
                 c.expected.add(i)
                 c.stop(i, signal.SIGKILL)
@@ -104,7 +108,7 @@ try:
         busy = counts() if MODE == 'wide' else None
         if busy:
             say('after-workload', busy)
-        if MODE == 'leaderless':
+        if MODE != 'wide':
             time.sleep(OUT_S)
             for i in (2, 3):
                 c.expected.discard(i)
@@ -126,7 +130,7 @@ try:
         live.log.close()
         sweeps, worker = report(live)
         ok = not (idle['OPID'] or idle['WAIT'] or idle['EDGE']) and bool(worker) and \
-            max(int(w[1]) for w in worker) <= PASS_MAX_MS and any(s[0] == '0' for s in sweeps)
+            max(int(w[1]) for w in worker) <= PASS_MAX_MS and (MODE == 'leaderless0' or any(s[0] == '0' for s in sweeps))
         if MODE == 'wide':
             ok = ok and any(int(s[4]) >= 2000 for s in sweeps)
         print('k150-live: %s %s' % (MODE, 'PASS' if ok else 'FAIL'), flush=True)
