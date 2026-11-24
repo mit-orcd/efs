@@ -288,7 +288,11 @@ Metadata plane (Raft + KV):
 `raft-readdir`, `raft-publish`, `raft-getchunks`, `raft-append`, `raft-append-holders`,
 `raft-hold`, `raft-flock`, `raft-fcntl`) and `raft-session` for the
 session lifecycle (`raft-session fence` resumes a failed mount-session
-revoke). Those bypass FUSE and are the fastest way to test one operation
+revoke, and fences the session of a dead appender: name it with
+`raft-append-holders NODE:PORT INO`; the steps are in the
+[user guide](../using/alpha-1.0-guide.md#a-dead-client-that-held-a-file-open-for-append-k129)
+and the [failure route](../how-it-works/failure-routes.md#append-foreign-open)).
+With one member down the fence completes within its 15 s deadline (K163). Those bypass FUSE and are the fastest way to test one operation
 against one node — that is what the smoke scripts under `tests/stress/`
 use. `raft-resync NODE:PORT GROUP` asks a follower to take the leader's
 snapshot (the leader refuses it: `this node leads the group`), and
