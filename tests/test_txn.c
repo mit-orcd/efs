@@ -791,7 +791,7 @@ static void test_opid_floor_reduce(void)
     q.id.seq = 2;
     CHECK(efs_txn_prepare_opid(kv, &a, &p, key, klen, &q, &rep) == EFS_OK, "prepare seq 2");
     CHECK(efs_session_collect(kv, 1, uuid, 1, 3, 0, &sk) == EFS_OK, "collect during the pending put");
-    CHECK(sk == 1 || efs_txn_key_busy(kv, key, klen) == EFS_ERR_BUSY, "pending receipt put: collect skips");
+    CHECK(sk == 1 && efs_txn_key_busy(kv, key, klen) == EFS_ERR_BUSY, "pending receipt put: collect skips");
     CHECK(efs_txn_decide(kv, efs_txn_coordinator(&a, &p), &a, EFS_TXN_COMMIT) == EFS_OK, "decide");
     CHECK(efs_txn_resolve(kv, &a, 1, EFS_TXN_COMMIT) == EFS_OK, "resolve");
     CHECK(efs_meta_apply_opid_probe(kv, 1, &q.id, &got) == 1 && got.ino == 77, "receipt recorded above the floor");

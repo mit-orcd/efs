@@ -3091,6 +3091,23 @@ static int host_session_register_apply(struct efs_raft_host *h,
     return rc;
 }
 
+/* K150: a COLLECT is well-formed only at its exact length, with a non-zero epoch and a word in range,
+ * and every shard of its mask lives in this group's log. The leader refuses it before the log and the
+ * apply refuses it again, so no command from the wrong group reaches another group's shards. */
+static int host_collect_wrong(const uint8_t *cmd, uint32_t clen, uint8_t group)
+{
+    if (clen != EFS_MD_SESS_COLLECT_LEN)
+        return 1;
+    uint32_t word = rd32be(cmd + 22);
+    uint64_t mask = rd64be(cmd + 26);
+    if (!rd32be(cmd + 18) || !mask || word >= EFS_SESSION_BITS / 64u)
+        return 1;
+    for (uint32_t b = 0; b < 64; b++)
+        if ((mask & (1ull << b)) && group != efs_raft_shard_group(word * 64u + b))
+            return 1;
+    return 0;
+}
+
 static int apply_session_cmd(struct efs_raft_host *h, const uint8_t *cmd,
                              uint32_t clen, uint64_t index)
 {
@@ -4828,6 +4845,9 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
         if(clen!=HOST_SESS_LEASE_LEN)return EFS_ERR_UNSUPPORTED;
         if(group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+22))))return EFS_ERR_INVAL;
     }
+    if (cmd[0] == EFS_MD_CMD_SESSION && clen >= 2 && cmd[1] == EFS_MD_SESS_COLLECT &&
+        host_collect_wrong(cmd, clen, group))
+        return EFS_ERR_INVAL;
     if (cmd[0] == EFS_MD_CMD_SESSION)
         return apply_session_cmd(h, cmd, clen, index);
     if (cmd[0] == EFS_MD_CMD_LOCK)
@@ -16394,6 +16414,11 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
             out->rc = EFS_ERR_INVAL;
             return;
         }
+    }
+    if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION && cmd[1] == EFS_MD_SESS_COLLECT &&
+        host_collect_wrong(cmd, clen, group)) {
+        out->rc = EFS_ERR_INVAL;
+        return;
     }
     if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION && cmd[1] == EFS_MD_SESS_ACK &&
         (clen != EFS_MD_SESS_ACK_LEN || rd32be(cmd + 18) < 2 || !rd64be(cmd + 26) ||

@@ -1022,7 +1022,6 @@ static void *efs_open_retry_worker(void *unused)
          * append_publish_idle of this pass only */
         lookup_pin_expire();
         append_publish_idle();
-        efs_client_receipt_collect_tick();
         usleep(100000);
     }
     return NULL;
@@ -1030,6 +1029,7 @@ static void *efs_open_retry_worker(void *unused)
 void efs_open_retry_start(void)
 {
     __atomic_store_n(&g_open_retry_running,1,__ATOMIC_RELEASE);
+    efs_client_receipt_collector_start();
     if(pthread_create(&g_open_retry_thread,NULL,efs_open_retry_worker,NULL)==0)
         g_open_retry_started=1;
     else {
@@ -1044,6 +1044,7 @@ int efs_open_retry_running(void)
 void efs_open_retry_stop(void)
 {
     __atomic_store_n(&g_open_retry_running,0,__ATOMIC_RELEASE);
+    efs_client_receipt_collector_stop();
     if(g_open_retry_started){pthread_join(g_open_retry_thread,NULL);g_open_retry_started=0;}
 }
 

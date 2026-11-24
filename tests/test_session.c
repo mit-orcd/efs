@@ -1675,6 +1675,30 @@ static void test_k150_floor_replay(void)
     efs_kv_mem_free(kv);
 }
 
+/* K150 review: the floor takes the larger of the ack and the window's watermark (C1), and a floor of
+ * another epoch is never carried into the epoch collected (C3). */
+static void test_k150_collect_bounds(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create();uint8_t u[16];uuid_of(u,162);
+    CHECK(kv&&!efs_session_create(kv,u,1),"session");if(!kv)return;
+    k150_est(kv,u,1,320);
+    uint64_t f=0;int sk=0;
+    put_receipt(kv,320,u,0,12,12);
+    CHECK(efs_session_collect(kv,320,u,1,5,0,&sk)==EFS_OK&&!sk,"collect at an ack below the watermark");
+    CHECK(!efs_session_floor(kv,320,u,1,EFS_FLOOR_OP,&f)&&f==12,"floor is the watermark 12, not the ack 5");
+    struct efs_opid id9=k150_id(u,1,9);struct efs_opid_reply r;
+    CHECK(efs_meta_apply_opid_probe(kv,320,&id9,&r)==1&&r.rc==EFS_ERR_STALE,"seq 9 below the watermark: STALE");
+    /* epoch 2 on the same shard: the epoch-1 floor does not carry over */
+    CHECK(!efs_session_establish(kv,320,u,2),"establish epoch 2");
+    {uint8_t k[EFS_KV_KEY_MAX],out[EFS_OPID_VAL_MAX];uint32_t kl=0,on=sizeof(out);
+     struct efs_opid_req wq={0};struct efs_opid_reply wr={.seq=4,.rc=EFS_OK};
+     memcpy(wq.id.client_uuid,u,16);wq.id.session_epoch=2;wq.id.seq=4;
+     CHECK(!efs_kv_key_opid(320,u,2,k,&kl)&&!efs_opid_fold(NULL,0,u,2,&wq,&wr,out,&on)&&!efs_kv_put(kv,k,kl,out,on),"epoch 2 window");}
+    CHECK(efs_session_collect(kv,320,u,2,4,0,&sk)==EFS_OK&&!sk,"collect epoch 2");
+    CHECK(!efs_session_floor(kv,320,u,2,EFS_FLOOR_OP,&f)&&f==4,"epoch 2 floor is 4, not the epoch 1 floor 12");
+    efs_kv_mem_free(kv);
+}
+
 /* every writer of the row: 28 bytes, floors set; any other length is refused (fail closed) */
 static void test_k150_row_format(void)
 {
@@ -1730,6 +1754,7 @@ int main(int argc, char **argv)
     RUN(test_k150_window_growth);
     RUN(test_k150_floor_replay);
     RUN(test_k150_row_format);
+    RUN(test_k150_collect_bounds);
     RUN(test_k150_edge_collect);
     RUN(test_epoch_bound_finish);
     RUN(test_legacy_sequenced_handoff);
