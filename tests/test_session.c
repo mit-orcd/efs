@@ -1539,6 +1539,27 @@ static void put_receipt(struct efs_kv *kv,uint32_t shard,const uint8_t *uuid,int
     if(!rc)rc=efs_kv_put(kv,key,kl,out,on);
     CHECK(rc==EFS_OK,"K150 receipt fold");
 }
+/* C7 invariant for OPID and WAIT rows: no window holds a reply at or below the acknowledgement floor of its
+ * session epoch on its shard (a covered put is dropped, a collect only deletes whole windows). */
+struct win_inv {struct efs_kv *kv;unsigned rows,bad;};
+static int inv_cb(void *ctx,const uint8_t *key,uint32_t klen,const uint8_t *val,uint32_t vlen)
+{
+    struct win_inv *c=ctx;int wait=key[2]==EFS_KV_KIND_WAIT_WINDOW;struct efs_opid_window w;uint64_t f=0;
+    if((key[2]!=EFS_KV_KIND_OPID&&!wait)||klen<3+EFS_OPID_UUID_LEN+4)return 0;
+    c->rows++;
+    if(efs_opid_window_unpack(&w,val,vlen)){c->bad++;return 0;}
+    uint32_t shard=(uint32_t)key[0]<<8|key[1];
+    if(efs_session_floor(c->kv,shard,w.client_uuid,w.session_epoch,wait?EFS_FLOOR_WAIT:EFS_FLOOR_OP,&f)){c->bad++;return 0;}
+    for(int i=0;i<w.ncache;i++)if(w.cache[i].seq<=f)c->bad++;
+    return 0;
+}
+static void check_window_floors(struct efs_kv *kv,const char *when)
+{
+    struct win_inv c={kv,0,0};uint8_t none=0;
+    CHECK(efs_kv_scan_prefix(kv,&none,0,inv_cb,&c)==EFS_OK,"invariant scan");
+    if(c.bad)fprintf(stderr,"K150 invariant broken after %s: %u of %u windows\n",when,c.bad,c.rows);
+    CHECK(!c.bad,"no OPID/WAIT window holds a reply at or below its floor");
+}
 static void test_k150_window_growth(void)
 {
     enum {N=8,FIRST=100,LOCKONLY=200};
@@ -1672,6 +1693,7 @@ static void test_k150_floor_replay(void)
     CHECK(efs_meta_apply_opid_probe(kv,300,&n1,&r)!=1||r.rc!=EFS_ERR_STALE,"epoch 2 seq 1 is not covered by the epoch 1 floor");
     CHECK(efs_session_collect(kv,300,u,2,99,99,&sk)==EFS_OK,"unestablished epoch: accepted, does nothing");
     CHECK(!efs_session_floor(kv,300,u,1,EFS_FLOOR_OP,&f)&&f==7,"floor of epoch 1 untouched");
+    check_window_floors(kv,"floor replay");
     efs_kv_mem_free(kv);
 }
 
@@ -1696,6 +1718,7 @@ static void test_k150_collect_bounds(void)
      CHECK(!efs_kv_key_opid(320,u,2,k,&kl)&&!efs_opid_fold(NULL,0,u,2,&wq,&wr,out,&on)&&!efs_kv_put(kv,k,kl,out,on),"epoch 2 window");}
     CHECK(efs_session_collect(kv,320,u,2,4,0,&sk)==EFS_OK&&!sk,"collect epoch 2");
     CHECK(!efs_session_floor(kv,320,u,2,EFS_FLOOR_OP,&f)&&f==4,"epoch 2 floor is 4, not the epoch 1 floor 12");
+    check_window_floors(kv,"collect bounds");
     efs_kv_mem_free(kv);
 }
 

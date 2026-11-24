@@ -16692,6 +16692,14 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         if(clen>=2 && cmd[0]==EFS_MD_CMD_SESSION &&
            cmd[1]==EFS_MD_SESS_LEASE_EDGE_DEFERRED)
             rc=host_lease_submission_result(h,cmd,clen,group,&hint,&salt,rc);
+        /* K150: the skipped-shard mask of a COLLECT is the apply's extra in this replica's ring slot for
+         * the command's own index. A slot overwritten in the meantime leaves the mask unknown: BUSY, never
+         * a mask of zero. */
+        if(rc==EFS_OK && clen>=2 && cmd[0]==EFS_MD_CMD_SESSION && cmd[1]==EFS_MD_SESS_COLLECT) {
+            struct efs_arc_view av;
+            if(idx && host_arc_read(h,group,idx,&av) && av.idx==idx)salt=av.extra;
+            else rc=EFS_ERR_BUSY;
+        }
     }
     out->salt=salt;
     out->rc = rc;
