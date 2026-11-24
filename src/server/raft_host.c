@@ -3071,6 +3071,23 @@ static int host_unpack_session_cleanup(const uint8_t *cmd,uint32_t clen,
     return EFS_OK;
 }
 
+/* K150: a COLLECT is well-formed only at its exact length, with a non-zero epoch and a word in range,
+ * and every shard of its mask lives in this group's log. The leader refuses it before the log and the
+ * apply refuses it again, so no command from the wrong group reaches another group's shards. */
+static int host_collect_wrong(const uint8_t *cmd, uint32_t clen, uint8_t group)
+{
+    if (clen != EFS_MD_SESS_COLLECT_LEN)
+        return 1;
+    uint32_t word = rd32be(cmd + 22);
+    uint64_t mask = rd64be(cmd + 26);
+    if (!rd32be(cmd + 18) || !mask || word >= EFS_SESSION_BITS / 64u)
+        return 1;
+    for (uint32_t b = 0; b < 64; b++)
+        if ((mask & (1ull << b)) && group != efs_raft_shard_group(word * 64u + b))
+            return 1;
+    return 0;
+}
+
 /* A REGISTER's applied result can carry its exact ACTIVE epoch and shard.
  * This is request-local, index/term-matched evidence, not an owner cache.
  * FENCING idempotent REGISTER success must never mint this admission proof. */
@@ -3089,23 +3106,6 @@ static int host_session_register_apply(struct efs_raft_host *h,
        efs_session_bit_get(owner.touched,shard))
         h->apply_extra=host_session_register_active_proof(epoch,shard);
     return rc;
-}
-
-/* K150: a COLLECT is well-formed only at its exact length, with a non-zero epoch and a word in range,
- * and every shard of its mask lives in this group's log. The leader refuses it before the log and the
- * apply refuses it again, so no command from the wrong group reaches another group's shards. */
-static int host_collect_wrong(const uint8_t *cmd, uint32_t clen, uint8_t group)
-{
-    if (clen != EFS_MD_SESS_COLLECT_LEN)
-        return 1;
-    uint32_t word = rd32be(cmd + 22);
-    uint64_t mask = rd64be(cmd + 26);
-    if (!rd32be(cmd + 18) || !mask || word >= EFS_SESSION_BITS / 64u)
-        return 1;
-    for (uint32_t b = 0; b < 64; b++)
-        if ((mask & (1ull << b)) && group != efs_raft_shard_group(word * 64u + b))
-            return 1;
-    return 0;
 }
 
 static int apply_session_cmd(struct efs_raft_host *h, const uint8_t *cmd,
