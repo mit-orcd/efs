@@ -1,10 +1,10 @@
 # K150: receipt floor and window collection: build (Nov 24)
 
-**Verdict: PASS on the apply-level tests, `make test`, TSan, ASan and one live 3-member run; NOT VERIFIED: the interference cost of a collect on a writing session, a sweep over thousands of touched shards, failover during a sweep (section 7).**
+**Verdict: PASS on `make test` (FAIL 0, 3 host-limit NOTRUN), TSan, ASan, the 24-mutant run, `make docs-check` and five live 3-member runs (collect, 3162 touched shards, leaderless, two controls) at tested head `a2815c627`; NOT VERIFIED: the interference cost of a collect on a writing session, a nonzero live skip mask, failover during a sweep, and where the one 502 ms worker pass came from (section 7).**
 This page changes no K row, ledger line, checklist item or status README (the coordinator owns them). Plan and review rounds: [plan](k150-receipt-floor-plan-20261124.md); measurement before the fix: [measurement](k150-receipt-windows-20261121.md).
 
 - Purpose: [K150](../k/K150.md), build the fix (user, Nov 24: "Build the fix"): an acknowledgement floor on the per-shard local row, a collect, a fan-out, every window reader consulting the floor.
-- Source: branch `claude/r2-k150-receipt-floor-12ae4b`, cut from devel `f6704c81d`; tested code commit `665cbe66c` (later commits on the branch are this page and graph files only). It merges into devel `fdc1fa9ef` without a conflict (`git merge-tree`), not merged here.
+- Source: branch `claude/r2-k150-receipt-floor-12ae4b`, cut from devel `f6704c81d`, devel `86a61fa18` merged (`9473c56bd`); tested head `a2815c627` (later commits on the branch: `2a0a1a50c` two docs files, this page and graph files only; no `src/` or test changes). Review rounds 1 to 3 are folded in (B1 to B3, N1 to N8). Not merged into devel; K165 is expected to land first.
 - Format change: the per-shard local row `(shard, KIND_SESS_LOCAL, uuid)` is now 28 bytes (`established(4) reject_below(4) floor_epoch(4) floor_op(8) floor_wait(8)`, was 8). A row of any other length is refused with `EFS_ERR_PROTO` (fail closed, no compatibility); a store written before needs a fresh format. New log command `EFS_MD_SESS_COLLECT` (sub 21, 50 bytes).
 
 ## 1. What was built
@@ -15,13 +15,16 @@ This page changes no K row, ledger line, checklist item or status README (the co
 | Floor read: `efs_session_floor`, `efs_session_floor_covers`, `efs_session_accept_floor` | `src/meta/session.c`, `include/efs/session.h` |
 | Readers: probe and `opid_item` (OPID and WAIT), REDUCE resolve, lock completion and its receipt proof, utimens replay, lease-edge write and probe | `src/meta/meta_apply/init.c`, `src/meta/txn.c`, `src/meta/lock.c`, `src/meta/session.c`, `src/server/raft_host.c` |
 | Collect primitive `efs_session_collect` (OPID, WAIT, LEASE_EDGE windows; retires closed-lease tombstones) | `src/meta/session.c` |
-| Command `EFS_MD_SESS_COLLECT`: `[tag, sub, uuid:16, epoch:4, word:4, mask:8, ack_op:8, ack_wait:8]`; reply salt is the mask of shards skipped | `include/efs/meta_cmd.h`, `apply_session_cmd` and a leader branch in `src/server/raft_host.c` (the apply ring's `extra` carries the mask), allowlist in `include/efs/session_revoke.h` |
+| Command `EFS_MD_SESS_COLLECT`: `[tag, sub, uuid:16, epoch:4, word:4, mask:8, ack_op:8, ack_wait:8]`; reply salt is the mask of shards skipped. `host_collect_wrong` (exact length, epoch not 0, mask not 0, word in range, every shard of the mask in this group) refuses a malformed or foreign COLLECT with `EFS_ERR_INVAL` at the leader (RPC entry, before the log, next to FENCE_LOC) and again at the apply dispatch before `apply_session_cmd` (so a wrong-group command never reaches another group's shards from the wrong log, and a wrong length is INVAL, not the incompatible-entry path of UNSUPPORTED). After the proposal the generic command path reads this replica's apply-ring slot for the command's own index and returns its `extra` (the skip mask) as the reply salt; an overwritten slot answers BUSY, never a zero mask | `include/efs/meta_cmd.h`, `src/server/raft_host.c` (`host_collect_wrong`, apply dispatch, RPC entry, generic reply path), allowlist in `include/efs/session_revoke.h` |
 | Sweep `efs_session_collect_sweep`: one GET per bitmap word of the owner's touched set, one COLLECT per (word, group) | `src/common/session_revoke.c` |
-| Client trigger `efs_client_receipt_collect_tick`, called from `efs_open_retry_worker` every 100 ms | `src/client/inode_rpc.c`, `src/client/efs_fuse/open.c` |
+| Client collector: its own thread (`collect_worker`), started and stopped with the open-retry worker (stopped before the unmount's session revoke). `opid_end` signals an idle edge (both seq spaces empty); the thread waits 100 ms without another edge and then runs one sweep if an ack moved past the last answered sweep. The open-retry worker never sweeps | `src/client/inode_rpc.c`, `src/client/efs_fuse/open.c` |
 
-Rules, as built: a reply is never deleted above the ack (the window stays, the shard is skipped); a probe at or below the floor answers `EFS_ERR_STALE` (ino 0), never a stub OK; a put for a covered seq is dropped and never aborts a REDUCE resolve or a lock completion (B1); a collect skips (never BUSY) while a transaction guards or images the session's local row; floors never decrease and are bound to their epoch; a collect for an epoch the shard has not established changes nothing. The client sweeps only when (1) the identity set did not change since the previous call, (2) the space has nothing in flight (the ack is then next seq minus one), (3) the ack moved past the last complete sweep; a skipped shard repeats after 1 s, a failed sweep after 5 s.
+Rules, as built: a reply is never deleted above the ack (the window stays, the shard is skipped); a probe at or below the floor answers `EFS_ERR_STALE` (ino 0), never a stub OK; a put for a covered seq is dropped and never aborts a REDUCE resolve or a lock completion (B1); a collect skips (never BUSY) while a transaction guards or images the session's local row; floors never decrease and are bound to their epoch; a collect for an epoch the shard has not established changes nothing. The collector sweeps only after an idle edge and 100 ms without another (both seq spaces have nothing in flight, so each ack is next seq minus one) and only when an ack moved past the last answered sweep. A sweep the servers answered, skipped shards or an apply-level refusal (one line on stderr) included, sets done to that ack: the next sweep waits for the ack to move again, there is no timer. Only a transport failure (NOT_PRIMARY, BUSY, IO, NET, NO_QUORUM) repeats on a timer: 5 s, doubling to 60 s, reset by the next answered sweep.
 
-**Deviation from the plan (section 14).** No dirty bitmap and no `receipt_shard` reply field: the sweep reads the owner's touched bitmap (every shard holding a window is in it: a window needs an established session on its shard, and establish registers the touched bit in the same batch). That leaves the directory-operation handlers in `raft_host.c` untouched (R1's K165 area) and removes a client table. The price is up to 64 bitmap GETs per sweep, paid once per ack advance on an idle mount. One COLLECT covers up to 64 shards of one word and group (the plan said 32).
+**Deviations from the plan (section 14), all stated.**
+- **C3, no dirty bitmap and no `receipt_shard` reply field (accepted by the reviewer).** The sweep reads the owner's touched bitmap (every shard holding a window is in it: a window needs an established session on its shard, and establish registers the touched bit in the same batch). That leaves the directory-operation handlers in `raft_host.c` untouched (R1's K165 area) and removes a client table. The fixed cost is **64 bitmap GETs per sweep** (one per word of the 4096-bit set, whatever the number of touched shards) plus up to 128 COLLECT log entries (one per word and group with a touched shard), paid once per ack advance on an idle mount. One COLLECT covers up to 64 shards of one word and group (the plan said 32).
+- **C4, skipped shards.** The plan kept a dirty bit per shard and retried only the skipped shard when its space's ack advanced. As built there is no per-shard state: a sweep that was answered, skips included, sets done to its ack and the next sweep (all words again) waits for the ack to move. A shard that was skipped stays collectable by that next sweep; a mount that goes idle right after a skip leaves that shard's window until its next ack advance, the next fence or unmount. The first build repeated the full sweep every second on a skip (a poll with unbounded log growth); that is fixed (review B3).
+- **C5, collector.** As planned: a thread of its own, woken by the idle edge (`opid_end`), stopped before the unmount's revoke; the open-retry worker never sends. Differences: no generation bits (there are no dirty bits), a 100 ms quiet window after the last edge before a sweep, and a transport failure repeats on a 5 s timer doubling to 60 s (bounded, reset by an answered sweep; a refusal at apply level is never repeated on a timer). The first build ran the sweep inside the open-retry worker with a 5 s deadline (review B2); it no longer does.
 
 ## 2. Rows and bytes
 
@@ -39,56 +42,77 @@ Live, 3 members on loopback, one mount, `tests/test_k150_live_collect.py` (40 di
 | build | after workload (OPID / WAIT / EDGE / LOCAL) | idle | killed mount (SIGKILL), second session |
 |---|---|---|---|
 | devel `f6704c81d` (`none` mode, 60 s idle) | 41 / 5 / 40 / 41 | 41 / 5 / 40 / 41 after 60 s | not run |
-| this branch `665cbe66c` | 41 / 5 / 40 / 41 | **0 / 0 / 0 / 41 after 2 s** | 41 / 5 / 40 stay 10 s after the kill (LOCAL 82) |
+| this branch `a2815c627` | 41 / 5 / 40 / 41 | **0 / 0 / 0 / 41 after 2 s** | 41 / 5 / 40 stay 10 s after the kill (LOCAL 82) |
 
 Bytes per row in the live run are not measured (kvdigest counts rows): at one receipt a window is 69 B (OPID, WAIT) or 73 B (EDGE), the apply-level numbers above.
 
+Wide and outage runs (same harness, modes `wide`, `leaderless`, `leaderless0`, `leaderless1`; the mount runs with `EFS_OPEN_RETRY_STATS=1`, which prints one line per sweep and the open-retry worker's longest pass at stop):
+
+| mode, tested head `a2815c627` | windows after | sweeps (rc, ms, touched, commands) | worker passes / longest pass |
+|---|---|---|---|
+| `wide`: 6000 directories, one file each, 14.2 s | OPID 3162 / EDGE 3162 / LOCAL 3162 -> 0 / 0 / 3162 after 2 s | one: rc 0, 53 ms, 3162 shards, 128 COLLECT commands | 166 / 1 ms |
+| `leaderless`: workload, members 2 and 3 SIGKILLed 45 s, restarted | 0 / 0 / 0 (LOCAL 41) | rc -13 5000 ms, rc -6 5003 ms, rc -6 5002 ms (3 attempts inside the outage, then one answered): rc 0, 65 ms, 41 shards, 37 commands | 515 / 1 ms |
+| `leaderless1`: workload, collected, then the outage | 0 / 0 / 0 | rc 0, 13 ms, 41 shards, 35 commands | 512 / 1 ms |
+| `leaderless0`: no workload, the outage | 0 | none | 473 / 0 ms |
+
+The failed attempts last 5 s each (the rpc deadline of the collector thread) and are spaced by the 5 s timer, so the collector costs one blocked thread, never a pass of the open-retry worker (the first build blocked the worker for 5 s per attempt, review B2). Earlier runs of the `leaderless` mode on the pre-final tree (`00ccd3d37`) showed `max_pass_ms` 503, 502, 0 and 0; both 502/503 ms values are the `efs_open_retry_pass` duty (its own 1 s deadline) in runs where an operation was in flight; two control runs with the collector disabled (a build without the sweep) showed 1 ms and 0 ms and the no-workload and collected-first controls 1 ms, so the control did not reproduce an operation in flight and the attribution of the 502 ms to the retry duty rather than to the collector is not proven (section 7). Final-head runs: 1 ms.
+
 ## 3. Evidence run
 
-Host fstor007 (apply level, `make test`, TSan, ASan; Python 3.9.25; trees under `/tmp/efs-r2-*`, `make -j16 all efsd` with an own `EFS_FUSE_PREFIX` libfuse 3.16.2), node9900 (live runs, builds of the branch and of devel `f6704c81d`, `make -j32 all efsd tests/faults/efsd`). All exit codes 0:
+Hosts: fstor007 (`make test`, `make docs-check` on the Mac worktree) and node9900 (TSan, ASan, mutants, live runs; 192 CPUs, load 1 to 2 at the time, no other session's test on the host during the live runs, `qualify.py` not running); Python 3.9.25 on both; trees from `git archive` under `/tmp/efs-r2-*`; libfuse 3.16.2 prefix `/data1/efs/deps/libfuse` on node9900 (`EFS_FUSE_PREFIX`). Raw logs of the final runs: `/data1/efs/evidence/k150-collect-20261124/` on node9900 (sha256 prefixes: tsan.log `f48acafb878a72b1`, asan.log `6b79ba9c5069b6ff`, mutants.log `a6774801e40a393d`, live-collect.log `ef4ac44c1889aa1c`, live-wide.log `55c81374e841d52d`, live-leaderless.log `f2bb849fa7bd7f47`, live-leaderless0.log `000811a4968a01fd`, live-leaderless1.log `256846d666377b44`, rc `d343836dd00d4fd1`; the earlier runs and controls in `earlier/`).
 
-| run | result |
+| run | exit / result |
 |---|---|
-| `make -j16 all efsd` (fresh `git archive` of `665cbe66c`, fstor007) | rc 0 |
-| `./tests/test_session`, `./tests/test_txn`, `./tests/test_session_fence_guard` (the new cases: floor replay for probe/`opid_item`/REDUCE resolve/lease edge, collect rules, epoch, row format and the PROTO refusal, late PREPARE then resolve) | 0 failures |
-| `make test` (same tree; 861 commands in the recipe) | rc 0 |
-| `python3 tests/test_make_test_recipe.py`, `python3 scripts/gen_settings.py --check`, `py_compile` of the new Python scripts on Python 3.9 | rc 0 each |
-| `bash tests/sanitizer_check.sh tsan` | PASS, 70 run, 0 failed, 848 s |
-| `bash tests/sanitizer_check.sh asan` | PASS, 84 run, 0 failed, 532 s |
-| `python3 tests/test_k150_live_collect.py collect` (node9900, run twice) | rc 0 both times (table above) |
-| `python3 scripts/evidence/k150/mutants.py TREE` | 8 of 8 mutants killed (probe ignores the floor; `opid_item` records a covered seq; REDUCE resolve writes a covered put; lease-edge write and probe ignore the shard floor; collect deletes a window holding a reply above the ack; collect lowers a floor; collect ignores the epoch; a row of another length reads as floor 0) |
+| `make test` at `a2815c627` (fstor007, `EFS_TEST_JOBS=8`) | summary: TOTAL 851 FAIL 0 NOTRUN 3 STATUS INCOMPLETE, 982 s, OVERBUDGET 2 (`test_k131_rename_open` 35.6 s of 30, `test_k110_barrier_history` 10.1 s of 10); script rc 3 = INCOMPLETE because of the 3 host-limit NOTRUN (`test_cluster_stop`, `test_rdma_memcheck`, `test_qualify_rdma_live`: no cluster scripts, no valgrind headers, no RDMA), which are the same on every gate host |
+| `make test` at `c89bb6421` (first try) | FAIL 7: five source-slicing harnesses (`test_create_request`, `test_open_retry_fairness`, `test_stop_dirty_drain`, `test_namespace_owner_once`, `test_namespace_session_apply`) did not compile after the review commits (`host_collect_wrong`, the worker stats and `collect_idle_edge` landed inside the sliced regions); `test_pump_logging` and `test_server_processes` failed once while R1's suite was running on the same host and passed alone and in the next full runs. Second try at `502197362`: FAIL 2 (`test_fuse_lease_retention`, `test_pending_create_cleanup`: the stats globals moved out of their slices). All fixed in `a2815c627`, then FAIL 0 |
+| `make docs-check` (Mac, worktree at `a2815c627` plus the docs commit) | rc 0 after adding `host_collect_wrong` to `docs/how-it-works/raft-host-map.md` and regenerating `diagnostics.md` |
+| `bash tests/sanitizer_check.sh tsan` at `a2815c627` (node9900) | PASS, 70 run, 0 failed, 821 s, rc 0 |
+| `bash tests/sanitizer_check.sh asan` at `a2815c627` (node9900) | PASS, 84 run, 0 failed, 519 s, rc 0 |
+| `python3 scripts/evidence/k150/mutants.py TREE` (node9900, tree of `a2815c627` plus the mutants script; baseline check first) | baseline ok, 24 of 24 mutants killed, rc 0 |
+| `python3 tests/test_k150_live_collect.py collect`, `wide`, `leaderless`, `leaderless0`, `leaderless1` (node9900, final head) | rc 0 each (tables in section 2) |
+| `./tests/test_session`, `./tests/test_txn`, `./tests/test_session_fence_guard`, `./tests/test_meta_apply`, `./tests/test_open_interface` (fstor007) | rc 0 (the new floor, collect, bounds, snapshot and window-floor invariant cases are in `test_session`) |
 
-Equivalent mutant, not claimed: the floor branch in `lock_complete` is unreachable at apply level, because `lock_receipt_probe` answers STALE for a covered seq first in the same apply.
+A first set of TSan, ASan and mutant runs on node9900 at `c89bb6421` failed to build (no libfuse 3.12 in the host default); they are not counted. The mutants script now refuses a baseline that does not build and pass, so a build failure can no longer read as "killed". The sanitizer and mutant runs before the last two review commits (`00ccd3d37`: TSan 70/0 840 s, ASan 84/0 521 s, 22 of 22 mutants) were rerun on the final head; only the final-head results count.
+
+Mutants (24): probe ignores the floor; `opid_item` records a covered seq; REDUCE resolve writes a covered put; REDUCE resolve aborts instead of dropping it; lease-edge write and lease-edge probe ignore the shard floor (two); collect deletes a window holding a reply above the ack; collect lowers a floor; collect ignores the epoch; collect does not compare the floor epoch; collect floor ignores the window watermark; a row of another length reads as floor 0; the leader and the apply accept any COLLECT (two); the COLLECT check ignores the group of the mask, the length, the epoch, the word range (four); the reply drops the skip mask; the lock receipt proof and the utimens replay ignore the floor (two); the collector never sets done after an answered sweep, retries an apply-level refusal on the timer, sweeps without the quiet window (three).
+
+Equivalent, not claimed: the floor branch in `lock_complete` is unreachable at apply level, because `lock_receipt_probe` answers STALE for a covered seq first in the same apply.
 
 ## 4. Reproduce
 
 ```
-make -j16 all efsd tests/faults/efsd          # EFS_FUSE_PREFIX=<libfuse3 >= 3.16 prefix> where the system libfuse is older
+make -j16 all efsd tests/faults/efsd          # EFS_FUSE_PREFIX=<libfuse3 >= 3.12 prefix> where the system libfuse is older
 ./tests/test_session && ./tests/test_txn && ./tests/test_session_fence_guard
-make test && python3 tests/test_make_test_recipe.py && python3 scripts/gen_settings.py --check
-bash tests/sanitizer_check.sh tsan; bash tests/sanitizer_check.sh asan
-LD_LIBRARY_PATH=<libfuse3 lib> python3 tests/test_k150_live_collect.py collect   # `none` on a devel tree prints the baseline
+make test && python3 tests/test_make_test_recipe.py && python3 scripts/gen_settings.py --check && make docs-check
+bash tests/sanitizer_check.sh tsan; bash tests/sanitizer_check.sh asan          # same EFS_FUSE_PREFIX and LD_LIBRARY_PATH
+for m in collect wide leaderless leaderless0 leaderless1; do python3 tests/test_k150_live_collect.py $m; done   # `none` on a devel tree prints the baseline
 python3 scripts/evidence/k150/mutants.py <built tree>                            # edits and restores the tree; rebuild after
 ```
 
-Prerequisites: FUSE for the live test (NOTRUN without). Cleanup: the live test removes its work directory; the scratch trees were deleted with `edelete`. The live numbers were identical in both live runs; raw logs were not kept in Git (they lived in `/tmp/efs-r2-*` on the hosts and are deleted). On the Mac: `sh scripts/rebuild-code-graph.sh`, `python3 tests/test_code_graph.py` (13 tests OK) and `make docs-check` pass.
+Prerequisites: FUSE for the live test (NOTRUN without); run the live and timed modes on a host with no other test running. Cleanup: the live test removes its work directory; scratch trees under `/tmp/efs-r2-*` were deleted with `edelete`. `sh scripts/rebuild-code-graph.sh` and `python3 tests/test_code_graph.py` pass on the Mac.
 
-## 5. Tests added (all new rows in `tests/budgets.tsv` or existing rows)
+## 5. Tests added or strengthened
 
-`test_k150_window_growth` (converted: the collect brings the live session's rows to 0 and the other session's stay), `test_k150_floor_replay`, `test_k150_row_format`, `test_k150_edge_collect` (in the `./tests/test_session` row); `test_opid_floor_reduce` (the `./tests/test_txn` row); the 28-byte rows in `tests/test_session_fence_guard.c`; `tests/test_k150_reader_guard.py` with `tests/k150_window_sites.tsv` (every site that builds a window key is listed with its floor treatment); `tests/test_k150_live_collect.py` (test-long). Source-slicing harnesses that compile `init.c`, `lock.c` or `raft_host.c` slices got stubs for the new floor functions (K161 setattr, U4 setattr, utimens and flock, namespace admission rounds, K136, fuse lease retention, open interface) and 28-byte session-row fixtures (U4 utimens, txn batch mixed, `scripts/reviews/k05_mtime_fence_capture.py`).
+`test_k150_window_growth`, `test_k150_floor_replay`, `test_k150_row_format`, `test_k150_edge_collect`, `test_k150_collect_bounds`, `test_k150_snapshot` (floor row survives `efs_kv_group_export`/`import`, collected windows are not resurrected) and `check_window_floors` (invariant: no OPID/WAIT window holds a reply at or below its floor) in `./tests/test_session`; `test_opid_floor_reduce` and a strict `sk == 1 && busy == BUSY` for the REDUCE-prepare intent in `./tests/test_txn`; 28-byte rows in `tests/test_session_fence_guard.c`; `tests/test_k150_reader_guard.py` with `tests/k150_window_sites.tsv` (every `opid_get`, `edge_window_key` and `efs_meta_apply_opid_probe` site, 62 sites in 14 files with a digest of the matching lines, and every session-row buffer filled by `local_pack`); `tests/test_k150_collect_gate.py` (compiles `host_collect_wrong` from the production source; the leader, apply and reply-salt branches); `tests/test_k150_collector.py` (idle edge, quiet window, skip, refusal, transport retry, prompt stop; about 9 s of sleeps); `tests/test_k150_lock_proof.py` (`host_lock_receipt_proof` in both seq spaces); `tests/test_u4_utimens_receipt.py` (a covered seq answers STALE without a transaction or proposal); `tests/test_k150_live_collect.py` (test-long). Source-slicing harnesses got stubs for the new symbols (`collect_idle_edge`, floor functions, `efs_arc_view`/`host_arc_read`) and 28-byte session-row fixtures. New rows in `tests/budgets.tsv`.
 
-## 6. Residue and limits
+## 6. Answers to the review questions and residue
 
+- **Skip mask:** the first build never returned the mask (the reply salt was not read from the apply ring); now the reply reads this replica's apply-ring slot for the command's own index and answers BUSY when the slot was overwritten. Source-tested (`test_k150_collect_gate.py`); no live run produced a nonzero mask.
+- **`efs_txn_key_exclusive` under a REDUCE intent:** returns BUSY on any intent row, so a collect skips; asserted strictly by `test_txn`.
+- **Snapshots:** the floor is a KV row of its group (selected by shard prefix), so it travels with the snapshot; there is no process-state cache of it (`test_k150_snapshot`).
+- **N5, old 8-byte row:** answers `EFS_ERR_PROTO` per request, no startup refusal, fence of such a session also PROTO; a fresh format is required (AGENTS.md).
+- **N7, COLLECT authorisation:** by session uuid only, the same trust model as FENCE_LOC.
 - A dead client's windows stay until an operator fence (K129 ruling, unchanged); a clean unmount fences and deletes them.
-- The local row (28 B value) per touched shard and session is never deleted: that is the remaining O(touched shards) state.
-- A mount that is never quiet is never swept (windows stay until a pause; each is bounded: one row per kind and shard, 16 receipts).
+- The local row (28 B value) per touched shard and session is never deleted: the remaining O(touched shards) state.
+- A mount that is never quiet is never swept (each window is bounded: one row per kind and shard, 16 receipts).
+- A shard skipped (guard or a reply above the ack) is collected by the next sweep after the next ack advance, or at fence or unmount.
 - The per-inode `APPEND_RECEIPT` and `TRUNCATE_RECEIPT` windows are not collected (out of scope, plan section 0.6).
 
 ## 7. Not verified
 
-- The K129-style interference measurement (retries and REPORT/append BUSY per collect on a writing session) was not run; the own-row fallback of plan section 5 was therefore not triggered on evidence either.
-- A sweep over thousands of touched shards (64 GETs and up to 128 COLLECTs) was measured only on 41 shards; no failover, leader change, restart or storage fault during a live sweep. Restart replay is covered only at apply level.
-- The floor branches in `host_lock_receipt_proof` and the utimens replay of `raft_host.c` are executed by no test (the K161 and U4 harnesses stub `efs_session_floor_covers` to 0); the same floor is exercised through the probe and apply paths.
-- The epoch test uses direct inputs (a window of epoch 2 planted, a collect for epoch 2), not a real fence and re-establish sequence.
-- Sustained-load behaviour of the quiet gate and the per-pass cost of `efs_client_receipt_collect_tick` (one scan of 32 slots under `opid_mu`) were not measured.
-- Not merged with R1's K165 branch or with devel (a clean `git merge-tree` against `fdc1fa9ef` only); the gates were not rerun on a merged tree. No budget row was measured in a gate (the new rows carry estimated ceilings).
+- The interference of a collect on a writing session (retries and REPORT/append BUSY per collect) was not measured; the own-row fallback of plan section 5 was not triggered on evidence. The live sweeps ran on an idle mount.
+- A live nonzero skip mask: no run produced one; the path is covered by source tests and apply-level tests only.
+- Failover during a sweep beyond the leaderless run (both other members killed, then restarted); no leader change under load, no storage fault, restart replay at apply level only.
+- The 502 ms worker pass in two earlier `leaderless` runs: tied to the `efs_open_retry_pass` duty with an operation in flight, not reproduced by the controls and not seen at the final head (1 ms); the collector cannot be excluded or confirmed as a contributor from these runs.
+- The epoch test uses direct inputs (a window of epoch 2 planted), not a real fence and re-establish sequence.
+- Not merged with R1's K165 branch; devel `86a61fa18` is merged, and the gates were not rerun after a later devel move. Budget rows carry estimated ceilings (`OVERBUDGET` shows `test_k131_rename_open` and `test_k110_barrier_history` over their slots on a loaded fstor007, neither a K150 test).
