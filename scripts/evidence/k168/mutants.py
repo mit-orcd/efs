@@ -22,6 +22,7 @@ MUTANTS = {
     'query path names a raw pick as primary_id again (round 2)': ('    int peer=capable ? -1 : host_hint_peer(h,both,2);\n    if (!capable) {', '    int peer=capable ? -1 : host_pick_peer(h,both,2,-1);\n    if (!capable) {'),
     'forward refusal stores a raw pick (round 3 sink)': ('        *leader_hint = host_hint_leader(h, group);\n    return 1;', '        *leader_hint = host_fwd_leader_pick(h, group, -1);\n    return 1;'),
     'raw pick kept in a hint variable (close append)': ('target=host_pick_peer(h,groups,2,-1);', 'hint=host_pick_peer(h,groups,2,-1);'),
+    'the forward pick names this member (round 4)': ('ACQUIRE) || rid == h->raft_id || rid == skip)', 'ACQUIRE) || rid == skip)'),
     'a failed forward leaves hint 0 (submit)': ('    rep->leader_hint = -1; /* K168: no hint, not node 1 (a zeroed hint names member 0) */\n', ''),
     'a failed forward leaves hint 0 (remote cmd)': ('    rep->leader_hint = -1; /* K168: a failed forward carries no hint, never member 0 */\n', ''),
 }
