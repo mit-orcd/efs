@@ -1013,15 +1013,22 @@ int efs_open_retry_pass(uint64_t deadline)
     return lease_rc != EFS_OK ? lease_rc : create_rc;
 }
 
+/* EFS_OPEN_RETRY_STATS=1: the longest pass of the worker (every duty but the sleep), printed at stop. K150
+ * review: the receipt collector runs in its own thread, so a group without a leader must not show here. */
+static uint64_t g_pass_max_ms, g_pass_n;
 static void *efs_open_retry_worker(void *unused)
 {
     (void)unused;
     while (__atomic_load_n(&g_open_retry_running,__ATOMIC_ACQUIRE)) {
-        (void)efs_open_retry_pass(stats_now_ms()+1000);
+        uint64_t pass0=stats_now_ms();
+        (void)efs_open_retry_pass(pass0+1000);
         /* releases up to K159_PINS pins (each may spin CLOSE_ADMIT_SPINS in release.c): bounded, delays the next
          * append_publish_idle of this pass only */
         lookup_pin_expire();
         append_publish_idle();
+        uint64_t pass_ms=stats_now_ms()-pass0;
+        g_pass_n++;
+        if (pass_ms>g_pass_max_ms) g_pass_max_ms=pass_ms;
         usleep(100000);
     }
     return NULL;
@@ -1046,6 +1053,9 @@ void efs_open_retry_stop(void)
     __atomic_store_n(&g_open_retry_running,0,__ATOMIC_RELEASE);
     efs_client_receipt_collector_stop();
     if(g_open_retry_started){pthread_join(g_open_retry_thread,NULL);g_open_retry_started=0;}
+    if(getenv("EFS_OPEN_RETRY_STATS"))
+        fprintf(stderr,"efs-fuse: open-retry worker passes=%llu max_pass_ms=%llu\n",
+                (unsigned long long)g_pass_n,(unsigned long long)g_pass_max_ms);
 }
 
 /* Client-cache design Part A, pin rule 2: a ghost (nlink=0) row is

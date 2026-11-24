@@ -1708,7 +1708,11 @@ static void test_k150_collect_bounds(void)
     CHECK(kv&&!efs_session_create(kv,u,1),"session");if(!kv)return;
     k150_est(kv,u,1,320);
     uint64_t f=0;int sk=0;
-    put_receipt(kv,320,u,0,12,12);
+    /* a window whose watermark (12) is above the ack of the collect (5) and holds no reply: planted, since the
+     * folds of the apply always leave the newest reply cached */
+    {uint8_t k[EFS_KV_KEY_MAX],pv[EFS_OPID_VAL_MAX];uint32_t kl=0,pn=sizeof(pv);struct efs_opid_window w;
+     efs_opid_window_init(&w,u,1);w.highest_contiguous_seq=12;
+     CHECK(!efs_kv_key_opid(320,u,1,k,&kl)&&!efs_opid_window_pack(&w,pv,&pn)&&!efs_kv_put(kv,k,kl,pv,pn),"plant a window with watermark 12");}
     CHECK(efs_session_collect(kv,320,u,1,5,0,&sk)==EFS_OK&&!sk,"collect at an ack below the watermark");
     CHECK(!efs_session_floor(kv,320,u,1,EFS_FLOOR_OP,&f)&&f==12,"floor is the watermark 12, not the ack 5");
     struct efs_opid id9=k150_id(u,1,9);struct efs_opid_reply r;

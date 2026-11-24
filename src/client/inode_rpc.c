@@ -4786,8 +4786,13 @@ static int collect_once(uint64_t *done_op,uint64_t *done_wait)
     efs_client_rpc_set_deadline_ms(collect_mono_ms()+5000);
     const struct efs_session_rpc rpc={NULL,session_revoke_submit,0,NULL};
     struct efs_session_collect_result res;
+    uint64_t t0=collect_mono_ms();
     int rc=efs_session_collect_sweep(&rpc,uuid,epoch,ack_op,ack_wait,&res);
     efs_client_rpc_set_deadline_ms(saved);
+    if (getenv("EFS_OPEN_RETRY_STATS"))
+        fprintf(stderr,"efs-fuse: receipt collect rc=%d ms=%llu ack_op=%llu ack_wait=%llu touched=%u skipped=%u commands=%u\n",
+                rc,(unsigned long long)(collect_mono_ms()-t0),(unsigned long long)ack_op,
+                (unsigned long long)ack_wait,rc==EFS_OK?res.ntouch:0,rc==EFS_OK?res.skipped:0,rc==EFS_OK?res.commands:0);
     if (rc==EFS_ERR_NOT_PRIMARY || rc==EFS_ERR_BUSY || rc==EFS_ERR_IO || rc==EFS_ERR_NET ||
         rc==EFS_ERR_NO_QUORUM)
         return 1;
