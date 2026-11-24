@@ -257,9 +257,9 @@ holder=<uuid> ...`. Nothing expires the dead session by itself in alpha 1.0
 the [failure route](../how-it-works/failure-routes.md#append-foreign-open):
 
 1. Confirm that the owner is dead; the line alone does not prove it. On the
-   host that ran the mount, `pgrep -a efs` shows no efs-fuse process for that
-   mount point and `stat MOUNTPOINT` fails with `Transport endpoint is not
-   connected`. A host you cannot reach is not proof.
+   host that ran the mount, the dead-client test of the failure route passes (no `efs-fuse`
+   process for that mount point, and `stat MOUNTPOINT` fails with `Transport
+   endpoint is not connected`). A host you cannot reach is not proof.
 2. Name the session from the cluster alone:
    `efs-mgmt raft-append-holders NODE:PORT INO` (read-only; any member's
    address works) prints one `holder uuid=... epoch=... shard=... rows=...`

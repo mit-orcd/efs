@@ -2,7 +2,7 @@
 
 **Verdict: NOTRUN for the plan itself (no candidate is frozen; no run owed here ran). The mechanical checks that need no long run PASS: every named script exists, every gate cited is one of the 25 in the matrix, and every cited test is in the `make test` or `make test-long` recipe except the ones listed under "Gaps".** Planning page: no K row, checklist mark or ledger row changes because of it. It replaces the row-to-run mapping of the [Nov 21 plan](candidate-run-plan-20261121.md), which stays as history.
 
-**Result:** the **132 rows** that are VERIFY (53) or FIXED (79) at devel `f6704c81d` are covered by **18 run entries** (table below; Q is six cells, OT, OR, SC and SI two each). By tier: **55 rows have a row-specific live command** (a qualify gate, an own-run line, an evidence script or a live test), **66 have a named test in the recipe only** (they ride on `make test-all`), and **11 have no row-specific command** (listed under "Gaps"). So **121 of 132 are covered by a command and 11 are not**.
+**Result:** the **132 rows** that are VERIFY (53) or FIXED (79) at devel `f6704c81d` are covered by **18 run entries** (table below; Q is six cells, OT, OR, SC and SI two each). By tier: **55 rows have a row-specific live command** (a qualify gate, an own-run line, an evidence script or a live test), **66 have a named test in the recipe only** (they ride on `make test-all`), and **11 have no row-specific command** (listed under "Gaps"). So **121 of 132 rows are covered by a command (55 with a live one, 66 with a named test) and 11 are not**. The tier counts were checked against the `make -n test-all` recipe tokens (a Python test by its path, a C test by its `./tests/<binary>`). The rows are also listed by run, in "Runs by row group" below.
 
 - **Purpose and gate:** the Stage 1 acceptance runs (every VERIFY and FIXED row owes a run on the frozen candidate) and the Stage 2 matrix share one candidate, so the plan says which few runs cover the rows. Linked: [Stage 2 run map](stage2-run-map-20261122.md) (38 items, 11 h on two hosts), [checklist](../alpha-1.0-2plus1-checklist.md), the K rows under `docs/status/k/`, [documents page](stage2-documents-20261124.md).
 - **Tested source:** devel `f6704c81d` (branch `claude/s5-stage2-docs-5c7848`, no product change). The Mac checks ran in this worktree; node9900 received one gzipped `git archive` of this commit under `/tmp/efs-s5-a` for the host-side checks of the [documents page](stage2-documents-20261124.md).
@@ -205,7 +205,40 @@ Tier a = a row-specific live command; b = the row's own named test is in the rec
 | [K166](../k/K166.md) | VERIFY | a | G RH | A rename into a hashed directory can slip past its rmdir's guard: test_k166_rename_dseq is a source check; live: `scripts/evidence/k166/rename_into_rmdir.py` |
 | [K168](../k/K168.md) | VERIFY | b | G | A NOT_PRIMARY hint can name a member that is down: test_k168_hint_down (test-long, live four members), test_k168_hint_unit, test_k168_hint_writers |
 
-Rows per run (a row with several runs counts in each): G 74, OT 23, OR 17, - 11, Q 9, Q3T 6, SI 4, SK 3, SC 3, Hh 2, Hd 2, RH 2, DC 1, Hb 1, Ha 1, QR 1, Hg 1, Hc 1, SAN 1, LOG 1, K106 1, K111 1, He 1, K125 1, E3 1, Q6T 1, PN 1, ML 1, LF 1.
+## Runs by row group
+
+| Run | Rows it covers | Count |
+| --- | --- | ---: |
+| G | K045, K046, K047, K054, K061, K066, K069, K070, K072, K074, K075, K079, K080, K081, K082, K083, K085, K086, K087, K088, K089, K090, K091, K093, K094, K095, K096, K097, K098, K099, K100, K101, K103, K104, K107, K114, K116, K117, K119, K120, K121, K122, K123, K124, K126, K127, K128, K130, K131, K132, K133, K135, K136, K137, K138, K140, K142, K145, K146, K149, K152, K153, K154, K155, K156, K157, K159, K160, K161, K162, K163, K164, K166, K168 | 74 |
+| OT | K001, K005, K006, K013, K014, K015, K016, K019, K029, K034, K035, K036, K037, K039, K041, K043, K048, K050, K102, K110, K112, K146, K148 | 23 |
+| OR | K005, K006, K014, K015, K029, K034, K035, K036, K037, K039, K041, K042, K043, K048, K050, K112, K146 | 17 |
+| Q | K002, K004, K011, K020, K033, K034, K042, K044, K147 | 9 |
+| Q3T | K013, K014, K016, K019, K144, K156 | 6 |
+| SI | K022, K108, K109, K113 | 4 |
+| SK | K015, K029, K043 | 3 |
+| SC | K038, K040, K153 | 3 |
+| Hh | K018, K038 | 2 |
+| Hd | K033, K044 | 2 |
+| RH | K164, K166 | 2 |
+| DC | K002 | 1 |
+| Hb | K005 | 1 |
+| Ha | K012 | 1 |
+| QR | K016 | 1 |
+| Hg | K017 | 1 |
+| Hc | K021 | 1 |
+| SAN | K049 | 1 |
+| LOG | K105 | 1 |
+| K106 | K106 | 1 |
+| K111 | K111 | 1 |
+| He | K118 | 1 |
+| K125 | K125 | 1 |
+| E3 | K144 | 1 |
+| Q6T | K157 | 1 |
+| PN | K159 | 1 |
+| ML | K161 | 1 |
+| LF | K163 | 1 |
+
+Rows per run (a row with several runs counts in each): G 74, OT 23, OR 17, Q 9, Q3T 6, SI 4, SK 3, SC 3, Hh 2, Hd 2, RH 2, DC 1, Hb 1, Ha 1, QR 1, Hg 1, Hc 1, SAN 1, LOG 1, K106 1, K111 1, He 1, K125 1, E3 1, Q6T 1, PN 1, ML 1, LF 1.
 
 ## Gaps: rows no existing command covers
 
@@ -236,11 +269,11 @@ node9900 (TCP) and fstor007 (RDMA) in parallel, from the times in the run table 
 
 | Host | Runs | Minutes |
 | --- | --- | ---: |
-| node9900 (TCP) | G 30, Q3T 54, Q6T 55, Q9T 80, OT 72, SC 10, E3 10, Ha to He 3, Hg 62, RH 5, PN 3, LF 20, K125 3, K111 and ML (unmeasured; 30 each assumed) | about 490 (8.2 h) |
+| node9900 (TCP) | G 30, Q3T 54, Q6T 55, Q9T 80, OT 72, SC 10, E3 10, Ha to He 3, Hg 62, RH 5, PN 3, LF 20, K125 3, K111 and ML (unmeasured; 30 each assumed) | about 467 (7.8 h) |
 | node9900, SI over TCP | up to 480 (deadline; never measured) | up to +8 h |
 | fstor007 (RDMA) | Q3R 54, Q6R 55, Q9R 80, OR 74, SC 10, SAN 18, DC 120, SK 270 | about 680 (11.3 h) |
 | fstor007, SI over RDMA | up to 480 | up to +8 h |
-| **Per host, in parallel** | | **8.2 h and 11.3 h without SI; 16 h and 19 h with the SI ceilings** |
+| **Per host, in parallel** | | **7.8 h and 11.3 h without SI; 16 h and 19 h with the SI ceilings** |
 
 The run map's 11 h counts only the Stage 2 gates (Q cells, E4 at defaults, the soak). The Nov 21 plan counted the Stage 1 runs too and said 17 h wall (node9900 14 h, fstor007 17 h). This plan is about 2 h longer on both hosts at the SI ceilings, from the new reproducers and from `G` carrying nine more tests. The Q cells and the soak serve both plans, so a combined pass is not the sum: they run once.
 

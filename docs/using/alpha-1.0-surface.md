@@ -52,7 +52,7 @@ build switch, no environment variable; findings F7 and F8 closed).
 | `--quota SIZE` | in | Deployment input; default is the automatic safe quota |
 | `--direct-io`, `--no-direct-io` | removed | Fragment I/O is always `O_DIRECT`; efsd refuses both flags and a root without `O_DIRECT` (D42) |
 | `--meta-storage PATH` | in | Deployment input: Raft/KV on another root; it does not move an existing `mdraft/` |
-| `--writers N` | out, *proposed* | Tuning switch (default 8); A8 has not justified it as operator configuration |
+| `--writers N` | out, *proposed* | Tuning switch (default 8), 0 to 64. The [settings page](../how-it-works/settings.md) calls it Justified (A8); the user has not decided (D46 item 8, question 6) |
 | `--no-persist` | removed | Membership is always persisted; efsd refuses the flag (D42, finding F6) |
 | `--perf`, `--strace` | out | Profiling; needs `perf`/`strace` and `ptrace_scope` 0; not a supported operation |
 | `--help`, `--version` | in | |
@@ -203,7 +203,7 @@ other one. The run-map question is 6.
 | --- | --- | --- | --- |
 | `efsd --writers N` | in, as justified operator configuration (bounded 0..64) | The settings page justifies it (A8); `scripts/qualify_matrix.json`, the daemon tests (`tests/k33_daemons.py`, 2) and the soak profile use it; `0` runs durable I/O inline and is used by the leak gate only | Out: change the settings page to "test-only", drop the `--writers` row from `efs-mgmt settings`, and refuse a value other than the default outside `EFS_FAULTS` builds (product change; not done here) |
 | `sync-status` | in | Read-only; the only view of the verified recovery after an unclean stop (K36, release note L28); the guide uses it twice and 6 tests run it | Out: the guide's restart section and L28 lose their check command |
-| `pack-compact` | in | Packing is on by default and this is its only operator control (summary, on-demand compaction); 5 tests run it | Out: the guide line and the packing tests keep working; operators cannot force compaction |
+| `pack-compact` | in | Packing is on by default and this is its only operator control (summary, on-demand compaction); 5 tests run it. Task Z (Oct 28) proposed *out* and D46 item 8 adopted neither; this recommendation differs from Task Z's | Out: the guide line and the packing tests keep working; operators cannot force compaction |
 | `raft-resync` | in | The W130/W165 halt runbook depends on it (the guide names it three times; 6 tests) | Out: the halt runbook has no recovery step and every halt needs a restart or a rebuilt member |
 | `shrink-quota` | out | Lowers the running quota only and is lost at restart; `--quota` is the supported way (the guide and `operations.md` mention it and would be edited) | In: describe the loss at restart as a limit |
 | `raft-step-down` | out | Used by the failover harness; no operator workflow needs it (`operations.md` lists it once as a debug command) | In: add a runbook step that uses it |
