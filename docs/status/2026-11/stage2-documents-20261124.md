@@ -4,9 +4,9 @@
 
 - **Purpose and gate:** run map question 10 ("who writes the S2, S5, A8, A11 and A12 re-audits") is answered: this task, now, on devel; after the freeze each item needs only the short recheck named below. Checklist items [S1, S2, S5, A8 to A12](../alpha-1.0-2plus1-checklist.md). Companion: [candidate run plan](candidate-run-plan-20261124.md).
 - **Tested source:** devel `f6704c81d`, branch `claude/s5-stage2-docs-5c7848`, documents only (no product code). Host-side facts come from node9900 (RHEL 9, Python 3.9.25), one gzipped `git archive` of that commit under `/tmp/efs-s5-a`, `make -j8 all efsd EFS_GIT_ID=f6704c81d... EFS_GIT_DESCRIBE=f6704c81d-s5` rc 0 (`efs-mgmt f6704c81d-s5`), used for `--help` texts only.
-- **Environment:** the Mac for the checks; node9900 TCP for the help texts; no cluster was started and no test was run.
+- **Environment:** the Mac for the checks; node9900 (TCP, load average 8 to 17) for the help texts and the host gates below; no cluster was started.
 - **Files changed:** `docs/using/alpha-1.0-surface.md`, `docs/using/alpha-1.0-posix.md`, `docs/using/alpha-1.0-guide.md`, `docs/operations/operations.md`, `docs/release-notes/alpha-1.0.md`, `docs/how-it-works/settings.md` (two stale rows), this page and the run plan. `docs/using/quickstart.md` needed no change (below).
-- **Checks run:** `python3 tests/test_cli_docs.py` PASS (43 `efs-mgmt` commands, 11 `efsd` options, 9 `efs-fuse` options); `python3 scripts/env_inventory.py --check docs/how-it-works/settings.md` PASS (158 read, 15 compile-time modes, 61 removed); `python3 scripts/gen_settings.py --check` PASS; `make docs-check`, `sh scripts/rebuild-code-graph.sh`, `python3 tests/test_code_graph.py`: see the report.
+- **Checks run:** `python3 tests/test_cli_docs.py` PASS (43 `efs-mgmt` commands, 11 `efsd` options, 9 `efs-fuse` options); `python3 scripts/env_inventory.py --check docs/how-it-works/settings.md` PASS (158 read, 15 compile-time modes, 61 removed); `python3 scripts/gen_settings.py --check` PASS; `make docs-check`, `sh scripts/rebuild-code-graph.sh` and `python3 tests/test_code_graph.py` rc 0 on the Mac. On node9900, in the archived tree with this branch's docs patched in: `make -j8 test` rc 0, `python3 tests/test_make_test_recipe.py` rc 0 (1,438 commands, 100 unit binaries and 639 Python tests run, 7 listed as not wired, budgeted gate 1,638 s of 1,750 s), `python3 scripts/gen_settings.py --check` rc 0, `python3 tests/test_cli_docs.py` rc 0, `python3 scripts/env_inventory.py --check docs/how-it-works/settings.md` rc 0. The trees were deleted afterwards.
 
 ## What depends on a user answer
 
@@ -94,7 +94,7 @@ Both stay class (d) and depend only on question 1. The guide and the POSIX page 
 
 ## What I did not verify
 
-No suite or gate ran, so the case counts are registration counts, not results; the 91 named tests of the run plan were not executed. The host check built `efsd` and the tools only and read help texts; no cluster was started, so the K129 and K163 steps in the guide are taken from the failure route, the K rows, `src/common/session_revoke.c` (`sess_retry_until`) and the `--help` usage text, not from running them. The portal and the devops files were read, not run. `docs/check-architecture.py`, the code graph rebuild and its test are in the report of the task.
+No POSIX suite or qualify gate ran, so the case counts are registration counts, not results; the 91 named tests of the run plan were not executed individually (only `make test` ran, which covers the fast ones). The host check built `efsd` and the tools only and read help texts; no cluster was started, so the K129 and K163 steps in the guide are taken from the failure route, the K rows, `src/common/session_revoke.c` (`sess_retry_until`) and the `--help` usage text, not from running them. The portal and the devops files were read, not run. `docs/check-architecture.py`, the code graph rebuild and its test are in the report of the task.
 
 ## Reproduction
 
