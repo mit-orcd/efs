@@ -44,6 +44,7 @@ static int enomem_capture_start(void)
     if(copy<0)return -1;
     capture_out=fdopen(copy,"w");
     if(!capture_out){close(copy);return -1;}
+    close((int)fd); /* descriptor ownership transfers to this collector */
     memcpy(capture_nonce,nonce,33);memcpy(capture_producer,producer,33);
     memcpy(capture_start,start,65);capture_pid=getpid();return 0;
 }
