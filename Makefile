@@ -1756,3 +1756,11 @@ tests/test_read_proof_shutdown_client: tests/live/read_proof_shutdown_client.c $
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
 $(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS): include/efs/metrics.h
+
+# Isolated unlock diagnostics; no services, mounts or remote execution.
+.PHONY: test-unlock-diagnostics
+test-unlock-diagnostics:
+	python3 scripts/evidence/unlock-refusal/check.py
+	python3 -O scripts/evidence/unlock-refusal/check.py
+	python3 scripts/evidence/unlock-refusal/test_classification.py
+	python3 -O scripts/evidence/unlock-refusal/test_classification.py
