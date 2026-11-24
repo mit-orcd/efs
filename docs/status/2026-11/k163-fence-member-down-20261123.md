@@ -83,7 +83,7 @@ SIGKILL the leader of group 0 or 2, run `raft-session fence` once through a surv
 parallel, six rounds each (36 per tree), node9900, trees from `git archive`, built there. Load average at batch
 start 9.4 (devel) and 9.0 (head), other sessions' work on the host; each batch adds six clusters. Raw logs:
 `~/efs-artifacts/w8-k163-20261123/` (`r5-*.log`, `trace*.log` for the debug build; every file is in the
-`SHA256SUMS` there, which hashes to `0a0ae3a1c0a180ed...`). Earlier batches (36 rounds each, load 0.6: devel
+`SHA256SUMS` there, which hashes to `e74075e5397e03e5...`). Earlier batches (36 rounds each, load 0.6: devel
 `c60946b3f` 3 of 36, first head 23 of 36; first fix version 10 of 24) agree and are superseded.
 
 | Tree | Rounds | fence rc=0 | begin IO (-1) | begin BUSY (-13) | participant-floor IO | cleanup |
@@ -180,6 +180,10 @@ sites), the expiry peer (`:11774`), the query target (`:13597`), the retained-cr
 forwards (`host_close_append_step` keeps `host_pick_peer` for its own forward). A hint that is Raft's own `view.leader` is not liveness-checked
 (N2): the dead leader is named until the election ends. The invariant is therefore: a hint names a member the answering member believes
 is up, except Raft's own view of its leader.
+
+Final run at `6a4c3f902` on node9900 (load 0.4 to 5.7): `make test` rc 0 with no ignored error; TSan 70 run, 0 failed; ASan 84 run, 0 failed;
+K168 unit and live tests, the four slice tests and the K163 stub test PASS; K168 mutants 8 of 8 killed (6 by the unit test, B1 and N1 by the live
+test's source rules). Not rerun at this head: the 36-fence live loops and the K54 ladder (run at `173f6653c`, unchanged since in the paths they use except the expiry and retired-group hints).
 
 Test `tests/test_k168_hint_down.py` (live, four members, 26 s on node9900, `test-long`, budget 40 s): fails on the base tree
 ("a hint still names the member that is down"); passes on the head. Hints moved off the killed member in 5 s, named it again 1 s after
