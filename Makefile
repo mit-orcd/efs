@@ -380,6 +380,7 @@ test-fold-observation:
 	python3 tests/test_truncate_admission.py
 	python3 tests/test_truncate_read_reuse.py
 	python3 tests/test_truncate_prefix.py
+	python3 tests/test_truncate_capture.py
 	python3 tests/test_span_selection.py
 
 test-lookup-memo:
