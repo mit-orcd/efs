@@ -5000,10 +5000,23 @@ static void host_fwd_leader_note(uint8_t group, int rid)
     __atomic_store_n(&g_fwd_leader[group >> 1], rid, __ATOMIC_RELAXED);
 }
 
+/* 1 when member rid votes in every group of the request. */
+static int host_peer_hosts(struct efs_raft_host *h, int rid, const uint8_t *groups, int ng)
+{
+    for (int i = 0; i < ng; i++) {
+        struct efs_raft *r = host_slot_raft(group_slot(h, groups[i]));
+        uint32_t voters = (r && !host_group_retired(h, groups[i])) ? efs_raft_voters(r)
+                          : group_voters(groups[i], __atomic_load_n(&h->n,__ATOMIC_ACQUIRE));
+        if (!hosts_group(rid, voters))
+            return 0;
+    }
+    return 1;
+}
+
 static int host_pick_peer(struct efs_raft_host *h, const uint8_t *groups, int ng,
                           int skip)
 {
-    int rid, i;
+    int rid;
 
     if (ng == 1) {
         rid = host_fwd_leader_pick(h, groups[0], skip);
@@ -5011,20 +5024,60 @@ static int host_pick_peer(struct efs_raft_host *h, const uint8_t *groups, int ng
             return rid;
     }
     for (rid = 0; rid < __atomic_load_n(&h->n,__ATOMIC_ACQUIRE); rid++) {
-        int ok = 1;
         if (rid == h->raft_id || rid == skip)
             continue;
-        for (i = 0; i < ng; i++) {
-            struct efs_raft *r = host_slot_raft(group_slot(h, groups[i]));
-            uint32_t voters = (r && !host_group_retired(h, groups[i])) ? efs_raft_voters(r)
-                              : group_voters(groups[i], __atomic_load_n(&h->n,__ATOMIC_ACQUIRE));
-            if (!hosts_group(rid, voters)) {
-                ok = 0;
-                break;
-            }
-        }
-        if (ok)
+        if (host_peer_hosts(h, rid, groups, ng))
             return rid;
+    }
+    return -1;
+}
+
+/* K168: what this member knows about a peer's liveness, as the packer's placement
+ * does (K41): the heartbeat's down mark in the node table (EFS_HB_DOWN_FAILS missed
+ * heartbeats on every member, cleared by the next one that is answered) and the peer
+ * pool's connect cooldown (a failed dial). It does not know a member that died a moment
+ * ago; a hint can still name it, and the caller's next ask is answered again. */
+static int host_peer_believed_down(struct efs_raft_host *h, int rid)
+{
+    char host[64];
+    uint16_t port = 0;
+    int down = 0, found = 0;
+    efs_node_id_t nid;
+
+    if (!h || !h->s || rid < 0)
+        return 0;
+    nid = (efs_node_id_t)(rid + 1);
+    pthread_mutex_lock(&h->s->lock);
+    for (uint32_t i = 0; i < h->s->node_count; i++)
+        if (h->s->nodes[i].id == nid) {
+            snprintf(host, sizeof(host), "%s", h->s->nodes[i].addr);
+            port = h->s->nodes[i].port;
+            down = h->s->nodes[i].down_until_ms != 0;
+            found = 1;
+            break;
+        }
+    pthread_mutex_unlock(&h->s->lock);
+    return found && (down || server_peer_is_down(host, port));
+}
+
+/* K168: the member a NOT_PRIMARY answer names when this member cannot serve the
+ * request: one that hosts every group and is not believed down, or -1 (no hint).
+ * host_pick_peer, which routes this member's own forwards, skips a failed peer on its
+ * next try; a hint cannot, so it must not name a member known to be away. */
+static int host_hint_peer(struct efs_raft_host *h, const uint8_t *groups, int ng)
+{
+    int rid;
+
+    if (ng == 1) {
+        rid = host_fwd_leader_pick(h, groups[0], -1);
+        if (rid >= 0 && !host_peer_believed_down(h, rid))
+            return rid;
+    }
+    for (rid = 0; rid < __atomic_load_n(&h->n,__ATOMIC_ACQUIRE); rid++) {
+        if (rid == h->raft_id || !host_peer_hosts(h, rid, groups, ng) ||
+            host_peer_believed_down(h, rid))
+            continue;
+        return rid;
     }
     return -1;
 }
@@ -5124,6 +5177,7 @@ static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
     int old_recv_ms=0;
 
     memset(rep, 0, sizeof(*rep));
+    rep->leader_hint = -1; /* K168: no hint, not node 1 (a zeroed hint names member 0) */
     /* HOST_CMD_MAX is the stack buffer, not a protocol max. A publication
      * batch is HOST_PUB_BATCH_N × HOST_PUBLISH_LEN; rejecting it at 512
      * made every g2-follower forward return INVAL, and host_remote_cmd
@@ -5221,6 +5275,7 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
     struct timespec end;
     int rid, skip = -1, rc;
 
+    rep->leader_hint = -1; /* K168: a failed forward carries no hint, never member 0 */
     /* A peer that is not the leader answers NOT_PRIMARY (+hint) instead
      * of forwarding on (server_raft_host_submit). During an election
      * nobody has a hint; ride that out here, within the read budget,
@@ -7690,7 +7745,7 @@ static int host_read_inode_lanes_reuse(struct efs_raft_host *h, efs_ino_t ino,
 
             host_need_both(need);
             if (leader_hint)
-                *leader_hint = host_pick_peer(h, need, 2, -1);
+                *leader_hint = host_hint_peer(h, need, 2);
             return EFS_ERR_NOT_PRIMARY;
         }
         rc = host_read_index(h, lg, &hint);
@@ -16018,7 +16073,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         }
         struct host_view view;host_view_get(&h->gv,group,&view);
         if(!view.has || view.role!=EFS_RAFT_LEADER) {
-            out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=view.has?view.leader:host_pick_peer(h,&group,1,-1);return;
+            out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=view.has?view.leader:host_hint_peer(h,&group,1);return;
         }
         struct efs_meta_row row;rc=host_read_index(h,group,&hint);
         if(rc==EFS_OK)rc=host_get_dir_row(h,rd64be(cmd+1),NULL,&row);
@@ -16056,7 +16111,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                cmd[0]==EFS_MD_REQ_EXPIRY_POLICY_SET?host_expiry_policy_txn(h,cmd,&hint):
                                                   host_expiry_renew_txn(h,cmd,&hint);
         } else if(!view.has || view.role!=EFS_RAFT_LEADER) {
-            out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=view.has?view.leader:host_pick_peer(h,&group,1,-1);return;
+            out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=view.has?view.leader:host_hint_peer(h,&group,1);return;
         } else rc=EFS_OK;
         if(rc==EFS_OK)rc=host_read_index(h,group,&hint);
         if(rc==EFS_OK && (cmd[0]==EFS_MD_REQ_EXPIRY_POLICY || cmd[0]==EFS_MD_REQ_EXPIRY_RECORD ||
@@ -16311,7 +16366,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         }
         uint8_t groups[2];host_need_both(groups);
         if(!host_hosts(h,groups[0]) || !host_hosts(h,groups[1])) {
-            out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=host_pick_peer(h,groups,2,-1);return;
+            out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=host_hint_peer(h,groups,2);return;
         }
         out->rc=host_session_append_step(h,cmd,clen,group,&hint,&out->salt);
         out->leader_hint=hint;return;
@@ -16326,7 +16381,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         if(wrong){out->rc=EFS_ERR_INVAL;return;}
         uint8_t groups[2];host_need_both(groups);
         if(!host_hosts(h,groups[0]) || !host_hosts(h,groups[1])) {
-            out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=host_pick_peer(h,groups,2,-1);return;
+            out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=host_hint_peer(h,groups,2);return;
         }
         out->rc=host_session_cleanup_probe(h,cmd,group,&hint,&out->salt);
         out->leader_hint=hint;return;
@@ -16340,7 +16395,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         /* RPC handlers never forward this request recursively. A dual-host
          * follower can coordinate after fresh ReadIndex on both groups. */
         if(!host_hosts(h,groups[0]) || !host_hosts(h,groups[1])) {
-            out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=host_pick_peer(h,groups,2,-1);return;
+            out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=host_hint_peer(h,groups,2);return;
         }
         out->rc=host_close_append_step(h,rd64be(cmd+1),cmd+9);return;
     }
@@ -20864,7 +20919,7 @@ static int host_append_authority(struct efs_raft_host *h,int *hint)
     uint8_t groups[2];host_need_both(groups);
     for(unsigned i=0;i<2;++i) {
         if(!host_hosts(h,groups[i])) {
-            *hint=host_pick_peer(h,groups,2,-1);return EFS_ERR_NOT_PRIMARY;
+            *hint=host_hint_peer(h,groups,2);return EFS_ERR_NOT_PRIMARY;
         }
     }
     /* Both admissions precede either probe when this host leads both groups.
@@ -20961,7 +21016,7 @@ static int host_close_append_step(struct efs_raft_host *h,efs_ino_t ino,
     int hint=-1,rc;
     uint8_t groups[2];host_need_both(groups);
     if(!host_hosts(h,groups[0]) || !host_hosts(h,groups[1])) {
-        hint=host_pick_peer(h,groups,2,-1);
+        hint=host_hint_peer(h,groups,2);
         if(hint<0)return EFS_ERR_NOT_PRIMARY;
         uint8_t cmd[45]={EFS_MD_REQ_CLOSE_APPEND_NEXT};struct efs_msg_raft_mkfs_reply reply;
         wr64be(cmd+1,ino);memcpy(cmd+9,identity,EFS_CLOSE_STEP_VALUE);
@@ -21436,7 +21491,7 @@ int server_raft_host_lane_bootstrap(efs_ino_t ino, uint64_t gen,
     if (!ino || !gen || !efs_chunk_size_valid(cs))
         return rc;
     if (!host_hosts(h, groups[0]) || !host_hosts(h, groups[ng - 1])) {
-        hint = host_pick_peer(h, groups, ng, -1);
+        hint = host_hint_peer(h, groups, ng);
         rc = EFS_ERR_NOT_PRIMARY;
         goto done;
     }
