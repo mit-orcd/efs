@@ -21,6 +21,11 @@ assert 'return;' in s[lead:lead + 200]
 d = s.index('cmd[1] == EFS_MD_SESS_COLLECT &&\n        host_collect_wrong(cmd, clen, group))\n        return EFS_ERR_INVAL;')
 assert s.index('return apply_session_cmd(h, cmd, clen, index);', d) - d < 200
 
+# The skipped-shard mask reaches the wire: after the proposal the reply salt is the extra of this replica's
+# ring slot for the command's own index, and an overwritten slot answers BUSY, never a zero mask.
+m = s.index('cmd[1]==EFS_MD_SESS_COLLECT) {\n            struct efs_arc_view av;')
+assert 'salt=av.extra;' in s[m:m + 300] and 'else rc=EFS_ERR_BUSY;' in s[m:m + 300] and 'av.idx==idx' in s[m:m + 300]
+
 code = r'''
 #include "efs/common.h"
 #include "efs/meta_cmd.h"

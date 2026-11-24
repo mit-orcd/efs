@@ -1,4 +1,7 @@
 /* Isolated session + open-lease SM. No sockets, no Raft. */
+#include "efs/common.h"
+#include "efs/raft.h"
+#include "efs/kv_snap.h"
 #include "efs/session.h"
 #include "efs/txn.h"
 #include "efs/meta_apply.h"
@@ -1722,6 +1725,30 @@ static void test_k150_collect_bounds(void)
     efs_kv_mem_free(kv);
 }
 
+/* A snapshot of the group carries the floor (a row of the group) and the windows with it: a replica that
+ * installs it answers a covered replay STALE, and the collected window stays gone. */
+static void test_k150_snapshot(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create(),*kv2=efs_kv_mem_create();uint8_t u[16];uuid_of(u,163);
+    uint8_t *blob=NULL;uint32_t blen=0;uint64_t f=0;struct efs_opid_reply r;int sk=0;
+    CHECK(kv&&kv2&&!efs_session_create(kv,u,1),"session");if(!kv||!kv2)return;
+    k150_est(kv,u,1,330);
+    put_receipt(kv,330,u,0,5,0);put_receipt(kv,330,u,1,4,0);put_receipt(kv,332,u,0,9,0);
+    CHECK(!efs_session_establish(kv,332,u,1),"establish 332");
+    CHECK(!efs_session_collect(kv,330,u,1,5,5,&sk)&&!sk,"collect 330");
+    uint8_t g=efs_raft_shard_group(330);
+    CHECK(efs_raft_shard_group(332)==g,"332 is in the same group");
+    CHECK(!efs_kv_group_export(kv,g,1u<<20,&blob,&blen)&&blob&&blen,"export the group");
+    CHECK(!efs_kv_group_import(kv2,g,blob,blen),"install on a replica");
+    struct efs_opid id5=k150_id(u,1,5),id9=k150_id(u,1,9);
+    CHECK(!efs_session_floor(kv2,330,u,1,EFS_FLOOR_OP,&f)&&f==5,"installed floor 5");
+    CHECK(efs_meta_apply_opid_probe(kv2,330,&id5,&r)==1&&r.rc==EFS_ERR_STALE,"replay at the floor: STALE on the replica");
+    CHECK(efs_meta_apply_opid_probe(kv2,332,&id9,&r)==1&&r.rc==EFS_OK,"an uncollected window arrives with the snapshot");
+    struct win_count c=windows_of(kv2);CHECK(c.rows[0]==1&&c.rows[1]==0,"collected windows are not resurrected");
+    check_window_floors(kv2,"snapshot install");
+    free(blob);efs_kv_mem_free(kv);efs_kv_mem_free(kv2);
+}
+
 /* every writer of the row: 28 bytes, floors set; any other length is refused (fail closed) */
 static void test_k150_row_format(void)
 {
@@ -1778,6 +1805,7 @@ int main(int argc, char **argv)
     RUN(test_k150_floor_replay);
     RUN(test_k150_row_format);
     RUN(test_k150_collect_bounds);
+    RUN(test_k150_snapshot);
     RUN(test_k150_edge_collect);
     RUN(test_epoch_bound_finish);
     RUN(test_legacy_sequenced_handoff);
