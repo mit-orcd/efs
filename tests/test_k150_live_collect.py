@@ -71,7 +71,7 @@ def stats_of(m):
     """Sweep lines and the worker's longest pass from the mount's log (EFS_OPEN_RETRY_STATS)."""
     txt = m.text()
     sweeps = re.findall(r'receipt collect rc=(-?\d+) ms=(\d+) ack_op=(\d+) ack_wait=(\d+) touched=(\d+) skipped=(\d+) commands=(\d+)', txt)
-    worker = re.findall(r'open-retry worker passes=(\d+) max_pass_ms=(\d+)', txt)
+    worker = re.findall(r'open-retry worker passes=(\d+) max_pass_ms=(\d+) retry_pass=(\d+) pin_expire=(\d+) publish_idle=(\d+)', txt)
     return sweeps, worker
 
 
@@ -80,7 +80,7 @@ def report(m):
     for s in sweeps:
         print('k150-live: sweep rc=%s ms=%s ack_op=%s ack_wait=%s touched=%s skipped=%s commands=%s' % s, flush=True)
     for w in worker:
-        print('k150-live: worker passes=%s max_pass_ms=%s' % w, flush=True)
+        print('k150-live: worker passes=%s max_pass_ms=%s (retry pass %s, pin expiry %s, publish idle %s)' % w, flush=True)
     return sweeps, worker
 
 

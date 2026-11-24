@@ -1015,20 +1015,26 @@ int efs_open_retry_pass(uint64_t deadline)
 
 /* EFS_OPEN_RETRY_STATS=1: the longest pass of the worker (every duty but the sleep), printed at stop. K150
  * review: the receipt collector runs in its own thread, so a group without a leader must not show here. */
-static uint64_t g_pass_max_ms, g_pass_n;
+static uint64_t g_pass_max_ms, g_pass_n, g_duty_max_ms[3];
 static void *efs_open_retry_worker(void *unused)
 {
     (void)unused;
     while (__atomic_load_n(&g_open_retry_running,__ATOMIC_ACQUIRE)) {
-        uint64_t pass0=stats_now_ms();
+        uint64_t pass0=stats_now_ms(),d1,d2,d3;
         (void)efs_open_retry_pass(pass0+1000);
+        d1=stats_now_ms();
         /* releases up to K159_PINS pins (each may spin CLOSE_ADMIT_SPINS in release.c): bounded, delays the next
          * append_publish_idle of this pass only */
         lookup_pin_expire();
+        d2=stats_now_ms();
         append_publish_idle();
-        uint64_t pass_ms=stats_now_ms()-pass0;
+        d3=stats_now_ms();
+        uint64_t pass_ms=d3-pass0;
         g_pass_n++;
         if (pass_ms>g_pass_max_ms) g_pass_max_ms=pass_ms;
+        if (d1-pass0>g_duty_max_ms[0]) g_duty_max_ms[0]=d1-pass0;
+        if (d2-d1>g_duty_max_ms[1]) g_duty_max_ms[1]=d2-d1;
+        if (d3-d2>g_duty_max_ms[2]) g_duty_max_ms[2]=d3-d2;
         usleep(100000);
     }
     return NULL;
@@ -1054,8 +1060,9 @@ void efs_open_retry_stop(void)
     efs_client_receipt_collector_stop();
     if(g_open_retry_started){pthread_join(g_open_retry_thread,NULL);g_open_retry_started=0;}
     if(getenv("EFS_OPEN_RETRY_STATS"))
-        fprintf(stderr,"efs-fuse: open-retry worker passes=%llu max_pass_ms=%llu\n",
-                (unsigned long long)g_pass_n,(unsigned long long)g_pass_max_ms);
+        fprintf(stderr,"efs-fuse: open-retry worker passes=%llu max_pass_ms=%llu retry_pass=%llu pin_expire=%llu publish_idle=%llu\n",
+                (unsigned long long)g_pass_n,(unsigned long long)g_pass_max_ms,(unsigned long long)g_duty_max_ms[0],
+                (unsigned long long)g_duty_max_ms[1],(unsigned long long)g_duty_max_ms[2]);
 }
 
 /* Client-cache design Part A, pin rule 2: a ghost (nlink=0) row is
