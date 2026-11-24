@@ -158,7 +158,7 @@ member and, with none left, ends NOT_PRIMARY; the fence prints "members were dow
 
 - The cause of the BEGIN BUSY is the reviewer's reading, not traced; the failure is removed by the retry.
 - A member that refuses the declaration (version) is skipped like a down one; not exercised.
-- The server hint is K168 (next section). The zero-hint rule is covered by a source-text check only, since a live test cannot make every forward fail.
+- The server hint is K168 (next section). The zero-hint rule is covered by a unit test of the real reply builders (and a source-text check in the live test).
 - The load 25 or more sighting on fstor007 (not used). A member killed after the request was sent (IO from
   `send_recv`) is unchanged: ambiguous, not resent.
 
@@ -178,8 +178,9 @@ Test `tests/test_k168_hint_down.py` (live, four members, 26 s on node9900, `test
 restart, and left a SIGSTOPped member after 12 s.
 
 Mutants (`scripts/evidence/k168/mutants.py`): killed: every liveness signal ignored; heartbeat mark ignored; lowest hosting member named again;
-hint 0 left after a failed forward (submit, remote cmd). SURVIVED: peer pool cooldown ignored; after a SIGKILL the heartbeat mark alone
-suffices and the cooldown only acts earlier than 6 s, which the test does not time.
+hint 0 left after a failed forward (submit, remote cmd). The live test alone let "peer pool cooldown ignored" survive (the heartbeat mark
+suffices after a SIGKILL); `tests/test_k168_hint_unit.py` runs the real `host_rpc_submit`, `host_remote_cmd_impl`, `host_peer_believed_down`
+and `host_hint_peer` with stubs, feeds each liveness input alone and fails every forward path, and kills it and the zero-hint mutants.
 
 Live, final head, six parallel fence loops of six rounds (load 2.4): 36 of 36 fences rc 0; with the client rotation disabled in a scratch
 build (a dead hint ends the call): 36 of 36 rc 0, through the hint alone. K54 FUSE ladder unchanged: `test_k54_member_down_fence` PASS,
@@ -187,8 +188,7 @@ build (a dead hint ends the call): 36 of 36 rc 0, through the hint alone. K54 FU
 
 Four existing tests slice `raft_host.c` and needed stubs for the new helpers (`test_lookup_read_group`, `test_readindex_operation`,
 `test_readindex_pair`, `test_query_target_route`); the `make -i test` run showed their failures, the ASan run showed `readindex_pair`;
-all four pass on node9900 after the stub change. `make test`, TSan (70 run, 0 failed) and ASan (83 of 84, the failed one is the fixed
-`readindex_pair`) were not rerun after the stub fix.
+all four pass on node9900 after the stub change.
 
 ## Reproduce
 

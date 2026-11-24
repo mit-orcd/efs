@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """K168 mutants of the hint rules in src/server/raft_host.c. Each must be killed by
-tests/test_k168_hint_down.py (live, four formed efsd; the zeroed-hint rule is a source check).
+tests/test_k168_hint_unit.py (real functions, stubs) or tests/test_k168_hint_down.py (live, four formed efsd).
 Run on a build host in a scratch copy of the tree, never in a checkout you want to keep:
 python3 mutants.py TREE (needs make, EFS_FUSE_PREFIX in the environment). Exit 0 when all are killed."""
 import subprocess, sys
@@ -12,7 +12,7 @@ orig = f.read_text()
 MUTANTS = {
     'hint ignores every liveness signal': ('return found && (down || server_peer_is_down(host, port));', 'return 0;'),
     'hint ignores the heartbeat mark': ('down = h->s->nodes[i].down_until_ms != 0;', 'down = 0;'),
-    # the pool cooldown and the heartbeat mark each suffice after a SIGKILL; the stop test (SIGSTOP: dials succeed) needs the heartbeat
+    # the live test cannot time the pool cooldown (the heartbeat mark alone suffices after a SIGKILL); the unit test feeds each input alone
     'hint ignores the peer pool cooldown': ('return found && (down || server_peer_is_down(host, port));', 'return found && down;'),
     'hint sites name the lowest hosting member again': ('static int host_hint_peer(struct efs_raft_host *h, const uint8_t *groups, int ng)\n{\n    int rid;\n',
                                                          'static int host_hint_peer(struct efs_raft_host *h, const uint8_t *groups, int ng)\n{\n    return host_pick_peer(h, groups, ng, -1);\n    int rid;\n'),
@@ -26,8 +26,11 @@ def build():
 
 
 def run_test():
-    return subprocess.run([sys.executable, str(tree / 'tests/test_k168_hint_down.py'), str(tree)],
-                          capture_output=True, text=True).returncode
+    """'unit' or 'live' when that test fails, else None; the unit test needs no build and goes first."""
+    for name, tail in (('unit', ['tests/test_k168_hint_unit.py']), ('live', ['tests/test_k168_hint_down.py', str(tree)])):
+        if subprocess.run([sys.executable, str(tree / tail[0])] + tail[1:], capture_output=True, text=True).returncode:
+            return name
+    return None
 
 
 survived = []
@@ -36,12 +39,12 @@ try:
         assert a in orig, name
         f.write_text(orig.replace(a, b, 1))
         build()
-        rc = run_test()
-        print('%-48s %s' % (name, 'killed' if rc else 'SURVIVED'), flush=True)
-        if not rc:
+        by = run_test()
+        print('%-48s %s' % (name, 'killed by ' + by if by else 'SURVIVED'), flush=True)
+        if not by:
             survived.append(name)
 finally:
     f.write_text(orig)
     build()
-print('unmutated test rc=%d' % run_test())
+print('unmutated tests failing: %s' % run_test())
 sys.exit(1 if survived else 0)
