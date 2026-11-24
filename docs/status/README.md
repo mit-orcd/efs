@@ -18,6 +18,8 @@ living documents stay here, including the dated
 
 ## Current
 
+[Unlock selective diagnostics](../../results/soak/unlock-selective-integration-20261123.md): local controls PASS, natural cause OPEN, no product fix; stopped soak remains INTERRUPTED_BY_USER_BEFORE_24H_WITH_FAILURES. Standalone [classifier and workload](../../scripts/evidence/unlock-refusal/diagnostic.py), [classifier regression](../../scripts/evidence/unlock-refusal/test_classification.py), and [refusal controls](../../scripts/evidence/unlock-refusal/check.py) exclude the unqualified launcher. Producer completion timestamps and full-client capture/lifecycle qualification remain NOTRUN.
+
 [Stage 3 experiment review](2026-11/stage3-experiment-review-20261123.md): nine archived experiment branches of Nov 22 reviewed against current code. No product change qualifies; six are taken as documentation and tools after edits (data, commit, rounds, admission, barrier, leases), three are parked (baseline, tickets, proofs). Nothing ran on Linux; Stage 3 acceptance stays OPEN.
 
 [Fresh latest-devel VM soak](../../results/soak/devel-24h-redeployment-20261122.md): startup/progress PASS on normal08f70f629 product/harness, equal to merged devel7bed2d6c8; fresh24h window Nov22–23 22:56:23 Bogotá. Full24h acceptance pending, continuous monitoring enabled; previous failures preserved and unresolved causes remain OPEN. Build/gate reproducer: [latest-devel-build.py](../../scripts/evidence/cgroup-budget/latest-devel-build.py).
