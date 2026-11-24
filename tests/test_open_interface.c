@@ -189,6 +189,7 @@ void efs_client_map_install(efs_ino_t i, const struct efs_chunk_rec *r, uint32_t
 void efs_client_prefetch_open(efs_ino_t i, uint64_t s) { (void)i; (void)s; }
 int efs_client_read(efs_ino_t ino, uint64_t off, size_t size, char *buf, size_t *out) { (void)ino; (void)off; (void)size; (void)buf; *out = 0; return EFS_OK; }
 void append_publish_idle(void) {}
+void efs_client_receipt_collect_tick(void) {}
 void lookup_pin_expire(void) {}
 void efs_client_stage_pin(efs_ino_t ino) { (void)ino; }
 void efs_client_stage_unpin(efs_ino_t ino) { (void)ino; }
