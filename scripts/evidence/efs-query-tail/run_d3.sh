@@ -1,5 +1,6 @@
 #!/bin/bash
-# usage: run_d3.sh TAG   (on a test host, in screen; tree at $TREE, built; raw output to ~/efs-artifacts/q1-20261124/TAG)
+# usage: CAND=<full commit id> [TREE=dir] [PB=port] [PPB=port] run_d3.sh TAG
+# On a test host, in screen. TREE (default /tmp/efs-q1-tree) is built with EFS_GIT_ID=$CAND; raw output goes to ~/efs-artifacts/q1-20261124/TAG.
 # Runs only the d3-efs-load gate on loopback-3 with per-query log and server stage trace on.
 set -u
 TAG=$1; TREE=${TREE:-/tmp/efs-q1-tree}; A=~/efs-artifacts/q1-20261124/$TAG; D=/tmp/efs-q1-run-$TAG
@@ -7,7 +8,7 @@ mkdir -p $A $D /tmp/efs-q1-tmp; cd $TREE
 export TMPDIR=/tmp/efs-q1-tmp EFS_FUSE_PREFIX=${EFS_FUSE_PREFIX:-/data1/efs/deps/libfuse}
 export EFS_QUERY_STAGE_TRACE=1 EFS_D3_QLOG=$A/qlog.txt
 { date -u +%FT%TZ; uptime; pgrep -u $USER -fl 'make_test_summary|sanitizer_check|qualify.py|ior' | grep -v pgrep || echo no-other; } > $A/start.txt
-python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate 86a61fa18 \
+python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate ${CAND:?CAND=<full commit id>} \
   --work $D/w --out $D/o --port-base ${PB:-21540} --private-port-base ${PPB:-21500} --gates identity,d3-efs-load > $A/driver.log 2>&1
 echo $? > $A/rc
 { date -u +%FT%TZ; uptime; } > $A/end.txt
