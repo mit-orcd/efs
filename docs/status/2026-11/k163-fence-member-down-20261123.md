@@ -251,12 +251,12 @@ Four existing tests slice `raft_host.c` and needed stubs for the new helpers (`t
 `test_readindex_pair`, `test_query_target_route`); the `make -i test` run showed their failures, the ASan run showed `readindex_pair`;
 all four pass on node9900 after the stub change.
 
-Final host run, head `098dd7321` (round 3 on `596b8db43`, devel `e2d0667c2` merged), node9900, load 0.2 to 3, logs `j-*.log`
-(SHA256SUMS hashes to `f3f1443415178c5b...`; the logs of the earlier run on `596b8db43` were overwritten by this one): build rc 0; unit, writers,
-`test_lookup_read_group`, `test_readindex_operation`, `test_readindex_pair`, `test_query_target_route`, `test_k163_stale_hint`,
-`test_k168_hint_down`, `test_forward_once`, `test_propose_hold_ownership` all PASS; K168 mutants 11 of 11 killed (6 by unit, 5 by writers: B1, N1,
-query path, sink raw pick, raw pick in a hint variable), unmutated PASS; `make -j16 test EFS_TEST_JOBS=8` rc 0, no ignored errors; TSan 70 run,
-0 failed; ASan 84 run, 0 failed. Not rerun at this head: the 36-fence loops and the K54 ladder (36 of 36 and PASS at `173f6653c`).
+Final host run, source head `3ebb2ecb0` (round 4; `d086b3f17` only adds a `host_group_retired` stub to `test_readindex_result`), node9900, load 0.4 to 4,
+logs `m-*.log` and `n-test.log` (SHA256SUMS hashes to `e94c8e95b7a68342...`): build rc 0; 36 of 36 fences rc 0 (6 loops of 6 rounds); K54 ladder and
+`test_k54_member2_unmount` PASS; unit, writers, `test_lookup_read_group`, `test_readindex_operation`, `test_readindex_pair`, `test_query_target_route`,
+`test_k163_stale_hint`, `test_k168_hint_down`, `test_forward_once`, `test_propose_hold_ownership` all PASS; K168 mutants 12 of 12 killed, unmutated PASS;
+TSan 70 run, 0 failed; ASan 84 run, 0 failed. `make test` failed at `3ebb2ecb0` in `test_readindex_result` (its slice lacked `host_group_retired`); at
+`d086b3f17` it is rc 0, no ignored errors. Not verified: the retired-replica fix has no runtime test (it needs a member removal).
 
 ## Reproduce
 

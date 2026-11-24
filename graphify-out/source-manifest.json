@@ -3950,7 +3950,7 @@
     "tests/test_readindex_pair.py": "9444c22740aede781e32ea81f5e725edf09077bb358620e4047c6941998fa99e",
     "tests/test_readindex_publish.py": "e48b3583d25ce9ab9dffa73cac84c4a41bef46e47e4a029276347cb4caa3cecc",
     "tests/test_readindex_remote_pair.py": "46191517ec446f6d7d09de1a5bc7b2d8fb6383290e3ed0222e1d61d4349e662f",
-    "tests/test_readindex_result.py": "9e001ffccd79f07c02d05645656c128a8be62d612e4082597352c3e391785a57",
+    "tests/test_readindex_result.py": "74a289f170a15c40df578e914dea316d1081c661d444ba36e92573cab46d4b71",
     "tests/test_readindex_tickets.py": "5ac1b6b0f0dc4458b8c45e8e17e1c5bea9fd55bb670b70a3e25db285f08a9707",
     "tests/test_reap_fairness.py": "2cf347ee390457586a832fad07f9bf523315e4926b878ca655701f853622243a",
     "tests/test_rebuild_local_authority.py": "021406824b0549f94a1fc8bf4d74feb7b67b7376def628577705385136894fc8",
@@ -4176,5 +4176,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "70a59afffcfbbadf169d4e097361a9338cfbdab1"
+  "source_commit": "d086b3f17d02d9bb346bef5b53d1cff2818d53ba"
 }
