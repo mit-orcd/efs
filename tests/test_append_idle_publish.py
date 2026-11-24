@@ -16,7 +16,7 @@ s = csrc.module('efs_fuse')
 def fn(name):
     m = re.search(r'^(?:static )?(?:int|void|uint64_t) ' + name + r'\([^;]+?\)\n\{', s, re.M)
     return s[m.start():s.index('\n}', m.end()) + 2]
-worker = s[s.index('static void *efs_open_retry_worker'):][:400]
+worker = s[s.index('static void *efs_open_retry_worker'):]
 assert 'append_publish_idle();' in worker.split('\n}')[0], 'the retry worker must run the idle publication'
 code = r'''
 #include <assert.h>
