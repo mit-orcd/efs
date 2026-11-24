@@ -485,6 +485,7 @@ static uint8_t efs_raft_shard_group(uint32_t s) { (void)s; return 0; }
 static uint64_t now_ns(void) { return 1; }
 static int host_read_index(struct efs_raft_host *h, uint8_t g, int *hint) { (void)h; (void)g; (void)hint; return EFS_OK; }
 static int host_sess_gate(struct efs_raft_host *h, efs_ino_t i, const uint8_t *u, uint32_t e) { (void)h; (void)i; (void)u; (void)e; return EFS_OK; }
+int efs_session_floor_covers(struct efs_kv *kv, uint32_t shard, const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch, int space, uint64_t seq) { (void)kv; (void)shard; (void)uuid; (void)epoch; (void)space; (void)seq; return 0; } /* K150: nothing is collected in this harness */
 static int host_opid_replay(struct efs_raft_host *h, uint32_t sh, const struct efs_opid_req *q, struct efs_opid_reply *r) { (void)h; (void)sh; (void)q; (void)r; return 0; }
 int efs_kv_key_opid(uint32_t sh, const uint8_t *u, uint32_t e, uint8_t *k, uint32_t *n) { (void)sh; (void)u; (void)e; k[0] = 0; *n = 1; return EFS_OK; }
 int efs_txn_read(struct efs_kv *kv, const uint8_t *k, uint32_t kn, efs_txn_coord_fn c, void *x, uint8_t *v, uint32_t *vn) { (void)kv; (void)k; (void)kn; (void)c; (void)x; (void)v; (void)vn; return EFS_ERR_NOT_FOUND; }
