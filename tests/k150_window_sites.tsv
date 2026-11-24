@@ -1,0 +1,7 @@
+# file	matches	treatment of the acknowledgement floor (K150)
+src/meta/lock.c	2	lock_complete: efs_session_floor_covers drops the receipt put and the verdict still returns
+src/meta/append_plan.c	1	reads through efs_meta_apply_opid_probe (STALE at the floor); the put runs only after a miss
+src/meta/session.c	10	fence deletes whole windows (no seq); lease_guarded_edge/probe compare shard_floor; collect_* write the floor
+src/meta/txn.c	4	prepare keeps no floor check by design; fold_reduce drops a covered put and never aborts
+src/meta/meta_apply/init.c	4	opid_probe answers STALE at the floor; opid_item records nothing for a covered seq
+src/server/raft_host.c	5	host_lock_receipt_proof and the utimens replay answer STALE; host_prep_opid prepares (the resolve drops it); the dir-op replay reads through opid_probe
