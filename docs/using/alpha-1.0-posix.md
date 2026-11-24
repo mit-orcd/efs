@@ -10,19 +10,28 @@ Alpha 1.0 is still in development. Read the
 [Alpha guide](alpha-1.0-guide.md) · [Supported surface](alpha-1.0-surface.md) ·
 [Testing](../how-it-works/testing.md)
 
+**Re-audited Nov 24 at devel `f6704c81d`** ([Stage 2 documents page](../status/2026-11/stage2-documents-20261124.md)):
+the case counts in the next table are counted from the test registrations in
+the suites (not from a run), the dated results below are the last executions,
+and the gaps that the open and decided K rows add are P16 to P20 below.
+
 ## Suites and recorded results
 
 | Suite | File | Cases | What it covers |
 | --- | --- | --- | --- |
 | Core | `tests/posix/posix_suite.py` | 218 | One mount: files, directories, names, links, attributes, permissions, errors, locks, sync, `O_DIRECT`, sparse files, concurrency, optional calls |
 | Extras | `tests/posix/posix_extras.py` (`--suite extras`) | 5 | mmap and the `.efs` commands |
-| Two-client | `tests/posix/posix_2client.py` | 68 | Visibility, races, locks and overlapping writes across two mounts on different hosts |
+| Two-client | `tests/posix/posix_2client.py` | 72 (68 in the dated runs below; four `peer_*` cases were added since) | Visibility, races, locks and overlapping writes across two mounts on different hosts |
 | Durability | `tests/posix/posix_persist.py` | 27 | Prepare, orderly unmount and remount, then verify bytes and metadata |
 | Expiry | `tests/posix/posix_expiry.py` | `d5-expiry` | Expiry lifecycle on a private four-node fixture: the cluster expiry policy off by default, on/off at runtime, folder coverage, restarts and member loss, physical reclamation, then the core suite with expiry on (D43) |
 
 Selected recorded results are below. Each row applies to its named source,
-not the audit base. Complete C1 candidate qualification on 3, 4 and more than 4
-distinct storage hosts remains open; later outcomes are in the
+not the audit base. Complete C1 candidate qualification remains open. Its
+shape depends on user question 1 of the [run map](../status/2026-11/stage2-run-map-20261122.md#questions-for-the-user):
+if D48 and the Nov 21 rule stand (3, 6 and 9 members on one host, private
+ports), the cells are `loopback-3`, `loopback-6` and `loopback-9`, TCP and RDMA;
+if distinct hosts stay required (checklist A4 as written), no single-host cell
+can pass and the 3, 4 and more than 4 distinct-host cells are needed. Later outcomes are in the
 [acceptance matrix](../status/stage1-acceptance-matrix-20261030.md); a cross-host client does not make
 co-located storage daemons independent failure domains.
 
@@ -32,6 +41,8 @@ co-located storage daemons independent failure domains.
 | [Task K, orcd-mini, Oct 27](../status/2026-10/k44-retired-replica-routing-20261026.md): four daemons on one host, RDMA, cross-host client | `00e85a299` | 218/218 | cold-query coverage INCOMPLETE | 68/68 | NOTRUN |
 | [Task O, intel2](../status/2026-10/dir-ops-busy-under-load-20261027.md): four loopback daemons, TCP | `503e17f2d` | 218/218 | NOTRUN | NOTRUN | NOTRUN |
 | [orcd-mini, Oct 24](../status/2026-10/orcd-mini-deploy-cb970ca7c-20261024.md): three daemons on one host, RDMA, direct I/O | `cb970ca7c` | 216/216 | 4/5, 1 SKIP | 68/68 | 27/27 |
+| [X6 dry runs, node9900, Nov 21](../status/2026-11/candidate-run-plan-20261121.md#dry-runs-3-6-and-9-members-tcp-node9900): 3, 6 and 9 members on one host, TCP, direct I/O | `6e120d58f` | 218/218 at each size | not run | not run | not run |
+| [Stage 2 dry run, node9900, Nov 22](../status/2026-11/stage2-run-map-20261122.md#dry-run): three members, TCP | `add6c334a` | not run | 4 pass, 1 SKIP (60 s) | not run | not run |
 | [Intel, Oct 23](../status/2026-10/intel-devel-testing-posix-20261023.md): four daemons on two hosts, TCP, direct I/O | `163241584` | 216/216 | 4/5, 1 SKIP | 68/68 | 27/27 |
 
 The one SKIP in the October 23–24 runs is `mmap_write_read` (writable shared
@@ -103,7 +114,7 @@ known gaps below; a coverage claim is not fresh execution on this audit base.
   on one mount are seen on the other without a remount; races on `O_EXCL`,
   rename, unlink and hard links end with one winner and consistent state;
   overlapping and extending writes from both sides give the bytes POSIX
-  requires (all 68 `peer_*` cases).
+  requires (all 72 `peer_*` cases; 68 in the dated runs).
 - **Durability across an orderly remount:** closed files with or without
   `fsync`, multi-chunk and sparse files, truncates, renames, unlinks, hard
   links, symlinks, modes, setgid inheritance, sizes and `mtime` (all 27
@@ -131,6 +142,11 @@ known gaps below; a coverage claim is not fresh execution on this audit base.
 | P13 | W159: namespace latency under load | Fixed-progress apply waits merged in wave 9. K50's separate sixteen-attempt exhaustion is fixed in wave 22: transient admission retries use the inherited callback deadline; RMDIR now has the same 30 s bound as MKDIR. Real deadline exhaustion still fails. The original loaded-core timeouts, including mtime and directory cases on xorinox, are not causally closed by these fixes | `dir_times_mkdir_rmdir`, `dir_many_files`, `concurrent_creates_same_dir`; `tests/test_dir_ops_busy.py` | Broader W159 remains OPEN; [Task O evidence](../status/2026-10/dir-ops-busy-under-load-20261027.md) |
 | P14 | Concurrent `O_APPEND` record loss (K9/W87) was never reproduced and has no root cause | No known symptom; the item reopens if a loss is seen | `concurrent_appends`, `peer_concurrent_append` PASS | Closed without resolution (D41) |
 | P15 | `fsync` with a member down is degraded | `fsync`/`fdatasync` succeed when two fragments of every stripe the file's writes touched are proven durable and a third that is not is marked degraded; `EIO` with two of a stripe's nodes down or unproven. A member back from an unclean stop proves nothing until its verified recovery (K36) is done, which on a small store takes seconds | `tests/test_data_commit.c`, `tests/test_k35_fsync_degraded.py` (K35), `tests/test_k36_recovery.py` (K36); not in the POSIX suites | Decided D42 (findings F22, F23); implementation qualified only in the cited scopes |
+| P16 | K165 (open): a rename over a file that another writer truncates in a loop is retried | The rename succeeds, after about six guard attempts instead of one (6.3 against 1.3 in `tests/test_k131_rename_open.py`, O_TRUNC mode); no wrong result | `tests/test_k131_rename_open.py` (test-long) | Open; the user decided Nov 23 to rework the rename and keep the victim pin (D57); a correctness requirement is kept (K121, K126) |
+| P17 | K167 (open): a write to a file that another client renames over | A descriptor opened on the old file can get `EIO` at its write or close, about 5 percent of opens in a loop of 1,000 renames (68 to 220 `EIO` per run on devel `1ef2fdc3d`); POSIX says the descriptor stays writable | `K131_WRITE=1 K131_MODES=wronly python3 scripts/evidence/k126/rename_open.py` (not a gate case) | Open, cause not traced (the K row says it does not block alpha; the K165 rework traces it); not an accepted limit |
+| P18 | K134 (open): a writer beside a continuous `utimensat` loop on its file | The writer runs at 0.00 to 0.35 of its alone rate; no error, no loss | `tests/test_k128_writer_stall.py` (not wired, run by hand) | Open; the user decides: a known limit for alpha or a larger change |
+| P19 | K158 (open, not reproduced): `link()` of a symlink followed the target once | One failure in nine runs of `qualify_ao_readdir.py --posix`, then none in 15 runs and about 19,200 loop executions | the `link_of_symlink` case of the core suite | Open until a second sighting; the suite case does not yet print inode and mode |
+| P20 | K150 (open): per-session receipt rows are never collected until the session is fenced | Not visible to applications; about 160 KB per never-fenced session typically, 8.3 MB worst case; a clean unmount or an operator fence collects them | `./tests/test_session test_k150_window_growth` (apply level) | Open; the user decides: publish as a limit or build the ack floor |
 
 These requirements are **not waived as alpha limitations**: no unexplained
 loss of acknowledged bytes or directory names, and no EIO from ordinary
@@ -139,6 +155,10 @@ writes on a healthy cluster. K38/K40 responsive-pressure fixes are merged
 K48 an unexplained 95/96 listing after a replica halt, and W166 retains its
 stalled-follower/production-window gates. Later passes do not close those
 failures. See [release blockers](../release-notes/alpha-1.0.md#open-items-that-are-not-yet-limitations).
+
+Also fixed in November and waiting for their run on the frozen candidate (VERIFY, not gaps): K159 (an open that meets a second replacement of the name returned `ESTALE`, about 0.6 per 1,000 renames), K161 (a create right after a successful `mkdir` of its parent), K164 and K166 (a create or rename into a hashed directory racing its `rmdir`), K156 (a `LOOKUP` of an existing directory returning `EIO`).
+
+Decided limits that are not POSIX deviations: K151 (D56): the packer trails a sustained create load by tens of seconds (about 650 creates per second leaves it 20 to 30 s behind beyond the 60 s quiet age) and catches up when the load drops or quota pressure rises; K129 (user, Nov 21): a SIGKILLed appender keeps its OPEN append rows until an operator fences its session, and other clients' appends to that file fail with `EIO` after about 26 s (`append-foreign-open`); K10 and K52 (D40): read after `fork()` (P2).
 
 Not POSIX deviations, but limits a user meets: no expiry options in the
 `.efs` commands (expiry is operated with `efs-mgmt`, off by default; with

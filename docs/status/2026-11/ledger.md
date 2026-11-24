@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Stage 2 rehearsal and documents](ledger/20261124-003-stage2-rehearsal.md): **no gate FAIL at 3, 6 and 9 members over TCP and RDMA on devel `f6704c81d` (rehearsal, not acceptance)**
 - [Wave 122 merge](ledger/20261124-002-wave-122.md): **merged into devel Nov 24 (gate `4e3e1f9da`)**
 - [Wave 121 merge](ledger/20261124-001-wave-121.md): **merged into devel Nov 24 (gate `70a59afff`)**
 - [Wave 120 merge](ledger/20261123-004-wave-120.md): **merged into devel Nov 23 (gate `c139c0290`)**
