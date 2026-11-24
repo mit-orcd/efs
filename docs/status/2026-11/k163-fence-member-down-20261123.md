@@ -183,10 +183,13 @@ from another member's reply (its origin there is A or B, or -1 after a failed fo
 
 | Writer (function) | Value from | Can name a member believed down |
 |---|---|---|
+| `host_forward_refused` (every forwarded-submit refusal: `host_propose_impl`, `host_cfg`, `host_propose_wait_idx_impl`; round 3 added the last) | B: the sink takes the group and calls `host_hint_leader` itself; it takes no id from the caller (before: Raft's `lid`, and for an unhosted group the raw never-cleared `g_fwd_leader`) | no |
 | `host_hint_peer`, `host_hint_leader` and their hint sites (APPEND_NEXT, CLEANUP_PROBE, CLOSE_APPEND, expiry RENEW/ENABLE/POLICY_SET, `host_append_authority`, `host_close_append_step` hint, lane bootstrap, retired-group hints) | B | no |
 | `server_raft_host_query_read` `primary_id` (also the query page replies) | B after round 2 (was a raw pick); a covering leader from `host_leader_cover_pick` overrides it | no, except a leader named by Raft's view (A) |
 | `host_read_index`, `host_read_index_pair`, `host_wait_applied*`, `host_append_authority` leader fields (`*leader_hint = lid`, `v.leader`) | A | yes, until the election ends |
 | `host_halted_hint` (incompatible group) | A | yes, as above |
+| `server_raft_host_submit` PUT_TICKET_STATUS refusal (`hint = authority.leader`) and `authority.leader_hint` from `host_append_authority` (session create/fence/storage-fence) | A (published view; `host_append_authority`'s own hint sites are B) | as A |
+| `host_namespace_leader_hint` (`set_inode_rc(..., NOT_PRIMARY, hint)` in getattr, readlink, lookup, mkdir, rmdir, unlink, link, rename_at, lookup_path: 9 of the 11 callers), `host_leader_hint` (lock wait) | A (`host_local_leader`, the published view; excludes self) | as A |
 | `server_raft_host_expire` `primary_id` (`result.primary_id`), lock-wait `w->hint` | C (relayed from the expiry or the wait's leader read: A) | as A |
 | `server_raft_host_append`, `server_raft_host_create_retained` `primary_id = leader + 1` | A (`host_leader_cover_pick`) | as A |
 | `server_raft_host_report` (`host_report_primary_pick`) | A | as A |
@@ -194,14 +197,25 @@ from another member's reply (its origin there is A or B, or -1 after a failed fo
 | `host_rpc_submit`, `host_remote_cmd_impl` failed-forward reply | D (-1) | no |
 | relayed `rep.leader_hint` after a forward | C | as its origin |
 | `set_inode_rc(..., NOT_PRIMARY, -1)` (stopping) | D | no |
-| `set_inode_rc(..., NOT_PRIMARY, hint)` callers | C or A through `host_read_index` / `host_wait_applied*` locals | as A |
+| the other `set_inode_rc(..., NOT_PRIMARY, hint)` callers (read paths) | C or A through `host_read_index` / `host_wait_applied*` locals | as A |
 | `read_proof.c` `*leader_hint` | A, relayed `rhint` (C), `gate_hint` | as A |
 
-`tests/test_k168_hint_writers.py` makes this a rule: every caller of `host_pick_peer` or `host_fwd_leader_pick` must be in a listed
-forward-choice function, and in those no store to `leader_hint` or `primary_id` may take a variable named `rid` or `peer`. A new caller
-fails until it is classified. The remaining raw picks are therefore forward targets (the forward loops, `host_expiry_delete`, the retained
-create, dir-migrate, report and close-append forwards, the recovery scan and pack-object reads) or `server_raft_host_status`'s display; the
-source-text rules in the live test only guard the single sites of B1 and N1 (those two mutants are killed by source text, not by behaviour).
+Round 3 found one more site by hand (`host_propose_wait_idx_impl` passed `host_fwd_leader_pick` to `host_forward_refused`, which stored it; the
+value of an unhosted group is the raw, never-cleared `g_fwd_leader`), so the shape changed, not only the line. The sink now computes the
+hint: `host_forward_refused(h, group, leader_hint)` calls `host_hint_leader`, and no helper takes a hint id from a caller.
+`tests/test_k168_hint_writers.py` checks sinks, not names: every store to `leader_hint`, `primary_id`, `*hint`, `*leader_hint`, `*primary_id`,
+every assignment to a local `hint`/`lid`/`hh`/`preferred`, and every `set_inode_rc(..., NOT_PRIMARY, x)` third argument (228 sinks) must take its
+value from an allowlisted source (a constant, `host_hint_peer`, `host_hint_leader`, `host_halted_hint`, `host_reply_hint`, `efs_raft_leader`,
+`host_namespace_leader_hint`, `host_leader_hint`, `host_leader_cover_pick`, `host_report_primary_pick`, a published view's `.leader`, a relayed
+reply field); a raw `host_pick_peer` / `host_fwd_leader_pick` may only be the right-hand side of an assignment to `rid`, `peer`, `first`,
+`target` or `gs->leader` (never an argument or a returned value, so it cannot travel through a helper), and in a function where one is
+stored no sink may mention that variable. The expiry POLICY_INFO and ORIGIN replies carry flag bits in `leader_hint` with rc OK; they are
+listed as data. Limit: a raw pick passed as a variable through an argument of an allowlisted source is not tracked past the variable name.
+The remaining raw picks are forward targets or `server_raft_host_status`'s display. Two mutants (the sink storing a raw pick; a raw pick kept
+in a `hint` variable) are killed by this test, as are the B1, N1 and query-path mutants (by source text, not behaviour).
+
+`tests/test_query_target_route.py` stubs `host_hint_peer` with `host_pick_peer`, so liveness on the query path is checked by source text
+(`test_k168_hint_writers.py`) and by the live test's hint sites; that slice test exercises only the route choice, not a down member.
 
 Test `tests/test_k168_hint_down.py` (live, four members, 26 s on node9900, `test-long`, budget 40 s): fails on the base tree
 ("a hint still names the member that is down"); passes on the head. Hints moved off the killed member in 5 s, named it again 1 s after

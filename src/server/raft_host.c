@@ -5848,12 +5848,14 @@ static int host_dir_migrate_request_decode(uint8_t group, const uint8_t *request
  * it, unless this thread serves a member's forward: then it is refused
  * NOT_PRIMARY with the leader it knows (never itself), for the forwarder
  * to retry. Returns 1 when refused. */
-static int host_forward_refused(int serving_forward, int lid, int self, int *leader_hint)
+static int host_forward_refused(struct efs_raft_host *h, uint8_t group, int *leader_hint)
 {
-    if (!serving_forward)
+    if (!host_serving_forward)
         return 0;
+    /* K168: the sink computes the hint (no caller-supplied id): the group's leader this
+     * member believes up, else -1. Callers hold no h->mu (s->lock is taken inside). */
     if (leader_hint)
-        *leader_hint = lid >= 0 && lid != self ? lid : -1;
+        *leader_hint = host_hint_leader(h, group);
     return 1;
 }
 
@@ -6048,7 +6050,7 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
     /* Already one hop from the caller: answer, never forward again. The
      * forwarder's host_remote_cmd retries the hinted leader (lid, -1 while
      * the group elects) within its own budget. */
-    if (host_forward_refused(host_serving_forward, lid, h->raft_id, leader_hint))
+    if (host_forward_refused(h, group, leader_hint))
         return EFS_ERR_NOT_PRIMARY;
     /* Not the leader: forward to it. host_remote_cmd is a blocking peer
      * RPC; no host lock is held across it. The command is already fully
@@ -6230,8 +6232,7 @@ static int host_propose_wait_idx_impl(struct efs_raft_host *h, uint8_t group,
      * live leader's submit verdict directly, including its rejections. */
     if (!host_hosts(h, group)) {
         struct efs_msg_raft_mkfs_reply rep = {0};
-        if (host_forward_refused(host_serving_forward,
-                                 host_fwd_leader_pick(h, group, -1), h->raft_id, hint))
+        if (host_forward_refused(h, group, hint))
             return EFS_ERR_NOT_PRIMARY;
         rc = host_remote_cmd(h, group, cmd, clen, &rep, -1);
         if (hint) *hint = rep.leader_hint;
@@ -9461,7 +9462,7 @@ static int host_cfg(struct efs_raft_host *h, uint8_t group,
         }
     }
     pthread_mutex_unlock(&h->mu);
-    if (host_forward_refused(host_serving_forward, lid, h->raft_id, hint))
+    if (host_forward_refused(h, group, hint))
         return EFS_ERR_NOT_PRIMARY;
     memset(&rep, 0, sizeof(rep));
     rc = host_remote_cmd(h, group, cmd, clen, &rep, lid);
@@ -21031,14 +21032,14 @@ static int host_session_cleanup_probe(struct efs_raft_host *h,const uint8_t *cmd
 static int host_close_append_step(struct efs_raft_host *h,efs_ino_t ino,
     const uint8_t identity[EFS_CLOSE_STEP_VALUE])
 {
-    int hint=-1,rc;
+    int hint=-1,rc,target;
     uint8_t groups[2];host_need_both(groups);
     if(!host_hosts(h,groups[0]) || !host_hosts(h,groups[1])) {
-        hint=host_pick_peer(h,groups,2,-1); /* the forward's target, not a hint to a client */
-        if(hint<0)return EFS_ERR_NOT_PRIMARY;
+        target=host_pick_peer(h,groups,2,-1); /* the forward's target, not a hint to a client */
+        if(target<0)return EFS_ERR_NOT_PRIMARY;
         uint8_t cmd[45]={EFS_MD_REQ_CLOSE_APPEND_NEXT};struct efs_msg_raft_mkfs_reply reply;
         wr64be(cmd+1,ino);memcpy(cmd+9,identity,EFS_CLOSE_STEP_VALUE);
-        return host_remote_cmd(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),cmd,sizeof(cmd),&reply,hint);
+        return host_remote_cmd(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),cmd,sizeof(cmd),&reply,target);
     }
     rc=host_append_authority(h,&hint);
     if(rc!=EFS_OK)return rc;

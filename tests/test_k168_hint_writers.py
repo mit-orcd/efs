@@ -1,44 +1,98 @@
 #!/usr/bin/env python3
-"""K168: no raw peer pick reaches a client as a hint, and a new one cannot appear unnoticed.
+"""K168: no raw peer pick reaches a client as a hint, whatever path the value takes.
 
-A hint reaches a client through the fields `leader_hint` and `primary_id` (and `set_inode_rc(..., NOT_PRIMARY, id)`).
-Their values come from: Raft's own view of a leader (may name a dead leader until the election ends), `host_hint_peer` /
-`host_hint_leader` (members believed down are skipped), a hint relayed from another member's reply, or -1.
-`host_pick_peer` and `host_fwd_leader_pick` choose a member to forward to and know nothing of liveness, so their
-result must never be stored in either field. The rule, by function:
- 1. every call of host_pick_peer / host_fwd_leader_pick is in a function listed below (a forward choice or a status line);
-    a new caller fails here until its author classifies it and lists it;
- 2. in those functions no store to `leader_hint` or `primary_id` takes its value from a variable named rid or peer.
-EFS_RAFT_HOST_SOURCE=<old raft_host.c> is the negative control (the old query path must fail rule 1)."""
+A hint reaches a client through `leader_hint`, `primary_id`, a hint out-pointer (`*hint =`, `*leader_hint =`,
+`*primary_id =`) and `set_inode_rc(..., EFS_ERR_NOT_PRIMARY, x)`. Those are the SINKS. The rule is on sinks, not on names:
+ 1. a raw pick (host_pick_peer / host_fwd_leader_pick: a forward target, no liveness) is only ever the right-hand side of
+    an assignment to a plain variable (rid, peer, first, target, gs->leader), never an argument or a returned value, so it
+    cannot travel into a sink through a helper argument;
+ 2. every sink takes its value from an allowlisted source: a constant none (-1, 0), a liveness-checked helper
+    (host_hint_peer, host_hint_leader), Raft's own view (view/v/lag .leader, efs_raft_leader, host_halted_hint,
+    host_reply_hint), a relayed reply field (rep/reply/result/authority/w/work), or a local variable in HINT_VARS;
+ 3. no HINT_VARS variable and no sink takes a value from a variable that holds a raw pick in the same function;
+ 4. the one helper that stores into a caller's pointer from a group (host_forward_refused) takes the group and computes the
+    value itself with host_hint_leader.
+A new writer fails here until its author classifies it. EFS_RAFT_HOST_SOURCE=<old raft_host.c> is the negative control."""
 import re
 import csrc
 src = csrc.module('raft_host')
-FORWARD = {  # function -> why it may call a raw pick
-    'host_pick_peer': 'the pick itself', 'host_hint_peer': 'single-group: remembered leader, liveness checked after',
-    'host_hint_leader': 'liveness checked', 'host_pack_object_remote': 'forward target',
-    'host_propose_wait_idx_impl': 'argument of host_forward_refused', 'server_raft_host_status': 'status display of a retired group',
-    'host_close_append_step': 'forward target', 'host_dir_migrate': 'forward target', 'host_expiry_delete': 'forward target',
-    'host_fwd_append_holders': 'forward target', 'host_fwd_getchunks': 'forward target', 'host_fwd_lookup': 'forward target',
-    'host_fwd_lookup_path': 'forward target', 'host_fwd_readdir': 'forward target', 'host_fwd_readlink': 'forward target',
-    'host_fwd_report': 'forward target', 'host_inode_forward': 'forward target', 'host_recovery_scan_remote': 'forward target',
-    'host_remote_cmd_impl': 'forward target', 'host_retained_create_forward': 'forward target',
-    'server_raft_host_lane_bootstrap_rpc': 'forward target', 'server_raft_host_lane_writer_view': 'forward target',
-    'server_raft_host_publication': 'forward target', 'server_raft_host_writer_view_reuse': 'forward target',
-}
+
+RAW = ('host_pick_peer', 'host_fwd_leader_pick')
+RAW_VARS = {'rid', 'peer', 'first', 'target'}  # the variables a raw pick may be stored in (plus gs->leader, a status line)
+HINT_VARS = {'hint', 'lid', 'hh', 'preferred'}  # locals holding a hint; each assignment to one is checked too
+FUNCS = {'host_hint_peer', 'host_hint_leader', 'host_halted_hint', 'host_reply_hint', 'efs_raft_leader',
+         'host_namespace_leader_hint', 'host_leader_hint', 'host_leader_cover_pick', 'host_report_primary_pick'}  # Raft's view, or checked helpers
+IDENTS = {'view', 'v', 'lag', 'rep', 'reply', 'result', 'authority', 'w', 'work', 'h', 'raft_id', 'has', 'leader', 'leader_hint',
+          'primary_id', 'hint', 'lid', 'hh', 'preferred', 'primary', 'group', 'groups', 'both', 'need', 'rc', 'EFS_ERR_NOT_PRIMARY',
+          'int', 'uint16_t', 'efs_node_id_t', 'peer', 'owner_hint', 'txn', 'coord_leader', 'r'}  # peer: rule 3 forbids it where it holds a raw pick
+
+def top(e):
+    """e up to its first comma outside parentheses (`int hint=-1,rc,target;` declares three variables)."""
+    d = 0
+    for k, c in enumerate(e):
+        d += c == '('
+        d -= c == ')'
+        if c == ',' and d == 0:
+            return e[:k]
+    return e
+
+
 lines = src.split('\n')
-cur, calls, stores = None, {}, {}
+cur, raw_vars_of, sinks, raw_assigns = None, {}, [], []
 for i, l in enumerate(lines):
     m = re.match(r'^[A-Za-z_][\w \*]*[ \*](\w+)\(', l)
     if m and not l.rstrip().endswith(';') and not l.startswith(('if', 'for', 'while', 'return', 'else')):
         cur = m.group(1)
-    for fn in ('host_pick_peer(', 'host_fwd_leader_pick('):
-        if fn in l and not re.match(r'^static .*' + re.escape(fn), l):
-            calls.setdefault(cur, []).append(i + 1)
-    for m in re.finditer(r'(?:leader_hint|primary_id)\s*=\s*([^;=][^;]*);', l):
-        stores.setdefault(cur, []).append((i + 1, m.group(1)))
-for fn, at in calls.items():
-    assert fn in FORWARD, ('a raw peer pick in a function that is not a listed forward choice', fn, at)
-for fn in FORWARD:
-    for at, rhs in stores.get(fn, []):
-        assert not re.search(r'\b(rid|peer)\b', rhs), ('a raw pick stored as a hint', fn, at, rhs)
-print('K168 hint writers: no raw peer pick reaches leader_hint or primary_id PASS')
+    code = re.sub(r'/\*.*?\*/', '', l)
+    for fn in RAW:
+        for m in re.finditer(re.escape(fn) + r'\(', code):
+            if re.match(r'^static .*' + re.escape(fn), l):
+                continue
+            pre = code[:m.start()]
+            # the call must open the right-hand side of a plain assignment: `x = fn(`, `int x = fn(`, `x = c ? -1 : fn(`
+            a = re.search(r'(\w+(?:->\w+)?)\s*=\s*(?:[^=;?]*\?[^:;]*:\s*)?$', pre)
+            assert a and not re.search(r'[(,]\s*$', pre), ('a raw peer pick that is not the right-hand side of an assignment', cur, i + 1, l.strip())
+            name = a.group(1)
+            assert name in RAW_VARS or name == 'gs->leader', ('a raw peer pick stored in a variable not listed as a forward target', cur, i + 1, name)
+            raw_vars_of.setdefault(cur, set()).add(name)
+    for m in re.finditer(r'(?:\bleader_hint|\bprimary_id|\*hint|\*leader_hint|\*primary_id)\s*=\s*([^;=][^;]*);', code):
+        sinks.append((cur, i + 1, m.group(1)))
+    for m in re.finditer(r'set_inode_rc\([^;]*?EFS_ERR_NOT_PRIMARY,\s*([^;]+)\)\s*;', code):
+        sinks.append((cur, i + 1, m.group(1)))
+    for m in re.finditer(r'\b(' + '|'.join(HINT_VARS) + r')\s*=\s*([^;=][^;]*);', code):
+        sinks.append((cur, i + 1, top(m.group(2))))  # a local that carries a hint to a sink is a sink too
+
+# The expiry policy/origin replies carry flag data in leader_hint when rc is OK (never a member id): not hints.
+DATA = {'p.enabled|(p.allow_clear<<1)', 'r.allow_clear'}
+
+
+def strip_args(e):
+    """Replace every call's argument list by `()`: the arguments of an allowlisted source are its own business (rule 3 still sees them)."""
+    out, d = '', 0
+    for c in e:
+        if c == '(' and not d:
+            out += '('
+        if d == 0 or c in '()' and d == 1 and c == ')':
+            out += c if d == 0 or c == ')' else ''
+        d += c == '('
+        d -= c == ')'
+    return out
+
+
+for fn, at, rhs in sinks:
+    if re.sub(r'\s+', '', rhs) in DATA:
+        continue
+    bare = strip_args(rhs)
+    for name in re.findall(r'[A-Za-z_]\w*', bare):
+        assert name in FUNCS or name in IDENTS, ('a hint sink takes its value from a source that is not allowlisted', fn, at, rhs.strip(), name)
+    for call in re.findall(r'([A-Za-z_]\w*)\s*\(', bare):
+        assert call in FUNCS or call in ('int', 'uint16_t', 'efs_node_id_t'), ('a hint sink calls a function that is not allowlisted', fn, at, call)
+    for name in raw_vars_of.get(fn, ()):
+        assert not re.search(r'\b' + re.escape(name) + r'\b', rhs), ('a hint sink takes a raw pick variable', fn, at, rhs.strip(), name)
+
+# 4: the sink helper takes the group and computes the hint itself
+fa = src.index('static int host_forward_refused(')
+body = src[fa:src.index('\n}\n', fa)]
+assert re.match(r'static int host_forward_refused\(struct efs_raft_host \*h, uint8_t group, int \*leader_hint\)', body), body[:120]
+assert 'host_hint_leader(h, group)' in body, body
+print('K168 hint writers: no raw peer pick reaches leader_hint or primary_id PASS (%d sinks, %d functions with raw picks)' % (len(sinks), len(raw_vars_of)))

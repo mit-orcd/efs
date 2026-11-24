@@ -62,7 +62,12 @@ code = r'''
 #include <stdio.h>
 #include <string.h>
 ''' + define('HOST_SUBMIT_FORWARDED') + define('HOST_DIR_LEN') + \
-    fn('static int host_submit_serves_forward') + fn('static int host_forward_refused') + r'''
+    r'''
+struct efs_raft_host {int raft_id;};
+static __thread int host_serving_forward;
+static int g_leader = -1; /* what host_hint_leader returns: the remembered leader this member believes up */
+static int host_hint_leader(struct efs_raft_host *h, uint8_t group) { (void)h; (void)group; return g_leader; }
+''' + fn('static int host_submit_serves_forward') + fn('static int host_forward_refused') + r'''
 int main(void)
 {
     uint8_t p[1 + 16] = {0}, g = 0xff;
@@ -89,13 +94,17 @@ int main(void)
     p[0] = 0 | HOST_SUBMIT_FORWARDED; p[1] = EFS_MD_REQ_EXPIRY_DELETE;
     assert(!host_submit_serves_forward(p, 2, &g) && g == 0);
     assert(host_submit_serves_forward(p, 1, &g)); /* a bare group byte is a forward */
-    /* The refusal names the leader this member knows, never itself. */
+    /* The refusal names the leader this member believes up (host_hint_leader computes it), never itself. */
+    struct efs_raft_host h = {0};
     int hint = 7;
-    assert(!host_forward_refused(0, 1, 0, &hint) && hint == 7);
-    assert(host_forward_refused(1, 1, 0, &hint) && hint == 1);
-    assert(host_forward_refused(1, -1, 0, &hint) && hint == -1);
-    assert(host_forward_refused(1, 0, 0, &hint) && hint == -1);
-    assert(host_forward_refused(1, 2, 0, NULL));
+    host_serving_forward = 0; g_leader = 1;
+    assert(!host_forward_refused(&h, 0, &hint) && hint == 7);
+    host_serving_forward = 1;
+    assert(host_forward_refused(&h, 0, &hint) && hint == 1);
+    g_leader = -1;
+    assert(host_forward_refused(&h, 0, &hint) && hint == -1);
+    g_leader = 2;
+    assert(host_forward_refused(&h, 0, NULL));
     puts("ok");
     return 0;
 }
@@ -122,7 +131,7 @@ for first in ('host_propose', 'host_remote_cmd(', 'host_put_ticket_batch_submit(
     assert entry.find(first) < 0 or entry.index(first) > setter, first
 assert 'payload[0]' not in entry, 'the submit entry reads the marked group byte'
 prop = fn('static int host_propose_impl')
-refuse = prop.index('host_forward_refused(host_serving_forward, lid, h->raft_id, leader_hint)')
+refuse = prop.index('host_forward_refused(h, group, leader_hint)')
 assert refuse < prop.index('rc = host_remote_cmd(h, group, cmd, clen, &rep, lid);'), 'forward before refusal'
 print('forward once: a member-forwarded submit is served without a further forward (planning RPC '
       'excepted), client submits forward one hop, the refusal hints the known leader PASS')
