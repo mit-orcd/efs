@@ -61,6 +61,8 @@ static inline int efs_session_cleanup_retry_ok(const struct efs_msg_raft_mkfs_re
  * what a client logs with the shard where its revoke stopped. */
 static inline const char *efs_session_cleanup_reason(uint64_t salt, int rc)
 {
+    if (rc == EFS_ERR_NOT_PRIMARY)
+        return "no-member-admitted";
     if (rc != EFS_ERR_BUSY)
         return "";
     switch (salt) {

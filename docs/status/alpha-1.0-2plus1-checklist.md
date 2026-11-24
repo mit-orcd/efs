@@ -274,7 +274,7 @@ Historical October 22 legend (retained):
 | K148 | A REPORT retried after its coordinator was SIGKILLed answers BUSY for 7 s | server, metadata / transaction recovery after a coordinator kill | FIXED | yes | [K148](k/K148.md) |
 | K149 | A rename reads the victim's inode row before its group's ReadIndex | server, metadata / late execution guard (K121, K126) | FIXED | yes | [K149](k/K149.md) |
 | K150 | Receipt windows on inode shards are never collected | server, metadata / per-session receipt state growth (K114) | OPEN | no | [K150](k/K150.md) |
-| K151 | The packer runs about 50 s behind on files it may already pack | server, packing throughput under a small-file create load (D4) | OPEN | no | [K151](k/K151.md) |
+| K151 | The packer runs about 50 s behind on files it may already pack | server, packing throughput under a small-file create load (D4) | DECIDED | no | [K151](k/K151.md) |
 | K152 | fsync returns EIO when two forwarded batches of one REPORT are answered STALE after applying | client, metadata / REPORT retry loop under lost replies (K122 family) | FIXED | no | [K152](k/K152.md) |
 | K153 | A write under capacity pressure polls with 100 ms sleeps for up to 30 s | client, write admission under pressure (rule: no sleep-poll loops) | VERIFY | no | [K153](k/K153.md) |
 | K154 | A remove retried after a split to another group can delete a re-created name | server, metadata / op-id receipts across groups after a directory split | FIXED | no | [K154](k/K154.md) |
@@ -286,12 +286,14 @@ Historical October 22 legend (retained):
 | K160 | TSan data race between host_hosts and attach_replica | server, membership learning against request routing (TSan) | FIXED | no | [K160](k/K160.md) |
 | K161 | A create returns ENOENT right after a successful mkdir of its parent, under load | client or metadata, namespace / read-your-writes after mkdir | VERIFY | yes | [K161](k/K161.md) |
 | K162 | An unlock while the same descriptor's lock request waits later releases the granted lock | client, flock / mutual exclusion across descriptors | FIXED | no | [K162](k/K162.md) |
-| K163 | A session fence right after a member is killed can end incomplete with NOT_PRIMARY | operations, mgmt / session fence with one member down (K54 gate) | OPEN | yes | [K163](k/K163.md) |
+| K163 | A session fence right after a member is killed can end incomplete with NOT_PRIMARY | operations, mgmt / session fence with one member down (K54 gate) | VERIFY | yes | [K163](k/K163.md) |
 | K164 | A create during rmdir's emptiness check can outlive the directory | namespace, create against the rmdir handler's emptiness check (reproduced Nov 23) | VERIFY | yes | [K164](k/K164.md) |
 | K165 | Rename over a file truncated in a loop is retried about six times | metadata, rename against concurrent writes to the replaced file (cost, not correctness) | OPEN | no | [K165](k/K165.md) |
 | K166 | A rename into a hashed directory can slip past its rmdir's guard | namespace, rename into a HASHED directory against its rmdir (reproduced Nov 23) | VERIFY | yes | [K166](k/K166.md) |
+| K167 | A write to a file that another client renames over can return EIO | client or metadata, write against a rename over the same name on another mount | OPEN | no | [K167](k/K167.md) |
+| K168 | A NOT_PRIMARY hint can name a member that is down | server, leader hints with one member down | OPEN | no | [K168](k/K168.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 50 VERIFY / 4 CLOSED / 5 DECIDED / 7 OPEN (166 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 51 VERIFY / 4 CLOSED / 6 DECIDED / 7 OPEN (168 rows).
 <!-- K-REGISTER:END -->
 
 

@@ -1695,7 +1695,12 @@ static int pk_group(uint8_t group, uint64_t term)
         pk.g[pk_gi(group)].cur = saved;
         goto out;
     }
-    if (sr.err) { pk.g[pk_gi(group)].cur = saved; goto out; }
+    if (sr.err) {
+        /* A failed read or a chunk that cannot go on: the cursor stays, the group waits its interval (more=0) and reads again. */
+        efs_telemetry_log(0, "packer: group=%u index read failed or stuck; pass abandoned, retried next interval\n", group);
+        pk.g[pk_gi(group)].cur = saved;
+        goto out;
+    }
     /* The whole index, for the unpacked-bytes signal: the entries examined when the pass read it
      * from its start to its end, else the periodic count. */
     if (pk_backlog_known(&sr)) { /* the real end: a tail stop leaves the young keys uncounted */

@@ -26,6 +26,7 @@ assert 'pk_attempt(files, nfiles, maxsegs, tmp, &after)' in s and 'pk_resume_at(
 assert 'pk_lag_note(&pk.g[pk_gi(group)].lag' in s and 'pk_resume(&pk.g[pk_gi(group)].cur' in s
 assert 'pk_select(&sel, &pk.g[pk_gi(group)].cur' in s, 'pk_group must select through pk_select with the persistent cursor'
 assert 'pk_op_superseded' in s and 'efs_pack_epoch_s()' in s
+assert 'index read failed or stuck; pass abandoned' in s and 'if (sr.err) {' in s, 'pk_group no longer logs a failed pass'
 assert 'if (pk_backlog_known(&sr))' in s and 'pk.g[g].next_ns = pk_next_run(gm' in s and 'pk_chunk_stuck(*n, *end, last) ? -1 : 0' in s, 'pk_group/pk_main/pk_op_chunk no longer use the compiled helpers'
 CODE = r'''
 #include <assert.h>
@@ -74,10 +75,12 @@ static void del(const struct pk_entry *e) /* exact value, as UNINDEX */
         nidx--;
     }
 }
+static int stuck_resume;
 static int m_chunk(void *u, const struct pk_cur *from, struct pk_entry *e, uint32_t max, uint32_t *n,
                    struct pk_cur *last, int *end)
 {
     (void)u;
+    if (stuck_resume) { *n = 0; *end = 0; last->set = 0; return pk_chunk_stuck(*n, *end, last) ? -1 : 0; } /* pk_op_chunk's tail */
     /* As the LSM: up to max merged keys, deleted ones (gen DEAD) counted but not returned, so a
      * chunk can hold no live key at all while the index goes on; *last is where it stopped. */
     uint32_t i = from->set ? lower(from) : 0, c = 0, consumed = 0;
@@ -416,6 +419,15 @@ int main(int argc, char **argv)
         struct pk_cur set = {1, 1, 1}, unset = {0, 0, 0};
         assert(pk_chunk_stuck(0, 0, &unset));
         assert(!pk_chunk_stuck(0, 1, &unset) && !pk_chunk_stuck(0, 0, &set) && !pk_chunk_stuck(3, 0, &unset));
+        /* a stuck chunk: the pass ends in err with nothing kept and the cursor as it was, and the caller
+         * (pk_group: err -> log, more=0) waits one interval instead of reading it again at once */
+        for (uint32_t i = 1; i <= 5; i++) { mf[i].eligible_at = 1000; add(1, i, 1, 1); }
+        cur = (struct pk_cur){1, 2, 1};
+        stuck_resume = 1;
+        r = pass(64, &nk);
+        stuck_resume = 0;
+        assert(r.err && nk == 0 && cur.epoch == 1 && cur.ino == 2);
+        assert(pk_next_run(0, 7, 1000) == 1007);
         nidx = 0; cur = (struct pk_cur){0, 0, 0};
     }
     /* (p) the two groups' loop (pk_main): a group whose pass says no more waits its interval, however many

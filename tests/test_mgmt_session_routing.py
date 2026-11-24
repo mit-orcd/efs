@@ -42,7 +42,7 @@ static int send_recv(int fd,uint8_t t,const void *p,uint32_t n,uint8_t *rt,void 
  r->rc=(requests==1 || loop)?(busy?EFS_ERR_BUSY:EFS_ERR_NOT_PRIMARY):EFS_OK;r->leader_hint=no_hint?-1:2;
  *out=r;*len=sizeof(*r);*rt=EFS_MSG_RAFT_MKFS_REPLY;return fail_transport;
 }
-''' +function('sess_leader_address')+function('sess_rpc')+r'''
+''' +function('sess_leader_address')+function('sess_next_member')+function('sess_rpc')+r'''
 static void reset(void){requests=discoveries=connections=waits=0;fail_transport=loop=invalid_count=unknown=no_hint=busy=0;expected_len=27;memset(immutable,0xa5,sizeof(immutable));}
 int main(void) {
  struct efs_msg_raft_mkfs_reply out;memset(immutable,0xa5,sizeof(immutable));
