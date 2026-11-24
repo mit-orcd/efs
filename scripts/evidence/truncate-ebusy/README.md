@@ -23,12 +23,14 @@ trusted provenance merely by comparing values provided by the same producer.
 | --- | --- |
 | nonce | 32 lowercase hex; fresh per capture |
 | producer_instance | 32 lowercase hex; fresh per producer |
-| build_digest | 64 lowercase hex; SHA256 of the exact producer binary |
+| build_digest | 64 lowercase hex; SHA256 of the frozen build-input manifest |
 | source_digest | 64 lowercase hex; SHA256 of the frozen source/input manifest |
 | process_start_digest | 64 lowercase hex; SHA256 of the supervisor's process-start identity record |
 | pid | integer in 1..2147483647; never sufficient alone |
 
-The manifest and process-start identity record must have a single agreed byte
+The supervisor separately pins the exact producer binary SHA256 and binds it
+to the build-input digest; embedding a binary hash inside that same binary
+would be circular. The manifest and process-start identity record must have a single agreed byte
 encoding before hookup. This helper does not define a manifest builder or
 claim that any existing ENOMEM export already implements this schema.
 
