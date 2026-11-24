@@ -3,6 +3,12 @@
 [Quick start](../using/quickstart.md) · [Operations](../operations/operations.md) ·
 [What to work on](../status/README.md) · [Verification plan](verification.md)
 
+The local truncate diagnostic [capture contract](../../scripts/evidence/truncate-ebusy/README.md)
+and [schema validator](../../scripts/evidence/truncate-ebusy/capture.py) are tested
+by `python3 tests/test_truncate_capture.py` (also run with `python3 -O`). They
+validate synthetic frozen exports only; producer hookup, live capture and
+natural EBUSY attribution remain separate unqualified gates.
+
 ## Linux build prerequisites
 
 Test hosts, the shipped-tree workflow and the wave gate: [Test hosts and the wave gate](test-hosts.md).
