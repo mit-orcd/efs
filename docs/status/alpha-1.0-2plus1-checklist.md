@@ -286,14 +286,14 @@ Historical October 22 legend (retained):
 | K160 | TSan data race between host_hosts and attach_replica | server, membership learning against request routing (TSan) | FIXED | no | [K160](k/K160.md) |
 | K161 | A create returns ENOENT right after a successful mkdir of its parent, under load | client or metadata, namespace / read-your-writes after mkdir | VERIFY | yes | [K161](k/K161.md) |
 | K162 | An unlock while the same descriptor's lock request waits later releases the granted lock | client, flock / mutual exclusion across descriptors | FIXED | no | [K162](k/K162.md) |
-| K163 | A session fence right after a member is killed can end incomplete with NOT_PRIMARY | operations, mgmt / session fence with one member down (K54 gate) | OPEN | yes | [K163](k/K163.md) |
+| K163 | A session fence right after a member is killed can end incomplete with NOT_PRIMARY | operations, mgmt / session fence with one member down (K54 gate) | VERIFY | yes | [K163](k/K163.md) |
 | K164 | A create during rmdir's emptiness check can outlive the directory | namespace, create against the rmdir handler's emptiness check (reproduced Nov 23) | VERIFY | yes | [K164](k/K164.md) |
 | K165 | Rename over a file truncated in a loop is retried about six times | metadata, rename against concurrent writes to the replaced file (cost, not correctness) | OPEN | no | [K165](k/K165.md) |
 | K166 | A rename into a hashed directory can slip past its rmdir's guard | namespace, rename into a HASHED directory against its rmdir (reproduced Nov 23) | VERIFY | yes | [K166](k/K166.md) |
 | K167 | A write to a file that another client renames over can return EIO | client or metadata, write against a rename over the same name on another mount | OPEN | no | [K167](k/K167.md) |
 | K168 | A NOT_PRIMARY hint can name a member that is down | server, leader hints with one member down | OPEN | no | [K168](k/K168.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 50 VERIFY / 4 CLOSED / 6 DECIDED / 8 OPEN (168 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 51 VERIFY / 4 CLOSED / 6 DECIDED / 7 OPEN (168 rows).
 <!-- K-REGISTER:END -->
 
 
