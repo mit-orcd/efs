@@ -2350,6 +2350,15 @@ static void test_k165_ino_fold_exact(void)
                 n = sizeof(rows[mode]);
                 CHECK(efs_kv_get(kv, key, klen, rows[mode], &n) == EFS_OK && n == EFS_META_INO_BYTES, "k165 read");
                 CHECK(efs_txn_ver_get(kv, key, klen, &vers[mode]) == EFS_OK, "k165 ver");
+                {
+                    /* absolute: both sides share efs_txn_ino_fold, so a mutated fold would still agree with itself */
+                    struct efs_meta_row got;
+                    uint64_t want_ctime = delta.max_ctime > row.base_ctime ? delta.max_ctime : row.base_ctime;
+
+                    CHECK(efs_meta_unpack_inode(rows[mode], EFS_META_INO_BYTES, &got) == EFS_OK, "k165 unpack");
+                    CHECK(got.nlink == (row.nlink ? row.nlink - 1u : 0u), "K165 the fold takes nlink down by one and stops at 0");
+                    CHECK(got.base_ctime == want_ctime, "K165 the fold raises ctime to the delta's and never lowers it");
+                }
                 efs_kv_mem_free(kv);
             }
             CHECK(!memcmp(rows[0], rows[1], EFS_META_INO_BYTES),

@@ -889,6 +889,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k165_rename_stale_pause.py
 	python3 tests/test_k165_pin_source.py
 	python3 tests/test_k165_drop_faults.py
+	python3 tests/test_k165_report_wait.py
 	python3 tests/test_host_batch_handoff.py
 	python3 tests/test_receive_persist.py
 	python3 tests/test_raft_sync_rotation.py

@@ -16,19 +16,22 @@ def check(s):
     r = r[:r.index('\n}\n')]
     for t in ('INODE_CREATE', 'INODE_UNLINK', 'INODE_LINK', 'INODE_RENAME_AT'):
         assert 'EFS_MSG_' + t in r, t
-    branches = re.findall(r'if \(r->status == EFS_INODE_RPC_STALE && stale_retryable\(type\)([^)]*\)?)\) \{', s)
+    branches = re.findall(r'if \(r->status == EFS_INODE_RPC_STALE && stale_retryable\(type\) && (.*)\) \{', s)
     assert len(branches) == 2, branches
     for b in branches:
-        assert b.strip() == '&& !stale_to_caller(type)', b
+        # N4: a STALE that names a participant leader keeps the redirect (primary_id), so only a plain one goes back
+        assert b == '!(stale_to_caller(type) && !r->primary_id)', b
 
 
 check(SRC)
-mut = SRC.replace(' && !stale_to_caller(type)) {', ') {')
-assert mut != SRC
-try:
-    check(mut)
-except AssertionError:
-    pass
-else:
-    sys.exit('mutant survived: the pause put back is not refused')
-print('k165 rename STALE: no RPC-layer pause for INODE_RENAME_AT, other types keep their retry; mutant killed PASS')
+for old, new, what in ((' && !(stale_to_caller(type) && !r->primary_id)) {', ') {', 'the pause put back'),
+                       (' && !r->primary_id)) {', ')) {', 'the participant-leader redirect dropped')):
+    mut = SRC.replace(old, new)
+    assert mut != SRC
+    try:
+        check(mut)
+    except AssertionError:
+        pass
+    else:
+        sys.exit('mutant survived: %s is not refused' % what)
+print('k165 rename STALE: no RPC-layer pause for INODE_RENAME_AT, other types keep their retry; two mutants killed PASS')
