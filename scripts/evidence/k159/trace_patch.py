@@ -16,8 +16,8 @@ def sub(path, a, b):
 L = root + '/src/client/efs_fuse/lookup.c'
 sub(L, '    pid_t pid = fuse_req_ctx(req)->pid;\n    struct k159_gone g[K159_PINS + K159_PINS]; unsigned n = 0;',
     '    pid_t pid = fuse_req_ctx(req)->pid;\n    fprintf(stderr, "K159P open_done pid=%d rc=%d\\n", (int)pid, rc);\n    struct k159_gone g[K159_PINS + K159_PINS]; unsigned n = 0;')
-sub(L, '    uint64_t now = fuse_now_us();\n    pthread_mutex_lock(&k159_mu);\n    n = k159_expire_locked(now, g);\n    unsigned i = 0, oldest = 0, mine = K159_PINS;',
-    '    uint64_t now = fuse_now_us();\n    fprintf(stderr, "K159P pin_put pid=%d ino=%llu\\n", (int)pid, (unsigned long long)ino);\n    pthread_mutex_lock(&k159_mu);\n    n = k159_expire_locked(now, g);\n    unsigned i = 0, oldest = 0, mine = K159_PINS;')
+sub(L, '    uint64_t now = fuse_now_us();\n    pthread_mutex_lock(&k159_mu);\n    unsigned i = 0, oldest = 0, mine = K159_PINS;',
+    '    uint64_t now = fuse_now_us();\n    fprintf(stderr, "K159P pin_put pid=%d ino=%llu\\n", (int)pid, (unsigned long long)ino);\n    pthread_mutex_lock(&k159_mu);\n    unsigned i = 0, oldest = 0, mine = K159_PINS;')
 sub(L, '            int orc = efs_fuse_open_ino((fuse_ino_t)row.ino, &pfi);\n',
     '            int orc = efs_fuse_open_ino((fuse_ino_t)row.ino, &pfi);\n            fprintf(stderr, "K159P armed-lookup pid=%d name=%s ino=%llu try=%d open=%d\\n", (int)pid, name, (unsigned long long)row.ino, t, orc);\n')
 sub(L, '    for (unsigned i = 0; i < n; i++) (void)efs_fuse_release_ino(g[i].ino, &g[i].fi);',
