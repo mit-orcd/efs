@@ -73,7 +73,7 @@ static uint32_t excl(uint8_t *cmd,const struct efs_txid *t,const struct efs_txn_
 }
 static uint32_t guard(uint8_t *cmd,const struct efs_txid *t,const struct efs_txn_parts *p,const uint8_t *key,uint32_t kl,const uint8_t row[EFS_SESS_LOCAL_VAL]){
     uint8_t wire[4+EFS_SESS_LOCAL_VAL]={0,0,0,EFS_SESS_LOCAL_VAL};memcpy(wire+4,row,EFS_SESS_LOCAL_VAL);
-    return pack_prep_raw(cmd,EFS_TXN_GUARD_VALUE,t,p,key,kl,wire,12);
+    return pack_prep_raw(cmd,EFS_TXN_GUARD_VALUE,t,p,key,kl,wire,sizeof(wire));
 }
 struct world {struct efs_kv *kv;struct efs_raft_host h;uint8_t ua[16],ub[16],ka[EFS_KV_KEY_MAX],kb[EFS_KV_KEY_MAX],ra[EFS_SESS_LOCAL_VAL],rb[EFS_SESS_LOCAL_VAL];uint32_t kal,kbl;};
 static void fresh(struct world *w){
