@@ -173,6 +173,14 @@ the member already knows: the heartbeat down mark (3 missed heartbeats of 2 s, c
 cooldown after a failed dial (10 s). Every hint site uses it; `host_rpc_submit` and `host_remote_cmd_impl` set hint -1 on a failed forward.
 A member that died a moment ago is still named until the heartbeat marks it (about 6 s); this is a view, not a ban.
 
+Review round 1 (B1, N1 to N8): the expiry path (RENEW, EXPIRY_ENABLE, POLICY_SET) hints through `host_hint_peer` without `h->mu`; the two
+retired-group hints use `host_hint_leader`, which forgets a remembered forward leader that is believed down. Every remaining `host_pick_peer`
+is a forward or routing choice, not a hint: the forward loops (`host_remote_cmd_impl`, the submit/txn/read forwards at the group-forward
+sites), the expiry peer (`:11774`), the query target (`:13597`), the retained-create and dir-migrate forwards, the REPORT/close-append
+forwards (`host_close_append_step` keeps `host_pick_peer` for its own forward). A hint that is Raft's own `view.leader` is not liveness-checked
+(N2): the dead leader is named until the election ends. The invariant is therefore: a hint names a member the answering member believes
+is up, except Raft's own view of its leader.
+
 Test `tests/test_k168_hint_down.py` (live, four members, 26 s on node9900, `test-long`, budget 40 s): fails on the base tree
 ("a hint still names the member that is down"); passes on the head. Hints moved off the killed member in 5 s, named it again 1 s after
 restart, and left a SIGSTOPped member after 12 s.

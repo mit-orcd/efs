@@ -16,7 +16,7 @@ def fn(sig):
     a = s.index(sig)
     return s[a:s.index('\n}', a) + 2]
 parts = ''.join(fn(x) for x in ('static int host_rpc_submit(', 'static int host_remote_cmd_impl(',
-                                'static int host_peer_believed_down(', 'static int host_hint_peer('))
+                                'static int host_peer_believed_down(', 'static int host_hint_peer(', 'static int host_hint_leader('))
 code = r'''
 #include "efs/common.h"
 #include "efs/protocol.h"
@@ -33,6 +33,8 @@ code = r'''
 #define HOST_CMD_MAX 512
 #define HOST_TICK_US 5000
 #define HOST_READ_TRIES 80
+#define HOST_NGROUPS 2
+static int g_fwd_leader[HOST_NGROUPS] = {-1, -1};
 struct efs_server { pthread_mutex_t lock; uint32_t node_count; struct efs_node nodes[4]; };
 struct efs_raft_host { int raft_id; int n; struct efs_server *s; };
 static int addr_fail, conn_null, send_fail, recv_fail, pool_down_port, fwd_leader = -1;
@@ -61,14 +63,14 @@ static int host_local_leader(struct efs_raft_host *h, uint8_t g) { (void)h; (voi
 static int host_local_view(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 0; }
 static int host_pick_peer(struct efs_raft_host *h, const uint8_t *g, int ng, int skip) { (void)h; (void)g; (void)ng; (void)skip; return 2; }
 static void host_fwd_leader_note(uint8_t g, int rid) { (void)g; (void)rid; }
-static int host_fwd_leader_pick(struct efs_raft_host *h, uint8_t g, int skip) { (void)h; (void)g; (void)skip; return fwd_leader; }
+static int host_fwd_leader_pick(struct efs_raft_host *h, uint8_t g, int skip) { (void)h; (void)skip; return fwd_leader >= 0 ? fwd_leader : g_fwd_leader[g >> 1]; }
 static int host_peer_hosts(struct efs_raft_host *h, int rid, const uint8_t *g, int ng) { (void)h; (void)rid; (void)g; (void)ng; return 1; }
 ''' + fn('static int host_rpc_submit(') + r'''
 #define host_rpc_submit host_rpc_submit_remote
 static int host_rpc_submit_remote(struct efs_raft_host *h, int rid, uint8_t group, const uint8_t *cmd, uint32_t clen,
                                   struct efs_msg_raft_mkfs_reply *rep, int io_ms)
 { (void)h; (void)rid; (void)group; (void)cmd; (void)clen; (void)rep; (void)io_ms; return EFS_ERR_IO; }
-''' + fn('static int host_remote_cmd_impl(') + fn('static int host_peer_believed_down(') + fn('static int host_hint_peer(') + r'''
+''' + fn('static int host_remote_cmd_impl(') + fn('static int host_peer_believed_down(') + fn('static int host_hint_peer(') + fn('static int host_hint_leader(') + r'''
 #undef host_rpc_submit
 static void garbage(struct efs_msg_raft_mkfs_reply *r) { memset(r, 0xAB, sizeof(*r)); r->leader_hint = 7; }
 static struct efs_server srv; static struct efs_raft_host H = { .raft_id = 0, .n = 4, .s = &srv };
@@ -106,6 +108,13 @@ int main(void)
     fwd_leader = 1; pool_down_port = 7001; srv.nodes[3].down_until_ms = 0; srv.nodes[2].down_until_ms = 0;
     assert(host_hint_peer(&H, g, 1) == 2);                                           /* remembered leader down: next member */
     pool_down_port = 0; assert(host_hint_peer(&H, g, 1) == 1);                       /* remembered leader up: it */
+    /* the remembered forward leader is a hint only while it is believed up; a dead one is forgotten */
+    fwd_leader = -1; g_fwd_leader[1] = 2; pool_down_port = 0;
+    assert(host_hint_leader(&H, 2) == 2 && g_fwd_leader[1] == 2);
+    srv.nodes[2].down_until_ms = 1;
+    assert(host_hint_leader(&H, 2) == -1 && g_fwd_leader[1] == -1);
+    srv.nodes[2].down_until_ms = 0; pool_down_port = 7002; g_fwd_leader[0] = 2;
+    assert(host_hint_leader(&H, 0) == -1 && g_fwd_leader[0] == -1);
     puts("K168 unit: failed forwards carry hint -1; heartbeat mark and pool cooldown each hide a member from a hint PASS");
     return 0;
 }

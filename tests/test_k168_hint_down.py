@@ -84,6 +84,8 @@ def source_rules():
     for site in ('host_hint_peer(h, need, 2)', 'host_hint_peer(h,groups,2)', 'host_hint_peer(h, groups, ng)',
                  'host_hint_peer(h,&group,1)'):
         assert site in s, ('a hint site names a member through host_hint_peer', site)
+    assert 'leader_hint = host_fwd_leader_pick' not in s and 'leader_hint=host_pick_peer' not in s and 'peer=host_pick_peer(h,both,2,-1);pthread' not in s, 'a hint site still names an unchecked member'
+    assert s.count('host_hint_leader(h, group)') >= 2, 'the retired-group hints forget a dead remembered leader'
 
 
 def main():
@@ -91,9 +93,13 @@ def main():
         cluster = ticket_put.Cluster(root, Path(d), members=4, extra=['--quota', '1G'], env=os.environ)
         try:
             cluster.form()
-            time.sleep(3)
-            h = hints(cluster, range(4))
-            names = named(h)
+            t0 = time.time()
+            while True:  # the members must have a view of the group hosting before one can name another
+                h = hints(cluster, range(4))
+                names = named(h)
+                if names or time.time() - t0 > 30:
+                    break
+                time.sleep(0.5)
             print('K168 all up: hints', h, flush=True)
             assert names, ('some member is not a dual host and names one', h)
             victim = min(names)
@@ -114,7 +120,7 @@ def main():
                 # rule 2: no hint is the zeroed one: a hint of 0 names member 1, and is only valid
                 # when member 1 is up and hosts both groups
                 if v[0] == NOT_PRIMARY and v[1] == 0:
-                    assert 1 in alive and hints(cluster, [0])[1][0] != NOT_PRIMARY, ('a zeroed hint names member 1', h)
+                    assert 0 in alive and hints(cluster, [0])[1][0] != NOT_PRIMARY, ('a zeroed hint names member 1', h)
             cluster.start(victim - 1)
             t0 = time.time()
             while time.time() - t0 < 25 and victim not in named(hints(cluster, sorted(cluster.procs))):

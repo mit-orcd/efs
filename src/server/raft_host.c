@@ -5037,6 +5037,9 @@ static int host_pick_peer(struct efs_raft_host *h, const uint8_t *groups, int ng
  * heartbeats on every member, cleared by the next one that is answered) and the peer
  * pool's connect cooldown (a failed dial). It does not know a member that died a moment
  * ago; a hint can still name it, and the caller's next ask is answered again. */
+/* Two inputs, each alone enough: the heartbeat down mark (3 missed beats, about 6 s) and the peer pool
+ * cooldown (a dial of this member failed in the last 10 s, earlier than the mark; a SIGSTOPped member
+ * accepts dials, so only the mark sees it). A live test cannot time the cooldown; test_k168_hint_unit.py feeds each alone. */
 static int host_peer_believed_down(struct efs_raft_host *h, int rid)
 {
     char host[64];
@@ -5080,6 +5083,21 @@ static int host_hint_peer(struct efs_raft_host *h, const uint8_t *groups, int ng
         return rid;
     }
     return -1;
+}
+
+/* K168: the remembered forward leader of a group as a hint. g_fwd_leader is set on a
+ * successful forward and never cleared, so after a kill it can name the dead member:
+ * drop it then (compare-and-clear, a newer note stays) and name no one. */
+static int host_hint_leader(struct efs_raft_host *h, uint8_t group)
+{
+    int rid = host_fwd_leader_pick(h, group, -1);
+
+    if (rid >= 0 && host_peer_believed_down(h, rid)) {
+        if ((group >> 1) < HOST_NGROUPS)
+            __atomic_compare_exchange_n(&g_fwd_leader[group >> 1], &rid, -1, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+        return -1;
+    }
+    return rid;
 }
 
 /* Routing view of a group's committed voters, without h->mu: the published
@@ -5561,7 +5579,7 @@ static int host_wait_applied_mode(struct efs_raft_host *h, uint8_t group,
         /* A local proposal racing retirement has no local verdict proof.
          * It must retry at a live voter, never wait on the frozen cursor. */
         if (host_group_retired(h, group)) {
-            if (leader_hint) *leader_hint = host_fwd_leader_pick(h, group, -1);
+            if (leader_hint) *leader_hint = host_hint_leader(h, group);
             return EFS_ERR_NOT_PRIMARY;
         }
         if (!v.has) {
@@ -15952,7 +15970,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
     if(efs_md_cmd_retired(cmd,clen)) {out->rc=EFS_ERR_UNSUPPORTED;return;}
     if (host_serving_forward && host_group_retired(h, group)) {
         out->rc = EFS_ERR_NOT_PRIMARY;
-        out->leader_hint = host_fwd_leader_pick(h, group, -1);
+        out->leader_hint = host_hint_leader(h, group);
         return;
     }
     /* Never propose reserved commands/requests. Any other tag this build
@@ -16104,8 +16122,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
            cmd[0]==EFS_MD_REQ_EXPIRY_POLICY_SET) {
             uint8_t both[2];host_need_both(both);
             if(!host_hosts_all(h,both,2)) {
-                pthread_mutex_lock(&h->mu);int peer=host_pick_peer(h,both,2,-1);pthread_mutex_unlock(&h->mu);
-                out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=peer;return;
+                out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=host_hint_peer(h,both,2);return; /* K168: no h->mu, so no s->lock under it */
             }
             rc=cmd[0]==EFS_MD_REQ_EXPIRY_ENABLE?host_expiry_enable_txn(h,cmd,&hint):
                cmd[0]==EFS_MD_REQ_EXPIRY_POLICY_SET?host_expiry_policy_txn(h,cmd,&hint):
@@ -21016,7 +21033,7 @@ static int host_close_append_step(struct efs_raft_host *h,efs_ino_t ino,
     int hint=-1,rc;
     uint8_t groups[2];host_need_both(groups);
     if(!host_hosts(h,groups[0]) || !host_hosts(h,groups[1])) {
-        hint=host_hint_peer(h,groups,2);
+        hint=host_pick_peer(h,groups,2,-1); /* the forward's target, not a hint to a client */
         if(hint<0)return EFS_ERR_NOT_PRIMARY;
         uint8_t cmd[45]={EFS_MD_REQ_CLOSE_APPEND_NEXT};struct efs_msg_raft_mkfs_reply reply;
         wr64be(cmd+1,ino);memcpy(cmd+9,identity,EFS_CLOSE_STEP_VALUE);

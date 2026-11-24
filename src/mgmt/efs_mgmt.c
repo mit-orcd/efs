@@ -1582,8 +1582,9 @@ static int sess_leader_address(const char *host, uint16_t port, int hint,
 }
 /* K163: the member with the next advertised id after `after` (wrapping), not in the
  * `skip` set of ids (bit per id; ids are below EFS_MAX_NODES, 16, so all fit in 32 bits) and not the seed, for a hint that named a member that is down.
- * A non-hosting member's hint is the lowest member that hosts both groups, up or
- * not, so the seed alone repeats the same dead hint. Chosen by id, not by the
+ * A non-hosting member's hint is the lowest member that hosts both groups and that it
+ * does not believe down (K168); a member that died a moment ago can still be named, and a
+ * server without that view repeats the same dead hint from the seed. Chosen by id, not by the
  * order of the list (the server does not promise one). Errors keep their rc;
  * NOT_PRIMARY means no member is left. */
 static int sess_next_member(const char *host, uint16_t port, uint32_t after, uint32_t skip,

@@ -16,6 +16,9 @@ MUTANTS = {
     'hint ignores the peer pool cooldown': ('return found && (down || server_peer_is_down(host, port));', 'return found && down;'),
     'hint sites name the lowest hosting member again': ('static int host_hint_peer(struct efs_raft_host *h, const uint8_t *groups, int ng)\n{\n    int rid;\n',
                                                          'static int host_hint_peer(struct efs_raft_host *h, const uint8_t *groups, int ng)\n{\n    return host_pick_peer(h, groups, ng, -1);\n    int rid;\n'),
+    'expiry path hints host_pick_peer again (B1)': ('out->leader_hint=host_hint_peer(h,both,2);return; /* K168: no h->mu, so no s->lock under it */',
+                                                    'pthread_mutex_lock(&h->mu);int peer=host_pick_peer(h,both,2,-1);pthread_mutex_unlock(&h->mu);out->leader_hint=peer;return;'),
+    'retired-group hint keeps a dead remembered leader (N1)': ('        out->leader_hint = host_hint_leader(h, group);\n        return;', '        out->leader_hint = host_fwd_leader_pick(h, group, -1);\n        return;'),
     'a failed forward leaves hint 0 (submit)': ('    rep->leader_hint = -1; /* K168: no hint, not node 1 (a zeroed hint names member 0) */\n', ''),
     'a failed forward leaves hint 0 (remote cmd)': ('    rep->leader_hint = -1; /* K168: a failed forward carries no hint, never member 0 */\n', ''),
 }
