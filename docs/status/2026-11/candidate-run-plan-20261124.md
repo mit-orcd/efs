@@ -2,7 +2,7 @@
 
 **Verdict: NOTRUN for the plan itself (no candidate is frozen; no run owed here ran). The mechanical checks that need no long run PASS: every named script exists, every gate cited is one of the 25 in the matrix, and every cited test is in the `make test` or `make test-long` recipe except the ones listed under "Gaps".** Planning page: no K row, checklist mark or ledger row changes because of it. It replaces the row-to-run mapping of the [Nov 21 plan](candidate-run-plan-20261121.md), which stays as history.
 
-**Result:** the **132 rows** that are VERIFY (53) or FIXED (79) at devel `f6704c81d` are covered by **18 run entries** (table below; Q is six cells, OT, OR, SC and SI two each). By tier: **55 rows have a row-specific live command** (a qualify gate, an own-run line, an evidence script or a live test), **66 have a named test in the recipe only** (they ride on `make test-all`), and **11 have no row-specific command** (listed under "Gaps"). So **121 of 132 rows are covered by a command (55 with a live one, 66 with a named test) and 11 are not**. The tier counts were checked against the `make -n test-all` recipe tokens (a Python test by its path, a C test by its `./tests/<binary>`). The rows are also listed by run, in "Runs by row group" below.
+**Result:** the **132 rows** that are VERIFY (53) or FIXED (79) at devel `f6704c81d` are covered by **18 run entries** (table below; Q is six cells, OT, OR, SC and SI two each). By tier: **56 rows have a row-specific live command** (a qualify gate, an own-run line, an evidence script or a live test), **75 have a named test in the recipe only** (they ride on `make test-all`), and **1 has no command that asserts its fix** (K092, listed under "Gaps"). So **131 of 132 rows are covered by a command (56 with a live one, 75 with a named test) and 1 is not**. The tier counts were checked against the `make -n test-all` recipe tokens (a Python test by its path, a C test by its `./tests/<binary>`). The rows are also listed by run, in "Runs by row group" below.
 
 - **Purpose and gate:** the Stage 1 acceptance runs (every VERIFY and FIXED row owes a run on the frozen candidate) and the Stage 2 matrix share one candidate, so the plan says which few runs cover the rows. Linked: [Stage 2 run map](stage2-run-map-20261122.md) (38 items, 11 h on two hosts), [checklist](../alpha-1.0-2plus1-checklist.md), the K rows under `docs/status/k/`, [documents page](stage2-documents-20261124.md).
 - **Tested source:** devel `f6704c81d` (branch `claude/s5-stage2-docs-5c7848`, no product change). The Mac checks ran in this worktree; node9900 received one gzipped `git archive` of this commit under `/tmp/efs-s5-a` for the host-side checks of the [documents page](stage2-documents-20261124.md).
@@ -89,9 +89,9 @@ Tier a = a row-specific live command; b = the row's own named test is in the rec
 | [K020](../k/K020.md) | VERIFY | a | Q | Capacity reporting wrong on any node count; silent protection debt (W4: b-checks at 3, 6, 9; per-disk free space of separate disks is not proven on one filesystem |
 | [K021](../k/K021.md) | VERIFY | a | Hc | Concurrent RDMA failures and blocked clean stop (W119, W65): seven_clients.py; flock tests failed in 6 of 11 dry runs (K146 follow-up) |
 | [K022](../k/K022.md) | VERIFY | a | SI | Raft follower memory and lag are not bounded (W23): snapshot import at production caps, TCP and RDMA, up to 8 h each |
-| [K028](../k/K028.md) | FIXED | c | - | W151 the code caps a cluster at four nodes (`EFS_MAX_NODES`, `EFS_MD_R: no test or script named by the row or by file name |
+| [K028](../k/K028.md) | FIXED | b | G | W151 the code caps a cluster at four nodes (`EFS_MAX_NODES`, `EFS_MD_R: `tests/test_member_limit.py` (F14): 16 members form and work, a 17th joiner is refused, all 16 report 16 members; `./tests/test_placement` (the 16-node ring, placement tests added by `a2942cb0f`); the 6 and 9 member cells exercise more than four nodes live |
 | [K029](../k/K029.md) | VERIFY | a | OT OR SK | Append path stalls near zero for minutes without a leader change: append gates; 4 h endurance soak: no stall near zero |
-| [K031](../k/K031.md) | FIXED | c | - | Devel RDMA clients lose larger replies: no test or script named by the row or by file name |
+| [K031](../k/K031.md) | FIXED | b | G OR | Devel RDMA clients lose larger replies: `tests/test_rdma_fork_poller.py` asserts the source order (session start after fork and setsid, before `fuse_session_new`; a foreign process is refused, fail closed); `./tests/test_rdma_message` the framing. Source checks only: the larger-reply behavior is covered live by the RDMA own-run batch OR and the RDMA cells, not by a row-specific test |
 | [K033](../k/K033.md) | VERIFY | a | Q Hd | Simple startup and safe online node addition incomplete (W157): a13-node-addition; addition under load; cross-subnet cannot run on one host: decision |
 | [K034](../k/K034.md) | VERIFY | a | Q OT OR | Acknowledged files unreadable (EIO) while one member stops in order: b6-member-down cascade; test_k33_payload x20 and the loaded clean-stop loop |
 | [K035](../k/K035.md) | VERIFY | a | OT OR | fsync returns EIO while any storage member is down (F22): test_k35_fsync_degraded; a silent host stays unproven (SIGSTOP is the closest form) |
@@ -111,11 +111,11 @@ Tier a = a row-specific live command; b = the row's own named test is in the rec
 | [K049](../k/K049.md) | VERIFY | a | SAN | RDMA request dispatch uses misaligned casts and UBSan stops the daemon: asan then tsan on an RDMA host, `EFS_RDMA_DEV` set; RDMA entries in the log |
 | [K050](../k/K050.md) | VERIFY | a | OT OR | RMDIR returns EBUSY after a fixed sixteen-attempt admission BUSY cap: rdma-dirops.cmds and the dir-ops lines of tcp-h08 |
 | [K054](../k/K054.md) | FIXED | b | G | Member-down clean unmount: named: test_k37_segment_rebuild, test_k54_member2_unmount, test_k54_member_down_fence |
-| [K055](../k/K055.md) | FIXED | c | - | Task AI real-RDMA full gate on fcstor015: no test or script named by the row or by file name |
+| [K055](../k/K055.md) | FIXED | b | G | Task AI real-RDMA full gate on fcstor015: `EFS_B6_MODES=slow python3 tests/test_b6_unavailable.py` (in the recipe): the slow member answers its COMMIT past the 60 s deadline and the write must end with a durable degraded mark or EIO is the failure; real-RDMA case rides on QR |
 | [K061](../k/K061.md) | FIXED | b | G | Task BA audit: named: test_ba_upload_retire |
-| [K062](../k/K062.md) | FIXED | c | - | Task BB: no test or script named by the row or by file name |
-| [K063](../k/K063.md) | FIXED | c | - | Task BB: no test or script named by the row or by file name |
-| [K064](../k/K064.md) | FIXED | c | - | Task BB: no test or script named by the row or by file name |
+| [K062](../k/K062.md) | FIXED | b | G | Task BB: `tests/test_client_metadata_authority.py` (line 91: a newer peer size is adopted once no local data owns EOF, `out.size==0`); the mounted matrix `tests/live/bb_overlay_authority.py` is in no recipe |
+| [K063](../k/K063.md) | FIXED | b | G | Task BB: `tests/test_client_metadata_authority.py` (line 82: a chmod to the cached value still reaches the owner, `mutations==1`; unlink and truncate use the same harness); the mounted same-value controls are in `tests/live/bb_overlay_authority.py`, in no recipe |
+| [K064](../k/K064.md) | FIXED | b | G | Task BB: `tests/test_readdir_permission_authority.py` (line 60: `efs_fuse_access_ino(99,W_OK)==-EACCES` with one fresh call and no local call; line 61: an authority error is returned as `-EBUSY`) |
 | [K066](../k/K066.md) | FIXED | b | G | Task EIO: named: test_append_reservation_reply |
 | [K069](../k/K069.md) | FIXED | b | G | Task EIO: named: test_attribute_authority_errno |
 | [K070](../k/K070.md) | FIXED | b | G | Task EIO: named: test_create_credentials |
@@ -127,7 +127,7 @@ Tier a = a row-specific live command; b = the row's own named test is in the rec
 | [K081](../k/K081.md) | FIXED | b | G | Task BL: named: test_pump_logging |
 | [K082](../k/K082.md) | FIXED | b | G | Task BR (batch F rehearsal, TSan lane): named: test_k36_recovery |
 | [K083](../k/K083.md) | FIXED | b | G | Task BR: named: test_d4_progress |
-| [K084](../k/K084.md) | FIXED | c | - | Task BR: no test or script named by the row or by file name |
+| [K084](../k/K084.md) | FIXED | a | SAN | Task BR: `make asan-check` and `make tsan-check` (`tests/sanitizer_check.sh`): lanes `kv_lsm`, `pack_ledger_recovery`, `k36_recovery` and `d4_progress` must report no UBSan finding; NOTRUN without the sanitizer runtime. Not in `make test-all` |
 | [K085](../k/K085.md) | FIXED | b | G | Task BM: named: test_k37_segment_rebuild |
 | [K086](../k/K086.md) | FIXED | b | G | Task CE: named: test_bench_published |
 | [K087](../k/K087.md) | FIXED | b | G | Task CI: named: test_store_durability |
@@ -135,7 +135,7 @@ Tier a = a row-specific live command; b = the row's own named test is in the rec
 | [K089](../k/K089.md) | FIXED | b | G | Task DA: named: test_raft, test_stop_progress |
 | [K090](../k/K090.md) | FIXED | b | G | Task DA: named: test_b6_unavailable, test_k22_snapshot_import, test_k90_unmount_enospc |
 | [K091](../k/K091.md) | FIXED | b | G | Task DH: named: test_member_limit |
-| [K092](../k/K092.md) | FIXED | c | - | Task DH: no test or script named by the row or by file name |
+| [K092](../k/K092.md) | FIXED | c | - | Task DH: No test asserts that an all-NOT_FOUND read returns without the 100 ms sleep. Only a measurement: `tests/test_k38_shared_chunk_pressure.py` first read 0.56 to 1.01 s (evidence page); a command would be a new unit test, which is product test code |
 | [K093](../k/K093.md) | FIXED | b | G | Task DH, TSan on `tests/test_member_limit.py` (node9900, base `104eb5e: named: test_member_limit |
 | [K094](../k/K094.md) | FIXED | b | G | Task DH: named: test_host_read_deadline, test_k38_shared_chunk_pressure, test_peer_pool_deadline |
 | [K095](../k/K095.md) | FIXED | b | G | Task DJ: named: test_k38_protection_now, test_put_quota_reclaim |
@@ -158,7 +158,7 @@ Tier a = a row-specific live command; b = the row's own named test is in the rec
 | [K112](../k/K112.md) | VERIFY | a | OR OT | One of three RDMA stop loops refused 20 of 20 clean stops (20 s budget: e2 stop loop 3 x 20 RDMA, 20 TCP |
 | [K113](../k/K113.md) | VERIFY | a | SI | Snapshot rejoin never completes under sustained load (import restarts): rejoin under sustained load at the 512 MiB window |
 | [K114](../k/K114.md) | FIXED | b | G | Reply waits outside the K106 (a) cut still last the 30 s timeout: named: test_k114_false_cut, test_k114_read_sites, test_k114_read_sites_live |
-| [K115](../k/K115.md) | FIXED | c | - | TCP receive ignores its receive timeout under an RPC deadline: no test or script named by the row or by file name; live-cluster effect not run; no test named |
+| [K115](../k/K115.md) | FIXED | b | G | TCP receive ignores its receive timeout under an RPC deadline: `./tests/test_tcp_recv_timeout` (real `efs_recv_all` over a socketpair: `ETIMEDOUT` within 250 to 1500 ms for a 300 ms receive bound under a 3 s deadline and for a 300 ms deadline under a 30 s bound) and `tests/test_net_receive_deadline.py`; the live COMMIT-silence effect has no run |
 | [K116](../k/K116.md) | FIXED | b | G | After a restart older folded L0 values win over a newer flush: named: test_kv_fold_reopen, test_kv_manifest_order |
 | [K117](../k/K117.md) | FIXED | b | G | Recovery ledger sweep removed the temp file of a seal in progress: named: test_recovery_seal_race |
 | [K118](../k/K118.md) | VERIFY | a | He | Local fragment rebuild skipped the degraded-mark check and retire mark: local_rebuild.py: node 3 leads both groups |
@@ -180,10 +180,10 @@ Tier a = a row-specific live command; b = the row's own named test is in the rec
 | [K136](../k/K136.md) | FIXED | b | G | An apply reads the other Raft group: members diverge at one index: named: test_k136_create_capture, test_k136_create_stamp, test_k136_digest_kinds |
 | [K137](../k/K137.md) | FIXED | b | G | Two mounts appending to shared files stall and fail with EIO: named: test_k137_foreign_hold, test_k137_shared_append, test_k137_status_map |
 | [K138](../k/K138.md) | FIXED | b | G | Unlink or rmdir racing the start of a directory split returns EIO once: named: test_k138_replay, test_k138_split_admission, test_namespace_session |
-| [K139](../k/K139.md) | FIXED | c | - | A member deletes a fragment for any well-formed ticket from any peer: no test or script named by the row or by file name |
+| [K139](../k/K139.md) | FIXED | b | G | A member deletes a fragment for any well-formed ticket from any peer: `tests/test_put_orphan_proof.py` (mask 0x2a only for the bytes the orphan record holds, one ReadIndex, a read error or a non-leader refuses and deletes nothing) and `./tests/test_put_orphan_server` |
 | [K140](../k/K140.md) | FIXED | b | G | K133 stream certificate files are never removed: named: test_put_stream_sweep, test_recovery_stream_sweep |
 | [K142](../k/K142.md) | FIXED | b | G | Appenders waiting on a shared file are served in no order: named: test_append_queue, test_k142_ordered_wait; order across nodes with different leaders; more than 16 mounts |
-| [K143](../k/K143.md) | FIXED | c | - | Ordered appends hand a shared file over after one or two records: no test or script named by the row or by file name; more than 16 mounts on one file; slow-REPORT fault for the bound |
+| [K143](../k/K143.md) | FIXED | b | G | Ordered appends hand a shared file over after one or two records: `tests/test_append_burst_clock.py` (a write queued 5 s for the file does not use its second; pre-K143 clock mutant fails) and `tests/test_k137_shared_append.py` (3 mounts, every record once); the owed more than 16 mounts and slow-REPORT fault have no script |
 | [K144](../k/K144.md) | VERIFY | a | E3 Q3T | A returning member served wrong bytes for an acknowledged file shortly: test_e3_catchup.py 3 and 5: 0 mismatches; e3-turnover |
 | [K145](../k/K145.md) | FIXED | b | G | qualify.py loopback stop gates refuse the stop when the caller's TMPDI: tests/test_qualify_driver.py (Linux; the K145 case at line 728) |
 | [K146](../k/K146.md) | VERIFY | a | OT OR G | The K5 fence gate's POSIX step fails flock_unlock_on_close with EAGAIN: k05 fence gate on a fresh tree (tcp-h14b, rdma-h14); test_k21_flock_admission |
@@ -209,9 +209,9 @@ Tier a = a row-specific live command; b = the row's own named test is in the rec
 
 | Run | Rows it covers | Count |
 | --- | --- | ---: |
-| G | K045, K046, K047, K054, K061, K066, K069, K070, K072, K074, K075, K079, K080, K081, K082, K083, K085, K086, K087, K088, K089, K090, K091, K093, K094, K095, K096, K097, K098, K099, K100, K101, K103, K104, K107, K114, K116, K117, K119, K120, K121, K122, K123, K124, K126, K127, K128, K130, K131, K132, K133, K135, K136, K137, K138, K140, K142, K145, K146, K149, K152, K153, K154, K155, K156, K157, K159, K160, K161, K162, K163, K164, K166, K168 | 74 |
+| G | K028, K031, K045, K046, K047, K054, K055, K061, K062, K063, K064, K066, K069, K070, K072, K074, K075, K079, K080, K081, K082, K083, K085, K086, K087, K088, K089, K090, K091, K093, K094, K095, K096, K097, K098, K099, K100, K101, K103, K104, K107, K114, K115, K116, K117, K119, K120, K121, K122, K123, K124, K126, K127, K128, K130, K131, K132, K133, K135, K136, K137, K138, K139, K140, K142, K143, K145, K146, K149, K152, K153, K154, K155, K156, K157, K159, K160, K161, K162, K163, K164, K166, K168 | 83 |
 | OT | K001, K005, K006, K013, K014, K015, K016, K019, K029, K034, K035, K036, K037, K039, K041, K043, K048, K050, K102, K110, K112, K146, K148 | 23 |
-| OR | K005, K006, K014, K015, K029, K034, K035, K036, K037, K039, K041, K042, K043, K048, K050, K112, K146 | 17 |
+| OR | K005, K006, K014, K015, K029, K031, K034, K035, K036, K037, K039, K041, K042, K043, K048, K050, K112, K146 | 18 |
 | Q | K002, K004, K011, K020, K033, K034, K042, K044, K147 | 9 |
 | Q3T | K013, K014, K016, K019, K144, K156 | 6 |
 | SI | K022, K108, K109, K113 | 4 |
@@ -219,6 +219,7 @@ Tier a = a row-specific live command; b = the row's own named test is in the rec
 | SC | K038, K040, K153 | 3 |
 | Hh | K018, K038 | 2 |
 | Hd | K033, K044 | 2 |
+| SAN | K049, K084 | 2 |
 | RH | K164, K166 | 2 |
 | DC | K002 | 1 |
 | Hb | K005 | 1 |
@@ -226,7 +227,6 @@ Tier a = a row-specific live command; b = the row's own named test is in the rec
 | QR | K016 | 1 |
 | Hg | K017 | 1 |
 | Hc | K021 | 1 |
-| SAN | K049 | 1 |
 | LOG | K105 | 1 |
 | K106 | K106 | 1 |
 | K111 | K111 | 1 |
@@ -238,17 +238,35 @@ Tier a = a row-specific live command; b = the row's own named test is in the rec
 | ML | K161 | 1 |
 | LF | K163 | 1 |
 
-Rows per run (a row with several runs counts in each): G 74, OT 23, OR 17, Q 9, Q3T 6, SI 4, SK 3, SC 3, Hh 2, Hd 2, RH 2, DC 1, Hb 1, Ha 1, QR 1, Hg 1, Hc 1, SAN 1, LOG 1, K106 1, K111 1, He 1, K125 1, E3 1, Q6T 1, PN 1, ML 1, LF 1.
+Rows per run (a row with several runs counts in each): G 83, OT 23, OR 18, Q 9, Q3T 6, SI 4, SK 3, SC 3, Hh 2, Hd 2, SAN 2, RH 2, DC 1, Hb 1, Ha 1, QR 1, Hg 1, Hc 1, LOG 1, K106 1, K111 1, He 1, K125 1, E3 1, Q6T 1, PN 1, ML 1, LF 1.
 
 ## Gaps: rows no existing command covers
 
-11 rows have no row-specific test or script that the row file, or a `test_kNNN*` file name, points to: K028, K031, K055, K062, K063, K064, K084, K092, K115, K139, K143. K028 (the cluster size cap) is exercised by the 3, 6 and 9 member cells and `a13-node-addition`; K031 and K055 (RDMA) by the RDMA cells; K062, K063, K064, K084 and K092 name no test (the rows say "Task BB", "BR" and "DH"; I did not search git history for the tests that came with them); K115 and K139 name no run, and K143's owed run has no script.
+1 row has no command that asserts its fix: K092. Eleven rows were first listed here because neither the row nor a `test_kNNN*` file name points to a test; a second pass (the tests' assertions, the recipe, `git log -S` on the row's identifiers and the commit that fixed it) placed ten of them, as below. K028, K031, K055, K062, K063, K064, K115, K139 and K143 are covered by a named recipe test (tier b); K084 is covered by the sanitizer gates (tier a, run `SAN`, not in `make test-all`); K092 stays uncovered.
+
+| Row | Covered by | Assertion or gap | What it needs |
+| --- | --- | --- | --- |
+| K028 | `tests/test_member_limit.py`, `./tests/test_placement` | 16 members form and work, a 17th joiner is refused; the 16-node placement ring | `make test-all` |
+| K031 | `tests/test_rdma_fork_poller.py` (source order), `./tests/test_rdma_message`; live: OR and the RDMA cells | session start after fork and `setsid()`, a foreign process refused; no row-specific live run for the 453-byte reply | `make test-all`; OR on fstor007 |
+| K055 | `EFS_B6_MODES=slow python3 tests/test_b6_unavailable.py` | slow COMMIT past 60 s ends in a durable degraded mark, not EIO | `make test-all`; real RDMA: QR on fstor007 |
+| K062 | `tests/test_client_metadata_authority.py` | a newer peer size is adopted once no local data owns EOF; the mounted discarded-byte matrix is not in the recipe | `make test-all`; the mounted matrix: `EFS_TRANSPORT=tcp python3 tests/live/bb_overlay_authority.py --source SRC --output DIR` (`--source` is a tree built with `make -j8 all tests/faults/efsd`; three members, two FUSE clients; no line in a `.cmds` file yet) |
+| K063 | `tests/test_client_metadata_authority.py` | a chmod to the cached value reaches the owner (`mutations==1`) | `make test-all`; mounted controls as K062 |
+| K064 | `tests/test_readdir_permission_authority.py` | `efs_fuse_access_ino(99,W_OK)==-EACCES` from fresh metadata, authority errors returned | `make test-all` |
+| K084 | `tests/sanitizer_check.sh` (`make asan-check`, `make tsan-check`), run SAN | lanes `kv_lsm`, `pack_ledger_recovery`, `k36_recovery`, `d4_progress` report no UBSan finding | a host with the sanitizer runtime (NOTRUN without) |
+| K092 | none | no test asserts the read returns without the 100 ms sleep; only the measured first read 0.56 to 1.01 s on the evidence page | a new unit test (product test code); or close on the evidence page, the row blocks no alpha |
+| K115 | `./tests/test_tcp_recv_timeout`, `tests/test_net_receive_deadline.py` | `efs_recv_all` ends with `ETIMEDOUT` between 250 and 1500 ms at a 300 ms receive bound, under a 3 s deadline and under a 300 ms deadline with a 30 s bound; the live COMMIT-silence run is "not run" | `make test-all` |
+| K139 | `tests/test_put_orphan_proof.py`, `./tests/test_put_orphan_server` | the proof mask is set only for bytes the record holds, one ReadIndex, a read error or a non-leader refuses and deletes nothing | `make test-all` |
+| K143 | `tests/test_append_burst_clock.py`, `tests/test_k137_shared_append.py` | a write queued 5 s does not use its second (the pre-fix clock mutant fails); 3 mounts append every record once | `make test-all`; more than 16 mounts and a slow-REPORT fault: no script |
+
+By-hand rows: K106 has `K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py commit` in the recipe, but its halt-fsync gate `tests/test_k106_halt_fsync_live.py` is by hand (in `NOT_WIRED`) and still fails 4 of 30, so it needs a decision whether those failures block. K111 (`scripts/evidence/k111/second_kill.py`) and K125 (the unsettled kill line of the `tcp-h01.cmds` file under `scripts/evidence/task-ey/`) each need one line in `scripts/evidence/x6/own_runs.sh` (tcp), as for K110. None of the three closes on a document: each has a command that would cover it.
+
+No row closes on a document alone, except that K092 could, if the user accepts the measurement.
+
 
 Live runs that a row owes and **no script or fixture covers**:
 
 | Row | Missing | What would close it |
 | --- | --- | --- |
-| K115 | No test; the live effect of the receive cut "not run" | A test that sets a receive bound on a TCP connection and checks the cut; a live COMMIT-silence run |
 | K119, K127 | A live failed-import run and a SIGKILL mid-import; a live run with a real K119 mark | A script (the SI fixture imports snapshots but never fails one) |
 | K135 | A live reproduction on devel (seen once, on the w123 branch) | A script; the existing driver read exact data in all three modes |
 | K142, K143 | More than 16 mounts on one file; order across nodes when the two groups have different leaders | A fixture with more than 16 mounts |
@@ -286,5 +304,4 @@ The run map's 11 h counts only the Stage 2 gates (Q cells, E4 at defaults, the s
 
 ## Limitations and remaining gates
 
-Nothing here ran on a frozen candidate. No test or script in the table was executed by this task; the tier counts come from reading row files, file names, the `make -n` recipes and the `.cmds` files. A row's file may name a test I did not match by name, so the c-tier is a lower bound on coverage. The ten user questions of the run map still wait; the runs depend on four of them: 1 (the `topology` verdict), 2 (more member counts for the live harnesses), 3 (RDMA for `k13-tickets`, `fragment-integrity`, `d5-expiry`) and 4 (the E4 fixture and the soak length).
-
+Nothing here ran on a frozen candidate. No test or script in the table was executed by this task; the tier counts come from reading row files, file names, the `make -n` recipes and the `.cmds` files. A row's file may name a test I did not match by name, so the c-tier is a lower bound on coverage. The ten user questions of the run map still wait; the runs depend on four of them: 1 (the `topology` verdict), 2 (more member counts for the live harnesses), 3 (RDMA for `k13-tickets`, `fragment-integrity`, `d5-expiry`) and 4 (the E4 fixture and the soak length). The second pass on the 14 rows read the assertions and `git log -S` hits but did not run them; the tier-b placement of K028, K031, K055, K062, K063, K064, K115, K139 and K143 rests on that reading.
