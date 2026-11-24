@@ -147,6 +147,8 @@ void efs_pending_create_queue(struct efs_pending_create *entry);
 int efs_open_retry_pass(uint64_t deadline);
 void efs_open_retry_start(void);
 void efs_open_retry_stop(void);
+/* 1 while the retry worker runs. K159 arms no pid without it: the pins' only expiry is its pass. */
+int efs_open_retry_running(void);
 void fuse_fi_direct_io(struct fuse_file_info *fi);
 int fuse_odirect_unaligned(const struct fuse_file_info *fi,
                                   off_t offset, size_t size);

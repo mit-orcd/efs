@@ -5,7 +5,7 @@
 
 /* lookup.c: LOOKUP, SETATTR and deep-callback sampling.
  *
- * Owns no state beyond the sampler. fill_entry* render a fuse_entry_param
+ * Owns the sampler and the K159 pin tables (see the block comment in lookup.c). fill_entry* render a fuse_entry_param
  * with attr_timeout 0 (the kernel revalidates every attribute); lookup_fill
  * memoizes the row the current GETATTR fetched (getattr.h thread-locals).
  * struct deep_callback_sample brackets one handler
@@ -34,6 +34,12 @@ int lookup_fill_committed(fuse_ino_t ino, struct fuse_entry_param *e,
                                  const char *name);
 int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
                               struct fuse_entry_param *e);
+/* K159 (see lookup.c): the pid's OPEN answered rc: ESTALE arms its re-walk, a granted or refused OPEN (or ESTALE
+ * after a pin was taken) ends the arming and drops the pid's reference; the mount's end drops them all. */
+void lookup_pin_open_done(fuse_req_t req, int rc);
+/* The open retry worker's pass: arming and reference older than the age limit are released (no other caller). */
+void lookup_pin_expire(void);
+void lookup_pin_drop_all(void);
 int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
                                 struct fuse_file_info *fi);
 int dirbuf_add(fuse_req_t req, char *buf, size_t bufsize, size_t *used,
