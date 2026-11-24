@@ -64,6 +64,10 @@ REFRESH_MS = os.environ.get('EFS_D4_REFRESH_MS', '2000')
 env.update(EFS_FAULT_PACK_MIN_AGE_MS='1000', EFS_FAULT_PACK_INTERVAL_MS='200', EFS_QUERY_REFRESH_MS=REFRESH_MS,
            EFS_FAULT_MEMTABLE_BYTES=str(256 * 1024))
 env.pop('EFS_GC_DISABLE', None)
+# The packer compacts on every pass inside its daily 2 h window (UTC), which makes the run ~2x slower: pin the window
+# 12 h away so the time does not depend on the hour. EFS_D4_WINDOW=in starts it now, to time the window case.
+_m = time.gmtime().tm_hour * 60 + time.gmtime().tm_min
+env['EFS_FAULT_PACK_COMPACT_DAILY_START_MIN'] = str(_m if os.environ.get('EFS_D4_WINDOW') == 'in' else (_m + 720) % 1440)
 t0 = time.time()
 
 

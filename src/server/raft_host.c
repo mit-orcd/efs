@@ -4926,10 +4926,19 @@ static void host_publish_hosted_and_wake(struct efs_raft_host *h)
     host_waiters_wake(&h->gv);
 }
 
+static int host_group_retired(struct efs_raft_host *h, uint8_t group)
+{
+    struct host_group *s = group_slot(h, group);
+    return s && __atomic_load_n(&s->retired, __ATOMIC_ACQUIRE);
+}
+
 /* No self hint while the pump is still stepping down the poisoned leader. */
 static int host_halted_hint(struct efs_raft_host *h, uint8_t group)
 {
     struct host_view v;
+    /* K168: a retired replica never hears of an election again (it does not campaign), so its view's leader is frozen. */
+    if (host_group_retired(h, group))
+        return -1;
     host_view_get(&h->gv, group, &v);
     return v.leader >= 0 && v.leader != h->raft_id ? v.leader : -1;
 }
@@ -4951,12 +4960,6 @@ static int host_hosts(struct efs_raft_host *h, uint8_t group)
 
 /* K33 (M6): this node's replica of the group is retired (removed from its
  * configuration by the committed membership; it may never apply again). */
-static int host_group_retired(struct efs_raft_host *h, uint8_t group)
-{
-    struct host_group *s = group_slot(h, group);
-    return s && __atomic_load_n(&s->retired, __ATOMIC_ACQUIRE);
-}
-
 static int host_hosts_all(struct efs_raft_host *h, const uint8_t *g, int n)
 {
     int i;
@@ -5149,7 +5152,7 @@ static int host_leader_cover_pick(struct efs_raft_host *h,uint8_t group,
     uint64_t wp0=write_prof_on()?wprof_now():0;
     struct host_view v;
     host_view_get(&h->gv,group,&v);
-    int leader=v.has?v.leader:-1;
+    int leader=v.has && !host_group_retired(h,group)?v.leader:-1; /* K168: a retired replica's leader is frozen */
     if(leader>=0 && leader<__atomic_load_n(&h->n,__ATOMIC_ACQUIRE) && leader!=h->raft_id) {
         peer=leader;
         for(int i=0;i<count;i++) {
@@ -6069,7 +6072,7 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
         (void)efs_raft_disk_sync_release(h->disk);
     if (local_only) return EFS_ERR_NOT_PRIMARY;
     /* Already one hop from the caller: answer, never forward again. The
-     * forwarder's host_remote_cmd retries the hinted leader (lid, -1 while
+     * forwarder's host_remote_cmd retries the hinted leader (the group's leader this member believes up, -1 while
      * the group elects) within its own budget. */
     if (host_forward_refused(h, group, leader_hint))
         return EFS_ERR_NOT_PRIMARY;
@@ -17975,7 +17978,7 @@ static int host_leader_hint(struct efs_raft_host *h, uint8_t group)
     int lid = -1;
 
     pthread_mutex_lock(&h->mu);
-    r = group_raft(h, group);
+    r = host_group_retired(h, group) ? NULL : group_raft(h, group); /* K168: a retired replica's leader is frozen */
     if (r)
         lid = efs_raft_leader(r);
     pthread_mutex_unlock(&h->mu);
