@@ -12,6 +12,8 @@ NOT_PRIMARY and names one. devel names the lowest such member, up or down.
   3. the member restarts and answers heartbeats again: it is named again, so the hint is a view,
      not a ban (the lowest hosting member, as before).
 
+  4. a member that is SIGSTOPped (its port still accepts, no dial fails) stops being named once the heartbeat marks it.
+
 Usage: test_k168_hint_down.py [TREE]   (needs a built efsd and libefs.a; a scratch host test)
 """
 import os, signal, socket, struct, sys, tempfile, time
@@ -120,6 +122,22 @@ def main():
             h = hints(cluster, sorted(cluster.procs))
             print(f'K168 member {victim} back: hints after {time.time() - t0:.0f} s', h, flush=True)
             assert victim in named(h), ('the member is named again once it answers heartbeats', h)
+            # 4. a member that is stopped, not killed: its port still accepts (the kernel backlog), so only the
+            # heartbeat can mark it down; no dial fails
+            stopped = cluster.procs[victim - 1]
+            stopped.send_signal(signal.SIGSTOP)
+            try:
+                t0, h = time.time(), {}
+                alive = sorted(set(cluster.procs) - {victim - 1})
+                while time.time() - t0 < 40:
+                    h = hints(cluster, alive)
+                    if victim not in named(h):
+                        break
+                    time.sleep(1)
+                print(f'K168 member {victim} stopped: hints after {time.time() - t0:.0f} s', h, flush=True)
+                assert victim not in named(h), ('a hint names a member that is stopped', victim, h)
+            finally:
+                stopped.send_signal(signal.SIGCONT)
         finally:
             cluster.close()
     source_rules()

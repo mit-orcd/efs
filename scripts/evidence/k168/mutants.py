@@ -12,6 +12,7 @@ orig = f.read_text()
 MUTANTS = {
     'hint ignores every liveness signal': ('return found && (down || server_peer_is_down(host, port));', 'return 0;'),
     'hint ignores the heartbeat mark': ('down = h->s->nodes[i].down_until_ms != 0;', 'down = 0;'),
+    # the pool cooldown and the heartbeat mark each suffice after a SIGKILL; the stop test (SIGSTOP: dials succeed) needs the heartbeat
     'hint ignores the peer pool cooldown': ('return found && (down || server_peer_is_down(host, port));', 'return found && down;'),
     'hint sites name the lowest hosting member again': ('static int host_hint_peer(struct efs_raft_host *h, const uint8_t *groups, int ng)\n{\n    int rid;\n',
                                                          'static int host_hint_peer(struct efs_raft_host *h, const uint8_t *groups, int ng)\n{\n    return host_pick_peer(h, groups, ng, -1);\n    int rid;\n'),
