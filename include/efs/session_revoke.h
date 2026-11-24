@@ -31,7 +31,8 @@ struct efs_session_rpc {
 };
 /* Fresh session reads, exact-floor fences and epoch-bound ACKs can be BUSY while a cold
  * participant catches up; these requests are idempotent with unchanged
- * bytes. BEGIN and cleanup selection keep their one definite result. */
+ * bytes. BEGIN and cleanup selection keep their one definite result at this layer;
+ * the coordinator's loop retries BUSY of BEGIN (sess_rpc_begin), a repeat being safe. */
 static inline int efs_session_busy_retry_ok(const uint8_t *payload, uint32_t plen)
 {
     return plen >= 3 && payload[1] == EFS_MD_CMD_SESSION &&

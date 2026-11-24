@@ -58,7 +58,7 @@ static int host_remote_cmd(struct efs_raft_host*h,uint8_t g,const uint8_t*c,uint
  if(remote_progress){if(h->disk->depth)return EFS_ERR_BUSY;r->index=29;return EFS_OK;}
  return EFS_ERR_NOT_PRIMARY;}
 ''' + 'static int host_group_incompatible(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return 0;}\n' \
-  + '/* Routing is exercised by readindex_result and W165; this fixture isolates hold ownership. */\nstatic int host_halted_hint(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return -1;}\n' \
+  + '/* Routing is exercised by readindex_result and W165; this fixture isolates hold ownership. */\nstatic int host_halted_hint(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return -1;}\nstatic int host_hint_leader(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return -1;}\n' \
   + '/* W140 tag gate: tested in test_submit_unknown_tag.py. */\n' \
   + 'static int host_tag_refused(uint8_t g,const uint8_t *c,uint32_t n){(void)g;(void)c;(void)n;return 0;}\n' \
   + 'static int host_admit(struct efs_raft_host *h,struct efs_raft *r,const uint8_t *c,uint32_t n){(void)h;(void)r;(void)c;(void)n;return 0;}\n' + s[fa:fb] + '\n' + s[a:b] + r'''

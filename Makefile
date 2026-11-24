@@ -744,6 +744,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_mgmt_expiry_lookup.py
 	python3 tests/test_expiry_cli.py ./efs-mgmt
 	python3 tests/test_k163_stale_hint.py
+	python3 tests/test_k168_hint_unit.py
+	python3 tests/test_k168_hint_writers.py
 	./tests/test_expiry
 	python3 tests/test_session_admission.py
 	python3 tests/test_close_effects.py
@@ -1572,6 +1574,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k42_reap_owed.py
 	python3 tests/test_k54_member_down_fence.py
 	python3 tests/test_k54_member2_unmount.py
+	python3 tests/test_k168_hint_down.py
 	python3 tests/test_k109_stalled_member_unmount.py
 	python3 tests/test_k38_shared_chunk_pressure.py
 	python3 tests/test_stop_progress.py
