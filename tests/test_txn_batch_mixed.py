@@ -121,7 +121,7 @@ int main(void){
     CHECK(efs_session_fence_local(w.kv,SH,w.ua,2)==EFS_ERR_BUSY,"fence of the session: BUSY while the batch's guard stands");
     CHECK(finish(&w,&t1,EFS_TXN_COMMIT)==EFS_OK,"DECIDE COMMIT + RESOLVE (batched)");
     n=8;CHECK(value(&w,0)==11&&value(&w,1)==12&&value(&w,2)==13&&value(&w,3)==14,"all 4 rows hold the new values");
-    CHECK(!efs_kv_get(w.kv,w.ka,w.kal,now,&n)&&n==EFS_SESS_LOCAL_VAL&&!memcmp(now,w.ra,EFS_SESS_LOCAL_VAL)&&efs_txn_key_guarded(w.kv,w.ka,w.kal)==EFS_OK,"session row bytes unchanged, guard record gone");
+    n=EFS_SESS_LOCAL_VAL;CHECK(!efs_kv_get(w.kv,w.ka,w.kal,now,&n)&&n==EFS_SESS_LOCAL_VAL&&!memcmp(now,w.ra,EFS_SESS_LOCAL_VAL)&&efs_txn_key_guarded(w.kv,w.ka,w.kal)==EFS_OK,"session row bytes unchanged, guard record gone");
     CHECK(!intent(&w,0)&&!intent(&w,1)&&!intent(&w,2)&&!intent(&w,3),"no intent left");
     efs_kv_mem_free(w.kv);
 
