@@ -18,6 +18,8 @@ living documents stay here, including the dated
 
 ## Current
 
+[Ready diagnostic integration](../../results/soak/ready-integration-20261124.md): EBUSY, unlock, coverage, and bounded ENOMEM capture controls selected; no natural cause or product fix claimed. ENOMEM launcher remains OPEN. Soak stays stopped, interrupted before 24h with failures.
+
 [Unlock selective diagnostics](../../results/soak/unlock-selective-integration-20261123.md): local controls PASS, natural cause OPEN, no product fix; stopped soak remains INTERRUPTED_BY_USER_BEFORE_24H_WITH_FAILURES. Standalone [classifier and workload](../../scripts/evidence/unlock-refusal/diagnostic.py), [classifier regression](../../scripts/evidence/unlock-refusal/test_classification.py), and [refusal controls](../../scripts/evidence/unlock-refusal/check.py) exclude the unqualified launcher. Producer completion timestamps and full-client capture/lifecycle qualification remain NOTRUN.
 [Coverage selective integration](../../results/soak/coverage-phase-readiness-20261123.md):
 bounded roundtrip instrumentation and 38 local marker/collector tests PASS;
@@ -161,3 +163,5 @@ Write-pressure contention candidate4f7bef20e reviewed and integrated as289e247c6
 Combined integration full-gate controller: `scripts/evidence/cgroup-budget/combined-full.py`.
 
 Private mount-inspection/live control: `scripts/evidence/cgroup-budget/mountguard-live.py`; original-source initial-fsync reproduction: `scripts/evidence/cgroup-budget/initial-fsync.py`.
+
+ENOMEM diagnostic-only tools: [enomem-admission/capture.h](../../scripts/evidence/enomem-admission/capture.h) [enomem-admission/discriminator.py](../../scripts/evidence/enomem-admission/discriminator.py) [enomem-admission/terminal.h](../../scripts/evidence/enomem-admission/terminal.h) [enomem-admission/test_capture.py](../../scripts/evidence/enomem-admission/test_capture.py) [enomem-admission/test_discriminator.py](../../scripts/evidence/enomem-admission/test_discriminator.py) [enomem-branches/run.py](../../scripts/evidence/enomem-branches/run.py) remain local controls; launcher and mounted qualification OPEN.
