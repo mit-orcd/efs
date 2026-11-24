@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `9ebb2090f489e932986fee28aa1899172d8efde0`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 23,465 nodes, 97,174 directed typed edges, 805 communities.
+Source base: `373c9961608057bd3a074c32f7f75e77ee519143`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 23,467 nodes, 97,180 directed typed edges, 793 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -22,19 +22,19 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 - `answered_by`: 24
 - `calls`: 32253
 - `case_of`: 124
-- `contains`: 33233
+- `contains`: 33235
 - `contract`: 49
 - `defines`: 2192
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 188
 - `implemented_by`: 145
-- `imports`: 11217
+- `imports`: 11218
 - `imports_from`: 1543
 - `indirect_call`: 1027
 - `inherits`: 26
 - `invokes`: 1
-- `mentions_symbol`: 6287
+- `mentions_symbol`: 6290
 - `method`: 1070
 - `rationale_for`: 1957
 - `references`: 2413
@@ -51,7 +51,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Limits
 
 Health warning: 0 self-call edges retained. These can be recursion or ambiguous callback resolution; inspect source before interpreting them.
-Unresolved edges omitted: {'calls': 3015}. These are extraction gaps, not absent dependencies.
+Unresolved edges omitted: {'calls': 3016}. These are extraction gaps, not absent dependencies.
 Literal mentions and reviewed exercises links are not calls or runtime coverage. AST edges retain their confidence labels.
 Component nodes come from the source layout and scripts/tests_for.py's answer over the test catalogue (tests/budgets.tsv): tested_by is a catalogue route, not measured coverage; a route inherited from the parent tag is INFERRED with evidence_method inherited:<parent>.
 No automatic lock ownership, shared-state access, persistence-order, happens-before, or exhaustive build-variant analysis.
