@@ -1,6 +1,7 @@
 /* efs-fuse: open references, lease acquire and retry, open and read. */
 #include "fuse_internal.h"
 #include "open.h"
+#include "lookup.h"
 #include "support.h"
 #include "find_res.h"
 #include "writeback.h"
@@ -1017,6 +1018,9 @@ static void *efs_open_retry_worker(void *unused)
     (void)unused;
     while (__atomic_load_n(&g_open_retry_running,__ATOMIC_ACQUIRE)) {
         (void)efs_open_retry_pass(stats_now_ms()+1000);
+        /* releases up to K159_PINS pins (each may spin CLOSE_ADMIT_SPINS in release.c): bounded, delays the next
+         * append_publish_idle of this pass only */
+        lookup_pin_expire();
         append_publish_idle();
         usleep(100000);
     }
@@ -1031,6 +1035,10 @@ void efs_open_retry_start(void)
         __atomic_store_n(&g_open_retry_running,0,__ATOMIC_RELEASE);
         fprintf(stderr,"efs-fuse: lease retry worker unavailable; releases require synchronous retry\n");
     }
+}
+int efs_open_retry_running(void)
+{
+    return __atomic_load_n(&g_open_retry_running,__ATOMIC_ACQUIRE);
 }
 void efs_open_retry_stop(void)
 {

@@ -282,7 +282,7 @@ Historical October 22 legend (retained):
 | K156 | A LOOKUP of an existing directory can return EIO with no cause logged | server, metadata / LOOKUP during a directory split under load | VERIFY | yes | [K156](k/K156.md) |
 | K157 | Client stop returns while the old efs-fuse still holds the mount lock | operations, client stop and restart (E2) | VERIFY | yes | [K157](k/K157.md) |
 | K158 | link() of a symlink followed the target, once | client or metadata, POSIX link semantics for symlinks | OPEN | no | [K158](k/K158.md) |
-| K159 | An open that meets a second replacement of the name returns ESTALE | client, namespace / open under repeated rename over the name (residue of K131) | OPEN | no | [K159](k/K159.md) |
+| K159 | An open that meets a second replacement of the name returns ESTALE | client, namespace / open under repeated rename over the name (residue of K131) | VERIFY | no | [K159](k/K159.md) |
 | K160 | TSan data race between host_hosts and attach_replica | server, membership learning against request routing (TSan) | FIXED | no | [K160](k/K160.md) |
 | K161 | A create returns ENOENT right after a successful mkdir of its parent, under load | client or metadata, namespace / read-your-writes after mkdir | VERIFY | yes | [K161](k/K161.md) |
 | K162 | An unlock while the same descriptor's lock request waits later releases the granted lock | client, flock / mutual exclusion across descriptors | FIXED | no | [K162](k/K162.md) |
@@ -293,7 +293,7 @@ Historical October 22 legend (retained):
 | K167 | A write to a file that another client renames over can return EIO | client or metadata, write against a rename over the same name on another mount | OPEN | no | [K167](k/K167.md) |
 | K168 | A NOT_PRIMARY hint can name a member that is down | server, leader hints with one member down | OPEN | no | [K168](k/K168.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 51 VERIFY / 4 CLOSED / 6 DECIDED / 7 OPEN (168 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 52 VERIFY / 4 CLOSED / 6 DECIDED / 6 OPEN (168 rows).
 <!-- K-REGISTER:END -->
 
 

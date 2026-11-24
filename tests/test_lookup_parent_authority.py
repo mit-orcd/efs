@@ -51,6 +51,19 @@ static int __attribute__((unused)) efs_client_rpc_lookup_parent(uint64_t x,efs_i
 static void __attribute__((unused)) efs_client_lookup_note(const struct efs_inode*r){(void)r;assert(authorized);notes++;}
 static void efs_client_adopt_lookup(struct efs_inode*a,struct efs_inode*b){(void)a;(void)b;adopted++;}
 static void fill_entry_row(fuse_ino_t n,struct fuse_entry_param*e,struct efs_inode*r){(void)r;e->ino=n;}
+/* K159: the retry pin is never armed here (no ESTALE'd OPEN), so the lookup never reaches it. */
+#include <fcntl.h>
+#include <sys/types.h>
+struct fuse_file_info{int flags;uint64_t fh;};
+struct fuse_ctx{pid_t pid;};
+static unsigned k159_armed_n;
+#define K159_TRIES 6
+static void*t_req;
+static struct fuse_ctx*fuse_req_ctx(void*r){static struct fuse_ctx c;(void)r;return &c;}
+static int k159_is_armed(pid_t p){(void)p;return 0;}
+static void k159_walked(pid_t p){(void)p;}
+static int efs_fuse_open_ino(fuse_ino_t n,struct fuse_file_info*fi){(void)n;(void)fi;return 0;}
+static void k159_pin_put(fuse_ino_t n,pid_t p,const struct fuse_file_info*fi){(void)n;(void)p;(void)fi;}
 '''+fn('fuse_stat_errno')+fn('fuse_create_eio_note')+fn('fuse_stat_errno_create')+fn('efs_fuse_lookup_at')+r'''
 int main(void){
  struct fuse_entry_param e={0};

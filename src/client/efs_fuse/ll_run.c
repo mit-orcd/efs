@@ -254,6 +254,7 @@ void ll_open_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     rc = efs_fuse_open_ino(ino, fi);
     if (mutating)
         lookup_memo_mutation_end();
+    lookup_pin_open_done(req, rc);
     t_req = NULL;
     if (rc)
         fuse_reply_err(req, -rc);
