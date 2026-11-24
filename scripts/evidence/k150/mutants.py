@@ -35,6 +35,12 @@ M = [
  ('collector sweeps without the quiet window', 'src/client/inode_rpc.c', 'uint64_t ms=COLLECT_QUIET_MS;', 'uint64_t ms=0;', 1, [COLL]),
 ]
 bad = 0
+# Baseline: the unmutated tree must build and pass, or "killed" would only mean "did not build".
+if subprocess.run(['make', '-j16'] + TESTS, cwd=tree, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode or \
+        any(subprocess.run(['./' + t], cwd=tree, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300).returncode for t in TESTS):
+    print('BASELINE FAILS: the unmutated tree does not build or pass')
+    sys.exit(2)
+print('baseline ok')
 # Equivalent, not claimed: lock_complete's own floor branch is unreachable, lock_receipt_probe answers STALE for
 # a covered seq first in the same apply (src/meta/lock.c).
 for name, f, a, b, nth, py in M:
