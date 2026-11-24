@@ -1581,7 +1581,7 @@ static int sess_leader_address(const char *host, uint16_t port, int hint,
     free(payload);return rc;
 }
 /* K163: the member with the next advertised id after `after` (wrapping), not in the
- * `skip` set of ids and not the seed, for a hint that named a member that is down.
+ * `skip` set of ids (bit per id; ids are below EFS_MAX_NODES, 16, so all fit in 32 bits) and not the seed, for a hint that named a member that is down.
  * A non-hosting member's hint is the lowest member that hosts both groups, up or
  * not, so the seed alone repeats the same dead hint. Chosen by id, not by the
  * order of the list (the server does not promise one). Errors keep their rc;
@@ -1653,7 +1653,9 @@ static int sess_rpc(const char *host, uint16_t port, const uint8_t *payload,
         /* Fresh session reads and exact-floor fences can be BUSY while a
          * cold participant catches up. These requests are idempotent with
          * unchanged bytes. BEGIN and cleanup selection retain their one
-         * definite-result requirement, as do all transport failures. */
+         * definite-result requirement here, as do all transport failures; the
+         * coordinator's loop (sess_rpc_begin) retries BUSY of BEGIN, a repeat
+         * being safe in every state. */
         if(out->rc==EFS_ERR_BUSY && efs_session_busy_retry_ok(payload,plen)) {
             usleep(50000);
             continue;
