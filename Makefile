@@ -743,6 +743,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_expiry_cli.py ./efs-mgmt
 	python3 tests/test_k163_stale_hint.py
 	python3 tests/test_k168_hint_unit.py
+	python3 tests/test_k168_hint_writers.py
 	./tests/test_expiry
 	python3 tests/test_session_admission.py
 	python3 tests/test_close_effects.py

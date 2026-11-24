@@ -15,8 +15,6 @@ s = csrc.module('raft_host')
 def fn(sig):
     a = s.index(sig)
     return s[a:s.index('\n}', a) + 2]
-parts = ''.join(fn(x) for x in ('static int host_rpc_submit(', 'static int host_remote_cmd_impl(',
-                                'static int host_peer_believed_down(', 'static int host_hint_peer(', 'static int host_hint_leader('))
 code = r'''
 #include "efs/common.h"
 #include "efs/protocol.h"
@@ -81,7 +79,6 @@ int main(void)
     srv.node_count = 4;
     for (int i = 0; i < 4; i++) { srv.nodes[i].id = (efs_node_id_t)(i + 1); snprintf(srv.nodes[i].addr, sizeof(srv.nodes[i].addr), "h%d", i); srv.nodes[i].port = (uint16_t)(7000 + i); }
     /* 1. every failed forward carries hint -1 */
-    garbage(&rep); assert(host_rpc_submit(&H, 1, 0, cmd, 4, &rep, 0) == EFS_ERR_NOT_PRIMARY || 1);
     int cases[4][4] = { {1,0,0,0}, {0,1,0,0}, {0,0,1,0}, {0,0,0,1} };
     for (int c = 0; c < 4; c++) {
         addr_fail = cases[c][0]; conn_null = cases[c][1]; send_fail = cases[c][2]; recv_fail = cases[c][3];

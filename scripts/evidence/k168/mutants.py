@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """K168 mutants of the hint rules in src/server/raft_host.c. Each must be killed by
-tests/test_k168_hint_unit.py (real functions, stubs) or tests/test_k168_hint_down.py (live, four formed efsd).
+tests/test_k168_hint_unit.py (real functions, stubs), tests/test_k168_hint_writers.py (source rule) or tests/test_k168_hint_down.py (live, four formed efsd).
 Run on a build host in a scratch copy of the tree, never in a checkout you want to keep:
 python3 mutants.py TREE (needs make, EFS_FUSE_PREFIX in the environment). Exit 0 when all are killed."""
 import subprocess, sys
@@ -19,6 +19,7 @@ MUTANTS = {
     'expiry path hints host_pick_peer again (B1)': ('out->leader_hint=host_hint_peer(h,both,2);return; /* K168: no h->mu, so no s->lock under it */',
                                                     'pthread_mutex_lock(&h->mu);int peer=host_pick_peer(h,both,2,-1);pthread_mutex_unlock(&h->mu);out->leader_hint=peer;return;'),
     'retired-group hint keeps a dead remembered leader (N1)': ('        out->leader_hint = host_hint_leader(h, group);\n        return;', '        out->leader_hint = host_fwd_leader_pick(h, group, -1);\n        return;'),
+    'query path names a raw pick as primary_id again (round 2)': ('    int peer=capable ? -1 : host_hint_peer(h,both,2);\n    if (!capable) {', '    int peer=capable ? -1 : host_pick_peer(h,both,2,-1);\n    if (!capable) {'),
     'a failed forward leaves hint 0 (submit)': ('    rep->leader_hint = -1; /* K168: no hint, not node 1 (a zeroed hint names member 0) */\n', ''),
     'a failed forward leaves hint 0 (remote cmd)': ('    rep->leader_hint = -1; /* K168: a failed forward carries no hint, never member 0 */\n', ''),
 }
@@ -30,7 +31,7 @@ def build():
 
 def run_test():
     """'unit' or 'live' when that test fails, else None; the unit test needs no build and goes first."""
-    for name, tail in (('unit', ['tests/test_k168_hint_unit.py']), ('live', ['tests/test_k168_hint_down.py', str(tree)])):
+    for name, tail in (('unit', ['tests/test_k168_hint_unit.py']), ('writers', ['tests/test_k168_hint_writers.py']), ('live', ['tests/test_k168_hint_down.py', str(tree)])):
         if subprocess.run([sys.executable, str(tree / tail[0])] + tail[1:], capture_output=True, text=True).returncode:
             return name
     return None

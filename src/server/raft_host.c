@@ -13612,8 +13612,9 @@ int server_raft_host_query_read(int (*consume)(void *,const struct efs_server_qu
     uint8_t both[2];host_need_both(both);
     pthread_mutex_lock(&h->mu);
     int capable=host_query_capable(h);
-    int peer=capable ? -1 : host_pick_peer(h,both,2,-1);
     pthread_mutex_unlock(&h->mu);
+    /* K168: primary_id reaches the client as a dial target; host_hint_peer takes s->lock, so it runs outside h->mu. */
+    int peer=capable ? -1 : host_hint_peer(h,both,2);
     if (!capable) {
         /* A known leader covering both groups is a better query target than
          * the first dual follower, whose fresh cut can starve under writes.

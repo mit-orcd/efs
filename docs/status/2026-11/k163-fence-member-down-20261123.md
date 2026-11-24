@@ -173,17 +173,35 @@ the member already knows: the heartbeat down mark (3 missed heartbeats of 2 s, c
 cooldown after a failed dial (10 s). Every hint site uses it; `host_rpc_submit` and `host_remote_cmd_impl` set hint -1 on a failed forward.
 A member that died a moment ago is still named until the heartbeat marks it (about 6 s); this is a view, not a ban.
 
-Review round 1 (B1, N1 to N8): the expiry path (RENEW, EXPIRY_ENABLE, POLICY_SET) hints through `host_hint_peer` without `h->mu`; the two
-retired-group hints use `host_hint_leader`, which forgets a remembered forward leader that is believed down. Every remaining `host_pick_peer`
-is a forward or routing choice, not a hint: the forward loops (`host_remote_cmd_impl`, the submit/txn/read forwards at the group-forward
-sites), the expiry peer (`:11774`), the query target (`:13597`), the retained-create and dir-migrate forwards, the REPORT/close-append
-forwards (`host_close_append_step` keeps `host_pick_peer` for its own forward). A hint that is Raft's own `view.leader` is not liveness-checked
-(N2): the dead leader is named until the election ends. The invariant is therefore: a hint names a member the answering member believes
-is up, except Raft's own view of its leader.
+Review rounds 1 and 2 found the sites one by one; the search is now by field. Hints reach a client in `leader_hint` (the raft RPC reply) and
+`primary_id` (inode, query and xattr replies, and `set_inode_rc(..., NOT_PRIMARY, id)`; the local `hint` variables flow into them). The
+value can come from four places: **A** Raft's own view of a leader (`view.leader`, `efs_raft_leader`, `host_halted_hint`, `lag.leader`,
+`host_leader_cover_pick`, `host_report_primary_pick`), which can name a dead leader until its election ends (N2: not liveness-checked,
+on purpose: Raft's view is the authority); **B** `host_hint_peer` / `host_hint_leader`, which skip a member believed down; **C** a hint relayed
+from another member's reply (its origin there is A or B, or -1 after a failed forward); **D** the constant -1. A raw
+`host_pick_peer` or `host_fwd_leader_pick` result is not a hint and must never be stored in either field.
 
-Final run at `6a4c3f902` on node9900 (load 0.4 to 5.7): `make test` rc 0 with no ignored error; TSan 70 run, 0 failed; ASan 84 run, 0 failed;
-K168 unit and live tests, the four slice tests and the K163 stub test PASS; K168 mutants 8 of 8 killed (6 by the unit test, B1 and N1 by the live
-test's source rules). Not rerun at this head: the 36-fence live loops and the K54 ladder (run at `173f6653c`, unchanged since in the paths they use except the expiry and retired-group hints).
+| Writer (function) | Value from | Can name a member believed down |
+|---|---|---|
+| `host_hint_peer`, `host_hint_leader` and their hint sites (APPEND_NEXT, CLEANUP_PROBE, CLOSE_APPEND, expiry RENEW/ENABLE/POLICY_SET, `host_append_authority`, `host_close_append_step` hint, lane bootstrap, retired-group hints) | B | no |
+| `server_raft_host_query_read` `primary_id` (also the query page replies) | B after round 2 (was a raw pick); a covering leader from `host_leader_cover_pick` overrides it | no, except a leader named by Raft's view (A) |
+| `host_read_index`, `host_read_index_pair`, `host_wait_applied*`, `host_append_authority` leader fields (`*leader_hint = lid`, `v.leader`) | A | yes, until the election ends |
+| `host_halted_hint` (incompatible group) | A | yes, as above |
+| `server_raft_host_expire` `primary_id` (`result.primary_id`), lock-wait `w->hint` | C (relayed from the expiry or the wait's leader read: A) | as A |
+| `server_raft_host_append`, `server_raft_host_create_retained` `primary_id = leader + 1` | A (`host_leader_cover_pick`) | as A |
+| `server_raft_host_report` (`host_report_primary_pick`) | A | as A |
+| ticket read-lag reply (`lag.leader`) | A | as A |
+| `host_rpc_submit`, `host_remote_cmd_impl` failed-forward reply | D (-1) | no |
+| relayed `rep.leader_hint` after a forward | C | as its origin |
+| `set_inode_rc(..., NOT_PRIMARY, -1)` (stopping) | D | no |
+| `set_inode_rc(..., NOT_PRIMARY, hint)` callers | C or A through `host_read_index` / `host_wait_applied*` locals | as A |
+| `read_proof.c` `*leader_hint` | A, relayed `rhint` (C), `gate_hint` | as A |
+
+`tests/test_k168_hint_writers.py` makes this a rule: every caller of `host_pick_peer` or `host_fwd_leader_pick` must be in a listed
+forward-choice function, and in those no store to `leader_hint` or `primary_id` may take a variable named `rid` or `peer`. A new caller
+fails until it is classified. The remaining raw picks are therefore forward targets (the forward loops, `host_expiry_delete`, the retained
+create, dir-migrate, report and close-append forwards, the recovery scan and pack-object reads) or `server_raft_host_status`'s display; the
+source-text rules in the live test only guard the single sites of B1 and N1 (those two mutants are killed by source text, not by behaviour).
 
 Test `tests/test_k168_hint_down.py` (live, four members, 26 s on node9900, `test-long`, budget 40 s): fails on the base tree
 ("a hint still names the member that is down"); passes on the head. Hints moved off the killed member in 5 s, named it again 1 s after
