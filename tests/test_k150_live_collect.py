@@ -43,10 +43,10 @@ def say(tag, n):
     print('k150-live: %s %s' % (tag, ' '.join('%s=%d' % (k, n[k]) for k in KINDS)), flush=True)
 
 
-def workload(m):
+def workload(m, tag):
     import fcntl
     for d in range(DIRS):
-        p = m.path / ('d%03d' % d)
+        p = m.path / ('%s%03d' % (tag, d))
         p.mkdir()
         for f in range(FILES):
             fd = os.open(p / ('f%d' % f), os.O_CREAT | os.O_WRONLY, 0o644)
@@ -64,7 +64,7 @@ try:
     c.wait_members([1, 2, 3], 3)
     base = counts(); say('baseline', base)
     live = Mount(c, 1, 'ma')
-    workload(live)
+    workload(live, 'a')
     busy = counts(); say('after-workload', busy)
     t0 = time.time(); idle = busy
     while time.time() - t0 < IDLE_S:
@@ -78,7 +78,7 @@ try:
         print('k150-live: live session %s' % ('PASS: windows collected, local rows kept' if ok else 'FAIL'), flush=True)
         rc |= 0 if ok else 1
         dead = Mount(c, 2, 'mb')
-        workload(dead)
+        workload(dead, 'b')
         before_kill = counts(); say('dead-before-kill', before_kill)
         dead.p.send_signal(signal.SIGKILL)
         dead.p.wait()
