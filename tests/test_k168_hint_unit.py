@@ -59,6 +59,17 @@ static int host_past_deadline(const struct timespec *e)
 static int usleep(unsigned us) { now_us += us; return 0; }
 static int host_local_leader(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return -1; }
 static int host_local_view(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 0; }
+struct efs_raft; static int real_hosted;
+static struct efs_raft *host_slot_raft(void *g) { (void)g; return NULL; }
+static void *group_slot(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return NULL; }
+static int host_group_retired(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 0; }
+static int host_hosts(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return real_hosted; }
+static uint32_t efs_raft_voters(struct efs_raft *r) { (void)r; return 0xF; }
+static uint32_t group_voters(uint8_t g, int n) { (void)g; (void)n; return 0xF; }
+static int hosts_group(int rid, uint32_t voters) { return (int)((voters >> rid) & 1); }
+#define host_fwd_leader_pick real_fwd_leader_pick
+''' + fn('static int host_fwd_leader_pick(') + r'''
+#undef host_fwd_leader_pick
 static int host_pick_peer(struct efs_raft_host *h, const uint8_t *g, int ng, int skip) { (void)h; (void)g; (void)ng; (void)skip; return 2; }
 static void host_fwd_leader_note(uint8_t g, int rid) { (void)g; (void)rid; }
 static int host_fwd_leader_pick(struct efs_raft_host *h, uint8_t g, int skip) { (void)h; (void)skip; return fwd_leader >= 0 ? fwd_leader : g_fwd_leader[g >> 1]; }
@@ -112,6 +123,11 @@ int main(void)
     assert(host_hint_leader(&H, 2) == -1 && g_fwd_leader[1] == -1);
     srv.nodes[2].down_until_ms = 0; pool_down_port = 7002; g_fwd_leader[0] = 2;
     assert(host_hint_leader(&H, 0) == -1 && g_fwd_leader[0] == -1);
+    /* the real pick never names this member: self as the remembered leader is -1, another member is named (K168 round 4) */
+    g_fwd_leader[0] = 0; assert(real_fwd_leader_pick(&H, 0, -1) == -1);               /* self (raft_id 0) */
+    g_fwd_leader[0] = 2; assert(real_fwd_leader_pick(&H, 0, -1) == 2);
+    assert(real_fwd_leader_pick(&H, 0, 2) == -1);                                     /* skip */
+    g_fwd_leader[0] = 9; assert(real_fwd_leader_pick(&H, 0, -1) == -1);               /* beyond the member count */
     puts("K168 unit: failed forwards carry hint -1; heartbeat mark and pool cooldown each hide a member from a hint PASS");
     return 0;
 }
