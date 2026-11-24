@@ -83,7 +83,7 @@ SIGKILL the leader of group 0 or 2, run `raft-session fence` once through a surv
 parallel, six rounds each (36 per tree), node9900, trees from `git archive`, built there. Load average at batch
 start 9.4 (devel) and 9.0 (head), other sessions' work on the host; each batch adds six clusters. Raw logs:
 `~/efs-artifacts/w8-k163-20261123/` (`r5-*.log`, `trace*.log` for the debug build; every file is in the
-`SHA256SUMS` there, which hashes to `4482e75fe91b78e4...`). Earlier batches (36 rounds each, load 0.6: devel
+`SHA256SUMS` there, which hashes to `e74075e5397e03e5...`). Earlier batches (36 rounds each, load 0.6: devel
 `c60946b3f` 3 of 36, first head 23 of 36; first fix version 10 of 24) agree and are superseded.
 
 | Tree | Rounds | fence rc=0 | begin IO (-1) | begin BUSY (-13) | participant-floor IO | cleanup |
@@ -158,10 +158,88 @@ member and, with none left, ends NOT_PRIMARY; the fence prints "members were dow
 
 - The cause of the BEGIN BUSY is the reviewer's reading, not traced; the failure is removed by the retry.
 - A member that refuses the declaration (version) is skipped like a down one; not exercised.
-- The server hint itself (`host_pick_peer` names a down member; a failed forward on a non-hosting member can return a
-  zeroed hint, `raft_host.c:6155-6159`): not changed; a separate row.
+- The server hint is K168 (next section). The zero-hint rule is covered by a unit test of the real reply builders (and a source-text check in the live test).
 - The load 25 or more sighting on fstor007 (not used). A member killed after the request was sent (IO from
   `send_recv`) is unchanged: ambiguous, not resent.
+
+## K168: the server hint
+
+Cause: `host_pick_peer` names the lowest member that hosts both groups without asking whether it is up, so a member that is down is
+named for as long as it is down. A failed forward also left the zeroed reply from `host_rpc_submit` (hint 0), which clients read as node 1.
+
+Fix (`src/server/raft_host.c`, hint functions only; the forward picks still use `host_pick_peer`): `host_hint_peer` names the remembered
+leader (single group) or the lowest hosting member that is not self and not believed down, else -1. `host_peer_believed_down` uses what
+the member already knows: the heartbeat down mark (3 missed heartbeats of 2 s, cleared by the next answered one) and the peer pool
+cooldown after a failed dial (10 s). Every hint site uses it; `host_rpc_submit` and `host_remote_cmd_impl` set hint -1 on a failed forward.
+A member that died a moment ago is still named until the heartbeat marks it (about 6 s); this is a view, not a ban.
+
+Review rounds 1 and 2 found the sites one by one; the search is now by field. Hints reach a client in `leader_hint` (the raft RPC reply) and
+`primary_id` (inode, query and xattr replies, and `set_inode_rc(..., NOT_PRIMARY, id)`; the local `hint` variables flow into them). The
+value can come from four places: **A** Raft's own view of a leader (`view.leader`, `efs_raft_leader`, `host_halted_hint`, `lag.leader`,
+`host_leader_cover_pick`, `host_report_primary_pick`), which can name a dead leader until its election ends (N2: not liveness-checked,
+on purpose: Raft's view is the authority); **B** `host_hint_peer` / `host_hint_leader`, which skip a member believed down; **C** a hint relayed
+from another member's reply (its origin there is A or B, or -1 after a failed forward); **D** the constant -1. A raw
+`host_pick_peer` or `host_fwd_leader_pick` result is not a hint and must never be stored in either field.
+
+| Writer (function) | Value from | Can name a member believed down |
+|---|---|---|
+| `host_forward_refused` (every forwarded-submit refusal: `host_propose_impl`, `host_cfg`, `host_propose_wait_idx_impl`; round 3 added the last) | B: the sink takes the group and calls `host_hint_leader` itself; it takes no id from the caller (before: Raft's `lid`, and for an unhosted group the raw never-cleared `g_fwd_leader`) | no |
+| `host_hint_peer`, `host_hint_leader` and their hint sites (APPEND_NEXT, CLEANUP_PROBE, CLOSE_APPEND, expiry RENEW/ENABLE/POLICY_SET, `host_append_authority`, `host_close_append_step` hint, lane bootstrap, retired-group hints) | B | no |
+| `server_raft_host_query_read` `primary_id` (also the query page replies) | B after round 2 (was a raw pick); a covering leader from `host_leader_cover_pick` overrides it | no, except a leader named by Raft's view (A) |
+| `host_read_index`, `host_read_index_pair`, `host_wait_applied*`, `host_append_authority` leader fields (`*leader_hint = lid`, `v.leader`) | A | yes, until the election ends |
+| `host_halted_hint` (incompatible group) | A | yes, as above |
+| `server_raft_host_submit` PUT_TICKET_STATUS refusal (`hint = authority.leader`) and `authority.leader_hint` from `host_append_authority` (session create/fence/storage-fence) | A (published view; `host_append_authority`'s own hint sites are B) | as A |
+| `host_namespace_leader_hint` (`set_inode_rc(..., NOT_PRIMARY, hint)` in getattr, readlink, lookup, mkdir, rmdir, unlink, link, rename_at, lookup_path: 9 of the 11 callers), `host_leader_hint` (lock wait) | A (`host_local_leader`, the published view; excludes self) | as A |
+| `server_raft_host_expire` `primary_id` (`result.primary_id`), lock-wait `w->hint` | C (relayed from the expiry or the wait's leader read: A) | as A |
+| `server_raft_host_append`, `server_raft_host_create_retained` `primary_id = leader + 1` | A (`host_leader_cover_pick`) | as A |
+| `server_raft_host_report` (`host_report_primary_pick`) | A | as A |
+| ticket read-lag reply (`lag.leader`) | A | as A |
+| `host_rpc_submit`, `host_remote_cmd_impl` failed-forward reply | D (-1) | no |
+| relayed `rep.leader_hint` after a forward | C | as its origin |
+| `set_inode_rc(..., NOT_PRIMARY, -1)` (stopping) | D | no |
+| the other `set_inode_rc(..., NOT_PRIMARY, hint)` callers (read paths) | C or A through `host_read_index` / `host_wait_applied*` locals | as A |
+| `read_proof.c` `*leader_hint` | A, relayed `rhint` (C), `gate_hint` | as A |
+
+Round 3 found one more site by hand (`host_propose_wait_idx_impl` passed `host_fwd_leader_pick` to `host_forward_refused`, which stored it; the
+value of an unhosted group is the raw, never-cleared `g_fwd_leader`), so the shape changed, not only the line. The sink now computes the
+hint: `host_forward_refused(h, group, leader_hint)` calls `host_hint_leader`, and no helper takes a hint id from a caller.
+`tests/test_k168_hint_writers.py` checks sinks, not names: every store to `leader_hint`, `primary_id`, `*hint`, `*leader_hint`, `*primary_id`,
+every assignment to a local `hint`/`lid`/`hh`/`preferred`, and every `set_inode_rc(..., NOT_PRIMARY, x)` third argument (228 sinks) must take its
+value from an allowlisted source (a constant, `host_hint_peer`, `host_hint_leader`, `host_halted_hint`, `host_reply_hint`, `efs_raft_leader`,
+`host_namespace_leader_hint`, `host_leader_hint`, `host_leader_cover_pick`, `host_report_primary_pick`, a published view's `.leader`, a relayed
+reply field); a raw `host_pick_peer` / `host_fwd_leader_pick` may only be the right-hand side of an assignment to `rid`, `peer`, `first`,
+`target` or `gs->leader` (never an argument or a returned value, so it cannot travel through a helper), and in a function where one is
+stored no sink may mention that variable. The expiry POLICY_INFO and ORIGIN replies carry flag bits in `leader_hint` with rc OK; they are
+listed as data. Limit: a raw pick passed as a variable through an argument of an allowlisted source is not tracked past the variable name.
+The remaining raw picks are forward targets or `server_raft_host_status`'s display. Two mutants (the sink storing a raw pick; a raw pick kept
+in a `hint` variable) are killed by this test, as are the B1, N1 and query-path mutants (by source text, not behaviour).
+
+`tests/test_query_target_route.py` stubs `host_hint_peer` with `host_pick_peer`, so liveness on the query path is checked by source text
+(`test_k168_hint_writers.py`) and by the live test's hint sites; that slice test exercises only the route choice, not a down member.
+
+Test `tests/test_k168_hint_down.py` (live, four members, 26 s on node9900, `test-long`, budget 40 s): fails on the base tree
+("a hint still names the member that is down"); passes on the head. Hints moved off the killed member in 5 s, named it again 1 s after
+restart, and left a SIGSTOPped member after 12 s.
+
+Mutants (`scripts/evidence/k168/mutants.py`): killed: every liveness signal ignored; heartbeat mark ignored; lowest hosting member named again;
+hint 0 left after a failed forward (submit, remote cmd). The live test alone let "peer pool cooldown ignored" survive (the heartbeat mark
+suffices after a SIGKILL); `tests/test_k168_hint_unit.py` runs the real `host_rpc_submit`, `host_remote_cmd_impl`, `host_peer_believed_down`
+and `host_hint_peer` with stubs, feeds each liveness input alone and fails every forward path, and kills it and the zero-hint mutants.
+
+Live, final head, six parallel fence loops of six rounds (load 2.4): 36 of 36 fences rc 0; with the client rotation disabled in a scratch
+build (a dead hint ends the call): 36 of 36 rc 0, through the hint alone. K54 FUSE ladder unchanged: `test_k54_member_down_fence` PASS,
+`test_k54_member2_unmount` PASS (needs `make tests/faults/efsd` first). K163 mutants 12 of 12 killed.
+
+Four existing tests slice `raft_host.c` and needed stubs for the new helpers (`test_lookup_read_group`, `test_readindex_operation`,
+`test_readindex_pair`, `test_query_target_route`); the `make -i test` run showed their failures, the ASan run showed `readindex_pair`;
+all four pass on node9900 after the stub change.
+
+Final host run, head `098dd7321` (round 3 on `596b8db43`, devel `e2d0667c2` merged), node9900, load 0.2 to 3, logs `j-*.log`
+(SHA256SUMS hashes to `f3f1443415178c5b...`; the logs of the earlier run on `596b8db43` were overwritten by this one): build rc 0; unit, writers,
+`test_lookup_read_group`, `test_readindex_operation`, `test_readindex_pair`, `test_query_target_route`, `test_k163_stale_hint`,
+`test_k168_hint_down`, `test_forward_once`, `test_propose_hold_ownership` all PASS; K168 mutants 11 of 11 killed (6 by unit, 5 by writers: B1, N1,
+query path, sink raw pick, raw pick in a hint variable), unmutated PASS; `make -j16 test EFS_TEST_JOBS=8` rc 0, no ignored errors; TSan 70 run,
+0 failed; ASan 84 run, 0 failed. Not rerun at this head: the 36-fence loops and the K54 ladder (36 of 36 and PASS at `173f6653c`).
 
 ## Reproduce
 
@@ -171,4 +249,6 @@ make -j16 efsd efs-mgmt EFS_FUSE_PREFIX=<libfuse>
 python3 tests/test_k163_stale_hint.py .          # fails on devel, passes with the fix
 python3 scripts/evidence/k163/live_fence.py . 6  # one copy; run six in parallel for load
 python3 scripts/evidence/k163/mutants.py .       # scratch copy only
+python3 tests/test_k168_hint_down.py .           # live, four members
+python3 scripts/evidence/k168/mutants.py .       # scratch copy only
 ```

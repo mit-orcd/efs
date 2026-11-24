@@ -63,6 +63,7 @@ static int host_read_index_pair(struct efs_raft_host*h,uint8_t a,uint8_t b,int*h
 static void host_need_both(uint8_t groups[2]){groups[0]=0;groups[1]=2;}
 static int host_hosts(struct efs_raft_host*h,uint8_t g){return h->absent!=g+1;}
 static int host_pick_peer(struct efs_raft_host*h,const uint8_t*g,unsigned n,int avoid){(void)h;assert(g[0]==0 && g[1]==2 && n==2 && avoid==-1);return 7;}
+static int host_hint_peer(struct efs_raft_host*h,const uint8_t*g,int n){return host_pick_peer(h,g,(unsigned)n,-1);}
 ''' + hs[hs.index('static int host_append_authority('):hs.index('\n}',hs.index('static int host_append_authority('))+2]+r'''
 static void reset(struct efs_raft_host*h){
  h->absent=0;h->core[0]=(struct efs_raft){.role=2,.round=7,.term=11,.commit=40,.read_index=40};
