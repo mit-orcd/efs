@@ -15,7 +15,7 @@ root = Path(__file__).resolve().parents[1]
 src = (root / 'src/server/raft_host.c').read_text()
 
 def body(text):
-    a = text.index('\nvoid server_raft_host_report(const struct efs_chunk_rec *recs')
+    a = text.index('\nstatic void host_report_once(const struct efs_chunk_rec *recs')
     a = text.index('{', a)
     return text[a:text.index('\n}\n', a)]
 
