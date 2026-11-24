@@ -18265,6 +18265,11 @@ static int host_lock_receipt_proof(struct efs_raft_host *h,efs_ino_t ino,
 {
     uint8_t key[EFS_KV_KEY_MAX],value[EFS_OPID_VAL_MAX];
     uint32_t kn=0,vn=sizeof(value);
+    /* K150: a collected (acknowledged) seq is answered STALE from the floor. */
+    int cov=efs_session_floor_covers(h->kv,efs_kv_inode_shard(ino),q->id.client_uuid,
+        q->id.session_epoch,wait?EFS_FLOOR_WAIT:EFS_FLOOR_OP,q->id.seq);
+    if(cov<0)return cov;
+    if(cov){memset(receipt,0,sizeof(*receipt));receipt->seq=q->id.seq;receipt->rc=EFS_ERR_STALE;return 1;}
     int rc=wait?efs_kv_key_wait_window(efs_kv_inode_shard(ino),q->id.client_uuid,
                                        q->id.session_epoch,key,&kn)
                :efs_kv_key_opid(efs_kv_inode_shard(ino),q->id.client_uuid,
@@ -23924,6 +23929,13 @@ static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
     g = efs_raft_shard_group(efs_kv_inode_shard(ino));
     rc = host_read_index(h, g, &hint);
     if(rc==EFS_OK)rc=host_sess_gate(h,ino,q->id.client_uuid,q->id.session_epoch);
+    if(rc==EFS_OK) {
+        /* K150: a collected (acknowledged) seq answers STALE, never applies. */
+        int cov=efs_session_floor_covers(h->kv,efs_kv_inode_shard(ino),q->id.client_uuid,
+            q->id.session_epoch,EFS_FLOOR_OP,q->id.seq);
+        if(cov<0)rc=cov;
+        else if(cov){set_inode_rc(out,EFS_ERR_STALE,hint);return;}
+    }
     if(rc==EFS_OK) {
         uint8_t key[EFS_KV_KEY_MAX],value[EFS_OPID_VAL_MAX];uint32_t kn=0,vn=sizeof(value);
         struct host_txn_read_context txn={.host=h,.covered=(uint8_t)(1u<<g)};

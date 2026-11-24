@@ -16,7 +16,8 @@
 #define EFS_SESSION_ACTIVE   1
 #define EFS_SESSION_FENCING  2
 #define EFS_SESSION_VAL      1032
-#define EFS_SESS_LOCAL_VAL   8
+/* established(4) reject_below(4) floor_epoch(4) floor_op(8) floor_wait(8); any other length is refused. K150 */
+#define EFS_SESS_LOCAL_VAL   28
 
 /* Staged exact lease/lock cleanup phase. The coordinator must prove completed
  * global revocation before proposing; apply rechecks the durable LOCAL floor.
@@ -47,7 +48,32 @@ struct efs_session_rec {
 struct efs_sess_local {
     uint32_t established;
     uint32_t reject_below; /* reject request epoch < reject_below */
+    /* K150: receipts at or below these seqs are acknowledged and collected;
+     * valid only for requests of epoch floor_epoch. floor_op covers the OPID and
+     * LEASE_EDGE windows, floor_wait the WAIT window. */
+    uint32_t floor_epoch;
+    uint64_t floor_op, floor_wait;
 };
+#define EFS_FLOOR_OP   0
+#define EFS_FLOOR_WAIT 1
+/* The floor of `space` for `epoch` on `shard` (0 when none, no row, or another
+ * epoch). EFS_OK or a KV/format error. */
+int efs_session_floor(struct efs_kv *kv, uint32_t shard,
+                      const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch,
+                      int space, uint64_t *floor);
+/* 1 when `seq` is at or below that floor (already acknowledged), 0 when not,
+ * negative on error. */
+int efs_session_floor_covers(struct efs_kv *kv, uint32_t shard,
+                             const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch,
+                             int space, uint64_t seq);
+/* K150 collect: for `shard`, delete the OPID, LEASE_EDGE (op space) and WAIT
+ * (wait space) windows of `epoch` whose receipts are all at or below the
+ * acknowledgement, and raise the floors in the same batch. *skipped is 1 when
+ * a transaction intent, a guard or a receipt above the ack kept a space from
+ * collecting (never BUSY). A stale epoch changes nothing and is not skipped. */
+int efs_session_collect(struct efs_kv *kv, uint32_t shard,
+                        const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch,
+                        uint64_t ack_op, uint64_t ack_wait, int *skipped);
 
 int efs_session_bit_get(const uint8_t *map, uint32_t shard);
 
@@ -103,6 +129,10 @@ int efs_session_fence_local(struct efs_kv *kv, uint32_t shard,
  * There is no unregistered or legacy acceptance. */
 int efs_session_accept(struct efs_kv *kv, uint32_t shard,
                        const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch);
+/* accept, and the K150 floors of this epoch (either pointer may be NULL). */
+int efs_session_accept_floor(struct efs_kv *kv, uint32_t shard,
+                             const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch,
+                             uint64_t *floor_op, uint64_t *floor_wait);
 
 /* Staged transaction ownership barrier. Prepare before any pending-CREATE
  * effect, on every affected participant, using the SAME txid/participant set.
