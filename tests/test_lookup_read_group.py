@@ -40,6 +40,7 @@ static int efs_meta_apply_get_inode_tx(void *kv,efs_ino_t ino,int coord,void *h,
 static int host_hosts(struct efs_raft_host *h,uint8_t group){(void)h;return !(unhosted&(1u<<group));}
 static void host_need_both(uint8_t need[2]){need[0]=0;need[1]=2;}
 static int host_pick_peer(struct efs_raft_host *h,uint8_t *need,int n,int skip){(void)h;assert(need[0]==0&&need[1]==2&&n==2&&skip==-1);return 4;}
+static int host_hint_peer(struct efs_raft_host *h,uint8_t *need,int n){return host_pick_peer(h,need,n,-1);}
 ''' + s[a:b] + r'''
 static void reset(void){reads[0]=reads[2]=inode_reads=unhosted=0;read_error=inode_error=coordinator_unhosted=hint_error=pair_error=0;row=(struct efs_meta_row){.mode=S_IFDIR,.layout=1,.used_shards=15};scheduling_hint=row;}
 int main(void){struct efs_raft_host h={0};int hint;struct host_view view;host_view_get(&h.gv,0,&view);assert(view.leader==1);

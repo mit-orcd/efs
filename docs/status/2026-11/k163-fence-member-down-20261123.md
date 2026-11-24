@@ -83,7 +83,7 @@ SIGKILL the leader of group 0 or 2, run `raft-session fence` once through a surv
 parallel, six rounds each (36 per tree), node9900, trees from `git archive`, built there. Load average at batch
 start 9.4 (devel) and 9.0 (head), other sessions' work on the host; each batch adds six clusters. Raw logs:
 `~/efs-artifacts/w8-k163-20261123/` (`r5-*.log`, `trace*.log` for the debug build; every file is in the
-`SHA256SUMS` there, which hashes to `4482e75fe91b78e4...`). Earlier batches (36 rounds each, load 0.6: devel
+`SHA256SUMS` there, which hashes to `0a0ae3a1c0a180ed...`). Earlier batches (36 rounds each, load 0.6: devel
 `c60946b3f` 3 of 36, first head 23 of 36; first fix version 10 of 24) agree and are superseded.
 
 | Tree | Rounds | fence rc=0 | begin IO (-1) | begin BUSY (-13) | participant-floor IO | cleanup |
@@ -158,10 +158,37 @@ member and, with none left, ends NOT_PRIMARY; the fence prints "members were dow
 
 - The cause of the BEGIN BUSY is the reviewer's reading, not traced; the failure is removed by the retry.
 - A member that refuses the declaration (version) is skipped like a down one; not exercised.
-- The server hint itself (`host_pick_peer` names a down member; a failed forward on a non-hosting member can return a
-  zeroed hint, `raft_host.c:6155-6159`): not changed; a separate row.
+- The server hint is K168 (next section). The zero-hint rule is covered by a source-text check only, since a live test cannot make every forward fail.
 - The load 25 or more sighting on fstor007 (not used). A member killed after the request was sent (IO from
   `send_recv`) is unchanged: ambiguous, not resent.
+
+## K168: the server hint
+
+Cause: `host_pick_peer` names the lowest member that hosts both groups without asking whether it is up, so a member that is down is
+named for as long as it is down. A failed forward also left the zeroed reply from `host_rpc_submit` (hint 0), which clients read as node 1.
+
+Fix (`src/server/raft_host.c`, hint functions only; the forward picks still use `host_pick_peer`): `host_hint_peer` names the remembered
+leader (single group) or the lowest hosting member that is not self and not believed down, else -1. `host_peer_believed_down` uses what
+the member already knows: the heartbeat down mark (3 missed heartbeats of 2 s, cleared by the next answered one) and the peer pool
+cooldown after a failed dial (10 s). Every hint site uses it; `host_rpc_submit` and `host_remote_cmd_impl` set hint -1 on a failed forward.
+A member that died a moment ago is still named until the heartbeat marks it (about 6 s); this is a view, not a ban.
+
+Test `tests/test_k168_hint_down.py` (live, four members, 26 s on node9900, `test-long`, budget 40 s): fails on the base tree
+("a hint still names the member that is down"); passes on the head. Hints moved off the killed member in 5 s, named it again 1 s after
+restart, and left a SIGSTOPped member after 12 s.
+
+Mutants (`scripts/evidence/k168/mutants.py`): killed: every liveness signal ignored; heartbeat mark ignored; lowest hosting member named again;
+hint 0 left after a failed forward (submit, remote cmd). SURVIVED: peer pool cooldown ignored; after a SIGKILL the heartbeat mark alone
+suffices and the cooldown only acts earlier than 6 s, which the test does not time.
+
+Live, final head, six parallel fence loops of six rounds (load 2.4): 36 of 36 fences rc 0; with the client rotation disabled in a scratch
+build (a dead hint ends the call): 36 of 36 rc 0, through the hint alone. K54 FUSE ladder unchanged: `test_k54_member_down_fence` PASS,
+`test_k54_member2_unmount` PASS (needs `make tests/faults/efsd` first). K163 mutants 12 of 12 killed.
+
+Four existing tests slice `raft_host.c` and needed stubs for the new helpers (`test_lookup_read_group`, `test_readindex_operation`,
+`test_readindex_pair`, `test_query_target_route`); the `make -i test` run showed their failures, the ASan run showed `readindex_pair`;
+all four pass on node9900 after the stub change. `make test`, TSan (70 run, 0 failed) and ASan (83 of 84, the failed one is the fixed
+`readindex_pair`) were not rerun after the stub fix.
 
 ## Reproduce
 
@@ -171,4 +198,6 @@ make -j16 efsd efs-mgmt EFS_FUSE_PREFIX=<libfuse>
 python3 tests/test_k163_stale_hint.py .          # fails on devel, passes with the fix
 python3 scripts/evidence/k163/live_fence.py . 6  # one copy; run six in parallel for load
 python3 scripts/evidence/k163/mutants.py .       # scratch copy only
+python3 tests/test_k168_hint_down.py .           # live, four members
+python3 scripts/evidence/k168/mutants.py .       # scratch copy only
 ```

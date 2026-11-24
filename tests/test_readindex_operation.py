@@ -40,6 +40,7 @@ static void host_need_both(uint8_t need[2]){need[0]=0;need[1]=2;}
 static int host_pick_peer(struct efs_raft_host *h,const uint8_t *need,int n,int skip) {
  (void)h;(void)skip;assert(n==2 && need[0]==0 && need[1]==2);return 4;
 }
+static int host_hint_peer(struct efs_raft_host *h,const uint8_t *need,int n){return host_pick_peer(h,need,n,-1);}
 int efs_meta_apply_get_inode(struct efs_kv*k,efs_ino_t i,struct efs_meta_row*r){(void)k;(void)i;*r=row;if(hint_empty)r->active_lanes=r->used_shards=0;return inode_fail;}
 static int host_read_index_pair(struct efs_raft_host*h,uint8_t a,uint8_t b,int*hint){if(pair_fail)return pair_fail;int rc=host_read_index(h,a,hint);return rc?rc:host_read_index(h,b,hint);}
 ''' + function('host_read_inode_lanes_reuse') + function('host_read_inode_lanes_covered') + function('host_read_inode_lanes_mask') + function('host_read_inode_lanes') + r'''
