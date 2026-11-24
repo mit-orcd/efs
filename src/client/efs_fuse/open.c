@@ -1022,6 +1022,7 @@ static void *efs_open_retry_worker(void *unused)
          * append_publish_idle of this pass only */
         lookup_pin_expire();
         append_publish_idle();
+        efs_client_receipt_collect_tick();
         usleep(100000);
     }
     return NULL;

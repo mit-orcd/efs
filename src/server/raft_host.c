@@ -3169,6 +3169,27 @@ static int apply_session_cmd(struct efs_raft_host *h, const uint8_t *cmd,
             efs_session_finish_fence_epoch(h->kv,uuid,rd32be(cmd+18)):
             efs_session_finish_fence(h->kv, uuid);
         break;
+    case EFS_MD_SESS_COLLECT: {
+        if (clen != EFS_MD_SESS_COLLECT_LEN)
+            return EFS_ERR_UNSUPPORTED;
+        epoch = rd32be(cmd + 18);
+        uint32_t word = rd32be(cmd + 22);
+        uint64_t mask = rd64be(cmd + 26), skipped = 0;
+        if (!epoch || !mask || word >= EFS_SESSION_BITS / 64u)
+            return EFS_ERR_INVAL;
+        rc = EFS_OK;
+        for (uint32_t b = 0; b < 64 && rc == EFS_OK; b++) {
+            int sk = 0;
+            if (!(mask & (1ull << b)))
+                continue;
+            rc = efs_session_collect(h->kv, word * 64u + b, uuid, epoch, rd64be(cmd + 34),
+                                     rd64be(cmd + 42), &sk);
+            if (sk)
+                skipped |= 1ull << b;
+        }
+        h->apply_extra = rc == EFS_OK ? skipped : 0;
+        break;
+    }
     case EFS_MD_SESS_LEASE_LOCK_BATCH: {
         struct efs_session_cleanup_key keys[EFS_SESSION_CLEANUP_MAX];uint32_t n;
         rc=host_unpack_session_cleanup(cmd,clen,&shard,&epoch,keys,&n);
@@ -3242,7 +3263,7 @@ static int apply_session_cmd(struct efs_raft_host *h, const uint8_t *cmd,
      * authoritative NOT_FOUND. Turning that verdict into OK skips CREATE
      * and makes an existing name appear absent on a fresh mount. */
     if (cmd[1] == EFS_MD_SESS_HOLD || cmd[1] == EFS_MD_SESS_REGISTER || cmd[1] == EFS_MD_SESS_ESTABLISH || cmd[1] == EFS_MD_SESS_REGISTER_ESTABLISH ||
-        cmd[1] == EFS_MD_SESS_FINISH || cmd[1] == EFS_MD_SESS_FENCE_LOC || cmd[1] == EFS_MD_SESS_LEASE_LOCK_BATCH ||
+        cmd[1] == EFS_MD_SESS_FINISH || cmd[1] == EFS_MD_SESS_FENCE_LOC || cmd[1] == EFS_MD_SESS_COLLECT || cmd[1] == EFS_MD_SESS_LEASE_LOCK_BATCH ||
         cmd[1] == EFS_MD_SESS_LEASE_EDGE_DEFERRED || cmd[1] == EFS_MD_SESS_LEASE_OPEN ||
         cmd[1] == EFS_MD_SESS_LEASE_CLOSE) return rc;
     if (rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_INVAL || rc == EFS_ERR_BUSY ||
@@ -3901,7 +3922,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
      * a rejected command, not a retryable storage failure at this log index. */
     if (cmd[0] == EFS_MD_CMD_SESSION && clen >= 2 &&
         (cmd[1] == EFS_MD_SESS_HOLD || cmd[1] == EFS_MD_SESS_REGISTER || cmd[1] == EFS_MD_SESS_ESTABLISH || cmd[1] == EFS_MD_SESS_REGISTER_ESTABLISH ||
-         cmd[1] == EFS_MD_SESS_FINISH || cmd[1] == EFS_MD_SESS_FENCE_LOC || cmd[1] == EFS_MD_SESS_LEASE_LOCK_BATCH ||
+         cmd[1] == EFS_MD_SESS_FINISH || cmd[1] == EFS_MD_SESS_FENCE_LOC || cmd[1] == EFS_MD_SESS_COLLECT || cmd[1] == EFS_MD_SESS_LEASE_LOCK_BATCH ||
          cmd[1] == EFS_MD_SESS_LEASE_EDGE_DEFERRED || cmd[1] == EFS_MD_SESS_LEASE_OPEN ||
          cmd[1] == EFS_MD_SESS_LEASE_CLOSE) &&
         rc != EFS_ERR_IO && rc != EFS_ERR_NOMEM)

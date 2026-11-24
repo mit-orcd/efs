@@ -337,6 +337,8 @@ void efs_client_session_fence(int rc);
 int efs_client_session_fenced(void);
 /* D31: revoke this mount's own session at clean unmount (inode_rpc.c). */
 int efs_client_session_end(void);
+/* K150: collect the receipt windows of every touched shard once idle; one thread, every pass. */
+void efs_client_receipt_collect_tick(void);
 /* Why the revoke last failed ("revoke rc=-6 phase=cleanup shard=12"), or "". */
 const char *efs_client_session_end_reason(void);
 /* ReadIndex of global owner: ACTIVE newer epoch proves completed revocation.

@@ -4714,6 +4714,68 @@ const char *efs_client_session_end_reason(void)
 }
 
 
+/* K150: the receipt windows a session leaves on every shard it touched are collected once the client
+ * has nothing in flight: the contiguous ack of each seq space is then the next seq minus one, because
+ * every seq below it is finished or abandoned and will never be retried. Called from the open-retry
+ * worker every pass (one thread). A sweep runs only when (1) the identity set did not change since the
+ * previous call, so a busy mount is never swept, (2) a space has nothing in flight, and (3) its ack
+ * moved past the last completed sweep. A shard the server skipped (a reply above the ack, a transaction
+ * on the session's row) repeats after a second; a failed sweep after five. Nothing here can lose a
+ * receipt the client may still need: the server only deletes windows whose replies are at or below
+ * the ack, and answers any later replay of such a seq STALE. */
+static uint64_t collect_mono_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC,&t);
+    return (uint64_t)t.tv_sec*1000+(uint64_t)t.tv_nsec/1000000;
+}
+void efs_client_receipt_collect_tick(void)
+{
+    static uint64_t last_sig=UINT64_MAX,done_op,done_wait,retry_after;
+    uint8_t uuid[EFS_OPID_UUID_LEN];
+    uint64_t ack_op=0,ack_wait=0,sig,low_op=0,low_wait=0;
+    uint32_t epoch;
+    if (!__atomic_load_n(&g_client.session_started,__ATOMIC_ACQUIRE) || efs_client_session_fenced())
+        return;
+    pthread_mutex_lock(&opid_mu);
+    if (!g_client.opid_next) {
+        pthread_mutex_unlock(&opid_mu);
+        return;
+    }
+    sig=g_client.opid_changes;
+    for (unsigned i=0;i<EFS_OPID_INFLIGHT;i++) {
+        if (g_client.opid_inflight[i] && (!low_op || g_client.opid_inflight[i]<low_op)) low_op=g_client.opid_inflight[i];
+        if (g_client.wait_inflight[i] && (!low_wait || g_client.wait_inflight[i]<low_wait)) low_wait=g_client.wait_inflight[i];
+    }
+    if (!low_op) ack_op=g_client.opid_next-1;
+    if (!low_wait && g_client.wait_next) ack_wait=g_client.wait_next-1;
+    epoch=g_client.opid_epoch;
+    memcpy(uuid,g_client.opid_uuid,sizeof(uuid));
+    pthread_mutex_unlock(&opid_mu);
+    if (sig!=last_sig) {
+        last_sig=sig;
+        return;
+    }
+    if (ack_op<=done_op) ack_op=0;
+    if (ack_wait<=done_wait) ack_wait=0;
+    if (!ack_op && !ack_wait)
+        return;
+    uint64_t now=collect_mono_ms();
+    if (now<retry_after)
+        return;
+    uint64_t saved=efs_client_rpc_deadline_ms();
+    efs_client_rpc_set_deadline_ms(now+5000);
+    const struct efs_session_rpc rpc={NULL,session_revoke_submit,0,NULL};
+    struct efs_session_collect_result res;
+    int rc=efs_session_collect_sweep(&rpc,uuid,epoch,ack_op,ack_wait,&res);
+    efs_client_rpc_set_deadline_ms(saved);
+    if (rc==EFS_OK && !res.skipped) {
+        if (ack_op) done_op=ack_op;
+        if (ack_wait) done_wait=ack_wait;
+    } else
+        retry_after=collect_mono_ms()+(rc==EFS_OK?1000:5000);
+}
+
 /* D31: a clean unmount revokes its own session after its last settle, so
  * the bodies it abandoned (and the tickets it could not settle) become
  * collectable without an operator: the group leaders drain its streams

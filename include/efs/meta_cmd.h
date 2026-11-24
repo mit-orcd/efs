@@ -243,6 +243,12 @@
 #define EFS_MD_SESS_LEASE_PROBE_DEFERRED 17 /* read-only matching identity domain */
 #define EFS_MD_SESS_HOLD 20 /* full-identity legacy HOLD, exact 55-byte log record */
 #define EFS_MD_SESS_HOLD_LEN 55u
+/* K150 COLLECT [tag,sub,uuid:16,epoch:4,word:4,mask:8,ack_op:8,ack_wait:8], exact 50 bytes. Every shard
+ * word*64+b of the mask is in the command's Raft group. Raises each shard's acknowledgement floor to the
+ * client's contiguous ack and deletes the receipt windows below it; the reply salt is the mask of shards
+ * it skipped (a window still holds a reply above the ack, or a transaction holds the local row). */
+#define EFS_MD_SESS_COLLECT 21
+#define EFS_MD_SESS_COLLECT_LEN 50u
 #define EFS_MD_SESS_REGISTER_ESTABLISH 19 /* atomic admission, same Raft group only */
 #define EFS_MD_SESS_LEASE_LOCK_NEXT 14
 #define EFS_MD_SESS_LEASE_LOCK_BATCH 15
