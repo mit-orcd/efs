@@ -324,6 +324,7 @@ test-report-pressure:
 	python3 tests/test_k150_reader_guard.py
 	python3 tests/test_k150_collect_gate.py
 	python3 tests/test_k150_collector.py
+	python3 tests/test_k150_lock_proof.py
 	python3 tests/test_append_owner_guard.py
 	python3 tests/test_put_pool_budget.py
 	python3 tests/test_get_pool_startup.py

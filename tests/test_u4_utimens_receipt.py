@@ -34,7 +34,8 @@ code=r'''
 static int admission,receipt_intent,blocked,total_prepares,staged_count,fail_at,check_guard=1,commits,aborts,hold_resolve,committed_pending;
 int efs_session_accept(struct efs_kv*kv,uint32_t shard,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t epoch){(void)kv;(void)shard;assert(u[0]==1&&epoch==1);return admission;}
 int efs_session_accept_floor(struct efs_kv *kv,uint32_t sh,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t e,uint64_t *fo,uint64_t *fw){if(fo)*fo=0;if(fw)*fw=0;return efs_session_accept(kv,sh,u,e);} /* K150: nothing collected here */
-int efs_session_floor_covers(struct efs_kv *kv,uint32_t sh,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t e,int sp,uint64_t seq){(void)kv;(void)sh;(void)u;(void)e;(void)sp;(void)seq;return 0;} /* K150: nothing collected here */
+static uint64_t cover_op; /* K150: seqs up to this are below the acknowledged floor */
+int efs_session_floor_covers(struct efs_kv *kv,uint32_t sh,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t e,int sp,uint64_t seq){(void)kv;(void)sh;(void)u;(void)e;(void)sp;return cover_op&&seq<=cover_op;} /* K150: nothing collected here */
 int efs_txn_key_exclusive(struct efs_kv*kv,const uint8_t*k,uint32_t n){(void)kv;(void)n;return blocked||(receipt_intent&&k[2]==EFS_KV_KIND_OPID)?EFS_ERR_BUSY:EFS_OK;}
 int efs_txn_key_busy(struct efs_kv*kv,const uint8_t*k,uint32_t n){return efs_txn_key_exclusive(kv,k,n);}
 '''+ls+bytes_code+fn(rows,'void pack_inode(')+fn(rows,'int unpack_inode(')+fn(rows,'void pack_lane(')+fn(rows,'int unpack_lane(')+fn(rows,'int lane_adopt(')+r'''
@@ -142,7 +143,12 @@ static void host_cases(void){
  seed(h.kv,90,0);intent_dir=1;struct efs_opid_req ir=request(8,0);host_utimens(90,EFS_SETATTR_ATIME,0,0,9,0,&ir,&out);assert(host_rc==EFS_ERR_BUSY);intent_dir=0;
  uint8_t cmd[HOST_UTIMENS_LEN]={EFS_MD_CMD_UTIMENS};assert(apply_utimens_cmd(&h,cmd,93,1,efs_raft_shard_group(efs_kv_inode_shard(42)))==EFS_ERR_UNSUPPORTED);
  cmd[65]=1;assert(apply_utimens_cmd(&h,cmd,sizeof(cmd),1,efs_raft_shard_group(efs_kv_inode_shard(42)))==EFS_ERR_UNSUPPORTED);
- efs_kv_mem_free(h.kv);h.kv=efs_kv_mem_create();seed(h.kv,42,1);host_utimens(42,EFS_SETATTR_MTIME,1,0,0,0,&a,&out);assert(!host_rc&&transactions==5);efs_kv_mem_free(h.kv);g_host=NULL;
+ efs_kv_mem_free(h.kv);h.kv=efs_kv_mem_create();seed(h.kv,42,1);host_utimens(42,EFS_SETATTR_MTIME,1,0,0,0,&a,&out);assert(!host_rc&&transactions==5);
+ /* K150: a seq at or below the acknowledged floor answers STALE and starts no transaction; the next seq goes on */
+ seed(h.kv,70,0);struct efs_opid_req cov=request(9,0),above=request(10,0);int tr=transactions,pr=proposals;cover_op=9;
+ host_utimens(70,EFS_SETATTR_MTIME,9,0,0,0,&cov,&out);assert(host_rc==EFS_ERR_STALE&&transactions==tr&&proposals==pr);
+ host_utimens(70,EFS_SETATTR_MTIME,10,0,0,0,&above,&out);assert(!host_rc&&transactions==tr+1);cover_op=0;
+ efs_kv_mem_free(h.kv);g_host=NULL;
 }
 '''
 position=code.index('int main(void)')

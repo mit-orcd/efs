@@ -6,6 +6,7 @@ import subprocess, sys, shutil, os
 tree = sys.argv[1]
 TESTS = ['tests/test_session', 'tests/test_txn', 'tests/test_session_fence_guard']
 GATE, COLL = 'tests/test_k150_collect_gate.py', 'tests/test_k150_collector.py'
+LOCKP, UTIM = 'tests/test_k150_lock_proof.py', 'tests/test_u4_utimens_receipt.py'
 # (name, file, text, replacement, occurrence: 1-based number, 0 = all, python tests that must catch it besides the C tests)
 M = [
  ('probe ignores the floor', 'src/meta/meta_apply/init.c', 'if(id->seq<=(wait?fw:fo)) {', 'if(0&&id->seq<=(wait?fw:fo)) {', 1, []),
@@ -27,6 +28,8 @@ M = [
  ('COLLECT check ignores the epoch', 'src/server/raft_host.c', 'if (!rd32be(cmd + 18) || !mask || word >= EFS_SESSION_BITS / 64u)\n        return 1;', 'if (!mask || word >= EFS_SESSION_BITS / 64u)\n        return 1;', 1, [GATE]),
  ('COLLECT check ignores the word range', 'src/server/raft_host.c', 'if (!rd32be(cmd + 18) || !mask || word >= EFS_SESSION_BITS / 64u)\n        return 1;', 'if (!rd32be(cmd + 18) || !mask)\n        return 1;', 1, [GATE]),
  ('COLLECT reply drops the skip mask', 'src/server/raft_host.c', 'salt=av.extra;', 'salt=0;', 1, [GATE]),
+ ('lock receipt proof ignores the floor', 'src/server/raft_host.c', 'if(cov){memset(receipt,0,sizeof(*receipt));receipt->seq=q->id.seq;receipt->rc=EFS_ERR_STALE;return 1;}', 'if(0&&cov){}', 1, [LOCKP]),
+ ('utimens replay ignores the floor', 'src/server/raft_host.c', 'else if(cov){set_inode_rc(out,EFS_ERR_STALE,hint);return;}', 'else if(0&&cov){}', 1, [UTIM]),
  ('collector never sets done after an answered sweep', 'src/client/inode_rpc.c', '    if (ack_op) *done_op=ack_op;\n    if (ack_wait) *done_wait=ack_wait;\n    return 0;', '    return 0;', 1, [COLL]),
  ('collector retries an apply-level refusal on the timer', 'src/client/inode_rpc.c', 'if (rc==EFS_ERR_NOT_PRIMARY || rc==EFS_ERR_BUSY', 'if (rc!=EFS_OK || rc==EFS_ERR_NOT_PRIMARY || rc==EFS_ERR_BUSY', 1, [COLL]),
  ('collector sweeps without the quiet window', 'src/client/inode_rpc.c', 'uint64_t ms=COLLECT_QUIET_MS;', 'uint64_t ms=0;', 1, [COLL]),
