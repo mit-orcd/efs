@@ -4,6 +4,8 @@
 on a trusted network. These notes describe the intended scope and practical
 limitations; unresolved defects remain release blockers, not accepted limits.
 Rows marked *proposed* still await a decision.
+Limitations re-audited Nov 24 at devel `f6704c81d` against the decided K rows
+and decisions D40 to D57 ([page](../status/2026-11/stage2-documents-20261124.md)).
 
 [Alpha guide](../using/alpha-1.0-guide.md) ·
 [Supported surface](../using/alpha-1.0-surface.md) ·
@@ -40,10 +42,10 @@ cluster expiry policy is off until an operator turns it on (L20).
 | L1 | 2+1 only; no two-loss protection on any cluster size | Two nodes lost or down at once | Stripes with fragments on both are unreadable; a metadata group that loses two voters stops | D36 (final contract deferred), D38 |
 | L2 | Fixed metadata group count and placement: two groups of three voters; both on nodes 1–3 at N = 3, nodes 1–3 and 2–4 at N ≥ 4 | Any cluster | Nodes 5 and up hold data only; metadata work and leadership stay on nodes 1–4, and leaders are not balanced (W66) | D38 as amended Oct 22 |
 | L3 | Packed small files are data and use the data ring across all N nodes | Small files after close | Packed segments land on every node; a node that hosts no group reads the pack object from a voter. The placement audit (B4) is NOTRUN | D37, D38, K28 |
-| L4 | Supported range 3 to 16 nodes on distinct hosts | Fewer than 3 members, more than 16, or several members per host | Fewer than 3: the cluster never forms. A 17th joiner is refused: it logs `the cluster has the maximum of 16 members` and exits 1, and the 16 members keep working (finding F14, `tests/test_member_limit.py`). Several daemons per host are not independent failure domains. Full candidate qualification on 3, 4 and more than 4 distinct hosts remains incomplete (A3, A4); see the acceptance matrix | `EFS_MAX_NODES` 16, K28, K33 |
+| L4 | Supported range 3 to 16 nodes on distinct hosts (the qualified sizes and the host rule wait for the user, run map question 1: with D48 and the Nov 21 rule they read 3, 6 and 9 members, a run on one host with private ports; a production cluster still wants one member per host) | Fewer than 3 members, more than 16, or several members per host | Fewer than 3: the cluster never forms. A 17th joiner is refused: it logs `the cluster has the maximum of 16 members` and exits 1, and the 16 members keep working (finding F14, `tests/test_member_limit.py`). Several daemons per host are not independent failure domains. Full candidate qualification on 3, 4 and more than 4 distinct hosts remains incomplete (A3, A4); see the acceptance matrix | `EFS_MAX_NODES` 16, K28, K33 |
 | L5 | Online addition only; online removal deferred | A node is retired or lost for good | It stays a member, shown `DOWN`; its stripes stay degraded and `fsync` marks new ones degraded (L27); there is no remove or replace command | A13, D40 |
 | L6 | No repair beyond rebuild on return | A node does not come back, or a fragment is lost or corrupt while all nodes are up | Nothing re-protects the stripe elsewhere; a second loss makes it unreadable. Rebuild runs for stripes and packed segments acknowledged with two fragments, and for fragments a returning member's verified recovery or the leader's audit found missing or torn, when that member is up (W154, K36, K37). A packed segment that lost two fragments is reported `unrecoverable` (`Protection: LOST`) and its files read `EIO` until rewritten or removed | K23, D40, W154, K37; W74 deferred |
-| L7 | No sudden power-loss qualification | Host power-off or kernel crash | Not qualified: acknowledged writes may or may not survive. The restart runs the same verified recovery as after a crash (K36); what it cannot prove is dropped and rebuilt from the other members | W71, W123 (K23); D42 (F23) |
+| L7 | No sudden power-loss qualification | Host power-off or kernel crash | Not qualified: acknowledged writes may or may not survive. The restart runs the same verified recovery as after a crash (K36); what it cannot prove is dropped and rebuilt from the other members | W71, W123 (K23); D42 (F23); D55 (Nov 13: the W123 recovery feature stays deferred past alpha) |
 | L27 | `fsync` with a member down leaves stripes without tolerance (decided D42) | A storage node down or unreachable | `fsync` and `fdatasync` succeed with two fragments proven durable, after marking the stripe degraded (the client log names each stripe); the stripe survives no further loss until the rebuild on return; with two of a stripe's nodes down they return `EIO` | K35 (D42), finding F22 |
 | L28 | A node back from an unclean stop proves nothing until its verified recovery is done (decided D42) | A daemon crash, `SIGKILL`, forced exit (rc 3) or power loss, then restart | Until `sync-status` shows `recovery verified`, that node refuses COMMIT: `fsync` marks every stripe with a fragment there degraded and returns `EIO` for a stripe that needs it. Recovery proves the store (K36, D42), drops what it cannot prove and has it rebuilt from the other members; a write the crashed run acknowledged but had not committed is treated as lost on that node. A stop during the recovery leaves the store fenced (`server.sh stop` rc 4) until the next start verifies it. A recovery that fails leaves the node fenced; there is no repair or replacement for it (L5, L6) | K36; finding F23 |
 | L29 | A clean client stop fails at the session revoke when fewer than a strict majority of the configured storage members seal it | `client.sh stop` or a clean unmount with a majority of the storage members down or stalled | One member down or stalled no longer fails the stop (K54 for a member that does not answer, K109 for one that answers with an error; D46 item 6). Below a majority the revoke fails closed at `phase=storage-fence`: the servers answer with the first non-sealing member's code, else BUSY; the client repeats only BUSY and NOT_PRIMARY for 15 s and then reports the call its deadline cut (`rc=-6` seen with two members answering `-15`), other codes (IO, NOT_FOUND) end it at once with their own; `client.sh stop` exits 1, the client exits, the session's leases and locks stay until enough members are back | [audit finding U4](../status/2026-10/docs-audit-20261025.md); `session_revoke.c`, `host_storage_fence_members` |
@@ -75,6 +77,25 @@ cluster expiry policy is off until an operator turns it on (L20).
 | L23 | Same build everywhere; no upgrade in place | A peer or client of another build; a format change | The connection is refused; a format change needs a fresh format, no migration and no downgrade | AGENTS.md (no backward compatibility) |
 | L25 | Full RDMA topology qualification across independent storage hosts remains open | RDMA with 3/4/>4 distinct storage hosts | Historical co-located gates do not qualify independent failure domains. Later distinct-host batches include scoped passes and unresolved failures; the complete candidate matrix remains open | W106, A2; [Task K](../status/2026-10/k44-retired-replica-routing-20261026.md), [acceptance matrix](../status/stage1-acceptance-matrix-20261030.md) |
 | L26 | The alpha profile is the only behavior (A7, D42) | — | Fragment I/O is always `O_DIRECT`, `.efs` follows the cluster commands-policy, expiry follows the cluster expiry policy (D43); removed settings are refused at startup | Findings F7, F8 (closed by A7) |
+
+### Decided since the October audit
+
+| ID | Limitation | Trigger | What the user sees | Reference |
+| --- | --- | --- | --- | --- |
+| L30 | A dead appender is fenced by the operator only; no session expires by itself in alpha | A client is killed or powered off while it has a file open for append | Other clients' appends to that file fail with `EIO` after about 26 s and log `append-foreign-open`; the operator confirms the owner is dead, names the session with `efs-mgmt raft-append-holders NODE:PORT INO` and fences it with `efs-mgmt raft-session NODE:PORT fence UUID` ([user guide](../using/alpha-1.0-guide.md#a-dead-client-that-held-a-file-open-for-append-k129)) | K129 (user, Nov 21), K155 |
+| L31 | The packer trails a sustained create load | About 650 or more file creates per second for minutes | Packing runs 20 to 30 s behind beyond its 60 s quiet age and catches up when the load drops or quota pressure rises; the quota, not the lag, raises its rate | D56 (K151) |
+| L32 | Write throughput is not accepted for alpha | `ior easy` write | About 0.36 to 0.6 GiB/s since the fourth wave against about 1.3 GiB/s before; reads unchanged, no correctness failure; the work is Stage 3 | D50 (K32) |
+| L33 | Read-back after `fork()` | See L10; the eight "immediate read-back" comparisons of K52 are the same limit | See L10 | D40 (K10, K52) |
+
+The notes above that sit on the user's answers and are not yet limitations:
+K134 (a writer beside a continuous `utimensat` loop on its file runs at 0.00
+to 0.35 of its alone rate: limit or change) and K150 (receipt rows of a
+never-fenced session are not collected: about 160 KB typical, 8.3 MB worst
+case; an operator fence or a clean unmount collects them) wait for the user.
+Unresolved defects that stay in the K register: K165 (rename over a file
+truncated in a loop retries about six times), K167 (a write to a file another
+client renames over can fail with `EIO`) and K158 (a `link()` of a symlink
+followed the target once, not reproduced).
 
 ## Open items that are not yet limitations
 
