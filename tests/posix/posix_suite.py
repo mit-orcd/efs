@@ -1864,16 +1864,24 @@ CRAZY_NAMES = [
 def names_crazy_roundtrip(d):
     for n in CRAZY_NAMES:
         p = os.path.join(d, n)
+        _deep_phase("write-close-%02d" % CRAZY_NAMES.index(n), test_name="names_crazy_roundtrip")
         wr(p, b"data")
+        _deep_phase("read-check-%02d" % CRAZY_NAMES.index(n), test_name="names_crazy_roundtrip")
         eq(rd(p), b"data", "crazy name %r content" % n)
+    _deep_phase("listdir", test_name="names_crazy_roundtrip")
     listed = set(os.listdir(d))
+    _deep_phase("listdir-check", test_name="names_crazy_roundtrip")
     eq(listed, set(CRAZY_NAMES), "all crazy names listed")
     for n in CRAZY_NAMES:
+        _deep_phase("unlink-%02d" % CRAZY_NAMES.index(n), test_name="names_crazy_roundtrip")
         os.unlink(os.path.join(d, n))
     # The daemon's readdir hides the kernel's silly-rename artifacts
     # (.fuse_hidden<hex> = a file unlinked while still open), so a leftover
     # here is a REAL leaked dentry, not a transient kernel artifact.
+    _deep_phase("empty-list-check", test_name="names_crazy_roundtrip")
     eq(os.listdir(d), [], "all crazy names removed: leftover %r" % os.listdir(d))
+
+    _deep_phase("case-complete", test_name="names_crazy_roundtrip")
 
 
 @test
@@ -3961,7 +3969,7 @@ def write_beyond_eof_then_seek_end(d):
 # Runner
 # ==========================================================================
 def invoke(fn, tdir):
-    deep_case = fn.__name__ in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes", "dir_readdir_listing")
+    deep_case = fn.__name__ in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes", "dir_readdir_listing", "names_crazy_roundtrip")
     if deep_case: _deep_phase("setup", test_name=fn.__name__)
     os.makedirs(tdir, exist_ok=True)
     if deep_case: _deep_phase("setup-complete", test_name=fn.__name__)
@@ -4456,7 +4464,7 @@ def _posix_hold(name):
 
 
 def _worker_main(name, tdir, result_path):
-    if name in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes", "dir_readdir_listing"):
+    if name in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes", "dir_readdir_listing", "names_crazy_roundtrip"):
         _deep_phase("worker-entry", test_name=name)
     _posix_hold(name)
     try:
@@ -5353,7 +5361,7 @@ def main(argv=None):
             [sys.executable, script, "--worker", name, tdir, result],
             start_new_session=True, env=child_env)
         live.append(proc)
-        if name in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes", "dir_readdir_listing"):
+        if name in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes", "dir_readdir_listing", "names_crazy_roundtrip"):
             _deep_phase("spawned", proc.pid, test_name=name)
         pidfile = os.environ.get("EFS_POSIX_SPAWN_PID")
         if pidfile:
