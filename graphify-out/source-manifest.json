@@ -2440,7 +2440,7 @@
     "scripts/evidence/k164/rmdir_create_race.py": "0d2114283ef8294862516c9f964626f0e2b231bd7ff25b39c9495f71b36e6ed7",
     "scripts/evidence/k164/rmdir_window.py": "a3522088499e84cb7820797b5047082d1aee6a56e48dd1176a0dd52ee11f0c5a",
     "scripts/evidence/k166/rename_into_rmdir.py": "b5cb8e898f0c15e94f0a4017dea6c0c72a33ea94e91c624e04f74ae99a5837bb",
-    "scripts/evidence/k168/mutants.py": "9f0a98957aa359e873319cb1eeda517d54ae76b679e80885996dda026bf6c961",
+    "scripts/evidence/k168/mutants.py": "bebaeb458004c75d07bda4bf7cb58ceeedec6508b601bcb67dffae7d52922a33",
     "scripts/evidence/k17/c1_one_host.py": "6dbe28437cfb0bf302fad40cd5ad7cd00adf936f3676423d5516c4f3c0a7b918",
     "scripts/evidence/k18/ior_hard.py": "56449ca01f3a521c55b6de7ad926c31f728f46b9a6d36bda774407b18b456c03",
     "scripts/evidence/k21/seven_clients.py": "130905dfb7ac1b78d8158b88134e4a98ffff4ac966f2303581b689d4c331cc20",
@@ -3033,7 +3033,7 @@
     "src/server/put_upload.c": "52aba8996cd756ba2e091a7a375196e81b0510c472a1ff7442791ad05414307d",
     "src/server/query_export_lease.h": "c1bf2e3bd646f19595ea7519057e1e04fbc4a402aa30445efe43aad198edcac4",
     "src/server/query_refresh.h": "e9508ec752fc826ed93079d1b9a9b12589631fe6eee9e5a81eef922f65ceff16",
-    "src/server/raft_host.c": "b775ae024a11932e5a8332cc6ca76a2fa17da16226027999928ed2090135ebaa",
+    "src/server/raft_host.c": "733b398755f4a0cc5d61e907fa5979dc7edfd2b7e465197ff54745a9a9cfb426",
     "src/server/read_index_pair_remote.h": "411cd6d88abfc05300d05e4a3f66bf3b10939907f7ccad55d81a66be31daf5e5",
     "src/server/read_proof.c": "d3d8c3f9620ebf5ca665b12ce44807305748f613337902ab48f30dfd11e2f897",
     "src/server/read_proof.h": "7d73f559c2252c57a06aa32809ca9f0950560949e7c55932bf81596057273eff",
@@ -3644,8 +3644,8 @@
     "tests/test_k164_rmdir_order.py": "68c16dfc9def33a7f84445fc42bc6a86d6724a47e74e073ec30ef604ef88892d",
     "tests/test_k166_rename_dseq.py": "cc73d1578080263df938e90840086f41a9b184d58624872ad5cf78677af54844",
     "tests/test_k168_hint_down.py": "0cc31e6e86bfabcd022f23480d4c50ff01c4a1fad71ec67d6e991e3b868ff444",
-    "tests/test_k168_hint_unit.py": "83dcc49864edfa57dd0b75b0399a46f4da0f6fb8cd6fd2fc36ba94e453a8af3d",
-    "tests/test_k168_hint_writers.py": "2c122b96aa865f7aee5c13c26c0663291a59b904b52760a4db590ee6a0923395",
+    "tests/test_k168_hint_unit.py": "3408da89d029c102098ac0d46d194051fed4ced53f0c924e946109a3088587c1",
+    "tests/test_k168_hint_writers.py": "ae4dc378569b499cdd4a3a23947f0445e386318b052321ef77561ae93c1974b2",
     "tests/test_k21_flock_admission.py": "de6664cdbd0c1b1d36c6589a4bb95aeb9852a39af4d127ea43655fe473944477",
     "tests/test_k21_retry_fairness.py": "b55752273f129763d04dfe1aa618c6ea84537eaabbf450914c14f8062ae0832c",
     "tests/test_k22_leader_admission.py": "c162c0ec3f57b017888a96a719d7289c5dc957639fb311c02ed1da3e8883cd2e",
@@ -4171,10 +4171,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3046
+    "calls": 3047
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "6712afa9f3405951c211cfbb0e9b0c9e18a902fa"
+  "source_commit": "70a59afffcfbbadf169d4e097361a9338cfbdab1"
 }

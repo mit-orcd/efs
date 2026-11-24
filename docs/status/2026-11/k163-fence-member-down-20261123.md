@@ -217,6 +217,23 @@ in a `hint` variable) are killed by this test, as are the B1, N1 and query-path 
 `tests/test_query_target_route.py` stubs `host_hint_peer` with `host_pick_peer`, so liveness on the query path is checked by source text
 (`test_k168_hint_writers.py`) and by the live test's hint sites; that slice test exercises only the route choice, not a down member.
 
+Round 4 (nits and two answers). The guard now asserts its counts (raft_host.c 228 sinks and 23 functions with raw picks; `read_proof.c` 12 sinks, no raw
+picks) so a new sink shows up as a diff, scans `read_proof.c` too, and states its limit: names it trusts (`peer`, `leader`, `primary`, `w->hint`) are not
+traced, so a membership scan stored into `peer` or a raw pick stored into another struct field would pass. `test_k168_hint_unit.py` runs the real
+`host_fwd_leader_pick` and shows it never names this member (self as remembered leader gives -1; a mutant that drops the self test is killed).
+
+*Behaviour change.* A hosting follower that refuses a member's forward now names the leader from the published view (`host_local_leader`, at most one pump
+cycle old, then `host_hint_leader`'s liveness check) where it read `efs_raft_leader` live under `h->mu` before.
+
+*Can a retired replica's frozen leader reach a client? Yes, before this round, without a time bound.* `host_retire_check` sets `retired` and stops
+campaigning, but the replica stays attached and `hosted` is never cleared, so `host_publish_view` keeps publishing it. A retired replica is no longer a
+voter and gets no heartbeats; with campaigning off `start_election` only resets the timer (`raft.c`), so `r->leader` stays at the last leader it heard, for
+as long as the process runs (a restart starts at -1). `host_halted_hint`, `host_leader_cover_pick` (create-retained and append `primary_id`) and
+`host_leader_hint` (lock-wait) did not check `retired`, so a client talking to the retired member could be sent to that stale leader, which may be down
+or no longer in the group. The client then fails over (K163 rotation, K54 ladder), so this costs a retry, not a hang. Fix, small and in this branch: all
+three return -1 for a retired group (the other hint helpers already did: `host_local_leader` and `host_fwd_leader_pick` check `retired`). Not covered by
+a runtime test (it needs a member removal); the three one-line checks are readable in the source.
+
 Test `tests/test_k168_hint_down.py` (live, four members, 26 s on node9900, `test-long`, budget 40 s): fails on the base tree
 ("a hint still names the member that is down"); passes on the head. Hints moved off the killed member in 5 s, named it again 1 s after
 restart, and left a SIGSTOPped member after 12 s.
