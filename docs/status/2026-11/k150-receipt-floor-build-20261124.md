@@ -49,13 +49,13 @@ Host fstor007 (apply level, `make test`, TSan, ASan; Python 3.9.25; trees under 
 
 | run | result |
 |---|---|
-| `make -j16 all efsd` (final export of `665cbe66c`) | see section 8 |
+| `make -j16 all efsd` (fresh `git archive` of `665cbe66c`, fstor007) | rc 0 |
 | `./tests/test_session`, `./tests/test_txn`, `./tests/test_session_fence_guard` (the new cases: floor replay for probe/`opid_item`/REDUCE resolve/lease edge, collect rules, epoch, row format and the PROTO refusal, late PREPARE then resolve) | 0 failures |
-| `make test` | rc 0 (section 8) |
-| `python3 tests/test_make_test_recipe.py`, `python3 scripts/gen_settings.py --check` | PASS (section 8) |
+| `make test` (same tree; 861 commands in the recipe) | rc 0 |
+| `python3 tests/test_make_test_recipe.py`, `python3 scripts/gen_settings.py --check`, `py_compile` of the new Python scripts on Python 3.9 | rc 0 each |
 | `bash tests/sanitizer_check.sh tsan` | PASS, 70 run, 0 failed, 848 s |
 | `bash tests/sanitizer_check.sh asan` | PASS, 84 run, 0 failed, 532 s |
-| `python3 tests/test_k150_live_collect.py` (node9900) | PASS (table above) |
+| `python3 tests/test_k150_live_collect.py collect` (node9900, run twice) | rc 0 both times (table above) |
 | `python3 scripts/evidence/k150/mutants.py TREE` | 8 of 8 mutants killed (probe ignores the floor; `opid_item` records a covered seq; REDUCE resolve writes a covered put; lease-edge write and probe ignore the shard floor; collect deletes a window holding a reply above the ack; collect lowers a floor; collect ignores the epoch; a row of another length reads as floor 0) |
 
 Equivalent mutant, not claimed: the floor branch in `lock_complete` is unreachable at apply level, because `lock_receipt_probe` answers STALE for a covered seq first in the same apply.
@@ -71,7 +71,7 @@ LD_LIBRARY_PATH=<libfuse3 lib> python3 tests/test_k150_live_collect.py collect  
 python3 scripts/evidence/k150/mutants.py <built tree>                            # edits and restores the tree; rebuild after
 ```
 
-Prerequisites: FUSE for the live test (NOTRUN without). Cleanup: the live test removes its work directory; the scratch trees were deleted with `edelete`. The live test and the page numbers come from one run each (no repeat); raw logs were not kept in Git.
+Prerequisites: FUSE for the live test (NOTRUN without). Cleanup: the live test removes its work directory; the scratch trees were deleted with `edelete`. The live numbers were identical in both live runs; raw logs were not kept in Git (they lived in `/tmp/efs-r2-*` on the hosts and are deleted). On the Mac: `sh scripts/rebuild-code-graph.sh`, `python3 tests/test_code_graph.py` (13 tests OK) and `make docs-check` pass.
 
 ## 5. Tests added (all new rows in `tests/budgets.tsv` or existing rows)
 
