@@ -2080,7 +2080,7 @@
     "docs/how-it-works/put-report-transfer.md": "abe100fd24f0fcc7f8f84f9a36dcd1cc9f54983797d3f45a6cf72811e4318339",
     "docs/how-it-works/raft-host-map.md": "408f3d5c85310bf77b9f35419b51e08bac42e602333f8c55fd074a331b0cb1c9",
     "docs/how-it-works/read-proof-lifetime.md": "4df456cdfc112d7c86c3aa9e5173c198096ecd3939f4690db2d6930e83164e23",
-    "docs/how-it-works/settings.md": "891506a72a62461d58a575d98c64c970db340289ea17bb9f2618a79c4db0b340",
+    "docs/how-it-works/settings.md": "880180e036dd035948fadc1397d7b0e638d5e900943e5578d4f2f4e61cf6d30c",
     "docs/how-it-works/structure-validation.md": "2697bc9d8719c0ba5c2a1b0138c2020cc76a2f65adc9c3acc428786f757ab964",
     "docs/how-it-works/test-hosts.md": "487dae0c753831b03a489a6ead53fd5b3f9910414dd3480313ef8efb3c39ddad",
     "docs/how-it-works/testing.md": "16775e222860f4ed888f6af2bd53b7a05380adb70c453ff71936f7afbd4b5e3a",
@@ -2094,9 +2094,9 @@
     "docs/status/alpha-1.0-2plus1-checklist.md": "77c2b3f8296c9d14a7b911c0070068ba1cd86a26b8f9eb143aed0f9c63b94d98",
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
     "docs/status/decisions.md": "949f215cbb0cfcf8251d4d8ae610d3cf11fd15966b861f9bbfd248917c64fb50",
-    "docs/using/alpha-1.0-guide.md": "5cafe9e513335214b502ca3683cebf9447530bbe6cb2c9944dae8cc6207b71f1",
-    "docs/using/alpha-1.0-posix.md": "2699690663f7496ce4c6a7cd545ef61eec89ff22f5782752269417798e686d09",
-    "docs/using/alpha-1.0-surface.md": "ec106900caaadb0c37a3a94e260f3c0eefa77a42d322909536bc83059173434e",
+    "docs/using/alpha-1.0-guide.md": "87645220a0f29843682df7428ba2755a4b92e58d5d404189eb6455041baa256c",
+    "docs/using/alpha-1.0-posix.md": "5dc2092880eec9909c3d0a101414cd88d1c22927b62923cbf2776fb59b400bce",
+    "docs/using/alpha-1.0-surface.md": "9d57e6d740ab1cfa0c8e765f5c70c12e95aba75cf6c1724906a8680049d4ea6b",
     "docs/using/benchmarks.md": "3f444b5bd106ee68f3588eec58db1b9f3b2561931aa7ed521eeea61a622805a9",
     "docs/using/efs-commands.md": "46d6349308feb56e1748ab85f9563d92b4c407493971f2b16275dfc3ca2ce9d0",
     "docs/using/power-user.md": "af90dd8a841e0b985c385ec5405dae46616cf7acd9eb4791aea99eeec92ba397",
@@ -4176,5 +4176,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "70a59afffcfbbadf169d4e097361a9338cfbdab1"
+  "source_commit": "00b1cf7963bd84ebb08ece5061e51d74963c9073"
 }
