@@ -9,7 +9,7 @@ mount B log shows `pin_put pid=<reader>` with no later `open_done` of that pid (
 (no request on it): lease count (kind 15), A truncates g0, renames over g1, unlinks g2 (20 s alarm each, timed), the
 count again, then every 2 s until the pins are released: the log time of every release minus the pin's own time.
 Prints `LIVE-PIN {json}`. Env: K159_KEEP=1 keeps the work dir; TMPDIR on the test host."""
-import json, os, re, subprocess, sys, tempfile, threading, time
+import calendar, json, os, re, subprocess, sys, tempfile, threading, time
 from datetime import datetime
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -30,7 +30,8 @@ while True:
 
 
 def ts(line):
-    return datetime.strptime(line.split()[0], '%Y-%m-%dT%H:%M:%S.%fZ').timestamp()
+    d = datetime.strptime(line.split()[0], '%Y-%m-%dT%H:%M:%S.%fZ')  # the log is UTC
+    return calendar.timegm(d.timetuple()) + d.microsecond / 1e6
 
 
 def pins_of(log, pid):
