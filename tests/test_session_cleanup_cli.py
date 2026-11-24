@@ -108,13 +108,14 @@ int main(void) {
    mode=6;calls=waits=0;tick=0;
    assert(CLEANUP(&rpc,uuid,1,7,append_mode,&r,NULL)==EFS_OK && calls==16 && waits==12 && !deadline);
    mode=7;calls=waits=0;tick=0;
-   assert(CLEANUP(&rpc,uuid,1,7,append_mode,&r,NULL)==EFS_ERR_BUSY && calls==20 && waits==20 && !deadline);
+   /* K163: a budget that ends on NOT_PRIMARY says so, not an uncertified BUSY. */
+   assert(CLEANUP(&rpc,uuid,1,7,append_mode,&r,NULL)==EFS_ERR_NOT_PRIMARY && calls==20 && waits==20 && !deadline);
    for(mode=8;mode<=9;mode++) {
      calls=waits=0;tick=0;
      assert(CLEANUP(&rpc,uuid,1,7,append_mode,&r,NULL)==(mode==8?EFS_ERR_STALE:EFS_ERR_INVAL) && calls==1 && !waits && !deadline);
    }
    mode=7;calls=waits=0;tick=0;deadline=3000;
-   assert(CLEANUP(&rpc,uuid,1,7,append_mode,&r,NULL)==EFS_ERR_BUSY && calls==3 && waits==3 && deadline==3000);
+   assert(CLEANUP(&rpc,uuid,1,7,append_mode,&r,NULL)==EFS_ERR_NOT_PRIMARY && calls==3 && waits==3 && deadline==3000);
    deadline=0;
  }
  append_mode=0;mode=10;calls=waits=0;tick=0;
@@ -159,6 +160,7 @@ int main(void) {
  append_mode=1;calls=waits=0;tick=0;
  assert(CLEANUP(&rpc,uuid,1,7,append_mode,&r,NULL)==EFS_ERR_BUSY && calls==1 && !waits);
  assert(!strcmp(efs_session_cleanup_reason(EFS_MD_SESSION_CLEANUP_WAIT_LOCKED,EFS_ERR_BUSY),"lease-key-locked"));
+ assert(!strcmp(efs_session_cleanup_reason(0,EFS_ERR_NOT_PRIMARY),"no-member-admitted"));
  assert(!strcmp(efs_session_cleanup_reason(0,EFS_ERR_BUSY),"uncertified-busy") && !*efs_session_cleanup_reason(4,EFS_OK));
  /* The deadline may expire inside the last receive. The invocation is
   * exhausted, but the actual transport reply remains uncertain/nonretryable.

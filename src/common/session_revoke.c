@@ -25,10 +25,13 @@ static int sess_rpc(const struct efs_session_rpc *rpc, const uint8_t *payload, u
 
 /* Repeating this exact monotonic certificate barrier cannot reopen a session.
  * A cold peer pool can temporarily reject a configured storage member; retain
- * the UUID/epoch and cap the entire retry sequence, including socket waits. */
-int efs_session_storage_barrier(const struct efs_session_rpc *rpc,
-                                const uint8_t *payload, uint32_t plen,
-                                struct efs_msg_raft_mkfs_reply *out)
+ * the UUID/epoch and cap the entire retry sequence, including socket waits.
+ * K163: the same 15 s loop serves the steps that are definite on NOT_PRIMARY
+ * alone (BEGIN, session reads, ACK): after a member is killed the survivors
+ * name it as leader until the election, and one pass of sess_rpc ends first. */
+static int sess_retry_until(const struct efs_session_rpc *rpc,
+                            const uint8_t *payload, uint32_t plen,
+                            struct efs_msg_raft_mkfs_reply *out, int retry_busy)
 {
     struct timespec now;
     if(clock_gettime(CLOCK_MONOTONIC,&now)) return EFS_ERR_IO;
@@ -43,12 +46,40 @@ int efs_session_storage_barrier(const struct efs_session_rpc *rpc,
          * can expire during a capacity handoff before this barrier's own
          * existing 15 s deadline. Keep the same UUID/epoch/payload while
          * reselecting, as for BUSY; never resend an ambiguous transport error. */
-        if(rc!=EFS_ERR_BUSY && rc!=EFS_ERR_NOT_PRIMARY) break;
+        if(rc!=EFS_ERR_NOT_PRIMARY && !(retry_busy && rc==EFS_ERR_BUSY)) break;
         if(efs_net_remaining_ms(0x7fffffff)<=0) break;
         usleep(100000);
     } while(efs_net_remaining_ms(0x7fffffff)>0);
     efs_net_set_deadline_ms(saved);
     return rc;
+}
+
+int efs_session_storage_barrier(const struct efs_session_rpc *rpc,
+                                const uint8_t *payload, uint32_t plen,
+                                struct efs_msg_raft_mkfs_reply *out)
+{
+    return sess_retry_until(rpc,payload,plen,out,1);
+}
+
+/* Only NOT_PRIMARY is retried (the plain fence steps). */
+static int sess_rpc_np(const struct efs_session_rpc *rpc, const uint8_t *payload,
+                       uint32_t plen, struct efs_msg_raft_mkfs_reply *out)
+{
+    return sess_retry_until(rpc,payload,plen,out,0);
+}
+
+/* BEGIN also retries BUSY, though a BUSY of BEGIN carries no no-op certificate (the
+ * rule of cleanup steps): a repeat of the same bytes is safe in every state BEGIN
+ * can meet (efs_session_begin_fence): FENCING is a no-op OK, ACTIVE raises the
+ * epoch once, a record not found changes nothing. If another coordinator finished
+ * the fence between the two sends, the repeat opens a new epoch, which the GET
+ * that follows reads and every later step is bound to (a stale epoch is refused
+ * STALE, never completed). Server-side BUSY before an append (pool or dial
+ * failure to a dead leader, raft.c) is a definite non-admission labelled BUSY. */
+static int sess_rpc_begin(const struct efs_session_rpc *rpc, const uint8_t *payload,
+                          uint32_t plen, struct efs_msg_raft_mkfs_reply *out)
+{
+    return sess_retry_until(rpc,payload,plen,out,1);
 }
 
 static void sess_pack_hdr(uint8_t *payload, uint8_t group, uint8_t sub,
@@ -92,7 +123,7 @@ int efs_session_cleanup_bounded(const struct efs_session_rpc *rpc,
                         EFS_SESSION_CLEANUP_BUDGET_MS;
     if (saved && saved < deadline) deadline = saved;
     efs_net_set_deadline_ms(deadline);
-    int result = EFS_ERR_BUSY;
+    int result = EFS_ERR_BUSY, refused = 0;
     for (unsigned batch = 0; batch < 4096; batch++) {
         if (efs_net_remaining_ms(0x7fffffff) <= 0) break;
         memset(reply,0,sizeof(*reply));
@@ -110,6 +141,7 @@ int efs_session_cleanup_bounded(const struct efs_session_rpc *rpc,
         if (rc == EFS_ERR_NOT_PRIMARY ||
             (rc == EFS_ERR_BUSY && efs_session_cleanup_retry_ok(reply, appends))) {
             last_wait=rc==EFS_ERR_BUSY ? reply->salt : 0;
+            refused=rc==EFS_ERR_NOT_PRIMARY;
             usleep(50000);
             continue;
         }
@@ -120,9 +152,14 @@ int efs_session_cleanup_bounded(const struct efs_session_rpc *rpc,
             break;
         }
         last_wait=0; /* progress supersedes an earlier blocking observation */
+        refused=0;
         if (reply->salt == 1) { result = EFS_OK; break; }
         if (reply->salt != 0) { result = EFS_ERR_PROTO; break; }
     }
+    /* The budget ended on NOT_PRIMARY (no member admitted the step): say so,
+     * not an uncertified BUSY. */
+    if (result==EFS_ERR_BUSY && refused && efs_net_remaining_ms(0x7fffffff)<=0)
+        result=EFS_ERR_NOT_PRIMARY;
     if (last_wait_reason && result==EFS_ERR_BUSY &&
         efs_net_remaining_ms(0x7fffffff)<=0) *last_wait_reason=last_wait;
     efs_net_set_deadline_ms(saved);
@@ -233,7 +270,7 @@ static int sess_item_step(struct sess_stage *st, uint32_t i,
     wr32be_sess(payload + 3 + EFS_OPID_UUID_LEN + 4, u->word);
     wr64be_sess(payload + 3 + EFS_OPID_UUID_LEN + 8, u->mask);
     *phase = "participant-ack";
-    return sess_rpc(st->rpc, payload, 1 + EFS_MD_SESS_ACK_LEN, r);
+    return sess_rpc_np(st->rpc, payload, 1 + EFS_MD_SESS_ACK_LEN, r);
 }
 
 static void *sess_stage_worker(void *arg)
@@ -319,13 +356,13 @@ int efs_session_revoke(const struct efs_session_rpc *rpc,
     ssh = efs_kv_session_shard(uuid);
     memset(payload, 0, sizeof(payload));
     sess_pack_hdr(payload, efs_raft_shard_group(ssh), EFS_MD_SESS_BEGIN, uuid);
-    rc = sess_rpc(rpc, payload, 1 + 18, &r);
+    rc = sess_rpc_begin(rpc, payload, 1 + 18, &r);
     if (rc != EFS_OK)
         goto out;
     memset(payload, 0, sizeof(payload));
     sess_pack_hdr(payload, efs_raft_shard_group(ssh), 0, uuid);
     wr32be_sess(payload + 3 + EFS_OPID_UUID_LEN, ssh);
-    rc = sess_rpc(rpc, payload, 1 + 18 + 4, &r);
+    rc = sess_rpc_np(rpc, payload, 1 + 18 + 4, &r);
     if (rc != EFS_OK)
         goto out;
     epoch = (uint32_t)(r.salt & 0xffffffffull);
@@ -353,7 +390,7 @@ int efs_session_revoke(const struct efs_session_rpc *rpc,
         memset(payload, 0, sizeof(payload));
         sess_pack_hdr(payload, efs_raft_shard_group(ssh), 0, uuid);
         wr32be_sess(payload + 3 + EFS_OPID_UUID_LEN, EFS_SESSION_BITS + word);
-        rc = sess_rpc(rpc, payload, 1 + 18 + 4, &r);
+        rc = sess_rpc_np(rpc, payload, 1 + 18 + 4, &r);
         if (rc != EFS_OK)
             goto out;
         bits = r.salt;
@@ -408,7 +445,7 @@ int efs_session_revoke(const struct efs_session_rpc *rpc,
     memset(payload, 0, sizeof(payload));
     sess_pack_hdr(payload, efs_raft_shard_group(ssh), 0, uuid);
     wr32be_sess(payload + 3 + EFS_OPID_UUID_LEN, ssh);
-    rc = sess_rpc(rpc, payload, 1 + 18 + 4, &r);
+    rc = sess_rpc_np(rpc, payload, 1 + 18 + 4, &r);
     if (rc != EFS_OK)
         goto out;
     epoch = (uint32_t)(r.salt & 0xffffffffull);

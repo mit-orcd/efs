@@ -114,8 +114,8 @@ try:
     end = quiet + BOUND_S
     while time.time() < end:
         backlog, tot = pack(c)
-        # A group's backlog line appears only after its first count (up to 30 s after start), so an
-        # all-zero backlog read before that says nothing: wait until every file has been packed too.
+        # A backlog line can read 0 from a periodic count taken before the files existed (counted_ms_ago up
+        # to 30 s), so a zero says nothing by itself: wait until every file has been packed too.
         if backlog and not any(backlog.values()) and tot['files_packed'] - before['files_packed'] >= FILES:
             break
         time.sleep(0.5)

@@ -17217,7 +17217,9 @@ int server_raft_host_active(void)
     /* K156 live evidence (test only): while the file named by EFS_FAULT_HOST_NOT_RUNNING_FILE exists the
      * dispatcher treats this member as not running, so the not-running answer is produced by a live cluster
      * (a real stop drains every handler first, efsd.c shutdown_bounded, and never reaches it). The entries
-     * and the Raft pump are unchanged. Read per request, no pointer kept. */
+     * and the Raft pump are unchanged. Read per request, no pointer kept. Remove the file before a restart:
+     * left in place at startup it delays reclaim recovery (reclaim.c polls every 200 ms) and snapshot
+     * queries answer BUSY. */
     const char *nr_gate = getenv("EFS_FAULT_HOST_NOT_RUNNING_FILE");
     if (nr_gate && access(nr_gate, F_OK) == 0)
         return 0;
@@ -25572,7 +25574,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
          * PREPARE may capture newer destination bytes after it. */
         guard_attempt_started = 1;
         efs_telemetry_log(0, "raft-host: rename guard attempt begin\n");
-        if (getenv("EFS_FAULT_RMDIR_HOLD_EMPTY_FILE")) /* sync: test-only fault or debug hook (K166 trace) */
+        if (getenv("EFS_FAULT_RMDIR_HOLD_EMPTY_FILE")) /* sync: fault build only (inside EFS_FAULTS); K166 trace, armed by the rmdir hold the K166 driver already sets, no variable of its own */
             fprintf(stderr, "k166: rename same=%d ssh=%u dsh=%u s_lane=%u d_lane=%u two_dseq=%d touch_dst=%d stamp_dst=%d\n",
                     same, ssh, dsh, (unsigned)s_lane, (unsigned)d_lane, two_dseq, touch_dst, stamp_dst);
         host_fault_hold_file("EFS_FAULT_RENAME_HOLD_CAPTURED_FILE");

@@ -6,7 +6,7 @@ The rename handler's `two_dseq = !(ssh == dsh && s_lane == d_lane)` ignored whet
 emptiness check ran before the rename applied (its witnesses are B's lane dseq values) then committed over the moved child.
 Fault build (`make tests/faults/symlink-replay-client tests/faults/efsd`), FUSE, TMPDIR on the test host, 3 loopback members, two mounts,
 EFS_FAULT_DIR_SPREAD_MIN=4. Fixture: directories are made empty first, a pair (A, B) and a lane L with lane_shard(A,L) == lane_shard(B,L) is
-chosen by the lane functions of src/kv/kv_key.c (ported below), (two directories whose inode numbers share their low 12 bits: lane_shard is then equal for every lane; about 1 pair in 4096, so K166_DIRS=400 directories) A and B are made HASHED (16 seed files), A gets the file x (lane L), B's lane L
+chosen by the lane functions of src/kv/kv_key.c (ported below), (for example two directories whose inode numbers share their low 12 bits: lane_shard is then equal for every lane; about 1 pair in 4096, so K166_DIRS=400 directories) A and B are made HASHED (16 seed files), A gets the file x (lane L), B's lane L
 is established (x created and unlinked) and B is emptied.
   1. the rmdir of B (second mount) is parked right after its emptiness check (EFS_FAULT_RMDIR_HOLD_EMPTY_FILE);
   2. rename(A/x, B/x) on the first mount while it is parked;
@@ -14,7 +14,7 @@ is established (x created and unlinked) and B is emptied.
 Prints `K166 {json}` and a verdict. DEFECT (exit 1): the rename returned 0 and the rmdir returned 0 (stat(B) ENOENT, x unreachable).
 Exit 0: no defect (the rmdir was refused). Exit 2: setup failure (no pair found, a hold never held, or the rename did not return while parked).
 The fault build logs `k166: rename same=.. ssh=.. dsh=.. s_lane=.. d_lane=.. two_dseq=..` (printed under `trace`)."""
-import errno, json, os, subprocess, sys, tempfile, threading, time
+import errno, json, os, re, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
 import k33_daemons as k  # noqa: E402
@@ -118,9 +118,13 @@ def main():
         out['trace'] = [l.strip() for l in logs().splitlines() if 'k166:' in l][-3:]
         out['load'] = os.getloadavg()[0]
         defect = out['rename'] == 0 and out.get('rmdir') == 0
+        t = re.search(r'k166: rename same=(\d+) ssh=(\d+) dsh=(\d+) s_lane=(\d+) d_lane=(\d+)', ' '.join(out['trace']))
+        shard = bool(t) and t.group(1) == '0' and t.group(2) == t.group(3) and t.group(4) == t.group(5)  # two directories on one lane shard
+        out['shard_condition_held'] = shard
+        if not shard: print('K166 SETUP: the rename trace does not show same=0, ssh==dsh and s_lane==d_lane; not a test of K166')
+        rc = (1 if defect else 0) if shard and out['rename_returned_while_parked'] and out['threads_done'] else 2
         print('K166 ' + json.dumps(out), flush=True)
         print('K166 ' + ('DEFECT' if defect else 'no defect in this run'), flush=True)
-        rc = 1 if defect else (0 if out['rename_returned_while_parked'] and out['threads_done'] and out['trace'] else 2)
         m.close(); rm.close()
     except AssertionError as e:
         print('K166 SETUP: %s; out=%s' % (e, out))
