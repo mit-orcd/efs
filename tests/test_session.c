@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "test_tmpdir.h"
+#include "../src/meta/meta_apply/init.h"
 
 static int failures = 0;
 
@@ -1589,6 +1590,9 @@ static void test_k150_window_growth(void)
     uint32_t cshards[N+2];for(uint32_t i=0;i<N;i++)cshards[i]=FIRST+i;cshards[N]=LOCKONLY;cshards[N+1]=ish;
     for(unsigned i=0;i<N+2;i++){int sk=7;CHECK(efs_session_collect(kv,cshards[i],u,1,5000,5000,&sk)==EFS_OK&&!sk,"collect");}
     c=windows_of(kv);
+    printf("k150-measure: shards=%u before: OPID rows=%u bytes=%u WAIT rows=%u bytes=%u EDGE rows=%u bytes=%u | after: OPID rows=%u bytes=%u WAIT rows=%u bytes=%u EDGE rows=%u bytes=%u (the never-collected session keeps %u OPID rows)\n",
+           N+2,before.rows[0],before.bytes[0],before.rows[1],before.bytes[1],before.rows[2],before.bytes[2],
+           c.rows[0],c.bytes[0],c.rows[1],c.bytes[1],c.rows[2],c.bytes[2],(unsigned)N);
     CHECK(c.rows[0]==N&&c.rows[1]==0&&c.rows[2]==0,"K150: after the collect only the never-collected session keeps windows");
     CHECK(c.bytes[0]<before.bytes[0],"K150: bytes of the live session's OPID windows gone");
     for(unsigned i=0;i<N+2;i++){
@@ -1645,6 +1649,23 @@ static void test_k150_floor_replay(void)
     /* the stored window (receipt 7, watermark 6) meets a collect at 7 and the floor takes max(ack, watermark) */
     CHECK(efs_session_collect(kv,300,u,1,7,0,&sk)==EFS_OK&&!sk,"collect 7");
     CHECK(!efs_session_floor(kv,300,u,1,EFS_FLOOR_OP,&f)&&f==7,"floor 7");
+    /* opid_item records nothing for a covered seq and records a seq above the floor */
+    {uint8_t k[EFS_KV_KEY_MAX],v[EFS_OPID_VAL_MAX];struct efs_kv_item it;struct efs_opid_req oq={0};
+     struct efs_opid_reply orp={.rc=EFS_OK};oq.id=id5;
+     CHECK(opid_item(kv,300,&oq,&orp,k,v,&it)==0,"covered seq: no receipt item");
+     oq.id=k150_id(u,1,8);CHECK(opid_item(kv,300,&oq,&orp,k,v,&it)==1,"seq above the floor: recorded");}
+    /* a collect of a lower ack that still finds a collectable window never lowers the floor */
+    put_receipt(kv,300,u,0,4,0);
+    CHECK(efs_session_collect(kv,300,u,1,4,0,&sk)==EFS_OK&&!sk,"collect at a lower ack");
+    CHECK(!efs_session_floor(kv,300,u,1,EFS_FLOOR_OP,&f)&&f==7,"floor still 7");
+    /* an epoch-2 window of a shard that only established epoch 1 survives a collect for epoch 2 */
+    {uint8_t k[EFS_KV_KEY_MAX],cur[EFS_OPID_VAL_MAX],out[EFS_OPID_VAL_MAX];uint32_t kl=0,on=sizeof(out);
+     struct efs_opid_req wq={0};struct efs_opid_reply wr={.seq=3,.rc=EFS_OK};
+     memcpy(wq.id.client_uuid,u,16);wq.id.session_epoch=2;wq.id.seq=3;
+     CHECK(!efs_kv_key_opid(300,u,2,k,&kl)&&!efs_opid_fold(NULL,0,u,2,&wq,&wr,out,&on)&&!efs_kv_put(kv,k,kl,out,on),"plant epoch 2 window");(void)cur;
+     struct win_count w0=windows_of(kv);
+     CHECK(efs_session_collect(kv,300,u,2,99,0,&sk)==EFS_OK,"collect of the unestablished epoch");
+     struct win_count w1=windows_of(kv);CHECK(w1.rows[0]==w0.rows[0],"epoch 2 window kept by a collect the shard never established");}
     /* an id of another epoch is not covered by epoch 1's floor, and a collect for an epoch the
      * shard has not established changes nothing */
     struct efs_opid n1=k150_id(u,2,1);
@@ -1696,6 +1717,8 @@ static void test_k150_edge_collect(void)
     c=windows_of(kv);CHECK(c.rows[2]==0,"edge window collected");
     int verdict=0;
     CHECK(efs_lease_guarded_probe(kv,ino,1,&q,EFS_LEASE_EDGE_CLOSE,0,&verdict)==EFS_ERR_STALE,"edge replay at the floor: STALE");
+    CHECK(efs_lease_guarded_edge(kv,ino,1,&q,EFS_LEASE_EDGE_CLOSE,0)==EFS_ERR_STALE,"edge write at the floor: STALE, no window");
+    c=windows_of(kv);CHECK(c.rows[2]==0,"no edge window re-created for a covered seq");
     q.id.seq=11;CHECK(efs_lease_guarded_probe(kv,ino,1,&q,EFS_LEASE_EDGE_CLOSE,0,&verdict)==0,"above the floor: not recorded");
     efs_kv_mem_free(kv);
 }
