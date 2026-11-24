@@ -1580,14 +1580,69 @@ static int sess_leader_address(const char *host, uint16_t port, int hint,
     }
     free(payload);return rc;
 }
+/* K163: the member with the next advertised id after `after` (wrapping), not in the
+ * `skip` set of ids and not the seed, for a hint that named a member that is down.
+ * A non-hosting member's hint is the lowest member that hosts both groups, up or
+ * not, so the seed alone repeats the same dead hint. Chosen by id, not by the
+ * order of the list (the server does not promise one). Errors keep their rc;
+ * NOT_PRIMARY means no member is left. */
+static int sess_next_member(const char *host, uint16_t port, uint32_t after, uint32_t skip,
+                            uint32_t *id, char target[64], uint16_t *target_port)
+{
+    int fd=efs_connect_declared(host,port);if(fd<0)return EFS_ERR_IO;
+    efs_set_recv_timeout(fd,EFS_IO_TIMEOUT_MS);efs_set_send_timeout(fd,EFS_IO_TIMEOUT_MS);
+    uint8_t type;void *payload=NULL;uint32_t len=0;
+    int rc=send_recv(fd,EFS_MSG_LIST_NODES,NULL,0,&type,&payload,&len);close(fd);
+    if(rc || type!=EFS_MSG_LIST_NODES_REPLY || len!=sizeof(struct efs_msg_list_nodes_reply)) {
+        free(payload);return EFS_ERR_IO;
+    }
+    const struct efs_msg_list_nodes_reply *list=payload;
+    if(list->node_count>EFS_MAX_NODES) {free(payload);return EFS_ERR_PROTO;}
+    const struct efs_node *best=NULL;uint32_t best_wrap=0;
+    for(uint32_t i=0;i<list->node_count;i++) {
+        const struct efs_node *n=&list->nodes[i];
+        if(!n->port || !n->addr[0] || !memchr(n->addr,0,sizeof(n->addr)) ||
+           n->id==after || (n->id<32 && (skip>>n->id&1)) || (n->port==port && !strcmp(n->addr,host)))continue;
+        uint32_t wrap=n->id<after; /* ids after `after` first, then from the lowest */
+        if(!best || wrap<best_wrap || (wrap==best_wrap && n->id<best->id)){best=n;best_wrap=wrap;}
+    }
+    rc=EFS_ERR_NOT_PRIMARY;
+    if(best) {
+        snprintf(target,64,"%s",best->addr);*target_port=best->port;*id=best->id;rc=EFS_OK;
+    }
+    free(payload);return rc;
+}
 static int sess_rpc(const char *host, uint16_t port, const uint8_t *payload,
                     uint32_t plen, struct efs_msg_raft_mkfs_reply *out)
 {
     char target[64];snprintf(target,sizeof(target),"%s",host);uint16_t target_port=port;
     memset(out,0,sizeof(*out));out->leader_hint=-1;
+    /* K163: ids (bit per advertised id) whose dial failed, or that only hinted at one
+     * that failed, in this call; `cur` is the id of the target (0: the seed); `from`
+     * is the id to rotate away from before the next dial (0: none). */
+    uint32_t dead=0,cur=0,from=0;
     for(unsigned attempt=0;attempt<8;attempt++) {
+        if(from) {
+            /* A hint can name a member that is down: the leader before a kill, or the
+             * lowest member that hosts both groups, which a non-hosting member names
+             * whether it is up or not. Nothing was sent, so the request was not
+             * proposed: definite non-admission, the class of the NOT_PRIMARY that
+             * carried the hint. Take the next member by id that was not tried, as
+             * this attempt of the existing eight: no pause, no extra attempt. With
+             * none left the call ends NOT_PRIMARY and the caller reselects inside
+             * its own deadline; a failing LIST_NODES keeps its own rc. A member that
+             * refuses the declaration (version) is skipped like a down one. */
+            int rc=sess_next_member(host,port,from,dead,&cur,target,&target_port);
+            if(rc!=EFS_OK){out->rc=rc;return rc;}
+            from=0;
+        }
         int fd=efs_connect_declared(target,target_port);
-        if(fd<0){out->rc=EFS_ERR_IO;return out->rc;}
+        if(fd<0) {
+            if(!cur) {out->rc=EFS_ERR_IO;return out->rc;} /* the seed failing is IO */
+            if(cur<32)dead|=1u<<cur;
+            from=cur;out->rc=EFS_ERR_NOT_PRIMARY;
+            continue;
+        }
         efs_set_recv_timeout(fd,EFS_IO_TIMEOUT_MS);efs_set_send_timeout(fd,EFS_IO_TIMEOUT_MS);
         uint8_t type;void *reply=NULL;uint32_t len=0;
         int rc=send_recv(fd,EFS_MSG_RAFT_MKFS,payload,plen,&type,&reply,&len);close(fd);
@@ -1609,12 +1664,20 @@ static int sess_rpc(const char *host, uint16_t port, const uint8_t *payload,
              * After cold rejoin the owner may not advertise a leader yet;
              * retry the seed within the same finite admission budget. Never
              * retry transport failures or an ambiguous submitted command. */
-            snprintf(target,sizeof(target),"%s",host);target_port=port;
+            snprintf(target,sizeof(target),"%s",host);target_port=port;cur=0;
             usleep(50000);
+            continue;
+        }
+        uint32_t named=(uint32_t)out->leader_hint+1;
+        if(named<32 && (dead>>named&1)) {
+            /* it names a member whose dial failed in this call: go on from there */
+            if(cur && cur<32)dead|=1u<<cur;
+            from=named;
             continue;
         }
         rc=sess_leader_address(host,port,out->leader_hint,target,&target_port);
         if(rc!=EFS_OK){out->rc=rc;return rc;}
+        cur=named;
     }
     return out->rc;
 }
@@ -1994,7 +2057,8 @@ static int cmd_raft_session_fence(const char *host, uint16_t port,
     int rc = efs_session_revoke(&rpc, uuid, &res), st;
     if (rc != EFS_OK && !strcmp(res.phase, "cleanup"))
         fprintf(stderr,"session cleanup incomplete: epoch=%u shard=%u rc=%d reason=%s; resume cleanup-leases and cleanup-appends for that epoch/shard\n",res.old_epoch,res.shard,rc,res.reason);
-    if (rc != EFS_OK) fprintf(stderr,"session fence incomplete: phase=%s epoch=%u rc=%d\n",res.phase,res.epoch,rc);
+    if (rc != EFS_OK) fprintf(stderr,"session fence incomplete: phase=%s epoch=%u rc=%d%s\n",res.phase,res.epoch,rc,
+                              rc==EFS_ERR_NOT_PRIMARY?" (no member admitted the request: members were down, or refused the protocol declaration)":"");
     st = 0;
     if (rc == EFS_ERR_NOT_PRIMARY)
         st = 7;
