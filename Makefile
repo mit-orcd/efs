@@ -1050,6 +1050,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_wb_interface
 	./tests/test_open_interface
 	./tests/test_find_res_interface
+	./tests/test_find_res_interface close_is_not_refused_at_fetch_limit
 	./tests/test_put_window_interface
 	./tests/test_group_view
 	./tests/test_append_queue

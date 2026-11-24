@@ -118,11 +118,15 @@ void stat_set_size_blocks(struct stat *st, uint64_t size, uint64_t allocated)
     st->st_size = (off_t)size;
 }
 
-/* A v3. page name for a FIND of `term` (efs/command_path.h). */
-static void term_name(char *out, size_t cap, const char *term)
+/* A v3. page name for a FIND of `term` (efs/command_path.h); a nonzero
+ * `token` makes it the zero-limit close of that retained export. */
+static void page_name(char *out, size_t cap, const char *term, uint64_t token, unsigned limit)
 {
     static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     unsigned char raw[184] = {EFS_QUERY_FIND};
+    for (int i = 0; i < 8; i++) raw[4 + i] = (unsigned char)(token >> (56 - 8 * i));
+    raw[2] = (unsigned char)(limit >> 8);
+    raw[3] = (unsigned char)limit;
     size_t n = 64 + strlen(term), o = 3;
     assert(n <= sizeof(raw) && cap > 3 + (n * 8 + 5) / 6);
     memcpy(raw + 64, term, strlen(term));
@@ -136,6 +140,7 @@ static void term_name(char *out, size_t cap, const char *term)
     if (bits) out[o++] = b64[(acc << (6 - bits)) & 63];
     out[o] = '\0';
 }
+static void term_name(char *out, size_t cap, const char *term) { page_name(out, cap, term, 0, 0); }
 
 static void as_caller(uid_t uid, gid_t gid, uint32_t ngroups)
 {
@@ -294,6 +299,40 @@ static void third_fetch_is_busy(void)
     assert(stat_size(300, name, &size) == 0);
 }
 
+/* The fetch limit never refuses the close of a finished export (token set,
+ * limit 0): the python commands swallow that error, the server stream then
+ * stays retained for its 60 s idle lease, and 16 such leaks make the server
+ * refuse every new query BUSY (docs/status/2026-11/efs-query-tail-20261124.md). */
+static void close_is_not_refused_at_fetch_limit(void)
+{
+    pthread_t t[2];
+    pthread_mutex_lock(&stub_mu);
+    rpc_hold = 1;
+    pthread_mutex_unlock(&stub_mu);
+    assert(!pthread_create(&t[0], NULL, parked_fetch, "p0"));
+    assert(!pthread_create(&t[1], NULL, parked_fetch, "p1"));
+    pthread_mutex_lock(&stub_mu);
+    while (rpc_parked < 2) pthread_cond_wait(&stub_cv, &stub_mu);
+    unsigned calls = rpc_calls;
+    pthread_mutex_unlock(&stub_mu);
+    char fetch[300], next[300], shut[300];
+    term_name(fetch, sizeof(fetch), "p2");
+    page_name(next, sizeof(next), "p2", UINT64_C(0x0100000000000007), 10); /* a continuation page is a fetch */
+    page_name(shut, sizeof(shut), "p2", UINT64_C(0x0100000000000007), 0);
+    as_caller(1005, 2005, 0);
+    off_t size;
+    pthread_mutex_lock(&stub_mu);
+    rpc_hold = 0; /* a wrongly admitted request now returns instead of parking; the two parked fetches stay counted until the broadcast below */
+    pthread_mutex_unlock(&stub_mu);
+    assert(stat_size(300, fetch, &size) == -EBUSY && rpc_calls == calls); /* a fetch is refused */
+    assert(stat_size(300, next, &size) == -EBUSY && rpc_calls == calls);
+    assert(stat_size(300, shut, &size) == 0 && rpc_calls == calls + 1); /* the close reached the server */
+    pthread_mutex_lock(&stub_mu);
+    pthread_cond_broadcast(&stub_cv);
+    pthread_mutex_unlock(&stub_mu);
+    for (int i = 0; i < 2; i++) assert(!pthread_join(t[i], NULL));
+}
+
 /* F1, F2 (Task EC): two callers fetch the same directory and term at once.
  * Same uid and gid with other supplementary groups: each must be served
  * the result fetched with its own groups. Two uids: neither may see a miss
@@ -421,6 +460,7 @@ int main(int argc, char **argv)
     RUN(many_terms_through_sixteen_slots);
     RUN(byte_budget);
     RUN(third_fetch_is_busy);
+    RUN(close_is_not_refused_at_fetch_limit);
     RUN(same_term_pairs);
     RUN(concurrent_callers);
     if (g_list)
