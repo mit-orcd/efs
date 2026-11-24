@@ -7,7 +7,7 @@
 - **Purpose and gate:** the Stage 1 acceptance runs (every VERIFY and FIXED row owes a run on the frozen candidate) and the Stage 2 matrix share one candidate, so the plan says which few runs cover the rows. Linked: [Stage 2 run map](stage2-run-map-20261122.md) (38 items, 11 h on two hosts), [checklist](../alpha-1.0-2plus1-checklist.md), the K rows under `docs/status/k/`, [documents page](stage2-documents-20261124.md).
 - **Tested source:** devel `f6704c81d` (branch `claude/s5-stage2-docs-5c7848`, no product change). The Mac checks ran in this worktree; node9900 received one gzipped `git archive` of this commit under `/tmp/efs-s5-a` for the host-side checks of the [documents page](stage2-documents-20261124.md).
 - **Environment of the checks on this page:** macOS (the Mac cannot build EFS); no run on a cluster; node9900 reached through `.claude/coord-scripts/orcd`.
-- **What changed since Nov 21:** the register went from 42 VERIFY rows to 53 VERIFY and 79 FIXED (168 rows). New since Nov 21 (the rows the Nov 21 table did not map): VERIFY K106, K111, K153, K156, K157, K159, K161, K163, K164, K166, K168 and FIXED K160, K162, plus the FIXED rows whose Owed lines name live runs. Five rows are OPEN (K150, K158, K165, K167 and one more) and six DECIDED; none of them is owed a run here.
+- **What changed since Nov 21:** the register went from 42 VERIFY rows to 53 VERIFY and 79 FIXED (168 rows). New since Nov 21 (the rows the Nov 21 table did not map): VERIFY K106, K111, K153, K156, K157, K159, K161, K163, K164, K166, K168 and FIXED K160, K162, plus the FIXED rows whose Owed lines name live runs. Five rows are OPEN (K134, K150, K158, K165, K167) and six DECIDED; none of them is owed a run here.
 
 ## Mechanical checks (Mac, this worktree)
 

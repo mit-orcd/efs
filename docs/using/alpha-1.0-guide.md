@@ -17,7 +17,12 @@ on a trusted network and read the [limitations](../release-notes/alpha-1.0.md).
 - **Nodes:** at least 3, at most 16 storage nodes (`EFS_MAX_NODES`), each on
   its **own host**. Several daemons on one host work and are used in tests,
   but they are not independent failure domains and are not a supported
-  deployment.
+  deployment. *Wording pending the user (run map question 1):* decision D48
+  (Nov 10) names the qualified sizes 3, 6 and 9 members, and the user's Nov 21
+  rule says a run needs no particular host. If A3 and A4 are reworded to
+  those, this bullet says: qualified sizes are 3, 6 and 9 members, one host
+  with private ports is enough for a run, and a production cluster still wants
+  one member per host. If A4 stays as written, this bullet stays as it is.
 - **Protection:** 2+1 only. Every chunk is two data fragments and one
   parity fragment on three distinct nodes; one node can be lost. Four or
   more nodes add capacity and spread work; they do **not** add protection
@@ -242,6 +247,37 @@ enough members are back and `efs-mgmt raft-session fence` or the next session
 cleanup retires them. A refusal (the session moved to another epoch) that
 arrives before a majority sealed fails the stop.
 
+### A dead client that held a file open for append (K129)
+
+If a client is killed (`SIGKILL`, power-off) while it has a file open for
+append, another client's append to that file fails with `EIO` after about
+26 s. The failing client logs one line, `append-foreign-open ino=N ...
+holder=<uuid> ...`. Nothing expires the dead session by itself in alpha 1.0
+(the user decided on Nov 21: the operator fences it). The steps, in full in
+the [failure route](../how-it-works/failure-routes.md#append-foreign-open):
+
+1. Confirm that the owner is dead; the line alone does not prove it. On the
+   host that ran the mount, `pgrep -a efs` shows no efs-fuse process for that
+   mount point and `stat MOUNTPOINT` fails with `Transport endpoint is not
+   connected`. A host you cannot reach is not proof.
+2. Name the session from the cluster alone:
+   `efs-mgmt raft-append-holders NODE:PORT INO` (read-only; any member's
+   address works) prints one `holder uuid=... epoch=... shard=... rows=...`
+   line per session with OPEN rows. Run it twice a few seconds apart: a live
+   owner's `rows` fall to 0. `holder=none` in the client line means nobody
+   holds the rows now: retry the write and fence nothing.
+3. Fence: `efs-mgmt raft-session NODE:PORT fence UUID`. If it prints
+   `session cleanup incomplete`, resume it with `cleanup-leases` and
+   `cleanup-appends` as that message says.
+
+With one member down the fence still completes (K163, K168): the command
+keeps its 15 s deadline for BEGIN, the session reads and the final ACK, retries
+BEGIN on `BUSY`, and a failed dial to a hinted member returns at once and the
+call goes on to the next member by id. A member's NOT_PRIMARY hint names a
+member it believes is up, or none (K168; a member dead for less than about
+6 s can still be named). A fence that cannot finish still exits non-zero and
+can be run again.
+
 ### `df`
 
 `df /mnt/efs` reports logical 2+1 capacity from cached member figures:
@@ -436,6 +472,7 @@ to PASS. See the [release blockers](../release-notes/alpha-1.0.md#open-items-tha
 | A client is stopped while a node is down | K54 now seals a strict majority of configured storage members, with unchanged membership, before durable revocation; the earlier all-member failure is retained as baseline evidence | Clean unmount with one member down passed focused TCP/RDMA gates on intel1 and node9901. The real-host orcd-mini stage remains NOTRUN. Insufficient sealing still fails closed at `phase=storage-fence`; a failed revoke is never a clean stop. See [K54 evidence and remaining gate](../status/2026-10/k54-member-down-unmount-20261030.md) |
 | Two nodes down at once | Stripes with fragments on both are unreadable; a metadata group with two of its three voters down has no quorum | `EIO` or timeouts for the affected files; `fsync`/`fdatasync` of a file with such a stripe return `EIO` and the client log names the stripe (`1 of 3 durable; need 2`) until a node returns; with two of nodes 1–4 down in one group, metadata operations on that group stop until a node returns |
 | Client process dies | Writes it had not yet published are lost (D28); its abandoned uploads are collected | `Abandoned uploads` counters in `status` |
+| A client dies with a file open for append (K129) | Its OPEN append rows stay until an operator fences its session; no session expires by itself in alpha | Another client's append to that file gets `EIO` after about 26 s and logs `append-foreign-open`; see the section above |
 | A daemon crashes, is killed or stops forced (rc 3) | Its roots restart "recovery uncertain". Verified recovery (K36) proves the boot counter, the reclaim journal, the session certificates, every local fragment and every published reference, drops what it cannot prove, marks those stripes and packed segments for rebuild on return and then clears the fence | While the node is away, writes and reads go on as with one node down, and `fsync` succeeds with two durable fragments and a mark (run: `fsync` OK before, during and after the kill; files exact). After the restart and until recovery is verified the node refuses COMMIT: `fsync` marks every stripe with a fragment on that node degraded and returns `EIO` only for a stripe that needs that fragment. Afterwards the node COMMITs again and the marked stripes are rebuilt on it. A write acknowledged by the crashed run and not yet committed is not proven by recovery (K35 treats that fragment as lost). The log says `recovery: verified in N ms`; `sync-status` shows `recovery running phase=…`, then `recovery verified` with its counts (`segments checked= missing= marked= … rebuilt=`), or `recovery FAILED` and the reason (the node then stays fenced until a restart verifies it) |
 | A packed segment loses two fragments | No rebuild source is left; the segment is reported, never healed | `Protection: LOST: U packed segments lost two or more fragments`, `Degraded segments: … unrecoverable=U`; the files in it read `EIO` until they are rewritten or removed, which retires the mark |
 | Sudden power loss | Not qualified (W71, deferred); the restart is unclean as above | Unknown durability; then as above |
