@@ -968,14 +968,13 @@ pending:
     return rc==EFS_OK?EFS_ERR_BUSY:rc;
 }
 
-/* EFS_OPEN_RETRY_STATS=1: the longest pass of the worker (every duty but the sleep), printed at stop. K150
- * review: the receipt collector runs in its own thread, so a group without a leader must not show here. */
-static uint64_t g_pass_max_ms, g_pass_n, g_duty_max_ms[3];
-
 /* A lost last-close reply must not pin the shared ACK indefinitely until
  * unmount. Retry oldest ownership first, with bounded per-pass RPC time. */
 static pthread_t g_open_retry_thread;
 static int g_open_retry_running, g_open_retry_started;
+/* EFS_OPEN_RETRY_STATS=1: the longest pass of the worker (every duty but the sleep), printed at stop. K150
+ * review: the receipt collector runs in its own thread, so a group without a leader must not show here. */
+static uint64_t g_pass_max_ms, g_pass_n, g_duty_max_ms[3];
 /* Both queues share the bounded identity window. A lease admission wait
  * can consume the entire pass while an older abandoned CREATE owns the
  * slot that would unblock it. Reserve half the pass for CREATE proof;
