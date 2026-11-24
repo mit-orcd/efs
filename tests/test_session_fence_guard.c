@@ -15,9 +15,9 @@ static int failures;
 #define SH 7u
 static struct efs_txn_parts parts(void){struct efs_txn_parts p;memset(&p,0,sizeof(p));p.n=2;p.shard[0]=SH;p.shard[1]=9;return p;}
 static void tid(struct efs_txid *t,uint8_t n){memset(t,0,sizeof(*t));t->bytes[0]=n;}
-static int guard(struct efs_kv *kv,const struct efs_txid *t,const uint8_t *key,uint32_t kl,const uint8_t row[8])
+static int guard(struct efs_kv *kv,const struct efs_txid *t,const uint8_t *key,uint32_t kl,const uint8_t row[EFS_SESS_LOCAL_VAL])
 {
-    struct efs_txn_parts p=parts();uint8_t wire[12]={0,0,0,8};memcpy(wire+4,row,8);
+    struct efs_txn_parts p=parts();uint8_t wire[4+EFS_SESS_LOCAL_VAL]={0,0,0,EFS_SESS_LOCAL_VAL};memcpy(wire+4,row,EFS_SESS_LOCAL_VAL);
     return efs_txn_apply_prepare(kv,EFS_TXN_GUARD_VALUE,t,&p,key,kl,wire,sizeof(wire));
 }
 static int end(struct efs_kv *kv,const struct efs_txid *t,int d)
@@ -27,25 +27,25 @@ static int end(struct efs_kv *kv,const struct efs_txid *t,int d)
     for(unsigned i=0;i<p.n && rc==EFS_OK;i++)rc=efs_txn_resolve(kv,t,p.shard[i],d);
     return rc;
 }
-static struct efs_kv *fresh(uint8_t uuid[16],uint8_t *key,uint32_t *kl,uint8_t row[8])
+static struct efs_kv *fresh(uint8_t uuid[16],uint8_t *key,uint32_t *kl,uint8_t row[EFS_SESS_LOCAL_VAL])
 {
-    struct efs_kv *kv=efs_kv_mem_create();uint32_t n=8;
+    struct efs_kv *kv=efs_kv_mem_create();uint32_t n=EFS_SESS_LOCAL_VAL;
     memset(uuid,0,16);uuid[0]=42;
     CHECK(kv && efs_session_create(kv,uuid,1)==EFS_OK && efs_session_register(kv,uuid,1,SH)==EFS_OK &&
           efs_session_establish(kv,SH,uuid,1)==EFS_OK,"setup: session epoch 1 established on the shard");
-    CHECK(efs_kv_key_sess_local(SH,uuid,key,kl)==EFS_OK && efs_kv_get(kv,key,*kl,row,&n)==EFS_OK && n==8,"setup: row read");
+    CHECK(efs_kv_key_sess_local(SH,uuid,key,kl)==EFS_OK && efs_kv_get(kv,key,*kl,row,&n)==EFS_OK && n==EFS_SESS_LOCAL_VAL,"setup: row read");
     return kv;
 }
 int main(void)
 {
-    uint8_t uuid[16],key[EFS_KV_KEY_MAX],row[8],now[8];uint32_t kl=0,n;struct efs_txid a,b,c;struct efs_kv *kv;
+    uint8_t uuid[16],key[EFS_KV_KEY_MAX],row[EFS_SESS_LOCAL_VAL],now[EFS_SESS_LOCAL_VAL];uint32_t kl=0,n;struct efs_txid a,b,c;struct efs_kv *kv;
     tid(&a,1);tid(&b,2);tid(&c,3);
     puts("# == (a) fence arrives while append/REPORT transactions hold the guard, undecided");
     kv=fresh(uuid,key,&kl,row);
     CHECK(guard(kv,&a,key,kl,row)==EFS_OK,"A (append) prepares the guard");
     CHECK(guard(kv,&b,key,kl,row)==EFS_OK,"B (REPORT) prepares the guard at the same time");
     CHECK(efs_session_fence_local(kv,SH,uuid,2)==EFS_ERR_BUSY,"fence: BUSY while A and B are prepared");
-    n=8;CHECK(efs_kv_get(kv,key,kl,now,&n)==EFS_OK && !memcmp(now,row,8),"row unchanged by the refused fence");
+    n=EFS_SESS_LOCAL_VAL;CHECK(efs_kv_get(kv,key,kl,now,&n)==EFS_OK && !memcmp(now,row,EFS_SESS_LOCAL_VAL),"row unchanged by the refused fence");
     CHECK(efs_session_establish(kv,SH,uuid,2)==EFS_ERR_BUSY,"establish of a newer epoch: BUSY while guarded");
     CHECK(efs_session_establish(kv,SH,uuid,1)==EFS_ERR_BUSY,"idempotent establish of the same epoch: BUSY while guarded");
     CHECK(end(kv,&a,EFS_TXN_COMMIT)==EFS_OK,"A commits and resolves");
@@ -81,9 +81,9 @@ int main(void)
     kv=fresh(uuid,key,&kl,row);
     {struct efs_txn_parts p=parts();
      CHECK(guard(kv,&a,key,kl,row)==EFS_OK,"guard held by A");
-     CHECK(efs_txn_prepare_excl_value(kv,&b,&p,key,kl,row,8,EFS_TXN_PUT,row,8)==EFS_ERR_BUSY,"exclusive same-bytes image (utimens / pending CREATE owner) of B: BUSY");
+     CHECK(efs_txn_prepare_excl_value(kv,&b,&p,key,kl,row,EFS_SESS_LOCAL_VAL,EFS_TXN_PUT,row,EFS_SESS_LOCAL_VAL)==EFS_ERR_BUSY,"exclusive same-bytes image (utimens / pending CREATE owner) of B: BUSY");
      CHECK(end(kv,&a,EFS_TXN_COMMIT)==EFS_OK,"A ends");
-     CHECK(efs_txn_prepare_excl_value(kv,&b,&p,key,kl,row,8,EFS_TXN_PUT,row,8)==EFS_OK,"exclusive image of B: OK");
+     CHECK(efs_txn_prepare_excl_value(kv,&b,&p,key,kl,row,EFS_SESS_LOCAL_VAL,EFS_TXN_PUT,row,EFS_SESS_LOCAL_VAL)==EFS_OK,"exclusive image of B: OK");
      CHECK(guard(kv,&c,key,kl,row)==EFS_ERR_BUSY,"guard of C: BUSY under B's exclusive intent");
      CHECK(efs_session_fence_local(kv,SH,uuid,2)==EFS_ERR_BUSY,"fence: BUSY under B's exclusive intent");
      CHECK(end(kv,&b,EFS_TXN_COMMIT)==EFS_OK && guard(kv,&c,key,kl,row)==EFS_OK,"B commits (same bytes): C's guard with the old image still OK");
