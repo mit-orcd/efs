@@ -1990,6 +1990,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D58 — K150: build the receipt-window collection (user, Nov 24)
+
+Asked "K150: publish the uncollected receipt rows of a never-fenced session as a known limit?", the user answered "Build the fix". [K150](../status/k/K150.md): a session's OPID, WAIT and lease-edge windows on every inode shard it touched are collected once the client has acknowledged them (an acknowledgement floor on the per-shard local row, a collect step, a fan-out to idle shards; design on the [page](../status/2026-11/k150-receipt-windows-20261121.md)). Session R2 writes a plan against current code first, with the replay argument and the complete list of readers that must consult the floor; the plan is reviewed before any product change. Not decided by the user: whether operator-free fencing of dead sessions is part of it (the page calls it a separate piece).
+
 ### D57 — K165: rework the rename and keep the victim pin (user, Nov 23)
 
 Asked "K165: accept the rename retry cost as a known limit for alpha?", the user answered "Rework rename". After the first measurement of the pin (rename attempts down to one, write EIO nearly gone, writers to the replaced file 5 to 15 times slower), asked "K165: keep the rename pin and make refused writers wait on the rename's verdict?", the user answered "Keep the pin". [K165](../status/k/K165.md): the rename pins the replaced file's inode row and lanes before its other PREPAREs; a writer refused by the pin waits on an event, not on a sleep ladder; the K121 and K126 compare stays; the K131 test's 30 s budget is not raised. Not decided by the user and set by the coordinator: a new client-visible error at a higher rate than on devel stops the work and comes back to the user; the 50 ms pause of a rename answered STALE is removed in the client.
