@@ -8,9 +8,9 @@ During the park the victim is truncated through the other mount (os.truncate to 
 the truncate's result and wall time, the rename's result, the busy lines in the truncating mount's log, the content afterwards.
 Question answered: does a truncate beside a handler stuck for more than 1 s fail with EBUSY after its client ladder, or wait?
 MODE=fail instead arms EFS_FAULT_RENAME_PIN_WAIT_FAIL_FILE: the pin's wait fails once (an ambiguous wait), the rename is refused, and the run
-checks that no pin stands (a truncate of the victim returns at once) and that the same rename then succeeds.
+checks that the failure was injected and logged, that the rename still completes (the client retries the NOT_PRIMARY as a new transaction, so the failed one's pins must be gone) and that no pin stands (a truncate returns at once).
 Asserts (exit 1 on a violation, printed as `K165T FAIL`): hold mode: the truncate never returns EBUSY and does not finish during the park;
-fail mode: the first rename fails, the truncate returns 0 in under 3 s, the second rename succeeds.
+fail mode: the fault is logged, the rename completes, the truncate returns 0 in under 3 s.
 Exit 0 when the run was valid and held; 2 on a setup failure (the park never held)."""
 import errno, json, os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -54,9 +54,10 @@ def main():
             try: os.truncate(w.path / 'dd/target', 5000); out['truncate'] = 0
             except OSError as e: out['truncate'] = errno.errorcode.get(e.errno, e.errno)
             out['truncate_s'] = round(time.monotonic() - t0, 2)
-            out['rename_second'] = one()
+            out['source_gone'] = not (m.path / 'sd/source').exists()
+            out['size_after'] = (w.path / 'dd/target').stat().st_size if (w.path / 'dd/target').exists() else None
             out['fault_logged'] = le.count(c, 'fault pin wait failed once')
-            bad = out['rename_first'] == 0 or out['truncate'] != 0 or out['truncate_s'] >= 3 or out['rename_second'] != 0 or not out['fault_logged']
+            bad = out['rename_first'] != 0 or out['truncate'] != 0 or out['truncate_s'] >= 3 or not out['source_gone'] or not out['fault_logged']
             print('K165T ' + json.dumps(out), flush=True)
             print('K165T ' + ('FAIL' if bad else 'PASS fail-mode'), flush=True)
             m.close(); w.close()
