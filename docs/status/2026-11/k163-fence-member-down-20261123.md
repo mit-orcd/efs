@@ -234,12 +234,12 @@ Four existing tests slice `raft_host.c` and needed stubs for the new helpers (`t
 `test_readindex_pair`, `test_query_target_route`); the `make -i test` run showed their failures, the ASan run showed `readindex_pair`;
 all four pass on node9900 after the stub change.
 
-Final host run, head `596b8db43` (round-2 head `fe145a06a` with devel `e2d0667c2` merged), node9900, load 2 to 7, logs `j-*.log`
-(SHA256SUMS hashes to `f8f8fc4f3ad7ebf5...`): build rc 0; unit, writers, `test_lookup_read_group`, `test_readindex_operation`, `test_readindex_pair`,
-`test_query_target_route`, `test_k163_stale_hint` and `test_k168_hint_down` all PASS (live: member 2 stopped, hints moved off it in 12 s);
-K168 mutants 9 of 9 killed (6 by unit, 3 by writers: B1, N1, query path), unmutated PASS; `make -j16 test EFS_TEST_JOBS=8` rc 0, no ignored
-errors; TSan 70 run, 0 failed; ASan 84 run, 0 failed. Not rerun at this head: the 36-fence loops and the K54 ladder (36 of 36 and PASS at
-`173f6653c`; the round-2 changes are in the query path and tests only).
+Final host run, head `098dd7321` (round 3 on `596b8db43`, devel `e2d0667c2` merged), node9900, load 0.2 to 3, logs `j-*.log`
+(SHA256SUMS hashes to `f3f1443415178c5b...`; the logs of the earlier run on `596b8db43` were overwritten by this one): build rc 0; unit, writers,
+`test_lookup_read_group`, `test_readindex_operation`, `test_readindex_pair`, `test_query_target_route`, `test_k163_stale_hint`,
+`test_k168_hint_down`, `test_forward_once`, `test_propose_hold_ownership` all PASS; K168 mutants 11 of 11 killed (6 by unit, 5 by writers: B1, N1,
+query path, sink raw pick, raw pick in a hint variable), unmutated PASS; `make -j16 test EFS_TEST_JOBS=8` rc 0, no ignored errors; TSan 70 run,
+0 failed; ASan 84 run, 0 failed. Not rerun at this head: the 36-fence loops and the K54 ladder (36 of 36 and PASS at `173f6653c`).
 
 ## Reproduce
 
