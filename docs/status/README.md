@@ -19,6 +19,12 @@ living documents stay here, including the dated
 ## Current
 
 [Unlock selective diagnostics](../../results/soak/unlock-selective-integration-20261123.md): local controls PASS, natural cause OPEN, no product fix; stopped soak remains INTERRUPTED_BY_USER_BEFORE_24H_WITH_FAILURES. Standalone [classifier and workload](../../scripts/evidence/unlock-refusal/diagnostic.py), [classifier regression](../../scripts/evidence/unlock-refusal/test_classification.py), and [refusal controls](../../scripts/evidence/unlock-refusal/check.py) exclude the unqualified launcher. Producer completion timestamps and full-client capture/lifecycle qualification remain NOTRUN.
+[Coverage selective integration](../../results/soak/coverage-phase-readiness-20261123.md):
+bounded roundtrip instrumentation and 38 local marker/collector tests PASS;
+six native controls PASS at original 15s/75s deadlines. Current-source EFS
+reproduction and shared Linux launcher qualification NOTRUN; natural causes
+OPEN. Stopped soak outcome remains INTERRUPTED_BY_USER_BEFORE_24H_WITH_FAILURES;
+no restart authorized. Candidate is diagnostic preparation, not a product fix.
 
 [Stage 3 experiment review](2026-11/stage3-experiment-review-20261123.md): nine archived experiment branches of Nov 22 reviewed against current code. No product change qualifies; six are taken as documentation and tools after edits (data, commit, rounds, admission, barrier, leases), three are parked (baseline, tickets, proofs). Nothing ran on Linux; Stage 3 acceptance stays OPEN.
 

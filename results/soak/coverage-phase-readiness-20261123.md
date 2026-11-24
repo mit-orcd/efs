@@ -167,3 +167,77 @@ Retained local log SHA256:
 
 All useful local marker/collector work is complete. Archive-ready handoff;
 EFS reproduction and remote-launch qualification remain NOTRUN, causes OPEN.
+
+## Selective integration qualification on current devel
+
+Candidate source `1144ed54eb48505995e2053c4852ab52d78aadc0` is selectively
+rebuilt on `23cdb52a6e5134e94881805c01a9fd1460c5a139`; the earlier sections
+record historical handoff evidence, not tests of this candidate. Tests below
+ran the identical candidate source bytes before its commit. No product binary
+was built. macOS 27.2.1 arm64, Python 3.15.2, native temporary filesystem,
+buffered I/O, serial jobs=1, no cluster/transport/mount service. Fixtures are
+bounded by the original selected case; roundtrip uses 30 four-byte files.
+
+The native roundtrip regression now fails explicitly on missing, invalid,
+overflow, foreign-case or incomplete event capture. Native controls and both
+roundtrip runner tests require exactly one selected/result case and the suite
+completion marker. Original workload FAIL remains independent of observer
+success; no assertion, deadline, denominator or error was relaxed. The shared
+collector itself is reused unchanged. `tools/graphify/routes.json` is unchanged.
+
+PASS: 7 roundtrip tests (15.790s), 12 deep, 6 mtime, 7 listing, 6 names tests.
+Roundtrip native capture: 98 events, zero missing/invalid/overflow, complete
+adjacent intervals. Deliberate 30s write stall: original 15s watchdog FAIL as
+expected, 15.134s including cleanup, last marker `write-close-00`, no fabricated
+interval. PASS: six native controls, each exactly 1/1 PASS and empty fixture
+cleanup, with original 15s/75s deadlines. These are local diagnostic controls;
+current-source EFS reproduction remains NOTRUN and natural causes remain OPEN.
+
+Retained failed attempts: initial 7-test run had two socket-bind EPERM errors
+from execution restrictions; permitted retry had two failures in the newly
+added denominator assertion because it counted six TSV metadata lines as
+case rows. Corrected checks exclude metadata and independently verify selected
+case and completion; final run PASS. Neither failure is an EFS product defect.
+
+Reproduce from this candidate using the commands above plus
+`python3 scripts/evidence/coverage-timeouts/native-controls.py`. Temporary Unix
+socket binding must be allowed. Every test deletes its native payload/socket;
+no raw payload is retained. Logs remain ignored at
+`artifacts/coverage-integration/` in the private clone
+`/Users/mike/Documents/Codex/2026-11-23/efs-coverage-integration/outputs/efs-coverage`.
+Log hashes (including unsuccessful attempts):
+
+- `roundtrip.log`: `2b020d28f2122465f0ed6720e986bb372263b963682dab1b6017dd6042acd5dc`.
+- `roundtrip-permitted.log`: `7536d19347f46da6945baff944e9496bd460a803e641375bba0f8d5875dc03ee`.
+- `roundtrip-corrected.log`: `a5dd987e60a5398f486f18844cf1ed0d52d0892624a19d64251ac3079465c787`.
+- `shared-results.json`: `0c2e5699be10c44a0a8768d129425a1769fbcc77705510b31b47a59ce32c8993`.
+- `native-controls.json`: `702e88fe59f34bd4cfd9dea49293159f52061ecb8dbe9d96cfc86677d8248936`.
+- `graph-build.log`: `d158c01c8237e81aa3b1d8d17fee8c2a52ced31a0c67314cee7bcc45d0d6f3a5`.
+
+Canonical graph rebuild PASS: 23498 nodes, 97281 edges, eight known-bug
+navigation checks. Graph regressions PASS: 13 tests in 82.010s. Preserved limits:
+protocol.h partial parse at line 391, 89 files without symbols, 3022 unresolved
+calls; paraphrase ownership 4/24 within ten nodes is reported, not asserted.
+Initial docs-check FAIL required regenerated architecture pages after the
+hand-written testing-guide addition; `python3 docs/gen-architecture-full.py`
+then `make docs-check` PASS. Generated outputs were rebuilt locally against
+this integration base, never copied from the old branch. Integration must
+regenerate these snapshots again if its final source head differs.
+
+Dependencies: existing deep collector and suite worker transport already on
+base devel; no ENOMEM code dependency for local marker tests. ENOMEM owner
+`01a20b64-0ea6-7a10-aaa7-553d145410c8` owns shared containment implementation.
+The wiring contract above is unchanged: Collector is a context manager exposing
+`env` and `result()` and owns only its socket/thread. It is not a launcher.
+Interface coordination was sent to that owner and integration; an executable
+coverage adapter and owner-only Linux qualification remain NOTRUN. No duplicate
+generic launcher was introduced. Lease/cgroup/process closure and error/result
+accounting remain independent fail-closed gates before any remote allocation.
+
+No shared merge, push, remote diagnostics, disk/snapshot action, evidence pruning
+or soak restart occurred. The parent retains allocation/deployment authority;
+the integration chat alone owns shared devel merges.
+
+- `graph-tests.log`: `7ea8f3b08a2f1110cdfdb047fc9b31aaee8c0e55f268a224e5fe19dc1a16c1ff`.
+- `docs-check.log`: `ad24429e87f08669459f307439122aaebc46a5758f847a1631d5e44e785cc699`.
+- `docs-check-regenerated.log`: `e78e86c92b1961a5d16a17e8282beb6a5a2e592b95a2a4a57696f4ded66a34b3`.
