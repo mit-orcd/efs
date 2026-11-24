@@ -118,7 +118,8 @@ def main():
         print('UNCONSUMED-PIN ' + json.dumps(r), flush=True)
     if not os.environ.get('K159_KEEP'):
         ed = Path.home() / 'bin' / 'edelete'
-        subprocess.run([str(ed), '--force', '--delete', str(work)] if ed.exists() else ['rm', '-rf', str(work)])
+        if ed.exists(): subprocess.run([str(ed), '--force', '--delete', str(work)])
+        else: print('kept (no ~/bin/edelete)', work)
     return 0
 
 
