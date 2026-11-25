@@ -38,11 +38,13 @@ r = profile.run(a)
 assert r['verdict'] == 'PASS', r
 drained, blocked = r['phases']['drained'], r['phases']['controlled']
 assert drained['writes'] > 0 and blocked['ops_s'] >= 0.5 * drained['ops_s'], ('blocked rate fell below half the drained rate', drained, blocked)
+iostats_members = 0
 for n in (1, 2, 3):
     text = (a.output / ('n%d.log' % n)).read_text()
     values = re.findall(r'telemetry: overflow=(\d+)', text)
     assert values and max(map(int, values)) > 0, ('no overflow accounting', n)
-    assert 'raft-obs: ' in text and 'iostats: ' in text and 'batch-obs {' in text
+    assert 'raft-obs: ' in text and 'batch-obs {' in text
+    iostats_members += 'iostats: ' in text
     # AB: term/role events are captured under h->mu and delivered whole,
     # in order, by the reporter. Formation runs on a drained sink.
     roles = re.findall(r'^(?:\S+ )?raft-obs: g(\d+) term (\d+)->(\d+) role (\w+)->(\w+) leader=(-?\d+) '
@@ -51,6 +53,9 @@ for n in (1, 2, 3):
     assert not re.search(r'raft-obs: g\d+ term(?! \d+->\d+ role \w+->\w+ leader=-?\d+ commit=\d+ applied=\d+ t=\d+ms$)', text, re.M), ('torn role record', n)
     sync = (a.output / ('n%d-sync.log' % n)).read_text()
     assert re.search(r'slow-fsync: .*calls=[1-9][0-9]+ delay_us=40000', sync), n
+# iostats prints only once a member has served a data op, and which member does depends on chunk placement: in 3 of
+# 24 runs under load one member served none (io-stats all zero) and printed no line. At least one member must have it.
+assert iostats_members >= 1, 'no member printed iostats'
 # AB/AE: the checked unmount (session revoke through Raft) completes while the
 # sink is still blocked. Daemon exit with a blocked sink is K79
 # (tests/test_stop_blocked_stderr.py).
