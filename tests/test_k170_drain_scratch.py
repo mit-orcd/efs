@@ -118,8 +118,8 @@ int efs_dcache_flush_pressure_ino(efs_ino_t ino){
 }
 int efs_client_report_pressure_ino(efs_ino_t ino){
  struct timespec put={0,3000000};nanosleep(&put,NULL);   /* a slow REPORT */
- pthread_mutex_lock(&test_mu);reports++;nclean[ino]+=npend[ino];npend[ino]=0;pthread_mutex_unlock(&test_mu);
- efs_buf_pressure_progress();                    /* dcache_note_committed: bodies become evictable */
+ pthread_mutex_lock(&test_mu);reports++;int hit=npend[ino]>0;nclean[ino]+=npend[ino];npend[ino]=0;pthread_mutex_unlock(&test_mu);
+ if(hit)efs_buf_pressure_progress();             /* dcache_note_committed on a hit: bodies become evictable */
  return EFS_OK;
 }
 efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){
