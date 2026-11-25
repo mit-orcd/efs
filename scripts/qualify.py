@@ -98,7 +98,7 @@ DEFAULT_FIXTURE = dict(
     turnover_timeout_s=60, catchup_timeout_s=180,
     append_failover_args='--records 8000 --writers 4 --failover step-down --interval 4 --first-event 3',
     k14_phases='1 2 3 7', gc_args='--posix', remote_tmp='/tmp', ao_base_port=0, ao_args='',
-    b6_pack_wait_s=600, b6_rebuild_s=900, b6_read_s=30, b6_write_s=90, b6_fsync_s=75,
+    placement_s=600, b6_pack_wait_s=600, b6_rebuild_s=900, b6_read_s=30, b6_write_s=90, b6_fsync_s=75,
     a13_members=5, a13_quota='2G', a13_port_offset=100, a13_files=60, a13_threads=4, a13_op_deadline_s=30,
     a13_join_timeout_s=180, a13_interrupt_s=0.1,
     c5_fence_attempts=12,
@@ -1100,10 +1100,36 @@ def g_topology(q, g):
     down = sorted(ep for ep, (up, _) in members.items() if not up)
     if down:
         return FAIL, 'members down: ' + ', '.join(down)
-    if len(hosts) < len(nodes) or c.get('owned') and not c.get('private_cluster'):
-        return NOTRUN, (f'{len(nodes)} members on {len(hosts)} host(s): not distinct failure domains '
-                        '(A4); regression evidence only')
-    return PASS, f'{len(nodes)} members up on {len(hosts)} distinct hosts'
+    # H2 (D60): the shape is a property. PASS on the shape the matrix declares for this topology;
+    # a cluster that does not match its description, or declares none, stays NOTRUN (never FAIL).
+    actual = dict(members=len(members), hosts=len(hosts),
+                  private_ports=bool(c.get('owned') or c.get('private_cluster')))
+    g.fixture['shape'] = dict(actual, declared=c.get('shape'))
+    shape = c.get('shape')
+    if shape is None:
+        return NOTRUN, (f'{len(nodes)} members on {len(hosts)} host(s): no shape declared for this '
+                        'description, so no distinct-host claim (A4); regression evidence only')
+    if shape != actual:
+        return NOTRUN, f'running shape {actual} is not the declared shape {shape}'
+    return PASS, (f'{actual["members"]} members up on {actual["hosts"]} host(s), '
+                  f'private ports {actual["private_ports"]}: the declared shape')
+
+
+def g_placement(q, g):
+    """A9, report only (D61, Q7): elections alone place the leaders, a published limit.
+    Records the measured shares; a run that could not measure is NOTRUN, never FAIL."""
+    host = q.cluster.get('mgmt_host')
+    cmd = (f'cd {shlex.quote(q.source(host))} && python3 scripts/leader_placement.py run '
+           f'--seed {shlex.quote(q.cluster.get("seed") or q.cluster["nodes"][0]["addr"])} '
+           f'--duration {float(q.fixture["placement_s"])} --json {shlex.quote(str(g.dir / "placement.json"))} '
+           f'--label {shlex.quote(q.cluster.get("name", "cluster"))}')
+    rc, text = g.run('leader-placement', host, cmd, q.fixture['placement_s'] + 120)
+    m = re.search(r'All leaders on one node: ([\d.]+) % of the run', text)
+    if rc or not m:
+        return NOTRUN, 'placement not measured: ' + outcome_from_rc(rc or 1, text)[1]
+    g.fixture['placement'] = dict(members=len(q.cluster.get('nodes', [])), seconds=q.fixture['placement_s'],
+                                  all_leaders_on_one_node_pct=float(m.group(1)))
+    return PASS, f'report only: all leaders on one node {m.group(1)} % of {q.fixture["placement_s"]} s (policy: elections alone)'
 
 
 def g_posix(script, extra=''):
@@ -2680,7 +2706,9 @@ def gates(plugins):
         Gate('identity', g_identity, 'A1, A2', 'Candidate and profile', deadline_s=600,
              doc='build identity of every daemon, client and harness tree, read live'),
         Gate('topology', g_topology, 'A3, A4, A5', 'Candidate and profile', deadline_s=300,
-             doc='status members = described nodes, all up, distinct hosts; profile recorded'),
+             doc='status members = described nodes, all up; shape recorded, PASS on the matrix-declared shape'),
+        Gate('leader-placement', g_placement, 'A9', 'Placement/capacity and decode', deadline_s=1800,
+             doc='report only: scripts/leader_placement.py, who leads each metadata group over fixture.placement_s'),
     ]
     for name, spec in plugins.items():
         factory = g_standalone_plugin if spec.get('standalone') else g_plugin
@@ -3330,6 +3358,9 @@ def matrix_errors(matrix):
             if kind not in DESTRUCTIVE:
                 errors.append(f'topology {name}: --allow {kind!r} unknown')
         if 'loopback' in topo:
+            shape = topo.get('shape')
+            if shape != dict(members=topo['loopback'], hosts=1, private_ports=True):
+                errors.append(f'topology {name}: shape {shape!r} must declare {topo["loopback"]} members, one host, private ports')
             continue
         c = topo.get('cluster')
         if not c:
@@ -3407,6 +3438,7 @@ def matrix_topology(a, p):
     a.allow = a.allow or list(topo.get('allow', []))
     for gate, sec in topo.get('deadlines', {}).items():
         a.deadline.setdefault(gate, float(sec))
+    a.matrix_shape = topo.get('shape')
     a.matrix_fixture = dict({k: v for k, v in matrix.get('fixture', {}).items() if k != 'about'},
                             **topo.get('fixture', {}))
     if 'loopback' not in topo:
@@ -3582,6 +3614,8 @@ def main(argv=None):
         loop = controller = Loopback(a, work)
         cluster = loop.description(a.private_port_base)
         cluster['fixture'] = dict(cluster.get('fixture', {}), **getattr(a, 'matrix_fixture', {}))
+        if getattr(a, 'matrix_shape', None):
+            cluster['shape'] = a.matrix_shape
     else:
         cluster = described if described is not None else json.loads(a.cluster.read_text())
         if cluster.get('private_cluster'):

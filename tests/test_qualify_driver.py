@@ -452,21 +452,47 @@ try:
                                                       '10.0.0.3:17432': (True, 1)}
     fake = tmp / 'fake-src'
     fake.mkdir()
-    def topo(name, st, hosts, rc_want, verdict, reason):
+    def topo(name, st, hosts, rc_want, verdict, reason, shape=None, owned=False):
         (fake / 'efs-mgmt').write_text(f'#!/bin/sh\ncat <<\'X\'\n{st}X\n')
         (fake / 'efs-mgmt').chmod(0o755)
         c = dict(name=name, source=str(fake), seed='10.0.0.1:17432', transport='tcp',
-                 nodes=[dict(addr=f'10.0.0.{i}:17432', host=h) for i, h in zip((1, 2, 3), hosts)], mounts=[])
+                 nodes=[dict(addr=f'10.0.0.{i}:17432', host=h) for i, h in zip((1, 2, 3), hosts)], mounts=[],
+                 owned=owned, **({'shape': shape} if shape else {}))
         (tmp / f'{name}.json').write_text(json.dumps(c))
         rc, text = run('--cluster', str(tmp / f'{name}.json'), '--out', str(tmp / f'out-{name}'), '--gates', 'topology')
         r = load(tmp / f'out-{name}/gates/topology/result.json')
         assert rc == rc_want and r['verdict'] == verdict and reason in r['reason'], (name, rc, r['reason'], text)
         return r
-    r = topo('t-pass', status.format(s='up'), ['local'] * 3, 3, 'NOTRUN', '3 members on 1 host(s)')
+    r = topo('t-pass', status.format(s='up'), ['local'] * 3, 3, 'NOTRUN', 'no shape declared')
     assert r['fixture']['members']['10.0.0.2:17432'] == dict(up=True, storage_roots=2)
+    # H2: PASS on the declared shape (recorded as a property), NOTRUN on any other shape.
+    want = dict(members=3, hosts=1, private_ports=True)
+    r = topo('t-shape', status.format(s='up'), ['local'] * 3, 0, 'PASS', 'the declared shape', want, True)
+    assert r['fixture']['shape'] == dict(want, declared=want), r['fixture']['shape']
+    topo('t-shape-hosts', status.format(s='up'), ['local'] * 3, 3, 'NOTRUN', 'is not the declared shape',
+         dict(want, hosts=3), True)
+    topo('t-shape-ports', status.format(s='up'), ['local'] * 3, 3, 'NOTRUN', 'is not the declared shape', want, False)
+    topo('t-shape-members', status.format(s='up'), ['local'] * 3, 3, 'NOTRUN', 'is not the declared shape',
+         dict(want, members=6), True)
     topo('t-down', status.format(s='DOWN'), ['local'] * 3, 1, 'FAIL', 'members down: 10.0.0.3:17432')
     topo('t-missing', status.format(s='up').replace('10.0.0.3', '10.0.0.9'), ['local'] * 3, 1, 'FAIL',
          'status reports members')
+    # H8: leader-placement is report only: PASS with the measured figure, NOTRUN (never FAIL) when it could not measure.
+    (fake / 'scripts').mkdir(exist_ok=True)
+    for tag, body, rc_want, verdict, reason in (
+            ('p-ok', 'echo "All leaders on one node: 41.5 % of the run (50.0 % of the time)."', 0, 'PASS', 'report only: all leaders on one node 41.5 %'),
+            ('p-rc', 'echo "All leaders on one node: 9.0 % of the run"; exit 1', 3, 'NOTRUN', 'placement not measured'),
+            ('p-none', 'echo "no report"', 3, 'NOTRUN', 'placement not measured')):
+        (fake / 'scripts/leader_placement.py').write_text(f'import sys\nimport subprocess\nsubprocess.run(["sh", "-c", {body!r}]); sys.exit({1 if tag == "p-rc" else 0})\n')
+        c = dict(name=tag, source=str(fake), seed='10.0.0.1:17432', transport='tcp', mounts=[],
+                 nodes=[dict(addr=f'10.0.0.{i}:17432', host='local') for i in (1, 2, 3)],
+                 fixture=dict(placement_s=1))
+        (tmp / f'{tag}.json').write_text(json.dumps(c))
+        rc, text = run('--cluster', str(tmp / f'{tag}.json'), '--out', str(tmp / f'out-{tag}'), '--gates', 'leader-placement')
+        r = load(tmp / f'out-{tag}/gates/leader-placement/result.json')
+        assert rc == rc_want and r['verdict'] == verdict and reason in r['reason'], (tag, rc, r['reason'], text)
+    assert r['verdict'] != 'FAIL' and load(tmp / 'out-p-ok/gates/leader-placement/result.json')['fixture']['placement']['all_leaders_on_one_node_pct'] == 41.5
+
     rc, text = run('--cluster', str(desc), '--out', str(tmp / 'out-t0'), '--gates', 'topology')
     assert rc == 1 and 'alpha 1.0 needs at least 3' in load(tmp / 'out-t0/gates/topology/result.json')['reason']
 
@@ -786,6 +812,14 @@ try:
     assert all('loopback' in t and 'cluster' not in t for t in matrix['topologies'].values())
     assert {'loopback-3', 'loopback-6', 'loopback-9'} <= set(matrix['topologies'])
     assert [matrix['topologies'][f'loopback-{n}']['loopback'] for n in (3, 6, 9)] == [3, 6, 9]
+    # H2: every topology declares its shape, and a wrong declaration is a matrix error.
+    for n, t in matrix['topologies'].items():
+        assert t['shape'] == dict(members=t['loopback'], hosts=1, private_ports=True), n
+    wrong = json.loads(json.dumps(matrix))
+    wrong['topologies']['loopback-6']['shape']['members'] = 5
+    assert any('loopback-6: shape' in e for e in Q.matrix_errors(wrong)), Q.matrix_errors(wrong)
+    # H8: the placement gate is report only (A9) and sits in every topology that runs the size-dependent gates.
+    assert all('leader-placement' in matrix['topologies'][f'loopback-{n}']['gates'] for n in (3, 5, 6, 9))
     assert 'soak' in matrix['topologies']['loopback-9']['gates'], 'E4 topologies retain the endurance companion'
     # Sizes that can run side by side on one host use disjoint windows: live-harness base to the A13 cluster (base+100+members).
     win = sorted((matrix['topologies'][k]['private_port_base'], matrix['topologies'][k]['port_base'] + 100 + 16)
