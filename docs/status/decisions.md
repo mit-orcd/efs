@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D62 — K169: a full `.efs` query table evicts its oldest idle stream (user, Nov 24)
+
+Asked "Evict the oldest idle .efs query stream when a server's table is full?", the user answered "Yes, evict". [K169](k/K169.md): when a member's 16-slot query export table is full and at least one stream is idle, a new query takes the slot of the least recently touched idle stream instead of being refused BUSY. A later page of the evicted stream answers STALE, which the command reports as an error; a busy stream is never evicted, and a table with no idle stream still refuses. This changes "a stream is kept until it is closed or its 60 s lease ends" for idle streams only. It is built after the K165 and K150 changes to `src/server/raft_host.c` have landed, together with a count of lease expiries and the fix for a refused close that keeps its session.
+
 ## D61 — Alpha 1.0 surface: the proposed operator commands (user, Nov 24)
 
 Asked "Question 6: which proposed operator commands are part of the alpha 1.0 surface?", the user answered "As the audit says (Recommended)". The audit is the Nov 24 table on the [surface page](../using/alpha-1.0-surface.md). **In:** `efsd --writers N` as justified operator configuration (bounded 0 to 64; `0` runs durable I/O inline), `efs-mgmt sync-status`, `pack-compact` and `raft-resync`, and also `raft-session fence` and `raft-append-holders`, which the K129 runbook needs ([D59](#d59--k129-a-dead-append-owner-is-fenced-by-the-operator-only-supersedes-d54-user-nov-21-recorded-nov-24)). **Out:** `shrink-quota` (lowers the running quota only and is lost at restart; `--quota` is the supported way), `raft-step-down` and `data-commit`. This answers run-map question 6. Owed: the surface page, the guide and `operations.md` say the same.

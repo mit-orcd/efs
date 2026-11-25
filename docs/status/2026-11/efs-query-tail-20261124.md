@@ -95,11 +95,15 @@ python3 scripts/evidence/efs-query-tail/slow.py ~/efs-artifacts/q1-20261124/r1 2
 - `scripts/evidence/efs-query-tail/slow.py` and `scripts/evidence/efs-query-tail/corr.py`: the analysis above (python 3.9).
 - `scripts/evidence/efs-query-tail/mutants.sh`: rebuilds `tests/test_find_res_interface` for the fix and for each mutant of the close exemption (expected: fixed rc 0, every mutant rc 134 or 124).
 - Expected on the unfixed tree: queries of 4 to 16 s in chains, `acquire-table-full` lines, `find-work-busy close=1` lines; on the fixed tree: max under 0.2 s, none of those lines. Cleanup: `~/bin/edelete --force --delete /tmp/efs-q1-*`, stop screens by exact pid.
-- Raw: `~/efs-artifacts/q1-20261124/` on the shared home (r1 to r8: `qlog.txt`, `driver.log`, `out/` with the member logs, `build*.log`, `SHA256SUMS`, 381 files, 83 MiB, sha256 of the sums file `92deff795cd6f1cfb2a312d5912bd0d76c8f059f551267a9f6edf0fbc6bb5b90`). Not committed. Host trees, run directories and screens were deleted.
+- Raw: `~/efs-artifacts/q1-20261124/` on the shared home (r1 to r8 and the six `g-loopback-*` gate runs: `qlog.txt`, `driver.log`, `out/` with the member logs, `build*.log`, `SHA256SUMS`, 769 files, 139 MiB, sha256 of the sums file `14ca891068b176fe362e0f6a64365367f2219d74f9ffba78c7f7b4c1b4e4d6a4`). Not committed. Host trees, run directories and screens were deleted.
 
 ## Checks on the fix head (node9900, `48093387b`, Nov 25 00:06 to 00:13 UTC)
 
 `make -j16 all` rc 0, `make -j16 efsd` rc 0, `make test` rc 0 (the new case runs as its own command and inside the whole binary), `python3 tests/test_make_test_recipe.py` rc 0, `python3 scripts/gen_settings.py --check` rc 0, `EFS_SAN_ONLY=find_res_interface bash tests/sanitizer_check.sh tsan` PASS and `asan` PASS. On the Mac: `sh scripts/rebuild-code-graph.sh`, `python3 tests/test_code_graph.py` PASS, `make docs-check` (below). Logs: `post/` in the raw directory. The host load during `make test` was 12 (my own 8-job run).
+
+## `make test` on the merged head (node9900, Nov 24 22:00 to 22:2x local)
+
+On `be1876dab` plus the deadline change, `make test` first stopped at `tests/test_concurrent_create_observer.py` (stale hash pin of `tests/posix/posix_suite.py` in `scripts/soak/concurrent_create_observer.py`), and `tests/test_make_test_recipe.py` failed on two commands without a `tests/budgets.tsv` row (`tests/test_truncate_capture.py`, `tests/test_soak_roundtrip_phase_only.py`). Both are on plain devel `d8c094684` too (not caused by this branch) and are fixed on the wave 124 branch. With those two applied in the scratch host tree only (not committed here), `make test` rc 0 (`post/make-test-k2.log`); the first run is `post/make-test-final.log`. The scratch tree and screens are deleted.
 
 ## Not checked
 
