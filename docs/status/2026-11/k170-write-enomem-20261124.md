@@ -125,10 +125,10 @@ and range: devel 453 (407 to 467, four completed runs), fixed 442 (424 to 463, f
 spread of either tree (about 60 MiB/s); five pairs cannot show a difference of that size. The earlier busy-host runs (14 runs, all
 `valid: false`, other sessions' gates on the host) showed the same shape and no failures; they are not evidence.
 
-Gates, final head: unit test PASS (modes `wake malloc partial late reserve deadline scenario`); mutants 13 of 13 KILLED (runner counts only a failed
+Gates, final head (node9900 unless stated): unit test PASS (modes `wake malloc partial late reserve deadline scenario`); mutants 13 of 13 KILLED (runner counts only a failed
 assertion); `scripts/evidence/k153/pressure_mutants.py` exit 0; `scripts/make_test_summary.sh` 685 commands, 1 failure under a loaded host
 (`tests/test_u4_wait_queue.py`: its witness runs a compiled lock-queue check with `timeout=5`, `scripts/evidence/u4/wait_queue_witness.py:125`; it
-touches `raft_host.c` and the lock queue, nothing in the buffer pool or the pressure wait, and it passes alone), TSan 70 run 0 failed, ASan 85 run 0
+touches `raft_host.c` and the lock queue, nothing in the buffer pool or the pressure wait, and it passes alone, and the full suite on fstor007 at the final head is 685 commands, 0 failures, 3 NOTRUN host limits, 70 s), TSan 70 run 0 failed, ASan 85 run 0
 failed. TSan has 70 not 71 runs because the `tests/test_k170_drain_scratch.py` entry stays out of its list (`atomic_thread_fence` in `bufpool.c` is
 refused by `-fsanitize=thread`); the earlier run had 71; the one-run difference was not investigated (the devel merge changed the catalogue in between).
 
@@ -169,8 +169,7 @@ exit 0; `tests/test_pressure_signals.py`, `tests/test_pressure_contention.py`, `
 `tests/test_pressure_admission.py` and `tests/test_pressure_cohort.py` pass (the last three needed stubs for the two new pool calls).
 Mac: `sh scripts/rebuild-code-graph.sh`, `python3 tests/test_code_graph.py` PASS, `make docs-check` PASS.
 
-Raw output, not in Git: `~/efs-artifacts/k170-20261124/` on the shared home of node9900 and fstor007 (541 files, 55 MB, `SHA256SUMS`,
-its own sha256 `995e5310634aefa19933489c95e1c4bfe6eed6641e902ad6fafbd7b81422a302`). Sub-directories: `trace16`, `trace32` (the traced
+Raw output, not in Git: `~/efs-artifacts/k170-20261124/` on the shared home of node9900 and fstor007 (`SHA256SUMS` lists every file; the final-head runs are in `final`, `pairs`, `fstor-final`, the superseded attempts in `final-try1`, `final-try2`; the older ones below). Sub-directories: `trace16`, `trace32` (the traced
 runs), `devel-np*`, `fixed-np*`, `timed-*` (the ior runs; each holds `result.json`, the ior, member and client logs and `host.before`),
 `gate*`, `final-summary`, `san`, `san2`. The sanitized build trees were deleted from `san*` before hashing. The traced tree is devel plus
 `scripts/evidence/k170/trace-sites.patch`, applied with `patch -p1` (it only adds `k170-trace` log lines at the ENOMEM sites and at refused
