@@ -1651,6 +1651,8 @@ living documents stay here, including the dated
 
 ### Current
 
+[ENOMEM launcher contract review](../../results/soak/enomem-contract-review-20261124.md): nonexecuting local contracts selected; executable launcher/backend and privileged cleanup remain OPEN and excluded. Soak stays stopped; K170 is not closed by diagnostic controls.
+
 [Ready diagnostic integration](../../results/soak/ready-integration-20261124.md): EBUSY, unlock, coverage, and bounded ENOMEM capture controls selected; no natural cause or product fix claimed. ENOMEM launcher remains OPEN. Soak stays stopped, interrupted before 24h with failures.
 
 [Unlock selective diagnostics](../../results/soak/unlock-selective-integration-20261123.md): local controls PASS, natural cause OPEN, no product fix; stopped soak remains INTERRUPTED_BY_USER_BEFORE_24H_WITH_FAILURES. Standalone [classifier and workload](../../scripts/evidence/unlock-refusal/diagnostic.py), [classifier regression](../../scripts/evidence/unlock-refusal/test_classification.py), and [refusal controls](../../scripts/evidence/unlock-refusal/check.py) exclude the unqualified launcher. Producer completion timestamps and full-client capture/lifecycle qualification remain NOTRUN.
@@ -2001,6 +2003,10 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+### D62 — K169: a full `.efs` query table evicts its oldest idle stream (user, Nov 24)
+
+Asked "Evict the oldest idle .efs query stream when a server's table is full?", the user answered "Yes, evict". [K169](../status/k/K169.md): when a member's 16-slot query export table is full and at least one stream is idle, a new query takes the slot of the least recently touched idle stream instead of being refused BUSY. A later page of the evicted stream answers STALE, which the command reports as an error; a busy stream is never evicted, and a table with no idle stream still refuses. This changes "a stream is kept until it is closed or its 60 s lease ends" for idle streams only. It is built after the K165 and K150 changes to `src/server/raft_host.c` have landed, together with a count of lease expiries and the fix for a refused close that keeps its session.
 
 ### D61 — Alpha 1.0 surface: the proposed operator commands (user, Nov 24)
 

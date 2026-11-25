@@ -234,13 +234,11 @@ for the active incident and validation limits.
 ```bash
 ./efs-mgmt status 127.0.0.1:17432
 ./efs-mgmt mkfs 127.0.0.1:17432          # alias for raft-mkfs
-./efs-mgmt shrink-quota 127.0.0.1:17432 2G
 ```
 
-`shrink-quota <node> <amount>` subtracts the amount from the running node
-quota immediately and refuses a result below current usage. It does not start
-background migration, and the reduction lives only in the running daemon: a
-restart applies `--quota` (or the automatic quota) again.
+To change a node's quota, restart it with another `--quota`. The `shrink-quota`
+command is out of alpha ([D61](../status/decisions.md#d61--alpha-10-surface-the-proposed-operator-commands-user-nov-24)): it lowers the running quota only, starts no migration and
+is lost at the next restart.
 
 A node is added with `efsd --join [SEED] STORAGE`; `efs-mgmt add-node` was
 removed and is refused (finding F4). A node's storage roots are fixed when
@@ -278,7 +276,7 @@ Metadata plane (Raft + KV):
 
 ```bash
 ./efs-mgmt raft-status 127.0.0.1:17432            # per-group term/commit/applied/voters
-./efs-mgmt raft-change 127.0.0.1:17432 0 0x7      # voting set of one group
+./efs-mgmt raft-change 127.0.0.1:17432 0 0x7      # voting set of one group (out of alpha)
 ./efs-mgmt raft-dir  127.0.0.1:17432 <ino> begin|migrate|finish
 ```
 
@@ -292,11 +290,13 @@ revoke, and fences the session of a dead appender: name it with
 `raft-append-holders NODE:PORT INO`; the steps are in the
 [user guide](../using/alpha-1.0-guide.md#a-dead-client-that-held-a-file-open-for-append-k129)
 and the [failure route](../how-it-works/failure-routes.md#append-foreign-open)).
-With one member down the fence completes within its 15 s deadline (K163). Those bypass FUSE and are the fastest way to test one operation
-against one node — that is what the smoke scripts under `tests/stress/`
-use. `raft-resync NODE:PORT GROUP` asks a follower to take the leader's
+With one member down the fence completes within its 15 s deadline (K163).
+
+Except for those two (and `raft-resync`, below, which alpha supports), the `raft-<op>` commands are debug commands: they bypass FUSE and are
+the fastest way to test one operation against one node, which is what the smoke scripts under
+`tests/stress/` use. `raft-resync NODE:PORT GROUP` asks a follower to take the leader's
 snapshot (the leader refuses it: `this node leads the group`), and
-`raft-step-down NODE:PORT GROUP [TARGET]` moves a group's leadership.
+`raft-step-down` (a leadership move used by the failover harness) is out of alpha ([D61](../status/decisions.md#d61--alpha-10-surface-the-proposed-operator-commands-user-nov-24)).
 `efs-mgmt status` shows where the leaders are (`Metadata leader
 placement`); elections alone place them (D42).
 

@@ -3605,6 +3605,8 @@ static uint32_t txn_batch_shard(const uint8_t *cmd, uint32_t clen)
 {
     if (cmd[0] == EFS_MD_CMD_RESOLVE)
         return clen >= 22 ? rd32be(cmd + 17) : UINT32_MAX;
+    if (cmd[0] == EFS_MD_CMD_DROP)
+        return clen >= 21 ? rd32be(cmd + 17) : UINT32_MAX;
     if (clen < 19 || !cmd[18] || cmd[18] > EFS_TXN_MAX_PART)
         return UINT32_MAX;
     uint32_t off = 19u + 4u * cmd[18];
@@ -3624,7 +3626,7 @@ static uint32_t txn_batch_shard(const uint8_t *cmd, uint32_t clen)
  * the remaining commands, as consecutive entries would not. */
 /* The TXN_BATCH frame check, shared by the apply and the W140 proposal gate
  * (host_tag_refused): EFS_ERR_UNSUPPORTED for a frame the apply halts on
- * (an inner tag other than PREPARE/RESOLVE, a bad count, length or shard),
+ * (an inner tag other than PREPARE/RESOLVE/DROP, a bad count, length or shard),
  * else EFS_OK with *foreign set when a command names another group's shard. */
 static int txn_batch_frame_check(const uint8_t *cmd, uint32_t clen, uint8_t group,
                                  int *foreign)
@@ -3635,7 +3637,8 @@ static int txn_batch_frame_check(const uint8_t *cmd, uint32_t clen, uint8_t grou
     if (clen < 4)
         return EFS_ERR_UNSUPPORTED;
     n = ((uint32_t)cmd[2] << 8) | cmd[3];
-    if ((cmd[1] != EFS_MD_CMD_PREPARE && cmd[1] != EFS_MD_CMD_RESOLVE) ||
+    if ((cmd[1] != EFS_MD_CMD_PREPARE && cmd[1] != EFS_MD_CMD_RESOLVE &&
+         cmd[1] != EFS_MD_CMD_DROP) ||
         n < 2 || n > EFS_MD_TXN_BATCH_MAX)
         return EFS_ERR_UNSUPPORTED;
     for (i = 0, at = 4; i < n; i++, at += len) {
@@ -5729,7 +5732,7 @@ static int host_mark_durable_covered(struct efs_raft_host *h, uint8_t group,
  * (host_bg_propose / server_raft_host_pack_propose). A forwarded command
  * meets the same gate on the leader. A TXN_BATCH carries the tags of its
  * commands inside the frame: one the apply would halt on (inner tag other
- * than PREPARE/RESOLVE, malformed frame) is refused the same way; a foreign
+ * than PREPARE/RESOLVE/DROP, malformed frame) is refused the same way; a foreign
  * shard is a verdict at apply, not a halt, and passes. Logged at most once
  * per second, with the number of refusals suppressed since the previous
  * line. */
@@ -5793,7 +5796,7 @@ static int host_admit(struct efs_raft_host *h, struct efs_raft *r,
                         (cmd[0] == EFS_MD_CMD_SESSION && clen == HOST_SESS_HDR_LEN &&
                          cmd[1] == EFS_MD_SESS_BEGIN) ||
                         (cmd[0] == EFS_MD_CMD_TXN_BATCH && clen > 1 &&
-                         cmd[1] == EFS_MD_CMD_RESOLVE)))
+                         (cmd[1] == EFS_MD_CMD_RESOLVE || cmd[1] == EFS_MD_CMD_DROP))))
         return EFS_OK;
     if (host_kv_pressure(h))
         goto busy;
@@ -20340,9 +20343,9 @@ static int host_txn_commit_ex(struct efs_raft_host *h, const struct efs_txid *t,
         return rc;
     }
     if (rc != EFS_OK) {
-        /* BUSY = the wait ran out; the entry may well commit. PROTO/STALE:
-         * decided differently (recovery ABORT) or retired — nothing to
-         * finish. Anything else (NOT_PRIMARY, NO_QUORUM, NET: the
+        /* BUSY = the wait ran out; the entry may well commit. STALE:
+         * retired — nothing to finish (PROTO, decided differently, is finished
+         * as ABORT below: PREPAREs proposed after a recovery ABORT stand until then). Anything else (NOT_PRIMARY, NO_QUORUM, NET: the
          * coordinator group's leader stepped down under the DECIDE) leaves
          * the outcome to the log: the COMMIT may or may not survive the
          * leader change. Hand it off as an ABORT at the new leader, which
@@ -20352,7 +20355,7 @@ static int host_txn_commit_ex(struct efs_raft_host *h, const struct efs_txid *t,
          * PREPAREs held its inode BUSY for 7.5 s per step-down). */
         if (rc == EFS_ERR_BUSY)
             host_fin_add(h, t, parts, coord, 0);
-        else if (rc != EFS_ERR_PROTO && rc != EFS_ERR_STALE) {
+        else if (rc != EFS_ERR_STALE) { /* PROTO too: a late DECIDE answered by a recovery ABORT leaves the PREPAREs proposed after it */
             efs_telemetry_log(0, "raft-host: txn-commit coord=%u parts=%u decide rc=%d "
                     "(finisher abort)\n", coord, (unsigned)parts->n, rc);
             host_fin_add(h, t, parts, coord, HOST_FIN_ABORT);
@@ -20679,15 +20682,28 @@ static int host_drop_parts(struct efs_raft_host *h, const struct efs_txid *t,
                            const struct efs_txn_parts *p, int *hint)
 {
     uint8_t cmd[21];
-    int rc = EFS_OK, i, one;
+    struct host_idx_ref refs[EFS_TXN_MAX_PART];
+    struct host_txn_batch batch;
+    int rc = EFS_OK, i, n = 0, one;
 
-    for (i = 0; i < p->n; i++) {
+    /* K165: the DROPs of one group are one TXN_BATCH entry (the way the RESOLVEs are), so a many-lane victim
+     * costs one proposal per group, not one per shard: a non-leader handler's propose is a blocking round to
+     * the group's leader, and the pins refuse writers until it is done. Every entry is proposed before any is
+     * waited for; DROP is by txid and idempotent. A part whose proposal failed is the error; the entries
+     * proposed are still waited for. */
+    if (p->n > EFS_TXN_MAX_PART)
+        return EFS_ERR_INVAL;
+    host_txn_batch_init(&batch, HOST_TXN_BATCH_BYTES, 0, refs, &n, EFS_TXN_MAX_PART);
+    for (i = 0; i < p->n && rc == EFS_OK; i++) {
         pack_drop(cmd, t, p->shard[i]);
-        one = host_propose_wait(h, efs_raft_shard_group(p->shard[i]), cmd, 21,
-                                hint);
-        if (one != EFS_OK && rc == EFS_OK)
-            rc = one;
+        rc = host_txn_batch_add(h, &batch, efs_raft_shard_group(p->shard[i]), cmd, sizeof(cmd), hint);
     }
+    one = host_txn_batch_flush(h, &batch, hint);
+    if (rc == EFS_OK)
+        rc = one;
+    one = host_wait_refs(h, refs, n, hint);
+    if (rc == EFS_OK)
+        rc = one;
     /* A DROP lost to a leader change leaves that shard's PREPAREs for the
      * recovery scan; nothing is decided, so ABORT (what recovery decides)
      * at the new leaders now. */
@@ -22723,26 +22739,28 @@ struct host_ug {
 
 static void host_ug_free(struct host_ug *u)
 {
+    if (u->plan)
+        free(u->plan->own);
     free(u->plan);
     memset(u, 0, sizeof(*u));
 }
 
 /* `row` is only read: efs_meta_pin_row copies its identity and link count into the plan's compare;
  * the lane images are captured here. A rename passes nrow, so it relies on nrow.generation. */
-static int host_ug_capture(struct efs_raft_host *h, struct host_ug *u,
-                           struct efs_meta_row *row, int *hint, uint8_t covered)
+static int host_ug_capture_own(struct efs_raft_host *h, struct host_ug *u,
+                               struct efs_meta_row *row, int *hint, uint8_t covered, int own)
 {
     int rc;
 
     memset(u, 0, sizeof(*u));
     if (!S_ISREG(row->mode) || row->nlink != 1)
         return EFS_OK;
-    u->plan = malloc(sizeof(*u->plan));
+    u->plan = calloc(1, sizeof(*u->plan));
     if (!u->plan)
         return EFS_ERR_NOMEM;
     rc = host_read_inode_lanes_reuse(h, row->ino, hint, &covered);
     if (rc == EFS_OK)
-        rc = efs_meta_capture_lane_pins(h->kv, row->ino, host_txn_coord, h, u->plan);
+        rc = efs_meta_capture_lane_pins_own(h->kv, row->ino, host_txn_coord, h, u->plan, own);
     if (rc == EFS_OK)
         rc = efs_meta_pin_row(&u->plan->cmp, row);
     if (rc != EFS_OK) {
@@ -22756,6 +22774,12 @@ static int host_ug_capture(struct efs_raft_host *h, struct host_ug *u,
     u->guard.has_txn = u->plan->npins > 0;
     u->on = 1;
     return EFS_OK;
+}
+
+static int host_ug_capture(struct efs_raft_host *h, struct host_ug *u,
+                           struct efs_meta_row *row, int *hint, uint8_t covered)
+{
+    return host_ug_capture_own(h, u, row, hint, covered, 0);
 }
 
 /* The pins' shards join the participants; the txid is searched until its coordinator is the
@@ -22799,6 +22823,68 @@ static int host_ug_pin(struct efs_raft_host *h, struct host_ug *u, int *hint)
         rc = host_txn_batch_flush(h, &pctx.batch, hint);
     host_txn_batch_drop(&pctx.batch);
     w = host_wait_refs(h, pctx.refs, pctx.nrefs, hint);
+    return rc == EFS_OK ? w : rc;
+}
+
+/* K165 step A, the inode's group, one batch, one wait: the victim's inode row and its own-group lanes become exact-value
+ * EXCL intents of this transaction, so a truncate or write that arrives later is refused (BUSY) at its apply instead of
+ * moving the row under the rename's ten PREPARE rounds. The row is added first: it is in the entry's first
+ * command, and the log order decides which transaction wins it. DEL when the row dies with the rename; with a lease
+ * holder (nd) the PUT of the row folded by the same function as the resolve's REDUCE_INO. The batch is not atomic: a
+ * refused member leaves the others standing, the caller drops every part. */
+static int host_ug_pin_victim(struct efs_raft_host *h, struct host_ug *u, const struct efs_txid *t,
+                              const struct efs_txn_parts *parts, const uint8_t *key, uint32_t klen,
+                              const struct efs_txn_ino_delta *nd, int *hint)
+{
+    struct host_mtime_ctx pctx;
+    struct efs_meta_mtime_image *im = calloc(1, sizeof(*im));
+    int rc = EFS_OK, w;
+
+    if (!im)
+        return EFS_ERR_NOMEM;
+    if (klen > sizeof(im->key)) {
+        free(im);
+        return EFS_ERR_INVAL;
+    }
+    memset(&pctx, 0, sizeof(pctx));
+    pctx.base.host = h;
+    pctx.base.hint = hint;
+    memcpy(im->key, key, klen);
+    im->klen = klen;
+    memcpy(im->expected, u->plan->cmp.row, EFS_META_INO_BYTES);
+    im->expected_len = EFS_META_INO_BYTES;
+    if (nd) {
+        struct efs_meta_row r;
+
+        rc = efs_meta_pin_row(&u->plan->cmp, &r);
+        if (rc == EFS_OK) {
+            efs_txn_ino_fold(&r, nd);
+            rc = efs_meta_pack_inode(&r, im->value, EFS_META_INO_BYTES);
+        }
+        im->new_len = EFS_META_INO_BYTES;
+    } else
+        im->new_len = EFS_TXN_ABSENT;
+    if (rc == EFS_OK)
+        rc = host_mtime_prepare(&pctx, t, parts, im);
+    for (uint32_t i = 0; i < u->plan->nown && rc == EFS_OK; i++)
+        rc = host_mtime_prepare(&pctx, t, parts, &u->plan->own[i]);
+    if (rc == EFS_OK)
+        rc = host_txn_batch_flush(h, &pctx.batch, hint);
+    host_txn_batch_drop(&pctx.batch);
+    w = host_wait_refs(h, pctx.refs, pctx.nrefs, hint);
+#if EFS_FAULTS
+    /* K165 test hook (scripts/evidence/k165/held_pin_truncate.py): the pin's wait fails once after the entries were proposed (the ambiguous
+     * case: they may have applied), as a leader change under the wait would. The caller must drop every part. */
+    {
+        const char *gate = getenv("EFS_FAULT_RENAME_PIN_WAIT_FAIL_FILE");
+
+        if (gate && w == EFS_OK && unlink(gate) == 0) {
+            efs_telemetry_log(0, "raft-host: fault pin wait failed once\n");
+            w = EFS_ERR_NOT_PRIMARY;
+        }
+    }
+#endif
+    free(im);
     return rc == EFS_OK ? w : rc;
 }
 
@@ -25313,8 +25399,8 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
      * Only a last-link regular victim is destructive; other destination
      * kinds retain their namespace/version guards. */
     if (rc == EFS_OK && xist)
-        rc = host_ug_capture(h, &ug, &nrow, &hint,
-                             rcov);
+        rc = host_ug_capture_own(h, &ug, &nrow, &hint,
+                                 rcov, 1);
     /* K126: what the caller observed at the destination name (nothing, a
      * file, or a directory) must still be there. */
     if (rc == EFS_OK)
@@ -25573,7 +25659,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         if (rc == EFS_OK)
             wr64be(v_pver, row.parent_version);
     }
-    if (rc == EFS_OK && xist && !xput)
+    if (rc == EFS_OK && xist && !xput && !ug.on) /* the pin carries the row's image, not its version */
         rc = efs_txn_ver_get(h->kv, k_nino, kn, &nver);
     if (rc == EFS_OK && xist && xdir && !hashed_xdir)
         rc = efs_txn_dseq_observe(h->kv, k_ndseq, knd, &gver2);
@@ -25609,6 +25695,21 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             fill_txid(h, &t);
         if (rc != EFS_OK)
             goto rename_done; /* no PREPARE or valid txid yet */
+        if (ug.on) {
+            /* K165: pin the victim before any other PREPARE (step A, then the other group's lanes, step B). */
+            rc = host_ug_pin_victim(h, &ug, &t, &parts, k_nino, kn, xput ? &nd : NULL, &hint);
+            if (rc == EFS_OK && ug.plan->npins)
+                rc = host_ug_pin(h, &ug, &hint);
+            if (rc != EFS_OK) {
+                (void)host_drop_parts(h, &t, &parts, &hint);
+                goto rename_done;
+            }
+        }
+#if EFS_FAULTS
+        /* K165 test hook: the victim is pinned and nothing else is prepared yet. */
+        if (ug.on)
+            host_fault_hold_file("EFS_FAULT_RENAME_HOLD_PINNED_FILE");
+#endif
         for (i = 0; i < parts.n && rc == EFS_OK; i++) {
             uint32_t sh = parts.shard[i];
             if(rc==EFS_OK && expiry_anchor && sh==ish)
@@ -25673,7 +25774,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                     rc = host_prep(h, ish, EFS_TXN_EXCL, &t, &parts, k_pver,
                                    kpv, ever, EFS_TXN_PUT, v_pver, 8, &hint);
             }
-            if (rc == EFS_OK && xist && sh == nsh) {
+            if (rc == EFS_OK && xist && sh == nsh && !ug.on) {
                 if (xput)
                     rc = host_prep_ino_delta(h, nsh, &t, &parts, k_nino, kn,
                                              &nd, NULL, &hint);
@@ -25707,8 +25808,6 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             rc = host_prep(h, xdseq[i].shard, EFS_TXN_GUARD, &t, &parts,
                            xdseq[i].key, xdseq[i].klen, xdseq[i].ver, 0, NULL, 0,
                            &hint);
-        if (rc == EFS_OK && ug.on && ug.plan->npins)
-            rc = host_ug_pin(h, &ug, &hint);
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
@@ -27041,7 +27140,7 @@ static int host_report_stale_verdict(int rc, int had_stale)
     return had_stale && (rc == EFS_OK || rc == EFS_ERR_BUSY) ? EFS_ERR_STALE : rc;
 }
 
-void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
+static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                              const struct efs_ino_size_rec *irecs,
                              uint32_t ino_count, uint32_t flags, const struct efs_opid *session,
                              const struct efs_report_pubid *pubid,
@@ -27580,6 +27679,73 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
                     (unsigned long long)(report_end_us-t_fin1), rc);
     }
     set_inode_rc(out, rc, hint);
+}
+
+/* K165: the first record whose publication meets an exclusive intent now (efs_report_blocked), and the group whose
+ * apply ends it: the inode's while its row is under the intent, else the record's lane group. 0 when none does. */
+static int host_report_blocked(struct efs_raft_host *h, const struct efs_chunk_rec *recs, uint32_t count,
+                               uint8_t *group)
+{
+    for (uint32_t i = 0; i < count; i++) {
+        int b;
+
+        if (i && recs[i].ino == recs[i - 1].ino &&
+            recs[i].chunk_index % EFS_META_LANES == recs[i - 1].chunk_index % EFS_META_LANES)
+            continue;
+        b = efs_report_blocked(h->kv, recs[i].ino, recs[i].chunk_index);
+        if (b == 1)
+            *group = efs_raft_shard_group(efs_kv_inode_shard(recs[i].ino));
+        else if (b == 2)
+            *group = efs_raft_shard_group(efs_kv_lane_shard(recs[i].ino,
+                                          (uint8_t)(recs[i].chunk_index % EFS_META_LANES)));
+        if (b)
+            return 1;
+    }
+    return 0;
+}
+
+/* K165: a REPORT whose publication was refused BUSY at the apply ("wait" phase) met an exclusive intent: the K165 pin
+ * of a rename's victim (inode row and lanes), or any other transaction's. The client would sleep 50 ms and send the
+ * same request again; the event that ends the BUSY is the group applying the RESOLVE. When a record of the request
+ * still meets an intent (host_report_blocked; none at the first look means the BUSY came from elsewhere and goes to
+ * the client at once), wait for the next apply of the group that holds it, over and over, and run the identical
+ * request again only when no record is blocked, as the client's retry would (a REPORT retry carries one immutable
+ * publication identity); a rerun that meets another intent waits again. Nothing is proposed while waiting. Bounded as
+ * host_lease_intent_wait is: the loop starts no wait after one read grant (HOST_READ_TRIES x HOST_TICK_US) from the
+ * request, each wait is the existing apply wait; a wait that starts just before the end lasts up to one more grant, and
+ * the last rerun is a whole REPORT (its own wait up to HOST_APPLY_WAIT_CAP_US). Holds no intent; BUSY goes to the
+ * client when the bound ends. */
+void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
+                             const struct efs_ino_size_rec *irecs,
+                             uint32_t ino_count, uint32_t flags, const struct efs_opid *session,
+                             const struct efs_report_pubid *pubid,
+                             struct efs_msg_inode_reply *out)
+{
+    struct efs_raft_host *h = g_host;
+    uint64_t end = now_us_() + (uint64_t)HOST_READ_TRIES * HOST_TICK_US;
+
+    host_report_once(recs, count, irecs, ino_count, flags, session, pubid, out);
+    while (h && recs && count && out->status == EFS_INODE_RPC_BUSY &&
+           host_report_note.phase && !strcmp(host_report_note.phase, "wait")) {
+        uint8_t g = 0;
+        int hint = -1, again = 0;
+
+        while (host_report_blocked(h, recs, count, &g)) {
+            struct host_view v;
+
+            if (now_us_() >= end)
+                return;
+            host_view_get(&h->gv, g, &v);
+            if (!v.has || host_wait_applied(h, g, v.applied + 1, &hint) != EFS_OK)
+                return;
+            again = 1;
+        }
+        if (!again)
+            return;
+        host_report_note.phase = NULL;
+        memset(&host_report_note.stale, 0, sizeof(host_report_note.stale));
+        host_report_once(recs, count, irecs, ino_count, flags, session, pubid, out);
+    }
 }
 
 /* ---- W155 · REPORT receipts (include/efs/request_receipt.h) ----

@@ -79,9 +79,9 @@ print("k121 malformed guard: truncate, unlink and DECIDE guards all refuse with 
 # in test_k126_rename_guard.py (test-long).
 a = s.index('void server_raft_host_rename_at(')
 rb = s[a:s.index('\n}\n', a)]
-assert rb.count('host_ug_capture(') == 1
+assert rb.count('host_ug_capture_own(') == 1 and 'host_ug_capture(' not in rb
 assert rb.count('host_ug_pack(') == 1
-assert rb.index('host_ug_capture(') < rb.index('host_victim_check(')
+assert rb.index('host_ug_capture_own(') < rb.index('host_victim_check(')
 hold = rb.index('host_fault_hold_file("EFS_FAULT_RENAME_HOLD_CAPTURED_FILE")')
 lookup = rb.index('efs_meta_apply_lookup_tx(h->kv, new_parent, new_name')
 for key in ('k_dst, kd', 'k_dloc, kdl'):
@@ -91,11 +91,16 @@ assert 'dloc_ver' not in rb and '&dver' not in rb
 assert rb.count('dst_before, dst_bytes, EFS_TXN_PUT') == 2
 assert rb.count('dloc_before, dloc_bytes, EFS_TXN_DEL') == 1
 assert rb.index('dest_del_loc = 1;') < lookup
-assert rb.index('host_ug_capture(') < hold < rb.index('host_ug_txid(')
+assert rb.index('host_ug_capture_own(') < hold < rb.index('host_ug_txid(')
 assert rb.index('t = ug.txid;') < rb.index('host_dent_drop_prep(')
-assert rb.index('host_ug_pin(') < rb.index('host_ug_pack(') < rb.index('host_txn_commit_ex(')
+# K165: the victim is pinned right after the txid, step A (inode row and own lanes) then step B (the other group's lanes),
+# before the first PREPARE of the loop; a refused pin drops every part.
+assert rb.index('t = ug.txid;') < rb.index('host_ug_pin_victim(') < rb.index('host_ug_pin(') < rb.index('host_dent_drop_prep(')
+assert rb.index('host_ug_pin(') < rb.index('host_drop_parts(') < rb.index('host_dent_drop_prep(')
+assert rb.count('host_ug_pin(') == 1 and rb.count('host_ug_pin_victim(') == 1
+assert rb.index('host_dent_drop_prep(') < rb.index('host_ug_pack(') < rb.index('host_txn_commit_ex(')
 assert 'host_txn_commit_ex(h, &t, &parts, coord, &hint, gd, gn)' in rb
-assert 'host_ug_capture(' not in rb[hold:]
+assert 'host_ug_capture_own(' not in rb[hold:]
 assert rb.index('goto rename_done;') < rb.index('host_dent_drop_prep(')
 assert rb.index('rename_done:') < rb.index('host_ug_free(&ug);')
 print('k126 rename: captured victim, exact namespace images, participants and guarded decision ordered PASS (source only)')

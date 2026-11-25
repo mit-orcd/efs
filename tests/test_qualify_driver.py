@@ -452,21 +452,81 @@ try:
                                                       '10.0.0.3:17432': (True, 1)}
     fake = tmp / 'fake-src'
     fake.mkdir()
-    def topo(name, st, hosts, rc_want, verdict, reason):
+    def topo(name, st, hosts, rc_want, verdict, reason, shape=None, own_shape=None):
         (fake / 'efs-mgmt').write_text(f'#!/bin/sh\ncat <<\'X\'\n{st}X\n')
         (fake / 'efs-mgmt').chmod(0o755)
         c = dict(name=name, source=str(fake), seed='10.0.0.1:17432', transport='tcp',
-                 nodes=[dict(addr=f'10.0.0.{i}:17432', host=h) for i, h in zip((1, 2, 3), hosts)], mounts=[])
-        (tmp / f'{name}.json').write_text(json.dumps(c))
-        rc, text = run('--cluster', str(tmp / f'{name}.json'), '--out', str(tmp / f'out-{name}'), '--gates', 'topology')
+                 nodes=[dict(addr=f'10.0.0.{i}:17432', host=h) for i, h in zip((1, 2, 3), hosts)], mounts=[],
+                 **({'shape': own_shape} if own_shape else {}))
+        if shape is None:   # a hand-written description: its own shape never counts (D60)
+            (tmp / f'{name}.json').write_text(json.dumps(c))
+            args = ('--cluster', str(tmp / f'{name}.json'))
+        else:               # the matrix topology declares the shape
+            (tmp / f'{name}.json').write_text(json.dumps(dict(version=1, topologies={name: dict(cluster=c, shape=shape, gates=['topology'])})))
+            args = ('--matrix', str(tmp / f'{name}.json'), '--topology', name)
+        rc, text = run(*args, '--out', str(tmp / f'out-{name}'), '--gates', 'topology')
         r = load(tmp / f'out-{name}/gates/topology/result.json')
         assert rc == rc_want and r['verdict'] == verdict and reason in r['reason'], (name, rc, r['reason'], text)
         return r
-    r = topo('t-pass', status.format(s='up'), ['local'] * 3, 3, 'NOTRUN', '3 members on 1 host(s)')
+    r = topo('t-pass', status.format(s='up'), ['local'] * 3, 3, 'NOTRUN', 'declares no shape')
     assert r['fixture']['members']['10.0.0.2:17432'] == dict(up=True, storage_roots=2)
+    # H2: PASS on the shape the matrix declares (a Controller-run cluster owns no private ports, so
+    # private_ports is false here); NOTRUN on any other shape, a malformed one, or a shape the
+    # description declares for itself.
+    want = dict(members=3, hosts=1, private_ports=False)
+    r = topo('t-shape', status.format(s='up'), ['local'] * 3, 3, 'PASS', 'the declared shape', want)
+    assert r['fixture']['shape'] == dict(want, declared=want), r['fixture']['shape']
+    assert 'are as described' in r['reason'] and 'by construction' not in r['reason']  # not a driver-owned cluster
+    topo('t-own', status.format(s='up'), ['local'] * 3, 3, 'NOTRUN', 'declares no shape', None, own_shape=want)
+    topo('t-shape-hosts', status.format(s='up'), ['local'] * 3, 3, 'NOTRUN', 'is not the declared shape',
+         dict(want, hosts=3))
+    topo('t-shape-ports', status.format(s='up'), ['local'] * 3, 3, 'NOTRUN', 'is not the declared shape',
+         dict(want, private_ports=True))
+    topo('t-shape-members', status.format(s='up'), ['local'] * 3, 3, 'NOTRUN', 'is not the declared shape',
+         dict(want, members=6))
+    for i, bad in enumerate(({'members': 3.0, 'hosts': 1, 'private_ports': False},
+                             {'members': 3, 'hosts': True, 'private_ports': False},
+                             {'members': 3, 'hosts': 1, 'private_ports': 0},
+                             dict(want, extra=1), {}, 'three')):
+        assert not Q.shape_valid(bad), bad
+        topo(f't-bad{i}', status.format(s='up'), ['local'] * 3, 3, 'NOTRUN', 'malformed', bad)
+    assert Q.shape_valid(want)
     topo('t-down', status.format(s='DOWN'), ['local'] * 3, 1, 'FAIL', 'members down: 10.0.0.3:17432')
     topo('t-missing', status.format(s='up').replace('10.0.0.3', '10.0.0.9'), ['local'] * 3, 1, 'FAIL',
          'status reports members')
+    # H8: leader-placement is report only: PASS with the measured figure; NOTRUN (never FAIL) when it
+    # could not measure or the figure would rest on missing data.
+    (fake / 'scripts').mkdir(exist_ok=True)
+    good = ('Every group led: %s %% of the run. All leaders on one node: 41.5 %% of the run\n| Node | leads group 1 | leads group 2 |\n'
+            'Samples that reached a quorum of the %s members: %s of 4.')
+    for tag, body, rc_exit, verdict, reason in (
+            ('p-ok', good % ('100.0', 3, 4), 0, 'PASS', 'report only: all leaders on one node 41.5 %'),
+            ('p-rc', good % ('100.0', 3, 4), 1, 'NOTRUN', 'placement not measured'),
+            ('p-none', 'no report', 0, 'NOTRUN', 'placement not measured'),
+            ('p-empty', 'All leaders on one node: 0.0 % of the run\nSamples that reached a quorum of the 3 members: 0 of 0.', 0, 'NOTRUN', 'no metadata group was seen'),
+            ('p-n1', good % ('100.0', 1, 4), 0, 'NOTRUN', 'status listed 1 members, the description has 3'),
+            ('p-noled', good % ('0.0', 3, 4), 0, 'NOTRUN', 'no sample had every group led'),
+            ('p-part', good % ('100.0', 3, 3), 0, 'NOTRUN', 'not every sample reached a quorum of members (3 of 4)')):
+        (fake / 'scripts/leader_placement.py').write_text('import sys\nprint(%r)\nsys.exit(%d)\n' % (body, rc_exit))
+        c = dict(name=tag, source=str(fake), seed='10.0.0.1:17432', transport='tcp', mounts=[],
+                 nodes=[dict(addr=f'10.0.0.{i}:17432', host='local') for i in (1, 2, 3)],
+                 fixture=dict(placement_s=1))
+        (tmp / f'{tag}.json').write_text(json.dumps(c))
+        rc, text = run('--cluster', str(tmp / f'{tag}.json'), '--out', str(tmp / f'out-{tag}'), '--gates', 'leader-placement')
+        r = load(tmp / f'out-{tag}/gates/leader-placement/result.json')
+        assert rc == 3 and r['verdict'] == verdict and reason in r['reason'], (tag, rc, r['reason'], text)
+        if verdict == 'PASS':
+            assert r['fixture']['placement']['all_leaders_on_one_node_pct'] == 41.5 and r['fixture']['placement']['every_group_led_pct'] == 100.0 and r['fixture']['placement']['samples'] == 4
+    # Driver-side faults are NOTRUN too: a non-numeric placement_s, a description without seed or nodes.
+    for tag, patch in (('p-badsec', dict(fixture=dict(placement_s='soon'))), ('p-noseed', dict(seed='', nodes=[]))):
+        c = dict(name=tag, source=str(fake), seed='10.0.0.1:17432', transport='tcp', mounts=[],
+                 nodes=[dict(addr='10.0.0.1:17432', host='local')], fixture=dict(placement_s=1))
+        c.update(patch)
+        (tmp / f'{tag}.json').write_text(json.dumps(c))
+        rc, text = run('--cluster', str(tmp / f'{tag}.json'), '--out', str(tmp / f'out-{tag}'), '--gates', 'leader-placement')
+        r = load(tmp / f'out-{tag}/gates/leader-placement/result.json')
+        assert r['verdict'] == 'NOTRUN' and 'placement not measured' in r['reason'], (tag, r['reason'])
+
     rc, text = run('--cluster', str(desc), '--out', str(tmp / 'out-t0'), '--gates', 'topology')
     assert rc == 1 and 'alpha 1.0 needs at least 3' in load(tmp / 'out-t0/gates/topology/result.json')['reason']
 
@@ -786,6 +846,16 @@ try:
     assert all('loopback' in t and 'cluster' not in t for t in matrix['topologies'].values())
     assert {'loopback-3', 'loopback-6', 'loopback-9'} <= set(matrix['topologies'])
     assert [matrix['topologies'][f'loopback-{n}']['loopback'] for n in (3, 6, 9)] == [3, 6, 9]
+    # H2: every topology declares its shape, and a wrong declaration is a matrix error.
+    for n, t in matrix['topologies'].items():
+        assert t['shape'] == dict(members=t['loopback'], hosts=1, private_ports=True), n
+    wrong = json.loads(json.dumps(matrix))
+    wrong['topologies']['loopback-6']['shape']['members'] = 5
+    assert any('loopback-6: shape' in e for e in Q.matrix_errors(wrong)), Q.matrix_errors(wrong)
+    wrong['topologies']['loopback-6']['shape'] = dict(members=6.0, hosts=1, private_ports=True)
+    assert any('loopback-6: shape' in e for e in Q.matrix_errors(wrong))
+    # H8: the placement gate is report only (A9) and sits in every topology that runs the size-dependent gates.
+    assert all('leader-placement' in matrix['topologies'][f'loopback-{n}']['gates'] for n in (3, 5, 6, 9))
     assert 'soak' in matrix['topologies']['loopback-9']['gates'], 'E4 topologies retain the endurance companion'
     # Sizes that can run side by side on one host use disjoint windows: live-harness base to the A13 cluster (base+100+members).
     win = sorted((matrix['topologies'][k]['private_port_base'], matrix['topologies'][k]['port_base'] + 100 + 16)
@@ -806,6 +876,7 @@ try:
                    '--out', str(tmp / 'five-plan'), '--plan')
     assert rc == 3, text
     five_cluster = load(tmp / 'five-plan/cluster.json')
+    assert five_cluster['shape'] == five['shape'], 'main copies the matrix shape into the loopback description'
     assert len(five_cluster['nodes']) == 5
     assert len(five_cluster['mounts']) == 2
     assert set(five['gates']) == {g.name for g in Q.gates(Q.default_plugins(five_cluster, []))}

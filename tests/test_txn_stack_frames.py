@@ -40,7 +40,7 @@ FRAMES = {  # gcc 11, x86-64, project CFLAGS; limit = measured rounded up to 1 K
         'host_send': (65696, 67584),
         'drain_inbox': (62720, 64512),
         'host_pending_reads': (29936, 31744),
-        'server_raft_host_report': (25176, 26624),
+        'host_report_once': (25208, 26624),
         'host_txn_commit_ex': (24912, 26624),
         'host_pub_unit_abort': (24800, 26624),
         'host_resize_resolve_at': (24304, 25600),

@@ -142,9 +142,10 @@ int main(void){
  reset();decide_rc=EFS_ERR_BUSY;assert(host_txn_commit(&h,&tx,&parts,1,&hint)==EFS_ERR_BUSY && !sequence && finished==1);
  reset();decide_rc=EFS_ERR_STALE;assert(host_txn_commit(&h,&tx,&parts,1,&hint)==EFS_ERR_STALE && !sequence && !finished && !aborted);
  /* A11 finding 2: a DECIDE lost to a step-down goes to the finisher as ABORT
-  * (decide-once keeps a surviving COMMIT); decided elsewhere: nothing. */
+  * (decide-once keeps a surviving COMMIT); PROTO (decided elsewhere, a recovery ABORT) is finished as ABORT too: PREPAREs proposed after it
+  * would wait for the age scan (K165 N7); STALE (retired): nothing. */
  reset();decide_rc=EFS_ERR_NOT_PRIMARY;assert(host_txn_commit(&h,&tx,&parts,1,&hint)==EFS_ERR_NOT_PRIMARY && !sequence && !finished && aborted==1);
- reset();decide_rc=EFS_ERR_PROTO;assert(host_txn_commit(&h,&tx,&parts,1,&hint)==EFS_ERR_PROTO && !sequence && !finished && !aborted);
+ reset();decide_rc=EFS_ERR_PROTO;assert(host_txn_commit(&h,&tx,&parts,1,&hint)==EFS_ERR_PROTO && !sequence && !finished && aborted==1);
  reset();fail_call=2;assert(host_txn_commit(&h,&tx,&parts,1,&hint)==EFS_ERR_NOT_PRIMARY && finished==1 && !waited && !disk.depth);
  reset();sync_fail=1;assert(host_txn_commit(&h,&tx,&parts,1,&hint)==EFS_ERR_IO && finished==1 && !waited && !disk.depth);
  reset();wait_rc=EFS_ERR_STALE;assert(host_txn_commit(&h,&tx,&parts,1,&hint)==EFS_ERR_STALE && finished==1 && waited==1 && !disk.depth);
