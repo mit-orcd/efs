@@ -188,11 +188,12 @@ def main():
         verdict = dict(rounds=len(rows),
                        first_eio=sum(r.get('first_fsync_eio', False) for r in rows),
                        eio_for_good=sum(1 for r in rows if r.get('fsync') and not r.get('fsync_ok')),
-                       mismatch=sum(1 for r in rows if r.get('peer_read') != 'match'),  # a readback that fails with errno=N is not a match
+                       mismatch=sum(1 for r in rows if r.get('peer_read') == 'MISMATCH'),
+                       bad_readback=sum(1 for r in rows if r.get('peer_read') != 'match'),  # a readback that fails with errno=N is not a match
                        write_errors=sum(1 for r in rows if r.get('write') != 'ok'))
         print('VERDICT', json.dumps(verdict), flush=True)
         # Pass (K111 Owed): every round ran, every write succeeded, no fsync stayed at EIO, every readback matches.
-        ok = verdict['rounds'] == a.rounds and not verdict['eio_for_good'] and not verdict['mismatch'] and not verdict['write_errors']
+        ok = verdict['rounds'] == a.rounds and not verdict['eio_for_good'] and not verdict['bad_readback'] and not verdict['write_errors']
         print('VERDICT K111', 'PASS' if ok else 'FAIL', flush=True)
         rc = 0 if ok else 1
         out.write(json.dumps(dict(verdict=verdict)) + '\n')

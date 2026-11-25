@@ -57,7 +57,7 @@ K080	b	G	test_pump_logging	-	tcp	3	30
 K081	b	G	test_pump_logging	-	tcp	3	30
 K082	b	G	test_k36_recovery	-	tcp	3	30
 K083	b	G	test_d4_progress	-	tcp	3	30
-K084	a	SAN	-	-	rdma	0	18
+K084	a	SAN	-	-	tcp	0	18
 K085	b	G	test_k37_segment_rebuild	-	tcp	3	30
 K086	b	G	test_bench_published	-	tcp	3	30
 K087	b	G	test_store_durability	-	tcp	3	30
