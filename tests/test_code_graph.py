@@ -176,6 +176,7 @@ class GraphChecks(unittest.TestCase):
     # Task V7: one paraphrase per route, kept here and not in routes.json, so the
     # behaviour test does not pass by string identity alone.
     PARAPHRASES = {
+        "Stage 3 round phases committed entries measurement": "how do diagnostic fixtures separate proposal calls from actual committed entries",
         "mtime_monotonic_many_writes timeout": "eighty serial append context closes exceed fifteen seconds",
         "concurrent_creates_same_dir timeout": "eight threads creating one-byte files in one directory exceed fifteen seconds",
         "names_crazy_dirs timeout": "which filename directory operation exceeded the case deadline",
