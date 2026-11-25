@@ -115,7 +115,7 @@ class Cell:
         if RESERVED & {a.port_base + i for i in range(n)}:
             raise SystemExit('reserved ports')
         self.work = Path(a.work) / rundir.name
-        self.mnt = self.work / 'mnt'
+        self.mnts = [self.work / f'mnt{j}' for j in range(a.mounts)]
         self.env = dict(os.environ, EFS_TRANSPORT='rdma' if a.rdma_dev else 'tcp', TMPDIR=str(self.work / 'tmp'))
         if a.rdma_dev:
             self.env['EFS_RDMA_DEV'] = a.rdma_dev
@@ -160,18 +160,21 @@ class Cell:
         self.wait_ready()
 
     def mount(self):
-        self.mnt.mkdir(exist_ok=True)
-        r = sh(['scripts/client.sh', self.addrs[0], str(self.mnt)], cwd=self.tree, env=self.env, timeout=120)
-        if r.returncode:
-            raise RuntimeError('mount failed: ' + r.stdout + r.stderr)
+        for m in self.mnts:
+            m.mkdir(exist_ok=True)
+            r = sh(['scripts/client.sh', self.addrs[0], str(m)], cwd=self.tree, env=self.env, timeout=120)
+            if r.returncode:
+                raise RuntimeError('mount failed: ' + r.stdout + r.stderr)
 
     def unmount(self):
-        if os.path.ismount(self.mnt):
-            r = sh(['scripts/client.sh', 'stop', str(self.mnt)], cwd=self.tree, env=self.env, timeout=700)
-            if r.returncode and os.path.ismount(self.mnt):
-                sh(['fusermount3', '-uz', str(self.mnt)])
-            return r.returncode
-        return 0
+        rc = 0
+        for m in self.mnts:
+            if os.path.ismount(m):
+                r = sh(['scripts/client.sh', 'stop', str(m)], cwd=self.tree, env=self.env, timeout=700)
+                if r.returncode and os.path.ismount(m):
+                    sh(['fusermount3', '-uz', str(m)])
+                rc = rc or r.returncode
+        return rc
 
     def stop(self):
         rcs = []
@@ -190,25 +193,37 @@ class Cell:
 
     def groups(self):
         return {'efsd': lambda: [p.pid for p in self.procs if p.poll() is None],
-                'fuse': lambda: [q for q in pids_with(f'{self.mnt}') if open(f'/proc/{q}/comm').read().strip() == 'efs-fuse'],
+                'fuse': lambda: [q for q in pids_with(f'{self.work}/mnt') if open(f'/proc/{q}/comm').read().strip() == 'efs-fuse'],
                 'ior': lambda: [q for q in pids_with(f'{self.work}/') if open(f'/proc/{q}/comm').read().strip() == 'ior']}
 
 
 def run_ior(cell, name, kind, argv, a, np_):
-    argv = [x.replace('D/', str(cell.mnt / 'ior') + '/') for x in argv]
-    cmd = [a.mpiexec, '-n', str(np_), a.ior] + argv
-    r = sh(cmd, env=cell.env, cwd=cell.work)
-    (cell.d / f'ior-{name}.log').write_text(' '.join(cmd) + '\n' + r.stdout + '\n--- stderr\n' + r.stderr)
-    if r.returncode:
-        raise RuntimeError(f'{name}: ior rc={r.returncode}: {(r.stderr or r.stdout)[-300:]}')
-    return parse_bw(r.stdout, kind)
+    """One ior job per mount (default one mount: all tasks share it); with --mounts M the M jobs
+    run concurrently, np/M tasks each, and the throughputs add (each job times its own window)."""
+    m = len(cell.mnts)
+    jobs = []
+    for j, mnt in enumerate(cell.mnts):
+        av = [x.replace('D/', str(mnt / f'ior{j}') + '/') for x in argv]
+        cmd = [a.mpiexec, '-n', str(np_ // m), a.ior] + av
+        jobs.append((cmd, subprocess.Popen(cmd, env=cell.env, cwd=cell.work, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)))
+    total, err = 0.0, []
+    for j, (cmd, p) in enumerate(jobs):
+        out, er = p.communicate()
+        (cell.d / (f'ior-{name}.log' if m == 1 else f'ior-{name}-m{j}.log')).write_text(' '.join(cmd) + '\n' + out + '\n--- stderr\n' + er)
+        if p.returncode:
+            err.append(f'rc={p.returncode}: {(er or out)[-300:]}')
+        else:
+            total += parse_bw(out, kind)
+    if err:
+        raise RuntimeError(f'{name}: ior ' + ' | '.join(err))
+    return total
 
 
 def one_run(a, n, k, tag):
     rundir = Path(a.out) / f'{tag}-n{n}-r{k}'
     rundir.mkdir(parents=True, exist_ok=True)
     cell = Cell(a, n, rundir)
-    res = {'tag': tag, 'members': n, 'run': k, 'np': a.np, 'transport': 'rdma' if a.rdma_dev else 'tcp',
+    res = {'tag': tag, 'members': n, 'run': k, 'np': a.np, 'mounts': a.mounts, 'transport': 'rdma' if a.rdma_dev else 'tcp',
            'easy_t': a.easy_t, 'easy_b': a.easy_b, 'hard_s': a.hard_s, 'quota': a.quota,
            'start': time.strftime('%Y-%m-%d %H:%M:%S %z'), 'loadavg_before': open('/proc/loadavg').read().strip(),
            'other_gate_procs': sh(['pgrep', '-u', str(os.getuid()), '-af', GATE_RE]).stdout.strip(),
@@ -218,8 +233,9 @@ def one_run(a, n, k, tag):
         cell.start()
         res['members_up'] = n
         cell.mount()
-        (cell.mnt / 'ior' / 'easy').mkdir(parents=True)
-        (cell.mnt / 'ior' / 'hard').mkdir(parents=True)
+        for j, mnt in enumerate(cell.mnts):  # one namespace: each job gets its own directory
+            (mnt / f'ior{j}' / 'easy').mkdir(parents=True)
+            (mnt / f'ior{j}' / 'hard').mkdir(parents=True)
         mon = Monitor(cell.groups(), disk_dev(cell.work))
         mon.start()
         for name, kind, argv in phases(a):
@@ -309,6 +325,7 @@ def main():
     r.add_argument('--members', default='3,6,9')
     r.add_argument('--runs', type=int, default=3)
     r.add_argument('--np', type=int, default=16, help='ior tasks, identical for every member count')
+    r.add_argument('--mounts', type=int, default=1, help='control: M concurrent ior jobs, one per mount, np/M tasks each')
     r.add_argument('--easy-t', default='2m')
     r.add_argument('--easy-b', default='512m', help='bytes per task per easy file')
     r.add_argument('--hard-s', type=int, default=4000, help='segments per task, 47008 bytes each')
