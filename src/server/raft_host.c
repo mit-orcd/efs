@@ -21556,7 +21556,7 @@ static int host_mtime_resolve(void *user, const struct efs_txid *t,
     return host_resize_resolve(&ctx->base, t, parts, decision);
 }
 
-static int host_regular_mtime(struct efs_raft_host *h, efs_ino_t ino,
+static int host_regular_mtime_once(struct efs_raft_host *h, efs_ino_t ino,
                                const struct efs_meta_utimens *u,
                                const struct efs_opid_req *q, int *hint)
 {
@@ -21581,15 +21581,23 @@ static int host_regular_mtime(struct efs_raft_host *h, efs_ino_t ino,
     }
     host_txn_batch_drop(&ctx.batch);
     free(plan);
-    /* K128: a lane whose publication moved after the capture refuses its
-     * PREPARE with STALE, nothing is committed, and the client does not retry
-     * a SETATTR on STALE (it became EIO). Same as the APPEND path: the
-     * conflict is retryable, so BUSY. The client re-captures on BUSY: 8 outer
-     * rounds (inode_rpc.c SETATTR loop, which stops early only when the
-     * thread-local caller deadline is past, checked between rounds), each
-     * round an rpc_send_recv_shard with deadline_ms = 0, so 16 attempts that
-     * end at the attempt cap and not at a deadline. With STALE forced on every
-     * call the caller gets EBUSY after 76.7 s (K128 page). */
+    return rc;
+}
+
+/* K134: a STALE here is a refused PREPARE (a lane's publication moved after the capture, measured 295 of 295 refusals with no
+ * intent standing; the inode-row, owner and receipt PREPAREs can refuse too). The attempt starts from nothing (a new capture and
+ * txid, the same opid), so run it again once at once instead of after the client's 50 ms pause: no sleep, no new bound. A refused
+ * attempt that left an intent (a standing receipt answers BUSY) is not made worse. A second STALE is the K128 case: the client
+ * does not retry a SETATTR on STALE (it became EIO), so BUSY, and the client re-captures on BUSY: 8 outer rounds (inode_rpc.c
+ * SETATTR loop, which stops early only when the thread-local caller deadline is past), 16 attempts that end at the attempt
+ * cap (K128 page). */
+static int host_regular_mtime(struct efs_raft_host *h, efs_ino_t ino,
+                               const struct efs_meta_utimens *u,
+                               const struct efs_opid_req *q, int *hint)
+{
+    int rc = host_regular_mtime_once(h, ino, u, q, hint);
+    if (rc == EFS_ERR_STALE)
+        rc = host_regular_mtime_once(h, ino, u, q, hint);
     return rc == EFS_ERR_STALE ? EFS_ERR_BUSY : rc;
 }
 
@@ -22908,6 +22916,16 @@ static int host_ug_pin(struct efs_raft_host *h, struct host_ug *u, int *hint)
     host_txn_batch_drop(&pctx.batch);
     w = host_wait_refs(h, pctx.refs, pctx.nrefs, hint);
     return rc == EFS_OK ? w : rc;
+}
+
+/* K167: a victim the rename decided to DEL (no lease at the first read) gets a lease only through an OPEN edge, and the
+ * edge applies only when the inode row is not under an exclusive intent (lease_open_guard, src/meta/session.c). Read after
+ * the pin has applied (host_ug_pin_victim waits for it), the set is final: STALE when an edge slipped in between the first
+ * read and the pin, so the attempt is dropped and the retry decides xput from the lease. */
+static int host_victim_lease_moved(struct efs_raft_host *h, const struct efs_meta_row *victim)
+{
+    int held = efs_lease_any(h->kv, victim->ino, victim->generation);
+    return held < 0 ? held : held ? EFS_ERR_STALE : EFS_OK;
 }
 
 /* K165 step A, the inode's group, one batch, one wait: the victim's inode row and its own-group lanes become exact-value
@@ -25791,6 +25809,8 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             rc = host_ug_pin_victim(h, &ug, &t, &parts, k_nino, kn, xput ? &nd : NULL, &hint);
             if (rc == EFS_OK && ug.plan->npins)
                 rc = host_ug_pin(h, &ug, &hint);
+            if (rc == EFS_OK && xist && !xdir && !xput)
+                rc = host_victim_lease_moved(h, &nrow);
             if (rc != EFS_OK) {
                 (void)host_drop_parts(h, &t, &parts, &hint);
                 goto rename_done;
