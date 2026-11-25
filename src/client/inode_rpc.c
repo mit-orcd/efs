@@ -486,6 +486,7 @@ static int opid_begin(struct efs_opid_req *q)
 }
 
 
+static void collect_idle_edge(void);
 static void opid_end(int slot)
 {
     /* W143: read once, per-op path. Any thread may be first: the static is
@@ -505,7 +506,15 @@ static void opid_end(int slot)
     *cell = 0;
     g_client.opid_changes++;
     pthread_cond_broadcast(&opid_cv);
+    /* The space this identity belonged to is what the collector may sweep: a blocking lock wait that
+     * holds a wait slot must not keep the op space's windows from being collected. */
+    const uint64_t *space = slot >= EFS_OPID_INFLIGHT ? g_client.wait_inflight : g_client.opid_inflight;
+    int idle=1;
+    for (unsigned i=0;i<EFS_OPID_INFLIGHT && idle;i++)
+        idle=!space[i];
     pthread_mutex_unlock(&opid_mu);
+    if (idle)
+        collect_idle_edge();
     if (env_opid_verbose)
         fprintf(stderr,"opid-end: seq=%llu slot=%d thread=%lu\n",
             (unsigned long long)seq,slot,(unsigned long)pthread_self());
@@ -4731,6 +4740,173 @@ const char *efs_client_session_end_reason(void)
     return g_session_end_reason;
 }
 
+
+/* K150: the receipt windows a session leaves on every shard it touched are collected once the client
+ * has nothing in flight: the contiguous ack of each seq space is then the next seq minus one, because
+ * every seq below it is finished or abandoned and will never be retried. The collector is its own
+ * thread (never the open-retry worker, whose other duties must not wait on an election). It sleeps
+ * until opid_end reports an idle edge (the seq space of the identity that ended is empty, so a blocking
+ * lock wait never holds the op space back), waits for 100 ms without another edge,
+ * and runs one sweep when an ack moved past the last answered sweep. A sweep the servers answered
+ * (skipped shards included, or refused at apply level) sets done to that ack, so the next one waits for
+ * the ack to move again. Only a transport failure repeats on a timer: 5 s doubling to 60 s, bounded and
+ * reset by the next answered sweep. Nothing here can lose a receipt the client may still need: the
+ * server only deletes windows whose replies are at or below the ack, and answers any later replay of
+ * such a seq STALE. */
+static pthread_mutex_t col_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t col_cv = PTHREAD_COND_INITIALIZER; /* re-made on CLOCK_MONOTONIC at start */
+static pthread_t col_thread;
+static int col_started, col_stop, col_wake;
+#define COLLECT_RETRY_MIN_MS 5000u
+#define COLLECT_RETRY_MAX_MS 60000u
+#define COLLECT_QUIET_MS 100u
+
+/* opid_mu is not held; the seq space of the identity that just ended is empty. */
+static void collect_idle_edge(void)
+{
+    pthread_mutex_lock(&col_mu);
+    col_wake = 1;
+    pthread_cond_signal(&col_cv);
+    pthread_mutex_unlock(&col_mu);
+}
+
+static uint64_t collect_mono_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC,&t);
+    return (uint64_t)t.tv_sec*1000+(uint64_t)t.tv_nsec/1000000;
+}
+
+/* One sweep of the acks at this instant. Returns 0 when nothing is due or the servers answered, 1 for a
+ * transport failure that a timer may repeat. */
+static int collect_once(uint64_t *done_op,uint64_t *done_wait)
+{
+    uint8_t uuid[EFS_OPID_UUID_LEN];
+    uint64_t ack_op=0,ack_wait=0,low_op=0,low_wait=0;
+    uint32_t epoch;
+    if (!__atomic_load_n(&g_client.session_started,__ATOMIC_ACQUIRE) || efs_client_session_fenced())
+        return 0;
+    pthread_mutex_lock(&opid_mu);
+    if (!g_client.opid_next) {
+        pthread_mutex_unlock(&opid_mu);
+        return 0;
+    }
+    for (unsigned i=0;i<EFS_OPID_INFLIGHT;i++) {
+        if (g_client.opid_inflight[i] && (!low_op || g_client.opid_inflight[i]<low_op)) low_op=g_client.opid_inflight[i];
+        if (g_client.wait_inflight[i] && (!low_wait || g_client.wait_inflight[i]<low_wait)) low_wait=g_client.wait_inflight[i];
+    }
+    if (!low_op) ack_op=g_client.opid_next-1;
+    if (!low_wait && g_client.wait_next) ack_wait=g_client.wait_next-1;
+    epoch=g_client.opid_epoch;
+    memcpy(uuid,g_client.opid_uuid,sizeof(uuid));
+    pthread_mutex_unlock(&opid_mu);
+    if (ack_op<=*done_op) ack_op=0;
+    if (ack_wait<=*done_wait) ack_wait=0;
+    if (!ack_op && !ack_wait)
+        return 0;
+    uint64_t saved=efs_client_rpc_deadline_ms();
+    efs_client_rpc_set_deadline_ms(collect_mono_ms()+5000);
+    const struct efs_session_rpc rpc={NULL,session_revoke_submit,0,NULL};
+    struct efs_session_collect_result res;
+    uint64_t t0=collect_mono_ms();
+    int rc=efs_session_collect_sweep(&rpc,uuid,epoch,ack_op,ack_wait,&res);
+    efs_client_rpc_set_deadline_ms(saved);
+    if (getenv("EFS_OPEN_RETRY_STATS"))
+        fprintf(stderr,"efs-fuse: receipt collect rc=%d ms=%llu ack_op=%llu ack_wait=%llu touched=%u skipped=%u commands=%u\n",
+                rc,(unsigned long long)(collect_mono_ms()-t0),(unsigned long long)ack_op,
+                (unsigned long long)ack_wait,rc==EFS_OK?res.ntouch:0,rc==EFS_OK?res.skipped:0,rc==EFS_OK?res.commands:0);
+    if (rc==EFS_ERR_NOT_PRIMARY || rc==EFS_ERR_BUSY || rc==EFS_ERR_IO || rc==EFS_ERR_NET ||
+        rc==EFS_ERR_NO_QUORUM)
+        return 1;
+    if (rc!=EFS_OK) {
+        static int logged;
+        if (!__atomic_exchange_n(&logged,1,__ATOMIC_RELAXED))
+            fprintf(stderr,"efs-fuse: receipt collect refused rc=%d; retried only when the ack moves\n",rc);
+    }
+    if (ack_op) *done_op=ack_op;
+    if (ack_wait) *done_wait=ack_wait;
+    return 0;
+}
+
+/* Retry delay after a transport failure: doubles, never past the maximum. */
+static uint64_t collect_next_delay(uint64_t delay)
+{
+    return delay*2>COLLECT_RETRY_MAX_MS?COLLECT_RETRY_MAX_MS:delay*2;
+}
+
+static void *collect_worker(void *unused)
+{
+    uint64_t done_op=0,done_wait=0,retry_at=0,delay=COLLECT_RETRY_MIN_MS;
+    (void)unused;
+    pthread_mutex_lock(&col_mu);
+    while (!col_stop) {
+        if (!col_wake && !retry_at) {
+            pthread_cond_wait(&col_cv,&col_mu);
+            continue;
+        }
+        /* Debounce: an edge inside the quiet window restarts it. A pending retry waits for its own
+         * time; an edge never shortens it. */
+        uint64_t due=retry_at?retry_at:collect_mono_ms()+COLLECT_QUIET_MS;
+        col_wake=0;
+        while (!col_stop) {
+            uint64_t now=collect_mono_ms();
+            if (col_wake) {
+                col_wake=0;
+                if (!retry_at) due=now+COLLECT_QUIET_MS;
+            }
+            if (now>=due)
+                break;
+            struct timespec until;
+            clock_gettime(CLOCK_MONOTONIC,&until);
+            until.tv_nsec+=(long)((due-now)%1000)*1000000;
+            until.tv_sec+=(time_t)((due-now)/1000)+until.tv_nsec/1000000000;
+            until.tv_nsec%=1000000000;
+            pthread_cond_timedwait(&col_cv,&col_mu,&until);
+        }
+        if (col_stop)
+            break;
+        pthread_mutex_unlock(&col_mu);
+        if (collect_once(&done_op,&done_wait)) {
+            retry_at=collect_mono_ms()+delay;
+            delay=collect_next_delay(delay);
+        } else {
+            retry_at=0;
+            delay=COLLECT_RETRY_MIN_MS;
+        }
+        pthread_mutex_lock(&col_mu);
+    }
+    pthread_mutex_unlock(&col_mu);
+    return NULL;
+}
+
+void efs_client_receipt_collector_start(void)
+{
+    pthread_condattr_t ca;
+    pthread_condattr_init(&ca);
+    pthread_condattr_setclock(&ca,CLOCK_MONOTONIC);
+    pthread_cond_init(&col_cv,&ca);
+    pthread_condattr_destroy(&ca);
+    pthread_mutex_lock(&col_mu);
+    col_stop=0;
+    col_wake=0;
+    pthread_mutex_unlock(&col_mu);
+    if (pthread_create(&col_thread,NULL,collect_worker,NULL)==0)
+        col_started=1;
+    else
+        fprintf(stderr,"efs-fuse: receipt collector unavailable; receipt windows stay until fenced\n");
+}
+
+void efs_client_receipt_collector_stop(void)
+{
+    if (!col_started)
+        return;
+    pthread_mutex_lock(&col_mu);
+    col_stop=1;
+    pthread_cond_signal(&col_cv);
+    pthread_mutex_unlock(&col_mu);
+    pthread_join(col_thread,NULL);
+    col_started=0;
+}
 
 /* D31: a clean unmount revokes its own session after its last settle, so
  * the bodies it abandoned (and the tickets it could not settle) become

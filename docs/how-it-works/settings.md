@@ -122,6 +122,7 @@ Allowed under A8. Each reader was traced to every use of its flag: all guard std
 | `EFS_FLOCK_DBG` | `client/efs_fuse/` (efs_fuse_flock_ino) | off; flock lines | observability | — | — | Keep: trace only |
 | `EFS_GC_DBG` | `server/raft_host.c:9084` (host_gc_inode_nodes_batch) via `env_on` +15 | off; every GC pass logged (else passes over 5 s) | observability | — | `gc_reclamation.py` | Keep: trace only |
 | `EFS_LOG_TS` | `common/log_ts.c:121` (efs_log_timestamps_install) | on; `0` drops the UTC timestamp wrapper on stdout/stderr | observability | portal (observed only) | — | Keep: log format only |
+| `EFS_OPEN_RETRY_STATS` | `client/efs_fuse/open.c:1056` (efs_open_retry_stop) +1 | off; the open-retry worker prints its pass count and longest pass at stop, and the receipt collector prints one line per sweep | observability | — | `test_k150_live_collect.py` | Keep: trace only |
 | `EFS_OPID_STATS` | `client/inode_rpc.c:344` (opid_take_locked) | off; client operation-id slot statistics | observability | — | `intel_perf_round.sh` | Keep: trace only |
 | `EFS_OPID_TRACE` | `client/efs_fuse/` (efs_open_release_pending_run) +3 | off; client operation-id lines | observability | — | `gc_reclamation.py`; `intel_package3_tests.py`, `intel_w100_private.py` | Keep: trace only |
 | `EFS_OPID_TRACE_VERBOSE` | `client/inode_rpc.c:392` (opid_begin) +10 | off; every operation-id begin/end | observability | — | `intel_package3_tests.py`, `intel_w100_private.py` | Keep: trace only |

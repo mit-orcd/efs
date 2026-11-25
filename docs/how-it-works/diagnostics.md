@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 121 diagnostic keys in 294 (key, function) rows, 30 error codes; 406 `fprintf(stderr` calls carry no key and are not listed.
+Found: 121 diagnostic keys in 297 (key, function) rows, 30 error codes; 406 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -69,10 +69,13 @@ Found: 121 diagnostic keys in 294 (key, function) rows, 30 error codes; 406 `fpr
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `main` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `raft_bootstrap_metadata` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/open.c` | `efs_open_retry_start` | `client/efs_fuse.open` |
+| `efs-fuse` | `src/client/efs_fuse/open.c` | `efs_open_retry_stop` | `client/efs_fuse.open` |
 | `efs-fuse` | `src/client/efs_fuse/support.c` | `ll_inval_start` | `client/efs_fuse.support` |
 | `efs-fuse` | `src/client/efs_fuse/write.c` | `efs_fuse_write_buf_store` | `client/efs_fuse.write` |
 | `efs-fuse` | `src/client/efs_fuse/writeback.c` | `efs_fuse_log_err` | `client/efs_fuse.writeback` |
 | `efs-fuse` | `src/client/efs_fuse/writeback.c` | `efs_wb_thread` | `client/efs_fuse.writeback` |
+| `efs-fuse` | `src/client/inode_rpc.c` | `collect_once` | `client/inode_rpc` |
+| `efs-fuse` | `src/client/inode_rpc.c` | `efs_client_receipt_collector_start` | `client/inode_rpc` |
 | `efs-fuse` | `src/client/node_cache.c` | `efs_client_conn_get` | `client/node_cache` |
 | `efs-fuse` | `src/client/stage_evict.c` | `stage_evict_main` | `client/stage_evict` |
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `cmd_settings` | `mgmt/efs_mgmt` |

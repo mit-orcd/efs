@@ -33,6 +33,9 @@ code=r'''
 #define LANE_VAL EFS_META_LANE_BYTES
 static int admission,receipt_intent,blocked,total_prepares,staged_count,fail_at,check_guard=1,commits,aborts,hold_resolve,committed_pending;
 int efs_session_accept(struct efs_kv*kv,uint32_t shard,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t epoch){(void)kv;(void)shard;assert(u[0]==1&&epoch==1);return admission;}
+int efs_session_accept_floor(struct efs_kv *kv,uint32_t sh,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t e,uint64_t *fo,uint64_t *fw){if(fo)*fo=0;if(fw)*fw=0;return efs_session_accept(kv,sh,u,e);} /* K150: nothing collected here */
+static uint64_t cover_op; /* K150: seqs up to this are below the acknowledged floor */
+int efs_session_floor_covers(struct efs_kv *kv,uint32_t sh,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t e,int sp,uint64_t seq){(void)kv;(void)sh;(void)u;(void)e;(void)sp;return cover_op&&seq<=cover_op;} /* K150: nothing collected here */
 int efs_txn_key_exclusive(struct efs_kv*kv,const uint8_t*k,uint32_t n){(void)kv;(void)n;return blocked||(receipt_intent&&k[2]==EFS_KV_KIND_OPID)?EFS_ERR_BUSY:EFS_OK;}
 int efs_txn_key_busy(struct efs_kv*kv,const uint8_t*k,uint32_t n){return efs_txn_key_exclusive(kv,k,n);}
 '''+ls+bytes_code+fn(rows,'void pack_inode(')+fn(rows,'int unpack_inode(')+fn(rows,'void pack_lane(')+fn(rows,'int unpack_lane(')+fn(rows,'int lane_adopt(')+r'''
@@ -67,7 +70,7 @@ static int prepare(void*ctx,const struct efs_txid*t,const struct efs_txn_parts*p
 static int decide(void*ctx,const struct efs_txid*t,const struct efs_txn_parts*p,int d){(void)ctx;(void)t;(void)p;if(d==EFS_TXN_COMMIT){commits++;committed_pending=1;}else aborts++;return 0;}
 static int resolve(void*ctx,const struct efs_txid*t,const struct efs_txn_parts*p,int d){(void)t;(void)p;int rc=0;if(d==EFS_TXN_COMMIT && hold_resolve)return EFS_ERR_BUSY;if(d==EFS_TXN_COMMIT){struct efs_kv_item items[EFS_META_LANES+3];for(int i=0;i<staged_count;i++)items[i]=(struct efs_kv_item){EFS_KV_PUT,staged[i].key,staged[i].kn,staged[i].value,staged[i].n};rc=efs_kv_batch(ctx,items,staged_count);}if(!rc||d==EFS_TXN_ABORT){staged_count=0;receipt_intent=0;committed_pending=0;}return rc;}
 static const struct efs_meta_mtime_ops ops={prepare,decide,resolve};
-static void seed(struct efs_kv*kv,efs_ino_t ino,int directory){struct efs_meta_row r={.ino=ino,.generation=1,.mode=directory?0040755:0100644,.nlink=1,.base_mtime=900,.mtime_gen=1,.content_epoch=10,.layout=directory?EFS_META_LAYOUT_HASHED:EFS_META_LAYOUT_LOCAL,.active_lanes=directory?0:6,.used_shards=directory?6:0};uint8_t key[EFS_KV_KEY_MAX],v[EFS_OPID_VAL_MAX];uint32_t kn=0;assert(!efs_kv_key_inode(efs_kv_inode_shard(ino),ino,key,&kn));pack_inode(v,&r);assert(!efs_kv_put(kv,key,kn,v,INO_VAL));for(uint8_t lane=1;lane<=2;lane++){struct lane_rec l={.max_end=999,.max_mtime=900,.seq=10,.fenced_epoch=directory?777:8,.mtime_gen=1,.append_bar=8,.present=7};assert(!efs_kv_key_lane(efs_kv_lane_shard(ino,lane),ino,1,lane,key,&kn));pack_lane(v,&l);assert(!efs_kv_put(kv,key,kn,v,LANE_VAL));}assert(!efs_kv_key_sess_local(efs_kv_inode_shard(ino),(const uint8_t[16]){1},key,&kn));uint8_t owner[8]={0,0,0,1,0,0,0,0};assert(!efs_kv_put(kv,key,kn,owner,sizeof(owner)));}
+static void seed(struct efs_kv*kv,efs_ino_t ino,int directory){struct efs_meta_row r={.ino=ino,.generation=1,.mode=directory?0040755:0100644,.nlink=1,.base_mtime=900,.mtime_gen=1,.content_epoch=10,.layout=directory?EFS_META_LAYOUT_HASHED:EFS_META_LAYOUT_LOCAL,.active_lanes=directory?0:6,.used_shards=directory?6:0};uint8_t key[EFS_KV_KEY_MAX],v[EFS_OPID_VAL_MAX];uint32_t kn=0;assert(!efs_kv_key_inode(efs_kv_inode_shard(ino),ino,key,&kn));pack_inode(v,&r);assert(!efs_kv_put(kv,key,kn,v,INO_VAL));for(uint8_t lane=1;lane<=2;lane++){struct lane_rec l={.max_end=999,.max_mtime=900,.seq=10,.fenced_epoch=directory?777:8,.mtime_gen=1,.append_bar=8,.present=7};assert(!efs_kv_key_lane(efs_kv_lane_shard(ino,lane),ino,1,lane,key,&kn));pack_lane(v,&l);assert(!efs_kv_put(kv,key,kn,v,LANE_VAL));}assert(!efs_kv_key_sess_local(efs_kv_inode_shard(ino),(const uint8_t[16]){1},key,&kn));uint8_t owner[EFS_SESS_LOCAL_VAL]={0,0,0,1};assert(!efs_kv_put(kv,key,kn,owner,sizeof(owner)));}
 static int change(struct efs_kv*kv,efs_ino_t ino,uint64_t seq,uint64_t ack,uint64_t time){struct efs_meta_mtime_plan*plan=malloc(sizeof(*plan));assert(plan);int rc=efs_meta_capture_mtime(kv,ino,123,EFS_META_SET_MTIME,time,0,coordinator,NULL,plan);if(!rc){struct efs_opid_req q=request(seq,ack);struct efs_txid tx={{(uint8_t)seq}};rc=efs_meta_execute_mtime_identified(kv,plan,&q,&tx,&ops,kv);}free(plan);return rc;}
 static void current_time(struct efs_kv*kv,efs_ino_t ino,uint64_t expected,uint64_t generation){struct efs_meta_row r;assert(!efs_meta_apply_get_inode(kv,ino,&r));assert(r.base_mtime==expected&&r.mtime_gen==generation);}
 struct copy_ctx{struct efs_kv*other;};static int copy(void*ctx,const uint8_t*k,uint32_t kn,const uint8_t*v,uint32_t vn){return efs_kv_put(((struct copy_ctx*)ctx)->other,k,kn,v,vn);}static struct efs_kv*restart(struct efs_kv*kv){struct copy_ctx c={efs_kv_mem_create()};assert(c.other);assert(!kv->ops->scan(kv->ctx,copy,&c));efs_kv_mem_free(kv);return c.other;}
@@ -140,7 +143,12 @@ static void host_cases(void){
  seed(h.kv,90,0);intent_dir=1;struct efs_opid_req ir=request(8,0);host_utimens(90,EFS_SETATTR_ATIME,0,0,9,0,&ir,&out);assert(host_rc==EFS_ERR_BUSY);intent_dir=0;
  uint8_t cmd[HOST_UTIMENS_LEN]={EFS_MD_CMD_UTIMENS};assert(apply_utimens_cmd(&h,cmd,93,1,efs_raft_shard_group(efs_kv_inode_shard(42)))==EFS_ERR_UNSUPPORTED);
  cmd[65]=1;assert(apply_utimens_cmd(&h,cmd,sizeof(cmd),1,efs_raft_shard_group(efs_kv_inode_shard(42)))==EFS_ERR_UNSUPPORTED);
- efs_kv_mem_free(h.kv);h.kv=efs_kv_mem_create();seed(h.kv,42,1);host_utimens(42,EFS_SETATTR_MTIME,1,0,0,0,&a,&out);assert(!host_rc&&transactions==5);efs_kv_mem_free(h.kv);g_host=NULL;
+ efs_kv_mem_free(h.kv);h.kv=efs_kv_mem_create();seed(h.kv,42,1);host_utimens(42,EFS_SETATTR_MTIME,1,0,0,0,&a,&out);assert(!host_rc&&transactions==5);
+ /* K150: a seq at or below the acknowledged floor answers STALE and starts no transaction; the next seq goes on */
+ seed(h.kv,70,0);struct efs_opid_req cov=request(9,0),above=request(10,0);int tr=transactions,pr=proposals;cover_op=9;
+ host_utimens(70,EFS_SETATTR_MTIME,9,0,0,0,&cov,&out);assert(host_rc==EFS_ERR_STALE&&transactions==tr&&proposals==pr);
+ host_utimens(70,EFS_SETATTR_MTIME,10,0,0,0,&above,&out);assert(!host_rc&&transactions==tr+1);cover_op=0;
+ efs_kv_mem_free(h.kv);g_host=NULL;
 }
 '''
 position=code.index('int main(void)')

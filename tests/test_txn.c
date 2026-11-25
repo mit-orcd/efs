@@ -766,6 +766,49 @@ static void test_scan_pending(void)
  * the window holds (including a log-path record that landed in between),
  * ABORT records nothing, and the wire form round-trips through
  * efs_txn_apply_prepare. */
+/* K150: a collect meets a pending receipt put (skips), and a PREPARE that predates the floor resolves
+ * without a receipt and without aborting. */
+static void test_opid_floor_reduce(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txid a, b;
+    struct efs_txn_parts p = two(1, 2);
+    struct efs_opid_req q;
+    struct efs_opid_reply rep = {.rc = EFS_OK, .ino = 77}, got;
+    uint8_t uuid[EFS_OPID_UUID_LEN] = {0}, key[EFS_KV_KEY_MAX];
+    uint32_t klen = 0;
+    int sk = 0;
+    tid(&a, 61);
+    tid(&b, 62);
+    CHECK(kv != NULL, "kv");
+    if (!kv) return;
+    uuid[3] = 9;
+    CHECK(efs_kv_key_opid(1, uuid, 1, key, &klen) == EFS_OK, "key");
+    CHECK(efs_session_establish(kv, 1, uuid, 1) == EFS_OK, "establish");
+    memset(&q, 0, sizeof(q));
+    memcpy(q.id.client_uuid, uuid, EFS_OPID_UUID_LEN);
+    q.id.session_epoch = 1;
+    q.id.seq = 2;
+    CHECK(efs_txn_prepare_opid(kv, &a, &p, key, klen, &q, &rep) == EFS_OK, "prepare seq 2");
+    CHECK(efs_session_collect(kv, 1, uuid, 1, 3, 0, &sk) == EFS_OK, "collect during the pending put");
+    CHECK(sk == 1 && efs_txn_key_busy(kv, key, klen) == EFS_ERR_BUSY, "pending receipt put: collect skips");
+    CHECK(efs_txn_decide(kv, efs_txn_coordinator(&a, &p), &a, EFS_TXN_COMMIT) == EFS_OK, "decide");
+    CHECK(efs_txn_resolve(kv, &a, 1, EFS_TXN_COMMIT) == EFS_OK, "resolve");
+    CHECK(efs_meta_apply_opid_probe(kv, 1, &q.id, &got) == 1 && got.ino == 77, "receipt recorded above the floor");
+    CHECK(efs_session_collect(kv, 1, uuid, 1, 3, 0, &sk) == EFS_OK && !sk, "collect after the resolve");
+    /* a PREPARE made before the floor: its resolve drops the put, does not abort */
+    q.id.seq = 3;
+    CHECK(efs_txn_prepare_opid(kv, &b, &p, key, klen, &q, &rep) == EFS_OK, "late prepare of a covered seq");
+    CHECK(efs_txn_decide(kv, efs_txn_coordinator(&b, &p), &b, EFS_TXN_COMMIT) == EFS_OK, "decide late");
+    CHECK(efs_txn_resolve(kv, &b, 1, EFS_TXN_COMMIT) == EFS_OK, "resolve late: no abort");
+    uint8_t v[EFS_OPID_VAL_MAX];uint32_t vl = sizeof(v);
+    CHECK(efs_kv_get(kv, key, klen, v, &vl) == EFS_ERR_NOT_FOUND, "no window re-created for a covered seq");
+    CHECK(efs_meta_apply_opid_probe(kv, 1, &q.id, &got) == 1 && got.rc == EFS_ERR_STALE, "covered seq answers STALE");
+    q.id.seq = 4;
+    CHECK(efs_meta_apply_opid_probe(kv, 1, &q.id, &got) == 0, "above the floor is new");
+    efs_kv_mem_free(kv);
+}
+
 static void test_opid_reduce(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
@@ -1548,6 +1591,7 @@ int main(int argc, char **argv)
     RUN(test_decision_item);
     RUN(test_exact_prepare_bounds);
     RUN(test_extended_guard_reduce_envelopes);
+    RUN(test_opid_floor_reduce);
     RUN(test_opid_reduce);
     RUN(test_opid_pending_bounds);
     RUN(test_committed_pending_receipt);

@@ -37,6 +37,7 @@ static void vic_note(const struct efs_inode *n) __attribute__((unused));static v
 #include <time.h>
 #include <stdatomic.h>
 struct efs_client g_client;
+static void collect_idle_edge(void){}
 static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;
 static uint64_t test_deadline;

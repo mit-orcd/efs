@@ -219,6 +219,15 @@ static int lock_complete(struct efs_kv *kv,const struct efs_lock_req *r,int wait
        verdict!=EFS_ERR_STALE && verdict!=EFS_ERR_NOT_FOUND && verdict!=EFS_ERR_INVAL)return verdict;
     uint8_t key[EFS_KV_KEY_MAX],current[EFS_OPID_VAL_MAX],value[EFS_OPID_VAL_MAX];
     uint32_t kn=0,cn=sizeof(current),vn=sizeof(value);
+    /* K150: an acknowledged seq has no receipt to record (its probe answered
+     * STALE earlier in this apply); the effect still applies, never aborts. */
+    int cov=efs_session_floor_covers(kv,efs_kv_inode_shard(r->ino),r->request.id.client_uuid,
+        r->request.id.session_epoch,wait?EFS_FLOOR_WAIT:EFS_FLOOR_OP,r->request.id.seq);
+    if(cov<0)return cov;
+    if(cov){
+        if(count){int brc=efs_kv_batch(kv,effect,count);return brc==EFS_OK?verdict:brc;}
+        return verdict;
+    }
     int rc=wait?efs_kv_key_wait_window(efs_kv_inode_shard(r->ino),r->request.id.client_uuid,
                                        r->request.id.session_epoch,key,&kn)
                :efs_kv_key_opid(efs_kv_inode_shard(r->ino),r->request.id.client_uuid,

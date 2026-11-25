@@ -37,6 +37,7 @@ void efs_meta_dir_note_entry(struct efs_meta_row *row,int delta) {assert(0 && "f
 void efs_dir_spread_note(efs_ino_t ino) {assert(0 && "SPLITTING needs transaction");}
 int efs_kv_lsm_require_reader(struct efs_kv *kv,uint32_t required) {(void)kv;(void)required;return EFS_OK;}  /* symlink reader gate; memory KV has no format floor */
 int efs_session_accept(struct efs_kv *kv,uint32_t sh,const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t epoch) {assert(efs_raft_shard_group(sh)==group);return EFS_OK;}
+int efs_session_accept_floor(struct efs_kv *kv,uint32_t sh,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t e,uint64_t *fo,uint64_t *fw){if(fo)*fo=0;if(fw)*fw=0;return efs_session_accept(kv,sh,u,e);} /* K150: nothing collected here */
 int efs_opid_req_valid(const struct efs_opid_req *q) {return q && q->id.seq && q->id.session_epoch;}
 int efs_meta_apply_opid_probe(struct efs_kv *kv,uint32_t sh,const struct efs_opid *id,struct efs_opid_reply *out) {
  assert(efs_raft_shard_group(sh)==group);out->rc=EFS_OK;out->ino=saved;return replay;

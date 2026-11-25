@@ -24,6 +24,7 @@ static int admission,blocked,batches;
 int efs_txn_key_exclusive(struct efs_kv*kv,const uint8_t*k,uint32_t n){(void)kv;(void)k;(void)n;return blocked?EFS_ERR_BUSY:EFS_OK;}
 static uint64_t max_u64(uint64_t a,uint64_t b){return a>b?a:b;}
 int efs_session_accept(struct efs_kv*kv,uint32_t sh,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t e){(void)kv;(void)sh;assert(u[0]==1&&e==1);return admission;}
+int efs_session_accept_floor(struct efs_kv *kv,uint32_t sh,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t e,uint64_t *fo,uint64_t *fw){if(fo)*fo=0;if(fw)*fw=0;return efs_session_accept(kv,sh,u,e);} /* K150: nothing collected here */
 static void pack_inode(uint8_t*p,const struct efs_meta_row*r){memcpy(p,r,sizeof(*r));}
 int efs_meta_apply_get_inode(struct efs_kv*kv,efs_ino_t ino,struct efs_meta_row*out){uint8_t k[EFS_KV_KEY_MAX];uint32_t kl=0,n=sizeof(*out);assert(!efs_kv_key_inode(efs_kv_inode_shard(ino),ino,k,&kl));return efs_kv_get(kv,k,kl,(uint8_t*)out,&n);}
 static int intent_dir;

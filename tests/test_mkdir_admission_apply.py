@@ -59,6 +59,8 @@ static int host_propose_wait_idx(struct efs_raft_host *h,uint8_t group,const uin
 #define host_propose(...) (abort(),EFS_ERR_INVAL)
 #define host_lease_submission_result(...) (abort(),EFS_ERR_INVAL)
 #define host_lease_intent_wait(...) (abort(),EFS_ERR_INVAL) /* K159: only a lease edge BUSY reaches it */
+struct efs_arc_view {uint64_t idx,term,extra,apply_us;int32_t rc;};
+#define host_arc_read(...) (abort(),0) /* K150: only a COLLECT reads the ring slot */
 static void submit_tail(struct efs_raft_host *h,const uint8_t *cmd,uint32_t clen,uint8_t group,struct efs_msg_raft_mkfs_reply *out) {
  int rc=0,hint=-1;uint64_t idx=0,term=0,salt=0;
 '''+submit_tail+r'''
