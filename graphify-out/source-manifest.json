@@ -268,6 +268,12 @@
     "scripts/evidence/intel/summarize_intel_rpc_trace.py": 5,
     "scripts/evidence/intel/summarize_put_stages.py": 6,
     "scripts/evidence/intel/test_summarize_put_stages.py": 4,
+    "scripts/evidence/ior/build_ior.sh": 3,
+    "scripts/evidence/ior/disk_ceiling.sh": 1,
+    "scripts/evidence/ior/ior_scaling.py": 55,
+    "scripts/evidence/ior/test_disk_ceiling.py": 11,
+    "scripts/evidence/ior/test_lifecycle.py": 23,
+    "scripts/evidence/ior/test_validation.py": 10,
     "scripts/evidence/k01/gates_nuc_k01_stop.sh": 8,
     "scripts/evidence/k01/k01_restart_elections.sh": 6,
     "scripts/evidence/k01/server_processes_macos_stub.py": 2,
@@ -2420,6 +2426,12 @@
     "scripts/evidence/intel/summarize_intel_rpc_trace.py": "87785af0cf828e3cb1327091036db828d0a9a5e08106ff5d0dcb0960005b14e8",
     "scripts/evidence/intel/summarize_put_stages.py": "9f176676e570bfbd0f12c8ec223d45358e816a734bd6f652e8816e766ec49f73",
     "scripts/evidence/intel/test_summarize_put_stages.py": "5480776df7bc7d204980bbf05cdd81017285bbc633aa65bfe5f404906a751a2f",
+    "scripts/evidence/ior/build_ior.sh": "b72cd67f1b2040bdd3ef378ccfef06222fcee743c0e92bf8acc9a889427a2e45",
+    "scripts/evidence/ior/disk_ceiling.sh": "268bdef39d57204b07f7e801a7095cb38a08cb6f1d880b8691c640ac154728b6",
+    "scripts/evidence/ior/ior_scaling.py": "23fcef26e73d97f183a6f0e2db05b89887fa59073b4214796fe21d2795734abb",
+    "scripts/evidence/ior/test_disk_ceiling.py": "fd882f264e36e3ef06fc5a90d52e6891731e31f80b633a1ba2e8dd855a4ef554",
+    "scripts/evidence/ior/test_lifecycle.py": "4ca7fd72d9f798d6c8e4071601b2094dde9ab47ff99f4c260c696128739fbbc3",
+    "scripts/evidence/ior/test_validation.py": "8efc70d9b38dd07090e5274a56afa39719e58975cfba8a230814f49eaab9ba25",
     "scripts/evidence/k01/gates_nuc_k01_stop.sh": "d6189b38f723d045638b14d144b6c3cce725bbda014de56cc55b39f9c7ea013e",
     "scripts/evidence/k01/k01_restart_elections.sh": "cde444b064733d7600bb5a875c0df7982f30396e480a110b5c7239bb36e63d14",
     "scripts/evidence/k01/server_processes_macos_stub.py": "4f1b38a39560807d978f6de8cc72dfedd0b9d6c4ccd3acbd7ff36de572a5511b",
@@ -4271,10 +4283,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3147
+    "calls": 3182
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "96ac31e465b8faeb01c7a10648f8464fd7876cef"
+  "source_commit": "82156a12c7770d96b85dd52ab869e29ed5ed979d"
 }
