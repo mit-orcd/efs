@@ -3,6 +3,12 @@
 [Quick start](../using/quickstart.md) · [Operations](../operations/operations.md) ·
 [What to work on](../status/README.md) · [Verification plan](verification.md)
 
+The local truncate diagnostic [capture contract](../../scripts/evidence/truncate-ebusy/README.md)
+and [schema validator](../../scripts/evidence/truncate-ebusy/capture.py) are tested
+by `python3 tests/test_truncate_capture.py` (also run with `python3 -O`). They
+validate synthetic frozen exports only; producer hookup, live capture and
+natural EBUSY attribution remain separate unqualified gates.
+
 ## Linux build prerequisites
 
 Test hosts, the shipped-tree workflow and the wave gate: [Test hosts and the wave gate](test-hosts.md).
@@ -579,3 +585,14 @@ This nonzero workload does not cover zero-data elision, storage restart or
 power-loss durability. The [recorded run](../../results/measure/20261009-xorinox-w55-stress/README.md)
 contains concrete commands and scope. Coordinate exclusive cluster access
 before running alongside other tests.
+
+## Coverage timeout phase preparation
+
+The local-only `scripts/evidence/coverage-timeouts/native-controls.py` runs six
+recurring cases once on temporary native files with original 15s/75s deadlines;
+it accepts no mount or host argument. A native PASS is not EFS acceptance.
+For `names_crazy_roundtrip`, `scripts/soak/roundtrip_phase_only.py` summarizes
+bounded indexed markers without paths or payloads. See the
+[coverage phase readiness and containment handoff](../../results/soak/coverage-phase-readiness-20261123.md)
+for exact source, regression commands, mtime/listing collector wiring design and
+remaining launcher gates. No remote-ready launcher or EFS cause is claimed.

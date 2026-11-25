@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Stage 2 run rules and the alpha surface decided](ledger/20261124-004-stage2-decisions.md): **the user answered all ten run-map questions on Nov 24**
 - [Stage 2 rehearsal and documents](ledger/20261124-003-stage2-rehearsal.md): **no gate FAIL at 3, 6 and 9 members over TCP and RDMA on devel `f6704c81d` (rehearsal, not acceptance)**
 - [Wave 122 merge](ledger/20261124-002-wave-122.md): **merged into devel Nov 24 (gate `4e3e1f9da`)**
 - [Wave 121 merge](ledger/20261124-001-wave-121.md): **merged into devel Nov 24 (gate `70a59afff`)**
