@@ -294,8 +294,9 @@ Historical October 22 legend (retained):
 | K168 | A NOT_PRIMARY hint can name a member that is down | server, leader hints with one member down | VERIFY | no | [K168](k/K168.md) |
 | K169 | A finished `.efs` query can leak its server stream; new queries stall 8 to 24 s | client and server, `.efs` query export sessions under concurrent queries | VERIFY | no | [K169](k/K169.md) |
 | K170 | A write under client cache pressure fails with ENOMEM instead of waiting | client, write admission under dcache pressure (16 parallel writers on one mount) | OPEN | yes | [K170](k/K170.md) |
+| K171 | close() returns EIO after a PUT stays BUSY for the 8 s flush deadline (seen over RDMA) | client, put-ticket admission and the synchronous flush at close | OPEN | yes | [K171](k/K171.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 56 VERIFY / 4 CLOSED / 6 DECIDED / 4 OPEN (170 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 56 VERIFY / 4 CLOSED / 6 DECIDED / 5 OPEN (171 rows).
 <!-- K-REGISTER:END -->
 
 
