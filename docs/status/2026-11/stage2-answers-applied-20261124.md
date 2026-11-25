@@ -1,6 +1,6 @@
 # Stage 2 answers applied (Task S7, Nov 24)
 
-**Verdict: PASS for the text, matrix and driver changes by unit test and plan check; NOTRUN for the live `loopback-3` run of `topology` and `leader-placement`** (the shared ORCD socket was absent for the whole session: `orcd` exited 254 on every retry, and the socket directory was empty, so no host was reached). Related: [run map](stage2-run-map-20261122.md), [H1/H3/H5 page](stage2-harness-h1-h3-h5-20261123.md), [rehearsal](stage2-rehearsal-20261124.md) (`topology` NOTRUN in every cell).
+**Verdict: PASS.** On node9900 the driver test passes (rc 0, four mutants killed) and a `loopback-3` TCP run of `identity`, `topology` and `leader-placement` gave `topology` PASS with `fixture.shape` = 3 members, 1 host, private ports (equal to the declared shape). Related: [run map](stage2-run-map-20261122.md), [H1/H3/H5 page](stage2-harness-h1-h3-h5-20261123.md), [rehearsal](stage2-rehearsal-20261124.md) (`topology` NOTRUN in every cell before this change).
 
 - **Purpose:** apply the user's Nov 24 answers to the run map's ten questions (H2, H8, matrix and run-map text, the surface). No product code changed.
 - **Tested source:** branch `claude/s7-stage2-answers-4e69ce`; the head is in the report. Changed: `scripts/qualify.py`, `scripts/qualify_matrix.json`, `tests/test_qualify_driver.py`, and the pages listed below.
@@ -29,14 +29,18 @@
 | `python3 scripts/qualify.py plan --matrix scripts/qualify_matrix.json --check` | OK: 26 items, 5 topologies |
 | `python3 tests/test_cli_docs.py`, `env_inventory.py --check`, `gen_settings.py --check` | PASS |
 | `sh scripts/rebuild-code-graph.sh`; `python3 tests/test_code_graph.py` | PASS |
-| `make docs-check` | see the report |
-| `python3 tests/test_qualify_driver.py` on a host (Python 3.9), `py_compile` on a host, one `loopback-3` run with `--gates topology,leader-placement` | **NOTRUN: no host reachable** |
+| `make docs-check` | PASS |
+| `python3 tests/test_qualify_driver.py`, `py_compile`, plan check on node9900 (Python 3.9.25), tree = head `790b9a218` | rc 0, rc 0, OK |
+| Mutants on node9900: shape never compared, shape not recorded, placement returns FAIL, undeclared shape not NOTRUN | all four killed (rc 1) |
+| `loopback-3` run below | rc 0: `identity` PASS, `topology` PASS, `leader-placement` PASS |
 
-Mutants the driver test is written to kill (not yet run): shape comparison replaced by `True` (the mismatch cases PASS instead of NOTRUN), shape never compared against the declaration (the hosts, ports and members cases), `leader-placement` returning FAIL on a non-zero exit (the `p-rc` case), and a matrix topology with a wrong shape (`matrix_errors`).
+## The run
+
+node9900 (RHEL 9, Python 3.9.25), 3 members over TCP loopback, ports 21140 and 21100, no other `qualify`, `make_test_summary` or `ior` job on the host; `uptime` load 0.14 before. Build: gzipped `git archive` of head `88b0b7887`, `make -j16 efsd efs-fuse efs-mgmt EFS_GIT_ID=<head> EFS_GIT_DESCRIBE=88b0b7887-cand` rc 0 (the two later commits change only the test). Command: `python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate 88b0b7887 --gates identity,topology,leader-placement --fixture placement_s=120 --port-base 21140 --private-port-base 21100`. Result: `topology` PASS "3 members up on 1 host(s), private ports True: the declared shape"; `leader-placement` PASS, all leaders on one node 100.0 % of a 120 s window. That figure is a short, quiet window with no step-downs or restarts; it is not comparable with the 41.5 % of the longer measured run behind L34 and does not replace it. Raw: node9900 `~/efs-artifacts/s7-20261124/` (`SHA256SUMS` sha256 `bcc30db7a0381bc6fde45c320827d38682a8c8762ed3238f1288d677c0922c99`); trees deleted.
 
 ## Not checked
 
-The Mac cannot run the whole driver test (needs `/proc`), so none of the new test cases ran; the live run (the command below) did not happen. Q8 and Q10 were recorded as "recommended option adopted" without their wording, which I do not have. The answers are recorded as [D60](../decisions.md#d60--stage-2-run-rules-run-map-questions-1-to-5-and-7-to-10-user-nov-24) and [D61](../decisions.md#d61--alpha-10-surface-the-proposed-operator-commands-user-nov-24).
+Not run: the full matrix, RDMA, 6 and 9 members, the 600 s default `placement_s`, a mismatching shape on a real cluster (unit-tested only). The Mac cannot run the driver test; the host did. Q8 and Q10 were recorded as "recommended option adopted" without their wording, which I do not have. The answers are recorded as [D60](../decisions.md#d60--stage-2-run-rules-run-map-questions-1-to-5-and-7-to-10-user-nov-24) and [D61](../decisions.md#d61--alpha-10-surface-the-proposed-operator-commands-user-nov-24).
 
 ## Reproduction
 
