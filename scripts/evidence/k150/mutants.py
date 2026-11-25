@@ -8,7 +8,8 @@ TESTS = ['tests/test_session', 'tests/test_txn', 'tests/test_session_fence_guard
 GATE, COLL = 'tests/test_k150_collect_gate.py', 'tests/test_k150_collector.py'
 LOCKP, UTIM = 'tests/test_k150_lock_proof.py', 'tests/test_u4_utimens_receipt.py'
 SWEEP = 'tests/test_k150_sweep_refusal.py'
-PYALL = [GATE, COLL, LOCKP, UTIM, SWEEP]
+PRESS = 'tests/test_kv_leader_pressure.py'
+PYALL = [GATE, COLL, LOCKP, UTIM, SWEEP, PRESS]
 # (name, file, text, replacement, occurrence: 1-based number, 0 = all, python tests that must catch it besides the C tests)
 M = [
  ('probe ignores the floor', 'src/meta/meta_apply/init.c', 'if(id->seq<=(wait?fw:fo)) {', 'if(0&&id->seq<=(wait?fw:fo)) {', 1, []),
@@ -39,6 +40,10 @@ M = [
  ('an idle edge shortens a pending retry', 'src/client/inode_rpc.c', 'if (!retry_at) due=now+COLLECT_QUIET_MS;', 'due=now+COLLECT_QUIET_MS;', 1, [COLL]),
  ('the idle edge needs both spaces empty', 'src/client/inode_rpc.c', 'const uint64_t *space = slot >= EFS_OPID_INFLIGHT ? g_client.wait_inflight : g_client.opid_inflight;', 'const uint64_t *space = g_client.wait_inflight;', 1, [COLL]),
  ('sweep stops at the first refused COLLECT word', 'src/common/session_revoke.c', 'for (uint32_t word = 0; word < EFS_SESSION_BITMAP / 8u; word++) {', 'for (uint32_t word = 0; word < EFS_SESSION_BITMAP / 8u && rc == EFS_OK; word++) {', 1, [SWEEP]),
+ ('a transport error does not win over an answered word (GET)', 'src/common/session_revoke.c', 'if (rc == EFS_OK || (!efs_session_rc_transient(rc) && efs_session_rc_transient(wrc)))\n                rc = wrc;\n            continue;', 'if (rc == EFS_OK)\n                rc = wrc;\n            continue;', 1, [SWEEP]),
+ ('a transport error does not win over an answered word (COLLECT)', 'src/common/session_revoke.c', '} else if (rc == EFS_OK || (!efs_session_rc_transient(rc) && efs_session_rc_transient(wrc))) {', '} else if (rc == EFS_OK) {', 1, [SWEEP]),
+ ('COLLECT is held back by KV pressure', 'src/server/raft_host.c', '(cmd[0] == EFS_MD_CMD_SESSION && clen == EFS_MD_SESS_COLLECT_LEN &&\n                         cmd[1] == EFS_MD_SESS_COLLECT) ||', '(0 && clen == EFS_MD_SESS_COLLECT_LEN) ||', 1, [PRESS]),
+ ('stop does not wake the collector', 'src/client/inode_rpc.c', '    col_stop=1;\n    pthread_cond_signal(&col_cv);', '    col_stop=1;', 1, [COLL]),
 ]
 bad = 0
 def run(cmd, **k):

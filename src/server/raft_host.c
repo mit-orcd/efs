@@ -5836,6 +5836,10 @@ static int host_admit(struct efs_raft_host *h, struct efs_raft *r,
                          * work's soft admission. Raft's hard cap still wins. */
                         (cmd[0] == EFS_MD_CMD_SESSION && clen == HOST_SESS_HDR_LEN &&
                          cmd[1] == EFS_MD_SESS_BEGIN) ||
+                        /* K150 collect only deletes receipt windows and rewrites one fixed-size floor
+                         * row in place: it frees KV space, so pressure must not hold it back. */
+                        (cmd[0] == EFS_MD_CMD_SESSION && clen == EFS_MD_SESS_COLLECT_LEN &&
+                         cmd[1] == EFS_MD_SESS_COLLECT) ||
                         (cmd[0] == EFS_MD_CMD_TXN_BATCH && clen > 1 &&
                          (cmd[1] == EFS_MD_CMD_RESOLVE || cmd[1] == EFS_MD_CMD_DROP))))
         return EFS_OK;

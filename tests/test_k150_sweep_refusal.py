@@ -49,6 +49,15 @@ int main(void)
     refuse_word=999; get_fail_word=2;
     rc=efs_session_collect_sweep(&rpc,u,1,10,0,&res);
     assert(rc==EFS_ERR_IO && collected[1]>0 && collected[2]==0 && collected[5]>0);
+    /* an answer and a transport failure on different words: the transport error wins, in either order */
+    memset(collected,0,sizeof(collected));
+    refuse_word=1; get_fail_word=5;
+    rc=efs_session_collect_sweep(&rpc,u,1,10,0,&res);
+    assert(rc==EFS_ERR_IO && collected[2]>0);
+    refuse_word=5; get_fail_word=1;
+    rc=efs_session_collect_sweep(&rpc,u,1,10,0,&res);
+    assert(rc==EFS_ERR_IO);
+    refuse_word=999; get_fail_word=999;
     memset(collected,0,sizeof(collected));
     get_fail_word=999;
     assert(efs_session_collect_sweep(&rpc,u,1,10,0,&res)==EFS_OK && collected[1]>0 && collected[5]>0);
