@@ -7,7 +7,7 @@ A REPORT refused BUSY at the apply's "wait" phase is run again only when no reco
    the request once when nothing is blocked (not once per wake: every rerun is a proposed entry in every replica's log);
  - the bound: no wait starts after the read grant; BUSY goes to the client with no rerun;
  - a phase other than "wait", or a failed wait, leaves the reply as it is.
-Mutants (each must fail): rerun on every wake; the first record only; no first look; no bound.
+Mutants (each must fail): rerun on every wake; the first record only; no first look; no bound; the bound restarted on every rerun.
 EFS_RAFT_HOST_SOURCE=<old raft_host.c> is the negative control."""
 from pathlib import Path
 import os, shlex, subprocess, sys, tempfile
@@ -34,8 +34,8 @@ static struct { int proposed; const char *phase; struct efs_receipt_stale { uint
 struct efs_receipt_stale_dummy;
 static uint64_t clock_us;
 static uint64_t now_us_(void) { return clock_us; }
-static int n_once, n_wait, wait_fail_at = -1, unblock_after = 0, blocked_ino = 0, waits_group[64], tick_us = 0;
-static int efs_report_blocked(struct efs_kv *kv, efs_ino_t ino, uint32_t ci) { (void)kv; (void)ci; return blocked_ino && ino == (efs_ino_t)blocked_ino && n_wait < unblock_after ? 2 : 0; }
+static int n_once, n_wait, wait_fail_at = -1, unblock_after = 0, unblock2 = 0, blocked_ino = 0, waits_group[64], tick_us = 0;
+static int efs_report_blocked(struct efs_kv *kv, efs_ino_t ino, uint32_t ci) { (void)kv; (void)ci; return blocked_ino && ino == (efs_ino_t)blocked_ino && (n_wait < unblock_after || (n_once >= 2 && n_wait < unblock2)) ? 2 : 0; }
 uint32_t efs_kv_lane_shard(efs_ino_t ino, uint8_t lane) { return (uint32_t)ino * 2u + lane; }
 static uint8_t efs_raft_shard_group(uint32_t sh) { return (uint8_t)(sh & 1); }
 static void host_view_get(int *gv, uint8_t g, struct host_view *v) { (void)gv; (void)g; v->has = 1; v->applied = (uint64_t)n_wait; }
@@ -45,7 +45,7 @@ static void host_report_once(const struct efs_chunk_rec *r, uint32_t c, const st
 { (void)r; (void)c; (void)ir; (void)ic; (void)f; (void)se; (void)pu; n_once++; if (n_once <= busy_runs) { out->status = EFS_INODE_RPC_BUSY; host_report_note.phase = "wait"; } else { out->status = EFS_INODE_RPC_OK; host_report_note.phase = NULL; } }
 '''
 MAIN = r'''
-static void reset(void) { n_once = n_wait = 0; wait_fail_at = -1; unblock_after = 0; blocked_ino = 0; clock_us = 1000; tick_us = 1000; busy_runs = 1; host_report_note.phase = NULL; }
+static void reset(void) { n_once = n_wait = 0; wait_fail_at = -1; unblock_after = 0; unblock2 = 0; blocked_ino = 0; clock_us = 1000; tick_us = 1000; busy_runs = 1; host_report_note.phase = NULL; }
 int main(void)
 {
     struct efs_chunk_rec recs[3]; struct efs_msg_inode_reply out;
@@ -60,6 +60,9 @@ int main(void)
     reset(); memset(&out, 0, sizeof(out)); blocked_ino = 11; unblock_after = 1000; tick_us = 150000;   /* never unblocks: the bound ends it, no rerun */
     server_raft_host_report(recs, 3, NULL, 0, 0, NULL, NULL, &out);
     assert(out.status == EFS_INODE_RPC_BUSY && n_once == 1 && n_wait >= 1 && n_wait <= 4);
+    reset(); memset(&out, 0, sizeof(out)); blocked_ino = 11; unblock_after = 3; unblock2 = 9; busy_runs = 2; tick_us = 60000;   /* the rerun meets the intent again: the bound is the request's, not each loop's */
+    server_raft_host_report(recs, 3, NULL, 0, 0, NULL, NULL, &out);
+    assert(out.status == EFS_INODE_RPC_BUSY && n_once == 2 && n_wait == 7);
     reset(); memset(&out, 0, sizeof(out)); blocked_ino = 11; unblock_after = 1000; wait_fail_at = 1;    /* a failed wait leaves the BUSY */
     server_raft_host_report(recs, 3, NULL, 0, 0, NULL, NULL, &out);
     assert(out.status == EFS_INODE_RPC_BUSY && n_once == 1 && n_wait == 1);
@@ -85,6 +88,7 @@ MUT = {
  'rerun on every wake': ('            again = 1;\n        }', '            again = 1;\n            host_report_once(recs, count, irecs, ino_count, flags, session, pubid, out);\n        }'),
  'first record only': ('    for (uint32_t i = 0; i < count; i++) {\n        int b;', '    for (uint32_t i = 0; i < (count ? 1u : 0u); i++) {\n        int b;'),
  'no first look': ('        if (!again)\n            return;\n', '        (void)again;\n'),
+ 'bound restarted per rerun': ('        uint8_t g = 0;\n        int hint = -1, again = 0;', '        uint8_t g = 0;\n        int hint = -1, again = 0;\n        end = now_us_() + (uint64_t)HOST_READ_TRIES * HOST_TICK_US;'),
  'no bound': ('            if (now_us_() >= end)\n                return;\n', '            (void)end;\n'),
 }
 for name, (old, new) in MUT.items():

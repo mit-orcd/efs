@@ -5732,7 +5732,7 @@ static int host_mark_durable_covered(struct efs_raft_host *h, uint8_t group,
  * (host_bg_propose / server_raft_host_pack_propose). A forwarded command
  * meets the same gate on the leader. A TXN_BATCH carries the tags of its
  * commands inside the frame: one the apply would halt on (inner tag other
- * than PREPARE/RESOLVE, malformed frame) is refused the same way; a foreign
+ * than PREPARE/RESOLVE/DROP, malformed frame) is refused the same way; a foreign
  * shard is a verdict at apply, not a halt, and passes. Logged at most once
  * per second, with the number of refusals suppressed since the previous
  * line. */

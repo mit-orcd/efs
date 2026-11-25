@@ -49,12 +49,13 @@ static int host_propose(struct efs_raft_host *h, uint8_t g, const uint8_t *c, ui
 static int host_command_cohort_add(struct efs_raft_host *h, struct host_idx_ref *r, const uint8_t *c, uint32_t n, int *hint) { (void)h; (void)r; (void)c; (void)n; (void)hint; abort(); }
 static int host_wait_refs(struct efs_raft_host *h, struct host_idx_ref *r, int n, int *hint) { (void)h; (void)r; (void)hint; n_wait++; wait_n_last = n; return wait_rc; }
 uint32_t efs_txn_coordinator(const struct efs_txid *t, const struct efs_txn_parts *p) { (void)t; return p->shard[0]; }
-static void host_fin_add(struct efs_raft_host *h, const struct efs_txid *t, const struct efs_txn_parts *p, uint32_t c, int k) { (void)h; (void)t; (void)p; (void)c; n_fin++; fin_kind = k; }
+static int fin_parts;
+static void host_fin_add(struct efs_raft_host *h, const struct efs_txid *t, const struct efs_txn_parts *p, uint32_t c, int k) { (void)h; (void)t; (void)c; n_fin++; fin_kind = k; fin_parts = (int)p->n; }
 static void efs_telemetry_log(int l, const char *f, ...) { (void)l; (void)f; }
 static uint8_t efs_raft_shard_group(uint32_t sh) { return (uint8_t)(sh & 1); }
 '''
 MAIN = r'''
-static void reset(void) { n_prop = n_wait = wait_n_last = n_fin = fin_kind = 0; order_ok = 1; fail_prop_at = -1; wait_rc = EFS_OK; }
+static void reset(void) { n_prop = n_wait = wait_n_last = n_fin = fin_kind = fin_parts = 0; order_ok = 1; fail_prop_at = -1; wait_rc = EFS_OK; }
 static void frames_ok(void)
 {
     for (int i = 0; i < n_prop; i++) {
@@ -83,7 +84,9 @@ int main(void)
     frames_ok();
     p.n = 4; for (int i = 0; i < 4; i++) p.shard[i] = (uint32_t)i;
     reset(); fail_prop_at = 1; rc = host_drop_parts(&H, &t, &p, &hint);
-    assert(rc == EFS_ERR_NOT_PRIMARY && n_prop == 2 && n_wait == 1 && wait_n_last == 1 && n_fin == 1 && fin_kind == HOST_FIN_ABORT);
+    assert(rc == EFS_ERR_NOT_PRIMARY && n_prop == 2 && n_wait == 1 && wait_n_last == 1 && n_fin == 1 && fin_kind == HOST_FIN_ABORT && fin_parts == 4);
+    reset(); fail_prop_at = 0; rc = host_drop_parts(&H, &t, &p, &hint);                                                 /* the FIRST group's proposal fails: later groups are never proposed */
+    assert(rc == EFS_ERR_NOT_PRIMARY && n_prop == 1 && n_wait == 1 && wait_n_last == 0 && n_fin == 1 && fin_kind == HOST_FIN_ABORT && fin_parts == 4);
     reset(); wait_rc = EFS_ERR_NOT_PRIMARY; rc = host_drop_parts(&H, &t, &p, &hint);                                      /* DROP lost to a leader change */
     assert(rc == EFS_ERR_NOT_PRIMARY && n_wait == 1 && n_fin == 1 && fin_kind == HOST_FIN_ABORT);
     p.n = EFS_TXN_MAX_PART + 1; reset(); rc = host_drop_parts(&H, &t, &p, &hint);

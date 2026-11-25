@@ -16,16 +16,20 @@ def check(s):
     r = r[:r.index('\n}\n')]
     for t in ('INODE_CREATE', 'INODE_UNLINK', 'INODE_LINK', 'INODE_RENAME_AT'):
         assert 'EFS_MSG_' + t in r, t
+    n = s[s.index('static int stale_names_other('):]
+    n = n[:n.index('\n}\n')]
+    assert 'hint && hint <= EFS_MAX_NODES && hint != nid' in n, 'a hint equal to the answering member, or out of range, is no redirect'
     branches = re.findall(r'if \(r->status == EFS_INODE_RPC_STALE && stale_retryable\(type\) && (.*)\) \{', s)
     assert len(branches) == 2, branches
     for b in branches:
         # N4: a STALE that names a participant leader keeps the redirect (primary_id), so only a plain one goes back
-        assert b == '!(stale_to_caller(type) && !r->primary_id)', b
+        assert b == '!(stale_to_caller(type) && !stale_names_other(r->primary_id, nid))', b
 
 
 check(SRC)
-for old, new, what in ((' && !(stale_to_caller(type) && !r->primary_id)) {', ') {', 'the pause put back'),
-                       (' && !r->primary_id)) {', ')) {', 'the participant-leader redirect dropped')):
+for old, new, what in ((' && !(stale_to_caller(type) && !stale_names_other(r->primary_id, nid))) {', ') {', 'the pause put back'),
+                       (' && !stale_names_other(r->primary_id, nid))) {', ')) {', 'the participant-leader redirect dropped'),
+                       ('hint && hint <= EFS_MAX_NODES && hint != nid;', 'hint && hint <= EFS_MAX_NODES;', 'a hint naming the answering member counted as a redirect')):
     mut = SRC.replace(old, new)
     assert mut != SRC
     try:
@@ -34,4 +38,4 @@ for old, new, what in ((' && !(stale_to_caller(type) && !r->primary_id)) {', ') 
         pass
     else:
         sys.exit('mutant survived: %s is not refused' % what)
-print('k165 rename STALE: no RPC-layer pause for INODE_RENAME_AT, other types keep their retry; two mutants killed PASS')
+print('k165 rename STALE: no RPC-layer pause for INODE_RENAME_AT, other types keep their retry; three mutants killed PASS')
