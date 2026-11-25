@@ -1,6 +1,6 @@
 # ior scaling baseline: 3, 6 and 9 members on one host, TCP (Task P1, H6)
 
-**Summary: a first baseline of the new harness.** On node9900 (one host, TCP) the median throughput at 3, 6 and 9 members does **not meet D48's rule check** in any of the four categories (the median is higher at each step by more than the run-to-run spread): easy write rises in its medians (532, 603, 692 MiB/s) but the steps are inside the spreads; easy read, hard write and hard read are flat or noisy. D48 itself also requires a client load at which the 3-member cluster is the limit; that **precondition was not met** for hard write, hard read or easy read (sections 4 and 5), so the page records numbers and limits. D48's load precondition ("the client load is fixed across the three sizes and large enough that the 3-member cluster, not the clients, is the limit") is met for easy write at 3 members only in the sense that the device was at 58 to 63 percent of its ceiling, and not shown for the other three. RDMA: NOTRUN so far.
+**Summary: a first baseline of the new harness.** On node9900 (one host, TCP) the median throughput at 3, 6 and 9 members does **not meet D48's rule check** in any of the four categories (the median is higher at each step by more than the run-to-run spread): easy write rises in its medians (532, 603, 692 MiB/s) but the steps are inside the spreads; easy read, hard write and hard read are flat or noisy. D48 itself also requires a client load at which the 3-member cluster is the limit; that **precondition was not met** for hard write, hard read or easy read (sections 4 and 5), so the page records numbers and limits. D48's load precondition ("the client load is fixed across the three sizes and large enough that the 3-member cluster, not the clients, is the limit") is met for easy write at 3 members only in the sense that the device was at 58 to 63 percent of its ceiling, and not shown for the other three. RDMA: NOTRUN so far. RDMA on fstor007 (section 3a) does not meet the rule check either, and its hard write dropped two attempts to an ior close error (F4).
 
 - **Purpose and gate:** the ior scaling harness (H6 of the [Stage 2 run map](stage2-run-map-20261122.md)) and a first baseline for D48 [acceptance T4](../decisions.md#d48--alpha-10-cluster-sizes-3-6-and-9-ior-throughput-must-rise-with-the-member-count-user-nov-10).
 - **Tested source:** branch `claude/p1-ior-scaling-b4adec` merge `ee69fc295` (devel `5307d5d24` plus this branch's scripts; the product code is devel's, only `scripts/evidence/ior/` differs). One gzipped `git archive` of that commit, built on node9900 with `EFS_FUSE_PREFIX=/data1/efs/deps/libfuse make -j16 efsd efs-fuse efs-mgmt EFS_GIT_ID=ee69fc295a43488db1cd5a9c9caaf99b9116e632 EFS_GIT_DESCRIBE=ee69fc295-p1 EFS_GIT_BRANCH=p1-ior`; `efsd --version`: `ee69fc295-p1 (branch p1-ior, ...)`. Production build, not the fault build. The harness that took the baseline is `94de7a180`.
@@ -64,6 +64,22 @@ Mean cores busy (of 192) and device traffic during each phase (three-run means; 
 
 Samples: 40 to 57 one-second samples in easy write, 17 to 20 in hard write, 7 to 8 in hard read, **3 to 4 in easy read** (a 4 s phase; its CPU means are coarse). Memory in use 20 to 22 GiB of 376.
 
+## 3a. RDMA baseline (fstor007, Nov 25, 11:06 to 12:20 local, same code and load)
+
+- **Environment:** fstor007 (96 CPUs, 754 GiB, `mlx5_0` InfiniBand PORT_ACTIVE, `/tmp` on one `/dev/md0`), `--rdma-dev mlx5_0`, same binaries (`ee69fc295-p1`, harness `94de7a180`), same load as section 3 (16 tasks over 4 mounts, easy 2 GiB per task, hard 4000 segments), 3 runs per cell. Start load 1.77 (second part 1.74); no efsd, efs-fuse, ior or gate process of another session was seen at any phase boundary. Run-start loads of 30 to 38 are this harness's own previous runs.
+- **Reproduction:** `python3 scripts/evidence/ior/ior_scaling.py run --tree <src> --ior <ior> --mpiexec <mpiexec> --work <dir> --np 16 --mounts 4 --easy-b 2g --hard-s 4000 --rdma-dev mlx5_0 --out rdma --tag rdma --members 3,6,9 --runs 3`; the two dropped cells were rerun with `--resume`. Raw results: `~/efs-artifacts/p1-ior-20261124/rdma-fstor007/` (with `SHA256SUMS`), failed runs in `rdma-failed/`.
+- **Result (median MiB/s, min..max, 9 of 9 counted runs after the rerun):**
+
+| category | 3 members | 6 members | 9 members | D48 rule check |
+|---|---|---|---|---|
+| easy write | 121 (112..145) | 123 (110..127) | 126 (111..151) | rule not met |
+| easy read | 3438 (3049..3744) | 3756 (3746..3788) | 3728 (3491..3755) | rule not met |
+| hard write | 43 (37..48) | 42 (40..44) | 44 (36..50) | rule not met |
+| hard read | 218 (206..246) | 259 (251..265) | 240 (221..255) | rule not met |
+
+- **Dropped first attempt:** `rdma-n6-r1` and `rdma-n9-r3` stopped in hard write with `ERROR: close(27) failed (aiori-POSIX.c:827)` from the job on mount 3 and an MPI abort (finding F4); the same cells passed on the rerun.
+- **Observations, not tuned:** RDMA easy write (110 to 150 MiB/s) is about a quarter of TCP's (530 to 690) on this host pair, while RDMA easy read is lower than TCP's too (3.4 to 3.8 against 7.8 to 8.6 GiB/s). Host CPU in the RDMA write phases was 4 to 5 cores (efsd 2.1 to 2.5) and the device wrote 269 to 293 MB/s in easy write, so neither the host nor the device was near a limit. The cause was not investigated. The two hosts differ (node9900 against fstor007), so this is not a transport-only comparison.
+
 ## 4. Is the cluster the limit on one host?
 
 **Disk ceilings of the backing directory** (fio, 16 jobs, 2 GiB each, `scripts/evidence/ior/disk_ceiling.sh`; two sets, Nov 24 and Nov 25, `disk_ceiling*.out`): buffered write at 2 MiB 1986 and 1827 MiB/s (2083 and 1916 MB/s), at 47008 bytes 1793 and 2007 MiB/s; `O_DIRECT` write at 2 MiB 1587 and 1616 MiB/s; **`O_DIRECT` read at 2 MiB 12.9 GB/s** (a 2.7 s run). The two sets differ by up to 8 percent.
@@ -105,6 +121,7 @@ Reviewed harness (`94de7a180`), node9900, Nov 25 10:54 to 11:04, 8 tasks in all 
 
 - **F1 (K170, filed by the coordinator): one efs-fuse mount fails an easy write with ENOMEM at 16 concurrent tasks.** Repro on a production build, 3 members, TCP: `ior_scaling.py run --members 3 --runs 1 --np 16 --mounts 1 --easy-b 512m --hard-s 4000` (first harness version, `ctl2/np16-n3-r1`); easy write stops with `write(...) failed Cannot allocate memory`, client log `dcache-pressure live=211025920 reserved=55443456 backing=234881024 limit=402653184 request=5242880 ... failed=body` and 17 `write-admission-fail entry=write_buf stage=buffer ... rc=-12` lines with about 29.6 s of the caller deadline unused (no `write-pressure-exhausted`), while the members' put counters kept rising. 16 tasks at `-t 1m` and 14 tasks at 2 MiB passed in one run each (`k170/`, during a gate, pass or fail only). The K170 session's own runs on the unfixed tree: 16 tasks failed in 1 of 8 runs, 32 tasks in 1 of 3 (its page `docs/status/2026-11/k170-write-enomem-20261124.md`, on branch `claude/k170-write-enomem`; I did not re-run). A first version of this page said 12 tasks also failed: that run was an invalid ior invocation (`-b 683m` is not a multiple of `-t 2m`) and was retracted.
 - **F2: easy write does not meet the rule check on one host** (three medians 532, 603, 692; steps inside the spreads). The rule check needs more than three runs per cell to separate steps of 13 to 15 percent from a spread of 10 to 15 percent, and a device that does not approach its ceiling.
+- **F4 (RDMA): hard write failed 2 of 11 attempts with ior `close(27) failed`.** Repro: the section 3a command at 6 or 9 members; the failing job is the one on mount 3, log `ior-hard_write-m3.log`. The efs-fuse logs show only RDMA transport lines and the efsd logs only telemetry overflow lines; no error text names the cause. Not diagnosed, filed for the coordinator.
 - **F3: hard write, hard read and easy read do not meet the rule check**; at this load nothing shows the cluster as the limit, so the result says the client load is, not that the cluster does not scale. Not a regression and not a correctness failure.
 
 ## 7. What D48 would need (a question for the user, not a plan)
@@ -113,7 +130,7 @@ D48's precondition is a load at which the 3-member cluster is the limit, with me
 
 ## 8. Limits and what was not run
 
-- RDMA on fstor007: **NOTRUN**. ior is installed in the shared home but was never run on fstor007.
+- RDMA (3a) ran on fstor007 only, three runs per cell, with no mount control and no RDMA disk ceiling; the RDMA and TCP numbers come from different hosts.
 - One host, one disk device; no separate client host; no more than 4 mounts; no run with members on separate devices.
 - The mount controls (4a) are one run per cell and have no spread; they show direction only.
 - Three runs per cell: the rule check cannot tell a 13 to 15 percent step from noise; more runs were not taken.
