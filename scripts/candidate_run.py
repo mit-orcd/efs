@@ -93,18 +93,33 @@ def make_test_results(d, sha):
 
 def test_check(t, mt):
     if mt[0] is None:
-        return t, 'NOTRUN', f'{t}: {mt[1]}', 0.0
+        return f'G/{t}', 'NOTRUN', f'{t}: {mt[1]}', 0.0
     timed, failed, notrun, over = mt[0]
     pat = re.compile(rf'(?<![\w]){re.escape(t)}(?![\w])')
     hit = [x for x in timed if pat.search(x[0])]
     sec = sum(x[1] for x in hit)
     if any(x[2] for x in hit) or any(pat.search(c) for c in failed):  # a failure listed in summary.txt counts even without a timing line
-        return t, 'FAIL', f'{t} failed in the make test result', sec
+        return f'G/{t}', 'FAIL', f'{t} failed in the make test result', sec
     if any(pat.search(c) for c in notrun):
-        return t, 'NOTRUN', f'{t}: NOTRUN in the make test result', sec
+        return f'G/{t}', 'NOTRUN', f'{t}: NOTRUN in the make test result', sec
     if not hit:
-        return t, 'NOTRUN', f'{t}: not in the make test result', 0.0
-    return t, 'PASS', f'{t} ok' + (' (OVERBUDGET)' if any(pat.search(c) for c in over) else ''), sec
+        return f'G/{t}', 'NOTRUN', f'{t}: not in the make test result', 0.0
+    return f'G/{t}', 'PASS', f'{t} ok' + (' (OVERBUDGET)' if any(pat.search(c) for c in over) else ''), sec
+
+
+def dig(o, *keys):
+    """o[k1][k2]... through dicts only; None when the shape is wrong."""
+    for k in keys:
+        o = o.get(k) if isinstance(o, dict) else None
+    return o
+
+
+def gate_map(run):
+    """{gate: verdict} of a run.json, or None when its shape is wrong; a gate entry without a verdict is FAIL."""
+    gates = dig(run, 'gates')
+    if not isinstance(gates, list) or not all(isinstance(x, dict) and isinstance(x.get('gate'), str) for x in gates):
+        return None
+    return {x['gate']: x['verdict'] if x.get('verdict') in RANK else 'FAIL' for x in gates}
 
 
 def gates_for(spec, cell):
@@ -117,35 +132,41 @@ def gates_for(spec, cell):
 
 
 def checks(r, groups, mt, out, a):
-    """[(key, verdict, reason, seconds)] of one plan row from this directory's groups."""
+    """[(key, verdict, reason, seconds, written)] of one plan row from this directory's groups. A check of a group this host does not
+    run (other transport) counts for the row here as NOTRUN but is not written to results.tsv (written False)."""
     res = []
     for g in (x for x in r['groups'].split(',') if x != '-'):
         rec = groups.get(g)
         gr = a.groups_all[g]
         sec = float(rec['wall_s']) if rec else 0.0
+        other = gr['transport'] not in ('any', a.transport) and rec is None
         cell_gates = (gates_for(r['gates'], g) if r['gates'] != '-' else []) or [g]  # a cell is always keyed cell/gate
+        mine = []
         if g == 'G':
-            res += [test_check(t, mt) for t in r['tests'].split(',') if t != '-']
+            mine = [test_check(t, mt) for t in r['tests'].split(',') if t != '-']
+            other = other and not a.make_test
         elif rec is None:
-            tr = gr['transport']
-            why = f'{g} needs a {tr} host' if tr not in ('any', a.transport) else f'{g} not run'
-            res += [(f'{g}/{x}' if CELL.fullmatch(g) else g, 'NOTRUN', why, 0.0) for x in (cell_gates if CELL.fullmatch(g) else [''])]
+            why = f'{g} needs a {gr["transport"]} host' if other else f'{g} not run'
+            mine = [(f'{g}/{x}' if CELL.fullmatch(g) else g, 'NOTRUN', why, 0.0) for x in (cell_gates if CELL.fullmatch(g) else [''])]
+        elif rec['status'] == 'started':
+            mine = [(f'{g}/{x}' if CELL.fullmatch(g) else g, 'NOTRUN', f'{g} started, no record', 0.0) for x in (cell_gates if CELL.fullmatch(g) else [''])]
         elif CELL.fullmatch(g):
-            run = read_json(out / 'logs' / f'{g}.run.json')
-            seen = {x.get('gate'): x.get('verdict') for x in run.get('gates', [])} if isinstance(run, dict) else None
+            seen = gate_map(read_json(out / 'logs' / f'{g}.run.json'))
             shown = g[-1] == 'T' or rdma_shown(out, g, a.rdma_dev)  # an RDMA cell counts only when a gate result shows the device
             for x in cell_gates:
-                key = f'{g}/{x}'
+                if seen is not None:
+                    v, why = seen.get(x, 'NOTRUN'), f'{g} gate {x} {seen.get(x, "absent")}'
+                else:  # no usable run.json: a FAIL line in the log or a finished run is a FAIL, an unfinished one NOTRUN
+                    v = 'FAIL' if rec['status'] == 'done' or rec['verdict'] == 'FAIL' else 'NOTRUN'
+                    why = f'{g} rc {rec["rc"]}, run.json absent or malformed ({rec["note"]})'
                 if rec['status'] == 'timeout':
-                    res.append((key, 'FAIL', f'{g} TIMEOUT', sec))
-                elif not shown:
-                    res.append((key, 'NOTRUN', f'{g} gate {x}: not shown to be rdma, no result.json records {a.rdma_dev} as present', sec))
-                elif seen is None:
-                    res.append((key, 'FAIL' if rec['status'] == 'done' else 'NOTRUN', f'{g} rc {rec["rc"]}, run.json absent or malformed', sec))
-                else:
-                    res.append((key, seen.get(x, 'NOTRUN'), f'{g} gate {x} {seen.get(x, "absent")}', sec))
+                    v, why = 'FAIL', f'{g} TIMEOUT'
+                elif not shown and v != 'FAIL':  # a gate that failed stays failed without the proof
+                    v, why = 'NOTRUN', f'{g} gate {x}: not shown to be rdma, no result.json records {a.rdma_dev} as present'
+                mine.append((f'{g}/{x}', v, why, sec))
         else:
-            res.append((g, rec['verdict'], f'{g} {rec["note"]}', sec))
+            mine = [(g, rec['verdict'], f'{g} {rec["note"]}', sec)]
+        res += [m + (not other,) for m in mine]
     return res
 
 
@@ -157,10 +178,8 @@ def row_result(r, groups, mt, out, a):
         return 'NOTRUN', 'no evidence: the row names no check this run can answer', 0.0, []
     v = worst(c[1] for c in cs)
     shown = [c for c in cs if c[1] == v]
-    return v, '; '.join(c[2] for c in shown), sum(c[3] for c in cs), cs
+    return v, '; '.join(c[2] for c in shown), sum(c[3] for c in cs), [c for c in cs if c[4]]
 
-
-# ---- running -----------------------------------------------------------------------------------------
 
 def descendants(pid):
     """pid and every process below it, by parent links (tests and qualify start their own sessions, so a process group misses them)."""
@@ -178,20 +197,20 @@ def descendants(pid):
 
 
 def kill_tree(p):
-    """SIGTERM every process below p, poll their exit for up to 10 s, then SIGKILL the same ones (and the group) that are still there."""
+    """SIGTERM every process below p, poll their exit for up to 10 s, then SIGKILL those still alive (and the group)."""
     pids = [x for x in descendants(p.pid) if x != p.pid]
     for sig in (signal.SIGTERM, signal.SIGKILL):
-        for pid in pids + [p.pid]:
+        for pid in ([p.pid] + pids if sig == signal.SIGTERM else [x for x in [p.pid] + pids if alive(x)]):
             try:
                 os.kill(pid, sig)
-            except ProcessLookupError:
+            except OSError:  # gone, or a recycled pid of another user
                 pass
         end = time.time() + (10 if sig == signal.SIGTERM else 30)
         while time.time() < end and (p.poll() is None or any(alive(x) for x in pids)):
             time.sleep(0.1)  # polling for exit with a deadline, not waiting out a fixed time
     try:
         os.killpg(p.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except OSError:
         pass
 
 
@@ -199,14 +218,14 @@ def alive(pid):
     try:
         os.kill(pid, 0)
         return True
-    except ProcessLookupError:
+    except OSError:  # gone, or not ours
         return False
 
 
 def rdma_shown(out, g, dev):
     """Q?R: some gate's result.json records the --rdma-dev device as present on this host."""
     for f in (out / g.lower() / 'o' / 'gates').glob('*/result.json'):
-        env = ((read_json(f) or {}).get('host_env') or {}).get('rdma') or {}
+        env = dig(read_json(f), 'host_env', 'rdma') or {}
         if dev and env.get('device') == dev and env.get('present'):
             return True
     return False
@@ -277,6 +296,9 @@ def run_group(g, a, out):
     if g in SUBLOGS:
         text += ''.join(f.read_text(errors='replace') for f in sorted((out / g.lower()).rglob('*.log')))
     verdict, note = outcome(g, gr, rc, status, text, out)
+    if g == 'G' and status == 'timeout':
+        logs = sorted(str(f) for f in (Path(a.src) / 'tmp').glob('fail-*.log'))
+        note += f'; failure logs left in the tree: {", ".join(logs)}' if logs else ''
     return dict(group=g, status=status, rc=rc, wall_s=f'{time.time() - t0:.1f}', log=f'logs/{g}.log', verdict=verdict, note=note)
 
 
@@ -284,12 +306,16 @@ def plan_hash(a):
     return hashlib.sha256(Path(a.plan).read_bytes() + Path(a.groups_file).read_bytes()).hexdigest()[:16]
 
 
+def write_groups(out, groups):
+    put(out / 'groups.tsv', GROUP_HEAD + ''.join('\t'.join(str(r[k]) for k in GROUP_HEAD.split()) + '\n' for r in groups.values()))
+
+
 def emit(rows, groups, a, out):
     """Evaluate every selected row now; write the files unless out is None."""
     mt = (make_test_results(out / 'make-test', a.sha) if 'G' in groups else make_test_results(a.make_test, a.sha) if a.make_test
           else (None, 'no make test result (G not run here)'))
     if 'G' in groups and mt[0] is None:
-        mt = (None, f'G {groups["G"]["status"]}, rc {groups["G"]["rc"]}: no result')
+        mt = (None, f'G {groups["G"]["status"]}, rc {groups["G"]["rc"]}: no result ({groups["G"]["note"]})')
     res = [(r['row'], *row_result(r, groups, mt, out, a), r['groups']) for r in rows]
     md = [f'Candidate `{a.sha}`, host {socket.gethostname()}', '', '| row | verdict | reason | wall |', '| --- | --- | --- | ---: |'] + [
         f'| {row} | {v} | {why} | {sec:.0f} s |' for row, v, why, sec, _, _ in res]
@@ -300,6 +326,7 @@ def emit(rows, groups, a, out):
             f'{row}\t{v}\t{why}\t{sec:.1f}\t{g}\t{a.sha}\t{socket.gethostname()}\t{plan_hash(a)}\t{",".join(f"{c[0]}:{c[1]}" for c in cs)}\n'
             for row, v, why, sec, cs, g in res))
         put(out / 'results.md', '\n'.join(md) + '\n')
+        write_groups(out, groups)
         keep = [out / n for n in ('groups.tsv', 'results.tsv', 'results.md')] + sorted(
             p for sub in ('logs', 'make-test') for p in (out / sub).rglob('*') if p.is_file())  # logs and results, not the sub-drivers' stores
         put(out / 'SHA256SUMS', ''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(out).as_posix()}\n'
@@ -307,45 +334,72 @@ def emit(rows, groups, a, out):
     return md, count
 
 
-def combine(dirs, incomplete_ok=False):
-    """The table of several attempts (one directory each): per check FAIL if any attempt failed it, else PASS if any passed it, else NOTRUN; every attempt listed.
-    Returns (text, any row FAIL). A directory without the `complete` marker is refused unless incomplete_ok, and then its groups.tsv FAILs are folded in."""
+def verify_sums(d):
+    """results.tsv and groups.tsv of d must match its SHA256SUMS."""
+    f = d / 'SHA256SUMS'
+    sums = dict(l.split('  ', 1)[::-1] for l in f.read_text().splitlines() if '  ' in l) if f.is_file() else {}
+    for n in ('results.tsv', 'groups.tsv'):
+        if sums.get(n) != hashlib.sha256((d / n).read_bytes()).hexdigest():
+            sys.exit(f'candidate_run: {d}/{n} does not match its SHA256SUMS; nothing written')
+
+
+def combine(dirs, incomplete_ok=False, ignore=()):
+    """The table of several attempts (one directory each). Per check: FAIL if any attempt failed it, else NOTRUN if any attempt has it
+    NOTRUN, else PASS (a check a host did not run is not written, so it does not count). --ignore DIR:GROUP leaves an inconclusive
+    (NOTRUN) group of one attempt out and says so; a FAIL cannot be ignored. A directory without the `complete` marker is refused
+    unless incomplete_ok; then the groups recorded in its groups.tsv (FAIL, or started with no record) are folded into each row that
+    names them. Returns (text, any row FAIL)."""
     runs, seen_dirs = [], set()
     for d in map(Path, dirs):
         if d.resolve() in seen_dirs:
             sys.exit(f'candidate_run: {d} is named twice; nothing written')
         seen_dirs.add(d.resolve())
-        if not (d / 'results.tsv').is_file():
-            sys.exit(f'candidate_run: {d} has no results.tsv; nothing written')
+        if not (d / 'results.tsv').is_file() or not (d / 'groups.tsv').is_file():
+            sys.exit(f'candidate_run: {d} has no results.tsv and groups.tsv; nothing written')
+        verify_sums(d)
         done = (d / 'complete').read_text().strip() if (d / 'complete').is_file() else ''
         if done != 'complete' and not incomplete_ok:
             sys.exit(f'candidate_run: {d} is not a finished attempt ({done or "no complete marker"}); --incomplete-ok folds in what it recorded; nothing written')
-        runs.append((d, table(d / 'results.tsv')))
+        runs.append((d, table(d / 'results.tsv'), {g['group']: g for g in table(d / 'groups.tsv')}, done == 'complete'))
     for field in ('sha', 'plan'):
-        vals = {r[field] for _, rows in runs for r in rows}
+        vals = {r[field] for _, rows, _, _ in runs for r in rows}
         if len(vals) != 1:
             sys.exit(f'candidate_run: the directories differ in {field} ({", ".join(sorted(v[:12] for v in vals))}); nothing written')
-    keys, attempts = {}, {}
-    for d, rows in runs:
+    skip = {}
+    for item in ignore:
+        d, _, g = item.rpartition(':')
+        hit = [r for r in runs if r[0].resolve() == Path(d).resolve() and g in r[2]]
+        if not hit:
+            sys.exit(f'candidate_run: --ignore {item}: no such directory among the attempts or no such group in it; nothing written')
+        skip[(hit[0][0].resolve(), g)] = item
+    keys, notes, attempts = {}, {}, {}
+    for d, rows, grp, complete in runs:
         for r in rows:
-            attempts.setdefault(r['row'], []).append(f'{r["host"]} {d.name}: {r["verdict"]}')
-            for c in filter(None, r['checks'].split(',')):
-                k, _, v = c.rpartition(':')
-                keys.setdefault(r['row'], {}).setdefault(k, []).append(v)
-            if not r['checks']:  # a row with no checks (no command, no evidence) keeps its own verdict
-                keys.setdefault(r['row'], {}).setdefault('row', []).append(r['verdict'])
-        if not (d / 'complete').is_file() or (d / 'complete').read_text().strip() != 'complete':
-            for g in table(d / 'groups.tsv') if (d / 'groups.tsv').is_file() else []:
-                if g['verdict'] == 'FAIL':  # what the unfinished attempt recorded still counts
-                    name = f'group {g["group"]}'
-                    attempts.setdefault(name, []).append(f'{d.name}: FAIL ({g["note"]})')
-                    keys.setdefault(name, {}).setdefault(g['group'], []).append('FAIL')
-    out = [f'Candidate `{next(iter({r["sha"] for _, rows in runs for r in rows}))}`', '', '| row | verdict | attempts |', '| --- | --- | --- |']
+            row = r['row']
+            attempts.setdefault(row, []).append(f'{r["host"]} {d.name}: {r["verdict"]}')
+            mine = dict(c.rpartition(':')[::2] for c in r['checks'].split(',') if c)
+            if not complete:
+                for g in filter(lambda x: x in grp, r['groups'].split(',')):
+                    if grp[g]['status'] == 'started':
+                        mine[g] = worst([mine.get(g, 'NOTRUN'), 'NOTRUN'])
+                    elif grp[g]['verdict'] == 'FAIL':
+                        mine[g] = 'FAIL'
+            for k, v in mine.items():
+                ign = skip.get((d.resolve(), k.split('/')[0]))
+                if ign and v == 'NOTRUN':
+                    notes.setdefault(row, []).append(f'ignored by operator: {ign}, was NOTRUN ({grp[k.split("/")[0]]["note"]})')
+                    continue
+                if ign:
+                    notes.setdefault(row, []).append(f'{ign}: a FAIL cannot be ignored')
+                keys.setdefault(row, {}).setdefault(k, []).append(v)
+            keys.setdefault(row, {})
+    out = [f'Candidate `{next(iter({r["sha"] for _, rows, _, _ in runs for r in rows}))}`', '', '| row | verdict | attempts |', '| --- | --- | --- |']
     bad = False
     for row in sorted(keys):
-        v = worst([('FAIL' if 'FAIL' in x else 'PASS' if 'PASS' in x else 'NOTRUN') for x in keys[row].values()])
+        per = [('FAIL' if 'FAIL' in x else 'NOTRUN' if 'NOTRUN' in x else 'PASS') for x in keys[row].values()]
+        v = worst(per)  # no check at all: NOTRUN
         bad = bad or v == 'FAIL'
-        out.append(f'| {row} | {v} | {"; ".join(attempts[row])} |')
+        out.append(f'| {row} | {v} | {"; ".join(attempts[row] + sorted(set(notes.get(row, []))))} |')
     return '\n'.join(out), bad
 
 
@@ -376,6 +430,7 @@ def main(argv=None):
     p.add_argument('--list', action='store_true')
     p.add_argument('--dry', action='store_true')
     p.add_argument('--combine', nargs='+', metavar='DIR', help='print the table of several finished attempts')
+    p.add_argument('--ignore', action='append', default=[], metavar='DIR:GROUP', help='with --combine: after reading its log, leave one inconclusive (NOTRUN) group of one attempt out; a FAIL cannot be ignored')
     p.add_argument('--incomplete-ok', action='store_true', help='with --combine: accept an interrupted or crashed attempt and fold in its recorded FAILs')
     p.add_argument('--transport', choices=('tcp', 'rdma'), default='tcp', help='what this host can run')
     p.add_argument('--src')
@@ -387,7 +442,7 @@ def main(argv=None):
     p.add_argument('--make-test', help='a directory with timings.tsv, summary.txt and commit (the candidate) of a make test-all run')
     a = p.parse_args(argv)
     if a.combine:
-        text, bad = combine(a.combine, a.incomplete_ok)
+        text, bad = combine(a.combine, a.incomplete_ok, a.ignore)
         print(text)
         return 1 if bad else 0
     plan = table(a.plan)
@@ -432,15 +487,13 @@ def main(argv=None):
         if verdict:
             sys.exit(f'candidate_run: {t}: {why}')
     (out / 'logs').mkdir(parents=True, exist_ok=True)
-    lines = [GROUP_HEAD]
-    put(out / 'groups.tsv', GROUP_HEAD)
     interrupted = False
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
     try:
         for g in todo:  # once each; a failed group is not retried
+            done[g] = dict(group=g, status='started', rc='', wall_s='0', log=f'logs/{g}.log', verdict='NOTRUN', note='started, no record')
+            emit(rows, done, a, out)  # the started line is on disk before the group runs
             rec = done[g] = run_group(g, a, out)
-            lines.append('\t'.join(str(rec[k]) for k in GROUP_HEAD.split()) + '\n')
-            put(out / 'groups.tsv', ''.join(lines))
             emit(rows, done, a, out)
             if rec['status'] == 'interrupted':
                 interrupted = True
@@ -451,7 +504,7 @@ def main(argv=None):
         md, count = emit(rows, done, a, out)
     put(out / 'complete', 'interrupted\n' if interrupted else 'complete\n')  # last: a directory without it did not finish
     print('\n'.join(md))
-    return 1 if count['FAIL'] or any(d['verdict'] == 'FAIL' for d in done.values()) else 0
+    return 1 if interrupted or count['FAIL'] or any(d['verdict'] == 'FAIL' for d in done.values()) else 0
 
 
 if __name__ == '__main__':

@@ -5,6 +5,7 @@ with stub commands."""
 import contextlib
 import importlib.util
 import io
+from unittest import mock
 import os
 import subprocess
 from pathlib import Path
@@ -127,6 +128,7 @@ GROUPS = [  # group, transport, timeout_s, proof, command
     ('LAST', 'tcp', 30, '-', 'echo run >> {DIR}/lastcount'),
     ('Q3R', 'rdma', 30, '@host_env', 'mkdir -p {DIR}/q3r/o/gates/x; echo \'{"gates":[{"gate":"g1","verdict":"PASS"}]}\' > {DIR}/q3r/o/run.json; '
      'echo \'{"host_env":{"rdma":{"device":"mlx5_0","present":true}}}\' > {DIR}/q3r/o/gates/x/result.json'),
+    ('Q6R', 'rdma', 30, '@host_env', 'mkdir -p {DIR}/q6r/o; echo \'{"gates":[{"gate":"g1","verdict":"FAIL"},{"gate":"g2","verdict":"PASS"}]}\' > {DIR}/q6r/o/run.json'),
     ('Q6T', 'tcp', 30, '-', 'mkdir -p {DIR}/q6t/o; echo \'{"gates": [{"gate": \' > {DIR}/q6t/o/run.json'),
     ('OT', 'tcp', 1, '-', 'mkdir -p {DIR}/ot/x; printf "label\\ti\\trc\\tseconds\\nw\\t1\\t5\\t1\\n" > {DIR}/ot/x/results.tsv; sleep 60'),
 ]
@@ -138,6 +140,7 @@ PLAN = [  # row, tier, groups, tests, gates
     ('K016', 'a', 'FP', '-', '-'), ('K017', 'a', 'G', '-', '-'), ('K018', 'b', 'G', 'test_raft', '-'), ('K019', 'a', 'Q3T', '-', '*=g3'),
     ('K020', 'b', 'G', 'test_over', '-'), ('K021', 'a', 'LAST', '-', '-'),
     ('K022', 'a', 'Q3T,Q3R', '-', '*=g1'), ('K023', 'a', 'OT', '-', '-'), ('K024', 'a', 'Q6T', '-', '*=g1'),
+    ('K025', 'a', 'Q6R', '-', '*=g1+g2'),
 ]
 
 
@@ -194,7 +197,7 @@ class Driver(unittest.TestCase):
         v = self.verdicts()
         want = dict(K001='PASS', K002='FAIL', K003='FAIL', K004='NOTRUN', K005='FAIL', K006='NOTRUN', K007='FAIL', K008='NOTRUN',
                     K009='NOTRUN', K010='NOTRUN', K011='FAIL', K012='PASS', K013='NOTRUN', K014='NOTRUN', K015='FAIL', K016='PASS',
-                    K017='NOTRUN', K018='PASS', K019='NOTRUN', K020='PASS', K021='PASS', K022='NOTRUN', K023='FAIL', K024='FAIL')
+                    K017='NOTRUN', K018='PASS', K019='NOTRUN', K020='PASS', K021='PASS', K022='NOTRUN', K023='FAIL', K024='FAIL', K025='NOTRUN')
         self.assertEqual({k: x['verdict'] for k, x in v.items()}, want)
         why = {k: x['reason'] for k, x in v.items()}
         self.assertIn('rc 4', why['K002'])
@@ -215,7 +218,7 @@ class Driver(unittest.TestCase):
         self.assertIn('(OVERBUDGET)', why['K020'])
         self.assertIn('w rep 1 rc 5', why['K023'])  # a failed repetition survives the timeout
         self.assertIn('malformed', why['K024'])  # a truncated run.json is a FAIL, not an exception
-        self.assertIn('Q3R/g1:NOTRUN', (self.out / 'results.tsv').read_text())  # a cell is keyed cell/gate whether or not it ran
+        self.assertNotIn('Q3R', (self.out / 'results.tsv').read_text().splitlines()[22].split('\t')[-1])  # a check this host does not run is not written
         self.assertEqual((self.out / 'complete').read_text(), 'complete\n')
         self.assertEqual((self.out / 'count').read_text(), 'run\n')
         sums = (self.out / 'SHA256SUMS').read_text()
@@ -260,8 +263,11 @@ class Driver(unittest.TestCase):
         """An RDMA cell whose gate results do not show the named device is NOTRUN whatever run.json says."""
         self.go('--rows', 'K022', '--transport', 'rdma', '--rdma-dev', 'mlx5_9', '--rdma-ip', '10.0.0.1')
         self.assertIn('Q3R/g1:NOTRUN', (self.out / 'results.tsv').read_text())
-        self.go('--rows', 'K022', '--transport', 'rdma', '--rdma-dev', 'mlx5_0', '--rdma-ip', '10.0.0.1')
+        self.go('--rows', 'K022,K025', '--transport', 'rdma', '--rdma-dev', 'mlx5_0', '--rdma-ip', '10.0.0.1')
+        v = self.verdicts()
         self.assertIn('Q3R/g1:PASS', (self.out / 'results.tsv').read_text())
+        self.assertEqual(v['K025']['verdict'], 'FAIL')  # a gate that failed stays failed without the proof
+        self.assertIn('Q6R/g1:FAIL,Q6R/g2:NOTRUN', v['K025']['checks'] if 'checks' in v['K025'] else '')
 
     def test_interrupt(self):
         text = (self.d / 'groups.tsv').read_text().replace('echo run >> {DIR}/count', f'kill -INT {os.getpid()}; sleep 30')
@@ -276,39 +282,91 @@ class Driver(unittest.TestCase):
             cr.combine([self.out])
         cr.combine([self.out], incomplete_ok=True)
 
+    def attempt(self, name, rows, groups='', complete='complete'):
+        """A hand-made attempt directory (rows: row, verdict, groups, checks) with its sums, for the combine rules."""
+        d = self.d / name
+        d.mkdir()
+        plan = cr.table(self.base / 'results.tsv')[0]['plan']
+        (d / 'results.tsv').write_text('row\tverdict\treason\twall_s\tgroups\tsha\thost\tplan\tchecks\n' + ''.join(
+            f'{r}\t{v}\tx\t1\t{g}\t{SHA}\t{name}\t{plan}\t{c}\n' for r, v, g, c in rows))
+        (d / 'groups.tsv').write_text(cr.GROUP_HEAD + groups)
+        if complete:
+            (d / 'complete').write_text(complete + '\n')
+        sums = ''.join(f'{__import__("hashlib").sha256((d / n).read_bytes()).hexdigest()}  {n}\n' for n in ('results.tsv', 'groups.tsv'))
+        (d / 'SHA256SUMS').write_text(sums)
+        return d
+
+    def table_of(self, text):
+        return {l.split('|')[1].strip(): l for l in text.splitlines() if l.startswith('| K0')}
+
     def test_combine(self):
         self.go('--rows', 'K001,K004,K005,K022')
-        a = self.out
-        plan = cr.table(a / 'results.tsv')[0]['plan']
-        b = self.d / 'host-b'
-        b.mkdir()
-        head = 'row\tverdict\treason\twall_s\tgroups\tsha\thost\tplan\tchecks\n'
-        (b / 'results.tsv').write_text(head + f'K001\tFAIL\tOK rc 1\t1\tOK\t{SHA}\tb\t{plan}\tOK:FAIL\n'
-                                       f'K004\tPASS\tRD ok\t1\tRD\t{SHA}\tb\t{plan}\tRD:PASS\n'
-                                       f'K022\tNOTRUN\tx\t1\tQ3T,Q3R\t{SHA}\tb\t{plan}\tQ3T/g1:NOTRUN,Q3R/g1:PASS\n')
-        (b / 'complete').write_text('complete\n')
+        self.base = a = self.out
+        b = self.attempt('host-b', [('K001', 'NOTRUN', 'OK', 'OK:NOTRUN'), ('K004', 'PASS', 'RD', 'RD:PASS'), ('K022', 'PASS', 'Q3T,Q3R', 'Q3R/g1:PASS')],
+                         'OK\tdone\t-2\t1.0\tlogs/OK.log\tNOTRUN\tinterrupted\n')
         text, bad = cr.combine([a, b])
-        t = {l.split('|')[1].strip(): l for l in text.splitlines() if l.startswith('| K0')}
-        self.assertTrue(bad)
-        self.assertIn('| FAIL |', t['K001'])  # FAIL on one host, PASS on the other
-        self.assertIn('out1: PASS', t['K001'])
-        self.assertIn('host-b: FAIL', t['K001'])
-        self.assertIn('| PASS |', t['K004'])  # NOTRUN here, PASS there: the check is answered
-        self.assertIn('| FAIL |', t['K005'])
+        t = self.table_of(text)
+        self.assertEqual((bad, 'NOTRUN' in t['K001'].split('|')[2]), (True, True))  # PASS on one host and NOTRUN on the other is NOTRUN
+        self.assertIn('| PASS |', t['K004'])  # the tcp host did not write the rdma check
         self.assertIn('| PASS |', t['K022'])  # tcp attempt and rdma attempt together
+        self.assertIn('| FAIL |', t['K005'])  # K005's BAD failed here
+        text, _ = cr.combine([a, b], ignore=[f'{b}:OK'])  # the operator read the log of the interrupted group
+        self.assertIn('| PASS |', self.table_of(text)['K001'])
+        self.assertIn('ignored by operator', self.table_of(text)['K001'])
+        self.assertIn('was NOTRUN (interrupted)', self.table_of(text)['K001'])
+        text, bad = cr.combine([a, b], ignore=[f'{a}:BAD'])  # a FAIL cannot be ignored
+        self.assertIn('| FAIL |', self.table_of(text)['K005'])
+        self.assertIn('cannot be ignored', text)
+        with self.assertRaises(SystemExit):
+            cr.combine([a, b], ignore=[f'{b}:NOSUCH'])
         for bad_args in ([a, self.d / 'missing'], [a, a]):
             with self.assertRaises(SystemExit):
                 cr.combine(bad_args)
-        (b / 'complete').unlink()
+
+    def test_combine_refusals(self):
+        self.go('--rows', 'K001')
+        self.base = a = self.out
+        row = [('K001', 'PASS', 'OK', 'OK:PASS')]
+        unfinished = self.attempt('unfinished', row, 'OK\tstarted\t\t0\tlogs/OK.log\tNOTRUN\tstarted, no record\n', complete='')
         with self.assertRaises(SystemExit):  # no finish marker
-            cr.combine([a, b])
-        (b / 'groups.tsv').write_text(cr.GROUP_HEAD + 'OK\tdone\t1\t1.0\tlogs/OK.log\tFAIL\trc 1\n')
-        self.assertIn('group OK', cr.combine([a, b], incomplete_ok=True)[0])
-        (b / 'complete').write_text('complete\n')
-        for field, value in (('sha', 'd' * 40), ('plan', 'e' * 16)):
-            (b / 'results.tsv').write_text((b / 'results.tsv').read_text().replace(SHA if field == 'sha' else plan, value))
-            with self.assertRaises(SystemExit):
-                cr.combine([a, b])
+            cr.combine([a, unfinished])
+        text, _ = cr.combine([a, unfinished], incomplete_ok=True)  # started with no record counts as NOTRUN, no pseudo-row
+        self.assertIn('| NOTRUN |', self.table_of(text)['K001'])
+        self.assertNotIn('group OK', text)
+        failed = self.attempt('failed', row, 'OK\tdone\t1\t1.0\tlogs/OK.log\tFAIL\trc 1\n', complete='interrupted')
+        self.assertIn('| FAIL |', self.table_of(cr.combine([a, failed], incomplete_ok=True)[0])['K001'])  # the FAIL recorded in groups.tsv counts
+        (failed / 'results.tsv').write_text((failed / 'results.tsv').read_text().replace('PASS', 'FAIL'))
+        with self.assertRaises(SystemExit):  # results.tsv no longer matches SHA256SUMS
+            cr.combine([a, failed], incomplete_ok=True)
+        other = self.attempt('other-plan', row)
+        (other / 'results.tsv').write_text((other / 'results.tsv').read_text().replace(cr.table(a / 'results.tsv')[0]['plan'], 'f' * 16))
+        (other / 'SHA256SUMS').write_text('')
+        with self.assertRaises(SystemExit):
+            cr.combine([a, other])
+
+    def test_started_without_record(self):
+        with mock.patch.object(cr, 'run_group', side_effect=RuntimeError('boom')):
+            with self.assertRaises(RuntimeError):
+                self.go('--rows', 'K001')
+        self.out = self.d / 'out1'
+        self.assertEqual(self.verdicts()['K001']['verdict'], 'NOTRUN')
+        self.assertIn('started, no record', self.verdicts()['K001']['reason'])
+        self.assertFalse((self.out / 'complete').exists())
+        self.assertIn('started', (self.out / 'groups.tsv').read_text())
+
+    def test_interrupted_cell_with_a_fail_line(self):
+        text = (self.d / 'groups.tsv').read_text().replace('echo run >> {DIR}/lastcount', 'true').replace(
+            'echo run >> {DIR}/count', 'true')
+        text += f'Q9T\ttcp\t3\t1\t30\ttest\t-\techo "VERDICT x FAIL boom"; kill -INT {os.getpid()}; sleep 30\n'
+        (self.d / 'plan.tsv').write_text((self.d / 'plan.tsv').read_text() + 'K026\ta\tQ9T\t-\t*=g1\ttcp\t3\t1\n')
+        self.assertEqual(self.go('--rows', 'K026', groups=text)[0], 1)  # an interrupted attempt exits non-zero
+        self.assertEqual(self.verdicts()['K026']['verdict'], 'FAIL')
+
+    def test_wrong_shapes(self):
+        for run in (None, [], {'gates': None}, {'gates': [{'gate': 'g'}, 3]}, {'gates': [{'verdict': 'PASS'}]}):
+            self.assertIsNone(cr.gate_map(run))
+        self.assertEqual(cr.gate_map({'gates': [{'gate': 'g'}]}), {'g': 'FAIL'})  # a gate without a verdict is a FAIL
+        self.assertIsNone(cr.dig([], 'host_env'))
 
     def test_dry_and_list_run_nothing(self):
         self.assertEqual(self.go('--dry')[0], 0)

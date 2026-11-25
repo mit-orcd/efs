@@ -36,10 +36,15 @@ python3 scripts/candidate_run.py --src SRC --faults FAULTS --sha SHA --dir DIR -
 On `fstor007` add `--transport rdma --rdma-dev mlx5_0 --rdma-ip <ipv4 of mlx5_0>` (both required; the driver also exports `EFS_RDMA_DEV`). Long runs go in `screen` (`SCREENDIR=$HOME/.screen`). `--rows` or `--groups` select. `--make-test DIR` answers recipe rows from a result when `G` is not run here; its `commit` file is the operator's word (when `G` runs here, the driver writes it).
 
 ```bash
-python3 scripts/candidate_run.py --combine DIR1 DIR2 ...
+python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--incomplete-ok]
 ```
 
-`--combine` reads each directory's `results.tsv` (every directory must exist with one, and all must carry the same commit, else an error and nothing printed as a result) and prints one table. Per check (a group, a recipe test or a qualify gate) it is FAIL if any attempt failed it, else PASS if any attempt passed it, else NOTRUN; a row is the worst of its checks, so it is PASS only when no attempt anywhere failed any of its checks. Every attempt (host, directory, verdict) is listed. This differs from "worst verdict per row" in one way: a check one host could not run (NOTRUN) does not hide the other host's PASS of it, which is what two hosts of different transport need.
+**The combine rule (per check):** FAIL if any attempt has it FAIL; else NOTRUN if any attempt has it NOTRUN; PASS only when every attempt that has the check has PASS. A check a host did not select (a group of the other transport) is not written for that attempt, so it does not count; a check that was selected and produced no verdict is NOTRUN and blocks the PASS. A row is the worst of its checks (no check at all: NOTRUN). Every attempt (host, directory, verdict) is listed.
+
+- **Refusals (nothing is printed as a result):** a directory that is missing, named twice, without `results.tsv` and `groups.tsv` matching its `SHA256SUMS`, without the `complete` marker (the driver writes it last; `interrupted` is also refused), or that carries another commit or another hash of the plan and groups files.
+- **`--incomplete-ok`** accepts an interrupted or crashed attempt and folds in, per row, what its `groups.tsv` recorded: a FAIL, or a group that was `started` with no record (NOTRUN, "started, no record").
+- **`--ignore DIR:GROUP`** (repeatable): after reading its log, the operator leaves one inconclusive (NOTRUN) group of one attempt out; the table says "ignored by operator: DIR:GROUP, was NOTRUN (note)". A FAIL cannot be ignored (the table says so); a typo is an error.
+- Before a group runs, `groups.tsv` gets a `started` line (and `results.tsv` is rewritten); the result replaces it.
 
 ## What the driver does
 

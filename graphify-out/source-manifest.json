@@ -73,7 +73,7 @@
     "scripts/bench_profile.py": 21,
     "scripts/build-code-graph.py": 21,
     "scripts/calibrate_test_budgets.sh": 7,
-    "scripts/candidate_run.py": 37,
+    "scripts/candidate_run.py": 44,
     "scripts/check_concern_map.py": 4,
     "scripts/check_doc_links.py": 6,
     "scripts/check_failure_routes.py": 1,
@@ -1345,7 +1345,7 @@
     "tests/test_buf_memory_limit.c": 2,
     "tests/test_bufpool.c": 12,
     "tests/test_bufpool_cgroup.c": 2,
-    "tests/test_candidate_run.py": 28,
+    "tests/test_candidate_run.py": 35,
     "tests/test_cgroup_store_inspection.py": 22,
     "tests/test_checkpoint_worker.py": 1,
     "tests/test_child_vec_index.c": 8,
@@ -2193,7 +2193,7 @@
     "scripts/bench_profile.py": "73de02e1fed4f1d2d19a260d73299ea98370c9f0d18c22d33489ef8a1d38dab8",
     "scripts/build-code-graph.py": "e8ed7a13b335b7ff7ac9ab869e1c159e22e177ad2308f5abb4fb6ef73f2af917",
     "scripts/calibrate_test_budgets.sh": "26d0675574f0749aeb33127f7c390bdcbb7d2beee6b6adbb48dae840972bd51d",
-    "scripts/candidate_run.py": "d623faa425724fa5076ac17cf7155aabcd1d320d9f339de6ac98e30f78ade9ca",
+    "scripts/candidate_run.py": "f61a414765582dbe8fd97d5c343839c7e65dea3d247079889bfc64b1c5a6360e",
     "scripts/check_concern_map.py": "0c303c96ec868ddd6dd5cae9067041cc4c71dfa64c69831188ad5d3ba7ecf089",
     "scripts/check_doc_links.py": "3cc40133ba30aef5ac48df7e9adbdcb7c6a32d5c9385b24acbba0b3d5c18e37d",
     "scripts/check_failure_routes.py": "d5ec15d13174161747ca56a6e5ee433841cd0f36bbbc1823e13fb10198f7fa38",
@@ -3480,7 +3480,7 @@
     "tests/test_buf_memory_limit.c": "5e8d85c5edda890cecef548874131b6d0d233d0a4c675e26d2520f01d5430e10",
     "tests/test_bufpool.c": "78eed9beff704ba7e4d895b359bbad25a4e3ec708b6746ae187ce63e38d30dea",
     "tests/test_bufpool_cgroup.c": "50422119f1d233ef18b6036c6e9169c8c843b3d644d6b9962868e923a8c4a6b8",
-    "tests/test_candidate_run.py": "4fb561b6931bac6ecfce362c95d811dae47684529f173246750708ffa16ad04d",
+    "tests/test_candidate_run.py": "8d43d54d32edc62566e1b9be8266b237b2680f7e24d702e8afa6022de6675e13",
     "tests/test_cgroup_store_inspection.py": "819b17e44bd9860e478956aaa6a6a52c45edd71fcf20a36570007c11cdf62e21",
     "tests/test_checkpoint_worker.py": "9438abfa3ab4ef3a282d55dc5358c739e2292dbe1a7de09b4313c04b892793dd",
     "tests/test_child_vec_index.c": "0e094c1a5ff1cb652730dfb60732bf6d5f581c430e2ee41c58248015ef37e251",
@@ -4207,10 +4207,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3100
+    "calls": 3102
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "269fc592625645f366bd0db462fc5ae101de5147"
+  "source_commit": "d122e111f8af875dd59849591b7c00e226197b32"
 }
