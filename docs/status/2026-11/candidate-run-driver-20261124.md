@@ -115,17 +115,65 @@ Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/
 
 ## Phase 2 commands (prepared, not run)
 
-Run each in a screen on its host after `git archive` of the candidate, a build of `SRC` and `FAULTS` (fault build), and the build identity matching `SHA`. Raw output goes to `~/efs-artifacts/s6-20261124/<name>`, outside Git.
+On each host: `SHA` is the devel head of the wave before the run, `SRC=/tmp/efs-s6-src` and `FAULTS=/tmp/efs-s6-faults` come from `COPYFILE_DISABLE=1 git archive SHA | gzip | orcd HOST "tar -xz -C DIR"`; build `SRC` with `make -j16 all efsd` and `FAULTS` with `EFS_FAULTS=1 make -j16 all efsd tests/faults/efsd tests/faults/symlink-replay-client`; check both with `efsd --version`. Artifacts: `$HOME/efs-artifacts/s6-20261124/{tcp,rdma}` (the driver wants them absent or empty) and the console copy `.../{tcp,rdma}.out` beside them. Screens: `s6-tcp` on node9900, `s6-rdma` on fstor007, `SCREENDIR=$HOME/.screen`.
 
 ```bash
-# TCP, node9900 (26 groups)
-python3 scripts/candidate_run.py --transport tcp --src $SRC --faults $FAULTS --sha $SHA --dir ~/efs-artifacts/s6-20261124/tcp
-# RDMA, fstor007 (5 groups); --rdma-ip is the address of the mlx5_0 port, read it from `ip -br a` on the host
-python3 scripts/candidate_run.py --transport rdma --rdma-dev mlx5_0 --rdma-ip $IP --src $SRC --faults $FAULTS --sha $SHA --dir ~/efs-artifacts/s6-20261124/rdma
-python3 scripts/candidate_run.py --combine ~/efs-artifacts/s6-20261124/tcp ~/efs-artifacts/s6-20261124/rdma --plan scripts/candidate_plan.tsv
+# node9900
+SCREENDIR=$HOME/.screen screen -dmS s6-tcp bash -c 'cd /tmp/efs-s6-src && python3 scripts/candidate_run.py --transport tcp --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha SHA --dir $HOME/efs-artifacts/s6-20261124/tcp > $HOME/efs-artifacts/s6-20261124/tcp.out 2>&1'
+# fstor007: IP = the IPv4 of the netdev behind mlx5_0 (ls /sys/class/infiniband/mlx5_0/device/net, then ip -br a)
+SCREENDIR=$HOME/.screen screen -dmS s6-rdma bash -c 'cd /tmp/efs-s6-src && python3 scripts/candidate_run.py --transport rdma --rdma-dev mlx5_0 --rdma-ip IP --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha SHA --dir $HOME/efs-artifacts/s6-20261124/rdma > $HOME/efs-artifacts/s6-20261124/rdma.out 2>&1'
+# afterwards, on the Mac with both directories copied back (SHA256SUMS first)
+python3 scripts/candidate_run.py --combine tcp rdma --plan scripts/candidate_plan.tsv
 ```
 
-Expected wall time (the `wall_min` column of `candidate_groups.tsv`, serial): TCP **1,369 min (22.8 h)**: G 30, DC 120, Q3T 54, Q6T 55, Q9T 80, OT 72, SC 10, SAN 18, E3 10, SIT 480, SK 270, Ha 1, Hb 1, Hc 1, Hd 2, He 1, Hg 62, Hh 0, K111 30, K125 3, K106 1, LF 20, RH 5, PN 3, RN 10, ML 30. RDMA **743 min (12.4 h)**: Q3R 54, Q6R 55, Q9R 80, OR 74, SIR 480. Ceilings add up to 1,582 min (TCP) and 743 min (RDMA). The two hosts run in parallel, so the wall time is the TCP host's. To split TCP, run `--groups` lists into separate new directories (SIT 8 h and SK 4.5 h are the long ones) and combine all of them; every group is run once, so the split loses nothing. Not yet run on any host: expect the first run to find setup errors that these numbers do not include.
+Group order and expected wall time (the order of `candidate_groups.tsv`, shortest first, so a group that breaks early is seen early):
+
+**TCP order** (file order = run order, shortest first; cumulative start in minutes):
+
+| # | group | members | wall min | ceiling s | starts at min |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Hh | 3 | 0 | 3600 | 0 |
+| 2 | Ha | 3 | 1 | 600 | 0 |
+| 3 | Hb | 3 | 1 | 600 | 1 |
+| 4 | Hc | 3 | 1 | 600 | 2 |
+| 5 | He | 3 | 1 | 600 | 3 |
+| 6 | K106 | 3 | 1 | 600 | 4 |
+| 7 | Hd | 3 | 2 | 600 | 5 |
+| 8 | K125 | 3 | 3 | 600 | 7 |
+| 9 | PN | 3 | 3 | 600 | 10 |
+| 10 | RH | 3 | 5 | 600 | 13 |
+| 11 | SC | 3 | 10 | 200 | 18 |
+| 12 | E3 | 5 | 10 | 475 | 28 |
+| 13 | RN | 3 | 10 | 600 | 38 |
+| 14 | SAN | 0 | 18 | 1080 | 48 |
+| 15 | LF | 4 | 20 | 1200 | 66 |
+| 16 | G | 3 | 30 | 1800 | 86 |
+| 17 | K111 | 5 | 30 | 7200 | 116 |
+| 18 | ML | 3 | 30 | 1800 | 146 |
+| 19 | Q3T | 3 | 54 | 3240 | 176 |
+| 20 | Q6T | 6 | 55 | 3300 | 230 |
+| 21 | Hg | 3 | 62 | 3720 | 285 |
+| 22 | OT | 3 | 72 | 4320 | 347 |
+| 23 | Q9T | 9 | 80 | 4800 | 419 |
+| 24 | DC | 0 | 120 | 7200 | 499 |
+| 25 | SK | 7 | 270 | 16200 | 619 |
+| 26 | SIT | 3 | 480 | 28800 | 889 |
+
+Total 1369 min (22.8 h).
+
+**RDMA order** (file order = run order, shortest first; cumulative start in minutes):
+
+| # | group | members | wall min | ceiling s | starts at min |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Q3R | 3 | 54 | 3240 | 0 |
+| 2 | Q6R | 6 | 55 | 3300 | 54 |
+| 3 | OR | 3 | 74 | 4440 | 109 |
+| 4 | Q9R | 9 | 80 | 4800 | 183 |
+| 5 | SIR | 3 | 480 | 28800 | 263 |
+
+Total 743 min (12.4 h).
+
+The hosts run in parallel, so the dry run takes the TCP host's time. Not yet run on any host: expect setup errors that these numbers do not include.
 
 ## Not verified
 
