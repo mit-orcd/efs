@@ -64,3 +64,13 @@ budget rows (`test_soak_roundtrip_phase_only.py`, `test_truncate_capture.py`).
 Added the existing 30-second local-harness ceiling with Linux budget validation
 explicitly owed; no deadline was increased. Both passed during the preceding
 ready-diagnostics integration. `tests/test_tests_for.py` passed.
+
+Selected implementation tested at `f68f55de5e3d2ee211bd49132bcca3b5e8e5015e`;
+budget correction at `38324e5a7a72ba784ca56094a04dada00012e813`.
+Local contract target PASS: 19 unittest methods normal and optimized, plus
+normal-only readiness controls. Documentation checks PASS. Test recipe and
+test-selection checks PASS after the recorded budget correction.
+Canonical graph rebuild PASS (23767 nodes, 98167 edges); all 13 graph
+regressions PASS. Graph limitations remain: partial protocol.h extraction,
+90 files without symbols and 3087 unresolved calls. These are navigation
+coverage gaps, not runtime qualification.
