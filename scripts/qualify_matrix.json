@@ -86,7 +86,7 @@
   "d3_queriers": 4,
   "d3_load_s": 300,
   "d3_io_deadline_s": 10,
-  "d3_query_deadline_s": 30,
+  "d3_query_deadline_s": 8,
   "d3_index_wait_s": 600,
   "e4_small_per_member": 5000,
   "e4_large_per_member": 2,
@@ -970,7 +970,7 @@
   "deadlines_s": {
    "posix_case": "30 default, 150 in every topology fixture",
    "d3_io": 10,
-   "d3_query": 30,
+   "d3_query": 8,
    "e4_query": 30,
    "a13_op": 30,
    "a13_join": 180,

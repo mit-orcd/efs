@@ -3,7 +3,7 @@
 **Verdict: cause found, fixed in the client, measured gone.** A finished `.efs` query is closed by the python command with a zero-limit page read whose error it swallows. The FUSE client refused that close `-EBUSY` whenever two `.efs` fetches were already in flight (`g_find_work >= 2`), so the server kept the export stream for its 60 s idle lease; sixteen such streams fill the server's 16-slot session table and every new query is refused BUSY until a lease expires. The client retries that BUSY for up to 8 s per FUSE callback and a query makes up to three callbacks: 8 s, 16 s, 24 s. It is not a snapshot, a leader change or load. Related: [Stage 2 rehearsal](stage2-rehearsal-20261124.md) (item 3 of "What blocks a freeze today" raised it), [stage 2 gates](../2026-10/stage2-gates-20261024.md).
 
 - **Status:** FIXED on branch `claude/q1-efs-query-tail-027418` (client only; `src/client/efs_fuse/find_res.c`), not merged. The server side that turns a leaked stream into a 60 s outage is not changed here (it is in `src/server/raft_host.c`, owned by other sessions); proposal below.
-- **Blocks alpha:** no (the gate passes: its query deadline is 30 s). It is a real stall of `.efs` under load, though, and D3 asks for bounded refusal behaviour.
+- **Blocks alpha:** no (the gate passed: its query deadline was 30 s, now 8). It is a real stall of `.efs` under load, though, and D3 asks for bounded refusal behaviour.
 - **Tested source:** devel `86a61fa18` plus this branch. Runs r1 to r5 are diagnostics (r1 uncommitted harness hook only; r2 to r5 add the temporary server and client log lines of `scripts/evidence/efs-query-tail/instrument.py` on a host copy, never committed). Runs r6 to r8 are the committed fix, commit `48093387bf0de4c1b112973aa6e313ebeb5350a3` (code identical to the later commits of this branch, which add only this page, the run script's trace switch and the graph).
 
 ## What happens (the chain, with the evidence of each link)
@@ -41,7 +41,24 @@ Before: max 15.2, 16.0, 16.1, 12.0 s over four runs (r1, r2, r3, r5; the rehears
 
 ## Why the gate passed
 
-`d3-efs-load` counts a query as over its deadline only above `d3_query_deadline_s` = 30 (`scripts/qualify_matrix.json:89`); `scripts/stage2_helpers.py` retries BUSY (`querier`) and fails only when one kind is refused for more than 30 s. The worst case here is three 8 s callbacks, 24.7 s: inside the bound, so PASS with a 25 s tail.
+`d3-efs-load` counts a query as over its deadline only above `d3_query_deadline_s` = 30 when the tail was found, 8 since this change (`scripts/qualify_matrix.json:89`); `scripts/stage2_helpers.py` retries BUSY (`querier`) and fails only when one kind is refused for more than 30 s. The worst case here is three 8 s callbacks, 24.7 s: inside the bound, so PASS with a 25 s tail.
+
+## Gate runs with the fix at 6 and 9 members, and the new deadline
+
+Purpose: the lead's request to propose a lower `d3_query_deadline_s` from data. Head `be1876dab` (full id `be1876dabd44243bddc48a38568da8c18dc4ee17`, host build, `build=q1b-be1876dab`), node9900, TCP, buffered I/O, `d3-efs-load` only (plus `identity`, which prints its known cosmetic FAIL, so each driver `rc` is 1; the d3 gate PASSED in all six), `EFS_D3_QLOG` per-query log. Reproduce: `CAND=<full id> TREE=<built tree> TOPO=loopback-6 bash scripts/evidence/efs-query-tail/run_d3.sh <tag>` (and `loopback-9`), three times each, one after the other, alone on the host. Raw: `g-loopback-*` in the raw directory, listed in `SHA256SUMS`.
+
+| run | start load (1 min) | queries | longest | over 1 s | gate |
+|---|---|---|---|---|---|
+| loopback-6 r1 | 0.56 | 24,628 | 0.102 s | 0 | PASS |
+| loopback-6 r2 | 2.27 | 24,732 | 0.101 s | 0 | PASS |
+| loopback-6 r3 | 3.37 | 25,620 | 0.092 s | 0 | PASS |
+| loopback-9 r1 | 6.09 | 24,933 | 0.102 s | 0 | PASS |
+| loopback-9 r2 | 5.16 | 24,702 | 0.346 s | 0 | PASS |
+| loopback-9 r3 | 5.23 | 24,876 | 0.102 s | 0 | PASS |
+
+Company: none. P1 had stopped (its screens gone, load 0.56 at the first start, `start.txt` lists no other qualify, ior or make-test process in every run). Start loads of r2 onward are the 1-minute average still carrying the tail of my own previous run, not other work. The longest query in all six runs is 0.346 s, no query is over 1 s.
+
+Decision: `d3_query_deadline_s` goes from 30 to 8 (`scripts/qualify_matrix.json:89`, the `deadlines_s.d3_query` text at `:973`, the default in `scripts/qualify.py:107`), one callback's deadline. 8 s still lets the gate see any stall of one callback and no longer hides three of them in a row (24.7 s). It is a lower bound only. Not shown: that an unfixed build fails at 8 s (it did not run with 8 here; the unfixed tails of 12 to 16 s in r1 to r5 are above it).
 
 ## Do D42 and D3 allow it?
 
@@ -61,7 +78,7 @@ The client fix removes the common leak, not the amplifier. One abandoned stream 
 
 1. When the table is full and a slot is idle, evict the least recently touched idle session instead of answering BUSY (a continuation of the evicted stream answers `EFS_ERR_STALE`, which the command reports as an error rather than a stall). Needs a decision: it changes "busy slots cannot expire or be reused" only for idle slots.
 2. Count `lease-expired` as a diagnostic line (`query-stage`), so a leak is visible without instrumentation.
-3. Make the gate see it: lower `d3_query_deadline_s` (30 s today; existing values only move down) to a value an idle cluster meets with margin, or add a `query_max_s` bound; with the fix the max is 0.1 s on this fixture.
+3. Make the gate see it: done here for the deadline (`d3_query_deadline_s` 30 to 8, see the runs above). A `query_max_s` bound on the gate itself is not added.
 
 ## Reproduction
 
@@ -86,7 +103,7 @@ python3 scripts/evidence/efs-query-tail/slow.py ~/efs-artifacts/q1-20261124/r1 2
 
 ## Not checked
 
-- RDMA, 6 and 9 members, distinct hosts: only TCP `loopback-3` was run. The rehearsal's low tails at RDMA 3 and 6 (1.6 s, 0.28 s) fit a different timing of the same leak, not shown.
+- RDMA and distinct hosts: only TCP loopback was run (3 members in the diagnosis, 6 and 9 for the deadline). The rehearsal's low tails at RDMA 3 and 6 (1.6 s, 0.28 s) fit a different timing of the same leak, not shown.
 - Other sources of an unclosed stream, known and not fixed here (server side, `src/server/raft_host.c`): (a) server reply admission refuses a close: `server_raft_host_query_page` ends in `query_page_release(session, created)` with `created=0` on a close, so the session is kept; the close is pinned to its owner, not retried, and the command swallows the error; (b) a first page whose session exists but whose command never learns the token (OPEN refused by the cap for 8 s, command killed, Ctrl-C). A reply lost after the server created the session is the same shape. In r4 no lease expired in 300 s, so none occurred there; none was provoked.
 - The pre-existing behaviour that a repeat of the same identity within the lease is answered from the retained session (not a fresh capture); not examined.
 - The full `tests/sanitizer_check.sh` lists and `make test-all`: only the `find_res_interface` entry was run under TSan and under ASan/UBSan (both PASS, `EFS_SAN_ONLY=find_res_interface`), because that is the one product file changed. Not run: distinct-host gates. The new python scripts were `py_compile`d on node9900 (python 3.9).
