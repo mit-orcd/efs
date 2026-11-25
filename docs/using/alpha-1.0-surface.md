@@ -2,17 +2,15 @@
 
 This reference lists the commands and settings intended for alpha 1.0.
 **In** means part of the release scope, not that qualification is complete;
-**out** means unsupported in alpha. Rows marked *proposed* still await a
-decision. An unsupported command may still exist in the binaries.
+**out** means unsupported in alpha. An unsupported command may still exist in the binaries.
 
 For setup and everyday use, start with the [user guide](alpha-1.0-guide.md).
 
 **Re-audited Nov 24 at devel `f6704c81d`** ([Stage 2 documents page](../status/2026-11/stage2-documents-20261124.md)):
 43 `efs-mgmt` commands, 11 `efsd` options and 9 `efs-fuse` options are in
 `include/efs/cli_help.h` and all are named here or in another user page
-(`python3 tests/test_cli_docs.py`, PASS). Seven rows are still *proposed*;
-the [recommendation per row](#proposed-rows-recommendation-for-the-user)
-is at the end of this page. Nothing in it is decided until the user answers.
+(`python3 tests/test_cli_docs.py`, PASS). The seven rows that were *proposed* were decided on Nov 24 ([D61](../status/decisions.md#d61--alpha-10-surface-the-proposed-operator-commands-user-nov-24));
+see the [record](#decision-of-the-proposed-rows-nov-24) at the end of this page.
 
 [Alpha guide](alpha-1.0-guide.md) · [POSIX subset](alpha-1.0-posix.md) ·
 [Release notes draft](../release-notes/alpha-1.0.md) ·
@@ -52,7 +50,7 @@ build switch, no environment variable; findings F7 and F8 closed).
 | `--quota SIZE` | in | Deployment input; default is the automatic safe quota |
 | `--direct-io`, `--no-direct-io` | removed | Fragment I/O is always `O_DIRECT`; efsd refuses both flags and a root without `O_DIRECT` (D42) |
 | `--meta-storage PATH` | in | Deployment input: Raft/KV on another root; it does not move an existing `mdraft/` |
-| `--writers N` | out, *proposed* | Tuning switch (default 8), 0 to 64. The [settings page](../how-it-works/settings.md) calls it Justified (A8); the user has not decided (D46 item 8, question 6) |
+| `--writers N` | in | Justified operator configuration (A8; default 8, 0 to 64; `0` runs durable I/O inline). Decided Nov 24 |
 | `--no-persist` | removed | Membership is always persisted; efsd refuses the flag (D42, finding F6) |
 | `--perf`, `--strace` | out | Profiling; needs `perf`/`strace` and `ptrace_scope` 0; not a supported operation |
 | `--help`, `--version` | in | |
@@ -79,16 +77,18 @@ build switch, no environment variable; findings F7 and F8 closed).
 | `settings` | in | S4: effective settings of one node (`settings NODE:PORT`) or of a mounted client (`settings --mount MOUNTPOINT`); read-only (section below) |
 | `kvdigest` | out, test/diagnostic | Test and diagnostic command. Per-key-kind count and digest of one Raft group's rows on one member, read between applies; run it on every member to check that the replicas hold identical rows (`NODE:PORT GROUP [KIND [AFTER_KEY_HEX]]`; test helper `assert_replicas_identical`). It scans the whole key-value store under the host lock: never run it against a loaded production member |
 | `version`, `io-stats`, `gc-status` | in | Read-only diagnostics |
-| `sync-status` | in, *proposed* | Read-only durability state per root, and the phase and result of a verified recovery after an unclean stop (K36) |
+| `sync-status` | in | Read-only durability state per root, and the phase and result of a verified recovery after an unclean stop (K36) |
 | `mkfs` / `raft-mkfs` | in | Optional: forms at once before automatic formation; afterwards a no-op |
 | `commands-policy` | in | `.efs` is in the alpha profile; the durable versioned mask |
-| `pack-compact` | in, *proposed* | Packing control: summary (`0`) or on-demand compaction of shared segments |
-| `raft-resync` | in, *proposed* | Asynchronous recovery of an eligible, non-retired follower from its healthy leader snapshot, including W130/W165 halts; leader/retired targets refuse. Request acceptance is not completion; verify catch-up and readback ([runbook](alpha-1.0-guide.md#a-metadata-replica-halts-w130w165)) |
-| `shrink-quota` | out, *proposed* | Reduces the running quota only; lost at restart; no migration. Use `--quota` |
-| `raft-step-down` | out, *proposed* | Leader transfer used by the failover harness; no operator workflow |
-| `data-commit` | out, *proposed* | Durability barrier; the orderly stop already runs it |
+| `pack-compact` | in | Packing control: summary (`0`) or on-demand compaction of shared segments |
+| `raft-resync` | in | Asynchronous recovery of an eligible, non-retired follower from its healthy leader snapshot, including W130/W165 halts; leader/retired targets refuse. Request acceptance is not completion; verify catch-up and readback ([runbook](alpha-1.0-guide.md#a-metadata-replica-halts-w130w165)) |
+| `shrink-quota` | out | Reduces the running quota only; lost at restart; no migration. `--quota` is the supported way |
+| `raft-step-down` | out | Leader transfer used by the failover harness; no operator workflow |
+| `data-commit` | out | Durability barrier; the orderly stop already runs it |
 | `raft-change` | out | Manual voter change; K33 changes the voters itself, and a manual change leaves the default layout |
-| `raft-dir`, `raft-session` and every `raft-<op>`: `raft-getattr`, `raft-lookup`, `raft-lookup-path`, `raft-create`, `raft-readlink`, `raft-unlink`, `raft-rmdir`, `raft-link`, `raft-setattr`, `raft-rename`, `raft-readdir`, `raft-publish`, `raft-getchunks`, `raft-append`, `raft-append-holders`, `raft-hold`, `raft-flock`, `raft-fcntl` | out | Debug commands that bypass FUSE and read or change metadata directly. Two of them are also operator tools in the alpha runbooks: `raft-session fence` resumes a failed mount-session revoke and fences a dead appender's session, and `raft-append-holders NODE:PORT INO` (K155) names the sessions that hold OPEN append rows on an inode so the operator can tell which session to fence (K129, [failure routes](../how-it-works/failure-routes.md#append-foreign-open)). They stay *out* as a general surface; whether those two move to *in* is not decided (see the recommendations below) |
+| `raft-session fence` | in | Resumes a failed mount-session revoke and fences a dead appender's session (K129 runbook, [guide](alpha-1.0-guide.md#a-dead-client-that-held-a-file-open-for-append-k129)). Decided Nov 24 |
+| `raft-append-holders NODE:PORT INO` | in | Read-only (K155): names the sessions that hold OPEN append rows on an inode, so the operator knows which session to fence (K129, [failure routes](../how-it-works/failure-routes.md#append-foreign-open)). Decided Nov 24 |
+| `raft-dir`, every other `raft-session` subcommand and every `raft-<op>`: `raft-getattr`, `raft-lookup`, `raft-lookup-path`, `raft-create`, `raft-readlink`, `raft-unlink`, `raft-rmdir`, `raft-link`, `raft-setattr`, `raft-rename`, `raft-readdir`, `raft-publish`, `raft-getchunks`, `raft-append`, `raft-hold`, `raft-flock`, `raft-fcntl` | out | Debug commands that bypass FUSE and read or change metadata directly. Only `raft-session fence` and `raft-append-holders` are in (rows above); the rest stay *out* |
 | `add-node` | removed | Refused, naming `efsd --join`: one way to add a node (K33, finding F4) |
 | `add-storage` | removed | Refused: a node's storage roots are fixed when its store is created; a restart with other roots is refused (finding F11) |
 | `expiry-policy` | in | D43: `expiry-policy NODE:PORT cluster get` / `cluster set on\|off EXPECTED_VERSION` turns expiry on or off for the whole cluster at runtime (versioned like `commands-policy`, off by default); `get`/`set ROOT GENERATION ...` reads and sets a folder policy (set needs uid 0). Qualified by the `d5-expiry` gate |
@@ -129,7 +129,7 @@ tracked in A8, not an invitation to restore alternate product behaviors.
 | `EFS_READ_PREFETCH`, `EFS_FUSE_SPLICE_READ`, `EFS_METADATA_BALANCE`, `EFS_QUERY_BACKEND`, `EFS_KV_BLOOM`, `EFS_RAFT_BATCH_NOOP`, `EFS_RAFT_BATCH_OVERLAP`, `EFS_UNMOUNT_REVOKE`, `EFS_RDMA_FIRST` | both | removed | Refused at startup (D42); one built-in behavior each. `EFS_RDMA_FIRST` is now `EFS_RDMA_TRACE=1` (diagnostics only) |
 | `EFS_READ_VERIFY` | client | removed | The client re-hash is built in (D42 GET-path audit); a set value stops efs-fuse |
 | `EFS_RAFT_APPLIED_INTERVAL_MS` | server | in (A8) | Checkpoint cadence (10..1000 ms) |
-| `--writers N` (efsd option) | server | *proposed* | Durable I/O workers (0..64): the [settings page](../how-it-works/settings.md) calls it Justified (A8), the efsd table above says "out, proposed". The two pages no longer contradict each other: both say it awaits the user's answer (question 6) |
+| `--writers N` (efsd option) | server | in | Durable I/O workers (0..64): Justified (A8) on the [settings page](../how-it-works/settings.md); in on this page ([D61](../status/decisions.md#d61--alpha-10-surface-the-proposed-operator-commands-user-nov-24)) |
 | `EFS_GC_BACKLOG_IDLE_MS` | server | removed (A8) | Refused at startup; 20 ms built in |
 | `EFS_FAULT_GC_DISABLE` | server | out | Test builds only (`EFS_FAULTS=1`); was `EFS_GC_DISABLE` |
 | `*_DBG`, `*_TRACE`, `*_PROF`, `*_OBS`, `EFS_LOG_TS`, `EFS_PERF_*`, `EFS_STRACE_*` | both | out | Observability and profiling |
@@ -193,27 +193,12 @@ control socket for `efs-fuse --stop`; `settings` is one more command on it
 
 Removed settings (A6, `docs/how-it-works/settings.md`) such as `EFS_FEATURES_TTL_MS`, `EFS_QUERY_CATALOG_MIB`, `EFS_GC_DISABLE` and `EFS_KV_COMPACT_DIE` are not settings any more: efsd and efs-fuse stop with a message naming one that is still set.
 
-## Proposed rows: recommendation for the user
+## Decision of the proposed rows (Nov 24)
 
-Seven rows are *proposed*. This page does not decide them. Each line is a
-recommendation from the Nov 24 audit, with what changes if the answer is the
-other one. The run-map question is 6.
+The user answered run-map question 6 as the audit recommended ([D61](../status/decisions.md#d61--alpha-10-surface-the-proposed-operator-commands-user-nov-24)).
 
-| Row | Recommendation | Why, from the code and tests today | If the answer is the other way |
-| --- | --- | --- | --- |
-| `efsd --writers N` | in, as justified operator configuration (bounded 0..64) | The settings page justifies it (A8); `scripts/qualify_matrix.json`, the daemon tests (`tests/k33_daemons.py`, 2) and the soak profile use it; `0` runs durable I/O inline and is used by the leak gate only | Out: change the settings page to "test-only", drop the `--writers` row from `efs-mgmt settings`, and refuse a value other than the default outside `EFS_FAULTS` builds (product change; not done here) |
-| `sync-status` | in | Read-only; the only view of the verified recovery after an unclean stop (K36, release note L28); the guide uses it twice and 6 tests run it | Out: the guide's restart section and L28 lose their check command |
-| `pack-compact` | in | Packing is on by default and this is its only operator control (summary, on-demand compaction); 5 tests run it. Task Z (Oct 28) proposed *out* and D46 item 8 adopted neither; this recommendation differs from Task Z's | Out: the guide line and the packing tests keep working; operators cannot force compaction |
-| `raft-resync` | in | The W130/W165 halt runbook depends on it (the guide names it three times; 6 tests) | Out: the halt runbook has no recovery step and every halt needs a restart or a rebuilt member |
-| `shrink-quota` | out | Lowers the running quota only and is lost at restart; `--quota` is the supported way (the guide and `operations.md` mention it and would be edited) | In: describe the loss at restart as a limit |
-| `raft-step-down` | out | Used by the failover harness; no operator workflow needs it (`operations.md` lists it once as a debug command) | In: add a runbook step that uses it |
-| `data-commit` | out | The orderly stop already runs it; neither guide nor `operations.md` names it | In: document when an operator would run it |
-
-Not among the seven, found in this audit: `raft-session fence` and
-`raft-append-holders` are listed *out* with the other debug commands, yet
-the K129 runbook (decided Nov 21: a dead appender is fenced by the operator
-only, no session expiry in alpha) needs both. Recommendation: list them as
-*in* for those two uses. It is a new row for the user, not a change made here.
+- **In:** `efsd --writers N` (justified operator configuration, 0 to 64), `efs-mgmt sync-status`, `pack-compact`, `raft-resync`, and, for the K129 runbook, `raft-session fence` and `raft-append-holders`.
+- **Out:** `shrink-quota` (lost at restart; `--quota` is the supported way), `raft-step-down` (a failover-harness tool; no operator workflow) and `data-commit` (the orderly stop already runs it). The binaries still contain them.
 
 ## Qualification and history
 

@@ -1331,6 +1331,10 @@ serve K rows on `9bb50fe79` and are rerun on the frozen candidate.
   by the former four-node cap. Record further coverage of
   the claimed maximum and topology-dependent limits; one 5-node PASS does not
   qualify arbitrary cluster sizes.
+  **Nov 24 ([D60](decisions.md), question 1, with D48):** the qualified sizes are
+  3, 6 and 9 members, each on one host with private ports; the `topology` gate
+  reports the shape and passes on the shape the matrix declares. The supported
+  range (3 to 16) is published with the qualified sizes as a limit.
 - [ ] **A4** Use distinct physical hosts for distributed acceptance. A private
   cluster with three daemons on one host is useful regression evidence, not
   proof of three independent node/failure domains. Task V defines a private
@@ -1341,6 +1345,11 @@ serve K rows on `9bb50fe79` and are rerun on the frozen candidate.
   3, 4 and 5 distinct storage hosts on fcstor007–011 (`/data1/01`), each over
   TCP and RDMA (six cells); alpha 1.0 must also work on all 13 fcstor nodes
   (fcstor003–015). Execution NOTRUN.
+  **Nov 24 ([D60](decisions.md), question 1, and the user's Nov 21 host rule):**
+  distinct physical hosts are not required for alpha acceptance; this replaces
+  the D46 cells above. Every run that reaches the shape check records its shape
+  (members, hosts, private ports) in `result.json`, and the published limit (L4)
+  says several members on one host are not independent failure domains.
 - [ ] **A5** Record quota, disks, RDMA devices, mount options, clients, concurrency,
   deadlines, fixture counts/sizes and expected results for every topology.
   Fresh-format setup only when a format change requires it; no compatibility work.
@@ -1468,6 +1477,10 @@ alternatives reduces both product complexity and the supported test matrix.
   both leaders sat on one node 41.5 % of the run at 3 members and 20.7 % at
   4 and 5. Elections neither co-locate nor spread them. The real-host
   measurement under A11 load is the parent's.
+  **Nov 24 ([D60](decisions.md), question 7):** elections alone place leaders;
+  the placement is a published limit (L34, with the figures above), and
+  `qualify.py` records the measured share for each run of the 3, 5, 6 and 9
+  member topologies (gate `leader-placement`, report only).
 - [ ] **A10 — Operational consistency.** Update launch/deployment scripts, portal
   settings, help and generated settings listings with each removal. Stale launch
   configurations must be detected by validation rather than silently presented
