@@ -467,7 +467,7 @@ try:
     assert r['fixture']['members']['10.0.0.2:17432'] == dict(up=True, storage_roots=2)
     # H2: PASS on the declared shape (recorded as a property), NOTRUN on any other shape.
     want = dict(members=3, hosts=1, private_ports=True)
-    r = topo('t-shape', status.format(s='up'), ['local'] * 3, 0, 'PASS', 'the declared shape', want, True)
+    r = topo('t-shape', status.format(s='up'), ['local'] * 3, 3, 'PASS', 'the declared shape', want, True)
     assert r['fixture']['shape'] == dict(want, declared=want), r['fixture']['shape']
     topo('t-shape-hosts', status.format(s='up'), ['local'] * 3, 3, 'NOTRUN', 'is not the declared shape',
          dict(want, hosts=3), True)
