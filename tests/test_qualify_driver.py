@@ -480,7 +480,7 @@ try:
     # H8: leader-placement is report only: PASS with the measured figure, NOTRUN (never FAIL) when it could not measure.
     (fake / 'scripts').mkdir(exist_ok=True)
     for tag, body, rc_want, verdict, reason in (
-            ('p-ok', 'echo "All leaders on one node: 41.5 % of the run (50.0 % of the time)."', 0, 'PASS', 'report only: all leaders on one node 41.5 %'),
+            ('p-ok', 'echo "All leaders on one node: 41.5 % of the run (50.0 % of the time)."', 3, 'PASS', 'report only: all leaders on one node 41.5 %'),
             ('p-rc', 'echo "All leaders on one node: 9.0 % of the run"; exit 1', 3, 'NOTRUN', 'placement not measured'),
             ('p-none', 'echo "no report"', 3, 'NOTRUN', 'placement not measured')):
         (fake / 'scripts/leader_placement.py').write_text(f'import sys\nimport subprocess\nsubprocess.run(["sh", "-c", {body!r}]); sys.exit({1 if tag == "p-rc" else 0})\n')
