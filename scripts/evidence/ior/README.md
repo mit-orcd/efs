@@ -8,3 +8,43 @@ Page and results: `docs/status/2026-11/ior-scaling-baseline-20261124.md`.
 - `scripts/evidence/ior/disk_ceiling.sh DIR SIZE`: fio ceiling of the backing directory, outside EFS.
 
 The tree passed to `--tree` must be a production build from `git archive` (`make efsd efs-fuse efs-mgmt EFS_GIT_ID=...`), not the fault build. Run it in `screen`; never while another gate or measurement runs on the host (the harness records `uptime` and the gate processes with every run).
+
+### Offline-reviewed lifecycle (November 25)
+
+`--phase-deadline` defaults to 1800 seconds for the whole IOR phase, including
+launching every job. One monotonic deadline is shared by all jobs. A failed or
+timed-out phase stops the remaining phases and invalidates the run. Output goes
+directly to retained per-job log files, so inherited pipes cannot strand an IOR
+reader thread. Throughput uses parent-observed completion times (a conservative
+lower bound); the obsolete overlap figure is no longer emitted.
+
+Only process groups created by this harness with `start_new_session=True` are
+signalled. IOR and timed-out helper commands get TERM/5 seconds then KILL/5
+seconds; the daemon stop keeps its existing TERM/120 seconds, then KILL/5 seconds.
+KILL is also sent to remaining group descendants after a leader exits. Mount
+commands retain their 120/700-second start/stop limits, lazy-unmount helpers have
+30 seconds, work-tree removal 120 seconds, and monitoring/log-reader joins 5
+seconds. Other helper commands default to 30 seconds. Bounds are per owned
+process/mount, so total cleanup depends on the configured counts. An unreaped
+leader or cleanup error is recorded and prevents PASS; no process is discovered
+by name for termination. Descendants that deliberately escape into another
+session are outside this process-group ownership model (live qualification owed).
+
+Cleanup attempts later stages even after failures and writes `result.json` with
+`valid: false`. Failed runs retain their work tree; existing run directories are
+never overwritten. To retry an invalid cell, use a new tag/output directory.
+`--resume` skips only valid cells with identical comparison identity. Repeated
+INT/TERM/HUP during final cleanup are deferred by temporarily ignoring them until
+that bounded sequence ends; the original interruption still propagates.
+
+Comparison identity now includes phase deadline and the harness SHA256, as well
+as workload, transport, mount count, host, daemon arguments and executable hashes.
+Old records lacking this identity are refused, not rewritten. Historical pages
+remain historical evidence. No live measurement or Stage 3 acceptance follows
+from these local checks.
+
+```sh
+python3 scripts/evidence/ior/ior_scaling.py selftest
+python3 scripts/evidence/ior/test_validation.py
+python3 scripts/evidence/ior/test_lifecycle.py
+```

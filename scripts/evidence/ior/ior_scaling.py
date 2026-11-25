@@ -17,7 +17,7 @@ A run counts (`valid`) only if no phase failed, every member was alive at the en
 efsd stopped with rc 0 and every unmount was clean. ior WARNING/ERROR lines fail a phase.
 Refuses to start with any inherited EFS_* variable. SIGTERM/SIGHUP clean up like Ctrl-C.
 """
-import argparse, hashlib, json, os, re, shutil, signal, statistics, subprocess, sys, threading, time
+import argparse, hashlib, math, json, os, re, shutil, signal, statistics, subprocess, sys, threading, time
 from pathlib import Path
 
 RESERVED = {17432, 17433, 17434, 17435, 27432, 27433}
@@ -61,9 +61,10 @@ def validate_ranks(np, mounts):
 
 def measurement_config(a):
     """Immutable comparison identity; member count and repeat are the only varying axes."""
-    keys = ('tag', 'np', 'mounts', 'easy_t', 'easy_b', 'hard_s', 'quota', 'remount', 'rdma_dev', 'efsd_arg')
+    keys = ('tag', 'np', 'mounts', 'easy_t', 'easy_b', 'hard_s', 'quota', 'remount', 'rdma_dev', 'efsd_arg', 'phase_deadline')
     config = {k: getattr(a, k) for k in keys}
     config['host'] = os.uname().nodename
+    config['harness_sha256'] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     config['binaries'] = {}
     for name, path in [('efsd', Path(a.tree) / 'efsd'), ('efs-fuse', Path(a.tree) / 'efs-fuse'),
                        ('efs-mgmt', Path(a.tree) / 'efs-mgmt'), ('ior', Path(a.ior)), ('mpiexec', Path(a.mpiexec))]:
@@ -73,10 +74,12 @@ def measurement_config(a):
 
 def comparison_key(r):
     config = r.get('comparison_config')
-    required = {'tag', 'np', 'mounts', 'easy_t', 'easy_b', 'hard_s', 'quota', 'remount', 'rdma_dev', 'efsd_arg', 'host', 'binaries'}
+    required = {'tag', 'np', 'mounts', 'easy_t', 'easy_b', 'hard_s', 'quota', 'remount', 'rdma_dev', 'efsd_arg', 'phase_deadline', 'harness_sha256', 'host', 'binaries'}
     if not isinstance(config, dict) or set(config) != required:
         raise ValueError('missing complete comparison_config; historical runs require a separate reviewed summary')
     validate_ranks(config['np'], config['mounts'])
+    if not math.isfinite(config['phase_deadline']) or config['phase_deadline'] <= 0 or not re.fullmatch('[0-9a-f]{64}', config['harness_sha256']):
+        raise ValueError('invalid deadline or harness identity')
     binaries = config['binaries']
     if not isinstance(binaries, dict) or set(binaries) != {'efsd', 'efs-fuse', 'efs-mgmt', 'ior', 'mpiexec'} or any(
             not isinstance(v, str) or not re.fullmatch('[0-9a-f]{64}', v) for v in binaries.values()):
@@ -178,8 +181,49 @@ class Monitor(threading.Thread):
         return {'samples': len([r for r in self.rows if t0 <= r['t'] <= t1]), **{k: {'mean': round(statistics.mean(r[k] for r in rs), 2), 'max': round(max(r[k] for r in rs), 2)} for k in keys}}
 
 
+TERM_SECONDS = 5.0
+KILL_SECONDS = 5.0
+
+
+def terminate_owned(p, term_seconds=TERM_SECONDS, kill_seconds=KILL_SECONDS):
+    """Only Popen handles launched with start_new_session=True may enter here.
+
+    Always address the owned group, including descendants after leader exit.
+    Never discover or signal processes by name. A survivor is an error, not success.
+    """
+    errors = []
+    for sig, budget in ((signal.SIGTERM, term_seconds), (signal.SIGKILL, kill_seconds)):
+        try:
+            os.killpg(p.pid, sig)
+        except ProcessLookupError:
+            pass
+        except OSError as e:
+            errors.append(f'pid {p.pid} signal {sig}: {e}')
+        try:
+            p.wait(timeout=budget)
+        except subprocess.TimeoutExpired:
+            if sig == signal.SIGKILL:
+                errors.append(f'pid {p.pid} not reaped after KILL')
+        except OSError as e:
+            errors.append(f'pid {p.pid} wait: {e}')
+    return errors
+
+
 def sh(argv, **kw):
-    return subprocess.run(argv, capture_output=True, text=True, **kw)
+    limit = kw.pop('timeout', 30)
+    p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, start_new_session=True, **kw)
+    try:
+        out, err = p.communicate(timeout=limit)
+        return subprocess.CompletedProcess(argv, p.returncode, out, err)
+    except BaseException:
+        errors = terminate_owned(p)
+        if errors:
+            print('command cleanup: ' + '; '.join(errors), file=sys.stderr)
+        raise
+    finally:
+        p.stdout.close()
+        p.stderr.close()
 
 
 class Cell:
@@ -193,6 +237,8 @@ class Cell:
         self.mnts = [self.work / f'mnt{j}' for j in range(a.mounts)]
         self.env = dict(os.environ, EFS_TRANSPORT='rdma' if a.rdma_dev else 'tcp', TMPDIR=str(self.work / 'tmp'))
         self.argvs, self.jobs, self.events = [], [], []
+        self.cleanup_errors = []
+        self.pumps = []
         if a.rdma_dev:
             self.env['EFS_RDMA_DEV'] = a.rdma_dev
         self.procs = []
@@ -219,16 +265,18 @@ class Cell:
             log.close()
             for e in ev.values():  # the member exited: release the waiter, which then sees poll()
                 e.set()
-        threading.Thread(target=pump, daemon=True).start()
+        t = threading.Thread(target=pump, daemon=True)
+        self.pumps.append(t)
+        t.start()
 
     def wait_event(self, i, name, deadline):
-        ok = self.events[i][name].wait(max(0, deadline - time.time()))
+        ok = self.events[i][name].wait(max(0, deadline - time.monotonic()))
         if self.procs[i].poll() is not None or not ok:
             raise RuntimeError(f'efsd n{i + 1} {"exited rc=%s" % self.procs[i].returncode if ok else "not " + name + " in time"}')
 
     def start(self):
         (self.work / 'tmp').mkdir(parents=True)
-        deadline = time.time() + self.a.start_deadline
+        deadline = time.monotonic() + self.a.start_deadline
         for i in range(self.n):
             store = self.work / f'n{i + 1}'
             store.mkdir()
@@ -237,7 +285,7 @@ class Cell:
             if self.a.efsd_arg:
                 argv += self.a.efsd_arg
             self.argvs.append(argv)
-            p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env)
+            p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env, start_new_session=True)
             self.procs.append(p)
             self.watch(i, p, open(self.d / f'efsd-n{i + 1}.log', 'wb'))
             if i == 0:  # the seed must listen before a joiner starts; a joiner prints it only after formation
@@ -255,34 +303,39 @@ class Cell:
     def unmount(self):
         rc = 0
         for m in self.mnts:
-            if os.path.ismount(m):
-                r = sh(['scripts/client.sh', 'stop', str(m)], cwd=self.tree, env=self.env, timeout=700)
-                if r.returncode and os.path.ismount(m):
-                    sh(['fusermount3', '-uz', str(m)])
-                rc = rc or r.returncode
+            try:
+                if os.path.ismount(m):
+                    r = sh(['scripts/client.sh', 'stop', str(m)], cwd=self.tree, env=self.env, timeout=700)
+                    rc = rc or r.returncode
+                    if r.returncode and os.path.ismount(m):
+                        sh(['fusermount3', '-uz', str(m)], timeout=30)
+                if os.path.ismount(m):
+                    raise RuntimeError(f'mount still live: {m}')
+            except Exception as e:
+                self.cleanup_errors.append(f'unmount {m}: {e}')
+                rc = rc or 124
         return rc
 
     def stop(self):
         rcs = []
         for p in self.procs:
-            if p.poll() is None:
-                p.terminate()
-                try:
-                    rcs.append(p.wait(timeout=120))
-                except subprocess.TimeoutExpired:
-                    p.kill()
-                    p.wait()
-                    rcs.append(124)
-            else:
-                rcs.append(p.returncode)
+            # Retain the previous 120 s graceful daemon-stop budget, then bounded KILL.
+            self.cleanup_errors.extend(terminate_owned(p, term_seconds=120))
+            rcs.append(p.returncode if p.returncode is not None else 124)
+        deadline = time.monotonic() + KILL_SECONDS
+        for t in self.pumps:
+            t.join(timeout=max(0, deadline - time.monotonic()))
+            if t.is_alive():
+                self.cleanup_errors.append('member log reader did not stop')
         return rcs
 
     def remove_tree(self):
         w = str(self.work)
-        if any(w in l for l in open('/proc/mounts')):
-            print(f'not deleting {w}: a mount is still live under it', file=sys.stderr)
-            return
-        subprocess.run([os.path.expanduser('~/bin/edelete'), '--force', '--delete', w], capture_output=True)
+        if self.cleanup_errors or any(w in l for l in open('/proc/mounts')):
+            raise RuntimeError(f'not deleting {w}: cleanup incomplete or mount still live')
+        r = sh([os.path.expanduser('~/bin/edelete'), '--force', '--delete', w], timeout=120)
+        if r.returncode:
+            raise RuntimeError(f'work-tree cleanup rc={r.returncode}: {r.stderr}')
 
     def groups(self):
         return {'efsd': lambda: [p.pid for p in self.procs if p.poll() is None],
@@ -291,53 +344,66 @@ class Cell:
 
 
 def run_ior(cell, name, kind, argv, a):
-    """One ior job per mount, run concurrently, np/M tasks each. Returns the aggregate MiB/s =
-    total bytes / (last job end - first job start) and the detail (jobs' own rates, overlap)."""
+    """Launch all jobs before waiting, with one monotonic phase deadline.
+
+    Redirect directly to retained logs: no pipe readers or worker threads can
+    remain blocked after a child/descendant hangs. All owned groups are cleaned.
+    """
     m = len(cell.mnts)
     validate_ranks(a.np, m)
-    res = [None] * m
-
-    def job(j):
-        mnt = cell.mnts[j]
-        av = [x.replace('D/', str(mnt / f'ior{j}') + '/') for x in argv]
-        cmd = [a.mpiexec, '-n', str(a.np // m), a.ior] + av
-        t0 = time.time()
-        p = subprocess.Popen(cmd, env=cell.env, cwd=cell.work, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             text=True, start_new_session=True)
-        cell.jobs.append(p)
-        out, er = p.communicate()
-        res[j] = (cmd, p.returncode, out, er, t0, time.time())
-    ts = [threading.Thread(target=job, args=(j,)) for j in range(m)]
-    for t in ts:
-        t.start()
-    for t in ts:
-        t.join()
-    err, own = [], 0.0
-    for j, (cmd, rc, out, er, t0, t1) in enumerate(res):
-        (cell.d / (f'ior-{name}.log' if m == 1 else f'ior-{name}-m{j}.log')).write_text(' '.join(cmd) + '\n' + out + '\n--- stderr\n' + er)
-        bad = ior_complaints(out + er)
+    if not math.isfinite(a.phase_deadline) or a.phase_deadline <= 0:
+        raise ValueError('phase deadline must be finite and positive')
+    deadline = time.monotonic() + a.phase_deadline
+    jobs, records = [], []
+    try:
+        for j, mnt in enumerate(cell.mnts):
+            cmd = [a.mpiexec, '-n', str(a.np // m), a.ior] + [x.replace('D/', str(mnt / f'ior{j}') + '/') for x in argv]
+            path = cell.d / (f'ior-{name}.log' if m == 1 else f'ior-{name}-m{j}.log')
+            with path.open('w') as log:
+                log.write(' '.join(cmd) + '\n')
+                log.flush()
+                start = time.monotonic()
+                p = subprocess.Popen(cmd, env=cell.env, cwd=cell.work, stdout=log, stderr=subprocess.STDOUT,
+                                     start_new_session=True)
+            cell.jobs.append(p)
+            jobs.append((p, path, start))
+        for p, path, start in jobs:
+            p.wait(timeout=max(0, deadline - time.monotonic()))
+            records.append((p.returncode, path, start, time.monotonic()))
+    finally:
+        for p, _, _ in jobs:
+            errors = terminate_owned(p)
+            cell.cleanup_errors.extend(errors)
+            if not errors:
+                cell.jobs.remove(p)
+    if cell.cleanup_errors:
+        raise RuntimeError('IOR cleanup failed: ' + '; '.join(cell.cleanup_errors))
+    own, errors = 0.0, []
+    for rc, path, _, _ in records:
+        output = path.read_text()
+        bad = ior_complaints(output)
         if rc or bad:
-            err.append(f'rc={rc} {"; ".join(bad[:3]) or (er or out)[-200:]}')
+            errors.append(f'{path.name}: rc={rc} ' + '; '.join(bad[:3]))
         else:
-            own += parse_bw(out, kind)
-    if err:
-        raise RuntimeError(f'{name}: ior ' + ' | '.join(err))
-    first, last = min(r[4] for r in res), max(r[5] for r in res)
-    both = min(r[5] for r in res) - max(r[4] for r in res)
+            own += parse_bw(output, kind)
+    if errors:
+        raise RuntimeError(f'{name}: ior ' + ' | '.join(errors))
+    first, last = min(r[2] for r in records), max(r[3] for r in records)
     wall = last - first
-    return phase_bytes(a, name) / 2**20 / wall, {'wall_s': round(wall, 2), 'overlap_s': round(max(0, both), 2),
-                                                 'jobs_own_sum_MiBs': round(own, 1)}
+    # Observed completion is conservative when an earlier job was waited first.
+    return phase_bytes(a, name) / 2**20 / wall, {'wall_s': round(wall, 2),
+            'jobs_own_sum_MiBs': round(own, 1), 'completion_clock': 'parent wait observed, monotonic'}
 
 
 def one_run(a, n, k, tag):
     validate_ranks(a.np, a.mounts)
     config = measurement_config(a)
     rundir = Path(a.out) / f'{tag}-n{n}-r{k}'
-    rundir.mkdir(parents=True, exist_ok=True)
+    rundir.mkdir(parents=True, exist_ok=False)  # never overwrite retained run evidence
     cell = Cell(a, n, rundir)
     res = {'comparison_config': config, 'tag': tag, 'members': n, 'run': k, 'np': a.np, 'mounts': a.mounts, 'transport': 'rdma' if a.rdma_dev else 'tcp',
            'easy_t': a.easy_t, 'easy_b': a.easy_b, 'hard_s': a.hard_s, 'quota': a.quota,
-           'start': time.strftime('%Y-%m-%d %H:%M:%S %z'), 'loadavg_before': open('/proc/loadavg').read().strip(),
+           'phase_deadline_s': a.phase_deadline, 'start': time.strftime('%Y-%m-%d %H:%M:%S %z'), 'loadavg_before': open('/proc/loadavg').read().strip(),
            'other_gate_procs': sh(['pgrep', '-af', GATE_RE]).stdout.strip(),
            'host': os.uname().nodename, 'MBs': {}, 'detail': {}, 'cpu': {}, 'errors': [], 'remount': a.remount,
            'ior': a.ior, 'mpiexec': a.mpiexec, 'tree': str(cell.tree), 'efs_env': {k: v for k, v in cell.env.items() if k.startswith('EFS_')},
@@ -367,34 +433,59 @@ def one_run(a, n, k, tag):
                 res['MBs'][name], res['detail'][name] = run_ior(cell, name, kind, argv, a)
             except Exception as e:
                 res['errors'].append(f'{name}: {e}')
+                break  # do not launch another phase after timeout/failure
             res['cpu'][name] = mon.window(t0, time.time())
             seen |= foreign_procs(cell.work)
     except Exception as e:
         res['errors'].append(str(e))
     finally:
-        for p in cell.jobs:  # stop ior before unmount (an interrupt may land mid-phase)
-            if p.poll() is None:
-                os.killpg(p.pid, signal.SIGTERM)
-                p.wait()
+        finish_run(cell, res, mon, seen, rundir, a.keep)
+    return res
+
+
+def finish_run(cell, res, mon, seen, rundir, keep):
+    """Attempt every cleanup stage and persist invalid results even when one fails."""
+    def attempt(label, fn, default=None):
+        try:
+            return fn()
+        except Exception as e:
+            res['errors'].append(f'{label}: {e}')
+            return default
+
+    # Repeated SIGTERM/HUP/Ctrl-C must not interrupt the bounded cleanup sequence.
+    saved = {}
+    if threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            saved[sig] = signal.signal(sig, signal.SIG_IGN)
+    try:
+        for p in cell.jobs:
+            cell.cleanup_errors.extend(attempt('ior stop', lambda: terminate_owned(p), ['IOR cleanup exception']))
         if mon:
-            mon.stop_ev.set()
-            mon.join()
-            (rundir / 'samples.json').write_text(json.dumps(mon.rows))
-        seen |= foreign_procs(cell.work)
+            attempt('monitor stop', mon.stop_ev.set)
+            attempt('monitor join', lambda: mon.join(timeout=KILL_SECONDS))
+            if mon.is_alive():
+                res['errors'].append('monitor did not stop')
+            attempt('samples', lambda: (rundir / 'samples.json').write_text(json.dumps(mon.rows)))
+        seen |= attempt('foreign process check', lambda: foreign_procs(cell.work), set())
         res['foreign_procs'] = sorted(seen)[:20]
         res['members_alive_at_end'] = [p.poll() is None for p in cell.procs]
-        res['unmount_rc'] = cell.unmount()
-        res['efsd_rc'] = cell.stop()
-        res['loadavg_after'] = open('/proc/loadavg').read().strip()
+        res['unmount_rc'] = attempt('unmount', cell.unmount, 124)
+        res['efsd_rc'] = attempt('member stop', cell.stop, [])
+        res['errors'].extend(cell.cleanup_errors)
+        res['loadavg_after'] = attempt('load average', lambda: Path('/proc/loadavg').read_text().strip(), '')
         res['end'] = time.strftime('%Y-%m-%d %H:%M:%S %z')
-        res['valid'] = bool(not res['errors'] and len(res['MBs']) == 4 and len(cell.procs) == n
-                            and not seen and all(res['members_alive_at_end']) and res['efsd_rc'] == [0] * n and res['unmount_rc'] == 0)
-        (rundir / 'result.json').write_text(json.dumps(res, indent=1))
         for lg in cell.work.glob('*.log'):
-            shutil.copy(lg, rundir / lg.name)
-        if not a.keep:
-            cell.remove_tree()
-    return res
+            attempt('copy log', lambda lg=lg: shutil.copy(lg, rundir / lg.name))
+        res['valid'] = bool(not res['errors'] and len(res['MBs']) == 4 and len(cell.procs) == cell.n
+                            and not seen and all(res['members_alive_at_end']) and res['efsd_rc'] == [0] * cell.n and res['unmount_rc'] == 0)
+        # Failed runs retain their work tree, including nonzero shutdown and contamination.
+        if not keep and res['valid']:
+            attempt('work-tree cleanup', cell.remove_tree)
+            res['valid'] = not res['errors']
+        (rundir / 'result.json').write_text(json.dumps(res, indent=1))
+    finally:
+        for sig, handler in saved.items():
+            signal.signal(sig, handler)
 
 
 def summarize(out):
@@ -441,7 +532,7 @@ def selftest():
         for i, ok in enumerate((True, False, True, True)):
             os.makedirs(f'{d}/r{i}')
             config = dict(tag='test', np=4, mounts=1, easy_t='2m', easy_b='1g', hard_s=10, quota='200G', remount=True,
-                          rdma_dev=None, efsd_arg=None, host='fixture', binaries={k: '0'*64 for k in ('efsd', 'efs-fuse', 'efs-mgmt', 'ior', 'mpiexec')})
+                          rdma_dev=None, efsd_arg=None, phase_deadline=1800, harness_sha256='0'*64, host='fixture', binaries={k: '0'*64 for k in ('efsd', 'efs-fuse', 'efs-mgmt', 'ior', 'mpiexec')})
             json.dump({'comparison_config': config, 'members': 3, 'valid': ok, 'MBs': {c: 100.0 + i for c in ('easy_write', 'easy_read', 'hard_write', 'hard_read')}}, open(f'{d}/r{i}/result.json', 'w'))
         out = summarize(d)
         assert '3 of 4 runs counted' in out and 'dropped: r1' in out, out
@@ -471,6 +562,7 @@ def main():
     r.add_argument('--efsd-arg', action='append')
     r.add_argument('--no-remount', dest='remount', action='store_false', help='default remounts before each read phase (client caches)')
     r.add_argument('--start-deadline', type=float, default=180, help='seconds for all members to listen and form')
+    r.add_argument('--phase-deadline', type=float, default=1800, help='maximum seconds per IOR phase; timeout invalidates the run')
     r.add_argument('--pause-file', help='when this file exists, stop after the run in flight')
     r.add_argument('--resume', action='store_true', help='skip cells whose result.json is already valid')
     r.add_argument('--keep', action='store_true')
@@ -484,6 +576,8 @@ def main():
         print(summarize(a.out))
         return
     validate_ranks(a.np, a.mounts)
+    if any(not math.isfinite(v) or v <= 0 for v in (a.start_deadline, a.phase_deadline)):
+        raise ValueError('deadlines must be finite and positive')
     inherited = sorted(k for k in os.environ if k.startswith('EFS_'))
     if inherited:
         raise SystemExit('refusing to run with inherited ' + ', '.join(inherited))

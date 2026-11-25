@@ -12,7 +12,7 @@ import ior_scaling as h
 
 def config():
     return dict(tag='test', np=4, mounts=1, easy_t='2m', easy_b='1g', hard_s=10,
-                quota='200G', remount=True, rdma_dev=None, efsd_arg=None, host='fixture',
+                quota='200G', remount=True, rdma_dev=None, efsd_arg=None, phase_deadline=1800, harness_sha256='0'*64, host='fixture',
                 binaries={k: '0'*64 for k in ('efsd', 'efs-fuse', 'efs-mgmt', 'ior', 'mpiexec')})
 
 
@@ -46,7 +46,7 @@ class Validation(unittest.TestCase):
 
     def test_each_incompatible_axis_refused(self):
         for key,value in dict(tag='candidate',np=8,mounts=2,easy_t='1m',easy_b='2g',hard_s=11,
-                              quota='100G',remount=False,rdma_dev='mlx5_0',efsd_arg=['--other'],host='elsewhere',
+                              phase_deadline=900,harness_sha256='1'*64,quota='100G',remount=False,rdma_dev='mlx5_0',efsd_arg=['--other'],host='elsewhere',
                               binaries={k:'1'*64 for k in config()['binaries']}).items():
             with self.subTest(key=key):
                 changed=config(); changed[key]=value
@@ -64,7 +64,7 @@ class Validation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)
             for name in config()['binaries']: (p/name).write_bytes(b'fixture')
-            a=argparse.Namespace(**{k:v for k,v in config().items() if k not in ('host','binaries')},tree=d,ior=str(p/'ior'),mpiexec=str(p/'mpiexec'))
+            a=argparse.Namespace(**{k:v for k,v in config().items() if k not in ('host','binaries','harness_sha256')},tree=d,ior=str(p/'ior'),mpiexec=str(p/'mpiexec'))
             before=h.measurement_config(a)
             (p/'efsd').write_bytes(b'changed fixture')
             after=h.measurement_config(a)
