@@ -144,6 +144,12 @@ static void prefill(void){
  for(int i=1;i<=NINO;i++)ndirty[i]=PIPE;
  assert(g_live==(uint64_t)NINO*PIPE*CH);
 }
+static void *parity_one(void *arg){
+ int *ok=arg;
+ efs_buf_drain_enter();void *p=efs_buf_alloc(CH/2);efs_buf_drain_leave();
+ *ok=p!=NULL;                                     /* hold it: all 32 are in flight together */
+ return p;
+}
 static int results[NINO];
 static uint64_t waited[NINO];
 static pthread_barrier_t go;
@@ -239,6 +245,23 @@ int main(int argc,char **argv){
   printf("partial rc=%d waited_ms=%llu reports=%u flushes=%u\n",results[0],(unsigned long long)waited[0],reports,flushes);
   assert(results[0]==0&&reports>=1);
   for(int i=0;i<HELD;i++)efs_buf_free(held[i],CH);
+ }else if(!strcmp(argv[1],"reserve")){
+  /* Fill the headroom with copies until the pool refuses one, then every pool worker (32 of them)
+   * takes its parity fragment at once: all succeed. Without the reserve the copies took it all. */
+  prefill();
+  efs_buf_drain_enter();
+  int nc=0;void *cp[512];
+  while((cp[nc]=efs_buf_alloc(CH)))nc++;
+  efs_buf_drain_leave();
+  pthread_t th[EFS_WRITE_PIPELINE];int ok[EFS_WRITE_PIPELINE];
+  for(int i=0;i<EFS_WRITE_PIPELINE;i++){ok[i]=-1;assert(!pthread_create(&th[i],NULL,parity_one,&ok[i]));}
+  void *par[EFS_WRITE_PIPELINE];
+  for(int i=0;i<EFS_WRITE_PIPELINE;i++)assert(!pthread_join(th[i],&par[i]));
+  int bad=0;for(int i=0;i<EFS_WRITE_PIPELINE;i++)bad+=ok[i]!=1;
+  printf("reserve copies=%d parity_refused=%d of %d\n",nc,bad,EFS_WRITE_PIPELINE);
+  assert(nc==256-(int)(BUF_PARITY_RESERVE/CH)&&!bad);
+  for(int i=0;i<EFS_WRITE_PIPELINE;i++)if(par[i])efs_buf_free(par[i],CH/2);
+  for(int i=0;i<nc;i++)efs_buf_free(cp[i],CH);
  }else if(!strcmp(argv[1],"deadline")){
   /* Scratch that never comes back: wait for it once, end at the deadline with EAGAIN, no polling. */
   prefill();
@@ -258,7 +281,7 @@ int main(int argc,char **argv){
  return 0;
 }
 '''
-modes = os.environ.get('K170_MODES', 'wake malloc partial deadline scenario').split()
+modes = os.environ.get('K170_MODES', 'wake malloc partial reserve deadline scenario').split()
 with tempfile.TemporaryDirectory(prefix='efs-k170-') as d:
     p = Path(d) / 't.c'; p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + shlex.split(os.environ.get('EXTRA_CFLAGS', '')) +

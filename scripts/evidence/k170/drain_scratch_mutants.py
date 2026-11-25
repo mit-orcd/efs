@@ -9,7 +9,7 @@ root = Path(__file__).resolve().parents[3]
 M = [  # (name, file, old, new, mode)
  ('scratch wake clause dropped', 'src/client/bufpool.c', ' ||\n                          (w->scratch && scratch_room_locked())', '', 'wake'),
  ('scratch room ignores the parity reserve', 'src/client/bufpool.c', ' + EFS_CHUNK_SIZE + BUF_PARITY_RESERVE <= ', ' + EFS_CHUNK_SIZE <= ', 'wake'),
- ('copies take the parity headroom', 'src/client/bufpool.c', 'limit = limit > BUF_PARITY_RESERVE ? limit - BUF_PARITY_RESERVE : 0;', '(void)0;', 'partial'),
+ ('copies take the parity headroom', 'src/client/bufpool.c', 'limit = limit > BUF_PARITY_RESERVE ? limit - BUF_PARITY_RESERVE : 0;', '(void)0;', 'reserve'),
  ('scratch flag never cleared by reset', 'src/client/bufpool.c', '        t_pressure_waiter->scratch = 0;\n', '', 'wake'),
  ('a malloc failure counts as a refusal', 'src/client/bufpool.c', 'if (!p && !malloc_failed && speculative_in != 1)', 'if (!p && speculative_in != 1)', 'malloc'),
  ('a prefetch refusal counts', 'src/client/bufpool.c', 'if (!p && !malloc_failed && speculative_in != 1)', 'if (!p && !malloc_failed)', 'wake'),
