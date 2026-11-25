@@ -16,6 +16,7 @@ the write at its deadline with EAGAIN after one wait.
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 import csrc
+from sanitize_env import cflags, wrap, timeout
 fuse = csrc.module("efs_fuse")
 root = Path(__file__).resolve().parents[1]
 
@@ -232,9 +233,9 @@ modes = os.environ.get('K170_MODES', 'wake malloc partial deadline scenario').sp
 with tempfile.TemporaryDirectory(prefix='efs-k170-') as d:
     p = Path(d) / 't.c'; p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + shlex.split(os.environ.get('EXTRA_CFLAGS', '')) +
-                   ['-std=gnu11'] + (['-DWAKE_API'] if 'wake' in modes else []) + ['-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-pthread',
+                   ['-std=gnu11'] + (['-DWAKE_API'] if 'wake' in modes else []) + ['-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-pthread'] + cflags() + [
                     '-I' + str(root), '-I' + str(root / 'include'), '-I' + str(root / 'src/client'),
                     str(p), '-o', str(p.with_suffix(''))], check=True)
     for mode in modes:
-        subprocess.run([str(p.with_suffix('')), mode], check=True, timeout=60)
+        subprocess.run(wrap() + [str(p.with_suffix('')), mode], check=True, timeout=timeout(60))
 print('K170 PASS: drain scratch refusal waits for its return, real malloc failure and the deadline keep their errors')
