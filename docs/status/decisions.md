@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D63 — The endurance soak gets an RDMA mode (user, Nov 25)
+
+Asked "K015, K029, K043: add an RDMA mode to the 4 h soak, or accept the TCP soak?", the user answered "Add RDMA soak". Three rows owe a sustained run over RDMA that did not exist: [K015](k/K015.md), [K029](k/K029.md) and [K043](k/K043.md) ("the four-hour RDMA soak"); `scripts/soak.py` cleared every `EFS_*` variable and forced `EFS_TRANSPORT=tcp`. What holds: the soak takes a transport option; on the final candidate the 4 hour endurance soak runs once over TCP ([D60](#d60--stage-2-run-rules-run-map-questions-1-to-5-and-7-to-10-user-nov-24), question 4) and once over RDMA on fstor007 (`mlx5_0`), and the RDMA run is the evidence those three rows wait for. The RDMA run must show that the members really ran on RDMA (the start line `efsd: transport rdma`), or it does not count. The 15 minute rehearsal profile is used to prove the mode before the candidate.
+
 ## D62 — K169: a full `.efs` query table evicts its oldest idle stream (user, Nov 24)
 
 Asked "Evict the oldest idle .efs query stream when a server's table is full?", the user answered "Yes, evict". [K169](k/K169.md): when a member's 16-slot query export table is full and at least one stream is idle, a new query takes the slot of the least recently touched idle stream instead of being refused BUSY. A later page of the evicted stream answers STALE, which the command reports as an error; a busy stream is never evicted, and a table with no idle stream still refuses. This changes "a stream is kept until it is closed or its 60 s lease ends" for idle streams only. It is built after the K165 and K150 changes to `src/server/raft_host.c` have landed, together with a count of lease expiries and the fix for a refused close that keeps its session.
