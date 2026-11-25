@@ -37,6 +37,7 @@ def block(start):
 
 source = r'''
 #include "client_internal.h"
+static uint64_t g_puts_done;
 #include "put_window.h"
 void efs_buf_pressure_progress(void){}
 #include "efs/writer_state.h"
@@ -97,6 +98,7 @@ static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int mode) { (void)mode;
 int efs_wb_inode_stalled(efs_ino_t ino) { (void)ino;return wb_errors!=0; }
 static int wb_error_record_add(efs_ino_t ino) { (void)ino;wb_errors++;return 0; }
 void *efs_buf_alloc(uint32_t n) { return ++allocs==alloc_fail_at?NULL:malloc(n); }
+void *efs_buf_alloc_result(uint32_t n,int *rc){void *p=efs_buf_alloc(n);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
 void efs_buf_free(void *p,uint32_t n) { (void)n;releases++;free(p); }
 int efs_client_pull_chunks_range_absent(efs_ino_t ino,uint32_t lo,uint32_t hi,uint8_t *absent) { (void)ino;(void)lo;(void)hi;*absent=no_row;return EFS_OK; }
 int efs_client_fetch_published_chunk_obs(efs_ino_t ino,uint32_t ci,uint8_t *buf,uint32_t len,struct efs_chunk_entry *obs,int *have) {

@@ -7,7 +7,7 @@ w=(root/'src/client/efs_fuse/write.c').read_text();a=(root/'src/client/efs_fuse/
 w1,a1=instrument(w,a)
 assert w1.count('diagnostic_reserve(bytes, chunks * EFS_DCACHE_ENTRY_BUDGET, ')==5
 assert w1.count('return -ENOMEM;')==w.count('return -ENOMEM;')
-try:instrument(w,a.replace('if (rc == EFS_OK || rc == EFS_ERR_NOMEM) {','if (0) {'));raise AssertionError('drift accepted')
+try:instrument(w,a.replace('if (rc == EFS_OK || rc == EFS_ERR_NOMEM || rc == EFS_ERR_DRAIN_BUDGET) {','if (0) {'));raise AssertionError('drift accepted')
 except ValueError:pass
 # Execute all 28 actual-owner controls with the transformed admission/pressure
 # functions; only storage, clock and TLS allocation adapters are simulated.

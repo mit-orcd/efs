@@ -44,9 +44,12 @@ void efs_buf_pressure_need(uint64_t bytes, uint64_t metadata);
 /* A drain pass was refused scratch by the budget: wake on scratch room too. */
 void efs_buf_pressure_scratch_arm(void);
 void efs_buf_pressure_scratch(int published);
-/* Demand allocations the budget refused. A drain NOMEM that moved it was refused scratch
- * (wait for it); one that did not is a real failure. */
-uint64_t efs_buf_alloc_refusals(void);
+/* Local-only pressure-flush result, never a wire/storage status. Outside the
+ * scope, even a budget refusal remains NOMEM for existing foreground callers. */
+#define EFS_ERR_DRAIN_BUDGET (-1000)
+void *efs_buf_alloc_result(uint32_t len, int *rc);
+int efs_buf_pressure_alloc_active(void);
+int efs_buf_pressure_alloc_scope(int active); /* returns previous thread scope */
 void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch);
 void efs_buf_pressure_unlock(pthread_mutex_t *stripe);
 void efs_buf_pressure_progress(void);

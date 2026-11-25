@@ -136,16 +136,15 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
                 break;
             after = ino;
             selections++;
-            uint64_t refused = efs_buf_alloc_refusals(), done = efs_dcache_puts_done();
+            uint64_t done = efs_dcache_puts_done();
             efs_buf_pressure_scratch_arm();
             efs_buf_drain_enter();
             rc = fuse_pressure_flush(ino);
             efs_buf_drain_leave();
-            /* K170: the pool refused drain scratch because other drains hold the
-             * headroom (not a malloc failure): this is no storage error. They give it
-             * back as their PUTs finish; wake on that, up to the deadline. A pass that
-             * published a chunk goes round again, one that did not waits for another thread. */
-            if (rc == EFS_ERR_NOMEM && efs_buf_alloc_refusals() != refused) {
+            /* Only this flush's exact allocation outcome authorizes a wait;
+             * unrelated refusals and true malloc failures remain ENOMEM.
+             * Keep the publication/foreign-event/one-idle-retry wake policy. */
+            if (rc == EFS_ERR_DRAIN_BUDGET) {
                 efs_buf_pressure_scratch(efs_dcache_puts_done() != done);
                 break;
             }

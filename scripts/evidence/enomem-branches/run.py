@@ -27,6 +27,7 @@ static int test_setspecific(pthread_key_t k,const void *v){return fail_setspecif
 #define calloc test_calloc
 #define pthread_setspecific test_setspecific
 #include "src/client/bufpool.c"
+uint64_t efs_dcache_puts_done(void){return 0;}
 #undef calloc
 #undef pthread_setspecific
 #undef efs_buf_pressure_wait

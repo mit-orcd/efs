@@ -53,6 +53,7 @@ static int counted_wait(pthread_cond_t *cv,pthread_mutex_t *mu,const struct time
 #define pthread_cond_timedwait counted_wait
 #endif
 #include "src/client/bufpool.c"
+uint64_t efs_dcache_puts_done(void){return 0;}
 #undef pthread_cond_timedwait_relative_np
 #undef pthread_cond_timedwait
 void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}

@@ -35,6 +35,15 @@
 - Invariants: I12–I15, I20–I24 on the client side, per [architecture §4](../../docs/how-it-works/architecture.md#4-invariants) and the FUSE contract [§7.7](../../docs/how-it-works/architecture.md#77-fuse--kernel-interface-contract).
 - Lifetime rules for ACK queues, buffers and stop callbacks are in the comments of their headers; not summarized here.
 
+Pressure flush allocations return an allocation-local reason through
+`efs_buf_alloc_result`. Only `efs_dcache_flush_pressure_ino` enables the local
+`EFS_ERR_DRAIN_BUDGET` status; `put_pool_run` carries that scope to queued jobs
+and `put_pool_thread` restores it afterward. Copy, merge-base and parity failures
+preserve their own result. A genuine allocation/storage failure takes precedence
+over a budget cut in `flush_pipe_drain`; no pool-wide counter classifies errors.
+This status is internal, never a wire or stored value. Foreground callers retain
+NOMEM outside that pressure scope.
+
 ## Calls
 
 - May call: `common/`, `wire/`, `meta/metadata.c` staging table, `data/` via headers. Observed private includes: `bench/*`, `common/*`.

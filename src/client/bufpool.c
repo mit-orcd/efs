@@ -21,10 +21,7 @@ static void *g_slabs[BUF_SLAB_MAX];
 static int g_bp_n, g_bp_slabs;
 static uint64_t g_live, g_reserved, g_heap, g_backing, g_metadata, g_meta_reserved;
 static uint64_t g_hard, g_drain, g_read;
-/* Drain allocations (copies and parity) the budget refused: not malloc failures, not a prefetch, not any other
- * thread's writer or reader. A drain whose NOMEM moved this was refused scratch and waits for it; one that did
- * not hit a real malloc failure and keeps its ENOMEM. */
-static uint64_t g_alloc_refusals;
+static __thread int t_pressure_alloc;
 static pthread_mutex_t g_bp_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t g_bp_once = PTHREAD_ONCE_INIT;
 struct buf_credit { uint64_t body, metadata; };
@@ -188,12 +185,12 @@ void efs_buf_pressure_scratch(int published)
     }
     pthread_mutex_unlock(&g_bp_mu);
 }
-uint64_t efs_buf_alloc_refusals(void)
+int efs_buf_pressure_alloc_active(void) { return t_pressure_alloc; }
+int efs_buf_pressure_alloc_scope(int active)
 {
-    pthread_mutex_lock(&g_bp_mu);
-    uint64_t n = g_alloc_refusals;
-    pthread_mutex_unlock(&g_bp_mu);
-    return n;
+    int previous = t_pressure_alloc;
+    t_pressure_alloc = active;
+    return previous;
 }
 void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch)
 {
@@ -414,7 +411,7 @@ void efs_buf_budget_stats(uint64_t *live, uint64_t *reserved,
 #if EFS_FAULTS
 /* An owned recovery worker retains REAL charged scratch, rather than faking
  * malloc failure. Only fault builds and an explicit owned file enable it. */
-static void *buf_alloc(uint32_t len, int speculative);
+static void *buf_alloc(uint32_t len, int speculative, int *rc);
 static pthread_mutex_t fault_drain_mu = PTHREAD_MUTEX_INITIALIZER;
 static void *fault_drain_bodies[(5ull << 30) / EFS_CHUNK_SIZE];
 static unsigned fault_drain_count;
@@ -435,7 +432,7 @@ static void fault_drain_update(void)
     } else if (t_drain && !fault_drain_count &&
                g_hard + g_drain <= sizeof(fault_drain_bodies)/sizeof(void *) * EFS_CHUNK_SIZE) {
         while (fault_drain_count < sizeof(fault_drain_bodies)/sizeof(void *)) {
-            void *body = buf_alloc(EFS_CHUNK_SIZE, 0);
+            void *body = buf_alloc(EFS_CHUNK_SIZE, 0, NULL);
             if (!body) break;
             memset(body,0xa5,EFS_CHUNK_SIZE); /* resident, not merely virtual */
             fault_drain_bodies[fault_drain_count++] = body;
@@ -453,11 +450,11 @@ static void fault_drain_update(void)
 
 /* speculative: 1 = cache admission (half the normal budget), 2 = demand
  * read (normal budget plus drain and read headroom), 0 = write/other. */
-static void *buf_alloc(uint32_t len, int speculative)
+static void *buf_alloc(uint32_t len, int speculative, int *rc)
 {
     void *p = NULL;
     uint64_t charge = buf_charge(len), credit;
-    int speculative_in = speculative, malloc_failed = 0;
+    int malloc_failed = 0;
     pthread_once(&g_bp_once, buf_init);
 #if EFS_FAULTS
     fault_drain_update();
@@ -513,8 +510,9 @@ static void *buf_alloc(uint32_t len, int speculative)
         g_reserved -= credit;
     }
 out:
-    if (!p && !malloc_failed && speculative_in != 1 && t_drain)
-        g_alloc_refusals++;
+    if (rc)
+        *rc = p ? EFS_OK :
+              (!malloc_failed && t_pressure_alloc ? EFS_ERR_DRAIN_BUDGET : EFS_ERR_NOMEM);
     pthread_mutex_unlock(&g_bp_mu);
     return p;
 }
@@ -522,10 +520,11 @@ out:
 /* Speculative/cache admission is atomic with allocation. It never spends
  * request credit or drain capacity, and leaves half the normal budget for
  * demand reads and writes, including when queued jobs retain their bodies. */
-void *efs_buf_alloc_prefetch(uint32_t len) { return buf_alloc(len, 1); }
+void *efs_buf_alloc_prefetch(uint32_t len) { return buf_alloc(len, 1, NULL); }
 /* Demand reads: normal budget plus the drain and read headroom. */
-void *efs_buf_alloc_read(uint32_t len) { return buf_alloc(len, 2); }
-void *efs_buf_alloc(uint32_t len) { return buf_alloc(len, 0); }
+void *efs_buf_alloc_read(uint32_t len) { return buf_alloc(len, 2, NULL); }
+void *efs_buf_alloc(uint32_t len) { return buf_alloc(len, 0, NULL); }
+void *efs_buf_alloc_result(uint32_t len, int *rc) { return buf_alloc(len, 0, rc); }
 
 void efs_buf_free(void *p, uint32_t len)
 {

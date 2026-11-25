@@ -45,18 +45,20 @@ static int fuse_write_admit(size_t size)
 '''
     write=write[:at]+wrapper+write[at:]
     old='''    int rc = efs_dcache_flush_pressure_ino(ino);
-    /* K170: a cohort cut short by the scratch budget still PUT its leading chunks;
-     * their copies are held until REPORT, so publish them or nothing returns scratch. */
-    if (rc == EFS_OK || rc == EFS_ERR_NOMEM) {
+    /* K170: a cohort cut short by the scratch budget still PUT its leading chunks (their
+     * copies are already freed); REPORT commits them and releases their body pins, which
+     * lets the writer's trim free the bodies, the memory this writer can reclaim. */
+    if (rc == EFS_OK || rc == EFS_ERR_NOMEM || rc == EFS_ERR_DRAIN_BUDGET) {
         int rr = efs_client_report_pressure_ino(ino);
-        if (rr != EFS_OK) rc = rr;
+        /* A budget-cut cohort keeps its origin (the writer waits) when its REPORT is merely BUSY. */
+        if (rr != EFS_OK && (rc == EFS_OK || rr != EFS_ERR_BUSY)) rc = rr;
     }
     return rc;'''
     if append.count(old)!=1:raise ValueError('pressure owner changed')
     append=append.replace('#include "writeback.h"', '#include "writeback.h"\n#include "terminal.h"',1).replace(old,'''    int rc = efs_dcache_flush_pressure_ino(ino);
-    if (rc != EFS_OK && rc != EFS_ERR_NOMEM) { enomem_pressure(2,ino,rc); return rc; }
+    if (rc != EFS_OK && rc != EFS_ERR_NOMEM && rc != EFS_ERR_DRAIN_BUDGET) { enomem_pressure(2,ino,rc); return rc; }
     int flush_rc = rc, rr = efs_client_report_pressure_ino(ino);
-    if (rr != EFS_OK) { enomem_pressure(3,ino,rr); return rr; }
+    if (rr != EFS_OK && (flush_rc == EFS_OK || rr != EFS_ERR_BUSY)) { enomem_pressure(3,ino,rr); return rr; }
     if (flush_rc != EFS_OK) enomem_pressure(2,ino,flush_rc);
     return flush_rc;''',1)
     return write,append
