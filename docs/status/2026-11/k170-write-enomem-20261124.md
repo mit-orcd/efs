@@ -1,7 +1,7 @@
 # K170: a write under cache pressure fails with ENOMEM instead of waiting
 
-Verdict: **PASS pending the rerun of the final head (the runs below were taken before the review round's parity reserve and are
-marked so). The cause rests on a trace at 32 tasks and on the unit test, not on a log of the failing 16-task run: the
+Verdict: **PASS on node9900 and fstor007 for the final head (unit test, 13 of 13 mutants, `make test`, TSan, ASan, K153 mutants; five quiet
+32-task pairs: devel failed 1 of 5 with `write() ENOMEM`, the fix 0 of 5, throughput within the spread). The cause rests on a trace at 32 tasks and on the unit test, not on a log of the failing 16-task run: the
 `stage=buffer` line P1 saw is consistent with it, not proof. Devel failed 1 of 8 at 16 tasks and 2 of 4 at 32 (node9900 1 of 3, fstor007
 1 of 1); the fixed tree failed 0 of 7 and 0 of 5.** Row:
 [K170](../k/K170.md). Related: [K153](../k/K153.md) (the pressure wait).
@@ -104,7 +104,35 @@ and its 28 controls pass; the ENOMEM stage tests of `scripts/evidence/enomem-adm
 
 ## Runs
 
-**Taken on heads before the parity reserve (`f7376a7f0` and its parents); the final head's runs replace this section.**
+### Final head (after the review: parity reserve of 4 MiB)
+
+Host: node9900 (192 CPUs, TCP, 3 loopback members, one mount, ior 4.0.0, easy write 2 MiB transfers, 512 MiB per task, hard phase 10 segments),
+harness `scripts/evidence/ior/ior_scaling.py` of session P1 used unchanged. Trees: devel `ec999268e` against branch `claude/k170-write-enomem`
+at the merge of devel plus `12b5d017a` (the later commits are docs). Reproduce with the script of the run (committed copy:
+`scripts/evidence/k170/pairs.sh`), alternating devel and fixed, five pairs of 32 tasks; every run checks `/proc/loadavg` (under 2) and
+records `screen -ls` and the foreign processes first; `valid` in `result.json` is true only with none.
+
+| Pair | Order | devel MiB/s | fixed MiB/s |
+| --- | --- | --- | --- |
+| 1 | devel, fixed | write() ENOMEM (`write-admission-fail ... stage=buffer rc=-12`, ior `Cannot allocate memory`) | 439 |
+| 2 | fixed, devel | 467 | 424 |
+| 3 | devel, fixed | 449 | 451 |
+| 4 | fixed, devel | 457 | 463 |
+| 5 | devel, fixed | 407 | 442 |
+
+Failures: devel 1 of 5, fixed 0 of 5; no `write-pressure-exhausted` line in any run, so no writer waited out its deadline. Easy write median
+and range: devel 453 (407 to 467, four completed runs), fixed 442 (424 to 463, five). The fix is about 2 % lower at the median, inside the
+spread of either tree (about 60 MiB/s); five pairs cannot show a difference of that size. The earlier busy-host runs (14 runs, all
+`valid: false`, other sessions' gates on the host) showed the same shape and no failures; they are not evidence.
+
+Gates, final head: unit test PASS (modes `wake malloc partial late reserve deadline scenario`); mutants 13 of 13 KILLED (runner counts only a failed
+assertion); `scripts/evidence/k153/pressure_mutants.py` exit 0; `scripts/make_test_summary.sh` 685 commands, 1 failure under a loaded host
+(`tests/test_u4_wait_queue.py`: its witness runs a compiled lock-queue check with `timeout=5`, `scripts/evidence/u4/wait_queue_witness.py:125`; it
+touches `raft_host.c` and the lock queue, nothing in the buffer pool or the pressure wait, and it passes alone), TSan 70 run 0 failed, ASan 85 run 0
+failed. TSan has 70 not 71 runs because the `tests/test_k170_drain_scratch.py` entry stays out of its list (`atomic_thread_fence` in `bufpool.c` is
+refused by `-fsanitize=thread`); the earlier run had 71; the one-run difference was not investigated (the devel merge changed the catalogue in between).
+
+### Earlier runs (before the parity reserve; `f7376a7f0` and its parents)
 
 Environment: node9900 (192 CPUs) and fstor007 (96), `make efsd efs-fuse efs-mgmt`, private ports 19300 on, harness
 `scripts/evidence/ior/ior_scaling.py` of session P1 (used, not changed), ior 4.0.0, one mount, default dcache limits
