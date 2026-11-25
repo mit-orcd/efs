@@ -453,6 +453,7 @@ test-wb-runtime:
 	python3 tests/test_mgmt_lookup_reply.py
 	python3 tests/test_symlink_create_gate.py
 	python3 tests/test_getchunks_collect_retry.py
+	python3 tests/test_stage3_getchunks_proofs.py
 	python3 tests/test_dcache_lock_distribution.py
 	python3 tests/test_metadata_retry_budget.py
 	python3 tests/test_inode_writer_view_budget.py
@@ -773,6 +774,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_forward_once.py
 	python3 tests/test_k33_setup.py
 	python3 tests/test_put_ticket_owner.py
+	python3 tests/test_put_ticket_compact.py
 	python3 tests/test_stage3_tiny_ticket_rounds.py
 	python3 tests/test_stage3_round_phases.py
 	python3 tests/test_put_ticket_batch.py
