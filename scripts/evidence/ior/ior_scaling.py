@@ -209,7 +209,8 @@ class Cell:
             p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env)
             self.procs.append(p)
             self.watch(i, p, open(self.d / f'efsd-n{i + 1}.log', 'wb'))
-            self.wait_event(i, 'listening', deadline)  # the seed must listen before a joiner starts
+            if i == 0:  # the seed must listen before a joiner starts; a joiner prints it only after formation
+                self.wait_event(0, 'listening', deadline)
         for i in range(self.n):
             self.wait_event(i, 'formed', deadline)
 
