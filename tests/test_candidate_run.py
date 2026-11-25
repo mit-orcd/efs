@@ -380,6 +380,14 @@ class Driver(unittest.TestCase):
         self.assertIn('G/test_raft:SKIP', self.verdicts()['K018']['checks'])
         self.assertEqual(self.verdicts()['K018']['verdict'], 'NOTRUN')
 
+    def test_skip_leaves_groups_out(self):
+        self.go('--rows', 'K001,K004', '--skip', 'OK')
+        self.assertFalse((self.out / 'count').exists())  # OK never ran
+        self.assertIn('OK:SKIP', self.verdicts()['K001']['checks'])
+        self.assertEqual(self.verdicts()['K001']['verdict'], 'NOTRUN')
+        with self.assertRaises(SystemExit):
+            self.go('--skip', 'NOSUCH')
+
     def test_signal_during_kill_keeps_the_record(self):
         # a second SIGINT while the tree is being killed must not lose the group's record or its FAIL
         real = cr.kill_tree

@@ -12,7 +12,7 @@ K012	a	Ha	-	-	tcp	3	1
 K013	a	Q3T,OT	-	*=k13-tickets	tcp	3	72
 K014	a	Q3T,OT,OR	-	*=k14-torn-read	either	3	74
 K015	a	OT,OR,SK	-	-	either	7	270
-K016	a	Q3R,Q6R,Q9R,Q3T,OT	-	Q3T=fragment-integrity;Q3R+Q6R+Q9R=e1-manifest	either	9	80
+K016	a	G,Q3R,Q6R,Q9R,Q3T,OT	test_frag_record,test_store_durability,test_store_gc,test_get_integrity	Q3T=fragment-integrity;Q3R+Q6R+Q9R=e1-manifest	either	9	80
 K017	a	Hg	-	-	tcp	3	62
 K018	a	Hh	-	-	tcp	3	0
 K019	a	Q3T,OT	-	*=gc-reclamation	tcp	3	72
@@ -27,7 +27,7 @@ K034	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R,OT,OR	-	*=b6-member-down	either	9	80
 K035	a	OT,OR	-	-	either	3	74
 K036	a	OT,OR	-	-	either	3	74
 K037	a	OT,OR	-	-	either	3	74
-K038	a	SC,Hh	-	-	tcp	3	10
+K038	a	SC,Hi	-	-	tcp	3	10
 K039	a	OT,OR	-	-	either	3	74
 K040	a	SC	-	-	tcp	3	10
 K041	a	OT,OR	-	-	either	3	74
@@ -131,7 +131,7 @@ K159	a	G,PN	test_k131_rename_open,test_k159_lookup_pin,test_k159_lookup_retry	-	
 K160	b	G	test_k160_hosted_slot	-	tcp	3	30
 K161	a	G,ML	test_k161_retained_create_parent	-	tcp	3	30
 K162	b	G	test_k21_flock_admission	-	tcp	3	30
-K163	a	G,LF	test_k54_member_down_fence,test_k163_stale_hint	-	tcp	4	30
+K163	a	G,LF	test_k54_member_down_fence,test_k163_stale_hint	-	tcp	4	40
 K164	a	G,RH	test_k164_rmdir_order	-	tcp	3	30
 K165	a	G,RN	test_k131_rename_open,test_k165_rename_stale_pause,test_k165_pin_source,test_k165_drop_faults,test_k165_report_wait	-	tcp	3	30
 K166	a	G,RH	test_k166_rename_dseq	-	tcp	3	30

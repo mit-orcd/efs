@@ -18,6 +18,8 @@ while IFS=$'\t' read -r label reps cmd; do
     T=$(mktemp -d "${TMPDIR:-/tmp}/efs-x6-$label-XXXXXX"); s0=$(date +%s)
     ( export S F T TMPDIR=$T EFS_TRANSPORT=$tr; [ "$tr" = rdma ] && export EFS_RDMA_DEV=$RDMA_DEV
       cd "$S" && bash -c "$cmd" ) > "$out/$label-$i.log" 2>&1; rc=$?
+    # the members' own transport lines go into the log before T is deleted (the proof for the rdma batches)
+    find "$T" -name 'n[0-9]*.log' -exec grep -h -E '^efsd: transport ' {} + 2>/dev/null | sort | uniq -c | sed 's/^ */MEMBER-TRANSPORT /' >> "$out/$label-$i.log"
     # unmount stragglers inside T, then delete the tree (edelete when present, else rm)
     for m in $(awk -v t="$T" 'index($2,t)==1{print $2}' /proc/mounts); do fusermount3 -uz "$m"; done
     if command -v edelete >/dev/null; then edelete --force --delete "$T" >/dev/null; else rm -rf "$T"; fi

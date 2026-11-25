@@ -80,7 +80,7 @@ python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--inc
 | K111 | `scripts/evidence/k111/second_kill.py --rounds 60`, 3 and 5 members: 1 unless every round ran, every write succeeded, no fsync stayed at EIO and **every readback matched** (a readback that fails with an errno is not a match) |
 | K125 | `tests/live/append_failover.py`: its own `rc` |
 | K106 | `tests/test_k106_halt_fsync_live.py`: any operation error fails; NOTRUN prints a NOTRUN line, exit 0 |
-| LF | six parallel copies of `scripts/evidence/k163/live_fence.py {SRC} 6` (36 fences), exit 1 if any failed; each copy exits 1 when any `raft-session fence` exits non-zero |
+| LF | two passes of six parallel copies of `scripts/evidence/k163/live_fence.py {SRC} 6` (72 fences), exit 1 if any failed; each copy exits 1 when any `raft-session fence` exits non-zero |
 | RH | the four K164 and K166 scripts joined with `&&`: 0 no defect, 1 defect, 2 setup failure (FAIL here), `NOTRUN` without the fault client |
 | PN | `scripts/evidence/k159/unconsumed_pin.py`: exits 1 when the other mount's rename, truncate or unlink of a pinned name is blocked or refused. **This is a different property from K159's invariant** (a rename over a name is atomic for a concurrent open), which `tests/test_k131_rename_open.py` in `G` covers; lease counts are reported, not asserted |
 | RN | K165's three fault-build reproducers (`held_pin_truncate.py` in hold mode and `MODE=fail`, `split_drop.py`): exit 1 on a violation, 2 on a setup failure (both read as FAIL here) |
@@ -101,67 +101,71 @@ Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/
 
 | Row | K row says | The plan and driver run |
 | --- | --- | --- |
-| K106 | `tests/test_k106_inflight_live.py` and the halt-fsync gate | `test_k106_inflight_live` is now a recipe test of the row (in `G`) and the hand test `tests/test_k106_halt_fsync_live.py` runs as group `K106` (4 of 30 still fail on the fixed tree, so it will FAIL until decided) |
-| K159 | `tests/test_k131_rename_open.py`, `tests/test_k159_lookup_pin.py`, `tests/test_k159_lookup_retry.py` | the last two are now listed as recipe tests of the row; `PN` is extra and checks only that other mounts are not blocked |
-| K038 | `ior hard` rerun on a wave 91 build, user acceptance; the plan says `--cases 8:2` | `Hh` runs the script's default cases (`4:1,36:9`) and `SC` is TCP only; `--cases 8:2` is not run |
+| K106 | `tests/test_k106_inflight_live.py` and the halt-fsync gate | both: the recipe test in `G` and the group `K106` (`tests/test_k106_halt_fsync_live.py`); the row is the worst of them (coordinator, Nov 25) |
+| K159 | `tests/test_k131_rename_open.py`, `tests/test_k159_lookup_pin.py`, `tests/test_k159_lookup_retry.py` | the three are recipe tests of the row; `PN` stays as one more check (coordinator, Nov 25) |
+| K038 | `ior hard` rerun, two clients, no EIO: `--cases 8:2 --no-restart-scan` | group `Hi` runs exactly that (`Hh` keeps K018's default cases `4:1,36:9`); `SC` stays as a second check (coordinator, Nov 25) |
 | K157 | E2 stop and start gate at 6 and 9 members and on RDMA; `qualify.py` 6 members `--gates d4-progress,posix-durability` | the whole `Q6T` cell runs and only its `d4-progress` and `posix-durability` gates answer the row; 9 members and RDMA are not requested for K157 |
-| K163 | `live_fence.py`: 72 of 72 on the fix | six parallel copies of six rounds (36 fences, plan "36 of 36") |
+| K163 | `live_fence.py`: 72 of 72 on the fix | `LF` runs two passes of six parallel copies of six rounds: 72 fences (coordinator, Nov 25) |
 | K111 | 60 rounds at 3 and 5 members | `--rounds 60` at both (was 20) |
 | K015, K029, K043 | RDMA soak | tcp soak, see above |
 | K105 | a `candidate-gone` line observed in a run (or the next sighting explained), to show the new branch ran | **NOTRUN, tier c.** Absence of the line proves nothing and the member logs are mostly not under `DIR`; no group keeps them. Needs a group that keeps member logs and greps them |
-| K049 | asan then tsan on an RDMA host | `SAN` is tcp (see its row above); K049's RDMA part is not shown by any group |
-| K016 (RDMA cells) | RDMA cells read through the checked GET | `Q3R`, `Q6R`, `Q9R` answer with `e1-manifest` (**my choice**, no gate is named) |
-| OR, SIR | RDMA | NOTRUN unless the output shows `transport rdma`; efsd prints no transport line, so expect NOTRUN until the product or a harness prints one |
+| K049 | asan then tsan; reproducer `rdma_handler_alignment` in `make asan-check` and `make tsan-check` (a unit test, no HCA) | `SAN` is the row's check and counts for its verdict; that no RDMA host ran it stays a note (coordinator, Nov 25) |
+| K016 | `test_frag_record`, `test_store_durability`, `test_store_gc`, `tests/test_get_integrity.py`; F4 `fragment-integrity` | those four are the row's recipe tests (in `G`); `Q3T` answers with `fragment-integrity`; `Q3R`, `Q6R`, `Q9R` answer with `e1-manifest` (coordinator, Nov 25) |
+| OR, SIR | RDMA | PASS only if the output shows an efsd member that started on RDMA: `efsd: transport rdma: rdma on <dev> (TCP carries setup)` (`src/common/rdma.c`, `efs_transport_startup`). **Corrected Nov 25:** earlier I wrote that efsd prints no transport line; it does, on stderr at start. It was lost because each repetition's member logs are in the repetition's `$T`, deleted before the group ends; `run_cmds.sh` now copies the unique transport lines (`MEMBER-TRANSPORT <n> efsd: transport ...`) into the repetition log before deleting `$T`, and the proof regex reads those. Weak: it shows some member started on RDMA in the batch, not every one (the batch has tcp-only lines such as `tcp-h03`) |
 
 ## Phase 2 commands (prepared, not run)
 
-On each host: `SHA` is the devel head of the wave before the run, `SRC=/tmp/efs-s6-src` and `FAULTS=/tmp/efs-s6-faults` come from `COPYFILE_DISABLE=1 git archive SHA | gzip | orcd HOST "tar -xz -C DIR"`; build `SRC` with `make -j16 all efsd` and `FAULTS` with `EFS_FAULTS=1 make -j16 all efsd tests/faults/efsd tests/faults/symlink-replay-client`; check both with `efsd --version`. Artifacts: `$HOME/efs-artifacts/s6-20261124/{tcp,rdma}` (the driver wants them absent or empty) and the console copy `.../{tcp,rdma}.out` beside them. Screens: `s6-tcp` on node9900, `s6-rdma` on fstor007, `SCREENDIR=$HOME/.screen`.
+**Scope of the dry run (coordinator, Nov 25).** `--skip SK,SIT,SIR` leaves out the 4 hour soak and the two 8 hour stalled-follower runs; those go once, on the final candidate (D60 question 4). The dry run finds broken commands and failing rows. TCP is about 10.7 h, RDMA about 4.4 h. Rows that depend only on the three groups (K022, K108, K109, K113) read NOTRUN with every check SKIP in the dry run; K015, K029 and K043 lose their SK check (SKIP) and keep OT and OR. Their Owed lines ask for an RDMA soak that does not exist; the coordinator asks the user whether to add an RDMA mode to the soak or accept the TCP soak.
+
+**Host facts (coordinator, probed read-only Nov 25).** Both hosts have `/dev/fuse`, `/usr/bin/fusermount3`, Python 3.9.25 and ior at `$HOME/efs-tools/ior-4.0.0/bin/ior` (shared home); fstor007 has valgrind, node9900 does not (no group needs it). `efs-fuse` is built only with libfuse from a prefix: `EFS_FUSE_PREFIX=/data1/efs/deps/libfuse` on node9900 (read-only use), `EFS_FUSE_PREFIX=/tmp/efs-merge117-fuse` on fstor007 (leave that directory alone). `TMPDIR=/tmp/efs-s6-tmp`. Build with `EFS_GIT_ID=<full sha>` so the identity gate matches. The RDMA address on fstor007 is 172.16.4.127 (netdev `ibp33s0f0` behind `mlx5_0`).
+
+On each host: `SHA` is the devel head of the wave before the run; `SRC=/tmp/efs-s6-src` and `FAULTS=/tmp/efs-s6-faults` come from `COPYFILE_DISABLE=1 git archive SHA | gzip | orcd HOST "tar -xz -C DIR"`. Build `SRC` with `EFS_GIT_ID=SHA EFS_FUSE_PREFIX=... make -j16 all efsd efs-fuse efs-mgmt` and `FAULTS` with `EFS_FAULTS=1` and the same variables plus `tests/faults/efsd tests/faults/symlink-replay-client`; check both with `efsd --version`. Artifacts: `$HOME/efs-artifacts/s6-20261124/{tcp,rdma}` (the driver wants them absent or empty), console copies `{tcp,rdma}.out` beside them. Screens: `s6-tcp` on node9900, `s6-rdma` on fstor007, `SCREENDIR=$HOME/.screen`.
 
 ```bash
 # node9900
-SCREENDIR=$HOME/.screen screen -dmS s6-tcp bash -c 'cd /tmp/efs-s6-src && python3 scripts/candidate_run.py --transport tcp --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha SHA --dir $HOME/efs-artifacts/s6-20261124/tcp > $HOME/efs-artifacts/s6-20261124/tcp.out 2>&1'
-# fstor007: IP = the IPv4 of the netdev behind mlx5_0 (ls /sys/class/infiniband/mlx5_0/device/net, then ip -br a)
-SCREENDIR=$HOME/.screen screen -dmS s6-rdma bash -c 'cd /tmp/efs-s6-src && python3 scripts/candidate_run.py --transport rdma --rdma-dev mlx5_0 --rdma-ip IP --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha SHA --dir $HOME/efs-artifacts/s6-20261124/rdma > $HOME/efs-artifacts/s6-20261124/rdma.out 2>&1'
+export TMPDIR=/tmp/efs-s6-tmp; mkdir -p $TMPDIR
+SCREENDIR=$HOME/.screen screen -dmS s6-tcp bash -c 'cd /tmp/efs-s6-src && TMPDIR=/tmp/efs-s6-tmp python3 scripts/candidate_run.py --transport tcp --skip SK,SIT,SIR --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha SHA --dir $HOME/efs-artifacts/s6-20261124/tcp > $HOME/efs-artifacts/s6-20261124/tcp.out 2>&1'
+# fstor007
+SCREENDIR=$HOME/.screen screen -dmS s6-rdma bash -c 'cd /tmp/efs-s6-src && TMPDIR=/tmp/efs-s6-tmp python3 scripts/candidate_run.py --transport rdma --rdma-dev mlx5_0 --rdma-ip 172.16.4.127 --skip SK,SIT,SIR --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha SHA --dir $HOME/efs-artifacts/s6-20261124/rdma > $HOME/efs-artifacts/s6-20261124/rdma.out 2>&1'
 # afterwards, on the Mac with both directories copied back (SHA256SUMS first)
 python3 scripts/candidate_run.py --combine tcp rdma --plan scripts/candidate_plan.tsv
 ```
 
-Group order and expected wall time (the order of `candidate_groups.tsv`, shortest first, so a group that breaks early is seen early):
+Group order and expected wall time (the order of `candidate_groups.tsv`, shortest first; `Hh` and `Hi` sit after the groups under 25 min so a hang costs the least):
 
-**TCP order** (file order = run order, shortest first; cumulative start in minutes):
+**TCP order** (file order = run order; start in minutes from the beginning):
 
 | # | group | members | wall min | ceiling s | starts at min |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 1 | Hh | 3 | 0 | 3600 | 0 |
-| 2 | Ha | 3 | 1 | 600 | 0 |
-| 3 | Hb | 3 | 1 | 600 | 1 |
-| 4 | Hc | 3 | 1 | 600 | 2 |
-| 5 | He | 3 | 1 | 600 | 3 |
-| 6 | K106 | 3 | 1 | 600 | 4 |
-| 7 | Hd | 3 | 2 | 600 | 5 |
-| 8 | K125 | 3 | 3 | 600 | 7 |
-| 9 | PN | 3 | 3 | 600 | 10 |
-| 10 | RH | 3 | 5 | 600 | 13 |
-| 11 | SC | 3 | 10 | 200 | 18 |
-| 12 | E3 | 5 | 10 | 475 | 28 |
-| 13 | RN | 3 | 10 | 600 | 38 |
-| 14 | SAN | 0 | 18 | 1080 | 48 |
-| 15 | LF | 4 | 20 | 1200 | 66 |
-| 16 | G | 3 | 30 | 1800 | 86 |
-| 17 | K111 | 5 | 30 | 7200 | 116 |
-| 18 | ML | 3 | 30 | 1800 | 146 |
-| 19 | Q3T | 3 | 54 | 3240 | 176 |
-| 20 | Q6T | 6 | 55 | 3300 | 230 |
-| 21 | Hg | 3 | 62 | 3720 | 285 |
-| 22 | OT | 3 | 72 | 4320 | 347 |
-| 23 | Q9T | 9 | 80 | 4800 | 419 |
-| 24 | DC | 0 | 120 | 7200 | 499 |
-| 25 | SK | 7 | 270 | 16200 | 619 |
-| 26 | SIT | 3 | 480 | 28800 | 889 |
+| 1 | Ha | 3 | 1 | 600 | 0 |
+| 2 | Hb | 3 | 1 | 600 | 1 |
+| 3 | Hc | 3 | 1 | 600 | 2 |
+| 4 | He | 3 | 1 | 600 | 3 |
+| 5 | K106 | 3 | 1 | 600 | 4 |
+| 6 | Hd | 3 | 2 | 600 | 5 |
+| 7 | K125 | 3 | 3 | 600 | 7 |
+| 8 | PN | 3 | 3 | 600 | 10 |
+| 9 | RH | 3 | 5 | 600 | 13 |
+| 10 | SC | 3 | 10 | 200 | 18 |
+| 11 | E3 | 5 | 10 | 475 | 28 |
+| 12 | RN | 3 | 10 | 600 | 38 |
+| 13 | SAN | 0 | 18 | 1080 | 48 |
+| 14 | Hh | 3 | 0 | 3600 | 66 |
+| 15 | Hi | 3 | 0 | 3600 | 66 |
+| 16 | G | 3 | 30 | 1800 | 66 |
+| 17 | K111 | 5 | 30 | 7200 | 96 |
+| 18 | ML | 3 | 30 | 1800 | 126 |
+| 19 | LF | 4 | 40 | 2400 | 156 |
+| 20 | Q3T | 3 | 54 | 3240 | 196 |
+| 21 | Q6T | 6 | 55 | 3300 | 250 |
+| 22 | Hg | 3 | 62 | 3720 | 305 |
+| 23 | OT | 3 | 72 | 4320 | 367 |
+| 24 | Q9T | 9 | 80 | 4800 | 439 |
+| 25 | DC | 0 | 120 | 7200 | 519 |
 
-Total 1369 min (22.8 h).
+Total 639 min (10.7 h); Hh and Hi are unmeasured and counted as 0.
 
-**RDMA order** (file order = run order, shortest first; cumulative start in minutes):
+**RDMA order** (file order = run order; start in minutes from the beginning):
 
 | # | group | members | wall min | ceiling s | starts at min |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -169,11 +173,12 @@ Total 1369 min (22.8 h).
 | 2 | Q6R | 6 | 55 | 3300 | 54 |
 | 3 | OR | 3 | 74 | 4440 | 109 |
 | 4 | Q9R | 9 | 80 | 4800 | 183 |
-| 5 | SIR | 3 | 480 | 28800 | 263 |
 
-Total 743 min (12.4 h).
+Total 263 min (4.4 h); Hh and Hi are unmeasured and counted as 0.
 
 The hosts run in parallel, so the dry run takes the TCP host's time. Not yet run on any host: expect setup errors that these numbers do not include.
+
+**K106's "4 of 30".** The count comes from `docs/status/2026-11/k106-halt-fsync-20261112.md` (round 5, Nov 12, lines 254 and 279): `tests/test_k106_halt_fsync_live.py` failed 4 of 30 on devel `8e639ae86` (wave 89) and 4 of 30 on the round-5 branch, a different tree from the fix. The plan page of Nov 24 (lines 45, 152, 261) carries it as "still fails 4 of 30 on the fixed tree". The fix that closes the row is Z2's `ad5ebe700` (Nov 22, wave 115); its page `k106-inflight-halt-z2-20261122.md` reports DATA_COMMIT waiting 6.0 s in 3 of 3 runs and gives no 30-run count for the halt-fsync test. So no measurement of that test exists on the fixed tree; the group `K106` of this run is the first (a result of 4 of 30 or worse would be a FAIL here).
 
 ## Not verified
 

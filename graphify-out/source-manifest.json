@@ -1363,7 +1363,7 @@
     "tests/test_buf_memory_limit.c": 2,
     "tests/test_bufpool.c": 12,
     "tests/test_bufpool_cgroup.c": 2,
-    "tests/test_candidate_run.py": 43,
+    "tests/test_candidate_run.py": 44,
     "tests/test_cgroup_store_inspection.py": 22,
     "tests/test_checkpoint_worker.py": 1,
     "tests/test_child_vec_index.c": 8,
@@ -2221,7 +2221,7 @@
     "scripts/bench_profile.py": "73de02e1fed4f1d2d19a260d73299ea98370c9f0d18c22d33489ef8a1d38dab8",
     "scripts/build-code-graph.py": "e8ed7a13b335b7ff7ac9ab869e1c159e22e177ad2308f5abb4fb6ef73f2af917",
     "scripts/calibrate_test_budgets.sh": "26d0675574f0749aeb33127f7c390bdcbb7d2beee6b6adbb48dae840972bd51d",
-    "scripts/candidate_run.py": "43ded9b8ce8c4f783e10118084f3538a7dfb1a74929f57517f80ef62439c1ab1",
+    "scripts/candidate_run.py": "16df2257c3a104697f1978a498528c8caf2290834b94ffb476af05e2641ca907",
     "scripts/check_concern_map.py": "0c303c96ec868ddd6dd5cae9067041cc4c71dfa64c69831188ad5d3ba7ecf089",
     "scripts/check_doc_links.py": "3cc40133ba30aef5ac48df7e9adbdcb7c6a32d5c9385b24acbba0b3d5c18e37d",
     "scripts/check_failure_routes.py": "d5ec15d13174161747ca56a6e5ee433841cd0f36bbbc1823e13fb10198f7fa38",
@@ -2829,7 +2829,7 @@
     "scripts/evidence/w166/w166_verify_retained.py": "ee7564175cb51282ce515a9db31597665852a1cba06af2f8705ea6b66cc9bfe6",
     "scripts/evidence/w172/counter_abort_baseline.c": "ce339c97c16b0f925d4a93558f3f4f1e2cc4204fe30d8fbb729b4b3b449c2215",
     "scripts/evidence/x6/own_runs.sh": "ab282fb3f27adb75160d37d74f521dc224d3ba4f8e555353b0a1cd196ca6d192",
-    "scripts/evidence/x6/run_cmds.sh": "c07c121ea32fe0bb158d58fd26dff6f6d766e15603a86adb553c2507decde14a",
+    "scripts/evidence/x6/run_cmds.sh": "e1891341ca338b4035b66264b63abb84905c105ce8a29972578dc368c8439d3a",
     "scripts/gen_diagnostics.py": "2eb88d3cfc5b63bfa6e17ee03665d200996438145a05b7070cf6aeb1031b8fb8",
     "scripts/gen_ledger.py": "59e12cc28ecb4a145a6c590eec7168e97fa6ced8fea9bd3bc844c93e19ccf3c9",
     "scripts/gen_settings.py": "fa6bc15427c87bbc76fe67e71610321e6602db8a0b65fe5f5929eb8a11a14232",
@@ -3526,7 +3526,7 @@
     "tests/test_buf_memory_limit.c": "5e8d85c5edda890cecef548874131b6d0d233d0a4c675e26d2520f01d5430e10",
     "tests/test_bufpool.c": "78eed9beff704ba7e4d895b359bbad25a4e3ec708b6746ae187ce63e38d30dea",
     "tests/test_bufpool_cgroup.c": "50422119f1d233ef18b6036c6e9169c8c843b3d644d6b9962868e923a8c4a6b8",
-    "tests/test_candidate_run.py": "9d72431427f40ff932dd969ffc8ec58d847e8c468bf4b4f7bb764cb0b42b4ffe",
+    "tests/test_candidate_run.py": "5366eff662974ec90ef7d7efb074f202dbdd1d55a60ca342d84c4d92c9dc31ec",
     "tests/test_cgroup_store_inspection.py": "819b17e44bd9860e478956aaa6a6a52c45edd71fcf20a36570007c11cdf62e21",
     "tests/test_checkpoint_worker.py": "9438abfa3ab4ef3a282d55dc5358c739e2292dbe1a7de09b4313c04b892793dd",
     "tests/test_child_vec_index.c": "0e094c1a5ff1cb652730dfb60732bf6d5f581c430e2ee41c58248015ef37e251",
@@ -4268,5 +4268,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "07fb7a8375cab501973af19200e6781b2a66390a"
+  "source_commit": "12388553580cfe3f50a63a2ecbfe98e50497400d"
 }
