@@ -10,7 +10,7 @@
 
 | File | What it holds |
 | --- | --- |
-| `scripts/candidate_plan.tsv` | One line per FIXED or VERIFY row of `docs/status/k/` (132): tier (a live command, b recipe test, c none), run groups, the recipe tests it owes, the qualify gates a Q cell must show for it, transport, members, longest wall time (minutes). |
+| `scripts/candidate_plan.tsv` | One line per FIXED or VERIFY row of `docs/status/k/` (134; K165 and K169 added Nov 24 after the wave 124 gate, K170 is OPEN and not in the plan): tier (a live command, b recipe test, c none), run groups, the recipe tests it owes, the qualify gates a Q cell must show for it, transport, members, longest wall time (minutes). |
 | `scripts/candidate_groups.tsv` | The 30 run groups: transport, members, estimate, **ceiling `timeout_s`** and its source, `proof`, exact command with `{SRC}`, `{FAULTS}`, `{SHA}`, `{DIR}`, `{RDMA_DEV}`, `{RDMA_IP}`. Order is run order. `Q` is six cells, `SI` two transports; `SC` is TCP only (see below). |
 | `scripts/candidate_run.py` | The driver. Takes `identity_key` and `candidate_mismatch` from `scripts/qualify.py` and the recipe result of `scripts/make_test_summary.sh`. |
 | `tests/test_candidate_run.py` | Plan check: every FIXED or VERIFY row (read with `scripts/check_k_register.py`) has exactly one line; no line names a missing group, recipe test, qualify gate or script; a tier-a row with only `G` and no test is refused; a Q cell needs gates. Driver cases (verdicts asserted per row): pass, fail, missing command, NOTRUN by exit 3 and by verdict line, a FAIL line with exit 0, timeout (children killed), interrupt, Q gates and an absent gate, stale and failed `G`, a failure with no timing line, OVERBUDGET, wrong commit, a non-empty directory, `--combine` (missing directory, foreign commit, FAIL on one host and PASS on the other). |
@@ -83,6 +83,7 @@ python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--inc
 | LF | six parallel copies of `scripts/evidence/k163/live_fence.py {SRC} 6` (36 fences), exit 1 if any failed; each copy exits 1 when any `raft-session fence` exits non-zero |
 | RH | the four K164 and K166 scripts joined with `&&`: 0 no defect, 1 defect, 2 setup failure (FAIL here), `NOTRUN` without the fault client |
 | PN | `scripts/evidence/k159/unconsumed_pin.py`: exits 1 when the other mount's rename, truncate or unlink of a pinned name is blocked or refused. **This is a different property from K159's invariant** (a rename over a name is atomic for a concurrent open), which `tests/test_k131_rename_open.py` in `G` covers; lease counts are reported, not asserted |
+| RN | K165's three fault-build reproducers (`held_pin_truncate.py` in hold mode and `MODE=fail`, `split_drop.py`): exit 1 on a violation, 2 on a setup failure (both read as FAIL here) |
 | ML | `K161_SUITE=1 scripts/evidence/k161/mkdir_create_loop.py`: 1 on any failure |
 
 ## Ceilings
@@ -111,6 +112,20 @@ Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/
 | K049 | asan then tsan on an RDMA host | `SAN` is tcp (see its row above); K049's RDMA part is not shown by any group |
 | K016 (RDMA cells) | RDMA cells read through the checked GET | `Q3R`, `Q6R`, `Q9R` answer with `e1-manifest` (**my choice**, no gate is named) |
 | OR, SIR | RDMA | NOTRUN unless the output shows `transport rdma`; efsd prints no transport line, so expect NOTRUN until the product or a harness prints one |
+
+## Phase 2 commands (prepared, not run)
+
+Run each in a screen on its host after `git archive` of the candidate, a build of `SRC` and `FAULTS` (fault build), and the build identity matching `SHA`. Raw output goes to `~/efs-artifacts/s6-20261124/<name>`, outside Git.
+
+```bash
+# TCP, node9900 (26 groups)
+python3 scripts/candidate_run.py --transport tcp --src $SRC --faults $FAULTS --sha $SHA --dir ~/efs-artifacts/s6-20261124/tcp
+# RDMA, fstor007 (5 groups); --rdma-ip is the address of the mlx5_0 port, read it from `ip -br a` on the host
+python3 scripts/candidate_run.py --transport rdma --rdma-dev mlx5_0 --rdma-ip $IP --src $SRC --faults $FAULTS --sha $SHA --dir ~/efs-artifacts/s6-20261124/rdma
+python3 scripts/candidate_run.py --combine ~/efs-artifacts/s6-20261124/tcp ~/efs-artifacts/s6-20261124/rdma --plan scripts/candidate_plan.tsv
+```
+
+Expected wall time (the `wall_min` column of `candidate_groups.tsv`, serial): TCP **1,369 min (22.8 h)**: G 30, DC 120, Q3T 54, Q6T 55, Q9T 80, OT 72, SC 10, SAN 18, E3 10, SIT 480, SK 270, Ha 1, Hb 1, Hc 1, Hd 2, He 1, Hg 62, Hh 0, K111 30, K125 3, K106 1, LF 20, RH 5, PN 3, RN 10, ML 30. RDMA **743 min (12.4 h)**: Q3R 54, Q6R 55, Q9R 80, OR 74, SIR 480. Ceilings add up to 1,582 min (TCP) and 743 min (RDMA). The two hosts run in parallel, so the wall time is the TCP host's. To split TCP, run `--groups` lists into separate new directories (SIT 8 h and SK 4.5 h are the long ones) and combine all of them; every group is run once, so the split loses nothing. Not yet run on any host: expect the first run to find setup errors that these numbers do not include.
 
 ## Not verified
 
