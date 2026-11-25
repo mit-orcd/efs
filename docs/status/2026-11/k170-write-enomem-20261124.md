@@ -81,7 +81,7 @@ and its 28 controls pass; the ENOMEM stage tests of `scripts/evidence/enomem-adm
 Environment: node9900 (192 CPUs) and fstor007 (96), `make efsd efs-fuse efs-mgmt`, private ports 19300 on, harness
 `scripts/evidence/ior/ior_scaling.py` of session P1 (used, not changed), ior 4.0.0, one mount, default dcache limits
 (hard 256 MiB, drain 64 MiB, read 64 MiB), easy write 2 MiB transfers, 512 MiB per task. The unfixed tree is devel `d8c094684` (build id `k170devel`); the fixed tree is branch `claude/k170-write-enomem` at the head
-named in the report (build id `k170fixed`), both built on node9900 from one source copy (the second a patch of the first). Reproduce with
+named in the report (build id `k170fixed`), both built on node9900 from copies of the fstor007 test trees (the unfixed tree is the fixed tree with the `src/` diff of the fix reversed, which gives devel `src/` byte for byte). Reproduce with
 the harness's own command, one tree per variant, `python3 scripts/evidence/ior/ior_scaling.py run --tree T --ior $HOME/efs-tools/ior-4.0.0/bin/ior
 --mpiexec $HOME/anaconda3/bin/mpiexec --out OUT --work /tmp/efs-k170-work --tag TAG --members 3 --runs 1 --np N --easy-t 2m --easy-b 512m
 --hard-s 10 --port-base 19300` (the hard phase is shortened to 10 segments; the harness is session P1's, used unchanged and copied into each
