@@ -21472,7 +21472,7 @@ static int host_mtime_resolve(void *user, const struct efs_txid *t,
     return host_resize_resolve(&ctx->base, t, parts, decision);
 }
 
-static int host_regular_mtime(struct efs_raft_host *h, efs_ino_t ino,
+static int host_regular_mtime_once(struct efs_raft_host *h, efs_ino_t ino,
                                const struct efs_meta_utimens *u,
                                const struct efs_opid_req *q, int *hint)
 {
@@ -21497,15 +21497,22 @@ static int host_regular_mtime(struct efs_raft_host *h, efs_ino_t ino,
     }
     host_txn_batch_drop(&ctx.batch);
     free(plan);
-    /* K128: a lane whose publication moved after the capture refuses its
-     * PREPARE with STALE, nothing is committed, and the client does not retry
-     * a SETATTR on STALE (it became EIO). Same as the APPEND path: the
-     * conflict is retryable, so BUSY. The client re-captures on BUSY: 8 outer
-     * rounds (inode_rpc.c SETATTR loop, which stops early only when the
-     * thread-local caller deadline is past, checked between rounds), each
-     * round an rpc_send_recv_shard with deadline_ms = 0, so 16 attempts that
-     * end at the attempt cap and not at a deadline. With STALE forced on every
-     * call the caller gets EBUSY after 76.7 s (K128 page). */
+    return rc;
+}
+
+/* K134: STALE here means a lane's publication moved after the capture; nothing was committed and no intent stands (295 of 295
+ * refusals measured), so the remedy is a new capture, which the client made only after a 50 ms pause. Run the attempt again
+ * once at once, as K165 did for the REPORT wait: no sleep, no new bound. A second STALE is the K128 case: a lane whose
+ * publication moved after the capture refuses its PREPARE, the client does not retry a SETATTR on STALE (it became EIO), so
+ * BUSY, and the client re-captures on BUSY: 8 outer rounds (inode_rpc.c SETATTR loop, which stops early only when the
+ * thread-local caller deadline is past), 16 attempts that end at the attempt cap (K128 page). */
+static int host_regular_mtime(struct efs_raft_host *h, efs_ino_t ino,
+                               const struct efs_meta_utimens *u,
+                               const struct efs_opid_req *q, int *hint)
+{
+    int rc = host_regular_mtime_once(h, ino, u, q, hint);
+    if (rc == EFS_ERR_STALE)
+        rc = host_regular_mtime_once(h, ino, u, q, hint);
     return rc == EFS_ERR_STALE ? EFS_ERR_BUSY : rc;
 }
 

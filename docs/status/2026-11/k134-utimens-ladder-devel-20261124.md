@@ -63,3 +63,9 @@ In `host_regular_mtime` (`raft_host.c:21475`), when the attempt ends STALE (befo
 - The rerun count that was BUSY again was not logged (the fractions say it is small); the K128 gate and `rates.py` do not cover other intent-taking calls (chmod, truncate, rename).
 - "Both sides in proportion" has no agreed target: 0.5 / 0.74 is balanced, not proven fair.
 - The experiment ran the K128 gate only; not the K121, K131 or posix suites, TSan or ASan.
+
+## Fix as built (unit test; host numbers not yet taken)
+
+`host_regular_mtime` (`src/server/raft_host.c`) is now a wrapper around `host_regular_mtime_once` (the old body, returning the raw status): a STALE reruns the attempt once at once, and a second STALE maps to BUSY as before (K128). No sleep, no new bound. The wait branch of the experiment is **dropped**: it never ran in 295 refusals (no intent stood after the refusal), so no test can make it run and it would be dead code.
+Test: `tests/test_k134_mtime_rerun.py` compiles the real wrapper around a stub attempt: STALE then OK answers OK in exactly two attempts (no BUSY to the client); two STALEs answer BUSY in exactly two attempts; OK, BUSY and IO are one attempt; mutants no rerun, rerun until OK and no BUSY mapping are killed.
+Open for the host run: both sides after the fix beside their alone rates (the experiment: utimens 0.70 to 0.77, writer 0.48 to 0.56), and the statement whether the writer dropping from about 0.85 to about 0.5 is the proportional sharing K134 asks for.
