@@ -1651,6 +1651,10 @@ living documents stay here, including the dated
 
 ### Current
 
+[P3-C private rehabilitation](../../results/stage3/p3c-rehabilitation-20261125.md): local correctness and mutation controls PASS; [mutation tool](../../scripts/evidence/p3c/mutations.py) and tests separable from the private optimization. Frozen P1, end-to-end A/B, Linux and affected Stage 2 remain NOTRUN. No performance acceptance or soak restart.
+[Proof experiment rehabilitation](../status/2026-11/stage3-proof-rehabilitation-20261125.md): portable GETCHUNKS safety oracle and bounded negative controls PASS locally on current scalar code and a private overlap candidate. Test/tool subset only; failed-first helper drain remains a product limitation. P1, real A/B and affected Stage 2 gates NOTRUN; P3-E/F remain OPEN.
+[Stage 3 measurement preparation](../status/2026-11/stage3-measurement-20261125.md): local source-bound G/H/J fixture and loss controls; live P1, private A/B, affected Stage 2 and P3/P4 remain NOTRUN. No product behavior change or soak restart.
+
 [ENOMEM launcher contract review](../../results/soak/enomem-contract-review-20261124.md): nonexecuting local contracts selected; executable launcher/backend and privileged cleanup remain OPEN and excluded. Soak stays stopped; K170 is not closed by diagnostic controls.
 
 [Ready diagnostic integration](../../results/soak/ready-integration-20261124.md): EBUSY, unlock, coverage, and bounded ENOMEM capture controls selected; no natural cause or product fix claimed. ENOMEM launcher remains OPEN. Soak stays stopped, interrupted before 24h with failures.
@@ -1800,6 +1804,8 @@ Combined integration full-gate controller: `scripts/evidence/cgroup-budget/combi
 Private mount-inspection/live control: `scripts/evidence/cgroup-budget/mountguard-live.py`; original-source initial-fsync reproduction: `scripts/evidence/cgroup-budget/initial-fsync.py`.
 
 ENOMEM diagnostic-only tools: [enomem-admission/README.md](../../scripts/evidence/enomem-admission/README.md) [enomem-admission/capture.h](../../scripts/evidence/enomem-admission/capture.h) [enomem-admission/discriminator.py](../../scripts/evidence/enomem-admission/discriminator.py) [enomem-admission/terminal.h](../../scripts/evidence/enomem-admission/terminal.h) [enomem-admission/test_capture.py](../../scripts/evidence/enomem-admission/test_capture.py) [enomem-admission/test_discriminator.py](../../scripts/evidence/enomem-admission/test_discriminator.py) [enomem-branches/run.py](../../scripts/evidence/enomem-branches/run.py) remain local controls; launcher and mounted qualification OPEN.
+
+- [P1 tooling integration](../status/2026-11/p1-tooling-integration-20261125.md): local accounting, bounded closure and scratch ownership controls PASS; live qualification and Stage 3 remain OPEN.
 
 
 ## Appendix 2 — Work queue — ordered items and source findings
@@ -2003,6 +2009,10 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+### D63 — The endurance soak gets an RDMA mode (user, Nov 25)
+
+Asked "K015, K029, K043: add an RDMA mode to the 4 h soak, or accept the TCP soak?", the user answered "Add RDMA soak". Three rows owe a sustained run over RDMA that did not exist: [K015](../status/k/K015.md), [K029](../status/k/K029.md) and [K043](../status/k/K043.md) ("the four-hour RDMA soak"); `scripts/soak.py` cleared every `EFS_*` variable and forced `EFS_TRANSPORT=tcp`. What holds: the soak takes a transport option; on the final candidate the 4 hour endurance soak runs once over TCP ([D60](#d60--stage-2-run-rules-run-map-questions-1-to-5-and-7-to-10-user-nov-24), question 4) and once over RDMA on fstor007 (`mlx5_0`), and the RDMA run is the evidence those three rows wait for. The RDMA run must show that the members really ran on RDMA (the start line `efsd: transport rdma`), or it does not count. The 15 minute rehearsal profile is used to prove the mode before the candidate.
 
 ### D62 — K169: a full `.efs` query table evicts its oldest idle stream (user, Nov 24)
 
