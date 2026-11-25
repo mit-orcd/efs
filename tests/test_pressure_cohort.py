@@ -26,6 +26,7 @@ code=r'''
 #define FUSE_PRESSURE_CONTENDED 1
 #define EFS_ERR_BUSY -13
 #define EFS_ERR_IO -1
+#define EFS_ERR_NOMEM -2
 #define EFS_ERR_AGAIN -18
 #define EFS_WRITE_PIPELINE 32
 typedef uint64_t efs_ino_t;typedef unsigned efs_node_id_t;

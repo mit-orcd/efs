@@ -111,8 +111,9 @@ int main(int argc,char **argv){
   assert(rc==-ENOMEM && !selected && !waits && !flushes);
   assert(!t_credit_owner && owned && now==1);
  }else if(mode==4 || mode==6){
-  assert(rc==-ENOMEM && flushes==1 && waits==1 && owned && now==901);
-  assert(t_credit_owner && reports==(mode==6));
+  /* K170: a flush cut by NOMEM is REPORTed too (mode 4 publishes and frees the body). */
+  assert(rc==-ENOMEM && flushes==1 && waits==1 && (mode==6)==(owned!=NULL) && now==901);
+  assert(t_credit_owner && reports==1);
  }else if(mode==5){
   assert(rc==-EAGAIN && !flushes && waits==1 && owned && now==30001);
  }else{

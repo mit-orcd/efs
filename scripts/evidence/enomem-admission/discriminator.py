@@ -45,13 +45,20 @@ static int fuse_write_admit(size_t size)
 '''
     write=write[:at]+wrapper+write[at:]
     old='''    int rc = efs_dcache_flush_pressure_ino(ino);
-    return rc == EFS_OK ? efs_client_report_pressure_ino(ino) : rc;'''
+    /* K170: a cohort cut short by the scratch budget still PUT its leading chunks;
+     * their copies are held until REPORT, so publish them or nothing returns scratch. */
+    if (rc == EFS_OK || rc == EFS_ERR_NOMEM) {
+        int rr = efs_client_report_pressure_ino(ino);
+        if (rr != EFS_OK) rc = rr;
+    }
+    return rc;'''
     if append.count(old)!=1:raise ValueError('pressure owner changed')
     append=append.replace('#include "writeback.h"', '#include "writeback.h"\n#include "terminal.h"',1).replace(old,'''    int rc = efs_dcache_flush_pressure_ino(ino);
-    if (rc != EFS_OK) { enomem_pressure(2,ino,rc); return rc; }
-    rc = efs_client_report_pressure_ino(ino);
-    if (rc != EFS_OK) enomem_pressure(3,ino,rc);
-    return rc;''',1)
+    if (rc != EFS_OK && rc != EFS_ERR_NOMEM) { enomem_pressure(2,ino,rc); return rc; }
+    int flush_rc = rc, rr = efs_client_report_pressure_ino(ino);
+    if (rr != EFS_OK) { enomem_pressure(3,ino,rr); return rr; }
+    if (flush_rc != EFS_OK) enomem_pressure(2,ino,flush_rc);
+    return flush_rc;''',1)
     return write,append
 
 def classify(text):
