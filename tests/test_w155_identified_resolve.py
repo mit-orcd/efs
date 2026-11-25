@@ -87,6 +87,7 @@ static void rpc_prof_add(int type,unsigned long long a,unsigned long long b,unsi
 static void rpc_note_slow_ok(uint8_t t,int a,int b,uint8_t st,unsigned long long n){(void)t;(void)a;(void)b;(void)st;(void)n;}
 static int stale_retryable(uint8_t type){(void)type;return 1;}
 static int stale_to_caller(uint8_t t){(void)t;return 0;}
+static int stale_names_other(efs_node_id_t h, efs_node_id_t n){(void)h;(void)n;return 0;}
 static void efs_client_node_note_fail(efs_node_id_t n){(void)n;}
 static void efs_client_node_note_ok(efs_node_id_t n){(void)n;}
 static unsigned efs_raft_shard_group(uint32_t s){(void)s;return 0;}
