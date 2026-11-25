@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""K167 follow-up unit: the real efs_fuse_setattr_ino answers ESTALE (not ENOENT) for a chmod, chown or utimens by path (no handle)
+of a removed inode, so the kernel's one retry lands on the file a rename put there; with a handle ENOENT stays; other errors and
+success are unchanged. (The truncate's own ESTALE is tests/test_k167_truncate_estale.py.)
+Mutants (each must fail): a handle gets ESTALE too; chmod, chown or utimens not mapped.
+EFS_FUSE_SOURCE=<old files> is the negative control."""
+from pathlib import Path
+import shutil, subprocess, sys, tempfile
+import csrc
+s = csrc.module('efs_fuse')
+a = s.index('static int setattr_gone_by_path(')
+b = s.index('int efs_fuse_setattr_ino(')
+fn = s[a:s.index('\n}\n', b) + 3]
+PRE = r'''
+#include <assert.h>
+#include <errno.h>
+#include <stdint.h>
+#include <sys/stat.h>
+#include <time.h>
+#ifdef __APPLE__
+#define st_mtim st_mtimespec
+#define st_atim st_atimespec
+#endif
+typedef uint64_t fuse_ino_t;
+struct fuse_file_info { uint64_t fh; };
+#define FUSE_SET_ATTR_MODE 1
+#define FUSE_SET_ATTR_UID 2
+#define FUSE_SET_ATTR_GID 4
+#define FUSE_SET_ATTR_SIZE 8
+#define FUSE_SET_ATTR_ATIME 16
+#define FUSE_SET_ATTR_MTIME 32
+#define FUSE_SET_ATTR_ATIME_NOW 64
+#define FUSE_SET_ATTR_MTIME_NOW 128
+static int r_chmod, r_chown, r_trunc, r_utimens;
+int efs_fuse_chmod_ino(fuse_ino_t i, mode_t m) { (void)i; (void)m; return r_chmod; }
+int efs_fuse_chown_ino(fuse_ino_t i, uid_t u, gid_t g) { (void)i; (void)u; (void)g; return r_chown; }
+int efs_fuse_truncate_ino(fuse_ino_t i, off_t n, struct fuse_file_info *f) { (void)i; (void)n; (void)f; return r_trunc; }
+int efs_fuse_utimens_ino(fuse_ino_t i, const struct timespec tv[2]) { (void)i; (void)tv; return r_utimens; }
+'''
+MAIN = r'''
+static int go(int set, int c, int o, int t, int u, int handle)
+{
+    struct stat st = {0}; struct fuse_file_info fi = {5};
+    r_chmod = c; r_chown = o; r_trunc = t; r_utimens = u;
+    return efs_fuse_setattr_ino(7, &st, set, handle ? &fi : 0);
+}
+int main(void)
+{
+    assert(go(FUSE_SET_ATTR_MODE, -ENOENT, 0, 0, 0, 0) == -ESTALE);
+    assert(go(FUSE_SET_ATTR_UID, 0, -ENOENT, 0, 0, 0) == -ESTALE);
+    assert(go(FUSE_SET_ATTR_MTIME, 0, 0, 0, -ENOENT, 0) == -ESTALE);
+    assert(go(FUSE_SET_ATTR_MODE, -ENOENT, 0, 0, 0, 1) == -ENOENT);
+    assert(go(FUSE_SET_ATTR_UID, 0, -ENOENT, 0, 0, 1) == -ENOENT);
+    assert(go(FUSE_SET_ATTR_MTIME, 0, 0, 0, -ENOENT, 1) == -ENOENT);
+    assert(go(FUSE_SET_ATTR_MODE, -EPERM, 0, 0, 0, 0) == -EPERM);
+    assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_MTIME, 0, 0, 0, 0, 0) == 0);
+    assert(go(FUSE_SET_ATTR_SIZE, 0, 0, -ENOENT, 0, 0) == -ENOENT);   /* truncate maps its own, in namespace.c */
+    return 0;
+}
+'''
+def run(f):
+    d = tempfile.mkdtemp()
+    try:
+        c = Path(d) / 'a.c'; c.write_text(PRE + f + MAIN)
+        r = subprocess.run(['cc', '-o', d + '/a', str(c)], capture_output=True, text=True)
+        if r.returncode: print(r.stderr[-400:]); return -1
+        return subprocess.run([d + '/a'], stderr=subprocess.DEVNULL).returncode
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+fails = []
+if run(fn) != 0: fails.append('real code')
+muts = (('handle too', fn.replace('&& !(fi && fi->fh)', '')),
+        ('chmod unmapped', fn.replace('setattr_gone_by_path(efs_fuse_chmod_ino(ino, attr->st_mode), fi)', 'efs_fuse_chmod_ino(ino, attr->st_mode)')),
+        ('chown unmapped', fn.replace('setattr_gone_by_path(efs_fuse_chown_ino(ino, uid, gid), fi)', 'efs_fuse_chown_ino(ino, uid, gid)')),
+        ('utimens unmapped', fn.replace('setattr_gone_by_path(efs_fuse_utimens_ino(ino, tv), fi)', 'efs_fuse_utimens_ino(ino, tv)')))
+for n, m in muts:
+    if m == fn: fails.append('mutant did not apply: ' + n)
+    elif run(m) == 0: fails.append('mutant survived: ' + n)
+if fails: print('FAIL', fails); sys.exit(1)
+print('PASS k167 setattr: ESTALE by path for chmod, chown, utimens; ENOENT with a handle; 4 mutants killed')

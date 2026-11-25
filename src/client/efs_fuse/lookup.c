@@ -402,19 +402,27 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
     return 0;
 }
 
+/* K167: a chmod, chown or utimens by path (no open handle) of an inode a rename removed meets NOT_FOUND. ESTALE makes the kernel
+ * walk the path again once (LOOKUP_REVAL) and land on the file the rename put there, as for truncate (namespace.c); a path that is
+ * really gone fails again at the lookup with ENOENT. A handle (fchmod, fchown, futimens) keeps ENOENT. */
+static int setattr_gone_by_path(int rc, const struct fuse_file_info *fi)
+{
+    return rc == -ENOENT && !(fi && fi->fh) ? -ESTALE : rc;
+}
+
 int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
                                 struct fuse_file_info *fi)
 {
     int rc = 0;
     if (to_set & FUSE_SET_ATTR_MODE) {
-        rc = efs_fuse_chmod_ino(ino, attr->st_mode);
+        rc = setattr_gone_by_path(efs_fuse_chmod_ino(ino, attr->st_mode), fi);
         if (rc)
             return rc;
     }
     if (to_set & (FUSE_SET_ATTR_UID | FUSE_SET_ATTR_GID)) {
         uid_t uid = (to_set & FUSE_SET_ATTR_UID) ? attr->st_uid : (uid_t)-1;
         gid_t gid = (to_set & FUSE_SET_ATTR_GID) ? attr->st_gid : (gid_t)-1;
-        rc = efs_fuse_chown_ino(ino, uid, gid);
+        rc = setattr_gone_by_path(efs_fuse_chown_ino(ino, uid, gid), fi);
         if (rc)
             return rc;
     }
@@ -442,7 +450,7 @@ int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
             tv[1].tv_sec = attr->st_mtim.tv_sec;
             tv[1].tv_nsec = attr->st_mtim.tv_nsec;
         }
-        rc = efs_fuse_utimens_ino(ino, tv);
+        rc = setattr_gone_by_path(efs_fuse_utimens_ino(ino, tv), fi);
         if (rc)
             return rc;
     }

@@ -120,8 +120,8 @@ int main(void){pthread_t threads[2];int result[2]={99,99};assert(!pthread_create
 p=out/'queue.c';p.write_text(code);exe=out/'queue'
 cmd=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-pthread','-I'+str(root/'include'),str(p),'-o',str(exe)]+cflags()
 record={'source_sha256':hashlib.sha256(host.encode()).hexdigest(),'script_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'harness_sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'compile':cmd}
-r=subprocess.run(cmd,capture_output=True,text=True);record['build_exit']=r.returncode;(out/'build.log').write_text(r.stdout+r.stderr)
+import time;t0=time.monotonic();r=subprocess.run(cmd,capture_output=True,text=True);record['build_exit']=r.returncode;record['compile_s']=round(time.monotonic()-t0,3);(out/'build.log').write_text(r.stdout+r.stderr)
 if not r.returncode:
- r=subprocess.run(wrap()+[str(exe)],capture_output=True,text=True,timeout=5);record.update(run=wrap()+[str(exe)],run_exit=r.returncode,binary_sha256=hashlib.sha256(exe.read_bytes()).hexdigest());(out/'run.log').write_text(r.stdout+r.stderr);print(r.stdout,end='')
+ t0=time.monotonic();r=subprocess.run(wrap()+[str(exe)],capture_output=True,text=True,timeout=5);record['run_s']=round(time.monotonic()-t0,3);record.update(run=wrap()+[str(exe)],run_exit=r.returncode,binary_sha256=hashlib.sha256(exe.read_bytes()).hexdigest());(out/'run.log').write_text(r.stdout+r.stderr);print(r.stdout,end='')
 (out/'record.json').write_text(json.dumps(record,indent=2)+'\n')
 raise SystemExit(0 if record.get('build_exit')==0 and record.get('run_exit')==0 else 1)
