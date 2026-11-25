@@ -722,6 +722,8 @@ def h_d3(a):
             return rc, dt, 'not-indexed', None
         return rc, dt, f'{kind} exit {rc}: {err.strip()[-200:]}', None
 
+    qlog = open(os.environ['EFS_D3_QLOG'], 'a') if os.environ.get('EFS_D3_QLOG') else None
+
     def querier(q):
         # EBUSY while mutations publish is a bounded refusal, never a
         # partial answer: it is retried, and the same kind must answer
@@ -732,6 +734,9 @@ def h_d3(a):
             kind = kinds[i % len(kinds)]
             rc, dt, verdict, doc = check_query(kind)
             t = time.monotonic()
+            if qlog:  # EFS_D3_QLOG: one line per query (end wall time, seconds, kind, rc, verdict) for tail diagnosis
+                qlog.write(f'{time.time():.3f} {dt:.3f} {kind} rc={rc} {"ok" if verdict is True else str(verdict)[:80]}\n')
+                qlog.flush()
             with lock:
                 res['q_ops'] += 1
                 res['q_lat'].append(dt)

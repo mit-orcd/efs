@@ -13,6 +13,7 @@ Per case --files renames are timed (os.rename through the mount); the source (on
 
 Prints p50, p95, max (ms), renames per second, and Raft entries per call (commit-index delta of both groups on node 3
 over 10 extra calls minus idle drift).
+SPLIT_LEADERS=1: group 0's leader is node 3 and group 2's is node 2, so the handler's PREPARE/DROP entries for group 2 go to a remote leader.
 usage: rename_cost.py [--files 150] [--cases abs,ow1,ow8,ow64] [--out DIR]"""
 import argparse, json, os, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -49,7 +50,13 @@ def main():
         for i in (1, 2, 3):
             c.start(i, join=None if i == 1 else 1)
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
-        k.place_leaders(c, 3, groups=(0, 2), timeout=15)
+        split = bool(os.environ.get('SPLIT_LEADERS'))   # group 0 on node 3, group 2 on node 2: the handler (group 0's leader) proposes the other group's entries to a remote leader
+        if split:
+            k.place_leaders(c, 3, groups=(0,), timeout=15)
+            k.place_leaders(c, 2, groups=(2,), timeout=15)
+        else:
+            k.place_leaders(c, 3, groups=(0, 2), timeout=15)
+        cm = (lambda: {**commits(c, 3), **commits(c, 2)}) if split else (lambda: commits(c, 3))
         m = k.Mount(c, 1, 'mnt1', env=dict(c.env))
         d = m.path / 'd'
         d.mkdir()
@@ -63,12 +70,12 @@ def main():
                     lat.append((time.perf_counter_ns() - t0) / 1e6)
             r = stats(lat)
             r['renames_per_s'] = round(len(lat) / (sum(lat) / 1000), 1)
-            x0 = commits(c, 3); x1 = commits(c, 3)
+            x0 = cm(); x1 = cm()
             drift = sum(x1.get(g, 0) - x0.get(g, 0) for g in x0)
-            b0 = commits(c, 3)
+            b0 = cm()
             for s, t in pairs[a.files + 5:]:
                 os.rename(s, t)
-            b1 = commits(c, 3)
+            b1 = cm()
             r['entries_per_call'] = round((sum(b1.get(g, 0) - b0.get(g, 0) for g in b0) - drift) / 10, 2)
             result[case] = r
             print(f'r {case}: {r}', flush=True)

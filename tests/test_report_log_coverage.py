@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory(prefix='efs-report-log-') as d:
 for name,end in [('host_propose_impl','static int host_propose('),('host_bg_propose','static int host_gc_propose(')]:
  a=s.index('static int '+name+'(');b=s.index(end,a)
  assert 'rc = efs_raft_durable(r,' not in s[a:b]
-a=s.index('void server_raft_host_report(');b=s.index('\n}',a)
+a=s.index('static void host_report_once(');b=s.index('\n}',a)
 assert 'efs_raft_durable(' not in s[a:b]
 assert 'host_report_release(h, held)' in s[a:b]
 print('REPORT/shared log: uncovered suffix waits, covered index only, sync failure refusal and background call sites PASS')
