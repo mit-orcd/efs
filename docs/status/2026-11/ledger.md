@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 125 merge](ledger/20261125-001-wave-125.md): **merged into devel Nov 25 (gate `07fb7a837`)**
 - [Wave 124 merge](ledger/20261124-006-wave-124.md): **merged into devel Nov 24 (gate `e066e2514`)**
 - [K169 and K170 opened](ledger/20261124-005-k169-k170.md): **two rows opened on Nov 24, documentation only**
 - [Stage 2 run rules and the alpha surface decided](ledger/20261124-004-stage2-decisions.md): **the user answered all ten run-map questions on Nov 24**

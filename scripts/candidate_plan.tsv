@@ -121,6 +121,7 @@ K147	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	-	*=d4-progress	either	9	80
 K148	a	OT	-	-	tcp	3	72
 K149	b	G	test_k149_rename_stale_victim,test_k149_rename_victim_order	-	tcp	3	30
 K152	b	G	test_k152_double_stale,test_pub_unit_forward_abort	-	tcp	3	30
+K150	b	G	test_k150_collector,test_k150_collect_gate,test_k150_live_collect,test_k150_reader_guard,test_k150_lock_proof	-	tcp	3	30
 K153	b	G,SC	test_pressure_signals,test_pressure_contention	-	tcp	3	30
 K154	b	G	test_k154_foreign_retry,test_k154_prepared_retry	-	tcp	3	30
 K155	b	G	test_k129_dead_appender	-	tcp	3	30
