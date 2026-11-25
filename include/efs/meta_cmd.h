@@ -135,9 +135,9 @@
                                    4u * EFS_NUM_FRAGMENTS + EFS_HASH_SIZE * EFS_NUM_FRAGMENTS)
 #define EFS_MD_CMD_RESOLVE 7
 #define EFS_MD_CMD_DROP    8
-/* K29: one entry carrying a transaction's PREPAREs, or its RESOLVEs, for
- * this group's shards: [TXN_BATCH][sub:1][n:2]([len:2][command])*n, sub is
- * PREPARE or RESOLVE and every command carries that tag. Apply runs each
+/* K29: one entry carrying a transaction's PREPAREs, its RESOLVEs or its DROPs
+ * (K165), for this group's shards: [TXN_BATCH][sub:1][n:2]([len:2][command])*n,
+ * sub is PREPARE, RESOLVE or DROP and every command carries that tag. Apply runs each
  * command as its own entry would, in order, in the entry's one atomic KV
  * scope; the verdict is the first non-OK command verdict. */
 /* W153/K33: host-only membership notice, never a log command

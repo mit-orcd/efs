@@ -782,6 +782,28 @@ static void decode_ino_delta(const uint8_t *pay, struct efs_txn_ino_delta *d)
     d->d_pver = (int32_t)efs_load_be32(pay + 40);
 }
 
+/* The fold of one inode delta into a row (K165): the resolve applies it to the row as it is then, and the
+ * rename's pin computes the same bytes for its exclusive PUT image. */
+void efs_txn_ino_fold(struct efs_meta_row *r, const struct efs_txn_ino_delta *d)
+{
+    int64_t nl = (int64_t)r->nlink + d->d_nlink;
+    int32_t i;
+
+    r->nlink = nl < 0 ? 0 : (nl > UINT32_MAX ? UINT32_MAX : (uint32_t)nl);
+    for (i = 0; i < d->d_nents; i++)
+        efs_meta_dir_note_entry(r, 1);
+    for (i = 0; i > d->d_nents; i--)
+        efs_meta_dir_note_entry(r, -1);
+    if (d->max_mtime > r->base_mtime)
+        r->base_mtime = d->max_mtime;
+    if (d->max_ctime > r->base_ctime)
+        r->base_ctime = d->max_ctime;
+    r->used_shards |= d->or_used_shards;
+    if (d->set_parent)
+        r->parent = d->set_parent;
+    r->parent_version = (uint64_t)((int64_t)r->parent_version + d->d_pver);
+}
+
 void efs_txn_encode_add(uint8_t out[EFS_TXN_REDUCE_ADD_WIRE], uint64_t add)
 {
     be64(out, add);
@@ -2053,8 +2075,6 @@ static int fold_reduce(struct res_acc *a, const uint8_t *key, uint32_t klen,
         struct efs_meta_row r;
         struct efs_txn_ino_delta d;
         uint8_t out[EFS_META_INO_BYTES];
-        int64_t nl;
-        int32_t i;
 
         if (plen < EFS_TXN_REDUCE_INO_WIRE || cn == 0 ||
             efs_meta_unpack_inode(cur, cn, &r) != EFS_OK) {
@@ -2063,20 +2083,7 @@ static int fold_reduce(struct res_acc *a, const uint8_t *key, uint32_t klen,
             return 1;
         }
         decode_ino_delta(pay, &d);
-        nl = (int64_t)r.nlink + d.d_nlink;
-        r.nlink = nl < 0 ? 0 : (nl > UINT32_MAX ? UINT32_MAX : (uint32_t)nl);
-        for (i = 0; i < d.d_nents; i++)
-            efs_meta_dir_note_entry(&r, 1);
-        for (i = 0; i > d.d_nents; i--)
-            efs_meta_dir_note_entry(&r, -1);
-        if (d.max_mtime > r.base_mtime)
-            r.base_mtime = d.max_mtime;
-        if (d.max_ctime > r.base_ctime)
-            r.base_ctime = d.max_ctime;
-        r.used_shards |= d.or_used_shards;
-        if (d.set_parent)
-            r.parent = d.set_parent;
-        r.parent_version = (uint64_t)((int64_t)r.parent_version + d.d_pver);
+        efs_txn_ino_fold(&r, &d);
         if (efs_meta_pack_inode(&r, out, sizeof(out)) != EFS_OK)
             return 0;
         if (res_add_put(a, key, klen, out, sizeof(out)))

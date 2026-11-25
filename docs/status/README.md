@@ -18,9 +18,21 @@ living documents stay here, including the dated
 
 ## Current
 
+[ENOMEM launcher contract review](../../results/soak/enomem-contract-review-20261124.md): nonexecuting local contracts selected; executable launcher/backend and privileged cleanup remain OPEN and excluded. Soak stays stopped; K170 is not closed by diagnostic controls.
+
+[Ready diagnostic integration](../../results/soak/ready-integration-20261124.md): EBUSY, unlock, coverage, and bounded ENOMEM capture controls selected; no natural cause or product fix claimed. ENOMEM launcher remains OPEN. Soak stays stopped, interrupted before 24h with failures.
+
+[Unlock selective diagnostics](../../results/soak/unlock-selective-integration-20261123.md): local controls PASS, natural cause OPEN, no product fix; stopped soak remains INTERRUPTED_BY_USER_BEFORE_24H_WITH_FAILURES. Standalone [classifier and workload](../../scripts/evidence/unlock-refusal/diagnostic.py), [classifier regression](../../scripts/evidence/unlock-refusal/test_classification.py), and [refusal controls](../../scripts/evidence/unlock-refusal/check.py) exclude the unqualified launcher. Producer completion timestamps and full-client capture/lifecycle qualification remain NOTRUN.
+[Coverage selective integration](../../results/soak/coverage-phase-readiness-20261123.md):
+bounded roundtrip instrumentation and 38 local marker/collector tests PASS;
+six native controls PASS at original 15s/75s deadlines. Current-source EFS
+reproduction and shared Linux launcher qualification NOTRUN; natural causes
+OPEN. Stopped soak outcome remains INTERRUPTED_BY_USER_BEFORE_24H_WITH_FAILURES;
+no restart authorized. Candidate is diagnostic preparation, not a product fix.
+
 [Stage 3 experiment review](2026-11/stage3-experiment-review-20261123.md): nine archived experiment branches of Nov 22 reviewed against current code. No product change qualifies; six are taken as documentation and tools after edits (data, commit, rounds, admission, barrier, leases), three are parked (baseline, tickets, proofs). Nothing ran on Linux; Stage 3 acceptance stays OPEN.
 
-[Fresh latest-devel VM soak](../../results/soak/devel-24h-redeployment-20261122.md): startup/progress PASS on normal08f70f629 product/harness, equal to merged devel7bed2d6c8; fresh24h window Nov22–23 22:56:23 Bogotá. Full24h acceptance pending, continuous monitoring enabled; previous failures preserved and unresolved causes remain OPEN. Build/gate reproducer: [latest-devel-build.py](../../scripts/evidence/cgroup-budget/latest-devel-build.py).
+[Fresh latest-devel VM soak](../../results/soak/devel-24h-redeployment-20261122.md): startup/progress PASS on normal08f70f629 product/harness, equal to merged devel7bed2d6c8; planned24h window Nov22–23 22:56:23 Bogotá. Stopped at user request before24h with failures: INTERRUPTED_BY_USER_BEFORE_24H_WITH_FAILURES. No restart authorized; previous failures preserved and unresolved causes remain OPEN. Build/gate reproducer: [latest-devel-build.py](../../scripts/evidence/cgroup-budget/latest-devel-build.py).
 
 [Dispatch stack-frame repair](../../results/soak/dispatch-stack-frame-20261122.md): isolated GCC 11.5.0 baseline 8536 >8192 reproduced; extracted SETTLE helper and dispatcher pass unchanged limits, targeted native and graph checks PASS. Full-suite/distributed qualification pending; active soak unchanged.
 
@@ -153,3 +165,5 @@ Write-pressure contention candidate4f7bef20e reviewed and integrated as289e247c6
 Combined integration full-gate controller: `scripts/evidence/cgroup-budget/combined-full.py`.
 
 Private mount-inspection/live control: `scripts/evidence/cgroup-budget/mountguard-live.py`; original-source initial-fsync reproduction: `scripts/evidence/cgroup-budget/initial-fsync.py`.
+
+ENOMEM diagnostic-only tools: [enomem-admission/README.md](../../scripts/evidence/enomem-admission/README.md) [enomem-admission/capture.h](../../scripts/evidence/enomem-admission/capture.h) [enomem-admission/discriminator.py](../../scripts/evidence/enomem-admission/discriminator.py) [enomem-admission/terminal.h](../../scripts/evidence/enomem-admission/terminal.h) [enomem-admission/test_capture.py](../../scripts/evidence/enomem-admission/test_capture.py) [enomem-admission/test_discriminator.py](../../scripts/evidence/enomem-admission/test_discriminator.py) [enomem-branches/run.py](../../scripts/evidence/enomem-branches/run.py) remain local controls; launcher and mounted qualification OPEN.

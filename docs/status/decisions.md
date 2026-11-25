@@ -29,6 +29,30 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D62 — K169: a full `.efs` query table evicts its oldest idle stream (user, Nov 24)
+
+Asked "Evict the oldest idle .efs query stream when a server's table is full?", the user answered "Yes, evict". [K169](k/K169.md): when a member's 16-slot query export table is full and at least one stream is idle, a new query takes the slot of the least recently touched idle stream instead of being refused BUSY. A later page of the evicted stream answers STALE, which the command reports as an error; a busy stream is never evicted, and a table with no idle stream still refuses. This changes "a stream is kept until it is closed or its 60 s lease ends" for idle streams only. It is built after the K165 and K150 changes to `src/server/raft_host.c` have landed, together with a count of lease expiries and the fix for a refused close that keeps its session.
+
+## D61 — Alpha 1.0 surface: the proposed operator commands (user, Nov 24)
+
+Asked "Question 6: which proposed operator commands are part of the alpha 1.0 surface?", the user answered "As the audit says (Recommended)". The audit is the Nov 24 table on the [surface page](../using/alpha-1.0-surface.md). **In:** `efsd --writers N` as justified operator configuration (bounded 0 to 64; `0` runs durable I/O inline), `efs-mgmt sync-status`, `pack-compact` and `raft-resync`, and also `raft-session fence` and `raft-append-holders`, which the K129 runbook needs ([D59](#d59--k129-a-dead-append-owner-is-fenced-by-the-operator-only-supersedes-d54-user-nov-21-recorded-nov-24)). **Out:** `shrink-quota` (lowers the running quota only and is lost at restart; `--quota` is the supported way), `raft-step-down` and `data-commit`. This answers run-map question 6. Owed: the surface page, the guide and `operations.md` say the same.
+
+## D60 — Stage 2 run rules: run-map questions 1 to 5 and 7 to 10 (user, Nov 24)
+
+Asked "Stage 2 run rules: adopt my recommended answers to run-map questions 1 to 5 and 7 to 10?", the user answered "Adopt all nine (Recommended)". The questions are on the [run map](2026-11/stage2-run-map-20261122.md#questions-for-the-user). What holds:
+
+| Question | Answer |
+| --- | --- |
+| 1 | A3 and A4 are reworded to D48 and the Nov 21 rule: the qualified sizes are 3, 6 and 9 members on one host with private ports. The `topology` gate reports the shape and passes on a shape the matrix declares (harness item H2). |
+| 2 | Each live harness runs once at its own fixed size. `append-failover`, `k14-torn-read`, `k13-tickets`, `ao-readdir`, `fragment-integrity`, `gc-reclamation`, `d5-expiry` and the soak do not also run at 6 and 9 members (H7 is not built). |
+| 3 | `k13-tickets`, `fragment-integrity` and `d5-expiry` run over TCP only (H4 is not built). |
+| 4 | The full endurance soak (4 hours, checklist fixture) runs once, on the final candidate. Other runs use the reduced matrix fixture. |
+| 5 | After a fix lands post-freeze: scoped reruns (the failed gate, the gates linked to the changed files, and `loopback-3`), then one full run on the final candidate. |
+| 7 | "Elections alone place metadata leaders" is the alpha policy, published as a limit with the measured figures. No placement policy is built before alpha (H8 reports the measurement). |
+| 8 | A10 closes on the Nov 9 read-only check of `~/git/devops`. The nuc launch default of `EFS_RAFT_APPLIED_INTERVAL_MS` (1000 ms against the built-in 100 ms) is in the user's repository and is not changed by a session. |
+| 9 | The D48 ior scaling acceptance (T4, harness H6) runs with Stage 2. |
+| 10 | The S2, S5, A8, A11 and A12 re-audits were written before the freeze on devel `f6704c81d` (session S5, [page](2026-11/stage2-documents-20261124.md)); each names its recheck on the candidate. |
+
 ## D59 — K129: a dead append owner is fenced by the operator only; supersedes D54 (user, Nov 21, recorded Nov 24)
 
 Asked on Nov 21 whether a dead append owner is fenced by the operator only or by a waiting client, the user answered "A: operator only". That reverses D54 (Nov 13, auto-fence by the waiter). It was recorded in [K129](k/K129.md) (DECIDED, wave 112) and in the runbook, but not here until session S5's audit found the contradiction on Nov 24. What holds: another client's append to a file whose append owner died fails with EIO after about 26 s until an administrator fences the dead owner (`efs-mgmt raft-append-holders` names it, `efs-mgmt raft-session fence` fences it); no client fences another client's session. The limit is published with the alpha notes.

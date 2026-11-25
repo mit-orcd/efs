@@ -34,7 +34,7 @@ M = [
  ('utimens replay ignores the floor', 'src/server/raft_host.c', 'else if(cov){set_inode_rc(out,EFS_ERR_STALE,hint);return;}', 'else if(0&&cov){}', 1, [UTIM]),
  ('collector never sets done after an answered sweep', 'src/client/inode_rpc.c', '    if (ack_op) *done_op=ack_op;\n    if (ack_wait) *done_wait=ack_wait;\n    return 0;', '    return 0;', 1, [COLL]),
  ('collector retries an apply-level refusal on the timer', 'src/client/inode_rpc.c', 'if (rc==EFS_ERR_NOT_PRIMARY || rc==EFS_ERR_BUSY', 'if (rc!=EFS_OK || rc==EFS_ERR_NOT_PRIMARY || rc==EFS_ERR_BUSY', 1, [COLL]),
- ('collector sweeps without the quiet window', 'src/client/inode_rpc.c', 'uint64_t ms=COLLECT_QUIET_MS;', 'uint64_t ms=0;', 1, [COLL]),
+ ('collector sweeps without the quiet window', 'src/client/inode_rpc.c', 'uint64_t due=retry_at?retry_at:collect_mono_ms()+COLLECT_QUIET_MS;', 'uint64_t due=retry_at?retry_at:collect_mono_ms();', 1, [COLL]),
  ('collector retry delay passes its maximum', 'src/client/inode_rpc.c', 'return delay*2>COLLECT_RETRY_MAX_MS?COLLECT_RETRY_MAX_MS:delay*2;', 'return delay*2;', 1, [COLL]),
  ('an idle edge shortens a pending retry', 'src/client/inode_rpc.c', 'if (!retry_at) due=now+COLLECT_QUIET_MS;', 'due=now+COLLECT_QUIET_MS;', 1, [COLL]),
  ('the idle edge needs both spaces empty', 'src/client/inode_rpc.c', 'const uint64_t *space = slot >= EFS_OPID_INFLIGHT ? g_client.wait_inflight : g_client.opid_inflight;', 'const uint64_t *space = g_client.wait_inflight;', 1, [COLL]),

@@ -91,7 +91,7 @@ assert s[a:b].index('host_leader_cover_pick')<s[a:b].index('pthread_mutex_tryloc
 a=s.index('void server_raft_host_create_retained(');b=s.index('\n}',a)
 assert s[a:b].index('host_leader_cover_pick')<s[a:b].index('host_retained_create_proof')
 
-a=s.index('void server_raft_host_report(');b=s.index('/* Register first-touch participants',a)
+a=s.index('static void host_report_once(');b=s.index('/* Register first-touch participants',a)
 assert s[a:b].index('host_report_primary_pick')<s[a:b].index('rc = host_read_index')
 # REPORT calls the helper before authority without holding the host mutex
 # (live fsync regression); the helper itself no longer takes it.

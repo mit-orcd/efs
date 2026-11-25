@@ -355,7 +355,7 @@ PLAIN_OK = {
     'host_resolve_caught_up': (1, 'NOT_FOUND maps to BUSY: the caller retries'),
     'host_pub_pack_inner': (1, 'publication of a file that has a lane; directories are not published'),
     'host_pub_unit_commit': (1, 'publication of a file; directories are not published'),
-    'server_raft_host_report': (2, 'REPORT is for files (lanes and sizes); directories do not report'),
+    'host_report_once': (2, 'REPORT is for files (lanes and sizes); directories do not report (K165: the body of server_raft_host_report, which only reruns it at the wait phase)'),
     'server_raft_host_lookup_path': (2, 'falls back to the per-component walk, whose lookups use the resolving reader'),
 }
 # functions whose directory reads go through host_get_dir_row, and how many such reads each holds

@@ -680,6 +680,20 @@ static int lease_open_guard(struct efs_kv *kv,efs_ino_t ino)
 }
 /* K159: BUSY while a transaction holds the inode row or its close-step key: what an OPEN edge would meet. */
 int efs_lease_open_blocked(struct efs_kv *kv,efs_ino_t ino){return lease_open_guard(kv,ino);}
+
+/* K165: the intent a REPORT record's publication would meet at the apply, as the apply checks it: 1 when the inode
+ * row is under an exclusive intent, 2 when the record's lane key is, else 0. */
+int efs_report_blocked(struct efs_kv *kv,efs_ino_t ino,uint32_t chunk_index)
+{
+    uint8_t key[EFS_KV_KEY_MAX];uint32_t len=0;struct efs_meta_row row;
+    uint8_t lane=(uint8_t)(chunk_index%EFS_META_LANES);
+    int rc=efs_kv_key_inode(efs_kv_inode_shard(ino),ino,key,&len);
+    if(rc==EFS_OK)rc=efs_txn_key_exclusive(kv,key,len);
+    if(rc==EFS_ERR_BUSY)return 1;
+    if(rc!=EFS_OK || efs_meta_apply_get_inode(kv,ino,&row)!=EFS_OK)return 0;
+    if(efs_kv_key_lane(efs_kv_lane_shard(ino,lane),ino,row.generation,lane,key,&len)!=EFS_OK)return 0;
+    return efs_txn_key_exclusive(kv,key,len)==EFS_ERR_BUSY?2:0;
+}
 int efs_lease_open(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                    const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch)
 {

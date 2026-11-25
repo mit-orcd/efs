@@ -85,8 +85,10 @@ int main(void) {
     efs_client_receipt_collector_start();
     settle();
     assert(n() == 0);                       /* no edge, no sweep, no polling */
+    uint64_t te = collect_mono_ms();
     edge(); wait_n(1);
     assert(last_op == 10 && last_wait == 3);
+    assert(at[0] - te >= 10);               /* the quiet window (10 ms here) ran first */
     edge(); settle();
     assert(n() == 1);                       /* the ack did not move: nothing to do */
     /* a skip answers the sweep: done follows the ack, no timer */

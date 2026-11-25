@@ -6,7 +6,7 @@ import csrc
 root=Path(__file__).resolve().parents[1]
 s=csrc.module('raft_host');a=s.index('static int host_propose_impl(');b=s.index('\n}',a)+2
 # Execute REPORT's actual hold gate before the actual proposal body.
-ra=s.index('void server_raft_host_report(')
+ra=s.index('static void host_report_once(')
 ra=s.index('        if (h->disk &&', s.index('fail_phase = "act";',ra))
 rb=s.index('\n        }',ra)+10
 report_hold=s[ra:rb]

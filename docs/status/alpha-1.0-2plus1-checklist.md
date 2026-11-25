@@ -288,12 +288,14 @@ Historical October 22 legend (retained):
 | K162 | An unlock while the same descriptor's lock request waits later releases the granted lock | client, flock / mutual exclusion across descriptors | FIXED | no | [K162](k/K162.md) |
 | K163 | A session fence right after a member is killed can end incomplete with NOT_PRIMARY | operations, mgmt / session fence with one member down (K54 gate) | VERIFY | yes | [K163](k/K163.md) |
 | K164 | A create during rmdir's emptiness check can outlive the directory | namespace, create against the rmdir handler's emptiness check (reproduced Nov 23) | VERIFY | yes | [K164](k/K164.md) |
-| K165 | Rename over a file truncated in a loop is retried about six times | metadata, rename against concurrent writes to the replaced file (cost, not correctness) | OPEN | no | [K165](k/K165.md) |
+| K165 | Rename over a file truncated in a loop is retried about six times | metadata, rename against concurrent writes to the replaced file (cost, not correctness) | VERIFY | no | [K165](k/K165.md) |
 | K166 | A rename into a hashed directory can slip past its rmdir's guard | namespace, rename into a HASHED directory against its rmdir (reproduced Nov 23) | VERIFY | yes | [K166](k/K166.md) |
 | K167 | A write to a file that another client renames over can return EIO | client or metadata, write against a rename over the same name on another mount | OPEN | no | [K167](k/K167.md) |
 | K168 | A NOT_PRIMARY hint can name a member that is down | server, leader hints with one member down | VERIFY | no | [K168](k/K168.md) |
+| K169 | A finished `.efs` query can leak its server stream; new queries stall 8 to 24 s | client and server, `.efs` query export sessions under concurrent queries | VERIFY | no | [K169](k/K169.md) |
+| K170 | A write under client cache pressure fails with ENOMEM instead of waiting | client, write admission under dcache pressure (16 parallel writers on one mount) | OPEN | yes | [K170](k/K170.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 53 VERIFY / 4 CLOSED / 6 DECIDED / 5 OPEN (168 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 55 VERIFY / 4 CLOSED / 6 DECIDED / 5 OPEN (170 rows).
 <!-- K-REGISTER:END -->
 
 
@@ -1329,6 +1331,10 @@ serve K rows on `9bb50fe79` and are rerun on the frozen candidate.
   by the former four-node cap. Record further coverage of
   the claimed maximum and topology-dependent limits; one 5-node PASS does not
   qualify arbitrary cluster sizes.
+  **Nov 24 ([D60](decisions.md), question 1, with D48):** the qualified sizes are
+  3, 6 and 9 members, each on one host with private ports; the `topology` gate
+  reports the shape and passes on the shape the matrix declares. The supported
+  range (3 to 16) is published with the qualified sizes as a limit.
 - [ ] **A4** Use distinct physical hosts for distributed acceptance. A private
   cluster with three daemons on one host is useful regression evidence, not
   proof of three independent node/failure domains. Task V defines a private
@@ -1339,6 +1345,11 @@ serve K rows on `9bb50fe79` and are rerun on the frozen candidate.
   3, 4 and 5 distinct storage hosts on fcstor007–011 (`/data1/01`), each over
   TCP and RDMA (six cells); alpha 1.0 must also work on all 13 fcstor nodes
   (fcstor003–015). Execution NOTRUN.
+  **Nov 24 ([D60](decisions.md), question 1, and the user's Nov 21 host rule):**
+  distinct physical hosts are not required for alpha acceptance; this replaces
+  the D46 cells above. Every run that reaches the shape check records its shape
+  (members, hosts, private ports) in `result.json`, and the published limit (L4)
+  says several members on one host are not independent failure domains.
 - [ ] **A5** Record quota, disks, RDMA devices, mount options, clients, concurrency,
   deadlines, fixture counts/sizes and expected results for every topology.
   Fresh-format setup only when a format change requires it; no compatibility work.
@@ -1466,6 +1477,10 @@ alternatives reduces both product complexity and the supported test matrix.
   both leaders sat on one node 41.5 % of the run at 3 members and 20.7 % at
   4 and 5. Elections neither co-locate nor spread them. The real-host
   measurement under A11 load is the parent's.
+  **Nov 24 ([D60](decisions.md), question 7):** elections alone place leaders;
+  the placement is a published limit (L34, with the figures above), and
+  `qualify.py` records the measured share for each run of the 3, 5, 6 and 9
+  member topologies (gate `leader-placement`, report only).
 - [ ] **A10 — Operational consistency.** Update launch/deployment scripts, portal
   settings, help and generated settings listings with each removal. Stale launch
   configurations must be detected by validation rather than silently presented

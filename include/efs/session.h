@@ -199,6 +199,8 @@ static inline int efs_close_step_identity_valid(const uint8_t *identity)
 int efs_close_step_apply(struct efs_kv *kv, efs_ino_t ino,
     const uint8_t identity[EFS_CLOSE_STEP_VALUE], unsigned phase);
 int efs_lease_open_blocked(struct efs_kv *kv, efs_ino_t ino);
+/* 1: the inode row is under an exclusive intent, 2: the record's lane key is, else 0 (K165 REPORT wait). */
+int efs_report_blocked(struct efs_kv *kv, efs_ino_t ino, uint32_t chunk_index);
 int efs_lease_guarded_edge_deferred(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     const struct efs_opid_req *q, unsigned flags, uint64_t token);
 int efs_lease_guarded_probe_deferred(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,

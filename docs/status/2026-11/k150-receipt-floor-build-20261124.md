@@ -4,7 +4,7 @@
 This page changes no K row, ledger line, checklist item or status README (the coordinator owns them). Plan and review rounds: [plan](k150-receipt-floor-plan-20261124.md); measurement before the fix: [measurement](k150-receipt-windows-20261121.md).
 
 - Purpose: [K150](../k/K150.md), build the fix (user, Nov 24: "Build the fix"): an acknowledgement floor on the per-shard local row, a collect, a fan-out, every window reader consulting the floor.
-- Source: branch `claude/r2-k150-receipt-floor-12ae4b`, cut from devel `f6704c81d`, devel `86a61fa18` merged (`9473c56bd`); tested head `a2815c627` (later commits on the branch: `2a0a1a50c` two docs files, this page and graph files only; no `src/` or test changes). Review rounds 1 to 3 are folded in (B1 to B3, N1 to N8). Not merged into devel; K165 is expected to land first.
+- Source: branch `claude/r2-k150-receipt-floor-12ae4b`, cut from devel `f6704c81d`, devel `86a61fa18` merged (`9473c56bd`); tested head `a2815c627` (see "Merged head" in section 3 for the merge with devel `49b09516c`; later commits on the branch: `2a0a1a50c` two docs files, this page and graph files only; no `src/` or test changes). Review rounds 1 to 3 are folded in (B1 to B3, N1 to N8). Not merged into devel; K165 is expected to land first.
 - Format change: the per-shard local row `(shard, KIND_SESS_LOCAL, uuid)` is now 28 bytes (`established(4) reject_below(4) floor_epoch(4) floor_op(8) floor_wait(8)`, was 8). A row of any other length is refused with `EFS_ERR_PROTO` (fail closed, no compatibility); a store written before needs a fresh format. New log command `EFS_MD_SESS_COLLECT` (sub 21, 50 bytes).
 
 ## 1. What was built
@@ -77,6 +77,20 @@ A first set of TSan, ASan and mutant runs on node9900 at `c89bb6421` failed to b
 Mutants (24): probe ignores the floor; `opid_item` records a covered seq; REDUCE resolve writes a covered put; REDUCE resolve aborts instead of dropping it; lease-edge write and lease-edge probe ignore the shard floor (two); collect deletes a window holding a reply above the ack; collect lowers a floor; collect ignores the epoch; collect does not compare the floor epoch; collect floor ignores the window watermark; a row of another length reads as floor 0; the leader and the apply accept any COLLECT (two); the COLLECT check ignores the group of the mask, the length, the epoch, the word range (four); the reply drops the skip mask; the lock receipt proof and the utimens replay ignore the floor (two); the collector never sets done after an answered sweep, retries an apply-level refusal on the timer, sweeps without the quiet window (three).
 
 Equivalent, not claimed: the floor branch in `lock_complete` is unreachable at apply level, because `lock_receipt_probe` answers STALE for a covered seq first in the same apply.
+
+### Merged head (devel `49b09516c`, K165 landed) and the delta-review edits
+
+Tested tree: branch head `a0e74ddbd` merged with devel `49b09516c` (merge conflicts only in two generated files, `include/efs/settings.h` and `docs/how-it-works/diagnostics.md`, both regenerated; `raft_host.c`, `txn.c`, `session.c`, `inode_rpc.c`, `budgets.tsv` merged without conflict) plus two later edits: a lower-bound check on the quiet window in `tests/test_k150_collector.py` (kills the "sweeps without the quiet window" mutant) and the mutant text for the reworked wait. Seams: no function holds both K150's floor check and a K165 intent check; K165's `efs_report_blocked`, `efs_txn_ino_fold`, `host_report_blocked`, `host_ug_pin_victim` and `host_drop_parts` (TXN_BATCH of DROP) sit beside, not inside, the floor code. Hosts fstor007 (`make test` and live runs, other sessions' TSan/ASan runs and a rename test running at the same time) and node9900 (sanitizers, mutants, load 5 to 20). Evidence: `~/efs-artifacts/k150-merge-20261124/` on the ORCD shared home (`SHA256SUMS` there, its own sha256 `3e738839…4472`).
+
+| run | result |
+|---|---|
+| `make test` (fstor007, `EFS_TEST_JOBS=8`) | TOTAL 859, FAIL 0, NOTRUN 3 (host limits), STATUS COMPLETE, 976 s |
+| `tests/sanitizer_check.sh tsan` | PASS, 70 run, 0 failed, 817 s |
+| `tests/sanitizer_check.sh asan` | first run FAIL 1: `pump_logging` (log assertion `raft-obs: ` missing; the same test failed once before under load and passed alone); rerun of that entry alone PASS (84 s). Not a K150 test; the cause under load is not found |
+| `mutants.py` (baseline: 3 C tests and 5 Python killers) | first run: 27 killed, 1 SURVIVED (collector sweeps without the quiet window: the harness only checked an upper bound); test fixed; final run: baseline ok, 28 of 28 killed, rc 0 |
+| `test_k150_collector.py` on Linux | PASS, 1.4 s |
+| `make docs-check` (Mac) | rc 0 |
+| live `collect`, `wide`, `leaderless`, `leaderless0`, `leaderless1` | rc 0 each. `wide`: sweeps 239 ms (2001 shards, 13 skipped) then 50 ms (3162 shards), worker max pass 2 ms. `leaderless`: three 5 s attempts failed (rc -6), then rc 0 in 13 ms, worker max pass 1 ms. Controls: worker max 1 ms |
 
 ## 4. Reproduce
 

@@ -111,6 +111,9 @@ struct efs_txn_ino_delta {
     int32_t d_pver;           /* directory parent_version counter (rename) */
 };
 
+struct efs_meta_row;
+void efs_txn_ino_fold(struct efs_meta_row *r, const struct efs_txn_ino_delta *d);
+
 /* Wire payload sizes of the PREPARE kinds (after the key). */
 #define EFS_TXN_REDUCE_WIRE     24 /* max_mtime, max_ctime, mtime_gen (BE) */
 #define EFS_TXN_REDUCE_INO_WIRE 48

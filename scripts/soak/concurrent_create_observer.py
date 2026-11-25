@@ -20,7 +20,7 @@ CASE = 'concurrent_creates_same_dir'
 # Reviewed from 1273a4d26 through 165218a331432cc0e1ef45f961e72f446e245b4d.
 # Only other cases gained phase markers; case/worker/watchdog/cleanup reviewed
 # in docs/evidence/concurrent-create-provenance-20261122.md. Keep fail-closed.
-SUITE_SHA256 = '08e7c4476648cf0a7cb4090147165042e3b373687b383e76e77547624f063424'
+SUITE_SHA256 = '5d9fa56e87a5184ec1d151926d0abaa3c675c1dff6e9b423c864f6438cb29e1b'
 OPS = ('open', 'buffered-write', 'context-exit', 'listdir')
 GUARD = 'if __name__ == "__main__":\n'
 BOOTSTRAP = '''if len(sys.argv) > 2 and sys.argv[1:3] == ["--worker", "concurrent_creates_same_dir"]:
