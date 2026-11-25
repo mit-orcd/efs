@@ -121,6 +121,6 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-stage3-getchunks-') as d:
  p=Path(d)/'t.c';p.write_text('#define EXPECT_PAIR %d\n' % args.expect_pair + code)
- subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Wno-unused-variable','-Werror','-pthread','-I'+str(root/'include'),str(p),str(root/'src/kv/kv_key.c'),'-o',str(p.with_suffix(''))],check=True,timeout=10)
+ subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Wno-unused-variable','-Wno-unused-but-set-variable','-Werror','-pthread','-I'+str(root/'include'),str(p),str(root/'src/kv/kv_key.c'),'-o',str(p.with_suffix(''))],check=True,timeout=10)
  print('COMPILE PASS', flush=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=15)
