@@ -1651,6 +1651,8 @@ living documents stay here, including the dated
 
 ### Current
 
+[K170 Linux fixture correction](../status/2026-11/k170-linux-fixture-correction-20261125.md): parent reported full normal/fault links and core fixtures PASS, followed by GCC rejection of a branch fixture before execution. Formatting/archive-identity correction passes local controls; refreshed Linux retest pending. K170 remains HOLD; soak stopped.
+
 [P3-C private rehabilitation](../../results/stage3/p3c-rehabilitation-20261125.md): local correctness and mutation controls PASS; [mutation tool](../../scripts/evidence/p3c/mutations.py) and tests separable from the private optimization. Frozen P1, end-to-end A/B, Linux and affected Stage 2 remain NOTRUN. No performance acceptance or soak restart.
 [Proof experiment rehabilitation](../status/2026-11/stage3-proof-rehabilitation-20261125.md): portable GETCHUNKS safety oracle and bounded negative controls PASS locally on current scalar code and a private overlap candidate. Test/tool subset only; failed-first helper drain remains a product limitation. P1, real A/B and affected Stage 2 gates NOTRUN; P3-E/F remain OPEN.
 [Stage 3 measurement preparation](../status/2026-11/stage3-measurement-20261125.md): local source-bound G/H/J fixture and loss controls; live P1, private A/B, affected Stage 2 and P3/P4 remain NOTRUN. No product behavior change or soak restart.
