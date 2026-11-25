@@ -5,7 +5,7 @@ kernel's one retry (do_sys_truncate, LOOKUP_REVAL) lands on the file a rename pu
 Mutants (each must fail): ESTALE for a handle too; only the stat_refresh site; only the truncate site.
 EFS_FUSE_SOURCE=<old files> is the negative control."""
 from pathlib import Path
-import subprocess, sys, tempfile
+import shutil, subprocess, sys, tempfile
 import csrc
 s = csrc.module('efs_fuse')
 i = s.index('static int efs_fuse_truncate_run(')
@@ -48,6 +48,9 @@ int main(void)
 '''
 def run(f):
     d = tempfile.mkdtemp(); c = Path(d) / 'a.c'; c.write_text(PRE + f + MAIN)
+    try: return _run(d, c)
+    finally: shutil.rmtree(d, ignore_errors=True)
+def _run(d, c):
     r = subprocess.run(['cc', '-o', d + '/a', str(c)], capture_output=True, text=True)
     if r.returncode: print(r.stderr[-400:]); return -1
     return subprocess.run([d + '/a'], stderr=subprocess.DEVNULL).returncode

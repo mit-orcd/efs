@@ -21559,12 +21559,13 @@ static int host_regular_mtime_once(struct efs_raft_host *h, efs_ino_t ino,
     return rc;
 }
 
-/* K134: STALE here means a lane's publication moved after the capture; nothing was committed and no intent stands (295 of 295
- * refusals measured), so the remedy is a new capture, which the client made only after a 50 ms pause. Run the attempt again
- * once at once, as K165 did for the REPORT wait: no sleep, no new bound. A second STALE is the K128 case: a lane whose
- * publication moved after the capture refuses its PREPARE, the client does not retry a SETATTR on STALE (it became EIO), so
- * BUSY, and the client re-captures on BUSY: 8 outer rounds (inode_rpc.c SETATTR loop, which stops early only when the
- * thread-local caller deadline is past), 16 attempts that end at the attempt cap (K128 page). */
+/* K134: a STALE here is a refused PREPARE (a lane's publication moved after the capture, measured 295 of 295 refusals with no
+ * intent standing; the inode-row, owner and receipt PREPAREs can refuse too). The attempt starts from nothing (a new capture and
+ * txid, the same opid), so run it again once at once instead of after the client's 50 ms pause: no sleep, no new bound. A refused
+ * attempt that left an intent (a standing receipt answers BUSY) is not made worse. A second STALE is the K128 case: the client
+ * does not retry a SETATTR on STALE (it became EIO), so BUSY, and the client re-captures on BUSY: 8 outer rounds (inode_rpc.c
+ * SETATTR loop, which stops early only when the thread-local caller deadline is past), 16 attempts that end at the attempt
+ * cap (K128 page). */
 static int host_regular_mtime(struct efs_raft_host *h, efs_ino_t ino,
                                const struct efs_meta_utimens *u,
                                const struct efs_opid_req *q, int *hint)
