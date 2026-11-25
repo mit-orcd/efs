@@ -18,6 +18,10 @@ living documents stay here, including the dated
 
 ## Current
 
+[P3-C private rehabilitation](../../results/stage3/p3c-rehabilitation-20261125.md): local correctness and mutation controls PASS; [mutation tool](../../scripts/evidence/p3c/mutations.py) and tests separable from the private optimization. Frozen P1, end-to-end A/B, Linux and affected Stage 2 remain NOTRUN. No performance acceptance or soak restart.
+[Proof experiment rehabilitation](2026-11/stage3-proof-rehabilitation-20261125.md): portable GETCHUNKS safety oracle and bounded negative controls PASS locally on current scalar code and a private overlap candidate. Test/tool subset only; failed-first helper drain remains a product limitation. P1, real A/B and affected Stage 2 gates NOTRUN; P3-E/F remain OPEN.
+[Stage 3 measurement preparation](2026-11/stage3-measurement-20261125.md): local source-bound G/H/J fixture and loss controls; live P1, private A/B, affected Stage 2 and P3/P4 remain NOTRUN. No product behavior change or soak restart.
+
 [ENOMEM launcher contract review](../../results/soak/enomem-contract-review-20261124.md): nonexecuting local contracts selected; executable launcher/backend and privileged cleanup remain OPEN and excluded. Soak stays stopped; K170 is not closed by diagnostic controls.
 
 [Ready diagnostic integration](../../results/soak/ready-integration-20261124.md): EBUSY, unlock, coverage, and bounded ENOMEM capture controls selected; no natural cause or product fix claimed. ENOMEM launcher remains OPEN. Soak stays stopped, interrupted before 24h with failures.
@@ -167,3 +171,5 @@ Combined integration full-gate controller: `scripts/evidence/cgroup-budget/combi
 Private mount-inspection/live control: `scripts/evidence/cgroup-budget/mountguard-live.py`; original-source initial-fsync reproduction: `scripts/evidence/cgroup-budget/initial-fsync.py`.
 
 ENOMEM diagnostic-only tools: [enomem-admission/README.md](../../scripts/evidence/enomem-admission/README.md) [enomem-admission/capture.h](../../scripts/evidence/enomem-admission/capture.h) [enomem-admission/discriminator.py](../../scripts/evidence/enomem-admission/discriminator.py) [enomem-admission/terminal.h](../../scripts/evidence/enomem-admission/terminal.h) [enomem-admission/test_capture.py](../../scripts/evidence/enomem-admission/test_capture.py) [enomem-admission/test_discriminator.py](../../scripts/evidence/enomem-admission/test_discriminator.py) [enomem-branches/run.py](../../scripts/evidence/enomem-branches/run.py) remain local controls; launcher and mounted qualification OPEN.
+
+- [P1 tooling integration](2026-11/p1-tooling-integration-20261125.md): local accounting, bounded closure and scratch ownership controls PASS; live qualification and Stage 3 remain OPEN.

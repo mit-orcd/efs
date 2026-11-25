@@ -4,6 +4,8 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K171 opened](ledger/20261125-003-k171.md): **a new row opened on Nov 25, documentation only**
+- [D63: the soak gets an RDMA mode](ledger/20261125-002-d63-rdma-soak.md): **the user decided on Nov 25 that the 4 hour endurance soak gets an RDMA mode**
 - [Wave 125 merge](ledger/20261125-001-wave-125.md): **merged into devel Nov 25 (gate `07fb7a837`)**
 - [Wave 124 merge](ledger/20261124-006-wave-124.md): **merged into devel Nov 24 (gate `e066e2514`)**
 - [K169 and K170 opened](ledger/20261124-005-k169-k170.md): **two rows opened on Nov 24, documentation only**
