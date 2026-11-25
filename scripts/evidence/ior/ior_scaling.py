@@ -281,6 +281,11 @@ class Cell:
         self.pumps = []
         if a.rdma_dev:
             self.env['EFS_RDMA_DEV'] = a.rdma_dev
+        for kv in a.set_env or []:  # trace switches for members and clients; recorded in result.json efs_env
+            k, _, v = kv.partition('=')
+            if not k.startswith('EFS_') or not _:
+                raise SystemExit('--set-env wants EFS_NAME=VALUE: ' + kv)
+            self.env[k] = v
         self.procs = []
 
     def mgmt(self, *args):
@@ -600,6 +605,7 @@ def main():
     r.add_argument('--quota', default='200G')
     r.add_argument('--port-base', type=int, default=18900)
     r.add_argument('--rdma-dev')
+    r.add_argument('--set-env', action='append', help='EFS_NAME=VALUE for members and clients (trace switches); repeatable')
     r.add_argument('--efsd-arg', action='append')
     r.add_argument('--no-remount', dest='remount', action='store_false', help='default remounts before each read phase (client caches)')
     r.add_argument('--start-deadline', type=float, default=180, help='seconds for all members to listen and form')

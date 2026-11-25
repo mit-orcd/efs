@@ -271,10 +271,10 @@ int main(void) {
  assert(!ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)&&!guards_packed&&images==1);
  host_txn_batch_drop(&c.batch);
 
- /* host_regular_mtime itself: a refused member (the executor returns STALE) is BUSY to the caller, never EIO */
+ /* host_regular_mtime itself: a refused member (the executor returns STALE) is run again once (K134), then BUSY to the caller, never EIO */
  {struct efs_meta_utimens u={0,0,0};struct efs_opid_req id={0};int h2=-1;
   exec_rc=EFS_ERR_STALE;exec_calls=0;capture_rc=read_rc=0;
-  assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_ERR_BUSY&&exec_calls==1);
+  assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_ERR_BUSY&&exec_calls==2);
   exec_rc=EFS_OK;assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_OK);
   exec_rc=EFS_ERR_IO;assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_ERR_IO);
   exec_rc=EFS_ERR_BUSY;assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_ERR_BUSY);
@@ -289,6 +289,6 @@ with tempfile.TemporaryDirectory(prefix='efs-mtime-prepares-') as td:
  p=Path(td)/'test.c';p.write_text(code);binary=p.with_suffix('')
  subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=c99','-Wall','-Wextra','-Werror','-pthread','-Wno-unused-function','-I'+str(root/'include'),str(p),'-o',str(binary)],check=True)
  subprocess.run([str(binary)],check=True,timeout=30)
-a=s.index('static int host_regular_mtime(');b=s.index('\n}',a);body=s[a:b]
+a=s.index('static int host_regular_mtime_once(');b=s.index('\n}',a);body=s[a:b]
 assert 'host_mtime_prepare, host_mtime_decide, host_mtime_resolve' in body
 assert 'host_txn_batch_drop(&ctx.batch)' in body

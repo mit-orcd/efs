@@ -116,6 +116,8 @@ struct efs_session_revoke_result {
 struct efs_session_collect_result {
     uint32_t ntouch, skipped, commands;
 };
+/* 1 for a result a later attempt may change (no leader, busy, I/O, network, no quorum); 0 for an answer. */
+int efs_session_rc_transient(int rc);
 int efs_session_collect_sweep(const struct efs_session_rpc *, const uint8_t uuid[EFS_OPID_UUID_LEN],
                               uint32_t epoch, uint64_t ack_op, uint64_t ack_wait,
                               struct efs_session_collect_result *res);

@@ -616,9 +616,15 @@ static int efs_fuse_truncate_run(fuse_ino_t ino, off_t size,
         return -EACCES;
     if (efs_client_rpc_past_deadline())
         return -EAGAIN;
-    if (!fi || !fi->fh) {
+    /* K167: a truncate by path (no open handle) whose inode a rename replaced meets NOT_FOUND here or in the server's
+     * truncate. ESTALE makes the kernel walk the path again once (do_sys_truncate, LOOKUP_REVAL), landing on the new file;
+     * ENOENT would end the call. A handle (ftruncate) keeps ENOENT. */
+    int by_path = !fi || !fi->fh;
+    if (by_path) {
         struct efs_inode row;
         int rc = efs_client_stat_refresh((efs_ino_t)ino, &row);
+        if (rc == EFS_ERR_NOT_FOUND)
+            return -ESTALE;
         if (rc != EFS_OK)
             return efs_rc_to_errno(rc);
         if (efs_mode_is_dir(row.mode))
@@ -630,6 +636,8 @@ static int efs_fuse_truncate_run(fuse_ino_t ino, off_t size,
     int rc = efs_dcache_flush_ino((efs_ino_t)ino);
     if (rc == EFS_OK)
         rc = efs_client_truncate((efs_ino_t)ino, (uint64_t)size);
+    if (rc == EFS_ERR_NOT_FOUND && by_path)
+        return -ESTALE;
     return efs_rc_to_errno(rc);
 }
 

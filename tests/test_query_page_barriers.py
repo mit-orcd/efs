@@ -9,6 +9,8 @@ a=s.index('int server_raft_host_query_page(')
 b=s.index('\nint server_raft_host_start(',a)
 h=s.index('static int query_reply_status(')
 status=s[h:s.index('\n}',h)+2]
+r=s.index('static int query_refused_clear(')
+refused=s[r:s.index('\n}',r)+2]  # the real helper (K169): the handler calls it at the reply-admission refusal
 code=r'''
 #include "efs/protocol.h"
 #include "efs/command_path.h"
@@ -51,7 +53,7 @@ static int query_consume(void *ctx,const struct efs_server_query_view *v,int err
 {struct query_request *q=ctx;assert(q->auth && v==&slot.view && !error);consumed++;return consume_rc;}
 static void query_page_release(struct query_page_session *p,int clear)
 {assert(p==&slot || (missing_close && !p));released++;cleared=clear;}
-'''+status+'\n'+s[a:b]+r'''
+'''+status+'\n'+refused+'\n'+s[a:b]+r'''
 static struct efs_msg_query_snapshot_v4 req={.base={.version=EFS_QUERY_PAGE_VERSION,
  .root=1,.operation=EFS_QUERY_STATS,.max_output=16384,.visit_budget=100,.match=EFS_NAME_PREFIX},.limit=1};
 static int run(void){void *raw=NULL;uint32_t bytes=0;captures=barriers=consumed=released=cleared=0;

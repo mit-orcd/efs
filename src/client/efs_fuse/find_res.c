@@ -64,7 +64,9 @@ static int find_query_ensure(efs_ino_t dir_ino, const char *query_path,
     /* Query the published server index outside the local byte-cache lock. */
     pthread_mutex_lock(&g_find_work_mu);
     /* The fetch limit bounds scans, never the close of a finished export (token set, limit 0): a refused
-     * close leaves its server stream retained for the 60 s idle lease, and 16 of those refuse every new query. */
+     * close leaves its server stream retained for the 60 s idle lease. A first page refused with BUSY alternates between the
+ * first two dual voters (inode_rpc.c raft_dual_voter_conn), so 16 retained streams on each of those two members
+ * (about 32 leaks) make every new first page wait. */
     int close_only=command.token && !command.limit;
     if (g_find_work>=2 && !close_only) { pthread_mutex_unlock(&g_find_work_mu);return -EBUSY; }
     g_find_work++;pthread_mutex_unlock(&g_find_work_mu);
