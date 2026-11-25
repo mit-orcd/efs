@@ -80,7 +80,7 @@ static pthread_mutex_t stripes[NINO+1];
 static pthread_mutex_t *append_mu(efs_ino_t ino){return &stripes[ino];}
 static void *bodies[NINO+1][PIPE];
 static int ndirty[NINO+1], npend[NINO+1], nclean[NINO+1], nfreed[NINO+1];
-static unsigned reports,flushes;
+static unsigned reports,flushes,reports_at_second;
 /* efs_dcache_flush_pressure_ino as the product runs it: dcache_steal_dirty copies chunks until the
  * pool refuses one (that is the NOMEM), a pool worker PUTs each copy and takes its parity fragment
  * from the drain headroom (dcache_put_now_budgeted), and the flushing thread then frees every copy
@@ -96,7 +96,7 @@ static void *put_worker(void *arg){
 }
 int efs_dcache_flush_pressure_ino(efs_ino_t ino){
  int rc=EFS_OK,n=0,ok[PIPE+1];void *cp[PIPE];
- __atomic_fetch_add(&flushes,1,__ATOMIC_SEQ_CST);
+ if(__atomic_fetch_add(&flushes,1,__ATOMIC_SEQ_CST)==1)reports_at_second=reports;
  assert(t_drain>0);
  pthread_mutex_lock(&test_mu);int want=ndirty[ino]<PIPE?ndirty[ino]:PIPE;pthread_mutex_unlock(&test_mu);
  while(n<want){
@@ -149,6 +149,13 @@ static void *parity_one(void *arg){
  efs_buf_drain_enter();void *p=efs_buf_alloc(CH/2);efs_buf_drain_leave();
  *ok=p!=NULL;                                     /* hold it: all 32 are in flight together */
  return p;
+}
+struct rel_arg{void **h;int n;};
+static void *release_later(void *p){
+ struct rel_arg *a=p;
+ struct timespec d={0,50000000};nanosleep(&d,NULL);   /* the other drains finish */
+ for(int i=0;i<a->n;i++)efs_buf_free(a->h[i],CH);
+ return NULL;
 }
 static int results[NINO];
 static uint64_t waited[NINO];
@@ -209,6 +216,10 @@ int main(int argc,char **argv){
   assert(!waiter_changed(&asker));                /* none yet: the copy slots are all taken */
   free_in_thread(scratch[0]);
   assert(waiter_changed(&asker));
+  /* The flag lasts one pass: the next arming clears it, and room freed after that wakes nobody. */
+  efs_buf_pressure_reset();assert(!waiter_changed(&asker));
+  free_in_thread(scratch[2]);
+  assert(!waiter_changed(&asker));
   efs_buf_pressure_end(&asker);
   /* A waiter that did not ask is not woken by scratch alone: its room is the body budget. */
   efs_buf_pressure_begin(&plain);efs_buf_pressure_need(16u<<20,0);efs_buf_pressure_reset();
@@ -244,6 +255,7 @@ int main(int argc,char **argv){
   run_writers(1);
   printf("partial rc=%d waited_ms=%llu reports=%u flushes=%u\n",results[0],(unsigned long long)waited[0],reports,flushes);
   assert(results[0]==0&&reports>=1);
+  assert(reports_at_second>=1);          /* the cut cohort was REPORTed before the writer retried */
   for(int i=0;i<HELD;i++)efs_buf_free(held[i],CH);
  }else if(!strcmp(argv[1],"reserve")){
   /* Fill the headroom with copies until the pool refuses one, then every pool worker (32 of them)
@@ -262,6 +274,22 @@ int main(int argc,char **argv){
   assert(nc==256-(int)(BUF_PARITY_RESERVE/CH)&&!bad);
   for(int i=0;i<EFS_WRITE_PIPELINE;i++)if(par[i])efs_buf_free(par[i],CH/2);
   for(int i=0;i<nc;i++)efs_buf_free(cp[i],CH);
+ }else if(!strcmp(argv[1],"late")){
+  /* Every copy slot is held; another thread gives them back 50 ms later. The writer must be woken by
+   * that free alone (no timer, no event of its own): admitted well before its 3 s deadline. */
+  prefill();
+  enum{HELD4=256-(int)(BUF_PARITY_RESERVE/CH)};
+  void *held[HELD4];
+  efs_buf_drain_enter();
+  for(int i=0;i<HELD4;i++){held[i]=efs_buf_alloc(CH);assert(held[i]);}
+  efs_buf_drain_leave();
+  setenv("K170_BUDGET_MS","3000",1);
+  pthread_t rel;struct rel_arg a={held,HELD4};
+  assert(!pthread_create(&rel,NULL,release_later,&a));
+  run_writers(1);
+  assert(!pthread_join(rel,NULL));
+  printf("late rc=%d waited_ms=%llu flushes=%u\n",results[0],(unsigned long long)waited[0],flushes);
+  assert(results[0]==0&&flushes>=2);
  }else if(!strcmp(argv[1],"deadline")){
   /* Scratch that never comes back: wait for it once, end at the deadline with EAGAIN, no polling. */
   prefill();
@@ -281,7 +309,7 @@ int main(int argc,char **argv){
  return 0;
 }
 '''
-modes = os.environ.get('K170_MODES', 'wake malloc partial reserve deadline scenario').split()
+modes = os.environ.get('K170_MODES', 'wake malloc partial late reserve deadline scenario').split()
 with tempfile.TemporaryDirectory(prefix='efs-k170-') as d:
     p = Path(d) / 't.c'; p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + shlex.split(os.environ.get('EXTRA_CFLAGS', '')) +

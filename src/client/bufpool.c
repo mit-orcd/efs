@@ -59,9 +59,10 @@ static int room_for_locked(uint64_t bytes, uint64_t metadata)
 }
 
 /* A drain copy leaves the parity fragments of the PUTs in flight their room: the PUT pool takes
- * one per job (at most EFS_WRITE_PIPELINE at once) from the same headroom, and a cohort of copies
- * that took all of it would starve its own PUTs (dcache_put_now_budgeted) and publish nothing. */
-#define BUF_PARITY_RESERVE ((uint64_t)EFS_WRITE_PIPELINE * (EFS_CHUNK_SIZE / 2))
+ * one per job (at most EFS_WRITE_PIPELINE workers, each charged a whole chunk: buf_charge) from the
+ * same headroom, and a cohort of copies that took all of it would starve its own PUTs
+ * (dcache_put_now_budgeted) and publish nothing. */
+#define BUF_PARITY_RESERVE ((uint64_t)EFS_WRITE_PIPELINE * EFS_CHUNK_SIZE)
 
 /* Room for one more drain copy, as buf_alloc decides it for a draining thread. */
 static int scratch_room_locked(void)
