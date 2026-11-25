@@ -58,10 +58,15 @@ static int room_for_locked(uint64_t bytes, uint64_t metadata)
            g_metadata + g_meta_reserved <= (8ull << 20) - metadata;
 }
 
+/* A drain copy leaves the parity fragments of the PUTs in flight their room: the PUT pool takes
+ * one per job (at most EFS_WRITE_PIPELINE at once) from the same headroom, and a cohort of copies
+ * that took all of it would starve its own PUTs (dcache_put_now_budgeted) and publish nothing. */
+#define BUF_PARITY_RESERVE ((uint64_t)EFS_WRITE_PIPELINE * (EFS_CHUNK_SIZE / 2))
+
 /* Room for one more drain copy, as buf_alloc decides it for a draining thread. */
 static int scratch_room_locked(void)
 {
-    return g_live + g_reserved + EFS_CHUNK_SIZE <= g_hard + g_drain;
+    return g_live + g_reserved + EFS_CHUNK_SIZE + BUF_PARITY_RESERVE <= g_hard + g_drain;
 }
 
 static void pressure_init(void)
@@ -442,6 +447,8 @@ static void *buf_alloc(uint32_t len, int speculative)
     uint64_t limit = speculative ? g_hard / 2 :
         read ? g_hard + extra :
         (t_drain || credit == charge ? g_hard + g_drain : g_hard);
+    if (t_drain && !speculative && !read && len > EFS_CHUNK_SIZE / 2)
+        limit = limit > BUF_PARITY_RESERVE ? limit - BUF_PARITY_RESERVE : 0;
     if (charge - credit > limit ||
         g_live + g_reserved > limit - (charge - credit))
         goto out;

@@ -3,9 +3,10 @@
 
 Real bufpool, real fuse_write_admit / fuse_write_admit_run (efs_fuse/write.c), real
 fuse_pressure_flush and pressure_flush_locked (efs_fuse/append.c), on real threads. Only the
-storage is a model: a flush takes its copies from the real pool with efs_buf_alloc, as
-dcache_steal_dirty does, and a REPORT frees them after a slow PUT; clean bodies are evicted by the
-trim. REPORT sends no progress signal, so only the pool's own frees can wake a waiter.
+storage is a model of dcache_flush_pressure_ino: copies from the real pool as dcache_steal_dirty
+takes them, a pool worker PUTs each under drain and takes its parity fragment, the flushing thread
+frees the copies (not REPORT), a PUT window closing is a progress event; a PUT body is evicted by the
+trim after REPORT.
 Modes: (scenario) 16 writers, 16 dirty files of 32 chunks, drain headroom for 8 cohorts: every
 writer is admitted, none gets ENOMEM (devel: the 9th drain's copy is refused and the write fails
 at once); (wake) freed drain scratch wakes a waiter that asked for it and nobody else;
@@ -77,25 +78,49 @@ static int fuse_pressure_kick(void){return 1;}
 #define CH EFS_CHUNK_SIZE
 static pthread_mutex_t stripes[NINO+1];
 static pthread_mutex_t *append_mu(efs_ino_t ino){return &stripes[ino];}
-static void *bodies[NINO+1][PIPE], *copies[NINO+1][PIPE];
-static int ndirty[NINO+1], ncopy[NINO+1], nclean[NINO+1], nfreed[NINO+1];
-static unsigned reports;
+static void *bodies[NINO+1][PIPE];
+static int ndirty[NINO+1], npend[NINO+1], nclean[NINO+1], nfreed[NINO+1];
+static unsigned reports,flushes;
+/* efs_dcache_flush_pressure_ino as the product runs it: dcache_steal_dirty copies chunks until the
+ * pool refuses one (that is the NOMEM), a pool worker PUTs each copy and takes its parity fragment
+ * from the drain headroom (dcache_put_now_budgeted), and the flushing thread then frees every copy
+ * (dcache_flush_complete); a PUT that succeeded keeps its body until REPORT, one that did not is
+ * dirty again. Every closed PUT window is a progress event. */
+static void *put_worker(void *arg){
+ int *ok=arg;
+ struct timespec put={0,3000000};nanosleep(&put,NULL);   /* one slow PUT round */
+ efs_buf_drain_enter();
+ for(int i=0;i<PIPE&&ok[i]>=0;i++){void *par=efs_buf_alloc(CH/2);ok[i]=par!=NULL;if(par)efs_buf_free(par,CH/2);}
+ efs_buf_drain_leave();
+ return NULL;
+}
 int efs_dcache_flush_pressure_ino(efs_ino_t ino){
- int rc=EFS_OK;
+ int rc=EFS_OK,n=0,ok[PIPE+1];void *cp[PIPE];
+ __atomic_fetch_add(&flushes,1,__ATOMIC_SEQ_CST);
  assert(t_drain>0);
- while(ndirty[ino]>0){
-  void *c=efs_buf_alloc(CH);                    /* dcache_steal_dirty: the snapshot copy */
+ pthread_mutex_lock(&test_mu);int want=ndirty[ino]<PIPE?ndirty[ino]:PIPE;pthread_mutex_unlock(&test_mu);
+ while(n<want){
+  void *c=efs_buf_alloc(CH);
   if(!c){rc=EFS_ERR_NOMEM;break;}
-  copies[ino][ncopy[ino]++]=c;ndirty[ino]--;
+  cp[n++]=c;
+ }
+ for(int i=0;i<=PIPE;i++)ok[i]=i<n?0:-1;
+ pthread_t w;assert(!pthread_create(&w,NULL,put_worker,ok));assert(!pthread_join(w,NULL));
+ for(int i=0;i<n;i++){
+  efs_buf_free(cp[i],CH);
+  pthread_mutex_lock(&test_mu);
+  if(ok[i]){npend[ino]++;ndirty[ino]--;}
+  else if(rc==EFS_OK)rc=EFS_ERR_NOMEM;
+  pthread_mutex_unlock(&test_mu);
+  efs_buf_pressure_progress();
  }
  return rc;
 }
 int efs_client_report_pressure_ino(efs_ino_t ino){
- struct timespec put={0,3000000};nanosleep(&put,NULL);   /* a slow PUT and REPORT: 3 ms */
- pthread_mutex_lock(&test_mu);reports++;
- while(ncopy[ino]>0){efs_buf_free(copies[ino][--ncopy[ino]],CH);nclean[ino]++;}
- pthread_mutex_unlock(&test_mu);
- return EFS_OK;                                  /* no efs_buf_pressure_progress(): frees only */
+ struct timespec put={0,3000000};nanosleep(&put,NULL);   /* a slow REPORT */
+ pthread_mutex_lock(&test_mu);reports++;nclean[ino]+=npend[ino];npend[ino]=0;pthread_mutex_unlock(&test_mu);
+ efs_buf_pressure_progress();                    /* dcache_note_committed: bodies become evictable */
+ return EFS_OK;
 }
 efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){
  efs_ino_t r=0;
@@ -104,7 +129,7 @@ efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){
  pthread_mutex_unlock(&test_mu);
  return r;
 }
-/* Eviction of clean bodies, which the writer's own trim does before every reserve. */
+/* Eviction of committed bodies, which the writer's own trim does before every reserve. */
 void efs_rdcache_trim(void){
  pthread_mutex_lock(&test_mu);
  for(int i=1;i<=NINO;i++)
@@ -159,10 +184,11 @@ int main(int argc,char **argv){
  #ifdef WAKE_API
  else if(!strcmp(argv[1],"wake")){
   /* live at hard+drain: bodies up to hard, drain scratch up to the headroom. */
-  void *body[512],*scratch[256];
+  enum{NS=256-(int)(BUF_PARITY_RESERVE/CH)};
+  void *body[512],*scratch[NS];
   for(int i=0;i<512;i++){body[i]=efs_buf_alloc(CH);assert(body[i]);}
   efs_buf_drain_enter();
-  for(int i=0;i<256;i++){scratch[i]=efs_buf_alloc(CH);assert(scratch[i]);}
+  for(int i=0;i<NS;i++){scratch[i]=efs_buf_alloc(CH);assert(scratch[i]);}
   efs_buf_drain_leave();
   /* A budget refusal of a demand allocation is counted as one; a prefetch refusal is not. */
   uint64_t r0=efs_buf_alloc_refusals();
@@ -170,11 +196,11 @@ int main(int argc,char **argv){
   assert(!efs_buf_alloc(CH));assert(efs_buf_alloc_refusals()==r0+1);
   struct efs_buf_pressure_waiter plain,asker;
   pthread_t t;
-  /* A waiter that asked for scratch: one freed scratch chunk is room for the next copy.
+  /* A waiter that asked for scratch: one freed copy slot is room.
    * Frees come from another thread: a capacity event never wakes its own thread's waiter. */
   efs_buf_pressure_begin(&asker);efs_buf_pressure_need(16u<<20,0);efs_buf_pressure_reset();
   efs_buf_pressure_scratch();
-  assert(!waiter_changed(&asker));                /* none yet: live is at the cap */
+  assert(!waiter_changed(&asker));                /* none yet: the copy slots are all taken */
   free_in_thread(scratch[0]);
   assert(waiter_changed(&asker));
   efs_buf_pressure_end(&asker);
@@ -197,34 +223,37 @@ int main(int argc,char **argv){
   prefill();fail_malloc=1;
   run_writers(1);
   printf("malloc rc=%d waited_ms=%llu\n",results[0],(unsigned long long)waited[0]);
-  assert(results[0]==-ENOMEM);assert(waited[0]<2000);
+  assert(results[0]==-ENOMEM);assert(calls==0);   /* refused at once: no wait was entered */
  }else if(!strcmp(argv[1],"partial")){
-  /* Only 16 scratch chunks are left: the cohort of 32 is cut after 16 PUTs. Nothing else will
-   * ever REPORT them, so the cut cohort must publish what it PUT or the scratch never returns. */
+  /* 24 copies of room are left above the parity reserve: the cohort of 32 is cut after 24 copies,
+   * which PUT (their parity fits the reserve). Nothing else will ever REPORT them, so the cut
+   * cohort must publish what it PUT or their bodies stay. */
   prefill();
-  void *held[240];
+  enum{HELD=256-24-(int)(BUF_PARITY_RESERVE/CH)};
+  void *held[HELD];
   efs_buf_drain_enter();
-  for(int i=0;i<240;i++){held[i]=efs_buf_alloc(CH);assert(held[i]);}
+  for(int i=0;i<HELD;i++){held[i]=efs_buf_alloc(CH);assert(held[i]);}
   efs_buf_drain_leave();
   setenv("K170_BUDGET_MS","3000",1);
   run_writers(1);
-  printf("partial rc=%d waited_ms=%llu reports=%u\n",results[0],(unsigned long long)waited[0],reports);
-  assert(results[0]==0&&waited[0]<1500);
-  for(int i=0;i<240;i++)efs_buf_free(held[i],CH);
+  printf("partial rc=%d waited_ms=%llu reports=%u flushes=%u\n",results[0],(unsigned long long)waited[0],reports,flushes);
+  assert(results[0]==0&&reports>=1);
+  for(int i=0;i<HELD;i++)efs_buf_free(held[i],CH);
  }else if(!strcmp(argv[1],"deadline")){
   /* Scratch that never comes back: wait for it once, end at the deadline with EAGAIN, no polling. */
   prefill();
-  void *held[256];
+  enum{HELD3=256-(int)(BUF_PARITY_RESERVE/CH)};   /* every copy slot above the parity reserve */
+  void *held[HELD3];
   efs_buf_drain_enter();
-  for(int i=0;i<256;i++){held[i]=efs_buf_alloc(CH);assert(held[i]);}
+  for(int i=0;i<HELD3;i++){held[i]=efs_buf_alloc(CH);assert(held[i]);}
   efs_buf_drain_leave();
   setenv("K170_BUDGET_MS","200",1);
   unsigned c0=calls;
   run_writers(1);
-  printf("deadline rc=%d waited_ms=%llu cond_waits=%u\n",results[0],(unsigned long long)waited[0],calls-c0);
-  assert(results[0]==-EAGAIN&&waited[0]>=200&&waited[0]<2000);
-  assert(calls-c0<=2);
-  for(int i=0;i<256;i++)efs_buf_free(held[i],CH);
+  printf("deadline rc=%d waited_ms=%llu cond_waits=%u flushes=%u\n",results[0],(unsigned long long)waited[0],calls-c0,flushes);
+  assert(results[0]==-EAGAIN&&waited[0]>=200);
+  assert(calls-c0<=2&&flushes==1);        /* one refused pass, one wait: no retry without an event */
+  for(int i=0;i<HELD3;i++)efs_buf_free(held[i],CH);
  }else assert(!"mode");
  return 0;
 }

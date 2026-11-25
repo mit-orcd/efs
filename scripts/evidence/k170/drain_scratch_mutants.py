@@ -8,7 +8,12 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[3]
 M = [  # (name, file, old, new, mode)
  ('scratch wake clause dropped', 'src/client/bufpool.c', ' ||\n                          (w->scratch && scratch_room_locked())', '', 'wake'),
- ('registration ignores room that exists', 'src/client/bufpool.c', '        if (scratch_room_locked())\n            t_pressure_waiter->changed = 1;\n', '', 'wake'),
+ ('scratch room ignores the parity reserve', 'src/client/bufpool.c', ' + EFS_CHUNK_SIZE + BUF_PARITY_RESERVE <= ', ' + EFS_CHUNK_SIZE <= ', 'wake'),
+ ('copies take the parity headroom', 'src/client/bufpool.c', 'limit = limit > BUF_PARITY_RESERVE ? limit - BUF_PARITY_RESERVE : 0;', '(void)0;', 'partial'),
+ ('scratch flag never cleared by reset', 'src/client/bufpool.c', '        t_pressure_waiter->scratch = 0;\n', '', 'wake'),
+ ('a malloc failure counts as a refusal', 'src/client/bufpool.c', 'if (!p && !malloc_failed && speculative_in != 1)', 'if (!p && speculative_in != 1)', 'malloc'),
+ ('a prefetch refusal counts', 'src/client/bufpool.c', 'if (!p && !malloc_failed && speculative_in != 1)', 'if (!p && !malloc_failed)', 'wake'),
+ ('the cut keeps trying instead of waiting', 'src/client/efs_fuse/write.c', '                efs_buf_pressure_scratch();\n                break;', '                efs_buf_pressure_scratch();\n                continue;', 'deadline'),
  ('scratch room wakes every waiter, asked or not', 'src/client/bufpool.c', '(w->scratch && scratch_room_locked())', '(scratch_room_locked())', 'wake'),
  ('a cut cohort is not reported', 'src/client/efs_fuse/append.c', 'if (rc == EFS_OK || rc == EFS_ERR_NOMEM) {', 'if (rc == EFS_OK) {', 'partial'),
  ('every NOMEM waits (a malloc failure too)', 'src/client/efs_fuse/write.c', 'efs_buf_alloc_refusals() != refused', '1', 'malloc'),
@@ -32,6 +37,8 @@ for name, f, old, new, mode in M:
             why = (r.stderr.decode(errors='replace').strip().splitlines() or [''])[-1][:80]
         except subprocess.TimeoutExpired:
             rc, why = -1, 'timeout'
-        print('%-52s %s (%s rc=%d) %s' % (name, 'KILLED' if rc else 'SURVIVED', mode, rc, why))
-        bad += rc == 0
+        # A mutant that does not build or hangs is not a test verdict: only an assertion counts.
+        killed = rc != 0 and 'Assertion' in (r.stderr.decode(errors='replace') if rc > 0 else '')
+        print('%-52s %s (%s rc=%d) %s' % (name, 'KILLED' if killed else 'SURVIVED' if rc == 0 else 'NOT-A-KILL', mode, rc, why))
+        bad += not killed
 sys.exit(1 if bad else 0)
