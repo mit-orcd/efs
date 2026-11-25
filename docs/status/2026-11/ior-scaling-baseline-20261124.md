@@ -21,7 +21,7 @@ Per run: fresh stores, N members on `127.0.0.1:18900..` (seed listens, the other
 | easy write / read | `-a POSIX -F -e -C -i 1 -t 2m -b 512m -w -k` / `-r -k` (file per process, 2 MiB sequential, IO500 ior-easy shape; `-C` reads another task's file) | 8 GiB |
 | hard write / read | `-a POSIX -e -C -i 1 -t 47008 -b 47008 -s 4000 -w -k` / `-r -k` (shared file per mount, 47008-byte interleaved transfers, IO500 ior-hard shape) | 3 GiB (4 shared files) |
 
-Why four mounts: see section 4, one mount is the limit. Why 16 tasks of 512 MiB and 4000 segments: the single-mount client fails above 8 tasks, and these sizes make a run take under two minutes so that three runs per size fit one quiet window. The IO500 stonewalling (`-D`) and `-O` verify options are not used.
+**Load rule until K170 is fixed:** at most 8 tasks per mount (this baseline uses 4); a mount offered 16 easy-write tasks fails with ENOMEM (F1, K170). Why four mounts: see section 4, one mount is the limit. Why 16 tasks of 512 MiB and 4000 segments: the single-mount client fails above 8 tasks, and these sizes make a run take under two minutes so that three runs per size fit one quiet window. The IO500 stonewalling (`-D`) and `-O` verify options are not used.
 
 Command (per size set, in `screen`, `SCREENDIR=$HOME/.screen`):
 
