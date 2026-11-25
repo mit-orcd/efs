@@ -4,35 +4,38 @@
 # timeout_s: the group and everything it started is killed after it (FAIL TIMEOUT). ceiling_src says where each number comes from; a guess is marked so. Never raise one to hide a hang.
 # proof: a regex the group output must match for an RDMA claim, or @host_env (a gate result.json shows --rdma-dev present); otherwise the group is NOTRUN.
 # Order is run order. members 0 = not applicable; wall_min 0 = unmeasured.
+# Run order is the order of this file: shortest wall_min first, longest last, so a group that breaks early is seen early. Hh and Hi (unmeasured, 3,600 s ceiling) sit after the groups under 25 min so a hang costs the least.
 group	transport	members	wall_min	timeout_s	ceiling_src	proof	command
-G	tcp	3	30	1800	plan page run G: 30 min	-	make -j16 all efsd && EFS_TEST_JOBS=8 EFS_TEST_TARGET=test-all bash scripts/make_test_summary.sh
-DC	tcp	0	120	7200	plan page run DC: 120 min	-	make decoder-check
-Q3T	tcp	3	54	3240	plan page run Q: 54 min (Q3, measured by V2)	-	python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate {SHA} --work {DIR}/q3t/w --out {DIR}/q3t/o
-Q6T	tcp	6	55	3300	plan page run Q: 55 min (measured)	-	python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-6 --candidate {SHA} --work {DIR}/q6t/w --out {DIR}/q6t/o
-Q9T	tcp	9	80	4800	plan page run Q: 80 min (assumed)	-	python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-9 --candidate {SHA} --work {DIR}/q9t/w --out {DIR}/q9t/o
-Q3R	rdma	3	54	3240	plan page run Q: 54 min	@host_env	python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate {SHA} --work {DIR}/q3r/w --out {DIR}/q3r/o --rdma-dev {RDMA_DEV}
-Q6R	rdma	6	55	3300	plan page run Q: 55 min	@host_env	python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-6 --candidate {SHA} --work {DIR}/q6r/w --out {DIR}/q6r/o --rdma-dev {RDMA_DEV}
-Q9R	rdma	9	80	4800	plan page run Q: 80 min	@host_env	python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-9 --candidate {SHA} --work {DIR}/q9r/w --out {DIR}/q9r/o --rdma-dev {RDMA_DEV}
-OT	tcp	3	72	4320	plan page run OT: 65+7 min	-	scripts/evidence/x6/own_runs.sh {SRC} {FAULTS} {DIR}/ot tcp
-OR	rdma	3	74	4440	plan page run OR: 74 min	(?i)transport[=: ]+rdma	scripts/evidence/x6/own_runs.sh {SRC} {FAULTS} {DIR}/or rdma
-SC	tcp	3	10	200	tests/budgets.tsv:95, 10 x 20 s	-	for i in 1 2 3 4 5 6 7 8 9 10; do python3 tests/test_k38_shared_chunk_pressure.py --clients 2 || exit 1; done
-SAN	tcp	0	18	1080	plan page run SAN: 18 min	-	tests/sanitizer_check.sh asan && tests/sanitizer_check.sh tsan
-E3	tcp	5	10	475	tests/budgets.tsv:110 and :112, 200 + 275 s	-	python3 tests/test_e3_catchup.py 3 && python3 tests/test_e3_catchup.py 5
-SIT	tcp	3	480	28800	plan page run SI: 8 h deadline (no deadline in run_cmds.sh or the cmds file)	-	scripts/evidence/x6/run_cmds.sh {SRC} {FAULTS} {DIR}/sit si tcp scripts/evidence/task-ey/controller/h/tcp-h15.cmds
-SIR	rdma	3	480	28800	plan page run SI: 8 h deadline (same)	(?i)transport[=: ]+rdma	scripts/evidence/x6/run_cmds.sh {SRC} {FAULTS} {DIR}/sir si rdma scripts/evidence/task-ey/controller/h/tcp-h15.cmds
-SK	tcp	7	270	16200	plan page run SK: 4.5 h	-	python3 scripts/soak.py --work {DIR}/sk/w --out {DIR}/sk/o --hours 4 --profile endurance --source {SHA}
 Ha	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k12/create_lost_reply.py --work {DIR}/ha
 Hb	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k05/partition_client.py --work {DIR}/hb
 Hc	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k21/seven_clients.py --work {DIR}/hc
-Hd	tcp	3	2	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k33/addition_under_load.py --work {DIR}/hd
 He	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k118/local_rebuild.py --work {DIR}/he
-Hg	tcp	3	62	3720	plan page run Hg: 62 min	-	cd {FAULTS} && python3 scripts/evidence/k17/c1_one_host.py --seconds 3600 --work {DIR}/hg
-Hh	tcp	3	0	3600	guess (plan: see its page)	-	cd {FAULTS} && python3 scripts/evidence/k18/ior_hard.py --work {DIR}/hh
-K111	tcp	5	30	7200	guess: 2 x 60 rounds, unmeasured	-	python3 scripts/evidence/k111/second_kill.py --rel {SRC} --root {DIR}/k111a/run --port 19600 --members 3 --rounds 60 && python3 scripts/evidence/k111/second_kill.py --rel {SRC} --root {DIR}/k111b/run --port 19650 --members 5 --rounds 60
+Hd	tcp	3	2	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k33/addition_under_load.py --work {DIR}/hd
 K125	tcp	3	3	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	python3 tests/live/append_failover.py --root {DIR}/k125/run --port 19500 --rel {SRC} --records 8000 --writers 4 --failover kill --interval 4 --first-event 3 --down 5
-K106	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	python3 tests/test_k106_halt_fsync_live.py
-LF	tcp	4	20	1200	plan page run LF: about 20 min	-	mkdir -p {DIR}/lf; pids=; for i in 1 2 3 4 5 6; do python3 scripts/evidence/k163/live_fence.py {SRC} 6 > {DIR}/lf/$i.log 2>&1 & pids="$pids $!"; done; rc=0; for p in $pids; do wait $p || rc=1; done; cat {DIR}/lf/*.log; exit $rc
-RH	tcp	3	5	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k164/rmdir_window.py && python3 scripts/evidence/k164/held_create_rmdir.py && python3 scripts/evidence/k164/rmdir_create_race.py && python3 scripts/evidence/k166/rename_into_rmdir.py
 PN	tcp	3	3	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	python3 scripts/evidence/k159/unconsumed_pin.py
+RH	tcp	3	5	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k164/rmdir_window.py && python3 scripts/evidence/k164/held_create_rmdir.py && python3 scripts/evidence/k164/rmdir_create_race.py && python3 scripts/evidence/k166/rename_into_rmdir.py
+SC	tcp	3	10	200	tests/budgets.tsv:95, 10 x 20 s	-	for i in 1 2 3 4 5 6 7 8 9 10; do python3 tests/test_k38_shared_chunk_pressure.py --clients 2 || exit 1; done
+E3	tcp	5	10	475	tests/budgets.tsv:110 and :112, 200 + 275 s	-	python3 tests/test_e3_catchup.py 3 && python3 tests/test_e3_catchup.py 5
 RN	tcp	3	10	600	600 s floor (mine): three fault-build reproducers of a few seconds each	-	cd {FAULTS} && python3 scripts/evidence/k165/held_pin_truncate.py && MODE=fail python3 scripts/evidence/k165/held_pin_truncate.py && python3 scripts/evidence/k165/split_drop.py
+SAN	tcp	0	18	1080	plan page run SAN: 18 min	-	tests/sanitizer_check.sh asan && tests/sanitizer_check.sh tsan
+K106	tcp	3	20	1200	30 x 40 s: one run takes about 40 s (tests/test_k106_halt_fsync_live.py, k106-halt-fsync-20261112.md line 30, amd Nov 12); not re-measured on node9900 or fstor007 (both loaded by other work Nov 25)	-	p=0; for i in $(seq 1 30); do s=$(date +%s); out=$(python3 tests/test_k106_halt_fsync_live.py 2>&1); rc=$?; echo "run $i rc $rc $(( $(date +%s) - s )) s"; case "$out" in *NOTRUN*) echo "$out"; echo "VERDICT K106 NOTRUN run $i"; exit 3;; esac; [ $rc -eq 0 ] && p=$((p+1)) || echo "$out" | tail -30; done; if [ $p -eq 30 ]; then echo "VERDICT K106 PASS 30 of 30"; else echo "VERDICT K106 FAIL $p of 30"; exit 1; fi
+Hh	tcp	3	0	3600	guess (plan: see its page)	-	cd {FAULTS} && python3 scripts/evidence/k18/ior_hard.py --work {DIR}/hh
+Hi	tcp	3	0	3600	guess (K038 --cases 8:2, unmeasured)	-	cd {FAULTS} && python3 scripts/evidence/k18/ior_hard.py --work {DIR}/hi --cases 8:2 --no-restart-scan
+G	tcp	3	30	1800	plan page run G: 30 min	-	make -j16 all efsd && EFS_TEST_JOBS=8 EFS_TEST_TARGET=test-all bash scripts/make_test_summary.sh
+K111	tcp	5	30	7200	guess: 2 x 60 rounds, unmeasured	-	python3 scripts/evidence/k111/second_kill.py --rel {SRC} --root {DIR}/k111a/run --port 19600 --members 3 --rounds 60 && python3 scripts/evidence/k111/second_kill.py --rel {SRC} --root {DIR}/k111b/run --port 19650 --members 5 --rounds 60
 ML	tcp	3	30	1800	guess (plan: 30 min assumed)	-	cd {FAULTS} && K161_SUITE=1 python3 scripts/evidence/k161/mkdir_create_loop.py
+LF	tcp	4	40	2400	2 passes of 6 copies for the row's 72 fences: 2 x plan page run LF 20 min	-	mkdir -p {DIR}/lf; rc=0; for pass in 1 2; do pids=; for c in 1 2 3 4 5 6; do python3 scripts/evidence/k163/live_fence.py {SRC} 6 > {DIR}/lf/$pass-$c.log 2>&1 & pids="$pids $!"; done; for p in $pids; do wait $p || rc=1; done; done; cat {DIR}/lf/*.log; exit $rc
+Q3T	tcp	3	54	3240	plan page run Q: 54 min (Q3, measured by V2)	-	python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate {SHA} --work {DIR}/q3t/w --out {DIR}/q3t/o
+Q3R	rdma	3	54	3240	plan page run Q: 54 min	@host_env	python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate {SHA} --work {DIR}/q3r/w --out {DIR}/q3r/o --rdma-dev {RDMA_DEV}
+Q6T	tcp	6	55	3300	plan page run Q: 55 min (measured)	-	python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-6 --candidate {SHA} --work {DIR}/q6t/w --out {DIR}/q6t/o
+Q6R	rdma	6	55	3300	plan page run Q: 55 min	@host_env	python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-6 --candidate {SHA} --work {DIR}/q6r/w --out {DIR}/q6r/o --rdma-dev {RDMA_DEV}
+Hg	tcp	3	62	3720	plan page run Hg: 62 min	-	cd {FAULTS} && python3 scripts/evidence/k17/c1_one_host.py --seconds 3600 --work {DIR}/hg
+OT	tcp	3	72	4320	plan page run OT: 65+7 min	-	scripts/evidence/x6/own_runs.sh {SRC} {FAULTS} {DIR}/ot tcp
+OR	rdma	3	74	4440	plan page run OR: 74 min	(?m)^MEMBER-TRANSPORT +\d+ efsd: transport rdma: rdma on \S+	scripts/evidence/x6/own_runs.sh {SRC} {FAULTS} {DIR}/or rdma
+Q9T	tcp	9	80	4800	plan page run Q: 80 min (assumed)	-	python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-9 --candidate {SHA} --work {DIR}/q9t/w --out {DIR}/q9t/o
+Q9R	rdma	9	80	4800	plan page run Q: 80 min	@host_env	python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-9 --candidate {SHA} --work {DIR}/q9r/w --out {DIR}/q9r/o --rdma-dev {RDMA_DEV}
+DC	tcp	0	120	7200	plan page run DC: 120 min	-	make decoder-check
+SK	tcp	7	270	16200	plan page run SK: 4.5 h	-	python3 scripts/soak.py --work {DIR}/sk/w --out {DIR}/sk/o --hours 4 --profile endurance --source {SHA}
+SR	rdma	7	270	16200	same as SK: plan page run SK 4.5 h (D63, RDMA mode)	-	python3 scripts/soak.py --work {DIR}/sr/w --out {DIR}/sr/o --hours 4 --profile endurance --source {SHA} --transport rdma --rdma-dev {RDMA_DEV} --rdma-ip {RDMA_IP}
+SIT	tcp	3	480	28800	plan page run SI: 8 h deadline (no deadline in run_cmds.sh or the cmds file)	-	scripts/evidence/x6/run_cmds.sh {SRC} {FAULTS} {DIR}/sit si tcp scripts/evidence/task-ey/controller/h/tcp-h15.cmds
+SIR	rdma	3	480	28800	plan page run SI: 8 h deadline (same)	(?m)^MEMBER-TRANSPORT +\d+ efsd: transport rdma: rdma on \S+	scripts/evidence/x6/run_cmds.sh {SRC} {FAULTS} {DIR}/sir si rdma scripts/evidence/task-ey/controller/h/tcp-h15.cmds

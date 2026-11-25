@@ -76,11 +76,12 @@ python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--inc
 | E3 | `tests/test_e3_catchup.py 3` and `5`: non-zero on a mismatch |
 | SIT, SIR | `run_cmds.sh` over `tcp-h15.cmds`: each command's exit |
 | SK | `scripts/soak.py`: non-zero when a check fails, 77 is a skip; tcp |
+| SR | the same soak with `--transport rdma --rdma-dev {RDMA_DEV} --rdma-ip {RDMA_IP}` (D63): every member and mount must print its `transport rdma: rdma on <dev>` start line (kept in `transport.txt` of the soak output) or the run fails; `result.json` says the transport. Holds K015, K029, K043 with `OT`, `OR` and `SK` |
 | Ha, Hb, Hc, Hd, He, Hg, Hh | `scripts/evidence/v1/common.py` `main`: 0 only when every `VERDICT` row passed, 1 otherwise, 3 NOTRUN without FUSE |
 | K111 | `scripts/evidence/k111/second_kill.py --rounds 60`, 3 and 5 members: 1 unless every round ran, every write succeeded, no fsync stayed at EIO and **every readback matched** (a readback that fails with an errno is not a match) |
 | K125 | `tests/live/append_failover.py`: its own `rc` |
-| K106 | `tests/test_k106_halt_fsync_live.py`: any operation error fails; NOTRUN prints a NOTRUN line, exit 0 |
-| LF | six parallel copies of `scripts/evidence/k163/live_fence.py {SRC} 6` (36 fences), exit 1 if any failed; each copy exits 1 when any `raft-session fence` exits non-zero |
+| K106 | thirty runs of `tests/test_k106_halt_fsync_live.py`: PASS only for 30 of 30, FAIL with the count otherwise, NOTRUN when a run prints NOTRUN (no FUSE) |
+| LF | two passes of six parallel copies of `scripts/evidence/k163/live_fence.py {SRC} 6` (72 fences), exit 1 if any failed; each copy exits 1 when any `raft-session fence` exits non-zero |
 | RH | the four K164 and K166 scripts joined with `&&`: 0 no defect, 1 defect, 2 setup failure (FAIL here), `NOTRUN` without the fault client |
 | PN | `scripts/evidence/k159/unconsumed_pin.py`: exits 1 when the other mount's rename, truncate or unlink of a pinned name is blocked or refused. **This is a different property from K159's invariant** (a rename over a name is atomic for a concurrent open), which `tests/test_k131_rename_open.py` in `G` covers; lease counts are reported, not asserted |
 | RN | K165's three fault-build reproducers (`held_pin_truncate.py` in hold mode and `MODE=fail`, `split_drop.py`): exit 1 on a violation, 2 on a setup failure (both read as FAIL here) |
@@ -92,7 +93,7 @@ Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/
 
 ## Findings for the plan page (not corrected here)
 
-- **No RDMA soak.** `scripts/soak.py` strips every `EFS_*` variable and sets `EFS_TRANSPORT=tcp` (`run`, lines 619 to 621). The plan page's `SK` row (line 41, "5 to 7 members, RDMA", `EFS_TRANSPORT=rdma`) credits an RDMA soak to **K015, K029 and K043** ("4 h RDMA soak with the kill schedule"); the group `SK` is labelled tcp and the exported variable does nothing.
+- **RDMA soak (resolved by D63, Nov 25).** `scripts/soak.py` used to clear every `EFS_*` variable and force `EFS_TRANSPORT=tcp`, so the plan page's `SK` row credited K015, K029 and K043 with an RDMA soak that did not exist. The user decided "Add RDMA soak" (D63): `scripts/soak.py --transport rdma --rdma-dev DEV --rdma-ip IP` (tcp stays the default and unchanged; both options are required for rdma and refused with tcp) starts the members and mounts with `EFS_TRANSPORT=rdma` and `EFS_RDMA_DEV`, fails the run at start unless every member and mount printed its `transport rdma: rdma on DEV` line, checks again after each node addition, restart and remount, and keeps the lines in `transport.txt`. Group `SR` runs it (fstor007, 4 h, same ceiling as `SK`); `SK` stays as the TCP soak. `--rdma-ip` is recorded in the result and not otherwise used: the soak's members listen on loopback endpoints. Not run: the 15 minute rehearsal over RDMA on fstor007 and over TCP on node9900 waits for a quiet host.
 - **No RDMA mode in `SC`.** `tests/test_k38_shared_chunk_pressure.py` never selects a transport and no RDMA address is passed to its members, so the "tcp, then rdma" cell of K038, K040 and K153 (page line 36) cannot be shown by it; the group `SCR` was removed. K040 reads "TCP and RDMA" on the plan page and is now TCP only.
 - **Reproducer exit codes before this round:** `live_fence.py`, `second_kill.py` and `unconsumed_pin.py` returned 0 whatever they saw; `live_fence.py` also ran one copy of six rounds, not six copies in parallel.
 - **`qualify.py` exit 3** for a run with a NOTRUN gate (page line 44 had the risk the wrong way round).
@@ -101,31 +102,94 @@ Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/
 
 | Row | K row says | The plan and driver run |
 | --- | --- | --- |
-| K106 | `tests/test_k106_inflight_live.py` and the halt-fsync gate | `test_k106_inflight_live` is now a recipe test of the row (in `G`) and the hand test `tests/test_k106_halt_fsync_live.py` runs as group `K106` (4 of 30 still fail on the fixed tree, so it will FAIL until decided) |
-| K159 | `tests/test_k131_rename_open.py`, `tests/test_k159_lookup_pin.py`, `tests/test_k159_lookup_retry.py` | the last two are now listed as recipe tests of the row; `PN` is extra and checks only that other mounts are not blocked |
-| K038 | `ior hard` rerun on a wave 91 build, user acceptance; the plan says `--cases 8:2` | `Hh` runs the script's default cases (`4:1,36:9`) and `SC` is TCP only; `--cases 8:2` is not run |
+| K106 | `tests/test_k106_inflight_live.py` and the halt-fsync gate | both: the recipe test in `G` and the group `K106` (`tests/test_k106_halt_fsync_live.py`); the row is the worst of them (coordinator, Nov 25) |
+| K159 | `tests/test_k131_rename_open.py`, `tests/test_k159_lookup_pin.py`, `tests/test_k159_lookup_retry.py` | the three are recipe tests of the row; `PN` stays as one more check (coordinator, Nov 25) |
+| K038 | `ior hard` rerun, two clients, no EIO: `--cases 8:2 --no-restart-scan` | group `Hi` runs exactly that (`Hh` keeps K018's default cases `4:1,36:9`); `SC` stays as a second check (coordinator, Nov 25) |
 | K157 | E2 stop and start gate at 6 and 9 members and on RDMA; `qualify.py` 6 members `--gates d4-progress,posix-durability` | the whole `Q6T` cell runs and only its `d4-progress` and `posix-durability` gates answer the row; 9 members and RDMA are not requested for K157 |
-| K163 | `live_fence.py`: 72 of 72 on the fix | six parallel copies of six rounds (36 fences, plan "36 of 36") |
+| K163 | `live_fence.py`: 72 of 72 on the fix | `LF` runs two passes of six parallel copies of six rounds: 72 fences (coordinator, Nov 25) |
 | K111 | 60 rounds at 3 and 5 members | `--rounds 60` at both (was 20) |
-| K015, K029, K043 | RDMA soak | tcp soak, see above |
+| K015, K029, K043 | RDMA soak | `SR` (D63) next to `SK` (TCP): the rows are credited with the RDMA soak only when its `transport.txt` shows every member on RDMA |
 | K105 | a `candidate-gone` line observed in a run (or the next sighting explained), to show the new branch ran | **NOTRUN, tier c.** Absence of the line proves nothing and the member logs are mostly not under `DIR`; no group keeps them. Needs a group that keeps member logs and greps them |
-| K049 | asan then tsan on an RDMA host | `SAN` is tcp (see its row above); K049's RDMA part is not shown by any group |
-| K016 (RDMA cells) | RDMA cells read through the checked GET | `Q3R`, `Q6R`, `Q9R` answer with `e1-manifest` (**my choice**, no gate is named) |
-| OR, SIR | RDMA | NOTRUN unless the output shows `transport rdma`; efsd prints no transport line, so expect NOTRUN until the product or a harness prints one |
+| K049 | asan then tsan; reproducer `rdma_handler_alignment` in `make asan-check` and `make tsan-check` (a unit test, no HCA) | `SAN` is the row's check and counts for its verdict; that no RDMA host ran it stays a note (coordinator, Nov 25) |
+| K016 | `test_frag_record`, `test_store_durability`, `test_store_gc`, `tests/test_get_integrity.py`; F4 `fragment-integrity` | those four are the row's recipe tests (in `G`); `Q3T` answers with `fragment-integrity`; `Q3R`, `Q6R`, `Q9R` answer with `e1-manifest` (coordinator, Nov 25) |
+| OR, SIR | RDMA | PASS only if the output shows an efsd member that started on RDMA: `efsd: transport rdma: rdma on <dev> (TCP carries setup)` (`src/common/rdma.c`, `efs_transport_startup`). **Corrected Nov 25:** earlier I wrote that efsd prints no transport line; it does, on stderr at start. It was lost because each repetition's member logs are in the repetition's `$T`, deleted before the group ends; `run_cmds.sh` now copies the unique transport lines (`MEMBER-TRANSPORT <n> efsd: transport ...`) into the repetition log before deleting `$T`, and the proof regex reads those. Per repetition (coordinator, Nov 25): a repetition that started members (`n*.log` present) and shows no `transport rdma: rdma on` line gets `NOTRUN: <label> rep <i> started members and none shows rdma` in its log, which makes the group NOTRUN. Every line of an rdma batch runs with `EFS_TRANSPORT=rdma`, so an efsd that cannot use RDMA refuses to start. Remaining weakness: a repetition passes if some member showed RDMA, not every member |
 
 ## Phase 2 commands (prepared, not run)
 
-Run each in a screen on its host after `git archive` of the candidate, a build of `SRC` and `FAULTS` (fault build), and the build identity matching `SHA`. Raw output goes to `~/efs-artifacts/s6-20261124/<name>`, outside Git.
+**Scope of the dry run (coordinator, Nov 25).** `--skip SK,SR,SIT,SIR` leaves out the 4 hour soaks (TCP `SK`, RDMA `SR`) and the two 8 hour stalled-follower runs; those go once, on the final candidate (D60 question 4). The dry run finds broken commands and failing rows. TCP is about 11.0 h, RDMA about 4.4 h. Rows that depend only on these groups (K022, K108, K109, K113) read NOTRUN with every check SKIP in the dry run, reason "skipped in this attempt: SK,SIT,SIR" (coordinator: no separate SKIP row verdict); K015, K029 and K043 lose their SK and SR checks (SKIP) and keep OT and OR. Their Owed lines ask for an RDMA soak: the user decided to add one (D63), group `SR`.
+
+**Host facts (coordinator, probed read-only Nov 25).** Both hosts have `/dev/fuse`, `/usr/bin/fusermount3`, Python 3.9.25 and ior at `$HOME/efs-tools/ior-4.0.0/bin/ior` (shared home); fstor007 has valgrind, node9900 does not (no group needs it). `efs-fuse` is built only with libfuse from a prefix: `EFS_FUSE_PREFIX=/data1/efs/deps/libfuse` on node9900 (read-only use), `EFS_FUSE_PREFIX=/tmp/efs-merge117-fuse` on fstor007 (leave that directory alone). `TMPDIR=/tmp/efs-s6-tmp`. Build with `EFS_GIT_ID=<full sha>` so the identity gate matches. The RDMA address on fstor007 is 172.16.4.127 (netdev `ibp33s0f0` behind `mlx5_0`).
+
+On each host: `SHA` is the devel head of the wave before the run; `SRC=/tmp/efs-s6-src` and `FAULTS=/tmp/efs-s6-faults` come from `COPYFILE_DISABLE=1 git archive SHA | gzip | orcd HOST "tar -xz -C DIR"`. Build `SRC` with `EFS_GIT_ID=SHA EFS_FUSE_PREFIX=... make -j16 all efsd efs-fuse efs-mgmt` and `FAULTS` with `EFS_FAULTS=1` and the same variables plus `tests/faults/efsd tests/faults/symlink-replay-client`; check both with `efsd --version`. Artifacts: `$HOME/efs-artifacts/s6-20261124/{tcp,rdma}` (the driver wants them absent or empty), console copies `{tcp,rdma}.out` beside them. Screens: `s6-tcp` on node9900, `s6-rdma` on fstor007, `SCREENDIR=$HOME/.screen`.
 
 ```bash
-# TCP, node9900 (26 groups)
-python3 scripts/candidate_run.py --transport tcp --src $SRC --faults $FAULTS --sha $SHA --dir ~/efs-artifacts/s6-20261124/tcp
-# RDMA, fstor007 (5 groups); --rdma-ip is the address of the mlx5_0 port, read it from `ip -br a` on the host
-python3 scripts/candidate_run.py --transport rdma --rdma-dev mlx5_0 --rdma-ip $IP --src $SRC --faults $FAULTS --sha $SHA --dir ~/efs-artifacts/s6-20261124/rdma
-python3 scripts/candidate_run.py --combine ~/efs-artifacts/s6-20261124/tcp ~/efs-artifacts/s6-20261124/rdma --plan scripts/candidate_plan.tsv
+# node9900
+export TMPDIR=/tmp/efs-s6-tmp; mkdir -p $TMPDIR
+SCREENDIR=$HOME/.screen screen -dmS s6-tcp bash -c 'cd /tmp/efs-s6-src && TMPDIR=/tmp/efs-s6-tmp python3 scripts/candidate_run.py --transport tcp --skip SK,SR,SIT,SIR --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha SHA --dir $HOME/efs-artifacts/s6-20261124/tcp > $HOME/efs-artifacts/s6-20261124/tcp.out 2>&1'
+# fstor007
+SCREENDIR=$HOME/.screen screen -dmS s6-rdma bash -c 'cd /tmp/efs-s6-src && TMPDIR=/tmp/efs-s6-tmp python3 scripts/candidate_run.py --transport rdma --rdma-dev mlx5_0 --rdma-ip 172.16.4.127 --skip SK,SR,SIT,SIR --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha SHA --dir $HOME/efs-artifacts/s6-20261124/rdma > $HOME/efs-artifacts/s6-20261124/rdma.out 2>&1'
+# afterwards, on the Mac with both directories copied back (SHA256SUMS first)
+python3 scripts/candidate_run.py --combine tcp rdma --plan scripts/candidate_plan.tsv
 ```
 
-Expected wall time (the `wall_min` column of `candidate_groups.tsv`, serial): TCP **1,369 min (22.8 h)**: G 30, DC 120, Q3T 54, Q6T 55, Q9T 80, OT 72, SC 10, SAN 18, E3 10, SIT 480, SK 270, Ha 1, Hb 1, Hc 1, Hd 2, He 1, Hg 62, Hh 0, K111 30, K125 3, K106 1, LF 20, RH 5, PN 3, RN 10, ML 30. RDMA **743 min (12.4 h)**: Q3R 54, Q6R 55, Q9R 80, OR 74, SIR 480. Ceilings add up to 1,582 min (TCP) and 743 min (RDMA). The two hosts run in parallel, so the wall time is the TCP host's. To split TCP, run `--groups` lists into separate new directories (SIT 8 h and SK 4.5 h are the long ones) and combine all of them; every group is run once, so the split loses nothing. Not yet run on any host: expect the first run to find setup errors that these numbers do not include.
+Group order and expected wall time (the order of `candidate_groups.tsv`, shortest first; `Hh` and `Hi` sit after the groups under 25 min so a hang costs the least):
+
+**TCP order** (file order = run order; start in minutes from the beginning):
+
+| # | group | members | wall min | ceiling s | starts at min |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Ha | 3 | 1 | 600 | 0 |
+| 2 | Hb | 3 | 1 | 600 | 1 |
+| 3 | Hc | 3 | 1 | 600 | 2 |
+| 4 | He | 3 | 1 | 600 | 3 |
+| 5 | Hd | 3 | 2 | 600 | 4 |
+| 6 | K125 | 3 | 3 | 600 | 6 |
+| 7 | PN | 3 | 3 | 600 | 9 |
+| 8 | RH | 3 | 5 | 600 | 12 |
+| 9 | SC | 3 | 10 | 200 | 17 |
+| 10 | E3 | 5 | 10 | 475 | 27 |
+| 11 | RN | 3 | 10 | 600 | 37 |
+| 12 | SAN | 0 | 18 | 1080 | 47 |
+| 13 | K106 | 3 | 20 | 1200 | 65 |
+| 14 | Hh | 3 | 0 | 3600 | 85 |
+| 15 | Hi | 3 | 0 | 3600 | 85 |
+| 16 | G | 3 | 30 | 1800 | 85 |
+| 17 | K111 | 5 | 30 | 7200 | 115 |
+| 18 | ML | 3 | 30 | 1800 | 145 |
+| 19 | LF | 4 | 40 | 2400 | 175 |
+| 20 | Q3T | 3 | 54 | 3240 | 215 |
+| 21 | Q6T | 6 | 55 | 3300 | 269 |
+| 22 | Hg | 3 | 62 | 3720 | 324 |
+| 23 | OT | 3 | 72 | 4320 | 386 |
+| 24 | Q9T | 9 | 80 | 4800 | 458 |
+| 25 | DC | 0 | 120 | 7200 | 538 |
+
+Total 658 min (11.0 h); Hh and Hi are unmeasured and counted as 0.
+
+**RDMA order** (file order = run order; start in minutes from the beginning):
+
+| # | group | members | wall min | ceiling s | starts at min |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Q3R | 3 | 54 | 3240 | 0 |
+| 2 | Q6R | 6 | 55 | 3300 | 54 |
+| 3 | OR | 3 | 74 | 4440 | 109 |
+| 4 | Q9R | 9 | 80 | 4800 | 183 |
+
+Total 263 min (4.4 h); Hh and Hi are unmeasured and counted as 0.
+
+The hosts run in parallel, so the dry run takes the TCP host's time. Not yet run on any host: expect setup errors that these numbers do not include.
+
+**K106's "4 of 30" and the group (coordinator, Nov 25).** The count comes from `docs/status/2026-11/k106-halt-fsync-20261112.md` (round 5, Nov 12, lines 254 and 279): `tests/test_k106_halt_fsync_live.py` failed 4 of 30 on devel `8e639ae86` (wave 89) and 4 of 30 on the round-5 branch, a different tree from the fix. The plan page of Nov 24 (lines 45, 152, 261) carries it as "still fails 4 of 30 on the fixed tree". The fix that closes the row is Z2's `ad5ebe700` (Nov 22, wave 115); its page `k106-inflight-halt-z2-20261122.md` reports DATA_COMMIT waiting 6.0 s in 3 of 3 runs and gives no 30-run count for the halt-fsync test. No measurement of that test exists on the fixed tree, so the group `K106` runs it thirty times: each run's rc and seconds are in the log (the output of a failing run too), PASS means 30 of 30 and its reason says so (`VERDICT K106 PASS 30 of 30`), otherwise FAIL with the count (`27 of 30`); a run that prints NOTRUN stops the group as NOTRUN. This run decides whether K106 stays VERIFY. **Ceiling:** 1,200 s = 30 x 40 s, from the 40 s per run the test's docstring and the Nov 12 page give (amd). I did not re-measure it on node9900 or fstor007: both were at load 13 to 15 from other sessions' work on Nov 25, so a timing would be contaminated and would load their runs. If a run takes longer than 40 s on the host, the group ends as TIMEOUT (FAIL, with every finished run in the log); the first dry-run log's per-run seconds are the measurement.
+
+## D63 rehearsals (Nov 25, head `291f944e8`)
+
+Purpose: prove `scripts/soak.py --transport` with the 15 minute `rehearsal` profile before the candidate; not endurance evidence. Build: `EFS_GIT_ID=<sha> make efs-mgmt efs-fuse tests/faults/efsd` (13 s), `TMPDIR=/tmp/efs-s6-tmp`, `git archive` tree under `/tmp/efs-s6-src` (deleted afterwards). Command: `python3 scripts/soak.py --work W --out O --seconds 900 --profile rehearsal --source SHA [--transport rdma --rdma-dev mlx5_0 --rdma-ip 172.16.4.127]`. Raw output (not in Git): `~/efs-artifacts/s6-20261124/` on each host with a `SHA256SUMS` file.
+
+| run | host | verdict | wall | notes |
+| --- | --- | --- | --- | --- |
+| RDMA try 1 | fstor007 | FAIL at the transport proof | 1 min | my regex expected `efsd:` at the line start; the daemons' lines carry a timestamp (the lines were there on all five nodes). Fixed in `291f944e8`; kept as `soak-rdma-try1` |
+| RDMA | fstor007 | **PASS** | 1,075 s | `transport.txt`: 18 lines, all `rdma on mlx5_0` (nodes 1 to 5 at start and after each restart, nodes 6 and 7 when added, five mounts); result `transport` `rdma`; 9 events, 512 files; RSS NOTRUN (rehearsal profile); RDMA-only member log lines: `efs: RDMA transport up segmented-v1 on mlx5_0 qpn=...` (615 in node 1's log) and `efs: RDMA counters ...` with `stalls=0` |
+| TCP control | node9900 | **FAIL, host not quiet** | 213 s | the soak's quiet-host monitor stopped it: another session's `/tmp/efs-k170-f/efsd` members (K170) started during the run. Not a product result; `transport.txt` is not written for tcp. Kept as `soak-tcp`; must be rerun on a quiet host |
 
 ## Not verified
 

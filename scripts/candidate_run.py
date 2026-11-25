@@ -2,6 +2,7 @@
 """Run the candidate run plan once on one built host tree and print a per-row verdict table.
 
   python3 scripts/candidate_run.py --list [--rows K1,K2 | --groups G,OT]
+  python3 scripts/candidate_run.py ... --skip SK,SIT,SIR   (leave groups out; their checks read SKIP)
   python3 scripts/candidate_run.py --dry --src SRC --faults FAULTS --sha SHA --dir DIR [--transport rdma ...]
   python3 scripts/candidate_run.py --src SRC --faults FAULTS --sha SHA --dir DIR --transport tcp [--groups OT,Ha]
   python3 scripts/candidate_run.py --combine DIR [DIR ...] [--ignore DIR:GROUP] [--incomplete-ok]
@@ -174,7 +175,8 @@ def checks(r, groups, mt, out, a):
                 solid = rec is None or rec['status'] == 'done'
                 res += [test_check(t, mt, solid) for t in r['tests'].split(',') if t != '-']
         elif rec is None:
-            why = f'{g} needs a {gr["transport"]} host' if gr['transport'] not in ('any', a.transport) else f'{g} not run'
+            why = (f'skipped in this attempt: {a.skip}' if g in a.skip.split(',') else f'{g} needs a {gr["transport"]} host'
+                   if gr['transport'] not in ('any', a.transport) else f'{g} not run')
             res += [(key(x), 'SKIP', why, 0.0) for x in names]
         elif rec['status'] == 'started':  # no record: what its log already shows
             bad = dict(scan(out, g))
@@ -293,7 +295,8 @@ def outcome(g, gr, rc, status, text, out):
         return 'NOTRUN', 'a NOTRUN verdict line, exit 0'
     if gr['proof'] not in ('-', '@host_env') and not re.search(gr['proof'], text):
         return 'NOTRUN', f'not shown to be {gr["transport"]}: the output never matches {gr["proof"]!r}'
-    return 'PASS', f'rc {rc}'
+    m = re.search(r'(?m)^VERDICT \S+ PASS\b.*', text)  # a group may report its own count (K106: 30 of 30)
+    return 'PASS', f'rc {rc}' + (f', {m.group(0)[:80]}' if m else '')
 
 
 def run_group(g, a, out):
@@ -473,6 +476,7 @@ def main(argv=None):
     p.add_argument('--combine', nargs='+', metavar='DIR', help='print the table of several finished attempts')
     p.add_argument('--ignore', action='append', default=[], metavar='DIR:GROUP', help='with --combine: after reading its log, leave one inconclusive (NOTRUN) group of one attempt out; a FAIL cannot be ignored')
     p.add_argument('--incomplete-ok', action='store_true', help='with --combine: accept an interrupted or crashed attempt and fold in its recorded FAILs')
+    p.add_argument('--skip', default='', help='comma list of groups this attempt leaves out; their checks read SKIP (a dry run without the long soaks)')
     p.add_argument('--transport', choices=('tcp', 'rdma'), default='tcp', help='what this host can run')
     p.add_argument('--src')
     p.add_argument('--faults')
@@ -508,11 +512,14 @@ def main(argv=None):
     out = Path(a.dir)
     if out.exists() and any(out.iterdir()):
         p.error(f'--dir {out} is not empty: one directory is one attempt; use a new one and --combine')
-    todo = [g for g in groups if not a.groups_all[g]['command'].startswith('@') and a.groups_all[g]['transport'] in ('any', a.transport)]
+    skip = {x for x in a.skip.split(',') if x}
+    if skip - set(a.groups_all):
+        p.error(f'--skip: not a group: {", ".join(sorted(skip - set(a.groups_all)))}')
+    todo = [g for g in groups if g not in skip and not a.groups_all[g]['command'].startswith('@') and a.groups_all[g]['transport'] in ('any', a.transport)]
     done = {}
     if a.dry:
         for g in groups:
-            print(f'{g}\t{"run" if g in todo else "NOTRUN (needs " + a.groups_all[g]["transport"] + ")"}\tceiling {a.groups_all[g]["timeout_s"]} s\t{expand(a.groups_all[g]["command"], a)}')
+            print(f'{g}\t{"run" if g in todo else "SKIP (--skip)" if g in skip else "SKIP (needs " + a.groups_all[g]["transport"] + ")"}\tceiling {a.groups_all[g]["timeout_s"]} s\t{expand(a.groups_all[g]["command"], a)}')
         print('\n'.join(emit(rows, done, a, None)[0]))
         return 0
     for t in (a.src, a.faults):
