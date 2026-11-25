@@ -72,3 +72,20 @@ Open for the host run: both sides after the fix beside their alone rates (the ex
 
 **What the code guarantees (comment reworded).** The wrapper reruns on every STALE, not only when no intent is visible (the measured variant checked first). A STALE can come from a lane PREPARE (measured: 295 of 295), the inode-row, owner or receipt PREPARE; each attempt starts from nothing (new capture and txid, the same opid, no double apply), and a standing receipt intent answers BUSY (`append_plan.c:125`), so the rerun cannot make a refusal worse.
 **Cost, stated plainly.** About 3.5 times more utimens commits per second (3,271 to 3,488 calls in 8 s against 892 to 1,126) means more windows in which the writer's REPORT meets an intent and waits; nothing guarantees a fair share, both sides are bounded (the writer's REPORT wait by `HOST_READ_TRIES x HOST_TICK_US`, the utimens by one rerun and then the client's ladder).
+
+## Both sides after the fix (node9900, Nov 25 2026, `rates.py`, 3 runs each, timed host, load 1.0 to 3.0)
+
+Verdict: **PASS for the fix's purpose (the utimens loop no longer sleeps); the split is a rebalance, not a guarantee.** Before: devel `ec999268e` (the sleep on every STALE); after: merged `7d6f2a5c4`.
+
+| run | writer alone | utimens alone | writer both (frac) | utimens both (frac) | writer longest ms |
+|---|---|---|---|---|---|
+| devel 1 | 581/s | 569/s | 503/s (0.87) | 110/s (0.19) | 105 |
+| devel 2 | 572/s | 548/s | 468/s (0.82) | 116/s (0.21) | 106 |
+| devel 3 | 568/s | 488/s | 473/s (0.83) | 109/s (0.22) | 105 |
+| fixed 1 | 571/s | 531/s | 306/s (0.53) | 387/s (0.73) | 106 |
+| fixed 2 | 589/s | 543/s | 281/s (0.48) | 387/s (0.71) | 106 |
+| fixed 3 | 564/s | 532/s | 271/s (0.48) | 384/s (0.72) | 106 |
+
+**Is the writer's drop from about 0.85 to about 0.5 the proportional sharing K134 asks for?** It is a rebalance toward it, not proof of it. Before, the writer kept 0.82 to 0.87 and the utimens loop 0.19 to 0.22 (the two fractions sum to 1.04 to 1.06: the utimens loop was the one starved, sleeping 71 to 77 % of its time). After, 0.48 to 0.53 and 0.71 to 0.73 (sum 1.20 to 1.26: more work done in all, neither side starved, every call completes, the writer has no errors). The writer's longest operation stays 105 to 106 ms (one REPORT pause) in all six runs. Nothing in the code gives each side a guaranteed share: the split is whatever the two retries do when they meet, so it is not a new imbalance but also not a fairness mechanism; both sides are bounded (the writer's REPORT wait by `HOST_READ_TRIES x HOST_TICK_US`, the utimens by the one rerun and then the client's ladder). The K128 gate (`tests/test_k128_utimens_writer.py`) and the K128 stall test pass on the fixed tree on fstor007 (reproducer set, rc 0).
+
+Reproduction: `python3 scripts/evidence/k134/rates.py` in each tree (copy it into the devel tree). Raw: `~/efs-artifacts/r2-20261125-timed` on the ORCD shared home (`k134-m-run*`, `k134b-d-run*`; the first `k134-d-run*` files are a failed start, the script was not in the devel tree). Limitations: one host, three runs per side, the devel runs and the fixed runs were not interleaved (devel last), no interval, `make test` etc. in the table of the K167 page.

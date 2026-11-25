@@ -112,6 +112,17 @@ Linux also retries these on ESTALE, so the same change would apply; left for a d
 **Follow-up (not changed).** chmod, chown and utimens by path still return ENOENT for a removed inode (table above); they share only the dispatcher (`lookup.c:405`), so the same ESTALE change would be three more edits, to be decided with the cells.
 **Unit tests.** `tests/test_k167_victim_lease_recheck.py` splices the real call-site statement (condition `xist && !xdir && !xput`, after `host_ug_pin` inside `if (ug.on)`) and kills mutants of the product text: call dropped, `!xput` dropped, `xist` dropped, the helper answering OK.
 
-## Cells after the fix
+## Cells after the fix (node9900 timed cells, fstor007 live case; Nov 25 2026)
 
-NOTRUN so far (filled from the node9900 runs under `~/efs-artifacts/r2-20261125-timed`).
+Verdict: **PASS for K167(a) and the live case; K167(b) is covered by its unit test only (no live cell).** Before: devel `ec999268e`; after: the merged tree `7d6f2a5c4` (same `src/` as head `52a6ea4c4`; the later review commit changes one comment in `raft_host.c`). Hosts: node9900 (192 cores, one session at a time; 1-minute load 1.5 to 2.0 before each run, 5-minute load 5 to 6 from the two builds that had just finished, one screen of mine, `.pre` files record each), fstor007 (live case, not timed). Cluster: `scripts/evidence/k126/rename_open.py`, 3 loopback members, TCP, buffered FUSE, two mounts, 1,000 renames, one reader thread, `K131_WRITE=1`.
+
+| cell | devel: close EIO per 1,000 renames (3 runs) | after: close EIO (3 runs) | renamer seconds per 1,000, devel / after |
+|---|---|---|---|
+| wronly | 26, 23, 4 | 0, 0, 0 | 6.0, 6.0, 6.1 / 6.1, 6.4, 6.4 |
+| creat | 17, 9, 15 | 0, 0, 0 | 6.0, 6.5, 6.0 / 6.0, 6.2, 5.9 |
+
+The renamer's rate does not drop in creat; in wronly it is about 4 % lower (164 to 167 renames/s against 156 to 164), inside the run-to-run spread of devel itself (6.0 to 6.5 s). The retried rename takes `xput`, so the removed file's row lives until the last close. No ENOENT, no bad content in any run.
+
+Live case (`held_capture_open.py`, fstor007, 3 runs each, fault build): devel `K167H FAIL` 3 of 3 (rename 0, the held descriptor's write and close EIO, destination `S`); fixed head `K167H PASS` 3 of 3 (write 0, close 0). The park is deterministic, so this is the cause itself and not a rate.
+
+Reproduction: `K126_ROUNDS=1000 K126_KEEP=1 K131_WRITE=1 K131_MODES=wronly|creat K131_READERS=1 python3 scripts/evidence/k126/rename_open.py` in each tree (fixed prefix `EFS_FUSE_PREFIX=/data1/efs/deps/libfuse`, `TMPDIR=/tmp/efs-r2-tmp`); `python3 scripts/evidence/k167/held_capture_open.py`. Raw: `~/efs-artifacts/r2-20261125-timed` (node9900) and `~/efs-artifacts/r2-20261125-live` (fstor007), ORCD shared home, `SHA256SUMS` of the first `19f4f704...`, of the second `b2f91cc7...`; not committed. Limitations: one host, three runs per cell, no interval; the truncate ESTALE (b) has no live cell; chmod, chown and utimens by path are unchanged.
