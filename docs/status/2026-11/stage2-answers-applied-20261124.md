@@ -36,7 +36,7 @@ Mutants the driver test is written to kill (not yet run): shape comparison repla
 
 ## Not checked
 
-The Mac cannot run the whole driver test (needs `/proc`), so none of the new test cases ran; the live run (the command below) did not happen. Q8 and Q10 were recorded as "recommended option adopted" without their wording, which I do not have. Decision numbers D60 and D61 are not cited on user pages because the coordinator's record was not in this tree.
+The Mac cannot run the whole driver test (needs `/proc`), so none of the new test cases ran; the live run (the command below) did not happen. Q8 and Q10 were recorded as "recommended option adopted" without their wording, which I do not have. The answers are recorded as [D60](../decisions.md#d60--stage-2-run-rules-run-map-questions-1-to-5-and-7-to-10-user-nov-24) and [D61](../decisions.md#d61--alpha-10-surface-the-proposed-operator-commands-user-nov-24).
 
 ## Reproduction
 

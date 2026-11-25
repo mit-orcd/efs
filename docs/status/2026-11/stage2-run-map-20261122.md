@@ -1,6 +1,6 @@
 # Stage 2 run map (Task S1, Nov 22)
 
-**Nov 24: the user answered all ten questions** ("Adopt all nine (Recommended)" for 1 to 5 and 7 to 10, "As the audit says (Recommended)" for 6). Each answer is one line under [Questions for the user](#questions-for-the-user); the harness rows H2 and H8 are built and H4 and H7 are not needed ([applied](stage2-answers-applied-20261124.md)).
+**Nov 24: the user answered all ten questions** ([D60](../decisions.md#d60--stage-2-run-rules-run-map-questions-1-to-5-and-7-to-10-user-nov-24), [D61](../decisions.md#d61--alpha-10-surface-the-proposed-operator-commands-user-nov-24)) ("Adopt all nine (Recommended)" for 1 to 5 and 7 to 10, "As the audit says (Recommended)" for 6). Each answer is one line under [Questions for the user](#questions-for-the-user); the harness rows H2 and H8 are built and H4 and H7 are not needed ([applied](stage2-answers-applied-20261124.md)).
 
 **Verdict: NOTRUN for Stage 2 itself (no candidate is frozen, so nothing owed here ran as acceptance); the dry run ran three gates (identity PASS, topology NOTRUN by rule, posix-extras PASS) and was then stopped.** Planning page: no K row, checklist mark or ledger row changes because of it.
 

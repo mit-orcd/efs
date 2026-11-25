@@ -195,7 +195,7 @@ Removed settings (A6, `docs/how-it-works/settings.md`) such as `EFS_FEATURES_TTL
 
 ## Decision of the proposed rows (Nov 24)
 
-The user answered run-map question 6 as the audit recommended.
+The user answered run-map question 6 as the audit recommended ([D61](../status/decisions.md#d61--alpha-10-surface-the-proposed-operator-commands-user-nov-24)).
 
 - **In:** `efsd --writers N` (justified operator configuration, 0 to 64), `efs-mgmt sync-status`, `pack-compact`, `raft-resync`, and, for the K129 runbook, `raft-session fence` and `raft-append-holders`.
 - **Out:** `shrink-quota` (lost at restart; `--quota` is the supported way), `raft-step-down` (a failover-harness tool; no operator workflow) and `data-commit` (the orderly stop already runs it). The binaries still contain them.
