@@ -22826,6 +22826,16 @@ static int host_ug_pin(struct efs_raft_host *h, struct host_ug *u, int *hint)
     return rc == EFS_OK ? w : rc;
 }
 
+/* K167: a victim the rename decided to DEL (no lease at the first read) gets a lease only through an OPEN edge, and the
+ * edge applies only when the inode row is not under an exclusive intent (lease_open_guard, src/meta/session.c). Read after
+ * the pin has applied (host_ug_pin_victim waits for it), the set is final: STALE when an edge slipped in between the first
+ * read and the pin, so the attempt is dropped and the retry decides xput from the lease. */
+static int host_victim_lease_moved(struct efs_raft_host *h, const struct efs_meta_row *victim)
+{
+    int held = efs_lease_any(h->kv, victim->ino, victim->generation);
+    return held < 0 ? held : held ? EFS_ERR_STALE : EFS_OK;
+}
+
 /* K165 step A, the inode's group, one batch, one wait: the victim's inode row and its own-group lanes become exact-value
  * EXCL intents of this transaction, so a truncate or write that arrives later is refused (BUSY) at its apply instead of
  * moving the row under the rename's ten PREPARE rounds. The row is added first: it is in the entry's first
@@ -25700,6 +25710,8 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             rc = host_ug_pin_victim(h, &ug, &t, &parts, k_nino, kn, xput ? &nd : NULL, &hint);
             if (rc == EFS_OK && ug.plan->npins)
                 rc = host_ug_pin(h, &ug, &hint);
+            if (rc == EFS_OK && xist && !xdir && !xput)
+                rc = host_victim_lease_moved(h, &nrow);
             if (rc != EFS_OK) {
                 (void)host_drop_parts(h, &t, &parts, &hint);
                 goto rename_done;

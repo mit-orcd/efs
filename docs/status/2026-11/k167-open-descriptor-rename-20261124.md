@@ -83,3 +83,12 @@ Not proposed: any change to the writer's ENOENT elsewhere, to timeouts or to the
 - Not done: the same decision in the directory-victim path (`raft_host.c:25457`, a lease on a directory refuses the rename BUSY, not DEL).
 
 Raw captures: `~/efs-artifacts/r2-20261124/{eio,eio2,eio3,enoent,enoent2,ctl,fixA,fixB}` with `SHA256SUMS`; recreate with the commands above from the tested commit. Cleanup: the scripts delete their work directories; the traced trees are `/tmp/efs-r2-*` on fstor007.
+
+## Fix (a) as built: the second read after the pin (code, unit tests; host cells not yet run)
+
+`server_raft_host_rename_at` calls `host_victim_lease_moved` (`src/server/raft_host.c:22833`, call at `:25714`) after `host_ug_pin_victim` and `host_ug_pin`, when the victim is a file the first read judged to have no lease (not xput). A lease found there is STALE: the attempt is dropped (`host_drop_parts`) and the client's retry decides xput from the lease, so the row stays at nlink 0 for the open lease and is reaped at the last close.
+
+**Why the second read is race-free.** The pin is an exact-value EXCL intent on the victim's inode row, and `host_ug_pin_victim` returns only after the pinning entry has applied (`host_wait_refs`). A lease OPEN edge, legacy or identified, applies `lease_open_guard` (`src/meta/session.c:606`), which is `efs_txn_key_exclusive` on that inode row: BUSY while the intent stands. So an OPEN edge either applied before the pin entry (the second read sees it) or is refused until the rename resolves (the lease set cannot grow under the rename). `efs_lease_open_blocked` is the same check K165's REPORT wait uses. No edge can apply after the pin, so the re-read is exact and the comparison need not move into the apply. Open edge ordering inside one group is the log order; the pin and the edge are in the same inode group's log.
+Test: `test_k167_pin_refuses_open_edge` (`tests/test_session.c`, a real C test): a prepared exclusive intent on the inode row makes `efs_lease_open_blocked`, the legacy `efs_lease_open` and the identified `efs_lease_guarded_edge_deferred` OPEN answer BUSY and leave `efs_lease_any` at 0; after the abort the same edge applies. (Compiled only on Linux hosts: not run yet.)
+
+`tests/test_k167_victim_lease_recheck.py` compiles the real helper and the real xput decision block: an edge planted between the first read and the pin gives STALE, the retried attempt takes the xput branch, a failed read is the result; three mutants (recheck dropped, lease answers OK, call before the pin) are killed.

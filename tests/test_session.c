@@ -1182,6 +1182,32 @@ static void test_deferred_close_empty_proof(void)
     }
 }
 
+/* K167: the rename reads the victim's lease set, pins the row (an EXCL intent on the inode row, K165 step A), and reads the set
+ * again; the second read is exact only if no OPEN edge can apply after the pin. A lease that exists before the pin is seen by
+ * efs_lease_any; an OPEN edge (legacy and identified) that applies while the row is under the intent is refused BUSY and
+ * leaves the set unchanged; the same edge applies when the intent is gone. */
+static void test_k167_pin_refuses_open_edge(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create();uint8_t uuid[16];efs_ino_t ino=0;
+    guarded_session_init(kv,uuid);
+    CHECK(!efs_meta_apply_create_file(kv,&g_at,1,S_IFREG|0600,"k167-pin",&ino),"k167 file");
+    uint8_t key[EFS_KV_KEY_MAX],row[2*EFS_INODE_ROW_SIZE];uint32_t kl=0,rl=sizeof(row);
+    uint32_t shard=efs_kv_inode_shard(ino);
+    CHECK(!efs_kv_key_inode(shard,ino,key,&kl),"k167 inode key");
+    CHECK(!efs_kv_get(kv,key,kl,row,&rl) && rl>0,"k167 row image");
+    CHECK(efs_lease_any(kv,ino,1)==0,"k167 no lease before the pin");
+    struct efs_txid tx={{167}};struct efs_txn_parts parts={.n=1};parts.shard[0]=shard;
+    CHECK(!efs_txn_prepare_excl_value(kv,&tx,&parts,key,kl,row,rl,EFS_TXN_DEL,NULL,0),"k167 pin: the row under an exclusive intent");
+    struct efs_opid_req q=guarded_request(uuid,1,0);
+    CHECK(efs_lease_open_blocked(kv,ino)==EFS_ERR_BUSY,"k167 the K165 REPORT wait sees the pin");
+    CHECK(efs_lease_open(kv,ino,1,uuid,1)==EFS_ERR_BUSY,"k167 legacy OPEN after the pin is refused");
+    CHECK(efs_lease_guarded_edge_deferred(kv,ino,1,&q,EFS_LEASE_EDGE_OPEN,0)==EFS_ERR_BUSY,"k167 identified OPEN after the pin is refused");
+    CHECK(efs_lease_any(kv,ino,1)==0,"k167 the second read after the pin still sees no lease");
+    CHECK(!efs_txn_resolve(kv,&tx,shard,EFS_TXN_ABORT),"k167 release the pin");
+    CHECK(efs_lease_open(kv,ino,1,uuid,1)==EFS_OK && efs_lease_any(kv,ino,1)==1,"k167 the edge applies once the pin is gone");
+    efs_kv_mem_free(kv);
+}
+
 /* Internal HOLD-close identity is ordered by this inode group's committed
  * log index, disjoint from nonzero client epochs. An old cleanup must not
  * retire the next close, and the prepared marker blocks a reopen. */
@@ -1605,6 +1631,7 @@ int main(int argc, char **argv)
     RUN(test_deferred_close_empty_proof);
     RUN(test_deferred_close_identity);
     RUN(test_internal_close_identity);
+    RUN(test_k167_pin_refuses_open_edge);
     RUN(test_deferred_adoption_no_cleanup);
     RUN(test_bounded_session_cleanup);
     RUN(test_pending_create_session_fence);
