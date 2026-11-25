@@ -378,6 +378,7 @@ python3 tests/test_fuse_worker_options.py	30	1	fast suite, 30 s ceiling	test	cli
 python3 tests/test_cluster_stop.py	30	1	fast suite, 30 s ceiling	test	harness	Exercise actual cluster stop and remount scripts with isolated transports
 python3 tests/test_rdma_memcheck.py	30	1	fast suite, 30 s ceiling	test	common/rdma_memcheck	Verify DMA annotation boundaries and detection of undefined outgoing bytes
 python3 tests/test_live_fixture_names.py	30	1	fast suite, 30 s ceiling	test	harness	The enabled-command gate's cleanup contract matches the fixtures it runs
+python3 tests/test_candidate_run.py	30	1	fast suite, 30 s ceiling	test	harness	Candidate run driver (scripts/candidate_run.py): plan covers every FIXED or VERIFY K row once, stub groups pass, fail, are missing, time out and combine
 python3 tests/test_qualify_driver.py	30	1	fast suite, 30 s ceiling	test	harness	Stage 2 driver bookkeeping (scripts/qualify.py) with stub gates
 python3 tests/test_qualify_standalone.py	30	1	fast suite, 30 s ceiling	test	harness	Standalone gates retain quiet-host isolation and restore owned fixtures
 python3 tests/test_qualify_rdma_live.py	30	1	fast suite, 30 s ceiling	test	harness	Live qualification gates select RDMA from the cluster description (Task BS)

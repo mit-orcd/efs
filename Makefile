@@ -834,6 +834,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_rdma_memcheck.py
 	python3 tests/test_live_fixture_names.py
 	python3 tests/test_qualify_driver.py
+	python3 tests/test_candidate_run.py
 	python3 tests/test_qualify_standalone.py
 	python3 tests/test_qualify_rdma_live.py
 	python3 tests/test_refit_test_budgets.py
