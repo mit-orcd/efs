@@ -1,6 +1,6 @@
 # Stage 2 answers applied (Task S7, Nov 24)
 
-**Verdict: PASS.** On node9900 the driver test passes (rc 0, four mutants killed) and a `loopback-3` TCP run of `identity`, `topology` and `leader-placement` gave `topology` PASS with `fixture.shape` = 3 members, 1 host, private ports (equal to the declared shape). Related: [run map](stage2-run-map-20261122.md), [H1/H3/H5 page](stage2-harness-h1-h3-h5-20261123.md), [rehearsal](stage2-rehearsal-20261124.md) (`topology` NOTRUN in every cell before this change).
+**Verdict: PASS.** On node9900 the driver test passes (rc 0, nine mutants killed) and a `loopback-3` TCP run of `identity`, `topology` and `leader-placement` gave `topology` PASS with `fixture.shape` = 3 members, 1 host, private ports (equal to the declared shape; the host and ports part is by construction). Related: [run map](stage2-run-map-20261122.md), [H1/H3/H5 page](stage2-harness-h1-h3-h5-20261123.md), [rehearsal](stage2-rehearsal-20261124.md) (`topology` NOTRUN in every cell before this change).
 
 - **Purpose:** apply the user's Nov 24 answers to the run map's ten questions (H2, H8, matrix and run-map text, the surface). No product code changed.
 - **Tested source:** branch `claude/s7-stage2-answers-4e69ce`; the head is in the report. Changed: `scripts/qualify.py`, `scripts/qualify_matrix.json`, `tests/test_qualify_driver.py`, and the pages listed below.
