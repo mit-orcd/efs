@@ -11,4 +11,9 @@ for bs in 2m 47008; do for direct in 0 1; do
       --ioengine=psync --end_fsync=1 --group_reporting | grep -E 'WRITE: bw=' || { echo "fio failed or printed no WRITE line (bs=$bs direct=$direct)" >&2; exit 1; }
   rm -f "$d"/ceil.*
 done; done
+# read ceiling, O_DIRECT (buffered reads of fresh files would measure the page cache)
+fio --name=ceil --directory="$d" --rw=write --bs=2m --size=$sz --numjobs=16 --direct=1 --ioengine=psync --end_fsync=1 --group_reporting >/dev/null
+echo "== read bs=2m direct=1"
+fio --name=ceil --directory="$d" --rw=read --bs=2m --size=$sz --numjobs=16 --direct=1 --ioengine=psync --group_reporting | grep -E 'READ: bw=' || { echo "fio read failed" >&2; exit 1; }
+rm -f "$d"/ceil.*
 rmdir "$d" 2>/dev/null
