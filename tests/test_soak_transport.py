@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('soak', ROOT / 'scripts/soak.py')
 soak = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(soak)
-LINE = 'efsd: transport rdma: rdma on mlx5_0 (TCP carries setup)'
+LINE = '2026-11-25T18:21:32.668Z efsd: transport rdma: rdma on mlx5_0 (TCP carries setup)'  # as in a member log
 
 
 class Transport(unittest.TestCase):
@@ -43,9 +43,9 @@ class Transport(unittest.TestCase):
         return s
 
     def test_every_member_must_show_the_line(self):
-        s = self.soak_with('rdma', {1: LINE, 2: 'efsd: transport tcp (EFS_TRANSPORT=tcp)', 3: LINE})
+        s = self.soak_with('rdma', {1: LINE, 2: '2026-11-25T18:21:32.668Z efsd: transport tcp (EFS_TRANSPORT=tcp)', 3: LINE})
         s.prove_transport(nodes=[1, 3])
-        self.assertEqual((s.out / 'transport.txt').read_text(), f'node 1: {LINE[:LINE.index(" (")]}{LINE[LINE.index(" ("):]}\nnode 3: {LINE}\n')
+        self.assertEqual((s.out / 'transport.txt').read_text(), f'node 1: {LINE}\nnode 3: {LINE}\n')
         with self.assertRaises(AssertionError) as e:
             s.prove_transport(nodes=[1, 2, 3])  # one member on tcp is enough to fail
         self.assertIn('node 2', str(e.exception))

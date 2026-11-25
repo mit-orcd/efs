@@ -396,11 +396,11 @@ class Soak:
             self.note('rss', values=points)
 
     def prove_transport(self, nodes=(), mounts=()):
-        """--transport rdma: every named member's last start and every named mount must have printed `<prog>: transport rdma: rdma on
+        """--transport rdma: every named member's last start and every named mount must have printed `[<timestamp> ]<prog>: transport rdma: rdma on
         <dev>`; the lines are kept in out/transport.txt and a missing one fails the run (every member, not some). tcp: nothing."""
         if self.a.transport != 'rdma':
             return
-        want = re.compile(rf'(?m)^(?:efsd|efs-fuse): transport rdma: rdma on {re.escape(self.a.rdma_dev)}\b.*')
+        want = re.compile(rf'(?m)^(?:\S+ )?(?:efsd|efs-fuse): transport rdma: rdma on {re.escape(self.a.rdma_dev)}\b.*')  # the daemons' log lines carry a timestamp
         found = []
         with self.mu:
             found += [(f'node {i}', want.search(self.c.last_run(i))) for i in nodes]

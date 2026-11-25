@@ -19,7 +19,7 @@ while IFS=$'\t' read -r label reps cmd; do
     ( export S F T TMPDIR=$T EFS_TRANSPORT=$tr; [ "$tr" = rdma ] && export EFS_RDMA_DEV=$RDMA_DEV
       cd "$S" && bash -c "$cmd" ) > "$out/$label-$i.log" 2>&1; rc=$?
     # the members' own transport lines go into the log before T is deleted (the proof for the rdma batches)
-    mt=$(find "$T" -name 'n[0-9]*.log' -exec grep -h -E '^efsd: transport ' {} + 2>/dev/null | sort | uniq -c | sed 's/^ */MEMBER-TRANSPORT /')
+    mt=$(find "$T" -name 'n[0-9]*.log' -exec grep -h -E 'efsd: transport ' {} + 2>/dev/null | sed -E 's/^.*(efsd: transport )/\1/' | sort | uniq -c | sed 's/^ */MEMBER-TRANSPORT /')
     [ -n "$mt" ] && printf '%s\n' "$mt" >> "$out/$label-$i.log"
     # a repetition that started members but shows none on rdma proves nothing about rdma: the driver reads this line as NOTRUN
     if [ "$tr" = rdma ] && [ -n "$(find "$T" -name 'n[0-9]*.log' | head -1)" ] && ! printf '%s\n' "$mt" | grep -q 'transport rdma: rdma on'; then
