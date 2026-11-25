@@ -292,8 +292,10 @@ Historical October 22 legend (retained):
 | K166 | A rename into a hashed directory can slip past its rmdir's guard | namespace, rename into a HASHED directory against its rmdir (reproduced Nov 23) | VERIFY | yes | [K166](k/K166.md) |
 | K167 | A write to a file that another client renames over can return EIO | client or metadata, write against a rename over the same name on another mount | OPEN | no | [K167](k/K167.md) |
 | K168 | A NOT_PRIMARY hint can name a member that is down | server, leader hints with one member down | VERIFY | no | [K168](k/K168.md) |
+| K169 | A finished `.efs` query can leak its server stream; new queries stall 8 to 24 s | client and server, `.efs` query export sessions under concurrent queries | OPEN | no | [K169](k/K169.md) |
+| K170 | A write under client cache pressure fails with ENOMEM instead of waiting | client, write admission under dcache pressure (16 parallel writers on one mount) | OPEN | yes | [K170](k/K170.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 53 VERIFY / 4 CLOSED / 6 DECIDED / 5 OPEN (168 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 53 VERIFY / 4 CLOSED / 6 DECIDED / 7 OPEN (170 rows).
 <!-- K-REGISTER:END -->
 
 
