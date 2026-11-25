@@ -1,109 +1,113 @@
 # ior scaling baseline: 3, 6 and 9 members on one host, TCP (Task P1, H6)
 
-**Verdict (D48 acceptance T4, TCP on node9900, one host): FAIL on all four categories under D48's rule; RDMA NOTRUN.** With four mounts and 16 ior tasks, the median rises with the member count only for easy write (538, 710, 861 MiB/s), and not by more than the run-to-run spread; easy read (about 9 GiB/s), hard write and hard read are flat. The answer to the saturation question is in [section 4](#4-is-the-cluster-the-limit-on-one-host): on one host, with one mount, the **client** is the limit; with four mounts the **cluster is not saturated** in hard write, hard read or easy read, and **one disk is** the limit for easy write by 9 members. So "more members" cannot show more throughput on this shape, and the page names the shape that could ([section 6](#6-what-d48-needs)).
+**Summary: a first baseline of the new harness.** On node9900 (one host, TCP) the median throughput at 3, 6 and 9 members does **not meet D48's rule check** in any of the four categories (the median is higher at each step by more than the run-to-run spread): easy write rises in its medians (532, 603, 692 MiB/s) but the steps are inside the spreads; easy read, hard write and hard read are flat or noisy. D48 itself also requires a client load at which the 3-member cluster is the limit; that **precondition was not met** for hard write, hard read or easy read (sections 4 and 5), so the page records numbers and limits. D48's load precondition ("the client load is fixed across the three sizes and large enough that the 3-member cluster, not the clients, is the limit") is met for easy write at 3 members only in the sense that the device was at 58 to 63 percent of its ceiling, and not shown for the other three. RDMA: NOTRUN so far.
 
-- **Purpose and gate:** build the ior scaling harness (H6 of the [Stage 2 run map](stage2-run-map-20261122.md), D48 [acceptance T4](../decisions.md#d48--alpha-10-cluster-sizes-3-6-and-9-ior-throughput-must-rise-with-the-member-count-user-nov-10)) and take a first baseline.
-- **Tested source:** devel `5307d5d24` merged into branch `claude/p1-ior-scaling-b4adec` (merge `ee69fc295`); only scripts under `scripts/evidence/ior/` differ from devel, so the binaries are devel's. Built on node9900 from one gzipped `git archive` of `ee69fc295`: `make -j16 efsd efs-fuse efs-mgmt EFS_GIT_ID=ee69fc295a43488db1cd5a9c9caaf99b9116e632 EFS_GIT_DESCRIBE=ee69fc295-p1 EFS_GIT_BRANCH=p1-ior` with `EFS_FUSE_PREFIX=/data1/efs/deps/libfuse` (read only). `efsd --version`: `ee69fc295-p1 (branch p1-ior, built 2026-11-25T01:02:57Z on node9900)`. Production build, not the fault build.
-- **Raw results (outside Git):** `~/efs-artifacts/p1-ior-20261124/` on node9900 (shared home), 19 MB, `SHA256SUMS` (407 files; ). Holds `base/` (the baseline), `ctl2/`, `ctl3/`, `ctl4/` (controls), `disk_ceiling.out`, the `*.load` files and the harness as run.
+- **Purpose and gate:** the ior scaling harness (H6 of the [Stage 2 run map](stage2-run-map-20261122.md)) and a first baseline for D48 [acceptance T4](../decisions.md#d48--alpha-10-cluster-sizes-3-6-and-9-ior-throughput-must-rise-with-the-member-count-user-nov-10).
+- **Tested source:** branch `claude/p1-ior-scaling-b4adec` merge `ee69fc295` (devel `5307d5d24` plus this branch's scripts; the product code is devel's, only `scripts/evidence/ior/` differs). One gzipped `git archive` of that commit, built on node9900 with `EFS_FUSE_PREFIX=/data1/efs/deps/libfuse make -j16 efsd efs-fuse efs-mgmt EFS_GIT_ID=ee69fc295a43488db1cd5a9c9caaf99b9116e632 EFS_GIT_DESCRIBE=ee69fc295-p1 EFS_GIT_BRANCH=p1-ior`; `efsd --version`: `ee69fc295-p1 (branch p1-ior, ...)`. Production build, not the fault build. The harness that took the baseline is `94de7a180`.
+- **Raw results (outside Git):** `~/efs-artifacts/p1-ior-20261124/` on node9900 (shared home): `base2/` (the baseline, 9 runs), `ctl5/` (controls), `base/`, `ctl2/` to `ctl4/` and `k170/` (the first harness version, kept, not cited for numbers), `disk_ceiling*.out`; `SHA256SUMS` lists every file (the file's own sha256 on Nov 25 08:20 was `6831a8b6e07484f63a16bd804078c5aed916f29142040a5b54fe8f7ae5e51afc`, before later additions).
 
 ## 1. Environment and tools
 
-- node9900: 192 CPUs, 376 GiB RAM, RHEL 9, Python 3.9.25, gcc 11.5.0, `/tmp` on `/dev/md0` (1.8 TB, one md device). Members, stores and mounts all under `/tmp/efs-p1-work` on that device; transport TCP (`EFS_TRANSPORT=tcp`), buffered I/O (ior POSIX, no `-B`), `--quota 200G` per member, `--discovery-port 0`, build-default packing and 2+1 layout (not set by the harness).
-- ior 4.0.0, built as the user under `$HOME/efs-tools/ior-4.0.0/` with MPICH 4.1.1 from `~/anaconda3` (`MPICH_CC=gcc`, gcc 11.5.0): recipe `scripts/evidence/ior/build_ior.sh`. Tarball `ior-4.0.0.tar.gz` from `https://github.com/hpc/ior/releases/download/4.0.0/ior-4.0.0.tar.gz`, 363141 bytes (the size the release API states), **sha256 `510b7d4ad0f287375848121aa5a1f9842db077c1d81ad0dde738e96255298158`**. The release publishes no checksum, so the size match and this recorded hash are the whole check (the coordinator accepted that). Installed `ior` sha256 `4c2a1196bef41eb97768ca37f409319cc691939c4fd6a2ca637ecbaa1eae2470`, for comparing a rebuild.
-- Harness: `scripts/evidence/ior/ior_scaling.py` (`run`, `summarize`, `selftest`), ceiling script `scripts/evidence/ior/disk_ceiling.sh`, README `scripts/evidence/ior/README.md`.
+- node9900: 192 CPUs, 376 GiB RAM, RHEL 9, Python 3.9.25, gcc 11.5.0. Members, stores and mounts under `/tmp/efs-p1-work` on `/dev/md0` (1.8 TB, one md device). TCP (`EFS_TRANSPORT=tcp`), buffered I/O (ior POSIX), `--quota 200G` per member, `--discovery-port 0`; layout and packing are the build defaults.
+- ior 4.0.0, built as the user under `$HOME/efs-tools/ior-4.0.0/` with MPICH 4.1.1 from `~/anaconda3` (`MPICH_CC=gcc`, gcc 11.5.0) by `scripts/evidence/ior/build_ior.sh`. Tarball `ior-4.0.0.tar.gz` from `https://github.com/hpc/ior/releases/download/4.0.0/ior-4.0.0.tar.gz`, 363141 bytes, **sha256 `510b7d4ad0f287375848121aa5a1f9842db077c1d81ad0dde738e96255298158`**. The release page and API publish no checksum, so the size match and this recorded hash are the check (the coordinator accepted that); pass the hash to the script, which refuses a different file. Installed `ior` sha256 `4c2a1196bef41eb97768ca37f409319cc691939c4fd6a2ca637ecbaa1eae2470`, to compare a rebuild.
+- Scripts: `scripts/evidence/ior/ior_scaling.py` (`run`, `summarize`, `selftest`), `scripts/evidence/ior/disk_ceiling.sh`, `scripts/evidence/ior/build_ior.sh`, README `scripts/evidence/ior/README.md`.
 
-## 2. Workload (identical for 3, 6 and 9 members)
+## 2. Workload and method (identical for 3, 6 and 9 members)
 
-Per run: fresh stores, N members on `127.0.0.1:18900..` (seed listens, the others `--join`; ready when every member answers `efs-mgmt raft-getattr`), **four mounts** via `scripts/client.sh`, four ior jobs (one per mount, 4 tasks each, 16 tasks in all, run concurrently, the throughputs add), phases in this order, **remount before each read phase** (client caches), unmount, stop. No sleeps; the 1 s sampler tick is a measurement interval.
+One run: fresh stores; N members on `127.0.0.1:18900+` (the seed listens, the others `--join`; ready when every member logs `raft-host: formed:`, read from its pipe with a 180 s deadline); **4 mounts** (`scripts/client.sh`, which returns when the mount serves); four concurrent ior jobs, one per mount, 4 tasks each (16 tasks, **4 per mount**: at most 8 per mount until K170 is fixed); the four phases in order; **remount before each read phase** (client caches); unmount; stop. Waits are events, never polls or sleeps; the 1 s sampler tick is a measurement interval.
 
-| category | ior options (per job, 4 tasks) | per run |
+| category | ior options per job | bytes per run |
 |---|---|---|
-| easy write / read | `-a POSIX -F -e -C -i 1 -t 2m -b 512m -w -k` / `-r -k` (file per process, 2 MiB sequential, IO500 ior-easy shape; `-C` reads another task's file) | 8 GiB |
-| hard write / read | `-a POSIX -e -C -i 1 -t 47008 -b 47008 -s 4000 -w -k` / `-r -k` (shared file per mount, 47008-byte interleaved transfers, IO500 ior-hard shape) | 3 GiB (4 shared files) |
+| easy write / read | `-a POSIX -F -e -i 1 -t 2m -b 2g -w -k` / `-r -k` (file per process, 2 MiB sequential; IO500 ior-easy shape) | 32 GiB |
+| hard write / read | `-a POSIX -e -i 1 -t 47008 -b 47008 -s 4000 -w -k` / `-r -k` (shared file per mount, interleaved 47008-byte transfers; IO500 ior-hard shape) | 3 GiB (4 shared files) |
 
-**Load rule until K170 is fixed:** at most 8 tasks per mount (this baseline uses 4); a mount offered 16 easy-write tasks fails with ENOMEM (F1, K170). Why four mounts: see section 4, one mount is the limit. Why 16 tasks of 512 MiB and 4000 segments: the single-mount client fails above 8 tasks, and these sizes make a run take under two minutes so that three runs per size fit one quiet window. The IO500 stonewalling (`-D`) and `-O` verify options are not used.
+`-C` is not used: on one node ior's task reordering shifts by the tasks per node, onto the task itself, so it would change nothing; the remount is what defeats the client cache. IO500's stonewalling and verify are not used. Why 4 mounts: one mount is the limit (section 4).
 
-Command (per size set, in `screen`, `SCREENDIR=$HOME/.screen`):
+- **Throughput of a phase** = total bytes / (last job end - first job start), wall clock including ior start and close, so a **lower bound**; the sum of the jobs' own rates is kept in `result.json` beside it (1.0 to 1.3 times higher; the four jobs overlapped for 60 to 84 percent of the phase wall time, the lowest in the 9-member run 2). Read phases took 3.8 to 4.2 s.
+- **A run counts** only if no phase failed, ior printed no `WARNING` or `ERROR` (it did not, in any kept log), every member was alive at the end, every `efsd` stopped with rc 0, the unmounts were clean, **and no other process matching `efsd|efs-fuse|/bin/ior|make_test_summary|sanitizer_check|qualify.py|tsan|asan` outside our work directory was seen at any phase boundary** (all users' processes; the live orcd-mini client mount `/data1/efs/orcd-mini-mnt` is excluded by name and was running throughout). The summary says 9 of 9 runs counted.
+- The harness refuses to start with any inherited `EFS_*` variable and records the `efsd` arguments, ior and mpiexec paths and the remount choice in each `result.json`.
+
+Commands (per set, in `screen`, `SCREENDIR=$HOME/.screen`):
 
 ```bash
 python3 scripts/evidence/ior/ior_scaling.py run --tree TREE --ior $HOME/efs-tools/ior-4.0.0/bin/ior \
   --mpiexec $HOME/anaconda3/bin/mpiexec --work /tmp/efs-p1-work --out OUT --tag tcp --members 3,6,9 \
-  --runs 3 --np 16 --mounts 4 --easy-b 512m --hard-s 4000
+  --runs 3 --np 16 --mounts 4 --easy-b 2g --hard-s 4000
 python3 scripts/evidence/ior/ior_scaling.py summarize --out OUT
+bash scripts/evidence/ior/disk_ceiling.sh /tmp/efs-p1-fio 2g          # fio ceiling, idle host
+# controls (section 4): the same run command with --np 8 --runs 1 --members 3,9 --easy-b 2g --hard-s 8000 and --mounts 1, 2, 4
 ```
 
-Prerequisites: a production build in `TREE` (above), ior as in section 1, an idle host (check `uptime` and `pgrep -u $USER -af 'make_test_summary|sanitizer_check|qualify.py'`; the harness records both with every run), not 22:00 to 00:00. Cleanup: the harness stops members and mounts and deletes its work tree; delete `TREE` and the run directory with `~/bin/edelete --force --delete`. Runs interleave the sizes within each repeat (3, 6, 9, then again) so a slow period hits every size.
+Prerequisites: a production build in `TREE` (section 1), ior as in section 1, an idle host; the harness records the load average and checks for other sessions' processes with every run. Cleanup: the harness stops members and mounts and deletes its work tree with `~/bin/edelete`; delete `TREE` and the run directory with `~/bin/edelete --force --delete`. Not 22:00 to 00:00 local (the packer's compaction window); the baseline ran 00:10 to 00:30.
 
-## 3. Baseline (TCP, node9900, 20:51 to 21:01 local, Nov 24)
+## 3. Baseline (TCP, node9900, Nov 25, 00:10 to 00:30 local, devel code `ee69fc295`)
 
-Nine runs, no ior or member failure, `errors=[]` in all `result.json`. Load average at the start of a run was 2.0 to 17.5, **all of it from the previous run of this harness** (no other user's gate, `other_gate_procs` empty in all nine; the only other efs process seen was the long-lived `efs-fuse` of the orcd-mini mount, whose activity was not measured). Median MiB/s, with min..max, n=3 runs each:
+Median MiB/s, min..max, n=3 runs per cell; **D48 rule check**: the median is higher at each step by more than the larger run-to-run spread of the two cells (spread = max - min).
 
-| category | 3 members | 6 members | 9 members | D48 rule (median higher at each step by more than the spread) |
+| category | 3 members | 6 members | 9 members | D48 rule check |
 |---|---|---|---|---|
-| easy write | 538 (485..583) | 710 (623..813) | 861 (688..868) | **does not rise**: steps +172 and +151, spreads 98, 190, 180 |
-| easy read | 8986 (7891..9114) | 9149 (9045..9161) | 9079 (8968..9092) | **does not rise**: flat |
-| hard write | 172 (154..183) | 162 (146..165) | 174 (169..187) | **does not rise**: flat, within spread |
-| hard read | 349 (335..358) | 340 (322..343) | 346 (324..431) | **does not rise**: flat |
+| easy write | 532 (488..536) | 603 (594..684) | 692 (656..759) | **not met**: steps +71 and +89, spreads 48, 90, 103 |
+| easy read | 8267 (8100..8732) | 8569 (8343..8585) | 7794 (7780..8652) | **not met**: +302, then -775 |
+| hard write | 125 (120..138) | 138 (136..154) | 132 (129..134) | **not met**: +13, -6 |
+| hard read | 269 (248..304) | 309 (302..343) | 338 (263..366) | **not met**: +40 and +29, spreads 56, 41, 103 |
 
-Spread is max minus min of the three runs; a step counts only when it exceeds the larger spread of its two cells. Easy write is rising in the medians (+32 %, then +21 %) but the runs overlap; three runs are too few to call a rise this noisy, and this is not tuned to make it rise.
+Start of each run: loads 0.7 (first run), then 22 to 35 on the load average's 1 minute figure, **all from the previous run of this harness** (the foreign-process check found nothing else), runs at 00:10:37 to 00:25:32; `base2/*/result.json` has `loadavg_before`.
 
-Mean cores busy (of 192) and disk traffic of the host while each phase ran (three-run means; `efsd` is the sum over all members, `fuse` the four efs-fuse clients; the efs-fuse figure of the read phases is unreliable, see limits):
+Mean cores busy (of 192) and device traffic during each phase (three-run means; efsd = all members, fuse = the four clients; disk from `/proc/diskstats` of `md0`):
 
 | members | phase | host cores | efsd | efs-fuse | ior | disk write MB/s | disk read MB/s |
 |---|---|---|---|---|---|---|---|
-| 3 | easy write | 14.8 | 8.7 | 1.4 | 1.2 | 1222 | 0 |
-| 6 | easy write | 18.5 | 10.4 | 2.9 | 0.7 | 1501 | 0 |
-| 9 | easy write | 18.6 | 10.3 | 3.4 | 1.0 | 1556 | 0 |
-| 3 / 6 / 9 | easy read | 27.4 / 17.4 / 22.8 | 11.1 / 6.6 / 9.2 | n/r | 0.0 | 1 to 2 | 5242 / 3042 / 4348 |
-| 3 / 6 / 9 | hard write | 13.7 / 15.1 / 14.5 | 6.5 / 7.3 / 7.2 | 2.2 / 2.3 / 2.3 | 1.9 / 1.5 / 1.6 | 715 / 659 / 749 | 504 / 585 / 469 |
-| 3 / 6 / 9 | hard read | 12.0 / 12.2 / 11.4 | 4.6 / 5.0 / 4.6 | 3.9 / 3.7 / 3.6 | 0.1 / 0.2 / 0.1 | 2 to 4 | 2242 / 2111 / 2076 |
+| 3 / 6 / 9 | easy write | 14.4 / 16.4 / 17.6 | 8.6 / 9.6 / 9.7 | 1.4 / 2.3 / 3.7 | 0.7 / 0.7 / 0.6 | 1208 / 1396 / 1509 | 0 |
+| 3 / 6 / 9 | easy read | 38.8 / 39.4 / 37.7 | 17.9 / 18.1 / 17.3 | 13.4 / 12.9 / 12.1 | 0.3 | 40 / 32 / 19 | 7848 / 8310 / 8096 |
+| 3 / 6 / 9 | hard write | 12.6 / 13.3 / 12.6 | 5.6 / 6.4 / 6.2 | 1.9 / 1.8 / 2.0 | 1.8 / 1.7 / 1.3 | 632 / 676 / 616 | 388 / 319 / 489 |
+| 3 / 6 / 9 | hard read | 11.6 / 12.5 / 12.4 | 4.5 / 5.1 / 5.1 | 3.9 | 0.1 | 0 to 2 | 2267 / 2214 / 2184 |
 
-Memory in use stayed 20 to 21 GiB of 376.
+Samples: 40 to 57 one-second samples in easy write, 17 to 20 in hard write, 7 to 8 in hard read, **3 to 4 in easy read** (a 4 s phase; its CPU means are coarse). Memory in use 20 to 22 GiB of 376.
 
 ## 4. Is the cluster the limit on one host?
 
-Single runs per cell (indicative, not medians), 3 members unless stated, all on node9900 on the same build; `ctl2/ctl3/ctl4` in the artifacts. MiB/s:
+**Disk ceilings of the backing directory** (fio, 16 jobs, 2 GiB each, `scripts/evidence/ior/disk_ceiling.sh`; two sets, Nov 24 and Nov 25, `disk_ceiling*.out`): buffered write at 2 MiB 1986 and 1827 MiB/s (2083 and 1916 MB/s), at 47008 bytes 1793 and 2007 MiB/s; `O_DIRECT` write at 2 MiB 1587 and 1616 MiB/s; **`O_DIRECT` read at 2 MiB 12.9 GB/s** (a 2.7 s run). The two sets differ by up to 8 percent.
 
-| load | easy write | easy read | hard write | hard read |
-|---|---|---|---|---|
-| 1 mount, 4 tasks | 496 | 4848 | 76 | 93 |
-| 1 mount, 8 tasks | 509 | 5747 | 36 | 110 |
-| 1 mount, 12 tasks | invalid ior options (`-b 683m` is not a multiple of `-t 2m`; ior refused, not a result) | n/a | 34 | 133 |
-| 1 mount, 16 tasks | **ENOMEM** | n/a | 56 | 184 |
-| 1 mount, 8 tasks, 6 / 9 members | 622 / 608 | 5704 / 5847 | 44 / 35 | 110 / 106 |
-| 2 mounts, 8 tasks, 3 / 9 members | 541 / 827 | 7272 / 7228 | 119 / 111 | 184 / 183 |
-| 4 mounts, 8 tasks, 3 / 9 members | 534 / 703 | 8245 / 7985 | 228 / 207 | 1393 / 1305 |
+What the measurements show, and what they do not:
 
-Disk ceiling of the backing directory (fio, 16 jobs, 2 GiB each, `scripts/evidence/ior/disk_ceiling.sh`, `disk_ceiling.out`): **1986 MiB/s buffered and 1587 MiB/s O_DIRECT at 2 MiB; 1793 MiB/s buffered at 47008 bytes**; O_DIRECT at 47008 is not valid (unaligned), no figure.
+1. **One mount is a limit of its own, and it breaks.** See the mount-count control below and finding F1: 16 easy-write tasks on one mount fail with ENOMEM (K170).
+2. **The host is not CPU- or memory-bound.** 12 to 40 of 192 cores busy, 20 to 22 GiB of 376 used.
+3. **Easy write is approaching the one-device write ceiling, not at it.** User data rate (MiB/s x 1.0486 = MB/s): 558, 632 and 726 MB/s; the device wrote 1208, 1396 and 1509 MB/s, so write amplification was 2.17, 2.21 and 2.08 (about 2.1 to 2.2, not varying systematically). Against a buffered write ceiling of 1.9 to 2.1 GB/s the device ran at 58 to 63, 66 to 73 and 72 to 79 percent. Easy write was still rising from 3 to 9 members; at this amplification the device would be full at about 0.9 to 1.0 GB/s of user data (arithmetic, not measured: no run reached the ceiling).
+4. **Easy read was served from the device at about the user rate, below the device's read ceiling.** Device reads 7.8 to 8.3 GB/s against 8.1 to 9.0 GB/s of user data and a measured `O_DIRECT` read ceiling of 12.9 GB/s (62 to 64 percent). The median is flat and noisy across 3, 6, 9 members; **what limits it was not identified** (client CPU is 12 to 13 cores of efs-fuse, efsd 17 to 18 cores; the page cache is not the explanation this page first gave).
+5. **Hard write and hard read are not shown to be cluster-limited.** They are small-operation workloads (about 120 to 340 MiB/s) with every resource far from a limit (efsd 4.5 to 6.4 cores, device write 630 MB/s, read 2.2 GB/s), and in the control below they move with the number of mounts, so the client side limits them at one mount. At 4 mounts and 16 tasks they are flat in the member count; **no load at which the 3-member cluster is the limit was found for these three categories**, and larger loads (more mounts, a second client host) were not tried.
+6. The only category with a visible cluster-side trend is easy write, and by the arithmetic of item 3 one device bounds it a little above the 9-member figure.
 
-What the measurements show:
+### 4a. Mount-count control
 
-1. **One mount is the limit, and it breaks.** With one mount, 4 and 8 tasks give the same easy write (496, 509 MiB/s) while hard write is 36 to 76 MiB/s and rises 36, 119, 228 with 1, 2, 4 mounts at 3 members. With 16 tasks on one mount `write()` returns ENOMEM in easy write (8 tasks pass; 12 was never run validly, see the table). The efs-fuse log of the failing run says `dcache-pressure live=211025920 reserved=55443456 backing=234881024 limit=402653184 request=5242880 ... failed=body` (limit 384 MiB). `dcache-pressure` lines also appear in runs that pass (hard write, 1415 lines at 12 tasks): they are the normal wait path; only the easy write at 16 tasks ends in ENOMEM. Details of the ENOMEM in section 5. So with one client mount, the client, not the member count, decides throughput; the 16-task first attempt of this task failed at easy write for that reason. This is a **finding** (section 5, F1). No limit was raised.
-2. **The host is not CPU- or memory-bound.** 12 to 27 of 192 cores busy in every phase of the baseline, 20 GiB of 376 used, efsd 4.6 to 11 cores over all members.
-3. **The disk is the limit for easy write on one host, from about 9 members.** Easy write puts 1222, 1501 and 1556 MB/s on the device for 564, 745 and 903 MB/s of user data (write amplification 2.2, 2.0, 1.7), against a fio ceiling of 2083 MB/s (buffered). At 9 members the device is at 75 % of its fio ceiling, so the user-data ceiling is near 1.0 to 1.2 GB/s, which 861 MiB/s is approaching. Six or more members on one `md0` device share the same device, so adding members adds no bandwidth, only more writers of the same bytes.
-4. **Hard write, hard read and easy read are not cluster-limited at this client load.** Hard categories are small-operation latency bound: at 4 mounts and 16 tasks no resource is near a limit (efsd 5 to 7 cores, efs-fuse 2 to 4, disk write 700 MB/s of 1800), and the figures move with the number of mounts, not with the member count. Easy read runs at 9 GiB/s, above the disk ceiling: it is served by the host page cache (disk reads 2 to 5 GB/s, 20 GiB of 376 used, the files 8 GiB), so on one host it measures the cache and the client path.
-5. **So the load at which the cluster is the limit was found only for easy write at 3 members** (4 mounts: 534 to 540 MiB/s regardless of one, two or four mounts, device at 1.2 of 2.0 GB/s). For the other three categories no load that the one host's clients could generate in this task (up to 4 mounts, 16 tasks) saturates even the 3-member cluster. More mounts (8 or more) were not tried: not run.
+Not yet taken with the reviewed harness: the first control set used the superseded method (summed per-job rates, `-C`) and is not cited. It is owed after the K170 session's timed runs on node9900 (1, 2 and 4 mounts, 8 tasks, 3 and 9 members, one run each). Until then the statement that one mount is a limit rests on F1 (ENOMEM at 16 tasks on one mount) and on the old controls' direction only, and hard write and hard read are **not shown** to be limited by the client either.
 
-## 5. Findings (for K rows)
 
-- **F1: one efs-fuse mount fails an easy write with ENOMEM at 16 concurrent tasks.** Repro: `ior_scaling.py run --members 3 --runs 1 --np 16 --mounts 1 --easy-b 512m --hard-s 4000` on a production build (3 members, TCP, node9900, devel `5307d5d24` code); easy write stops with `write(...) failed Cannot allocate memory` after `partial write(), 1048576 of 2097152 bytes`; it failed in both runs made (`ctl2/np16-n3-r1` and the first attempt); 4 and 8 tasks pass. Hard write and read pass at 16 tasks. The smallest shape (tasks between 8 and 16, 1 MiB transfers) is owed, see the next paragraph. Overlaps the pressure-wait work of Z5/K153 (K153 records "no fail-fast ENOMEM for a request above the budget"); no code was touched.
+## 5. Per category: does throughput rise with the member count at this load, and what limits it
 
-**What the client log shows about the ENOMEM** (run `ctl2/np16-n3-r1`, from the saved `efs-fuse-mnt.log`, read after the run; no new run): (1) *At once, not at the deadline.* 17 `write-admission-fail entry=write_buf stage=buffer ... size=1048576 rc=-12` lines, the first 0.39 s after the first `dcache-pressure` line, each with `deadline_ms - now_ms` about 29 600 ms: the caller's deadline was unused. The log has **no `write-pressure-exhausted` line** (that is the path that returns EAGAIN at the deadline). By the code, ENOMEM comes from the `admission != EFS_ERR_BUSY` returns of `fuse_write_admit_run` (`src/client/efs_fuse/write.c` lines 68, 93, 117 and 172), i.e. the reserve returned a status that is neither success nor BUSY, so the writer is failed instead of waiting; which of the four lines fired is not in the log. (2) *Data was draining.* While the pressure lines continued (01:09:44 to 01:10:24, 2110 lines) the members' `put` counters rose steadily (member 2: 308 MB at 01:09:48, 716 MB at :53, 1.18 GB at :58, 1.6 GB at 01:10:03, about 80 MB/s per member, about 250 MB/s over three) and stopped only at 3.83 GB per member at 01:10:38 when the run's phases ended. So the members were taking data, the client buffer (211 MB live + 55 MB reserved of 384 MiB) was full of dirty data, and a writer offered more than that should have been slowed (the wait path exists) rather than failed. (3) *Shape runs for K170* (`k170/` in the artifacts, devel code `ee69fc295`, 1 mount, 3 members, TCP, `--mounts 1 --hard-s 500`, one run each, 22:14 and 22:15 local, **while the coordinator's wave 124 gate had just started on the host (load average 7 and 22)**, so only pass or fail counts, not the MiB/s): **16 tasks at 1 MiB transfers (`--easy-t 1m --easy-b 512m`) PASS**: 0 `write-admission-fail` and 0 `write-pressure-exhausted` lines in the client log, easy write 367 MiB/s. **14 tasks at 2 MiB transfers PASS** (0 and 0 lines, 373 MiB/s). 16 tasks at 2 MiB fail (both earlier runs). So the failing shape is between 14 and 16 tasks at 2 MiB, and halving the transfer size at 16 tasks avoids it. The runs for 12, 10 and 9 tasks were not made: I stopped the series (exact pid) when the gate started, and 12 never completed. Owed once, after the gate: 15 tasks at 2 MiB, and 16 tasks at 2 MiB once more on this tree.
-- **F2: easy write does not rise by D48's rule on one host** (538, 710, 861 MiB/s, spreads 98 to 190). Saturating resource at 9 members: the single backing device (75 % of the fio ceiling, 1.7 times write amplification); at 3 members: the cluster (device at 59 %). On one `md0` the requirement cannot be met by more members.
-- **F3: hard write, hard read and easy read do not rise** (172/162/174, 349/340/346, 8986/9149/9079). At this load nothing is saturated (hard) or the page cache serves it (easy read), so the result says the client load, not the cluster, is the limit. Not a regression and not a correctness failure; it shows the one-host shape cannot test D48 T4 for these three.
+| category | rises (D48 rule check) | measured limit |
+|---|---|---|
+| easy write | median rises +13 percent and +15 percent; rule not met (steps inside spreads) | the cluster at 3 members (device at 58 to 63 percent of its fio write ceiling); the one device from about 9 members on (72 to 79 percent, approaching, not reached). Distinct devices per member are needed to see more. |
+| easy read | no (8267, 8569, 7794) | not identified. Served from the device at 62 to 64 percent of its measured `O_DIRECT` read ceiling; client CPU 12 to 13 cores. Not shown to be the cluster. |
+| hard write | no (125, 138, 132) | not shown to be cluster-limited: small operations, no resource near a limit; moves with the mount count (4a). |
+| hard read | no (269, 309, 338; +40 and +29 inside spreads up to 103) | same as hard write. |
 
-## 6. What D48 needs
+## 6. Findings
 
-The rule needs a load at which the 3-member cluster is the limit and members that add real bandwidth. One host gives neither: the members share one device, one memory and one set of CPUs, and one host cannot generate enough client load without the client becoming the limit (F1). The shape that can: **members on one host and the ior clients on the other host over TCP** (node9900 members, fstor007 clients, or the reverse), with enough mounts (8 or more, 4 tasks each) that the clients are not the limit, and, for easy write, **members on separate devices** (several `/tmp` devices or distinct hosts, D48's original shape). Reads need either a data set larger than the page cache or a cache-bypassing read, otherwise they measure memory. RDMA needs fstor007 (`mlx5_0`); the harness accepts `--rdma-dev mlx5_0`.
+- **F1 (K170, filed by the coordinator): one efs-fuse mount fails an easy write with ENOMEM at 16 concurrent tasks.** Repro on a production build, 3 members, TCP: `ior_scaling.py run --members 3 --runs 1 --np 16 --mounts 1 --easy-b 512m --hard-s 4000` (first harness version, `ctl2/np16-n3-r1`); easy write stops with `write(...) failed Cannot allocate memory`, client log `dcache-pressure live=211025920 reserved=55443456 backing=234881024 limit=402653184 request=5242880 ... failed=body` and 17 `write-admission-fail entry=write_buf stage=buffer ... rc=-12` lines with about 29.6 s of the caller deadline unused (no `write-pressure-exhausted`), while the members' put counters kept rising. 16 tasks at `-t 1m` and 14 tasks at 2 MiB passed in one run each (`k170/`, during a gate, pass or fail only). The K170 session's own runs on the unfixed tree: 16 tasks failed in 1 of 8 runs, 32 tasks in 1 of 3 (its page `docs/status/2026-11/k170-write-enomem-20261124.md`, on branch `claude/k170-write-enomem`; I did not re-run). A first version of this page said 12 tasks also failed: that run was an invalid ior invocation (`-b 683m` is not a multiple of `-t 2m`) and was retracted.
+- **F2: easy write does not meet the rule check on one host** (three medians 532, 603, 692; steps inside the spreads). The rule check needs more than three runs per cell to separate steps of 13 to 15 percent from a spread of 10 to 15 percent, and a device that does not approach its ceiling.
+- **F3: hard write, hard read and easy read do not meet the rule check**; at this load nothing shows the cluster as the limit, so the result says the client load is, not that the cluster does not scale. Not a regression and not a correctness failure.
 
-## 7. Limits and what was not run
+## 7. What D48 would need (a question for the user, not a plan)
 
-- Owed for the ENOMEM row: 15 tasks at 2 MiB and a repeat of 16 tasks at 2 MiB, one run each, after the wave 124 gate has ended on node9900.
-- RDMA on fstor007: **NOTRUN** (the coordinator reserved it); ior is installed in the shared home but was not run on fstor007.
-- Only one host; no client host separate from the members; 8 or more mounts not tried; no run with members on separate devices.
-- Controls in section 4 are one run per cell. The unexplained difference between the 4-mount hard read of the control (1393, 1305 at 8 tasks, 8000 segments) and of the baseline (349, 340 at 16 tasks, 4000 segments) was not investigated.
-- efs-fuse CPU in read phases reads 0 in some cells (the sampler finds the client by the mount path in its command line; after a remount the figure is unreliable), so no conclusion rests on it.
-- The disk figures come from `/proc/diskstats` of the device holding `/tmp/efs-p1-work` and include any other process using it (none observed); the write amplification includes the 2+1 layout, the journal and metadata and was not split.
-- Easy read is served from page cache; the baseline reads files written minutes earlier, with the client remounted but not the host cache.
-- The runs took place 20:51 to 21:01, outside the 22:00 to 00:00 compaction window; load average was only my own previous run's.
-- `make test` and the sanitizer lanes were not run (no product code changed).
+D48's precondition is a load at which the 3-member cluster is the limit, with members that add real bandwidth. On one host the members share one device, one memory and one set of CPUs, and the clients share them too. **Question for the user:** may the ior scaling acceptance use a shape that is not "several members on one host on private ports" (the Nov 21 ruling), for example the members on one host and the ior mounts on the other over TCP (node9900 and fstor007), with more mounts than tried here, and, for easy write, members on separate devices or hosts (D48's original distinct hosts)? Reads additionally need either data larger than the host's memory or a cache-bypassing read to measure storage. RDMA needs fstor007 (`mlx5_0`); the harness takes `--rdma-dev mlx5_0`.
+
+## 8. Limits and what was not run
+
+- RDMA on fstor007: **NOTRUN**. ior is installed in the shared home but was never run on fstor007.
+- One host, one disk device; no separate client host; no more than 4 mounts; no run with members on separate devices.
+- Three runs per cell: the rule check cannot tell a 13 to 15 percent step from noise; more runs were not taken.
+- Easy read phases last 4 s (3 to 4 CPU samples); read figures are lower bounds of the aggregate.
+- Hard read and hard write medians use 3 GiB per run; the K170 shape runs were taken during a gate and count pass or fail only.
+- The device figures come from `/proc/diskstats` of the device holding `/tmp/efs-p1-work` and include any other user of that device (none seen at phase boundaries). Write amplification includes the build's layout, journal and metadata and was not split.
+- `make test` and the sanitizer lanes were not run (no product code changed); `ior_scaling.py selftest` and `py_compile` ran on node9900 under Python 3.9.25.
+- Which processes were checked: at each phase boundary every process on the host whose command line matches `efsd|efs-fuse|/bin/ior|make_test_summary|sanitizer_check|qualify.py|tsan|asan`, except those under the run's own work directory and the orcd-mini client mount; other kinds of load (an editor, a compile) are not detected, only the load average at the start is recorded.
