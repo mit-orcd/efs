@@ -39,7 +39,15 @@ On `fstor007` add `--transport rdma --rdma-dev mlx5_0 --rdma-ip <ipv4 of mlx5_0>
 python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--incomplete-ok]
 ```
 
-**The combine rule (per check):** FAIL if any attempt has it FAIL; else NOTRUN if any attempt has it NOTRUN; PASS only when every attempt that has the check has PASS. A check a host did not select (a group of the other transport) is not written for that attempt, so it does not count; a check that was selected and produced no verdict is NOTRUN and blocks the PASS. A row is the worst of its checks (no check at all: NOTRUN). Every attempt (host, directory, verdict) is listed.
+**The combine rule (per check):** FAIL if any attempt has it FAIL; else NOTRUN if any attempt has it NOTRUN; else PASS. Every attempt writes every check of its rows to `results.tsv`; a check it did not run (a group of the other transport, a group not selected, a group not reached, G without a result) is written `key:SKIP`. SKIP counts for nothing: next to a PASS it is ignored, and a check that only has SKIP (or nothing left after `--ignore`) is NOTRUN, so a row never passes on fewer checks than the plan names. In the attempt itself a SKIP counts as NOTRUN for the row. A row is the worst of its checks (no check at all: NOTRUN). Every attempt (host, directory, verdict) is listed.
+
+**Round-5 rules.**
+- `--transport rdma` skips every tcp group (SKIP) and `--groups X` expands to every row naming X; the other groups of those rows are SKIP.
+- A hung or interrupted group is killed with SIGINT and SIGTERM ignored, so a second signal cannot cost the record or a FAIL; the log is read afterwards in every case. A group that never got its record (the driver died) is read at `--combine --incomplete-ok` time for `VERDICT ... FAIL` lines, failed repetitions and qualify's `[ts] gate NAME FAIL` lines; such a FAIL cannot be ignored.
+- A Q cell whose `run.json` is missing (qualify writes it only at the end) takes a gate's FAIL from the `[ts] gate NAME FAIL` line in its log. An RDMA gate that failed stays FAIL without the device proof.
+- G answers a test as PASS only when G finished; after a timeout or interrupt a partial result can still FAIL a test, never PASS it, and the note lists the `tmp/fail-*.log` files left in the tree.
+- `complete` is part of `SHA256SUMS` and checked by `--combine`. A process of another user (EPERM) is treated as gone and never signalled.
+
 
 - **Refusals (nothing is printed as a result):** a directory that is missing, named twice, without `results.tsv` and `groups.tsv` matching its `SHA256SUMS`, without the `complete` marker (the driver writes it last; `interrupted` is also refused), or that carries another commit or another hash of the plan and groups files.
 - **`--incomplete-ok`** accepts an interrupted or crashed attempt and folds in, per row, what its `groups.tsv` recorded: a FAIL, or a group that was `started` with no record (NOTRUN, "started, no record").

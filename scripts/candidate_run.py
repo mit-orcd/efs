@@ -4,22 +4,30 @@
   python3 scripts/candidate_run.py --list [--rows K1,K2 | --groups G,OT]
   python3 scripts/candidate_run.py --dry --src SRC --faults FAULTS --sha SHA --dir DIR [--transport rdma ...]
   python3 scripts/candidate_run.py --src SRC --faults FAULTS --sha SHA --dir DIR --transport tcp [--groups OT,Ha]
-  python3 scripts/candidate_run.py --combine DIR [DIR ...]
+  python3 scripts/candidate_run.py --combine DIR [DIR ...] [--ignore DIR:GROUP] [--incomplete-ok]
 
-One DIR is one attempt on one host: it must be empty or absent, outside Git, and there is no resume, rerun or merge. A
-second attempt is a new DIR; --combine reads the results.tsv of each (all must exist and carry the same commit) and prints
-one table: per check FAIL if any attempt failed it, else PASS if any passed it, else NOTRUN; a row is PASS only when no
-attempt anywhere failed any of its checks, and every attempt is listed.
-Each group of scripts/candidate_groups.tsv runs once in SRC with a ceiling (timeout_s): on a
-timeout or interrupt the group and every process it started are killed (SIGTERM, then SIGKILL) and it is a FAIL
-TIMEOUT or NOTRUN. Group verdict: a `VERDICT <name> FAIL` line is FAIL whatever the exit code; exit 0 PASS, exit 3 or 77
-NOTRUN, other exits FAIL; a NOTRUN verdict line, or a `proof` the output does not show, is NOTRUN. G (make test-all through
-scripts/make_test_summary.sh) answers each recipe test of a row from this run's own timings.tsv and summary.txt (stale
-ones are deleted first); --make-test DIR is used only when G is not run here and DIR/commit names --sha (the
-operator's word). Q cells answer each row from the gates it names in run.json. Trees must carry the candidate's build
-identity. results.tsv, results.md and SHA256SUMS are rewritten after every group and on interrupt. Exit 0 when no row is FAIL.
+One DIR is one attempt on one host: empty or absent, outside Git; no resume, rerun or merge. A second attempt is a new DIR.
+Every attempt writes every check of every row of the plan to results.tsv: `key:VERDICT`, or `key:SKIP` for a check it did not
+select (another transport, a row or group not requested). --combine reads the directories (each needs a `complete` marker and
+results.tsv and groups.tsv matching SHA256SUMS; same commit and plan hash) and judges each check: FAIL if any attempt has FAIL,
+else NOTRUN if any has NOTRUN, else PASS; SKIP values do not count, and a check with nothing but SKIP (or nothing left after
+--ignore) is NOTRUN. A row is the worst of its checks. --ignore DIR:GROUP leaves one inconclusive (NOTRUN) group of one attempt
+out, shown in the table; a FAIL cannot be ignored. --incomplete-ok accepts an interrupted or crashed attempt and folds in its
+groups.tsv (a FAIL, or a group left `started`, whose log is scanned for FAIL lines).
+Each group of scripts/candidate_groups.tsv runs once in SRC with a ceiling (timeout_s): on a timeout or interrupt the group and
+every process it started are killed (SIGTERM, then SIGKILL; signals are ignored meanwhile) and its log is still read. Group verdict:
+a `VERDICT <name> FAIL` line, a `VERDICT: FAIL` line, or a failed repetition in an own-run batch is FAIL whatever the exit code
+and even after a timeout; exit 0 PASS, exit 3 or 77 NOTRUN, other exits FAIL; a NOTRUN verdict line, or a `proof` the output does
+not show, is NOTRUN. G (make test-all through scripts/make_test_summary.sh) answers each recipe test of a row from this run's own
+timings.tsv and summary.txt (stale ones are deleted first) and only when G finished; --make-test DIR is used only when G is not
+run here and DIR/commit names --sha (the operator's word). Q cells answer each row from the gates it names in run.json, or from
+the `[ts] gate NAME FAIL` lines of qualify.py's output when it left none; an RDMA cell needs a gate result.json that shows the
+device, else its gates are NOTRUN (a gate that failed stays FAIL). Trees must carry the candidate's build identity. results.tsv,
+results.md, groups.tsv and SHA256SUMS are rewritten after every group and on interrupt, the `complete` marker last.
+Exit 0 when no row is FAIL and the attempt finished.
 """
 import argparse
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -38,6 +46,7 @@ FIELDS = ('SRC', 'FAULTS', 'SHA', 'DIR', 'RDMA_DEV', 'RDMA_IP')
 GROUP_HEAD = 'group\tstatus\trc\twall_s\tlog\tverdict\tnote\n'
 RANK = {'PASS': 0, 'NOTRUN': 1, 'FAIL': 2}
 FAIL_LINE = re.compile(r'(?m)^VERDICT:?\s+(?:\S+\s+)?FAIL\b.*')  # `VERDICT K9 FAIL ...` and `VERDICT: FAIL (...)` of tests/sanitizer_check.sh
+CELL_FAIL = re.compile(r'(?m)^\[[^\]]*\]\s+gate\s+(\S+)\s+FAIL\b')  # qualify.py: `[ts] gate NAME VERDICT reason`
 NOTRUN_LINE = re.compile(r'(?m)^(?:VERDICT\s+\S+\s+NOTRUN\b|NOTRUN\b|[\w .-]{1,60}: NOTRUN\b).*')
 SUBLOGS = ('OT', 'OR', 'SIT', 'SIR')  # shortcut: only the own-run batches keep per-command logs under DIR/<group>/; upgrade if another group needs it
 CELL = re.compile(r'Q\d[TR]')
@@ -91,7 +100,7 @@ def make_test_results(d, sha):
             [f[2] for f in rest if f[0] == 'NOTRUN' and len(f) > 2], [f[4] for f in rest if f[0] == 'OVERBUDGET' and len(f) > 4]), ''
 
 
-def test_check(t, mt):
+def test_check(t, mt, solid=True):
     if mt[0] is None:
         return f'G/{t}', 'NOTRUN', f'{t}: {mt[1]}', 0.0
     timed, failed, notrun, over = mt[0]
@@ -104,6 +113,8 @@ def test_check(t, mt):
         return f'G/{t}', 'NOTRUN', f'{t}: NOTRUN in the make test result', sec
     if not hit:
         return f'G/{t}', 'NOTRUN', f'{t}: not in the make test result', 0.0
+    if not solid:  # G did not finish: a pass in its partial result proves nothing
+        return f'G/{t}', 'NOTRUN', f'{t}: G did not finish', sec
     return f'G/{t}', 'PASS', f'{t} ok' + (' (OVERBUDGET)' if any(pat.search(c) for c in over) else ''), sec
 
 
@@ -119,7 +130,7 @@ def gate_map(run):
     gates = dig(run, 'gates')
     if not isinstance(gates, list) or not all(isinstance(x, dict) and isinstance(x.get('gate'), str) for x in gates):
         return None
-    return {x['gate']: x['verdict'] if x.get('verdict') in RANK else 'FAIL' for x in gates}
+    return {x['gate']: x['verdict'] if isinstance(x.get('verdict'), str) and x['verdict'] in RANK else 'FAIL' for x in gates}
 
 
 def gates_for(spec, cell):
@@ -131,42 +142,62 @@ def gates_for(spec, cell):
     return []
 
 
+def scan(out, g):
+    """Failures a group's log already shows: [(gate or '', reason)]. Read for a group that never got its record (the driver died)."""
+    f = out / 'logs' / f'{g}.log'
+    text = f.read_text(errors='replace') if f.is_file() else ''
+    if g in SUBLOGS:
+        text += ''.join(x.read_text(errors='replace') for x in sorted((out / g.lower()).rglob('*.log')))
+    bad = []
+    if CELL.fullmatch(g):
+        bad = [(x, f'{g} gate {x}: a FAIL line in the log') for x in dict.fromkeys(CELL_FAIL.findall(text))]
+    elif FAIL_LINE.search(text) or (g in SUBLOGS and failed_reps(out, g)):
+        bad = [('', f'{g}: a FAIL line or failed repetition in the log of an unfinished group')]
+    return bad
+
+
 def checks(r, groups, mt, out, a):
-    """[(key, verdict, reason, seconds, written)] of one plan row from this directory's groups. A check of a group this host does not
-    run (other transport) counts for the row here as NOTRUN but is not written to results.tsv (written False)."""
+    """[(key, verdict, reason, seconds)] of one plan row from this directory's groups. A group with no record (other transport, not
+    selected, not reached) gives verdict SKIP: the row here counts it as NOTRUN, --combine does not count it at all."""
     res = []
     for g in (x for x in r['groups'].split(',') if x != '-'):
         rec = groups.get(g)
         gr = a.groups_all[g]
         sec = float(rec['wall_s']) if rec else 0.0
-        other = gr['transport'] not in ('any', a.transport) and rec is None
-        cell_gates = (gates_for(r['gates'], g) if r['gates'] != '-' else []) or [g]  # a cell is always keyed cell/gate
-        mine = []
+        cell = CELL.fullmatch(g)
+        names = ((gates_for(r['gates'], g) if r['gates'] != '-' else []) or [g]) if cell else ['']  # a cell is always keyed cell/gate
+        key = lambda x: f'{g}/{x}' if cell else g
         if g == 'G':
-            mine = [test_check(t, mt) for t in r['tests'].split(',') if t != '-']
-            other = other and not a.make_test
+            if rec is None and not a.make_test:
+                res += [(f'G/{t}', 'SKIP', f'{t}: G not run here', 0.0) for t in r['tests'].split(',') if t != '-']
+            else:
+                solid = rec is None or rec['status'] == 'done'
+                res += [test_check(t, mt, solid) for t in r['tests'].split(',') if t != '-']
         elif rec is None:
-            why = f'{g} needs a {gr["transport"]} host' if other else f'{g} not run'
-            mine = [(f'{g}/{x}' if CELL.fullmatch(g) else g, 'NOTRUN', why, 0.0) for x in (cell_gates if CELL.fullmatch(g) else [''])]
-        elif rec['status'] == 'started':
-            mine = [(f'{g}/{x}' if CELL.fullmatch(g) else g, 'NOTRUN', f'{g} started, no record', 0.0) for x in (cell_gates if CELL.fullmatch(g) else [''])]
-        elif CELL.fullmatch(g):
+            why = f'{g} needs a {gr["transport"]} host' if gr['transport'] not in ('any', a.transport) else f'{g} not run'
+            res += [(key(x), 'SKIP', why, 0.0) for x in names]
+        elif rec['status'] == 'started':  # no record: what its log already shows
+            bad = dict(scan(out, g))
+            res += [(key(x), 'FAIL' if x in bad or (not cell and bad) else 'NOTRUN', next(iter(bad.values()), f'{g} started, no record'), 0.0) for x in names]
+        elif cell:
             seen = gate_map(read_json(out / 'logs' / f'{g}.run.json'))
+            logged = {x for x, _ in scan(out, g)}  # `[ts] gate NAME FAIL` lines: qualify writes run.json only at the end
             shown = g[-1] == 'T' or rdma_shown(out, g, a.rdma_dev)  # an RDMA cell counts only when a gate result shows the device
-            for x in cell_gates:
+            for x in names:
                 if seen is not None:
                     v, why = seen.get(x, 'NOTRUN'), f'{g} gate {x} {seen.get(x, "absent")}'
-                else:  # no usable run.json: a FAIL line in the log or a finished run is a FAIL, an unfinished one NOTRUN
+                elif x in logged:
+                    v, why = 'FAIL', f'{g} gate {x}: a FAIL line in the log, no run.json'
+                else:  # no usable run.json: a finished run is a FAIL, an unfinished one NOTRUN
                     v = 'FAIL' if rec['status'] == 'done' or rec['verdict'] == 'FAIL' else 'NOTRUN'
                     why = f'{g} rc {rec["rc"]}, run.json absent or malformed ({rec["note"]})'
                 if rec['status'] == 'timeout':
                     v, why = 'FAIL', f'{g} TIMEOUT'
                 elif not shown and v != 'FAIL':  # a gate that failed stays failed without the proof
                     v, why = 'NOTRUN', f'{g} gate {x}: not shown to be rdma, no result.json records {a.rdma_dev} as present'
-                mine.append((f'{g}/{x}', v, why, sec))
+                res.append((f'{g}/{x}', v, why, sec))
         else:
-            mine = [(g, rec['verdict'], f'{g} {rec["note"]}', sec)]
-        res += [m + (not other,) for m in mine]
+            res.append((g, rec['verdict'], f'{g} {rec["note"]}', sec))
     return res
 
 
@@ -176,9 +207,9 @@ def row_result(r, groups, mt, out, a):
     cs = checks(r, groups, mt, out, a)
     if not cs:
         return 'NOTRUN', 'no evidence: the row names no check this run can answer', 0.0, []
+    cs = [(k, 'NOTRUN' if v == 'SKIP' else v, why, sec, v) for k, v, why, sec in cs]  # the row here: a skipped check is NOTRUN
     v = worst(c[1] for c in cs)
-    shown = [c for c in cs if c[1] == v]
-    return v, '; '.join(c[2] for c in shown), sum(c[3] for c in cs), [c for c in cs if c[4]]
+    return v, '; '.join(c[2] for c in cs if c[1] == v), sum(c[3] for c in cs), cs
 
 
 def descendants(pid):
@@ -194,6 +225,16 @@ def descendants(pid):
         out.append(todo.pop())
         todo += kids.get(out[-1], [])
     return out
+
+
+@contextlib.contextmanager
+def signals_ignored():
+    old = {s: signal.signal(s, signal.SIG_IGN) for s in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        yield
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
 
 
 def kill_tree(p):
@@ -218,15 +259,15 @@ def alive(pid):
     try:
         os.kill(pid, 0)
         return True
-    except OSError:  # gone, or not ours
+    except OSError:  # gone, or a process of another user (EPERM): never ours to kill
         return False
 
 
 def rdma_shown(out, g, dev):
     """Q?R: some gate's result.json records the --rdma-dev device as present on this host."""
     for f in (out / g.lower() / 'o' / 'gates').glob('*/result.json'):
-        env = dig(read_json(f), 'host_env', 'rdma') or {}
-        if dev and env.get('device') == dev and env.get('present'):
+        env = dig(read_json(f), 'host_env', 'rdma')
+        if isinstance(env, dict) and dev and env.get('device') == dev and env.get('present'):
             return True
     return False
 
@@ -279,11 +320,12 @@ def run_group(g, a, out):
         try:
             rc = p.wait(timeout=int(gr['timeout_s']))
         except subprocess.TimeoutExpired:
-            kill_tree(p)
             status, rc = 'timeout', -9
         except KeyboardInterrupt:
-            kill_tree(p)
             status, rc = 'interrupted', -2
+        if status != 'done':
+            with signals_ignored():  # a second signal must not cut the kill short or lose the record
+                kill_tree(p)
     if g == 'G':
         (out / 'make-test').mkdir()
         for n in ('timings.tsv', 'summary.txt'):
@@ -296,7 +338,7 @@ def run_group(g, a, out):
     if g in SUBLOGS:
         text += ''.join(f.read_text(errors='replace') for f in sorted((out / g.lower()).rglob('*.log')))
     verdict, note = outcome(g, gr, rc, status, text, out)
-    if g == 'G' and status == 'timeout':
+    if g == 'G' and status != 'done':
         logs = sorted(str(f) for f in (Path(a.src) / 'tmp').glob('fail-*.log'))
         note += f'; failure logs left in the tree: {", ".join(logs)}' if logs else ''
     return dict(group=g, status=status, rc=rc, wall_s=f'{time.time() - t0:.1f}', log=f'logs/{g}.log', verdict=verdict, note=note)
@@ -323,11 +365,11 @@ def emit(rows, groups, a, out):
     md += ['', ', '.join(f'{k} {n}' for k, n in count.items())]
     if out is not None:
         put(out / 'results.tsv', 'row\tverdict\treason\twall_s\tgroups\tsha\thost\tplan\tchecks\n' + ''.join(
-            f'{row}\t{v}\t{why}\t{sec:.1f}\t{g}\t{a.sha}\t{socket.gethostname()}\t{plan_hash(a)}\t{",".join(f"{c[0]}:{c[1]}" for c in cs)}\n'
+            f'{row}\t{v}\t{why}\t{sec:.1f}\t{g}\t{a.sha}\t{socket.gethostname()}\t{plan_hash(a)}\t{",".join(f"{c[0]}:{c[4]}" for c in cs)}\n'
             for row, v, why, sec, cs, g in res))
         put(out / 'results.md', '\n'.join(md) + '\n')
         write_groups(out, groups)
-        keep = [out / n for n in ('groups.tsv', 'results.tsv', 'results.md')] + sorted(
+        keep = [out / n for n in ('groups.tsv', 'results.tsv', 'results.md', 'complete')] + sorted(
             p for sub in ('logs', 'make-test') for p in (out / sub).rglob('*') if p.is_file())  # logs and results, not the sub-drivers' stores
         put(out / 'SHA256SUMS', ''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(out).as_posix()}\n'
                                                 for p in keep if p.is_file()))
@@ -338,14 +380,14 @@ def verify_sums(d):
     """results.tsv and groups.tsv of d must match its SHA256SUMS."""
     f = d / 'SHA256SUMS'
     sums = dict(l.split('  ', 1)[::-1] for l in f.read_text().splitlines() if '  ' in l) if f.is_file() else {}
-    for n in ('results.tsv', 'groups.tsv'):
+    for n in ('results.tsv', 'groups.tsv') + (('complete',) if (d / 'complete').is_file() else ()):
         if sums.get(n) != hashlib.sha256((d / n).read_bytes()).hexdigest():
             sys.exit(f'candidate_run: {d}/{n} does not match its SHA256SUMS; nothing written')
 
 
 def combine(dirs, incomplete_ok=False, ignore=()):
     """The table of several attempts (one directory each). Per check: FAIL if any attempt failed it, else NOTRUN if any attempt has it
-    NOTRUN, else PASS (a check a host did not run is not written, so it does not count). --ignore DIR:GROUP leaves an inconclusive
+    NOTRUN, else PASS; SKIP (a check this attempt did not run) counts for nothing, a check with only SKIP is NOTRUN. --ignore DIR:GROUP leaves an inconclusive
     (NOTRUN) group of one attempt out and says so; a FAIL cannot be ignored. A directory without the `complete` marker is refused
     unless incomplete_ok; then the groups recorded in its groups.tsv (FAIL, or started with no record) are folded into each row that
     names them. Returns (text, any row FAIL)."""
@@ -378,25 +420,25 @@ def combine(dirs, incomplete_ok=False, ignore=()):
             row = r['row']
             attempts.setdefault(row, []).append(f'{r["host"]} {d.name}: {r["verdict"]}')
             mine = dict(c.rpartition(':')[::2] for c in r['checks'].split(',') if c)
-            if not complete:
-                for g in filter(lambda x: x in grp, r['groups'].split(',')):
-                    if grp[g]['status'] == 'started':
-                        mine[g] = worst([mine.get(g, 'NOTRUN'), 'NOTRUN'])
-                    elif grp[g]['verdict'] == 'FAIL':
-                        mine[g] = 'FAIL'
+            for g in filter(lambda x: x in mine and grp.get(x, {}).get('verdict') == 'FAIL', r['groups'].split(',')):
+                mine[g] = 'FAIL'  # a plain group's FAIL in groups.tsv, whatever results.tsv says
+            for g in filter(lambda x: x in grp and grp[x]['status'] == 'started', r['groups'].split(',')):  # the driver died in g
+                bad = dict(scan(d, g))
+                for k in [x for x in mine if x.split('/')[0] == g] or [g]:
+                    mine[k] = 'FAIL' if k.partition('/')[2] in bad or (bad and '' in bad) else worst([mine.get(k, 'NOTRUN'), 'NOTRUN'])
             for k, v in mine.items():
                 ign = skip.get((d.resolve(), k.split('/')[0]))
                 if ign and v == 'NOTRUN':
                     notes.setdefault(row, []).append(f'ignored by operator: {ign}, was NOTRUN ({grp[k.split("/")[0]]["note"]})')
-                    continue
-                if ign:
+                    v = 'SKIP'  # the check stays, with nothing behind it from this attempt
+                elif ign:
                     notes.setdefault(row, []).append(f'{ign}: a FAIL cannot be ignored')
                 keys.setdefault(row, {}).setdefault(k, []).append(v)
             keys.setdefault(row, {})
     out = [f'Candidate `{next(iter({r["sha"] for _, rows, _, _ in runs for r in rows}))}`', '', '| row | verdict | attempts |', '| --- | --- | --- |']
     bad = False
     for row in sorted(keys):
-        per = [('FAIL' if 'FAIL' in x else 'NOTRUN' if 'NOTRUN' in x else 'PASS') for x in keys[row].values()]
+        per = [('FAIL' if 'FAIL' in x else 'NOTRUN' if 'NOTRUN' in x or set(x) == {'SKIP'} else 'PASS') for x in keys[row].values()]  # SKIP counts for nothing; only SKIP left is NOTRUN
         v = worst(per)  # no check at all: NOTRUN
         bad = bad or v == 'FAIL'
         out.append(f'| {row} | {v} | {"; ".join(attempts[row] + sorted(set(notes.get(row, []))))} |')
@@ -503,6 +545,7 @@ def main(argv=None):
     finally:
         md, count = emit(rows, done, a, out)
     put(out / 'complete', 'interrupted\n' if interrupted else 'complete\n')  # last: a directory without it did not finish
+    emit(rows, done, a, out)  # seal it into SHA256SUMS
     print('\n'.join(md))
     return 1 if interrupted or count['FAIL'] or any(d['verdict'] == 'FAIL' for d in done.values()) else 0
 

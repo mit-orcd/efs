@@ -5,6 +5,7 @@ with stub commands."""
 import contextlib
 import importlib.util
 import io
+import signal
 from unittest import mock
 import os
 import subprocess
@@ -218,7 +219,7 @@ class Driver(unittest.TestCase):
         self.assertIn('(OVERBUDGET)', why['K020'])
         self.assertIn('w rep 1 rc 5', why['K023'])  # a failed repetition survives the timeout
         self.assertIn('malformed', why['K024'])  # a truncated run.json is a FAIL, not an exception
-        self.assertNotIn('Q3R', (self.out / 'results.tsv').read_text().splitlines()[22].split('\t')[-1])  # a check this host does not run is not written
+        self.assertIn('Q3R/g1:SKIP', (self.out / 'results.tsv').read_text().splitlines()[22].split('\t')[-1])  # a check this host does not run is written as SKIP
         self.assertEqual((self.out / 'complete').read_text(), 'complete\n')
         self.assertEqual((self.out / 'count').read_text(), 'run\n')
         sums = (self.out / 'SHA256SUMS').read_text()
@@ -292,7 +293,7 @@ class Driver(unittest.TestCase):
         (d / 'groups.tsv').write_text(cr.GROUP_HEAD + groups)
         if complete:
             (d / 'complete').write_text(complete + '\n')
-        sums = ''.join(f'{__import__("hashlib").sha256((d / n).read_bytes()).hexdigest()}  {n}\n' for n in ('results.tsv', 'groups.tsv'))
+        sums = ''.join(f'{__import__("hashlib").sha256((d / n).read_bytes()).hexdigest()}  {n}\n' for n in ('results.tsv', 'groups.tsv') + (('complete',) if complete else ()))
         (d / 'SHA256SUMS').write_text(sums)
         return d
 
@@ -357,10 +358,58 @@ class Driver(unittest.TestCase):
     def test_interrupted_cell_with_a_fail_line(self):
         text = (self.d / 'groups.tsv').read_text().replace('echo run >> {DIR}/lastcount', 'true').replace(
             'echo run >> {DIR}/count', 'true')
-        text += f'Q9T\ttcp\t3\t1\t30\ttest\t-\techo "VERDICT x FAIL boom"; kill -INT {os.getpid()}; sleep 30\n'
+        text += f'Q9T\ttcp\t3\t1\t30\ttest\t-\techo "[2026-11-24T10:00:00Z] gate g1 FAIL boom"; kill -INT {os.getpid()}; sleep 30\n'
         (self.d / 'plan.tsv').write_text((self.d / 'plan.tsv').read_text() + 'K026\ta\tQ9T\t-\t*=g1\ttcp\t3\t1\n')
         self.assertEqual(self.go('--rows', 'K026', groups=text)[0], 1)  # an interrupted attempt exits non-zero
         self.assertEqual(self.verdicts()['K026']['verdict'], 'FAIL')
+
+    def test_skip_is_not_pass(self):
+        self.go('--rows', 'K001')
+        a = self.out
+        self.base = a
+        # a check every attempt skipped is NOTRUN; a SKIP next to a PASS counts for nothing
+        only = self.attempt('only-skip', [('K001', 'NOTRUN', 'OK', 'OK:SKIP')])
+        self.base = a
+        self.assertIn('| NOTRUN |', self.table_of(cr.combine([only])[0])['K001'])
+        self.assertIn('| PASS |', self.table_of(cr.combine([a, only])[0])['K001'])
+        # --ignore leaves the check in place: ignoring the only attempt's NOTRUN does not make it PASS
+        nr = self.attempt('nr', [('K001', 'NOTRUN', 'OK', 'OK:NOTRUN')], 'OK\tdone\t3\t1.0\tlogs/OK.log\tNOTRUN\tx\n')
+        self.assertIn('| NOTRUN |', self.table_of(cr.combine([nr], ignore=[f'{nr}:OK'])[0])['K001'])
+        # G not run here and no --make-test: its tests are SKIP, not written as absent
+        self.go('--rows', 'K018', '--transport', 'rdma', '--rdma-dev', 'mlx5_0', '--rdma-ip', '10.0.0.1')  # G is a tcp group
+        self.assertIn('G/test_raft:SKIP', self.verdicts()['K018']['checks'])
+        self.assertEqual(self.verdicts()['K018']['verdict'], 'NOTRUN')
+
+    def test_signal_during_kill_keeps_the_record(self):
+        # a second SIGINT while the tree is being killed must not lose the group's record or its FAIL
+        real = cr.kill_tree
+        def noisy(p):
+            os.kill(os.getpid(), signal.SIGINT)  # ignored while killing
+            real(p)
+        with mock.patch.object(cr, 'kill_tree', noisy):
+            self.go('--rows', 'K023', '--groups', 'OT')
+        self.assertEqual(self.verdicts()['K023']['verdict'], 'FAIL')
+        self.assertEqual((self.out / 'complete').read_text(), 'complete\n')
+
+    def test_started_log_is_scanned(self):
+        self.go('--rows', 'K001')
+        a = self.out
+        log = a.parent / 'dead' / 'logs'
+        self.base = a
+        d = self.attempt('dead', [('K015', 'NOTRUN', 'FL', 'FL:NOTRUN')], 'FL\tstarted\t\t0\tlogs/FL.log\tNOTRUN\tstarted, no record\n', complete='interrupted')
+        (d / 'logs').mkdir()
+        (d / 'logs' / 'FL.log').write_text('VERDICT K9 FAIL a readback differed\n')
+        import hashlib
+        (d / 'SHA256SUMS').write_text(''.join(f'{hashlib.sha256((d / n).read_bytes()).hexdigest()}  {n}\n' for n in ('results.tsv', 'groups.tsv', 'complete')))
+        self.assertIn('| FAIL |', self.table_of(cr.combine([d], incomplete_ok=True, ignore=[f'{d}:FL'])[0])['K015'])  # unignorable
+
+    def test_g_that_did_not_finish_is_not_a_pass(self):
+        mt = self.d / 'mt'
+        self.fixture(mt, SHA)
+        res = cr.make_test_results(mt, SHA)
+        self.assertEqual(cr.test_check('test_raft', res)[1], 'PASS')
+        self.assertEqual(cr.test_check('test_raft', res, solid=False)[1], 'NOTRUN')
+        self.assertEqual(cr.test_check('test_bad', res, solid=False)[1], 'FAIL')  # a failure in a partial result stays
 
     def test_wrong_shapes(self):
         for run in (None, [], {'gates': None}, {'gates': [{'gate': 'g'}, 3]}, {'gates': [{'verdict': 'PASS'}]}):
