@@ -44,6 +44,12 @@ for n in (1, 2, 3):
     values = re.findall(r'telemetry: overflow=(\d+)', text)
     assert values and max(map(int, values)) > 0, ('no overflow accounting', n)
     assert 'raft-obs: ' in text and 'batch-obs {' in text
+    # A member prints iostats only once it has served a data op, and which member serves one depends on chunk
+    # placement (3 of 24 runs under load: one member served none). Not a stuck member: it has the raft-obs and
+    # batch-obs lines above and the applied prefix advanced on it. A member without the line must report zero ops.
+    io = (a.output / ('io-n%d.txt' % n)).read_text()
+    ops = sum(map(int, re.findall(r'\bops=(\d+)', io)))
+    assert 'iostats: ' in text or ops == 0, ('data ops served but no iostats line', n, ops)
     iostats_members += 'iostats: ' in text
     # AB: term/role events are captured under h->mu and delivered whole,
     # in order, by the reporter. Formation runs on a drained sink.
