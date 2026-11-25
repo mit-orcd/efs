@@ -7118,7 +7118,9 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
     *seq_out = dcache_seq_next(e);
     /* Keep the authoritative local bytes until REPORT, including full
      * overwrites. The allocator hard bound covers these retained bodies. */
-    copy = efs_buf_alloc(len);
+    /* The pool tells a drain copy from a parity fragment by length (bufpool.c BUF_PARITY_RESERVE):
+     * a copy is always charged, and sized for the reserve, as a whole chunk. */
+    copy = efs_buf_alloc(len > EFS_CHUNK_SIZE / 2 ? len : EFS_CHUNK_SIZE);
     if (!copy) {
         pthread_mutex_unlock(mu);
         pthread_mutex_unlock(io);
@@ -7499,7 +7501,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
         uint64_t seq = dcache_seq_next(e);
         int full = dcache_full_overwrite(have_base, slot_bg, nrange);
         uint8_t *copy;
-        copy = efs_buf_alloc(len);
+        copy = efs_buf_alloc(len > EFS_CHUNK_SIZE / 2 ? len : EFS_CHUNK_SIZE);
         if (!copy) {
             pthread_mutex_unlock(mu);
             pthread_mutex_unlock(io);

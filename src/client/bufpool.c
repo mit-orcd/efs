@@ -223,7 +223,7 @@ void efs_buf_pressure_unlock(pthread_mutex_t *stripe)
         for (int i = 0; i < 16; i++)
             if (w->stripes[i] == stripe) {
                 w->stripes[i] = NULL;
-                w->changed = wake = 1;
+                w->changed = wake = w->foreign = 1; /* the holder is another thread */
             }
     if (wake && !g_pressure_error) pthread_cond_broadcast(&g_pressure_cv);
     pthread_mutex_unlock(&g_bp_mu);

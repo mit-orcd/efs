@@ -19,12 +19,26 @@ import os, re, shlex, subprocess, tempfile
 import csrc
 from sanitize_env import cflags, wrap, timeout
 fuse = csrc.module("efs_fuse")
+clientw = (Path(__file__).resolve().parents[1] / "src/client/write.c").read_text()
 root = Path(__file__).resolve().parents[1]
 
 def fn(name):
     m = re.search(r"^(?:static )?int " + name + r"\([^;]+?\)\n\{", fuse, re.M)
     assert m, name
     return fuse[m.start():fuse.index("\n}", m.end()) + 2]
+
+def cfn(src, signature):
+    a = src.index(signature); b = src.index('{', a); depth = 1; i = b + 1
+    while depth:
+        depth += {'{': 1, '}': -1}.get(src[i], 0); i += 1
+    return src[a:i] + '\n'
+
+pipe_struct = re.search(r'struct flush_pipe \{.*?\n\};\n', clientw, re.S).group(0)
+pipe_drain = cfn(clientw, 'static int flush_pipe_drain(struct flush_pipe *p)')
+complete = cfn(clientw, 'static int dcache_flush_complete(')
+if not re.search(r'if \(rc == EFS_OK\)\s*__atomic_add_fetch\(&g_puts_done, 1', complete):
+    import sys
+    print("Assertion `a successful PUT counts in g_puts_done' failed", file=sys.stderr); sys.exit(1)
 
 code = r'''
 #include <assert.h>
@@ -37,7 +51,7 @@ code = r'''
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-static int fail_malloc,inline_fail,inline_once,report_rc,noise;static unsigned puts_done;
+static int fail_puts,fail_malloc,inline_fail,inline_once,report_rc,noise;static unsigned puts_done;
 static void *test_malloc(size_t n){return fail_malloc?NULL:malloc(n);}
 static pthread_mutex_t test_mu=PTHREAD_MUTEX_INITIALIZER;
 static unsigned calls;
@@ -74,6 +88,10 @@ static uint64_t stats_now_ms(void){return ms();}
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
 static int fuse_pressure_kick(void){return 1;}
 
+struct chunk_put_job{int rc;};
+static int script[8],si;
+static void put_pool_run(struct chunk_put_job *j,uint32_t n){(void)j;(void)n;}
+static int dcache_flush_complete(struct chunk_put_job *j,uint8_t **c,uint32_t l){(void)j;(void)c;(void)l;return script[si++];}
 /* The storage model. NINO files of PIPE dirty chunks each (EFS_WRITE_PIPELINE). */
 #define NINO 16
 #define PIPE 32
@@ -91,9 +109,15 @@ static unsigned reports,flushes,reports_at_second;
 static void *put_worker(void *arg){
  int *ok=arg;
  struct timespec put={0,3000000};nanosleep(&put,NULL);   /* one slow PUT round */
- if(!inline_fail)efs_buf_drain_enter();   /* inline_fail: parity taken without the drain headroom, refused at the hard limit */
+ if(fail_puts>0){                              /* a pass whose parity is refused while room exists */
+  fail_puts--;efs_buf_drain_enter();void *x=efs_buf_alloc(1u<<30);assert(!x);efs_buf_drain_leave();return NULL;
+ }
+ efs_buf_drain_enter();                      /* every parity path runs with the drain flag */
+ static void *hog[600];static int nh;
+ if(!inline_fail)while(nh>0)efs_buf_free(hog[--nh],CH/2);   /* the refusal ends: give the headroom back */
+ if(inline_fail&&!nh)while(nh<600&&(hog[nh]=efs_buf_alloc(CH/2)))nh++;   /* other parity takers (inline batch of one, foreground flush) hold the headroom: the next one is refused */
  for(int i=0;i<PIPE&&ok[i]>=0;i++){void *par=efs_buf_alloc(CH/2);ok[i]=par!=NULL;if(par)efs_buf_free(par,CH/2);}
- if(!inline_fail)efs_buf_drain_leave();
+ efs_buf_drain_leave();
  return NULL;
 }
 static void *noise_thread(void *a){(void)a;return efs_buf_alloc(CH);}   /* a writer elsewhere, refused by the budget */
@@ -143,7 +167,7 @@ void efs_rdcache_trim(void){
  pthread_mutex_unlock(&test_mu);
 }
 void efs_dcache_trim_metadata(void){}
-'''+fn('pressure_flush_locked')+fn('fuse_pressure_flush')+fn('fuse_write_admit_run')+fn('fuse_write_admit')+r'''
+'''+pipe_struct+pipe_drain+fn('pressure_flush_locked')+fn('fuse_pressure_flush')+fn('fuse_write_admit_run')+fn('fuse_write_admit')+r'''
 static void prefill(void){
  for(int i=0;i<=NINO;i++)pthread_mutex_init(&stripes[i],NULL);
  for(int i=1;i<=NINO;i++)for(int k=0;k<PIPE;k++){bodies[i][k]=efs_buf_alloc(CH);assert(bodies[i][k]);}
@@ -184,6 +208,10 @@ static void run_writers(int n){
 #ifdef WAKE_API
 static void *freer(void *p){efs_buf_free(p,CH);return NULL;}
 static void free_in_thread(void *p){pthread_t t;assert(!pthread_create(&t,NULL,freer,p));assert(!pthread_join(t,NULL));}
+static void *progresser(void *p){(void)p;efs_buf_pressure_progress();return NULL;}
+static void progress_in_thread(void){pthread_t t;assert(!pthread_create(&t,NULL,progresser,NULL));assert(!pthread_join(t,NULL));}
+static void *unlocker(void *p){pthread_mutex_lock(p);efs_buf_pressure_unlock(p);return NULL;}
+static void unlock_in_thread(pthread_mutex_t *m){pthread_t t;assert(!pthread_create(&t,NULL,unlocker,m));assert(!pthread_join(t,NULL));}
 static int waiter_changed(struct efs_buf_pressure_waiter *w){
  pthread_mutex_lock(&g_bp_mu);int c=w->changed;pthread_mutex_unlock(&g_bp_mu);return c;
 }
@@ -211,8 +239,9 @@ int main(int argc,char **argv){
   efs_buf_drain_leave();
   /* A budget refusal of a demand allocation is counted as one; a prefetch refusal is not. */
   uint64_t r0=efs_buf_alloc_refusals();
-  assert(!efs_buf_alloc_prefetch(CH));assert(efs_buf_alloc_refusals()==r0);
-  assert(!efs_buf_alloc(CH));assert(efs_buf_alloc_refusals()==r0+1);
+  efs_buf_drain_enter();assert(!efs_buf_alloc_prefetch(CH));efs_buf_drain_leave();assert(efs_buf_alloc_refusals()==r0);
+  assert(!efs_buf_alloc(CH));assert(efs_buf_alloc_refusals()==r0);       /* a writer's refusal is not a drain's */
+  efs_buf_drain_enter();assert(!efs_buf_alloc(CH));efs_buf_drain_leave();assert(efs_buf_alloc_refusals()==r0+1);
   struct efs_buf_pressure_waiter plain,asker;
   pthread_t t;
   /* A waiter that armed for scratch: one freed copy slot is room.
@@ -220,6 +249,13 @@ int main(int argc,char **argv){
   efs_buf_pressure_begin(&asker);efs_buf_pressure_need(16u<<20,0);efs_buf_pressure_reset();
   efs_buf_pressure_scratch_arm();
   assert(!waiter_changed(&asker));                /* none yet: the copy slots are all taken */
+  /* A foreign event of a pass that published nothing counts, and the next pass starts clean. */
+  progress_in_thread();assert(waiter_changed(&asker));
+  efs_buf_pressure_reset();efs_buf_pressure_scratch_arm();efs_buf_pressure_scratch(0);assert(!waiter_changed(&asker));
+  { pthread_mutex_t m=PTHREAD_MUTEX_INITIALIZER;     /* a stripe this waiter watches is unlocked by its holder */
+    efs_buf_pressure_watch(&m,1);unlock_in_thread(&m);assert(waiter_changed(&asker));
+    efs_buf_pressure_scratch(0);assert(waiter_changed(&asker));
+    efs_buf_pressure_reset(); efs_buf_pressure_scratch_arm(); }
   free_in_thread(scratch[0]);
   assert(waiter_changed(&asker));
   /* The flag lasts one pass: the next arming clears it, and room freed after that wakes nobody. */
@@ -230,7 +266,9 @@ int main(int argc,char **argv){
   efs_buf_pressure_reset();efs_buf_pressure_scratch_arm();
   efs_buf_pressure_progress();                    /* its own closed PUT window */
   assert(waiter_changed(&asker));
-  efs_buf_pressure_scratch(0);assert(!waiter_changed(&asker));
+  efs_buf_pressure_scratch(0);assert(waiter_changed(&asker));        /* room exists: the one retry of an idle pass */
+  efs_buf_pressure_reset();efs_buf_pressure_scratch(0);assert(!waiter_changed(&asker));   /* the second waits */
+  efs_buf_pressure_scratch_arm();                 /* reset cleared the armed flag */
   free_in_thread(scratch[3]);                     /* another thread gave scratch back */
   efs_buf_pressure_scratch(0);assert(waiter_changed(&asker));
   efs_buf_pressure_reset();
@@ -248,11 +286,24 @@ int main(int argc,char **argv){
  else if(!strcmp(argv[1],"malloc")){
   /* The drain's copy needs a slab and malloc refuses it: a real failure, still ENOMEM, at once. */
   /* A malloc failure on the heap path (a body above one chunk) is not a budget refusal either. */
-  fail_malloc=1;{uint64_t r0=efs_buf_alloc_refusals();assert(!efs_buf_alloc(2*CH));assert(efs_buf_alloc_refusals()==r0);}
+  fail_malloc=1;{uint64_t r0=efs_buf_alloc_refusals();efs_buf_drain_enter();assert(!efs_buf_alloc(2*CH));efs_buf_drain_leave();assert(efs_buf_alloc_refusals()==r0);}
   fail_malloc=0;prefill();fail_malloc=1;
   run_writers(1);
   printf("malloc rc=%d waited_ms=%llu\n",results[0],(unsigned long long)waited[0]);
   assert(results[0]==-ENOMEM);assert(calls==0);   /* refused at once: no wait was entered */
+ }else if(!strcmp(argv[1],"precedence")){
+  /* flush_pipe_drain (client write.c, extracted): a scratch refusal (NOMEM) of the steal must not
+   * hide a storage error of a PUT in the same pass, and nothing else replaces the first error. */
+  struct flush_pipe pp;
+  memset(&pp,0,sizeof pp);pp.n=1;pp.rc=EFS_ERR_NOMEM;si=0;script[0]=EFS_ERR_IO;
+  assert(flush_pipe_drain(&pp)==EFS_ERR_IO);
+  memset(&pp,0,sizeof pp);pp.n=1;pp.rc=EFS_OK;si=0;script[0]=EFS_ERR_NOMEM;
+  assert(flush_pipe_drain(&pp)==EFS_ERR_NOMEM);
+  memset(&pp,0,sizeof pp);pp.n=2;pp.rc=EFS_ERR_NOMEM;si=0;script[0]=EFS_ERR_NOMEM;script[1]=EFS_ERR_IO;
+  assert(flush_pipe_drain(&pp)==EFS_ERR_IO);
+  memset(&pp,0,sizeof pp);pp.n=2;pp.rc=EFS_ERR_IO;si=0;script[0]=EFS_ERR_NOMEM;script[1]=EFS_ERR_BUSY;
+  assert(flush_pipe_drain(&pp)==EFS_ERR_IO);
+  printf("precedence PASS\n");
  }else if(!strcmp(argv[1],"mask")){
   /* A real malloc failure while another thread's writer is refused by the budget (the counter is
    * pool-wide state): still ENOMEM at once, not a scratch wait that ends in EAGAIN. */
@@ -318,12 +369,20 @@ int main(int argc,char **argv){
   setenv("K170_BUDGET_MS","200",1);
   unsigned c0=calls;
   run_writers(1);
-  printf("failput rc=%d flushes=%u cond_waits=%u puts=%u\n",results[0],flushes,calls-c0,puts_done);
-  assert(results[0]==-EAGAIN&&flushes==2&&puts_done==0&&calls-c0<=2);
+  printf("failput rc=%d flushes=%u cond_waits=%u puts=%u\n",results[0],flushes,calls-c0,puts_done);fflush(stdout);
+  assert(results[0]==-EAGAIN&&flushes==1&&puts_done==0&&calls-c0<=1);   /* no room, no foreign event: one wait
+  * to the deadline (the retry needs room: the transient and failput2 modes) */
+ }else if(!strcmp(argv[1],"failput2")){
+  /* Two passes in a row publish nothing with room available: one retry, then the wait. */
+  prefill();fail_puts=3;
+  setenv("K170_BUDGET_MS","200",1);
+  run_writers(1);
+  printf("failput2 rc=%d flushes=%u puts=%u\n",results[0],flushes,puts_done);fflush(stdout);
+  assert(results[0]==-EAGAIN&&flushes==2&&puts_done==0);
  }else if(!strcmp(argv[1],"transient")){
   /* A lone writer, no other thread: its first pass fails on a refused parity (transient), the retry
    * is clean. Nothing else raises an event, so the one retry is what gets it admitted. */
-  prefill();inline_fail=1;inline_once=1;
+  prefill();fail_puts=1;
   run_writers(1);
   printf("transient rc=%d flushes=%u puts=%u\n",results[0],flushes,puts_done);
   assert(results[0]==0&&flushes>=2&&puts_done>0);
@@ -372,11 +431,11 @@ int main(int argc,char **argv){
  return 0;
 }
 '''
-modes = os.environ.get('K170_MODES', 'wake malloc mask partial late reserve failput transient small2 small4 reportbusy reporterr deadline scenario').split()
+modes = os.environ.get('K170_MODES', 'wake malloc mask precedence partial late reserve failput failput2 transient small2 small4 reportbusy reporterr deadline scenario').split()
 with tempfile.TemporaryDirectory(prefix='efs-k170-') as d:
     p = Path(d) / 't.c'; p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + shlex.split(os.environ.get('EXTRA_CFLAGS', '')) +
-                   ['-std=gnu11'] + (['-DWAKE_API'] if 'wake' in modes else []) + ['-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-tsan', '-pthread'] + cflags() + [
+                   ['-std=gnu11'] + (['-DWAKE_API'] if 'wake' in modes else []) + ['-Wall', '-Wextra', '-Werror', '-Wno-unused-function'] + ([] if 'clang' in subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['--version'], capture_output=True, text=True).stdout else ['-Wno-tsan']) + [ '-pthread'] + cflags() + [
                     '-I' + str(root), '-I' + str(root / 'include'), '-I' + str(root / 'src/client'),
                     str(p), '-o', str(p.with_suffix(''))], check=True)
     for mode in modes:

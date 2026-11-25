@@ -83,7 +83,7 @@ A copy of devel `d8c094684` with a log line at each ENOMEM site and at each refu
   `efs_buf_pressure_scratch_arm`). A lone writer has no other thread to raise an event, so a pass that published nothing but left room for a copy and its
   parity (`scratch_room_locked`, the room its own freed copies made) gets one immediate retry (`w->idle`, `bufpool.c` `efs_buf_pressure_scratch`); a second pass
   in a row that publishes nothing waits, for another thread's event or the deadline (EAGAIN). So at most 2 passes per wait without an event, and a transient
-  failure (the unit mode `transient`: one writer, the first pass fails on parity, the second is clean) is admitted. `failput` is the persistent case: 2 flushes, 1 wait.
+  failure (the unit mode `transient`: one writer, the first pass fails on parity, the second is clean) is admitted. `failput2` is the persistent case with room: 2 flushes, 1 wait.
 - Precedence: a steal NOMEM set `pipe.rc` first and a later PUT storage error in the same pass did not override it, so a storage error would have been
   retried as a scratch wait; `flush_pipe_drain` now lets a non-NOMEM error replace a NOMEM. (A persistent storage error would have shown on the next pass
   without the NOMEM, so it could only be delayed, not hidden; fixed anyway.)
@@ -103,8 +103,10 @@ frees. The assertions count events (flushes, cond waits, REPORTs); the only time
 | `scenario` | 16 writers, 16 dirty files of 32 chunks, drain headroom for 8 cohorts: all admitted | ENOMEM | 16 of 16 admitted, slowest 4 to 8 ms (100 runs) |
 | `partial` | 24 copy slots left above the reserve: the cut cohort PUTs and is REPORTed, the write is admitted | fails | passes |
 | `deadline` | scratch never returns: one flush, one cond wait, EAGAIN at the 200 ms deadline | ENOMEM at once | EAGAIN, 1 flush, 1 wait |
-| `failput` | copies fit, every PUT fails on parity: one retry, then one wait, no self-wake loop | does not build | EAGAIN, 2 flushes, 1 wait |
-| `transient` | lone writer, first pass fails on parity, second is clean | does not build | admitted, 2 flushes |
+| `failput` | copies fit, other parity takers hold the headroom, every PUT fails: no room, no foreign event: one wait to the deadline | does not build | EAGAIN, 1 flush, 1 wait |
+| `failput2` | two passes in a row publish nothing with room available: one retry, then the wait | does not build | EAGAIN, 2 flushes |
+| `precedence` | `flush_pipe_drain` (extracted from client `write.c`): a storage error replaces a scratch NOMEM, the first error stays | does not build | passes |
+| `transient` | lone writer, first pass fails (refused parity, room exists), second is clean | does not build | admitted, 2 flushes |
 | `mask` | real malloc failure next to another thread's budget refusal | does not build | ENOMEM at once |
 | `late` | scratch freed by another thread once the writer waits (an event, no timer): admitted | ENOMEM | passes |
 | `reserve` | 32 parity fragments succeed after copies filled the headroom | does not build | passes |
@@ -113,10 +115,10 @@ frees. The assertions count events (flushes, cond waits, REPORTs); the only time
 | `malloc` | a real malloc failure is still ENOMEM, at once | passes | passes |
 | `wake` | scratch freed wakes a waiter that asked and no other; room found at registration | does not build | passes |
 
-Mutants, `scripts/evidence/k170/drain_scratch_mutants.py` (13; only a failed assertion counts as KILLED, a build error or a hang
-is NOT-A-KILL): wake clause dropped, room ignores the parity reserve, copies take the parity headroom, scratch flag never cleared,
+Mutants, `scripts/evidence/k170/drain_scratch_mutants.py` (29; the unmutated tree must pass every mode first; only a failed assertion counts as KILLED, a build error or a hang
+is NOT-A-KILL; 29 of 29 KILLED at the head of the current round): wake clause dropped, room ignores the parity reserve, copies take the parity headroom, scratch flag never cleared,
 malloc failure counted as a refusal, prefetch refusal counted, cut continues instead of waiting, scratch room wakes every waiter, cut
-cohort not reported, every NOMEM waits, no wait, refusals not counted, scratch never registered. Results of the final head: see Runs.
+cohort not reported, every NOMEM waits, no wait, refusals not counted, scratch never registered, scratch pass never armed, foreign flag never cleared, stripe unlock not foreign, retry unlimited, unpublished pass retries at once, published pass waits, own events foreign, reserve not capped, REPORT error dropped, BUSY REPORT replaces NOMEM, NOMEM hides a storage error, later error replaces the first, completed PUTs not counted, heap malloc failure counted.
 Not mutated (the stub's REPORT never fails or returns BUSY): the BUSY and error handling of the REPORT after a cut. `scripts/evidence/k153/pressure_mutants.py` had its `wake without room filter` pattern updated to the new
 predicate text and still kills it.
 
@@ -216,8 +218,8 @@ Scripts added: `tests/test_k170_drain_scratch.py`, `scripts/evidence/k170/drain_
 - Can a real malloc failure be told from scratch exhaustion? Yes, in the cases that matter. The counter counts only drain allocations (copies and parity,
   `t_drain` set) that the budget refused; a `malloc` returning NULL (slab or heap path) is not counted, and neither is a writer's, reader's or prefetch refusal
   by another thread. A persistent real allocation failure therefore still returns ENOMEM at once (modes `malloc`, `mask`: the malloc failure with another
-  thread's writer refused by the budget during the flush; mutants for each of the three exclusions). What stays: the counter is still pool-wide among
-  drains, so a real malloc failure in one drain's flush during which a different drain is refused scratch is read as scratch exhaustion; that drain waits
+  thread's writer refused by the budget during the flush; mutants for each of the three exclusions). What stays: the counter is pool-wide among
+  drain threads (writer, reader and prefetch refusals are excluded), so a real malloc failure in one drain's flush during which a different drain is refused scratch is read as scratch exhaustion; that drain waits
   (up to the deadline, EAGAIN) and the next write meets the failure again without the other drain's refusal, and gets ENOMEM. The window needs both at once.
 - The failing 16-task devel run was not traced; the cause is shown at 32 tasks (trace) and by the test, and the 16-task failure printed the same
   `write-admission-fail ... rc=-12` shape. Natural failure is intermittent: 16 tasks failed 1 of 8 on devel, 32 tasks 1 of 3 on node9900
@@ -227,8 +229,9 @@ Scripts added: `tests/test_k170_drain_scratch.py`, `scripts/evidence/k170/drain_
 - A wake for scratch is one broadcast per freed chunk to every waiter that asked; with many waiters that is more wakeups than a single
   event. Not measured separately: CPU per MiB under pressure was not re-measured against K153's figures (throughput is unchanged within
   noise; client CPU was not sampled).
-- A real malloc failure while a refusal by another thread happens in the same drain window is classified as a refusal and ends at the
-  deadline with EAGAIN instead of ENOMEM (the count is pool-wide). Only a test with a single failing thread covers the ENOMEM case.
+- The process-wide `g_puts_done` is read before and after a pass: under a busy CPU another writer's PUT can move it during this writer's pass, so a pass
+  that published nothing is classified as published and retried at once (costs one more flush, bounded by the deadline); the reverse cannot happen.
+- `idle` is cleared per write (the waiter is memset at `efs_buf_pressure_begin`); one write gets at most 2 flushes and 1 wait without a foreign event.
 - RDMA, direct I/O, six or nine members and the hard-write and read phases were not run for this change; the mutual interaction with K165
   and K150 branches (other files) was not built.
 - `scripts/evidence/enomem-admission/test_discriminator.py` and `scripts/evidence/enomem-branches/run.py` fail on gcc 11 devel without
