@@ -252,6 +252,9 @@
     "scripts/evidence/intel/summarize_intel_rpc_trace.py": 5,
     "scripts/evidence/intel/summarize_put_stages.py": 6,
     "scripts/evidence/intel/test_summarize_put_stages.py": 4,
+    "scripts/evidence/ior/build_ior.sh": 3,
+    "scripts/evidence/ior/disk_ceiling.sh": 1,
+    "scripts/evidence/ior/ior_scaling.py": 35,
     "scripts/evidence/k01/gates_nuc_k01_stop.sh": 8,
     "scripts/evidence/k01/k01_restart_elections.sh": 6,
     "scripts/evidence/k01/server_processes_macos_stub.py": 2,
@@ -2370,6 +2373,9 @@
     "scripts/evidence/intel/summarize_intel_rpc_trace.py": "87785af0cf828e3cb1327091036db828d0a9a5e08106ff5d0dcb0960005b14e8",
     "scripts/evidence/intel/summarize_put_stages.py": "9f176676e570bfbd0f12c8ec223d45358e816a734bd6f652e8816e766ec49f73",
     "scripts/evidence/intel/test_summarize_put_stages.py": "5480776df7bc7d204980bbf05cdd81017285bbc633aa65bfe5f404906a751a2f",
+    "scripts/evidence/ior/build_ior.sh": "aa6357e9b43b8d819709726978410035e101a73779a17aa602d5885b9667116d",
+    "scripts/evidence/ior/disk_ceiling.sh": "a350172156baad5e231bca7cedc09b3f88cd89965f931d2ac5fae21be3c3b8bc",
+    "scripts/evidence/ior/ior_scaling.py": "84631fc5060348626bb4a5cc6d626cfbfd69492a5e43bed17803d590a469ccd0",
     "scripts/evidence/k01/gates_nuc_k01_stop.sh": "d6189b38f723d045638b14d144b6c3cce725bbda014de56cc55b39f9c7ea013e",
     "scripts/evidence/k01/k01_restart_elections.sh": "cde444b064733d7600bb5a875c0df7982f30396e480a110b5c7239bb36e63d14",
     "scripts/evidence/k01/server_processes_macos_stub.py": "4f1b38a39560807d978f6de8cc72dfedd0b9d6c4ccd3acbd7ff36de572a5511b",
@@ -4203,10 +4209,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3075
+    "calls": 3088
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "9bbf68382b410d2f4f3b074b210df737efcf0a9a"
+  "source_commit": "56062c10a0f8f985a23bfa576cce79c80fd81fe1"
 }
