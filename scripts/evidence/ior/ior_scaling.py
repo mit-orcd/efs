@@ -5,14 +5,19 @@
   summarize: ior_scaling.py summarize --out DIR
   selftest:  ior_scaling.py selftest
 
-One run = fresh stores, N members on 127.0.0.1 private ports, one client mount, the four
+One run = fresh stores, N members on 127.0.0.1 private ports, M client mounts, the four
 ior phases (easy write, easy read, hard write, hard read), unmount, stop. Writes
 DIR/<tag>-n<N>-r<K>/{result.json,ior-*.log,efsd-*.log} and per-phase CPU/disk/memory
-samples of our own processes. Waits only on the conditions qualify.py waits on (member
-answers raft-getattr, mount serves); the 1 s sampler tick is a measurement interval.
-The ior options are in PHASES below; the page ior-scaling-baseline-20261124.md says why.
+samples of our own processes. Waits are events, never polls or sleeps: a member's own log
+line ("listening on", "raft-host: formed:") read from its pipe with the run's deadline, and
+client.sh returning only when the mount serves. The 1 s sampler tick is a measurement interval.
+Throughput of a phase = total bytes / (last job end - first job start), wall clock including
+ior start and close, so it is a lower bound; the sum of the jobs' own rates is kept beside it.
+A run counts (`valid`) only if no phase failed, every member was alive at the end, every
+efsd stopped with rc 0 and every unmount was clean. ior WARNING/ERROR lines fail a phase.
+Refuses to start with any inherited EFS_* variable. SIGTERM/SIGHUP clean up like Ctrl-C.
 """
-import argparse, json, os, re, shutil, socket, statistics, subprocess, sys, threading, time
+import argparse, json, os, re, shutil, signal, statistics, subprocess, sys, threading, time
 from pathlib import Path
 
 RESERVED = {17432, 17433, 17434, 17435, 27432, 27433}
@@ -20,10 +25,11 @@ GATE_RE = 'make_test_summary|sanitizer_check|qualify.py'
 
 
 def phases(a):
-    """(name, kind, ior argv). easy: file per process, 2 MiB sequential (IO500 ior-easy).
+    """(name, kind, ior argv). No -C: on one node ior's task reordering shifts by tasks-per-node, i.e. onto
+    itself; the remount before each read phase is what defeats the client cache. easy: file per process, 2 MiB sequential (IO500 ior-easy).
     hard: one shared file, 47008-byte transfers, block = transfer, interleaved segments (IO500 ior-hard)."""
-    easy = ['-a', 'POSIX', '-F', '-e', '-C', '-i', '1', '-t', a.easy_t, '-b', a.easy_b, '-o', 'D/easy/f']
-    hard = ['-a', 'POSIX', '-e', '-C', '-i', '1', '-t', '47008', '-b', '47008', '-s', str(a.hard_s), '-o', 'D/hard/f']
+    easy = ['-a', 'POSIX', '-F', '-e', '-i', '1', '-t', a.easy_t, '-b', a.easy_b, '-o', 'D/easy/f']
+    hard = ['-a', 'POSIX', '-e', '-i', '1', '-t', '47008', '-b', '47008', '-s', str(a.hard_s), '-o', 'D/hard/f']
     return [('easy_write', 'write', easy + ['-w', '-k']), ('easy_read', 'read', easy + ['-r', '-k']),
             ('hard_write', 'write', hard + ['-w', '-k']), ('hard_read', 'read', hard + ['-r', '-k'])]
 
@@ -37,6 +43,25 @@ def parse_bw(text, kind):
             if len(f) > 3 and f[0] == kind:
                 return float(f[1])
     raise ValueError('no %s row in the ior summary table' % kind)
+
+
+def to_bytes(v):
+    return int(v[:-1]) * {'k': 2**10, 'm': 2**20, 'g': 2**30}[v[-1].lower()] if v[-1].isalpha() else int(v)
+
+
+def phase_bytes(a, name):
+    return a.np * (to_bytes(a.easy_b) if name.startswith('easy') else 47008 * a.hard_s)
+
+
+def ior_complaints(text):
+    return [l.strip()[:160] for l in text.splitlines() if re.search(r'\b(WARNING|ERROR)\b|Abort', l)]
+
+
+def comm(pid):
+    try:
+        return open(f'/proc/{pid}/comm').read().strip()
+    except OSError:  # exited between listing and read
+        return ''
 
 
 def pids_with(sub):
@@ -100,7 +125,7 @@ class Monitor(threading.Thread):
     def window(self, t0, t1):
         rs = [r for r in self.rows if t0 <= r['t'] <= t1] or [{}]
         keys = [k for k in rs[0] if k != 't']
-        return {k: {'mean': round(statistics.mean(r[k] for r in rs), 2), 'max': round(max(r[k] for r in rs), 2)} for k in keys}
+        return {'samples': len([r for r in self.rows if t0 <= r['t'] <= t1]), **{k: {'mean': round(statistics.mean(r[k] for r in rs), 2), 'max': round(max(r[k] for r in rs), 2)} for k in keys}}
 
 
 def sh(argv, **kw):
@@ -117,6 +142,7 @@ class Cell:
         self.work = Path(a.work) / rundir.name
         self.mnts = [self.work / f'mnt{j}' for j in range(a.mounts)]
         self.env = dict(os.environ, EFS_TRANSPORT='rdma' if a.rdma_dev else 'tcp', TMPDIR=str(self.work / 'tmp'))
+        self.argvs, self.jobs, self.events = [], [], []
         if a.rdma_dev:
             self.env['EFS_RDMA_DEV'] = a.rdma_dev
         self.procs = []
@@ -127,25 +153,32 @@ class Cell:
         except subprocess.TimeoutExpired:
             return subprocess.CompletedProcess(args, 124, '', 'timeout')
 
-    def wait_listening(self, i, p):
-        host, port = self.addrs[i].split(':')
-        while p.poll() is None:
-            try:
-                socket.create_connection((host, int(port)), timeout=1).close()
-                return
-            except OSError:
-                pass
-        raise RuntimeError(f'efsd n{i + 1} exited rc={p.returncode}')
+    def watch(self, i, p, log):
+        """Copy the member's output to its log and set an event per ready line."""
+        ev = {'listening': threading.Event(), 'formed': threading.Event()}
+        self.events.append(ev)
 
-    def wait_ready(self):
-        """Every member answers raft-getattr, as qualify.py wait_ready (the cluster forms when all N joined)."""
-        for i, p in enumerate(self.procs):
-            while self.mgmt('raft-getattr', self.addrs[i], 1).returncode:
-                if p.poll() is not None:
-                    raise RuntimeError(f'efsd n{i + 1} exited rc={p.returncode}')
+        def pump():
+            for line in iter(p.stdout.readline, b''):
+                log.write(line)
+                log.flush()
+                if b' listening on ' in line:
+                    ev['listening'].set()
+                if b'raft-host: formed:' in line:
+                    ev['formed'].set()
+            log.close()
+            for e in ev.values():  # the member exited: release the waiter, which then sees poll()
+                e.set()
+        threading.Thread(target=pump, daemon=True).start()
+
+    def wait_event(self, i, name, deadline):
+        ok = self.events[i][name].wait(max(0, deadline - time.time()))
+        if self.procs[i].poll() is not None or not ok:
+            raise RuntimeError(f'efsd n{i + 1} {"exited rc=%s" % self.procs[i].returncode if ok else "not " + name + " in time"}')
 
     def start(self):
         (self.work / 'tmp').mkdir(parents=True)
+        deadline = time.time() + self.a.start_deadline
         for i in range(self.n):
             store = self.work / f'n{i + 1}'
             store.mkdir()
@@ -153,11 +186,13 @@ class Cell:
             argv += [str(store), '--quota', self.a.quota, '--discovery-port', '0']
             if self.a.efsd_arg:
                 argv += self.a.efsd_arg
-            log = open(self.d / f'efsd-n{i + 1}.log', 'wb')
-            p = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, env=self.env)
+            self.argvs.append(argv)
+            p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env)
             self.procs.append(p)
-            self.wait_listening(i, p)  # the seed must listen before a joiner starts
-        self.wait_ready()
+            self.watch(i, p, open(self.d / f'efsd-n{i + 1}.log', 'wb'))
+            self.wait_event(i, 'listening', deadline)  # the seed must listen before a joiner starts
+        for i in range(self.n):
+            self.wait_event(i, 'formed', deadline)
 
     def mount(self):
         for m in self.mnts:
@@ -191,32 +226,55 @@ class Cell:
                 rcs.append(p.returncode)
         return rcs
 
+    def remove_tree(self):
+        w = str(self.work)
+        if any(w in l for l in open('/proc/mounts')):
+            print(f'not deleting {w}: a mount is still live under it', file=sys.stderr)
+            return
+        subprocess.run([os.path.expanduser('~/bin/edelete'), '--force', '--delete', w], capture_output=True)
+
     def groups(self):
         return {'efsd': lambda: [p.pid for p in self.procs if p.poll() is None],
-                'fuse': lambda: [q for q in pids_with(f'{self.work}/mnt') if open(f'/proc/{q}/comm').read().strip() == 'efs-fuse'],
-                'ior': lambda: [q for q in pids_with(f'{self.work}/') if open(f'/proc/{q}/comm').read().strip() == 'ior']}
+                'fuse': lambda: [q for q in pids_with(f'{self.work}/mnt') if comm(q) == 'efs-fuse'],
+                'ior': lambda: [q for q in pids_with(f'{self.work}/') if comm(q) == 'ior']}
 
 
-def run_ior(cell, name, kind, argv, a, np_):
-    """One ior job per mount (default one mount: all tasks share it); with --mounts M the M jobs
-    run concurrently, np/M tasks each, and the throughputs add (each job times its own window)."""
+def run_ior(cell, name, kind, argv, a):
+    """One ior job per mount, run concurrently, np/M tasks each. Returns the aggregate MiB/s =
+    total bytes / (last job end - first job start) and the detail (jobs' own rates, overlap)."""
     m = len(cell.mnts)
-    jobs = []
-    for j, mnt in enumerate(cell.mnts):
+    res = [None] * m
+
+    def job(j):
+        mnt = cell.mnts[j]
         av = [x.replace('D/', str(mnt / f'ior{j}') + '/') for x in argv]
-        cmd = [a.mpiexec, '-n', str(np_ // m), a.ior] + av
-        jobs.append((cmd, subprocess.Popen(cmd, env=cell.env, cwd=cell.work, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)))
-    total, err = 0.0, []
-    for j, (cmd, p) in enumerate(jobs):
+        cmd = [a.mpiexec, '-n', str(a.np // m), a.ior] + av
+        t0 = time.time()
+        p = subprocess.Popen(cmd, env=cell.env, cwd=cell.work, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, start_new_session=True)
+        cell.jobs.append(p)
         out, er = p.communicate()
+        res[j] = (cmd, p.returncode, out, er, t0, time.time())
+    ts = [threading.Thread(target=job, args=(j,)) for j in range(m)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    err, own = [], 0.0
+    for j, (cmd, rc, out, er, t0, t1) in enumerate(res):
         (cell.d / (f'ior-{name}.log' if m == 1 else f'ior-{name}-m{j}.log')).write_text(' '.join(cmd) + '\n' + out + '\n--- stderr\n' + er)
-        if p.returncode:
-            err.append(f'rc={p.returncode}: {(er or out)[-300:]}')
+        bad = ior_complaints(out + er)
+        if rc or bad:
+            err.append(f'rc={rc} {"; ".join(bad[:3]) or (er or out)[-200:]}')
         else:
-            total += parse_bw(out, kind)
+            own += parse_bw(out, kind)
     if err:
         raise RuntimeError(f'{name}: ior ' + ' | '.join(err))
-    return total
+    first, last = min(r[4] for r in res), max(r[5] for r in res)
+    both = min(r[5] for r in res) - max(r[4] for r in res)
+    wall = last - first
+    return phase_bytes(a, name) / 2**20 / wall, {'wall_s': round(wall, 2), 'overlap_s': round(max(0, both), 2),
+                                                 'jobs_own_sum_MiBs': round(own, 1)}
 
 
 def one_run(a, n, k, tag):
@@ -226,12 +284,15 @@ def one_run(a, n, k, tag):
     res = {'tag': tag, 'members': n, 'run': k, 'np': a.np, 'mounts': a.mounts, 'transport': 'rdma' if a.rdma_dev else 'tcp',
            'easy_t': a.easy_t, 'easy_b': a.easy_b, 'hard_s': a.hard_s, 'quota': a.quota,
            'start': time.strftime('%Y-%m-%d %H:%M:%S %z'), 'loadavg_before': open('/proc/loadavg').read().strip(),
-           'other_gate_procs': sh(['pgrep', '-u', str(os.getuid()), '-af', GATE_RE]).stdout.strip(),
-           'host': os.uname().nodename, 'MBs': {}, 'cpu': {}, 'errors': []}
+           'other_gate_procs': sh(['pgrep', '-af', GATE_RE]).stdout.strip(),
+           'host': os.uname().nodename, 'MBs': {}, 'detail': {}, 'cpu': {}, 'errors': [], 'remount': a.remount,
+           'ior': a.ior, 'mpiexec': a.mpiexec, 'tree': str(cell.tree), 'efs_env': {k: v for k, v in cell.env.items() if k.startswith('EFS_')},
+           'other_procs_seen': sh(['pgrep', '-af', GATE_RE + '|efsd|efs-fuse']).stdout.strip().count('\n') + 1}
     mon = None
     try:
         cell.start()
         res['members_up'] = n
+        res['efsd_argv'] = cell.argvs
         cell.mount()
         for j, mnt in enumerate(cell.mnts):  # one namespace: each job gets its own directory
             (mnt / f'ior{j}' / 'easy').mkdir(parents=True)
@@ -248,48 +309,51 @@ def one_run(a, n, k, tag):
                 continue
             t0 = time.time()
             try:
-                res['MBs'][name] = run_ior(cell, name, kind, argv, a, a.np)
+                res['MBs'][name], res['detail'][name] = run_ior(cell, name, kind, argv, a)
             except Exception as e:
                 res['errors'].append(f'{name}: {e}')
             res['cpu'][name] = mon.window(t0, time.time())
     except Exception as e:
         res['errors'].append(str(e))
     finally:
+        for p in cell.jobs:  # stop ior before unmount (an interrupt may land mid-phase)
+            if p.poll() is None:
+                os.killpg(p.pid, signal.SIGTERM)
+                p.wait()
         if mon:
             mon.stop_ev.set()
             mon.join()
             (rundir / 'samples.json').write_text(json.dumps(mon.rows))
+        res['members_alive_at_end'] = [p.poll() is None for p in cell.procs]
         res['unmount_rc'] = cell.unmount()
         res['efsd_rc'] = cell.stop()
         res['loadavg_after'] = open('/proc/loadavg').read().strip()
         res['end'] = time.strftime('%Y-%m-%d %H:%M:%S %z')
-        res['mem_used_GiB_end'] = None
+        res['valid'] = bool(not res['errors'] and len(res['MBs']) == 4 and len(cell.procs) == n
+                            and all(res['members_alive_at_end']) and res['efsd_rc'] == [0] * n and res['unmount_rc'] == 0)
         (rundir / 'result.json').write_text(json.dumps(res, indent=1))
         for lg in cell.work.glob('*.log'):
             shutil.copy(lg, rundir / lg.name)
         if not a.keep:
-            shutil.rmtree(cell.work, ignore_errors=True)
+            cell.remove_tree()
     return res
 
 
 def summarize(out):
-    runs = [json.loads(p.read_text()) for p in sorted(Path(out).glob('*/result.json'))]
+    allruns = [json.loads(p.read_text()) for p in sorted(Path(out).glob('*/result.json'))]
+    runs = [r for r in allruns if r.get('valid')]
     cats = ['easy_write', 'easy_read', 'hard_write', 'hard_read']
     ns = sorted({r['members'] for r in runs})
-    med = {}
-    lines = ['| category | ' + ' | '.join(f'{n} members MiB/s (median, min..max, runs)' for n in ns) + ' | verdict |', '|' + '---|' * (len(ns) + 2)]
+    lines = ['| category | ' + ' | '.join(f'{n} members MiB/s (median, min..max, runs)' for n in ns) + ' | D48 rule check |', '|' + '---|' * (len(ns) + 2)]
     for c in cats:
         cells, st = [], []
         for n in ns:
-            v = [r['MBs'][c] for r in runs if r['members'] == n and c in r['MBs']]
-            if v:
-                st.append((statistics.median(v), max(v) - min(v), len(v)))
-                cells.append(f'{st[-1][0]:.0f} ({min(v):.0f}..{max(v):.0f}, n={len(v)})')
-            else:
-                st.append(None)
-                cells.append('-')
-        v = rises(st)
-        lines.append(f'| {c} | ' + ' | '.join(cells) + f' | {v} |')
+            v = [r['MBs'][c] for r in runs if r['members'] == n]
+            st.append((statistics.median(v), max(v) - min(v), len(v)))
+            cells.append(f'{st[-1][0]:.0f} ({min(v):.0f}..{max(v):.0f}, n={len(v)})')
+        lines.append(f'| {c} | ' + ' | '.join(cells) + f' | {rises(st)} |')
+    lines.append(f'\n{len(runs)} of {len(allruns)} runs counted (valid: no phase error or ior WARNING/ERROR, every member alive at the end, every efsd stopped rc 0, clean unmounts); dropped: '
+                 + (', '.join(p.parent.name for p in sorted(Path(out).glob('*/result.json')) if not json.loads(p.read_text()).get('valid')) or 'none'))
     return '\n'.join(lines)
 
 
@@ -298,17 +362,27 @@ def rises(st):
     if any(s is None or s[2] < 3 for s in st) or len(st) < 2:
         return 'NOT ENOUGH RUNS'
     ok = all(b[0] - a[0] > max(a[1], b[1]) for a, b in zip(st, st[1:]))
-    return 'RISES' if ok else 'DOES NOT RISE'
+    return 'rule met' if ok else 'rule not met'
 
 
 def selftest():
     t = 'x\nSummary of all tests:\nOperation Max(MiB) Min(MiB) Mean(MiB)\nwrite 1234.50 1 2 3\nread 7.0 1 2 3\n'
     assert parse_bw(t, 'read') == 7.0 and parse_bw(t, 'write') == 1234.5
-    assert rises([(100, 5, 3), (200, 10, 3), (300, 5, 3)]) == 'RISES'
-    assert rises([(100, 60, 3), (150, 10, 3)]) == 'DOES NOT RISE'
+    assert rises([(100, 5, 3), (200, 10, 3), (300, 5, 3)]) == 'rule met'
+    assert rises([(100, 60, 3), (150, 10, 3)]) == 'rule not met'
     assert rises([(100, 5, 2), (200, 5, 3)]) == 'NOT ENOUGH RUNS'
     ns = argparse.Namespace(easy_t='2m', easy_b='1g', hard_s=10)
     assert [p[0] for p in phases(ns)] == ['easy_write', 'easy_read', 'hard_write', 'hard_read']
+    assert to_bytes('2g') == 2**31 and to_bytes('512m') == 2**29 and to_bytes('47008') == 47008
+    assert ior_complaints('ok\nWARNING: task 3, partial write()\nERROR: x\nfine') == ['WARNING: task 3, partial write()', 'ERROR: x']
+    assert ior_complaints('Max Write: 1') == []
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        for i, ok in enumerate((True, False, True, True)):
+            os.makedirs(f'{d}/r{i}')
+            json.dump({'members': 3, 'valid': ok, 'MBs': {c: 100.0 + i for c in ('easy_write', 'easy_read', 'hard_write', 'hard_read')}}, open(f'{d}/r{i}/result.json', 'w'))
+        out = summarize(d)
+        assert '3 of 4 runs counted' in out and 'dropped: r1' in out, out
     print('selftest ok')
 
 
@@ -334,6 +408,7 @@ def main():
     r.add_argument('--rdma-dev')
     r.add_argument('--efsd-arg', action='append')
     r.add_argument('--no-remount', dest='remount', action='store_false', help='default remounts before each read phase (client caches)')
+    r.add_argument('--start-deadline', type=float, default=180, help='seconds for all members to listen and form')
     r.add_argument('--keep', action='store_true')
     s = sp.add_parser('summarize')
     s.add_argument('--out', required=True)
@@ -344,12 +419,17 @@ def main():
     if a.cmd == 'summarize':
         print(summarize(a.out))
         return
+    inherited = sorted(k for k in os.environ if k.startswith('EFS_'))
+    if inherited:
+        raise SystemExit('refusing to run with inherited ' + ', '.join(inherited))
+    for sig in (signal.SIGTERM, signal.SIGHUP):  # clean up like Ctrl-C
+        signal.signal(sig, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     Path(a.out).mkdir(parents=True, exist_ok=True)
     # interleave members within each repeat so a slow hour hits every size alike
     for k in range(1, a.runs + 1):
         for n in map(int, a.members.split(',')):
             r_ = one_run(a, n, k, a.tag)
-            print(f'n={n} run={k} {r_["MBs"]} errors={r_["errors"]}', flush=True)
+            print(f'n={n} run={k} {r_["MBs"]} valid={r_["valid"]} errors={r_["errors"]}', flush=True)
 
 
 if __name__ == '__main__':

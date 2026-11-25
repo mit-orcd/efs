@@ -1,15 +1,16 @@
 #!/bin/bash
 # Build ior 4.0.0 as the current user under $HOME/efs-tools (nothing system-wide) with the
 # MPICH of ~/anaconda3 (the home directory is shared by node9900 and fstor007).
-# usage: build_ior.sh TARBALL EXPECTED_SHA256   (EXPECTED_SHA256 = the value the release page states)
+# usage: build_ior.sh TARBALL EXPECTED_SHA256   (the release page publishes no checksum: pass the sha256 recorded
+# on docs/status/2026-11/ior-scaling-baseline-20261124.md, taken from the tarball downloaded over TLS)
 # The tarball is ior-4.0.0.tar.gz from https://github.com/hpc/ior/releases/tag/4.0.0 (363141 bytes).
 set -euo pipefail
 tar_=$1; want=$2
 got=$(sha256sum "$tar_" | cut -d' ' -f1)
 echo "tarball sha256: got=$got want=$want"
 [ "$got" = "$want" ] || { echo "sha256 mismatch: not building" >&2; exit 1; }
-P=$HOME/efs-tools/ior-4.0.0; B=${TMPDIR:-/tmp}/efs-p1-iorbuild
-rm -rf "$B"; mkdir -p "$B" "$HOME/efs-tools"
+P=$HOME/efs-tools/ior-4.0.0; mkdir -p "$HOME/efs-tools"
+B=$(mktemp -d "${TMPDIR:-/tmp}/efs-p1-iorbuild.XXXXXX")   # a fresh directory: nothing is removed before the build
 tar -xzf "$tar_" -C "$B"
 export PATH=$HOME/anaconda3/bin:$PATH MPICH_CC=gcc
 cd "$B/ior-4.0.0"
