@@ -21,6 +21,9 @@ static void *g_slabs[BUF_SLAB_MAX];
 static int g_bp_n, g_bp_slabs;
 static uint64_t g_live, g_reserved, g_heap, g_backing, g_metadata, g_meta_reserved;
 static uint64_t g_hard, g_drain, g_read;
+/* Demand allocations the budget refused (not malloc failures): a drain whose NOMEM moved this
+ * was refused scratch and waits for it; one that did not hit a real malloc failure. */
+static uint64_t g_alloc_refusals;
 static pthread_mutex_t g_bp_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t g_bp_once = PTHREAD_ONCE_INIT;
 struct buf_credit { uint64_t body, metadata; };
@@ -55,6 +58,12 @@ static int room_for_locked(uint64_t bytes, uint64_t metadata)
            g_metadata + g_meta_reserved <= (8ull << 20) - metadata;
 }
 
+/* Room for one more drain copy, as buf_alloc decides it for a draining thread. */
+static int scratch_room_locked(void)
+{
+    return g_live + g_reserved + EFS_CHUNK_SIZE <= g_hard + g_drain;
+}
+
 static void pressure_init(void)
 {
 #ifdef __APPLE__
@@ -77,7 +86,8 @@ static void pressure_changed_locked(int progress)
         /* Capacity events wake only a waiter the freed room can satisfy;
          * progress (reclaimable memory) wakes every waiter. */
         if (progress || (w != t_pressure_waiter &&
-                         (!w->need_set || room_for_locked(w->bytes, w->metadata)))) {
+                         (!w->need_set || room_for_locked(w->bytes, w->metadata) ||
+                          (w->scratch && scratch_room_locked())))) {
             w->changed = 1;
             wake = 1;
         }
@@ -116,6 +126,7 @@ void efs_buf_pressure_reset(void)
     pthread_mutex_lock(&g_bp_mu);
     if (t_pressure_waiter) {
         t_pressure_waiter->changed = 0;
+        t_pressure_waiter->scratch = 0;
         memset(t_pressure_waiter->stripes, 0, sizeof(t_pressure_waiter->stripes));
     }
     pthread_mutex_unlock(&g_bp_mu);
@@ -129,6 +140,27 @@ void efs_buf_pressure_need(uint64_t bytes, uint64_t metadata)
         t_pressure_waiter->need_set = 1;
     }
     pthread_mutex_unlock(&g_bp_mu);
+}
+/* A drain pass ended because the pool refused its scratch (live is at the cap
+ * including drain headroom): other drains hold it and give it back as they
+ * finish. Wake this waiter for that, not for a timer; a copy freed since the
+ * refusal makes the wake immediate. */
+void efs_buf_pressure_scratch(void)
+{
+    pthread_mutex_lock(&g_bp_mu);
+    if (t_pressure_waiter) {
+        t_pressure_waiter->scratch = 1;
+        if (scratch_room_locked())
+            t_pressure_waiter->changed = 1;
+    }
+    pthread_mutex_unlock(&g_bp_mu);
+}
+uint64_t efs_buf_alloc_refusals(void)
+{
+    pthread_mutex_lock(&g_bp_mu);
+    uint64_t n = g_alloc_refusals;
+    pthread_mutex_unlock(&g_bp_mu);
+    return n;
 }
 void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch)
 {
@@ -392,6 +424,7 @@ static void *buf_alloc(uint32_t len, int speculative)
 {
     void *p = NULL;
     uint64_t charge = buf_charge(len), credit;
+    int speculative_in = speculative, malloc_failed = 0;
     pthread_once(&g_bp_once, buf_init);
 #if EFS_FAULTS
     fault_drain_update();
@@ -420,8 +453,10 @@ static void *buf_alloc(uint32_t len, int speculative)
         /* Serialize creation: the registered slab and its free-list become
          * visible together. Slabs remain registered for process lifetime. */
         p = malloc((size_t)SLAB_BYTES);
-        if (!p)
+        if (!p) {
+            malloc_failed = 1;
             goto out;
+        }
         g_slabs[g_bp_slabs++] = p;
         g_backing += SLAB_BYTES;
         (void)efs_rdma_zc_region_add(p, (size_t)SLAB_BYTES);
@@ -432,6 +467,8 @@ static void *buf_alloc(uint32_t len, int speculative)
         p = malloc((size_t)charge);
         if (p)
             g_heap += charge;
+        else
+            malloc_failed = 1;
     }
     if (p) {
         g_live += charge;
@@ -439,6 +476,8 @@ static void *buf_alloc(uint32_t len, int speculative)
         g_reserved -= credit;
     }
 out:
+    if (!p && !malloc_failed && speculative_in != 1)
+        g_alloc_refusals++;
     pthread_mutex_unlock(&g_bp_mu);
     return p;
 }

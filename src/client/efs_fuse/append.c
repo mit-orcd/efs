@@ -141,7 +141,13 @@ int efs_append_flush_report(struct fuse_file_info *fi, efs_ino_t ino)
 static int pressure_flush_locked(efs_ino_t ino)
 {
     int rc = efs_dcache_flush_pressure_ino(ino);
-    return rc == EFS_OK ? efs_client_report_pressure_ino(ino) : rc;
+    /* K170: a cohort cut short by the scratch budget still PUT its leading chunks;
+     * their copies are held until REPORT, so publish them or nothing returns scratch. */
+    if (rc == EFS_OK || rc == EFS_ERR_NOMEM) {
+        int rr = efs_client_report_pressure_ino(ino);
+        if (rr != EFS_OK) rc = rr;
+    }
+    return rc;
 }
 
 int fuse_pressure_flush(efs_ino_t ino)

@@ -33,7 +33,7 @@ struct efs_buf_pressure_waiter {
     struct efs_buf_pressure_waiter *next;
     pthread_mutex_t *stripes[16];
     uint64_t bytes, metadata; /* the request, once efs_buf_pressure_need ran */
-    int changed, need_set, registered;
+    int changed, need_set, registered, scratch;
 };
 void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w);
 void efs_buf_pressure_end(void *w);
@@ -41,6 +41,11 @@ void efs_buf_pressure_reset(void);
 /* The request this waiter needs room for: a capacity release wakes it only when
  * that room exists. Without it every release wakes it. */
 void efs_buf_pressure_need(uint64_t bytes, uint64_t metadata);
+/* A drain pass was refused scratch by the budget: wake on scratch room too. */
+void efs_buf_pressure_scratch(void);
+/* Demand allocations the budget refused. A drain NOMEM that moved it was refused scratch
+ * (wait for it); one that did not is a real failure. */
+uint64_t efs_buf_alloc_refusals(void);
 void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch);
 void efs_buf_pressure_unlock(pthread_mutex_t *stripe);
 void efs_buf_pressure_progress(void);

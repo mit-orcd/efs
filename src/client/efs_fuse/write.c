@@ -136,9 +136,17 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
                 break;
             after = ino;
             selections++;
+            uint64_t refused = efs_buf_alloc_refusals();
             efs_buf_drain_enter();
             rc = fuse_pressure_flush(ino);
             efs_buf_drain_leave();
+            /* K170: the pool refused drain scratch because other drains hold the
+             * headroom (not a malloc failure): this is no storage error. Their
+             * copies come back at REPORT; wake on that, up to the deadline. */
+            if (rc == EFS_ERR_NOMEM && efs_buf_alloc_refusals() != refused) {
+                efs_buf_pressure_scratch();
+                break;
+            }
             if (rc == FUSE_PRESSURE_CONTENDED) {
                 contended++;
                 if (!first_held) first_held = ino;
