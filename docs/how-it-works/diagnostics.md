@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 121 diagnostic keys in 293 (key, function) rows, 30 error codes; 406 `fprintf(stderr` calls carry no key and are not listed.
+Found: 121 diagnostic keys in 294 (key, function) rows, 30 error codes; 406 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -238,6 +238,7 @@ Found: 121 diagnostic keys in 293 (key, function) rows, 30 error codes; 406 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_put_drain_pass` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_put_orphan_pass` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_rebuild_pass` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_report_once` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_resize_decide` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_retire_check` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_retire_park` | `server/raft_host` |
@@ -250,6 +251,7 @@ Found: 121 diagnostic keys in 293 (key, function) rows, 30 error codes; 406 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_truncate_lazy` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_txn_commit_ex` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_txn_recover_one` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_ug_pin_victim` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_unlink_impl` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_unlink_txn` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `reap_multi_flush` | `server/raft_host` |
@@ -258,7 +260,6 @@ Found: 121 diagnostic keys in 293 (key, function) rows, 30 error codes; 406 `fpr
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_mkdir` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_mkfs` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_rename_at` | `server/raft_host` |
-| `raft-host` | `src/server/raft_host.c` | `server_raft_host_report` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_rmdir` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_start` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_step_down` | `server/raft_host` |
@@ -297,7 +298,7 @@ Found: 121 diagnostic keys in 293 (key, function) rows, 30 error codes; 406 `fpr
 | `report-landed` | `src/client/write.c` | `report_landed_note` | `client/write` |
 | `report-loop` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-no-progress` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
-| `report-phases` | `src/server/raft_host.c` | `server_raft_host_report` | `server/raft_host` |
+| `report-phases` | `src/server/raft_host.c` | `host_report_once` | `server/raft_host` |
 | `report-pressure` | `src/client/write.c` | `efs_client_report_admit` | `client/write` |
 | `report-receipt` | `src/server/raft_host.c` | `host_report_receipts_init` | `server/raft_host` |
 | `report-receipt` | `src/server/raft_host.c` | `server_raft_host_report_receipt` | `server/raft_host` |
@@ -306,7 +307,7 @@ Found: 121 diagnostic keys in 293 (key, function) rows, 30 error codes; 406 `fpr
 | `report-resolve` | `src/client/inode_rpc.c` | `efs_client_rpc_report_resolve` | `client/inode_rpc` |
 | `report-slot-timeout` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-span-lost` | `src/client/write.c` | `replay_span_without_body` | `client/write` |
-| `report-split` | `src/server/raft_host.c` | `server_raft_host_report` | `server/raft_host` |
+| `report-split` | `src/server/raft_host.c` | `host_report_once` | `server/raft_host` |
 | `report-stale` | `src/client/write.c` | `stale_repull_replay` | `client/write` |
 | `report-stuck` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-sync-fail` | `src/client/write.c` | `report_dirty_ino_complete` | `client/write` |
