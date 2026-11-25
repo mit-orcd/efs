@@ -93,7 +93,7 @@ Prerequisites: FUSE for the live test (NOTRUN without); run the live and timed m
 
 ## 5. Tests added or strengthened
 
-`test_k150_window_growth`, `test_k150_floor_replay`, `test_k150_row_format`, `test_k150_edge_collect`, `test_k150_collect_bounds`, `test_k150_snapshot` (floor row survives `efs_kv_group_export`/`import`, collected windows are not resurrected) and `check_window_floors` (invariant: no OPID/WAIT window holds a reply at or below its floor) in `./tests/test_session`; `test_opid_floor_reduce` and a strict `sk == 1 && busy == BUSY` for the REDUCE-prepare intent in `./tests/test_txn`; 28-byte rows in `tests/test_session_fence_guard.c`; `tests/test_k150_reader_guard.py` with `tests/k150_window_sites.tsv` (every `opid_get`, `edge_window_key` and `efs_meta_apply_opid_probe` site, 62 sites in 14 files with a digest of the matching lines, and every session-row buffer filled by `local_pack`); `tests/test_k150_collect_gate.py` (compiles `host_collect_wrong` from the production source; the leader, apply and reply-salt branches); `tests/test_k150_collector.py` (idle edge, quiet window, skip, refusal, transport retry, prompt stop; about 9 s of sleeps); `tests/test_k150_lock_proof.py` (`host_lock_receipt_proof` in both seq spaces); `tests/test_u4_utimens_receipt.py` (a covered seq answers STALE without a transaction or proposal); `tests/test_k150_live_collect.py` (test-long). Source-slicing harnesses got stubs for the new symbols (`collect_idle_edge`, floor functions, `efs_arc_view`/`host_arc_read`) and 28-byte session-row fixtures. New rows in `tests/budgets.tsv`.
+`test_k150_window_growth`, `test_k150_floor_replay`, `test_k150_row_format`, `test_k150_edge_collect`, `test_k150_collect_bounds`, `test_k150_snapshot` (floor row survives `efs_kv_group_export`/`import`, collected windows are not resurrected) and `check_window_floors` (invariant: no OPID/WAIT window holds a reply at or below its floor) in `./tests/test_session`; `test_opid_floor_reduce` and a strict `sk == 1 && busy == BUSY` for the REDUCE-prepare intent in `./tests/test_txn`; 28-byte rows in `tests/test_session_fence_guard.c`; `tests/test_k150_reader_guard.py` with `tests/k150_window_sites.tsv` (every `opid_get`, `edge_window_key` and `efs_meta_apply_opid_probe` site, 62 sites in 14 files with a digest of the matching lines, and every session-row buffer filled by `local_pack`); `tests/test_k150_collect_gate.py` (compiles `host_collect_wrong` from the production source; the leader, apply and reply-salt branches); `tests/test_k150_collector.py` (idle edge, quiet window, skip, refusal, transport retry, an idle edge during a pending retry, the delay clamp, prompt stop; event driven: every positive check waits on the stub sweep's condition variable, timers scaled to 10/50/120 ms); `tests/test_k150_sweep_refusal.py` (a refused or unreadable bitmap word does not starve the later words; the first error is returned); `tests/test_k150_lock_proof.py` (`host_lock_receipt_proof` in both seq spaces); `tests/test_u4_utimens_receipt.py` (a covered seq answers STALE without a transaction or proposal); `tests/test_k150_live_collect.py` (test-long). Source-slicing harnesses got stubs for the new symbols (`collect_idle_edge`, floor functions, `efs_arc_view`/`host_arc_read`) and 28-byte session-row fixtures. New rows in `tests/budgets.tsv`.
 
 ## 6. Answers to the review questions and residue
 
@@ -108,6 +108,34 @@ Prerequisites: FUSE for the live test (NOTRUN without); run the live and timed m
 - A shard skipped (guard or a reply above the ack) is collected by the next sweep after the next ack advance, or at fence or unmount.
 - The per-inode `APPEND_RECEIPT` and `TRUNCATE_RECEIPT` windows are not collected (out of scope, plan section 0.6).
 
+### Delta review of `10e6e050d` (nits 1 to 8)
+
+1. **Retry delay:** `collect_next_delay` clamps to the maximum (5, 10, 20, 40, then 60 s); tested directly, and in the harness with a 50/120 ms pair whose doubling (200) would overshoot.
+2. **Edge during a retry:** an idle edge no longer replaces a pending retry's wait with the quiet window; only a retry-free wait is debounced. Tested (gap to the next sweep at least the retry delay, not the 10 ms quiet window). With one group leaderless and an active mount the sweep now repeats on the 5 s, 10 s, ... timer, not every 5 s.
+3. **Clock:** the collector's condition variable is on `CLOCK_MONOTONIC` (`pthread_condattr_setclock`, as `raft_host.c`, `write.c` and `bufpool.c` do); the deadlines already used it.
+4. **Sweep past a refusal:** `efs_session_collect_sweep` continues past a refused or unreadable word and returns the first error; the collector then treats it as before (transport error: timer; apply refusal: done). Test `test_k150_sweep_refusal.py` with a refusing word in the middle and a failing GET.
+5. **Op space with a blocking lock wait:** deviation removed, not declared. `opid_end` signals the idle edge when the space of the ended identity is empty (op space: op slots; wait space: wait slots), and `collect_once` already sweeps each space on its own ack, so a blocked flock wait no longer holds the op space's windows. A wait-space window is collected only when no wait is in flight; a lock wait that blocks for hours holds only its own space's windows (at most 16 receipts per shard). Mutant: both-spaces edge.
+6. **Mutants:** the baseline now builds and runs the three C tests and the five Python killers (collect_gate, collector, lock_proof, utimens, sweep_refusal); a mutant that only breaks the build prints BUILD and counts as a failure, not as killed. Four mutants added (delay clamp, edge shortens a retry, both-spaces edge, sweep stops at a refused word).
+7. **Tests:** the collector test is event driven (sleeps of a few quiet windows only for the "nothing more happens" checks); `tests/test_k150_live_collect.py` polls every 0.5 s and waits on the `receipt collect rc=0` line instead of a fixed sleep where it applies. The negative windows can only weaken a check on a loaded host, never fail it.
+8. **Costs and policy not measured or not obvious from the code:**
+   - The comment on `collect_idle_edge` said `opid_mu` is held; it is not (`opid_end` unlocks first). Corrected.
+   - Unmount waits for a sweep in flight: up to about 5 s (the sweep's RPC deadline) before `efs_client_receipt_collector_stop` returns.
+   - Each op end that empties its space takes `col_mu` and signals the condition variable; on a serial workload that is one lock and one wake per op. Not measured.
+   - If the collector thread cannot start, the mount continues without collection: one stderr line (`receipt collector unavailable; receipt windows stay until fenced`).
+
+### First review (`78220b104`): N1 to N8
+
+| # | Item | State | Commit |
+|---|---|---|---|
+| N1 | reader guard counts, callers, headers, `efs_store_be32` | tests/test_k150_reader_guard.py with per-site digests in `k150_window_sites.tsv` | `c2e6e02c9` |
+| N2 | mutants for the C1 max, abort instead of drop, `floor_epoch`, one lease-edge site each | added | `6c1778d3f` |
+| N3 | `sk == 1 || busy` in `test_txn` | strict `sk == 1 && busy == BUSY` | `c2e6e02c9` |
+| N4 | client tick and ack computation; lock-proof and utimens floor branches | `test_k150_collector.py`, `test_k150_lock_proof.py`, utimens test | `c2e6e02c9`, `8100103d1` |
+| N5 | store-format marker | not built; documented: an old 8-byte row answers PROTO per request, no startup refusal (AGENTS.md: fresh format) | page only |
+| N6 | page omitted C4 and C5, claimed a leader branch | corrected; C3 fixed cost of 64 GETs per sweep stated | this page |
+| N7 | COLLECT authorised by uuid only | stated | this page |
+| N8 | C7 invariant check for OPID/WAIT rows | `check_window_floors` in `test_session` | `ece082f63` |
+
 ## 7. Not verified
 
 - The interference of a collect on a writing session (retries and REPORT/append BUSY per collect) was not measured; the own-row fallback of plan section 5 was not triggered on evidence. The live sweeps ran on an idle mount.
@@ -115,4 +143,5 @@ Prerequisites: FUSE for the live test (NOTRUN without); run the live and timed m
 - Failover during a sweep beyond the leaderless run (both other members killed, then restarted); no leader change under load, no storage fault, restart replay at apply level only.
 - The 502 ms worker pass in two earlier `leaderless` runs: tied to the `efs_open_retry_pass` duty with an operation in flight, not reproduced by the controls and not seen at the final head (1 ms); the collector cannot be excluded or confirmed as a contributor from these runs.
 - The epoch test uses direct inputs (a window of epoch 2 planted), not a real fence and re-establish sequence.
+- The delta-review edits (nits 1 to 9) are untested beyond `test_k150_collector.py` and `test_k150_sweep_refusal.py`; the full gates are to run once on the head merged with K165.
 - Not merged with R1's K165 branch; devel `86a61fa18` is merged, and the gates were not rerun after a later devel move. Budget rows carry estimated ceilings (`OVERBUDGET` shows `test_k131_rename_open` and `test_k110_barrier_history` over their slots on a loaded fstor007, neither a K150 test).

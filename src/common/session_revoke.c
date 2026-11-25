@@ -347,17 +347,22 @@ int efs_session_collect_sweep(const struct efs_session_rpc *rpc, const uint8_t u
 
     if (!rpc || !epoch || (!ack_op && !ack_wait))
         return EFS_ERR_INVAL;
-    for (uint32_t word = 0; word < EFS_SESSION_BITMAP / 8u && rc == EFS_OK; word++) {
+    /* A refused word must not starve the later ones: go on and hand the caller the first error. */
+    for (uint32_t word = 0; word < EFS_SESSION_BITMAP / 8u; word++) {
+        int wrc;
         memset(payload, 0, sizeof(payload));
         sess_pack_hdr(payload, efs_raft_shard_group(ssh), 0, uuid);
         wr32be_sess(payload + 3 + EFS_OPID_UUID_LEN, EFS_SESSION_BITS + word);
-        rc = sess_rpc_np(rpc, payload, 1 + 18 + 4, &r);
-        if (rc != EFS_OK)
-            break;
+        wrc = sess_rpc_np(rpc, payload, 1 + 18 + 4, &r);
+        if (wrc != EFS_OK) {
+            if (rc == EFS_OK)
+                rc = wrc;
+            continue;
+        }
         uint64_t bits = r.salt;
         out.ntouch += (uint32_t)__builtin_popcountll(bits);
         /* Odd and even shards of a word are in different groups. */
-        for (uint32_t b = 0; b < 2 && rc == EFS_OK; b++) {
+        for (uint32_t b = 0; b < 2; b++) {
             uint64_t mask = bits & (b ? 0x5555555555555555ull : 0xaaaaaaaaaaaaaaaaull);
             if (!mask)
                 continue;
@@ -369,10 +374,12 @@ int efs_session_collect_sweep(const struct efs_session_rpc *rpc, const uint8_t u
             wr64be_sess(payload + 3 + EFS_OPID_UUID_LEN + 8, mask);
             wr64be_sess(payload + 3 + EFS_OPID_UUID_LEN + 16, ack_op);
             wr64be_sess(payload + 3 + EFS_OPID_UUID_LEN + 24, ack_wait);
-            rc = sess_rpc_np(rpc, payload, 1 + EFS_MD_SESS_COLLECT_LEN, &r);
-            if (rc == EFS_OK) {
+            wrc = sess_rpc_np(rpc, payload, 1 + EFS_MD_SESS_COLLECT_LEN, &r);
+            if (wrc == EFS_OK) {
                 out.commands++;
                 out.skipped += (uint32_t)__builtin_popcountll(r.salt & mask);
+            } else if (rc == EFS_OK) {
+                rc = wrc;
             }
         }
     }

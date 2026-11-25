@@ -106,8 +106,10 @@ try:
             if MODE == 'leaderless1':
                 end = time.time() + 60
                 while time.time() < end and any(counts()[k] for k in ('OPID', 'WAIT', 'EDGE')):
-                    time.sleep(1)
-                time.sleep(2)
+                    time.sleep(0.5)
+                end = time.time() + 15      # the sweep's own stderr line says the collection ran
+                while time.time() < end and not re.search(r'receipt collect rc=0 ', live.text()):
+                    time.sleep(0.25)
             for i in (2, 3):
                 c.expected.add(i)
                 c.stop(i, signal.SIGKILL)
@@ -125,7 +127,7 @@ try:
             print('k150-live: members 2 and 3 restarted', flush=True)
         t0 = time.time(); idle = busy or counts()
         while time.time() - t0 < (180 if MODE == 'wide' else 120):
-            time.sleep(2)
+            time.sleep(0.5)
             try:
                 idle = counts()
             except Exception:
@@ -147,7 +149,7 @@ try:
     busy = counts(); say('after-workload', busy)
     t0 = time.time(); idle = busy
     while time.time() - t0 < IDLE_S:
-        time.sleep(2)
+        time.sleep(0.5)
         idle = counts()
         if MODE == 'collect' and not (idle['OPID'] or idle['WAIT'] or idle['EDGE']):
             break

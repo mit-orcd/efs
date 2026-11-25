@@ -488,9 +488,12 @@ static void opid_end(int slot)
     *cell = 0;
     g_client.opid_changes++;
     pthread_cond_broadcast(&opid_cv);
+    /* The space this identity belonged to is what the collector may sweep: a blocking lock wait that
+     * holds a wait slot must not keep the op space's windows from being collected. */
+    const uint64_t *space = slot >= EFS_OPID_INFLIGHT ? g_client.wait_inflight : g_client.opid_inflight;
     int idle=1;
     for (unsigned i=0;i<EFS_OPID_INFLIGHT && idle;i++)
-        idle=!g_client.opid_inflight[i] && !g_client.wait_inflight[i];
+        idle=!space[i];
     pthread_mutex_unlock(&opid_mu);
     if (idle)
         collect_idle_edge();
@@ -4724,7 +4727,8 @@ const char *efs_client_session_end_reason(void)
  * has nothing in flight: the contiguous ack of each seq space is then the next seq minus one, because
  * every seq below it is finished or abandoned and will never be retried. The collector is its own
  * thread (never the open-retry worker, whose other duties must not wait on an election). It sleeps
- * until opid_end reports an idle edge (both seq spaces empty), waits for 100 ms without another edge,
+ * until opid_end reports an idle edge (the seq space of the identity that ended is empty, so a blocking
+ * lock wait never holds the op space back), waits for 100 ms without another edge,
  * and runs one sweep when an ack moved past the last answered sweep. A sweep the servers answered
  * (skipped shards included, or refused at apply level) sets done to that ack, so the next one waits for
  * the ack to move again. Only a transport failure repeats on a timer: 5 s doubling to 60 s, bounded and
@@ -4732,14 +4736,14 @@ const char *efs_client_session_end_reason(void)
  * server only deletes windows whose replies are at or below the ack, and answers any later replay of
  * such a seq STALE. */
 static pthread_mutex_t col_mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t col_cv = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t col_cv = PTHREAD_COND_INITIALIZER; /* re-made on CLOCK_MONOTONIC at start */
 static pthread_t col_thread;
 static int col_started, col_stop, col_wake;
 #define COLLECT_RETRY_MIN_MS 5000u
 #define COLLECT_RETRY_MAX_MS 60000u
 #define COLLECT_QUIET_MS 100u
 
-/* opid_mu is held and both seq spaces are empty. */
+/* opid_mu is not held; the seq space of the identity that just ended is empty. */
 static void collect_idle_edge(void)
 {
     pthread_mutex_lock(&col_mu);
@@ -4806,39 +4810,47 @@ static int collect_once(uint64_t *done_op,uint64_t *done_wait)
     return 0;
 }
 
+/* Retry delay after a transport failure: doubles, never past the maximum. */
+static uint64_t collect_next_delay(uint64_t delay)
+{
+    return delay*2>COLLECT_RETRY_MAX_MS?COLLECT_RETRY_MAX_MS:delay*2;
+}
+
 static void *collect_worker(void *unused)
 {
     uint64_t done_op=0,done_wait=0,retry_at=0,delay=COLLECT_RETRY_MIN_MS;
     (void)unused;
     pthread_mutex_lock(&col_mu);
     while (!col_stop) {
-        struct timespec until;
         if (!col_wake && !retry_at) {
             pthread_cond_wait(&col_cv,&col_mu);
             continue;
         }
-        /* Debounce: an edge inside the window restarts it; a retry waits for its own time. */
-        uint64_t ms=COLLECT_QUIET_MS;
-        if (!col_wake) {
-            uint64_t now=collect_mono_ms();
-            ms=retry_at>now?retry_at-now:0;
-        }
+        /* Debounce: an edge inside the quiet window restarts it. A pending retry waits for its own
+         * time; an edge never shortens it. */
+        uint64_t due=retry_at?retry_at:collect_mono_ms()+COLLECT_QUIET_MS;
         col_wake=0;
-        clock_gettime(CLOCK_REALTIME,&until);
-        until.tv_nsec+=(long)(ms%1000)*1000000;
-        until.tv_sec+=(time_t)(ms/1000)+until.tv_nsec/1000000000;
-        until.tv_nsec%=1000000000;
-        int w=0;
-        while (!col_stop && !col_wake && w!=ETIMEDOUT)
-            w=pthread_cond_timedwait(&col_cv,&col_mu,&until);
+        while (!col_stop) {
+            uint64_t now=collect_mono_ms();
+            if (col_wake) {
+                col_wake=0;
+                if (!retry_at) due=now+COLLECT_QUIET_MS;
+            }
+            if (now>=due)
+                break;
+            struct timespec until;
+            clock_gettime(CLOCK_MONOTONIC,&until);
+            until.tv_nsec+=(long)((due-now)%1000)*1000000;
+            until.tv_sec+=(time_t)((due-now)/1000)+until.tv_nsec/1000000000;
+            until.tv_nsec%=1000000000;
+            pthread_cond_timedwait(&col_cv,&col_mu,&until);
+        }
         if (col_stop)
             break;
-        if (col_wake)
-            continue;
         pthread_mutex_unlock(&col_mu);
         if (collect_once(&done_op,&done_wait)) {
             retry_at=collect_mono_ms()+delay;
-            if (delay<COLLECT_RETRY_MAX_MS) delay*=2;
+            delay=collect_next_delay(delay);
         } else {
             retry_at=0;
             delay=COLLECT_RETRY_MIN_MS;
@@ -4851,6 +4863,11 @@ static void *collect_worker(void *unused)
 
 void efs_client_receipt_collector_start(void)
 {
+    pthread_condattr_t ca;
+    pthread_condattr_init(&ca);
+    pthread_condattr_setclock(&ca,CLOCK_MONOTONIC);
+    pthread_cond_init(&col_cv,&ca);
+    pthread_condattr_destroy(&ca);
     pthread_mutex_lock(&col_mu);
     col_stop=0;
     col_wake=0;

@@ -7,6 +7,8 @@ tree = sys.argv[1]
 TESTS = ['tests/test_session', 'tests/test_txn', 'tests/test_session_fence_guard']
 GATE, COLL = 'tests/test_k150_collect_gate.py', 'tests/test_k150_collector.py'
 LOCKP, UTIM = 'tests/test_k150_lock_proof.py', 'tests/test_u4_utimens_receipt.py'
+SWEEP = 'tests/test_k150_sweep_refusal.py'
+PYALL = [GATE, COLL, LOCKP, UTIM, SWEEP]
 # (name, file, text, replacement, occurrence: 1-based number, 0 = all, python tests that must catch it besides the C tests)
 M = [
  ('probe ignores the floor', 'src/meta/meta_apply/init.c', 'if(id->seq<=(wait?fw:fo)) {', 'if(0&&id->seq<=(wait?fw:fo)) {', 1, []),
@@ -33,11 +35,16 @@ M = [
  ('collector never sets done after an answered sweep', 'src/client/inode_rpc.c', '    if (ack_op) *done_op=ack_op;\n    if (ack_wait) *done_wait=ack_wait;\n    return 0;', '    return 0;', 1, [COLL]),
  ('collector retries an apply-level refusal on the timer', 'src/client/inode_rpc.c', 'if (rc==EFS_ERR_NOT_PRIMARY || rc==EFS_ERR_BUSY', 'if (rc!=EFS_OK || rc==EFS_ERR_NOT_PRIMARY || rc==EFS_ERR_BUSY', 1, [COLL]),
  ('collector sweeps without the quiet window', 'src/client/inode_rpc.c', 'uint64_t ms=COLLECT_QUIET_MS;', 'uint64_t ms=0;', 1, [COLL]),
+ ('collector retry delay passes its maximum', 'src/client/inode_rpc.c', 'return delay*2>COLLECT_RETRY_MAX_MS?COLLECT_RETRY_MAX_MS:delay*2;', 'return delay*2;', 1, [COLL]),
+ ('an idle edge shortens a pending retry', 'src/client/inode_rpc.c', 'if (!retry_at) due=now+COLLECT_QUIET_MS;', 'due=now+COLLECT_QUIET_MS;', 1, [COLL]),
+ ('the idle edge needs both spaces empty', 'src/client/inode_rpc.c', 'const uint64_t *space = slot >= EFS_OPID_INFLIGHT ? g_client.wait_inflight : g_client.opid_inflight;', 'const uint64_t *space = g_client.wait_inflight;', 1, [COLL]),
+ ('sweep stops at the first refused COLLECT word', 'src/common/session_revoke.c', 'for (uint32_t word = 0; word < EFS_SESSION_BITMAP / 8u; word++) {', 'for (uint32_t word = 0; word < EFS_SESSION_BITMAP / 8u && rc == EFS_OK; word++) {', 1, [SWEEP]),
 ]
 bad = 0
+def run(cmd, **k):
+    return subprocess.run(cmd, cwd=tree, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300, **k).returncode
 # Baseline: the unmutated tree must build and pass, or "killed" would only mean "did not build".
-if subprocess.run(['make', '-j16'] + TESTS, cwd=tree, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode or \
-        any(subprocess.run(['./' + t], cwd=tree, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300).returncode for t in TESTS):
+if run(['make', '-j16'] + TESTS) or any(run(['./' + t]) for t in TESTS) or any(run(['python3', t]) for t in PYALL):
     print('BASELINE FAILS: the unmutated tree does not build or pass')
     sys.exit(2)
 print('baseline ok')
@@ -57,17 +64,15 @@ for name, f, a, b, nth, py in M:
         mut = src[:i] + b + src[i + len(a):]
     open(p, 'w').write(mut)
     try:
-        rc = subprocess.run(['make', '-j16'] + TESTS, cwd=tree, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
-        killed = rc != 0
-        for t in TESTS:
-            if not killed and subprocess.run(['./' + t], cwd=tree, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300).returncode:
-                killed = True
-        for t in py:
-            if not killed and subprocess.run(['python3', t], cwd=tree, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300).returncode:
-                killed = True
+        if run(['make', '-j16'] + TESTS):
+            # a mutant that only breaks the build proves nothing about the tests
+            print('BUILD   ', name)
+            bad += 1
+            continue
+        killed = any(run(['./' + t]) for t in TESTS) or any(run(['python3', t]) for t in py)
         print(('killed  ' if killed else 'SURVIVED'), name)
         bad += 0 if killed else 1
     finally:
         open(p, 'w').write(src)
-subprocess.run(['make', '-j16'] + TESTS, cwd=tree, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+run(['make', '-j16'] + TESTS)
 sys.exit(1 if bad else 0)
