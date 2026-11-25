@@ -1,0 +1,150 @@
+# K170: a write under cache pressure fails with ENOMEM instead of waiting
+
+Verdict: **PASS for the cause and the fix on node9900 and fstor007 (TCP, 3 loopback members, one mount, ior 4.0.0): the
+failure reproduced on the unfixed tree and did not on the fixed tree; the new test fails on devel and passes with the fix, eight
+mutants are killed. NOTRUN for P1's exact 16-task failure: it did not recur on the unfixed tree (4 of 4 passed at 16
+tasks on a quiet node9900); the natural reproducer is 32 tasks (1 of 3 failed on node9900, 1 of 1 on fstor007).** Row:
+[K170](../k/K170.md). Related: [K153](../k/K153.md) (the pressure wait).
+
+## Cause
+
+Not a reserve error. Every `efs_buf_reserve_request` error other than BUSY is a real allocation failure: the credit key,
+the `calloc` of the thread's credit owner and `pthread_setspecific` (`src/client/bufpool.c`, `efs_buf_reserve_request`).
+None of them was reached: a traced run (below) printed no line for any `return -ENOMEM` site of
+`fuse_write_admit_run` that follows a reserve.
+
+The ENOMEM comes from the drain itself. A writer that finds the cache full reclaims by flushing a dirty file
+(`fuse_pressure_flush`, `src/client/efs_fuse/append.c`). The flush snapshots each dirty chunk into a copy with
+`efs_buf_alloc` (`dcache_steal_dirty`, `src/client/write.c:7121`; the copy is kept until REPORT). A draining thread may
+spend the drain headroom above the hard limit (`src/client/bufpool.c:411`, `t_drain ? g_hard + g_drain`, refused at
+`:413`). With 16 writers draining at once, each cohort of up to `EFS_WRITE_PIPELINE` (32) chunks, the headroom is gone
+(`live == hard + drain` exactly, 320 MiB of the 384 MiB total on these runs), `efs_buf_alloc` returns NULL, the flush returns
+`EFS_ERR_NOMEM`, and `fuse_write_admit_run` maps it to `-ENOMEM` at once (`src/client/efs_fuse/write.c:147-150` on
+devel). It is no storage error and no real malloc failure: other drains hold the scratch and give it back at REPORT,
+within milliseconds.
+
+Why P1's log showed it 0.39 s after the first `dcache-pressure` line with 29.6 s of deadline left and no
+`write-pressure-exhausted` line: the failing path returns before the wait loop, and the pressure line is printed on
+every pass that finds the cache full. A second defect makes the failure worse: `pressure_flush_locked` skipped the REPORT
+when the PUT pass failed, so a cohort cut after 16 PUTs kept its 16 copies (they are freed at REPORT) until some other
+flush of that file ran.
+
+## Trace evidence (a temporary log line on a host copy, not committed)
+
+A copy of devel `d8c094684` with a log line at each ENOMEM site and at each refused `buf_alloc`, built on fstor007
+(`EFS_GIT_ID=k170trace`), 3 members, TCP, 2 MiB transfers, 512 MiB per task:
+
+| Tasks | Result | Evidence |
+| --- | --- | --- |
+| 16 | passed (150 MiB/s easy write) | 5681 `dcache-pressure` lines, no `write-admission-fail` |
+| 32 | `write()` ENOMEM | 6 `write-admission-fail` lines, all at `site=flush rc=-2` (none at a reserve site); the refused allocations printed `spec=0 t_drain=1 or 2 credit=0 live=335544320 limit=335544320 hard=268435456 drain=67108864` |
+
+## The fix
+
+- `src/client/bufpool.c`: `buf_alloc` counts the demand allocations the budget refused (`efs_buf_alloc_refusals`), as opposed
+  to a malloc failure or a speculative (prefetch) refusal. A waiter that asked for scratch
+  (`efs_buf_pressure_scratch`) is woken when one more copy fits under hard plus drain (`scratch_room_locked`), by the same
+  capacity wake that serves a request waiter; a copy freed before the registration is found under the pool lock.
+- `src/client/efs_fuse/write.c` (`fuse_write_admit_run`): a flush that returns `EFS_ERR_NOMEM` while the refusal count moved
+  ends the drain pass and waits (woken by the free, up to the caller deadline, `write-pressure-exhausted` and EAGAIN as
+  before). A NOMEM with no budget refusal stays `-ENOMEM`.
+- `src/client/efs_fuse/append.c` (`pressure_flush_locked`): a cohort cut by NOMEM is REPORTed too, which returns the scratch
+  it holds; a REPORT error still wins.
+- No limit, timeout or retry bound changed, no sleep added, the wait has no timer.
+
+## Tests
+
+`tests/test_k170_drain_scratch.py` (budget row, `make test`, ASan list): the real `bufpool.c`, `fuse_write_admit`,
+`fuse_write_admit_run`, `fuse_pressure_flush` and `pressure_flush_locked` on real threads. The flush stub takes its copies
+from the real pool (`efs_buf_alloc` under the drain flag), REPORT frees them after 3 ms and sends no progress signal.
+
+| Mode | What it shows | devel | with the fix |
+| --- | --- | --- | --- |
+| `scenario` | 16 writers, 16 dirty files of 32 chunks, drain headroom for 8 cohorts: all admitted | ENOMEM | 16 of 16 admitted, slowest 4 to 8 ms (100 runs) |
+| `partial` | 16 scratch chunks left: the cut cohort publishes what it PUT, the write is admitted | fails | passes |
+| `deadline` | scratch never returns: one cond wait, EAGAIN at the 200 ms deadline | ENOMEM at once | EAGAIN, 1 wait |
+| `malloc` | a real malloc failure is still ENOMEM, at once | passes | passes |
+| `wake` | scratch freed wakes a waiter that asked and no other; room found at registration | does not build | passes |
+
+Mutants, `scripts/evidence/k170/drain_scratch_mutants.py`: 8 of 8 killed (wake clause dropped, registration ignores room, scratch
+room wakes every waiter, cut cohort not reported, every NOMEM waits, no wait, budget refusals not counted, scratch never
+registered). `scripts/evidence/k153/pressure_mutants.py` had its `wake without room filter` pattern updated to the new
+predicate text and still kills it.
+
+Soak diagnostics kept working: `scripts/evidence/enomem-admission/discriminator.py` rewrites the new `pressure_flush_locked`
+(stage 2 and 3 records unchanged), `scripts/evidence/enomem-branches/run.py` mode 4 now expects the cut cohort to be reported
+and its 28 controls pass; the ENOMEM stage tests of `scripts/evidence/enomem-admission/test_discriminator.py` pass with
+`CC="cc -Wno-misleading-indentation"` (the stub in `run.py` warns under gcc 11 on devel too).
+
+## Runs
+
+Environment: node9900 (192 CPUs) and fstor007 (96), `make efsd efs-fuse efs-mgmt`, private ports 19300 on, harness
+`scripts/evidence/ior/ior_scaling.py` of session P1 (used, not changed), ior 4.0.0, one mount, default dcache limits
+(hard 256 MiB, drain 64 MiB, read 64 MiB), easy write 2 MiB transfers, 512 MiB per task. The unfixed tree is devel `d8c094684` (build id `k170devel`); the fixed tree is branch `claude/k170-write-enomem` at the head
+named in the report (build id `k170fixed`), both built on node9900 from one source copy (the second a patch of the first). Reproduce with
+the harness's own command, one tree per variant, `python3 scripts/evidence/ior/ior_scaling.py run --tree T --ior $HOME/efs-tools/ior-4.0.0/bin/ior
+--mpiexec $HOME/anaconda3/bin/mpiexec --out OUT --work /tmp/efs-k170-work --tag TAG --members 3 --runs 1 --np N --easy-t 2m --easy-b 512m
+--hard-s 10 --port-base 19300` (the hard phase is shortened to 10 segments; the harness is session P1's, used unchanged and copied into each
+tree). Each run is a fresh cluster. `uptime` and the gate processes were recorded before each run; the first 17 runs below ran
+between 22:55 and 23:10 local, the 8 timed rounds after 00:00 (outside the packer's compaction window) and interleaved.
+
+| Tasks | Tree | Runs | write() ENOMEM | Easy write MiB/s (each run) |
+| --- | --- | --- | --- | --- |
+| 16 | devel | 8 (4 before 23:00, 4 after midnight) | 1 (first run after midnight, host idle) | 480, 501, 465, 454 (first run), 488, 447, 453; the failed run has no figure |
+| 16 | fixed | 7 (3 + 4 after midnight) | 0 | 478, 464, 439; after midnight 496, 465, 447, 424 |
+| 32 | devel | 3 (+1 on fstor007 with the trace build) | 1 of 3 (and the fstor007 run) | 414, 472 (the failed run has none) |
+| 32 | fixed | 5 | 0 | 451, 423, 420, 443, 416 |
+| 8 (control) | devel / fixed | 1 / 1 | 0 / 0 | 462 / 473 |
+
+After midnight, the interleaved np16 rounds: devel 488.6, 447.1, 453.5 (median 453.5) against fixed 496.0, 464.9, 447.0, 424.1 (median
+455.9); the spread of either tree is about 65 MiB/s, so no throughput difference is shown. The fixed runs had no
+`write-admission-fail` and no `write-pressure-exhausted` line (checked in all 13 fixed runs),
+so no writer waited out its deadline. The failing devel run at 16 tasks printed one `write-admission-fail ... rc=-12` line and ior ended
+with `Assertion rc >= 0`. Its client log was not traced (the trace build is a separate tree); the trace identifies the site for 32 tasks only.
+
+Gates, fstor007 (Python 3.9, gcc 11; `scripts/make_test_summary.sh`, `EFS_TEST_TARGET=test`, 6 jobs, 72 s): 674 commands, 1 failure,
+3 NOTRUN (host limits: cluster scripts, valgrind, RDMA). The one failure, `tests/test_concurrent_create_observer.py`
+("unreviewed suite ... pinned hash"), is on devel as well (its pin of `tests/posix/posix_suite.py` is stale; the file is not touched here).
+`python3 tests/test_make_test_recipe.py` fails on devel too (two Makefile commands without a budget row,
+`tests/test_soak_roundtrip_phase_only.py` and `tests/test_truncate_capture.py`); my test has its row and its Makefile line.
+`tests/sanitizer_check.sh tsan`: 71 run, 0 failed; `asan`: 85 run, 0 failed; the new test under ASan and UBSan alone: PASS (the entry is
+in the ASan list only: `-fsanitize=thread` refuses `atomic_thread_fence` in `bufpool.c`, as for the K153 tests). `scripts/evidence/k153/pressure_mutants.py`:
+exit 0; `tests/test_pressure_signals.py`, `tests/test_pressure_contention.py`, `tests/test_pressure_notifications.py`, `tests/test_pressure_wait_budget.py`,
+`tests/test_pressure_admission.py` and `tests/test_pressure_cohort.py` pass (the last three needed stubs for the two new pool calls).
+Mac: `sh scripts/rebuild-code-graph.sh`, `python3 tests/test_code_graph.py` PASS, `make docs-check` PASS.
+
+Raw output, not in Git: `~/efs-artifacts/k170-20261124/` on the shared home of node9900 and fstor007 (541 files, 55 MB, `SHA256SUMS`,
+its own sha256 `995e5310634aefa19933489c95e1c4bfe6eed6641e902ad6fafbd7b81422a302`). Sub-directories: `trace16`, `trace32` (the traced
+runs), `devel-np*`, `fixed-np*`, `timed-*` (the ior runs; each holds `result.json`, the ior, member and client logs and `host.before`),
+`gate*`, `final-summary`, `san`, `san2`. The sanitized build trees were deleted from `san*` before hashing. The traced tree is devel plus
+`scripts/evidence/k170/trace-sites.patch`, applied with `patch -p1` (it only adds `k170-trace` log lines at the ENOMEM sites and at refused
+`buf_alloc` calls; it does not apply to a later tree).
+
+Scripts added: `tests/test_k170_drain_scratch.py`, `scripts/evidence/k170/drain_scratch_mutants.py`,
+`scripts/evidence/k170/trace-sites.patch`. Edited evidence scripts: `scripts/evidence/k153/pressure_mutants.py`,
+`scripts/evidence/enomem-admission/discriminator.py`, `scripts/evidence/enomem-admission/test_discriminator.py`,
+`scripts/evidence/enomem-branches/run.py`.
+
+## Row text proposed (for the coordinator; K170 is not edited here)
+
+- Cause: A drain copy refused by the budget (live at hard+drain, 16+ drains hold the scratch) returned NOMEM from the flush and `fuse_write_admit_run` mapped it to ENOMEM at once, no reserve error.
+- Owed: Candidate run only; fsync/close flush (`efs_dcache_flush_ino`) can meet the same scratch refusal; the 16-task failure is rare on a quiet host (1 of 8), 32 tasks fails 1 of 3.
+
+## Not checked
+
+- The failing 16-task devel run was not traced; the cause is shown at 32 tasks (trace) and by the test, and the 16-task failure printed the same
+  `write-admission-fail ... rc=-12` shape. Natural failure is intermittent: 16 tasks failed 1 of 8 on devel, 32 tasks 1 of 3 on node9900
+  and 1 of 1 on fstor007; 5 fixed runs at 32 and 7 at 16 are too few to put a bound on the fixed rate, only to show no failure.
+- The same refusal can end a foreground `efs_dcache_flush_ino` (close, fsync: `dcache_flush_ino_pass(ino, 0)`), not changed: its cohort is
+  unbounded and its callers have their own deadlines. A follow-up if a close-time ENOMEM shows up.
+- A wake for scratch is one broadcast per freed chunk to every waiter that asked; with many waiters that is more wakeups than a single
+  event. Not measured separately: CPU per MiB under pressure was not re-measured against K153's figures (throughput is unchanged within
+  noise; client CPU was not sampled).
+- A real malloc failure while a refusal by another thread happens in the same drain window is classified as a refusal and ends at the
+  deadline with EAGAIN instead of ENOMEM (the count is pool-wide). Only a test with a single failing thread covers the ENOMEM case.
+- RDMA, direct I/O, six or nine members and the hard-write and read phases were not run for this change; the mutual interaction with K165
+  and K150 branches (other files) was not built.
+- `scripts/evidence/enomem-admission/test_discriminator.py` and `scripts/evidence/enomem-branches/run.py` fail on gcc 11 devel without
+  `-Wno-misleading-indentation` (a stub in `run.py`); with it they pass with the new code. The capture of ENOMEM in the full client is still NOTRUN, as that
+  workstream says.
+- `tests/test_concurrent_create_observer.py` and `tests/test_make_test_recipe.py` fail on devel for the reasons above; not changed.
