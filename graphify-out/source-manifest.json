@@ -73,7 +73,7 @@
     "scripts/bench_profile.py": 21,
     "scripts/build-code-graph.py": 21,
     "scripts/calibrate_test_budgets.sh": 7,
-    "scripts/candidate_run.py": 43,
+    "scripts/candidate_run.py": 28,
     "scripts/check_concern_map.py": 4,
     "scripts/check_doc_links.py": 6,
     "scripts/check_failure_routes.py": 1,
@@ -1345,7 +1345,7 @@
     "tests/test_buf_memory_limit.c": 2,
     "tests/test_bufpool.c": 12,
     "tests/test_bufpool_cgroup.c": 2,
-    "tests/test_candidate_run.py": 28,
+    "tests/test_candidate_run.py": 26,
     "tests/test_cgroup_store_inspection.py": 22,
     "tests/test_checkpoint_worker.py": 1,
     "tests/test_child_vec_index.c": 8,
@@ -2193,7 +2193,7 @@
     "scripts/bench_profile.py": "73de02e1fed4f1d2d19a260d73299ea98370c9f0d18c22d33489ef8a1d38dab8",
     "scripts/build-code-graph.py": "e8ed7a13b335b7ff7ac9ab869e1c159e22e177ad2308f5abb4fb6ef73f2af917",
     "scripts/calibrate_test_budgets.sh": "26d0675574f0749aeb33127f7c390bdcbb7d2beee6b6adbb48dae840972bd51d",
-    "scripts/candidate_run.py": "4ac3e2756e7bffebb958ef2f00262b47addea8e6c9e5375936cf0ddca5f6c866",
+    "scripts/candidate_run.py": "4f4dc5d793770709b772d7eaa5000e35eb4fe9183d55d62d0b6de2a961c58337",
     "scripts/check_concern_map.py": "0c303c96ec868ddd6dd5cae9067041cc4c71dfa64c69831188ad5d3ba7ecf089",
     "scripts/check_doc_links.py": "3cc40133ba30aef5ac48df7e9adbdcb7c6a32d5c9385b24acbba0b3d5c18e37d",
     "scripts/check_failure_routes.py": "d5ec15d13174161747ca56a6e5ee433841cd0f36bbbc1823e13fb10198f7fa38",
@@ -2388,7 +2388,7 @@
     "scripts/evidence/k110/run_series.sh": "a70a1b94e24c8efcd989f93ab02ab8d8d89f803b61ef70e177c92178f769c5f1",
     "scripts/evidence/k110/stripe_histogram.py": "b1cbc39e788c44f37a5ba0cf01ac46ba4e00436b83c5006073ae44c34eb2aba6",
     "scripts/evidence/k110/summarize_fix.py": "8c9916ab9c08485d063188b013f5896ac259086f142e81c586cb147136df52b1",
-    "scripts/evidence/k111/second_kill.py": "3e4797b955f44feb8f9e9331c58b0f19ccc050e6f8efd73206f82e83fc01adc1",
+    "scripts/evidence/k111/second_kill.py": "3fad9720b1fd6822d5d851257fcc28062a144f503cfd096034953d6512af42a9",
     "scripts/evidence/k111/table.py": "1ed9387a84a65a98ab7c2fb07a4700a823b055f1fa59f35f9975d690bfd8c52e",
     "scripts/evidence/k113/k22_alone.sh": "06d90a9d857c5f3c3ca73ec4f3206506f53f8f2cec58effaf62c511c5488a7c8",
     "scripts/evidence/k118/local_rebuild.py": "9911397bb71872679eda7a8582e4f024cb26fdfbe312c05a1338b5784bad3783",
@@ -3480,7 +3480,7 @@
     "tests/test_buf_memory_limit.c": "5e8d85c5edda890cecef548874131b6d0d233d0a4c675e26d2520f01d5430e10",
     "tests/test_bufpool.c": "78eed9beff704ba7e4d895b359bbad25a4e3ec708b6746ae187ce63e38d30dea",
     "tests/test_bufpool_cgroup.c": "50422119f1d233ef18b6036c6e9169c8c843b3d644d6b9962868e923a8c4a6b8",
-    "tests/test_candidate_run.py": "dc6b7817fd43a91962478b75eb67eeb58d9260cdb851f2bfbe8e2ecc54d4d59e",
+    "tests/test_candidate_run.py": "59b53edccb4a6e8e6721cebc24f2fb87f1271a9038042a3e501bd7ef2a3c9b91",
     "tests/test_cgroup_store_inspection.py": "819b17e44bd9860e478956aaa6a6a52c45edd71fcf20a36570007c11cdf62e21",
     "tests/test_checkpoint_worker.py": "9438abfa3ab4ef3a282d55dc5358c739e2292dbe1a7de09b4313c04b892793dd",
     "tests/test_child_vec_index.c": "0e094c1a5ff1cb652730dfb60732bf6d5f581c430e2ee41c58248015ef37e251",
@@ -4207,10 +4207,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3096
+    "calls": 3097
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "f94367c56a4acb7001dcb97b47c917067828e79b"
+  "source_commit": "f5947abfcdf1d21f5781691539579f08ae906536"
 }
