@@ -18,7 +18,7 @@ typedef uint64_t fuse_ino_t;
 struct fuse_file_info {uint64_t fh;};
 struct fuse_ctx {uid_t uid;gid_t gid;};
 static uint64_t deadline,now=1000,seen;
-static int flush_rc,stat_rc,flushes,truncates;
+static int flush_rc,stat_rc,truncate_rc,flushes,truncates;
 static uint64_t stats_now_ms(void) {return now;}
 static uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
@@ -27,9 +27,9 @@ static int virt_kind(fuse_ino_t ino) {(void)ino;return 0;}
 static const struct fuse_ctx *ll_ctx(void) {return NULL;}
 static int check_access(const struct efs_inode *p,uid_t u,gid_t g,int m) {(void)p;(void)u;(void)g;(void)m;return 0;}
 static int efs_client_stat_refresh(efs_ino_t ino,struct efs_inode *p) {(void)ino;p->mode=0100644;seen=deadline;return stat_rc;}
-static int efs_rc_to_errno(int rc) {return rc==EFS_OK?0:rc==EFS_ERR_BUSY?-EAGAIN:-EIO;}
+'''+fn('efs_rc_to_errno')+r'''
 static int efs_dcache_flush_ino(efs_ino_t ino) {(void)ino;flushes++;seen=deadline;return flush_rc;}
-static int efs_client_truncate(efs_ino_t ino,uint64_t size) {(void)ino;(void)size;truncates++;return EFS_OK;}
+static int efs_client_truncate(efs_ino_t ino,uint64_t size) {(void)ino;(void)size;truncates++;return truncate_rc;}
 '''+fn('efs_fuse_truncate_run')+fn('efs_fuse_truncate_ino')+r'''
 int main(void) {
  struct fuse_file_info fi={.fh=1};
@@ -46,6 +46,19 @@ int main(void) {
  assert(efs_fuse_truncate_ino(1,0,NULL)==-EIO);
  assert(flushes==before&&seen==9000&&!deadline);
  assert(efs_fuse_truncate_ino(1,-1,&fi)==-EINVAL);
+ /* Real errno adapter: BUSY is distinct from already-expired admission. */
+ stat_rc=EFS_ERR_BUSY;before=flushes;
+ assert(efs_fuse_truncate_ino(1,0,NULL)==-EBUSY);
+ assert(flushes==before&&!deadline);
+ stat_rc=EFS_OK;flush_rc=EFS_ERR_BUSY;before=truncates;
+ assert(efs_fuse_truncate_ino(1,0,&fi)==-EBUSY);
+ assert(truncates==before&&!deadline);
+ flush_rc=EFS_OK;truncate_rc=EFS_ERR_BUSY;
+ assert(efs_fuse_truncate_ino(1,0,&fi)==-EBUSY);
+ assert(truncates==before+1&&!deadline);
+ truncate_rc=EFS_ERR_AGAIN;
+ assert(efs_fuse_truncate_ino(1,0,&fi)==-EAGAIN);
+ assert(!deadline);
  return 0;
 }
 '''

@@ -1,0 +1,70 @@
+{
+  "verdict": "LOCAL_SELECTIVE_CANDIDATES_PASS_NATURAL_CAUSE_OPEN",
+  "base": "23cdb52a6e5134e94881805c01a9fd1460c5a139",
+  "tested_source": "4dd281b468893c69e8f4a023a359f3b6332580c0",
+  "targeted_tests": "3 PASS",
+  "capture_tests": "9 PASS normal; 9 PASS optimized",
+  "canonical_graph": "PASS: 23497 nodes, 97278 edges, 8 known-bug checks",
+  "graph_tests": "13/13 PASS in 81.560s",
+  "docs_check": "PASS; initial orphan-script failure retained",
+  "graph_limitations": "include/efs/protocol.h partial parse; 89 files without symbols; 3020 unresolved calls; navigation is not runtime proof",
+  "natural_cause": "OPEN",
+  "full_truncate_observer": "NOTRUN",
+  "linux_live_reproduction": "NOTRUN",
+  "remote_action": false,
+  "stopped_run": "INTERRUPTED_BY_USER_BEFORE_24H_WITH_FAILURES",
+  "logs": {
+    "capture-tests-optimized.log": {
+      "path": "/Users/mike/Documents/Codex/2026-11-23/efs-ebusy-integration/work/capture-tests-optimized.log",
+      "sha256": "c9f2c1b54e73f254402bb1a5b42d7d0ba1341d1dcb01aa3cc77c43238566aaf5"
+    },
+    "docs-check.log": {
+      "path": "/Users/mike/Documents/Codex/2026-11-23/efs-ebusy-integration/work/docs-check.log",
+      "sha256": "e78e86c92b1961a5d16a17e8282beb6a5a2e592b95a2a4a57696f4ded66a34b3"
+    },
+    "graph-rebuild.log": {
+      "path": "/Users/mike/Documents/Codex/2026-11-23/efs-ebusy-integration/work/graph-rebuild.log",
+      "sha256": "9e26ccf5c723ee2618e62565b8c563ce1a4cf3ff1a47ab521be86a3781749007"
+    },
+    "graph-rebuild-final.log": {
+      "path": "/Users/mike/Documents/Codex/2026-11-23/efs-ebusy-integration/work/graph-rebuild-final.log",
+      "sha256": "237dd4d94aff6121512a8d4c640501d79b4496d755c7a553a1a474908f8fb7bb"
+    },
+    "docs-check-helper.log": {
+      "path": "/Users/mike/Documents/Codex/2026-11-23/efs-ebusy-integration/work/docs-check-helper.log",
+      "sha256": "99c86ca53ff04d0139dbe8d8eb6b5d5a9c467d83457efb4563dcea42a21535d7"
+    },
+    "graph-tests-helper.log": {
+      "path": "/Users/mike/Documents/Codex/2026-11-23/efs-ebusy-integration/work/graph-tests-helper.log",
+      "sha256": "406ad536f649c06ed88418b314097c1f6f9dd2764435fdf524254dac70927f88"
+    },
+    "graph-tests.log": {
+      "path": "/Users/mike/Documents/Codex/2026-11-23/efs-ebusy-integration/work/graph-tests.log",
+      "sha256": "6fa0fe88e1b23bd66bed05594ea3e9a68ca4d3c4fc115cbe452ea427117a50dc"
+    },
+    "docs-check-helper-fixed.log": {
+      "path": "/Users/mike/Documents/Codex/2026-11-23/efs-ebusy-integration/work/docs-check-helper-fixed.log",
+      "sha256": "e78e86c92b1961a5d16a17e8282beb6a5a2e592b95a2a4a57696f4ded66a34b3"
+    },
+    "capture-tests.log": {
+      "path": "/Users/mike/Documents/Codex/2026-11-23/efs-ebusy-integration/work/capture-tests.log",
+      "sha256": "88050142d098c1bb48c7c4bb4a4bee25438c30ee6aa52dc08919f658ca7e522a"
+    },
+    "targeted-tests.json": {
+      "path": "/Users/mike/Documents/Codex/2026-11-23/efs-ebusy-integration/work/targeted-tests.json",
+      "sha256": "82e374d9ab0f3ad0440a199a6a77ef9b9a6fbd73d24e9a1dfde2a129ffc6ab68"
+    },
+    "docs-check-final.log": {
+      "path": "/Users/mike/Documents/Codex/2026-11-23/efs-ebusy-integration/work/docs-check-final.log",
+      "sha256": "e78e86c92b1961a5d16a17e8282beb6a5a2e592b95a2a4a57696f4ded66a34b3"
+    },
+    "graph-rebuild-helper.log": {
+      "path": "/Users/mike/Documents/Codex/2026-11-23/efs-ebusy-integration/work/graph-rebuild-helper.log",
+      "sha256": "70548c08bc0bb4b2981c6398c717dcd352c971f7e05b84734996e322af7024d5"
+    },
+    "graph-tests-final.log": {
+      "path": "/Users/mike/Documents/Codex/2026-11-23/efs-ebusy-integration/work/graph-tests-final.log",
+      "sha256": "aad7d187cee06b38230969be2a3254a1e8a20adb72bd92c1536237261535cda3"
+    }
+  }
+}
