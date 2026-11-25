@@ -36,5 +36,6 @@ Q9T	tcp	9	80	4800	plan page run Q: 80 min (assumed)	-	python3 scripts/qualify.py
 Q9R	rdma	9	80	4800	plan page run Q: 80 min	@host_env	python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-9 --candidate {SHA} --work {DIR}/q9r/w --out {DIR}/q9r/o --rdma-dev {RDMA_DEV}
 DC	tcp	0	120	7200	plan page run DC: 120 min	-	make decoder-check
 SK	tcp	7	270	16200	plan page run SK: 4.5 h	-	python3 scripts/soak.py --work {DIR}/sk/w --out {DIR}/sk/o --hours 4 --profile endurance --source {SHA}
+SR	rdma	7	270	16200	same as SK: plan page run SK 4.5 h (D63, RDMA mode)	-	python3 scripts/soak.py --work {DIR}/sr/w --out {DIR}/sr/o --hours 4 --profile endurance --source {SHA} --transport rdma --rdma-dev {RDMA_DEV} --rdma-ip {RDMA_IP}
 SIT	tcp	3	480	28800	plan page run SI: 8 h deadline (no deadline in run_cmds.sh or the cmds file)	-	scripts/evidence/x6/run_cmds.sh {SRC} {FAULTS} {DIR}/sit si tcp scripts/evidence/task-ey/controller/h/tcp-h15.cmds
 SIR	rdma	3	480	28800	plan page run SI: 8 h deadline (same)	(?m)^MEMBER-TRANSPORT +\d+ efsd: transport rdma: rdma on \S+	scripts/evidence/x6/run_cmds.sh {SRC} {FAULTS} {DIR}/sir si rdma scripts/evidence/task-ey/controller/h/tcp-h15.cmds

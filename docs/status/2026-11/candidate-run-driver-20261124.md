@@ -76,6 +76,7 @@ python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--inc
 | E3 | `tests/test_e3_catchup.py 3` and `5`: non-zero on a mismatch |
 | SIT, SIR | `run_cmds.sh` over `tcp-h15.cmds`: each command's exit |
 | SK | `scripts/soak.py`: non-zero when a check fails, 77 is a skip; tcp |
+| SR | the same soak with `--transport rdma --rdma-dev {RDMA_DEV} --rdma-ip {RDMA_IP}` (D63): every member and mount must print its `transport rdma: rdma on <dev>` start line (kept in `transport.txt` of the soak output) or the run fails; `result.json` says the transport. Holds K015, K029, K043 with `OT`, `OR` and `SK` |
 | Ha, Hb, Hc, Hd, He, Hg, Hh | `scripts/evidence/v1/common.py` `main`: 0 only when every `VERDICT` row passed, 1 otherwise, 3 NOTRUN without FUSE |
 | K111 | `scripts/evidence/k111/second_kill.py --rounds 60`, 3 and 5 members: 1 unless every round ran, every write succeeded, no fsync stayed at EIO and **every readback matched** (a readback that fails with an errno is not a match) |
 | K125 | `tests/live/append_failover.py`: its own `rc` |
@@ -92,7 +93,7 @@ Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/
 
 ## Findings for the plan page (not corrected here)
 
-- **No RDMA soak.** `scripts/soak.py` strips every `EFS_*` variable and sets `EFS_TRANSPORT=tcp` (`run`, lines 619 to 621). The plan page's `SK` row (line 41, "5 to 7 members, RDMA", `EFS_TRANSPORT=rdma`) credits an RDMA soak to **K015, K029 and K043** ("4 h RDMA soak with the kill schedule"); the group `SK` is labelled tcp and the exported variable does nothing.
+- **RDMA soak (resolved by D63, Nov 25).** `scripts/soak.py` used to clear every `EFS_*` variable and force `EFS_TRANSPORT=tcp`, so the plan page's `SK` row credited K015, K029 and K043 with an RDMA soak that did not exist. The user decided "Add RDMA soak" (D63): `scripts/soak.py --transport rdma --rdma-dev DEV --rdma-ip IP` (tcp stays the default and unchanged; both options are required for rdma and refused with tcp) starts the members and mounts with `EFS_TRANSPORT=rdma` and `EFS_RDMA_DEV`, fails the run at start unless every member and mount printed its `transport rdma: rdma on DEV` line, checks again after each node addition, restart and remount, and keeps the lines in `transport.txt`. Group `SR` runs it (fstor007, 4 h, same ceiling as `SK`); `SK` stays as the TCP soak. `--rdma-ip` is recorded in the result and not otherwise used: the soak's members listen on loopback endpoints. Not run: the 15 minute rehearsal over RDMA on fstor007 and over TCP on node9900 waits for a quiet host.
 - **No RDMA mode in `SC`.** `tests/test_k38_shared_chunk_pressure.py` never selects a transport and no RDMA address is passed to its members, so the "tcp, then rdma" cell of K038, K040 and K153 (page line 36) cannot be shown by it; the group `SCR` was removed. K040 reads "TCP and RDMA" on the plan page and is now TCP only.
 - **Reproducer exit codes before this round:** `live_fence.py`, `second_kill.py` and `unconsumed_pin.py` returned 0 whatever they saw; `live_fence.py` also ran one copy of six rounds, not six copies in parallel.
 - **`qualify.py` exit 3** for a run with a NOTRUN gate (page line 44 had the risk the wrong way round).
@@ -107,7 +108,7 @@ Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/
 | K157 | E2 stop and start gate at 6 and 9 members and on RDMA; `qualify.py` 6 members `--gates d4-progress,posix-durability` | the whole `Q6T` cell runs and only its `d4-progress` and `posix-durability` gates answer the row; 9 members and RDMA are not requested for K157 |
 | K163 | `live_fence.py`: 72 of 72 on the fix | `LF` runs two passes of six parallel copies of six rounds: 72 fences (coordinator, Nov 25) |
 | K111 | 60 rounds at 3 and 5 members | `--rounds 60` at both (was 20) |
-| K015, K029, K043 | RDMA soak | tcp soak, see above |
+| K015, K029, K043 | RDMA soak | `SR` (D63) next to `SK` (TCP): the rows are credited with the RDMA soak only when its `transport.txt` shows every member on RDMA |
 | K105 | a `candidate-gone` line observed in a run (or the next sighting explained), to show the new branch ran | **NOTRUN, tier c.** Absence of the line proves nothing and the member logs are mostly not under `DIR`; no group keeps them. Needs a group that keeps member logs and greps them |
 | K049 | asan then tsan; reproducer `rdma_handler_alignment` in `make asan-check` and `make tsan-check` (a unit test, no HCA) | `SAN` is the row's check and counts for its verdict; that no RDMA host ran it stays a note (coordinator, Nov 25) |
 | K016 | `test_frag_record`, `test_store_durability`, `test_store_gc`, `tests/test_get_integrity.py`; F4 `fragment-integrity` | those four are the row's recipe tests (in `G`); `Q3T` answers with `fragment-integrity`; `Q3R`, `Q6R`, `Q9R` answer with `e1-manifest` (coordinator, Nov 25) |
@@ -115,7 +116,7 @@ Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/
 
 ## Phase 2 commands (prepared, not run)
 
-**Scope of the dry run (coordinator, Nov 25).** `--skip SK,SIT,SIR` leaves out the 4 hour soak and the two 8 hour stalled-follower runs; those go once, on the final candidate (D60 question 4). The dry run finds broken commands and failing rows. TCP is about 11.0 h, RDMA about 4.4 h. Rows that depend only on the three groups (K022, K108, K109, K113) read NOTRUN with every check SKIP in the dry run, reason "skipped in this attempt: SK,SIT,SIR" (coordinator: no separate SKIP row verdict); K015, K029 and K043 lose their SK check (SKIP) and keep OT and OR. Their Owed lines ask for an RDMA soak that does not exist; the coordinator asks the user whether to add an RDMA mode to the soak or accept the TCP soak.
+**Scope of the dry run (coordinator, Nov 25).** `--skip SK,SR,SIT,SIR` leaves out the 4 hour soaks (TCP `SK`, RDMA `SR`) and the two 8 hour stalled-follower runs; those go once, on the final candidate (D60 question 4). The dry run finds broken commands and failing rows. TCP is about 11.0 h, RDMA about 4.4 h. Rows that depend only on these groups (K022, K108, K109, K113) read NOTRUN with every check SKIP in the dry run, reason "skipped in this attempt: SK,SIT,SIR" (coordinator: no separate SKIP row verdict); K015, K029 and K043 lose their SK and SR checks (SKIP) and keep OT and OR. Their Owed lines ask for an RDMA soak: the user decided to add one (D63), group `SR`.
 
 **Host facts (coordinator, probed read-only Nov 25).** Both hosts have `/dev/fuse`, `/usr/bin/fusermount3`, Python 3.9.25 and ior at `$HOME/efs-tools/ior-4.0.0/bin/ior` (shared home); fstor007 has valgrind, node9900 does not (no group needs it). `efs-fuse` is built only with libfuse from a prefix: `EFS_FUSE_PREFIX=/data1/efs/deps/libfuse` on node9900 (read-only use), `EFS_FUSE_PREFIX=/tmp/efs-merge117-fuse` on fstor007 (leave that directory alone). `TMPDIR=/tmp/efs-s6-tmp`. Build with `EFS_GIT_ID=<full sha>` so the identity gate matches. The RDMA address on fstor007 is 172.16.4.127 (netdev `ibp33s0f0` behind `mlx5_0`).
 
@@ -124,9 +125,9 @@ On each host: `SHA` is the devel head of the wave before the run; `SRC=/tmp/efs-
 ```bash
 # node9900
 export TMPDIR=/tmp/efs-s6-tmp; mkdir -p $TMPDIR
-SCREENDIR=$HOME/.screen screen -dmS s6-tcp bash -c 'cd /tmp/efs-s6-src && TMPDIR=/tmp/efs-s6-tmp python3 scripts/candidate_run.py --transport tcp --skip SK,SIT,SIR --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha SHA --dir $HOME/efs-artifacts/s6-20261124/tcp > $HOME/efs-artifacts/s6-20261124/tcp.out 2>&1'
+SCREENDIR=$HOME/.screen screen -dmS s6-tcp bash -c 'cd /tmp/efs-s6-src && TMPDIR=/tmp/efs-s6-tmp python3 scripts/candidate_run.py --transport tcp --skip SK,SR,SIT,SIR --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha SHA --dir $HOME/efs-artifacts/s6-20261124/tcp > $HOME/efs-artifacts/s6-20261124/tcp.out 2>&1'
 # fstor007
-SCREENDIR=$HOME/.screen screen -dmS s6-rdma bash -c 'cd /tmp/efs-s6-src && TMPDIR=/tmp/efs-s6-tmp python3 scripts/candidate_run.py --transport rdma --rdma-dev mlx5_0 --rdma-ip 172.16.4.127 --skip SK,SIT,SIR --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha SHA --dir $HOME/efs-artifacts/s6-20261124/rdma > $HOME/efs-artifacts/s6-20261124/rdma.out 2>&1'
+SCREENDIR=$HOME/.screen screen -dmS s6-rdma bash -c 'cd /tmp/efs-s6-src && TMPDIR=/tmp/efs-s6-tmp python3 scripts/candidate_run.py --transport rdma --rdma-dev mlx5_0 --rdma-ip 172.16.4.127 --skip SK,SR,SIT,SIR --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha SHA --dir $HOME/efs-artifacts/s6-20261124/rdma > $HOME/efs-artifacts/s6-20261124/rdma.out 2>&1'
 # afterwards, on the Mac with both directories copied back (SHA256SUMS first)
 python3 scripts/candidate_run.py --combine tcp rdma --plan scripts/candidate_plan.tsv
 ```

@@ -11,7 +11,7 @@ K011	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	-	*=e1-manifest+e4-scale+posix-durability	either	
 K012	a	Ha	-	-	tcp	3	1
 K013	a	Q3T,OT	-	*=k13-tickets	tcp	3	72
 K014	a	Q3T,OT,OR	-	*=k14-torn-read	either	3	74
-K015	a	OT,OR,SK	-	-	either	7	270
+K015	a	OT,OR,SK,SR	-	-	either	7	270
 K016	a	G,Q3R,Q6R,Q9R,Q3T,OT	test_frag_record,test_store_durability,test_store_gc,test_get_integrity	Q3T=fragment-integrity;Q3R+Q6R+Q9R=e1-manifest	either	9	80
 K017	a	Hg	-	-	tcp	3	62
 K018	a	Hh	-	-	tcp	3	0
@@ -20,7 +20,7 @@ K020	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	-	*=b-checks	either	9	80
 K021	a	Hc	-	-	tcp	3	1
 K022	a	SIT,SIR	-	-	either	3	480
 K028	b	G	test_member_limit,test_placement	-	tcp	3	30
-K029	a	OT,OR,SK	-	-	either	7	270
+K029	a	OT,OR,SK,SR	-	-	either	7	270
 K031	b	G,OR	test_rdma_fork_poller,test_rdma_message	-	either	3	74
 K033	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R,Hd	-	*=a13-node-addition	either	9	80
 K034	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R,OT,OR	-	*=b6-member-down	either	9	80
@@ -32,7 +32,7 @@ K039	a	OT,OR	-	-	either	3	74
 K040	a	SC	-	-	tcp	3	10
 K041	a	OT,OR	-	-	either	3	74
 K042	a	OR,Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	-	*=e2-client-stop	either	9	80
-K043	a	OT,OR,SK	-	-	either	7	270
+K043	a	OT,OR,SK,SR	-	-	either	7	270
 K044	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R,Hd	-	*=a13-node-addition	either	9	80
 K045	b	G	test_raft	-	tcp	3	30
 K046	b	G	test_raft,test_w130_dir_fault	-	tcp	3	30

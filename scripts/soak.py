@@ -2,6 +2,7 @@
 """Seeded E4/D4 endurance rehearsal. Own loopback processes only; never a live cluster.
 
 python3 scripts/soak.py --work ~/efs-taskD/run --out ~/efs-artifacts/task-d/run --hours 4
+python3 scripts/soak.py ... --transport rdma --rdma-dev mlx5_0 --rdma-ip IP   (D63: members and clients on RDMA)
 The 15-minute recipe uses --seconds 900 --profile rehearsal: five clean
 returns, one crash, one client restart and both additions, not four-hour evidence. SIGKILL preserves the
 kernel page cache; it is NOT a power-loss test. Stop churn at the first failure,
@@ -394,6 +395,21 @@ class Soak:
                 self.rss_fp.write(f'{int(time.time())} ' + ' '.join(points) + '\n')
             self.note('rss', values=points)
 
+    def prove_transport(self, nodes=(), mounts=()):
+        """--transport rdma: every named member's last start and every named mount must have printed `<prog>: transport rdma: rdma on
+        <dev>`; the lines are kept in out/transport.txt and a missing one fails the run (every member, not some). tcp: nothing."""
+        if self.a.transport != 'rdma':
+            return
+        want = re.compile(rf'(?m)^(?:efsd|efs-fuse): transport rdma: rdma on {re.escape(self.a.rdma_dev)}\b.*')
+        found = []
+        with self.mu:
+            found += [(f'node {i}', want.search(self.c.last_run(i))) for i in nodes]
+        found += [(f'mount {m.path.name}', want.search(m.logp.read_text(errors='replace'))) for m in mounts]
+        with open(self.out / 'transport.txt', 'a') as f:
+            f.writelines(f'{who}: {m.group(0) if m else "MISSING"}\n' for who, m in found)
+        missing = [who for who, m in found if not m]
+        assert not missing, f'no `transport rdma: rdma on {self.a.rdma_dev}` start line from {", ".join(missing)} (see transport.txt)'
+
     def start_node(self, i, **kwargs):
         with self.mu:
             return self.c.start(i, **kwargs)
@@ -570,9 +586,11 @@ class Soak:
                 self.note('crashed-session-revoked',uuid=uuid,proof=proof)
                 # Preserve every client run in a separate log and mount path.
                 self.mounts[victim] = Mount(self.c, 1+victim, f'mnt-{victim}-r{len(self.events)}')
+                self.prove_transport(mounts=[self.mounts[victim]])
         elif kind == 'add':
             self.start_node(victim, join=1, quota=self.a.quota)
             self.c.wait_members(list(range(1, victim+1)), victim, timeout=self.a.recovery_bound)
+            self.prove_transport(nodes=[victim])
         else:
             assert all(self.c.alive(i) for i in self.c.procs), 'second member outage refused'
             self.stop_node(victim, signal.SIGKILL if kind == 'crash' else signal.SIGTERM)
@@ -582,6 +600,7 @@ class Soak:
             # its recovery evidence, but never launch another scheduled event.
             self.restart_node(victim, quota=self.a.quota)
             self.c.wait_log(victim, r'node \d+ listening on ', timeout=self.a.recovery_bound)
+            self.prove_transport(nodes=[victim])
         self.settle(victim if kind == 'crash' else None)
         self.churning = False
         row = dict(event, actual_at=began-self.load_start, seconds=time.monotonic()-began)
@@ -618,7 +637,9 @@ class Soak:
     def run(self):
         self.env = {k: v for k,v in os.environ.items() if not k.startswith(('EFS_', 'LD_PRELOAD'))}
         # Product defaults, only the required transport selected. No new EFS knobs.
-        self.env['EFS_TRANSPORT'] = 'tcp'
+        self.env['EFS_TRANSPORT'] = self.a.transport
+        if self.a.transport == 'rdma':
+            self.env['EFS_RDMA_DEV'] = self.a.rdma_dev
         self.c = Cluster(self.work, 'cluster', list(range(1,8)), self.env)
         for held in self.c.held:
             held.close()
@@ -633,7 +654,7 @@ class Soak:
             self.c.held.append(held)
         self.threads = []
         result = dict(verdict='FAIL', source=self.a.source, schedule=(rehearsal_schedule(self.a.seed) if self.a.profile=='rehearsal' else schedule(self.a.seconds,self.a.seed,self.a.schedule_scale)),
-                      config=vars(self.a).copy(), scope='one physical host, TCP, O_DIRECT, fault daemon, packing built in; SIGKILL not power loss')
+                      config=vars(self.a).copy(), transport=self.a.transport, scope=f'one physical host, {self.a.transport.upper()}, O_DIRECT, fault daemon, packing built in; SIGKILL not power loss')
         try:
             for binary in (EFSD, MGMT, ROOT/'efs-fuse'):
                 rc, version = self.command([str(binary), '--version'], 10, 'build-identity')
@@ -646,7 +667,9 @@ class Soak:
             for i in (4,5):
                 self.start_node(i, join=1, quota=self.a.quota)
                 self.c.wait_members(list(range(1,i+1)), i, timeout=self.a.recovery_bound)
+            self.prove_transport(nodes=range(1,6))
             self.mounts = [Mount(self.c,1,'mnt-0'), Mount(self.c,2,'mnt-1')]
+            self.prove_transport(mounts=self.mounts)
             self.settle()
             rc, text = self.command([str(MGMT), 'commands-policy', self.c.ep(1), 'get'], 60, 'commands-policy')
             assert rc == 0, text
@@ -713,6 +736,7 @@ class Soak:
             for idx,m in enumerate(self.mounts):
                 m.close()
                 self.mounts[idx]=Mount(self.c,1+idx,f'mnt-final-{idx}')
+                self.prove_transport(mounts=[self.mounts[idx]])
             self.settle(orphans_revoked=True)
             self.verify()
             self.stop.set()
@@ -789,6 +813,9 @@ def main(argv=None):
     p.add_argument('--pace', type=float, default=.1)
     p.add_argument('--quota', default='8G')
     p.add_argument('--port-base', type=int, default=19820)
+    p.add_argument('--transport', choices=('tcp', 'rdma'), default='tcp', help='rdma needs --rdma-dev and --rdma-ip; every member and mount must print its `transport rdma` start line or the run fails')
+    p.add_argument('--rdma-dev')
+    p.add_argument('--rdma-ip', help='recorded in the result; the members listen on loopback endpoints and RDMA carries the data')
     a=p.parse_args(argv)
     a.seconds=a.seconds if a.seconds is not None else a.hours*3600
     for key in ('seconds','schedule_scale','verify_seconds','recovery_bound','down_seconds','io_deadline','meta_deadline','churn_deadline','slots'):
@@ -796,6 +823,10 @@ def main(argv=None):
             p.error(f'{key} must be positive')
     if a.profile=='rehearsal' and a.seconds!=900:
         p.error('rehearsal is exactly 900 seconds, with its own declared event schedule')
+    if a.transport == 'rdma' and not (a.rdma_dev and a.rdma_ip):
+        p.error('--transport rdma needs --rdma-dev and --rdma-ip')
+    if a.transport == 'tcp' and (a.rdma_dev or a.rdma_ip):
+        p.error('--rdma-dev and --rdma-ip need --transport rdma')
     if not 19000 <= a.port_base <= 19993:
         p.error('private port base must be 19000..19993')
     if not fuse_ok():
