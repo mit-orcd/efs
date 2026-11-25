@@ -656,6 +656,30 @@ def h_d3(a):
     # tolerated (counted) for one settle window after the fixture; later
     # it is an error (initial catalog creation must finish, D3/D4).
     ready_by = created + settle
+    leak = int(os.environ.get('EFS_D3_LEAK', '0'))
+    if leak:
+        # Fault injection for the K169 server check (off unless EFS_D3_LEAK=N): open N first pages and never
+        # close them, the pre-fix failure mode. Query streams hold a server slot for the 60 s idle lease.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('efs_command', Path(__file__).resolve().parents[1] / 'src/client/commands/command.py')
+        efs_command = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(efs_command)
+        out['leaked_streams'] = 0
+        leaked = []
+        for _ in range(leak):
+            nonce = int.from_bytes(os.urandom(4), 'big')
+            page = efs_command.page_name('find', b'q0', 'contains', None, 10, nonce=nonce)
+            try:
+                with open(peer / '.efs' / '.query' / page, 'rb') as stream:
+                    data = stream.read(1 << 20)
+                out['leaked_streams'] += 1
+                info = json.loads(data)['page']
+                member = int(info['token']) >> 56  # token high byte: the serving member's node id
+                leaked.append((nonce, int(info['token']), int(info['cursor'])))
+                out.setdefault('leaked_by_member', {}).setdefault(str(member), 0)
+                out['leaked_by_member'][str(member)] += 1
+            except (OSError, ValueError, KeyError) as exc:
+                out.setdefault('leak_errors', []).append(str(exc)[:80])
     stop = time.monotonic() + a.load_s
     lock = threading.Lock()
     res = dict(io_ops=0, io_errors=[], io_over=[], io_lat=[], q_ops=0, q_errors=[], q_over=[], q_lat=[],
@@ -767,6 +791,17 @@ def h_d3(a):
                 [pool.submit(querier, q) for q in range(a.queriers)]
         for t in tasks:
             t.result()
+    if leak:  # every leaked stream is evicted or lease-expired by now: its next page must be refused, not served
+        out['leak_continuation'] = {}
+        for nonce, token, cursor in leaked:
+            name = efs_command.page_name('find', b'q0', 'contains', None, 10, token, cursor, nonce)
+            try:
+                with open(peer / '.efs' / '.query' / name, 'rb') as stream:
+                    stream.read(1)
+                got = 'ok'
+            except OSError as exc:
+                got = errno.errorcode.get(exc.errno, str(exc.errno))
+            out['leak_continuation'][got] = out['leak_continuation'].get(got, 0) + 1
     # Freshness under load: the load tree converges to the exact count.
     expected = len(res['files'])
     t0 = time.monotonic()
