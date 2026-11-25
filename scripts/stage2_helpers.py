@@ -656,6 +656,23 @@ def h_d3(a):
     # tolerated (counted) for one settle window after the fixture; later
     # it is an error (initial catalog creation must finish, D3/D4).
     ready_by = created + settle
+    leak = int(os.environ.get('EFS_D3_LEAK', '0'))
+    if leak:
+        # Fault injection for the K169 server check (off unless EFS_D3_LEAK=N): open N first pages and never
+        # close them, the pre-fix failure mode. Query streams hold a server slot for the 60 s idle lease.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('efs_command', Path(__file__).resolve().parents[1] / 'src/client/commands/command.py')
+        efs_command = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(efs_command)
+        out['leaked_streams'] = 0
+        for _ in range(leak):
+            page = efs_command.page_name('find', b'q0', 'contains', None, 10, nonce=int.from_bytes(os.urandom(4), 'big'))
+            try:
+                with open(peer / '.efs' / '.query' / page, 'rb') as stream:
+                    stream.read(1 << 20)
+                out['leaked_streams'] += 1
+            except OSError as exc:
+                out.setdefault('leak_errors', []).append(str(exc)[:80])
     stop = time.monotonic() + a.load_s
     lock = threading.Lock()
     res = dict(io_ops=0, io_errors=[], io_over=[], io_lat=[], q_ops=0, q_errors=[], q_over=[], q_lat=[],
