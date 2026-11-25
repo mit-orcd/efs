@@ -665,13 +665,20 @@ def h_d3(a):
         efs_command = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(efs_command)
         out['leaked_streams'] = 0
+        leaked = []
         for _ in range(leak):
-            page = efs_command.page_name('find', b'q0', 'contains', None, 10, nonce=int.from_bytes(os.urandom(4), 'big'))
+            nonce = int.from_bytes(os.urandom(4), 'big')
+            page = efs_command.page_name('find', b'q0', 'contains', None, 10, nonce=nonce)
             try:
                 with open(peer / '.efs' / '.query' / page, 'rb') as stream:
-                    stream.read(1 << 20)
+                    data = stream.read(1 << 20)
                 out['leaked_streams'] += 1
-            except OSError as exc:
+                info = json.loads(data)['page']
+                member = int(info['token']) >> 56  # token high byte: the serving member's node id
+                leaked.append((nonce, int(info['token']), int(info['cursor'])))
+                out.setdefault('leaked_by_member', {}).setdefault(str(member), 0)
+                out['leaked_by_member'][str(member)] += 1
+            except (OSError, ValueError, KeyError) as exc:
                 out.setdefault('leak_errors', []).append(str(exc)[:80])
     stop = time.monotonic() + a.load_s
     lock = threading.Lock()
@@ -784,6 +791,17 @@ def h_d3(a):
                 [pool.submit(querier, q) for q in range(a.queriers)]
         for t in tasks:
             t.result()
+    if leak:  # every leaked stream is evicted or lease-expired by now: its next page must be refused, not served
+        out['leak_continuation'] = {}
+        for nonce, token, cursor in leaked:
+            name = efs_command.page_name('find', b'q0', 'contains', None, 10, token, cursor, nonce)
+            try:
+                with open(peer / '.efs' / '.query' / name, 'rb') as stream:
+                    stream.read(1)
+                got = 'ok'
+            except OSError as exc:
+                got = errno.errorcode.get(exc.errno, str(exc.errno))
+            out['leak_continuation'][got] = out['leak_continuation'].get(got, 0) + 1
     # Freshness under load: the load tree converges to the exact count.
     expected = len(res['files'])
     t0 = time.monotonic()

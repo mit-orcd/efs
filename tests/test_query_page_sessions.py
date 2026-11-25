@@ -43,16 +43,19 @@ static struct efs_msg_query_snapshot_v4 ereq;
 static void fill(struct query_page_session **s,uint64_t *tok,int flat){
  query_page_sweep(1);memset(ecat,0,sizeof(ecat));ereq=req;ereq.token=0;ereq.limit=1;ereq.base.uid=100;
  for(unsigned i=0;i<HOST_QUERY_PAGE_SESSIONS;i++){
-  if(!flat)clock_ms=1000+10*i;ereq.nonce=500+i;int c;
+  if(!flat){clock_ms=1000+10*i;}
+  ereq.nonce=500+i;int c;
   assert(!query_page_acquire(&ereq,&s[i],&c)&&c);tok[i]=s[i]->token;ecat[i].refs=1;s[i]->view.catalog=&ecat[i];
   query_page_release(s[i],0);
  }
- if(!flat)clock_ms=2000;
+ if(!flat){clock_ms=2000;}
 }
-static int live(uint64_t t){for(unsigned i=0;i<HOST_QUERY_PAGE_SESSIONS;i++)if(query_page_sessions[i].token==t)return 1;return 0;}
+static int live(uint64_t t){for(unsigned i=0;i<HOST_QUERY_PAGE_SESSIONS;i++){if(query_page_sessions[i].token==t){return 1;}}
+ return 0;}
 static uint64_t g_victim;
 static void *closer(void *unused){(void)unused;struct efs_msg_query_snapshot_v4 r=ereq;r.token=g_victim;r.limit=0;r.nonce=500;struct query_page_session *p;int c;
- assert(!query_page_acquire(&r,&p,&c));if(p)query_page_release(p,1);return NULL;}
+ assert(!query_page_acquire(&r,&p,&c));if(p){query_page_release(p,1);}
+ return NULL;}
 static void *evictor(void *unused){(void)unused;struct efs_msg_query_snapshot_v4 r=ereq;r.token=0;r.limit=1;r.nonce=900;struct query_page_session *p;int c;
  assert(!query_page_acquire(&r,&p,&c)&&c);query_page_release(p,1);return NULL;}
 static void evict_cases(void){
@@ -82,10 +85,23 @@ static void evict_cases(void){
  for(unsigned i=0;i<HOST_QUERY_PAGE_SESSIONS;i++)assert(ecat[i].refs==1);
  for(unsigned i=0;i<HOST_QUERY_PAGE_SESSIONS;i++)query_page_release(s[i],0);
  /* Only a fresh first page with a limit evicts: not a zero-limit open, a close or a continuation of a missing token. */
- fill(s,tok,0);ereq.nonce=900;ereq.limit=0;assert(query_page_acquire(&ereq,&p,&c)==EFS_ERR_BUSY);
+ fill(s,tok,0);ereq.nonce=900;
  ereq.limit=0;ereq.token=0x7700000000000001ull;assert(!query_page_acquire(&ereq,&p,&c)&&!p);
  ereq.limit=1;assert(query_page_acquire(&ereq,&p,&c)==EFS_ERR_STALE);
  for(unsigned i=0;i<HOST_QUERY_PAGE_SESSIONS;i++)assert(live(tok[i])&&ecat[i].refs==1);
+ /* A refused reply admission: a close drops its stream, a first page too, a continuation keeps it. */
+ fill(s,tok,0);ereq.token=tok[2];ereq.limit=0;ereq.nonce=502;assert(!query_page_acquire(&ereq,&p,&c)&&p&&!c);
+ query_page_release(p,query_refused_clear(&ereq,c));assert(!live(tok[2])&&!ecat[2].refs);
+ ereq.token=tok[3];ereq.limit=1;ereq.nonce=503;assert(!query_page_acquire(&ereq,&p,&c)&&p&&!c);
+ query_page_release(p,query_refused_clear(&ereq,c));assert(live(tok[3])&&ecat[3].refs==1);
+ ereq.token=0;ereq.nonce=901;assert(!query_page_acquire(&ereq,&p,&c)&&c);uint64_t ft=p->token;
+ query_page_release(p,query_refused_clear(&ereq,c));assert(!live(ft));
+ /* A full table with one expired stream: one expiry counted inside acquire, room made without eviction. */
+ fill(s,tok,0);for(unsigned i=0;i<HOST_QUERY_PAGE_SESSIONS;i++){if(i!=5){s[i]->touched=61100;}}
+ clock_ms=61100;trace_expired=0;trace_evicted=0;ereq.token=0;ereq.limit=1;ereq.nonce=900;
+ assert(!query_page_acquire(&ereq,&p,&c)&&c);query_page_release(p,0);
+ assert(trace_expired==1&&!trace_evicted&&!live(tok[5])&&!ecat[5].refs);
+ for(unsigned i=0;i<HOST_QUERY_PAGE_SESSIONS;i++){if(i!=5){assert(live(tok[i])&&ecat[i].refs==1);}}
  /* Lease expiry is counted. */
  trace_expired=0;clock_ms+=70000;query_page_sweep(0);assert(trace_expired==HOST_QUERY_PAGE_SESSIONS);
  /* Evicting acquire racing a late close of the evicted token: the catalog is freed exactly once
@@ -116,8 +132,7 @@ int main(void){
   if(created){slots[i]->view.catalog=&catalog;catalog.refs++;}
   query_page_release(slots[i],0);
  }
- req.nonce=100;req.limit=0;assert(query_page_acquire(&req,&p,&created)==EFS_ERR_BUSY);req.limit=1;assert(!trace_evicted);
- req.nonce=0;req.token=tokens[0];req.base.uid=101;
+  req.nonce=0;req.token=tokens[0];req.base.uid=101;
  assert(query_page_acquire(&req,&p,&created)==EFS_ERR_ACCES);
  req.limit=0;assert(query_page_acquire(&req,&p,&created)==EFS_ERR_ACCES);
  req.limit=1;req.base.uid=100;
@@ -150,6 +165,9 @@ MUTANTS = [  # (name, production text, replacement): each must make the test abo
     ('tie-highest', 'p->touched<victim->touched', 'p->touched<=victim->touched'),
     ('evict-any-request', '!session && !empty && !req->token && req->limit', '!session && !empty'),
     ('evict-continuation', '!session && !empty && !req->token && req->limit', '!session && !empty && req->limit'),
+    ('evict-before-room', '!session && !empty && !req->token && req->limit', '!session && !req->token && req->limit'),
+    ('no-empty-assign', 'retired[count++]=query_page_clear(victim);empty=victim;', 'retired[count++]=query_page_clear(victim);'),
+    ('refused-close-kept', 'return created || (!req->limit && req->token);', 'return created || (0 && req->token);'),
     ('evict-never', '!session && !empty && !req->token && req->limit', '0'),
 ]
 with tempfile.TemporaryDirectory(prefix='efs-query-streams-') as td:
@@ -157,6 +175,10 @@ with tempfile.TemporaryDirectory(prefix='efs-query-streams-') as td:
     for name, old, new in MUTANTS:
         assert prod.count(old) == 1, name
         assert run(prod.replace(old, new), td, 'mutant') != 0, 'mutant survived: ' + name
+# The clock is read under the lock (a release stamping `touched` between an earlier read and the lock would wrap
+# the unsigned idle time): the fake clock has no seam between the two, so the order is asserted on the source.
+body = prod[prod.index('static int query_page_acquire'):prod.index('static void query_page_release')]
+assert body.index('pthread_mutex_lock(&query_page_mu)') < body.index('query_mono_ms()')
 # The reply-admission refusal of a close lives in the handler, outside the compiled slice.
-assert 'query_page_release(session,created || (!req->limit && req->token));return EFS_ERR_BUSY;' in s
+assert 'query_page_release(session,query_refused_clear(req,created));return EFS_ERR_BUSY;' in s
 print('query streams: evicts the least recently touched idle stream for a fresh first page only; mutants killed')
