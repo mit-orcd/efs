@@ -1,0 +1,85 @@
+# K167: a descriptor open before a rename-over: the EIO at close and the ENOENT of a held truncate (trace and proposal, Nov 24 2026)
+
+Verdict: **trace complete, proposal measured in a scratch tree, no fix in the repository.** Purpose: the K167 row's "Owed" (trace one EIO and one ENOENT on devel, say what the right behaviour is, count opens before and after the pin). Tested source: devel `49b09516c` (K165 merged), built unchanged except for log lines (`scripts/evidence/k167/trace_patch.py`, build id `unknown`). Nothing in `src/` is changed by this page; `src/server/raft_host.c` and `src/client/efs_fuse/open.c` belong to R2's wave for now.
+
+## Result
+
+1. **The EIO is the rename deleting the victim row although a descriptor of it is open.** The rename reads "does an open lease exist" once (`efs_lease_any` at `src/server/raft_host.c:25505`, the `xput` decision: keep the row at nlink 0 for the open lease, or delete it and write a reap marker), then pins the victim (`host_ug_pin_victim`, `raft_host.c:25700`). A writer's lease OPEN edge that is applied between the read and the pin is not seen: the pin does not compare the lease set (it compares ino, generation, revision, size, nlink), and an OPEN edge does not change the row. The rename commits with the DEL; the writer's close finds no row. In all 36 failing inodes of 3 runs the read said "no lease" and an OPEN edge landed between the read and the pin (section "One EIO"). Unlink does not have this window because it reads the lease inside the apply (`src/meta/meta_apply/namespace.c:337`).
+2. **The client is right and POSIX is met whenever the lease exists at the decision.** A descriptor opened before an unlink or a rename-over writes, truncates, fsyncs, reads and closes with 0 errors in 120 of 120 rounds of each kind (section "Control").
+3. **The ENOENT is a truncate by path, not a descriptor.** `truncate(2)` on a path whose inode a held rename then removes waits out the hold and returns ENOENT at the release (`efs_fuse_truncate_run`, `src/client/efs_fuse/namespace.c:607`). A truncate through a descriptor cannot meet it (the lease keeps the row; control: ftruncate 120 of 120). The kernel retries a path call once when the daemon answers ESTALE; with that answer the truncate lands on the new file (scratch tree: 3 of 3).
+4. **Proposal (two small changes, details below):** (a) after the pin, read the lease set again and refuse the attempt (STALE, the client's existing retry) when a lease appeared: 0 close errors in 3 x 1,000 renames, against 11 to 13 failing inodes (15 to 18 close errors) per 1,000 before; (b) answer ESTALE instead of ENOENT for a truncate without a descriptor whose inode is gone.
+
+## What was run
+
+- Host fstor007, 3 loopback members (`tests/k33_daemons.py`, TCP, leaders on node 3), two FUSE mounts, `EFS_RAFT_DBG=1`. Load average 5 to 22 (another session's gates were running; the counts below are per 1,000 renames and per run, not rates). Raw output: `~/efs-artifacts/r2-20261124/` on the ORCD home (shared by fstor007 and node9900; `eio3`, `enoent2`, `ctl`, `fixA`, `fixB`, earlier sets `eio`, `eio2`, `enoent`; `SHA256SUMS` in each directory), not committed.
+- EIO runs: `K126_ROUNDS=1000 K126_KEEP=1 K131_WRITE=1 K131_MODES=wronly K131_READERS=1 python3 scripts/evidence/k126/rename_open.py` (mount A renames `tmp` over `f` 1,000 times; mount B loops open O_WRONLY, write 16 bytes, close). Analysis: `python3 scripts/evidence/k167/analyze.py RUN_DIR`.
+- ENOENT runs: `HOLD_S=2.5 K165_KEEP=1 python3 scripts/evidence/k165/held_pin_truncate.py` (the rename is parked 2.5 s after its victim pin; `os.truncate(path, 5000)` through the other mount).
+- Control: `ROUNDS=20 WBEFORE=0|1 python3 scripts/evidence/k167/open_removed.py` (three runs of each).
+- Trace build: copy a tree, `python3 scripts/evidence/k167/trace_patch.py TREE`, `make -j16 all efsd tests/faults/efsd`. Scratch experiments: `python3 scripts/evidence/k167/experiment_patch.py TREE [a] [b]` (not product code).
+
+## One EIO, step by step (devel, run 1, inode 2360618; times in ms from the first line)
+
+| t | where | what |
+|---|---|---|
+| +20.08 | member n3, session.c lease edge apply | writer's OPEN edge (flags 1) applied: the lease exists |
+| +23.79 | n3, `server_raft_host_rename_at` | `R2XPUT held=1`: the rename of the previous round reads the lease, chooses `xput` |
+| +24.58 to +25.12 | n3 | its pin answers STALE (`R1REN pin rc=-14`, "victim moved since the caller looked"); the client retries |
+| +25.14 | n3 | the writer's CLOSE edge (flags 2) applied: no lease any more |
+| +25.15 | mount B | the next open of the same file (`R2FIRST first=1`: it takes a new server lease) |
+| +25.48 | n3 | the retried rename reads the lease set: `R2XPUT held=0`, so `xput = 0`: the victim row will be deleted |
+| +25.62 | n3 | the new OPEN edge (flags 1, verdict 0) applied: the lease exists again |
+| +25.71 | n3 | the pin applies (`R1REN pin rc=0`): it compares the row, not the lease set |
+| +27.31 | n3 | the rename resolves with the DEL (`R1REN done rc=0`) |
+| +27.32 | mount B, `write.c:7006` | the flush at close: GETCHUNKS of the merge base answers NOT_FOUND (`R2MB rc=-3`); the pipeline's steal returns -3 (`R2PIPE`, `write.c:7785`) |
+| +27.32 | mount B, `dcache_retire_gone` (`write.c:7290`) | a getattr also says NOT_FOUND: the unpublished bytes are dropped and a writeback error is recorded (`dcache-inode-gone`) |
+| +27.32 | mount B, `efs_fuse_flush_ino` (`src/client/efs_fuse/write.c:753`) | `efs_file_sync_error` returns -1: FUSE FLUSH answers -EIO; `close(2)` returns EIO. The write itself returned 16 |
+
+The write (buffered) never fails; only the close does (`write_errors` {5: n} in every run, `write_call` absent). The error is the client's correct answer to a file that is gone: the missing piece is the lease the rename should have honoured.
+
+## The three runs, and the opens before and after the pin
+
+Per run: 1,000 renames of a 4,092-byte file over `f`; one writer thread on mount B. "Before" and "after" are relative to the successful pin of the same victim inode (`R1REN pin rc=0`), by the start of the open.
+
+| run | renames | opens returning 0 | close EIO (inodes) | opens before the pin: rc 0 / ESTALE | opens after the pin: rc 0 / ESTALE | EIO inodes with held=0 at the read and an OPEN edge before the pin |
+|---|---|---|---|---|---|---|
+| 1 | 1,000 | 1,409 | 15 (13) | 1,649 / 210 | 2 / 9 | 13 of 13 |
+| 2 | 1,000 | 1,324 | 18 (12) | 1,665 / 229 | 1 / 20 | 12 of 12 |
+| 3 | 1,000 | 1,348 | 16 (11) | 1,532 / 184 | 1 / 19 | 11 of 11 |
+
+Every merge-base GETCHUNKS and every pipeline steal that failed answered -3 (NOT_FOUND), 13, 12 and 11 times; no ticket-admit STALE (`R2ADM`) and no failed flush completion (`R2FLUSH`) was logged, so the put-ticket path is not involved. All EIO opens had returned 0 before the pin or straddled it by under a millisecond; none started after it (after the pin an open waits for the resolve and then gets ESTALE, so the application re-walks to the new file). Two earlier sets on the same tree (with fewer log lines) gave 5 to 6 and 20 to 26 close errors per 1,000 renames at other loads; the merge-base NOT_FOUND was the same in all of them (`R2MB`, `R2PIPE`).
+
+## Control: the descriptor is fine once the lease exists
+
+`open_removed.py`: mount B opens `f` O_WRONLY and O_RDONLY, mount A removes the name (unlink, or rename of `tmp` over it), then B does pwrite 16 bytes, ftruncate 2,048, fsync, pread 16, close. 20 rounds x 3 runs x (with and without a 16-byte write before the removal) = 120 rounds of each kind: every step returned 0 for unlink and for rename-over (the lease was held before the rename read it). The behaviour K167 asks for already exists; the rename only has to decide on the lease set as it stands when the row is changed.
+
+## One ENOENT, step by step (devel, `held_pin_truncate.py`, hold 2.5 s, 3 runs, ENOENT after 2.53, 2.53 and 2.54 s)
+
+1. `truncate(2)` by path: the kernel has the dentry of the old inode and sends SETATTR(size) without a file handle; `efs_fuse_truncate_run` (`namespace.c:607`) flushes (`R2TR flush rc=0`) and calls `efs_client_truncate` (`src/client/ops.c:1651`).
+2. The leader's `host_truncate_lazy` (`raft_host.c:24126`) proposes its entry again and again; the apply refuses each with BUSY (the victim's pin): 48 `applied truncate-lazy ... rc=-13` entries in 2.5 s in every run, the client's pauses between them (`rpc_writer_retry_pause`).
+3. The rename resolves; the next attempt's `efs_meta_apply_get_inode_tx` finds no row (`R2TL attempt=0 get_inode_tx rc=-3`), the handler answers NOT_FOUND.
+4. `efs_client_truncate` returns -3; `efs_fuse_truncate_run` ends in `efs_rc_to_errno` (`R2TR truncate rc=-3 errno=-2`): ENOENT at the application, while the name exists again (the rename succeeded, `rename: 0`).
+
+In production the pin lasts one rename (milliseconds), so the window is a truncate that arrives during a rename of the same file; the hold only makes it 2.5 s long. `O_TRUNC` on open does not show it: `src/client/efs_fuse/open.c` (the `trc == -ENOENT ? -ESTALE` line) already answers ESTALE there so that the kernel walks the path again.
+
+## What is right for a descriptor that was open before the rename
+
+POSIX: the old file stays usable through every descriptor that was open before the rename until its last close; writes go to the now unnamed file and are lost when the last descriptor closes; a path operation that resolved the old name before the rename may act on either file but never fails because the name was replaced. In EFS terms: (1) the victim keeps its row at nlink 0 while a lease exists (unlink and rename already do this, control above); (2) a close or flush through such a descriptor returns 0; (3) a path-based call whose inode vanished re-resolves the path (ESTALE to the kernel), it does not return ENOENT for a name that exists. Nothing reaches another reader of the replaced file except through descriptors that were open on it; no acknowledged write is lost (the row's reclaim at the last close drops the bytes anyway), which is why the row stays `Blocks alpha: no`.
+
+## Proposal (nothing applied in the repository)
+
+**(a) EIO: re-read the lease set after the pin.** In `server_raft_host_rename_at`, after `host_ug_pin_victim` and `host_ug_pin` succeed and when the decision was `xput == 0` for a regular file at its last link, run `efs_lease_any` again; a lease now present means the pin was applied after an OPEN edge, so release the parts (`host_drop_parts`) and answer STALE: the client's existing retry reads the lease set again and chooses `xput = 1`. After the pin no OPEN edge can land (`lease_open_guard` refuses it while the inode row is under an intent, `src/meta/session.c:606`), so the second read is exact. Scratch measurement (`experiment_patch.py ... a`, fstor007, load 6 to 8): 0 close errors in 3 x 1,000 renames (1,327 to 1,367 opens each; before: 15 to 18 per run); the recheck refused 108, 98 and 152 attempts per 1,000 renames (the writer's open lease often lands inside the window; only 11 to 13 of them per run would have lost the row), each retried by the client in 1 to 3 ms (the 1,000 renames took 5.6 to 6.0 s, against 5.5 to 5.6 s in the earlier runs at lower load). Cost: one local KV prefix scan per rename of a last-link victim, no new sleep, no new bound, no format change. If the retry rate matters, the stronger variant folds the lease-held bit into the pin's guard so the apply itself compares it (the guard struct and `src/meta` apply change; the same STALE path).
+   Test to add with it: park the rename at `EFS_FAULT_RENAME_HOLD_CAPTURED_FILE` (after the lease read, before the pin), open and write on mount B, release; the close must return 0 and the bytes must read back through the descriptor; the mutant without the recheck must fail it.
+
+**(b) ENOENT: ESTALE for a truncate without a descriptor.** In `efs_fuse_truncate_run`, return `-ESTALE` for NOT_FOUND when `!(fi && fi->fh)`, as `open.c` already does for `O_TRUNC`. Scratch measurement (`experiment_patch.py ... b`, 3 runs, hold 2.5 s): the truncate returns 0 at the release (2.51 s) and the new file has 5,000 bytes (before: ENOENT, `size_after` 1); the client log shows the second SETATTR on the new inode a millisecond after the first (`R2TR truncate rc=-3` then `rc=0` on another ino). A descriptor-based call is unchanged. The kernel retries a path call once; a second rename inside the retry returns ESTALE to the application (as K159 step 2 for open).
+
+Not proposed: any change to the writer's ENOENT elsewhere, to timeouts or to the client's flush; (a) needs only the handler, (b) one line in `namespace.c`.
+
+## Limitations
+
+- The EIO counts depend on the opener/closer loop (one thread, open-write-close back to back); a process that keeps its descriptor open for long is hit only when its OPEN edge lands in the window, so rare in production, but it is a plain data race and the loop makes it visible.
+- All runs are three loopback members on one host. The analysis reads the lease edges on the leader n3 only (the applying member of the victim's group).
+- The scratch fixes were measured on single runs of three; (a) has not been run against the K121 and K131 gates; (b) not against the posix suite. Neither is a merge candidate before the R2 wave and a review.
+- The EIO rate varies between sets (5 to 26 close errors per 1,000 renames) with the host load, which was not controlled; only the cause is established, not a rate.
+- Not done: the same decision in the directory-victim path (`raft_host.c:25457`, a lease on a directory refuses the rename BUSY, not DEL).
+
+Raw captures: `~/efs-artifacts/r2-20261124/{eio,eio2,eio3,enoent,enoent2,ctl,fixA,fixB}` with `SHA256SUMS`; recreate with the commands above from the tested commit. Cleanup: the scripts delete their work directories; the traced trees are `/tmp/efs-r2-*` on fstor007.
