@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Production PUT pool: bounded queues, shutdown refusal and retryable startup."""
 from pathlib import Path
-import re,subprocess,tempfile
+import os,re,shlex,subprocess,tempfile
 from sanitize_env import cflags,wrap,timeout
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/write.c').read_text()
 def fn(name):
@@ -115,8 +115,18 @@ int main(void) {
  return 0;
 }
 '''
+cc=shlex.split(os.environ.get('CC','cc'))
+san_flags=cflags()
+fence_warning=[]
+if '-fsanitize=thread' in san_flags:
+ version=subprocess.check_output(cc+['--version'],text=True)
+ macros=subprocess.check_output(cc+['-dM','-E','-x','c','-'],input='',text=True)
+ if '#define __GNUC__ ' in macros and '#define __clang__ ' not in macros and ('gcc' in version.lower() or 'Free Software Foundation' in version):
+  # GCC TSan does not model atomic_thread_fence. Keep its diagnostic visible;
+  # this narrowly permits the harness build, not a fence-semantics proof.
+  fence_warning=['-Wno-error=tsan']
 with tempfile.TemporaryDirectory(prefix='efs-put-pool-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(['cc']+cflags()+['-I'+str(root),'-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(cc+san_flags+fence_warning+['-I'+str(root),'-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run(wrap()+[str(p.with_suffix(''))],check=True,timeout=timeout(10))
 print('PUT pool + pressure-origin (real allocator, queued/inline, mixed failure priority, scope restoration): expired inline, full queue timeout, shutdown refusal, worker wakeup and startup recovery PASS')

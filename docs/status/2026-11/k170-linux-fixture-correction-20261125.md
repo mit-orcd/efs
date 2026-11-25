@@ -70,3 +70,27 @@ both failed/dependent fixtures on Linux and retain the initial compiler rejectio
 Full integration/runtime and natural-workload qualification remain separate gates.
 Tracked graph regeneration is still pending for the urgent reconciled candidate;
 previous source graph receipts do not qualify these changes.
+
+## PUT-pool GCC TSan compile follow-up
+
+Parent reported refreshed dd06 Linux normal/fault links and native fixtures PASS,
+branch/discriminator PASS, core ASan/UBSan PASS and K170 TSan PASS. PUT-pool TSan
+then failed compilation: GCC promoted its known unsupported `atomic_thread_fence`
+diagnostic at bufpool.c lines48/120 via `-Werror`. This was **not a runtime race
+result**. Parent reports both earlier failed attempts closed cleanly. The earlier
+full2ef run hit pids.max256 (231 denials, OOM0); the parent schedules its retry at
+2048tasks with CPU4/memory8GiB/disk20GiB unchanged. No reviewer remote work.
+
+The fixture now honors shell-split `CC`. Only when thread sanitizer is selected
+and the compiler identifies as GCC (GNU macros/banner, not Clang), it adds
+`-Wno-error=tsan`. The warning stays visible; general `-Werror`, sanitizer flags,
+runtime reports, scenario code and every assertion remain unchanged. No product
+source change. **TSan cannot model these fences; a passing TSan run does not prove
+fence semantics. Native and ASan controls remain necessary.**
+
+Local native (`CC='cc -O0' python3 tests/test_put_pool_budget.py`) and ASan/UBSan
+(`EFS_TEST_SANITIZE=1 python3 tests/test_put_pool_budget.py`) PASS on Appleclang21,
+macOS27.2.1 arm64. Source is dd06f2530 plus this fixture-only compiler patch;
+fixture SHA256: `0c2fd4918e7a9f1767b8ad04ba80597aa2a74487f1d0667a47b124db6c76e429`. Raw logs remain outside Git:
+`work/k170-put-pool-compiler-native.log` and `work/k170-put-pool-compiler-asan.log`.
+GCC TSan and refreshed full Linux execution remain parent-owned and pending.
