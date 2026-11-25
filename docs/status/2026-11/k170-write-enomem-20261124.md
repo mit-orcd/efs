@@ -103,7 +103,9 @@ frees. The assertions count events (flushes, cond waits, REPORTs); the only time
 | `scenario` | 16 writers, 16 dirty files of 32 chunks, drain headroom for 8 cohorts: all admitted | ENOMEM | 16 of 16 admitted, slowest 4 to 8 ms (100 runs) |
 | `partial` | 24 copy slots left above the reserve: the cut cohort PUTs and is REPORTed, the write is admitted | fails | passes |
 | `deadline` | scratch never returns: one flush, one cond wait, EAGAIN at the 200 ms deadline | ENOMEM at once | EAGAIN, 1 flush, 1 wait |
-| `failput` | copies fit, every PUT fails on parity: one flush, one wait, no self-wake loop | does not build | EAGAIN, 1 flush, 1 wait |
+| `failput` | copies fit, every PUT fails on parity: one retry, then one wait, no self-wake loop | does not build | EAGAIN, 2 flushes, 1 wait |
+| `transient` | lone writer, first pass fails on parity, second is clean | does not build | admitted, 2 flushes |
+| `mask` | real malloc failure next to another thread's budget refusal | does not build | ENOMEM at once |
 | `late` | scratch freed by another thread once the writer waits (an event, no timer): admitted | ENOMEM | passes |
 | `reserve` | 32 parity fragments succeed after copies filled the headroom | does not build | passes |
 | `small2`, `small4` | a 2 or 4 chunk headroom still publishes | does not build | passes |
