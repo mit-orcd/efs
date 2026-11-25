@@ -84,8 +84,12 @@ python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--inc
 | LF | two passes of six parallel copies of `scripts/evidence/k163/live_fence.py {SRC} 6` (72 fences), exit 1 if any failed; each copy exits 1 when any `raft-session fence` exits non-zero |
 | RH | the four K164 and K166 scripts joined with `&&`: 0 no defect, 1 defect, 2 setup failure (FAIL here), `NOTRUN` without the fault client |
 | PN | `scripts/evidence/k159/unconsumed_pin.py`: exits 1 when the other mount's rename, truncate or unlink of a pinned name is blocked or refused. **This is a different property from K159's invariant** (a rename over a name is atomic for a concurrent open), which `tests/test_k131_rename_open.py` in `G` covers; lease counts are reported, not asserted |
-| RN | K165's three fault-build reproducers (`held_pin_truncate.py` in hold mode and `MODE=fail`, `split_drop.py`): exit 1 on a violation, 2 on a setup failure (both read as FAIL here) |
+| RN | K165's three fault-build reproducers (`held_pin_truncate.py` in hold mode and `MODE=fail`, `split_drop.py`) and K167's `held_capture_open.py` (`K167H PASS`), joined with `&&`: exit 1 on a violation, 2 on a setup failure (both read as FAIL here), NOTRUN without FUSE |
 | ML | `K161_SUITE=1 scripts/evidence/k161/mkdir_create_loop.py`: 1 on any failure |
+
+## Foreign processes (wave 126)
+
+Each group's log starts with `FOREIGN start HH:MM:SS efsd processes: N | pid etime args ... | load L` and ends with the same line `FOREIGN end ...`. Groups run one at a time, so at both moments every `efsd` on the host belongs to another session. A group that failed with a foreign `efsd` in either line, or a load far above the start line, is a disturbed group to repeat on a quiet host, not yet a defect. Only the two moments are seen: a process that started and ended inside the group is not.
 
 ## Ceilings
 
@@ -180,6 +184,11 @@ Total 263 min (4.4 h); Hh and Hi are unmeasured and counted as 0.
 The hosts run in parallel, so the dry run takes the TCP host's time. Not yet run on any host: expect setup errors that these numbers do not include.
 
 **K106's "4 of 30" and the group (coordinator, Nov 25).** The count comes from `docs/status/2026-11/k106-halt-fsync-20261112.md` (round 5, Nov 12, lines 254 and 279): `tests/test_k106_halt_fsync_live.py` failed 4 of 30 on devel `8e639ae86` (wave 89) and 4 of 30 on the round-5 branch, a different tree from the fix. The plan page of Nov 24 (lines 45, 152, 261) carries it as "still fails 4 of 30 on the fixed tree". The fix that closes the row is Z2's `ad5ebe700` (Nov 22, wave 115); its page `k106-inflight-halt-z2-20261122.md` reports DATA_COMMIT waiting 6.0 s in 3 of 3 runs and gives no 30-run count for the halt-fsync test. No measurement of that test exists on the fixed tree, so the group `K106` runs it thirty times: each run's rc and seconds are in the log (the output of a failing run too), PASS means 30 of 30 and its reason says so (`VERDICT K106 PASS 30 of 30`), otherwise FAIL with the count (`27 of 30`); a run that prints NOTRUN stops the group as NOTRUN. This run decides whether K106 stays VERIFY. **Ceiling:** 1,200 s = 30 x 40 s, from the 40 s per run the test's docstring and the Nov 12 page give (amd). I did not re-measure it on node9900 or fstor007: both were at load 13 to 15 from other sessions' work on Nov 25, so a timing would be contaminated and would load their runs. If a run takes longer than 40 s on the host, the group ends as TIMEOUT (FAIL, with every finished run in the log); the first dry-run log's per-run seconds are the measurement.
+
+## Lines for the other sessions (send at the start signal, N = the start time)
+
+- node9900 is in the candidate dry run (TCP) from the start signal for about 11 hours (plan time 658 min, growing if a group is repeated). No other efsd, no build under `/tmp/efs-s6-tmp`, no test there until I say it is free.
+- fstor007 is in the candidate dry run (RDMA, `--skip SK,SR,SIT,SIR`) from the start signal for about 4.5 hours (plan time 263 min). Same rule. I say "fstor007 is free" when the RDMA run ends; the node9900 run goes on after that.
 
 ## D63 rehearsals (Nov 25, head `291f944e8`)
 

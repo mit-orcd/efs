@@ -457,6 +457,18 @@ class Driver(unittest.TestCase):
         self.assertEqual(cr.gate_map({'gates': [{'gate': 'g'}]}), {'g': 'FAIL'})  # a gate without a verdict is a FAIL
         self.assertIsNone(cr.dig([], 'host_env'))
 
+    def test_foreign_efsd_is_recorded(self):
+        with tempfile.TemporaryDirectory() as d:
+            fake = Path(d) / 'efsd'
+            fake.symlink_to('/bin/sleep')
+            p = subprocess.Popen([str(fake), '30'])
+            try:
+                line = cr.foreign_line('start')
+            finally:
+                p.kill(); p.wait()
+        self.assertRegex(line, r'^FOREIGN start \d\d:\d\d:\d\d efsd processes: 1 \| \d+ +\S+ .*efsd 30 \| load ')
+        self.assertIn('efsd processes: 0', cr.foreign_line('end'))
+
     def test_dry_and_list_run_nothing(self):
         self.assertEqual(self.go('--dry')[0], 0)
         self.assertFalse(self.out.exists())

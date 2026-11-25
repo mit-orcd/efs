@@ -299,6 +299,17 @@ def outcome(g, gr, rc, status, text, out):
     return 'PASS', f'rc {rc}' + (f', {m.group(0)[:80]}' if m else '')
 
 
+def foreign_efsd():
+    """Every efsd process on this host: groups run one at a time, so at a group's start and end none of them is the group's own."""
+    ps = subprocess.run(['ps', '-axo', 'pid=,etime=,args='], capture_output=True, text=True).stdout.splitlines()
+    return [l.strip()[:200] for l in ps if os.path.basename((l.split(None, 2) + ['', '', ''])[2].split(' ')[0]) == 'efsd']
+
+
+def foreign_line(when):
+    found = foreign_efsd()
+    return f'FOREIGN {when} {time.strftime("%H:%M:%S")} efsd processes: {len(found)}{"" if not found else " | " + " | ".join(found)} | load {os.getloadavg()[0]:.1f}\n'
+
+
 def run_group(g, a, out):
     gr = a.groups_all[g]
     log = out / 'logs' / f'{g}.log'
@@ -311,6 +322,7 @@ def run_group(g, a, out):
             (Path(a.src) / n).unlink(missing_ok=True)
     t0, status, rc = time.time(), 'done', 0
     with log.open('w') as f:
+        f.write(foreign_line('start')); f.flush()
         p = subprocess.Popen(['bash', '-c', expand(gr['command'], a)], cwd=a.src, env=env, stdout=f,
                              stderr=subprocess.STDOUT, start_new_session=True)
         try:
@@ -323,6 +335,7 @@ def run_group(g, a, out):
             status, rc = 'interrupted', -2
         if status != 'done':  # a stop request now stays pending until main has the record on disk, then stops the run
             kill_tree(p)
+        f.write(foreign_line('end'))
     if g == 'G':
         (out / 'make-test').mkdir()
         for n in ('timings.tsv', 'summary.txt'):

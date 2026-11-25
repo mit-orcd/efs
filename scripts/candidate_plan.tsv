@@ -136,6 +136,6 @@ K163	a	G,LF	test_k54_member_down_fence,test_k163_stale_hint	-	tcp	4	40
 K164	a	G,RH	test_k164_rmdir_order	-	tcp	3	30
 K165	a	G,RN	test_k131_rename_open,test_k165_rename_stale_pause,test_k165_pin_source,test_k165_drop_faults,test_k165_report_wait	-	tcp	3	30
 K166	a	G,RH	test_k166_rename_dseq	-	tcp	3	30
-K167	b	G	test_k167_victim_lease_recheck,test_k167_truncate_estale,test_session	-	tcp	3	30
+K167	a	G,RN	test_k167_victim_lease_recheck,test_k167_truncate_estale,test_session	-	tcp	3	30
 K168	b	G	test_k168_hint_down,test_k168_hint_unit,test_k168_hint_writers	-	tcp	3	30
 K169	a	G,Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	test_find_res_interface	*=d3-efs-load	either	9	80
