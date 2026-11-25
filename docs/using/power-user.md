@@ -91,8 +91,8 @@ message naming it.
 ## efs-mgmt
 
 `status`, `raft-status`, `version`, `io-stats`, `gc-status`, `sync-status`, `settings`,
-`data-commit`, `pack-compact`, `commands-policy`, `mkfs` (`raft-mkfs`),
-`shrink-quota`, `raft-resync`, `raft-step-down`, `raft-change`, `raft-dir`,
+`pack-compact`, `commands-policy`, `mkfs` (`raft-mkfs`),
+`raft-resync`, `raft-change`, `raft-dir`,
 `raft-session` and a `raft-<op>` for every metadata operation (`add-node`
 and `add-storage` were removed: nodes join with `efsd --join`, storage
 roots are fixed per node; `efs-mgmt COMMAND --help` gives each syntax):

@@ -1,5 +1,7 @@
 # Stage 2 run map (Task S1, Nov 22)
 
+**Nov 24: the user answered all ten questions** ("Adopt all nine (Recommended)" for 1 to 5 and 7 to 10, "As the audit says (Recommended)" for 6). Each answer is one line under [Questions for the user](#questions-for-the-user); the harness rows H2 and H8 are built and H4 and H7 are not needed ([applied](stage2-answers-applied-20261124.md)).
+
 **Verdict: NOTRUN for Stage 2 itself (no candidate is frozen, so nothing owed here ran as acceptance); the dry run ran three gates (identity PASS, topology NOTRUN by rule, posix-extras PASS) and was then stopped.** Planning page: no K row, checklist mark or ledger row changes because of it.
 
 **Result:** the 38 Stage 2 items (A1 to A13, S1 to S5, B1 to B6, C1 to C5, D1 to D5, E1 to E4; E5 moved to P1) sort into **24 (a) runnable now (22 when this page was written; A1 and D5 moved after [S2](stage2-harness-h1-h3-h5-20261123.md)), 4 (b) after a small harness change, 0 (c) no gate, 10 (d) not a run**; one more row outside the checklist, the D48 ior scaling acceptance (T4), is class (c). Ten questions for the user are at the end. With everything runnable, one clean pass is about **11 hours of wall time on two hosts** (estimate, see below).
@@ -86,11 +88,11 @@ Sizes are my estimate from reading the code, not measured. H1, H2, H3 and H5 edi
 | --- | --- | --- | --- |
 | H5 | **Done in S2.** Matrix: D5 lists 3/6/9 but the gate is skipped at 6 and 9; set the item to "once" (or drop the skip) | D5 | one line of JSON |
 | H3 | **Done in S2.** Record filesystem, free space, mount options and HCA per run in `result.json` | A5 | small, under 40 lines in `scripts/qualify.py` |
-| H2 | `g_topology`: report the member and host shape as a property and PASS on a shape the matrix declares; keep NOTRUN for a cluster that does not match its description | A2 to A5 | small, after question 1 |
+| H2 | **Done Nov 24.** `g_topology` records the member and host shape in `result.json` and PASSes on the shape its matrix topology declares; NOTRUN, with the reason, for a cluster that does not match or declares none | A2 to A5 | small |
 | H1 | **Done in S2.** Candidate identity in `qualify.py`: compare the key with `--candidate`, record sha256 of `efsd`, `efs-fuse`, `efs-mgmt` and of the `EFS_FAULTS` tree's `tests/faults/efsd`; fail early with one message when `tests/faults/efsd` is missing (today `soak` and `ao-readdir` fail late) | A1, C4, E4 | small to medium |
-| H4 | RDMA mode for `k13-tickets`, `fragment-integrity`, `d5-expiry` (`EFS_TRANSPORT` and `EFS_RDMA_DEV` for the private cluster, as `append_failover.py --transport rdma` does) | B2, C4, D5 | small each, only if question 3 says yes |
-| H8 | A9: wire `scripts/leader_placement.py` into `qualify.py` as a plugin, once the criterion is set | A9 | small, after question 7 |
-| H7 | A member-count option for `append_failover.py` (748 lines), `k14_atomic_cluster.sh`, `k13_ticket_cluster.py`, `fragment_integrity.py`, `gc_reclamation.py` (3,326 lines), `qualify_ao_readdir.py`, `posix_expiry.py`, `soak.py` (814 lines); `ticket_put.Cluster` already takes `members`, but the harnesses name nodes by number | C4, B2, D2, D5, E4 at 6 and 9 | medium to large, only if question 2 says "also at 6 and 9" |
+| H4 | **Not built (question 3: TCP only).** RDMA mode for `k13-tickets`, `fragment-integrity`, `d5-expiry` | B2, C4, D5 | none |
+| H8 | **Done Nov 24.** `qualify.py` gate `leader-placement` runs `scripts/leader_placement.py` (report only: records the measured share, never FAILs; a run that could not measure is NOTRUN) | A9 | small |
+| H7 | **Not built (question 2: once, at the harness's own fixed size).** A member-count option for `append_failover.py` (748 lines), `k14_atomic_cluster.sh`, `k13_ticket_cluster.py`, `fragment_integrity.py`, `gc_reclamation.py` (3,326 lines), `qualify_ao_readdir.py`, `posix_expiry.py`, `soak.py` (814 lines); `ticket_put.Cluster` already takes `members`, but the harnesses name nodes by number | C4, B2, D2, D5, E4 at 6 and 9 |none |
 | H6 | `ior` installed or built on node9900 and fstor007, a script for 3/6/9 members x TCP/RDMA, median of at least three runs (D48 T4) | outside the checklist | large; the run plan calls it H-h |
 | – | Documents: S2, S5, A8, A11, A12 re-audit on the candidate; A10 outside the repo | S2, S5, A8, A10 to A12 | about 1.5 days of reading and writing, no code |
 
@@ -122,7 +124,7 @@ Documentation defects found: `docs/how-it-works/settings.md` line 352 still says
 
 ## Freeze procedure
 
-For the coordinator, one sitting. The same commit serves the Stage 1 VERIFY runs and Stage 2 (A1: one candidate). Everything below reuses existing tools; the two things missing are H1 (identity checks) and a script to write step 8.
+For the coordinator, one sitting. The same commit serves the Stage 1 VERIFY runs and Stage 2 (A1: one candidate). Decided Nov 24 (question 5): after a post-freeze fix, scoped reruns (the failed gate, gates linked to the changed files, `loopback-3`), then one full run on the final candidate. Everything below reuses existing tools; the two things missing are H1 (identity checks) and a script to write step 8.
 
 1. **Preconditions on the K register.** `grep -h -m1 '^- State:' docs/status/k/K*.md | sed 's/(.*//' | sort | uniq -c`. Today: 72 FIXED, 43 VERIFY, 21 VERIFIED, 9 OPEN, 1 FIX CANDIDATE, 4 DECIDED, 4 CLOSED. Freeze only when OPEN and FIX CANDIDATE are 0 (checklist order of work: Stage 2 does not start while a row is open). FIXED rows are re-checked by `make test-all` on the candidate (F1); VERIFY rows by the 16 runs of the run plan. Every DECIDED row has its limitation published.
 2. **Choose the commit.** The head of devel at a moment when no merge is in flight (`git merge-base --is-ancestor C devel` and `git log devel -1` both before and after), the coordinator's wave gate (`make test-all`, `EFS_TEST_JOBS=8`) green on that exact head, and `make -j16 all` and `make -j16 efsd` rc 0 on node9900 and fstor007 (devel `add6c334a` fails `make all`, finding 1). Record `C=$(git rev-parse devel)`, the full 40 digits.
@@ -132,7 +134,7 @@ For the coordinator, one sitting. The same commit serves the Stage 1 VERIFY runs
 6. **Check the driver and the plan on that tree.** `python3 scripts/qualify.py plan --matrix scripts/qualify_matrix.json --check`, `python3 tests/test_qualify_driver.py` (Linux), `python3 scripts/env_inventory.py --check docs/how-it-works/settings.md`, `python3 scripts/gen_settings.py --check`.
 7. **Harness revisions.** Scripts, tests and the matrix are the ones in `C` (A1: test fixes belong in the candidate). A fix to any of them after the freeze is a new candidate (see step 9); its docs-only commits are not, because the binaries are built from `C` and the evidence cites `C`.
 8. **Write the record**, one page `docs/status/2026-11/candidate-<9 digits>.md`: the commit and branch, the K register counts, per host the build command, binary versions and sha256, compiler, libfuse, the host load and the allowed hosts, the matrix file sha256, and the command of every run. This is the evidence summary AGENTS.md asks for; the checklist's A1 row then cites it.
-9. **When a fix lands after the freeze.** Any change to `src/` or `include/` makes a new candidate `C2` (step 2 to 8 again) and ends the validity of runs on `C` for the paths it touches. Strict rule (recommended by the checklist's "all items PASS on the frozen candidate"): rerun everything on `C2`, about 11 h on two hosts, about 7 h without the 4 h soak. Scoped rule (question 5): rerun the failed gate, every gate the code graph links to the changed files (`graphify explain <file>`, `tested_by` edges are catalogue routes, not coverage), and `loopback-3` end to end, and keep the other evidence marked "on `C`". A script-only fix (no change under `src/` or `include/`, empty `git diff C..C2 -- src include`) leaves the binaries identical in behaviour: rerun only the gate whose script changed. A new bug found in Stage 2 is a new K row and blocks again.
+9. **When a fix lands after the freeze.** Any change to `src/` or `include/` makes a new candidate `C2` (step 2 to 8 again) and ends the validity of runs on `C` for the paths it touches. Strict rule (recommended by the checklist's "all items PASS on the frozen candidate"): rerun everything on `C2`, about 11 h on two hosts, about 7 h without the 4 h soak. Scoped rule (question 5, **decided Nov 24**; the strict rule is not used): rerun the failed gate, every gate the code graph links to the changed files (`graphify explain <file>`, `tested_by` edges are catalogue routes, not coverage), and `loopback-3` end to end, and keep the other evidence marked "on `C`". A script-only fix (no change under `src/` or `include/`, empty `git diff C..C2 -- src include`) leaves the binaries identical in behaviour: rerun only the gate whose script changed. A new bug found in Stage 2 is a new K row and blocks again.
 
 ## Stage 2 wall time on two hosts
 
@@ -149,20 +151,30 @@ Estimates built from V2's measured whole-topology times on node9900 (`loopback-3
 | Static checks A6 to A12, S3, S4, `make test-all` once | 0.7 h |
 | **One clean pass, per host, in parallel** | **about 11 h** |
 
-Add: the document re-audit (S2, S5, A8, A11, A12; about 1.5 days of one person, in parallel with the runs), 6 or 7 hours per strict rerun, and the host load that V2 and other sessions put on node9900. If the user answers question 4 with the reduced fixture and the rehearsal soak, the pass is about 4 h per host. These numbers are not a forecast of PASS: V2 saw four gates FAIL.
+Add: the document re-audit (S2, S5, A8, A11, A12; about 1.5 days of one person, in parallel with the runs), 6 or 7 hours per strict rerun, and the host load that V2 and other sessions put on node9900. Decided Nov 24 (question 4): the full endurance soak (4 h, the checklist fixture) runs once, on the final candidate; every other run uses the reduced matrix fixture and the 15 minute rehearsal soak, which is about 4 h per host. These numbers are not a forecast of PASS: V2 saw four gates FAIL.
 
 ## Questions for the user
 
 1. May A3 and A4 be reworded to D48 and your Nov 21 rule (qualified sizes 3, 6 and 9 members on one host with private ports, 4 and 5 sampled), so the `topology` gate reports the shape and can PASS, or keep A4 as written (then A2 to A5 stay NOTRUN in every cell)?
+   **Answered Nov 24: adopt. Qualified sizes 3, 6 and 9 members on one host with private ports; the `topology` gate reports the shape and passes on a shape the matrix declares (A3 and A4 reworded, see the applied page).**
 2. Is one run of each live harness at its own fixed size (3 or 4 members) enough for `append-failover`, `k14-torn-read`, `k13-tickets`, `ao-readdir`, `fragment-integrity`, `gc-reclamation`, `d5-expiry` and the soak, or must each also run at 6 and 9 members (medium to large harness work, H7)?
+   **Answered Nov 24: adopt. Each live harness runs once at its own fixed size; none also runs at 6 and 9 (H7 not built).**
 3. Must `k13-tickets`, `fragment-integrity` and `d5-expiry` also run over RDMA (three small harness changes, H4), or are they TCP-only because they test ticket, store and policy logic below the transport?
+   **Answered Nov 24: adopt. `k13-tickets`, `fragment-integrity` and `d5-expiry` are TCP only (H4 not built).**
 4. Which E4 fixture is acceptance: the reduced matrix fixture (2000 small and 2 x 32 MiB per member, 15 minute soak rehearsal) or the checklist defaults (5000 small and 2 x 256 MiB per member, 4 hour endurance soak)?
+   **Answered Nov 24: adopt. The full endurance soak (4 h, checklist fixture) runs once, on the final candidate; other runs use the reduced matrix fixture.**
 5. After a fix lands post-freeze, rerun everything on the new candidate (strict) or only the failed gate, the gates linked to the changed files and `loopback-3` (scoped)?
+   **Answered Nov 24: adopt. Scoped reruns after a post-freeze fix, then one full run on the final candidate.**
 6. Which of the seven *proposed* surface rows are in alpha 1.0 (`--writers`, `sync-status`, `pack-compact`, `raft-resync`, `shrink-quota`, `raft-step-down`, `data-commit`), and is `efsd --writers 0` (inline I/O, used only by the leak gate) kept as justified operator configuration or removed?
+   **Answered Nov 24: as the audit says. In: `efsd --writers N`, `sync-status`, `pack-compact`, `raft-resync`, `raft-session fence`, `raft-append-holders`. Out: `shrink-quota`, `raft-step-down`, `data-commit`.**
 7. Is "elections alone place metadata leaders" the accepted automatic policy for alpha (loopback measurement: both leaders on one node 41.5 % of the run at 3 members, 20.7 % at 4 and 5), published as a limit, or must a placement policy exist before alpha (W66 redistribution is post-alpha by the stage rule)?
+   **Answered Nov 24: adopt. Elections alone place metadata leaders; published as a limit (L34) with the measured figures.**
 8. May A10 close on the Nov 9 read-only check of `~/git/devops` (clean), or must someone check the portal and gateway settings, and who changes the nuc launch default of `EFS_RAFT_APPLIED_INTERVAL_MS` (1000 ms against the built-in 100 ms)?
+   **Answered Nov 24: the recommended option was adopted; the wording is in the coordinator's decision record (no change in this repository's harness or pages).**
 9. Is the D48 ior scaling acceptance (T4, harness H6) part of Stage 2 or stays in Stage 1 batch N where D48 put it?
+   **Answered Nov 24: adopt. The ior scaling acceptance runs with Stage 2; session P1 builds it (H6).**
 10. Who writes the S2, S5, A8, A11 and A12 re-audits on the candidate: a session started for it after the freeze, or before, on the last devel head?
+   **Answered Nov 24: the recommended option was adopted; the wording is in the coordinator's decision record.**
 
 ## Findings outside the map
 

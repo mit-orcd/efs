@@ -1100,7 +1100,7 @@ def g_topology(q, g):
     down = sorted(ep for ep, (up, _) in members.items() if not up)
     if down:
         return FAIL, 'members down: ' + ', '.join(down)
-    # H2 (D60): the shape is a property. PASS on the shape the matrix declares for this topology;
+    # H2 (user, Nov 24): the shape is a property. PASS on the shape the matrix declares for this topology;
     # a cluster that does not match its description, or declares none, stays NOTRUN (never FAIL).
     actual = dict(members=len(members), hosts=len(hosts),
                   private_ports=bool(c.get('owned') or c.get('private_cluster')))
@@ -1116,7 +1116,7 @@ def g_topology(q, g):
 
 
 def g_placement(q, g):
-    """A9, report only (D61, Q7): elections alone place the leaders, a published limit.
+    """A9, report only (user, Nov 24 Q7): elections alone place the leaders, a published limit.
     Records the measured shares; a run that could not measure is NOTRUN, never FAIL."""
     host = q.cluster.get('mgmt_host')
     cmd = (f'cd {shlex.quote(q.source(host))} && python3 scripts/leader_placement.py run '

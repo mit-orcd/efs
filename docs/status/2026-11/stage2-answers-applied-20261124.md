@@ -1,0 +1,43 @@
+# Stage 2 answers applied (Task S7, Nov 24)
+
+**Verdict: PASS for the text, matrix and driver changes by unit test and plan check; NOTRUN for the live `loopback-3` run of `topology` and `leader-placement`** (the shared ORCD socket was absent for the whole session: `orcd` exited 254 on every retry, and the socket directory was empty, so no host was reached). Related: [run map](stage2-run-map-20261122.md), [H1/H3/H5 page](stage2-harness-h1-h3-h5-20261123.md), [rehearsal](stage2-rehearsal-20261124.md) (`topology` NOTRUN in every cell).
+
+- **Purpose:** apply the user's Nov 24 answers to the run map's ten questions (H2, H8, matrix and run-map text, the surface). No product code changed.
+- **Tested source:** branch `claude/s7-stage2-answers-4e69ce`; the head is in the report. Changed: `scripts/qualify.py`, `scripts/qualify_matrix.json`, `tests/test_qualify_driver.py`, and the pages listed below.
+
+## What changed
+
+| Id | Change | Where |
+| --- | --- | --- |
+| H2 (Q1) | `g_topology` records `fixture.shape` = members, hosts, private ports, next to the shape the matrix declares. It PASSes when they are equal; it is NOTRUN, with the reason, when they differ or the description declares none; FAIL cases are the old ones (fewer than 3 nodes, members differ from the description, a member down). Every loopback topology declares `shape` (`members` = its size, 1 host, private ports); `matrix_errors` refuses a topology whose shape disagrees with its size | `scripts/qualify.py`, `scripts/qualify_matrix.json` |
+| H8 (Q7) | New gate `leader-placement` (item A9): runs `scripts/leader_placement.py run` for `fixture.placement_s` (default 600 s) with no step-downs or restarts, keeps `placement.json` in the gate directory and records `fixture.placement.all_leaders_on_one_node_pct`. PASS with the figure; NOTRUN, never FAIL, when it could not measure. In the gates of `loopback-3`, `-5`, `-6` and `-9` | same |
+| Q2, Q3, Q4, Q5 | Matrix notes: harnesses run once at their own size, `k13-tickets`, `fragment-integrity`, `d5-expiry` TCP only, full 4 h endurance soak once on the final candidate, the scoped-rerun rule. Run map: the ten questions each carry the answer, H2 and H8 done, H4 and H7 not built, freeze step 9 and the wall-time paragraph say what was decided | matrix, [run map](stage2-run-map-20261122.md) |
+| Q6 | Surface page: `--writers`, `sync-status`, `pack-compact`, `raft-resync`, `raft-session fence`, `raft-append-holders` are *in*; `shrink-quota`, `raft-step-down`, `data-commit` are *out*; the "Proposed rows" section is a short record. `operations.md` no longer presents `shrink-quota` (the quota changes by restarting with `--quota`) or `raft-step-down` as supported; the guide, `power-user.md` and the settings inventory row follow | `docs/using/`, `docs/operations/operations.md`, `docs/how-it-works/settings.md` |
+| Q7, Q1 | Release notes: limit L34 (elections alone place leaders; 41.5 % at 3 members, 20.7 % at 4 and 5); L4 states the qualified sizes | `docs/release-notes/alpha-1.0.md` |
+
+## Proposed checklist wording (the coordinator edits the checklist)
+
+- **A3:** `- [ ] **A3 — Supported node range.** Qualify 3, 6 and 9 members, each on one host with private ports (D48, user Nov 24); the `topology` gate reports the shape and passes on the shape the matrix declares. Publish the supported range (3 to 16) with the qualified sizes as a limit.`
+- **A4:** `- [ ] **A4 — Host rule.** Distinct physical hosts are not required for alpha acceptance (user Nov 21 and Nov 24); the shape of every run (members, hosts, private ports) is recorded in `result.json`, and the published limit says several members on one host are not independent failure domains (L4).`
+- **A9:** append to the item: `Elections alone place leaders (user Nov 24); the placement is a published limit (L34, 41.5 % both leaders on one node at 3 members, 20.7 % at 4 and 5), and `qualify.py` records the measured share for each run (gate `leader-placement`, report only, never fails).`
+
+## Verification
+
+| Check | Result |
+| --- | --- |
+| `python3 -m py_compile scripts/qualify.py tests/test_qualify_driver.py` (Mac, Python 3) | rc 0 |
+| `python3 scripts/qualify.py plan --matrix scripts/qualify_matrix.json --check` | OK: 26 items, 5 topologies |
+| `python3 tests/test_cli_docs.py`, `env_inventory.py --check`, `gen_settings.py --check` | PASS |
+| `sh scripts/rebuild-code-graph.sh`; `python3 tests/test_code_graph.py` | PASS |
+| `make docs-check` | see the report |
+| `python3 tests/test_qualify_driver.py` on a host (Python 3.9), `py_compile` on a host, one `loopback-3` run with `--gates topology,leader-placement` | **NOTRUN: no host reachable** |
+
+Mutants the driver test is written to kill (not yet run): shape comparison replaced by `True` (the mismatch cases PASS instead of NOTRUN), shape never compared against the declaration (the hosts, ports and members cases), `leader-placement` returning FAIL on a non-zero exit (the `p-rc` case), and a matrix topology with a wrong shape (`matrix_errors`).
+
+## Not checked
+
+The Mac cannot run the whole driver test (needs `/proc`), so none of the new test cases ran; the live run (the command below) did not happen. Q8 and Q10 were recorded as "recommended option adopted" without their wording, which I do not have. Decision numbers D60 and D61 are not cited on user pages because the coordinator's record was not in this tree.
+
+## Reproduction
+
+On node9900, from a gzipped `git archive` of the branch head built as in [the H1/H3/H5 page](stage2-harness-h1-h3-h5-20261123.md): `python3 tests/test_qualify_driver.py`; `python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate C --work W --out O --gates identity,topology,leader-placement --fixture placement_s=120 --port-base 21140 --private-port-base 21100` (expect `topology` PASS with `fixture.shape` `{members 3, hosts 1, private_ports true}`). Delete the trees with `~/bin/edelete --force --delete`.

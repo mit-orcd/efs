@@ -299,7 +299,7 @@ member with room. If no eligible placement remains, the application gets
 Degraded acknowledgement for an unavailable member is a separate case. `used` counts fragment payload, not
 metadata, checksum tails or logs; compare with the physical `df` of each
 root. To change a quota, restart the node with another `--quota` (the
-runtime `shrink-quota` is lost at restart and out of alpha).
+`shrink-quota` is out of alpha: it is lost at restart and `--quota` is the supported way).
 
 ### Add a node
 
