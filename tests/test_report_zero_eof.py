@@ -17,7 +17,7 @@ import csrc
 
 root = Path(__file__).resolve().parents[1]
 source = csrc.module('raft_host')
-start = source.index('            sz = 0;', source.index('void server_raft_host_report('))
+start = source.index('            sz = 0;', source.index('static void host_report_once('))
 end = source.index('            /* Zero is an explicit', start)
 block = source[start:end]
 code = r'''
