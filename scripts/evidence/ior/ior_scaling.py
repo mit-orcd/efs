@@ -81,9 +81,7 @@ class Monitor(threading.Thread):
         return busy, int(disk[5]), int(disk[9]), (mem['MemTotal'] - mem['MemAvailable']) / 2**20
 
     def snap(self):
-        g = {}
-        for name, fn in self.groups.items():
-            g[name] = sum(t for t in (ticks(p) for p in fn()) if t is not None)
+        g = {name: {p: t for p in fn() if (t := ticks(p)) is not None} for name, fn in self.groups.items()}
         return time.time(), g, self.host()
 
     def run(self):
@@ -95,7 +93,7 @@ class Monitor(threading.Thread):
                    'disk_read_MBs': (cur[2][1] - prev[2][1]) * 512 / 1e6 / dt,
                    'disk_write_MBs': (cur[2][2] - prev[2][2]) * 512 / 1e6 / dt, 'mem_used_GiB': cur[2][3]}
             for n in self.groups:
-                row[n + '_cores'] = (cur[1][n] - prev[1][n]) / self.hz / dt
+                row[n + '_cores'] = sum(max(0, t - prev[1][n][p]) for p, t in cur[1][n].items() if p in prev[1][n]) / self.hz / dt
             self.rows.append(row)
             prev = cur
 
@@ -229,6 +227,9 @@ def one_run(a, n, k, tag):
                 if cell.unmount():
                     res['errors'].append('unmount before ' + name)
                 cell.mount()
+            if kind == 'read' and name.replace('read', 'write') not in res['MBs']:
+                res['errors'].append(name + ': skipped, its write phase failed')
+                continue
             t0 = time.time()
             try:
                 res['MBs'][name] = run_ior(cell, name, kind, argv, a, a.np)
@@ -248,6 +249,8 @@ def one_run(a, n, k, tag):
         res['end'] = time.strftime('%Y-%m-%d %H:%M:%S %z')
         res['mem_used_GiB_end'] = None
         (rundir / 'result.json').write_text(json.dumps(res, indent=1))
+        for lg in cell.work.glob('*.log'):
+            shutil.copy(lg, rundir / lg.name)
         if not a.keep:
             shutil.rmtree(cell.work, ignore_errors=True)
     return res
