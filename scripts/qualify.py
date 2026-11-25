@@ -3636,12 +3636,12 @@ def main(argv=None):
         loop = controller = Loopback(a, work)
         cluster = loop.description(a.private_port_base)
         cluster['fixture'] = dict(cluster.get('fixture', {}), **getattr(a, 'matrix_fixture', {}))
-        if getattr(a, 'matrix_shape', None):
+        if getattr(a, 'matrix_shape', None) is not None:
             cluster['shape'] = a.matrix_shape
     else:
         cluster = described if described is not None else json.loads(a.cluster.read_text())
         cluster.pop('shape', None)  # D60: a shape counts only when the matrix topology declares it
-        if described is not None and getattr(a, 'matrix_shape', None):
+        if described is not None and getattr(a, 'matrix_shape', None) is not None:
             cluster['shape'] = a.matrix_shape
         if cluster.get('private_cluster'):
             for error in check_private_cluster(cluster):

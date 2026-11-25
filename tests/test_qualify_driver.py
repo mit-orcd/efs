@@ -468,7 +468,7 @@ try:
         r = load(tmp / f'out-{name}/gates/topology/result.json')
         assert rc == rc_want and r['verdict'] == verdict and reason in r['reason'], (name, rc, r['reason'], text)
         return r
-    r = topo('t-pass', status.format(s='up'), ['local'] * 3, 3, 'NOTRUN', 'no shape declared')
+    r = topo('t-pass', status.format(s='up'), ['local'] * 3, 3, 'NOTRUN', 'declares no shape')
     assert r['fixture']['members']['10.0.0.2:17432'] == dict(up=True, storage_roots=2)
     # H2: PASS on the shape the matrix declares (a Controller-run cluster owns no private ports, so
     # private_ports is false here); NOTRUN on any other shape, a malformed one, or a shape the
@@ -497,14 +497,14 @@ try:
     # H8: leader-placement is report only: PASS with the measured figure; NOTRUN (never FAIL) when it
     # could not measure or the figure would rest on missing data.
     (fake / 'scripts').mkdir(exist_ok=True)
-    good = ('All leaders on one node: 41.5 % of the run\n| Node | leads group 1 | leads group 2 |\n'
+    good = ('All leaders on one node: 41.5 %% of the run\n| Node | leads group 1 | leads group 2 |\n'
             'Samples that reached a quorum of the 3 members: %s of 4.')
     for tag, body, rc_exit, verdict, reason in (
             ('p-ok', good % 4, 0, 'PASS', 'report only: all leaders on one node 41.5 %'),
             ('p-rc', good % 4, 1, 'NOTRUN', 'placement not measured'),
             ('p-none', 'no report', 0, 'NOTRUN', 'placement not measured'),
             ('p-empty', 'All leaders on one node: 0.0 % of the run\nSamples that reached a quorum of the 3 members: 0 of 0.', 0, 'NOTRUN', 'no metadata group was seen'),
-            ('p-part', good % 3, 0, 'NOTRUN', 'not every sample reached a quorum (3 of 4)')):
+            ('p-part', good % 3, 0, 'NOTRUN', 'not every sample reached a quorum of members (3 of 4)')):
         (fake / 'scripts/leader_placement.py').write_text('import sys\nprint(%r)\nsys.exit(%d)\n' % (body, rc_exit))
         c = dict(name=tag, source=str(fake), seed='10.0.0.1:17432', transport='tcp', mounts=[],
                  nodes=[dict(addr=f'10.0.0.{i}:17432', host='local') for i in (1, 2, 3)],
