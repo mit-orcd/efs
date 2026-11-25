@@ -160,8 +160,10 @@ def produce(evidence_dir=None):
             (evidence_dir/'stderr.txt').write_bytes(result.stderr)
         if any(digest((ROOT/p).read_bytes()) != h for p, h in hashes.items()):
             raise ValueError('sources changed during run')
-        metadata = dict(source_commit=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
-                        source_dirty=bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT)),
+        # a gate tree is a `git archive` with no .git: record that instead of failing the run
+        git = [subprocess.run(['git', *a], cwd=ROOT, capture_output=True, text=True) for a in (('rev-parse', 'HEAD'), ('status', '--porcelain'))]
+        metadata = dict(source_commit=git[0].stdout.strip() if git[0].returncode == 0 else 'not a git checkout',
+                        source_dirty=bool(git[1].stdout) if git[1].returncode == 0 else None,
                         source_sha256=hashes, generated_source_sha256=digest(code.encode()),
                         binary_sha256=digest(binary.read_bytes()), build_argv=command,
                         compiler=subprocess.check_output(shlex.split(os.environ.get('CC', 'cc'))+['--version'], text=True).splitlines()[0],
