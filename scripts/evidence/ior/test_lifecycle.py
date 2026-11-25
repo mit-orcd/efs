@@ -20,29 +20,65 @@ class Lifecycle(unittest.TestCase):
         return p
 
     def test_term_escalates_and_kill_wait_is_bounded(self):
-        p=self.proc(waits=(subprocess.TimeoutExpired('fixture', .1),0))
-        with patch.object(h.os,'killpg') as kill:
-            self.assertEqual(h.terminate_owned(p,.1,.2),[])
-        self.assertEqual(kill.call_args_list, [unittest.mock.call(123,signal.SIGTERM),unittest.mock.call(123,signal.SIGKILL)])
-        self.assertEqual(p.wait.call_args_list,[unittest.mock.call(timeout=.1),unittest.mock.call(timeout=.2)])
+        p=self.proc(waits=(subprocess.TimeoutExpired('fixture', .01),0))
+        gone=False
+        def kill(pid,sig):
+            nonlocal gone
+            if gone: raise ProcessLookupError()
+            if sig==signal.SIGKILL: gone=True
+        with patch.object(h.os,'killpg',side_effect=kill) as calls:
+            self.assertEqual(h.terminate_owned(p,.01,.02),[])
+        signals=[c.args[1] for c in calls.call_args_list if c.args[1]]
+        self.assertEqual(signals,[signal.SIGTERM,signal.SIGKILL])
+        self.assertEqual(len(p.wait.call_args_list),2)
+        for call, budget in zip(p.wait.call_args_list,(.01,.02)):
+            self.assertLessEqual(call.kwargs['timeout'],budget)
 
     def test_unreaped_and_permission_errors_are_not_pass(self):
         p=self.proc(waits=[subprocess.TimeoutExpired('fixture',1)]*2)
         with patch.object(h.os,'killpg',side_effect=PermissionError('denied')):
-            errors=h.terminate_owned(p,.1,.2)
-        self.assertEqual(len(errors),3)
-        self.assertIn('not reaped',errors[-1])
+            errors=h.terminate_owned(p,.01,.02)
+        self.assertTrue(any('uncertain' in e for e in errors))
 
-    def test_exited_leader_still_terminates_owned_descendants(self):
+    def test_exited_leader_surviving_group_is_not_success(self):
         p=self.proc(waits=[0,0])
-        with patch.object(h.os,'killpg',side_effect=[None,ProcessLookupError()]) as kill:
-            self.assertEqual(h.terminate_owned(p,.1,.2),[])
-        self.assertEqual(kill.call_count,2)
+        with patch.object(h.os,'killpg',return_value=None):
+            errors=h.terminate_owned(p,.01,.02)
+        self.assertTrue(any('still present after KILL' in e for e in errors))
+        self.assertIsNot(p.__dict__.get('_efs_group_absent'),True)
+
+    def test_surviving_groups_keep_jobs_and_refuse_phase_success(self):
+        with tempfile.TemporaryDirectory() as d:
+            cell=self.cell(d);procs=[self.proc(),self.proc(124)]
+            for p in procs: p.wait.side_effect=None;p.wait.return_value=0
+            terminate=h.terminate_owned
+            with patch.object(h.subprocess,'Popen',side_effect=procs), \
+                 patch.object(h.os,'killpg',return_value=None), \
+                 patch.object(h,'terminate_owned',side_effect=lambda p:terminate(p,.001,.002)):
+                with self.assertRaisesRegex(RuntimeError,'still present after KILL'):
+                    h.run_ior(cell,'easy_write','write',[],self.args())
+            self.assertEqual(cell.jobs,procs)
+            self.assertEqual(len(cell.cleanup_errors),2)
+
+    def test_verified_absence_prevents_resignalling(self):
+        p=self.proc(waits=[0,0])
+        with patch.object(h.os,'killpg',side_effect=ProcessLookupError()) as calls:
+            self.assertEqual(h.terminate_owned(p,.01,.02),[])
+            self.assertEqual(h.terminate_owned(p,.01,.02),[])
+        # The ID may be reused later: no further probe or signal after absence.
+        calls.assert_called_once_with(p.pid,0)
+
+    def test_group_disappears_after_term_without_kill(self):
+        p=self.proc(waits=[0])
+        with patch.object(h.os,'killpg',side_effect=[None,None,ProcessLookupError()]) as calls:
+            self.assertEqual(h.terminate_owned(p,.01,.02),[])
+        self.assertNotIn(unittest.mock.call(p.pid,signal.SIGKILL),calls.call_args_list)
 
     def test_command_timeout_reaps_group_and_closes_pipes(self):
         p=self.proc(waits=[0,0]);p.communicate.side_effect=subprocess.TimeoutExpired('fixture',.1)
-        with patch.object(h.subprocess,'Popen',return_value=p) as launch, patch.object(h.os,'killpg'):
+        with patch.object(h.subprocess,'Popen',return_value=p) as launch, patch.object(h,'terminate_owned',return_value=[]) as cleanup:
             with self.assertRaises(subprocess.TimeoutExpired): h.sh(['fixture'],timeout=.1)
+        cleanup.assert_called_once_with(p)
         self.assertTrue(launch.call_args.kwargs['start_new_session'])
         p.communicate.assert_called_once_with(timeout=.1)
         p.stdout.close.assert_called_once();p.stderr.close.assert_called_once()
@@ -112,6 +148,25 @@ class Lifecycle(unittest.TestCase):
             with patch.object(h,'foreign_procs',return_value=set()),patch.object(h.Path,'read_text',return_value='0 0 0'):
                 h.finish_run(cell,res,None,set(),Path(d),False)
             cell.remove_tree.assert_not_called();self.assertFalse(res['valid'])
+
+    def test_pre_read_unmount_failure_stops_before_remount_or_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            a=self.args();a.out=d;a.mounts=2;a.tag='test';a.easy_t='2m';a.quota='1G'
+            a.rdma_dev=None;a.remount=True;a.keep=True
+            cell=self.cell(d);cell.tree=Path(d);cell.env={};cell.argvs=[]
+            cell.start=Mock();cell.mount=Mock();cell.unmount=Mock(return_value=124);cell.groups=Mock()
+            monitor=Mock();monitor.window.return_value={}
+            with patch.object(h,'measurement_config',return_value={}),patch.object(h,'Cell',return_value=cell), \
+                 patch.object(h,'open',unittest.mock.mock_open(read_data='0 0 0'),create=True), \
+                 patch.object(h,'sh',return_value=subprocess.CompletedProcess([],0,'','')), \
+                 patch.object(h,'foreign_procs',return_value=set()),patch.object(h,'disk_dev',return_value='mock'), \
+                 patch.object(h,'Monitor',return_value=monitor),patch.object(h,'finish_run'), \
+                 patch.object(h,'run_ior',return_value=(1,{})) as run:
+                result=h.one_run(a,3,1,'test')
+            self.assertEqual(run.call_count,1)
+            self.assertEqual(run.call_args.args[1],'easy_write')
+            cell.mount.assert_called_once()
+            self.assertIn('unmount before easy_read',result['errors'])
 
     def test_native_ignored_term_requires_kill(self):
         p=subprocess.Popen([sys.executable,'-u','-c',

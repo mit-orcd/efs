@@ -8,9 +8,10 @@
 One run = fresh stores, N members on 127.0.0.1 private ports, M client mounts, the four
 ior phases (easy write, easy read, hard write, hard read), unmount, stop. Writes
 DIR/<tag>-n<N>-r<K>/{result.json,ior-*.log,efsd-*.log} and per-phase CPU/disk/memory
-samples of our own processes. Waits are events, never polls or sleeps: a member's own log
+samples of our own processes. Startup waits use events: a member's own log
 line ("listening on", "raft-host: formed:") read from its pipe with the run's deadline, and
-client.sh returning only when the mount serves. The 1 s sampler tick is a measurement interval.
+client.sh returning only when the mount serves. Cleanup probes owned-group disappearance
+within fixed deadlines; the 1 s sampler tick is a measurement interval.
 Throughput of a phase = total bytes / (last job end - first job start), wall clock including
 ior start and close, so it is a lower bound; the sum of the jobs' own rates is kept beside it.
 A run counts (`valid`) only if no phase failed, every member was alive at the end, every
@@ -185,27 +186,66 @@ TERM_SECONDS = 5.0
 KILL_SECONDS = 5.0
 
 
-def terminate_owned(p, term_seconds=TERM_SECONDS, kill_seconds=KILL_SECONDS):
-    """Only Popen handles launched with start_new_session=True may enter here.
+def group_present(p):
+    """Remember verified absence on this owned handle; never signal its recycled ID."""
+    if p.__dict__.get('_efs_group_absent') is True:
+        return False
+    try:
+        os.killpg(p.pid, 0)
+    except ProcessLookupError:
+        p._efs_group_absent = True
+        return False
+    return True  # permission/other errors propagate: absence was not established
 
-    Always address the owned group, including descendants after leader exit.
-    Never discover or signal processes by name. A survivor is an error, not success.
+
+def await_group_absence(p, deadline):
+    # A leader wait cannot observe grandchildren. Bounded cleanup-only probes
+    # establish group disappearance; no workload timing or retry sleeps change.
+    tick = threading.Event()
+    while group_present(p):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        tick.wait(min(0.02, remaining))
+    return True
+
+
+def terminate_owned(p, term_seconds=TERM_SECONDS, kill_seconds=KILL_SECONDS):
+    """Reap the owned leader AND verify its new-session group is absent.
+
+    Each TERM/KILL stage shares one deadline between leader wait and group
+    observation. A surviving group or permission uncertainty is an error.
+    Verified absence is sticky on the handle, including later cleanup calls.
     """
     errors = []
     for sig, budget in ((signal.SIGTERM, term_seconds), (signal.SIGKILL, kill_seconds)):
+        deadline = time.monotonic() + budget
         try:
-            os.killpg(p.pid, sig)
-        except ProcessLookupError:
-            pass
+            if group_present(p):
+                try:
+                    os.killpg(p.pid, sig)
+                except ProcessLookupError:
+                    p._efs_group_absent = True
         except OSError as e:
-            errors.append(f'pid {p.pid} signal {sig}: {e}')
+            errors.append(f'group {p.pid} signal/probe {sig}: {e}')
+        reaped = False
         try:
-            p.wait(timeout=budget)
+            p.wait(timeout=max(0, deadline - time.monotonic()))
+            reaped = True
         except subprocess.TimeoutExpired:
             if sig == signal.SIGKILL:
                 errors.append(f'pid {p.pid} not reaped after KILL')
         except OSError as e:
             errors.append(f'pid {p.pid} wait: {e}')
+        try:
+            absent = await_group_absence(p, deadline)
+        except OSError as e:
+            errors.append(f'group {p.pid} absence uncertain: {e}')
+            return errors
+        if absent and reaped:
+            return errors
+        if not absent and sig == signal.SIGKILL:
+            errors.append(f'group {p.pid} still present after KILL deadline')
     return errors
 
 
@@ -424,6 +464,7 @@ def one_run(a, n, k, tag):
             if kind == 'read' and a.remount:
                 if cell.unmount():
                     res['errors'].append('unmount before ' + name)
+                    break  # never remount or launch read work after failed unmount
                 cell.mount()
             if kind == 'read' and name.replace('read', 'write') not in res['MBs']:
                 res['errors'].append(name + ': skipped, its write phase failed')

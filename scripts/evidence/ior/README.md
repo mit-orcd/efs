@@ -48,3 +48,12 @@ python3 scripts/evidence/ior/ior_scaling.py selftest
 python3 scripts/evidence/ior/test_validation.py
 python3 scripts/evidence/ior/test_lifecycle.py
 ```
+
+Closure correction: a successful signal or leader exit does not establish group
+closure. Each TERM/KILL stage now shares its budget between leader reap and
+`killpg(pgid, 0)` absence probes, spaced by at most 20 ms during cleanup only.
+A group still present after the KILL deadline, or permission uncertainty, is an
+error. Confirmed absence is retained on the owned Popen handle so later cleanup
+never probes or signals a potentially reused group ID. Surviving jobs remain
+tracked and cannot produce a successful phase or trigger tree deletion. A failed
+pre-read unmount stops the phase loop before remounting or launching read work.
