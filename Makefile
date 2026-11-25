@@ -1765,3 +1765,11 @@ test-unlock-diagnostics:
 	python3 -O scripts/evidence/unlock-refusal/check.py
 	python3 scripts/evidence/unlock-refusal/test_classification.py
 	python3 -O scripts/evidence/unlock-refusal/test_classification.py
+
+.PHONY: test-enomem-contracts-local
+test-enomem-contracts-local:
+	python3 scripts/evidence/enomem-admission/test_readiness.py
+	python3 scripts/evidence/enomem-admission/test_campaign_contract.py
+	python3 scripts/evidence/enomem-admission/test_namespace_proof.py
+	python3 scripts/evidence/enomem-admission/test_retirement.py
+	python3 scripts/evidence/enomem-admission/test_workload_result.py
