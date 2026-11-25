@@ -49,9 +49,9 @@ int main(void) {
  for(unsigned i=0;i<sizeof(cleanup);i++) assert(!host_admit(&h,&r,&cleanup[i],1));
  uint8_t batch[]={EFS_MD_CMD_TXN_BATCH,EFS_MD_CMD_RESOLVE};
  assert(!host_admit(&h,&r,batch,2));
- uint8_t collect[EFS_MD_SESS_COLLECT_LEN]={EFS_MD_CMD_SESSION,EFS_MD_SESS_COLLECT}; /* K150: only frees space */
- assert(!host_admit(&h,&r,collect,sizeof(collect)));
- assert(host_admit(&h,&r,collect,sizeof(collect)-1)==EFS_ERR_BUSY); /* a malformed one is not exempt */
+ /* K150 COLLECT is not exempt: its tombstones and floor rewrite grow the memtable bytes pressure measures */
+ uint8_t collect[EFS_MD_SESS_COLLECT_LEN]={EFS_MD_CMD_SESSION,EFS_MD_SESS_COLLECT};
+ assert(host_admit(&h,&r,collect,sizeof(collect))==EFS_ERR_BUSY);
  kv.hot=0;kv.room=0;assert(!host_kv_pressure(&h) && !host_admit(&h,&r,create,2));
  kv.room=EFS_ERR_BUSY;assert(host_kv_pressure(&h));
  assert(host_admit(&h,&r,create,2)==EFS_ERR_BUSY);

@@ -47,6 +47,8 @@ for n in (1, 2, 3):
     # A member prints iostats only once it has served a data op, and which member serves one depends on chunk
     # placement (3 of 24 runs under load: one member served none). Not a stuck member: it has the raft-obs and
     # batch-obs lines above and the applied prefix advanced on it. A member without the line must report zero ops.
+    # Known window: a member whose first data op falls in the last pump period (5 s) before this snapshot shows
+    # ops > 0 and no line yet; the product has no shutdown dump to wait on, so that case fails (never hides one).
     io = (a.output / ('io-n%d.txt' % n)).read_text()
     ops = sum(map(int, re.findall(r'\bops=(\d+)', io)))
     assert 'iostats: ' in text or ops == 0, ('data ops served but no iostats line', n, ops)
@@ -59,8 +61,7 @@ for n in (1, 2, 3):
     assert not re.search(r'raft-obs: g\d+ term(?! \d+->\d+ role \w+->\w+ leader=-?\d+ commit=\d+ applied=\d+ t=\d+ms$)', text, re.M), ('torn role record', n)
     sync = (a.output / ('n%d-sync.log' % n)).read_text()
     assert re.search(r'slow-fsync: .*calls=[1-9][0-9]+ delay_us=40000', sync), n
-# iostats prints only once a member has served a data op, and which member does depends on chunk placement: in 3 of
-# 24 runs under load one member served none (io-stats all zero) and printed no line. At least one member must have it.
+# At least one member must have it (the per-member rule above has the reason).
 assert iostats_members >= 1, 'no member printed iostats'
 # AB/AE: the checked unmount (session revoke through Raft) completes while the
 # sink is still blocked. Daemon exit with a blocked sink is K79

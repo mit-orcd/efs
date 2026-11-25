@@ -15,6 +15,9 @@ b = src.index('void efs_client_receipt_collector_stop(void)')
 b = src.index('\n}\n', b) + 3
 sl = src[a:b]
 sl_real = sl
+rv = (root/'src/common/session_revoke.c').read_text()
+ra = rv.index('int efs_session_rc_transient(int rc)')
+transient = rv[ra:rv.index('\n}\n', ra) + 3]       # the real list, not a copy
 # the real timers are seconds; the harness runs them in tens of milliseconds
 sl = sl.replace('#define COLLECT_RETRY_MIN_MS 5000u', '#define COLLECT_RETRY_MIN_MS 50u')
 sl = sl.replace('#define COLLECT_RETRY_MAX_MS 60000u', '#define COLLECT_RETRY_MAX_MS 120u')
@@ -50,7 +53,6 @@ static uint64_t at[64];
 static uint32_t next_skipped;
 static uint64_t last_op, last_wait;
 static uint64_t deadline;
-int efs_session_rc_transient(int rc) { return rc == EFS_ERR_NOT_PRIMARY || rc == EFS_ERR_BUSY || rc == EFS_ERR_IO || rc == EFS_ERR_NET || rc == EFS_ERR_NO_QUORUM; }
 int efs_client_session_fenced(void) { return 0; }
 uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
 void efs_client_rpc_set_deadline_ms(uint64_t d) { deadline = d; }
@@ -158,11 +160,32 @@ static void wait_n(int want) {
     pthread_mutex_unlock(&smu);
 }
 '''
+# the collector start fails closed when the condition variable clock cannot be set: one stderr line, no thread,
+# an idle edge still harmless, stop a no-op
+fail_pre = '#undef pthread_condattr_setclock\n#define pthread_condattr_setclock(a, c) (EPERM)\n'
+fail_main = r'''
+int main(void) {
+    char buf[256] = {0};
+    FILE *f = freopen("stderr.txt", "w+", stderr);
+    assert(f);
+    g_client.session_started = 1;
+    g_client.opid_next = 11; g_client.opid_epoch = 2;
+    efs_client_receipt_collector_start();
+    assert(!col_started);
+    collect_idle_edge();
+    efs_client_receipt_collector_stop();
+    fflush(stderr); rewind(stderr);
+    assert(fread(buf, 1, sizeof(buf) - 1, stderr) > 0 && strstr(buf, "receipt collector unavailable"));
+    assert(sweeps == 0);
+    puts("k150 collector: a failing clock leaves the collector off, one stderr line PASS");
+    return 0;
+}
+'''
 with tempfile.TemporaryDirectory(prefix='efs-k150-col-') as td:
-    for name, code in (('t', head + sl + main_c), ('s', head + sl_real + helpers + stop_main)):
+    for name, code in (('t', head + transient + sl + main_c), ('s', head + transient + sl_real + helpers + stop_main), ('f', head + transient + fail_pre + sl_real + fail_main)):
         path = Path(td)/(name + '.c'); path.write_text(code)
         binary = path.with_suffix('')
         subprocess.run(shlex.split(os.environ.get('CC', 'cc')) +
                        ['-std=gnu11', '-Wall', '-Wextra', '-Wno-unused-function', '-Werror', '-I' + str(root/'include'),
                         '-I' + str(root/'src/client'), str(path), '-o', str(binary), '-lpthread'], check=True)
-        subprocess.run([str(binary)], check=True, timeout=60)
+        subprocess.run([str(binary)], check=True, timeout=60, cwd=td)
