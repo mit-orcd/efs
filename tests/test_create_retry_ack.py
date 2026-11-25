@@ -20,6 +20,7 @@ code=r'''
 #include <stdio.h>
 #include <unistd.h>
 struct efs_client g_client;
+static void collect_idle_edge(void){}
 static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;
 int efs_client_rpc_past_deadline(void) {return 0;}

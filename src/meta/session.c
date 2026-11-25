@@ -89,10 +89,39 @@ static int store_rec(struct efs_kv *kv, const uint8_t *uuid,
     return efs_kv_put(kv, key, klen, val, EFS_SESSION_VAL);
 }
 
+/* K150: the one serializer of the per-shard row. Every writer packs through
+ * local_pack and every reader through local_unpack, so no field is left
+ * unset; any other length is refused (no old rows, fail closed). */
+static void local_pack(uint8_t out[EFS_SESS_LOCAL_VAL], const struct efs_sess_local *l)
+{
+    efs_store_be32(out, l->established);
+    efs_store_be32(out + 4, l->reject_below);
+    efs_store_be32(out + 8, l->floor_epoch);
+    for (unsigned i = 0; i < 8; i++) {
+        out[12 + i] = (uint8_t)(l->floor_op >> (56 - 8 * i));
+        out[20 + i] = (uint8_t)(l->floor_wait >> (56 - 8 * i));
+    }
+}
+
+static int local_unpack(const uint8_t *val, uint32_t vlen, struct efs_sess_local *l)
+{
+    if (vlen != EFS_SESS_LOCAL_VAL)
+        return EFS_ERR_PROTO;
+    l->established = efs_load_be32(val);
+    l->reject_below = efs_load_be32(val + 4);
+    l->floor_epoch = efs_load_be32(val + 8);
+    l->floor_op = l->floor_wait = 0;
+    for (unsigned i = 0; i < 8; i++) {
+        l->floor_op = l->floor_op << 8 | val[12 + i];
+        l->floor_wait = l->floor_wait << 8 | val[20 + i];
+    }
+    return EFS_OK;
+}
+
 static int load_local(struct efs_kv *kv, uint32_t shard, const uint8_t *uuid,
                       struct efs_sess_local *loc)
 {
-    uint8_t key[EFS_KV_KEY_MAX], val[EFS_SESS_LOCAL_VAL];
+    uint8_t key[EFS_KV_KEY_MAX], val[EFS_SESS_LOCAL_VAL + 1];
     uint32_t klen = 0, vlen;
     int rc;
 
@@ -103,11 +132,7 @@ static int load_local(struct efs_kv *kv, uint32_t shard, const uint8_t *uuid,
     rc = efs_kv_get(kv, key, klen, val, &vlen);
     if (rc != EFS_OK)
         return rc;
-    if (vlen < EFS_SESS_LOCAL_VAL)
-        return EFS_ERR_PROTO;
-    loc->established = efs_load_be32(val);
-    loc->reject_below = efs_load_be32(val + 4);
-    return EFS_OK;
+    return local_unpack(val, vlen, loc);
 }
 
 static int store_local(struct efs_kv *kv, uint32_t shard, const uint8_t *uuid,
@@ -126,9 +151,36 @@ static int store_local(struct efs_kv *kv, uint32_t shard, const uint8_t *uuid,
     rc = efs_txn_key_exclusive(kv, key, klen);
     if(rc==EFS_OK)rc=efs_txn_key_guarded(kv,key,klen);
     if (rc != EFS_OK) return rc;
-    efs_store_be32(val, loc->established);
-    efs_store_be32(val + 4, loc->reject_below);
+    local_pack(val, loc);
     return efs_kv_put(kv, key, klen, val, EFS_SESS_LOCAL_VAL);
+}
+
+int efs_session_floor(struct efs_kv *kv, uint32_t shard,
+                      const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch,
+                      int space, uint64_t *floor)
+{
+    struct efs_sess_local loc;
+    if (!kv || !uuid || !floor || shard >= EFS_SESSION_BITS ||
+        (space != EFS_FLOOR_OP && space != EFS_FLOOR_WAIT))
+        return EFS_ERR_INVAL;
+    *floor = 0;
+    int rc = load_local(kv, shard, uuid, &loc);
+    if (rc == EFS_ERR_NOT_FOUND)
+        return EFS_OK;
+    if (rc != EFS_OK)
+        return rc;
+    if (loc.floor_epoch == epoch)
+        *floor = space == EFS_FLOOR_OP ? loc.floor_op : loc.floor_wait;
+    return EFS_OK;
+}
+
+int efs_session_floor_covers(struct efs_kv *kv, uint32_t shard,
+                             const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch,
+                             int space, uint64_t seq)
+{
+    uint64_t f;
+    int rc = efs_session_floor(kv, shard, uuid, epoch, space, &f);
+    return rc != EFS_OK ? rc : (seq && seq <= f);
 }
 
 int efs_session_create(struct efs_kv *kv, const uint8_t uuid[EFS_OPID_UUID_LEN],
@@ -213,7 +265,7 @@ int efs_session_register_establish(struct efs_kv *kv,
     }
     if(rc)return rc;
     bit_set(r.touched,shard);pack_rec(global,&r);
-    efs_store_be32(local,epoch);efs_store_be32(local+4,loc.reject_below);
+    loc.established=epoch;local_pack(local,&loc);
     struct efs_kv_item items[2]={
         {EFS_KV_PUT,keys[0],lengths[0],global,sizeof(global)},
         {EFS_KV_PUT,keys[1],lengths[1],local,sizeof(local)}
@@ -461,8 +513,9 @@ int efs_session_fence_local(struct efs_kv *kv, uint32_t shard,
  * identity or an epoch not yet established here is UNREGISTERED (admit and
  * resend); an epoch below the durable floor or below the established epoch
  * is FENCED (never resend). Absence is never permission. */
-int efs_session_accept(struct efs_kv *kv, uint32_t shard,
-                       const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch)
+int efs_session_accept_floor(struct efs_kv *kv, uint32_t shard,
+                             const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch,
+                             uint64_t *floor_op, uint64_t *floor_wait)
 {
     struct efs_sess_local loc;
     int rc;
@@ -483,7 +536,17 @@ int efs_session_accept(struct efs_kv *kv, uint32_t shard,
         return EFS_ERR_FENCED;
     if (loc.established != epoch)
         return EFS_ERR_UNREGISTERED;
+    if (floor_op)
+        *floor_op = loc.floor_epoch == epoch ? loc.floor_op : 0;
+    if (floor_wait)
+        *floor_wait = loc.floor_epoch == epoch ? loc.floor_wait : 0;
     return EFS_OK;
+}
+
+int efs_session_accept(struct efs_kv *kv, uint32_t shard,
+                       const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch)
+{
+    return efs_session_accept_floor(kv, shard, uuid, epoch, NULL, NULL);
 }
 
 int efs_session_prepare_namespace(struct efs_kv *kv,uint32_t shard,
@@ -519,26 +582,28 @@ int efs_session_prepare_owner(struct efs_kv *kv, uint32_t shard,
     if (rc != EFS_OK)
         return rc;
     /* The EXCL image is this second read; authorize it from its own bytes
-     * (a fence between the two reads must refuse, not become the image). */
+     * (a fence between the two reads must refuse, not become the image).
+     * The row is rewritten with the very bytes read, never re-serialized
+     * (K150: floors are part of the image). */
     struct efs_sess_local local;
-    rc = load_local(kv, shard, uuid, &local);
+    uint8_t key[EFS_KV_KEY_MAX], value[EFS_SESS_LOCAL_VAL + 1];
+    uint32_t len = 0, vn = sizeof(value);
+    rc = efs_kv_key_sess_local(shard, uuid, key, &len);
+    if (rc == EFS_OK)
+        rc = efs_kv_get(kv, key, len, value, &vn);
     if (rc == EFS_ERR_NOT_FOUND)
         return EFS_ERR_UNREGISTERED;
+    if (rc != EFS_OK)
+        return rc;
+    rc = local_unpack(value, vn, &local);
     if (rc != EFS_OK)
         return rc;
     if (epoch < local.reject_below || epoch < local.established)
         return EFS_ERR_FENCED;
     if (local.established != epoch)
         return EFS_ERR_UNREGISTERED;
-    uint8_t key[EFS_KV_KEY_MAX], value[EFS_SESS_LOCAL_VAL];
-    uint32_t len = 0;
-    rc = efs_kv_key_sess_local(shard, uuid, key, &len);
-    if (rc != EFS_OK)
-        return rc;
-    efs_store_be32(value, local.established);
-    efs_store_be32(value + 4, local.reject_below);
-    return efs_txn_prepare_excl_value(kv, txid, parts, key, len, value, sizeof(value), EFS_TXN_PUT,
-                                      value, sizeof(value));
+    return efs_txn_prepare_excl_value(kv, txid, parts, key, len, value, EFS_SESS_LOCAL_VAL, EFS_TXN_PUT,
+                                      value, EFS_SESS_LOCAL_VAL);
 }
 
 /* Legacy version 2: normal-open bit + pending-CREATE bit + exact token. There are
@@ -1179,7 +1244,8 @@ static int lease_guarded_edge(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
        q->ack>=q->id.seq || !flags || (flags&~7u) ||
        (flags&(EFS_LEASE_EDGE_OPEN|EFS_LEASE_EDGE_CLOSE))==3u ||
        !!(flags&EFS_LEASE_EDGE_CLEAR_PENDING)!=!!token)return EFS_ERR_INVAL;
-    int rc=efs_session_accept(kv,shard,q->id.client_uuid,q->id.session_epoch);
+    uint64_t shard_floor=0;
+    int rc=efs_session_accept_floor(kv,shard,q->id.client_uuid,q->id.session_epoch,&shard_floor,NULL);
     if(rc!=EFS_OK)return rc;
     rc=edge_window_key(shard,q->id.client_uuid,q->id.session_epoch,wkey,&wklen);
     if(rc==EFS_OK)rc=edge_window_load(kv,wkey,wklen,&window);
@@ -1189,7 +1255,7 @@ static int lease_guarded_edge(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
     edge_be64(identity,ino);edge_be64(identity+8,gen);efs_store_be32(identity+16,flags);
     edge_be64(identity+20,token);efs_store_be32(identity+28,deferred?UINT32_C(0x434c4f53):UINT32_C(0x4c454153));
     efs_hash(identity,sizeof(identity),digest);
-    if(q->id.seq<=window.floor)return EFS_ERR_STALE;
+    if(q->id.seq<=window.floor || q->id.seq<=shard_floor)return EFS_ERR_STALE;
     for(unsigned i=0;i<window.count;i++)if(window.replies[i].seq==q->id.seq)
         return memcmp(window.replies[i].digest,digest,32)?EFS_ERR_PROTO:window.replies[i].rc;
 
@@ -1322,7 +1388,8 @@ static int lease_guarded_probe(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
        (flags&(EFS_LEASE_EDGE_OPEN|EFS_LEASE_EDGE_CLOSE))==3u ||
        !!(flags&EFS_LEASE_EDGE_CLEAR_PENDING)!=!!token)return EFS_ERR_INVAL;
     uint32_t shard=efs_kv_inode_shard(ino),klen=0;
-    int rc=efs_session_accept(kv,shard,q->id.client_uuid,q->id.session_epoch);
+    uint64_t shard_floor=0;
+    int rc=efs_session_accept_floor(kv,shard,q->id.client_uuid,q->id.session_epoch,&shard_floor,NULL);
     uint8_t key[EFS_KV_KEY_MAX],identity[32]={0},digest[32];
     struct edge_window window;
     if(rc==EFS_OK)rc=edge_window_key(shard,q->id.client_uuid,q->id.session_epoch,key,&klen);
@@ -1330,7 +1397,7 @@ static int lease_guarded_probe(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
     if(rc!=EFS_OK)return rc;
     for(unsigned i=0;i<window.count;i++)
         if(efs_kv_inode_shard(window.replies[i].ino)!=shard)return EFS_ERR_PROTO;
-    if(q->id.seq<=window.floor)return EFS_ERR_STALE;
+    if(q->id.seq<=window.floor || q->id.seq<=shard_floor)return EFS_ERR_STALE;
     edge_be64(identity,ino);edge_be64(identity+8,gen);efs_store_be32(identity+16,flags);
     edge_be64(identity+20,token);efs_store_be32(identity+28,deferred?UINT32_C(0x434c4f53):UINT32_C(0x4c454153));
     efs_hash(identity,sizeof(identity),digest);
@@ -1402,4 +1469,194 @@ int efs_close_step_apply(struct efs_kv *kv,efs_ino_t ino,
         if(rc!=EFS_ERR_NOT_FOUND)return rc;
     } else return rc;
     return efs_kv_del(kv,key,len);
+}
+
+/* ---- K150: collection of acknowledged receipt windows ------------------- */
+
+#define COLLECT_ITEMS (3u + EDGE_SLOTS + 1u)
+struct collect_batch {
+    struct efs_kv_item items[COLLECT_ITEMS];
+    uint8_t keys[COLLECT_ITEMS][EFS_KV_KEY_MAX];
+    uint32_t klen[COLLECT_ITEMS];
+    uint32_t n;
+};
+
+static int collect_del(struct efs_kv *kv, struct collect_batch *b, const uint8_t *key, uint32_t klen)
+{
+    int rc = efs_txn_key_exclusive(kv, key, klen);
+    if (rc != EFS_OK)
+        return rc;
+    if (b->n >= COLLECT_ITEMS - 1)
+        return EFS_ERR_OVERFLOW;
+    memcpy(b->keys[b->n], key, klen);
+    b->klen[b->n] = klen;
+    b->items[b->n] = (struct efs_kv_item){EFS_KV_DEL, b->keys[b->n], klen, NULL, 0};
+    b->n++;
+    return EFS_OK;
+}
+
+/* One OPID or WAIT window. 1 = collectable (queued for deletion when present),
+ * 0 = a receipt above the ack or an intent keeps it, <0 = error. *wm = the
+ * window's watermark after the ack. */
+static int collect_opid_window(struct efs_kv *kv, struct collect_batch *b, uint32_t shard,
+                               const uint8_t *uuid, uint32_t epoch, uint64_t ack, int wait,
+                               uint64_t *wm)
+{
+    uint8_t key[EFS_KV_KEY_MAX], val[EFS_OPID_VAL_MAX];
+    uint32_t klen = 0, vlen = sizeof(val);
+    struct efs_opid_window w;
+    int rc = wait ? efs_kv_key_wait_window(shard, uuid, epoch, key, &klen)
+                  : efs_kv_key_opid(shard, uuid, epoch, key, &klen);
+    if (rc != EFS_OK)
+        return rc;
+    rc = efs_kv_get(kv, key, klen, val, &vlen);
+    if (rc == EFS_ERR_NOT_FOUND)
+        return 1;
+    if (rc != EFS_OK)
+        return rc;
+    rc = efs_opid_window_unpack(&w, val, vlen);
+    if (rc != EFS_OK)
+        return rc;
+    (void)efs_opid_ack(&w, ack);
+    if (w.ncache || w.bitmap)
+        return 0;
+    rc = collect_del(kv, b, key, klen);
+    if (rc == EFS_ERR_BUSY)
+        return 0;
+    if (rc != EFS_OK)
+        return rc;
+    if (w.highest_contiguous_seq > *wm)
+        *wm = w.highest_contiguous_seq;
+    return 1;
+}
+
+static int collect_edge_window(struct efs_kv *kv, struct collect_batch *b, uint32_t shard,
+                               const uint8_t *uuid, uint32_t epoch, uint64_t ack, uint64_t *wm)
+{
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t klen = 0;
+    struct edge_window w;
+    uint8_t raw[EDGE_WINDOW_MAX];
+    uint32_t rawn = sizeof(raw);
+    int rc = edge_window_key(shard, uuid, epoch, key, &klen);
+    if (rc == EFS_OK)
+        rc = efs_kv_get(kv, key, klen, raw, &rawn);
+    if (rc == EFS_ERR_NOT_FOUND)
+        return 1;
+    if (rc == EFS_OK)
+        rc = edge_window_load(kv, key, klen, &w);
+    if (rc != EFS_OK)
+        return rc;
+    for (unsigned i = 0; i < w.count; i++)
+        if (w.replies[i].seq > ack)
+            return 0;
+    /* The closed-lease tombstones of the retired replies go with the window,
+     * exactly as lease_guarded_edge retires them (their replay verdicts are
+     * the floor now). */
+    for (unsigned i = 0; i < w.count; i++) {
+        uint8_t lkey[EFS_KV_KEY_MAX];
+        uint32_t lklen = 0;
+        struct edge_lease old;
+        rc = efs_kv_key_lease(shard, w.replies[i].ino, w.replies[i].gen, uuid, epoch,
+                              lkey, &lklen);
+        if (rc == EFS_OK)
+            rc = edge_lease_load(kv, lkey, lklen, &old);
+        if (rc != EFS_OK)
+            return rc;
+        if (!old.flags && old.seq == w.replies[i].seq) {
+            rc = collect_del(kv, b, lkey, lklen);
+            if (rc == EFS_ERR_BUSY)
+                return 0;
+            if (rc != EFS_OK)
+                return rc;
+        }
+    }
+    rc = collect_del(kv, b, key, klen);
+    if (rc == EFS_ERR_BUSY)
+        return 0;
+    if (rc != EFS_OK)
+        return rc;
+    if (w.floor > *wm)
+        *wm = w.floor;
+    return 1;
+}
+
+int efs_session_collect(struct efs_kv *kv, uint32_t shard,
+                        const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch,
+                        uint64_t ack_op, uint64_t ack_wait, int *skipped)
+{
+    struct efs_sess_local loc;
+    static __thread struct collect_batch b;
+    uint8_t lkey[EFS_KV_KEY_MAX], lval[EFS_SESS_LOCAL_VAL];
+    uint32_t lklen = 0;
+    if (!kv || !uuid || !skipped || !epoch || shard >= EFS_SESSION_BITS ||
+        ack_op == UINT64_MAX || ack_wait == UINT64_MAX)
+        return EFS_ERR_INVAL;
+    *skipped = 0;
+    int rc = load_local(kv, shard, uuid, &loc);
+    if (rc == EFS_ERR_NOT_FOUND)
+        return EFS_OK;
+    if (rc != EFS_OK)
+        return rc;
+    /* A fenced or replaced epoch's ack never touches another epoch's floors. */
+    if (loc.established != epoch || epoch < loc.reject_below)
+        return EFS_OK;
+    uint64_t fop = loc.floor_epoch == epoch ? loc.floor_op : 0;
+    uint64_t fwt = loc.floor_epoch == epoch ? loc.floor_wait : 0;
+    /* Any transaction of this session on this shard guards or images this
+     * row (prepare_namespace, prepare_owner): the collect skips, never BUSY. */
+    rc = efs_kv_key_sess_local(shard, uuid, lkey, &lklen);
+    if (rc == EFS_OK)
+        rc = efs_txn_key_exclusive(kv, lkey, lklen);
+    if (rc == EFS_OK)
+        rc = efs_txn_key_guarded(kv, lkey, lklen);
+    if (rc == EFS_ERR_BUSY) {
+        *skipped = 1;
+        return EFS_OK;
+    }
+    if (rc != EFS_OK)
+        return rc;
+    b.n = 0;
+    uint64_t wm_op = 0, wm_wait = 0;
+    int op_ok = 0, wait_ok = 0;
+    if (ack_op) {
+        uint32_t mark = b.n;
+        op_ok = collect_opid_window(kv, &b, shard, uuid, epoch, ack_op, 0, &wm_op);
+        if (op_ok > 0)
+            op_ok = collect_edge_window(kv, &b, shard, uuid, epoch, ack_op, &wm_op);
+        if (op_ok < 0)
+            return op_ok;
+        if (!op_ok) {
+            b.n = mark;
+            *skipped = 1;
+        }
+    }
+    if (ack_wait) {
+        uint32_t mark = b.n;
+        wait_ok = collect_opid_window(kv, &b, shard, uuid, epoch, ack_wait, 1, &wm_wait);
+        if (wait_ok < 0)
+            return wait_ok;
+        if (!wait_ok) {
+            b.n = mark;
+            *skipped = 1;
+        }
+    }
+    if (!b.n)
+        return EFS_OK; /* nothing to delete: the row is not written */
+    if (op_ok > 0) {
+        uint64_t f = ack_op > wm_op ? ack_op : wm_op;
+        if (f > fop)
+            fop = f;
+    }
+    if (wait_ok > 0) {
+        uint64_t f = ack_wait > wm_wait ? ack_wait : wm_wait;
+        if (f > fwt)
+            fwt = f;
+    }
+    loc.floor_epoch = epoch;
+    loc.floor_op = fop;
+    loc.floor_wait = fwt;
+    local_pack(lval, &loc);
+    b.items[b.n++] = (struct efs_kv_item){EFS_KV_PUT, lkey, lklen, lval, EFS_SESS_LOCAL_VAL};
+    return efs_kv_batch(kv, b.items, b.n);
 }

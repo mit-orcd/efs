@@ -39,6 +39,7 @@ static inline int efs_session_busy_retry_ok(const uint8_t *payload, uint32_t ple
            ((payload[2] == 0 && plen == 23) ||
             (payload[2] == EFS_MD_SESS_FENCE_LOC && plen == 1 + EFS_MD_SESS_FENCE_LOC_LEN) ||
             (payload[2] == EFS_MD_SESS_ACK && plen == 1 + EFS_MD_SESS_ACK_LEN) ||
+            (payload[2] == EFS_MD_SESS_COLLECT && plen == 1 + EFS_MD_SESS_COLLECT_LEN) ||
             (payload[2] == EFS_MD_SESS_STORAGE_FENCE && plen == 23));
 }
 /* A cleanup step's BUSY that the server certified as a no-op (zero
@@ -107,6 +108,17 @@ struct efs_session_revoke_result {
 /* The whole barrier. OK only when the owner reads ACTIVE at the new epoch
  * after FINISH and every cleanup phase; any other result leaves the barrier
  * resumable by a later fence (it never reports a partial one as done). */
+/* K150: raise the acknowledgement floor of every shard the session touched to the client's contiguous
+ * acks and delete the receipt windows below it. One GET per bitmap word, one COLLECT per (word, group).
+ * *skipped counts shards the server left alone (a reply above the ack, or a transaction on the session's
+ * row): run another sweep once the ack has moved. A failure leaves the sweep repeatable; every step is
+ * idempotent and no floor ever decreases. */
+struct efs_session_collect_result {
+    uint32_t ntouch, skipped, commands;
+};
+int efs_session_collect_sweep(const struct efs_session_rpc *, const uint8_t uuid[EFS_OPID_UUID_LEN],
+                              uint32_t epoch, uint64_t ack_op, uint64_t ack_wait,
+                              struct efs_session_collect_result *res);
 int efs_session_revoke(const struct efs_session_rpc *, const uint8_t uuid[EFS_OPID_UUID_LEN],
                        struct efs_session_revoke_result *);
 #endif

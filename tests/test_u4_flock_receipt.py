@@ -21,6 +21,7 @@ code=prefix+r'''
 #include "efs/lock.h"
 #include "efs/protocol.h"
 '''+common.init[common.ia:common.ib]+body+adapter+helpers+r'''
+int efs_session_floor_covers(struct efs_kv*kv,uint32_t sh,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t e,int sp,uint64_t seq){(void)kv;(void)sh;(void)u;(void)e;(void)sp;(void)seq;return 0;} /* K150: nothing collected in this harness */
 static struct efs_lock_req request(uint64_t seq,uint64_t ack,uint64_t owner){struct efs_lock_req r={.ino=42,.generation=1,.domain=EFS_LOCK_FLOCK,.type=EFS_LOCK_EX,.start=0,.end=UINT64_MAX,.owner={.uuid={1},.epoch=1,.kind=EFS_LOCK_OFD,.id=owner}};struct efs_meta_setattr a=attrs(seq,ack,0);r.request=a.request;return r;}
 static int grant(struct efs_kv*kv,uint64_t seq,uint64_t ack,uint64_t owner){struct efs_lock_req r=request(seq,ack,owner);return efs_lock_grant(kv,&r);}
 static int release(struct efs_kv*kv,uint64_t seq,uint64_t ack,uint64_t owner){struct efs_lock_req r=request(seq,ack,owner);return efs_lock_release(kv,&r);}
