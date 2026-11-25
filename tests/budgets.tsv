@@ -451,6 +451,7 @@ python3 tests/test_writer_deadline.py	30	1	fast suite, 30 s ceiling	test	client/
 python3 tests/test_truncate_admission.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.namespace	Exercise production FUSE truncate with failed flush and nested deadlines
 python3 tests/test_truncate_read_reuse.py	30	1	fast suite, 30 s ceiling	test	server/raft_host,sim	Run the production truncate handler
 python3 tests/test_truncate_prefix.py	30	1	fast suite, 30 s ceiling	test	client/ops	#include "client_internal.h" #include <assert.h> #include <stdlib.h> #include <string.h> struct efs_client
+python3 tests/test_truncate_capture.py	5	1	fast suite, 5 s ceiling (schema checks on canned records, 0.06 s on the Mac); row added at wave 124, the test arrived on devel without one	test	harness	Truncate capture schema validator accepts bounded records and refuses malformed, oversized and out-of-order ones
 python3 tests/test_span_selection.py	30	1	fast suite, 30 s ceiling	test	client/write	A partial overwrite must never publish only its uncovered suffix
 python3 tests/test_kv_wal_faults.py	30	1	fast suite, 30 s ceiling	test	common/checksum	Production WAL: failed writes/syncs cannot ACK later bytes behind damage
 python3 tests/test_create_errors.py	30	1	fast suite, 30 s ceiling	test	client/ops	Exercise production create result/error mapping with overlapping RPC outcomes
@@ -855,6 +856,7 @@ python3 tests/test_pressure_notifications.py	30	1	fast suite, 30 s ceiling	test	
 python3 tests/test_pressure_signals.py	10	1	solo 0.25 s (3 runs, x86-64); 0.7 to 1.5 s in 20 runs with 24 spinners on 8 cores	test	client/bufpool	Fence, commit, read unpin and dcache pin release wake a pressure wait; a pass without an event blocks; wake by room; credit release judged after the decrement
 python3 tests/test_readdir_phase_observer.py	30	1	fast suite, 30 s ceiling	test	harness	thread-scoped readdir phase observer native control
 python3 tests/test_concurrent_create_observer.py	30	1	new native observer test; includes unchanged 15s timeout gate	test	harness	Concurrent-create diagnostic preserves actual case and watchdog, error propagation and nonblocking bounded observations
+python3 tests/test_soak_roundtrip_phase_only.py	30	1	fast suite, 30 s ceiling (one native control with its own bounded wait, 15.8 s on the Mac); row added at wave 124, the test arrived on devel without one	test	harness	Soak roundtrip phase-only capture: bounded phase datagrams for names_crazy_roundtrip, no missing phase, no overflow
 python3 tests/test_soak_names_phase_only.py	30	1	local native controls and 15 s injected worker timeout; Linux budget validation owed	test	harness	Bounded filename operation phases and original deadline
 python3 tests/test_soak_diagnostic_lease.py	10	1	bounded local lease and real-child revocation controls	test	harness	Manifest pinning, strict lease expiry and bounded file reads
 python3 tests/test_soak_diagnostic_containment.py	10	1	local unit snapshot refusal controls	test	harness	Exact diagnostic unit membership and resource preflight
