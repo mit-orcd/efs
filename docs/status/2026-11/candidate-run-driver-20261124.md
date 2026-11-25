@@ -120,6 +120,8 @@ Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/
 
 ## Phase 2 commands (prepared, not run)
 
+The dry run is built from this branch's head, not from a wave: the product is devel `<commit>` and the driver is `<branch head>`; both commits are filled in at the start signal, after merging the then-current devel.
+
 **Scope of the dry run (coordinator, Nov 25).** `--skip SK,SR,SIT,SIR` leaves out the 4 hour soaks (TCP `SK`, RDMA `SR`) and the two 8 hour stalled-follower runs; those go once, on the final candidate (D60 question 4). The dry run finds broken commands and failing rows. TCP is about 11.0 h, RDMA about 4.4 h. Rows that depend only on these groups (K022, K108, K109, K113) read NOTRUN with every check SKIP in the dry run, reason "skipped in this attempt: SK,SIT,SIR" (coordinator: no separate SKIP row verdict); K015, K029 and K043 lose their SK and SR checks (SKIP) and keep OT and OR. Their Owed lines ask for an RDMA soak: the user decided to add one (D63), group `SR`.
 
 **Host facts (coordinator, probed read-only Nov 25).** Both hosts have `/dev/fuse`, `/usr/bin/fusermount3`, Python 3.9.25 and ior at `$HOME/efs-tools/ior-4.0.0/bin/ior` (shared home); fstor007 has valgrind, node9900 does not (no group needs it). `efs-fuse` is built only with libfuse from a prefix: `EFS_FUSE_PREFIX=/data1/efs/deps/libfuse` on node9900 (read-only use), `EFS_FUSE_PREFIX=/tmp/efs-merge117-fuse` on fstor007 (leave that directory alone). `TMPDIR=/tmp/efs-s6-tmp`. Build with `EFS_GIT_ID=<full sha>` so the identity gate matches. The RDMA address on fstor007 is 172.16.4.127 (netdev `ibp33s0f0` behind `mlx5_0`).
