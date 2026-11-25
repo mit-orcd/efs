@@ -888,6 +888,10 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_raft_slow_sync.py
 	python3 tests/test_host_inbox.py
 	python3 tests/test_k121_recapture.py
+	python3 tests/test_k165_rename_stale_pause.py
+	python3 tests/test_k165_pin_source.py
+	python3 tests/test_k165_drop_faults.py
+	python3 tests/test_k165_report_wait.py
 	python3 tests/test_host_batch_handoff.py
 	python3 tests/test_receive_persist.py
 	python3 tests/test_raft_sync_rotation.py
@@ -1052,6 +1056,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_wb_interface
 	./tests/test_open_interface
 	./tests/test_find_res_interface
+	./tests/test_find_res_interface close_is_not_refused_at_fetch_limit
 	./tests/test_put_window_interface
 	./tests/test_group_view
 	./tests/test_append_queue
@@ -1765,3 +1770,11 @@ test-unlock-diagnostics:
 	python3 -O scripts/evidence/unlock-refusal/check.py
 	python3 scripts/evidence/unlock-refusal/test_classification.py
 	python3 -O scripts/evidence/unlock-refusal/test_classification.py
+
+.PHONY: test-enomem-contracts-local
+test-enomem-contracts-local:
+	python3 scripts/evidence/enomem-admission/test_readiness.py
+	python3 scripts/evidence/enomem-admission/test_campaign_contract.py
+	python3 scripts/evidence/enomem-admission/test_namespace_proof.py
+	python3 scripts/evidence/enomem-admission/test_retirement.py
+	python3 scripts/evidence/enomem-admission/test_workload_result.py

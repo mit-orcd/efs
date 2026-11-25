@@ -596,3 +596,23 @@ bounded indexed markers without paths or payloads. See the
 [coverage phase readiness and containment handoff](../../results/soak/coverage-phase-readiness-20261123.md)
 for exact source, regression commands, mtime/listing collector wiring design and
 remaining launcher gates. No remote-ready launcher or EFS cause is claimed.
+
+## ENOMEM local launcher contracts
+
+`make test-enomem-contracts-local` checks supplied records and temporary local
+fixtures only. This target does not start a launcher, service, mount or VM.
+The implementation files are `scripts/evidence/enomem-admission/readiness.py`,
+`scripts/evidence/enomem-admission/campaign_contract.py`,
+`scripts/evidence/enomem-admission/namespace_proof.py`,
+`scripts/evidence/enomem-admission/retirement.py`, and
+`scripts/evidence/enomem-admission/workload_result.py`.
+Their controls are `scripts/evidence/enomem-admission/test_readiness.py`,
+`scripts/evidence/enomem-admission/test_campaign_contract.py`,
+`scripts/evidence/enomem-admission/test_namespace_proof.py`,
+`scripts/evidence/enomem-admission/test_retirement.py`, and
+`scripts/evidence/enomem-admission/test_workload_result.py`.
+
+Plans and valid receipts grant no execution or cleanup authority. The executable
+launcher, cgroup backend and privileged cleanup remain excluded and unqualified.
+Linux full-client execution, kernel limits, normal unmount and host-global
+closure remain NOTRUN. See [selective review](../../results/soak/enomem-contract-review-20261124.md).
