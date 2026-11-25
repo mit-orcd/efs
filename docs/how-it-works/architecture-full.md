@@ -1651,6 +1651,9 @@ living documents stay here, including the dated
 
 ### Current
 
+[P3-C private rehabilitation](../../results/stage3/p3c-rehabilitation-20261125.md): local correctness and mutation controls PASS; [mutation tool](../../scripts/evidence/p3c/mutations.py) and tests separable from the private optimization. Frozen P1, end-to-end A/B, Linux and affected Stage 2 remain NOTRUN. No performance acceptance or soak restart.
+[Proof experiment rehabilitation](../status/2026-11/stage3-proof-rehabilitation-20261125.md): portable GETCHUNKS safety oracle and bounded negative controls PASS locally on current scalar code and a private overlap candidate. Test/tool subset only; failed-first helper drain remains a product limitation. P1, real A/B and affected Stage 2 gates NOTRUN; P3-E/F remain OPEN.
+
 [ENOMEM launcher contract review](../../results/soak/enomem-contract-review-20261124.md): nonexecuting local contracts selected; executable launcher/backend and privileged cleanup remain OPEN and excluded. Soak stays stopped; K170 is not closed by diagnostic controls.
 
 [Ready diagnostic integration](../../results/soak/ready-integration-20261124.md): EBUSY, unlock, coverage, and bounded ENOMEM capture controls selected; no natural cause or product fix claimed. ENOMEM launcher remains OPEN. Soak stays stopped, interrupted before 24h with failures.

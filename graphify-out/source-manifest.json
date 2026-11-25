@@ -456,6 +456,8 @@
     "scripts/evidence/orcd/orcd_verify_existing.py": 3,
     "scripts/evidence/p3-ab/run_local.sh": 1,
     "scripts/evidence/p3-ab/startup_phases.py": 3,
+    "scripts/evidence/p3-ef/run_local.py": 2,
+    "scripts/evidence/p3c/mutations.py": 1,
     "scripts/evidence/p3d/mac-cond.h": 2,
     "scripts/evidence/p3d/probe.c": 11,
     "scripts/evidence/p3d/run.py": 2,
@@ -1787,6 +1789,7 @@
     "tests/test_put_tcp_frame.py": 2,
     "tests/test_put_ticket.c": 17,
     "tests/test_put_ticket_batch.py": 2,
+    "tests/test_put_ticket_compact.py": 1,
     "tests/test_put_ticket_owner.py": 1,
     "tests/test_put_ticket_rpc.py": 1,
     "tests/test_put_ticket_settle_apply.py": 1,
@@ -1981,6 +1984,7 @@
     "tests/test_soak_write_diagnostics.py": 9,
     "tests/test_span_selection.py": 1,
     "tests/test_sparse_metadata.py": 1,
+    "tests/test_stage3_getchunks_proofs.py": 1,
     "tests/test_stage3_round_phases.py": 6,
     "tests/test_stage3_tiny_ticket_rounds.py": 1,
     "tests/test_stage_evict.c": 6,
@@ -2101,7 +2105,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "d2ccdf067bfc1a293965ccfdd807f1deba8f491b941b3ef9abe228d2858b7d53",
+    "Makefile": "71382923285516a12fd6b4a7c3ba347f632dfc6cb1cbca60391311fbef73bf34",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -2604,6 +2608,8 @@
     "scripts/evidence/orcd/orcd_verify_existing.py": "d3452f57c62e3d72505345ce959248efb563bf167cb2311dd4b184fe2f5551c8",
     "scripts/evidence/p3-ab/run_local.sh": "c47e9f72b272eb052860eec0dbe8d30bc4509a52db1f0fdf2b8811005cfb9a68",
     "scripts/evidence/p3-ab/startup_phases.py": "085ed8fdddfe53280b0f6b637b162d81532fcea7f1ed55c2fb1c88c5d788ace4",
+    "scripts/evidence/p3-ef/run_local.py": "0460dd6fb197f42e607aaf0dad94eef12028de3c835af3aa8973269b76d18b3f",
+    "scripts/evidence/p3c/mutations.py": "e7d0f913e5f231a9fdae2e7590020a2120e6e338bd214c57360107d7c8d667ec",
     "scripts/evidence/p3d/mac-cond.h": "30431dc2f0be28a7de77416305c72e43a1c9c6b9e96a1ab2d4b8b83973b450c1",
     "scripts/evidence/p3d/probe.c": "14827dff0a37514b4c3554523fefacd446b0ec0e0fef2a35be7951aae5f12230",
     "scripts/evidence/p3d/run.py": "d630f56d67dbb34965b1cff830232e2377f32bfb6ab531ba3f33acefb54a6468",
@@ -3146,7 +3152,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "51475fbc2842ef969a2ba8a0b554daf22e3521e7c8b7ad7bcecd0439072b9eb8",
+    "tests/budgets.tsv": "3d37f818c994e9081dc1e5a73b4d04048f6ed42cf66a3992b8845de354916ba2",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -3950,7 +3956,8 @@
     "tests/test_put_tcp_frame.py": "22f7a7de182e3c7e9b610f7c25e5a62cd534f19c18f48583de7ad87d04f03ca2",
     "tests/test_put_ticket.c": "81d1d2249da5ea02b3e72a14208cd706da48c83e176fdc8f5716e8064c512725",
     "tests/test_put_ticket_batch.py": "cdc3e2326e476e74a5ee89e544eb0b4f400f8c12d4836543ad73803e53da70a5",
-    "tests/test_put_ticket_owner.py": "68725be05cd3091738a9d8ae490ca662c225cf2de2f1c29cd9982857681e3f0a",
+    "tests/test_put_ticket_compact.py": "e5bd1e59edad05447cda0e66ddefaddf788c38ba08bb2831ce05c49ae9a1b602",
+    "tests/test_put_ticket_owner.py": "e8c4858ea35a086e3392bcf75c3f73f29f539afbedb3476094ab8427dce5a5be",
     "tests/test_put_ticket_rpc.py": "3a5cb42f80fc3224a96ce629facff6f5b2fda7eaa0cdfaac487e1f9db0ea01e3",
     "tests/test_put_ticket_settle_apply.py": "c28f636b4f751b2d110f403f982ae5c338d783682d7afe13e077a8f37840adb0",
     "tests/test_put_upload_server.c": "8fe8e37ea8e2bf33cac1a044eb33c1960c537c6dac28aadb2cf48addc70492cb",
@@ -4144,6 +4151,7 @@
     "tests/test_soak_write_diagnostics.py": "fd64b61de069996b62f2ab002d9c53818b91052bb569a3faa953e00228e7baf4",
     "tests/test_span_selection.py": "bced037667e2d94aa6921ee6583efb27a4e299114e72241f962ae511e7df7bb1",
     "tests/test_sparse_metadata.py": "3958ff4f6f5d5d643a0725779cec11431abf7e2451512fe655787e19838e3e02",
+    "tests/test_stage3_getchunks_proofs.py": "2eb97ddc52a102b4b52cfbf0dd999eeb133821abf7e1944fd6d5622099e75aae",
     "tests/test_stage3_round_phases.py": "ef0debda8bb22843c2fedc8449767271c9e22b6ce590fc38cc8534c6dd78cb2b",
     "tests/test_stage3_tiny_ticket_rounds.py": "695d9d01130db9e6bfad013135bc3808fa9bad2b916c85f946f7b7195e4a06f8",
     "tests/test_stage_evict.c": "e7f7599f010e1d3efe9baf6d7a92ac0efb66dea0566d9b657461b5ea357faf24",
@@ -4263,10 +4271,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3145
+    "calls": 3147
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "ec999268e8004ab0230fc7b57c58aa6909fd6507"
+  "source_commit": "96ac31e465b8faeb01c7a10648f8464fd7876cef"
 }
