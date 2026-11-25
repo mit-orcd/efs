@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 from pathlib import Path
-import hashlib,json,os,subprocess,sys,tempfile
+import hashlib,json,os,subprocess,sys,tempfile,shlex
 from discriminator import instrument,classify
 root=Path(__file__).resolve().parents[3];here=Path(__file__).resolve().parent
 w=(root/'src/client/efs_fuse/write.c').read_text();a=(root/'src/client/efs_fuse/append.c').read_text()
@@ -17,9 +17,9 @@ runner=runner.replace("+fn('fuse_write_admit')", "+fn('diagnostic_admit_inner')+
 runner=runner.replace('cleanup(0);\n}', 'cleanup(0);enomem_dump(stdout,1);\n}')
 with tempfile.TemporaryDirectory() as tmp:
     p=Path(tmp)/'combined.c';p.write_text(a1+'\n'+w1)
-    env=dict(os.environ,PRESSURE_WAIT_SOURCE=str(p),EXTRA_CFLAGS='-I'+str(here))
+    env=dict(os.environ,PRESSURE_WAIT_SOURCE=str(p),EXTRA_CFLAGS=os.environ.get('EXTRA_CFLAGS','')+' -I'+shlex.quote(str(here)))
     boot='exec(compile('+repr(runner)+',"diagnostic-owner","exec"),{"__file__":'+repr(str(here.parent/'enomem-branches/run.py'))+'})'
-    result=subprocess.run([sys.executable,'-c',boot],capture_output=True,text=True,env=env,timeout=30)
+    result=subprocess.run([sys.executable,'-c',boot,*sys.argv[1:]],capture_output=True,text=True,env=env,timeout=30)
     if result.returncode:raise AssertionError(result.stderr)
     capture=[];complete=0;stages=set()
     for line in result.stdout.splitlines():
@@ -62,7 +62,7 @@ int main(int argc,char **argv){
 }
 '''
     p=Path(tmp)/'capture.c';p.write_text(c);exe=p.with_suffix('')
-    subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-I'+str(here),str(p),'-o',str(exe)],check=True,timeout=15)
+    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-I'+str(here),str(p),'-o',str(exe)],check=True,timeout=15)
     good=''
     for mode in range(4):
         out=subprocess.check_output([str(exe),str(mode)],text=True,timeout=5)
