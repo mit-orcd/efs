@@ -80,8 +80,10 @@ A copy of devel `d8c094684` with a log line at each ENOMEM site and at each refu
   next pass at once. A pass is now classified by `efs_dcache_puts_done()` (PUTs that succeeded, process-wide): if it moved the writer goes round
   again (it made progress); if not, `efs_buf_pressure_scratch(0)` leaves the waiter asleep unless another thread raised an event since the pass began
   (`foreign`, set where `pressure_changed_locked` wakes a waiter from a thread other than its own; the waiter arms `scratch` before the pass,
-  `efs_buf_pressure_scratch_arm`). The wait ends with room freed by others or the deadline (EAGAIN), never by the pass's own events. Cost: a pass that
-  failed but freed room for itself waits for another thread rather than retrying; its retry would meet the same refusal. The unit mode `failput` is this case.
+  `efs_buf_pressure_scratch_arm`). A lone writer has no other thread to raise an event, so a pass that published nothing but left room for a copy and its
+  parity (`scratch_room_locked`, the room its own freed copies made) gets one immediate retry (`w->idle`, `bufpool.c` `efs_buf_pressure_scratch`); a second pass
+  in a row that publishes nothing waits, for another thread's event or the deadline (EAGAIN). So at most 2 passes per wait without an event, and a transient
+  failure (the unit mode `transient`: one writer, the first pass fails on parity, the second is clean) is admitted. `failput` is the persistent case: 2 flushes, 1 wait.
 - Precedence: a steal NOMEM set `pipe.rc` first and a later PUT storage error in the same pass did not override it, so a storage error would have been
   retried as a scratch wait; `flush_pipe_drain` now lets a non-NOMEM error replace a NOMEM. (A persistent storage error would have shown on the next pass
   without the NOMEM, so it could only be delayed, not hidden; fixed anyway.)

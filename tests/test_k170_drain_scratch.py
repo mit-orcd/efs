@@ -37,7 +37,7 @@ code = r'''
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-static int fail_malloc,inline_fail,report_rc,noise;static unsigned puts_done;
+static int fail_malloc,inline_fail,inline_once,report_rc,noise;static unsigned puts_done;
 static void *test_malloc(size_t n){return fail_malloc?NULL:malloc(n);}
 static pthread_mutex_t test_mu=PTHREAD_MUTEX_INITIALIZER;
 static unsigned calls;
@@ -110,6 +110,7 @@ int efs_dcache_flush_pressure_ino(efs_ino_t ino){
  }
  for(int i=0;i<=PIPE;i++)ok[i]=i<n?0:-1;
  pthread_t w;assert(!pthread_create(&w,NULL,put_worker,ok));assert(!pthread_join(w,NULL));
+ if(inline_once)inline_fail=0;                 /* a transient refusal: the next pass is clean */
  for(int i=0;i<n;i++){
   efs_buf_free(cp[i],CH);
   pthread_mutex_lock(&test_mu);
@@ -311,13 +312,21 @@ int main(int argc,char **argv){
  }else if(!strcmp(argv[1],"failput")){
   /* Copies fit, every PUT then fails on its parity (inline parity outside the headroom) and the
    * cohort publishes nothing. Each such pass closes n PUT windows and frees n copies on this thread:
-   * none of that is a reason to run the pass again. One flush, one wait, the deadline. */
+   * none of that is a reason to run the pass again: one retry (room exists, nothing else will wake a
+   * lone writer), then one wait to the deadline. */
   prefill();inline_fail=1;
   setenv("K170_BUDGET_MS","200",1);
   unsigned c0=calls;
   run_writers(1);
   printf("failput rc=%d flushes=%u cond_waits=%u puts=%u\n",results[0],flushes,calls-c0,puts_done);
-  assert(results[0]==-EAGAIN&&flushes==1&&puts_done==0&&calls-c0<=2);
+  assert(results[0]==-EAGAIN&&flushes==2&&puts_done==0&&calls-c0<=2);
+ }else if(!strcmp(argv[1],"transient")){
+  /* A lone writer, no other thread: its first pass fails on a refused parity (transient), the retry
+   * is clean. Nothing else raises an event, so the one retry is what gets it admitted. */
+  prefill();inline_fail=1;inline_once=1;
+  run_writers(1);
+  printf("transient rc=%d flushes=%u puts=%u\n",results[0],flushes,puts_done);
+  assert(results[0]==0&&flushes>=2&&puts_done>0);
  }else if(!strcmp(argv[1],"small2")||!strcmp(argv[1],"small4")){
   /* A small memory budget scales the headroom down (efs_buf_fit_memory): with 2 or 4 chunks it must
    * still publish. The reserve takes only what leaves a copy and its parity. */
@@ -363,7 +372,7 @@ int main(int argc,char **argv){
  return 0;
 }
 '''
-modes = os.environ.get('K170_MODES', 'wake malloc mask partial late reserve failput small2 small4 reportbusy reporterr deadline scenario').split()
+modes = os.environ.get('K170_MODES', 'wake malloc mask partial late reserve failput transient small2 small4 reportbusy reporterr deadline scenario').split()
 with tempfile.TemporaryDirectory(prefix='efs-k170-') as d:
     p = Path(d) / 't.c'; p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + shlex.split(os.environ.get('EXTRA_CFLAGS', '')) +

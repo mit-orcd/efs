@@ -178,8 +178,14 @@ void efs_buf_pressure_scratch_arm(void)
 void efs_buf_pressure_scratch(int published)
 {
     pthread_mutex_lock(&g_bp_mu);
-    if (t_pressure_waiter)
-        t_pressure_waiter->changed = published || t_pressure_waiter->foreign;
+    struct efs_buf_pressure_waiter *w = t_pressure_waiter;
+    if (w) {
+        /* One retry of a pass that published nothing when room exists (a lone writer's transient
+         * failure has no other thread to wake it); a second one in a row waits for an event. */
+        int retry = !published && !w->foreign && !w->idle && scratch_room_locked();
+        w->idle = published || w->foreign ? 0 : w->idle | retry;
+        w->changed = published || w->foreign || retry;
+    }
     pthread_mutex_unlock(&g_bp_mu);
 }
 uint64_t efs_buf_alloc_refusals(void)
