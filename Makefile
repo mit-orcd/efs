@@ -380,6 +380,7 @@ test-fold-observation:
 	python3 tests/test_truncate_admission.py
 	python3 tests/test_truncate_read_reuse.py
 	python3 tests/test_truncate_prefix.py
+	python3 tests/test_truncate_capture.py
 	python3 tests/test_span_selection.py
 
 test-lookup-memo:
@@ -668,6 +669,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_soak_names_phase_only.py
 	python3 tests/test_soak_mtime_phase_only.py
 	python3 tests/test_soak_listing_phase_only.py
+	python3 tests/test_soak_roundtrip_phase_only.py
 	python3 tests/test_soak_names_launch.py
 	python3 tests/test_soak_put_attribution.py
 	python3 tests/test_readdir_phase_observer.py
@@ -1755,3 +1757,11 @@ tests/test_read_proof_shutdown_client: tests/live/read_proof_shutdown_client.c $
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
 $(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS): include/efs/metrics.h
+
+# Isolated unlock diagnostics; no services, mounts or remote execution.
+.PHONY: test-unlock-diagnostics
+test-unlock-diagnostics:
+	python3 scripts/evidence/unlock-refusal/check.py
+	python3 -O scripts/evidence/unlock-refusal/check.py
+	python3 scripts/evidence/unlock-refusal/test_classification.py
+	python3 -O scripts/evidence/unlock-refusal/test_classification.py

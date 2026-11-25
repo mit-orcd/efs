@@ -12,10 +12,10 @@
  * flush the inode's unpublished bytes first (efs_utimens_flush_dirty,
  * append.h).
  *
- * Failure behaviour: every handler replies a positive errno through
- * efs_rc_to_errno (fuse_internal.h, defined here): BUSY, AGAIN and
- * NOT_PRIMARY are EBUSY, never EIO (a leader freeze must not look like
- * corruption); ENOENT only for a genuinely absent name (I9); ENOTEMPTY,
+ * Failure behaviour: efs_rc_to_errno (fuse_internal.h, defined here)
+ * returns a negative errno: BUSY maps to EBUSY, AGAIN to EAGAIN;
+ * NOT_PRIMARY falls through to EIO. The low-level reply converts the sign;
+ * ENOENT only for a genuinely absent name (I9); ENOTEMPTY,
  * EACCES, EOVERFLOW, ENOMEM and EINVAL keep their meaning; anything else
  * is EIO. */
 
