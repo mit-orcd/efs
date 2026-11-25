@@ -117,6 +117,10 @@ assert abs(r['together_of_led'] - 0.3 / 0.9) < 1e-12, r
 assert r['distinct_nodes'] == {1: 0.3, 2: 0.6}, r
 assert r['changes'] == {0: 0, 2: 2}, r
 assert lp.summarize([(0.0, {0: 2, 2: 2})], end=4.0)['together'] == 1.0
+# probes that all failed: no group seen is not "every group led" and not a share of any kind
+e = lp.summarize([(0.0, {}), (1.0, {})], end=2.0)
+assert e['groups'] == [] and e['all_led'] == 0.0 and e['together'] == 0.0, e
+assert 'leads group' not in lp.format_report(e, members=[1, 2, 3])
 txt = lp.format_report(r, members=[1, 2, 3], events=[{'kind': 'stepdown', 'rc': 0},
                                                     {'kind': 'stepdown', 'rc': 1}], label='fixture')
 assert '| 1 | 90.0 % | 40.0 % |' in txt and '| no leader | 10.0 % | 0.0 % |' in txt, txt

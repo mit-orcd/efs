@@ -112,7 +112,7 @@ def summarize(samples, end=None):
                     changes[g] += 1
                 last[g] = n
         led = [s.get(g, 0) for g in groups]
-        if all(led):
+        if led and all(led):
             all_led += dt
             k = len(set(led))
             nodes_held[k] = nodes_held.get(k, 0.0) + dt
@@ -273,6 +273,9 @@ def run(a, restart=None):
     if a.json:
         Path(a.json).write_text(json.dumps(rec, indent=1) + '\n')
     print(format_report(summary, sorted(members), events, a.label))
+    quorum = len(members) // 2 + 1
+    print(f'Samples that reached a quorum of the {len(members)} members: '
+          f'{sum(1 for n in reached if n >= quorum)} of {len(reached)}.')
     return rec
 
 

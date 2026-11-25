@@ -298,8 +298,8 @@ member with room. If no eligible placement remains, the application gets
 `ENOSPC`, never a two-fragment acknowledgement because of quota refusal.
 Degraded acknowledgement for an unavailable member is a separate case. `used` counts fragment payload, not
 metadata, checksum tails or logs; compare with the physical `df` of each
-root. To change a quota, restart the node with another `--quota` (the
-`shrink-quota` is out of alpha: it is lost at restart and `--quota` is the supported way).
+root. To change a quota, restart the node with another `--quota`; that is the
+supported way (`shrink-quota` is out of alpha: it is lost at restart).
 
 ### Add a node
 

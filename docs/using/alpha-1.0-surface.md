@@ -9,7 +9,7 @@ For setup and everyday use, start with the [user guide](alpha-1.0-guide.md).
 **Re-audited Nov 24 at devel `f6704c81d`** ([Stage 2 documents page](../status/2026-11/stage2-documents-20261124.md)):
 43 `efs-mgmt` commands, 11 `efsd` options and 9 `efs-fuse` options are in
 `include/efs/cli_help.h` and all are named here or in another user page
-(`python3 tests/test_cli_docs.py`, PASS). The seven rows that were *proposed* were decided on Nov 24 (user, Nov 24);
+(`python3 tests/test_cli_docs.py`, PASS). The seven rows that were *proposed* were decided on Nov 24 ([D61](../status/decisions.md#d61--alpha-10-surface-the-proposed-operator-commands-user-nov-24));
 see the [record](#decision-of-the-proposed-rows-nov-24) at the end of this page.
 
 [Alpha guide](alpha-1.0-guide.md) · [POSIX subset](alpha-1.0-posix.md) ·
@@ -129,7 +129,7 @@ tracked in A8, not an invitation to restore alternate product behaviors.
 | `EFS_READ_PREFETCH`, `EFS_FUSE_SPLICE_READ`, `EFS_METADATA_BALANCE`, `EFS_QUERY_BACKEND`, `EFS_KV_BLOOM`, `EFS_RAFT_BATCH_NOOP`, `EFS_RAFT_BATCH_OVERLAP`, `EFS_UNMOUNT_REVOKE`, `EFS_RDMA_FIRST` | both | removed | Refused at startup (D42); one built-in behavior each. `EFS_RDMA_FIRST` is now `EFS_RDMA_TRACE=1` (diagnostics only) |
 | `EFS_READ_VERIFY` | client | removed | The client re-hash is built in (D42 GET-path audit); a set value stops efs-fuse |
 | `EFS_RAFT_APPLIED_INTERVAL_MS` | server | in (A8) | Checkpoint cadence (10..1000 ms) |
-| `--writers N` (efsd option) | server | in | Durable I/O workers (0..64): Justified (A8) on the [settings page](../how-it-works/settings.md); in on this page (user, Nov 24) |
+| `--writers N` (efsd option) | server | in | Durable I/O workers (0..64): Justified (A8) on the [settings page](../how-it-works/settings.md); in on this page ([D61](../status/decisions.md#d61--alpha-10-surface-the-proposed-operator-commands-user-nov-24)) |
 | `EFS_GC_BACKLOG_IDLE_MS` | server | removed (A8) | Refused at startup; 20 ms built in |
 | `EFS_FAULT_GC_DISABLE` | server | out | Test builds only (`EFS_FAULTS=1`); was `EFS_GC_DISABLE` |
 | `*_DBG`, `*_TRACE`, `*_PROF`, `*_OBS`, `EFS_LOG_TS`, `EFS_PERF_*`, `EFS_STRACE_*` | both | out | Observability and profiling |

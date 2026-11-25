@@ -1074,6 +1074,12 @@ def parse_members(text):
     return out
 
 
+def shape_valid(shape):
+    """Strict: exactly members and hosts (ints, not bools or floats) and private_ports (a bool)."""
+    return (type(shape) is dict and set(shape) == {'members', 'hosts', 'private_ports'}
+            and all(type(shape[k]) is int for k in ('members', 'hosts')) and type(shape['private_ports']) is bool)
+
+
 def g_topology(q, g):
     """A3/A4/A5: the members the cluster reports are the described nodes,
     all up, on how many distinct hosts; the profile goes into the fixture."""
@@ -1100,36 +1106,52 @@ def g_topology(q, g):
     down = sorted(ep for ep, (up, _) in members.items() if not up)
     if down:
         return FAIL, 'members down: ' + ', '.join(down)
-    # H2 (user, Nov 24): the shape is a property. PASS on the shape the matrix declares for this topology;
-    # a cluster that does not match its description, or declares none, stays NOTRUN (never FAIL).
-    actual = dict(members=len(members), hosts=len(hosts),
-                  private_ports=bool(c.get('owned') or c.get('private_cluster')))
-    g.fixture['shape'] = dict(actual, declared=c.get('shape'))
+    # H2 (D60): measured here: status reports exactly the described members, all up. By construction,
+    # not inspected: one host and private ports come from the description and from the controller that
+    # owns the cluster (driver-owned loopback or private_cluster). The declared shape comes only from the
+    # matrix topology; any other description stays NOTRUN (never FAIL).
+    actual = dict(members=len(members), hosts=len(hosts), private_ports=bool(getattr(q.control, 'owned', False)))
     shape = c.get('shape')
+    g.fixture['shape'] = dict(actual, declared=shape)
     if shape is None:
-        return NOTRUN, (f'{len(nodes)} members on {len(hosts)} host(s): no shape declared for this '
-                        'description, so no distinct-host claim (A4); regression evidence only')
+        return NOTRUN, (f'{len(nodes)} members on {len(hosts)} host(s): the matrix declares no shape for this '
+                        'cluster, so no shape claim (A4); regression evidence only')
+    if not shape_valid(shape):
+        return NOTRUN, f'the declared shape {shape!r} is malformed'
     if shape != actual:
         return NOTRUN, f'running shape {actual} is not the declared shape {shape}'
-    return PASS, (f'{actual["members"]} members up on {actual["hosts"]} host(s), '
-                  f'private ports {actual["private_ports"]}: the declared shape')
+    return PASS, (f'status reports exactly the {actual["members"]} described members, all up (measured); '
+                  f'{actual["hosts"]} host(s) and private ports {actual["private_ports"]} are by construction '
+                  'of the driver-owned description: the declared shape')
 
 
 def g_placement(q, g):
-    """A9, report only (user, Nov 24 Q7): elections alone place the leaders, a published limit.
-    Records the measured shares; a run that could not measure is NOTRUN, never FAIL."""
-    host = q.cluster.get('mgmt_host')
-    cmd = (f'cd {shlex.quote(q.source(host))} && python3 scripts/leader_placement.py run '
-           f'--seed {shlex.quote(q.cluster.get("seed") or q.cluster["nodes"][0]["addr"])} '
-           f'--duration {float(q.fixture["placement_s"])} --json {shlex.quote(str(g.dir / "placement.json"))} '
-           f'--label {shlex.quote(q.cluster.get("name", "cluster"))}')
-    rc, text = g.run('leader-placement', host, cmd, q.fixture['placement_s'] + 120)
+    """A9, report only (D60 Q7, D61): elections alone place the leaders, a published limit.
+    Records the measured share; anything that makes the figure unreliable is NOTRUN, never FAIL."""
+    try:
+        host = q.cluster.get('mgmt_host')
+        seed = q.cluster.get('seed') or q.cluster['nodes'][0]['addr']
+        secs = float(q.fixture['placement_s'])
+        if not secs > 0:
+            raise ValueError('placement_s must be positive')
+        cmd = (f'cd {shlex.quote(q.source(host))} && python3 scripts/leader_placement.py run '
+               f'--seed {shlex.quote(seed)} --duration {secs} --json {shlex.quote(str(g.dir / "placement.json"))} '
+               f'--label {shlex.quote(q.cluster.get("name", "cluster"))}')
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        return NOTRUN, f'placement not measured: bad description or fixture ({type(exc).__name__}: {exc})'[:300]
+    rc, text = g.run('leader-placement', host, cmd, secs + 120)
     m = re.search(r'All leaders on one node: ([\d.]+) % of the run', text)
+    quorum = re.search(r'reached a quorum of the \d+ members: (\d+) of (\d+)\.', text)
     if rc or not m:
         return NOTRUN, 'placement not measured: ' + outcome_from_rc(rc or 1, text)[1]
-    g.fixture['placement'] = dict(members=len(q.cluster.get('nodes', [])), seconds=q.fixture['placement_s'],
-                                  all_leaders_on_one_node_pct=float(m.group(1)))
-    return PASS, f'report only: all leaders on one node {m.group(1)} % of {q.fixture["placement_s"]} s (policy: elections alone)'
+    if 'leads group' not in text:
+        return NOTRUN, 'placement not measured: no metadata group was seen'
+    if not quorum or int(quorum.group(2)) == 0 or quorum.group(1) != quorum.group(2):
+        return NOTRUN, ('placement not measured: not every sample reached a quorum of members ('
+                        + (f'{quorum.group(1)} of {quorum.group(2)}' if quorum else 'no count') + ')')
+    g.fixture['placement'] = dict(members=len(q.cluster.get('nodes', [])), seconds=secs,
+                                  samples=int(quorum.group(2)), all_leaders_on_one_node_pct=float(m.group(1)))
+    return PASS, f'report only: all leaders on one node {m.group(1)} % of {secs:g} s (policy: elections alone)'
 
 
 def g_posix(script, extra=''):
@@ -3307,7 +3329,7 @@ def h_node(a):
 # runs with one command each, and the Stage 2 item plan.
 
 MATRIX = ROOT / 'scripts' / 'qualify_matrix.json'
-STAGE2_ITEMS = ('A1', 'A2', 'A3', 'A4', 'A5', 'A13', 'B1', 'B2', 'B3', 'B4', 'B5', 'B6',
+STAGE2_ITEMS = ('A1', 'A2', 'A3', 'A4', 'A5', 'A9', 'A13', 'B1', 'B2', 'B3', 'B4', 'B5', 'B6',
                 'C1', 'C2', 'C3', 'C4', 'C5', 'D1', 'D2', 'D3', 'D4', 'D5', 'E1', 'E2', 'E3', 'E4')
 CHECK_KINDS = ('qualify', 'b_checks', 'posix', 'live', 'code')
 
@@ -3359,7 +3381,7 @@ def matrix_errors(matrix):
                 errors.append(f'topology {name}: --allow {kind!r} unknown')
         if 'loopback' in topo:
             shape = topo.get('shape')
-            if shape != dict(members=topo['loopback'], hosts=1, private_ports=True):
+            if not shape_valid(shape) or shape != dict(members=topo['loopback'], hosts=1, private_ports=True):
                 errors.append(f'topology {name}: shape {shape!r} must declare {topo["loopback"]} members, one host, private ports')
             continue
         c = topo.get('cluster')
@@ -3618,6 +3640,9 @@ def main(argv=None):
             cluster['shape'] = a.matrix_shape
     else:
         cluster = described if described is not None else json.loads(a.cluster.read_text())
+        cluster.pop('shape', None)  # D60: a shape counts only when the matrix topology declares it
+        if described is not None and getattr(a, 'matrix_shape', None):
+            cluster['shape'] = a.matrix_shape
         if cluster.get('private_cluster'):
             for error in check_private_cluster(cluster):
                 p.error(error)

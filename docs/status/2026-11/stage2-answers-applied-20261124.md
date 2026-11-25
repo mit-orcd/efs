@@ -40,7 +40,7 @@ node9900 (RHEL 9, Python 3.9.25), 3 members over TCP loopback, ports 21140 and 2
 
 ## Not checked
 
-Not run: the full matrix, RDMA, 6 and 9 members, the 600 s default `placement_s`, a mismatching shape on a real cluster (unit-tested only). The Mac cannot run the driver test; the host did. Q8 and Q10 were recorded as "recommended option adopted" without their wording, which I do not have. The answers are recorded as [D60](../decisions.md#d60--stage-2-run-rules-run-map-questions-1-to-5-and-7-to-10-user-nov-24) and [D61](../decisions.md#d61--alpha-10-surface-the-proposed-operator-commands-user-nov-24).
+Not run: the full matrix, RDMA, 6 and 9 members, the 600 s default `placement_s`, a mismatching shape on a real cluster (unit-tested only). The Mac cannot run the driver test; the host did. The answers are recorded as [D60](../decisions.md#d60--stage-2-run-rules-run-map-questions-1-to-5-and-7-to-10-user-nov-24) and [D61](../decisions.md#d61--alpha-10-surface-the-proposed-operator-commands-user-nov-24).
 
 ## Reproduction
 

@@ -63,7 +63,7 @@
   },
   "once": {
    "tcp": "loopback-3 (live harnesses: private single-host TCP clusters) and make test-all on the candidate",
-   "rdma": "loopback-3 with transport rdma and rdma_dev: append-failover, k14-torn-read, gc-reclamation, ao-readdir (private single-host clusters, TCP carries RDMA setup); k13, fragment-integrity, d5-expiry are TCP only (user, Nov 24 Q3, H4 not built)"
+   "rdma": "loopback-3 with transport rdma and rdma_dev: append-failover, k14-torn-read, gc-reclamation, ao-readdir (private single-host clusters, TCP carries RDMA setup); k13, fragment-integrity, d5-expiry are TCP only (D60 Q3, H4 not built)"
   }
  },
  "fixture": {
@@ -113,7 +113,7 @@
     "soak_hours": 0.25,
     "soak_profile": "rehearsal"
    },
-   "purpose": "driver dry run and the topology-independent live harnesses, once per candidate (user, Nov 24 Q2: each live harness runs once at its own fixed size, never also at 6 and 9)",
+   "purpose": "driver dry run and the topology-independent live harnesses, once per candidate (D60 Q2: each live harness runs once at its own fixed size, never also at 6 and 9)",
    "host": "any host: pass --work DIR for stores, mounts and logs; the default ports can be moved with --port-base/--private-port-base; RDMA: add --rdma-dev HCA on a host that has one (a topology is a property set, never a host)",
    "gates": [
     "identity",
@@ -559,6 +559,24 @@
    ],
    "note": "every gate records its fixture, deadlines and counts in result.json"
   },
+  "A9": {
+   "checks": [
+    "qualify:leader-placement"
+   ],
+   "topologies": [
+    "3-member",
+    "6-member",
+    "9-member"
+   ],
+   "transports": [
+    "tcp",
+    "rdma"
+   ],
+   "duration": "fixture.placement_s per topology (default 600 s)",
+   "prerequisites": [
+    "report only: elections alone place the leaders (D60 Q7); the measured share is a published limit (L34), never a pass criterion"
+   ]
+  },
   "A13": {
    "checks": [
     "qualify:a13-node-addition",
@@ -983,7 +1001,7 @@
   }
  },
  "allowed_hosts": {
-  "about": "No test run needs a particular host (user, Nov 21). A topology names no host: members share one host on private ports, stores under the --work directory. The only host property that matters is an RDMA HCA (--rdma-dev); today fstor007 has mlx5_0 and mlx5_1, node9900 is TCP only. Sizes: 3, 6 and 9 members on one host with private ports (D48, user Nov 24 Q1); the topology gate reports that shape and PASSes on the shape its topology declares. After a post-freeze fix (user, Nov 24 Q5): scoped reruns (the failed gate, gates linked to the changed files, loopback-3), then one full run on the final candidate.",
+  "about": "No test run needs a particular host (user, Nov 21). A topology names no host: members share one host on private ports, stores under the --work directory. The only host property that matters is an RDMA HCA (--rdma-dev); today fstor007 has mlx5_0 and mlx5_1, node9900 is TCP only. Sizes: 3, 6 and 9 members on one host with private ports (D48, user Nov 24 Q1); the topology gate reports that shape and PASSes on the shape its topology declares. After a post-freeze fix (D60 Q5): scoped reruns (the failed gate, gates linked to the changed files, loopback-3), then one full run on the final candidate.",
   "hosts": []
  },
  "a5": {
