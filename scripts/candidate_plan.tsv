@@ -106,6 +106,7 @@ K130	b	G	test_k130_rewrite_after_span,test_stale_recovery	-	tcp	3	30
 K131	b	G	test_k131_open_gone,test_k131_rename_open	-	tcp	3	30
 K132	b	G	test_append_owner_guard	-	tcp	3	30
 K133	b	G	test_k133_orphan_bodies	-	tcp	3	30
+K134	b	G	test_k134_mtime_rerun,test_mtime_prepare_batch	-	tcp	3	30
 K135	b	G	test_put_window_callers	-	tcp	3	30
 K136	b	G	test_k136_create_capture,test_k136_create_stamp,test_k136_digest_kinds	-	tcp	3	30
 K137	b	G	test_k137_foreign_hold,test_k137_shared_append,test_k137_status_map	-	tcp	3	30
@@ -135,5 +136,6 @@ K163	a	G,LF	test_k54_member_down_fence,test_k163_stale_hint	-	tcp	4	40
 K164	a	G,RH	test_k164_rmdir_order	-	tcp	3	30
 K165	a	G,RN	test_k131_rename_open,test_k165_rename_stale_pause,test_k165_pin_source,test_k165_drop_faults,test_k165_report_wait	-	tcp	3	30
 K166	a	G,RH	test_k166_rename_dseq	-	tcp	3	30
+K167	b	G	test_k167_victim_lease_recheck,test_k167_truncate_estale,test_session	-	tcp	3	30
 K168	b	G	test_k168_hint_down,test_k168_hint_unit,test_k168_hint_writers	-	tcp	3	30
 K169	a	G,Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	test_find_res_interface	*=d3-efs-load	either	9	80

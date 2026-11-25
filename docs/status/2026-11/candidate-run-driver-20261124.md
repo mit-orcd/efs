@@ -189,7 +189,8 @@ Purpose: prove `scripts/soak.py --transport` with the 15 minute `rehearsal` prof
 | --- | --- | --- | --- | --- |
 | RDMA try 1 | fstor007 | FAIL at the transport proof | 1 min | my regex expected `efsd:` at the line start; the daemons' lines carry a timestamp (the lines were there on all five nodes). Fixed in `291f944e8`; kept as `soak-rdma-try1` |
 | RDMA | fstor007 | **PASS** | 1,075 s | `transport.txt`: 18 lines, all `rdma on mlx5_0` (nodes 1 to 5 at start and after each restart, nodes 6 and 7 when added, five mounts); result `transport` `rdma`; 9 events, 512 files; RSS NOTRUN (rehearsal profile); RDMA-only member log lines: `efs: RDMA transport up segmented-v1 on mlx5_0 qpn=...` (615 in node 1's log) and `efs: RDMA counters ...` with `stalls=0` |
-| TCP control | node9900 | **FAIL, host not quiet** | 213 s | the soak's quiet-host monitor stopped it: another session's `/tmp/efs-k170-f/efsd` members (K170) started during the run. Not a product result; `transport.txt` is not written for tcp. Kept as `soak-tcp`; must be rerun on a quiet host |
+| TCP control try 1 | node9900 | FAIL, host not quiet | 213 s | the soak's quiet-host monitor stopped it: K170's `/tmp/efs-k170-f/efsd` members started during the run (a scheduling slip, not a product result). Kept as `soak-tcp-try1` |
+| TCP control | node9900 | **PASS** | 1,054 s | head `c2f08fd0b`; same 9 events and 512 files as the RDMA run; result `transport` `tcp`, scope "one physical host, TCP, ..."; no `transport.txt` (tcp proves nothing), no `RDMA` line in the member logs, `efsd: transport tcp (EFS_TRANSPORT=tcp)` once per member start; RSS NOTRUN (rehearsal profile). Raw output `soak-tcp` (28 files, SHA256SUMS) |
 
 ## Not verified
 
