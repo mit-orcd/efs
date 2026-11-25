@@ -58,3 +58,9 @@ No activation, push, prune or soak restart. Stopped run retains
 `INTERRUPTED_BY_USER_BEFORE_24H_WITH_FAILURES`.
 
 Final results are recorded after verification below.
+
+Test-wiring check initially failed: two previously integrated tests lacked
+budget rows (`test_soak_roundtrip_phase_only.py`, `test_truncate_capture.py`).
+Added the existing 30-second local-harness ceiling with Linux budget validation
+explicitly owed; no deadline was increased. Both passed during the preceding
+ready-diagnostics integration. `tests/test_tests_for.py` passed.
