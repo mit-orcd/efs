@@ -84,6 +84,15 @@ int efs_client_rpc_put_ticket_settle(const struct efs_put_ticket *t,uint32_t n,u
 static unsigned batch_admits,batch_admitted,batch_settles,batch_settled,batch_clear_bit;
 int efs_client_rpc_put_ticket_batch(const struct efs_put_ticket *t,uint32_t n,int settle,uint32_t *mask)
 {
+ if(settle){
+  pthread_mutex_lock(&settle_gate_mu);
+  if(hold_settle){
+   settle_entered=1;pthread_cond_broadcast(&settle_gate_cv);
+   while(!release_settle)pthread_cond_wait(&settle_gate_cv,&settle_gate_mu);
+  }
+  pthread_mutex_unlock(&settle_gate_mu);
+  if(settle_rc){*mask=0;return settle_rc;}
+ }
  pthread_mutex_lock(&mock_mu);
  assert(n>=2 && n<=EFS_PUT_TICKET_BATCH_MAX);
  uint8_t g=efs_raft_shard_group(efs_kv_lane_shard(t[0].ino,t[0].ci%EFS_META_LANES));
@@ -159,6 +168,37 @@ static void settle_races_new_landed_put(int unknown)
  efs_client_put_done(4097,56,old.object); /* stale completion cannot own the new object */
  assert(efs_client_put_retry_admitted(4097,56,newer.object,newer.id.seq)==1);
  referenced_object=0;assert(!efs_client_put_settle() && !efs_client_put_outstanding());
+}
+/* The multi-stream reply is in shard order. During its RPC, append both
+ * an active PUT and a landed/referenced PUT; neither belongs to that ACK. */
+static void batch_settle_races_new_puts(int unknown)
+{
+ struct efs_put_ticket old[2],active,landed;
+ uint32_t ci=1,sh=efs_kv_lane_shard(4097,0);
+ while(efs_kv_lane_shard(4097,ci)==sh ||
+       efs_raft_shard_group(efs_kv_lane_shard(4097,ci))!=efs_raft_shard_group(sh))ci++;
+ assert(ci<EFS_META_LANES);
+ assert(!admit(0,&old[0]) && !admit(ci,&old[1]));
+ for(unsigned i=0;i<2;i++)efs_client_put_release(old[i].id.seq,0);
+ hold_settle=1;settle_entered=release_settle=0;settle_rc=unknown?EFS_ERR_NET:0;
+ pthread_t thread;assert(!pthread_create(&thread,NULL,settler,NULL));
+ pthread_mutex_lock(&settle_gate_mu);
+ struct timespec end;clock_gettime(CLOCK_REALTIME,&end);end.tv_sec+=5;
+ while(!settle_entered)assert(!pthread_cond_timedwait(&settle_gate_cv,&settle_gate_mu,&end));
+ pthread_mutex_unlock(&settle_gate_mu);
+ assert(!admit(0,&active) && !admit(ci,&landed));
+ referenced_object=landed.object;efs_client_put_release(landed.id.seq,1);
+ assert(efs_client_put_outstanding()==4);
+ pthread_mutex_lock(&settle_gate_mu);release_settle=1;
+ pthread_cond_broadcast(&settle_gate_cv);pthread_mutex_unlock(&settle_gate_mu);
+ assert(!pthread_join(thread,NULL));hold_settle=0;
+ assert(settler_rc==(unknown?EFS_ERR_NET:0));
+ assert(efs_client_put_outstanding()==(unknown?4u:2u));
+ assert(efs_client_put_terminal(4097,7,0,active.object)==EFS_ERR_BUSY);
+ assert(efs_client_put_terminal(4097,7,ci,landed.object)==EFS_ERR_BUSY);
+ settle_rc=0;assert(!efs_client_put_settle() && efs_client_put_outstanding()==2);
+ efs_client_put_release(active.id.seq,0);referenced_object=0;
+ assert(!efs_client_put_settle() && !efs_client_put_outstanding());
 }
 int main(void){
  g_client.node_count=4;g_client.export_id=1;for(unsigned i=0;i<4;i++)g_client.nodes[i].id=i+1;
@@ -287,6 +327,8 @@ int main(void){
  puts("owned retry: exact ADMITTED ticket, no putting/done/wrong tuple reuse, unknown status retains, concurrent done rechecked PASS");
  settle_races_new_landed_put(0);settle_races_new_landed_put(1);
  puts("settle/PUT race: exact old ACK, unknown reply retention, newer landed owner survives PASS");
+ batch_settle_races_new_puts(0);batch_settle_races_new_puts(1);
+ puts("batch settle/PUT race: exact ACK and lost reply, newer active/landed PUTs survive PASS");
  efs_client_put_settle_stop();
  /* K122 S-4: the snapshot order belongs to this admission only. An admission that returns before a ticket
   * exists (unresolvable file) must not leave it for the next job on the thread. */
@@ -321,6 +363,7 @@ int main(void){
  assert(gen_rpcs==before_gen+1);gen_rc=0;
  puts("confirmed OPEN FileID reuse: no redundant lookup, admission refusal preserved PASS");
  puts("K13 ticket ledger: FileID binding, admission before PUT, lost/stale admission retention, putting protection, sweep, ordered per-stream batched settle, partial and fenced retirement; K32 cohort ADMIT_BATCH per group, single-ADMIT fallback, multi-stream SETTLE_BATCH PASS");
+ return 0;
 }
 '''
 # Link the tested owners and their real common helpers directly. This test
