@@ -36,7 +36,9 @@ struct efs_buf_pressure_waiter;
 static void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w){(void)w;}
 static void efs_buf_pressure_need(uint64_t b,uint64_t m){(void)b;(void)m;}
 static uint64_t efs_buf_alloc_refusals(void){return 0;}
-static void efs_buf_pressure_scratch(void){}
+static void efs_buf_pressure_scratch(int published){(void)published;}
+static void efs_buf_pressure_scratch_arm(void){}
+static uint64_t efs_dcache_puts_done(void){return 0;}
 static void efs_buf_pressure_reset(void){}
 static void efs_buf_pressure_watch(pthread_mutex_t *m,int w){(void)m;(void)w;}
 static void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);}

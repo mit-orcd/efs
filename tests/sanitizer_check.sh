@@ -147,6 +147,8 @@ put_window_callers_fetch_retired|tests/test_put_window_callers.py fetch_retired
 # Harnesses that build their own TSan binary (W138 rules: run or fail).
 apply_ring|tests/test_apply_ring.py
 session_latch|tests/test_session_latch_tsan.py
+# K170: the real bufpool and write admission under drain-scratch exhaustion (the test builds with -Wno-tsan: the fences are K153's).
+k170_drain_scratch|tests/test_k170_drain_scratch.py
 heartbeat_shutdown|tests/test_heartbeat_shutdown.py
 # E2 parallel revoke, W155 receipt table, K32 ticket batches on the TSan libefs.a.
 revoke_parallel|tests/test_session_revoke_parallel.py
@@ -251,7 +253,6 @@ find_res_interface|tests/test_find_res_interface
 put_window_interface|tests/test_put_window_interface
 u1_owned_write|tests/test_u1_owned_write.py
 # K170: the real bufpool and write admission under drain-scratch exhaustion (16 writers).
-# Not in the tsan list: bufpool.c uses atomic_thread_fence (K153), which -fsanitize=thread refuses.
 k170_drain_scratch|tests/test_k170_drain_scratch.py
 u1_refusal_error|tests/test_u1_refusal_error.py
 # Task V3: the real group view (publish, coherent reader race, predicates, wait bracket) through group_view.h.

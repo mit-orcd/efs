@@ -32,7 +32,9 @@ struct efs_buf_pressure_waiter;
 static void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w){(void)w;}
 static void efs_buf_pressure_need(uint64_t b,uint64_t m){(void)b;(void)m;}
 static uint64_t efs_buf_alloc_refusals(void){return 0;}
-static void efs_buf_pressure_scratch(void){}
+static void efs_buf_pressure_scratch(int published){(void)published;}
+static void efs_buf_pressure_scratch_arm(void){}
+static uint64_t efs_dcache_puts_done(void){return 0;}
 static void efs_buf_pressure_reset(void){}
 static int efs_buf_pressure_wait(uint64_t end){waits++;now=end-now<100?end:now+100;available=1;return now==end?EFS_ERR_BUSY:EFS_OK;}
 static int efs_buf_reserve_request(uint64_t b,uint64_t m){assert(b&&m&&!credit);if(!available)return EFS_ERR_BUSY;credit=1;return 0;}

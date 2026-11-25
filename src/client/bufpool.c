@@ -63,11 +63,22 @@ static int room_for_locked(uint64_t bytes, uint64_t metadata)
  * same headroom, and a cohort of copies that took all of it would starve its own PUTs
  * (dcache_put_now_budgeted) and publish nothing. */
 #define BUF_PARITY_RESERVE ((uint64_t)EFS_WRITE_PIPELINE * EFS_CHUNK_SIZE)
+/* A parity fragment is told from a copy by length alone (len > EFS_CHUNK_SIZE / 2). */
+_Static_assert(EFS_CHUNK_SIZE == 128 * 1024, "BUF_PARITY_RESERVE assumes 128 KiB chunks: re-derive it");
+
+/* The reserve never takes more than the headroom can give: a small memory budget scales g_drain
+ * down (efs_buf_fit_memory), and a reserve of all of it would refuse every copy. The headroom
+ * must hold a copy and its parity (two chunks) for the drain to publish anything. */
+static uint64_t parity_reserve_locked(void)
+{
+    uint64_t room = g_drain > EFS_CHUNK_SIZE ? g_drain - EFS_CHUNK_SIZE : 0;
+    return room < BUF_PARITY_RESERVE ? room : BUF_PARITY_RESERVE;
+}
 
 /* Room for one more drain copy, as buf_alloc decides it for a draining thread. */
 static int scratch_room_locked(void)
 {
-    return g_live + g_reserved + EFS_CHUNK_SIZE + BUF_PARITY_RESERVE <= g_hard + g_drain;
+    return g_live + g_reserved + EFS_CHUNK_SIZE + parity_reserve_locked() <= g_hard + g_drain;
 }
 
 static void pressure_init(void)
@@ -95,6 +106,8 @@ static void pressure_changed_locked(int progress)
                          (!w->need_set || room_for_locked(w->bytes, w->metadata) ||
                           (w->scratch && scratch_room_locked())))) {
             w->changed = 1;
+            if (w != t_pressure_waiter)
+                w->foreign = 1; /* another thread's event: the waiter's own pass did not make it */
             wake = 1;
         }
     }
@@ -133,6 +146,7 @@ void efs_buf_pressure_reset(void)
     if (t_pressure_waiter) {
         t_pressure_waiter->changed = 0;
         t_pressure_waiter->scratch = 0;
+        t_pressure_waiter->foreign = 0;
         memset(t_pressure_waiter->stripes, 0, sizeof(t_pressure_waiter->stripes));
     }
     pthread_mutex_unlock(&g_bp_mu);
@@ -147,18 +161,24 @@ void efs_buf_pressure_need(uint64_t bytes, uint64_t metadata)
     }
     pthread_mutex_unlock(&g_bp_mu);
 }
-/* A drain pass ended because the pool refused its scratch (live is at the cap
- * including drain headroom): other drains hold it and give it back as they
- * finish. Wake this waiter for that, not for a timer; a copy freed since the
- * refusal makes the wake immediate. */
-void efs_buf_pressure_scratch(void)
+/* Before a drain pass: another thread freeing drain scratch while the pass runs wakes this waiter. */
+void efs_buf_pressure_scratch_arm(void)
 {
     pthread_mutex_lock(&g_bp_mu);
-    if (t_pressure_waiter) {
+    if (t_pressure_waiter)
         t_pressure_waiter->scratch = 1;
-        if (scratch_room_locked())
-            t_pressure_waiter->changed = 1;
-    }
+    pthread_mutex_unlock(&g_bp_mu);
+}
+/* A drain pass ended because the pool refused its scratch (live is at the cap
+ * including drain headroom): other drains hold it and give it back as they
+ * finish. A pass that published a chunk retries at once (it made room and progress);
+ * one that published nothing waits for another thread's event, not for its own: its
+ * closed PUT windows and freed copies are no reason to run the same pass again. */
+void efs_buf_pressure_scratch(int published)
+{
+    pthread_mutex_lock(&g_bp_mu);
+    if (t_pressure_waiter)
+        t_pressure_waiter->changed = published || t_pressure_waiter->foreign;
     pthread_mutex_unlock(&g_bp_mu);
 }
 uint64_t efs_buf_alloc_refusals(void)
@@ -448,8 +468,10 @@ static void *buf_alloc(uint32_t len, int speculative)
     uint64_t limit = speculative ? g_hard / 2 :
         read ? g_hard + extra :
         (t_drain || credit == charge ? g_hard + g_drain : g_hard);
-    if (t_drain && !speculative && !read && len > EFS_CHUNK_SIZE / 2)
-        limit = limit > BUF_PARITY_RESERVE ? limit - BUF_PARITY_RESERVE : 0;
+    if (t_drain && !speculative && !read && len > EFS_CHUNK_SIZE / 2) {
+        uint64_t reserve = parity_reserve_locked();
+        limit = limit > reserve ? limit - reserve : 0;
+    }
     if (charge - credit > limit ||
         g_live + g_reserved > limit - (charge - credit))
         goto out;

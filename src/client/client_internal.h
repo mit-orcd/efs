@@ -33,7 +33,7 @@ struct efs_buf_pressure_waiter {
     struct efs_buf_pressure_waiter *next;
     pthread_mutex_t *stripes[16];
     uint64_t bytes, metadata; /* the request, once efs_buf_pressure_need ran */
-    int changed, need_set, registered, scratch;
+    int changed, need_set, registered, scratch, foreign;
 };
 void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w);
 void efs_buf_pressure_end(void *w);
@@ -42,7 +42,8 @@ void efs_buf_pressure_reset(void);
  * that room exists. Without it every release wakes it. */
 void efs_buf_pressure_need(uint64_t bytes, uint64_t metadata);
 /* A drain pass was refused scratch by the budget: wake on scratch room too. */
-void efs_buf_pressure_scratch(void);
+void efs_buf_pressure_scratch_arm(void);
+void efs_buf_pressure_scratch(int published);
 /* Demand allocations the budget refused. A drain NOMEM that moved it was refused scratch
  * (wait for it); one that did not is a real failure. */
 uint64_t efs_buf_alloc_refusals(void);
@@ -720,6 +721,7 @@ void efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len);
 int efs_dcache_flush_all(void);
 int efs_dcache_drain_pending(void);
 int efs_dcache_flush_pressure_ino(efs_ino_t ino);
+uint64_t efs_dcache_puts_done(void); /* snapshots whose PUT succeeded, process-wide */
 int efs_dcache_flush_ino(efs_ino_t ino);
 void efs_dcache_reclaim_stop(void);
 /* Drop a cached chunk only if it is not dirty (peer layout change). */

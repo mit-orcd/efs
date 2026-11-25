@@ -11,7 +11,14 @@ M = [  # (name, file, old, new, mode)
  ('scratch room ignores the parity reserve', 'src/client/bufpool.c', ' + EFS_CHUNK_SIZE + BUF_PARITY_RESERVE <= ', ' + EFS_CHUNK_SIZE <= ', 'wake'),
  ('copies take the parity headroom', 'src/client/bufpool.c', 'limit = limit > BUF_PARITY_RESERVE ? limit - BUF_PARITY_RESERVE : 0;', '(void)0;', 'reserve'),
  ('scratch flag never cleared by reset', 'src/client/bufpool.c', '        t_pressure_waiter->scratch = 0;\n', '', 'wake'),
- ('a malloc failure counts as a refusal', 'src/client/bufpool.c', 'if (!p && !malloc_failed && speculative_in != 1)', 'if (!p && (malloc_failed || 1) && speculative_in != 1)', 'malloc'),
+ ('unpublished pass retries at once', 'src/client/bufpool.c', 'changed = published || t_pressure_waiter->foreign;', 'changed = 1;', 'failput'),
+ ('published pass waits', 'src/client/bufpool.c', 'changed = published || t_pressure_waiter->foreign;', 'changed = t_pressure_waiter->foreign;', 'partial'),
+ ('own events counted as foreign', 'src/client/bufpool.c', '            if (w != t_pressure_waiter)\n                w->foreign = 1;', '            w->foreign = 1;', 'wake'),
+ ('reserve not capped by the headroom', 'src/client/bufpool.c', 'return room < BUF_PARITY_RESERVE ? room : BUF_PARITY_RESERVE;', 'return BUF_PARITY_RESERVE;', 'small2'),
+ ('a BUSY REPORT replaces the cut NOMEM', 'src/client/efs_fuse/append.c', '(rc == EFS_OK || rr != EFS_ERR_BUSY)', '1', 'reportbusy'),
+ ('a REPORT error is dropped', 'src/client/efs_fuse/append.c', 'if (rr != EFS_OK && (rc == EFS_OK || rr != EFS_ERR_BUSY)) rc = rr;', '', 'reporterr'),
+ ('malloc failure at the slab counts as a refusal', 'src/client/bufpool.c', '            malloc_failed = 1;\n            goto out;', '            goto out;', 'malloc'),
+ ('malloc failure on the heap counts as a refusal', 'src/client/bufpool.c', '        else\n            malloc_failed = 1;', '', 'malloc'),
  ('a prefetch refusal counts', 'src/client/bufpool.c', 'if (!p && !malloc_failed && speculative_in != 1)', 'if (!p && !malloc_failed && (speculative_in || 1))', 'wake'),
  ('the cut keeps trying instead of waiting', 'src/client/efs_fuse/write.c', '                efs_buf_pressure_scratch();\n                break;', '                efs_buf_pressure_scratch();\n                continue;', 'deadline'),
  ('scratch room wakes every waiter, asked or not', 'src/client/bufpool.c', '(w->scratch && scratch_room_locked())', '(scratch_room_locked())', 'wake'),
@@ -38,7 +45,7 @@ for name, f, old, new, mode in M:
         except subprocess.TimeoutExpired:
             rc, why = -1, 'timeout'
         # A mutant that does not build or hangs is not a test verdict: only an assertion counts.
-        killed = rc != 0 and 'Assertion' in (r.stderr.decode(errors='replace') if rc > 0 else '')
+        killed = rc != 0 and "Assertion `" in (r.stderr.decode(errors='replace') if rc > 0 else '')
         print('%-52s %s (%s rc=%d) %s' % (name, 'KILLED' if killed else 'SURVIVED' if rc == 0 else 'NOT-A-KILL', mode, rc, why))
         bad += not killed
 sys.exit(1 if bad else 0)

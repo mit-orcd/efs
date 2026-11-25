@@ -1,6 +1,6 @@
 # K170: a write under cache pressure fails with ENOMEM instead of waiting
 
-Verdict: **PASS on node9900 and fstor007 for the final head (unit test, 13 of 13 mutants, `make test`, TSan, ASan, K153 mutants; five quiet
+Verdict: **NOTRUN for the round after `ab5a58865` (small-budget reserve, self-wake classification, error precedence, TSan entry): coded, host runs pending; the numbers below are for `ab5a58865`. At `ab5a58865`: PASS on node9900 and fstor007 for the final head (unit test, 13 of 13 mutants, `make test`, TSan, ASan, K153 mutants; five quiet
 32-task pairs: devel failed 1 of 5 with `write() ENOMEM`, the fix 0 of 5, throughput within the spread). The cause rests on a trace at 32 tasks and on the unit test, not on a log of the failing 16-task run: the
 `stage=buffer` line P1 saw is consistent with it, not proof. Devel failed 1 of 8 at 16 tasks and 2 of 4 at 32 (node9900 1 of 3, fstor007
 1 of 1); the fixed tree failed 0 of 7 and 0 of 5.** Row:
@@ -17,8 +17,8 @@ The ENOMEM comes from the drain itself. A writer that finds the cache full recla
 (`fuse_pressure_flush`, `src/client/efs_fuse/append.c`). The flush snapshots each dirty chunk into a copy with
 `efs_buf_alloc` (`dcache_steal_dirty`, `src/client/write.c:7121`; the copy is freed by the flushing thread right after its
 PUT, `dcache_flush_complete` `:7322`; the local body it leaves behind stays until REPORT, `dcache_note_committed`). A draining thread may
-spend the drain headroom above the hard limit (`src/client/bufpool.c:411`, `t_drain ? g_hard + g_drain`, refused at
-`:413`). With 16 writers draining at once, each cohort of up to `EFS_WRITE_PIPELINE` (32) chunks, the headroom is gone
+spend the drain headroom above the hard limit (`src/client/bufpool.c` `buf_alloc`, `t_drain ? g_hard + g_drain` in `limit`, refused at the
+`goto out` that follows). With 16 writers draining at once, each cohort of up to `EFS_WRITE_PIPELINE` (32) chunks, the headroom is gone
 (`live == hard + drain` exactly, 320 MiB of the 384 MiB total on these runs), `efs_buf_alloc` returns NULL, the flush returns
 `EFS_ERR_NOMEM`, and `fuse_write_admit_run` maps it to `-ENOMEM` at once (`src/client/efs_fuse/write.c:147-150` on
 devel). It is no storage error and no real malloc failure: other drains hold the scratch and give it back as their PUTs finish,
@@ -60,19 +60,33 @@ A copy of devel `d8c094684` with a log line at each ENOMEM site and at each refu
   (half a chunk, charged a chunk) may use all of it. This is a smaller limit for copies, not a larger one. `scratch_room_locked` wakes on room
   for a copy plus the reserve. A first version reserved 2 MiB (parity counted at 64 KiB); the `reserve` unit mode caught that the pool charges
   a whole chunk per fragment.
-- Why the reserve is enough: parity is taken by the PUT pool, `EFS_WRITE_PIPELINE` = 32 workers for the whole process (`g_put_pool`), each
-  holding at most one fragment while it encodes and PUTs. So at most 32 fragments exist at once, however many writers drain at once, and 32 x 128 KiB
-  is exactly the reserve. The bound assumes the pool is the only taker: foreground `dcache_put_now` calls (`write.c:5328`) also take one
-  under the drain flag, and enough of them at once can exceed the reserve. Then that PUT fails with NOMEM, the refusal count moves, the flush
-  is cut, and the writer waits as before (no ENOMEM, no loop: a cut that publishes nothing has no progress event). The `reserve` mode shows 32
-  parity allocations succeeding after copies filled the headroom; the mutant that removes the reserve is killed by it.
+- What the reserve covers, and what it does not: parity is taken by the PUT pool, `EFS_WRITE_PIPELINE` = 32 workers for the whole process (`g_put_pool`),
+  each holding one fragment at a time: 32 x 128 KiB is the reserve. It is not a bound on all parity: `put_pool_run` runs a batch of one inline on the
+  caller (`src/client/write.c:9338-9345`), and foreground `dcache_flush_slot_inner` takes parity too (`:7571` via `:5328`), both under the drain flag
+  on top of the 32. When those exhaust the headroom the PUT fails with NOMEM, the refusal count moves, and the flush is cut (below: no spin).
+- Small budgets: `efs_buf_fit_memory` (`src/client/buf_memory_limit.h:152-165`) scales the drain headroom `g_drain` down with the cgroup limit, to as little
+  as one chunk. A fixed reserve of 32 chunks would then refuse every copy (the first version did: `live + reserved <= hard - (33 - d)` for a headroom of
+  d chunks). The reserve is `min(32 chunks, g_drain - 1 chunk)` (`parity_reserve_locked`), in `buf_alloc` and in `scratch_room_locked`. A copy and its
+  parity need two chunks of headroom, so the smallest working headroom is 2 chunks: with 1 chunk the copy takes it and its parity is refused, on devel
+  as well, and nothing publishes (nothing refuses such a budget; the pool only prints `buf-budget` for 0). The unit modes `small2` and `small4` publish with 2 and
+  4 chunks. The reserve assumes 128 KiB chunks (`_Static_assert` where it is defined; the export chunk size is 128 KiB, `main.c:582`, `metadata.c:2324`):
+  a parity fragment is told from a copy by length alone.
 - `src/client/efs_fuse/append.c` (`pressure_flush_locked`): a cohort cut by NOMEM is REPORTed too: REPORT commits the PUT chunks
   and frees their local bodies (`dcache_note_committed`, then a progress event), the memory this writer can reclaim. A REPORT
   error wins, except BUSY, which leaves the cut NOMEM so the writer waits.
-- Self-wake: after a cut the waiter can be woken by its own cohort (closed PUT windows are progress events). With the reserve every such
-  wake follows PUTs that succeeded and bodies that REPORT freed, so each retry publishes at least one chunk; a retry that publishes nothing
-  needs a refused first copy, which has no event. Without the reserve, the parity starvation above was a loop without progress.
-- No limit, timeout or retry bound changed, no sleep added, the wait has no timer.
+- Self-wake (no loop without progress): every closed PUT window is a progress event (`put_win_close`, `put_window.c:78`, called by
+  `dcache_flush_complete` for success and failure alike) and wakes the caller's own waiter, because the self-exclusion covers capacity events only; its
+  freed copies make room too. A cohort of n >= 1 copies whose PUTs all fail (inline parity refused) would therefore wake itself n times and start the
+  next pass at once. A pass is now classified by `efs_dcache_puts_done()` (PUTs that succeeded, process-wide): if it moved the writer goes round
+  again (it made progress); if not, `efs_buf_pressure_scratch(0)` leaves the waiter asleep unless another thread raised an event since the pass began
+  (`foreign`, set where `pressure_changed_locked` wakes a waiter from a thread other than its own; the waiter arms `scratch` before the pass,
+  `efs_buf_pressure_scratch_arm`). The wait ends with room freed by others or the deadline (EAGAIN), never by the pass's own events. Cost: a pass that
+  failed but freed room for itself waits for another thread rather than retrying; its retry would meet the same refusal. The unit mode `failput` is this case.
+- Precedence: a steal NOMEM set `pipe.rc` first and a later PUT storage error in the same pass did not override it, so a storage error would have been
+  retried as a scratch wait; `flush_pipe_drain` now lets a non-NOMEM error replace a NOMEM. (A persistent storage error would have shown on the next pass
+  without the NOMEM, so it could only be delayed, not hidden; fixed anyway.)
+- A cohort cut by BUSY (a writer-owned chunk, `write.c:7105-7108`, or the deadline, `:7774-7778`) gets no REPORT and `write()` returns EAGAIN at once
+  (`efs_fuse/write.c` rc handling): unchanged. BUSY is not a scratch refusal, and EAGAIN is the existing answer to a skipped stripe or an owned chunk.
 
 ## Tests
 
@@ -87,6 +101,11 @@ frees. The assertions count events (flushes, cond waits, REPORTs); the only time
 | `scenario` | 16 writers, 16 dirty files of 32 chunks, drain headroom for 8 cohorts: all admitted | ENOMEM | 16 of 16 admitted, slowest 4 to 8 ms (100 runs) |
 | `partial` | 24 copy slots left above the reserve: the cut cohort PUTs and is REPORTed, the write is admitted | fails | passes |
 | `deadline` | scratch never returns: one flush, one cond wait, EAGAIN at the 200 ms deadline | ENOMEM at once | EAGAIN, 1 flush, 1 wait |
+| `failput` | copies fit, every PUT fails on parity: one flush, one wait, no self-wake loop | does not build | EAGAIN, 1 flush, 1 wait |
+| `late` | scratch freed by another thread once the writer waits (an event, no timer): admitted | ENOMEM | passes |
+| `reserve` | 32 parity fragments succeed after copies filled the headroom | does not build | passes |
+| `small2`, `small4` | a 2 or 4 chunk headroom still publishes | does not build | passes |
+| `reportbusy`, `reporterr` | REPORT after a cut: BUSY keeps the scratch pass, an error is returned | does not build | passes |
 | `malloc` | a real malloc failure is still ENOMEM, at once | passes | passes |
 | `wake` | scratch freed wakes a waiter that asked and no other; room found at registration | does not build | passes |
 

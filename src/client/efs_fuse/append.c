@@ -142,8 +142,8 @@ static int pressure_flush_locked(efs_ino_t ino)
 {
     int rc = efs_dcache_flush_pressure_ino(ino);
     /* K170: a cohort cut short by the scratch budget still PUT its leading chunks (their
-     * copies are already freed); REPORT commits them and frees their local bodies, which
-     * is the memory this writer can reclaim. */
+     * copies are already freed); REPORT commits them and releases their body pins, which
+     * lets the writer's trim free the bodies, the memory this writer can reclaim. */
     if (rc == EFS_OK || rc == EFS_ERR_NOMEM) {
         int rr = efs_client_report_pressure_ino(ino);
         /* A cut cohort stays NOMEM (the writer waits) when its REPORT is merely BUSY. */

@@ -7303,6 +7303,12 @@ static int dcache_retire_gone(efs_ino_t ino, uint32_t ci, int rc)
     return 1;
 }
 
+static uint64_t g_puts_done;
+uint64_t efs_dcache_puts_done(void)
+{
+    return __atomic_load_n(&g_puts_done, __ATOMIC_RELAXED);
+}
+
 /* Complete one submitted pipeline snapshot. Retirement reports through the
  * inode writeback error; ordinary failure restores retry eligibility. Both
  * paths release the copy before closing the window. Neither publishes REPORT. */
@@ -7319,6 +7325,8 @@ static int dcache_flush_complete(struct chunk_put_job *job, uint8_t **copy,
     else
         dcache_flush_keep(job->ino, job->ci, *copy, len,
                           rc == EFS_OK, job->flush_seq);
+    if (rc == EFS_OK)
+        __atomic_add_fetch(&g_puts_done, 1, __ATOMIC_RELAXED);
     efs_buf_free(*copy, len);
     *copy = NULL;
     dcache_snapshot_done(job->ino, job->ci);
@@ -7349,7 +7357,8 @@ static int flush_pipe_drain(struct flush_pipe *p)
     for (i = 0; i < p->n; i++) {
         int rc = dcache_flush_complete(&p->jobs[i], &p->copies[i], p->lens[i]);
 
-        if (p->rc == EFS_OK)
+        /* A scratch refusal (NOMEM) must not hide a storage error of the same pass. */
+        if (p->rc == EFS_OK || (p->rc == EFS_ERR_NOMEM && rc != EFS_OK && rc != EFS_ERR_NOMEM))
             p->rc = rc;
     }
     p->n = 0;
