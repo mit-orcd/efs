@@ -68,3 +68,5 @@ parent `ceil.*` files/directories are never fio targets or cleanup targets.
 Historical commands/results remain unchanged; new runs use this explicit contract.
 Offline control: `python3 scripts/evidence/ior/test_disk_ceiling.py` substitutes
 a tiny stub executable; it never invokes real fio.
+
+`run --set-env EFS_NAME=VALUE` (repeatable) sets trace switches for members and clients; the harness otherwise refuses inherited `EFS_*` variables. Each value is recorded in `result.json` under `efs_env`.
