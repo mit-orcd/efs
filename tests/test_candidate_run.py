@@ -384,6 +384,9 @@ class Driver(unittest.TestCase):
         self.go('--rows', 'K001,K004', '--skip', 'OK')
         self.assertFalse((self.out / 'count').exists())  # OK never ran
         self.assertIn('OK:SKIP', self.verdicts()['K001']['checks'])
+        self.assertIn('skipped in this attempt: OK', self.verdicts()['K001']['reason'])
+        gr = {'timeout_s': 30, 'proof': '-', 'transport': 'tcp'}
+        self.assertEqual(cr.outcome('K106', gr, 0, 'done', 'VERDICT K106 PASS 30 of 30\n', self.out), ('PASS', 'rc 0, VERDICT K106 PASS 30 of 30'))
         self.assertEqual(self.verdicts()['K001']['verdict'], 'NOTRUN')
         with self.assertRaises(SystemExit):
             self.go('--skip', 'NOSUCH')

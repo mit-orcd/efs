@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "12388553580cfe3f50a63a2ecbfe98e50497400d"
+      "source_commit": "23af364b0b3a6fdb2da48de448c82b2c282c8544"
     }
   },
   "links": [
@@ -54701,7 +54701,7 @@
       "source": "efs:file:scripts/candidate_run.py",
       "source_file": "scripts/candidate_run.py",
       "source_location": "L1",
-      "target": "scripts_candidate_run_rationale_217"
+      "target": "scripts_candidate_run_rationale_218"
     },
     {
       "confidence": "EXTRACTED",
@@ -54710,7 +54710,7 @@
       "source": "efs:file:scripts/candidate_run.py",
       "source_file": "scripts/candidate_run.py",
       "source_location": "L1",
-      "target": "scripts_candidate_run_rationale_235"
+      "target": "scripts_candidate_run_rationale_236"
     },
     {
       "confidence": "EXTRACTED",
@@ -54719,7 +54719,7 @@
       "source": "efs:file:scripts/candidate_run.py",
       "source_file": "scripts/candidate_run.py",
       "source_location": "L1",
-      "target": "scripts_candidate_run_rationale_261"
+      "target": "scripts_candidate_run_rationale_262"
     },
     {
       "confidence": "EXTRACTED",
@@ -54728,7 +54728,7 @@
       "source": "efs:file:scripts/candidate_run.py",
       "source_file": "scripts/candidate_run.py",
       "source_location": "L1",
-      "target": "scripts_candidate_run_rationale_270"
+      "target": "scripts_candidate_run_rationale_271"
     },
     {
       "confidence": "EXTRACTED",
@@ -54737,7 +54737,7 @@
       "source": "efs:file:scripts/candidate_run.py",
       "source_file": "scripts/candidate_run.py",
       "source_location": "L1",
-      "target": "scripts_candidate_run_rationale_280"
+      "target": "scripts_candidate_run_rationale_281"
     },
     {
       "confidence": "EXTRACTED",
@@ -54746,7 +54746,7 @@
       "source": "efs:file:scripts/candidate_run.py",
       "source_file": "scripts/candidate_run.py",
       "source_location": "L1",
-      "target": "scripts_candidate_run_rationale_351"
+      "target": "scripts_candidate_run_rationale_353"
     },
     {
       "confidence": "EXTRACTED",
@@ -54755,7 +54755,7 @@
       "source": "efs:file:scripts/candidate_run.py",
       "source_file": "scripts/candidate_run.py",
       "source_location": "L1",
-      "target": "scripts_candidate_run_rationale_375"
+      "target": "scripts_candidate_run_rationale_377"
     },
     {
       "confidence": "EXTRACTED",
@@ -54764,7 +54764,7 @@
       "source": "efs:file:scripts/candidate_run.py",
       "source_file": "scripts/candidate_run.py",
       "source_location": "L1",
-      "target": "scripts_candidate_run_rationale_384"
+      "target": "scripts_candidate_run_rationale_386"
     },
     {
       "confidence": "EXTRACTED",
@@ -306662,7 +306662,7 @@
       "relation": "contains",
       "source": "scripts_candidate_run",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L252",
+      "source_location": "L253",
       "target": "scripts_candidate_run_alive",
       "weight": 1.0
     },
@@ -306684,7 +306684,7 @@
       "relation": "contains",
       "source": "scripts_candidate_run",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L383",
+      "source_location": "L385",
       "target": "scripts_candidate_run_combine",
       "weight": 1.0
     },
@@ -306695,7 +306695,7 @@
       "relation": "contains",
       "source": "scripts_candidate_run",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L216",
+      "source_location": "L217",
       "target": "scripts_candidate_run_descendants",
       "weight": 1.0
     },
@@ -306717,7 +306717,7 @@
       "relation": "contains",
       "source": "scripts_candidate_run",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L350",
+      "source_location": "L352",
       "target": "scripts_candidate_run_emit",
       "weight": 1.0
     },
@@ -306739,7 +306739,7 @@
       "relation": "contains",
       "source": "scripts_candidate_run",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L269",
+      "source_location": "L270",
       "target": "scripts_candidate_run_failed_reps",
       "weight": 1.0
     },
@@ -306772,7 +306772,7 @@
       "relation": "contains",
       "source": "scripts_candidate_run",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L459",
+      "source_location": "L461",
       "target": "scripts_candidate_run_inside_git",
       "weight": 1.0
     },
@@ -306783,7 +306783,7 @@
       "relation": "contains",
       "source": "scripts_candidate_run",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L234",
+      "source_location": "L235",
       "target": "scripts_candidate_run_kill_tree",
       "weight": 1.0
     },
@@ -306794,7 +306794,7 @@
       "relation": "contains",
       "source": "scripts_candidate_run",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L466",
+      "source_location": "L468",
       "target": "scripts_candidate_run_main",
       "weight": 1.0
     },
@@ -306816,7 +306816,7 @@
       "relation": "contains",
       "source": "scripts_candidate_run",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L279",
+      "source_location": "L280",
       "target": "scripts_candidate_run_outcome",
       "weight": 1.0
     },
@@ -306827,7 +306827,7 @@
       "relation": "contains",
       "source": "scripts_candidate_run",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L342",
+      "source_location": "L344",
       "target": "scripts_candidate_run_plan_hash",
       "weight": 1.0
     },
@@ -306849,7 +306849,7 @@
       "relation": "contains",
       "source": "scripts_candidate_run",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L260",
+      "source_location": "L261",
       "target": "scripts_candidate_run_rdma_shown",
       "weight": 1.0
     },
@@ -306871,7 +306871,7 @@
       "relation": "contains",
       "source": "scripts_candidate_run",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L205",
+      "source_location": "L206",
       "target": "scripts_candidate_run_row_result",
       "weight": 1.0
     },
@@ -306882,7 +306882,7 @@
       "relation": "contains",
       "source": "scripts_candidate_run",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L300",
+      "source_location": "L302",
       "target": "scripts_candidate_run_run_group",
       "weight": 1.0
     },
@@ -306904,7 +306904,7 @@
       "relation": "contains",
       "source": "scripts_candidate_run",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L448",
+      "source_location": "L450",
       "target": "scripts_candidate_run_select",
       "weight": 1.0
     },
@@ -306937,7 +306937,7 @@
       "relation": "contains",
       "source": "scripts_candidate_run",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L374",
+      "source_location": "L376",
       "target": "scripts_candidate_run_verify_sums",
       "weight": 1.0
     },
@@ -306959,7 +306959,7 @@
       "relation": "contains",
       "source": "scripts_candidate_run",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L346",
+      "source_location": "L348",
       "target": "scripts_candidate_run_write_groups",
       "weight": 1.0
     },
@@ -306971,7 +306971,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_checks",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L184",
+      "source_location": "L185",
       "target": "scripts_candidate_run_gate_map",
       "weight": 1.0
     },
@@ -306995,7 +306995,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_checks",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L186",
+      "source_location": "L187",
       "target": "scripts_candidate_run_rdma_shown",
       "weight": 1.0
     },
@@ -307007,7 +307007,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_checks",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L184",
+      "source_location": "L185",
       "target": "scripts_candidate_run_read_json",
       "weight": 1.0
     },
@@ -307019,7 +307019,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_checks",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L181",
+      "source_location": "L182",
       "target": "scripts_candidate_run_scan",
       "weight": 1.0
     },
@@ -307043,7 +307043,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_combine",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L423",
+      "source_location": "L425",
       "target": "scripts_candidate_run_scan",
       "weight": 1.0
     },
@@ -307055,7 +307055,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_combine",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L400",
+      "source_location": "L402",
       "target": "scripts_candidate_run_table",
       "weight": 1.0
     },
@@ -307067,7 +307067,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_combine",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L396",
+      "source_location": "L398",
       "target": "scripts_candidate_run_verify_sums",
       "weight": 1.0
     },
@@ -307079,7 +307079,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_combine",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L425",
+      "source_location": "L427",
       "target": "scripts_candidate_run_worst",
       "weight": 1.0
     },
@@ -307091,7 +307091,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_emit",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L352",
+      "source_location": "L354",
       "target": "scripts_candidate_run_make_test_results",
       "weight": 1.0
     },
@@ -307103,7 +307103,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_emit",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L363",
+      "source_location": "L365",
       "target": "scripts_candidate_run_plan_hash",
       "weight": 1.0
     },
@@ -307115,7 +307115,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_emit",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L362",
+      "source_location": "L364",
       "target": "scripts_candidate_run_put",
       "weight": 1.0
     },
@@ -307127,7 +307127,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_emit",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L356",
+      "source_location": "L358",
       "target": "scripts_candidate_run_row_result",
       "weight": 1.0
     },
@@ -307139,7 +307139,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_emit",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L366",
+      "source_location": "L368",
       "target": "scripts_candidate_run_write_groups",
       "weight": 1.0
     },
@@ -307163,7 +307163,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_kill_tree",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L238",
+      "source_location": "L239",
       "target": "scripts_candidate_run_alive",
       "weight": 1.0
     },
@@ -307175,7 +307175,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_kill_tree",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L236",
+      "source_location": "L237",
       "target": "scripts_candidate_run_descendants",
       "weight": 1.0
     },
@@ -307187,7 +307187,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_main",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L488",
+      "source_location": "L490",
       "target": "scripts_candidate_run_combine",
       "weight": 1.0
     },
@@ -307199,7 +307199,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_main",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L521",
+      "source_location": "L523",
       "target": "scripts_candidate_run_emit",
       "weight": 1.0
     },
@@ -307211,7 +307211,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_main",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L520",
+      "source_location": "L522",
       "target": "scripts_candidate_run_expand",
       "weight": 1.0
     },
@@ -307223,7 +307223,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_main",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L508",
+      "source_location": "L510",
       "target": "scripts_candidate_run_inside_git",
       "weight": 1.0
     },
@@ -307235,7 +307235,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_main",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L552",
+      "source_location": "L554",
       "target": "scripts_candidate_run_put",
       "weight": 1.0
     },
@@ -307247,7 +307247,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_main",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L542",
+      "source_location": "L544",
       "target": "scripts_candidate_run_run_group",
       "weight": 1.0
     },
@@ -307259,7 +307259,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_main",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L493",
+      "source_location": "L495",
       "target": "scripts_candidate_run_select",
       "weight": 1.0
     },
@@ -307271,7 +307271,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_main",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L491",
+      "source_location": "L493",
       "target": "scripts_candidate_run_table",
       "weight": 1.0
     },
@@ -307283,7 +307283,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_outcome",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L282",
+      "source_location": "L283",
       "target": "scripts_candidate_run_failed_reps",
       "weight": 1.0
     },
@@ -307358,9 +307358,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_candidate_run_rationale_217",
+      "source": "scripts_candidate_run_rationale_218",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L217",
+      "source_location": "L218",
       "target": "scripts_candidate_run_descendants",
       "weight": 1.0
     },
@@ -307369,9 +307369,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_candidate_run_rationale_235",
+      "source": "scripts_candidate_run_rationale_236",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L235",
+      "source_location": "L236",
       "target": "scripts_candidate_run_kill_tree",
       "weight": 1.0
     },
@@ -307380,9 +307380,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_candidate_run_rationale_261",
+      "source": "scripts_candidate_run_rationale_262",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L261",
+      "source_location": "L262",
       "target": "scripts_candidate_run_rdma_shown",
       "weight": 1.0
     },
@@ -307391,9 +307391,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_candidate_run_rationale_270",
+      "source": "scripts_candidate_run_rationale_271",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L270",
+      "source_location": "L271",
       "target": "scripts_candidate_run_failed_reps",
       "weight": 1.0
     },
@@ -307402,9 +307402,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_candidate_run_rationale_280",
+      "source": "scripts_candidate_run_rationale_281",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L280",
+      "source_location": "L281",
       "target": "scripts_candidate_run_outcome",
       "weight": 1.0
     },
@@ -307413,9 +307413,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_candidate_run_rationale_351",
+      "source": "scripts_candidate_run_rationale_353",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L351",
+      "source_location": "L353",
       "target": "scripts_candidate_run_emit",
       "weight": 1.0
     },
@@ -307424,9 +307424,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_candidate_run_rationale_375",
+      "source": "scripts_candidate_run_rationale_377",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L375",
+      "source_location": "L377",
       "target": "scripts_candidate_run_verify_sums",
       "weight": 1.0
     },
@@ -307435,9 +307435,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_candidate_run_rationale_384",
+      "source": "scripts_candidate_run_rationale_386",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L384",
+      "source_location": "L386",
       "target": "scripts_candidate_run_combine",
       "weight": 1.0
     },
@@ -307493,7 +307493,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_rdma_shown",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L263",
+      "source_location": "L264",
       "target": "scripts_candidate_run_dig",
       "weight": 1.0
     },
@@ -307505,7 +307505,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_rdma_shown",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L263",
+      "source_location": "L264",
       "target": "scripts_candidate_run_read_json",
       "weight": 1.0
     },
@@ -307517,7 +307517,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_row_result",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L208",
+      "source_location": "L209",
       "target": "scripts_candidate_run_checks",
       "weight": 1.0
     },
@@ -307529,7 +307529,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_row_result",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L212",
+      "source_location": "L213",
       "target": "scripts_candidate_run_worst",
       "weight": 1.0
     },
@@ -307541,7 +307541,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_run_group",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L312",
+      "source_location": "L314",
       "target": "scripts_candidate_run_expand",
       "weight": 1.0
     },
@@ -307553,7 +307553,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_run_group",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L323",
+      "source_location": "L325",
       "target": "scripts_candidate_run_kill_tree",
       "weight": 1.0
     },
@@ -307565,7 +307565,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_run_group",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L335",
+      "source_location": "L337",
       "target": "scripts_candidate_run_outcome",
       "weight": 1.0
     },
@@ -307577,7 +307577,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_run_group",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L329",
+      "source_location": "L331",
       "target": "scripts_candidate_run_put",
       "weight": 1.0
     },
@@ -307601,7 +307601,7 @@
       "relation": "calls",
       "source": "scripts_candidate_run_write_groups",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L347",
+      "source_location": "L349",
       "target": "scripts_candidate_run_put",
       "weight": 1.0
     },
@@ -850155,7 +850155,7 @@
       "relation": "method",
       "source": "tests_test_candidate_run_driver",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L457",
+      "source_location": "L460",
       "target": "tests_test_candidate_run_driver_test_dry_and_list_run_nothing",
       "weight": 1.0
     },
@@ -850166,7 +850166,7 @@
       "relation": "method",
       "source": "tests_test_candidate_run_driver",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L443",
+      "source_location": "L446",
       "target": "tests_test_candidate_run_driver_test_g_that_did_not_finish_is_not_a_pass",
       "weight": 1.0
     },
@@ -850232,7 +850232,7 @@
       "relation": "method",
       "source": "tests_test_candidate_run_driver",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L391",
+      "source_location": "L394",
       "target": "tests_test_candidate_run_driver_test_signal_during_kill_keeps_the_record",
       "weight": 1.0
     },
@@ -850276,7 +850276,7 @@
       "relation": "method",
       "source": "tests_test_candidate_run_driver",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L414",
+      "source_location": "L417",
       "target": "tests_test_candidate_run_driver_test_started_cell_and_lone_attempt",
       "weight": 1.0
     },
@@ -850287,7 +850287,7 @@
       "relation": "method",
       "source": "tests_test_candidate_run_driver",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L431",
+      "source_location": "L434",
       "target": "tests_test_candidate_run_driver_test_started_log_is_scanned",
       "weight": 1.0
     },
@@ -850309,7 +850309,7 @@
       "relation": "method",
       "source": "tests_test_candidate_run_driver",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L402",
+      "source_location": "L405",
       "target": "tests_test_candidate_run_driver_test_stop_after_the_kill_keeps_a_timeout_fail",
       "weight": 1.0
     },
@@ -850331,7 +850331,7 @@
       "relation": "method",
       "source": "tests_test_candidate_run_driver",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L451",
+      "source_location": "L454",
       "target": "tests_test_candidate_run_driver_test_wrong_shapes",
       "weight": 1.0
     },
@@ -850450,7 +850450,7 @@
       "relation": "calls",
       "source": "tests_test_candidate_run_driver_test_dry_and_list_run_nothing",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L458",
+      "source_location": "L461",
       "target": "tests_test_candidate_run_driver_go",
       "weight": 1.0
     },
@@ -850462,7 +850462,7 @@
       "relation": "calls",
       "source": "tests_test_candidate_run_driver_test_g_that_did_not_finish_is_not_a_pass",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L445",
+      "source_location": "L448",
       "target": "tests_test_candidate_run_driver_fixture",
       "weight": 1.0
     },
@@ -850595,7 +850595,7 @@
       "relation": "indirect_call",
       "source": "tests_test_candidate_run_driver_test_signal_during_kill_keeps_the_record",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L397",
+      "source_location": "L400",
       "target": "tests_measure_md_latency_cr",
       "weight": 1.0
     },
@@ -850607,7 +850607,7 @@
       "relation": "calls",
       "source": "tests_test_candidate_run_driver_test_signal_during_kill_keeps_the_record",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L398",
+      "source_location": "L401",
       "target": "tests_test_candidate_run_driver_go",
       "weight": 1.0
     },
@@ -850618,7 +850618,7 @@
       "relation": "contains",
       "source": "tests_test_candidate_run_driver_test_signal_during_kill_keeps_the_record",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L394",
+      "source_location": "L397",
       "target": "tests_test_candidate_run_driver_test_signal_during_kill_keeps_the_record_noisy",
       "weight": 1.0
     },
@@ -850631,7 +850631,7 @@
       "relation": "indirect_call",
       "source": "tests_test_candidate_run_driver_test_signal_during_kill_keeps_the_record",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L397",
+      "source_location": "L400",
       "target": "tests_test_candidate_run_driver_test_signal_during_kill_keeps_the_record_noisy",
       "weight": 1.0
     },
@@ -850643,7 +850643,7 @@
       "relation": "calls",
       "source": "tests_test_candidate_run_driver_test_signal_during_kill_keeps_the_record",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L399",
+      "source_location": "L402",
       "target": "tests_test_candidate_run_driver_verdicts",
       "weight": 1.0
     },
@@ -850763,20 +850763,8 @@
       "relation": "calls",
       "source": "tests_test_candidate_run_driver_test_started_cell_and_lone_attempt",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L419",
+      "source_location": "L422",
       "target": "tests_test_candidate_run_driver_attempt",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "tests_test_candidate_run_driver_test_started_cell_and_lone_attempt",
-      "source_file": "tests/test_candidate_run.py",
-      "source_location": "L415",
-      "target": "tests_test_candidate_run_driver_go",
       "weight": 1.0
     },
     {
@@ -850788,6 +850776,18 @@
       "source": "tests_test_candidate_run_driver_test_started_cell_and_lone_attempt",
       "source_file": "tests/test_candidate_run.py",
       "source_location": "L418",
+      "target": "tests_test_candidate_run_driver_go",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "tests_test_candidate_run_driver_test_started_cell_and_lone_attempt",
+      "source_file": "tests/test_candidate_run.py",
+      "source_location": "L421",
       "target": "tests_test_candidate_run_driver_table_of",
       "weight": 1.0
     },
@@ -850799,7 +850799,7 @@
       "relation": "calls",
       "source": "tests_test_candidate_run_driver_test_started_log_is_scanned",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L436",
+      "source_location": "L439",
       "target": "tests_test_candidate_run_driver_attempt",
       "weight": 1.0
     },
@@ -850811,7 +850811,7 @@
       "relation": "calls",
       "source": "tests_test_candidate_run_driver_test_started_log_is_scanned",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L432",
+      "source_location": "L435",
       "target": "tests_test_candidate_run_driver_go",
       "weight": 1.0
     },
@@ -850823,7 +850823,7 @@
       "relation": "calls",
       "source": "tests_test_candidate_run_driver_test_started_log_is_scanned",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L441",
+      "source_location": "L444",
       "target": "tests_test_candidate_run_driver_table_of",
       "weight": 1.0
     },
@@ -850873,7 +850873,7 @@
       "relation": "indirect_call",
       "source": "tests_test_candidate_run_driver_test_stop_after_the_kill_keeps_a_timeout_fail",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L407",
+      "source_location": "L410",
       "target": "tests_measure_md_latency_cr",
       "weight": 1.0
     },
@@ -850885,7 +850885,7 @@
       "relation": "calls",
       "source": "tests_test_candidate_run_driver_test_stop_after_the_kill_keeps_a_timeout_fail",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L408",
+      "source_location": "L411",
       "target": "tests_test_candidate_run_driver_go",
       "weight": 1.0
     },
@@ -850897,7 +850897,7 @@
       "relation": "calls",
       "source": "tests_test_candidate_run_driver_test_stop_after_the_kill_keeps_a_timeout_fail",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L412",
+      "source_location": "L415",
       "target": "tests_test_candidate_run_driver_table_of",
       "weight": 1.0
     },
@@ -850908,7 +850908,7 @@
       "relation": "contains",
       "source": "tests_test_candidate_run_driver_test_stop_after_the_kill_keeps_a_timeout_fail",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L404",
+      "source_location": "L407",
       "target": "tests_test_candidate_run_driver_test_stop_after_the_kill_keeps_a_timeout_fail_late",
       "weight": 1.0
     },
@@ -850921,7 +850921,7 @@
       "relation": "indirect_call",
       "source": "tests_test_candidate_run_driver_test_stop_after_the_kill_keeps_a_timeout_fail",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L407",
+      "source_location": "L410",
       "target": "tests_test_candidate_run_driver_test_stop_after_the_kill_keeps_a_timeout_fail_late",
       "weight": 1.0
     },
@@ -1158419,7 +1158419,7 @@
       "id": "scripts_candidate_run_alive",
       "label": "alive()",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L252"
+      "source_location": "L253"
     },
     {
       "_callable": true,
@@ -1158443,7 +1158443,7 @@
       "id": "scripts_candidate_run_combine",
       "label": "combine()",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L383"
+      "source_location": "L385"
     },
     {
       "_callable": true,
@@ -1158455,7 +1158455,7 @@
       "id": "scripts_candidate_run_descendants",
       "label": "descendants()",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L216"
+      "source_location": "L217"
     },
     {
       "_callable": true,
@@ -1158479,7 +1158479,7 @@
       "id": "scripts_candidate_run_emit",
       "label": "emit()",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L350"
+      "source_location": "L352"
     },
     {
       "_callable": true,
@@ -1158503,7 +1158503,7 @@
       "id": "scripts_candidate_run_failed_reps",
       "label": "failed_reps()",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L269"
+      "source_location": "L270"
     },
     {
       "_callable": true,
@@ -1158539,7 +1158539,7 @@
       "id": "scripts_candidate_run_inside_git",
       "label": "inside_git()",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L459"
+      "source_location": "L461"
     },
     {
       "_callable": true,
@@ -1158551,7 +1158551,7 @@
       "id": "scripts_candidate_run_kill_tree",
       "label": "kill_tree()",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L234"
+      "source_location": "L235"
     },
     {
       "_callable": true,
@@ -1158563,7 +1158563,7 @@
       "id": "scripts_candidate_run_main",
       "label": "main()",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L466"
+      "source_location": "L468"
     },
     {
       "_callable": true,
@@ -1158587,7 +1158587,7 @@
       "id": "scripts_candidate_run_outcome",
       "label": "outcome()",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L279"
+      "source_location": "L280"
     },
     {
       "_callable": true,
@@ -1158599,7 +1158599,7 @@
       "id": "scripts_candidate_run_plan_hash",
       "label": "plan_hash()",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L342"
+      "source_location": "L344"
     },
     {
       "_callable": true,
@@ -1158685,10 +1158685,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Candidate run",
       "file_type": "rationale",
-      "id": "scripts_candidate_run_rationale_217",
+      "id": "scripts_candidate_run_rationale_218",
       "label": "pid and every process below it, by parent links (tests and qualify start their\u2026",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L217"
+      "source_location": "L218"
     },
     {
       "_origin": "ast",
@@ -1158696,10 +1158696,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Candidate run",
       "file_type": "rationale",
-      "id": "scripts_candidate_run_rationale_235",
+      "id": "scripts_candidate_run_rationale_236",
       "label": "SIGTERM every process below p, poll their exit for up to 10 s, then SIGKILL\u2026",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L235"
+      "source_location": "L236"
     },
     {
       "_origin": "ast",
@@ -1158707,10 +1158707,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Candidate run",
       "file_type": "rationale",
-      "id": "scripts_candidate_run_rationale_261",
+      "id": "scripts_candidate_run_rationale_262",
       "label": "Q?R: some gate's result.json records the --rdma-dev device as present on this\u2026",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L261"
+      "source_location": "L262"
     },
     {
       "_origin": "ast",
@@ -1158718,10 +1158718,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Candidate run",
       "file_type": "rationale",
-      "id": "scripts_candidate_run_rationale_270",
+      "id": "scripts_candidate_run_rationale_271",
       "label": "First failed repetition in the own-run batch's results.tsv files (label, i, rc,\u2026",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L270"
+      "source_location": "L271"
     },
     {
       "_origin": "ast",
@@ -1158729,10 +1158729,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Candidate run",
       "file_type": "rationale",
-      "id": "scripts_candidate_run_rationale_280",
+      "id": "scripts_candidate_run_rationale_281",
       "label": "(verdict, note) of one finished group. A recorded failure is read first: it\u2026",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L280"
+      "source_location": "L281"
     },
     {
       "_origin": "ast",
@@ -1158740,10 +1158740,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Candidate run",
       "file_type": "rationale",
-      "id": "scripts_candidate_run_rationale_351",
+      "id": "scripts_candidate_run_rationale_353",
       "label": "Evaluate every selected row now; write the files unless out is None.",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L351"
+      "source_location": "L353"
     },
     {
       "_origin": "ast",
@@ -1158751,10 +1158751,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Candidate run",
       "file_type": "rationale",
-      "id": "scripts_candidate_run_rationale_375",
+      "id": "scripts_candidate_run_rationale_377",
       "label": "results.tsv and groups.tsv of d must match its SHA256SUMS.",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L375"
+      "source_location": "L377"
     },
     {
       "_origin": "ast",
@@ -1158762,10 +1158762,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Candidate run",
       "file_type": "rationale",
-      "id": "scripts_candidate_run_rationale_384",
+      "id": "scripts_candidate_run_rationale_386",
       "label": "The table of several attempts (one directory each). Per check: FAIL if any\u2026",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L384"
+      "source_location": "L386"
     },
     {
       "_origin": "ast",
@@ -1158821,7 +1158821,7 @@
       "id": "scripts_candidate_run_rdma_shown",
       "label": "rdma_shown()",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L260"
+      "source_location": "L261"
     },
     {
       "_callable": true,
@@ -1158845,7 +1158845,7 @@
       "id": "scripts_candidate_run_row_result",
       "label": "row_result()",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L205"
+      "source_location": "L206"
     },
     {
       "_callable": true,
@@ -1158857,7 +1158857,7 @@
       "id": "scripts_candidate_run_run_group",
       "label": "run_group()",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L300"
+      "source_location": "L302"
     },
     {
       "_callable": true,
@@ -1158881,7 +1158881,7 @@
       "id": "scripts_candidate_run_select",
       "label": "select()",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L448"
+      "source_location": "L450"
     },
     {
       "_callable": true,
@@ -1158917,7 +1158917,7 @@
       "id": "scripts_candidate_run_verify_sums",
       "label": "verify_sums()",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L374"
+      "source_location": "L376"
     },
     {
       "_callable": true,
@@ -1158941,7 +1158941,7 @@
       "id": "scripts_candidate_run_write_groups",
       "label": "write_groups()",
       "source_file": "scripts/candidate_run.py",
-      "source_location": "L346"
+      "source_location": "L348"
     },
     {
       "_origin": "ast",
@@ -1325685,7 +1325685,7 @@
       "id": "tests_test_candidate_run_driver_test_dry_and_list_run_nothing",
       "label": ".test_dry_and_list_run_nothing()",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L457"
+      "source_location": "L460"
     },
     {
       "_callable": true,
@@ -1325697,7 +1325697,7 @@
       "id": "tests_test_candidate_run_driver_test_g_that_did_not_finish_is_not_a_pass",
       "label": ".test_g_that_did_not_finish_is_not_a_pass()",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L443"
+      "source_location": "L446"
     },
     {
       "_callable": true,
@@ -1325769,7 +1325769,7 @@
       "id": "tests_test_candidate_run_driver_test_signal_during_kill_keeps_the_record",
       "label": ".test_signal_during_kill_keeps_the_record()",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L391"
+      "source_location": "L394"
     },
     {
       "_callable": true,
@@ -1325781,7 +1325781,7 @@
       "id": "tests_test_candidate_run_driver_test_signal_during_kill_keeps_the_record_noisy",
       "label": "noisy()",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L394"
+      "source_location": "L397"
     },
     {
       "_callable": true,
@@ -1325829,7 +1325829,7 @@
       "id": "tests_test_candidate_run_driver_test_started_cell_and_lone_attempt",
       "label": ".test_started_cell_and_lone_attempt()",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L414"
+      "source_location": "L417"
     },
     {
       "_callable": true,
@@ -1325841,7 +1325841,7 @@
       "id": "tests_test_candidate_run_driver_test_started_log_is_scanned",
       "label": ".test_started_log_is_scanned()",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L431"
+      "source_location": "L434"
     },
     {
       "_callable": true,
@@ -1325865,7 +1325865,7 @@
       "id": "tests_test_candidate_run_driver_test_stop_after_the_kill_keeps_a_timeout_fail",
       "label": ".test_stop_after_the_kill_keeps_a_timeout_fail()",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L402"
+      "source_location": "L405"
     },
     {
       "_callable": true,
@@ -1325877,7 +1325877,7 @@
       "id": "tests_test_candidate_run_driver_test_stop_after_the_kill_keeps_a_timeout_fail_late",
       "label": "late()",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L404"
+      "source_location": "L407"
     },
     {
       "_callable": true,
@@ -1325901,7 +1325901,7 @@
       "id": "tests_test_candidate_run_driver_test_wrong_shapes",
       "label": ".test_wrong_shapes()",
       "source_file": "tests/test_candidate_run.py",
-      "source_location": "L451"
+      "source_location": "L454"
     },
     {
       "_callable": true,

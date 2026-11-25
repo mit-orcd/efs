@@ -175,7 +175,8 @@ def checks(r, groups, mt, out, a):
                 solid = rec is None or rec['status'] == 'done'
                 res += [test_check(t, mt, solid) for t in r['tests'].split(',') if t != '-']
         elif rec is None:
-            why = f'{g} needs a {gr["transport"]} host' if gr['transport'] not in ('any', a.transport) else f'{g} not run'
+            why = (f'skipped in this attempt: {a.skip}' if g in a.skip.split(',') else f'{g} needs a {gr["transport"]} host'
+                   if gr['transport'] not in ('any', a.transport) else f'{g} not run')
             res += [(key(x), 'SKIP', why, 0.0) for x in names]
         elif rec['status'] == 'started':  # no record: what its log already shows
             bad = dict(scan(out, g))
@@ -294,7 +295,8 @@ def outcome(g, gr, rc, status, text, out):
         return 'NOTRUN', 'a NOTRUN verdict line, exit 0'
     if gr['proof'] not in ('-', '@host_env') and not re.search(gr['proof'], text):
         return 'NOTRUN', f'not shown to be {gr["transport"]}: the output never matches {gr["proof"]!r}'
-    return 'PASS', f'rc {rc}'
+    m = re.search(r'(?m)^VERDICT \S+ PASS\b.*', text)  # a group may report its own count (K106: 30 of 30)
+    return 'PASS', f'rc {rc}' + (f', {m.group(0)[:80]}' if m else '')
 
 
 def run_group(g, a, out):

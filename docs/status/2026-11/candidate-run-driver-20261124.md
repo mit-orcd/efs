@@ -79,7 +79,7 @@ python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--inc
 | Ha, Hb, Hc, Hd, He, Hg, Hh | `scripts/evidence/v1/common.py` `main`: 0 only when every `VERDICT` row passed, 1 otherwise, 3 NOTRUN without FUSE |
 | K111 | `scripts/evidence/k111/second_kill.py --rounds 60`, 3 and 5 members: 1 unless every round ran, every write succeeded, no fsync stayed at EIO and **every readback matched** (a readback that fails with an errno is not a match) |
 | K125 | `tests/live/append_failover.py`: its own `rc` |
-| K106 | `tests/test_k106_halt_fsync_live.py`: any operation error fails; NOTRUN prints a NOTRUN line, exit 0 |
+| K106 | thirty runs of `tests/test_k106_halt_fsync_live.py`: PASS only for 30 of 30, FAIL with the count otherwise, NOTRUN when a run prints NOTRUN (no FUSE) |
 | LF | two passes of six parallel copies of `scripts/evidence/k163/live_fence.py {SRC} 6` (72 fences), exit 1 if any failed; each copy exits 1 when any `raft-session fence` exits non-zero |
 | RH | the four K164 and K166 scripts joined with `&&`: 0 no defect, 1 defect, 2 setup failure (FAIL here), `NOTRUN` without the fault client |
 | PN | `scripts/evidence/k159/unconsumed_pin.py`: exits 1 when the other mount's rename, truncate or unlink of a pinned name is blocked or refused. **This is a different property from K159's invariant** (a rename over a name is atomic for a concurrent open), which `tests/test_k131_rename_open.py` in `G` covers; lease counts are reported, not asserted |
@@ -111,11 +111,11 @@ Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/
 | K105 | a `candidate-gone` line observed in a run (or the next sighting explained), to show the new branch ran | **NOTRUN, tier c.** Absence of the line proves nothing and the member logs are mostly not under `DIR`; no group keeps them. Needs a group that keeps member logs and greps them |
 | K049 | asan then tsan; reproducer `rdma_handler_alignment` in `make asan-check` and `make tsan-check` (a unit test, no HCA) | `SAN` is the row's check and counts for its verdict; that no RDMA host ran it stays a note (coordinator, Nov 25) |
 | K016 | `test_frag_record`, `test_store_durability`, `test_store_gc`, `tests/test_get_integrity.py`; F4 `fragment-integrity` | those four are the row's recipe tests (in `G`); `Q3T` answers with `fragment-integrity`; `Q3R`, `Q6R`, `Q9R` answer with `e1-manifest` (coordinator, Nov 25) |
-| OR, SIR | RDMA | PASS only if the output shows an efsd member that started on RDMA: `efsd: transport rdma: rdma on <dev> (TCP carries setup)` (`src/common/rdma.c`, `efs_transport_startup`). **Corrected Nov 25:** earlier I wrote that efsd prints no transport line; it does, on stderr at start. It was lost because each repetition's member logs are in the repetition's `$T`, deleted before the group ends; `run_cmds.sh` now copies the unique transport lines (`MEMBER-TRANSPORT <n> efsd: transport ...`) into the repetition log before deleting `$T`, and the proof regex reads those. Weak: it shows some member started on RDMA in the batch, not every one (the batch has tcp-only lines such as `tcp-h03`) |
+| OR, SIR | RDMA | PASS only if the output shows an efsd member that started on RDMA: `efsd: transport rdma: rdma on <dev> (TCP carries setup)` (`src/common/rdma.c`, `efs_transport_startup`). **Corrected Nov 25:** earlier I wrote that efsd prints no transport line; it does, on stderr at start. It was lost because each repetition's member logs are in the repetition's `$T`, deleted before the group ends; `run_cmds.sh` now copies the unique transport lines (`MEMBER-TRANSPORT <n> efsd: transport ...`) into the repetition log before deleting `$T`, and the proof regex reads those. Per repetition (coordinator, Nov 25): a repetition that started members (`n*.log` present) and shows no `transport rdma: rdma on` line gets `NOTRUN: <label> rep <i> started members and none shows rdma` in its log, which makes the group NOTRUN. Every line of an rdma batch runs with `EFS_TRANSPORT=rdma`, so an efsd that cannot use RDMA refuses to start. Remaining weakness: a repetition passes if some member showed RDMA, not every member |
 
 ## Phase 2 commands (prepared, not run)
 
-**Scope of the dry run (coordinator, Nov 25).** `--skip SK,SIT,SIR` leaves out the 4 hour soak and the two 8 hour stalled-follower runs; those go once, on the final candidate (D60 question 4). The dry run finds broken commands and failing rows. TCP is about 10.7 h, RDMA about 4.4 h. Rows that depend only on the three groups (K022, K108, K109, K113) read NOTRUN with every check SKIP in the dry run; K015, K029 and K043 lose their SK check (SKIP) and keep OT and OR. Their Owed lines ask for an RDMA soak that does not exist; the coordinator asks the user whether to add an RDMA mode to the soak or accept the TCP soak.
+**Scope of the dry run (coordinator, Nov 25).** `--skip SK,SIT,SIR` leaves out the 4 hour soak and the two 8 hour stalled-follower runs; those go once, on the final candidate (D60 question 4). The dry run finds broken commands and failing rows. TCP is about 11.0 h, RDMA about 4.4 h. Rows that depend only on the three groups (K022, K108, K109, K113) read NOTRUN with every check SKIP in the dry run, reason "skipped in this attempt: SK,SIT,SIR" (coordinator: no separate SKIP row verdict); K015, K029 and K043 lose their SK check (SKIP) and keep OT and OR. Their Owed lines ask for an RDMA soak that does not exist; the coordinator asks the user whether to add an RDMA mode to the soak or accept the TCP soak.
 
 **Host facts (coordinator, probed read-only Nov 25).** Both hosts have `/dev/fuse`, `/usr/bin/fusermount3`, Python 3.9.25 and ior at `$HOME/efs-tools/ior-4.0.0/bin/ior` (shared home); fstor007 has valgrind, node9900 does not (no group needs it). `efs-fuse` is built only with libfuse from a prefix: `EFS_FUSE_PREFIX=/data1/efs/deps/libfuse` on node9900 (read-only use), `EFS_FUSE_PREFIX=/tmp/efs-merge117-fuse` on fstor007 (leave that directory alone). `TMPDIR=/tmp/efs-s6-tmp`. Build with `EFS_GIT_ID=<full sha>` so the identity gate matches. The RDMA address on fstor007 is 172.16.4.127 (netdev `ibp33s0f0` behind `mlx5_0`).
 
@@ -141,29 +141,29 @@ Group order and expected wall time (the order of `candidate_groups.tsv`, shortes
 | 2 | Hb | 3 | 1 | 600 | 1 |
 | 3 | Hc | 3 | 1 | 600 | 2 |
 | 4 | He | 3 | 1 | 600 | 3 |
-| 5 | K106 | 3 | 1 | 600 | 4 |
-| 6 | Hd | 3 | 2 | 600 | 5 |
-| 7 | K125 | 3 | 3 | 600 | 7 |
-| 8 | PN | 3 | 3 | 600 | 10 |
-| 9 | RH | 3 | 5 | 600 | 13 |
-| 10 | SC | 3 | 10 | 200 | 18 |
-| 11 | E3 | 5 | 10 | 475 | 28 |
-| 12 | RN | 3 | 10 | 600 | 38 |
-| 13 | SAN | 0 | 18 | 1080 | 48 |
-| 14 | Hh | 3 | 0 | 3600 | 66 |
-| 15 | Hi | 3 | 0 | 3600 | 66 |
-| 16 | G | 3 | 30 | 1800 | 66 |
-| 17 | K111 | 5 | 30 | 7200 | 96 |
-| 18 | ML | 3 | 30 | 1800 | 126 |
-| 19 | LF | 4 | 40 | 2400 | 156 |
-| 20 | Q3T | 3 | 54 | 3240 | 196 |
-| 21 | Q6T | 6 | 55 | 3300 | 250 |
-| 22 | Hg | 3 | 62 | 3720 | 305 |
-| 23 | OT | 3 | 72 | 4320 | 367 |
-| 24 | Q9T | 9 | 80 | 4800 | 439 |
-| 25 | DC | 0 | 120 | 7200 | 519 |
+| 5 | Hd | 3 | 2 | 600 | 4 |
+| 6 | K125 | 3 | 3 | 600 | 6 |
+| 7 | PN | 3 | 3 | 600 | 9 |
+| 8 | RH | 3 | 5 | 600 | 12 |
+| 9 | SC | 3 | 10 | 200 | 17 |
+| 10 | E3 | 5 | 10 | 475 | 27 |
+| 11 | RN | 3 | 10 | 600 | 37 |
+| 12 | SAN | 0 | 18 | 1080 | 47 |
+| 13 | K106 | 3 | 20 | 1200 | 65 |
+| 14 | Hh | 3 | 0 | 3600 | 85 |
+| 15 | Hi | 3 | 0 | 3600 | 85 |
+| 16 | G | 3 | 30 | 1800 | 85 |
+| 17 | K111 | 5 | 30 | 7200 | 115 |
+| 18 | ML | 3 | 30 | 1800 | 145 |
+| 19 | LF | 4 | 40 | 2400 | 175 |
+| 20 | Q3T | 3 | 54 | 3240 | 215 |
+| 21 | Q6T | 6 | 55 | 3300 | 269 |
+| 22 | Hg | 3 | 62 | 3720 | 324 |
+| 23 | OT | 3 | 72 | 4320 | 386 |
+| 24 | Q9T | 9 | 80 | 4800 | 458 |
+| 25 | DC | 0 | 120 | 7200 | 538 |
 
-Total 639 min (10.7 h); Hh and Hi are unmeasured and counted as 0.
+Total 658 min (11.0 h); Hh and Hi are unmeasured and counted as 0.
 
 **RDMA order** (file order = run order; start in minutes from the beginning):
 
@@ -178,7 +178,7 @@ Total 263 min (4.4 h); Hh and Hi are unmeasured and counted as 0.
 
 The hosts run in parallel, so the dry run takes the TCP host's time. Not yet run on any host: expect setup errors that these numbers do not include.
 
-**K106's "4 of 30".** The count comes from `docs/status/2026-11/k106-halt-fsync-20261112.md` (round 5, Nov 12, lines 254 and 279): `tests/test_k106_halt_fsync_live.py` failed 4 of 30 on devel `8e639ae86` (wave 89) and 4 of 30 on the round-5 branch, a different tree from the fix. The plan page of Nov 24 (lines 45, 152, 261) carries it as "still fails 4 of 30 on the fixed tree". The fix that closes the row is Z2's `ad5ebe700` (Nov 22, wave 115); its page `k106-inflight-halt-z2-20261122.md` reports DATA_COMMIT waiting 6.0 s in 3 of 3 runs and gives no 30-run count for the halt-fsync test. So no measurement of that test exists on the fixed tree; the group `K106` of this run is the first (a result of 4 of 30 or worse would be a FAIL here).
+**K106's "4 of 30" and the group (coordinator, Nov 25).** The count comes from `docs/status/2026-11/k106-halt-fsync-20261112.md` (round 5, Nov 12, lines 254 and 279): `tests/test_k106_halt_fsync_live.py` failed 4 of 30 on devel `8e639ae86` (wave 89) and 4 of 30 on the round-5 branch, a different tree from the fix. The plan page of Nov 24 (lines 45, 152, 261) carries it as "still fails 4 of 30 on the fixed tree". The fix that closes the row is Z2's `ad5ebe700` (Nov 22, wave 115); its page `k106-inflight-halt-z2-20261122.md` reports DATA_COMMIT waiting 6.0 s in 3 of 3 runs and gives no 30-run count for the halt-fsync test. No measurement of that test exists on the fixed tree, so the group `K106` runs it thirty times: each run's rc and seconds are in the log (the output of a failing run too), PASS means 30 of 30 and its reason says so (`VERDICT K106 PASS 30 of 30`), otherwise FAIL with the count (`27 of 30`); a run that prints NOTRUN stops the group as NOTRUN. This run decides whether K106 stays VERIFY. **Ceiling:** 1,200 s = 30 x 40 s, from the 40 s per run the test's docstring and the Nov 12 page give (amd). I did not re-measure it on node9900 or fstor007: both were at load 13 to 15 from other sessions' work on Nov 25, so a timing would be contaminated and would load their runs. If a run takes longer than 40 s on the host, the group ends as TIMEOUT (FAIL, with every finished run in the log); the first dry-run log's per-run seconds are the measurement.
 
 ## Not verified
 
