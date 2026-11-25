@@ -33,6 +33,7 @@ int efs_kv_key_sess_local(uint32_t sh,const uint8_t id[EFS_OPID_UUID_LEN],uint8_
 static int efs_kv_get(void *kv,const uint8_t *key,uint32_t kl,uint8_t *v,uint32_t *vl){(void)kv;(void)key;(void)kl;(void)v;(void)vl;return local_error?local_error:(local_floor?0:EFS_ERR_NOT_FOUND);}
 static int accept_unreg_once;
 int efs_session_accept(struct efs_kv *kv,uint32_t sh,const uint8_t id[EFS_OPID_UUID_LEN],uint32_t epoch){(void)kv;(void)sh;(void)id;(void)epoch;accepts++;if(accept_unreg_once){accept_unreg_once=0;return EFS_ERR_UNREGISTERED;}return accept_rc;}
+int efs_session_accept_floor(struct efs_kv *kv,uint32_t sh,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t e,uint64_t *fo,uint64_t *fw){if(fo)*fo=0;if(fw)*fw=0;return efs_session_accept(kv,sh,u,e);} /* K150: nothing collected here */
 uint32_t efs_kv_session_shard(const uint8_t id[EFS_OPID_UUID_LEN]){(void)id;return 1;}
 static int host_hosts(struct efs_raft_host *h,uint8_t group){(void)h;assert(group==0);return owner_hosted;}
 static int host_session_get(struct efs_raft_host *h,const uint8_t *q,uint32_t n,uint8_t group,int *hint,uint64_t *out){(void)h;(void)group;(void)hint;assert(q[1]==0 && n==22);owner_reads++;*out=owner_value;return owner_rc;}

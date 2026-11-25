@@ -321,6 +321,11 @@ test-report-pressure:
 	python3 tests/test_append_failover_settle.py
 	python3 tests/test_append_reserve_budget.py
 	python3 tests/test_append_idle_publish.py
+	python3 tests/test_k150_reader_guard.py
+	python3 tests/test_k150_collect_gate.py
+	python3 tests/test_k150_collector.py
+	python3 tests/test_k150_sweep_refusal.py
+	python3 tests/test_k150_lock_proof.py
 	python3 tests/test_append_owner_guard.py
 	python3 tests/test_put_pool_budget.py
 	python3 tests/test_get_pool_startup.py
@@ -1578,6 +1583,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py commit
 	python3 tests/test_k130_rewrite_after_span.py
 	python3 tests/test_k133_orphan_bodies.py
+	python3 tests/test_k150_live_collect.py
 	python3 tests/test_k42_reap_owed.py
 	python3 tests/test_k54_member_down_fence.py
 	python3 tests/test_k54_member2_unmount.py

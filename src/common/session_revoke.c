@@ -335,6 +335,59 @@ static int sess_stage_run(struct sess_stage *st)
     return st->rc;
 }
 
+int efs_session_collect_sweep(const struct efs_session_rpc *rpc, const uint8_t uuid[EFS_OPID_UUID_LEN],
+                              uint32_t epoch, uint64_t ack_op, uint64_t ack_wait,
+                              struct efs_session_collect_result *res)
+{
+    uint8_t payload[1 + EFS_MD_SESS_COLLECT_LEN];
+    struct efs_msg_raft_mkfs_reply r = {.leader_hint = -1};
+    uint32_t ssh = efs_kv_session_shard(uuid);
+    struct efs_session_collect_result out = {0};
+    int rc = EFS_OK;
+
+    if (!rpc || !epoch || (!ack_op && !ack_wait))
+        return EFS_ERR_INVAL;
+    /* A refused word must not starve the later ones: go on and hand the caller the first error. */
+    for (uint32_t word = 0; word < EFS_SESSION_BITMAP / 8u; word++) {
+        int wrc;
+        memset(payload, 0, sizeof(payload));
+        sess_pack_hdr(payload, efs_raft_shard_group(ssh), 0, uuid);
+        wr32be_sess(payload + 3 + EFS_OPID_UUID_LEN, EFS_SESSION_BITS + word);
+        wrc = sess_rpc_np(rpc, payload, 1 + 18 + 4, &r);
+        if (wrc != EFS_OK) {
+            if (rc == EFS_OK)
+                rc = wrc;
+            continue;
+        }
+        uint64_t bits = r.salt;
+        out.ntouch += (uint32_t)__builtin_popcountll(bits);
+        /* Odd and even shards of a word are in different groups. */
+        for (uint32_t b = 0; b < 2; b++) {
+            uint64_t mask = bits & (b ? 0x5555555555555555ull : 0xaaaaaaaaaaaaaaaaull);
+            if (!mask)
+                continue;
+            memset(payload, 0, sizeof(payload));
+            sess_pack_hdr(payload, efs_raft_shard_group(word * 64u + (uint32_t)__builtin_ctzll(mask)),
+                          EFS_MD_SESS_COLLECT, uuid);
+            wr32be_sess(payload + 3 + EFS_OPID_UUID_LEN, epoch);
+            wr32be_sess(payload + 3 + EFS_OPID_UUID_LEN + 4, word);
+            wr64be_sess(payload + 3 + EFS_OPID_UUID_LEN + 8, mask);
+            wr64be_sess(payload + 3 + EFS_OPID_UUID_LEN + 16, ack_op);
+            wr64be_sess(payload + 3 + EFS_OPID_UUID_LEN + 24, ack_wait);
+            wrc = sess_rpc_np(rpc, payload, 1 + EFS_MD_SESS_COLLECT_LEN, &r);
+            if (wrc == EFS_OK) {
+                out.commands++;
+                out.skipped += (uint32_t)__builtin_popcountll(r.salt & mask);
+            } else if (rc == EFS_OK) {
+                rc = wrc;
+            }
+        }
+    }
+    if (res)
+        *res = out;
+    return rc;
+}
+
 /* Coordinator-driven I23 barrier (10.5c-35c). BEGIN freezes touched[],
  * FENCE_LOC+ACK every set bit, FINISH, then bounded lease/append cleanup on
  * each touched shard. GET shard>=4096 reads one word of the bitmap. */

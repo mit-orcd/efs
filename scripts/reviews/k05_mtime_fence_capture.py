@@ -29,8 +29,8 @@ int efs_kv_key_opid(uint32_t shard,const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_
 int efs_txn_key_busy(struct efs_kv *kv,const uint8_t *key,uint32_t len){(void)kv;(void)key;(void)len;assert(0);return EFS_ERR_UNSUPPORTED;}
 int efs_session_accept(struct efs_kv *kv,uint32_t s,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t e){(void)kv;(void)s;(void)u;assert(e==1);return EFS_OK;}
 int efs_kv_key_sess_local(uint32_t s,const uint8_t *u,uint8_t *out,uint32_t *n){(void)u;out[0]=s>>8;out[1]=s;*n=2;return EFS_OK;}
-static int get(void *c,const uint8_t *k,uint32_t n,uint8_t *v,uint32_t *len){(void)c;(void)k;(void)n;assert(*len>=8);memset(v,0,8);v[3]=1;v[7]=2;*len=8;return EFS_OK;}
-static int prepare(void *c,const struct efs_txid *t,const struct efs_txn_parts *p,const struct efs_meta_mtime_image *i){(void)c;(void)t;(void)p;if(!prepared){assert(i->expected_len==8);assert(i->expected[7]==2);assert(!memcmp(i->expected,i->value,8));}prepared++;return EFS_OK;}
+static int get(void *c,const uint8_t *k,uint32_t n,uint8_t *v,uint32_t *len){(void)c;(void)k;(void)n;assert(*len>=EFS_SESS_LOCAL_VAL);memset(v,0,EFS_SESS_LOCAL_VAL);v[3]=1;v[7]=2;*len=EFS_SESS_LOCAL_VAL;return EFS_OK;}
+static int prepare(void *c,const struct efs_txid *t,const struct efs_txn_parts *p,const struct efs_meta_mtime_image *i){(void)c;(void)t;(void)p;if(!prepared){assert(i->expected_len==EFS_SESS_LOCAL_VAL);assert(i->expected[7]==2);assert(!memcmp(i->expected,i->value,EFS_SESS_LOCAL_VAL));}prepared++;return EFS_OK;}
 static int decide(void *c,const struct efs_txid *t,const struct efs_txn_parts *p,int d){(void)c;(void)t;(void)p;(void)d;return EFS_OK;}
 /* Only the executor is stubbed: inspect the ownership image that the
  * production wrapper hands to its first prepare callback. */
