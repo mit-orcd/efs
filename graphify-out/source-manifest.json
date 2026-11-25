@@ -2109,7 +2109,7 @@
     "docs/status/2026-10/w100-eof-contract-20261013.md": "f8d0ef05a9b9d02a7118405d4bce0d6c4dbe4975b5138880b74a7cd995c2190c",
     "docs/status/alpha-1.0-2plus1-checklist.md": "77c2b3f8296c9d14a7b911c0070068ba1cd86a26b8f9eb143aed0f9c63b94d98",
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
-    "docs/status/decisions.md": "fe40edb76a757795671e569de733e0feb008bd903e4f50f525789390a9b86fe9",
+    "docs/status/decisions.md": "e69b8edd47e90da424f9fcdbd66e6193a2446c4f9e9bc3266e7d493b9c5cf793",
     "docs/using/alpha-1.0-guide.md": "3e6f6e550de7d01ffe6a3462e932acf77d108fb26714354f84c6b6490accc581",
     "docs/using/alpha-1.0-posix.md": "825a3c3d7051dcad9ac2994efc9fd8b1b22adabfeda3bf489570a5fe0cc5bd7b",
     "docs/using/alpha-1.0-surface.md": "9168d36a9ee468612a9c65d031bf59a4230f799d222f95f454d7c9bc5dc2e012",
@@ -4208,5 +4208,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "8146e77f13671ea4ca54d866f17a02bfeb96eb81"
+  "source_commit": "9bbf68382b410d2f4f3b074b210df737efcf0a9a"
 }

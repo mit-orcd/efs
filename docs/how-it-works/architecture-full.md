@@ -1797,7 +1797,7 @@ Combined integration full-gate controller: `scripts/evidence/cgroup-budget/combi
 
 Private mount-inspection/live control: `scripts/evidence/cgroup-budget/mountguard-live.py`; original-source initial-fsync reproduction: `scripts/evidence/cgroup-budget/initial-fsync.py`.
 
-ENOMEM diagnostic-only tools: [enomem-admission/capture.h](../../scripts/evidence/enomem-admission/capture.h) [enomem-admission/discriminator.py](../../scripts/evidence/enomem-admission/discriminator.py) [enomem-admission/terminal.h](../../scripts/evidence/enomem-admission/terminal.h) [enomem-admission/test_capture.py](../../scripts/evidence/enomem-admission/test_capture.py) [enomem-admission/test_discriminator.py](../../scripts/evidence/enomem-admission/test_discriminator.py) [enomem-branches/run.py](../../scripts/evidence/enomem-branches/run.py) remain local controls; launcher and mounted qualification OPEN.
+ENOMEM diagnostic-only tools: [enomem-admission/README.md](../../scripts/evidence/enomem-admission/README.md) [enomem-admission/capture.h](../../scripts/evidence/enomem-admission/capture.h) [enomem-admission/discriminator.py](../../scripts/evidence/enomem-admission/discriminator.py) [enomem-admission/terminal.h](../../scripts/evidence/enomem-admission/terminal.h) [enomem-admission/test_capture.py](../../scripts/evidence/enomem-admission/test_capture.py) [enomem-admission/test_discriminator.py](../../scripts/evidence/enomem-admission/test_discriminator.py) [enomem-branches/run.py](../../scripts/evidence/enomem-branches/run.py) remain local controls; launcher and mounted qualification OPEN.
 
 
 ## Appendix 2 — Work queue — ordered items and source findings
@@ -2001,6 +2001,26 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+### D61 — Alpha 1.0 surface: the proposed operator commands (user, Nov 24)
+
+Asked "Question 6: which proposed operator commands are part of the alpha 1.0 surface?", the user answered "As the audit says (Recommended)". The audit is the Nov 24 table on the [surface page](../using/alpha-1.0-surface.md). **In:** `efsd --writers N` as justified operator configuration (bounded 0 to 64; `0` runs durable I/O inline), `efs-mgmt sync-status`, `pack-compact` and `raft-resync`, and also `raft-session fence` and `raft-append-holders`, which the K129 runbook needs ([D59](#d59--k129-a-dead-append-owner-is-fenced-by-the-operator-only-supersedes-d54-user-nov-21-recorded-nov-24)). **Out:** `shrink-quota` (lowers the running quota only and is lost at restart; `--quota` is the supported way), `raft-step-down` and `data-commit`. This answers run-map question 6. Owed: the surface page, the guide and `operations.md` say the same.
+
+### D60 — Stage 2 run rules: run-map questions 1 to 5 and 7 to 10 (user, Nov 24)
+
+Asked "Stage 2 run rules: adopt my recommended answers to run-map questions 1 to 5 and 7 to 10?", the user answered "Adopt all nine (Recommended)". The questions are on the [run map](../status/2026-11/stage2-run-map-20261122.md#questions-for-the-user). What holds:
+
+| Question | Answer |
+| --- | --- |
+| 1 | A3 and A4 are reworded to D48 and the Nov 21 rule: the qualified sizes are 3, 6 and 9 members on one host with private ports. The `topology` gate reports the shape and passes on a shape the matrix declares (harness item H2). |
+| 2 | Each live harness runs once at its own fixed size. `append-failover`, `k14-torn-read`, `k13-tickets`, `ao-readdir`, `fragment-integrity`, `gc-reclamation`, `d5-expiry` and the soak do not also run at 6 and 9 members (H7 is not built). |
+| 3 | `k13-tickets`, `fragment-integrity` and `d5-expiry` run over TCP only (H4 is not built). |
+| 4 | The full endurance soak (4 hours, checklist fixture) runs once, on the final candidate. Other runs use the reduced matrix fixture. |
+| 5 | After a fix lands post-freeze: scoped reruns (the failed gate, the gates linked to the changed files, and `loopback-3`), then one full run on the final candidate. |
+| 7 | "Elections alone place metadata leaders" is the alpha policy, published as a limit with the measured figures. No placement policy is built before alpha (H8 reports the measurement). |
+| 8 | A10 closes on the Nov 9 read-only check of `~/git/devops`. The nuc launch default of `EFS_RAFT_APPLIED_INTERVAL_MS` (1000 ms against the built-in 100 ms) is in the user's repository and is not changed by a session. |
+| 9 | The D48 ior scaling acceptance (T4, harness H6) runs with Stage 2. |
+| 10 | The S2, S5, A8, A11 and A12 re-audits were written before the freeze on devel `f6704c81d` (session S5, [page](../status/2026-11/stage2-documents-20261124.md)); each names its recheck on the candidate. |
 
 ### D59 — K129: a dead append owner is fenced by the operator only; supersedes D54 (user, Nov 21, recorded Nov 24)
 
