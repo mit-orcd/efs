@@ -21,8 +21,9 @@ static void *g_slabs[BUF_SLAB_MAX];
 static int g_bp_n, g_bp_slabs;
 static uint64_t g_live, g_reserved, g_heap, g_backing, g_metadata, g_meta_reserved;
 static uint64_t g_hard, g_drain, g_read;
-/* Demand allocations the budget refused (not malloc failures): a drain whose NOMEM moved this
- * was refused scratch and waits for it; one that did not hit a real malloc failure. */
+/* Drain allocations (copies and parity) the budget refused: not malloc failures, not a prefetch, not any other
+ * thread's writer or reader. A drain whose NOMEM moved this was refused scratch and waits for it; one that did
+ * not hit a real malloc failure and keeps its ENOMEM. */
 static uint64_t g_alloc_refusals;
 static pthread_mutex_t g_bp_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t g_bp_once = PTHREAD_ONCE_INIT;
@@ -506,7 +507,7 @@ static void *buf_alloc(uint32_t len, int speculative)
         g_reserved -= credit;
     }
 out:
-    if (!p && !malloc_failed && speculative_in != 1)
+    if (!p && !malloc_failed && speculative_in != 1 && t_drain)
         g_alloc_refusals++;
     pthread_mutex_unlock(&g_bp_mu);
     return p;

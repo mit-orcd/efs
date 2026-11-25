@@ -209,8 +209,12 @@ Scripts added: `tests/test_k170_drain_scratch.py`, `scripts/evidence/k170/drain_
 - `fuse_unit_begin` (`src/client/efs_fuse/write.c:228-243`) flushes with `efs_dcache_flush_ino` / `efs_append_flush_report` when a write
   would join too many publication units; that flush is the foreground one and can return the same drain NOMEM, which maps to
   an errno at once. Not changed, listed as owed with close and fsync.
-- The refusal counter is pool-wide: any thread's budget refusal during a drain's flush makes its NOMEM a wait. Safe in that the wait
-  ends at the deadline, but it can hide a real NOMEM that another thread's refusal accompanied.
+- Can a real malloc failure be told from scratch exhaustion? Yes, in the cases that matter. The counter counts only drain allocations (copies and parity,
+  `t_drain` set) that the budget refused; a `malloc` returning NULL (slab or heap path) is not counted, and neither is a writer's, reader's or prefetch refusal
+  by another thread. A persistent real allocation failure therefore still returns ENOMEM at once (modes `malloc`, `mask`: the malloc failure with another
+  thread's writer refused by the budget during the flush; mutants for each of the three exclusions). What stays: the counter is still pool-wide among
+  drains, so a real malloc failure in one drain's flush during which a different drain is refused scratch is read as scratch exhaustion; that drain waits
+  (up to the deadline, EAGAIN) and the next write meets the failure again without the other drain's refusal, and gets ENOMEM. The window needs both at once.
 - The failing 16-task devel run was not traced; the cause is shown at 32 tasks (trace) and by the test, and the 16-task failure printed the same
   `write-admission-fail ... rc=-12` shape. Natural failure is intermittent: 16 tasks failed 1 of 8 on devel, 32 tasks 1 of 3 on node9900
   and 1 of 1 on fstor007; 5 fixed runs at 32 and 7 at 16 are too few to put a bound on the fixed rate, only to show no failure.

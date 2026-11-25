@@ -37,7 +37,7 @@ code = r'''
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-static int fail_malloc,inline_fail,report_rc;static unsigned puts_done;
+static int fail_malloc,inline_fail,report_rc,noise;static unsigned puts_done;
 static void *test_malloc(size_t n){return fail_malloc?NULL:malloc(n);}
 static pthread_mutex_t test_mu=PTHREAD_MUTEX_INITIALIZER;
 static unsigned calls;
@@ -96,8 +96,10 @@ static void *put_worker(void *arg){
  if(!inline_fail)efs_buf_drain_leave();
  return NULL;
 }
+static void *noise_thread(void *a){(void)a;return efs_buf_alloc(CH);}   /* a writer elsewhere, refused by the budget */
 int efs_dcache_flush_pressure_ino(efs_ino_t ino){
  int rc=EFS_OK,n=0,ok[PIPE+1];void *cp[PIPE];
+ if(noise){pthread_t t;void *r;assert(!pthread_create(&t,NULL,noise_thread,NULL));assert(!pthread_join(t,&r));assert(!r);}
  if(__atomic_fetch_add(&flushes,1,__ATOMIC_SEQ_CST)==1)reports_at_second=reports;
  assert(t_drain>0);
  pthread_mutex_lock(&test_mu);int want=ndirty[ino]<PIPE?ndirty[ino]:PIPE;pthread_mutex_unlock(&test_mu);
@@ -250,6 +252,13 @@ int main(int argc,char **argv){
   run_writers(1);
   printf("malloc rc=%d waited_ms=%llu\n",results[0],(unsigned long long)waited[0]);
   assert(results[0]==-ENOMEM);assert(calls==0);   /* refused at once: no wait was entered */
+ }else if(!strcmp(argv[1],"mask")){
+  /* A real malloc failure while another thread's writer is refused by the budget (the counter is
+   * pool-wide state): still ENOMEM at once, not a scratch wait that ends in EAGAIN. */
+  prefill();fail_malloc=1;noise=1;
+  run_writers(1);
+  printf("mask rc=%d\n",results[0]);
+  assert(results[0]==-ENOMEM&&calls==0);
  }else if(!strcmp(argv[1],"partial")){
   /* 24 copies of room are left above the parity reserve: the cohort of 32 is cut after 24 copies,
    * which PUT (their parity fits the reserve). Nothing else will ever REPORT them, so the cut
@@ -354,7 +363,7 @@ int main(int argc,char **argv){
  return 0;
 }
 '''
-modes = os.environ.get('K170_MODES', 'wake malloc partial late reserve failput small2 small4 reportbusy reporterr deadline scenario').split()
+modes = os.environ.get('K170_MODES', 'wake malloc mask partial late reserve failput small2 small4 reportbusy reporterr deadline scenario').split()
 with tempfile.TemporaryDirectory(prefix='efs-k170-') as d:
     p = Path(d) / 't.c'; p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + shlex.split(os.environ.get('EXTRA_CFLAGS', '')) +
