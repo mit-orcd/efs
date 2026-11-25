@@ -57,6 +57,25 @@ def ior_complaints(text):
     return [l.strip()[:160] for l in text.splitlines() if re.search(r'\b(WARNING|ERROR)\b|Abort', l)]
 
 
+FOREIGN_RE = re.compile(r'efsd|efs-fuse|/bin/ior|make_test_summary|sanitizer_check|qualify\.py|tsan|asan')
+
+
+def foreign_procs(work):
+    """Command lines of other sessions' EFS/gate/ior processes: anything matching, except ours (under our work
+    directory, this harness) and the live orcd-mini client mount."""
+    out = set()
+    for p in os.listdir('/proc'):
+        if p.isdigit() and int(p) != os.getpid():
+            try:
+                c = open(f'/proc/{p}/cmdline', 'rb').read().decode(errors='replace').replace('\0', ' ').strip()
+            except OSError:
+                continue
+            if c and FOREIGN_RE.search(c) and str(work) not in c and 'ior_scaling.py' not in c and '/data1/efs/orcd-mini-mnt' not in c \
+                    and not c.startswith(('pgrep', 'ps ', 'grep')):
+                out.add(c[:200])
+    return out
+
+
 def comm(pid):
     try:
         return open(f'/proc/{pid}/comm').read().strip()
@@ -288,8 +307,9 @@ def one_run(a, n, k, tag):
            'host': os.uname().nodename, 'MBs': {}, 'detail': {}, 'cpu': {}, 'errors': [], 'remount': a.remount,
            'ior': a.ior, 'mpiexec': a.mpiexec, 'tree': str(cell.tree), 'efs_env': {k: v for k, v in cell.env.items() if k.startswith('EFS_')},
            'other_procs_seen': sh(['pgrep', '-af', GATE_RE + '|efsd|efs-fuse']).stdout.strip().count('\n') + 1}
-    mon = None
+    mon, seen = None, set()
     try:
+        seen |= foreign_procs(cell.work)
         cell.start()
         res['members_up'] = n
         res['efsd_argv'] = cell.argvs
@@ -313,6 +333,7 @@ def one_run(a, n, k, tag):
             except Exception as e:
                 res['errors'].append(f'{name}: {e}')
             res['cpu'][name] = mon.window(t0, time.time())
+            seen |= foreign_procs(cell.work)
     except Exception as e:
         res['errors'].append(str(e))
     finally:
@@ -324,13 +345,15 @@ def one_run(a, n, k, tag):
             mon.stop_ev.set()
             mon.join()
             (rundir / 'samples.json').write_text(json.dumps(mon.rows))
+        seen |= foreign_procs(cell.work)
+        res['foreign_procs'] = sorted(seen)[:20]
         res['members_alive_at_end'] = [p.poll() is None for p in cell.procs]
         res['unmount_rc'] = cell.unmount()
         res['efsd_rc'] = cell.stop()
         res['loadavg_after'] = open('/proc/loadavg').read().strip()
         res['end'] = time.strftime('%Y-%m-%d %H:%M:%S %z')
         res['valid'] = bool(not res['errors'] and len(res['MBs']) == 4 and len(cell.procs) == n
-                            and all(res['members_alive_at_end']) and res['efsd_rc'] == [0] * n and res['unmount_rc'] == 0)
+                            and not seen and all(res['members_alive_at_end']) and res['efsd_rc'] == [0] * n and res['unmount_rc'] == 0)
         (rundir / 'result.json').write_text(json.dumps(res, indent=1))
         for lg in cell.work.glob('*.log'):
             shutil.copy(lg, rundir / lg.name)
@@ -352,7 +375,7 @@ def summarize(out):
             st.append((statistics.median(v), max(v) - min(v), len(v)))
             cells.append(f'{st[-1][0]:.0f} ({min(v):.0f}..{max(v):.0f}, n={len(v)})')
         lines.append(f'| {c} | ' + ' | '.join(cells) + f' | {rises(st)} |')
-    lines.append(f'\n{len(runs)} of {len(allruns)} runs counted (valid: no phase error or ior WARNING/ERROR, every member alive at the end, every efsd stopped rc 0, clean unmounts); dropped: '
+    lines.append(f'\n{len(runs)} of {len(allruns)} runs counted (valid: no phase error or ior WARNING/ERROR, no other session efsd/efs-fuse/ior/gate process seen at any phase boundary, every member alive at the end, every efsd stopped rc 0, clean unmounts); dropped: '
                  + (', '.join(p.parent.name for p in sorted(Path(out).glob('*/result.json')) if not json.loads(p.read_text()).get('valid')) or 'none'))
     return '\n'.join(lines)
 
@@ -409,6 +432,8 @@ def main():
     r.add_argument('--efsd-arg', action='append')
     r.add_argument('--no-remount', dest='remount', action='store_false', help='default remounts before each read phase (client caches)')
     r.add_argument('--start-deadline', type=float, default=180, help='seconds for all members to listen and form')
+    r.add_argument('--pause-file', help='when this file exists, stop after the run in flight')
+    r.add_argument('--resume', action='store_true', help='skip cells whose result.json is already valid')
     r.add_argument('--keep', action='store_true')
     s = sp.add_parser('summarize')
     s.add_argument('--out', required=True)
@@ -428,6 +453,12 @@ def main():
     # interleave members within each repeat so a slow hour hits every size alike
     for k in range(1, a.runs + 1):
         for n in map(int, a.members.split(',')):
+            if a.pause_file and Path(a.pause_file).exists():
+                print('pause file present: stopping before the next run', flush=True)
+                return
+            old = Path(a.out) / f'{a.tag}-n{n}-r{k}' / 'result.json'
+            if a.resume and old.exists() and json.loads(old.read_text()).get('valid'):
+                continue
             r_ = one_run(a, n, k, a.tag)
             print(f'n={n} run={k} {r_["MBs"]} valid={r_["valid"]} errors={r_["errors"]}', flush=True)
 
