@@ -104,7 +104,7 @@ DEFAULT_FIXTURE = dict(
     c5_fence_attempts=12,
     d1_files=400, d1_max_size=8192, d1_pack_wait_s=600, d1_compact_wait_s=300,
     d3_static_files=200, d3_writers=8, d3_queriers=4, d3_load_s=300, d3_io_deadline_s=10,
-    d3_query_deadline_s=30, d3_index_wait_s=600,
+    d3_query_deadline_s=8, d3_index_wait_s=600,
     e4_small_per_member=5000, e4_large_per_member=2, e4_large_mib=256, e4_threads=16,
     e4_query_deadline_s=30, e4_refresh_s=60, e4_reclaim_s=900, soak_hours=4, soak_profile='endurance')
 
