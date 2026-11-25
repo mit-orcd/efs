@@ -276,7 +276,7 @@ Metadata plane (Raft + KV):
 
 ```bash
 ./efs-mgmt raft-status 127.0.0.1:17432            # per-group term/commit/applied/voters
-./efs-mgmt raft-change 127.0.0.1:17432 0 0x7      # voting set of one group
+./efs-mgmt raft-change 127.0.0.1:17432 0 0x7      # voting set of one group (out of alpha)
 ./efs-mgmt raft-dir  127.0.0.1:17432 <ino> begin|migrate|finish
 ```
 
@@ -292,7 +292,7 @@ revoke, and fences the session of a dead appender: name it with
 and the [failure route](../how-it-works/failure-routes.md#append-foreign-open)).
 With one member down the fence completes within its 15 s deadline (K163).
 
-Except for those two, the `raft-<op>` commands are debug commands: they bypass FUSE and are
+Except for those two (and `raft-resync`, below, which alpha supports), the `raft-<op>` commands are debug commands: they bypass FUSE and are
 the fastest way to test one operation against one node, which is what the smoke scripts under
 `tests/stress/` use. `raft-resync NODE:PORT GROUP` asks a follower to take the leader's
 snapshot (the leader refuses it: `this node leads the group`), and

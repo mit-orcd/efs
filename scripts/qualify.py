@@ -1121,8 +1121,9 @@ def g_topology(q, g):
     if shape != actual:
         return NOTRUN, f'running shape {actual} is not the declared shape {shape}'
     return PASS, (f'status reports exactly the {actual["members"]} described members, all up (measured); '
-                  f'{actual["hosts"]} host(s) and private ports {actual["private_ports"]} are by construction '
-                  'of the driver-owned description: the declared shape')
+                  f'{actual["hosts"]} host(s) and private ports {actual["private_ports"]}'
+                  + (' are by construction of the driver-owned description' if actual['private_ports'] else ' are as described')
+                  + ': the declared shape')
 
 
 def g_placement(q, g):
@@ -1141,16 +1142,22 @@ def g_placement(q, g):
         return NOTRUN, f'placement not measured: bad description or fixture ({type(exc).__name__}: {exc})'[:300]
     rc, text = g.run('leader-placement', host, cmd, secs + 120)
     m = re.search(r'All leaders on one node: ([\d.]+) % of the run', text)
-    quorum = re.search(r'reached a quorum of the \d+ members: (\d+) of (\d+)\.', text)
+    quorum = re.search(r'reached a quorum of the (\d+) members: (\d+) of (\d+)\.', text)
+    led = re.search(r'Every group led: ([\d.]+) % of the run', text)
     if rc or not m:
         return NOTRUN, 'placement not measured: ' + outcome_from_rc(rc or 1, text)[1]
     if 'leads group' not in text:
         return NOTRUN, 'placement not measured: no metadata group was seen'
-    if not quorum or int(quorum.group(2)) == 0 or quorum.group(1) != quorum.group(2):
+    if not quorum or int(quorum.group(3)) == 0 or quorum.group(2) != quorum.group(3):
         return NOTRUN, ('placement not measured: not every sample reached a quorum of members ('
-                        + (f'{quorum.group(1)} of {quorum.group(2)}' if quorum else 'no count') + ')')
-    g.fixture['placement'] = dict(members=len(q.cluster.get('nodes', [])), seconds=secs,
-                                  samples=int(quorum.group(2)), all_leaders_on_one_node_pct=float(m.group(1)))
+                        + (f'{quorum.group(2)} of {quorum.group(3)}' if quorum else 'no count') + ')')
+    if int(quorum.group(1)) != len(q.cluster['nodes']):
+        return NOTRUN, (f'placement not measured: status listed {quorum.group(1)} members, '
+                        f'the description has {len(q.cluster["nodes"])}')
+    if not led or float(led.group(1)) == 0:
+        return NOTRUN, 'placement not measured: no sample had every group led'
+    g.fixture['placement'] = dict(members=len(q.cluster['nodes']), seconds=secs, samples=int(quorum.group(3)),
+                                  every_group_led_pct=float(led.group(1)), all_leaders_on_one_node_pct=float(m.group(1)))
     return PASS, f'report only: all leaders on one node {m.group(1)} % of {secs:g} s (policy: elections alone)'
 
 

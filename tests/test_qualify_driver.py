@@ -476,7 +476,7 @@ try:
     want = dict(members=3, hosts=1, private_ports=False)
     r = topo('t-shape', status.format(s='up'), ['local'] * 3, 3, 'PASS', 'the declared shape', want)
     assert r['fixture']['shape'] == dict(want, declared=want), r['fixture']['shape']
-    assert 'by construction' in r['reason']
+    assert 'are as described' in r['reason'] and 'by construction' not in r['reason']  # not a driver-owned cluster
     topo('t-own', status.format(s='up'), ['local'] * 3, 3, 'NOTRUN', 'declares no shape', None, own_shape=want)
     topo('t-shape-hosts', status.format(s='up'), ['local'] * 3, 3, 'NOTRUN', 'is not the declared shape',
          dict(want, hosts=3))
@@ -497,14 +497,16 @@ try:
     # H8: leader-placement is report only: PASS with the measured figure; NOTRUN (never FAIL) when it
     # could not measure or the figure would rest on missing data.
     (fake / 'scripts').mkdir(exist_ok=True)
-    good = ('All leaders on one node: 41.5 %% of the run\n| Node | leads group 1 | leads group 2 |\n'
-            'Samples that reached a quorum of the 3 members: %s of 4.')
+    good = ('Every group led: %s %% of the run. All leaders on one node: 41.5 %% of the run\n| Node | leads group 1 | leads group 2 |\n'
+            'Samples that reached a quorum of the %s members: %s of 4.')
     for tag, body, rc_exit, verdict, reason in (
-            ('p-ok', good % 4, 0, 'PASS', 'report only: all leaders on one node 41.5 %'),
-            ('p-rc', good % 4, 1, 'NOTRUN', 'placement not measured'),
+            ('p-ok', good % ('100.0', 3, 4), 0, 'PASS', 'report only: all leaders on one node 41.5 %'),
+            ('p-rc', good % ('100.0', 3, 4), 1, 'NOTRUN', 'placement not measured'),
             ('p-none', 'no report', 0, 'NOTRUN', 'placement not measured'),
             ('p-empty', 'All leaders on one node: 0.0 % of the run\nSamples that reached a quorum of the 3 members: 0 of 0.', 0, 'NOTRUN', 'no metadata group was seen'),
-            ('p-part', good % 3, 0, 'NOTRUN', 'not every sample reached a quorum of members (3 of 4)')):
+            ('p-n1', good % ('100.0', 1, 4), 0, 'NOTRUN', 'status listed 1 members, the description has 3'),
+            ('p-noled', good % ('0.0', 3, 4), 0, 'NOTRUN', 'no sample had every group led'),
+            ('p-part', good % ('100.0', 3, 3), 0, 'NOTRUN', 'not every sample reached a quorum of members (3 of 4)')):
         (fake / 'scripts/leader_placement.py').write_text('import sys\nprint(%r)\nsys.exit(%d)\n' % (body, rc_exit))
         c = dict(name=tag, source=str(fake), seed='10.0.0.1:17432', transport='tcp', mounts=[],
                  nodes=[dict(addr=f'10.0.0.{i}:17432', host='local') for i in (1, 2, 3)],
@@ -514,7 +516,7 @@ try:
         r = load(tmp / f'out-{tag}/gates/leader-placement/result.json')
         assert rc == 3 and r['verdict'] == verdict and reason in r['reason'], (tag, rc, r['reason'], text)
         if verdict == 'PASS':
-            assert r['fixture']['placement']['all_leaders_on_one_node_pct'] == 41.5 and r['fixture']['placement']['samples'] == 4
+            assert r['fixture']['placement']['all_leaders_on_one_node_pct'] == 41.5 and r['fixture']['placement']['every_group_led_pct'] == 100.0 and r['fixture']['placement']['samples'] == 4
     # Driver-side faults are NOTRUN too: a non-numeric placement_s, a description without seed or nodes.
     for tag, patch in (('p-badsec', dict(fixture=dict(placement_s='soon'))), ('p-noseed', dict(seed='', nodes=[]))):
         c = dict(name=tag, source=str(fake), seed='10.0.0.1:17432', transport='tcp', mounts=[],
