@@ -92,3 +92,16 @@ Raw captures: `~/efs-artifacts/r2-20261124/{eio,eio2,eio3,enoent,enoent2,ctl,fix
 Test: `test_k167_pin_refuses_open_edge` (`tests/test_session.c`, a real C test): a prepared exclusive intent on the inode row makes `efs_lease_open_blocked`, the legacy `efs_lease_open` and the identified `efs_lease_guarded_edge_deferred` OPEN answer BUSY and leave `efs_lease_any` at 0; after the abort the same edge applies. (Compiled only on Linux hosts: not run yet.)
 
 `tests/test_k167_victim_lease_recheck.py` compiles the real helper and the real xput decision block: an edge planted between the first read and the pin gives STALE, the retried attempt takes the xput branch, a failed read is the result; three mutants (recheck dropped, lease answers OK, call before the pin) are killed.
+
+## Fix (b) as built: ESTALE for a truncate by path (unit test; host cells not yet run)
+
+`efs_fuse_truncate_run` (`src/client/efs_fuse/namespace.c`) answers `-ESTALE` instead of `-ENOENT` when a truncate with no open handle meets NOT_FOUND, at the access check's `stat_refresh` or at the server's truncate. The kernel retries a path walk once on ESTALE (`do_sys_truncate`, LOOKUP_REVAL) and lands on the file the rename put there; a path that is really gone fails again at the lookup with ENOENT. A handle (ftruncate) keeps ENOENT. Test: `tests/test_k167_truncate_estale.py` (the real function with stubs; 3 mutants killed).
+
+By-path audit, what each returns today for an inode a rename removed (code read, not run): all four go through `efs_fuse_setattr_ino` (`lookup.c:405`), one call per attribute with no shared error path, only `efs_rc_to_errno`.
+| call | today | changed |
+|---|---|---|
+| truncate by path | ENOENT (stat_refresh or server truncate NOT_FOUND) | ESTALE (this fix) |
+| chmod | `efs_client_chmod` NOT_FOUND to ENOENT (`namespace.c:423`) | no: does not share the truncate code |
+| chown | `stat_refresh` via `fuse_stat_errno`, then ENOENT from `efs_client_chown` | no |
+| utimens | ENOENT from `efs_client_utimens`/`both` (`namespace.c:560`) | no |
+Linux also retries these on ESTALE, so the same change would apply; left for a decision (and K131's cells do not exercise them).
