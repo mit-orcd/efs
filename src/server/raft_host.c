@@ -3071,6 +3071,23 @@ static int host_unpack_session_cleanup(const uint8_t *cmd,uint32_t clen,
     return EFS_OK;
 }
 
+/* K150: a COLLECT is well-formed only at its exact length, with a non-zero epoch and a word in range,
+ * and every shard of its mask lives in this group's log. The leader refuses it before the log and the
+ * apply refuses it again, so no command from the wrong group reaches another group's shards. */
+static int host_collect_wrong(const uint8_t *cmd, uint32_t clen, uint8_t group)
+{
+    if (clen != EFS_MD_SESS_COLLECT_LEN)
+        return 1;
+    uint32_t word = rd32be(cmd + 22);
+    uint64_t mask = rd64be(cmd + 26);
+    if (!rd32be(cmd + 18) || !mask || word >= EFS_SESSION_BITS / 64u)
+        return 1;
+    for (uint32_t b = 0; b < 64; b++)
+        if ((mask & (1ull << b)) && group != efs_raft_shard_group(word * 64u + b))
+            return 1;
+    return 0;
+}
+
 /* A REGISTER's applied result can carry its exact ACTIVE epoch and shard.
  * This is request-local, index/term-matched evidence, not an owner cache.
  * FENCING idempotent REGISTER success must never mint this admission proof. */
@@ -3169,6 +3186,27 @@ static int apply_session_cmd(struct efs_raft_host *h, const uint8_t *cmd,
             efs_session_finish_fence_epoch(h->kv,uuid,rd32be(cmd+18)):
             efs_session_finish_fence(h->kv, uuid);
         break;
+    case EFS_MD_SESS_COLLECT: {
+        if (clen != EFS_MD_SESS_COLLECT_LEN)
+            return EFS_ERR_UNSUPPORTED;
+        epoch = rd32be(cmd + 18);
+        uint32_t word = rd32be(cmd + 22);
+        uint64_t mask = rd64be(cmd + 26), skipped = 0;
+        if (!epoch || !mask || word >= EFS_SESSION_BITS / 64u)
+            return EFS_ERR_INVAL;
+        rc = EFS_OK;
+        for (uint32_t b = 0; b < 64 && rc == EFS_OK; b++) {
+            int sk = 0;
+            if (!(mask & (1ull << b)))
+                continue;
+            rc = efs_session_collect(h->kv, word * 64u + b, uuid, epoch, rd64be(cmd + 34),
+                                     rd64be(cmd + 42), &sk);
+            if (sk)
+                skipped |= 1ull << b;
+        }
+        h->apply_extra = rc == EFS_OK ? skipped : 0;
+        break;
+    }
     case EFS_MD_SESS_LEASE_LOCK_BATCH: {
         struct efs_session_cleanup_key keys[EFS_SESSION_CLEANUP_MAX];uint32_t n;
         rc=host_unpack_session_cleanup(cmd,clen,&shard,&epoch,keys,&n);
@@ -3242,7 +3280,7 @@ static int apply_session_cmd(struct efs_raft_host *h, const uint8_t *cmd,
      * authoritative NOT_FOUND. Turning that verdict into OK skips CREATE
      * and makes an existing name appear absent on a fresh mount. */
     if (cmd[1] == EFS_MD_SESS_HOLD || cmd[1] == EFS_MD_SESS_REGISTER || cmd[1] == EFS_MD_SESS_ESTABLISH || cmd[1] == EFS_MD_SESS_REGISTER_ESTABLISH ||
-        cmd[1] == EFS_MD_SESS_FINISH || cmd[1] == EFS_MD_SESS_FENCE_LOC || cmd[1] == EFS_MD_SESS_LEASE_LOCK_BATCH ||
+        cmd[1] == EFS_MD_SESS_FINISH || cmd[1] == EFS_MD_SESS_FENCE_LOC || cmd[1] == EFS_MD_SESS_COLLECT || cmd[1] == EFS_MD_SESS_LEASE_LOCK_BATCH ||
         cmd[1] == EFS_MD_SESS_LEASE_EDGE_DEFERRED || cmd[1] == EFS_MD_SESS_LEASE_OPEN ||
         cmd[1] == EFS_MD_SESS_LEASE_CLOSE) return rc;
     if (rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_INVAL || rc == EFS_ERR_BUSY ||
@@ -3904,7 +3942,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
      * a rejected command, not a retryable storage failure at this log index. */
     if (cmd[0] == EFS_MD_CMD_SESSION && clen >= 2 &&
         (cmd[1] == EFS_MD_SESS_HOLD || cmd[1] == EFS_MD_SESS_REGISTER || cmd[1] == EFS_MD_SESS_ESTABLISH || cmd[1] == EFS_MD_SESS_REGISTER_ESTABLISH ||
-         cmd[1] == EFS_MD_SESS_FINISH || cmd[1] == EFS_MD_SESS_FENCE_LOC || cmd[1] == EFS_MD_SESS_LEASE_LOCK_BATCH ||
+         cmd[1] == EFS_MD_SESS_FINISH || cmd[1] == EFS_MD_SESS_FENCE_LOC || cmd[1] == EFS_MD_SESS_COLLECT || cmd[1] == EFS_MD_SESS_LEASE_LOCK_BATCH ||
          cmd[1] == EFS_MD_SESS_LEASE_EDGE_DEFERRED || cmd[1] == EFS_MD_SESS_LEASE_OPEN ||
          cmd[1] == EFS_MD_SESS_LEASE_CLOSE) &&
         rc != EFS_ERR_IO && rc != EFS_ERR_NOMEM)
@@ -4810,6 +4848,9 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
         if(clen!=HOST_SESS_LEASE_LEN)return EFS_ERR_UNSUPPORTED;
         if(group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+22))))return EFS_ERR_INVAL;
     }
+    if (cmd[0] == EFS_MD_CMD_SESSION && clen >= 2 && cmd[1] == EFS_MD_SESS_COLLECT &&
+        host_collect_wrong(cmd, clen, group))
+        return EFS_ERR_INVAL;
     if (cmd[0] == EFS_MD_CMD_SESSION)
         return apply_session_cmd(h, cmd, clen, index);
     if (cmd[0] == EFS_MD_CMD_LOCK)
@@ -16377,6 +16418,11 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
             return;
         }
     }
+    if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION && cmd[1] == EFS_MD_SESS_COLLECT &&
+        host_collect_wrong(cmd, clen, group)) {
+        out->rc = EFS_ERR_INVAL;
+        return;
+    }
     if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION && cmd[1] == EFS_MD_SESS_ACK &&
         (clen != EFS_MD_SESS_ACK_LEN || rd32be(cmd + 18) < 2 || !rd64be(cmd + 26) ||
          rd32be(cmd + 22) >= EFS_SESSION_BITS / 64u ||
@@ -16649,6 +16695,14 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         if(clen>=2 && cmd[0]==EFS_MD_CMD_SESSION &&
            cmd[1]==EFS_MD_SESS_LEASE_EDGE_DEFERRED)
             rc=host_lease_submission_result(h,cmd,clen,group,&hint,&salt,rc);
+        /* K150: the skipped-shard mask of a COLLECT is the apply's extra in this replica's ring slot for
+         * the command's own index. A slot overwritten in the meantime leaves the mask unknown: BUSY, never
+         * a mask of zero. */
+        if(rc==EFS_OK && clen>=2 && cmd[0]==EFS_MD_CMD_SESSION && cmd[1]==EFS_MD_SESS_COLLECT) {
+            struct efs_arc_view av;
+            if(idx && host_arc_read(h,group,idx,&av) && av.idx==idx)salt=av.extra;
+            else rc=EFS_ERR_BUSY;
+        }
     }
     out->salt=salt;
     out->rc = rc;
@@ -18271,6 +18325,11 @@ static int host_lock_receipt_proof(struct efs_raft_host *h,efs_ino_t ino,
 {
     uint8_t key[EFS_KV_KEY_MAX],value[EFS_OPID_VAL_MAX];
     uint32_t kn=0,vn=sizeof(value);
+    /* K150: a collected (acknowledged) seq is answered STALE from the floor. */
+    int cov=efs_session_floor_covers(h->kv,efs_kv_inode_shard(ino),q->id.client_uuid,
+        q->id.session_epoch,wait?EFS_FLOOR_WAIT:EFS_FLOOR_OP,q->id.seq);
+    if(cov<0)return cov;
+    if(cov){memset(receipt,0,sizeof(*receipt));receipt->seq=q->id.seq;receipt->rc=EFS_ERR_STALE;return 1;}
     int rc=wait?efs_kv_key_wait_window(efs_kv_inode_shard(ino),q->id.client_uuid,
                                        q->id.session_epoch,key,&kn)
                :efs_kv_key_opid(efs_kv_inode_shard(ino),q->id.client_uuid,
@@ -24013,6 +24072,13 @@ static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
     g = efs_raft_shard_group(efs_kv_inode_shard(ino));
     rc = host_read_index(h, g, &hint);
     if(rc==EFS_OK)rc=host_sess_gate(h,ino,q->id.client_uuid,q->id.session_epoch);
+    if(rc==EFS_OK) {
+        /* K150: a collected (acknowledged) seq answers STALE, never applies. */
+        int cov=efs_session_floor_covers(h->kv,efs_kv_inode_shard(ino),q->id.client_uuid,
+            q->id.session_epoch,EFS_FLOOR_OP,q->id.seq);
+        if(cov<0)rc=cov;
+        else if(cov){set_inode_rc(out,EFS_ERR_STALE,hint);return;}
+    }
     if(rc==EFS_OK) {
         uint8_t key[EFS_KV_KEY_MAX],value[EFS_OPID_VAL_MAX];uint32_t kn=0,vn=sizeof(value);
         struct host_txn_read_context txn={.host=h,.covered=(uint8_t)(1u<<g)};

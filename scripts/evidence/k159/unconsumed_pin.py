@@ -116,11 +116,14 @@ def main():
     finally:
         c.stop_all()
         print('UNCONSUMED-PIN ' + json.dumps(r), flush=True)
+        # Pass: the other mount's rename, truncate and unlink of a pinned name were not blocked or refused. The lease counts are reported, not asserted.
+        bad = [k for k in ('a_rename_over_g', 'a_truncate_g', 'a_unlink_g') if r.get(k, {}).get('result') != 'ok']
+        print('VERDICT K159 ' + ('FAIL ' + ','.join(bad) if bad or 'a_unlink_g' not in r else 'PASS'), flush=True)
     if not os.environ.get('K159_KEEP'):
         ed = Path.home() / 'bin' / 'edelete'
         if ed.exists(): subprocess.run([str(ed), '--force', '--delete', str(work)])
         else: print('kept (no ~/bin/edelete)', work)
-    return 0
+    return 1 if bad or 'a_unlink_g' not in r else 0
 
 
 if __name__ == '__main__':

@@ -2113,6 +2113,16 @@ static int fold_reduce(struct res_acc *a, const uint8_t *key, uint32_t klen,
 
         if (decode_opid(key, klen, pay, plen, &q, &rep) != EFS_OK)
             return 0;
+        /* K150: a seq at or below the acknowledged floor was collected:
+         * the op applied, its receipt is dropped (never aborted). */
+        frc = efs_session_floor_covers(a->kv, a->shard, q.id.client_uuid,
+                                       q.id.session_epoch, EFS_FLOOR_OP, q.id.seq);
+        if (frc < 0) {
+            a->rc = frc;
+            return 1;
+        }
+        if (frc > 0)
+            return 0;
         frc = efs_opid_fold(cur, cn, q.id.client_uuid, q.id.session_epoch, &q,
                             &rep, out, &on);
         if (frc != EFS_OK)

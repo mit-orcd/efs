@@ -74,6 +74,8 @@ int efs_client_lease_resume(struct efs_client_lease_request *r,int probe) {
 }
 static void append_publish_idle(void) {}
 static void lookup_pin_expire(void) {}
+void efs_client_receipt_collector_start(void) {}
+void efs_client_receipt_collector_stop(void) {}
 int efs_client_lease_reset(struct efs_client_lease_request *r) {
  assert(!r->active||r->complete);memset(r,0,sizeof(*r));return EFS_OK;
 }

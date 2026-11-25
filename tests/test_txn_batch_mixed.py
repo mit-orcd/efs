@@ -71,18 +71,18 @@ static uint32_t excl(uint8_t *cmd,const struct efs_txid *t,const struct efs_txn_
     assert(!efs_txn_encode_excl_value(pay,sizeof(pay),&pn,&expected,1,EFS_TXN_PUT,&value,1));
     return pack_prep_raw(cmd,EFS_TXN_EXCL_VALUE,t,p,key,kl,pay,pn);
 }
-static uint32_t guard(uint8_t *cmd,const struct efs_txid *t,const struct efs_txn_parts *p,const uint8_t *key,uint32_t kl,const uint8_t row[8]){
-    uint8_t wire[12]={0,0,0,8};memcpy(wire+4,row,8);
-    return pack_prep_raw(cmd,EFS_TXN_GUARD_VALUE,t,p,key,kl,wire,12);
+static uint32_t guard(uint8_t *cmd,const struct efs_txid *t,const struct efs_txn_parts *p,const uint8_t *key,uint32_t kl,const uint8_t row[EFS_SESS_LOCAL_VAL]){
+    uint8_t wire[4+EFS_SESS_LOCAL_VAL]={0,0,0,EFS_SESS_LOCAL_VAL};memcpy(wire+4,row,EFS_SESS_LOCAL_VAL);
+    return pack_prep_raw(cmd,EFS_TXN_GUARD_VALUE,t,p,key,kl,wire,sizeof(wire));
 }
-struct world {struct efs_kv *kv;struct efs_raft_host h;uint8_t ua[16],ub[16],ka[EFS_KV_KEY_MAX],kb[EFS_KV_KEY_MAX],ra[8],rb[8];uint32_t kal,kbl;};
+struct world {struct efs_kv *kv;struct efs_raft_host h;uint8_t ua[16],ub[16],ka[EFS_KV_KEY_MAX],kb[EFS_KV_KEY_MAX],ra[EFS_SESS_LOCAL_VAL],rb[EFS_SESS_LOCAL_VAL];uint32_t kal,kbl;};
 static void fresh(struct world *w){
-    uint32_t n=8;memset(w,0,sizeof(*w));w->kv=efs_kv_mem_create();assert(w->kv);w->h.kv=w->kv;
+    uint32_t n=EFS_SESS_LOCAL_VAL;memset(w,0,sizeof(*w));w->kv=efs_kv_mem_create();assert(w->kv);w->h.kv=w->kv;
     w->ua[0]=42;w->ub[0]=43;
     assert(!efs_session_create(w->kv,w->ua,1)&&!efs_session_register(w->kv,w->ua,1,SH)&&!efs_session_establish(w->kv,SH,w->ua,1));
     assert(!efs_session_create(w->kv,w->ub,1)&&!efs_session_register(w->kv,w->ub,1,SH)&&!efs_session_establish(w->kv,SH,w->ub,1));
-    assert(!efs_kv_key_sess_local(SH,w->ua,w->ka,&w->kal)&&!efs_kv_get(w->kv,w->ka,w->kal,w->ra,&n)&&n==8);n=8;
-    assert(!efs_kv_key_sess_local(SH,w->ub,w->kb,&w->kbl)&&!efs_kv_get(w->kv,w->kb,w->kbl,w->rb,&n)&&n==8);
+    assert(!efs_kv_key_sess_local(SH,w->ua,w->ka,&w->kal)&&!efs_kv_get(w->kv,w->ka,w->kal,w->ra,&n)&&n==EFS_SESS_LOCAL_VAL);n=EFS_SESS_LOCAL_VAL;
+    assert(!efs_kv_key_sess_local(SH,w->ub,w->kb,&w->kbl)&&!efs_kv_get(w->kv,w->kb,w->kbl,w->rb,&n)&&n==EFS_SESS_LOCAL_VAL);
     for(unsigned id=0;id<4;id++){uint8_t key[EFS_KV_KEY_MAX],v=7;uint32_t kl=key_for(SHARD_OF[id],id,key);assert(!efs_kv_put(w->kv,key,kl,&v,1));}
 }
 static int intent(struct world *w,unsigned id){uint8_t key[EFS_KV_KEY_MAX];uint32_t kl=key_for(SHARD_OF[id],id,key);return efs_txn_key_exclusive(w->kv,key,kl)==EFS_ERR_BUSY;}
@@ -111,7 +111,7 @@ static int finish(struct world *w,const struct efs_txid *t,int d){
     pack_resolve(cmd,t,2,d);return apply_txn_cmd(&w->h,cmd,22);
 }
 int main(void){
-    struct world w;struct efs_txid t1={{1}},t2={{2}};uint8_t now[8];uint32_t n;int rc;
+    struct world w;struct efs_txid t1={{1}},t2={{2}};uint8_t now[EFS_SESS_LOCAL_VAL];uint32_t n;int rc;
     puts("# 1 mixed batch, all members apply, COMMIT");
     fresh(&w);
     CHECK(g0(&w,&t1,w.ka,w.kal,w.ra,7)==EFS_OK && g2(&w,&t1)==EFS_OK,"guard + 3 exclusive images in one entry: verdict OK");
@@ -121,7 +121,7 @@ int main(void){
     CHECK(efs_session_fence_local(w.kv,SH,w.ua,2)==EFS_ERR_BUSY,"fence of the session: BUSY while the batch's guard stands");
     CHECK(finish(&w,&t1,EFS_TXN_COMMIT)==EFS_OK,"DECIDE COMMIT + RESOLVE (batched)");
     n=8;CHECK(value(&w,0)==11&&value(&w,1)==12&&value(&w,2)==13&&value(&w,3)==14,"all 4 rows hold the new values");
-    CHECK(!efs_kv_get(w.kv,w.ka,w.kal,now,&n)&&n==8&&!memcmp(now,w.ra,8)&&efs_txn_key_guarded(w.kv,w.ka,w.kal)==EFS_OK,"session row bytes unchanged, guard record gone");
+    n=EFS_SESS_LOCAL_VAL;CHECK(!efs_kv_get(w.kv,w.ka,w.kal,now,&n)&&n==EFS_SESS_LOCAL_VAL&&!memcmp(now,w.ra,EFS_SESS_LOCAL_VAL)&&efs_txn_key_guarded(w.kv,w.ka,w.kal)==EFS_OK,"session row bytes unchanged, guard record gone");
     CHECK(!intent(&w,0)&&!intent(&w,1)&&!intent(&w,2)&&!intent(&w,3),"no intent left");
     efs_kv_mem_free(w.kv);
 

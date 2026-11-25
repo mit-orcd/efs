@@ -1,0 +1,554 @@
+#!/usr/bin/env python3
+"""Run the candidate run plan once on one built host tree and print a per-row verdict table.
+
+  python3 scripts/candidate_run.py --list [--rows K1,K2 | --groups G,OT]
+  python3 scripts/candidate_run.py --dry --src SRC --faults FAULTS --sha SHA --dir DIR [--transport rdma ...]
+  python3 scripts/candidate_run.py --src SRC --faults FAULTS --sha SHA --dir DIR --transport tcp [--groups OT,Ha]
+  python3 scripts/candidate_run.py --combine DIR [DIR ...] [--ignore DIR:GROUP] [--incomplete-ok]
+
+One DIR is one attempt on one host: empty or absent, outside Git; no resume, rerun or merge. A second attempt is a new DIR.
+Every attempt writes every check of every row of the plan to results.tsv: `key:VERDICT`, or `key:SKIP` for a check it did not
+run (another transport, a group not selected or not reached); a row not requested is not written at all, and --combine
+lists a plan row no attempt has as NOTRUN "in no attempt". --combine reads the directories (each needs a `complete` marker and
+results.tsv and groups.tsv matching SHA256SUMS; same commit and plan hash) and judges each check: FAIL if any attempt has FAIL,
+else NOTRUN if any has NOTRUN, else PASS; SKIP values do not count, and a check with nothing but SKIP (or nothing left after
+--ignore) is NOTRUN. A row is the worst of its checks. --ignore DIR:GROUP leaves one inconclusive (NOTRUN) group of one attempt
+out, shown in the table; a FAIL cannot be ignored. --incomplete-ok accepts an interrupted or crashed attempt and folds in its
+groups.tsv (a FAIL, or a group left `started`, whose log is scanned for FAIL lines).
+Each group of scripts/candidate_groups.tsv runs once in SRC with a ceiling (timeout_s): on a timeout or interrupt the group and
+every process it started are killed (SIGTERM, then SIGKILL; a stop request is held back until the record is on disk, then stops the run) and its log is still read. Group verdict:
+a `VERDICT <name> FAIL` line, a `VERDICT: FAIL` line, or a failed repetition in an own-run batch is FAIL whatever the exit code
+and even after a timeout; exit 0 PASS, exit 3 or 77 NOTRUN, other exits FAIL; a NOTRUN verdict line, or a `proof` the output does
+not show, is NOTRUN. G (make test-all through scripts/make_test_summary.sh) answers each recipe test of a row from this run's own
+timings.tsv and summary.txt (stale ones are deleted first) and only when G finished; --make-test DIR is used only when G is not
+run here and DIR/commit names --sha (the operator's word). Q cells answer each row from the gates it names in run.json, or from
+the `[ts] gate NAME FAIL` lines of qualify.py's output when it left none; an RDMA cell needs a gate result.json that shows the
+device, else its gates are NOTRUN (a gate that failed stays FAIL). Trees must carry the candidate's build identity. results.tsv,
+results.md, groups.tsv and SHA256SUMS are rewritten after every group and on interrupt, the `complete` marker last.
+Exit 0 when no row is FAIL and the attempt finished.
+"""
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+FIELDS = ('SRC', 'FAULTS', 'SHA', 'DIR', 'RDMA_DEV', 'RDMA_IP')
+GROUP_HEAD = 'group\tstatus\trc\twall_s\tlog\tverdict\tnote\n'
+RANK = {'PASS': 0, 'NOTRUN': 1, 'FAIL': 2}
+FAIL_LINE = re.compile(r'(?m)^VERDICT:?\s+(?:\S+\s+)?FAIL\b.*')  # `VERDICT K9 FAIL ...` and `VERDICT: FAIL (...)` of tests/sanitizer_check.sh
+CELL_FAIL = re.compile(r'(?m)^\[[^\]]*\]\s+gate\s+(\S+)\s+FAIL\b')  # qualify.py: `[ts] gate NAME VERDICT reason`
+NOTRUN_LINE = re.compile(r'(?m)^(?:VERDICT\s+\S+\s+NOTRUN\b|NOTRUN\b|[\w .-]{1,60}: NOTRUN\b).*')
+SUBLOGS = ('OT', 'OR', 'SIT', 'SIR')  # shortcut: only the own-run batches keep per-command logs under DIR/<group>/; upgrade if another group needs it
+CELL = re.compile(r'Q\d[TR]')
+
+
+def table(path):
+    """Rows of a TSV as dicts; '#' lines and blank lines are skipped, the first other line is the header."""
+    lines = [l for l in Path(path).read_text().splitlines() if l.strip() and not l.startswith('#')]
+    head = lines[0].split('\t')
+    return [dict(zip(head, l.split('\t'))) for l in lines[1:]]
+
+
+def worst(vs):
+    return max(vs, key=RANK.get, default='NOTRUN')
+
+
+def put(path, text):
+    """Write through a temp file and os.replace, so a reader never sees half a file."""
+    path = Path(path)
+    tmp = path.with_name(path.name + '.tmp')
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
+def read_json(path):
+    """The JSON in path, or None when it is absent or malformed (a malformed file is a failed check, never an exception)."""
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def expand(cmd, a):
+    for k in FIELDS:
+        cmd = cmd.replace('{' + k + '}', str(getattr(a, k.lower()) or ''))
+    return cmd
+
+
+# ---- answering rows ----------------------------------------------------------------------------------
+
+def make_test_results(d, sha):
+    """((command, seconds, rc) lines, failed commands, NOTRUN commands, OVERBUDGET commands) or (None, reason)."""
+    d = Path(d)
+    if not ((d / 'commit').is_file() and (d / 'commit').read_text().strip() == sha):
+        return None, f'make test result in {d} is not for commit {sha[:12]}'
+    if not ((d / 'timings.tsv').is_file() and (d / 'summary.txt').is_file()):
+        return None, f'no timings.tsv and summary.txt in {d}'
+    timed = [l.split('\t') for l in (d / 'timings.tsv').read_text().splitlines()[1:] if l.count('\t') >= 3]
+    rest = [l.split('\t') for l in (d / 'summary.txt').read_text().splitlines()[1:]]
+    return ([(c, float(sec), int(rc)) for _, sec, rc, c, *_ in timed], [f[2] for f in rest if len(f) > 2 and f[0].isdigit()],
+            [f[2] for f in rest if f[0] == 'NOTRUN' and len(f) > 2], [f[4] for f in rest if f[0] == 'OVERBUDGET' and len(f) > 4]), ''
+
+
+def test_check(t, mt, solid=True):
+    if mt[0] is None:
+        return f'G/{t}', 'NOTRUN', f'{t}: {mt[1]}', 0.0
+    timed, failed, notrun, over = mt[0]
+    pat = re.compile(rf'(?<![\w]){re.escape(t)}(?![\w])')
+    hit = [x for x in timed if pat.search(x[0])]
+    sec = sum(x[1] for x in hit)
+    if any(x[2] for x in hit) or any(pat.search(c) for c in failed):  # a failure listed in summary.txt counts even without a timing line
+        return f'G/{t}', 'FAIL', f'{t} failed in the make test result', sec
+    if any(pat.search(c) for c in notrun):
+        return f'G/{t}', 'NOTRUN', f'{t}: NOTRUN in the make test result', sec
+    if not hit:
+        return f'G/{t}', 'NOTRUN', f'{t}: not in the make test result', 0.0
+    if not solid:  # G did not finish: a pass in its partial result proves nothing
+        return f'G/{t}', 'NOTRUN', f'{t}: G did not finish', sec
+    return f'G/{t}', 'PASS', f'{t} ok' + (' (OVERBUDGET)' if any(pat.search(c) for c in over) else ''), sec
+
+
+def dig(o, *keys):
+    """o[k1][k2]... through dicts only; None when the shape is wrong."""
+    for k in keys:
+        o = o.get(k) if isinstance(o, dict) else None
+    return o
+
+
+def gate_map(run):
+    """{gate: verdict} of a run.json, or None when its shape is wrong; a gate entry without a verdict is FAIL."""
+    gates = dig(run, 'gates')
+    if not isinstance(gates, list) or not all(isinstance(x, dict) and isinstance(x.get('gate'), str) for x in gates):
+        return None
+    return {x['gate']: x['verdict'] if isinstance(x.get('verdict'), str) and x['verdict'] in RANK else 'FAIL' for x in gates}
+
+
+def gates_for(spec, cell):
+    """Gate names a plan row's gates cell asks of one Q cell."""
+    for item in spec.split(';'):
+        cells, _, gates = item.partition('=')
+        if cells == '*' or cell in cells.split('+'):
+            return gates.split('+')
+    return []
+
+
+def scan(out, g):
+    """Failures a group's log already shows: [(gate or '', reason)]. Read for a group that never got its record (the driver died)."""
+    f = out / 'logs' / f'{g}.log'
+    text = f.read_text(errors='replace') if f.is_file() else ''
+    if g in SUBLOGS:
+        text += ''.join(x.read_text(errors='replace') for x in sorted((out / g.lower()).rglob('*.log')))
+    bad = []
+    if CELL.fullmatch(g):
+        bad = [(x, f'{g} gate {x}: a FAIL line in the log') for x in dict.fromkeys(CELL_FAIL.findall(text))]
+    elif FAIL_LINE.search(text) or (g in SUBLOGS and failed_reps(out, g)):
+        bad = [('', f'{g}: a FAIL line or failed repetition in the log of an unfinished group')]
+    return bad
+
+
+def checks(r, groups, mt, out, a):
+    """[(key, verdict, reason, seconds)] of one plan row from this directory's groups. A group with no record (other transport, not
+    selected, not reached) gives verdict SKIP: the row here counts it as NOTRUN, --combine does not count it at all."""
+    res = []
+    for g in (x for x in r['groups'].split(',') if x != '-'):
+        rec = groups.get(g)
+        gr = a.groups_all[g]
+        sec = float(rec['wall_s']) if rec else 0.0
+        cell = CELL.fullmatch(g)
+        names = ((gates_for(r['gates'], g) if r['gates'] != '-' else []) or [g]) if cell else ['']  # a cell is always keyed cell/gate
+        key = lambda x: f'{g}/{x}' if cell else g
+        if g == 'G':
+            if rec is None and not a.make_test:
+                res += [(f'G/{t}', 'SKIP', f'{t}: G not run here', 0.0) for t in r['tests'].split(',') if t != '-']
+            else:
+                solid = rec is None or rec['status'] == 'done'
+                res += [test_check(t, mt, solid) for t in r['tests'].split(',') if t != '-']
+        elif rec is None:
+            why = f'{g} needs a {gr["transport"]} host' if gr['transport'] not in ('any', a.transport) else f'{g} not run'
+            res += [(key(x), 'SKIP', why, 0.0) for x in names]
+        elif rec['status'] == 'started':  # no record: what its log already shows
+            bad = dict(scan(out, g))
+            res += [(key(x), 'FAIL' if x in bad or (not cell and bad) else 'NOTRUN', next(iter(bad.values()), f'{g} started, no record'), 0.0) for x in names]
+        elif cell:
+            seen = gate_map(read_json(out / 'logs' / f'{g}.run.json'))
+            logged = {x for x, _ in scan(out, g)}  # `[ts] gate NAME FAIL` lines: qualify writes run.json only at the end
+            shown = g[-1] == 'T' or rdma_shown(out, g, a.rdma_dev)  # an RDMA cell counts only when a gate result shows the device
+            for x in names:
+                if seen is not None:
+                    v, why = seen.get(x, 'NOTRUN'), f'{g} gate {x} {seen.get(x, "absent")}'
+                elif x in logged:
+                    v, why = 'FAIL', f'{g} gate {x}: a FAIL line in the log, no run.json'
+                else:  # no usable run.json: a finished run is a FAIL, an unfinished one NOTRUN
+                    v = 'FAIL' if rec['status'] == 'done' or rec['verdict'] == 'FAIL' else 'NOTRUN'
+                    why = f'{g} rc {rec["rc"]}, run.json absent or malformed ({rec["note"]})'
+                if rec['status'] == 'timeout':
+                    v, why = 'FAIL', f'{g} TIMEOUT'
+                elif not shown and v != 'FAIL':  # a gate that failed stays failed without the proof
+                    v, why = 'NOTRUN', f'{g} gate {x}: not shown to be rdma, no result.json records {a.rdma_dev} as present'
+                res.append((f'{g}/{x}', v, why, sec))
+        else:
+            res.append((g, rec['verdict'], f'{g} {rec["note"]}', sec))
+    return res
+
+
+def row_result(r, groups, mt, out, a):
+    if r['tier'] == 'c' or r['groups'] == '-':
+        return 'NOTRUN', 'no command asserts this row' + (' (it needs a group that keeps member logs and shows a candidate-gone line)' if r['row'] == 'K105' else ''), 0.0, []
+    cs = checks(r, groups, mt, out, a)
+    if not cs:
+        return 'NOTRUN', 'no evidence: the row names no check this run can answer', 0.0, []
+    cs = [(k, 'NOTRUN' if v == 'SKIP' else v, why, sec, v) for k, v, why, sec in cs]  # the row here: a skipped check is NOTRUN
+    v = worst(c[1] for c in cs)
+    return v, '; '.join(c[2] for c in cs if c[1] == v), sum(c[3] for c in cs), cs
+
+
+def descendants(pid):
+    """pid and every process below it, by parent links (tests and qualify start their own sessions, so a process group misses them)."""
+    ps = subprocess.run(['ps', '-A', '-o', 'pid=,ppid='], capture_output=True, text=True).stdout.split('\n')
+    kids = {}
+    for line in ps:
+        f = line.split()
+        if len(f) == 2:
+            kids.setdefault(int(f[1]), []).append(int(f[0]))
+    out, todo = [], [pid]
+    while todo:
+        out.append(todo.pop())
+        todo += kids.get(out[-1], [])
+    return out
+
+
+STOPS = {signal.SIGINT, signal.SIGTERM}
+
+
+def kill_tree(p):
+    """SIGTERM every process below p, poll their exit for up to 10 s, then SIGKILL those still alive (and the group)."""
+    pids = [x for x in descendants(p.pid) if x != p.pid]
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in ([p.pid] + pids if sig == signal.SIGTERM else [x for x in [p.pid] + pids if alive(x)]):
+            try:
+                os.kill(pid, sig)
+            except OSError:  # gone, or a recycled pid of another user
+                pass
+        end = time.time() + (10 if sig == signal.SIGTERM else 30)
+        while time.time() < end and (p.poll() is None or any(alive(x) for x in pids)):
+            time.sleep(0.1)  # polling for exit with a deadline, not waiting out a fixed time
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:  # gone, or a process of another user (EPERM): never ours to kill
+        return False
+
+
+def rdma_shown(out, g, dev):
+    """Q?R: some gate's result.json records the --rdma-dev device as present on this host."""
+    for f in (out / g.lower() / 'o' / 'gates').glob('*/result.json'):
+        env = dig(read_json(f), 'host_env', 'rdma')
+        if isinstance(env, dict) and dev and env.get('device') == dev and env.get('present'):
+            return True
+    return False
+
+
+def failed_reps(out, g):
+    """First failed repetition in the own-run batch's results.tsv files (label, i, rc, seconds), or ''."""
+    for f in sorted((out / g.lower()).rglob('results.tsv')):
+        for line in f.read_text(errors='replace').splitlines()[1:]:
+            c = line.split('\t')
+            if len(c) >= 3 and c[2] != '0':
+                return f'{c[0]} rep {c[1]} rc {c[2]}'
+    return ''
+
+
+def outcome(g, gr, rc, status, text, out):
+    """(verdict, note) of one finished group. A recorded failure is read first: it survives a timeout or an interrupt."""
+    bad = FAIL_LINE.search(text)
+    rep = failed_reps(out, g) if g in SUBLOGS else ''
+    if bad or rep:
+        return 'FAIL', (f'{status}, ' if status != 'done' else '') + (rep or f'a FAIL line: {bad.group(0)[:100]!r}')
+    if status == 'timeout':
+        return 'FAIL', f'TIMEOUT after {gr["timeout_s"]} s'
+    if status == 'interrupted':
+        return 'NOTRUN', 'interrupted'
+    if rc not in (0, 3, 77):
+        return 'FAIL', f'rc {rc}' + (' (command not found)' if rc == 127 else '')
+    if rc in (3, 77) and not CELL.fullmatch(g):  # 3: NOTRUN of make_test_summary.sh, qualify.py and v1; 77: soak.py's skip. A Q cell's gates decide.
+        return 'NOTRUN', f'exit {rc} (NOTRUN)'
+    if NOTRUN_LINE.search(text) and not CELL.fullmatch(g):
+        return 'NOTRUN', 'a NOTRUN verdict line, exit 0'
+    if gr['proof'] not in ('-', '@host_env') and not re.search(gr['proof'], text):
+        return 'NOTRUN', f'not shown to be {gr["transport"]}: the output never matches {gr["proof"]!r}'
+    return 'PASS', f'rc {rc}'
+
+
+def run_group(g, a, out):
+    gr = a.groups_all[g]
+    log = out / 'logs' / f'{g}.log'
+    tr = gr['transport'] if gr['transport'] != 'any' else a.transport
+    env = dict(os.environ, EFS_TRANSPORT=tr, RDMA_DEV=a.rdma_dev or '', RDMA_IP=a.rdma_ip or '')
+    if tr == 'rdma':
+        env['EFS_RDMA_DEV'] = a.rdma_dev
+    if g == 'G':  # stale results never answer this run
+        for n in ('timings.tsv', 'summary.txt'):
+            (Path(a.src) / n).unlink(missing_ok=True)
+    t0, status, rc = time.time(), 'done', 0
+    with log.open('w') as f:
+        p = subprocess.Popen(['bash', '-c', expand(gr['command'], a)], cwd=a.src, env=env, stdout=f,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            rc = p.wait(timeout=int(gr['timeout_s']))
+        except subprocess.TimeoutExpired:
+            signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
+            status, rc = 'timeout', -9
+        except KeyboardInterrupt:
+            signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
+            status, rc = 'interrupted', -2
+        if status != 'done':  # a stop request now stays pending until main has the record on disk, then stops the run
+            kill_tree(p)
+    if g == 'G':
+        (out / 'make-test').mkdir()
+        for n in ('timings.tsv', 'summary.txt'):
+            if (Path(a.src) / n).is_file():
+                shutil.copy(Path(a.src) / n, out / 'make-test' / n)
+        put(out / 'make-test' / 'commit', a.sha + '\n')
+    if CELL.fullmatch(g) and (out / g.lower() / 'o' / 'run.json').is_file():
+        shutil.copy(out / g.lower() / 'o' / 'run.json', out / 'logs' / f'{g}.run.json')
+    text = log.read_text(errors='replace')
+    if g in SUBLOGS:
+        text += ''.join(f.read_text(errors='replace') for f in sorted((out / g.lower()).rglob('*.log')))
+    verdict, note = outcome(g, gr, rc, status, text, out)
+    if g == 'G' and status != 'done':
+        logs = sorted(str(f) for f in (Path(a.src) / 'tmp').glob('fail-*.log'))
+        note += f'; failure logs left in the tree: {", ".join(logs)}' if logs else ''
+    return dict(group=g, status=status, rc=rc, wall_s=f'{time.time() - t0:.1f}', log=f'logs/{g}.log', verdict=verdict, note=note)
+
+
+def plan_hash(a):
+    return hashlib.sha256(Path(a.plan).read_bytes() + Path(a.groups_file).read_bytes()).hexdigest()[:16]
+
+
+def write_groups(out, groups):
+    put(out / 'groups.tsv', GROUP_HEAD + ''.join('\t'.join(str(r[k]) for k in GROUP_HEAD.split()) + '\n' for r in groups.values()))
+
+
+def emit(rows, groups, a, out):
+    """Evaluate every selected row now; write the files unless out is None."""
+    mt = (make_test_results(out / 'make-test', a.sha) if 'G' in groups else make_test_results(a.make_test, a.sha) if a.make_test
+          else (None, 'no make test result (G not run here)'))
+    if 'G' in groups and mt[0] is None:
+        mt = (None, f'G {groups["G"]["status"]}, rc {groups["G"]["rc"]}: no result ({groups["G"]["note"]})')
+    res = [(r['row'], *row_result(r, groups, mt, out, a), r['groups']) for r in rows]
+    md = [f'Candidate `{a.sha}`, host {socket.gethostname()}', '', '| row | verdict | reason | wall |', '| --- | --- | --- | ---: |'] + [
+        f'| {row} | {v} | {why} | {sec:.0f} s |' for row, v, why, sec, _, _ in res]
+    count = {v: sum(1 for x in res if x[1] == v) for v in RANK}
+    md += ['', ', '.join(f'{k} {n}' for k, n in count.items())]
+    if out is not None:
+        put(out / 'results.tsv', 'row\tverdict\treason\twall_s\tgroups\tsha\thost\tplan\tchecks\n' + ''.join(
+            f'{row}\t{v}\t{why}\t{sec:.1f}\t{g}\t{a.sha}\t{socket.gethostname()}\t{plan_hash(a)}\t{",".join(f"{c[0]}:{c[4]}" for c in cs)}\n'
+            for row, v, why, sec, cs, g in res))
+        put(out / 'results.md', '\n'.join(md) + '\n')
+        write_groups(out, groups)
+        keep = [out / n for n in ('groups.tsv', 'results.tsv', 'results.md', 'complete')] + sorted(
+            p for sub in ('logs', 'make-test') for p in (out / sub).rglob('*') if p.is_file())  # logs and results, not the sub-drivers' stores
+        put(out / 'SHA256SUMS', ''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(out).as_posix()}\n'
+                                                for p in keep if p.is_file()))
+    return md, count
+
+
+def verify_sums(d):
+    """results.tsv and groups.tsv of d must match its SHA256SUMS."""
+    f = d / 'SHA256SUMS'
+    sums = dict(l.split('  ', 1)[::-1] for l in f.read_text().splitlines() if '  ' in l) if f.is_file() else {}
+    for n in ('results.tsv', 'groups.tsv') + (('complete',) if (d / 'complete').is_file() else ()):
+        if sums.get(n) != hashlib.sha256((d / n).read_bytes()).hexdigest():
+            sys.exit(f'candidate_run: {d}/{n} does not match its SHA256SUMS; nothing written')
+
+
+def combine(dirs, incomplete_ok=False, ignore=(), plan=None):
+    """The table of several attempts (one directory each). Per check: FAIL if any attempt failed it, else NOTRUN if any attempt has it
+    NOTRUN, else PASS; SKIP (a check this attempt did not run) counts for nothing, a check with only SKIP is NOTRUN. --ignore DIR:GROUP leaves an inconclusive
+    (NOTRUN) group of one attempt out and says so; a FAIL cannot be ignored. A directory without the `complete` marker is refused
+    unless incomplete_ok; then the groups recorded in its groups.tsv (FAIL, or started with no record) are folded into each row that
+    names them. Returns (text, any row FAIL)."""
+    runs, seen_dirs = [], set()
+    for d in map(Path, dirs):
+        if d.resolve() in seen_dirs:
+            sys.exit(f'candidate_run: {d} is named twice; nothing written')
+        seen_dirs.add(d.resolve())
+        if not (d / 'results.tsv').is_file() or not (d / 'groups.tsv').is_file():
+            sys.exit(f'candidate_run: {d} has no results.tsv and groups.tsv; nothing written')
+        verify_sums(d)
+        done = (d / 'complete').read_text().strip() if (d / 'complete').is_file() else ''
+        if done != 'complete' and not incomplete_ok:
+            sys.exit(f'candidate_run: {d} is not a finished attempt ({done or "no complete marker"}); --incomplete-ok folds in what it recorded; nothing written')
+        runs.append((d, table(d / 'results.tsv'), {g['group']: g for g in table(d / 'groups.tsv')}, done == 'complete'))
+    for field in ('sha', 'plan'):
+        vals = {r[field] for _, rows, _, _ in runs for r in rows}
+        if len(vals) != 1:
+            sys.exit(f'candidate_run: the directories differ in {field} ({", ".join(sorted(v[:12] for v in vals))}); nothing written')
+    skip = {}
+    for item in ignore:
+        d, _, g = item.rpartition(':')
+        hit = [r for r in runs if r[0].resolve() == Path(d).resolve() and g in r[2]]
+        if not hit:
+            sys.exit(f'candidate_run: --ignore {item}: no such directory among the attempts or no such group in it; nothing written')
+        if hit[0][2][g]['verdict'] == 'PASS':
+            sys.exit(f'candidate_run: --ignore {item}: that group passed; nothing to ignore; nothing written')
+        skip[(hit[0][0].resolve(), g)] = item
+    keys, notes, attempts = {}, {}, {}
+    for d, rows, grp, complete in runs:
+        for r in rows:
+            row = r['row']
+            attempts.setdefault(row, []).append(f'{r["host"]} {d.name}: {r["verdict"]}')
+            mine = dict(c.rpartition(':')[::2] for c in r['checks'].split(',') if c)
+            for g in filter(lambda x: x in mine and grp.get(x, {}).get('verdict') == 'FAIL', r['groups'].split(',')):
+                mine[g] = 'FAIL'  # a plain group's FAIL in groups.tsv, whatever results.tsv says
+            for g in filter(lambda x: x in grp and grp[x]['status'] == 'started', r['groups'].split(',')):  # the driver died in g
+                bad = dict(scan(d, g))
+                for k in [x for x in mine if x.split('/')[0] == g] or [g]:
+                    mine[k] = 'FAIL' if k.partition('/')[2] in bad or (bad and '' in bad) else worst([mine.get(k, 'NOTRUN'), 'NOTRUN'])
+            for k, v in mine.items():
+                ign = skip.get((d.resolve(), k.split('/')[0]))
+                if ign and v == 'NOTRUN':
+                    notes.setdefault(row, []).append(f'ignored by operator: {ign}, was NOTRUN ({grp[k.split("/")[0]]["note"]})')
+                    v = 'SKIP'  # the check stays, with nothing behind it from this attempt
+                elif ign:
+                    notes.setdefault(row, []).append(f'{ign}: a FAIL cannot be ignored')
+                keys.setdefault(row, {}).setdefault(k, []).append(v)
+            keys.setdefault(row, {})
+    out = [f'Candidate `{next(iter({r["sha"] for _, rows, _, _ in runs for r in rows}))}`', '', '| row | verdict | attempts |', '| --- | --- | --- |']
+    bad = False
+    for r in (table(plan) if plan else []):
+        keys.setdefault(r['row'], {})
+        attempts.setdefault(r['row'], ['in no attempt'])  # a plan row no attempt lists is NOTRUN, not absent
+    for row in sorted(keys):
+        per = [('FAIL' if 'FAIL' in x else 'NOTRUN' if 'NOTRUN' in x or set(x) == {'SKIP'} else 'PASS') for x in keys[row].values()]  # SKIP counts for nothing; only SKIP left is NOTRUN
+        v = worst(per)  # no check at all: NOTRUN
+        bad = bad or v == 'FAIL'
+        out.append(f'| {row} | {v} | {"; ".join(attempts[row] + sorted(set(notes.get(row, []))))} |')
+    return '\n'.join(out), bad
+
+
+def select(plan, a):
+    rows = {x for x in (a.rows or '').split(',') if x}
+    groups = {x for x in (a.groups or '').split(',') if x}
+    unknown = (rows - {r['row'] for r in plan}) | (groups - set(a.groups_all))
+    if unknown:
+        sys.exit(f'candidate_run: not in the plan: {", ".join(sorted(unknown))}')
+    keep = [r for r in plan if (not rows and not groups) or r['row'] in rows or groups & set(r['groups'].split(','))]
+    need = {g for r in keep for g in r['groups'].split(',') if g in a.groups_all}
+    return keep, [g for g in a.groups_all if g in need]  # groups in file (run) order
+
+
+def inside_git(path):
+    p = Path(path).resolve()
+    while not p.exists():
+        p = p.parent
+    return subprocess.run(['git', '-C', str(p), 'rev-parse', '--is-inside-work-tree'], capture_output=True).returncode == 0
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--plan', default=str(HERE / 'candidate_plan.tsv'))
+    p.add_argument('--groups-file', default=str(HERE / 'candidate_groups.tsv'))
+    p.add_argument('--rows', help='comma list of K rows')
+    p.add_argument('--groups', help='comma list of run groups')
+    p.add_argument('--list', action='store_true')
+    p.add_argument('--dry', action='store_true')
+    p.add_argument('--combine', nargs='+', metavar='DIR', help='print the table of several finished attempts')
+    p.add_argument('--ignore', action='append', default=[], metavar='DIR:GROUP', help='with --combine: after reading its log, leave one inconclusive (NOTRUN) group of one attempt out; a FAIL cannot be ignored')
+    p.add_argument('--incomplete-ok', action='store_true', help='with --combine: accept an interrupted or crashed attempt and fold in its recorded FAILs')
+    p.add_argument('--transport', choices=('tcp', 'rdma'), default='tcp', help='what this host can run')
+    p.add_argument('--src')
+    p.add_argument('--faults')
+    p.add_argument('--sha')
+    p.add_argument('--dir')
+    p.add_argument('--rdma-dev')
+    p.add_argument('--rdma-ip')
+    p.add_argument('--make-test', help='a directory with timings.tsv, summary.txt and commit (the candidate) of a make test-all run')
+    a = p.parse_args(argv)
+    if a.combine:
+        text, bad = combine(a.combine, a.incomplete_ok, a.ignore, a.plan)
+        print(text)
+        return 1 if bad else 0
+    plan = table(a.plan)
+    a.groups_all = {g['group']: g for g in table(a.groups_file)}
+    rows, groups = select(plan, a)
+    if a.list:
+        for r in rows:
+            print('\t'.join(r[k] for k in ('row', 'tier', 'groups', 'transport', 'members', 'wall_min')))
+        for g in groups:
+            x = a.groups_all[g]
+            print(f'GROUP {g}\t{x["transport"]}\t{x["wall_min"]} min\tceiling {x["timeout_s"]} s ({x["ceiling_src"]})\t{x["command"]}')
+        return 0
+    missing = [k for k in ('src', 'faults', 'sha', 'dir') if not getattr(a, k)]
+    if missing:
+        p.error('needs --' + ', --'.join(missing))
+    if not re.fullmatch(r'[0-9a-f]{9,40}', a.sha):
+        p.error('--sha must be 9 to 40 lowercase hexadecimal digits')
+    if a.transport == 'rdma' and not (a.rdma_dev and a.rdma_ip):
+        p.error('--transport rdma needs --rdma-dev and --rdma-ip')
+    if inside_git(a.dir):
+        p.error(f'--dir {a.dir} is inside a Git tree: raw artifacts stay outside Git')
+    out = Path(a.dir)
+    if out.exists() and any(out.iterdir()):
+        p.error(f'--dir {out} is not empty: one directory is one attempt; use a new one and --combine')
+    todo = [g for g in groups if not a.groups_all[g]['command'].startswith('@') and a.groups_all[g]['transport'] in ('any', a.transport)]
+    done = {}
+    if a.dry:
+        for g in groups:
+            print(f'{g}\t{"run" if g in todo else "NOTRUN (needs " + a.groups_all[g]["transport"] + ")"}\tceiling {a.groups_all[g]["timeout_s"]} s\t{expand(a.groups_all[g]["command"], a)}')
+        print('\n'.join(emit(rows, done, a, None)[0]))
+        return 0
+    for t in (a.src, a.faults):
+        if not Path(t).is_dir():
+            p.error(f'{t} is not a directory')
+    q = importlib.util.module_from_spec(importlib.util.spec_from_file_location('qualify', HERE / 'qualify.py'))
+    q.__spec__.loader.exec_module(q)
+    for t in (a.src, a.faults):  # the identity gate of scripts/qualify.py
+        exe = Path(t) / 'efsd'
+        if not exe.is_file():
+            sys.exit(f'candidate_run: {exe} is missing: build the tree first')
+        verdict, why = q.candidate_mismatch(q.identity_key(subprocess.run([str(exe), '--version'], capture_output=True, text=True, timeout=30).stdout), a.sha)
+        if verdict:
+            sys.exit(f'candidate_run: {t}: {why}')
+    (out / 'logs').mkdir(parents=True, exist_ok=True)
+    interrupted = False
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
+    try:
+        for g in todo:  # once each; a failed group is not retried
+            done[g] = dict(group=g, status='started', rc='', wall_s='0', log=f'logs/{g}.log', verdict='NOTRUN', note='started, no record')
+            emit(rows, done, a, out)  # the started line is on disk before the group runs
+            rec = done[g] = run_group(g, a, out)
+            emit(rows, done, a, out)
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)  # a pending stop request arrives here, after the record
+            if rec['status'] == 'interrupted':
+                interrupted = True
+                break
+    except KeyboardInterrupt:
+        interrupted = True
+    finally:
+        md, count = emit(rows, done, a, out)
+    put(out / 'complete', 'interrupted\n' if interrupted else 'complete\n')  # last: a directory without it did not finish
+    emit(rows, done, a, out)  # seal it into SHA256SUMS
+    print('\n'.join(md))
+    return 1 if interrupted or count['FAIL'] or any(d['verdict'] == 'FAIL' for d in done.values()) else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

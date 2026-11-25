@@ -1,4 +1,7 @@
 /* Isolated session + open-lease SM. No sockets, no Raft. */
+#include "efs/common.h"
+#include "efs/raft.h"
+#include "efs/kv_snap.h"
 #include "efs/session.h"
 #include "efs/txn.h"
 #include "efs/meta_apply.h"
@@ -14,6 +17,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "test_tmpdir.h"
+#include "../src/meta/meta_apply/init.h"
 
 static int failures = 0;
 
@@ -1538,6 +1542,27 @@ static void put_receipt(struct efs_kv *kv,uint32_t shard,const uint8_t *uuid,int
     if(!rc)rc=efs_kv_put(kv,key,kl,out,on);
     CHECK(rc==EFS_OK,"K150 receipt fold");
 }
+/* C7 invariant for OPID and WAIT rows: no window holds a reply at or below the acknowledgement floor of its
+ * session epoch on its shard (a covered put is dropped, a collect only deletes whole windows). */
+struct win_inv {struct efs_kv *kv;unsigned rows,bad;};
+static int inv_cb(void *ctx,const uint8_t *key,uint32_t klen,const uint8_t *val,uint32_t vlen)
+{
+    struct win_inv *c=ctx;int wait=key[2]==EFS_KV_KIND_WAIT_WINDOW;struct efs_opid_window w;uint64_t f=0;
+    if((key[2]!=EFS_KV_KIND_OPID&&!wait)||klen<3+EFS_OPID_UUID_LEN+4)return 0;
+    c->rows++;
+    if(efs_opid_window_unpack(&w,val,vlen)){c->bad++;return 0;}
+    uint32_t shard=(uint32_t)key[0]<<8|key[1];
+    if(efs_session_floor(c->kv,shard,w.client_uuid,w.session_epoch,wait?EFS_FLOOR_WAIT:EFS_FLOOR_OP,&f)){c->bad++;return 0;}
+    for(int i=0;i<w.ncache;i++)if(w.cache[i].seq<=f)c->bad++;
+    return 0;
+}
+static void check_window_floors(struct efs_kv *kv,const char *when)
+{
+    struct win_inv c={kv,0,0};uint8_t none=0;
+    CHECK(efs_kv_scan_prefix(kv,&none,0,inv_cb,&c)==EFS_OK,"invariant scan");
+    if(c.bad)fprintf(stderr,"K150 invariant broken after %s: %u of %u windows\n",when,c.bad,c.rows);
+    CHECK(!c.bad,"no OPID/WAIT window holds a reply at or below its floor");
+}
 static void test_k150_window_growth(void)
 {
     enum {N=8,FIRST=100,LOCKONLY=200};
@@ -1569,7 +1594,7 @@ static void test_k150_window_growth(void)
     /* acknowledging every op-id never shrinks the row count */
     for(uint32_t i=0;i<N;i++){put_receipt(kv,FIRST+i,u,0,1000+i,999);put_receipt(kv,FIRST+i,u,1,1000+i,999);}
     struct win_count d=windows_of(kv);
-    CHECK(d.rows[0]==c.rows[0]&&d.rows[1]==c.rows[1],"K150: acked windows are not collected");
+    CHECK(d.rows[0]==c.rows[0]&&d.rows[1]==c.rows[1],"acking alone removes no window (the collect does)");
     /* hard per-shard bound: a window holds at most 16 receipts (489 bytes) */
     for(uint64_t s=1001;s<1030;s++){
         uint8_t key[EFS_KV_KEY_MAX],cur[EFS_OPID_VAL_MAX],out[EFS_OPID_VAL_MAX];uint32_t kl=0,cn=sizeof(cur),on=sizeof(out);
@@ -1582,6 +1607,24 @@ static void test_k150_window_growth(void)
     }
     d=windows_of(kv);
     CHECK(d.bytes[0]<=2*N*(uint32_t)EFS_OPID_VAL_MAX,"OPID bytes bounded");
+    /* K150: the collect with the client's ack removes every window of the live session on every shard,
+     * touched or lock-only, and leaves the never-collected session alone; the one row left per shard is
+     * the 28-byte local row. */
+    struct win_count before=windows_of(kv);
+    uint32_t cshards[N+2];for(uint32_t i=0;i<N;i++)cshards[i]=FIRST+i;cshards[N]=LOCKONLY;cshards[N+1]=ish;
+    for(unsigned i=0;i<N+2;i++){int sk=7;CHECK(efs_session_collect(kv,cshards[i],u,1,5000,5000,&sk)==EFS_OK&&!sk,"collect");}
+    c=windows_of(kv);
+    printf("k150-measure: shards=%u before: OPID rows=%u bytes=%u WAIT rows=%u bytes=%u EDGE rows=%u bytes=%u | after: OPID rows=%u bytes=%u WAIT rows=%u bytes=%u EDGE rows=%u bytes=%u (the never-collected session keeps %u OPID rows)\n",
+           N+2,before.rows[0],before.bytes[0],before.rows[1],before.bytes[1],before.rows[2],before.bytes[2],
+           c.rows[0],c.bytes[0],c.rows[1],c.bytes[1],c.rows[2],c.bytes[2],(unsigned)N);
+    CHECK(c.rows[0]==N&&c.rows[1]==0&&c.rows[2]==0,"K150: after the collect only the never-collected session keeps windows");
+    CHECK(c.bytes[0]<before.bytes[0],"K150: bytes of the live session's OPID windows gone");
+    for(unsigned i=0;i<N+2;i++){
+        uint8_t k[EFS_KV_KEY_MAX],v[64];uint32_t kl=0,vl=sizeof(v);
+        CHECK(!efs_kv_key_sess_local(cshards[i],u,k,&kl)&&!efs_kv_get(kv,k,kl,v,&vl)&&vl==EFS_SESS_LOCAL_VAL,"local row stays, 28 bytes");
+        uint64_t f=0;CHECK(!efs_session_floor(kv,cshards[i],u,1,EFS_FLOOR_OP,&f),"floor read");
+        CHECK(i==N||i==N+1||f>=5000?1:0,"floor raised");
+    }
     /* clean unmount = revoke: BEGIN, FENCE_LOC + ACK every touched shard, FINISH */
     CHECK(!efs_session_begin_fence(kv,u),"begin");
     for(uint32_t i=0;i<N;i++)CHECK(!efs_session_fence_local(kv,FIRST+i,u,2)&&!efs_session_ack_fence(kv,u,FIRST+i),"fence shard");
@@ -1593,10 +1636,181 @@ static void test_k150_window_growth(void)
     efs_kv_mem_free(kv);
 }
 
+
+/* ---- K150 floor: replay, collect rules, row format --------------------- */
+static void k150_est(struct efs_kv *kv,const uint8_t *u,uint32_t epoch,uint32_t shard)
+{
+    CHECK(!efs_session_register_establish(kv,u,epoch,shard),"establish");
+}
+static struct efs_opid k150_id(const uint8_t *u,uint32_t epoch,uint64_t seq)
+{struct efs_opid i={0};memcpy(i.client_uuid,u,16);i.session_epoch=epoch;i.seq=seq;return i;}
+
+static void test_k150_floor_replay(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create();uint8_t u[16];uuid_of(u,160);
+    struct efs_opid_reply r;struct efs_opid id5=k150_id(u,1,5),id6=k150_id(u,1,6);
+    CHECK(kv&&!efs_session_create(kv,u,1),"session");if(!kv)return;
+    k150_est(kv,u,1,300);
+    put_receipt(kv,300,u,0,5,0);put_receipt(kv,300,u,1,5,0);
+    CHECK(efs_meta_apply_opid_probe(kv,300,&id5,&r)==1&&r.rc==EFS_OK,"recorded receipt answers from the window");
+    int sk=9;
+    /* a receipt above the ack keeps its window: skip, floor unchanged */
+    CHECK(efs_session_collect(kv,300,u,1,4,4,&sk)==EFS_OK&&sk==1,"receipt above the ack: skipped");
+    struct win_count c=windows_of(kv);CHECK(c.rows[0]==1&&c.rows[1]==1,"window kept");
+    uint64_t f=1;CHECK(!efs_session_floor(kv,300,u,1,EFS_FLOOR_OP,&f)&&f==0,"floor unchanged");
+    /* the collect at the ack: gone, floor up, replay answered as acknowledged, never as new */
+    CHECK(efs_session_collect(kv,300,u,1,5,5,&sk)==EFS_OK&&!sk,"collect");
+    c=windows_of(kv);CHECK(c.rows[0]==0&&c.rows[1]==0,"windows collected");
+    CHECK(!efs_session_floor(kv,300,u,1,EFS_FLOOR_OP,&f)&&f==5,"floor 5");
+    CHECK(efs_meta_apply_opid_probe(kv,300,&id5,&r)==1&&r.rc==EFS_ERR_STALE&&!r.ino,"replay of 5: acknowledged, STALE, no effect");
+    CHECK(efs_meta_apply_opid_probe_wait(kv,300,&id5,&r)==1&&r.rc==EFS_ERR_STALE,"WAIT replay of 5: STALE");
+    CHECK(efs_meta_apply_opid_probe(kv,300,&id6,&r)==0,"seq 6 above the floor is new");
+    /* a late COLLECT with a lower ack does not lower the floor */
+    put_receipt(kv,300,u,0,7,6);
+    CHECK(efs_session_collect(kv,300,u,1,3,3,&sk)==EFS_OK,"late collect");
+    CHECK(!efs_session_floor(kv,300,u,1,EFS_FLOOR_OP,&f)&&f==5,"floor never decreases");
+    CHECK(efs_meta_apply_opid_probe(kv,300,&id5,&r)==1,"still covered");
+    /* the stored window (receipt 7, watermark 6) meets a collect at 7 and the floor takes max(ack, watermark) */
+    CHECK(efs_session_collect(kv,300,u,1,7,0,&sk)==EFS_OK&&!sk,"collect 7");
+    CHECK(!efs_session_floor(kv,300,u,1,EFS_FLOOR_OP,&f)&&f==7,"floor 7");
+    /* opid_item records nothing for a covered seq and records a seq above the floor */
+    {uint8_t k[EFS_KV_KEY_MAX],v[EFS_OPID_VAL_MAX];struct efs_kv_item it;struct efs_opid_req oq={0};
+     struct efs_opid_reply orp={.rc=EFS_OK};oq.id=id5;
+     CHECK(opid_item(kv,300,&oq,&orp,k,v,&it)==0,"covered seq: no receipt item");
+     oq.id=k150_id(u,1,8);CHECK(opid_item(kv,300,&oq,&orp,k,v,&it)==1,"seq above the floor: recorded");}
+    /* a collect of a lower ack that still finds a collectable window never lowers the floor */
+    put_receipt(kv,300,u,0,4,0);
+    CHECK(efs_session_collect(kv,300,u,1,4,0,&sk)==EFS_OK&&!sk,"collect at a lower ack");
+    CHECK(!efs_session_floor(kv,300,u,1,EFS_FLOOR_OP,&f)&&f==7,"floor still 7");
+    /* an epoch-2 window of a shard that only established epoch 1 survives a collect for epoch 2 */
+    {uint8_t k[EFS_KV_KEY_MAX],cur[EFS_OPID_VAL_MAX],out[EFS_OPID_VAL_MAX];uint32_t kl=0,on=sizeof(out);
+     struct efs_opid_req wq={0};struct efs_opid_reply wr={.seq=3,.rc=EFS_OK};
+     memcpy(wq.id.client_uuid,u,16);wq.id.session_epoch=2;wq.id.seq=3;
+     CHECK(!efs_kv_key_opid(300,u,2,k,&kl)&&!efs_opid_fold(NULL,0,u,2,&wq,&wr,out,&on)&&!efs_kv_put(kv,k,kl,out,on),"plant epoch 2 window");(void)cur;
+     struct win_count w0=windows_of(kv);
+     CHECK(efs_session_collect(kv,300,u,2,99,0,&sk)==EFS_OK,"collect of the unestablished epoch");
+     struct win_count w1=windows_of(kv);CHECK(w1.rows[0]==w0.rows[0],"epoch 2 window kept by a collect the shard never established");}
+    /* an id of another epoch is not covered by epoch 1's floor, and a collect for an epoch the
+     * shard has not established changes nothing */
+    struct efs_opid n1=k150_id(u,2,1);
+    CHECK(efs_meta_apply_opid_probe(kv,300,&n1,&r)!=1||r.rc!=EFS_ERR_STALE,"epoch 2 seq 1 is not covered by the epoch 1 floor");
+    CHECK(efs_session_collect(kv,300,u,2,99,99,&sk)==EFS_OK,"unestablished epoch: accepted, does nothing");
+    CHECK(!efs_session_floor(kv,300,u,1,EFS_FLOOR_OP,&f)&&f==7,"floor of epoch 1 untouched");
+    check_window_floors(kv,"floor replay");
+    efs_kv_mem_free(kv);
+}
+
+/* K150 review: the floor takes the larger of the ack and the window's watermark (C1), and a floor of
+ * another epoch is never carried into the epoch collected (C3). */
+static void test_k150_collect_bounds(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create();uint8_t u[16];uuid_of(u,162);
+    CHECK(kv&&!efs_session_create(kv,u,1),"session");if(!kv)return;
+    k150_est(kv,u,1,320);
+    uint64_t f=0;int sk=0;
+    /* a window whose watermark (12) is above the ack of the collect (5) and holds no reply: planted, since the
+     * folds of the apply always leave the newest reply cached */
+    {uint8_t k[EFS_KV_KEY_MAX],pv[EFS_OPID_VAL_MAX];uint32_t kl=0,pn=sizeof(pv);struct efs_opid_window w;
+     efs_opid_window_init(&w,u,1);w.highest_contiguous_seq=12;
+     CHECK(!efs_kv_key_opid(320,u,1,k,&kl)&&!efs_opid_window_pack(&w,pv,&pn)&&!efs_kv_put(kv,k,kl,pv,pn),"plant a window with watermark 12");}
+    CHECK(efs_session_collect(kv,320,u,1,5,0,&sk)==EFS_OK&&!sk,"collect at an ack below the watermark");
+    CHECK(!efs_session_floor(kv,320,u,1,EFS_FLOOR_OP,&f)&&f==12,"floor is the watermark 12, not the ack 5");
+    struct efs_opid id9=k150_id(u,1,9);struct efs_opid_reply r;
+    CHECK(efs_meta_apply_opid_probe(kv,320,&id9,&r)==1&&r.rc==EFS_ERR_STALE,"seq 9 below the watermark: STALE");
+    /* epoch 2 on the same shard: the epoch-1 floor does not carry over */
+    CHECK(!efs_session_establish(kv,320,u,2),"establish epoch 2");
+    {uint8_t k[EFS_KV_KEY_MAX],out[EFS_OPID_VAL_MAX];uint32_t kl=0,on=sizeof(out);
+     struct efs_opid_req wq={0};struct efs_opid_reply wr={.seq=4,.rc=EFS_OK};
+     memcpy(wq.id.client_uuid,u,16);wq.id.session_epoch=2;wq.id.seq=4;
+     CHECK(!efs_kv_key_opid(320,u,2,k,&kl)&&!efs_opid_fold(NULL,0,u,2,&wq,&wr,out,&on)&&!efs_kv_put(kv,k,kl,out,on),"epoch 2 window");}
+    CHECK(efs_session_collect(kv,320,u,2,4,0,&sk)==EFS_OK&&!sk,"collect epoch 2");
+    CHECK(!efs_session_floor(kv,320,u,2,EFS_FLOOR_OP,&f)&&f==4,"epoch 2 floor is 4, not the epoch 1 floor 12");
+    check_window_floors(kv,"collect bounds");
+    efs_kv_mem_free(kv);
+}
+
+/* A snapshot of the group carries the floor (a row of the group) and the windows with it: a replica that
+ * installs it answers a covered replay STALE, and the collected window stays gone. */
+static void test_k150_snapshot(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create(),*kv2=efs_kv_mem_create();uint8_t u[16];uuid_of(u,163);
+    uint8_t *blob=NULL;uint32_t blen=0;uint64_t f=0;struct efs_opid_reply r;int sk=0;
+    CHECK(kv&&kv2&&!efs_session_create(kv,u,1),"session");if(!kv||!kv2)return;
+    k150_est(kv,u,1,330);
+    put_receipt(kv,330,u,0,5,0);put_receipt(kv,330,u,1,4,0);put_receipt(kv,332,u,0,9,0);
+    CHECK(!efs_session_establish(kv,332,u,1),"establish 332");
+    CHECK(!efs_session_collect(kv,330,u,1,5,5,&sk)&&!sk,"collect 330");
+    uint8_t g=efs_raft_shard_group(330);
+    CHECK(efs_raft_shard_group(332)==g,"332 is in the same group");
+    CHECK(!efs_kv_group_export(kv,g,1u<<20,&blob,&blen)&&blob&&blen,"export the group");
+    CHECK(!efs_kv_group_import(kv2,g,blob,blen),"install on a replica");
+    struct efs_opid id5=k150_id(u,1,5),id9=k150_id(u,1,9);
+    CHECK(!efs_session_floor(kv2,330,u,1,EFS_FLOOR_OP,&f)&&f==5,"installed floor 5");
+    CHECK(efs_meta_apply_opid_probe(kv2,330,&id5,&r)==1&&r.rc==EFS_ERR_STALE,"replay at the floor: STALE on the replica");
+    CHECK(efs_meta_apply_opid_probe(kv2,332,&id9,&r)==1&&r.rc==EFS_OK,"an uncollected window arrives with the snapshot");
+    struct win_count c=windows_of(kv2);CHECK(c.rows[0]==1&&c.rows[1]==0,"collected windows are not resurrected");
+    check_window_floors(kv2,"snapshot install");
+    free(blob);efs_kv_mem_free(kv);efs_kv_mem_free(kv2);
+}
+
+/* every writer of the row: 28 bytes, floors set; any other length is refused (fail closed) */
+static void test_k150_row_format(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create();uint8_t u[16];uuid_of(u,161);
+    uint8_t k[EFS_KV_KEY_MAX],v[64];uint32_t kl=0,vl=sizeof(v);
+    CHECK(kv&&!efs_session_create(kv,u,1),"session");if(!kv)return;
+    CHECK(!efs_session_register_establish(kv,u,1,310),"register_establish");
+    CHECK(!efs_kv_key_sess_local(310,u,k,&kl)&&!efs_kv_get(kv,k,kl,v,&vl)&&vl==EFS_SESS_LOCAL_VAL,"register_establish: 28 bytes");
+    for(unsigned i=8;i<EFS_SESS_LOCAL_VAL;i++)CHECK(v[i]==0,"register_establish: floors zero");
+    put_receipt(kv,310,u,0,3,0);int sk;
+    CHECK(!efs_session_collect(kv,310,u,1,3,0,&sk),"collect");
+    vl=sizeof(v);CHECK(!efs_kv_get(kv,k,kl,v,&vl)&&vl==EFS_SESS_LOCAL_VAL&&v[8]==0&&v[11]==1&&v[19]==3,"collect: floor_epoch 1, floor_op 3");
+    uint8_t before[EFS_SESS_LOCAL_VAL];memcpy(before,v,sizeof(before));
+    CHECK(!efs_session_establish(kv,310,u,1),"same-epoch establish");
+    vl=sizeof(v);CHECK(!efs_kv_get(kv,k,kl,v,&vl)&&!memcmp(v,before,sizeof(before)),"same-epoch establish keeps the floors");
+    CHECK(!efs_session_register_establish(kv,u,1,310),"same-epoch register_establish");
+    vl=sizeof(v);CHECK(!efs_kv_get(kv,k,kl,v,&vl)&&!memcmp(v,before,sizeof(before)),"same-epoch register_establish keeps the floors");
+    /* an old 8-byte row is refused, never read as floor 0 */
+    uint8_t old[8]={0,0,0,1,0,0,0,0};
+    CHECK(!efs_kv_put(kv,k,kl,old,sizeof(old)),"plant old row");
+    CHECK(efs_session_accept(kv,310,u,1)==EFS_ERR_PROTO,"8-byte row: PROTO");
+    uint8_t longer[EFS_SESS_LOCAL_VAL+1]={0};
+    CHECK(!efs_kv_put(kv,k,kl,longer,sizeof(longer)),"plant long row");
+    CHECK(efs_session_accept(kv,310,u,1)==EFS_ERR_PROTO,"29-byte row: PROTO");
+    efs_kv_mem_free(kv);
+}
+
+/* the edge window: collected with its closed-lease tombstone; a replay at or below the floor is STALE */
+static void test_k150_edge_collect(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create();uint8_t u[16];efs_ino_t ino=0;
+    CHECK(kv!=NULL,"kv");if(!kv)return;
+    guarded_session_init(kv,u);
+    CHECK(efs_meta_apply_create_file(kv,&g_at,EFS_ROOT_INO,S_IFREG|0600,"k150e",&ino)==EFS_OK,"file");
+    struct efs_opid_req q=guarded_request(u,10,0);
+    CHECK(efs_lease_guarded_edge(kv,ino,1,&q,EFS_LEASE_EDGE_CLOSE,0)==EFS_OK,"edge");
+    struct win_count c=windows_of(kv);CHECK(c.rows[2]==1,"edge window");
+    int sk=0;CHECK(!efs_session_collect(kv,1,u,1,9,0,&sk)&&sk==1,"edge reply above the ack: skipped");
+    CHECK(!efs_session_collect(kv,1,u,1,10,0,&sk)&&!sk,"collect at the ack");
+    c=windows_of(kv);CHECK(c.rows[2]==0,"edge window collected");
+    int verdict=0;
+    CHECK(efs_lease_guarded_probe(kv,ino,1,&q,EFS_LEASE_EDGE_CLOSE,0,&verdict)==EFS_ERR_STALE,"edge replay at the floor: STALE");
+    CHECK(efs_lease_guarded_edge(kv,ino,1,&q,EFS_LEASE_EDGE_CLOSE,0)==EFS_ERR_STALE,"edge write at the floor: STALE, no window");
+    c=windows_of(kv);CHECK(c.rows[2]==0,"no edge window re-created for a covered seq");
+    q.id.seq=11;CHECK(efs_lease_guarded_probe(kv,ino,1,&q,EFS_LEASE_EDGE_CLOSE,0,&verdict)==0,"above the floor: not recorded");
+    efs_kv_mem_free(kv);
+}
+
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
     RUN(test_k150_window_growth);
+    RUN(test_k150_floor_replay);
+    RUN(test_k150_row_format);
+    RUN(test_k150_collect_bounds);
+    RUN(test_k150_snapshot);
+    RUN(test_k150_edge_collect);
     RUN(test_epoch_bound_finish);
     RUN(test_legacy_sequenced_handoff);
     RUN(test_accept_refusals);

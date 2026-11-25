@@ -228,8 +228,15 @@ static int opid_probe(struct efs_kv *kv, uint32_t shard, const struct efs_opid *
 
     if (!kv || !opid_hosted(id))
         return 0;
-    rc=efs_session_accept(kv,shard,id->client_uuid,id->session_epoch);
+    uint64_t fo=0,fw=0;
+    rc=efs_session_accept_floor(kv,shard,id->client_uuid,id->session_epoch,&fo,&fw);
     if(rc!=EFS_OK)return rc;
+    /* K150: a seq at or below the acknowledged floor was collected: it is
+     * answered as acknowledged and never applied (STALE, no effect). */
+    if(id->seq<=(wait?fw:fo)) {
+        if(out){memset(out,0,sizeof(*out));out->seq=id->seq;out->rc=EFS_ERR_STALE;}
+        return 1;
+    }
     rc = opid_get(kv, shard, id, wait, key, &klen, val, &vlen);
     if (rc != EFS_OK)
         return rc;
@@ -263,8 +270,12 @@ int opid_item(struct efs_kv *kv, uint32_t shard,
 
     if (!q || !opid_hosted(&q->id))
         return 0;
-    rc=efs_session_accept(kv,shard,q->id.client_uuid,q->id.session_epoch);
+    uint64_t fo=0;
+    rc=efs_session_accept_floor(kv,shard,q->id.client_uuid,q->id.session_epoch,&fo,NULL);
     if(rc!=EFS_OK)return rc;
+    /* K150: nothing to record for an acknowledged seq (the op, if it applied,
+     * stays applied; its receipt was collected). */
+    if(q->id.seq<=fo)return 0;
     /* Exact-image receipt transactions freeze the window. Ordinary log
      * folds must not overwrite that intent's captured result. */
     rc=efs_kv_key_opid(shard,q->id.client_uuid,q->id.session_epoch,key,&klen);
