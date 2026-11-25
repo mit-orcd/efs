@@ -2666,7 +2666,7 @@
     "scripts/evidence/pump-logging/pump_logging_profile.py": "9e6825b39ca735609a356539f67974066f63b6db2e702674a2358f10dddee763",
     "scripts/evidence/pump-logging/pump_logging_slots.py": "10e4fb29d00e794b31415700acccbe974756ed6d3a820409a63f87502b4ccf73",
     "scripts/evidence/rdma/qualify_rdma.py": "9e0d464cb90e8cf200e907a4c909608eb19186ec578ad5517996ff27a98bdf62",
-    "scripts/evidence/stage3/measurement.py": "95e42cd86bef30bed68f60492c258f3773222d8448acf2c6624cac8f5677fa04",
+    "scripts/evidence/stage3/measurement.py": "6a80db655f1c392fbb2d0beabdfc5d87ebd5d073f828dd088ba0ce1493be4c8a",
     "scripts/evidence/stage3/probe.c": "4a100268072a3fd16e11d5f6d891c7c37da14c02d2e238f6e9660f84c10ec4dc",
     "scripts/evidence/stage3/telemetry_stub.c": "d3475e9cacfb9970f965b04755c75385df4ee32e66788866dc8850973efc1d13",
     "scripts/evidence/structure/validate.py": "1d65ea7acebf244299ada6cd2406cdc637f7104f841e0c6ac50915da7ffe006f",
@@ -4023,7 +4023,7 @@
     "tests/test_query_first_catalog.py": "8f2dff51aa3f5a5271f9f5342944cceedc61ef7c54e078fe231538d88387b068",
     "tests/test_query_loaded_oracle.py": "8a80f1a7ac27828187ed4b0e915f8c0956ad29bbe8ed7924fbb441323127e5fa",
     "tests/test_query_node_warmup.py": "201c12b67956ac95d86e2f7e40c2a5ce1b89cac3ff87cb39e81e827a2603aab9",
-    "tests/test_query_page_barriers.py": "447b513e27bf218807b2852d6b6ecf3f363bfa0f931dd68d38f767c5625937f7",
+    "tests/test_query_page_barriers.py": "adb33fcbe18d7ce90331f97efb619ae1a8d652caa499a67ca0da4f8254e819f0",
     "tests/test_query_page_sessions.py": "b1a8c875883ea5e1533bd41042b1e70c892f4fb499b8540dace1e59b02a68f07",
     "tests/test_query_policy.c": "e58dda00e4fedca6758df553fcd28d59a343b629d0cf5294e5497e85cc07ba06",
     "tests/test_query_policy_forward.py": "1b6d7e50eed28f0ef694b16bcfdb461b672237986d46922e07633f7cd7eca20d",
@@ -4324,5 +4324,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "c9286a0006ecc7789c792efc9bb6bff7b8dcf7ba"
+  "source_commit": "0bb83c637137800713618ca86d3367f30f4890d2"
 }

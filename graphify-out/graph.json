@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "c9286a0006ecc7789c792efc9bb6bff7b8dcf7ba"
+      "source_commit": "0bb83c637137800713618ca86d3367f30f4890d2"
     }
   },
   "links": [
@@ -370949,7 +370949,7 @@
       "relation": "contains",
       "source": "scripts_evidence_stage3_measurement",
       "source_file": "scripts/evidence/stage3/measurement.py",
-      "source_location": "L179",
+      "source_location": "L181",
       "target": "scripts_evidence_stage3_measurement_main",
       "weight": 1.0
     },
@@ -370994,7 +370994,7 @@
       "relation": "calls",
       "source": "scripts_evidence_stage3_measurement_main",
       "source_file": "scripts/evidence/stage3/measurement.py",
-      "source_location": "L185",
+      "source_location": "L187",
       "target": "scripts_evidence_stage3_measurement_produce",
       "weight": 1.0
     },
@@ -371018,7 +371018,7 @@
       "relation": "calls",
       "source": "scripts_evidence_stage3_measurement_produce",
       "source_file": "scripts/evidence/stage3/measurement.py",
-      "source_location": "L176",
+      "source_location": "L178",
       "target": "scripts_evidence_stage3_measurement_reduce_stream",
       "weight": 1.0
     },
@@ -1196329,7 +1196329,7 @@
       "id": "scripts_evidence_stage3_measurement_main",
       "label": "main()",
       "source_file": "scripts/evidence/stage3/measurement.py",
-      "source_location": "L179"
+      "source_location": "L181"
     },
     {
       "_callable": true,
