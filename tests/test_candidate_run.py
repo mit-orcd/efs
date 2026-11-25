@@ -141,7 +141,7 @@ PLAN = [  # row, tier, groups, tests, gates
     ('K016', 'a', 'FP', '-', '-'), ('K017', 'a', 'G', '-', '-'), ('K018', 'b', 'G', 'test_raft', '-'), ('K019', 'a', 'Q3T', '-', '*=g3'),
     ('K020', 'b', 'G', 'test_over', '-'), ('K021', 'a', 'LAST', '-', '-'),
     ('K022', 'a', 'Q3T,Q3R', '-', '*=g1'), ('K023', 'a', 'OT', '-', '-'), ('K024', 'a', 'Q6T', '-', '*=g1'),
-    ('K025', 'a', 'Q6R', '-', '*=g1+g2'),
+    ('K025', 'a', 'Q6R', '-', '*=g1+g2'), ('K027', 'a', 'HANG', '-', '-'),
 ]
 
 
@@ -198,7 +198,7 @@ class Driver(unittest.TestCase):
         v = self.verdicts()
         want = dict(K001='PASS', K002='FAIL', K003='FAIL', K004='NOTRUN', K005='FAIL', K006='NOTRUN', K007='FAIL', K008='NOTRUN',
                     K009='NOTRUN', K010='NOTRUN', K011='FAIL', K012='PASS', K013='NOTRUN', K014='NOTRUN', K015='FAIL', K016='PASS',
-                    K017='NOTRUN', K018='PASS', K019='NOTRUN', K020='PASS', K021='PASS', K022='NOTRUN', K023='FAIL', K024='FAIL', K025='NOTRUN')
+                    K017='NOTRUN', K018='PASS', K019='NOTRUN', K020='PASS', K021='PASS', K022='NOTRUN', K023='FAIL', K024='FAIL', K025='NOTRUN', K027='FAIL')
         self.assertEqual({k: x['verdict'] for k, x in v.items()}, want)
         why = {k: x['reason'] for k, x in v.items()}
         self.assertIn('rc 4', why['K002'])
@@ -358,7 +358,7 @@ class Driver(unittest.TestCase):
     def test_interrupted_cell_with_a_fail_line(self):
         text = (self.d / 'groups.tsv').read_text().replace('echo run >> {DIR}/lastcount', 'true').replace(
             'echo run >> {DIR}/count', 'true')
-        text += f'Q9T\ttcp\t3\t1\t30\ttest\t-\techo "[2026-11-24T10:00:00Z] gate g1 FAIL boom"; kill -INT {os.getpid()}; sleep 30\n'
+        text += f'Q9T\ttcp\t3\t1\t30\ttest\t-\techo "[2026-11-24T10:00:00.123+00:00] gate g1 FAIL boom"; kill -INT {os.getpid()}; sleep 30\n'
         (self.d / 'plan.tsv').write_text((self.d / 'plan.tsv').read_text() + 'K026\ta\tQ9T\t-\t*=g1\ttcp\t3\t1\n')
         self.assertEqual(self.go('--rows', 'K026', groups=text)[0], 1)  # an interrupted attempt exits non-zero
         self.assertEqual(self.verdicts()['K026']['verdict'], 'FAIL')
@@ -389,7 +389,36 @@ class Driver(unittest.TestCase):
         with mock.patch.object(cr, 'kill_tree', noisy):
             self.go('--rows', 'K023', '--groups', 'OT')
         self.assertEqual(self.verdicts()['K023']['verdict'], 'FAIL')
-        self.assertEqual((self.out / 'complete').read_text(), 'complete\n')
+        self.assertEqual((self.out / 'complete').read_text(), 'interrupted\n')  # the held stop request stopped the run after the record
+
+    def test_stop_after_the_kill_keeps_a_timeout_fail(self):
+        real = cr.kill_tree
+        def late(p):
+            real(p)
+            os.kill(os.getpid(), signal.SIGTERM)  # lands just after kill_tree returns
+        with mock.patch.object(cr, 'kill_tree', late):
+            self.assertEqual(self.go('--rows', 'K027', '--groups', 'HANG')[0], 1)
+        self.assertIn('HANG\ttimeout', (self.out / 'groups.tsv').read_text())
+        self.assertEqual((self.out / 'complete').read_text(), 'interrupted\n')
+        self.base = self.out
+        self.assertIn('| FAIL |', self.table_of(cr.combine([self.out], incomplete_ok=True, ignore=[f'{self.out}:HANG'])[0])['K027'])
+
+    def test_started_cell_and_lone_attempt(self):
+        self.go('--rows', 'K022')
+        a = self.out
+        self.base = a
+        self.assertIn('| NOTRUN |', self.table_of(cr.combine([a])[0])['K022'])  # the rdma half was never run
+        d = self.attempt('cell', [('K022', 'NOTRUN', 'Q3T', 'Q3T/g1:NOTRUN,Q3T/g2:NOTRUN')], 'Q3T\tstarted\t\t0\tlogs/Q3T.log\tNOTRUN\tstarted, no record\n', complete='interrupted')
+        (d / 'logs').mkdir()
+        (d / 'logs' / 'Q3T.log').write_text('[2026-11-24T10:00:00.123+00:00] gate g1 FAIL boom\n')
+        import hashlib
+        (d / 'SHA256SUMS').write_text(''.join(f'{hashlib.sha256((d / n).read_bytes()).hexdigest()}  {n}\n' for n in ('results.tsv', 'groups.tsv', 'complete')))
+        text, bad = cr.combine([d], incomplete_ok=True, ignore=[f'{d}:Q3T'])
+        self.assertEqual((bad, '| FAIL |' in self.table_of(text)['K022']), (True, True))
+        with self.assertRaises(SystemExit):  # a group that passed cannot be ignored
+            cr.combine([a], ignore=[f'{a}:Q3T'])
+        plan = self.d / 'plan.tsv'
+        self.assertIn('K003 | NOTRUN | in no attempt', cr.combine([a], plan=plan)[0])
 
     def test_started_log_is_scanned(self):
         self.go('--rows', 'K001')

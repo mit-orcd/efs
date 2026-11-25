@@ -8,14 +8,15 @@
 
 One DIR is one attempt on one host: empty or absent, outside Git; no resume, rerun or merge. A second attempt is a new DIR.
 Every attempt writes every check of every row of the plan to results.tsv: `key:VERDICT`, or `key:SKIP` for a check it did not
-select (another transport, a row or group not requested). --combine reads the directories (each needs a `complete` marker and
+run (another transport, a group not selected or not reached); a row not requested is not written at all, and --combine
+lists a plan row no attempt has as NOTRUN "in no attempt". --combine reads the directories (each needs a `complete` marker and
 results.tsv and groups.tsv matching SHA256SUMS; same commit and plan hash) and judges each check: FAIL if any attempt has FAIL,
 else NOTRUN if any has NOTRUN, else PASS; SKIP values do not count, and a check with nothing but SKIP (or nothing left after
 --ignore) is NOTRUN. A row is the worst of its checks. --ignore DIR:GROUP leaves one inconclusive (NOTRUN) group of one attempt
 out, shown in the table; a FAIL cannot be ignored. --incomplete-ok accepts an interrupted or crashed attempt and folds in its
 groups.tsv (a FAIL, or a group left `started`, whose log is scanned for FAIL lines).
 Each group of scripts/candidate_groups.tsv runs once in SRC with a ceiling (timeout_s): on a timeout or interrupt the group and
-every process it started are killed (SIGTERM, then SIGKILL; signals are ignored meanwhile) and its log is still read. Group verdict:
+every process it started are killed (SIGTERM, then SIGKILL; a stop request is held back until the record is on disk, then stops the run) and its log is still read. Group verdict:
 a `VERDICT <name> FAIL` line, a `VERDICT: FAIL` line, or a failed repetition in an own-run batch is FAIL whatever the exit code
 and even after a timeout; exit 0 PASS, exit 3 or 77 NOTRUN, other exits FAIL; a NOTRUN verdict line, or a `proof` the output does
 not show, is NOTRUN. G (make test-all through scripts/make_test_summary.sh) answers each recipe test of a row from this run's own
@@ -27,7 +28,6 @@ results.md, groups.tsv and SHA256SUMS are rewritten after every group and on int
 Exit 0 when no row is FAIL and the attempt finished.
 """
 import argparse
-import contextlib
 import hashlib
 import importlib.util
 import json
@@ -227,14 +227,7 @@ def descendants(pid):
     return out
 
 
-@contextlib.contextmanager
-def signals_ignored():
-    old = {s: signal.signal(s, signal.SIG_IGN) for s in (signal.SIGINT, signal.SIGTERM)}
-    try:
-        yield
-    finally:
-        for s, h in old.items():
-            signal.signal(s, h)
+STOPS = {signal.SIGINT, signal.SIGTERM}
 
 
 def kill_tree(p):
@@ -320,12 +313,13 @@ def run_group(g, a, out):
         try:
             rc = p.wait(timeout=int(gr['timeout_s']))
         except subprocess.TimeoutExpired:
+            signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
             status, rc = 'timeout', -9
         except KeyboardInterrupt:
+            signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
             status, rc = 'interrupted', -2
-        if status != 'done':
-            with signals_ignored():  # a second signal must not cut the kill short or lose the record
-                kill_tree(p)
+        if status != 'done':  # a stop request now stays pending until main has the record on disk, then stops the run
+            kill_tree(p)
     if g == 'G':
         (out / 'make-test').mkdir()
         for n in ('timings.tsv', 'summary.txt'):
@@ -385,7 +379,7 @@ def verify_sums(d):
             sys.exit(f'candidate_run: {d}/{n} does not match its SHA256SUMS; nothing written')
 
 
-def combine(dirs, incomplete_ok=False, ignore=()):
+def combine(dirs, incomplete_ok=False, ignore=(), plan=None):
     """The table of several attempts (one directory each). Per check: FAIL if any attempt failed it, else NOTRUN if any attempt has it
     NOTRUN, else PASS; SKIP (a check this attempt did not run) counts for nothing, a check with only SKIP is NOTRUN. --ignore DIR:GROUP leaves an inconclusive
     (NOTRUN) group of one attempt out and says so; a FAIL cannot be ignored. A directory without the `complete` marker is refused
@@ -413,6 +407,8 @@ def combine(dirs, incomplete_ok=False, ignore=()):
         hit = [r for r in runs if r[0].resolve() == Path(d).resolve() and g in r[2]]
         if not hit:
             sys.exit(f'candidate_run: --ignore {item}: no such directory among the attempts or no such group in it; nothing written')
+        if hit[0][2][g]['verdict'] == 'PASS':
+            sys.exit(f'candidate_run: --ignore {item}: that group passed; nothing to ignore; nothing written')
         skip[(hit[0][0].resolve(), g)] = item
     keys, notes, attempts = {}, {}, {}
     for d, rows, grp, complete in runs:
@@ -437,6 +433,9 @@ def combine(dirs, incomplete_ok=False, ignore=()):
             keys.setdefault(row, {})
     out = [f'Candidate `{next(iter({r["sha"] for _, rows, _, _ in runs for r in rows}))}`', '', '| row | verdict | attempts |', '| --- | --- | --- |']
     bad = False
+    for r in (table(plan) if plan else []):
+        keys.setdefault(r['row'], {})
+        attempts.setdefault(r['row'], ['in no attempt'])  # a plan row no attempt lists is NOTRUN, not absent
     for row in sorted(keys):
         per = [('FAIL' if 'FAIL' in x else 'NOTRUN' if 'NOTRUN' in x or set(x) == {'SKIP'} else 'PASS') for x in keys[row].values()]  # SKIP counts for nothing; only SKIP left is NOTRUN
         v = worst(per)  # no check at all: NOTRUN
@@ -484,7 +483,7 @@ def main(argv=None):
     p.add_argument('--make-test', help='a directory with timings.tsv, summary.txt and commit (the candidate) of a make test-all run')
     a = p.parse_args(argv)
     if a.combine:
-        text, bad = combine(a.combine, a.incomplete_ok, a.ignore)
+        text, bad = combine(a.combine, a.incomplete_ok, a.ignore, a.plan)
         print(text)
         return 1 if bad else 0
     plan = table(a.plan)
@@ -537,6 +536,7 @@ def main(argv=None):
             emit(rows, done, a, out)  # the started line is on disk before the group runs
             rec = done[g] = run_group(g, a, out)
             emit(rows, done, a, out)
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)  # a pending stop request arrives here, after the record
             if rec['status'] == 'interrupted':
                 interrupted = True
                 break
