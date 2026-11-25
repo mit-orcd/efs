@@ -33,12 +33,16 @@ M = [
  ('lock receipt proof ignores the floor', 'src/server/raft_host.c', 'if(cov){memset(receipt,0,sizeof(*receipt));receipt->seq=q->id.seq;receipt->rc=EFS_ERR_STALE;return 1;}', 'if(0&&cov){}', 1, [LOCKP]),
  ('utimens replay ignores the floor', 'src/server/raft_host.c', 'else if(cov){set_inode_rc(out,EFS_ERR_STALE,hint);return;}', 'else if(0&&cov){}', 1, [UTIM]),
  ('collector never sets done after an answered sweep', 'src/client/inode_rpc.c', '    if (ack_op) *done_op=ack_op;\n    if (ack_wait) *done_wait=ack_wait;\n    return 0;', '    return 0;', 1, [COLL]),
- ('collector retries an apply-level refusal on the timer', 'src/client/inode_rpc.c', 'if (rc==EFS_ERR_NOT_PRIMARY || rc==EFS_ERR_BUSY', 'if (rc!=EFS_OK || rc==EFS_ERR_NOT_PRIMARY || rc==EFS_ERR_BUSY', 1, [COLL]),
+ ('collector retries an apply-level refusal on the timer', 'src/client/inode_rpc.c', 'if (efs_session_rc_transient(rc))', 'if (rc!=EFS_OK)', 1, [COLL]),
  ('collector sweeps without the quiet window', 'src/client/inode_rpc.c', 'uint64_t due=retry_at?retry_at:collect_mono_ms()+COLLECT_QUIET_MS;', 'uint64_t due=retry_at?retry_at:collect_mono_ms();', 1, [COLL]),
  ('collector retry delay passes its maximum', 'src/client/inode_rpc.c', 'return delay*2>COLLECT_RETRY_MAX_MS?COLLECT_RETRY_MAX_MS:delay*2;', 'return delay*2;', 1, [COLL]),
  ('an idle edge shortens a pending retry', 'src/client/inode_rpc.c', 'if (!retry_at) due=now+COLLECT_QUIET_MS;', 'due=now+COLLECT_QUIET_MS;', 1, [COLL]),
  ('the idle edge needs both spaces empty', 'src/client/inode_rpc.c', 'const uint64_t *space = slot >= EFS_OPID_INFLIGHT ? g_client.wait_inflight : g_client.opid_inflight;', 'const uint64_t *space = g_client.wait_inflight;', 1, [COLL]),
  ('sweep stops at the first refused COLLECT word', 'src/common/session_revoke.c', 'for (uint32_t word = 0; word < EFS_SESSION_BITMAP / 8u; word++) {', 'for (uint32_t word = 0; word < EFS_SESSION_BITMAP / 8u && rc == EFS_OK; word++) {', 1, [SWEEP]),
+ ('a transport error does not win over an answered word (GET)', 'src/common/session_revoke.c', 'if (rc == EFS_OK || (!efs_session_rc_transient(rc) && efs_session_rc_transient(wrc)))\n                rc = wrc;\n            continue;', 'if (rc == EFS_OK)\n                rc = wrc;\n            continue;', 1, [SWEEP]),
+ ('a transport error does not win over an answered word (COLLECT)', 'src/common/session_revoke.c', '} else if (rc == EFS_OK || (!efs_session_rc_transient(rc) && efs_session_rc_transient(wrc))) {', '} else if (rc == EFS_OK) {', 1, [SWEEP]),
+ ('collector start ignores a failing clock', 'src/client/inode_rpc.c', '    if (cond_rc) {', '    if (0) {', 1, [COLL]),
+ ('stop does not wake the collector', 'src/client/inode_rpc.c', '    col_stop=1;\n    pthread_cond_signal(&col_cv);', '    col_stop=1;', 1, [COLL]),
 ]
 bad = 0
 def run(cmd, **k):

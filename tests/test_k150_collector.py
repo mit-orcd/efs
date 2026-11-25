@@ -14,6 +14,10 @@ a = src.index('static pthread_mutex_t col_mu')
 b = src.index('void efs_client_receipt_collector_stop(void)')
 b = src.index('\n}\n', b) + 3
 sl = src[a:b]
+sl_real = sl
+rv = (root/'src/common/session_revoke.c').read_text()
+ra = rv.index('int efs_session_rc_transient(int rc)')
+transient = rv[ra:rv.index('\n}\n', ra) + 3]       # the real list, not a copy
 # the real timers are seconds; the harness runs them in tens of milliseconds
 sl = sl.replace('#define COLLECT_RETRY_MIN_MS 5000u', '#define COLLECT_RETRY_MIN_MS 50u')
 sl = sl.replace('#define COLLECT_RETRY_MAX_MS 60000u', '#define COLLECT_RETRY_MAX_MS 120u')
@@ -23,12 +27,12 @@ assert 'MIN_MS 50u' in sl and 'MAX_MS 120u' in sl and 'QUIET_MS 10u' in sl
 w = (root/'src/client/efs_fuse/open.c').read_text()
 wa = w.index('static void *efs_open_retry_worker(')
 assert 'collect' not in w[wa:w.index('\n}\n', wa)]
-# the idle edge is signalled from opid_end only when both spaces are empty
+# the idle edge is signalled from opid_end when the space of the identity that ended is empty
 oe = src[src.index('static void opid_end(int slot)'):]
 oe = oe[:oe.index('\n}\n')]
 assert 'collect_idle_edge()' in oe and 'idle=!space[i]' in oe and 'slot >= EFS_OPID_INFLIGHT ? g_client.wait_inflight : g_client.opid_inflight' in oe
 
-code = r'''
+head = r'''
 #define _GNU_SOURCE
 #include "client_internal.h"
 #include "efs/session_revoke.h"
@@ -66,7 +70,8 @@ int efs_session_collect_sweep(const struct efs_session_rpc *r, const uint8_t u[E
     pthread_mutex_unlock(&smu);
     return rc;
 }
-''' + sl + r'''
+'''
+main_c = r'''
 static void edge(void) { collect_idle_edge(); }
 static int n(void) { pthread_mutex_lock(&smu); int v = sweeps; pthread_mutex_unlock(&smu); return v; }
 /* returns when the stub has seen at least `want` sweeps; a stuck collector fails after 10 s */
@@ -123,18 +128,64 @@ int main(void) {
     g_client.opid_inflight[1] = 0;          /* it ends: the idle edge sweeps ack 50 */
     edge(); wait_n(after + 1);
     assert(last_op == 50);
-    /* stop joins while a retry is pending */
-    next_rc = EFS_ERR_NOT_PRIMARY; g_client.opid_next = 61;
-    edge(); wait_n(after + 2);
     efs_client_receipt_collector_stop();
     puts("k150 collector: edge, quiet window, answered sweeps never repeat, transport retries bounded, edge never shortens a retry, stop PASS");
     return 0;
 }
 '''
+# stop joins promptly while a retry is pending: built with the real 5 s retry timer, so a stop that waited for the
+# timer instead of being woken would take 5 s; the bound is half of it
+stop_main = r'''
+int main(void) {
+    g_client.session_started = 1;
+    g_client.opid_next = 11; g_client.wait_next = 4; g_client.opid_epoch = 2;
+    next_rc = EFS_ERR_NOT_PRIMARY;
+    efs_client_receipt_collector_start();
+    edge(); wait_n(1);                      /* the sweep failed: a retry is pending for 5 s */
+    uint64_t t0 = collect_mono_ms();
+    efs_client_receipt_collector_stop();
+    assert(collect_mono_ms() - t0 < 2500);
+    assert(n() == 1);
+    puts("k150 collector: stop wakes a pending retry PASS");
+    return 0;
+}
+'''
+helpers = r'''
+static void edge(void) { collect_idle_edge(); }
+static int n(void) { pthread_mutex_lock(&smu); int v = sweeps; pthread_mutex_unlock(&smu); return v; }
+static void wait_n(int want) {
+    struct timespec t; clock_gettime(CLOCK_REALTIME, &t); t.tv_sec += 10;
+    pthread_mutex_lock(&smu);
+    while (sweeps < want) assert(pthread_cond_timedwait(&scv, &smu, &t) == 0);
+    pthread_mutex_unlock(&smu);
+}
+'''
+# the collector start fails closed when the condition variable clock cannot be set: one stderr line, no thread,
+# an idle edge still harmless, stop a no-op
+fail_pre = '#undef pthread_condattr_setclock\n#define pthread_condattr_setclock(a, c) (EPERM)\n'
+fail_main = r'''
+int main(void) {
+    char buf[256] = {0};
+    FILE *f = freopen("stderr.txt", "w+", stderr);
+    assert(f);
+    g_client.session_started = 1;
+    g_client.opid_next = 11; g_client.opid_epoch = 2;
+    efs_client_receipt_collector_start();
+    assert(!col_started);
+    collect_idle_edge();
+    efs_client_receipt_collector_stop();
+    fflush(stderr); rewind(stderr);
+    assert(fread(buf, 1, sizeof(buf) - 1, stderr) > 0 && strstr(buf, "receipt collector unavailable"));
+    assert(sweeps == 0);
+    puts("k150 collector: a failing clock leaves the collector off, one stderr line PASS");
+    return 0;
+}
+'''
 with tempfile.TemporaryDirectory(prefix='efs-k150-col-') as td:
-    path = Path(td)/'t.c'; path.write_text(code)
-    binary = path.with_suffix('')
-    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) +
-                   ['-std=gnu11', '-Wall', '-Wextra', '-Wno-unused-function', '-Werror', '-I' + str(root/'include'),
-                    '-I' + str(root/'src/client'), str(path), '-o', str(binary), '-lpthread'], check=True)
-    subprocess.run([str(binary)], check=True, timeout=60)
+    for name, code in (('t', head + transient + sl + main_c), ('s', head + transient + sl_real + helpers + stop_main), ('f', head + transient + fail_pre + sl_real + fail_main)):
+        path = Path(td)/(name + '.c'); path.write_text(code)
+        binary = path.with_suffix('')
+        subprocess.run(shlex.split(os.environ.get('CC', 'cc')) +
+                       ['-std=gnu11', '-Wall', '-Wextra', '-Wno-unused-function', '-Werror', '-I' + str(root/'include'),
+                        '-I' + str(root/'src/client'), str(path), '-o', str(binary), '-lpthread'], check=True)
+        subprocess.run([str(binary)], check=True, timeout=60, cwd=td)

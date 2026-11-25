@@ -335,6 +335,12 @@ static int sess_stage_run(struct sess_stage *st)
     return st->rc;
 }
 
+int efs_session_rc_transient(int rc)
+{
+    return rc == EFS_ERR_NOT_PRIMARY || rc == EFS_ERR_BUSY || rc == EFS_ERR_IO || rc == EFS_ERR_NET ||
+           rc == EFS_ERR_NO_QUORUM;
+}
+
 int efs_session_collect_sweep(const struct efs_session_rpc *rpc, const uint8_t uuid[EFS_OPID_UUID_LEN],
                               uint32_t epoch, uint64_t ack_op, uint64_t ack_wait,
                               struct efs_session_collect_result *res)
@@ -347,7 +353,8 @@ int efs_session_collect_sweep(const struct efs_session_rpc *rpc, const uint8_t u
 
     if (!rpc || !epoch || (!ack_op && !ack_wait))
         return EFS_ERR_INVAL;
-    /* A refused word must not starve the later ones: go on and hand the caller the first error. */
+    /* A refused word must not starve the later ones: go on. The caller gets the first error, except that a transient
+     * one (a retry may change it) wins over an answer, so the retry timer is armed for the word that needs it. */
     for (uint32_t word = 0; word < EFS_SESSION_BITMAP / 8u; word++) {
         int wrc;
         memset(payload, 0, sizeof(payload));
@@ -355,7 +362,7 @@ int efs_session_collect_sweep(const struct efs_session_rpc *rpc, const uint8_t u
         wr32be_sess(payload + 3 + EFS_OPID_UUID_LEN, EFS_SESSION_BITS + word);
         wrc = sess_rpc_np(rpc, payload, 1 + 18 + 4, &r);
         if (wrc != EFS_OK) {
-            if (rc == EFS_OK)
+            if (rc == EFS_OK || (!efs_session_rc_transient(rc) && efs_session_rc_transient(wrc)))
                 rc = wrc;
             continue;
         }
@@ -378,7 +385,7 @@ int efs_session_collect_sweep(const struct efs_session_rpc *rpc, const uint8_t u
             if (wrc == EFS_OK) {
                 out.commands++;
                 out.skipped += (uint32_t)__builtin_popcountll(r.salt & mask);
-            } else if (rc == EFS_OK) {
+            } else if (rc == EFS_OK || (!efs_session_rc_transient(rc) && efs_session_rc_transient(wrc))) {
                 rc = wrc;
             }
         }

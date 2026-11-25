@@ -4815,8 +4815,7 @@ static int collect_once(uint64_t *done_op,uint64_t *done_wait)
         fprintf(stderr,"efs-fuse: receipt collect rc=%d ms=%llu ack_op=%llu ack_wait=%llu touched=%u skipped=%u commands=%u\n",
                 rc,(unsigned long long)(collect_mono_ms()-t0),(unsigned long long)ack_op,
                 (unsigned long long)ack_wait,rc==EFS_OK?res.ntouch:0,rc==EFS_OK?res.skipped:0,rc==EFS_OK?res.commands:0);
-    if (rc==EFS_ERR_NOT_PRIMARY || rc==EFS_ERR_BUSY || rc==EFS_ERR_IO || rc==EFS_ERR_NET ||
-        rc==EFS_ERR_NO_QUORUM)
+    if (efs_session_rc_transient(rc))
         return 1;
     if (rc!=EFS_OK) {
         static int logged;
@@ -4882,10 +4881,18 @@ static void *collect_worker(void *unused)
 void efs_client_receipt_collector_start(void)
 {
     pthread_condattr_t ca;
-    pthread_condattr_init(&ca);
-    pthread_condattr_setclock(&ca,CLOCK_MONOTONIC);
-    pthread_cond_init(&col_cv,&ca);
-    pthread_condattr_destroy(&ca);
+    int cond_rc=pthread_condattr_init(&ca);
+    if (!cond_rc) {
+        /* A monotonic deadline on a realtime condition variable would be read as already past: fail closed. */
+        cond_rc=pthread_condattr_setclock(&ca,CLOCK_MONOTONIC);
+        if (!cond_rc)
+            cond_rc=pthread_cond_init(&col_cv,&ca);
+        pthread_condattr_destroy(&ca);
+    }
+    if (cond_rc) {
+        fprintf(stderr,"efs-fuse: receipt collector unavailable (clock %d); receipt windows stay until fenced\n",cond_rc);
+        return;
+    }
     pthread_mutex_lock(&col_mu);
     col_stop=0;
     col_wake=0;

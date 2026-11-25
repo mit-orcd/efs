@@ -20,13 +20,14 @@ uint64_t efs_net_deadline_ms(void){return deadline;}
 int efs_net_remaining_ms(int cap){(void)cap;return 1000;}
 uint32_t efs_kv_session_shard(const uint8_t *u){(void)u;return 3;}
 static uint32_t rd32(const uint8_t *p){return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
-static unsigned collected[EFS_SESSION_BITMAP/8], refuse_word, get_fail_word;
+static unsigned collected[EFS_SESSION_BITMAP/8], refuse_word, get_fail_word, io_word=999;
 static int submit(void *ctx,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs_reply *r)
 {
     (void)ctx;(void)n;memset(r,0,sizeof(*r));r->leader_hint=-1;
     if(p[2]==EFS_MD_SESS_COLLECT) {
         uint32_t w=rd32(p+3+EFS_OPID_UUID_LEN+4);
         if(w==refuse_word) return EFS_ERR_PROTO;
+        if(w==io_word) return EFS_ERR_IO;
         collected[w]++;
         return EFS_OK;
     }
@@ -49,6 +50,19 @@ int main(void)
     refuse_word=999; get_fail_word=2;
     rc=efs_session_collect_sweep(&rpc,u,1,10,0,&res);
     assert(rc==EFS_ERR_IO && collected[1]>0 && collected[2]==0 && collected[5]>0);
+    /* an answer and a transport failure on different words: the transport error wins, in either order */
+    memset(collected,0,sizeof(collected));
+    refuse_word=1; get_fail_word=5;
+    rc=efs_session_collect_sweep(&rpc,u,1,10,0,&res);
+    assert(rc==EFS_ERR_IO && collected[2]>0);
+    refuse_word=5; get_fail_word=1;
+    rc=efs_session_collect_sweep(&rpc,u,1,10,0,&res);
+    assert(rc==EFS_ERR_IO);
+    /* the same on the COLLECT RPCs: an answer on word 1, a transport failure on word 5 */
+    refuse_word=1; get_fail_word=999; io_word=5;
+    rc=efs_session_collect_sweep(&rpc,u,1,10,0,&res);
+    assert(rc==EFS_ERR_IO);
+    io_word=999; refuse_word=999;
     memset(collected,0,sizeof(collected));
     get_fail_word=999;
     assert(efs_session_collect_sweep(&rpc,u,1,10,0,&res)==EFS_OK && collected[1]>0 && collected[5]>0);
