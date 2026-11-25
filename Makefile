@@ -453,6 +453,7 @@ test-wb-runtime:
 	python3 tests/test_mgmt_lookup_reply.py
 	python3 tests/test_symlink_create_gate.py
 	python3 tests/test_getchunks_collect_retry.py
+	python3 tests/test_stage3_getchunks_proofs.py
 	python3 tests/test_dcache_lock_distribution.py
 	python3 tests/test_metadata_retry_budget.py
 	python3 tests/test_inode_writer_view_budget.py
