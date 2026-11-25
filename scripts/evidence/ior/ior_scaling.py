@@ -12,7 +12,7 @@ samples of our own processes. Waits only on the conditions qualify.py waits on (
 answers raft-getattr, mount serves); the 1 s sampler tick is a measurement interval.
 The ior options are in PHASES below; the page ior-scaling-baseline-20261124.md says why.
 """
-import argparse, json, os, re, shutil, statistics, subprocess, sys, threading, time
+import argparse, json, os, re, shutil, socket, statistics, subprocess, sys, threading, time
 from pathlib import Path
 
 RESERVED = {17432, 17433, 17434, 17435, 27432, 27433}
@@ -129,12 +129,22 @@ class Cell:
         except subprocess.TimeoutExpired:
             return subprocess.CompletedProcess(args, 124, '', 'timeout')
 
-    def wait_member(self, i, p):
-        while True:  # bounded by efsd exiting; qualify.py bounds this at 180 s, we fail if the member dies
-            if self.mgmt('raft-getattr', self.addrs[i], 1).returncode == 0:
+    def wait_listening(self, i, p):
+        host, port = self.addrs[i].split(':')
+        while p.poll() is None:
+            try:
+                socket.create_connection((host, int(port)), timeout=1).close()
                 return
-            if p.poll() is not None:
-                raise RuntimeError(f'efsd n{i + 1} exited rc={p.returncode}')
+            except OSError:
+                pass
+        raise RuntimeError(f'efsd n{i + 1} exited rc={p.returncode}')
+
+    def wait_ready(self):
+        """Every member answers raft-getattr, as qualify.py wait_ready (the cluster forms when all N joined)."""
+        for i, p in enumerate(self.procs):
+            while self.mgmt('raft-getattr', self.addrs[i], 1).returncode:
+                if p.poll() is not None:
+                    raise RuntimeError(f'efsd n{i + 1} exited rc={p.returncode}')
 
     def start(self):
         (self.work / 'tmp').mkdir(parents=True)
@@ -148,9 +158,8 @@ class Cell:
             log = open(self.d / f'efsd-n{i + 1}.log', 'wb')
             p = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, env=self.env)
             self.procs.append(p)
-            self.wait_member(i, p)
-        for i, p in enumerate(self.procs):
-            self.wait_member(i, p)
+            self.wait_listening(i, p)  # the seed must listen before a joiner starts
+        self.wait_ready()
 
     def mount(self):
         self.mnt.mkdir(exist_ok=True)
