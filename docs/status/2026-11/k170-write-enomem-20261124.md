@@ -31,7 +31,8 @@ when the PUT pass failed, so a cohort cut after 16 PUTs kept the 16 committed bo
 flush of that file ran.
 
 A third one appeared when the wait existed: a cohort steals up to 32 copies before its PUTs run, and each PUT takes a parity
-fragment (`dcache_put_now_budgeted`, `src/client/write.c:5132`, pool worker, drain headroom, 64 KiB). Copies that took all the
+fragment (`dcache_put_now_budgeted`, `src/client/write.c:5132`, pool worker, drain headroom; 64 KiB of data, charged a whole 128 KiB chunk
+by `buf_charge`). Copies that took all the
 headroom starve their own parity: every PUT fails with NOMEM, nothing is published, and the writer retries until the deadline
 (the unit test `partial` showed 485 passes in 3 s). The copies now leave a reserve (below).
 
@@ -55,8 +56,16 @@ A copy of devel `d8c094684` with a log line at each ENOMEM site and at each refu
   ends the drain pass and waits (woken by the free, up to the caller deadline, `write-pressure-exhausted` and EAGAIN as
   before). A NOMEM with no budget refusal stays `-ENOMEM`.
 - `src/client/bufpool.c` (`BUF_PARITY_RESERVE`): a drain copy (a chunk-sized allocation under the drain flag) leaves
-  `EFS_WRITE_PIPELINE x CH/2` = 2 MiB of the 64 MiB headroom for the parity fragments of PUTs in flight; parity itself may use all
-  of it. This is a smaller limit for copies, not a larger one. `scratch_room_locked` wakes on room for a copy plus the reserve.
+  `EFS_WRITE_PIPELINE x EFS_CHUNK_SIZE` = 32 x 128 KiB = 4 MiB of the 64 MiB headroom for the parity fragments of PUTs in flight; parity itself
+  (half a chunk, charged a chunk) may use all of it. This is a smaller limit for copies, not a larger one. `scratch_room_locked` wakes on room
+  for a copy plus the reserve. A first version reserved 2 MiB (parity counted at 64 KiB); the `reserve` unit mode caught that the pool charges
+  a whole chunk per fragment.
+- Why the reserve is enough: parity is taken by the PUT pool, `EFS_WRITE_PIPELINE` = 32 workers for the whole process (`g_put_pool`), each
+  holding at most one fragment while it encodes and PUTs. So at most 32 fragments exist at once, however many writers drain at once, and 32 x 128 KiB
+  is exactly the reserve. The bound assumes the pool is the only taker: foreground `dcache_put_now` calls (`write.c:5328`) also take one
+  under the drain flag, and enough of them at once can exceed the reserve. Then that PUT fails with NOMEM, the refusal count moves, the flush
+  is cut, and the writer waits as before (no ENOMEM, no loop: a cut that publishes nothing has no progress event). The `reserve` mode shows 32
+  parity allocations succeeding after copies filled the headroom; the mutant that removes the reserve is killed by it.
 - `src/client/efs_fuse/append.c` (`pressure_flush_locked`): a cohort cut by NOMEM is REPORTed too: REPORT commits the PUT chunks
   and frees their local bodies (`dcache_note_committed`, then a progress event), the memory this writer can reclaim. A REPORT
   error wins, except BUSY, which leaves the cut NOMEM so the writer waits.
