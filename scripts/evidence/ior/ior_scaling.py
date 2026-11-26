@@ -18,7 +18,7 @@ A run counts (`valid`) only if no phase failed, every member was alive at the en
 efsd stopped with rc 0 and every unmount was clean. ior WARNING/ERROR lines fail a phase.
 Refuses to start with any inherited EFS_* variable. SIGTERM/SIGHUP clean up like Ctrl-C.
 """
-import argparse, hashlib, math, json, os, re, shutil, signal, statistics, subprocess, sys, threading, time
+import argparse, copy, hashlib, math, json, os, re, shutil, signal, statistics, subprocess, sys, threading, time
 from pathlib import Path
 
 RESERVED = {17432, 17433, 17434, 17435, 27432, 27433}
@@ -455,20 +455,20 @@ def file_sizes(cell, sub):
 
 
 def readback(cell, res, a, name):
-    """--readback, after ior failed a write phase: file sizes, remount, plain ior read of the same files.
-    Shows whether they are readable at full size; the content is not compared. Never counts in MBs or validity."""
-    sub = name.split('_')[0]
-    size = to_bytes(a.easy_b) if sub == 'easy' else 47008 * a.hard_s * (a.np // a.mounts)
+    """--readback, after ior failed a write phase: read the phase's files through one more, fresh client. The old
+    clients stay mounted: one with unresolved writes refuses stop, and may still flush during the read. Shows size
+    and readability; the content is not compared. Never counts in MBs or validity."""
+    sub, m = name.split('_')[0], len(cell.mnts)
+    size = to_bytes(a.easy_b) if sub == 'easy' else 47008 * a.hard_s * (a.np // m)
     out = res['readback'] = {'phase': name, 'content_compared': False, 'expected_file_bytes': size}
+    fresh = cell.work / 'mnt-readback'
+    one, view = copy.copy(cell), copy.copy(cell)  # both share the job and cleanup-error lists
+    one.mnts, view.mnts = [fresh], [fresh] * m  # every job's directory, read through the one new client
+    cell.mnts.append(fresh)  # finish_run unmounts it with the others
     try:
-        out['sizes_before_remount'] = file_sizes(cell, sub)
-        # The failed client may report its error from stop: read on if every mount and client process is gone.
-        out['unmount_rc'] = cell.unmount()
-        if cell.cleanup_errors or cell.groups()['fuse']():
-            raise RuntimeError('old client not gone after unmount; nothing read')
-        cell.mount()
-        out['sizes_after_remount'] = file_sizes(cell, sub)
-        run_ior(cell, sub + '_readback', 'read', {p[0]: p[2] for p in phases(a)}[sub + '_read'], a)
+        one.mount()
+        out['sizes'] = file_sizes(view, sub)
+        run_ior(view, sub + '_readback', 'read', {p[0]: p[2] for p in phases(a)}[sub + '_read'], a)
         out['read'] = 'ok'
     except Exception as e:
         out['read'] = f'{type(e).__name__}: {e}'
@@ -643,7 +643,7 @@ def main():
     r.add_argument('--rdma-dev')
     r.add_argument('--set-env', action='append', help='EFS_NAME=VALUE for members and clients (trace switches); repeatable')
     r.add_argument('--efsd-arg', action='append')
-    r.add_argument('--readback', action='store_true', help='after ior fails a write phase, remount and read its files (sizes and readability, not content)')
+    r.add_argument('--readback', action='store_true', help='after ior fails a write phase, read its files through one more, fresh mount (sizes and readability, not content)')
     r.add_argument('--no-remount', dest='remount', action='store_false', help='default remounts before each read phase (client caches)')
     r.add_argument('--start-deadline', type=float, default=180, help='seconds for all members to listen and form')
     r.add_argument('--phase-deadline', type=float, default=1800, help='maximum seconds per IOR phase; timeout invalidates the run')
