@@ -20,10 +20,12 @@ Quota per member (--quota, default 5G), a fixture figure from the workload, from
 Nov 26 run: the tree grows about as the square root of time, so about 9,000 files of 202-275 kB mean at 3600 s, up
 to 1.24 GB per member at 2+1 on 3 members; 30 MB/s of new files plus 173 modifies/s is at most 68 MB/s logical,
 34 MB/s per member; compaction runs every 60 s, so two periods of unreclaimed writes are 4.1 GB; 1.24 + 4.1 =
-5.34 GB, the next whole GiB is 5 (5.37 GB).
+5.34 GB, the next whole GiB is 5 (5.37 GB). Not a figure raised until the run passes: set once from this calculation
+for one run. (First estimate, from partly throttled samples: 0.92 + 120 s x 30 MB/s = 4.5 GB, the same 5G.)
 At the former 1G writes were refused from about 3100 s (Nov 26). The original ran 720 GiB per member.
 out/space.tsv, one line per member every --sample-s: seconds, member, gc-status data_usage_bytes and
-pending_estimate, files and bytes in the tree. It separates a small fixture from reclaim lag; not in the verdict.
+pending_estimate, files and bytes in the tree. It separates a small fixture from reclaim lag (space_series.py);
+not in the verdict.
 Usage: c1_one_host.py --work EMPTY_DIR [--seconds 3600] [--b-delay 60] [--quota 5G] [--sample-s 30]
        [--rdma-dev HCA --rdma-ip IP]
 """
