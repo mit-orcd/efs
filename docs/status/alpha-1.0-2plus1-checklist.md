@@ -229,7 +229,7 @@ Historical October 22 legend (retained):
 | K103 | Task FB (found while diagnosing K38, Nov 10) | performance / Raft read path | FIXED | no | [K103](k/K103.md) |
 | K104 | Wave 70 merge gate (Nov 10, node9900, `b4bafedae`) | availability with one member unresponsive | FIXED | no | [K104](k/K104.md) |
 | K105 | Packer read error on a fresh small file fails D4 (cause inferred) | packer / small-file read, possibly data availability | VERIFY | no | [K105](k/K105.md) |
-| K106 | Request in flight to a halted member waits the 30 s transport timeout | availability with one member unresponsive | VERIFY | yes | [K106](k/K106.md) |
+| K106 | Request in flight to a halted member waits the 30 s transport timeout | availability with one member unresponsive | OPEN | yes | [K106](k/K106.md) |
 | K107 | Wave 72 merge (Nov 10, amd, TSan lane) | server / Raft host view, TSan lane | FIXED | no | [K107](k/K107.md) |
 | K108 | Snapshot import holds the whole key diff in memory (13.41 GiB peak) | server / resource bound | VERIFY | yes | [K108](k/K108.md) |
 | K109 | A stalled member's storage-fence error fails every clean unmount | server, client / clean stop with one member slow | VERIFY | yes | [K109](k/K109.md) |
@@ -297,7 +297,7 @@ Historical October 22 legend (retained):
 | K171 | close() returns EIO after a PUT stays BUSY for the 8 s flush deadline (seen over RDMA) | client, put-ticket admission and the synchronous flush at close | OPEN | yes | [K171](k/K171.md) |
 | K172 | write() returns EAGAIN or a partial write when the store is slow | client, write admission deadline against a slow store (4 tasks per mount) | OPEN | yes | [K172](k/K172.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 58 VERIFY / 4 CLOSED / 6 DECIDED / 4 OPEN (172 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 57 VERIFY / 4 CLOSED / 6 DECIDED / 5 OPEN (172 rows).
 <!-- K-REGISTER:END -->
 
 
