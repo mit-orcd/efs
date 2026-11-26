@@ -1598,7 +1598,7 @@
     "tests/test_k168_hint_down.py": 11,
     "tests/test_k168_hint_unit.py": 2,
     "tests/test_k168_hint_writers.py": 5,
-    "tests/test_k171_close_slow_put.py": 4,
+    "tests/test_k171_close_slow_put.py": 6,
     "tests/test_k171_held_unit_deadline.py": 2,
     "tests/test_k21_flock_admission.py": 4,
     "tests/test_k21_retry_fairness.py": 2,
@@ -3792,7 +3792,7 @@
     "tests/test_k168_hint_down.py": "0cc31e6e86bfabcd022f23480d4c50ff01c4a1fad71ec67d6e991e3b868ff444",
     "tests/test_k168_hint_unit.py": "3408da89d029c102098ac0d46d194051fed4ced53f0c924e946109a3088587c1",
     "tests/test_k168_hint_writers.py": "599aa08b807c18b124df3ed1a556ae53599a717ee991f48ee4b578339b93e653",
-    "tests/test_k171_close_slow_put.py": "843bb6483c26cdbf3318dd97922c5c6a3bb007095c741a4a0f1c4aae9bfc7dcb",
+    "tests/test_k171_close_slow_put.py": "39a5f75871aabe0da47c94d4f39d8496cabada388d0c76a8475ae880b839909a",
     "tests/test_k171_held_unit_deadline.py": "71092d3c7a81499243f58f8a2989a47bbddb2548a7f5ce5f84a6f90e8e482ceb",
     "tests/test_k21_flock_admission.py": "de6664cdbd0c1b1d36c6589a4bb95aeb9852a39af4d127ea43655fe473944477",
     "tests/test_k21_retry_fairness.py": "b55752273f129763d04dfe1aa618c6ea84537eaabbf450914c14f8062ae0832c",
@@ -4325,10 +4325,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3230
+    "calls": 3231
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "edee10765c37357e4ab23d187123f8e6342e2325"
+  "source_commit": "67de205f466922fb862f18c35966e55a9b8454a5"
 }

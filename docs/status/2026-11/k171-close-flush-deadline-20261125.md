@@ -113,7 +113,7 @@ All run `report_dirty_ino_complete`; the 8,000 at `:2559` and `:2576` is the REP
 
 Existing hook: `EFS_FAULT_DEST_FILE` (`settings.md:170`; served from `put_upload.c:117`). `slow:<ms> put` sleeps **before** serving each fragment PUT, so PUTs on one connection serialize.
 
-1. **Reproducer, `tests/test_k171_close_slow_put.py`** (live, Linux with FUSE). 3 members, all `slow:10000 put`. Descriptor A writes 96 KiB across two chunks (partial, so reclaim leaves them to close; a write inside one chunk registers no unit); A is closed; 3 s later descriptor B rewrites the same range, so close's REPORT holds the unit. From source, the two chunks' PUTs run side by side (a pool worker and a pooled connection per job, a server thread per connection), so each flush is one 10 s delay: past the 8 s, and two fit 30 s. Run with `devel` on the old build: EIO and `report-sync-fail stage=held-unit-flush rc=-13`. Run without an argument on the fix: close OK, `CLOSE-PROF report_ms` at least 0.8 delay (else the leg was not reached: a setup failure), and a second mount reads B's bytes. **Not run yet**; whether B's write returns while A's PUT is in flight is what the first run decides.
+1. **Reproducer, `tests/test_k171_close_slow_put.py`** (live, Linux with FUSE). 3 members, all `slow:10000 put`. Descriptor A writes 96 KiB across two chunks (partial, so reclaim leaves them to close; a write inside one chunk registers no unit); A is closed; once node 1 logs a PUT at the slow hook, descriptor B rewrites the same range, so close's REPORT holds the unit. One 180 s bound covers the run. From source, the two chunks' PUTs run side by side (a pool worker and a pooled connection per job, a server thread per connection), so each flush is one 10 s delay: past the 8 s, and two fit 30 s. Run with `devel` on the old build: EIO and `report-sync-fail stage=held-unit-flush rc=-13`. Run without an argument on the fix: close OK, `CLOSE-PROF report_ms` at least 0.8 delay (else the leg was not reached: a setup failure), and a second mount reads B's bytes. **Not run yet**; whether B's write returns while A's PUT is in flight is what the first run decides.
 2. **Guard, not a reproducer** (`... guard`): node 3 `slow:120000 put`. Two acknowledgements and the 2 s drain: close should succeed degraded on devel too.
 3. **Unit, `tests/test_k171_held_unit_deadline.py`** (`make test`, runs on the Mac): section 8.
 
@@ -134,7 +134,7 @@ Part of step 2; not built.
 
 ## Corrected K171 lines (each under 200 characters)
 
-- **Cause:** Close ran the held-unit data flush under the REPORT's 8 s deadline (write.c:2858); on a slow store jobs got BUSY, stripes went degraded (why=budget), close returned EIO.
+- **Cause:** Close flushed a held unit under the REPORT's 8 s (write.c:2858): EIO on a slow store. Step 1: close/fsync `unit_wait_idle` can now wait on neighbours up to the caller's 30 s (was 8 s).
 - **Owners:** `src/client/write.c` (`report_dirty_ino_complete`; step 2: `efs_dcache_flush_ino`, `put_pool_run`, `put_fragments_parallel_run`); `src/client/efs_fuse/write.c`. Not put_ticket_owner.c.
 - **Reproducer:** `tests/test_k171_close_slow_put.py` (live, not yet run); ior hard write, 16 tasks over 4 mounts, 6 members on fstor007.
 - **Owed:** Host run of the live test on devel and the step 1 head; ruling on step 2 (close's 30 s total); progress rule, log line; register the live test and its budget.
