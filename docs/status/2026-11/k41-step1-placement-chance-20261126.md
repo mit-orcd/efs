@@ -17,8 +17,9 @@ So rep 2 is not reconstructed: a chance miss fits it, and nothing left from it c
   then the fault `EFS_FAULT_PACK_PLACE_DOWN=6` clears node 6's mark. `pack_ring`
   ([placement.c](../../../src/common/placement.c)) drops only marked or skipped members, and `skip` starts empty for
   each segment.
-- The heartbeat writes its marks into that same table, and step 1a requires nodes 1, 2, 3 and 5 to mark node 6, so
-  every node that can lead a group has node 6 in its table.
+- The heartbeat probes a copy of that table and writes its marks back into it ([cluster.c](../../../src/server/cluster.c),
+  `heartbeat_thread`, `server_heartbeat_apply_locked`). Step 1a requires nodes 1, 2, 3 and 5 to mark node 6, so every
+  node that can lead a group has node 6 in its table.
 - A pass that copied the table before node 6 joined is not a path here: files are packed 20 s after their write
   (shorter only above 50 % store use), and rep 2's surviving log has node 6 added at 07:40:11.6, marked down at
   23.6, and ends at 31.3. That its connections from 31.06 are the packing is an inference.
@@ -33,7 +34,10 @@ of a higher rate. The nine passing reps logged 25 failed probes over 44 segments
 **Fix.** Step 1 now packs further batches, at most four, until node 6 failed a probe; no sleep and no time limit
 changed. It counts packed files from the daemon logs, because `efs-mgmt` waits 30 s for the silent node.
 
-**Not yet shown** (NOTRUN, Linux with FUSE needed):
+The failing group runs this test 10 times on RDMA (`rdma-h04.cmds` through `run_cmds.sh`, which sets no
+per-repetition limit; the group's ceiling is 4440 s).
+
+**Not yet shown** (NOTRUN, Linux with FUSE needed, on TCP and RDMA):
 
 - A second batch is written with node 4 stopped and node 6 silent, which no earlier version of the test did. The
   client gives each dead stripe member its own spare (`reroute_untried_fragments`, read from code); that these
@@ -44,5 +48,8 @@ changed. It counts packed files from the daemon logs, because `efs-mgmt` waits 3
 
 Reproduce on a built Linux tree: `python3 tests/test_k41_packer_placement.py`; to force a second batch,
 `python3 scripts/evidence/fb/k41_forced_miss.py . 10 4 tests/k41_forced_step1.py --step1`, then
-`python3 tests/k41_forced_step1.py`, and remove that file. `EFS_K41_KEEP=1` keeps the work directory; remove it
+`python3 tests/k41_forced_step1.py`, and remove that file. A forced run passes when a second batch was written,
+packed and checked under both faults; its `forced step 1` lines give the batches and seconds. With one segment per
+batch, all four batches miss node 6 in about 2.6 % of forced runs, and that failure is chance. For RDMA set
+`EFS_TRANSPORT=rdma EFS_RDMA_DEV=<HCA>`. `EFS_K41_KEEP=1` keeps the work directory; remove it
 with `edelete --force --delete`.
