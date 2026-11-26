@@ -35,10 +35,15 @@ lines under a hashed create were seen in the [Nov 22 EIO study](create-eio-looku
 injected; this test sets no sleep fault (`DIR_SPREAD_MIN` and the readdir pause file only).
 
 Checked by reading, none shown to be the cause: `host_propose` releases its Raft-disk sync hold before it
-forwards to a remote leader; `host_command_cohort_flush` holds it only over locally led entries; a multi-record
-REPORT keeps its hold across remote submits (documented in the code), but this test's files are 32 bytes.
+forwards to a remote leader; `host_command_cohort_flush` holds it only over locally led entries. A multi-record
+REPORT keeps its hold across remote submits (documented in the code); the captures log no REPORT record counts, so
+that path is neither shown nor excluded.
 
-Next measurement: the same test with `EFS_RAFT_OBS=1`, quiet and under build load. `raft-obs:` gives
+Time with a known size that both samples pay outside the windows, if the windows stay unexplained: two 1.00 s gaps
+before formation (a joiner retries every second), about 1.0 s from the fourth member's start to its join, and its
+shutdown at the end (`elapsed_ms` 883 and 988).
+
+Next measurement: the same test with `EFS_RAFT_OBS=1`, quiet, under build load and several at once. `raft-obs:` gives
 `pump_hold_max`, `lock_wait_max`, `drain_max`, `persist_max` and `apply_max` per 5 s window. Small values while
 waits reach 400 ms mean the pump cycles without committing; values near 400 ms mean it is blocked.
 
@@ -62,7 +67,7 @@ Captures used above (outside Git, repository checkout `artifacts/ao-phase-202611
 
 ## u4 wait queue (`tests/test_u4_wait_queue.py`, budget 5 s)
 
-Source: this branch (parent `886d44b82`, base devel `6ede10a1e`); Mac (Darwin 27.2.0, Apple cc), harness
+Tested source: `18d6a2d5d` (base devel `6ede10a1e`); Mac (Darwin 27.2.0, Apple cc), harness
 compiled from `src/server/raft_host.c`; no cluster. Gate times for compile plus run were 0.1 to 0.2 s.
 
 - **Race abort (fixed).** The harness aborted when lock state was read while any receipt was visible. In the
@@ -73,10 +78,13 @@ compiled from `src/server/raft_host.c`; no cluster. Gate times for compile plus 
   0 failures. Slowest run 1.24 s (plain, 64 parallel), 1.17 s (TSan, 64 parallel). The three host mutants of
   `scripts/evidence/u4/local_receipts.py` (`recheck_proved_result`, `fence_overrides_terminal`, `no_join`,
   applied by hand to a copy of `raft_host.c`) each abort in 300 of 300 runs.
-- **The 5 s.** No log of the reported failure survives. Two limits of 5 s existed: the witness on the run
-  alone, and the test file around compile plus run. The second is removed; the first stays. If the run limit is
-  what fired, this change does not address it: no hang was seen in the runs above. `record.json` now carries
-  `compile_s` and `run_s`. Timing under load on a Linux host: NOTRUN.
+- **The 5 s (provisional change).** No log of the reported failure was found. Two limits of 5 s existed: the
+  witness on the run alone, and the test file around compile plus run. The second is removed; the first stays.
+  No measurement shows the compile near 5 s (0.06 to 0.11 s here, 0.1 to 0.2 s for the whole test in the gates),
+  so the removal is not shown to address the failure; which command the `TimeoutExpired` named decides it. If it
+  was the run, the item is open: no hang was seen above. Whether an aborting binary (the race) exits slowly
+  enough on a Linux host to cross 5 s is not measured. `record.json` now carries `compile_s` and `run_s`. Timing
+  under load on a Linux host: NOTRUN.
 
 Reproduce: `python3 tests/test_u4_wait_queue.py`; for repetition keep the binary with
 `python3 scripts/evidence/u4/wait_queue_witness.py /tmp/efs-u4-raw` (a new directory outside the tree,
