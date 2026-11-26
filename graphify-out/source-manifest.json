@@ -2165,7 +2165,7 @@
     "docs/status/2026-10/d39-consolidated-model-20261023.md": "68211f94877f2acbf05645ba2ef455c9f320cde460e821371b534451284f8bcc",
     "docs/status/2026-10/graph-defects-20261028.md": "31623e048ee8241bd7d4bc8ab0884358f64ee17dd33b7b5c6445086a67406de3",
     "docs/status/2026-10/w100-eof-contract-20261013.md": "f8d0ef05a9b9d02a7118405d4bce0d6c4dbe4975b5138880b74a7cd995c2190c",
-    "docs/status/alpha-1.0-2plus1-checklist.md": "f7e4d71185e5f00de3317b069c568eaa2e071876e9da4321aac53b6dfacfb362",
+    "docs/status/alpha-1.0-2plus1-checklist.md": "5f6448f9e89c5bb0ac72c94b0eb3628c2d0be444367cbdce6a5bfb297eab56f4",
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
     "docs/status/decisions.md": "615cadd66e62f3b9aeaf068fc480ae1e819fa552b31ede5da85834fecc1d7b98",
     "docs/using/alpha-1.0-guide.md": "c1cddbb3142ecc3b7d5968f36b40d25fed52957820dabaa26fc6a23b3087928b",
@@ -4324,5 +4324,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "ed5e9db6c52b9e6fd5deea6d507de587d009a24a"
+  "source_commit": "81c476d3651cc17b102614796d72a270f5837103"
 }

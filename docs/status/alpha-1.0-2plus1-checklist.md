@@ -296,8 +296,9 @@ Historical October 22 legend (retained):
 | K170 | A write under client cache pressure fails with ENOMEM instead of waiting | client, write admission under dcache pressure (16 parallel writers on one mount) | OPEN | yes | [K170](k/K170.md) |
 | K171 | close() returns EIO after a PUT stays BUSY for the 8 s flush deadline (seen over RDMA) | client, put-ticket admission and the synchronous flush at close | OPEN | yes | [K171](k/K171.md) |
 | K172 | write() returns EAGAIN or a partial write when the store is slow | client, write admission deadline against a slow store (4 tasks per mount) | OPEN | yes | [K172](k/K172.md) |
+| K173 | The `d4-progress` drain passes or fails on a race between the index and idle pack compaction | live gate criterion (qualify `d4-progress`), with one unexplained packer figure | OPEN | yes | [K173](k/K173.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 57 VERIFY / 4 CLOSED / 6 DECIDED / 5 OPEN (172 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 57 VERIFY / 4 CLOSED / 6 DECIDED / 6 OPEN (173 rows).
 <!-- K-REGISTER:END -->
 
 
