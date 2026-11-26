@@ -112,7 +112,7 @@ class Plan(unittest.TestCase):
         """DC runs every target at once under a ceiling that fits the longest one, and refuses a host with too few cores."""
         g = next(x for x in cr.table(ROOT / 'scripts/candidate_groups.tsv') if x['group'] == 'DC')
         targets = len(module('decoder_inputs', 'tests/test_decoder_inputs.py').TARGETS) + 1  # and `apply`
-        self.assertIn(f'--jobs {targets}', g['command'])
+        self.assertIn(f'--jobs {targets} --out {{DIR}}/decoder', g['command'])  # the attempt's own directory, on local disk
         longest = int(re.search(r"'--extended-seconds', type=int, default=(\d+)", (ROOT / 'scripts/decoder_check.py').read_text())[1])
         self.assertGreaterEqual(int(g['timeout_s']), longest + 300)  # the per-target grace, the build and the sums
         with tempfile.TemporaryDirectory() as d:

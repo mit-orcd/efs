@@ -241,7 +241,9 @@ python3 scripts/evidence/k17/space_series.py W/out/space.tsv
 The combined table is made off the host, with the running build's own driver and plan, from copies of the two attempt
 directories. [after_dry_run.sh](../../../scripts/evidence/s6/after_dry_run.sh) starts only on the coordinator's go line
 (Nov 26: a wave gate runs on node9900 first) and runs, in order and with nothing of this session beside it: the K017
-150 s smoke, one 3600 s K017 run, then group DC alone with the current branch's `scripts/`. A failed smoke or a daemon left behind stops it. The binaries are the dry
+150 s smoke, one 3600 s K017 run, then group DC alone with the current branch's `scripts/`. `DC` writes to the attempt
+directory on local disk; afterwards the script copies it, without `decoder/build/`, to `ARTIFACTS/dc-only` and checks
+both `SHA256SUMS` files. A failed smoke or a daemon left behind stops it. The binaries are the dry
 run's (`--sha` of that build); the DC attempt has its own plan hash, so it is not combined with the dry run's table.
 
 ```bash

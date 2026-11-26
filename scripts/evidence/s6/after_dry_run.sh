@@ -48,6 +48,13 @@ say "dc start"
 (cd /tmp/efs-s6-src && python3 "$D/candidate_run.py" --transport tcp --groups DC --skip Q3T,Q6T,Q9T --src /tmp/efs-s6-src --faults $F \
   --sha "$SHA" --dir $R/dc) > "$A/dc-only.out" 2>&1
 rc=$?
-(cd $R/dc && tar -cf - logs groups.tsv results.tsv results.md SHA256SUMS complete) | (mkdir "$A/dc-only" && tar -C "$A/dc-only" -xf -) &&
-  (cd "$A/dc-only" && sha256sum --quiet -c SHA256SUMS) || done_ "DC rc=$rc COPY-FAILED"
+# once, in sequence: the attempt's files and the decoder output without its build tree (absent when DC was refused)
+(cd $R/dc && tar --exclude=decoder/build -cf - logs groups.tsv results.tsv results.md SHA256SUMS complete $([ -d decoder ] && echo decoder)) |
+  (mkdir "$A/dc-only" && tar -C "$A/dc-only" -xf -) && (cd "$A/dc-only" && sha256sum --quiet -c SHA256SUMS) || done_ "DC rc=$rc COPY-FAILED"
+if [ -f $R/dc/decoder/SHA256SUMS ]; then
+  (cd "$A/dc-only/decoder" && sha256sum --quiet -c SHA256SUMS) || done_ "DC rc=$rc COPY-FAILED decoder"
+else
+  say "dc: no decoder/SHA256SUMS (the check did not run to its end)"
+fi
+say "dc copy $(du -sh "$A/dc-only" | cut -f1)"
 done_ "DC rc=$rc"
