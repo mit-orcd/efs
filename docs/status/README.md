@@ -18,6 +18,8 @@ living documents stay here, including the dated
 
 ## Current
 
+[Candidate dry run, Nov 26](2026-11/candidate-dry-run-20261126.md): FAIL on devel `6ede10a1e`: 29 K rows FAIL, 101 PASS, 7 NOTRUN (TCP and RDMA hosts, soaks and stalled-follower runs left out). Most failures are two batch groups (a ceiling, one failed repetition); no row moves state. K017 rerun, `DC` and a second batch attempt owed.
+
 [P3-C private rehabilitation](../../results/stage3/p3c-rehabilitation-20261125.md): local correctness and mutation controls PASS; [mutation tool](../../scripts/evidence/p3c/mutations.py) and tests separable from the private optimization. Frozen P1, end-to-end A/B, Linux and affected Stage 2 remain NOTRUN. No performance acceptance or soak restart.
 [Proof experiment rehabilitation](2026-11/stage3-proof-rehabilitation-20261125.md): portable GETCHUNKS safety oracle and bounded negative controls PASS locally on current scalar code and a private overlap candidate. Test/tool subset only; failed-first helper drain remains a product limitation. P1, real A/B and affected Stage 2 gates NOTRUN; P3-E/F remain OPEN.
 [Stage 3 measurement preparation](2026-11/stage3-measurement-20261125.md): local source-bound G/H/J fixture and loss controls; live P1, private A/B, affected Stage 2 and P3/P4 remain NOTRUN. No product behavior change or soak restart.

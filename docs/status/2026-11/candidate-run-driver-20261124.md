@@ -1,5 +1,8 @@
 # Candidate run driver (Task S6, Nov 24)
 
+**Dry run of Nov 26: FAIL**, results in [candidate dry run](candidate-dry-run-20261126.md). The paragraph below is the
+state of Nov 24, before it.
+
 **Verdict: NOTRUN.** The driver and the machine-readable plan are written and unit-tested with stub commands on the Mac (round 3: one directory is one attempt, `--combine`); no group ran on a host and no candidate is frozen. Phase 2 (a dry run on devel's head on `fstor007` and `node9900`) waits for the tech lead's message.
 
 - **Purpose and gate:** run the [candidate run plan](candidate-run-plan-20261124.md) (every FIXED or VERIFY K row owes one run on the frozen candidate) with one command per host and print a verdict per row. It changes no K row, checklist mark or ledger entry.
