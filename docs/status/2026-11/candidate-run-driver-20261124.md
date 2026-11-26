@@ -95,6 +95,8 @@ Each group's log starts with `FOREIGN start HH:MM:SS efsd processes: N | pid eti
 
 Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/candidate_groups.tsv`: an existing budget (`SC` 200 s = 10 x the 20 s of `tests/budgets.tsv:95`; `E3` 475 s = 200 + 275 s, lines 110 and 112), else the plan page's estimate in seconds. The plan's 8 h for SI is its own number: neither `run_cmds.sh` nor the `.cmds` file carries a deadline. A 600 s floor for single-script reproducers whose page time is seconds, and the guesses for `Hh` (3600), `K111` (7200) and `ML` (1800), are mine and marked so. A group over its ceiling is a FAIL, never a longer wait.
 
+**OT and OR (coordinator, Nov 26):** the dry run cut both batches (OT 92 repetitions all rc 0, 8 not run; OR 71 finished, one failed, 9 not run). Each ceiling is now the batch's measured repetition times, plus the repetitions not run estimated from the same harness measured elsewhere that night, plus 10 percent: OT 4,950 s, OR 5,650 s (`ceiling_src` has the figures). A second attempt of OT and OR goes in its own table. `rdma-k42-e2.cmds` keeps its work directory under a fixed Nov 9 artifact path (`taskEY-20261109`); not corrected here.
+
 ## Findings for the plan page (not corrected here)
 
 - **RDMA soak (resolved by D63, Nov 25).** `scripts/soak.py` used to clear every `EFS_*` variable and force `EFS_TRANSPORT=tcp`, so the plan page's `SK` row credited K015, K029 and K043 with an RDMA soak that did not exist. The user decided "Add RDMA soak" (D63): `scripts/soak.py --transport rdma --rdma-dev DEV --rdma-ip IP` (tcp stays the default and unchanged; both options are required for rdma and refused with tcp) starts the members and mounts with `EFS_TRANSPORT=rdma` and `EFS_RDMA_DEV`, fails the run at start unless every member and mount printed its `transport rdma: rdma on DEV` line, checks again after each node addition, restart and remount, and keeps the lines in `transport.txt`. Group `SR` runs it (fstor007, 4 h, same ceiling as `SK`); `SK` stays as the TCP soak. `--rdma-ip` is recorded in the result and not otherwise used: the soak's members listen on loopback endpoints. Not run: the 15 minute rehearsal over RDMA on fstor007 and over TCP on node9900 waits for a quiet host.
@@ -164,23 +166,23 @@ Group order and expected wall time (the order of `candidate_groups.tsv`, shortes
 | 20 | LF | 4 | 40 | 2400 | 194 |
 | 21 | Q6T | 6 | 52 | 3700 | 234 |
 | 22 | Hg | 3 | 62 | 3720 | 286 |
-| 23 | OT | 3 | 72 | 4320 | 348 |
-| 24 | Q3T | 3 | 79 | 5700 | 420 |
-| 25 | Q9T | 9 | 80 | 4800 | 499 |
-| 26 | DC | 0 | 120 | 7200 | 579 |
+| 23 | OT | 3 | 75 | 4950 | 348 |
+| 24 | Q3T | 3 | 79 | 5700 | 423 |
+| 25 | Q9T | 9 | 80 | 4800 | 502 |
+| 26 | DC | 0 | 120 | 7200 | 582 |
 
-Total 699 min (11.7 h); the dry run of Nov 25 ran `SAN` as one group, 18 min, ceiling 1,080 s, too short; coordinator, Nov 26); Hh and Hi are unmeasured and counted as 0.
+Total 702 min (11.7 h); the dry run of Nov 25 ran `SAN` as one group, 18 min, ceiling 1,080 s, too short; coordinator, Nov 26); Hh and Hi are unmeasured and counted as 0.
 
 **RDMA order** (file order = run order; start in minutes from the beginning):
 
 | # | group | members | wall min | ceiling s | starts at min |
 | --- | --- | ---: | ---: | ---: | ---: |
 | 1 | Q6R | 6 | 55 | 3300 | 0 |
-| 2 | OR | 3 | 74 | 4440 | 55 |
-| 3 | Q3R | 3 | 75 | 5700 | 129 |
-| 4 | Q9R | 9 | 80 | 4800 | 204 |
+| 2 | Q3R | 3 | 75 | 5700 | 55 |
+| 3 | Q9R | 9 | 80 | 4800 | 130 |
+| 4 | OR | 3 | 86 | 5650 | 210 |
 
-Total 284 min (4.7 h); Hh and Hi are unmeasured and counted as 0.
+Total 296 min (4.9 h); Hh and Hi are unmeasured and counted as 0.
 
 The hosts run in parallel, so the dry run takes the TCP host's time. Not yet run on any host: expect setup errors that these numbers do not include.
 
@@ -188,8 +190,8 @@ The hosts run in parallel, so the dry run takes the TCP host's time. Not yet run
 
 ## Lines for the other sessions (send at the start signal, N = the start time)
 
-- node9900 is in the candidate dry run (TCP) from the start signal for about 11.7 hours (plan time 699 min, growing if a group is repeated). No other efsd, no build under `/tmp/efs-s6-tmp`, no test there until I say it is free.
-- fstor007 is in the candidate dry run (RDMA, `--skip SK,SR,SIT,SIR`) from the start signal for about 4.7 hours (plan time 284 min). Same rule. I say "fstor007 is free" when the RDMA run ends; the node9900 run goes on after that.
+- node9900 is in the candidate dry run (TCP) from the start signal for about 11.7 hours (plan time 702 min, growing if a group is repeated). No other efsd, no build under `/tmp/efs-s6-tmp`, no test there until I say it is free.
+- fstor007 is in the candidate dry run (RDMA, `--skip SK,SR,SIT,SIR`) from the start signal for about 4.9 hours (plan time 296 min). Same rule. I say "fstor007 is free" when the RDMA run ends; the node9900 run goes on after that.
 
 ## D63 rehearsals (Nov 25, head `291f944e8`)
 
