@@ -23,7 +23,9 @@ prep)
         [ ! -e "$dir" ] || die "$dir exists"
         mkdir "$dir"
         tar -xzf "$HOME/efs-base-6ede10a1e.tar.gz" -C "$dir"
-        (cd "$dir" && gunzip -c "$IN/${t##*:}.patch.gz" | git apply --binary -p1)
+        patch=$IN/${t##*:}.patch.gz
+        # empty when that commit is 6ede10a1e itself
+        [ "$(gunzip -c "$patch" | wc -c)" = 0 ] || (cd "$dir" && gunzip -c "$patch" | git apply --binary -p1)
     done
     cp "$D/tests/test_k171_close_slow_put.py" "$B/tests/"  # the control runs the same test on the build without step 1
     sha256sum "$D"/src/client/write.c "$B"/src/client/write.c "$C" "$IN"/*.gz "$IN"/k172_controls.sh "$IN"/ior_scaling_p1.py
@@ -40,6 +42,7 @@ build)
     ;;
 validate)  # the checker on files the real ior wrote to local disk: all blocks equal, one flipped byte fails
     [ ! -e "$V" ] || die "$V exists"
+    export PATH=$HOME/anaconda3/bin:$PATH  # as in the arm: mpiexec, and the python3 the harness runs the checker with
     mkdir -p "$V/view/ior0/easy" "$V/view/ior0/hard" "$V/logs"
     "$MPIEXEC" -n 4 "$IOR" -a POSIX -e -i 1 -t 47008 -b 47008 -s 4000 -o "$V/view/ior0/hard/f" -w -k >"$V/logs/ior-hard_write.log" 2>&1
     "$MPIEXEC" -n 4 "$IOR" -a POSIX -F -e -i 1 -t 2m -b 64m -o "$V/view/ior0/easy/f" -w -k >"$V/logs/ior-easy_write.log" 2>&1
@@ -101,10 +104,12 @@ collect)
     (cd "$A" && find . -type f ! -name SHA256SUMS -exec sha256sum {} + >SHA256SUMS)
     wc -l "$A/SHA256SUMS"; sha256sum "$A/SHA256SUMS"; du -sh "$A"
     ;;
-clean)
-    quiet
+clean)  # only our trees matter: another owner's daemons do not block this
     for dir in "$R" "$W" "$V" "$T" "$D" "$B"; do
-        [ ! -e "$dir" ] || { ! grep -qF "$dir/" /proc/mounts || die "mount under $dir"; "$HOME/bin/edelete" --force --delete "$dir"; }
+        [ -e "$dir" ] || continue
+        ! grep -qF "$dir/" /proc/mounts || die "mount under $dir"
+        ! pgrep -af -- "$dir/" || die "a process is using $dir"
+        "$HOME/bin/edelete" --force --delete "$dir"
     done
     ls -d /tmp/efs-k171* 2>/dev/null || echo "no /tmp/efs-k171* left"
     ;;

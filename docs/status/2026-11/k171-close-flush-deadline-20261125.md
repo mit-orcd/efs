@@ -418,12 +418,12 @@ Written Nov 26 before any run on the host. Coordinator's order: step 1 as a trac
 
 ### Buckets (one per failed report, first match)
 
-From the client logs; `report-sync-fail` is printed for `close()`, `fsync` and the write path's pressure drain.
+From the client logs. `report-sync-fail` is printed for `close()`, `fsync` and the write path's pressure drain, so a failed `close()` is a `flush-meta stage=report ino=N` line with that inode's `report-sync-fail`, and a failed `fsync` its `efs-fuse fsync:` line with it. The two are listed apart; a `report-sync-fail` with neither is a drain's.
 
 | Bucket | Lines | Meaning |
 |---|---|---|
 | B, window | `dcache-flush-fail stage=put-window` for the inode, then its `report-sync-fail` | the 8 s slot wait, unchanged by step 1 |
-| A, step 1 shape | `report-sync-fail stage=held-unit-wait` or `held-unit-flush` with `total_ms` 7,900 to 8,200 | the REPORT's 8 s still cuts the held leg |
+| A, step 1 shape | `report-sync-fail stage=held-unit-wait` or `held-unit-flush` with `total_ms` 7,900 to 8,200 | the cut `devel` shows: the REPORT's 8 s ends the held leg. A step 1 build runs that leg under close's 30 s, so this bucket can fill only by coincidence |
 | C, held, other time | the same two stages, any other `total_ms` | the held leg was cut by something else, normally the caller's own deadline (close's start is not logged) |
 | D, second REPORT | `stage=report-retry` with `wait_ms` + `flush_ms` above 0 | step 1's stated limit: the close still failed after its held round |
 | E, other | `stage=report`, `report-retry` with no held round, a failed close with none of these lines | K172's lines and anything new |
@@ -432,15 +432,17 @@ From the client logs; `report-sync-fail` is printed for `close()`, `fsync` and t
 
 ### Verdict
 
-- **FAIL:** any report in bucket A.
-- **INCONCLUSIVE:** no A, and `hard_write` ran in fewer than 3 of the 6 attempts. No further attempts without the coordinator's line.
-- **PASS:** no A and `hard_write` ran in 3 or more.
-- The verdict line always carries the number of exposures and **every failed close by bucket**. K172's `EAGAIN`, short writes and the `write()` EIO are counted separately and not held against step 1. C and D do not change the verdict under the coordinator's criterion, and each is described, because there step 1 did not save the close.
+The coordinator's criterion is "no close failure of the step 1 shape in six". Read here, before the run, as **a close or `fsync` that fails in or after its held round: buckets A, C and D**, the path step 1 changes. A alone cannot fail on this build, so a verdict on A would pass whatever happened. The coordinator may narrow this before the arm starts, not after.
+
+- **FAIL:** any failed close or `fsync` in A, C or D.
+- **INCONCLUSIVE:** none, and `hard_write` ran in fewer than 3 of the 6 attempts. No further attempts without the coordinator's line.
+- **PASS:** none, and `hard_write` ran in 3 or more.
+- The verdict line always carries the number of exposures, the failed closes in A, C and D over them (`devel`: 2 over 3, both A), and **every failed close by bucket**. B, E, K172's `EAGAIN`, short writes and the `write()` EIO are listed and not held against step 1.
 - Beside P1's `devel` ranges: successful `fsync`s over 8 s per attempt and `easy_write` MiB/s.
 
 ### Content after a failed close
 
-[`content_check.py`](../../../scripts/evidence/k171/content_check.py) wraps the harness's `readback()` without changing P1's file. When a job's `ior` log says `close() failed`, it reads that phase's files through the harness's fresh mount, before the members stop. `ior`'s argv is P1's: with the default pattern every transfer of rank r holds the words (r << 32) | (signature + i), the signature being the job's start time; the checker recovers it from the data and requires it to lie within 2 s before and 600 s after the log's `Began` time.
+[`content_check.py`](../../../scripts/evidence/k171/content_check.py) wraps the harness's `readback()` without changing P1's file; it acts only after a `close()` failure and can add up to 900 s to that attempt. When a job's `ior` log says `close() failed`, it reads that phase's files through the harness's fresh mount, before the members stop. `ior`'s argv is P1's: with the default pattern every transfer of rank r holds the words (r << 32) | (signature + i), the signature being the job's start time; the checker recovers it from the data and requires it to lie within 2 s before and 600 s after the log's `Began` time.
 
 | Bytes | Rule |
 |---|---|
@@ -459,7 +461,21 @@ Limits: every transfer of one rank is identical, so a block served from another 
 
 ### Commands
 
-On the Mac, with `STEP` the step 1 commit rebased onto `DEVEL`, into `~/efs-artifacts/k171-20261125/win/` on the shared home, together with [`window.sh`](../../../scripts/evidence/k171/window.sh):
+On the Mac, from this branch, form `STEP` on the named `DEVEL` in a scratch worktree `$S` and keep it on a local branch (not for merge):
+
+```bash
+git worktree add -b claude/k171-window-$DEVEL $S $DEVEL
+```
+
+```bash
+git diff --binary 6ede10a1e HEAD -- src tests scripts Makefile | git -C $S apply --3way --index --binary
+```
+
+```bash
+git -C $S -c core.hooksPath=/dev/null commit -qm "K171 step 1 on $DEVEL, window tree"
+```
+
+Repeat the rehearsal's tests and mutants there. If `DEVEL` is `6ede10a1e`, `STEP` is this branch's head and `devel.patch.gz` is empty. Then, into `~/efs-artifacts/k171-20261125/win/` on the shared home, together with [`window.sh`](../../../scripts/evidence/k171/window.sh):
 
 ```bash
 git diff --binary 6ede10a1e $DEVEL -- . ':(exclude)graphify-out' | gzip -9n > devel.patch.gz
@@ -477,15 +493,15 @@ git show 59e7b756e:scripts/evidence/ior/k172_controls.sh > k172_controls.sh
 git show 59e7b756e:scripts/evidence/ior/ior_scaling.py > ior_scaling_p1.py
 ```
 
-On fstor007, one phase per call, in order (`arm` under `screen`; no other phase beside it, since the harness marks any other `efsd` as foreign):
+On fstor007, one phase per call, in order, under `screen` (`SCREENDIR=$HOME/.screen`), with `STEP`, `DEVEL` and `FUSE=$HOME/orcd/scratch/efs/orcd-test/deps/libfuse` (libfuse 3.16.2, present Nov 26) exported. Nothing runs beside the arm: the harness marks any other `efsd` as foreign. A failed live form is recorded and does not hold the arm back.
 
 ```bash
-for p in prep build validate unit live; do STEP=$STEP DEVEL=$DEVEL FUSE=$FUSE bash ~/efs-artifacts/k171-20261125/win/window.sh $p || break; done
+screen -dmS k171win bash -c 'cd ~/efs-artifacts/k171-20261125/win; { bash window.sh prep && bash window.sh build && bash window.sh validate && bash window.sh unit; } >chain.log 2>&1; echo "checks rc=$?" >>chain.log; bash window.sh live >>chain.log 2>&1; echo "live rc=$?" >>chain.log; : >chain.done'
 ```
 
 ```bash
-STEP=$STEP DEVEL=$DEVEL FUSE=$FUSE bash ~/efs-artifacts/k171-20261125/win/window.sh arm
+screen -dmS k171arm bash -c 'cd ~/efs-artifacts/k171-20261125/win; bash window.sh arm >arm.log 2>&1'
 ```
 
-Then `collect` (copies the attempt logs to the shared home with `SHA256SUMS`) and `clean` (deletes the run's `/tmp/efs-k171-*` trees). `FUSE` is the libfuse prefix in the `RUNPATH` of P1's `efs-fuse`. Not in this window, by the coordinator's line: the K106 runs, `make test`, the sanitizers.
+Then `collect` (copies the attempt logs to the shared home with `SHA256SUMS`) and `clean` (deletes the run's `/tmp/efs-k171-*` trees); the arm is over when `/tmp/efs-k171-run/arm.done` exists. Not in this window, by the coordinator's line: the K106 runs, `make test`, the sanitizers.
 
