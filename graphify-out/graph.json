@@ -10,12 +10,12 @@
       "graphify_version": "0.9.97",
       "input_tokens": 0,
       "omitted_unresolved_edges": {
-        "calls": 3220
+        "calls": 3221
       },
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "83f59079e12e468ebce131ce3b1b05daa5f8bcfe"
+      "source_commit": "f907769a92e4bae050e4aa51dc19c00fcfe7b890"
     }
   },
   "links": [
@@ -66653,7 +66653,7 @@
       "source": "efs:file:scripts/evidence/ior/test_lifecycle.py",
       "source_file": "scripts/evidence/ior/test_lifecycle.py",
       "source_location": "L1",
-      "target": "scripts_evidence_ior_test_lifecycle_lifecycle_test_readback_only_after_ior_own_failure_with_old_clients_gone"
+      "target": "scripts_evidence_ior_test_lifecycle_lifecycle_test_readback_uses_a_fresh_mount_only_after_ior_own_failure"
     },
     {
       "confidence": "EXTRACTED",
@@ -341955,6 +341955,18 @@
       "source": "scripts_evidence_ior_ior_scaling",
       "source_file": "scripts/evidence/ior/ior_scaling.py",
       "source_location": "L21",
+      "target": "efs:import-boundary:copy",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "import",
+      "evidence_method": "graphify-ast",
+      "relation": "imports",
+      "source": "scripts_evidence_ior_ior_scaling",
+      "source_file": "scripts/evidence/ior/ior_scaling.py",
+      "source_location": "L21",
       "target": "efs:import-boundary:hashlib",
       "weight": 1.0
     },
@@ -343301,7 +343313,7 @@
       "relation": "calls",
       "source": "scripts_evidence_ior_ior_scaling_readback",
       "source_file": "scripts/evidence/ior/ior_scaling.py",
-      "source_location": "L464",
+      "source_location": "L470",
       "target": "scripts_evidence_ior_ior_scaling_file_sizes",
       "weight": 1.0
     },
@@ -343337,7 +343349,7 @@
       "relation": "calls",
       "source": "scripts_evidence_ior_ior_scaling_readback",
       "source_file": "scripts/evidence/ior/ior_scaling.py",
-      "source_location": "L461",
+      "source_location": "L462",
       "target": "scripts_evidence_ior_ior_scaling_to_bytes",
       "weight": 1.0
     },
@@ -344143,7 +344155,7 @@
       "relation": "method",
       "source": "scripts_evidence_ior_test_lifecycle_lifecycle",
       "source_file": "scripts/evidence/ior/test_lifecycle.py",
-      "source_location": "L199",
+      "source_location": "L201",
       "target": "scripts_evidence_ior_test_lifecycle_lifecycle_test_native_ignored_term_requires_kill",
       "weight": 1.0
     },
@@ -344199,7 +344211,7 @@
       "source": "scripts_evidence_ior_test_lifecycle_lifecycle",
       "source_file": "scripts/evidence/ior/test_lifecycle.py",
       "source_location": "L171",
-      "target": "scripts_evidence_ior_test_lifecycle_lifecycle_test_readback_only_after_ior_own_failure_with_old_clients_gone",
+      "target": "scripts_evidence_ior_test_lifecycle_lifecycle_test_readback_uses_a_fresh_mount_only_after_ior_own_failure",
       "weight": 1.0
     },
     {
@@ -344242,7 +344254,7 @@
       "relation": "method",
       "source": "scripts_evidence_ior_test_lifecycle_lifecycle",
       "source_file": "scripts/evidence/ior/test_lifecycle.py",
-      "source_location": "L213",
+      "source_location": "L215",
       "target": "scripts_evidence_ior_test_lifecycle_lifecycle_test_unmount_failure_does_not_skip_other_mounts",
       "weight": 1.0
     },
@@ -344438,7 +344450,7 @@
       "relation": "calls",
       "source": "scripts_evidence_ior_test_lifecycle_lifecycle_test_native_ignored_term_requires_kill",
       "source_file": "scripts/evidence/ior/test_lifecycle.py",
-      "source_location": "L207",
+      "source_location": "L209",
       "target": "scripts_evidence_ior_ior_scaling_terminate_owned",
       "weight": 1.0
     },
@@ -344621,7 +344633,7 @@
       "context": "call",
       "evidence_method": "graphify-ast",
       "relation": "calls",
-      "source": "scripts_evidence_ior_test_lifecycle_lifecycle_test_readback_only_after_ior_own_failure_with_old_clients_gone",
+      "source": "scripts_evidence_ior_test_lifecycle_lifecycle_test_readback_uses_a_fresh_mount_only_after_ior_own_failure",
       "source_file": "scripts/evidence/ior/test_lifecycle.py",
       "source_location": "L172",
       "target": "scripts_evidence_ior_ior_scaling_iorfailed",
@@ -344634,9 +344646,9 @@
       "context": "call",
       "evidence_method": "graphify-ast",
       "relation": "calls",
-      "source": "scripts_evidence_ior_test_lifecycle_lifecycle_test_readback_only_after_ior_own_failure_with_old_clients_gone",
+      "source": "scripts_evidence_ior_test_lifecycle_lifecycle_test_readback_uses_a_fresh_mount_only_after_ior_own_failure",
       "source_file": "scripts/evidence/ior/test_lifecycle.py",
-      "source_location": "L188",
+      "source_location": "L187",
       "target": "scripts_evidence_ior_ior_scaling_one_run",
       "weight": 1.0
     },
@@ -344646,7 +344658,7 @@
       "context": "call",
       "evidence_method": "graphify-ast",
       "relation": "calls",
-      "source": "scripts_evidence_ior_test_lifecycle_lifecycle_test_readback_only_after_ior_own_failure_with_old_clients_gone",
+      "source": "scripts_evidence_ior_test_lifecycle_lifecycle_test_readback_uses_a_fresh_mount_only_after_ior_own_failure",
       "source_file": "scripts/evidence/ior/test_lifecycle.py",
       "source_location": "L177",
       "target": "scripts_evidence_ior_test_lifecycle_lifecycle_args",
@@ -344658,7 +344670,7 @@
       "context": "call",
       "evidence_method": "graphify-ast",
       "relation": "calls",
-      "source": "scripts_evidence_ior_test_lifecycle_lifecycle_test_readback_only_after_ior_own_failure_with_old_clients_gone",
+      "source": "scripts_evidence_ior_test_lifecycle_lifecycle_test_readback_uses_a_fresh_mount_only_after_ior_own_failure",
       "source_file": "scripts/evidence/ior/test_lifecycle.py",
       "source_location": "L179",
       "target": "scripts_evidence_ior_test_lifecycle_lifecycle_cell",
@@ -1183503,7 +1183515,7 @@
       "community_name": "Tools \u00b7 Ior scaling \u00b7 scripts/evidence/ior/ior_scaling.py",
       "file_type": "rationale",
       "id": "scripts_evidence_ior_ior_scaling_rationale_458",
-      "label": "--readback, after ior failed a write phase: file sizes, remount, plain ior read\u2026",
+      "label": "--readback, after ior failed a write phase: read the phase's files through one\u2026",
       "source_file": "scripts/evidence/ior/ior_scaling.py",
       "source_location": "L458"
     },
@@ -1183980,7 +1183992,7 @@
       "id": "scripts_evidence_ior_test_lifecycle_lifecycle_test_native_ignored_term_requires_kill",
       "label": ".test_native_ignored_term_requires_kill()",
       "source_file": "scripts/evidence/ior/test_lifecycle.py",
-      "source_location": "L199"
+      "source_location": "L201"
     },
     {
       "_callable": true,
@@ -1184037,8 +1184049,8 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Test lifecycle",
       "file_type": "code",
-      "id": "scripts_evidence_ior_test_lifecycle_lifecycle_test_readback_only_after_ior_own_failure_with_old_clients_gone",
-      "label": ".test_readback_only_after_ior_own_failure_with_old_clients_gone()",
+      "id": "scripts_evidence_ior_test_lifecycle_lifecycle_test_readback_uses_a_fresh_mount_only_after_ior_own_failure",
+      "label": ".test_readback_uses_a_fresh_mount_only_after_ior_own_failure()",
       "source_file": "scripts/evidence/ior/test_lifecycle.py",
       "source_location": "L171"
     },
@@ -1184112,7 +1184124,7 @@
       "id": "scripts_evidence_ior_test_lifecycle_lifecycle_test_unmount_failure_does_not_skip_other_mounts",
       "label": ".test_unmount_failure_does_not_skip_other_mounts()",
       "source_file": "scripts/evidence/ior/test_lifecycle.py",
-      "source_location": "L213"
+      "source_location": "L215"
     },
     {
       "_callable": true,
