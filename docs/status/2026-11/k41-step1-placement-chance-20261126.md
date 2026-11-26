@@ -1,7 +1,7 @@
 # K41 test step 1: one batch can miss node 6 (Nov 26 2026)
 
-Verdict: **test defect in the step-1 assertion; fix committed, its retry path NOTRUN.** No product defect found:
-the packer's ring keeps node 6, and placement is not skewed. K41's status is unchanged. Blocks alpha: no.
+Verdict: **test defect in the step-1 assertion; not fixed.** A retry was tried, failed when forced and is backed out.
+The packer's ring keeps node 6, and placement is not skewed. K41's status is unchanged. Blocks alpha: no.
 
 **Failure** (another session's RDMA dry run, fstor007, devel `6ede10a1e`, build `dade73e1d`, 10 reps): rep 2 failed
 `assert probes >= 1` in `tests/test_k41_packer_placement.py` after step 1a passed; reps 1 and 3 to 10 passed.
@@ -31,25 +31,17 @@ product function over 2,000,000 batches of time-keyed ids (Mac, Apple cc; comman
 uniform values. At those rates at least one miss in 10 reps has a 23 % / 10 % chance, so one in 10 is not evidence
 of a higher rate. The nine passing reps logged 25 failed probes over 44 segments (0.57).
 
-**Fix.** Step 1 now packs further batches, at most four, until node 6 failed a probe; no sleep and no time limit
-changed. It counts packed files from the daemon logs, because `efs-mgmt` waits 30 s for the silent node.
+**Retry tried, backed out.** Step 1 packing further batches until node 6 failed a probe, forced to write a second
+batch, failed 4 of 4 with EIO (chunk placed on nodes 6, 2, 4 with 4 stopped and 6 silent: no quorum). It is backed
+out; the test still fails on a rare miss, as before. The 4 unforced runs of the retry tree passed.
 
-The failing group runs this test 10 times on RDMA (`rdma-h04.cmds` through `run_cmds.sh`, which sets no
-per-repetition limit; the group's ceiling is 4440 s).
+Forced runs: fstor007, Nov 26, base `6ede10a1e` plus the diff to `a40ac6f97` (its test and `k41_forced_miss.py`),
+2 runs with `EFS_TRANSPORT` unset and 2 with `rdma` on `mlx5_0`; `python3 scripts/evidence/fb/k41_forced_miss.py . 10 4
+tests/k41_forced_step1.py --step1`, then the file it writes. `--step1` applies only to a tree with the retry. Outputs:
+shared home `~/efs-artifacts/r2-20261126-w/k41-*forced*.out`, sha256 prefixes `914303f1b953`, `db654463bf0e`,
+`15ea5fc15cfe`, `fd1fda4ecb48`. The client's mount log of each run names chunk nodes 6, 2, 4 and ends in "no quorum" or
+"cannot reach EC quorum"; why no spare took the dead members' fragments was not traced.
 
-**Not yet shown** (NOTRUN, Linux with FUSE needed, on TCP and RDMA):
-
-- A second batch is written with node 4 stopped and node 6 silent, which no earlier version of the test did. The
-  client gives each dead stripe member its own spare (`reroute_untried_fragments`, read from code); that these
-  writes succeed, and how long they take, is unmeasured.
-- A further batch costs at least the 20 s minimum age. Recent runs take 50 to 52 s against a 65 s budget, so a
-  run that needs one is likely listed OVERBUDGET (the gate status is unchanged by that). Step 2's existing retry
-  has the same cost.
-
-Reproduce on a built Linux tree: `python3 tests/test_k41_packer_placement.py`; to force a second batch,
-`python3 scripts/evidence/fb/k41_forced_miss.py . 10 4 tests/k41_forced_step1.py --step1`, then
-`python3 tests/k41_forced_step1.py`, and remove that file. A forced run passes when a second batch was written,
-packed and checked under both faults; its `forced step 1` lines give the batches and seconds. With one segment per
-batch, all four batches miss node 6 in about 2.6 % of forced runs, and that failure is chance. For RDMA set
-`EFS_TRANSPORT=rdma EFS_RDMA_DEV=<HCA>`. `EFS_K41_KEEP=1` keeps the work directory; remove it
-with `edelete --force --delete`.
+Reproduce the unforced test on a built Linux tree: `python3 tests/test_k41_packer_placement.py` (RDMA:
+`EFS_TRANSPORT=rdma EFS_RDMA_DEV=<HCA>`). `EFS_K41_KEEP=1` keeps the work directory; remove it with
+`edelete --force --delete`.
