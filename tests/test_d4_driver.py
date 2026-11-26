@@ -181,13 +181,13 @@ fails_with('not drained', drained=None)
 
 
 def unmet(r):
-    r.drain = {'unmet': ['index'], 'loop': None}
-fails_with('after the load: index', edit=unmet, drained=None)
+    r.drain = {'unmet': ['index'], 'why': ['index: x', 'pack backlog: y'], 'loop': None}
+fails_with('after the load: index: x; pack backlog: y', edit=unmet, drained=None)
 
 
 def looped(r):
-    r.drain = {'unmet': ['compaction progress'], 'loop': 'compaction loop: x'}
-fails_with('compaction loop', edit=looped, drained=None)
+    r.drain = {'unmet': ['compaction progress'], 'why': [], 'loop': 'compaction not progressing (a loop): x'}
+fails_with('not progressing (a loop)', edit=looped, drained=None)
 fails_with('not exact', bad=['/m/x'])
 
 
@@ -365,7 +365,7 @@ at, st = drain_end(drain(start=119))
 assert st['moved'] > 0 and 120 <= at <= 180, (at, st)
 # A loop: files move, the count never falls. Fails once, long before --drain-s.
 at, st = drain_end(drain(start=40, loop=True))
-assert st['loop'] and 'compaction loop' in st['loop'] and 'compaction progress' in st['unmet'] and at <= 260, (at, st)
+assert st['loop'] and 'not progressing (a loop): holed plus underfilled segments 6000, not below 6000' in st['loop'] and 'compaction progress' in st['unmet'] and at <= 260, (at, st)
 # Compaction already running when the load stops, the first summary older than
 # the load's last holes (lower than the next one): no loop, the drain ends.
 early = drain(start=0)
@@ -379,20 +379,40 @@ flat = drain(start=111, loop=True)
 for s in flat:
     s['pack']['compacted'] = min(s['pack']['compacted'], 1500)
 at, st = drain_end(flat)
-assert at is None and not st['loop'] and st['unmet'] == ['compaction progress'], (at, st)
+assert at is None and not st['loop'] and st['unmet'] == ['index', 'compaction progress'], (at, st)
+assert 'holed plus underfilled segments 6000, not below 6000' in st['why'][1], st
 # Publishing that falls behind (age over 120 s) never settles the index.
-at, st = drain_end(drain(start=111, publish=130))
-assert at is None and 'index' in st['unmet'], (at, st)
+late_publish = drain(start=111, publish=130)
+assert drain_end(late_publish)[0] is None
+st = d.drain_state(late_publish[:126])
+assert st['unmet'] == ['index'] and 'pending age 125000 ms over the bound 120000 ms' in st['why'][0], st
 # Young ages with one publish only do not either.
-at, st = drain_end(drain(n=119, backlog_until=0))
-assert at is None and st['unmet'] == ['index'], (at, st)
+at, st = drain_end(drain(n=119, start=40, backlog_until=0))
+assert at is None and st['unmet'] == ['index'] and '1 publishes since' in st['why'][0], (at, st)
+# Pending never 0, the age bounded, publishes coming, and compaction moves
+# nothing: another endless writer. No drain; the bound's FAIL names it.
+unexplained = drain()
+at, st = drain_end(unexplained)
+assert at is None and not st['loop'] and st['unmet'] == ['index'], (at, st)
+assert 'compaction has moved no file in the drain' in st['why'][0] and 'pending 256' in st['why'][0], st
+def writer(r):
+    r.drain = st
+fails_with('backlogs not drained within 100.0 s after the load: index: pending 256, needs 0 twice running: '
+           'compaction has moved no file', edit=writer, drained=None)
+# Nor does compaction that stopped long ago excuse a later writer: one batch
+# at the start, publishes every 100 s.
+stopped = drain(start=0, publish=100)
+for s in stopped:
+    s['pack']['compacted'] = min(s['pack']['compacted'], 1500)
+at, st = drain_end(stopped)
+assert at is None and st['unmet'] == ['index'] and 'last moved a file 441 s ago' in st['why'][0], (at, st)
 # An unanswered stats sample restarts the two publishes.
 assert drain_end(drain(start=111))[0] < 180
 at, st = drain_end(drain(start=111, lost=(100,)))
 assert at == 180 and st['index'] == 'bounded', (at, st)
 # The pack backlog still has to reach 0.
 at, st = drain_end(drain(start=111, backlog_until=10_000))
-assert at is None and st['unmet'][0] == 'pack backlog', (at, st)
+assert at is None and st['unmet'][0] == 'pack backlog' and '{0: 9, 2: 0}' in st['why'][0], (at, st)
 # A leader change restarts the compaction comparison after 30 s; the new
 # leader's own counter and summary decide.
 moved = drain(start=111, leader_at=115)

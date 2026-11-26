@@ -72,12 +72,14 @@ kv_flushes/kv_compactions); after the load stops (the foreground then only
 reads and queries) the drain ends within --drain-s (drain_state; K173), at a
 sample that meets all of:
 - pack: every led group's candidate backlog is 0, here and in the sample before;
-- index: pending changes 0 here and in the sample before, or (idle pack
-  compaction writes rows for hours) an unbroken run of samples with the
-  pending age at most max(2 x refresh_ms, refresh_ms + 10 s) in which one
-  member's catalog generation advanced twice, so a build that started after
-  the load was published. The server restarts the age after each publish, so
-  it bounds how stale publishing gets, not one change's exact age;
+- index: pending changes 0 here and in the sample before, or, only while
+  compaction explains the changes (idle pack compaction writes rows for
+  hours; compacted_total rose in this run of samples, within the last 150 s),
+  an unbroken run of samples with the pending age at most
+  max(2 x refresh_ms, refresh_ms + 10 s) in which one member's catalog
+  generation advanced twice, so a build that started after the load was
+  published. The server restarts the age after each publish, so it bounds how
+  stale publishing gets, not one change's exact age;
 - compaction: no file was compacted since the drain began, or the segments
   with holes plus the underfilled ones (pack-compact summary, up to 30 s old)
   became fewer than when compaction was first seen, 30 s or more into the
@@ -217,28 +219,56 @@ def payload(name, size):
 
 # ---- the drain's end (pure; tests/test_d4_driver.py) ------------------------
 
+def _rises(samples):
+    """Times of the drain samples where compacted_total rose, on one leader set."""
+    out, prev = [], None
+    for s in samples:
+        p = s['pack']
+        if not p or not p['led']:
+            continue
+        if prev and p['leaders'] == prev['leaders'] and p['compacted'] > prev['compacted']:
+            out.append(s['t'])
+        prev = p
+    return out
+
+
 def _index_settled(samples):
-    """'quiet', 'bounded' or None for the last drain sample (module docstring)."""
+    """('quiet' | 'bounded', None), or (None, why not) for the last drain sample (module docstring)."""
     last = [s['index'] for s in samples[-2:]]
     if len(last) == 2 and all(ix and ix['pending'] == 0 for ix in last):
-        return 'quiet'
+        return 'quiet', None
     now = samples[-1]['index']
     if not now:
-        return None
-    first = None
+        return None, 'index: .efs/stats did not answer the last sample'
+    bound = max(2 * now['refresh_ms'], now['refresh_ms'] + INDEX_BUILD_MS)
+    first = start = None
     for s in reversed(samples):
         ix = s['index']
         if not ix or ix['pending_age_ms'] > max(2 * ix['refresh_ms'], ix['refresh_ms'] + INDEX_BUILD_MS):
             break
+        start = s['t']
         if ix['boot_id'] == now['boot_id']:
             first = ix['generation']
-    return 'bounded' if first is not None and now['generation'] - first >= 2 else None
+    if start is None:
+        return None, f'index: pending {now["pending"]}, pending age {now["pending_age_ms"]} ms over the bound {bound} ms'
+    # A bounded age counts only while compaction explains the changes: any
+    # other endless writer has to stop (pending 0 twice).
+    t = samples[-1]['t']
+    rises = _rises(samples)
+    if not rises or rises[-1] < max(start, t - COMPACT_FLAT_S):
+        moved = f'last moved a file {round(t - rises[-1], 1)} s ago' if rises else 'has moved no file in the drain'
+        return None, (f'index: pending {now["pending"]}, needs 0 twice running: compaction {moved} (a bounded age '
+                      f'counts only within {COMPACT_FLAT_S:.0f} s of a move)')
+    if now['generation'] - first >= 2:
+        return 'bounded', None
+    return None, (f'index: pending {now["pending"]}, {now["generation"] - first} publishes since the age was last '
+                  f'over {bound} ms or unanswered (needs 2)')
 
 
 def _compaction(samples):
-    """(settled, loop text or None, files moved) over the drain samples."""
+    """(why not settled or None, loop text or None, files moved) over the drain samples."""
     moved, leaders, changed = 0, None, None
-    prev = anchor = last_rise = None
+    prev = anchor = last_rise = work = None
     fell, loop = False, None
     for s in samples:
         p = s['pack']
@@ -249,39 +279,50 @@ def _compaction(samples):
         leaders = p['leaders']
         if changed is not None and s['t'] - changed < SUMMARY_S:
             continue                      # a new leader's summary may still be old or empty
+        work = p['work']
         if prev is not None and p['compacted'] > prev:
             moved += p['compacted'] - prev
             last_rise = s['t']
             # Early in the drain the summary may predate the load's last holes.
             if anchor is None and s['t'] - samples[0]['t'] >= SUMMARY_S:
-                anchor = (s['t'], p['work'])
+                anchor = (s['t'], work)
         prev = p['compacted']
         if anchor is None:
             continue
-        if p['work'] < anchor[1]:
-            anchor, fell = (s['t'], p['work']), True
+        if work < anchor[1]:
+            anchor, fell = (s['t'], work), True
         elif s['t'] - anchor[0] >= COMPACT_FLAT_S and last_rise - anchor[0] >= COMPACT_FLAT_S / 2:
-            loop = (f'compaction loop: files still moving at {last_rise} s, holed plus underfilled segments '
-                    f'not below {anchor[1]} since {anchor[0]} s ({moved} files moved in the drain)')
+            loop = (f'compaction not progressing (a loop): holed plus underfilled segments {work}, not below '
+                    f'{anchor[1]} since {anchor[0]} s, files still moving at {last_rise} s ({moved} moved in the drain)')
             break
-    waiting = changed is not None and samples[-1]['t'] - changed < SUMMARY_S
-    return not waiting and (anchor is None or fell), loop, moved
+    why = None
+    if changed is not None and samples[-1]['t'] - changed < SUMMARY_S:
+        why = (f'compaction not progressing: leader changed {round(samples[-1]["t"] - changed, 1)} s ago, '
+               f'compared again after {SUMMARY_S:.0f} s')
+    elif anchor is not None and not fell:
+        why = (f'compaction not progressing: holed plus underfilled segments {work}, not below {anchor[1]} '
+               f'as first seen ({moved} files moved in the drain)')
+    return why, loop, moved
 
 
 def drain_state(samples):
-    """samples: the drain samples so far, oldest first. 'unmet' lists what the
-    last one still misses (empty: the drain ends here), 'index' how the index
-    settled, 'loop' a failure that ends the drain at once, 'moved' and 'work'
-    (first, last) what compaction did."""
+    """samples: the drain samples so far, oldest first. 'unmet' names what the
+    last one still misses (empty: the drain ends here) and 'why' says it with
+    the figures compared; 'index' how the index settled, 'loop' a failure that
+    ends the drain at once, 'moved' and 'work' (first, last) what compaction did."""
     packs = [s['pack'] for s in samples[-2:]]
-    pack_ok = len(packs) == 2 and all(p and p['led'] and not any(p['backlog'].values()) for p in packs)
-    index = _index_settled(samples)
-    compaction_ok, loop, moved = _compaction(samples)
-    unmet = [name for name, ok in (('pack backlog', pack_ok), ('index', index),
-                                   ('compaction progress', compaction_ok)) if not ok]
+    pack_why = None
+    if not (len(packs) == 2 and all(p and p['led'] and not any(p['backlog'].values()) for p in packs)):
+        counts = [p['backlog'] if p and p['led'] else 'no leader answered' for p in packs]
+        pack_why = ('pack backlog: candidates by group in the last two samples '
+                    f'{" then ".join(map(str, counts))} (needs 0 in every led group in both)')
+    index, index_why = _index_settled(samples)
+    compaction_why, loop, moved = _compaction(samples)
+    unmet = [(name, why) for name, why in (('pack backlog', pack_why), ('index', index_why),
+                                           ('compaction progress', compaction_why)) if why]
     work = [s['pack']['work'] for s in samples if s['pack'] and s['pack']['led']]
-    return {'unmet': unmet, 'index': index, 'loop': loop, 'moved': moved,
-            'work': [work[0], work[-1]] if work else None}
+    return {'unmet': [name for name, _ in unmet], 'why': [why for _, why in unmet], 'index': index, 'loop': loop,
+            'moved': moved, 'work': [work[0], work[-1]] if work else None}
 
 
 # ---- cluster access ---------------------------------------------------------
@@ -833,7 +874,7 @@ class Run:
         if self.drain and self.drain['loop']:
             fails.append(self.drain['loop'])
         elif drained_at is None:
-            unmet = ', '.join(self.drain['unmet']) if self.drain else 'no drain sample'
+            unmet = '; '.join(self.drain['why']) if self.drain else 'no drain sample'
             fails.append(f'backlogs not drained within {a.drain_s} s after the load: {unmet}')
         if bad:
             fails.append(f'{len(bad)} acknowledged files not exact: {bad[:3]}')

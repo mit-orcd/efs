@@ -1806,7 +1806,7 @@ Private mount-inspection/live control: `scripts/evidence/cgroup-budget/mountguar
 ENOMEM diagnostic-only tools: [enomem-admission/README.md](../../scripts/evidence/enomem-admission/README.md) [enomem-admission/capture.h](../../scripts/evidence/enomem-admission/capture.h) [enomem-admission/discriminator.py](../../scripts/evidence/enomem-admission/discriminator.py) [enomem-admission/terminal.h](../../scripts/evidence/enomem-admission/terminal.h) [enomem-admission/test_capture.py](../../scripts/evidence/enomem-admission/test_capture.py) [enomem-admission/test_discriminator.py](../../scripts/evidence/enomem-admission/test_discriminator.py) [enomem-branches/run.py](../../scripts/evidence/enomem-branches/run.py) remain local controls; launcher and mounted qualification OPEN.
 
 - [P1 tooling integration](../status/2026-11/p1-tooling-integration-20261125.md): local accounting, bounded closure and scratch ownership controls PASS; live qualification and Stage 3 remain OPEN.
-- [K173 d4 drain criterion](../status/2026-11/k173-d4-drain-20261126.md): the drain now holds under idle pack compaction (pack backlog 0, two publishes or pending 0, holed segments falling; bound 450 s); driver test and replay of both runs PASS, live gate NOTRUN.
+- [K173 d4 drain criterion](../status/2026-11/k173-d4-drain-20261126.md): the drain now holds under idle pack compaction (pack backlog 0; pending 0 twice or, while compaction moves, two publishes; holed segments falling; bound 450 s); driver test and replay of both runs PASS, live gate NOTRUN.
 
 
 ## Appendix 2 — Work queue — ordered items and source findings

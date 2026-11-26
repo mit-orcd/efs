@@ -18,7 +18,7 @@ for i in $(seq 1 "$n"); do
 import json, pathlib, sys
 for p in pathlib.Path(sys.argv[1]).rglob('d4-result.json'):
     d = json.loads(p.read_text())
-    print(d['verdict'], d['reason'][:300], 'drain_s', d['measured'].get('drain_s'), d['measured'].get('drain_state'))
+    print(d['verdict'], d['reason'][:700], 'drain_s', d['measured'].get('drain_s'), d['measured'].get('drain_state'))
 EOF
   # never delete under a mount or a live process of this run
   if grep -q " $R" /proc/mounts || pgrep -f "$R" > /dev/null; then echo "run $i: $R still in use, kept" >> "$A/verdicts.txt"
