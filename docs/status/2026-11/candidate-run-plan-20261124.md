@@ -31,7 +31,7 @@ Not checked: no test was run (no Linux build on the Mac); the recipe check read 
 | --- | --- | --- | --- | --- |
 
 | G | `make test-all` on the candidate tree (`make test` then `make test-long`; build with `make -j16 all efsd`, the second tree with `EFS_FAULTS=1` for `tests/faults/efsd`) | any host; TCP | rc 0 and `scripts/make_test_summary.sh` shows no NOTRUN or INCOMPLETE | 30 min (run map; the wave gate takes 11 to 14 min at `EFS_TEST_JOBS=8` on the gate hosts) |
-| Q | `python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-N --candidate SHA --work DIR/w --out DIR/o` with N = 3, 6, 9 (Q3T, Q6T, Q9T); on fstor007 add `--rdma-dev mlx5_0` (Q3R, Q6R, Q9R). `QR` = the three RDMA cells | 3, 6, 9 members, one host, private ports; TCP and RDMA | every gate PASS; `topology` is NOTRUN until question 1 is answered | Q3 54 min and Q6 55 min measured by V2 on node9900 (reduced fixture, one failed gate each); Q9 80 min assumed |
+| Q | `python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-N --candidate SHA --work DIR/w --out DIR/o` with N = 3, 6, 9 (Q3T, Q6T, Q9T); on fstor007 add `--rdma-dev mlx5_0` (Q3R, Q6R, Q9R). `QR` = the three RDMA cells | 3, 6, 9 members, one host, private ports; TCP and RDMA | every gate PASS; `topology` is NOTRUN until question 1 is answered | Q3 about 75 to 80 min, Q6 about 55, Q9 80 assumed. **Corrected Nov 26:** the 54 min for Q3 (V2, Nov 22, reduced fixture) did not include the `soak` (about 18 min) and `leader-placement` (10 min) gates that the cell runs now ([dry run](candidate-run-driver-20261124.md)) |
 | OT, OR | `scripts/evidence/x6/own_runs.sh SRC FAULTS DIR/ot tcp`; RDMA: `RDMA_DEV=mlx5_0 RDMA_IP=<ipv4> scripts/evidence/x6/own_runs.sh SRC FAULTS DIR/or rdma` | 3 members (6 for K43), one host, TCP / RDMA | every line of `results.tsv` has rc 0 | 65 + 7 min TCP, 74 min RDMA (batch D and X6 estimates) |
 | SC | `python3 tests/test_k38_shared_chunk_pressure.py --clients 2` at least 10 times, `EFS_TRANSPORT` set to tcp, then rdma | 3 members, 2 mounts | 0 EIO, no torn read in 10 of 10 | 10 min per transport |
 | DC | `make decoder-check` | any host, gcc only | 26 of 26 targets rc 0 | 120 min |
@@ -42,7 +42,7 @@ Not checked: no test was run (no Linux build on the Mac); the recipe check read 
 | Ha to Hh | `scripts/evidence/k12/create_lost_reply.py` (Ha), `scripts/evidence/k05/partition_client.py` (Hb), `scripts/evidence/k21/seven_clients.py` (Hc), `scripts/evidence/k33/addition_under_load.py` (Hd), `scripts/evidence/k118/local_rebuild.py` (He), `scripts/evidence/k17/c1_one_host.py --seconds 3600` (Hg), `scripts/evidence/k18/ior_hard.py` (Hh); each `cd FAULTS && python3 ... --work DIR/w` | 3 members, TCP or RDMA | the `VERDICT Kn PASS` lines | Ha 6 s, Hb 7 s, Hc 1 min, Hd 70 s, He 10 s, Hg 62 min, Hh see its page |
 | K111 | `python3 scripts/evidence/k111/second_kill.py` at 3 and 5 members (flags per its docstring) | 3 and 5 members, TCP | every fsync returns 0 within its bound, every readback matches | unmeasured |
 | K125 | `python3 tests/live/append_failover.py --root $T/run --port 19500 --rel $S --records 8000 --writers 4 --failover kill --interval 4 --first-event 3 --down 5` (no `--settle-before-fsync`) | 3 members | no fsync EIO inside an outage | about 3 min (estimate from the 8k lines) |
-| K106 | `python3 tests/test_k106_halt_fsync_live.py` (in `NOT_WIRED`, by hand) | 3 members | any fsync or close error fails; 4 of 30 runs still fail on the fixed tree | unmeasured |
+| K106 | `python3 tests/test_k106_halt_fsync_live.py` (in `NOT_WIRED`, by hand) | 3 members, `K106_QUOTA=16G` (30 runs) | any fsync or close error fails; 4 of 30 runs still fail on the fixed tree | about 32 min (measured Nov 26: 57 to 72 s per failing run with the default 1 GiB quota, which filled) |
 | LF | `python3 scripts/evidence/k163/live_fence.py TREE 6`, six copies in parallel for load (one cluster of four members per copy) | 4 members, TCP, product tree only | 36 of 36 fences rc 0 (devel 3 of 36) | unmeasured; about 20 min (estimate) |
 | RH | from the FAULTS tree: `python3 scripts/evidence/k164/rmdir_window.py`, `scripts/evidence/k164/held_create_rmdir.py`, `scripts/evidence/k164/rmdir_create_race.py`, `scripts/evidence/k166/rename_into_rmdir.py` | 3 members, 1 or 2 mounts, TCP | exit 0 on each (no defect); exit 2 is a setup failure, not a pass | under 5 min together (holds are 5 to 8 s) |
 | PN | `python3 scripts/evidence/k159/unconsumed_pin.py` from the candidate tree (counts and timings only) | 3 members, 2 mounts | pins released within the open retry worker's limit; other mounts' rename, unlink and truncate not blocked | about 3 min |
@@ -287,11 +287,11 @@ node9900 (TCP) and fstor007 (RDMA) in parallel, from the times in the run table 
 
 | Host | Runs | Minutes |
 | --- | --- | ---: |
-| node9900 (TCP) | G 30, Q3T 54, Q6T 55, Q9T 80, OT 72, SC 10, E3 10, Ha to He 3, Hg 62, RH 5, PN 3, LF 20, K125 3, K111 and ML (unmeasured; 30 each assumed), SAN 25 | about 492 (8.2 h) |
+| node9900 (TCP) | G 30, Q3T 79, Q6T 52, Q9T 80, K106 32, OT 72, SC 10, E3 10, Ha to He 3, Hg 62, RH 5, PN 3, LF 20, K125 3, K111 and ML (unmeasured; 30 each assumed), SAN 25 | about 546 (9.1 h) |
 | node9900, SI over TCP | up to 480 (deadline; never measured) | up to +8 h |
-| fstor007 (RDMA) | Q3R 54, Q6R 55, Q9R 80, OR 74, SC 10, DC 120, SK 270 | about 662 (11.0 h) |
+| fstor007 (RDMA) | Q3R 75, Q6R 55, Q9R 80, OR 74, SC 10, DC 120, SK 270 | about 683 (11.4 h) |
 | fstor007, SI over RDMA | up to 480 | up to +8 h |
-| **Per host, in parallel** | | **8.2 h and 11.0 h without SI; 16 h and 19 h with the SI ceilings** |
+| **Per host, in parallel** | | **9.1 h and 11.4 h without SI; 17 h and 19.4 h with the SI ceilings** |
 
 The run map's 11 h counts only the Stage 2 gates (Q cells, E4 at defaults, the soak). The Nov 21 plan counted the Stage 1 runs too and said 17 h wall (node9900 14 h, fstor007 17 h). This plan is about 2 h longer on both hosts at the SI ceilings, from the new reproducers and from `G` carrying nine more tests. The Q cells and the soak serve both plans, so a combined pass is not the sum: they run once.
 

@@ -29,6 +29,7 @@ results.md, groups.tsv and SHA256SUMS are rewritten after every group and on int
 Exit 0 when no row is FAIL and the attempt finished.
 """
 import argparse
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -299,6 +300,44 @@ def outcome(g, gr, rc, status, text, out):
     return 'PASS', f'rc {rc}' + (f', {m.group(0)[:80]}' if m else '')
 
 
+def processes():
+    """(pid, args) of every process on this host."""
+    ps = subprocess.run(['ps', '-axwwo', 'pid=,args='], capture_output=True, text=True).stdout.splitlines()
+    return [(int(c[0]), c[1]) for c in (l.split(None, 1) for l in ps) if len(c) == 2]
+
+
+def own_roots(out):
+    """The directories whose processes and mounts belong to this run: --dir, and TMPDIR when it is a directory of its own."""
+    tmp = os.environ.get('TMPDIR', '').rstrip('/')
+    return [str(Path(out).resolve())] + ([str(Path(tmp).resolve())] if tmp and str(Path(tmp).resolve()) not in ('/', str(Path('/tmp').resolve())) else [])
+
+
+def sweep(roots, before, mounts='/proc/mounts'):
+    """After a group: kill, by exact pid, every efs-fuse, efsd or fault client that was not there before the group and names one of
+    the run's directories (a daemonized client leaves the group's process tree, so kill_tree misses it), then unmount every FUSE
+    mount below those directories. Returns one line per thing removed."""
+    under = tuple(r + '/' for r in roots)
+    left = {pid: args for pid, args in processes() if pid not in before and any(u in args for u in under)
+            and os.path.basename(args.split(' ')[0]) in ('efs-fuse', 'efsd', 'symlink-replay-client')}
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in left:
+            if alive(pid):
+                with contextlib.suppress(OSError):
+                    os.kill(pid, sig)
+        end = time.time() + 10
+        while time.time() < end and any(alive(x) for x in left):
+            time.sleep(0.1)  # polling for exit with a deadline
+    lines = [f'LEFTOVER {"STILL ALIVE" if alive(pid) else "killed"} pid {pid} {args[:200]}\n' for pid, args in left.items()]
+    table_ = Path(mounts).read_text(errors='replace').splitlines() if Path(mounts).is_file() else []
+    for f in (l.split() for l in table_):
+        if len(f) > 2 and f[2].startswith('fuse') and f[1].startswith(under):
+            r = subprocess.run(['fusermount3', '-u', f[1]], capture_output=True, text=True, timeout=30)
+            if r.returncode:
+                r = subprocess.run(['fusermount3', '-uz', f[1]], capture_output=True, text=True, timeout=30)
+            lines.append(f'LEFTOVER {"unmounted" if not r.returncode else "STILL MOUNTED"} {f[1]}{"" if not r.returncode else " " + r.stderr.strip()[:120]}\n')
+    return lines
+
+
 def foreign_efsd():
     """Every efsd process on this host: groups run one at a time, so at a group's start and end none of them is the group's own."""
     ps = subprocess.run(['ps', '-axo', 'pid=,etime=,args='], capture_output=True, text=True).stdout.splitlines()
@@ -321,6 +360,7 @@ def run_group(g, a, out):
         for n in ('timings.tsv', 'summary.txt'):
             (Path(a.src) / n).unlink(missing_ok=True)
     t0, status, rc = time.time(), 'done', 0
+    before = {pid for pid, _ in processes()}
     with log.open('w') as f:
         f.write(foreign_line('start')); f.flush()
         p = subprocess.Popen(['bash', '-c', expand(gr['command'], a)], cwd=a.src, env=env, stdout=f,
@@ -335,6 +375,13 @@ def run_group(g, a, out):
             status, rc = 'interrupted', -2
         if status != 'done':  # a stop request now stays pending until main has the record on disk, then stops the run
             kill_tree(p)
+        signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)  # a stop request during the cleanup must not lose the group's record
+        try:
+            left = sweep(own_roots(out), before)
+        except (OSError, subprocess.SubprocessError) as e:  # the group's record matters more than its cleanup
+            left = [f'LEFTOVER cleanup failed: {e}\n']
+        f.seek(0, 2)
+        f.writelines(left)
         f.write(foreign_line('end'))
     if g == 'G':
         (out / 'make-test').mkdir()

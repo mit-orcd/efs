@@ -469,6 +469,47 @@ class Driver(unittest.TestCase):
         self.assertRegex(line, r'^FOREIGN start \d\d:\d\d:\d\d efsd processes: 1 \| \d+ +\S+ .*efsd 30 \| load ')
         self.assertIn('efsd processes: 0', cr.foreign_line('end'))
 
+    def test_leftovers_are_removed_after_a_kill(self):
+        # a daemonized client (own session, outside the group's tree) and its mount, left by a group killed at its ceiling
+        out = self.d.resolve() / 'left'
+        fake = self.d / 'efs-fuse'
+        fake.symlink_to('/bin/sh')
+        daemon = ("import subprocess, sys; p = subprocess.Popen([sys.argv[1], '-c', 'while :; do sleep 0.2; done', sys.argv[2]], "
+                  "start_new_session=True, stdin=-3, stdout=-3, stderr=-3); open(sys.argv[3], 'w').write(str(p.pid))")
+        (self.d / 'daemon.py').write_text(daemon)
+        bin_ = self.d / 'bin'
+        bin_.mkdir()
+        (bin_ / 'fusermount3').write_text(f'#!/bin/sh\necho "$@" >> {self.d}/umounts\n')
+        (bin_ / 'fusermount3').chmod(0o755)
+        mounts = self.d / 'mounts'
+        mounts.write_text(f'efs-fuse {out}/hang/mnt fuse.efs-fuse rw 0 0\nefs-fuse /elsewhere/mnt fuse.efs-fuse rw 0 0\n'
+                          f'/dev/x {out}/disk xfs rw 0 0\n')
+        groups = ('group\ttransport\tmembers\twall_min\ttimeout_s\tceiling_src\tproof\tcommand\n'
+                  f'HANG\ttcp\t3\t1\t1\ttest\t-\t{sys.executable} {self.d}/daemon.py {fake} {{DIR}}/hang/mnt {self.d}/pid; sleep 60\n')
+        bystander = subprocess.Popen([str(fake), '-c', 'sleep 30; :', f'{out}/older'])  # there before the group: never touched
+        real = cr.sweep
+        try:
+            with mock.patch.object(cr, 'sweep', lambda roots, before: real(roots, before, str(mounts))), \
+                    mock.patch.dict(os.environ, {'PATH': f'{bin_}:{os.environ["PATH"]}', 'TMPDIR': ''}):
+                self.go('--rows', 'K027', '--groups', 'HANG', out=out, groups=groups)
+            pid = int((self.d / 'pid').read_text())
+            log = (out / 'logs/HANG.log').read_text()
+            self.assertIn(f'LEFTOVER killed pid {pid} ', log)
+            self.assertFalse(cr.alive(pid))
+            self.assertIsNone(bystander.poll())
+            self.assertEqual((self.d / 'umounts').read_text(), f'-u {out}/hang/mnt\n')
+            self.assertIn(f'LEFTOVER unmounted {out}/hang/mnt\n', log)
+            self.assertNotIn(str(bystander.pid) + ' ', log.split('FOREIGN end')[0].split('LEFTOVER', 1)[1])
+        finally:
+            bystander.kill(); bystander.wait()
+
+    def test_tmp_itself_is_never_a_root(self):
+        for tmp in ('', '/tmp', '/tmp/', '/'):
+            with mock.patch.dict(os.environ, {'TMPDIR': tmp}):
+                self.assertEqual(len(cr.own_roots(self.d)), 1, tmp)
+        with mock.patch.dict(os.environ, {'TMPDIR': str(self.d)}):
+            self.assertEqual(len(cr.own_roots(self.d)), 2)
+
     def test_dry_and_list_run_nothing(self):
         self.assertEqual(self.go('--dry')[0], 0)
         self.assertFalse(self.out.exists())

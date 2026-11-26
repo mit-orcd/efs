@@ -56,7 +56,7 @@ python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--inc
 
 ## What the driver does
 
-- **Groups:** one `bash -c` per group in `SRC` with the ceiling `timeout_s`. On a timeout or SIGINT or SIGTERM it kills the group's whole process tree by parent links (SIGTERM, then SIGKILL; tests and `qualify.py` start their own sessions, which a process-group kill misses) and records FAIL TIMEOUT or NOTRUN interrupted; the groups not reached are NOTRUN. `DIR/groups.tsv` has one line per group, logs are `DIR/logs/GROUP.log`.
+- **Groups:** one `bash -c` per group in `SRC` with the ceiling `timeout_s`. On a timeout or SIGINT or SIGTERM it kills the group's whole process tree by parent links (SIGTERM, then SIGKILL; tests and `qualify.py` start their own sessions, which a process-group kill misses) and records FAIL TIMEOUT or NOTRUN interrupted; the groups not reached are NOTRUN. After every group it then removes what the group left (found in the first starts of the dry run: a daemonized `efs-fuse` leaves the process tree): every `efs-fuse`, `efsd` or fault client that was not there before the group and names `--dir` or the run's own `TMPDIR` is killed by pid, and every FUSE mount below them is unmounted with `fusermount3 -u` (`-uz` if busy); each is a `LEFTOVER` line in the group's log. `TMPDIR` unset or `/tmp` is never used as such a root. `DIR/groups.tsv` has one line per group, logs are `DIR/logs/GROUP.log`.
 - **Group verdict:** a line `VERDICT <name> FAIL` is FAIL whatever the exit code; otherwise exit 0 PASS, exit 3 or 77 NOTRUN, any other exit FAIL (127 is "command not found"). A NOTRUN verdict line (`VERDICT <name> NOTRUN`, a line starting `NOTRUN`, or `<label>: NOTRUN`) with exit 0 is NOTRUN; the word in prose is not. A group with a `proof` that its output does not show (OR, SIR) is NOTRUN.
 - **Rows:** worst of their checks; a row with no check is NOTRUN ("no evidence"); tier c is NOTRUN.
 - **`G`:** `make test-all` runs once through `scripts/make_test_summary.sh`; stale `timings.tsv` and `summary.txt` are deleted first. Each recipe test is looked up by whole word: failed in `timings.tsv` or listed as a failure in `summary.txt` is FAIL (also when it has no timing line), listed NOTRUN is NOTRUN, absent is NOTRUN, an OVERBUDGET test passes with "(OVERBUDGET)" in the reason. A failed or result-less `G` makes the recipe rows NOTRUN with that reason.
@@ -122,19 +122,17 @@ Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/
 
 The dry run is built from this branch's head, not from a wave: the product is devel `<commit>` and the driver is `<branch head>`; both commits are filled in at the start signal, after merging the then-current devel.
 
-**Scope of the dry run (coordinator, Nov 25).** `--skip SK,SR,SIT,SIR` leaves out the 4 hour soaks (TCP `SK`, RDMA `SR`) and the two 8 hour stalled-follower runs; those go once, on the final candidate (D60 question 4). The dry run finds broken commands and failing rows. TCP is about 11.0 h, RDMA about 4.4 h. Rows that depend only on these groups (K022, K108, K109, K113) read NOTRUN with every check SKIP in the dry run, reason "skipped in this attempt: SK,SIT,SIR" (coordinator: no separate SKIP row verdict); K015, K029 and K043 lose their SK and SR checks (SKIP) and keep OT and OR. Their Owed lines ask for an RDMA soak: the user decided to add one (D63), group `SR`.
+**Scope of the dry run (coordinator, Nov 25).** `--skip SK,SR,SIT,SIR` leaves out the 4 hour soaks (TCP `SK`, RDMA `SR`) and the two 8 hour stalled-follower runs; those go once, on the final candidate (D60 question 4). The dry run finds broken commands and failing rows. TCP is about 11.7 h, RDMA about 4.7 h. Rows that depend only on these groups (K022, K108, K109, K113) read NOTRUN with every check SKIP in the dry run, reason "skipped in this attempt: SK,SIT,SIR" (coordinator: no separate SKIP row verdict); K015, K029 and K043 lose their SK and SR checks (SKIP) and keep OT and OR. Their Owed lines ask for an RDMA soak: the user decided to add one (D63), group `SR`.
 
 **Host facts (coordinator, probed read-only Nov 25).** Both hosts have `/dev/fuse`, `/usr/bin/fusermount3`, Python 3.9.25 and ior at `$HOME/efs-tools/ior-4.0.0/bin/ior` (shared home); fstor007 has valgrind, node9900 does not (no group needs it). `efs-fuse` is built only with libfuse from a prefix: `EFS_FUSE_PREFIX=/data1/efs/deps/libfuse` on node9900 (read-only use), `EFS_FUSE_PREFIX=/tmp/efs-merge117-fuse` on fstor007 (leave that directory alone). `TMPDIR=/tmp/efs-s6-tmp`. Build with `EFS_GIT_ID=<full sha>` so the identity gate matches. The RDMA address on fstor007 is 172.16.4.127 (netdev `ibp33s0f0` behind `mlx5_0`).
 
-On each host: `SHA` is the devel head of the wave before the run; `SRC=/tmp/efs-s6-src` and `FAULTS=/tmp/efs-s6-faults` come from `COPYFILE_DISABLE=1 git archive SHA | gzip | orcd HOST "tar -xz -C DIR"`. Build `SRC` with `EFS_GIT_ID=SHA EFS_FUSE_PREFIX=... make -j16 all efsd efs-fuse efs-mgmt` and `FAULTS` with `EFS_FAULTS=1` and the same variables plus `tests/faults/efsd tests/faults/symlink-replay-client`; check both with `efsd --version`. Artifacts: `$HOME/efs-artifacts/s6-20261124/{tcp,rdma}` (the driver wants them absent or empty), console copies `{tcp,rdma}.out` beside them. Screens: `s6-tcp` on node9900, `s6-rdma` on fstor007, `SCREENDIR=$HOME/.screen`.
+**How each host runs it (corrected Nov 25 and 26 after two stopped starts).** [`scripts/evidence/s6/dry_run_host.sh`](../../../scripts/evidence/s6/dry_run_host.sh) builds `SRC` and the `EFS_FAULTS=1` tree from a base archive (`git archive` of the devel commit, on the shared home) plus a gzipped `git diff --binary BASE HEAD -- . ':!graphify-out'`, then runs one attempt and copies logs and tables to the shared home. The earlier commands on this page were wrong in four ways: `--dir` was on the NFS home, where `efsd` refuses a store (`storage: incompatible, busy or corrupt root`); `SRC` was built without `tests/faults/efsd`, which K125, PN, SC, E3 and the Q cells start from it; the build set no `EFS_GIT_DESCRIBE`, which is the identity `efsd --version` reports and the driver checks; and `EFS_FUSE_PREFIX` was not exported to the driver, whose `G` group rebuilds.
 
 ```bash
-# node9900
-export TMPDIR=/tmp/efs-s6-tmp; mkdir -p $TMPDIR
-SCREENDIR=$HOME/.screen screen -dmS s6-tcp bash -c 'cd /tmp/efs-s6-src && TMPDIR=/tmp/efs-s6-tmp python3 scripts/candidate_run.py --transport tcp --skip SK,SR,SIT,SIR --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha SHA --dir $HOME/efs-artifacts/s6-20261124/tcp > $HOME/efs-artifacts/s6-20261124/tcp.out 2>&1'
-# fstor007
-SCREENDIR=$HOME/.screen screen -dmS s6-rdma bash -c 'cd /tmp/efs-s6-src && TMPDIR=/tmp/efs-s6-tmp python3 scripts/candidate_run.py --transport rdma --rdma-dev mlx5_0 --rdma-ip 172.16.4.127 --skip SK,SR,SIT,SIR --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha SHA --dir $HOME/efs-artifacts/s6-20261124/rdma > $HOME/efs-artifacts/s6-20261124/rdma.out 2>&1'
-# afterwards, on the Mac with both directories copied back (SHA256SUMS first)
+# node9900 (fstor007: tcp -> rdma, EFS_FUSE_PREFIX=/tmp/efs-merge117-fuse RDMA_DEV=mlx5_0 RDMA_IP=172.16.4.127, screen s6-rdma)
+A=$HOME/efs-artifacts/s6-20261124
+SCREENDIR=$HOME/.screen screen -dmS s6-tcp bash -c "EFS_FUSE_PREFIX=/data1/efs/deps/libfuse BRANCH=BRANCH bash $A/dry_run_host.sh tcp SHA $HOME/efs-base-6ede10a1e.tar.gz $A/driver.patch.gz $A > $A/tcp-script.out 2>&1"
+# afterwards, with both directories copied back (SHA256SUMS first)
 python3 scripts/candidate_run.py --combine tcp rdma --plan scripts/candidate_plan.tsv
 ```
 
@@ -157,41 +155,41 @@ Group order and expected wall time (the order of `candidate_groups.tsv`, shortes
 | 11 | RN | 3 | 10 | 600 | 37 |
 | 12 | SANA | 0 | 10 | 900 | 47 |
 | 13 | SANT | 0 | 15 | 1200 | 57 |
-| 14 | K106 | 3 | 20 | 1200 | 72 |
-| 15 | Hh | 3 | 0 | 3600 | 92 |
-| 16 | Hi | 3 | 0 | 3600 | 92 |
-| 17 | G | 3 | 30 | 1800 | 92 |
-| 18 | K111 | 5 | 30 | 7200 | 122 |
-| 19 | ML | 3 | 30 | 1800 | 152 |
-| 20 | LF | 4 | 40 | 2400 | 182 |
-| 21 | Q3T | 3 | 54 | 3240 | 222 |
-| 22 | Q6T | 6 | 55 | 3300 | 276 |
-| 23 | Hg | 3 | 62 | 3720 | 331 |
-| 24 | OT | 3 | 72 | 4320 | 393 |
-| 25 | Q9T | 9 | 80 | 4800 | 465 |
-| 26 | DC | 0 | 120 | 7200 | 545 |
+| 14 | Hh | 3 | 0 | 3600 | 72 |
+| 15 | Hi | 3 | 0 | 3600 | 72 |
+| 16 | G | 3 | 30 | 1800 | 72 |
+| 17 | K111 | 5 | 30 | 7200 | 102 |
+| 18 | ML | 3 | 30 | 1800 | 132 |
+| 19 | K106 | 3 | 32 | 2400 | 162 |
+| 20 | LF | 4 | 40 | 2400 | 194 |
+| 21 | Q6T | 6 | 52 | 3700 | 234 |
+| 22 | Hg | 3 | 62 | 3720 | 286 |
+| 23 | OT | 3 | 72 | 4320 | 348 |
+| 24 | Q3T | 3 | 79 | 5700 | 420 |
+| 25 | Q9T | 9 | 80 | 4800 | 499 |
+| 26 | DC | 0 | 120 | 7200 | 579 |
 
-Total 665 min (11.1 h; the dry run of Nov 25 ran `SAN` as one group, 18 min, ceiling 1,080 s, too short; coordinator, Nov 26); Hh and Hi are unmeasured and counted as 0.
+Total 699 min (11.7 h); the dry run of Nov 25 ran `SAN` as one group, 18 min, ceiling 1,080 s, too short; coordinator, Nov 26); Hh and Hi are unmeasured and counted as 0.
 
 **RDMA order** (file order = run order; start in minutes from the beginning):
 
 | # | group | members | wall min | ceiling s | starts at min |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 1 | Q3R | 3 | 54 | 3240 | 0 |
-| 2 | Q6R | 6 | 55 | 3300 | 54 |
-| 3 | OR | 3 | 74 | 4440 | 109 |
-| 4 | Q9R | 9 | 80 | 4800 | 183 |
+| 1 | Q6R | 6 | 55 | 3300 | 0 |
+| 2 | OR | 3 | 74 | 4440 | 55 |
+| 3 | Q3R | 3 | 75 | 5700 | 129 |
+| 4 | Q9R | 9 | 80 | 4800 | 204 |
 
-Total 263 min (4.4 h); Hh and Hi are unmeasured and counted as 0.
+Total 284 min (4.7 h); Hh and Hi are unmeasured and counted as 0.
 
 The hosts run in parallel, so the dry run takes the TCP host's time. Not yet run on any host: expect setup errors that these numbers do not include.
 
-**K106's "4 of 30" and the group (coordinator, Nov 25).** The count comes from `docs/status/2026-11/k106-halt-fsync-20261112.md` (round 5, Nov 12, lines 254 and 279): `tests/test_k106_halt_fsync_live.py` failed 4 of 30 on devel `8e639ae86` (wave 89) and 4 of 30 on the round-5 branch, a different tree from the fix. The plan page of Nov 24 (lines 45, 152, 261) carries it as "still fails 4 of 30 on the fixed tree". The fix that closes the row is Z2's `ad5ebe700` (Nov 22, wave 115); its page `k106-inflight-halt-z2-20261122.md` reports DATA_COMMIT waiting 6.0 s in 3 of 3 runs and gives no 30-run count for the halt-fsync test. No measurement of that test exists on the fixed tree, so the group `K106` runs it thirty times: each run's rc and seconds are in the log (the output of a failing run too), PASS means 30 of 30 and its reason says so (`VERDICT K106 PASS 30 of 30`), otherwise FAIL with the count (`27 of 30`); a run that prints NOTRUN stops the group as NOTRUN. This run decides whether K106 stays VERIFY. **Ceiling:** 1,200 s = 30 x 40 s, from the 40 s per run the test's docstring and the Nov 12 page give (amd). I did not re-measure it on node9900 or fstor007: both were at load 13 to 15 from other sessions' work on Nov 25, so a timing would be contaminated and would load their runs. If a run takes longer than 40 s on the host, the group ends as TIMEOUT (FAIL, with every finished run in the log); the first dry-run log's per-run seconds are the measurement.
+**K106's "4 of 30" and the group (coordinator, Nov 25).** The count comes from `docs/status/2026-11/k106-halt-fsync-20261112.md` (round 5, Nov 12, lines 254 and 279): `tests/test_k106_halt_fsync_live.py` failed 4 of 30 on devel `8e639ae86` (wave 89) and 4 of 30 on the round-5 branch, a different tree from the fix. The plan page of Nov 24 (lines 45, 152, 261) carries it as "still fails 4 of 30 on the fixed tree". The fix that closes the row is Z2's `ad5ebe700` (Nov 22, wave 115); its page `k106-inflight-halt-z2-20261122.md` reports DATA_COMMIT waiting 6.0 s in 3 of 3 runs and gives no 30-run count for the halt-fsync test. No measurement of that test exists on the fixed tree, so the group `K106` runs it thirty times: each run's rc and seconds are in the log (the output of a failing run too), PASS means 30 of 30 and its reason says so (`VERDICT K106 PASS 30 of 30`), otherwise FAIL with the count (`27 of 30`); a run that prints NOTRUN stops the group as NOTRUN. This run decides whether K106 stays VERIFY. **Ceiling (corrected Nov 26):** 2,400 s. The first ceiling, 1,200 s = 30 x 40 s (the test's docstring, amd), was too short: on node9900 the group was killed after 19 runs of 57 to 72 s (the one passing run 37 s). **Quota (coordinator, Nov 26):** `K106_QUOTA=16G`. With the test's default of 1 GiB per member the quota filled on this host (errno 28, runs stopping near 32,780 operations: about 8,200 files of 256 KiB, 2 GiB logical, 1 GiB per member), which hides what the row is about. 16 GiB is the value `ior_hard.py` uses and is 16 times the volume that filled it; filling it in the 30 s load would need about 1 GB/s logical, against about 80 MB/s observed.
 
 ## Lines for the other sessions (send at the start signal, N = the start time)
 
-- node9900 is in the candidate dry run (TCP) from the start signal for about 11 hours (plan time 658 min, growing if a group is repeated). No other efsd, no build under `/tmp/efs-s6-tmp`, no test there until I say it is free.
-- fstor007 is in the candidate dry run (RDMA, `--skip SK,SR,SIT,SIR`) from the start signal for about 4.5 hours (plan time 263 min). Same rule. I say "fstor007 is free" when the RDMA run ends; the node9900 run goes on after that.
+- node9900 is in the candidate dry run (TCP) from the start signal for about 11.7 hours (plan time 699 min, growing if a group is repeated). No other efsd, no build under `/tmp/efs-s6-tmp`, no test there until I say it is free.
+- fstor007 is in the candidate dry run (RDMA, `--skip SK,SR,SIT,SIR`) from the start signal for about 4.7 hours (plan time 284 min). Same rule. I say "fstor007 is free" when the RDMA run ends; the node9900 run goes on after that.
 
 ## D63 rehearsals (Nov 25, head `291f944e8`)
 
