@@ -18,7 +18,7 @@ living documents stay here, including the dated
 
 ## Current
 
-[K170 acceptance-gate refusal](2026-11/k170-acceptance-refusal-20261125.md): production-extracted deadline-to-EIO defect reproduced; explicit refusal and exact-prefix fix passes local native and ASan/UBSan controls. Linux qualification of this fix remains NOTRUN; historical intermittent 32-writer EIO cause remains unproven. K170 HOLD; soak stopped.
+[K170 nonappend acceptance-gate refusal](2026-11/k170-acceptance-refusal-20261125.md): production-extracted deadline-to-EIO defect reproduced; nonappend explicit refusal/exact-prefix fix passes local native and ASan/UBSan controls. Append matches frozen baseline in 13 parity cases; the separate preexisting reservation-tail regression remains FAIL/OPEN. Linux qualification of this fix remains NOTRUN; historical intermittent 32-writer EIO cause remains unproven. K170 HOLD; soak stopped.
 
 [K170 Linux fixture correction](2026-11/k170-linux-fixture-correction-20261125.md): parent reported full normal/fault links and core fixtures PASS, followed by GCC rejection of a branch fixture before execution. Formatting/archive-identity correction passed Linux retest per parent; PUT-pool GCC TSan fence-warning build correction passes local native/ASan controls, GCC TSan retest pending. K170 remains HOLD; soak stopped.
 

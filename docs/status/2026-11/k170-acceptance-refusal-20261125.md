@@ -1,7 +1,7 @@
-# K170 acceptance-gate refusal: scoped fix, Linux qualification pending
+# K170 nonappend acceptance-gate refusal: Linux qualification pending
 
 Purpose: preserve an explicit pre-body acceptance-gate deadline refusal through
-FUSE stores, including an exact short count when previous pieces were accepted.
+nonappend FUSE stores, including an exact short count when previous pieces were accepted.
 Verdict: local regression and affected controls PASS; full Linux, mounted and
 full-suite qualification of this change NOTRUN. K170 remains HOLD; soak stopped.
 
@@ -50,11 +50,13 @@ The production-extracted reproduction on the base proved both cases separately
 from a genuine store-plus-patch failure.
 
 The gate now returns explicit `-EAGAIN`; all three cache wrappers preserve it
-before calling their inner body operation. The ordinary FUSE store refuses
-without copying/retrying. The vector store releases its current buffer and
+before calling their inner body operation. The ordinary nonappend FUSE store refuses
+without copying/retrying. The nonappend vector store releases its current buffer and
 stops, returning `-EAGAIN` if no piece was accepted, or exactly `size-left` for
 the prior accepted prefix. No consumed receive-buffer bytes are copied again.
-A short count is allowed only for this explicit pre-body gate refusal.
+A short count is allowed only for this explicit pre-body gate refusal in
+nonappend requests. Append retains the base fallback/error/return behavior;
+the explicit wrapper result is treated as the same nonzero failure there.
 
 All five gate callers were audited: the full-owned, regular patch and sparse
 patch wrappers preserve refusal; `efs_client_write` and
@@ -63,8 +65,8 @@ Neither their body execution nor reservation cleanup changes.
 
 ## Results and limits
 
-The new test passes 26 production-path controls, native and ASan/UBSan: normal
-and append stores; first/second whole chunk; initial partial and partial tail;
+The new test passes 26 production-path controls, native and ASan/UBSan: fixed
+nonappend stores and baseline-parity append stores; first/second whole chunk; initial partial and partial tail;
 full-owned fallback patch; multi-chunk rest refusal and successful fallback;
 ordinary store refusal; real copy error even at expiry; and generic inner
 partial failure. It checks exact accepted bytes, EOF, balanced allocation/free,
@@ -79,10 +81,53 @@ explicitly preserves EIO when an inner rest patch partially accepts and fails,
 then writeback fails. This change is not a general partial-storage-failure fix.
 No blanket inference from the current clock relabels real failures.
 
-Append coverage proves sparse-wrapper/store behavior and local pin/stripe
-ownership only. Metadata-owner append reservation/retirement and real mounted
-append short-write behavior remain unqualified by this fixture; those
-protocols are unchanged.
+## Append reservation issue remains OPEN
+
+The actual admitted wrapper, reservation loop, publication-burst functions and
+local EOF reflection were tested against the frozen base, with a modeled
+partial-body store accepting 4 bytes then returning EIO. Reserving 8 at offset
+100 leaves the next append at 108 (expected 104) and reflected EOF 110 after a
+2-byte next append (expected 106). This reproduces the preexisting contract
+failure with injected partial-store EIO; it is not a real mounted reproduction.
+The same test with the fd00 short-store result exposed why that commit's new
+append short return could not be qualified. Full-size unit_end remained paired.
+
+The deliberately failing executable is retained, not included in the passing
+normal suite:
+
+```
+python3 scripts/evidence/k170-append-tail-open.py .
+```
+
+Expected current result: exit 1, FAIL/OPEN. It uses the existing reservation
+fixture's RPC/session model and real production reservation/admitted functions;
+it checks next placement, reflected EOF, and modeled owner watermark. The
+metadata owner's production reserve uses max(physical EOF, watermark) and
+advances watermark by the entire requested length. Completion and abandon
+operate on whole reservation records; no safe suffix rollback was found.
+This fixture does not execute owner transactions, a real mount or remount.
+
+A request-owned acceptance slot was considered but not implemented: holding it
+across reserve success also holds it through fuse_unit_begin, whose overlapping
+unit-cap fallback synchronously REPORTs the same inode and waits on that slot.
+Taking it afterward permits refusal after reservation. No deadline relaxation,
+client-only truncate, new owner protocol or unsafe scope was introduced.
+
+The new refusal/short-count branches are therefore guarded by `!append`.
+Thirteen append cases were run with the actual base 6c96 gate/wrappers/stores
+and the scoped implementation; stdout matched exactly for errno, accepted
+bytes, copy/store/patch/writeback counts, allocation/free, pin/stripe cleanup,
+and modeled EOF. Reproduce against a separate base checkout:
+
+```
+EFS_GATE_APPEND_ONLY=1 EFS_GATE_SOURCE_ROOT=/path/to/base-6c96 python3 tests/test_write_gate_refusal.py
+EFS_GATE_APPEND_ONLY=1 python3 tests/test_write_gate_refusal.py
+```
+
+Compare the two outputs. This is scope isolation, not append correctness
+qualification. The separate reservation-tail bug remains OPEN and needs its
+own ownership/protocol work and live tests. Generic inner partial-failure
+behavior remains unchanged as described above.
 
 The historical 32-writer mounted EIO remains an independently observed open
 failure with an unproven cause. Parent-run controlled 16-writer release/deadline

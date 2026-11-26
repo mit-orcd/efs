@@ -5,7 +5,7 @@ Only the clock, receive copy and storage backend are modeled. No daemon or mount
 from pathlib import Path
 import os,re,resource,shlex,subprocess,tempfile
 from sanitize_env import cflags,wrap,timeout
-root=Path(__file__).resolve().parents[1]
+root=Path(os.environ.get('EFS_GATE_SOURCE_ROOT',Path(__file__).resolve().parents[1]))
 client=(root/'src/client/write.c').read_text()
 fuse=(root/'src/client/efs_fuse/write.c').read_text()
 def fn(source,name):
@@ -98,10 +98,11 @@ int main(int argc,char **argv){
         efs_fuse_write_buf_store(&input,size,offset,42,append);
     int live=0;for(int i=0;i<PUB_SLOTS;i++)live+=pub_slots[i].used;
     assert(live==0&&allocs==frees&&unpins==append&&unlocks==append);
-    if(mode!=12)assert(wbs==0);
+    int append_fallback=append&&(mode==5||mode==6||mode==8||mode==10);
+    assert(wbs==(mode==12||append_fallback));
     if(mode==0||mode==9||mode==11)assert(rc==(int)size&&accepted==size);
-    if(mode==1||mode==5||mode==7||mode==10){assert(rc==-EAGAIN&&accepted==0&&patches==0);}
-    if(mode==2||mode==6||mode==8){assert(rc==16&&accepted==16&&copies==2);}
+    if(mode==1||mode==5||mode==7||mode==10){assert(rc==(append?-EIO:-EAGAIN)&&accepted==0&&patches==0);}
+    if(mode==2||mode==6||mode==8){assert(rc==(append?-EIO:16)&&accepted==16&&copies==2);}
     if(mode==3)assert(rc==-EIO&&accepted==0&&stores==1&&patches==1&&clock_ms<deadline);
     if(mode==4)assert(rc==-EIO&&accepted==0&&stores==0&&patches==0&&clock_ms==deadline);
     if(mode==12)assert(rc==-EIO&&accepted==21&&wbs==1);
@@ -109,6 +110,7 @@ int main(int argc,char **argv){
     assert(memcmp(retained+offset,payload,accepted)==0);
     for(size_t i=(size_t)offset+accepted;i<sizeof(retained);i++)assert(retained[i]==0);
     if(rc>0)assert((size_t)rc==accepted);
+    printf("mode=%d append=%d rc=%d accepted=%zu copies=%d allocs=%d frees=%d stores=%d patches=%d wbs=%d unpins=%d unlocks=%d EOF=%zu\n",mode,append,rc,accepted,copies,allocs,frees,stores,patches,wbs,unpins,unlocks,logical_size);
     return 0;
 }
 '''
@@ -117,11 +119,15 @@ with tempfile.TemporaryDirectory(prefix='efs-write-gate-') as tmp:
     p=Path(tmp)/'gate.c';binary=p.with_suffix('')
     cc=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread']+cflags()+[str(p),'-o',str(binary)]
     p.write_text(code);subprocess.run(cc,check=True)
+    parity=os.environ.get('EFS_GATE_APPEND_ONLY')=='1'
     for mode in range(13):
-        for append in (0,1):subprocess.run(wrap()+[str(binary),str(mode),str(append)],check=True,capture_output=True,timeout=timeout(5))
+        for append in ((1,) if parity else (0,1)):
+            result=subprocess.run(wrap()+[str(binary),str(mode),str(append)],check=True,capture_output=True,text=True,timeout=timeout(5))
+            if parity:print(result.stdout,end='')
+    if parity:raise SystemExit(0)
     # Restore the lossy wrappers: the exact no-acceptance oracle must reject it.
     old=code.replace('if (slot < 0)\n        return slot;','if (slot < 0)\n        return -1;')
     assert old!=code;p.write_text(old);subprocess.run(cc,check=True)
     failed=subprocess.run(wrap()+[str(binary),'1','0'],capture_output=True,text=True,timeout=timeout(5))
-    assert failed.returncode!=0 and 'rc==-EAGAIN' in failed.stderr,failed.stderr
-print('write gate refusal: 26 production-path controls, exact prefixes/bytes/EOF, real errors, plain/append ownership; lossy-wrapper negative control rejected PASS')
+    assert failed.returncode!=0 and 'rc==(append?-EIO:-EAGAIN)' in failed.stderr,failed.stderr
+print('write gate refusal: 26 production-path controls, exact prefixes/bytes/EOF, real errors, nonappend fix/append baseline parity; lossy-wrapper negative control rejected PASS')
