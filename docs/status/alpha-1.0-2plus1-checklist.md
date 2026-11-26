@@ -295,8 +295,9 @@ Historical October 22 legend (retained):
 | K169 | A finished `.efs` query can leak its server stream; new queries stall 8 to 24 s | client and server, `.efs` query export sessions under concurrent queries | VERIFY | no | [K169](k/K169.md) |
 | K170 | A write under client cache pressure fails with ENOMEM instead of waiting | client, write admission under dcache pressure (16 parallel writers on one mount) | OPEN | yes | [K170](k/K170.md) |
 | K171 | close() returns EIO after a PUT stays BUSY for the 8 s flush deadline (seen over RDMA) | client, put-ticket admission and the synchronous flush at close | OPEN | yes | [K171](k/K171.md) |
+| K172 | write() returns EAGAIN or a partial write when the store is slow | client, write admission deadline against a slow store (4 tasks per mount) | OPEN | yes | [K172](k/K172.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 58 VERIFY / 4 CLOSED / 6 DECIDED / 3 OPEN (171 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 58 VERIFY / 4 CLOSED / 6 DECIDED / 4 OPEN (172 rows).
 <!-- K-REGISTER:END -->
 
 
