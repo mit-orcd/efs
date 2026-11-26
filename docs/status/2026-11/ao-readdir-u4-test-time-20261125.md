@@ -100,8 +100,11 @@ Tested source: `18d6a2d5d` (base devel `6ede10a1e`); Mac (Darwin 27.2.0, Apple c
 **The reported failure** is index 295 of another task's `make test` on node9900 (K170 run, head `12b5d017a`):
 `timings.tsv` has `rc=1` after **0.3 s**, and `summary.txt` a `CalledProcessError` on
 `wait_queue_witness.py`, not a `TimeoutExpired` (read with `grep` in `~/efs-artifacts/k170-20261124/final/`).
-`final/u4-rerun.log` passes. The case's own log was not found, so the assertion is unknown; a quick exit 1
-fits the race below (its abort makes the witness exit 1) but does not show it was that. No time limit was involved, and both 5 s limits stand.
+`final/u4-rerun.log` passes. That task's session confirms (its message, not re-read here) that no
+`TimeoutExpired` was logged and the witness printed nothing; the case log and the temporary `build.log` and
+`run.log` are gone. So the build or the queue run failed, and which one and why are unknown: the exit fits the
+race below (its abort printed only to `run.log`) but does not show it was that. The witness now prints the
+failing step's exit codes and log tail to stderr. No time limit was involved, and both 5 s limits stand.
 
 **The race is in the witness, not in the product code it compiles.** The `efs_lock_blocked` stub aborted if lock
 state was read while any receipt was visible. In the CANCEL stage the witness's main thread publishes the
