@@ -19,7 +19,10 @@ groups.tsv (a FAIL, or a group left `started`, whose log is scanned for FAIL lin
 Each group of scripts/candidate_groups.tsv runs once in SRC with a ceiling (timeout_s): on a timeout or interrupt the group and
 every process it started are killed (SIGTERM, then SIGKILL; a stop request is held back until the record is on disk, then stops the run) and its log is still read. Group verdict:
 a `VERDICT <name> FAIL` line, a `VERDICT: FAIL` line, or a failed repetition in an own-run batch is FAIL whatever the exit code
-and even after a timeout; exit 0 PASS, exit 3 or 77 NOTRUN, other exits FAIL; a NOTRUN verdict line, or a `proof` the output does
+and even after a timeout; an own-run batch cut at its ceiling with no failed repetition is NOTRUN. A row on a batch is judged by
+the repetitions its `reps` column names (checks `OT/label`; `*` the whole batch; `-` none answers): FAIL if one of them failed,
+NOTRUN if one did not run in full or (RDMA) does not show the transport, else PASS. Whatever failed in a group and fails no row
+gets a line of its own (`no row: key`) and fails the run; exit 0 PASS, exit 3 or 77 NOTRUN, other exits FAIL; a NOTRUN verdict line, or a `proof` the output does
 not show, is NOTRUN. G (make test-all through scripts/make_test_summary.sh) answers each recipe test of a row from this run's own
 timings.tsv and summary.txt (stale ones are deleted first) and only when G finished; --make-test DIR is used only when G is not
 run here and DIR/commit names --sha (the operator's word). Q cells answer each row from the gates it names in run.json, or from
@@ -145,17 +148,46 @@ def gates_for(spec, cell):
 
 
 def scan(out, g):
-    """Failures a group's log already shows: [(gate or '', reason)]. Read for a group that never got its record (the driver died)."""
+    """Failures a group's logs show: [(gate, repetition label or '', reason)]."""
     f = out / 'logs' / f'{g}.log'
     text = f.read_text(errors='replace') if f.is_file() else ''
-    if g in SUBLOGS:
-        text += ''.join(x.read_text(errors='replace') for x in sorted((out / g.lower()).rglob('*.log')))
-    bad = []
     if CELL.fullmatch(g):
-        bad = [(x, f'{g} gate {x}: a FAIL line in the log') for x in dict.fromkeys(CELL_FAIL.findall(text))]
-    elif FAIL_LINE.search(text) or (g in SUBLOGS and failed_reps(out, g)):
-        bad = [('', f'{g}: a FAIL line or failed repetition in the log of an unfinished group')]
-    return bad
+        return [(x, f'{g} gate {x}: a FAIL line in the log') for x in dict.fromkeys(CELL_FAIL.findall(text))]
+    bad = [(x, f'{g} {why}') for x, (v, why) in rep_checks(out, g).items() if v == 'FAIL'] if g in SUBLOGS else []
+    return bad + ([('', f'{g}: a FAIL line in the group log')] if FAIL_LINE.search(text) else [])
+
+
+def rep_checks(out, g, proof='-'):
+    """{label: (verdict, why)} of an own-run batch: planned.tsv (run_cmds.sh, written before the first repetition) names the
+    repetitions owed, results.tsv those that finished, label-i.log what each showed. proof: what every repetition's log must show."""
+    owed, done = {}, {}
+    d = out / g.lower()
+    for f in sorted(d.rglob('planned.tsv')):
+        for c in (l.split('\t') for l in f.read_text(errors='replace').splitlines()[1:]):
+            if len(c) == 2 and c[1].isdigit():
+                owed[c[0]] = int(c[1])
+    for f in sorted(d.rglob('results.tsv')):
+        for c in (l.split('\t') for l in f.read_text(errors='replace').splitlines()[1:]):
+            if len(c) >= 3:
+                done.setdefault(c[0], []).append((c[1], c[2]))
+    res = {}
+    for label in sorted(set(owed) | set(done)):
+        ran, n = done.get(label, []), owed.get(label)
+        logs = {x.name: x.read_text(errors='replace') for x in sorted(d.rglob(f'{label}-[0-9]*.log'))}
+        bad = next((f'{label} rep {i} rc {rc}' for i, rc in ran if rc != '0'), '') or next(
+            (f'{label}: a FAIL line in {name}' for name, text in logs.items() if FAIL_LINE.search(text)), '')
+        unproven = [i for i, _ in ran if proof != '-' and not re.search(proof, logs.get(f'{label}-{i}.log', ''))]
+        if bad:
+            res[label] = 'FAIL', bad
+        elif n is None or len(ran) < n:
+            res[label] = 'NOTRUN', f'{label}: {len(ran)} of {n if n is not None else "?"} repetitions ran'
+        elif said := next((m[0] for t in logs.values() if (m := NOTRUN_LINE.search(t))), ''):
+            res[label] = 'NOTRUN', f'{label}: {said[:120]!r}'
+        elif unproven:
+            res[label] = 'NOTRUN', f'{label}: transport not shown by rep {",".join(unproven)}'
+        else:
+            res[label] = 'PASS', f'{label} {len(ran)} of {n} repetitions ok'
+    return res
 
 
 def checks(r, groups, mt, out, a):
@@ -167,8 +199,14 @@ def checks(r, groups, mt, out, a):
         gr = a.groups_all[g]
         sec = float(rec['wall_s']) if rec else 0.0
         cell = CELL.fullmatch(g)
-        names = ((gates_for(r['gates'], g) if r['gates'] != '-' else []) or [g]) if cell else ['']  # a cell is always keyed cell/gate
-        key = lambda x: f'{g}/{x}' if cell else g
+        batch = g in SUBLOGS
+        if cell:  # a cell is always keyed cell/gate
+            names = gates_for(r['gates'], g) or [g]
+        elif batch:  # keyed batch/label; '' is the whole batch (reps item `*`, or none), '-' says no repetition answers
+            names = ['' if x == '*' else x for x in gates_for(r['reps'], g) or ['*']]
+        else:
+            names = ['']
+        key = lambda x: f'{g}/{x}' if x else g
         if g == 'G':
             if rec is None and not a.make_test:
                 res += [(f'G/{t}', 'SKIP', f'{t}: G not run here', 0.0) for t in r['tests'].split(',') if t != '-']
@@ -179,6 +217,13 @@ def checks(r, groups, mt, out, a):
             why = (f'skipped in this attempt: {a.skip}' if g in a.skip.split(',') else f'{g} needs a {gr["transport"]} host'
                    if gr['transport'] not in ('any', a.transport) else f'{g} not run')
             res += [(key(x), 'SKIP', why, 0.0) for x in names]
+        elif batch and names != ['']:  # judged by its own repetitions: a ceiling or a stop leaves only those not run NOTRUN
+            reps, died = rep_checks(out, g, gr['proof']), rec['status'] == 'started'
+            for x in names:
+                v, why = reps.get(x, ('NOTRUN', 'no repetition of this batch answers this row' if x == '-' else f'{x}: not among the repetitions of this attempt'))
+                if died and v == 'PASS':  # the driver died in the group: no record, so no pass
+                    v, why = 'NOTRUN', f'{x}: {g} started, no record'
+                res.append((f'{g}/{x}', v, f'{g} {why}', sec))
         elif rec['status'] == 'started':  # no record: what its log already shows
             bad = dict(scan(out, g))
             res += [(key(x), 'FAIL' if x in bad or (not cell and bad) else 'NOTRUN', next(iter(bad.values()), f'{g} started, no record'), 0.0) for x in names]
@@ -200,7 +245,12 @@ def checks(r, groups, mt, out, a):
                     v, why = 'NOTRUN', f'{g} gate {x}: not shown to be rdma, no result.json records {a.rdma_dev} as present'
                 res.append((f'{g}/{x}', v, why, sec))
         else:
-            res.append((g, rec['verdict'], f'{g} {rec["note"]}', sec))
+            v, why = rec['verdict'], f'{g} {rec["note"]}'
+            if batch:  # the whole batch: every repetition, with its transport proof
+                for rv, rwhy in rep_checks(out, g, gr['proof']).values():
+                    if RANK[rv] > RANK[v]:
+                        v, why = rv, f'{g} {rwhy}'
+            res.append((g, v, why, sec))
     return res
 
 
@@ -268,23 +318,30 @@ def rdma_shown(out, g, dev):
     return False
 
 
-def failed_reps(out, g):
-    """First failed repetition in the own-run batch's results.tsv files (label, i, rc, seconds), or ''."""
-    for f in sorted((out / g.lower()).rglob('results.tsv')):
-        for line in f.read_text(errors='replace').splitlines()[1:]:
-            c = line.split('\t')
-            if len(c) >= 3 and c[2] != '0':
-                return f'{c[0]} rep {c[1]} rc {c[2]}'
-    return ''
+def rep_counts(out, g):
+    """(repetitions finished, repetitions owed) of an own-run batch."""
+    ran, owed = 0, 0
+    for name in ('results.tsv', 'planned.tsv'):
+        for f in (out / g.lower()).rglob(name):
+            c = [l.split('\t') for l in f.read_text(errors='replace').splitlines()[1:]]
+            if name == 'results.tsv':
+                ran += sum(1 for x in c if len(x) >= 3)
+            else:
+                owed += sum(int(x[1]) for x in c if len(x) == 2 and x[1].isdigit())
+    return ran, owed
 
 
 def outcome(g, gr, rc, status, text, out):
     """(verdict, note) of one finished group. A recorded failure is read first: it survives a timeout or an interrupt."""
     bad = FAIL_LINE.search(text)
-    rep = failed_reps(out, g) if g in SUBLOGS else ''
+    reps = rep_checks(out, g) if g in SUBLOGS else {}
+    rep = next((why for v, why in reps.values() if v == 'FAIL'), '')
     if bad or rep:
         return 'FAIL', (f'{status}, ' if status != 'done' else '') + (rep or f'a FAIL line: {bad.group(0)[:100]!r}')
     if status == 'timeout':
+        ran = rep_counts(out, g) if g in SUBLOGS else (0, 0)
+        if ran[0]:  # a batch ceiling does not fail repetitions that passed; its rows are judged per repetition
+            return 'NOTRUN', f'TIMEOUT after {gr["timeout_s"]} s with no failed repetition: {ran[0]} ran, {ran[1] - ran[0]} did not'
         return 'FAIL', f'TIMEOUT after {gr["timeout_s"]} s'
     if status == 'interrupted':
         return 'NOTRUN', 'interrupted'
@@ -410,6 +467,32 @@ def write_groups(out, groups):
     put(out / 'groups.tsv', GROUP_HEAD + ''.join('\t'.join(str(r[k]) for k in GROUP_HEAD.split()) + '\n' for r in groups.values()))
 
 
+def unowned(res, groups, mt, out):
+    """[(key, group, reason)] of what failed in a group and no row of this attempt fails on: a failed gate or repetition never fails
+    nothing. A group that failed with nothing more specific to name is listed itself."""
+    owned = {c[0] for x in res for c in x[4] if c[4] == 'FAIL'}
+    lines = []
+    for g, rec in groups.items():
+        if CELL.fullmatch(g):
+            seen = gate_map(read_json(out / 'logs' / f'{g}.run.json')) or {}
+            names = dict.fromkeys([x for x, v in seen.items() if v == 'FAIL'] + [x for x, _ in scan(out, g)])
+            bad = {f'{g}/{x}': f'{g} gate {x} failed' for x in names}
+        elif g in SUBLOGS:
+            bad = {f'{g}/{x}' if x else g: why for x, why in scan(out, g)}
+        elif g == 'G':
+            tests = [k[2:] for k in owned if k.startswith('G/')]
+            left = [c for c in (mt[0][1] if mt[0] else []) if not any(re.search(rf'(?<![\w]){re.escape(t)}(?![\w])', c) for t in tests)]
+            bad = {'G': 'failed in G: ' + '; '.join(left)[:300]} if left else {}
+            if tests and not left:
+                continue
+        else:
+            bad = {}
+        if not bad and rec['verdict'] == 'FAIL' and not any(k.split('/')[0] == g for k in owned):
+            bad = {g: f'{g} {rec["note"]}'}
+        lines += [(k, g, why.replace('\t', ' ').replace('\n', ' ')) for k, why in bad.items() if k not in owned and g not in owned]
+    return lines
+
+
 def emit(rows, groups, a, out):
     """Evaluate every selected row now; write the files unless out is None."""
     mt = (make_test_results(out / 'make-test', a.sha) if 'G' in groups else make_test_results(a.make_test, a.sha) if a.make_test
@@ -417,6 +500,8 @@ def emit(rows, groups, a, out):
     if 'G' in groups and mt[0] is None:
         mt = (None, f'G {groups["G"]["status"]}, rc {groups["G"]["rc"]}: no result ({groups["G"]["note"]})')
     res = [(r['row'], *row_result(r, groups, mt, out, a), r['groups']) for r in rows]
+    if out is not None:
+        res += [(f'no row: {k}', 'FAIL', why, float(groups[g]['wall_s']), [(k, 'FAIL', why, 0.0, 'FAIL')], g) for k, g, why in unowned(res, groups, mt, out)]
     md = [f'Candidate `{a.sha}`, host {socket.gethostname()}', '', '| row | verdict | reason | wall |', '| --- | --- | --- | ---: |'] + [
         f'| {row} | {v} | {why} | {sec:.0f} s |' for row, v, why, sec, _, _ in res]
     count = {v: sum(1 for x in res if x[1] == v) for v in RANK}
@@ -485,7 +570,7 @@ def combine(dirs, incomplete_ok=False, ignore=(), plan=None):
             for g in filter(lambda x: x in grp and grp[x]['status'] == 'started', r['groups'].split(',')):  # the driver died in g
                 bad = dict(scan(d, g))
                 for k in [x for x in mine if x.split('/')[0] == g] or [g]:
-                    mine[k] = 'FAIL' if k.partition('/')[2] in bad or (bad and '' in bad) else worst([mine.get(k, 'NOTRUN'), 'NOTRUN'])
+                    mine[k] = 'FAIL' if k.partition('/')[2] in bad or '' in bad or (bad and '/' not in k) else worst([mine.get(k, 'NOTRUN'), 'NOTRUN'])
             for k, v in mine.items():
                 ign = skip.get((d.resolve(), k.split('/')[0]))
                 if ign and v == 'NOTRUN':
@@ -495,6 +580,15 @@ def combine(dirs, incomplete_ok=False, ignore=(), plan=None):
                     notes.setdefault(row, []).append(f'{ign}: a FAIL cannot be ignored')
                 keys.setdefault(row, {}).setdefault(k, []).append(v)
             keys.setdefault(row, {})
+        failed = {k for r in rows for k, v in (c.rpartition(':')[::2] for c in r['checks'].split(',') if c) if v == 'FAIL'}
+        for g in (g for g, x in grp.items() if x['status'] == 'started'):  # the driver died in g: its failures that no row names
+            mine = {k for r in rows for k in (c.rpartition(':')[0] for c in r['checks'].split(',') if c) if k.split('/')[0] == g and g in r['groups'].split(',')}
+            for x, why in scan(d, g):
+                k = f'{g}/{x}' if x else g
+                covered = k in failed or g in failed or k in mine or g in mine or (not x and mine)  # a row naming it was failed above
+                if not covered:
+                    keys.setdefault(f'no row: {k}', {})[k] = ['FAIL']
+                    attempts.setdefault(f'no row: {k}', []).append(f'{d.name}: {why}')
     out = [f'Candidate `{next(iter({r["sha"] for _, rows, _, _ in runs for r in rows}))}`', '', '| row | verdict | attempts |', '| --- | --- | --- |']
     bad = False
     for r in (table(plan) if plan else []):

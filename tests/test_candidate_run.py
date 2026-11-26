@@ -67,9 +67,15 @@ def plan_errors(root, plan, groups, gate_names=None):
             errors.append(f'{r["row"]}: tier b names no test')
         if r['tier'] == 'a' and r['groups'] == 'G' and r['tests'] == '-':
             errors.append(f'{r["row"]}: tier a with only G and no recipe test has no evidence')
-        cells = [g for g in r['groups'].split(',') if re.fullmatch(r'Q\d[TR]', g)]
-        if cells and r['gates'] == '-':
-            errors.append(f'{r["row"]}: Q cells but no gates')
+        for g in r['groups'].split(','):
+            if cr.CELL.fullmatch(g) and not cr.gates_for(r['gates'], g):
+                errors.append(f'{r["row"]}: {g} names no gate')
+            if g in cr.SUBLOGS and g in gr:
+                named = cr.gates_for(r.get('reps', '-'), g)
+                if not named:
+                    errors.append(f'{r["row"]}: {g} names no repetition')
+                have = batch_labels(root, gr[g]['command'])
+                errors += [f'{r["row"]}: repetition {x} is not in {g}' for x in named if x not in ('*', '-') and x not in have]
         if gate_names is not None and r['gates'] != '-':
             for item in r['gates'].split(';'):
                 errors += [f'{r["row"]}: gate {x} is not a qualify gate' for x in item.partition('=')[2].split('+') if x not in gate_names]
@@ -77,12 +83,30 @@ def plan_errors(root, plan, groups, gate_names=None):
         for path in re.findall(r'(?<![\w/])((?:scripts|tests)/[\w./-]+\.(?:py|sh|cmds))', g['command']):
             if not (root / path).is_file():
                 errors.append(f'group {g["group"]}: {path} does not exist')
+    for g in (g for g in gr if g in cr.SUBLOGS):
+        have = batch_labels(root, gr[g]['command'])
+        errors += [f'group {g}: two command files have repetition {x}' for x in sorted(set(have)) if have.count(x) > 1]
     return errors
+
+
+def batch_labels(root, command):
+    """Repetition labels an own-run batch command runs: the command files own_runs.sh lists for the transport, or the one given."""
+    words = command.split()
+    if words[0].endswith('own_runs.sh'):
+        names = re.search(rf'(?m)^\s*{words[-1]}\)\s+set -- (.*?);;', (root / words[0]).read_text())[1].split()
+        dirs = ('scripts/evidence/task-ey/controller/h', 'scripts/evidence/x6', 'scripts/evidence/task-gh')
+        files = [next(root / d / f'{n}.cmds' for d in dirs if (root / d / f'{n}.cmds').is_file()) for n in names]
+    else:
+        files = [root / w for w in words if w.endswith('.cmds') and (root / w).is_file()]
+    return [l.split('\t')[0] for f in files for l in f.read_text().splitlines() if l.strip() and not l.startswith('#')]
 
 
 class Plan(unittest.TestCase):
     def test_tree(self):
         self.assertEqual(plan_errors(ROOT, ROOT / 'scripts/candidate_plan.tsv', ROOT / 'scripts/candidate_groups.tsv', qualify_gates(ROOT)), [])
+        unanswered = [(r['row'], g) for r in cr.table(ROOT / 'scripts/candidate_plan.tsv') for g in r['groups'].split(',')
+                      if g in cr.SUBLOGS and cr.gates_for(r['reps'], g) == ['-']]
+        self.assertEqual(unanswered, [('K043', 'OR')])  # rdma-h04 has no k43 repetition: a new `-` needs a ruling
 
     def test_negative_controls(self):
         with tempfile.TemporaryDirectory(prefix='efs-candidate-plan-') as d:
@@ -103,6 +127,16 @@ class Plan(unittest.TestCase):
             (d / 'p.tsv').write_text(head + 'K001\ta\tG\t-\t-\ttcp\t3\t1\nK002\ta\tQ3T\t-\t-\ttcp\t3\t1\n')
             self.assertEqual(plan_errors(d, d / 'p.tsv', d / 'g.tsv')[:2],
                              ['K001: tier a with only G and no recipe test has no evidence', 'K002: group Q3T is not in the groups file'])
+            (d / 'g2.tsv').write_text((d / 'g.tsv').read_text() + 'OT\ttcp\t3\t1\t9\tx\t-\tscripts/r.sh x.cmds\nQ3T\ttcp\t3\t1\t9\tx\t-\ttrue\nQ3R\trdma\t3\t1\t9\tx\t-\ttrue\n')
+            (d / 'x.cmds').write_text('one\t2\ttrue\none\t1\ttrue\n')
+            wide = head.replace('gates', 'gates\treps')
+            (d / 'p.tsv').write_text(wide + 'K001\ta\tQ3T,Q3R\t-\tQ3T=g\t-\ttcp\t3\t1\nK002\ta\tOT\t-\t-\t-\ttcp\t3\t1\n')
+            errs = plan_errors(d, d / 'p.tsv', d / 'g2.tsv')
+            for want in ('K001: Q3R names no gate', 'K002: OT names no repetition', 'group OT: two command files have repetition one'):
+                self.assertIn(want, errs)
+            self.assertNotIn('K001: Q3T names no gate', errs)
+            (d / 'p.tsv').write_text(wide + 'K002\ta\tOT\t-\t-\tOT=one+two\ttcp\t3\t1\n')
+            self.assertIn('K002: repetition two is not in OT', plan_errors(d, d / 'p.tsv', d / 'g2.tsv'))
             (d / 'p.tsv').write_text(head + 'K001\tb\tG\ttest_a\t-\ttcp\t3\t1\nK001\tb\tG\ttest_a\t-\ttcp\t3\t1\nK002\ta\tZ\t-\t-\ttcp\t3\t1\n'
                                      'K003\tb\tG\ttest_gone\t-\ttcp\t3\t1\n')
             errs = plan_errors(d, d / 'p.tsv', d / 'g.tsv')
@@ -158,8 +192,8 @@ class Driver(unittest.TestCase):
         self.stub_efsd(SHA)
         (self.d / 'groups.tsv').write_text('group\ttransport\tmembers\twall_min\ttimeout_s\tceiling_src\tproof\tcommand\n' + ''.join(
             f'{g}\t{t}\t3\t1\t{to}\ttest\t{pr}\t{c}\n' for g, t, to, pr, c in GROUPS))
-        (self.d / 'plan.tsv').write_text('row\ttier\tgroups\ttests\tgates\ttransport\tmembers\twall_min\n' + ''.join(
-            '\t'.join(r) + '\ttcp\t3\t1\n' for r in PLAN))
+        (self.d / 'plan.tsv').write_text('row\ttier\tgroups\ttests\tgates\treps\ttransport\tmembers\twall_min\n' + ''.join(
+            '\t'.join(r) + '\t-\ttcp\t3\t1\n' for r in PLAN))
         self.fixture(self.d / 'mt', SHA)  # what G's command copies into the tree
         self.n = 0
 
@@ -273,6 +307,97 @@ class Driver(unittest.TestCase):
         self.assertEqual(v['K025']['verdict'], 'FAIL')  # a gate that failed stays failed without the proof
         self.assertIn('Q6R/g1:FAIL,Q6R/g2:NOTRUN', v['K025']['checks'] if 'checks' in v['K025'] else '')
 
+    def batch(self, rows, command, timeout=30, proof='-', group='OT', transport='tcp'):
+        """One own-run batch group and plan rows (row, reps) on it."""
+        (self.d / 'plan.tsv').write_text('row\ttier\tgroups\ttests\tgates\treps\ttransport\tmembers\twall_min\n' + ''.join(
+            f'{r}\ta\t{group}\t-\t-\t{group}={x}\t{transport}\t3\t1\n' for r, x in rows))
+        return (f'group\ttransport\tmembers\twall_min\ttimeout_s\tceiling_src\tproof\tcommand\n'
+                f'{group}\t{transport}\t3\t1\t{timeout}\ttest\t{proof}\t{command}\n')
+
+    def fake_batch(self, owed, ran, logs=None, after='', group='OT'):
+        """A script writing what run_cmds.sh writes: owed {label: reps}, ran [(label, i, rc)], logs {label-i: text}."""
+        def tsv(head, rows):  # the text of a printf: literal backslash-t and backslash-n
+            return ''.join('\\t'.join(map(str, r)) + '\\n' for r in [head, *rows])
+        planned, results = tsv(('label', 'reps'), owed.items()), tsv(('label', 'i', 'rc', 'seconds'), [(*r, 1) for r in ran])
+        body = ['set -e', f'd="$1/{group.lower()}/x"; mkdir -p "$d"', f'printf "{planned}" > "$d/planned.tsv"', f'printf "{results}" > "$d/results.tsv"']
+        body += [f'echo "{text}" > "$d/{name}.log"' for name, text in (logs or {}).items()]
+        (self.d / 'batch.sh').write_text('\n'.join(body + [after]) + '\n')
+        return f'bash {self.d}/batch.sh {{DIR}}'
+
+    def test_ceiling_leaves_only_the_cut_repetitions_notrun(self):
+        """Tonight's OT: 100 repetitions owed, 92 ran with rc 0, then the ceiling."""
+        owed = {'a': 79, 'b': 12, 'part': 3, 'none': 6}
+        ran = [(k, i, 0) for k, n in (('a', 79), ('b', 12), ('part', 1)) for i in range(1, n + 1)]
+        self.assertEqual((sum(owed.values()), len(ran)), (100, 92))
+        cmd = self.fake_batch(owed, ran, after='sleep 60')
+        groups = self.batch([('K001', 'a+b'), ('K002', 'part'), ('K003', 'none'), ('K004', 'a+none'), ('K005', '*'), ('K006', '-')], cmd, timeout=2)
+        rc, _ = self.go(groups=groups)
+        v = self.verdicts()
+        self.assertEqual({k: x['verdict'] for k, x in v.items()},
+                         dict(K001='PASS', K002='NOTRUN', K003='NOTRUN', K004='NOTRUN', K005='NOTRUN', K006='NOTRUN'))
+        self.assertEqual(rc, 0)
+        self.assertIn('92 ran, 8 did not', cr.table(self.out / 'groups.tsv')[0]['note'])
+        self.assertIn('part: 1 of 3 repetitions ran', v['K002']['reason'])
+        self.assertIn('OT/a:PASS,OT/none:NOTRUN', v['K004']['checks'])
+        t = self.table_of(cr.combine([self.out])[0])
+        self.assertEqual([t[k].split('|')[2].strip() for k in ('K001', 'K002')], ['PASS', 'NOTRUN'])
+
+    def test_a_row_fails_only_on_its_own_repetitions(self):
+        cmd = self.fake_batch({'a': 1, 'b': 2, 'c': 1}, [('a', 1, 0), ('b', 1, 0), ('b', 2, 7), ('c', 1, 0)],
+                              {'c-1': 'VERDICT K9 FAIL lost'}, after='exit 1')
+        rc, text = self.go(groups=self.batch([('K001', 'a'), ('K002', 'a+b')], cmd))
+        v = self.verdicts()
+        self.assertEqual((v['K001']['verdict'], v['K002']['verdict'], rc), ('PASS', 'FAIL', 1))
+        self.assertIn('b rep 2 rc 7', v['K002']['reason'])
+        self.assertEqual(v['no row: OT/c']['verdict'], 'FAIL')  # c failed and no row names it
+        self.assertNotIn('no row: OT/b', v)
+        text, bad = cr.combine([self.out])
+        self.assertTrue(bad)
+        self.assertIn('| no row: OT/c | FAIL |', text)
+
+    def test_a_failed_group_that_fails_no_row_gets_its_own_line(self):
+        cmd = self.fake_batch({'a': 1}, [('a', 1, 0)], after='exit 2')
+        rc, _ = self.go(groups=self.batch([('K001', 'a')], cmd))
+        v = self.verdicts()
+        self.assertEqual((v['K001']['verdict'], v['no row: OT']['verdict'], rc), ('PASS', 'FAIL', 1))
+        self.assertIn('rc 2', v['no row: OT']['reason'])
+
+    def test_a_failed_gate_that_no_row_names(self):
+        self.go('--rows', 'K024', '--groups', 'Q6T')  # malformed run.json: K024 fails on g1, nothing is left over
+        self.assertNotIn('no row:', (self.out / 'results.tsv').read_text())
+        (self.d / 'plan.tsv').write_text((self.d / 'plan.tsv').read_text() + 'K030\ta\tQ6R\t-\t*=g2\t-\ttcp\t3\t1\n')
+        rc, _ = self.go('--rows', 'K030', '--transport', 'rdma', '--rdma-dev', 'mlx5_0', '--rdma-ip', '10.0.0.1')  # Q6R: g1 FAIL, g2 PASS
+        self.assertEqual((self.verdicts()['no row: Q6R/g1']['verdict'], rc), ('FAIL', 1))
+        text, bad = cr.combine([self.out])
+        self.assertEqual((bad, '| no row: Q6R/g1 | FAIL |' in text), (True, True))
+
+    def test_a_dead_driver_keeps_a_failure_no_row_names(self):
+        self.go('--rows', 'K001')
+        self.base = self.out
+        d = self.attempt('dead-batch', [('K023', 'NOTRUN', 'OT', 'OT/a:NOTRUN')], 'OT\tstarted\t\t0\tlogs/OT.log\tNOTRUN\tstarted, no record\n', complete='interrupted')
+        x = d / 'ot' / 'x'
+        x.mkdir(parents=True)
+        (x / 'results.tsv').write_text('label\ti\trc\tseconds\nz\t1\t3\t1\n')
+        text, bad = cr.combine([d], incomplete_ok=True)
+        self.assertEqual((bad, '| no row: OT/z | FAIL |' in text, '| NOTRUN |' in self.table_of(text)['K023']), (True, True, True))
+
+    def test_rdma_batch_proof_is_per_repetition(self):
+        line = 'MEMBER-TRANSPORT 3 efsd: transport rdma: rdma on mlx5_0'
+        cmd = self.fake_batch({'a': 1, 'b': 2}, [('a', 1, 0), ('b', 1, 0), ('b', 2, 0)], {'a-1': line, 'b-1': line, 'b-2': 'quiet'}, group='OR')
+        groups = self.batch([('K001', 'a'), ('K002', 'b'), ('K003', '*')], cmd, proof='(?m)^MEMBER-TRANSPORT +\\d+ efsd: transport rdma: rdma on', group='OR', transport='rdma')
+        self.go('--transport', 'rdma', '--rdma-dev', 'mlx5_0', '--rdma-ip', '10.0.0.1', groups=groups)
+        v = self.verdicts()
+        self.assertEqual([v[k]['verdict'] for k in ('K001', 'K002', 'K003')], ['PASS', 'NOTRUN', 'NOTRUN'])
+        self.assertIn('transport not shown by rep 2', v['K002']['reason'])
+
+    def test_run_cmds_writes_what_it_owes_first(self):
+        cmds = self.d / 'c.cmds'
+        cmds.write_text('# note\nalpha\t2\ttrue\n\nbeta\t1\techo ran\n')
+        run = [str(ROOT / 'scripts/evidence/x6/run_cmds.sh'), str(self.d), str(self.d), str(self.d / 'o'), 'n', 'tcp', str(cmds)]
+        subprocess.run(['bash', *run], check=True, env=dict(os.environ, PLAN_ONLY='1'))
+        self.assertEqual((self.d / 'o/n/planned.tsv').read_text(), 'label\treps\nalpha\t2\nbeta\t1\n')
+        self.assertEqual(sorted(p.name for p in (self.d / 'o/n').iterdir()), ['planned.tsv'])
+
     def test_interrupt(self):
         text = (self.d / 'groups.tsv').read_text().replace('echo run >> {DIR}/count', f'kill -INT {os.getpid()}; sleep 30')
         self.go('--rows', 'K001,K021', groups=text)
@@ -362,7 +487,7 @@ class Driver(unittest.TestCase):
         text = (self.d / 'groups.tsv').read_text().replace('echo run >> {DIR}/lastcount', 'true').replace(
             'echo run >> {DIR}/count', 'true')
         text += f'Q9T\ttcp\t3\t1\t30\ttest\t-\techo "[2026-11-24T10:00:00.123+00:00] gate g1 FAIL boom"; kill -INT {os.getpid()}; sleep 30\n'
-        (self.d / 'plan.tsv').write_text((self.d / 'plan.tsv').read_text() + 'K026\ta\tQ9T\t-\t*=g1\ttcp\t3\t1\n')
+        (self.d / 'plan.tsv').write_text((self.d / 'plan.tsv').read_text() + 'K026\ta\tQ9T\t-\t*=g1\t-\ttcp\t3\t1\n')
         self.assertEqual(self.go('--rows', 'K026', groups=text)[0], 1)  # an interrupted attempt exits non-zero
         self.assertEqual(self.verdicts()['K026']['verdict'], 'FAIL')
 

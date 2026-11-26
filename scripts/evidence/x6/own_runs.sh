@@ -10,5 +10,7 @@ case $tr in
   *) echo "usage: $0 SRC FAULTS OUT tcp|rdma" >&2; exit 2;;
 esac
 rc=0
-for n in "$@"; do f=$h/$n.cmds; [ -f "$f" ] || f=$here/$n.cmds; [ -f "$f" ] || f=$here/../task-gh/$n.cmds; "$here/run_cmds.sh" "$S" "$F" "$out" "$n" "$tr" "$f" || rc=1; done
+for plan in 1 ""; do  # first every command file's planned.tsv, so a batch cut at its ceiling shows what it did not run
+  for n in "$@"; do f=$h/$n.cmds; [ -f "$f" ] || f=$here/$n.cmds; [ -f "$f" ] || f=$here/../task-gh/$n.cmds; PLAN_ONLY=$plan "$here/run_cmds.sh" "$S" "$F" "$out" "$n" "$tr" "$f" || rc=1; done
+done
 exit $rc

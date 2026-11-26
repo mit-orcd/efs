@@ -3,13 +3,16 @@
 # scripts/evidence/task-ey/controller/h/*.cmds) on THIS host, any host. Lines are "label<TAB>reps<TAB>command".
 # $S = SRC (candidate tree), $F = FAULTS (EFS_FAULTS=1 tree: make EFS_FAULTS=1 efsd efs-fuse efs-mgmt), $T = a fresh
 # per-repetition TMPDIR, $KEEP = OUT.keep/NAME/label-i for files a command keeps (outside OUT: nothing there is scanned
-# for verdicts). TRANSPORT tcp|rdma; rdma needs RDMA_DEV (HCA, e.g. mlx5_0) and RDMA_IP (that HCA's IPv4,
+# for verdicts). PLAN_ONLY=1 writes OUT/NAME/planned.tsv and runs nothing. TRANSPORT tcp|rdma; rdma needs RDMA_DEV (HCA, e.g. mlx5_0) and RDMA_IP (that HCA's IPv4,
 # used by the pump and k05 commands) in the environment. Output: OUT/NAME/{results.tsv,label-i.log}. Exit 1 if any rep fails.
 set -u
 S=$1; F=$2; out=$3/$4; tr=$5; cmds=$6
 [ -d "$S" ] && [ -f "$cmds" ] || { echo "usage: $0 SRC FAULTS OUT NAME tcp|rdma CMDFILE" >&2; exit 2; }
 [ "$tr" = rdma ] && { : "${RDMA_DEV:?rdma needs RDMA_DEV}" "${RDMA_IP:?rdma needs RDMA_IP}"; }
 mkdir -p "$out"; fail=0
+# the repetitions owed, on disk before the first one runs: the driver reads what a cut batch did not run from it
+{ printf 'label\treps\n'; awk -F'\t' '$1!="" && $1!~/^#/ {print $1 "\t" $2}' "$cmds"; } > "$out/planned.tsv"
+[ -z "${PLAN_ONLY:-}" ] || exit 0
 printf 'label\ti\trc\tseconds\n' > "$out/results.tsv"
 while IFS=$'\t' read -r label reps cmd; do
   case $label in ''|\#*) continue;; esac
