@@ -12,13 +12,9 @@ R=/tmp/efs-s6-run D=$A/after-driver/scripts F=/tmp/efs-s6-faults
 say() { echo "$(date -u +%FT%TZ) $*" | tee -a "$A/after.status"; }
 done_() { say "END $*"; echo "$*" > "$A/after.rc"; exit; }
 [ -f "$A/tcp.rc" ] || { echo "no $A/tcp.rc" >&2; exit 2; }
-for d in $R/hg-rerun $R/dc "$A/combined" "$A/hg-rerun" "$A/dc-only" "$A/after.rc"; do [ -e "$d" ] && { echo "$d exists" >&2; exit 2; }; done
+for d in $R/hg-rerun $R/dc "$A/hg-rerun" "$A/dc-only" "$A/after.rc"; do [ -e "$d" ] && { echo "$d exists" >&2; exit 2; }; done
 pgrep -x efsd > /dev/null && done_ "SETUP an efsd is running"
-mkdir -p $R/hg-rerun "$A/combined" "$A/hg-rerun"
-
-# the running build's own driver and plan combine its two attempts
-(cd /tmp/efs-s6-src && python3 scripts/candidate_run.py --combine "$A/tcp" "$A/rdma") > "$A/combined/table.md" 2> "$A/combined/table.err"
-say "combine rc=$? $A/combined/table.md"
+mkdir -p $R/hg-rerun "$A/hg-rerun"
 
 cp "$D/evidence/k17/c1_one_host.py" "$D/evidence/k17/space_series.py" $F/scripts/evidence/k17/ || done_ "SETUP copy"
 sha256sum $F/{efsd,efs-fuse,efs-mgmt} $F/scripts/evidence/k17/{c1_one_host,space_series}.py > "$A/hg-rerun/identity.txt"
