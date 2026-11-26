@@ -129,4 +129,16 @@ Reproduction: `K126_ROUNDS=1000 K126_KEEP=1 K131_WRITE=1 K131_MODES=wronly|creat
 
 ## Follow-up (Nov 25 2026, branch `claude/r2-by-path-estale`): chmod, chown, utimens by path
 
-`efs_fuse_setattr_ino` (`src/client/efs_fuse/lookup.c`) now maps `-ENOENT` to `-ESTALE` for the chmod, chown and utimens calls when the request has no open handle (`fi` absent or `fi->fh` 0), the same rule truncate has in `efs_fuse_truncate_run`. The four calls reach the client only through this dispatcher, so one helper (`setattr_gone_by_path`) covers them; a handle (`fchmod`, `fchown`, `futimens`) keeps ENOENT. The kernel retries a path walk once on ESTALE for each of the four system calls. Unit test: `tests/test_k167_setattr_estale.py` (the real dispatcher with stubs; four mutants killed). Live case: `scripts/evidence/k167/truncate_estale_live.py` (a mount whose cached entry names a removed inode runs truncate, chmod, chown and utimens by path after a rename on the other mount; PASS when each lands on the new file) is written; **NOTRUN until a host is free** (needs the fault build and FUSE).
+`efs_fuse_setattr_ino` (`src/client/efs_fuse/lookup.c`) now maps `-ENOENT` to `-ESTALE` for the chmod, chown and utimens calls when the request has no open handle (`fi` absent or `fi->fh` 0), the same test truncate makes in `efs_fuse_truncate_run`. The four calls reach the client only through this dispatcher, so one helper (`setattr_gone_by_path`) covers them. The kernel retries a path walk once on ESTALE for each of the four system calls. Unit test: `tests/test_k167_setattr_estale.py` (the real dispatcher with stubs; four mutants killed on the Mac). Live case: `scripts/evidence/k167/truncate_estale_live.py` (a mount whose cached entry names a removed inode runs truncate, chmod, chown and utimens by path after a rename on the other mount; PASS when truncate, chmod and utimens land on the new file; chown sets the caller's own ids, so its codes are printed and not counted) is written; **NOTRUN until a host is free** (needs the fault build and FUSE).
+
+**Descriptor calls change too.** `fchmod`, `fchown` and `futimens` reach the client without a handle, like the calls by
+path, so on an inode the metadata answers NOT_FOUND they now return ESTALE (before: ENOENT), and the kernel does not
+retry a descriptor call. This is accepted. Read from source, Linux v5.14 (`fs/fuse/dir.c`, `fs/open.c`, `fs/utimes.c`),
+v6.12 (`fs/fuse/dir.c`, `fs/utimes.c`) and libfuse 3.10.2 and 3.10.5 (`do_setattr`): a system call's SETATTR carries
+`FATTR_FH` only with `ATTR_FILE`, which `chmod_common`, `chown_common` (v5.14) and `vfs_utimes` (both) do not set, and libfuse
+passes `fi` only with `FATTR_FH`. `ftruncate` sets it. `open` with `O_TRUNC` does not reach the handle branch: with
+atomic `O_TRUNC`, which the client asks for, no SETATTR is sent, and without it the kernel drops the file. So the handle
+branch of `setattr_gone_by_path` can only meet an `ftruncate`'s request. A mode comes beside its size on a set-id file
+only if the kernel keeps the clearing of those bits; libfuse 3.10.5 asks by default to take it over. `fuse_flush_times` also
+sends times with a handle; its callers (`fs/fuse/file.c`) were not read, and the client turns the writeback cache off.
+Not read: the test hosts' kernels and installed libfuse, and v6.12 `fs/open.c`.

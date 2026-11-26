@@ -33,7 +33,9 @@ Environment of both: the test's own fixture (4 loopback members, 3 started first
 ([raft_host.c:5658](../../../src/server/raft_host.c); one grant is `HOST_READ_TRIES × HOST_TICK_US`, 80 × 5 ms)
 and from the read-index wait ([read_proof.c:453](../../../src/server/read_proof.c), deadline at line 336).
 
-What the slow log shows (`stall_windows.py` gives the counts):
+What the slow log shows (`stall_windows.py` gives the window counts and durations, `lines_inside` and
+`busy_at_window_end`; the `hint=` attribution, the idx/applied waiters and the gc-pass overlaps are from reading the
+logs):
 
 - No member logs a line inside any of the 13 windows (10 ms clear of both edges; n3 reports one dropped line).
 - All 8 refused creates are logged by n1 within 10 ms of a window's end; 6 name n3 (`hint=2`), the group 2

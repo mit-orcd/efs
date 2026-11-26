@@ -402,9 +402,10 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
     return 0;
 }
 
-/* K167: a chmod, chown or utimens by path (no open handle) of an inode a rename removed meets NOT_FOUND. ESTALE makes the kernel
- * walk the path again once (LOOKUP_REVAL) and land on the file the rename put there, as for truncate (namespace.c); a path that is
- * really gone fails again at the lookup with ENOENT. A handle (fchmod, fchown, futimens) keeps ENOENT. */
+/* K167: a chmod, chown or utimens by path of an inode a rename removed meets NOT_FOUND. ESTALE makes the kernel walk the path
+ * again once (LOOKUP_REVAL) and land on the file the rename put there, as for truncate (namespace.c); a path that is really gone
+ * fails again at the lookup with ENOENT. Linux sends no handle for fchmod, fchown or futimens either, so a descriptor on a removed
+ * inode gets ESTALE too, with no retry. A handle comes with an ftruncate (open O_TRUNC sends none): such a request keeps ENOENT. */
 static int setattr_gone_by_path(int rc, const struct fuse_file_info *fi)
 {
     return rc == -ENOENT && !(fi && fi->fh) ? -ESTALE : rc;

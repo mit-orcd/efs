@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""K167 follow-up unit: the real efs_fuse_setattr_ino answers ESTALE (not ENOENT) for a chmod, chown or utimens by path (no handle)
-of a removed inode, so the kernel's one retry lands on the file a rename put there; with a handle ENOENT stays; other errors and
-success are unchanged. (The truncate's own ESTALE is tests/test_k167_truncate_estale.py.)
+"""K167 follow-up unit: the real efs_fuse_setattr_ino answers ESTALE (not ENOENT) for a chmod, chown or utimens without a handle of a
+removed inode, so the kernel's one retry of a by-path call lands on the file a rename put there. Linux sends no handle for fchmod,
+fchown or futimens either: the same call, ESTALE, no retry. A handle comes with an ftruncate, and there ENOENT stays; other errors
+and success are unchanged. (The truncate's own ESTALE is tests/test_k167_truncate_estale.py.)
 Mutants (each must fail): a handle gets ESTALE too; chmod, chown or utimens not mapped.
 EFS_FUSE_SOURCE=<old files> is the negative control."""
 from pathlib import Path
 import shutil, subprocess, sys, tempfile
 import csrc
 s = csrc.module('efs_fuse')
+assert 'static int setattr_gone_by_path(' in s, \
+    'no setattr_gone_by_path: a chmod, chown or utimens by path of a removed inode answers ENOENT'
 a = s.index('static int setattr_gone_by_path(')
 b = s.index('int efs_fuse_setattr_ino(')
 fn = s[a:s.index('\n}\n', b) + 3]
@@ -46,12 +49,12 @@ static int go(int set, int c, int o, int t, int u, int handle)
 }
 int main(void)
 {
+    /* no handle: what Linux sends for a chmod, chown or utimens, by path or by descriptor */
     assert(go(FUSE_SET_ATTR_MODE, -ENOENT, 0, 0, 0, 0) == -ESTALE);
     assert(go(FUSE_SET_ATTR_UID, 0, -ENOENT, 0, 0, 0) == -ESTALE);
     assert(go(FUSE_SET_ATTR_MTIME, 0, 0, 0, -ENOENT, 0) == -ESTALE);
-    assert(go(FUSE_SET_ATTR_MODE, -ENOENT, 0, 0, 0, 1) == -ENOENT);
-    assert(go(FUSE_SET_ATTR_UID, 0, -ENOENT, 0, 0, 1) == -ENOENT);
-    assert(go(FUSE_SET_ATTR_MTIME, 0, 0, 0, -ENOENT, 1) == -ENOENT);
+    /* a handle comes with an ftruncate; a mode beside its size (a set-id file, if the kernel keeps the bit killing) */
+    assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -ENOENT, 0, 0, 0, 1) == -ENOENT);
     assert(go(FUSE_SET_ATTR_MODE, -EPERM, 0, 0, 0, 0) == -EPERM);
     assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_MTIME, 0, 0, 0, 0, 0) == 0);
     assert(go(FUSE_SET_ATTR_SIZE, 0, 0, -ENOENT, 0, 0) == -ENOENT);   /* truncate maps its own, in namespace.c */
@@ -77,4 +80,4 @@ for n, m in muts:
     if m == fn: fails.append('mutant did not apply: ' + n)
     elif run(m) == 0: fails.append('mutant survived: ' + n)
 if fails: print('FAIL', fails); sys.exit(1)
-print('PASS k167 setattr: ESTALE by path for chmod, chown, utimens; ENOENT with a handle; 4 mutants killed')
+print('PASS k167 setattr: ESTALE without a handle for chmod, chown, utimens; ENOENT beside an ftruncate; 4 mutants killed')
