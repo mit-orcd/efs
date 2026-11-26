@@ -7,6 +7,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **Cause.** The 8,000 ms is not the close's own budget. `efs_append_flush_report` gives close 30 s (`src/client/efs_fuse/append.c:128`), but `report_dirty_ino_complete` narrows the thread deadline to now + 8 s for the REPORT (`src/client/write.c:2858`, `:2864`) and then runs the held-unit data flush (`efs_dcache_flush_ino`, `:2887`) inside that narrowed deadline. The comment at `:2545` says "The data flush is not capped"; for this leg it is. A flush of an inode whose PUTs wait on a slow store therefore ends at 8 s with BUSY, and close turns BUSY into EIO.
 - **A fixed deadline cannot tell "slow" from "stuck".** On a healthy cluster with acknowledgements still arriving, the deadline expires, jobs that start after it get BUSY without a PUT, in-flight stripes whose third fragment is still owed are recorded degraded (`why=budget`), and close fails.
 - **Recommendation: option (a), in two steps.** Step 1 (built, section 8): the held-unit data leg runs under the caller's deadline and each new REPORT gets its own 8 s. Step 2 (design only, waits for the user's ruling): data flushes wait on progress instead of a total deadline. It removes close's 30 s total, which `4121128f0` (Oct 8) set on purpose. Never (b), never (c).
+- **What step 1 does not buy.** The first data leg and the held-unit leg must still fit close's 30 s. The observed first leg was 11.6 s (section 1), so the ior shape on fstor007 may still fail at 30 s; no host run says either way.
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
 ## 1. The path
@@ -112,7 +113,7 @@ All run `report_dirty_ino_complete`; the 8,000 at `:2559` and `:2576` is the REP
 
 Existing hook: `EFS_FAULT_DEST_FILE` (`settings.md:170`; served from `put_upload.c:117`). `slow:<ms> put` sleeps **before** serving each fragment PUT, so PUTs on one connection serialize.
 
-1. **Reproducer, `tests/test_k171_close_slow_put.py`** (live, Linux with FUSE). 3 members, all `slow:10000 put`. Descriptor A writes 96 KiB across two chunks (partial, so reclaim leaves them to close); A is closed; 3 s later descriptor B rewrites the same range, so close's REPORT holds the unit. The second flush alone outlasts 8 s, and two PUT waves fit 30 s. devel must show `report-sync-fail stage=held-unit-flush rc=-13` and EIO; the fix closes OK, takes at least 1.8 delays (else the leg was not reached: a setup failure), and a second mount reads B's bytes. **Not run yet**: whether B's write returns while A's PUT is in flight, and whether the two chunks' PUTs serialize on one connection, are the two things the first run decides.
+1. **Reproducer, `tests/test_k171_close_slow_put.py`** (live, Linux with FUSE). 3 members, all `slow:10000 put`. Descriptor A writes 96 KiB across two chunks (partial, so reclaim leaves them to close; a write inside one chunk registers no unit); A is closed; 3 s later descriptor B rewrites the same range, so close's REPORT holds the unit. From source, the two chunks' PUTs run side by side (a pool worker and a pooled connection per job, a server thread per connection), so each flush is one 10 s delay: past the 8 s, and two fit 30 s. Run with `devel` on the old build: EIO and `report-sync-fail stage=held-unit-flush rc=-13`. Run without an argument on the fix: close OK, `CLOSE-PROF report_ms` at least 0.8 delay (else the leg was not reached: a setup failure), and a second mount reads B's bytes. **Not run yet**; whether B's write returns while A's PUT is in flight is what the first run decides.
 2. **Guard, not a reproducer** (`... guard`): node 3 `slow:120000 put`. Two acknowledgements and the 2 s drain: close should succeed degraded on devel too.
 3. **Unit, `tests/test_k171_held_unit_deadline.py`** (`make test`, runs on the Mac): section 8.
 
@@ -240,6 +241,17 @@ Change: `report_dirty_ino_complete` only (`src/client/write.c`). In the held-uni
 - The REPORT after that flush is a new publication: new 8 s, new resolve allowance, both clipped to the caller's deadline. This replaces the old behaviour in which it inherited the first `completion_deadline`, already past after a long flush.
 - K38/K45 is unchanged: a `resolved_stale` round, the recovery of the same publication, runs under the existing `completion_deadline` and renews nothing. A new allowance is only ever minted after a REPORT that returned OK with units held, never after a PARTIAL.
 - A caller with no deadline keeps one 8 s for the whole call, as before: nothing else would end `unit_wait_idle`. At least `efs_client_stop_meta_flush` and the unmount loop in `efs_fuse/main.c` (both leave the data dirty on failure); whether the chmod and utimens paths always set one was not checked.
+- Every caller whose held leg changes (all pass `wait_held=1`; the leg ran under min(caller, now + 8 s) and now runs under the caller's deadline):
+
+| Caller | Held leg now ends at |
+|---|---|
+| close, fsync, `O_SYNC` write, fallocate and size extend, utimens pre-flush (`efs_append_flush_report`) | min(inherited, now + 30 s) |
+| `fuse_unit_begin` and the append burst, inside a write (`efs_fuse_write`, `efs_fuse_write_buf`) | the write's 30 s |
+| unmount drain (`efs_control_drain`, `efs_client_report_dirty(1)`: the leg is the whole-table `efs_dcache_flush_all`) | the stop deadline |
+| truncate (`efs_client_truncate`) | its own 8 s, so no change in practice |
+| `setattr_rpc_dual_apply` | whatever its caller set (not checked) |
+| `efs_client_stop_meta_flush`, the retry loop in `efs_fuse/main.c` | no deadline: one 8 s, as before |
+
 - Bound: close and fsync keep their 30 s deadline and the 16 rounds; a truncate keeps its own 8 s.
 - Side effect to know: `unit_wait_idle` on a close can now wait up to the 30 s for neighbours writing the unit, where it waited 8 s.
 

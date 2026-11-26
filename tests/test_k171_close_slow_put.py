@@ -5,15 +5,21 @@ Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), one efs-fuse
 writes 96 KiB across the first two chunks (both partial, so the reclaim thread leaves them to close). Every
 member then answers a fragment PUT only after K171_SLOW_MS (10000: EFS_FAULT_DEST_FILE `slow:<ms> put`). A is
 closed; K171_REWRITE_S (3) later, while that flush waits, descriptor B writes the same range, so the close's
-REPORT holds the unit and flushes it again. That second flush alone outlasts 8 s and fits close's 30 s.
-devel: close returns EIO, `report-sync-fail ... stage=held-unit-flush ... rc=-13`. Fixed: close succeeds.
-A close shorter than two PUT delays did not reach the held-unit leg: that fails as a setup failure.
+REPORT holds the unit and flushes it again. The two chunks' PUTs run side by side (a pool worker and a pooled
+connection per job, a server thread per connection), so each flush is one delay: more than the 8 s, and two of
+them fit close's 30 s. One chunk would not do: a write inside one chunk registers no unit (`unit_range`).
+Fixed build (no argument): close succeeds, and `CLOSE-PROF report_ms` (EFS_RPC_PROF) shows a flush inside the
+REPORT; without one the held-unit leg was not reached and the run fails as a setup failure.
+With the argument `devel` (the control, on a build without the fix): close must return EIO with
+`report-sync-fail ... stage=held-unit-flush ... rc=-13`.
 
 With the argument `guard`: only node 3 is slow (120000 ms), so two acknowledgements arrive at once and close
 succeeds after the 2 s drain with a degraded stripe. A guard for both builds, not a reproducer of K171.
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse. K171_KEEP=1 keeps the work directory.
 Run by hand on a Linux host: not yet in make test-long."""
+import errno
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -27,7 +33,8 @@ import k33_daemons as k  # noqa: E402
 OFF, LEN = 80 * 1024, 96 * 1024
 SLOW_MS = int(os.environ.get('K171_SLOW_MS', 10000))
 REWRITE_S = float(os.environ.get('K171_REWRITE_S', 3))
-GUARD = sys.argv[1:] == ['guard']
+MODE = ' '.join(sys.argv[1:])
+GUARD, DEVEL = MODE == 'guard', MODE == 'devel'
 
 
 def set_fault(path, line):
@@ -37,6 +44,8 @@ def set_fault(path, line):
 
 
 def main():
+    if MODE not in ('', 'guard', 'devel'):
+        sys.exit('usage: test_k171_close_slow_put.py [guard|devel]')
     for b in (k.EFSD, k.MGMT):
         if not b.exists():
             sys.exit(f'{b} missing: run make first')
@@ -53,7 +62,7 @@ def main():
         for i in (1, 2, 3):
             c.start(i, join=None if i == 1 else 1, extra_env={'EFS_FAULT_DEST_FILE': str(faults[i])})
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
-        m = k.Mount(c, 1, 'mnt')
+        m = k.Mount(c, 1, 'mnt', env={**c.env, 'EFS_RPC_PROF': '1'})
         path = m.path / 'f'
         a = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         b = os.open(path, os.O_WRONLY)
@@ -90,11 +99,20 @@ def main():
         for f in faults.values():
             if f.exists():
                 f.unlink()
+        if DEVEL:
+            assert result['errno'] == errno.EIO, f'control: close returned errno {result["errno"]}, not EIO'
+            assert any('stage=held-unit-flush' in x and 'rc=-13' in x for x in lines), \
+                'control: EIO without the held-unit-flush rc=-13 line'
+            print('K171 close slow PUT (devel control): PASS', flush=True)
+            ok = True
+            return
         assert result['errno'] == 0, f'close failed with errno {result["errno"]}'
         assert not lines, 'a flush failed behind a successful close'
         if not GUARD:
-            assert result['s'] >= 1.8 * SLOW_MS / 1000, \
-                f'setup: the held-unit leg was not reached (close took {result["s"]:.1f} s, one PUT delay)'
+            report = [int(x) for x in re.findall(r'CLOSE-PROF .* report_ms=(\d+)', m.text())]
+            print(f'close report_ms={report}', flush=True)
+            assert report and max(report) >= 0.8 * SLOW_MS, \
+                'setup: the held-unit leg was not reached (no PUT delay inside the REPORT)'
         os.close(b)
         other = k.Mount(c, 2, 'other')
         got = (other.path / 'f').read_bytes()
