@@ -204,6 +204,7 @@ Tier a = a row-specific live command; b = the row's own named test is in the rec
 | [K164](../k/K164.md) | VERIFY | a | G RH | A create during rmdir's emptiness check can outlive the directory: test_k164_rmdir_order is a source check; live: `scripts/evidence/k164/rmdir_window.py` (fault build, holds) |
 | [K166](../k/K166.md) | VERIFY | a | G RH | A rename into a hashed directory can slip past its rmdir's guard: test_k166_rename_dseq is a source check; live: `scripts/evidence/k166/rename_into_rmdir.py` |
 | [K168](../k/K168.md) | VERIFY | b | G | A NOT_PRIMARY hint can name a member that is down: test_k168_hint_down (test-long, live four members), test_k168_hint_unit, test_k168_hint_writers |
+| [K173](../k/K173.md) | OPEN | a | Q | The `d4-progress` drain races idle pack compaction: gate d4-progress in every Q cell, beside K147; added Nov 26 after the dry run, not in the counts on this page |
 
 ## Runs by row group
 

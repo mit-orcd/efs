@@ -139,3 +139,4 @@ K166	a	G,RH	test_k166_rename_dseq	-	tcp	3	30
 K167	a	G,RN	test_k167_victim_lease_recheck,test_k167_truncate_estale,test_session	-	tcp	3	30
 K168	b	G	test_k168_hint_down,test_k168_hint_unit,test_k168_hint_writers	-	tcp	3	30
 K169	a	G,Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	test_find_res_interface	*=d3-efs-load	either	9	80
+K173	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	-	*=d4-progress	either	9	80
