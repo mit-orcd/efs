@@ -965,6 +965,7 @@ static void pub_release(int slot)
  * no cache/table mutex is held while waiting or doing data I/O. */
 static uint64_t report_clock_ms(void);
 static void meta_flush_enqueue(efs_ino_t ino);
+/* Slot index on success; -EAGAIN means no body was accepted by this gate. */
 static int write_accept_begin(efs_ino_t ino)
 {
     uint64_t deadline = report_clock_ms() + 30000;
@@ -975,7 +976,7 @@ static int write_accept_begin(efs_ino_t ino)
     for (;;) {
         if (report_clock_ms() >= deadline) {
             pthread_mutex_unlock(&g_client.dirty_mu);
-            return -1;
+            return -EAGAIN;
         }
         for (int i = 0; i < PUB_SLOTS; i++)
             if (pub_slots[i].used && pub_slots[i].ino == ino &&
@@ -6466,7 +6467,7 @@ int efs_dcache_store_full_owned(efs_ino_t ino, uint32_t ci, uint8_t *chunk,
 {
     int slot = write_accept_begin(ino);
     if (slot < 0)
-        return -1;
+        return slot;
     int rc = dcache_store_full_owned_run(ino, ci, chunk, cs);
     write_accept_end(slot);
     return rc;
@@ -6515,7 +6516,7 @@ int efs_dcache_try_patch(efs_ino_t ino, uint64_t offset, uint32_t len,
 {
     int slot = write_accept_begin(ino);
     if (slot < 0)
-        return -1;
+        return slot;
     int rc = dcache_try_patch_run(ino, offset, len, src);
     write_accept_end(slot);
     return rc;
@@ -6635,7 +6636,7 @@ int efs_dcache_try_patch_sparse(efs_ino_t ino, uint64_t offset, uint32_t len,
 {
     int slot = write_accept_begin(ino);
     if (slot < 0)
-        return -1;
+        return slot;
     int rc = dcache_try_patch_sparse_run(ino, offset, len, src);
     write_accept_end(slot);
     return rc;

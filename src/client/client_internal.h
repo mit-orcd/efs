@@ -730,7 +730,8 @@ void efs_dcache_reclaim_stop(void);
 /* Drop a cached chunk only if it is not dirty (peer layout change). */
 void efs_dcache_drop_if_clean(efs_ino_t ino, uint32_t ci);
 /* Patch a cached chunk, loading it (rdcache / servers / zeros) on miss.
- * 0 = cached (size updated if the write grew the file), -1 = cannot cache. */
+ * 0 = cached (size updated if the write grew the file), -1 = cannot cache.
+ * -EAGAIN = acceptance gate expired before any byte was accepted. */
 int efs_dcache_try_patch(efs_ino_t ino, uint64_t offset, uint32_t len,
                          const uint8_t *src);
 /* Staged D25 binding: only a clean existing body may acquire a FileID/epoch.
@@ -767,14 +768,15 @@ int efs_dcache_publication_result(efs_ino_t ino, uint64_t generation, uint32_t c
     uint64_t object, uint64_t sequence, const struct efs_msg_publication_reply *);
 int efs_dcache_complete_publication(efs_ino_t ino, uint64_t generation, uint32_t ci,
     uint64_t object, uint64_t sequence, int verdict);
-/* Whole 128 KiB chunk. `chunk` is efs_buf_alloc'd; stolen on success. */
+/* Whole 128 KiB chunk. `chunk` is efs_buf_alloc'd; stolen on success.
+ * -EAGAIN = acceptance gate expired; caller still owns the entire buffer. */
 int efs_dcache_store_full_owned(efs_ino_t ino, uint32_t ci, uint8_t *chunk,
                                 uint32_t cs);
 /* Clear a dcache present_extra count before the chunk enters the table. */
 void efs_dcache_yield_extra(efs_ino_t ino, uint32_t ci);
 /* O_APPEND: range-track until the first PUT, then keep have_base=1.
  * Flush merge-base is efs_client_fetch_published_chunk (not size-clamped
- * efs_client_read). */
+ * efs_client_read). -EAGAIN refuses the whole patch at the acceptance gate. */
 int efs_dcache_try_patch_sparse(efs_ino_t ino, uint64_t offset, uint32_t len,
                                 const uint8_t *src);
 /* If dirty assembled chunks exceed the cap, PUT them now. */

@@ -791,6 +791,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_pending_create_cleanup.py
 	python3 tests/test_open_retry_fairness.py
 	python3 tests/test_write_acceptance_gate.py
+	python3 tests/test_write_gate_refusal.py
 	python3 tests/test_mount_identity_rpc.py
 	python3 tests/test_flock_description_release.py
 	python3 tests/test_readdir_permission_authority.py

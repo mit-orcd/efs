@@ -14,7 +14,8 @@
  *
  * Failure behaviour (negative errno to the FUSE reply)
  *   -EAGAIN   admission still BUSY at the deadline, or the request arrived
- *             past it; nothing was accepted.
+ *             past it; nothing was accepted. A later store acceptance-gate
+ *             refusal returns the exact prior accepted prefix as a short count.
  *   -ENOSPC   quota; -ENOMEM capacity; -EFBIG / -EINVAL an invalid extent.
  *   -EIO      a failed PUT, a stalled inode, or a retained write-back
  *             error: FSYNC and FLUSH drain this inode (efs_wb_sync_ino)

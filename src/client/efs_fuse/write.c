@@ -311,9 +311,17 @@ static int efs_fuse_write_store(const char *path, const char *buf, size_t size,
                                 off_t offset, efs_ino_t ino, int append)
 {
     int rc;
-    if ((append ? efs_dcache_try_patch_sparse
+    int patch_rc = (append ? efs_dcache_try_patch_sparse
                 : efs_dcache_try_patch)(ino, (uint64_t)offset, (uint32_t)size,
-                                        (const uint8_t *)buf) == 0) {
+                                        (const uint8_t *)buf);
+    if (patch_rc == -EAGAIN) {
+        if (append) {
+            efs_client_stage_unpin(ino);
+            efs_buf_pressure_unlock(append_mu(ino));
+        }
+        return -EAGAIN;
+    }
+    if (patch_rc == 0) {
         efs_dcache_maybe_reclaim();
         if (append) {
             /* Keep the range in dcache. Adjacent O_APPEND patches coalesce
@@ -499,12 +507,13 @@ static int efs_fuse_write_buf_store(struct fuse_bufvec *buf, size_t size,
      * next piece continues in the request. A partial head or tail is
      * a bounce of its own length. A failed whole-chunk store falls
      * back to the bounce path for the rest of the request; the caller
-     * still sees the full size or an error, never a short count. */
+     * sees a short accepted prefix only when a later acceptance gate refuses
+     * the next piece. No fallback may retry bytes after that refusal. */
     {
         uint32_t cs = fuse_chunk_size();
         uint64_t pos = (uint64_t)offset;
         size_t left = size;
-        int failed = 0;
+        int failed = 0, gate_refused = 0;
 
         if (!cs) {
             if (append)
@@ -532,20 +541,28 @@ static int efs_fuse_write_buf_store(struct fuse_bufvec *buf, size_t size,
                     rc = -EIO;
                     break;
                 }
-                if (efs_dcache_store_full_owned(
-                        ino, (uint32_t)(pos / cs), chunk, cs) == 0) {
+                int store_rc = efs_dcache_store_full_owned(
+                        ino, (uint32_t)(pos / cs), chunk, cs);
+                if (store_rc == -EAGAIN) {
+                    efs_buf_free(chunk, cs);
+                    failed = gate_refused = 1;
+                    rc = -EAGAIN;
+                    break;
+                }
+                if (store_rc == 0) {
                     pos += n;
                     left -= n;
                     continue;
                 }
                 /* Store failed; the buffer is still ours. Patch it,
                  * then bounce whatever the request still holds. */
-                if ((append ? efs_dcache_try_patch_sparse
-                            : efs_dcache_try_patch)(
-                        ino, pos, cs, chunk) != 0) {
+                int patch_rc = (append ? efs_dcache_try_patch_sparse
+                            : efs_dcache_try_patch)(ino, pos, cs, chunk);
+                if (patch_rc != 0) {
                     efs_buf_free(chunk, cs);
                     failed = 1;
-                    rc = -EIO;
+                    gate_refused = patch_rc == -EAGAIN;
+                    rc = gate_refused ? -EAGAIN : -EIO;
                     break;
                 }
                 efs_buf_free(chunk, cs);
@@ -568,10 +585,16 @@ static int efs_fuse_write_buf_store(struct fuse_bufvec *buf, size_t size,
                         rc = -EIO;
                         break;
                     }
-                    if ((append ? efs_dcache_try_patch_sparse
-                                : efs_dcache_try_patch)(
-                            ino, pos, (uint32_t)left,
-                            (const uint8_t *)copy) == 0) {
+                    patch_rc = (append ? efs_dcache_try_patch_sparse
+                                : efs_dcache_try_patch)(ino, pos, (uint32_t)left,
+                                                       (const uint8_t *)copy);
+                    if (patch_rc == -EAGAIN) {
+                        bounce_release(copy, cap);
+                        failed = gate_refused = 1;
+                        rc = -EAGAIN;
+                        break;
+                    }
+                    if (patch_rc == 0) {
                         bounce_release(copy, cap);
                     } else {
                         rc = efs_wb_enqueue_owned(ino, pos, left, copy, NULL,
@@ -606,9 +629,15 @@ static int efs_fuse_write_buf_store(struct fuse_bufvec *buf, size_t size,
                     rc = -EIO;
                     break;
                 }
-                if ((append ? efs_dcache_try_patch_sparse
-                            : efs_dcache_try_patch)(
-                        ino, pos, n, (const uint8_t *)copy) == 0) {
+                int patch_rc = (append ? efs_dcache_try_patch_sparse
+                            : efs_dcache_try_patch)(ino, pos, n, (const uint8_t *)copy);
+                if (patch_rc == -EAGAIN) {
+                    bounce_release(copy, cap);
+                    failed = gate_refused = 1;
+                    rc = -EAGAIN;
+                    break;
+                }
+                if (patch_rc == 0) {
                     bounce_release(copy, cap);
                 } else {
                     rc = efs_wb_enqueue_owned(ino, pos, n, copy, NULL, cap);
@@ -630,6 +659,10 @@ static int efs_fuse_write_buf_store(struct fuse_bufvec *buf, size_t size,
                 efs_client_stage_unpin(ino);
                 efs_buf_pressure_unlock(append_mu(ino));
             }
+            /* Earlier pieces are already accepted. A gate refusal accepted
+             * none of this piece: acknowledge only the exact prior prefix. */
+            if (gate_refused && left < size)
+                return (int)(size - left);
             /* rc here is a negative POSIX errno, not an EFS verdict. */
             fprintf(stderr, "efs-fuse write_buf: %s (errno=%d) "
                     "ino=%llu off=%llu len=%zu\n", strerror(-rc), -rc,
