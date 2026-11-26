@@ -1651,6 +1651,8 @@ living documents stay here, including the dated
 
 ### Current
 
+[AO readdir and u4 wait-queue test time](../status/2026-11/ao-readdir-u4-test-time-20261125.md): a slow retained AO run spends 5.2 of 14.0 s in 400 ms metadata waits, cause not found (fix NOTRUN); the u4 witness race abort is fixed, its reported 5 s timeout not reproduced.
+
 [P3-C private rehabilitation](../../results/stage3/p3c-rehabilitation-20261125.md): local correctness and mutation controls PASS; [mutation tool](../../scripts/evidence/p3c/mutations.py) and tests separable from the private optimization. Frozen P1, end-to-end A/B, Linux and affected Stage 2 remain NOTRUN. No performance acceptance or soak restart.
 [Proof experiment rehabilitation](../status/2026-11/stage3-proof-rehabilitation-20261125.md): portable GETCHUNKS safety oracle and bounded negative controls PASS locally on current scalar code and a private overlap candidate. Test/tool subset only; failed-first helper drain remains a product limitation. P1, real A/B and affected Stage 2 gates NOTRUN; P3-E/F remain OPEN.
 [Stage 3 measurement preparation](../status/2026-11/stage3-measurement-20261125.md): local source-bound G/H/J fixture and loss controls; live P1, private A/B, affected Stage 2 and P3/P4 remain NOTRUN. No product behavior change or soak restart.
