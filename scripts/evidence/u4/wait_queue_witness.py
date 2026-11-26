@@ -44,18 +44,20 @@ static void lock_wait_publish_locked(struct efs_raft_host*h){(void)h;} /* the EF
 static pthread_mutex_t gate=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t gate_cv=PTHREAD_COND_INITIALIZER;
 static pthread_t seen[2];static int nseen,blocked=1,proposals,socket_alive=1,late;
-static uint64_t proved_seq;static int prove_grant=1,late_fence,proved_rc;
+static uint64_t proved_seq,granted_seq;static int prove_grant=1,late_fence,proved_rc;
 static int host_is_leader(struct efs_raft_host*h,uint8_t g){(void)h;(void)g;return 1;}
 static void efs_telemetry_log(int c,const char*f,...){(void)c;(void)f;}
 static int host_leader_hint(struct efs_raft_host*h,uint8_t g){(void)h;(void)g;return 1;}
 static int host_read_index(struct efs_raft_host*h,uint8_t g,int*hint){(void)h;(void)g;(void)hint;return 0;}
-int efs_lock_blocked(struct efs_kv*k,const struct efs_lock_req*r,struct efs_lock_owner*by){(void)k;(void)r;(void)by;assert(__atomic_load_n(&proved_seq,__ATOMIC_ACQUIRE)!=r->request.id.seq);return __atomic_load_n(&blocked,__ATOMIC_ACQUIRE);}
+/* Lock state must not be read after the owner's own GRANT proved the request. A CANCEL receipt
+ * arrives from another thread, so it may land between the owner's probe and this read. */
+int efs_lock_blocked(struct efs_kv*k,const struct efs_lock_req*r,struct efs_lock_owner*by){(void)k;(void)r;(void)by;assert(__atomic_load_n(&granted_seq,__ATOMIC_ACQUIRE)!=r->request.id.seq);return __atomic_load_n(&blocked,__ATOMIC_ACQUIRE);}
 static int pack_lock_cmd(uint8_t*c,uint32_t*n,uint8_t kind,const struct efs_lock_req*r){(void)kind;memcpy(c,&r->request.id.seq,8);*n=8;return 0;}
 
 int efs_meta_apply_opid_probe(struct efs_kv*k,uint32_t shard,const struct efs_opid*id,struct efs_opid_reply*out){(void)k;(void)shard;uint64_t seq=__atomic_load_n(&proved_seq,__ATOMIC_ACQUIRE);if(seq&&seq==id->seq){memset(out,0,sizeof(*out));out->seq=seq;out->rc=__atomic_load_n(&proved_rc,__ATOMIC_ACQUIRE);return 1;}return 0;}
 int efs_meta_apply_opid_probe_wait(struct efs_kv*k,uint32_t shard,const struct efs_opid*id,struct efs_opid_reply*out){(void)k;(void)shard;uint64_t seq=__atomic_load_n(&proved_seq,__ATOMIC_ACQUIRE);if(seq&&seq==id->seq){memset(out,0,sizeof(*out));out->seq=seq;out->rc=__atomic_load_n(&proved_rc,__ATOMIC_ACQUIRE);return 1;}return 0;}
 static int host_propose_wait(struct efs_raft_host*h,uint8_t g,const uint8_t*c,uint32_t n,int*hint){(void)g;(void)n;(void)hint;__atomic_add_fetch(&proposals,1,__ATOMIC_SEQ_CST);if(!__atomic_load_n(&socket_alive,__ATOMIC_ACQUIRE))__atomic_add_fetch(&late,1,__ATOMIC_SEQ_CST);
- if(prove_grant){uint64_t seq;memcpy(&seq,c,8);__atomic_store_n(&proved_seq,seq,__ATOMIC_RELEASE);__atomic_store_n(&blocked,1,__ATOMIC_RELEASE);if(late_fence){pthread_mutex_lock(&h->wait_mu);h->wait_head->fenced=1;pthread_mutex_unlock(&h->wait_mu);}}
+ if(prove_grant){uint64_t seq;memcpy(&seq,c,8);__atomic_store_n(&granted_seq,seq,__ATOMIC_RELEASE);__atomic_store_n(&proved_seq,seq,__ATOMIC_RELEASE);__atomic_store_n(&blocked,1,__ATOMIC_RELEASE);if(late_fence){pthread_mutex_lock(&h->wait_mu);h->wait_head->fenced=1;pthread_mutex_unlock(&h->wait_mu);}}
  return 0;}
 
 /* Observe both handlers sleeping after enqueue without adding a sleep or
