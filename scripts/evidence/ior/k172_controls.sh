@@ -17,6 +17,22 @@ while [ "$i" -le "$attempts" ]; do
         # A failed run keeps its stores; they fill the work directory and the next quota check refuses.
         w=$work/$tag-n6-r1
         if [ -d "$w" ]; then
+            # A client with unresolved writes refuses stop, is detached lazily and can stay in teardown after its
+            # members are gone. It is this attempt's own: record it, then end it by exact pid.
+            for pid in $(pgrep -x efs-fuse || :); do
+                args=$( (tr '\0' ' ' <"/proc/$pid/cmdline") 2>/dev/null) || continue
+                case $args in
+                *" $w/mnt"*)
+                    echo "leftover client $pid: $args" | tee -a "$out/$tag-n6-r1/leftover-clients.txt"
+                    kill "$pid" 2>/dev/null || :
+                    timeout 30 tail --pid="$pid" -f /dev/null || {
+                        echo "$pid survived TERM: KILL" | tee -a "$out/$tag-n6-r1/leftover-clients.txt"
+                        kill -9 "$pid" 2>/dev/null || :
+                        timeout 30 tail --pid="$pid" -f /dev/null || :
+                    }
+                    ;;
+                esac
+            done
             if grep -qF "$w/" /proc/mounts || pgrep -f -- "$w/" >/dev/null; then
                 echo "a mount or process is still under $w: stopping" >&2
                 exit 1
