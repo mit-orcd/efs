@@ -38,6 +38,7 @@ harness = r'''
 #include <errno.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -106,7 +107,7 @@ static void gate_open(struct gate *gate) {
     assert(pthread_mutex_unlock(&gate->mu) == 0);
 }
 static int stop;
-static unsigned long checks, regressions, unfenced;
+static unsigned long checks, regressions, unfenced, yields;
 static void *checker(void *arg) {
     (void)arg; int seen = 0; unsigned long n = 0, bad = 0;
     gate_wait(&go);
@@ -114,7 +115,12 @@ static void *checker(void *arg) {
         int rc = efs_client_session_check(); n++;
         if (rc == EFS_ERR_FENCED) seen = 1;
         else if (rc != EFS_OK || seen) bad++;
+        /* Six hot readers can occupy all four admitted CPUs. Yield between
+         * bounded batches, after checking every result; do not add a lock or
+         * order production reads against the fencers. */
+        if (!(n & 255u)) (void)sched_yield();
     }
+    __atomic_fetch_add(&yields, n / 256, __ATOMIC_RELAXED);
     if (efs_client_session_check() != EFS_ERR_FENCED) __atomic_fetch_add(&unfenced, 1, __ATOMIC_RELAXED);
     __atomic_fetch_add(&checks, n, __ATOMIC_RELAXED);
     __atomic_fetch_add(&regressions, bad, __ATOMIC_RELAXED);
@@ -146,8 +152,8 @@ int main(void) {
         __atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
         for (int i = 0; i < CHECKERS; i++) pthread_join(c[i], NULL);
     }
-    printf("checks=%lu regressions=%lu unfenced=%lu owner_queries=%lu rounds=%u\n",
-           checks, regressions, unfenced, owner_queries, (unsigned)ROUNDS);
+    printf("checks=%lu regressions=%lu unfenced=%lu owner_queries=%lu rounds=%u yields=%lu\n",
+           checks, regressions, unfenced, owner_queries, (unsigned)ROUNDS, yields);
     /* Every fencer's latch signals pressure waiters (they re-check the fence). */
     assert(progress_calls >= (unsigned long)ROUNDS * FENCERS);
     /* The unmount path latches fenced and signals, through the production function. */
@@ -156,7 +162,7 @@ int main(void) {
     unsigned long before = progress_calls;
     assert(efs_client_session_end() == EFS_OK);
     assert(efs_client_session_fenced() && progress_calls == before + 1);
-    assert(checks > 0 && !regressions && !unfenced && owner_queries > 0);
+    assert(checks > 0 && yields > 0 && !regressions && !unfenced && owner_queries > 0);
     return 0;
 }
 '''
