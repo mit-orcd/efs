@@ -83,11 +83,14 @@ sample that meets all of:
   stale publishing gets, not one change's exact age. Known limit: this route
   stays open as long as compaction keeps rising, hours on an idle cluster, so
   another endless writer is hidden for the whole run while compaction moves;
-- compaction: no file was compacted since the drain began, or the segments
-  with holes plus the underfilled ones (pack-compact summary, up to 30 s old)
-  fell by at least min(10, their count) from when compaction was first seen,
-  30 s or more into the drain (an older summary may miss the load's last
-  holes). A leader change starts this comparison again, 30 s later.
+- compaction, met one of three ways: no file was compacted in the drain; or
+  the segments with holes plus the underfilled ones (pack-compact summary, up
+  to 30 s old) fell by at least min(10, their count) from when compaction was
+  first seen, 30 s or more into the drain (an older summary may miss the
+  load's last holes); or no file was compacted for more than 150 s (stopped or
+  idle: the age route above is closed then, so the index needs pending 0
+  twice). A leader change holds this back 30 s and starts the comparison
+  again.
 Compaction that keeps moving files while that count has not fallen so for
 150 s (two to three idle batches) is a loop and fails at once. `.efs/stats` answering "not indexed yet"
 (the answering member's first catalog not published) is counted and
@@ -274,7 +277,7 @@ def _index_settled(samples):
 
 
 def _compaction(samples):
-    """(why not settled or None, loop text or None, files moved) over the drain samples."""
+    """(how settled or None, why not or None, loop text or None, files moved) over the drain samples."""
     moved, leaders, changed = 0, None, None
     prev = anchor = last_rise = work = None
     fell, loop = False, None
@@ -304,21 +307,34 @@ def _compaction(samples):
                     f'at {anchor[0]} s, needs a fall of {min(COMPACT_FALL, anchor[1])} in {COMPACT_FLAT_S:.0f} s; '
                     f'files still moving at {last_rise} s ({moved} moved in the drain)')
             break
-    why = None
-    if changed is not None and samples[-1]['t'] - changed < SUMMARY_S:
-        why = (f'compaction not progressing: leader changed {round(samples[-1]["t"] - changed, 1)} s ago, '
+    # "stopped" reads the same rises with the opposite comparison as the age
+    # route in _index_settled, so the two are never open together.
+    t, rises = samples[-1]['t'], _rises(samples)
+    how = why = None
+    if changed is not None and t - changed < SUMMARY_S:
+        why = (f'compaction not progressing: leader changed {round(t - changed, 1)} s ago, '
                f'compared again after {SUMMARY_S:.0f} s')
-    elif anchor is not None and not fell:
-        why = (f'compaction not progressing: holed plus underfilled segments {work}, {anchor[1]} as first seen, '
-               f'needs a fall of {min(COMPACT_FALL, anchor[1])} ({moved} files moved in the drain)')
-    return why, loop, moved
+    elif not rises:
+        how = 'never moved'
+    elif fell:
+        how = 'fell'
+    elif rises[-1] < t - COMPACT_FLAT_S:
+        how = 'stopped'
+    else:
+        seen = (f'{anchor[1]} as first seen, needs a fall of {min(COMPACT_FALL, anchor[1])}' if anchor
+                else f'not compared yet (from a move {SUMMARY_S:.0f} s or more into the drain)')
+        why = (f'compaction not progressing: holed plus underfilled segments {work}, {seen}; last file moved '
+               f'{round(t - rises[-1], 1)} s ago, counts as stopped after {COMPACT_FLAT_S:.0f} s ({moved} moved in '
+               f'the drain)')
+    return how, why, loop, moved
 
 
 def drain_state(samples):
     """samples: the drain samples so far, oldest first. 'unmet' names what the
     last one still misses (empty: the drain ends here) and 'why' says it with
     the figures compared; 'index' how the index settled, 'loop' a failure that
-    ends the drain at once, 'moved' and 'work' (first, last) what compaction did."""
+    ends the drain at once, 'compaction' which of the three ways it is met (or
+    None), 'moved' and 'work' (first, last) what compaction did."""
     packs = [s['pack'] for s in samples[-2:]]
     pack_why = None
     if not (len(packs) == 2 and
@@ -327,12 +343,12 @@ def drain_state(samples):
         pack_why = ('pack backlog: candidates by led group in the last two samples '
                     f'{" then ".join(map(str, counts))} (needs groups {sorted(PACK_GROUPS)} led and 0 in both)')
     index, index_why = _index_settled(samples)
-    compaction_why, loop, moved = _compaction(samples)
+    compaction, compaction_why, loop, moved = _compaction(samples)
     unmet = [(name, why) for name, why in (('pack backlog', pack_why), ('index', index_why),
                                            ('compaction progress', compaction_why)) if why]
     work = [s['pack']['work'] for s in samples if s['pack'] and s['pack']['led']]
     return {'unmet': [name for name, _ in unmet], 'why': [why for _, why in unmet], 'index': index, 'loop': loop,
-            'moved': moved, 'work': [work[0], work[-1]] if work else None}
+            'compaction': compaction, 'moved': moved, 'work': [work[0], work[-1]] if work else None}
 
 
 # ---- cluster access ---------------------------------------------------------

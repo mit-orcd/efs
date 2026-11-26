@@ -345,6 +345,8 @@ def drain_end(samples):
     state = None
     for i in range(1, len(samples) + 1):
         state = d.drain_state(samples[:i])
+        # "stopped" closes the age route: never both.
+        assert not (state['compaction'] == 'stopped' and state['index'] == 'bounded'), (i, state)
         if state['loop'] or not state['unmet']:
             return samples[i - 1]['t'], state
     return None, state
@@ -378,9 +380,11 @@ assert at is not None and not st['loop'] and 120 <= at <= 180, (at, st)
 flat = drain(start=111, loop=True)
 for s in flat:
     s['pack']['compacted'] = min(s['pack']['compacted'], 1500)
+st = d.drain_state(flat[:200])
+assert not st['loop'] and st['unmet'] == ['compaction progress'], st
+assert 'holed plus underfilled segments 6000, 6000 as first seen, needs a fall of 10' in st['why'][0], st
 at, st = drain_end(flat)
-assert at is None and not st['loop'] and st['unmet'] == ['index', 'compaction progress'], (at, st)
-assert 'holed plus underfilled segments 6000, 6000 as first seen, needs a fall of 10' in st['why'][1], st
+assert at is None and not st['loop'] and st['unmet'] == ['index'] and st['compaction'] == 'stopped', (at, st)
 # A near-loop: one segment per 150 s while files keep moving is still a loop.
 crawl = drain(start=40, loop=True)
 for s in crawl:
@@ -394,6 +398,42 @@ for left, ends in ((0, True), (1, False)):
         s['pack']['work'] = 6 if s['t'] < 150 else left
     at, st = drain_end(few)
     assert (at is not None and at <= 180) is ends and ('compaction progress' in st['unmet']) is not ends, (left, at, st)
+# 12 down to 3 is all compaction could do: one fall short of 10, then nothing
+# moves. After more than 150 s still, pending 0 twice ends the drain.
+def short(quiet=True, again=None):
+    out = drain(start=111)
+    for s in out:
+        s['pack']['compacted'] = min(s['pack']['compacted'], 1500)
+        s['pack']['work'] = 12 if s['t'] < 120 else 3
+        if again is not None and s['t'] >= again:
+            s['pack']['compacted'] += 150
+        if quiet and s['t'] >= 130:
+            s['index'].update(pending=0, pending_age_ms=0)
+    return out
+st = d.drain_state(short()[:201])
+assert st['unmet'] == ['compaction progress'] and 'needs a fall of 10; last file moved 80 s ago' in st['why'][0], st
+at, st = drain_end(short())
+assert at == 271 and st['compaction'] == 'stopped' and st['index'] == 'quiet' and not st['loop'], (at, st)
+# The same with pending never 0: not drained, and the FAIL names the index.
+at, st = drain_end(short(quiet=False))
+assert at is None and st['compaction'] == 'stopped' and st['unmet'] == ['index'], (at, st)
+def still(r):
+    r.drain = st
+fails_with('after the load: index: pending 256, needs 0 twice running: compaction last moved a file', edit=still,
+           drained=None)
+# A move inside the 150 s starts them again (under 75 s after the first
+# comparison: later than that is the loop verdict).
+at, st = drain_end(short(again=170))
+assert at == 321 and st['compaction'] == 'stopped', (at, st)
+at, st = drain_end(short(again=250))
+assert st['loop'] and 'compaction progress' in st['unmet'] and at <= 261, (at, st)
+# Files moved only before the first comparison: still not "never moved".
+once = drain(start=0)
+for s in once:
+    s['pack']['compacted'] = min(s['pack']['compacted'], 1500)
+    s['index'].update(pending=0, pending_age_ms=0)
+at, st = drain_end(once)
+assert at == 160 and st['compaction'] == 'stopped', (at, st)
 # Publishing that falls behind (age over 120 s) never settles the index.
 late_publish = drain(start=111, publish=130)
 assert drain_end(late_publish)[0] is None
@@ -455,12 +495,12 @@ assert at == 180 and st['index'] == 'bounded', (at, st)
 at, st = drain_end(drain(start=111, backlog_until=10_000))
 assert at is None and st['unmet'][0] == 'pack backlog' and '{0: 9, 2: 0}' in st['why'][0], (at, st)
 # A leader change restarts the compaction comparison after 30 s; the new
-# leader's own counter and summary decide.
+# leader's own counter and summary decide, from its next batch.
 moved = drain(start=111, leader_at=115)
 for s in moved[115:]:
     s['pack']['compacted'] -= moved[115]['pack']['compacted']
 at, st = drain_end(moved)
-assert at == 145 and not st['loop'], (at, st)
+assert 172 <= at <= 200 and st['compaction'] == 'fell' and not st['loop'], (at, st)
 
 print('D4 driver: raft-status, pack-compact and .efs/stats parsers; PASS and one negative control per '
 
