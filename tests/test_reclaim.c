@@ -239,15 +239,31 @@ static void t_torn_prepare(void)
     accept_range(9000,1,EFS_OK);
     _exit(0);
 }
+/* Opt-in schedule control: reproduce the old pathname assertion after
+ * legitimate retirement. The normal test must inspect before allowing it. */
+static int torn_retirement_control;
 static void t_torn(void)
 {
     char path[8192];last_seg(path,sizeof(path),NULL);
     int fd=open(path,O_WRONLY|O_APPEND);assert(fd>=0);
     uint8_t junk[37];memset(junk,0x5a,sizeof(junk));assert(write(fd,junk,sizeof(junk))==(ssize_t)sizeof(junk));close(fd);
+    /* Set before boot creates workers; holding only after boot is too late.
+     * Replay still verifies/truncates and installs the fence synchronously. */
+    rj.hold=!torn_retirement_control;
     boot();
     assert(!__atomic_load_n(&S.reclaim_fail_closed,__ATOMIC_ACQUIRE));
-    struct stat st;assert(!stat(path,&st)&&st.st_size==(off_t)(RJ_HDR_BYTES+RJ_REC_BYTES));
+    if(torn_retirement_control) wait_drained(); /* deliberately let retirement win */
+    struct stat st={0};int rc=stat(path,&st),saved_errno=errno;
+    if(rc || st.st_size!=(off_t)(RJ_HDR_BYTES+RJ_REC_BYTES)){
+        struct efs_reclaim_status status;server_reclaim_status(&S,&status);
+        fprintf(stderr,"torn-tail inspection: stat_rc=%d errno=%d size=%lld expected=%u records=%llu segments=%llu retired=%llu\n",
+                rc,rc?saved_errno:0,(long long)st.st_size,(unsigned)(RJ_HDR_BYTES+RJ_REC_BYTES),
+                (unsigned long long)status.journal_records,(unsigned long long)status.journal_segments,
+                (unsigned long long)status.retired);
+    }
+    assert(!rc&&st.st_size==(off_t)(RJ_HDR_BYTES+RJ_REC_BYTES));
     assert(put(9000,1,0)==EFS_ERR_STALE);
+    pthread_mutex_lock(&rj.mu);rj.hold=0;pthread_cond_broadcast(&rj.work);pthread_mutex_unlock(&rj.mu);
     wait_drained();
     assert(!inode_dir_exists(9000));
 }
@@ -1035,6 +1051,14 @@ int main(int argc, char **argv)
     efs_test_path(roots[0],sizeof(roots[0]),"efs-rj-a-XXXXXX");efs_test_path(roots[1],sizeof(roots[1]),"efs-rj-b-XXXXXX");
     assert(efs_test_mkdtemp(roots[0])&&efs_test_mkdtemp(roots[1]));
     assert(!posix_memalign((void**)&body,4096,EFS_FRAGMENT_SIZE));memset(body,0x61,EFS_FRAGMENT_SIZE);memset(sum,0x62,sizeof(sum));
+    if (argc == 2 && (!strcmp(argv[1], "--torn-tail") ||
+                      !strcmp(argv[1], "--torn-tail-retired-control"))) {
+        torn_retirement_control=!strcmp(argv[1], "--torn-tail-retired-control");
+        run("torn tail prepare",t_torn_prepare,1);
+        /* The retired control intentionally fails the original size assertion. */
+        run("torn tail cut",t_torn,0);
+        return 0;
+    }
     if (argc == 2) {
         void (*test)(void) = !strcmp(argv[1], "--ba-put") ? t_segment_delayed_put :
             !strcmp(argv[1], "--ba-rebuild") ? t_segment_delayed_rebuild : NULL;
