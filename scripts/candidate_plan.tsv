@@ -38,7 +38,7 @@ K045	b	G	test_raft	-	tcp	3	30
 K046	b	G	test_raft,test_w130_dir_fault	-	tcp	3	30
 K047	b	G	test_get_integrity,test_k36_segment_recovery	-	tcp	3	30
 K048	a	OT,OR	-	-	either	3	74
-K049	a	SAN	-	-	tcp	0	18
+K049	a	SANA,SANT	-	-	tcp	0	15
 K050	a	OT,OR	-	-	either	3	74
 K054	b	G	test_k37_segment_rebuild,test_k54_member2_unmount,test_k54_member_down_fence	-	tcp	3	30
 K055	b	G	test_b6_unavailable	-	tcp	3	30
@@ -57,7 +57,7 @@ K080	b	G	test_pump_logging	-	tcp	3	30
 K081	b	G	test_pump_logging	-	tcp	3	30
 K082	b	G	test_k36_recovery	-	tcp	3	30
 K083	b	G	test_d4_progress	-	tcp	3	30
-K084	a	SAN	-	-	tcp	0	18
+K084	a	SANA,SANT	-	-	tcp	0	15
 K085	b	G	test_k37_segment_rebuild	-	tcp	3	30
 K086	b	G	test_bench_published	-	tcp	3	30
 K087	b	G	test_store_durability	-	tcp	3	30

@@ -72,7 +72,7 @@ python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--inc
 | Q3T to Q9R | `scripts/qualify.py run`: 0 PASS, 1 FAIL, 3 NOTRUN; rows use the gates in `run.json`. The RDMA cells need a gate `result.json` that records `--rdma-dev` as present (`host_env`); this shows the device was named and exists, not that traffic used it |
 | OT, OR | `scripts/evidence/x6/own_runs.sh`: 1 if any `.cmds` file failed; `run_cmds.sh`: 1 if any repetition's command exited non-zero. The per-command logs are also read for the verdict lines |
 | SC | ten runs of `tests/test_k38_shared_chunk_pressure.py --clients 2`, `exit 1` on the first non-zero (the test asserts on EIO and torn reads; not re-read here) |
-| SAN | `tests/sanitizer_check.sh asan`, then `tsan`: 1 on a failed run, 3 NOTRUN without the runtime. **Labelled tcp**: the script never reads `EFS_RDMA_DEV` and its log names `rdma_handler_alignment`, so it cannot show an RDMA run |
+| SANA, SANT | `tests/sanitizer_check.sh asan` and `tsan`, one group each: 1 on a failed run, 3 NOTRUN without the runtime. TCP on node9900: the script never reads `EFS_RDMA_DEV` and K049's `rdma_handler_alignment` needs no HCA |
 | E3 | `tests/test_e3_catchup.py 3` and `5`: non-zero on a mismatch |
 | SIT, SIR | `run_cmds.sh` over `tcp-h15.cmds`: each command's exit |
 | SK | `scripts/soak.py`: non-zero when a check fails, 77 is a skip; tcp |
@@ -114,7 +114,7 @@ Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/
 | K111 | 60 rounds at 3 and 5 members | `--rounds 60` at both (was 20) |
 | K015, K029, K043 | RDMA soak | `SR` (D63) next to `SK` (TCP): the rows are credited with the RDMA soak only when its `transport.txt` shows every member on RDMA |
 | K105 | a `candidate-gone` line observed in a run (or the next sighting explained), to show the new branch ran | **NOTRUN, tier c.** Absence of the line proves nothing and the member logs are mostly not under `DIR`; no group keeps them. Needs a group that keeps member logs and greps them |
-| K049 | asan then tsan; reproducer `rdma_handler_alignment` in `make asan-check` and `make tsan-check` (a unit test, no HCA) | `SAN` is the row's check and counts for its verdict; that no RDMA host ran it stays a note (coordinator, Nov 25) |
+| K049 | asan then tsan; reproducer `rdma_handler_alignment` in `make asan-check` and `make tsan-check` (a unit test, no HCA) | `SANA` and `SANT` are the row's checks and count for its verdict; that no RDMA host ran it stays a note (coordinator, Nov 25) |
 | K016 | `test_frag_record`, `test_store_durability`, `test_store_gc`, `tests/test_get_integrity.py`; F4 `fragment-integrity` | those four are the row's recipe tests (in `G`); `Q3T` answers with `fragment-integrity`; `Q3R`, `Q6R`, `Q9R` answer with `e1-manifest` (coordinator, Nov 25) |
 | OR, SIR | RDMA | PASS only if the output shows an efsd member that started on RDMA: `efsd: transport rdma: rdma on <dev> (TCP carries setup)` (`src/common/rdma.c`, `efs_transport_startup`). **Corrected Nov 25:** earlier I wrote that efsd prints no transport line; it does, on stderr at start. It was lost because each repetition's member logs are in the repetition's `$T`, deleted before the group ends; `run_cmds.sh` now copies the unique transport lines (`MEMBER-TRANSPORT <n> efsd: transport ...`) into the repetition log before deleting `$T`, and the proof regex reads those. Per repetition (coordinator, Nov 25): a repetition that started members (`n*.log` present) and shows no `transport rdma: rdma on` line gets `NOTRUN: <label> rep <i> started members and none shows rdma` in its log, which makes the group NOTRUN. Every line of an rdma batch runs with `EFS_TRANSPORT=rdma`, so an efsd that cannot use RDMA refuses to start. Remaining weakness: a repetition passes if some member showed RDMA, not every member |
 
@@ -155,22 +155,23 @@ Group order and expected wall time (the order of `candidate_groups.tsv`, shortes
 | 9 | SC | 3 | 10 | 200 | 17 |
 | 10 | E3 | 5 | 10 | 475 | 27 |
 | 11 | RN | 3 | 10 | 600 | 37 |
-| 12 | SAN | 0 | 18 | 1080 | 47 |
-| 13 | K106 | 3 | 20 | 1200 | 65 |
-| 14 | Hh | 3 | 0 | 3600 | 85 |
-| 15 | Hi | 3 | 0 | 3600 | 85 |
-| 16 | G | 3 | 30 | 1800 | 85 |
-| 17 | K111 | 5 | 30 | 7200 | 115 |
-| 18 | ML | 3 | 30 | 1800 | 145 |
-| 19 | LF | 4 | 40 | 2400 | 175 |
-| 20 | Q3T | 3 | 54 | 3240 | 215 |
-| 21 | Q6T | 6 | 55 | 3300 | 269 |
-| 22 | Hg | 3 | 62 | 3720 | 324 |
-| 23 | OT | 3 | 72 | 4320 | 386 |
-| 24 | Q9T | 9 | 80 | 4800 | 458 |
-| 25 | DC | 0 | 120 | 7200 | 538 |
+| 12 | SANA | 0 | 10 | 900 | 47 |
+| 13 | SANT | 0 | 15 | 1200 | 57 |
+| 14 | K106 | 3 | 20 | 1200 | 72 |
+| 15 | Hh | 3 | 0 | 3600 | 92 |
+| 16 | Hi | 3 | 0 | 3600 | 92 |
+| 17 | G | 3 | 30 | 1800 | 92 |
+| 18 | K111 | 5 | 30 | 7200 | 122 |
+| 19 | ML | 3 | 30 | 1800 | 152 |
+| 20 | LF | 4 | 40 | 2400 | 182 |
+| 21 | Q3T | 3 | 54 | 3240 | 222 |
+| 22 | Q6T | 6 | 55 | 3300 | 276 |
+| 23 | Hg | 3 | 62 | 3720 | 331 |
+| 24 | OT | 3 | 72 | 4320 | 393 |
+| 25 | Q9T | 9 | 80 | 4800 | 465 |
+| 26 | DC | 0 | 120 | 7200 | 545 |
 
-Total 658 min (11.0 h); Hh and Hi are unmeasured and counted as 0.
+Total 665 min (11.1 h; the dry run of Nov 25 ran `SAN` as one group, 18 min, ceiling 1,080 s, too short; coordinator, Nov 26); Hh and Hi are unmeasured and counted as 0.
 
 **RDMA order** (file order = run order; start in minutes from the beginning):
 
