@@ -1,18 +1,18 @@
 # K170 Linux qualification — November 25, 2026
 
-Status: **IN PROGRESS / HOLD**. No K170 merge or completed qualification is claimed. The continuous VM soak remains stopped.
+Status: **SCOPED LINUX QUALIFICATION PASS — READY FOR DEVEL**. K170 allocation/refusal changes and the latch/reclaim fixture corrections are qualified by the checks below. This is not a clean full-suite PASS or closure of all Stage 3 items. The continuous VM soak remains stopped.
 
 ## Source and scope
 
-Current candidate: `7aed3306397654febc6874afe23965b8c0b5e120`. Initial Linux candidate: `6c96f5458edc76b091ee23ce626094c4b10588c2`. Owner comparator: `da0e6577f23070013fe4261d9afc6f740c147a5a`. Devel base: `6ede10a1ea66833794d6e55bfcb917e4a2fb971d`.
+Code-tested product source: `7aed3306397654febc6874afe23965b8c0b5e120`. Initial Linux candidate: `6c96f5458edc76b091ee23ce626094c4b10588c2`. Owner comparator: `da0e6577f23070013fe4261d9afc6f740c147a5a`. Devel base: `6ede10a1ea66833794d6e55bfcb917e4a2fb971d`.
 
-The initial candidate's product `src/` and `include/` trees are identical to reviewed `2efeda7c48d81067184f261b49d55f73d79375e6`. Later commits correct test compilation and source reporting only. The K170 change propagates allocation-local drain-budget status through queued and inline PUT work, preserving real allocation failures. It retains the owner's whole-chunk copy sizing, parity reserve, watched-stripe events, and bounded retries. No public, wire, or storage status is added.
+The initial candidate's product `src/` and `include/` trees are identical to reviewed `2efeda7c48d81067184f261b49d55f73d79375e6`. Between that reviewed source and initial Linux candidate 6c96, changes correct test compilation and source reporting only. The later fd00/7aed product changes are described under acceptance refusal below. The K170 change propagates allocation-local drain-budget status through queued and inline PUT work, preserving real allocation failures. It retains the owner's whole-chunk copy sizing, parity reserve, watched-stripe events, and bounded retries. No public, wire, or storage status is added.
 
 The [baseline counterexample](../../../scripts/evidence/k170/mixed_origin_baseline.py), [candidate scenarios](../../../tests/test_k170_drain_scratch.py), [real PUT-pool controls](../../../tests/test_put_pool_budget.py), and [mutation controls](../../../scripts/evidence/k170/drain_scratch_mutants.py) distinguish budget refusal from real allocation errors. Native models do not replace linked-runtime or mounted qualification.
 
 ## Execution and containment
 
-Parent record: `/Users/mike/Documents/Codex/efs-k170-linux-20261125/run.json`.
+Earlier parent-record snapshot: `/Users/mike/Documents/Codex/efs-k170-linux-20261125/run.json`. Its pending reclaim state predates the final qualified reruns; final outcomes and receipt locations are recorded below.
 
 Initial qualification host: `fstor007`. Source root: `/tmp/efs-k170-q25-6c96f545`. Evidence: `~/efs-artifacts/k170-q25-6c96f545`. Archive SHA256: `75b5b8ea07cb8a0e6c2014b0c3482c514bec1731485531e3f511fb4eda83dc86`.
 
@@ -30,7 +30,7 @@ Closure requires absent owned processes and mounts. Other work is never stopped.
 4. On `dd06f253`, both core ASan/UBSan checks and the K170 TSan check passed. The PUT-pool TSan build rejected GCC's unsupported-atomic-fence warning under `-Werror`. Source `6c96f545` permits only this GCC TSan warning while keeping it visible, preserving general `-Werror` and runtime sanitizer reports. TSan cannot prove atomic-fence semantics; native and ASan evidence remains necessary.
 5. The `dd06f253` full gate was interrupted when disk accounting encountered a concurrently deleted export. The guard stopped the owned unit. Two dead, owned mounts were then ordinarily unmounted, and absence was verified in a separate cleanup receipt. This attempt is **INTERRUPTED, not PASS**. The current retry logic passed local controls for transient disappearance, persistent disappearance, and permission failure.
 
-6. The `6c96f545` full gate reached 14/868 cases with zero reported failures before a five-second `du` timeout interrupted it. Two owned mounts were ordinarily unmounted and absence verified. This attempt is **INTERRUPTED, not PASS**. A private native allocation scanner is being qualified to exclude mounted views before filesystem operations and retain the original 15-second accounting deadline. Native controls match allocated `du` totals; subsequent live-mount and timing controls passed as described below. Generated case payloads from all three interrupted attempts were removed only after verified closure, with summaries, failure logs and bounded process-log tails retained under each evidence directory’s `closed-runtime-evidence`; `scratch-closure.json` records the scope.
+6. The `6c96f545` full gate reached 14/868 cases with zero reported failures before a five-second `du` timeout interrupted it. Two owned mounts were ordinarily unmounted and absence verified. This attempt is **INTERRUPTED, not PASS**. A private native allocation scanner was subsequently qualified to exclude mounted views before filesystem operations and retain the original 15-second accounting deadline. Native controls match allocated `du` totals; subsequent live-mount and timing controls passed as described below. Generated case payloads from all three interrupted attempts were removed only after verified closure, with summaries, failure logs and bounded process-log tails retained under each evidence directory’s `closed-runtime-evidence`; `scratch-closure.json` records the scope.
 
 The [fixture-correction evidence](k170-linux-fixture-correction-20261125.md) records the compiler failures and their limits. Original failed receipts remain separate from reruns.
 
@@ -46,9 +46,9 @@ The corrected 16-writer deadline case also **PASSed**: all 16 application writer
 
 A separate diagnostic-only source `6f2b73b6258cc44a8872e19ae0225340a61e949a` adds failure-branch/raw-return metadata to `write_buf_store` without payload logging or changing results. Twelve extracted-function parity controls and existing write-budget/admission controls passed locally, and its fault-enabled Linux build passed. A 32-writer deadline case verified acknowledged prefixes and EAGAIN for all 32 writers. Five bounded historical-timing release attempts produced EAGAIN but no EIO, so the historical EIO cause remains unproven. Receipts are under `~/efs-artifacts/k170-q25-6c96f545/diagnostic-6f2b73b6`. This branch is **not a merge candidate**; it must not be reported as a product fix.
 
-## Outstanding qualification
+## Qualification scope and limitations
 
-The exact-source Linux fixture rerun is **PASS**: normal/fault links, 19 core scenarios, 16 owner controls, the expected mixed-origin counterexample, 37 assertion-killing mutations, affected native fixtures, 28 ENOMEM branch cases and discriminator controls, and both core ASan/UBSan and TSan fixtures. The full runtime gate, full repository sanitizer lanes, remain pending on the final corrected candidate; prior-source mounted controls are recorded above. Mounted verification must include fsync, close, a fresh-client remount, and deterministic content checks. A data-integrity PASS alone does not prove drain-scratch exhaustion, the original natural ENOMEM cause, or fairness under unrelated PUT progress. Missing coverage remains explicit. No performance acceptance follows from these correctness gates.
+The exact-source Linux fixture rerun is **PASS**: normal/fault links, 19 core scenarios, 16 owner controls, the expected mixed-origin counterexample, 37 assertion-killing mutations, affected native fixtures, 28 ENOMEM branch cases and discriminator controls, and both core ASan/UBSan and TSan fixtures. Final-source runtime and sanitizer results, including failures and qualified fixture corrections, are recorded below; prior-source mounted controls are recorded above. Mounted verification must include fsync, close, a fresh-client remount, and deterministic content checks. A data-integrity PASS alone does not prove drain-scratch exhaustion, the original natural ENOMEM cause, or fairness under unrelated PUT progress. Missing coverage remains explicit. No performance acceptance follows from these correctness gates.
 
 ## Acceptance refusal fix and append isolation
 
@@ -56,7 +56,7 @@ Linux investigation independently reproduced lost pre-body gate refusal with pro
 
 Intermediate `fd00ab623f65bcf4cb260204ecf3b5ebd0a96b8c` passed Linux normal/fault links and targeted native/ASan/TSan controls, with empty closure, but was rejected in review because its new append short result leaves an unused reservation tail. The injected partial-store EIO reproduces that reservation-tail contract failure on baseline 6c96 too. Scoped `7aed3306397654febc6874afe23965b8c0b5e120` retains exact baseline append behavior in 13 comparison scenarios; it does not fix or qualify append reservation retirement. That separate issue has owner chat `01a2153a-0e2c-7313-be3e-c7d6d2f4edaa`, with an intentionally failing executable retained in source. No acceptance ownership scope across reserve/publication was introduced.
 
-Final candidate Linux root `/tmp/efs-k170-q25-7aed3306`, evidence `~/efs-artifacts/k170-q25-7aed3306`, source archive SHA256 `275ecf0be8446f0faeb2e30d5e80a740d4dcc04ec22cd1066e0c71d1255a58e1`. Normal/fault rebuild, targeted regressions, full runtime and full sanitizer lanes are currently running under the same guards. This section must be replaced with final receipts before a qualified merge.
+Final candidate Linux root `/tmp/efs-k170-q25-7aed3306`, evidence `~/efs-artifacts/k170-q25-7aed3306`, source archive SHA256 `275ecf0be8446f0faeb2e30d5e80a740d4dcc04ec22cd1066e0c71d1255a58e1`. Normal/fault rebuild and targeted regressions PASSed. Full runtime and sanitizer outcomes and qualified test corrections are recorded below under the same guards.
 
 ## Final-source mounted results and measurement correction
 
@@ -100,4 +100,106 @@ Evidence: `scanner-validation/{native-all-roots,kernel-live-mount}.json` under
 the same final-source evidence root; its owned payload was removed after
 verified closure. Reproduction helpers and their prerequisites are committed
 in [scripts/evidence/k170-linux](../../../scripts/evidence/k170-linux/README.md).
-The full-suite and sanitizer retry is in `retry2`; final verdict pending.
+The full runtime retry in `retry2` completed all 869 cases with zero correctness
+failures in 1,862 seconds. Its original verdict remains **INCOMPLETE**, with
+three host-limited NOTRUN cases (cluster scripts absent, Valgrind headers absent,
+and live RDMA hardware unavailable) and two time-budget overruns. Owned closure
+was empty and no disk guard failed. This is not an unqualified full-suite PASS.
+
+`test_member_limit.py` took 16.5s against its 15s budget in the full run, then
+passed an isolated repetition in 11.64s. `test_session_latch_tsan.py` took 58.7s
+against its 5s budget, and an isolated correctness PASS still took 137.72s.
+A test-only coordination candidate `bbba2da49e39fe2cf6899b51977ec2607ac5dab1`
+replaces setup spin waits with bounded condition waits without changing six
+checkers, three fencers, production race operations, rounds, pauses, positive
+TSan checks, negative controls, or the five-second budget. It was initially **unqualified**; subsequent Linux results and the required yielding correction are recorded below. Full ASan/UBSan and TSan lanes completed separately in `qualification-extra`.
+
+## Full sanitizer follow-up
+
+The exact-source full ASan/UBSan lane PASSed all86 selected checks, zero failures
+(732.76s including its fresh build; 538s test phase), with empty owned closure
+and no guard failures. The full TSan lane completed with a reclaim fixture
+failure: `tests/test_reclaim.c:249` asserts the recovered torn segment still
+exists at exactly header+one-record size. Its log reports the torn tail cut at
+one record, but the combined stat/size assertion then fails. There is no TSan
+race report for this case. Normal retirement can remove that pathname; this
+is a candidate fixture mechanism, not a confirmed diagnosis of the original
+run. This original failure remains retained; qualified deterministic controls and Linux reruns are recorded below.
+Compact failure receipt: `qualification-extra/reclaim-failure-compact.json`.
+
+## Latch timing correction
+
+Gate-only candidate bbba2da49 passed native, positive TSan and negative-control
+correctness on Linux but took7.382s, exceeding the unchanged5s budget. This
+failed timing result remains preserved in `latch-coordination`. Follow-up
+0ef875ede3235c735b70e50a301015d3850ff038 yields after each256 fully checked
+operations without locking/ordering production operations or reducing any
+thread count, round count, pause, result check, or negative control. Yield
+execution is reported and required. Three isolated four-CPU Linux runs
+PASSed in2.360,3.503,2.842s, each retaining200 native rounds,60 positive TSan
+rounds and detection of the plain-store negative control. Owned closure was
+empty with no guard failures (`latch-yield`). This qualifies the test correction;
+it does not rewrite the original full runtime INCOMPLETE verdict.
+
+The full TSan lane completed72 cases:71PASS,1FAIL (reclaim), with empty owned
+closure and no guard failures. Its original FAIL remains. Test-only reclaim
+proposal ed236f5144b3f61422386f759d054b1f5a9435a5 passed actual Linux
+held/unheld torn-tail controls natively and under ASan, plus the full native
+fixture. Full ASan then failed a distinct `t_segment_replay` stale-write
+assertion at line850; torn-tail inspection passed. That proposal remained unqualified until the second correction below.
+
+## Qualified reclaim correction and merge decision
+
+Final test source ca4ea96c3be1c5e5cdf4f6b1ac84142f553a3ba6 includes ed236f5.
+The torn-tail test holds deletion before boot, checks exact repaired size and
+fencing, then releases and verifies drain. The segment replay test holds its
+temporary fence while deliberately forging ACTIVE authority; it restores absent
+authority before retirement, then checks both post-retirement PUT refusal and
+file absence. Production recovery/retirement code is unchanged.
+
+On the same Linux host, four-CPU affinity and8GiB limit, both actual-product
+positive/expected-negative controls PASSed in native, ASan/UBSan and TSan
+builds. The negative controls deterministically reproduce the old assertions
+through real retirement: torn pathname ENOENT with records/segments0, retired1;
+segment PUT succeeds with forged ACTIVE after temporary-fence retirement,
+records/segments0, retired1. They do not prove the unrecorded errno/return value
+of the historical failures. Full reclaim then PASSed natively13.04s,
+ASan/UBSan16.30s and TSan24.02s; all33 scenarios executed. Owned closure was
+empty, no guard failures. Evidence: `reclaim-replay`, alongside earlier
+`reclaim-coordination` failure receipts.
+
+Reproduce on Linux with the repository's native build and each corresponding
+sanitized `test-bins` build (GCC11.5, normal O3/g, TSan `-fsanitize=thread`,
+ASan `-fsanitize=address,undefined -fno-omit-frame-pointer -march=x86-64-v3 -mtune=generic`):
+
+```sh
+make -j4 tests/test_reclaim
+python3 scripts/evidence/k170-reclaim-torn.py --binary tests/test_reclaim --case torn
+python3 scripts/evidence/k170-reclaim-torn.py --binary tests/test_reclaim --case segment
+./tests/test_reclaim
+python3 tests/test_session_latch_tsan.py
+```
+
+Run with native TMPDIR, four CPU affinity,8GiB memory,2048-task ceiling,
+600s outer deadline, unchanged disk guard. Each expected-negative invocation
+is bounded30s and its process group closed before removing its payload.
+The complete reclaim command was bounded120s. Keep ASan/UBSan errors fatal;
+TSan used `halt_on_error=1 die_after_fork=0 detect_deadlocks=0 exitcode=66`.
+The three latch repetitions retained the5s acceptance budget.
+
+The scoped merge combines unchanged product7aed3306 with qualified test-only
+latch0ef875ed and reclaimca4ea96c, plus evidence/measurement helpers. It does
+not claim a fresh full-suite rerun after the fixture-only changes. Original
+full-runtime INCOMPLETE, full-TSan FAIL and intermediate-ASan FAIL remain
+immutable. Their identified fixture failures now have deterministic controls
+and passing complete affected-fixture reruns. Three host-limited tests, the
+full-run member-limit timing sensitivity, historical32-writer EIO cause, natural
+ENOMEM attribution, append reservation-tail correctness and general Stage3
+performance/release acceptance remain OPEN. No diagnostic-only6f2b73b6 code
+is included. No soak restart or24h success is claimed.
+
+Reclaim binary SHA256 identities (product7aed, testca4ea):
+
+- native: `bdf9f2f684ad5ce857b8f114d38e9b5e9043793d7392fa5e09919d3392e2d74a`.
+- asan: `715995d3dd0c236449cb7e643148569aa4e182b079c2d2b26af54dfe3181aec2`.
+- tsan: `6a3274819f4552ac51861bf1e0f2a000c287703c9e386727702ef269e0a0ea80`.
