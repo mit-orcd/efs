@@ -23,8 +23,9 @@ below are in place). Fault hooks:
     tests/test_k33_growth.py never marked a stopped member (its packer
     placed a fragment there). The batch is then packed: every new segment
     has three fragments on running members (none on 4 or 6), node 6 failed
-    the packer's placement probe and was replaced by a spare, no segment was
-    written degraded, `Degraded segments: 0`.
+    the packer's placement probe and was replaced by a spare (batches are
+    packed until placement chose node 6 at least once, at most four), no
+    segment was written degraded, `Degraded segments: 0`.
  2. Refusal at write time: node 6 resumes and refuses segment PUTs, node 4
     returns. Batches are packed until placement chose node 6 at least once
     (at most four): the packer cancels each admission whose fragment node 6
@@ -226,10 +227,20 @@ try:
                 time.sleep(0.2)
     print(f'1a. node 4 stopped and node 6 added then silent: nodes 1, 2, 3, 5 mark both down '
           f'({time.time() - t_stop:.1f} s after the stop) PASS')
-    wait_packed_logged(c, (1, 2, 3, 5), base, BATCH, 'node 4 down, node 6 silent')
-    new2 = check_new(c, before, (1, 2, 3, 5), 'node 4 down, node 6 silent')
-    probes = count(c, r'fragment \d: node 6 failed the placement probe; placed on spare node') - probes0
-    assert probes >= 1, logs(c, (1, 2, 3))[-4000:]
+    # About five segments, each skipping node 6 with probability 2/5: one
+    # batch can miss it entirely, so pack batches until node 6 failed a probe.
+    # Packer counts come from the logs: efs-mgmt waits for the silent node.
+    new2, rounds = {}, 0
+    while True:
+        rounds += 1
+        wait_packed_logged(c, (1, 2, 3, 5), base, BATCH, f'node 4 down, node 6 silent, batch {rounds}')
+        new2.update(check_new(c, before, (1, 2, 3, 5), f'node 4 down, node 6 silent, batch {rounds}'))
+        probes = count(c, r'fragment \d: node 6 failed the placement probe; placed on spare node') - probes0
+        if probes or rounds == 4:
+            break
+        before, base = segments(c), packed_logged(c, (1, 2, 3, 5))
+        names2 += batch(a, f'down{rounds}')
+    assert probes >= 1, f'no failed probe of node 6 in {rounds} batches\n' + logs(c, (1, 2, 3))[-4000:]
     assert not degraded_lines(c), degraded_lines(c)
     assert not re.search(r'fragment \d+ for node [46] not acknowledged', logs(c, (1, 2, 3, 5)))
     (flags / 'refuse-6').write_text('')  # step 2: node 6 refuses from the moment it resumes
@@ -237,8 +248,8 @@ try:
     stopped = None
     s2 = packer_stats(c)
     assert s2['degraded'] == s1['degraded'] and degraded_status(c, 1) == 0, (s2, status(c, 1))
-    print(f'1b. packed with node 4 down and node 6 silent: {len(new2)} segments, three fragments on '
-          f'running members each, node 6 replaced after {probes} failed probes, nothing degraded PASS '
+    print(f'1b. packed with node 4 down and node 6 silent: {len(new2)} segments in {rounds} batches, three '
+          f'fragments on running members each, node 6 replaced after {probes} failed probes, nothing degraded PASS '
           f'({time.time() - t0:.0f} s)')
 
     # 2. A destination refusing at write time; node 4 returns meanwhile.
