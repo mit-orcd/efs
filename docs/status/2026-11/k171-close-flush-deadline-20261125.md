@@ -231,7 +231,7 @@ Unit, in the harness of K170's `tests/test_k170_drain_scratch.py`: the drain stu
 - **Cause:** The write's 30 s deadline (efs_fuse/write.c:676) expires in a pressure drain; the drain's BUSY or an unresolved REPORT returns to write() as EAGAIN or EIO (:147), with no exhausted line.
 - **Owners:** `src/client/efs_fuse/write.c` (`fuse_write_admit_run`, `fuse_write_admit`), `efs_fuse/append.c` (`fuse_pressure_flush`), `src/client/write.c` (`report_dirty_ino_complete`).
 - **Reproducer:** ior easy write, 16 tasks, 4 mounts, 6 members, fstor007, devel `6ede10a1e`, tracing on: 6 failing attempts, 8 EAGAIN and 1 EIO admission lines. Unit test: section 7 (to write).
-- **Owed:** Land K170; trace-off, old-build and node9900 controls; waiter ordering decision; progress rule, stall line, test.
+- **Owed:** Land K170; node9900 control (trace-off ran Nov 26: section 10); waiter ordering decision; progress rule, stall line, test.
 
 ## 8. Step 1 as built
 
@@ -349,8 +349,10 @@ Evidence: `~/efs-artifacts/p1-ior-20261124/fstor007-k172-20261126/` on the share
 | From the log's arithmetic: first REPORT run | 5 ms | 142 ms |
 | Log: another `fsync` of the same file on the same mount | began about 49.58, returned `rc=0` at 14:20:01.020 (`flush_ms=11441`) | began about 16.12, returned `rc=0` at 14:48:28.329 (`flush_ms=12211`) |
 
-- **Match: yes, line for line (code).** `report_dirty_ino_complete` sets the thread deadline to now + 8 s (`write.c:2858-2863`). The first run found a held unit, `unit_wait_idle` returned at once, and `efs_dcache_flush_ino` ran under what was left of the same 8 s. Its PUT pass returned BUSY (`stage=put`, not the window wait). The deadline that cut was the REPORT's 8 s, not close's 30 s.
-- **Would step 1 have let them pass? Likely; not proven.** Step 1 runs that leg under close's deadline. The report began at about 49.75 and 16.06; if each close followed the `fsync` that returned just before (49.529, 15.966), about 22 s of its 30 s were left (close's start is not logged). The other `fsync` of the same file finished 3.2 s and 4.2 s after the cut. Not in the logs: how much of the failed pass was left, and how long the following REPORT would take. Two limits stay: `put_win_wait(8000)` inside the flush, and the new REPORT's 8 s, against successful REPORTs of up to 7.0 s in these attempts (`slow-ok type=67`).
+- **Match: yes, line for line (code).** `report_dirty_ino_complete` sets the thread deadline to now + 8 s (`write.c:2858-2863`). The first run found a held unit, `unit_wait_idle` returned at once, and `efs_dcache_flush_ino` ran under what was left of the same 8 s. Its PUT pass returned BUSY (`stage=put`, not the window wait). The deadline that cut was the REPORT's 8 s, not close's 30 s. `flush-meta` is `efs_fuse_flush_ino` (`efs_fuse/write.c:736`), which goes through `efs_append_flush_report`: now + 30 s (`efs_fuse/append.c:128`), so step 1 has a caller's deadline to use here.
+- **Would step 1 have let them pass? Likely; not proven.** Step 1 runs that leg under close's deadline. The report began at about 49.75 and 16.06; if each close followed the `fsync` that returned just before (49.529, 15.966), about 22 s of its 30 s were left (close's start is not logged). The other `fsync` of the same file finished 3.2 s and 4.2 s after the cut. Not in the logs: how much of the failed pass was left, and how long the following REPORT would take. Two limits stay: the new REPORT's 8 s, against successful REPORTs of up to 7.0 s in these attempts (`slow-ok type=67`), and `put_win_wait(8000)` inside the flush.
+- **A logged instance of that second limit.** In `a1`, with all six members up to the end (`result.json`: `members_alive_at_end`, `efsd_rc` all 0), the `flush` of ino 16742 failed at 14:11:48.852 with `dcache-flush-fail stage=put-window`. Step 1 does not change that wait. It followed the failed write below, which had already failed the attempt.
+- **The run that would prove the answer:** the step 1 head as a second arm of the trace-on run (`k172_controls.sh` takes `NAME=TREE` pairs).
 
 ### The `write()` EIO: not the 8 s narrowing; K172's case again
 
@@ -360,12 +362,11 @@ Evidence: `~/efs-artifacts/p1-ior-20261124/fstor007-k172-20261126/` on the share
 - **Code, by elimination from `stage=buffer`:** `fuse_write_admit_run` → `fuse_pressure_flush` → `pressure_flush_locked` → `efs_client_report_pressure_ino` → `report_dirty_ino_complete(ino, 1, 0)`. The write's own 30 s had 1.1 s left, so `if (!outer || deadline < outer)` did not narrow anything: the deadline in force was the write's (`efs_fuse_write_buf`).
 - **Code:** `efs_client_rpc_report_resolve` (`inode_rpc.c:4240`) takes now + 8 s clipped to the deadline in force, which had passed: its loop never runs, no host is asked, and a cut that returned BUSY becomes EIO. The message prints the unclipped 8000 ms.
 - **No new row needed.** This is the `rc=-5` line of section 7 (`k171-tcp-a5`, 506 ms left), now on RDMA; the proposed K172 Cause line covers it. Step 1 changes nothing here (`wait_held=0`). Section 7's rule 2 (a drain gets its own budget) gives the lookup time. It does not say what a writer sees when a drain's outcome stays unknown after that: K172 has to decide it, and until then rule 2 should not be read as ending this EIO.
-- Same log, 9.4 s later: the `flush` of the same file fails with `dcache-flush-fail stage=put-window`. It follows the failed write, so it is not one of the five; step 1 does not change `put_win_wait`'s 8 s.
 - The 8 EAGAIN admission lines of `a1`, `a3` and `a5` overran the write deadline by 0.15 to 7.2 s (section 7 had at most 2.5 s).
 
 ### Trace off 0 of 12, trace on 5 of 6
 
-**Cause not established.**
+**Cause not established, and the switches are not necessary for the close failure:** the [K171 row](../k/K171.md) records 2 of 11 attempts on `ee69fc295` over RDMA on Nov 25, from a command that sets no trace switch ([baseline page](ior-scaling-baseline-20261124.md), F4), with the same four log lines.
 
 | Six `devel` attempts per arm | trace off | trace on |
 |---|---|---|
@@ -375,13 +376,31 @@ Evidence: `~/efs-artifacts/p1-ior-20261124/fstor007-k172-20261126/` on the share
 | Easy write, MiB/s | 89 to 96 | 88 to 93 (the three that finished it) |
 | Host time | 06:23 to 08:02 | 09:06 to 09:49 |
 
-- **The slow `fsync`s are not the same event as the failures (code).** An `fsync`'s data leg runs under its 30 s (`efs_append_flush_report`). The failures need a slow leg under a shorter bound: the held-unit flush (8 s), or a drain under what is left of a write's deadline. Such a leg prints nothing when it succeeds, so the logs cannot say how close the trace-off attempts came.
-- **What the switches add (log):** on the clients nearly all of it is `EFS_PUT_TICKET_DBG` (`EFS_OPID_TRACE` added 12 lines per attempt). The daemons write 220 to 330 thousand lines per attempt in both arms; the switch adds `put-orphan delete` lines (6 to 2,175) and, in `a3`, `a5` and `a6` only, 825, 1,366 and 8,945 `put-upload refused .. rc=-13`, each with a `put-upload status` line: members refusing fragments because the ticket status read was BUSY. With the switch off a refusal prints nothing, so whether trace-off attempts had them is unknown.
-- **Hypothesis (code, not measured):** the admission sender writes its `put-ticket admit batch` line after the RPC and **before** it releases its lane group and wakes the waiters (`put_ticket_owner.c:271-286`, `g_admit.sending[g]` still set). The line goes by `writev` to a regular file, under the `stderr` lock that every log line shares (`log_ts.c`, `scripts/client.sh`; the run used a patched harness that I did not read), on the disk the six stores are filling. A write that stalls there stalls every PUT waiting on that group's admission. No log gives the duration of a log write. Log volume alone is an unlikely cause, given the daemons' lines in both arms; the position of this write is what is special. The finished phases show no bulk slowdown, and a tail effect need not show one.
-- **Not excluded:** the arms ran one after the other, not interleaved. 5 of 6 against 0 of 12 is not chance if the attempts were alike (about 0.07%), but time and host state go with the switch.
+- **The slow `fsync`s are not the same event as the failures (code).** An `fsync`'s data leg runs under its 30 s (`efs_append_flush_report`). The close failures need a slow leg under a shorter bound (the held-unit flush, 8 s); the write failures need a drain that outlasts what is left of a write's deadline. Such a leg prints nothing when it succeeds, so the logs cannot say how close the trace-off attempts came.
+- **What the switches add (log):** on the clients nearly all of it is `EFS_PUT_TICKET_DBG` (`EFS_OPID_TRACE` added 12 lines per attempt). The daemons write 220 to 330 thousand lines per attempt in both arms; the switch adds `put-orphan delete` lines (3 to 2,175) and, in `a3`, `a5` and `a6` only, 825, 1,366 and 8,945 `put-upload refused .. rc=-13`, each with a `put-upload status` line: members refusing fragments because the ticket status read was BUSY. With the switch off a refusal prints nothing, so whether trace-off attempts had them is unknown.
+- **Hypothesis (code, not measured):** the admission sender writes its `put-ticket admit batch` line after the RPC and **before** it releases its lane group and wakes the waiters (`put_ticket_owner.c:271-286`, `g_admit.sending[g]` still set). The line goes by `writev` to a regular file, under the `stderr` lock that every log line shares (`log_ts.c`, `scripts/client.sh`; the run used a patched harness that I did not read), on the disk the six stores are filling. A write that stalls there stalls every PUT waiting on that group's admission. No line gives the duration of a log write. The stamp is taken under the same lock, so a long write delays later stamps: `a2`'s failing window (14:19:49 to 14:20:01) has `put-ticket` lines in every second but one, so no single write stalled there much beyond 2 s, and the hypothesis needs many short stalls. Log volume alone is an unlikely cause, given the daemons' lines in both arms; the position of this write is what is special. The finished phases show no bulk slowdown, and a tail effect need not show one.
+- **Not excluded:** the arms ran one after the other, not interleaved. 5 of 6 against 0 of 6 (`devel` only) is unlikely to be chance if the attempts were alike (about 0.8%; 0.07% counting the `old` arm's 6 too), but time and host state go with the switch. A carried-over load does not explain the first trace-on failure: it started from an idle host (load 1.22).
 - **To decide it:** alternate in one window (1) off, (2) `EFS_OPID_TRACE` alone, (3) both switches, (4) both with the client logs on `/dev/shm` (`EFS_FUSE_LOG`; the harness must collect them from there). If (3) fails and (4) does not, it is the log write. Whatever it is, the failing paths are the product's: a delay of this kind should not fail `close()` or `write()`.
+
+Commands, each in one attempt's directory (failure lines; `fsync`s over 8 s; client lines; ticket lines; daemon lines; refusals; orphan lines; easy write):
 
 ```bash
 grep -hE "dcache-flush-fail|report-sync-fail|write-admission-fail|report-resolve|fsync-split" efs-fuse-mnt[0-9].log
+```
+
+```bash
+grep -h fsync-split efs-fuse-mnt[0-9].log | sed -E 's/.*flush_ms=([0-9]+).*/\1/' | awk '$1>8000' | wc -l
+```
+
+```bash
+cat efs-fuse-mnt[0-9].log | wc -l; grep -h put-ticket efs-fuse-mnt[0-9].log | wc -l; cat efsd-n*.log | wc -l
+```
+
+```bash
+grep -h "put-upload refused" efsd-n*.log | wc -l; grep -h "put-orphan delete" efsd-n*.log | wc -l
+```
+
+```bash
+python3 -c 'import json; print(json.load(open("result.json"))["MBs"].get("easy_write"))'
 ```
 
