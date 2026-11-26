@@ -82,7 +82,8 @@ live cluster.
 
 `IOR=... MPIEXEC=... scripts/evidence/ior/k172_controls.sh OUT WORK ATTEMPTS RDMA_DEV|- NAME=TREE...`
 runs the K171/K172 failing shape (6 members, 4 mounts x 4 tasks, easy 2 GiB per
-task, hard 4000 segments, no trace, `--readback`), one harness call per attempt,
+task, hard 4000 segments, `--readback`; trace switches only through
+`EXTRA='--set-env EFS_NAME=1 ...'`, the harness refuses inherited ones), one harness call per attempt,
 alternating the named build trees, and deletes each attempt's work tree after
 checking that no mount or process of it remains. A client that refused stop and
 outlived its attempt is named in the attempt's `leftover-clients.txt` and ended
