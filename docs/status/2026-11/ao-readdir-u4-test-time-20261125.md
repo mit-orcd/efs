@@ -38,10 +38,13 @@ What the slow log shows (`stall_windows.py` gives the counts):
 - No member logs a line inside any of the 13 windows (10 ms clear of both edges; n3 reports one dropped line).
 - All 8 refused creates are logged by n1 within 10 ms of a window's end; 6 name n3 (`hint=2`), the group 2
   leader that logs the full waits, and 2 name n1 (`hint=0`). Group 0 leads on n1 in both samples.
-- 12 windows have an apply waiter for exactly the next index (`apply-sleep us=400xxx idx=N applied=N-1`, values
-  read before the sleep); the other has only a read-index waiter. The next window often starts as this one ends.
-- n1's directory spread passes (`gc-pass`, all of it in `spread=`) take 405, 707 and 711 ms and end 6, 8 and
-  11 ms after a window's end. Whether a pass causes the wait, waits in it, or both is not shown.
+- 12 windows have an apply waiter for the next index (`apply-sleep us=400xxx idx=N applied=N-1`, values read
+  just before the sleep); one of them (ending 36.816) also has a waiter two entries ahead (`idx=936
+  applied=934`), and the 13th has only a read-index waiter. The next window often starts as this one ends.
+- n1's directory spread passes (`gc-pass`, all of it in `spread=`) of 405, 707 and 711 ms overlap 5 windows and
+  end 6, 8 and 11 ms after a window's end; the other 8 windows have no long pass. By log time minus duration they
+  start 1, 102 and 101 ms after a window opens, and an n3 read-index wait begins at each start (within 1 ms). So
+  the last two did not open their window; that the pass's own read waits on n3 inside it is an inference.
 
 The silence does not prove a blocked pump. The test creates in one directory, and Linux serializes creates in a
 directory (not measured here), so one held create can stop all the others. The same `apply-sleep` lines under a
@@ -54,7 +57,9 @@ Candidates from the code, none shown to be on this path:
   `host_lease_intent_wait` (raft_host.c:15601), `server_raft_host_lookup` (18861) and `server_raft_host_report`
   (27850). The first and third test their blocked condition and then read `applied`: an apply landing between
   the two leaves them waiting for a following entry, for the whole grant if none comes. LOOKUP compares
-  `applied` with the value its own pass saw and does not have that gap.
+  `applied` with the value its own pass saw and does not have that gap. The `idx=936 applied=934` waiter is none
+  of these three (one asking for 936 had already read 935, and `applied` does not go back): it waits for an index
+  it was given.
 - A multi-record REPORT keeps its Raft-disk hold across remote submits (documented in the code); the captures
   log no REPORT record counts. `host_propose` releases its own hold before forwarding, and
   `host_command_cohort_flush` holds one only over locally led entries.
@@ -66,7 +71,8 @@ shutdown at the end (`elapsed_ms` 883 and 988).
 Next measurement (NOTRUN): the same test with `EFS_RAFT_OBS=1 EFS_READ_PROF=1`, quiet, under build load and
 several at once. A stack sample of n3 inside a window names the caller of the wait. `admitted-read-timeout` prints
 `commit` and `applied` at expiry: equal means the entry waited for never committed, `commit` ahead means apply
-did not run. `raft-obs:` (`pump_hold_max`, `persist_max`, `apply_max`) says whether the pump was blocked.
+did not run. `raft-obs:` (`pump_hold_max`, `persist_max`, `apply_max`) says whether the pump was blocked, and its
+`wait_timeouts_own` against `wait_timeouts` separates waits for the waiter's own entry from the other apply waits.
 
 Reproduce:
 
