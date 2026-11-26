@@ -133,12 +133,12 @@ Reproduction: `K126_ROUNDS=1000 K126_KEEP=1 K131_WRITE=1 K131_MODES=wronly|creat
 
 **Descriptor calls change too.** `fchmod`, `fchown` and `futimens` reach the client without a handle, like the calls by
 path, so on an inode the metadata answers NOT_FOUND they now return ESTALE (before: ENOENT), and the kernel does not
-retry a descriptor call. This is accepted. Read from source, Linux v5.14 (`fs/fuse/dir.c`, `fs/open.c`, `fs/utimes.c`),
+retry a descriptor call. This is accepted. Read from source, Linux v5.14 (`fs/fuse/dir.c`, `fs/open.c`, `fs/utimes.c`, `handle_truncate` in `fs/namei.c`),
 v6.12 (`fs/fuse/dir.c`, `fs/utimes.c`) and libfuse 3.10.2 and 3.10.5 (`do_setattr`): a system call's SETATTR carries
 `FATTR_FH` only with `ATTR_FILE`, which `chmod_common`, `chown_common` (v5.14) and `vfs_utimes` (both) do not set, and libfuse
-passes `fi` only with `FATTR_FH`. `ftruncate` sets it. `open` with `O_TRUNC` does not reach the handle branch: with
-atomic `O_TRUNC`, which the client asks for, no SETATTR is sent, and without it the kernel drops the file. So the handle
+passes `fi` only with `FATTR_FH`. `ftruncate` sets it. `open` with `O_TRUNC` does not reach the handle branch: its
+truncate carries `ATTR_OPEN`, and then, with atomic `O_TRUNC`, which the client asks for, no SETATTR is sent, and without it the kernel drops the file. So the handle
 branch of `setattr_gone_by_path` can only meet an `ftruncate`'s request. A mode comes beside its size on a set-id file
 only if the kernel keeps the clearing of those bits; libfuse 3.10.5 asks by default to take it over. `fuse_flush_times` also
 sends times with a handle; its callers (`fs/fuse/file.c`) were not read, and the client turns the writeback cache off.
-Not read: the test hosts' kernels and installed libfuse, and v6.12 `fs/open.c`.
+Not read: the test hosts' kernels and installed libfuse, and v6.12 `fs/open.c` and `fs/namei.c`.
