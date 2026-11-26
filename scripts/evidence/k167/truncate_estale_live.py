@@ -7,6 +7,8 @@ mounts. Per round: mount B stats `dd/target` (its kernel entry now names inode X
 no open lease), mount B then runs the operation by path. PASS when truncate, chmod and utimens return 0 and act on the NEW file
 (size 5000, mode 0600, mtime 1_000_000_000); on an unfixed client the by-path call answers ENOENT. chown sets the caller's own ids,
 which changes nothing visible: its return codes are printed and not counted.
+NOT A PROOF of the ESTALE mapping (run Nov 26): entry_timeout is 0, so the call after the rename looks the name up again and meets
+no NOT_FOUND; and the check reads through the writing mount, which can show its old size and mtime. See the K167 page.
 Prints `K167E {json}` and `K167E PASS|FAIL`. Exit 0 pass, 1 violation, 2 setup failure."""
 import errno, json, os, subprocess, sys, tempfile
 from pathlib import Path
