@@ -1,6 +1,7 @@
 #!/bin/bash
-# K173 live proof on one host: the d4-progress qualify gate RUNS times at 3 members, then the loopback test with
-# pack compaction running from the start. usage: live_d4.sh BUILT_TREE SHA ARTIFACT_DIR [RUNS]
+# K173 live proof on one host: the d4-progress qualify gate RUNS times at 3 members, then the two loopback tests
+# that drain through the same driver (test_d4_progress, test_d4_plateau) and the first again with pack compaction
+# running from the start. usage: live_d4.sh BUILT_TREE SHA ARTIFACT_DIR [RUNS]
 # BUILT_TREE has `make all efsd efs-fuse efs-mgmt tests/faults/efsd` done; EFS_FUSE_PREFIX set as for that build;
 # RDMA_DEV set runs the gate over RDMA. Run inside screen on a quiet host. Stores go to a /tmp run directory that is
 # removed; the gate's result files and logs are kept in ARTIFACT_DIR (outside Git). About 15 minutes per gate run.
@@ -24,7 +25,12 @@ EOF
   if grep -q " $R" /proc/mounts || pgrep -f "$R" > /dev/null; then echo "run $i: $R still in use, kept" >> "$A/verdicts.txt"
   else ~/bin/edelete --force --delete "$R" > /dev/null 2>&1; fi
 done
-EFS_D4_WINDOW=in EFS_D4_ARTIFACTS="$A/window-in" timeout 600 python3 tests/test_d4_progress.py > "$A/window-in.log" 2>&1
-echo "rc=$?" >> "$A/window-in.log"
-tail -3 "$A/window-in.log" >> "$A/verdicts.txt"
+loopback() { # NAME TEST [EFS_D4_WINDOW]
+  EFS_D4_WINDOW=${3:-} EFS_D4_ARTIFACTS="$A/$1" timeout 600 python3 "tests/$2.py" > "$A/$1.log" 2>&1
+  echo "rc=$?" >> "$A/$1.log"
+  { echo "$1:"; tail -3 "$A/$1.log"; } >> "$A/verdicts.txt"
+}
+loopback progress test_d4_progress
+loopback plateau test_d4_plateau
+loopback window-in test_d4_progress in
 echo done > "$A/DONE"
