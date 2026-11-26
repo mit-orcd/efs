@@ -2,7 +2,8 @@
 # run_cmds.sh SRC FAULTS OUT NAME TRANSPORT CMDFILE : run an own-run command file (the batch D .cmds format,
 # scripts/evidence/task-ey/controller/h/*.cmds) on THIS host, any host. Lines are "label<TAB>reps<TAB>command".
 # $S = SRC (candidate tree), $F = FAULTS (EFS_FAULTS=1 tree: make EFS_FAULTS=1 efsd efs-fuse efs-mgmt), $T = a fresh
-# per-repetition TMPDIR. TRANSPORT tcp|rdma; rdma needs RDMA_DEV (HCA, e.g. mlx5_0) and RDMA_IP (that HCA's IPv4,
+# per-repetition TMPDIR, $KEEP = OUT.keep/NAME/label-i for files a command keeps (outside OUT: nothing there is scanned
+# for verdicts). TRANSPORT tcp|rdma; rdma needs RDMA_DEV (HCA, e.g. mlx5_0) and RDMA_IP (that HCA's IPv4,
 # used by the pump and k05 commands) in the environment. Output: OUT/NAME/{results.tsv,label-i.log}. Exit 1 if any rep fails.
 set -u
 S=$1; F=$2; out=$3/$4; tr=$5; cmds=$6
@@ -16,7 +17,7 @@ while IFS=$'\t' read -r label reps cmd; do
   cmd=${cmd//mlx5_2/${RDMA_DEV:-mlx5_2}}; cmd=${cmd//172.16.223.66/${RDMA_IP:-172.16.223.66}}
   for i in $(seq 1 "$reps"); do
     T=$(mktemp -d "${TMPDIR:-/tmp}/efs-x6-$label-XXXXXX"); s0=$(date +%s)
-    ( export S F T TMPDIR=$T EFS_TRANSPORT=$tr; [ "$tr" = rdma ] && export EFS_RDMA_DEV=$RDMA_DEV
+    ( export S F T TMPDIR=$T EFS_TRANSPORT=$tr KEEP="$3.keep/$4/$label-$i"; [ "$tr" = rdma ] && export EFS_RDMA_DEV=$RDMA_DEV
       cd "$S" && bash -c "$cmd" ) > "$out/$label-$i.log" 2>&1; rc=$?
     # the members' own transport lines go into the log before T is deleted (the proof for the rdma batches)
     mt=$(find "$T" -name 'n[0-9]*.log' -exec grep -h -E 'efsd: transport ' {} + 2>/dev/null | sed -E 's/^.*(efsd: transport )/\1/' | sort | uniq -c | sed 's/^ */MEMBER-TRANSPORT /')

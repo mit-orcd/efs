@@ -2,7 +2,7 @@
 # tier: a live command (the groups in candidate_groups.tsv), b recipe test only, c no command. tests: recipe tests (comma list) a row owes from the make test result. gates: the qualify gates a Q cell must show PASS for this row ("*" = every Q cell of the row; "CELL+CELL=gate+gate;..." otherwise).
 # transport: tcp, rdma or either (both needed); members: largest of its groups; wall_min: longest of its groups.
 row	tier	groups	tests	gates	transport	members	wall_min
-K001	a	OT	-	-	tcp	3	75
+K001	a	OT	-	-	tcp	3	73
 K002	a	DC,Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	-	*=c5-protocol-live	either	9	120
 K004	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	-	*=c5-protocol-live	either	9	80
 K005	a	OT,OR,Hb	-	-	either	3	86
@@ -75,7 +75,7 @@ K098	b	G	test_k96_status_slots_live	-	tcp	3	30
 K099	b	G	test_k96_status_slots_live	-	tcp	3	30
 K100	b	G	test_peer_pool_deadline	-	tcp	3	30
 K101	b	G	test_find_res_interface	-	tcp	3	30
-K102	a	OT	-	-	tcp	3	75
+K102	a	OT	-	-	tcp	3	73
 K103	b	G	test_raft	-	tcp	3	30
 K104	b	G	test_ao_readdir_live,test_client_leader_forget,test_remote_cmd_halted_peer	-	tcp	3	30
 K105	c	-	-	-	tcp	0	0
@@ -83,7 +83,7 @@ K106	a	G,K106	test_k106_inflight_live	-	tcp	3	32
 K107	b	G	test_k96_status_slots_live	-	tcp	3	30
 K108	a	SIT,SIR	-	-	either	3	480
 K109	a	SIT,SIR	-	-	either	3	480
-K110	a	OT	-	-	tcp	3	75
+K110	a	OT	-	-	tcp	3	73
 K111	a	K111	-	-	tcp	5	30
 K112	a	OR,OT	-	-	either	3	86
 K113	a	SIT,SIR	-	-	either	3	480
@@ -119,7 +119,7 @@ K144	a	E3,Q3T	-	*=e3-turnover	tcp	5	79
 K145	b	G	test_qualify_driver	-	tcp	3	30
 K146	a	OT,OR,G	test_k21_flock_admission	-	either	3	86
 K147	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	-	*=d4-progress	either	9	80
-K148	a	OT	-	-	tcp	3	75
+K148	a	OT	-	-	tcp	3	73
 K149	b	G	test_k149_rename_stale_victim,test_k149_rename_victim_order	-	tcp	3	30
 K152	b	G	test_k152_double_stale,test_pub_unit_forward_abort	-	tcp	3	30
 K150	b	G	test_session,test_k150_collector,test_k150_collect_gate,test_k150_live_collect,test_k150_reader_guard,test_k150_lock_proof	-	tcp	3	30
