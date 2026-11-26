@@ -366,6 +366,13 @@ assert st['moved'] > 0 and 120 <= at <= 180, (at, st)
 # A loop: files move, the count never falls. Fails once, long before --drain-s.
 at, st = drain_end(drain(start=40, loop=True))
 assert st['loop'] and 'compaction loop' in st['loop'] and 'compaction progress' in st['unmet'] and at <= 260, (at, st)
+# Compaction already running when the load stops, the first summary older than
+# the load's last holes (lower than the next one): no loop, the drain ends.
+early = drain(start=0)
+for s in early[:30]:
+    s['pack']['work'] = 100
+at, st = drain_end(early)
+assert at is not None and not st['loop'] and 120 <= at <= 180, (at, st)
 # One batch that never shows a fall is not a loop (nothing keeps moving): the
 # bound reports it.
 flat = drain(start=111, loop=True)

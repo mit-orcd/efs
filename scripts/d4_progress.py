@@ -80,8 +80,9 @@ sample that meets all of:
   it bounds how stale publishing gets, not one change's exact age;
 - compaction: no file was compacted since the drain began, or the segments
   with holes plus the underfilled ones (pack-compact summary, up to 30 s old)
-  became fewer than when compaction was first seen. A leader change starts
-  this comparison again, 30 s later.
+  became fewer than when compaction was first seen, 30 s or more into the
+  drain (an older summary may miss the load's last holes). A leader change
+  starts this comparison again, 30 s later.
 Compaction that keeps moving files while that count has not fallen for 150 s
 (three idle batches) is a loop and fails at once. `.efs/stats` answering "not indexed yet"
 (the answering member's first catalog not published) is counted and
@@ -251,7 +252,8 @@ def _compaction(samples):
         if prev is not None and p['compacted'] > prev:
             moved += p['compacted'] - prev
             last_rise = s['t']
-            if anchor is None:
+            # Early in the drain the summary may predate the load's last holes.
+            if anchor is None and s['t'] - samples[0]['t'] >= SUMMARY_S:
                 anchor = (s['t'], p['work'])
         prev = p['compacted']
         if anchor is None:
