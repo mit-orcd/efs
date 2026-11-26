@@ -55,7 +55,8 @@ def main(argv):
         print('self-test ok')
         return 0
     seconds = float(argv[2]) if argv[1:2] == ['--seconds'] else 3600
-    g = garbage(open(argv[0]).read().splitlines(), seconds)
+    text = open(argv[0]).read()
+    g = garbage(text[:text.rfind('\n') + 1].splitlines(), seconds)  # a run killed mid-write leaves a part line: not a sample
     print('member\tminutes\tsamples\tmin_gb\tmedian_gb\tmax_gb')
     for m, v in sorted(g.items()):
         for k in range(int((seconds - 1) // 600) + 1):
