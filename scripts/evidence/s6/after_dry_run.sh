@@ -1,7 +1,7 @@
 #!/bin/bash
 # after_dry_run.sh ARTIFACTS SHA
-# node9900 after the dry run's tcp.rc (docs/status/2026-11/candidate-run-driver-20261124.md), in this order and nothing beside it:
-# the combined table, the K017 150 s smoke, ONE 3600 s K017 run, then group DC alone.
+# node9900 after the dry run's tcp.rc and the coordinator's go line (docs/status/2026-11/candidate-run-driver-20261124.md),
+# in this order and nothing beside it: the K017 150 s smoke, ONE 3600 s K017 run, then group DC alone.
 # SHA and the trees /tmp/efs-s6-{src,faults} are the dry run's. ARTIFACTS/after-driver holds `git archive HEAD scripts` of the
 # current branch: its DC group and K017 harness run. Run inside screen with EFS_FUSE_PREFIX set. Stage lines go to
 # ARTIFACTS/after.status; ARTIFACTS/after.rc is the done marker. A failed smoke or a leftover daemon stops the script.
