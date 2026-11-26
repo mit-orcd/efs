@@ -12,7 +12,9 @@ and **no row may move to VERIFIED on its `OR` repetitions** (RDMA transport is s
 - **Inputs (sha256):** base archive `f27d080809de4aeeeed75712e8af6b09f2c5f51a768b6fa4a82a8d526bb01d59`, driver patch
   `e23add1748a56f830cfa2390ebe5c1c875fd5adfc1e832b1dbae9059db266fda`,
   [`dry_run_host.sh`](../../../scripts/evidence/s6/dry_run_host.sh) as run
-  `48510b06a2fd9b5016557833dcc9e8c9a04d130d382182950ee8b067ede66948`.
+  `48510b06a2fd9b5016557833dcc9e8c9a04d130d382182950ee8b067ede66948`. Made with `git archive --format=tar.gz 6ede10a1e`
+  and `git diff --binary 6ede10a1e dade73e1d -- . ':!graphify-out' | gzip`. The times in the `.rc` lines below are
+  host-local (UTC-5).
 
 | host | `efsd` (SRC) | `efsd` (`EFS_FAULTS=1` tree, `efsd`) |
 | --- | --- | --- |
@@ -153,6 +155,9 @@ and the K106 quota from measured times.
 | K148 | `OT`: batch ceiling, no repetition failed | tcp: OT TIMEOUT after 4320 s |
 
 ### PASS rows
+
+A row can read PASS while each attempt alone reads NOTRUN (K044, K169): its TCP checks passed on node9900 and its RDMA
+checks on fstor007, and `--combine` takes each check from the host that ran it.
 
 K004, K011, K012, K018, K020, K021, K028, K033, K038, K040, K044, K045, K046, K047, K049, K054, K055, K061, K062, K063, K064, K066, K069, K070, K072, K074, K075, K079, K080, K081, K082, K083, K084, K085, K086, K087, K089, K090, K091, K093, K094, K095, K096, K097, K098, K099, K100, K101, K103, K104, K107, K111, K114, K115, K116, K117, K118, K119, K120, K121, K122, K123, K124, K125, K126, K127, K128, K130, K131, K132, K133, K134, K135, K136, K137, K138, K139, K140, K142, K143, K144, K145, K149, K150, K152, K153, K154, K155, K156, K157, K159, K160, K161, K162, K163, K164, K165, K166, K167, K168, K169.
 

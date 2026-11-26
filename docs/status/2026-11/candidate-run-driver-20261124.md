@@ -74,7 +74,7 @@ python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--inc
 | Group | Command, and where failure becomes the exit code |
 | --- | --- |
 | G | `scripts/make_test_summary.sh`: 0 PASS or COMPLETE, 1 a test failed, 3 INCOMPLETE; the rows use the per-test lines |
-| DC | `make decoder-check`: make exits non-zero on the first failed target |
+| DC | `scripts/decoder_check.py --jobs 26`: 1 if any target failed or ran past its duration plus 60 s; 77 (NOTRUN) on a host with fewer than 52 cores |
 | Q3T to Q9R | `scripts/qualify.py run`: 0 PASS, 1 FAIL, 3 NOTRUN; rows use the gates in `run.json`. The RDMA cells need a gate `result.json` that records `--rdma-dev` as present (`host_env`); this shows the device was named and exists, not that traffic used it |
 | OT, OR | `scripts/evidence/x6/own_runs.sh`: 1 if any `.cmds` file failed; `run_cmds.sh`: 1 if any repetition's command exited non-zero. The per-command logs are also read for the verdict lines |
 | SC | ten runs of `tests/test_k38_shared_chunk_pressure.py --clients 2`, `exit 1` on the first non-zero (the test asserts on EIO and torn reads; not re-read here) |
@@ -177,7 +177,7 @@ Group order and expected wall time (the order of `candidate_groups.tsv`, shortes
 | 25 | Q9T | 9 | 80 | 4800 | 500 |
 | 26 | DC | 0 | 120 | 7200 | 580 |
 
-Total 700 min (11.7 h); the dry run of Nov 25 ran `SAN` as one group, 18 min, ceiling 1,080 s, too short; coordinator, Nov 26); Hh and Hi are unmeasured and counted as 0.
+The table is the dry run's; `DC` is now 125 min with a 7,500 s ceiling. Total 700 min (11.7 h); the dry run of Nov 25 ran `SAN` as one group, 18 min, ceiling 1,080 s, too short; coordinator, Nov 26); Hh and Hi are unmeasured and counted as 0.
 
 **RDMA order** (file order = run order; start in minutes from the beginning):
 
