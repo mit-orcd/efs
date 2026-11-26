@@ -150,6 +150,9 @@ class Driver(unittest.TestCase):
         self._t = tempfile.TemporaryDirectory(prefix='efs-candidate-run-')
         self.addCleanup(self._t.cleanup)
         self.d = Path(self._t.name)
+        env = mock.patch.dict(os.environ, {'TMPDIR': ''})  # the driver's cleanup must never reach another test's processes
+        env.start()
+        self.addCleanup(env.stop)
         self.src = self.d / 'src'
         self.src.mkdir()
         self.stub_efsd(SHA)
@@ -466,8 +469,19 @@ class Driver(unittest.TestCase):
                 line = cr.foreign_line('start')
             finally:
                 p.kill(); p.wait()
-        self.assertRegex(line, r'^FOREIGN start \d\d:\d\d:\d\d efsd processes: 1 \| \d+ +\S+ .*efsd 30 \| load ')
-        self.assertIn('efsd processes: 0', cr.foreign_line('end'))
+        # other tests' daemons may be running (make test-all): only this test's process is asserted on
+        self.assertRegex(line, r'^FOREIGN start \d\d:\d\d:\d\d efsd processes: [1-9]\d* \| .*load ')
+        self.assertRegex(line, rf'\| {p.pid} +\S+ {re.escape(str(fake))} 30 \|')
+        self.assertNotIn(str(fake), cr.foreign_line('end'))
+
+    def test_g_runs_without_a_transport_in_its_environment(self):
+        groups = ('group\ttransport\tmembers\twall_min\ttimeout_s\tceiling_src\tproof\tcommand\n'
+                  'G\ttcp\t3\t1\t30\ttest\t-\techo "T=${EFS_TRANSPORT-unset}" > {DIR}/g.env\n'
+                  'OK\ttcp\t3\t1\t30\ttest\t-\techo "T=${EFS_TRANSPORT-unset}" > {DIR}/ok.env\n')
+        with mock.patch.dict(os.environ, {'EFS_TRANSPORT': 'tcp'}):
+            self.go('--rows', 'K001,K017', groups=groups)
+        self.assertEqual((self.out / 'g.env').read_text(), 'T=unset\n')
+        self.assertEqual((self.out / 'ok.env').read_text(), 'T=tcp\n')
 
     def test_leftovers_are_removed_after_a_kill(self):
         # a daemonized client (own session, outside the group's tree) and its mount, left by a group killed at its ceiling

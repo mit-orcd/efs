@@ -356,7 +356,8 @@ def run_group(g, a, out):
     env = dict(os.environ, EFS_TRANSPORT=tr, RDMA_DEV=a.rdma_dev or '', RDMA_IP=a.rdma_ip or '')
     if tr == 'rdma':
         env['EFS_RDMA_DEV'] = a.rdma_dev
-    if g == 'G':  # stale results never answer this run
+    if g == 'G':  # the test suite runs as a gate runs it: an exported transport fails test_settings_listing; stale results never answer this run
+        env.pop('EFS_TRANSPORT', None)
         for n in ('timings.tsv', 'summary.txt'):
             (Path(a.src) / n).unlink(missing_ok=True)
     t0, status, rc = time.time(), 'done', 0
