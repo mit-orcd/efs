@@ -16,16 +16,24 @@ Proves: the C1 workload and its convergence checks on the candidate, TCP or RDMA
 two hosts were the two clients' machines, not a property of the check).
 Does not prove: cross-host timing between the clients. The original run was 3600 s (70 min with setup); the
 acceptance run uses --seconds 3600.
-Usage: c1_one_host.py --work EMPTY_DIR [--seconds 3600] [--b-delay 60] [--rdma-dev HCA --rdma-ip IP]
+Quota per member (--quota, default 5G), a fixture figure from the workload: at 3600 s the tree holds about 6,700
+files of 202-275 kB mean, so 0.68-0.92 GB per member at 2+1 on 3 members; up to 30 MB/s per member is written and
+compaction runs every 60 s, so two periods of unreclaimed writes are 3.6 GB; 0.92 + 3.6 = 4.5 GB, rounded up.
+At the former 1G writes were refused from about 3100 s (Nov 26). The original ran 720 GiB per member.
+out/space.tsv, one line per member every --sample-s: seconds, member, gc-status data_usage_bytes and
+pending_estimate, files and bytes in the tree. It separates a small fixture from reclaim lag; not in the verdict.
+Usage: c1_one_host.py --work EMPTY_DIR [--seconds 3600] [--b-delay 60] [--quota 5G] [--sample-s 30]
+       [--rdma-dev HCA --rdma-ip IP]
 """
-import re, subprocess, sys, threading, time
+import os, re, subprocess, sys, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'v1'))
 import common as h  # noqa: E402
 from k33_daemons import MGMT  # noqa: E402
 
 a = h.parse(__doc__, lambda p: [p.add_argument('--seconds', type=int, default=3600),
-                                p.add_argument('--b-delay', type=int, default=60)])
+                                p.add_argument('--b-delay', type=int, default=60), p.add_argument('--quota', default='5G'),
+                                p.add_argument('--sample-s', type=float, default=30)])
 v = h.Verdicts()
 env = h.base_env(a)
 c = h.cluster(a, 'k17', [1, 2, 3], env)
@@ -34,8 +42,20 @@ out = a.work / 'out'
 out.mkdir()
 
 
+def tree_size(root):
+    n = size = 0
+    for d, _, fs in os.walk(root):
+        for f in fs:
+            try:
+                size += os.stat(os.path.join(d, f)).st_size
+                n += 1
+            except OSError:
+                pass   # unlinked or renamed under the walk
+    return n, size
+
+
 def body():
-    h.form(c)
+    h.form(c, quota=a.quota)
     A, B = h.Mount(c, 1, 'a'), h.Mount(c, 2, 'b')
     ra, rb = A.path / 'c1', B.path / 'c1'
     done = threading.Event()
@@ -44,6 +64,25 @@ def body():
         while not done.wait(60):
             subprocess.run([str(MGMT), 'pack-compact', c.ep(1), '64'], capture_output=True, env=env, timeout=120)
     threading.Thread(target=compact, daemon=True).start()
+
+    def sample():
+        t0 = time.time()
+        with open(out / 'space.tsv', 'w', buffering=1) as f:
+            f.write('s\tmember\tdata_bytes\tgc_pending\ttree_files\ttree_bytes\n')
+            while not done.wait(a.sample_s):
+                n, size = tree_size(ra)
+                for i in (1, 2, 3):
+                    try:
+                        text = subprocess.run([str(MGMT), 'gc-status', c.ep(i)], capture_output=True, text=True,
+                                              env=env, timeout=30).stdout
+                    except subprocess.TimeoutExpired:
+                        text = ''
+                    used = re.search(r'\bdata_usage_bytes=(\d+)', text)
+                    pending = sum(map(int, re.findall(r'\bpending_estimate=(\d+)', text)))
+                    f.write(f'{time.time() - t0:.0f}\t{i}\t{used[1] if used else "-"}\t{pending if used else "-"}'
+                            f'\t{n}\t{size}\n')
+    sampler = threading.Thread(target=sample, daemon=True)
+    sampler.start()
     pa = subprocess.Popen([sys.executable, str(W125), str(ra), str(a.seconds), '--writers', '4', '--readers', '4',
                            '--deleters', '2', '--modifiers', '4'], stdout=open(out / 'a.txt', 'w'), stderr=subprocess.STDOUT)
     time.sleep(a.b_delay)   # B starts on files A has published (the original's 60 s)
@@ -53,6 +92,7 @@ def body():
                           stderr=subprocess.STDOUT)
     rcb, rca = pb.wait(), pa.wait()
     done.set()
+    sampler.join(120)   # off the mount before it closes
     miss = set(filter(None, Path(str(ra) + '.missing').read_text().split('\n'))) if Path(str(ra) + '.missing').exists() else set()
     deleted = set(filter(None, gone.read_text().split('\n'))) if gone.exists() else set()
     again = [g for g in deleted if (ra / g).exists()]
@@ -63,7 +103,7 @@ def body():
     stalled = sum(len(re.findall(r'publish-stalled|flush-meta', m.text())) for m in (A, B))
     stale = sum(len(re.findall(r'pub-stale', c.log(i))) for i in (1, 2, 3))
     v.row('K17', rca == 0 and rcb == 0 and clean and cross and not stalled,
-          f'{a.seconds} s: A rc={rca} B rc={rcb}; A: {finals[0]}; B: {finals[1]}; A_missing={len(miss)} B_deleted={len(deleted)} '
+          f'{a.seconds} s, quota {a.quota}: A rc={rca} B rc={rcb}; A: {finals[0]}; B: {finals[1]}; A_missing={len(miss)} B_deleted={len(deleted)} '
           f'missing_not_deleted_by_B={len(miss - deleted)} reappeared={len(again)}; publish-stalled/flush-meta lines {stalled}; '
           f'pub-stale refusals {stale} (criterion open, not in the verdict)')
     A.close()
