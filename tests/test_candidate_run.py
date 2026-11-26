@@ -398,6 +398,26 @@ class Driver(unittest.TestCase):
         self.assertEqual((self.d / 'o/n/planned.tsv').read_text(), 'label\treps\nalpha\t2\nbeta\t1\n')
         self.assertEqual(sorted(p.name for p in (self.d / 'o/n').iterdir()), ['planned.tsv'])
 
+    def test_a_repetition_log_gets_the_members_transport_lines(self):
+        """From logs kept under $T (either name), and from the shared helper whose caller deletes its work directory."""
+        line = 'efsd: transport rdma: rdma on d0 (TCP carries setup)'
+        (self.d / 'helper.py').write_text(
+            'import shutil, sys\nfrom pathlib import Path\nsys.path.insert(0, sys.argv[1])\nimport k33_daemons as k\n'
+            'w = Path(sys.argv[2])\nc = k.Cluster(w, "c", [1, 2], {})\n'
+            f'for i in (1, 2): (c.dir / f"n{{i}}.log").write_text("2026 {line}\\n")\nc.stop_all()\nshutil.rmtree(c.dir)\n')
+        cmds = self.d / 'c.cmds'
+        cmds.write_text(f'kept\t1\tmkdir $T/logs && echo "x {line}" > $T/logs/efsd-n1.log\n'
+                        f'deleted\t1\t{sys.executable} {self.d}/helper.py {ROOT}/tests $T\n'
+                        'silent\t1\techo "x efsd: transport tcp (EFS_TRANSPORT=tcp)" > $T/n1.log\n')
+        subprocess.run(['bash', str(ROOT / 'scripts/evidence/x6/run_cmds.sh'), str(self.d), str(self.d), str(self.d / 'o'), 'n', 'rdma', str(cmds)],
+                       check=True, capture_output=True, env=dict(os.environ, RDMA_DEV='d0', RDMA_IP='10.0.0.1', TMPDIR=str(self.d)))
+        logs = {n: (self.d / f'o/n/{n}-1.log').read_text() for n in ('kept', 'deleted', 'silent')}
+        proof = next(g for g in cr.table(ROOT / 'scripts/candidate_groups.tsv') if g['group'] == 'OR')['proof']
+        self.assertEqual({n: bool(re.search(proof, t)) for n, t in logs.items()}, dict(kept=True, deleted=True, silent=False))
+        self.assertIn('MEMBER-TRANSPORT 2 efsd: transport rdma', logs['deleted'])
+        self.assertIn('NOTRUN: silent rep 1 started members and none shows rdma', logs['silent'])
+        self.assertNotIn('NOTRUN', logs['kept'] + logs['deleted'])
+
     def test_interrupt(self):
         text = (self.d / 'groups.tsv').read_text().replace('echo run >> {DIR}/count', f'kill -INT {os.getpid()}; sleep 30')
         self.go('--rows', 'K001,K021', groups=text)

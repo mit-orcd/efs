@@ -235,6 +235,13 @@ class Cluster:
         self.held = []
         self._wd_stop.set()
         self._report()
+        # run_cmds.sh sets MEMBER_PROOF: the test deletes the work directory, so the members' own transport lines go to
+        # its output first (the proof an rdma batch repetition is judged by).
+        if os.environ.get('MEMBER_PROOF'):
+            logs = (self.dir / f'n{i}.log' for i in self.ports)
+            said = [m for f in logs if f.exists() for m in re.findall(r'efsd: transport .*', f.read_text(errors='replace'))]
+            for line in sorted(set(said)):
+                print(f'MEMBER-TRANSPORT {said.count(line)} {line}', file=sys.stderr, flush=True)
 
     def _report(self):
         for n in self.notes:

@@ -20,13 +20,13 @@ while IFS=$'\t' read -r label reps cmd; do
   cmd=${cmd//mlx5_2/${RDMA_DEV:-mlx5_2}}; cmd=${cmd//172.16.223.66/${RDMA_IP:-172.16.223.66}}
   for i in $(seq 1 "$reps"); do
     T=$(mktemp -d "${TMPDIR:-/tmp}/efs-x6-$label-XXXXXX"); s0=$(date +%s)
-    ( export S F T TMPDIR=$T EFS_TRANSPORT=$tr KEEP="$3.keep/$4/$label-$i"; [ "$tr" = rdma ] && export EFS_RDMA_DEV=$RDMA_DEV
+    ( export S F T TMPDIR=$T EFS_TRANSPORT=$tr KEEP="$3.keep/$4/$label-$i" MEMBER_PROOF=1; [ "$tr" = rdma ] && export EFS_RDMA_DEV=$RDMA_DEV
       cd "$S" && bash -c "$cmd" ) > "$out/$label-$i.log" 2>&1; rc=$?
     # the members' own transport lines go into the log before T is deleted (the proof for the rdma batches)
-    mt=$(find "$T" -name 'n[0-9]*.log' -exec grep -h -E 'efsd: transport ' {} + 2>/dev/null | sed -E 's/^.*(efsd: transport )/\1/' | sort | uniq -c | sed 's/^ */MEMBER-TRANSPORT /')
+    mt=$(find "$T" \( -name 'n[0-9]*.log' -o -name 'efsd-n[0-9]*.log' \) -exec grep -h -E 'efsd: transport ' {} + 2>/dev/null | sed -E 's/^.*(efsd: transport )/\1/' | sort | uniq -c | sed 's/^ */MEMBER-TRANSPORT /')
     [ -n "$mt" ] && printf '%s\n' "$mt" >> "$out/$label-$i.log"
     # a repetition that started members but shows none on rdma proves nothing about rdma: the driver reads this line as NOTRUN
-    if [ "$tr" = rdma ] && [ -n "$(find "$T" -name 'n[0-9]*.log' | head -1)" ] && ! printf '%s\n' "$mt" | grep -q 'transport rdma: rdma on'; then
+    if [ "$tr" = rdma ] && [ -n "$(find "$T" \( -name 'n[0-9]*.log' -o -name 'efsd-n[0-9]*.log' \) | head -1)" ] && ! printf '%s\n' "$mt" | grep -q 'transport rdma: rdma on'; then
       echo "NOTRUN: $label rep $i started members and none shows rdma" >> "$out/$label-$i.log"
     fi
     # unmount stragglers inside T, then delete the tree (edelete when present, else rm)
