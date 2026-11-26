@@ -16,17 +16,19 @@ Proves: the C1 workload and its convergence checks on the candidate, TCP or RDMA
 two hosts were the two clients' machines, not a property of the check).
 Does not prove: cross-host timing between the clients. The original run was 3600 s (70 min with setup); the
 acceptance run uses --seconds 3600.
-Quota per member (--quota, default 5G), a fixture figure from the workload, from the unthrottled first 2000 s of the
+Quota per member (--quota, default 6G), a fixture figure from the workload, from the unthrottled first 2000 s of the
 Nov 26 run: the tree grows about as the square root of time, so about 9,000 files of 202-275 kB mean at 3600 s, up
 to 1.24 GB per member at 2+1 on 3 members; 30 MB/s of new files plus 173 modifies/s is at most 68 MB/s logical,
 34 MB/s per member; compaction runs every 60 s, so two periods of unreclaimed writes are 4.1 GB; 1.24 + 4.1 =
-5.34 GB, the next whole GiB is 5 (5.37 GB). Not a figure raised until the run passes: set once from this calculation
-for one run. (First estimate, from partly throttled samples: 0.92 + 120 s x 30 MB/s = 4.5 GB, the same 5G.)
+5.34 GB. Plus about 20 % margin: 6 GiB (6.44 GB), so that a refusal means more than 4.1 GB was unreclaimed and not
+that the figure was tight (5 GiB would leave 0.03 GB). A correction of the calculation before any run with the
+knob, not a figure raised until the run passes; one run. (First estimate, from partly throttled samples: 0.92 +
+120 s x 30 MB/s = 4.5 GB.)
 At the former 1G writes were refused from about 3100 s (Nov 26). The original ran 720 GiB per member.
 out/space.tsv, one line per member every --sample-s: seconds, member, gc-status data_usage_bytes and
 pending_estimate, files and bytes in the tree. It separates a small fixture from reclaim lag (space_series.py);
 not in the verdict.
-Usage: c1_one_host.py --work EMPTY_DIR [--seconds 3600] [--b-delay 60] [--quota 5G] [--sample-s 30]
+Usage: c1_one_host.py --work EMPTY_DIR [--seconds 3600] [--b-delay 60] [--quota 6G] [--sample-s 30]
        [--rdma-dev HCA --rdma-ip IP]
 """
 import os, re, subprocess, sys, threading, time
@@ -36,7 +38,7 @@ import common as h  # noqa: E402
 from k33_daemons import MGMT  # noqa: E402
 
 a = h.parse(__doc__, lambda p: [p.add_argument('--seconds', type=int, default=3600),
-                                p.add_argument('--b-delay', type=int, default=60), p.add_argument('--quota', default='5G'),
+                                p.add_argument('--b-delay', type=int, default=60), p.add_argument('--quota', default='6G'),
                                 p.add_argument('--sample-s', type=float, default=30)])
 v = h.Verdicts()
 env = h.base_env(a)

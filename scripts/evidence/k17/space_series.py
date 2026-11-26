@@ -2,7 +2,7 @@
 """Reclaim lag from c1_one_host.py's out/space.tsv (3 members, 2+1). Rule fixed before the run (coordinator, Nov 26).
 
 garbage per member = gc-status data_usage_bytes - that member's share of the tree bytes (2+1 on 3 members: half).
-PRODUCT finding: any garbage above 3.6 GB, or garbage still climbing at the end: the straight line fitted over the last
+PRODUCT finding (even if the run passes): any garbage above 4.1 GB (two 60 s compaction periods at 34 MB/s), or garbage still climbing at the end: the straight line fitted over the last
 30 min of the load rises by more than 10 % of that window's median. FIXTURE case: neither. INCOMPLETE: a member has
 no samples reaching the last 5 min of the load (a bound already broken still reads PRODUCT). The verdict is about
 reclaim only; the run's K017 PASS or FAIL is separate.
@@ -11,7 +11,7 @@ Usage: space_series.py out/space.tsv [--seconds 3600]    (prints min, median and
 """
 import statistics, sys
 
-BOUND, WINDOW, RISE = 3.6e9, 1800, 0.10
+BOUND, WINDOW, RISE = 4.1e9, 1800, 0.10
 
 
 def garbage(lines, seconds):
@@ -49,7 +49,8 @@ def main(argv):
             return judge(garbage(lines, 3600), 3600)[0]
         assert run(lambda s: 1e9 + (s % 120) * 1e6) == 'FIXTURE'
         assert run(lambda s: 2e8 + s * 5e5) == 'PRODUCT'          # climbing, under the bound
-        assert run(lambda s: 4e9) == 'PRODUCT'                    # flat, over the bound
+        assert run(lambda s: 4.2e9) == 'PRODUCT'                  # flat, over the bound
+        assert run(lambda s: 4e9) == 'FIXTURE'                    # flat, under it
         assert run(lambda s: 1e9, end=3100) == 'INCOMPLETE'
         print('self-test ok')
         return 0
