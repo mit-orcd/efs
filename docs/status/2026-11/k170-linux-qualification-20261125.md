@@ -203,3 +203,5 @@ Reclaim binary SHA256 identities (product7aed, testca4ea):
 - native: `bdf9f2f684ad5ce857b8f114d38e9b5e9043793d7392fa5e09919d3392e2d74a`.
 - asan: `715995d3dd0c236449cb7e643148569aa4e182b079c2d2b26af54dfe3181aec2`.
 - tsan: `6a3274819f4552ac51861bf1e0f2a000c287703c9e386727702ef269e0a0ea80`.
+
+Scripts in that directory (listed by the coordinator at the wave 129 merge so the link check knows them): [linux_scanner_check.py](../../../scripts/evidence/k170-linux/linux_scanner_check.py), [mounted.py](../../../scripts/evidence/k170-linux/mounted.py), [mounted_fault.py](../../../scripts/evidence/k170-linux/mounted_fault.py), [test_disk_measure.py](../../../scripts/evidence/k170-linux/test_disk_measure.py), [test_mounted_fault.py](../../../scripts/evidence/k170-linux/test_mounted_fault.py).
