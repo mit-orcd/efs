@@ -1,9 +1,10 @@
 # Two gate tests near their time limit: AO readdir and the u4 wait queue (Nov 25 2026)
 
 Verdict: **AO readdir: NOTRUN for a fix.** One slow retained run spends 5.2 s of 14.0 s in 13 windows where
-metadata waiters run their whole 400 ms grant; the cause of the windows is not found. **u4 wait queue: one test
-defect fixed (a race abort); the reported 5 s timeout is not reproduced.** Budgets unchanged. No K row. Blocks
-alpha: not decided; if the windows are a product wait cycle, creates stall for 400 ms and answer BUSY.
+metadata waiters run their whole 400 ms grant and no member logs a line; the cause is not found. **u4 wait queue:
+a race abort in the witness is fixed; the one reported failure exited 1 after 0.3 s, so it was not a timeout.**
+Budgets and time limits unchanged. No K row. Blocks alpha: not decided; in the slow run a create stalls 400 ms
+and is answered BUSY.
 
 ## AO readdir (`tests/test_ao_readdir_live.py`, budget 15 s)
 
@@ -27,25 +28,45 @@ Two retained fixtures from other runs of the test, read with `grep` only. Neithe
 Environment of both: the test's own fixture (4 loopback members, 3 started first, TCP, buffered mount, quota
 1G, `--writers 2`, `EFS_FAULT_DIR_SPREAD_MIN=64`), fault daemon, load not recorded.
 
-What the slow log shows: in each window the group 2 leader (n3) logs `apply-sleep us=400xxx idx=N applied=N-1`,
-usually with `read-sleep` waiters on the same index (`pending=0` before they slept); no member logs anything
-else; the other waiters wake and work resumes when the grant expires, and a create is answered BUSY and retried.
-Group 0 leads on n1 and group 2 on n3 in both samples, so leader placement alone does not explain it. The same
-lines under a hashed create were seen in the [Nov 22 EIO study](create-eio-lookup-20261122.md), which calls them
-injected; this test sets no sleep fault (`DIR_SPREAD_MIN` and the readdir pause file only).
+**The line that waits 400 ms** is `pthread_cond_timedwait` in `host_waiter_sleep`
+([group_view.c:165](../../../src/server/group_view.c)), reached from the apply wait
+([raft_host.c:5658](../../../src/server/raft_host.c); one grant is `HOST_READ_TRIES × HOST_TICK_US`, 80 × 5 ms)
+and from the read-index wait ([read_proof.c:453](../../../src/server/read_proof.c), deadline at line 336).
 
-Checked by reading, none shown to be the cause: `host_propose` releases its Raft-disk sync hold before it
-forwards to a remote leader; `host_command_cohort_flush` holds it only over locally led entries. A multi-record
-REPORT keeps its hold across remote submits (documented in the code); the captures log no REPORT record counts, so
-that path is neither shown nor excluded.
+What the slow log shows (`stall_windows.py` gives the counts):
+
+- No member logs a line inside any of the 13 windows (10 ms clear of both edges; n3 reports one dropped line).
+- All 8 refused creates are logged by n1 within 10 ms of a window's end; 6 name n3 (`hint=2`), the group 2
+  leader that logs the full waits, and 2 name n1 (`hint=0`). Group 0 leads on n1 in both samples.
+- 12 windows have an apply waiter for exactly the next index (`apply-sleep us=400xxx idx=N applied=N-1`, values
+  read before the sleep); the other has only a read-index waiter. The next window often starts as this one ends.
+- n1's directory spread passes (`gc-pass`, all of it in `spread=`) take 405, 707 and 711 ms and end 6, 8 and
+  11 ms after a window's end. Whether a pass causes the wait, waits in it, or both is not shown.
+
+The silence does not prove a blocked pump. The test creates in one directory, and Linux serializes creates in a
+directory (not measured here), so one held create can stop all the others. The same `apply-sleep` lines under a
+hashed create were seen in the [Nov 22 EIO study](create-eio-lookup-20261122.md), which calls them injected; this
+test sets no sleep fault (`DIR_SPREAD_MIN` and the readdir pause file only).
+
+Candidates from the code, none shown to be on this path:
+
+- Three waits ask for `applied + 1`, an entry that exists only if someone proposes one:
+  `host_lease_intent_wait` (raft_host.c:15601), `server_raft_host_lookup` (18861) and `server_raft_host_report`
+  (27850). The first and third test their blocked condition and then read `applied`: an apply landing between
+  the two leaves them waiting for a following entry, for the whole grant if none comes. LOOKUP compares
+  `applied` with the value its own pass saw and does not have that gap.
+- A multi-record REPORT keeps its Raft-disk hold across remote submits (documented in the code); the captures
+  log no REPORT record counts. `host_propose` releases its own hold before forwarding, and
+  `host_command_cohort_flush` holds one only over locally led entries.
 
 Time with a known size that both samples pay outside the windows, if the windows stay unexplained: two 1.00 s gaps
 before formation (a joiner retries every second), about 1.0 s from the fourth member's start to its join, and its
 shutdown at the end (`elapsed_ms` 883 and 988).
 
-Next measurement: the same test with `EFS_RAFT_OBS=1`, quiet, under build load and several at once. `raft-obs:` gives
-`pump_hold_max`, `lock_wait_max`, `drain_max`, `persist_max` and `apply_max` per 5 s window. Small values while
-waits reach 400 ms mean the pump cycles without committing; values near 400 ms mean it is blocked.
+Next measurement (NOTRUN): the same test with `EFS_RAFT_OBS=1 EFS_READ_PROF=1`, quiet, under build load and
+several at once. A stack sample of n3 inside a window names the caller of the wait. `admitted-read-timeout` prints
+`commit` and `applied` at expiry: equal means the entry waited for never committed, `commit` ahead means apply
+did not run. `raft-obs:` (`pump_hold_max`, `persist_max`, `apply_max`) says whether the pump was blocked.
 
 Reproduce:
 
@@ -67,24 +88,33 @@ Captures used above (outside Git, repository checkout `artifacts/ao-phase-202611
 
 ## u4 wait queue (`tests/test_u4_wait_queue.py`, budget 5 s)
 
-Tested source: `18d6a2d5d` (base devel `6ede10a1e`); Mac (Darwin 27.2.0, Apple cc), harness
-compiled from `src/server/raft_host.c`; no cluster. Gate times for compile plus run were 0.1 to 0.2 s.
+Tested source: `18d6a2d5d` (base devel `6ede10a1e`); Mac (Darwin 27.2.0, Apple cc), harness compiled from
+`src/server/raft_host.c`; no cluster. Gate times for compile plus run were 0.1 to 0.2 s.
 
-- **Race abort (fixed).** The harness aborted when lock state was read while any receipt was visible. In the
-  CANCEL stage the main thread publishes the receipt while the owner may be between its probe and the read:
-  `SIGABRT` in 7 of 1,000 single runs, 13 of 3,000 with 64 parallel, 22 of 2,000 with stage marks, all in that
-  stage. The seam now refuses only a lock read after the owner's own GRANT proof.
-- **After the fix:** plain 20,000 single and 20,000 at 64 parallel, ASan+UBSan and TSan 2,000 and 2,000 each:
-  0 failures. Slowest run 1.24 s (plain, 64 parallel), 1.17 s (TSan, 64 parallel). The three host mutants of
-  `scripts/evidence/u4/local_receipts.py` (`recheck_proved_result`, `fence_overrides_terminal`, `no_join`,
-  applied by hand to a copy of `raft_host.c`) each abort in 300 of 300 runs.
-- **The 5 s (provisional change).** No log of the reported failure was found. Two limits of 5 s existed: the
-  witness on the run alone, and the test file around compile plus run. The second is removed; the first stays.
-  No measurement shows the compile near 5 s (0.06 to 0.11 s here, 0.1 to 0.2 s for the whole test in the gates),
-  so the removal is not shown to address the failure; which command the `TimeoutExpired` named decides it. If it
-  was the run, the item is open: no hang was seen above. Whether an aborting binary (the race) exits slowly
-  enough on a Linux host to cross 5 s is not measured. `record.json` now carries `compile_s` and `run_s`. Timing
-  under load on a Linux host: NOTRUN.
+**The reported failure** is index 295 of another task's `make test` on node9900 (K170 run, head `12b5d017a`):
+`timings.tsv` has `rc=1` after **0.3 s**, and `summary.txt` a `CalledProcessError` on
+`wait_queue_witness.py`, not a `TimeoutExpired` (read with `grep` in `~/efs-artifacts/k170-20261124/final/`).
+`final/u4-rerun.log` passes. The case's own log was not found, so the assertion is unknown; a quick exit 1
+fits the race below (its abort makes the witness exit 1) but does not show it was that. No time limit was involved, and both 5 s limits stand.
+
+**The race is in the witness, not in the product code it compiles.** The `efs_lock_blocked` stub aborted if lock
+state was read while any receipt was visible. In the CANCEL stage the witness's main thread publishes the
+receipt while the owner thread may be between its probe and that read: `SIGABRT` in 7 of 1,000 single runs, 13
+of 3,000 with 64 parallel, 22 of 2,000 with stage marks, all in that stage. The product allows the same
+interleaving and stays correct (`host_lock_wait`, [raft_host.c:18243](../../../src/server/raft_host.c); read from
+code):
+
+- Receipt arrives after the probe (line 18248) and the lock reads free: the owner proposes WAIT_GRANT. Apply
+  returns the stored verdict first (`lock_grant` in [lock.c](../../../src/meta/lock.c)), and the probe after the
+  proposal (18279) finishes with it. A cancel cannot undo a stored grant, or a grant a stored cancel.
+- It reads blocked: the owner parks on a 50 ms timed wait (18315, `HOST_LOCK_WAIT_MS`) and probes again at the
+  top of the loop; the cancel RPC also signals it (18432).
+
+The stub now refuses only a lock read after the owner's own GRANT proof. After the fix: plain 20,000 single and
+20,000 at 64 parallel, ASan+UBSan and TSan 2,000 and 2,000 each: 0 failures; slowest run 1.24 s (plain, 64
+parallel). The three host mutants of `scripts/evidence/u4/local_receipts.py` (`recheck_proved_result`,
+`fence_overrides_terminal`, `no_join`, applied by hand to a copy of `raft_host.c`) each abort in 300 of 300 runs.
+`record.json` now carries `compile_s` and `run_s`. Repetition under load on a Linux host: NOTRUN.
 
 Reproduce: `python3 tests/test_u4_wait_queue.py`; for repetition keep the binary with
 `python3 scripts/evidence/u4/wait_queue_witness.py /tmp/efs-u4-raw` (a new directory outside the tree,
