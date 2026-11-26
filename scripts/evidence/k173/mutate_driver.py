@@ -1,12 +1,13 @@
 # K173: each drain rule of scripts/d4_progress.py removed or bent, one at a time,
-# in a temporary copy; tests/test_d4_driver.py must turn red for every one.
+# in a temporary copy; an assertion of tests/test_d4_driver.py must fail for
+# every one (a crash does not count).
 # `python3 scripts/evidence/k173/mutate_driver.py` from the repository root.
-# Exit 1 if a mutation stays green.
+# Exit 1 if a mutation survives.
 import shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 STOPPED = '    elif rises[-1] < t - COMPACT_FLAT_S:\n'
-NEVER = '    elif not rises:\n'
+EARLY = '    elif anchor is None:\n'
 MUTATIONS = {
     'boot_id filter': ("if ix['boot_id'] == now['boot_id']:", 'if True:'),
     'within-run clause': ('rises[-1] < max(start, t - COMPACT_FLAT_S)', 'rises[-1] < t - COMPACT_FLAT_S'),
@@ -17,7 +18,9 @@ MUTATIONS = {
     'no stopped route': (STOPPED, '    elif False:\n'),
     'stopped timed from the first comparison': (STOPPED, '    elif anchor and anchor[0] < t - COMPACT_FLAT_S:\n'),
     'stopped includes the 150th second': (STOPPED, '    elif rises[-1] <= t - COMPACT_FLAT_S:\n'),
-    'nothing to compare counts as never moved': (NEVER, '    elif not rises or anchor is None:\n'),
+    # (a) read as "never moved": a move in the first 30 s holds the drain until it is stopped.
+    '(a) only when no file moved at all': (EARLY, '    elif anchor is None and rises and rises[-1] >= t - COMPACT_FLAT_S:\n'
+                                           '        why = "compaction not progressing"\n' + EARLY),
 }
 
 root, tmp = Path(__file__).resolve().parents[3], Path(tempfile.mkdtemp(prefix='k173-mutate-'))
@@ -31,8 +34,9 @@ try:
         assert good.count(old) == 1, f'{name}: the line to mutate is not in the driver exactly once'
         driver.write_text(good.replace(old, new))
         r = subprocess.run([sys.executable, 'tests/test_d4_driver.py'], cwd=tmp, capture_output=True, timeout=60)
-        print(f'{name}: {"red" if r.returncode else "STAYED GREEN"}')
-        if not r.returncode:
+        red = r.returncode != 0 and b'AssertionError' in r.stderr
+        print(f'{name}: {"red" if red else "SURVIVED (rc=%d)" % r.returncode}')
+        if not red:
             green.append(name)
 finally:
     shutil.rmtree(tmp)

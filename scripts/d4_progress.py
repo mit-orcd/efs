@@ -83,7 +83,8 @@ sample that meets all of:
   stale publishing gets, not one change's exact age. Known limit: this route
   stays open as long as compaction keeps rising, hours on an idle cluster, so
   another endless writer is hidden for the whole run while compaction moves;
-- compaction, met one of three ways: no file was compacted in the drain; or
+- compaction, met one of three ways: no file was compacted from 30 s into the
+  drain (after a leader change: from 30 s after it); or
   the segments with holes plus the underfilled ones (pack-compact summary, up
   to 30 s old) fell by at least min(10, their count) from when compaction was
   first seen, 30 s or more into the drain (an older summary may miss the
@@ -314,18 +315,16 @@ def _compaction(samples):
     if changed is not None and t - changed < SUMMARY_S:
         why = (f'compaction not progressing: leader changed {round(t - changed, 1)} s ago, '
                f'compared again after {SUMMARY_S:.0f} s')
-    elif not rises:
-        how = 'never moved'
+    elif anchor is None:
+        how = 'no move from 30 s'
     elif fell:
         how = 'fell'
     elif rises[-1] < t - COMPACT_FLAT_S:
         how = 'stopped'
     else:
-        seen = (f'{anchor[1]} as first seen, needs a fall of {min(COMPACT_FALL, anchor[1])}' if anchor
-                else f'not compared yet (from a move {SUMMARY_S:.0f} s or more into the drain)')
-        why = (f'compaction not progressing: holed plus underfilled segments {work}, {seen}; last file moved '
-               f'{round(t - rises[-1], 1)} s ago, counts as stopped after {COMPACT_FLAT_S:.0f} s ({moved} moved in '
-               f'the drain)')
+        why = (f'compaction not progressing: holed plus underfilled segments {work}, {anchor[1]} as first seen, needs '
+               f'a fall of {min(COMPACT_FALL, anchor[1])}; last file moved {round(t - rises[-1], 1)} s ago, counts as '
+               f'stopped after {COMPACT_FLAT_S:.0f} s ({moved} moved in the drain)')
     return how, why, loop, moved
 
 

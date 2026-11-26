@@ -43,5 +43,5 @@ loopback() { # NAME TEST [EFS_D4_WINDOW]
 }
 loopback progress test_d4_progress
 loopback plateau test_d4_plateau
-loopback window-in test_d4_progress in
+loopback window-in test_d4_progress in # the in-window case on purpose; the two above pin the daily window away
 echo done > "$A/DONE"

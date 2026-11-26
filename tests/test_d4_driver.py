@@ -427,13 +427,14 @@ at, st = drain_end(short(again=170))
 assert at == 321 and st['compaction'] == 'stopped', (at, st)
 at, st = drain_end(short(again=250))
 assert st['loop'] and 'compaction progress' in st['unmet'] and at <= 261, (at, st)
-# Files moved only before the first comparison: still not "never moved".
+# Files moved only in the first 30 s (one early batch that stopped): met, the
+# drain ends as soon as the pack backlog is 0.
 once = drain(start=0)
 for s in once:
     s['pack']['compacted'] = min(s['pack']['compacted'], 1500)
     s['index'].update(pending=0, pending_age_ms=0)
 at, st = drain_end(once)
-assert at == 160 and st['compaction'] == 'stopped', (at, st)
+assert at == 61 and st['compaction'] == 'no move from 30 s', (at, st)
 # Publishing that falls behind (age over 120 s) never settles the index.
 late_publish = drain(start=111, publish=130)
 assert drain_end(late_publish)[0] is None
@@ -495,12 +496,12 @@ assert at == 180 and st['index'] == 'bounded', (at, st)
 at, st = drain_end(drain(start=111, backlog_until=10_000))
 assert at is None and st['unmet'][0] == 'pack backlog' and '{0: 9, 2: 0}' in st['why'][0], (at, st)
 # A leader change restarts the compaction comparison after 30 s; the new
-# leader's own counter and summary decide, from its next batch.
+# leader's own counter and summary decide.
 moved = drain(start=111, leader_at=115)
 for s in moved[115:]:
     s['pack']['compacted'] -= moved[115]['pack']['compacted']
 at, st = drain_end(moved)
-assert 172 <= at <= 200 and st['compaction'] == 'fell' and not st['loop'], (at, st)
+assert at == 145 and st['compaction'] == 'no move from 30 s' and not st['loop'], (at, st)
 
 print('D4 driver: raft-status, pack-compact and .efs/stats parsers; PASS and one negative control per '
 
