@@ -2,8 +2,8 @@
 
 Purpose: preserve an explicit pre-body acceptance-gate deadline refusal through
 nonappend FUSE stores, including an exact short count when previous pieces were accepted.
-Verdict: local regression and affected controls PASS; full Linux, mounted and
-full-suite qualification of this change NOTRUN. K170 remains HOLD; soak stopped.
+Verdict: local and targeted Linux regressions plus mounted controls PASS on
+7aed3306397654febc6874afe23965b8c0b5e120; full runtime and sanitizer lanes pending. K170 remains HOLD; soak stopped.
 
 ## Identity and reproduction
 
@@ -135,4 +135,10 @@ and normal integrity runs passed on the base; five diagnostic late-release
 repetitions produced application EAGAIN but no EIO/branch capture. Those facts
 neither establish this path as the historical cause nor qualify this new fix.
 Linux source/binary-bound rebuild, mounted prefix checks and full gates remain
-required before merge. No remote run, merge, push or soak restart was performed.
+required before merge. No remote run, merge, push or soak restart was performed in the original local review.
+
+Parent update: exact-source normal/fault Linux builds and 36 targeted rows, including
+core native/ASan/UBSan/TSan, passed. Normal/fault integrity and controlled release/deadline
+mounted cases passed with empty closure. Full runtime and full sanitizer attempts were
+interrupted by measurement churn and are being retried after a qualified scanner fix.
+See [parent receipts and remaining gates](k170-linux-qualification-20261125.md).
