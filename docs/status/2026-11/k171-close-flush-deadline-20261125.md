@@ -376,6 +376,8 @@ Evidence: `~/efs-artifacts/p1-ior-20261124/fstor007-k172-20261126/` on the share
 | Easy write, MiB/s | 89 to 96 | 88 to 93 (the three that finished it) |
 | Host time | 06:23 to 08:02 | 09:06 to 09:49 |
 
+Line counts in this table are **client logs only** (the four `efs-fuse-mnt*.log`). P1's figures (`put-ticket` lines 11 to 24 percent of all lines, total size about the same, 26 to 30 MB against 15 to 32 MB; [baseline page](ior-scaling-baseline-20261124.md) section 10, branch `claude/p1-ior-scaling-b4adec` at `59e7b756e`) are **client plus the six member logs**, and the percentages are of Nov 25's three valid attempts (`k171-rdma` a1, a3, a4: 34,715 to 39,488 lines, 10.8 to 24.2 percent; 15 to 32 MB; recounted Nov 26). On that basis Nov 26 gives 7.5 to 11.5 percent of all lines with the trace on, and 26 to 33 MB on against 24 to 30 MB off. Both statements hold: the total moves little because the member logs are most of it, while the client logs grow about three times in lines (medians 13.3 and 43.8 thousand), and the hypothesis below rests on the client logs.
+
 - **The slow `fsync`s are not the same event as the failures (code).** An `fsync`'s data leg runs under its 30 s (`efs_append_flush_report`). The close failures need a slow leg under a shorter bound (the held-unit flush, 8 s); the write failures need a drain that outlasts what is left of a write's deadline. Such a leg prints nothing when it succeeds, so the logs cannot say how close the trace-off attempts came.
 - **What the switches add (log):** on the clients nearly all of it is `EFS_PUT_TICKET_DBG` (`EFS_OPID_TRACE` added 12 lines per attempt). The daemons write 220 to 330 thousand lines per attempt in both arms; the switch adds `put-orphan delete` lines (3 to 2,175) and, in `a3`, `a5` and `a6` only, 825, 1,366 and 8,945 `put-upload refused .. rc=-13`, each with a `put-upload status` line: members refusing fragments because the ticket status read was BUSY. With the switch off a refusal prints nothing, so whether trace-off attempts had them is unknown.
 - **Hypothesis (code, not measured):** the admission sender writes its `put-ticket admit batch` line after the RPC and **before** it releases its lane group and wakes the waiters (`put_ticket_owner.c:271-286`, `g_admit.sending[g]` still set). The line goes by `writev` to a regular file, under the `stderr` lock that every log line shares (`log_ts.c`, `scripts/client.sh`; the run used a patched harness that I did not read), on the disk the six stores are filling. A write that stalls there stalls every PUT waiting on that group's admission. No line gives the duration of a log write. The stamp is taken under the same lock, so a long write delays later stamps: `a2`'s failing window (14:19:49 to 14:20:01) has `put-ticket` lines in every second but one, so no single write stalled there much beyond 2 s, and the hypothesis needs many short stalls. Log volume alone is an unlikely cause, given the daemons' lines in both arms; the position of this write is what is special. The finished phases show no bulk slowdown, and a tail effect need not show one.
@@ -403,4 +405,87 @@ grep -h "put-upload refused" efsd-n*.log | wc -l; grep -h "put-orphan delete" ef
 ```bash
 python3 -c 'import json; print(json.load(open("result.json"))["MBs"].get("easy_write"))'
 ```
+
+## 11. Trace-on arm with step 1: criterion, stated before the run
+
+Written Nov 26 before any run on the host. Coordinator's order: step 1 as a trace-on arm of P1's control, fstor007, RDMA, six attempts, compared with P1's `devel` trace-on arm of the same morning.
+
+### What the arm can and cannot show
+
+- **Two differences besides step 1.** The arms ran hours apart. The step 1 tree is rebased on devel after wave 128, so it also carries that wave's changes, K170's client changes among them (`write.c`, `bufpool.c`); P1's arm is `6ede10a1e`.
+- **No switch added.** P1's `k172_controls.sh` and `ior_scaling.py` from `59e7b756e` (harness `sha256 6f0f9fa859a7...`, the one P1's `result.json` records), the same two `--set-env` switches, 6 members, 4 mounts, 16 tasks, `--easy-b 2g --hard-s 4000`. `EFS_RPC_PROF` stays off: it adds client log lines, the variable under suspicion. So a held-unit flush that succeeds prints nothing, and **the arm cannot show that step 1's leg ran**. That proof is the live test (`tests/test_k171_close_slow_put.py`), both forms, on builds of one devel base with and without step 1.
+- **Exposure.** `devel`'s two close failures came in `hard_write`, and an attempt whose `easy_write` fails never runs it: `devel` reached `hard_write` in a2, a4 and a6 only, and `close()` failed in 2 of those 3. Three exposures and a rate estimated from them make a zero weak evidence.
+
+### Buckets (one per failed report, first match)
+
+From the client logs; `report-sync-fail` is printed for `close()`, `fsync` and the write path's pressure drain.
+
+| Bucket | Lines | Meaning |
+|---|---|---|
+| B, window | `dcache-flush-fail stage=put-window` for the inode, then its `report-sync-fail` | the 8 s slot wait, unchanged by step 1 |
+| A, step 1 shape | `report-sync-fail stage=held-unit-wait` or `held-unit-flush` with `total_ms` 7,900 to 8,200 | the REPORT's 8 s still cuts the held leg |
+| C, held, other time | the same two stages, any other `total_ms` | the held leg was cut by something else, normally the caller's own deadline (close's start is not logged) |
+| D, second REPORT | `stage=report-retry` with `wait_ms` + `flush_ms` above 0 | step 1's stated limit: the close still failed after its held round |
+| E, other | `stage=report`, `report-retry` with no held round, a failed close with none of these lines | K172's lines and anything new |
+
+`ior`'s `close() failed` and `fsync` warnings are matched to these by mount and time; one with no match is E.
+
+### Verdict
+
+- **FAIL:** any report in bucket A.
+- **INCONCLUSIVE:** no A, and `hard_write` ran in fewer than 3 of the 6 attempts. No further attempts without the coordinator's line.
+- **PASS:** no A and `hard_write` ran in 3 or more.
+- The verdict line always carries the number of exposures and **every failed close by bucket**. K172's `EAGAIN`, short writes and the `write()` EIO are counted separately and not held against step 1. C and D do not change the verdict under the coordinator's criterion, and each is described, because there step 1 did not save the close.
+- Beside P1's `devel` ranges: successful `fsync`s over 8 s per attempt and `easy_write` MiB/s.
+
+### Content after a failed close
+
+[`content_check.py`](../../../scripts/evidence/k171/content_check.py) wraps the harness's `readback()` without changing P1's file. When a job's `ior` log says `close() failed`, it reads that phase's files through the harness's fresh mount, before the members stop. `ior`'s argv is P1's: with the default pattern every transfer of rank r holds the words (r << 32) | (signature + i), the signature being the job's start time; the checker recovers it from the data and requires it to lie within 2 s before and 600 s after the log's `Began` time.
+
+| Bytes | Rule |
+|---|---|
+| every rank of a job that ended cleanly; the rank that aborted its job when `close()` failed, if the job's log has no other `ERROR` and no `WARNING` (so its writes and its `-e` fsync returned success) | every byte equal, else **FAIL** (loss) |
+| any byte of any file that is neither the expected one nor zero; a read that returns an error; a file longer than the phase writes | **FAIL** |
+| other ranks of the aborted job (killed mid-write) | zero or missing bytes are counted, with the blocks missing before a later correct one; no verdict |
+
+Limits: every transfer of one rank is identical, so a block served from another offset of the same rank in the same job passes; the failed attempt's clients are still mounted and may flush during the read. Before the arm the checker runs on files the real `ior` wrote to local disk: it must pass them and fail after one flipped byte.
+
+### Rehearsal on the Mac, Nov 26
+
+- Step 1's code, test and script changes (`git diff 6ede10a1e f8e92e119` without `docs` and `graphify-out`) applied with `--3way` to local `devel` `ced200c52`: clean. The coordinator has not yet named the wave's commit.
+- K170's changes there do not touch `report_dirty_ino_complete` or a report deadline. Its `pressure_flush_locked` now runs the pressure REPORT after a budget-cut PUT cohort too; that REPORT has `wait_held=0`, so step 1's new lines are not reached from it.
+- On that tree: of the 50 `tests/test_*.py` naming `write.c` (the graph test aside), 47 pass; `test_meta_flush_batch.py` and 12 of 14 `test_node_waiter_cut.py` modes do not compile on macOS, the same on unpatched `devel`; `test_u1_flush_direct_mounted.py` needs a mount. The held-unit test passes, its 7 mutants are killed, `test_make_test_recipe.py` passes.
+- `content_check.py selftest` passes under Python 3.9. Nothing here has run on Linux.
+
+### Commands
+
+On the Mac, with `STEP` the step 1 commit rebased onto `DEVEL`, into `~/efs-artifacts/k171-20261125/win/` on the shared home, together with [`window.sh`](../../../scripts/evidence/k171/window.sh):
+
+```bash
+git diff --binary 6ede10a1e $DEVEL -- . ':(exclude)graphify-out' | gzip -9n > devel.patch.gz
+```
+
+```bash
+git diff --binary 6ede10a1e $STEP -- . ':(exclude)graphify-out' | gzip -9n > step.patch.gz
+```
+
+```bash
+git show 59e7b756e:scripts/evidence/ior/k172_controls.sh > k172_controls.sh
+```
+
+```bash
+git show 59e7b756e:scripts/evidence/ior/ior_scaling.py > ior_scaling_p1.py
+```
+
+On fstor007, one phase per call, in order (`arm` under `screen`; no other phase beside it, since the harness marks any other `efsd` as foreign):
+
+```bash
+for p in prep build validate unit live; do STEP=$STEP DEVEL=$DEVEL FUSE=$FUSE bash ~/efs-artifacts/k171-20261125/win/window.sh $p || break; done
+```
+
+```bash
+STEP=$STEP DEVEL=$DEVEL FUSE=$FUSE bash ~/efs-artifacts/k171-20261125/win/window.sh arm
+```
+
+Then `collect` (copies the attempt logs to the shared home with `SHA256SUMS`) and `clean` (deletes the run's `/tmp/efs-k171-*` trees). `FUSE` is the libfuse prefix in the `RUNPATH` of P1's `efs-fuse`. Not in this window, by the coordinator's line: the K106 runs, `make test`, the sanitizers.
 
