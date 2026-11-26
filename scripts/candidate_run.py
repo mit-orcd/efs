@@ -348,7 +348,8 @@ def outcome(g, gr, rc, status, text, out):
     if rc not in (0, 3, 77):
         return 'FAIL', f'rc {rc}' + (' (command not found)' if rc == 127 else '')
     if rc in (3, 77) and not CELL.fullmatch(g):  # 3: NOTRUN of make_test_summary.sh, qualify.py and v1; 77: soak.py's skip. A Q cell's gates decide.
-        return 'NOTRUN', f'exit {rc} (NOTRUN)'
+        m = re.search(r'(?m)^VERDICT \S+ NOTRUN\b.*', text)  # the cause a group prints with its refusal
+        return 'NOTRUN', f'exit {rc} (NOTRUN)' + (f', {m.group(0)[:100]}' if m else '')
     if NOTRUN_LINE.search(text) and not CELL.fullmatch(g):
         return 'NOTRUN', 'a NOTRUN verdict line, exit 0'
     if gr['proof'] not in ('-', '@host_env') and not re.search(gr['proof'], text):

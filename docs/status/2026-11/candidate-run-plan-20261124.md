@@ -34,7 +34,7 @@ Not checked: no test was run (no Linux build on the Mac); the recipe check read 
 | Q | `python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-N --candidate SHA --work DIR/w --out DIR/o` with N = 3, 6, 9 (Q3T, Q6T, Q9T); on fstor007 add `--rdma-dev mlx5_0` (Q3R, Q6R, Q9R). `QR` = the three RDMA cells | 3, 6, 9 members, one host, private ports; TCP and RDMA | every gate PASS; `topology` is NOTRUN until question 1 is answered | Q3 about 75 to 80 min, Q6 about 55, Q9 80 assumed. **Corrected Nov 26:** the 54 min for Q3 (V2, Nov 22, reduced fixture) did not include the `soak` (about 18 min) and `leader-placement` (10 min) gates that the cell runs now ([dry run](candidate-run-driver-20261124.md)) |
 | OT, OR | `scripts/evidence/x6/own_runs.sh SRC FAULTS DIR/ot tcp`; RDMA: `RDMA_DEV=mlx5_0 RDMA_IP=<ipv4> scripts/evidence/x6/own_runs.sh SRC FAULTS DIR/or rdma` | 3 members (6 for K43), one host, TCP / RDMA | every line of `results.tsv` has rc 0 | 65 + 7 min TCP, 74 min RDMA (batch D and X6 estimates) |
 | SC | `python3 tests/test_k38_shared_chunk_pressure.py --clients 2` at least 10 times, `EFS_TRANSPORT` set to tcp, then rdma | 3 members, 2 mounts | 0 EIO, no torn read in 10 of 10 | 10 min per transport |
-| DC | `make decoder-check` | any host, gcc only | 26 of 26 targets rc 0 | 120 min |
+| DC | `python3 scripts/decoder_check.py --jobs 26` (the targets of `make decoder-check`, all in parallel) | any host, gcc only, at least 52 cores (otherwise NOTRUN) | 26 of 26 targets rc 0 | 125 min. **Corrected Nov 26:** at the default 2 jobs the script needs at least 21,600 s (2 targets of 7,200 s, then 24 of 1,200 s), so the old 120 min could not finish; in parallel it is 7,200 s plus the build and up to 60 s, and every target keeps its duration |
 | SAN | `tests/sanitizer_check.sh asan` (group `SANA`) and `tsan` (group `SANT`), TCP; the list needs no HCA | node9900 | 0 failed in both | 10 and 15 min (ceilings 900 and 1,200 s; the 18 min estimate for both was too short, [dry run](candidate-run-driver-20261124.md)) |
 | E3 | `python3 tests/test_e3_catchup.py 3` and `5` | 3 and 5 members | 0 mismatches | 5 min each |
 | SI | `scripts/evidence/x6/run_cmds.sh SRC FAULTS DIR/si si tcp scripts/evidence/task-ey/controller/h/tcp-h15.cmds`; RDMA: the same with `rdma` and `RDMA_DEV`, `RDMA_IP` (the file name says tcp; `run_cmds.sh` sets `EFS_TRANSPORT` from its argument, and no `rdma-h15.cmds` exists) | 3 members, stalled follower, production caps | RSS within bound through drain; every clean unmount rc 0 during the stall | up to 8 h each (deadline 28,800 s) |
@@ -290,9 +290,9 @@ node9900 (TCP) and fstor007 (RDMA) in parallel, from the times in the run table 
 | --- | --- | ---: |
 | node9900 (TCP) | G 30, Q3T 79, Q6T 52, Q9T 80, K106 32, OT 72, SC 10, E3 10, Ha to He 3, Hg 62, RH 5, PN 3, LF 20, K125 3, K111 and ML (unmeasured; 30 each assumed), SAN 25 | about 546 (9.1 h) |
 | node9900, SI over TCP | up to 480 (deadline; never measured) | up to +8 h |
-| fstor007 (RDMA) | Q3R 75, Q6R 55, Q9R 80, OR 74, SC 10, DC 120, SK 270 | about 683 (11.4 h) |
+| fstor007 (RDMA) | Q3R 75, Q6R 55, Q9R 80, OR 74, SC 10, DC 125, SK 270 | about 688 (11.5 h) |
 | fstor007, SI over RDMA | up to 480 | up to +8 h |
-| **Per host, in parallel** | | **9.1 h and 11.4 h without SI; 17 h and 19.4 h with the SI ceilings** |
+| **Per host, in parallel** | | **9.1 h and 11.5 h without SI; 17 h and 19.5 h with the SI ceilings** |
 
 The run map's 11 h counts only the Stage 2 gates (Q cells, E4 at defaults, the soak). The Nov 21 plan counted the Stage 1 runs too and said 17 h wall (node9900 14 h, fstor007 17 h). This plan is about 2 h longer on both hosts at the SI ceilings, from the new reproducers and from `G` carrying nine more tests. The Q cells and the soak serve both plans, so a combined pass is not the sum: they run once.
 

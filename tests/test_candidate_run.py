@@ -108,6 +108,26 @@ class Plan(unittest.TestCase):
                       if g in cr.SUBLOGS and cr.gates_for(r['reps'], g) == ['-']]
         self.assertEqual(unanswered, [('K043', 'OR')])  # rdma-h04 has no k43 repetition: a new `-` needs a ruling
 
+    def test_decoder_group(self):
+        """DC runs every target at once under a ceiling that fits the longest one, and refuses a host with too few cores."""
+        g = next(x for x in cr.table(ROOT / 'scripts/candidate_groups.tsv') if x['group'] == 'DC')
+        targets = len(module('decoder_inputs', 'tests/test_decoder_inputs.py').TARGETS) + 1  # and `apply`
+        self.assertIn(f'--jobs {targets}', g['command'])
+        longest = int(re.search(r"'--extended-seconds', type=int, default=(\d+)", (ROOT / 'scripts/decoder_check.py').read_text())[1])
+        self.assertGreaterEqual(int(g['timeout_s']), longest + 300)  # the per-target grace, the build and the sums
+        with tempfile.TemporaryDirectory() as d:
+            for cores, rc, verdict in ((2 * targets - 1, 77, 'NOTRUN'), (2 * targets, 0, 'PASS')):
+                for name, body in (('nproc', f'echo {cores}'), ('python3', 'echo ran "$@"')):
+                    (Path(d) / name).write_text(f'#!/bin/sh\n{body}\n')
+                    (Path(d) / name).chmod(0o755)
+                r = subprocess.run(['bash', '-c', g['command']], capture_output=True, text=True, cwd=d,
+                                   env=dict(os.environ, PATH=f'{d}{os.pathsep}{os.environ["PATH"]}'))
+                self.assertEqual(r.returncode, rc, r.stderr)
+                self.assertEqual(f'ran scripts/decoder_check.py --jobs {targets}' in r.stdout, rc == 0)
+                got, note = cr.outcome('DC', g, r.returncode, 'done', r.stdout, Path(d))
+                self.assertEqual(got, verdict, note)
+                self.assertEqual(f'nproc says {cores}' in note, rc == 77)
+
     def test_negative_controls(self):
         with tempfile.TemporaryDirectory(prefix='efs-candidate-plan-') as d:
             d = Path(d)

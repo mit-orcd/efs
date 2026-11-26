@@ -3,7 +3,7 @@
 # transport: tcp, rdma or either (both needed); members: largest of its groups; wall_min: longest of its groups.
 row	tier	groups	tests	gates	reps	transport	members	wall_min
 K001	a	OT	-	-	OT=k1-stuck-worker+k1-blocked-handler+k1-blocked-stderr	tcp	3	73
-K002	a	DC,Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	-	*=c5-protocol-live	-	either	9	120
+K002	a	DC,Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	-	*=c5-protocol-live	-	either	9	125
 K004	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	-	*=c5-protocol-live	-	either	9	80
 K005	a	OT,OR,Hb	-	-	OT=k05-fence-gate;OR=k05-fence-gate+k05-partition	either	3	86
 K006	a	OT,OR	-	-	OT+OR=w130-dir-fault	either	3	86
