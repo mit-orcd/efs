@@ -430,7 +430,8 @@ static int append_abandon_identity(efs_ino_t ino, uint64_t len,
  * published peer. Does not fall back to an unreserved local end. */
 /* Caller holds the append stripe. Success retains it; every failure
  * releases it, including expiry while another writer owns the stripe. */
-int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
+int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
+                          struct efs_append_stage *stage)
 {
     uint64_t ns = 0, start = 0, seq;
     struct efs_opid_req q;
@@ -472,11 +473,32 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
                  * not be waited out, only a reserve can finish it), and any
                  * error is the reserve's to report. */
             }
+            if (stage) {
+                rc = efs_client_append_stage_enter(stage);
+                if (rc == EFS_ERR_AGAIN) {
+                    /* No live unit or acceptor belongs to this request yet.
+                     * Publish old units before retrying admission. */
+                    efs_buf_pressure_unlock(append_mu(ino)); held = 0;
+                    rc = efs_append_flush_report(NULL, ino);
+                    if (rc != EFS_OK) break;
+                    rc = wb_lock_budget(append_mu(ino));
+                    if (rc != EFS_OK) break;
+                    held = 1;
+                    continue;
+                }
+                if (rc != EFS_OK) {
+                    if (rc != EFS_ERR_BUSY) break;
+                    rc = append_retry_wait(ino, (unsigned)delay_us, &held);
+                    if (rc != EFS_OK) break;
+                    continue;
+                }
+            }
             sent = 1;
             rc = efs_client_rpc_append_reserve(g_client.export_id, ino, len, &q,
                                                &ns, &start);
             if (rc == EFS_OK && ns >= len)
                 break;
+            if (stage) efs_client_append_stage_leave(stage);
             if (rc == EFS_ERR_FOREIGN_OPEN) {
                 foreign = 1;
                 /* K137: another mount's OPEN reservation. Nothing was
@@ -559,6 +581,8 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
      * reserved range with this client's bytes. */
     if (rc != EFS_OK || ns < len) {
         if(held)efs_buf_pressure_unlock(append_mu(ino));
+        if (stage && !sent && (rc == EFS_ERR_BUSY || rc == EFS_OK))
+            return -EAGAIN; /* Local admission refused; no reservation exists. */
         return -EIO;
     }
     /* The size below is ahead of the PUT. Pin until the caller has the
@@ -574,6 +598,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
     efs_open_append_burst_begin(ino, stats_now_ms());
     uint32_t reserve_cs = g_client.export.chunk_size ? g_client.export.chunk_size : EFS_CHUNK_SIZE;
     if (efs_write_extent_valid(off, len, reserve_cs) != EFS_OK) {
+        if (stage) efs_client_append_stage_leave(stage);
         efs_buf_pressure_unlock(append_mu(ino));return -EFBIG;
     }
     efs_client_stage_pin(ino);
@@ -589,15 +614,17 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out)
      * is PUT, and an early report (periodic reporter) carrying the reflected
      * size would release it prematurely. dcache_put_now marks the ino dirty
      * once the flush lands. */
-    efs_client_lock_dir(ino);
-    pthread_mutex_lock(&g_client.idx_mu);
-    struct efs_inode cur;
-    /* The server's reserved EOF can move backwards after peer truncate.
-     * Keeping the older cached high-water would re-extend it in REPORT. */
-    if (efs_export_get_inode(&g_client.export, ino, &cur) == 0)
-        efs_export_set_size(&g_client.export, ino, ns);
-    pthread_mutex_unlock(&g_client.idx_mu);
-    efs_client_unlock_dir(ino);
+    if (!stage) {
+        efs_client_lock_dir(ino);
+        pthread_mutex_lock(&g_client.idx_mu);
+        struct efs_inode cur;
+        /* The server's reserved EOF can move backwards after peer truncate.
+         * Keeping the older cached high-water would re-extend it in REPORT. */
+        if (efs_export_get_inode(&g_client.export, ino, &cur) == 0)
+            efs_export_set_size(&g_client.export, ino, ns);
+        pthread_mutex_unlock(&g_client.idx_mu);
+        efs_client_unlock_dir(ino);
+    }
     if (off_out)
         *off_out = (off_t)off;
     return 0;

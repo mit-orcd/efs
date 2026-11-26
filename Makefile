@@ -320,6 +320,9 @@ test-report-pressure:
 	python3 tests/test_append_failover_accounting.py
 	python3 tests/test_append_failover_settle.py
 	python3 tests/test_append_reserve_budget.py
+	python3 tests/test_append_prepared.py
+	python3 tests/test_append_stage_order.py
+	python3 tests/test_append_extent.py
 	python3 tests/test_append_idle_publish.py
 	python3 tests/test_k150_reader_guard.py
 	python3 tests/test_k150_collect_gate.py
