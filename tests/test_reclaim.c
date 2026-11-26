@@ -841,15 +841,31 @@ static void t_segment_crash(void)
     assert(seg_accept(0x5e60002) == EFS_OK);
     _exit(0);
 }
+/* Opt-in control lets the temporary journal fence retire before the probe. */
+static int segment_retirement_control;
 static void t_segment_replay(void)
 {
     seg_setup(0x5e60002); seg_phase = 0;
+    rj.hold = !segment_retirement_control; /* before boot starts deleters */
     boot();
     assert(!__atomic_load_n(&S.reclaim_fail_closed,__ATOMIC_ACQUIRE));
+    if (segment_retirement_control) wait_drained();
+    /* Forge ACTIVE only while the replay fence is retained. After retirement,
+     * the real absent object is what refuses a PUT, not the temporary fence. */
     seg_phase = EFS_PACK_ACTIVE;
-    assert(server_segment_put(&S, seg_body, sizeof(seg_body)) == EFS_ERR_STALE); /* fence replayed */
+    int rc = server_segment_put(&S, seg_body, sizeof(seg_body));
+    if (rc != EFS_ERR_STALE) {
+        struct efs_reclaim_status status; server_reclaim_status(&S, &status);
+        fprintf(stderr, "segment replay inspection: put_rc=%d records=%llu segments=%llu retired=%llu\n",
+                rc, (unsigned long long)status.journal_records,
+                (unsigned long long)status.journal_segments, (unsigned long long)status.retired);
+    }
+    assert(rc == EFS_ERR_STALE); /* fence replayed, despite forged ACTIVE */
     seg_phase = 0;
+    pthread_mutex_lock(&rj.mu); rj.hold = 0; pthread_cond_broadcast(&rj.work); pthread_mutex_unlock(&rj.mu);
     wait_drained();
+    assert(!seg_file(0x5e60002));
+    assert(server_segment_put(&S, seg_body, sizeof(seg_body)) == EFS_ERR_STALE); /* absent authority */
     assert(!seg_file(0x5e60002));
 }
 /* A version 1 (W124) segment written before the upgrade still replays. */
@@ -1057,6 +1073,13 @@ int main(int argc, char **argv)
         run("torn tail prepare",t_torn_prepare,1);
         /* The retired control intentionally fails the original size assertion. */
         run("torn tail cut",t_torn,0);
+        return 0;
+    }
+    if (argc == 2 && (!strcmp(argv[1], "--segment-replay") ||
+                      !strcmp(argv[1], "--segment-replay-retired-control"))) {
+        segment_retirement_control=!strcmp(argv[1], "--segment-replay-retired-control");
+        run("segment crash after accept",t_segment_crash,1);
+        run("segment record replays",t_segment_replay,0);
         return 0;
     }
     if (argc == 2) {
