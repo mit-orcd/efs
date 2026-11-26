@@ -263,29 +263,29 @@ Test (Mac, `python3 tests/test_k171_held_unit_deadline.py`; the production funct
 
 ### Verdict
 
-- Both signatures are a local 8 s wait on a **holder** that is itself stuck on the stopped member (node 3) with nothing that ends it in time.
-- **Put-window** (3 runs): a chunk PUT keeps the inode's window open past `put_win_wait(8000)`. In two runs no verdict of K106's silence check appears; in the third the verdict came at +6.0 s but did not end a dial already in progress.
-- **Report slot** (2 runs): one REPORT waits on the stopped leader until it resumes (+20 s) and holds the inode's publication slot. The verdict came at +6.0 s and does not cut a REPORT.
-- **Step 1 changes neither** (by reading; no run).
-- **Fix:** end the waits that sit on the member when it is marked down, and make sure the mark is produced. `put_win_wait` and the slot wait do not know a member; ending them on the mark would only fail them sooner. They end when their holder ends. No bound is raised.
+- Both signatures are a local 8 s wait (`put_win_wait`, the slot wait) on a holder that does not end in time.
+- **Put-window** (3 runs). In one, the logs show the holder: a second silent dial of node 3 that the verdict at +6.0 s did not end. In two, the holder is **not established**: no verdict of K106's silence check appears and the chunk was not in a dial up to +13 s; by reading it waited for node 3's fragment reply, with nothing marking node 3.
+- **Report slot** (2 runs): a REPORT begun at the stop returns only when node 3 resumes (+20 s) and holds the inode's publication slot (the holder is an inference, below). The verdict came at +6.0 s and does not cut a REPORT.
+- **Step 1 changes neither signature** (by reading; no run). It can change another outcome of the same test.
+- **Fix:** produce the verdict when only data waits sit on the member, and end those waits on the mark. `put_win_wait` and the slot wait do not know a member; ending them on the mark would only fail them sooner. No bound is raised.
 
 ### Evidence
 
-`~/efs-artifacts/s6-20261124/k106-work` on the shared home (SHA-256 of its `SHA256SUMS`: `0102df005d52cf2a1c5224013c8b99048e46b78e5c39bb6e7bb92c5e525d3feb`), read Nov 26 with `grep`, `head`, `tail` through `orcd`: `c/mnt.log`, parts of `c/n1.log` and `c/n2.log`, `ops.jsonl`; `n3.log` and the Raft logs not read. The binaries say `dade73e1d`; `src`, `include`, `Makefile` and the test are identical to `6ede10a1e` (`git diff`). `t` is seconds after the stop, taken as the first operation + 5.00 s (`K106_BASE`). The runs had `EFS_PUT_TICKET_DBG` off: no per-PUT or per-fragment line exists.
+`~/efs-artifacts/s6-20261124/k106-work` on the shared home (SHA-256 of its `SHA256SUMS`: `0102df005d52cf2a1c5224013c8b99048e46b78e5c39bb6e7bb92c5e525d3feb`), read Nov 26 with `grep`, `head`, `tail` through `orcd`: `c/mnt.log`, parts of `c/n1.log` and `c/n2.log`, `ops.jsonl`; `n3.log` and the Raft logs not read. The binaries say `dade73e1d`; `src`, `include`, `Makefile` and the test are identical to `6ede10a1e` (`git diff`). `t` is seconds after the stop, taken as the first operation + 5.00 s (`K106_BASE`). The runs had `EFS_PUT_TICKET_DBG` off: no per-PUT or per-fragment line exists. The failed-declaration warning is printed for the first five per process; `2htulyzn` and `e9ropk1_` reach five, so after that silence proves nothing.
 
 ### Put-window runs
 
 In each, the failing `fsync` entered at t = 0.00, `put_win_wait` expired at t = 8.00 (`dcache-flush-fail stage=put-window`) and the application got `EIO`.
 
-| Run (`efs-k106-`) | Inodes | Observed | Reading |
+| Run (`efs-k106-`) | Inodes | Logged | Holder |
 |---|---|---|---|
-| `2htulyzn` | 2864995, 2875577 | +0.40 `put-early-exit` on chunk 1 (two refusals); +5.46 both chunk 1 published degraded, marks `3:A`; +13.0 third and fourth "did not answer the declaration" warnings, first `3:DA`; +14.47 both chunk 0 published degraded. No `node-waiter-cut` | chunk 1 paid one 5 s silent dial. Chunk 0 held the window: released only after the down mark, which came from four counted dials. Most consistent with a fragment reply awaited on an already open connection |
-| `e9ropk1_` | 2876508 | warnings at +13.0 (three) and +15.1; chunk 0 published degraded +18.47; `close` failed at +16.0 on the same window. No `node-waiter-cut` | as above; why release took 3.4 s after the fourth warning is not shown |
-| `_bimlazn` | 2652999, 2669155 | +5.46 chunk 1 of 2652999 degraded; +6.01 `node-waiter-cut conns=3`; +6.06 both chunks of 2669155 degraded; +10.47 chunk 0 of 2652999 degraded, 5.01 s after chunk 1 | chunk 0 was in a second silent dial, begun about +5.46, before the verdict, which ran its whole 5 s although the member was marked down at +6.0. 2669155 failed although its PUTs had ended: its windows are closed only after the whole batch (`flush_pipe_drain`, `write.c:7342`), probably shared with that chunk |
+| `_bimlazn` | 2652999, 2669155 | +5.46 two silent dials end, chunk 1 of 2652999 published degraded; +6.01 `node-waiter-cut conns=3`; +6.06 both chunks of 2669155 degraded; +10.46 a third warning and, 1 ms later, chunk 0 of 2652999 degraded | **a silent dial**, begun about +5.46 (by its 5 s bound), which ran on after the mark at +6.0. 2669155 failed although its PUTs had ended: windows are closed only after the whole batch (`flush_pipe_drain`, `write.c:7342`), probably shared with that chunk |
+| `2htulyzn` | 2864995, 2875577 | +0.40 `put-early-exit` on chunk 1 (two refusals); +5.46 two warnings, both chunk 1 degraded, `3:A`; +13.01 third and fourth warnings, each 1 to 3 ms before a `report-resolve` outcome with `ms≈5005`; first `3:DA` there; +14.47 both chunk 0 degraded; +15.11 fifth warning. No `node-waiter-cut` | **not established.** No silent dial ends between +5.5 and the release but the resolve's two. Released 1.5 s after the mark, inside the poll's 2 s slice: fits a fragment reply awaited from node 3 |
+| `e9ropk1_` | 2876508 | +8.00 `fsync` and, at +16.00, `close` fail on the same window; +13.01 three warnings, each 1 ms before a resolve outcome; +15.11 fourth; +18.02 fifth, first `3:DA`; +18.47 chunk 0 degraded. No `node-waiter-cut` | **not established.** No silent dial ends before +13. The release follows the first `3:DA` line by 0.45 s: fits the same reply wait. Why the fourth warning marked nothing is not shown |
 
-**What the member held:** a chunk PUT's checkout (declaration dial) or fragment reply. Not a ticket or a REPORT: where ticket exchanges waited on node 3 (`_bimlazn`) they were cut at +6.0 and went to another voter.
+**What the member held.** `_bimlazn`: a declaration dial; ticket admissions that waited on node 3 were cut at +6.0 and went to another voter (three `put-ticket: lost exchange op=0`). In the other two, a ticket or session exchange cannot have waited 6 s on a node-3 connection: these go through `efs_client_conn_await_reply`, which would have logged a cut (by source). Nor does a live member hold a fragment reply on a stopped lane leader: its ticket STATUS forward is bounded at 400 ms (`host_remote_cmd`). No line excludes another wait on a live member that happened to end at the release. A run with the `task-gg` trace patch settles it.
 
-**Third fragment or one of the first two?** Not a 2 s drain alone: the drain ends within 2 s of the second acknowledgement and these chunks stayed open 10 to 18 s. The holder was in a dial (a checkout before any fragment is sent, or the resend's) or waiting with fewer than two acknowledgements, node 3 owed and one live member not acknowledging (refusals were seen at +0.40). The logs cannot choose in `2htulyzn` and `e9ropk1_`; a run with the `task-gg` trace patch would. By slot, node 3 held fragment index 1 or 2 of the chunks that held the window, so placement order does not matter.
+**Third fragment or one of the first two?** Not a 2 s drain alone: the drain ends within 2 s of the second acknowledgement and these chunks stayed open 10 to 18 s. In `_bimlazn` the dial is a checkout (before any fragment is sent) or the K35 resend (after the other two acknowledged); which is not logged. In the other two, by the reading above, the wait had fewer than two acknowledgements: node 3 owed and one live member not acknowledging. By slot, node 3 held fragment index 1 or 2 of the chunks that held the window, so placement order does not matter.
 
 ### Report-slot runs
 
@@ -300,32 +300,34 @@ The `slow-ok` line has no inode: that it is the holder is an inference from its 
 
 ### Why K106's mechanism did not end the wait before 8 s
 
-1. The silence check runs only inside `efs_client_conn_await_reply` (`node_cache.c:1075`), called by RPC waiters that may be cut. A fragment PUT's poll loop and a REPORT receive never run it. With only those waiting on the member, no verdict exists until four dials have been counted (+13 s or later). A silent dial counts one of four (`node_cache.c:924`), although a silent probe, the same declaration unanswered for the same 5 s, marks the member down at once (`:1125`).
+1. The silence check runs only inside `efs_client_conn_await_reply` (`node_cache.c:1075`), called by RPC waiters that may be cut. A fragment PUT's poll loop and a REPORT receive never run it. With only those waiting on the member, no verdict exists until four dials have been counted: a silent dial counts one of four (`node_cache.c:924`), on purpose (below). The REPORT resolve's lookups, begun at +8 s, made the third and fourth warnings in `2htulyzn` and the first three in `e9ropk1_`.
 2. When the verdict exists (+6.0 s), it shuts down only registered waits. A fragment PUT reads the mark at its next poll slice, up to 2 s later (`write.c:3739`, `:3779`), which already spends the whole margin (6 + 2 = 8). A dial in progress does not end. A REPORT is excluded (`inode_rpc.c:1075`, `:4051`: also skipped because its receive sets a bound).
 3. Neither 8 s wait sees any of this, and need not.
 
 ### Does step 1 change them?
 
-No, by reading. Put-window: all three expire on the first data leg (`write.c:7824`); no log reaches `stage=held-unit-flush`, and step 1 leaves the 8000 ms cap. Report slot: both expire in the first REPORT run (`stage=report ... flush_ms=0`) under the first 8 s, which step 1 leaves as it was. The 30 + 30 run should therefore show no difference. Thirty runs cannot resolve a small one: at the observed rate (1 in 6) a count of 0 would be telling (probability 0.4%), 3 against 7 would not.
+Not the two observed signatures, by reading. All three put-window runs expire on the first data leg (`write.c:7824`), where step 1 leaves the 8000 ms cap; both report-slot runs expire in the first REPORT run (`stage=report ... flush_ms=0`) under the first 8 s. No failing log reaches `stage=held-unit-flush`. But the test's 256 KiB writes span two chunks, so its REPORTs can meet a held unit: on devel that data leg is under the 8 s and ends `EIO`; with step 1 it runs under the caller's deadline and ends in success, or past the test's 26 s bound for one operation (hold 20 + verdict 6), which also fails the run.
+
+So the 30 + 30 run is done as alternating pairs, and every failing run is classed by signature (`put-window`, `report-slot`, `held-unit-flush`, long operation, other) with its longest operation. Thirty pairs cannot resolve a small difference: at the observed rate (1 in 6) a count of 0 would be telling (probability 0.4%), 3 against 7 would not.
 
 ### Fix (event, no new clock, no raised bound)
 
-1. **One verdict.** Factor the silent branch of `efs_client_conn_await_reply` into one function and call it also when a dial's declaration is silent for its own whole bound (not the caller's). In `2htulyzn` the mark would exist at about +5.5 s; `e9ropk1_` logs no failed dial before +13.0, so only rule 2 helps there.
-2. **A verdict when only data waiters exist.** A fragment PUT or REPORT wait that has heard nothing for `EFS_NODE_PROBE_MS` starts that check on a probe thread, one per member, so the PUT keeps harvesting the other replies. (`node_probe_run` today only re-marks a member already marked.)
-3. **The mark ends the waits.** Register fragment PUT connections, dialling descriptors and REPORT connections where RPC waits are registered today; marking shuts them all down. The poll wakes at once; the dial returns; no slice is waited for.
-4. **Lift the REPORT exclusion, after review against K122.** It exists so that a late first copy cannot publish an older object. K122 is FIXED (guard in `publish.c`, verification on the candidate owed), and today's 8 s expiry already drops the connection and resends under the same publication id (`report-resolve ... resends=1` in these logs), so by reading the cut adds no new kind of late copy. This is the point a reviewer must decide.
-5. The slot wait and `put_win_wait` stay: the holder's end already broadcasts `pub_cv` and `put_win_cv`.
+1. **A verdict when only data waits exist.** A fragment PUT or REPORT wait that has heard nothing for `EFS_NODE_PROBE_MS` starts the existing check (`node_exchange`) on a probe thread, one per member, so the PUT keeps harvesting the other replies. By reading this marks node 3 at about +6 s in all five runs. (`node_probe_run` today only re-marks a member already marked.)
+2. **The mark ends the waits.** Register fragment PUT connections, dialling descriptors and REPORT connections where RPC waits are registered today; marking shuts them all down. The poll wakes at once; the dial returns; no slice is waited for.
+3. **The REPORT exclusion goes last, and only with its own proof.** The K114 review removed REPORT from the cut because a late first copy could publish an older object. K122 is FIXED (the `late_image` guard; verification on the candidate owed), and a repeat rests on the PUT ticket and that guard, not on an op-id receipt. The [in-flight page](k106-inflight-halt-z2-20261122.md) asks for a scenario first: REPORT cut and repeated, the chunk rewritten, the first copy released late, the older object must lose. By reading, today's 8 s expiry with `resends=1` under the same publication id (these logs) already allows such a late copy; a reviewer decides.
+4. The slot wait and `put_win_wait` stay: the holder's end already broadcasts `pub_cv` and `put_win_cv`.
 
-Limits: the verdict still takes up to 6 s from the first silent second, so a healthy wait that was already more than 2 s old at the stop can still expire; that is the slow-store case of step 2. A live member that cannot answer a declaration for 5 s is marked down by 1 as it is by a probe today. Durability rules do not change: two stored fragments and a degraded record.
+**Not proposed: marking the member down on one silent dial.** [Round 5](k106-halt-fsync-20261112.md) built that behind a guard (another member answered since the dial began); round 7 removed it. A silent dial marks the member for the current operation only (`efs_client_op_silent_mark`; `tests/test_node_waiter_cut.py` `dial_silent`, `dial_thread`), and redoing it needs the false-cut gate. Rule 1 gives a verdict at nearly the same time without it.
+
+Limits: the verdict still takes up to 6 s from the first silent second, so a healthy wait already more than 2 s old at the stop can expire (the slow-store case of step 2). The probe looks at no other member, so a stalled client or network can mark a healthy one; RPC waiters accept that today, and rule 1 lets data waits, which are silent for 1 s far more often, start it too. It needs the false-cut gate (`tests/test_k114_false_cut.py` under load) and healthy pairs. A live member answers the declaration while its disk is slow, so a slow PUT alone marks nothing. Durability rules do not change: two stored fragments and a degraded record.
 
 ### Tests (to write)
 
-Unit, with a stubbed member that never answers: a PUT with one acknowledgement and one refusal ends at the mark, not at a slice; a dial in progress ends at the mark; one silent dial marks the member; a REPORT receive is cut and resolved under the same publication id; a slow member that answers the declaration is not marked. Live: `tests/test_k106_halt_fsync_live.py`, 30 runs, 0 failures.
+Unit, with a stubbed member that never answers: a PUT with one acknowledgement and one refusal gets a verdict with no RPC waiter and ends at the mark, not at a slice; a dial in progress ends at the mark; a REPORT receive is cut and resolved under the same publication id; a slow member that answers the declaration is not marked. `dial_silent` and `tests/test_node_probe_exchange.py` stay as they are. Live: the late-copy scenario, the false-cut gate, `tests/test_k106_halt_fsync_live.py` 30 runs with 0 failures.
 
 ### Proposed K106 lines (each under 200 characters)
 
-- **Cause:** A chunk PUT or REPORT on the halted member outlives the local 8 s wait behind it: data waits start no silence check, a silent dial is 1 of 4, and the verdict cuts no dial or REPORT.
+- **Cause:** On a halted member: a PUT's dial outlives the verdict (1 run), a reply wait likely gets none (2 runs, not established), a REPORT is not cut (2 runs, holder inferred).
 - **Owners:** `src/client/node_cache.c` (`efs_client_conn_await_reply`, `efs_client_conn_get`), `write.c` (`put_fragments_parallel_once`), `inode_rpc.c` (`rpc_reply_wait_cut`).
 - **Reproducer:** `tests/test_k106_halt_fsync_live.py`, `K106_QUOTA=16G`: 5 of 30 fail on `6ede10a1e` (3 put-window, 2 report-slot).
-- **Owed:** 30 runs each on devel and the K171 step 1 head; unit tests; the event fix; a review of cutting REPORTs against K122.
-
+- **Owed:** 30 alternating pairs with the K171 step 1 head; a traced run (`task-gg` patch); the event fix with unit tests, false-cut gate and the REPORT late-copy scenario.
