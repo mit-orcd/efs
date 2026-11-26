@@ -491,4 +491,3 @@ screen -dmS k171arm bash -c 'cd ~/efs-artifacts/k171-20261125/win; bash window.s
 ```
 
 Then `collect` (copies the attempt logs to the shared home with `SHA256SUMS`) and `clean` (deletes the run's `/tmp/efs-k171-*` trees); the arm is over when `/tmp/efs-k171-run/arm.done` exists. Not in this window, by the coordinator's line: the K106 runs, `make test`, the sanitizers.
-
