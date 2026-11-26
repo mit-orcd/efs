@@ -30,7 +30,7 @@ Functions: `src/client/write.c`: `efs_dcache_flush_ino` `dcache_flush_ino_pass` 
 
 ## 2. Deadlines
 
-- The caller owns `D`. The flush (`efs_fuse_flush_ino`, close), fsync (`efs_fuse_fsync_ino`) and the append flush set `D` = the smaller of the inherited `D` and now + 30 s in `efs_append_flush_report`; flush and REPORT both run under it. `report_dirty_ino_complete` narrows `D` to now + 8 s for the REPORT alone (`sync`).
+- The caller owns `D`. The flush (`efs_fuse_flush_ino`, close), fsync (`efs_fuse_fsync_ino`) and the append flush set `D` = the smaller of the inherited `D` and now + 30 s in `efs_append_flush_report`; flush and REPORT both run under it. `report_dirty_ino_complete` narrows `D` to now + 8 s for the first REPORT (`sync`). When that REPORT holds a publication unit back, the unit wait and flush run under the caller's `D` again and the REPORT after them gets its own 8 s inside it (K171); a caller with no `D` keeps the one 8 s for all of it.
 - `put_pool_run`: `D` = the caller's, or now + 30 s when there is none. It stores it in every job and the worker (`put_pool_thread`) sets it as that thread's `D`. A job that starts after `D` gets `EFS_ERR_BUSY` without a PUT. It restores the old value on return, so a caller with no `D` gets a new 30 s for every batch.
 - `efs_client_put_fragments_parallel`: when `D` is 0, sets now + `EFS_IO_TIMEOUT_MS` (30 s) and restores 0 at the end.
 - `put_fragments_parallel_once`: each attempt gets now + 30 s, capped by `D`. Connection checkout is capped by `D` and 5 s (`efs_client_conn_get`). `report_retry_pause` never sleeps past `D`. Poll slices are at most 2 s.

@@ -1,12 +1,12 @@
 # K171: the close flush deadline (design, no product change)
 
-Date: Nov 25 2026. Base: devel `6ede10a1e`. Status: design for the coordinator to read; nothing under `src/` changed. Line numbers are of that commit. Section 7 (added the same day) covers K172, the same class of failure in `write()`.
+Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEED WITH CHANGES). Base: devel `6ede10a1e`; line numbers are of that commit. Section 7 covers K172, the same class of failure in `write()`; section 8 is step 1 as built.
 
 ## Verdict
 
 - **Cause.** The 8,000 ms is not the close's own budget. `efs_append_flush_report` gives close 30 s (`src/client/efs_fuse/append.c:128`), but `report_dirty_ino_complete` narrows the thread deadline to now + 8 s for the REPORT (`src/client/write.c:2858`, `:2864`) and then runs the held-unit data flush (`efs_dcache_flush_ino`, `:2887`) inside that narrowed deadline. The comment at `:2545` says "The data flush is not capped"; for this leg it is. A flush of an inode whose PUTs wait on a slow store therefore ends at 8 s with BUSY, and close turns BUSY into EIO.
 - **A fixed deadline cannot tell "slow" from "stuck".** On a healthy cluster with acknowledgements still arriving, the deadline expires, jobs that start after it get BUSY without a PUT, in-flight stripes whose third fragment is still owed are recorded degraded (`why=budget`), and close fails.
-- **Recommendation: option (a).** Data flushes (close, fsync, held-unit retry) wait on acknowledgement progress and fail only when no fragment of the inode was acknowledged for one attempt budget, naming the member waited for; the 8 s stays on the REPORT wire only. Never (b), never (c).
+- **Recommendation: option (a), in two steps.** Step 1 (built, section 8): the held-unit data leg runs under the caller's deadline and each new REPORT gets its own 8 s. Step 2 (design only, waits for the user's ruling): data flushes wait on progress instead of a total deadline. It removes close's 30 s total, which `4121128f0` (Oct 8) set on purpose. Never (b), never (c).
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
 ## 1. The path
@@ -22,13 +22,13 @@ Date: Nov 25 2026. Base: devel `6ede10a1e`. Status: design for the coordinator t
 | held units | `report_dirty_ino_run` returns `EFS_ERR_AGAIN` when a publication unit is not whole (`report_units_shape` `:2409`, `unit_chunk_state`: a chunk dirty, stalled or with a PUT in flight, or a writer on the span) | the loop at `:2870-2900`: `unit_wait_idle` (`:8139`, 20 ms timed waits, ends at D), then `efs_dcache_flush_ino` again **under the 8 s D**, then the REPORT again |
 | fragment wait | `put_fragments_parallel_once` `:3446`: per attempt `deadline_ms = now + EFS_IO_TIMEOUT_MS (30 s)`, capped by D (`:3469-3471`); poll slices of 2 s (`:3752`); stops at 2 of 3 acknowledgements, then waits up to 2 s for the third | at `left <= 0` the pending slots are marked `failed_out = 2` (budget) when D is past (`:3772`) |
 | BUSY | `put_pool_run`: a job that starts after D gets `EFS_ERR_BUSY` without a PUT (`:9335-9340`, `:9366-9371`); `put_fragments_parallel_run` returns `EFS_ERR_BUSY` when D is past while a BUSY-answering member is retried (`:4232`); log `put ino= ci= rc=-13` at `:4453` (needs `EFS_PUT_TICKET_DBG`) | the chunk is re-dirtied by `dcache_flush_complete` → `dcache_flush_keep(put_ok=0)` `:7253`, `:7309` |
-| BUSY to EIO | `efs_dcache_flush_ino` logs `dcache-flush-fail stage=put rc=-13` (`:7815`); `report_dirty_ino_complete` logs `report-sync-fail stage=held-unit-flush total_ms=8039` (`:2901`); `efs_fuse_flush_ino` logs `flush-meta` and returns EIO | the one place BUSY becomes EIO for close is `efs_fuse_flush_ino` `:757`, for fsync `efs_fuse_fsync_ino` `:724-727` |
+| BUSY to EIO | `efs_dcache_flush_ino` logs `dcache-flush-fail stage=put rc=-13` (`:7815`); `report_dirty_ino_complete` logs `report-sync-fail stage=held-unit-flush total_ms=8039` (`:2901`); `efs_fuse_flush_ino` logs `flush-meta` and returns EIO | close: `efs_fuse/write.c:757`. fsync: `efs_fuse/write.c:707-713` (the second pair of returns at `:724-732` is dead code after `rc = EFS_OK` at `:715`; a small cleanup, not done here) |
 
 In the observed trace `total_ms=8039` with `flush_ms=8017` means the first REPORT pass took about 20 ms, found a held unit, and the second flush spent the rest of the 8 s. The earlier `fsync-split` of 11,647 ms on that mount (the first flush leg, under the 30 s D) shows the store needs more than 8 s for the inode's dirty set; the second leg is the one that has only 8 s.
 
 Why a unit was held on a close is not shown by the logs: the code holds a unit when a chunk of it is dirty, stalled, mid-PUT or has a writer (`unit_chunk_state`, `report_units_shape`). In ior hard write several tasks of one mount write one shared file, so a close by one task finds chunks of its neighbours in motion. This is a reading, not a measurement.
 
-### Other callers of the same 8 s
+### Other callers of the same 8 s (as on devel)
 
 All run `report_dirty_ino_complete`; the 8,000 at `:2559` and `:2576` is the REPORT send loop's own wall (`hit_budget`), the same 8 s again.
 
@@ -39,9 +39,14 @@ All run `report_dirty_ino_complete`; the 8,000 at `:2559` and `:2576` is the REP
 | `O_SYNC`/`O_DSYNC` write | `write.c:391-393` calls the fsync path | the write returns the fsync error |
 | close of an append file | same `efs_append_flush_report` (the append stripe covers the report) | same as close |
 | write needing a unit join (`fuse_unit_begin` `:218`) | up to 8 rounds of flush and REPORT | `fuse_stat_errno`: BUSY becomes `-EBUSY` at the write |
-| pressure flush (`fuse_pressure_flush`, `efs_client_report_pressure_ino` `:2924`) | `sync=1, wait_held=0`: 8 s on the REPORT only; held units are left dirty, except in a `resolved_stale` round (`:2870-2887`), which re-flushes the inode | a writer running it sees the result: `write()` EAGAIN or EIO (section 7); the background pressure thread has no application to tell |
+| pressure flush (`fuse_pressure_flush`, `efs_client_report_pressure_ino` `:2924`) | `sync=1, wait_held=0`: 8 s on the REPORT only; held units are left dirty | a writer running it sees the result: `write()` EAGAIN or EIO (section 7); the background pressure thread has no application to tell |
 | fallocate, truncate, size-extend paths | `efs_append_flush_report` | `efs_rc_to_errno`: BUSY becomes `EBUSY` |
-| unmount | `efs_control_drain`, `release.c:56`: loops `efs_dcache_drain_pending` and `efs_client_report_dirty(1)` until its own deadline | `stop-refused ... mount retained`; nothing dropped. Only `force` discards (`explicit-stop-force-discard`) |
+| unmount drain | `efs_control_drain`, `release.c:56`: loops `efs_dcache_drain_pending` and `efs_client_report_dirty(1)` until its own deadline | `stop-refused ... mount retained`; nothing dropped. Only `force` discards (`explicit-stop-force-discard`) |
+| unmount, last REPORT | `efs_client_stop_meta_flush`, `write.c:3078`: `sync=1`, from `efs_client_shutdown` (`node_cache.c:1193`) | no deadline of its own, so one 8 s; the result is ignored, the records stay dirty |
+| chmod, chown, utimens, size | `setattr_rpc_dual_apply`, `ops.c:1560` (mtime, atime, size only) | result ignored, the SETATTR goes on |
+| truncate | `efs_client_truncate`, `ops.c:1686`, under `efs_fuse_truncate_ino`'s 8 s (`namespace.c`) | the error is returned |
+| append burst | `append_publish_burst`, `append.c:608` | the error goes to the `O_APPEND` write that triggered it |
+| utimens pre-flush | `efs_utimens_flush_dirty`, `append.c:285` | the error is returned to the caller |
 | RELEASE | `efs_fuse_release_ino`, `release.c:8` | does not flush; returns the flock result only |
 
 ## 2. State after a failed close
@@ -58,26 +63,41 @@ All run `report_dirty_ino_complete`; the 8,000 at `:2559` and `:2576` is the REP
 
 ## 3. The degraded-acknowledgement rule
 
-2+1 means any two of three fragments reconstruct a chunk. A PUT completes when 2 are acknowledged (`put_fragments_parallel_once` `:3640-3660`) and the third is then waited for up to 2 s and the attempt's budget. If the third is still missing, `put_fragments_parallel_run` (`:4160-4260`) tries, in order: resend on a fresh connection (hard failure), a re-probe (down mark), retry while the member answers BUSY (within D), placing the stripe on a fourth member, and last `degraded_record` (`:4101`): the stripe is acknowledged on two fragments, marked for rebuild (`dgobj_note`), and logged `degraded acknowledgement, fragment f for node N not acknowledged ... (why=...)`. Write availability with one member lost is the point (D40, D42).
+2+1 means any two of three fragments reconstruct a chunk. A PUT attempt stops collecting at 2 acknowledgements (`put_fragments_parallel_once`) and then drains the third reply for **at most 2 s**, less if the deadline is nearer (`:3834`). A slot still pending after the drain loses its connection and is marked `failed=2` if the deadline has passed, else `failed=1` (`:3902-3914`). `put_fragments_parallel_run` then, in order: resends once on a fresh connection (`failed=1`; with its own drain), re-probes once (down mark), retries while the member answers BUSY, hands the stripe back to be placed on a fourth member, and last `degraded_record` (`:4101`): acknowledged on two fragments, marked for rebuild (`dgobj_note`), logged `degraded acknowledgement ... (why=...)`. Write availability with one member lost is the point (D40, D42).
 
-`why=` comes from the missing slot's `failed` code (`degraded_why`, `:4081`): `no-spare` (-1), `none` (0), `hard` (1: connect, send or reply failure), `budget` (2: the attempt's budget or D ran out, or a terminal ticket refusal), `busy` (3). **`why=budget` here means "the deadline came before the member answered", not "the member failed".** With D at 8 s and a slow but healthy store, five stripes became degraded for a member that was only late. That creates rebuild debt (W154) and a window with two fragments, on a healthy cluster, caused by the clock alone. A flush that waits on progress removes this as a side effect; if D is still hit, the stripe should return BUSY and be retried rather than degraded. That second change is in `put_fragments_parallel_run`. K170 (`claude/k170-write-enomem`) is changing `src/client/write.c` and lands first; K106 is VERIFY and its sessions are closed.
+`why=` is the missing slot's code (`degraded_why`, `:4081`): `no-spare` (-1), `none` (0), `hard` (1), `budget` (2: the deadline came before the answer, or a terminal ticket refusal), `busy` (3). **A healthy member that is more than a couple of seconds late is degraded today whatever the flush deadline is** (by reading: `why=no-spare` or placement elsewhere after the resend; `why=budget` once the deadline is past). The five `why=budget` stripes of the K171 trace were cut by the 8 s. Neither step promises three-fragment stripes under a slow member; changing the drain rule is a separate decision.
 
 ## 4. Options
 
-Existing bounds the options lean on (no new constant): the per-attempt 30 s (`EFS_IO_TIMEOUT_MS`), the K106 node waiter (1 s probe, 5 s declaration; a halted member is marked down about 6 s after the halt, `put-lifecycle.md` section 4), the 2 s third-reply wait.
+### (a) Wait on progress (recommended; step 2, waits for the user's ruling)
 
-### (a) Wait on acknowledgement progress (recommended)
+**Rule.** A close or fsync has no total wall deadline for its data. It ends when its cohort is durable and published, or when an existing event or bound below says it cannot be.
 
-- **Rule.** The data flush legs (first pass, window wait, held-unit re-flush) get no wall deadline of their own. Each job already has the per-attempt 30 s and the down-mark verdict. The flush fails only if for one attempt budget no PUT of the inode finished or acknowledged a fragment; the failure names the member it still waited for. The REPORT keeps its 8 s: it is a wire exchange with a leader, not a data wait.
-- **Mechanism.** A per-flush progress stamp (an atomic: last time any fragment of this inode's jobs was acknowledged or a job finished), advanced in `put_recv_reply` success and at job completion. The deadline check in the flush legs (`efs_client_rpc_past_deadline` is read 46 times in `write.c` and 61 in `inode_rpc.c`) must not become a rolling clock everywhere: only the three flush legs and `put_pool_run`'s wait read the stamp; the REPORT and RPC code keep D. Smaller first step, correct by itself: in `report_dirty_ino_complete` set the 8 s D only around `report_dirty_ino_run`, and run the held-unit flush under the outer 30 s D that close already owns. That alone moves the failure from 8 s to 30 s; the progress rule removes the fixed number.
-- **Application sees.** A slow store: close succeeds late (11 s, 20 s, as long as acknowledgements arrive). A halted member: its fragments stop; the K106 verdict marks it down in about 6 s, stripes go to two fragments with `why=hard` or are placed on a fourth member, close succeeds with a degraded mark. Two members dead: NO_QUORUM, close EIO as today, with the member named.
-- **Hang forever?** No. Every wait ends on an event (an ack, a refusal, the down mark) or on the existing per-attempt 30 s with no ack. A member that accepts but never answers costs at most one attempt budget per stall, then is dropped from the stripe. The cost: a close under a genuinely slow store can take longer than 30 s in total; a close is blocking, and POSIX allows that.
-- **New bound?** One: the stall window. Reuse the existing 30 s attempt budget as its value (not a raise: it is the bound each fragment wait has today), not a new constant.
-- **Cost.** Moderate: the progress stamp plus the flush legs and `put_pool_run` wait; tests below. Touches `src/client/write.c` only, after K170 lands. K170 adds `efs_dcache_puts_done` in `dcache_flush_complete`; do not use it as this stamp: `flush_pipe_drain` calls that only after the whole batch of up to 32 jobs has returned from `put_pool_run`, so it can stand still for a whole batch while acknowledgements arrive. One mount-wide and per-flush stamp advanced in `put_recv_reply` serves this and section 7.
+**Cohort.** Only the chunks snapshotted when the close or fsync starts count. Later writes, by this or a neighbouring descriptor, belong to a later flush; without this, neighbours writing the same unit keep progress alive and the close flushes their future writes for ever. The 16-round cap (`:2873`) stays, and `unit_wait_idle` (`:8139`) is bounded to the writers that were in the span at the snapshot.
+
+**Progress is existing events, no new stamp:** a job's completion (`put_pool_run`'s `bp.cv`), a PUT window closing (`put_win_cv`, `put_window.c:60-78`), K170's `efs_dcache_puts_done`, and each PUT attempt's own 30 s from its start (`EFS_IO_TIMEOUT_MS`). No per-flush atomic stamp and no rolling deadline: the workers copy a fixed deadline at enqueue (`put_pool_run`, `:9356`), which a stamp cannot reach. A job therefore gets its deadline when it is enqueued, and the flush itself holds none. `efs_dcache_puts_done` advances in `dcache_flush_complete`, after the whole batch of up to 32 jobs, so it is a coarser signal than a job's completion.
+
+**Every loop whose only exit in time is the deadline, and what ends it instead:**
+
+| Loop or wait | Today's other exit | Replacement |
+|---|---|---|
+| PUT attempts, `put_fragments_parallel_run` (`:4168`), with 50 ms BUSY and quota pauses (`:4219`, `:4233-4236`, `:4254`) | 128 attempts; 4 hard failures | each attempt's 30 s and the 128 count. A member that always answers BUSY or QUOTA gets 128 attempts (about 6.4 s of pauses, much more if replies are slow). The pause is a timer: no event says the member has room again. If 128 is judged too long, that needs a ruling, not a new constant |
+| `put_win_wait(ino, 8000)` (`:7824`) | its own 8 s | wait on `put_win_cv` until the cohort's windows close; each owner's jobs are bounded by their own attempts. The 8 s argument goes |
+| `unit_wait_idle` (`:8139`) | none | the cohort's writers leave through `g_unit_cv`; each writer is bounded by its own request deadline (30 s, `efs_fuse_write_buf`) |
+| held-unit rounds (`:2873`) | 16 | the 16, with each round limited to the cohort |
+| put admission (`put_ticket_owner.c:305-334`) | 50 tries of 20 ms | the 50 count (stream or ledger full); `admit_batched`'s untimed wait ends with the sender's ticket RPC, which has its own reply bound |
+
+**Timer polls on this path** (each should wait on an event where one exists): 20 ms put admission; 50 ms `report_retry_pause` (`:2056` and its callers); 50 ms re-check in `put_win_wait`; 50 ms shard-full wait in `put_pool_run` (near `:9361`); 20 ms `unit_wait_idle`; `usleep(10000)` between unmount drain passes (`release.c:98`); `usleep(200000)` between passes of the unmount loop in `efs_fuse/main.c`.
+
+**Application sees.** A slow store: close succeeds late. Two members dead: NO_QUORUM, close EIO as today. One halted member: section 3's drain, one resend, whose dial of a stopped process waits the 5 s dial bound and sets the per-operation silent mark (`efs_client_op_silent`), then placement elsewhere or a degraded stripe. **K106's "about 6 s" is not established for this path:** its node-waiter verdict covers the ticket exchange with a halted lane leader, not a fragment reply (`put-lifecycle.md` section 4), and `put_attempt_futile` ends an attempt early only when two replies already received are not acknowledgements, not for one silent member beside two acknowledgements. With two silent members the attempt runs to its 30 s.
+
+**Hang for ever?** Not if every row above holds: each wait ends on an event or on an attempt or count bound that exists. The total is then the sum of those bounds and no longer 30 s; the worst case is large (128 attempts of up to 30 s for one stripe). That is the ruling asked for.
+
+**Cost.** `src/client/write.c`, `put_window.c`, `efs_fuse/append.c` (who sets the 30 s), after K170 lands.
 
 ### (b) Close returns after handing the rest to the background, error only at fsync
 
-- **Allowed by POSIX?** Yes in the letter: close may succeed with data still buffered; errors are reported "at least at fsync". But EFS's own claim is stronger: close is "durable+visible" for the last close (comment at `efs_fuse_flush_ino`, W2) and `alpha-1.0-posix.md` lists closed-file persistence across remount; the next `O_APPEND` open reads `i_size` from the published state (the W2 history: kick-only close left size unpublished and a following append wiped the prefix). So (b) breaks a stated behaviour.
+- **Allowed by POSIX?** Yes in the letter: close may succeed with data still buffered; errors are reported "at least at fsync". But EFS's own claim is stronger: the last close is "durable+visible" (comment at `efs_fuse_flush_ino`, W2) and `alpha-1.0-posix.md` lists closed-file persistence across remount; the next `O_APPEND` open reads `i_size` from the published state (the W2 history: kick-only close left size unpublished and a following append wiped the prefix). So (b) breaks a stated behaviour.
 - **Application sees.** Close always OK; a failure appears nowhere unless it fsyncs. Another mount reads stale data for the whole delay.
 - **Dead member.** Retried in the background with no caller waiting: no hang, but no signal either; the unmount drain is then the only enforcer.
 - **New bound?** Yes: a background owner of the retry and an error latch for the description (there is none for BUSY today).
@@ -88,37 +108,39 @@ Existing bounds the options lean on (no new constant): the per-attempt 30 s (`EF
 - **Application sees.** EAGAIN from close is not defined by POSIX for a regular file; EINTR from close leaves the descriptor state unspecified (Linux closes it; the retry gets EBADF). ior and most tools treat any close error as fatal, so this is the same failure with another number.
 - **Dead member / hang.** Same as today; no new bound, nothing fixed. Not recommended.
 
-## 5. The test that fails on devel without a slow disk
+## 5. Tests
 
-Existing hook: `EFS_FAULT_DEST_FILE` (`src/server/dest_fault.h`; `docs/how-it-works/settings.md` row; `EFS_FAULTS` build `tests/faults/efsd`; driver pattern `tests/test_b6_unavailable.py`, mode `slow`). A first line `slow:<ms> put` sleeps `<ms>` before serving each fragment PUT on that member and then serves it, so acknowledgements keep arriving, each late. A member that stops acknowledging altogether: `slow:120000 put` on one member (or SIGSTOP as `tests/test_k106_halt_fsync_live.py` does).
+Existing hook: `EFS_FAULT_DEST_FILE` (`settings.md:170`; served from `put_upload.c:117`). `slow:<ms> put` sleeps **before** serving each fragment PUT, so PUTs on one connection serialize.
 
-1. **Progress case (new `tests/test_k171_close_progress.py`).** 3 members, `slow:1500 put` on all three. One mount. Write enough chunks that the sum of PUT time exceeds 8 s while no single ack is later than 1.5 s (for example 64 chunks of 128 KiB through the 32-wide pipeline, on top of each other: about 2 x 1.5 s per wave, scaled by the pool width; pick the chunk count so the flush needs about 12 s on a fast local disk). To reach the held-unit leg, keep a second descriptor writing into the same unit's span while the first closes (`unit_chunk_state` writers != 0): the first close then goes through `report_dirty_ino_complete` stage `held-unit-flush`. **Not yet verified that this reaches that leg**; the first thing to do is run it once with `dcache` tracing and look for `report-sync-fail stage=held-unit-flush` on devel. Expected on devel: close returns EIO at about 8 s with `report-sync-fail stage=held-unit-flush` and `put_fragments ... why=budget`. Expected after the fix: close OK, every stripe three-fragment (no `why=budget`), file complete on a second mount. Mutant: put the 8 s back on the held-unit flush; the test must fail.
-2. **Stall case.** Same shape, `slow:120000 put` on one member, SIGSTOP variant for the second driver. Expected after the fix: close OK within about 6 s + the per-chunk cost, stripes degraded with `why=hard` naming that member, not `why=budget`; a second mount reads the file exact; the member returns and W154 rebuilds. Two members stalled: close fails with the stall line naming a member, never hangs (bounded by the attempt budget).
-3. **Unit test.** `report_dirty_ino_complete` has no seam for a clock; a source-slicing test like the existing ones can pin that `efs_dcache_flush_ino` inside the held-unit loop no longer runs under the REPORT's `deadline` (the line at `:2858`). Mutation: move the `set_deadline_ms(deadline)` back before the loop.
+1. **Reproducer, `tests/test_k171_close_slow_put.py`** (live, Linux with FUSE). 3 members, all `slow:10000 put`. Descriptor A writes 96 KiB across two chunks (partial, so reclaim leaves them to close); A is closed; 3 s later descriptor B rewrites the same range, so close's REPORT holds the unit. The second flush alone outlasts 8 s, and two PUT waves fit 30 s. devel must show `report-sync-fail stage=held-unit-flush rc=-13` and EIO; the fix closes OK, takes at least 1.8 delays (else the leg was not reached: a setup failure), and a second mount reads B's bytes. **Not run yet**: whether B's write returns while A's PUT is in flight, and whether the two chunks' PUTs serialize on one connection, are the two things the first run decides.
+2. **Guard, not a reproducer** (`... guard`): node 3 `slow:120000 put`. Two acknowledgements and the 2 s drain: close should succeed degraded on devel too.
+3. **Unit, `tests/test_k171_held_unit_deadline.py`** (`make test`, runs on the Mac): section 8.
 
-New rows in `tests/budgets.tsv` for each (rule: a new test gets a row).
+Step 2 will need its own: a close whose total passes 30 s while jobs keep completing, a neighbour that writes the same unit without end (the cohort rule), and two silent members (it must end).
 
 ## 6. The log line
 
-Today at the default level: `dcache-flush-fail ino= stage= rc=`, `report-sync-fail ino= stage= total_ms= flush_ms=`, `flush-meta`, `put_fragments ... why=budget`. The `put ino= ci= rc=` line needs `EFS_PUT_TICKET_DBG`. None names the mount, the age of the last acknowledgement or the member waited for. One line, written when a data flush fails (and, at most once a second, when a flush has run longer than 8 s without failing), at the default level:
+Today at the default level: `dcache-flush-fail ino= stage= rc=`, `report-sync-fail ino= stage= total_ms= flush_ms=`, `flush-meta`, `put_fragments ... why=budget`. The `put ino= ci= rc=` line needs `EFS_PUT_TICKET_DBG`. None names the mount, how long since the last completion or the member waited for. One line, **only when a flush fails, or when one that took longer than 8 s completes** (no timer):
 
-`close-flush-stall mount=<mountpoint> ino=N op=close|fsync stage=put|held-unit-flush|put-window elapsed_ms=T chunks_pending=K acked_ms_ago=A waiting=node<ID> addr=<ip:port> rc=-13`
+`close-flush mount=<mountpoint> ino=N op=close|fsync stage=put|held-unit-flush|put-window elapsed_ms=T chunks_left=K last_done_ms_ago=A waited_node=<ID> addr=<ip:port> rc=`
 
-- `mount`: the mountpoint the client was started with (the client logs one line per mount; ior mounts differ only by it).
-- `acked_ms_ago`: age of the last acknowledgement for this inode; `-` if none. Distinguishes "slow, still moving" from "nothing arrived".
-- `waiting`: the member of the oldest pending fragment (`put_fragments_parallel_once` knows `nodes[i]` for its pending slots).
-- `why=budget` should read `why=deadline` with the elapsed time, so it is not mistaken for a member failure.
+- `mount`: the mountpoint the client was started with.
+- `last_done_ms_ago`: age of the last job completion for this flush; `-` if none.
+- `waited_node`: the member of the last fragment still unanswered when an attempt ended.
+- `why=budget` should read `why=deadline`, so it is not taken for a member failure.
+
+Part of step 2; not built.
 
 ## Corrected K171 lines (each under 200 characters)
 
-- **Cause:** Close runs the held-unit data flush under the REPORT's 8 s deadline (write.c:2858); fragment acks still arrive late on a slow store, so jobs get BUSY, stripes go degraded (why=budget), close EIO.
-- **Owners:** `src/client/write.c` (`report_dirty_ino_complete`, `efs_dcache_flush_ino`, `put_pool_run`, `put_fragments_parallel_run`); `src/client/efs_fuse/write.c` (`efs_fuse_flush_ino`). Not put_ticket_owner.c.
-- **Reproducer:** ior hard write, 16 tasks over 4 mounts, 6 loopback members, fstor007 (slow disk); test: `EFS_FAULT_DEST_FILE=slow:1500 put` with a second writer on the span (design 5, to be written).
-- **Owed:** Confirm the held-unit leg on the failed run; read-back after a failed close (same and other mount); progress-based flush wait; stall log line; no degraded ack from the clock; tests 1 to 3.
+- **Cause:** Close ran the held-unit data flush under the REPORT's 8 s deadline (write.c:2858); on a slow store jobs got BUSY, stripes went degraded (why=budget), close returned EIO.
+- **Owners:** `src/client/write.c` (`report_dirty_ino_complete`; step 2: `efs_dcache_flush_ino`, `put_pool_run`, `put_fragments_parallel_run`); `src/client/efs_fuse/write.c`. Not put_ticket_owner.c.
+- **Reproducer:** `tests/test_k171_close_slow_put.py` (live, not yet run); ior hard write, 16 tasks over 4 mounts, 6 members on fstor007.
+- **Owed:** Host run of the live test on devel and the step 1 head; ruling on step 2 (close's 30 s total); progress rule, log line; register the live test and its budget.
 
 ## Not verified
 
-No code ran. The reading of the held-unit leg as the cause rests on `stage=held-unit-flush` and `flush_ms=8017` in the K171 trace; the reason a unit was held is a reading. Read-back after the failed close is unknown. P1's attempt table for K171 has not been received.
+No cluster ran. Why a unit was held in the failed ior run is a reading. No read-back of a failed close exists (section 2). P1's attempt table for K171 has not been received.
 
 ## 7. K172: `write()` returns EAGAIN, EIO or a short count (design only)
 
@@ -174,25 +196,29 @@ Why the line comes up to 2.5 s after D: a drain already launched runs to complet
 
 - **PUT leg: no.** `efs_dcache_flush_pressure_ino` runs one pass of at most 32 chunks under the writer's D, with no window wait and no held-unit flush.
 - **REPORT leg: yes, but it is the smaller of 8 s and what is left of D** (`write.c:2855-2864`). The receipt resolution is capped by D too, so a REPORT started late has no time to learn its outcome and the writer gets EIO (the `rc=-5` line).
-- **Exception, by reading:** a `resolved_stale` round runs `efs_dcache_flush_ino` even with `wait_held=0` when the REPORT answered AGAIN (`:2870-2887`). Not seen in these logs.
+- No held-unit flush runs on this path: `wait_held=0`, and a `resolved_stale` round carries STALE, not AGAIN, so it re-sends without flushing. (The first version of this page said otherwise; that was wrong.) Step 1 changes nothing here.
 - `fuse_unit_begin` in the write path does reach the 8 s held-unit flush of section 1, but returns EBUSY after admission, not `stage=buffer`.
+
+### Same class as K171, and who owns the fix
+
+The writer's own inline drain ran past its deadline and its BUSY became `write()`'s EAGAIN: a deadline set for one operation ending work that was still moving, as in K171. The pressure REPORT likewise takes the smaller of 8 s and what is left (`append.c:147-172`, `write.c:2924`). The fix sits in code K170 edits (the admit loop in `efs_fuse/write.c`, `pressure_flush_locked` and `fuse_pressure_flush` in `append.c`). **Recommended owner: a K172 session started after K170 is merged and step 2 is ruled on**; not the K171 branch, and not K170, whose page keeps the BUSY answer unchanged on purpose.
 
 ### Does option (a) apply?
 
 Not as it stands. A close waits for its own inode's PUTs, a fixed set. An admission waits for capacity, which any thread's PUT or REPORT can free and any other waiter can take. Proposed rule:
 
-1. **Give up only on a stall:** no PUT succeeded and no REPORT committed anywhere on the mount for one attempt budget (the existing 30 s as the stall window; no larger constant). Events, not a poll: the acknowledgement stamp of section 4 (not K170's `efs_dcache_puts_done` alone, which ticks only when a whole batch returns), REPORT commits and the pressure progress events.
+1. **Give up only on a stall:** no job completed and no REPORT committed anywhere on the mount for one attempt budget (the existing 30 s as the stall window; no larger constant). The events are those of section 4 plus the pressure progress events; no new stamp.
 2. **A drain does not inherit the writer's deadline.** It is cohort work, often on another file. Give it the budget the background pressure thread gives it (a fresh `fuse_pressure_flush` budget). Its BUSY means "chunks stay dirty, go on waiting", never the writer's error. This also ends the REPORT started with 506 ms left.
 3. **Restart D after admission** (or apply the same rule to the store), and drop the late-acceptance refusal at `:202`. Without this, an admission that succeeds at 40 s fails in the store at once. The comment "Releasing old work never authorizes a late acceptance" states an intent that this replaces: the review should accept that explicitly.
 4. **Order among waiters (open choice).** Mount-wide progress alone lets one writer lose every race and wait without end while others advance. Admission wakes every fitting waiter and the first to reserve wins. Recommended: grant in registration order (the waiter list already exists). Without it, (1) has no per-writer bound.
-5. **Errno and line.** A stall on a blocking descriptor returns EIO, not EAGAIN (EAGAIN belongs to `O_NONBLOCK`). Every non-zero return of the admission prints one line: `write-admission-stall mount= ino= waited_ms= drained_ino= progress_ms_ago= waiting=node<ID> reason= rc=`.
+5. **Errno and line.** A stall on a blocking descriptor returns EIO, not EAGAIN (EAGAIN belongs to `O_NONBLOCK`). Every non-zero return of the admission prints one line, on the return only: `write-admission-stall mount= ino= waited_ms= drained_ino= progress_ms_ago= waiting=node<ID> reason= rc=`.
 
-Hang: with no member taking data, progress stops and the writer fails after one stall window. A halted single member is covered by the K106 verdict as in section 4. Not checked: whether a writer blocked this long answers a FUSE interrupt.
+Hang: with no member taking data, progress stops and the writer fails after one stall window. A halted single member costs what section 4 says, which is not K106's 6 s. Not checked: whether a writer blocked this long answers a FUSE interrupt.
 
 ### What must land first
 
 1. **K170** (`claude/k170-write-enomem`), also before K171's fix: same file. It changes the same loop, adds the waiter fields and `efs_dcache_puts_done`, makes `pressure_flush_locked` REPORT after a NOMEM cut (a second user of the short-deadline REPORT) and changes `flush_pipe_drain`'s error precedence. Its page keeps "a cohort cut by BUSY .. returns EAGAIN at once: unchanged", so it does not fix K172. At `b795e5930` it records a `make test` FAIL that was not yet read; that has to be settled before it merges.
-2. Then K171's progress signal, shared with this rule.
+2. Then K171 step 2, whose events this rule shares.
 3. Then rules 2 to 5. Rule 2 alone is not a fix: the loop would reach D and print `write-pressure-exhausted` instead.
 
 ### Test
@@ -205,3 +231,18 @@ Unit, in the harness of K170's `tests/test_k170_drain_scratch.py`: the drain stu
 - **Owners:** `src/client/efs_fuse/write.c` (`fuse_write_admit_run`, `fuse_write_admit`), `efs_fuse/append.c` (`fuse_pressure_flush`), `src/client/write.c` (`report_dirty_ino_complete`).
 - **Reproducer:** ior easy write, 16 tasks, 4 mounts, 6 members, fstor007, devel `6ede10a1e`, tracing on: 6 failing attempts, 8 EAGAIN and 1 EIO admission lines. Unit test: section 7 (to write).
 - **Owed:** Land K170; trace-off, old-build and node9900 controls; waiter ordering decision; progress rule, stall line, test.
+
+## 8. Step 1 as built
+
+Change: `report_dirty_ino_complete` only (`src/client/write.c`). In the held-unit loop:
+
+- A held round (the last REPORT applied and left a unit back) runs `unit_wait_idle` and the flush under the **caller's** deadline.
+- The REPORT after that flush is a new publication: new 8 s, new resolve allowance, both clipped to the caller's deadline. This replaces the old behaviour in which it inherited the first `completion_deadline`, already past after a long flush.
+- K38/K45 is unchanged: a `resolved_stale` round, the recovery of the same publication, runs under the existing `completion_deadline` and renews nothing. A new allowance is only ever minted after a REPORT that returned OK with units held, never after a PARTIAL.
+- A caller with no deadline keeps one 8 s for the whole call, as before: nothing else would end `unit_wait_idle`. At least `efs_client_stop_meta_flush` and the unmount loop in `efs_fuse/main.c` (both leave the data dirty on failure); whether the chmod and utimens paths always set one was not checked.
+- Bound: close and fsync keep their 30 s deadline and the 16 rounds; a truncate keeps its own 8 s.
+- Side effect to know: `unit_wait_idle` on a close can now wait up to the 30 s for neighbours writing the unit, where it waited 8 s.
+
+Not touched (K170): `pressure_flush_locked`, the admit loop, `dcache_flush_complete`, `flush_pipe_drain`, `bufpool.c`. Not fixed by step 1: the 8000 ms of `put_win_wait` (a held round that meets another flusher's window still ends at 8 s), and a data leg longer than what is left of the 30 s.
+
+Test (Mac, `python3 tests/test_k171_held_unit_deadline.py`; the production function against a fake clock): PASS on this branch. On `6ede10a1e`'s `write.c` (`K171_WRITE_SOURCE=`) it fails with `report-sync-fail ino=7 stage=held-unit-flush total_ms=8000 ... rc=-13`. `python3 scripts/evidence/k171/held_unit_mutants.py`: 7 of 7 mutants killed. `test_report_resolved_retry`, `test_report_pressure`, `test_pressure_cohort` (they slice the function) pass.

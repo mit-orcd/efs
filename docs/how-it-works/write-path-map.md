@@ -212,7 +212,7 @@ Functions: `efs_client_report_dirty` `report_fault_withhold` `report_send_record
 
 Logs: `report ino= ci=`, `report-irec`, `report-loop`, `report-stuck`, `report-slot-timeout`, `report-sync-fail ino= stage=`, `efs: report ino= server size below dirty`.
 
-Tests: `tests/test_k38_report_bound.py` `tests/test_report_resolved_retry.py` `tests/test_pressure_cohort.py` `tests/test_report_snapshot_locks.py` `tests/test_report_pressure.py`
+Tests: `tests/test_k38_report_bound.py` `tests/test_report_resolved_retry.py` `tests/test_k171_held_unit_deadline.py` `tests/test_pressure_cohort.py` `tests/test_report_snapshot_locks.py` `tests/test_report_pressure.py`
 
 ## Stale replay
 

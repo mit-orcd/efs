@@ -2869,11 +2869,17 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
      * retained its snapshot and putids; a new run mints a new pubid and uses
      * normal authoritative STALE repull/replay. Only that definite receipt
      * result may use the remaining resolution allowance for recovery.
-     * Unknown outcomes (IO) remain failures. No deadline is renewed. */
+     * Unknown outcomes (IO) remain failures. That recovery renews nothing.
+     * K171: a held unit follows a REPORT that applied. Waiting for it and
+     * flushing it is the caller's own work, under the caller's deadline, and
+     * the REPORT after it is a new publication with a new 8 s and allowance,
+     * both inside that deadline. A caller without one has only the first 8 s. */
     for (unsigned round = 0; sync &&
          ((wait_held && rc == EFS_ERR_AGAIN) || resolved_stale) && round < 16; round++) {
         if (resolved_stale)
             efs_client_rpc_set_deadline_ms(completion_deadline);
+        else if (outer)
+            efs_client_rpc_set_deadline_ms(outer);
         if (efs_client_rpc_past_deadline())
             break;
         if (rc == EFS_ERR_AGAIN) {
@@ -2886,6 +2892,13 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
                 before = report_clock_ms();
                 rc = only_ino ? efs_dcache_flush_ino(only_ino) : efs_dcache_flush_all();
                 flush_ms += report_clock_ms() - before;
+            }
+            if (rc == EFS_OK && outer) {
+                uint64_t deadline = report_clock_ms() + 8000;
+                completion_deadline = deadline + efs_client_rpc_resolve_budget_ms();
+                if (outer < completion_deadline)
+                    completion_deadline = outer;
+                efs_client_rpc_set_deadline_ms(deadline < outer ? deadline : outer);
             }
         } else {
             rc = EFS_OK;

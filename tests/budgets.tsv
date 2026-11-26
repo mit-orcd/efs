@@ -468,6 +468,7 @@ python3 tests/test_shutdown_bounded.py	30	1	fast suite, 30 s ceiling	test	server
 python3 tests/test_apply_unsupported.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	W127-W131: an unsupported or malformed entry is never applied as success
 python3 tests/test_report_pressure.py	30	1	fast suite, 30 s ceiling	test	client/write	Exercise production REPORT admission/accounting with deterministic drain outcomes
 python3 tests/test_report_resolved_retry.py	30	1	fast suite, 30 s ceiling	test	client/write	K38/K45: execute the publisher after a PARTIAL receipt, within one budget
+python3 tests/test_k171_held_unit_deadline.py	30	1	fast suite, 30 s ceiling	test	client/write	K171: a held unit is flushed under the caller's deadline, each new REPORT has its own 8 s
 python3 tests/test_report_partial_verdict.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.report	Execute the production REPORT verdict after a known CAS loser + BUSY
 python3 tests/test_report_snapshot_locks.py	30	1	fast suite, 30 s ceiling	test	client/write	Actual REPORT guards: unrelated files progress, owned rows remain excluded
 python3 tests/test_report_retry_budget.py	30	1	fast suite, 30 s ceiling	test	client/write	Production REPORT retry pauses never sleep beyond the inherited budget
