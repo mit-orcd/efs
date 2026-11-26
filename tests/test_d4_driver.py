@@ -365,7 +365,7 @@ at, st = drain_end(drain(start=119))
 assert st['moved'] > 0 and 120 <= at <= 180, (at, st)
 # A loop: files move, the count never falls. Fails once, long before --drain-s.
 at, st = drain_end(drain(start=40, loop=True))
-assert st['loop'] and 'not progressing (a loop): holed plus underfilled segments 6000, not below 6000' in st['loop'] and 'compaction progress' in st['unmet'] and at <= 260, (at, st)
+assert st['loop'] and 'not progressing (a loop): holed plus underfilled segments 6000, 6000 at' in st['loop'] and 'compaction progress' in st['unmet'] and at <= 260, (at, st)
 # Compaction already running when the load stops, the first summary older than
 # the load's last holes (lower than the next one): no loop, the drain ends.
 early = drain(start=0)
@@ -380,7 +380,20 @@ for s in flat:
     s['pack']['compacted'] = min(s['pack']['compacted'], 1500)
 at, st = drain_end(flat)
 assert at is None and not st['loop'] and st['unmet'] == ['index', 'compaction progress'], (at, st)
-assert 'holed plus underfilled segments 6000, not below 6000' in st['why'][1], st
+assert 'holed plus underfilled segments 6000, 6000 as first seen, needs a fall of 10' in st['why'][1], st
+# A near-loop: one segment per 150 s while files keep moving is still a loop.
+crawl = drain(start=40, loop=True)
+for s in crawl:
+    s['pack']['work'] = 6000 - s['t'] // 150
+at, st = drain_end(crawl)
+assert st['loop'] and 'needs a fall of 10 in 150 s' in st['loop'] and at <= 260, (at, st)
+# With fewer than 10 left, reaching 0 counts; stopping one short does not.
+for left, ends in ((0, True), (1, False)):
+    few = drain(start=111, loop=True)
+    for s in few:
+        s['pack']['work'] = 6 if s['t'] < 150 else left
+    at, st = drain_end(few)
+    assert (at is not None and at <= 180) is ends and ('compaction progress' in st['unmet']) is not ends, (left, at, st)
 # Publishing that falls behind (age over 120 s) never settles the index.
 late_publish = drain(start=111, publish=130)
 assert drain_end(late_publish)[0] is None
@@ -406,6 +419,34 @@ for s in stopped:
     s['pack']['compacted'] = min(s['pack']['compacted'], 1500)
 at, st = drain_end(stopped)
 assert at is None and st['unmet'] == ['index'] and 'last moved a file 441 s ago' in st['why'][0], (at, st)
+# Two members answer in turn, each with its own generation, neither moving:
+# their difference is no publish.
+mixed = drain(start=111, publish=10_000, age_cap=1000)
+for s in mixed:
+    if s['t'] % 2:
+        s['index'].update(boot_id=8, generation=100)
+at, st = drain_end(mixed)
+assert at is None and st['unmet'] == ['index'] and '0 publishes since' in st['why'][0], (at, st)
+# A move before the run of bounded ages does not explain that run: one batch,
+# then an age over the bound, then publishes with compaction still.
+before = drain(n=190, start=40, backlog_until=0, age_cap=1000)
+for s in before:
+    s['pack']['compacted'] = min(s['pack']['compacted'], 1500)
+before[60]['index']['pending_age_ms'] = 200_000
+at, st = drain_end(before)
+assert at is None and st['unmet'] == ['index'] and 'last moved a file' in st['why'][0], (at, st)
+# A new leader's higher counter is no move.
+newlead = drain(leader_at=115)
+for s in newlead[115:]:
+    s['pack']['compacted'] = 5000
+at, st = drain_end(newlead)
+assert at is None and 'compaction has moved no file in the drain' in st['why'][0], (at, st)
+# A pack group without a leader is not drained, whatever the other reports.
+orphan = drain(quiet_at=116)
+for s in orphan[100:]:
+    s['pack'].update(led=[0], backlog={0: 0}, leaders=['1:0'])
+at, st = drain_end(orphan)
+assert at is None and st['unmet'] == ['pack backlog'] and 'needs groups [0, 2] led' in st['why'][0], (at, st)
 # An unanswered stats sample restarts the two publishes.
 assert drain_end(drain(start=111))[0] < 180
 at, st = drain_end(drain(start=111, lost=(100,)))

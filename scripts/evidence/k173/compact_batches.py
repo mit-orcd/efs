@@ -31,8 +31,10 @@ for at, src, moved in outs:
     if not batches or secs(at) - secs(batches[-1][-1][0]) > 20:
         batches.append([])
     batches[-1].append((at, src, moved))
-print('batch start outputs sources_read files retired d_holed+small d_active d_dead_kib d_total_kib d_live_kib')
-tot = [0] * 9
+# pending_kib: records neither live nor dead (total - live - dead), after the batch.
+print('batch start outputs sources_read files retired d_holed+small d_active d_dead_kib d_total_kib d_live_kib '
+      'd_pending_kib pending_kib')
+tot = [0] * 10
 for k, b in enumerate(batches):
     before = [s for s in sums if s[0] < b[0][0]][-1]
     nxt = batches[k + 1][0][0] if k + 1 < len(batches) else None
@@ -42,7 +44,8 @@ for k, b in enumerate(batches):
         continue
     a = after[-1] if nxt else after[0]
     d = [a[i] - before[i] for i in range(1, 7)]  # active total live dead holes small
-    row = [len(b), sum(x[1] for x in b), sum(x[2] for x in b), len(b) - d[0], d[4] + d[5], d[0], d[3], d[1], d[2]]
+    row = [len(b), sum(x[1] for x in b), sum(x[2] for x in b), len(b) - d[0], d[4] + d[5], d[0], d[3], d[1], d[2],
+           d[1] - d[2] - d[3]]
     tot = [x + y for x, y in zip(tot, row)]
-    print(k + 1, b[0][0][11:19], *row)
+    print(k + 1, b[0][0][11:19], *row, a[2] - a[3] - a[4])
 print('sum', len(batches), *tot)

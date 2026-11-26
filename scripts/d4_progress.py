@@ -71,7 +71,8 @@ member completes a KV memtable flush and a compaction (raft-status
 kv_flushes/kv_compactions); after the load stops (the foreground then only
 reads and queries) the drain ends within --drain-s (drain_state; K173), at a
 sample that meets all of:
-- pack: every led group's candidate backlog is 0, here and in the sample before;
+- pack: both pack groups (0 and 2) have a leader that answers with candidate
+  backlog 0, here and in the sample before;
 - index: pending changes 0 here and in the sample before, or, only while
   compaction explains the changes (idle pack compaction writes rows for
   hours; compacted_total rose in this run of samples, within the last 150 s),
@@ -79,14 +80,16 @@ sample that meets all of:
   max(2 x refresh_ms, refresh_ms + 10 s) in which one member's catalog
   generation advanced twice, so a build that started after the load was
   published. The server restarts the age after each publish, so it bounds how
-  stale publishing gets, not one change's exact age;
+  stale publishing gets, not one change's exact age. Known limit: this route
+  stays open as long as compaction keeps rising, hours on an idle cluster, so
+  another endless writer is hidden for the whole run while compaction moves;
 - compaction: no file was compacted since the drain began, or the segments
   with holes plus the underfilled ones (pack-compact summary, up to 30 s old)
-  became fewer than when compaction was first seen, 30 s or more into the
-  drain (an older summary may miss the load's last holes). A leader change
-  starts this comparison again, 30 s later.
-Compaction that keeps moving files while that count has not fallen for 150 s
-(three idle batches) is a loop and fails at once. `.efs/stats` answering "not indexed yet"
+  fell by at least min(10, their count) from when compaction was first seen,
+  30 s or more into the drain (an older summary may miss the load's last
+  holes). A leader change starts this comparison again, 30 s later.
+Compaction that keeps moving files while that count has not fallen so for
+150 s (two to three idle batches) is a loop and fails at once. `.efs/stats` answering "not indexed yet"
 (the answering member's first catalog not published) is counted and
 tolerated within --index-ready-s of the start (initial catalog creation,
 D3); any other failure, or that answer later, is an error, and the index
@@ -110,6 +113,10 @@ MIB = 1 << 20
 INDEX_BUILD_MS = 10000       # the server's deadline for one catalog build (HOST_QUERY_BUILD_MS)
 SUMMARY_S = 30.0             # age limit of the packer's holes/underfilled summary (PK_COUNT_NS)
 COMPACT_FLAT_S = 150.0       # more than two idle compaction batches (one per about 61 s)
+# Least fall of holed plus underfilled segments per COMPACT_FLAT_S (or all that
+# were left). The recorded idle batches each took 46 to 65 off (K173 page).
+COMPACT_FALL = 10
+PACK_GROUPS = {0, 2}         # both need a leader; efs-mgmt pack-compact warns otherwise
 SMALL_MAX = 8192                                  # under the 16 KiB packing payload: packed
 LARGE_MIN, LARGE_MAX = 192 * 1024, 512 * 1024     # two to four 128 KiB chunks: never packed
 
@@ -251,8 +258,9 @@ def _index_settled(samples):
             first = ix['generation']
     if start is None:
         return None, f'index: pending {now["pending"]}, pending age {now["pending_age_ms"]} ms over the bound {bound} ms'
-    # A bounded age counts only while compaction explains the changes: any
-    # other endless writer has to stop (pending 0 twice).
+    # A bounded age counts only while compaction explains the changes. With
+    # compaction still, any other endless writer has to stop (pending 0 twice);
+    # while it moves, one is hidden (known limit, module docstring).
     t = samples[-1]['t']
     rises = _rises(samples)
     if not rises or rises[-1] < max(start, t - COMPACT_FLAT_S):
@@ -289,19 +297,20 @@ def _compaction(samples):
         prev = p['compacted']
         if anchor is None:
             continue
-        if work < anchor[1]:
+        if anchor[1] - work >= min(COMPACT_FALL, anchor[1]):
             anchor, fell = (s['t'], work), True
         elif s['t'] - anchor[0] >= COMPACT_FLAT_S and last_rise - anchor[0] >= COMPACT_FLAT_S / 2:
-            loop = (f'compaction not progressing (a loop): holed plus underfilled segments {work}, not below '
-                    f'{anchor[1]} since {anchor[0]} s, files still moving at {last_rise} s ({moved} moved in the drain)')
+            loop = (f'compaction not progressing (a loop): holed plus underfilled segments {work}, {anchor[1]} '
+                    f'at {anchor[0]} s, needs a fall of {min(COMPACT_FALL, anchor[1])} in {COMPACT_FLAT_S:.0f} s; '
+                    f'files still moving at {last_rise} s ({moved} moved in the drain)')
             break
     why = None
     if changed is not None and samples[-1]['t'] - changed < SUMMARY_S:
         why = (f'compaction not progressing: leader changed {round(samples[-1]["t"] - changed, 1)} s ago, '
                f'compared again after {SUMMARY_S:.0f} s')
     elif anchor is not None and not fell:
-        why = (f'compaction not progressing: holed plus underfilled segments {work}, not below {anchor[1]} '
-               f'as first seen ({moved} files moved in the drain)')
+        why = (f'compaction not progressing: holed plus underfilled segments {work}, {anchor[1]} as first seen, '
+               f'needs a fall of {min(COMPACT_FALL, anchor[1])} ({moved} files moved in the drain)')
     return why, loop, moved
 
 
@@ -312,10 +321,11 @@ def drain_state(samples):
     ends the drain at once, 'moved' and 'work' (first, last) what compaction did."""
     packs = [s['pack'] for s in samples[-2:]]
     pack_why = None
-    if not (len(packs) == 2 and all(p and p['led'] and not any(p['backlog'].values()) for p in packs)):
+    if not (len(packs) == 2 and
+            all(p and PACK_GROUPS <= set(p['led']) and not any(p['backlog'].values()) for p in packs)):
         counts = [p['backlog'] if p and p['led'] else 'no leader answered' for p in packs]
-        pack_why = ('pack backlog: candidates by group in the last two samples '
-                    f'{" then ".join(map(str, counts))} (needs 0 in every led group in both)')
+        pack_why = ('pack backlog: candidates by led group in the last two samples '
+                    f'{" then ".join(map(str, counts))} (needs groups {sorted(PACK_GROUPS)} led and 0 in both)')
     index, index_why = _index_settled(samples)
     compaction_why, loop, moved = _compaction(samples)
     unmet = [(name, why) for name, why in (('pack backlog', pack_why), ('index', index_why),
