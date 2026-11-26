@@ -412,7 +412,8 @@ Written Nov 26 before any run on the host. Coordinator's order: step 1 as a trac
 
 ### What the arm can and cannot show
 
-- **Two differences besides step 1.** The arms ran hours apart. The step 1 tree is rebased on devel after wave 128, so it also carries that wave's changes, K170's client changes among them (`write.c`, `bufpool.c`); P1's arm is `6ede10a1e`.
+- **Base: `6ede10a1e` plus step 1, nothing else** (coordinator, Nov 26), the commit of P1's arm of the same morning. `devel` moved to `ced200c52` that day with changes to write acceptance on the path the arm exercises, so building on it would change more than one thing. The live test and the byte check run on the same tree. Step 1 on the newer `devel` is covered at merge time: the rehearsal below, then the wave gate.
+- **One difference besides step 1:** the arms ran hours apart.
 - **No switch added.** P1's `k172_controls.sh` and `ior_scaling.py` from `59e7b756e` (harness `sha256 6f0f9fa859a7...`, the one P1's `result.json` records), the same two `--set-env` switches, 6 members, 4 mounts, 16 tasks, `--easy-b 2g --hard-s 4000`. `EFS_RPC_PROF` stays off: it adds client log lines, the variable under suspicion. So a held-unit flush that succeeds prints nothing, and **the arm cannot show that step 1's leg ran**. That proof is the live test (`tests/test_k171_close_slow_put.py`), both forms, on builds of one devel base with and without step 1.
 - **Exposure.** `devel`'s two close failures came in `hard_write`, and an attempt whose `easy_write` fails never runs it: `devel` reached `hard_write` in a2, a4 and a6 only, and `close()` failed in 2 of those 3. Three exposures and a rate estimated from them make a zero weak evidence.
 
@@ -432,7 +433,7 @@ From the client logs. `report-sync-fail` is printed for `close()`, `fsync` and t
 
 ### Verdict
 
-The coordinator's criterion is "no close failure of the step 1 shape in six". Read here, before the run, as **a close or `fsync` that fails in or after its held round: buckets A, C and D**, the path step 1 changes. A alone cannot fail on this build, so a verdict on A would pass whatever happened. The coordinator may narrow this before the arm starts, not after.
+The coordinator's criterion is "no close failure of the step 1 shape in six". It covers **a close or `fsync` that fails in or after its held round: buckets A, C and D**, the path step 1 changes (this wording ruled to stand by the coordinator, Nov 26, before the run). A alone cannot fail on this build, so a verdict on A would pass whatever happened.
 
 - **FAIL:** any failed close or `fsync` in A, C or D.
 - **INCONCLUSIVE:** none, and `hard_write` ran in fewer than 3 of the 6 attempts. No further attempts without the coordinator's line.
@@ -454,28 +455,14 @@ Limits: every transfer of one rank is identical, so a block served from another 
 
 ### Rehearsal on the Mac, Nov 26
 
-- Step 1's code, test and script changes (`git diff 6ede10a1e f8e92e119` without `docs` and `graphify-out`) applied with `--3way` to local `devel` `ced200c52`: clean. The coordinator has not yet named the wave's commit.
-- K170's changes there do not touch `report_dirty_ino_complete` or a report deadline. Its `pressure_flush_locked` now runs the pressure REPORT after a budget-cut PUT cohort too; that REPORT has `wait_held=0`, so step 1's new lines are not reached from it.
+- Step 1's code, test and script changes (`git diff 6ede10a1e f8e92e119` without `docs` and `graphify-out`) applied with `--3way` to local `devel` `ced200c52`: clean. This is the merge case, not the tree of the arm.
+- `devel`'s client changes there (K170 completion, write acceptance, acknowledged prefix) do not touch `report_dirty_ino_complete` or a report deadline. Its `pressure_flush_locked` now runs the pressure REPORT after a budget-cut PUT cohort too; that REPORT has `wait_held=0`, so step 1's new lines are not reached from it.
 - On that tree: of the 50 `tests/test_*.py` naming `write.c` (the graph test aside), 47 pass; `test_meta_flush_batch.py` and 12 of 14 `test_node_waiter_cut.py` modes do not compile on macOS, the same on unpatched `devel`; `test_u1_flush_direct_mounted.py` needs a mount. The held-unit test passes, its 7 mutants are killed, `test_make_test_recipe.py` passes.
 - `content_check.py selftest` passes under Python 3.9. Nothing here has run on Linux.
 
 ### Commands
 
-On the Mac, from this branch, form `STEP` on the named `DEVEL` in a scratch worktree `$S` and keep it on a local branch (not for merge):
-
-```bash
-git worktree add -b claude/k171-window-$DEVEL $S $DEVEL
-```
-
-```bash
-git diff --binary 6ede10a1e HEAD -- src tests scripts Makefile | git -C $S apply --3way --index --binary
-```
-
-```bash
-git -C $S -c core.hooksPath=/dev/null commit -qm "K171 step 1 on $DEVEL, window tree"
-```
-
-Repeat the rehearsal's tests and mutants there. If `DEVEL` is `6ede10a1e`, `STEP` is this branch's head and `devel.patch.gz` is empty. Then, into `~/efs-artifacts/k171-20261125/win/` on the shared home, together with [`window.sh`](../../../scripts/evidence/k171/window.sh):
+On the Mac, with `DEVEL=6ede10a1e` (so `devel.patch.gz` is empty and the control tree is the base archive) and `STEP` the head of this branch, into `~/efs-artifacts/k171-20261125/win/` on the shared home, together with [`window.sh`](../../../scripts/evidence/k171/window.sh):
 
 ```bash
 git diff --binary 6ede10a1e $DEVEL -- . ':(exclude)graphify-out' | gzip -9n > devel.patch.gz
