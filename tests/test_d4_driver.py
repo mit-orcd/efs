@@ -35,13 +35,17 @@ p = d.parse_pack(PACK)
 assert p['backlog'] == {0: 17, 2: 0} and p['lag_ms'] == {0: 250, 2: 0}, p
 assert p['files_packed'] == 34 and p['compacted'] == 7 and p['put_errors'] == 1 and p['read_errors'] == 2, p
 assert p['led'] == {0, 2}, p
+assert p['work'] == 1 and p['leaders'] == ['1:0', '2:2'], p
+both = d.parse_pack('node 3 h:9: leads group(s) 0 2, queued 8 segments; segments=9 live=1 KiB dead=1 KiB '
+                    'holed=40 underfilled=2 compacted_total=7\n')
+assert both['work'] == 42 and both['leaders'] == ['3:0 2'] and both['compacted'] == 7, both
 
 STATS = json.dumps({'operation': 'stats', 'snapshot': {
     'boot_id': 1, 'generation': 12, 'pending_changes_at_least': 256, 'pending_age_ms_at_sample': 1500,
-    'refresh_error': 0, 'refresh_overdue': False}})
+    'refresh_error': 0, 'refresh_ms': 60000, 'refresh_overdue': False}})
 ix = d.parse_index(STATS)
-assert ix == {'generation': 12, 'pending': 256, 'pending_age_ms': 1500, 'pending_age_at_sample_ms': 1500,
-              'error': 0, 'overdue': False}, ix
+assert ix == {'boot_id': 1, 'refresh_ms': 60000, 'generation': 12, 'pending': 256, 'pending_age_ms': 1500,
+              'pending_age_at_sample_ms': 1500, 'error': 0, 'overdue': False}, ix
 # The age now: the sample's age plus the time since the sample (a refresh
 # that falls behind keeps an old sample); nothing pending is age 0.
 LAG = json.loads(STATS)
@@ -86,6 +90,7 @@ def run(a=None, edit=None, drained=5.0, bad=()):
     r.members = {1: 'a:1', 2: 'b:2'}
     r.index_ready, r.index_not_ready = 0.5, [0.1]
     r.uncertain = set()
+    r.drain = None
     r.lock = __import__('threading').Lock()
     r.t0 = __import__('time').time()
     if edit:
@@ -173,6 +178,16 @@ def noflush(r):
             n['flushes'] = 9
 fails_with('no KV memtable flush', edit=noflush)
 fails_with('not drained', drained=None)
+
+
+def unmet(r):
+    r.drain = {'unmet': ['index'], 'loop': None}
+fails_with('after the load: index', edit=unmet, drained=None)
+
+
+def looped(r):
+    r.drain = {'unmet': ['compaction progress'], 'loop': 'compaction loop: x'}
+fails_with('compaction loop', edit=looped, drained=None)
 fails_with('not exact', bad=['/m/x'])
 
 
@@ -297,8 +312,91 @@ assert row['verdict'] == 'PLATEAU' and row['endpoint_pct'] > 5 and abs(row['grow
 row = d.rss_plateau.evaluate({'p': [(t, 100000 + t * 300) for t in range(90)]}, None, 5.0)[0]
 assert row['verdict'] == 'GROWING' and 6 < row['growth_pct'] < 8, row
 
+
+
+# The drain's end (K173). One sample a second; the index publishes every 60 s;
+# idle compaction runs a 10 s batch every 61 s from `start`, and the packer's
+# summary of holed plus underfilled segments is renewed every 30 s.
+def drain(n=451, start=None, loop=False, publish=60, backlog_until=60, age_cap=None, quiet_at=None,
+          leader_at=None, lost=()):
+    out, compacted, work, summary = [], 0, 6000, 6000
+    for t in range(n):
+        if start is not None and t >= start and (t - start) % 61 < 10:
+            compacted += 150
+            work -= 0 if loop else 5
+        if t % 30 == 0:
+            summary = work
+        since = t % publish
+        # Rows are written all through the drain under compaction; before it
+        # the load's last changes are indexed by the publish at 2 x publish.
+        quiet = quiet_at is not None and t >= quiet_at and (start is None or t < start)
+        age = 0 if quiet else (since * 1000 if age_cap is None else min(since * 1000, age_cap))
+        leaders = ['1:0 2'] if leader_at is None or t < leader_at else ['2:0 2']
+        ix = None if t in lost else {'boot_id': 7, 'refresh_ms': 60000, 'generation': 10 + t // publish,
+                                     'pending': 0 if quiet else 256, 'pending_age_ms': age}
+        out.append({'t': t, 'index': ix, 'pack': {
+            'backlog': {0: 0 if t >= backlog_until else 9, 2: 0}, 'led': [0, 2], 'leaders': leaders,
+            'compacted': compacted, 'work': summary}})
+    return out
+
+
+def drain_end(samples):
+    """(second the drain ends or loops at, its state), as Run.run walks them."""
+    state = None
+    for i in range(1, len(samples) + 1):
+        state = d.drain_state(samples[:i])
+        if state['loop'] or not state['unmet']:
+            return samples[i - 1]['t'], state
+    return None, state
+
+
+# Order 1, the index settles first: ends on two zero samples, before compaction.
+at, st = drain_end(drain(start=None, quiet_at=116))
+assert at == 117 and st['index'] == 'quiet' and st['moved'] == 0 and not st['loop'], (at, st)
+at, st = drain_end(drain(start=170, quiet_at=116))
+assert at == 117 and st['index'] == 'quiet', (at, st)
+# Order 2, compaction starts before the index settles (the failed run's shape):
+# never two zeros; ends after two publishes, once the holed count has fallen.
+at, st = drain_end(drain(start=111))
+assert st['index'] == 'bounded' and not st['loop'] and not st['unmet'] and st['moved'] > 0, (at, st)
+assert 120 <= at <= 180 and st['work'][1] < st['work'][0], (at, st)
+# Compaction first seen late: the drain waits for the summary to show progress.
+at, st = drain_end(drain(start=119))
+assert st['moved'] > 0 and 120 <= at <= 180, (at, st)
+# A loop: files move, the count never falls. Fails once, long before --drain-s.
+at, st = drain_end(drain(start=40, loop=True))
+assert st['loop'] and 'compaction loop' in st['loop'] and 'compaction progress' in st['unmet'] and at <= 260, (at, st)
+# One batch that never shows a fall is not a loop (nothing keeps moving): the
+# bound reports it.
+flat = drain(start=111, loop=True)
+for s in flat:
+    s['pack']['compacted'] = min(s['pack']['compacted'], 1500)
+at, st = drain_end(flat)
+assert at is None and not st['loop'] and st['unmet'] == ['compaction progress'], (at, st)
+# Publishing that falls behind (age over 120 s) never settles the index.
+at, st = drain_end(drain(start=111, publish=130))
+assert at is None and 'index' in st['unmet'], (at, st)
+# Young ages with one publish only do not either.
+at, st = drain_end(drain(n=119, backlog_until=0))
+assert at is None and st['unmet'] == ['index'], (at, st)
+# An unanswered stats sample restarts the two publishes.
+assert drain_end(drain(start=111))[0] < 180
+at, st = drain_end(drain(start=111, lost=(100,)))
+assert at == 180 and st['index'] == 'bounded', (at, st)
+# The pack backlog still has to reach 0.
+at, st = drain_end(drain(start=111, backlog_until=10_000))
+assert at is None and st['unmet'][0] == 'pack backlog', (at, st)
+# A leader change restarts the compaction comparison after 30 s; the new
+# leader's own counter and summary decide.
+moved = drain(start=111, leader_at=115)
+for s in moved[115:]:
+    s['pack']['compacted'] -= moved[115]['pack']['compacted']
+at, st = drain_end(moved)
+assert at == 145 and not st['loop'], (at, st)
+
 print('D4 driver: raft-status, pack-compact and .efs/stats parsers; PASS and one negative control per '
 
       'bound (deadline, errors, client/server RSS, memtable, L0, pack backlog, index age, packing, index, '
       'flush and compaction progress, index readiness, '
-      'drain, exact files, fixed working set, abandoned uploads, RSS and stored-data plateau slope) PASS')
+      'drain, exact files, fixed working set, abandoned uploads, RSS and stored-data plateau slope), '
+      'drain end in both orders of compaction and indexing PASS')

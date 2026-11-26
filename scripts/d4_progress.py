@@ -3,7 +3,7 @@
 KV maintenance all active, against any running EFS cluster.
 
     scripts/d4_progress.py --mount /mnt/a [--fg-mount /mnt/b] --seed HOST:PORT \
-        [--load-s 600] [--threads 16] [--fg-deadline-s 10] [--drain-s 900] \
+        [--load-s 600] [--threads 16] [--fg-deadline-s 10] [--drain-s 450] \
         [--client-rss-mib 1024] [--server-rss-mib 4096] [--pack-backlog 200000] \
         [--index-age-s 300] [--host ID=SSH_HOST ...] [--out DIR]
     scripts/d4_progress.py --cluster CLUSTER.json --out DIR    (qualify.py plugin)
@@ -69,8 +69,21 @@ and kv_l0_bytes <= kv_l0_cap at every sample; pack backlog at or below
 during the load files_packed grows, the index generation advances, and some
 member completes a KV memtable flush and a compaction (raft-status
 kv_flushes/kv_compactions); after the load stops (the foreground then only
-reads and queries) the pack backlog and the index pending changes reach 0
-and stay 0 within --drain-s. `.efs/stats` answering "not indexed yet"
+reads and queries) the drain ends within --drain-s (drain_state; K173), at a
+sample that meets all of:
+- pack: every led group's candidate backlog is 0, here and in the sample before;
+- index: pending changes 0 here and in the sample before, or (idle pack
+  compaction writes rows for hours) an unbroken run of samples with the
+  pending age at most max(2 x refresh_ms, refresh_ms + 10 s) in which one
+  member's catalog generation advanced twice, so a build that started after
+  the load was published. The server restarts the age after each publish, so
+  it bounds how stale publishing gets, not one change's exact age;
+- compaction: no file was compacted since the drain began, or the segments
+  with holes plus the underfilled ones (pack-compact summary, up to 30 s old)
+  became fewer than when compaction was first seen. A leader change starts
+  this comparison again, 30 s later.
+Compaction that keeps moving files while that count has not fallen for 150 s
+(three idle batches) is a loop and fails at once. `.efs/stats` answering "not indexed yet"
 (the answering member's first catalog not published) is counted and
 tolerated within --index-ready-s of the start (initial catalog creation,
 D3); any other failure, or that answer later, is an error, and the index
@@ -91,6 +104,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 NOTRUN_RC = 77
 MIB = 1 << 20
+INDEX_BUILD_MS = 10000       # the server's deadline for one catalog build (HOST_QUERY_BUILD_MS)
+SUMMARY_S = 30.0             # age limit of the packer's holes/underfilled summary (PK_COUNT_NS)
+COMPACT_FLAT_S = 150.0       # more than two idle compaction batches (one per about 61 s)
 SMALL_MAX = 8192                                  # under the 16 KiB packing payload: packed
 LARGE_MIN, LARGE_MAX = 192 * 1024, 512 * 1024     # two to four 128 KiB chunks: never packed
 
@@ -136,8 +152,12 @@ def parse_raft_bound(text):
 
 def parse_pack(text):
     """`efs-mgmt pack-compact SEED 0` -> {'backlog': {group: n}, 'lag_ms': {group: ms},
-    'files_packed': total, 'compacted': total, 'put_errors': total, 'led': set}."""
-    out = {'backlog': {}, 'lag_ms': {}, 'files_packed': 0, 'compacted': 0, 'put_errors': 0,
+    'files_packed': total, 'compacted': total, 'put_errors': total, 'led': set,
+    'work': the leaders' holed plus underfilled segments, 'leaders': ['node:groups']}."""
+    leaders = re.findall(r'node (\d+) \S+ leads group\(s\)((?: \d+)+),.*? holed=(\d+) underfilled=(\d+) ', text)
+    out = {'work': sum(int(h) + int(u) for _, _, h, u in leaders),
+           'leaders': [f'{n}:{g.strip()}' for n, g, _, _ in leaders],
+           'backlog': {}, 'lag_ms': {}, 'files_packed': 0, 'compacted': 0, 'put_errors': 0,
            'read_errors': 0, 'led': set()}
     for g, n, lag in re.findall(r'backlog group=(\d+) candidates=(\d+) lag_ms=(\d+)', text):
         out['backlog'][int(g)] = int(n)
@@ -165,7 +185,8 @@ def parse_index(text, now_ns=None):
     since = 0
     if pending and now_ns is not None and s.get('lag_sample_ns'):
         since = max(0, now_ns - int(s['lag_sample_ns'])) // 1000000
-    return {'generation': int(s['generation']), 'pending': pending,
+    return {'boot_id': int(s['boot_id']), 'refresh_ms': int(s['refresh_ms']),
+            'generation': int(s['generation']), 'pending': pending,
             'pending_age_ms': at_sample + since if pending else 0, 'pending_age_at_sample_ms': at_sample,
             'error': int(s['refresh_error']), 'overdue': bool(s['refresh_overdue'])}
 
@@ -191,6 +212,74 @@ def payload(name, size):
         out += hashlib.sha256(f'{name}:{k}'.encode()).digest()
         k += 1
     return bytes(out[:size])
+
+
+# ---- the drain's end (pure; tests/test_d4_driver.py) ------------------------
+
+def _index_settled(samples):
+    """'quiet', 'bounded' or None for the last drain sample (module docstring)."""
+    last = [s['index'] for s in samples[-2:]]
+    if len(last) == 2 and all(ix and ix['pending'] == 0 for ix in last):
+        return 'quiet'
+    now = samples[-1]['index']
+    if not now:
+        return None
+    first = None
+    for s in reversed(samples):
+        ix = s['index']
+        if not ix or ix['pending_age_ms'] > max(2 * ix['refresh_ms'], ix['refresh_ms'] + INDEX_BUILD_MS):
+            break
+        if ix['boot_id'] == now['boot_id']:
+            first = ix['generation']
+    return 'bounded' if first is not None and now['generation'] - first >= 2 else None
+
+
+def _compaction(samples):
+    """(settled, loop text or None, files moved) over the drain samples."""
+    moved, leaders, changed = 0, None, None
+    prev = anchor = last_rise = None
+    fell, loop = False, None
+    for s in samples:
+        p = s['pack']
+        if not p or not p['led']:
+            continue
+        if leaders is not None and p['leaders'] != leaders:
+            changed, prev, anchor, last_rise, fell = s['t'], None, None, None, False
+        leaders = p['leaders']
+        if changed is not None and s['t'] - changed < SUMMARY_S:
+            continue                      # a new leader's summary may still be old or empty
+        if prev is not None and p['compacted'] > prev:
+            moved += p['compacted'] - prev
+            last_rise = s['t']
+            if anchor is None:
+                anchor = (s['t'], p['work'])
+        prev = p['compacted']
+        if anchor is None:
+            continue
+        if p['work'] < anchor[1]:
+            anchor, fell = (s['t'], p['work']), True
+        elif s['t'] - anchor[0] >= COMPACT_FLAT_S and last_rise - anchor[0] >= COMPACT_FLAT_S / 2:
+            loop = (f'compaction loop: files still moving at {last_rise} s, holed plus underfilled segments '
+                    f'not below {anchor[1]} since {anchor[0]} s ({moved} files moved in the drain)')
+            break
+    waiting = changed is not None and samples[-1]['t'] - changed < SUMMARY_S
+    return not waiting and (anchor is None or fell), loop, moved
+
+
+def drain_state(samples):
+    """samples: the drain samples so far, oldest first. 'unmet' lists what the
+    last one still misses (empty: the drain ends here), 'index' how the index
+    settled, 'loop' a failure that ends the drain at once, 'moved' and 'work'
+    (first, last) what compaction did."""
+    packs = [s['pack'] for s in samples[-2:]]
+    pack_ok = len(packs) == 2 and all(p and p['led'] and not any(p['backlog'].values()) for p in packs)
+    index = _index_settled(samples)
+    compaction_ok, loop, moved = _compaction(samples)
+    unmet = [name for name, ok in (('pack backlog', pack_ok), ('index', index),
+                                   ('compaction progress', compaction_ok)) if not ok]
+    work = [s['pack']['work'] for s in samples if s['pack'] and s['pack']['led']]
+    return {'unmet': unmet, 'index': index, 'loop': loop, 'moved': moved,
+            'work': [work[0], work[-1]] if work else None}
 
 
 # ---- cluster access ---------------------------------------------------------
@@ -276,6 +365,7 @@ class Run:
         self.samples = []
         self.inflight = {}      # thread name -> (kind, start)
         self.stalls = 0
+        self.drain = None       # drain_state() at the last drain sample
         self.index_ready = None  # seconds from the start to the first .efs answer
         self.index_not_ready = []  # "not indexed yet" before that, tolerated
 
@@ -614,17 +704,15 @@ class Run:
         for w in writers:
             w.join(timeout=self.a.fg_deadline_s * 3)
         load_end = self.sample('load-end')
-        # Drain: backlogs reach 0 and stay there for two samples.
+        # Drain: until drain_state says the background work is accounted for.
         t_stop = time.time()
-        drained_at, zero = None, 0
+        drained_at, drain = None, []
         while time.time() - t_stop < self.a.drain_s:
-            s = self.sample('drain')
-            pk = s['pack']
-            ix = s['index']
-            empty = pk is not None and pk['led'] and all(v == 0 for v in pk['backlog'].values()) \
-                and ix is not None and ix['pending'] == 0
-            zero = zero + 1 if empty else 0
-            if zero >= 2:
+            drain.append(self.sample('drain'))
+            self.drain = drain_state(drain)
+            if self.drain['loop']:
+                break
+            if not self.drain['unmet']:
                 drained_at = time.time() - t_stop
                 break
             time.sleep(self.a.sample_s)
@@ -701,6 +789,7 @@ class Run:
              'files_packed_during_load': packed[-1] - packed[0] if len(packed) > 1 else 0,
              'index_generations_during_load': gens[-1] - gens[0] if len(gens) > 1 else 0,
              'index_pending_age_ms_max': index_age, 'drain_s': drained_at and round(drained_at, 1),
+             'drain_state': self.drain,
              'index_first_ready_s': self.index_ready and round(self.index_ready, 2),
              'index_not_ready_initial': self.index_not_ready[:20],
              'load_create_latency_s': self.create_latency(),
@@ -739,8 +828,11 @@ class Run:
             fails.append('no KV memtable flush during the load')
         if not any(comps.values()) and not a.no_l0_check:
             fails.append('no KV compaction during the load')
-        if drained_at is None:
-            fails.append(f'backlogs not drained within {a.drain_s} s after the load')
+        if self.drain and self.drain['loop']:
+            fails.append(self.drain['loop'])
+        elif drained_at is None:
+            unmet = ', '.join(self.drain['unmet']) if self.drain else 'no drain sample'
+            fails.append(f'backlogs not drained within {a.drain_s} s after the load: {unmet}')
         if bad:
             fails.append(f'{len(bad)} acknowledged files not exact: {bad[:3]}')
         if self.counts['created'] < a.threads:
@@ -831,7 +923,7 @@ def main(argv=None):
     p.add_argument('--threads', type=int, default=16)
     p.add_argument('--fg-deadline-s', type=float, default=10.0)
     p.add_argument('--fg-pause-s', type=float, default=0.2)
-    p.add_argument('--drain-s', type=float, default=900.0)
+    p.add_argument('--drain-s', type=float, default=450.0)
     p.add_argument('--sample-s', type=float, default=1.0)
     p.add_argument('--stall-s', type=float, default=120.0)
     p.add_argument('--client-rss-mib', type=float, default=1024.0)

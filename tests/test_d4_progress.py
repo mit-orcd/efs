@@ -122,7 +122,8 @@ try:
           f'{INDEX_AGE_S * 1000:.0f}; packed {m["files_packed_during_load"]} files, '
           f'{m["index_generations_during_load"]} index generations, KV flushes '
           f'{m["kv_flushes_during_load"]} and compactions {m["kv_compactions_during_load"]} during the load; drained in {m["drain_s"]} s '
-          f'<= {DRAIN_S}; {m["load_live_files"] + m["fg_files"]} files exact')
+          f'<= {DRAIN_S} (index {m["drain_state"]["index"]}, {m["drain_state"]["moved"]} files compacted in it); '
+          f'{m["load_live_files"] + m["fg_files"]} files exact')
 finally:
     for mt in mounts:
         mt.close()
