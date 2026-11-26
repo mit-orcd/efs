@@ -233,6 +233,25 @@ python3 scripts/evidence/k17/space_series.py W/out/space.tsv
   rising more than 10 % of that window's median. Otherwise the fixture explains the Nov 26 refusal. Report min, median
   and max per 10 min. A quota refusal at 6 GiB ends it: send the series, no second quota.
 
+## After the dry run on node9900: K017 rerun, then DC alone
+
+[after_dry_run.sh](../../../scripts/evidence/s6/after_dry_run.sh) runs, in order and with nothing of this session beside
+it: the combined table (the running build's driver and plan), the K017 150 s smoke, one 3600 s K017 run, then group DC
+alone with the current branch's `scripts/`. A failed smoke or a daemon left behind stops it. The binaries are the dry
+run's (`--sha` of that build); the DC attempt has its own plan hash, so it is not combined with the dry run's table.
+
+```bash
+git archive HEAD scripts | ssh HOST 'mkdir ARTIFACTS/after-driver && tar -x -C ARTIFACTS/after-driver'
+```
+
+```bash
+EFS_FUSE_PREFIX=/data1/efs/deps/libfuse bash ARTIFACTS/after-driver/scripts/evidence/s6/after_dry_run.sh ARTIFACTS SHA
+```
+
+Checks: `ARTIFACTS/after.rc` (`DC rc=0`), `hg-rerun/series.txt` (`VERDICT reclaim`), `hg-rerun/long.out`
+(`VERDICT K17`), `dc-only/groups.tsv`. Output stays outside Git with `SHA256SUMS`. Afterwards delete
+`/tmp/efs-s6-run/{hg-rerun,dc}` and the decoder build tree under `~/efs-artifacts/decoder-check/`.
+
 ## Not verified
 
 No group ran. The commands' flags were read in the scripts' argument parsers, not run (`--work`, `--rel`, `--root`, `--port`). The `proof` of OR and SIR (`transport rdma` in the output) is a guess at a line no product code prints. The `Q` row-to-gate mapping (`gates` column) is taken from the plan page's row text. Remaining gate: phase 2.
