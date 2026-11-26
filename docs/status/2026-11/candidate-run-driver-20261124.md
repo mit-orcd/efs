@@ -202,6 +202,32 @@ Purpose: prove `scripts/soak.py --transport` with the 15 minute `rehearsal` prof
 | TCP control try 1 | node9900 | FAIL, host not quiet | 213 s | the soak's quiet-host monitor stopped it: K170's `/tmp/efs-k170-f/efsd` members started during the run (a scheduling slip, not a product result). Kept as `soak-tcp-try1` |
 | TCP control | node9900 | **PASS** | 1,054 s | head `c2f08fd0b`; same 9 events and 512 files as the RDMA run; result `transport` `tcp`, scope "one physical host, TCP, ..."; no `transport.txt` (tcp proves nothing), no `RDMA` line in the member logs, `efsd: transport tcp (EFS_TRANSPORT=tcp)` once per member start; RSS NOTRUN (rehearsal profile). Raw output `soak-tcp` (28 files, SHA256SUMS) |
 
+## K017 rerun: quota and reclaim rule (set Nov 26, before the run; NOTRUN)
+
+The Nov 26 dry run's Hg group refused writes on quota from about 3100 s at 1 GiB per member, so K017 FAILs in that
+table (K017 verdict unchanged by anything below). One rerun on node9900 after the TCP half, own result:
+
+```bash
+python3 scripts/evidence/k17/c1_one_host.py --seconds 150 --work W-smoke
+```
+
+```bash
+python3 scripts/evidence/k17/c1_one_host.py --seconds 3600 --work W
+```
+
+```bash
+python3 scripts/evidence/k17/space_series.py W/out/space.tsv
+```
+
+* Quota 6 GiB per member (`--quota`, the harness docstring holds the calculation): up to 1.24 GB live per member at
+  3600 s plus two 60 s compaction periods at 34 MB/s (4.1 GB) = 5.34 GB, plus about 20 %. Set once, one run.
+* The 150 s smoke must show the quota line in `n1.log`, numeric `data_bytes` for three members, non-zero tree bytes
+  and `VERDICT K17 PASS`.
+* Reclaim ([space_series.py](../../../scripts/evidence/k17/space_series.py)): garbage = `data_bytes` minus half the
+  tree bytes, per member. Product finding, even on a pass: garbage above 4.1 GB, or a line fitted over the last 30 min
+  rising more than 10 % of that window's median. Otherwise the fixture explains the Nov 26 refusal. Report min, median
+  and max per 10 min. A quota refusal at 6 GiB ends it: send the series, no second quota.
+
 ## Not verified
 
 No group ran. The commands' flags were read in the scripts' argument parsers, not run (`--work`, `--rel`, `--root`, `--port`). The `proof` of OR and SIR (`transport rdma` in the output) is a guess at a line no product code prints. The `Q` row-to-gate mapping (`gates` column) is taken from the plan page's row text. Remaining gate: phase 2.
