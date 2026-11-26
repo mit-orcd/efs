@@ -44,18 +44,20 @@ static void lock_wait_publish_locked(struct efs_raft_host*h){(void)h;} /* the EF
 static pthread_mutex_t gate=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t gate_cv=PTHREAD_COND_INITIALIZER;
 static pthread_t seen[2];static int nseen,blocked=1,proposals,socket_alive=1,late;
-static uint64_t proved_seq;static int prove_grant=1,late_fence,proved_rc;
+static uint64_t proved_seq,granted_seq;static int prove_grant=1,late_fence,proved_rc;
 static int host_is_leader(struct efs_raft_host*h,uint8_t g){(void)h;(void)g;return 1;}
 static void efs_telemetry_log(int c,const char*f,...){(void)c;(void)f;}
 static int host_leader_hint(struct efs_raft_host*h,uint8_t g){(void)h;(void)g;return 1;}
 static int host_read_index(struct efs_raft_host*h,uint8_t g,int*hint){(void)h;(void)g;(void)hint;return 0;}
-int efs_lock_blocked(struct efs_kv*k,const struct efs_lock_req*r,struct efs_lock_owner*by){(void)k;(void)r;(void)by;assert(__atomic_load_n(&proved_seq,__ATOMIC_ACQUIRE)!=r->request.id.seq);return __atomic_load_n(&blocked,__ATOMIC_ACQUIRE);}
+/* Lock state must not be read after the owner's own GRANT proved the request. A CANCEL receipt
+ * arrives from another thread, so it may land between the owner's probe and this read. */
+int efs_lock_blocked(struct efs_kv*k,const struct efs_lock_req*r,struct efs_lock_owner*by){(void)k;(void)r;(void)by;assert(__atomic_load_n(&granted_seq,__ATOMIC_ACQUIRE)!=r->request.id.seq);return __atomic_load_n(&blocked,__ATOMIC_ACQUIRE);}
 static int pack_lock_cmd(uint8_t*c,uint32_t*n,uint8_t kind,const struct efs_lock_req*r){(void)kind;memcpy(c,&r->request.id.seq,8);*n=8;return 0;}
 
 int efs_meta_apply_opid_probe(struct efs_kv*k,uint32_t shard,const struct efs_opid*id,struct efs_opid_reply*out){(void)k;(void)shard;uint64_t seq=__atomic_load_n(&proved_seq,__ATOMIC_ACQUIRE);if(seq&&seq==id->seq){memset(out,0,sizeof(*out));out->seq=seq;out->rc=__atomic_load_n(&proved_rc,__ATOMIC_ACQUIRE);return 1;}return 0;}
 int efs_meta_apply_opid_probe_wait(struct efs_kv*k,uint32_t shard,const struct efs_opid*id,struct efs_opid_reply*out){(void)k;(void)shard;uint64_t seq=__atomic_load_n(&proved_seq,__ATOMIC_ACQUIRE);if(seq&&seq==id->seq){memset(out,0,sizeof(*out));out->seq=seq;out->rc=__atomic_load_n(&proved_rc,__ATOMIC_ACQUIRE);return 1;}return 0;}
 static int host_propose_wait(struct efs_raft_host*h,uint8_t g,const uint8_t*c,uint32_t n,int*hint){(void)g;(void)n;(void)hint;__atomic_add_fetch(&proposals,1,__ATOMIC_SEQ_CST);if(!__atomic_load_n(&socket_alive,__ATOMIC_ACQUIRE))__atomic_add_fetch(&late,1,__ATOMIC_SEQ_CST);
- if(prove_grant){uint64_t seq;memcpy(&seq,c,8);__atomic_store_n(&proved_seq,seq,__ATOMIC_RELEASE);__atomic_store_n(&blocked,1,__ATOMIC_RELEASE);if(late_fence){pthread_mutex_lock(&h->wait_mu);h->wait_head->fenced=1;pthread_mutex_unlock(&h->wait_mu);}}
+ if(prove_grant){uint64_t seq;memcpy(&seq,c,8);__atomic_store_n(&granted_seq,seq,__ATOMIC_RELEASE);__atomic_store_n(&proved_seq,seq,__ATOMIC_RELEASE);__atomic_store_n(&blocked,1,__ATOMIC_RELEASE);if(late_fence){pthread_mutex_lock(&h->wait_mu);h->wait_head->fenced=1;pthread_mutex_unlock(&h->wait_mu);}}
  return 0;}
 
 /* Observe both handlers sleeping after enqueue without adding a sleep or
@@ -120,8 +122,13 @@ int main(void){pthread_t threads[2];int result[2]={99,99};assert(!pthread_create
 p=out/'queue.c';p.write_text(code);exe=out/'queue'
 cmd=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-pthread','-I'+str(root/'include'),str(p),'-o',str(exe)]+cflags()
 record={'source_sha256':hashlib.sha256(host.encode()).hexdigest(),'script_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'harness_sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'compile':cmd}
-r=subprocess.run(cmd,capture_output=True,text=True);record['build_exit']=r.returncode;(out/'build.log').write_text(r.stdout+r.stderr)
+import time;t0=time.monotonic();r=subprocess.run(cmd,capture_output=True,text=True);record['build_exit']=r.returncode;record['compile_s']=round(time.monotonic()-t0,3);(out/'build.log').write_text(r.stdout+r.stderr)
 if not r.returncode:
- r=subprocess.run(wrap()+[str(exe)],capture_output=True,text=True,timeout=5);record.update(run=wrap()+[str(exe)],run_exit=r.returncode,binary_sha256=hashlib.sha256(exe.read_bytes()).hexdigest());(out/'run.log').write_text(r.stdout+r.stderr);print(r.stdout,end='')
+ t0=time.monotonic();r=subprocess.run(wrap()+[str(exe)],capture_output=True,text=True,timeout=5);record['run_s']=round(time.monotonic()-t0,3);record.update(run=wrap()+[str(exe)],run_exit=r.returncode,binary_sha256=hashlib.sha256(exe.read_bytes()).hexdigest());(out/'run.log').write_text(r.stdout+r.stderr);print(r.stdout,end='')
 (out/'record.json').write_text(json.dumps(record,indent=2)+'\n')
-raise SystemExit(0 if record.get('build_exit')==0 and record.get('run_exit')==0 else 1)
+ok=record.get('build_exit')==0 and record.get('run_exit')==0
+if not ok:
+ # The caller's directory is usually temporary: the failing step must say why here.
+ log=out/('run.log' if record.get('build_exit')==0 else 'build.log')
+ print(f"u4 witness FAILED build_exit={record.get('build_exit')} run_exit={record.get('run_exit')}\n{log.read_text()[-4000:]}",file=sys.stderr)
+raise SystemExit(0 if ok else 1)
