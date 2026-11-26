@@ -70,3 +70,16 @@ Offline control: `python3 scripts/evidence/ior/test_disk_ceiling.py` substitutes
 a tiny stub executable; it never invokes real fio.
 
 `run --set-env EFS_NAME=VALUE` (repeatable) sets trace switches for members and clients; the harness otherwise refuses inherited `EFS_*` variables. Each value is recorded in `result.json` under `efs_env`.
+
+`run --readback` (off by default) acts only when ior itself fails a write phase
+(not on a phase timeout or a cleanup failure). It records the phase's file sizes,
+unmounts (the exit code is recorded), and if every mount and client process is
+gone, remounts and runs the plain ior read on the same files; the outcome is under
+`readback` in `result.json`. It shows whether the files are readable at full size
+after the failure and does not compare their content. The run stays invalid.
+
+`IOR=... MPIEXEC=... scripts/evidence/ior/k172_controls.sh OUT WORK ATTEMPTS RDMA_DEV|- NAME=TREE...`
+runs the K171/K172 failing shape (6 members, 4 mounts x 4 tasks, easy 2 GiB per
+task, hard 4000 segments, no trace, `--readback`), one harness call per attempt,
+alternating the named build trees, and deletes each attempt's work tree after
+checking that no mount or process of it remains. Logs and results stay in `OUT`.

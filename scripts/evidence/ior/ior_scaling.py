@@ -388,6 +388,10 @@ class Cell:
                 'ior': lambda: [q for q in pids_with(f'{self.work}/') if comm(q) == 'ior']}
 
 
+class IorFailed(RuntimeError):
+    """ior ended by itself with an error: not a phase timeout and not a cleanup failure."""
+
+
 def run_ior(cell, name, kind, argv, a):
     """Launch all jobs before waiting, with one monotonic phase deadline.
 
@@ -432,12 +436,42 @@ def run_ior(cell, name, kind, argv, a):
         else:
             own += parse_bw(output, kind)
     if errors:
-        raise RuntimeError(f'{name}: ior ' + ' | '.join(errors))
+        raise IorFailed(f'{name}: ior ' + ' | '.join(errors))
     first, last = min(r[2] for r in records), max(r[3] for r in records)
     wall = last - first
     # Observed completion is conservative when an earlier job was waited first.
     return phase_bytes(a, name) / 2**20 / wall, {'wall_s': round(wall, 2),
             'jobs_own_sum_MiBs': round(own, 1), 'completion_clock': 'parent wait observed, monotonic'}
+
+
+def file_sizes(cell, sub):
+    """'size path' of every file of the easy or hard phase; bounded, a wedged mount must not hang the harness."""
+    dirs = [str(m / f'ior{j}' / sub) for j, m in enumerate(cell.mnts)]
+    try:
+        r = sh(['find', *dirs, '-type', 'f', '-printf', '%s %p\\n'], timeout=30)
+    except subprocess.TimeoutExpired as e:
+        return {'rc': 124, 'files': [], 'stderr': str(e)}
+    return {'rc': r.returncode, 'files': sorted(r.stdout.splitlines(), key=lambda l: l.split(' ', 1)[-1]), 'stderr': r.stderr[:500]}
+
+
+def readback(cell, res, a, name):
+    """--readback, after ior failed a write phase: file sizes, remount, plain ior read of the same files.
+    Shows whether they are readable at full size; the content is not compared. Never counts in MBs or validity."""
+    sub = name.split('_')[0]
+    size = to_bytes(a.easy_b) if sub == 'easy' else 47008 * a.hard_s * (a.np // a.mounts)
+    out = res['readback'] = {'phase': name, 'content_compared': False, 'expected_file_bytes': size}
+    try:
+        out['sizes_before_remount'] = file_sizes(cell, sub)
+        # The failed client may report its error from stop: read on if every mount and client process is gone.
+        out['unmount_rc'] = cell.unmount()
+        if cell.cleanup_errors or cell.groups()['fuse']():
+            raise RuntimeError('old client not gone after unmount; nothing read')
+        cell.mount()
+        out['sizes_after_remount'] = file_sizes(cell, sub)
+        run_ior(cell, sub + '_readback', 'read', {p[0]: p[2] for p in phases(a)}[sub + '_read'], a)
+        out['read'] = 'ok'
+    except Exception as e:
+        out['read'] = f'{type(e).__name__}: {e}'
 
 
 def one_run(a, n, k, tag):
@@ -479,6 +513,8 @@ def one_run(a, n, k, tag):
                 res['MBs'][name], res['detail'][name] = run_ior(cell, name, kind, argv, a)
             except Exception as e:
                 res['errors'].append(f'{name}: {e}')
+                if kind == 'write' and isinstance(e, IorFailed) and a.readback:
+                    readback(cell, res, a, name)
                 break  # do not launch another phase after timeout/failure
             res['cpu'][name] = mon.window(t0, time.time())
             seen |= foreign_procs(cell.work)
@@ -607,6 +643,7 @@ def main():
     r.add_argument('--rdma-dev')
     r.add_argument('--set-env', action='append', help='EFS_NAME=VALUE for members and clients (trace switches); repeatable')
     r.add_argument('--efsd-arg', action='append')
+    r.add_argument('--readback', action='store_true', help='after ior fails a write phase, remount and read its files (sizes and readability, not content)')
     r.add_argument('--no-remount', dest='remount', action='store_false', help='default remounts before each read phase (client caches)')
     r.add_argument('--start-deadline', type=float, default=180, help='seconds for all members to listen and form')
     r.add_argument('--phase-deadline', type=float, default=1800, help='maximum seconds per IOR phase; timeout invalidates the run')

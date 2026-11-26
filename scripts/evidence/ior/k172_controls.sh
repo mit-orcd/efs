@@ -1,0 +1,28 @@
+#!/bin/sh
+# K171/K172 controls: ATTEMPTS runs per build, builds alternating so a slow hour hits each alike.
+# usage: IOR=... MPIEXEC=... k172_controls.sh OUT WORK ATTEMPTS RDMA_DEV|- NAME=TREE [NAME=TREE...]
+set -eu
+[ $# -ge 5 ] || { echo "usage: $0 OUT WORK ATTEMPTS RDMA_DEV|- NAME=TREE..." >&2; exit 2; }
+: "${IOR:?}" "${MPIEXEC:?}"
+out=$1 work=$2 attempts=$3 dev=$4
+shift 4
+[ "$dev" != - ] || dev=
+here=$(cd "$(dirname "$0")" && pwd)
+i=1
+while [ "$i" -le "$attempts" ]; do
+    for arm in "$@"; do
+        tag=${arm%%=*}-a$i
+        python3 "$here/ior_scaling.py" run --tree "${arm#*=}" --ior "$IOR" --mpiexec "$MPIEXEC" --out "$out" --work "$work" \
+            --tag "$tag" --members 6 --runs 1 --np 16 --mounts 4 --easy-b 2g --hard-s 4000 --readback ${dev:+--rdma-dev "$dev"}
+        # A failed run keeps its stores; they fill the work directory and the next quota check refuses.
+        w=$work/$tag-n6-r1
+        if [ -d "$w" ]; then
+            if grep -qF "$w/" /proc/mounts || pgrep -f -- "$w/" >/dev/null; then
+                echo "a mount or process is still under $w: stopping" >&2
+                exit 1
+            fi
+            "$HOME/bin/edelete" --force --delete "$w"
+        fi
+    done
+    i=$((i + 1))
+done
