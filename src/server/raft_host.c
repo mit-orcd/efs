@@ -10781,6 +10781,10 @@ static uint32_t host_txn_decision_sweep(struct efs_raft_host *h, uint32_t shard,
         if (recs[i].parts.n == 0 || coord != shard)
             continue; /* not this shard's decision, or an unsweepable record */
         h->dec_swept++;
+        /* Before the proposals, so what they change never precedes the line (tests/test_k152_double_stale.py). */
+        efs_telemetry_log(0, "raft-host: txn-sweep shard=%u coord=%u parts=%u age=%.1fs dec=%d tx=%016llx%016llx\n",
+                shard, coord, recs[i].parts.n, (double)(now - born) / 1e9, recs[i].decision,
+                (unsigned long long)rd64be(recs[i].t.bytes), (unsigned long long)rd64be(recs[i].t.bytes + 8));
         for (j = 0; j < recs[i].parts.n; j++) {
             pack_resolve(cmd, &recs[i].t, recs[i].parts.shard[j], recs[i].decision);
             rc = host_bg_propose(h, efs_raft_shard_group(recs[i].parts.shard[j]),
