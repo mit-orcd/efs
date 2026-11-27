@@ -573,6 +573,56 @@ Checks of that run: `ARTIFACTS/after.rc` (`DC rc=0`), `hg-rerun/series.txt` (`VE
 `/tmp/efs-s6-run/{hg-rerun,dc}` (done Nov 27, [what was kept](candidate-dry-run-20261126.md)) and the decoder build tree
 under `~/efs-artifacts/decoder-check/` (not part of that cleanup).
 
+## Per-member RDMA proof, live on soft RoCE (amd, Nov 27)
+
+Purpose: the owed live check of the batch's `@members` proof (D63): a repetition passes only if every member and mount
+shows `transport rdma: rdma on <dev>`. **PASS**: it accepted a repetition with all on rdma and refused a passing one
+with one mount on tcp. **This is soft RoCE (`rxe0`), not an HCA: no RDMA qualification claim.** The soak (`SR`) and cell
+(`Q*R`) proofs were not exercised.
+
+- **Source:** `46d23904f` (devel `5360d98ee` merged; `src/`, `include/`, `Makefile` equal to devel), plus
+  `scripts/evidence/s6/rdma_proof_k33.py` (sha256 `51b848dc…`), committed after the run; `candidate_run.py` `d78b0946…`.
+  Built by `make -j32 all EFS_GIT_ID=46d23904f`, then `make test`, which stopped at a test failure (below) after the
+  daemons were built: `tests/faults/efsd` `7024c53c…`, `efs-fuse` `cb4ed7a8…`, `efs-mgmt` `efffe996…`.
+- **Environment:** `amd` (32 cores, Ubuntu, gcc 15.2.0, Python 3.14.4), `rxe0` over the Wi-Fi device `wlp194s0`, one
+  host, loopback addresses, `tests/test_k33_payload.py` (five members, two joining; four mounts over the run; 1 GiB
+  quota each, direct I/O), ports 18600 to 18699, `TMPDIR` under `$HOME`.
+- **Commands:** from the tree, with `P` a directory holding one command file per repetition, each one line
+  `NAME<TAB>1<TAB>COMMAND`, where COMMAND is `python3 scripts/evidence/s6/rdma_proof_k33.py` for `all-rdma`, with
+  `FORCE_TCP_NODE=3` before it for `one-tcp` and `FORCE_TCP_MOUNT=mnt-b` for `mount-tcp`:
+
+```bash
+for n in all-rdma one-tcp mount-tcp; do RDMA_DEV=rxe0 RDMA_IP=10.0.0.206 scripts/evidence/x6/run_cmds.sh $PWD $PWD $P/or $n rdma $P/$n.cmds; done
+```
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 P=$P python3 -c "import os,sys; sys.path.insert(0,'scripts'); import candidate_run as c; from pathlib import Path; P=Path(os.environ['P']); print(c.rep_checks(P,'OR','rxe0')); print(c.rep_checks(P,'OR')); print({n: c.rep_unshown((P/f'or/{n}/{n}-1.log').read_text(),'rxe0') for n in ('all-rdma','one-tcp','mount-tcp')})"
+```
+
+| repetition | run | with the `rxe0` proof | without a device check |
+| --- | --- | --- | --- |
+| `all-rdma` | rc 0, 22 s | **PASS**; 5 members and 4 mounts on rdma | PASS |
+| `mount-tcp` (mount `mnt-b` on tcp) | rc 0, 22 s | **NOTRUN**: `transport not shown by rep 1: 'efs-fuse: transport tcp (EFS_TRANSPORT=tcp)'` | PASS |
+| `one-tcp` (member 3 on tcp) | rc 1, 35 s | **FAIL** (`rc 1`) | FAIL |
+
+`one-tcp`: the cluster never forms; the logs of members 1 and 2 shown with the failure repeat `segmented RDMA setup
+failed or incompatible peer`, so a member forced to tcp is refused by the product before the proof matters. The proof
+alone also refuses that log, naming `n4.log has no transport line` (member 4 never started; it reports a missing line
+before a tcp line). Afterwards no `efsd`, `efs-fuse` or FUSE mount was left. An earlier pass of the first two
+repetitions, with the script before `FORCE_TCP_MOUNT`, gave the same two results.
+
+- **Raw** (not in Git): amd `~/efs-s6/proof2/` (`SHA256SUMS` `4d7c0b95…`), copied with the earlier pass and the test logs
+  to the Mac, `/Users/mike/efs-artifacts/s6-amd-20261127/` (`amd-raw.tar.gz` `2d75fe7b…`).
+
+**`make test` on amd at `46d23904f`: FAIL, three tests** (`make -i test` to see all, 10:30Z end; `test-i-46d23904f.log`
+`139ca2c9…`; `make test` log `e48be2fb…`). (1) `test_candidate_run.py`, the foreign-daemon test: Ubuntu's multi-call
+`sleep` refuses to run under the name `efsd`; fixed in `5a5783e18`, 52 of 52 on amd (that file only; the suite was not
+rerun at that head). The other two are in files equal to devel and are not changed here: (2)
+`test_k161_retained_create_parent.py` does not link (`efs_kv_lane_shard` undefined in its setattr harness; with that
+one stub added in a throwaway copy the test passes); (3) `test_txn_stack_frames.py`: in `raft_host.c`
+`host_report_once` 31,704 bytes (limit 26,624), `server_raft_host_mkdir` 29,000 (25,600),
+`server_raft_host_rename_at` 125,240 (123,904), `host_put_orphan_pass` 8,208 (8,192).
+
 ## Not verified
 
 No group ran. The commands' flags were read in the scripts' argument parsers, not run (`--work`, `--rel`, `--root`, `--port`). The `Q` row-to-gate mapping (`gates` column) is taken from the plan page's row text. Remaining gate: phase 2.
