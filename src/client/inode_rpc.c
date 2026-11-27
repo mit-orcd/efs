@@ -1069,9 +1069,9 @@ static int rpc_type_mutates(uint8_t type, const void *req, uint32_t req_len)
  * chmod, chown and utimens (every valid SETATTR mask with its op-id), XATTR set and remove, HOLD and
  * nonblocking FLOCK (grant or unlock) join with their full op-id suffix (K114, U4 receipts: a stored
  * terminal result answers a delayed first copy, tests/test_k114_false_cut.py). A blocking WAIT never
- * joins: it needs cancellation and duplicate-waiter semantics. A REPORT is
- * not cut either: its records are guarded by their PUT tickets only, and a late first copy can
- * meet a superseded ticket that is not settled yet (K122). */
+ * joins: it needs cancellation and duplicate-waiter semantics. A REPORT with a publication id
+ * joins (K106): its repeat is the same bytes under the same id, as after its 8 s expiry, and a late
+ * first copy is refused at apply by the ticket floor or, before the settle, by late_image (K122). */
 static int rpc_reply_wait_cut(uint8_t type, const void *req, uint32_t req_len)
 {
     if (!rpc_type_mutates(type, req, req_len) || rpc_identified(type, req_len))
@@ -1111,6 +1111,9 @@ static int rpc_reply_wait_cut(uint8_t type, const void *req, uint32_t req_len)
         return req_len == sizeof(struct efs_msg_inode_append) + EFS_APPEND_ACK_LEN;
     case EFS_MSG_CREATE_RETAINED:
         return req_len == sizeof(struct efs_msg_create_retained);
+    case EFS_MSG_REPORT_CHUNKS:
+        return req && req_len >= sizeof(struct efs_msg_report_chunks) &&
+               (((const struct efs_msg_report_chunks *)req)->sync & EFS_REPORT_F_PUBID);
     default:
         return 0;
     }
@@ -4045,10 +4048,10 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
             efs_conn_set_recv_timeout(conn, recv_ms);
         unsigned long long t_recv = rpc_prof_now_us();
         /* K114 fix 3: same cut as rpc_send_recv_shard_once (a directory op with its op-id), so a halted
-         * dual voter does not hold a MKDIR for the 30 s default. Only when this call sets no bound of its
-         * own (recv_ms == 0): the hook's probe exchange can take about 6 s, which a shorter caller bound
-         * must not wait for. A REPORT is never cut (rpc_reply_wait_cut is 0 for it: K122). */
-        if (recv_ms == 0 && rpc_reply_wait_cut(type, req, req_len))
+         * dual voter does not hold a MKDIR for the 30 s default, nor a REPORT its publication slot (K106).
+         * Not when this call sets a bound under the default: the hook's probe exchange can take about 6 s,
+         * which a shorter caller bound must not wait for. A REPORT's bound is the default or more. */
+        if ((recv_ms == 0 || recv_ms >= EFS_IO_TIMEOUT_MS) && rpc_reply_wait_cut(type, req, req_len))
             efs_client_conn_await_reply(nid, conn);
         int rc = efs_conn_recv_msg(conn, &rtype, &payload, &plen);
         unsigned long long t3 = prof ? rpc_prof_now_us() : 0;

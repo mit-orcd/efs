@@ -1591,6 +1591,8 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k114_read_sites_live.py query
 	python3 tests/test_k114_read_sites_live.py mkdir
 	K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py commit
+	K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py report
+	K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py reportrewrite
 	python3 tests/test_k130_rewrite_after_span.py
 	python3 tests/test_k133_orphan_bodies.py
 	python3 tests/test_k150_live_collect.py

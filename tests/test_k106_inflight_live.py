@@ -10,7 +10,7 @@ then resumes it and lets the held first copy run late. Per kind it prints one li
 and, on result ok, checks the effect happened once (the late first copy meets the op-id receipt or is a read).
 Usage: test_k106_inflight_live.py KIND... (no argument: every kind); with K106_EXPECT_VERDICTS=<n> a kind fails when it waited longer than n node-waiter verdicts.
 Not in `make test-long` as a table run; the narrow gate scenarios are tests/test_k114_read_sites_live.py (getchunks, query, mkdir) and
-`commit` here with K106_EXPECT_VERDICTS=2."""
+`commit`, `report` and `reportrewrite` here with K106_EXPECT_VERDICTS=2."""
 import os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -160,6 +160,21 @@ for _n, _t in (('readsegment', 'EFS_MSG_GET_SEGMENT'), ('readpack', 'EFS_MSG_PAC
     KINDS[_n] = (_t, _mkr())
 
 
+# K106: the first REPORT is held in the member, the member stops, the client cuts and repeats it; with the member still stopped
+# the file is rewritten; the member resumes and runs the held first copy. The newer bytes must stand (K122).
+NEWER = bytes(reversed(DATA))
+KINDS['reportrewrite'] = ('EFS_MSG_REPORT_CHUNKS', lambda m, rd: (write_op(m, 'w-reportrewrite'), lambda v: v is True))
+
+
+def rewrite(m):
+    fd = os.open(m.path / 'w-reportrewrite', os.O_WRONLY)
+    try:
+        os.pwrite(fd, NEWER, 0)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def msg_type(work, name):
     src = work / 'layout.c'
     src.write_text('#include <stdio.h>\n#include "efs/protocol.h"\n'
@@ -220,6 +235,8 @@ def run(name):
             c.procs[held].send_signal(signal.SIGSTOP)
             t0 = time.monotonic()
             t.join(timeout=MAXWAIT)
+            if name == 'reportrewrite' and not t.is_alive() and 'error' not in res:
+                rewrite(m)
             c.procs[held].send_signal(signal.SIGCONT)
             if t.is_alive():
                 t.join(timeout=60)
@@ -264,6 +281,8 @@ def late_state_ok(name, rd, check):
     """Read back through the second mount after the late first copy ran: a mutation applied once, written data intact."""
     if name in META_KINDS:
         return check(op_state(name, rd))
+    if name == 'reportrewrite':
+        return (rd.path / ('w-' + name)).read_bytes() == NEWER
     if name in WRITE_KINDS:
         return (rd.path / ('w-' + name)).read_bytes() == DATA
     return True

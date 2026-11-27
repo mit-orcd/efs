@@ -20,7 +20,7 @@ Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|tick
  gating   which request types reach the hook: reads, the four directory mutations with an op-id, SETATTR with its op-id
           and a mask the host executes (truncate, chmod/chown, utimens), an APPEND with its ack suffix, CREATE_RETAINED
           probe=0, XATTR set/remove, HOLD and nonblocking FLOCK with their full op-id suffix (K114 receipts); a WAIT or
-          retained FLOCK, a blocking FLOCK, any of these without its suffix and REPORT (K122) are never cut;
+          retained FLOCK, a blocking FLOCK, any of these without its suffix and a REPORT without a publication id are never cut;
  ticket_halted  the PUT ticket exchange (rpc_mkfs_exchange, inode_rpc.c) against a halted leader: the wait
           ends at the exchange verdict with a transport error, so the caller's re-pick of another voter runs (K106, batch R);
  ticket_slow    the same exchange against a slow live member: the declaration is answered, the wait goes on and the reply is read;
@@ -118,12 +118,14 @@ int main(void){
  assert(!rpc_reply_wait_cut(EFS_MSG_INODE_APPEND,buf,sizeof(struct efs_msg_inode_append)));
  /* HOLD: only with its full op-id suffix, in no other length */
  for(uint32_t n=0;n<200;n++)assert(rpc_reply_wait_cut(EFS_MSG_INODE_HOLD,buf,n)==(n==sizeof(struct efs_msg_inode_hold)+EFS_OPID_WIRE_LEN));
- /* REPORT: never, with or without a publication id (K122) */
+ /* REPORT: only with a publication id (K106; the late copy is refused at apply, K122) */
  struct efs_msg_report_chunks rp;memset(&rp,0,sizeof rp);
  rp.sync=EFS_REPORT_F_SESSION;assert(!rpc_reply_wait_cut(EFS_MSG_REPORT_CHUNKS,&rp,sizeof rp));
  rp.sync=EFS_REPORT_F_SESSION|EFS_REPORT_F_SYNC;assert(!rpc_reply_wait_cut(EFS_MSG_REPORT_CHUNKS,&rp,sizeof rp));
- rp.sync=EFS_REPORT_F_SESSION|EFS_REPORT_F_PUBID;assert(!rpc_reply_wait_cut(EFS_MSG_REPORT_CHUNKS,&rp,sizeof rp));
+ rp.sync=EFS_REPORT_F_SESSION|EFS_REPORT_F_PUBID;assert(rpc_reply_wait_cut(EFS_MSG_REPORT_CHUNKS,&rp,sizeof rp));
+ rp.sync|=EFS_REPORT_F_SYNC;assert(rpc_reply_wait_cut(EFS_MSG_REPORT_CHUNKS,&rp,sizeof rp));
  assert(!rpc_reply_wait_cut(EFS_MSG_REPORT_CHUNKS,&rp,sizeof rp-1));
+ assert(!rpc_reply_wait_cut(EFS_MSG_REPORT_CHUNKS,NULL,sizeof rp));
  puts("client waiter cut: scenario PASS");return 0;}
 '''
  with tempfile.TemporaryDirectory(prefix='efs-node-waiter-gate-') as d:

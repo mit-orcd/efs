@@ -7,8 +7,10 @@ Usage: test_k114_read_sites.py getchunks|query|pinned|report|mkdir|bounded (one 
  getchunks  the hook runs once per attempt, on the connection just sent to and before its receive;
  query      an unpinned query snapshot calls the hook before its receive, then repeats on another voter (skip = failed node);
  pinned     a query pinned to a token's node is not cut (its failed receive is returned, not repeated);
- report     K114 fix 3: a REPORT through rpc_send_recv_dual_once never calls the hook (K122), run by behaviour with type 67 as
-            the real caller sends it and with other lengths and bounds; and the hook is called from exactly nine places in
+ report     K106: a REPORT with a publication id through rpc_send_recv_dual_once, with the bound the real caller sets (the default
+            or more) or none, calls the hook once per attempt and after the cut repeats the same bytes on the other dual voter
+            (the late copy is refused at apply, K122); without a publication id, or with a shorter bound, it never calls the
+            hook; and the hook is called from exactly nine places in
             the whole file (rpc_send_recv_shard_once, efs_client_rpc_getchunks_fileid, query_snapshot_rpc, rpc_send_recv_dual_once, rpc_mkfs_exchange, efs_client_rpc_readdir_cur, and since K106 efs_client_rpc_writer_view, efs_client_rpc_lane_writer_view and efs_client_rpc_publication):
             any other receive (lane bootstrap, publication retire, revoke ladder, mutations) that gains a call fails here;
  mkdir      K114 fix 3: an identified INODE_CREATE (a directory) through rpc_send_recv_dual_once calls the hook once per attempt,
@@ -134,11 +136,22 @@ if DUAL:
        cut(r,'static int rpc_send_recv_dual_once(','static int rpc_send_recv_dual('))
  # one send/receive attempt per voter, every receive fails (the member is silent); a call runs two attempts, then the deadline ends it
  calls={'report':'''
- /* REPORT as the caller sends it (recv_ms sized to the record count) and with the default bound, a short and a long request */
- static const struct{uint32_t len;int ms;}cfg[]={{200,0},{200,30000},{sizeof req,0},{sizeof req,45000}};
- for(unsigned i=0;i<4;i++){reset();
-  int rc=rpc_send_recv_dual_once(EFS_MSG_REPORT_CHUNKS,req,cfg[i].len,EFS_MSG_REPORT_CHUNKS_REPLY,&rep,sizeof rep,cfg[i].ms);
-  assert(rc==EFS_ERR_BUSY);expect("srdsrd");assert(hook_calls==0);}''',
+ /* REPORT as the caller sends it (recv_ms sized to the record count, never under the default) and with none */
+ struct efs_msg_report_chunks *h=(struct efs_msg_report_chunks *)req;
+ static const int cut_ms[]={0,EFS_IO_TIMEOUT_MS,EFS_IO_TIMEOUT_MS+15000};
+ h->sync=EFS_REPORT_F_SESSION|EFS_REPORT_F_PUBID;
+ for(unsigned i=0;i<3;i++){reset();
+  int rc=rpc_send_recv_dual_once(EFS_MSG_REPORT_CHUNKS,req,idlen,EFS_MSG_REPORT_CHUNKS_REPLY,&rep,sizeof rep,cut_ms[i]);
+  assert(rc==EFS_ERR_BUSY);expect("shrdshrd");assert(hook_calls==2);
+  assert(npick==2&&picked[0]==1&&picked[1]==2);
+  assert(nsent==2&&sent_len[0]==idlen&&sent_len[1]==idlen&&!memcmp(sent[0],sent[1],idlen));}  /* same publication id and records */
+ /* a bound shorter than the default must not wait for the probe */
+ reset();int rc=rpc_send_recv_dual_once(EFS_MSG_REPORT_CHUNKS,req,idlen,EFS_MSG_REPORT_CHUNKS_REPLY,&rep,sizeof rep,2000);
+ assert(rc==EFS_ERR_BUSY);expect("srdsrd");assert(hook_calls==0);
+ /* no publication id: never cut */
+ h->sync=EFS_REPORT_F_SESSION|EFS_REPORT_F_SYNC;
+ reset();rc=rpc_send_recv_dual_once(EFS_MSG_REPORT_CHUNKS,req,idlen,EFS_MSG_REPORT_CHUNKS_REPLY,&rep,sizeof rep,EFS_IO_TIMEOUT_MS);
+ assert(rc==EFS_ERR_BUSY);expect("srdsrd");assert(hook_calls==0);''',
   'mkdir':'''
  reset();
  int rc=rpc_send_recv_dual_once(EFS_MSG_INODE_CREATE,req,idlen,EFS_MSG_INODE_CREATE_REPLY,&rep,sizeof rep,0);

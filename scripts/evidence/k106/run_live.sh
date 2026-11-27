@@ -10,6 +10,7 @@ mkdir -p "$OUT" "$WORK"
 busy() { ss -Hltn | awk '$4 ~ /:188[0-9][0-9]$/'; }
 pass=0
 for i in $(seq -w 1 "$N"); do
+    if [ -e "$OUT.stop" ]; then echo "stopped by $OUT.stop before run $i"; N=$((10#$i - 1)); break; fi
     d=$OUT/run$i
     w=$WORK/$(basename "$OUT")-run$i
     mkdir -p "$d" "$w"
