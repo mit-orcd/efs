@@ -11,6 +11,11 @@
 
 #define QLOCK_REPORT_MS 1000u
 #define CV_MADE EFS_CV_MADE
+/* A watch left on a leaving record aborts in fault builds and wherever this is
+ * not set to 0 (the unit tests); the Makefile sets 0 for its other builds. */
+#ifndef EFS_WATCH_LEAK_ABORT
+#define EFS_WATCH_LEAK_ABORT 1
+#endif
 
 static __thread struct efs_wait_scope *t_scope;
 static __thread unsigned t_qlocks;
@@ -221,12 +226,14 @@ void efs_watch_drop(struct efs_watch *w)
     if (!w->rec)
         return;
     pthread_mutex_lock(&state_mu);
-    struct efs_watch **at = &w->rec->watches;
-    while (*at && *at != w)
-        at = &(*at)->next;
-    require(*at == w, "a watch dropped that its record does not have");
-    *at = w->next;
-    w->rec = NULL;
+    if (w->rec) { /* else its record left meanwhile and unlinked it */
+        struct efs_watch **at = &w->rec->watches;
+        while (*at && *at != w)
+            at = &(*at)->next;
+        require(*at == w, "a watch dropped that its record does not have");
+        *at = w->next;
+        w->rec = NULL;
+    }
     pthread_mutex_unlock(&state_mu);
 }
 
@@ -351,6 +358,9 @@ void efs_wait_scope_leave(struct efs_wait_scope *s)
         return;
     require(t_scope == s, "a scope left out of order or on another thread");
     require(t_qlocks <= s->qlocks, "a scope left holding a lock");
+    unsigned leaked = 0;
+    const struct efs_watch *first = NULL;
+    const struct efs_cv *first_cv = NULL;
     if (s->joined) {
         __atomic_sub_fetch(&s->rec->joined, 1, __ATOMIC_ACQ_REL);
     } else if (s->rec == &s->own) {
@@ -358,10 +368,27 @@ void efs_wait_scope_leave(struct efs_wait_scope *s)
                 "a record left while a job has joined it");
         pthread_mutex_lock(&state_mu);
         require(!s->own.steps, "a record left with an open step or wait");
+#if EFS_FAULTS || EFS_WATCH_LEAK_ABORT
         require(!s->own.watches, "a record left while it is watched");
+#endif
+        /* An abort here would fail every open file and lose buffered writes:
+         * unlink, so that the owner's late drop does nothing and a reader of
+         * watch.rec finds no record in the dead frame. */
+        for (struct efs_watch *w; (w = s->own.watches) != NULL; leaked++) {
+            if (!leaked) {
+                first = w;
+                first_cv = w->cv;
+            }
+            s->own.watches = w->next;
+            w->rec = NULL;
+        }
         pthread_mutex_unlock(&state_mu);
     }
     t_scope = s->prev;
+    if (leaked)
+        fprintf(stderr, "progress-contract broken: a record left while it is "
+                "watched, unlinked and continuing (watches=%u first=%p cv=%p)\n",
+                leaked, (const void *)first, (const void *)first_cv);
 }
 
 struct efs_wait_scope *efs_wait_current(void)

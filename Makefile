@@ -33,6 +33,10 @@ CFLAGS = -O3 -g -fno-omit-frame-pointer -march=native -mtune=native \
          -DEFS_BUILD_TIME='"$(EFS_BUILD_TIME)"' $(EXTRA_DEFS)
 ifeq ($(EFS_FAULTS),1)
 CFLAGS += -DEFS_FAULTS=1
+else
+# K171: a watch left on a leaving wait record is logged and unlinked (progress.c);
+# fault builds and the unit tests abort on it.
+CFLAGS += -DEFS_WATCH_LEAK_ABORT=0
 endif
 # Separate instrumentation-only build; never enable in normal acceptance.
 ifeq ($(EFS_PUT_PHASE_DIAGNOSTICS),1)

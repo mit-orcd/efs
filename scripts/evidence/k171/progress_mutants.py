@@ -242,6 +242,10 @@ MUTANTS = {
         'require(*at == w, "a watch dropped that its record does not have");', 'if (!*at) return;'),
     'a record may be left watched': (
         'require(!s->own.watches, "a record left while it is watched");', ''),
+    'a fault build goes on past a leaked watch': (
+        '#if EFS_FAULTS || EFS_WATCH_LEAK_ABORT', '#if EFS_WATCH_LEAK_ABORT'),
+    'a leaked watch stays set': ('            w->rec = NULL;\n        }\n        pthread', '        }\n        pthread'),
+    'a leaked watch is not reported': ('    if (leaked)\n', '    if (0)\n'),
     'a scope may be left holding a lock': (
         'require(t_qlocks <= s->qlocks, "a scope left holding a lock");', ''),
     'a scope may be left out of order': (

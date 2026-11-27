@@ -2237,8 +2237,20 @@ static void die(const char *name)
     } else if (IS("worker_unknown")) {
         efs_line_busy(&line, 1, &me.own);
     } else if (IS("leave_watched")) {
+        static struct efs_watch second;
         efs_watch_set(&seen, &me.own, &gcv);
+        efs_watch_set(&second, &me.own, &other_cv);
         LEAVE(me);
+        /* Reached only where the leak does not abort. */
+        assert(!seen.rec && !second.rec && !efs_wait_current());
+        efs_watch_drop(&seen); /* the owner's late drop */
+        ENTER(inner); /* both can be set again, on a new record */
+        efs_watch_set(&seen, &inner.own, &gcv);
+        efs_watch_set(&second, &inner.own, &other_cv);
+        efs_watch_drop(&second);
+        efs_watch_drop(&seen);
+        LEAVE(inner);
+        fputs("SURVIVED\n", stderr);
     } else
         assert(!"no such case");
 }
@@ -2665,6 +2677,22 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
             r = run(exe, ['die', name], prefix=[])
             assert r.returncode != 0 and f'progress-contract broken: {message}\n' in r.stderr, \
                 (name, r.returncode, r.stderr[-2000:])
+    # A product build logs a leaked watch and goes on; the other breaks, and a
+    # fault build for the leak too, still abort.
+    left = 'progress-contract broken: a record left while it is watched'
+    exe = build(d, 'product', STEPPED, ['-DEFS_WAIT_HOOKS', '-DEFS_WATCH_LEAK_ABORT=0'])
+    r = run(exe, ['die', 'leave_watched'])
+    assert r.returncode == 0 and 'SURVIVED\n' in r.stderr and \
+        r.stderr.count(left + ', unlinked and continuing (watches=2 ') == 1, \
+        (r.returncode, r.stderr[-2000:])
+    for name in ('leave_joined', 'leave_open_step', 'leave_holding'):
+        r = run(exe, ['die', name], prefix=[])
+        assert r.returncode != 0 and f'progress-contract broken: {DIE[name]}\n' in r.stderr, \
+            (name, r.returncode, r.stderr[-2000:])
+    exe = build(d, 'faults', STEPPED, ['-DEFS_WAIT_HOOKS', '-DEFS_WATCH_LEAK_ABORT=0',
+                                       '-DEFS_FAULTS=1'])
+    r = run(exe, ['die', 'leave_watched'], prefix=[])
+    assert r.returncode != 0 and left + '\n' in r.stderr, (r.returncode, r.stderr[-2000:])
     exe = build(d, 'threads', THREADS, ['-DEFS_WAIT_B_MS=200'])
     passed(run(exe), 'threaded')
 print('K171 progress waits: stepped-clock cases, contract aborts, log lines and threads PASS')

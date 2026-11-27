@@ -89,8 +89,12 @@
  * Lifetime. A record lives in its outermost scope's frame. progress.c aborts
  * with a "progress-contract" line if a scope is left out of order or on
  * another thread, or with a qlock taken inside it still held, and if the
- * outermost one is left while another thread has joined the record, a step or
- * wait on it is open, or it is watched.
+ * outermost one is left while another thread has joined the record or a step or
+ * wait on it is open. If it is left while watched, a fault build or a unit test
+ * aborts too; a product build logs the same prefix, unlinks every watch (a
+ * later drop does nothing, watch.rec reads NULL) and continues. That leak stays
+ * a bug: what the watch stood for (a slot, a window) is still taken, and a
+ * reader that took watch.rec just before the unlink can still reach the record.
  *
  * A hand-over slot (efs_progress_hand_over) lives inside an object: drop every
  * watch of it before the object is freed. progress.c cannot see that happen.

@@ -2315,7 +2315,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "59ff72fa05dbe9fe2d31da27eacb2c9db5fe636645b3897fd0cad4ea8070f3d4",
+    "Makefile": "f9535cf1dbc4f97ad779eec2964a10b375af84819e12cf405136400d2000ca94",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -2325,7 +2325,7 @@
     "docs/how-it-works/architecture.md": "da3431b6806a943bf62c56d79a334fadb41acb1cef32b57ac4459c5d82944a0c",
     "docs/how-it-works/design-rationale.md": "fed1250fdfcd780a8a62f695783a9aa8531217b703b44ab743eddd99625cb701",
     "docs/how-it-works/developing.md": "d964650c84fa66fdb4ea38b4500d6519bf76957538f5a1fdb4086a2f0de48c2e",
-    "docs/how-it-works/diagnostics.md": "7aed61729287a98b9570593a049d5d7e04638bae1dc2ed35325fa023ac4f9275",
+    "docs/how-it-works/diagnostics.md": "5b729f200d1982e8d5374f676c438417a91e86ccf1689f6bd171a672824bc8af",
     "docs/how-it-works/failure-routes.md": "997fcb0e6520cbf86fb612d9df6e2f528b9ae7552914c6f84d565956ab09eef6",
     "docs/how-it-works/failure-tolerance.md": "39d472b112513e0741ab6cf88c5372bce0f1a306aa0aae733e191148efb9ebb2",
     "docs/how-it-works/metrics.md": "f513f16faf6b137f56f6570ad19a5ef63930a79c470ba270487b8fade5a0c3b7",
@@ -2824,7 +2824,7 @@
     "scripts/evidence/k171/pool_mutants.py": "70f51689049569599bc2d713c37c6a7d041a496ce067c856546900779640b7d9",
     "scripts/evidence/k171/progress_before.py": "b0909f9b28db348ba17f7e7d0e6fcd7fc3a05ee0a5e05b43a2d02d3e0cc8b398",
     "scripts/evidence/k171/progress_linux.sh": "42a1d6d8e63134ddcf1041e9c36be4223979e515ba590507f640b812be82f4f3",
-    "scripts/evidence/k171/progress_mutants.py": "ac5ec84c148e8bba4ffd81a8899acb2f6bfad7c824fc01d01c0a983342baa252",
+    "scripts/evidence/k171/progress_mutants.py": "88031d1856a274abba7199870c755293d049f1da5015831d6dac5ac17e1e4c33",
     "scripts/evidence/k171/progress_wake_bench.py": "a4dc76cc07c01283543f4251255ae0d71676bc662864d198a49cd859b6b79507",
     "scripts/evidence/k171/sliced_run.py": "3b490699e2240d2379d5da681a0326bcb9bd88842bd0752621a48aa8e4df4e75",
     "scripts/evidence/k171/stage_busy_probe.py": "6238e4a3b2b986be588b58d0b3ac9257098250172e09305656df0ecf63ae21c4",
@@ -3353,8 +3353,8 @@
     "src/client/metadata_read_route.h": "14d742d17370d118877ebe32e63592c95c1943656713326eb62e75b9bcc5a013",
     "src/client/node_cache.c": "6f52d768e1c384f461c7b320b937560dced572828ee7c440f3638703ef6b2374",
     "src/client/ops.c": "0f1a4db9dfbc61c821c71b8ca8d565df88f19530111cfa46b5ad0e0f9c6701d4",
-    "src/client/progress.c": "1582bee5f119973e9f957d94afb2f23b06165cf5aa5f6fd482cba17e6dd1b3c4",
-    "src/client/progress.h": "06b9729dbd9ec53e298c030b4f7feb23de13c603618ae5e2920c2ad62624d52e",
+    "src/client/progress.c": "77e00e66fa140fc1588f01e96740af864b1711d75519e468056a079378f8449e",
+    "src/client/progress.h": "dc8eb84ba17b91eaa334666340fde9d71c7d92f80754a649e31bbeccde2f262b",
     "src/client/publication_ack_owner.c": "5282034a23b12cbf94a9ba208982168d297eb684b7071d4424c91a306e0eacf1",
     "src/client/publication_writeback.c": "95dbf4dd3f40f65c88568a6f34830df2f74bfb263df2a63a7db0ad30f172947d",
     "src/client/put_phase.c": "eca5cd0bfb1f9576f05d482c5a0c75f437daa25169175cf79c45051de1e909ee",
@@ -4150,7 +4150,7 @@
     "tests/test_k171_buffer_admission.py": "8efa005efe619db42c18e3850d9b935edc808b756c9ccb97ce79b4841f875076",
     "tests/test_k171_close_slow_put.py": "39a5f75871aabe0da47c94d4f39d8496cabada388d0c76a8475ae880b839909a",
     "tests/test_k171_held_unit_deadline.py": "06ef06a4c5276971e69ca72019a4019e2b267cd18197334127cec4bf7ea283b5",
-    "tests/test_k171_progress.py": "eb0c4934959d6e77ecb9df2b4d0103e71cbbb96a2a183460e026c4f9fc516d9d",
+    "tests/test_k171_progress.py": "d3e3d12ae101a46beb5e39d97740d84623d220f1628a97734180788aecd4cabe",
     "tests/test_k171_report_wait.py": "58160ad2a1e04c424793350f392440741cd09d09d06b255b044804fa4f85814b",
     "tests/test_k171_ticket_wait.py": "71b8f03c05d49288fb350b46f6a21749c1718c1a14a16e99f0688602aacf4474",
     "tests/test_k21_flock_admission.py": "de6664cdbd0c1b1d36c6589a4bb95aeb9852a39af4d127ea43655fe473944477",
@@ -4696,5 +4696,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "3bd412cb312d4dbb75bdf1128788cc727bf5e188"
+  "source_commit": "2c8200117a4a7ae4291eaa43ad26fced4dc5a586"
 }
