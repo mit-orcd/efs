@@ -1651,11 +1651,11 @@ living documents stay here, including the dated
 
 ### Current
 
-[K170 Linux qualification — HOLD](../status/2026-11/k170-linux-qualification-20261125.md): exact-source Linux gates in progress; append reservation-tail and historical EIO remain open; soak stopped.
+[K170 Linux qualification — scoped PASS](../status/2026-11/k170-linux-qualification-20261125.md): product, mounted, sanitizer and corrected latch/reclaim gates qualified; original full-suite incomplete/failure receipts retained. Append reservation-tail, historical EIO and host-limited gates remain open; soak stopped.
 
-[K170 nonappend acceptance-gate refusal](../status/2026-11/k170-acceptance-refusal-20261125.md): production-extracted deadline-to-EIO defect reproduced; nonappend explicit refusal/exact-prefix fix passes local native and ASan/UBSan controls. Append matches frozen baseline in 13 parity cases; the separate preexisting reservation-tail regression remains FAIL/OPEN. Linux qualification of this fix remains NOTRUN; historical intermittent 32-writer EIO cause remains unproven. K170 HOLD; soak stopped.
+[K170 nonappend acceptance-gate refusal](../status/2026-11/k170-acceptance-refusal-20261125.md): production-extracted deadline-to-EIO defect reproduced; nonappend explicit refusal/exact-prefix fix passes local native and ASan/UBSan controls. Append matches frozen baseline in 13 parity cases; the separate preexisting reservation-tail regression remains FAIL/OPEN. Targeted Linux and mounted controls PASS on 7aed3306; full runtime had zero correctness failures but remains INCOMPLETE; full ASan passed, TSan reclaim failure corrected and all affected native/ASan/TSan fixtures passed. Historical intermittent32-writer EIO remains unproven; soak stopped.
 
-[K170 Linux fixture correction](../status/2026-11/k170-linux-fixture-correction-20261125.md): parent reported full normal/fault links and core fixtures PASS, followed by GCC rejection of a branch fixture before execution. Formatting/archive-identity correction passed Linux retest per parent; PUT-pool GCC TSan fence-warning build correction passes local native/ASan controls, GCC TSan retest pending. K170 remains HOLD; soak stopped.
+[K170 Linux fixture correction](../status/2026-11/k170-linux-fixture-correction-20261125.md): parent reported full normal/fault links and core fixtures PASS, followed by GCC rejection of a branch fixture before execution. Formatting/archive-identity correction passed Linux retest per parent; PUT-pool GCC TSan fence-warning build correction passes local native/ASan controls, GCC TSan retest passed on Linux. Final scoped qualification is recorded above; unrelated open gates and stopped soak remain unchanged.
 
 [P3-C private rehabilitation](../../results/stage3/p3c-rehabilitation-20261125.md): local correctness and mutation controls PASS; [mutation tool](../../scripts/evidence/p3c/mutations.py) and tests separable from the private optimization. Frozen P1, end-to-end A/B, Linux and affected Stage 2 remain NOTRUN. No performance acceptance or soak restart.
 [Proof experiment rehabilitation](../status/2026-11/stage3-proof-rehabilitation-20261125.md): portable GETCHUNKS safety oracle and bounded negative controls PASS locally on current scalar code and a private overlap candidate. Test/tool subset only; failed-first helper drain remains a product limitation. P1, real A/B and affected Stage 2 gates NOTRUN; P3-E/F remain OPEN.
@@ -1812,6 +1812,7 @@ Private mount-inspection/live control: `scripts/evidence/cgroup-budget/mountguar
 ENOMEM diagnostic-only tools: [enomem-admission/README.md](../../scripts/evidence/enomem-admission/README.md) [enomem-admission/capture.h](../../scripts/evidence/enomem-admission/capture.h) [enomem-admission/discriminator.py](../../scripts/evidence/enomem-admission/discriminator.py) [enomem-admission/terminal.h](../../scripts/evidence/enomem-admission/terminal.h) [enomem-admission/test_capture.py](../../scripts/evidence/enomem-admission/test_capture.py) [enomem-admission/test_discriminator.py](../../scripts/evidence/enomem-admission/test_discriminator.py) [enomem-branches/run.py](../../scripts/evidence/enomem-branches/run.py) remain local controls; launcher and mounted qualification OPEN.
 
 - [P1 tooling integration](../status/2026-11/p1-tooling-integration-20261125.md): local accounting, bounded closure and scratch ownership controls PASS; live qualification and Stage 3 remain OPEN.
+- [Packer compaction findings](../status/2026-11/packer-compaction-findings-20261127.md): starvation, pending records and rising dead bytes shown live at `ced200c52` (defects); fix on `claude/pk-packer-compaction-10d2c6` measured PASS, full gate NOTRUN, not merged.
 
 
 ## Appendix 2 — Work queue — ordered items and source findings
@@ -11066,7 +11067,10 @@ and encodes it 2+1.
    records; a replaced packed record is released. Other members are
    CANCELLED (dead bytes).
 4. `PACK_CANCEL` (MD 75) abandons remaining PENDING records (failed copy,
-   deposed packer).
+   deposed packer). Before each pass the leader's packer also cancels every
+   segment that still has one, its own included: none of its copies is in
+   flight then, and an admission or cancel reported failed may have
+   committed.
 
 A copy with two fragments acknowledged and the third not (a member down
 before the heartbeat says so, or refusing) switches only after
@@ -11146,9 +11150,14 @@ candidates are kept. Priority is `0.5 × live fraction + 0.5 × coldness`:
 - the live-fraction term clears tiny holes first;
 - coldness is age over 24 h, capped at 1; compacted output counts as cold.
 
-So a cluster left idle or read-only long enough ends with no holes. Live
-records are read back and switched into cold segments, the same way
-packing switches files. Compaction runs on three triggers:
+So a cluster left idle or read-only long enough ends with no holes but
+those in segments it cannot move. Live records are read back and switched
+into cold segments, the same way packing switches files. One pass builds one
+output and takes a source whole or not at all (its live records must fit),
+so each source it copies is freed and the ledgers' dead bytes do not grow. A
+candidate that yields nothing (every file open, or the segment unreadable),
+or a lone underfilled one with nothing to merge with, is passed over for ten
+idle periods, so it does not keep the ones ranked below it waiting. Compaction runs on three triggers:
 
 - **Idle:** after 60 s without busy load, a batch of up to 256 output
   segments, capped at 10 s of work per batch, repeated every 60 s while
