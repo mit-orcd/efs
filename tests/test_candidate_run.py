@@ -164,8 +164,11 @@ class Plan(unittest.TestCase):
         head = 's\tmember\tdata_bytes\tgc_pending\ttree_files\ttree_bytes\n'
         self.assertIn(head[:-1].replace('\t', '\\t'), (ROOT / 'scripts/evidence/k17/c1_one_host.py').read_text())
 
-        def series(garbage, end=3600):  # 30 s samples of 3 members holding a 1 GB tree
-            return head + ''.join(f'{s}\t{m}\t{int(garbage(s) + 5e8)}\t0\t10\t1000000000\n' for s in range(30, end + 1, 30) for m in (1, 2, 3))
+        def series(garbage, tree=lambda s: 1e9, end=3600):  # GENERATED: 30 s samples of 3 members, data = garbage + tree/2
+            return head + ''.join(f'{s}\t{m}\t{int(garbage(s) + tree(s) / 2)}\t0\t10\t{int(tree(s))}\n' for s in range(30, end + 1, 30) for m in (1, 2, 3))
+
+        def line(base, share):  # base at the middle of the last 30 min, changing by `share` of it over those 30 min
+            return lambda s: base * (1 + share * (s - 2700) / 1800)
         with tempfile.TemporaryDirectory() as d:
             k17 = Path(d) / 'faults/scripts/evidence/k17'
             k17.mkdir(parents=True)
@@ -174,12 +177,19 @@ class Plan(unittest.TestCase):
                 'import os, shutil, sys\nfrom pathlib import Path\nout = Path(sys.argv[sys.argv.index("--work") + 1]) / "out"\n'
                 'rc = int(os.environ["C1_RC"])\nif rc != 3:\n    out.mkdir(parents=True)\n    shutil.copy(os.environ["SERIES"], out / "space.tsv")\n'
                 'print("VERDICT K17", {0: "PASS", 1: "FAIL", 3: "NOTRUN"}[rc])\nsys.exit(rc)\n')
-            cases = (('plateau', series(lambda s: 1e9 + (s % 120) * 1e6), 0, 'PASS', 'VERDICT K17 PASS'),  # name, series, harness rc
-                     ('over the bound', series(lambda s: 4.2e9 if s == 900 else 1e9), 0, 'FAIL', 'above 4.1 GB'),
-                     ('climbing', series(lambda s: 2e8 + s * 5e5), 0, 'FAIL', 'still climbing'),
-                     ('cut short', series(lambda s: 1e9, end=3000), 0, 'NOTRUN', 'reclaim INCOMPLETE'),
-                     ('harness failed', series(lambda s: 1e9), 1, 'FAIL', 'VERDICT K17 FAIL'),
-                     ('harness refused', '', 3, 'NOTRUN', 'VERDICT K17 NOTRUN'))
+            climb = lambda s: 2e8 + s * 5e5  # noqa: E731
+            cases = (  # name, series, harness rc, group verdict, text that says why
+                ('generated: flat', series(lambda s: 1e9 + (s % 120) * 1e6), 0, 'PASS', 'VERDICT reclaim FIXTURE'),
+                ('generated: grows with the tree', series(climb, lambda s: 4 * climb(s)), 0, 'PASS', 'garbage 1.550 GB (+0.900)'),
+                ('generated: 10.5 % up, tree 1.2 % up', series(line(1e9, .105), line(2e9, .012)), 0, 'PASS', 'VERDICT reclaim FIXTURE'),
+                ('generated: over the bound', series(lambda s: 4.2e9 if s == 900 else 1e9), 0, 'FAIL', 'above 4.1 GB'),
+                ('generated: ratio rising', series(climb, lambda s: 1e9 + s * 5e4), 0, 'FAIL', 'ratio rising'),
+                ('generated: 10.5 % up, tree 0.9 % up', series(line(1e9, .105), line(2e9, .009)), 0, 'FAIL', 'while the tree did not grow'),
+                ('generated: up, empty tree', series(climb, lambda s: 0), 0, 'FAIL', 'while the tree did not grow'),
+                ('generated: cut short', series(lambda s: 1e9, end=3000), 0, 'NOTRUN', 'reclaim INCOMPLETE'),
+                ('recorded: node9900, Nov 27', (ROOT / 'tests/k17_space_20261127.tsv').read_text(), 0, 'PASS', 'ratio 0.588 (-0.003)'),
+                ('generated: harness failed', series(lambda s: 1e9), 1, 'FAIL', 'VERDICT K17 FAIL'),
+                ('harness refused', '', 3, 'NOTRUN', 'VERDICT K17 NOTRUN'))
             for n, (name, text, c1, want, why) in enumerate(cases):
                 (Path(d) / 'series.tsv').write_text(text)
                 cmd = g['command'].replace('{FAULTS}', f'{d}/faults').replace('{DIR}', f'{d}/{n}')

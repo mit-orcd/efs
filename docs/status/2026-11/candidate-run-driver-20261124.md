@@ -56,7 +56,7 @@ python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--inc
 - **`--incomplete-ok`** accepts an interrupted or crashed attempt and folds in, per row, what its `groups.tsv` recorded: a FAIL, or a group that was `started` with no record (NOTRUN, "started, no record").
 - **`--ignore DIR:GROUP`** (repeatable): after reading its log, the operator leaves one inconclusive (NOTRUN) group of one attempt out; the table says "ignored by operator: DIR:GROUP, was NOTRUN (note)". A FAIL cannot be ignored (the table says so); a typo is an error.
 - Before a group runs, `groups.tsv` gets a `started` line (and `results.tsv` is rewritten); the result replaces it.
-- **What combine may mix:** attempts of different hosts and transports, and a second attempt of a group, all of one commit and one plan hash. It cannot mix a part of a batch label into a PASS: a label (and the whole batch for `*` rows) reads PASS in an attempt only when that attempt ran every repetition of it and its driver recorded the group, so a ceiling-cut NOTRUN is answered only by another attempt that ran the whole label. Without `--ignore` the cut keeps the row NOTRUN. Read the cut log before ignoring it: a repetition that hung is in it, and a later PASS does not explain it.
+- **What combine may mix:** attempts of different hosts and transports, and a second attempt of a group, all of one commit and one plan hash. It cannot mix a part of a batch label into a PASS: a label (and the whole batch for `*` rows) reads PASS in an attempt only when that attempt ran every repetition of it and its driver recorded the group, so a ceiling-cut NOTRUN is answered only by another attempt that ran the whole label. Without `--ignore` the cut keeps the row NOTRUN. Read the cut log before ignoring it: a repetition that hung is in it, and a later PASS does not explain it. An ignored cut plus a second attempt that ran only part of the label reads NOTRUN; combine does not refuse it (coordinator, Nov 27: that is fail-closed; a test pins it).
 
 ## What the driver does
 
@@ -78,7 +78,7 @@ python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--inc
 | DC | `scripts/decoder_check.py --jobs 26`: 1 if any target failed or ran past its duration plus 60 s; 77 (NOTRUN) on a host with fewer than 52 cores |
 | Q3T to Q9R | `scripts/qualify.py run`: 0 PASS, 1 FAIL, 3 NOTRUN; rows use the gates in `run.json`. A gate of an RDMA cell needs the transport proof below, else it is NOTRUN |
 | OT, OR | `scripts/evidence/x6/own_runs.sh`: 1 if any `.cmds` file failed; `run_cmds.sh`: 1 if any repetition's command exited non-zero. The per-command logs are also read for the verdict lines |
-| Hg | `c1_one_host.py`'s exit; when it passed, `space_series.py`'s: 1 (and `VERDICT K17 FAIL reclaim PRODUCT`) when a member's garbage is above 4.1 GB or still climbing over the last 30 min, 3 (NOTRUN) when a member has no sample in the last 5 min |
+| Hg | `c1_one_host.py`'s exit; when it passed, `space_series.py`'s: 1 (and `VERDICT K17 FAIL reclaim PRODUCT`) when a member's garbage is above 4.1 GB, or the reclaim rule of Nov 27 (K017 section below) finds a rising ratio or garbage rising without the tree; 3 (NOTRUN) when a member has no sample in the last 5 min |
 | SC | ten runs of `tests/test_k38_shared_chunk_pressure.py --clients 2`, `exit 1` on the first non-zero (the test asserts on EIO and torn reads; not re-read here) |
 | SANA, SANT | `tests/sanitizer_check.sh asan` and `tsan`, one group each: 1 on a failed run, 3 NOTRUN without the runtime. TCP on node9900: the script never reads `EFS_RDMA_DEV` and K049's `rdma_handler_alignment` needs no HCA |
 | E3 | `tests/test_e3_catchup.py 3` and `5`: non-zero on a mismatch |
@@ -136,14 +136,14 @@ Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/
 - **Batches, per repetition:** `run_cmds.sh` (from the logs under `$T`) and `tests/k33_daemons.py` `stop_all` (before the test deletes its directory) write `MEMBER-TRANSPORT <log> <line>` for every member and mount log and `MEMBER-TRANSPORT-NONE <log>` for one without a line. A repetition needs at least one member on rdma, no NONE line and no other transport line anywhere in its log.
 - **Limit:** a member whose log neither collector sees (another file name, or a harness that deletes its directory without `stop_all`) is not checked; a repetition with no member line at all is NOTRUN. A restart that died before printing leaves the earlier start's line.
 
-A prototype of this rule (not the committed code), run read-only over the dry run's cells: every member log it found on the shared home for `Q3R`, `Q6R`, `Q9R` showed rdma, except that **gate `soak` of `Q3R` ran on TCP** (7 members and 5 mounts logged `transport tcp`), which the old device-only check could not see. No plan row asks that gate; that `qualify.py`'s soak gate ignores the cell's transport is a follow-up. One loopback member log per cell is over 50 MB, was not copied and was not read. The committed code has not been replayed over real logs. Over TCP the new collectors ran on xorinox (Nov 27, commit `342469220`, review table below); they have not run on an RDMA host, and how many `OR` repetitions they will prove is not known.
+A prototype of this rule (not the committed code), run read-only over the dry run's cells: every member log it found on the shared home for `Q3R`, `Q6R`, `Q9R` showed rdma, except that **gate `soak` of `Q3R` ran on TCP** (7 members and 5 mounts logged `transport tcp`), which the old device-only check could not see. No plan row asks that gate; that `qualify.py`'s soak gate ignores the cell's transport is a follow-up. One loopback member log per cell is over 50 MB, was not copied and was not read. The committed code has not been replayed over real logs. **Status: unit-tested and live over TCP only** (xorinox, Nov 27, commit `342469220`, review table below). How many `OR` repetitions the proof will pass is not known. Owed (coordinator, Nov 27): one live check of the committed code on fstor007, a single `Q3R` gate or one batch repetition with one member forced to tcp to see the refusal, in a slot after K171's window.
 
 ## Review of `e84822659` (independent, Nov 26): what changed
 
 | item | change |
 | --- | --- |
 | test time | no ceiling waits out the wall clock (a 1 s ceiling is reached when the group's command writes to a fifo), one efsd stub per commit, no orphan holding the output open; 42 tests in about 10 s on the Mac, and 48 runs in six rounds of eight parallel copies all passed in 15 to 19 s (before: 34 tests in 19.5 s here, 112 s on the reviewer's load). On xorinox (16 CPU, Python 3.12.15, not a gate host) at `342469220`: three runs alone 4.4 to 4.6 s, eight in parallel all passed within 4.8 s. Found on the way, both fixed in the driver: a driver that died inside a group left SIGINT and SIGTERM blocked, so every later kill in the same process took 10 s; a stop request that arrived while a group was starting left its processes running |
-| K017 reclaim | `Hg` runs `space_series.py` after a passed run (table above). Ceiling 3,720 -> 4,100 s: the passing 3,600 s run of Nov 27 on node9900 took 3,720 s, so the old ceiling left no time to judge the series; 3,720 s plus 10 percent, **raised on this branch, for the coordinator's ruling**. The [recorded series of that run](candidate-dry-run-20261126.md) reads PRODUCT (still climbing) under this rule; the test cases are generated series |
+| K017 reclaim | `Hg` runs `space_series.py` after a passed run (table above). Ceiling 3,720 -> 4,100 s: the passing 3,600 s run of Nov 27 on node9900 took 3,720 s, so the old ceiling left no time to judge the series; 3,720 s plus 10 percent (kept, coordinator, Nov 27: a ceiling equal to a passing run's time cuts every pass; it is not a product timeout). The reclaim rule changed on Nov 27 (below); the test cases are series labelled generated, plus a replay of that run's recorded series |
 | K106 | quota justified, ceiling 1,300 s (above) |
 | cut batch | exit 1, labels listed; combine rule above |
 | RDMA proof | every member and mount (above). Live check on xorinox over TCP, same commit: `make efsd efs-fuse efs-mgmt tests/faults/efsd`, then `run_cmds.sh` over `tests/test_operator_workflows.py` (8 s, PASS) and `tests/test_k102_removed_inode_flush.py` (20 s, PASS): each log holds a `MEMBER-TRANSPORT` line for every member and mount log, no `-NONE`, and the driver's repetition rule reads them as not RDMA (`transport tcp`); no daemon, mount or work directory left |
@@ -238,7 +238,7 @@ Purpose: prove `scripts/soak.py --transport` with the 15 minute `rehearsal` prof
 
 ## K017 rerun: quota and reclaim rule (set Nov 26, before the run)
 
-Run on Nov 27: [result](candidate-dry-run-20261126.md) (harness PASS, reclaim finding: garbage still climbing).
+Run on Nov 27: [result](candidate-dry-run-20261126.md) (harness PASS; the reclaim rule below, set before the run, read it as still climbing and was **replaced after the run**; under the replacement it is not a finding).
 
 The Nov 26 dry run's Hg group refused writes on quota from about 3100 s at 1 GiB per member, so K017 FAILs in that
 table (K017 verdict unchanged by anything below). One rerun on node9900 after the TCP half, own result:
@@ -263,6 +263,14 @@ python3 scripts/evidence/k17/space_series.py W/out/space.tsv
   tree bytes, per member. Product finding, even on a pass: garbage above 4.1 GB, or a line fitted over the last 30 min
   rising more than 10 % of that window's median. Otherwise the fixture explains the Nov 26 refusal. Report min, median
   and max per 10 min. A quota refusal at 6 GiB ends it: send the series, no second quota.
+
+**Reclaim rule since Nov 27 (coordinator; replaces the last bullet above, after the run).** That rule is ill-posed for
+this workload: its live data grows for the whole run, so garbage that follows live data read as climbing.
+`space_series.py` now says PRODUCT (exit 1) when, on any member, garbage is above 4.1 GB; or garbage over half the tree
+bytes (the ratio) rose over the last 30 min by more than 10 % of its value; or garbage rose by more than 10 % over the
+last 30 min while the tree bytes did not grow (1 % at most). "Rose" is the change of the line fitted over those 30 min,
+"its value" the window's median (the same measure as before). Garbage that rises with a growing tree and no such rise of
+the ratio is printed, not a finding. Missing samples in the last 5 min stay NOTRUN.
 
 ## After the dry run on node9900: K017 rerun, then DC alone
 

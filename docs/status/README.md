@@ -18,7 +18,7 @@ living documents stay here, including the dated
 
 ## Current
 
-[Candidate dry run, Nov 26](2026-11/candidate-dry-run-20261126.md): FAIL on devel `6ede10a1e`: 29 K rows FAIL, 101 PASS, 7 NOTRUN (TCP and RDMA hosts, soaks and stalled-follower runs left out). Most failures are two batch groups (a ceiling, one failed repetition); no row moves state. K017 rerun (Nov 27): harness PASS, reclaim finding (garbage still climbing, at most 0.60 GB per member). `DC` and a second batch attempt owed.
+[Candidate dry run, Nov 26](2026-11/candidate-dry-run-20261126.md): FAIL on devel `6ede10a1e`: 29 K rows FAIL, 101 PASS, 7 NOTRUN (TCP and RDMA hosts, soaks and stalled-follower runs left out). Most failures are two batch groups (a ceiling, one failed repetition); no row moves state. K017 rerun (Nov 27): harness PASS; reclaim no finding under a rule changed after the run (at most 0.60 GB garbage per member, ratio to the tree not rising); its `pub-stale` criterion open (n1 67). `DC` and a second batch attempt owed.
 
 [K170 Linux qualification — scoped PASS](2026-11/k170-linux-qualification-20261125.md): product, mounted, sanitizer and corrected latch/reclaim gates qualified; original full-suite incomplete/failure receipts retained. Append reservation-tail, historical EIO and host-limited gates remain open; soak stopped.
 

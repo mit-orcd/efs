@@ -199,18 +199,26 @@ shown: the proof fix is newer than this run).
 
 ## Addendum Nov 27: K017 rerun with a 6 GiB quota
 
-**Harness: PASS. Reclaim series: PRODUCT finding** by the [rule fixed before the run](candidate-run-driver-20261124.md):
-garbage was **still climbing** over the last 30 min (+0.14 GB per 30 min on each member, more than 10 % of the window's
-median). There is no plateau. It stayed at most 0.599 GB per member against the 4.1 GB bound, and no write was refused
-on quota. The dry run's table above is unchanged.
+**Harness: PASS. Reclaim series: no finding, under a rule changed after the run.** Under the
+[rule fixed before the run](candidate-run-driver-20261124.md) (Nov 26) the series read **PRODUCT, still climbing**
+(+0.14 GB per 30 min on each member). The coordinator, whose rule it was, replaced it on Nov 27, after seeing this
+series: it read a rise of more than 10 % as a finding whatever the tree did, while the live data of this workload grows
+for the whole run (tree +28 % over the last 30 min), so garbage that merely follows live data read as a finding. Under the
+[new rule](candidate-run-driver-20261124.md) the series is not a finding. Garbage stayed at most 0.599 GB per member
+against the 4.1 GB bound and no write was refused on quota. The K017 row's `pub-stale` criterion is open (figures
+below). The dry run's table above is unchanged.
 
 - **Where and what:** node9900, `EFS_FAULTS=1` tree of the dry run (`efsd` `d5ef6691…`, `efs-fuse` `43ba48a3…`,
   `efs-mgmt` `e6c2b280…`, the same hashes as the dry run's identity file), `c1_one_host.py` `12f815b4…` and
   `space_series.py` `915609ca…` from `e84822659`. Command: [after_dry_run.sh](../../../scripts/evidence/s6/after_dry_run.sh):
   a 150 s smoke (PASS; the four smoke checks passed), then `c1_one_host.py --seconds 3600 --work W`.
-- **Run:** started 03:52:52Z, verdict written 04:54:52Z (3,720 s wall). `VERDICT K17 PASS`: `verified_bad=0`,
-  `mismatch=0`, `errors=0` on both clients, `missing_not_deleted_by_B=0`, `reappeared=0`, no `publish-stalled` or
-  `flush-meta` line; 67 `pub-stale` refusals (criterion open, not in the verdict).
+- **Run:** started 03:52:52Z, verdict written 04:54:52Z (3,720 s wall), `VERDICT K17 PASS`.
+- **The row's criteria** ([K017](../k/K017.md)): `publish-stalled` 0 lines and `flush-meta` 0 lines in both mount logs
+  and all three member logs; `errors=0`, `mismatch=0`, `verified_bad=0` on both clients; cross-check
+  `missing_not_deleted_by_B=0` (of 7,656 files A lost) and `reappeared=0` (the one-host harness computes the
+  cross-check itself, there is no separate script rc); `pub-stale` refusals per member: **n1 67** (`why=authority` 40,
+  `why=image-base` 27, all `epoch=0`), n2 0, n3 0. The row asks for none; the coordinator decides that criterion.
+  `n3.log` is 211 MB, over the 50 MB copy limit: counted on the host, sha256 `7a1000ad…`, not in the shared-home copy.
 - **Garbage per member**, GB, min / median / max (`data_bytes` minus half the tree bytes):
 
 | minutes | samples | member 1 | member 2 | member 3 |
@@ -224,11 +232,19 @@ on quota. The dry run's table above is unchanged.
 
 - **Against the live data** (member 1, single samples at 551, 1139, 1753, 2395 and 3059 s): garbage 0.31, 0.36, 0.46,
   0.48, 0.52 GB while the tree grew 0.94, 1.16, 1.42, 1.57, 1.89 GB; garbage over the member's half of the tree went
-  0.66, 0.62, 0.64, 0.61, 0.56. The tree grows for the whole run, so garbage that follows live data also reads as
-  climbing. Whether it levels off once the tree stops growing is **not shown** by this run; the verdict stays as the
-  rule gives it.
-- **Same series, current rule code:** `space_series.py` of commit `342469220` (it adds exit codes) reads this run's
-  `space.tsv` as PRODUCT with the same three figures and exits 1.
+  0.66, 0.62, 0.64, 0.61, 0.56. Whether garbage levels off once the tree stops growing is **not shown** by this run.
+- **The last 30 min** (medians per 10 min; ratio = garbage over the member's half of the tree):
+
+| minutes | tree GB | garbage GB, member 1 / 2 / 3 | ratio, member 1 / 2 / 3 |
+| --- | ---: | --- | --- |
+| 30-40 | 1.588 | 0.464 / 0.464 / 0.464 | 0.581 / 0.581 / 0.581 |
+| 40-50 | 1.733 | 0.518 / 0.518 / 0.518 | 0.595 / 0.595 / 0.595 |
+| 50-60 | 1.881 | 0.560 / 0.560 / 0.560 | 0.586 / 0.586 / 0.586 |
+| fitted change over the 30 min | +0.478 (+28 %) | +0.140 / +0.140 / +0.139 (+27 %) | -0.003 / -0.004 / -0.004 (under 1 %) |
+
+- **Replay:** the changed `space_series.py` reads this run's `space.tsv` (sha256 `be352f01…`, kept as the test fixture
+  [k17_space_20261127.tsv](../../../tests/k17_space_20261127.tsv)) as FIXTURE and exits 0; the version of commit
+  `342469220` (Nov 26 rule) read it as PRODUCT.
 - **Limitations:** one run; the sampler walks the whole tree through mount A for every sample (17 samples in the first
   10 min, 14 in the last: the walk grew to about 13 s of each cycle), so it adds load that grows over the run.
 - **Raw output** (not in Git): `~/efs-artifacts/s6-20261124/hg-rerun/`, `SHA256SUMS` verified, its own sha256
