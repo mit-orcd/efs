@@ -1651,6 +1651,8 @@ living documents stay here, including the dated
 
 ### Current
 
+[R3 renamed-file stale attributes](../status/2026-11/r3-renamed-file-stale-attrs-20261127.md): FAIL, reproduced on nuc: a mount that renamed a file keeps its old size and mtime after another mount changes it, and a 1-byte write there restores the old length with zeros; no fix in src, no K row yet.
+
 [K170 Linux qualification — scoped PASS](../status/2026-11/k170-linux-qualification-20261125.md): product, mounted, sanitizer and corrected latch/reclaim gates qualified; original full-suite incomplete/failure receipts retained. Append reservation-tail, historical EIO and host-limited gates remain open; soak stopped.
 
 [K170 nonappend acceptance-gate refusal](../status/2026-11/k170-acceptance-refusal-20261125.md): production-extracted deadline-to-EIO defect reproduced; nonappend explicit refusal/exact-prefix fix passes local native and ASan/UBSan controls. Append matches frozen baseline in 13 parity cases; the separate preexisting reservation-tail regression remains FAIL/OPEN. Targeted Linux and mounted controls PASS on 7aed3306; full runtime had zero correctness failures but remains INCOMPLETE; full ASan passed, TSan reclaim failure corrected and all affected native/ASan/TSan fixtures passed. Historical intermittent32-writer EIO remains unproven; soak stopped.
