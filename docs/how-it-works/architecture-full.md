@@ -1651,7 +1651,7 @@ living documents stay here, including the dated
 
 ### Current
 
-[AO readdir and u4 wait-queue test time](../status/2026-11/ao-readdir-u4-test-time-20261125.md): a slow retained AO run spends 5.2 of 14.0 s in 400 ms metadata waits, cause not found (fix NOTRUN); a u4 witness race abort is fixed; the reported u4 failure exited 1 after 0.3 s, not a timeout.
+[AO readdir and u4 wait-queue test time](../status/2026-11/ao-readdir-u4-test-time-20261125.md): AO's 400 ms windows traced in one sampled run: a LOOKUP waits for the Raft pump inside a KV scan whose lock the pump needs (fix NOTRUN, no K row yet); a u4 witness race abort is fixed (55 of 55 on Linux under light load); the reported u4 failure exited 1 after 0.3 s, not a timeout.
 
 [K41 test step 1 placement chance](../status/2026-11/k41-step1-placement-chance-20261126.md): one batch can miss node 6 (1 to 3 %); the packer's ring keeps it and placement is not skewed; a step-1 retry failed 4 of 4 when forced and is backed out, so a rare miss still fails the test.
 

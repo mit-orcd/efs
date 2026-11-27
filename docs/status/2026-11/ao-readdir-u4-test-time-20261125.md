@@ -1,10 +1,10 @@
 # Two gate tests near their time limit: AO readdir and the u4 wait queue (Nov 25 2026)
 
-Verdict: **AO readdir: NOTRUN for a fix.** One slow retained run spends 5.2 s of 14.0 s in 13 windows where
-metadata waiters run their whole 400 ms grant and no member logs a line; the cause is not found. **u4 wait queue:
-a race abort in the witness is fixed; the one reported failure exited 1 after 0.3 s, so it was not a timeout.**
-Budgets and time limits unchanged. No K row. Blocks alpha: not decided; in the slow run a create stalls 400 ms
-and is answered BUSY.
+Verdict: **AO readdir: cause of the 400 ms windows found in one sampled run (a LOOKUP waits for the Raft pump from
+inside a KV scan, while the pump waits for that scan's lock); fix NOTRUN. u4 wait queue: a race abort in the witness
+is fixed and 55 of 55 repetitions pass on Linux under light load; the one reported failure exited 1 after 0.3 s, so it
+was not a timeout.** Budgets and time limits unchanged. No K row yet. Blocks alpha: not decided; in these runs a create
+stalls 400 ms and is answered BUSY.
 
 ## AO readdir (`tests/test_ao_readdir_live.py`, budget 15 s)
 
@@ -53,44 +53,83 @@ directory (not measured here), so one held create can stop all the others. The s
 hashed create were seen in the [Nov 22 EIO study](create-eio-lookup-20261122.md), which calls them injected; this
 test sets no sleep fault (`DIR_SPREAD_MIN` and the readdir pause file only).
 
-Candidates from the code, none shown to be on this path:
+## Cause of the windows (Nov 26, fstor007)
 
-- Three waits ask for `applied + 1`, an entry that exists only if someone proposes one:
-  `host_lease_intent_wait` (raft_host.c:15601), `server_raft_host_lookup` (18861) and `server_raft_host_report`
-  (27850). The first and third test their blocked condition and then read `applied`: an apply landing between
-  the two leaves them waiting for a following entry, for the whole grant if none comes. LOOKUP compares
-  `applied` with the value its own pass saw and does not have that gap. The `idx=936 applied=934` waiter is none
-  of these three (one asking for 936 had already read 935, and `applied` does not go back): it waits for an index
-  it was given.
-- A multi-record REPORT keeps its Raft-disk hold across remote submits (documented in the code); the captures
-  log no REPORT record counts. `host_propose` releases its own hold before forwarding, and
-  `host_command_cohort_flush` holds one only over locally led entries.
+Source: tarball of `6ede10a1e` plus the diff of `a40ac6f97`, which changes no file under `src/server`, `src/kv` or
+`src/meta`; devel `ced200c52` has the same server, KV and metadata files. Binaries built 2026-11-26T15:17:37Z, no git
+metadata, sha256 `efsd` `aeed50d69b8d…`, `tests/faults/efsd` `c11f73f23259…`. One host, 96 CPUs, kernel
+5.14.0-687.66.1.el9_8, libfuse 3.16.2; the test's fixture as above. Every run sets `EFS_RAFT_OBS=1 EFS_WRITE_PROF=1
+EFS_READ_PROF=1`. The load runs had a `make -B -j32 all` loop beside them and a stack sampler on them.
 
-Time with a known size that both samples pay outside the windows, if the windows stay unexplained: two 1.00 s gaps
-before formation (a joiner retries every second), about 1.0 s from the fourth member's start to its join, and its
-shutdown at the end (`elapsed_ms` 883 and 988).
+| Run | 1-min load at start | Total s | Full-grant waits | Windows | Window s | Share | Creates BUSY, all at a window's end | Largest `pump_hold_max` |
+|---|---|---|---|---|---|---|---|---|
+| quiet1 | 4.01 | 11.41 | 21 | 10 | 4.40 | 39 % | 5 | 400.4 ms |
+| quiet2 | 3.78 | 11.09 | 11 | 6 | 2.40 | 22 % | 4 | 400.2 ms |
+| quiet3, quiet4 | 4.47, 3.93 | 8.69, 8.07 | 0 | 0 | 0 | 0 | 0 | at most 5.9 ms |
+| par1 (four at once) | 4.74 | 9.88 | 0 | 0 | 0 | 0 | 0 | 11.5 ms |
+| par2 | 4.74 | 9.93 | 1 | 1 | 0.40 | 4 % | 0 | 400.1 ms |
+| par3 | 4.74 | 13.33 | 13 | 8 | 3.20 | 24 % | 4 | 400.2 ms |
+| par4 | 4.74 | 13.08 | 22 | 9 | 4.00 | 31 % | 5 | 400.3 ms |
+| load1 (sampled) | 3.68 | 16.92 | 22 | 10 | 4.40 | 26 % | 6 | 400.2 ms |
+| load2, load3 (sampled) | 5.90, 6.41 | 9.43, 7.86 | 0 | 0 | 0 | 0 | 0 | 149.8 ms, 98.1 ms |
 
-Next measurement (NOTRUN): the same test with `EFS_RAFT_OBS=1 EFS_READ_PROF=1`, quiet, under build load and
-several at once. A stack sample of n3 inside a window names the caller of the wait. `admitted-read-timeout` prints
-`commit` and `applied` at expiry: equal means the entry waited for never committed, `commit` ahead means apply
-did not run. `raft-obs:` (`pump_hold_max`, `persist_max`, `apply_max`) says whether the pump was blocked, and its
-`wait_timeouts_own` against `wait_timeouts` separates waits for the waiter's own entry from the other apply waits.
+All 11 runs passed (exit 0). In the six runs with windows the largest `apply_max` is 400.1 to 400.4 ms and the largest
+`persist_max` under 0.1 ms, every `admitted-read-timeout` line has `commit` equal to `applied`, and the full waits are
+apply and read-index waits on one member (par2: a single read-index wait; par4: one of its 22 on a second member).
+Some windows in these runs do have log lines inside them, unlike the slow run above (more is logged with the profilers
+on).
 
-Reproduce:
+**Stacks (load1 only).** In every sample of n2 inside a window (19 of 19, all 10 windows) both hold at once; no sample
+of n1 (18) or n3 (21) inside a window shows either:
+
+- a LOOKUP thread sleeps for a read-index proof from inside a KV scan:
+  `server_raft_host_lookup` → `efs_meta_apply_getattr_rev` → `efs_txn_reduce_read_value_ex` → `lsm_scan_prefix` →
+  `merge_scan` → `red_cb` → `host_txn_read_coord` → `host_txn_coord` → `host_read_index_admitted` → `host_waiter_sleep`;
+- the pump thread waits for an rwlock write lock under `host_apply` → `efs_kv_lsm_apply_end` → `lsm_batch`.
+
+Other threads of n2 queue for the read lock under `lsm_get` and `lsm_scan_prefix` in the same samples.
+
+**By reading, the two wait for each other.** `lsm_scan_from` holds `view_rw` shared around `merge_scan`, which calls its
+callback without releasing it ([kv_lsm.c](../../../src/kv/kv_lsm.c)). For a reduction record, `red_cb`
+([txn.c](../../../src/meta/txn.c)) asks the coordinator group (a read-index first, unless the request already holds
+that group's grant), and a read-index round is started, completed and
+published by the pump ([read_proof.c](../../../src/server/read_proof.c)). The pump's apply publishes its batch under
+`view_rw` exclusive (`lsm_lock`; the frames are inlined, and `writers` is already owned by the apply). The lock
+prefers writers, so new readers of that member queue behind the pump. Nothing moves until the read-index wait expires
+after one grant; the reader releases the scan, the pump applies, and the create that waited meanwhile is answered BUSY.
+This also fits the earlier observations (apply waiters for the next index, windows with only a read-index waiter,
+spread passes ending right after a window).
+
+Limits: one sampled run. The five other runs with windows, and the node9900 run above, show the same log signature,
+not the same stacks. `eu-stack` stops each member about ten times a second, so load1's 16.92 s is not a time to hold
+against the 15 s budget; the unsampled runs show windows without it. None of the three `applied + 1` waits suspected
+on Nov 25 (`host_lease_intent_wait`, `server_raft_host_lookup`, `server_raft_host_report` waiting on apply) is in a
+window's stacks. Other callbacks that reach a coordinator under a scan were not audited.
+
+Fix direction (not made): obtain the coordinator's authority or decision outside the scan's read section, before it or
+after releasing it. No time limit or grant changes.
+
+Reproduce (Linux with `eu-stack`; `yama/ptrace_scope` 0 on the host used):
 
 ```bash
-make -j16 all efsd tests/faults/efsd
+make -j16 all efsd tests/faults/efsd tests/faults/symlink-replay-client
 ```
+
+Run the test with a sampler beside it, then the two scripts on the retained fixture (`TMPDIR` a new directory):
 
 ```bash
-TMPDIR=/tmp/efs-ao-tmp EFS_RAFT_OBS=1 python3 tests/test_ao_readdir_live.py
+( while sleep 0.1; do for p in $(pgrep -u $(id -u) -f "tests/faults/efsd .*$TMPDIR"); do echo "== $(date -u +%FT%T.%3N) pid $p $(tr '\0' ' ' < /proc/$p/cmdline)"; timeout 2 eu-stack -p $p; done; done > $TMPDIR/stacks.txt 2>&1 ) & SP=$!; EFS_RAFT_OBS=1 EFS_WRITE_PROF=1 EFS_READ_PROF=1 python3 tests/test_ao_readdir_live.py; kill $SP
 ```
 
-The test prints `AO retained fixture <dir>` and, per check, `at_s`. Then, in that directory,
-`grep -H . evidence/*.log > capture.txt` and `python3 scripts/evidence/ao/stall_windows.py capture.txt`. Remove
-the fixture with `edelete --force --delete`.
+In the directory the test prints: `grep -H . evidence/*.log > capture.txt`, then
+`python3 scripts/evidence/ao/stall_windows.py capture.txt` and
+[`window_stacks.py`](../../../scripts/evidence/ao/window_stacks.py) `capture.txt $TMPDIR/stacks.txt` (from the
+repository root, with the paths adjusted). A run may have no window: repeat. Remove the fixtures with
+`edelete --force --delete`.
 
-Captures used above (outside Git, repository checkout `artifacts/ao-phase-20261125/`, sha256):
+Captures (fstor007 shared home `~/efs-artifacts/r2-20261126-w/`, `SHA256SUMS` sha256 `ad8951189967…`):
+`ao-<run>.capture.txt`, `stacks-load<n>.txt`; `ao-load1.capture.txt` `b0ac9ef62e0d…`, `stacks-load1.txt`
+`6e10eb3ffef4…`. The Nov 25 captures (outside Git, repository checkout `artifacts/ao-phase-20261125/`, sha256):
 `ao-node9900-k170.txt` `97e69bc6e5adedbf2d8226e9c84426db100e2d399a2d87978a106215d7439d6d`,
 `ao-fstor007-r1.txt` `e12219842088fa7f134f54386e68190016094f024e33edcccd7d091c8b6656df`.
 
@@ -125,7 +164,11 @@ The stub now refuses only a lock read after the owner's own GRANT proof. After t
 20,000 at 64 parallel, ASan+UBSan and TSan 2,000 and 2,000 each: 0 failures; slowest run 1.24 s (plain, 64
 parallel). The three host mutants of `scripts/evidence/u4/local_receipts.py` (`recheck_proved_result`,
 `fence_overrides_terminal`, `no_join`, applied by hand to a copy of `raft_host.c`) each abort in 300 of 300 runs.
-`record.json` now carries `compile_s` and `run_s`. Repetition under load on a Linux host: NOTRUN.
+`record.json` now carries `compile_s` and `run_s`.
+
+Repetition on fstor007 (Nov 26, same host and tarball): 55 of 55 exit 0 (5 plain, 5 ASan+UBSan and 5 TSan quiet; 20,
+10 and 10 beside the build loop), slowest `run_s` 0.13 s. The load was light: 1-minute load 3.6 to 6.4 on 96 CPUs, so
+this is not a test of the witness on a saturated host.
 
 Reproduce: `python3 tests/test_u4_wait_queue.py`; for repetition keep the binary with
 `python3 scripts/evidence/u4/wait_queue_witness.py /tmp/efs-u4-raw` (a new directory outside the tree,
