@@ -16,6 +16,7 @@ import re
 import selectors
 import subprocess
 import sys
+import tempfile
 import time
 
 import k33_daemons as k
@@ -55,7 +56,7 @@ class Events:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--work', type=Path, required=True, help='fresh owned /tmp/efs-U1-* tree')
+    ap.add_argument('--work', type=Path, required=True, help='fresh owned efs-U1-* tree directly under TMPDIR (default /tmp)')
     ap.add_argument('--out', type=Path, required=True, help='fresh external evidence directory')
     ap.add_argument('--build-root', type=Path, default=ROOT, help='exact built product tree (also selects baseline binaries)')
     ap.add_argument('--source-id', help='commit of a git-archive build tree that has no .git (recorded, not checked)')
@@ -68,8 +69,8 @@ def main():
         print('NOTRUN: Linux FUSE and a fault-enabled client are required')
         return 77
     work, out = a.work.resolve(), a.out.resolve()
-    if work.parent != Path('/tmp') or not work.name.startswith('efs-U1-'):
-        ap.error('--work must be a fresh /tmp/efs-U1-* tree')
+    if work.parent != Path(tempfile.gettempdir()).resolve() or not work.name.startswith('efs-U1-'):
+        ap.error('--work must be a fresh efs-U1-* tree directly under TMPDIR')
     if out == ROOT or ROOT in out.parents or out == work or work in out.parents:
         ap.error('--out must be external to Git and the fixture')
     work.mkdir(exist_ok=False)
