@@ -1,9 +1,10 @@
 #!/bin/bash
 # K171 change 1: Linux unit run of src/client/progress.c and the two job queues
 # that wait with it. Run from the source root; each part is under 300 s.
-# usage: progress_linux.sh <log directory> <commit> core|loops|tree|rows|rowloops|k153
+# usage: progress_linux.sh <log directory> <commit> core|mutants|loops|tree|rows|rowloops|k153
 #   core   build, test_wb_interface, the progress and queue tests plain and under
-#          TSan, ASan/UBSan and (progress) memcheck, both mutant sets
+#          TSan, ASan/UBSan and (progress) memcheck
+#   mutants after core: both mutant sets (their own part: with core they pass 280 s)
 #   loops  the same tests many times, most of them under load
 #   tree   after core: the unit tests that read client sources (sliced_run.py)
 #   rows   after core: commit 2's other rows. Their tests under TSan and
@@ -51,9 +52,11 @@ core)
         step $n-tsan env TSAN_OPTIONS="halt_on_error=1 detect_deadlocks=0 exitcode=66" $ts python3 $p
         step $n-asan $as python3 $p
     done
+    echo "tsan warnings: $(cat "$L"/*tsan.log | grep -c 'WARNING: ThreadSanitizer')" >>"$S"
+    ;;
+mutants)
     step mutants python3 scripts/evidence/k171/progress_mutants.py
     step pool_mutants python3 scripts/evidence/k171/pool_mutants.py
-    echo "tsan warnings: $(cat "$L"/*tsan.log | grep -c 'WARNING: ThreadSanitizer')" >>"$S"
     ;;
 loops)
     mkdir -p "$L/q"
@@ -99,6 +102,6 @@ rowloops)
 k153)
     step k153_mutants python3 -u scripts/evidence/k153/pressure_mutants.py
     ;;
-*) echo "part: core, loops, tree, rows, rowloops or k153" >&2; exit 2 ;;
+*) echo "part: core, mutants, loops, tree, rows, rowloops or k153" >&2; exit 2 ;;
 esac
 ! grep -q 'rc=[^0]' "$S"

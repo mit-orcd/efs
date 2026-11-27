@@ -150,6 +150,13 @@ MUTANTS = {
         BUFS, 'efs_wait_moved(&w->wait, w->moved_ms);', '(void)0;', BUF),
     'admission: notifications carry a wait past its bound': (
         BUFS, 'if (efs_wait_current()) {\n            uint64_t until', 'if (0 && efs_wait_current()) {\n            uint64_t until', BUF),
+    'admission: an expired wait ignores the room': (
+        BUFS, 'if (pressure_head_locked() != w || !room_for_locked(w->bytes, w->metadata))\n                    rc', 'rc', BUF),
+    'admission: a queued writer takes room at its expiry': (
+        BUFS, 'pressure_head_locked() != w || !room_for_locked', '!room_for_locked', BUF),
+    'admission: a notification alone carries a wait past its bound': (
+        BUFS, 'if (pressure_head_locked() != w || !room_for_locked(w->bytes, w->metadata))\n                    rc',
+        'if (!w->changed)\n                    rc', BUF),
     'admission: a scoped drain BUSY fails the write': (
         ADMIT, 'if (rc == EFS_ERR_BUSY && efs_wait_current())', 'if (0 && rc == EFS_ERR_BUSY && efs_wait_current())', ADMITW),
     'admission: a scoped drain BUSY leaves the scratch wait armed': (
@@ -280,9 +287,12 @@ MUTANTS = {
         PW, 'efs_progress_merge(set, w->watch.rec, &put_win_cv);', '(void)set;', WIN),
     'window: a scope keeps the old bound': (PW, 'efs_wait_current() ? 0 : efs_wait_now_ms() + max_ms', 'efs_wait_now_ms() + max_ms', WIN),
     'window: no bound without a scope': (PW, 'efs_wait_current() ? 0 : efs_wait_now_ms() + max_ms', '0 * max_ms', WIN),
-    'window: the reader has no scope': (
-        PW, '    efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());\n    int rc = put_win_wait(ino, 8000u);\n    efs_wait_scope_leave(&scope);\n',
-        '    (void)scope;\n    int rc = put_win_wait(ino, 8000u);\n', WIN),
+    'window: the reader gets a scope of its own': (
+        PW, '    return put_win_wait(ino, 8000u);\n',
+        '    struct efs_wait_scope scope;\n    efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());\n'
+        '    int rc = put_win_wait(ino, 8000u);\n    efs_wait_scope_leave(&scope);\n    return rc;\n', WIN),
+    'window: the reader waits longer than 8 s': (
+        PW, 'return put_win_wait(ino, 8000u);', 'return put_win_wait(ino, 80000u);', WIN),
     'window: a steal opens none': (PUT, 'int window_rc = put_win_open(ino);', 'int window_rc = EFS_OK;', CALLERS),
     'window: a direct flush opens none': (PUT, 'if (put_win_open(ino) != EFS_OK) {', 'if (0) {', CALLERS),
     'window: a steal goes on without one': (PUT, 'if (window_rc != EFS_OK) {', 'if (0) {', CALLERS),
