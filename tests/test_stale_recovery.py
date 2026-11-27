@@ -170,6 +170,10 @@ int main(void) {
     reset();replay_error=EFS_ERR_NO_QUORUM;
     assert(stale_repull_replay(&ds,1,sent,sent_seq,nsent)==EFS_ERR_NO_QUORUM);
     assert(verdicts==1&&replays==1&&!commits&&inos[0]);
+    /* K170: the replay fan's budget cut (EFS_ERR_DRAIN_BUDGET) leaves unchanged. */
+    reset();replay_error=-1000;
+    assert(stale_repull_replay(&ds,1,sent,sent_seq,nsent)==-1000);
+    assert(verdicts==1&&replays==1&&!commits&&inos[0]);
     reset();map.generation=10;
     assert(!stale_repull_replay(&ds,1,sent,sent_seq,nsent));
     assert(commits==1&&!verdicts&&!replays&&!inos[0]&&!inos[1]);

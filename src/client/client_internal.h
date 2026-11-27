@@ -41,6 +41,9 @@ void efs_buf_pressure_reset(void);
 /* The request this waiter needs room for: a capacity release wakes it only when
  * that room exists. Without it every release wakes it. */
 void efs_buf_pressure_need(uint64_t bytes, uint64_t metadata);
+/* This thread's pressure waiter; and name the waiter a helper thread works for. */
+struct efs_buf_pressure_waiter *efs_buf_pressure_self(void);
+struct efs_buf_pressure_waiter *efs_buf_pressure_behalf(struct efs_buf_pressure_waiter *w);
 /* A drain pass was refused scratch by the budget: wake on scratch room too. */
 void efs_buf_pressure_scratch_arm(void);
 void efs_buf_pressure_scratch(int published);
