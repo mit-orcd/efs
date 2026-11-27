@@ -1,14 +1,28 @@
 #!/bin/bash
 # K184 runs on a private host. usage: intel1.sh ROOT SERIES   (ROOT holds src/{devel,hooks,fix}; output in ROOT/out)
 # SERIES: unit | before | after-eio | det | long | mutants | stress TREE RUNS | load TREE RUNS | review (the short
-# check after review, every step at most 280 s) | merged (merged head plus the mkdir runs; also needs src/devel). Daemon ports 18700-18799 (run.py); unit tests run in
+# check after review, every step at most 280 s) | merged (merged head plus the mkdir runs; also needs src/devel) |
+# mkroot (the mkdir runs in the mount root, on the trees `merged` built). Daemon ports 18700-18799 (run.py); unit tests run in
 # a private network namespace. One run at a time; each is capped by timeout.
 set -u
 root=$1 series=$2; shift 2
 out=$root/out/$series${1:+-$1}; mkdir -p "$out" "$root/tmp"
 export TMPDIR=$root/tmp
 run=$root/src/fix/scripts/evidence/k184/run.py
+race_case() {  # TREE CASE, from the tree's root
+    cd "$root/src/$1" || exit 2
+    timeout 250 python3 "$run" "$root/src/fix/scripts/evidence/k184/mkdir_race.py" "$2" > "$out/$1-$2.log" 2>&1
+    echo "mkdir $1 $2 rc=$? $(grep -E '^K184-MKDIR|Error|Traceback' "$out/$1-$2.log" | cut -c1-400 | tr '\n' ' ')" | tee -a "$out/summary.txt"
+    for d in "$TMPDIR"/efs-k184-mkdir-*; do  # keep the daemon and mount logs, drop the stores
+        [ -d "$d" ] && (cd "$d" && find . -name '*.log' -type f | tar -czf "$out/$1-$2-logs.tar.gz" -T -) && rm -rf "$d"
+    done
+}
 case $series in
+mkroot)
+    for to in mkdev mk mkcheck; do
+        race_case $to plain
+        [ $to = mkcheck ] || race_case $to load-root
+    done ;;
 unit)
     cd "$root/src/fix" || exit 2
     make -j8 libefs.a efsd efs-fuse efs-mgmt tests/test_meta_apply > "$out/build.log" 2>&1 || { echo BUILD FAIL; exit 1; }
@@ -162,14 +176,8 @@ merged)
         extra=; [ "$to" = mkcheck ] && extra=layout-check
         python3 "$race" patch . $extra > "$out/$to-patch.log" 2>&1 || { echo "$to PATCH FAIL" | tee -a "$out/summary.txt"; continue; }
         timeout 280 make -j8 $targets > "$out/$to-build.log" 2>&1 || { echo "$to BUILD FAIL" | tee -a "$out/summary.txt"; continue; }
-        for case in plain spread load; do
-            [ "$case" = load ] && [ "$to" = mkcheck ] && continue
-            timeout 250 python3 "$run" "$race" $case > "$out/$to-$case.log" 2>&1
-            echo "mkdir $to $case rc=$? $(grep -E '^K184-MKDIR|Error|Traceback' "$out/$to-$case.log" | cut -c1-400 | tr '\n' ' ')" | tee -a "$out/summary.txt"
-            for d in "$TMPDIR"/efs-k184-mkdir-*; do  # keep the daemon and mount logs, drop the stores
-                [ -d "$d" ] && (cd "$d" && find . -name '*.log' -type f | tar -czf "$out/$to-$case-logs.tar.gz" -T -) && rm -rf "$d"
-            done
-        done
+        race_case "$to" spread
+        [ "$to" = mkcheck ] || race_case "$to" load
     done
     sha256sum "$root"/src/{fix,mkdev,mk,mkcheck}/{tests/faults/efsd,efs-fuse} | sed "s|$root/src/||" > "$out/binaries.txt" ;;
 *) echo unknown series; exit 2 ;;

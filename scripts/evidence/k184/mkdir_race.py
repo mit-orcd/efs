@@ -5,11 +5,13 @@ The two hold points are patched into a COPY of the tree (the branch's server cod
   mkdir_race.py patch TREE [layout-check]   add them; layout-check also gives mkdir_batch the apply check that
                                             create_file_batch has (K184), to see whether that check is enough
 From a built copy (`make tests/faults/efsd efs-fuse efs-mgmt`), 3 members and 2 mounts:
-  run.py mkdir_race.py plain    LOCAL directory, child inode in the other Raft group: `a` is held after it found the
-                                name absent and before its transaction; `b` makes the name and a file in it.
+  run.py mkdir_race.py plain    mount root (LOCAL), child inode in the other Raft group, which a nested directory never
+                                picks (efs_kv_mkdir_shard): `a` is held after it found the name absent and before its
+                                transaction; `b` makes the name and a file in it.
   run.py mkdir_race.py spread   child inode in the parent's group: `a` is held before its log entry, the directory
                                 starts to split, `b` is held after it found the name absent; `a`, then `b`, run on.
-  run.py mkdir_race.py load     no holds, product spread threshold: both mounts mkdir the same 600 names at once.
+  run.py mkdir_race.py load     no holds, product spread threshold: both mounts mkdir the same 600 names at once in a
+                                nested directory; load-root: the same in the mount root.
 Prints K184-MKDIR lines; the state afterwards is read on a third mount, on member 3, made after both calls returned.
 Exit 0: no name had two winners; 3: some name had two; anything else: the run itself failed."""
 import errno, os, sys, tempfile, threading, time
@@ -54,8 +56,9 @@ def held_case(case, c, a, b, gates):
     import k33_daemons as k
     from test_k154_foreign_retry import lane, wait
     logs = lambda: ''.join(c.log(i) for i in (1, 2, 3))
-    d = a.path / case
-    d.mkdir()
+    rel = Path() if case == 'plain' else Path(case)
+    d = a.path / rel
+    d.mkdir(exist_ok=True)
     parent = os.stat(d).st_ino
     # the Raft group of an inode is the parity of its shard, so of its number: probe until the child lands where wanted
     for j in range(4096):
@@ -75,7 +78,7 @@ def held_case(case, c, a, b, gates):
         (d / s).write_bytes(b'')
     results = {'a': [], 'b': []}
     make = lambda who, m: threading.Thread(
-        target=lambda: results[who].append(attempt((m.path / case / target).mkdir)), daemon=True)
+        target=lambda: results[who].append(attempt((m.path / rel / target).mkdir)), daemon=True)
     ta, tb = make('a', a), make('b', b)
     writers = {}
 
@@ -100,14 +103,14 @@ def held_case(case, c, a, b, gates):
             first, second, winner, kind = tb, ta, b, 'txn'
         else:
             start_held(ta, 'log')
-            (b.path / case / 'spread0').write_bytes(b'')  # fifth entry: SPLITTING
+            (b.path / rel / 'spread0').write_bytes(b'')  # fifth entry: SPLITTING
             start_held(tb, 'txn')
             release('log')
             ta.join(timeout=60)
             first, second, winner, kind = ta, tb, a, 'txn'
         assert not first.is_alive(), f'{case}: the first mkdir did not return'
-        inside = winner.path / case / target / 'inside'
-        before = (attempt(lambda: inside.write_bytes(b'kept')), number(winner.path / case / target))
+        inside = winner.path / rel / target / 'inside'
+        before = (attempt(lambda: inside.write_bytes(b'kept')), number(winner.path / rel / target))
         release(kind)
         second.join(timeout=60)
     finally:
@@ -117,7 +120,7 @@ def held_case(case, c, a, b, gates):
             g.unlink(missing_ok=True)
     assert not ta.is_alive() and not tb.is_alive(), f'{case}: a mkdir did not return'
     fresh = k.Mount(c, 3, 'fresh')  # nothing about the name is cached here
-    viewer = fresh.path / case
+    viewer = fresh.path / rel
     listing = os.listdir(viewer)
     now = number(viewer / target)
     reachable = attempt(lambda: (viewer / target / 'inside').read_bytes())
@@ -133,8 +136,9 @@ def held_case(case, c, a, b, gates):
     return len(won) == 2
 
 
-def load(c, a, b):
-    (a.path / 'load').mkdir()
+def load(case, c, a, b):
+    rel = Path() if case == 'load-root' else Path(case)
+    (a.path / rel).mkdir(exist_ok=True)
     names = [f'n{j}' for j in range(600)]
     results = [{}, {}]
     gate = threading.Barrier(2, timeout=60)
@@ -144,7 +148,7 @@ def load(c, a, b):
         try:
             for n in names:
                 gate.wait()
-                results[i][n] = attempt((m.path / 'load' / n).mkdir)
+                results[i][n] = attempt((m.path / rel / n).mkdir)
                 gate.wait()
                 if i == 0 and time.monotonic() > end:
                     gate.abort()
@@ -163,10 +167,10 @@ def load(c, a, b):
     other = sorted({r for i in (0, 1) for r in results[i].values()} - {'ok', 'EEXIST'})
     import k33_daemons as k
     fresh = k.Mount(c, 3, 'fresh')
-    listing = os.listdir(fresh.path / 'load')
-    print(f'K184-MKDIR load: {len(done)} names offered by both mounts; both succeeded for {len(twice)}; other errors '
+    listing = os.listdir(fresh.path / rel)
+    print(f'K184-MKDIR {case}: {len(done)} names offered by both mounts; both succeeded for {len(twice)}; other errors '
           f'{other}; listed {len(listing)} ({len(set(listing))} distinct); parent nlink '
-          f'{os.stat(fresh.path / "load").st_nlink} for {len(set(listing))} subdirectories', flush=True)
+          f'{os.stat(fresh.path / rel).st_nlink} for {len(set(listing))} subdirectories', flush=True)
     fresh.close()
     return bool(twice)
 
@@ -180,7 +184,7 @@ def main():
     gates = {kind: work / f'{kind}.fifo' for kind in ('log', 'txn')}
     env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
     env.update(EFS_TRANSPORT='tcp')
-    if case != 'load':
+    if not case.startswith('load'):
         env.update(EFS_FAULT_DIR_SPREAD_MIN='4', EFS_FAULT_DIR_SERVE_FILE=str(work / 'hold-migration'))
         env.update({f'EFS_FAULT_MKDIR_HOLD_{kind.upper()}_FILE': str(path) for kind, path in gates.items()})
     c = k.Cluster(work, 'c', (1, 2, 3), env)
@@ -190,7 +194,7 @@ def main():
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
         k.place_leaders(c, 1, groups=(0, 2), timeout=15)
         a, b = k.Mount(c, 1, 'a'), k.Mount(c, 2, 'b')
-        twice = load(c, a, b) if case == 'load' else held_case(case, c, a, b, gates)
+        twice = load(case, c, a, b) if case.startswith('load') else held_case(case, c, a, b, gates)
         a.close()
         b.close()
         k.assert_replicas_identical(c)
