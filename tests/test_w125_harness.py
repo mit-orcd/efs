@@ -322,6 +322,95 @@ def test_remote(tmp):
     assert m2.st["saved"] == 1
     print("remote: unsettled fails and is captured, settled is counted and captured, final mismatches captured PASS")
 
+def test_final_reread(tmp):
+    """--writer-done: the remote final verification starts only after the writer exited; every mismatch then is bad and is
+    read once more. A running reader's settled mismatch is transient only while the writer had not exited. Stubbed reads;
+    GENERATED writer log."""
+    import contextlib, io, threading
+    names = ["w0/d000/f%06d" % i for i in range(8)]
+    m = load_workload(); done = tmp / "rr/a.stopped"
+    gone_r, gone_w = os.pipe()
+    m.configure([str(tmp / "rr/c"), "0", "--remote", "--writer-done", str(done), "--writer-gone-fd", str(gone_r),
+                 "--mismatch-dir", str(tmp / "rr/mm")])
+    last, older = (lambda n: m.contents(n, 2)), (lambda n: m.contents(n, 1))
+    cases = {  # name: second read
+        names[0]: last,                              # healed: still bad
+        names[1]: lambda n: b"junk",                 # stays wrong
+        names[3]: older,                             # an older version: stale
+        names[4]: FileNotFoundError(2, "gone"),      # gone at the re-read
+        names[5]: lambda n: m.contents(n, 0),        # never modified
+        names[7]: OSError(5, "EIO"),                 # the re-read fails
+    }
+    done.parent.mkdir(parents=True, exist_ok=True)
+    log = "".join("%s\t1\tappend\t1\t1.0\t2.0\n%s\t2\trewrite\t1\t3.0\t4.0\n" % (n, n) for n in cases if n != names[5]) \
+        + "%s\t3\trewrite\t0\t5.0\t6.0\n" % names[0]   # a failed attempt is not the last version
+    reads = {}
+    def read(n):
+        assert done.exists(), "a final read before the writer exited"
+        reads[n] = reads.get(n, 0) + 1
+        if reads[n] == 1: return b"partial"
+        second = cases[n]
+        if isinstance(second, OSError): raise second
+        return second(n)
+    m.read_file = read
+    m.live.extend(cases)
+    out, got = io.StringIO(), []
+    def verify():
+        with contextlib.redirect_stdout(out): got.append(m.final_verify())
+    t = threading.Thread(target=verify); t.start(); time.sleep(0.5)
+    assert t.is_alive() and not reads, "nothing is read while the writer runs"
+    (done.parent / "a.writes").write_text(log); os.replace(done.parent / "a.writes", done)
+    t.join(0.5)
+    assert t.is_alive() and not reads, "the log alone is not the event"
+    os.close(gone_w)
+    t.join(10); os.close(gone_r)
+    bad, missing = got[0]
+    said = {l.split()[1].rstrip(":"): l for l in out.getvalue().splitlines() if l.startswith("BAD-")}
+    assert bad == 6 and not missing and m.st["transient"] == 0 and m.verdict(bad) == 1, (bad, said)
+    assert [said[n].split()[0] for n in cases] == ["BAD-HEALED", "BAD-STAYS", "BAD-STAYS", "BAD-STAYS", "BAD-HEALED",
+                                                   "BAD-STAYS"], said
+    assert all("first read 7 bytes" in said[n] for n in cases), "the first reading stays in the output"
+    assert "exactly the writer's last version v2" in said[names[0]] and "NOT the writer's last version v2" in said[names[3]]
+    assert "re-read failed" in said[names[7]] and "re-read failed" in said[names[4]]
+    assert "exactly the writer's last version v0" in said[names[5]]
+    sources = [meta_of(tmp / "rr/mm", i)["source"] for i in range(1, m.st["saved"] + 1)]
+    assert sources.count("final") == 6 and sources.count("final-reread") == 2, sources
+    # the writer never exited (log or no log), or exited leaving no log: no verification, one verified_bad, said why
+    for exited, log_file, why in ((False, "rr/never", "had not exited"), (False, "rr/a.stopped", "had not exited"),
+                                  (True, "rr/never", "no writer log")):
+        m = load_workload(); m.WRITER_WAIT_S = 0; gone_r, gone_w = os.pipe()
+        if exited: os.close(gone_w)
+        m.configure([str(tmp / "rr/c2"), "0", "--remote", "--writer-done", str(tmp / log_file), "--writer-gone-fd", str(gone_r)])
+        m.read_file = lambda n: (_ for _ in ()).throw(AssertionError("read")); m.live.append(names[6])
+        assert m.final_verify() == (1, []) and why in m.errs[0], m.errs
+        os.close(gone_r)
+        if not exited: os.close(gone_w)
+    for half in (["--writer-done", "x"], ["--writer-gone-fd", "0"]):
+        try:
+            with contextlib.redirect_stderr(io.StringIO()): load_workload().configure([str(tmp / "rr/c5"), "0", *half])
+        except SystemExit: pass
+        else: raise AssertionError("one of the pair alone was accepted: %s" % half)
+    # a running reader: settled before the writer exited is transient and printed; on a read begun after it, a mismatch
+    for exited in (False, True):
+        m = load_workload(); m.RETRY_WAIT_S = 0; flag = tmp / ("rr/exit%d" % exited)
+        if exited: flag.write_text("")
+        m.configure([str(tmp / "rr/c3"), "0", "--remote", "--writer-done", str(flag), "--writer-gone-fd", "0"])
+        seq = [b"partial", m.contents(names[0], 0)]
+        m.read_file = lambda n: seq.pop(0)
+        with contextlib.redirect_stdout(io.StringIO()) as o: assert m.remote_check(names[0]) == "settled"
+        assert (m.st["transient"], m.st["mismatch"]) == ((0, 1) if exited else (1, 0)), (exited, m.st)
+        assert o.getvalue().startswith("TRANSIENT ") != exited, o.getvalue()
+    # the cap: --save-cap, and an overflow is said
+    m = load_workload(); m.configure([str(tmp / "rr/c4"), "0", "--mismatch-dir", str(tmp / "rr/mm4"), "--save-cap", "1"])
+    with contextlib.redirect_stdout(io.StringIO()) as o:
+        assert m.save_mismatch(names[0], b"x", 0, b"y") and m.save_mismatch(names[0], b"x", 0, b"y") is None
+    assert "SAVE-CAP local: " in o.getvalue()
+    # the writing client records each modification's window
+    m, f, _ = w155_setup(tmp / "rr", "log", names[0]); one_modify(m)
+    n, v, op, ok, t0, t1 = m.writes[0]
+    assert (n, v, ok) == (names[0], 1, 1) and op == m.op_of(names[0], 1)[0] and t0 <= t1
+    print("final verification: after the writer exit only, every mismatch bad and re-read; transients while it ran counted PASS")
+
 def test_inspect_still_reads_model(tmp):
     m = load_workload()
     c = tmp / "i/c"; name = "w0/d001/f000003"
@@ -653,6 +742,7 @@ def main():
         test_wrapper(tmp)
         test_sidecar_and_capture(tmp)
         test_remote(tmp)
+        test_final_reread(tmp)
         test_inspect_still_reads_model(tmp)
         big = test_w155_stages(tmp)
         test_w155_quarantine(tmp)

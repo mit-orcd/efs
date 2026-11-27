@@ -146,8 +146,8 @@ static int pressure_flush_locked(efs_ino_t ino)
      * lets the writer's trim free the bodies, the memory this writer can reclaim. */
     if (rc == EFS_OK || rc == EFS_ERR_NOMEM || rc == EFS_ERR_DRAIN_BUDGET) {
         int rr = efs_client_report_pressure_ino(ino);
-        /* A budget-cut cohort keeps its origin (the writer waits) when its REPORT is merely BUSY. */
-        if (rr != EFS_OK && (rc == EFS_OK || rr != EFS_ERR_BUSY)) rc = rr;
+        /* The cohort keeps its own origin when its REPORT is merely BUSY or cut by the budget. */
+        if (rr != EFS_OK && (rc == EFS_OK || (rr != EFS_ERR_BUSY && rr != EFS_ERR_DRAIN_BUDGET))) rc = rr;
     }
     return rc;
 }

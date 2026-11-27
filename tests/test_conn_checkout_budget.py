@@ -2,7 +2,7 @@
 """Production pool checkout includes spurious wakeups and late connects in one budget."""
 from pathlib import Path
 import subprocess,tempfile
-root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read_text();a=s.index('struct efs_conn *efs_client_conn_get(');f=s[a:s.index('\n}',a)+2]
+root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read_text();a=s.index('struct efs_conn *efs_client_conn_get(');c=s.index('static int node_cut_slot_locked(');f=s[c:s.index('\n}',c)+3]+s[a:s.index('\n}',a)+2]
 na=s.index('void efs_client_node_note_fail(');note=s[na:s.index('\n}',na)+2]
 code=r'''
 #include "client_internal.h"
@@ -14,6 +14,8 @@ code=r'''
 #include <time.h>
 #include <unistd.h>
 #include <errno.h>
+#include <poll.h>
+#include <sys/socket.h>
 struct efs_client g_client;
 static uint64_t deadline;static int64_t advance;static int late,destroyed,wrap_failure,connect_errno,closed;
 static struct efs_conn connection;
