@@ -142,6 +142,7 @@
     "scripts/evidence/append-tail/order_probe.py": 1,
     "scripts/evidence/append-tail/repro.py": 1,
     "scripts/evidence/append-tail/retain_k129.py": 2,
+    "scripts/evidence/append-tail/review_driver.py": 2,
     "scripts/evidence/ar/ar_collision_check.sh": 2,
     "scripts/evidence/ar/ar_d4_measure.sh": 2,
     "scripts/evidence/at/at_measure.py": 5,
@@ -2453,6 +2454,7 @@
     "scripts/evidence/append-tail/order_probe.py": "e722644cb95549fef8d8472fe095462382dc288b60f16b90f3ac725ceeeb3675",
     "scripts/evidence/append-tail/repro.py": "cbac14eccd9b35be7383798f7cefcb35f25b1593011180fe81c091564bf7012f",
     "scripts/evidence/append-tail/retain_k129.py": "b1f170c11cb1daca55b020b2f89e4be4fe488b7a8bea4ecd9c04aa1daf4ef239",
+    "scripts/evidence/append-tail/review_driver.py": "7323263f1708c1708dda2d4feb7677649f837c918182ae58737e9e52ca65ebf7",
     "scripts/evidence/ar/ar_collision_check.sh": "c6a5db1173efd71400b038d3381b4d01f5b33a9c534f49da24474c31a9abef53",
     "scripts/evidence/ar/ar_d4_measure.sh": "30f2d4f5aa3293cb4dacc8f98e9b19237c332ddb132f55b49c196a262e3ef542",
     "scripts/evidence/at/at_measure.py": "d1ede459638961cce99e3e55c6efed569f85dd4baf3f0fa58bfc072d6e0a3636",
@@ -4589,10 +4591,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3442
+    "calls": 3445
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "5a21dcca93d860764cd511309c43de0d96aaefda"
+  "source_commit": "64232798471b15ba878fb99000d3ccaf93fa08a9"
 }

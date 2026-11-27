@@ -1,6 +1,6 @@
 # Append prepared admission — Linux qualification
 
-Verdict: **INCOMPLETE — remaining native host gates running.**
+Verdict: **INCOMPLETE — second native-host gate remains open.**
 
 Current runtime source is `65615f71e15302ee28f44701b42d3c567b09df3e`;
 archive SHA-256 `d9c088b0f7c1f1bd57ffdaaf47d728a002f2da3998d6df47c3b8dd6834b5bcee`.
@@ -15,22 +15,23 @@ tooling; its delta is validated separately and is not included in the historical
 | --- | --- |
 | fstor007 normal/fault builds and fault fixture | PASS; g7-build and g7-fixture-build |
 | Post-build append controls | PASS, 35 commands, zero skips; g7-postbuild |
-| Full native, fstor007 | INCOMPLETE, 885 commands, FAIL 0, NOTRUN 3 declared host limits; two timing overruns |
-| Isolated CRC32 and rename-open diagnostics | PASS, three repetitions each; original full run remains INCOMPLETE |
+| Full native, fstor007 | COMPLETE, 885 commands, FAIL 0, OVERBUDGET 0, NOTRUN 3 declared host limits; review-two-job-full |
+| Isolated CRC32 and rename-open diagnostics | PASS, three repetitions each; original g7 attempt remains INCOMPLETE |
 | Mounted prefix/EOF, remount, concurrency and peer truncate | PASS; g7-append-mounted |
 | Short-copy and pre-reservation copy refusal | PASS; g7-append-copy |
 | Pressure release and expiry | PASS; g7-append-release and g7-append-deadline |
 | Four-writer, step-down and lost-reservation failover | PASS, all three; g7-failover |
 | Declared Stage 2 loopback-3 | PASS, all eight requested gates; g7-stage2; three members on one host, not distributed topology |
-| Required second native host and full timing closure | OPEN |
+| Required second native host | IN PROGRESS on user-selected node9901; node9900 remains NOTRUN because another campaign occupies it |
+| Additive G/H integration controls on 5a21dcca9 | PASS, two commands / 25 tests, under unchanged 30-second budgets |
 | Third-host broad and focused sanitizers | PASS on intel1: 86 ASan/UBSan, 72 TSan, 14 focused checks; prior-source results below remain historical |
 | Final merge and bulk cleanup | OPEN |
 
 Current receipts are under
 `fstor007:~/efs-artifacts/append-final-20261127-fstor007/g7-*`.
 Every passing stage above closed with no remaining processes or mounts and
-no accounting failures. The full native attempt also closed empty and had no
-accounting failures, but its timing verdict remains INCOMPLETE.
+no accounting failures. The original g7 native attempt also closed empty with no accounting failures,
+but remains INCOMPLETE. The later two-job attempt completes the fstor007 gate.
 
 ### Separate Stage 3 release gates
 
@@ -495,7 +496,7 @@ Original g3 failures and their corrected repetition coverage:
 | sanitizer_gate | NOTRUN from preload/startup interference, not a host limit | 3 PASS |
 
 The other three g3 NOTRUN cases were the declared missing cluster scripts,
-valgrind headers, and live RDMA hardware limits. Four g3 timing overruns remain
+valgrind headers, and the fixture's explicit live-RDMA NOTRUN marker. Four g3 timing overruns remain
 recorded: k131_rename_open 36.3/30s; k38_shared_pressure 21.2/20s;
 member_limit 17.3/15s; query_subtree_negative 5.2/5s. Their budgets remain
 unchanged, and these isolated g4b results do not turn g3 into a passing suite.
@@ -506,7 +507,8 @@ unchanged, and these isolated g4b results do not turn g3 into a passing suite.
 On `cce29b1e29c25cdf1f637d160faea160c0ab6a3e`, g6 completed **885/885,
 FAIL 0, NOTRUN 3, STATUS INCOMPLETE**, 1,839 seconds plus 14 seconds build.
 All three NOTRUN results are the existing host limits: cluster stop/remount
-scripts absent; valgrind/memcheck.h absent; live RDMA hardware unavailable.
+scripts absent; valgrind/memcheck.h absent; live RDMA hardware runs NOTRUN
+in the fixture. This marker does not establish device absence.
 Two unchanged budgets were exceeded: K38 shared-chunk pressure 20.2/20s and
 stop-progress 22.6/20s. This is not a passing full gate. There were 455
 successful accounting samples, peak allocated 7,122,980,864 bytes, slowest
@@ -556,7 +558,7 @@ The original failed control and corrected full runner-control logs are retained
 as stop-scheduler-red/green; both runtime timing failures stay in this summary.
 
 
-### Current g7 full and mounted receipts
+### Original g7 full attempt and passing mounted receipts
 
 fstor007 (`fstor007-mgmt`), erbmi1 account: AMD EPYC 9274F, 96 logical CPUs,
 Linux 5.14.0-687.66.1.el9_8.x86_64, GCC 11.5.0 (Red Hat 11.5.0-14),
@@ -570,7 +572,8 @@ three local TCP members; no distributed or RDMA-host verdict is implied.
 On source `65615f71e15302ee28f44701b42d3c567b09df3e`, the fstor007 full run
 completed 885/885 in 1,847 seconds plus 14 seconds build: FAIL 0, NOTRUN 3,
 STATUS INCOMPLETE, OVERBUDGET 2. The unchanged host limits are absent cluster
-scripts, absent valgrind headers, and unavailable live RDMA hardware.
+scripts, absent valgrind headers, and live RDMA hardware runs NOTRUN in
+the fixture (not a claim that the host lacks RDMA devices).
 CRC32 exceeded its 1-second budget (rounded display 1.0s); K131 rename-open
 took 30.7s against 30s. Original summary/timings/commands/build and enumeration
 logs remain in `g7-full/retained`. Accounting: 474 successful samples,
@@ -581,7 +584,8 @@ and unchanged test budgets, three times each. CRC32 PASS in
 0.612521/0.612344/0.612179s; rename-open PASS in
 25.340994/26.629679/25.569039s. Empty closure and no guard failures.
 These diagnostic passes do not convert the full attempt to PASS or establish
-contention as the sole cause. The complete native timing gate remains open.
+contention as the sole cause. At that point the complete native timing gate was still open; the later
+two-job result below closes the fstor007 lane.
 
 Current-source failover PASS: W52 20,000 records/four writers 258.252s;
 step-down 8,000 records/four writers 217.456s; lost reservations 2,000 records
@@ -629,7 +633,7 @@ Broad binary manifests were retained before cleanup as
 TSan efsd `be403f68bfa08b6e3e4f7c16dc3f1bbc9ca78407174f515928678ec1b60557cc`.
 These are distinct from ordinary/fault build hashes and from historical
 node9901 sanitizer builds. Broad and focused sanitizer gates are closed;
-remaining full native gates and final merge are still open.
+the second native-host gate and final merge are still open.
 
 
 Driver reproduction from qualification follow-up
@@ -652,3 +656,59 @@ archive; compare regular-file bytes and symlink targets with the corresponding
 extracted paths. Receipt: `intel1:~/efs-artifacts/append-final-20261127-intel1/review-source-audit.json`.
 An initial SSH timeout/reset prevented the audit (NOTRUN, no test verdict);
 the successful reconnect produced the complete zero-mismatch receipt.
+
+
+### Completed fstor007 native gate and additive integration controls
+
+The separate `review-two-job-full` attempt on unchanged source
+`65615f71e15302ee28f44701b42d3c567b09df3e` is **COMPLETE**: 885 commands,
+FAIL 0, OVERBUDGET 0, NOTRUN 3 (all the declared host limits), 3,336 seconds.
+The entire workload is retained, with two concurrent test jobs under the same
+four-CPU/8 GiB envelope. This is not a waiver or relabeling of either g6 or g7.
+The pinned reproducer and driver hash are recorded above. Closure: exit 0,
+no remaining PIDs or mounts, no guard failures. Accounting: 774 successful
+samples, peak 12,848,672,768 bytes, max scan 4.511857s, minimum free
+403,459,870,720 bytes. Raw summary/timings/commands/progress/build/enum files
+are retained under
+`fstor007:~/efs-artifacts/append-final-20261127-fstor007/review-two-job-full/retained`.
+Summary SHA-256 `9f3a23c2f6ea1448541b481d24b0e97fae09b1a20ed81ec02c3c99f8b19d7de8`;
+timings `00044a5ce4849a8768ada8fc2bfeba71db6078127e0b86f6276f7a5a4746b24a`.
+
+Devel's G/H merge adds two independent test commands. They were qualified
+separately on integrated source `5a21dcca93d860764cd511309c43de0d96aaefda`,
+archive SHA-256 `f0560d60ae12db93da095da86677a59708be81f8b66924d20d58b818071ca676`.
+The committed controller's `integration-controls` stage runs
+`python3 tests/test_stage3_gh_capture.py` and
+`python3 tests/test_stage3_h_correlation.py`, each with its unchanged 30-second
+budget. PASS: 9 capture tests (0.305s complete invocation), 16 correlation
+tests (3.911s). No skips, empty process/mount closure, no guard failures.
+The same four-CPU/8 GiB bounds apply, 256-task cap for this small control stage.
+It ran after the full native lane completed, with no overlapping task workload.
+Receipts: `g8-integration-controls` in the same fstor007 evidence root.
+Scratch `/tmp/efs-af31`; accounting includes `/tmp/efs-af29`, `/tmp/efs-af30`
+and the original retained node9901 evidence in addition to its own tree/root.
+This is 885-command qualification plus an explicit two-command delta, not a
+claim that a single 887-command run occurred.
+
+Post-run source audit: all 4,328 archived tracked files match in each af30
+normal/fault tree; all 4,352 match in the af31 integration tree. All five
+normal and all five fault binary hashes still match `g7-build`'s manifests.
+Receipt: `fstor007:~/efs-artifacts/append-final-20261127-fstor007/review-source-audit.json`.
+Product src/include bytes remain identical between the frozen full-suite
+source and the later integration; added private tools and evidence are scoped
+separately. The user selected node9901 as the available second native host;
+node9900 remains NOTRUN because another campaign owns it. The host guide names
+node9900 by operational convention, not an append correctness requirement.
+node9901 passed admission and normal/fault builds using the same source archive
+and two-job driver. Its live daemons and mounts are protected. The independent
+native lane is in progress under `/tmp/efs-aq28`, with receipts at
+`node9901:~/efs-artifacts/append-final-20261127-node9901`. This substitution
+does not claim RDMA qualification or change the general host guide.
+No merge or final bulk cleanup is yet claimed.
+
+
+RDMA interpretation: `tests/test_qualify_rdma_live.py` passes its mocked
+qualification-logic controls and unconditionally labels actual hardware runs
+NOTRUN. The full runner counts that marker as a declared host-limit row;
+this is not a hardware inventory or evidence of missing cards. No live RDMA
+qualification is claimed from either native command-suite result.
