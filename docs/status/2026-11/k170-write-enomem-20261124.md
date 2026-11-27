@@ -1,6 +1,6 @@
 # K170: a write under cache pressure fails with ENOMEM instead of waiting
 
-State on devel `0fc2c0748` (2026-11-27): **OPEN, FAIL: the flush a `write()` runs itself still returns `ENOMEM`** (unit probe); see
+State on devel `0fc2c0748` (2026-11-27): **OPEN, FAIL: a flush that `write()` runs itself still fails at once, with `ENOMEM`** (unit probe) or `EIO` (from reading); see
 [State on devel](#state-on-devel-0fc2c0748-2026-11-27).
 
 ior comparison on devel `5360d98ee` (2026-11-27): **NOTRUN, not a reproducer** (the control failed in 2 of 48, under the 3 fixed in
@@ -607,17 +607,22 @@ both paths succeed. The pressure allocation scope is opened for admission's pres
 PUT pool, not for `efs_dcache_flush_ino`, so a refused drain copy there is `EFS_ERR_NOMEM` and `fuse_stat_errno` makes it `ENOMEM`.
 In system-call terms, while no drain copy fits the budget:
 
-| `write()` | Where | Shown by |
-| --- | --- | --- |
-| Multi-chunk writes that share chunks (not aligned to the 128 KiB chunk, or overlapping), until the unpublished unit would pass 64 chunks | `fuse_unit_begin` | probe (1 MiB writes at offset 4096: the 8th) |
-| `O_APPEND`, at the periodic publication (32 appends or 1 s) | `append_publish_burst` | probe (burst decision stubbed true) |
-| `O_APPEND` that finds pending units at reservation | `append_reserve_offset` | reading |
-| `O_SYNC` / `O_DSYNC`, the flush after the data was accepted | `efs_fuse_sync_write_result` | reading |
+| `write()` | Where | Returns | Shown by | Stored data (from reading) |
+| --- | --- | --- | --- | --- |
+| Multi-chunk writes that share chunks (not aligned to the 128 KiB chunk, or overlapping), once the unpublished unit would pass 64 chunks | `fuse_unit_begin` | `ENOMEM` | probe (1 MiB writes at offset 4096: the 8th) | nothing of this write accepted; pending data stays cached |
+| `O_APPEND`, at the periodic publication (32 appends or 1 s) | `append_publish_burst` | `ENOMEM` | probe (burst decision stubbed true) | nothing accepted, nothing reserved |
+| `O_APPEND` that finds pending units at reservation | `append_reserve_offset`: its failed flush leaves the loop, and a status other than BUSY returns `-EIO` | `EIO` | reading | nothing accepted, nothing reserved |
+| `O_SYNC` / `O_DSYNC`, the flush after the data was accepted | `efs_fuse_sync_write_result`, `efs_fuse_fsync_ino` (any failure but quota is `-EIO`) | `EIO` | reading | the bytes were accepted into the cache before the flush failed; whether they are published later was not checked |
 
-Chunk-aligned sequential writes never merge units, so the ior shape of this row does not reach the first line. Not seen on a mount.
-The other workstream's append commits (`d12219d21` and its controls `548fe07a7`, `141995d24`) move append allocation ahead of the
-reservation; they do not change what this flush returns. By reading, a multi-chunk write while an append is being prepared on the
-same file reaches `fuse_unit_begin`'s flush too.
+A refused copy returns before the chunk's dirty mark is cleared (`dcache_steal_dirty_budgeted`). By the same reading `fsync()` returns
+`EIO` for this refusal; it is not a `write()` and is not this row. The easy-write phase of the ior shape (chunk-aligned 2 MiB
+transfers, one file per task) never merges units, so it does not reach the first line. The hard-write phase (47008-byte records of
+many tasks into one shared file) crosses chunk boundaries with writes that chain units together: by reading a candidate mounted
+shape, not run. A multi-chunk write while an append is being prepared on the same file reaches the first line's flush too (reading).
+Of this round's append commits, `d12219d21` changes the client append and write paths, the server's append check and their tests,
+`548fe07a7` one test expectation and `141995d24` evidence scripts; the probe still fails on the source that has them.
+
+Not checked: any mount; the probe under gcc or on Linux (built with Apple clang, warnings off).
 
 **The FAIL case (charged-drain release).** On `6c96f545`, 32 writers with the drain fault hook: the release was logged only after the
 30 s write deadline, one `write()` returned `EIO` with 0 bytes and another `EAGAIN` (no `ENOMEM`); the 32 writers can occupy all 32
@@ -636,11 +641,10 @@ admission reservation while it would wait, and close and `fsync` share the same 
 [K170.md](../k/K170.md) is edited on `claude/k170-ior`; State and "Blocks alpha" are unchanged. These lines are in files this session
 does not edit.
 
-- `docs/status/known-errors.md`, K170 candidate line, "Why" cell: "Most of the fix is on devel; one `write()` path still returns
-  `ENOMEM` (unit probe, Nov 27). The ior workload fails rarely: 16 tasks 1 of 1 (the one kept run), 32 tasks 2 of 48 on the old build."
-  "What decides": "The fix of the remaining path. It fails on demand at unit level and returns an error to one client on a healthy
-  cluster, so by the rule above it is not a parking candidate."
-- `docs/status/README.md`: "K170 on devel `0fc2c0748`: OPEN, the flush inside `write()` still returns ENOMEM (unit probe); the 48-pair
+- `docs/status/known-errors.md` (as of devel `e47017cc7`), K170 candidate line, "Why" cell: replace "The fix is on devel." with "Most
+  of the fix is on devel; a `write()` that first has to publish pending data can still fail at once (`ENOMEM` shown by a unit probe on
+  Nov 27, `EIO` from reading)." "What decides" cell: "Checked Nov 27: such a path is left, so the row stays open until its fix."
+- `docs/status/README.md`: "K170 on devel `0fc2c0748`: OPEN, a flush inside `write()` still fails at once (ENOMEM in a unit probe); the 48-pair
   ior run was not a reproducer (old build 2 of 48, devel 0 of 48)."
 - A lone writer whose own REPORT is the only thing that can free memory waits to its deadline (replay progress is not counted as
   published); the wait is to be redesigned under D64 with K171.
