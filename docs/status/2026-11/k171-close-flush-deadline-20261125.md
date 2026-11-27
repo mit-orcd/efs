@@ -1141,7 +1141,7 @@ python3 scripts/evidence/k171/pool_mutants.py
 
 ## 18. Devel `0fc2c0748` merged into the branch (Nov 27)
 
-**Verdict: PASS on `xorinox` for the merged head: unit parts, devel's append tests, the touched sanitizer entries and five mount tests over loopback TCP on one host. NOTRUN: the gate, gcc 11, a cluster across hosts, RDMA.** One finding on devel's prepared append: `write()` on an `O_APPEND` descriptor can return `EAGAIN` after 800 ms (harness, not mounted). K171/K172 stay open.
+**Verdict: PASS on `xorinox` for the merged head: unit parts, devel's append tests, the touched sanitizer entries and five mount tests over loopback TCP on one host. NOTRUN: the gate, gcc 11, a cluster across hosts, RDMA.** One finding on devel's prepared append: `write()` on an `O_APPEND` descriptor can return `EAGAIN` after 800 ms (the reserve loop in a harness, its callers by reading; not mounted). K171/K172 stay open.
 
 Commits: `a803ed77e` (merge), `3f3d820a8` (the U1 mounted test takes its work tree under `TMPDIR`; default still `/tmp`), `176d6b2c7` (G/H hooks).
 
@@ -1162,7 +1162,7 @@ Commits: `a803ed77e` (merge), `3f3d820a8` (the U1 mounted test takes its work tr
 ### Devel's prepared byte admission under the wait scope (by reading, except where a test is named)
 
 - **Inside a scope?** Yes. `fuse_append_prepared` runs under the scope of `efs_fuse_write` / `efs_fuse_write_buf`; its `efs_append_flush_report` nests on the same record. Its own waits (append stripe, publication handoff, operation identity, retry backoff) are polls that end at the thread deadline or an attempt count, as on devel: the scope changes none of their ends. The waits inside the nested flush are progress waits clipped by the same end.
-- **`EAGAIN` at once?** No, and not at the deadline either. `efs_client_append_stage_enter` does not wait; `append_reserve_offset` sleeps 2 ms and asks again, does not double the delay on that path, and stops after 400 attempts. [`stage_busy_probe.py`](../../../scripts/evidence/k171/stage_busy_probe.py) (the real loop, stage refusing, stopped clock): `-EAGAIN` after 800 ms of sleeps, 29,200 ms of the budget left, no reserve RPC. As a caller sees it: `write()` with `O_APPEND` returns `EAGAIN`, nothing written and nothing reserved, when the inode's publication slot stays taken for about 0.8 s. A REPORT that does not hold the append stripe takes that slot (the batched flush thread, report-budget drains, whole-set REPORTs such as a forced metadata change and the unmount drain), so a slow healthy cluster can do it. Earlier refusals on the same call double the delay (up to 64 ms), and the bound grows with it. Devel has the same loop.
+- **`EAGAIN` at once?** No, and not at the deadline either. `efs_client_append_stage_enter` does not wait; `append_reserve_offset` sleeps 2 ms and asks again, does not double the delay on that path, and stops after 400 attempts. [`stage_busy_probe.py`](../../../scripts/evidence/k171/stage_busy_probe.py) (the real loop, stage refusing, stopped clock): `-EAGAIN` after 800 ms of sleeps, 29,200 ms of the budget left, no reserve RPC. Nothing above the loop retries (by reading): `fuse_append_prepared` returns the value, the admission wrappers give back their credit, and `ll_write_run` / `ll_write_buf_run` reply with it; the entry scope's drain wait comes earlier, in admission. As a caller sees it (the kernel writeback cache is off): `write()` with `O_APPEND` returns `EAGAIN`, nothing written and nothing reserved (a short count when a later request of a split `write()` gets it), when the inode's publication slot stays taken for about 0.8 s. A REPORT that does not hold the append stripe takes that slot (the batched flush thread, report-budget drains, whole-set REPORTs such as a forced metadata change and the unmount drain), so a slow healthy cluster can do it. Earlier refusals on the same call double the delay (up to 64 ms), and the bound grows with it. Devel has the same loop.
 - **The unit-row path** (`stage_enter` AGAIN) publishes and asks again with no delay, against the same 400 attempts.
 - **Leak a watch?** No path found. The only watch a stage sets is its slot's, in `pub_take_locked`; `pub_release` in `efs_client_append_stage_leave` drops it. Every exit of `fuse_append_prepared` after the allocation reaches `efs_client_append_stage_free`, which leaves; `append_reserve_offset` leaves after every reserve that did not grant; `stage_enter` releases the slot itself on AGAIN and BUSY.
 - **Buffer room.** The stage's bodies and nodes fit the request's own admission (`(ceil(size/cs)+2) * 4` units reserved, `ceil(size/cs)+1` bodies allocated), so they take nothing ahead of a queued writer.
@@ -1198,7 +1198,16 @@ Mount tests ([`mount_run.sh`](../../../scripts/evidence/k171/mount_run.sh): 300 
 | `test_k33_interrupt.py` | PASS | 33 |
 | `test_u1_flush_direct_mounted.py` plain, `--zero`, `--restart` (fault tree) | PASS | 7, 6, 8 |
 
-No leftover process or mount; no `progress-contract broken` line in any kept log. **What these mounts do not show:** none of these tests or their helpers opens with `O_APPEND`, so the prepared append is still unmounted; the buffer-pressure drain logs nothing, so no run shows the drain-BUSY wait of the entry scope: count it as unmounted. `grow-a` and `grow-b` ran above their budget rows (40 and 55 s, measured on other hosts; the rows' history has 86 and 95 s for this host on an earlier build); devel was not run for those two phases.
+No leftover process or mount; no `progress-contract broken` line in any kept log. **What these mounts do not show:** none of these tests or their helpers opens with `O_APPEND`, so the prepared append is still unmounted; the buffer-pressure drain logs nothing, so no run shows the drain-BUSY wait of the entry scope: count it as unmounted. `grow-a` and `grow-b` ran above their budget rows (40 and 55 s, measured on other hosts), as devel does on this host (below).
+
+**`grow` phases against devel on the same host** (a later session, devel `0fc2c0748` and `176d6b2c7` built afresh, run alternately, two runs each, load 1.6 to 7 on 16 cores):
+
+| Phase | Merged, s | Devel, s |
+|---|---|---|
+| `grow-a` | 53, 51 | 53, 53 |
+| `grow-b` | 78, 74 | 74, 73 |
+
+All eight PASS, no leftover and no `progress-contract broken` line. No slowdown visible at two runs each. Logs and `binaries.sha256` in `grow-compare/` under the directory below (its `SHA256SUMS` is `361134071d281df421658f14aacaf8d694e62f73dcd3d40c5d018d817edaa738`).
 
 **Against devel on the same host** (`full` phase, four runs each, [`fsync_close_gaps.py`](../../../scripts/evidence/k171/fsync_close_gaps.py)): on the full member, `close` returns the quota error 6.6 or 13.3 s after the failed `fsync` of the same file. First file: 13.3 s in 3 of 4 merged runs and 1 of 4 devel runs; second file 6.6 s in all eight. Too few runs to call a difference.
 
@@ -1208,11 +1217,12 @@ Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/merge-176d6b2c7/` (`SHA25
 bash scripts/evidence/k171/progress_linux.sh <logs> <commit> core    # then tree, rows, k153, rowloops, loops
 bash scripts/evidence/k171/append_linux.sh <logs>
 python3 scripts/evidence/k171/stage_busy_probe.py
-make -j16 efs-fuse efs-mgmt tests/faults/efsd                        # then, per test, under ~/efs-k171:
-bash mount_run.sh <name> <tree> env EFS_B_PHASES=full python3 <path>/bgeo_keep.py   # grow-a, grow-b
+make -j16 efs-fuse efs-mgmt tests/faults/efsd EFS_GIT_ID=<commit>    # trees under ~/efs-k171: the head, and devel to compare
+bash mount_run.sh <name> <tree> env EFS_B_PHASES=full EFS_B_ARTIFACTS=<new directory> python3 <path>/bgeo_keep.py   # grow-a, grow-b
+python3 scripts/evidence/k171/fsync_close_gaps.py <logs>/mount
 bash mount_run.sh <name> <tree> env EFS_K33_KEEP=1 python3 tests/test_k33_bookkeeping.py    # and _interrupt
 bash mount_run.sh <name> <tree> env K171_KEEP=1 python3 tests/test_k171_close_slow_put.py
-make -j16 EFS_FAULTS=1 efs-fuse efs-mgmt tests/faults/efsd           # a second tree, for U1
+make -j16 EFS_FAULTS=1 efs-fuse efs-mgmt tests/faults/efsd EFS_GIT_ID=<commit>   # a further tree, for U1
 bash mount_run.sh <name> <tree> python3 tests/test_u1_flush_direct_mounted.py --work $HOME/efs-k171/tmp/efs-U1-<x> \
     --out <new directory> --build-root <tree> --source-id <commit>    # and --zero, --restart
 ```
