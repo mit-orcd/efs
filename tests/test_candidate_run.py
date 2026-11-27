@@ -267,7 +267,7 @@ class Plan(unittest.TestCase):
             harness = Path(d) / 'scripts/evidence/k17/c1_one_host.py'
             harness.write_text((ROOT / 'scripts/evidence/k17/c1_one_host.py').read_text())
             (v1 / 'k33_daemons.py').write_text('MGMT = "unused"\n')
-            (w125 / 'w125_concurrent.py').write_text('import os\nprint("final verified_bad=0 mismatch=0 errors=" + os.environ["ERRORS"])\n')
+            (w125 / 'w125_concurrent.py').write_text('import os, sys\nprint(" ".join(sys.argv))\nprint("final verified_bad=0 mismatch=0 errors=" + os.environ["ERRORS"])\n')
             (v1 / 'common.py').write_text(
                 'import argparse, json, os\nfrom pathlib import Path\nROOT = Path(__file__).resolve().parents[3]\n'
                 'LOGS = json.loads(os.environ["LOGS"])\n'
@@ -286,7 +286,8 @@ class Plan(unittest.TestCase):
             cases = [('refusals that converged', stale, '0', 0, figure),
                      ('a worker error', {}, '1', 1, 'errors=1')]
             cases += [(f'{k} in a mount log', dict(stale, b=f'{k} ino=1\n'), '0', 1, f'{k}=1') for k in
-                      ('publish-stalled', 'flush-meta', 'report-stuck', 'report-no-progress', 'report-loop')]
+                      ('publish-stalled', 'flush-meta', 'report-stuck', 'report-no-progress', 'report-loop', 'report-sync-fail',
+                       'report-slot-timeout')]
             cases += [('written while unmounting', {'a at unmount': 'flush-meta stage=report\n'}, '0', 1, 'flush-meta=1'),
                       ('in a member log', {'n3': 'report-loop ino=1\n'}, '0', 1, 'report-loop=1')]
             for n, (name, logs, errors, rc, why) in enumerate(cases):
@@ -294,6 +295,15 @@ class Plan(unittest.TestCase):
                                    capture_output=True, text=True, env=dict(os.environ, LOGS=json.dumps(logs), ERRORS=errors))
                 self.assertEqual(r.returncode, rc, f'{name}: {r.stdout}{r.stderr}')
                 self.assertIn(why, r.stdout, name)
+            for n, flag in enumerate(((), ('--no-reread',))):  # B is told where the stopped writer's log will be, or nothing
+                w = Path(d) / f'r{n}'
+                r = subprocess.run([sys.executable, str(harness), '--work', str(w), '--seconds', '0', '--b-delay', '0', *flag],
+                                   capture_output=True, text=True, env=dict(os.environ, LOGS='{}', ERRORS='0'))
+                a, b = (w / 'out/a.txt').read_text(), (w / 'out/b.txt').read_text()
+                self.assertIn(f'--writes-log {w}/out/a.writes --mismatch-dir {w}/out/mismatch-a', a)
+                self.assertEqual(f'--writer-done {w}/out/a.stopped' in b, not flag, b)
+                self.assertTrue((w / 'out/a.stopped').is_file())
+                self.assertIn(f'B final re-read {"off" if flag else "on"}', r.stdout)
 
     def test_rdma_cell_needs_every_member_and_mount(self):
         tcp = '2026-11-26T00:00:00 efsd: transport tcp (EFS_TRANSPORT=tcp)\n'

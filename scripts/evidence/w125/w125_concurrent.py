@@ -18,6 +18,13 @@ than counted as an error. The final live list is written to ROOT.live.
 published files by listing ROOT every 5 s, verifies them with its readers
 and deletes some with its deleters (about one per two discovered), naming
 each in --deleted-out. Exit 1 on any mismatch or unexpected error.
+--writes-log FILE: one line per modification (name, version, operation, ok,
+start, end), written when the workers have stopped. --writer-done FILE
+(--remote): that log of the writing client, which the caller puts in place
+only once the writer's process has exited. A final read matching no version
+is then read again after FILE exists: "transient while the writer wrote" only
+if a modification of the file overlapped the first read and the second read is
+exactly the writer's last version; anything else is verified_bad. Both are printed.
 --modifiers N: N threads modify live files in place (W125 closure C1): each
 version applies one operation to the previous content - rewrite, append,
 truncate shorter, truncate longer, overwrite in the middle - so a file's
@@ -104,6 +111,8 @@ ap.add_argument("--modifiers", type=int, default=0)
 ap.add_argument("--mismatch-dir", help="save each mismatching read (local, remote, final) as DIR/N/NAME "
                "+ DIR/N/meta.json (N counts saved reads) for w125_modify_inspect.py DIR/N NAME")
 ap.add_argument("--keep-dir", help="copy each mismatching file here (same mount) under the per-file lock")
+ap.add_argument("--writes-log", help="one line per modification, written when the workers have stopped")
+ap.add_argument("--writer-done", help="--remote: the writer's --writes-log, present once it exited; final mismatches are re-read after it")
 ap.add_argument("--mgmt", help="'EFS-MGMT ADDR' to capture raft-getattr/raft-getchunks at a mismatch")
 ap.add_argument("--modify-log", help="one JSON line per failed modify/create/unlink attempt and per final "
                "classification of an unresolved file (scripts/evidence/w125/w155_correlate.py OUT)")
@@ -111,13 +120,14 @@ ap.add_argument("--modify-log", help="one JSON line per failed modify/create/unl
 RETRIES, RETRY_WAIT_S, SAVE_CAP = 3, 2.0, 20
 WRITE_CHUNK = 1 << 20           # bytes per write(2) of a modify: "bytes submitted" counts whole calls
 INCOMPLETE_RC = 5
+WRITER_WAIT_S = 600
 STATUS_INTERVAL_S = 10
 a = None
 lock = threading.Lock()
 live, stop = [], threading.Event()
 st = dict(written=0, wbytes=0, read=0, rbytes=0, enoent=0, deleted=0, mismatch=0, errors=0,
           modified=0, settled=0, unsettled=0, newer=0, saved=0, artifact_errors=0,
-          unresolved=0, unresolved_reads=0, cls_base=0, cls_attempted=0, cls_intermediate=0,
+          unresolved=0, unresolved_reads=0, transient=0, cls_base=0, cls_attempted=0, cls_intermediate=0,
           cls_foreign=0, cls_missing=0, cls_unread=0)
 ver, flocks = {}, {}            # name -> current version, name -> lock (this client)
 errs = []
@@ -127,13 +137,14 @@ seen = set(); gone = []
 fault = None                    # self-test hook: fault(rec, stage, fn) runs (or skips) fn and may raise
 unresolved = {}                 # name -> failed attempt record (+ "cands": [(label, bytes)]), quarantined
 attempts = []                   # every failed attempt record, in order
+writes = []                     # --writes-log: (name, version, operation, ok, start, end)
 
 def configure(argv):
     """Parse argv and reset the run state (tests call this, then the pieces)."""
     global a
     a = ap.parse_args(argv)
     os.makedirs(a.root, exist_ok=True)
-    del live[:], errs[:], gone[:], attempts[:]
+    del live[:], errs[:], gone[:], attempts[:], writes[:]
     stop.clear(); seen.clear(); ver.clear(); flocks.clear(); saved_by.clear(); saved[0] = 0
     unresolved.clear()
     if a.modify_log: open(a.modify_log, "w").close()
@@ -442,13 +453,16 @@ def modifier(_):
             rec = attempt_record("modify", name, version=v, base_version=v - 1, op=op[0], bytes_submitted=0,
                                  attempted_len=len(new), attempted_sha256=sha(new),
                                  base_len=len(old), base_sha256=sha(old))
+            ok = False
             try:
-                state = do_modify(os.path.join(a.root, name), name, v, op, old, rec)
+                state = do_modify(os.path.join(a.root, name), name, v, op, old, rec); ok = state == new
             except FileNotFoundError:
                 if rec["failed_stage"] == "open": continue   # a deleter won the race before any change
                 quarantine(name, rec); continue
             except OSError:
                 quarantine(name, rec); continue
+            finally:
+                if rec["stages"]: writes.append((name, v, op[0], int(ok), rec["stages"][0]["t0"], rec["stages"][-1]["t1"]))
             if state != new:
                 fail("errors", "modify %s v%d: harness model diverged from the syscalls it issued" % (name, v))
                 continue
@@ -556,7 +570,7 @@ def final_verify():
     classified (final_unresolved). Mismatches are saved like any other
     (source "final"). Returns (bad, missing); bad counts foreign unresolved
     files too, missing excludes unresolved files (classified "missing")."""
-    bad, missing = 0, []
+    bad, missing, first = 0, [], []
     for name in live:
         l = flock(name) if not a.remote else None
         if l: l.acquire()
@@ -567,13 +581,15 @@ def final_verify():
                 except OSError as e: final_unresolved(name, t, err=e); continue
                 if final_unresolved(name, t, got) == "foreign": bad += 1
                 continue
-            got = read_file(name)
+            got = read_file(name); t1 = time.time()
             if a.remote:
                 v = any_version(name, got); ok = v is not None; want = None
             else:
                 v = ver.get(name, 0); want = contents(name, v); ok = got == want
             if not ok:
-                bad += 1; errs.append("final mismatch %s v%s: %d bytes" % (name, v if want is not None else "?", len(got)))
+                if a.remote and a.writer_done: first.append((name, t, t1, len(got)))   # judged by recheck()
+                else:
+                    bad += 1; errs.append("final mismatch %s v%s: %d bytes" % (name, v if want is not None else "?", len(got)))
                 save_mismatch(name, got, v if want is not None else None, want, source="final", read_time=t,
                               locked=l is not None)
         except FileNotFoundError:
@@ -582,7 +598,41 @@ def final_verify():
             bad += 1; errs.append("final %s: %s" % (name, e))
         finally:
             if l: l.release()
-    return bad, missing
+    return bad + (recheck(first) if first else 0), missing
+
+def recheck(first):
+    """The final reads [(name, start, end, length)] that matched no version, judged after the writer exited (--writer-done).
+    Returns how many are bad; the others are counted in st["transient"]. Every one is printed with both readings."""
+    end = time.time() + WRITER_WAIT_S
+    while not os.path.exists(a.writer_done) and time.time() < end: time.sleep(0.2)
+    stopped = os.path.exists(a.writer_done)
+    mods = {}
+    if stopped:
+        with open(a.writer_done) as f:
+            for line in f:
+                n, v, op, ok, t0, t1 = line.rstrip("\n").split("\t")
+                mods.setdefault(n, []).append((int(v), op, ok == "1", float(t0), float(t1)))
+    bad = 0
+    for name, t0, t1, length in first:
+        m = mods.get(name, [])
+        during = ["v%d %s %s..%s" % (v, op, utc(x), utc(y)) for v, op, _, x, y in m if x <= t1 and y >= t0]
+        last = max((v for v, _, ok, _, _ in m if ok), default=0)
+        same = False
+        if not stopped: second = "writer not stopped after %d s" % WRITER_WAIT_S
+        else:
+            t = time.time()
+            try: got = read_file(name)
+            except OSError as e: second = "re-read failed: %s" % e
+            else:
+                same = got == contents(name, last)
+                second = "re-read %d bytes, %s the writer's last version v%d" % (len(got), "exactly" if same else "NOT", last)
+                if not same: save_mismatch(name, got, last, contents(name, last), source="final-reread", read_time=t, locked=False)
+        line = "%s: first read %d bytes matching no version %s..%s; writer modifying it then: %s; %s" % (
+            name, length, utc(t0), utc(t1), ", ".join(during) or "no", second)
+        if same and during: bump("transient"); print("TRANSIENT", line, flush=True)
+        else:
+            bad += 1; errs.append("final mismatch " + line); print("BAD", line, flush=True)
+    return bad
 
 def verdict(bad):
     """0 PASS, 1 FAIL (any mismatch or error), INCOMPLETE_RC when nothing
@@ -607,6 +657,8 @@ def main(argv=None):
         print(status_line(t0), flush=True)
     stop.set()
     for t in threads: t.join()
+    if a.writes_log:
+        with open(a.writes_log, "w") as f: f.writelines("%s\t%d\t%s\t%d\t%.6f\t%.6f\n" % w for w in writes)
     bad, missing = final_verify()
     tag = ".remote" if a.remote else ""
     with open(a.root.rstrip("/") + tag + ".live", "w") as f: f.write("\n".join(live) + "\n")
@@ -615,9 +667,9 @@ def main(argv=None):
         with open(a.deleted_out, "w") as f: f.write("\n".join(gone) + "\n")
     rc = verdict(bad)
     print("final live=%d verified_bad=%d missing=%d mismatch=%d errors=%d deleted=%d settled=%d unsettled=%d "
-          "saved=%d artifact_errors=%d unresolved=%d unresolved_reads=%d" % (
+          "saved=%d artifact_errors=%d unresolved=%d unresolved_reads=%d transient_while_writer_wrote=%d" % (
         len(live), bad, len(missing), st["mismatch"], st["errors"], st["deleted"], st["settled"],
-        st["unsettled"], st["saved"], st["artifact_errors"], st["unresolved"], st["unresolved_reads"]))
+        st["unsettled"], st["saved"], st["artifact_errors"], st["unresolved"], st["unresolved_reads"], st["transient"]))
     print("classified base=%d attempted=%d intermediate=%d foreign=%d missing=%d unread=%d" % (
         st["cls_base"], st["cls_attempted"], st["cls_intermediate"], st["cls_foreign"], st["cls_missing"],
         st["cls_unread"]))

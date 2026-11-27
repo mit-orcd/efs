@@ -322,6 +322,58 @@ def test_remote(tmp):
     assert m2.st["saved"] == 1
     print("remote: unsettled fails and is captured, settled is counted and captured, final mismatches captured PASS")
 
+def test_final_reread(tmp):
+    """--writer-done: a remote final read that matches no version is transient only if the writer was modifying the file
+    during that read and the re-read after its exit is exactly its last version. Stubbed reads; GENERATED writer log."""
+    import contextlib, io
+    names = ["w0/d000/f%06d" % i for i in range(7)]
+    m = load_workload(); done = tmp / "rr/a.stopped"
+    m.configure([str(tmp / "rr/c"), "0", "--remote", "--writer-done", str(done), "--mismatch-dir", str(tmp / "rr/mm")])
+    last, older = (lambda n: m.contents(n, 2)), (lambda n: m.contents(n, 1))
+    now = time.time(); during, long_before = (now - 5, now + 60), (now - 100, now - 90)
+    cases = {  # name: (second read, window of the writer's v2)
+        names[0]: (last, during),            # transient
+        names[1]: (lambda n: b"junk", during),  # stays wrong
+        names[2]: (last, long_before),       # disappears, but nothing was writing it
+        names[3]: (older, during),           # an older version: stale
+        names[4]: (None, during),            # gone at the re-read
+        names[5]: (lambda n: m.contents(n, 0), None),   # never modified
+    }
+    done.parent.mkdir(parents=True, exist_ok=True)
+    done.write_text("".join("%s\t1\tappend\t1\t%f\t%f\n%s\t2\trewrite\t1\t%f\t%f\n" % (n, now - 200, now - 199, n, *w)
+                            for n, (_, w) in cases.items() if w) +
+                    "%s\t3\trewrite\t0\t%f\t%f\n" % (names[0], *during))   # a failed attempt is not the last version
+    reads = {}
+    def read(n):
+        reads[n] = reads.get(n, 0) + 1
+        if reads[n] == 1: return b"partial"
+        second = cases[n][0]
+        if second is None: raise FileNotFoundError(n)
+        return second(n)
+    m.read_file = read
+    m.live.extend(cases)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out): bad, missing = m.final_verify()
+    said = {l.split()[1].rstrip(":"): l for l in out.getvalue().splitlines()}
+    assert bad == 5 and not missing and m.st["transient"] == 1 and m.verdict(bad) == 1, (bad, said)
+    assert [n for n in cases if said[n].startswith("TRANSIENT")] == [names[0]], said
+    assert all("first read 7 bytes" in said[n] for n in cases), "the first reading stays in the output"
+    assert "v2 rewrite" in said[names[1]] and "then: no" in said[names[2]] and "NOT the writer's last version v2" in said[names[3]]
+    assert "re-read failed" in said[names[4]] and "then: no; re-read" in said[names[5]] and "exactly the writer's last version v0" in said[names[5]]
+    sources = [meta_of(tmp / "rr/mm", i)["source"] for i in range(1, m.st["saved"] + 1)]
+    assert sources.count("final") == 6 and sources.count("final-reread") == 2, sources
+    # the writer never stopped: every mismatch is bad
+    m = load_workload(); m.WRITER_WAIT_S = 0
+    m.configure([str(tmp / "rr/c2"), "0", "--remote", "--writer-done", str(tmp / "rr/never")])
+    m.read_file = lambda n: b"partial"; m.live.append(names[6])
+    with contextlib.redirect_stdout(io.StringIO()) as out: bad, _ = m.final_verify()
+    assert bad == 1 and "writer not stopped" in out.getvalue()
+    # the writing client records each modification's window
+    m, f, _ = w155_setup(tmp / "rr", "log", names[0]); one_modify(m)
+    n, v, op, ok, t0, t1 = m.writes[0]
+    assert (n, v, ok) == (names[0], 1, 1) and op == m.op_of(names[0], 1)[0] and t0 <= t1
+    print("final re-read: transient only with the writer modifying it and the last version after; everything else bad PASS")
+
 def test_inspect_still_reads_model(tmp):
     m = load_workload()
     c = tmp / "i/c"; name = "w0/d001/f000003"
@@ -653,6 +705,7 @@ def main():
         test_wrapper(tmp)
         test_sidecar_and_capture(tmp)
         test_remote(tmp)
+        test_final_reread(tmp)
         test_inspect_still_reads_model(tmp)
         big = test_w155_stages(tmp)
         test_w155_quarantine(tmp)

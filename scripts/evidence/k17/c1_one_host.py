@@ -9,10 +9,17 @@ Host-free port of scripts/evidence/orcd-mini/orcd_mini_c1.sh. 3 members, two mou
 When both end: cross-check (every file A lost must be one B deleted; no deleted file reappears), then the mounts
 stop. Pass (K17 criterion of Nov 27, coordinator): both workers exit 0 with `errors=0 mismatch=0 verified_bad=0`, a
 clean cross-check, and every refused publication converged: no `publish-stalled`, `flush-meta`, `report-stuck`,
-`report-no-progress` or `report-loop` in any mount or member log, read after the unmounts. A `pub-stale` refusal is the
+`report-no-progress`, `report-loop`, `report-sync-fail` or `report-slot-timeout` in any mount or member log, read after the
+unmounts. A `pub-stale` refusal is the
 member's designed STALE answer, which the client replays; its count per member and `why` is a figure with no limit.
 Known gap: nothing ties one refusal to the final result of its publication (the server line has no publication id, and
 the client writes no line for success after STALE).
+B's final reads (since Nov 27): A and B stop on their own timers, so B's final verification can read a file A is still
+modifying. A final read of B that matches no version is printed and read again after A's process has exited (every file
+closed; close is where efs publishes). It counts as `transient_while_writer_wrote`, not `verified_bad`, only if a
+modification of that file by A overlapped the first read AND the second read is exactly A's last version of it; anything
+else is `verified_bad`. --no-reread keeps the earlier check (one read). Both modes save mismatching bytes
+(out/mismatch-a, -b) and A's modification windows (out/a.stopped: name, version, operation, ok, start, end).
 Proves: the C1 workload and its convergence checks on the candidate, TCP or RDMA, on one host (the original
 two hosts were the two clients' machines, not a property of the check).
 Does not prove: cross-host timing between the clients. The original run was 3600 s (70 min with setup); the
@@ -30,7 +37,7 @@ out/space.tsv, one line per member every --sample-s: seconds, member, gc-status 
 pending_estimate, files and bytes in the tree. It separates a small fixture from reclaim lag (space_series.py);
 not in the verdict.
 Usage: c1_one_host.py --work EMPTY_DIR [--seconds 3600] [--b-delay 60] [--quota 6G] [--sample-s 30]
-       [--rdma-dev HCA --rdma-ip IP]
+       [--no-reread] [--rdma-dev HCA --rdma-ip IP]
 """
 import os, re, subprocess, sys, threading, time
 from collections import Counter
@@ -41,12 +48,14 @@ from k33_daemons import MGMT  # noqa: E402
 
 a = h.parse(__doc__, lambda p: [p.add_argument('--seconds', type=int, default=3600),
                                 p.add_argument('--b-delay', type=int, default=60), p.add_argument('--quota', default='6G'),
-                                p.add_argument('--sample-s', type=float, default=30)])
+                                p.add_argument('--sample-s', type=float, default=30),
+                                p.add_argument('--no-reread', action='store_true')])
 v = h.Verdicts()
 env = h.base_env(a)
 c = h.cluster(a, 'k17', [1, 2, 3], env)
 W125 = h.ROOT / 'scripts/evidence/w125/w125_concurrent.py'
-UNCONVERGED = ('publish-stalled', 'flush-meta', 'report-stuck', 'report-no-progress', 'report-loop')
+UNCONVERGED = ('publish-stalled', 'flush-meta', 'report-stuck', 'report-no-progress', 'report-loop', 'report-sync-fail',
+               'report-slot-timeout')
 out = a.work / 'out'
 out.mkdir()
 
@@ -95,13 +104,21 @@ def body():
     sampler = threading.Thread(target=sample, daemon=True)
     sampler.start()
     pa = subprocess.Popen([sys.executable, str(W125), str(ra), str(a.seconds), '--writers', '4', '--readers', '4',
-                           '--deleters', '2', '--modifiers', '4'], stdout=open(out / 'a.txt', 'w'), stderr=subprocess.STDOUT)
+                           '--deleters', '2', '--modifiers', '4', '--writes-log', str(out / 'a.writes'),
+                           '--mismatch-dir', str(out / 'mismatch-a')], stdout=open(out / 'a.txt', 'w'), stderr=subprocess.STDOUT)
     time.sleep(a.b_delay)   # B starts on files A has published (the original's 60 s)
     gone = out / 'b.gone'
+    stopped = out / 'a.stopped'  # A's modification windows, under this name only once A's process has exited
     pb = subprocess.Popen([sys.executable, str(W125), str(rb), str(a.seconds - a.b_delay), '--remote', '--readers', '4',
-                           '--deleters', '2', '--deleted-out', str(gone)], stdout=open(out / 'b.txt', 'w'),
+                           '--deleters', '2', '--deleted-out', str(gone), '--mismatch-dir', str(out / 'mismatch-b'),
+                           *([] if a.no_reread else ['--writer-done', str(stopped)])], stdout=open(out / 'b.txt', 'w'),
                           stderr=subprocess.STDOUT)
-    rcb, rca = pb.wait(), pa.wait()
+    rca = pa.wait()
+    if (out / 'a.writes').exists():
+        os.replace(out / 'a.writes', stopped)
+    else:
+        stopped.touch()  # A died without its log: B need not wait; the run fails on A's exit code
+    rcb = pb.wait()
     done.set()
     sampler.join(120)   # off the mount before it closes
     miss = set(filter(None, Path(str(ra) + '.missing').read_text().split('\n'))) if Path(str(ra) + '.missing').exists() else set()
@@ -120,7 +137,7 @@ def body():
             why = Counter(re.findall(r'pub-stale why=([\w-]+)', text))
             stale.append(f'n{i} {text.count("pub-stale")}' + (f' ({", ".join(f"{k} {n}" for k, n in sorted(why.items()))})' if why else ''))
     v.row('K17', rca == 0 and rcb == 0 and clean and cross and not sum(seen.values()),
-          f'{a.seconds} s, quota {a.quota}: A rc={rca} B rc={rcb}; A: {finals[0]}; B: {finals[1]}; A_missing={len(miss)} B_deleted={len(deleted)} '
+          f'{a.seconds} s, quota {a.quota}, B final re-read {"off" if a.no_reread else "on"}: A rc={rca} B rc={rcb}; A: {finals[0]}; B: {finals[1]}; A_missing={len(miss)} B_deleted={len(deleted)} '
           f'missing_not_deleted_by_B={len(miss - deleted)} reappeared={len(again)}; '
           f'{" ".join(f"{k}={seen[k]}" for k in UNCONVERGED)}; pub-stale per member (figure): {"; ".join(stale)}')
 

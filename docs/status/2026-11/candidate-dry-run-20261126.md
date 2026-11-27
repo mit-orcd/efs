@@ -233,7 +233,8 @@ against the 4.1 GB bound and no write was refused on quota. The dry run's table 
   has no publication id; the client writes no line for success after STALE). Client A's mount log holds 64
   `report-stale` lines (B's none) against the 67 server refusals; they carry counts and times (`chunks`, `runs`,
   `committed`, `replayed`, `retained`, `pull_ms`, `replay_ms`), no id. `report-sync-fail` and `report-slot-timeout`,
-  of the same client family but not in the criterion, are 0 in all five logs.
+  of the same client family but not in the criterion when this was counted, are 0 in all five logs. Later on Nov 27 the
+  coordinator accepted this PASS and added both to the criterion; with them the counts stay 0.
 - **Garbage per member**, GB, min / median / max (`data_bytes` minus half the tree bytes):
 
 | minutes | samples | member 1 | member 2 | member 3 |

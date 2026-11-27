@@ -311,7 +311,8 @@ ends with the tree +28 %).
 
 **K017 criterion since Nov 27 (coordinator, the row's Owed item; changed after the rerun).** `c1_one_host.py` passes when
 both workers exit 0 with `errors=0 mismatch=0 verified_bad=0`, the cross-check is clean, and no mount or member log,
-read after the unmounts, holds `publish-stalled`, `flush-meta`, `report-stuck`, `report-no-progress` or `report-loop`.
+read after the unmounts, holds `publish-stalled`, `flush-meta`, `report-stuck`, `report-no-progress`, `report-loop`,
+`report-sync-fail` or `report-slot-timeout` (the last two added later on Nov 27, coordinator).
 `pub-stale` refusals are printed per member and per `why`, with no limit: each is the designed STALE answer, which the
 client replays. **Known gap:** nothing ties one refusal to the final result of its publication (no publication id on the
 server line, no client line for success after STALE). Tested over the real harness with a stub cluster and one generated
@@ -327,10 +328,35 @@ re-read. B's final pass reads each file once, without the re-read its running re
 B started late and runs shorter, so both stop together: B's result was written 2.8 s before A's, while A's last
 modifications may still have been in flight. **Whether these two reads are that race in the check or a product read
 error is not shown:** the harness passes no `--mismatch-dir`, so the bytes of the two reads were not saved
-(`saved=0`). If it is the check's race, `Hg` can fail on any product. The check is unchanged. One run. Kept for an open investigation: xorinox `~/efs-s6-k17-xorinox-20261127/` (stores, logs,
+(`saved=0`). If it is the check's race, `Hg` can fail on any product. One run, with the check as it was; changed
+afterwards (below). Kept for an open investigation: xorinox `~/efs-s6-k17-xorinox-20261127/` (stores, logs,
 identity; 301 MB; `SHA256SUMS` sha256 `7a424213…`). Full sum:
 `7a4242131ac77e3300b3e28719e399d494a4889412e544b44e8ec4a648d34dff`. Command, in a tree of that commit after
 `make efsd efs-fuse efs-mgmt tests/faults/efsd`: `python3 scripts/evidence/k17/c1_one_host.py --seconds 150 --work W`.
+
+**B's final re-read (since Nov 27, coordinator).** At commit `510b79707` nothing orders B's final reads after A's last
+write: `c1_one_host.py` lines 97-103 start A for N s and B 60 s later for N-60 s, line 104 waits only after each has run
+its own final verify; `w125_concurrent.py` lines 605-610 go from the client's own timer to `final_verify`, and lines
+560-578 read each file once, with no lock and no re-read (the running readers re-read three times, lines 337-367). A
+never calls fsync; its `close()` is the publication point (lines 408-431). So the check could read a file A was still
+modifying. Now:
+
+* A writes one line per modification (name, version, operation, ok, start, end; `--writes-log`). The harness waits for
+  A's process to exit and only then renames that file to `out/a.stopped`.
+* B's first pass runs as before. A read that matches no version is kept, and read again once `a.stopped` exists
+  (`--writer-done`, at most 600 s).
+* `transient_while_writer_wrote` (printed with both readings, not a failure): a modification of that file by A overlapped
+  the first read **and** the second read is exactly A's last successful version.
+* Everything else is `verified_bad`, as before, with both readings in the line: still different; different content that is
+  an older version; no modification overlapped the first read, even when the re-read is right (stricter than asked); the
+  re-read fails (a file A deleted after the first read reads `re-read failed`, and counts); A not stopped in 600 s.
+* Both clients save mismatching bytes (`out/mismatch-a`, `out/mismatch-b`; source `final` and `final-reread`).
+  `--no-reread` runs the earlier one-read check with the same logs.
+* No sync is added: `close()` is the contract under test. A first-pass read that matches **any** version still passes, as
+  before, so a stale but whole version is not seen by this client.
+
+Tested: the w125 self-tests (a generated case per rule) and the harness with a stub cluster, on the Mac. No run over a
+product with this change yet.
 
 ## After the dry run on node9900: K017 rerun, then DC alone
 
