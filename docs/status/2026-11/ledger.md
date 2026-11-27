@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 130 merge](ledger/20261127-004-wave-130.md): **merged into devel Nov 27 (gate `31cc06b36`)**
 - [New rows K176, K177 and K178](ledger/20261127-003-rows.md)
 - [New rows K174 and K175, a decided criterion for K017, row text after D64](ledger/20261127-002-rows.md)
 - [Wave 129 merge](ledger/20261127-001-wave-129.md): **merged into devel Nov 27 (gate `ebf56dfca`)**
