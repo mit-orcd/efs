@@ -1,6 +1,6 @@
 # K171: the close flush deadline
 
-Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEED WITH CHANGES). Base: devel `6ede10a1e`; line numbers are of that commit. Section 7 covers K172, the same class of failure in `write()`; section 8 is step 1 as built; section 9 is the reopened K106 (design only); section 10 reads P1's RDMA runs of Nov 26; sections 11 and 12 are the criterion and results of the step 1 window on fstor007 (Nov 27); section 13 is the step 2 and K172 design under D64; section 14 revises it after review (design only).
+Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEED WITH CHANGES). Base: devel `6ede10a1e`; line numbers are of that commit. Section 7 covers K172, the same class of failure in `write()`; section 8 is step 1 as built; section 9 is the reopened K106 (design only); section 10 reads P1's RDMA runs of Nov 26; sections 11 and 12 are the criterion and results of the step 1 window on fstor007 (Nov 27); section 13 is the step 2 and K172 design under D64; section 14 revises it after review (design only); section 15 is change 1's first commit as built.
 
 ## Verdict
 
@@ -906,51 +906,45 @@ Answered Nov 27, each written in above: (1) interrupts act only on a pending `SI
 
 ## 15. Change 1, commit 1: progress waits
 
-**Verdict: PASS for the unit tests on macOS and Linux and for a Linux build; NOTRUN for the gate and every cluster case.** K171/K172 stay open: no caller is changed, so the product behaves as before.
+**Verdict: PASS for the unit tests on macOS and Linux and for a Linux build, at `1ee46f81d` (after the review of `65f61e536`); NOTRUN for the gate, gcc 11 (the gate host) and every cluster case.** K171/K172 stay open: no caller is changed, so the product behaves as before.
 
-`src/client/progress.c` and [`progress.h`](../../../src/client/progress.h) (the contract) hold the operation records, the wait scope, `efs_client_rpc_bounded` and the append lock's FIFO type. Test: [`tests/test_k171_progress.py`](../../../tests/test_k171_progress.py), which builds the real file twice, with a stepped clock (22 cases and the exact log lines) and with real threads at B = 200 ms (queue order, a waiter that gives up mid-queue, a sleep that really sleeps, exclusion). Nothing calls the code, so there is no failing-before run against the old behaviour; the failing runs are 19 mutants (one Linux only), each killed by an assertion: [`progress_mutants.py`](../../../scripts/evidence/k171/progress_mutants.py).
+`src/client/progress.c` and [`progress.h`](../../../src/client/progress.h) (the contract) hold the operation records, the wait scope, `efs_client_rpc_bounded` and the append lock's FIFO type.
+
+| Review item (Nov 27) | Now | Stepped case |
+|---|---|---|
+| 1. a nested step hid the outer bound | a record keeps its open steps; a waiter sees the one that ends last. One step end is granted per event: a later, shorter step with no event keeps the waiter to the granted end at most | `step_nested`, `step_inner_longer`, `step_once` |
+| 2. the last event was not passed on | `efs_wait_end` takes over the source's last event; a release hands the releaser's to the waiters queued then | `handoff` |
+| 3. pool-threaded PUTs had no record | `efs_wait_record` at submit, `efs_wait_scope_join` in the job | `joined_job` |
+| 4. lifetime not enforced | abort with `progress-contract` on a scope left out of order, with a lock, with the record joined or with an open step or wait; on a join over another scope; on a foreign unlock | the abort cases `leave_*`, `foreign_join`, `foreign_unlock` |
+| 5. a foreign condition spins on Linux | waits sleep only on `struct efs_cv`; any other aborts; the thread harness asserts CPU time and wake count | `foreign_cv`, threads |
+| 6. a refusal could count as progress | `efs_step_progress` and `efs_step_end` are separate calls; `progress.h` requires the second for a refusal, error or timeout | `refusal` |
+| 7. stale release event | the event is kept per queued waiter, not on the lock | `old_release` |
+| 8. when a waiter notices | no signal added; `progress.h` states the delay (the next wake or expiry; the expiry is computed from the event's own time), the chain case where an event can be late for a third waiter and the caller's duty, and a clock jump above B (every wait behind a silent source ends at its next look) | text only |
+| API for commits 2 to 5 | `efs_wait_moved` (renew this wait only), `efs_progress_merge` (fixed sets), the join, `efs_wait_cancel` (the owner's waits return `EFS_ERR_BUSY`; jobs go on) | `moved`, `merge`, `cancel`, `cancel_before_sleep`, `cancel_while_waking`, `cancel_lock` |
+
+**Test.** [`tests/test_k171_progress.py`](../../../tests/test_k171_progress.py) builds the real file twice: with a stepped clock (33 cases, the 8 abort cases and the exact log lines; the other operations are real threads) and with real threads at B = 200 ms (queue order with a waiter that gives up mid-queue, a sleep that sleeps, a silent holder, 200 cross-thread cancels, lock stress, joined jobs observed while they run). Nothing calls the code, so there is no failing-before run against the old behaviour. The failing runs are 48 mutants (one Linux only): [`progress_mutants.py`](../../../scripts/evidence/k171/progress_mutants.py) runs each under a 60 s limit in its own process group; an assertion, a contract abort or a hang kills it, a build error counts as survived. The review's five: unlock wakes nobody (`queue_moves`, hang), the wait's start or what it saw ignored (`silent_holder`, `holder_progress`), an event time that can go down (`older_event`), the hand-over dropped (`handoff`), a nested step hiding the others (`step_nested`).
 
 ```bash
 python3 tests/test_k171_progress.py
 python3 scripts/evidence/k171/progress_mutants.py
-EFS_TEST_TSAN=1 python3 tests/test_k171_progress.py
+EFS_TEST_TSAN=1 TSAN_OPTIONS=detect_deadlocks=0 python3 tests/test_k171_progress.py
 EFS_TEST_SANITIZE=1 python3 tests/test_k171_progress.py
+bash scripts/evidence/k171/progress_linux.sh <log directory> <commit>   # Linux, from the source root
 ```
 
-**Mac** (Apple clang, Nov 27): all four pass (the Linux-only mutant prints `NOTRUN`), as do `make docs-check` and `tests/test_make_test_recipe.py`.
+**Linux** (Nov 27): `xorinox`, Rocky 10, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, valgrind 3.26.0, 16 cores; no cluster, network or storage. Source: `git archive` of `1ee46f81d`. `progress_linux.sh` ran `make -j16 all` (no warning names `progress`), the test plain, under TSan (0 warnings), ASan/UBSan with leak detection and memcheck (the abort cases run without it), the mutants (48 of 48 killed), 400 runs 32 at a time and 40 TSan runs in a row: no failure. The first run, on `c65ca775b`, had one mutant that gcc 14 would not build (`-Werror=empty-body`), counted as survived; `1ee46f81d` changes only that mutant, and the whole script ran again.
 
-**Linux** (Nov 27): `xorinox`, Rocky 10, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, valgrind 3.26.0, 16 cores; no cluster, network or storage. Source: `git archive` of `65f61e536`. [`progress_linux.sh`](../../../scripts/evidence/k171/progress_linux.sh) (arguments: log directory, commit label; run from the source root) did `make -j16 all` (no warning names `progress`; this build has other warnings), then the test plain, under TSan (0 warnings), under ASan/UBSan with leak detection and under memcheck, the mutants, 400 runs 32 at a time and 40 TSan runs in a row: no failure. A separate memcheck run with a log per binary shows 0 errors for both harnesses.
+**Mac** (macOS 27.2, Apple clang 21.0.0, Nov 27, `1ee46f81d`): plain (also under Python 3.9.6), TSan (0 warnings), ASan/UBSan, 20 sequential and 40 loaded runs (8 parallel) pass; 47 of 47 mutants killed, the Linux-only one `NOTRUN`. `make docs-check` and `tests/test_code_graph.py` pass.
 
-That run left one gap: with the monotonic clock removed from `efs_wait_cond_init`, the `65f61e536` test **passed** on Linux (a timed wait returns at once and the loop spins to the right time). This section's commit adds the sleep-clock case and that mutant. The same script then passed on `65f61e536` plus the new test and mutant files (SHA-256 `7e0462ee…`, `d4fe28af…`; `progress.c` unchanged, `285996d3…`), with 19 of 19 mutants killed. Python 3.9 and gcc 11 (the gate host) are NOTRUN. Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/` (`SHA256SUMS`, itself `f087f1ed0a0575169146a2da4ec348ae6d73b631913d384606dc1033880ae2eb`); the host tree was deleted.
-
-| Mutant | Killed by |
-|---|---|
-| a renewal stamps now | `inherited_time` |
-| the source is ignored | `holder_progress` |
-| no step extension | `step_extends` |
-| a step counts more than once | `step_once` |
-| the absolute end does not clip | `absolute` |
-| the thread deadline does not clip | `thread_deadline_clips_scope` |
-| a nested scope gets its own record | `absolute` |
-| the predicate ignores the scope | `silent_holder` |
-| an inner step end clears the outer step | `step_nesting` |
-| a step further down the chain is not inherited | `chain` |
-| an ended wait keeps what it passed up | `chain` |
-| lock overtakes the queue | `queue_moves` |
-| trylock overtakes the queue | `queue_moves` |
-| a waiter that gave up stays queued | `no_scope` |
-| a release time enters the record | `release_is_not_an_event` |
-| the queue moving renews nothing | `queue_moves` |
-| the releaser's last event is lost | `queue_moves` |
-| no report at one second | log-line check |
-| the condition clock is not the monotonic one (Linux) | threads |
+Source SHA-256 (first 8 hex): `progress.c` `1ba1478f`, `progress.h` `f024bf65`, test `9a2a33de`, mutants `bd45e492`. Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/review-c65ca775b/` and `review-1ee46f81d/` (`review-SHA256SUMS`, itself `3eb66caf8c45026d6e63dfdbcdd31f8f6155f16925d63b73e86df8b482c788a5`); the host tree was deleted. The earlier runs on `65f61e536` and `a240b2343` are in this section's Git history, with their logs in the same directory (`SHA256SUMS`, itself `f087f1ed0a0575169146a2da4ec348ae6d73b631913d384606dc1033880ae2eb`).
 
 **What later commits must respect.**
 
-- A condition variable passed to these waits comes from `efs_wait_cond_init` (monotonic clock). A `PTHREAD_COND_INITIALIZER` one does not: the static ones on the path need a runtime init, and so do the 64 append stripes (`efs_qlock_init`, commit 3).
-- An event wakes nobody. A waiter re-reads its source when it is signalled or reaches its expiry.
-- A step's result is stamped (`efs_wait_event`) before the step ends; a step left with no event keeps no waiter.
-- A waiter's expiry **is** the holder's step end (ruling 5 as worded). A step that runs to its bound and fails is therefore given up on just as the holder handles its own timeout, before it can release. Open for the reviewer.
+- A wait sleeps only on a `struct efs_cv` made by `efs_cv_init`. The static conditions and locks on the path need a runtime init, the 64 append stripes too (`efs_qlock_init`; there is no static initializer).
+- An event wakes nobody. Where a third operation inherits from the waiter, the progress must broadcast the condition that waiter sleeps on. Nothing inherits from an operation queued on a qlock.
+- Every `efs_step_begin` is followed by exactly one of `efs_step_progress` or `efs_step_end`; every begun wait by `efs_wait_end` with its source, or with the slot the source handed its record to.
+- A pool job joins the submitter's record; the submitter leaves its scope only after every job has left. A thread in another operation's scope cannot join.
 - Only a holder inside a scope has events. Every holder of the append lock needs one, or its scoped waiters end B after their start or the last release.
-- Handing an operation's record to a pool job is not built; commit 2 adds it with its first caller.
-- Without a scope every wait is as before: the thread's RPC deadline, untimed with none. With one, that deadline and the scope's `absolute` both clip.
+- A cancel ends only the owner thread's waits; its caller keeps the record alive and holds no mutex a waiter sleeps with.
+- A waiter's expiry **is** the holder's step end (ruling 5 as worded). A step that runs to its bound and fails is therefore given up on just as the holder handles its own timeout, before it can release. Open for the reviewer.
+- Without a scope every wait is as before: the thread's RPC deadline, untimed with none. With one, that deadline and the scope's `absolute_ms` both clip.
