@@ -98,9 +98,11 @@ static void *line_tail(void) {
  pthread_mutex_lock(&g_put_sh[0].mu);void *t=g_put_sh[0].room.tail;
  pthread_mutex_unlock(&g_put_sh[0].mu);return t;
 }
+/* In line and asleep: a caller's first sleep there returns at once. */
 static void start_in_line(struct sub *u) {
- void *before=line_tail();assert(!pthread_create(&u->t,NULL,submit,u));
- UNTIL(line_tail()!=before);
+ void *before=line_tail();unsigned sleeps=SLEPT();
+ assert(!pthread_create(&u->t,NULL,submit,u));
+ UNTIL(line_tail()!=before&&SLEPT()>sleeps);
 }
 static void full_shard(void) {
  g_put_pool.ready=1;g_put_pool.nworkers=1;g_put_sh[0].count=1;

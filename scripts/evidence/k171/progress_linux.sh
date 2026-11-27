@@ -51,9 +51,11 @@ core)
     echo "tsan warnings: $(cat "$L"/*tsan.log | grep -c 'WARNING: ThreadSanitizer')" >>"$S"
     ;;
 loops)
-    step loaded sh -c "seq 1 400 | xargs -P 32 -I{} sh -c 'python3 $t >/dev/null 2>&1 || echo FAILED {}' | tee /dev/stderr | wc -l | sed 's/^/failures of 400: /'"
-    step pool_loaded sh -c "for i in \$(seq 1 100); do for p in $pool; do echo \$p; done; done | xargs -P 32 -I{} sh -c 'python3 {} >/dev/null 2>&1 || echo FAILED {}' | tee /dev/stderr | wc -l | sed 's/^/failures of 300: /'"
-    step tsanloop sh -c "i=0; f=0; while [ \$i -lt 40 ]; do EFS_TEST_TSAN=1 TSAN_OPTIONS=detect_deadlocks=0 python3 $t >/dev/null 2>&1 || f=\$((f+1)); i=\$((i+1)); done; echo failures of 40: \$f"
+    mkdir -p "$L/q"
+    step loaded bash -c "n=\$(seq 1 400 | xargs -P 32 -I{} sh -c 'python3 $t >/dev/null 2>&1 || echo FAILED {}' | tee /dev/stderr | wc -l); echo failures of 400: \$n; [ \$n -eq 0 ]"
+    # Each of the three queue tests 400 times, 48 at a time; their output stays.
+    step pool_loaded bash -c "n=\$(for i in \$(seq 1 400); do for p in $pool; do echo \$p \$i; done; done | L='$L' xargs -P 48 -n 2 sh -c 'python3 \$0 >\"\$L/q/\$(basename \$0 .py).\$1.log\" 2>&1 || echo FAILED \$0 \$1' | tee /dev/stderr | wc -l); echo failures of 1200: \$n; [ \$n -eq 0 ]"
+    step tsanloop bash -c "i=0; f=0; while [ \$i -lt 40 ]; do EFS_TEST_TSAN=1 TSAN_OPTIONS=detect_deadlocks=0 python3 $t >/dev/null 2>&1 || f=\$((f+1)); i=\$((i+1)); done; echo failures of 40: \$f; [ \$f -eq 0 ]"
     ;;
 tree)
     step sliced python3 scripts/evidence/k171/sliced_run.py "$L/sliced" 16 100
