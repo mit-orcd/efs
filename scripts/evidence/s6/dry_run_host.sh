@@ -17,7 +17,7 @@ export TMPDIR=/tmp/efs-s6-tmp EFS_FUSE_PREFIX=${EFS_FUSE_PREFIX:?} EFS_GIT_ID=${
 mkdir -p $A /tmp/efs-s6-run
 done_() { echo "$1 $(date '+%F %T')" > "$A/$t.rc"; exit; }
 mkdir $TMPDIR || done_ "SETUP $TMPDIR exists or cannot be made"  # the driver kills what names it: it must be this run's own
-{ [ -e $R ] || [ -e $A/$t ]; } && done_ "SETUP $R or $A/$t exists"
+{ [ -e $R ] || [ -e $A/$t ] || [ -e $A/$t-dc ]; } && done_ "SETUP $R, $A/$t or $A/$t-dc exists"
 for d in src faults; do
   D=/tmp/efs-s6-$d
   [ -e $D ] && done_ "SETUP $D exists"
@@ -30,7 +30,7 @@ bins="all efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/symlink-replay-c
 for d in src faults; do /tmp/efs-s6-$d/efsd --version; sha256sum /tmp/efs-s6-$d/{efsd,efs-fuse,efs-mgmt,tests/faults/efsd,tests/faults/symlink-replay-client}; done > $A/$t-identity.txt 2>&1
 echo BUILD-OK
 cd /tmp/efs-s6-src
-python3 scripts/candidate_run.py --transport $t $X --skip ${SKIP:-SK,SR,SIT,SIR} --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha $SHA --dir $R > $A/$t.out 2>&1
+python3 scripts/candidate_run.py --transport $t $X --skip ${SKIP:-SK,SR,SIT,SIR} --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha $SHA --dir $R --copy-to $(cd $A && pwd)/$t-dc > $A/$t.out 2>&1
 rc=$?
 bash scripts/evidence/s6/copy_attempt.sh $R $A/$t > $A/$t-copy.log 2>&1 || done_ "DRIVER-RC $rc COPY-FAILED"
 done_ "DRIVER-RC $rc"

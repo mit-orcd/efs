@@ -76,9 +76,11 @@ def body():
 
     def sample():
         t0 = time.time()
+        due = t0 + a.sample_s  # a fixed cadence: the walk and gc-status time does not stretch the interval
         with open(out / 'space.tsv', 'w', buffering=1) as f:
             f.write('s\tmember\tdata_bytes\tgc_pending\ttree_files\ttree_bytes\n')
-            while not done.wait(a.sample_s):
+            while not done.wait(max(0, due - time.time())):
+                due = max(due + a.sample_s, time.time())  # a round longer than the interval: the next follows once, no burst
                 n, size = tree_size(ra)
                 for i in (1, 2, 3):
                     try:

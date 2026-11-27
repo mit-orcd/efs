@@ -259,7 +259,9 @@ against the 4.1 GB bound and no write was refused on quota. The dry run's table 
 
 - **Replay:** the changed `space_series.py` reads this run's `space.tsv` (sha256 `be352f01…`, kept as the test fixture
   [k17_space_20261127.tsv](../../../tests/k17_space_20261127.tsv)) as FIXTURE and exits 0; the version of commit
-  `342469220` (Nov 26 rule) read it as PRODUCT.
+  `342469220` (Nov 26 rule) read it as PRODUCT. Under the second measure and the coverage rule added later on Nov 27
+  ([driver page](candidate-run-driver-20261124.md)) it still reads FIXTURE; it has 43 samples per member in the last
+  30 min, 3 above the new minimum of 40.
 - **Limitations:** one run; the sampler walks the whole tree through mount A for every sample (17 samples in the first
   10 min, 14 in the last: the walk grew to about 13 s of each cycle), so it adds load that grows over the run.
 - **Raw output** (not in Git): `~/efs-artifacts/s6-20261124/hg-rerun/`, `SHA256SUMS` verified, its own sha256

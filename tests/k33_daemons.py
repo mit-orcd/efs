@@ -240,10 +240,11 @@ class Cluster:
         # lines go to its output first (the proof an rdma batch repetition is judged by).
         if os.environ.get('MEMBER_PROOF'):
             for f in [self.dir / f'n{i}.log' for i in self.ports] + self.mount_logs:
-                if f.exists():  # a port reserved for a member that was never started has no log
-                    said = sorted(set(re.findall(r'(?:efsd|efs-fuse): transport .*', f.read_text(errors='replace'))))
-                    lines = [f'MEMBER-TRANSPORT {f.name} {x}' for x in said] or [f'MEMBER-TRANSPORT-NONE {f.name}']
-                    print('\n'.join(lines), file=sys.stderr, flush=True)
+                # a member this cluster declares that never made a log is named as one without a transport line
+                text = f.read_text(errors='replace') if f.exists() else ''
+                said = sorted(set(re.findall(r'(?:efsd|efs-fuse): transport .*', text)))
+                lines = [f'MEMBER-TRANSPORT {f.name} {x}' for x in said] or [f'MEMBER-TRANSPORT-NONE {f.name}']
+                print('\n'.join(lines), file=sys.stderr, flush=True)
 
     def _report(self):
         for n in self.notes:

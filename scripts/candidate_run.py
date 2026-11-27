@@ -54,13 +54,14 @@ import sys
 import time
 
 HERE = Path(__file__).resolve().parent
-FIELDS = ('SRC', 'FAULTS', 'SHA', 'DIR', 'RDMA_DEV', 'RDMA_IP')
+FIELDS = ('SRC', 'FAULTS', 'SHA', 'DIR', 'RDMA_DEV', 'RDMA_IP', 'COPY_TO')
 GROUP_HEAD = 'group\tstatus\trc\twall_s\tlog\tverdict\tnote\n'
 RANK = {'PASS': 0, 'NOTRUN': 1, 'FAIL': 2}
 FAIL_LINE = re.compile(r'(?m)^VERDICT:?\s+(?:\S+\s+)?FAIL\b.*')  # `VERDICT K9 FAIL ...` and `VERDICT: FAIL (...)` of tests/sanitizer_check.sh
 CELL_FAIL = re.compile(r'(?m)^\[[^\]]*\]\s+gate\s+(\S+)\s+FAIL\b')  # qualify.py: `[ts] gate NAME VERDICT reason`
 NOTRUN_LINE = re.compile(r'(?m)^(?:VERDICT\s+\S+\s+NOTRUN\b|NOTRUN\b|[\w .-]{1,60}: NOTRUN\b).*')
 SUBLOGS = ('OT', 'OR', 'SIT', 'SIR')  # shortcut: only the own-run batches keep per-command logs under DIR/<group>/; upgrade if another group needs it
+SOAKS = ('SK', 'SR')
 CELL = re.compile(r'Q\d[TR]')
 SAID = re.compile(r'(?:efsd|efs-fuse): transport .*')  # the one line each member and mount start prints (efs_transport_startup)
 # the names the harnesses give member and mount logs; NN-name.log is qualify's log of one command
@@ -168,9 +169,14 @@ def off_rdma(text, dev):
 
 @functools.lru_cache(maxsize=None)
 def member_log(f, dev, size, mtime_ns):  # size and mtime key the cache: every row of a cell asks the same large logs
-    text = f.read_text(errors='replace')
-    off = off_rdma(text, dev)
-    return f'{f.name}: {off[:80]!r}' if off else '' if SAID.search(text) else f'{f.name} has no transport line'
+    said = False
+    with f.open(errors='replace') as lines:  # line by line: a soak member's log runs to hundreds of MB
+        for line in lines:
+            if SAID.search(line):
+                if off := off_rdma(line, dev):
+                    return f'{f.name}: {off[:80]!r}'
+                said = True
+    return '' if said else f'{f.name} has no transport line'
 
 
 def member_unshown(f, dev):
@@ -199,6 +205,25 @@ def cell_unshown(out, g, dev):
         own = sorted(f for f in (o / 'gates' / x).rglob('*.log') if MEMBER_LOG.fullmatch(f.name))
         return next(filter(None, (member_unshown(f, dev) for f in own)), '')
     return gate
+
+
+def soak_unshown(out, g, dev):
+    """Why a soak does not show every member and mount on rdma, or ''. scripts/soak.py keeps their logs in o/logs; the
+    schedule in its result.json names the members it adds and the mounts it remounts."""
+    o = out / g.lower() / 'o'
+    events = dig(read_json(o / 'result.json'), 'schedule')
+    if not isinstance(events, list) or not all(isinstance(e, dict) for e in events):
+        return 'no result.json with the schedule'
+    logs = o / 'logs'
+    names = [f'n{i}.log' for i in [1, 2, 3, 4, 5] + [e.get('victim') for e in events if e.get('kind') == 'add']]
+    names += [f'mnt-{x}.log' for x in ('0', '1', 'final-0', 'final-1')]
+    for victim in (0, 1):
+        owed = sum(e.get('kind') == 'client' and e.get('victim') == victim for e in events)
+        found = len(list(logs.glob(f'mnt-{victim}-r*.log')))
+        if found < owed:
+            return f'mount {victim} was remounted {owed} times and {found} remount logs are kept'
+    names += sorted(f.name for f in logs.glob('*.log') if MEMBER_LOG.fullmatch(f.name) and f.name not in names)
+    return next(filter(None, (member_unshown(logs / n, dev) for n in names)), '')
 
 
 def rep_unshown(text, dev):
@@ -408,9 +433,12 @@ def outcome(g, gr, rc, status, text, out, dev=''):
         return 'NOTRUN', f'exit {rc} (NOTRUN)' + (f', {m.group(0)[:100]}' if m else '')
     if NOTRUN_LINE.search(text) and not CELL.fullmatch(g):
         return 'NOTRUN', 'a NOTRUN verdict line, exit 0'
-    if gr['proof'] == '@members' and g in SUBLOGS:  # a cell is proven gate by gate, in checks()
-        shown = rep_checks(out, g, dev)
-        no = next((w for v, w in shown.values() if v == 'NOTRUN'), '' if shown else 'no repetition ran')
+    if gr['proof'] == '@members' and g in SUBLOGS + SOAKS:  # a cell is proven gate by gate, in checks()
+        if g in SOAKS:
+            no = soak_unshown(out, g, dev)
+        else:
+            shown = rep_checks(out, g, dev)
+            no = next((w for v, w in shown.values() if v == 'NOTRUN'), '' if shown else 'no repetition ran')
         if no:
             return 'NOTRUN', f'not shown to be rdma: {no}'
     m = re.search(r'(?m)^VERDICT \S+ PASS\b.*', text)  # a group may report its own count (K106: 30 of 30)
@@ -466,6 +494,20 @@ def foreign_line(when):
     return f'FOREIGN {when} {time.strftime("%H:%M:%S")} efsd processes: {len(found)}{"" if not found else " | " + " | ".join(found)} | load {os.getloadavg()[0]:.1f}\n'
 
 
+def wait_group(p, ceiling):
+    """(status, rc) of a started group. Called with STOPS blocked: a stop request is looked for, never delivered here, so
+    none can skip the kill, the sweep or the record."""
+    end = time.monotonic() + ceiling
+    while True:
+        try:
+            return 'done', p.wait(timeout=0.2)
+        except subprocess.TimeoutExpired:
+            if STOPS & signal.sigpending():
+                return 'interrupted', -2
+            if time.monotonic() >= end:
+                return 'timeout', -9
+
+
 def run_group(g, a, out):
     gr = a.groups_all[g]
     log = out / 'logs' / f'{g}.log'
@@ -477,25 +519,21 @@ def run_group(g, a, out):
         env.pop('EFS_TRANSPORT', None)
         for n in ('timings.tsv', 'summary.txt'):
             (Path(a.src) / n).unlink(missing_ok=True)
-    t0, status, rc = time.time(), 'done', 0
+    t0 = time.time()
     before = {pid for pid, _ in processes()}
     with log.open('w') as f:
         f.write(foreign_line('start')); f.flush()
-        signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)  # a stop request while the group starts waits until it can be killed
+        signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)  # stays blocked: main unblocks once the record is on disk, and stops
         p = subprocess.Popen(['bash', '-c', expand(gr['command'], a)], cwd=a.src, env=env, stdout=f, stderr=subprocess.STDOUT,
                              start_new_session=True, preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS))
+        status = 'failed'  # until wait_group answers: an error in it still kills and sweeps
         try:
-            signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)  # a pending one arrives here
-            rc = p.wait(timeout=int(gr['timeout_s']))
-        except subprocess.TimeoutExpired:
-            signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
-            status, rc = 'timeout', -9
-        except KeyboardInterrupt:
-            signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
-            status, rc = 'interrupted', -2
-        if status != 'done':  # a stop request now stays pending until main has the record on disk, then stops the run
-            kill_tree(p)
-        signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)  # a stop request during the cleanup must not lose the group's record
+            status, rc = wait_group(p, int(gr['timeout_s']))
+        finally:
+            if status != 'done':
+                kill_tree(p)
+            if status == 'failed':
+                sweep(own_roots(out), before)
         try:
             left = sweep(own_roots(out), before)
         except (OSError, subprocess.SubprocessError) as e:  # the group's record matters more than its cleanup
@@ -584,12 +622,25 @@ def emit(rows, groups, a, out):
 
 
 def verify_sums(d):
-    """results.tsv and groups.tsv of d must match its SHA256SUMS."""
-    f = d / 'SHA256SUMS'
-    sums = dict(l.split('  ', 1)[::-1] for l in f.read_text().splitlines() if '  ' in l) if f.is_file() else {}
-    for n in ('results.tsv', 'groups.tsv') + (('complete',) if (d / 'complete').is_file() else ()):
-        if sums.get(n) != hashlib.sha256((d / n).read_bytes()).hexdigest():
-            sys.exit(f'candidate_run: {d}/{n} does not match its SHA256SUMS; nothing written')
+    """Every file d's SHA256SUMS lists must be there and match, and so must every file decoder/SHA256SUMS lists when that
+    one is listed: a partial or changed copy is refused. Without the `complete` marker the driver may have written on after
+    its last sums, so there only the tables must match."""
+    def sums_of(f):
+        lines = f.read_text().splitlines() if f.is_file() else []
+        return dict(l.split('  ', 1)[::-1] for l in lines if '  ' in l)
+
+    def check(base, sums, exact):
+        for n, want in sums.items():
+            if not (base / n).is_file() or exact(n) and want != hashlib.sha256((base / n).read_bytes()).hexdigest():
+                sys.exit(f'candidate_run: {base}/{n} is missing or does not match its SHA256SUMS; nothing written')
+    sealed = (d / 'complete').is_file()
+    tables = ('results.tsv', 'groups.tsv') + (('complete',) if sealed else ())
+    sums = sums_of(d / 'SHA256SUMS')
+    if unlisted := [n for n in tables if n not in sums]:
+        sys.exit(f'candidate_run: {d}/{unlisted[0]} does not match its SHA256SUMS; nothing written')
+    check(d, sums, lambda n: sealed or n in tables)
+    if 'decoder/SHA256SUMS' in sums:
+        check(d / 'decoder', sums_of(d / 'decoder' / 'SHA256SUMS'), lambda n: True)
 
 
 def combine(dirs, incomplete_ok=False, ignore=(), plan=None):
@@ -673,6 +724,20 @@ def unanswered(plan):
             if CELL.fullmatch(g) and not gates_for(r.get('gates', '-'), g) or g in SUBLOGS and not gates_for(r.get('reps', '-'), g)]
 
 
+def unproven(a):
+    """Groups whose transport the driver could not judge: refused at start. An rdma group needs the member proof (D63), and
+    the proof exists for Q cells, the own-run batches and the soaks."""
+    bad = []
+    for g, x in a.groups_all.items():
+        if x['proof'] not in ('-', '@members'):
+            bad.append(f'{g}: unknown proof {x["proof"]!r}')
+        elif x['proof'] == '@members' and not (CELL.fullmatch(g) or g in SUBLOGS + SOAKS):
+            bad.append(f'{g}: no member proof exists for it')
+        elif x['proof'] == '-' and (a.transport if x['transport'] == 'any' else x['transport']) == 'rdma':
+            bad.append(f'{g}: rdma without a member proof')
+    return bad
+
+
 def select(plan, a):
     rows = {x for x in (a.rows or '').split(',') if x}
     groups = {x for x in (a.groups or '').split(',') if x}
@@ -708,6 +773,7 @@ def main(argv=None):
     p.add_argument('--faults')
     p.add_argument('--sha')
     p.add_argument('--dir')
+    p.add_argument('--copy-to', help='where group DC copies and verifies its output (absolute, outside --dir and Git); without it DC is NOTRUN')
     p.add_argument('--rdma-dev')
     p.add_argument('--rdma-ip')
     p.add_argument('--make-test', help='a directory with timings.tsv, summary.txt and commit (the candidate) of a make test-all run')
@@ -718,7 +784,7 @@ def main(argv=None):
         return 1 if bad else 0
     plan = table(a.plan)
     a.groups_all = {g['group']: g for g in table(a.groups_file)}
-    if bad := unanswered(plan):
+    if bad := unanswered(plan) + unproven(a):
         p.error('; '.join(bad))
     rows, groups = select(plan, a)
     if a.list:
@@ -737,6 +803,9 @@ def main(argv=None):
         p.error('--transport rdma needs --rdma-dev and --rdma-ip')
     if inside_git(a.dir):
         p.error(f'--dir {a.dir} is inside a Git tree: raw artifacts stay outside Git')
+    if a.copy_to and (not Path(a.copy_to).is_absolute() or inside_git(a.copy_to)
+                      or Path(a.dir).resolve() in (Path(a.copy_to).resolve(), *Path(a.copy_to).resolve().parents)):
+        p.error(f'--copy-to {a.copy_to}: an absolute path outside --dir and outside Git')
     out = Path(a.dir)
     if out.exists() and any(out.iterdir()):
         p.error(f'--dir {out} is not empty: one directory is one attempt; use a new one and --combine')
