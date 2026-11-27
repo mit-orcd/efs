@@ -156,17 +156,12 @@ failed**. Every role also had at least one passing window; no role was missing.
 | client 1 | 0 / 12 | |
 
 The failing growth is 1.0–5.1 MiB on processes whose window peak is 19–89 MiB.
-The sampler's longer series (one reading per 300 s) do not show a settled size.
-Members 6 and 7, never restarted after their addition, rose from 18.4 to
-24.4 MiB and from 16.9 to 23.8 MiB, with dips on the way, and were at their
-highest reading when the run ended. So was every mount instance that ran more
-than 45 minutes, at 179–190 MiB. Successive instances ended within 12 MiB of
-each other, but this data neither shows unbounded growth nor rules out
-continued growth. The
-[batch S soak](batch-s-soak-20261109.md) (another harness, four hosts) saw 12
-windows of 5.3–14.7 % fail a 5 % last-third rule and reported them without
-gating on them; `soak.py` gates on them. My judgment: with this rule and
-workload, a candidate 4 hour soak is likely to fail the same way.
+The [10 s per-process samples](#rule-or-leak-the-saved-samples-by-instance-k183)
+give the reading by instance; they replace this page's first reading from the
+300 s sampler. The [batch S soak](batch-s-soak-20261109.md) (another harness,
+four hosts) saw 12 windows of 5.3–14.7 % fail a 5 % last-third rule and reported
+them without gating on them; `soak.py` gates on them. My judgment: with this
+rule and workload, a candidate 4 hour soak is likely to fail the same way.
 
 ### Peak memory and disk per member
 
@@ -189,9 +184,10 @@ Host free space fell by about 6.8 GiB; the highest sampled load was 4.9.
 
 On members 1–4 the first instances reached 40–60 MiB `VmHWM`; the highest
 (117–140 MiB) belong to instances started 06:25–06:55Z, far above their sampled
-RSS. Members 5–7, with an empty Raft log, stayed at 19–25 MiB. A restart spike
-that grows with `raft.log` would fit, but this is a correlation only; nothing
-measured when the peak occurred.
+RSS. Members 5–7, with an empty Raft log, stayed at 18–25 MiB. The 10 s samples
+show that the high values are restart spikes: every sample above 70 MiB lies
+within 60 s of its instance's first sample. A spike that grows with `raft.log` would fit; that link is a
+correlation only.
 
 ### Findings that did not fail the run
 
@@ -210,8 +206,9 @@ measured when the peak occurred.
    members from the first seconds on. All 380 client `fsync-split` lines have
    rc 0 and no workload operation failed. Cause not investigated.
 3. **Client `report rec ... rejected unowned staging observation (putid
-   miss)`:** 225 lines across the mounts, spread evenly over the run, against
-   one in the 15 minute run. No operation failed. Not investigated.
+   miss)`:** 225 lines across the mounts, spread evenly over the run. The
+   15 minute TCP run had 14, about the same rate. No operation failed. Not
+   investigated.
 4. Small counters left unexplained: `gc-health reap_errors` up to 5 (member 1),
    and `iostats` GET `errors` of about 5–10 % of GET operations at the end
    (present before the first churn event).
@@ -272,22 +269,376 @@ comparable to RDMA hardware, and this says nothing about hardware.
 - **Not run:** `tests/live/rdma_*.py`, which need installed clusters under
   `/data1` on port 17432 (both off limits here); a 4 hour RDMA soak.
 
+## Rule or leak: the saved samples by instance (K183)
+
+Added Nov 27 from the saved 4 hour run; no new run, no host. **Result: the run
+neither shows nor excludes a leak on members 1–5, and the per-window rule
+cannot decide it. Short-term memory movement follows the thread count; that
+does not account for all the growth.** An instance is one process from start to end. Reproduce with
+[`analyze.py`](../../../scripts/evidence/s8/analyze.py):
+
+```bash
+python3 scripts/evidence/s8/analyze.py /Users/mike/efs-artifacts/s8-20261127/run4h/out
+```
+
+### What the rule measures
+
+- **Window:** one uninterrupted load interval (from load start, a churn event's
+  end or a verify's end to the next verify or churn start), judged per process.
+  `soak.py` reads `VmRSS` every 10 s.
+- **Warm-up:** the first 120 s of each *window* are dropped, whatever the
+  process's age. The rest needs at least 360 s, else NOTRUN.
+- **Last third:** the last third of the remaining samples. Growth is its **last
+  sample minus its first sample**, divided by the window's largest sample. FAIL
+  above 5 %. A fall never fails.
+- **The file's header says least-squares fit. That is `evaluate()`, which the
+  soak does not call.** `758dd144c` (Oct 25) moved `evaluate()` to a fit because
+  "an end sample decided the verdict either way". `assess_points()` came with
+  `18d98c071` the same day on a branch without that commit and uses the two end
+  samples; the merge `358ebc378` kept both.
+- **5 %:** first appears as the `--slope-pct` default in `ff080b688` ("WIP:
+  rss_plateau.py"), was adopted for the D4 load in `4190ad0cb`, and was carried
+  "unchanged" into the soak rule. I found no measurement or decision that
+  derives it (searched `docs/status/`, including `decisions.md`).
+- **Pages:** [Task D](../2026-10/task-d-20261025.md) set the 120 s warm-up and
+  360 s minimum for this soak. On Oct 26 the
+  [K43 page](../2026-10/k43-coordinator-kill-20261026.md) already recorded two
+  one-hour soaks failing this same check (5.3–11.6 %), with its base run passing
+  at +5.0 %.
+
+### The 18 failing windows
+
+Age is minutes since the instance's first sample. "Later" is the rule's growth
+percent in the same instance's later windows.
+
+| Window | Role | Started by | Age | Peak MiB | Growth MiB / % | Fitted % | Later |
+| --- | --- | --- | ---: | ---: | --- | ---: | --- |
+| 000 | member 2 | formation | 0 | 51.2 | 3.1 / 6.0 | 7.6 | +0.7 |
+| 000 | member 3 | formation | 0 | 41.2 | 2.6 / 6.4 | 7.2 | none |
+| 000 | member 4 | formation | 0 | 26.9 | 2.3 / 8.7 | 7.4 | −1.5, +2.6 |
+| 000 | client 0 | mount | 0 | 89.1 | 5.1 / 5.8 | 4.6 | 0.0, 0.0 |
+| 005 | member 1 | formation | 31 | 43.0 | 2.4 / 5.6 | −0.2 | none |
+| 005 | member 5 | restart | 21 | 22.8 | 1.4 / 6.2 | 1.5 | none |
+| 012 | member 2 | restart | 31 | 58.9 | 3.9 / 6.7 | 0.7 | none |
+| 012 | member 1 | restart | 21 | 37.0 | 3.3 / 9.0 | 1.6 | +6.1 (next row) |
+| 016 | member 1 | restart | 40 | 40.1 | 2.4 / 6.1 | −1.6 | none |
+| 016 | member 4 | restart | 30 | 35.8 | 3.4 / 9.4 | 4.3 | +2.3 |
+| 012 | member 5 | restart | 1 | 21.5 | 2.4 / 11.3 | 3.7 | +17.5 (next row), −5.9 |
+| 016 | member 5 | restart | 20 | 24.3 | 4.2 / 17.5 | 6.2 | −5.9 |
+| 016 | member 3 | restart | 10 | 58.4 | 4.5 / 7.7 | 4.9 | −1.5 |
+| 016 | member 6 | addition | 5 | 20.3 | 2.9 / 14.5 | 5.4 | +5.0 (next row), then −6.1 to +1.7 |
+| 018 | member 6 | addition | 16 | 20.9 | 1.0 / 5.0 | 8.2 | −6.1 to +1.7 |
+| 016 | member 2 | restart | 0 | 49.6 | 4.2 / 8.5 | 2.1 | −4.6, −3.4 |
+| 029 | member 7 | addition | 5 | 20.4 | 1.4 / 6.8 | 3.2 | −0.4 to +3.3 |
+| 043 | member 5 | restart | 1 | 18.8 | 1.3 / 7.1 | 1.9 | none |
+
+### What the figures say
+
+1. **A longer warm-up does not explain it.** By age at window start: 7 failing
+   windows at most 2 minutes, 4 between 2 and 20, 7 at 20 minutes or more.
+   Restart spikes end inside the 120 s warm-up. Of the 15 instances with a
+   failure, 9 passed their last assessed window.
+2. **The rule's threshold is inside the sample noise.** Over the samples the rule
+   reads in assessed member windows, each instance's 95th percentile change
+   between two 10 s samples is 1.4–5.7 MiB, while 5 % of a window's peak is
+   0.9–3.1 MiB; the first reaches the second in 72 of 73 windows. 18 windows are
+   above +5 % and 6 are below −5 %: it moves both ways, with an upward lean.
+3. **The rule is also blind to slow growth.** Over its last third (median
+   131 s), 5 % of peak is a rate of 23–85 MiB/h on a member (median 48) and
+   98–262 MiB/h on a mount (median 228).
+4. **Changing the estimator alone does not pass this run.** Of the same 97
+   windows:
+
+   | Measure of last-third growth | Above +5 % | Below −5 % |
+   | --- | ---: | ---: |
+   | rule: last sample − first sample | 18 | 6 |
+   | least-squares fit × span | 6 | 1 |
+   | median of last third − median of middle third | 3 | 1 |
+
+5. **Growth inside an instance is real on members 1–5 and not fully
+   attributed.**
+   From the first to the last 10 minute median, instances of 40 minutes or more:
+
+   | Role | Growth MiB/h | Longest instance, min |
+   | --- | --- | ---: |
+   | member 1 | 8–20 | 50 |
+   | member 2 | 4–19 | 50 |
+   | member 3 | 12–24 | 50 |
+   | member 4 | 5–22 | 50 |
+   | member 5 (no Raft group) | 4–8 | 50 |
+   | member 6 (added, no Raft group) | 2.3 | 167 |
+   | member 7 (added, no Raft group) | 3.6 | 107 |
+
+   No instance of members 1–5 lived longer than 50 minutes, because the schedule
+   restarts one of them every 10. Whether they level off after that is not
+   known.
+6. **Part of the member 1–4 growth coincides with gaining Raft leadership.** Over
+   13 logged gains the median 5 minute memory change was +6.7 MiB; over 112
+   other moments it was +0.7 MiB. In the 5 minutes after a gain the log starts
+   showing leader-only work: `gc-pass` (0.2 to 141.8 lines per 5 minutes),
+   `packer:` passes (0 to 128) and segment-rebuild audits. A correlation: the
+   "became leader" lines are rate-limited, and no heap was inspected.
+7. **The long-lived instances slow down but still rise.** 30 minute medians from
+   age 60 minutes: client 0 189.1, 189.6; client 1 183.1, 183.8; member 6 21.9,
+   22.9, 23.5.
+8. **Successive instances do not climb with cluster age by much.** At 35–45
+   minutes of age, the last instance minus the median of the earlier ones is
+   −4.2 to +3.4 MiB for members 1–5 and both mounts, while the stores of members
+   1–4 kept growing, to 0.9–1.8 GB. This cannot see a leak inside one process,
+   which starts again at every restart.
+
+### What the members were doing while they grew
+
+For the 23 member instances that lived 40 minutes or more (thread and descriptor
+counts come from the 300 s sampler, so each instance has few points):
+
+- **Threads:** between consecutive 300 s samples, the change in memory follows
+  the change in thread count: r = +0.82 on members 1–4 (148 changes, 0.23 MiB
+  per thread) and +0.86 on members 5–7 (87 changes, 0.17 MiB per thread). Within
+  an instance the median correlation of the two series is +0.92 (+0.34 to
+  +0.99). Open descriptors rise with the threads in the same samples. The
+  [Oct 25 study](../2026-10/efsd-rss-plateau-20261025.md) measured about
+  0.15 MiB per connection thread.
+- **Threads are not all of it:** one member 5 instance went from 55 to 38 threads
+  between its first and last sample while its memory rose from 19 to 23 MiB, and
+  member 6 started and ended at 51 threads while it rose from 18 to 23 MiB.
+  Whether the thread count has a high-water on these members was not tested.
+- **Memtable: no relation.** Correlation of memory with `kv-obs` `mt_bytes` per
+  minute is −0.13 to +0.26. The count of L1 tables moved with memory mainly while
+  a store filled from empty and was constant in most later instances.
+- **Packer and GC:** packer pass and `gc-pass` lines appear after a leadership
+  gain and almost never before it, so they give nothing to compare follower
+  growth with. Their figures describe the group's state, not the process; I did
+  not correlate them with memory. Snapshots happened only twice (06:58:52Z,
+  07:27:57Z).
+- **Members 5–7** log fragment I/O statistics, GC health, heartbeats and
+  membership or start-up lines, with no Raft, key-value or packer activity.
+
+### Memory series by instance
+
+`VmRSS` medians of consecutive 10 minute blocks of age, MiB, for every instance
+that lived at least 10 minutes (the last partial block is left out). "At" is the
+instance's start in minutes from the first sample.
+
+| Role | Started by | At | 10 minute medians |
+| --- | --- | ---: | --- |
+| member 1 | start | 0 | 32.6 35.0 37.1 40.0 |
+| member 1 | restart | 40 | 31.6 33.2 34.8 35.8 37.2 |
+| member 1 | restart | 90 | 30.9 32.0 33.7 40.5 43.0 |
+| member 1 | restart | 140 | 30.1 32.3 34.0 35.5 43.3 |
+| member 1 | restart | 190 | 30.8 33.9 34.7 40.9 |
+| member 2 | start | 0 | 46.6 49.8 52.6 |
+| member 2 | restart | 30 | 45.9 53.5 53.1 54.4 56.0 |
+| member 2 | restart | 80 | 46.6 47.4 47.0 48.4 49.1 |
+| member 2 | restart | 130 | 45.3 48.5 52.2 53.5 |
+| member 2 | restart | 180 | 44.2 47.1 52.6 53.1 57.0 |
+| member 2 | restart | 230 | 46.0 |
+| member 3 | start | 0 | 37.4 40.7 |
+| member 3 | restart | 20 | 43.8 45.2 46.3 50.1 51.8 |
+| member 3 | restart | 70 | 42.6 54.8 54.3 54.6 |
+| member 3 | restart | 120 | 43.0 44.5 55.5 53.7 54.9 |
+| member 3 | restart | 170 | 41.2 44.2 55.8 56.0 56.0 |
+| member 3 | restart | 220 | 42.1 44.6 |
+| member 4 | start | 0 | 24.2 26.4 29.4 35.5 35.0 |
+| member 4 | restart | 50 | 30.0 30.4 31.7 33.3 33.3 |
+| member 4 | restart | 100 | 27.3 30.0 35.2 36.0 37.8 |
+| member 4 | restart | 150 | 29.9 29.9 31.5 39.5 37.6 |
+| member 4 | restart | 200 | 29.4 31.4 31.8 40.4 |
+| member 5 | start | 0 | 18.3 |
+| member 5 | restart | 10 | 18.1 20.2 21.5 22.2 |
+| member 5 | restart | 60 | 19.1 20.9 22.5 22.2 23.1 |
+| member 5 | restart | 110 | 19.1 19.4 20.6 21.3 21.9 |
+| member 5 | restart | 160 | 18.1 19.2 19.4 20.4 21.2 |
+| member 5 | restart | 210 | 17.2 18.9 19.4 |
+| member 6 | addition | 75 | 17.7 18.2 19.3 19.5 20.1 21.3 21.4 22.0 22.7 22.8 22.5 23.1 23.5 23.4 23.6 23.4 |
+| member 7 | addition | 135 | 17.0 18.2 19.8 20.3 20.9 21.3 21.9 22.5 22.7 22.4 |
+| client 0 | start | 0 | 82.1 89.5 171.7 183.6 183.8 |
+| client 0 | restart | 59 | 163.5 163.9 170.5 170.7 172.4 188.7 189.0 189.1 189.3 189.5 189.6 189.8 |
+| client 0 | restart | 179 | 164.3 164.6 170.5 170.9 173.1 190.2 |
+| client 1 | start | 0 | 86.5 87.5 169.7 176.9 177.4 177.5 177.7 177.9 178.1 178.3 178.4 |
+| client 1 | restart | 119 | 164.2 164.6 175.7 175.9 176.1 181.0 182.8 183.1 183.2 183.5 183.8 183.9 |
+
+### Raft log: when the size can become steady
+
+All members that host a Raft group host group 0, group 2 or both. Rates assume
+the average of this run stays constant; churn effects are ignored.
+
+| File | Groups | `raft.log` rate | First snapshot (time observed, size from the rate) | First rotation (computed) | Size before it |
+| --- | --- | --- | --- | --- | --- |
+| member 1 | 0 | 235 MB/h | 2 h 39 min, 620 MB | 7.9–10.6 h | 1.9–2.5 GB |
+| member 4 | 2 | 194 MB/h | 3 h 08 min, 606 MB | 9.4–12.5 h | 1.8–2.4 GB |
+| members 2, 3 | 0 and 2 | 428 MB/h | both of the above | about 10.6 h | about 4.5 GB |
+
+A group snapshots every 512 MiB of new command bytes. The first snapshot drops
+nothing. The second (about 5.3 h and 6.3 h) trims the logical window but leaves
+the file at twice the live size, below the 3:1 rotation ratio. In the
+[store experiment](raft-log-growth-investigation-20261113.md) the third
+snapshot's file was 16 bytes short of three times live; the fourth rotated and
+the file settled at twice live. Hence the ranges. A repeating size needs at
+least a second rotation, later than about 13 h. **A 4 hour soak sees one
+snapshot per group and no rotation, so it cannot judge store growth.** These
+times are computed, not measured.
+
+### Proposed criterion (for the soak's owner; no soak file was edited)
+
+This replaces the 2 MiB per 30 minute block rule proposed earlier the same day.
+[`slopes.py`](../../../scripts/evidence/s8/slopes.py) implements it:
+
+```bash
+python3 scripts/evidence/s8/slopes.py /Users/mike/efs-artifacts/s8-20261127/run4h/out
+```
+
+**W, window check (gross leaks; replaces the two-sample growth).** Same windows
+and 120 s warm-up as now. Fit `VmRSS` over *all* remaining samples by least
+squares. The threshold is three standard errors of a slope under measured noise:
+`3 × σ × sqrt((1+ρ)/(1−ρ)) × 3600 / sqrt(Σ(t−t̄)²)` MiB/h, with σ = 1.4 MiB
+(median residual about the fitted line in member 1–4 windows; members 5–7: 0.81;
+mounts: 0.01) and ρ = 0.4 (median lag-1 correlation of the residuals). That is
+23–31 MiB/h for these 400–480 s windows; Gaussian noise would exceed it about
+once in 700 windows. **FAIL when two consecutive judged windows of one instance
+exceed it.** One formula serves all roles, so it is coarse for mounts.
+
+**H, long-horizon check (slow leaks).** For each instance with at least 11
+complete 5 minute blocks after age 60 minutes: fit the block medians, with a 95 %
+interval widened by `sqrt((1+ρ)/(1−ρ))` of the fit's own lag-1 residual
+correlation. Also fit the series with a fixed term per thread removed (0.23 MiB
+on members 1–4, 0.17 on 5–7, 0 on mounts). Verdict per instance:
+
+| Verdict | Condition (MiB/h) |
+| --- | --- |
+| LEAK | raw and threads-removed lower bounds above 2, and the threads-removed slope of the last hour above 2; and, if the process gained a Raft leadership after age 55 minutes, the same on the blocks after the last gain (at least 6), else UNRESOLVED |
+| BELOW | raw: upper bound below 2 |
+| THREADS | raw lower bound above 2, threads-removed upper bound below 2: growth goes with the thread count, which must then be shown to level off |
+| UNRESOLVED | anything else |
+
+A gain is a "became leader" log line or a `raft-status` sample turning LEADER
+(both can miss one). The limit 2 MiB/h is twice the widest 95 % half-width among
+the first run's long instances (±0.03 to ±1.0). **A role is LEAK if any judged
+instance is; otherwise it has the verdict of its longest judged instance.**
+NOTRUN without one; an endurance PASS needs W to pass and every role BELOW.
+`VmHWM` within the D4 bounds (member 2048 MiB, mount 1024 MiB) stays as a
+ceiling. `raft-status` samples exist
+only with `sample10.py`.
+
+**Expected resolution.** In the first run, members 1–4 had a median residual of
+1.4 MiB about a fit of 5 minute medians (largest 3.7) with no lag correlation.
+At that median the 95 % half-width is about ±3.2 MiB/h with 12 blocks, ±1.4 with
+20 and ±0.8 with 28 (about 2.5 times wider at the largest residual). So an
+instance of about 2 h cannot show BELOW, and shows LEAK only above about
+5 MiB/h.
+
+**The first run under it.** W: 6 of 97 windows exceed the threshold (the present
+rule fails 18). All six are in the windows at minutes 1–11 and 21–31 of the run:
+
+| Window | Role | Fitted MiB/h | Threshold | Present rule |
+| --- | --- | ---: | ---: | --- |
+| 000 | member 1 | 34.1 | 23.3 | PASS |
+| 000 | member 2 | 48.2 | 23.3 | FAIL |
+| 000 | member 3 | 39.4 | 23.3 | FAIL |
+| 000 | mount 0 | 86.2 | 23.3 | FAIL |
+| 000 | mount 1 | 53.9 | 23.3 | PASS |
+| 003 | member 1 | 29.9 | 24.1 | PASS |
+
+Member 1's first instance has two consecutive ones, so **W fails this run** on
+growth at its start. H: mount instances +1.0, +1.1, +1.3 MiB/h and member 6 +1.2
+(+0.7 with threads removed) are BELOW; members 1–5 and 7 are NOTRUN. Those small
+mount slopes are above zero: BELOW means under the limit, not flat. Limits: both
+checks' constants come from this run, so it does not validate them; W sees only
+growth above about 25 MiB/h; H sees nothing under 2 MiB/h (48 MiB a day); removing
+a per-thread term would hide memory that leaks in step with the thread count. I
+did not exempt the run's first windows, which would be fitting the rule to the
+result.
+
+## Second run (diagnostic): fixed before the start
+
+Written and committed before the run. **It is not the gate schedule** and
+qualifies nothing.
+
+- **Source:** devel `0b2c6c583828c9839e2b0bfe58a18a729d9f3de4`, no change.
+  It is not the first run's `ced200c52`: waves 129 and 130 changed client memory
+  paths (`bufpool.c`, `node_cache.c`, `write.c`, `inode_rpc.c`, `ops.c`,
+  `lookup.c`, `append.c`), the server's `packer.c`, the `Makefile` and the test
+  harness `tests/k33_daemons.py`. `scripts/soak.py`, `scripts/soak/`,
+  `scripts/rss_plateau.py` and the soak tests are identical. So the two runs are
+  not a like-for-like pair.
+- **Schedule:** `--hours 4 --profile endurance --schedule-scale 4`. Five clean
+  stops (40, 80, 120, 160, 200 minutes: members 5, 3, 2, 1, 4), SIGKILL of member
+  5 at 232 minutes, restart of mount 0 at 236. **Members 6 and 7 are never
+  added**, so "Raft members against others" can only compare members 1–4 with
+  member 5.
+- **Samplers beside the soak**, read-only:
+  [`sample10.py`](../../../scripts/evidence/s8/sample10.py) (every 10 s `VmRSS`,
+  `VmHWM`, threads, descriptors, `Anonymous` by PID and start time; every 300 s
+  `raft-status` of each member),
+  [`rss_mappings_sample.py`](../../../scripts/evidence/measurement/rss_mappings_sample.py)
+  every 30 s, and `sample.sh` through `run.sh`. They read `/proc` and may perturb
+  timing slightly; `raft-status` opens a short connection to each member.
+- **Recorded, not the point:** the present rule's verdict.
+
+Source copied and built as for the first run (`EFS_GIT_ID=0b2c6c583828`,
+`EFS_GIT_BRANCH=devel`); its build log, binary hashes and checksums go in
+`run4hs4-extra/`, leaving the first run's files unchanged. With
+`E=$HOME/efs-artifacts/s8-20261127/run4hs4-extra` and
+`export SCREENDIR=$HOME/.screen`, samplers first:
+
+```bash
+mkdir -p $E && cp ~/efs-artifacts/s8-20261127/sample10.py $E/
+```
+
+```bash
+screen -dmS s8-samp10 python3 $E/sample10.py $HOME/efs-s8/src $E $HOME/efs-artifacts/s8-20261127/run4hs4/rc
+```
+
+```bash
+screen -dmS s8-maps sh -c "echo \$\$ > $E/maps.pid; exec python3 $HOME/efs-s8/src/scripts/evidence/measurement/rss_mappings_sample.py $HOME/efs-s8/run4hs4/w $E/mappings.jsonl 30"
+```
+
+```bash
+screen -dmS s8-run4hs4 bash ~/efs-artifacts/s8-20261127/run.sh run4hs4 0b2c6c583828c9839e2b0bfe58a18a729d9f3de4 300 --hours 4 --profile endurance --schedule-scale 4
+```
+
+The mapping sampler is stopped by the PID in `maps.pid` after the run; the other
+ends by itself. Analysis: `slopes.py OUT $E/samples10.jsonl`.
+
+**What result means what**, with H as defined above:
+
+- **Leak:** a member role is LEAK. For members 1–5 this is one run's evidence: no
+  instance of theirs in the first run was long enough, so "the same role in both
+  runs" cannot be tested for them. For a mount, LEAK in both runs; the first run's
+  mount instances are BELOW.
+- **The rule:** members 1, 3, 4 and 5 and both mounts are BELOW and member 2 is
+  not LEAK. Member 2's two instances last about 2 h each, too short to show BELOW
+  (see the expected resolution); an UNRESOLVED member 2 is not a finding. Then
+  growth does not persist at long age at a rate of 2 MiB/h or more, and the
+  failures of the present rule are the rule's and the warm-up's.
+- **Neither:** anything else, including THREADS and UNRESOLVED. It is reported as
+  such, with the thread slope of the last hour.
+- **Members 1–4 against 5:** a member differs if its longest instance's raw
+  interval lies wholly above, or wholly below, member 5's.
+- Every instance of 30 minutes or more also gets a slope with its interval from
+  age 10 minutes. That includes warm-up and decides nothing.
+
 ## Proposed row text (for the coordinator; no row file was edited)
 
-> **4 h endurance soak fails the RSS plateau rule (rehearsal, Nov 27,
-> `ced200c52`, amd, TCP).** All 33 events and 17 verifies passed; 18 of 97
-> assessed RSS windows grew 5.0–17.5 % (1.0–5.1 MiB) in their last third on
-> processes of 19–89 MiB peak. Open: decide before the candidate soak whether
-> this is product growth to fix or whether the rule is wrong for processes this
-> small. Blocks alpha: yes if run SK keeps the rule. Evidence:
-> `docs/status/2026-11/soak-rehearsal-amd-20261127.md`.
+> **The 4 hour endurance soak fails its memory plateau rule (18 of 97
+> windows).** Read by instance (Nov 27): not an early warm-up effect alone (7
+> failures at 20 minutes of age or more); the rule compares two 10 s samples
+> whose noise exceeds its 5 % threshold, and its threshold allows a steady
+> 23–85 MiB/h on a member. Members 1–5 grow 4–24 MiB/h inside instances that never
+> live past 50 minutes, so a leak is neither shown nor excluded; short-term
+> movement follows the thread count (0.2 MiB per thread) and part of the growth
+> coincides with gaining Raft leadership. `raft.log` cannot reach a steady size in 4 h
+> (first rotation computed at 8–12.5 h). Owed: a diagnostic 4 h run with
+> `--schedule-scale 4` and mapping samples, then a rule decision. Blocks alpha:
+> yes.
 
 ## Not run, limitations
 
 - No second 4 hour run, and no 4 hour RDMA run.
 - One physical host: no real network, no power loss (SIGKILL only).
 - No full gate suite and no `qualify.py` gates.
-- No longer-run memory attribution (no heap profile) for the plateau failure.
+- No longer-run memory attribution (no heap profile) for the plateau failure;
+  the second run proposed above has not been run.
 - Python 3.14's forkserver default caused no failure in these runs.
 
 ## Evidence
