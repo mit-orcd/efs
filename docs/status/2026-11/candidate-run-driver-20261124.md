@@ -334,58 +334,72 @@ identity; 301 MB; `SHA256SUMS` sha256 `7a424213…`). Full sum:
 `7a4242131ac77e3300b3e28719e399d494a4889412e544b44e8ec4a648d34dff`. Command, in a tree of that commit after
 `make efsd efs-fuse efs-mgmt tests/faults/efsd`: `python3 scripts/evidence/k17/c1_one_host.py --seconds 150 --work W`.
 
-**B's final re-read (since Nov 27, coordinator).** At commit `510b79707` nothing orders B's final reads after A's last
-write: `c1_one_host.py` lines 97-103 start A for N s and B 60 s later for N-60 s, line 104 waits only after each has run
-its own final verify; `w125_concurrent.py` lines 605-610 go from the client's own timer to `final_verify`, and lines
+**B's final verification (since Nov 27, coordinator).** At commit `510b79707` nothing orders B's final reads after A's
+last write: `c1_one_host.py` lines 97-103 start A for N s and B 60 s later for N-60 s, line 104 waits only after each has
+run its own final verify; `w125_concurrent.py` lines 605-610 go from the client's own timer to `final_verify`, and lines
 560-578 read each file once, with no lock and no re-read (the running readers re-read three times, lines 337-367). A
 never calls fsync; its `close()` is the publication point (lines 408-431). So the check could read a file A was still
 modifying. Now:
 
 * A writes one line per modification (name, version, operation, ok, start, end; `--writes-log`). The harness waits for
   A's process to exit and only then renames that file to `out/a.stopped`.
-* B's first pass runs as before. A read that matches no version is kept, and read again once `a.stopped` exists
-  (`--writer-done`, at most 600 s).
-* Each is printed with both readings under a class. `TRANSIENT` (counted in `transient_while_writer_wrote`, not a
-  failure): a modification of that file by A overlapped the first read **and** the second read is exactly A's last
-  successful version.
-* The other classes are `verified_bad`, as before: `BAD-HEALED` (the second read is right, but no modification overlapped
-  the first: stricter than asked); `BAD-GONE` (the file was deleted before the second read, so nothing can be shown);
-  `BAD-STAYS` (the second read differs, an older version included, or fails; or A did not stop in 600 s). Only
-  `BAD-STAYS` is a mismatch that survived a re-read.
-* A file's creation needs no window: it is written as `NAME.tmp`, closed and renamed, and B lists no `.tmp`.
-* Both clients save mismatching bytes (`out/mismatch-a`, `out/mismatch-b`; source `final` and `final-reread`).
-  `--no-reread` runs the earlier one-read check with the same logs.
+* B's final verification starts only once `a.stopped` exists (`--writer-done`). Without it after 600 s it is not run and
+  counts one `verified_bad`.
+* Every final read matching no version is `verified_bad`. It is read once more and printed with both readings:
+  `BAD-HEALED` (the second read is exactly A's last successful version) or `BAD-STAYS` (anything else).
+* A running reader's mismatch that settled on a version is printed as `TRANSIENT` and counted
+  (`transient_while_writer_wrote`); one on a read begun after A had exited is a mismatch. One that never settles is a
+  mismatch, as before.
+* Every mismatching read of both clients keeps its bytes (`out/mismatch-a`, `out/mismatch-b`; `--save-cap 10000`, an
+  overflow prints `SAVE-CAP`). After both ended, each such file is read from a fresh mount on member 3 into
+  `out/settled`.
+* `--no-reread` runs the earlier check (B verifies on its own timer, one read), with the same logs and bytes.
 * No sync is added: `close()` is the contract under test. A first-pass read that matches **any** version still passes, as
-  before, so a stale but whole version is not seen by this client.
+  before, so a stale but whole version is not seen by client B.
 
 Tested: the w125 self-tests (a generated case per rule) and the harness with a stub cluster, on the Mac. No run over a
 product with this change yet.
 
 ## K017 check on two sources (node9900, after DC; set Nov 27, before the runs)
 
-Coordinator: settle whether the xorinox `verified_bad=2` is the check's race or a product read error. Devel `19bdc27db`
-and `6ede10a1e` (the source of the 3,600 s runs; without `ced200c52`, `fd00ab623`, `7aed33063`), each with the same
-`scripts/evidence/k17` and `w125` of this branch, built as the failing xorinox run was (plain make; node9900 has 192
-CPUs, xorinox 16). Per source, alternating, 10 runs of 150 s with `--no-reread`, then 10 with the re-read, TCP, quota 6G.
-A run with nothing wrong is deleted; any other keeps stores and logs. The series stops at the first `BAD-STAYS`, or a
-mismatch client A reads on its own files. No failure of the earlier check in 20 runs would mean not reproduced on this
-host, not a rate, and the re-read runs would then settle nothing.
-[k17_ab.sh](../../../scripts/evidence/s6/k17_ab.sh) runs it;
-[k17_ab_report.py](../../../scripts/evidence/s6/k17_ab_report.py) (`--self-check`) reads each run.
+Coordinator: settle by content whether the xorinox `verified_bad=2` is the check's race or a product read error. Devel
+`19bdc27db` and `6ede10a1e` (the source of the 3,600 s runs; without `ced200c52`, `fd00ab623`, `7aed33063`), each with the
+same `scripts/evidence/k17` and `w125` of this branch, built as the failing xorinox run was (plain make; node9900 has 192
+CPUs, xorinox 16).
+
+* **First, the kept xorinox stores:** [k17_replay.py](../../../scripts/evidence/s6/k17_replay.py) starts a cluster on a
+  copy of them with the `19bdc27db` build and reads `w3/d002/f000302` and `w0/d001/f000401` from a fresh mount. That run
+  saved no bytes of the two bad reads, so only the settled content can be judged. A file equal to no version stops
+  everything.
+* **Then**, per source, alternating, 10 runs of 150 s with the earlier check (`--no-reread`), then 10 with B verifying
+  after A exited; TCP, quota 6G. A run with nothing wrong and no saved read is deleted; any other keeps stores and logs.
+* **Classifier** ([k17_ab_report.py](../../../scripts/evidence/s6/k17_ab_report.py)): each saved read is cut into the
+  product's 128 KiB chunks, each labelled against version k (the highest whose modification had begun when the read ended)
+  and k-1, by prefix: `k`, `k-1`, `both` (equal to both), `zeros`, `OTHER`; rolled up per 1 MiB `write(2)` block of the
+  harness, where a block holding more than one of k, k-1 and zeros is `mixed`. The coordinator asked for the write block;
+  a 1 MiB block of a rewrite in flight can hold several chunks of different age, so the finer cut decides, and cannot hide
+  foreign bytes. An `OTHER` chunk is shown again in 4 KiB pieces.
+* **The series stops** at an `OTHER` chunk, at settled content that is not A's last successful version (deleted files
+  excepted), at a `BAD-STAYS`, or at a mismatch client A reads on its own files. A `BAD-HEALED` does not stop it.
+* No failure of the earlier check in 20 runs would mean not reproduced on this host, not a rate, and the other 20 would
+  then settle nothing.
+
+[k17_ab.sh](../../../scripts/evidence/s6/k17_ab.sh) runs all of it. `DIR` is on the host's local disk and holds the two
+archives and, under `xroot/`, the copy of the kept stores (`xroot/w/k17/n1..n3`, checked against that copy's
+`SHA256SUMS`). `COMMIT` is the branch commit the harness is taken from (recorded with the result).
 
 ```bash
-git archive 19bdc27db -- . ':(exclude)scripts/evidence/k17' ':(exclude)scripts/evidence/w125' | tar -x -C NEW && git archive 2976e64ff scripts/evidence/k17 scripts/evidence/w125 | tar -x -C NEW && COPYFILE_DISABLE=1 tar -czf new.tar.gz -C NEW .
+git archive 19bdc27db -- . ':(exclude)scripts/evidence/k17' ':(exclude)scripts/evidence/w125' | tar -x -C NEW && git archive COMMIT scripts/evidence/k17 scripts/evidence/w125 | tar -x -C NEW && COPYFILE_DISABLE=1 tar -czf new.tar.gz -C NEW .
 ```
 
-(the same for `6ede10a1e` as `old.tar.gz`; both into `DIR` on the host, local disk)
+(the same for `6ede10a1e` as `old.tar.gz`)
 
 ```bash
 EFS_FUSE_PREFIX=/data1/efs/deps/libfuse EDELETE=$HOME/bin/edelete NEW_SHA=19bdc27db OLD_SHA=6ede10a1e bash k17_ab.sh DIR 10 150
 ```
 
-Archives used: `new.tar.gz` sha256 `3ce540b1037ecdcc85eb5a3d6469054f498c30b683b0ec9eadfea5e7e3ef65fb`, `old.tar.gz`
-`3969c7e1381071950dcd1837dd9e082a2668499722086d91d010719dd9543e15` (harness files identical in both; 9 `src` files
-differ). The script was run once on the Mac over a stub tree (order, phases, stop at `BAD-STAYS`, used-DIR refusal).
+Tested before the runs: both scripts' `--self-check`, and `k17_ab.sh` once on the Mac over a stub tree without stores
+(order, phases, stop, used-DIR refusal). The replay runs on a real cluster for the first time in the campaign.
 
 ## After the dry run on node9900: K017 rerun, then DC alone
 

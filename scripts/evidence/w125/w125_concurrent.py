@@ -21,14 +21,13 @@ each in --deleted-out. Exit 1 on any mismatch or unexpected error.
 --writes-log FILE: one line per modification (name, version, operation, ok,
 start, end), written when the workers have stopped. --writer-done FILE
 (--remote): that log of the writing client, which the caller puts in place
-only once the writer's process has exited. A final read matching no version
-is then read again after FILE exists, and printed with both readings under a class:
-TRANSIENT (a modification of the file overlapped the first read and the second
-read is exactly the writer's last version; not a failure), BAD-HEALED (the same,
-but nothing was modifying it), BAD-GONE (deleted before the second read),
-BAD-STAYS (the second read differs or fails, or the writer did not stop). Every
-BAD- class counts in verified_bad. A name is listed only after its writer's
-close and rename (.tmp is skipped), so creations need no window.
+only once the writer's process has exited (every file closed; close is where it
+publishes). The final verification starts only then; without FILE after 600 s it
+is not run and counts one verified_bad. Every final read matching no version is
+verified_bad; it is read once more and printed with both readings: BAD-HEALED
+(the second read is exactly the writer's last version) or BAD-STAYS (anything
+else). A running reader's mismatch that settles on a version is printed as
+TRANSIENT; one on a read begun after FILE exists is a mismatch.
 --modifiers N: N threads modify live files in place (W125 closure C1): each
 version applies one operation to the previous content - rewrite, append,
 truncate shorter, truncate longer, overwrite in the middle - so a file's
@@ -116,7 +115,8 @@ ap.add_argument("--mismatch-dir", help="save each mismatching read (local, remot
                "+ DIR/N/meta.json (N counts saved reads) for w125_modify_inspect.py DIR/N NAME")
 ap.add_argument("--keep-dir", help="copy each mismatching file here (same mount) under the per-file lock")
 ap.add_argument("--writes-log", help="one line per modification, written when the workers have stopped")
-ap.add_argument("--writer-done", help="--remote: the writer's --writes-log, present once it exited; final mismatches are re-read after it")
+ap.add_argument("--writer-done", help="--remote: the writer's --writes-log, present once it exited; the final verification starts only then")
+ap.add_argument("--save-cap", type=int, help="saved mismatching reads per source (default SAVE_CAP)")
 ap.add_argument("--mgmt", help="'EFS-MGMT ADDR' to capture raft-getattr/raft-getchunks at a mismatch")
 ap.add_argument("--modify-log", help="one JSON line per failed modify/create/unlink attempt and per final "
                "classification of an unresolved file (scripts/evidence/w125/w155_correlate.py OUT)")
@@ -203,7 +203,8 @@ def save_mismatch(name, got, v, want, source="local", read_time=None, locked=Tru
     if not a.mismatch_dir: return None
     with lock:
         k = saved_by.get(source, 0)
-        if k >= SAVE_CAP: return None
+        if k >= (SAVE_CAP if a.save_cap is None else a.save_cap):
+            print("SAVE-CAP %s: %s not saved" % (source, name), flush=True); return None
         saved_by[source] = k + 1; saved[0] += 1; n = saved[0]; st["saved"] += 1
     d = os.path.join(a.mismatch_dir, str(n)); path = os.path.join(d, name)
     meta = dict(name=name, source=source, locked=locked, read_time=read_time or time.time(),
@@ -354,6 +355,7 @@ def remote_check(name):
     to RETRIES times while nothing matches. Returns "ok", "settled",
     "unsettled" or "enoent"; the first non-matching bytes are saved either
     way and the sidecar says whether and when the read settled."""
+    after = bool(a.writer_done) and os.path.exists(a.writer_done)   # the writer had exited before this read
     try:
         t = time.time(); got = read_file(name); v = any_version(name, got)
     except FileNotFoundError:
@@ -379,6 +381,11 @@ def remote_check(name):
         bump("unsettled"); return "unsettled"
     bump("settled"); bump("read"); bump("rbytes", len(got))
     if v: bump("newer")
+    if after:
+        fail("mismatch", "%s: read begun after the writer exited matched no version, v%d after %d re-reads" % (name, v, tries))
+    else:
+        bump("transient")
+        print("TRANSIENT %s: a read at %s matched no version; v%d after %d re-reads" % (name, utc(t), v, tries), flush=True)
     return "settled"
 def reader(_):
     while not stop.is_set():
@@ -574,7 +581,13 @@ def final_verify():
     classified (final_unresolved). Mismatches are saved like any other
     (source "final"). Returns (bad, missing); bad counts foreign unresolved
     files too, missing excludes unresolved files (classified "missing")."""
-    bad, missing, first = 0, [], []
+    bad, missing = 0, []
+    if a.remote and a.writer_done:
+        end = time.time() + WRITER_WAIT_S
+        while not os.path.exists(a.writer_done) and time.time() < end: time.sleep(0.2)
+        if not os.path.exists(a.writer_done):
+            errs.append("final verification not run: the writer had not exited after %d s" % WRITER_WAIT_S)
+            return 1, missing
     for name in live:
         l = flock(name) if not a.remote else None
         if l: l.acquire()
@@ -585,60 +598,41 @@ def final_verify():
                 except OSError as e: final_unresolved(name, t, err=e); continue
                 if final_unresolved(name, t, got) == "foreign": bad += 1
                 continue
-            got = read_file(name); t1 = time.time()
+            got = read_file(name)
             if a.remote:
                 v = any_version(name, got); ok = v is not None; want = None
             else:
                 v = ver.get(name, 0); want = contents(name, v); ok = got == want
             if not ok:
-                if a.remote and a.writer_done: first.append((name, t, t1, len(got)))   # judged by recheck()
-                else:
-                    bad += 1; errs.append("final mismatch %s v%s: %d bytes" % (name, v if want is not None else "?", len(got)))
+                bad += 1; errs.append("final mismatch %s v%s: %d bytes" % (name, v if want is not None else "?", len(got)))
                 save_mismatch(name, got, v if want is not None else None, want, source="final", read_time=t,
                               locked=l is not None)
+                if a.remote and a.writer_done: reread(name, len(got), t)
         except FileNotFoundError:
             missing.append(name)
         except OSError as e:
             bad += 1; errs.append("final %s: %s" % (name, e))
         finally:
             if l: l.release()
-    return bad + (recheck(first) if first else 0), missing
+    return bad, missing
 
-def recheck(first):
-    """The final reads [(name, start, end, length)] that matched no version, judged after the writer exited (--writer-done).
-    Returns how many are bad; the others are counted in st["transient"]. Every one is printed with both readings."""
-    end = time.time() + WRITER_WAIT_S
-    while not os.path.exists(a.writer_done) and time.time() < end: time.sleep(0.2)
-    stopped = os.path.exists(a.writer_done)
-    mods = {}
-    if stopped:
-        with open(a.writer_done) as f:
-            for line in f:
-                n, v, op, ok, t0, t1 = line.rstrip("\n").split("\t")
-                mods.setdefault(n, []).append((int(v), op, ok == "1", float(t0), float(t1)))
-    bad = 0
-    for name, t0, t1, length in first:
-        m = mods.get(name, [])
-        during = ["v%d %s %s..%s" % (v, op, utc(x), utc(y)) for v, op, _, x, y in m if x <= t1 and y >= t0]
-        last = max((v for v, _, ok, _, _ in m if ok), default=0)
-        cls = "BAD-STAYS"
-        if not stopped: second = "writer not stopped after %d s" % WRITER_WAIT_S
-        else:
-            t = time.time()
-            try: got = read_file(name)
-            except FileNotFoundError: cls, second = "BAD-GONE", "gone at the re-read"
-            except OSError as e: second = "re-read failed: %s" % e
-            else:
-                same = got == contents(name, last)
-                second = "re-read %d bytes, %s the writer's last version v%d" % (len(got), "exactly" if same else "NOT", last)
-                if same: cls = "TRANSIENT" if during else "BAD-HEALED"
-                else: save_mismatch(name, got, last, contents(name, last), source="final-reread", read_time=t, locked=False)
-        line = "%s: first read %d bytes matching no version %s..%s; writer modifying it then: %s; %s" % (
-            name, length, utc(t0), utc(t1), ", ".join(during) or "no", second)
-        print(cls, line, flush=True)
-        if cls == "TRANSIENT": bump("transient")
-        else: bad += 1; errs.append("final mismatch %s %s" % (cls, line))
-    return bad
+def reread(name, length, t0):
+    """The one re-read of a final read that matched no version, the writer gone. It is already bad: this only says
+    whether the second read is the writer's last version, and keeps its bytes when not."""
+    last = 0
+    with open(a.writer_done) as f:
+        for line in f:
+            n, v, _, ok, _, _ = line.rstrip("\n").split("\t")
+            if n == name and ok == "1": last = max(last, int(v))
+    cls = "BAD-STAYS"; t = time.time()
+    try: got = read_file(name)
+    except OSError as e: second = "re-read failed: %s" % e
+    else:
+        same = got == contents(name, last)
+        second = "re-read %d bytes, %s the writer's last version v%d" % (len(got), "exactly" if same else "NOT", last)
+        if same: cls = "BAD-HEALED"
+        else: save_mismatch(name, got, last, contents(name, last), source="final-reread", read_time=t, locked=False)
+    print("%s %s: first read %d bytes matching no version at %s; %s" % (cls, name, length, utc(t0), second), flush=True)
 
 def verdict(bad):
     """0 PASS, 1 FAIL (any mismatch or error), INCOMPLETE_RC when nothing

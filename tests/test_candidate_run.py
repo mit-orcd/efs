@@ -267,7 +267,7 @@ class Plan(unittest.TestCase):
             harness = Path(d) / 'scripts/evidence/k17/c1_one_host.py'
             harness.write_text((ROOT / 'scripts/evidence/k17/c1_one_host.py').read_text())
             (v1 / 'k33_daemons.py').write_text('MGMT = "unused"\n')
-            (w125 / 'w125_concurrent.py').write_text('import os, sys\nprint(" ".join(sys.argv))\nprint("final verified_bad=0 mismatch=0 errors=" + os.environ["ERRORS"])\n')
+            (w125 / 'w125_concurrent.py').write_text('import os, sys\nprint(" ".join(sys.argv))\nif "--remote" in sys.argv and os.environ.get("BAD"):\n    d = sys.argv[sys.argv.index("--mismatch-dir") + 1]\n    for i, n in enumerate(os.environ["BAD"].split()):\n        os.makedirs(f"{d}/{i}"); open(f"{d}/{i}/meta.json", "w").write(\'{"name": "%s"}\' % n)\nprint("final verified_bad=0 mismatch=0 errors=" + os.environ["ERRORS"])\n')
             (v1 / 'common.py').write_text(
                 'import argparse, json, os\nfrom pathlib import Path\nROOT = Path(__file__).resolve().parents[3]\n'
                 'LOGS = json.loads(os.environ["LOGS"])\n'
@@ -275,6 +275,7 @@ class Plan(unittest.TestCase):
                 '    a = p.parse_args()\n    a.work.mkdir()\n    return a\n'
                 'class Cluster:\n    def __init__(s, work): s.work = work\n    def ep(s, i): return ""\n    def log(s, i): return LOGS.get(f"n{i}", "")\n'
                 'class Mount:\n    def __init__(s, c, node, name):\n        s.path, s.name, s.closed = c.work / name, name, False\n        s.path.mkdir()\n'
+                '        if name == "fresh":\n            (s.path / "c1/w/dir").mkdir(parents=True); (s.path / "c1/w/f").write_bytes(b"settled")\n'
                 '    def text(s): return LOGS.get(s.name, "") + (LOGS.get(s.name + " at unmount", "") if s.closed else "")\n'
                 '    def close(s): s.closed = True\n'
                 'class Verdicts:\n    def row(s, row, ok, why):\n        s.rc = int(not ok)\n        print("VERDICT", row, "PASS" if ok else "FAIL", why)\n'
@@ -304,6 +305,15 @@ class Plan(unittest.TestCase):
                 self.assertEqual(f'--writer-done {w}/out/a.stopped' in b, not flag, b)
                 self.assertTrue((w / 'out/a.stopped').is_file())
                 self.assertIn(f'B final re-read {"off" if flag else "on"}', r.stdout)
+                self.assertIn('--save-cap 10000', a)
+                self.assertIn('--save-cap 10000', b)
+                self.assertFalse((w / 'fresh').exists(), 'no fresh mount without a mismatch')
+            w = Path(d) / 'bad'  # every file with a saved read is read again from a fresh mount
+            subprocess.run([sys.executable, str(harness), '--work', str(w), '--seconds', '0', '--b-delay', '0'],
+                           capture_output=True, env=dict(os.environ, LOGS='{}', ERRORS='0', BAD='w/f w/lost w/dir'), check=True)
+            self.assertEqual((w / 'out/settled/w/f').read_bytes(), b'settled')
+            self.assertTrue((w / 'out/settled/w/lost.gone').is_file())
+            self.assertIn('Is a directory', (w / 'out/settled/w/dir.error').read_text())
 
     def test_rdma_cell_needs_every_member_and_mount(self):
         tcp = '2026-11-26T00:00:00 efsd: transport tcp (EFS_TRANSPORT=tcp)\n'

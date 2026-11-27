@@ -14,12 +14,12 @@ unmounts. A `pub-stale` refusal is the
 member's designed STALE answer, which the client replays; its count per member and `why` is a figure with no limit.
 Known gap: nothing ties one refusal to the final result of its publication (the server line has no publication id, and
 the client writes no line for success after STALE).
-B's final reads (since Nov 27): A and B stop on their own timers, so B's final verification can read a file A is still
-modifying. A final read of B that matches no version is printed and read again after A's process has exited (every file
-closed; close is where efs publishes). It counts as `transient_while_writer_wrote`, not `verified_bad`, only if a
-modification of that file by A overlapped the first read AND the second read is exactly A's last version of it; anything
-else is `verified_bad`. --no-reread keeps the earlier check (one read). Both modes save mismatching bytes
-(out/mismatch-a, -b) and A's modification windows (out/a.stopped: name, version, operation, ok, start, end).
+B's final verification (since Nov 27) starts only after A's process has exited (every file closed; close is where efs
+publishes): a read of it matching no version is `verified_bad`, and is read once more to say whether it stayed.
+Mismatches B's running readers saw earlier, and which settled, are counted and printed as transient. --no-reread keeps
+the earlier check: B verifies on its own timer, one read. Both modes save every mismatching read (out/mismatch-a, -b)
+and A's modification windows (out/a.stopped: name, version, operation, ok, start, end). Every file with a saved read is
+read again from a fresh mount on member 3 after both clients ended (out/settled/NAME, or NAME.gone / NAME.error).
 Proves: the C1 workload and its convergence checks on the candidate, TCP or RDMA, on one host (the original
 two hosts were the two clients' machines, not a property of the check).
 Does not prove: cross-host timing between the clients. The original run was 3600 s (70 min with setup); the
@@ -39,7 +39,7 @@ not in the verdict.
 Usage: c1_one_host.py --work EMPTY_DIR [--seconds 3600] [--b-delay 60] [--quota 6G] [--sample-s 30]
        [--no-reread] [--rdma-dev HCA --rdma-ip IP]
 """
-import os, re, subprocess, sys, threading, time
+import json, os, re, subprocess, sys, threading, time
 from collections import Counter
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'v1'))
@@ -56,6 +56,7 @@ c = h.cluster(a, 'k17', [1, 2, 3], env)
 W125 = h.ROOT / 'scripts/evidence/w125/w125_concurrent.py'
 UNCONVERGED = ('publish-stalled', 'flush-meta', 'report-stuck', 'report-no-progress', 'report-loop', 'report-sync-fail',
                'report-slot-timeout')
+SAVE_CAP = 10000  # every mismatching read keeps its bytes
 out = a.work / 'out'
 out.mkdir()
 
@@ -105,12 +106,14 @@ def body():
     sampler.start()
     pa = subprocess.Popen([sys.executable, str(W125), str(ra), str(a.seconds), '--writers', '4', '--readers', '4',
                            '--deleters', '2', '--modifiers', '4', '--writes-log', str(out / 'a.writes'),
-                           '--mismatch-dir', str(out / 'mismatch-a')], stdout=open(out / 'a.txt', 'w'), stderr=subprocess.STDOUT)
+                           '--mismatch-dir', str(out / 'mismatch-a'),
+                           '--save-cap', str(SAVE_CAP)], stdout=open(out / 'a.txt', 'w'), stderr=subprocess.STDOUT)
     time.sleep(a.b_delay)   # B starts on files A has published (the original's 60 s)
     gone = out / 'b.gone'
     stopped = out / 'a.stopped'  # A's modification windows, under this name only once A's process has exited
     pb = subprocess.Popen([sys.executable, str(W125), str(rb), str(a.seconds - a.b_delay), '--remote', '--readers', '4',
                            '--deleters', '2', '--deleted-out', str(gone), '--mismatch-dir', str(out / 'mismatch-b'),
+                           '--save-cap', str(SAVE_CAP),
                            *([] if a.no_reread else ['--writer-done', str(stopped)])], stdout=open(out / 'b.txt', 'w'),
                           stderr=subprocess.STDOUT)
     rca = pa.wait()
@@ -130,6 +133,19 @@ def body():
     clean = all(re.search(r'errors=0\b', f) and re.search(r'mismatch=0\b', f) and re.search(r'verified_bad=0\b', f) for f in finals)
     A.close()   # first: a line written while unmounting counts too
     B.close()
+    bad = sorted({json.loads(m.read_text())['name'] for m in out.glob('mismatch-*/*/meta.json')})
+    if bad:
+        fresh = h.Mount(c, 3, 'fresh')
+        for name in bad:
+            dst = out / 'settled' / name
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                dst.write_bytes((fresh.path / 'c1' / name).read_bytes())
+            except FileNotFoundError:
+                Path(f'{dst}.gone').touch()
+            except OSError as e:
+                Path(f'{dst}.error').write_text(str(e))
+        fresh.close()
     seen, stale = Counter(), []
     for i, text in [(0, A.text()), (0, B.text())] + [(i, c.log(i)) for i in (1, 2, 3)]:
         seen.update({k: text.count(k) for k in UNCONVERGED})
