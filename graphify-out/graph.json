@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "73b2ccdca6d4b7866a040510611b2964845e0e68"
+      "source_commit": "e589bc9a623e04a733bc10977245207f91f5750a"
     }
   },
   "links": [
@@ -35899,8 +35899,8 @@
       "relation": "contains",
       "source": "efs:file:docs/how-it-works/protocols/data.md",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1107",
-      "target": "efs:section:docs/how-it-works/protocols/data.md:1107"
+      "source_location": "L1108",
+      "target": "efs:section:docs/how-it-works/protocols/data.md:1108"
     },
     {
       "confidence": "EXTRACTED",
@@ -35908,8 +35908,8 @@
       "relation": "contains",
       "source": "efs:file:docs/how-it-works/protocols/data.md",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1135",
-      "target": "efs:section:docs/how-it-works/protocols/data.md:1135"
+      "source_location": "L1136",
+      "target": "efs:section:docs/how-it-works/protocols/data.md:1136"
     },
     {
       "confidence": "EXTRACTED",
@@ -35917,8 +35917,8 @@
       "relation": "contains",
       "source": "efs:file:docs/how-it-works/protocols/data.md",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1170",
-      "target": "efs:section:docs/how-it-works/protocols/data.md:1170"
+      "source_location": "L1171",
+      "target": "efs:section:docs/how-it-works/protocols/data.md:1171"
     },
     {
       "confidence": "EXTRACTED",
@@ -35926,8 +35926,8 @@
       "relation": "contains",
       "source": "efs:file:docs/how-it-works/protocols/data.md",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1191",
-      "target": "efs:section:docs/how-it-works/protocols/data.md:1191"
+      "source_location": "L1192",
+      "target": "efs:section:docs/how-it-works/protocols/data.md:1192"
     },
     {
       "confidence": "EXTRACTED",
@@ -35935,8 +35935,8 @@
       "relation": "contains",
       "source": "efs:file:docs/how-it-works/protocols/data.md",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1300",
-      "target": "efs:section:docs/how-it-works/protocols/data.md:1300"
+      "source_location": "L1301",
+      "target": "efs:section:docs/how-it-works/protocols/data.md:1301"
     },
     {
       "confidence": "EXTRACTED",
@@ -249269,196 +249269,187 @@
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1135",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1136",
+      "source_file": "docs/how-it-works/protocols/data.md",
+      "source_location": "L1162",
+      "target": "src_bench_storage_principles_number"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1136",
+      "source_file": "docs/how-it-works/protocols/data.md",
+      "source_location": "L1142",
+      "target": "src_client_put_phase_set"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1136",
       "source_file": "docs/how-it-works/protocols/data.md",
       "source_location": "L1161",
-      "target": "src_bench_storage_principles_number"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1135",
-      "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1141",
       "target": "src_client_put_phase_set"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1135",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1192",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1160",
-      "target": "src_client_put_phase_set"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1191",
-      "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1210",
+      "source_location": "L1211",
       "target": "src_bench_storage_principles_number"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1191",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1192",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1256",
+      "source_location": "L1257",
       "target": "src_common_rdma_message_fail"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1191",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1192",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1274",
+      "source_location": "L1275",
       "target": "src_common_telemetry_report"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1191",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1192",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1239",
+      "source_location": "L1240",
       "target": "src_meta_query_disk_matches"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1191",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1192",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1262",
+      "source_location": "L1263",
       "target": "src_meta_query_disk_pending"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1381",
+      "source_location": "L1382",
       "target": "include_efs_protocol_efs_msg_data_commit_reply"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1359",
+      "source_location": "L1360",
       "target": "include_efs_protocol_efs_put_pos"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1312",
+      "source_location": "L1313",
       "target": "src_common_pack_ledger_member"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1333",
+      "source_location": "L1334",
       "target": "src_common_pack_ledger_member"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1386",
+      "source_location": "L1387",
       "target": "src_common_pack_ledger_member"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1390",
+      "source_location": "L1391",
       "target": "src_common_rdma_message_fail"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1396",
+      "source_location": "L1397",
       "target": "src_data_erasure_decode"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1399",
+      "source_location": "L1400",
       "target": "src_kv_kv_key_start"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1304",
+      "source_location": "L1305",
       "target": "src_server_storage_roots_barrier"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1345",
+      "source_location": "L1346",
       "target": "src_server_storage_roots_barrier"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1354",
+      "source_location": "L1355",
       "target": "src_server_storage_roots_barrier"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1359",
+      "source_location": "L1360",
       "target": "src_server_storage_roots_barrier"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
-      "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1361",
-      "target": "src_server_storage_roots_barrier"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
       "source_location": "L1362",
       "target": "src_server_storage_roots_barrier"
@@ -249467,45 +249458,54 @@
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1365",
+      "source_location": "L1363",
       "target": "src_server_storage_roots_barrier"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1367",
+      "source_location": "L1366",
       "target": "src_server_storage_roots_barrier"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1371",
+      "source_location": "L1368",
       "target": "src_server_storage_roots_barrier"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1376",
+      "source_location": "L1372",
       "target": "src_server_storage_roots_barrier"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1385",
+      "source_location": "L1377",
+      "target": "src_server_storage_roots_barrier"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1301",
+      "source_file": "docs/how-it-works/protocols/data.md",
+      "source_location": "L1386",
       "target": "src_server_storage_roots_barrier"
     },
     {
@@ -250054,7 +250054,7 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/protocols/data.md:893",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1057",
+      "source_location": "L1058",
       "target": "src_client_put_phase_set"
     },
     {
@@ -250171,7 +250171,7 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/protocols/data.md:893",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1070",
+      "source_location": "L1071",
       "target": "src_kv_kv_key_start"
     },
     {
@@ -250198,7 +250198,7 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/protocols/data.md:893",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1041",
+      "source_location": "L1042",
       "target": "src_meta_pack_mapping_load"
     },
     {
@@ -630495,7 +630495,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1526",
+      "source_location": "L1527",
       "target": "src_server_packer_pk_backfill",
       "weight": 1.0
     },
@@ -630550,7 +630550,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1981",
+      "source_location": "L1982",
       "target": "src_server_packer_pk_busy_rate",
       "weight": 1.0
     },
@@ -630572,7 +630572,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1353",
+      "source_location": "L1354",
       "target": "src_server_packer_pk_candidate_gone",
       "weight": 1.0
     },
@@ -630594,7 +630594,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1367",
+      "source_location": "L1368",
       "target": "src_server_packer_pk_compact",
       "weight": 1.0
     },
@@ -630605,7 +630605,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1473",
+      "source_location": "L1474",
       "target": "src_server_packer_pk_compact_batch",
       "weight": 1.0
     },
@@ -630616,7 +630616,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1593",
+      "source_location": "L1594",
       "target": "src_server_packer_pk_compact_due",
       "weight": 1.0
     },
@@ -630649,7 +630649,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1216",
+      "source_location": "L1217",
       "target": "src_server_packer_pk_cscan_cb",
       "weight": 1.0
     },
@@ -630726,7 +630726,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1252",
+      "source_location": "L1253",
       "target": "src_server_packer_pk_fsum_cb",
       "weight": 1.0
     },
@@ -630759,7 +630759,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1272",
+      "source_location": "L1273",
       "target": "src_server_packer_pk_get_segfrag",
       "weight": 1.0
     },
@@ -630781,7 +630781,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1718",
+      "source_location": "L1719",
       "target": "src_server_packer_pk_group",
       "weight": 1.0
     },
@@ -630792,7 +630792,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1508",
+      "source_location": "L1509",
       "target": "src_server_packer_pk_index_flush",
       "weight": 1.0
     },
@@ -630803,7 +630803,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1494",
+      "source_location": "L1495",
       "target": "src_server_packer_pk_inos_cb",
       "weight": 1.0
     },
@@ -630814,7 +630814,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1577",
+      "source_location": "L1578",
       "target": "src_server_packer_pk_job_run",
       "weight": 1.0
     },
@@ -630847,7 +630847,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L2004",
+      "source_location": "L2005",
       "target": "src_server_packer_pk_main",
       "weight": 1.0
     },
@@ -630858,7 +630858,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1705",
+      "source_location": "L1706",
       "target": "src_server_packer_pk_min_age",
       "weight": 1.0
     },
@@ -630869,7 +630869,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1608",
+      "source_location": "L1609",
       "target": "src_server_packer_pk_minute_of_day",
       "weight": 1.0
     },
@@ -630935,7 +630935,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1626",
+      "source_location": "L1627",
       "target": "src_server_packer_pk_op_chunk",
       "weight": 1.0
     },
@@ -630946,7 +630946,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1678",
+      "source_location": "L1679",
       "target": "src_server_packer_pk_op_probe",
       "weight": 1.0
     },
@@ -630957,7 +630957,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1696",
+      "source_location": "L1697",
       "target": "src_server_packer_pk_op_superseded",
       "weight": 1.0
     },
@@ -630968,7 +630968,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1651",
+      "source_location": "L1652",
       "target": "src_server_packer_pk_op_verdict",
       "weight": 1.0
     },
@@ -630979,7 +630979,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1691",
+      "source_location": "L1692",
       "target": "src_server_packer_pk_op_weight",
       "weight": 1.0
     },
@@ -631023,7 +631023,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1969",
+      "source_location": "L1970",
       "target": "src_server_packer_pk_pressure",
       "weight": 1.0
     },
@@ -631100,7 +631100,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1336",
+      "source_location": "L1337",
       "target": "src_server_packer_pk_read_failure",
       "weight": 1.0
     },
@@ -631133,7 +631133,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1315",
+      "source_location": "L1316",
       "target": "src_server_packer_pk_read_segment",
       "weight": 1.0
     },
@@ -631188,7 +631188,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1267",
+      "source_location": "L1268",
       "target": "src_server_packer_pk_seg_cmp",
       "weight": 1.0
     },
@@ -631265,7 +631265,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1188",
+      "source_location": "L1189",
       "target": "src_server_packer_pk_stuck_add",
       "weight": 1.0
     },
@@ -631276,7 +631276,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1183",
+      "source_location": "L1184",
       "target": "src_server_packer_pk_stuck_cmp",
       "weight": 1.0
     },
@@ -631298,7 +631298,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L1989",
+      "source_location": "L1990",
       "target": "src_server_packer_pk_used_frac",
       "weight": 1.0
     },
@@ -631331,7 +631331,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L2125",
+      "source_location": "L2126",
       "target": "src_server_packer_server_packer_compact_request",
       "weight": 1.0
     },
@@ -631342,7 +631342,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L2075",
+      "source_location": "L2076",
       "target": "src_server_packer_server_packer_start",
       "weight": 1.0
     },
@@ -631364,7 +631364,7 @@
       "relation": "contains",
       "source": "src_server_packer",
       "source_file": "src/server/packer.c",
-      "source_location": "L2148",
+      "source_location": "L2149",
       "target": "src_server_packer_server_packer_stop",
       "weight": 1.0
     },
@@ -631462,7 +631462,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_backfill",
       "source_file": "src/server/packer.c",
-      "source_location": "L1548",
+      "source_location": "L1549",
       "target": "include_efs_pack_mapping_efs_pack_epoch_s",
       "weight": 1.0
     },
@@ -631475,7 +631475,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_backfill",
       "source_file": "src/server/packer.c",
-      "source_location": "L1538",
+      "source_location": "L1539",
       "target": "include_efs_raft_efs_raft_shard_group",
       "weight": 1.0
     },
@@ -631488,7 +631488,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_backfill",
       "source_file": "src/server/packer.c",
-      "source_location": "L1559",
+      "source_location": "L1560",
       "target": "src_common_telemetry_efs_telemetry_log",
       "weight": 1.0
     },
@@ -631501,7 +631501,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_backfill",
       "source_file": "src/server/packer.c",
-      "source_location": "L1541",
+      "source_location": "L1542",
       "target": "src_kv_kv_lsm_efs_kv_lsm_scan_yield",
       "weight": 1.0
     },
@@ -631514,7 +631514,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_backfill",
       "source_file": "src/server/packer.c",
-      "source_location": "L1544",
+      "source_location": "L1545",
       "target": "src_meta_meta_apply_lookup_efs_meta_apply_get_inode",
       "weight": 1.0
     },
@@ -631527,7 +631527,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_backfill",
       "source_file": "src/server/packer.c",
-      "source_location": "L1530",
+      "source_location": "L1531",
       "target": "src_meta_meta_apply_pack_efs_meta_pack_backfill_cursor",
       "weight": 1.0
     },
@@ -631540,7 +631540,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_backfill",
       "source_file": "src/server/packer.c",
-      "source_location": "L1545",
+      "source_location": "L1546",
       "target": "src_meta_meta_apply_pack_efs_meta_pack_candidate",
       "weight": 1.0
     },
@@ -631552,7 +631552,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_backfill",
       "source_file": "src/server/packer.c",
-      "source_location": "L1552",
+      "source_location": "L1553",
       "target": "src_server_packer_pk_index_flush",
       "weight": 1.0
     },
@@ -631652,7 +631652,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_candidate_gone",
       "source_file": "src/server/packer.c",
-      "source_location": "L1359",
+      "source_location": "L1360",
       "target": "src_common_telemetry_efs_telemetry_log",
       "weight": 1.0
     },
@@ -631665,7 +631665,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_candidate_gone",
       "source_file": "src/server/packer.c",
-      "source_location": "L1356",
+      "source_location": "L1357",
       "target": "src_meta_meta_apply_pack_efs_meta_pack_candidate_alive",
       "weight": 1.0
     },
@@ -631678,7 +631678,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact",
       "source_file": "src/server/packer.c",
-      "source_location": "L1419",
+      "source_location": "L1420",
       "target": "src_common_pack_ledger_efs_pack_ledger_slot",
       "weight": 1.0
     },
@@ -631691,7 +631691,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact",
       "source_file": "src/server/packer.c",
-      "source_location": "L1401",
+      "source_location": "L1402",
       "target": "src_common_pack_ledger_efs_pack_ledger_usage",
       "weight": 1.0
     },
@@ -631704,7 +631704,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact",
       "source_file": "src/server/packer.c",
-      "source_location": "L1425",
+      "source_location": "L1426",
       "target": "src_common_packed_segment_efs_pack_ref_encode",
       "weight": 1.0
     },
@@ -631717,7 +631717,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact",
       "source_file": "src/server/packer.c",
-      "source_location": "L1418",
+      "source_location": "L1419",
       "target": "src_common_packed_segment_efs_pack_view_record_at",
       "weight": 1.0
     },
@@ -631730,7 +631730,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact",
       "source_file": "src/server/packer.c",
-      "source_location": "L1459",
+      "source_location": "L1460",
       "target": "src_common_telemetry_efs_telemetry_log",
       "weight": 1.0
     },
@@ -631743,7 +631743,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact",
       "source_file": "src/server/packer.c",
-      "source_location": "L1389",
+      "source_location": "L1390",
       "target": "src_kv_kv_lsm_efs_kv_lsm_scan_yield",
       "weight": 1.0
     },
@@ -631756,7 +631756,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact",
       "source_file": "src/server/packer.c",
-      "source_location": "L1423",
+      "source_location": "L1424",
       "target": "src_meta_meta_apply_pack_efs_meta_pack_candidate",
       "weight": 1.0
     },
@@ -631769,7 +631769,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact",
       "source_file": "src/server/packer.c",
-      "source_location": "L1387",
+      "source_location": "L1388",
       "target": "src_meta_pack_mapping_efs_pack_group_anchor",
       "weight": 1.0
     },
@@ -631782,7 +631782,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact",
       "source_file": "src/server/packer.c",
-      "source_location": "L1427",
+      "source_location": "L1428",
       "target": "src_meta_session_efs_lease_any",
       "weight": 1.0
     },
@@ -631794,7 +631794,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact",
       "source_file": "src/server/packer.c",
-      "source_location": "L1376",
+      "source_location": "L1377",
       "target": "src_server_packer_pk_gi",
       "weight": 1.0
     },
@@ -631806,7 +631806,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact",
       "source_file": "src/server/packer.c",
-      "source_location": "L1375",
+      "source_location": "L1376",
       "target": "src_server_packer_pk_now_ns",
       "weight": 1.0
     },
@@ -631818,7 +631818,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact",
       "source_file": "src/server/packer.c",
-      "source_location": "L1407",
+      "source_location": "L1408",
       "target": "src_server_packer_pk_read_failure",
       "weight": 1.0
     },
@@ -631830,7 +631830,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact",
       "source_file": "src/server/packer.c",
-      "source_location": "L1405",
+      "source_location": "L1406",
       "target": "src_server_packer_pk_read_segment",
       "weight": 1.0
     },
@@ -631842,7 +631842,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact",
       "source_file": "src/server/packer.c",
-      "source_location": "L1457",
+      "source_location": "L1458",
       "target": "src_server_packer_pk_segment",
       "weight": 1.0
     },
@@ -631854,7 +631854,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact",
       "source_file": "src/server/packer.c",
-      "source_location": "L1462",
+      "source_location": "L1463",
       "target": "src_server_packer_pk_stuck_add",
       "weight": 1.0
     },
@@ -631866,7 +631866,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact_batch",
       "source_file": "src/server/packer.c",
-      "source_location": "L1483",
+      "source_location": "L1484",
       "target": "src_server_packer_pk_compact",
       "weight": 1.0
     },
@@ -631878,7 +631878,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact_batch",
       "source_file": "src/server/packer.c",
-      "source_location": "L1482",
+      "source_location": "L1483",
       "target": "src_server_packer_pk_gi",
       "weight": 1.0
     },
@@ -631890,7 +631890,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_compact_batch",
       "source_file": "src/server/packer.c",
-      "source_location": "L1477",
+      "source_location": "L1478",
       "target": "src_server_packer_pk_now_ns",
       "weight": 1.0
     },
@@ -631915,7 +631915,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_cscan_cb",
       "source_file": "src/server/packer.c",
-      "source_location": "L1222",
+      "source_location": "L1223",
       "target": "src_common_pack_ledger_efs_pack_ledger_usage",
       "weight": 1.0
     },
@@ -631928,7 +631928,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_cscan_cb",
       "source_file": "src/server/packer.c",
-      "source_location": "L1220",
+      "source_location": "L1221",
       "target": "src_meta_pack_mapping_efs_pack_object_decode",
       "weight": 1.0
     },
@@ -631940,7 +631940,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_cscan_cb",
       "source_file": "src/server/packer.c",
-      "source_location": "L1230",
+      "source_location": "L1231",
       "target": "src_server_packer_pk_compact_priority",
       "weight": 1.0
     },
@@ -631952,7 +631952,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_cscan_cb",
       "source_file": "src/server/packer.c",
-      "source_location": "L1231",
+      "source_location": "L1232",
       "target": "src_server_packer_pk_segment_age_ns",
       "weight": 1.0
     },
@@ -631990,7 +631990,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_fsum_cb",
       "source_file": "src/server/packer.c",
-      "source_location": "L1258",
+      "source_location": "L1259",
       "target": "src_common_pack_ledger_efs_pack_ledger_usage",
       "weight": 1.0
     },
@@ -632003,7 +632003,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_fsum_cb",
       "source_file": "src/server/packer.c",
-      "source_location": "L1256",
+      "source_location": "L1257",
       "target": "src_meta_pack_mapping_efs_pack_object_decode",
       "weight": 1.0
     },
@@ -632182,7 +632182,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_get_segfrag",
       "source_file": "src/server/packer.c",
-      "source_location": "L1309",
+      "source_location": "L1310",
       "target": "src_common_checksum_efs_hash",
       "weight": 1.0
     },
@@ -632195,7 +632195,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_get_segfrag",
       "source_file": "src/server/packer.c",
-      "source_location": "L1295",
+      "source_location": "L1296",
       "target": "src_common_protocol_efs_conn_recv_msg",
       "weight": 1.0
     },
@@ -632208,7 +632208,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_get_segfrag",
       "source_file": "src/server/packer.c",
-      "source_location": "L1294",
+      "source_location": "L1295",
       "target": "src_common_protocol_efs_conn_send_msg",
       "weight": 1.0
     },
@@ -632220,7 +632220,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_get_segfrag",
       "source_file": "src/server/packer.c",
-      "source_location": "L1282",
+      "source_location": "L1283",
       "target": "src_server_packer_pk_node",
       "weight": 1.0
     },
@@ -632232,7 +632232,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_get_segfrag",
       "source_file": "src/server/packer.c",
-      "source_location": "L1290",
+      "source_location": "L1291",
       "target": "src_server_packer_wr64",
       "weight": 1.0
     },
@@ -632245,7 +632245,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_get_segfrag",
       "source_file": "src/server/packer.c",
-      "source_location": "L1296",
+      "source_location": "L1297",
       "target": "src_server_peer_pool_server_peer_conn_drop",
       "weight": 1.0
     },
@@ -632258,7 +632258,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_get_segfrag",
       "source_file": "src/server/packer.c",
-      "source_location": "L1284",
+      "source_location": "L1285",
       "target": "src_server_peer_pool_server_peer_conn_get",
       "weight": 1.0
     },
@@ -632271,7 +632271,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_get_segfrag",
       "source_file": "src/server/packer.c",
-      "source_location": "L1300",
+      "source_location": "L1301",
       "target": "src_server_peer_pool_server_peer_conn_release",
       "weight": 1.0
     },
@@ -632284,7 +632284,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_get_segfrag",
       "source_file": "src/server/packer.c",
-      "source_location": "L1279",
+      "source_location": "L1280",
       "target": "src_server_segment_store_server_segment_read",
       "weight": 1.0
     },
@@ -632297,7 +632297,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1792",
+      "source_location": "L1793",
       "target": "include_efs_pack_mapping_efs_pack_epoch_s",
       "weight": 1.0
     },
@@ -632310,7 +632310,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1762",
+      "source_location": "L1763",
       "target": "src_common_placement_efs_pack_destinations",
       "weight": 1.0
     },
@@ -632323,7 +632323,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1797",
+      "source_location": "L1798",
       "target": "src_common_telemetry_efs_telemetry_log",
       "weight": 1.0
     },
@@ -632336,7 +632336,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1815",
+      "source_location": "L1816",
       "target": "src_kv_kv_lsm_efs_kv_lsm_scan_yield",
       "weight": 1.0
     },
@@ -632349,7 +632349,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1781",
+      "source_location": "L1782",
       "target": "src_meta_pack_mapping_efs_pack_group_anchor",
       "weight": 1.0
     },
@@ -632361,7 +632361,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1763",
+      "source_location": "L1764",
       "target": "src_server_packer_pk_abandon",
       "weight": 1.0
     },
@@ -632373,7 +632373,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1853",
+      "source_location": "L1854",
       "target": "src_server_packer_pk_attempt",
       "weight": 1.0
     },
@@ -632385,7 +632385,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1768",
+      "source_location": "L1769",
       "target": "src_server_packer_pk_backfill",
       "weight": 1.0
     },
@@ -632397,7 +632397,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1810",
+      "source_location": "L1811",
       "target": "src_server_packer_pk_backlog_known",
       "weight": 1.0
     },
@@ -632409,7 +632409,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1891",
+      "source_location": "L1892",
       "target": "src_server_packer_pk_candidate_gone",
       "weight": 1.0
     },
@@ -632421,7 +632421,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1942",
+      "source_location": "L1943",
       "target": "src_server_packer_pk_compact_batch",
       "weight": 1.0
     },
@@ -632433,7 +632433,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1935",
+      "source_location": "L1936",
       "target": "src_server_packer_pk_compact_due",
       "weight": 1.0
     },
@@ -632445,7 +632445,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1846",
+      "source_location": "L1847",
       "target": "src_server_packer_pk_dedupe",
       "weight": 1.0
     },
@@ -632457,7 +632457,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1720",
+      "source_location": "L1721",
       "target": "src_server_packer_pk_gi",
       "weight": 1.0
     },
@@ -632469,7 +632469,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1916",
+      "source_location": "L1917",
       "target": "src_server_packer_pk_job_run",
       "weight": 1.0
     },
@@ -632481,7 +632481,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1844",
+      "source_location": "L1845",
       "target": "src_server_packer_pk_lag_note",
       "weight": 1.0
     },
@@ -632493,7 +632493,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1783",
+      "source_location": "L1784",
       "target": "src_server_packer_pk_min_age",
       "weight": 1.0
     },
@@ -632505,7 +632505,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1936",
+      "source_location": "L1937",
       "target": "src_server_packer_pk_minute_of_day",
       "weight": 1.0
     },
@@ -632517,7 +632517,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1930",
+      "source_location": "L1931",
       "target": "src_server_packer_pk_more",
       "weight": 1.0
     },
@@ -632529,7 +632529,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1720",
+      "source_location": "L1721",
       "target": "src_server_packer_pk_now_ns",
       "weight": 1.0
     },
@@ -632541,7 +632541,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1892",
+      "source_location": "L1893",
       "target": "src_server_packer_pk_read_failure",
       "weight": 1.0
     },
@@ -632553,7 +632553,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1884",
+      "source_location": "L1885",
       "target": "src_server_packer_pk_read_files",
       "weight": 1.0
     },
@@ -632565,7 +632565,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1929",
+      "source_location": "L1930",
       "target": "src_server_packer_pk_resume",
       "weight": 1.0
     },
@@ -632577,7 +632577,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1928",
+      "source_location": "L1929",
       "target": "src_server_packer_pk_resume_at",
       "weight": 1.0
     },
@@ -632589,7 +632589,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1794",
+      "source_location": "L1795",
       "target": "src_server_packer_pk_select",
       "weight": 1.0
     },
@@ -632601,7 +632601,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1932",
+      "source_location": "L1933",
       "target": "src_server_packer_pk_unindex",
       "weight": 1.0
     },
@@ -632614,7 +632614,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1739",
+      "source_location": "L1740",
       "target": "src_server_peer_pool_server_peer_is_down",
       "weight": 1.0
     },
@@ -632627,7 +632627,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1721",
+      "source_location": "L1722",
       "target": "src_server_raft_host_server_raft_host_kv",
       "weight": 1.0
     },
@@ -632640,7 +632640,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1865",
+      "source_location": "L1866",
       "target": "src_server_raft_host_server_raft_host_pack_leader",
       "weight": 1.0
     },
@@ -632653,7 +632653,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_group",
       "source_file": "src/server/packer.c",
-      "source_location": "L1735",
+      "source_location": "L1736",
       "target": "src_server_raft_host_server_raft_host_unresponsive_voters",
       "weight": 1.0
     },
@@ -632665,7 +632665,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_index_flush",
       "source_file": "src/server/packer.c",
-      "source_location": "L1521",
+      "source_location": "L1522",
       "target": "src_server_packer_pk_propose",
       "weight": 1.0
     },
@@ -632677,7 +632677,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_index_flush",
       "source_file": "src/server/packer.c",
-      "source_location": "L1518",
+      "source_location": "L1519",
       "target": "src_server_packer_wr64",
       "weight": 1.0
     },
@@ -632689,7 +632689,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_inos_cb",
       "source_file": "src/server/packer.c",
-      "source_location": "L1505",
+      "source_location": "L1506",
       "target": "src_server_packer_rd64",
       "weight": 1.0
     },
@@ -632701,7 +632701,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_job_run",
       "source_file": "src/server/packer.c",
-      "source_location": "L1581",
+      "source_location": "L1582",
       "target": "src_server_packer_pk_segment",
       "weight": 1.0
     },
@@ -632739,7 +632739,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_main",
       "source_file": "src/server/packer.c",
-      "source_location": "L2071",
+      "source_location": "L2072",
       "target": "src_server_efsd_server_shutdown_fault_park",
       "weight": 1.0
     },
@@ -632751,7 +632751,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_main",
       "source_file": "src/server/packer.c",
-      "source_location": "L2055",
+      "source_location": "L2056",
       "target": "src_server_packer_pk_busy_rate",
       "weight": 1.0
     },
@@ -632763,7 +632763,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_main",
       "source_file": "src/server/packer.c",
-      "source_location": "L2062",
+      "source_location": "L2063",
       "target": "src_server_packer_pk_group",
       "weight": 1.0
     },
@@ -632775,7 +632775,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_main",
       "source_file": "src/server/packer.c",
-      "source_location": "L2063",
+      "source_location": "L2064",
       "target": "src_server_packer_pk_next_run",
       "weight": 1.0
     },
@@ -632787,7 +632787,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_main",
       "source_file": "src/server/packer.c",
-      "source_location": "L2012",
+      "source_location": "L2013",
       "target": "src_server_packer_pk_now_ns",
       "weight": 1.0
     },
@@ -632799,7 +632799,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_main",
       "source_file": "src/server/packer.c",
-      "source_location": "L2053",
+      "source_location": "L2054",
       "target": "src_server_packer_pk_pressure",
       "weight": 1.0
     },
@@ -632811,7 +632811,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_main",
       "source_file": "src/server/packer.c",
-      "source_location": "L2051",
+      "source_location": "L2052",
       "target": "src_server_packer_pk_used_frac",
       "weight": 1.0
     },
@@ -632824,7 +632824,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_main",
       "source_file": "src/server/packer.c",
-      "source_location": "L2018",
+      "source_location": "L2019",
       "target": "src_server_raft_host_server_raft_host_group_commit",
       "weight": 1.0
     },
@@ -632837,7 +632837,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_main",
       "source_file": "src/server/packer.c",
-      "source_location": "L2041",
+      "source_location": "L2042",
       "target": "src_server_raft_host_server_raft_host_pack_leader",
       "weight": 1.0
     },
@@ -632850,7 +632850,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_op_chunk",
       "source_file": "src/server/packer.c",
-      "source_location": "L1637",
+      "source_location": "L1638",
       "target": "src_kv_kv_lsm_efs_kv_lsm_scan_work",
       "weight": 1.0
     },
@@ -632863,7 +632863,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_op_chunk",
       "source_file": "src/server/packer.c",
-      "source_location": "L1634",
+      "source_location": "L1635",
       "target": "src_meta_pack_mapping_efs_pack_candidate_key",
       "weight": 1.0
     },
@@ -632875,7 +632875,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_op_chunk",
       "source_file": "src/server/packer.c",
-      "source_location": "L1649",
+      "source_location": "L1650",
       "target": "src_server_packer_pk_chunk_stuck",
       "weight": 1.0
     },
@@ -632887,7 +632887,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_op_chunk",
       "source_file": "src/server/packer.c",
-      "source_location": "L1647",
+      "source_location": "L1648",
       "target": "src_server_packer_pk_cur_after",
       "weight": 1.0
     },
@@ -632899,7 +632899,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_op_chunk",
       "source_file": "src/server/packer.c",
-      "source_location": "L1646",
+      "source_location": "L1647",
       "target": "src_server_packer_rd64",
       "weight": 1.0
     },
@@ -632912,7 +632912,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_op_probe",
       "source_file": "src/server/packer.c",
-      "source_location": "L1684",
+      "source_location": "L1685",
       "target": "include_efs_kv_efs_kv_get",
       "weight": 1.0
     },
@@ -632925,7 +632925,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_op_probe",
       "source_file": "src/server/packer.c",
-      "source_location": "L1683",
+      "source_location": "L1684",
       "target": "src_meta_pack_mapping_efs_pack_candidate_key",
       "weight": 1.0
     },
@@ -632937,7 +632937,7 @@
       "relation": "references",
       "source": "src_server_packer_pk_op_probe",
       "source_file": "src/server/packer.c",
-      "source_location": "L1678",
+      "source_location": "L1679",
       "target": "src_server_packer_c_efs_ino_t",
       "weight": 1.0
     },
@@ -632949,7 +632949,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_op_probe",
       "source_file": "src/server/packer.c",
-      "source_location": "L1687",
+      "source_location": "L1688",
       "target": "src_server_packer_rd64",
       "weight": 1.0
     },
@@ -632962,7 +632962,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_op_superseded",
       "source_file": "src/server/packer.c",
-      "source_location": "L1699",
+      "source_location": "L1700",
       "target": "include_efs_pack_mapping_efs_pack_epoch_s",
       "weight": 1.0
     },
@@ -632974,7 +632974,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_op_superseded",
       "source_file": "src/server/packer.c",
-      "source_location": "L1699",
+      "source_location": "L1700",
       "target": "src_server_packer_pk_key_superseded",
       "weight": 1.0
     },
@@ -632987,7 +632987,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_op_verdict",
       "source_file": "src/server/packer.c",
-      "source_location": "L1661",
+      "source_location": "L1662",
       "target": "include_efs_raft_efs_raft_shard_group",
       "weight": 1.0
     },
@@ -633000,7 +633000,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_op_verdict",
       "source_file": "src/server/packer.c",
-      "source_location": "L1664",
+      "source_location": "L1665",
       "target": "src_common_telemetry_efs_telemetry_log",
       "weight": 1.0
     },
@@ -633013,7 +633013,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_op_verdict",
       "source_file": "src/server/packer.c",
-      "source_location": "L1661",
+      "source_location": "L1662",
       "target": "src_kv_kv_key_efs_kv_lane_shard",
       "weight": 1.0
     },
@@ -633026,7 +633026,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_op_verdict",
       "source_file": "src/server/packer.c",
-      "source_location": "L1655",
+      "source_location": "L1656",
       "target": "src_meta_meta_apply_pack_efs_meta_pack_candidate",
       "weight": 1.0
     },
@@ -633039,7 +633039,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_op_verdict",
       "source_file": "src/server/packer.c",
-      "source_location": "L1672",
+      "source_location": "L1673",
       "target": "src_meta_session_efs_lease_any",
       "weight": 1.0
     },
@@ -633407,7 +633407,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_read_failure",
       "source_file": "src/server/packer.c",
-      "source_location": "L1342",
+      "source_location": "L1343",
       "target": "src_common_telemetry_efs_telemetry_log",
       "weight": 1.0
     },
@@ -633456,7 +633456,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_read_segment",
       "source_file": "src/server/packer.c",
-      "source_location": "L1331",
+      "source_location": "L1332",
       "target": "src_common_packed_segment_efs_pack_view_open",
       "weight": 1.0
     },
@@ -633469,7 +633469,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_read_segment",
       "source_file": "src/server/packer.c",
-      "source_location": "L1330",
+      "source_location": "L1331",
       "target": "src_data_erasure_efs_decode_segment",
       "weight": 1.0
     },
@@ -633481,7 +633481,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_read_segment",
       "source_file": "src/server/packer.c",
-      "source_location": "L1324",
+      "source_location": "L1325",
       "target": "src_server_packer_pk_get_segfrag",
       "weight": 1.0
     },
@@ -633853,7 +633853,7 @@
       "relation": "calls",
       "source": "src_server_packer_pk_stuck_add",
       "source_file": "src/server/packer.c",
-      "source_location": "L1190",
+      "source_location": "L1191",
       "target": "src_server_packer_pk_gi",
       "weight": 1.0
     },
@@ -633902,7 +633902,7 @@
       "relation": "calls",
       "source": "src_server_packer_server_packer_compact_request",
       "source_file": "src/server/packer.c",
-      "source_location": "L2141",
+      "source_location": "L2142",
       "target": "src_server_packer_pk_now_ns",
       "weight": 1.0
     },
@@ -633914,7 +633914,7 @@
       "relation": "calls",
       "source": "src_server_packer_server_packer_compact_request",
       "source_file": "src/server/packer.c",
-      "source_location": "L2131",
+      "source_location": "L2132",
       "target": "src_server_packer_server_packer_status",
       "weight": 1.0
     },
@@ -633927,7 +633927,7 @@
       "relation": "calls",
       "source": "src_server_packer_server_packer_compact_request",
       "source_file": "src/server/packer.c",
-      "source_location": "L2134",
+      "source_location": "L2135",
       "target": "src_server_raft_host_server_raft_host_pack_leader",
       "weight": 1.0
     },
@@ -633940,7 +633940,7 @@
       "relation": "calls",
       "source": "src_server_packer_server_packer_start",
       "source_file": "src/server/packer.c",
-      "source_location": "L2112",
+      "source_location": "L2113",
       "target": "src_common_telemetry_efs_telemetry_log",
       "weight": 1.0
     },
@@ -633952,7 +633952,7 @@
       "relation": "calls",
       "source": "src_server_packer_server_packer_start",
       "source_file": "src/server/packer.c",
-      "source_location": "L2084",
+      "source_location": "L2085",
       "target": "src_server_packer_env_u64",
       "weight": 1.0
     },
@@ -1153927,11 +1153927,11 @@
       "community_label_version": 1,
       "community_name": "Documentation \u00b7 Work items \u00b7 fail()",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/how-it-works/protocols/data.md:1107",
+      "id": "efs:section:docs/how-it-works/protocols/data.md:1108",
       "kind": "document_section",
       "label": "Stale-target fencing \u2014 targets are dumb, metadata decides",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1107"
+      "source_location": "L1108"
     },
     {
       "_origin": "semantic",
@@ -1153939,11 +1153939,11 @@
       "community_label_version": 1,
       "community_name": "Documentation \u00b7 Work items \u00b7 report()",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/how-it-works/protocols/data.md:1135",
+      "id": "efs:section:docs/how-it-works/protocols/data.md:1136",
       "kind": "document_section",
       "label": "Publication validates the durability evidence",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1135"
+      "source_location": "L1136"
     },
     {
       "_origin": "semantic",
@@ -1153951,11 +1153951,11 @@
       "community_label_version": 1,
       "community_name": "Documentation \u00b7 Work items \u00b7 fail()",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/how-it-works/protocols/data.md:1170",
+      "id": "efs:section:docs/how-it-works/protocols/data.md:1171",
       "kind": "document_section",
       "label": "End-to-end integrity (I25)",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1170"
+      "source_location": "L1171"
     },
     {
       "_origin": "semantic",
@@ -1153963,11 +1153963,11 @@
       "community_label_version": 1,
       "community_name": "Documentation \u00b7 Work items \u00b7 fail()",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/how-it-works/protocols/data.md:1191",
+      "id": "efs:section:docs/how-it-works/protocols/data.md:1192",
       "kind": "document_section",
       "label": "Fragment record format 2 (implemented, W75)",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1191"
+      "source_location": "L1192"
     },
     {
       "_origin": "semantic",
@@ -1153975,11 +1153975,11 @@
       "community_label_version": 1,
       "community_name": "Documentation \u00b7 Work items \u00b7 fail()",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/how-it-works/protocols/data.md:1300",
+      "id": "efs:section:docs/how-it-works/protocols/data.md:1301",
       "kind": "document_section",
       "label": "Verified recovery (K36)",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1300"
+      "source_location": "L1301"
     },
     {
       "_origin": "semantic",
@@ -1284504,7 +1284504,7 @@
       "id": "src_server_packer_pk_backfill",
       "label": "pk_backfill()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1526"
+      "source_location": "L1527"
     },
     {
       "_callable": true,
@@ -1284564,7 +1284564,7 @@
       "id": "src_server_packer_pk_busy_rate",
       "label": "pk_busy_rate()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1981"
+      "source_location": "L1982"
     },
     {
       "_callable": true,
@@ -1284588,7 +1284588,7 @@
       "id": "src_server_packer_pk_candidate_gone",
       "label": "pk_candidate_gone()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1353"
+      "source_location": "L1354"
     },
     {
       "_callable": true,
@@ -1284612,7 +1284612,7 @@
       "id": "src_server_packer_pk_compact",
       "label": "pk_compact()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1367"
+      "source_location": "L1368"
     },
     {
       "_callable": true,
@@ -1284624,7 +1284624,7 @@
       "id": "src_server_packer_pk_compact_batch",
       "label": "pk_compact_batch()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1473"
+      "source_location": "L1474"
     },
     {
       "_callable": true,
@@ -1284636,7 +1284636,7 @@
       "id": "src_server_packer_pk_compact_due",
       "label": "pk_compact_due()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1593"
+      "source_location": "L1594"
     },
     {
       "_callable": true,
@@ -1284672,7 +1284672,7 @@
       "id": "src_server_packer_pk_cscan_cb",
       "label": "pk_cscan_cb()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1216"
+      "source_location": "L1217"
     },
     {
       "_callable": true,
@@ -1284756,7 +1284756,7 @@
       "id": "src_server_packer_pk_fsum_cb",
       "label": "pk_fsum_cb()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1252"
+      "source_location": "L1253"
     },
     {
       "_callable": true,
@@ -1284792,7 +1284792,7 @@
       "id": "src_server_packer_pk_get_segfrag",
       "label": "pk_get_segfrag()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1272"
+      "source_location": "L1273"
     },
     {
       "_callable": true,
@@ -1284816,7 +1284816,7 @@
       "id": "src_server_packer_pk_group",
       "label": "pk_group()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1718"
+      "source_location": "L1719"
     },
     {
       "_callable": true,
@@ -1284828,7 +1284828,7 @@
       "id": "src_server_packer_pk_index_flush",
       "label": "pk_index_flush()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1508"
+      "source_location": "L1509"
     },
     {
       "_callable": true,
@@ -1284840,7 +1284840,7 @@
       "id": "src_server_packer_pk_inos_cb",
       "label": "pk_inos_cb()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1494"
+      "source_location": "L1495"
     },
     {
       "_callable": true,
@@ -1284852,7 +1284852,7 @@
       "id": "src_server_packer_pk_job_run",
       "label": "pk_job_run()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1577"
+      "source_location": "L1578"
     },
     {
       "_callable": true,
@@ -1284888,7 +1284888,7 @@
       "id": "src_server_packer_pk_main",
       "label": "pk_main()",
       "source_file": "src/server/packer.c",
-      "source_location": "L2004"
+      "source_location": "L2005"
     },
     {
       "_callable": true,
@@ -1284900,7 +1284900,7 @@
       "id": "src_server_packer_pk_min_age",
       "label": "pk_min_age()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1705"
+      "source_location": "L1706"
     },
     {
       "_callable": true,
@@ -1284912,7 +1284912,7 @@
       "id": "src_server_packer_pk_minute_of_day",
       "label": "pk_minute_of_day()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1608"
+      "source_location": "L1609"
     },
     {
       "_callable": true,
@@ -1284984,7 +1284984,7 @@
       "id": "src_server_packer_pk_op_chunk",
       "label": "pk_op_chunk()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1626"
+      "source_location": "L1627"
     },
     {
       "_callable": true,
@@ -1284996,7 +1284996,7 @@
       "id": "src_server_packer_pk_op_probe",
       "label": "pk_op_probe()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1678"
+      "source_location": "L1679"
     },
     {
       "_callable": true,
@@ -1285008,7 +1285008,7 @@
       "id": "src_server_packer_pk_op_superseded",
       "label": "pk_op_superseded()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1696"
+      "source_location": "L1697"
     },
     {
       "_callable": true,
@@ -1285020,7 +1285020,7 @@
       "id": "src_server_packer_pk_op_verdict",
       "label": "pk_op_verdict()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1651"
+      "source_location": "L1652"
     },
     {
       "_callable": true,
@@ -1285032,7 +1285032,7 @@
       "id": "src_server_packer_pk_op_weight",
       "label": "pk_op_weight()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1691"
+      "source_location": "L1692"
     },
     {
       "_callable": true,
@@ -1285080,7 +1285080,7 @@
       "id": "src_server_packer_pk_pressure",
       "label": "pk_pressure()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1969"
+      "source_location": "L1970"
     },
     {
       "_callable": true,
@@ -1285164,7 +1285164,7 @@
       "id": "src_server_packer_pk_read_failure",
       "label": "pk_read_failure()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1336"
+      "source_location": "L1337"
     },
     {
       "_callable": true,
@@ -1285200,7 +1285200,7 @@
       "id": "src_server_packer_pk_read_segment",
       "label": "pk_read_segment()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1315"
+      "source_location": "L1316"
     },
     {
       "_callable": true,
@@ -1285260,7 +1285260,7 @@
       "id": "src_server_packer_pk_seg_cmp",
       "label": "pk_seg_cmp()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1267"
+      "source_location": "L1268"
     },
     {
       "_callable": true,
@@ -1285344,7 +1285344,7 @@
       "id": "src_server_packer_pk_stuck_add",
       "label": "pk_stuck_add()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1188"
+      "source_location": "L1189"
     },
     {
       "_callable": true,
@@ -1285356,7 +1285356,7 @@
       "id": "src_server_packer_pk_stuck_cmp",
       "label": "pk_stuck_cmp()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1183"
+      "source_location": "L1184"
     },
     {
       "_callable": true,
@@ -1285380,7 +1285380,7 @@
       "id": "src_server_packer_pk_used_frac",
       "label": "pk_used_frac()",
       "source_file": "src/server/packer.c",
-      "source_location": "L1989"
+      "source_location": "L1990"
     },
     {
       "_callable": true,
@@ -1285416,7 +1285416,7 @@
       "id": "src_server_packer_server_packer_compact_request",
       "label": "server_packer_compact_request()",
       "source_file": "src/server/packer.c",
-      "source_location": "L2125"
+      "source_location": "L2126"
     },
     {
       "_callable": true,
@@ -1285428,7 +1285428,7 @@
       "id": "src_server_packer_server_packer_start",
       "label": "server_packer_start()",
       "source_file": "src/server/packer.c",
-      "source_location": "L2075"
+      "source_location": "L2076"
     },
     {
       "_callable": true,
@@ -1285452,7 +1285452,7 @@
       "id": "src_server_packer_server_packer_stop",
       "label": "server_packer_stop()",
       "source_file": "src/server/packer.c",
-      "source_location": "L2148"
+      "source_location": "L2149"
     },
     {
       "_callable": true,

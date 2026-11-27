@@ -2171,7 +2171,7 @@
     "docs/how-it-works/metrics.md": "f513f16faf6b137f56f6570ad19a5ef63930a79c470ba270487b8fade5a0c3b7",
     "docs/how-it-works/naming.md": "e71f66d282fe0ee6ee9f8fae4e37c6eeafa2d1948b10de267ad2586721ce8a3c",
     "docs/how-it-works/performance.md": "c07edeefa36188ec7aeb7f063b5f8ada4e239c80027580f3aa2d015fa9939d2d",
-    "docs/how-it-works/protocols/data.md": "b31991c889d5c56e252512500a5fc177da710824d7bd02815f641095a6f5f4bb",
+    "docs/how-it-works/protocols/data.md": "8aa02c7be969847b1863cafde93bc23b6b3d08ca6837cc9583768ee8f917ee0c",
     "docs/how-it-works/protocols/directory.md": "a0bba45f04d10357aba799829e4c811aa281d97df024503f8f391449e5cc94b8",
     "docs/how-it-works/protocols/sessions.md": "52c8e54e38aa5288b22361bd87b5077432eb2e579e34dac80340efa070b44f68",
     "docs/how-it-works/protocols/transactions.md": "5e1989bad26f62d59d69d697a83ace63716ff8d13d7b992d63cdab1be1011077",
@@ -3201,7 +3201,7 @@
     "src/server/member_store.c": "9d8a34d3f63d61d26a5aab5f0672fef1aa163c8a3b6ed9d3273c80ab6942d8ca",
     "src/server/member_store.h": "5c9a44e68077fdd62e599aa0330969796c42abef86b866e1463a0d5632b8a0e1",
     "src/server/not_running_reply.h": "d8f642c96d9a0aac14f57206a9ada00c50b2e0562e647d3b8b0785029da49e8a",
-    "src/server/packer.c": "55e92dc90dad5f049e4502f5e9848e1140b83e6fa7881579ed9a839708a895dd",
+    "src/server/packer.c": "61bb679d10f3d2d55d308da6db546e9f18b4d54a54079e6cce57538570aeabb8",
     "src/server/peer_pool.c": "524f3c96438f1a7d647f2428ebd1382cd667cbc1d446d584104a39d083a234de",
     "src/server/publication_session_fast.h": "a6d6c630919f888157eaf96725e1852297bd67aec2574cdf024687b3e9687fd8",
     "src/server/put_fence.c": "619e47d33624dc06f61cc10f1d926f7b38a25686af3f73468cccd610d3bcc488",
@@ -4376,5 +4376,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "73b2ccdca6d4b7866a040510611b2964845e0e68"
+  "source_commit": "e589bc9a623e04a733bc10977245207f91f5750a"
 }

@@ -1177,8 +1177,9 @@ static uint64_t pk_segment_age_ns(uint64_t segment_id, uint64_t now_ns)
 /* A segment with a record that cannot move (its file open or changed), one
  * that cannot be read, or a lone underfilled one with nothing to merge with is
  * passed over for PK_STUCK_PERIODS idle periods, so the candidates ranked below
- * it get their turn; then it is tried again. This is a reclaim schedule: such a
- * segment is reclaimed up to that long after its file closes. */
+ * it get their turn; then it is tried again. This is a reclaim schedule: while
+ * the cluster stays idle, such a segment is reclaimed up to that long, plus the
+ * wait for the next batch, after its file closes. */
 #define PK_STUCK_PERIODS 10u
 static int pk_stuck_cmp(const void *a, const void *b)
 {

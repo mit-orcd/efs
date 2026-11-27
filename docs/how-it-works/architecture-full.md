@@ -11169,8 +11169,9 @@ opened or changed between that check and the switch: that record is cancelled
 in the output and stays live in its source. A source with a record that cannot
 move, an unreadable one, or a lone underfilled one with nothing to merge with
 is passed over for ten idle periods, so it does not keep the ones ranked below
-it waiting; it is therefore reclaimed up to ten idle periods (600 s at the
-built-in 60 s) after its file closes. An output with no hole and 8 KiB or more
+it waiting. While the cluster stays idle it is therefore reclaimed up to ten
+idle periods, plus the wait for the next batch, after its file closes (600 to
+660 s at the built-in 60 s). An output with no hole and 8 KiB or more
 live is not a candidate again until a record in it dies, so part-full outputs
 are not merged. A failed or degraded segment write stops the batch until the
 group's backoff ends. Compaction runs on three triggers:
