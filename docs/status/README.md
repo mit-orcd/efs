@@ -18,7 +18,7 @@ living documents stay here, including the dated
 
 ## Current
 
-[R3 renamed-file stale attributes](2026-11/r3-renamed-file-stale-attrs-20261127.md): FAIL, reproduced on nuc: a mount that renamed a file keeps its old size and mtime after another mount changes it, and a 1-byte write there restores the old length with zeros; no fix in src, no K row yet.
+[R3 renamed-file stale attributes](2026-11/r3-renamed-file-stale-attrs-20261127.md): reproduced on devel (FAIL) and fixed on `claude/r3-stale-attrs` `acc5047f0` (same table fresh on nuc and node9900, PASS): a renamed file kept the renaming mount's old size and mtime, and its 1-byte write restored the old length with zeros; not merged, no gate run, no K row yet.
 
 [K170 Linux qualification — scoped PASS](2026-11/k170-linux-qualification-20261125.md): product, mounted, sanitizer and corrected latch/reclaim gates qualified; original full-suite incomplete/failure receipts retained. Append reservation-tail, historical EIO and host-limited gates remain open; soak stopped.
 
