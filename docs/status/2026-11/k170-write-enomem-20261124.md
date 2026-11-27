@@ -1,5 +1,8 @@
 # K170: a write under cache pressure fails with ENOMEM instead of waiting
 
+ior comparison on devel `5360d98ee` (2026-11-27): **NOTRUN, not a reproducer** (the control failed in 2 of 48, under the 3 fixed in
+advance); see [the run](#ior-comparison-on-node9900-design-fixed-2026-11-27). The verdict below is the earlier branch rounds'.
+
 Verdict: **NOTRUN for the round after `ab5a58865` (small-budget reserve, self-wake classification, error precedence, TSan entry): coded, host runs pending; the numbers below are for `ab5a58865`. At `ab5a58865`: PASS on node9900 and fstor007 for the final head (unit test, 13 of 13 mutants, `make test`, TSan, ASan, K153 mutants; five quiet
 32-task pairs: devel failed 1 of 5 with `write() ENOMEM`, the fix 0 of 5, throughput within the spread). The cause rests on a trace at 32 tasks and on the unit test, not on a log of the failing 16-task run: the
 `stage=buffer` line P1 saw is consistent with it, not proof. Devel failed 1 of 8 at 16 tasks and 2 of 4 at 32 (node9900 1 of 3, fstor007
@@ -314,11 +317,11 @@ a seventh of the ior runs on node9900 above, and there the unfixed tree failed a
 
 ## ior comparison on node9900 (design fixed 2026-11-27)
 
-Verdict: **NOTRUN.** The first 12 pairs were not a reproducer: the control showed ENOMEM in 1 of 12 attempts at 32 tasks, under the
-2 fixed in advance, so that run stopped there. An [extension to 48 pairs](#extension-to-48-pairs-fixed-2026-11-27) is fixed and has
-not run. Item: [K170](../k/K170.md), the row's ior reproducer on what
+Verdict: **NOTRUN: all 48 pairs ran and the comparison is not a reproducer.** The control showed ENOMEM in 2 of 48 attempts, under the
+3 fixed for the [extension](#extension-to-48-pairs-fixed-2026-11-27), so devel's 0 of 48 shows nothing about the fix. The first 12
+pairs had stopped at their own gate (control 1 of 12, under 2). Item: [K170](../k/K170.md), the row's ior reproducer on what
 devel carries. Design: coordinator, fixed before the run; script `scripts/evidence/k170/ior_pairs.py`, whose header states the
-counting rules. Outcome of the first 12 pairs under [Result](#result-2026-11-27).
+counting rules. Outcome under [Result](#result-2026-11-27) (first 12 pairs) and [Extension result](#extension-result-2026-11-27) (all 48).
 
 Arms: C = control `6ede10a1e`, D = devel `5360d98ee`. Shape: node9900, 3 loopback members on port base 19300, one mount, TCP,
 ior 4.0.0, 512 MiB per task, 2 MiB transfers, default dcache limits, `--quota 200G`; one harness copy (arm D's
@@ -446,13 +449,13 @@ Raw output, not in Git: `~/efs-artifacts/k170-20261124/ior-20261127/` on the ORC
 
 ### Extension to 48 pairs (fixed 2026-11-27)
 
-Verdict: **NOTRUN.** Fixed by the coordinator after seeing the first 12 pairs, which count in the result: 36 more alternated pairs at
+Verdict: **NOTRUN, run and not a reproducer** ([result](#extension-result-2026-11-27)). Fixed by the coordinator after seeing the first 12 pairs, which count in the result: 36 more alternated pairs at
 32 tasks, same shape, same two commits, no 16-task block. Pooled, 48 attempts per arm. Valid if C shows ENOMEM in at least 3 of its
 48. Valid and D with ENOMEM in 0 of 48: K170 moves to VERIFY. Any ENOMEM on D: the row stays OPEN, with that attempt's logs, whatever
 C shows (this last clause was fixed with the script, before the start). C under 3 of 48 with D clean: the reproducer no longer
 reproduces on this host and the coordinator decides the row on the deterministic tests. Other write errors are counted separately.
 
-Chance of D passing with no change in behaviour: at a control rate of 1 in 12, 48 clean attempts occur about 1.5 percent of the time,
+Worked out before the run, for a valid one (they do not apply to the result): chance of D passing with no change in behaviour: at a control rate of 1 in 12, 48 clean attempts occur about 1.5 percent of the time,
 (11/12)^48; at the lowest rate that passes the gate, 3 in 48, about 4.5 percent, (15/16)^48. Both assume independent attempts, and
 neither allows for the extension having been chosen after 12 clean D attempts were seen. At 1 in 12 the control meets the gate (2 or
 more further failures in 36 attempts) about four times in five.
@@ -485,12 +488,101 @@ and start the same screen command: the script skips the 24 recorded attempts and
 about 3.5 hours (the first 24 attempts took 70 minutes), more with replacements and waits. Afterwards `head -n 24 attempts.jsonl | sha256sum` still gives `8f0efe9e...`,
 and the sums and cleanup are as above.
 
-## Row text proposed (for the coordinator; K170 is not edited here)
+### Extension result (2026-11-27)
 
-- Cause: Drain copies refused by the budget (live at hard+drain) made the flush return NOMEM and `fuse_write_admit_run` mapped it to ENOMEM at once; no reserve error.
-- Owed: Candidate run only; close/fsync and `fuse_unit_begin` flushes can meet the same refusal; 16-task failure rare (1 of 8), 32 tasks 2 of 4.
-- Owed: a lone writer whose own REPORT is the only thing that can free memory waits to its deadline (replay progress is not
-  counted as published); the wait is to be redesigned under D64 with K171.
+node9900, 14:46:04Z to 18:34Z (first attempt 14:51:45Z, after the load wait), script at `e14a2ff0d` (checked by hash before the start,
+as were the six binaries and the first 24 rows). All 96 attempts are counted: **none was shared, none excluded, no replacement run**
+(cap 12). Pairs 13 to 48: 879 host samples, no foreign `efsd`, `cc1` or `make` in any of them. The 5 s scan applies to those pairs in
+both arms, not to the first 12.
+
+| Tasks | Arm | Attempts | ENOMEM | Short counts | EAGAIN, EIO, close, fsync, other | Easy write finished | Easy MiB/s median (min..max) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 32 | C `6ede10a1e` | 48 | 2 | 2 (the same attempts) | 0 | 46 | 427 (372..464) |
+| 32 | D `5360d98ee` | 48 | 0 | 0 | 0 | 48 | 419 (364..455) |
+
+**Not a reproducer:** valid needed ENOMEM in 3 of the control's 48. D's clean arm is not evidence for the fix: an arm failing at the
+control's observed rate would be clean in 48 attempts about 13 percent of the time, (46/48)^48, assuming independent attempts. The
+coordinator decides the row on the deterministic tests. Write failures in the raw `ior` logs of all 96 attempts appear in
+`np32-09-C` and `np32-24-C` only, and `write-admission-fail` lines in those two client logs only.
+
+The second failure, `np32-24-C` (started 16:00:50Z, load 1.70), in the easy write: 10 ior `failed Cannot allocate memory` lines and 15
+`partial write()` lines (5 returned 1048576 of 2097152 bytes, 10 returned -1). The client log has 15
+`write-admission-fail entry=write_buf stage=buffer ... rc=-12` lines (the first at 16:00:54.050Z), each with 29.4 to 29.6 s left
+before its own deadline, `dcache-pressure ... failed=body` lines before them and no `write-pressure-exhausted` line. The client and
+the three members stopped with rc 0. Lines were not matched one to one by offset for this attempt.
+
+Pairs 13 to 48, easy write MiB/s and the 1-minute load before the attempt (pairs 1 to 12 are in the table above):
+
+| Pair | C MiB/s | C load | D MiB/s | D load |
+| --- | --- | --- | --- | --- |
+| 13 | 416 | 1.97 | 455 | 1.73 |
+| 14 | 431 | 1.84 | 435 | 1.89 |
+| 15 | 452 | 1.86 | 399 | 1.98 |
+| 16 | 438 | 1.89 | 435 | 1.85 |
+| 17 | 396 | 1.88 | 435 | 1.86 |
+| 18 | 419 | 1.89 | 421 | 1.96 |
+| 19 | 431 | 1.89 | 406 | 1.86 |
+| 20 | 454 | 1.92 | 417 | 1.96 |
+| 21 | 428 | 1.84 | 417 | 1.74 |
+| 22 | 453 | 1.76 | 435 | 1.95 |
+| 23 | 419 | 1.69 | 435 | 1.96 |
+| 24 | ENOMEM, no figure | 1.70 | 449 | 1.56 |
+| 25 | 434 | 1.74 | 426 | 1.88 |
+| 26 | 464 | 1.76 | 430 | 1.81 |
+| 27 | 445 | 1.72 | 429 | 1.71 |
+| 28 | 399 | 1.99 | 433 | 1.78 |
+| 29 | 398 | 1.73 | 384 | 1.78 |
+| 30 | 443 | 1.69 | 436 | 1.97 |
+| 31 | 394 | 1.95 | 364 | 1.69 |
+| 32 | 391 | 1.86 | 391 | 1.95 |
+| 33 | 430 | 1.97 | 400 | 1.76 |
+| 34 | 388 | 1.76 | 380 | 1.74 |
+| 35 | 372 | 1.96 | 402 | 1.87 |
+| 36 | 399 | 1.99 | 430 | 1.87 |
+| 37 | 418 | 1.93 | 420 | 1.81 |
+| 38 | 420 | 1.98 | 397 | 1.99 |
+| 39 | 441 | 1.90 | 408 | 1.70 |
+| 40 | 454 | 1.92 | 390 | 1.79 |
+| 41 | 377 | 1.86 | 375 | 1.73 |
+| 42 | 420 | 1.93 | 387 | 1.92 |
+| 43 | 428 | 1.76 | 403 | 1.77 |
+| 44 | 401 | 1.77 | 397 | 1.86 |
+| 45 | 433 | 1.89 | 375 | 1.75 |
+| 46 | 442 | 1.84 | 401 | 1.90 |
+| 47 | 402 | 1.98 | 376 | 1.77 |
+| 48 | 407 | 1.88 | 400 | 1.88 |
+
+Raw output, not in Git: the same directory, `~/efs-artifacts/k170-20261124/ior-20261127/` on the ORCD shared home (305 MB). sha256 of
+its final `SHA256SUMS` (1228 files, verified there) `8211dd8ece9b2bcad8a80e9dc5c760e8a1d6f726666586ef3d6db1f021437aba`;
+`attempts.jsonl` `25e1b59cd3fbcfeea7a1e252d0f834c190f9979cb3c740781714f658b32c6410`; client log of `np32-24-C`
+`fbabe855c09b1b3c5d5713983df78f6456deb59dfdca69525f7a882d03ecb82a`, its `ior-easy_write.log`
+`442e40d8389b16bd85fbe025db1b89091ee68aa73d32b621716ef8cde4dd415b`. The first run's records are kept as `*.first12` and `done.first12`
+(`SHA256SUMS.first12`, `c426a9e7...`, lists them under their old names, and `attempts.jsonl` and `run.log` have grown since);
+`done.aborted-1438` is the aborted start's. The first 24 rows of `attempts.jsonl` are unchanged (`8f0efe9e...`). `summary.txt`,
+`attempts.jsonl`, `run.log` and `SHA256SUMS` are also on the Mac under `/Users/mike/efs-artifacts/k170-20261124/ior-20261127/`, with
+the first run's under `*.first12`.
+
+Cleanup (18:36Z): the run's screen had ended; no process had its executable or working directory under
+`/tmp/efs-k170-ior-20261127`, and no mount of it was left; the tree was deleted (`edelete`, 0 errors). `efsd` count on the host 0. The
+orcd-mini client mount (one `efs-fuse`), the other owner's `/tmp/efs-k170-q25-*` and a dead screen of another workstream were left alone.
+
+## Row text proposed (for the coordinator)
+
+[K170.md](../k/K170.md) is edited on `claude/k170-ior` only where this run changes a fact: Reproducer, Owed, and a dated lead on
+Disposition and on Finding on devel. State and "Blocks alpha" are unchanged. The lines below are on devel only or in files this
+session does not edit.
+
+- K170.md, last sentence of "In POSIX terms": "The fix is on devel; the original workload did not reproduce often enough to prove it
+  (Nov 27, 32 tasks: old build 2 of 48, devel 0 of 48)."
+- `docs/status/known-errors.md`, K170 candidate line, "Why" cell: "The fix is on devel. The original workload fails
+  rarely: 16 tasks 1 of 1 (node9900, Nov 24, the one kept run); 32 tasks 2 of 48 on the old build (node9900, Nov 27), so the proof that
+  the fix works is hard to obtain." "What decides" cell: "The 48-pair run of Nov 27 had too few failures on the old build (2, under 3;
+  devel 0 of 48): by this line a parking candidate; the coordinator decides."
+- `docs/status/README.md`, a line linking this page's section "Extension result (2026-11-27)": "K170 ior comparison on node9900:
+  NOTRUN, not a reproducer (old build 2 of 48 with ENOMEM, under 3; devel 0 of 48, no evidence for the fix); K170 stays OPEN."
+- K170.md "Cause" still ends "one path is open", which wave 130 closed.
+- A lone writer whose own REPORT is the only thing that can free memory waits to its deadline (replay progress is not counted as
+  published); the wait is to be redesigned under D64 with K171.
 
 ## Not checked
 
