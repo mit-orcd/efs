@@ -939,7 +939,7 @@ bash scripts/evidence/k171/progress_linux.sh <log directory> <commit>   # Linux,
 
 **Mac** (macOS 27.2, Apple clang 21.0.0, Nov 27, `7da8e4416`): plain, TSan with its deadlock detector (0 warnings), ASan/UBSan, 1500 loaded runs (48 parallel) and 40 TSan runs in a row pass; 68 of 68 mutants killed, the Linux-only one `NOTRUN`. A first round of loaded runs failed once in 200 and once in 1200: the stepped clock moved while a woken actor was awake at its own expiry; the test now waits for it to sleep again.
 
-Earlier results (heads `65f61e536` to `d21b286c7`, including the run of the unit tests that read client sources after the merge of devel `5360d98ee`: `xorinox` 162 of 162; Mac 137 of 162 with the same 25 failing on plain devel) are in this section's Git history; [`sliced_run.py`](../../../scripts/evidence/k171/sliced_run.py) (log directory, jobs, seconds per command; after `make all`) repeats that run. Their logs: `/Users/mike/efs-artifacts/k171-change1-20261127/`.
+Earlier results (heads `65f61e536` to `d21b286c7`, including the run of the unit tests that read client sources after the merge of devel `5360d98ee`: `xorinox` 162 of 162; Mac 137 of 162 with the same 25 failing on plain devel) are in this section's Git history; [`sliced_run.py`](../../../scripts/evidence/k171/sliced_run.py) (log directory, jobs, seconds per command; after `make all`) repeats that run. Their logs: `/Users/mike/efs-artifacts/k171-change1-20261127/` (the run after the merge: `merge-d21b286c7/`, `merge-SHA256SUMS`, itself `f82cfe2d7827b74c2c31684a277a099f086b340f6e15f8d0fa37ea5ea76ad322`).
 
 **What later commits must respect.**
 
@@ -950,5 +950,7 @@ Earlier results (heads `65f61e536` to `d21b286c7`, including the run of the unit
 - Only a holder inside a scope has events. Every holder of the append lock needs one, or its scoped waiters end B after their start or the last release.
 - A cancel ends only the owner thread's waits; its caller keeps the record alive.
 - A step that overruns its bound holds its waiters for B past its end.
+- **Open for the reviewer: refused retries reach that same limit.** A waiter does not know which open step it counted. While the source is in any later step that ends at or after the counted end, it waits to the counted end plus B (`step_once`). A holder that ends a refused step and opens the next at once will, by reading, usually be seen inside one, so its waiter gives up at the (second) counted end plus B, about 2 B and two step bounds after the last event, not at a close. Bounded, and no refusal renews it.
+- Cost, not measured: each rising event and each change of a record's latest step end takes one process-wide lock and wakes every sleeper of every watched condition. A watched object should have its own `efs_cv`: one shared condition would wake all of its waiters on each event.
 - The append lock aborts on an unlock by another thread and on leaving a scope while holding it. The existing append-stripe sites are not checked against that (commit 3).
 - Without a scope every wait is as before: the thread's RPC deadline, untimed with none. With one, that deadline and the scope's `absolute_ms` both clip.
