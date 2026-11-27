@@ -1640,7 +1640,7 @@ living documents stay here, including the dated
 
 ### Start here
 
-[Append prepared-admission Linux qualification](../status/2026-11/append-linux-qualification-20261127.md): focused checks pass on `258efeeb4`; broad sanitizers PASS; original native INCOMPLETE on disk-scanner churn retained; namespace-coordination controls pass on Linux, and integrated host/topology reruns are in progress.
+[Append prepared-admission Linux qualification](../status/2026-11/append-linux-qualification-20261127.md): focused checks pass on `258efeeb4`; broad sanitizers PASS; original native INCOMPLETE on disk-scanner churn retained; global preload approach withdrawn after 15 native failures; cleanup-only observer passes 11 Linux controls; corrected repetitions and final host/topology gates remain in progress.
 
 | Need | Read |
 | --- | --- |
@@ -1656,6 +1656,7 @@ living documents stay here, including the dated
 [R3 renamed-file stale attributes](../status/2026-11/r3-renamed-file-stale-attrs-20261127.md): reproduced on devel (FAIL) and fixed on `claude/r3-stale-attrs` `acc5047f0` (same table fresh on nuc and node9900, PASS): data-affecting: a renamed file kept the renaming mount's old size and mtime, and its 1-byte write put the old length back on disk with zeros past another mount's truncate (byte check on a fresh mount, no client setting: before FAIL, after PASS 6 of 6); reviewed (merge with nits, applied; new two-mount test in test-long), not merged, no gate run; row K174 (blocks alpha yes).
 [Candidate dry run, Nov 26](../status/2026-11/candidate-dry-run-20261126.md): FAIL on devel `6ede10a1e`: 29 K rows FAIL, 101 PASS, 7 NOTRUN (TCP and RDMA hosts, soaks and stalled-follower runs left out). Most failures are two batch groups (a ceiling, one failed repetition); no row moves state. K017 rerun (Nov 27): harness PASS; reclaim no finding under a rule changed after the run (at most 0.60 GB garbage per member, ratio to the tree not rising); K017 cell PASS under a criterion changed after the run (no unconverged publication line; n1 67 `pub-stale`). One 150 s xorinox run (devel `19bdc27db`, other host and build) FAILed on 2 bad reads in client B's final pass; a race in the check or a product read error, not shown. `DC` and a second batch attempt owed.
 [4 h soak rehearsal on amd, Nov 27](../status/2026-11/soak-rehearsal-amd-20261127.md): TCP 4 h **FAIL** on `ced200c52`, only the RSS plateau rule (18 of 97 windows); 33/33 events and 17/17 verifies passed. 15 min TCP and soft-RoCE RDMA PASS; 4 h RDMA NOTRUN.
+[P3-J private leader-window producer](../status/2026-11/p3j-leader-producer-20261126.md): bounded generated host/core instrumentation and local native/ASan/TSan controls; live Linux, frozen P1, private A/B and affected Stage 2 remain NOTRUN. Normal product source unchanged; soak remains stopped.
 
 [K170 Linux qualification — scoped PASS](../status/2026-11/k170-linux-qualification-20261125.md): product, mounted, sanitizer and corrected latch/reclaim gates qualified; original full-suite incomplete/failure receipts retained. Append reservation-tail, historical EIO and host-limited gates remain open; soak stopped.
 

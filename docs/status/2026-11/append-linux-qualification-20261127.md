@@ -331,7 +331,7 @@ coordinates Python directory removal; the optional hook in
 file operations and product binaries are not interposed. Pinned lock identity,
 kernel-proven mount exclusion and fail-closed refusal remain. The unchanged
 scanner still rejects any uncoordinated directory churn.
-`check_cleanup_guard.py` passed 11 Linux controls, including native/ASan
+`scripts/evidence/append-tail/check_cleanup_guard.py` passed 11 Linux controls, including native/ASan
 cleanup, environment replacement, mount exclusion, fork, lock replacement,
 timeout and actual scanner traversal (`cleanup-controls-v6.log`); disabling
 locking fails the expected mutation control. These are correctness runs,
@@ -357,3 +357,8 @@ and accurately documents shutdown dump locking. All 18 local J tests PASS;
 this does not close J private Linux daemon, frozen P1, private A/B, affected
 Stage 2 or performance gates. Generated instrumentation stays outside normal
 product source.
+
+Corrected repetition receipt: `g4b-rerun-failures` PASS, all 48 repetitions
+including all three D4 runs (87.635, 87.946, 85.698 seconds). Closure records
+exit 0, no remaining PIDs, mounts or guard failures. This closes those
+isolated repetition checks on 1ff45d0, not the final integrated full-suite gate.
