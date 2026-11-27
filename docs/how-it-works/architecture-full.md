@@ -1642,6 +1642,7 @@ living documents stay here, including the dated
 
 | Need | Read |
 | --- | --- |
+| Rare defects parked as known errors of alpha 1.0 | [Known errors](../status/known-errors.md) |
 | Ordered work and unresolved source findings | [Work queue](#appendix-2--work-queue--ordered-items-and-source-findings), preserving existing order and recorded verdicts |
 | Execution handoff and scope caveats | [Handoff](#appendix-3--execution-handoff--verify-the-selected-assignment) |
 | Accepted architecture and pending decisions | [Decision register](#appendix-4--decisions--taken-and-pending), [specification/public-path review](../status/spec-implementation.md) |
@@ -2032,6 +2033,10 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+### D67 — Rare defects are parked as known errors (user, Nov 27)
+
+The user, after asking why the work towards alpha 1.0 keeps growing (37 rows opened in eight days, 13 of them on Nov 27): "I think we need a section with rare defects, like known errors, where we park these issues now, only the hardest ones to reproduce." What holds: [known errors](../status/known-errors.md) is that section. A parked row does not block alpha 1.0 and is named in its release notes. The coordinator's reading, not the user's words: "hardest to reproduce" means that no reproducer fails on demand (a few sightings in thousands of operations, or only a tight race between two clients on one file) and that nothing wrong stays stored; a defect that fails on demand, that gives one client an error on a healthy cluster in ordinary use, or that leaves wrong data stored is not parked. Parked on Nov 27: [K186](../status/k/K186.md) (which also settles the question of D66 whether it blocks alpha: it does not) and [K184](../status/k/K184.md). The coordinator parks by this rule and reports it; the user can pull any row back. Same day, the user's wording rule for every issue: "issues always need to be explained in posix terms, like how a storage engineer would explain it".
 
 ### D66 — One read() must not return old data cut short by another client's truncate, also when the kernel splits it (user, Nov 27)
 
