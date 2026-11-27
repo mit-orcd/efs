@@ -601,7 +601,8 @@ class Driver(unittest.TestCase):
         inside = self.d / 'inside'
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.d)  # outside Git: only the absolute-path rule refuses a relative destination
-        for bad, out in (('relative', None), (str(ROOT / 'away'), None), (str(inside / 'x'), inside), (str(inside), inside)):
+        subprocess.run(['git', 'init', '-q', str(self.d / 'repo')], check=True)  # a gate host runs from an archive, not a repository
+        for bad, out in (('relative', None), (str(self.d / 'repo/away'), None), (str(inside / 'x'), inside), (str(inside), inside)):
             with self.assertRaises(SystemExit, msg=bad):
                 self.go('--rows', 'K001', '--copy-to', bad, out=out, groups=groups)
 
