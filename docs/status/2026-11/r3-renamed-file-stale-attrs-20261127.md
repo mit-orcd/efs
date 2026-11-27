@@ -2,8 +2,10 @@
 
 Verdict: **data-affecting defect, reproduced on devel `19bdc27db` (FAIL): after another mount truncated a file, a
 1-byte write on the mount that had renamed it put the old length back on disk, zeros past the new end. Fixed by
-`acc5047f0` on branch `claude/r3-stale-attrs` (PASS: the byte check and the same table after it). Not merged, not
-reviewed, no gate run.** Found while measuring [K167](../k/K167.md). No K row yet; proposed **blocks alpha: yes**.
+`acc5047f0` on branch `claude/r3-stale-attrs` (PASS: the byte check, the same table after it and a new two-mount test).
+The coordinator's independent review of `cec3e6986` said merge with nits; the changes made for the nits are not
+re-reviewed. Not merged, no gate run.** Found while measuring [K167](../k/K167.md). No K row yet; proposed **blocks
+alpha: yes**.
 
 ## Cause
 
@@ -42,22 +44,21 @@ dropped nothing, which fails that case by design, hence one directory per file.
 
 ## Why the mark existed
 
-- `af6f380cf` (Aug 25) added it, after the unlock. The client then applied a mutation to its own snapshot beside the
-  server's (before Raft and KV) and treated a dirty row's size and mtime as its own. The commit message gives no reason
-  for the rename mark.
-- `718be2fb0` (Sep 26) moved it before the unlock and added stage pins, with the reason: a mark after the unlock let
-  the evictor forget the row, "and the report then skipped a name that was no longer staged". The REPORT inode record,
-  then and now, carries inode, size, mtime, flags and atime, **no name**; a skipped record could only lose that file's
-  size and times, and a file with unpublished size or times holds its own marks and pins
-  ([stage_evict.c](../../../src/client/stage_evict.c) rules 1 and 2; by reading).
-- `1f4ab2a7e` (Nov 10) dropped it for directories, kept it for regular files and added the only assertion that required
-  it (`marks==6`, `tests/test_committed_directory_stage.py`).
-- Now the server commits a rename before it answers, so no rename case needs a mark without data. Live after the change:
-  unflushed data across a rename arrived whole, and 800 files written and renamed on a mount capped at 16 MB, whose
-  evictor dropped rows and tabs in that run, all read exact (table above; which rows it dropped was not recorded). The
-  first of these is also the `open_written_renamed` state of the matrix below.
-- Guard: `tests/test_committed_directory_stage.py` (a marked file keeps its mark across a rename; see Fix). The live
-  guard for unflushed data across a rename is `byte_check.py`, which no make target runs.
+- `af6f380cf` (Aug 25) added it after rename: the close's size REPORT was batched and async, so the server's rename
+  reply could carry a stale size of 0, and the mark made the local size and mtime go out and stay authoritative.
+- A row that owes data now has its own mark, and today's REPORT inode record sends no name, so `718be2fb0`'s later
+  reason (the evictor drops the row, the report skips it) cannot lose a name. `1f4ab2a7e` (Nov 10) took directories out.
+- Live after the change: unflushed data across a rename arrived whole, and 800 files written and renamed on a mount
+  capped at 16 MB, whose evictor dropped rows and tabs in that run, all read exact (table above; which rows it dropped
+  was not recorded).
+
+## Could the mark alone change the server
+
+No, by reading `src/server/raft_host.c` at `19bdc27db`. A REPORT with no chunk record is answered OK and applies nothing
+(`host_report_once`, `if (count == 0)`), and otherwise an inode record is read only to give its size to the chunk
+records of the same inode (`sz = irecs[j].size`); its mtime is not read there. So the data-less mark draining by itself
+could not push the old size over another mount's truncate. It took a later write on the renaming mount: that file's
+chunk record then carried the stale local size, which is the failure shown above. Not run against an older server.
 
 ## Other callers of `efs_client_mark_ino_dirty`
 
@@ -83,9 +84,19 @@ adds the mark (`marks==6` from 4). The comment that `1f4ab2a7e` replaced said wh
 stripes dropped, or the staging evictor could forget it and the REPORT would skip a name no longer staged. With no mark
 no REPORT is owed, so there is none to skip. The test now asserts: a clean file gets no mark (4 stays 4; fails on the
 old `ops.c`), a file already marked keeps it (6 stays 6), pins and locks balance, and, as before, the row is still
-pinned after the stripes drop. A file with unpublished data is held by its own marks and pins
-([stage_evict.c](../../../src/client/stage_evict.c) rules 1 and 2; by reading). Neither version of the test runs the
-evictor.
+pinned after the stripes drop. After the review the test also stubs the calls that can drop a mark (a REPORT, teardown)
+and counts mark calls: a rename that reports a regular file's mark away fails the marked-file assertion. A file with
+unpublished data is held by its own marks and pins ([stage_evict.c](../../../src/client/stage_evict.c) rules 1 and 2;
+by reading). Neither version of the test runs the evictor.
+
+**Gate test.** [`tests/test_renamed_truncate_live.py`](../../../tests/test_renamed_truncate_live.py), in `test-long`,
+budget 10 s: three loopback daemons, mounts A and B; A renames a file (one B wrote, one it wrote itself), B truncates to
+5000, A stats and writes 1 byte; a third case renames with unflushed data; a fresh mount reads all three. nuc: on the old
+source 2 of 2 runs FAIL (A stats 8192; the fresh mount reads 8192, 3192 zeros; 5.4 and 5.0 s), after the change 3 of 3
+PASS (6.0, 6.7, 6.1 s). Builds: old `ee9e94bf25da5fdc…` `ops.c`, `efs-fuse` `8413f9f2a841606c…`, fault `efsd`
+`9b1cccef39ae4fa4…`; new `0f1a4db9dfbc61c8…`, `72ba4d36762ef823…`, `0f5a9e5325a8bf99…`; test `02eb869a793bf55e…`. The
+changed `test_committed_directory_stage` and `test_make_test_recipe` (177 budget rows, 1657 s of 1750 s) PASS on the Mac
+and nuc.
 
 ## Source, builds, environment
 
@@ -166,19 +177,23 @@ line on unchanged devel `19bdc27db`; they were not run on Linux.
 - Title: A mount that renamed a file keeps its old size after another mount truncates it, and its next write puts the old length back on disk
 - Cause: efs_client_rename_at marked a renamed file dirty with no data; the overlay took the mark for unpublished data, kept the local size and mtime over the server's, and a later write published that length.
 - Owners: src/client/ops.c (efs_client_rename_at, overlay_local_size, adopt_rpc_inode); src/client/write.c (efs_client_ino_has_unpublished_data)
-- Reproducer: scripts/evidence/r3/byte_check.py: rename on A, truncate to 5000 on B, 1-byte write on A; a fresh mount reads 8192, zeros from 5000. No client setting, 3 members, devel 19bdc27db source, nuc, Nov 27.
+- Reproducer: tests/test_renamed_truncate_live.py: rename on A, truncate to 5000 on B, 1-byte write on A; a fresh mount reads 8192, zeros from 5000. devel 19bdc27db source, nuc, Nov 27.
 - Invariant: A mount with no unpublished data for a file shows the server's size and mtime, and its later write never undoes another mount's completed truncate or rewrite.
-- Owed: Review and gate of acc5047f0; no two-mount gate test; byte check not run on kernel 5.14; create_stage_inode still marks a library-created file with no data (efs_bench, test_k88), not run.
+- Owed: Merge and gate; byte check not run on kernel 5.14. Open: efs_bench's create still marks an empty file; efs_wb_pending is not in efs_client_ino_has_unpublished_data (untraced).
 - Blocks alpha: yes. With no client setting another mount's completed truncate or rewrite is undone on disk and no error is returned.
 
 ## Not covered
 
-No gate run. No two-mount test was added to a make target: the failing-before test is the extracted-function one. The
-One mark without data remains: `create_stage_inode` with publish still marks a regular file created through
-`efs_client_create*` (`efs_bench`, `tests/test_k88_chunk_hints.c`; no FUSE path); it is unchanged and was not run.
-`write.c` callers of the mark were read, not each run. The byte check was not run on kernel 5.14. Symlinks, a rename
-racing a write on the same mount and the 4096-operation report drain were not run. The cost of a close after a rename
-was not measured.
+No gate run. Open, found by reading and review, not changed here:
+
+- `create_stage_inode` with publish still marks a regular file created through `efs_client_create*` with no data, the
+  same overlay pattern on a path FUSE does not use (`efs_bench.c`, the empty `payload` file;
+  `tests/test_k88_chunk_hints.c`). Not run.
+- `efs_wb_pending` counts in `append.c`'s idle check but not in `efs_client_ino_has_unpublished_data`. Not traced.
+
+`write.c` callers of the mark were read, not each run. The byte check and the new test were not run on kernel 5.14.
+Symlinks, a rename racing a write on the same mount and the 4096-operation report drain were not run. The cost of a
+close after a rename was not measured.
 
 ## Reproduce
 
@@ -238,6 +253,12 @@ bash ~/efs-r3/run.sh bytes-after ~/efs-r3/after ~/efs-r3/byte_check.py KEEP=$HOM
 for t in src:before after:after; do c=; for s in selflink selfchown selfotrunc otrunc_held ftrunc_held; do for o in trunc_down rewrite_short utime_back; do c=$c,$s:$o; done; done; n=others-${t#*:}; bash ~/efs-r3/run.sh $n ~/efs-r3/${t%:*} ~/efs-r3/stale_attrs.py KEEP=$HOME/efs-artifacts/r3-20261127/$n-logs CASES=${c#,}; done
 ```
 
+The gate test, on each tree (old `ops.c`: copy the test into the tree first):
+
+```bash
+bash ~/efs-r3/run.sh live-after-1 ~/efs-r3/after tests/test_renamed_truncate_live.py
+```
+
 [matrix.py](../../../scripts/evidence/r3/matrix.py), [actions.py](../../../scripts/evidence/r3/actions.py) and
 [trace_of.py](../../../scripts/evidence/r3/trace_of.py) print the tables from the `.out` files;
 [ports.py](../../../scripts/evidence/r3/ports.py), [run.sh](../../../scripts/evidence/r3/run.sh) and
@@ -251,4 +272,5 @@ Raw output (outside Git): nuc `~/efs-artifacts/r3-20261127/` and the Mac copy `~
 `SHA256SUMS` sha256 `d0c0ceb3550dc3fc…` (192 files); node9900 `~/efs-artifacts/r3-20261127/` and the Mac copy
 `~/efs-artifacts/r3-20261127/node9900/`, `SHA256SUMS` sha256 `eb31221139eb6541…` (31 files). Runs named `t-*` used
 earlier revisions of `stale_attrs.py` that are not kept. The byte check and caller runs (`byte-*`, `bytes-*`,
-`others-before`, `others-after`) are in `SHA256SUMS-bytes` there, sha256 `94636e35145e9698…` (45 files), on both.
+`others-before`, `others-after`) are in `SHA256SUMS-bytes` there, sha256 `94636e35145e9698…` (45 files), on both. The
+gate test runs and their build logs (`live-*`) are in `SHA256SUMS-live`, sha256 `902351fbdb69c231…` (12 files), on both.
