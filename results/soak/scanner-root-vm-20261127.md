@@ -106,7 +106,11 @@ resource limit or required check was relaxed.
 All six live inventory controls PASS in both normal and optimized Python on the
 exact root helper from this run (`scanner-root-final.log` and
 `scanner-root-final-O.log`). The isolated VM was shut down after evidence
-collection; Tart confirms every soak VM and the qualification VM stopped.
+collection. An unrestricted read-only Tart check confirms the qualification VM
+and efsgw stopped; efs1–efs3 are running and were not touched by this task.
+Earlier sandboxed Tart output incorrectly reported every VM stopped because
+of restricted process visibility. Running VMs alone do not establish soak
+workload activity. This task issued no soak start/restart command.
 The first three failed run stores remain retained for investigation; only the
 passing run's stores were pruned. This result qualifies the merged source plus
 these scanner fixes. It neither proves the original soak's ENOMEM cause nor
