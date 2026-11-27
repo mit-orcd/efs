@@ -547,9 +547,13 @@ missing order between A's last write and B's final reads.
   save time. Which layer supplied the old length is not known (above); no line of B's client log names any of the 16 inodes
   whose read had the old length and zeros (3 truncate in flight, 4 rest, 9 rewrite), so it does not say where those
   zeros came from either (`zeros.txt` `a949da96…` beside the copy).
-- **Raw** (not in Git): node9900 `/tmp/efs-s6-k17ab/` (all 40 runs with stores and logs; kept for the open question,
-  on local `/tmp`, so a reboot removes it). Copied to the Mac 09:09:30Z to 09:09:37Z, read-only on the host, sums checked
-  (1,494 files): `/Users/mike/efs-artifacts/s6-k017-campaign-20261127/` with `files/` (`results.txt` `fe762a7e…`,
+- **Raw** (not in Git): the run directory, node9900 `/tmp/efs-s6-k17ab/`, was deleted Nov 27 from 10:16Z on the
+  coordinator's line; the 40 runs' stores, the replay's stores, the node9900 copy of the xorinox stores and the build
+  trees are not kept. The daemon logs of the runs and the replay (123), its two build logs, the replay's log and two read
+  files and `k17_replay.py` are gzipped on the ORCD shared home, `~/efs-artifacts/s6-k017-campaign-20261127/`
+  (`SHA256SUMS` `9bd6924d…`, verified; `ORIGINALS.sha256` `0689e4aa…`, each `.gz` read back against it; `PRUNED.txt`).
+  Copied to the Mac 09:09:30Z to 09:09:37Z, read-only on the host, sums checked (1,494 files, compared equal with the
+  host's again before the deletion): `/Users/mike/efs-artifacts/s6-k017-campaign-20261127/` with `files/` (`results.txt` `fe762a7e…`,
   `reclass.txt` `cbfcacf1…`, each run's saved reads, settled files, A's writes log and client logs; no stores, no daemon
   logs), `SHA256SUMS` `e45a46dc…`, and made from them `final.txt` `2e00662a…` (`reclass.txt` and `results.txt` from line
   87), `table.txt` `3fb5d82a…` (`k17_ab_report.py --table final.txt`) and `shapes.txt` `1aca8fe6…`
@@ -566,7 +570,8 @@ against the dry run's binaries, and copied `DC`'s output to `ARTIFACTS/dc-only` 
 
 Checks of that run: `ARTIFACTS/after.rc` (`DC rc=0`), `hg-rerun/series.txt` (`VERDICT reclaim`), `hg-rerun/long.out`
 (`VERDICT K17`), `dc-only/groups.tsv`. Output stays outside Git with `SHA256SUMS`. Afterwards delete
-`/tmp/efs-s6-run/{hg-rerun,dc}` and the decoder build tree under `~/efs-artifacts/decoder-check/`.
+`/tmp/efs-s6-run/{hg-rerun,dc}` (done Nov 27, [what was kept](candidate-dry-run-20261126.md)) and the decoder build tree
+under `~/efs-artifacts/decoder-check/` (not part of that cleanup).
 
 ## Not verified
 
