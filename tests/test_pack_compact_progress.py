@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Packer compaction makes progress and abandoned admissions drain, compiled from src/server/packer.c
 over real segments and ledgers (the file table, the KV scan and the output segment's copy are models):
-a batch gets past 64 candidates it cannot move and returns to them later; a source is taken whole or
-not read, so dead bytes never grow; a lone underfilled segment is neither rewritten forever nor in the
-way; the abandon sweep also cancels this packer's own admissions left pending."""
+a batch gets past 64 candidates it cannot move and returns to them later; a source is copied from only
+when all its live records move, so dead bytes never grow; a lone underfilled segment is neither
+rewritten forever nor in the way; a failed segment write ends the batch until the backoff passes; the
+abandon sweep also cancels this packer's own admissions left pending, resumes at a failed cancel and
+steps over one that fails twice."""
 from pathlib import Path
 import os, subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
@@ -40,7 +42,7 @@ static struct {
     int stop;
     uint64_t compact_idle_ns, compact_cold_ns, compact_batch_budget_ns;
     struct { uint32_t compact_req; struct pk_stuck *stuck; uint32_t nstuck, stuck_cap;
-             struct efs_pack_abandon_scan abandon; uint64_t abandon_term; } g[2];
+             struct efs_pack_abandon_scan abandon; uint64_t abandon_term, abandon_failed, backoff_until_ns; } g[2];
     struct { uint64_t read_errors, compacted, abandoned, abandon_scanned, abandon_actionable, abandon_refused; } st;
 } pk;
 #define STAT_ADD(f, n) (pk.st.f += (n))
@@ -51,8 +53,9 @@ static struct {
 #define NSEG 1024
 #define NFILE 8192
 static struct seg { struct efs_pack_object o; uint8_t *image; int unreadable; } seg[NSEG];
-static struct file { struct efs_pack_ref ref; uint32_t len; int held, gone; } file[NFILE];
-static uint32_t nseg, nfile, reads, outputs;
+static struct file { struct efs_pack_ref ref; uint32_t len; int held, gone, delta, unlinked; } file[NFILE];
+static uint32_t nseg, nfile, reads, outputs, attempts;
+static int fail_output;
 static uint64_t clock_ns = 1000000 * S;
 static uint64_t pk_now_ns(void) { return clock_ns; }
 
@@ -134,7 +137,7 @@ int efs_meta_pack_candidate(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, stru
     struct file *f = &file[ino - 100];
     if (f->gone) return EFS_ERR_STALE;
     memset(c, 0, sizeof(*c));
-    c->ino = ino; c->inode_generation = 1; c->nlink = 1; c->base_visible = f->len;
+    c->ino = ino; c->inode_generation = 1; c->nlink = !f->unlinked; c->ndelta = f->delta; c->base_visible = f->len;
     c->base.coding_profile_id = EFS_META_PROFILE_PACK; c->base.packed = f->ref;
     return EFS_OK;
 }
@@ -165,6 +168,8 @@ static uint32_t pk_segment(uint8_t group, uint64_t term, const struct efs_node *
     uint64_t ino[EFS_PACK_MAX_RECORDS];
     uint32_t len[EFS_PACK_MAX_RECORDS];
     struct efs_pack_ref refs[EFS_PACK_MAX_RECORDS];
+    attempts++;
+    if (fail_output) { pk.g[0].backoff_until_ns = clock_ns + 30 * S; return 0; } /* a failed admission */
     for (uint32_t i = 0; i < n; i++) { ino[i] = files[i].c.ino; len[i] = (uint32_t)files[i].c.size; }
     struct seg *g = admit(ino, len, n, flags, (uint32_t)term, refs);
     for (uint32_t i = 0; i < n; i++) {
@@ -184,11 +189,12 @@ static uint32_t pk_segment(uint8_t group, uint64_t term, const struct efs_node *
 
 abandon = cut(m, '/* Encoded object offsets', 'int efs_pack_chunk_identity') + fn('static void pk_owner(') + r'''
 static int cancel_rc, cancels;
+static uint64_t cancel_bad; /* a record whose cancel always fails */
 static int pk_cancel(uint8_t group, uint64_t id, uint64_t gen)
 {
     (void)group; (void)gen;
     cancels++;
-    if (cancel_rc) return cancel_rc;
+    if (cancel_rc || id == cancel_bad) return EFS_ERR_BUSY;
     struct seg *g = by_id(id);
     for (uint32_t i = 0; i < g->o.ledger.count; i++)
         if (g->o.ledger.state[i] == EFS_PACK_PENDING) g->o.ledger.state[i] = EFS_PACK_CANCELLED;
@@ -197,35 +203,53 @@ static int pk_cancel(uint8_t group, uint64_t id, uint64_t gen)
 }
 ''' + line('#define PK_ABANDON_KEYS ') + fn('static void pk_abandon(')
 
-abandon_model = r'''
-int efs_pack_object_key(uint32_t group, uint64_t id, uint64_t gen, uint8_t key[EFS_PACK_OBJECT_KEY_BYTES])
-{ (void)group; (void)id; (void)gen; (void)key; return EFS_OK; }
+abandon_model = cut(m, 'static void put(uint8_t *p', 'uint32_t efs_pack_group_anchor') + \
+    cut(m, 'int efs_pack_object_key', 'int efs_pack_degraded_key') + r'''
 int efs_pack_object_get(struct efs_kv *kv, uint32_t group, uint64_t id, uint64_t gen, struct efs_pack_object *o)
 { (void)kv; (void)group; (void)gen; *o = by_id(id)->o; return EFS_OK; }
+/* The product's bounded scan: keys from `start` on in key order (ids grow with the array), at most
+ * `max`; 1 on a callback or bound stop, with the resume key only for the bound. */
 static int efs_kv_lsm_scan_work(struct efs_kv *kv, const uint8_t *p, uint32_t pl, const uint8_t *start,
     uint32_t sl, uint32_t max, int (*cb)(void *, const uint8_t *, uint32_t, const uint8_t *, uint32_t), void *u,
     uint8_t *resume, uint32_t *rl)
 {
-    (void)kv; (void)pl; (void)start; (void)sl; (void)max; (void)resume; *rl = 0;
+    (void)kv; (void)pl; *rl = 0;
+    uint32_t seen = 0;
     for (uint32_t i = 0; i < nseg; i++) {
         uint8_t k[EFS_PACK_OBJECT_KEY_BYTES] = {p[0], p[1], p[2]};
-        uint64_t id = seg[i].o.ledger.segment_id;
-        for (int b = 0; b < 8; b++) { k[3 + b] = (uint8_t)(id >> (56 - 8 * b)); k[11 + b] = b == 7; }
-        if (cb(u, k, sizeof(k), (const uint8_t *)"", 0)) break;
+        put(k + 3, seg[i].o.ledger.segment_id, 8); put(k + 11, 1, 8);
+        uint32_t shared = sl < sizeof(k) ? sl : sizeof(k);
+        int c = sl ? memcmp(k, start, shared) : 1;
+        if (c < 0 || (!c && sizeof(k) < sl)) continue;
+        int stop = cb(u, k, sizeof(k), (const uint8_t *)"", 0);
+        if (++seen == max) { memcpy(resume, k, sizeof(k)); *rl = sizeof(k); return 1; }
+        if (stop) return 1;
     }
     return 0;
 }
-static uint64_t get(const uint8_t *p, unsigned bytes) { uint64_t n = 0; while (bytes--) n = (n << 8) | *p++; return n; }
 '''
 
 main = r'''
 static void reset(void)
 {
     for (uint32_t i = 0; i < nseg; i++) free(seg[i].image);
-    nseg = nfile = reads = outputs = 0;
+    nseg = nfile = reads = outputs = attempts = 0;
+    fail_output = cancel_rc = 0; cancel_bad = 0;
     free(pk.g[0].stuck); memset(&pk.g[0], 0, sizeof(pk.g[0]));
 }
 static uint32_t batch(void) { return pk_compact_batch(NULL, 0, 1, NULL, 0, 256, 0); }
+/* An admission of two files under this packer's term that stayed pending. */
+static struct seg *pending_own(void)
+{
+    static uint64_t next = 9000;
+    uint64_t ino[2] = {next, next + 1}; uint32_t len[2] = {4000, 4000}; struct efs_pack_ref refs[2];
+    next += 2;
+    struct seg *g = admit(ino, len, 2, 0, 7, refs);
+    struct efs_opid me; pk_owner(0, 7, &me);
+    memcpy(g->o.ledger.owner.client_uuid, me.client_uuid, sizeof(me.client_uuid));
+    return g;
+}
+static void sweep(void) { pk_abandon((struct efs_kv *)1, 0, 7); }
 /* Every live file reads from an ACTIVE segment that holds its record as LIVE. */
 static void files_exact(void)
 {
@@ -332,28 +356,99 @@ int main(int argc, char **argv)
     reset();
         /* 6. abandon: an admission of this packer's own term that stayed pending is cancelled */
         packed(4, 4000, 0, 0, 0);
-        uint64_t ino[2] = {9000, 9001}; uint32_t len[2] = {4000, 4000}; struct efs_pack_ref refs[2];
-        struct seg *own = admit(ino, len, 2, 0, 7, refs), *old;
-        {
-            struct efs_opid me; pk_owner(0, 7, &me);
-            memcpy(own->o.ledger.owner.client_uuid, me.client_uuid, sizeof(me.client_uuid));
-        }
-        ino[0] = 9002; ino[1] = 9003;
+        struct seg *own = pending_own(), *old;
+        uint64_t ino[2] = {8000, 8001}; uint32_t len[2] = {4000, 4000}; struct efs_pack_ref refs[2];
         old = admit(ino, len, 2, 0, 6, refs);
-        pk_abandon((struct efs_kv *)1, 0, 7);
+        sweep();
         assert(own->o.ledger.phase == EFS_PACK_RECLAIMING && "own pending records are abandoned");
         assert(old->o.ledger.phase == EFS_PACK_RECLAIMING);
         assert(pk.st.abandoned == 2 && seg[0].o.ledger.phase == EFS_PACK_ACTIVE);
-        /* two more, while the group is not applying: one cancel, then the sweep ends */
-        ino[0] = 9004; ino[1] = 9005; own = admit(ino, len, 2, 0, 7, refs);
-        ino[0] = 9006; ino[1] = 9007; old = admit(ino, len, 2, 0, 6, refs);
+    }
+    SCENARIO(7) {
+    reset();
+        /* 7. one record that cannot move (open, changed by a delta, unlinked and not yet reaped, gone
+         * since the scan) keeps its whole source: nothing of it is copied, the others are compacted */
+        struct seg *mixed[4];
+        for (int i = 0; i < 4; i++) {
+            mixed[i] = packed(10, 12000, 1, EFS_PACK_LEDGER_F_COLD, 0);
+            struct file *f = &file[nfile - 5];
+            if (i == 0) f->held = 1;
+            if (i == 1) f->delta = 1;
+            if (i == 2) f->unlinked = 1;
+            if (i == 3) f->gone = 1;
+        }
+        for (int i = 0; i < 20; i++) packed(10, 12000, 5, 0, 0);
+        totals(&t0, &d0, &holed);
+        batch();
+        totals(&total, &dead, &holed);
+        for (int i = 0; i < 4; i++) {
+            struct efs_pack_ledger_usage u;
+            efs_pack_ledger_usage(&mixed[i]->o.ledger, &u);
+            assert(u.live == 9 && u.dead == 1 && "a source with a record that cannot move is not copied from");
+        }
+        assert(holed == 4 && dead < d0 && total < t0 && "the others are compacted and dead bytes fall");
+        files_exact();
+        /* all four become movable again: they are reclaimed after the pass-over time */
+        for (uint32_t i = 0; i < nfile; i++) if (i < 40) file[i].held = file[i].delta = file[i].unlinked = 0;
+        file[35].gone = 0;
+        clock_ns += PK_STUCK_PERIODS * pk.compact_idle_ns + 1;
+        batch();
+        totals(&total, &dead, &holed);
+        assert(!holed && !dead);
+        files_exact();
+    }
+    SCENARIO(8) {
+    reset();
+        /* 8. a failed segment write ends the batch, although the pass passed candidates over; the
+         * operator's request stays queued; the batch goes on after the backoff */
+        for (int i = 0; i < 10; i++) packed(10, 12000, 1, EFS_PACK_LEDGER_F_COLD, 1);
+        for (int i = 0; i < 20; i++) packed(10, 12000, 5, 0, 0);
+        fail_output = 1;
+        pk.g[0].compact_req = 5;
+        pk_compact_batch(NULL, 0, 1, NULL, 0, 256, 5);
+        assert(attempts == 1 && "no second admission while the group is backed off");
+        assert(pk.g[0].compact_req == 5);
+        pk_compact_batch(NULL, 0, 1, NULL, 0, 256, 5);
+        assert(attempts == 1 && "a batch does not start while the group is backed off");
+        /* a pass that passes nothing over and fails keeps the request too */
+        clock_ns += 31 * S;
+        pk_compact_batch(NULL, 0, 1, NULL, 0, 256, 5);
+        assert(attempts == 2 && pk.g[0].compact_req == 5 && "a failed pass is not the end of the work");
+        clock_ns += 31 * S;
+        fail_output = 0;
+        batch();
+        totals(&total, &dead, &holed);
+        assert(holed == 10);
+        files_exact();
+    }
+    SCENARIO(9) {
+    reset();
+        /* 9. 70 pending records, more than one sweep's 64: a failed cancel ends the sweep, which
+         * counts only what it tried and resumes at that record on the next pass */
+        struct seg *p[70];
+        for (int i = 0; i < 70; i++) p[i] = pending_own();
         cancel_rc = EFS_ERR_BUSY; cancels = 0;
-        pk_abandon((struct efs_kv *)1, 0, 7);
-        assert(cancels == 1 && pk.st.abandoned == 2 && "a failed cancel ends the sweep");
+        uint64_t a0 = pk.st.abandon_actionable;
+        sweep();
+        assert(cancels == 1 && "a failed cancel ends the sweep");
+        assert(pk.st.abandon_actionable - a0 == 1 && "records never tried are not counted");
         cancel_rc = 0;
-        pk_abandon((struct efs_kv *)1, 0, 7);
-        assert(pk.st.abandoned == 4 && own->o.ledger.phase == EFS_PACK_RECLAIMING &&
-               old->o.ledger.phase == EFS_PACK_RECLAIMING);
+        sweep();
+        assert(p[0]->o.ledger.phase == EFS_PACK_RECLAIMING && p[63]->o.ledger.phase == EFS_PACK_RECLAIMING &&
+               "the next sweep resumes at the record that failed");
+        sweep();
+        for (int i = 0; i < 70; i++) assert(p[i]->o.ledger.phase == EFS_PACK_RECLAIMING);
+        /* a record whose cancel always fails is stepped over after two tries */
+        reset();
+        for (int i = 0; i < 70; i++) p[i] = pending_own();
+        cancel_bad = p[2]->o.ledger.segment_id; cancels = 0;
+        sweep();
+        sweep();
+        assert(cancels == 4);
+        sweep();
+        assert(p[1]->o.ledger.phase == EFS_PACK_RECLAIMING && p[2]->o.ledger.phase == EFS_PACK_ACTIVE);
+        assert(p[3]->o.ledger.phase == EFS_PACK_RECLAIMING && p[66]->o.ledger.phase == EFS_PACK_RECLAIMING &&
+               "a record that fails twice does not hold back those behind it");
     }
     reset();
     puts("PASS");
@@ -361,18 +456,27 @@ int main(int argc, char **argv)
 }
 '''
 
+FLAGS = ['-O2', '-std=gnu11', '-Wall', '-Werror', '-Wno-unused-function', '-D_GNU_SOURCE', '-DBLAKE3_NO_SSE2',
+         '-DBLAKE3_NO_SSE41', '-DBLAKE3_NO_AVX2', '-DBLAKE3_NO_AVX512', '-DBLAKE3_USE_NEON=0',
+         '-I' + str(root / 'include'), '-I' + str(root / 'src/common'), '-I' + str(root / 'deps/blake3')]
+LIBS = ['src/common/packed_segment.c', 'src/common/pack_ledger.c', 'src/common/checksum.c', 'src/data/erasure.c',
+        'deps/blake3/blake3.c', 'deps/blake3/blake3_dispatch.c', 'deps/blake3/blake3_portable.c']
+
+
+def cc(*args):
+    subprocess.check_call([os.environ.get('CC', 'cc'), *FLAGS, *args])
+
+
 def build(d, compact_src, abandon_src, tag):
     src = head + compact_src + abandon_model + abandon_src.replace('pk.s->id', '1u') + main
     c = os.path.join(d, tag + '.c')
     x = os.path.join(d, tag)
     open(c, 'w').write(src)
-    srcs = ['src/common/packed_segment.c', 'src/common/pack_ledger.c', 'src/common/checksum.c', 'src/data/erasure.c',
-            'deps/blake3/blake3.c', 'deps/blake3/blake3_dispatch.c', 'deps/blake3/blake3_portable.c']
-    subprocess.check_call([os.environ.get('CC', 'cc'), '-O2', '-std=gnu11', '-Wall', '-Werror', '-Wno-unused-function',
-                           '-D_GNU_SOURCE', '-DBLAKE3_NO_SSE2', '-DBLAKE3_NO_SSE41', '-DBLAKE3_NO_AVX2',
-                           '-DBLAKE3_NO_AVX512', '-DBLAKE3_USE_NEON=0', '-I' + str(root / 'include'),
-                           '-I' + str(root / 'src/common'), '-I' + str(root / 'deps/blake3'), '-o', x, c] +
-                          [str(root / p) for p in srcs] + ['-lpthread', '-lm'])
+    objs = [os.path.join(d, os.path.basename(p) + '.o') for p in LIBS]
+    for p, o in zip(LIBS, objs):  # the library sources once for all the binaries
+        if not os.path.exists(o):
+            cc('-c', '-o', o, str(root / p))
+    cc('-o', x, c, *objs, '-lpthread', '-lm')
     return x
 
 
@@ -381,13 +485,23 @@ MUTANTS = [
     ('the scan ignores passed-over segments', 'if (st && st->until > c->now) return 0;', '(void)st;'),
     ('a passed-over segment never expires', 'if (st && st->until > c->now) return 0;', 'if (st) return 0;'),
     ('a batch ends at the first pass that moves nothing', '&passed) && !passed)', '&passed))'),
+    ('a source is copied from although a record of it stays',
+     'if (nfiles - before == use.live) {', 'if (nfiles > before) {'),
+    ('a batch ignores the backoff',
+     'if (pk_now_ns() < pk.g[pk_gi(group)].backoff_until_ns) break;', ''),
+    ('a failed pass ends the operator request',
+     'if (req && pk_now_ns() >= pk.g[pk_gi(group)].backoff_until_ns)', 'if (req)'),
     ('sources are copied in part',
      'used + use.live * EFS_PACK_RECORD_BYTES + use.live_bytes > EFS_SEGMENT_MAX_SIZE) continue;', '0) continue;'),
     ('worth judged by the top candidate', 'used_segs == 1 && sc.s[last_used].holes', 'used_segs == 1 && sc.s[0].holes'),
     ('a lone underfilled segment is not passed over',
      'if (!worth && used_segs == 1) pass_over[npassed++]', 'if (0) pass_over[npassed++]'),
-    ('a failed cancel does not end the sweep',
-     'i < n && pk_cancel(group, ids[i], gens[i]) == EFS_OK; i++)', 'i < n; i++, (void)pk_cancel(group, ids[i - 1], gens[i - 1]))'),
+    ('a failed cancel does not end the sweep', 'break; /* the sweep ends here */', ';'),
+    ('untried records are counted', 'STAT_ADD(abandon_actionable, 1);', 'STAT_ADD(abandon_actionable, i ? 0 : n);'),
+    ('the next sweep does not resume at the failed record',
+     'if (efs_pack_object_key(group, ids[i], gens[i], sc->cursor) == EFS_OK)',
+     'if (0 && efs_pack_object_key(group, ids[i], gens[i], sc->cursor) == EFS_OK)'),
+    ('a record that fails twice is not stepped over', 'EFS_PACK_OBJECT_KEY_BYTES - !again;', 'EFS_PACK_OBJECT_KEY_BYTES - (again || 1);'),
     ('the sweep spares its own admissions', 'efs_pack_abandon_scan(kv, group, &nobody, sc,',
      '(pk_owner(group, term, &nobody), efs_pack_abandon_scan)(kv, group, &nobody, sc,'),
 ]
@@ -397,8 +511,8 @@ with tempfile.TemporaryDirectory(prefix='efs-pack-progress-') as d:
     for n, (name, old, new) in enumerate(MUTANTS):
         whole = compact + abandon
         assert whole.count(old) == 1, f'mutant "{name}" matches {whole.count(old)} times'
-        # a mutant that drops the whole-source check relies on the in-loop stop it replaced
         c2, a2 = compact.replace(old, new), abandon.replace(old, new)
+        # a mutant that drops the whole-source capacity check relies on the in-loop stop it replaced
         if name == 'sources are copied in part':
             c2 = c2.replace('            /* The file must still point at exactly this record. */',
                             '            if (used + EFS_PACK_RECORD_BYTES + ref.len > EFS_SEGMENT_MAX_SIZE) break;\n'
@@ -410,5 +524,6 @@ with tempfile.TemporaryDirectory(prefix='efs-pack-progress-') as d:
         except subprocess.TimeoutExpired:
             r = 'timeout'
         assert r != 0, f'mutant survived: {name}'
-print('pack compaction progress: past unmovable candidates and back to them, sources taken whole, dead bytes never '
-      f'grow, lone underfilled segment, own pending admissions abandoned; {len(MUTANTS)} mutants killed PASS')
+print('pack compaction progress: past unmovable candidates and back to them, sources taken whole or not at all, '
+      'dead bytes never grow, lone underfilled segment, backoff ends a batch, own pending admissions abandoned, '
+      f'failed cancel resumed and stepped over; {len(MUTANTS)} mutants killed PASS')

@@ -9,7 +9,9 @@
  *      one's whose admission or cancel was reported failed); the retirement
  *      pass then reclaims them. Each pass examines a bounded window of the
  *      group's segment index from a per-group cursor (restarted on a term
- *      change), so a full sweep takes ceil(segments / PK_ABANDON_KEYS) passes;
+ *      change), so a full sweep takes ceil(segments / PK_ABANDON_KEYS) passes
+ *      (more when over 64 are pending); a failed cancel ends the pass's sweep,
+ *      which resumes at that record once and then steps over it;
  *   2. select: walk the group's candidate index (creation epoch order) and
  *      re-validate each file on the local replica: same generation, linked,
  *      regular, at most EFS_PACK_THRESHOLD bytes, only chunk zero, a plain
@@ -119,7 +121,7 @@ static struct {
         int busy;
         struct pk_cur cur;                    /* where the next candidate scan resumes (step 2) */
         struct efs_pack_abandon_scan abandon; /* resumable sweep (step 1) */
-        uint64_t abandon_term;
+        uint64_t abandon_term, abandon_failed; /* the record whose cancel failed last */
         struct pk_stuck *stuck;                   /* sorted by segment id */
         uint32_t nstuck, stuck_cap;
     } g[2];
@@ -232,11 +234,20 @@ static void pk_abandon(struct efs_kv *kv, uint8_t group, uint64_t term)
     uint64_t scanned = sc->scanned, refused = sc->refused;
     if (efs_pack_abandon_scan(kv, group, &nobody, sc, PK_ABANDON_KEYS, ids, gens, 64, &n) != EFS_OK) return;
     STAT_ADD(abandon_scanned, sc->scanned - scanned);
-    STAT_ADD(abandon_actionable, n);
     STAT_ADD(abandon_refused, sc->refused - refused);
-    /* A failed cancel has waited out the apply cap on the thread both groups
-     * share: stop here; a later sweep finds the rest. */
-    for (uint32_t i = 0; i < n && pk_cancel(group, ids[i], gens[i]) == EFS_OK; i++) STAT_ADD(abandoned, 1);
+    for (uint32_t i = 0; i < n; i++) {
+        STAT_ADD(abandon_actionable, 1);
+        if (pk_cancel(group, ids[i], gens[i]) == EFS_OK) { STAT_ADD(abandoned, 1); continue; }
+        /* A failed cancel may have waited out the apply cap on the thread both
+         * groups share: stop here. The next sweep resumes at this record (a start
+         * one byte short of its key); one that fails twice running is stepped
+         * over, so it cannot hold back the records behind it. */
+        int again = pk.g[pk_gi(group)].abandon_failed == ids[i];
+        pk.g[pk_gi(group)].abandon_failed = ids[i];
+        if (efs_pack_object_key(group, ids[i], gens[i], sc->cursor) == EFS_OK)
+            sc->cursor_len = EFS_PACK_OBJECT_KEY_BYTES - !again;
+        break; /* the sweep ends here */
+    }
 }
 
 /* ---- 2. select ---- */
@@ -1163,10 +1174,11 @@ static uint64_t pk_segment_age_ns(uint64_t segment_id, uint64_t now_ns)
     const uint64_t m = (1ull << 56) - 1;
     return ((now_ns & m) - (segment_id >> 8)) & m;
 }
-/* A segment a pass could take nothing from (its files open, or it cannot be
- * read), or a lone underfilled one with nothing to merge with, is passed over
- * for PK_STUCK_PERIODS idle periods, so the candidates ranked below it get
- * their turn; then it is tried again. */
+/* A segment with a record that cannot move (its file open or changed), one
+ * that cannot be read, or a lone underfilled one with nothing to merge with is
+ * passed over for PK_STUCK_PERIODS idle periods, so the candidates ranked below
+ * it get their turn; then it is tried again. This is a reclaim schedule: such a
+ * segment is reclaimed up to that long after its file closes. */
 #define PK_STUCK_PERIODS 10u
 static int pk_stuck_cmp(const void *a, const void *b)
 {
@@ -1398,7 +1410,7 @@ static uint32_t pk_compact(struct efs_kv *kv, uint8_t group, uint64_t term,
             pass_over[npassed++] = o->ledger.segment_id;
             continue;
         }
-        uint32_t before = nfiles;
+        uint32_t before = nfiles, used_before = used, data_before = data_used;
         /* Validated once by pk_read_segment; each record is checked against it. */
         for (uint32_t r = 0; r < view.count && nfiles < EFS_PACK_MAX_RECORDS; r++) {
             struct efs_pack_ref ref;
@@ -1426,8 +1438,14 @@ static uint32_t pk_compact(struct efs_kv *kv, uint8_t group, uint64_t term,
             used += EFS_PACK_RECORD_BYTES + ref.len;
             nfiles++;
         }
-        if (nfiles > before) { used_segs++; last_used = si; }
-        else pass_over[npassed++] = o->ledger.segment_id;
+        /* Every live record or none: one that cannot move (open, changed, gone
+         * since the scan) keeps the segment, so copying the others would only add
+         * dead bytes. */
+        if (nfiles - before == use.live) { used_segs++; last_used = si; }
+        else {
+            nfiles = before; used = used_before; data_used = data_before;
+            pass_over[npassed++] = o->ledger.segment_id;
+        }
     }
     free(c);
     /* Worth a copy: it frees a segment with holes, or merges at least two
@@ -1459,8 +1477,12 @@ static uint32_t pk_compact_batch(struct efs_kv *kv, uint8_t group, uint64_t term
     uint64_t batch_start = pk_now_ns();
     for (; built < want && !__atomic_load_n(&pk.stop, __ATOMIC_ACQUIRE); built++) {
         if (built && pk_now_ns() - batch_start > pk.compact_batch_budget_ns) break;
+        /* A failed or degraded segment write, in this pass's packing or in this
+         * batch, backs the group off: no further segment until then. */
+        if (pk_now_ns() < pk.g[pk_gi(group)].backoff_until_ns) break;
         if (!pk_compact(kv, group, term, nodes, count, &passed) && !passed) {
-            if (req) __atomic_store_n(&pk.g[pk_gi(group)].compact_req, 0, __ATOMIC_RELEASE);
+            if (req && pk_now_ns() >= pk.g[pk_gi(group)].backoff_until_ns)
+                __atomic_store_n(&pk.g[pk_gi(group)].compact_req, 0, __ATOMIC_RELEASE);
             break;
         }
     }

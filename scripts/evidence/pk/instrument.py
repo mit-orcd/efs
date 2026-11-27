@@ -54,6 +54,12 @@ static void pki(const char *fmt, ...)
 }
 '''
 
+SRC = ('        { struct efs_pack_ledger_usage uu; efs_pack_ledger_usage(&o->ledger, &uu);\n'
+       '          if (nfiles - before == uu.live) drained++;\n'
+       '          if (pat < (int)sizeof(pl) - 80) pat += snprintf(pl + pat, sizeof(pl) - pat, " %llx:%u:%u/%u:%u:%u%s",\n'
+       '              (unsigned long long)o->ledger.segment_id, (unsigned)(uu.live_bytes * 100 / uu.total_bytes),\n'
+       '              nfiles - before, uu.live, why_lease, why_gone, why_full ? "F" : ""); }\n')
+
 patch('src/server/packer.c', [
     ('#define STAT_ADD(f, n) __atomic_fetch_add(&pk.st.f, (n), __ATOMIC_RELAXED)\n', HELPERS),
     # every cancel, with the proposal's result
@@ -66,7 +72,10 @@ patch('src/server/packer.c', [
       ' (unsigned long long)ids[i]); pk_cancel(group, ids[i], gens[i]); STAT_ADD(abandoned, 1); }'),
      ('i < n && pk_cancel(group, ids[i], gens[i]) == EFS_OK; i++)',
       'i < n && (pki("abandon g=%u term=%llu id=%llx", group, (unsigned long long)term, (unsigned long long)ids[i]),'
-      ' pk_cancel(group, ids[i], gens[i])) == EFS_OK; i++)')],
+      ' pk_cancel(group, ids[i], gens[i])) == EFS_OK; i++)'),
+     ('        if (pk_cancel(group, ids[i], gens[i]) == EFS_OK)',
+      '        pki("abandon g=%u term=%llu id=%llx", group, (unsigned long long)term, (unsigned long long)ids[i]);\n'
+      '        if (pk_cancel(group, ids[i], gens[i]) == EFS_OK)')],
     # admission result
     ('        if (efs_pack_object_encode(o, cmd + 2, EFS_PACK_OBJECT_MAX_BYTES, &olen) != EFS_OK ||\n'
      '            pk_propose(group, cmd, (uint32_t)(2 + olen)) != EFS_OK) {\n',
@@ -118,22 +127,19 @@ patch('src/server/packer.c', [
     [(f'    uint32_t used_segs = 0{more};\n    for (uint32_t si',
       f'    uint32_t used_segs = 0{more};\n    uint64_t t_scanned = pk_now_ns();\n    char pl[8192]; int pat = 0; pl[0] = 0;\n'
       '    uint32_t drained = 0, visited = 0;\n    for (uint32_t si') for more in ('', ', last_used = 0')],
-    ('        uint32_t before = nfiles;\n',
-     '        uint32_t before = nfiles, why_gone = 0, why_lease = 0, why_full = 0;\n        visited++;\n'),
+    [(f'        uint32_t before = nfiles{more};\n',
+      f'        uint32_t before = nfiles{more}, why_gone = 0, why_lease = 0, why_full = 0;\n        visited++;\n')
+     for more in ('', ', used_before = used, data_before = data_used')],
     [('            if (used + EFS_PACK_RECORD_BYTES + ref.len > EFS_SEGMENT_MAX_SIZE) break;\n',
       '            if (used + EFS_PACK_RECORD_BYTES + ref.len > EFS_SEGMENT_MAX_SIZE) { why_full = 1; break; }\n'), None],
     ('                efs_pack_ref_encode(&ref, y) != EFS_OK || memcmp(x, y, sizeof(x)) ||\n'
      '                efs_lease_any(kv, ref.ino, ref.inode_generation) != 0) continue;\n',
      '                efs_pack_ref_encode(&ref, y) != EFS_OK || memcmp(x, y, sizeof(x))) { why_gone++; continue; }\n'
      '            if (efs_lease_any(kv, ref.ino, ref.inode_generation) != 0) { why_lease++; continue; }\n'),
-    [(old, old +
-      '        { struct efs_pack_ledger_usage uu; efs_pack_ledger_usage(&o->ledger, &uu);\n'
-      '          if (nfiles - before == uu.live) drained++;\n'
-      '          if (pat < (int)sizeof(pl) - 80) pat += snprintf(pl + pat, sizeof(pl) - pat, " %llx:%u:%u/%u:%u:%u%s",\n'
-      '              (unsigned long long)o->ledger.segment_id, (unsigned)(uu.live_bytes * 100 / uu.total_bytes),\n'
-      '              nfiles - before, uu.live, why_lease, why_gone, why_full ? "F" : ""); }\n')
-     for old in ('        if (nfiles > before) used_segs++;\n',
-                 '        else pass_over[npassed++] = o->ledger.segment_id;\n')],
+    # one entry per source read, with what was taken of it (before a source taken in part is dropped)
+    [(old, old + SRC) for old in ('        if (nfiles > before) used_segs++;\n',
+                                  '        else pass_over[npassed++] = o->ledger.segment_id;\n')] +
+    [(old, SRC + old) for old in ('        if (nfiles - before == use.live) { used_segs++; last_used = si; }\n',)],
     ('        efs_telemetry_log(0, "packer: compact group=%u sources=%u moved=%u/%u\\n", group, used_segs, moved, nfiles);\n'
      '    }\n',
      '        efs_telemetry_log(0, "packer: compact group=%u sources=%u moved=%u/%u\\n", group, used_segs, moved, nfiles);\n'
