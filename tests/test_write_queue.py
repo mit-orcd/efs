@@ -69,13 +69,14 @@ static void *line_tail(void) {
     pthread_mutex_unlock(&g_wb.mu);
     return tail;
 }
-/* Returns once p is in line: who holds the mutex and sees it there sees a
- * sleeper. */
+/* Returns once p is in line and asleep: it looks for room again only after a
+ * wake. Being in line is not enough, its first sleep returns at once. */
 static void start(struct producer *p,uint64_t ino) {
     void *before=line_tail();
+    unsigned sleeps=SLEPT();
     p->ino=ino; p->done=0;
     assert(!pthread_create(&p->t,NULL,produce,p));
-    UNTIL(line_tail()!=before);
+    UNTIL(line_tail()!=before && SLEPT()>sleeps);
 }
 static void advance(uint64_t ms,unsigned stay) {
     advance_line(&g_wb.mu,&g_wb.room.cv,ms,stay);

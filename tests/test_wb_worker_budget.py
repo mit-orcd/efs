@@ -3,6 +3,7 @@
 from pathlib import Path
 import re,subprocess,tempfile
 import csrc
+import linehooks
 root=Path(__file__).resolve().parents[1]
 s=csrc.module('efs_fuse')
 def fn(name):
@@ -16,11 +17,10 @@ code=r'''
 #include <stdlib.h>
 #include <stdio.h>
 #include <errno.h>
-#include <sched.h>
 #include <time.h>
 #include <unistd.h>
 #define EFS_WB_DEPTH 2
-'''+job+r'''
+'''+linehooks.C+job+r'''
 static struct {
  pthread_mutex_t mu;pthread_cond_t not_empty,idle;struct efs_line room;struct efs_watch work[2];
  struct efs_wb_job q[2];int count,head,shutdown,inflight,nworkers,err;
@@ -31,7 +31,7 @@ static struct {
 static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
 static __thread uint64_t deadline;
 static unsigned freed,writes,begins,ends;
-static uint64_t stats_now_ms(void) {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
+static uint64_t stats_now_ms(void) {return efs_wait_now_ms();}
 uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
 uint64_t efs_net_deadline_ms(void) {return deadline;} /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
@@ -82,15 +82,14 @@ int main(void) {run(1,0,0);run(0,1,0);run(0,0,1);run(0,0,0);assert(freed==4&&wri
  pthread_t t;assert(!pthread_create(&t,NULL,scoped_run,NULL)&&!pthread_join(t,NULL));
  assert(freed==8&&writes==2&&submitter->event_ms);
  efs_wait_scope_leave(&s);
- pthread_t waiter;g_wb.count=1;
+ pthread_t waiter;g_wb.count=1;unsigned sleeps=SLEPT();
  assert(!pthread_create(&waiter,NULL,in_line,NULL));
- for(;;){pthread_mutex_lock(&g_wb.mu);int there=g_wb.room.head!=NULL;
-  pthread_mutex_unlock(&g_wb.mu);if(there)break;sched_yield();}
+ UNTIL(SLEPT()>sleeps); /* asleep in line */
  submitter=NULL;g_wb.work[0].rec=NULL;run(1,0,0); /* the pop wakes it */
  assert(!pthread_join(waiter,NULL));return 0;}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-wb-budget-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(['cc','-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/client/progress.c'),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(['cc','-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/client/progress.c'),'-DEFS_WAIT_HOOKS','-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
 print('WB worker: overlap/stripe/expired budgets, inherited TLS and exact completion cleanup PASS')

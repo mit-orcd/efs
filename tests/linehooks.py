@@ -35,6 +35,7 @@ int efs_wait_sleep(pthread_cond_t *cv,pthread_mutex_t *mu,uint64_t until) {
  * `stay` of them have slept again. The broadcast takes progress.c's lock, so
  * every sleep begun before it is counted, and none after it can begin while mu
  * is held. */
+__attribute__((unused))
 static void advance_line(pthread_mutex_t *mu,struct efs_cv *cv,uint64_t ms,unsigned stay) {
     pthread_mutex_lock(mu);
     __atomic_add_fetch(&fake_now,ms,__ATOMIC_ACQ_REL);
