@@ -30,7 +30,7 @@ rm -rf "$before"; mkdir -p "$before"
 cp -r "$BASE/src" "$BASE/include" "$before/"
 cp -r "$FIX/tests" "$before/"
 cp "$FIX/src/client/client_internal.h" "$before/src/client/" # the field the new tests name; no logic
-for c in dial_cut dial_marked gating; do run "before-$c" "$before" python3 tests/test_node_waiter_cut.py $c; done
+for c in dial_cut dial_marked dial_counted gating; do run "before-$c" "$before" python3 tests/test_node_waiter_cut.py $c; done
 run before-read-sites-report "$before" python3 tests/test_k114_read_sites.py report
 run before-inflight-report "$BASE" env K106_EXPECT_VERDICTS=2 python3 "$FIX/scripts/evidence/k106/ports.py" "$BASE/tests/test_k106_inflight_live.py" report
 rm -rf "$before"
@@ -38,7 +38,7 @@ rm -rf "$before"
 L="python3 scripts/evidence/k106/ports.py tests/test_k106_inflight_live.py"
 for i in 1 2 3; do
     for c in report reportrewrite; do run "after-inflight-$c-$i" "$FIX" env K106_EXPECT_VERDICTS=2 $L $c; done
-    for c in dial_cut dial_marked; do run "after-$c-$i" "$FIX" python3 tests/test_node_waiter_cut.py $c; done
+    for c in dial_cut dial_marked dial_counted; do run "after-$c-$i" "$FIX" python3 tests/test_node_waiter_cut.py $c; done
 done
 run after-inflight-commit "$FIX" env K106_EXPECT_VERDICTS=2 $L commit
 for c in truncate append create chmod utimens xattr flock; do
