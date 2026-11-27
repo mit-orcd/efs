@@ -12,7 +12,8 @@ the median of the samples within 15 s. `moved` repeats the split with every
 window shifted into quiet time, a control for sawtooth noise.
 
 Each event window that rose 5 MiB or more is then listed with the process's
-thread count before and after, from OUT_DIR/../samples.txt (every 300 s) or
+thread count before and after, from OUT_DIR/k183.jsonl (every 60 s),
+OUT_DIR/../samples.txt (every 300 s) or
 OUT_DIR/../../<run>-extra/samples10.jsonl (every 10 s)."""
 import calendar, collections, json, statistics as st, sys, time
 from pathlib import Path
@@ -99,10 +100,13 @@ def threads(out):
     """{pid: [(epoch, threads)]} from whichever sample file the run kept."""
     got = collections.defaultdict(list)
     every10 = out.parent.parent / (out.parent.name + '-extra') / 'samples10.jsonl'
+    if (out / 'k183.jsonl').exists():
+        every10 = out / 'k183.jsonl'
     if every10.exists():
         for line in open(every10):
             r = json.loads(line)
-            got[str(r['pid'])].append((r['t'], r['threads']))
+            if 'threads' in r:
+                got[str(r['pid'])].append((r['t'], r['threads']))
     else:
         for line in open(out.parent / 'samples.txt'):
             f = line.split()

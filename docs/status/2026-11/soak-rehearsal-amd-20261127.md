@@ -883,40 +883,12 @@ Each server process, from age 10 minutes to its own stop, is split exactly into
   quiet growth includes warm-up; "quiet" in a run with stops is not steady load
   without any.
 
-### Proposed: keep the running run, then one run with stops (not started)
+### Keep the running run; the run with stops runs beside it
 
-**Do not stop the running run.** 77 % of the second run's growth was between
-events, which is what the running run tests; a run with stops that came out
-growing could not be read without that baseline. It can still finish inside the
-rule: from its `raft.log` sizes at load hour 1.17 (member 1 249 MiB at
-238 MiB/h, members 2 and 3 406 at 396, member 4 158 at 160), and rotation at
-about a group's fourth 512 MiB snapshot, member 1 should rotate near hour 6.6–8.8
-and members 2 and 3 near 9.9–11.0, before the 11.9 h limit; member 4 may not
-(9.9 or 13.2). A projection, not measured. Cost of keeping it: about 11 hours
-before the next run can start.
-
-**Then**, same source, load, once-a-minute sampling (threads included), 12.5 h and
-judge constants, with **members 1 and 4 stopped alternately** (one every 20
-minutes from minute 20, clean and `SIGKILL` in turn, about 36 events) and members
-2, 3 and 5 never stopped. Group 0 is on members 1–3 and group 2 on members 2–4
-(`raft-status` of the running run), so each group keeps two of three voters.
-Judged: members 2, 3 and 5. A never-stopped server that gains a group's
-leadership keeps it here, so that step is tested once, and follower loss,
-reconnect and catch-up about 30 times after warm-up. Members 1 and 4 are not
-judged. 12.5 h because members 2 and 3 rotate near hour 10–11. Risk: steps widen
-the intervals and can leave a series undecided.
-
-**Not built, not tested.** Needed before launch: the driver replaces the soak's
-schedule; the rename/delete lane, which has never run across a server stop and has
-no per-call deadline, gets one; `judge.py` learns to ignore the stopped members
-(it now flags a restart, missing samples and the server set) and to read leader
-and term from voters only (member 1 still reports an old view of group 2); the
-rule changes are committed first ("restarted" applies to members 2, 3 and 5;
-"both groups led by member 2 or 3, unchanged after warm-up"; at least 25 events
-after warm-up, each followed by the rejoin); and a smoke run through one clean
-stop and one `SIGKILL` of member 1, the server mount 0 attaches through. About
-1–2 hours of work, the smoke only after the running run ends (the soak refuses a
-second cluster), so a result about 15 hours after it ends.
+The running run is not stopped: 77 % of the second run's growth was between
+events, which is what it tests. The run with stops was first planned to follow
+it on amd; the coordinator gave it a second host instead. Its rule is
+[below](#k183-stop-run-decision-rule-fixed-before-the-start).
 
 ## K183 long run: decision rule, fixed before the start
 
@@ -1000,6 +972,140 @@ growth that starts at hour 7 growing, and both sawtooth cases correctly, each in
 at least 95 % of 200 trials (`judge.py --self-test`). Longer-lived servers of the
 second 4 hour run had 0.4–2.8 MiB of such noise, so a noisy series can come out
 undecided.
+
+## K183 stop run: decision rule, fixed before the start
+
+Written and committed before this run was launched. The question: does `efsd`
+memory stay bounded on servers that are never stopped while others are stopped
+and restarted again and again?
+
+**Host.** intel1 (Intel Core Ultra 7 256V, 8 cores, 15 GB, no swap, gcc 14.3.1,
+glibc 2.39, kernel 6.12), not amd. The verdict uses only this run's own series and the thresholds
+below, so it may be judged there. The difference between this run and the
+no-stop run on amd (gcc 15.2, glibc 2.43) cannot be read as an effect of the
+stops: host, compiler and C library differ too.
+
+**Run.** Source `42923e467`, as the no-stop run, with the same soak load, five
+servers, two mounts, TCP, one host, 12.5 h, here on ports 18700–18706.
+**Members 1 and 4 are stopped in turn**, one every 20 minutes from minute 20:
+member 1 `SIGTERM`, member 4 `SIGTERM`, member 1 `SIGKILL`, member 4 `SIGKILL`,
+and again; down 5 s, restarted, then the soak waits for clean protection. 37
+stops, the last at second 44400; 32 are scheduled at or after the end of the
+warm-up. Members 2, 3 and 5 are never stopped. Group 0 is on members 1–3 and
+group 2 on members 2–4, so each keeps two of three voters. Mount 0 attaches
+through member 1. Each rename/delete cycle here runs in a child process with a
+180 s deadline (in the no-stop run it runs inside the driver), so a call held by
+a stop is bounded; that lane's rate differs between the two runs. A failed cycle
+is recorded with its error, both names are removed and the run goes on: it is a
+separate finding about the file system calls, reported with the syscall and
+error, and does not enter the memory verdict. A failed call of the soak's own
+writers or verifies still ends the load, as before.
+
+Build in TREE (a `git archive` of `42923e467`), then the helper into HELPERS:
+
+```bash
+make -j8 EFS_GIT_ID=42923e467ed2 EFS_GIT_DESCRIBE=archive/raw-evidence-20261021-4668-g42923e467 EFS_GIT_BRANCH=devel all tests/faults/efsd
+```
+
+```bash
+gcc -O2 -Wall -Wextra -shared -fPIC -o HELPERS/heapstat.so scripts/evidence/k183/heapstat.c -lpthread
+```
+
+`tests/faults/efsd` `7f11d959…`, `efs-fuse` `16ca602d…`, `efs-mgmt`
+`d863c2a0…`, `heapstat.so` `f5acb22e…`; `run.py` on the host `773e643f…`, the
+file committed with this rule. WORK and OUT must not exist; the run is started
+in a `screen` with `TMPDIR` on the same disk:
+
+```bash
+python3 k183/run.py stops TREE HELPERS WORK OUT 42923e467ed25c8eb2013381cd20a3aa6501381e 12.5
+```
+
+```bash
+python3 scripts/evidence/k183/judge.py --stops 1,4 OUT
+```
+
+**What is judged.** Resident memory and heap in use of members **2, 3 and 5**:
+six series. The fits, the flat / growing / undecided thresholds, the 2 h
+warm-up, the 10 minute medians and the sawtooth test are those of the no-stop
+rule, unchanged. Members 1 and 4 and the mounts are not judged.
+
+**Verdicts, in this order.**
+
+1. **Incomplete** if any of: under 12 h of load; member 2, 3 or 5 restarted,
+   disappeared or has 1 MiB or more swapped out in a sample; a stop of member 1
+   or 4 was not followed by the rejoin; fewer than 25 completed stops at or
+   after the warm-up; in `raft-status` of members 2 and 3 after the warm-up,
+   either group without exactly one leader among those two, its leader or term
+   changed, or `low_capacity` or `capacity_stepdowns` nonzero; a judged series
+   misses more than 10 % of its samples.
+2. **Leak** if any of the six series is growing.
+3. **Bounded** if all six are flat.
+4. Otherwise **incomplete**.
+
+Two changes from the no-stop rule's conditions. No `raft.log` rotation is
+required (the no-stop run covers rotation); one that happens is tested for the
+drop as before, except that a rotation before the warm-up ends is ignored, and
+a fall of 5 MiB or more at a rotation before load hour 3.6, too early to leave
+an hour of baseline, makes that series undecided. Leadership is read from
+members 2 and 3 only: a stopped member's view lags, and member 1 still reports a
+retired replica of group 2.
+
+**Threads and bounds.** Reported, deciding nothing: each process's thread count
+once a minute, its slope, and its correlation with resident memory. A series
+that grows by the rule is growing even if heap in use stays level and the growth
+goes with threads. The report then names the bound, from the source (the
+connection count is derived from constants, not measured, and is compared with
+the highest thread count seen):
+
+| what | bound |
+| --- | --- |
+| server connection threads | 4096 (`EFS_SERVER_MAX_CONNS`), 1 MiB stack each |
+| connections one server can receive here | about 272: 2 mounts × 64 + 4 servers × 36 (derived) |
+| per connection thread buffers | payload and reply, at most 1 MiB each, freed when the thread ends |
+| allocator arenas | 8 (`EFSD_MALLOC_ARENAS`); own mappings from 256 KiB |
+| idle peer connections | closed after 30 s; `malloc_trim` every 15 s |
+
+**Why 12.5 h and not 4.** The rule reads slopes per hour, so what it can tell
+apart is set by hours more than by the number of stops. With the same thresholds,
+a flat series of 10 minute noise 1.1 MiB is called flat in 12 % of simulated 4 h
+runs, 91 % at 10 h and 99.4 % at 12.5 h; six independent such series would all be
+flat about never, 55 % and 96 % of the time. At one stop every 20 minutes the
+0.5 MiB/h threshold is 0.17 MiB per stop. Simulated as a step at every stop,
+1000 trials, 12.5 h (both simulations:
+`python3 scripts/evidence/k183/judge.py --power`):
+
+| 10 minute noise MiB | no step: flat | 0.17 MiB per stop | 0.33 per stop: growing | 0.50 per stop: growing |
+| --- | --- | --- | --- | --- |
+| 0.7 | 100 % | 81 % undecided | 100 % | 100 % |
+| 1.1 | 99 % | 81 % undecided | 100 % | 100 % |
+| 2.8 | 48 % | 85 % undecided | 52 % | 83 % |
+
+So this run tells growth of a third of a MiB per stop from none on a series with
+noise up to 1.1 MiB, over 32 stops after warm-up; half that is on the threshold
+and usually undecided; a noisy series can come out undecided.
+
+The soak ends with its old RSS rule, which has no window long enough between
+stops and fails the soak after the load has ended; `judge.py` reads the load
+only. Cleanup: the soak stops its own processes; then remove `~/efs-s8`.
+
+**Smoke before the launch** (same files and binaries, 22:07–22:25Z):
+`K183_STOP_EVERY=60`, 0.25 h. 14 of 14 stops completed (members 1 and 4, 3
+`SIGKILL` each), each rejoined in 5.2–7.3 s; 4109 rename/delete cycles, none
+failed (median 0.07 s, longest 2.0 s); both verifies passed; no swap. After the
+first stop of member 1, member 3 led both groups, with leader and term unchanged
+through the other 13 stops and no `low_capacity` or `capacity_stepdowns`.
+`judge.py`'s stop conditions, applied with a 2 minute warm-up, reported only the
+load length and the stop count. The only soak failure was the old RSS rule's
+NOTRUN after the load. `raft.log` on member 2 grew about 220 MiB/h. The failed
+rename/delete path did not run here; it was exercised once with a stubbed
+command. Evidence: `/Users/mike/efs-artifacts/k183-stop-20261127/`,
+`SHA256SUMS.smoke` (73 files), sha256
+`eaea866d31fb26bee5c7fb52a36e103d769bb05076abbab2faad71f41f969159`.
+
+"Bounded" means: after warm-up, no never-stopped server series grew by 0.5 MiB/h
+or more while members 1 and 4 were stopped and restarted every 20 minutes. It
+says nothing about members that were stopped, about stops of other members, or
+about a slower leak.
 
 ## Proposed row text (for the coordinator; no row file was edited)
 
