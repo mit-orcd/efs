@@ -11,7 +11,7 @@ Prior live G/H check: [isolated xorinox capture validation PASS](2026-11/stage3-
 
 ## Start here
 
-[Append prepared-admission Linux qualification](2026-11/append-linux-qualification-20261127.md): source `65615f71e` passes 35 focused checks, mounted/fault/pressure and three failover cases, plus all eight declared loopback Stage 2 gates. Full native run has zero functional failures but remains INCOMPLETE from two timing overruns; both isolated diagnostics pass three repetitions. Remaining full native host and final-source sanitizer gates are open. Original failures and prior-source results remain source-bound.
+[Append prepared-admission Linux qualification](2026-11/append-linux-qualification-20261127.md): source `65615f71e` passes 35 focused checks, mounted/fault/pressure and three failover cases, plus all eight declared loopback Stage 2 gates. Full native run has zero functional failures but remains INCOMPLETE from two timing overruns; both isolated diagnostics pass three repetitions. Final-source intel1 sanitizers PASS (86 ASan/UBSan, 72 TSan, 14 focused); remaining full native host gates are open. Original failures and prior-source results remain source-bound.
 
 | Need | Read |
 | --- | --- |

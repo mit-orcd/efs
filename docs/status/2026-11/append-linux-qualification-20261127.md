@@ -1,6 +1,6 @@
 # Append prepared admission — Linux qualification
 
-Verdict: **INCOMPLETE — remaining native and sanitizer gates running.**
+Verdict: **INCOMPLETE — remaining native host gates running.**
 
 Current runtime source is `65615f71e15302ee28f44701b42d3c567b09df3e`;
 archive SHA-256 `d9c088b0f7c1f1bd57ffdaaf47d728a002f2da3998d6df47c3b8dd6834b5bcee`.
@@ -23,7 +23,7 @@ tooling; its delta is validated separately and is not included in the historical
 | Four-writer, step-down and lost-reservation failover | PASS, all three; g7-failover |
 | Declared Stage 2 loopback-3 | PASS, all eight requested gates; g7-stage2; three members on one host, not distributed topology |
 | Required second native host and full timing closure | OPEN |
-| Third-host broad and focused sanitizers | RUNNING; prior-source sanitizer results below remain historical |
+| Third-host broad and focused sanitizers | PASS on intel1: 86 ASan/UBSan, 72 TSan, 14 focused checks; prior-source results below remain historical |
 | Final merge and bulk cleanup | OPEN |
 
 Current receipts are under
@@ -574,3 +574,48 @@ Fault binaries: efsd
 `c88ea5a686d65f8da165f9930aa95a6135dbece95d19c0b0e16b41d742dac811`;
 efs-fuse `7151f7a90106e1040da2ed35664fdfce4a7afc96eaa6f40df8be67b49de72068`.
 Complete binary manifests remain in `g7-build`.
+
+
+### Current-source intel1 sanitizer closure
+
+Source `65615f71e15302ee28f44701b42d3c567b09df3e`, identical archive SHA above.
+intel1 is bare metal: Intel Core Ultra 7 256V, eight logical CPUs, Linux
+6.12.0-211.67.1.el10_2.x86_64, GCC 14.3.1, Python 3.12.15, system FUSE prefix
+`/usr`. Three admission observations found no matching same-user qualification
+jobs; one-minute load was 12.062/12.133/11.052, below the controller's 20 limit.
+This is the recorded admission policy, not proof the entire host was idle.
+Four-CPU affinity, 8 GiB memory, no swap and the unchanged task/disk bounds were
+verified. Evidence uses the account's writable home directory because /data1
+was unavailable to this account:
+`intel1:~/efs-artifacts/append-final-20261127-intel1/g7-*`.
+
+Normal and fault builds PASS in 41.963/42.100s, fixture build PASS. Broad
+ASan/UBSan PASS 86 checks, zero failures (gate reports 526s; complete invocation
+including preparation 688.717s). TSan PASS 72 checks, zero failures (gate 691s;
+complete invocation 752.061s). The eight focused and six additional sanitizer
+commands all PASS. Every stage closed with no PIDs, mounts or guard failures.
+ASan accounting: 215 samples, max scan 1.121972s, peak 4,104,347,648 bytes.
+TSan: 235 samples, max scan 0.339884s, peak 4,218,400,768 bytes.
+
+The committed controller reproduces these via stages `build`, `fixture-build`,
+`asan`, `tsan`, `focused-san`, `extra-san`, with the exact source archive and
+`EFS_FUSE_PREFIX=/usr`, `QUAL_EXTRA_EVIDENCE_ROOTS=/tmp/efs-af29`.
+Broad binary manifests were retained before cleanup as
+`g7-{asan,tsan}/retained-binary-identities.json`. ASan efsd SHA-256
+`4eb11c37588a0da4c6827c1bcb5c072a8fa3ad0f2aef2cdb59605ac63b757408`;
+TSan efsd `be403f68bfa08b6e3e4f7c16dc3f1bbc9ca78407174f515928678ec1b60557cc`.
+These are distinct from ordinary/fault build hashes and from historical
+node9901 sanitizer builds. Broad and focused sanitizer gates are closed;
+remaining full native gates and final merge are still open.
+
+
+Driver reproduction from qualification follow-up
+`f878d7bfe76b860e76b0451b2cf568ff15e8076b` is selected into this integration:
+[scripts/evidence/append-tail/review_driver.py](../../../scripts/evidence/append-tail/review_driver.py)
+and [the frozen-driver method](../../../scripts/evidence/append-tail/review-driver.md).
+Independent regeneration matches both remote driver hashes exactly: timing
+`abad3aa2e1c30df5b3bc326c604500064ada3fdf4fcb18d2d7cdcc3506abedca`;
+two-job native `e525422f2c95217fa0e5fc5a4fcdc704700d7f034c7ff854ec972d5dc10e3bce`.
+The latter changes only test concurrency from four to two, within the same
+four-CPU affinity and every unchanged budget/resource limit. Its complete
+native verdict must be accepted separately from isolated timing diagnostics.
