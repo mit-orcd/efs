@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""read_truncate.py --work EMPTY_DIR [--parts window,gap,race,grow,held] [--race-seconds 60]
+"""read_truncate.py --work EMPTY_DIR [--parts window,gap,race,grow,held,own,unlinked] [--race-seconds 60]
 
 K185 (D65): what mount B reads while mount A, on another member, shrinks a file. 3 members, mounts A (node 1) and
 B (node 2). Content is random non-zero bytes, so a zero in a read is never file content; each read is printed as its
@@ -18,6 +18,9 @@ length and runs of o (the old version's bytes), n (the new one's), z (zeros), x 
   held    B holds the file open; A rewrites it shorter (ftruncate 0, write, close). B reads on the held descriptor
           0.3 to 30 s after the close, then through a second open, then after an fstat; with and without a B read
           while A had it open.
+
+  own     B holds 4 KiB of unflushed write; A empties the file, writes 100 KiB and closes. What B reads.
+  unlinked  B holds a descriptor; A shrinks or rewrites the file and unlinks it. What B reads for 30 s.
 
 Daemons listen on 18900 to 18999 only.
 
@@ -60,6 +63,7 @@ SIZES = (('1chunk', 100000, 35114), ('s6', 198604, 35114), ('over512k', 600000, 
          ('over1m', 1300000, 290000))
 NZ = bytes([1] + list(range(1, 256)))
 bad = Counter()
+errors = Counter()
 
 
 def content(seed, n):
@@ -380,11 +384,75 @@ def held(A, B):
         os.close(fd)
 
 
+def own(A, B):
+    """B holds 4 KiB it has not flushed; A empties the file, writes 100 KiB and closes. Not part of the verdict."""
+    name = 'own-1m'
+    old, new, mine = content(name + 'old', 1024 * K), content(name + 'new', 100 * K), content(name + 'mine', 4096)
+    write(A.path / name, old)
+    time.sleep(0.3)
+    fd = os.open(B.path / name, os.O_RDWR)
+    assert os.pread(fd, len(old), 0) == old
+    os.pwrite(fd, mine, 0)
+    w = os.open(A.path / name, os.O_WRONLY)
+    os.ftruncate(w, 0)
+    os.pwrite(w, new, 0)
+    os.close(w)
+    ino, closed = os.fstat(fd).st_ino, time.time()
+    for at in (0.3, 1, 4, 10):
+        time.sleep(max(0, closed + at - time.time()))
+        got = os.pread(fd, len(old), 0)
+        print(f'own close+{at}s: {show(got[4096:], old, new, 4096)} own4k={got[:4096] == mine} '
+              f'fstat={os.fstat(fd).st_size} member={member_size(ino)}', flush=True)
+    os.fsync(fd)
+    got = os.pread(fd, len(old), 0)
+    print(f'own after fsync: {show(got[4096:], old, new, 4096)} own4k={got[:4096] == mine} member={member_size(ino)}')
+    os.close(fd)
+    got = read_all(B.path / name)[1]
+    print(f'own new open: {show(got[4096:], old, new, 4096)} own4k={got[:4096] == mine}', flush=True)
+
+
+def unlinked(A, B):
+    """B holds a descriptor; A shrinks or rewrites the file and removes its only name."""
+    for label, s0, s1 in (SIZES[1], SIZES[3]):
+        for shape in ('shrink-unlink', 'unlink-shrink', 'rewrite-unlink'):
+            name = f'u-{label}-{shape}'
+            old = content(name + 'old', s0)
+            new = content(name + 'new', s1) if shape == 'rewrite-unlink' else old[:s1]
+            write(A.path / name, old)
+            time.sleep(0.3)
+            fd = os.open(B.path / name, os.O_RDONLY)
+            assert os.pread(fd, s0, 0) == old
+            ino = os.fstat(fd).st_ino
+            w = os.open(A.path / name, os.O_WRONLY)
+            if shape == 'unlink-shrink':
+                os.unlink(A.path / name)
+            os.ftruncate(w, 0 if shape == 'rewrite-unlink' else s1)
+            if shape == 'rewrite-unlink':
+                os.pwrite(w, new, 0)
+            os.close(w)
+            if shape != 'unlink-shrink':
+                os.unlink(A.path / name)
+            gone = time.time()
+            for at in (0, 0.3, 1, 4, 30):
+                time.sleep(max(0, gone + at - time.time()))
+                try:
+                    seen = show(os.pread(fd, s0, 0), old, new, kind='unlinked')
+                except OSError as e:
+                    seen = f'errno={e.errno}'
+                    errors[f'unlinked errno={e.errno}'] += 1
+                print(f'unlinked {name} +{at}s: {seen} member={member_size(ino)}', flush=True)
+            st = os.fstat(fd)
+            print(f'unlinked {name} fstat size={st.st_size} nlink={st.st_nlink}', flush=True)
+            os.close(fd)
+    print(f'unlinked read errors: {dict(errors) or 0}', flush=True)
+
+
 def body():
     h.form(c)
     A, B = h.Mount(c, 1, 'a'), h.Mount(c, 2, 'b', env=dict(env, EFS_K185='1'))
     for part in a.parts.split(','):
-        {'window': window, 'gap': gap, 'race': race, 'grow': grow, 'held': held}[part](A, B)
+        {'window': window, 'gap': gap, 'race': race, 'grow': grow, 'held': held,
+         'own': own, 'unlinked': unlinked}[part](A, B)
     v.row('K185', not bad, f'reads longer than the new version with zeros past its end: {dict(bad) or 0}')
 
 

@@ -344,13 +344,15 @@ static struct { efs_ino_t ino; uint64_t epoch; } g_epochs[EPOCH_SLOTS];
 static pthread_mutex_t g_epoch_mu[64] = {[0 ... 63] = PTHREAD_MUTEX_INITIALIZER};
 
 /* K185: the newest content epoch any reply showed for an inode. Unlike the
- * lossy table above it never forgets and never goes down: a read compares it
- * with the epoch of the size it used. Only truncated files (epoch above 0)
- * get an entry. Chains are guarded by the same stripes; leaf locks.
- * shortcut: 65536 fixed chains, one small entry per shrunk file kept until
- * unmount; resize if a mount sees millions of shrunk files. */
+ * lossy table above it does not evict by collision and never goes down: a read
+ * compares it with the epoch of the size it used. Only truncated files (epoch
+ * above 0) get an entry, and efs_client_epoch_sweep drops the entries of
+ * inodes the client no longer caches. Chains are guarded by the same stripes. */
+#define EPOCH_BUCKETS 65536u
+#define EPOCH_SWEEP_MIN 4096u
 struct epoch_seen { struct epoch_seen *next; efs_ino_t ino; uint64_t epoch; };
-static struct epoch_seen *g_epoch_seen[65536];
+static struct epoch_seen *g_epoch_seen[EPOCH_BUCKETS];
+static size_t g_epoch_seen_n;
 static int g_epoch_seen_lost; /* one could not be stored: no read can be judged */
 
 static struct epoch_seen *epoch_seen_find(uint32_t b, efs_ino_t ino)
@@ -369,6 +371,7 @@ static void epoch_seen_raise(efs_ino_t ino, uint64_t epoch)
     if (!e && (e = malloc(sizeof(*e))) != NULL) {
         *e = (struct epoch_seen){g_epoch_seen[b], ino, 0};
         g_epoch_seen[b] = e;
+        __atomic_add_fetch(&g_epoch_seen_n, 1, __ATOMIC_RELAXED);
     }
     if (!e)
         __atomic_store_n(&g_epoch_seen_lost, 1, __ATOMIC_RELEASE);
@@ -387,6 +390,48 @@ int efs_client_epoch_seen(efs_ino_t ino, uint64_t *epoch)
     *epoch = e ? e->epoch : 0;
     pthread_mutex_unlock(&g_epoch_mu[b & 63]);
     return EFS_OK;
+}
+
+/* K185: keep the table within the row cache, which EFS_CLIENT_META_MB bounds.
+ * An entry goes only when its inode has no row and no open descriptor: no read
+ * can then hold an old size for it. A row that appears later is new, so
+ * adopting it fences every cached mapping, and the pull that follows notes the
+ * epoch again before a read is judged. Called by the staging evictor's thread;
+ * walks the table once it has doubled since the last walk. Lock order: idx_mu
+ * (no row can be added), then a stripe, then the open table's leaf lock.
+ * shortcut: a library client registers no open table, so only the row keeps
+ * its entries. */
+void efs_client_epoch_sweep(void)
+{
+    static size_t again = EPOCH_SWEEP_MIN; /* the evictor thread's alone */
+    if (__atomic_load_n(&g_epoch_seen_n, __ATOMIC_RELAXED) <= again)
+        return;
+    size_t dropped = 0;
+    for (uint32_t lo = 0; lo < EPOCH_BUCKETS; lo += 256) {
+        pthread_mutex_lock(&g_client.idx_mu);
+        for (uint32_t b = lo; b < lo + 256; b++) {
+            pthread_mutex_lock(&g_epoch_mu[b & 63]);
+            for (struct epoch_seen **p = &g_epoch_seen[b]; *p;) {
+                struct epoch_seen *e = *p;
+                struct efs_inode row;
+                if (efs_export_get_inode(&g_client.export, e->ino, &row) == EFS_OK ||
+                    efs_client_stage_is_open(e->ino)) {
+                    p = &e->next;
+                    continue;
+                }
+                *p = e->next;
+                free(e);
+                dropped++;
+                __atomic_sub_fetch(&g_epoch_seen_n, 1, __ATOMIC_RELAXED);
+            }
+            pthread_mutex_unlock(&g_epoch_mu[b & 63]);
+        }
+        pthread_mutex_unlock(&g_client.idx_mu);
+    }
+    size_t kept = __atomic_load_n(&g_epoch_seen_n, __ATOMIC_RELAXED);
+    again = kept > EPOCH_SWEEP_MIN / 2 ? 2 * kept : EPOCH_SWEEP_MIN;
+    if (getenv("EFS_STAGE_DBG"))
+        fprintf(stderr, "epoch-sweep: kept=%zu dropped=%zu next=%zu\n", kept, dropped, again);
 }
 
 void efs_client_epoch_note(efs_ino_t ino, uint64_t epoch)

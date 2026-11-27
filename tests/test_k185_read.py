@@ -33,6 +33,12 @@ judged = ['read_round_check(' in after[max(0, at - 300):at] for at in exits]
 assert judged == [False, True, True, True], judged
 assert 'efs_dcache_copy_unpub(' in after[exits[0] - 300:exits[0]]
 assert 'return read_round_check(ino, inode.content_epoch, 0, 0, moved);' in after
+# The server reads the append frontier, a size too, before the row read that its epoch comparison uses.
+attr = (root / 'src/meta/meta_apply/attr.c').read_text()
+collect = attr[attr.index('int efs_meta_apply_getattr_rev('):]
+assert collect.index('load_append_cur(') < collect.index('&pend, &again);'), 'frontier read after the recheck'
+# The staging evictor's thread bounds the seen-epoch table.
+assert 'efs_client_epoch_sweep();' in fn((root / 'src/client/stage_evict.c').read_text(), 'static void *stage_evict_main(')
 
 code = r'''
 #include "efs/metrics.h"
@@ -56,7 +62,9 @@ int efs_client_rpc_past_deadline(void){return 0;}
 void efs_client_lock_dir(efs_ino_t i){(void)i;}
 void efs_client_unlock_dir(efs_ino_t i){(void)i;}
 void efs_client_stage_touch(efs_ino_t i){(void)i;}
-int efs_export_get_inode(struct efs_export*e,efs_ino_t i,struct efs_inode*r){(void)e;(void)i;memset(r,0,sizeof(*r));r->size=cli.size;r->content_epoch=cli.epoch;return 0;}
+static efs_ino_t only_row, only_open; /* only_row != 0: no other inode has a row */
+int efs_client_stage_is_open(efs_ino_t i){return i==only_open;}
+int efs_export_get_inode(struct efs_export*e,efs_ino_t i,struct efs_inode*r){(void)e;if(only_row&&i!=only_row)return EFS_ERR_NOT_FOUND;memset(r,0,sizeof(*r));r->size=cli.size;r->content_epoch=cli.epoch;return 0;}
 int efs_client_stat_ino(efs_ino_t i,struct efs_inode*r){(void)i;(void)r;return EFS_ERR_IO;}
 int efs_export_get_chunk(struct efs_export*e,efs_ino_t i,uint32_t ci,struct efs_chunk_entry*r){(void)e;
  if(ci>3||!map[ci].have)return EFS_ERR_NOT_FOUND;
@@ -133,6 +141,19 @@ int main(void){
  map[0].view=0;struct efs_chunk_entry own;assert(!efs_export_get_chunk(NULL,ino,0,&own));
  assert(efs_rdcache_put_owned(ino,0,buf,CS)==1&&puts_taken==1&&put_key&&put_key==efs_chunk_read_key(&own));
  map[0].have=0;assert(!efs_rdcache_put_owned(ino,0,buf,CS)&&puts_taken==1);
+ /* sweep: an entry stays while its inode has a row or an open descriptor, and only then */
+ for(efs_ino_t i=1;i<=6000;i++)efs_client_epoch_note(i,1);
+ size_t full=g_epoch_seen_n;assert(full>190000);
+ only_open=5000;only_row=6000;efs_client_epoch_sweep();assert(g_epoch_seen_n==2);
+ assert(!efs_client_epoch_seen(5000,&seen)&&seen==1);assert(!efs_client_epoch_seen(6000,&seen)&&seen==1);
+ assert(!efs_client_epoch_seen(7,&seen)&&seen==0);
+ /* below the floor the table is not walked; past it, it is */
+ for(efs_ino_t i=10000;i<14000;i++)efs_client_epoch_note(i,2);
+ efs_client_epoch_sweep();assert(g_epoch_seen_n==4002);
+ for(efs_ino_t i=14000;i<14200;i++)efs_client_epoch_note(i,2);
+ efs_client_epoch_sweep();assert(g_epoch_seen_n==2);
+ efs_client_epoch_note(7,9);assert(!efs_client_epoch_seen(7,&seen)&&seen==9);
+ only_row=only_open=0;
  /* one epoch that could not be stored: no read can be judged */
  old_file(1);g_epoch_seen_lost=1;assert(rd(0,4*CS)==EFS_ERR_NOMEM&&!got);
  return 0;
@@ -145,4 +166,4 @@ with tempfile.TemporaryDirectory(prefix='efs-k185-read-') as d:
                     '-Wno-unused-function', '-Werror', '-I' + str(root / 'include'), '-I' + str(root / 'src/client'),
                     str(p), str(root / 'src/common/metrics.c'), '-o', str(p.with_suffix(''))], check=True)
     subprocess.run([str(p.with_suffix(''))], check=True, timeout=30)
-print('K185 read rounds: seen epoch, every exit judged, retry outcomes, pull failure, owned put PASS')
+print('K185 read rounds: seen epoch, its sweep, every exit judged, retry outcomes, pull failure, owned put PASS')
