@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -15,11 +16,21 @@ def source_identity(root=None):
     marker=root/'p3j-archive.json'
     if marker.exists():
         identity=json.loads(marker.read_text())
-        for name,want in identity['files'].items():
-            path=root/name
-            if path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=want:
+        if not isinstance(identity,dict) or not re.fullmatch(r'[0-9a-f]{40}',str(identity.get('source_commit',''))) or not re.fullmatch(r'[0-9a-f]{64}',str(identity.get('archive_sha256',''))):
+            raise ValueError('invalid archive source identity')
+        files=identity.get('files')
+        if not isinstance(files,dict) or not files:raise ValueError('empty archive file manifest')
+        for name,want in files.items():
+            relative=Path(name)
+            if relative.is_absolute() or '..' in relative.parts or str(relative)!=name or not name or not re.fullmatch(r'[0-9a-f]{64}',str(want)):
+                raise ValueError('invalid archive file entry: '+name)
+            path=root/relative
+            if root.resolve() not in path.resolve().parents or path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=want:
                 raise ValueError('archive source mismatch: '+name)
-        return dict(source_commit=identity['source_commit'],source_dirty=False,
+        # This verifies listed files; an archive has no Git status to query.
+        # The deploying caller separately verifies the compressed archive hash.
+        return dict(source_commit=identity['source_commit'],source_dirty=None,
+                    source_identity='archive manifest; listed files verified',
                     archive_sha256=identity['archive_sha256'],archive_verified=True)
     top=subprocess.check_output(['git','rev-parse','--show-toplevel'],cwd=root,text=True).strip()
     if Path(top).resolve()!=root:raise ValueError('source is not its own git checkout')

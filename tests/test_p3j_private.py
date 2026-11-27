@@ -81,6 +81,23 @@ class Private(unittest.TestCase):
         for i,x in enumerate(r[1:-1],1):x['seq']=i;x['ns']=i
         r[-1]['events']=len(r)-2
         self.assertEqual(self.reduce(r)['p3j_model']['singleton_entries'],1)
+    def test_archive_manifest_refuses_bad_identity_and_paths(self):
+        with tempfile.TemporaryDirectory(prefix='efs-p3j-manifest-') as directory:
+            root=Path(directory);(root/'source.c').write_text('original')
+            good=dict(source_commit='a'*40,archive_sha256='b'*64,
+                      files={'source.c':hashlib.sha256(b'original').hexdigest()})
+            bad=[]
+            for key,value in [('source_commit','short'),('archive_sha256','bad'),('files',{})]:
+                item=copy.deepcopy(good);item[key]=value;bad.append(item)
+            for name in ['../escape.c','/tmp/escape.c','./source.c','source.c/../source.c']:
+                item=copy.deepcopy(good);item['files']={name:hashlib.sha256(b'original').hexdigest()};bad.append(item)
+            for item in bad:
+                (root/'p3j-archive.json').write_text(json.dumps(item))
+                with self.subTest(item=item),self.assertRaises(ValueError):instrument.source_identity(root)
+            (root/'p3j-archive.json').write_text(json.dumps(good))
+            self.assertIsNone(instrument.source_identity(root)['source_dirty'])
+            self.assertTrue(control.source_identity(root)['archive_verified'])
+
     def test_archive_identity_refuses_changed_source(self):
         previous=instrument.ROOT
         with tempfile.TemporaryDirectory(prefix='efs-p3j-identity-') as directory:

@@ -155,9 +155,11 @@ measurement. Retain all originals and failure results. The runner owns process,
 mount and scratch closure; failed closure invalidates observation. No broad kill
 or cleanup command is provided. Do not merge multiple daemon streams: each is
 validated separately, and cluster-wide deduplicated phase alignment remains a
-future collection gate. Actual observation overhead, live host semantics,
-leader/slow-follower/deadline/TSan runs, frozen P1, private optimization A/B,
-affected Stage 2 (including K13/K14) and performance acceptance remain NOTRUN.
+future collection gate. [Scoped Linux evidence](../../../../docs/status/2026-11/p3j-linux-live-20261127.md)
+now covers sanitizer controls, mounted smoke and ordinary/private K13 correctness;
+K13 crash measurement remains incomplete. Actual observation overhead, frozen P1,
+private optimization A/B, full affected Stage 2 including K14, and performance
+acceptance remain NOTRUN.
 
 
 ## Integration review corrections
@@ -171,7 +173,14 @@ the integrated suite adds source-token and archive-identity controls.
 
 Archive deployment: a shipped tree supplies `p3j-archive.json` containing the
 original source commit, compressed archive SHA-256, and per-file SHA-256 mapping.
-Controls and materialization verify every archived file before use; modified or
-missing source refuses execution. The private copy uses only manifest-listed
+When this manifest is supplied, controls and materialization verify each listed
+file before use; modified, missing, escaping or malformed entries refuse execution.
+The deploying caller separately verifies the compressed archive hash. Archive Git
+cleanliness remains unknown; file verification does not fabricate a clean Git state. The private copy uses only manifest-listed
 files, preserving the original archive separately. No synthetic Git commit is
 used to label an archive build.
+
+Integration review retains the manifest-free control mode above, adds invalid-path
+and identity controls, and passes 20 local tests. The historical 17-test Linux
+receipt stays bound to bc6c8c0bc; these later review changes are not relabeled as
+that live-tested source.
