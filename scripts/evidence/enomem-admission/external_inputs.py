@@ -74,13 +74,14 @@ def parse_traces(files,roots,owned_roots,initial_fds_proved=False):
     check(roots and set(roots)<=set(files),'missing execution root trace')
     check(len(files)<=16384,'trace process bound')
     inputs=set();executables=set();children=set();probes=[];total=0
-    runtime=('/proc','/sys','/dev','/run')
+    runtime=('/proc','/sys')
     def owned(path):return any(path==r or path.startswith(r+'/') for r in owned_roots)
     def record(path,execute=False):
         check(path.startswith('/') and '\\' not in path and '\n' not in path and '..' not in Path(path).parts,'unresolved trace path')
         if execute:executables.add(path)
         if owned(path):return
         if any(path==p or path.startswith(p+'/') for p in runtime):return
+        if path in ('/dev/null','/dev/zero','/dev/urandom','/dev/random','/dev/fuse','/dev/tty'):return
         check(not path.endswith(' (deleted)'),'deleted external input')
         if execute:executables.add(path)
         inputs.add(path)
@@ -102,6 +103,7 @@ def parse_traces(files,roots,owned_roots,initial_fds_proved=False):
             if first_call and pid in roots:check(name in ('execve','execveat') and result=='0','root initial exec missing')
             first_call=False
             check(name not in ('io_uring_setup','io_uring_enter','io_uring_register','chroot','pivot_root','setns','unshare'),'unsupported IO/namespace transition')
+            if name in ('clone','clone3'):check('CLONE_NEW' not in args and 'CLONE_UNTRACED' not in args,'unsupported clone namespace/tracing flags')
             if name in ('clone','clone3','fork','vfork') and re.match(r'^[1-9]\d*$',result):children.add(int(result))
             if name in ('execve','execveat') and result=='0':
                 seen_exec=True
@@ -118,7 +120,12 @@ def parse_traces(files,roots,owned_roots,initial_fds_proved=False):
                 # Directory handles and write-only output are not regular input.
                 if 'O_DIRECTORY' not in args and 'O_WRONLY' not in args and 'O_PATH' not in args:record(m[1])
             elif name in ('mmap','recvmsg','recvmmsg'):
-                check('...' not in args,'truncated mapping/descriptor record')
+                check('...' not in args and 'MSG_CTRUNC' not in args and 'MSG_TRUNC' not in args,'truncated mapping/descriptor record')
+                if name in ('recvmsg','recvmmsg') and 'SCM_RIGHTS' in args:
+                    blocks=re.findall(r'cmsg_type=SCM_RIGHTS, cmsg_data=\[([^]]*)\]',args)
+                    check(blocks,'unparsed transferred descriptors')
+                    for block in blocks:
+                        check(re.fullmatch(r'\d+<(/[^>]+)>(?:, \d+<(/[^>]+)>)*',block) is not None,'unresolved transferred descriptor')
                 for target in re.findall(r'\d+<(/[^>]+)>',args):record(target)
                 if name=='mmap' and 'MAP_ANONYMOUS' not in args:
                     check(re.search(r'\d+<[^>]+>',args),'mapping fd unresolved')

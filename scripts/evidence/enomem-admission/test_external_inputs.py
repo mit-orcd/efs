@@ -51,6 +51,14 @@ class ExternalInputTests(unittest.TestCase):
  def test_failed_probes_retained(self):
   row=self.parse(self.valid().replace('+++ exited','openat(AT_FDCWD, "/missing", O_RDONLY) = -1 ENOENT (No such file)\n+++ exited'))
   self.assertEqual(len(row['probes']),1)
+ def test_review_counterexamples_refused_or_counted(self):
+  for line in ['recvmsg(5<UNIX:[1]>, {msg_control=[{cmsg_type=SCM_RIGHTS, cmsg_data=[6]}]}, 0) = 1',
+               'recvmsg(5<UNIX:[1]>, {msg_flags=MSG_CTRUNC}, 0) = 1',
+               'clone(child_stack=NULL, flags=CLONE_NEWNS|SIGCHLD) = 2']:
+   with self.subTest(line=line),self.assertRaises(Refused):self.parse(self.valid().replace('+++ exited',line+'\n+++ exited'),{2:'+++ exited with 0 +++\n'} if line.startswith('clone') else None)
+  for path in ('/run/external-config','/dev/shm/external-input'):
+   result=self.parse(self.valid().replace('+++ exited',f'openat(AT_FDCWD, "{path}", O_RDONLY) = 4<{path}>\n+++ exited'))
+   self.assertIn(path,result['paths'])
  def test_new_observed_input_refused(self):
   with tempfile.TemporaryDirectory() as tmp:
    p=Path(tmp)/'input';p.write_text('same');rows=freeze([p])
