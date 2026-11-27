@@ -2,15 +2,15 @@
 """Private coordinator: bounded K170 Linux build/fixture stages; no soak."""
 import argparse,json,os,subprocess,sys,time,threading,shutil,hashlib
 from pathlib import Path
-p=argparse.ArgumentParser();p.add_argument('role',choices=['supervise','worker']);p.add_argument('--root',required=True);p.add_argument('--out',required=True);p.add_argument('--source',required=True);p.add_argument('--stage',choices=['extra-san','stage2','append-release','append-deadline','failover','append-copy','k129-diagnostic','fixture-build','postbuild-retry','postbuild','append-mounted','focused-san','build','fixtures','full','asan','tsan','mounted-normal','mounted-fault','fault-release','fault-deadline'],required=True);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('role',choices=['supervise','worker']);p.add_argument('--root',required=True);p.add_argument('--out',required=True);p.add_argument('--source',required=True);p.add_argument('--stage',choices=['d4-check','extra-san','stage2','append-release','append-deadline','failover','append-copy','k129-diagnostic','fixture-build','postbuild-retry','postbuild','append-mounted','focused-san','build','fixtures','full','asan','tsan','mounted-normal','mounted-fault','fault-release','fault-deadline'],required=True);a=p.parse_args()
 R=Path(a.root);O=Path(a.out);S=R/'normal';unit='efs-append-q26-'+hashlib.sha256(str(O).encode()).hexdigest()[:8]+'-'+a.stage
 # Keep Unix safe-stop socket paths below sockaddr_un.sun_path.
 attempt=hashlib.sha256((a.source+str(O)).encode()).hexdigest()[:8]
-pid_limit=2048 if a.stage in ('stage2','append-release','append-deadline','failover','append-copy','k129-diagnostic','postbuild-retry','postbuild','append-mounted','full','asan','tsan','mounted-normal','mounted-fault','mounted-owner','fault-release','fault-deadline') else 256
+pid_limit=2048 if a.stage in ('d4-check','stage2','append-release','append-deadline','failover','append-copy','k129-diagnostic','postbuild-retry','postbuild','append-mounted','full','asan','tsan','mounted-normal','mounted-fault','mounted-owner','fault-release','fault-deadline') else 256
 assert (R/'OWNER').read_text().strip()=='efs-append-linux-qualification-20261126'
 assert (R/'SOURCE').read_text().strip()==a.source
 O.mkdir(parents=True,exist_ok=True)
-limits={'extra-san':1200,'stage2':7200,'append-release':1230,'append-deadline':1230,'failover':3600,'append-copy':1200,'k129-diagnostic':150,'fixture-build':1800,'postbuild-retry':2400,'postbuild':2400,'append-mounted':1200,'focused-san':1200,'build':3600,'fixtures':2400,'full':5400,'asan':7200,'tsan':7200,'owner-build':3600,'mounted-normal':3600,'mounted-fault':3600,'mounted-owner':3600,'fault-release':1230,'fault-deadline':1230}
+limits={'d4-check':600,'extra-san':1200,'stage2':7200,'append-release':1230,'append-deadline':1230,'failover':3600,'append-copy':1200,'k129-diagnostic':150,'fixture-build':1800,'postbuild-retry':2400,'postbuild':2400,'append-mounted':1200,'focused-san':1200,'build':3600,'fixtures':2400,'full':5400,'asan':7200,'tsan':7200,'owner-build':3600,'mounted-normal':3600,'mounted-fault':3600,'mounted-owner':3600,'fault-release':1230,'fault-deadline':1230}
 env=dict(os.environ,EFS_FUSE_PREFIX=os.environ.get('EFS_FUSE_PREFIX','/data1/efs/deps/libfuse'),EFS_GIT_ID=a.source[:12],EFS_GIT_DESCRIBE=a.source[:12]+'-append-qualification',EFS_GIT_BRANCH='qualify/append-linux',EFS_BUILD_JOBS='4',EFS_TEST_JOBS='4',EFS_SAN_JOBS='4',TMPDIR=str(R/'tmp'))
 (R/'tmp').mkdir(exist_ok=True)
 def record(name,value): (O/name).write_text(json.dumps(value,indent=2)+'\n')
@@ -56,12 +56,14 @@ if a.role=='worker':
     run(mode+'-'+name,[sys.executable,'tests/test_'+name+'.py'],60,extra={'CC':'gcc '+flag})
  elif a.stage in ('fixtures','postbuild','postbuild-retry'):
   run(a.stage+'-candidate-controls',[sys.executable,'scripts/evidence/append-tail/check_candidate.py'],2200)
- elif a.stage=='full':
+ elif a.stage in ('full','d4-check'):
   lock=R/'accounting.lock';st=lock.stat()
-  shim=R/'namespace_guard.so'
-  run('namespace-guard-build',['cc','-shared','-fPIC','-pthread',str(S/'scripts/evidence/append-tail/namespace_guard.c'),'-ldl','-o',str(shim)],60)
-  record('namespace-guard.json',{'sha256':hashlib.sha256(shim.read_bytes()).hexdigest(),'lock_dev':st.st_dev,'lock_ino':st.st_ino,'scanner_unchanged':True})
-  run('full',['bash','scripts/make_test_summary.sh'],5300,extra={'EFS_TEST_TARGET':'test-all','LD_PRELOAD':str(shim),'QUAL_DISK_ROOT':str(R),'QUAL_DISK_LOCK':str(lock),'QUAL_DISK_DEV':str(st.st_dev),'QUAL_DISK_INO':str(st.st_ino)})
+  observer=S/'scripts/evidence/append-tail/cleanup'
+  extra={'PYTHONPATH':str(observer)+(os.pathsep+env['PYTHONPATH'] if env.get('PYTHONPATH') else ''),'QUAL_DISK_ROOT':str(R),'QUAL_DISK_LOCK':str(lock),'QUAL_DISK_DEV':str(st.st_dev),'QUAL_DISK_INO':str(st.st_ino)}
+  record('cleanup-guard.json',{'python_sha256':hashlib.sha256((observer/'sitecustomize.py').read_bytes()).hexdigest(),'c_header_sha256':hashlib.sha256((S/'tests/test_tmpdir.h').read_bytes()).hexdigest(),'lock_dev':st.st_dev,'lock_ino':st.st_ino,'scanner_unchanged':True,'preload':False})
+  if a.stage=='full':run('full',['bash','scripts/make_test_summary.sh'],5300,extra=dict(extra,EFS_TEST_TARGET='test-all'))
+  else:
+   for i in range(3):run('d4-'+str(i+1),[sys.executable,'tests/test_d4_progress.py'],145,extra=extra)
  elif a.stage in ('asan','tsan'):run(a.stage,['bash','tests/sanitizer_check.sh',a.stage],7100,extra={'EFS_SAN_LOGDIR':str(O/a.stage)})
  elif a.stage=='stage2':
   run('stage2',[sys.executable,'scripts/qualify.py','run','--candidate',a.source,'--matrix','scripts/qualify_matrix.json','--topology','loopback-3','--port-base','19640','--private-port-base','19500','--out',str(O/'stage2'),'--work',str(R/('s2-'+attempt)),'--gates','identity,topology,b-checks,posix-core,posix-2client,posix-durability,e1-manifest,e2-client-stop','--allow','restart,remount'],7100)
