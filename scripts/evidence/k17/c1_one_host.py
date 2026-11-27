@@ -117,16 +117,19 @@ def body():
     time.sleep(a.b_delay)   # B starts on files A has published (the original's 60 s)
     gone = out / 'b.gone'
     stopped = out / 'a.stopped'  # A's modification windows, under this name only once A's process has exited
+    gone_r, gone_w = os.pipe()  # B waits on it: EOF once A has exited and its log is in place (or this process died)
     pb = subprocess.Popen([sys.executable, str(W125), str(rb), str(a.seconds - a.b_delay), '--remote', '--readers', '4',
                            '--deleters', '2', '--deleted-out', str(gone), '--mismatch-dir', str(out / 'mismatch-b'),
                            '--save-cap', str(SAVE_CAP),
-                           *([] if a.no_reread else ['--writer-done', str(stopped)])], stdout=open(out / 'b.txt', 'w'),
-                          stderr=subprocess.STDOUT)
+                           *([] if a.no_reread else ['--writer-done', str(stopped), '--writer-gone-fd', str(gone_r)])],
+                          pass_fds=(gone_r,), stdout=open(out / 'b.txt', 'w'), stderr=subprocess.STDOUT)
+    os.close(gone_r)
     rca = pa.wait()
     if (out / 'a.writes').exists():
         os.replace(out / 'a.writes', stopped)
     else:
         stopped.touch()  # A died without its log: B need not wait; the run fails on A's exit code
+    os.close(gone_w)
     rcb = pb.wait()
     done.set()
     sampler.join(120)   # off the mount before it closes

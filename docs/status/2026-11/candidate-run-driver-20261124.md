@@ -381,8 +381,9 @@ modifying. Now:
 
 * A writes one line per modification (name, version, operation, ok, start, end; `--writes-log`). The harness waits for
   A's process to exit and only then renames that file to `out/a.stopped`.
-* B's final verification starts only once `a.stopped` exists (`--writer-done`). Without it after 600 s it is not run and
-  counts one `verified_bad`.
+* B's final verification starts only once A has exited: it waits on a pipe the harness closes after putting `a.stopped`
+  in place (`--writer-done`, `--writer-gone-fd`; an event, no poll, since later on Nov 27, after the campaign's binaries
+  and harness were built, which poll for the file). Without it after 600 s it is not run and counts one `verified_bad`.
 * Every final read matching no version is `verified_bad`. It is read once more and printed with both readings:
   `BAD-HEALED` (the second read is exactly A's last successful version) or `BAD-STAYS` (anything else).
 * A running reader's mismatch that settled on a version is printed as `TRANSIENT` and counted

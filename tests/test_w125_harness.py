@@ -329,7 +329,9 @@ def test_final_reread(tmp):
     import contextlib, io, threading
     names = ["w0/d000/f%06d" % i for i in range(8)]
     m = load_workload(); done = tmp / "rr/a.stopped"
-    m.configure([str(tmp / "rr/c"), "0", "--remote", "--writer-done", str(done), "--mismatch-dir", str(tmp / "rr/mm")])
+    gone_r, gone_w = os.pipe()
+    m.configure([str(tmp / "rr/c"), "0", "--remote", "--writer-done", str(done), "--writer-gone-fd", str(gone_r),
+                 "--mismatch-dir", str(tmp / "rr/mm")])
     last, older = (lambda n: m.contents(n, 2)), (lambda n: m.contents(n, 1))
     cases = {  # name: second read
         names[0]: last,                              # healed: still bad
@@ -358,7 +360,10 @@ def test_final_reread(tmp):
     t = threading.Thread(target=verify); t.start(); time.sleep(0.5)
     assert t.is_alive() and not reads, "nothing is read while the writer runs"
     (done.parent / "a.writes").write_text(log); os.replace(done.parent / "a.writes", done)
-    t.join(10)
+    t.join(0.5)
+    assert t.is_alive() and not reads, "the log alone is not the event"
+    os.close(gone_w)
+    t.join(10); os.close(gone_r)
     bad, missing = got[0]
     said = {l.split()[1].rstrip(":"): l for l in out.getvalue().splitlines() if l.startswith("BAD-")}
     assert bad == 6 and not missing and m.st["transient"] == 0 and m.verdict(bad) == 1, (bad, said)
@@ -370,16 +375,26 @@ def test_final_reread(tmp):
     assert "exactly the writer's last version v0" in said[names[5]]
     sources = [meta_of(tmp / "rr/mm", i)["source"] for i in range(1, m.st["saved"] + 1)]
     assert sources.count("final") == 6 and sources.count("final-reread") == 2, sources
-    # the writer never exited: no verification, one verified_bad, said why
-    m = load_workload(); m.WRITER_WAIT_S = 0
-    m.configure([str(tmp / "rr/c2"), "0", "--remote", "--writer-done", str(tmp / "rr/never")])
-    m.read_file = lambda n: (_ for _ in ()).throw(AssertionError("read")); m.live.append(names[6])
-    assert m.final_verify() == (1, []) and "not run" in m.errs[0]
+    # the writer never exited (log or no log), or exited leaving no log: no verification, one verified_bad, said why
+    for exited, log_file, why in ((False, "rr/never", "had not exited"), (False, "rr/a.stopped", "had not exited"),
+                                  (True, "rr/never", "no writer log")):
+        m = load_workload(); m.WRITER_WAIT_S = 0; gone_r, gone_w = os.pipe()
+        if exited: os.close(gone_w)
+        m.configure([str(tmp / "rr/c2"), "0", "--remote", "--writer-done", str(tmp / log_file), "--writer-gone-fd", str(gone_r)])
+        m.read_file = lambda n: (_ for _ in ()).throw(AssertionError("read")); m.live.append(names[6])
+        assert m.final_verify() == (1, []) and why in m.errs[0], m.errs
+        os.close(gone_r)
+        if not exited: os.close(gone_w)
+    for half in (["--writer-done", "x"], ["--writer-gone-fd", "0"]):
+        try:
+            with contextlib.redirect_stderr(io.StringIO()): load_workload().configure([str(tmp / "rr/c5"), "0", *half])
+        except SystemExit: pass
+        else: raise AssertionError("one of the pair alone was accepted: %s" % half)
     # a running reader: settled before the writer exited is transient and printed; on a read begun after it, a mismatch
     for exited in (False, True):
         m = load_workload(); m.RETRY_WAIT_S = 0; flag = tmp / ("rr/exit%d" % exited)
         if exited: flag.write_text("")
-        m.configure([str(tmp / "rr/c3"), "0", "--remote", "--writer-done", str(flag)])
+        m.configure([str(tmp / "rr/c3"), "0", "--remote", "--writer-done", str(flag), "--writer-gone-fd", "0"])
         seq = [b"partial", m.contents(names[0], 0)]
         m.read_file = lambda n: seq.pop(0)
         with contextlib.redirect_stdout(io.StringIO()) as o: assert m.remote_check(names[0]) == "settled"

@@ -22,8 +22,10 @@ each in --deleted-out. Exit 1 on any mismatch or unexpected error.
 start, end), written when the workers have stopped. --writer-done FILE
 (--remote): that log of the writing client, which the caller puts in place
 only once the writer's process has exited (every file closed; close is where it
-publishes). The final verification starts only then; without FILE after 600 s it
-is not run and counts one verified_bad. Every final read matching no version is
+publishes). --writer-gone-fd FD (required with --writer-done): an inherited
+descriptor that reads EOF when that has happened (a pipe whose write end the
+caller closes). The final verification waits for that event; without it within
+600 s, or without FILE then, it is not run and counts one verified_bad. Every final read matching no version is
 verified_bad; it is read once more and printed with both readings: BAD-HEALED
 (the second read is exactly the writer's last version) or BAD-STAYS (anything
 else). A running reader's mismatch that settles on a version is printed as
@@ -78,7 +80,7 @@ unresolved file), 1 FAIL (any mismatch or error, which includes every
 failed modify), 5 INCOMPLETE (nothing failed, but something is unresolved
 or unclassified); errors and unresolved outcomes are never a PASS.
 """
-import argparse, errno, hashlib, json, math, os, random, socket, subprocess, sys, threading, time
+import argparse, errno, hashlib, json, math, os, random, select, socket, subprocess, sys, threading, time
 
 import functools
 MAX_VERSIONS = 6
@@ -116,6 +118,7 @@ ap.add_argument("--mismatch-dir", help="save each mismatching read (local, remot
 ap.add_argument("--keep-dir", help="copy each mismatching file here (same mount) under the per-file lock")
 ap.add_argument("--writes-log", help="one line per modification, written when the workers have stopped")
 ap.add_argument("--writer-done", help="--remote: the writer's --writes-log, present once it exited; the final verification starts only then")
+ap.add_argument("--writer-gone-fd", type=int, help="--writer-done: reads EOF once the writer has exited and that file is in place")
 ap.add_argument("--save-cap", type=int, help="saved mismatching reads per source (default SAVE_CAP)")
 ap.add_argument("--mgmt", help="'EFS-MGMT ADDR' to capture raft-getattr/raft-getchunks at a mismatch")
 ap.add_argument("--modify-log", help="one JSON line per failed modify/create/unlink attempt and per final "
@@ -147,6 +150,7 @@ def configure(argv):
     """Parse argv and reset the run state (tests call this, then the pieces)."""
     global a
     a = ap.parse_args(argv)
+    if bool(a.writer_done) != (a.writer_gone_fd is not None): ap.error("--writer-done and --writer-gone-fd go together")
     os.makedirs(a.root, exist_ok=True)
     del live[:], errs[:], gone[:], attempts[:], writes[:]
     stop.clear(); seen.clear(); ver.clear(); flocks.clear(); saved_by.clear(); saved[0] = 0
@@ -583,10 +587,10 @@ def final_verify():
     files too, missing excludes unresolved files (classified "missing")."""
     bad, missing = 0, []
     if a.remote and a.writer_done:
-        end = time.time() + WRITER_WAIT_S
-        while not os.path.exists(a.writer_done) and time.time() < end: time.sleep(0.2)
-        if not os.path.exists(a.writer_done):
-            errs.append("final verification not run: the writer had not exited after %d s" % WRITER_WAIT_S)
+        gone = select.select([a.writer_gone_fd], [], [], WRITER_WAIT_S)[0]
+        if not gone or not os.path.exists(a.writer_done):
+            errs.append("final verification not run: %s" % ("no writer log after the writer's exit" if gone else
+                        "the writer had not exited after %d s" % WRITER_WAIT_S))
             return 1, missing
     for name in live:
         l = flock(name) if not a.remote else None

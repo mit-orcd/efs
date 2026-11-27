@@ -230,6 +230,8 @@ class Plan(unittest.TestCase):
                  'NOTRUN', 'none in the 300 s up to its start'),
                 ('generated: 20 % step in the first 45 s of the window', step(1845, up=1.2), 0, 'FAIL', 'before the window to last 120 s'),
                 ('generated: 10.5 % straight rise from the window start', series(rise, lambda s: 2e9), 0, 'FAIL', 'before the window to last 120 s'),
+                ('generated: the same, 1 s rounds: reads 9.98 %, the stated limit (under about 10.6 % can pass)',
+                 series(rise, lambda s: 2e9, every=60, off=1), 0, 'PASS', 'VERDICT reclaim FIXTURE'),
                 ('generated: the same, 60 s cadence, 13 s rounds', series(rise, lambda s: 2e9, every=60, off=13), 0, 'FAIL', 'before the window to last 120 s'),
                 ('generated: 20 % early step, 60 s cadence, 13 s rounds', series(lambda s: 1e9 * (1.2 if s >= 1845 else 1), lambda s: 2e9, every=60, off=13),
                  0, 'FAIL', 'before the window to last 120 s'),
@@ -291,7 +293,7 @@ class Plan(unittest.TestCase):
             mgmt.write_text('#!/bin/sh\nsleep 0.1\necho data_usage_bytes=5 pending_estimate=2\n')  # three of these are the round
             mgmt.chmod(0o755)
             (v1 / 'k33_daemons.py').write_text(f'MGMT = "{mgmt}"\n')
-            (w125 / 'w125_concurrent.py').write_text('import os, sys, time\nprint(" ".join(sys.argv))\nif "--remote" in sys.argv and os.environ.get("SPACE"):  # until the sampler has written a round\n    t = os.path.dirname(sys.argv[sys.argv.index("--mismatch-dir") + 1]) + "/space.tsv"; end = time.time() + 20\n    while time.time() < end and not (os.path.exists(t) and open(t).read().count(chr(10)) >= 4): time.sleep(0.01)\nif "--remote" in sys.argv and os.environ.get("BAD"):\n    d = sys.argv[sys.argv.index("--mismatch-dir") + 1]\n    for i, n in enumerate(os.environ["BAD"].split()):\n        os.makedirs(f"{d}/{i}"); open(f"{d}/{i}/meta.json", "w").write(\'{"name": "%s"}\' % n)\nprint("final verified_bad=0 mismatch=0 errors=" + os.environ["ERRORS"])\n')
+            (w125 / 'w125_concurrent.py').write_text('import os, sys, time\nprint(" ".join(sys.argv))\nif "--writer-gone-fd" in sys.argv:  # B: EOF arrives, and the log is there by then\n    assert os.read(int(sys.argv[sys.argv.index("--writer-gone-fd") + 1]), 1) == b""\n    assert os.path.exists(sys.argv[sys.argv.index("--writer-done") + 1]); print("writer gone, log in place")\nif "--remote" in sys.argv and os.environ.get("SPACE"):  # until the sampler has written a round\n    t = os.path.dirname(sys.argv[sys.argv.index("--mismatch-dir") + 1]) + "/space.tsv"; end = time.time() + 20\n    while time.time() < end and not (os.path.exists(t) and open(t).read().count(chr(10)) >= 4): time.sleep(0.01)\nif "--remote" in sys.argv and os.environ.get("BAD"):\n    d = sys.argv[sys.argv.index("--mismatch-dir") + 1]\n    for i, n in enumerate(os.environ["BAD"].split()):\n        os.makedirs(f"{d}/{i}"); open(f"{d}/{i}/meta.json", "w").write(\'{"name": "%s"}\' % n)\nprint("final verified_bad=0 mismatch=0 errors=" + os.environ["ERRORS"])\n')
             (v1 / 'common.py').write_text(
                 'import argparse, json, os\nfrom pathlib import Path\nROOT = Path(__file__).resolve().parents[3]\n'
                 'LOGS = json.loads(os.environ["LOGS"])\n'
@@ -326,7 +328,8 @@ class Plan(unittest.TestCase):
                                    capture_output=True, text=True, env=dict(os.environ, LOGS='{}', ERRORS='0'))
                 a, b = (w / 'out/a.txt').read_text(), (w / 'out/b.txt').read_text()
                 self.assertIn(f'--writes-log {w}/out/a.writes --mismatch-dir {w}/out/mismatch-a', a)
-                self.assertEqual(f'--writer-done {w}/out/a.stopped' in b, not flag, b)
+                self.assertEqual(f'--writer-done {w}/out/a.stopped --writer-gone-fd ' in b, not flag, b)
+                self.assertEqual('writer gone, log in place' in b, not flag, b)
                 self.assertTrue((w / 'out/a.stopped').is_file())
                 self.assertIn(f'B final re-read {"off" if flag else "on"}', r.stdout)
                 self.assertIn('--save-cap 10000', a)
