@@ -1,7 +1,8 @@
 # K170: a write under cache pressure fails with ENOMEM instead of waiting
 
 State on devel `0fc2c0748` (2026-11-27): **OPEN, FAIL: a flush that `write()` runs itself still fails at once, with `ENOMEM`** (unit probe) or `EIO` (from reading); see
-[State on devel](#state-on-devel-0fc2c0748-2026-11-27).
+[State on devel](#state-on-devel-0fc2c0748-2026-11-27). K171 as of `176d6b2c7` does not change this:
+[K171 and the open paths](#k171-and-the-open-paths-2026-11-27).
 
 ior comparison on devel `5360d98ee` (2026-11-27): **NOTRUN, not a reproducer** (the control failed in 2 of 48, under the 3 fixed in
 advance); see [the run](#ior-comparison-on-node9900-design-fixed-2026-11-27). The verdict below is the earlier branch rounds'.
@@ -597,7 +598,8 @@ so they show nothing about its behaviour. Behaviour without the fix is shown by 
 [Tests](#tests) (an earlier version of the drain test, on devel before the fix) and by the recorded `ced200c52` failures of
 [Replay delta](#replay-delta-on-ced200c52-2026-11-26).
 
-**Open path.** `python3 scripts/evidence/k170/open_flush_probe.py` exits 1 (also under Python 3.9.6):
+**Open path.** The open paths rest on a unit probe with storage and publishing stubbed, built on the Mac only; two of the four rows
+below are read from the code, not run. `python3 scripts/evidence/k170/open_flush_probe.py` exits 1 (also under Python 3.9.6):
 
     held=2528 unit_flush: write #8 returns -12; append burst flush: rc=-2, write() returns -12 (ENOMEM=-12)
 
@@ -634,7 +636,45 @@ on `65615f71e`). The 32-writer form is NOTRUN on current source, and no test sho
 
 **Fix size (not done).** One wait-and-retry within the write's deadline around the flush, for `fuse_unit_begin` and the append
 callers (the sync write shares `fsync`'s flush), with this probe turned into a test: one session. The care point: the writer holds its
-admission reservation while it would wait, and close and `fsync` share the same flush.
+admission reservation while it would wait, and close and `fsync` share the same flush. K171 adds wait scopes around these entries,
+but as of `176d6b2c7` no caller here waits on a refused copy ([below](#k171-and-the-open-paths-2026-11-27)).
+
+## K171 and the open paths (2026-11-27)
+
+Verdict: **FAIL: K171 as of `176d6b2c7` leaves all four open paths as they are; K170 needs a separate fix after it.** Items:
+[K170](../k/K170.md), [K171](../k/K171.md). Mac only (macOS 27.2 arm64, Apple clang 21.0.0, Python 3.15.2 and 3.9.6); no cluster,
+mount or host run. Sources, read through git from the unmerged branch `claude/k171-close-deadline-75ee53`: `c7241ac62` (the commit
+asked about, based on devel `5360d98ee`) and `176d6b2c7` (its head after it merged devel `0fc2c0748`). K171 is not complete (its own
+page: change 1 lacks commits 3 to 5, and the entry-scope commit can be dropped alone), so this does not predict what finally lands.
+
+**Why.** K171's statement that a `write()` whose buffer drain got BUSY now waits is, by reading, about the drain inside write
+admission: `fuse_write_admit_run` goes on to its wait on BUSY inside a wait scope. The open paths do not get BUSY. A refused drain
+copy is still `EFS_ERR_NOMEM` (the pool's status line is unchanged and the pressure allocation scope is opened at the same four
+places), and none of the four callers gained a branch for it.
+
+| Open `write()` path | `c7241ac62` | `176d6b2c7` | Shown by |
+| --- | --- | --- | --- |
+| Multi-chunk writes that share chunks, unit past 64 chunks | still `ENOMEM`, no wait for room | still `ENOMEM`, no wait for room | probe |
+| `O_APPEND` periodic publication | still `ENOMEM`, no wait for room | still `ENOMEM`, no wait for room | probe |
+| `O_APPEND` that finds pending units at reservation | the path is not in this source (it predates `d12219d21`) | still `EIO` | reading; the probe cannot tell, it does not run this path |
+| `O_SYNC` / `O_DSYNC` | still `EIO` | still `EIO` | reading; the probe cannot tell, it does not run this path |
+
+**Probe.** `scripts/evidence/k170/open_flush_probe.py` now compiles in the real `progress.c` where the tree has it, reads the real
+monotonic clock (the former constant would have put K171's scope end in the past) and exits 2 when it has not ended after 20 s
+(checked with a copy whose dirty copy sleeps: exit 2). On both commits and on this branch's devel source it printed the line above
+and exited 1 at once, with the scope's end 30 s away. From this branch's root, then remove the temporary directories:
+
+```bash
+for c in c7241ac62 176d6b2c7; do d=$(mktemp -d); git archive $c src include tests | tar -x -C "$d"; mkdir -p "$d/scripts/evidence/k170"; cp scripts/evidence/k170/open_flush_probe.py "$d/scripts/evidence/k170/"; python3 "$d/scripts/evidence/k170/open_flush_probe.py"; echo "$c exit $?"; done
+```
+
+**Limits.** Storage and publishing are stubs: writeback sync, the append lock, put windows, PUT, REPORT, the dirty set and the dirty
+copy (modelled by its one allocation). K171 changes the waits in writeback sync, the put window, PUT and REPORT, and the probe runs
+none of them, so whether a mount under K171 still reaches the refused copy (those waits may free buffers first) is not checked.
+By reading on both commits: `dcache_steal_dirty_budgeted` still allocates the copy before it clears the dirty mark and returns the
+allocator's status; `dcache_steal_dirty`, `dcache_flush_ino_pass`, `flush_pipe_drain` and `efs_dcache_flush_ino` pass that status up
+with no retry or wait for room (the drain first finishes the copies already taken). For `O_SYNC`, `efs_file_sync_error` answers `EIO` for a recorded writeback error or a stalled inode and otherwise
+passes `NOMEM` on, which `efs_fuse_fsync_ino` makes `EIO`.
 
 ## Row text proposed (for the coordinator)
 
@@ -642,10 +682,12 @@ admission reservation while it would wait, and close and `fsync` share the same 
 does not edit.
 
 - `docs/status/known-errors.md` (as of devel `e47017cc7`), K170 candidate line, "Why" cell: replace "The fix is on devel." with "Most
-  of the fix is on devel; a `write()` that first has to publish pending data can still fail at once (`ENOMEM` shown by a unit probe on
-  Nov 27, `EIO` from reading)." "What decides" cell: "Checked Nov 27: such a path is left, so the row stays open until its fix."
+  of the fix is on devel; a `write()` that first has to publish pending data can still fail at once (`ENOMEM` for two paths in a unit
+  probe with storage and publishing stubbed, built on the Mac only; `EIO` for two, read from the code)." "What decides" cell: "Checked
+  Nov 27: such a path is left, also with K171 `176d6b2c7`, so the row stays open until its own fix."
 - `docs/status/README.md`: "K170 on devel `0fc2c0748`: OPEN, a flush inside `write()` still fails at once (ENOMEM in a unit probe); the 48-pair
-  ior run was not a reproducer (old build 2 of 48, devel 0 of 48)."
+  ior run was not a reproducer (old build 2 of 48, devel 0 of 48). Probe on the Mac with storage and publishing stubbed, two of four
+  paths read from the code; K171 `176d6b2c7` does not close it."
 - A lone writer whose own REPORT is the only thing that can free memory waits to its deadline (replay progress is not counted as
   published); the wait is to be redesigned under D64 with K171.
 

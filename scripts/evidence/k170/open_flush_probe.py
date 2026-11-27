@@ -8,7 +8,8 @@ append_publish_burst and fuse_stat_errno (efs_fuse). The dirty copy is modelled 
 allocation; PUT, REPORT, locks and the dirty set are stubs.
 
 Control: with the headroom held, the pressure flush returns the budget status (the writer waits).
-Exit 1 while a write() path answers ENOMEM instead (OPEN), 0 when none of the two does.
+Exit 1 while a write() path answers ENOMEM instead (OPEN), 0 when neither of the two does,
+2 when the run has not ended after 20 s (a path waits: nothing frees the held headroom).
 Run: python3 scripts/evidence/k170/open_flush_probe.py
 """
 from pathlib import Path
@@ -37,6 +38,9 @@ def struct(name):
 unit_globals = ''.join(re.search(pat, w, re.M).group(0) + '\n' for pat in (
     r'^static struct unit_ino \*g_units\[.*$', r'^static pthread_mutex_t g_unit_mu.*$',
     r'^static pthread_cond_t g_unit_cv.*$', r'^static uint64_t g_unit_version.*$'))
+# K171's wait scopes, where the tree has them: the real progress.c, so a wait would be a real wait
+waits = ('#include "src/client/progress.c"\nuint64_t efs_net_deadline_ms(void){return efs_client_rpc_deadline_ms();}\n'
+         if (root / 'src/client/progress.c').exists() else '')
 code = r'''
 #include "efs/common.h"
 #include "efs/protocol.h"
@@ -45,6 +49,7 @@ code = r'''
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include "src/client/bufpool.c"
 void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}
 int efs_rdma_zc_region_add(void *p,size_t n){(void)p;(void)n;return 0;}
@@ -54,7 +59,7 @@ static uint64_t deadline;
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 int efs_client_rpc_past_deadline(void){return 0;}
-static uint64_t stats_now_ms(void){return 1000;}
+static uint64_t stats_now_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 static uint32_t data_chunk_size(void){return EFS_CHUNK_SIZE;}
 static int virt_kind(efs_ino_t i){(void)i;return 0;}
 static int efs_ino_has_unpublished(efs_ino_t i){(void)i;return 1;}
@@ -77,7 +82,7 @@ static int flush_pipe_drain(struct flush_pipe *p){return p->rc;}
 static int dcache_steal_dirty_budgeted(efs_ino_t i,uint32_t c,uint8_t **copy,uint32_t *len,uint64_t *bg,uint64_t *seq,uint32_t *o,uint32_t *n,struct efs_chunk_entry *obs,int *have){
  (void)i;(void)c;(void)bg;(void)seq;(void)o;(void)n;(void)obs;(void)have;int rc;
  *copy=efs_buf_alloc_result(EFS_CHUNK_SIZE,&rc);*len=EFS_CHUNK_SIZE;return *copy?1:rc;}
-''' + fn(f, 'fuse_stat_errno') + re.search(r'^#define UNIT_BUCKETS.*$', w, re.M).group(0) + '\n' + struct('unit_span') + struct('unit_ino') + unit_globals + fn(w, 'unit_find') + r'''
+''' + waits + fn(f, 'fuse_stat_errno') + re.search(r'^#define UNIT_BUCKETS.*$', w, re.M).group(0) + '\n' + struct('unit_span') + struct('unit_ino') + unit_globals + fn(w, 'unit_find') + r'''
 /* REPORT stub: it published the file, so its units retire. */
 int efs_client_report_dirty_ino(efs_ino_t ino,int s){(void)s;pthread_mutex_lock(&g_unit_mu);struct unit_ino *u=unit_find(ino,0);if(u)u->n=0;pthread_mutex_unlock(&g_unit_mu);return EFS_OK;}
 ''' + ''.join(
@@ -118,4 +123,8 @@ with tempfile.TemporaryDirectory(prefix='efs-k170-open-') as d:
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) +
                    ['-std=gnu11', '-D_GNU_SOURCE', '-w', '-pthread', '-I' + str(root), '-I' + str(root / 'include'),
                     '-I' + str(root / 'src/client'), str(p), '-o', str(p.with_suffix(''))], check=True)
-    sys.exit(subprocess.run([str(p.with_suffix(''))], timeout=20).returncode)
+    try:
+        sys.exit(subprocess.run([str(p.with_suffix(''))], timeout=20).returncode)
+    except subprocess.TimeoutExpired:
+        print('waited: no answer after 20 s while drain scratch is held')
+        sys.exit(2)
