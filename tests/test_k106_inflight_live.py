@@ -160,9 +160,11 @@ for _n, _t in (('readsegment', 'EFS_MSG_GET_SEGMENT'), ('readpack', 'EFS_MSG_PAC
     KINDS[_n] = (_t, _mkr())
 
 
-# K106: the first REPORT is held in the member, the member stops, the client cuts and repeats it; with the member still stopped
-# the file is rewritten; the member resumes and runs the held first copy. The newer bytes must stand (K122).
+# K106: the first REPORT with chunk records is held in a member, the member stops, the client cuts and repeats it; with the member
+# still stopped the file is rewritten; the member resumes, is made leader again and runs the held first copy, which so reaches
+# the publish path. The newer bytes must stand (K122).
 NEWER = bytes(reversed(DATA))
+NREC = 3  # chunk records DATA's REPORT carries: the hold matches this count, not an earlier REPORT without records
 KINDS['reportrewrite'] = ('EFS_MSG_REPORT_CHUNKS', lambda m, rd: (write_op(m, 'w-reportrewrite'), lambda v: v is True))
 
 
@@ -188,9 +190,10 @@ def late_copy_ran(c, held):
 
 
 def msg_type(work, name):
+    """The value of a protocol.h constant expression, from the compiler."""
     src = work / 'layout.c'
-    src.write_text('#include <stdio.h>\n#include "efs/protocol.h"\n'
-                   f'int main(void){{printf("%u",(unsigned){name});return 0;}}\n')
+    src.write_text('#include <stddef.h>\n#include <stdio.h>\n#include "efs/protocol.h"\n'
+                   f'int main(void){{printf("%u",(unsigned)({name}));return 0;}}\n')
     subprocess.run(['cc', '-std=gnu11', '-I' + str(root / 'include'), str(src), '-o', str(work / 'layout')], check=True)
     return int(subprocess.run([str(work / 'layout')], check=True, capture_output=True, text=True).stdout)
 
@@ -218,8 +221,11 @@ def run(name):
         m = k.Mount(c, 1, 'mnt')
         rd = k.Mount(c, 1, 'rd')  # a second mount: nothing cached, so a read goes to a member
         op, check = setup(m, rd)
+        at = '-1 0'  # any body
+        if name == 'reportrewrite':
+            at = f'{msg_type(work, "offsetof(struct efs_msg_report_chunks, count)")} {NREC}'
         for i in ((1,) if name in SINGLE_HOLD else (1, 2, 3)):
-            holds[i].write_text(f'{mtype} -1 0 {fifo}\n')
+            holds[i].write_text(f'{mtype} {at} {fifo}\n')
         res = {}
 
         def body():
@@ -252,6 +258,8 @@ def run(name):
             if name == 'reportrewrite' and not t.is_alive() and 'error' not in res:
                 rewrite(m)
             c.procs[held].send_signal(signal.SIGCONT)
+            if name == 'reportrewrite':
+                k.place_leaders(c, held, groups=(0, 2), timeout=30)  # a follower would only bounce the late copy
             if t.is_alive():
                 t.join(timeout=60)
                 result = 'still-waiting'

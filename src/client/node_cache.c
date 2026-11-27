@@ -610,6 +610,18 @@ void efs_client_node_note_fail(efs_node_id_t node_id)
     pthread_mutex_unlock(&g_client.conn_lock[idx]);
 }
 
+/* K106, conn_lock[idx] held, the member found silent: end the wait on slot s's socket. A reply already
+ * queued is not cut: its owner reads it and the conn stays usable. */
+static int node_cut_slot_locked(int idx, int s, int fd)
+{
+    struct pollfd rp = {.fd = fd, .events = POLLIN};
+    if (poll(&rp, 1, 0) > 0 && (rp.revents & POLLIN))
+        return 0;
+    shutdown(fd, SHUT_RDWR);
+    g_client.conn_wait[idx][s] = CONN_WAIT_CUT;
+    return 1;
+}
+
 enum { NODE_EX_FAILED = 0, NODE_EX_ANSWERED = 1, NODE_EX_SILENT = 2 };
 
 /* One real exchange with a peer: connect and have the protocol declaration
@@ -941,8 +953,14 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
                     if (g_client.node_fail_streak[idx] < 1000)
                         g_client.node_fail_streak[idx]++;
                     if (g_client.node_fail_streak[idx] >= EFS_NODE_DOWN_FAILS &&
-                        g_client.node_down_until_ms[idx] <= now)
+                        g_client.node_down_until_ms[idx] <= now) {
                         g_client.node_down_until_ms[idx] = now + EFS_NODE_DOWN_MS;
+                        /* K106: marked by silence, the dials still waiting on the member end too: a new
+                         * one would be refused, and these could only wait out their own bound. */
+                        for (int s = 0; silent && s < n; s++)
+                            if (g_client.conn_dial_fd[idx][s])
+                                node_cut_slot_locked(idx, s, g_client.conn_dial_fd[idx][s] - 1);
+                    }
                 }
                 pthread_cond_signal(&g_client.conn_cv[idx]);
                 pthread_mutex_unlock(&g_client.conn_lock[idx]);
@@ -1141,14 +1159,8 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
                         int dial = g_client.conn_dial_fd[idx][s] - 1;
                         int fd = dial >= 0 ? dial :
                                  g_client.conn_wait[idx][s] == 1 && g_client.conn[idx][s] ? g_client.conn[idx][s]->fd : -1;
-                        if (fd < 0)
+                        if (fd < 0 || !node_cut_slot_locked(idx, s, fd))
                             continue;
-                        /* A reply already queued is not cut: its owner reads it and the conn stays usable. */
-                        struct pollfd rp = {.fd = fd, .events = POLLIN};
-                        if (poll(&rp, 1, 0) > 0 && (rp.revents & POLLIN))
-                            continue;
-                        shutdown(fd, SHUT_RDWR);
-                        g_client.conn_wait[idx][s] = CONN_WAIT_CUT;
                         if (dial >= 0)
                             dials++;
                         else
