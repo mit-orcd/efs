@@ -1,0 +1,228 @@
+# Append prepared admission — Linux qualification
+
+Verdict: **INCOMPLETE — do not merge on this evidence alone.** Focused Linux checks pass; the broad native gate stopped on disk-accounting churn, both broad sanitizer lanes pass, and required host/topology gates remain open.
+
+The private integration starts at devel `19bdc27db5ad9fa86ecfce9b14e4d32cb517590d`.
+It preserves K170 nonappend refusal and the devel latch/reclaim corrections.
+The prepared-admission product change is selected from `8c4b69553a6bec8365e1e943553a1a9f2bee2a3d`;
+the earlier provisional prefix protocol is excluded. Only its independent
+ordering counterexample script was retained. The baseline reproducer remains
+for `6c96f5458edc76b091ee23ce626094c4b10588c2`.
+
+Current qualification source is `258efeeb477f128a374146af14805d335b4fb23a`.
+Focused results below passed again on that source in `round4` and `round4-final`.
+Coordinator-only commits `57cd24eaa` and `7c4a12fac` isolate and shorten scratch paths;
+product, include, tests and Makefile bytes remain those of the tested source.
+The original physical EIO investigation and crash-safe unused-tail reclamation
+are not closed by this work. No shared devel edit, merge, push or soak restart.
+
+## Defects found and corrected
+
+1. The integrated prepared fixture expected `write_accept_begin` to return -1.
+   Current K170 deliberately returns -EAGAIN. Corrected the fixture expectation;
+   preserved the initial assertion failure.
+2. `host_append_extent` rejected a cold metadata owner without a local data-export
+   object, returning EFS_ERR_INVAL and causing mounted K129 initial writes to
+   return EIO. The retained reproduction logged `append_rsv ... rc=-5`.
+   Commit `4a39414ef` uses the same default geometry as GETCHUNKS and lane
+   bootstrap for the single formatted default export. Its source-bound control
+   covers a cold owner and still rejects an unrepresentable extent.
+3. Prepared admission mislabeled a final foreign-OPEN refusal as local EAGAIN
+   after fencing/releasing its probe identity. The mounted dead-appender gate
+   requires the existing EIO behavior. Commit `1006d3f30` excludes a foreign
+   refusal from the no-reservation/local-admission EAGAIN path. A new extracted
+   reserve-loop regression fails before the fix and passes afterward.
+
+4. Prepared admission retained an empty publication-unit row and span after a
+   small append or pre-reservation allocation failure. Commit `258efeeb4`
+   counts prepared-stage references under the unit mutex and removes an empty
+   row only after the final stage releases it. A regression fails before the
+   fix and verifies both allocation refusal and two stages sharing one row.
+   Pending publication spans remain owned by the existing publication path.
+
+The original 35-command runner hid successful stdout, including mounted SKIPs
+before binaries existed. Its pre-build zero exit codes are not mounted proof.
+The runner now exposes stdout and makes SKIP/NOTRUN produce INCOMPLETE. The final
+post-build run executed all 35 with zero skips. Two infrastructure failures are
+also retained: a missing tests/faults/efsd prerequisite and reuse of an earlier
+failed systemd unit name. Neither was a product PASS; both had empty closure.
+
+## Environment and containment
+
+node9901, Linux x86-64 5.14.0-503.38.1.el9_5, GCC 11.5.0 (Red Hat 11.5.0-14),
+two AMD EPYC 9474F 48-core sockets / 192 logical CPUs; private libfuse under
+/data1/efs/deps/libfuse. fstor007 had a foreign six-member IOR run and node9900
+had a foreign S6 workload; neither was touched. node9901 was admitted last,
+with three quiet observations and load around 2. Its protected live orcd-mini
+cluster remained unchanged. All qualification processes ran as erbmi1.
+
+Private native scratch: /tmp/efs-append-q26. Evidence:
+~/efs-artifacts/append-q26-node9901. CPU affinity 0–3 verified inside workers;
+cpu.max unavailable. Actual memory.max=8589934592; pids.max=256 for builds and
+fixtures, 2048 for runtime lanes. MemorySwapMax=0. Every service has finite
+RuntimeMaxSec and KillMode=control-group. No test deadline was widened.
+
+The unchanged qualified disk_measure.py scans all owned scratch plus the
+entire retained evidence root every three seconds, with a 15-second scan
+ceiling and at most three whole-scan attempts only for RETRY_MISSING.
+Aggregate allocated-block cap 20 GiB; free floor 5 GiB, admission 10 GiB.
+Both native and evidence backing filesystems had more than 10 GiB free.
+Mount views are excluded using the scanner's kernel-enforced checks. Across
+retained successful samples, peak owned allocation was 15,052,537,856 bytes
+and the slowest scan was 3.825s; the three missing-file scans are separately
+recorded as a failed accounting gate, not successful samples.
+
+## Passing focused results on the tested source
+
+- Separate full normal and EFS_FAULTS=1 builds; fault test-daemon prerequisite.
+- All 35 candidate commands, zero skipped. Includes real K129 idle/dead,
+  K137 shared/foreign and K142 ordering checks after binaries exist.
+- Prepared cache/admission, reserve ordering, owner extent and acceptance gate
+  under GCC ASan+UBSan and TSan.
+- Two real mounts, three TCP members, 4 GiB quotas: preserved 131069-byte prefix
+  with cross-chunk appends (EOF 262160), peer truncate followed by append
+  (EOF 114), 8 writers across two mounts, all 256 unique 4096-byte records
+  exactly once; warm and fresh-client remount readbacks.
+- Qualification-only LD_PRELOAD shim at real fuse_buf_copy: 32-byte request
+  copies/accepts 16 bytes; a separate copy returns ENOMEM before reservation.
+  Subsequent appends leave exactly 120 bytes, no unused tail, on both mounts
+  and after remount. Product binaries unchanged; shim hash is recorded.
+- Charged-drain O_APPEND cases reuse the qualified K170 lifecycle and assertions:
+  16 writers ×16×2 MiB, hard/drain/slab=256/64/32 MiB. Release observed about
+  0.813 s after writer launch, 1848 bodies held/released, complete payloads
+  verified after remount. Deadline case: 2480 bodies held/released, all 16 writers EAGAIN, same-inode
+  product-expiry logs, a nonempty acknowledged prefix (1048528 bytes), recovery
+  fsync/close and exact prefixes/EOF after remount. No natural-cause or malloc
+  failure inference is made from the charged-drain hook.
+
+Focused stages and Stage2 closed with empty cgroups/mounts and no guard failure.
+The broad native guard stop and manual mount cleanup are recorded separately
+below. Broad sanitizer verdicts and final bulk pruning are recorded below.
+
+## Superseded run closure
+
+Round3 broader native suite was intentionally stopped after the lifetime defect
+was found. It is INCOMPLETE, not PASS; its broad sanitizer stages were not run.
+The owned service was stopped, two disconnected case-795 FUSE mounts explicitly
+unmounted, and empty process/mount closure checked. Text receipts were preserved
+under `~/efs-artifacts/append-q26-node9901/retained-superseded`; six completed
+superseded source/build trees were pruned with `~/bin/edelete --force --delete`.
+See `PRUNED.txt` there. The corrected round4 starts afresh.
+
+Final-source failover: W52 20000 records / four writers PASS (189.14s),
+step-down 8000 records / four writers PASS (129.62s), injected lost reservations
+2000 records / four writers plus peer writer PASS (33.98s), exactly four
+expected holes and no extra holes. Native/fresh-client remount checks included.
+
+Final-source setup failures retained: `round4/append-release` refused an old
+scratch path before launch; `round4-rest` could not create the safe-stop control
+socket with a long fixture path; `round4-tail` refused a port still unavailable
+from the preceding attempt. All closed empty; `round4-final` with short unique
+paths passed both pressure cases (15.16s, 35.28s). No product bytes changed for
+these retries and no deadline was increased.
+
+Stage2: identity PASS; topology NOTRUN because three members on one loopback
+host are outside the declared matrix shapes (regression evidence only).
+Stage2 finished with eight PASS, zero FAIL, one NOTRUN in 107.07s.
+Its cgroup and mounts closed empty; broad suites run separately because the
+nonpassing topology verdict stops the sequential coordinator.
+
+## Build identities (SHA-256)
+
+
+round4/normal-binaries.json
+
+| Binary | SHA-256 |
+| --- | --- |
+| efsd | `4b24d83ce4f0524416bbe1096fc09f1223fcd708e4ca394c2eb330e46f889e8c` |
+| efs-fuse | `d8d16f87bac1a40966dedc83292741cf5de5757bd90ed410e5d5bd3caa2041c7` |
+| efs-mgmt | `2d2beda90d9b24f1cd5fadf910c33178b7bfc8e40269266f01f436235ad4a228` |
+
+round4/fault-binaries.json
+
+| Binary | SHA-256 |
+| --- | --- |
+| efsd | `15208f0a1c4c6a2c0a4c8a8d64dd910aeecbddc8b066511284f2717dff35a561` |
+| efs-fuse | `650e78607f69f12609b17a4966fbff1c2dcd5a0fb02503029ff634b1f08ae864` |
+| efs-mgmt | `244fce9e90d5c86cbe605d61a6a4232deaf3448ed8793386ad0222d6fc12727a` |
+
+## Reproduction
+
+Start from source `258efeeb477f128a374146af14805d335b4fb23a`; use the coordinator
+from `7c4a12fac` for short isolated scratch names. Prepare fresh `normal` and
+`fault` archives under an admitted private native root. Set `OWNER` to
+`efs-append-linux-qualification-20261126` and `SOURCE` to the full source ID.
+The coordinator records exact commands, build hashes, containment, disk scans,
+and closure. Its external output root is intentionally restricted to the
+owned `~/efs-artifacts/append-q26-node9901` tree. Run one stage at a time:
+
+```sh
+python3 /tmp/efs-append-q26/retry-controller.py supervise \
+  --root /tmp/efs-append-q26 \
+  --out "$HOME/efs-artifacts/append-q26-node9901/NEW-ATTEMPT" \
+  --source 258efeeb477f128a374146af14805d335b4fb23a --stage STAGE
+```
+
+Stages: `build fixture-build postbuild-retry append-mounted append-copy
+focused-san extra-san append-release append-deadline failover stage2 full
+asan tsan`. Stop on a nonzero stage, retain its verdict, inspect closure and
+its cause before resuming independent gates with a fresh output directory.
+Never reuse a raw output directory. Source/build trees, stores and payloads
+are disposable only after owned cgroups and mounts are empty. Preserve text
+logs/results outside Git and record bulk deletion in `PRUNED.txt`.
+
+Local baseline comparison: `scripts/evidence/append-tail/repro.py` against the
+frozen baseline (see [baseline evidence](append-reservation-tail-20261125.md));
+`check_baseline.py FROZEN_BASELINE_CHECKOUT` verified six failing cases and
+two successful controls locally. The source-bound ordering probe and four deliberate
+mutations run in `check_candidate.py`. Graph rebuild and all 13 graph tests
+passed after the product fix; graph coverage warnings are not runtime proof.
+
+## Broad native blocker
+
+`round4-broad` is **INCOMPLETE**. Its last progress marker was 8/873 commands,
+zero failures and zero NOTRUN at that point; this is not a suite verdict.
+The unchanged disk scanner returned `RETRY_MISSING` on three whole scans while
+case-798's native store files disappeared during cleanup. The guard exhausted
+its three-attempt limit and stopped the owned service. No cap, scanner timeout,
+retry count or test budget was relaxed. Raw `guard-retries.jsonl` and
+`full-closure.json` retain the exact missing paths and timestamps.
+Two disconnected case-795 FUSE mounts were then explicitly unmounted; empty
+cgroup/mount closure is recorded in `manual-closure.txt`. Text logs and progress
+were copied to `round4-broad/retained` before disposable scratch was pruned.
+The independent broad ASan/UBSan and TSan lanes passed under `round4-san`.
+
+The required wave gates on both fstor007 and node9900 have not passed on this
+source. node9900 still had a foreign S6 decoder workload on the last check;
+fstor007 became idle later, but no second workload was launched against the
+shared four-CPU allocation. This node9901 loopback regression qualification
+cannot substitute for those merge gates or for a declared distributed topology.
+
+## Broad sanitizers and final disposition
+
+- ASan+UBSan: **PASS, 86 run, zero failed**, 512s test sequence; complete command
+  including build 674.88s. Log SHA-256
+  `e81e4882fae4d8ba5ebdd1a94d25f106e5ef3ed4c0eb37b9916c812829655d7e`.
+- TSan: **PASS, 72 run, zero failed**, 801s test sequence; complete command
+  including build 857.05s. Log SHA-256
+  `ceac3efc43ba87d4668428e3e2d1afe0bb97355f17c2d52b7a65f7a86a0a4795`.
+- Both sanitizer closures have no remaining processes, mounts or guard failures.
+  Sanitized binary hashes are in `round4-san/{asan,tsan}-binaries.json`; complete
+  compiler/build logs and per-entry sanitizer reports remain external.
+- All 14 focused ASan/UBSan/TSan logs were also scanned for nonfatal sanitizer
+  diagnostics: zero matches (`round4/focused-sanitizer-log-audit.json`).
+
+**Not merge-ready.** The broad native gate is INCOMPLETE due to the accounting
+blocker above. The required two-host wave gates and declared topology have not
+passed. The original physical-EIO investigation, crash-safe unused-tail
+reclamation, frozen P1/private A/B and Stage3 performance acceptance remain open.
+This work makes no performance or full-release acceptance claim.
+
+Final cleanup: after verifying all owned services stopped and no owned mounts
+remained, text logs/reports were retained under
+`~/efs-artifacts/append-q26-node9901`, including `final-native/` and `driver/`.
+Both sanitizer build trees and `/tmp/efs-append-q26` were removed with
+`~/bin/edelete --force --delete`. See external `final-closure.json` and
+`PRUNED.txt`; earlier setup failures, guard stop and manual mount closures remain
+available. No shared devel, live cluster, other owner workload, push or soak
+restart was performed. Parent owns integration after the open gates are resolved.
