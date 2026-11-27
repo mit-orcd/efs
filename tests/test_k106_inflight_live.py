@@ -10,7 +10,9 @@ then resumes it and lets the held first copy run late. Per kind it prints one li
 and, on result ok, checks the effect happened once (the late first copy meets the op-id receipt or is a read).
 Usage: test_k106_inflight_live.py KIND... (no argument: every kind); with K106_EXPECT_VERDICTS=<n> a kind fails when it waited longer than n node-waiter verdicts.
 Not in `make test-long` as a table run; the narrow gate scenarios are tests/test_k114_read_sites_live.py (getchunks, query, mkdir) and
-`commit`, `report` and `reportrewrite` here with K106_EXPECT_VERDICTS=2."""
+`commit`, `report` and `reportrewrite` here with K106_EXPECT_VERDICTS=2. `reportlate` (by hand): as `report`, but the member
+stays live with the REPORT held for K106_LATE seconds (3.5) before it stops, past the point where a verdict fits the sync
+REPORT's 8 s."""
 import os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -168,6 +170,10 @@ NREC = 3  # chunk records DATA's REPORT carries: the hold matches this count, no
 KINDS['reportrewrite'] = ('EFS_MSG_REPORT_CHUNKS', lambda m, rd: (write_op(m, 'w-reportrewrite'), lambda v: v is True))
 
 
+LATE = float(os.environ.get('K106_LATE', 3.5))
+KINDS['reportlate'] = ('EFS_MSG_REPORT_CHUNKS', lambda m, rd: (write_op(m, 'w-reportlate'), lambda v: v is True))
+
+
 def rewrite(m):
     fd = os.open(m.path / 'w-reportrewrite', os.O_WRONLY)
     try:
@@ -252,6 +258,8 @@ def run(name):
             for i in (1, 2, 3):
                 if i != held:
                     holds[i].unlink(missing_ok=True)  # the other members must not hold a retry
+            if name == 'reportlate':
+                time.sleep(LATE)  # the scenario's input: the halt comes this long after the member took the request
             c.procs[held].send_signal(signal.SIGSTOP)
             t0 = time.monotonic()
             t.join(timeout=MAXWAIT)
@@ -297,7 +305,7 @@ def run(name):
     return 0
 
 
-WRITE_KINDS = ('ticket', 'report', 'commit', 'putchunk', 'putsegment')
+WRITE_KINDS = ('ticket', 'report', 'reportlate', 'commit', 'putchunk', 'putsegment')
 META_KINDS = ('create', 'createfile', 'xattr', 'append', 'unlink', 'rename', 'chmod', 'link')
 
 

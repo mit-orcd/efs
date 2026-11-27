@@ -293,6 +293,7 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py dial_cut
 	python3 tests/test_node_waiter_cut.py dial_marked
 	python3 tests/test_node_waiter_cut.py dial_counted
+	python3 tests/test_node_waiter_cut.py dial_answered
 	python3 tests/test_report_inode_only.py
 	python3 tests/test_pack_budget.py
 	python3 tests/test_pack_select.py

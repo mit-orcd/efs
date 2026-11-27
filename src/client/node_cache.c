@@ -880,6 +880,7 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
                 (errno == ENOMEM || errno == ENOBUFS || errno == EAGAIN ||
                  errno == EMFILE || errno == ENFILE);
             struct efs_conn *nc = NULL;
+            int redial = 0; /* the declaration was answered on a socket a silent mark had shut */
             if (fd >= 0) {
                 efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
                 efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
@@ -907,8 +908,9 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
                     g_client.conn_dial_fd[idx][free_slot] = 0;
                     pthread_mutex_unlock(&g_client.conn_lock[idx]);
                     if (drc != EFS_OK || cut) {
-                        /* a verdict, or the local bound ran out (not the caller's) */
-                        silent = cut || (!caller_bound && efs_net_remaining_ms(INT_MAX) == 0);
+                        /* a verdict, or the local bound ran out (not the caller's); an answer is never silence */
+                        redial = drc == EFS_OK;
+                        silent = !redial && (cut || (!caller_bound && efs_net_remaining_ms(INT_MAX) == 0));
                         static int warned;
                         if (!cut && __sync_fetch_and_add(&warned, 1) < 5)
                             fprintf(stderr, "efs-fuse: node %u refused or did not answer the "
@@ -936,6 +938,16 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
                 }
             }
             efs_client_rpc_set_deadline_ms(previous);
+            if (redial) {
+                /* K106: the member answered, so it is up; drop the mark and dial again inside this checkout */
+                pthread_mutex_lock(&g_client.conn_lock[idx]);
+                g_client.node_mute[idx] = 0;
+                g_client.node_fail_streak[idx] = 0;
+                g_client.node_down_until_ms[idx] = 0;
+                g_client.conn_busy[idx][free_slot] = 0;
+                pthread_cond_signal(&g_client.conn_cv[idx]);
+                continue;
+            }
             if (!nc) {
                 pthread_mutex_lock(&g_client.conn_lock[idx]);
                 g_client.conn_busy[idx][free_slot] = 0;

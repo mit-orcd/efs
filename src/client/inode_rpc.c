@@ -1070,8 +1070,10 @@ static int rpc_type_mutates(uint8_t type, const void *req, uint32_t req_len)
  * nonblocking FLOCK (grant or unlock) join with their full op-id suffix (K114, U4 receipts: a stored
  * terminal result answers a delayed first copy, tests/test_k114_false_cut.py). A blocking WAIT never
  * joins: it needs cancellation and duplicate-waiter semantics. A REPORT with a publication id
- * joins (K106): its repeat is the same bytes under the same id, as after its 8 s expiry, and a late
- * first copy is refused at apply by the ticket floor or, before the settle, by late_image (K122). */
+ * joins (K106): its repeat is the same bytes under the same id, as after its 8 s expiry. A late first
+ * copy is refused at apply by the ticket floor or, before the settle, by late_image, with the exception
+ * docs/status/k/K122.md still lists: a direct PUT carries no byte order, so late_image falls back to
+ * ticket order and an older flush can publish over a direct write. The 30 s expiry allows that order too. */
 static int rpc_reply_wait_cut(uint8_t type, const void *req, uint32_t req_len)
 {
     if (!rpc_type_mutates(type, req, req_len) || rpc_identified(type, req_len))
