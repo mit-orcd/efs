@@ -68,8 +68,11 @@ static void at_time(uint64_t at, void (*fn)(void *), void *arg)
     assert(nev < 64 && (!nev || script[nev - 1].at <= at));
     script[nev++] = (struct ev){ at, fn, arg };
 }
+static __thread int cancel_here;
 uint64_t efs_wait_now_ms(void)
 {
+    if (cancel_here)                /* a cancel point inside the victim's wait */
+        pthread_testcancel();
     if (on_now && pthread_equal(pthread_self(), main_thread)) {
         void (*fn)(void) = on_now;
         on_now = NULL;
@@ -380,6 +383,78 @@ static void case_line_ends(void)
     t = now;                        /* no scope: the caller's end only */
     assert(take(NULL, t + 3 * B) == EFS_ERR_BUSY && now == t + 3 * B);
     line_done();
+}
+
+/* A cancel during a wait takes effect after it: the wait ends as it would
+ * have, and nothing of the waiter stays behind. */
+static int gate_open, past_wait;
+static uint64_t victim_slept;
+static void *victim(void *arg)
+{
+    int kind = (int)(intptr_t)arg;
+    my_slept = &victim_slept;
+    struct efs_wait_scope me;
+    ENTER(me);
+    if (kind == 0) {
+        struct efs_wait w;
+        efs_wait_begin(&w);
+        pthread_mutex_lock(&gmu);
+        while (!gate_open)
+            assert(efs_wait_cond(&w, &gcv, &gmu, NULL, 0) == EFS_OK);
+        pthread_mutex_unlock(&gmu);
+        efs_wait_end(&w, NULL);
+    } else if (kind == 1) {
+        cancel_here = 1;
+        assert(take(NULL, UINT64_MAX) == EFS_OK); /* an end: it reads the clock */
+        cancel_here = 0;
+    } else {
+        cancel_here = 1;
+        assert(efs_qlock_lock(&lock, 7, "victim") == EFS_OK);
+        cancel_here = 0;
+        efs_qlock_unlock(&lock);
+    }
+    LEAVE(me);
+    __atomic_store_n(&past_wait, 1, __ATOMIC_RELEASE);
+    pthread_testcancel();
+    return NULL;
+}
+static void case_thread_cancel(void)
+{
+    for (int kind = 0; kind < 3; kind++) {
+        reset();
+        line_reset();
+        gate_open = past_wait = 0;
+        victim_slept = 0;
+        if (kind == 2)
+            holder(&A);
+        pthread_t th;
+        assert(!pthread_create(&th, NULL, victim, (void *)(intptr_t)kind));
+        UNTIL(LOAD(victim_slept) > 0);
+        assert(!pthread_cancel(th));
+        if (kind == 2) {
+            now += 2000;            /* past the lock's one-second report */
+            uint64_t slept = LOAD(victim_slept);
+            efs_cv_broadcast(&lock.cv);
+            UNTIL(LOAD(victim_slept) > slept);
+        }
+        if (kind == 0) {
+            pthread_mutex_lock(&gmu);
+            gate_open = 1;
+            efs_cv_broadcast(&gcv);
+            pthread_mutex_unlock(&gmu);
+        } else if (kind == 1) {
+            make_room(1, 1);
+        } else {
+            act(&A, c_unlock);
+        }
+        void *how = NULL;
+        assert(!pthread_join(th, &how));
+        assert(how == PTHREAD_CANCELED && LOAD(past_wait));
+        assert(!lock.held && !lock.head);
+        line_done();
+        if (kind == 2)
+            done(&A);
+    }
 }
 
 static void case_free_lock(void)
@@ -1944,7 +2019,7 @@ int main(int argc, char **argv)
         K(handoff), K(merge), K(moved), K(joined_job), K(old_release),
         K(queue_moves), K(no_overtake), K(cancel), K(cancel_before_sleep),
         K(cancel_sleeping), K(cancel_lock), K(reported_once),
-        K(short_wait_silent), K(timeout_log),
+        K(short_wait_silent), K(timeout_log), K(thread_cancel),
     };
     int ran = 0;
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++)
@@ -2322,7 +2397,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     r = run(exe, sys.argv[1:])
     passed(r, 'stepped')
     if not sys.argv[1:]:
-        assert 'RAN 57\n' in r.stdout, r.stdout
+        assert 'RAN 58\n' in r.stdout, r.stdout
         once = between(r.stderr, 'once')
         assert once == ['append-wait ino=9 waited_ms=1000 holder_ino=7 holder_op=closer '
                         'held_ms=1000 progress_ms_ago=500 step_bound_ms=0'], once

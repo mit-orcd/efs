@@ -579,8 +579,18 @@ static void cv_unlist(struct efs_cv *c, struct efs_sleeper *me)
     *at = me->next;
 }
 
-int efs_wait_cond(struct efs_wait *w, struct efs_cv *c, pthread_mutex_t *mu,
-                  const struct efs_progress *source, uint64_t wake_ms)
+/* A waiter is linked into progress.c's lists and its caller's line from its own
+ * stack, and sleeps holding state_mu: no cancellation point may unwind it.
+ * Returns the state to restore. */
+static int cancel_off(void)
+{
+    int was = PTHREAD_CANCEL_ENABLE;
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &was);
+    return was;
+}
+
+static int wait_cond(struct efs_wait *w, struct efs_cv *c, pthread_mutex_t *mu,
+                     const struct efs_progress *source, uint64_t wake_ms)
 {
     require(c->made == CV_MADE, "a wait on a condition efs_cv_init did not make");
     struct efs_progress *own = own_record();
@@ -651,6 +661,15 @@ int efs_wait_cond(struct efs_wait *w, struct efs_cv *c, pthread_mutex_t *mu,
     return rc && rc != ETIMEDOUT ? EFS_ERR_IO : EFS_OK;
 }
 
+int efs_wait_cond(struct efs_wait *w, struct efs_cv *c, pthread_mutex_t *mu,
+                  const struct efs_progress *source, uint64_t wake_ms)
+{
+    int was = cancel_off();
+    int rc = wait_cond(w, c, mu, source, wake_ms);
+    pthread_setcancelstate(was, NULL);
+    return rc;
+}
+
 void efs_wait_end(struct efs_wait *w, const struct efs_progress *source)
 {
     if (t_scope && source && source != t_scope->rec)
@@ -680,9 +699,9 @@ struct efs_line_waiter {
     uint64_t served_ms; /* the last time a waiter ahead was served */
 };
 
-int efs_line_wait(struct efs_line *l, pthread_mutex_t *mu,
-                  int (*ready)(const void *arg), const void *arg,
-                  uint64_t end_ms)
+static int line_wait(struct efs_line *l, pthread_mutex_t *mu,
+                     int (*ready)(const void *arg), const void *arg,
+                     uint64_t end_ms)
 {
     if (!l->head && ready(arg))
         return EFS_OK;
@@ -721,6 +740,16 @@ int efs_line_wait(struct efs_line *l, pthread_mutex_t *mu,
     }
     if (!prev && l->head) /* a new head, which may have room at once */
         efs_cv_broadcast(&l->cv);
+    return rc;
+}
+
+int efs_line_wait(struct efs_line *l, pthread_mutex_t *mu,
+                  int (*ready)(const void *arg), const void *arg,
+                  uint64_t end_ms)
+{
+    int was = cancel_off();
+    int rc = line_wait(l, mu, ready, arg, end_ms);
+    pthread_setcancelstate(was, NULL);
     return rc;
 }
 
@@ -804,7 +833,7 @@ static void qlock_unqueue(struct efs_qlock *l, struct efs_qlock_waiter *me)
         l->tail = prev;
 }
 
-int efs_qlock_lock(struct efs_qlock *l, uint64_t ino, const char *op)
+static int qlock_lock(struct efs_qlock *l, uint64_t ino, const char *op)
 {
     pthread_mutex_lock(&l->mu);
     if (!l->held && !l->head) {
@@ -844,6 +873,14 @@ int efs_qlock_lock(struct efs_qlock *l, uint64_t ino, const char *op)
     if (rc == EFS_OK)
         qlock_take(l, ino, op);
     pthread_mutex_unlock(&l->mu);
+    return rc;
+}
+
+int efs_qlock_lock(struct efs_qlock *l, uint64_t ino, const char *op)
+{
+    int was = cancel_off(); /* the report's write is a cancellation point */
+    int rc = qlock_lock(l, ino, op);
+    pthread_setcancelstate(was, NULL);
     return rc;
 }
 

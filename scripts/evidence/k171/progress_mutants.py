@@ -201,6 +201,15 @@ MUTANTS = {
     'a new job leaves the relays asleep': (
         '    pthread_mutex_lock(&state_mu);\n    relays_wake(rec);\n    pthread_mutex_unlock(&state_mu);\n',
         ''),
+    'a wait can be cancelled': (
+        '    int was = cancel_off();\n    int rc = wait_cond(', '    int was = PTHREAD_CANCEL_ENABLE;\n    int rc = wait_cond('),
+    'a line wait can be cancelled': (
+        '    int was = cancel_off();\n    int rc = line_wait(', '    int was = PTHREAD_CANCEL_ENABLE;\n    int rc = line_wait('),
+    'a lock wait can be cancelled': (
+        'int was = cancel_off(); /* the report', 'int was = PTHREAD_CANCEL_ENABLE; /* the report'),
+    'the cancel state is not restored': (
+        '    int rc = wait_cond(w, c, mu, source, wake_ms);\n    pthread_setcancelstate(was, NULL);',
+        '    int rc = wait_cond(w, c, mu, source, wake_ms);\n    (void)was;'),
     # contract aborts
     'a foreign condition is accepted': (
         'require(c->made == CV_MADE, "a wait on a condition efs_cv_init did not make");', ''),

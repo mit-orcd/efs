@@ -74,6 +74,10 @@
  * aborts: NULL, the operation's own record, a record watched with that
  * condition, or a set made for it.
  *
+ * Cancellation. efs_wait_cond, efs_line_wait and efs_qlock_lock run with the
+ * thread's cancellation disabled and restore the caller's state on return: a
+ * pthread_cancel takes effect only after the wait has ended.
+ *
  * The clock is monotonic. If it jumps past an expiry (a paused VM), every wait
  * behind a source that has stamped nothing since ends at its next look: a
  * pause cannot be told from silence, as with the client's deadlines today.
