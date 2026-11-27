@@ -2,26 +2,60 @@
 """K183 memory runs on one host, reusing scripts/soak.py unchanged.
 
     run.py long   TREE HELPERS WORK OUT SOURCE HOURS
+    run.py stops  TREE HELPERS WORK OUT SOURCE HOURS
     run.py massif TREE HELPERS WORK OUT SOURCE SECONDS VG_EFSD
 
 TREE is the built source tree; HELPERS holds heapstat.so. Both modes drive the
 soak's two writers and verifies, plus one rename/delete lane the soak lacks,
 on ports 18600-18606. `long` is the soak's own run (five members, two mounts)
 with a schedule scale that leaves no event: no server is ever stopped.
+`stops` is the same run on ports 18700-18706 with members 1 and 4 stopped
+alternately every K183_STOP_EVERY seconds (default 1200), clean stop and
+SIGKILL in turn. There each rename/delete cycle runs in its own process with
+the soak's 180 s churn deadline, and a failed cycle is recorded
+(rename-delete-error) without ending the run.
 `massif` is three members with member 1 (the build in VG_EFSD) under
 valgrind massif and the soak's 180 s churn deadlines.
 
 Added beside the soak's output: OUT/k183.jsonl (every 60 s each process's
-VmRSS, VmHWM, threads, anonymous memory; each member's raft.log size and inode;
+VmRSS, VmHWM, VmSwap, threads, anonymous memory; each member's raft.log size and inode;
 each member's raft-status), OUT/heap/<pid>.tsv (heapstat.c) and, every 10
 minutes, each process's /proc smaps in OUT/smaps/<role>-<epoch>.gz.
 """
 import gzip, json, os, re, signal, subprocess, sys, threading, time, traceback
 from pathlib import Path
 
-PORT = 18600
+BODY = bytes(range(256)) * 16
+
+
+def cycle(a, b):
+    """create, write, fsync, rename, read back, delete."""
+    fd = os.open(a, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        assert os.write(fd, BODY) == len(BODY)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.rename(a, b)
+    assert b.read_bytes() == BODY, f'{b}: read back differs'
+    os.unlink(b)
+    assert not os.path.lexists(a) and not os.path.lexists(b)
+
+
+def stop_schedule(seconds, every):
+    """1 clean, 4 clean, 1 SIGKILL, 4 SIGKILL, ... one every `every` s, the
+    last at least half an interval before the end."""
+    return [dict(at=every * k, kind=('clean', 'clean', 'crash', 'crash')[(k - 1) % 4], victim=(1, 4)[(k - 1) % 2])
+            for k in range(1, int((seconds - every / 2) // every) + 1)]
+
+
+if sys.argv[1] == 'cycle':
+    cycle(Path(sys.argv[2]), Path(sys.argv[3]))
+    sys.exit(0)
+
 mode, tree, helpers, work, out, source, length = sys.argv[1:8]
 tree, helpers, work, out = (Path(p).resolve() for p in (tree, helpers, work, out))
+PORT = 18700 if mode == 'stops' else 18600
 sys.path.insert(0, str(tree / 'scripts'))
 import soak
 import k33_daemons as K
@@ -78,10 +112,10 @@ class Run(soak.Soak):
                 if maps:
                     (self.out / 'smaps' / f'{role}-{time.time():.0f}.gz').write_bytes(
                         gzip.compress(Path(f'/proc/{p.pid}/smaps').read_bytes()))
-                status = dict(re.findall(r'^(VmRSS|VmHWM|Threads):\s+(\d+)', Path(f'/proc/{p.pid}/status').read_text(), re.M))
+                status = dict(re.findall(r'^(VmRSS|VmHWM|VmSwap|Threads):\s+(\d+)', Path(f'/proc/{p.pid}/status').read_text(), re.M))
                 anon = re.search(r'^Anonymous:\s+(\d+)', Path(f'/proc/{p.pid}/smaps_rollup').read_text(), re.M)
                 self.put(kind='proc', role=role, pid=p.pid, rss=int(status['VmRSS']), hwm=int(status['VmHWM']),
-                         threads=int(status['Threads']), anon=int(anon[1]))
+                         threads=int(status['Threads']), anon=int(anon[1]), swap=int(status['VmSwap']))
             except (FileNotFoundError, ProcessLookupError, KeyError):
                 self.put(kind='gone', role=role, pid=p.pid)
         for i, p in list(self.c.procs.items()):
@@ -98,9 +132,8 @@ class Run(soak.Soak):
                 self.put(kind='raft', node=i, rc=None, text='no answer in 30 s')
 
     def churn_lane(self):
-        """create, write, fsync, rename, read back, delete: 64 names, mount 0."""
+        """cycle() on 64 names, mount 0."""
         k = 0
-        body = bytes(range(256)) * 16
         try:
             while not self.stop.is_set():
                 with self.mount_mu[0]:
@@ -108,16 +141,10 @@ class Run(soak.Soak):
                         break
                     d = self.mounts[0].path
                     a, b = d / f'k183-new-{k % 64}', d / f'k183-ren-{k % 64}'
-                    fd = os.open(a, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                    try:
-                        assert os.write(fd, body) == len(body)
-                        os.fsync(fd)
-                    finally:
-                        os.close(fd)
-                    os.rename(a, b)
-                    assert b.read_bytes() == body, f'{b}: read back differs'
-                    os.unlink(b)
-                    assert not os.path.lexists(a) and not os.path.lexists(b)
+                    if mode == 'stops':
+                        self.bounded_cycle(k, a, b)
+                    else:
+                        cycle(a, b)
                 k += 1
                 if k % 500 == 0:
                     self.note('rename-delete', cycles=k)
@@ -129,6 +156,24 @@ class Run(soak.Soak):
             self.note('first-failure', worker='rename-delete', trace=self.errors[-1])
         finally:
             self.note('rename-delete-end', cycles=k)
+
+    def bounded_cycle(self, k, a, b):
+        """cycle() in a child with a deadline, since a stop can hold a call. A
+        failed cycle is recorded, its names removed, and the run goes on."""
+        try:
+            rc, text = self.command([sys.executable, __file__, 'cycle', str(a), str(b)],
+                                    self.a.churn_deadline, 'rename-delete')
+        except AssertionError as e:  # deadline
+            rc, text = None, str(e)
+        if rc == 0 or self.stop.is_set():
+            return
+        self.note('rename-delete-error', cycle=k, rc=rc, output=text[-3000:], churning=self.churning)
+        try:
+            rc, text = self.command(['rm', '-f', '--', str(a), str(b)], self.a.churn_deadline, 'rename-delete-clean')
+        except AssertionError as e:
+            rc, text = None, str(e)
+        if rc != 0:
+            self.note('rename-delete-clean-error', cycle=k, rc=rc, output=text[-3000:])
 
     def worker(self, idx):
         if idx != 0:
@@ -205,9 +250,13 @@ def massif(r):
 if __name__ == '__main__':
     argv = ['--work', str(work), '--out', str(out), '--source', source]
     made = []
-    if mode == 'long':
+    if mode in ('long', 'stops'):
         argv += ['--hours', length, '--profile', 'endurance', '--schedule-scale', '1000']
-        assert not soak.schedule(float(length) * 3600, 12345, 1000), 'schedule must be empty'
+        if mode == 'stops':
+            every = int(os.environ.get('K183_STOP_EVERY', '1200'))
+            soak.schedule = lambda seconds, seed=0, scale=1: stop_schedule(seconds, every)
+        else:
+            assert not soak.schedule(float(length) * 3600, 12345, 1000), 'schedule must be empty'
         soak.Soak = lambda a: made.append(Run(a)) or made[-1]
         rc = soak.main(argv)
         for r in made:
