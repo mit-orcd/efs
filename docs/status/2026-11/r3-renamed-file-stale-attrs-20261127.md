@@ -44,7 +44,9 @@ evictor.
 ports 18900-18999. The client's FUSE replies use entry and attribute timeouts of 0. Traced builds add
 [trace_patch.py](../../../scripts/evidence/r3/trace_patch.py) (one line per attribute decision with `EFS_R3_TRACE=1`);
 `efs-fuse` on nuc `a505129db26c7e35…` before and `e109c01df956197e…` after, on node9900 `336091d5e1f888ad…` before.
-node9900 load at start 4.5, no `efsd` running; another user's EFS mount on the host was not touched.
+node9900 load at start 4.5, no `efsd` running; another user's EFS mount on the host was not touched. The exit codes of
+the node9900 `stale_view_live.py` runs were not recorded (the wrapper logged a literal `rc=$?`); completeness rests on
+15 result rows and the script's end lines in each log.
 
 ## Results
 
@@ -74,7 +76,7 @@ up, rewrites shorter with `O_TRUNC`, sets times back or forward, or chmods; A is
 | open and synced, open read-only | none | none |
 | renamed by A (new name, over a file, across directories, only renamed) | truncate down, rewrite, time back | none |
 | renamed and held read-only | the same by path and descriptor; a descriptor read returns 8192 bytes | none |
-| open with unflushed data, also renamed in that state | truncate down, rewrite, time back and forward; A's publication then undoes B's truncate, rewrite or time back | unchanged (allowed: unpublished data); where A also renamed, B reads A's 8192 bytes in all six operations |
+| open with unflushed data, also renamed in that state | truncate down, rewrite, time back and forward; A's publication then undoes B's truncate, rewrite or time back | unchanged (allowed: unpublished data); where A also renamed, A's 8192 bytes reach B intact in all six operations (followed by zeros after the truncate up) |
 
 A 1-byte write on A after B's change (9 cases, nuc):
 
@@ -90,10 +92,15 @@ Also before the fix (nuc, `ebf56dfca`): three renamed cases stayed stale for 60 
 (run `long-src`); a listing or an open without a close left A stale, while open and close, `fsync`, or closing a held
 descriptor made it fresh (run `trace-act`).
 
-Unit tests after the fix, Mac and node9900 (Python 3.9.25): the 15 tests that read `ops.c`,
-`tests/test_k165_rename_stale_pause.py` and `tests/test_rename_flags.py`, 17 of 17 PASS. The changed test fails on the
-old source on the Mac (`OPS_SOURCE=<old ops.c> python3 tests/test_committed_directory_stage.py`, at the first
-regular-file assertion). The tests that name `efs_client_rename_at` are among the 17.
+Tests after the fix. Mac and node9900 (Python 3.9.25): the 15 tests that name `ops.c`,
+`tests/test_k165_rename_stale_pause.py` and `tests/test_rename_flags.py`, 17 of 17 PASS; these include every test that
+names `efs_client_rename_at`. The changed test fails on the old source on the Mac
+(`OPS_SOURCE=<old ops.c> python3 tests/test_committed_directory_stage.py`, at the first regular-file assertion). Also,
+from `client/ops` rows of `tests/budgets.tsv` and a search for the mark's name: `test_bench_profile`, `test_d39_model`,
+`test_fold_observation`, `test_pub_units`, `test_report_pressure` and `test_rdma_trace` PASS on the Mac;
+`test_dir_ops_busy` and `test_k128_utimens_writer` (they need FUSE) PASS on node9900. `test_bench_cli`,
+`test_qualify_driver`, `test_storage_principles` and `test_apply_unsupported` fail on the Mac, with the same last error
+line on unchanged devel `19bdc27db`; they were not run on Linux.
 
 ## Proposed K row
 
@@ -166,5 +173,5 @@ directory on node9900.
 
 Raw output (outside Git): nuc `~/efs-artifacts/r3-20261127/` and the Mac copy `~/efs-artifacts/r3-20261127/nuc/`,
 `SHA256SUMS` sha256 `d0c0ceb3550dc3fc…` (192 files); node9900 `~/efs-artifacts/r3-20261127/` and the Mac copy
-`~/efs-artifacts/r3-20261127/node9900/`, `SHA256SUMS` sha256 `5d36c4309924d8fd…` (27 files). Runs named `t-*` used
+`~/efs-artifacts/r3-20261127/node9900/`, `SHA256SUMS` sha256 `eb31221139eb6541…` (31 files). Runs named `t-*` used
 earlier revisions of `stale_attrs.py` that are not kept.
