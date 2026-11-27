@@ -74,6 +74,7 @@ class Correlation(unittest.TestCase):
 
     def test_full_file_rounds_and_actual_job_wait(self):
         self.assertEqual(self.result['unique_committed_entries'],11)
+        self.assertEqual(self.result['index_only_completions'],1)
         self.assertEqual(self.result['unassigned_committed_entries'],1)
         self.assertEqual(len(self.result['files']),2)
         for f in self.result['files']:
@@ -182,6 +183,7 @@ class Correlation(unittest.TestCase):
             if r['seq']>removed:r['seq']-=1
             if r['ref']>removed:r['ref']-=1
             if r['kind']==8 and r['x'][1]>removed:r['x'][1]-=1
+            if r['kind']==11 and r['x'][0]>removed:r['x'][0]-=1
         stream[-1]['events']-=1
         with self.assertRaisesRegex(ValueError,'without writer dependency'):self.reduce(rows)
 

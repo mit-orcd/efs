@@ -36,6 +36,7 @@ static void server(const char *portfile)
     socklen_t len=sizeof(a);assert(!getsockname(listener,(struct sockaddr*)&a,&len));assert(!listen(listener,1));
     FILE *f=fopen(portfile,"w");assert(f);fprintf(f,"%u\n",ntohs(a.sin_port));fclose(f);
     fd=accept(listener,NULL,NULL);assert(fd>=0);
+    ghh_entry(12,0,901,0,26,0); /* retained completion, not a term-bearing proposal */
     for(unsigned i=0;i<14;i++) {
         struct request r;transfer(fd,&r,sizeof(r),0);
         GHH_AUTO(s,ghh_receive(fd,42,&r,sizeof(r)));
