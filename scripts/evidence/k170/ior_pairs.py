@@ -5,11 +5,14 @@
   summarize: ior_pairs.py summarize --out DIR
   selftest:  ior_pairs.py selftest
 
-Design (the coordinator's, fixed before the run): arm C = control 6ede10a1e, arm D = devel 5360d98ee, alternated
-C D C D; 12 attempts per arm at 32 tasks, then 16 per arm at 16 tasks; 512 MiB per task, 2 MiB transfers, TCP. One
-attempt is one call of the ior_scaling.py harness (one copy for both arms; all four phases, hard phase 10 segments,
-as in pairs.sh), started only when the 1-minute load is under 2.
-If C shows ENOMEM in fewer than 2 of its 12 attempts at 32 tasks the run stops there: NOT A REPRODUCER.
+Design (the coordinator's): arm C = control 6ede10a1e, arm D = devel 5360d98ee, alternated C D C D; 48 attempts per
+arm at 32 tasks; 512 MiB per task, 2 MiB transfers, TCP. One attempt is one call of the ior_scaling.py harness (one
+copy for both arms; all four phases, hard phase 10 segments, as in pairs.sh), started only when the 1-minute load is
+under 2. The first 12 pairs ran on 2026-11-27 under the earlier design (commit ee27e815a: 12 pairs, gate 2, then 16
+tasks), which ended NOT A REPRODUCER with C at 1; the extension to 48 and this gate were fixed after seeing them, and
+they count. It runs by resuming into the same --out: pairs 13 to 48.
+Verdict: any ENOMEM on D: OPEN, whatever C shows. Otherwise, with all 96 attempts recorded: VERIFY if C shows ENOMEM
+in at least 3 of its 48, else NOT A REPRODUCER.
 
 Counting rules:
 - ENOMEM: any ior line with `Cannot allocate memory` (any call, any phase) or any client
@@ -30,8 +33,8 @@ import argparse, json, os, re, shutil, statistics, subprocess, sys, tempfile, ti
 from pathlib import Path
 
 COMMITS = {'C': '6ede10a1e', 'D': '5360d98ee'}
-BLOCKS = ((32, 12), (16, 16))  # (ior tasks, attempts per arm)
-GATE_MIN = 2
+BLOCKS = ((32, 48),)  # (ior tasks, attempts per arm)
+GATE_MIN = 3
 ERRNOS = {'enomem': ('Cannot allocate memory', -12), 'eagain': ('Resource temporarily unavailable', -11),
           'eio': ('Input/output error', -5)}
 KINDS = ('enomem', 'eagain', 'eio', 'short', 'close', 'fsync', 'other')
@@ -84,14 +87,11 @@ def count(rows, np, arm, key=None):
 
 
 def verdict(rows):
-    complete = [all(count(rows, np, arm) == n for arm in 'CD') for np, n in BLOCKS]
-    if not complete[0]:
-        return 'INCOMPLETE'
-    if count(rows, BLOCKS[0][0], 'C', 'enomem') < GATE_MIN:
-        return 'NOT A REPRODUCER'
     if any(r['arm'] == 'D' and r['enomem'] for r in rows):
         return 'OPEN'
-    return 'VERIFY' if all(complete) else 'INCOMPLETE'
+    if not all(count(rows, np, arm) == n for np, n in BLOCKS for arm in 'CD'):
+        return 'INCOMPLETE'
+    return 'VERIFY' if count(rows, BLOCKS[0][0], 'C', 'enomem') >= GATE_MIN else 'NOT A REPRODUCER'
 
 
 def load_rows(out):
@@ -207,9 +207,6 @@ def run(a):
     done = {r['tag'] for r in load_rows(a.out)}
     try:
         for np, i, arm in plan():
-            if np != BLOCKS[0][0] and verdict(load_rows(a.out)) == 'NOT A REPRODUCER':
-                print('C showed ENOMEM in fewer than %d attempts at %d tasks: stopping' % (GATE_MIN, BLOCKS[0][0]))
-                break
             if 'np%d-%02d-%s' % (np, i, arm) not in done:
                 attempt(a, np, i, arm)
     finally:
@@ -237,8 +234,8 @@ def selftest():
     assert classify({'easy_write': 'ERROR: x\n'}, '', True)['other']
     assert not any(classify({'easy_write': 'Max Write: 1\n'}, '', False)[k] for k in KINDS)
     p = plan()
-    assert len(p) == 56 and p[:4] == [(32, 1, 'C'), (32, 1, 'D'), (32, 2, 'C'), (32, 2, 'D')]
-    assert all(x[0] == 32 for x in p[:24]) and all(x[0] == 16 for x in p[24:])
+    assert len(p) == 96 and p[:4] == [(32, 1, 'C'), (32, 1, 'D'), (32, 2, 'C'), (32, 2, 'D')]
+    assert p[24] == (32, 13, 'C') and p[-1] == (32, 48, 'D')
     stub = r'''
 import json, os, sys
 from pathlib import Path
@@ -255,7 +252,7 @@ if tag not in plan['void']: (run / 'ior-easy_write.log').write_text(NOMEM if bad
     'comparison_config': {'binaries': {'efsd': 'e' * 64, 'efs-fuse': 'f' * 64}}}))
 '''.replace('NOMEM', repr(nomem))
     g = globals()
-    saved = {k: g[k] for k in ('wait_quiet', 'before_text', 'leftovers', 'remove_tree')}
+    saved = {k: g[k] for k in ('wait_quiet', 'before_text', 'leftovers', 'remove_tree', 'BLOCKS')}
     stuck = []
     g.update(wait_quiet=lambda: True, before_text=lambda: '', remove_tree=shutil.rmtree,
              leftovers=lambda w: ['pid 1'] if w.name in stuck else [])
@@ -283,19 +280,24 @@ if tag not in plan['void']: (run / 'ior-easy_write.log').write_text(NOMEM if bad
 
         with tempfile.TemporaryDirectory(prefix='efs-k170-ior-selftest-') as base:
             base = Path(base)
-            two = ('np32-01-C', 'np32-02-C')
-            a = case(two[:1])
+            two = ('np32-09-C', 'np32-20-C')
+            a = case(two)  # C one short of the gate
             run(a)
-            assert len(calls(a)) == 24 and verdict(load_rows(a.out)) == 'NOT A REPRODUCER'
-            run(a)  # resumed: still stopped, nothing launched again
-            assert len(calls(a)) == 24
-            a = case(two)
+            assert len(calls(a)) == 96 and verdict(load_rows(a.out)) == 'NOT A REPRODUCER' and not os.listdir(a.work)
+            three = two + ('np32-48-C',)
+            a = case(three)  # the first 12 pairs recorded, then resumed to 48
+            g['BLOCKS'] = ((32, 12),)
             run(a)
-            assert len(calls(a)) == 56 and verdict(load_rows(a.out)) == 'VERIFY' and not os.listdir(a.work)
-            assert '| 32 | C | 12 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 400' in summarize(a.out), summarize(a.out)
-            a = case(two + ('np16-05-D',))
+            g['BLOCKS'] = saved['BLOCKS']
+            assert len(calls(a)) == 24 and verdict(load_rows(a.out)) == 'INCOMPLETE'
             run(a)
-            assert len(calls(a)) == 56 and verdict(load_rows(a.out)) == 'OPEN'
+            assert len(calls(a)) == 96 and calls(a)[24] == 'np32-13-C' and len(load_rows(a.out)) == 96
+            assert verdict(load_rows(a.out)) == 'VERIFY'
+            assert '| 32 | C | 48 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 45 | 400' in summarize(a.out), summarize(a.out)
+            for tags in (three + ('np32-30-D',), ('np32-30-D',)):  # D decides, with or without C at the gate
+                a = case(tags)
+                run(a)
+                assert len(calls(a)) == 96 and verdict(load_rows(a.out)) == 'OPEN'
             a = case(two, void=('np32-03-D',))
             dies(a, 'VOID np32-03-D')
             assert len(load_rows(a.out)) == 5
@@ -306,7 +308,7 @@ if tag not in plan['void']: (run / 'ior-easy_write.log').write_text(NOMEM if bad
             assert len(load_rows(a.out)) == 2 and (Path(a.work) / stuck[0]).exists()
             del stuck[:]
             run(a)
-            assert len(calls(a)) == 56 and len(load_rows(a.out)) == 56
+            assert len(calls(a)) == 96 and len(load_rows(a.out)) == 96
             a = case(two)
             (Path(a.d) / '.commit').write_text('0000\n')
             dies(a, 'arm D tree is 0000')
