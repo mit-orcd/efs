@@ -9,6 +9,23 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[4]
 
+def source_identity(root=None):
+    """A shipped git archive has no .git; verify its explicit file manifest."""
+    root=ROOT if root is None else Path(root).resolve()
+    marker=root/'p3j-archive.json'
+    if marker.exists():
+        identity=json.loads(marker.read_text())
+        for name,want in identity['files'].items():
+            path=root/name
+            if path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=want:
+                raise ValueError('archive source mismatch: '+name)
+        return dict(source_commit=identity['source_commit'],source_dirty=False,
+                    archive_sha256=identity['archive_sha256'],archive_verified=True)
+    top=subprocess.check_output(['git','rev-parse','--show-toplevel'],cwd=root,text=True).strip()
+    if Path(top).resolve()!=root:raise ValueError('source is not its own git checkout')
+    return dict(source_commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip(),
+                source_dirty=bool(subprocess.check_output(['git','status','--porcelain'],cwd=root)))
+
 def instrument(source):
     def replace(old, new):
         nonlocal source
@@ -43,20 +60,27 @@ def instrument_core(source):
 def main():
     ap=argparse.ArgumentParser(); ap.add_argument('--dest',type=Path,required=True); args=ap.parse_args()
     if args.dest.exists(): raise ValueError('destination must be new')
-    subprocess.run(['git','clone','--no-hardlinks',str(ROOT),str(args.dest)],check=True)
+    identity=source_identity()
+    if (ROOT/'p3j-archive.json').exists():
+        names=json.loads((ROOT/'p3j-archive.json').read_text())['files']
+        args.dest.mkdir()
+        for name in names:
+            target=args.dest/name;target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(ROOT/name,target)
+    else:
+        subprocess.run(['git','clone','--no-hardlinks',str(ROOT),str(args.dest)],check=True)
     src=ROOT/'src/server/raft_host.c'; target=args.dest/'src/server/raft_host.c'
     target.write_text(instrument(src.read_text()))
     core=ROOT/'src/raft/raft.c'
     (args.dest/'src/raft/raft.c').write_text(instrument_core(core.read_text()))
     dest=args.dest/'src/server/p3j_private'; dest.mkdir()
     for name in ('recorder.h','host_adapter.h'): shutil.copyfile(Path(__file__).with_name(name),dest/name)
-    names=subprocess.check_output(['git','ls-files','-z','src','include','deps','Makefile'],cwd=args.dest).decode().split('\0')
+    names=[str(p.relative_to(args.dest)) for part in ('src','include','deps') for p in (args.dest/part).rglob('*') if p.is_file()]+['Makefile']
     build_sources={name:hashlib.sha256((args.dest/name).read_bytes()).hexdigest() for name in names if name and (args.dest/name).is_file()}
     build_sources.update({str(p.relative_to(args.dest)):hashlib.sha256(p.read_bytes()).hexdigest() for p in dest.iterdir()})
     token=hashlib.sha256(json.dumps(build_sources,sort_keys=True).encode()).hexdigest()
     target.write_text('#define P3J_SOURCE_TOKEN "'+token+'"\n'+target.read_text())
-    manifest={'source_token':token,'build_sources_before_token':build_sources,'source_commit':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
-              'source_dirty':bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT)),
+    manifest={'source_token':token,'build_sources_before_token':build_sources,**identity,
               'files':{str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in [src,core,*Path(__file__).parent.glob('*') ] if p.is_file()},
               'instrumented_host_sha256':hashlib.sha256(target.read_bytes()).hexdigest(),
               'instrumented_core_sha256':hashlib.sha256((args.dest/'src/raft/raft.c').read_bytes()).hexdigest(),

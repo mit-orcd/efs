@@ -165,3 +165,10 @@ Git cleanliness; exact per-file source hashes remain authoritative. They never
 borrow an enclosing unrelated repository's HEAD. Missing or malformed capture
 source tokens refuse reduction. The original 16-test handoff remains historical;
 the integrated suite adds source-token and archive-identity controls.
+
+Archive deployment: a shipped tree supplies `p3j-archive.json` containing the
+original source commit, compressed archive SHA-256, and per-file SHA-256 mapping.
+Controls and materialization verify every archived file before use; modified or
+missing source refuses execution. The private copy uses only manifest-listed
+files, preserving the original archive separately. No synthetic Git commit is
+used to label an archive build.

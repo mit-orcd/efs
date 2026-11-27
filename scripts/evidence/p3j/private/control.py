@@ -15,8 +15,11 @@ ROOT=Path(__file__).resolve().parents[4]
 HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('p3j_reduce',HERE/'reduce.py')
 reducer=importlib.util.module_from_spec(spec);spec.loader.exec_module(reducer)
+identity_spec=importlib.util.spec_from_file_location('p3j_identity',HERE/'instrument.py')
+identity_module=importlib.util.module_from_spec(identity_spec);identity_spec.loader.exec_module(identity_module)
 def sha(data):return hashlib.sha256(data).hexdigest()
 def source_identity(root=ROOT):
+    if (root/'p3j-archive.json').exists():return identity_module.source_identity(root)
     try:
         top=Path(subprocess.check_output(['git','rev-parse','--show-toplevel'],cwd=root,text=True,stderr=subprocess.DEVNULL).strip())
         if top.resolve()!=root.resolve():raise ValueError('enclosing repository is not this source tree')

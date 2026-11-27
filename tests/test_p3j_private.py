@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import tempfile
+import hashlib
 from unittest.mock import patch
 from pathlib import Path
 import unittest
@@ -80,6 +81,19 @@ class Private(unittest.TestCase):
         for i,x in enumerate(r[1:-1],1):x['seq']=i;x['ns']=i
         r[-1]['events']=len(r)-2
         self.assertEqual(self.reduce(r)['p3j_model']['singleton_entries'],1)
+    def test_archive_identity_refuses_changed_source(self):
+        previous=instrument.ROOT
+        with tempfile.TemporaryDirectory(prefix='efs-p3j-identity-') as directory:
+            root=Path(directory);(root/'source.c').write_text('original')
+            manifest=dict(source_commit='a'*40,archive_sha256='b'*64,
+                          files={'source.c':hashlib.sha256(b'original').hexdigest()})
+            (root/'p3j-archive.json').write_text(json.dumps(manifest))
+            try:
+                instrument.ROOT=root
+                self.assertTrue(instrument.source_identity()['archive_verified'])
+                (root/'source.c').write_text('changed')
+                with self.assertRaises(ValueError):instrument.source_identity()
+            finally:instrument.ROOT=previous
     def test_every_record_loss(self):
         for i in range(len(self.rows)):
             with self.subTest(i=i),self.assertRaises(ValueError):self.reduce(self.rows[:i]+self.rows[i+1:])
