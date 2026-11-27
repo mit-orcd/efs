@@ -179,20 +179,58 @@ shown: the proof fix is newer than this run).
 
 ## Limitations
 
+- Found by the review's replay (Nov 26): gate `soak` of `Q3R` ran on TCP in this RDMA cell. No plan row asks that gate;
+  the [driver page](candidate-run-driver-20261124.md) has the stricter transport proof written since.
 - One run per group; one host per transport; every cluster on one host.
 - In this driver a batch (`OT`, `OR`) verdict is applied to every row that names the batch.
 - RDMA in the `Q` cells is shown only as "the device was named and exists" (`host_env`); in `OR` by a member start line
   in 4 of 72 repetition logs. The fix (`a75aca9b3`) has not run on a host.
-- Thin margins: `E3` 417 s against a 475 s ceiling; `Hg` needs 3,600 s of load under a 3,720 s ceiling.
+- Thin margins: `E3` 417 s against a 475 s ceiling; `Hg` needs 3,600 s of load under a 3,720 s ceiling (the rerun below
+  took 3,720 s).
 - `k41-packer-placement` repetition 2 asserted on one batch missing the stopped node; the surviving log cannot separate a
   test flake (about 1 % by the placement rule) from a ring without that node.
 
 ## Remaining gates
 
-- K017 rerun with a 6 GiB quota and the reclaim series, then group `DC` alone with the new command (both on node9900;
-  addenda below).
+- Group `DC` alone with the new command (node9900; addendum below).
+- K017: the reclaim finding of the rerun (addendum below) needs a ruling.
 - A second attempt of `OT` and `OR` in its own table.
 - `SK`, `SR`, `SIT`, `SIR` on the frozen candidate.
+
+## Addendum Nov 27: K017 rerun with a 6 GiB quota
+
+**Harness: PASS. Reclaim series: PRODUCT finding** by the [rule fixed before the run](candidate-run-driver-20261124.md):
+garbage was **still climbing** over the last 30 min (+0.14 GB per 30 min on each member, more than 10 % of the window's
+median). There is no plateau. It stayed at most 0.599 GB per member against the 4.1 GB bound, and no write was refused
+on quota. The dry run's table above is unchanged.
+
+- **Where and what:** node9900, `EFS_FAULTS=1` tree of the dry run (`efsd` `d5ef6691…`, `efs-fuse` `43ba48a3…`,
+  `efs-mgmt` `e6c2b280…`, the same hashes as the dry run's identity file), `c1_one_host.py` `12f815b4…` and
+  `space_series.py` `915609ca…` from `e84822659`. Command: [after_dry_run.sh](../../../scripts/evidence/s6/after_dry_run.sh):
+  a 150 s smoke (PASS; the four smoke checks passed), then `c1_one_host.py --seconds 3600 --work W`.
+- **Run:** started 03:52:52Z, verdict written 04:54:52Z (3,720 s wall). `VERDICT K17 PASS`: `verified_bad=0`,
+  `mismatch=0`, `errors=0` on both clients, `missing_not_deleted_by_B=0`, `reappeared=0`, no `publish-stalled` or
+  `flush-meta` line; 67 `pub-stale` refusals (criterion open, not in the verdict).
+- **Garbage per member**, GB, min / median / max (`data_bytes` minus half the tree bytes):
+
+| minutes | samples | member 1 | member 2 | member 3 |
+| --- | ---: | --- | --- | --- |
+| 0-10 | 17 | 0.138 / 0.273 / 0.314 | 0.139 / 0.273 / 0.314 | 0.139 / 0.273 / 0.315 |
+| 10-20 | 16 | 0.287 / 0.349 / 0.410 | 0.287 / 0.349 / 0.410 | 0.287 / 0.349 / 0.411 |
+| 20-30 | 16 | 0.361 / 0.418 / 0.472 | 0.361 / 0.418 / 0.472 | 0.361 / 0.419 / 0.472 |
+| 30-40 | 15 | 0.414 / 0.464 / 0.493 | 0.414 / 0.464 / 0.494 | 0.414 / 0.464 / 0.494 |
+| 40-50 | 14 | 0.470 / 0.518 / 0.570 | 0.470 / 0.518 / 0.570 | 0.470 / 0.518 / 0.570 |
+| 50-60 | 14 | 0.509 / 0.560 / 0.599 | 0.508 / 0.560 / 0.594 | 0.508 / 0.560 / 0.594 |
+
+- **Against the live data** (member 1, single samples at 551, 1139, 1753, 2395 and 3059 s): garbage 0.31, 0.36, 0.46,
+  0.48, 0.52 GB while the tree grew 0.94, 1.16, 1.42, 1.57, 1.89 GB; garbage over the member's half of the tree went
+  0.66, 0.62, 0.64, 0.61, 0.56. The tree grows for the whole run, so garbage that follows live data also reads as
+  climbing. Whether it levels off once the tree stops growing is **not shown** by this run; the verdict stays as the
+  rule gives it.
+- **Limitations:** one run; the sampler walks the whole tree through mount A for every sample (17 samples in the first
+  10 min, 14 in the last: the walk grew to about 13 s of each cycle), so it adds load that grows over the run.
+- **Raw output** (not in Git): `~/efs-artifacts/s6-20261124/hg-rerun/`, `SHA256SUMS` verified, its own sha256
+  `e3ddb77f22cb74d68ab48f4c5b97007450192239cf2f9df471591e5c447ba863`.
 
 ## Combined table (`--combine`, verbatim)
 

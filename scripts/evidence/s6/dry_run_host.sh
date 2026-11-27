@@ -14,8 +14,9 @@ case $t in
 esac
 R=/tmp/efs-s6-run/$t
 export TMPDIR=/tmp/efs-s6-tmp EFS_FUSE_PREFIX=${EFS_FUSE_PREFIX:?} EFS_GIT_ID=${SHA:0:9} EFS_GIT_DESCRIBE=${SHA:0:9} EFS_GIT_BRANCH=${BRANCH:-candidate}
-mkdir -p $TMPDIR $A /tmp/efs-s6-run
+mkdir -p $A /tmp/efs-s6-run
 done_() { echo "$1 $(date '+%F %T')" > "$A/$t.rc"; exit; }
+mkdir $TMPDIR || done_ "SETUP $TMPDIR exists or cannot be made"  # the driver kills what names it: it must be this run's own
 { [ -e $R ] || [ -e $A/$t ]; } && done_ "SETUP $R or $A/$t exists"
 for d in src faults; do
   D=/tmp/efs-s6-$d
@@ -31,6 +32,5 @@ echo BUILD-OK
 cd /tmp/efs-s6-src
 python3 scripts/candidate_run.py --transport $t $X --skip ${SKIP:-SK,SR,SIT,SIR} --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha $SHA --dir $R > $A/$t.out 2>&1
 rc=$?
-# stores and payloads stay on the host: logs, tables and result files only
-(cd $R && find . -type f \( -name '*.log' -o -name '*.json' -o -name '*.tsv' -o -name '*.md' -o -name '*.txt' -o -name '*.out' -o -name SHA256SUMS -o -name complete -o -name commit -o -path './logs/*' \) -size -50M -print0 | tar --null -T - -cf -) | (mkdir $A/$t && tar -C $A/$t -xf -) && (cd $A/$t && sha256sum --quiet -c SHA256SUMS) > $A/$t-copy.log 2>&1 || done_ "DRIVER-RC $rc COPY-FAILED"
+bash scripts/evidence/s6/copy_attempt.sh $R $A/$t > $A/$t-copy.log 2>&1 || done_ "DRIVER-RC $rc COPY-FAILED"
 done_ "DRIVER-RC $rc"

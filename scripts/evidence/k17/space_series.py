@@ -5,7 +5,8 @@ garbage per member = gc-status data_usage_bytes - that member's share of the tre
 PRODUCT finding (even if the run passes): any garbage above 4.1 GB (two 60 s compaction periods at 34 MB/s), or garbage still climbing at the end: the straight line fitted over the last
 30 min of the load rises by more than 10 % of that window's median. FIXTURE case: neither. INCOMPLETE: a member has
 no samples reaching the last 5 min of the load (a bound already broken still reads PRODUCT). The verdict is about
-reclaim only; the run's K017 PASS or FAIL is separate.
+reclaim only; the run's K017 PASS or FAIL is separate. Exit 0 FIXTURE; 1 PRODUCT, with a `VERDICT K17 FAIL` line;
+3 INCOMPLETE, with a `VERDICT K17 NOTRUN` line (group Hg of scripts/candidate_run.py reads both).
 Usage: space_series.py out/space.tsv [--seconds 3600]    (prints min, median and max per member per 10 min, GB)
        space_series.py --self-test
 """
@@ -63,8 +64,11 @@ def main(argv):
             b = [x / 1e9 for s, x in v if k * 600 < s <= (k + 1) * 600]
             if b:
                 print(f'{m}\t{k * 10}-{k * 10 + 10}\t{len(b)}\t{min(b):.3f}\t{statistics.median(b):.3f}\t{max(b):.3f}')
-    print('VERDICT reclaim', *judge(g, seconds))
-    return 0
+    verdict, why = judge(g, seconds)
+    print('VERDICT reclaim', verdict, why)
+    if verdict != 'FIXTURE':
+        print('VERDICT K17', 'FAIL' if verdict == 'PRODUCT' else 'NOTRUN', f'reclaim {verdict}: {why}')
+    return {'PRODUCT': 1, 'INCOMPLETE': 3, 'FIXTURE': 0}[verdict]
 
 
 if __name__ == '__main__':

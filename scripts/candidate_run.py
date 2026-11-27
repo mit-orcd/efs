@@ -14,25 +14,32 @@ lists a plan row no attempt has as NOTRUN "in no attempt". --combine reads the d
 results.tsv and groups.tsv matching SHA256SUMS; same commit and plan hash) and judges each check: FAIL if any attempt has FAIL,
 else NOTRUN if any has NOTRUN, else PASS; SKIP values do not count, and a check with nothing but SKIP (or nothing left after
 --ignore) is NOTRUN. A row is the worst of its checks. --ignore DIR:GROUP leaves one inconclusive (NOTRUN) group of one attempt
-out, shown in the table; a FAIL cannot be ignored. --incomplete-ok accepts an interrupted or crashed attempt and folds in its
+out, shown in the table; a FAIL cannot be ignored.
+Combine may mix attempts of different hosts and transports and a second attempt of a group. A PASS on a batch label means that
+attempt ran every repetition of it, so an ignored ceiling-cut NOTRUN is answered only by such a PASS: read the cut log before
+ignoring it, a repetition that hung is in it. --incomplete-ok accepts an interrupted or crashed attempt and folds in its
 groups.tsv (a FAIL, or a group left `started`, whose log is scanned for FAIL lines).
 Each group of scripts/candidate_groups.tsv runs once in SRC with a ceiling (timeout_s): on a timeout or interrupt the group and
 every process it started are killed (SIGTERM, then SIGKILL; a stop request is held back until the record is on disk, then stops the run) and its log is still read. Group verdict:
 a `VERDICT <name> FAIL` line, a `VERDICT: FAIL` line, or a failed repetition in an own-run batch is FAIL whatever the exit code
-and even after a timeout; an own-run batch cut at its ceiling with no failed repetition is NOTRUN. A row on a batch is judged by
+and even after a timeout; an own-run batch cut at its ceiling with no failed repetition is NOTRUN, its cut
+labels listed (`CUT at the ceiling:`), and the run exits non-zero. A row on a batch is judged by
 the repetitions its `reps` column names (checks `OT/label`; `*` the whole batch; `-` none answers): FAIL if one of them failed,
 NOTRUN if one did not run in full or (RDMA) does not show the transport, else PASS. Whatever failed in a group and fails no row
-gets a line of its own (`no row: key`) and fails the run; exit 0 PASS, exit 3 or 77 NOTRUN, other exits FAIL; a NOTRUN verdict line, or a `proof` the output does
-not show, is NOTRUN. G (make test-all through scripts/make_test_summary.sh) answers each recipe test of a row from this run's own
+gets a line of its own (`no row: key`) and fails the run; exit 0 PASS, exit 3 or 77 NOTRUN, other exits FAIL; a NOTRUN verdict line, or a batch
+repetition that does not show every member and mount on rdma (`proof` @members), is NOTRUN. G (make test-all through scripts/make_test_summary.sh) answers each recipe test of a row from this run's own
 timings.tsv and summary.txt (stale ones are deleted first) and only when G finished; --make-test DIR is used only when G is not
 run here and DIR/commit names --sha (the operator's word). Q cells answer each row from the gates it names in run.json, or from
-the `[ts] gate NAME FAIL` lines of qualify.py's output when it left none; an RDMA cell needs a gate result.json that shows the
-device, else its gates are NOTRUN (a gate that failed stays FAIL). Trees must carry the candidate's build identity. results.tsv,
+the `[ts] gate NAME FAIL` lines of qualify.py's output when it left none; a gate of an RDMA cell needs `transport rdma: rdma on <dev>`,
+and no other transport line, from every member and mount of the cell's cluster.json and from every member and mount log the
+gate kept, else it is NOTRUN (a gate that failed stays FAIL). A row that names a Q cell without a gate, or a batch without a
+repetition, is refused at start. Trees must carry the candidate's build identity. results.tsv,
 results.md, groups.tsv and SHA256SUMS are rewritten after every group and on interrupt, the `complete` marker last.
-Exit 0 when no row is FAIL and the attempt finished.
+Exit 0 when no row is FAIL, no group was cut at its ceiling and the attempt finished.
 """
 import argparse
 import contextlib
+import functools
 import hashlib
 import importlib.util
 import json
@@ -55,6 +62,9 @@ CELL_FAIL = re.compile(r'(?m)^\[[^\]]*\]\s+gate\s+(\S+)\s+FAIL\b')  # qualify.py
 NOTRUN_LINE = re.compile(r'(?m)^(?:VERDICT\s+\S+\s+NOTRUN\b|NOTRUN\b|[\w .-]{1,60}: NOTRUN\b).*')
 SUBLOGS = ('OT', 'OR', 'SIT', 'SIR')  # shortcut: only the own-run batches keep per-command logs under DIR/<group>/; upgrade if another group needs it
 CELL = re.compile(r'Q\d[TR]')
+SAID = re.compile(r'(?:efsd|efs-fuse): transport .*')  # the one line each member and mount start prints (efs_transport_startup)
+# the names the harnesses give member and mount logs; NN-name.log is qualify's log of one command
+MEMBER_LOG = re.compile(r'(?!\d+-)(?:efsd.*|efs-fuse.*|n\d+|(?:.*-)?mnt(?:-.*)?|(?:.*-)?fuse(?:[A-Z]|-.*)?)\.log')
 
 
 def table(path):
@@ -147,6 +157,60 @@ def gates_for(spec, cell):
     return []
 
 
+def on_rdma(dev):
+    return rf'(?:efsd|efs-fuse): transport rdma: rdma on {re.escape(dev)}(?!\w)'
+
+
+def off_rdma(text, dev):
+    """The first transport line in text that is not `transport rdma: rdma on <dev>` (D63), or ''."""
+    return next((x for x in SAID.findall(text) if not re.match(on_rdma(dev), x)), '')
+
+
+@functools.lru_cache(maxsize=None)
+def member_log(f, dev, size, mtime_ns):  # size and mtime key the cache: every row of a cell asks the same large logs
+    text = f.read_text(errors='replace')
+    off = off_rdma(text, dev)
+    return f'{f.name}: {off[:80]!r}' if off else '' if SAID.search(text) else f'{f.name} has no transport line'
+
+
+def member_unshown(f, dev):
+    """Why one member or mount log does not show rdma on dev, or ''."""
+    if not f.is_file():
+        return f'{f.name} is missing'
+    return member_log(f, dev, f.stat().st_size, f.stat().st_mtime_ns)
+
+
+def cell_unshown(out, g, dev):
+    """gate -> why that gate of an RDMA cell is not shown on rdma, or ''. Every member and mount the cell's cluster.json
+    names, and every member and mount log the gate kept of a cluster of its own, must show it."""
+    o = out / g.lower() / 'o'
+    c = read_json(o / 'cluster.json')
+    nodes, mounts = dig(c, 'nodes'), dig(c, 'mounts')
+    if not all(isinstance(x, list) and x and all(isinstance(y, dict) for y in x) for x in (nodes, mounts)):
+        return lambda x: 'no cluster.json names the members and mounts'
+    logs = [f'efsd-n{n.get("id")}.log' for n in nodes] + [f'efs-fuse-{Path(str(m.get("path"))).name}.log' for m in mounts]
+    shared = next(filter(None, (member_unshown(o / 'loopback' / n, dev) for n in logs)), '')
+
+    def gate(x):
+        if shared:
+            return shared
+        if dig(read_json(o / 'gates' / x / 'result.json'), 'fixture', 'transport') == 'tcp':
+            return 'the gate runs on tcp'
+        own = sorted(f for f in (o / 'gates' / x).rglob('*.log') if MEMBER_LOG.fullmatch(f.name))
+        return next(filter(None, (member_unshown(f, dev) for f in own)), '')
+    return gate
+
+
+def rep_unshown(text, dev):
+    """Why one repetition's log does not show every member and mount on rdma, or ''. run_cmds.sh and tests/k33_daemons.py
+    write a MEMBER-TRANSPORT line per member and mount log, MEMBER-TRANSPORT-NONE for a log without a transport line."""
+    if m := re.search(r'(?m)^MEMBER-TRANSPORT-NONE (\S+)', text):
+        return f'{m[1]} has no transport line'
+    if off := off_rdma(text, dev):
+        return repr(off[:80])
+    return '' if re.search(rf'(?m)^MEMBER-TRANSPORT \S+ (?=efsd:){on_rdma(dev)}', text) else 'no member start line'
+
+
 def scan(out, g):
     """Failures a group's logs show: [(gate, repetition label or '', reason)]."""
     f = out / 'logs' / f'{g}.log'
@@ -157,9 +221,9 @@ def scan(out, g):
     return bad + ([('', f'{g}: a FAIL line in the group log')] if FAIL_LINE.search(text) else [])
 
 
-def rep_checks(out, g, proof='-'):
+def rep_checks(out, g, dev=None):
     """{label: (verdict, why)} of an own-run batch: planned.tsv (run_cmds.sh, written before the first repetition) names the
-    repetitions owed, results.tsv those that finished, label-i.log what each showed. proof: what every repetition's log must show."""
+    repetitions owed, results.tsv those that finished, label-i.log what each showed. dev: every repetition must show every member and mount on rdma on this device."""
     owed, done = {}, {}
     d = out / g.lower()
     for f in sorted(d.rglob('planned.tsv')):
@@ -176,7 +240,7 @@ def rep_checks(out, g, proof='-'):
         logs = {x.name: x.read_text(errors='replace') for x in sorted(d.rglob(f'{label}-[0-9]*.log'))}
         bad = next((f'{label} rep {i} rc {rc}' for i, rc in ran if rc != '0'), '') or next(
             (f'{label}: a FAIL line in {name}' for name, text in logs.items() if FAIL_LINE.search(text)), '')
-        unproven = [i for i, _ in ran if proof != '-' and not re.search(proof, logs.get(f'{label}-{i}.log', ''))]
+        unproven = [(i, w) for i, _ in ran if dev is not None and (w := rep_unshown(logs.get(f'{label}-{i}.log', ''), dev))]
         if bad:
             res[label] = 'FAIL', bad
         elif n is None or len(ran) < n:
@@ -184,7 +248,7 @@ def rep_checks(out, g, proof='-'):
         elif said := next((m[0] for t in logs.values() if (m := NOTRUN_LINE.search(t))), ''):
             res[label] = 'NOTRUN', f'{label}: {said[:120]!r}'
         elif unproven:
-            res[label] = 'NOTRUN', f'{label}: transport not shown by rep {",".join(unproven)}'
+            res[label] = 'NOTRUN', f'{label}: transport not shown by rep {",".join(i for i, _ in unproven)}: {unproven[0][1]}'
         else:
             res[label] = 'PASS', f'{label} {len(ran)} of {n} repetitions ok'
     return res
@@ -201,9 +265,9 @@ def checks(r, groups, mt, out, a):
         cell = CELL.fullmatch(g)
         batch = g in SUBLOGS
         if cell:  # a cell is always keyed cell/gate
-            names = gates_for(r['gates'], g) or [g]
+            names = gates_for(r['gates'], g)
         elif batch:  # keyed batch/label; '' is the whole batch (reps item `*`, or none), '-' says no repetition answers
-            names = ['' if x == '*' else x for x in gates_for(r['reps'], g) or ['*']]
+            names = ['' if x == '*' else x for x in gates_for(r['reps'], g)]
         else:
             names = ['']
         key = lambda x: f'{g}/{x}' if x else g
@@ -218,7 +282,7 @@ def checks(r, groups, mt, out, a):
                    if gr['transport'] not in ('any', a.transport) else f'{g} not run')
             res += [(key(x), 'SKIP', why, 0.0) for x in names]
         elif batch and names != ['']:  # judged by its own repetitions: a ceiling or a stop leaves only those not run NOTRUN
-            reps, died = rep_checks(out, g, gr['proof']), rec['status'] == 'started'
+            reps, died = rep_checks(out, g, a.rdma_dev if gr['proof'] == '@members' else None), rec['status'] == 'started'
             for x in names:
                 v, why = reps.get(x, ('NOTRUN', 'no repetition of this batch answers this row' if x == '-' else f'{x}: not among the repetitions of this attempt'))
                 if died and v == 'PASS':  # the driver died in the group: no record, so no pass
@@ -230,7 +294,7 @@ def checks(r, groups, mt, out, a):
         elif cell:
             seen = gate_map(read_json(out / 'logs' / f'{g}.run.json'))
             logged = {x for x, _ in scan(out, g)}  # `[ts] gate NAME FAIL` lines: qualify writes run.json only at the end
-            shown = g[-1] == 'T' or rdma_shown(out, g, a.rdma_dev)  # an RDMA cell counts only when a gate result shows the device
+            unshown = cell_unshown(out, g, a.rdma_dev) if g[-1] == 'R' else lambda x: ''  # D63: every member and mount
             for x in names:
                 if seen is not None:
                     v, why = seen.get(x, 'NOTRUN'), f'{g} gate {x} {seen.get(x, "absent")}'
@@ -241,13 +305,13 @@ def checks(r, groups, mt, out, a):
                     why = f'{g} rc {rec["rc"]}, run.json absent or malformed ({rec["note"]})'
                 if rec['status'] == 'timeout':
                     v, why = 'FAIL', f'{g} TIMEOUT'
-                elif not shown and v != 'FAIL':  # a gate that failed stays failed without the proof
-                    v, why = 'NOTRUN', f'{g} gate {x}: not shown to be rdma, no result.json records {a.rdma_dev} as present'
+                elif v != 'FAIL' and (no := unshown(x)):  # a gate that failed stays failed without the proof
+                    v, why = 'NOTRUN', f'{g} gate {x}: not shown to be rdma, {no}'
                 res.append((f'{g}/{x}', v, why, sec))
         else:
             v, why = rec['verdict'], f'{g} {rec["note"]}'
             if batch:  # the whole batch: every repetition, with its transport proof
-                for rv, rwhy in rep_checks(out, g, gr['proof']).values():
+                for rv, rwhy in rep_checks(out, g, a.rdma_dev if gr['proof'] == '@members' else None).values():
                     if RANK[rv] > RANK[v]:
                         v, why = rv, f'{g} {rwhy}'
             res.append((g, v, why, sec))
@@ -309,15 +373,6 @@ def alive(pid):
         return False
 
 
-def rdma_shown(out, g, dev):
-    """Q?R: some gate's result.json records the --rdma-dev device as present on this host."""
-    for f in (out / g.lower() / 'o' / 'gates').glob('*/result.json'):
-        env = dig(read_json(f), 'host_env', 'rdma')
-        if isinstance(env, dict) and dev and env.get('device') == dev and env.get('present'):
-            return True
-    return False
-
-
 def rep_counts(out, g):
     """(repetitions finished, repetitions owed) of an own-run batch."""
     ran, owed = 0, 0
@@ -331,7 +386,7 @@ def rep_counts(out, g):
     return ran, owed
 
 
-def outcome(g, gr, rc, status, text, out):
+def outcome(g, gr, rc, status, text, out, dev=''):
     """(verdict, note) of one finished group. A recorded failure is read first: it survives a timeout or an interrupt."""
     bad = FAIL_LINE.search(text)
     reps = rep_checks(out, g) if g in SUBLOGS else {}
@@ -341,7 +396,8 @@ def outcome(g, gr, rc, status, text, out):
     if status == 'timeout':
         ran = rep_counts(out, g) if g in SUBLOGS else (0, 0)
         if ran[0]:  # a batch ceiling does not fail repetitions that passed; its rows are judged per repetition
-            return 'NOTRUN', f'TIMEOUT after {gr["timeout_s"]} s with no failed repetition: {ran[0]} ran, {ran[1] - ran[0]} did not'
+            cut = '; '.join(w for v, w in reps.values() if v == 'NOTRUN' and w.endswith('repetitions ran'))
+            return 'NOTRUN', f'TIMEOUT after {gr["timeout_s"]} s with no failed repetition: {ran[0]} ran, {ran[1] - ran[0]} did not' + (f'; cut: {cut}' if cut else '')
         return 'FAIL', f'TIMEOUT after {gr["timeout_s"]} s'
     if status == 'interrupted':
         return 'NOTRUN', 'interrupted'
@@ -352,8 +408,11 @@ def outcome(g, gr, rc, status, text, out):
         return 'NOTRUN', f'exit {rc} (NOTRUN)' + (f', {m.group(0)[:100]}' if m else '')
     if NOTRUN_LINE.search(text) and not CELL.fullmatch(g):
         return 'NOTRUN', 'a NOTRUN verdict line, exit 0'
-    if gr['proof'] not in ('-', '@host_env') and not re.search(gr['proof'], text):
-        return 'NOTRUN', f'not shown to be {gr["transport"]}: the output never matches {gr["proof"]!r}'
+    if gr['proof'] == '@members' and g in SUBLOGS:  # a cell is proven gate by gate, in checks()
+        shown = rep_checks(out, g, dev)
+        no = next((w for v, w in shown.values() if v == 'NOTRUN'), '' if shown else 'no repetition ran')
+        if no:
+            return 'NOTRUN', f'not shown to be rdma: {no}'
     m = re.search(r'(?m)^VERDICT \S+ PASS\b.*', text)  # a group may report its own count (K106: 30 of 30)
     return 'PASS', f'rc {rc}' + (f', {m.group(0)[:80]}' if m else '')
 
@@ -422,9 +481,11 @@ def run_group(g, a, out):
     before = {pid for pid, _ in processes()}
     with log.open('w') as f:
         f.write(foreign_line('start')); f.flush()
-        p = subprocess.Popen(['bash', '-c', expand(gr['command'], a)], cwd=a.src, env=env, stdout=f,
-                             stderr=subprocess.STDOUT, start_new_session=True)
+        signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)  # a stop request while the group starts waits until it can be killed
+        p = subprocess.Popen(['bash', '-c', expand(gr['command'], a)], cwd=a.src, env=env, stdout=f, stderr=subprocess.STDOUT,
+                             start_new_session=True, preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS))
         try:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)  # a pending one arrives here
             rc = p.wait(timeout=int(gr['timeout_s']))
         except subprocess.TimeoutExpired:
             signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
@@ -453,7 +514,7 @@ def run_group(g, a, out):
     text = log.read_text(errors='replace')
     if g in SUBLOGS:
         text += ''.join(f.read_text(errors='replace') for f in sorted((out / g.lower()).rglob('*.log')))
-    verdict, note = outcome(g, gr, rc, status, text, out)
+    verdict, note = outcome(g, gr, rc, status, text, out, a.rdma_dev)
     if g == 'G' and status != 'done':
         logs = sorted(str(f) for f in (Path(a.src) / 'tmp').glob('fail-*.log'))
         note += f'; failure logs left in the tree: {", ".join(logs)}' if logs else ''
@@ -506,7 +567,8 @@ def emit(rows, groups, a, out):
     md = [f'Candidate `{a.sha}`, host {socket.gethostname()}', '', '| row | verdict | reason | wall |', '| --- | --- | --- | ---: |'] + [
         f'| {row} | {v} | {why} | {sec:.0f} s |' for row, v, why, sec, _, _ in res]
     count = {v: sum(1 for x in res if x[1] == v) for v in RANK}
-    md += ['', ', '.join(f'{k} {n}' for k, n in count.items())]
+    md += [''] + [f'CUT at the ceiling: {g}: {x["note"]}' for g, x in groups.items() if x['status'] == 'timeout']
+    md += [', '.join(f'{k} {n}' for k, n in count.items())]
     if out is not None:
         put(out / 'results.tsv', 'row\tverdict\treason\twall_s\tgroups\tsha\thost\tplan\tchecks\n' + ''.join(
             f'{row}\t{v}\t{why}\t{sec:.1f}\t{g}\t{a.sha}\t{socket.gethostname()}\t{plan_hash(a)}\t{",".join(f"{c[0]}:{c[4]}" for c in cs)}\n'
@@ -515,6 +577,7 @@ def emit(rows, groups, a, out):
         write_groups(out, groups)
         keep = [out / n for n in ('groups.tsv', 'results.tsv', 'results.md', 'complete')] + sorted(
             p for sub in ('logs', 'make-test') for p in (out / sub).rglob('*') if p.is_file())  # logs and results, not the sub-drivers' stores
+        keep += [out / 'decoder' / n for n in ('SHA256SUMS', 'summary.json', 'build.log')]  # its SHA256SUMS seals all of decoder/ but build/
         put(out / 'SHA256SUMS', ''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(out).as_posix()}\n'
                                                 for p in keep if p.is_file()))
     return md, count
@@ -603,6 +666,13 @@ def combine(dirs, incomplete_ok=False, ignore=(), plan=None):
     return '\n'.join(out), bad
 
 
+def unanswered(plan):
+    """Rows that name a Q cell without a gate of it, or a batch without a repetition (`-`: none answers): refused at start,
+    such a row would have nothing of its own to be judged by."""
+    return [f'{r["row"]}: {g} names no {"gate" if CELL.fullmatch(g) else "repetition"}' for r in plan for g in r['groups'].split(',')
+            if CELL.fullmatch(g) and not gates_for(r.get('gates', '-'), g) or g in SUBLOGS and not gates_for(r.get('reps', '-'), g)]
+
+
 def select(plan, a):
     rows = {x for x in (a.rows or '').split(',') if x}
     groups = {x for x in (a.groups or '').split(',') if x}
@@ -648,6 +718,8 @@ def main(argv=None):
         return 1 if bad else 0
     plan = table(a.plan)
     a.groups_all = {g['group']: g for g in table(a.groups_file)}
+    if bad := unanswered(plan):
+        p.error('; '.join(bad))
     rows, groups = select(plan, a)
     if a.list:
         for r in rows:
@@ -692,6 +764,7 @@ def main(argv=None):
             sys.exit(f'candidate_run: {t}: {why}')
     (out / 'logs').mkdir(parents=True, exist_ok=True)
     interrupted = False
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
     try:
         for g in todo:  # once each; a failed group is not retried
@@ -706,11 +779,14 @@ def main(argv=None):
     except KeyboardInterrupt:
         interrupted = True
     finally:
-        md, count = emit(rows, done, a, out)
+        try:
+            md, count = emit(rows, done, a, out)
+        finally:  # also when the driver dies in a group: a mask left blocked is inherited by every process started after
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     put(out / 'complete', 'interrupted\n' if interrupted else 'complete\n')  # last: a directory without it did not finish
     emit(rows, done, a, out)  # seal it into SHA256SUMS
     print('\n'.join(md))
-    return 1 if interrupted or count['FAIL'] or any(d['verdict'] == 'FAIL' for d in done.values()) else 0
+    return 1 if interrupted or count['FAIL'] or any(d['verdict'] == 'FAIL' or d['status'] == 'timeout' for d in done.values()) else 0
 
 
 if __name__ == '__main__':

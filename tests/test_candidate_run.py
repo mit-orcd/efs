@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """scripts/candidate_run.py: the plan covers every FIXED or VERIFY K row exactly once and names only commands
 and tests that exist in the tree; the driver's verdicts (pass, fail, missing command, timeout, interrupt, recipe tests, combine)
-with stub commands."""
+with stub commands. Nothing waits out the wall clock: a group with a 1 s ceiling reaches it when its command says so
+(Driver.go), and the efsd stub is written once per commit (macOS assesses every new executable at its first run)."""
 import contextlib
 import importlib.util
 import io
@@ -11,6 +12,7 @@ import os
 import subprocess
 from pathlib import Path
 import re
+import select
 import sys
 import tempfile
 import unittest
@@ -27,6 +29,37 @@ def module(name, path):
 
 reg = module('check_k_register', 'scripts/check_k_register.py')
 cr = module('candidate_run', 'scripts/candidate_run.py')
+
+
+def setUpModule():
+    global STUBS
+    STUBS = tempfile.TemporaryDirectory(prefix='efs-candidate-stubs-')
+    unittest.addModuleCleanup(STUBS.cleanup)
+
+
+def efsd_stub(sha):
+    exe = Path(STUBS.name) / sha
+    if not exe.exists():
+        exe.write_text(f'#!/bin/sh\necho "efsd {sha} (branch main)"\n')
+        exe.chmod(0o755)
+    return exe
+
+
+def rdma_line(prog, dev='mlx5_0', how='rdma'):
+    return f'2026-11-26T00:00:00 {prog}: transport {how}: rdma on {dev} (TCP carries setup)\n'
+
+
+def cell_tree(root, files=()):
+    """What qualify.py leaves of a cell whose cluster (2 members, 1 mount) ran on rdma; files {path: text} change it."""
+    base = {'cluster.json': '{"nodes": [{"id": 1}, {"id": 2}], "mounts": [{"path": "/w/loopback/mnt-a"}]}',
+            'loopback/efsd-n1.log': rdma_line('efsd'), 'loopback/efsd-n2.log': rdma_line('efsd'),
+            'loopback/efs-fuse-mnt-a.log': rdma_line('efs-fuse'), 'gates/g1/result.json': '{}'}
+    for name, text in dict(base, **dict(files)).items():
+        if text is not None:
+            f = Path(root) / name
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(text)
+    return Path(root)
 
 
 def test_exists(name, root, makefile):
@@ -67,13 +100,10 @@ def plan_errors(root, plan, groups, gate_names=None):
             errors.append(f'{r["row"]}: tier b names no test')
         if r['tier'] == 'a' and r['groups'] == 'G' and r['tests'] == '-':
             errors.append(f'{r["row"]}: tier a with only G and no recipe test has no evidence')
+        errors += cr.unanswered([r])
         for g in r['groups'].split(','):
-            if cr.CELL.fullmatch(g) and not cr.gates_for(r['gates'], g):
-                errors.append(f'{r["row"]}: {g} names no gate')
             if g in cr.SUBLOGS and g in gr:
                 named = cr.gates_for(r.get('reps', '-'), g)
-                if not named:
-                    errors.append(f'{r["row"]}: {g} names no repetition')
                 have = batch_labels(root, gr[g]['command'])
                 errors += [f'{r["row"]}: repetition {x} is not in {g}' for x in named if x not in ('*', '-') and x not in have]
         if gate_names is not None and r['gates'] != '-':
@@ -128,6 +158,70 @@ class Plan(unittest.TestCase):
                 self.assertEqual(got, verdict, note)
                 self.assertEqual(f'nproc says {cores}' in note, rc == 77)
 
+    def test_hg_fails_on_the_reclaim_series(self):
+        """The Hg group's own command: the harness's verdict first, then the space series of a run that passed."""
+        g = next(x for x in cr.table(ROOT / 'scripts/candidate_groups.tsv') if x['group'] == 'Hg')
+        head = 's\tmember\tdata_bytes\tgc_pending\ttree_files\ttree_bytes\n'
+        self.assertIn(head[:-1].replace('\t', '\\t'), (ROOT / 'scripts/evidence/k17/c1_one_host.py').read_text())
+
+        def series(garbage, end=3600):  # 30 s samples of 3 members holding a 1 GB tree
+            return head + ''.join(f'{s}\t{m}\t{int(garbage(s) + 5e8)}\t0\t10\t1000000000\n' for s in range(30, end + 1, 30) for m in (1, 2, 3))
+        with tempfile.TemporaryDirectory() as d:
+            k17 = Path(d) / 'faults/scripts/evidence/k17'
+            k17.mkdir(parents=True)
+            (k17 / 'space_series.py').write_text((ROOT / 'scripts/evidence/k17/space_series.py').read_text())
+            (k17 / 'c1_one_host.py').write_text(
+                'import os, shutil, sys\nfrom pathlib import Path\nout = Path(sys.argv[sys.argv.index("--work") + 1]) / "out"\n'
+                'rc = int(os.environ["C1_RC"])\nif rc != 3:\n    out.mkdir(parents=True)\n    shutil.copy(os.environ["SERIES"], out / "space.tsv")\n'
+                'print("VERDICT K17", {0: "PASS", 1: "FAIL", 3: "NOTRUN"}[rc])\nsys.exit(rc)\n')
+            cases = (('plateau', series(lambda s: 1e9 + (s % 120) * 1e6), 0, 'PASS', 'VERDICT K17 PASS'),  # name, series, harness rc
+                     ('over the bound', series(lambda s: 4.2e9 if s == 900 else 1e9), 0, 'FAIL', 'above 4.1 GB'),
+                     ('climbing', series(lambda s: 2e8 + s * 5e5), 0, 'FAIL', 'still climbing'),
+                     ('cut short', series(lambda s: 1e9, end=3000), 0, 'NOTRUN', 'reclaim INCOMPLETE'),
+                     ('harness failed', series(lambda s: 1e9), 1, 'FAIL', 'VERDICT K17 FAIL'),
+                     ('harness refused', '', 3, 'NOTRUN', 'VERDICT K17 NOTRUN'))
+            for n, (name, text, c1, want, why) in enumerate(cases):
+                (Path(d) / 'series.tsv').write_text(text)
+                cmd = g['command'].replace('{FAULTS}', f'{d}/faults').replace('{DIR}', f'{d}/{n}')
+                r = subprocess.run(['bash', '-c', cmd], capture_output=True, text=True,
+                                   env=dict(os.environ, C1_RC=str(c1), SERIES=f'{d}/series.tsv'))
+                self.assertEqual(r.returncode, {'PASS': 0, 'FAIL': 1, 'NOTRUN': 3}[want], name)  # the command alone says it too
+                got, note = cr.outcome('Hg', g, r.returncode, 'done', r.stdout + r.stderr, Path(d))
+                self.assertEqual(got, want, f'{name}: {note} {r.stderr}')
+                self.assertIn(why, r.stdout + note, name)
+
+    def test_rdma_cell_needs_every_member_and_mount(self):
+        tcp = '2026-11-26T00:00:00 efsd: transport tcp (EFS_TRANSPORT=tcp)\n'
+        cases = (('all on rdma', {}, ''),
+                 ('one member on tcp', {'loopback/efsd-n2.log': tcp}, 'efsd-n2.log: '),
+                 ('a restart came up on tcp', {'loopback/efsd-n2.log': rdma_line('efsd') + tcp}, 'efsd-n2.log: '),
+                 ('a member without a log', {'loopback/efsd-n2.log': None}, 'efsd-n2.log is missing'),
+                 ('a member without a line', {'loopback/efsd-n2.log': 'quiet\n'}, 'efsd-n2.log has no transport line'),
+                 ('the mount on tcp', {'loopback/efs-fuse-mnt-a.log': tcp.replace('efsd', 'efs-fuse')}, 'efs-fuse-mnt-a.log: '),
+                 ('another device', {'loopback/efsd-n1.log': rdma_line('efsd', 'mlx5_01')}, 'efsd-n1.log: '),
+                 ('auto is not rdma', {'loopback/efsd-n1.log': rdma_line('efsd', how='auto')}, 'efsd-n1.log: '),
+                 ("the gate's own member on tcp", {'gates/g1/harness/run/n3.log': tcp}, 'n3.log: '),
+                 ("the gate's own mount silent", {'gates/g1/harness/run/peer-fuse.log': ''}, 'peer-fuse.log has no transport line'),
+                 ("qualify's command log is no member", {'gates/g1/07-tree-efs-fuse-end.log': 'version\n'}, ''),
+                 ('a tcp gate', {'gates/g1/result.json': '{"fixture": {"transport": "tcp"}}'}, 'the gate runs on tcp'),
+                 ('no cluster description', {'cluster.json': None}, 'no cluster.json'))
+        for name, files, want in cases:
+            with tempfile.TemporaryDirectory() as d:
+                cell_tree(Path(d) / 'q3r/o', files)
+                got = cr.cell_unshown(Path(d), 'Q3R', 'mlx5_0')('g1')
+                self.assertTrue(want in got and bool(want) == bool(got), f'{name}: {got!r}')
+
+    def test_rdma_repetition_needs_every_member_and_mount(self):
+        ok = 'MEMBER-TRANSPORT n1.log ' + rdma_line('efsd').split(' ', 1)[1]
+        mount = 'MEMBER-TRANSPORT mnt.log ' + rdma_line('efs-fuse').split(' ', 1)[1]
+        self.assertEqual(cr.rep_unshown(ok + mount, 'mlx5_0'), '')
+        for name, text in (('one member on tcp', ok + 'MEMBER-TRANSPORT n2.log efsd: transport tcp (EFS_TRANSPORT=tcp)\n'),
+                           ('a member without a line', ok + 'MEMBER-TRANSPORT-NONE n2.log\n'),
+                           ('the mount on tcp', ok + 'efs-fuse: transport tcp (EFS_TRANSPORT=tcp)\n'),
+                           ('only a mount', mount), ('nothing', 'quiet\n'),
+                           ('another device', ok.replace('mlx5_0', 'mlx5_1'))):
+            self.assertTrue(cr.rep_unshown(text, 'mlx5_0'), name)
+
     def test_negative_controls(self):
         with tempfile.TemporaryDirectory(prefix='efs-candidate-plan-') as d:
             d = Path(d)
@@ -176,22 +270,20 @@ GROUPS = [  # group, transport, timeout_s, proof, command
     ('NR3', 'tcp', 30, '-', 'exit 3'),
     ('FL', 'tcp', 30, '-', 'echo "VERDICT K9 FAIL a readback differed"'),
     ('FP', 'tcp', 30, '-', 'echo "VERDICT K9 PASS 0 FAIL lines"; echo "the word NOTRUN in prose is not a verdict"'),
-    ('HANG', 'tcp', 1, '-', 'sleep 60 & echo $! > {DIR}/child; setsid sleep 61 & echo $! >> {DIR}/child; wait'),
+    ('HANG', 'tcp', 1, '-', 'sleep 60 & echo $! > {DIR}/child; setsid sleep 61 & echo $! >> {DIR}/child; echo cut > {DIR}/../cut; wait'),
     ('RD', 'rdma', 30, '-', 'true'),
-    ('PR', 'tcp', 30, 'rdma-seen', 'echo tcp only'),
     ('Q3T', 'tcp', 30, '-', 'mkdir -p {DIR}/q3t/o; echo \'{"gates":[{"gate":"g1","verdict":"PASS"},{"gate":"g2","verdict":"NOTRUN"}]}\' > {DIR}/q3t/o/run.json; exit 3'),
     ('LAST', 'tcp', 30, '-', 'echo run >> {DIR}/lastcount'),
-    ('Q3R', 'rdma', 30, '@host_env', 'mkdir -p {DIR}/q3r/o/gates/x; echo \'{"gates":[{"gate":"g1","verdict":"PASS"}]}\' > {DIR}/q3r/o/run.json; '
-     'echo \'{"host_env":{"rdma":{"device":"mlx5_0","present":true}}}\' > {DIR}/q3r/o/gates/x/result.json'),
-    ('Q6R', 'rdma', 30, '@host_env', 'mkdir -p {DIR}/q6r/o; echo \'{"gates":[{"gate":"g1","verdict":"FAIL"},{"gate":"g2","verdict":"PASS"}]}\' > {DIR}/q6r/o/run.json'),
+    ('Q3R', 'rdma', 30, '@members', 'mkdir -p {DIR}/q3r/o; cp -R {DIR}/../celltree/. {DIR}/q3r/o; echo \'{"gates":[{"gate":"g1","verdict":"PASS"}]}\' > {DIR}/q3r/o/run.json'),
+    ('Q6R', 'rdma', 30, '@members', 'mkdir -p {DIR}/q6r/o; echo \'{"gates":[{"gate":"g1","verdict":"FAIL"},{"gate":"g2","verdict":"PASS"}]}\' > {DIR}/q6r/o/run.json'),
     ('Q6T', 'tcp', 30, '-', 'mkdir -p {DIR}/q6t/o; echo \'{"gates": [{"gate": \' > {DIR}/q6t/o/run.json'),
-    ('OT', 'tcp', 1, '-', 'mkdir -p {DIR}/ot/x; printf "label\\ti\\trc\\tseconds\\nw\\t1\\t5\\t1\\n" > {DIR}/ot/x/results.tsv; sleep 60'),
+    ('OT', 'tcp', 1, '-', 'mkdir -p {DIR}/ot/x; printf "label\\ti\\trc\\tseconds\\nw\\t1\\t5\\t1\\n" > {DIR}/ot/x/results.tsv; echo cut > {DIR}/../cut; sleep 60'),
 ]
 PLAN = [  # row, tier, groups, tests, gates
     ('K001', 'a', 'OK', '-', '-'), ('K002', 'a', 'BAD', '-', '-'), ('K003', 'a', 'GONE', '-', '-'), ('K004', 'a', 'RD', '-', '-'),
     ('K005', 'a', 'OK,BAD', '-', '-'), ('K006', 'c', '-', '-', '-'), ('K007', 'b', 'G', 'test_raft,test_bad,test_slow,test_lost', '-'),
     ('K008', 'b', 'G', 'test_missing', '-'), ('K009', 'a', 'NR', '-', '-'), ('K010', 'a', 'NR3', '-', '-'), ('K011', 'a', 'HANG', '-', '-'),
-    ('K012', 'a', 'Q3T', '-', '*=g1'), ('K013', 'a', 'Q3T', '-', '*=g1+g2'), ('K014', 'a', 'PR', '-', '-'), ('K015', 'a', 'FL', '-', '-'),
+    ('K012', 'a', 'Q3T', '-', '*=g1'), ('K013', 'a', 'Q3T', '-', '*=g1+g2'), ('K015', 'a', 'FL', '-', '-'),
     ('K016', 'a', 'FP', '-', '-'), ('K017', 'a', 'G', '-', '-'), ('K018', 'b', 'G', 'test_raft', '-'), ('K019', 'a', 'Q3T', '-', '*=g3'),
     ('K020', 'b', 'G', 'test_over', '-'), ('K021', 'a', 'LAST', '-', '-'),
     ('K022', 'a', 'Q3T,Q3R', '-', '*=g1'), ('K023', 'a', 'OT', '-', '-'), ('K024', 'a', 'Q6T', '-', '*=g1'),
@@ -207,19 +299,26 @@ class Driver(unittest.TestCase):
         env = mock.patch.dict(os.environ, {'TMPDIR': ''})  # the driver's cleanup must never reach another test's processes
         env.start()
         self.addCleanup(env.stop)
+        # a runner that starts this file in a shell's background leaves SIGINT ignored: the interrupt cases need Python's handler
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
         self.src = self.d / 'src'
         self.src.mkdir()
         self.stub_efsd(SHA)
         (self.d / 'groups.tsv').write_text('group\ttransport\tmembers\twall_min\ttimeout_s\tceiling_src\tproof\tcommand\n' + ''.join(
             f'{g}\t{t}\t3\t1\t{to}\ttest\t{pr}\t{c}\n' for g, t, to, pr, c in GROUPS))
         (self.d / 'plan.tsv').write_text('row\ttier\tgroups\ttests\tgates\treps\ttransport\tmembers\twall_min\n' + ''.join(
-            '\t'.join(r) + '\t-\ttcp\t3\t1\n' for r in PLAN))
+            '\t'.join(r) + ('\tOT=*' if r[2] == 'OT' else '\t-') + '\ttcp\t3\t1\n' for r in PLAN))
+        os.mkfifo(self.d / 'cut')
+        # held open read-write: a command's write never blocks in open (macOS bash 3.2 gives up there when a child of it exits)
+        self.cut = os.open(self.d / 'cut', os.O_RDWR)
+        self.addCleanup(os.close, self.cut)
+        cell_tree(self.d / 'celltree')
         self.fixture(self.d / 'mt', SHA)  # what G's command copies into the tree
         self.n = 0
 
     def stub_efsd(self, sha):
-        (self.src / 'efsd').write_text(f'#!/bin/sh\necho "efsd {sha} (branch main)"\n')
-        (self.src / 'efsd').chmod(0o755)
+        (self.src / 'efsd').unlink(missing_ok=True)
+        (self.src / 'efsd').symlink_to(efsd_stub(sha))
 
     def fixture(self, mt, sha):
         """A make test result: test_raft passes (test_raft_store is another test), test_bad fails, test_slow is NOTRUN,
@@ -239,8 +338,19 @@ class Driver(unittest.TestCase):
             out = self.d / f'out{self.n}'
         if groups:
             (self.d / 'groups.tsv').write_text(groups)
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+        buf, real = io.StringIO(), subprocess.Popen.wait
+
+        def wait(p, timeout=None):  # a 1 s ceiling is hit when the command writes `cut` to the fifo; `end`: it did not hang
+            if timeout != 1:
+                return real(p, timeout)
+            while not select.select([self.cut], [], [], 0.05)[0]:
+                if p.poll() is not None:  # it ended without a word: no ceiling, and the assertions say so
+                    return p.returncode
+            if os.read(self.cut, 64) != b'cut\n':
+                return real(p)
+            raise subprocess.TimeoutExpired(p.args, timeout)
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()), mock.patch.object(subprocess.Popen, 'wait', wait), \
+                mock.patch.object(cr, 'foreign_efsd', lambda: []):  # one ps less per group boundary; its own test covers it
             rc = cr.main(['--plan', str(self.d / 'plan.tsv'), '--groups-file', str(self.d / 'groups.tsv'), '--src', str(self.src),
                           '--faults', str(self.src), '--sha', sha, '--dir', str(out), *extra])
         self.out = out
@@ -254,7 +364,7 @@ class Driver(unittest.TestCase):
         self.assertEqual(rc, 1)
         v = self.verdicts()
         want = dict(K001='PASS', K002='FAIL', K003='FAIL', K004='NOTRUN', K005='FAIL', K006='NOTRUN', K007='FAIL', K008='NOTRUN',
-                    K009='NOTRUN', K010='NOTRUN', K011='FAIL', K012='PASS', K013='NOTRUN', K014='NOTRUN', K015='FAIL', K016='PASS',
+                    K009='NOTRUN', K010='NOTRUN', K011='FAIL', K012='PASS', K013='NOTRUN', K015='FAIL', K016='PASS',
                     K017='NOTRUN', K018='PASS', K019='NOTRUN', K020='PASS', K021='PASS', K022='NOTRUN', K023='FAIL', K024='FAIL', K025='NOTRUN', K027='FAIL')
         self.assertEqual({k: x['verdict'] for k, x in v.items()}, want)
         why = {k: x['reason'] for k, x in v.items()}
@@ -270,13 +380,12 @@ class Driver(unittest.TestCase):
         self.assertIn('TIMEOUT', why['K011'])
         self.assertIn('gate g2 NOTRUN', why['K013'])  # exit 3 of the Q cell does not decide; its own gates do
         self.assertIn('gate g3 absent', why['K019'])  # a gate absent from run.json is NOTRUN
-        self.assertIn('not shown to be tcp', why['K014'])
         self.assertIn('a FAIL line', why['K015'])  # a FAIL verdict line wins over exit 0
         self.assertIn('no evidence', why['K017'])
         self.assertIn('(OVERBUDGET)', why['K020'])
         self.assertIn('w rep 1 rc 5', why['K023'])  # a failed repetition survives the timeout
         self.assertIn('malformed', why['K024'])  # a truncated run.json is a FAIL, not an exception
-        self.assertIn('Q3R/g1:SKIP', (self.out / 'results.tsv').read_text().splitlines()[22].split('\t')[-1])  # a check this host does not run is written as SKIP
+        self.assertIn('Q3R/g1:SKIP', v['K022']['checks'])  # a check this host does not run is written as SKIP
         self.assertEqual((self.out / 'complete').read_text(), 'complete\n')
         self.assertEqual((self.out / 'count').read_text(), 'run\n')
         sums = (self.out / 'SHA256SUMS').read_text()
@@ -317,15 +426,49 @@ class Driver(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.go('--rows', 'K001', '--transport', 'rdma')
 
-    def test_rdma_cell_needs_its_device(self):
-        """An RDMA cell whose gate results do not show the named device is NOTRUN whatever run.json says."""
-        self.go('--rows', 'K022', '--transport', 'rdma', '--rdma-dev', 'mlx5_9', '--rdma-ip', '10.0.0.1')
-        self.assertIn('Q3R/g1:NOTRUN', (self.out / 'results.tsv').read_text())
-        self.go('--rows', 'K022,K025', '--transport', 'rdma', '--rdma-dev', 'mlx5_0', '--rdma-ip', '10.0.0.1')
+    def test_rdma_cell_in_the_driver(self):
+        """An RDMA gate with one member on tcp is NOTRUN whatever run.json says; a gate that failed stays failed."""
+        rdma = ('--transport', 'rdma', '--rdma-dev', 'mlx5_0', '--rdma-ip', '10.0.0.1')
+        self.go('--rows', 'K022,K025', *rdma)
         v = self.verdicts()
-        self.assertIn('Q3R/g1:PASS', (self.out / 'results.tsv').read_text())
-        self.assertEqual(v['K025']['verdict'], 'FAIL')  # a gate that failed stays failed without the proof
-        self.assertIn('Q6R/g1:FAIL,Q6R/g2:NOTRUN', v['K025']['checks'] if 'checks' in v['K025'] else '')
+        self.assertIn('Q3R/g1:PASS', v['K022']['checks'])
+        self.assertEqual(v['K025']['verdict'], 'FAIL')
+        self.assertIn('Q6R/g1:FAIL,Q6R/g2:NOTRUN', v['K025']['checks'])
+        cell_tree(self.d / 'celltree', {'loopback/efsd-n2.log': 'efsd: transport tcp (EFS_TRANSPORT=tcp)\n'})
+        self.go('--rows', 'K022', *rdma)
+        v = self.verdicts()['K022']
+        self.assertIn('Q3R/g1:NOTRUN', v['checks'])
+        self.assertIn('efsd-n2.log', v['reason'])
+
+    def test_a_cell_cut_at_its_ceiling_fails(self):
+        """The run.json of a cell that then hung says PASS: the ceiling wins."""
+        text = (self.d / 'groups.tsv').read_text() + ('Q9T\ttcp\t3\t1\t1\ttest\t-\tmkdir -p {DIR}/q9t/o; '
+            'echo \'{"gates":[{"gate":"g1","verdict":"PASS"}]}\' > {DIR}/q9t/o/run.json; echo cut > {DIR}/../cut; sleep 60\n')
+        (self.d / 'plan.tsv').write_text((self.d / 'plan.tsv').read_text() + 'K026\ta\tQ9T\t-\t*=g1\t-\ttcp\t3\t1\n')
+        self.assertEqual(self.go('--rows', 'K026', groups=text)[0], 1)
+        v = self.verdicts()['K026']
+        self.assertEqual((v['verdict'], v['reason']), ('FAIL', 'Q9T TIMEOUT'))
+
+    def test_a_row_without_a_gate_or_repetition_is_refused(self):
+        good = (self.d / 'plan.tsv').read_text()
+        for line in ('K040\ta\tQ3T\t-\t-\t-', 'K040\ta\tOT\t-\t-\t-'):
+            (self.d / 'plan.tsv').write_text(good + line + '\ttcp\t3\t1\n')
+            with self.assertRaises(SystemExit):
+                self.go('--dry')
+
+    def test_decoder_output_is_sealed_and_copied(self):
+        cmd = ('d={DIR}/decoder; mkdir -p $d/build $d/apply/corpus; echo obj > $d/build/o; echo seed > $d/apply/corpus/0a1b; echo log > $d/apply/run.log; '
+               'echo [] > $d/summary.json; echo b > $d/build.log; cd $d && sha256sum summary.json build.log apply/run.log apply/corpus/0a1b > SHA256SUMS')
+        groups = f'group\ttransport\tmembers\twall_min\ttimeout_s\tceiling_src\tproof\tcommand\nOK\ttcp\t3\t1\t30\ttest\t-\t{cmd}\n'
+        self.assertEqual(self.go('--rows', 'K001', groups=groups)[0], 0)
+        self.assertIn('  decoder/SHA256SUMS\n', (self.out / 'SHA256SUMS').read_text())
+        copy = ['bash', str(ROOT / 'scripts/evidence/s6/copy_attempt.sh'), str(self.out)]
+        r = subprocess.run([*copy, str(self.d / 'copy')], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((self.d / 'copy/decoder/apply/corpus/0a1b').is_file())
+        self.assertFalse((self.d / 'copy/decoder/build').exists())
+        (self.out / 'decoder/apply/corpus/0a1b').write_text('changed\n')
+        self.assertNotEqual(subprocess.run([*copy, str(self.d / 'copy2')], capture_output=True).returncode, 0)
 
     def batch(self, rows, command, timeout=30, proof='-', group='OT', transport='tcp'):
         """One own-run batch group and plan rows (row, reps) on it."""
@@ -349,18 +492,46 @@ class Driver(unittest.TestCase):
         owed = {'a': 79, 'b': 12, 'part': 3, 'none': 6}
         ran = [(k, i, 0) for k, n in (('a', 79), ('b', 12), ('part', 1)) for i in range(1, n + 1)]
         self.assertEqual((sum(owed.values()), len(ran)), (100, 92))
-        cmd = self.fake_batch(owed, ran, after='sleep 60')
-        groups = self.batch([('K001', 'a+b'), ('K002', 'part'), ('K003', 'none'), ('K004', 'a+none'), ('K005', '*'), ('K006', '-')], cmd, timeout=2)
-        rc, _ = self.go(groups=groups)
+        cmd = self.fake_batch(owed, ran, after='echo cut > "$1/../cut"; sleep 60')
+        groups = self.batch([('K001', 'a+b'), ('K002', 'part'), ('K003', 'none'), ('K004', 'a+none'), ('K005', '*'), ('K006', '-')], cmd, timeout=1)
+        rc, text = self.go(groups=groups)
         v = self.verdicts()
         self.assertEqual({k: x['verdict'] for k, x in v.items()},
                          dict(K001='PASS', K002='NOTRUN', K003='NOTRUN', K004='NOTRUN', K005='NOTRUN', K006='NOTRUN'))
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 1)  # a cut batch fails the run though no row is FAIL
+        self.assertIn('CUT at the ceiling: OT: ', text)
+        self.assertIn('cut: none: 0 of 6 repetitions ran; part: 1 of 3 repetitions ran', text)
         self.assertIn('92 ran, 8 did not', cr.table(self.out / 'groups.tsv')[0]['note'])
         self.assertIn('part: 1 of 3 repetitions ran', v['K002']['reason'])
         self.assertIn('OT/a:PASS,OT/none:NOTRUN', v['K004']['checks'])
-        t = self.table_of(cr.combine([self.out])[0])
-        self.assertEqual([t[k].split('|')[2].strip() for k in ('K001', 'K002')], ['PASS', 'NOTRUN'])
+        a = self.out
+        verdicts = lambda *x, **k: [self.table_of(cr.combine(list(x), **k)[0])[r].split('|')[2].strip() for r in ('K001', 'K002', 'K005')]
+        self.assertEqual(verdicts(a), ['PASS', 'NOTRUN', 'NOTRUN'])
+        ignore = [f'{a}:OT']
+
+        def second(ran_part, after='echo end > "$1/../cut"'):  # another attempt of the same plan
+            self.fake_batch(owed, [x for x in ran if x[0] != 'part'] + [('part', i, 0) for i in range(1, ran_part + 1)]
+                            + [('none', i, 0) for i in range(1, 7)], after=after)
+            self.go(groups=groups)
+            return self.out
+        whole = second(3)
+        self.assertEqual(verdicts(a, whole), ['PASS', 'NOTRUN', 'NOTRUN'])  # the cut stays until the operator ignores it
+        self.assertEqual(verdicts(a, whole, ignore=ignore), ['PASS', 'PASS', 'PASS'])
+        cut = second(2, after='echo cut > "$1/../cut"; sleep 60')  # that attempt did not run the whole label either
+        self.assertEqual(verdicts(a, cut, ignore=ignore), ['PASS', 'NOTRUN', 'NOTRUN'])
+        self.assertEqual(verdicts(a, cut, ignore=ignore + [f'{cut}:OT'])[1:], ['NOTRUN', 'NOTRUN'])
+
+    def test_a_batch_the_driver_died_in_passes_nothing(self):
+        cmd = self.fake_batch({'a': 1}, [('a', 1, 0)])
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+        with mock.patch.object(cr, 'outcome', side_effect=RuntimeError('boom')), self.assertRaises(RuntimeError):
+            self.go(groups=self.batch([('K001', 'a')], cmd))
+        left = signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        self.assertEqual(left, mask)  # a blocked SIGTERM would be inherited by every process started after
+        self.out = self.d / 'out1'
+        v = self.verdicts()['K001']
+        self.assertEqual(v['verdict'], 'NOTRUN', v['reason'])
+        self.assertIn('started, no record', v['reason'])
 
     def test_a_row_fails_only_on_its_own_repetitions(self):
         cmd = self.fake_batch({'a': 1, 'b': 2, 'c': 1}, [('a', 1, 0), ('b', 1, 0), ('b', 2, 7), ('c', 1, 0)],
@@ -402,13 +573,17 @@ class Driver(unittest.TestCase):
         self.assertEqual((bad, '| no row: OT/z | FAIL |' in text, '| NOTRUN |' in self.table_of(text)['K023']), (True, True, True))
 
     def test_rdma_batch_proof_is_per_repetition(self):
-        line = 'MEMBER-TRANSPORT 3 efsd: transport rdma: rdma on mlx5_0'
-        cmd = self.fake_batch({'a': 1, 'b': 2}, [('a', 1, 0), ('b', 1, 0), ('b', 2, 0)], {'a-1': line, 'b-1': line, 'b-2': 'quiet'}, group='OR')
-        groups = self.batch([('K001', 'a'), ('K002', 'b'), ('K003', '*')], cmd, proof='(?m)^MEMBER-TRANSPORT +\\d+ efsd: transport rdma: rdma on', group='OR', transport='rdma')
+        line = 'MEMBER-TRANSPORT n3.log efsd: transport rdma: rdma on mlx5_0 (TCP carries setup)'
+        tcp = line + '\nMEMBER-TRANSPORT n4.log efsd: transport tcp (EFS_TRANSPORT=tcp)'
+        cmd = self.fake_batch({'a': 1, 'b': 2, 'c': 1}, [('a', 1, 0), ('b', 1, 0), ('b', 2, 0), ('c', 1, 0)],
+                              {'a-1': line, 'b-1': line, 'b-2': 'quiet', 'c-1': tcp}, group='OR')
+        groups = self.batch([('K001', 'a'), ('K002', 'b'), ('K003', '*'), ('K004', 'c')], cmd, proof='@members', group='OR', transport='rdma')
         self.go('--transport', 'rdma', '--rdma-dev', 'mlx5_0', '--rdma-ip', '10.0.0.1', groups=groups)
         v = self.verdicts()
-        self.assertEqual([v[k]['verdict'] for k in ('K001', 'K002', 'K003')], ['PASS', 'NOTRUN', 'NOTRUN'])
-        self.assertIn('transport not shown by rep 2', v['K002']['reason'])
+        self.assertEqual([v[k]['verdict'] for k in ('K001', 'K002', 'K003', 'K004')], ['PASS', 'NOTRUN', 'NOTRUN', 'NOTRUN'])
+        self.assertIn('transport not shown by rep 2: no member start line', v['K002']['reason'])
+        self.assertIn('transport tcp', v['K004']['reason'])
+        self.assertEqual(cr.table(self.out / 'groups.tsv')[0]['verdict'], 'NOTRUN')
 
     def test_run_cmds_writes_what_it_owes_first(self):
         cmds = self.d / 'c.cmds'
@@ -419,24 +594,30 @@ class Driver(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (self.d / 'o/n').iterdir()), ['planned.tsv'])
 
     def test_a_repetition_log_gets_the_members_transport_lines(self):
-        """From logs kept under $T (either name), and from the shared helper whose caller deletes its work directory."""
+        """From logs kept under $T, and from the shared helper whose caller deletes its work directory: members and mounts."""
         line = 'efsd: transport rdma: rdma on d0 (TCP carries setup)'
+        mount = line.replace('efsd', 'efs-fuse')
         (self.d / 'helper.py').write_text(
             'import shutil, sys\nfrom pathlib import Path\nsys.path.insert(0, sys.argv[1])\nimport k33_daemons as k\n'
-            'w = Path(sys.argv[2])\nc = k.Cluster(w, "c", [1, 2], {})\n'
-            f'for i in (1, 2): (c.dir / f"n{{i}}.log").write_text("2026 {line}\\n")\nc.stop_all()\nshutil.rmtree(c.dir)\n')
+            'w = Path(sys.argv[2])\nc = k.Cluster(w, "c", [1, 2, 3], {})\n'
+            f'for i in (1, 2): (c.dir / f"n{{i}}.log").write_text("2026 {line}\\n")\n'
+            f'm = c.dir / "mnt.log"; m.write_text("2026 {mount}\\n"); c.mount_logs.append(m)\n'
+            'if sys.argv[3:]: (c.dir / "n3.log").write_text("died early\\n")\nc.stop_all()\nshutil.rmtree(c.dir)\n')
         cmds = self.d / 'c.cmds'
-        cmds.write_text(f'kept\t1\tmkdir $T/logs && echo "x {line}" > $T/logs/efsd-n1.log\n'
+        cmds.write_text(f'kept\t1\tmkdir $T/logs && echo "x {line}" > $T/logs/efsd-n1.log && echo "x {mount}" > $T/logs/fuse-peer.log\n'
                         f'deleted\t1\t{sys.executable} {self.d}/helper.py {ROOT}/tests $T\n'
-                        'silent\t1\techo "x efsd: transport tcp (EFS_TRANSPORT=tcp)" > $T/n1.log\n')
+                        f'mute\t1\t{sys.executable} {self.d}/helper.py {ROOT}/tests $T mute\n'
+                        f'tcpmount\t1\techo "x {line}" > $T/n1.log && echo "x efs-fuse: transport tcp (EFS_TRANSPORT=tcp)" > $T/mnt.log\n'
+                        f'nomount\t1\techo "x {line}" > $T/n1.log && : > $T/mnt-0.log\n')
         subprocess.run(['bash', str(ROOT / 'scripts/evidence/x6/run_cmds.sh'), str(self.d), str(self.d), str(self.d / 'o'), 'n', 'rdma', str(cmds)],
                        check=True, capture_output=True, env=dict(os.environ, RDMA_DEV='d0', RDMA_IP='10.0.0.1', TMPDIR=str(self.d)))
-        logs = {n: (self.d / f'o/n/{n}-1.log').read_text() for n in ('kept', 'deleted', 'silent')}
-        proof = next(g for g in cr.table(ROOT / 'scripts/candidate_groups.tsv') if g['group'] == 'OR')['proof']
-        self.assertEqual({n: bool(re.search(proof, t)) for n, t in logs.items()}, dict(kept=True, deleted=True, silent=False))
-        self.assertIn('MEMBER-TRANSPORT 2 efsd: transport rdma', logs['deleted'])
-        self.assertIn('NOTRUN: silent rep 1 started members and none shows rdma', logs['silent'])
-        self.assertNotIn('NOTRUN', logs['kept'] + logs['deleted'])
+        logs = {n: (self.d / f'o/n/{n}-1.log').read_text() for n in ('kept', 'deleted', 'mute', 'tcpmount', 'nomount')}
+        self.assertEqual({n: not cr.rep_unshown(t, 'd0') for n, t in logs.items()},
+                         dict(kept=True, deleted=True, mute=False, tcpmount=False, nomount=False), logs)
+        for want in ('MEMBER-TRANSPORT n2.log efsd: transport rdma', 'MEMBER-TRANSPORT mnt.log efs-fuse: transport rdma'):
+            self.assertIn(want, logs['deleted'])
+        self.assertIn('MEMBER-TRANSPORT-NONE n3.log', logs['mute'])
+        self.assertIn('MEMBER-TRANSPORT fuse-peer.log efs-fuse: transport rdma', logs['kept'])
 
     def test_interrupt(self):
         text = (self.d / 'groups.tsv').read_text().replace('echo run >> {DIR}/count', f'kill -INT {os.getpid()}; sleep 30')
@@ -450,6 +631,21 @@ class Driver(unittest.TestCase):
         with self.assertRaises(SystemExit):  # an interrupted attempt is refused unless the caller says so
             cr.combine([self.out])
         cr.combine([self.out], incomplete_ok=True)
+
+    def test_interrupt_while_the_group_starts(self):
+        """A stop request that arrives before the driver waits on the group still kills it and writes its record."""
+        real, started = subprocess.Popen.__init__, []
+
+        def init(p, args, *x, **k):
+            real(p, args, *x, **k)
+            if k.get('start_new_session') and args[0] == 'bash':
+                started.append(p)
+                signal.raise_signal(signal.SIGINT)
+        text = (self.d / 'groups.tsv').read_text().replace('echo run >> {DIR}/count', 'sleep 60')
+        with mock.patch.object(subprocess.Popen, '__init__', init):
+            self.assertEqual(self.go('--rows', 'K001', groups=text)[0], 1)
+        self.assertIn('interrupted', self.verdicts()['K001']['reason'])
+        self.assertIsNotNone(started[0].poll())
 
     def attempt(self, name, rows, groups='', complete='complete'):
         """A hand-made attempt directory (rows: row, verdict, groups, checks) with its sums, for the combine rules."""
@@ -664,8 +860,8 @@ class Driver(unittest.TestCase):
         mounts.write_text(f'efs-fuse {out}/hang/mnt fuse.efs-fuse rw 0 0\nefs-fuse /elsewhere/mnt fuse.efs-fuse rw 0 0\n'
                           f'/dev/x {out}/disk xfs rw 0 0\n')
         groups = ('group\ttransport\tmembers\twall_min\ttimeout_s\tceiling_src\tproof\tcommand\n'
-                  f'HANG\ttcp\t3\t1\t1\ttest\t-\t{sys.executable} {self.d}/daemon.py {fake} {{DIR}}/hang/mnt {self.d}/pid; sleep 60\n')
-        bystander = subprocess.Popen([str(fake), '-c', 'sleep 30; :', f'{out}/older'])  # there before the group: never touched
+                  f'HANG\ttcp\t3\t1\t1\ttest\t-\t{sys.executable} {self.d}/daemon.py {fake} {{DIR}}/hang/mnt {self.d}/pid; echo cut > {{DIR}}/../cut; sleep 60\n')
+        bystander = subprocess.Popen([str(fake), '-c', 'read x; :', f'{out}/older'], stdin=subprocess.PIPE)  # there before the group: never touched
         real = cr.sweep
         try:
             with mock.patch.object(cr, 'sweep', lambda roots, before: real(roots, before, str(mounts))), \
@@ -680,7 +876,7 @@ class Driver(unittest.TestCase):
             self.assertIn(f'LEFTOVER unmounted {out}/hang/mnt\n', log)
             self.assertNotIn(str(bystander.pid) + ' ', log.split('FOREIGN end')[0].split('LEFTOVER', 1)[1])
         finally:
-            bystander.kill(); bystander.wait()
+            bystander.kill(); bystander.wait(); bystander.stdin.close()
 
     def test_tmp_itself_is_never_a_root(self):
         for tmp in ('', '/tmp', '/tmp/', '/'):
