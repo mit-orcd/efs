@@ -134,7 +134,7 @@ class Controls(unittest.TestCase):
 #include <fcntl.h>
 int unlink(const char *p) {
  char x;int fd=atoi(getenv("NOTIFY_FD"));
- write(fd,"U",1);write(1,"U",1);if(read(0,&x,1)!=1)_exit(10);
+ write(1,"U",1);write(fd,"U",1);if(read(0,&x,1)!=1)_exit(10);
  return syscall(SYS_unlinkat,AT_FDCWD,p,0);
 }
 ''')
@@ -165,7 +165,7 @@ int main(int argc,char **argv) {
         env=dict(self.env,LD_PRELOAD=str(SHIM)+':'+str(so))
         p=self.start([str(exe),str(self.work/'a')],env=env,stdin=subprocess.PIPE)
         self.assertTrue(select.select([p.stdout],[],[],5)[0])
-        self.assertEqual(p.stdout.read(2),b'UF')
+        self.assertEqual(p.stdout.read(1),b'U');self.assertEqual(p.stdout.read(1),b'F')
         self.assertFalse(select.select([p.stdout],[],[],0.05)[0])
         p.stdin.write(b'G');p.stdin.flush()
         self.assertTrue(select.select([p.stdout],[],[],5)[0]);self.assertEqual(p.stdout.read(1),b'K')
@@ -214,5 +214,11 @@ if __name__=='__main__':
     if sys.platform!='linux':raise SystemExit('Linux required; no local model PASS')
     with tempfile.TemporaryDirectory(prefix='namespace-guard-build-') as build:
         SHIM=Path(build)/'guard.so'
-        subprocess.run(['cc','-shared','-fPIC','-pthread',str(HERE/'namespace_guard.c'),'-ldl','-o',str(SHIM)],check=True,timeout=30)
+        source=HERE/'namespace_guard.c'
+        if os.environ.get('QUAL_GUARD_MUTANT')=='no-lock':
+            source=Path(build)/'mutant.c'
+            text=(HERE/'namespace_guard.c').read_text()
+            assert text.count('if (flock(fd,LOCK_SH)) goto fail;')==1
+            source.write_text(text.replace('if (flock(fd,LOCK_SH)) goto fail;','/* mutation: exclusion omitted */'))
+        subprocess.run(['cc','-shared','-fPIC','-pthread',str(source),'-ldl','-o',str(SHIM)],check=True,timeout=30)
         unittest.main()
