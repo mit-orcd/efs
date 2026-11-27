@@ -90,10 +90,19 @@ if os.environ.get('QUAL_DISK_LOCK'):
                     _flock(fd, fcntl.LOCK_UN)
                     _close(fd)
 
+    # Python <=3.10 pathlib copies os.rmdir onto _NormalAccessor. A plain
+    # Python function binds an extra accessor argument there; a callable
+    # instance preserves the builtin's non-descriptor behavior.
+    class _Rmdir:
+        def __call__(self, path, *, dir_fd=None):
+            return _guarded_rmdir(path, dir_fd=dir_fd)
+
+    _replacement = _Rmdir()
+
     os.register_at_fork(before=_mu.acquire, after_in_parent=_mu.release, after_in_child=_mu.release)
     # Preserve shutil's fd-relative implementation and capability discovery.
     for _capability in (os.supports_dir_fd, os.supports_fd, os.supports_follow_symlinks):
         if _rmdir in _capability:
             _capability.remove(_rmdir)
-            _capability.add(_guarded_rmdir)
-    os.rmdir = _guarded_rmdir
+            _capability.add(_replacement)
+    os.rmdir = _replacement

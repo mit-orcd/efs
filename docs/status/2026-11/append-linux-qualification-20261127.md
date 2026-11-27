@@ -1,6 +1,6 @@
 # Append prepared admission — Linux qualification
 
-Verdict: **INCOMPLETE — do not merge on this evidence alone.** Focused Linux checks pass; the broad native gate stopped on disk-accounting churn, both broad sanitizer lanes pass, and required host/topology gates remain open.
+Verdict: **INCOMPLETE — final integrated gates running.** The cleanup-only accounting correction passes 11 Linux controls and all 48 corrected repetitions. Final-source builds and 35 focused checks pass. Required full native host lanes, final-source sanitizers and mounted/topology gates remain open. Earlier failed and incomplete runs are retained below.
 
 The private integration starts at devel `19bdc27db5ad9fa86ecfce9b14e4d32cb517590d`.
 It preserves K170 nonappend refusal and the devel latch/reclaim corrections.
@@ -9,12 +9,12 @@ the earlier provisional prefix protocol is excluded. Only its independent
 ordering counterexample script was retained. The baseline reproducer remains
 for `6c96f5458edc76b091ee23ce626094c4b10588c2`.
 
-Current qualification source is `258efeeb477f128a374146af14805d335b4fb23a`.
+The original node9901 qualification source was `258efeeb477f128a374146af14805d335b4fb23a`.
 Focused results below passed again on that source in `round4` and `round4-final`.
 Coordinator-only commits `57cd24eaa` and `7c4a12fac` isolate and shorten scratch paths;
 product, include, tests and Makefile bytes remain those of the tested source.
 The original physical EIO investigation and crash-safe unused-tail reclamation
-are not closed by this work. No shared devel edit, merge, push or soak restart.
+are not closed by this work. Final integration is authorized but not yet complete; no push or soak restart.
 
 ## Defects found and corrected
 
@@ -178,7 +178,7 @@ two successful controls locally. The source-bound ordering probe and four delibe
 mutations run in `check_candidate.py`. Graph rebuild and all 13 graph tests
 passed after the product fix; graph coverage warnings are not runtime proof.
 
-## Broad native blocker
+## Original broad native blocker
 
 `round4-broad` is **INCOMPLETE**. Its last progress marker was 8/873 commands,
 zero failures and zero NOTRUN at that point; this is not a suite verdict.
@@ -362,3 +362,47 @@ Corrected repetition receipt: `g4b-rerun-failures` PASS, all 48 repetitions
 including all three D4 runs (87.635, 87.946, 85.698 seconds). Closure records
 exit 0, no remaining PIDs, mounts or guard failures. This closes those
 isolated repetition checks on 1ff45d0, not the final integrated full-suite gate.
+
+
+### Final integrated source and active gates
+
+Candidate `f0b4a04ced48b9a3c6376d31ca425acab66c4fb7` merges devel wave 131
+`04793a68d605b06ee77fd02554fd928f1625e541` before final runtime checks.
+Its git archive SHA-256 is
+`2f755ef59bef7dc8ae451026478023e9b0b41288c467f45807bfea09e59c0066`.
+Fresh normal/fault trees are under `fstor007:/tmp/efs-af28`; receipts use
+`~/efs-artifacts/append-final-20261127-fstor007/g5-*`. The scanner also counts
+the retained `/tmp/efs-af27` and original node9901 evidence root. Limits and
+per-test budgets are unchanged. Normal/fault builds PASS (45.358/45.538s),
+fault fixture build PASS, and post-build controls PASS all 35 with zero skips.
+Each completed stage has empty process/mount closure and no guard failures.
+
+Local documentation checks, all 18 J tests, and all 13 graph tests PASS on
+this integration. Graph coverage remains partial: protocol.h parse warning,
+95 code files without symbols, 3,392 unresolved calls; 4/26 paraphrases reach
+the owner (reported, not asserted). The first graph-test attempt v6 was
+invalidated by the coordinator merging while it read generated graph JSON;
+the original JSON parse failure is retained, and v7 reruns all 13 after the
+rebuild, PASS in 92.080s.
+
+The sanitizer tree on intel1 is prepared from the identical archive but has
+not yet run. Evidence there uses `~/efs-artifacts/append-final-20261127-intel1`
+because the account cannot write the canonical /data1 evidence directory.
+Node9900 has another owner's IOR campaign; admission must be repeated when
+it finishes. No other owner's process or protected live mount is stopped.
+
+
+The g5 full attempt is **FAIL/INCOMPLETE**, manually stopped after its first
+completed case (1/885): case 832 `posix_expiry.py --private` failed because
+Python 3.9 pathlib stores `os.rmdir` on an accessor class, binding an extra
+argument to the plain-function observer. `g5-full/retained/fail-832.log`
+preserves the TypeError. Accounting had no guard failure; this was observer
+compatibility. The stopped cgroup was empty but two K133 mounts remained;
+both exact owned mounts were unmounted and `manual-closure.json` verifies
+empty mounts. Other tests killed by that stop have no passing verdict.
+The callable-instance correction preserves builtin non-descriptor behavior.
+The new pathlib/legacy-accessor control fails on the original wrapper
+(`cleanup-signature-red.log`) and all 12 controls PASS on the corrected wrapper
+(`cleanup-signature-green.log`, 1.431s). The `cleanup-check` stage repeats the
+actual expiry test three times under its existing 145-second budget, alongside
+the complete controls and expected no-lock mutant refusal, before a new full run.

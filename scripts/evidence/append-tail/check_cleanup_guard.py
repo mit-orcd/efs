@@ -57,6 +57,21 @@ class Controls(unittest.TestCase):
         fcntl.flock(self.fd,fcntl.LOCK_UN);out,err=p.communicate(timeout=5)
         self.assertEqual(p.returncode,0,err);self.assertEqual(out,b'DONE\n')
 
+    def test_pathlib_and_legacy_accessor_preserve_call_signature(self):
+        # Python <=3.10 stores os.rmdir on an accessor class. A Python function
+        # becomes a bound method there, unlike the original builtin.
+        other=self.work/'other';other.mkdir()
+        code="""import os,pathlib,sys
+class Accessor:
+ rmdir=os.rmdir
+pathlib.Path(sys.argv[1]).rmdir()
+Accessor().rmdir(sys.argv[2])
+"""
+        p=self.python(code,self.work/'dir',other)
+        _,err=p.communicate(timeout=5)
+        self.assertEqual(p.returncode,0,err)
+        self.assertFalse((self.work/'dir').exists());self.assertFalse(other.exists())
+
     def test_file_operations_and_cleared_environment(self):
         fcntl.flock(self.fd,fcntl.LOCK_EX)
         p=self.python("import os,sys;os.environ.clear();os.rename(sys.argv[1],sys.argv[2]);os.unlink(sys.argv[2]);print('DONE',flush=True)",self.work/'a',self.work/'b')
