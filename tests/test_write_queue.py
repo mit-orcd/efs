@@ -55,9 +55,10 @@ static void room_made(void) {
     pthread_cond_broadcast(&g_wb.not_full);
     efs_line_wake(&g_wb.room);
 }
-struct producer { uint64_t ino, waited_ms; int rc, done; pthread_t t; };
+struct producer { uint64_t ino, waited_ms; int rc, done; unsigned slept; pthread_t t; };
 static void *produce(void *arg) {
     struct producer *p=arg;
+    slept_own=&p->slept;
     struct efs_wait_scope s; efs_wait_scope_enter(&s,0);
     uint64_t start=stats_now_ms();
     p->rc=efs_wb_enqueue_owned(p->ino,0,1,malloc(1),NULL,0);
@@ -76,10 +77,10 @@ static void *line_tail(void) {
  * wake. Being in line is not enough, its first sleep returns at once. */
 static void start(struct producer *p,uint64_t ino) {
     void *before=line_tail();
-    unsigned sleeps=SLEPT();
-    p->ino=ino; p->done=0;
+    p->ino=ino; p->done=0; p->slept=0;
     assert(!pthread_create(&p->t,NULL,produce,p));
-    UNTIL(line_tail()!=before && SLEPT()>sleeps);
+    /* its own sleep: another producer's cannot stand in for it */
+    UNTIL(line_tail()!=before && __atomic_load_n(&p->slept,__ATOMIC_ACQUIRE));
 }
 static void advance(uint64_t ms,unsigned stay) {
     advance_line(&g_wb.mu,&g_wb.room.cv,ms,stay);
