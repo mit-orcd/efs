@@ -10,6 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <netinet/in.h>
 #ifndef GHH_CAPACITY
 #define GHH_CAPACITY 65536u
@@ -20,6 +21,13 @@ static atomic_uint count,lost,closed,active,threads;
 static _Thread_local uint64_t current,thread,last_send;
 static _Thread_local int suppressed;
 static int output=-1;
+/* Fixed, non-recycling table. Same directed endpoints on a different socket
+ * refuse the capture, rather than reusing an ordinal across TCP lifetimes. */
+#define GHH_STREAMS 4096u
+struct stream { atomic_uint state, busy; unsigned char endpoints[38];
+    uint64_t device, inode, cookie, ordinal; int incoming; };
+static struct stream streams[GHH_STREAMS];
+static unsigned send_slots[GHH_CAPACITY];
 static uint64_t emit(unsigned kind,uint64_t ref,const uint64_t x[6],const unsigned char *hash)
 {
     int saved=errno;uint64_t id=0;
@@ -90,37 +98,88 @@ static int endpoint(int fd,int peer,unsigned char out[19])
     else return -1;
     return 0;
 }
-static void wire_hash(int fd,int incoming,unsigned type,const void *p,size_t n,const void *q,size_t m,unsigned char hash[32])
+static unsigned stream_begin(int fd,int incoming,const unsigned char endpoints[38],uint64_t *ordinal)
 {
-    int saved=errno;unsigned char a[19],b[19],ty=(unsigned char)type;
-    memset(hash,0,32);
+    struct stat st;uint64_t cookie=0;
+    if(fstat(fd,&st))goto fail;
+#ifdef SO_COOKIE
+    socklen_t size=sizeof(cookie);
+    if(getsockopt(fd,SOL_SOCKET,SO_COOKIE,&cookie,&size) || size!=sizeof(cookie) || !cookie)goto fail;
+#else
+    /* No portable socket-lifetime identity: refuse, never weaken the join. */
+    goto fail;
+#endif
+    unsigned hash=2166136261u;
+    for(unsigned i=0;i<38;i++)hash=(hash^endpoints[i])*16777619u;
+    hash^=(unsigned)incoming;
+    for(unsigned probe=0;probe<GHH_STREAMS;probe++) {
+        unsigned slot=(hash+probe)%GHH_STREAMS;struct stream *v=&streams[slot];
+        unsigned state=atomic_load_explicit(&v->state,memory_order_acquire);
+        if(!state) {
+            unsigned empty=0;
+            if(atomic_compare_exchange_strong(&v->state,&empty,1)) {
+                memcpy(v->endpoints,endpoints,38);v->incoming=incoming;
+                v->device=st.st_dev;v->inode=st.st_ino;v->cookie=cookie;
+                atomic_store_explicit(&v->state,2,memory_order_release);state=2;
+            } else state=empty;
+        }
+        /* Do not skip an initializing slot and create a duplicate identity. */
+        if(state==1)goto fail;
+        if(v->incoming!=incoming || memcmp(v->endpoints,endpoints,38))continue;
+        if(v->device!=(uint64_t)st.st_dev || v->inode!=(uint64_t)st.st_ino || v->cookie!=cookie)goto fail;
+        unsigned idle=0;
+        if(!atomic_compare_exchange_strong(&v->busy,&idle,1))goto fail;
+        if(v->ordinal==UINT64_MAX){atomic_store(&v->busy,0);goto fail;}
+        *ordinal=++v->ordinal;return slot+1;
+    }
+fail:
+    atomic_store(&lost,1);return 0;
+}
+static unsigned wire_hash(int fd,int incoming,unsigned type,const void *p,size_t n,const void *q,size_t m,unsigned char hash[32],uint64_t *ordinal)
+{
+    int saved=errno;unsigned char endpoints[38],ty=(unsigned char)type,number[8];unsigned slot=0;
+    memset(hash,0,32);*ordinal=0;
     if(type>255 || n>1048576 || m>1048576-n || (n&&!p) || (m&&!q) ||
-       endpoint(fd,incoming,a) || endpoint(fd,!incoming,b)) {atomic_store(&lost,1);errno=saved;return;}
-    blake3_hasher h;blake3_hasher_init(&h);blake3_hasher_update(&h,a,sizeof(a));
-    blake3_hasher_update(&h,b,sizeof(b));blake3_hasher_update(&h,&ty,1);
+       endpoint(fd,incoming,endpoints) || endpoint(fd,!incoming,endpoints+19)) {atomic_store(&lost,1);goto done;}
+    slot=stream_begin(fd,incoming,endpoints,ordinal);if(!slot)goto done;
+    for(unsigned i=0;i<8;i++)number[i]=(unsigned char)(*ordinal>>(8*i));
+    blake3_hasher h;blake3_hasher_init(&h);blake3_hasher_update(&h,endpoints,sizeof(endpoints));
+    blake3_hasher_update(&h,number,sizeof(number));blake3_hasher_update(&h,&ty,1);
     if(n)blake3_hasher_update(&h,p,n);
     if(m)blake3_hasher_update(&h,q,m);
-    blake3_hasher_finalize(&h,hash,32);errno=saved;
+    blake3_hasher_finalize(&h,hash,32);
+done:
+    errno=saved;return slot;
 }
 uint64_t ghh_send(int fd,unsigned type,const void *p,size_t n,const void *q,size_t m)
 {
-    unsigned char hash[32];wire_hash(fd,0,type,p,n,q,m,hash);
-    uint64_t x[6]={type,n+m,0,0,0,0};last_send=emit(6,current,x,hash);return last_send;
+    unsigned char hash[32];uint64_t ordinal;
+    unsigned slot=wire_hash(fd,0,type,p,n,q,m,hash,&ordinal);
+    uint64_t x[6]={type,n+m,ordinal,0,0,0};last_send=emit(6,current,x,hash);
+    if(last_send)send_slots[last_send-1]=slot;
+    else if(slot)atomic_store(&streams[slot-1].busy,0);
+    return last_send;
 }
 void ghh_sent(uint64_t id,int rc)
-{uint64_t x[6]={(uint64_t)(int64_t)rc,0,0,0,0,0};if(id)emit(7,id,x,NULL);}
+{
+    uint64_t x[6]={(uint64_t)(int64_t)rc,0,0,0,0,0};
+    if(id){emit(7,id,x,NULL);unsigned slot=send_slots[id-1];if(slot)atomic_store(&streams[slot-1].busy,0);}
+}
 struct ghh_scope ghh_receive(int fd,unsigned type,const void *p,size_t n)
 {
-    unsigned char hash[32];wire_hash(fd,1,type,p,n,NULL,0,hash);
-    uint64_t x[6]={GHH_SERVER,0,type,n,0,0};
-    struct ghh_scope s={emit(1,0,x,hash),current,NULL};current=s.id;return s;
+    unsigned char hash[32];uint64_t ordinal;
+    unsigned slot=wire_hash(fd,1,type,p,n,NULL,0,hash,&ordinal);
+    uint64_t x[6]={GHH_SERVER,0,type,n,ordinal,0};
+    struct ghh_scope s={emit(1,0,x,hash),current,NULL};current=s.id;
+    if(slot)atomic_store(&streams[slot-1].busy,0);
+    return s;
 }
 /* kind 1 = synchronous reply wait; 2 = exact accepted WB-job completion wait.
  * Elapsed call time includes runnable time: it is not perf sched sleep time. */
 uint64_t ghh_wait(unsigned kind,uint64_t target)
-{uint64_t x[6]={kind,target?target:last_send,0,0,0,0};return emit(8,current,x,NULL);}
+{if(!current)return 0;uint64_t x[6]={kind,target?target:last_send,0,0,0,0};return emit(8,current,x,NULL);}
 void ghh_waited(uint64_t id,int rc)
-{uint64_t x[6]={(uint64_t)(int64_t)rc,0,0,0,0,0};emit(9,id,x,NULL);}
+{uint64_t x[6]={(uint64_t)(int64_t)rc,0,0,0,0,0};if(id)emit(9,id,x,NULL);}
 int ghh_cond_wait(pthread_cond_t *c,pthread_mutex_t *m,uint64_t target)
 {uint64_t id=ghh_wait(2,target);int rc=pthread_cond_wait(c,m);ghh_waited(id,rc);return rc;}
 static void hex(const unsigned char *in,size_t n,char *out)
@@ -138,7 +197,7 @@ static void __attribute__((constructor)) start(void)
     if(output<0){atomic_store(&lost,1);return;}
     for(unsigned i=0;i<GHH_CAPACITY;i++)atomic_init(&rows[i].ready,0);
     if(pthread_atfork(NULL,NULL,after_fork))atomic_store(&lost,1);
-    if(dprintf(output,"{\"kind\":\"start\",\"schema\":1,\"session\":\"%s\",\"source\":\"%s\",\"host\":\"%s\",\"pid\":%ld,\"capacity\":%u}\n",GH_SESSION,GH_SOURCE,hosthex,(long)getpid(),GHH_CAPACITY)<0)atomic_store(&lost,1);
+    if(dprintf(output,"{\"kind\":\"start\",\"schema\":2,\"session\":\"%s\",\"source\":\"%s\",\"host\":\"%s\",\"pid\":%ld,\"capacity\":%u}\n",GH_SESSION,GH_SOURCE,hosthex,(long)getpid(),GHH_CAPACITY)<0)atomic_store(&lost,1);
 }
 static void __attribute__((destructor)) finish(void)
 {

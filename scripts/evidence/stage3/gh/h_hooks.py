@@ -50,7 +50,7 @@ def instrument(files):
         result[path]='#include "stage3_h.h"\n'+original
     p='src/server/raft_host.c';s=result[p]
     s=wrap(s,'host_propose_impl','h, group, cmd, clen, idx, term, leader_hint, local_only','',
-           '    ghh_entry(4, group, ghh_rc == EFS_OK && idx ? *idx : 0, ghh_rc == EFS_OK && term ? *term : 0, cmd && clen ? cmd[0] : 0, ghh_rc);')
+           '    ghh_entry(ghh_rc == EFS_OK && term && !*term ? 12 : 4, group, ghh_rc == EFS_OK && idx ? *idx : 0, ghh_rc == EFS_OK && term ? *term : 0, cmd && clen ? cmd[0] : 0, ghh_rc);')
     s=once(s,'    uint64_t a0 = 0;\n    uint64_t wp0 = write_prof_on() ? wprof_now() : 0;',
            '    ghh_entry(5, g->group, index, term, cmd && clen ? cmd[0] : 0, 0);\n    uint64_t a0 = 0;\n    uint64_t wp0 = write_prof_on() ? wprof_now() : 0;')
     result[p]=s
@@ -60,7 +60,7 @@ def instrument(files):
     result[p]=s
     p='src/common/protocol.c';s=result[p]
     s=wrap(s,'efs_conn_send_msg_parts','c, type, part1, part1_len, part2, part2_len',
-           '    uint64_t ghh_id = c && !c->is_server ? ghh_send(c->fd, type, part1, part1_len, part2, part2_len) : 0;\n    ghh_suppress(1);',
+           '    uint64_t ghh_id = c && !c->is_server && type != EFS_MSG_CLIENT_HELLO ? ghh_send(c->fd, type, part1, part1_len, part2, part2_len) : 0;\n    ghh_suppress(1);',
            '    ghh_suppress(-1);\n    ghh_sent(ghh_id, ghh_rc);')
     s=wrap(s,'efs_send_msg_parts','fd, type, part1, part1_len, part2, part2_len',
            '    uint64_t ghh_id = ghh_observe_raw() && type != EFS_MSG_CLIENT_HELLO ? ghh_send(fd,type,part1,part1_len,part2,part2_len) : 0;',

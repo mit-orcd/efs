@@ -21,7 +21,7 @@ def parse(raw, session, source):
     start,end=rows[0],rows[-1]
     base.exact(start,'kind schema session source host pid capacity')
     base.exact(end,'kind events lost incomplete')
-    if start['kind']!='start' or start['schema']!=1 or type(start['schema']) is not int or end['kind']!='end': raise ValueError('H schema')
+    if start['kind']!='start' or start['schema']!=2 or type(start['schema']) is not int or end['kind']!='end': raise ValueError('H schema')
     if start['session']!=session or start['source']!=source: raise ValueError('H source/session')
     import re
     if not re.fullmatch('[0-9a-f]{64}',source) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',session): raise ValueError('invalid identity')
@@ -37,7 +37,7 @@ def parse(raw, session, source):
         if not isinstance(r['x'],list) or len(r['x'])!=6:raise ValueError('H payload')
         for x in r['x']:base.uint(x)
         if not isinstance(r['hash'],str) or not re.fullmatch('[0-9a-f]{64}',r['hash']):raise ValueError('H digest')
-        if r['kind'] not in range(1,12):raise ValueError('unknown/unsupported H event')
+        if r['kind'] not in range(1,13):raise ValueError('unknown/unsupported H event')
         if r['kind'] not in (1,3,6) and r['hash']!=ZERO:raise ValueError('unexpected digest')
         events[i]=r
     return (start['host'],start['pid']),events
@@ -57,7 +57,7 @@ def summarize(captures,session,source,participants,expected_files):
     if len(expected)!=len(expected_files) or any(len(f)!=3 or any(type(n) is not int or n<0 for n in f) or not f[1] or not f[2] for f in expected):raise ValueError('expected FileID roster')
     roster=[tuple(p) for p in participants]
     if len(set(roster))!=len(roster) or set(roster)!=set(streams):raise ValueError('incomplete/duplicate admitted roster')
-    scopes={};ends={};bindings={};sends={};sent={};waits={};waitends={};proposals=[];commits={};outcomes=[];dependencies=[]
+    scopes={};ends={};bindings={};sends={};sent={};waits={};waitends={};proposals=[];commits={};outcomes=[];dependencies=[];index_only=[]
     parent={};receives=defaultdict(list);transmits=defaultdict(list);children=defaultdict(list)
     for proc,events in streams.items():
         stack=defaultdict(list)
@@ -66,10 +66,10 @@ def summarize(captures,session,source,participants,expected_files):
             k=r['kind'];x=r['x'];tid=r['thread']
             if k in (3,4,6,8) and ref is not None and (not stack[tid] or stack[tid][-1]!=ref):raise ValueError('event outside active thread scope')
             if k==1:
-                if x[0] not in PHASE or any(x[4:]):raise ValueError('scope kind/payload')
+                if x[0] not in PHASE or x[5]:raise ValueError('scope kind/payload')
                 if x[0]!=50 and (any(x[2:]) or r['hash']!=ZERO):raise ValueError('scope payload')
                 if x[0]==50:
-                    if ref or x[1] or r['hash']==ZERO:raise ValueError('server request identity')
+                    if ref or x[1] or not x[4] or r['hash']==ZERO:raise ValueError('server request identity')
                     receives[r['hash']].append(key)
                 elif ref is not None:
                     if ref not in scopes:raise ValueError('orphan/forward scope parent')
@@ -84,6 +84,10 @@ def summarize(captures,session,source,participants,expected_files):
                 if x[3] and (not x[4] or r['hash']==ZERO):raise ValueError('partial ticket identity')
                 if not x[3] and r['hash']!=ZERO:raise ValueError('UUID without epoch')
                 bindings[key]=(ref,tuple(x[:3]),(r['hash'][:32] if x[3] else None,x[3],x[4]) if x[4] else None)
+            elif k==12:
+                if x[0]>255 or not x[1] or x[2] or x[3]>255 or x[4] or x[5]:raise ValueError('index-only completion payload')
+                if ref is not None and ref not in scopes:raise ValueError('index-only context')
+                index_only.append((key,ref,x))
             elif k in (4,5):
                 if x[0]>255 or x[3]>255 or x[5]:raise ValueError('entry payload')
                 if k==4:
@@ -96,7 +100,7 @@ def summarize(captures,session,source,participants,expected_files):
                     commits[index]=value
             elif k==6:
                 if ref is not None and ref not in scopes:raise ValueError('send context')
-                if x[0]>255 or x[1]>1048576 or any(x[2:]) or r['hash']==ZERO:raise ValueError('wire payload')
+                if x[0]>255 or x[1]>1048576 or not x[2] or any(x[3:]) or r['hash']==ZERO:raise ValueError('wire payload')
                 sends[key]=(ref,r);transmits[r['hash']].append(key)
             elif k==7:
                 if ref not in sends or ref in sent or any(x[1:]):raise ValueError('send result')
@@ -132,6 +136,7 @@ def summarize(captures,session,source,participants,expected_files):
                 unlinked_requests+=len(rs);continue
             raise ValueError('ambiguous/unmatched RPC identity')
         send=ss[0]
+        if sends[send][1]['x'][:2]!=[scopes[rs[0]]['x'][2],scopes[rs[0]]['x'][3]] or sends[send][1]['x'][2]!=scopes[rs[0]]['x'][4]:raise ValueError('request frame identity conflict')
         if sent[send]['x'][0]:raise ValueError('request observed after failed send')
         recv=rs[0];matched[send]=recv;parent[recv]=sends[send][0]
     for send,(scope,row) in sends.items():
@@ -288,7 +293,7 @@ def summarize(captures,session,source,participants,expected_files):
                            blocked_entries=[dict(group=i[0],index=i[1],term=commits[i][0],tag=commits[i][1]) for i in sorted(v['blocked'])],
                            lifecycle_complete=not missing and not incomplete_tickets and not v['uncommitted']))
     return dict(verdict='PASS',meaning='causal accounting of supplied roster only; not performance acceptance',files=output,
-                unlinked_inbound_requests=unlinked_requests,unique_committed_entries=len(commits),unassigned_committed_entries=len(set(commits)-attributed),
+                index_only_completions=len(index_only),unlinked_inbound_requests=unlinked_requests,unique_committed_entries=len(commits),unassigned_committed_entries=len(set(commits)-attributed),
                 accepted_without_observed_commit=uncommitted,phases_additive=False,handoff_latency_us=None,
                 unbound_file_scopes=unbound_file_scopes,writer_definition='EFS foreground create/write/fsync/flush request waits; excludes release and kernel/application scheduler claims',
                 observation_overhead='NOTRUN',performance_comparable=False,

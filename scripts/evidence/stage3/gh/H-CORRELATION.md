@@ -22,7 +22,7 @@ configuration, protocol bytes, log commands, timeouts and results are unchanged.
 | REPORT | Bind each record's FileID and PUT sequence, and retain its result. Resolve UUID/epoch only from a unique exact ticket in the same client process; refuse ambiguous or missing matches. Up to 256 records per observed REPORT; larger input explicitly invalidates capture. |
 | Accepted WB/PUT-pool jobs | Carry an observation-only origin ID in the private job struct. Record worker scope and exact completion condition-wait calls. No deadline or queue decision changes. |
 | Client ADMIT cohort | Carry each slot's origin; the sender records explicit completion dependencies for the taken slots. This is attribution of the existing cohort, not a J queue producer or batching change. |
-| Outbound request / inbound handler | Hash directed canonical socket endpoints, request type and exact request bytes with BLAKE3. TCP and RDMA use their existing control-socket endpoints. No payload or path is retained. Raw sends and connection sends are covered; a nesting guard prevents double recording. CLIENT_HELLO declaration traffic is excluded on both sides of dispatch. |
+| Outbound request / inbound handler | Hash directed canonical socket endpoints, explicit per-stream request ordinal, request type and exact request bytes with BLAKE3. TCP and RDMA use their existing control-socket endpoints. No payload or path is retained. Raw sends and connection sends are covered; a nesting guard prevents double recording. CLIENT_HELLO declaration traffic is excluded on both sides of dispatch. |
 | Propose / committed callback | Accepted proposal retains group/index/term/tag and causal dispatch scope. Join only to an observed committed callback with agreeing identity. Failed calls and accepted-without-observed-commit remain distinct. Replica callbacks and apply retries deduplicate. |
 
 The reducer links the explicit graph, never timestamp-adjacent commits. Entry
@@ -31,8 +31,16 @@ session/cluster. A multi-file batch's entry appears once globally and once in ea
 participating file's histogram; per-file counts are not additive across files.
 Unassigned background commits remain unassigned, even while a writer is active.
 
-Repeated identical request digests with any scoped sender are ambiguous and
-**refused**; no occurrence-order or clock guess resolves retries or endpoint reuse.
+H schema 2 records an ordinal at each send and handler-dispatch boundary,
+including unscoped traffic, and hashes it with the directed endpoints/type/bytes.
+The existing serialized connection framing provides the shared counter order;
+the reducer never pairs captures by timestamp or post-hoc digest occurrence.
+A fixed 4,096-stream table verifies Linux SO_COOKIE and socket inode/device.
+Endpoint reuse with a different socket lifetime, overlapping sends, table exhaustion,
+or an initializing-slot race fails closed. The send guard remains held through
+the actual send result. CLIENT_HELLO is excluded on both boundaries. Non-Linux
+socket identities are unsupported and refused. Repeated digests that still occur
+remain ambiguous and **refused**.
 Repeated unscoped internal traffic and inbound requests without a supplied sender
 are retained as unlinked inbound requests, with no file attribution. The participant
 roster must include all measured clients, servers and requesting helper processes.
@@ -41,6 +49,10 @@ inbound counts and unassigned entries are coverage limitations, not proof that
 those entries were unrelated to the measured files.
 
 ## Writer waits
+
+Unscoped background receive waits are not recorded; they cannot establish a
+foreground writer dependency. Server request scopes and causal requests, outcomes,
+all committed callbacks and explicit client/job waits remain recorded.
 
 A measured wait is the elapsed call to synchronous reply receive or an exact
 accepted-job completion condition wait, including its original return code. It
@@ -114,9 +126,9 @@ EFS_TEST_CFLAGS='-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer' \
 /usr/bin/python3 tests/test_stage3_h_correlation.py
 ```
 
-Prerequisites: C compiler, Python 3.9+, repository vendored BLAKE3, permission to
+Prerequisites: Linux with SO_COOKIE, C compiler, Python 3.9+, repository vendored BLAKE3, permission to
 bind an ephemeral **127.0.0.1-only** socket. No EFS daemon, FUSE mount or remote
-host is used. Two native fixture processes exchange 12 requests for two files;
+host is used. Two native fixture processes exchange 14 requests (including repeated identical PUT bodies) for two files;
 two worker/dependency paths and post-close settlement are exercised. Real transformed
 ticket-owner tests also run against their existing mocked RPC peers. Native
 compile deadline 60 s, local port readiness 5 s, each fixture process 10 s,
@@ -155,3 +167,13 @@ subtract guessed costs from samples. G phase windows remain separate/nonadditive
 Linux full-build/real-transport verification, scheduler traces, frozen P1 3/6/9
 member repetitions, private A/B, affected Stage2, K13/K14, K1 stop, TSan and P4
 are all NOTRUN. No performance-acceptance threshold is introduced here.
+
+## Index-only completions
+
+G retains term zero on verdict waits as `term_constraint=unspecified`; it never
+fills a term from a neighboring callback. H kind 12 separately retains successful
+index-only completions from the proposal wrapper, without treating them as
+term-bearing local proposals. Committed callbacks and accepted local proposals
+still require nonzero terms. An exact remote proposal may be attributed through
+the explicit request graph; the index-only completion itself does not prove a
+file's committed entry.

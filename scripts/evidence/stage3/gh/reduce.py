@@ -77,7 +77,7 @@ def reduce_stream(raw, session, source):
                 raise ValueError('invalid phase duration/payload')
             phases.setdefault(PHASES[a], []).append(b)
         elif kind in (3, 4):
-            uint(a, 0, 255); uint(b, 1); uint(c, 1)
+            uint(a, 0, 255); uint(b, 1); uint(c)
             key = (a, b, c)
             if kind == 3:
                 if d or thread in pending:
@@ -87,7 +87,7 @@ def reduce_stream(raw, session, source):
                 if thread not in pending or pending[thread][0] != key:
                     raise ValueError('unmatched server wait')
                 _, begin = pending.pop(thread)
-                waits.append(dict(group=a, index=b, term=c, rc=d if d < (1 << 63) else d-(1 << 64), duration_ns=ns-begin))
+                waits.append(dict(group=a, index=b, term=c, term_constraint='exact' if c else 'unspecified', rc=d if d < (1 << 63) else d-(1 << 64), duration_ns=ns-begin))
         else:
             raise ValueError('unknown event')
     if pending:

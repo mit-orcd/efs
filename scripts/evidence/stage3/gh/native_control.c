@@ -35,7 +35,7 @@ static void server(const char *portfile)
     socklen_t len=sizeof(a);assert(!getsockname(listener,(struct sockaddr*)&a,&len));assert(!listen(listener,1));
     FILE *f=fopen(portfile,"w");assert(f);fprintf(f,"%u\n",ntohs(a.sin_port));fclose(f);
     fd=accept(listener,NULL,NULL);assert(fd>=0);
-    for(unsigned i=0;i<12;i++) {
+    for(unsigned i=0;i<14;i++) {
         struct request r;transfer(fd,&r,sizeof(r),0);
         GHH_AUTO(s,ghh_receive(fd,42,&r,sizeof(r)));
         pthread_t t;assert(!pthread_create(&t,NULL,background,NULL));assert(!pthread_join(t,NULL));
@@ -57,7 +57,7 @@ static void *worker(void *arg)
     struct ghh_scope admit=ghh_begin(GHH_ADMIT,j->ino,0);uint64_t b=file_bind(j->ino);
     request(j->ino,GHH_ADMIT);ghh_outcome(b,GHH_ADMIT,1,0);ghh_end(&admit,0);
     struct ghh_scope put=ghh_begin(GHH_PUT,j->ino,0);b=file_bind(j->ino);
-    request(j->ino,GHH_PUT);ghh_outcome(b,GHH_PUT,1,0);ghh_end(&put,0);
+    request(j->ino,GHH_PUT);request(j->ino,GHH_PUT);ghh_outcome(b,GHH_PUT,1,0);ghh_end(&put,0);
     ghh_end(&job,0);
     pthread_mutex_lock(&j->mu);j->done=1;pthread_cond_signal(&j->cv);pthread_mutex_unlock(&j->mu);return NULL;
 }
@@ -95,6 +95,17 @@ int main(int argc,char **argv)
 {
     assert(argc==3);
     if(!strcmp(argv[1],"joberror")){int result=-5;GHH_AUTO(s,ghh_begin(GHH_JOB,1,0));s.result=&result;return 0;}
+    if(!strcmp(argv[1],"idlewait")){for(unsigned i=0;i<10000;i++)ghh_waited(ghh_wait(1,0),0);return 0;}
+    if(!strcmp(argv[1],"overlap")){
+        int listener=socket(AF_INET,SOCK_STREAM,0);assert(listener>=0);
+        struct sockaddr_in a={0};a.sin_family=AF_INET;a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+        assert(!bind(listener,(struct sockaddr*)&a,sizeof(a)));socklen_t len=sizeof(a);
+        assert(!getsockname(listener,(struct sockaddr*)&a,&len));assert(!listen(listener,1));
+        int sender=socket(AF_INET,SOCK_STREAM,0);assert(sender>=0);assert(!connect(sender,(struct sockaddr*)&a,sizeof(a)));
+        int receiver=accept(listener,NULL,NULL);assert(receiver>=0);
+        uint64_t first=ghh_send(sender,42,NULL,0,NULL,0),second=ghh_send(sender,42,NULL,0,NULL,0);
+        ghh_sent(second,0);ghh_sent(first,0);close(sender);close(receiver);close(listener);return 0;
+    }
     if(!strcmp(argv[1],"overflow")){for(unsigned i=0;i<1000;i++)ghh_entry(5,1,i+1,1,1,0);return 0;}
     if(!strcmp(argv[1],"server"))server(argv[2]);else client((unsigned)strtoul(argv[2],NULL,10));
     return 0;

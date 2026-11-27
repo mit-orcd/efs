@@ -89,6 +89,16 @@ int main(int argc, char **argv) {
         self.assertFalse(out['phases_additive'])
         self.assertIsNone(out['handoff_latency_us'])
 
+    def test_index_only_wait_does_not_invent_term(self):
+        rows=copy.deepcopy(self.rows)
+        for row in rows:
+            if row.get('kind') in (3,4):row['c']=0
+        out=self.reduce(rows)
+        self.assertEqual(out['server_waits'][0]['term'],0)
+        self.assertEqual(out['server_waits'][0]['term_constraint'],'unspecified')
+        next(row for row in rows if row.get('kind')==1)['c']=0
+        with self.assertRaises(ValueError):self.reduce(rows)
+
     def test_every_record_loss_duplicate_reorder(self):
         for i in range(len(self.rows)):
             with self.subTest(i=i), self.assertRaises(ValueError):

@@ -24,6 +24,7 @@ def module(name):
 
 h=module('correlate');hooks=module('h_hooks')
 
+@unittest.skipUnless(platform.system()=='Linux','H schema 2 requires Linux SO_COOKIE socket lifetime identity')
 class Correlation(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -82,6 +83,23 @@ class Correlation(unittest.TestCase):
             self.assertEqual(f['committed_entry_tags']['91'],1)
             self.assertNotIn('77',f['committed_entry_tags'])
         self.assertTrue(all(v=='NOTRUN' for v in self.result['live_gates'].values()))
+
+    def test_stream_ordinals_and_scoped_wait_budget(self):
+        sends=[r for rows in self.rows for r in rows if r.get('kind')==6]
+        self.assertEqual(sorted(r['x'][2] for r in sends),list(range(1,15)))
+        self.assertEqual(len({r['hash'] for r in sends}),14)
+        # Native fixture sends each identical PUT body twice on one connection.
+        self.assertEqual(len(sends),14)
+        for mode in ('idlewait','overlap'):
+            before=set(self.directory.glob('capture.h.*.jsonl'))
+            subprocess.run([str(self.directory/'probe'),mode,'0'],check=True,timeout=10)
+            raw=next(iter(set(self.directory.glob('capture.h.*.jsonl'))-before)).read_bytes()
+            if mode=='idlewait':self.assertEqual(h.parse(raw,self.session,self.source)[1],{})
+            else:
+                with self.assertRaises(ValueError):h.parse(raw,self.session,self.source)
+        rows=copy.deepcopy(self.rows)
+        next(r for stream in rows for r in stream if r.get('kind')==6)['x'][2]+=1
+        with self.assertRaises(ValueError):self.reduce(rows)
 
     def test_native_job_failure_is_preserved(self):
         before=set(self.directory.glob('capture.h.*.jsonl'))
