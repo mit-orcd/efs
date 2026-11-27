@@ -193,7 +193,7 @@ shown: the proof fix is newer than this run).
 ## Remaining gates
 
 - Group `DC` alone with the new command (node9900; addendum below).
-- K017: the reclaim finding of the rerun (addendum below) needs a ruling.
+- K017: the rerun's reclaim series is ruled (addendum below); the row's `pub-stale` criterion needs the coordinator's decision.
 - A second attempt of `OT` and `OR` in its own table.
 - `SK`, `SR`, `SIT`, `SIR` on the frozen candidate.
 
@@ -218,7 +218,11 @@ below). The dry run's table above is unchanged.
   `missing_not_deleted_by_B=0` (of 7,656 files A lost) and `reappeared=0` (the one-host harness computes the
   cross-check itself, there is no separate script rc); `pub-stale` refusals per member: **n1 67** (`why=authority` 40,
   `why=image-base` 27, all `epoch=0`), n2 0, n3 0. The row asks for none; the coordinator decides that criterion.
-  `n3.log` is 211 MB, over the 50 MB copy limit: counted on the host, sha256 `7a1000ad…`, not in the shared-home copy.
+  By 10 min from the start the 67 were 13, 10, 12, 15, 9, 8 (`image-base` 11, 6, 2, 5, 2, 1).
+  `n3.log` is 211 MB, over the 50 MB copy limit: counted on the host (`/tmp/efs-s6-run/hg-rerun/long/k17/n3.log`,
+  sha256 `7a1000ad…`), not in the shared-home copy. Of its 2.75 million lines, 1.37 million are `telemetry: overflow=`
+  lines, 778,000 `rename guard attempt` begin and done, 375,000 `opid-receipt: replay`; in `n1.log` (362,000 lines)
+  half are `telemetry: overflow=` lines too.
 - **Garbage per member**, GB, min / median / max (`data_bytes` minus half the tree bytes):
 
 | minutes | samples | member 1 | member 2 | member 3 |
