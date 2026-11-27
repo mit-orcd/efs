@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "73872adca2b05e3cecc0085fd61573e72575224b"
+      "source_commit": "1fcab486c22412313ba5cc7d2ae41af208f077bd"
     }
   },
   "links": [
@@ -74573,7 +74573,7 @@
       "source": "efs:file:scripts/evidence/k170/ior_pairs.py",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
       "source_location": "L1",
-      "target": "scripts_evidence_k170_ior_pairs_rationale_45"
+      "target": "scripts_evidence_k170_ior_pairs_rationale_48"
     },
     {
       "confidence": "EXTRACTED",
@@ -367228,7 +367228,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_ior_pairs",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L29",
+      "source_location": "L32",
       "target": "efs:import-boundary:argparse",
       "weight": 1.0
     },
@@ -367240,7 +367240,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_ior_pairs",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L29",
+      "source_location": "L32",
       "target": "efs:import-boundary:json",
       "weight": 1.0
     },
@@ -367252,7 +367252,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_ior_pairs",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L29",
+      "source_location": "L32",
       "target": "efs:import-boundary:os",
       "weight": 1.0
     },
@@ -367264,7 +367264,7 @@
       "relation": "imports_from",
       "source": "scripts_evidence_k170_ior_pairs",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L30",
+      "source_location": "L33",
       "target": "efs:import-boundary:pathlib",
       "weight": 1.0
     },
@@ -367276,7 +367276,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_ior_pairs",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L29",
+      "source_location": "L32",
       "target": "efs:import-boundary:re",
       "weight": 1.0
     },
@@ -367288,7 +367288,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_ior_pairs",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L29",
+      "source_location": "L32",
       "target": "efs:import-boundary:shutil",
       "weight": 1.0
     },
@@ -367300,7 +367300,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_ior_pairs",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L29",
+      "source_location": "L32",
       "target": "efs:import-boundary:statistics",
       "weight": 1.0
     },
@@ -367312,7 +367312,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_ior_pairs",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L29",
+      "source_location": "L32",
       "target": "efs:import-boundary:subprocess",
       "weight": 1.0
     },
@@ -367324,7 +367324,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_ior_pairs",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L29",
+      "source_location": "L32",
       "target": "efs:import-boundary:sys",
       "weight": 1.0
     },
@@ -367336,7 +367336,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_ior_pairs",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L29",
+      "source_location": "L32",
       "target": "efs:import-boundary:tempfile",
       "weight": 1.0
     },
@@ -367348,7 +367348,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_ior_pairs",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L29",
+      "source_location": "L32",
       "target": "efs:import-boundary:time",
       "weight": 1.0
     },
@@ -367381,7 +367381,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_ior_pairs",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L44",
+      "source_location": "L47",
       "target": "scripts_evidence_k170_ior_pairs_classify",
       "weight": 1.0
     },
@@ -367392,7 +367392,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_ior_pairs",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L82",
+      "source_location": "L85",
       "target": "scripts_evidence_k170_ior_pairs_count",
       "weight": 1.0
     },
@@ -367425,7 +367425,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_ior_pairs",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L318",
+      "source_location": "L320",
       "target": "scripts_evidence_k170_ior_pairs_main",
       "weight": 1.0
     },
@@ -367436,7 +367436,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_ior_pairs",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L40",
+      "source_location": "L43",
       "target": "scripts_evidence_k170_ior_pairs_plan",
       "weight": 1.0
     },
@@ -367469,7 +367469,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_ior_pairs",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L220",
+      "source_location": "L217",
       "target": "scripts_evidence_k170_ior_pairs_selftest",
       "weight": 1.0
     },
@@ -367491,7 +367491,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_ior_pairs",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L86",
+      "source_location": "L89",
       "target": "scripts_evidence_k170_ior_pairs_verdict",
       "weight": 1.0
     },
@@ -367574,7 +367574,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_ior_pairs_main",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L333",
+      "source_location": "L335",
       "target": "scripts_evidence_k170_ior_pairs_run",
       "weight": 1.0
     },
@@ -367586,7 +367586,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_ior_pairs_main",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L329",
+      "source_location": "L331",
       "target": "scripts_evidence_k170_ior_pairs_selftest",
       "weight": 1.0
     },
@@ -367598,7 +367598,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_ior_pairs_main",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L331",
+      "source_location": "L333",
       "target": "scripts_evidence_k170_ior_pairs_summarize",
       "weight": 1.0
     },
@@ -367629,9 +367629,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_evidence_k170_ior_pairs_rationale_45",
+      "source": "scripts_evidence_k170_ior_pairs_rationale_48",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L45",
+      "source_location": "L48",
       "target": "scripts_evidence_k170_ior_pairs_classify",
       "weight": 1.0
     },
@@ -367643,7 +367643,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_ior_pairs_run",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L214",
+      "source_location": "L211",
       "target": "scripts_evidence_k170_ior_pairs_attempt",
       "weight": 1.0
     },
@@ -367679,7 +367679,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_ior_pairs_run",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L216",
+      "source_location": "L213",
       "target": "scripts_evidence_k170_ior_pairs_summarize",
       "weight": 1.0
     },
@@ -367691,7 +367691,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_ior_pairs_run",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L210",
+      "source_location": "L214",
       "target": "scripts_evidence_k170_ior_pairs_verdict",
       "weight": 1.0
     },
@@ -367703,7 +367703,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_ior_pairs_selftest",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L228",
+      "source_location": "L225",
       "target": "scripts_evidence_k170_ior_pairs_classify",
       "weight": 1.0
     },
@@ -367715,7 +367715,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_ior_pairs_selftest",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L289",
+      "source_location": "L286",
       "target": "scripts_evidence_k170_ior_pairs_load_rows",
       "weight": 1.0
     },
@@ -367727,7 +367727,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_ior_pairs_selftest",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L239",
+      "source_location": "L236",
       "target": "scripts_evidence_k170_ior_pairs_plan",
       "weight": 1.0
     },
@@ -367739,7 +367739,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_ior_pairs_selftest",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L288",
+      "source_location": "L285",
       "target": "scripts_evidence_k170_ior_pairs_run",
       "weight": 1.0
     },
@@ -367751,8 +367751,54 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_ior_pairs_selftest",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L289",
+      "source_location": "L286",
       "target": "scripts_evidence_k170_ior_pairs_selftest_calls",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "evidence_method": "graphify-ast",
+      "relation": "contains",
+      "source": "scripts_evidence_k170_ior_pairs_selftest",
+      "source_file": "scripts/evidence/k170/ior_pairs.py",
+      "source_location": "L270",
+      "target": "scripts_evidence_k170_ior_pairs_selftest_calls",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "scripts_evidence_k170_ior_pairs_selftest",
+      "source_file": "scripts/evidence/k170/ior_pairs.py",
+      "source_location": "L284",
+      "target": "scripts_evidence_k170_ior_pairs_selftest_case",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "evidence_method": "graphify-ast",
+      "relation": "contains",
+      "source": "scripts_evidence_k170_ior_pairs_selftest",
+      "source_file": "scripts/evidence/k170/ior_pairs.py",
+      "source_location": "L260",
+      "target": "scripts_evidence_k170_ior_pairs_selftest_case",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "scripts_evidence_k170_ior_pairs_selftest",
+      "source_file": "scripts/evidence/k170/ior_pairs.py",
+      "source_location": "L302",
+      "target": "scripts_evidence_k170_ior_pairs_selftest_dies",
       "weight": 1.0
     },
     {
@@ -367763,52 +367809,6 @@
       "source": "scripts_evidence_k170_ior_pairs_selftest",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
       "source_location": "L273",
-      "target": "scripts_evidence_k170_ior_pairs_selftest_calls",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "scripts_evidence_k170_ior_pairs_selftest",
-      "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L287",
-      "target": "scripts_evidence_k170_ior_pairs_selftest_case",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "evidence_method": "graphify-ast",
-      "relation": "contains",
-      "source": "scripts_evidence_k170_ior_pairs_selftest",
-      "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L263",
-      "target": "scripts_evidence_k170_ior_pairs_selftest_case",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "scripts_evidence_k170_ior_pairs_selftest",
-      "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L300",
-      "target": "scripts_evidence_k170_ior_pairs_selftest_dies",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "evidence_method": "graphify-ast",
-      "relation": "contains",
-      "source": "scripts_evidence_k170_ior_pairs_selftest",
-      "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L276",
       "target": "scripts_evidence_k170_ior_pairs_selftest_dies",
       "weight": 1.0
     },
@@ -367820,7 +367820,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_ior_pairs_selftest",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L295",
+      "source_location": "L296",
       "target": "scripts_evidence_k170_ior_pairs_summarize",
       "weight": 1.0
     },
@@ -367832,7 +367832,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_ior_pairs_selftest",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L289",
+      "source_location": "L286",
       "target": "scripts_evidence_k170_ior_pairs_verdict",
       "weight": 1.0
     },
@@ -367845,7 +367845,7 @@
       "relation": "indirect_call",
       "source": "scripts_evidence_k170_ior_pairs_selftest_case",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L264",
+      "source_location": "L261",
       "target": "scripts_evidence_w125_w125_p5_modify_base",
       "weight": 1.0
     },
@@ -367857,7 +367857,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_ior_pairs_selftest_dies",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L278",
+      "source_location": "L275",
       "target": "scripts_evidence_k170_ior_pairs_run",
       "weight": 1.0
     },
@@ -367905,7 +367905,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_ior_pairs_verdict",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L87",
+      "source_location": "L92",
       "target": "scripts_evidence_k170_ior_pairs_count",
       "weight": 1.0
     },
@@ -1214564,7 +1214564,7 @@
       "id": "scripts_evidence_k170_ior_pairs_classify",
       "label": "classify()",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L44"
+      "source_location": "L47"
     },
     {
       "_callable": true,
@@ -1214576,7 +1214576,7 @@
       "id": "scripts_evidence_k170_ior_pairs_count",
       "label": "count()",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L82"
+      "source_location": "L85"
     },
     {
       "_callable": true,
@@ -1214612,7 +1214612,7 @@
       "id": "scripts_evidence_k170_ior_pairs_main",
       "label": "main()",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L318"
+      "source_location": "L320"
     },
     {
       "_callable": true,
@@ -1214624,7 +1214624,7 @@
       "id": "scripts_evidence_k170_ior_pairs_plan",
       "label": "plan()",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L40"
+      "source_location": "L43"
     },
     {
       "_origin": "ast",
@@ -1214654,10 +1214654,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Ior pairs",
       "file_type": "rationale",
-      "id": "scripts_evidence_k170_ior_pairs_rationale_45",
+      "id": "scripts_evidence_k170_ior_pairs_rationale_48",
       "label": "ior: {phase: log text}; client: the client log; failed: the harness recorded an\u2026",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L45"
+      "source_location": "L48"
     },
     {
       "_callable": true,
@@ -1214693,7 +1214693,7 @@
       "id": "scripts_evidence_k170_ior_pairs_selftest",
       "label": "selftest()",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L220"
+      "source_location": "L217"
     },
     {
       "_callable": true,
@@ -1214705,7 +1214705,7 @@
       "id": "scripts_evidence_k170_ior_pairs_selftest_calls",
       "label": "calls()",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L273"
+      "source_location": "L270"
     },
     {
       "_callable": true,
@@ -1214717,7 +1214717,7 @@
       "id": "scripts_evidence_k170_ior_pairs_selftest_case",
       "label": "case()",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L263"
+      "source_location": "L260"
     },
     {
       "_callable": true,
@@ -1214729,7 +1214729,7 @@
       "id": "scripts_evidence_k170_ior_pairs_selftest_dies",
       "label": "dies()",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L276"
+      "source_location": "L273"
     },
     {
       "_callable": true,
@@ -1214753,7 +1214753,7 @@
       "id": "scripts_evidence_k170_ior_pairs_verdict",
       "label": "verdict()",
       "source_file": "scripts/evidence/k170/ior_pairs.py",
-      "source_location": "L86"
+      "source_location": "L89"
     },
     {
       "_callable": true,
