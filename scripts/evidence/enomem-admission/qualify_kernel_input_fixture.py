@@ -1,18 +1,28 @@
 #!/usr/bin/env python3
 """Explicit disposable-root-VM fixture; no soak access or automatic admission."""
-import json,subprocess,time,sys,os,re
+import json,subprocess,time,sys,os,re,hashlib
 from pathlib import Path
 if os.geteuid()!=0 or len(sys.argv)!=3:raise RuntimeError('root and fixture path/nonce required')
 root=Path(sys.argv[1]);nonce=sys.argv[2]
 if re.fullmatch('[0-9a-f]{32}',nonce) is None or str(root)!='/var/tmp/efs-kernel-fixture-'+nonce:raise RuntimeError('invalid disposable fixture root')
 if root.is_symlink() or root.stat().st_uid!=0 or root.stat().st_mode & 0o022:raise RuntimeError('fixture root ownership/mode')
 if any((root/name).exists() for name in ('scratch','events.log','observer.log','before.json')):raise RuntimeError('fixture must be fresh')
+# Retain the exact staged controller and all probe inputs before starting units.
+source_receipt=json.loads((root/'source-receipt.json').read_text())
+for name,digest in source_receipt['files'].items():
+ if Path(name).name!=name:raise RuntimeError('receipt filename')
+ path=root/name;st=path.lstat()
+ if not path.is_file() or path.is_symlink() or st.st_uid!=0 or st.st_mode&0o022:raise RuntimeError('unsafe staged input')
+ if hashlib.sha256(path.read_bytes()).hexdigest()!=digest:raise RuntimeError('staged input hash mismatch: '+name)
+if Path(__file__).resolve()!=root/'qualify_kernel_input_fixture.py':raise RuntimeError('execute captured driver file')
+(root/'driver-start-receipt.json').write_text(json.dumps(dict(pid=os.getpid(),driver_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),source=source_receipt)))
 scratch=root/'scratch';scratch.mkdir(mode=0o700);os.chown(scratch,1000,1000)
 (root/'environment.json').write_text(json.dumps(dict(kernel=os.uname().release,mount_namespace=os.stat('/proc/self/ns/mnt').st_ino,observer_memory_max=1024**3,observer_cpu_percent=100)))
 sys.path.insert(0,str(root));from external_inputs import freeze,verify
-before=freeze([root/'input','/usr/bin/python3','/usr/bin/true']);(root/'before.json').write_text(json.dumps(before))
+before=freeze([root/'input','/usr/bin/python3','/usr/bin/true',*[root/name for name in source_receipt['files']]]);(root/'before.json').write_text(json.dumps(before))
 obs='efs-input-observer-'+nonce;out=root/'events.log';err=root/'observer.log';units=[]
 subprocess.run(['systemd-run','--unit='+obs,'-p','MemoryMax=1G','-p','CPUQuota=100%','-p','RuntimeMaxSec=90','-p','StandardOutput=append:'+str(out),'-p','StandardError=append:'+str(err),'bpftrace','-q','-B','line',str(root/'probe.bt')],check=True)
+env=dict(os.environ,XDG_RUNTIME_DIR='/run/user/1000',DBUS_SESSION_BUS_ADDRESS='unix:path=/run/user/1000/bus')
 try:
  end=time.monotonic()+30
  while not out.exists() or 'READY' not in out.read_text():
