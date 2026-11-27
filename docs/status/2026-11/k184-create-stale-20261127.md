@@ -1,6 +1,6 @@
 # K184: a create answered STALE reaches the application as EIO (Nov 27 2026)
 
-Verdict: **PASS on intel1 for what is listed as fixed below; one path is narrowed, not closed. Unmerged, full gate
+Verdict: **PASS on intel1 for what is listed as fixed below; one path is narrowed, not closed, and `mkdir` is open. Unmerged, full gate
 NOTRUN.** One review of `be550daaf` asked for fixes; they are made here and not yet reviewed. On devel, creating files in a directory while it spreads can make `open(O_CREAT)` return `EIO` (the file may
 then appear anyway) and can let two `O_EXCL` creators of one name both succeed. The runs use fault builds that spread at
 64 entries.
@@ -8,10 +8,11 @@ then appear anyway) and can let two `O_EXCL` creators of one name both succeed. 
 | | after the branch |
 |---|---|
 | `EIO` from a STALE answer: transaction conflict, or the split moved the name | **fixed** (held cases `conflict`, `moved`; split load) |
-| mount answers `EBUSY` until unmount after the moved-name `EIO` | **fixed** (case `moved` creates a file and a directory on that mount afterwards) |
+| mount answers `EBUSY` until unmount after the moved-name `EIO` | **fixed** (case `moved` does 17 creates and one `mkdir` on that mount afterwards) |
 | two `O_EXCL` successes: the transaction replaced a live entry | **fixed** (case `same`; split load) |
 | two `O_EXCL` successes: a log create proposed before the split applied after it started | **fixed** for file creates (case `split`, added after review) |
 | two `O_EXCL` successes or two entries: a late transaction PREPARE after the identity was sealed | **narrowed, open**: needs a folder expiry policy (see "Limits") |
+| two `mkdir` of one name succeed in a spreading directory: a log `mkdir` proposed before the split applies after it | **open, with default settings**: the same old-key write as file creates had; by reading, not run, not changed |
 
 Row [K184](../k/K184.md): blocks alpha yes (parked for some hours under D67, then returned to blocking by devel
 `c7c9c25e2`). Branch `claude/k184-create-stale-6585b1`, cut from `1568fe404`: test and hook points `71be5ced4`, fix
@@ -304,5 +305,5 @@ Cleanup: every run stops its own daemons and mounts; remove `R`.
 - Continuous conflicts on one name's shard for 30 s would end in that EBUSY; no run provoked it.
 - `host_fwd_create` forwards without the pinned route when a member does not host both groups (not the case with 3
   members).
-- Not run: RDMA, ORCD hosts, the full gate, any other host. The Python tests and scripts were only compiled with
-  Python 3.9 (macOS), not run with it.
+- Not run: RDMA, ORCD hosts, the full gate, any other host. The Python files were compiled with Python 3.9.6 (macOS) at
+  the final head (the changed tests and run scripts), not run with it.
