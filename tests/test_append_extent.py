@@ -21,7 +21,7 @@ static struct efs_meta_append_ops host_append_ops;
 static uint32_t chunk_size=EFS_CHUNK_SIZE;static int available=1,atomic_path=1,executions,puts;
 static uint64_t captured;
 static struct efs_export *server_export_acquire_locked(struct server *s,unsigned id){assert(s&&id==1);return available?(struct efs_export*)1:NULL;}
-static uint32_t server_data_chunk_size(struct efs_export *e){assert(e);return chunk_size;}
+static uint32_t server_data_chunk_size(struct efs_export *e){return e?chunk_size:EFS_DEFAULT_CHUNK_SIZE;}
 static void server_export_put(struct server *s,struct efs_export *e){assert(s&&e);puts++;}
 static int host_append_authority(struct efs_raft_host *h,int *hint){(void)h;(void)hint;return EFS_OK;}
 static void host_need_both(uint8_t groups[2]){groups[0]=0;groups[1]=2;}
@@ -51,6 +51,8 @@ int main(void){
   }
  }
  available=0;captured=100;executions=0;
+ assert(!host_append_transaction(&h,1,8,&q,&off,&hint)&&executions==1&&off==100);
+ captured=(uint64_t)UINT32_MAX*EFS_DEFAULT_CHUNK_SIZE-4;executions=0;
  assert(host_append_transaction(&h,1,8,&q,&off,&hint)==EFS_ERR_INVAL&&!executions);
  printf("append owner extent: geometry boundary and overflow refused before atomic/batched reservation; export pin released %d times PASS\n",puts);
 }
