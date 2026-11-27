@@ -581,7 +581,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
      * reserved range with this client's bytes. */
     if (rc != EFS_OK || ns < len) {
         if(held)efs_buf_pressure_unlock(append_mu(ino));
-        if (stage && !sent && (rc == EFS_ERR_BUSY || rc == EFS_OK))
+        if (stage && !sent && !foreign && (rc == EFS_ERR_BUSY || rc == EFS_OK))
             return -EAGAIN; /* Local admission refused; no reservation exists. */
         return -EIO;
     }

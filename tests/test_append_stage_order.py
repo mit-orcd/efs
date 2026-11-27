@@ -35,6 +35,8 @@ int main(void){
  reset();foreign_calls=1;accept_after=2;
  assert(!append_reserve_offset(1,8,&off,&stage)&&calls==2&&abandons==1&&!cached_size);
  finish(&stage);
+ reset();deadline=1050;foreign_calls=1;probe_foreign=100000;
+ assert(append_reserve_offset(1,8,&off,&stage)==-EIO&&calls==1&&probes>0&&!stage_active);free_stripe();
  reset();stage_busy=100000;
  assert(append_reserve_offset(1,8,&off,&stage)==-EAGAIN&&!calls&&!abandons&&!stage_active);free_stripe();stage_busy=0;
  reset();rpc_fail=EFS_ERR_IO;
