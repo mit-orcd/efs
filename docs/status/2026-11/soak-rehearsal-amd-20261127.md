@@ -807,24 +807,22 @@ first frames that need them (`handler.c:238`, `:533`) and freed by
 `server_handler_tls_cleanup()` when that connection's thread ends
 (`efsd.c:667`).
 
-**Mount memory (outside the verdict).** File bodies in `efs-fuse` come from one
-pool (`src/client/bufpool.c`): `EFS_DCACHE_HARD_BYTES` 256 MiB, plus
-`EFS_DCACHE_DRAIN_BYTES` 64 MiB, plus `EFS_DCACHE_READ_BYTES` 64 MiB, so at most
-**384 MiB** of buffers (320 MiB for writes); no cgroup limit lowers it on amd.
-128 KiB buffers come from 32 MiB slabs that are never freed; larger ones are
-allocated and freed one at a time. A level heap under rising resident memory
-reads as already allocated pages being touched for the first time (inferred from
-the long run's memory maps, where large mappings were still filling).
+**Mount memory (outside the verdict).** **No limit is shown to bound mount 0's
+rise.** File bodies in `efs-fuse` come from one pool (`src/client/bufpool.c`):
+`EFS_DCACHE_HARD_BYTES` 256 MiB, plus `EFS_DCACHE_DRAIN_BYTES` 64 MiB, plus
+`EFS_DCACHE_READ_BYTES` 64 MiB, so at most **384 MiB** of buffers (320 MiB for
+writes); no cgroup limit lowers it on amd. 128 KiB buffers come from 32 MiB slabs
+that are never freed. But in the long run's memory maps of mount 0 the mappings of
+that slab size were level from load minute 20, and the ones still filling at
+minute 57 were 44.0 MiB (33 resident) and 23.5 MiB (19 resident), not multiples
+of it. **Their owner is not identified.**
 
 | mount, step 1 | resident anonymous, MiB | heap in use, MiB | expected to level off at |
 | --- | --- | --- | --- |
-| 0 | 106 → 235 | 125 → 217 | about 280 MiB, inferred: the long run's mount 0 at load minute 57 had 251 MiB resident, heap 218, and about 30 MiB of its large mappings untouched |
+| 0 | 106 → 235 | 125 → 217 | about 280 MiB if no new mapping appears (inferred: at minute 57 of the long run 251 MiB resident, about 30 MiB of its large mappings untouched) |
 | 1 | level at 167 | 89 → 188 | reached |
 
-If the present heap were all pool and the pool filled to its cap, resident memory
-would end near 450 MiB (384 plus about 60 outside it). The split between pool and
-other heap was not measured. The long run's result table lists both mounts
-against these figures.
+The long run's result table lists both mounts against these figures.
 
 Two limits grow with **what is stored, not with time**: block cache and sparse
 index are per segment, and the number of segments is not capped at 64 (level 1
@@ -863,38 +861,62 @@ Each server process, from age 10 minutes to its own stop, is split exactly into
 | 7 (1), **never stopped**, no Raft group | +4.2 (+3.5) | -0.8 (10) | - | - |
 | all | **+66.5 (+4.7)** over 14.2 h | **+103.2** over 5.2 h (130) | **+47.8 (+2.7)** over 17.4 h | **+13.9** over 0.9 h (24) |
 
-- Only members 6 and 7 of the first run were never stopped, and they host no Raft
-  group. The other rows are processes between their own stops.
-- **Both.** First run: 61 % of the growth fell in event windows, 27 % of the
-  time; 14 windows rose by 5 MiB or more (+104 MiB together), on members 1–4
-  only. With the windows moved 5 minutes into quiet time they hold -9.1 MiB, so
-  the rise goes with the events, not with the sawtooth. Second run: 77 % of the
-  growth was **between** events, on every member; its event windows (+13.9) are
-  not told apart from moved ones (+12.6), though single steps of 7–9 MiB are
-  visible (member 4 at minute 80, member 3 at minute 160).
-- The step at member 4 coincides with its leadership gain; the second run's page
-  section reads member 3's the same way. The server logs rate-limit that line, so
-  steps are not counted by leadership here.
+- **The two never-stopped servers** (first run, members 6 and 7, no Raft group)
+  did not step at events (-7.9 and -0.8 MiB) and rose between them (+4.7 and
+  +3.5 MiB/h). They lived under 3 hours.
+- **Servers between their own stops did step.** First run: 61 % of the growth
+  fell in event windows, 27 % of the time; 14 windows rose by 5 MiB or more
+  (+104 MiB together), on members 1–4 only. With the windows moved 5 minutes into
+  quiet time they hold -9.1 MiB, so the rise goes with the events, not with the
+  sawtooth. Second run: 77 % of the growth was **between** events, on every
+  member; its event windows (+13.9) are not told apart from moved ones (+12.6),
+  though single steps of 7–9 MiB are visible (member 4 at minute 80, member 3 at
+  minute 160).
+- **The steps came with threads.** All 14 rises of 5 MiB or more that have a
+  thread sample on both sides (13 in the first run, 1 in the second) came with 9
+  to 43 more threads. That fits new connection threads, whose buffers are
+  described above, after reconnects and leadership moves; it is a coincidence in
+  counts, not a shown cause, and idle pooled connections are closed after 30 s.
 - With a 300 s tail the first run splits +47.1 quiet / +122.7 event; its moved
   control then overlaps the next event and controls nothing.
 - Limits: first-run processes of members 1–5 lived at most 50 minutes, so their
-  quiet growth includes warm-up; "quiet" in a run with stops is not steady load without any.
+  quiet growth includes warm-up; "quiet" in a run with stops is not steady load
+  without any.
 
-### Proposed run that would settle it (not started)
+### Proposed: keep the running run, then one run with stops (not started)
 
-Same source, load, once-a-minute sampling, 12.5 h and judge constants, with
-**members 1 and 4 stopped alternately** (one every 20 minutes from minute 20,
-clean and `SIGKILL` in turn, about 36 events) and members 2, 3 and 5 never
-stopped. Members 2 and 3 host both groups; each stopped member hosts one, so each
-group keeps two of three voters. Judged: members 2, 3 and 5. Rule changes, to be
-committed before the start: "restarted" applies to those three only; the leader
-condition becomes "both groups led by member 2 or 3 and unchanged after
-warm-up"; at least 25 events after warm-up, each followed by the member
-rejoining; the event split above is reported. 12.5 h because the first
-`raft.log` rotation is computed at 7.9–12.5 h. A never-stopped server that gains
-a group's leadership keeps it here, so that step is tested once, and follower
-loss, reconnect and catch-up about 30 times. It judges members 1 and 4
-not at all. Risk: steps widen the intervals and can leave a series undecided.
+**Do not stop the running run.** 77 % of the second run's growth was between
+events, which is what the running run tests; a run with stops that came out
+growing could not be read without that baseline. It can still finish inside the
+rule: from its `raft.log` sizes at load hour 1.17 (member 1 249 MiB at
+238 MiB/h, members 2 and 3 406 at 396, member 4 158 at 160), and rotation at
+about a group's fourth 512 MiB snapshot, member 1 should rotate near hour 6.6–8.8
+and members 2 and 3 near 9.9–11.0, before the 11.9 h limit; member 4 may not
+(9.9 or 13.2). A projection, not measured. Cost of keeping it: about 11 hours
+before the next run can start.
+
+**Then**, same source, load, once-a-minute sampling (threads included), 12.5 h and
+judge constants, with **members 1 and 4 stopped alternately** (one every 20
+minutes from minute 20, clean and `SIGKILL` in turn, about 36 events) and members
+2, 3 and 5 never stopped. Group 0 is on members 1–3 and group 2 on members 2–4
+(`raft-status` of the running run), so each group keeps two of three voters.
+Judged: members 2, 3 and 5. A never-stopped server that gains a group's
+leadership keeps it here, so that step is tested once, and follower loss,
+reconnect and catch-up about 30 times after warm-up. Members 1 and 4 are not
+judged. 12.5 h because members 2 and 3 rotate near hour 10–11. Risk: steps widen
+the intervals and can leave a series undecided.
+
+**Not built, not tested.** Needed before launch: the driver replaces the soak's
+schedule; the rename/delete lane, which has never run across a server stop and has
+no per-call deadline, gets one; `judge.py` learns to ignore the stopped members
+(it now flags a restart, missing samples and the server set) and to read leader
+and term from voters only (member 1 still reports an old view of group 2); the
+rule changes are committed first ("restarted" applies to members 2, 3 and 5;
+"both groups led by member 2 or 3, unchanged after warm-up"; at least 25 events
+after warm-up, each followed by the rejoin); and a smoke run through one clean
+stop and one `SIGKILL` of member 1, the server mount 0 attaches through. About
+1–2 hours of work, the smoke only after the running run ends (the soak refuses a
+second cluster), so a result about 15 hours after it ends.
 
 ## K183 long run: decision rule, fixed before the start
 
@@ -961,7 +983,9 @@ undecided, not growing.
    rotated `raft.log` at least 35 minutes before the end; a server series misses
    more than 10 % of its samples.
 2. **Leak** (K183 stays blocking) if any server series is growing.
-3. **Bounded** (K183 goes to VERIFY) if all ten server series are flat.
+3. **Bounded** (K183 goes to VERIFY) if all ten server series are flat. (The
+   scope note above, added during the run, says this run alone does not settle
+   the row; the row decision is the coordinator's.)
 4. Otherwise **incomplete**.
 
 "Bounded" means (with no server stopped): after warm-up and across a `raft.log` rotation, no server
