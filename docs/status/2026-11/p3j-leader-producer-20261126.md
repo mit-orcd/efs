@@ -117,3 +117,31 @@ Coverage gaps remain: protocol-header parse warning, 91 symbol-free source
 files and 3,270 unresolved calls. Test recipe/catalogue, TMPDIR hygiene,
 tracked-file documentation links, existing nine Stage3 fixture tests and seven
 existing synthetic window cases PASS. No gap is promoted to runtime coverage.
+
+## Final source-bound capture — November 27, 2026
+
+All three final runs tested clean source `cf284e5d425c0377c817e20d0444cf1beb676254`
+(`source_dirty=false`). Compiler: `Apple clang version 21.0.0 (clang-2100.3.34.2)`;
+platform: `macOS-27.2.1-arm64-arm-64bit-Mach-O`. Commands are the README controls with
+output directories `work/evidence/final-native`, `final-asan` and `final-tsan`.
+Each `result.json` retains argv, complete source hashes, generated-core/fixture
+hashes, binary hashes and exact stream hashes; no payload is committed.
+
+| Lane | Recorder binary SHA-256 | Generated-core binary SHA-256 |
+| --- | --- | --- |
+| Native | `f988e352872cc26cdb1cdbd2e6fa58ddc5aae6e22afb92b5b322b920daa18b43` | `964c4a8e2eb06b9d906ab70bcca6bc851cc03d092eaee46259b9497991bf4bd4` |
+| ASan+UBSan | `605c0c996887ed37a5d667c51baad2c38dd6e5b7c67ad49219cd1f43fb37d682` | `6982e00b59eb3fd392bab817bde50c904b9f9a48b43c1aaea29f2e27e71069b2` |
+| TSan | `eff727cbef7fb62a9be0fe7e728099bf85f6d6d481e721e5add762333d80ee6d` | `b3880b97cd856315369ccfd92aa7ef3b5e5f082d4166fe2518efff765b5610f6` |
+
+Result-manifest SHA-256:
+
+- `final-native/result.json`: `001a3ccaac3da923a8c2c356ea70556074938e0757565d4779e2b05c16a04075`.
+- `final-asan/result.json`: `9ee45d732dd697e842d5d771ccd43333ef56a5ceb00cddd258e57820ae854c91`.
+- `final-tsan/result.json`: `57eb6c413118227c4e0dee0cd23b6fc0f5323ac69e718201b5c74cc0cf8c5659`.
+
+Final private clone materialization PASS (no daemon built or launched):
+source token `30c0431695a7fc9b1f209a1183044c773159787f64024b1baf78627a1cdac62c`.
+Generated host SHA-256 `2d2090d8e19ba4c632041bd4d4f708dee42e50c0950fb3ae9eb6d3475de94dbe`;
+generated core SHA-256 `a0d446c202f77440bfe1fed52b394da9fcbd5a18929b33db6774803f84ff04e7`.
+The final 16-test native suite PASS in 0.486 s; elapsed time is control execution,
+not a performance result. Shared devel integration remains the parent owner's task.
