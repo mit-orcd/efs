@@ -246,7 +246,7 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
       within_bound();mapping_count+=1
       check(mapping_count<=262144 and re.fullmatch('[0-9a-f]+-[0-9a-f]+',entry.name),'mapping inventory bound/name')
       mapped.add(entry.name);observe(Path(entry.path))
-    check(mapped==file_ranges,'incomplete map_files coverage')
+    check(mapped==file_ranges,'incomplete map_files coverage: missing='+str(sorted(file_ranges-mapped))+' extra='+str(sorted(mapped-file_ranges)))
     maps_after=file_maps(base)
     check(maps_after==maps_before and {p.name for p in (map_base/'map_files').iterdir()}==mapped,'mapping set changed')
     map_records.append((base,map_base,maps_before,mapped))
