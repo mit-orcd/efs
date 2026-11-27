@@ -30,7 +30,7 @@ threshold and its entries are still moving).
 | `open(O_CREAT)` while other creates run | `EIO` | success, or `EEXIST` | the name can be created after the call failed | nuc: 1 of 2,080 creates; intel1 same shape: 0 of 63,815; split load: 5 of 3,158 (distinct names), 7 of 741 calls (shared names) |
 | two clients `open(O_CREAT\|O_EXCL)` one name | success to both | one gets `EEXIST` | the name refers to one file only; what the other creator wrote is not reachable by it | split load: 9 names, in 4 of 5 shared-name runs; the held `same` case |
 | later creates and `mkdir` on a mount, after an `EIO` caused by the split moving the name, once they have used up its 16-slot operation window (5 more file creates in the test) | `EBUSY` after 30 s, until unmount | success | none stored | the held `moved` case only |
-| two clients `mkdir` one name in the mount root (or in a spreading directory), one of them delayed inside the server | success to both | one gets `EEXIST` | the name refers to the second directory; a file made in the first is not reachable by the name; the parent's `st_nlink` is one too high | held runs only; 0 of 600 name pairs without a hold |
+| two clients `mkdir` one name in the mount root (or in a spreading directory), one of them delayed inside the server | success to both | one gets `EEXIST` | the name refers to the second directory; a file made in the first is not reachable by the name; the parent's `st_nlink` is one too high | held runs only; without a hold 0 of 1,200 name pairs in the root (two loads), 0 of 1,200 in a nested directory |
 
 The split load and the held cases use a fault build that spreads at 64 entries; the product threshold is 65,536, and no
 rate was measured there.
@@ -147,8 +147,8 @@ causes nor fixes it.
 **Where.** `server_raft_host_mkdir` ([raft_host.c](../../../src/server/raft_host.c)) commits a `mkdir` as one log entry
 when parent, child and entry shards are in one Raft group, otherwise as a transaction. The transaction path looks the
 name up, reserves an inode (a Raft round), then reads the entry's version and PREPAREs against that version without
-requiring the entry to be absent: a `mkdir` that completed in between is replaced. It runs, with default settings, in the
-**mount root** for names whose new directory is placed in the other group (`efs_kv_mkdir_shard` keeps the children of any
+requiring the entry to be absent: a `mkdir` that completed in between is replaced. By reading, it runs with default
+settings in the **mount root** for names whose new directory is placed in the other group (`efs_kv_mkdir_shard` keeps the children of any
 nested directory in the parent's group), and in a directory that is spreading or has spread for names whose entry shard is
 in the other group (already spread: by reading, not run). A nested directory that has not spread uses the log entry only.
 
@@ -164,14 +164,18 @@ layout check in `mkdir_batch`. `tests/faults/efsd` / `efs-fuse` sha256 prefixes:
 | `spread`: nested directory, 4 entries, spread threshold 4 | `a` held before its log entry, the directory starts to spread, `b` held before its transaction, `a` then `b` released | both succeed | both succeed | both succeed; `a`'s log entry was refused as stale |
 | `load`, `load-root`: no hold, product threshold, 600 names offered by both mounts at once, nested and root | | 0 names won twice | 0 names won twice | not run |
 
-In every `plain` and `spread` run the file made in the first winner's directory then returned `ENOENT` by name, the name
+The `plain` runs had the spread threshold at 4; the root held one entry and never spread. Only the root loads can meet
+the race (by reading, for the names placed in the other group, about half): a nested directory that has not spread uses
+the log entry. In every `plain` and `spread` run the file made in the first winner's directory then returned `ENOENT` by name, the name
 was listed once and the parent's `st_nlink` was 4 with one subdirectory. In the four loads every name had one success and
 one `EEXIST`, `st_nlink` was 602 for 600 subdirectories and no other error occurred. The hold stands in for a delay between
 the lookup and the inode reservation long enough for the other `mkdir` to finish; how often that happens on a loaded
 cluster is not known.
 
-**Why the layout check is not the fix.** In `spread` with the check, the stale log entry was refused, the call was resent,
-succeeded through the transaction path, and the held transaction replaced it. `plain` has no log entry at all. By reading,
+**Why the layout check is not the fix.** In `spread` with the check, `a`'s stale log entry was refused, `a`'s call still
+returned success and `a` made a file in its directory before `b` was released, and `b`'s held transaction then replaced the
+directory. (By reading, `a`'s call was resent and took the transaction path; no log line shows the resend.) `plain` has no
+log entry at all. By reading,
 none tried: the transaction path has to require an absent or tombstoned entry when it reads it and those bytes unchanged
 at PREPARE (as part 5 does for files), **and** `mkdir_batch` needs the layout check, or a log `mkdir` proposed before a
 spread still writes the old key beside the transaction's new one.
@@ -274,7 +278,8 @@ devel stress series ran an earlier one whose count of failed-create log lines wa
 `a508d94caf0fcdfe` / `dd031cb8a5ba976d`): `test_meta_apply` OK; the four held cases pass in 3 of 3 runs. The `mkdir` runs
 above are from the same series (`spread`, `load`) and from series `mkroot` with the script of `fdb0ad1dc` (`plain`,
 `load-root`). The first `plain` and `load` runs used a nested directory, where `plain` finds no name to hold and says so;
-`plain` was moved to the mount root. Captures (3 MB): subdirectory `mkdir/` of the directory above, `SHA256SUMS` sha256
+`plain` was moved to the mount root. The committed `merged` series now calls the same `race_case` function as `mkroot`
+(`spread` and `load` only); in that form it was only syntax-checked. Captures (3 MB): subdirectory `mkdir/` of the directory above, `SHA256SUMS` sha256
 `6acfe8e5e2e93aa268b0a4c5baa32e9aa76a3ea0fe5c192ee434e08b13a0b5b6`. intel1 was cleaned afterwards.
 
 ## Reproduce
