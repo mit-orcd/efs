@@ -1,11 +1,29 @@
 # K184: a create answered STALE reaches the application as EIO (Nov 27 2026)
 
-Verdict: **PASS for the fix on intel1, unmerged, not code-reviewed, full gate NOTRUN.** Three held-create cases fail
-without it and pass with it; a load that spreads directories under creates failed in 10 of 10 runs on devel and in
-0 of 10 fixed (fault builds spreading at 64 entries). The K175 stress shape did not reproduce the failure on intel1 in
-either tree. Row [K184](../k/K184.md): blocks alpha **yes** at the branch base `1568fe404`; devel has since parked it as
-a known error (D67, "not reproduced on demand"), which the split load below answers: it failed on demand, 10 of 10. Branch `claude/k184-create-stale-6585b1`, cut from devel `1568fe404`; test
-and hook points `71be5ced4`, fix `808af34d3`, a generated count and test tables `f3658be4c` (which also adds the run scripts) and `b21158f92`.
+Verdict: **PASS for the fix on intel1, unmerged, not code-reviewed, full gate NOTRUN.** On devel, creating files in a
+directory while it spreads can make `open(O_CREAT)` return `EIO` (the file may then appear anyway) and can let two
+`O_EXCL` creators of one name both succeed. A load that does this failed in 10 of 10 runs on devel and in 0 of 10 with
+the branch; three held-create cases fail without the fix and pass with it. These runs use fault builds that spread at 64
+entries. The fix changes the server as well as the client. Row [K184](../k/K184.md): blocks alpha yes at the branch base
+`1568fe404`; devel has since parked it as a known error (D67). Branch `claude/k184-create-stale-6585b1`: test and hook
+points `71be5ced4`, fix `808af34d3`, a generated count and test tables `f3658be4c` (which also adds the run scripts) and
+`b21158f92`.
+
+## What an application sees on devel
+
+Healthy cluster, several processes creating in one directory while it spreads (it has passed the spread threshold and
+its entries are still moving).
+
+| system call and condition | devel returns | POSIX expects | stored data | seen |
+|---|---|---|---|---|
+| `open(O_CREAT)` while other creates run | `EIO` | success, or `EEXIST` | the name can be created after the call failed | nuc: 1 of 2,080 creates; intel1 same shape: 0 of 63,815; split load: 5 of 3,158 (distinct names), 7 of 741 calls (shared names) |
+| two clients `open(O_CREAT\|O_EXCL)` one name | success to both | one gets `EEXIST` | the name refers to one file only; what the other creator wrote is not reachable by it | split load: 9 names, in 4 of 5 shared-name runs; the held `same` case |
+| any later create or `mkdir` on a mount, after an `EIO` caused by the split moving the name | `EBUSY` after 30 s, until unmount | success | none stored | the held `moved` case only |
+
+The split load and the held cases use a fault build that spreads at 64 entries; the product threshold is 65,536, and no
+rate was measured there. Devel's `docs/status/known-errors.md` parks a row only when no reproducer fails on demand and
+nothing wrong stays stored. These results contradict both for K184: the split load fails on demand, and the first two
+rows leave wrong state behind. Whether it stays parked is the coordinator's and the user's call.
 
 ## Cause
 
@@ -46,12 +64,18 @@ mount is unmounted.
 **A second POSIX defect, apart from the `EIO`; found by reading, then reproduced: two `O_EXCL` creators of one name
 both succeed.** Two processes on two mounts call `open(O_CREAT|O_EXCL)` on one name; POSIX gives success to one and
 `EEXIST` to the other; devel returned success to both. In a SPLITTING directory whose name lane is on the other Raft
-group, an identified create of an **existing** name went on to the transaction, whose birth PREPARE took
-the dentry's version at that moment and replaced the live entry (devel 22253 and 22330): a second `O_EXCL` creator
-succeeds. Seen in case `same` (the name then holds the second creator's bytes), and under load on devel: 9 names won
+group, an identified create of an **existing** name went on to the transaction, which read the dentry's version inside
+itself and then replaced the live entry under that version (devel `raft_host.c` 22253 and 22330 to 22332; the
+expiry-birth branch beside it requires an absent dentry and is not affected): a second `O_EXCL` creator succeeds. Seen in case `same` (the name then holds the second creator's bytes), and under load on devel: 9 names won
 twice, in 4 of 5 contended runs. That the first file's inode is left orphaned is by reading only (not checked).
 
 ## Fix
+
+**It is not only a client retry.** It changes the server and the apply path (+89 / -42 lines in `src` and `include`; the
+log command `CREATE_REFUSAL` gains a verdict byte). **Do not take the client resend without the server changes.** By
+reading devel, not run: after a shared-name conflict the resent create finds the name, goes to the transaction again
+and replaces the other creator's entry (the `EIO` becomes two successes); after a moved route it resends until the 30 s
+deadline and the mount stays blocked. The mutants below show that the branch needs each of its four parts.
 
 1. Client, [namespace.c](../../../src/client/efs_fuse/namespace.c): `efs_fuse_create_resume_wait` resends the same
    identity on STALE as on BUSY and NET. A **terminal** STALE (`known=1`) on a request that was not revoked is reset and
