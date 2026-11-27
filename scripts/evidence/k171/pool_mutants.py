@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""K171: each mutant of the writeback and PUT pools' and the put-ticket owner's
-use of progress.h must fail the test named with it.
+"""K171: each mutant of a client pool's use of progress.h (writeback queue, PUT
+shard, put tickets, publication slots, REPORT record budget) must fail the test
+named with it.
 
 Each runs on a copy of src/, include/, deps/ and tests/, in its own process group under
 a time limit. A mutant is killed by an assertion, a contract abort or a hang; a
@@ -20,6 +21,7 @@ LIMIT_S = 60
 WB, PUT = 'src/client/efs_fuse/writeback.c', 'src/client/write.c'
 WORKER, QUEUE, SHARD = 'test_wb_worker_budget', 'test_write_queue', 'test_put_pool_budget'
 OWNER, TICKET, RPC = 'src/client/put_ticket_owner.c', 'test_k171_ticket_wait', 'test_put_ticket_rpc'
+SLOTS, SNAP, LOOP = 'test_k171_report_wait', 'test_report_snapshot_locks', 'test_k122_report_loop'
 
 MUTANTS = {
     'writeback: a popped job is not followed': (
@@ -74,6 +76,58 @@ MUTANTS = {
     'RPC: a full stream is asked again here': (
         'src/client/inode_rpc.c', 'if(reply.rc==EFS_ERR_BUSY && !probe_only && efs_client_put_stream_full(ticket))',
         'if(0 && efs_client_put_stream_full(ticket))', RPC),
+    'slots: a freed slot wakes nobody': (
+        PUT, 'efs_line_wake(&pub_room);\n    efs_line_wake(&report_room);', 'efs_line_wake(&report_room);', SLOTS),
+    'slots: the line follows no holder': (
+        PUT, 'efs_line_busy(&pub_room, (unsigned)i, rec);', '', SLOTS),
+    'slots: an inode waiter follows no holder': (
+        PUT, 'efs_watch_set(&pub_held[i], rec, &pub_cv);', '', SLOTS),
+    'slots: a shared slot keeps the record of a writer that left': (
+        PUT, 'pub_unfollow_locked(slot);\n        pub_moved_locked(slot);', 'pub_moved_locked(slot);', SLOTS),
+    'slots: a leaving writer renews nobody': (
+        PUT, 'pub_unfollow_locked(slot);\n        pub_moved_locked(slot);', 'pub_unfollow_locked(slot);', SLOTS),
+    'slots: a wait takes no movement': (
+        PUT, 'efs_wait_moved(&w, me.moved_ms);', '', SLOTS),
+    'slots: a writer joins past a queued REPORT': (
+        PUT, 'if (!report && !pub_behind_locked(me, ino, 0))', 'if (!report)', SLOTS),
+    'slots: a REPORT passes a queued writer': (
+        PUT, '(report || q->report)', '(((void)report, q->report))', SLOTS),
+    'slots: a newcomer passes the line': (
+        PUT, 'if (!turn && pub_room.head)', 'if (!turn && !pub_room.head && 0)', SLOTS),
+    'slots: a refused caller renews those behind': (
+        PUT, 'got >= 0 && q; q = q->next)', 'q; q = q->next)', SLOTS),
+    'slots: a scope keeps the 30 s total': (
+        PUT, 'if (!efs_wait_current()) {\n        end = efs_wait_now_ms() + 30000;', 'if (1) {\n        end = efs_wait_now_ms() + 30000;', SLOTS),
+    'budget: a dropped record wakes nobody': (
+        PUT, 'efs_line_wake(&report_room); /* fewer records in use */', '', SLOTS),
+    'budget: a new low renews nobody': (
+        'src/client/progress.c', 'if (is < 0) /* nearer', 'if (0) /* nearer', SLOTS),
+    'budget: nearer is taken for room': (
+        'src/client/progress.c', 'if (is > 0)\n                break;', 'if (is)\n                break;', SLOTS),
+    'budget: any shortfall renews': (
+        PUT, 'if (used >= *need->best)\n        return 0;\n    int first', 'if (used >= *need->best)\n        return -1;\n    int first', SLOTS),
+    'budget: entering asks for no drain': (
+        PUT, 'meta_flush_enqueue(0);\n        pthread_mutex_lock', 'pthread_mutex_lock', SLOTS),
+    'budget: a scope keeps the 8 s total': (
+        PUT, 'efs_wait_current() ? 0\n                               : efs_wait_now_ms() + report_admit_ms', 'efs_wait_now_ms() + report_admit_ms', SLOTS),
+    'budget: a finished request asks for no drain': (
+        PUT, 'if (waits) /* its records', 'if (0 && waits) /* its records', SLOTS),
+    'budget: a landed record asks for no drain': (
+        PUT, 'if (waits) /* a record landed', 'if (0 && waits) /* a record landed', SLOTS),
+    'budget: a drain is asked with nobody waiting': (
+        PUT, 'if (waits)\n        meta_flush_enqueue_in(0, delay_ms);',
+        'if (waits || 1)\n        meta_flush_enqueue_in(0, delay_ms);', SLOTS),
+    'budget: a failed REPORT asks at once': (
+        PUT, 'report_drain_again(100);\n        return shape_rc;', 'report_drain_again(10);\n        return shape_rc;', SNAP),
+    'budget: an applied REPORT asks for no drain': (
+        PUT, 'if (rc == EFS_OK)\n            report_drain_again(10);', ';', LOOP),
+    'budget: a failed send asks at once': (
+        PUT, 'report_drain_again(100);\n    }\n    return rc;', 'report_drain_again(10);\n    }\n    return rc;', LOOP),
+    'slots: a queue behind a slot wait follows nobody': (
+        PUT, '(!held || pub_slot_holds(i, ino))', '(((void)held, pub_slot_holds(i, ino)))', SLOTS),
+    'slots: a snapshot takes a held inode': (
+        PUT, 'if (!pub_has_locked(r->ino))\n                (void)dirty_snap_take_record',
+        'if (1)\n                (void)dirty_snap_take_record', SLOTS),
 }
 
 
@@ -110,7 +164,7 @@ def judge(item):
     return killed, name, f'{test}: {why}', err
 
 
-for test in (WORKER, QUEUE, SHARD, TICKET, RPC):
+for test in (WORKER, QUEUE, SHARD, TICKET, RPC, SLOTS, SNAP, LOOP):
     rc, err = run(test)
     assert rc == 0, f'the unmutated {test} must pass:\n{err}'
 with ThreadPoolExecutor(4) as pool:

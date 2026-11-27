@@ -13,6 +13,7 @@ a=w.index('#define REPORT_PRESSURE_RECORD_BYTES')
 b=w.index('\nint efs_client_ino_is_dirty(',a)
 source=r'''
 #include "client_internal.h"
+#include "progress.h"
 static __attribute__((unused)) void efs_setting_u64(const char *n, unsigned long long v) { (void)n; (void)v; }
 #include <assert.h>
 #include <errno.h>
@@ -23,17 +24,16 @@ static __attribute__((unused)) void efs_setting_u64(const char *n, unsigned long
 #include <unistd.h>
 struct efs_client g_client;
 #define IDIRTY_BUCKETS 4096
-#define PUB_SLOTS 16
-'''+structure('ino_dirty')+'\n'+structure('pub_slot')+r'''
+'''+structure('ino_dirty')+r'''
 static struct ino_dirty *g_idirty[IDIRTY_BUCKETS];
-static struct pub_slot pub_slots[PUB_SLOTS];
-static pthread_cond_t pub_cv=PTHREAD_COND_INITIALIZER;
 static __thread uint64_t deadline;
 static int drain_mode, kicks;
 void efs_client_ensure_dir_locks(void) {}
 void efs_client_put_settle_kick(void) {}
 uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
-'''+w[a:b]+'\n'+function('pub_release')+'\n'+structure('dirty_snap')+r'''
+uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
+static int dirty_set_has(uint64_t *keys,uint64_t mask,efs_ino_t ino){(void)keys;(void)mask;(void)ino;return 0;}
+'''+w[w.index('#define PUB_SLOTS'):w.index('/* ---- end of the publication slots ---- */')]+w[a:b]+'\n'+structure('dirty_snap')+r'''
 static struct ino_dirty restored;
 void efs_client_mark_ino_dirty(efs_ino_t ino) {
     restored.ino=ino; restored.ino_marked=1;
@@ -62,6 +62,7 @@ static void meta_flush_enqueue(efs_ino_t ino) {
     }
     pthread_mutex_unlock(&g_client.dirty_mu);
 }
+static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms) { (void)ino; (void)delay_ms; }
 uint64_t efs_client_rpc_resolve_budget_ms(void) { return 8000; }
 int efs_client_rpc_past_deadline(void) { return deadline && report_clock_ms()>=deadline; }
 void efs_client_rpc_set_deadline_ms(uint64_t value) { deadline=value; }
@@ -148,7 +149,7 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='efs-report-pressure-') as directory:
     p=Path(directory)/'test.c';p.write_text(source)
-    cmd=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-D_GNU_SOURCE','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client')]
-    cmd+=shlex.split(os.environ.get('REPORT_TEST_CFLAGS',''))
+    cmd=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-D_GNU_SOURCE','-Wall','-Wextra','-Werror','-Wno-unused-function','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client')]
+    cmd+=shlex.split(os.environ.get('REPORT_TEST_CFLAGS',''))+[str(root/'src/client/progress.c')]
     subprocess.run(cmd+[str(p),'-o',str(p.with_suffix(''))],check=True)
     subprocess.run([str(p.with_suffix(''))],check=True,timeout=10)

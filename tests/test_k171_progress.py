@@ -276,7 +276,16 @@ static struct efs_line line = EFS_LINE_INIT(job_watch, 1);
 static pthread_mutex_t lmu = PTHREAD_MUTEX_INITIALIZER;
 static int room, nserved, room_left; /* free when a caller gave up */
 static struct actor *served[8];
-static int has_room(const void *p) { (void)p; return room > 0; }
+static int closer; /* the next look finds the head nearer than ever */
+static int has_room(const void *p)
+{
+    (void)p;
+    if (room > 0)
+        return 1;
+    int is = closer ? -1 : 0;
+    closer = 0;
+    return is;
+}
 static int take(struct actor *a, uint64_t end)
 {
     pthread_mutex_lock(&lmu);
@@ -366,6 +375,45 @@ static void case_line_quitter(void)
     assert(take(NULL, 0) == EFS_ERR_BUSY);
     assert(now == t + B);
     LEAVE(me);
+    line_done();
+    done(&A);
+}
+
+/* head: the sleeping actor to let look; NULL when the caller is the head. */
+static void ev_nearer(void *head)
+{
+    struct actor *a = head;
+    uint64_t before = a ? LOAD(a->slept) : 0;
+    pthread_mutex_lock(&lmu);
+    closer = 1;
+    efs_line_wake(&line);
+    pthread_mutex_unlock(&lmu);
+    if (a)
+        UNTIL(LOAD(a->slept) > before);
+}
+/* Nearer than ever renews the head, and nobody behind it. */
+static void case_line_nearer(void)
+{
+    reset();
+    line_reset();
+    struct efs_wait_scope me;
+    uint64_t t = now;
+    at_time(t + 3 * (B / 4), ev_nearer, NULL);
+    ENTER(me);
+    assert(take(NULL, 0) == EFS_ERR_BUSY);
+    assert(now == t + 3 * (B / 4) + B);
+    LEAVE(me);
+    idle(&A);
+    sleep_on(&A, c_take);
+    t = now;
+    at_time(t + 3 * (B / 4), ev_nearer, &A);
+    ENTER(me);
+    assert(take(NULL, 0) == EFS_ERR_BUSY);
+    assert(now == t + B && !closer);
+    LEAVE(me);
+    make_room(1, 1);
+    finish(&A);
+    assert(A.arg == EFS_OK);
     line_done();
     done(&A);
 }
@@ -2215,7 +2263,7 @@ int main(int argc, char **argv)
         K(overlapping_jobs), K(refused_retries), K(held_beside_a_refusal),
         K(scopeless_holder), K(chain_close), K(joined_own_wakes),
         K(refusal), K(chain), K(chain_holder_first),
-        K(chain_waiter_first), K(chain_woken), K(chain_merged), K(close_wakes), K(step_wakes), K(line_ends), K(line_fifo), K(line_served_renews), K(line_quitter),
+        K(chain_waiter_first), K(chain_woken), K(chain_merged), K(close_wakes), K(step_wakes), K(line_ends), K(line_fifo), K(line_served_renews), K(line_quitter), K(line_nearer),
         K(line_follows_work), K(line_follower_follows_work), K(line_own_job),
         K(line_refused_renews_nobody),
         K(own_wakes), K(counted_at_close), K(filtered_wakes), K(line_wakes_head), K(watch_wakes), K(slot_wakes), K(missed_wake),
@@ -2602,7 +2650,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     r = run(exe, sys.argv[1:])
     passed(r, 'stepped')
     if not sys.argv[1:]:
-        assert 'RAN 63\n' in r.stdout, r.stdout
+        assert 'RAN 64\n' in r.stdout, r.stdout
         once = between(r.stderr, 'once')
         assert once == ['append-wait ino=9 waited_ms=1000 holder_ino=7 holder_op=closer '
                         'held_ms=1000 progress_ms_ago=500 step_bound_ms=0'], once

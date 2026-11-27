@@ -99,13 +99,15 @@ MUTANTS = {
     'unlock wakes nobody': (
         '    if (l->head)\n        efs_cv_broadcast(&l->cv);\n', ''),
     # a pool's line
-    'a newcomer takes the room': ('if (!l->head && ready(arg))', 'if (ready(arg))'),
+    'a newcomer takes the room': ('if (!l->head && ready(arg) > 0)', 'if (ready(arg) > 0)'),
     'any waiter in line takes the room': (
-        'while (l->head != &me || !ready(arg)) {', 'while (!ready(arg)) {'),
+        'if (l->head == &me) {\n            int is', 'if (1) {\n            int is'),
     'a caller served renews nobody': ('        b->served_ms = now;\n', '        (void)now;\n'),
     'the line credits those behind before the caller has taken': (
         '    if (!prev) /* a new head',
         '    if (rc == EFS_OK)\n        efs_line_served(l);\n    if (!prev) /* a new head'),
+    'a head nearer than ever is not renewed': ('if (is < 0) /* nearer', 'if (0) /* nearer'),
+    'a head nearer than ever takes the room': ('if (is > 0)\n                break;', 'if (is)\n                break;'),
     'a waiter ignores its credit': ('        efs_wait_moved(&w, me.served_ms);\n', ''),
     'the line ignores the work': (
         '        if (l->work[i].rec)\n', '        if (!l)\n'),

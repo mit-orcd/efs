@@ -340,7 +340,7 @@ python3 tests/test_create_request.py	30	1	fast suite, 30 s ceiling	test	client/i
 python3 tests/test_retained_create_authority.py	30	1	fast suite, 30 s ceiling	test	server/raft_host,kv,meta/meta_apply	Retained CREATE proof uses fresh quorum or its own settled exact entry
 python3 tests/test_pending_create_cleanup.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.open	Execute FUSE abandoned CREATE cleanup with ambiguous proof and lease edges
 python3 tests/test_open_retry_fairness.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.open	A blocked lease admission must leave time for the CREATE owning its slot
-python3 tests/test_write_acceptance_gate.py	30	1	fast suite, 30 s ceiling	test	client/write	Run actual write acceptance and REPORT exclusion through an early reclaim
+python3 tests/test_write_acceptance_gate.py	30	1	fast suite, 30 s ceiling	test	client/write,client/progress	Run actual write acceptance and REPORT exclusion through an early reclaim
 python3 tests/test_mount_identity_rpc.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Actual HOLD/lock RPCs share a full UUID and admit the session (K5)
 python3 tests/test_flock_description_release.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.release	Actual FUSE callbacks: flock follows the kernel open-description release
 python3 tests/test_readdir_permission_authority.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.getattr	Production listing checks fresh permissions before any enumeration RPC
@@ -468,14 +468,15 @@ python3 tests/test_retired_messages.py	30	1	fast suite, 30 s ceiling	test	server
 python3 tests/test_node_left_refused.py	30	1	fast suite, 30 s ceiling	test	server/handler	W132 / K3: a NODE_LEFT frame (retired ID 24) is refused fail-closed
 python3 tests/test_shutdown_bounded.py	30	1	fast suite, 30 s ceiling	test	server/handler,raft,server/cluster,server/efsd,server/raft_host	K1/W145 part 4: an efsd stop is bounded
 python3 tests/test_apply_unsupported.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	W127-W131: an unsupported or malformed entry is never applied as success
-python3 tests/test_report_pressure.py	30	1	fast suite, 30 s ceiling	test	client/write	Exercise production REPORT admission/accounting with deterministic drain outcomes
+python3 tests/test_report_pressure.py	30	1	fast suite, 30 s ceiling	test	client/write,client/progress	Exercise production REPORT admission/accounting with deterministic drain outcomes
+python3 tests/test_k171_report_wait.py	30	1	fast suite, 30 s ceiling	test	client/write,client/progress	K171: publication slots and the REPORT record budget in order of arrival, ended by a lack of progress; stepped clock
 python3 tests/test_report_resolved_retry.py	30	1	fast suite, 30 s ceiling	test	client/write	K38/K45: execute the publisher after a PARTIAL receipt, within one budget
 python3 tests/test_k171_held_unit_deadline.py	30	1	fast suite, 30 s ceiling	test	client/write	K171: a held unit is flushed under the caller's deadline, each new REPORT has its own 8 s
 python3 tests/test_k171_progress.py	30	1	fast suite, 30 s ceiling	test	client/progress	K171 change 1: waits end on lack of progress; inherited event times, one step bound, FIFO lock
 python3 tests/test_report_partial_verdict.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.report	Execute the production REPORT verdict after a known CAS loser + BUSY
 python3 tests/test_report_snapshot_locks.py	30	1	fast suite, 30 s ceiling	test	client/write	Actual REPORT guards: unrelated files progress, owned rows remain excluded
 python3 tests/test_report_retry_budget.py	30	1	fast suite, 30 s ceiling	test	client/write	Production REPORT retry pauses never sleep beyond the inherited budget
-python3 tests/test_write_queue.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.writeback	Exercise production WB enqueue: bounded admission and owned-buffer lifetime
+python3 tests/test_write_queue.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.writeback,client/progress	Exercise production WB enqueue: bounded admission and owned-buffer lifetime
 python3 tests/test_conn_checkout_budget.py	30	1	fast suite, 30 s ceiling	test	client/node_cache	Production pool checkout includes spurious wakeups and late connects in one budget
 python3 tests/test_node_reprobe.py	30	1	fast suite, 30 s ceiling	test	client/node_cache	A peer in client cooldown is reprobed in the background, never by the caller
 python3 tests/test_node_probe_exchange.py	30	1	fast suite, 30 s ceiling	test	client/node_cache	A down mark ends only when the peer answers the protocol declaration; shutdown waits for the probe
@@ -522,7 +523,7 @@ python3 tests/test_rdma_handler_alignment.py	30	1	fast suite, 30 s ceiling	test	
 python3 tests/test_rdma_handoff.py	30	1	fast suite, 30 s ceiling	test	common/rdma	Production receive repost and provider CQ copy share one handoff lock
 python3 tests/test_rdma_registry_probe.py	30	1	fast suite, 30 s ceiling	test	common/rdma	Task AI RDMA registry collector guardrails
 python3 tests/test_heartbeat_shutdown.py	30	1	fast suite, 30 s ceiling	test	server/cluster,server/efsd	Interrupt the real heartbeat wait, but join in-flight work before host free
-python3 tests/test_wb_worker_budget.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.writeback	Production WB worker must inherit budgets and finish ownership on expiry
+python3 tests/test_wb_worker_budget.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.writeback,client/progress	Production WB worker must inherit budgets and finish ownership on expiry
 python3 tests/test_wb_drain_budget.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.writeback	Production global/per-inode drains retain errors and pending ownership on expiry
 python3 tests/test_append_flush_budget.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append	Actual append flush refuses expired work even when its stripe is free
 python3 tests/test_append_burst_clock.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append,client/efs_fuse.open	Actual append admission retains batching after slow/failed publication
@@ -536,7 +537,7 @@ python3 tests/test_k150_sweep_refusal.py	30	1	fast suite, 30 s ceiling	test	comm
 python3 tests/test_k150_lock_proof.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K150: host_lock_receipt_proof answers STALE from the floor in the OP and WAIT spaces, propagates a floor error, and reads the window above the floor
 python3 tests/test_append_idle_publish.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append,client/efs_fuse.open	K129: the idle publication pass on the real source: a due row is published once, a row with nothing unpublished or a busy stripe is left, a failure is reported, each row at most once per pass, a held stripe leaves the row unclaimed, the retry worker calls it
 python3 tests/test_append_owner_guard.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K129 round 3: the append session-owner image (session row rewritten with its own bytes) is prepared as a shared guard (EFS_TXN_GUARD_VALUE), every other image stays exclusive
-python3 tests/test_put_pool_budget.py	30	1	fast suite, 30 s ceiling	test	client/write	Production PUT pool: bounded queues, shutdown refusal and retryable startup
+python3 tests/test_put_pool_budget.py	30	1	fast suite, 30 s ceiling	test	client/write,client/progress	Production PUT pool: bounded queues, shutdown refusal and retryable startup
 python3 tests/test_get_pool_startup.py	30	1	fast suite, 30 s ceiling	test	client/read	Production GET-pool startup cleans partial initialization and supports restart
 python3 tests/test_get_pool_budget.py	30	1	fast suite, 30 s ceiling	test	client/read	Exercise production GET admission and worker lifetime with real tiny queues
 python3 tests/test_read_peer_order.py	30	1	fast suite, 30 s ceiling	test	client/read	Production read preferences retain parity and use only the existing deadline
@@ -927,4 +928,4 @@ python3 tests/test_soak_roundtrip_phase_only.py	30	1	local native controls and o
 python3 tests/test_truncate_capture.py	30	1	bounded local parser controls; Linux budget validation owed	test	harness	Truncate capture identity, denominator, loss and phase binding refusals
 python3 tests/test_stage3_getchunks_proofs.py	30	1	fast suite, 30 s ceiling; local macOS only, Linux measurement pending	test	server/raft_host	P3-E GETCHUNKS safety oracle: fresh observed proofs, both failure paths, bounded retries, stamps/count/authority and pending overflow; scalar or private pair dispatch
 python3 tests/test_stage3_measurement.py	30	1	fast suite ceiling; local macOS under 1 s, Linux timing NOTRUN	test	harness/stage3	P3-G/H/J source-bound fixture: real-core committed entries versus calls, virtual phase formatter, explicit fixture windows and loss controls
-python3 tests/test_write_gate_refusal.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.write	Acceptance gate refusal preserves errno and exact accepted prefix
+python3 tests/test_write_gate_refusal.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.write,client/progress	Acceptance gate refusal preserves errno and exact accepted prefix

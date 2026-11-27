@@ -759,7 +759,7 @@ static int line_wait(struct efs_line *l, pthread_mutex_t *mu,
                      int (*ready)(const void *arg), const void *arg,
                      uint64_t end_ms)
 {
-    if (!l->head && ready(arg))
+    if (!l->head && ready(arg) > 0)
         return EFS_OK;
     struct efs_line_waiter me = { NULL, 0 };
     if (l->tail)
@@ -771,7 +771,14 @@ static int line_wait(struct efs_line *l, pthread_mutex_t *mu,
     efs_wait_begin(&w);
     struct efs_progress work;
     int rc = EFS_OK;
-    while (l->head != &me || !ready(arg)) {
+    for (;;) {
+        if (l->head == &me) {
+            int is = ready(arg);
+            if (is > 0)
+                break;
+            if (is < 0) /* nearer than ever: only the head is renewed */
+                me.served_ms = efs_wait_now_ms();
+        }
         if (end_ms && efs_wait_now_ms() >= end_ms) {
             rc = EFS_ERR_BUSY;
             break;

@@ -297,7 +297,10 @@ struct efs_line {
 /* EFS_OK: ready(arg) holds and nobody is ahead; the caller takes its room
  * before it releases mu. EFS_ERR_BUSY: gave up, at B or the thread deadline, or
  * at end_ms (0 none; the clock of efs_wait_now_ms). EFS_ERR_IO: the sleep
- * failed. ready also says yes when the pool is stopping; the caller checks. */
+ * failed. ready also says yes when the pool is stopping; the caller checks.
+ * ready answers 1, 0, or -1: not yet, but what the head needs is nearer than
+ * ever in this wait, which renews it. Only a new best toward a target fixed
+ * when the wait began answers -1, so the renewals end. */
 int efs_line_wait(struct efs_line *l, pthread_mutex_t *mu,
                   int (*ready)(const void *arg), const void *arg,
                   uint64_t end_ms);

@@ -153,6 +153,7 @@ write_gate_refusal|tests/test_write_gate_refusal.py
 # K171: the progress waits and the FIFO lock (stepped clock, then real threads).
 k171_progress|tests/test_k171_progress.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
+k171_report_wait|tests/test_k171_report_wait.py
 heartbeat_shutdown|tests/test_heartbeat_shutdown.py
 # E2 parallel revoke, W155 receipt table, K32 ticket batches on the TSan libefs.a.
 revoke_parallel|tests/test_session_revoke_parallel.py
@@ -262,6 +263,7 @@ write_gate_refusal|tests/test_write_gate_refusal.py
 # K171: the progress waits and the FIFO lock (stepped clock, then real threads).
 k171_progress|tests/test_k171_progress.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
+k171_report_wait|tests/test_k171_report_wait.py
 u1_refusal_error|tests/test_u1_refusal_error.py
 # Task V3: the real group view (publish, coherent reader race, predicates, wait bracket) through group_view.h.
 group_view_interface|tests/test_group_view

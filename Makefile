@@ -255,6 +255,7 @@ BLAKE3_OBJS = $(BLAKE3_DIR)/blake3.o \
 .PHONY: test-fence-read test-fence-view test-lookup-memo test-fold-observation test-create-errors test-report-pressure
 test-report-pressure:
 	python3 tests/test_report_pressure.py
+	python3 tests/test_k171_report_wait.py
 	python3 tests/test_report_resolved_retry.py
 	python3 tests/test_k171_held_unit_deadline.py
 	python3 tests/test_k171_progress.py

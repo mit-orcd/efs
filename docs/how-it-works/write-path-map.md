@@ -188,17 +188,17 @@ Tests: `tests/test_report_pressure.py`
 
 ## REPORT admission and publication slots
 
-Does: Bounds the REPORT workload: a request reserves records/bytes (`efs_client_report_admit`, default 8192 records, 16 MiB, 8000 ms wait) and an inode takes one of 64 publication slots (`pub_take_locked`) before its marks are detached; `write_accept_begin/end` stop a write from installing a body while its inode is being published.
+Does: Bounds the REPORT workload: a request reserves records/bytes (`efs_client_report_admit`, default 8192 records, 16 MiB, 8000 ms wait) and an inode takes one of 64 publication slots (`pub_take_locked`) before its marks are detached; `write_accept_begin/end` stop a write from installing a body while its inode is being published. All three waits are in order of arrival and end on events (K171): a held inode in `pub_get_locked`, a full slot table in `pub_room`, the record budget in `report_room`.
 
-State: `pub_slots[]`, `pub_cv`, `report_reserved`, `report_waits`, `report_timeouts`, `report_limit_*` under `g_client.dirty_mu`; `report_request_records` is thread-local.
+State: `pub_slots[]`, `pub_cv`, `pub_queue`, `pub_room`, `pub_held[]`, `pub_work[]`, `report_room`, `report_reserved`, `report_waits`, `report_timeouts`, `report_limit_*` under `g_client.dirty_mu`; `report_request_records` is thread-local.
 
 Entry points: `efs_client_report_admit`, `efs_client_report_unreserve`, `efs_client_report_pressure_stats`. Also called from other files: `efs_client_report_admit` `efs_client_report_pressure_stats` `efs_client_report_unreserve` `report_landed_note`
 
-Functions: `pub_has_locked` `pub_full_locked` `pub_take_locked` `pub_release` `write_accept_begin` `write_accept_end` `report_clock_ms` `report_pressure_locked` `efs_client_report_pressure_stats` `efs_client_report_admit` `efs_client_report_unreserve` `report_landed_note`
+Functions: `pub_slot_holds` `pub_has_locked` `pub_full_locked` `pub_has_room` `pub_take_locked` `pub_unfollow_locked` `pub_moved_locked` `pub_free_locked` `pub_release` `pub_behind_locked` `pub_holders_locked` `pub_enter_locked` `pub_get_locked` `report_fits` `report_drain_again` `write_accept_begin` `write_accept_end` `report_clock_ms` `report_pressure_locked` `efs_client_report_pressure_stats` `efs_client_report_admit` `efs_client_report_unreserve` `report_landed_note`
 
 Logs: `report-pressure`, `report-admission timeout`, `report-landed`.
 
-Tests: `tests/test_report_pressure.py` `tests/test_write_acceptance_gate.py` `tests/test_opid_admission.py` `tests/test_committed_directory_stage.py` `tests/test_create_errors.py`
+Tests: `tests/test_k171_report_wait.py` `tests/test_report_pressure.py` `tests/test_write_acceptance_gate.py` `tests/test_opid_admission.py` `tests/test_committed_directory_stage.py` `tests/test_create_errors.py`
 
 ## REPORT driver
 
@@ -258,13 +258,13 @@ Tests: `tests/test_fold_observation.py` `tests/test_writer_fence_merge.py` `test
 
 ## Meta flush batching
 
-Does: The flush pool: `efs_client_note_meta_change` counts dirty operations and, past the threshold (or when an inode crossed the landed-PUT count), `meta_flush_enqueue` queues the inode; `meta_flush_main` threads pop it and run the blocking REPORT off the FUSE worker threads. Duplicate kicks for one inode coalesce.
+Does: The flush pool: `efs_client_note_meta_change` counts dirty operations and, past the threshold (or when an inode crossed the landed-PUT count), `meta_flush_enqueue` queues the inode; `meta_flush_main` threads pop it and run the blocking REPORT off the FUSE worker threads. Duplicate kicks for one inode coalesce. While an admission waits for record room, drains are asked for by what leaves one something to do: a finished request, a landed PUT, a REPORT that applied records (at once) or kept them (after 100 ms), through `report_drain_again` or directly.
 
 State: the queue and stop flag in `g_client` (`meta_flush_qn`, `meta_flush_stop`, `meta_flush_ready`) under `g_client.meta_flush_mu`/`meta_flush_cv`; `meta_dirty` and `meta_dirty_ops` under `g_client.dirty_mu`.
 
 Entry points: `efs_client_enable_meta_batch`, `efs_client_stop_meta_flush`, `efs_client_note_meta_change`.
 
-Functions: `meta_flush_enqueue` `meta_flush_main` `efs_client_enable_meta_batch` `efs_client_stop_meta_flush` `efs_client_note_meta_change`
+Functions: `meta_flush_enqueue_in` `meta_flush_enqueue` `meta_flush_main` `efs_client_enable_meta_batch` `efs_client_stop_meta_flush` `efs_client_note_meta_change`
 
 Logs: none.
 
@@ -288,7 +288,7 @@ Tests: `tests/test_k88_chunk_hints.c` `tests/test_wb_runtime.py` `tests/test_flo
 
 Outer lock first. Only pairs held together in this file are listed; each is shown by one function.
 
-1. `g_client.lock`, then the directory lock, then `g_client.idx_mu`, then `g_client.dirty_mu`: `report_dirty_ino_run` (`report_snapshot_lock`, then `dirty_mu`). The wait for a free publication slot drops both before sleeping.
+1. `g_client.lock`, then the directory lock, then `g_client.idx_mu`, then `g_client.dirty_mu`: `report_dirty_ino_run` (`report_snapshot_lock`, then `dirty_mu`). A publication slot is waited for before either is taken.
 2. `g_client.dirty_mu`, then `g_dcache_pin_mu`: `efs_client_ino_has_unpublished_data` (via `efs_dcache_ino_pinned`).
 3. `dcache_io_mu` (`shard_io`), then `dcache_mu` (`shard`): `dcache_flush_slot_inner_budgeted`. Both are dropped before a fragment GET or PUT; `dcache_replay_stale_ex_budgeted` takes them in the same order.
 4. `dcache_mu`, then `g_dcache_pin_mu`: `dcache_pin_add` and `dcache_pin_release` run with the slot lock held; nothing takes them in reverse.

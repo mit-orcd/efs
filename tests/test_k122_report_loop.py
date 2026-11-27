@@ -98,7 +98,13 @@ static void report_units_remark(struct report_held *h,uint32_t n){(void)h;(void)
 static void pub_release(int p){(void)p;releases++;}
 static void dirty_snap_free(struct dirty_snap *d){(void)d;freed++;}
 static void dirty_snap_remark_locked(struct dirty_snap *d){(void)d;assert(lock_depth);remarks++;}
-static int run(void){
+/* K171: an applied publication asks for a drain at once, one that kept its
+ * records after a pause. */
+static unsigned asked;
+static void report_drain_again(unsigned ms){assert(!asked && !lock_depth && releases);asked=ms;}
+static int run_loop(void);
+static int run(void){asked=0;int rc=run_loop();assert(asked==(rc==EFS_OK?10u:100u));return rc;}
+static int run_loop(void){
  efs_ino_t only_ino=7,inos[1]={7};uint32_t idxs[1]={0};int sync=1,pub=0,resolved=0,*resolved_stale=&resolved;
  uint64_t completion_deadline=17000;
  struct dirty_snap ds={.chunk_count=expected_cn,.chunk_inos=inos,.chunk_idxs=idxs};
