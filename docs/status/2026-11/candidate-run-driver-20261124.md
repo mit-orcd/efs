@@ -453,15 +453,41 @@ the copy's sums first).** The final content of `w3/d002/f000302` equals version 
 were transient. Whether these are the writer's **last** versions cannot be checked: that run kept no writes log. The
 campaign's runs keep it.
 
-**Campaign: stopped at 07:11:12Z by its own rule, on the fifth run (unchanged check, `19bdc27db`, run 3); resumed at
-07:20:02Z with the class above** (`k17_ab.sh` with `RESUME=1`: the same binaries, checked against `identity.txt`, and the
-same harness; the five runs reclassified from their kept files into `reclass.txt`, `results.txt` left as it was).
+**Campaign result (K017; Nov 27, node9900): ran to its end, 40 of 40 runs, K017 harness PASS in every one. The earlier
+check's failure was not reproduced** in the 20 runs with that check, so by the rule above this is not reproduced on this
+host: no rate, no difference between the sources, and the 20 runs with the new check settle nothing about it. Verdict on
+the question "race of the check or product read error": the replay (both xorinox files hold a version) is the evidence;
+this campaign adds none.
 
-- **Where and what:** node9900 (192 CPUs), TCP, quota 6G, 150 s per run; harness of `87665fb95` over `19bdc27db`
-  (`efsd` `140da27f…`, `efs-fuse` `077039a2…`) and over `6ede10a1e` (`efsd` `79a0a15c…`, `efs-fuse` `3734e353…`).
-  Command: the `k17_ab.sh` line above. Beside the first runs: this session's driver tests, 06:59:51Z to 07:00:54Z and
-  07:07:00Z to 07:07:24Z.
-- **The read that stopped it, and what the product did** (one case, `19bdc27db`): client B read
+- **Course:** 06:57:14Z to 07:11:12Z, five runs, stopped by the series' own rule (below); resumed 07:20:02Z with the
+  class above (`k17_ab.sh` with `RESUME=1`: the same binaries, checked against `identity.txt`) and ended
+  `COMPLETE` at 09:00:40Z. The five earlier runs were reclassified from their kept files into `reclass.txt`;
+  `results.txt` was left as it was. node9900 refused new connections from about 09:00Z to about 09:08Z (cause not
+  known); the series ran in `screen` and its last line is 09:00:40Z.
+- **What ran:** node9900 (192 CPUs), TCP, quota 6G, 150 s per run, one run at a time; harness of `87665fb95` for all 40
+  over `19bdc27db` (`efsd` `140da27f…`, `efs-fuse` `077039a2…`) and over `6ede10a1e` (`efsd` `79a0a15c…`, `efs-fuse`
+  `3734e353…`); classifier and resumed driver of `50c90635c`. Command: the `k17_ab.sh` line above. Beside the first runs:
+  this session's driver tests, 06:59:51Z to 07:00:54Z and 07:07:00Z to 07:07:24Z. Other accounts' load was not recorded.
+
+| | `19bdc27db`, earlier check | `6ede10a1e`, earlier check | `19bdc27db`, after A exited | `6ede10a1e`, after A exited |
+| --- | ---: | ---: | ---: | ---: |
+| runs / K017 harness PASS | 10 / 10 | 10 / 10 | 10 / 10 | 10 / 10 |
+| A `verified_bad` and `mismatch` | 0 | 0 | 0 | 0 |
+| B `verified_bad` (final reads) | 0 | 0 | 0 | 0 |
+| `BAD-HEALED` / `BAD-STAYS` | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| saved mismatching reads (all B, running) | 82 | 64 | 78 | 71 |
+| re-read settled on a version / file gone | 72 / 10 | 62 / 2 | 66 / 12 | 65 / 6 |
+| rewrite in flight: reads (of them 0 bytes) | 79 (61) | 64 (52) | 76 (60) | 69 (56) |
+| their 128 KiB chunks new / old / both / zeros | 145 / 4 / 0 / 158 | 111 / 8 / 0 / 113 | 94 / 4 / 0 / 137 | 85 / 0 / 0 / 129 |
+| truncate in flight | 1 | 0 | 2 | 0 |
+| rest | 2 | 0 | 0 | 2 |
+| `OTHER` | 0 | 0 | 0 | 0 |
+
+Per source, both checks together: `19bdc27db` 20 runs, 160 reads = 155 rewrite in flight (121 empty; chunks 239 / 8 / 0
+/ 295) + 3 truncate in flight + 2 rest; `6ede10a1e` 20 runs, 135 reads = 133 rewrite in flight (108 empty; chunks
+196 / 8 / 0 / 242) + 0 + 2 rest; `OTHER`, `BAD-HEALED`, `BAD-STAYS` 0 for both. No saved read was dropped at the cap.
+
+- **The read that stopped it, and what the product did** (the first of the three truncate-in-flight cases, `19bdc27db`): client B read
   `w2/d002/f003952` and got version 0's length, **198,604 bytes, holding version 1: its 35,114 bytes, then zeros to the
   end** (compared whole). A's version 1 was a "shrink": `open`, `fstat`, one `ftruncate` to 35,114, `close`, from
   07:10:43.9503Z to .9563Z; B's read began .9518, 1.4 ms after A's `open` began, and had returned by .9572. So the length
@@ -471,10 +497,68 @@ same harness; the five runs reclassified from their kept files into `reclass.txt
   trimmed chunk, a missing chunk read as a hole, or the kernel filling a short reply. The one related line is the hole
   count (`efs: read hole`, at most one a second): 208 at .730 and 210 at 07:10:44.912, so one hole in between was not
   printed; whose it was is not known. The first classifier said `OTHER` (the cut lies inside a 128 KiB chunk).
-- **Raw** (not in Git): node9900 `/tmp/efs-s6-k17ab/` (all five runs, stores and logs; kept for this open question);
-  Mac `/Users/mike/efs-artifacts/s6-k017-other-20261127/` (the saved reads of the stopping run, its settled file, A's
-  writes log, `campaign-results.txt` `c16e1bcc…`; `SHA256SUMS` `9dc9e316…`); the stopping read's sha256 `ea77345f…`.
-  The xorinox stores' copy: `/Users/mike/efs-artifacts/s6-k017-mismatch-20261127/`, `SHA256SUMS` `7a424213…`.
+- **All seven reads outside the rewrite class** (client B, each with a "shrink" of version k in flight; every one has
+  version k-1's length; bytes compared by [k17_shapes.py](../../../scripts/evidence/s6/k17_shapes.py)). Truncate in
+  flight is version k, then zeros. "Rest" is version k-1 up to a 512 KiB or 1 MiB offset, past version k's length, then
+  zeros: length and first part from before the truncate, tail from after. It is not the class and not `OTHER` (its chunks
+  are old or zeros, with k's truncate in flight).
+
+| run | file | class | read bytes | version k's length | old bytes up to | re-read |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| unchanged, new, 1 | `w3/d036/f003086` | rest | 1,241,678 | 161,597 | 1,048,576 | file gone |
+| unchanged, new, 3 | `w2/d002/f003952` | truncate in flight | 198,604 | 35,114 | | version k |
+| unchanged, new, 7 | `w0/d043/f003993` | rest | 560,610 | 248,815 | 524,288 | version 2 |
+| fixed, new, 4 | `w2/d012/f003162` | truncate in flight | 1,749,085 | 289,976 | | version k |
+| fixed, new, 5 | `w1/d044/f002094` | truncate in flight | 532,421 | 197,571 | | version k |
+| fixed, old, 5 | `w2/d012/f003162` | rest | 1,749,085 | 289,976 | 524,288 | version k |
+| fixed, old, 5 | `w0/d014/f003564` | rest | 648,295 | 174,010 | 524,288 | version 5 |
+
+  Three of the four "rest" re-reads did not read version k (two a later version, one a deleted file). The other two
+  truncate-in-flight windows, A's `open` start to `close` end and B's read start to save time: fixed, new, 4:
+  08:21:26.1673Z to .1860Z and .1762 to .1890; fixed, new, 5: 08:26:36.2993Z to .3126Z and .3085 to .3141.
+- **Inside the rewrite class** (a rewrite is `ftruncate` to 0, then writes), the 59 non-empty reads by length and by
+  the order of their chunks' contents, new / old source: the **old length, all zeros** 2 / 3; the old length, old data
+  then zeros 2 / 2; the new length with zeros before, between or after new data 30 / 18; 3 MiB, a length of neither
+  version, new data and zeros 0 / 2. So a read with the length from before a truncate and zeros from after it occurred on
+  both sources. These are accepted for the harness as in flight; whether the product may show them belongs to the same
+  open contract question.
+**Facts for the contract question** (open, with the user: may a read that races a truncate show the old length with
+zeros?). All reads below are client B's, each has version k-1's length, with k's modification in flight (a `shrink` is
+one `ftruncate`; a rewrite is `ftruncate` to 0, then writes). `new` is `19bdc27db`, `old` is `6ede10a1e`, 20 runs each.
+Re-read: B's, about 2 s apart, until a version matched; final: a fresh mount after both clients ended. Source: the
+`SHAPE` lines of `shapes.txt`.
+
+| shape of the read | new | old | re-read: version k / later / file gone | final: version k / later / file gone |
+| --- | ---: | ---: | --- | --- |
+| truncate in flight: version k, then zeros | 3 | 0 | new 3 / 0 / 0 | new 1 / 0 / 2 |
+| shrink in flight: old data to 512 KiB or 1 MiB, then zeros ("rest") | 2 | 2 | new 0 / 1 / 1; old 1 / 1 / 0 | new 0 / 1 / 1; old 0 / 0 / 2 |
+| rewrite in flight: all zeros | 2 | 3 | new 1 / 0 / 1; old 3 / 0 / 0 | new 0 / 0 / 2; old 1 / 0 / 2 |
+| rewrite in flight: old data to 512 KiB, then zeros | 2 | 2 | new 1 / 1 / 0; old 2 / 0 / 0 | new 0 / 1 / 1; old 0 / 1 / 1 |
+
+No read of these shapes ended in content that matches no version. Not in the table: rewrite reads with the new length and
+zeros before, between or after new data (30 / 18), two partial 3 MiB rewrite reads (old source), and empty reads.
+
+**Coordinator's record (Nov 27):** K017's cell stands as PASS under the new criterion; the xorinox mismatch is recorded
+as a race of the check, whose harness verified while the writer ran (since fixed), not reproduced under the earlier check
+in 20 runs. The runs here did not show that race; the support is the replay (both files hold a version) and the harness's
+missing order between A's last write and B's final reads.
+
+- **Limits:** one host, TCP, 40 short runs. The window test uses A's `open` start to `close` end and B's read start to
+  save time. Which layer supplied the old length is not known (above); no line of B's client log names any of the 16 inodes
+  whose read had the old length and zeros (3 truncate in flight, 4 rest, 9 rewrite), so it does not say where those
+  zeros came from either (`zeros.txt` `a949da96…` beside the copy).
+- **Raw** (not in Git): the run directory, node9900 `/tmp/efs-s6-k17ab/`, was deleted Nov 27 from 10:16Z on the
+  coordinator's line; the 40 runs' stores, the replay's stores, the node9900 copy of the xorinox stores and the build
+  trees are not kept. The daemon logs of the runs and the replay (123), its two build logs, the replay's log and two read
+  files and `k17_replay.py` are gzipped on the ORCD shared home, `~/efs-artifacts/s6-k017-campaign-20261127/`
+  (`SHA256SUMS` `9bd6924d…`, verified; `ORIGINALS.sha256` `0689e4aa…`, each `.gz` read back against it; `PRUNED.txt`).
+  Copied to the Mac 09:09:30Z to 09:09:37Z, read-only on the host, sums checked (1,494 files, compared equal with the
+  host's again before the deletion): `/Users/mike/efs-artifacts/s6-k017-campaign-20261127/` with `files/` (`results.txt` `fe762a7e…`,
+  `reclass.txt` `cbfcacf1…`, each run's saved reads, settled files, A's writes log and client logs; no stores, no daemon
+  logs), `SHA256SUMS` `e45a46dc…`, and made from them `final.txt` `2e00662a…` (`reclass.txt` and `results.txt` from line
+  87), `table.txt` `3fb5d82a…` (`k17_ab_report.py --table final.txt`) and `shapes.txt` `1aca8fe6…`
+  (`k17_shapes.py files final.txt w125_concurrent.py`). The stopping read's sha256 `ea77345f…`. The xorinox stores' copy:
+  `/Users/mike/efs-artifacts/s6-k017-mismatch-20261127/`, `SHA256SUMS` `7a424213…`.
 
 ## After the dry run on node9900: K017 rerun, then DC alone
 
@@ -486,7 +570,83 @@ against the dry run's binaries, and copied `DC`'s output to `ARTIFACTS/dc-only` 
 
 Checks of that run: `ARTIFACTS/after.rc` (`DC rc=0`), `hg-rerun/series.txt` (`VERDICT reclaim`), `hg-rerun/long.out`
 (`VERDICT K17`), `dc-only/groups.tsv`. Output stays outside Git with `SHA256SUMS`. Afterwards delete
-`/tmp/efs-s6-run/{hg-rerun,dc}` and the decoder build tree under `~/efs-artifacts/decoder-check/`.
+`/tmp/efs-s6-run/{hg-rerun,dc}` (done Nov 27, [what was kept](candidate-dry-run-20261126.md)) and the decoder build tree
+under `~/efs-artifacts/decoder-check/` (not part of that cleanup).
+
+## Per-member RDMA proof, live on soft RoCE (amd, Nov 27)
+
+Purpose: the owed live check of the batch's `@members` proof (D63): a repetition passes only if every member and mount
+shows `transport rdma: rdma on <dev>`. **PASS**: it accepted a repetition with all on rdma and refused a passing one
+with one mount on tcp. **This is soft RoCE (`rxe0`), not an HCA: no RDMA qualification claim.** The soak (`SR`) and cell
+(`Q*R`) proofs were not exercised.
+
+- **Source:** `46d23904f` (devel `5360d98ee` merged; `src/`, `include/`, `Makefile` equal to devel), plus
+  `scripts/evidence/s6/rdma_proof_k33.py` (sha256 `51b848dc…`), committed after the run; `candidate_run.py` `d78b0946…`.
+  Built by `make -j32 all EFS_GIT_ID=46d23904f`, then `make test`, which stopped at a test failure (below) after the
+  daemons were built: `tests/faults/efsd` `7024c53c…`, `efs-fuse` `cb4ed7a8…`, `efs-mgmt` `efffe996…`.
+- **Environment:** `amd` (32 cores, Ubuntu, gcc 15.2.0, Python 3.14.4), `rxe0` over the Wi-Fi device `wlp194s0`, one
+  host, loopback addresses, `tests/test_k33_payload.py` (five members, two joining; four mounts over the run; 1 GiB
+  quota each, direct I/O), ports 18600 to 18699, `TMPDIR` under `$HOME`.
+- **Commands:** from the tree, with `P` a directory holding one command file per repetition, each one line
+  `NAME<TAB>1<TAB>COMMAND`, where COMMAND is `python3 scripts/evidence/s6/rdma_proof_k33.py` for `all-rdma`, with
+  `FORCE_TCP_NODE=3` before it for `one-tcp` and `FORCE_TCP_MOUNT=mnt-b` for `mount-tcp`:
+
+```bash
+for n in all-rdma one-tcp mount-tcp; do RDMA_DEV=rxe0 RDMA_IP=10.0.0.206 scripts/evidence/x6/run_cmds.sh $PWD $PWD $P/or $n rdma $P/$n.cmds; done
+```
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 P=$P python3 -c "import os,sys; sys.path.insert(0,'scripts'); import candidate_run as c; from pathlib import Path; P=Path(os.environ['P']); print(c.rep_checks(P,'OR','rxe0')); print(c.rep_checks(P,'OR')); print({n: c.rep_unshown((P/f'or/{n}/{n}-1.log').read_text(),'rxe0') for n in ('all-rdma','one-tcp','mount-tcp')})"
+```
+
+| repetition | run | with the `rxe0` proof | without a device check |
+| --- | --- | --- | --- |
+| `all-rdma` | rc 0, 22 s | **PASS**; 5 members and 4 mounts on rdma | PASS |
+| `mount-tcp` (mount `mnt-b` on tcp) | rc 0, 22 s | **NOTRUN**: `transport not shown by rep 1: 'efs-fuse: transport tcp (EFS_TRANSPORT=tcp)'` | PASS |
+| `one-tcp` (member 3 on tcp) | rc 1, 35 s | **FAIL** (`rc 1`) | FAIL |
+
+`one-tcp`: the cluster never forms; the logs of members 1 and 2 shown with the failure repeat `segmented RDMA setup
+failed or incompatible peer`, so a member forced to tcp is refused by the product before the proof matters. The proof
+alone also refuses that log, naming `n4.log has no transport line` (member 4 never started; it reports a missing line
+before a tcp line). Afterwards no `efsd`, `efs-fuse` or FUSE mount was left. The proof reads each process's transport start line only: the
+member logs went with each repetition's `TMPDIR`, so no line showing an RDMA connection or traffic was kept. An earlier pass of the first two
+repetitions, with the script before `FORCE_TCP_MOUNT`, gave the same two results.
+
+- **Raw** (not in Git): amd `~/efs-s6/proof2/` (`SHA256SUMS` `4d7c0b95…`), copied with the earlier pass and the test logs
+  to the Mac, `/Users/mike/efs-artifacts/s6-amd-20261127/` (`amd-raw.tar.gz` `2d75fe7b…`).
+
+**Repeated at `5a206397a`** (10:59Z to 11:00Z, a fresh tree built by `make test`; `tests/faults/efsd` `456a594b…`,
+`efs-fuse` `9dc7313d…`, `efs-mgmt` `143ca7a0…`): the same three verdicts and reasons (22, 21 and 35 s); raw amd
+`~/efs-s6/proof3/` (`SHA256SUMS` `b7a3cca4…`), Mac `amd-raw-5a206397a.tar.gz` `053d9c50…`.
+
+**`make test` on amd at `5a206397a`: FAIL, one of 696 command lines** (583 `python3`, 113 `tests/` binaries; five
+shell blocks beside them passed; `make -j32 all`, then `make -i test`, 10:58Z end, log `b7d57f68…`). One NOTRUN
+(`test_cluster_stop.py`: no cluster scripts), and `test_qualify_rdma_live` skips its hardware part. The first run, at
+`46d23904f`, FAILed three: `test_candidate_run.py` (Ubuntu's multi-call `sleep` refuses to run under the name `efsd`;
+fixed in `5a5783e18`), `test_k161_retained_create_parent.py` (gcc 15.2 keeps a call in a branch the harness does not
+run, `efs_kv_lane_shard` unstubbed; stubbed in `5a206397a`), and the one that remains, `test_txn_stack_frames.py`.
+
+That test stops at the first source over a limit. Measured with its own functions over all six sources (log
+`6bfc8a41…`; gcc `(Ubuntu 15.2.0-16ubuntu1) 15.2.0`, flags `-O3 -g -fno-omit-frame-pointer -march=native
+-mtune=native -std=c99 -Wall -Wextra -D_GNU_SOURCE -Wno-stringop-truncation -Wno-format-truncation`, the four
+`EFS_*` build-identity defines, `-Iinclude -Isrc/common -Ideps/blake3`, plus `-fstack-usage` and the source's
+directory), **five** functions are over; every other function is within its limit and both mutants are refused. Limits
+and code are unchanged (a row is the coordinator's):
+
+| function | source | gcc 15.2 bytes | limit | gcc 11 measured (table) |
+| --- | --- | ---: | ---: | ---: |
+| `server_raft_host_rename_at` | `raft_host.c` | 125,240 | 123,904 | 122,496 |
+| `host_report_once` | `raft_host.c` | 31,704 | 26,624 | 25,208 |
+| `server_raft_host_mkdir` | `raft_host.c` | 29,000 | 25,600 | 23,664 |
+| `host_put_orphan_pass` | `raft_host.c` | 8,208 | 8,192 (default) | not listed |
+| `cmd_status` | `efs_mgmt.c` | 76,448 | 73,728 | 72,256 |
+
+```bash
+make -j32 all && make -i test
+```
+
+The all-sources measurement runs the test file up to its first `with` block and calls its `frames` and `over` for each
+source and mutant without asserting (`frames_all.py` in the Mac directory).
 
 ## Not verified
 
