@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "aae171fd00d4354fab9b60c017c7bc2ace4344b1"
+      "source_commit": "e97ef6b45bda940874d98b2e10061f689af17dcc"
     }
   },
   "links": [
@@ -380680,7 +380680,7 @@
       "relation": "contains",
       "source": "scripts_evidence_stage3_gh_correlate_c_scripts_evidence_stage3_gh_correlate",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L127",
+      "source_location": "L128",
       "target": "scripts_evidence_stage3_gh_correlate_after_fork",
       "weight": 1.0
     },
@@ -380713,7 +380713,7 @@
       "relation": "contains",
       "source": "scripts_evidence_stage3_gh_correlate_c_scripts_evidence_stage3_gh_correlate",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L141",
+      "source_location": "L143",
       "target": "scripts_evidence_stage3_gh_correlate_finish",
       "weight": 1.0
     },
@@ -380746,7 +380746,7 @@
       "relation": "contains",
       "source": "scripts_evidence_stage3_gh_correlate_c_scripts_evidence_stage3_gh_correlate",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L123",
+      "source_location": "L124",
       "target": "scripts_evidence_stage3_gh_correlate_ghh_cond_wait",
       "weight": 1.0
     },
@@ -380834,7 +380834,7 @@
       "relation": "contains",
       "source": "scripts_evidence_stage3_gh_correlate_c_scripts_evidence_stage3_gh_correlate",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L111",
+      "source_location": "L112",
       "target": "scripts_evidence_stage3_gh_correlate_ghh_receive",
       "weight": 1.0
     },
@@ -380845,7 +380845,7 @@
       "relation": "contains",
       "source": "scripts_evidence_stage3_gh_correlate_c_scripts_evidence_stage3_gh_correlate",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L104",
+      "source_location": "L105",
       "target": "scripts_evidence_stage3_gh_correlate_ghh_send",
       "weight": 1.0
     },
@@ -380856,7 +380856,7 @@
       "relation": "contains",
       "source": "scripts_evidence_stage3_gh_correlate_c_scripts_evidence_stage3_gh_correlate",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L109",
+      "source_location": "L110",
       "target": "scripts_evidence_stage3_gh_correlate_ghh_sent",
       "weight": 1.0
     },
@@ -380878,7 +380878,7 @@
       "relation": "contains",
       "source": "scripts_evidence_stage3_gh_correlate_c_scripts_evidence_stage3_gh_correlate",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L119",
+      "source_location": "L120",
       "target": "scripts_evidence_stage3_gh_correlate_ghh_wait",
       "weight": 1.0
     },
@@ -380889,7 +380889,7 @@
       "relation": "contains",
       "source": "scripts_evidence_stage3_gh_correlate_c_scripts_evidence_stage3_gh_correlate",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L121",
+      "source_location": "L122",
       "target": "scripts_evidence_stage3_gh_correlate_ghh_waited",
       "weight": 1.0
     },
@@ -380900,7 +380900,7 @@
       "relation": "contains",
       "source": "scripts_evidence_stage3_gh_correlate_c_scripts_evidence_stage3_gh_correlate",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L125",
+      "source_location": "L126",
       "target": "scripts_evidence_stage3_gh_correlate_hex",
       "weight": 1.0
     },
@@ -380911,7 +380911,7 @@
       "relation": "contains",
       "source": "scripts_evidence_stage3_gh_correlate_c_scripts_evidence_stage3_gh_correlate",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L129",
+      "source_location": "L130",
       "target": "scripts_evidence_stage3_gh_correlate_start",
       "weight": 1.0
     },
@@ -380934,7 +380934,7 @@
       "relation": "calls",
       "source": "scripts_evidence_stage3_gh_correlate_finish",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L147",
+      "source_location": "L149",
       "target": "scripts_evidence_stage3_gh_correlate_hex",
       "weight": 1.0
     },
@@ -380970,7 +380970,7 @@
       "relation": "references",
       "source": "scripts_evidence_stage3_gh_correlate_ghh_cond_wait",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L123",
+      "source_location": "L124",
       "target": "scripts_evidence_stage3_gh_correlate_c_pthread_cond_t",
       "weight": 1.0
     },
@@ -380982,7 +380982,7 @@
       "relation": "references",
       "source": "scripts_evidence_stage3_gh_correlate_ghh_cond_wait",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L123",
+      "source_location": "L124",
       "target": "scripts_evidence_stage3_gh_correlate_c_pthread_mutex_t",
       "weight": 1.0
     },
@@ -380994,7 +380994,7 @@
       "relation": "calls",
       "source": "scripts_evidence_stage3_gh_correlate_ghh_cond_wait",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L124",
+      "source_location": "L125",
       "target": "scripts_evidence_stage3_gh_correlate_ghh_wait",
       "weight": 1.0
     },
@@ -381006,7 +381006,7 @@
       "relation": "calls",
       "source": "scripts_evidence_stage3_gh_correlate_ghh_cond_wait",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L124",
+      "source_location": "L125",
       "target": "scripts_evidence_stage3_gh_correlate_ghh_waited",
       "weight": 1.0
     },
@@ -381078,7 +381078,7 @@
       "relation": "calls",
       "source": "scripts_evidence_stage3_gh_correlate_ghh_receive",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L115",
+      "source_location": "L116",
       "target": "scripts_evidence_stage3_gh_correlate_emit",
       "weight": 1.0
     },
@@ -381090,8 +381090,20 @@
       "relation": "calls",
       "source": "scripts_evidence_stage3_gh_correlate_ghh_receive",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L113",
+      "source_location": "L114",
       "target": "scripts_evidence_stage3_gh_correlate_wire_hash",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "scripts_evidence_stage3_gh_correlate_ghh_send",
+      "source_file": "scripts/evidence/stage3/gh/correlate.c",
+      "source_location": "L108",
+      "target": "scripts_evidence_stage3_gh_correlate_emit",
       "weight": 1.0
     },
     {
@@ -381103,18 +381115,6 @@
       "source": "scripts_evidence_stage3_gh_correlate_ghh_send",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
       "source_location": "L107",
-      "target": "scripts_evidence_stage3_gh_correlate_emit",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "scripts_evidence_stage3_gh_correlate_ghh_send",
-      "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L106",
       "target": "scripts_evidence_stage3_gh_correlate_wire_hash",
       "weight": 1.0
     },
@@ -381126,7 +381126,7 @@
       "relation": "calls",
       "source": "scripts_evidence_stage3_gh_correlate_ghh_sent",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L110",
+      "source_location": "L111",
       "target": "scripts_evidence_stage3_gh_correlate_emit",
       "weight": 1.0
     },
@@ -381138,7 +381138,7 @@
       "relation": "calls",
       "source": "scripts_evidence_stage3_gh_correlate_ghh_wait",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L120",
+      "source_location": "L121",
       "target": "scripts_evidence_stage3_gh_correlate_emit",
       "weight": 1.0
     },
@@ -381150,7 +381150,7 @@
       "relation": "calls",
       "source": "scripts_evidence_stage3_gh_correlate_ghh_waited",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L122",
+      "source_location": "L123",
       "target": "scripts_evidence_stage3_gh_correlate_emit",
       "weight": 1.0
     },
@@ -381314,7 +381314,7 @@
       "relation": "calls",
       "source": "scripts_evidence_stage3_gh_correlate_start",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L132",
+      "source_location": "L134",
       "target": "scripts_evidence_stage3_gh_correlate_hex",
       "weight": 1.0
     },
@@ -1212877,7 +1212877,7 @@
       "id": "scripts_evidence_stage3_gh_correlate_after_fork",
       "label": "after_fork()",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L127"
+      "source_location": "L128"
     },
     {
       "_origin": "ast",
@@ -1212946,7 +1212946,7 @@
       "id": "scripts_evidence_stage3_gh_correlate_finish",
       "label": "finish()",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L141"
+      "source_location": "L143"
     },
     {
       "_callable": true,
@@ -1212982,7 +1212982,7 @@
       "id": "scripts_evidence_stage3_gh_correlate_ghh_cond_wait",
       "label": "ghh_cond_wait()",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L123"
+      "source_location": "L124"
     },
     {
       "_callable": true,
@@ -1213078,7 +1213078,7 @@
       "id": "scripts_evidence_stage3_gh_correlate_ghh_receive",
       "label": "ghh_receive()",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L111"
+      "source_location": "L112"
     },
     {
       "_callable": true,
@@ -1213090,7 +1213090,7 @@
       "id": "scripts_evidence_stage3_gh_correlate_ghh_send",
       "label": "ghh_send()",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L104"
+      "source_location": "L105"
     },
     {
       "_callable": true,
@@ -1213102,7 +1213102,7 @@
       "id": "scripts_evidence_stage3_gh_correlate_ghh_sent",
       "label": "ghh_sent()",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L109"
+      "source_location": "L110"
     },
     {
       "_callable": true,
@@ -1213126,7 +1213126,7 @@
       "id": "scripts_evidence_stage3_gh_correlate_ghh_wait",
       "label": "ghh_wait()",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L119"
+      "source_location": "L120"
     },
     {
       "_callable": true,
@@ -1213138,7 +1213138,7 @@
       "id": "scripts_evidence_stage3_gh_correlate_ghh_waited",
       "label": "ghh_waited()",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L121"
+      "source_location": "L122"
     },
     {
       "_origin": "ast",
@@ -1213161,7 +1213161,7 @@
       "id": "scripts_evidence_stage3_gh_correlate_hex",
       "label": "hex()",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L125"
+      "source_location": "L126"
     },
     {
       "_callable": true,
@@ -1213218,7 +1213218,7 @@
       "id": "scripts_evidence_stage3_gh_correlate_start",
       "label": "start()",
       "source_file": "scripts/evidence/stage3/gh/correlate.c",
-      "source_location": "L129"
+      "source_location": "L130"
     },
     {
       "_callable": true,

@@ -5,6 +5,8 @@ Layout: dated pages (`*-YYYYMMDD[-suffix].md`) live in `YYYY-MM/` directories
 living documents stay here, including the dated
 [stage1-acceptance-matrix-20261030.md](stage1-acceptance-matrix-20261030.md).
 
+Latest live G/H check: [xorinox build/workload PASS; capture reduction FAIL](2026-11/stage3-gh-live-xorinox-20261127.md). Acceptance gates remain open.
+
 ## Start here
 
 | Need | Read |

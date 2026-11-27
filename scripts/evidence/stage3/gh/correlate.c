@@ -98,7 +98,8 @@ static void wire_hash(int fd,int incoming,unsigned type,const void *p,size_t n,c
        endpoint(fd,incoming,a) || endpoint(fd,!incoming,b)) {atomic_store(&lost,1);errno=saved;return;}
     blake3_hasher h;blake3_hasher_init(&h);blake3_hasher_update(&h,a,sizeof(a));
     blake3_hasher_update(&h,b,sizeof(b));blake3_hasher_update(&h,&ty,1);
-    if(n)blake3_hasher_update(&h,p,n);if(m)blake3_hasher_update(&h,q,m);
+    if(n)blake3_hasher_update(&h,p,n);
+    if(m)blake3_hasher_update(&h,q,m);
     blake3_hasher_finalize(&h,hash,32);errno=saved;
 }
 uint64_t ghh_send(int fd,unsigned type,const void *p,size_t n,const void *q,size_t m)
@@ -129,7 +130,8 @@ static void after_fork(void)
 static void __attribute__((constructor)) start(void)
 {
     char path[4096],host[256]={0},hosthex[513]={0};
-    if(gethostname(host,sizeof(host)-1))atomic_store(&lost,1);hex((void*)host,strlen(host),hosthex);
+    if(gethostname(host,sizeof(host)-1))atomic_store(&lost,1);
+    hex((void*)host,strlen(host),hosthex);
     int n=snprintf(path,sizeof(path),"%s.h.%ld.jsonl",GH_OUTPUT,(long)getpid());
     if(n<0 || (size_t)n>=sizeof(path)){atomic_store(&lost,1);return;}
     output=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);

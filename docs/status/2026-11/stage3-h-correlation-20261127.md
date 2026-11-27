@@ -1,5 +1,7 @@
 # Stage3 H full-file correlation instrumentation — November 27, 2026
 
+Live continuation: [Linux build/workload PASS, G/H reduction FAIL](stage3-gh-live-xorinox-20261127.md). The original local verdict below is historical; acceptance remains unestablished.
+
 Verdict: instrumentation and local causal controls implemented; all live P1,
 private A/B, affected Stage2, P3-G/H and P4 gates **NOTRUN**. This completes the
 missing client/file and writer-wait tooling from the
