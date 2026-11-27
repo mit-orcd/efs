@@ -123,17 +123,22 @@ MUTANTS = {
     'a wake is not counted': ('    c->gen++;\n', ''),
     'a copied source is not read again': ('me.woken = w->cv_gen != c->gen;', 'me.woken = 0;'),
     'a wake before the sleep is slept through': (
-        '        if (!me.woken)\n            rc =', '        rc ='),
+        'while (!me.woken && !rc)', 'me.woken = 0;\n        while (!me.woken && !rc)'),
     'its own record is not watched': (
         '        watch_link(&watch, t_scope->rec, c);\n', '        (void)0;\n'),
     "a joined job's record is not its own": (
-        'if (t_scope && source == t_scope->rec)\n        watch_link',
-        'if (own && source == own)\n        watch_link'),
+        'if (t_scope && source == t_scope->rec) {', 'if (own && source == own) {'),
     # wrong use aborts
     'a wait on any source': (
         'require(!source || source->set_cv == c || watched_with(source, c),',
         'require(1,'),
-    'any watch lets a wait or a merge pass': ('if (w->cv == c)', 'if (w->cv == c || w)'),
+    'any watch lets a wait or a merge pass': (
+        'if (w->cv == c && !w->passing)', 'if ((w->cv == c || w) && !w->passing)'),
+    "another sleeper's own-record watch lets a wait pass": (
+        'if (w->cv == c && !w->passing)', 'if (w->cv == c)'),
+    'a late look drops the step that hides an older one': (
+        'if (v.end >= until && !w->step_used_ms) {',
+        'if (v.end >= until && v.end - v.bound < until && !w->step_used_ms) {'),
     'a set made for another condition passes': ('source->set_cv == c ||', 'source->set_cv ||'),
     'a merge into anything': ('require(c && set->set_cv == c,', 'require(c != NULL,'),
     'a merge of an unwatched record': ('require(watched_with(from, c),', 'require(1,'),

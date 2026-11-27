@@ -348,7 +348,7 @@ void efs_step_end(struct efs_step *s)
 static int watched_with(const struct efs_progress *rec, const struct efs_cv *c)
 {
     for (const struct efs_watch *w = rec->watches; w; w = w->next)
-        if (w->cv == c)
+        if (w->cv == c && !w->passing)
             return 1;
     return 0;
 }
@@ -525,9 +525,10 @@ int efs_wait_cond(struct efs_wait *w, struct efs_cv *c, pthread_mutex_t *mu,
      * it. Any other must wake this condition, or an event could end the chain
      * behind it unseen. */
     struct efs_watch watch = { 0 };
-    if (t_scope && source == t_scope->rec)
+    if (t_scope && source == t_scope->rec) {
+        watch.passing = 1; /* it goes with this sleep */
         watch_link(&watch, t_scope->rec, c);
-    else
+    } else
         require(!source || source->set_cv == c || watched_with(source, c),
                 "a wait on a source that does not wake its condition");
     pthread_mutex_unlock(&state_mu);
@@ -543,7 +544,7 @@ int efs_wait_cond(struct efs_wait *w, struct efs_cv *c, pthread_mutex_t *mu,
         if (own)
             own->sleeper = &me;
         pthread_mutex_unlock(mu);
-        if (!me.woken)
+        while (!me.woken && !rc)
             rc = efs_wait_sleep(&me.cv, &state_mu, until);
         if (own)
             own->sleeper = NULL;

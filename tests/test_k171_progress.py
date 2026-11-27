@@ -1200,6 +1200,37 @@ static void chain_woken(int merged)
 static void case_chain_woken(void) { chain_woken(0); }
 static void case_chain_merged(void) { chain_woken(1); }
 
+/* A step X begins just before the expiry and a longer one, Y, just after it,
+ * both before the waiter looks. The record shows Y alone. Y is refused; X was
+ * open all along and its result is progress. */
+static uint64_t mask_t;
+static void ev_mask(void *a)
+{
+    now = mask_t + B - 1;
+    step(a, 0, 2 * B);
+    now = mask_t + B + 1;
+    step(a, 1, 4 * B);
+}
+static void ev_end_young(void *a) { step_close(a, 1, c_end); }
+static void ev_progress_old(void *a) { step_close(a, 0, c_progress); }
+static void case_step_masked(void)
+{
+    reset();
+    idle(&A);
+    struct efs_wait_scope me;
+    struct efs_watch watch = { 0 };
+    mask_t = now;
+    at_time(mask_t + B - 1, ev_mask, &A);
+    at_time(mask_t + B + 2, ev_end_young, &A);
+    at_time(mask_t + 2 * B, ev_progress_old, &A);
+    ENTER(me);
+    efs_watch_set(&watch, REC(A), &gcv);
+    assert(give_up(REC(A)) == mask_t + 3 * B);
+    efs_watch_drop(&watch);
+    LEAVE(me);
+    done(&A);
+}
+
 /* A waiter past its own expiry, kept by a step, is woken by the step's end. */
 static void case_close_wakes(void)
 {
@@ -1723,6 +1754,18 @@ static void die(const char *name)
         efs_wait_begin(&w);
         pthread_mutex_lock(&gmu);
         efs_wait_cond(&w, &gcv, &gmu, IS("wait_other_set") ? &set : &other, 0);
+    } else if (IS("wait_passing") || IS("merge_passing")) {
+        /* C sleeps on its own record: that watch is its alone. */
+        idle(&C);
+        C.ptr = REC(C);
+        sleep_on(&C, c_wait);
+        if (IS("wait_passing")) {
+            efs_wait_begin(&w);
+            pthread_mutex_lock(&gmu);
+            efs_wait_cond(&w, &C.cv, &gmu, REC(C), 0);
+        }
+        efs_progress_set(&set, &C.cv);
+        efs_progress_merge(&set, REC(C), &C.cv);
     } else if (IS("merge_unwatched")) {
         efs_progress_set(&set, &gcv);
         efs_progress_merge(&set, &other, &gcv);
@@ -1763,7 +1806,8 @@ int main(int argc, char **argv)
         K(events_stop), K(unrelated_events), K(own_record), K(absolute),
         K(thread_deadline_clips_scope), K(inherited_time), K(older_event),
         K(cycle), K(step_extends), K(step_ended_silently), K(step_once),
-        K(step_nested), K(step_inner_longer), K(answer_after_end),
+        K(step_nested), K(step_inner_longer), K(step_masked),
+        K(answer_after_end),
         K(overlapping_jobs), K(refused_retries), K(held_beside_a_refusal),
         K(scopeless_holder), K(chain_close), K(joined_own_wakes),
         K(refusal), K(chain), K(chain_holder_first),
@@ -2102,6 +2146,8 @@ DIE = {
     'wait_unwatched': 'a wait on a source that does not wake its condition',
     'wait_other_cv': 'a wait on a source that does not wake its condition',
     'wait_other_set': 'a wait on a source that does not wake its condition',
+    'wait_passing': 'a wait on a source that does not wake its condition',
+    'merge_passing': 'a merge of a record that does not wake the condition',
     'merge_unwatched': 'a merge of a record that does not wake the condition',
     'merge_no_set': 'a merge into a set not made for this condition',
     'merge_other_set': 'a merge into a set not made for this condition',
@@ -2148,7 +2194,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     r = run(exe, sys.argv[1:])
     passed(r, 'stepped')
     if not sys.argv[1:]:
-        assert 'RAN 54\n' in r.stdout, r.stdout
+        assert 'RAN 55\n' in r.stdout, r.stdout
         once = between(r.stderr, 'once')
         assert once == ['append-wait ino=9 waited_ms=1000 holder_ino=7 holder_op=closer '
                         'held_ms=1000 progress_ms_ago=500 step_bound_ms=0'], once

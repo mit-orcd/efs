@@ -28,13 +28,17 @@
  * Steps are ordered by a counter, not the clock.
  *
  * The longest wait on one source after its last event, or after the wait began
- * if later ("seen"), with L the longest step bound the source uses:
- *   the first counted step is open at a look no later than seen + B, so it ends
- *   by seen + B + L;
- *   the further one began before that end, so it ends by seen + B + 2 L.
- * A source whose steps end within their bounds is given up on by seen + B + 2 L;
- * one that overran holds for B more: seen + 2 B + 2 L. A source with no step
- * ends the wait at seen + B. absolute and the thread deadline clip all of these.
+ * if later ("seen"), with L the longest step bound the source uses and d the
+ * time the first look at or after seen + B takes to run:
+ *   the first counted step is open at a look no later than that one, so it ends
+ *   by seen + B + d + L;
+ *   the further one began before that end, so it ends by seen + B + d + 2 L.
+ * A source whose steps end within their bounds is given up on by
+ * seen + B + d + 2 L; one that overran holds for B more: seen + 2 B + d + 2 L. A
+ * source with no step ends the wait at seen + B + d. absolute and the thread
+ * deadline clip all of these. A step begun in those d may be counted: a record
+ * shows only its latest-ending step, which may hide an older one, begun before
+ * seen + B and still open, so refusing it would give up beside that work.
  *
  * Progress and refusal. efs_wait_event and efs_step_progress are for results
  * that advance the operation. A refusal (BUSY, STALE, NOT_FOUND, a quota), an
@@ -198,6 +202,7 @@ struct efs_watch {
     struct efs_watch *next;
     struct efs_progress *rec; /* NULL: not set */
     struct efs_cv *cv;
+    int passing; /* of one sleep on its own record: no watch for anyone else */
 };
 void efs_watch_set(struct efs_watch *w, struct efs_progress *rec,
                    struct efs_cv *c);
