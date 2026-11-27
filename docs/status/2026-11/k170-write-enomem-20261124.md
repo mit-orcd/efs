@@ -381,7 +381,7 @@ belong to others). The script removes a failed attempt's work tree itself after 
 node9900, 10:43Z to 11:53Z, script at `ee27e815a` (sha256 `0f7b7d68...f89b14a`). Binaries (sha256 prefixes; 3 build warnings per tree):
 C `efsd` `565b524351a2cfcc`, `efs-fuse` `922a3431e4bcc38c`, `efs-mgmt` `eae1afe4ee2c`; D `efsd` `f2de90ee390ca52c`, `efs-fuse`
 `50db9bea682e34c6`, `efs-mgmt` `8978803ebf0a`. Buffered I/O through the mount (no `O_DIRECT` in the logged write flags). The harness
-counted no foreign process in any of the 24 attempts; the orcd-mini client was on the host and was not touched. The 1-minute load
+counted no foreign process in any of the 24 attempts (it leaves out the orcd-mini client, which was on the host and was not touched). The 1-minute load
 before an attempt was 0.91 to 1.98 (the 5-minute figure rose to about 7 from the run itself). Before the start the classifier found
 `ior_enomem` and `client_enomem` both true on the Nov 25 capture, whose client and members had stopped with rc 0.
 
@@ -395,8 +395,12 @@ The failure, `np32-09-C` (started 11:32:17Z, load 1.71), in the easy write: ior 
 writes of 1048576 of 2097152 bytes, then ior rc=143. The client log has 19 lines `write-admission-fail entry=write_buf stage=buffer
 ... rc=-12`, each with 29.1 to 29.8 s still left before its own deadline; the `dcache-pressure` lines around them read `failed=body`,
 `request=5242880`, `limit=402653184`, `backing=335544320`. The client and the three members stopped with rc 0.
+All 19 ior `partial write()` lines (8 returned 1048576 of 2097152 bytes, 11 returned -1) match one refusal each by offset: the
+refused 1 MiB request is the second half of a short write or the start of a failed one. So the short counts are this ENOMEM, not a
+separate error. The attempt's `valid: false` is the failed easy write itself.
 
 D's 0 of 12 shows nothing: an arm failing at C's rate seen here (1 in 12) would give 0 of 12 about one time in three, (11/12)^12 = 0.35.
+If that were the true rate, a control would reach the 2 of 12 gate only about one time in four.
 
 Raw output, not in Git: `~/efs-artifacts/k170-20261124/ior-20261127/` on the ORCD shared home; sha256 of its `SHA256SUMS`
 `c426a9e73f6bd1e9bef81499585b8d13c9c5c7c38297d0cb562df79e0cf0edd1`, verified there; the failing client log
