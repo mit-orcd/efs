@@ -4,8 +4,8 @@ Verdict: **data-affecting defect, reproduced on devel `19bdc27db` (FAIL): after 
 1-byte write on the mount that had renamed it put the old length back on disk, zeros past the new end. Fixed by
 `acc5047f0` on branch `claude/r3-stale-attrs` (PASS: the byte check, the same table after it and a new two-mount test).
 The coordinator's independent review of `cec3e6986` said merge with nits; the changes made for the nits are not
-re-reviewed. Not merged, no gate run.** Found while measuring [K167](../k/K167.md). No K row yet; proposed **blocks
-alpha: yes**.
+re-reviewed. Not merged, no gate run.** Found while measuring [K167](../k/K167.md). Row K174, **blocks alpha: yes** (on devel
+`5d801ada1`).
 
 ## Cause
 
@@ -177,7 +177,9 @@ from `client/ops` rows of `tests/budgets.tsv` and a search for the mark's name: 
 `test_qualify_driver`, `test_storage_principles` and `test_apply_unsupported` fail on the Mac, with the same last error
 line on unchanged devel `19bdc27db`; they were not run on Linux.
 
-## Proposed K row
+## K174 row
+
+The row is `docs/status/k/K174.md` on devel `5d801ada1`. The lines this page proposed for it:
 
 - Title: A mount that renamed a file keeps its old size after another mount truncates it, and its next write puts the old length back on disk
 - Cause: efs_client_rename_at marked a renamed file dirty with no data; the overlay took the mark for unpublished data, kept the local size and mtime over the server's, and a later write published that length.

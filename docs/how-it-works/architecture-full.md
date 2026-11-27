@@ -1651,7 +1651,7 @@ living documents stay here, including the dated
 
 ### Current
 
-[R3 renamed-file stale attributes](../status/2026-11/r3-renamed-file-stale-attrs-20261127.md): reproduced on devel (FAIL) and fixed on `claude/r3-stale-attrs` `acc5047f0` (same table fresh on nuc and node9900, PASS): data-affecting: a renamed file kept the renaming mount's old size and mtime, and its 1-byte write put the old length back on disk with zeros past another mount's truncate (byte check on a fresh mount, no client setting: before FAIL, after PASS 6 of 6); reviewed (merge with nits, applied; new two-mount test in test-long), not merged, no gate run, no K row yet (proposed: blocks alpha yes).
+[R3 renamed-file stale attributes](../status/2026-11/r3-renamed-file-stale-attrs-20261127.md): reproduced on devel (FAIL) and fixed on `claude/r3-stale-attrs` `acc5047f0` (same table fresh on nuc and node9900, PASS): data-affecting: a renamed file kept the renaming mount's old size and mtime, and its 1-byte write put the old length back on disk with zeros past another mount's truncate (byte check on a fresh mount, no client setting: before FAIL, after PASS 6 of 6); reviewed (merge with nits, applied; new two-mount test in test-long), not merged, no gate run; row K174 (blocks alpha yes).
 
 [K170 Linux qualification — scoped PASS](../status/2026-11/k170-linux-qualification-20261125.md): product, mounted, sanitizer and corrected latch/reclaim gates qualified; original full-suite incomplete/failure receipts retained. Append reservation-tail, historical EIO and host-limited gates remain open; soak stopped.
 
