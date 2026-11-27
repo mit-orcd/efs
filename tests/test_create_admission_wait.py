@@ -34,10 +34,10 @@ int efs_client_create_begin(struct efs_client_create_request *r,efs_ino_t p,
  return result;
 }
 static unsigned resume_calls,resume_failures;
-static int resume_rc,known;
+static int resume_rc,known,fail_rc=EFS_ERR_NET;
 int efs_client_create_resume(struct efs_client_create_request *r,int probe){
  assert(!probe && r->active && r->wire.q.id.seq==23);resume_calls++;now+=1000;
- if(resume_calls<=resume_failures)return EFS_ERR_NET;
+ if(resume_calls<=resume_failures)return fail_rc;
  r->complete=known;return resume_rc;
 }
 '''+s[a:b]+s[e:f]+r'''
@@ -91,6 +91,14 @@ int main(void){
  assert(efs_fuse_create_resume_wait(&r)==EFS_ERR_BUSY && resume_calls==1 && r.complete);
  r.complete=0;resume_calls=0;known=0;resume_rc=EFS_ERR_IO;
  assert(efs_fuse_create_resume_wait(&r)==EFS_ERR_IO && resume_calls==1 && !r.complete);
+ /* K184: STALE with no receipt is resumed under the same identity, within the same bound; a recorded
+  * STALE (the server's seal) is terminal here. */
+ fail_rc=EFS_ERR_STALE;r.complete=0;now=0;deadline=0;resume_calls=0;resume_failures=2;resume_rc=0;known=1;
+ assert(!efs_fuse_create_resume_wait(&r) && resume_calls==3 && r.complete);
+ r.complete=0;resume_calls=0;resume_failures=99;now=0;deadline=2500;
+ assert(efs_fuse_create_resume_wait(&r)==EFS_ERR_BUSY && resume_calls==2 && !r.complete);
+ now=0;deadline=0;resume_calls=0;resume_failures=0;resume_rc=EFS_ERR_STALE;known=1;
+ assert(efs_fuse_create_resume_wait(&r)==EFS_ERR_STALE && resume_calls==1 && r.complete);
  puts("CREATE admission: capacity recovery, inherited deadline, retained identity and terminal errors PASS");
 }
 '''

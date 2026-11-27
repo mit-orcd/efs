@@ -60,7 +60,7 @@
 #define EFS_MD_REQ_EXPIRY_ID 67 /* inode8; authoritative generation/uid/mode/links */
 #define EFS_MD_REQ_EXPIRY_ENABLE 66 /* renewal prefix + parent/name; absent-record CAS */
 #define EFS_MD_REQ_EXPIRY_DELETE 65 /* guarded due FileID/name; receiver owns clock */
-#define EFS_MD_CMD_CREATE_REFUSAL 62 /* shard4 + existing op-id trailer; EEXIST receipt */
+#define EFS_MD_CMD_CREATE_REFUSAL 62 /* shard4 + verdict1 (0 EEXIST, 1 STALE) + op-id trailer; a negative receipt */
 #define EFS_MD_REQ_EXPIRY_POLICY_SET 58 /* root/gen/uid/expected/TTL/max/flags:46; served as a
                                         * cross-group transaction (folder counts), never logged */
 #define EFS_MD_CMD_EXPIRY_RENEW 59 /* ino/gen/uid/expected/leader-now/deadline:45 */

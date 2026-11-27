@@ -9,21 +9,27 @@
  * helper refuses another group's ancestors, rather than reading follower
  * state as policy authority. Cross-group inheritance needs a guarded txn. */
 int efs_meta_apply_create_refusal(struct efs_kv *kv,uint32_t shard,
-                                  const struct efs_opid_req *q)
+                                  const struct efs_opid_req *q,int verdict)
 {
     if(!q || !efs_opid_req_valid(q) || !opid_hosted(&q->id) ||
-       shard>EFS_KV_SHARD_MASK)return EFS_ERR_INVAL;
+       shard>EFS_KV_SHARD_MASK ||
+       (verdict!=EFS_ERR_EXIST && verdict!=EFS_ERR_STALE))return EFS_ERR_INVAL;
     struct efs_opid_reply reply;int rc=efs_meta_apply_opid_probe(kv,shard,&q->id,&reply);
     if(rc<0)return rc;
     if(rc)return reply.rc;
     rc=efs_session_accept(kv,shard,q->id.client_uuid,q->id.session_epoch);
     if(rc!=EFS_OK)return rc;
     uint8_t k[EFS_KV_KEY_MAX],v[EFS_OPID_VAL_MAX];struct efs_kv_item item;
-    memset(&reply,0,sizeof(reply));reply.rc=EFS_ERR_EXIST;
+    uint32_t kn=0;
+    /* A transaction of q still pending on this shard decides, not this refusal. */
+    rc=efs_kv_key_opid(shard,q->id.client_uuid,q->id.session_epoch,k,&kn);
+    if(rc==EFS_OK)rc=efs_txn_opid_busy(kv,k,kn,q->id.seq);
+    if(rc!=EFS_OK)return rc;
+    memset(&reply,0,sizeof(reply));reply.rc=verdict;
     rc=opid_item(kv,shard,q,&reply,k,v,&item);
     if(rc<0)return rc;
     if(rc!=1)return EFS_ERR_BUSY;
-    rc=meta_write_batch(kv,&item,1);return rc==EFS_OK?EFS_ERR_EXIST:rc;
+    rc=meta_write_batch(kv,&item,1);return rc==EFS_OK?verdict:rc;
 }
 
 static int expiry_local_default(struct efs_kv *kv, efs_ino_t parent,
@@ -159,6 +165,10 @@ static int create_file_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
             return rep.rc;
         }
     }
+    /* K184: proposed before a split moved this name. The old key would miss a create transaction on the new one.
+     * Nothing is recorded: the resend meets the moved route. */
+    if (efs_kv_dentry_shard(parent, name, parent_row.layout) != shard)
+        return EFS_ERR_STALE;
 
     rc = capture ? dent_get(kv, shard, parent, name, &dent)
                  : efs_meta_apply_lookup(kv, parent, name, &dent);

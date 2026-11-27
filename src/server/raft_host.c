@@ -4732,10 +4732,10 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
     if (!efs_md_cmd_applicable(cmd[0]) || efs_md_cmd_retired(cmd,clen))
         return EFS_ERR_UNSUPPORTED;
     if(cmd[0]==EFS_MD_CMD_CREATE_REFUSAL) {
-        if(clen!=5+HOST_OPID_TRAILER || rd32be(cmd+1)>EFS_KV_SHARD_MASK ||
+        if(clen!=6+HOST_OPID_TRAILER || cmd[5]>1 || rd32be(cmd+1)>EFS_KV_SHARD_MASK ||
            group!=efs_raft_shard_group(rd32be(cmd+1)))return EFS_ERR_PROTO;
-        struct efs_opid_req q;unpack_opid_trailer(cmd+5,&q);
-        return efs_meta_apply_create_refusal(h->kv,rd32be(cmd+1),&q);
+        struct efs_opid_req q;unpack_opid_trailer(cmd+6,&q);
+        return efs_meta_apply_create_refusal(h->kv,rd32be(cmd+1),&q,cmd[5]?EFS_ERR_STALE:EFS_ERR_EXIST);
     }
     if(cmd[0]==EFS_MD_CMD_EXPIRY_RENEW) {
         if(clen!=45 || group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+1))))return EFS_ERR_PROTO;
@@ -19327,6 +19327,14 @@ static int host_test_dir_serve_read(struct efs_raft_host *h, efs_ino_t parent, u
 #if EFS_FAULTS
 static void host_fault_hold_file(const char *env);
 #endif
+/* A durable negative verdict for q on shard: EEXIST (the name is there), or STALE (K184: the request's pinned route
+ * is gone and this identity must never create). A receipt already recorded wins and its verdict is returned. */
+static int host_create_refuse(struct efs_raft_host *h,uint32_t shard,const struct efs_opid_req *q,int verdict,int *hint)
+{
+    uint8_t cmd[6+HOST_OPID_TRAILER]={EFS_MD_CMD_CREATE_REFUSAL};
+    wr32be(cmd+1,shard);cmd[5]=verdict==EFS_ERR_STALE;pack_opid_trailer(cmd+6,q);
+    return host_propose_wait(h,efs_raft_shard_group(shard),cmd,sizeof(cmd),hint);
+}
 static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
                              uint32_t uid, uint32_t gid, uint32_t flags,
                              uint64_t owner, const struct efs_opid_req *q,
@@ -19463,16 +19471,21 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
         }
     }
     txn.covered=covered;
+    /* A spread lane in the other group, at its first use or during the split, is created by a transaction. */
+    int by_txn = rc == EFS_OK &&
+        (prow.layout == EFS_META_LAYOUT_HASHED || prow.layout == EFS_META_LAYOUT_SPLITTING) &&
+        ((prow.used_shards & (1ull << efs_kv_dir_lane(name))) == 0 ||
+         prow.layout == EFS_META_LAYOUT_SPLITTING) && pg != dg;
     if (rc == EFS_OK) {
         rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
         if (rc == EFS_OK && !(q && efs_opid_req_valid(q))) {
             set_inode_rc(out, EFS_ERR_EXIST, hint);
             return;
         }
-        if(rc==EFS_OK && births) {
-            uint8_t refusal[5+HOST_OPID_TRAILER]={EFS_MD_CMD_CREATE_REFUSAL};
-            wr32be(refusal+1,dsh);pack_opid_trailer(refusal+5,q);
-            rc=host_propose_wait(h,dg,refusal,sizeof(refusal),&hint);
+        /* A create transaction writes the dentry; only the log apply answers EEXIST itself. */
+        if(rc==EFS_OK && (births || by_txn)) {
+            rc=host_create_refuse(h,dsh,q,EFS_ERR_EXIST,&hint);
+            if(rc==EFS_OK)rc=EFS_ERR_BUSY; /* an earlier copy of q created it meanwhile: the retry replays it */
             set_inode_rc(out,rc,hint);return;
         }
         /* Identified requests must reach replicated apply, including EEXIST.
@@ -19495,11 +19508,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
                                                hold,pending,birth,0,NULL,0,&hint);
         free(birth);hashed=1;
     } else
-    if (rc == EFS_OK &&
-        (prow.layout == EFS_META_LAYOUT_HASHED ||
-         prow.layout == EFS_META_LAYOUT_SPLITTING) &&
-        ((prow.used_shards & (1ull << efs_kv_dir_lane(name))) == 0 ||
-         prow.layout == EFS_META_LAYOUT_SPLITTING) && pg != dg) {
+    if (rc == EFS_OK && by_txn) {
         hashed = 1;
 #if EFS_FAULTS
         k164_path = "hashed-txn";
@@ -19547,6 +19556,8 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
 #if EFS_FAULTS
         if(rc==EFS_OK && pg!=dg)
             host_fault_hold_file("EFS_FAULT_CREATE_HOLD_PROPOSE_FILE");
+        if(rc==EFS_OK && prow.layout==EFS_META_LAYOUT_LOCAL)
+            host_fault_hold_file("EFS_FAULT_CREATE_HOLD_LOCAL_FILE");
 #endif
         if (rc == EFS_OK)
             rc = host_propose(h, dg, cmd, clen, &idx, &term, &hint);
@@ -19691,7 +19702,10 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
        !request->q.id.session_epoch || request->q.ack>=request->q.id.seq ||
        (request->routed && request->shard>=EFS_SESSION_BITS) ||
        (!request->probe && !request->routed))return;
-    uint8_t groups[2],covered=0;int ng=1;
+#if EFS_FAULTS
+    if(!request->probe)host_fault_hold_file("EFS_FAULT_CREATE_HOLD_RETAINED_FILE");
+#endif
+    uint8_t groups[2],covered=0;int ng=1,moved=0;
     groups[0]=efs_raft_shard_group(efs_kv_inode_shard(request->create.parent));
     if(request->routed && request->probe) {
         out->shard=request->shard;out->routed=1;
@@ -19716,7 +19730,9 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
         out->shard=efs_kv_dentry_shard(request->create.parent,request->create.name,parent.layout);
         out->routed=1;
         if(request->routed && out->shard!=request->shard) {
-            out->shard=request->shard;set_inode_rc(&out->rpc,EFS_ERR_STALE,hint);return;
+            /* The pinned route is gone for good (a layout only moves LOCAL -> SPLITTING -> HASHED). Answer from the
+             * retained shard; if it has no receipt, seal the identity there (K184). */
+            out->shard=request->shard;moved=1;
         }
         uint8_t group=efs_raft_shard_group(out->shard);
         if(group!=groups[0])groups[ng++]=group;
@@ -19736,9 +19752,16 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
         set_inode_rc(&out->rpc,rc,hint);return;
     }
     uint8_t settled=0;
-    host_create(request->create.parent,request->create.name,request->create.mode,
-        request->create.uid,request->create.gid,EFS_CREATE_F_PENDING,0,&request->q,
-        request->shard,1,covered,&out->rpc,&settled);
+    if(moved) {
+        /* Same log as the old route's CREATE: either it applied first and its receipt answers, or this does and it
+         * can no longer apply. The client then creates under a new identity. */
+        efs_telemetry_log(0,"raft-host: create-retained route moved parent=%llu name=%s shard=%u: sealing the identity\n",
+            (unsigned long long)request->create.parent,request->create.name,(unsigned)out->shard);
+        set_inode_rc(&out->rpc,host_create_refuse(h,out->shard,&request->q,EFS_ERR_STALE,&hint),hint);
+    } else
+        host_create(request->create.parent,request->create.name,request->create.mode,
+            request->create.uid,request->create.gid,EFS_CREATE_F_PENDING,0,&request->q,
+            request->shard,1,covered,&out->rpc,&settled);
     /* Ordinary failure is not terminal proof. Query the retained shard after
      * the mutation, including recorded negative verdicts and lost replies. */
     struct efs_msg_inode_reply submitted=out->rpc;
@@ -22177,7 +22200,8 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
     uint8_t v_cino[EFS_META_INO_BYTES], v_alloc[EFS_META_ALLOC_BYTES];
     uint32_t kd = 0, kpi = 0, kci = 0, ka = 0, ks = 0;
     uint32_t psh, coord;
-    uint64_t dver = 0;
+    uint8_t d_before[EFS_META_DENT_BYTES];
+    uint32_t d_before_bytes = sizeof(d_before);
     uint8_t alloc_before[EFS_META_ALLOC_BYTES];
     uint32_t alloc_before_bytes = 0;
     uint64_t bit;
@@ -22205,6 +22229,9 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
         if(rc==EFS_OK)rc=efs_txn_ver_get(h->kv,fence_key,sizeof(fence_key),&fence_ver);
         if(rc!=EFS_OK)return rc;
     }
+#if EFS_FAULTS
+    host_fault_hold_file("EFS_FAULT_CREATE_HOLD_TXN_FILE");
+#endif
     psh = efs_kv_inode_shard(parent);
     lane = prow->layout==EFS_META_LAYOUT_LOCAL?0:efs_kv_dir_lane(name);
     bit = 1ull << lane;
@@ -22218,6 +22245,9 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
     rc = host_alloc_capture(h, dsh, k_alloc, &ka, alloc_before, &alloc_before_bytes);
     if (rc == EFS_OK)
         rc = efs_meta_apply_peek_alloc(h->kv, dsh, &next);
+#if EFS_FAULTS
+    host_fault_hold_file("EFS_FAULT_CREATE_HOLD_CAPTURED_FILE");
+#endif
     if (rc == EFS_OK) {
         ino = next;
         if (efs_kv_inode_shard(ino) != dsh)
@@ -22256,8 +22286,21 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
         rc = efs_kv_key_symlink(dsh,ino,crow.generation,k_target,&kt);
     if (rc == EFS_OK)
         rc = efs_kv_key_dseq(dsh, parent, lane, k_dseq, &ks);
-    if (rc == EFS_OK)
-        rc = efs_txn_ver_get(h->kv, k_dent, kd, &dver);
+    if (rc == EFS_OK) {
+        /* K184: absent or a tombstone, and the PREPARE requires these bytes unchanged. A name created since the
+         * caller's lookup is STALE here; the retry looks it up and answers EEXIST. */
+        rc = efs_kv_get(h->kv, k_dent, kd, d_before, &d_before_bytes);
+        if (rc == EFS_ERR_NOT_FOUND) {
+            d_before_bytes = EFS_TXN_ABSENT;
+            rc = EFS_OK;
+        } else if (rc == EFS_OK) {
+            struct efs_meta_dentry old;
+            rc = efs_kv_decode_result(h->kv, k_dent, kd,
+                                      efs_meta_unpack_dentry(d_before, d_before_bytes, &old));
+            if (rc == EFS_OK && old.type != EFS_META_DENT_TOMBSTONE)
+                rc = EFS_ERR_STALE;
+        }
+    }
     if (rc == EFS_OK && hold) {
         /* The CREATE-time lease is owned by the request's session (K5). */
         if (!q || !efs_opid_req_valid(q) || !q->id.session_epoch)
@@ -22331,12 +22374,10 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
                     rc=host_prep_raw(h,dsh,EFS_TXN_GUARD_VALUE,&t,&parts,session_key,
                                      session_len,gp,4u+session_bytes,NULL,hint);
                 }
-                if(rc==EFS_OK && birth)
-                    rc=host_prep_value(h,dsh,&t,&parts,k_dent,kd,NULL,EFS_TXN_ABSENT,
-                                       EFS_TXN_PUT,v_dent,sizeof(v_dent),hint);
-                else if(rc==EFS_OK)rc = host_prep(h, dsh, EFS_TXN_EXCL, &t, &parts, k_dent, kd,
-                               dver, EFS_TXN_PUT, v_dent, sizeof(v_dent),
-                               hint);
+                if(rc==EFS_OK)
+                    rc=host_prep_value(h,dsh,&t,&parts,k_dent,kd,
+                        d_before_bytes==EFS_TXN_ABSENT?NULL:d_before,d_before_bytes,
+                        EFS_TXN_PUT,v_dent,sizeof(v_dent),hint);
                 if (rc == EFS_OK)
                     rc = host_prep(h, dsh, EFS_TXN_EXCL, &t, &parts, k_cino,
                                    kci, 0, EFS_TXN_PUT, v_cino, sizeof(v_cino),
