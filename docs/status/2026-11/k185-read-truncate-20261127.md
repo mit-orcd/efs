@@ -4,16 +4,23 @@
 
 Two clients on two mounts. A shrinks a file (`ftruncate()` to a smaller size, or `ftruncate(0)` and a rewrite) and
 closes it. B calls `read()` or `pread()` around that moment, or on a descriptor it opened before. Without the fix B
-can get the **old length**: correct bytes to the new end, then **zeros up to the old end**; a held descriptor keeps
-doing it until its size is refreshed (measured to 4 s). A local file system returns the old content or the new, shorter
-one, never zeros nobody wrote. Nothing on disk is affected. With the fix, on a healthy cluster, B gets old bytes or new
-ones in every case run here. Still different ([What is left](#what-is-left)): a reader that itself holds unpublished
-data for the file (zeros past the new end remain possible), a descriptor held across another client's append (K187),
-one `read()` the kernel splits (K186, parked), `EBUSY` for a reused inode number or after four rounds that each met a
-new truncate.
+can get the **old length**: bytes of the new version to its end, then **zeros up to the old end** (while A is still
+rewriting, all zeros). A descriptor B holds keeps doing it until B calls `fstat()` or opens the file again: measured
+for 30 s after A's `close()`. A local file system returns the old content or the new one, never zeros nobody wrote.
+Nothing on disk is affected.
 
-Verdict: **PASS for the base fix on nuc (gate, race, unit tests); the row's invariant is not met for a reader with
-unpublished data.** Row [K185](../k/K185.md) (blocks alpha: yes), decision [D65](../decisions.md). Fix:
+With the fix, on a healthy cluster, no read run here returned zeros past the new end. After a **shrink**, B gets the
+old bytes or the new, shorter file. During a **rewrite** it can also get 0 bytes or a partly written new file, as
+while A rewrites on one local file system. One answer stays wrong: a descriptor on B that read while the file was
+empty **keeps returning 0 bytes (end of file) after A has written and closed**, for at least the 30 s measured, until
+B calls `fstat()` or opens the file again; a local file system returns the new bytes. That is row K187 (a held
+descriptor does not see another client's write), not changed by this fix; a rewrite now ends there instead of in
+zeros. Also different ([What is left](#what-is-left)): a reader that itself holds unpublished data for the file (zeros
+past the new end remain possible), one `read()` the kernel splits (K186, parked), `EBUSY` for a reused inode number or
+after four rounds that each met a new truncate.
+
+Verdict: **PASS for the base fix on nuc (gate, race, reproducer, `make test`); the row's invariant is not met for a
+reader with unpublished data, nor, if it counts, for the held descriptor after a rewrite.** Row [K185](../k/K185.md) (blocks alpha: yes), decision [D65](../decisions.md). Fix:
 [Built](#built); one code review is owed. The sections from here to the build are the reproduction and the design as
 written before it: source `04793a68d605b06ee77fd02554fd928f1625e541` plus the client trace of
 [`trace.py`](../../../scripts/evidence/k185/trace.py) (stderr lines only, applied to a host copy); their source line
@@ -287,7 +294,8 @@ mapping between this read's mapping step and its fetch.
 
 - No extra RPC unless a round is stale; then at most one GETATTR and the request is read again.
 - Per read request: one leaf lock for the seen epoch and a row lookup per chunk used. Per noted reply: a list walk under
-  a lock already taken. **Not measured**; measure ior read before and after at build.
+  a lock already taken. Not measured at design time; the build's timing (not ior) is under
+  [Built](#results-recheck-on-the-finished-branch).
 - Server: one row read less per GETATTR and SETATTR reply.
 
 ### Files
@@ -463,7 +471,67 @@ size again and see the rewrite in progress.
   put; nine one-line mutations of the checks each made it fail, tried once with a script not committed),
   `test_read_refs_window.py` (zero-copy path), `test_inode_pending_eof.py` (epoch and fence when a reply is adopted),
   `test_truncate_prefix.py` (own truncate fences). Five other tests got stubs for the new functions and signature.
-- Not run: `make test` and `make test-all`; `test_k168_hint_down.py` needs a live four-member cluster.
+- `make test` and the harnesses missed here ran afterwards (next section).
+
+### Results: recheck on the finished branch
+
+Nuc, Nov 27 17:10 to 17:50 UTC. Source `e8e18dc6a` (`src/` as `f1de3c3e7`), base devel `42923e467`. `efsd`,
+`efs-fuse`: fix `ba9033b4…`, `31eceb2a…` (reproducer parts, harnesses); base `b7f77ad8…`, `e086eb2f…`. The first
+`make test` found `include/efs/settings.h` stale (fault hook count 102, now 103); it was regenerated and the later runs
+(runner, gate, read cost) use the rebuilt fix, `746bd174…`, `00f58928…`.
+
+The row's reproducer, `read_truncate.py` (`held` is new):
+
+| Part | With the fix | Base |
+| --- | --- | --- |
+| window, gap | `VERDICT K185 PASS`; 64 window looks. A held descriptor after a shrink: old file or new. After a rewrite that it read during: 0 bytes at close + 0.3 s | not rerun (table above) |
+| race, 150 s, 616 truncates | 39,976 reads, 0 BAD: old 6,397, new 29,258, empty during a rewrite 4,005, 316 of old bytes cut at 512 KiB (a split `read()`, K186) | not rerun |
+| held: B holds a descriptor across A's rewrite, four sizes; B read, or did not, while A had the file open | 0 BAD. Did not read: new file at 0.3, 1, 4, 10, 30 s. Read while empty (three sizes): **0 bytes at all five times**; at 100,000 bytes that read returned the old file and the new one came by 0.3 s; a second open reads the new file, and so does the held descriptor after it | 43 BAD: the old length at every time to 30 s, all zeros while A had it open (three sizes), then new bytes and zeros; a second open or `fstat` corrects it |
+| grow (K187): A appends, B holds a descriptor | old end at 0, 1, 4, 10, 30 s; complete after `fstat` | the same |
+
+Other runs, with the fix:
+
+- Gate with a one-chunk case added to the held steps: pass twice (race 0 of 8,714 and 11,535). On base it fails at
+  that step (64,886 zeros past the new end after 0.19 s) and its race reads 23 forbidden answers of 11,684.
+- `make test` through `scripts/make_test_summary.sh` (8 jobs) in a private user, network and process namespace: 705 commands;
+  4 mount tests failed there with `PermissionError` on the FUSE mount and pass outside it
+  (`test_k38_swept_hint_live`, `test_k90_unmount_enospc`, `test_k102_removed_inode_flush`, `test_b6_room_claimant`);
+  12 NOTRUN (no RDMA device, no valgrind, no `~/git/cluster`); over budget: `test_pack_select`,
+  `test_pack_compact_progress`, `test_txn_stack_frames`, `test_crc32`, none of them edited here.
+- Eight further source harnesses over the changed code, `test_open_interface`, `test_k88_chunk_hints_live.py` and the
+  two-client matrix `tests/live/bb_overlay_authority.py`: pass. `tests/live/get_pair_deadline.py` (in no make target)
+  does not compile: it does not extract `get_pair_start`, which devel's `read.c` calls; untouched here.
+- Read cost, [`read_cost.py`](../../../scripts/evidence/k185/read_cost.py) (`O_DIRECT` on mount B, 128 MiB file
+  overwritten through `O_TRUNC`, 15 rounds a run, four alternating runs each, powersave governor): sequential 1 MiB,
+  run medians 4,565 to 4,816 MiB/s on base and 4,547 to 5,035 with the fix; random 4 KiB, 7.3 to 7.6 µs against 7.4 to
+  8.0 µs, best rounds 6.6 to 7.0 against 6.3 to 6.9. No sequential difference; a 4 KiB cost under about 0.5 µs is
+  neither shown nor excluded. Not ior. A first series with three rounds a run is kept in the evidence and not used:
+  rounds differed two to four times (the fix's 4 KiB medians read 7.2 to 11.7 µs against 7.1 to 7.7).
+
+Evidence: nuc `~/efs-artifacts/k185-build-20261127/recheck/`, Mac
+`/Users/mike/efs-artifacts/k185-build-20261127/recheck/`, sha256 of its `SHA256SUMS`
+`553da390814534c14b8ef34dc4a298c4ad808c9165842707f1fc92250cc9845d`. To repeat, in the built tree of each source
+(`tests/faults/efsd efs-fuse efs-mgmt`; each command ends within 300 s; `W` an empty directory; `make test` ran inside
+`unshare --user --map-current-user --net --pid --fork --mount-proc --keep-caps` with loopback up, so that no test port
+reached the host):
+
+```bash
+timeout 290 python3 scripts/evidence/k185/read_truncate.py --work W --parts held
+```
+
+```bash
+timeout 290 python3 scripts/evidence/k185/read_truncate.py --work W --parts race --race-seconds 150
+```
+
+```bash
+EFS_TEST_TARGET=test EFS_TEST_JOBS=8 timeout 290 bash scripts/make_test_summary.sh
+```
+
+```bash
+timeout 90 python3 scripts/evidence/k185/read_cost.py ~/efs-k185/base
+```
+
+(`read_cost.py` takes the tree whose binaries it runs; copy the script and `read_truncate.py` into the base tree.)
 
 
 ## What is left
@@ -476,13 +544,14 @@ size again and see the rewrite in progress.
 | Same-length rewrite in place | Owed (D65 left it open) |
 | An inode number reused while B still remembers a higher epoch for it (A3) | Every read of the new file fails `EBUSY` until remount; never wrong bytes. Accepted as fail closed (coordinator). Reuse is not excluded by proof |
 | Four rounds that each meet a new truncate; or an old size whose refresh finds no inode (cut by a peer, then unlinked, held open) | `EBUSY` |
-| B holds a descriptor and A appends: end of file at the old size until `fstat` or open | Row K187. **Not changed by this fix**: the check fires on a newer truncate epoch, an append moves none |
+| B holds a descriptor and A appends: end of file at the old size until `fstat` or open | Row K187. **Not changed by this fix** (run, `grow`): the check fires on a newer truncate epoch, an append moves none |
+| B holds a descriptor, reads while A's rewrite has the file empty: 0 bytes after A's `close()`, 30 s measured, until `fstat` or open | Same cause as K187; before the fix, the old length with zeros. Run, `held`. Whether K185's "before or after" counts it is the coordinator's call |
 | One `read()` split into several requests | K186, parked (D67), below |
 
-Not covered: RDMA; a degraded cluster or a member restart under the test; throughput and latency (each read now takes
-one stripe lock and, on a truncated file, looks up the rows it used; a row whose epoch a reply did not carry costs one
-`GETATTR`; each adopted size change costs a new mapping pull: none measured); `make test` and `make test-all`; unit
-tests of the fences before the `SETATTR`, rename and link upserts; `tests/test_k168_hint_down.py` (live, not run).
+Not covered: RDMA; a degraded cluster or a member restart under the test; ior or multi-client throughput (only the
+single-mount timing above; a row whose epoch a reply did not carry costs one `GETATTR` and each adopted size change a
+new mapping pull, neither measured); `make test-all` and the rest of `test-long`; unit tests of the fences before the
+`SETATTR`, rename and link upserts; `tests/test_k168_hint_down.py` (live, not run).
 
 ## K186: one read across several requests
 

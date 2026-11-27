@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `8ca01281ba0400741087b49500ef77466b9fac03`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 25,272 nodes, 102,996 directed typed edges, 877 communities.
+Source base: `e8e18dc6a23e59eebaa0b2f0f84c878770297aef`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 25,273 nodes, 103,003 directed typed edges, 995 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -20,9 +20,9 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 - `affects`: 8
 - `answered_by`: 25
-- `calls`: 33545
+- `calls`: 33549
 - `case_of`: 124
-- `contains`: 35622
+- `contains`: 35624
 - `contract`: 49
 - `defines`: 2231
 - `documents_finding`: 8
@@ -31,7 +31,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 - `implemented_by`: 145
 - `imports`: 12187
 - `imports_from`: 1697
-- `indirect_call`: 1178
+- `indirect_call`: 1179
 - `inherits`: 35
 - `invokes`: 1
 - `mentions_symbol`: 6390
@@ -51,7 +51,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Limits
 
 Health warning: 0 self-call edges retained. These can be recursion or ambiguous callback resolution; inspect source before interpreting them.
-Unresolved edges omitted: {'calls': 3440}. These are extraction gaps, not absent dependencies.
+Unresolved edges omitted: {'calls': 3442}. These are extraction gaps, not absent dependencies.
 Literal mentions and reviewed exercises links are not calls or runtime coverage. AST edges retain their confidence labels.
 Component nodes come from the source layout and scripts/tests_for.py's answer over the test catalogue (tests/budgets.tsv): tested_by is a catalogue route, not measured coverage; a route inherited from the parent tag is INFERRED with evidence_method inherited:<parent>.
 No automatic lock ownership, shared-state access, persistence-order, happens-before, or exhaustive build-variant analysis.
