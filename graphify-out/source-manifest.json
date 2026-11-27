@@ -2821,7 +2821,7 @@
     "scripts/evidence/k171/fsync_close_gaps.py": "6900c908f0a1db393955e8c4fdd581ca5b31ff6fe519fdc7845a171a939d0903",
     "scripts/evidence/k171/held_unit_mutants.py": "ab55d133c8f65ecbe25f48f5cab20fab0a1e52d79015f7431408539dc15e0ef8",
     "scripts/evidence/k171/mount_run.sh": "09f07b8094dfee6e8179edffac6e1ae3854452e61dee87ff2a19a5575bc91df0",
-    "scripts/evidence/k171/pool_mutants.py": "f88041025d13d604dca4900064cef3108a29daf1461d716174c2b283642aaa51",
+    "scripts/evidence/k171/pool_mutants.py": "1e2cb931b918a3789c91d1be03d20ef851dea0d765f8bfd30cc6d836b9bb6a9f",
     "scripts/evidence/k171/progress_before.py": "b0909f9b28db348ba17f7e7d0e6fcd7fc3a05ee0a5e05b43a2d02d3e0cc8b398",
     "scripts/evidence/k171/progress_linux.sh": "42a1d6d8e63134ddcf1041e9c36be4223979e515ba590507f640b812be82f4f3",
     "scripts/evidence/k171/progress_mutants.py": "ac5ec84c148e8bba4ffd81a8899acb2f6bfad7c824fc01d01c0a983342baa252",
@@ -3345,7 +3345,7 @@
     "src/client/efs_fuse/release.h": "75b59f0a6f9692d79d494cb2201a52dbacb6cb6939481b865506830c14705921",
     "src/client/efs_fuse/support.c": "085b5bbcb24defa2d9e46212ea2751f168c37eee542f5b559d8ced32213ad450",
     "src/client/efs_fuse/support.h": "4392e4879773b2a3580a62847eaa7f943403c50662e9d510c7c5fbf2ca53a0d6",
-    "src/client/efs_fuse/write.c": "be3c6214ffe83608cfbe50eb69385fbacdcbb1e07cbe2992fbffbeeaa1f18dca",
+    "src/client/efs_fuse/write.c": "bf4b4d38e0b453998a04dd8dfee57d7350c90104ecd69bb20003ddf380010b14",
     "src/client/efs_fuse/write.h": "cabb5f585c89dc5c5a04b44f7fcaf46bd83ab6a79e38ec3fbcbca146e798f4ea",
     "src/client/efs_fuse/writeback.c": "e1febdb5d160a07a30357c7b458122a0c30b2b20a79aec58cecfa5ab0f307f23",
     "src/client/efs_fuse/writeback.h": "2200d8e0981af48f62e9cd79b54bc080e306f4874c6e47821092e4f8eb7a2e64",
@@ -4145,7 +4145,7 @@
     "tests/test_k168_hint_down.py": "0cc31e6e86bfabcd022f23480d4c50ff01c4a1fad71ec67d6e991e3b868ff444",
     "tests/test_k168_hint_unit.py": "3408da89d029c102098ac0d46d194051fed4ced53f0c924e946109a3088587c1",
     "tests/test_k168_hint_writers.py": "599aa08b807c18b124df3ed1a556ae53599a717ee991f48ee4b578339b93e653",
-    "tests/test_k170_drain_scratch.py": "8278bcf3a7c0538c3e6fa9b90191634e01e53837f283bad61b5e3679fd9e15b5",
+    "tests/test_k170_drain_scratch.py": "d4bd65a181597cc05862d43fb2dbd05cba395988d261f18134f4a11ccf933679",
     "tests/test_k170_replay_refusal.py": "66693d301fb638a22add7316d950dae16109d127f44ba67fed0e0db1221855c3",
     "tests/test_k171_buffer_admission.py": "8efa005efe619db42c18e3850d9b935edc808b756c9ccb97ce79b4841f875076",
     "tests/test_k171_close_slow_put.py": "39a5f75871aabe0da47c94d4f39d8496cabada388d0c76a8475ae880b839909a",
@@ -4696,5 +4696,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "84d4624311ffe24f6910ccdce0e43f54d010d41e"
+  "source_commit": "9945efa897b6875ad465c087d5b1f2aa27805ec5"
 }

@@ -155,9 +155,12 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
                 if (!first_held) first_held = ino;
                 continue;
             }
-            /* In a scope a drain's BUSY is no verdict on this write: it waits. */
-            if (rc == EFS_ERR_BUSY && efs_wait_current())
+            /* In a scope a drain's BUSY is no verdict on this write: it waits,
+             * after the one more pass a drain that published nothing gets. */
+            if (rc == EFS_ERR_BUSY && efs_wait_current()) {
+                efs_buf_pressure_scratch(efs_dcache_puts_done() != done);
                 break;
+            }
             if (rc != EFS_OK)
                 return rc == EFS_ERR_QUOTA ? -ENOSPC :
                        rc == EFS_ERR_NOMEM ? -ENOMEM :

@@ -13,7 +13,9 @@ at once); (wake) freed drain scratch wakes a waiter that asked for it and nobody
 (malloc/mixed_malloc) a real malloc failure still ends in ENOMEM, including an unrelated thread budget refusal;
 (report_malloc) a true REPORT allocation error wins a budget cut; (partial) a cohort cut by the budget publishes what it PUT, which returns the scratch;
 (deadline) scratch that never returns ends
-the write at its deadline with EAGAIN after one wait.
+the write at its deadline with EAGAIN after one wait; (lonebusy, lonebusy2, K171) in a wait
+scope a drain that answers BUSY and posts no event: a lone writer runs one more pass at once (admitted
+when that one is clean), and a second BUSY in a row waits for an event.
 """
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile, sys
@@ -52,7 +54,7 @@ code = r'''
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-static int fail_puts,fail_malloc,inline_fail,inline_once,report_rc,noise,mixed_refusal,report_error;static unsigned puts_done;
+static int fail_puts,fail_malloc,inline_fail,inline_once,report_rc,noise,mixed_refusal,report_error,busy_passes,scoped;static unsigned puts_done;
 static void *test_malloc(size_t n){return fail_malloc?NULL:malloc(n);}
 static pthread_mutex_t test_mu=PTHREAD_MUTEX_INITIALIZER;
 static unsigned calls;
@@ -137,6 +139,7 @@ int efs_dcache_flush_pressure_ino(efs_ino_t ino){
  if(noise){pthread_t t;void *r;assert(!pthread_create(&t,NULL,noise_thread,NULL));assert(!pthread_join(t,&r));assert(!r);}
  if(__atomic_fetch_add(&flushes,1,__ATOMIC_SEQ_CST)==1)reports_at_second=reports;
  assert(t_drain>0);
+ if(busy_passes>0){busy_passes--;efs_buf_pressure_alloc_scope(previous);return EFS_ERR_BUSY;} /* publishes nothing, wakes nobody */
  pthread_mutex_lock(&test_mu);int want=ndirty[ino]<PIPE?ndirty[ino]:PIPE;pthread_mutex_unlock(&test_mu);
  while(n<want){
   int alloc_rc;void *c=efs_buf_alloc_result(CH,&alloc_rc);
@@ -217,8 +220,10 @@ static void *writer(void *arg){
  uint64_t budget=getenv("K170_BUDGET_MS")?strtoull(getenv("K170_BUDGET_MS"),NULL,10):20000;
  start_gate();
  deadline=ms()+budget;uint64_t t0=ms();
+ struct efs_wait_scope sc;if(scoped)efs_wait_scope_enter(&sc,deadline); /* as efs_fuse_write */
  results[k]=fuse_write_admit(CH);waited[k]=ms()-t0;
  if(!results[k])efs_buf_unreserve();
+ if(scoped)efs_wait_scope_leave(&sc);
  return NULL;
 }
 static void run_writers(int n){
@@ -437,6 +442,21 @@ int main(int argc,char **argv){
   if(busy)assert(flushes>=2);                     /* the cut was not turned into the REPORT's BUSY */
   else assert(results[0]==-EIO);
   for(int i=0;i<HELD5;i++)efs_buf_free(held[i],CH);
+ }else if(!strcmp(argv[1],"lonebusy")){
+  /* K171: no other thread. Nothing but the writer's own one more pass can admit it. */
+  prefill();scoped=1;busy_passes=1;
+  setenv("K170_BUDGET_MS","3000",1);
+  run_writers(1);
+  printf("lonebusy rc=%d waited_ms=%llu flushes=%u\n",results[0],(unsigned long long)waited[0],flushes);fflush(stdout);
+  assert(results[0]==0&&flushes>=2&&waited[0]<3000);
+ }else if(!strcmp(argv[1],"lonebusy2")){
+  /* BUSY on every pass: one more pass, then one wait to the deadline; no poll. */
+  prefill();scoped=1;busy_passes=1000;
+  setenv("K170_BUDGET_MS","200",1);
+  unsigned c0=calls;
+  run_writers(1);
+  printf("lonebusy2 rc=%d waited_ms=%llu flushes=%u cond_waits=%u\n",results[0],(unsigned long long)waited[0],flushes,calls-c0);fflush(stdout);
+  assert(results[0]==-EAGAIN&&waited[0]>=200&&flushes==2&&calls-c0<=2);
  }else if(!strcmp(argv[1],"deadline")){
   /* Scratch that never comes back: wait for it once, end at the deadline with EAGAIN, no polling. */
   prefill();
@@ -456,7 +476,7 @@ int main(int argc,char **argv){
  return 0;
 }
 '''
-modes = os.environ.get('K170_MODES', 'wake malloc mixed_malloc mixed_drain_malloc mask precedence partial report_malloc late reserve failput failput2 transient small2 small4 reportbusy reporterr deadline scenario').split()
+modes = os.environ.get('K170_MODES', 'wake malloc mixed_malloc mixed_drain_malloc mask precedence partial report_malloc late reserve failput failput2 transient small2 small4 reportbusy reporterr lonebusy lonebusy2 deadline scenario').split()
 with tempfile.TemporaryDirectory(prefix='efs-k170-') as d:
     p = Path(d) / 't.c'; p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + shlex.split(os.environ.get('EXTRA_CFLAGS', '')) +
