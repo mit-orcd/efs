@@ -1,0 +1,45 @@
+#!/bin/bash
+# k17_ab.sh DIR [RUNS_PER_SOURCE [SECONDS]]: the K017 two-source comparison (coordinator, Nov 27). Run it inside screen.
+# DIR (local disk) holds new.tar.gz and old.tar.gz: each a `git archive` of one product commit with the same
+# scripts/evidence/k17 and scripts/evidence/w125 laid over it. Both are built as the failing run of Nov 27 was (plain
+# make, no EFS_FAULTS=1; the harness runs tests/faults/efsd, efs-fuse and efs-mgmt). Then c1_one_host.py, new and old
+# alternating: first RUNS_PER_SOURCE each with --no-reread (the earlier check), then the same with the re-read.
+# One line per run and per wrong file goes to DIR/results.txt (k17_ab_report.py). A run with nothing wrong is deleted; any
+# other keeps its stores and logs under DIR/runs. The series ends at a harness failure, a mismatch that survived (STOP in
+# DIR/rc) or a process left behind. DIR/rc is the done marker. Environment: EFS_FUSE_PREFIX (required), NEW_SHA, OLD_SHA
+# (build identity), EDELETE (default edelete). It refuses a DIR already used.
+set -u
+D=$(cd "$1" && pwd) N=${2:-10} S=${3:-150}
+here=$(cd "$(dirname "$0")" && pwd)
+done_() { echo "$1 $(date -u '+%FT%TZ')" | tee "$D/rc"; exit; }
+[ -e "$D/runs" ] || [ -e "$D/new" ] || [ -e "$D/old" ] && { echo "k17_ab: $D was used" >&2; exit 2; }
+export TMPDIR=$D/tmp EFS_FUSE_PREFIX=${EFS_FUSE_PREFIX:?}
+mkdir "$D/tmp" "$D/runs" || done_ SETUP
+for src in new old; do
+  case $src in new) sha=${NEW_SHA:?} ;; old) sha=${OLD_SHA:?} ;; esac
+  mkdir "$D/$src" && tar -xzf "$D/$src.tar.gz" -C "$D/$src" || done_ "SETUP $src"
+  (cd "$D/$src" && EFS_GIT_ID=${sha:0:9} EFS_GIT_DESCRIBE=${sha:0:9} EFS_GIT_BRANCH=k17ab make -j16 efsd efs-fuse efs-mgmt tests/faults/efsd) > "$D/build-$src.log" 2>&1 || done_ "BUILD-FAILED $src"
+  { echo "$src $sha"; "$D/$src/efsd" --version; (cd "$D/$src" && sha256sum efsd efs-fuse efs-mgmt tests/faults/efsd); } >> "$D/identity.txt" 2>&1
+done
+for phase in unchanged reread; do
+  flag=""; [ $phase = unchanged ] && flag=--no-reread
+  for ((i = 1; i <= N; i++)); do
+    for src in new old; do
+      W=$D/runs/$phase-$src-$i
+      mkdir "$W" || done_ "SETUP $W"
+      echo "start $phase $src $i $(date -u '+%FT%TZ')" >> "$D/results.txt"
+      (cd "$D/$src" && python3 scripts/evidence/k17/c1_one_host.py --seconds "$S" $flag --work "$W") > "$W.log" 2>&1
+      echo "c1 rc=$? $(date -u '+%FT%TZ')" >> "$D/results.txt"
+      pgrep -af -- "$D/$src/(efsd|efs-fuse|tests/faults/efsd)|$W/" > "$D/left.txt" && done_ "LEFT-BEHIND $phase $src $i (left.txt)"
+      grep -F " $W/" /proc/mounts >> "$D/left.txt" && done_ "LEFT-MOUNTED $phase $src $i"
+      python3 "$here/k17_ab_report.py" "$W" "$W.log" $phase $src $i >> "$D/results.txt" 2>> "$D/report-errors.txt"
+      case $? in
+        0) ${EDELETE:-edelete} --force --delete "$W" >> "$D/delete.log" 2>&1 || echo "not deleted $W" >> "$D/results.txt" ;;
+        1) ;;
+        3) done_ "STOP surviving mismatch $phase $src $i" ;;
+        *) done_ "HARNESS-FAILED $phase $src $i" ;;
+      esac
+    done
+  done
+done
+done_ COMPLETE

@@ -361,6 +361,28 @@ modifying. Now:
 Tested: the w125 self-tests (a generated case per rule) and the harness with a stub cluster, on the Mac. No run over a
 product with this change yet.
 
+## K017 check on two sources (node9900, after DC; set Nov 27, before the runs)
+
+Coordinator: settle whether the xorinox `verified_bad=2` is the check's race or a product read error. Devel `19bdc27db`
+and `6ede10a1e` (the source of the 3,600 s runs; without `ced200c52`, `fd00ab623`, `7aed33063`), each with the same
+`scripts/evidence/k17` and `w125` of this branch, built as the failing xorinox run was (plain make; node9900 has 192
+CPUs, xorinox 16). Per source, alternating, 10 runs of 150 s with `--no-reread`, then 10 with the re-read, TCP, quota 6G.
+A run with nothing wrong is deleted; any other keeps stores and logs. The series stops at the first `BAD-STAYS`, or a
+mismatch client A reads on its own files. No failure of the earlier check in 20 runs would mean not reproduced on this
+host, not a rate, and the re-read runs would then settle nothing.
+[k17_ab.sh](../../../scripts/evidence/s6/k17_ab.sh) runs it;
+[k17_ab_report.py](../../../scripts/evidence/s6/k17_ab_report.py) (`--self-check`) reads each run.
+
+```bash
+git archive 19bdc27db | tar -x -C NEW && git archive HEAD scripts/evidence/k17 scripts/evidence/w125 | tar -x -C NEW && tar -czf new.tar.gz -C NEW .
+```
+
+(the same for `6ede10a1e` as `old.tar.gz`; both into `DIR` on the host)
+
+```bash
+EFS_FUSE_PREFIX=/data1/efs/deps/libfuse NEW_SHA=19bdc27db OLD_SHA=6ede10a1e bash k17_ab.sh DIR 10 150
+```
+
 ## After the dry run on node9900: K017 rerun, then DC alone
 
 (One-time script, run on Nov 27 with the groups file of that day. With the current one its `DC` step would read NOTRUN:
