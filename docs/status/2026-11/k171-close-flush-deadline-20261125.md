@@ -1,12 +1,13 @@
-# K171: the close flush deadline (design, no product change)
+# K171: the close flush deadline
 
-Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEED WITH CHANGES). Base: devel `6ede10a1e`; line numbers are of that commit. Section 7 covers K172, the same class of failure in `write()`; section 8 is step 1 as built; section 9 is the reopened K106 (design only); section 10 reads P1's RDMA runs of Nov 26.
+Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEED WITH CHANGES). Base: devel `6ede10a1e`; line numbers are of that commit. Section 7 covers K172, the same class of failure in `write()`; section 8 is step 1 as built; section 9 is the reopened K106 (design only); section 10 reads P1's RDMA runs of Nov 26; sections 11 and 12 are the criterion and results of the step 1 window on fstor007 (Nov 27).
 
 ## Verdict
 
+- **Step 1 on fstor007, Nov 27 (section 12): PASS** by section 11's wording; five closes failed in the attempt K172 broke, four of them at the append-stripe lock, and step 1 is not excluded as a contributor. Their content was not checked.
 - **Cause.** The 8,000 ms is not the close's own budget. `efs_append_flush_report` gives close 30 s (`src/client/efs_fuse/append.c:128`), but `report_dirty_ino_complete` narrows the thread deadline to now + 8 s for the REPORT (`src/client/write.c:2858`, `:2864`) and then runs the held-unit data flush (`efs_dcache_flush_ino`, `:2887`) inside that narrowed deadline. The comment at `:2545` says "The data flush is not capped"; for this leg it is. A flush of an inode whose PUTs wait on a slow store therefore ends at 8 s with BUSY, and close turns BUSY into EIO.
 - **A fixed deadline cannot tell "slow" from "stuck".** On a healthy cluster with acknowledgements still arriving, the deadline expires, jobs that start after it get BUSY without a PUT, in-flight stripes whose third fragment is still owed are recorded degraded (`why=budget`), and close fails.
-- **Recommendation: option (a), in two steps.** Step 1 (built, section 8): the held-unit data leg runs under the caller's deadline and each new REPORT gets its own 8 s. Step 2 (design only, waits for the user's ruling): data flushes wait on progress instead of a total deadline. It removes close's 30 s total, which `4121128f0` (Oct 8) set on purpose. Never (b), never (c).
+- **Recommendation: option (a), in two steps.** Step 1 (built, section 8): the held-unit data leg runs under the caller's deadline and each new REPORT gets its own 8 s. Step 2 (design only; the user ruled "wait on progress", D64, Nov 27): data flushes wait on progress instead of a total deadline. It removes close's 30 s total, which `4121128f0` (Oct 8) set on purpose. Never (b), never (c).
 - **What step 1 does not buy.** The first data leg and the held-unit leg must still fit close's 30 s. The observed first leg was 11.6 s (section 1), so the ior shape on fstor007 may still fail at 30 s; no host run says either way.
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
@@ -70,7 +71,7 @@ All run `report_dirty_ino_complete`; the 8,000 at `:2559` and `:2576` is the REP
 
 ## 4. Options
 
-### (a) Wait on progress (recommended; step 2, waits for the user's ruling)
+### (a) Wait on progress (recommended; step 2, ruled by D64 on Nov 27)
 
 **Rule.** A close or fsync has no total wall deadline for its data. It ends when its cohort is durable and published, or when an existing event or bound below says it cannot be.
 
@@ -491,3 +492,75 @@ screen -dmS k171arm bash -c 'cd ~/efs-artifacts/k171-20261125/win; bash window.s
 ```
 
 Then `collect` (copies the attempt logs to the shared home with `SHA256SUMS`) and `clean` (deletes the run's `/tmp/efs-k171-*` trees); the arm is over when `/tmp/efs-k171-run/arm.done` exists. Not in this window, by the coordinator's line: the K106 runs, `make test`, the sanitizers.
+
+## 12. Window on fstor007, Nov 27: results
+
+K171, step 1. **PASS** by section 11: `hard_write` ran in 5 attempts (a2 to a6) and no `close()` or `fsync` failed in bucket A, C or D (`devel`: 2 over 3, both A). All failed closes by bucket: **A 0, B 0, C 0, D 0, E 5**, the five in a1. The pass does not clear step 1 of the new signature below.
+
+### What ran
+
+- Source: `6ede10a1e` plus `git diff` to `c213eece5` (`step.patch.gz` `sha256 3a7e28f75996fa67...`; `src/client/write.c` `5b689ef9...`). Control: plain `6ede10a1e` (`write.c` `75a11288...`).
+- Binaries `sha256`, step: `efsd 6247c836...`, `efs-fuse ee866008...`, `efs-mgmt aa6b37e6...`, `tests/faults/efsd 109df8d7...`; control: `2cfd2f85...`, `43fcc13b...`, `37cba4b7...`, `dfdcd16a...`. `ior` 4.0.0 `4c2a1196...`. Four compiler warnings per build.
+- Host: fstor007, kernel `5.14.0-687.66.1.el9_8`, 96 CPUs, stores and mounts under `/tmp` (`md0`), RDMA `mlx5_0`, 2+1, 6 members, 4 mounts, 16 tasks, `--easy-b 2g --hard-s 4000`, buffered client I/O, `EFS_PUT_TICKET_DBG=1` and `EFS_OPID_TRACE=1`. No other `efsd` or `ior` at the start (load 1.79).
+- Times (UTC): checks 04:14 onward, live tests next, arm 04:16:04 to 04:59:15 (rc 0), host cleaned 05:00. Commands: section 11.
+
+### Checks before the arm
+
+| Check | Result |
+|---|---|
+| `content_check.py` on files the real `ior` wrote to local disk | both phases PASS; one flipped byte FAIL |
+| `test_k171_held_unit_deadline.py`, `held_unit_mutants.py` | PASS; 7 of 7 mutants killed |
+| `test_k171_close_slow_put.py`, step build | `close()` 0 after 20.8 s, `report_ms=10005`: PASS |
+| same, `guard` | `close()` 0 after 4.0 s: PASS |
+| same, control build (`devel` mode) | `close()` EIO after 18.0 s, `held-unit-flush total_ms=8002 rc=-13`: the failure reproduced |
+
+### The arm
+
+Every attempt: members alive, `efsd` exit 0, unmounted. "fsync > 8 s" counts successful ones.
+
+| Attempt | `easy_write` MiB/s | `hard_write` MiB/s | fsync > 8 s (max ms) | client log lines / ticket lines |
+|---|---|---|---|---|
+| a1 | invalid: `easy_write` failed (K172) | not run | 0 (4,331) | 21,433 / 17,731 |
+| a2 | 88.6 | 28.8 | 9 (14,159) | 47,621 / 35,028 |
+| a3 | 100.4 | 33.2 | 6 (12,117) | 47,772 / 34,643 |
+| a4 | 104.0 | 30.9 | 11 (15,268) | 49,519 / 35,086 |
+| a5 | 105.5 | 36.0 | 5 (13,261) | 46,416 / 35,300 |
+| a6 | 102.8 | 32.6 | 8 (12,921) | 50,369 / 36,785 |
+| `devel`, Nov 26, a1 to a6 | 88 to 93 (the three that finished it) | not compared | 2, 7, 1, 9, 5, 9 | 32,133 to 51,425 lines |
+
+a2 to a6 logged no failed close or `fsync`, no `report-sync-fail`, no put-window, held-unit, report-retry or write-admission failure.
+
+### K172, attempt a1 (listed, not held against step 1)
+
+- Client logs: 7 `write-admission-fail rc=-11` and 1 `rc=-5` (ino 20401, 04:17:32.845, after a pressure drain's REPORT ended in `report-resolve ... queries=0 ms=0 -> EIO`). `devel`'s trace-on arm: 8 and 1.
+- `ior`: 3 `Resource temporarily unavailable` warnings and 5 partial-write lines (3 of -1, 2 of 1 MiB). The jobs on mounts 0 and 2 died on `aiori-POSIX.c:769: Assertion 'rc >= 0'`; the harness's readback then hit early end of file.
+- No `close()` or `fsync` message in any `ior` log.
+
+### The five failed closes (bucket E)
+
+Each is a `flush-meta stage=report ino=N report_rc=-13` line with no `report-sync-fail`, so each counts under row E's "a failed close with none of these lines".
+
+| Mount, ino, stripe | Failure | Flush started to failed | What held the stripe |
+|---|---|---|---|
+| 2, 4663 (two) | `stage=append-lock` after 30,000 ms | 04:17:05.996 to 35.998 | **not identified** |
+| 2, 16951 | same | 04:17:06.003 to 36.003 | consistent with another flush of 16951, which ended in the data PUT stage at 39.702; its start is not logged |
+| 2, 16951 | `dcache-flush-fail stage=put rc=-13` | ended 04:17:39.702 | (it is that flush) |
+| 0, 16305 | `stage=append-lock` after 30,000 ms | 04:17:20.219 to 50.219 | 16305's pressure drain until 32.844, by the code; **after that, not identified** |
+
+- **Timing, read as flushes of exiting processes (inference).** Each job's first failed `write()` came before these flushes began (mount 0: 04:16:54.767; mount 2: 04:17:05.334, about 0.66 s before three of them), and no rank reported a `close()`.
+- **New signature.** `stage=append-lock` appears 0 times in the client logs of P1's 18 attempts of Nov 26 (`devel` trace-on, `devel`, old build), including `devel`'s trace-on a1 and a3, where jobs were also terminated.
+- **Step 1 is not excluded.** A flush with held units now keeps the append stripe through a held-unit leg (wait and data flush) that runs to its caller's deadline, then a REPORT of up to 8 s; before, the held leg ended with the first REPORT's 8 s. A second flush on the stripe with a nearly equal 30 s deadline can then get no time under it. A successful long REPORT prints nothing with `EFS_RPC_PROF` off, and the traces do not log who takes the stripe. The pressure drain does not wait for held units (`wait_held=0`) and logged `resolved_stale=0`, so it did not enter step 1's leg. Step 1 changes nothing in the PUT stage.
+- **For step 2.** The append-stripe wait is a fixed 30 s wait inside a data flush, so D64 applies to it.
+
+### Content
+
+**Not checked.** The window's order was a byte check after any failed close. Five closes failed in the client logs and no comparison ran: `content_check.py` acts only on an `ior` `close()` error (the method of section 11), none was printed, and the work tree is deleted. Follow-up: also trigger on the client's `flush-meta stage=report` line.
+
+### Evidence and cleanup
+
+- `~/efs-artifacts/k171-20261125/win/arm-c213eece5/` on the shared ORCD home (140 MB: attempt logs, harness, window logs); `SHA256SUMS` has 178 lines, `sha256 96c9951f59e502d8a5d209ca09165adb4d868ca5aebdb0c89deda4e622526233`, verified with `sha256sum -c`.
+- `window.sh clean` rc 0: no `/tmp/efs-k171*`, no mount, `efsd`, `efs-fuse` or K171 screen left. Other owners' trees untouched.
+
+### Limits
+
+No A, C or D line in five exposures does not show step 1's leg ran in the arm; the live test does. The arms are a day apart. The a1 reading rests on one attempt.
