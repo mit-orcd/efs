@@ -608,7 +608,8 @@ PYTHONDONTWRITEBYTECODE=1 P=$P python3 -c "import os,sys; sys.path.insert(0,'scr
 `one-tcp`: the cluster never forms; the logs of members 1 and 2 shown with the failure repeat `segmented RDMA setup
 failed or incompatible peer`, so a member forced to tcp is refused by the product before the proof matters. The proof
 alone also refuses that log, naming `n4.log has no transport line` (member 4 never started; it reports a missing line
-before a tcp line). Afterwards no `efsd`, `efs-fuse` or FUSE mount was left. An earlier pass of the first two
+before a tcp line). Afterwards no `efsd`, `efs-fuse` or FUSE mount was left. The proof reads each process's transport start line only: the
+member logs went with each repetition's `TMPDIR`, so no line showing an RDMA connection or traffic was kept. An earlier pass of the first two
 repetitions, with the script before `FORCE_TCP_MOUNT`, gave the same two results.
 
 - **Raw** (not in Git): amd `~/efs-s6/proof2/` (`SHA256SUMS` `4d7c0b95…`), copied with the earlier pass and the test logs
@@ -616,8 +617,8 @@ repetitions, with the script before `FORCE_TCP_MOUNT`, gave the same two results
 
 **`make test` on amd at `46d23904f`: FAIL, three tests** (`make -i test` to see all, 10:30Z end; `test-i-46d23904f.log`
 `139ca2c9…`; `make test` log `e48be2fb…`). (1) `test_candidate_run.py`, the foreign-daemon test: Ubuntu's multi-call
-`sleep` refuses to run under the name `efsd`; fixed in `5a5783e18`, 52 of 52 on amd (that file only; the suite was not
-rerun at that head). The other two are in files equal to devel and are not changed here: (2)
+`sleep` refuses to run under the name `efsd`; fixed in `5a5783e18`. `make -i test` of a fresh tree at `8232b14ee`
+(10:48Z end, log `ab9d860a…` in the Mac directory) FAILs on exactly the other two, the file's 52 tests passing. The other two are in files equal to devel and are not changed here: (2)
 `test_k161_retained_create_parent.py` does not link (`efs_kv_lane_shard` undefined in its setattr harness; with that
 one stub added in a throwaway copy the test passes); (3) `test_txn_stack_frames.py`: in `raft_host.c`
 `host_report_once` 31,704 bytes (limit 26,624), `server_raft_host_mkdir` 29,000 (25,600),
