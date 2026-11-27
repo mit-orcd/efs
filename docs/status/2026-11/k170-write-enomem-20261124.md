@@ -331,9 +331,10 @@ ENOMEM on D is only as strong as that number. A void attempt (setup failure) or 
 Limit: ior prints no errno for a failed `close()`, so an ENOMEM at close is seen only if the client log has an `rc=-12` line, which the
 summary lists and does not count.
 
-Commands, from the repository root on the Mac, in bash (ORCD access only through the coordinator's socket wrapper `$O`):
+Commands, on the Mac in bash, from the root of a checkout that holds this script (ORCD access only through the coordinator's socket
+wrapper `$O`):
 
-    O=.claude/coord-scripts/orcd   # in the main checkout
+    O=/Users/mike/git/efs/.claude/coord-scripts/orcd
     R=/tmp/efs-k170-ior-20261127
     build() { COPYFILE_DISABLE=1 git archive "$2" | gzip | $O node9900 "mkdir -p $R/$1 && tar -xz -C $R/$1 && echo $2 > $R/$1/.commit" &&
       $O node9900 "cd $R/$1 && EFS_FUSE_PREFIX=/data1/efs/deps/libfuse make -j32 efsd efs-fuse efs-mgmt EFS_GIT_ID=$2 > build.log 2>&1"; }
@@ -349,6 +350,25 @@ On the host (expected before the start: `selftest ok`, no listener on those port
       TMPDIR=$R/tmp python3 $R/ior_pairs.py run --harness $R/D/scripts/evidence/ior/ior_scaling.py --c $R/C --d $R/D \
         --ior $HOME/efs-tools/ior-4.0.0/bin/ior --mpiexec $HOME/anaconda3/bin/mpiexec --out $A --work $R/work >> $A/run.log 2>&1
       echo $? > $A/done'
+
+Before the start, on the host, the classifier reads the captured ENOMEM failure of Nov 25 (pair 1, devel; its ENOMEM line has not
+been a test fixture so far). Expected: `ior_enomem` and `client_enomem` both true. `unmount_rc` and `efsd_rc` show whether such a
+failure leaves a client that stops cleanly; if not, the script's leftover check will stop the run at each such attempt.
+
+    cd /tmp/efs-k170-ior-20261127 && python3 - <<'EOF'
+    import glob, json, os
+    from ior_pairs import classify
+    d = glob.glob(os.path.expanduser('~/efs-artifacts/k170-20261124/pairs/ior-1-devel/*-n3-r1'))[0]
+    read = lambda p: open(p, errors='replace').read()
+    res = json.loads(read(d + '/result.json'))
+    ior = {os.path.basename(p)[4:-4]: read(p) for p in glob.glob(d + '/ior-*.log')}
+    print(json.dumps(classify(ior, read(d + '/efs-fuse-mnt0.log'), bool(res['errors'])), indent=1))
+    print({k: res.get(k) for k in ('errors', 'unmount_rc', 'efsd_rc', 'MBs')})
+    EOF
+
+After the first pair, read its two rows: the easy write of a clean attempt is expected near the Nov 25 range (407 to 467 MiB/s), and the
+two arms' `efsd` hashes differ. Expected duration 2 hours or more: the Nov 25 attempts at 32 tasks started about 3 minutes apart, load
+wait included.
 
 Afterwards: `cd $A && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS`; copy `summary.txt`,
 `attempts.jsonl`, `run.log` and `SHA256SUMS` to `/Users/mike/efs-artifacts/k170-20261124/ior-20261127/`. Cleanup: confirm no process
