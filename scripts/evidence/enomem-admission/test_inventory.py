@@ -153,7 +153,7 @@ class InventoryTests(unittest.TestCase):
     (task/'ns/mnt').unlink();(task/'ns/mnt').symlink_to('mnt:[77]')
     (task/'mountinfo').write_text('1 0 0:1 / /alias rw - tmpfs tmpfs rw\n')
     r=self.scan(base,host);self.assertTrue(r['complete'],r)
-    self.assertIn(dict(pid=100,tid=101,kind='map_files',descriptor=None),r['references'])
+    self.assertIn(dict(pid=100,kind='map_files',descriptor=None),r['references'])
  def test_zero_padded_maps_addresses_match_map_files(self):
   with tempfile.TemporaryDirectory() as t:
    base=Path(t);p=self.fixture(base)

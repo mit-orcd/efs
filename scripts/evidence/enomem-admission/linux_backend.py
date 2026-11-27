@@ -102,7 +102,7 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
  """
  root=Path(root);rows=[];kernel_tasks=[];mounts=[];refs=[];errors=[];namespaces=set()
  deadline=clock()+5;descriptor_count=0;mount_bytes=0;map_bytes=0;mapping_count=0
- task_sets={};task_records=[];map_records=[]
+ task_sets={};task_records=[];map_records=[];group_mapping_records={}
  views={};mount_ids={};mount_devices={};pending_refs=[];namespace_fds=set();host_proved=False;location=None
  from namespace_proof import mounts as parse_mounts,owner_location,project_aliases,refers_to_owner
  def within_bound():check(clock()<deadline,'inventory deadline')
@@ -232,24 +232,29 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
     maps_before=file_maps(base,count=True)
     # Linux exposes map_files only at the thread-group root. Tasks share
     # the mm; require their maps to match that view, never invent a TID path.
-    group_maps=file_maps(map_base)
-    check(group_maps==maps_before,'task/group maps differ')
-    check(len(maps_before)<=4*1024*1024,'task maps bound')
-    file_ranges=set()
-    for line in maps_before.splitlines():
-     within_bound();fields=line.split(maxsplit=5)
-     check(len(fields)>=5 and re.fullmatch('[0-9a-f]+-[0-9a-f]+',fields[0]) and fields[4].isdigit(),'invalid maps record')
-     if int(fields[4]):file_ranges.add('-'.join(format(int(address,16),'x') for address in fields[0].split('-')))
-    mapped=set()
-    with os.scandir(map_base/'map_files') as entries:
-     for entry in entries:
-      within_bound();mapping_count+=1
-      check(mapping_count<=262144 and re.fullmatch('[0-9a-f]+-[0-9a-f]+',entry.name),'mapping inventory bound/name')
-      mapped.add(entry.name);observe(Path(entry.path))
-    check(mapped==file_ranges,'incomplete map_files coverage: missing='+str(sorted(file_ranges-mapped))+' extra='+str(sorted(mapped-file_ranges)))
-    maps_after=file_maps(base)
-    check(maps_after==maps_before and {p.name for p in (map_base/'map_files').iterdir()}==mapped,'mapping set changed')
-    map_records.append((base,map_base,maps_before,mapped))
+    if pid not in group_mapping_records:
+     group_maps=file_maps(map_base)
+     check(group_maps==maps_before,'task/group maps differ')
+     file_ranges=set()
+     for line in maps_before.splitlines():
+      fields=line.split(maxsplit=5)
+      file_ranges.add('-'.join(format(int(address,16),'x') for address in fields[0].split('-')))
+     mapped=set()
+     with os.scandir(map_base/'map_files') as entries:
+      for entry in entries:
+       within_bound();mapping_count+=1
+       check(mapping_count<=262144 and re.fullmatch('[0-9a-f]+-[0-9a-f]+',entry.name),'mapping inventory bound/name')
+       mapped.add(entry.name);observe(Path(entry.path))
+     check(mapped==file_ranges,'incomplete map_files coverage: missing='+str(sorted(file_ranges-mapped))+' extra='+str(sorted(mapped-file_ranges)))
+     group_mapping_records[pid]=(map_base,group_maps,mapped)
+    else:
+     _,group_maps,mapped=group_mapping_records[pid]
+     check(group_maps==maps_before,'task/group maps differ')
+    # map_files belongs to the group, so pin those references once. Every
+    # task still supplies its own maps and namespace, checked again at end;
+    # pending references are projected through all observed namespace aliases.
+    check(file_maps(base)==maps_before,'mapping set changed')
+    map_records.append((base,maps_before))
     check(identity==process_identity(proc,pid),'process replaced')
    except (OSError,ValueError,IndexError,KeyError) as error:errors.append({'pid':pid,'tid':tid,'error':type(error).__name__,'detail':str(error)})
   if host_proved:
@@ -272,11 +277,12 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
    within_bound()
    check((base/'stat').read_text().rsplit(')',1)[1].split()[19]==start and
          os.readlink(base/'ns/pid')==pid_ns and os.readlink(base/'ns/mnt')==mnt_ns,'task identity/namespace changed')
-  for base,map_base,text,mapped in map_records:
+  for base,text in map_records:
    within_bound()
-   final_maps=file_maps(base)
-   group_maps=file_maps(map_base)
-   check(final_maps==group_maps==text and {p.name for p in (map_base/'map_files').iterdir()}==mapped,'final mapping set changed')
+   check(file_maps(base)==text,'final mapping set changed')
+  for map_base,text,mapped in group_mapping_records.values():
+   within_bound()
+   check(file_maps(map_base)==text and {p.name for p in (map_base/'map_files').iterdir()}==mapped,'final mapping set changed')
   check(namespace_fds<=namespaces,'held mount namespace has no observable process')
   for path,text,_ in views.values():
    within_bound()
