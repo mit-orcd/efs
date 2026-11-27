@@ -165,8 +165,13 @@ Ceiling sources (`ceiling_src` has the same figures): `Q3T` 5,700 s from a passi
 | signals | blocked from group start to record; polled (above) |
 | smaller | `ceiling_src` of `G`, `SK`, `SR`, `SIT`, `SIR` says no passing whole run exists yet, `LF`, `Q6R`, `Q9R` cite their passing dry-run walls (no `timeout_s` changed); the `K106` row of the order table; a declared member without a log fails the proof |
 
-Every new rule was removed in turn and a test failed. 47 tests, about 13 s on the Mac (Python 3.15.2 and 3.9.6). Not run
-on a Linux host or a live cluster at this head.
+Every new rule was removed in turn and a test failed. 47 tests: about 12 s on the Mac (Python 3.15.2 and 3.9.6); on
+xorinox (Linux, 16 CPU, Python 3.12.15, not a gate host) three runs of 6.3 s each. The first xorinox run, on an archive
+tree, failed one test that assumed a Git checkout; fixed. Live over TCP on xorinox, tree of commit `6bebbfa60`:
+`make efsd efs-fuse efs-mgmt tests/faults/efsd`, then `run_cmds.sh` over `tests/test_operator_workflows.py` (9 s, PASS)
+and `tests/test_k102_removed_inode_flush.py` (20 s, PASS): 5 and 10 `MEMBER-TRANSPORT` lines, no `-NONE`, so declared
+members all had logs there; no process or mount of this run left. Another session's K106 runs were on that host at the
+same time. Not run: a soak, an RDMA host, the `DC` group, the new sampler cadence on a cluster.
 
 ## Phase 2 commands (prepared, not run)
 
