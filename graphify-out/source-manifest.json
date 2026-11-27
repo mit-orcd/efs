@@ -573,6 +573,15 @@
     "scripts/evidence/s8/sample.sh": 1,
     "scripts/evidence/s8/sample10.py": 1,
     "scripts/evidence/s8/slopes.py": 16,
+    "scripts/evidence/stage3/gh/capture.h": 4,
+    "scripts/evidence/stage3/gh/correlate.c": 26,
+    "scripts/evidence/stage3/gh/correlate.h": 0,
+    "scripts/evidence/stage3/gh/correlate.py": 7,
+    "scripts/evidence/stage3/gh/h_hooks.py": 6,
+    "scripts/evidence/stage3/gh/live.py": 7,
+    "scripts/evidence/stage3/gh/native_control.c": 10,
+    "scripts/evidence/stage3/gh/prepare.py": 5,
+    "scripts/evidence/stage3/gh/reduce.py": 6,
     "scripts/evidence/stage3/measurement.py": 7,
     "scripts/evidence/stage3/probe.c": 3,
     "scripts/evidence/stage3/telemetry_stub.c": 1,
@@ -2097,6 +2106,8 @@
     "tests/test_span_selection.py": 1,
     "tests/test_sparse_metadata.py": 1,
     "tests/test_stage3_getchunks_proofs.py": 1,
+    "tests/test_stage3_gh_capture.py": 15,
+    "tests/test_stage3_h_correlation.py": 21,
     "tests/test_stage3_measurement.py": 13,
     "tests/test_stage3_round_phases.py": 6,
     "tests/test_stage3_tiny_ticket_rounds.py": 1,
@@ -2214,12 +2225,12 @@
   },
   "extraction_warnings": [
     "warning: 1 file(s) had syntax errors and may be partially extracted: include/efs/protocol.h (error region at line 391, 924 symbol(s) extracted)",
-    "warning: 94 code file(s) yielded no symbols (0.29 MB) \u2014 a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+89 more)"
+    "warning: 95 code file(s) yielded no symbols (0.29 MB) \u2014 a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+90 more)"
   ],
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "542084c654b397f7cde652659397c3d536b678d8bda1065bac47438e4020b0b7",
+    "Makefile": "e57ef18f383d8c008c5ca537688108e14ff0a8bc044e5d7339230fea4133a608",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -2839,6 +2850,15 @@
     "scripts/evidence/s8/sample.sh": "8450dd6686127e40c92b34ec9ce951c5f112a277a198d51a5880183244924155",
     "scripts/evidence/s8/sample10.py": "3e6da4de5798bcd9604c0f37ce8afd371bff141b24a5a113378ae14d0b68f75b",
     "scripts/evidence/s8/slopes.py": "98f9d7360004611099b5c7b158a821bf488280c1ab3058fffa5ed63e28617522",
+    "scripts/evidence/stage3/gh/capture.h": "3e7f8e440a20ce136a8079c563512528b37c4f91ac160395bddd955e0f7c51e2",
+    "scripts/evidence/stage3/gh/correlate.c": "8a0393eab654cc4b074d683157271ddbb6722367e6e636ee973579b9d2fef9fb",
+    "scripts/evidence/stage3/gh/correlate.h": "2c7adfb49fe56c36345fb7ea9293653fb0eb1266dbd5ba46a3f4d6d549e27b27",
+    "scripts/evidence/stage3/gh/correlate.py": "97503c23e170a375dc8dfed41ca0c4236e1cedc64eb60397521fd3cfa439c014",
+    "scripts/evidence/stage3/gh/h_hooks.py": "cf717dbad786563192ff812faf5cd2026168234487187fa193cb359a58784176",
+    "scripts/evidence/stage3/gh/live.py": "240702ddc6b7396e7e17ee6baef6f72f1c7a170c02a9c76a9d27423740d8f721",
+    "scripts/evidence/stage3/gh/native_control.c": "17c1ea00ff25d0ab1358848e35ebf11aea535cd0b47d860e741ac9ac6f3964e6",
+    "scripts/evidence/stage3/gh/prepare.py": "eb70c1b4082d32e10dd73b822188e1d38c395f4a8d2241784baa230372aaf38a",
+    "scripts/evidence/stage3/gh/reduce.py": "9e12416fa83751118f65ff80946efdf763028df9aea020279d69c82db83cca5f",
     "scripts/evidence/stage3/measurement.py": "6a80db655f1c392fbb2d0beabdfc5d87ebd5d073f828dd088ba0ce1493be4c8a",
     "scripts/evidence/stage3/probe.c": "4a100268072a3fd16e11d5f6d891c7c37da14c02d2e238f6e9660f84c10ec4dc",
     "scripts/evidence/stage3/telemetry_stub.c": "d3475e9cacfb9970f965b04755c75385df4ee32e66788866dc8850973efc1d13",
@@ -3368,7 +3388,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "5bc1a2d943fc7a0c335009c5178946582911c36a4e7a471bba2bd5b0e44ef17e",
+    "tests/budgets.tsv": "db8d3c2f2955bcd12deee56c901b0c584591fdbe015e5105d6cefabdcb3e3d7d",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -4378,6 +4398,8 @@
     "tests/test_span_selection.py": "bced037667e2d94aa6921ee6583efb27a4e299114e72241f962ae511e7df7bb1",
     "tests/test_sparse_metadata.py": "3958ff4f6f5d5d643a0725779cec11431abf7e2451512fe655787e19838e3e02",
     "tests/test_stage3_getchunks_proofs.py": "2467225ccff4e812ea4907d1775ca6bdfaa202ff086f9ba891e62193693dbba7",
+    "tests/test_stage3_gh_capture.py": "f0fe9d4cd9fdf1433b7a618f6f9d2bdad2fb2eae573616120a82c572b09abaea",
+    "tests/test_stage3_h_correlation.py": "694cdf23ac120b5ef34936637fea80fe29f7db5228fc8f7647e00e9b188ca0c8",
     "tests/test_stage3_measurement.py": "6ce7de831a92baa78f7c768f70589b87087c8011614eca8c6820e8fe4d2d58f3",
     "tests/test_stage3_round_phases.py": "ef0debda8bb22843c2fedc8449767271c9e22b6ce590fc38cc8534c6dd78cb2b",
     "tests/test_stage3_tiny_ticket_rounds.py": "695d9d01130db9e6bfad013135bc3808fa9bad2b916c85f946f7b7195e4a06f8",
@@ -4499,10 +4521,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3393
+    "calls": 3409
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "5e1c886139bdd107e1ab485d09ef2efa3373b0c2"
+  "source_commit": "e712d5127b4058e04c0b60d48c523b1f454ab8ac"
 }
