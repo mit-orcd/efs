@@ -21,7 +21,7 @@ static void request(uint64_t ino,unsigned phase)
     struct request r={ino,phase};unsigned char response;
     uint64_t id=ghh_send(fd,42,&r,sizeof(r),NULL,0);
     transfer(fd,&r,sizeof(r),1);ghh_sent(id,0);
-    uint64_t w=ghh_wait(1,0);transfer(fd,&response,1,0);ghh_waited(w,0);assert(response==0);
+    uint64_t w=ghh_reply_wait(fd);transfer(fd,&response,1,0);ghh_waited(w,0);assert(response==0);
 }
 static uint64_t file_bind(uint64_t ino)
 {return ghh_file(1,ino,7,uuid,2,ino);}
@@ -96,6 +96,25 @@ int main(int argc,char **argv)
     assert(argc==3);
     if(!strcmp(argv[1],"joberror")){int result=-5;GHH_AUTO(s,ghh_begin(GHH_JOB,1,0));s.result=&result;return 0;}
     if(!strcmp(argv[1],"idlewait")){for(unsigned i=0;i<10000;i++)ghh_waited(ghh_wait(1,0),0);return 0;}
+    if(!strcmp(argv[1],"multisocket")){
+        int listener=socket(AF_INET,SOCK_STREAM,0);assert(listener>=0);
+        struct sockaddr_in a={0};a.sin_family=AF_INET;a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+        assert(!bind(listener,(struct sockaddr*)&a,sizeof(a)));socklen_t len=sizeof(a);
+        assert(!getsockname(listener,(struct sockaddr*)&a,&len));assert(!listen(listener,2));
+        int tx[2],rx[2];uint64_t ids[2];
+        GHH_AUTO(scope,ghh_begin(GHH_WRITE,1,0));
+        for(unsigned i=0;i<2;i++){
+            tx[i]=socket(AF_INET,SOCK_STREAM,0);assert(tx[i]>=0);assert(!connect(tx[i],(struct sockaddr*)&a,sizeof(a)));
+            rx[i]=accept(listener,NULL,NULL);assert(rx[i]>=0);
+            assert(!ghh_reply_wait(tx[i])); /* declaration: no pending request */
+            ids[i]=ghh_send(tx[i],42,NULL,0,NULL,0);ghh_sent(ids[i],0);
+        }
+        for(unsigned i=0;i<2;i++){
+            uint64_t w=ghh_reply_wait(tx[i]);assert(w);ghh_waited(w,0);
+            assert(!ghh_reply_wait(tx[i]));close(tx[i]);close(rx[i]);
+        }
+        close(listener);return 0;
+    }
     if(!strcmp(argv[1],"overlap")){
         int listener=socket(AF_INET,SOCK_STREAM,0);assert(listener>=0);
         struct sockaddr_in a={0};a.sin_family=AF_INET;a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);

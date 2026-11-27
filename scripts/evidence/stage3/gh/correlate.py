@@ -64,7 +64,7 @@ def summarize(captures,session,source,participants,expected_files):
         for seq,r in events.items():
             key=proc+(seq,);ref=proc+(r['ref'],) if r['ref'] else None
             k=r['kind'];x=r['x'];tid=r['thread']
-            if k in (3,4,6,8) and ref is not None and (not stack[tid] or stack[tid][-1]!=ref):raise ValueError('event outside active thread scope')
+            if k in (3,4,6,8,12) and ref is not None and (not stack[tid] or stack[tid][-1]!=ref):raise ValueError('event outside active thread scope')
             if k==1:
                 if x[0] not in PHASE or x[5]:raise ValueError('scope kind/payload')
                 if x[0]!=50 and (any(x[2:]) or r['hash']!=ZERO):raise ValueError('scope payload')

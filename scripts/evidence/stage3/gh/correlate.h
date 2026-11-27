@@ -22,6 +22,7 @@ void ghh_entry(unsigned kind,uint64_t group,uint64_t index,uint64_t term,uint64_
 uint64_t ghh_send(int fd,unsigned type,const void *p,size_t n,const void *q,size_t m);
 void ghh_sent(uint64_t id,int rc);
 struct ghh_scope ghh_receive(int fd,unsigned type,const void *p,size_t n);
+uint64_t ghh_reply_wait(int fd);
 uint64_t ghh_wait(unsigned kind,uint64_t target);
 void ghh_waited(uint64_t id,int rc);
 int ghh_cond_wait(pthread_cond_t *c,pthread_mutex_t *m,uint64_t target);

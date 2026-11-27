@@ -24,7 +24,7 @@ static int output=-1;
 /* Fixed, non-recycling table. Same directed endpoints on a different socket
  * refuse the capture, rather than reusing an ordinal across TCP lifetimes. */
 #define GHH_STREAMS 4096u
-struct stream { atomic_uint state, busy; unsigned char endpoints[38];
+struct stream { atomic_uint state, busy, pending; unsigned char endpoints[38];
     uint64_t device, inode, cookie, ordinal; int incoming; };
 static struct stream streams[GHH_STREAMS];
 static unsigned send_slots[GHH_CAPACITY];
@@ -163,7 +163,7 @@ uint64_t ghh_send(int fd,unsigned type,const void *p,size_t n,const void *q,size
 void ghh_sent(uint64_t id,int rc)
 {
     uint64_t x[6]={(uint64_t)(int64_t)rc,0,0,0,0,0};
-    if(id){emit(7,id,x,NULL);unsigned slot=send_slots[id-1];if(slot)atomic_store(&streams[slot-1].busy,0);}
+    if(id){emit(7,id,x,NULL);unsigned slot=send_slots[id-1];if(slot){atomic_store(&streams[slot-1].pending,rc?0:(unsigned)id);atomic_store(&streams[slot-1].busy,0);}}
 }
 struct ghh_scope ghh_receive(int fd,unsigned type,const void *p,size_t n)
 {
@@ -178,6 +178,32 @@ struct ghh_scope ghh_receive(int fd,unsigned type,const void *p,size_t n)
  * Elapsed call time includes runnable time: it is not perf sched sleep time. */
 uint64_t ghh_wait(unsigned kind,uint64_t target)
 {if(!current)return 0;uint64_t x[6]={kind,target?target:last_send,0,0,0,0};return emit(8,current,x,NULL);}
+/* A reply belongs to a socket's pending request, never a thread's most recent
+ * send: PUT sends on several connections before harvesting replies. */
+uint64_t ghh_reply_wait(int fd)
+{
+    int saved=errno;unsigned char endpoints[38];uint64_t target=0;
+    if(endpoint(fd,0,endpoints) || endpoint(fd,1,endpoints+19))goto done;
+    for(unsigned i=0;i<GHH_STREAMS;i++) {
+        struct stream *v=&streams[i];
+        if(atomic_load_explicit(&v->state,memory_order_acquire)!=2 || v->incoming || memcmp(v->endpoints,endpoints,38))continue;
+        struct stat st;uint64_t cookie=0;
+        if(fstat(fd,&st))goto fail;
+#ifdef SO_COOKIE
+        socklen_t size=sizeof(cookie);
+        if(getsockopt(fd,SOL_SOCKET,SO_COOKIE,&cookie,&size) || size!=sizeof(cookie))goto fail;
+#endif
+        if(v->device!=(uint64_t)st.st_dev || v->inode!=(uint64_t)st.st_ino || v->cookie!=cookie)goto fail;
+        target=atomic_exchange(&v->pending,0);break;
+    }
+    goto done;
+fail:
+    atomic_store(&lost,1);
+done:
+    errno=saved;
+    /* No pending request includes the excluded CLIENT_HELLO exchange. */
+    return current && target ? ghh_wait(1,target) : 0;
+}
 void ghh_waited(uint64_t id,int rc)
 {uint64_t x[6]={(uint64_t)(int64_t)rc,0,0,0,0,0};if(id)emit(9,id,x,NULL);}
 int ghh_cond_wait(pthread_cond_t *c,pthread_mutex_t *m,uint64_t target)

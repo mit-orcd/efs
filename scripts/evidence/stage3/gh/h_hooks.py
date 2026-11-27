@@ -66,8 +66,11 @@ def instrument(files):
            '    uint64_t ghh_id = ghh_observe_raw() && type != EFS_MSG_CLIENT_HELLO ? ghh_send(fd,type,part1,part1_len,part2,part2_len) : 0;',
            '    ghh_sent(ghh_id,ghh_rc);')
     for name,args in [('efs_conn_recv_msg','c, type, payload, payload_len'),
-                      ('efs_conn_recv_msg_into','c, type, status, hdr, hdr_len, body, body_len')]:
-        s=wrap(s,name,args,'    uint64_t ghh_id = ghh_wait(1, 0);','    ghh_waited(ghh_id, ghh_rc);')
+                      ('efs_conn_recv_msg_into','c, type, status, hdr, hdr_len, body, body_len'),
+                      ('efs_conn_recv_put_reply','c, type, status, path, epoch, ack'),
+                      ('efs_conn_recv_u8_reply','c, type, status'),
+                      ('efs_conn_recv_segment_reply','c, hdr, body, body_cap, owned')]:
+        s=wrap(s,name,args,'    uint64_t ghh_id = c && !c->is_server ? ghh_reply_wait(c->fd) : 0;','    ghh_waited(ghh_id, ghh_rc);')
     result[p]=s
     p='src/client/efs_fuse/namespace.c';s=result[p]
     s=scope(s,'efs_fuse_create_at','parent_ino, name, mode, fi, out_ino, created','GHH_CREATE')

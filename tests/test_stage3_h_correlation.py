@@ -101,6 +101,16 @@ class Correlation(unittest.TestCase):
         next(r for stream in rows for r in stream if r.get('kind')==6)['x'][2]+=1
         with self.assertRaises(ValueError):self.reduce(rows)
 
+    def test_reply_wait_uses_socket_not_thread_last_send(self):
+        before=set(self.directory.glob('capture.h.*.jsonl'))
+        subprocess.run([str(self.directory/'probe'),'multisocket','0'],check=True,timeout=10)
+        raw=next(iter(set(self.directory.glob('capture.h.*.jsonl'))-before)).read_bytes()
+        _,events=h.parse(raw,self.session,self.source)
+        sends=[r['seq'] for r in events.values() if r['kind']==6]
+        waits=[r['x'][1] for r in events.values() if r['kind']==8]
+        self.assertEqual(waits,sends)
+        self.assertEqual(len(waits),2)
+
     def test_native_job_failure_is_preserved(self):
         before=set(self.directory.glob('capture.h.*.jsonl'))
         subprocess.run([str(self.directory/'probe'),'joberror','0'],check=True,timeout=10)
