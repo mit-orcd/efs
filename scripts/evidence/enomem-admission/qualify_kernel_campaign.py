@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Bounded disposable-VM input qualification controller; never starts a soak.
+
+Runs one exported launcher campaign. Discovery records unknown file objects;
+a separate acceptance run requires a candidate frozen before both roots start.
+"""
+import hashlib,json,os,re,subprocess,sys,time
+from pathlib import Path
+from external_inputs import freeze,verify,inode_catalog
+from kernel_input_trace import program,parse,assess
+from readiness import check
+
+
+def main(root,helper,trace,phase):
+    root,helper,trace=map(Path,(root,helper,trace));nonce=root.name.removeprefix('efs-enomem-')
+    check(os.geteuid()==0 and re.fullmatch('[0-9a-f]{32}',nonce),'root/nonce')
+    check(str(root)=='/var/tmp/efs-enomem-'+nonce and str(helper)=='/var/tmp/efs-launcher-control-'+nonce and str(trace)=='/var/tmp/efs-input-trace-'+nonce,'isolated paths')
+    check(phase in ('discovery','verify'),'phase')
+    for p in (helper,trace):check(not p.is_symlink() and p.stat().st_uid==0 and not p.stat().st_mode&0o022,'root-owned control directory')
+    check(not (trace/'prelaunch.json').exists(),'fresh trace directory')
+    receipt=json.loads((trace/'source-receipt.json').read_text())
+    for name,digest in receipt['files'].items():
+        p=helper/name;check(Path(name).name==name and p.is_file() and not p.is_symlink(),'staged file')
+        check(hashlib.sha256(p.read_bytes()).hexdigest()==digest,'staged file hash '+name)
+    policy=dict(name='systemd-live-launch-control-v1',executor='/usr/lib/systemd/systemd-executor')
+    (trace/'probe.bt').write_text(program(nonce))
+    (trace/'driver-start-receipt.json').write_text(json.dumps(dict(source=receipt,driver_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),policy=policy)))
+    # The root-filesystem census prevents old external inodes linked into the
+    # owner tree from being misclassified as generated campaign files.
+    catalog=inode_catalog();(trace/'inode-catalog.json').write_text(json.dumps(catalog))
+    paths=set(json.loads((trace/'candidate-paths.json').read_text()))
+    paths.update(str(p) for p in helper.glob('*.py'))
+    paths.update(str(p) for p in (root/'source').rglob('*') if p.is_file())
+    paths.update(['/usr/bin/python3',policy['executor']])
+    inputs=freeze(paths)
+    config=dict(root=str(root),helper=str(helper),trace_directory=str(trace),phase=phase,backend='kernel',external_manifest=inputs,runtime_policy=policy)
+    (trace/'config.json').write_text(json.dumps(config));(trace/'config.json').chmod(0o600)
+    # Keep the outer manifest separate from the config to avoid a self-hash.
+    inputs.update(freeze([trace/'config.json',trace/'probe.bt',trace/'candidate-paths.json']))
+    pre=dict(policy=policy,manifest=inputs,mount_namespace=os.stat('/proc/self/ns/mnt').st_ino,
+             source=receipt,observer=dict(memory_max=1024**3,cpu_percent=100,runtime_seconds=1350,trace_bytes_max=256*1024**2),
+             total_memory_envelopes=3*1024**3+512*1024**2+1024**3)
+    (trace/'prelaunch.json').write_text(json.dumps(pre))
+    obs='efs-input-observer-'+nonce;out=trace/'events.log';err=trace/'observer.log'
+    subprocess.run(['systemd-run','--unit='+obs,'-p','MemoryMax=1G','-p','CPUQuota=100%','-p','RuntimeMaxSec=1350','-p','StandardOutput=append:'+str(out),'-p','StandardError=append:'+str(err),'bpftrace','-q','-B','line',str(trace/'probe.bt')],check=True)
+    campaign_rc=None
+    try:
+        end=time.monotonic()+30
+        while not out.exists() or 'READY' not in out.read_text():
+            check(time.monotonic()<end and (not err.exists() or not err.stat().st_size),'observer readiness');time.sleep(.1)
+        command=['systemd-run','--wait','--pipe','--unit=efs-qual-parent-'+nonce,'-p','RuntimeMaxSec=1300','-p','MemoryMax=512M','-p','CPUQuota=100%','--setenv=PYTHONDONTWRITEBYTECODE=1','python3',str(helper/'qualify_campaign.py'),str(root),'1000','normal',str(trace/'config.json')]
+        (trace/'campaign-command.json').write_text(json.dumps(command))
+        with (trace/'campaign.log').open('wb') as log:
+            campaign_rc=subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,timeout=1320).returncode
+    finally:
+        metrics=subprocess.run(['systemctl','show',obs,'-p','MemoryPeak','-p','CPUUsageNSec','-p','ControlGroup','-p','InvocationID','-p','Result'],capture_output=True,text=True)
+        (trace/'observer-metrics.txt').write_text(metrics.stdout+metrics.stderr)
+        subprocess.run(['systemctl','kill','--signal=SIGINT',obs],check=False)
+        end=time.monotonic()+10
+        while time.monotonic()<end and (not out.exists() or 'DONE' not in out.read_text()):time.sleep(.1)
+        subprocess.run(['systemctl','stop',obs],check=False)
+    result=dict(campaign_rc=campaign_rc,policy=policy,verdict='REFUSED')
+    try:
+        verify(inputs)
+        check(sum(p.stat().st_blocks*512 for p in trace.rglob('*') if p.is_file())<=256*1024**2,'trace disk bound')
+        events=parse(out.read_text(),err.read_text())
+        bindings=json.loads((Path('/run')/('efs-enomem-'+nonce)/'kernel-bindings.json').read_text())
+        result.update(assess(events,bindings,inputs,pre['mount_namespace'],[str(root)],accepted=phase=='verify',preexisting_external=catalog,runtime_policy=policy))
+        # Add names for OPEN/MMAP-only objects by exact prelaunch inode identity.
+        candidate=set(result['candidates'])
+        for key in result['unresolved']:
+            candidate.update(catalog.get(':'.join(map(str,key)),[]))
+        (trace/'next-candidate-paths.json').write_text(json.dumps(sorted(candidate)))
+        result['event_count']=len(events)
+        if campaign_rc:result['verdict']='FAIL'
+    except Exception as error:result['error']=type(error).__name__+': '+str(error)
+    (trace/'assessment.json').write_text(json.dumps(result,indent=2))
+    print(json.dumps({k:v for k,v in result.items() if k not in ('trusted_runtime','candidates','unresolved')},indent=2),flush=True)
+    return 0 if result['verdict'] in ('PASS','DISCOVERY_ONLY') else 1
+
+
+if __name__=='__main__':raise SystemExit(main(*sys.argv[1:]))
