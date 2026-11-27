@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """K171: each mutant of a client pool's use of progress.h (writeback queue, PUT
-shard, put tickets, publication slots, REPORT record budget) must fail the test
+shard, put tickets, publication slots, REPORT record budget, buffer admission,
+the PUT's retries and its stamps) must fail the test
 named with it.
 
 Each runs on a copy of src/, include/, deps/ and tests/, in its own process group under
@@ -23,12 +24,14 @@ WORKER, QUEUE, SHARD = 'test_wb_worker_budget', 'test_write_queue', 'test_put_po
 OWNER, TICKET, RPC = 'src/client/put_ticket_owner.c', 'test_k171_ticket_wait', 'test_put_ticket_rpc'
 SLOTS, SNAP, LOOP = 'test_k171_report_wait', 'test_report_snapshot_locks', 'test_k122_report_loop'
 BUFS, BUF, ADMIT, ADMITW = 'src/client/bufpool.c', 'test_k171_buffer_admission', 'src/client/efs_fuse/write.c', 'test_pressure_wait_budget'
+RETRY, REPLY = 'test_put_retry_budget', 'test_put_reply_deadline'
 
 MUTANTS = {
     'writeback: a popped job is not followed': (
         WB, 'efs_line_busy(&g_wb.room, (unsigned)wid, job.rec);', '', WORKER),
     'writeback: the worker does not join its job': (
-        WB, 'efs_wait_scope_join(&joined, job.rec, 0);', 'efs_wait_scope_join(&joined, NULL, 0);', WORKER),
+        WB, 'efs_wait_scope_join(&joined, job.rec, job.absolute_ms);',
+        'efs_wait_scope_join(&joined, NULL, 0);', WORKER),
     'writeback: a pop wakes nobody': (
         WB, 'job.rec);\n        efs_line_wake(&g_wb.room);', 'job.rec);', WORKER),
     'writeback: a job carries no record': (
@@ -40,11 +43,52 @@ MUTANTS = {
     'PUT: a popped job is not followed': (
         PUT, 'efs_line_busy(&g_put_sh[si].room, 0, job->rec);', '', SHARD),
     'PUT: the worker does not join its job': (
-        PUT, 'efs_wait_scope_join(&joined, job->rec, 0);', 'efs_wait_scope_join(&joined, NULL, 0);', SHARD),
+        PUT, 'efs_wait_scope_join(&joined, job->rec, job->absolute_ms);',
+        'efs_wait_scope_join(&joined, NULL, 0);', SHARD),
     'PUT: a pop wakes nobody': (
         PUT, 'job->rec);\n        efs_line_wake(&g_put_sh[si].room);', 'job->rec);', SHARD),
     'PUT: a job carries no record': (
         PUT, 'jobs[i].rec = efs_wait_record();', 'jobs[i].rec = NULL;', SHARD),
+    'PUT: the worker drops the end of its job': (
+        PUT, 'job->rec, job->absolute_ms);', 'job->rec, 0);', SHARD),
+    'PUT: a job carries no end': (
+        PUT, 'jobs[i].absolute_ms = scope ? scope->absolute_ms : 0;', 'jobs[i].absolute_ms = 0;', SHARD),
+    'PUT: a batch in a scope still gets 30 s': (
+        PUT, 'previous || scope ? previous', 'previous ? previous', SHARD),
+    'PUT: in a scope a BUSY third member uses up the attempts': (
+        PUT, '                counted -= scoped;\n', '', RETRY),
+    'PUT: in a scope a BUSY reply uses up the attempts': (
+        PUT, '\n            counted -= scoped;', '', RETRY),
+    'PUT: without a scope a BUSY reply does not count': (
+        PUT, '\n            counted -= scoped;', '\n            counted--;', RETRY),
+    'PUT: a BUSY third member never ends it': (
+        PUT, ' || (scoped && put_stalled(own))', '', RETRY),
+    'PUT: a BUSY reply never ends it': (
+        PUT, '            if (scoped && put_stalled(own))\n                return rc;\n', '', RETRY),
+    'PUT: an acknowledgement renews nothing': (
+        PUT, 'efs_wait_moved(own, efs_wait_now_ms());', '(void)own;', RETRY),
+    'PUT: every attempt renews it': (
+        PUT, 'if (acked[0] + acked[1] + acked[2] > had)', 'if (had >= 0)', RETRY),
+    'PUT: the events of its operation renew it': (
+        PUT, 'efs_wait_until(own, NULL);', 'efs_wait_until(own, efs_wait_record());', RETRY),
+    'PUT: a scope still gets the 30 s default': (
+        PUT, 'if (!previous && !efs_wait_current())', 'if (!previous)', RETRY),
+    'PUT: no default without a scope': (
+        PUT, 'if (!previous && !efs_wait_current())', 'if (0)', RETRY),
+    'stamp: an acknowledgement stamps nothing': (
+        PUT, 'efs_wait_event(); /* a new acknowledgement', '/* a new acknowledgement', REPLY),
+    'stamp: a BUSY reply': (
+        PUT, 'if (status == EFS_PUT_CHUNK_BUSY) {\n',
+        'if (status == EFS_PUT_CHUNK_BUSY) {\n        efs_wait_event();\n', REPLY),
+    'stamp: a quota reply': (
+        PUT, 'if (status == EFS_PUT_CHUNK_QUOTA_EXCEEDED) {\n',
+        'if (status == EFS_PUT_CHUNK_QUOTA_EXCEEDED) {\n        efs_wait_event();\n', REPLY),
+    'stamp: a stale reply': (
+        PUT, 'if (status == EFS_PUT_CHUNK_STALE) {\n',
+        'if (status == EFS_PUT_CHUNK_STALE) {\n        efs_wait_event();\n', REPLY),
+    'stamp: a carried acknowledgement': (
+        PUT, 'if (acked_out && acked_out[i]) {\n            acks++;\n',
+        'if (acked_out && acked_out[i]) {\n            efs_wait_event();\n            acks++;\n', REPLY),
     'a refused step of the caller\'s own job holds it': (
         'src/client/progress.c', 'if (v.end && !source->of_self)', 'if (v.end)', SHARD),
     'PUT: a queued job renews nobody': (
@@ -192,7 +236,7 @@ def judge(item):
     return killed, name, f'{test}: {why}', err
 
 
-for test in (WORKER, QUEUE, SHARD, TICKET, RPC, SLOTS, SNAP, LOOP, BUF, ADMITW):
+for test in (WORKER, QUEUE, SHARD, TICKET, RPC, SLOTS, SNAP, LOOP, BUF, ADMITW, RETRY, REPLY):
     rc, err = run(test)
     assert rc == 0, f'the unmutated {test} must pass:\n{err}'
 with ThreadPoolExecutor(4) as pool:

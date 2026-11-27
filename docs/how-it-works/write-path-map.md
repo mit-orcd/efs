@@ -110,7 +110,7 @@ State: no file-scope state; per-call buffers.
 
 Entry points: `efs_client_put_fragments_parallel`. Also called from other files: `data_chunk_size` `efs_client_put_fragments_parallel` `frag_ptrs`
 
-Functions: `data_chunk_size` `put_attempt_futile` `put_early_exit_note` `put_fragments_parallel_once` `put_fragments_parallel_run` `put_fragments_parallel_body` `efs_client_put_fragments_parallel` `hash_write_fragments`
+Functions: `data_chunk_size` `put_attempt_futile` `put_early_exit_note` `put_fragments_parallel_once` `put_stalled` `put_fragments_parallel_run` `put_fragments_parallel_body` `efs_client_put_fragments_parallel` `hash_write_fragments`
 
 Logs: `put-attempt`, `put_fragments ... only N/M peers live`, `... EC needs 3 distinct nodes`, `... member(s) ... unreachable/refused; placing again`, `put quota backpressure`, `put ino= ci= seq= rc=`.
 

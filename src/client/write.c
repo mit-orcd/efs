@@ -3348,6 +3348,7 @@ static int put_recv_reply(efs_node_id_t nid, struct efs_conn *conn,
 #endif
         efs_client_node_note_ok(nid);
         efs_client_conn_release(nid, conn);
+        efs_wait_event(); /* a new acknowledgement: the operation advanced */
         if (seq_out)
             *seq_out = seq;
         if (epoch_out)
@@ -4315,6 +4316,14 @@ static int put_quota_has_spares(const efs_node_id_t nodes[EFS_NUM_FRAGMENTS], ui
     return 0;
 }
 
+/* K171: B has passed with no new acknowledgement of this PUT's own fragments.
+ * Its operation's record also carries other PUTs, so it is not asked. */
+static int put_stalled(struct efs_wait *own)
+{
+    uint64_t until = efs_wait_until(own, NULL);
+    return until && efs_wait_now_ms() >= until;
+}
+
 /* Retries reuse the ticket: same object name, placement and bytes.
  * *quota_mask gets the slots whose member refused the object as full.
  * On EFS_OK seq/epoch hold each acknowledged slot's acknowledgement (0 for
@@ -4327,7 +4336,8 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                                       uint64_t seq[EFS_NUM_FRAGMENTS],
                                       uint64_t epoch[EFS_NUM_FRAGMENTS],
                                       uint64_t pos[EFS_NUM_FRAGMENTS],
-                                      uint32_t *unreachable_mask)
+                                      uint32_t *unreachable_mask,
+                                      struct efs_wait *own)
 {
     efs_ino_t ino = ticket->ino;
     uint32_t chunk_index = ticket->ci;
@@ -4345,12 +4355,18 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
         seq[i] = epoch[i] = pos[i] = 0;
     int reprobed = 0, quota_waited = 0;
-    for (int attempt = 1; attempt <= 128; attempt++) {
+    /* In a wait scope a BUSY member does not use up the 128 attempts: those
+     * resends end when put_stalled does. Everything else counts as before. */
+    const int scoped = efs_wait_current() != NULL;
+    for (int attempt = 1, counted = 0; counted < 128; attempt++, counted++) {
+        int had = acked[0] + acked[1] + acked[2];
         memset(quota, 0, sizeof(quota));
         *quota_mask = 0;
         struct efs_put_phase_token attempt_phase=efs_put_phase_begin(EFS_PP_ATTEMPT);
         rc = put_fragments_parallel_once(ticket, fragments, failed, acked, quota, seq, epoch, pos);
         efs_put_phase_end(attempt_phase,rc);
+        if (acked[0] + acked[1] + acked[2] > had)
+            efs_wait_moved(own, efs_wait_now_ms());
         for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
             if (acked[i])
                 node_note_back(nodes[i]);
@@ -4408,10 +4424,11 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
              * budget that runs out fails the write, nothing acknowledged. */
             int mi = __builtin_ctz(missing);
             if (failed[mi] == 3 && nodes[mi] != 0 && !efs_client_node_is_down(nodes[mi])) {
-                if (efs_client_rpc_past_deadline())
+                if (efs_client_rpc_past_deadline() || (scoped && put_stalled(own)))
                     return EFS_ERR_BUSY;
                 int pause_rc = EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000));
                 if (pause_rc != EFS_OK) return pause_rc;
+                counted -= scoped;
                 continue;
             }
             /* A member skipped only by this client's down-mark (a cooldown
@@ -4444,8 +4461,11 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
         /* Pressure is a healthy negative reply. Keep the same ticket and
          * placement, retry only inside the inherited whole-operation budget. */
         if (rc == EFS_ERR_BUSY) {
+            if (scoped && put_stalled(own))
+                return rc;
             int pause_rc = EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000));
             if (pause_rc != EFS_OK) return pause_rc;
+            counted -= scoped;
             continue;
         }
         ++hard_attempts;
@@ -4521,8 +4541,10 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
     if (!ticket) return EFS_ERR_INVAL;
     memset(ticket, 0, sizeof(*ticket));
     uint64_t previous = efs_client_rpc_deadline_ms();
-    if (!previous)
+    if (!previous && !efs_wait_current())
         efs_client_rpc_set_deadline_ms(report_clock_ms() + EFS_IO_TIMEOUT_MS);
+    struct efs_wait own; /* K171: renewed by this PUT's acknowledgements only */
+    efs_wait_begin(&own);
     const uint64_t snap_order = efs_put_snap_order; /* K122: every placement of these bytes carries it */
     efs_put_snap_order = 0;
     int rc = EFS_OK;
@@ -4561,7 +4583,7 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
             break;
         struct efs_put_phase_token run_phase=efs_put_phase_begin(EFS_PP_RUN);
         rc = put_fragments_parallel_run(ticket, fragments, &quota_mask, ack_seq, ack_epoch,
-                                        ack_pos, &away_mask);
+                                        ack_pos, &away_mask, &own);
         efs_put_phase_end(run_phase,rc);
         if (rc == EFS_OK && away_mask && placement < EFS_NUM_FRAGMENTS - 1 &&
             !efs_client_rpc_past_deadline()) {
@@ -4632,6 +4654,7 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
     if (rc != EFS_OK && getenv("EFS_PUT_TICKET_DBG"))
         fprintf(stderr, "put ino=%llu ci=%u seq=%llu rc=%d\n", (unsigned long long)ino,
                 chunk_index, (unsigned long long)ticket->id.seq, rc);
+    efs_wait_end(&own, NULL);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }
@@ -4733,6 +4756,7 @@ struct chunk_put_job {
     struct efs_chunk_entry flush_obs; /* row the merge fetched (or unused) */
     struct put_batch *bp;
     struct efs_progress *rec; /* the submitter's, NULL without a scope */
+    uint64_t absolute_ms;     /* the end of the submitter's scope; 0 none */
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
     uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
     struct efs_put_ticket ticket; /* admitted ticket of object_gen (K13) */
@@ -9467,7 +9491,7 @@ static void *put_pool_thread(void *arg)
         /* The job's I/O is the submitter's progress. */
         assert(!efs_wait_current());
         struct efs_wait_scope joined;
-        efs_wait_scope_join(&joined, job->rec, 0);
+        efs_wait_scope_join(&joined, job->rec, job->absolute_ms);
 
         uint64_t previous = efs_client_rpc_deadline_ms();
         efs_client_rpc_set_deadline_ms(job->deadline);
@@ -9554,7 +9578,9 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
     uint32_t i;
     if (!batch)
         return 0;
-    uint64_t deadline = previous ? previous : report_clock_ms() + 30000;
+    /* In a scope the waits end by lack of progress, not by a total of 30 s. */
+    const struct efs_wait_scope *scope = efs_wait_current();
+    uint64_t deadline = previous || scope ? previous : report_clock_ms() + 30000;
     efs_client_rpc_set_deadline_ms(deadline);
     if (batch == 1 || put_pool_ensure() != 0) {
         for (i = 0; i < batch; i++) {
@@ -9576,6 +9602,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
         jobs[i].bp = &bp;
         jobs[i].deadline = deadline;
         jobs[i].rec = efs_wait_record();
+        jobs[i].absolute_ms = scope ? scope->absolute_ms : 0;
         jobs[i].pressure_alloc = efs_buf_pressure_alloc_active();
         pthread_mutex_lock(&g_put_sh[si].mu);
         /* The thread deadline, the batch's, clips the wait; in a scope it

@@ -62,8 +62,12 @@ static void tell(int what) {
  __atomic_store_n(&told,what,__ATOMIC_RELEASE);
  UNTIL(__atomic_load_n(&did,__ATOMIC_ACQUIRE)>before);
 }
+static uint64_t expect_absolute;static unsigned saw_absolute;
 static void *chunk_put_worker(void *p) {
- struct chunk_put_job *j=p;assert(deadline&&!efs_client_rpc_past_deadline());
+ /* In a wait scope no 30 s deadline is put on a job; without one it is. */
+ struct chunk_put_job *j=p;const struct efs_wait_scope *in=efs_wait_current();
+ assert((in?!deadline:deadline!=0)&&!efs_client_rpc_past_deadline());
+ if(in){assert(in->absolute_ms==expect_absolute);if(expect_absolute)__sync_fetch_and_add(&saw_absolute,1);}
  __sync_fetch_and_add(&writes,1);
  if(j->ci==100){held_job();j->rc=EFS_OK;return NULL;}
  if(j->flush_len){
@@ -191,7 +195,24 @@ static void scoped_scenario(unsigned which) {
  for(int i=0;i<actual;i++){pthread_mutex_lock(&g_put_sh[i].mu);pthread_cond_broadcast(&g_put_sh[i].cv);pthread_mutex_unlock(&g_put_sh[i].mu);}
  for(int i=0;i<actual;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
 }
+static void *submit_bounded(void *p) {
+ struct sub *u=p;struct efs_wait_scope s;efs_wait_scope_enter(&s,expect_absolute);
+ assert(!put_pool_run(u->jobs,u->n)&&!deadline);
+ efs_wait_scope_leave(&s);return NULL;
+}
 static void scenario(unsigned which) {
+ if(which==10){ /* every job, queued or inline, runs under the submitter's end */
+  static struct sub u,one;u.n=3;one.n=1;
+  expect_absolute=efs_wait_now_ms()+100000;
+  assert(!put_pool_ensure());
+  assert(!pthread_create(&u.t,NULL,submit_bounded,&u)&&!pthread_join(u.t,NULL));
+  assert(!pthread_create(&one.t,NULL,submit_bounded,&one)&&!pthread_join(one.t,NULL));
+  assert(saw_absolute==4&&!u.jobs[0].rc&&!u.jobs[1].rc&&!u.jobs[2].rc&&!one.jobs[0].rc);
+  __atomic_store_n(&g_put_pool.shutdown,1,__ATOMIC_RELEASE);
+  for(int i=0;i<g_put_pool.nworkers;i++){pthread_mutex_lock(&g_put_sh[i].mu);pthread_cond_broadcast(&g_put_sh[i].cv);pthread_mutex_unlock(&g_put_sh[i].mu);}
+  for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
+  return;
+ }
  if(which>=5){scoped_scenario(which);return;}
  struct chunk_put_job jobs[4]={{0}};
  if(which==4){
@@ -242,7 +263,7 @@ shutdown:
  for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
 }
 int main(void) {
- for(unsigned i=0;i<10;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
+ for(unsigned i=0;i<11;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
  return 0;
 }
 '''

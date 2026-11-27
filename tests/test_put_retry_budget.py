@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Actual outer PUT retry loop: no sleeps, reprobes or retries past ownership budget."""
+"""Actual outer PUT retry loop: no sleeps, reprobes or retries past ownership budget.
+K171: in a wait scope a BUSY member does not use up the 128 attempts; the PUT ends
+EFS_WAIT_B_MS after its own last acknowledgement (stepped clock, real progress.c)."""
 from pathlib import Path
 import os,subprocess,tempfile
 root=Path(__file__).resolve().parents[1];current=(root/'src/client/write.c').read_text()
@@ -11,6 +13,7 @@ code=r'''
 #include "efs/protocol.h"
 #include "efs/put_ticket.h"
 #include "put_phase.h"
+#include "progress.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,12 +26,20 @@ static int node_is_full(efs_node_id_t n){return !!(blocked_full&(1ull<<n));}
 static int node_is_away(efs_node_id_t n){return !!(blocked_away&(1ull<<n));}
 __thread uint64_t efs_put_snap_order; /* K122: the snapshot order the caller sets */
 static uint64_t deadline;static unsigned calls,admits,releases,invalidations,reprobes;static efs_node_id_t admitted_on[8];static unsigned fulls,spare_left;static int full_slot=-1;static int terminal=EFS_ERR_NET;static int recover_busy,hard_fail,admit_rc;
-static uint64_t report_clock_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
+/* stepped != 0: the clock of the scoped cases, which only sleeps advance. */
+static uint64_t stepped;
+uint64_t efs_wait_now_ms(void){struct timespec t;if(stepped)return stepped;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
+int efs_wait_sleep(pthread_cond_t *cv,pthread_mutex_t *mu,uint64_t until){(void)cv;(void)mu;(void)until;abort();}
+uint64_t efs_net_deadline_ms(void){return deadline;} /* progress.c */
+static int test_usleep(unsigned us){if(stepped){stepped+=us/1000;return 0;}return usleep(us);}
+#define usleep test_usleep
+static uint64_t report_clock_ms(void){return efs_wait_now_ms();}
+static unsigned ack_at,sibling;static uint64_t acked_ms,seen_deadline;
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int efs_client_rpc_past_deadline(void){return deadline&&report_clock_ms()>=deadline;}
 static int efs_client_put_admit(efs_ino_t ino,uint32_t ci,const efs_node_id_t nodes[3],const uint8_t checksums[3][EFS_HASH_SIZE],uint32_t len,uint32_t off,uint32_t dlen,struct efs_put_ticket *t)
-{(void)checksums;assert(ino==1&&!ci&&len==1&&!off&&!dlen&&(nodes[2]==3||nodes[2]==4)&&deadline);admitted_on[admits%8]=nodes[2];admits++;if(admit_rc)return admit_rc;memset(t,0,sizeof(*t));t->ino=ino;t->object=77;t->id.seq=admits;memcpy(t->nodes,nodes,12);return EFS_OK;}
+{(void)checksums;assert(ino==1&&!ci&&len==1&&!off&&!dlen&&(nodes[2]==3||nodes[2]==4)&&(deadline||efs_wait_current()));admitted_on[admits%8]=nodes[2];admits++;if(admit_rc)return admit_rc;memset(t,0,sizeof(*t));t->ino=ino;t->object=77;t->id.seq=admits;memcpy(t->nodes,nodes,12);return EFS_OK;}
 static void efs_client_put_release(uint64_t seq,int landed){assert(seq==admits&&!landed);releases++;}
 /* K34: down_third marks member 3 down in this client; reprobe_ok says
  * whether it answers a probe. */
@@ -64,15 +75,18 @@ static void degraded_ack_log(efs_ino_t ino,uint32_t ci,uint64_t gen,const efs_no
 {(void)ino;(void)ci;(void)gen;(void)nodes;assert(fi==2&&why&&!strncmp(why,"why=",4));logs++;}
 static void degraded_why(int failed,char *buf,size_t cap){snprintf(buf,cap,"why=%d",failed);}
 static int put_fragments_parallel_once(const struct efs_put_ticket *t,const uint8_t **fragments,int *failed,int *acked,int *quota,uint64_t *seq,uint64_t *epoch,uint64_t *pos)
-{(void)pos;(void)fragments;assert(t->object==77&&t->id.seq==admits);assert(deadline&&acked&&quota&&seq&&epoch);calls++;if((degrade_hard||busy_third||mark_once)&&t->nodes[2]==3){dials3++;if(silent_dial)efs_client_op_silent_mark(3);}for(unsigned i=0;i<3;i++)failed[i]=hard_fail||(degrade_hard&&i==2&&t->nodes[2]==3)?1:2;usleep(5000);
+{(void)pos;(void)fragments;assert(t->object==77&&t->id.seq==admits);assert((deadline||efs_wait_current())&&acked&&quota&&seq&&epoch);calls++;seen_deadline=deadline;
+ if(sibling)efs_wait_event(); /* another PUT of the same operation advances */
+ if((degrade_hard||busy_third||mark_once)&&t->nodes[2]==3){dials3++;if(silent_dial)efs_client_op_silent_mark(3);}for(unsigned i=0;i<3;i++)failed[i]=hard_fail||(degrade_hard&&i==2&&t->nodes[2]==3)?1:2;usleep(5000);
  int rc=recover_busy && calls>2 ? EFS_OK : terminal;
+ if(ack_at && calls==ack_at){acked[0]=1;seq[0]=calls*3+1;epoch[0]=9;acked_ms=report_clock_ms();}
  /* full_slot: that member refuses as full after the other two ACK. */
  if(full_slot>=0 && t->nodes[full_slot]==3 && (!quota_recover_after || calls<=(unsigned)quota_recover_after)){for(unsigned i=0;i<3;i++){if((int)i==full_slot)quota[i]=1;else if(!acked[i]){acked[i]=1;seq[i]=calls*3+i+1;epoch[i]=9;}}return EFS_OK;}
  /* Acks from an earlier attempt of the same object still count. */
  if(rc==EFS_OK)for(unsigned i=0;i<3;i++)if(!degrade||i!=2||t->nodes[2]!=3){acked[i]=1;seq[i]=calls*3+i+1;epoch[i]=9;}
  if(rc==EFS_OK && busy_third){busy_third--;failed[2]=3;if(!busy_third){acked[2]=1;seq[2]=calls*3+3;epoch[2]=9;}}
  return rc;}
-'''+fn('report_retry_pause')+fn('static int degraded_record')+fn('put_quota_has_spares')+fn('put_fragments_parallel_run')+fn('put_fragments_parallel_body')+fn('efs_client_put_fragments_parallel')+r'''
+'''+fn('report_retry_pause')+fn('static int degraded_record')+fn('put_quota_has_spares')+(fn('put_stalled') if 'put_stalled(' in s else '')+fn('put_fragments_parallel_run')+fn('put_fragments_parallel_body')+fn('efs_client_put_fragments_parallel')+r'''
 #define PUT(t) efs_client_put_fragments_parallel(1,0,nodes,fragments,1,checksums,0,0,t)
 int main(void){
  efs_node_id_t nodes[3]={1,2,3};const uint8_t *fragments[3]={0};const uint8_t checksums[3][EFS_HASH_SIZE]={{0}};struct efs_put_ticket t;
@@ -211,6 +225,51 @@ int main(void){
  deadline=report_clock_ms()+500;
  assert(PUT(&t)==EFS_ERR_BUSY&&releases==rel+1&&drops==dr+1);
  stripe_rc=EFS_OK;
+ /* K171. One pass: a 5 ms attempt and a 50 ms pause, so B is about 545 of them. */
+#define ENDS_B_AFTER(from) (stepped-(from)>=EFS_WAIT_B_MS && stepped-(from)<EFS_WAIT_B_MS+100)
+ stepped=1000000;full_slot=-1;
+ /* Without a scope the 128 attempts stand, whatever the deadline. */
+ terminal=EFS_ERR_BUSY;calls=0;deadline=stepped+10*EFS_WAIT_B_MS;
+ assert(PUT(&t)==EFS_ERR_BUSY&&calls==128);
+ /* and a PUT with no deadline still gets one */
+ terminal=EFS_OK;calls=0;deadline=0;
+ assert(PUT(&t)==EFS_OK&&seen_deadline==stepped-5+EFS_IO_TIMEOUT_MS&&!deadline);
+ {
+  struct efs_wait_scope scope;efs_wait_scope_enter(&scope,0);
+  /* all BUSY: past 128, ends B after the start; no deadline is put on it */
+  terminal=EFS_ERR_BUSY;calls=0;deadline=0;uint64_t from=stepped;rel=releases;
+  assert(PUT(&t)==EFS_ERR_BUSY&&calls>128&&ENDS_B_AFTER(from)&&!seen_deadline&&releases==rel+1);
+  /* an acknowledgement of its own renews it */
+  calls=0;ack_at=300;from=stepped;
+  assert(PUT(&t)==EFS_ERR_BUSY&&acked_ms>from&&ENDS_B_AFTER(acked_ms));
+  ack_at=0;
+  /* another PUT of the operation advancing does not */
+  calls=0;sibling=1;from=stepped;
+  assert(PUT(&t)==EFS_ERR_BUSY&&ENDS_B_AFTER(from));
+  sibling=0;
+  /* two acknowledgements and a BUSY third: past 128, B after the two, and
+   * nothing is acknowledged degraded */
+  terminal=EFS_OK;degrade=1;busy_third=100000;calls=0;from=stepped;n0=notes;
+  assert(PUT(&t)==EFS_ERR_BUSY&&calls>128&&ENDS_B_AFTER(from+5)&&notes==n0);
+  /* the third arrives late but inside B: stored */
+  busy_third=300;calls=0;
+  assert(PUT(&t)==EFS_OK&&calls==300&&notes==n0);
+  busy_third=0;degrade=0;
+  /* a full cluster still has 128 attempts */
+  full_slot=2;spare_left=0;nodes[2]=3;calls=0;
+  assert(PUT(&t)==EFS_ERR_QUOTA&&calls==128);
+  full_slot=-1;
+  /* hard failures stay at four */
+  terminal=EFS_ERR_NET;hard_fail=1;calls=0;
+  assert(PUT(&t)==EFS_ERR_NET&&calls==4);
+  hard_fail=0;
+  efs_wait_scope_leave(&scope);
+  /* the scope's end clips B */
+  efs_wait_scope_enter(&scope,stepped+1000);
+  terminal=EFS_ERR_BUSY;calls=0;from=stepped;
+  assert(PUT(&t)==EFS_ERR_BUSY&&stepped-from>=1000&&stepped-from<1100);
+  efs_wait_scope_leave(&scope);
+ }
  return 0;
 }
 '''
@@ -219,6 +278,6 @@ int main(void){
 assert 'rc = put_fragments_parallel_once(ticket, fragments, failed, acked, quota, seq, epoch, pos);' in s
 with tempfile.TemporaryDirectory(prefix='efs-put-retry-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(['cc','-std=gnu11','-D_GNU_SOURCE','-pthread','-Wall','-Wextra','-Werror','-DEFS_WAIT_HOOKS','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/client/progress.c'),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
 print('PUT retry: admission inside the budget, one ticket per object across retries, inherited backoff, no expired sends/reprobes, terminal STALE/QUOTA/NET release the ticket, a full member is placed around or ENOSPC, a BUSY third member completed or the write failed, never degraded, a down-marked third member probed once (K34), an unreachable one resent once, then placed around where a spare exists (K35) PASS')

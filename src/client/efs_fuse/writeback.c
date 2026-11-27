@@ -33,6 +33,7 @@ struct efs_wb_job {
     int *done_rc;
     pthread_cond_t *done_cv;
     struct efs_progress *rec; /* the submitter's, NULL without a scope */
+    uint64_t absolute_ms;     /* the end of the submitter's scope; 0 none */
 };
 
 /* g_wb.mu covers every field, ready and shutdown included; not_empty and idle
@@ -310,7 +311,7 @@ static void *efs_wb_thread(void *arg)
         /* The job's I/O is the submitter's progress. */
         assert(!efs_wait_current());
         struct efs_wait_scope joined;
-        efs_wait_scope_join(&joined, job.rec, 0);
+        efs_wait_scope_join(&joined, job.rec, job.absolute_ms);
 
         /* Partial-chunk RMW is not atomic. Full-chunk overwrites of
          * distinct ranges are independent — the per-ino lock used to
@@ -496,6 +497,8 @@ int efs_wb_enqueue_owned(efs_ino_t ino, uint64_t offset, size_t size,
     g_wb.q[g_wb.tail].done_rc = &job_rc;
     g_wb.q[g_wb.tail].done_cv = &done_cv;
     g_wb.q[g_wb.tail].rec = efs_wait_record();
+    g_wb.q[g_wb.tail].absolute_ms =
+        efs_wait_current() ? efs_wait_current()->absolute_ms : 0;
     g_wb.tail = (g_wb.tail + 1) % EFS_WB_DEPTH;
     g_wb.count++;
     efs_line_served(&g_wb.room);

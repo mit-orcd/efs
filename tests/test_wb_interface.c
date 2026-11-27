@@ -83,6 +83,7 @@ void lookup_memo_mutation_begin(void) { __atomic_add_fetch(&memo_begin, 1, __ATO
 void lookup_memo_mutation_end(void) { __atomic_add_fetch(&memo_end, 1, __ATOMIC_RELAXED); }
 const char *efs_strerror(int rc) { (void)rc; return "error"; }
 
+static uint64_t seen_absolute; /* of the last job's wait scope */
 int efs_client_write_no_replicate(efs_ino_t ino, uint64_t offset, size_t size,
                                   const char *buf)
 {
@@ -90,6 +91,7 @@ int efs_client_write_no_replicate(efs_ino_t ino, uint64_t offset, size_t size,
     assert(buf[0] == 'X' && t_deadline);
     pthread_mutex_lock(&gate_mu);
     put_calls++;
+    seen_absolute = efs_wait_current() ? efs_wait_current()->absolute_ms : 0;
     int rc = ino == fail_ino ? EFS_ERR_IO : EFS_OK;
     if (ino == block_ino) {
         entered = 1;
@@ -341,6 +343,19 @@ static void test_drains_race_stop(void)
     assert(efs_wb_pending(0) == 0 && efs_wb_sync() == EFS_OK);
 }
 
+static void test_scope_end(void)
+{
+    /* K171: the job runs under the end of its submitter's wait scope. */
+    struct efs_wait_scope scope;
+    efs_wb_stop();
+    uint64_t end = stats_now_ms() + 100000;
+    efs_wait_scope_enter(&scope, end);
+    assert(write_one(1) == EFS_OK && seen_absolute == end);
+    efs_wait_scope_leave(&scope);
+    assert(write_one(1) == EFS_OK && !seen_absolute);
+    efs_wb_stop();
+}
+
 static void test_memo_balance(void)
 {
     assert(memo_begin == put_calls && memo_end == put_calls);
@@ -356,6 +371,7 @@ int main(int argc, char **argv)
     RUN(test_drain_across_stop);
     RUN(test_failed_start);
     RUN(test_drains_race_stop);
+    RUN(test_scope_end);
     RUN(test_memo_balance);
     if (g_list)
         return 0;
