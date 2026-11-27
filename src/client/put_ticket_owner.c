@@ -280,7 +280,10 @@ static int stream_wait(struct stream_wait *me, struct efs_wait *w, uint64_t end_
  * One ADMIT entry per object was eight Raft entries per 1 MiB write. Tickets
  * queue per Raft group; one queued thread at a time sends every ticket
  * queued for its group (up to EFS_PUT_TICKET_BATCH_MAX) as one ADMIT_BATCH,
- * so the queue fills while the previous batch is in flight. The sender
+ * so the queue fills while the previous batch is in flight. In a wait scope a
+ * queued thread follows the sender (K171): its wait is renewed by the
+ * sender's progress and by a batch answered ahead of it, and a ticket no
+ * sender has taken leaves the queue when it ends. The sender
  * first waits, bounded by EFS_PUT_ADMIT_LINGER_US, for the running members
  * of its own cohort (the other chunks of its write). A ticket the batch did
  * not admit, a failed batch RPC and a lone ticket all take the single ADMIT
@@ -290,7 +293,7 @@ static int stream_wait(struct stream_wait *me, struct efs_wait *w, uint64_t end_
 struct admit_slot {
     struct admit_slot *next;
     struct efs_put_ticket *ticket;
-    int done, admitted;
+    int taken, done, admitted; /* taken: in a sender's batch, which reads it */
 };
 static struct {
     pthread_mutex_t mu;
@@ -298,7 +301,11 @@ static struct {
     struct admit_slot *head[ADMIT_GROUPS], **tail[ADMIT_GROUPS];
     uint32_t queued[ADMIT_GROUPS];
     int sending[ADMIT_GROUPS];
-} g_admit = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, {0}, {0}, {0}, {0}};
+    struct efs_cv answered;                /* what a scoped queued thread sleeps on */
+    struct efs_watch sender[ADMIT_GROUPS]; /* of the sender's record */
+    uint64_t batches[ADMIT_GROUPS];        /* answered so far: all ahead of the queue */
+} g_admit = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER,
+             .answered = EFS_CV_INIT};
 static __thread struct efs_put_admit_cohort *tl_cohort;
 static __thread int tl_cohort_queued;
 
@@ -337,11 +344,22 @@ static void admit_deadline(struct timespec *ts, long us)
     ts->tv_nsec %= 1000000000L;
 }
 
-/* 1 when a batch admitted *t; 0: use the single form. */
+/* Caller holds g_admit.mu; me is in the queue. */
+static void admit_unqueue(uint32_t g, struct admit_slot *me)
+{
+    struct admit_slot **at = &g_admit.head[g];
+    while (*at != me) at = &(*at)->next;
+    *at = me->next;
+    if (g_admit.tail[g] == &me->next) g_admit.tail[g] = at;
+    g_admit.queued[g]--;
+}
+
+/* 1 when a batch admitted *t; 0: use the single form; an error: the wait for
+ * a sender ended before one took *t, which was not sent. */
 static int admit_batched(struct efs_put_ticket *t)
 {
     uint32_t g = efs_raft_shard_group(ticket_shard(t));
-    struct admit_slot me = {NULL, t, 0, 0};
+    struct admit_slot me = {NULL, t, 0, 0, 0};
     struct efs_put_admit_cohort *mine = tl_cohort;
 
     if (g >= ADMIT_GROUPS) return 0;
@@ -351,12 +369,39 @@ static int admit_batched(struct efs_put_ticket *t)
     g_admit.tail[g] = &me.next;
     g_admit.queued[g]++;
     cohort_arrived();
+    int follow = efs_wait_current() != NULL, ended = EFS_OK;
+    uint64_t batches = g_admit.batches[g];
+    struct efs_progress sender;
+    struct efs_wait wait;
+    efs_progress_set(&sender, &g_admit.answered);
+    efs_wait_begin(&wait);
     while (!me.done) {
         if (g_admit.sending[g]) {
-            pthread_cond_wait(&g_admit.cv, &g_admit.mu);
+            if (!follow) {
+                pthread_cond_wait(&g_admit.cv, &g_admit.mu);
+                continue;
+            }
+            if (batches != g_admit.batches[g]) {
+                batches = g_admit.batches[g];
+                efs_wait_moved(&wait, efs_wait_now_ms());
+            }
+            efs_progress_set(&sender, &g_admit.answered);
+            if (g_admit.sender[g].rec)
+                efs_progress_merge(&sender, g_admit.sender[g].rec, &g_admit.answered);
+            int rc = efs_wait_cond(&wait, &g_admit.answered, &g_admit.mu, &sender, 0);
+            if (rc == EFS_OK || batches != g_admit.batches[g])
+                continue;
+            if (!me.taken) {
+                admit_unqueue(g, &me);
+                ended = rc;
+                break;
+            }
+            follow = 0; /* the sender reads the slot until its batch is answered */
             continue;
         }
         g_admit.sending[g] = 1;
+        if (efs_wait_record())
+            efs_watch_set(&g_admit.sender[g], efs_wait_record(), &g_admit.answered);
         struct timespec until;
         admit_deadline(&until, EFS_PUT_ADMIT_LINGER_US);
         while (mine && mine->running && g_admit.queued[g] < EFS_PUT_TICKET_BATCH_MAX &&
@@ -369,6 +414,7 @@ static int admit_batched(struct efs_put_ticket *t)
             take[n] = g_admit.head[g];
             g_admit.head[g] = take[n]->next;
             batch[n] = *take[n]->ticket;
+            take[n]->taken = 1;
             n++;
         }
         if (!g_admit.head[g]) g_admit.tail[g] = &g_admit.head[g];
@@ -388,10 +434,14 @@ static int admit_batched(struct efs_put_ticket *t)
             take[i]->done = 1;
         }
         g_admit.sending[g] = 0;
+        g_admit.batches[g]++;
+        efs_watch_drop(&g_admit.sender[g]); /* before the sender can leave */
+        efs_cv_broadcast(&g_admit.answered);
         pthread_cond_broadcast(&g_admit.cv);
     }
+    efs_wait_end(&wait, &sender);
     pthread_mutex_unlock(&g_admit.mu);
-    return me.admitted;
+    return ended != EFS_OK ? ended : me.admitted;
 }
 
 int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
@@ -413,8 +463,12 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
      * know this session first (K5); the client caches that per shard. */
     uint32_t state = 0;
     rc = efs_client_session_admit(ticket_shard(out), &out->id);
-    if (rc == EFS_OK && admit_batched(out))
-        return EFS_OK;
+    if (rc == EFS_OK) {
+        int batched = admit_batched(out);
+        if (batched > 0)
+            return EFS_OK;
+        rc = batched; /* 0 is EFS_OK: the single form */
+    }
     if (rc == EFS_OK) ledger_mark_sent(out->id.seq);
     struct stream_wait full = {NULL, ticket_shard(out), out->id.seq, 0};
     struct efs_wait wait;

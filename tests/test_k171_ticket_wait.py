@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """K171: an admission waits for a ledger slot or for its full lane-shard stream
-on the settle that makes room, not on a 20 ms sleep.
+on the settle that makes room, not on a 20 ms sleep; one queued behind another
+thread's ticket batch waits while that sender moves.
 
 The ticket owner is compiled into the test with a stopped clock and with a
 settle period of ten minutes, so only the events themselves lead to a settle or
@@ -81,20 +82,33 @@ int efs_client_session_admit(uint32_t shard,const struct efs_opid *id){
 }
 int efs_client_rpc_put_ticket_settle(const struct efs_put_ticket *t,uint32_t n,uint32_t *done)
 {(void)t;*done=n;__atomic_add_fetch(&retired,n,__ATOMIC_ACQ_REL);return EFS_OK;}
+static int batch_held,batch_release,batch_pulse;static uint32_t batch_n;
 int efs_client_rpc_put_ticket_batch(const struct efs_put_ticket *t,uint32_t n,int settle,uint32_t *mask)
-{(void)t;assert(settle);*mask=(uint32_t)((1ull<<n)-1);__atomic_add_fetch(&retired,n,__ATOMIC_ACQ_REL);return EFS_OK;}
+{(void)t;
+ if(!settle){ /* an admission batch: answered when the test says */
+  batch_n=n;__atomic_store_n(&batch_held,1,__ATOMIC_RELEASE);
+  while(!__atomic_load_n(&batch_release,__ATOMIC_ACQUIRE)){
+   if(__atomic_load_n(&batch_pulse,__ATOMIC_ACQUIRE)){efs_wait_event();__atomic_store_n(&batch_pulse,0,__ATOMIC_RELEASE);}
+   sched_yield();
+  }
+  *mask=(uint32_t)((1ull<<n)-1);return EFS_OK;
+ }
+*mask=(uint32_t)((1ull<<n)-1);__atomic_add_fetch(&retired,n,__ATOMIC_ACQ_REL);return EFS_OK;}
 void efs_client_stripe_closed(const struct efs_put_ticket *t){(void)t;}
 /* Only what the test marks done is settled. */
 int efs_client_put_referenced(efs_ino_t ino,uint32_t ci,uint64_t object){(void)ino;(void)ci;(void)object;return 1;}
 static const efs_node_id_t nodes[3]={1,2,3};
 static uint8_t cks[3][EFS_HASH_SIZE];
 static int admit(uint32_t ci,struct efs_put_ticket *t){return efs_client_put_admit(4097,ci,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,t);}
-struct caller { pthread_t th; uint32_t ci; int scoped, rc, done; uint64_t deadline; struct efs_put_ticket t; };
+struct caller { pthread_t th; uint32_t ci; int scoped, rc, done; uint64_t deadline; struct efs_put_ticket t;
+ struct efs_put_admit_cohort *cohort; };
 static void *call(void *arg){
  struct caller *c=arg;struct efs_wait_scope scope;
  deadline=c->deadline;
  if(c->scoped)efs_wait_scope_enter(&scope,0);
+ if(c->cohort)efs_client_put_cohort_enter(c->cohort);
  c->rc=admit(c->ci,&c->t);
+ if(c->cohort)efs_client_put_cohort_leave();
  if(c->scoped)efs_wait_scope_leave(&scope);
  __atomic_store_n(&c->done,1,__ATOMIC_RELEASE);return NULL;
 }
@@ -166,6 +180,60 @@ static void a_never_sent_ticket_frees_its_slot(void){
  finish(&x);finish(&w);assert(x.rc==EFS_ERR_IO && w.rc==EFS_OK && !retired);
  empty();
 }
+#elif BATCH_CASES
+static uint32_t grp;
+static void answered(uint64_t ms,unsigned stay){advance_line(&g_admit.mu,&g_admit.answered,ms,stay);}
+static unsigned queued(void){pthread_mutex_lock(&g_admit.mu);unsigned n=g_admit.queued[grp];pthread_mutex_unlock(&g_admit.mu);return n;}
+static void a_queued_ticket_follows_its_sender(void){
+ grp=efs_raft_shard_group(efs_kv_lane_shard(4097,0));
+ struct efs_put_admit_cohort two={0};
+ efs_client_put_cohort_enter(&two); /* the sender lingers until this one leaves */
+ struct caller a={.scoped=1,.cohort=&two},b={.scoped=1,.cohort=&two};
+ assert(!pthread_create(&a.th,NULL,call,&a));
+ UNTIL(queued()==1); /* the sender, lingering for its cohort */
+ start(&b);          /* asleep behind the sender */
+ efs_client_put_cohort_leave(); /* which now takes both into its batch */
+ UNTIL(__atomic_load_n(&batch_held,__ATOMIC_ACQUIRE));
+ assert(batch_n==2 && !DONE(b));
+ /* Nothing moves: given up after B, out of the queue and never sent. B's
+  * own wait is over too, but the sender holds its slot. */
+ struct caller c={.scoped=1};start(&c);
+ answered(EFS_WAIT_B_MS-1,2);assert(!DONE(c));
+ answered(1,0);finish(&c);
+ assert(c.rc==EFS_ERR_BUSY && !queued() && g_ledger.n==2 && !DONE(b));
+ /* The sender's progress renews it. */
+ struct caller d={.scoped=1};start(&d);
+ answered(4*EFS_WAIT_B_MS/5,1);
+ __atomic_store_n(&batch_pulse,1,__ATOMIC_RELEASE);
+ UNTIL(!__atomic_load_n(&batch_pulse,__ATOMIC_ACQUIRE));
+ answered(4*EFS_WAIT_B_MS/5,1);assert(!DONE(d));
+ answered(EFS_WAIT_B_MS/5,0);finish(&d);assert(d.rc==EFS_ERR_BUSY && !queued());
+ /* So does a batch answered ahead of it. */
+ struct caller e={.scoped=1};start(&e);
+ answered(4*EFS_WAIT_B_MS/5,1);
+ pthread_mutex_lock(&g_admit.mu);g_admit.batches[grp]++;pthread_mutex_unlock(&g_admit.mu);
+ answered(0,1);
+ answered(4*EFS_WAIT_B_MS/5,1);assert(!DONE(e));
+ answered(EFS_WAIT_B_MS/5,0);finish(&e);assert(e.rc==EFS_ERR_BUSY);
+ /* Without a scope it waits for its batch, whatever the time. */
+ struct caller f={0};assert(!pthread_create(&f.th,NULL,call,&f));
+ UNTIL(queued()==1);
+ answered(5*EFS_WAIT_B_MS,0);assert(!DONE(f) && !DONE(b));
+ __atomic_store_n(&batch_release,1,__ATOMIC_RELEASE);
+ finish(&a);finish(&b);finish(&f);
+ assert(a.rc==EFS_OK && b.rc==EFS_OK && f.rc==EFS_OK && !queued() && g_ledger.n==3);
+ /* The answer wakes a taken ticket still in its wait. */
+ batch_held=batch_release=0;
+ a=(struct caller){.scoped=1,.cohort=&two};b=a;
+ efs_client_put_cohort_enter(&two);
+ assert(!pthread_create(&a.th,NULL,call,&a));
+ UNTIL(queued()==1);
+ start(&b);
+ efs_client_put_cohort_leave();
+ UNTIL(__atomic_load_n(&batch_held,__ATOMIC_ACQUIRE));
+ __atomic_store_n(&batch_release,1,__ATOMIC_RELEASE);
+ finish(&a);finish(&b);assert(a.rc==EFS_OK && b.rc==EFS_OK && g_ledger.n==5);
+}
 #else
 #define OLD 4097u /* one more than a full stream, so one can go and it stays full */
 static struct efs_put_ticket old[OLD], other;
@@ -231,6 +299,9 @@ int main(void){
  a_newcomer_waits_behind_the_head();
  retired=0;a_never_sent_ticket_frees_its_slot();
  puts("K171 ticket ledger: a settled or never-sent ticket wakes the head; first come, first served; B, the thread deadline or one second PASS");
+#elif BATCH_CASES
+ a_queued_ticket_follows_its_sender();
+ puts("K171 ticket batch: a queued ticket follows its sender's progress and the batches ahead, leaves after B unsent, and stays while a sender holds it PASS");
 #else
  a_settle_renews_and_the_retry_is_admitted();
  one_second_without_a_bound();
@@ -250,12 +321,16 @@ sources=[str(root/f) for f in ('src/client/progress.c','src/meta/put_ticket.c','
 flags=['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),
   '-I'+str(root/'deps/blake3'),'-DBLAKE3_NO_SSE2','-DBLAKE3_NO_SSE41','-DBLAKE3_NO_AVX2',
   '-DBLAKE3_NO_AVX512','-DBLAKE3_USE_NEON=0','-DEFS_WAIT_B_MS=1000u','-DEFS_WAIT_HOOKS',
-  '-DSETTLE_PERIOD_MS=600000u','-DEFS_PUT_ADMIT_LINGER_US=1000u','-DOWNER="%s"'%owner,
+  '-DSETTLE_PERIOD_MS=600000u','-DOWNER="%s"'%owner,
   '-ffunction-sections','-fdata-sections']
 gc='-Wl,--gc-sections' if sys.platform.startswith('linux') else '-Wl,-dead_strip'
 with tempfile.TemporaryDirectory(prefix='efs-k171-ticket-') as d:
  p=Path(d)/'test.c';p.write_text(code)
- for name,extra in (('ledger',['-DLEDGER_CASES=1','-DLEDGER_MAX=4u']),('stream',['-DLEDGER_CASES=0'])):
+ linger='-DEFS_PUT_ADMIT_LINGER_US=%du'
+ for name,extra in (('ledger',['-DLEDGER_CASES=1','-DLEDGER_MAX=4u',linger%1000]),
+                    ('stream',['-DLEDGER_CASES=0',linger%1000]),
+                    # a sender that lingers until its cohort has arrived
+                    ('batch',['-DLEDGER_CASES=0','-DBATCH_CASES=1',linger%600000000])):
   exe=str(Path(d)/name)
   subprocess.run(shlex.split(os.environ.get('CC','cc'))+cflags()+flags+extra+[str(p)]+sources+
                  [gc,'-pthread','-lm','-o',exe],check=True)

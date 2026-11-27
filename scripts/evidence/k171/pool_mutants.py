@@ -2,11 +2,11 @@
 """K171: each mutant of a client pool's use of progress.h (writeback queue, PUT
 shard, put tickets, publication slots, REPORT record budget, buffer admission,
 the PUT's retries and its stamps, the REPORT's wait, a drain of one inode's
-writeback jobs, the PUT windows) must fail the test
+writeback jobs, the PUT windows, the ticket batch) must fail the test
 named with it.
 
 Each runs on a copy of src/, include/, deps/ and tests/, in its own process group under
-a time limit. A mutant is killed by an assertion, a contract abort or a hang; a
+a time limit. A mutant is killed by an assertion, a contract abort, a crash or a hang; a
 build error counts as survived.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -277,6 +277,25 @@ MUTANTS = {
     'window: a steal opens none': (PUT, 'int window_rc = put_win_open(ino);', 'int window_rc = EFS_OK;', CALLERS),
     'window: a direct flush opens none': (PUT, 'if (put_win_open(ino) != EFS_OK) {', 'if (0) {', CALLERS),
     'window: a steal goes on without one': (PUT, 'if (window_rc != EFS_OK) {', 'if (0) {', CALLERS),
+    'batch: the sender is not watched': (
+        OWNER, 'efs_watch_set(&g_admit.sender[g], efs_wait_record(), &g_admit.answered);', ';', TICKET),
+    'batch: the sender\'s progress renews nothing': (
+        OWNER, 'efs_progress_merge(&sender, g_admit.sender[g].rec, &g_admit.answered);', ';', TICKET),
+    'batch: a batch ahead renews nothing': (
+        OWNER, 'batches = g_admit.batches[g];\n                efs_wait_moved(&wait, efs_wait_now_ms());',
+        'batches = g_admit.batches[g];', TICKET),
+    'batch: a queued ticket outlives its wait': (OWNER, 'if (!me.taken) {', 'if (0) {', TICKET),
+    'batch: a taken ticket leaves': (OWNER, 'if (!me.taken) {', 'if (1) {', TICKET),
+    'batch: a ticket that left stays queued': (
+        OWNER, 'admit_unqueue(g, &me);', '(void)admit_unqueue;', TICKET),
+    'batch: an unsent ticket takes the single form': (
+        OWNER, 'rc = batched; /* 0 is EFS_OK: the single form */', '(void)batched;', TICKET),
+    'batch: a scoped ticket waits as without': (
+        OWNER, 'int follow = efs_wait_current() != NULL, ended', 'int follow = 0, ended', TICKET),
+    'batch: an answer wakes no scoped ticket': (
+        OWNER, 'efs_cv_broadcast(&g_admit.answered);\n        pthread_cond_broadcast', 'pthread_cond_broadcast', TICKET),
+    'batch: the sender stays watched': (
+        OWNER, 'efs_watch_drop(&g_admit.sender[g]); /* before', '/* before', TICKET),
 }
 
 
@@ -308,8 +327,9 @@ def judge(item):
     rc, err = run(test, path, source.replace(old, new))
     # A build error would prove nothing.
     killed = rc is None or (rc != 0 and 'error:' not in err and any(
-        s in err for s in ('ssert', 'FAIL ', 'progress-contract', 'TimeoutExpired')))
-    why = 'time limit' if rc is None else 'hang' if 'TimeoutExpired' in err else 'assertion'
+        s in err for s in ('ssert', 'FAIL ', 'progress-contract', 'TimeoutExpired', 'SIGSEGV')))
+    why = ('time limit' if rc is None else 'hang' if 'TimeoutExpired' in err else
+           'crash' if 'SIGSEGV' in err else 'assertion')
     return killed, name, f'{test}: {why}', err
 
 
