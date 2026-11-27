@@ -937,7 +937,10 @@ and encodes it 2+1.
    records; a replaced packed record is released. Other members are
    CANCELLED (dead bytes).
 4. `PACK_CANCEL` (MD 75) abandons remaining PENDING records (failed copy,
-   deposed packer).
+   deposed packer). Before each pass the leader's packer also cancels every
+   segment that still has one, its own included: none of its copies is in
+   flight then, and an admission or cancel reported failed may have
+   committed.
 
 A copy with two fragments acknowledged and the third not (a member down
 before the heartbeat says so, or refusing) switches only after
@@ -1017,9 +1020,14 @@ candidates are kept. Priority is `0.5 × live fraction + 0.5 × coldness`:
 - the live-fraction term clears tiny holes first;
 - coldness is age over 24 h, capped at 1; compacted output counts as cold.
 
-So a cluster left idle or read-only long enough ends with no holes. Live
-records are read back and switched into cold segments, the same way
-packing switches files. Compaction runs on three triggers:
+So a cluster left idle or read-only long enough ends with no holes but
+those in segments it cannot move. Live records are read back and switched
+into cold segments, the same way packing switches files. One pass builds one
+output and takes a source whole or not at all (its live records must fit),
+so each source it copies is freed and the ledgers' dead bytes do not grow. A
+candidate that yields nothing (every file open, or the segment unreadable),
+or a lone underfilled one with nothing to merge with, is passed over for ten
+idle periods, so it does not keep the ones ranked below it waiting. Compaction runs on three triggers:
 
 - **Idle:** after 60 s without busy load, a batch of up to 256 output
   segments, capped at 10 s of work per batch, repeated every 60 s while
