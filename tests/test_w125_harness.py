@@ -326,7 +326,7 @@ def test_final_reread(tmp):
     """--writer-done: a remote final read that matches no version is transient only if the writer was modifying the file
     during that read and the re-read after its exit is exactly its last version. Stubbed reads; GENERATED writer log."""
     import contextlib, io
-    names = ["w0/d000/f%06d" % i for i in range(7)]
+    names = ["w0/d000/f%06d" % i for i in range(8)]
     m = load_workload(); done = tmp / "rr/a.stopped"
     m.configure([str(tmp / "rr/c"), "0", "--remote", "--writer-done", str(done), "--mismatch-dir", str(tmp / "rr/mm")])
     last, older = (lambda n: m.contents(n, 2)), (lambda n: m.contents(n, 1))
@@ -338,6 +338,7 @@ def test_final_reread(tmp):
         names[3]: (older, during),           # an older version: stale
         names[4]: (None, during),            # gone at the re-read
         names[5]: (lambda n: m.contents(n, 0), None),   # never modified
+        names[7]: (OSError(5, "EIO"), during),       # the re-read fails
     }
     done.parent.mkdir(parents=True, exist_ok=True)
     done.write_text("".join("%s\t1\tappend\t1\t%f\t%f\n%s\t2\trewrite\t1\t%f\t%f\n" % (n, now - 200, now - 199, n, *w)
@@ -349,25 +350,27 @@ def test_final_reread(tmp):
         if reads[n] == 1: return b"partial"
         second = cases[n][0]
         if second is None: raise FileNotFoundError(n)
+        if isinstance(second, OSError): raise second
         return second(n)
     m.read_file = read
     m.live.extend(cases)
     out = io.StringIO()
     with contextlib.redirect_stdout(out): bad, missing = m.final_verify()
     said = {l.split()[1].rstrip(":"): l for l in out.getvalue().splitlines()}
-    assert bad == 5 and not missing and m.st["transient"] == 1 and m.verdict(bad) == 1, (bad, said)
-    assert [n for n in cases if said[n].startswith("TRANSIENT")] == [names[0]], said
+    assert bad == 6 and not missing and m.st["transient"] == 1 and m.verdict(bad) == 1, (bad, said)
+    assert [said[n].split()[0] for n in cases] == ["TRANSIENT", "BAD-STAYS", "BAD-HEALED", "BAD-STAYS", "BAD-GONE",
+                                                   "BAD-HEALED", "BAD-STAYS"], said
     assert all("first read 7 bytes" in said[n] for n in cases), "the first reading stays in the output"
     assert "v2 rewrite" in said[names[1]] and "then: no" in said[names[2]] and "NOT the writer's last version v2" in said[names[3]]
-    assert "re-read failed" in said[names[4]] and "then: no; re-read" in said[names[5]] and "exactly the writer's last version v0" in said[names[5]]
+    assert "re-read failed" in said[names[7]] and "then: no; re-read" in said[names[5]] and "exactly the writer's last version v0" in said[names[5]]
     sources = [meta_of(tmp / "rr/mm", i)["source"] for i in range(1, m.st["saved"] + 1)]
-    assert sources.count("final") == 6 and sources.count("final-reread") == 2, sources
+    assert sources.count("final") == 7 and sources.count("final-reread") == 2, sources
     # the writer never stopped: every mismatch is bad
     m = load_workload(); m.WRITER_WAIT_S = 0
     m.configure([str(tmp / "rr/c2"), "0", "--remote", "--writer-done", str(tmp / "rr/never")])
     m.read_file = lambda n: b"partial"; m.live.append(names[6])
     with contextlib.redirect_stdout(io.StringIO()) as out: bad, _ = m.final_verify()
-    assert bad == 1 and "writer not stopped" in out.getvalue()
+    assert bad == 1 and out.getvalue().startswith("BAD-STAYS ") and "writer not stopped" in out.getvalue()
     # the writing client records each modification's window
     m, f, _ = w155_setup(tmp / "rr", "log", names[0]); one_modify(m)
     n, v, op, ok, t0, t1 = m.writes[0]

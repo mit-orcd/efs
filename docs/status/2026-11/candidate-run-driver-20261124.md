@@ -345,11 +345,14 @@ modifying. Now:
   A's process to exit and only then renames that file to `out/a.stopped`.
 * B's first pass runs as before. A read that matches no version is kept, and read again once `a.stopped` exists
   (`--writer-done`, at most 600 s).
-* `transient_while_writer_wrote` (printed with both readings, not a failure): a modification of that file by A overlapped
-  the first read **and** the second read is exactly A's last successful version.
-* Everything else is `verified_bad`, as before, with both readings in the line: still different; different content that is
-  an older version; no modification overlapped the first read, even when the re-read is right (stricter than asked); the
-  re-read fails (a file A deleted after the first read reads `re-read failed`, and counts); A not stopped in 600 s.
+* Each is printed with both readings under a class. `TRANSIENT` (counted in `transient_while_writer_wrote`, not a
+  failure): a modification of that file by A overlapped the first read **and** the second read is exactly A's last
+  successful version.
+* The other classes are `verified_bad`, as before: `BAD-HEALED` (the second read is right, but no modification overlapped
+  the first: stricter than asked); `BAD-GONE` (the file was deleted before the second read, so nothing can be shown);
+  `BAD-STAYS` (the second read differs, an older version included, or fails; or A did not stop in 600 s). Only
+  `BAD-STAYS` is a mismatch that survived a re-read.
+* A file's creation needs no window: it is written as `NAME.tmp`, closed and renamed, and B lists no `.tmp`.
 * Both clients save mismatching bytes (`out/mismatch-a`, `out/mismatch-b`; source `final` and `final-reread`).
   `--no-reread` runs the earlier one-read check with the same logs.
 * No sync is added: `close()` is the contract under test. A first-pass read that matches **any** version still passes, as

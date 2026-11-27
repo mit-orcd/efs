@@ -22,9 +22,13 @@ each in --deleted-out. Exit 1 on any mismatch or unexpected error.
 start, end), written when the workers have stopped. --writer-done FILE
 (--remote): that log of the writing client, which the caller puts in place
 only once the writer's process has exited. A final read matching no version
-is then read again after FILE exists: "transient while the writer wrote" only
-if a modification of the file overlapped the first read and the second read is
-exactly the writer's last version; anything else is verified_bad. Both are printed.
+is then read again after FILE exists, and printed with both readings under a class:
+TRANSIENT (a modification of the file overlapped the first read and the second
+read is exactly the writer's last version; not a failure), BAD-HEALED (the same,
+but nothing was modifying it), BAD-GONE (deleted before the second read),
+BAD-STAYS (the second read differs or fails, or the writer did not stop). Every
+BAD- class counts in verified_bad. A name is listed only after its writer's
+close and rename (.tmp is skipped), so creations need no window.
 --modifiers N: N threads modify live files in place (W125 closure C1): each
 version applies one operation to the previous content - rewrite, append,
 truncate shorter, truncate longer, overwrite in the middle - so a file's
@@ -617,21 +621,23 @@ def recheck(first):
         m = mods.get(name, [])
         during = ["v%d %s %s..%s" % (v, op, utc(x), utc(y)) for v, op, _, x, y in m if x <= t1 and y >= t0]
         last = max((v for v, _, ok, _, _ in m if ok), default=0)
-        same = False
+        cls = "BAD-STAYS"
         if not stopped: second = "writer not stopped after %d s" % WRITER_WAIT_S
         else:
             t = time.time()
             try: got = read_file(name)
+            except FileNotFoundError: cls, second = "BAD-GONE", "gone at the re-read"
             except OSError as e: second = "re-read failed: %s" % e
             else:
                 same = got == contents(name, last)
                 second = "re-read %d bytes, %s the writer's last version v%d" % (len(got), "exactly" if same else "NOT", last)
-                if not same: save_mismatch(name, got, last, contents(name, last), source="final-reread", read_time=t, locked=False)
+                if same: cls = "TRANSIENT" if during else "BAD-HEALED"
+                else: save_mismatch(name, got, last, contents(name, last), source="final-reread", read_time=t, locked=False)
         line = "%s: first read %d bytes matching no version %s..%s; writer modifying it then: %s; %s" % (
             name, length, utc(t0), utc(t1), ", ".join(during) or "no", second)
-        if same and during: bump("transient"); print("TRANSIENT", line, flush=True)
-        else:
-            bad += 1; errs.append("final mismatch " + line); print("BAD", line, flush=True)
+        print(cls, line, flush=True)
+        if cls == "TRANSIENT": bump("transient")
+        else: bad += 1; errs.append("final mismatch %s %s" % (cls, line))
     return bad
 
 def verdict(bad):
