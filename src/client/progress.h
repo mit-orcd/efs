@@ -25,10 +25,12 @@
  * When a waiter learns of an event. An event wakes nobody (a lock release
  * does). A waiter reads its source when woken and at its expiry, so at most B
  * after the last event it saw, or at the end of the step it counts. It loses
- * nothing: the expiry is recomputed from the event's own time. A CHAIN can: if
- * X waits for Y and Z inherits from X, an event of Y reaches Z only once X has
- * looked. So Y's progress broadcasts the condition X sleeps on, and nothing
- * inherits from an operation while it is queued on a qlock.
+ * nothing: the expiry is recomputed from the event's own time. A CHAIN can
+ * lose one: if X waits for Y and Z inherits from X, an event of Y reaches Z only
+ * once X has looked, and Z gives up if it expires first. So Y's progress must
+ * broadcast the condition X sleeps on, and nothing may inherit from an operation
+ * while it is queued on a qlock: a known gap, not enforced here (the test's
+ * chain_queued case).
  *
  * The clock is monotonic. If it jumps past an expiry (a paused VM), every wait
  * behind a source that has stamped nothing since ends at its next look: a

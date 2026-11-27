@@ -690,6 +690,30 @@ static void case_handoff(void)
     done(&A);
 }
 
+/* A known gap, pinned: H queues on G's lock after W began to wait for H, G
+ * stamps events and keeps the lock. H takes them over only when it next looks,
+ * at its own expiry, which is later than W's. */
+static void ev_queue(void *a) { start(a, c_lock); until_queued(1); }
+static void case_chain_queued(void)
+{
+    reset();
+    holder(&A);                     /* G */
+    idle(&Bx);                      /* H */
+    struct efs_wait_scope me;
+    uint64_t t = now;
+    at_time(t + 10, ev_queue, &Bx);
+    at_time(t + B / 2, ev_event, &A);
+    ENTER(me);
+    assert(give_up(REC(Bx)) == t + B);
+    assert(REC(A)->event_ms == t + B / 2 && !REC(Bx)->event_ms);
+    LEAVE(me);
+    act(&A, c_unlock);              /* the release hands it to H */
+    finish(&Bx);
+    assert(REC(Bx)->event_ms == t + B / 2);
+    release(&Bx);
+    done(&A);
+}
+
 /* A fixed set of holders, merged into one source at every look. */
 static void merged(struct efs_progress *m)
 {
@@ -888,6 +912,7 @@ static void case_cancel(void)
     act(&Bx, c_unjoin);
     efs_wait_scope_join(&job, &me.own, 0); /* run inline: still the owner */
     assert(efs_wait_cancelled());
+    assert(give_up(NULL) == t + 100 && sleeps == slept);
     LEAVE(job);
     LEAVE(me);
 }
@@ -1072,7 +1097,7 @@ int main(int argc, char **argv)
         K(events_stop), K(unrelated_events), K(own_record), K(absolute),
         K(thread_deadline_clips_scope), K(inherited_time), K(older_event),
         K(cycle), K(step_extends), K(step_ended_silently), K(step_once),
-        K(step_nested), K(step_inner_longer), K(refusal), K(chain),
+        K(step_nested), K(step_inner_longer), K(refusal), K(chain), K(chain_queued),
         K(handoff), K(merge), K(moved), K(joined_job), K(old_release),
         K(queue_moves), K(no_overtake), K(cancel), K(cancel_before_sleep),
         K(cancel_while_waking), K(cancel_lock), K(reported_once),
@@ -1364,7 +1389,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     r = run(exe, sys.argv[1:])
     passed(r, 'stepped')
     if not sys.argv[1:]:
-        assert 'RAN 33\n' in r.stdout, r.stdout
+        assert 'RAN 34\n' in r.stdout, r.stdout
         once = between(r.stderr, 'once')
         assert once == ['append-wait ino=9 waited_ms=1000 holder_ino=7 holder_op=closer '
                         'held_ms=1000 progress_ms_ago=500 step_bound_ms=0'], once

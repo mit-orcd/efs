@@ -109,6 +109,8 @@ MUTANTS = {
     'a woken waiter keeps the mutex from the canceller': (
         '            pthread_mutex_unlock(mu);\n            while (own->waking)',
         '            while (own->waking)'),
+    'a job run inline cannot be cancelled': (
+        's->borrowed = s->prev ? s->prev->borrowed : 1;', 's->borrowed = 1;'),
     'a job is cancelled with its operation': (
         'return t_scope && !t_scope->borrowed ? t_scope->rec : NULL;', 'return t_scope ? t_scope->rec : NULL;'),
 }

@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "1ee46f81d18572b9ecb08cd3ff6264b96115edb7"
+      "source_commit": "5d2e68f624f8478dd051bf109b095a878cd3dabf"
     }
   },
   "links": [
@@ -73889,7 +73889,7 @@
       "source": "efs:file:scripts/evidence/k171/progress_mutants.py",
       "source_file": "scripts/evidence/k171/progress_mutants.py",
       "source_location": "L1",
-      "target": "scripts_evidence_k171_progress_mutants_rationale_128"
+      "target": "scripts_evidence_k171_progress_mutants_rationale_130"
     },
     {
       "confidence": "EXTRACTED",
@@ -370829,7 +370829,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k171_progress_mutants",
       "source_file": "scripts/evidence/k171/progress_mutants.py",
-      "source_location": "L145",
+      "source_location": "L147",
       "target": "scripts_evidence_k171_progress_mutants_judge",
       "weight": 1.0
     },
@@ -370840,7 +370840,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k171_progress_mutants",
       "source_file": "scripts/evidence/k171/progress_mutants.py",
-      "source_location": "L127",
+      "source_location": "L129",
       "target": "scripts_evidence_k171_progress_mutants_run",
       "weight": 1.0
     },
@@ -370852,7 +370852,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k171_progress_mutants_judge",
       "source_file": "scripts/evidence/k171/progress_mutants.py",
-      "source_location": "L148",
+      "source_location": "L150",
       "target": "scripts_evidence_k171_progress_mutants_run",
       "weight": 1.0
     },
@@ -370861,9 +370861,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_evidence_k171_progress_mutants_rationale_128",
+      "source": "scripts_evidence_k171_progress_mutants_rationale_130",
       "source_file": "scripts/evidence/k171/progress_mutants.py",
-      "source_location": "L128",
+      "source_location": "L130",
       "target": "scripts_evidence_k171_progress_mutants_run",
       "weight": 1.0
     },
@@ -924167,7 +924167,7 @@
       "relation": "contains",
       "source": "tests_test_k171_progress",
       "source_file": "tests/test_k171_progress.py",
-      "source_location": "L1357",
+      "source_location": "L1382",
       "target": "tests_test_k171_progress_between",
       "weight": 1.0
     },
@@ -924178,7 +924178,7 @@
       "relation": "contains",
       "source": "tests_test_k171_progress",
       "source_file": "tests/test_k171_progress.py",
-      "source_location": "L1330",
+      "source_location": "L1355",
       "target": "tests_test_k171_progress_build",
       "weight": 1.0
     },
@@ -924189,7 +924189,7 @@
       "relation": "contains",
       "source": "tests_test_k171_progress",
       "source_file": "tests/test_k171_progress.py",
-      "source_location": "L1350",
+      "source_location": "L1375",
       "target": "tests_test_k171_progress_passed",
       "weight": 1.0
     },
@@ -924200,7 +924200,7 @@
       "relation": "contains",
       "source": "tests_test_k171_progress",
       "source_file": "tests/test_k171_progress.py",
-      "source_location": "L1340",
+      "source_location": "L1365",
       "target": "tests_test_k171_progress_run",
       "weight": 1.0
     },
@@ -924213,7 +924213,7 @@
       "relation": "indirect_call",
       "source": "tests_test_k171_progress_build",
       "source_file": "tests/test_k171_progress.py",
-      "source_location": "L1336",
+      "source_location": "L1361",
       "target": "tests_review_graph_20261028_regression_main_source",
       "weight": 1.0
     },
@@ -924225,7 +924225,7 @@
       "relation": "calls",
       "source": "tests_test_k171_progress_build",
       "source_file": "tests/test_k171_progress.py",
-      "source_location": "L1335",
+      "source_location": "L1360",
       "target": "tests_sanitize_env_cflags",
       "weight": 1.0
     },
@@ -924248,7 +924248,7 @@
       "relation": "calls",
       "source": "tests_test_k171_progress_run",
       "source_file": "tests/test_k171_progress.py",
-      "source_location": "L1343",
+      "source_location": "L1368",
       "target": "tests_sanitize_env_timeout",
       "weight": 1.0
     },
@@ -924260,7 +924260,7 @@
       "relation": "calls",
       "source": "tests_test_k171_progress_run",
       "source_file": "tests/test_k171_progress.py",
-      "source_location": "L1342",
+      "source_location": "L1367",
       "target": "tests_sanitize_env_wrap",
       "weight": 1.0
     },
@@ -1208481,7 +1208481,7 @@
       "id": "scripts_evidence_k171_progress_mutants_judge",
       "label": "judge()",
       "source_file": "scripts/evidence/k171/progress_mutants.py",
-      "source_location": "L145"
+      "source_location": "L147"
     },
     {
       "_origin": "ast",
@@ -1208489,10 +1208489,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Progress mutants",
       "file_type": "rationale",
-      "id": "scripts_evidence_k171_progress_mutants_rationale_128",
+      "id": "scripts_evidence_k171_progress_mutants_rationale_130",
       "label": "(exit status or None for a hang, stdout, stderr)",
       "source_file": "scripts/evidence/k171/progress_mutants.py",
-      "source_location": "L128"
+      "source_location": "L130"
     },
     {
       "_origin": "ast",
@@ -1208515,7 +1208515,7 @@
       "id": "scripts_evidence_k171_progress_mutants_run",
       "label": "run()",
       "source_file": "scripts/evidence/k171/progress_mutants.py",
-      "source_location": "L127"
+      "source_location": "L129"
     },
     {
       "_origin": "ast",
@@ -1372153,7 +1372153,7 @@
       "id": "tests_test_k171_progress_between",
       "label": "between()",
       "source_file": "tests/test_k171_progress.py",
-      "source_location": "L1357"
+      "source_location": "L1382"
     },
     {
       "_callable": true,
@@ -1372165,7 +1372165,7 @@
       "id": "tests_test_k171_progress_build",
       "label": "build()",
       "source_file": "tests/test_k171_progress.py",
-      "source_location": "L1330"
+      "source_location": "L1355"
     },
     {
       "_callable": true,
@@ -1372177,7 +1372177,7 @@
       "id": "tests_test_k171_progress_passed",
       "label": "passed()",
       "source_file": "tests/test_k171_progress.py",
-      "source_location": "L1350"
+      "source_location": "L1375"
     },
     {
       "_origin": "ast",
@@ -1372200,7 +1372200,7 @@
       "id": "tests_test_k171_progress_run",
       "label": "run()",
       "source_file": "tests/test_k171_progress.py",
-      "source_location": "L1340"
+      "source_location": "L1365"
     },
     {
       "_origin": "ast",
