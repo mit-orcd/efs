@@ -646,7 +646,42 @@ make -j32 all && make -i test
 ```
 
 The all-sources measurement runs the test file up to its first `with` block and calls its `frames` and `over` for each
-source and mutant without asserting (`frames_all.py` in the Mac directory).
+source and mutant without asserting ([`frames_all.py`](../../../scripts/evidence/s6/frames_all.py), also in the Mac
+directory).
+
+## K106 halt fsync on the fix, 30 runs (amd, Nov 27)
+
+Purpose: the 30-run series on [K106](../k/K106.md)'s fix that had not been run on amd. **PASS, 30 of 30**: with one of three
+members frozen for 20 s, none of 886,140 calls (221,535 each of `open(O_CREAT|O_EXCL)`, `write()`, `fsync()`, `close()`)
+returned an error. No `stage=put-window`, `report-slot-timeout` or `report-sync-fail` line in any client log. The longest
+call of a run was 6.06 to 6.47 s (`fsync` or `open`); each client log has one `node-waiter-cut` line. This does not
+close K106: the row's open case (a member halting 3.5 s into a synchronous REPORT) is not what this test does.
+
+- **Baseline:** K106's row: 5 of 30 runs failed with `EIO` on devel `6ede10a1e` on node9900. Another host; no unfixed
+  control ran on amd.
+- **Source and build:** devel `e712d5127` (`git archive`, source unchanged), `make -j32 efs-mgmt efs-fuse
+  tests/faults/efsd EFS_GIT_ID=e712d5127`: `efsd` `e5b95122…`, `efs-fuse` `e5ba977d…`, `efs-mgmt` `a853cc01…`;
+  test `5f4bf6cc…`.
+- **Environment:** `amd` (32 cores, kernel 7.0.0-43, Python 3.14.4, ext4), three loopback members and one mount, both
+  Raft groups led by node 3, TCP, buffered I/O, `K106_QUOTA=16G`, 4 threads, 256 KiB files; `SIGSTOP` at 5 s, `SIGCONT`
+  at 25 s, end at 30 s. Ports 18600 to 18606 through [`ports_18600.py`](../../../scripts/evidence/s6/ports_18600.py)
+  (test file unchanged; no Python 3.14 workaround needed). 16:45:48Z to 17:03:31Z, no other `efsd` or screen at start.
+- **Command**, from the built tree in `screen`, `TMPDIR` under `$HOME`, `C` a file of one line (TAB separated) `k106`,
+  `30`, COMMAND:
+
+```bash
+scripts/evidence/x6/run_cmds.sh $PWD $PWD $OUT k106 tcp $C
+```
+
+  COMMAND: `K106_QUOTA=16G K106_KEEP=1 python3 scripts/evidence/s6/ports_18600.py tests/test_k106_halt_fsync_live.py;
+  rc=$?; mkdir -p $KEEP && for w in $T/efs-k106-*; do cp $w/ops.jsonl $w/c/mnt.log $w/c/n[123].log $KEEP/; done; exit $rc`.
+  Cleanup: the runner deletes each run's `TMPDIR`; the tree was deleted afterwards.
+- **Raw** (not in Git): Mac `/Users/mike/efs-artifacts/k106-fix30-20261127/` (`SUMMARY.txt` with the per-run table,
+  run and client and member logs, `ops.jsonl`; `SHA256SUMS` `6b5f0508…`).
+
+**amd tree removed:** `~/efs-s6` was deleted from amd at 17:05Z on Nov 27. The `~/efs-s6/proof2/` and `proof3/` paths
+above are gone; their files are in the Mac directory named with them (the remaining `.sh`, `.rc` and `.head` files:
+`amd-raw-rest.tar.gz` `9907d3f2…`).
 
 ## Not verified
 

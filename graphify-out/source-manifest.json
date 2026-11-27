@@ -596,6 +596,7 @@
     "scripts/evidence/s6/k17_ab_report.py": 14,
     "scripts/evidence/s6/k17_replay.py": 6,
     "scripts/evidence/s6/k17_shapes.py": 3,
+    "scripts/evidence/s6/ports_18600.py": 2,
     "scripts/evidence/s6/rdma_proof_k33.py": 4,
     "scripts/evidence/s8/analyze.py": 7,
     "scripts/evidence/s8/detail.py": 1,
@@ -2301,9 +2302,9 @@
     "docs/status/2026-10/d39-consolidated-model-20261023.md": "68211f94877f2acbf05645ba2ef455c9f320cde460e821371b534451284f8bcc",
     "docs/status/2026-10/graph-defects-20261028.md": "31623e048ee8241bd7d4bc8ab0884358f64ee17dd33b7b5c6445086a67406de3",
     "docs/status/2026-10/w100-eof-contract-20261013.md": "f8d0ef05a9b9d02a7118405d4bce0d6c4dbe4975b5138880b74a7cd995c2190c",
-    "docs/status/alpha-1.0-2plus1-checklist.md": "bb106c70f5da07abaab1cdd2593c847cd33157faf4ad96de3a368f3a30677661",
+    "docs/status/alpha-1.0-2plus1-checklist.md": "a05626e2fca69d868838d6cb43eca76c681cca6a131a3ea392401b324f50e64c",
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
-    "docs/status/decisions.md": "184c1839bf52285506e82f877dbdded1e1f1ef50ce97c70195d715b26283190c",
+    "docs/status/decisions.md": "3505bc7aa2bc43fcfea1a8c7b23b67aef06ae46eac6c36a0067dd4f13aab5014",
     "docs/using/alpha-1.0-guide.md": "c1cddbb3142ecc3b7d5968f36b40d25fed52957820dabaa26fc6a23b3087928b",
     "docs/using/alpha-1.0-posix.md": "825a3c3d7051dcad9ac2994efc9fd8b1b22adabfeda3bf489570a5fe0cc5bd7b",
     "docs/using/alpha-1.0-surface.md": "eb903386f5b12ac8209a6224912cd8d5a500b391fad28207c716af105d58620e",
@@ -2908,6 +2909,7 @@
     "scripts/evidence/s6/k17_ab_report.py": "d4cbe09c66cb0ebc15298773ded418190e2832828ed83ef64a1ad93a1588c2ce",
     "scripts/evidence/s6/k17_replay.py": "5c606342e9736d921e203d98200c601d4ef2d47e8b59a90bec03054a9c284d1b",
     "scripts/evidence/s6/k17_shapes.py": "1fcfb1cfc033ed5a4fe5b3ea7a008034e94a5093915738d8f27d67ff4a328242",
+    "scripts/evidence/s6/ports_18600.py": "a835066a42a7a69df87682943c8f8c6c5944a6b6fbf3cbdc6859c35924401cba",
     "scripts/evidence/s6/rdma_proof_k33.py": "51b848dcdf8b1c9e7e2314acf74b48142165865806a5e08c72c93edc72b25a35",
     "scripts/evidence/s8/analyze.py": "bca785e8686f1ec711fdb93b9d6b38f63f42978dc9495510edac104018ed4b18",
     "scripts/evidence/s8/detail.py": "e9e36dbb7a8314753f070830e1164b3760afdcd178b35f38f1c3e73541bb5707",
@@ -4591,10 +4593,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3445
+    "calls": 3447
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "64232798471b15ba878fb99000d3ccaf93fa08a9"
+  "source_commit": "463ae65d3d4126b5d3d72567a337de16ca251da6"
 }

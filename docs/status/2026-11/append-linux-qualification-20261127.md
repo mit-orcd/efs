@@ -10,6 +10,10 @@ qualified source. This does not relabel historical runs as testing that merge.
 The subsequent G/H merge adds two independent test commands and private capture
 tooling; its delta is validated separately and is not included in the historical
 885-command run. Product source and public headers remain unchanged.
+Latest devel `c7c9c25e2c8d2d99d8d9b20d8dee025afbe2f112` contributes
+release-gate documentation and the standalone S6 port reproduction wrapper.
+It changes no product code, public headers, Makefile or tests; no native
+result is relabeled as having tested that later documentation integration.
 
 | Gate on current runtime source | Verdict and evidence |
 | --- | --- |
