@@ -417,6 +417,13 @@ CPUs, xorinox 16).
   harness, where a block holding more than one of k, k-1 and zeros is `mixed`. The coordinator asked for the write block;
   a 1 MiB block of a rewrite in flight can hold several chunks of different age, so the finer cut decides, and cannot hide
   foreign bytes. An `OTHER` chunk is shown again in 4 KiB pieces.
+* **Truncate in flight** (coordinator, Nov 27, provisional, set after the series first stopped: an in-flight state for
+  the harness; whether the product may show it at all is a contract question the coordinator takes to the user and
+  records in a row). A class of its own when the read is version k's bytes followed by zeros up to k-1's length, k is a
+  `shrink` whose window overlaps the read's, and the re-read or the settled content is k; the chunk holding the cut is
+  then labelled `k+zeros`. The window is the writes log's, A's `open` start to `close` end: the `ftruncate`'s own start
+  is not logged, so an overlap with that call is not shown. Neither is the read's end: its window runs to when its bytes
+  were saved. A `zeros` chunk where k-1 had data is `OTHER` unless a truncate of k (shrink or rewrite) is in flight.
 * **The series stops** at an `OTHER` chunk, at settled content that is not A's last successful version (deleted files
   excepted), at a `BAD-STAYS`, or at a mismatch client A reads on its own files. A `BAD-HEALED` does not stop it.
 * No failure of the earlier check in 20 runs would mean not reproduced on this host, not a rate, and the other 20 would
@@ -445,33 +452,24 @@ the copy's sums first).** The final content of `w3/d002/f000302` equals version 
 were transient. Whether these are the writer's **last** versions cannot be checked: that run kept no writes log. The
 campaign's runs keep it.
 
-**Campaign: stopped at 07:11:12Z by its own rule, on the fifth run (unchanged check, `19bdc27db`, run 3); not resumed.**
-Verdict of the comparison: **not run to its end**; no rate per source is claimed from 3 and 2 runs.
+**Campaign: stopped at 07:11:12Z by its own rule, on the fifth run (unchanged check, `19bdc27db`, run 3); resumed at
+07:20:02Z with the class above** (`k17_ab.sh` with `RESUME=1`: the same binaries, checked against `identity.txt`, and the
+same harness; the five runs reclassified from their kept files into `reclass.txt`, `results.txt` left as it was).
 
 - **Where and what:** node9900 (192 CPUs), TCP, quota 6G, 150 s per run; harness of `87665fb95` over `19bdc27db`
   (`efsd` `140da27f…`, `efs-fuse` `077039a2…`) and over `6ede10a1e` (`efsd` `79a0a15c…`, `efs-fuse` `3734e353…`).
   Command: the `k17_ab.sh` line above. Beside the first runs: this session's driver tests, 06:59:51Z to 07:00:54Z and
   07:07:00Z to 07:07:24Z.
-- **The read that stopped it:** `w2/d002/f003952`, client B, while A ran its version 1 "shrink", one `ftruncate` from
-  198,604 to 35,114 bytes and `close` (07:10:43.9503Z to .9563Z; B's read began .9518, was saved .9572). B read
-  **198,604 bytes (the old length): version 1 exactly (35,114 bytes), then zeros to the end.** Compared whole. B's
-  re-read 2 s later and a fresh mount after both clients ended read version 1. The classifier says `OTHER` because the
-  cut lies inside the first 128 KiB chunk (4 KiB pieces: 8 equal both versions, 23 zeros, 1 mixed, the one holding the
-  cut); it has no label for a new prefix with a zero tail. Whether a reader on another mount may see the old length with
-  the new data during an `ftruncate` is the coordinator's ruling, open.
-- **Counts** (every run: K017 harness PASS, A `verified_bad` 0 and `mismatch` 0, B final 0, `BAD-HEALED` 0,
-  `BAD-STAYS` 0, every earlier mismatch of B settled):
-
-| | `19bdc27db` | `6ede10a1e` |
-| --- | ---: | ---: |
-| runs | 3 | 2 |
-| runs with `verified_bad` | 0 | 0 |
-| saved mismatching reads (all in flight) | 19 | 16 |
-| of them 0 bytes | 14 | 16 |
-| modification in flight: rewrite / shrink | 17 / 2 | 16 / 0 |
-| 128 KiB chunks `k` / `k-1` / both / zeros / `OTHER` | 4 / 11 / 1 / 28 / 1 | none (0-byte reads have no chunk) |
-| files with a saved read, settled: last version / deleted | 4 / 14 | 3 / 11 |
-
+- **The read that stopped it, and what the product did** (one case, `19bdc27db`): client B read
+  `w2/d002/f003952` and got version 0's length, **198,604 bytes, holding version 1: its 35,114 bytes, then zeros to the
+  end** (compared whole). A's version 1 was a "shrink": `open`, `fstat`, one `ftruncate` to 35,114, `close`, from
+  07:10:43.9503Z to .9563Z; B's read began .9518, 1.4 ms after A's `open` began, and had returned by .9572. So the length
+  B used was the one from before the truncate and the tail it got was the one from after. B's re-read 2 s later and a
+  fresh mount after both clients ended read version 1. B's client log has no line naming the inode (330411), so it does
+  not tell whether the length came from a cached attribute, the `open` or a `getattr`, nor whether the zeros came from a
+  trimmed chunk, a missing chunk read as a hole, or the kernel filling a short reply. The one related line is the hole
+  count (`efs: read hole`, at most one a second): 208 at .730 and 210 at 07:10:44.912, so one hole in between was not
+  printed; whose it was is not known. The first classifier said `OTHER` (the cut lies inside a 128 KiB chunk).
 - **Raw** (not in Git): node9900 `/tmp/efs-s6-k17ab/` (all five runs, stores and logs; kept for this open question);
   Mac `/Users/mike/efs-artifacts/s6-k017-other-20261127/` (the saved reads of the stopping run, its settled file, A's
   writes log, `campaign-results.txt` `c16e1bcc…`; `SHA256SUMS` `9dc9e316…`); the stopping read's sha256 `ea77345f…`.
