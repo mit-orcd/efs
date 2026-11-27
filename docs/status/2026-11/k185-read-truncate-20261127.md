@@ -13,7 +13,7 @@ With the fix, on a healthy cluster, no read run here returned zeros past the new
 old bytes or the new, shorter file. During a **rewrite** it can also get 0 bytes or part of the new file. While A is
 still writing, `read()` on B can also return the **new length with zeros where A's bytes belong** (K017 saved 4 such
 reads in 12 runs with the fix; no error, a later read is right). A local file system returns 0 bytes, a prefix or the
-whole file, never that. It happens without the fix too and is [not produced by it](#new-length-with-zeros-inside-not-produced-by-the-fix).
+whole file, never that. Builds without the fix return it too: it is [not introduced by it](#new-length-with-zeros-inside-not-introduced-by-the-fix).
 One answer stays wrong: a descriptor on B that read while the file was
 empty **keeps returning 0 bytes (end of file) after A has written and closed**, for at least the 30 s measured, until
 B calls `fstat()` or opens the file again; a local file system returns the new bytes. That is row K187 (a held
@@ -465,7 +465,7 @@ node9900 it did, 3 `truncate-in-flight` in 20 runs of a build without the fix). 
 opens the file for each read, so it never exercises the held descriptor.
 
 The three reads with zeros inside the new length (`w2/d015/f000115` twice, `w0/d048/f000048`) are
-[not produced by this fix](#new-length-with-zeros-inside-not-produced-by-the-fix); a local file system could not return
+[not introduced by this fix](#new-length-with-zeros-inside-not-introduced-by-the-fix); a local file system could not return
 them.
 
 ### Results: unit and source tests
@@ -691,7 +691,7 @@ local file system would fail at most that call). Accepted by the review.
 
 As before, nuc produced no forbidden K185 answer on any build: the gate shows the fix, this harness does not.
 
-### New length with zeros inside: not produced by the fix
+### New length with zeros inside: not introduced by the fix
 
 **In system calls.** A: `open`, `ftruncate(0)`, `write()` of 1 MiB at a time from offset 0, `close`. B, meanwhile:
 `open`, `read()` to end of file. B got the new version's full length, with whole 1 MiB blocks of zeros where A's bytes
@@ -708,16 +708,15 @@ The four saved reads (`k17_past_end.py`, `INSIDE` lines; times from A's `open`):
 | `f1de3c3e7`, `w0/d048/f000048` | 2,196,930 | 0 to 1 MiB, data after | +1.308 s | +1.805 s |
 | `b32e31302`, `w2/d014/f000164` | 2,108,952 | 1 MiB to end | +1.548 s | +1.837 s |
 
-In two of them a later block is present and an earlier one is zero. A writes front to back, so these are not bytes A had
-yet to write: they were not yet published.
+In two of them a later block is present and an earlier one is zero. A writes front to back, so those zeros are not
+bytes A had yet to write. Every zero run begins and ends on a 1 MiB step or at end of file (A's `write()` size, and one B's
+read requests can have too, so this does not tell the two sides apart). The gate accepts this shape during a rewrite, as
+the design table does, so it does not look for it.
 
-**Not the fix.**
+**Not introduced by the fix.**
 
 - Two devel builds without it, `19bdc27db` and `6ede10a1e`, returned this shape 30 and 18 times on node9900
   ([driver page](candidate-run-driver-20261124.md)).
-- By code (`write.c`, unchanged by this branch): a client's report carries the size of every write it has accepted and
-  holds back the chunk records of a `write()` whose chunks have not all landed (`report_units_shape`). The members then
-  hold the new size with rows missing, and any reader gets zeros there.
 - Run, `midwrite`, fault builds on nuc: A writes 4 MiB and calls `fsync` while its client leaves the record of chunk 8
   out of the report (the stand-in for a held record; that `fsync` returns `EIO`, an effect of the fault). Devel
   `c7c9c25e2` (two runs) and the fix (one run), three files each, all the same: members at 4,194,304 bytes with rows
@@ -725,20 +724,29 @@ yet to write: they were not yet published.
   was let through (same size, no new truncate), B's next open and read returned the new file, before and after A's
   `close`.
 - On B, what the fix changes about cached mappings is that it discards more of them, before B shows a changed size or
-  truncate count (a mapping reply already in flight stays owed, [What is left](#what-is-left)).
+  truncate count.
+
+**Cause in unforced runs: open.** One candidate, by reading (`write.c`, unchanged by this branch): a client's report
+carries the size of every write it has accepted and holds back the chunk records of a `write()` whose chunks have not
+all landed (`report_units_shape`), so the members would hold the new size with rows missing. On B's side, by reading
+`ops.c` and `read.c`: a mapping reply applied late adds or replaces rows and removes none installed after its request, and the main
+read path takes the size before it asks for the mapping, so neither gives these zeros with the fix; the prefetch and
+cache paths were not traced.
 
 Nuc, loopback TCP, 3 members, Nov 27; fix `b6fdddaf4` (`src/` as `b32e31302`), fault builds: `efsd` `b1f5454a…`,
 `efs-fuse` `b6b6a4ab…`; devel `7ad97cf8…`, `b05d42ef…`.
 
-**Limits.** The state in that run was forced. Five earlier runs on devel without a client fault did not reach it and
+**Limits.** The state in that run was forced: it shows that such a state gives this read on both builds, not that it is
+what happened in K017. Five earlier runs on devel without a client fault did not reach it and
 show nothing either way: with one file, and with four at once (with and without unrelated small writes), the members
 were never seen with the final size and rows missing; in two runs with the members refusing chunk `PUT`s the harness
 stalled until its time limit. No saved K017 read has the members' state at that moment. How **often** B meets the state with the fix against
-devel is not settled (nuc, non-empty reads of this shape: devel 0 of 62 saved, `f1de3c3e7` 3 of 52, `b32e31302` 1 of
+devel is not settled (nuc, reads of this shape among the saved ones: devel 0 of 62, `f1de3c3e7` 3 of 52, `b32e31302` 1 of
 41): a read that the fix retries asks for the size again and can land in the middle of A's publication.
 
-**What would close it** (not built; `write.c`, reserved): a report sends no size beyond the first byte whose chunk
-record has not been sent. B would then see 0 bytes, a prefix or the whole file, as on a local file system. By reading.
+**What would close the candidate** (not built; `write.c`, reserved): a report sends no size beyond the first byte whose
+chunk record has not been sent. B would then see 0 bytes, a prefix or the whole of a file written front to back. By
+reading.
 
 Reproduction, on nuc in `~/efs-k185`, trees from `git archive` of this branch (`fb/src`) and of `c7c9c25e2`
 (`fb/base`, with `scripts/evidence/k185/read_truncate.py` copied from this branch); `W` an empty directory:
@@ -808,7 +816,7 @@ cp -a src sweep && python3 src/scripts/evidence/k185/sweep_floors.py sweep && ma
 | Case (B's view) | State |
 | --- | --- |
 | B holds unpublished data below the old size it kept, A cuts below it: B's reads keep the old length (zeros past both ends), and B's publication restores that length **on disk** for everyone | **Not built; data on disk affected.** [Run](#another-clients-truncate-under-an-unflushed-write-the-truncate-is-undone-on-disk), base and fix alike. Needs `write.c` (reserved): the size claim, and an accessor for B's unpublished end |
-| B reads while A is still writing: new length, zeros where a `write()` of A's is not yet published | Today too, [not this fix](#new-length-with-zeros-inside-not-produced-by-the-fix). Needs `write.c` (reserved). Nothing wrong stays on disk |
+| B reads while A is still writing: new length, zeros where a `write()` of A's is not yet published | Today too, [not introduced by this fix](#new-length-with-zeros-inside-not-introduced-by-the-fix). Cause in unforced runs open; the candidate, by reading, needs `write.c` (reserved). The reads saved here were right when repeated |
 | B's own append reservation: the size is set from the server's reserved end without a fence (`efs_fuse/append.c` 598) | Owed, by reading; could show a new length with old or masked bytes |
 | An older mapping reply applied after a newer one at the same epoch; an unlinked file held open serving a cached mapping on `NOT_FOUND` that predates a grow | Owed, by reading; today too |
 | Same-length rewrite in place | Owed (D65 left it open) |
