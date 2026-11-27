@@ -424,9 +424,14 @@ int efs_fuse_write(const char *path, const char *buf, size_t size,
     if (previous && previous < deadline)
         deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
+    /* K171: waits of this thread and its jobs end by lack of progress; the
+     * scope still ends where the deadline does. */
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, deadline);
     int rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi) : efs_fuse_write_run(path, buf, size, offset, fi);
     rc = efs_fuse_sync_write_result(rc, fi);
+    efs_wait_scope_leave(&scope);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }
@@ -721,9 +726,14 @@ int efs_fuse_write_buf(const char *path, struct fuse_bufvec *buf,
     if (previous && previous < deadline)
         deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
+    /* K171: waits of this thread and its jobs end by lack of progress; the
+     * scope still ends where the deadline does. */
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, deadline);
     int rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi) : efs_fuse_write_buf_run(path, buf, offset, fi);
     rc = efs_fuse_sync_write_result(rc, fi);
+    efs_wait_scope_leave(&scope);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }

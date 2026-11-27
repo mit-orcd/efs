@@ -129,7 +129,10 @@ int efs_append_flush_report(struct fuse_file_info *fi, efs_ino_t ino)
     if (previous && previous < deadline)
         deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
+    struct efs_wait_scope scope; /* K171, as in efs_fuse_write */
+    efs_wait_scope_enter(&scope, deadline);
     int rc = efs_append_flush_report_run(fi, ino, previous, started);
+    efs_wait_scope_leave(&scope);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }
@@ -159,6 +162,8 @@ int fuse_pressure_flush(efs_ino_t ino)
     if (previous && previous < deadline)
         deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
+    struct efs_wait_scope scope; /* K171, as in efs_fuse_write */
+    efs_wait_scope_enter(&scope, deadline);
     pthread_mutex_t *amu = append_mu(ino);
     /* Reclaim may choose another inode. Never spend the write's entire
      * budget waiting behind a close/append (or another pressure drainer).
@@ -176,6 +181,7 @@ int fuse_pressure_flush(efs_ino_t ino)
             rc = locked == EBUSY ? FUSE_PRESSURE_CONTENDED : EFS_ERR_IO;
         }
     }
+    efs_wait_scope_leave(&scope);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }

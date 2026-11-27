@@ -556,7 +556,7 @@ python3 tests/test_put_window_callers.py fetch	5	1	5 s per scenario (Task V1)	te
 python3 tests/test_put_window_callers.py fetch_retired	5	1	5 s per scenario (Task V1)	test	client/put_window,client/write,client/progress	Task V1: a merge-base fetch that finds the inode gone closes the window
 python3 tests/test_put_window_callers.py mixed	5	1	5 s per scenario (Task V1)	test	client/put_window,client/write,client/progress	Pipeline retirement, ordinary errors, first error retention and release-before-close
 python3 tests/test_put_window_callers.py retry	5	1	5 s per scenario (Task V1)	test	client/put_window,client/write,client/progress	STALE and NOT_FOUND remain retryable unless inode removal is confirmed
-python3 tests/test_write_budget.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.write	Both production FUSE write entry points scope one inherited call budget
+python3 tests/test_write_budget.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.write,client/efs_fuse.append,client/progress	The four FUSE data entry points scope one inherited call budget and install a wait scope ending at it
 python3 tests/test_append_session_admission.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Actual client registration cache: immutable identity, failures never cache
 python3 tests/test_append_session_host.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session	Actual host append admission: global errors/fencing never become permission
 python3 tests/test_session_read_proof.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session	Actual session reader: same-request group reuse, errors and fresh defaults
@@ -863,7 +863,7 @@ python3 tests/test_pressure_contention.py	30	1	fast suite, 30 s ceiling	test	cli
 python3 tests/test_pressure_wait_budget.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.write,client/progress	Late pressure reclaim uses inherited deadline and real buffer credits without early refusal
 python3 tests/test_soak_deep_phase_only.py	30	1	fast suite, 30 s ceiling	test	harness	Opt-in bounded phase-only coverage, worker join, verdicts and owned cancellation
 python3 tests/test_soak_lock_failure_attribution.py	30	1	fast suite, 30 s ceiling	test	harness	Soak workload distinguishes lock acquisition from unlock failures
-python3 tests/test_append_lock_attribution.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append	Distinguish expired-before-lock budget from real cross-inode append stripe collision
+python3 tests/test_append_lock_attribution.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append,client/progress	Distinguish expired-before-lock budget from real cross-inode append stripe collision
 python3 tests/test_put_phase.py	30	1	new bounded local diagnostic owner/reader regression; Linux budget validation owed	test	client/put_phase,client/write,harness	Default-OFF PUT aggregate timing, atomic snapshots, deterministic real-flow equivalence, negative controls, caps and failures
 python3 tests/test_lookup_parent_authority.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.lookup	Fresh parent permissions before child adoption in one LOOKUP RPC
 python3 tests/test_lookup_parent_wire.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Explicit LOOKUP parent authority and bounded forwarding

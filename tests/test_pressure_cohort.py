@@ -48,13 +48,18 @@ static void efs_client_put_settle_kick(void){}
 static int unit_wait_idle(efs_ino_t ino){assert(ino==42);waits++;return EFS_OK;}
 static int efs_dcache_flush_ino(efs_ino_t ino){assert(ino==42);whole_flushes++;return whole_fail?EFS_ERR_BUSY:EFS_OK;}
 static int efs_dcache_flush_all(void){whole_flushes++;return EFS_ERR_BUSY;}
-/* K171: no wait scope here. */
 struct efs_wait { uint64_t since_ms; };
-static void *efs_wait_current(void){return 0;}
+static int wait_ends;
+/* K171: the entry installs a wait scope; here only whether one is installed. */
+struct efs_wait_scope { struct efs_wait_scope *prev; };
+static struct efs_wait_scope *scope_now;
+static void efs_wait_scope_enter(struct efs_wait_scope *s,uint64_t end){assert(end);s->prev=scope_now;scope_now=s;}
+static void efs_wait_scope_leave(struct efs_wait_scope *s){assert(scope_now==s);scope_now=s->prev;}
+static void *efs_wait_current(void){return scope_now;}
 static __attribute__((unused)) uint64_t efs_wait_until(struct efs_wait *w,const void *s){(void)w;(void)s;assert(0);return 0;}
-static __attribute__((unused)) void efs_wait_end(struct efs_wait *w,const void *s){(void)w;(void)s;assert(0);}
+static void efs_wait_end(struct efs_wait *w,const void *s){assert(w&&!s);wait_ends++;}
 static __attribute__((unused)) int own_wait_expired(struct efs_wait *w){(void)w;assert(0);return 0;}
-static int report_dirty_ino_run(efs_ino_t ino,int sync,uint64_t end,int *resolved,struct efs_wait *applied){(void)applied;
+static int report_dirty_ino_run(efs_ino_t ino,int sync,uint64_t end,int *resolved,struct efs_wait *applied){assert(!applied==!scope_now);
 assert(ino==42&&sync);(void)end;*resolved=0;reports++;
 if(foreground && reports>1){held=0;return EFS_OK;}
 /* Carried records committed, but other units remain held by writers. */
@@ -73,9 +78,10 @@ static int flush_pipe_drain(struct flush_pipe*p){drained++;return p->rc;}
 static pthread_mutex_t *append_mu(efs_ino_t ino){assert(ino==42);return &mu;}
 
 '''+fn(w,'report_dirty_ino_complete')+fn(w,'efs_client_report_dirty_ino')+fn(w,'efs_client_report_pressure_ino')+fn(w,'dcache_flush_ino_pass')+fn(w,'efs_dcache_flush_pressure_ino')+fn(f,'pressure_flush_locked')+fn(f,'fuse_pressure_flush')+r'''
-static void reset(void){stolen=drained=reports=fail_at=waits=whole_flushes=foreground=0;held=1;whole_fail=1;deadline=200;}
+static void reset(void){stolen=drained=reports=fail_at=waits=whole_flushes=foreground=wait_ends=0;held=1;whole_fail=1;deadline=200;}
 int main(void){
 reset();assert(!fuse_pressure_flush(42));assert(stolen==32&&drained==1&&reports==1&&deadline==200&&held&&!waits&&!whole_flushes);
+assert(!scope_now&&wait_ends==1); /* its REPORT ran in the scope, which is left */
 reset();assert(!dcache_flush_ino_pass(42,0)&&stolen==100&&drained==1);
 reset();fail_at=7;assert(fuse_pressure_flush(42)==EFS_ERR_IO&&stolen==7&&drained==1&&!reports&&deadline==200);
 assert(!pthread_mutex_trylock(&mu));pthread_mutex_unlock(&mu);
@@ -83,7 +89,11 @@ reset();pthread_mutex_lock(&mu);assert(fuse_pressure_flush(42)==FUSE_PRESSURE_CO
 reset();deadline=1;assert(fuse_pressure_flush(42)==EFS_ERR_BUSY&&!stolen&&!reports&&deadline==1);
 /* A real fsync still waits and flushes held units before success. */
 reset();foreground=1;whole_fail=0;assert(efs_client_report_dirty_ino(42,1)==EFS_OK);
-assert(reports==2&&waits==1&&whole_flushes==1&&!held&&deadline==200);
+assert(reports==2&&waits==1&&whole_flushes==1&&!held&&deadline==200&&!wait_ends);
+/* The same under an entry's scope: each publication's wait is ended. */
+reset();foreground=1;whole_fail=0;struct efs_wait_scope s;efs_wait_scope_enter(&s,deadline);
+assert(efs_client_report_dirty_ino(42,1)==EFS_OK);efs_wait_scope_leave(&s);
+assert(reports==2&&waits==1&&whole_flushes==1&&!held&&deadline==200&&wait_ends==2);
 puts("pressure cohort: fixed snapshot, held units retained without recursive full flush, foreground fsync strict, failures/deadline preserve ownership PASS");
 }
 '''

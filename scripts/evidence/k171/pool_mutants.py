@@ -2,8 +2,8 @@
 """K171: each mutant of a client pool's use of progress.h (writeback queue, PUT
 shard, put tickets, publication slots, REPORT record budget, buffer admission,
 the PUT's retries and its stamps, the REPORT's wait, a drain of one inode's
-writeback jobs, the PUT windows, the ticket batch) must fail the test
-named with it.
+writeback jobs, the PUT windows, the ticket batch, the wait scope of the four
+data entries) must fail the test named with it.
 
 Each runs on a copy of src/, include/, deps/ and tests/, in its own process group under
 a time limit. A mutant is killed by an assertion, a contract abort, a crash or a hang; a
@@ -299,6 +299,26 @@ MUTANTS = {
 }
 
 
+# The four entries' scopes. 'no absolute end' dies only on the field assert: the
+# thread deadline clips the scope's waits too.
+ENTRY = 'test_write_budget'
+for path, function in (('src/client/efs_fuse/write.c', 'int efs_fuse_write'),
+                       ('src/client/efs_fuse/write.c', 'int efs_fuse_write_buf'),
+                       ('src/client/efs_fuse/append.c', 'int efs_append_flush_report'),
+                       ('src/client/efs_fuse/append.c', 'int fuse_pressure_flush')):
+    source = (root / path).read_text()
+    a = source.index('struct efs_wait_scope scope;', source.index(f'\n{function}(') + 1)
+    leave = 'efs_wait_scope_leave(&scope);'
+    enter = 'efs_wait_scope_enter(&scope, deadline);'
+    block = source[a:source.index(leave, a) + len(leave)]
+    name = function.split()[-1]
+    decl = block[:block.index('\n')]
+    for what, new in (('has no scope', block.replace(decl, '').replace(enter, '').replace(leave, '')),
+                      ('keeps its scope', block.replace(leave, '')),
+                      ('scope has no end', block.replace(enter, enter.replace('deadline', '0')))):
+        MUTANTS[f'entry: {name} {what}'] = (path, block, new, ENTRY)
+
+
 def run(test, path=None, text=None):
     """(exit status or None for a hang, stderr)"""
     with tempfile.TemporaryDirectory(prefix='efs-k171-pool-mut-') as d:
@@ -334,7 +354,7 @@ def judge(item):
 
 
 for test in (WORKER, QUEUE, SHARD, TICKET, RPC, SLOTS, SNAP, LOOP, BUF, ADMITW, RETRY, REPLY,
-             HELD, DRAIN, WIN, CALLERS):
+             HELD, DRAIN, WIN, CALLERS, ENTRY):
     rc, err = run(test)
     assert rc == 0, f'the unmutated {test} must pass:\n{err}'
 with ThreadPoolExecutor(4) as pool:

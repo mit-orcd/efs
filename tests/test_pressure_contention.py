@@ -35,7 +35,12 @@ typedef uint64_t efs_ino_t;
 struct efs_buf_pressure_waiter;
 #define waiter ((struct efs_buf_pressure_waiter *)0)
 static void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w){(void)w;}
-static void *efs_wait_current(void){return NULL;}
+/* K171: the entry installs a wait scope; here only whether one is installed. */
+struct efs_wait_scope { struct efs_wait_scope *prev; };
+static struct efs_wait_scope *scope_now;
+static void efs_wait_scope_enter(struct efs_wait_scope *s,uint64_t end){assert(end);s->prev=scope_now;scope_now=s;}
+static void efs_wait_scope_leave(struct efs_wait_scope *s){assert(scope_now==s);scope_now=s->prev;}
+static void *efs_wait_current(void){return scope_now;}
 static void efs_buf_pressure_need(uint64_t b,uint64_t m){(void)b;(void)m;}
 static void efs_buf_pressure_scratch(int published){(void)published;}
 static void efs_buf_pressure_scratch_arm(void){}
@@ -73,35 +78,44 @@ static int pressure_flush_locked(efs_ino_t ino){
  if(!result){available=1;owned=0;}return result;
 }
 ''' + fn('wb_lock_budget_observed')+fn('wb_lock_budget').replace('int wb_lock_budget(', 'int __attribute__((unused)) wb_lock_budget(') + fn('fuse_pressure_flush') + fn('fuse_write_admit_run').replace('fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)', 'fuse_write_admit(size_t size)') + r'''
+/* As efs_fuse_write: admission runs in the entry's scope. */
+static int write_admit(size_t size){
+ struct efs_wait_scope s;efs_wait_scope_enter(&s,deadline);
+ int rc=fuse_write_admit(size);efs_wait_scope_leave(&s);assert(!scope_now);return rc;
+}
 static void reset(void){now=1;deadline=40;hint=one_cand=cand_calls=0;kick_rc=1;chain=credit=available=flushes=selected=waits=depth=result=0;owned=1;}
 int main(void){
  pthread_mutex_lock(&first);
- reset();int rc=fuse_write_admit(262144);
+ reset();int rc=write_admit(262144);
  printf("held-first available-second: rc=%d flushes=%d waits=%d now=%llu credit=%d\n",rc,flushes,waits,(unsigned long long)now,credit);fflush(stdout);
  assert(!rc && credit && flushes==1 && !waits && now==1 && deadline==40 && !owned && !depth);
  efs_buf_unreserve();
  /* Progress clears the cycle mark: 42 held, 43 drains without making room and its flush lets 42 go;
   * the pass returns to 42 and must flush it, not stop as if every candidate were still held. */
- reset();chain=1;assert(!fuse_write_admit(4));
+ reset();chain=1;assert(!write_admit(4));
  assert(flushes==2 && credit && !waits && !depth);
  efs_buf_unreserve();chain=0;pthread_mutex_lock(&first);
  /* Early drain: room exists at entry, a candidate exists at the check, another thread drains it, and
   * the pass finds none. The skipped reserve must be made, armed, before sleeping (not wait to the deadline). */
  reset();available=1;hint=1;kick_rc=0;one_cand=1;
- assert(!fuse_write_admit(4));assert(credit&&!waits&&!depth);
+ assert(!write_admit(4));assert(credit&&!waits&&!depth);
  efs_buf_unreserve();
  /* A real selected-inode refusal must not be relabelled contention. */
- const int errors[]={EFS_ERR_BUSY,EFS_ERR_IO,EFS_ERR_QUOTA,EFS_ERR_NOMEM};
- const int expected[]={-EAGAIN,-EIO,-ENOSPC,-ENOMEM};
- for(unsigned i=0;i<4;i++){
-  reset();result=errors[i];assert(fuse_write_admit(4)==expected[i]);
-  assert(flushes==1 && owned && !credit && !depth && deadline==40);
+ const int errors[]={EFS_ERR_IO,EFS_ERR_QUOTA,EFS_ERR_NOMEM};
+ const int expected[]={-EIO,-ENOSPC,-ENOMEM};
+ for(unsigned i=0;i<3;i++){
+  reset();result=errors[i];assert(write_admit(4)==expected[i]);
+  assert(flushes==1 && !waits && owned && !credit && !depth && deadline==40);
  }
+ /* In the scope a drain's BUSY is no verdict: the write waits, and is refused
+  * only when its wait ends. */
+ reset();result=EFS_ERR_BUSY;assert(write_admit(4)==-EAGAIN);
+ assert(flushes==1 && waits==1 && now==deadline && owned && !credit && !depth && deadline==40);
  pthread_mutex_lock(&second);
- reset();assert(fuse_write_admit(4)==-EAGAIN);
+ reset();assert(write_admit(4)==-EAGAIN);
  assert(!flushes && !credit && owned && !depth && now==deadline && selected<=24);
  pthread_mutex_unlock(&second);pthread_mutex_unlock(&first);
- reset();now=deadline;assert(fuse_write_admit(4)==-EAGAIN && !selected && !credit);
+ reset();now=deadline;assert(write_admit(4)==-EAGAIN && !selected && !credit);
  puts("pressure contention: alternative reclaim, all-held bounded refusal, expired deadline, real errors and credit ownership PASS");
 }
 '''
