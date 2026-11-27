@@ -314,11 +314,12 @@ a seventh of the ior runs on node9900 above, and there the unfixed tree failed a
 
 ## ior comparison on node9900 (design fixed 2026-11-27)
 
-Verdict: **NOTRUN** (prepared on the Mac; the run waits for the coordinator's go on node9900). Item: [K170](../k/K170.md), the row's ior
-reproducer on what devel carries. Design: coordinator, fixed before the run; script `scripts/evidence/k170/ior_pairs.py`, whose
-header states the counting rules.
+Verdict: **NOTRUN: not a reproducer.** The control showed ENOMEM in 1 of 12 attempts at 32 tasks, under the 2 fixed in advance, so
+the run stopped after that block and says nothing about D either way. Item: [K170](../k/K170.md), the row's ior reproducer on what
+devel carries. Design: coordinator, fixed before the run; script `scripts/evidence/k170/ior_pairs.py`, whose header states the
+counting rules. Outcome under [Result](#result-2026-11-27).
 
-Arms: C = control `6ede10a1e`, D = devel `5360d98ee`. Shape: node9900, 3 loopback members on ports 19300-19302, one mount, TCP,
+Arms: C = control `6ede10a1e`, D = devel `5360d98ee`. Shape: node9900, 3 loopback members on port base 19300, one mount, TCP,
 ior 4.0.0, 512 MiB per task, 2 MiB transfers, default dcache limits, `--quota 200G`; one harness copy (arm D's
 `scripts/evidence/ior/ior_scaling.py`, all four phases, hard phase 10 segments) for both arms. Order C D C D; 12 attempts per arm at
 32 tasks, then 16 per arm at 16 tasks. An attempt starts when the 1-minute load is under 2 (up to 10 minutes, else the run stops).
@@ -374,6 +375,34 @@ Afterwards: `cd $A && find . -type f ! -name SHA256SUMS -print0 | sort -z | xarg
 `attempts.jsonl`, `run.log` and `SHA256SUMS` to `/Users/mike/efs-artifacts/k170-20261124/ior-20261127/`. Cleanup: confirm no process
 and no mount under `$R`, then `~/bin/edelete --force --delete /tmp/efs-k170-ior-20261127` (that exact path; other `efs-k170-*` trees
 belong to others). The script removes a failed attempt's work tree itself after the same check.
+
+### Result (2026-11-27)
+
+node9900, 10:43Z to 11:53Z, script at `ee27e815a` (sha256 `0f7b7d68...f89b14a`). Binaries (sha256 prefixes; 3 build warnings per tree):
+C `efsd` `565b524351a2cfcc`, `efs-fuse` `922a3431e4bcc38c`, `efs-mgmt` `eae1afe4ee2c`; D `efsd` `f2de90ee390ca52c`, `efs-fuse`
+`50db9bea682e34c6`, `efs-mgmt` `8978803ebf0a`. Buffered I/O through the mount (no `O_DIRECT` in the logged write flags). The harness
+counted no foreign process in any of the 24 attempts; the orcd-mini client was on the host and was not touched. The 1-minute load
+before an attempt was 0.91 to 1.98 (the 5-minute figure rose to about 7 from the run itself). Before the start the classifier found
+`ior_enomem` and `client_enomem` both true on the Nov 25 capture, whose client and members had stopped with rc 0.
+
+| Tasks | Arm | Attempts | ENOMEM | Short counts | EAGAIN, EIO, close, fsync, other | Easy write finished | Easy MiB/s median (min..max) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 32 | C `6ede10a1e` | 12 | 1 | 1 (the same attempt) | 0 | 11 | 427 (409..462) |
+| 32 | D `5360d98ee` | 12 | 0 | 0 | 0 | 12 | 427 (399..455) |
+| 16 | C, D | NOTRUN (the gate stopped the run) | | | | | |
+
+The failure, `np32-09-C` (started 11:32:17Z, load 1.71), in the easy write: ior `write() ... failed Cannot allocate memory` and partial
+writes of 1048576 of 2097152 bytes, then ior rc=143. The client log has 19 lines `write-admission-fail entry=write_buf stage=buffer
+... rc=-12`, each with 29.1 to 29.8 s still left before its own deadline; the `dcache-pressure` lines around them read `failed=body`,
+`request=5242880`, `limit=402653184`, `backing=335544320`. The client and the three members stopped with rc 0.
+
+D's 0 of 12 shows nothing: an arm failing at C's rate seen here (1 in 12) would give 0 of 12 about one time in three, (11/12)^12 = 0.35.
+
+Raw output, not in Git: `~/efs-artifacts/k170-20261124/ior-20261127/` on the ORCD shared home; sha256 of its `SHA256SUMS`
+`c426a9e73f6bd1e9bef81499585b8d13c9c5c7c38297d0cb562df79e0cf0edd1`, verified there; the failing client log
+(`np32-09-C/np32-09-C-n3-r1/efs-fuse-mnt0.log`) `c28e85e6f1ee33085a669c304510c9eb9866aa761dadbdc84638a3d14824b9a7`. `summary.txt`,
+`attempts.jsonl` and `run.log` are also under `/Users/mike/efs-artifacts/k170-20261124/ior-20261127/`, checked against those sums.
+`/tmp/efs-k170-ior-20261127` was deleted (`edelete`, 0 errors); no process or mount of the run and no listener on a 19xxx port is left.
 
 ## Row text proposed (for the coordinator; K170 is not edited here)
 
