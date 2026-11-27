@@ -6,6 +6,11 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/openat2.h>
+#include <limits.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/syscall.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <sys/file.h>
@@ -32,6 +37,48 @@ static void init(void)
     *(void **)(&ra)=dlsym(RTLD_NEXT,"renameat");
     *(void **)(&ra2)=dlsym(RTLD_NEXT,"renameat2");
     pthread_atfork(before_fork,after_fork,after_fork);
+}
+/* The scanner excludes mounted views before entering their filesystem. Do
+ * the same kernel NO_XDEV probe before locking: a FUSE request may deliberately
+ * wait longer than the scan deadline. Never issue stat/statfs to that mount.
+ * Anything other than a proven crossing remains coordinated (fail closed). */
+static int excluded_mount(int dirfd, const char *path)
+{
+    int saved=errno, excluded=0, base=-1, probe=-1;
+    char absolute[PATH_MAX], directory[PATH_MAX], link[64];
+    const char *root=getenv("QUAL_DISK_ROOT");
+    const char *dev=getenv("QUAL_DISK_DEV");
+    if (!root || !dev || !path || !*path) goto done;
+    if (*path=='/') {
+        if (snprintf(absolute,sizeof absolute,"%s",path)>=(int)sizeof absolute) goto done;
+    } else {
+        if (dirfd==AT_FDCWD) {
+            if (!getcwd(directory,sizeof directory)) goto done;
+        } else {
+            snprintf(link,sizeof link,"/proc/self/fd/%d",dirfd);
+            ssize_t n=readlink(link,directory,sizeof directory-1);
+            if (n<0 || n>=(ssize_t)sizeof directory-1) goto done;
+            directory[n]=0;
+        }
+        if (snprintf(absolute,sizeof absolute,"%s/%s",directory,path)>=(int)sizeof absolute) goto done;
+    }
+    size_t n=strlen(root);
+    if (strncmp(root,absolute,n) || absolute[n]!='/') goto done;
+    /* A crossing followed by .. could return to native storage. */
+    const char *rel=absolute+n+1;
+    if (!strcmp(rel,"..") || !strncmp(rel,"../",3) || strstr(rel,"/../") ||
+        (strlen(rel)>=3 && !strcmp(rel+strlen(rel)-3,"/.."))) goto done;
+    base=open(root,O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    struct stat st;
+    if (base<0 || fstat(base,&st) || (unsigned long long)st.st_dev!=strtoull(dev,NULL,10)) goto done;
+    struct open_how how={.flags=O_PATH|O_NOFOLLOW|O_CLOEXEC,.resolve=RESOLVE_NO_XDEV};
+    probe=(int)syscall(SYS_openat2,base,rel,&how,sizeof how);
+    excluded=probe<0 && errno==EXDEV;
+done:
+    if (probe>=0) close(probe);
+    if (base>=0) close(base);
+    errno=saved;
+    return excluded;
 }
 static int enter(void)
 {
@@ -71,12 +118,14 @@ static int leave(int result)
     errno=saved;
     return result;
 }
-#define CALL(fn,args) do { if(enter())return -1; int rc; \
+#define CALL(fn,args,skip) do { pthread_once(&once,init); \
+    if(skip){if(fn)return fn args;errno=ENOSYS;return -1;} \
+    if(enter())return -1; int rc; \
     if(fn)rc=fn args;else{errno=ENOSYS;rc=-1;}return leave(rc); } while(0)
-int unlink(const char *p) { CALL(u,(p)); }
-int rmdir(const char *p) { CALL(rd,(p)); }
-int remove(const char *p) { CALL(rm,(p)); }
-int unlinkat(int d,const char *p,int f) { CALL(ua,(d,p,f)); }
-int rename(const char *a,const char *b) { CALL(rn,(a,b)); }
-int renameat(int a,const char *p,int b,const char *q) { CALL(ra,(a,p,b,q)); }
-int renameat2(int a,const char *p,int b,const char *q,unsigned f) { CALL(ra2,(a,p,b,q,f)); }
+int unlink(const char *p) { CALL(u,(p),excluded_mount(AT_FDCWD,p)); }
+int rmdir(const char *p) { CALL(rd,(p),excluded_mount(AT_FDCWD,p)); }
+int remove(const char *p) { CALL(rm,(p),excluded_mount(AT_FDCWD,p)); }
+int unlinkat(int d,const char *p,int f) { CALL(ua,(d,p,f),excluded_mount(d,p)); }
+int rename(const char *a,const char *b) { CALL(rn,(a,b),excluded_mount(AT_FDCWD,a)&&excluded_mount(AT_FDCWD,b)); }
+int renameat(int a,const char *p,int b,const char *q) { CALL(ra,(a,p,b,q),excluded_mount(a,p)&&excluded_mount(b,q)); }
+int renameat2(int a,const char *p,int b,const char *q,unsigned f) { CALL(ra2,(a,p,b,q,f),excluded_mount(a,p)&&excluded_mount(b,q)); }

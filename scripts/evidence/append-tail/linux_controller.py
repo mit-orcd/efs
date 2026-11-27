@@ -61,7 +61,7 @@ if a.role=='worker':
   shim=R/'namespace_guard.so'
   run('namespace-guard-build',['cc','-shared','-fPIC','-pthread',str(S/'scripts/evidence/append-tail/namespace_guard.c'),'-ldl','-o',str(shim)],60)
   record('namespace-guard.json',{'sha256':hashlib.sha256(shim.read_bytes()).hexdigest(),'lock_dev':st.st_dev,'lock_ino':st.st_ino,'scanner_unchanged':True})
-  run('full',['bash','scripts/make_test_summary.sh'],5300,extra={'EFS_TEST_TARGET':'test-all','LD_PRELOAD':str(shim),'QUAL_DISK_LOCK':str(lock),'QUAL_DISK_DEV':str(st.st_dev),'QUAL_DISK_INO':str(st.st_ino)})
+  run('full',['bash','scripts/make_test_summary.sh'],5300,extra={'EFS_TEST_TARGET':'test-all','LD_PRELOAD':str(shim),'QUAL_DISK_ROOT':str(R),'QUAL_DISK_LOCK':str(lock),'QUAL_DISK_DEV':str(st.st_dev),'QUAL_DISK_INO':str(st.st_ino)})
  elif a.stage in ('asan','tsan'):run(a.stage,['bash','tests/sanitizer_check.sh',a.stage],7100,extra={'EFS_SAN_LOGDIR':str(O/a.stage)})
  elif a.stage=='stage2':
   run('stage2',[sys.executable,'scripts/qualify.py','run','--candidate',a.source,'--matrix','scripts/qualify_matrix.json','--topology','loopback-3','--port-base','19640','--private-port-base','19500','--out',str(O/'stage2'),'--work',str(R/('s2-'+attempt)),'--gates','identity,topology,b-checks,posix-core,posix-2client,posix-durability,e1-manifest,e2-client-stop','--allow','restart,remount'],7100)

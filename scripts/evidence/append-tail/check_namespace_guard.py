@@ -48,7 +48,7 @@ class Controls(unittest.TestCase):
         self.addCleanup(os.close, self.fd)
         self.st = os.fstat(self.fd)
         self.env = dict(os.environ, LD_PRELOAD=str(SHIM),
-                        QUAL_DISK_LOCK=str(self.lock), QUAL_DISK_DEV=str(self.st.st_dev),
+                        QUAL_DISK_ROOT=str(self.root), QUAL_DISK_LOCK=str(self.lock), QUAL_DISK_DEV=str(self.st.st_dev),
                         QUAL_DISK_INO=str(self.st.st_ino))
         self.work = self.root/'work'; self.work.mkdir()
         (self.work/'a').write_bytes(b'a'*8192); (self.work/'dir').mkdir()
@@ -81,6 +81,20 @@ class Controls(unittest.TestCase):
                 fcntl.flock(self.fd,fcntl.LOCK_UN)
                 out,err=p.communicate(timeout=5)
                 self.assertEqual(p.returncode,0,err);self.assertEqual(out.split()[0],b'0',out)
+
+    def test_kernel_excluded_mount_does_not_wait_for_scan(self):
+        # Real mount crossing without creating mounts or changing /proc.
+        (self.root/'proc').symlink_to('/proc',target_is_directory=True)
+        view=self.root/'proc/self'
+        self.assertFalse((view/'a').exists());self.assertFalse((view/'b').exists())
+        fcntl.flock(self.fd,fcntl.LOCK_EX)
+        for op in ('unlink','rmdir','remove','unlinkat','rename','renameat','renameat2'):
+            with self.subTest(op=op):
+                p=self.start([sys.executable,'-c',WORKER,str(view),op],env=self.env)
+                out,err=p.communicate(timeout=2)
+                self.assertEqual(p.returncode,0,err)
+                self.assertEqual(out.splitlines()[-1],b'-1 '+str(errno.ENOENT).encode())
+        fcntl.flock(self.fd,fcntl.LOCK_UN)
 
     def test_scanner_wait_consumes_outer_deadline(self):
         fcntl.flock(self.fd,fcntl.LOCK_SH)
