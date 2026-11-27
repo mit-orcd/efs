@@ -9,6 +9,8 @@ if root.is_symlink() or root.stat().st_uid!=0 or root.stat().st_mode & 0o022:rai
 if any((root/name).exists() for name in ('scratch','events.log','observer.log','before.json')):raise RuntimeError('fixture must be fresh')
 # Retain the exact staged controller and all probe inputs before starting units.
 source_receipt=json.loads((root/'source-receipt.json').read_text())
+required={'kernel_input_trace.py','external_inputs.py','readiness.py','fixture.py','qualify_kernel_input_fixture.py','probe.bt','input'}
+if set(source_receipt['files'])!=required or source_receipt['nonce']!=nonce:raise RuntimeError('incomplete or foreign source receipt')
 for name,digest in source_receipt['files'].items():
  if Path(name).name!=name:raise RuntimeError('receipt filename')
  path=root/name;st=path.lstat()
