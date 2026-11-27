@@ -4,9 +4,11 @@ queued waiter of src/client/progress.c.
 
 usage: progress_wake_bench.py [seconds per row]   (from the source root)
 
-N threads queue on one efs_qlock whose holder reports one event per millisecond.
-Each row is one window: events delivered, process CPU in cores, CPU per waiter
-wake, and the time the holder spends inside efs_wait_event.
+N threads queue on one efs_qlock. In "event" rows its holder reports one event
+per millisecond; in "step" rows it opens a step on one half millisecond and ends
+it with progress on the next, so a record changes twice per millisecond. Each row
+is one window: calls made, process CPU in cores, voluntary switches (Linux), CPU
+per switch, and the time the holder spends inside one call.
 """
 from pathlib import Path
 import os
@@ -56,9 +58,12 @@ static int cmp(const void *a, const void *b)
 
 int main(int argc, char **argv)
 {
-    if (argc != 3)
+    if (argc != 4)
         return 2;
-    int n = atoi(argv[1]), ms = atoi(argv[2]) * 1000;
+    int n = atoi(argv[1]), steps = argv[3][0] == 's';
+    int ms = atoi(argv[2]) * 1000 * (steps ? 2 : 1); /* ticks */
+    uint64_t tick = steps ? 500000u : 1000000u;
+    struct efs_step step;
     struct efs_wait_scope s;
     efs_wait_scope_enter(&s, 0);
     if (efs_qlock_init(&lock) != EFS_OK ||
@@ -77,14 +82,19 @@ int main(int argc, char **argv)
     uint64_t start = ns(CLOCK_MONOTONIC), cpu = ns(CLOCK_PROCESS_CPUTIME_ID);
     int sent = 0;
     while (sent < ms) {
-        uint64_t due = start + (uint64_t)(sent + 1) * 1000000u;
+        uint64_t due = start + (uint64_t)(sent + 1) * tick;
         uint64_t now = ns(CLOCK_MONOTONIC);
         if (due > now) {
             struct timespec d = { 0, (long)(due - now) };
             nanosleep(&d, NULL);
         }
         now = ns(CLOCK_MONOTONIC);
-        efs_wait_event();
+        if (!steps)
+            efs_wait_event();
+        else if (sent % 2 == 0)
+            efs_step_begin(&step, 1000);
+        else
+            efs_step_progress(&step);
         cost[sent++] = ns(CLOCK_MONOTONIC) - now;
     }
     double wall = (double)(ns(CLOCK_MONOTONIC) - start) / 1e9;
@@ -95,8 +105,8 @@ int main(int argc, char **argv)
         pthread_join(t[i], NULL);
     qsort(cost, (size_t)sent, sizeof(*cost), cmp);
     long sw = (b.ru_nvcsw - a.ru_nvcsw);
-    printf("%7d %9.0f %8.3f %10ld %12.1f %9.1f %9.1f\n", n, sent / wall,
-           used / wall, (long)(sw / wall),
+    printf("%5s %7d %9.0f %8.3f %10ld %12.1f %9.1f %9.1f\n", argv[3], n,
+           sent / wall, used / wall, (long)(sw / wall),
            sw ? used * 1e6 / (double)sw : 0.0,
            (double)cost[sent / 2] / 1e3, (double)cost[sent * 99 / 100] / 1e3);
     efs_wait_scope_leave(&s);
@@ -113,9 +123,10 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-bench-') as d:
                     '-D_GNU_SOURCE', f'-I{root}/include', f'-I{root}/src/client', str(c),
                     str(root / 'src/client/progress.c'), '-o', str(exe)], check=True)
     print(f'cpus {os.cpu_count()}, {seconds} s per row')
-    print(f'{"waiters":>7} {"events/s":>9} {"cores":>8} {"switches/s":>10} '
+    print(f'{"mode":>5} {"waiters":>7} {"calls/s":>9} {"cores":>8} {"switches/s":>10} '
           f'{"us cpu/sw":>12} {"p50 us":>9} {"p99 us":>9}')
-    for n in (0, 1, 8, 32, 48, 128):
-        r = subprocess.run([str(exe), str(n), seconds], check=True, timeout=60,
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-        print(r.stdout, end='', flush=True)
+    for mode in ('event', 'step'):
+        for n in (0, 1, 8, 32, 48, 128):
+            r = subprocess.run([str(exe), str(n), seconds, mode], check=True, timeout=60,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            print(r.stdout, end='', flush=True)

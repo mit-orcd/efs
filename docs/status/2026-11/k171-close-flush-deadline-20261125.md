@@ -906,7 +906,7 @@ Answered Nov 27, each written in above: (1) interrupts act only on a pending `SI
 
 ## 15. Change 1, commit 1: progress waits
 
-**Verdict: PASS for the unit tests on macOS with the third review's changes; the Linux unit run and build below are of `7da8e4416`, before them; NOTRUN for the gate, gcc 11 (the gate host) and every cluster case.** K171/K172 stay open: no caller is changed, so the product behaves as before.
+**Verdict: PASS for the unit tests on macOS and Linux and for a Linux build, at `cc1de7b23` (after the third review, of `7da8e4416`); NOTRUN for the gate, gcc 11 (the gate host) and every cluster case.** K171/K172 stay open: no caller is changed, so the product behaves as before.
 
 `src/client/progress.c` and [`progress.h`](../../../src/client/progress.h) (the contract) hold the operation records, the wait scope, the waits, `efs_client_rpc_bounded` and the append lock's FIFO type.
 
@@ -916,7 +916,7 @@ Answered Nov 27, each written in above: (1) interrupts act only on a pending `SI
 |---|---|---|
 | A. an unwatched hop ended a two-hop chain wrongly | every wrong use aborts. `efs_wait_cond` takes as source only NULL, the waiter's own record, a record watched with that condition, or a set made for it. `efs_progress_merge` takes the condition and requires the member watched with it. A set is made by `efs_progress_set` (the append lock's source is one even with no holder). `efs_wait_until` outside the wait takes only NULL or the own record. A record is handed to a slot by `efs_progress_hand_over`, refused inside a step | `wait_unwatched`, `wait_other_cv`, `wait_other_set`, `merge_unwatched`, `merge_no_set`, `merge_other_set`, `set_foreign`, `look_foreign`, `hand_over_in_step` |
 | B. a close followed at once by a reopen looked like an overrun: about 3 B with no answer | a record keeps when its last close without progress was, and the begin of its oldest open step. The further end needs a step begun before the counted end **and** before that close. A counted step is held only while a step as old as it is open | `refused_retries`, `held_beside_a_refusal`, `chain_close`, `step_inner_longer`, `merge`, `step_wakes`, `overlapping_jobs` |
-| low: coalesce wakes or justify the cost | measured, not changed: below | `progress_wake_bench.py` |
+| low: coalesce wakes or justify the cost | measured and left as it is: [cost of a wake](#cost-of-a-wake) | `progress_wake_bench.py` |
 | low: a freed hand-over slot is not checked | the lifetime rule is in the header | none |
 
 **One departure from the ruling's words on B.** "Stop holding the waiter once the counted step began before that close" would also release a counted step that is still open beside another job's refusal, undoing the second review's item 3. So the close decides only who may get the further end; the hold ends when every open step of the source began after the counted one (`held_beside_a_refusal`). Order is a counter, so two steps in one millisecond are told apart.
@@ -949,11 +949,28 @@ EFS_TEST_SANITIZE=1 python3 tests/test_k171_progress.py
 bash scripts/evidence/k171/progress_linux.sh <log directory> <commit>   # Linux, from the source root
 ```
 
-**Linux** (Nov 27, `7da8e4416`): `xorinox`, Rocky 10, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, valgrind 3.26.0, 16 cores; no cluster, network or storage. Source: `git archive` of `7da8e4416`. `progress_linux.sh` ran `make -j16 all` (no warning names `progress`), the test plain, under TSan with the deadlock detector off (0 warnings), ASan/UBSan with leak detection and memcheck (the abort cases run without it), the mutants (69 of 69 killed), 400 runs 32 at a time and 40 TSan runs in a row: no failure. Source SHA-256 (first 8 hex): `progress.c` `bed6e904`, `progress.h` `e5c11d90`, test `ef0d8a9e`, mutants `79eb3dcb`. Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/review2-7da8e4416/` (`review2-SHA256SUMS`, itself `2c69e00374afe101cc88b355d1d2a07ce15a8d358e9d1c9010dc1eda73380858`); the host tree was deleted.
+**Linux** (Nov 27): `xorinox`, Rocky 10, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, valgrind 3.26.0, 16 cores; no cluster, network or storage. Source: `git archive` of `cc1de7b23`. `progress_linux.sh` ran `make -j16 all` (no warning names `progress`), the test plain, under TSan with the deadlock detector off (0 warnings), ASan/UBSan with leak detection and memcheck (the abort cases run without it), the mutants (90 of 90 killed), 400 runs 32 at a time and 40 TSan runs in a row: no failure. Source SHA-256 (first 8 hex): `progress.c` `f6e7560f`, `progress.h` `fe618ca8`, test `621e8fd6`, mutants `1ede142f`, wake bench `46ca24e8` (committed after the run; run beside nothing else on the extracted tree). Logs and the before-run: `/Users/mike/efs-artifacts/k171-change1-20261127/review3/` (`review3-SHA256SUMS`, itself `06ae03badc63f46fcf816e9b07b271d1ee568cc433d5c8a77c915aea798c1988`); the host tree was deleted.
 
-**Mac, third review's changes** (macOS 27.2, Apple clang 21.0.0, Nov 27): plain, TSan with its deadlock detector (0 warnings), ASan/UBSan and 1200 loaded runs (16 parallel) pass; 89 of 89 mutants killed, the Linux-only one `NOTRUN`.
+**Mac** (macOS 27.2, Apple clang 21.0.0, Nov 27, the sources of `cc1de7b23`): plain, TSan with its deadlock detector (0 warnings), ASan/UBSan and 1200 loaded runs (16 parallel) pass; 89 of 89 mutants killed, the Linux-only one `NOTRUN`.
 
-**Mac** (macOS 27.2, Apple clang 21.0.0, Nov 27, `7da8e4416`): plain, TSan with its deadlock detector (0 warnings), ASan/UBSan, 1500 loaded runs (48 parallel) and 40 TSan runs in a row pass; 68 of 68 mutants killed, the Linux-only one `NOTRUN`. A first round of loaded runs failed once in 200 and once in 1200: the stepped clock moved while a woken actor was awake at its own expiry; the test now waits for it to sleep again.
+#### Cost of a wake
+
+Each rise of a record's event and each change of its steps takes `progress.c`'s one process-wide lock and signals every sleeper of every condition watching it. On `xorinox` (5 s per row; "event": one `efs_wait_event` per ms; "step": a step begun and ended with progress in alternate half milliseconds; N threads queued on one lock):
+
+| Mode | Queued | Process CPU, cores | Switches/s | Holder's call, p50 / p99 µs |
+|---|---|---|---|---|
+| event | 0 | 0.00 | 999 | 1.7 / 2.0 |
+| event | 8 | 0.10 | 19,207 | 9.2 / 19.4 |
+| event | 32 | 0.44 | 94,463 | 37.4 / 42.8 |
+| event | 48 | 0.64 | 142,593 | 52.9 / 58.5 |
+| event | 128 | 1.13 | 286,732 | 113.3 / 142.1 |
+| step | 32 | 0.84 | 192,306 | 37.5 / 103.5 |
+| step | 48 | 1.09 | 287,839 | 49.5 / 157.0 |
+| step | 128 | 1.72 | 475,862 | 73.9 / 507.1 |
+
+How many can queue behind one holder: at most the 32 FUSE workers (`max_threads`' default; the mount option raises it), 16 writeback workers and the pressure thread, about 49 by default. That row costs up to 0.64 cores with events at the millisecond cap and 1.09 with 2000 step changes a second, and the holder spends about 50 µs of each call under the process-wide lock (5 to 10 % of the time at those rates, which delays every other record's stamps and steps). Event stamps wake at most once a millisecond; step changes have no cap.
+
+**Judgement: accepted for now.** No caller uses the lock yet; the rows need that many threads behind one lock while its holder reports continuously, and section 14's bounded steps are whole RPCs, not thousands a second. Measure again when commit 3 wires the lock in. If it matters then, the exact remedy is to signal only a sleeper that must act on a rise (one whose own record is watched, or one holding past a counted step end), not a timed coalescing, which would delay a relayed event. Not built.
 
 Earlier results (heads `65f61e536` to `d21b286c7`, including the run of the unit tests that read client sources after the merge of devel `5360d98ee`: `xorinox` 162 of 162; Mac 137 of 162 with the same 25 failing on plain devel) are in this section's Git history; [`sliced_run.py`](../../../scripts/evidence/k171/sliced_run.py) (log directory, jobs, seconds per command; after `make all`) repeats that run. Their logs: `/Users/mike/efs-artifacts/k171-change1-20261127/` (the run after the merge: `merge-d21b286c7/`, `merge-SHA256SUMS`, itself `f82cfe2d7827b74c2c31684a277a099f086b340f6e15f8d0fa37ea5ea76ad322`).
 
@@ -962,6 +979,7 @@ Earlier results (heads `65f61e536` to `d21b286c7`, including the run of the unit
 - A wait sleeps only on a `struct efs_cv` made by `efs_cv_init`, woken by `efs_cv_broadcast`; one wait sleeps on one condition, and its first call returns without sleeping. The static conditions on the path need a runtime init, the 64 append stripes too (`efs_qlock_init`).
 - **An object that names a record for others to wait on watches it** with the condition they sleep on, from before they can read it until before it can go; each member of a fixed set likewise. A wait or a merge without that watch aborts, and so does a record left while watched. A hand-over slot lives inside its object: drop its watches before freeing the object; nothing checks that.
 - Every `efs_step_begin` is followed by exactly one of `efs_step_progress` or `efs_step_end`; every begun wait by `efs_wait_end` with its source, or with the slot the source handed its record to.
+- A watched object has its own `efs_cv`: one shared condition would wake all of its waiters on each event.
 - A pool job joins the submitter's record; the submitter leaves its scope only after every job has left. The commit that adds the first join also asserts `efs_wait_current() == NULL` before each job in `put_pool_thread` (not on the inline path of `put_pool_run`).
 - Only a holder inside a scope has events. Every holder of the append lock needs one, or its scoped waiters end B after their start or the last release.
 - A cancel ends only the owner thread's waits; its caller keeps the record alive.
