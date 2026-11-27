@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `c74e5d4807e763864748c60fb182c675185f4822`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 25,008 nodes, 102,376 directed typed edges, 911 communities.
+Source base: `05e554726c6ef4ed8842df9f6524466e9e8aba61`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 25,018 nodes, 102,423 directed typed edges, 888 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -20,23 +20,23 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 - `affects`: 8
 - `answered_by`: 25
-- `calls`: 33410
+- `calls`: 33429
 - `case_of`: 124
-- `contains`: 35284
+- `contains`: 35300
 - `contract`: 50
 - `defines`: 2230
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 190
 - `implemented_by`: 146
-- `imports`: 12013
-- `imports_from`: 1673
+- `imports`: 12017
+- `imports_from`: 1674
 - `indirect_call`: 1157
 - `inherits`: 35
 - `invokes`: 1
-- `mentions_symbol`: 6555
+- `mentions_symbol`: 6561
 - `method`: 1312
-- `rationale_for`: 2201
+- `rationale_for`: 2202
 - `references`: 2431
 - `references_path`: 1692
 - `regression_for`: 8
@@ -46,7 +46,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Extraction warnings
 
 - warning: 1 file(s) had syntax errors and may be partially extracted: include/efs/protocol.h (error region at line 391, 924 symbol(s) extracted)
-- warning: 94 code file(s) yielded no symbols (0.29 MB) — a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+89 more)
+- warning: 94 code file(s) yielded no symbols (0.30 MB) — a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+89 more)
 
 ## Limits
 

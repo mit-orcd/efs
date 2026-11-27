@@ -18,15 +18,15 @@ source = (root / 'src/client/progress.c').read_text()
 test = root / 'tests/test_k171_progress.py'
 LIMIT_S = 60
 
-GRANT = 'if (end >= until && !w->step_used_ms) {'
-COUNTED = 'uint64_t counted = end < w->step_used_ms ? end : w->step_used_ms;'
+GRANT = 'if (v.end >= until && !w->step_used_ms) {'
+COUNTED = 'uint64_t counted = v.end < w->step_used_ms ? v.end : w->step_used_ms;'
 HANDOFF = '        stamp(t_scope->rec, load(&source->event_ms));\n'
 
 MUTANTS = {
     # events and expiry
     'a renewal stamps now': (
-        'stamp(self, event);', 'if (event) stamp(self, efs_wait_now_ms());'),
-    'the source is ignored': ('    efs_wait_moved(w, event);\n', ''),
+        'stamp(self, v.event);', 'if (v.event) stamp(self, efs_wait_now_ms());'),
+    'the source is ignored': ('    efs_wait_moved(w, v.event);\n', ''),
     'the start of the wait is ignored': (
         '(w->seen_ms > w->since_ms ? w->seen_ms : w->since_ms) +', 'w->seen_ms +'),
     'what was seen is ignored': (
@@ -41,19 +41,32 @@ MUTANTS = {
         'return t_scope || efs_net_deadline_ms() != 0;', 'return efs_net_deadline_ms() != 0;'),
     # steps
     'no step extension': ('        until = counted + EFS_WAIT_B_MS;\n', '        (void)counted;\n'),
-    'a step counts more than once': (GRANT, 'if (end >= until) {'),
-    'a step ending at the expiry is not granted': (GRANT, 'if (end > until && !w->step_used_ms) {'),
-    'a step ending at the expiry does not hold': ('if (counted >= until)', 'if (counted > until)'),
+    'a step counts more than once': (GRANT, 'if (v.end >= until) {'),
+    'a step ending at the expiry is not granted': (GRANT, 'if (v.end > until && !w->step_used_ms) {'),
+    'a step ending at the expiry does not hold': ('counted >= until &&', 'counted > until &&'),
     'a counted end expires an open step': ('until = counted + EFS_WAIT_B_MS;', 'until = counted;'),
     'the time past the end follows the clock': (
         'until = counted + EFS_WAIT_B_MS;', 'until = efs_wait_now_ms() + EFS_WAIT_B_MS;'),
     'no further end for an overlapping step': (
         '} else if (w->step_used_ms && !w->step_more', '} else if (0 && !w->step_more'),
     'any number of further ends': ('!w->step_more &&', ''),
-    'a step begun after the counted end is granted': ('end - bound < w->step_used_ms', '1'),
+    'a step begun after the counted end is granted': ('v.end - v.bound < w->step_used_ms', '1'),
+    'a retry is granted the further end': ('v.seq < v.closed', '1'),
+    'a counted step holds after it ended': ('v.since <= w->step_used_seq', '1'),
+    'only the youngest open step is shown': (
+        'if (!since || s->since < since)', 'if (s->since > since)'),
+    'a passed step loses the older ones': (
+        'v.bound, v.seq, v.since);', 'v.bound, v.seq, v.seq);'),
+    'a merge keeps the later begin': (
+        'since < load(&set->step_since)', 'since > load(&set->step_since)'),
+    'a merge loses closes': ('    closed_raise(set, load(&from->closed_seq));\n', ''),
+    'a close is not recorded': ('    step_drop(s, 1);\n', '    step_drop(s, 0);\n'),
+    'a close is not passed up': ('        closed_raise(self, v.closed);\n', ''),
+    'a close wakes nobody': (
+        '    store(&rec->closed_seq, seq);\n    rec_wake(rec);\n', '    store(&rec->closed_seq, seq);\n'),
     'movement does not renew the further end': ('        w->step_more = 0;\n', ''),
     'a counted step holds after the source left it': (COUNTED, 'uint64_t counted = w->step_used_ms;'),
-    'a longer later end is followed': (COUNTED, 'uint64_t counted = w->step_used_ms ? end : 0;'),
+    'a longer later end is followed': (COUNTED, 'uint64_t counted = w->step_used_ms ? v.end : 0;'),
     'the latest step begun hides the others': ('        if (s->end_ms > end) {', '        if (!end) {'),
     'an ended step stays visible': (
         '    *at = s->next;\n    step_publish(s->rec);\n', '    *at = s->next;\n'),
@@ -67,11 +80,12 @@ MUTANTS = {
     # hand-over, chains, fixed sets
     'a completed wait does not take over the last event': (HANDOFF, '        (void)0;\n'),
     'an ended wait keeps what it passed up': (
-        HANDOFF + '    step_drop(&w->behind);\n', HANDOFF + '    (void)w;\n'),
+        HANDOFF + '    step_drop(&w->behind, 0);\n', HANDOFF + '    (void)w;\n'),
     'a step further down the chain is not passed on': (
-        'step_set(&w->behind, self, end, bound);', '(void)0;'),
-    'a merge keeps the last holder\'s step': ('if (end > load(&into->step_end_ms)) {', 'if (1) {'),
-    'a merge loses events': ('    stamp(into, load(&from->event_ms));\n', ''),
+        'step_set(&w->behind, self, v.end, v.bound, v.seq, v.since);', '(void)0;'),
+    'a merge keeps the last holder\'s step': ('if (end > load(&set->step_end_ms)) {', 'if (1) {'),
+    'a merge loses events': ('    stamp(set, load(&from->event_ms));\n', ''),
+    'a hand-over loses events': ('    stamp(slot, load(&from->event_ms));\n', ''),
     "a job's events stay with the job": (
         '    s->rec = rec;\n    s->joined = 1;', '    s->rec = &s->own;\n    s->joined = 1;'),
     # the lock
@@ -86,13 +100,38 @@ MUTANTS = {
         '    pthread_mutex_lock(&state_mu);\n    rec_wake(rec);\n', '    pthread_mutex_lock(&state_mu);\n'),
     'a step change wakes nobody': ('    if (changed)\n        rec_wake(rec);\n', '    (void)changed;\n'),
     'only an ending step wakes': (
-        'int changed = end != load(&rec->step_end_ms);', 'int changed = end < load(&rec->step_end_ms);'),
+        'int changed = end != load(&rec->step_end_ms) ||', 'int changed = end < load(&rec->step_end_ms) ||'),
+    'a change of the oldest begin wakes nobody': (
+        ' ||\n                  since != load(&rec->step_since);', ';'),
     'a new watch wakes nobody': ("    cv_wake(c); /* a source", "    (void)0; /* a source"),
     'a wake is not counted': ('    c->gen++;\n', ''),
     'a copied source is not read again': ('me.woken = w->cv_gen != c->gen;', 'me.woken = 0;'),
     'a wake before the sleep is slept through': (
         '        if (!me.woken)\n            rc =', '        rc ='),
-    'its own record is not watched': ('        watch_link(&watch, own, c);\n', '        (void)0;\n'),
+    'its own record is not watched': (
+        '        watch_link(&watch, t_scope->rec, c);\n', '        (void)0;\n'),
+    "a joined job's record is not its own": (
+        'if (t_scope && source == t_scope->rec)\n        watch_link',
+        'if (own && source == own)\n        watch_link'),
+    # wrong use aborts
+    'a wait on any source': (
+        'require(!source || source->set_cv == c || watched_with(source, c),',
+        'require(1,'),
+    'any watch lets a wait or a merge pass': ('if (w->cv == c)', 'if (w->cv == c || w)'),
+    'a set made for another condition passes': ('source->set_cv == c ||', 'source->set_cv ||'),
+    'a merge into anything': ('require(c && set->set_cv == c,', 'require(c != NULL,'),
+    'a merge of an unwatched record': ('require(watched_with(from, c),', 'require(1,'),
+    'a set for a foreign condition': (
+        'require(c->made == CV_MADE, "a set for a condition efs_cv_init did not make");', ''),
+    'any record may be looked at': (
+        'require(!source || (t_scope && source == t_scope->rec),', 'require(1,'),
+    'a hand-over inside a step': ('require(!from->steps,', 'require(1,'),
+    'only a held lock tags its source': (
+        'efs_progress_set(out, &l->cv); /* with or without a holder to merge */\n'
+        '    if (l->held && l->holder)\n',
+        'memset(out, 0, sizeof(*out));\n'
+        '    if (l->held && l->holder)\n        efs_progress_set(out, &l->cv);\n'
+        '    if (l->held && l->holder)\n'),
     'the lock does not watch its holder': (
         '        efs_watch_set(&l->watch, l->holder, &l->cv);\n', '        (void)0;\n'),
     'the lock keeps its watch': ('    efs_watch_drop(&l->watch);\n', ''),

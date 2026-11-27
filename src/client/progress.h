@@ -17,11 +17,24 @@
  * renew each other.
  *
  * Steps. A source inside a step that has its own bound, ending at or after the
- * waiter's expiry, keeps the waiter until the step is seen ended without
- * progress; at the latest B after the step's end (a step that overran). One
- * step end counts per event, and one more for a longer step that began before
- * the counted end: jobs of one record overlap, and a retry begun in that time
- * cannot be told from them.
+ * waiter's expiry, keeps the waiter while it is in that step; at the latest B
+ * after the step's end (a step that overran). One step end counts per event, and
+ * one more for a longer step that began before the counted end and before the
+ * source's last close without progress (efs_step_end): jobs of one record
+ * overlap, and a step opened after that close is a retry. A step counts as ended
+ * once every open step of the source began after it. So a waiter does not know
+ * which step it counted: while an older one is open it stays, up to that one's
+ * end and B; and when the longer step ends first, it goes back to the shorter.
+ * Steps are ordered by a counter, not the clock.
+ *
+ * The longest wait on one source after its last event, or after the wait began
+ * if later ("seen"), with L the longest step bound the source uses:
+ *   the first counted step is open at a look no later than seen + B, so it ends
+ *   by seen + B + L;
+ *   the further one began before that end, so it ends by seen + B + 2 L.
+ * A source whose steps end within their bounds is given up on by seen + B + 2 L;
+ * one that overran holds for B more: seen + 2 B + 2 L. A source with no step
+ * ends the wait at seen + B. absolute and the thread deadline clip all of these.
  *
  * Progress and refusal. efs_wait_event and efs_step_progress are for results
  * that advance the operation. A refusal (BUSY, STALE, NOT_FOUND, a quota), an
@@ -29,7 +42,8 @@
  * nothing, or a retry loop renews itself and its waiters for ever.
  *
  * When a waiter learns of progress. A record wakes the conditions watched on it
- * when its last event rises and when the end of its latest open step changes.
+ * when its last event rises, when the end of its latest open step or the begin
+ * of its oldest one changes, and on a close without progress.
  * So whatever names a record for others to wait on holds an efs_watch of it
  * with the condition those waiters sleep on, from before they can read it until
  * before it can go; each member of a fixed set is watched that way. A woken
@@ -37,8 +51,9 @@
  * record: progress passes up a chain. Only a rise or a change wakes and a look
  * copies times, never "now", so a cycle cannot renew itself. A wake takes only
  * progress.c's own lock: events and steps may be made with any mutex held, the
- * waiter's included. A wait behind a record nothing watches sees it only when
- * its own sleep ends.
+ * waiter's included. A wait on a source that does not wake its condition
+ * aborts: NULL, the operation's own record, a record watched with that
+ * condition, or a set made for it.
  *
  * The clock is monotonic. If it jumps past an expiry (a paused VM), every wait
  * behind a source that has stamped nothing since ends at its next look: a
@@ -54,9 +69,12 @@
  * outermost one is left while another thread has joined the record, a step or
  * wait on it is open, or it is watched.
  *
- * Owner: progress.c alone writes struct efs_progress; the event and step times
- * are atomic, so a waiter may read another operation's record while that
- * operation, or the object that names it, is kept alive.
+ * A hand-over slot (efs_progress_hand_over) lives inside an object: drop every
+ * watch of it before the object is freed. progress.c cannot see that happen.
+ *
+ * Owner: progress.c alone writes struct efs_progress; its times are atomic, so a
+ * waiter may read another operation's record while that operation, or the object
+ * that names it, is kept alive.
  */
 
 #ifndef EFS_WAIT_B_MS
@@ -67,18 +85,25 @@ struct efs_step {
     struct efs_step *next;
     struct efs_progress *rec; /* NULL: not open */
     uint64_t end_ms, bound_ms;
+    uint64_t seq;   /* when it began, in the order of steps */
+    uint64_t since; /* the oldest begin it stands for */
 };
 
+struct efs_cv;
 struct efs_sleeper;
 struct efs_watch;
 
-/* Zero one to use it as a merge target or a hand-over slot. */
+/* Zero one to use it as a hand-over slot. */
 struct efs_progress {
     uint64_t event_ms; /* monotonic ms of the last event; 0 none */
     uint64_t step_end_ms, step_bound_ms; /* the latest-ending open step */
+    uint64_t step_seq;   /* that step's place in the order of steps */
+    uint64_t step_since; /* the oldest open step's; 0 none */
+    uint64_t closed_seq; /* the last close without progress */
     struct efs_step *steps;
     struct efs_watch *watches;
     struct efs_sleeper *sleeper; /* the owner's current one, for a canceller */
+    const struct efs_cv *set_cv; /* a set: the condition it is waited on with */
     unsigned joined; /* scopes other jobs have on this record */
     int cancelled;
 };
@@ -120,17 +145,23 @@ void efs_step_progress(struct efs_step *s); /* its result is progress */
 void efs_step_end(struct efs_step *s);      /* it is not: see above */
 
 /* A source for a wait on a fixed set (the PUT windows open at entry, queued
- * jobs): zero one struct efs_progress, merge each holder's record into it
- * under the mutex that keeps them alive, and wait on it. Each holder is watched
- * with the condition waited on. The same call hands a record over to an object
- * when its holder leaves, outside any step. */
-void efs_progress_merge(struct efs_progress *into,
-                        const struct efs_progress *from);
+ * jobs): make it with efs_progress_set for the condition waited on, then merge
+ * each member's record into it under the mutex that keeps them alive. Each
+ * member must be watched with that condition. A set may stay empty. */
+void efs_progress_set(struct efs_progress *set, const struct efs_cv *c);
+void efs_progress_merge(struct efs_progress *set,
+                        const struct efs_progress *from, const struct efs_cv *c);
+/* A holder leaves its record's last event to an object (a zeroed struct
+ * efs_progress inside it), outside any step. Waiters on the slot need a watch of
+ * it, as of any record. */
+void efs_progress_hand_over(struct efs_progress *slot,
+                            const struct efs_progress *from);
 
 struct efs_wait {
     uint64_t since_ms;
     uint64_t seen_ms;       /* newest source event or movement */
     uint64_t step_used_ms;  /* the step end counted since that */
+    uint64_t step_used_seq; /* that step's place in the order of steps */
     int step_more;          /* the one further end has been counted */
     uint64_t step_bound_ms; /* its length, for the give-up log; 0 none */
     uint64_t cv_gen;        /* of the condition when this wait last returned */
@@ -143,9 +174,9 @@ void efs_wait_begin(struct efs_wait *w);
  * this wait, never a record. Only movement toward a target fixed when the wait
  * began counts. */
 void efs_wait_moved(struct efs_wait *w, uint64_t at_ms);
-/* Monotonic ms at which the wait expires as things stand; 0 = never. source
- * is the record of what is waited for: NULL = only time passes; the current
- * operation's own record = a retry loop or a sleep of its own. */
+/* Monotonic ms at which the wait expires as things stand; 0 = never. source is
+ * NULL (only time passes) or the current operation's own record (a retry loop or
+ * a sleep of its own). Another record is looked at by efs_wait_cond only. */
 uint64_t efs_wait_until(struct efs_wait *w, const struct efs_progress *source);
 
 /* A condition these waits sleep on, woken with efs_cv_broadcast from any
@@ -197,6 +228,8 @@ int efs_wait_cancelled(void);
 uint64_t efs_wait_now_ms(void);
 #ifdef EFS_WAIT_HOOKS
 int efs_wait_sleep(pthread_cond_t *cv, pthread_mutex_t *mu, uint64_t until_ms);
+/* efs_wait_until on any record, for the test's pinned times. */
+uint64_t efs_wait_look(struct efs_wait *w, const struct efs_progress *source);
 #endif
 
 /* The append lock: FIFO, and its waiters follow the holder's progress. A

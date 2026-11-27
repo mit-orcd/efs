@@ -18,6 +18,8 @@ static __thread unsigned t_qlocks;
 /* The open steps, watches, sleepers and cancel state of every record. A leaf:
  * taken with any mutex held, and nothing is taken under it. */
 static pthread_mutex_t state_mu = PTHREAD_MUTEX_INITIALIZER;
+/* The order in which steps began and closed without progress; under state_mu. */
+static uint64_t step_order;
 
 /* One sleep of efs_wait_cond, on the sleeper's stack. */
 struct efs_sleeper {
@@ -173,29 +175,52 @@ void efs_watch_drop(struct efs_watch *w)
     pthread_mutex_unlock(&state_mu);
 }
 
-/* state_mu held. The end is stored after the bound and read before it. */
+/* state_mu held. What a record shows of its open steps: the one that ends last,
+ * and the oldest begin among them all. */
 static void step_publish(struct efs_progress *rec)
 {
-    uint64_t end = 0, bound = 0;
-    for (struct efs_step *s = rec->steps; s; s = s->next)
+    uint64_t end = 0, bound = 0, seq = 0, since = 0;
+    for (struct efs_step *s = rec->steps; s; s = s->next) {
         if (s->end_ms > end) {
             end = s->end_ms;
             bound = s->bound_ms;
+            seq = s->seq;
         }
-    int changed = end != load(&rec->step_end_ms);
-    store(&rec->step_bound_ms, bound);
+        if (!since || s->since < since)
+            since = s->since;
+    }
+    int changed = end != load(&rec->step_end_ms) ||
+                  since != load(&rec->step_since);
     store(&rec->step_end_ms, end);
+    store(&rec->step_bound_ms, bound);
+    store(&rec->step_seq, seq);
+    store(&rec->step_since, since);
     if (changed)
         rec_wake(rec);
 }
 
-/* Open s on rec, or move its end if it is open already. */
-static void step_set(struct efs_step *s, struct efs_progress *rec,
-                     uint64_t end, uint64_t bound)
+/* state_mu held. The last close without progress rose: its time passes up a
+ * chain as an event's does. */
+static void closed_raise(struct efs_progress *rec, uint64_t seq)
+{
+    if (seq <= load(&rec->closed_seq))
+        return;
+    store(&rec->closed_seq, seq);
+    rec_wake(rec);
+}
+
+/* Open s on rec, or move it if it is open already. seq 0: a step beginning now;
+ * else the source's step passed on, with its place in the order. */
+static void step_set(struct efs_step *s, struct efs_progress *rec, uint64_t end,
+                     uint64_t bound, uint64_t seq, uint64_t since)
 {
     pthread_mutex_lock(&state_mu);
+    if (!seq)
+        seq = since = ++step_order;
     s->end_ms = end;
     s->bound_ms = bound;
+    s->seq = seq;
+    s->since = since;
     if (!s->rec) {
         s->rec = rec;
         s->next = rec->steps;
@@ -205,7 +230,8 @@ static void step_set(struct efs_step *s, struct efs_progress *rec,
     pthread_mutex_unlock(&state_mu);
 }
 
-static void step_drop(struct efs_step *s)
+/* closed: the step ended without progress. */
+static void step_drop(struct efs_step *s, int closed)
 {
     if (!s->rec)
         return;
@@ -216,6 +242,8 @@ static void step_drop(struct efs_step *s)
     require(*at == s, "a step ended that its record does not have");
     *at = s->next;
     step_publish(s->rec);
+    if (closed)
+        closed_raise(s->rec, ++step_order);
     pthread_mutex_unlock(&state_mu);
     s->rec = NULL;
 }
@@ -299,7 +327,8 @@ void efs_step_begin(struct efs_step *s, uint64_t bound_ms)
 {
     s->rec = NULL;
     if (t_scope)
-        step_set(s, t_scope->rec, efs_wait_now_ms() + bound_ms, bound_ms);
+        step_set(s, t_scope->rec, efs_wait_now_ms() + bound_ms, bound_ms,
+                 0, 0);
 }
 
 void efs_step_progress(struct efs_step *s)
@@ -307,24 +336,60 @@ void efs_step_progress(struct efs_step *s)
     /* Stamp first: a waiter that sees the step gone must see the event. */
     if (s->rec)
         stamp(s->rec, efs_wait_now_ms());
-    step_drop(s);
+    step_drop(s, 0);
 }
 
 void efs_step_end(struct efs_step *s)
 {
-    step_drop(s);
+    step_drop(s, 1);
 }
 
-void efs_progress_merge(struct efs_progress *into,
-                        const struct efs_progress *from)
+/* state_mu held. */
+static int watched_with(const struct efs_progress *rec, const struct efs_cv *c)
 {
+    for (const struct efs_watch *w = rec->watches; w; w = w->next)
+        if (w->cv == c)
+            return 1;
+    return 0;
+}
+
+void efs_progress_set(struct efs_progress *set, const struct efs_cv *c)
+{
+    require(c->made == CV_MADE, "a set for a condition efs_cv_init did not make");
+    memset(set, 0, sizeof(*set));
+    set->set_cv = c;
+}
+
+void efs_progress_merge(struct efs_progress *set,
+                        const struct efs_progress *from, const struct efs_cv *c)
+{
+    pthread_mutex_lock(&state_mu);
+    require(c && set->set_cv == c,
+            "a merge into a set not made for this condition");
+    require(watched_with(from, c),
+            "a merge of a record that does not wake the condition");
     uint64_t end = load(&from->step_end_ms);
-    uint64_t bound = load(&from->step_bound_ms);
-    if (end > load(&into->step_end_ms)) {
-        store(&into->step_bound_ms, bound);
-        store(&into->step_end_ms, end);
+    if (end > load(&set->step_end_ms)) {
+        store(&set->step_end_ms, end);
+        store(&set->step_bound_ms, load(&from->step_bound_ms));
+        store(&set->step_seq, load(&from->step_seq));
     }
-    stamp(into, load(&from->event_ms));
+    uint64_t since = load(&from->step_since);
+    if (since && (!load(&set->step_since) || since < load(&set->step_since)))
+        store(&set->step_since, since);
+    closed_raise(set, load(&from->closed_seq));
+    pthread_mutex_unlock(&state_mu);
+    stamp(set, load(&from->event_ms));
+}
+
+void efs_progress_hand_over(struct efs_progress *slot,
+                            const struct efs_progress *from)
+{
+    pthread_mutex_lock(&state_mu);
+    require(!from->steps, "a record handed over inside a step");
+    closed_raise(slot, load(&from->closed_seq));
+    pthread_mutex_unlock(&state_mu);
+    stamp(slot, load(&from->event_ms));
 }
 
 void efs_wait_begin(struct efs_wait *w)
@@ -338,51 +403,71 @@ void efs_wait_moved(struct efs_wait *w, uint64_t at_ms)
     if (at_ms > w->seen_ms) {
         w->seen_ms = at_ms;
         w->step_used_ms = 0;
+        w->step_used_seq = 0;
         w->step_bound_ms = 0;
         w->step_more = 0;
     }
 }
 
-uint64_t efs_wait_until(struct efs_wait *w, const struct efs_progress *source)
+/* What a record shows a waiter, read together. */
+struct view {
+    uint64_t event, end, bound, seq, since, closed;
+};
+
+static void count_step(struct efs_wait *w, const struct view *v)
+{
+    w->step_used_ms = v->end;
+    w->step_used_seq = v->seq;
+    w->step_bound_ms = v->bound;
+}
+
+static uint64_t look(struct efs_wait *w, const struct efs_progress *source)
 {
     uint64_t deadline = efs_net_deadline_ms();
     if (!t_scope)
         return deadline;
     struct efs_progress *self = t_scope->rec;
-    uint64_t event = 0, end = 0, bound = 0;
+    struct view v = { 0 };
     if (source) {
-        /* The step before the event: efs_step_progress writes them the other
-         * way round. */
-        end = load(&source->step_end_ms);
-        bound = load(&source->step_bound_ms);
-        event = load(&source->event_ms);
+        pthread_mutex_lock(&state_mu);
+        v.end = load(&source->step_end_ms);
+        v.bound = load(&source->step_bound_ms);
+        v.seq = load(&source->step_seq);
+        v.since = load(&source->step_since);
+        v.closed = load(&source->closed_seq);
+        /* After the steps: a step seen gone has stamped its progress. */
+        v.event = load(&source->event_ms);
+        pthread_mutex_unlock(&state_mu);
     }
-    efs_wait_moved(w, event);
+    efs_wait_moved(w, v.event);
     if (source && source != self) {
-        stamp(self, event);
-        if (end)
-            step_set(&w->behind, self, end, bound);
+        stamp(self, v.event);
+        pthread_mutex_lock(&state_mu);
+        closed_raise(self, v.closed);
+        pthread_mutex_unlock(&state_mu);
+        if (v.end)
+            step_set(&w->behind, self, v.end, v.bound, v.seq, v.since);
         else
-            step_drop(&w->behind);
+            step_drop(&w->behind, 0);
     }
     uint64_t until = (w->seen_ms > w->since_ms ? w->seen_ms : w->since_ms) +
                      EFS_WAIT_B_MS;
-    /* One step end counts per event, and one more for a longer step that began
-     * before the counted one's end: another job's, still inside its bound. */
-    if (end >= until && !w->step_used_ms) {
-        w->step_used_ms = end;
-        w->step_bound_ms = bound;
-    } else if (w->step_used_ms && !w->step_more && end > w->step_used_ms &&
-               end - bound < w->step_used_ms) {
-        w->step_used_ms = end;
-        w->step_bound_ms = bound;
+    /* One step end counts per event. One more for a longer step that began
+     * before the counted one's end and before a close without progress: it was
+     * open beside another step, so it is not that step's retry. */
+    if (v.end >= until && !w->step_used_ms) {
+        count_step(w, &v);
+    } else if (w->step_used_ms && !w->step_more && v.end > w->step_used_ms &&
+               v.end - v.bound < w->step_used_ms && v.seq < v.closed) {
+        count_step(w, &v);
         w->step_more = 1;
     }
-    /* While the source is in a step up to the counted end, wait to see it end:
-     * its answer may be stamped after that end. B past it is for a step that
-     * overran its own bound. */
-    uint64_t counted = end < w->step_used_ms ? end : w->step_used_ms;
-    if (counted >= until)
+    /* While a step as old as the counted one is open, up to the counted end,
+     * wait to see it end: its answer may be stamped after that end. B past it
+     * is for a step that overran its own bound. With only younger steps open the
+     * counted one has ended. */
+    uint64_t counted = v.end < w->step_used_ms ? v.end : w->step_used_ms;
+    if (counted >= until && v.since <= w->step_used_seq)
         until = counted + EFS_WAIT_B_MS;
     if (t_scope->absolute_ms && t_scope->absolute_ms < until)
         until = t_scope->absolute_ms;
@@ -390,6 +475,20 @@ uint64_t efs_wait_until(struct efs_wait *w, const struct efs_progress *source)
         until = deadline;
     return until;
 }
+
+uint64_t efs_wait_until(struct efs_wait *w, const struct efs_progress *source)
+{
+    require(!source || (t_scope && source == t_scope->rec),
+            "a look at another record without a condition it wakes");
+    return look(w, source);
+}
+
+#ifdef EFS_WAIT_HOOKS
+uint64_t efs_wait_look(struct efs_wait *w, const struct efs_progress *source)
+{
+    return look(w, source);
+}
+#endif
 
 /* The record whose cancel this thread's sleeps answer to. */
 static struct efs_progress *own_record(void)
@@ -422,12 +521,17 @@ int efs_wait_cond(struct efs_wait *w, struct efs_cv *c, pthread_mutex_t *mu,
     me.woken = w->cv_gen != c->gen;
     me.next = c->sleepers;
     c->sleepers = &me;
-    /* Its own record is the one source no object watches for it. */
+    /* The record of its own operation is the one source no object watches for
+     * it. Any other must wake this condition, or an event could end the chain
+     * behind it unseen. */
     struct efs_watch watch = { 0 };
-    if (own && source == own)
-        watch_link(&watch, own, c);
+    if (t_scope && source == t_scope->rec)
+        watch_link(&watch, t_scope->rec, c);
+    else
+        require(!source || source->set_cv == c || watched_with(source, c),
+                "a wait on a source that does not wake its condition");
     pthread_mutex_unlock(&state_mu);
-    uint64_t until = efs_wait_until(w, source);
+    uint64_t until = look(w, source);
     int busy = until && efs_wait_now_ms() >= until;
     if (wake_ms && (!until || wake_ms < until))
         until = wake_ms;
@@ -460,7 +564,7 @@ void efs_wait_end(struct efs_wait *w, const struct efs_progress *source)
 {
     if (t_scope && source && source != t_scope->rec)
         stamp(t_scope->rec, load(&source->event_ms));
-    step_drop(&w->behind);
+    step_drop(&w->behind, 0);
 }
 
 void efs_wait_cancel(struct efs_progress *rec)
@@ -510,13 +614,13 @@ static void qlock_take(struct efs_qlock *l, uint64_t ino, const char *op)
 
 /* l->mu held. What this waiter follows: the holder's record, and what the
  * releasers it queued behind had reached. A release itself is not an event. */
-static void qlock_source(const struct efs_qlock *l,
+static void qlock_source(struct efs_qlock *l,
                          const struct efs_qlock_waiter *me,
                          struct efs_progress *out)
 {
-    memset(out, 0, sizeof(*out));
+    efs_progress_set(out, &l->cv); /* with or without a holder to merge */
     if (l->held && l->holder)
-        efs_progress_merge(out, l->holder);
+        efs_progress_merge(out, l->holder, &l->cv);
     if (me->event_ms > out->event_ms)
         out->event_ms = me->event_ms;
 }

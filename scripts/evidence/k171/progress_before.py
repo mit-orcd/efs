@@ -1,27 +1,29 @@
 #!/usr/bin/env python3
-"""K171: the stepped cases of tests/test_k171_progress.py against the progress.c
-of before its second review (28e1153b9).
+"""K171: the cases of the third review's item B in tests/test_k171_progress.py
+against the progress.c of before it (05e554726).
 
 usage: progress_before.py <empty work directory>   (from the source root)
 
-The old code has no watches: a stub header makes them do nothing, as nothing
-woke a waiter then. Each case runs alone under a 10 s limit.
+The new calls are shims over the old ones. The wrong uses of item A were
+accepted then; the mutants that remove each abort show that the aborts matter.
+Each case runs alone under a 10 s limit. The earlier comparison with 28e1153b9
+is this script as of 7da8e4416, run on that checkout.
 """
 import ast
 import subprocess
 import sys
 from pathlib import Path
 
-OLD = '28e1153b9'
-CASES = '''step_extends step_ended_silently step_once step_nested step_inner_longer
-answer_after_end overlapping_jobs chain chain_holder_first chain_waiter_first
-chain_woken chain_merged close_wakes own_wakes watch_wakes slot_wakes missed_wake
-merge cancel cancel_before_sleep cancel_sleeping'''.split()
-STUBS = '''struct efs_watch { int unused; };
-static inline void efs_watch_set(struct efs_watch *w, struct efs_progress *r, struct efs_cv *c) { (void)w; (void)r; (void)c; }
-static inline void efs_watch_drop(struct efs_watch *w) { (void)w; }
-static inline void efs_cv_broadcast(struct efs_cv *c) { pthread_cond_broadcast(&c->cv); }
-#endif
+OLD = '05e554726'
+CASES = '''refused_retries held_beside_a_refusal chain_close overlapping_jobs
+step_inner_longer merge'''.split()
+# Included by the harness only, after the old header.
+SHIMS = '''#include <string.h>
+static inline uint64_t efs_wait_look(struct efs_wait *w, const struct efs_progress *s) { return efs_wait_until(w, s); }
+static inline void efs_progress_set(struct efs_progress *s, const struct efs_cv *c) { (void)c; memset(s, 0, sizeof(*s)); }
+static inline void shim_merge(struct efs_progress *s, const struct efs_progress *f, const struct efs_cv *c) { (void)c; efs_progress_merge(s, f); }
+static inline void efs_progress_hand_over(struct efs_progress *s, const struct efs_progress *f) { efs_progress_merge(s, f); }
+#define efs_progress_merge(s, f, c) shim_merge(s, f, c)
 '''
 
 root, work = Path.cwd(), Path(sys.argv[1])
@@ -29,14 +31,18 @@ work.mkdir(parents=True, exist_ok=True)
 for name in ('progress.c', 'progress.h'):
     (work / name).write_bytes(subprocess.run(
         ['git', 'show', f'{OLD}:src/client/{name}'], check=True, capture_output=True).stdout)
-header = (work / 'progress.h').read_text()
-(work / 'progress.h').write_text(header[:header.rindex('#endif')] + STUBS)
+(work / 'shims.h').write_text(SHIMS)
 harness = {}
 for node in ast.parse((root / 'tests/test_k171_progress.py').read_text()).body:
     if isinstance(node, ast.Assign) and node.targets[0].id in ('COMMON', 'STEPPED'):
         exec(compile(ast.Module([node], []), 'harness', 'exec'), harness)
-# The old record has no list of watches to look at.
-(work / 'stepped.c').write_text(harness['STEPPED'].replace('!C.scope.own.watches', '1'))
+code = harness['STEPPED']
+assert code.count('#include "progress.h"\n') == 1
+code = code.replace('#include "progress.h"\n', '#include "progress.h"\n#include "shims.h"\n')
+# Fields the old record does not have, read only by cases not run here.
+for new in ('closed_seq', 'step_since'):
+    code = code.replace(f'->{new}', '->event_ms').replace(f'.{new}', '.event_ms')
+(work / 'stepped.c').write_text(code)
 subprocess.run(['cc', '-std=gnu11', '-g', '-pthread', '-Wno-deprecated-declarations',
                 '-DEFS_WAIT_HOOKS', f'-I{root}/include', f'-I{work}', str(work / 'stepped.c'),
                 str(work / 'progress.c'), '-o', str(work / 'old')], check=True)
