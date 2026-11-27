@@ -297,8 +297,10 @@ Historical October 22 legend (retained):
 | K171 | close() returns EIO after a PUT stays BUSY for the 8 s flush deadline (seen over RDMA) | client, put-ticket admission and the synchronous flush at close | OPEN | yes | [K171](k/K171.md) |
 | K172 | write() returns EAGAIN or a partial write when the store is slow | client, write admission deadline against a slow store (4 tasks per mount) | OPEN | yes | [K172](k/K172.md) |
 | K173 | The `d4-progress` drain passes or fails on a race between the index and idle pack compaction | live gate criterion (qualify `d4-progress`), with one unexplained packer figure | OPEN | yes | [K173](k/K173.md) |
+| K174 | A mount that renamed a file keeps its old size after another mount truncates it, and its next write puts the old length back | client, attribute overlay after a rename (two mounts) | OPEN | yes | [K174](k/K174.md) |
+| K175 | A LOOKUP waits for a read-index inside a KV scan while apply needs that scan's lock; the member stalls 400 ms per wait | server, metadata read path against apply (member-wide stall) | OPEN | yes | [K175](k/K175.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 57 VERIFY / 4 CLOSED / 6 DECIDED / 6 OPEN (173 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 57 VERIFY / 4 CLOSED / 6 DECIDED / 8 OPEN (175 rows).
 <!-- K-REGISTER:END -->
 
 

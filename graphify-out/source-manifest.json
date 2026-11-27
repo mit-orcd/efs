@@ -127,6 +127,7 @@
     "scripts/evidence/ao/ao_three_rounds.py": 2,
     "scripts/evidence/ao/qualify_ao_readdir.py": 8,
     "scripts/evidence/ao/stall_windows.py": 1,
+    "scripts/evidence/ao/window_stacks.py": 2,
     "scripts/evidence/ar/ar_collision_check.sh": 2,
     "scripts/evidence/ar/ar_d4_measure.sh": 2,
     "scripts/evidence/at/at_measure.py": 5,
@@ -273,9 +274,10 @@
     "scripts/evidence/intel/test_summarize_put_stages.py": 4,
     "scripts/evidence/ior/build_ior.sh": 3,
     "scripts/evidence/ior/disk_ceiling.sh": 1,
-    "scripts/evidence/ior/ior_scaling.py": 55,
+    "scripts/evidence/ior/ior_scaling.py": 61,
+    "scripts/evidence/ior/k172_controls.sh": 1,
     "scripts/evidence/ior/test_disk_ceiling.py": 11,
-    "scripts/evidence/ior/test_lifecycle.py": 23,
+    "scripts/evidence/ior/test_lifecycle.py": 24,
     "scripts/evidence/ior/test_validation.py": 10,
     "scripts/evidence/k01/gates_nuc_k01_stop.sh": 8,
     "scripts/evidence/k01/k01_restart_elections.sh": 6,
@@ -2183,7 +2185,7 @@
     "docs/status/2026-10/d39-consolidated-model-20261023.md": "68211f94877f2acbf05645ba2ef455c9f320cde460e821371b534451284f8bcc",
     "docs/status/2026-10/graph-defects-20261028.md": "31623e048ee8241bd7d4bc8ab0884358f64ee17dd33b7b5c6445086a67406de3",
     "docs/status/2026-10/w100-eof-contract-20261013.md": "f8d0ef05a9b9d02a7118405d4bce0d6c4dbe4975b5138880b74a7cd995c2190c",
-    "docs/status/alpha-1.0-2plus1-checklist.md": "5f6448f9e89c5bb0ac72c94b0eb3628c2d0be444367cbdce6a5bfb297eab56f4",
+    "docs/status/alpha-1.0-2plus1-checklist.md": "500fb0543f0d0184b690a85a20c0d6acfa21df38a5efee75e3195f7220ca74d3",
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
     "docs/status/decisions.md": "70c1e83fc10d04af871ee9b076273cb2d03b22c90615729c5f587dcda5ec1499",
     "docs/using/alpha-1.0-guide.md": "c1cddbb3142ecc3b7d5968f36b40d25fed52957820dabaa26fc6a23b3087928b",
@@ -2321,6 +2323,7 @@
     "scripts/evidence/ao/ao_three_rounds.py": "90833c3ffe6a5f1cba1ffc027189207ac913ac0c368869e84b08de4d619b6144",
     "scripts/evidence/ao/qualify_ao_readdir.py": "dc9b36083cbdc24b32d21660030a539ab5f620195f5f19955501ecbdd91f7eec",
     "scripts/evidence/ao/stall_windows.py": "59b56770ad23dc52299ab2eac86654772c24d3aa42291ea511937240f23a3290",
+    "scripts/evidence/ao/window_stacks.py": "718c55c4403fdc7d08a3a4bde85210491598f7c68785f570d4892ef0c0203898",
     "scripts/evidence/ar/ar_collision_check.sh": "c6a5db1173efd71400b038d3381b4d01f5b33a9c534f49da24474c31a9abef53",
     "scripts/evidence/ar/ar_d4_measure.sh": "30f2d4f5aa3293cb4dacc8f98e9b19237c332ddb132f55b49c196a262e3ef542",
     "scripts/evidence/at/at_measure.py": "d1ede459638961cce99e3e55c6efed569f85dd4baf3f0fa58bfc072d6e0a3636",
@@ -2467,9 +2470,10 @@
     "scripts/evidence/intel/test_summarize_put_stages.py": "5480776df7bc7d204980bbf05cdd81017285bbc633aa65bfe5f404906a751a2f",
     "scripts/evidence/ior/build_ior.sh": "b72cd67f1b2040bdd3ef378ccfef06222fcee743c0e92bf8acc9a889427a2e45",
     "scripts/evidence/ior/disk_ceiling.sh": "268bdef39d57204b07f7e801a7095cb38a08cb6f1d880b8691c640ac154728b6",
-    "scripts/evidence/ior/ior_scaling.py": "8fbc536e46f181875a3a4e6f9582dd7ea5f8df6eebf9776766c93450cb302b28",
+    "scripts/evidence/ior/ior_scaling.py": "6f0f9fa859a74596bece6a8a7ac0987567ebadbdb19cd1e397fd1da087cfd6df",
+    "scripts/evidence/ior/k172_controls.sh": "3042c6aac3e3327fb249c51285e71ad784b84d98a08bf079a3af31643df61bb8",
     "scripts/evidence/ior/test_disk_ceiling.py": "fd882f264e36e3ef06fc5a90d52e6891731e31f80b633a1ba2e8dd855a4ef554",
-    "scripts/evidence/ior/test_lifecycle.py": "4ca7fd72d9f798d6c8e4071601b2094dde9ab47ff99f4c260c696128739fbbc3",
+    "scripts/evidence/ior/test_lifecycle.py": "ba2b9b0e47721a9992f1925b51c1027b8d343073d49d3cde7155c955c6a6ecbc",
     "scripts/evidence/ior/test_validation.py": "8efc70d9b38dd07090e5274a56afa39719e58975cfba8a230814f49eaab9ba25",
     "scripts/evidence/k01/gates_nuc_k01_stop.sh": "d6189b38f723d045638b14d144b6c3cce725bbda014de56cc55b39f9c7ea013e",
     "scripts/evidence/k01/k01_restart_elections.sh": "cde444b064733d7600bb5a875c0df7982f30396e480a110b5c7239bb36e63d14",
@@ -4355,10 +4359,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3254
+    "calls": 3255
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "ebf56dfca17f923e4a5429c20ccd07446cd069e6"
+  "source_commit": "d24765ad4c711a893b957ef95b6e79e815daa878"
 }
