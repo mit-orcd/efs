@@ -766,7 +766,7 @@ The review of section 13 said: proceed with changes. "Why this ends" failed beca
 - **Change 2** (K176): the two reply fields and the full-store verdict.
 - **In neither:** K106's rest (section 13: the fragment reply of a stopped member, and a verdict when only dials or fragment waits sit on it).
 
-Change 1 cannot close K171 or K172 until `inode_rpc.c` and `node_cache.c` are cleared: commit 4, then 5.
+Change 1 cannot close K171 or K172 without commits 4 and 5. `inode_rpc.c` and `node_cache.c` were cleared on Nov 27 (devel `5360d98ee`, wave 130, with K106's changes A and B).
 
 ### Progress, and why every wait ends
 
@@ -799,7 +799,7 @@ The open-edge locks (`open.c:456` to `:952`) are held across RPCs by open, lock 
 
 ### Waits on a pool
 
-Proposed here, not in the rulings: each becomes FIFO (the last two sit in files not yet cleared). A waiter's position only falls; the head's quantity moves one way to a finite target. No later request overtakes.
+Proposed here, not in the rulings: each becomes FIFO (the last two sit in commit 4's files). A waiter's position only falls; the head's quantity moves one way to a finite target. No later request overtakes.
 
 | Pool | Holders | Head advances when |
 |---|---|---|
@@ -820,7 +820,7 @@ Proposed here, not in the rulings: each becomes FIFO (the last two sit in files 
 | PUT attempt 30 s (`:3483`) | kept |
 | PUT call and pool defaults (`:4359`, `:9370`) | removed |
 | Third-fragment drain, 2 s (`write.c:3848`) | **kept** (decided, ask 4): not a failure wait. At 2 s with two acknowledgements the reply is dropped and the slot counts as failed (`:3912-3927`): placed again on a spare, or recorded degraded. A third member that is only slow gets the same. `why=budget` comes from the other exit, the caller's deadline, which change 1 removes |
-| REPORT 8 s (`write.c:2859`, `:2898`); report loop 8 s (`:2560`, `:2577`) | removed; the publication's records applied |
+| REPORT 8 s (`write.c:2859`, `:2898`); report loop 8 s (`:2560`, `:2577`) | removed; the publication's records applied. On a halted member the reply wait ends at the down mark or goes on (to its attempt bound, next row); it no longer fails at 8 s. Today (devel `5360d98ee`) a member that halts more than about 3 s into a synchronous REPORT gets no verdict: the probe runs from 1 s of silence and calls silence a verdict only with a whole 5 s inside the caller's deadline (`node_exchange`, `node_cache.c`; [K106 late halts](k106-halt-waits-20261127.md#late-halts)). While `absolute` stays 30 s (until commit 5), a halt in about its last 6 s still gets none. TCP only |
 | REPORT reply (`inode_rpc.c:4498`, 30 s + 0.5 ms per record) | kept: the attempt bound; its only event is the reply. Waiters wait to its end (ask 5) |
 | Receipt lookup (`inode_rpc.c:138`, `:4270-4274`) and its 2 s receive per member (`:4215`) | runs to a receipt or B with no answer. After 2 s it asks the next member **and keeps listening** to the first |
 | Member probe clip (`node_cache.c:631`) | own bound |
@@ -863,7 +863,7 @@ The scope keeps the request (`t_req`, `fuse_internal.h:70`, already set by `ll_r
 | 1 | records, scope, predicate, FIFO lock, unit tests; no caller changed | `progress.c` |
 | 2 | admission and report rows | `efs_fuse/write.c`, `write.c`, `bufpool.c`, `put_window.c`, `put_ticket_owner.c`, `writeback.c` |
 | 3 | flush, append lock, unit rows | `append.c`, `write.c`, `open.c`, `data_commit.c`, `bufpool.c` |
-| 4 | RPC rows and deadline-0 branches. **Waits** for K106's A and B on devel and your clearance with that sha | `inode_rpc.c`, `node_cache.c` |
+| 4 | RPC rows and deadline-0 branches. K106's A and B are on devel `5360d98ee`; cleared Nov 27 | `inode_rpc.c`, `node_cache.c` |
 | 5 | remove the entry totals (30 s, `fsync` 60 s), errno, interrupts, step 1's `outer` tests. **Only after 4** | the entry files |
 
 Each commit also needs its declarations in the client headers and its `Makefile` and `tests/budgets.tsv` rows.
@@ -886,7 +886,7 @@ In commits 2 to 4 the scope's `absolute` is today's 30 s, so a row loses its own
 
 Section 13's tests stand with these changes: PUT BUSY now ends at B when the member acknowledges only other PUTs; the full-store row moves to change 2. Existing tests that change: `test_write_budget.py:32`, `:34-35`; `test_pressure_wait_budget.py` (BUSY drain); `test_put_pool_budget.py:42`; the held-unit test. Section 13's host cases stay.
 
-**Untested after change 1:** RDMA; the full store (change 2); interrupts and forced flush except on a Linux host; commit 4's rows until cleared.
+**Untested after change 1:** RDMA; the full store (change 2); interrupts and forced flush except on a Linux host; commit 4's rows until it lands.
 
 ### Change 2 (K176)
 
