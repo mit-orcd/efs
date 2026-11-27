@@ -19,6 +19,22 @@ def free_ports(n):
 
 
 k.free_ports = free_ports
+real_stop_all = k.Cluster.stop_all
+
+
+def stop_all(self):
+    real_stop_all(self)  # logs are read here: a passing test deletes its work directory next
+    # the assertion exists only in a fault build: say which daemon was started and whether it carries it
+    print(f"K175-BIN {k.EFSD} assertion_compiled={b'coordinator asked inside a KV read section' in k.EFSD.read_bytes()}",
+          file=sys.stderr, flush=True)
+    for i in self.ports:
+        f = self.dir / f'n{i}.log'
+        if not f.exists(): continue
+        hit = 'coordinator asked inside a KV read section' in f.read_text(errors='replace')
+        print(f"K175-LOG node {i} assert {'FIRED' if hit else 'clear'}", file=sys.stderr, flush=True)
+
+
+k.Cluster.stop_all = stop_all
 if os.environ.get('K175_SYS'):
     log = open(os.environ['K175_SYS'], 'a', buffering=1)
 
