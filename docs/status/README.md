@@ -7,7 +7,7 @@ living documents stay here, including the dated
 
 ## Start here
 
-[Append prepared-admission Linux qualification](2026-11/append-linux-qualification-20261127.md): focused checks pass on `258efeeb4`; broad sanitizers PASS; native INCOMPLETE on disk-scanner churn and required host/topology gates open.
+[Append prepared-admission Linux qualification](2026-11/append-linux-qualification-20261127.md): focused checks pass on `258efeeb4`; broad sanitizers PASS; original native INCOMPLETE on disk-scanner churn retained; namespace-coordination controls pass on Linux, and integrated host/topology reruns are in progress.
 
 | Need | Read |
 | --- | --- |

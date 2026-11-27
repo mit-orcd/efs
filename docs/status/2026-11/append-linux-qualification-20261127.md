@@ -196,7 +196,7 @@ The required wave gates on both fstor007 and node9900 have not passed on this
 source. node9900 still had a foreign S6 decoder workload on the last check;
 fstor007 became idle later, but no second workload was launched against the
 shared four-CPU allocation. This node9901 loopback regression qualification
-cannot substitute for those merge gates or for a declared distributed topology.
+cannot substitute for those merge gates or the declared topology gate (the supported loopback shape is clarified below).
 
 ## Broad sanitizers and final disposition
 
@@ -254,7 +254,7 @@ Reproduction sources:
 - `scripts/evidence/append-tail/check_namespace_guard.py`: Linux exclusion,
   identity, timeout, process termination, fork and actual openat2 controls.
   `QUAL_GUARD_MUTANT=no-lock python3 scripts/evidence/append-tail/check_namespace_guard.py Controls.test_all_operations_wait_for_scan`
-  must fail; the ordinary invocation must pass all eight controls.
+  must fail; the ordinary invocation must pass all nine controls.
 
 The canonical scanner remains SHA-256
 `0b2b63b316af38c087731c17b4c5d80608d0d628b70f83d4fea21f76f35d90a1`.
@@ -272,3 +272,38 @@ The earlier topology NOTRUN came from an undeclared invocation. The matrix
 already declares `loopback-3` as three members on one host with private ports;
 the corrected controller uses that declaration. Distinct-host coverage is not
 claimed or required by that shape.
+
+
+### Corrected observer and retained integration attempts
+
+The current runtime candidate is `e145e86591b71cbfb7db15595229668cc0320b35`.
+Its product and product-test files equal `eb6973e82986c181e9cb7791dd2fbaae5bfb785b`;
+only the qualification observer, controller and observer controls differ.
+External receipts are under
+`fstor007:~/efs-artifacts/append-final-20261127-fstor007`.
+
+- `g1-fixtures`: FAIL, the mounted runtime controls were invoked with the
+  256-task build stage. K137 could not create threads. Empty cgroup/mount
+  closure; no accounting failure. `g1-postbuild` corrects the invocation to the
+  already existing 2,048-task runtime stage: 35 PASS, zero skips, empty closure.
+  The CPU, memory, disk and time bounds did not change.
+- `g1-full` and `g2-full-diagnostic`: INCOMPLETE, exclusive lock admission
+  exceeded the same 15-second scanner deadline. The preserved
+  `lock-owner-diagnostic.jsonl` identifies `test_k121_late_entry.py` holding a
+  shared lock while a thread waits in `request_wait_answer` for a FUSE request.
+  Each stopped service left one disconnected owned mount, subsequently
+  explicitly unmounted; neither interrupted run is a native-suite PASS.
+- The corrected observer probes paths beneath the native run root using
+  `openat2(RESOLVE_NO_XDEV)` before taking the lock. Only a kernel-reported EXDEV
+  skips coordination, matching the scanner's existing exclusion of mounted
+  views. A rename skips only when both paths are excluded. Other errors and
+  paths containing parent traversal keep coordination. No stat/statfs RPC is
+  sent into FUSE to classify it. Native removal remains excluded during scans.
+- `controls-v4.log`: failed fixture, the descriptor-based `/proc` paths resolved
+  outside the configured native root and correctly retained conservative
+  locking. `controls-v5.log` uses absolute syscall paths through the native
+  root: nine controls PASS; disabling shared locking fails all seven native
+  operation subcases as expected. This is not a claim that every possible
+  out-of-root alias receives the optimized exclusion.
+- `g3-*` records the corrected-source rerun. Until it and the other required
+  host lanes finish, the merge disposition remains INCOMPLETE.
