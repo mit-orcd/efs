@@ -10073,7 +10073,8 @@ no serializable history even though each commits atomically.
   whose logged clock is at least the retention (60 s) past that tombstone's
   retirement. An absent decision whose txid is not newer than the shard's
   replicated reclaim floor is *unknown*: readers refuse it as retryable BUSY
-  and a late DECIDE is refused, so a reclaimed verdict is never answered as
+  (a stat that meets it among a lane's reductions first collects again, within
+  its retry bound) and a late DECIDE is refused, so a reclaimed verdict is never answered as
   the old value or re-minted.**
 
   ```text
