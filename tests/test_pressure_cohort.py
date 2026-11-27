@@ -48,7 +48,13 @@ static void efs_client_put_settle_kick(void){}
 static int unit_wait_idle(efs_ino_t ino){assert(ino==42);waits++;return EFS_OK;}
 static int efs_dcache_flush_ino(efs_ino_t ino){assert(ino==42);whole_flushes++;return whole_fail?EFS_ERR_BUSY:EFS_OK;}
 static int efs_dcache_flush_all(void){whole_flushes++;return EFS_ERR_BUSY;}
-static int report_dirty_ino_run(efs_ino_t ino,int sync,uint64_t end,int *resolved){
+/* K171: no wait scope here. */
+struct efs_wait { uint64_t since_ms; };
+static void *efs_wait_current(void){return 0;}
+static __attribute__((unused)) uint64_t efs_wait_until(struct efs_wait *w,const void *s){(void)w;(void)s;assert(0);return 0;}
+static __attribute__((unused)) void efs_wait_end(struct efs_wait *w,const void *s){(void)w;(void)s;assert(0);}
+static __attribute__((unused)) int own_wait_expired(struct efs_wait *w){(void)w;assert(0);return 0;}
+static int report_dirty_ino_run(efs_ino_t ino,int sync,uint64_t end,int *resolved,struct efs_wait *applied){(void)applied;
 assert(ino==42&&sync);(void)end;*resolved=0;reports++;
 if(foreground && reports>1){held=0;return EFS_OK;}
 /* Carried records committed, but other units remain held by writers. */

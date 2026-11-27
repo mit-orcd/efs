@@ -2160,6 +2160,35 @@ static int report_replay_snapshot(struct dirty_snap *ds, efs_ino_t only_ino,
     return stale_repull_replay(ds,only_ino,crecs,cseq,cn);
 }
 
+/* K171: B has passed since the start of this wait and since its last movement:
+ * a PUT's own new acknowledgements, a REPORT's own applied records. The
+ * operation's record also carries other work, so it is not asked. */
+static int own_wait_expired(struct efs_wait *own)
+{
+    uint64_t until = efs_wait_until(own, NULL);
+    return until && efs_wait_now_ms() >= until;
+}
+
+/* Records of the snapshot still to publish. */
+static uint64_t report_snap_live(const struct dirty_snap *ds)
+{
+    uint64_t n = 0;
+    for (uint64_t i = 0; i < ds->chunk_count; i++)
+        n += ds->chunk_inos[i] != 0;
+    return n;
+}
+
+/* K171: records of this publication applied. That is the operation's progress
+ * and renews a sync REPORT's own wait (NULL without a wait scope). Each record
+ * applies once, so the renewals end. Nothing else renews that wait: not a
+ * replay's PUT acknowledgement, not a host view another writer moved. */
+static void report_applied(struct efs_wait *applied)
+{
+    efs_wait_event();
+    if (applied)
+        efs_wait_moved(applied, efs_wait_now_ms());
+}
+
 /* Phase 2b: report the dirty set to the metadata primary (chunk mappings +
  * inode size/mtime) instead of blob-flushing the whole table. The primary
  * applies them to its in-memory table; the server meta-flush thread persists
@@ -2414,7 +2443,8 @@ static const struct report_streak *report_rec_stuck(const struct report_streak *
 }
 
 static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
-                               uint64_t completion_deadline, int *resolved_stale)
+                               uint64_t completion_deadline, int *resolved_stale,
+                               struct efs_wait *applied)
 {
     *resolved_stale = 0;
     if (efs_client_rpc_past_deadline())
@@ -2695,7 +2725,9 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     int rc = EFS_ERR_NET;
     /* W17.1: one sync report, 8s wall. The data flush is not capped.
      * A killed writer used to sit in this loop (64 STALE rounds, each
-     * REPORT up to 16 retries) until the kernel FUSE request returned. */
+     * REPORT up to 16 retries) until the kernel FUSE request returned.
+     * K171: in a wait scope (applied) there is no 8 s: the loop ends B after
+     * the later of its start and the last records of it that applied. */
     struct timespec ts_budget;
     uint64_t budget0 = report_clock_ms();
     uint64_t outer = efs_client_rpc_deadline_ms();
@@ -2708,16 +2740,19 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         clock_gettime(CLOCK_MONOTONIC, &ts_budget);
         budget0 = (uint64_t)ts_budget.tv_sec * 1000ull +
                   (uint64_t)ts_budget.tv_nsec / 1000000ull;
-        if (!outer || outer > budget0 + 8000ull)
+        if (!applied && (!outer || outer > budget0 + 8000ull))
             efs_client_rpc_set_deadline_ms(budget0 + 8000ull);
+        if (applied && !applied->since_ms)
+            efs_wait_begin(applied);
     }
     /* STALE needs more than the NET budget: the peer fsyncs the same
      * chunk many times (n1 = 16 pwrite+fsync per 128 KiB) and each
      * publish invalidates this client's expected gen. K122: a replay that
      * loses to another live writer is a normal outcome, so the number of
      * STALE rounds is not a bound. The bounds are the 8 s budget of a sync
-     * caller (at the deadline it gets EIO, report-loop below), the async
-     * cut at attempt 2 and the attempt 7 cut of every non-STALE error. */
+     * caller, or in a wait scope its wait for applied records (at that end
+     * it gets EIO, report-loop below), the async cut at attempt 2 and the
+     * attempt 7 cut of every non-STALE error. */
     for (int attempt = 0; ; attempt++) {
         if (sync) {
             struct timespec ts;
@@ -2725,7 +2760,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             clock_gettime(CLOCK_MONOTONIC, &ts);
             now = (uint64_t)ts.tv_sec * 1000ull +
                   (uint64_t)ts.tv_nsec / 1000000ull;
-            if (now >= budget0 + 8000ull ||
+            if ((applied ? own_wait_expired(applied)
+                         : now >= budget0 + 8000ull) ||
                 (efs_client_rpc_deadline_ms() &&
                  now >= efs_client_rpc_deadline_ms())) {
                 hit_budget = 1;
@@ -2783,7 +2819,11 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             {
                 uint64_t t0 = report_mono_ms();
 
+                uint64_t live = report_snap_live(&ds);
                 int replay_rc = report_replay_snapshot(&ds, only_ino, crecs, cseq, cn, irecs, in);
+                /* Only a record found applied leaves the snapshot there. */
+                if (report_snap_live(&ds) < live)
+                    report_applied(applied);
                 if (replay_rc != EFS_OK) {
                     rc = replay_rc;
                     break;
@@ -2924,6 +2964,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         int sent_rc = rc;
         /* Resolution may outlive the 8 s send phase, as before, but every
          * lookup/rebuild shares the caller's original completion deadline. */
+        if (applied) { /* its allowance from now, inside the caller's end */
+            uint64_t end = efs_wait_now_ms() + efs_client_rpc_resolve_budget_ms();
+            completion_deadline = outer && outer < end ? outer : end;
+        }
         efs_client_rpc_set_deadline_ms(completion_deadline);
         rc = efs_client_rpc_report_resolve(g_client.export_id, crecs, cn, irecs, in, sync,
                                            &pubid, report_sent, rc, only_ino);
@@ -2933,9 +2977,12 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
              * original snapshot before freeing it or shaping another REPORT.
              * Use only the remaining absolute completion allowance. */
             uint64_t before=report_mono_ms();
+            uint64_t live=report_snap_live(&ds);
             int replay_rc=efs_client_rpc_past_deadline() ? EFS_ERR_BUSY :
                 report_replay_snapshot(&ds,only_ino,crecs,cseq,cn,irecs,in);
             t_replay_ms+=report_mono_ms()-before;
+            if (report_snap_live(&ds) < live)
+                report_applied(applied);
             if (replay_rc==EFS_OK) *resolved_stale=1;
             else rc=replay_rc;
         }
@@ -2971,6 +3018,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         /* Held-back units stay dirty for the next REPORT; a sync caller
          * waits for them (efs_client_report_dirty_ino). */
         report_units_remark(uheld, nuheld);
+        if (cn)
+            report_applied(applied);
         if (nuheld)
             rc = EFS_ERR_AGAIN;
     }
@@ -3011,7 +3060,11 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
     const char *stage = "report";
     uint64_t outer = efs_client_rpc_deadline_ms();
     uint64_t completion_deadline = outer;
-    if (sync) {
+    /* K171: in a wait scope a sync REPORT narrows no deadline; its own wait,
+     * begun by the run, ends it for lack of applied records. */
+    struct efs_wait own = {0};
+    struct efs_wait *applied = sync && efs_wait_current() ? &own : NULL;
+    if (sync && !applied) {
         uint64_t deadline = report_clock_ms() + 8000;
         completion_deadline = deadline + efs_client_rpc_resolve_budget_ms();
         if (outer && outer < completion_deadline)
@@ -3020,7 +3073,8 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
             efs_client_rpc_set_deadline_ms(deadline);
     }
     int resolved_stale = 0;
-    int rc = report_dirty_ino_run(only_ino, sync, completion_deadline, &resolved_stale);
+    int rc = report_dirty_ino_run(only_ino, sync,
+                                  completion_deadline, &resolved_stale, applied);
     /* W77: wait/flush held units. K38/K45: a lost reply can resolve to a
      * definite PARTIAL/STALE AFTER the inner send loop has ended. The run
      * retained its snapshot and putids; a new run mints a new pubid and uses
@@ -3030,14 +3084,21 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
      * K171: a held unit follows a REPORT that applied. Waiting for it and
      * flushing it is the caller's own work, under the caller's deadline, and
      * the REPORT after it is a new publication with a new 8 s and allowance,
-     * both inside that deadline. A caller without one has only the first 8 s. */
+     * both inside that deadline. A caller without one has only the first 8 s.
+     * In a wait scope the new publication has a new wait, and a recovery
+     * shares the old one: it renews only by records its replay found applied. */
     for (unsigned round = 0; sync &&
          ((wait_held && rc == EFS_ERR_AGAIN) || resolved_stale) && round < 16; round++) {
         if (resolved_stale)
             efs_client_rpc_set_deadline_ms(completion_deadline);
         else if (outer)
             efs_client_rpc_set_deadline_ms(outer);
-        if (efs_client_rpc_past_deadline())
+        /* The 20 ms unit poll below has no end of its own until it follows
+         * the writers: without a thread deadline, the REPORT's wait. */
+        if (applied && !outer && !resolved_stale)
+            efs_client_rpc_set_deadline_ms(efs_wait_until(applied, NULL));
+        if (efs_client_rpc_past_deadline() ||
+            (applied && resolved_stale && own_wait_expired(applied)))
             break;
         if (rc == EFS_ERR_AGAIN) {
             stage = "held-unit-wait";
@@ -3050,7 +3111,11 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
                 rc = only_ino ? efs_dcache_flush_ino(only_ino) : efs_dcache_flush_all();
                 flush_ms += report_clock_ms() - before;
             }
-            if (rc == EFS_OK && outer) {
+            if (rc == EFS_OK && applied) {
+                efs_wait_end(applied, NULL);
+                applied->since_ms = 0; /* the next run begins its own */
+                efs_client_rpc_set_deadline_ms(outer);
+            } else if (rc == EFS_OK && outer) {
                 uint64_t deadline = report_clock_ms() + 8000;
                 completion_deadline = deadline + efs_client_rpc_resolve_budget_ms();
                 if (outer < completion_deadline)
@@ -3062,9 +3127,12 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
         }
         if (rc == EFS_OK) {
             stage = "report-retry";
-            rc = report_dirty_ino_run(only_ino, sync, completion_deadline, &resolved_stale);
+            rc = report_dirty_ino_run(only_ino, sync,
+                                      completion_deadline, &resolved_stale, applied);
         }
     }
+    if (applied)
+        efs_wait_end(applied, NULL);
     if (rc == EFS_ERR_AGAIN)
         rc = sync && wait_held ? EFS_ERR_BUSY : EFS_OK;
     if (sync && rc != EFS_OK)
@@ -4316,14 +4384,6 @@ static int put_quota_has_spares(const efs_node_id_t nodes[EFS_NUM_FRAGMENTS], ui
     return 0;
 }
 
-/* K171: B has passed with no new acknowledgement of this PUT's own fragments.
- * Its operation's record also carries other PUTs, so it is not asked. */
-static int put_stalled(struct efs_wait *own)
-{
-    uint64_t until = efs_wait_until(own, NULL);
-    return until && efs_wait_now_ms() >= until;
-}
-
 /* Retries reuse the ticket: same object name, placement and bytes.
  * *quota_mask gets the slots whose member refused the object as full.
  * On EFS_OK seq/epoch hold each acknowledged slot's acknowledgement (0 for
@@ -4356,7 +4416,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
         seq[i] = epoch[i] = pos[i] = 0;
     int reprobed = 0, quota_waited = 0;
     /* In a wait scope a BUSY member does not use up the 128 attempts: those
-     * resends end when put_stalled does. Everything else counts as before. */
+     * resends end when own_wait_expired does. Everything else counts as before. */
     const int scoped = efs_wait_current() != NULL;
     for (int attempt = 1, counted = 0; counted < 128; attempt++, counted++) {
         int had = acked[0] + acked[1] + acked[2];
@@ -4424,7 +4484,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
              * budget that runs out fails the write, nothing acknowledged. */
             int mi = __builtin_ctz(missing);
             if (failed[mi] == 3 && nodes[mi] != 0 && !efs_client_node_is_down(nodes[mi])) {
-                if (efs_client_rpc_past_deadline() || (scoped && put_stalled(own)))
+                if (efs_client_rpc_past_deadline() || (scoped && own_wait_expired(own)))
                     return EFS_ERR_BUSY;
                 int pause_rc = EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000));
                 if (pause_rc != EFS_OK) return pause_rc;
@@ -4461,7 +4521,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
         /* Pressure is a healthy negative reply. Keep the same ticket and
          * placement, retry only inside the inherited whole-operation budget. */
         if (rc == EFS_ERR_BUSY) {
-            if (scoped && put_stalled(own))
+            if (scoped && own_wait_expired(own))
                 return rc;
             int pause_rc = EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000));
             if (pause_rc != EFS_OK) return pause_rc;

@@ -110,7 +110,7 @@ State: no file-scope state; per-call buffers.
 
 Entry points: `efs_client_put_fragments_parallel`. Also called from other files: `data_chunk_size` `efs_client_put_fragments_parallel` `frag_ptrs`
 
-Functions: `data_chunk_size` `put_attempt_futile` `put_early_exit_note` `put_fragments_parallel_once` `put_stalled` `put_fragments_parallel_run` `put_fragments_parallel_body` `efs_client_put_fragments_parallel` `hash_write_fragments`
+Functions: `data_chunk_size` `put_attempt_futile` `put_early_exit_note` `put_fragments_parallel_once` `put_fragments_parallel_run` `put_fragments_parallel_body` `efs_client_put_fragments_parallel` `hash_write_fragments`
 
 Logs: `put-attempt`, `put_fragments ... only N/M peers live`, `... EC needs 3 distinct nodes`, `... member(s) ... unreachable/refused; placing again`, `put quota backpressure`, `put ino= ci= seq= rc=`.
 
@@ -208,11 +208,11 @@ State: none at file scope (`report_streak` is per call); the table lock, directo
 
 Entry points: `efs_client_report_dirty`, `efs_client_report_dirty_ino`, `efs_client_report_pressure_ino`.
 
-Functions: `efs_client_report_dirty` `report_fault_withhold` `report_send_records` `report_retry_pause` `report_pubid_mint` `report_snapshot_lock` `report_snapshot_unlock` `report_streak_cmp` `report_streak_find` `report_streak_same` `report_streak_note` `report_rec_stuck` `report_round_sig` `report_view_mix` `report_no_progress` `report_dirty_ino_run` `report_dirty_ino_complete` `efs_client_report_dirty_ino` `efs_client_report_pressure_ino`
+Functions: `efs_client_report_dirty` `report_fault_withhold` `report_send_records` `report_retry_pause` `report_pubid_mint` `report_snapshot_lock` `report_snapshot_unlock` `report_streak_cmp` `report_streak_find` `report_streak_same` `report_streak_note` `report_rec_stuck` `report_round_sig` `report_view_mix` `report_no_progress` `own_wait_expired` `report_snap_live` `report_applied` `report_dirty_ino_run` `report_dirty_ino_complete` `efs_client_report_dirty_ino` `efs_client_report_pressure_ino`
 
 Logs: `report ino= ci=`, `report-irec`, `report-loop`, `report-stuck`, `report-slot-timeout`, `report-sync-fail ino= stage=`, `efs: report ino= server size below dirty`.
 
-Tests: `tests/test_k38_report_bound.py` `tests/test_report_resolved_retry.py` `tests/test_k171_held_unit_deadline.py` `tests/test_pressure_cohort.py` `tests/test_report_snapshot_locks.py` `tests/test_report_pressure.py`
+Tests: `tests/test_k38_report_bound.py` `tests/test_k122_report_loop.py` `tests/test_report_resolved_retry.py` `tests/test_k171_held_unit_deadline.py` `tests/test_pressure_cohort.py` `tests/test_report_snapshot_locks.py` `tests/test_report_pressure.py`
 
 ## Stale replay
 

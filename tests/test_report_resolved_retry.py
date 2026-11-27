@@ -32,7 +32,13 @@ code = r'''
 #include <stdio.h>
 static uint64_t now, deadline, allowance=8000, first_deadline;
 static int mode, calls, owned, published, flushes;
-#define REPAIR_SCOPE_ARGS uint64_t end, int *resolved
+/* K171: no wait scope here. */
+struct efs_wait { uint64_t since_ms; };
+static void *efs_wait_current(void){return 0;}
+static __attribute__((unused)) uint64_t efs_wait_until(struct efs_wait *w,const void *s){(void)w;(void)s;assert(0);return 0;}
+static __attribute__((unused)) void efs_wait_end(struct efs_wait *w,const void *s){(void)w;(void)s;assert(0);}
+static __attribute__((unused)) int own_wait_expired(struct efs_wait *w){(void)w;assert(0);return 0;}
+#define REPAIR_SCOPE_ARGS uint64_t end, int *resolved, struct efs_wait *applied
 static uint64_t report_clock_ms(void){return now;}
 uint64_t efs_client_rpc_resolve_budget_ms(void){return allowance;}
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
@@ -46,6 +52,7 @@ int efs_dcache_flush_ino(efs_ino_t i){(void)i;flushes++;return EFS_OK;}
 int efs_dcache_flush_all(void){flushes++;return EFS_OK;}
 static int report_dirty_ino_run(efs_ino_t ino,int sync, REPAIR_SCOPE_ARGS){
  *resolved=0;
+ (void)applied;
  (void)ino;(void)sync;calls++;assert(owned);
  if(calls==1)first_deadline=deadline;
  else if(mode==3 && calls==2)assert(deadline==first_deadline); /* K171: a caller without a deadline keeps its one send budget across a held unit */
@@ -116,6 +123,15 @@ struct efs_chunk_rec {uint64_t generation;};
 struct efs_ino_size_rec {efs_ino_t ino;};
 struct client {int export_id;} g_client;
 static uint64_t deadline,now;
+static uint64_t run_outer=9000,expect_deadline=17000;
+struct efs_wait {int unused;};
+static struct efs_wait *scope_wait;
+static uint64_t live_records;
+static int lands,renewed;
+static uint64_t efs_wait_now_ms(void){return now;}
+static uint64_t efs_client_rpc_resolve_budget_ms(void){return 8000;}
+static uint64_t report_snap_live(const struct dirty_snap *d){(void)d;return live_records;}
+static void report_applied(struct efs_wait *a){assert(a==scope_wait);renewed++;}
 static int resolved_rc,replay_rc,replayed,inode_reads;
 static struct dirty_snap expected_ds;
 static struct efs_chunk_rec expected_rec[2]={{19},{23}};
@@ -128,16 +144,17 @@ static __attribute__((unused)) int stale_repull_replay(struct dirty_snap *ds,efs
  const struct efs_chunk_rec *rec,const uint64_t *seq,uint32_t count){
  assert(ds==&expected_ds&&ds->owned&&ino==7&&rec==expected_rec&&seq==expected_seq&&count==2);
  assert(rec[0].generation==19&&rec[1].generation==23&&seq[0]==29&&seq[1]==31);
- assert(deadline==17000);replayed++;now+=50;return replay_rc;
+ assert(deadline==expect_deadline);replayed++;now+=50;live_records-=lands;return replay_rc;
 }
 static int efs_client_rpc_report_resolve(int export_id,const struct efs_chunk_rec *rec,uint32_t cn,
  const struct efs_ino_size_rec *ir,uint32_t in,int sync,const void *pub,uint64_t sent,int rc,efs_ino_t ino){
  (void)export_id;(void)ir;(void)in;(void)pub;assert(expected_ds.owned&&rec==expected_rec&&cn==2&&sync&&sent==1&&ino==7&&rc==EFS_ERR_NET);
- assert(deadline==17000);return resolved_rc;
+ assert(deadline==expect_deadline);return resolved_rc;
 }
 '''+helper+r'''
 static int run(int *resolved_stale){
- int sync=1,rc=EFS_ERR_NET;uint64_t report_sent=1,completion_deadline=17000,outer=9000,t_replay_ms=0;
+ int sync=1,rc=EFS_ERR_NET;uint64_t report_sent=1,completion_deadline=17000,outer=run_outer,t_replay_ms=0;
+ struct efs_wait *applied=scope_wait;
  uint32_t cn=2,in=1;efs_ino_t only_ino=7;int pubid=0;
  struct dirty_snap ds=expected_ds;
  struct efs_chunk_rec *crecs=expected_rec;uint64_t *cseq=expected_seq;
@@ -161,6 +178,17 @@ int main(void){
  /* K170: a budget cut from that replay (EFS_ERR_DRAIN_BUDGET) leaves unchanged. */
  now=12000;replay_rc=-1000;resolved=1;
  assert(run(&resolved)==-1000&&!resolved&&replayed==1&&expected_ds.owned);
+ assert(!renewed);
+ /* K171, wait scope: the resolve and its replay have 8 s from here, not what
+  * is left of the first completion allowance, inside the caller's end; a
+  * replay that finds records applied renews the REPORT's wait. */
+ struct efs_wait mine;scope_wait=&mine;resolved_rc=EFS_ERR_STALE;replay_rc=0;
+ now=40000;run_outer=0;expect_deadline=48000;replayed=0;live_records=2;lands=1;
+ assert(run(&resolved)==EFS_ERR_STALE&&resolved&&replayed==1&&renewed==1);
+ now=40000;run_outer=42000;expect_deadline=42000;live_records=2;lands=0;replayed=0;
+ assert(run(&resolved)==EFS_ERR_STALE&&resolved&&replayed==1&&renewed==1);
+ now=40000;run_outer=90000;expect_deadline=48000;replayed=0;
+ assert(run(&resolved)==EFS_ERR_STALE&&replayed==1);
  puts("late receipt PARTIAL: original sent snapshot replayed before release; unknown/replay failure retains ownership PASS");
 }
 '''

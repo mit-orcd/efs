@@ -471,7 +471,7 @@ python3 tests/test_apply_unsupported.py	30	1	fast suite, 30 s ceiling	test	serve
 python3 tests/test_report_pressure.py	30	1	fast suite, 30 s ceiling	test	client/write,client/progress	Exercise production REPORT admission/accounting with deterministic drain outcomes
 python3 tests/test_k171_report_wait.py	30	1	fast suite, 30 s ceiling	test	client/write,client/progress	K171: publication slots and the REPORT record budget in order of arrival, ended by a lack of progress; stepped clock
 python3 tests/test_report_resolved_retry.py	30	1	fast suite, 30 s ceiling	test	client/write	K38/K45: execute the publisher after a PARTIAL receipt, within one budget
-python3 tests/test_k171_held_unit_deadline.py	30	1	fast suite, 30 s ceiling	test	client/write	K171: a held unit is flushed under the caller's deadline, each new REPORT has its own 8 s
+python3 tests/test_k171_held_unit_deadline.py	30	1	fast suite, 30 s ceiling	test	client/write	K171: a held unit is flushed under the caller's deadline, each new REPORT has its own 8 s; in a wait scope the REPORT's own wait instead
 python3 tests/test_k171_progress.py	30	1	fast suite, 30 s ceiling	test	client/progress	K171 change 1: waits end on lack of progress; inherited event times, one step bound, FIFO lock
 python3 tests/test_report_partial_verdict.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.report	Execute the production REPORT verdict after a known CAS loser + BUSY
 python3 tests/test_report_snapshot_locks.py	30	1	fast suite, 30 s ceiling	test	client/write	Actual REPORT guards: unrelated files progress, owned rows remain excluded
@@ -815,7 +815,7 @@ python3 tests/test_metrics_e2e_report.py	5	1	Metrics: end-to-end report controls
 python3 tests/test_k136_create_stamp.py	10	1	K136: portable lane-generation semantic unit	test	meta/meta_apply	K136: adopting a generation clears old mtime, delayed capture preserves own fence, absent lane gets capture
 python3 tests/test_k136_utimens_lanes.py	240	1	K136: 90 s workload plus bounded setup and replica collect	test-long	server/raft_host	K136: hashed-directory create and utimens preserve equal replica bytes across stalled group apply
 python3 tests/test_k136_create_capture.py	10	1	K136: portable captured CREATE batch unit	test	meta/meta_apply	K136: captured parent path performs only own-group reads and writes, handles duplicate and receipt hit, refuses wrong group
-python3 tests/test_k122_report_loop.py	10	1	deterministic production loop adapter, no wall-clock waits	test	client/write	K122: REPORT call-site mutants and inode-only STALE retain ownership and end without the bound
+python3 tests/test_k122_report_loop.py	10	1	deterministic production loop adapter, no wall-clock waits	test	client/write,client/progress	K122: REPORT call-site mutants and inode-only STALE retain ownership and end without the bound; K171: its end in a wait scope, stepped clock
 python3 tests/test_append_failover_settle.py	5	1	U5 deterministic syscall/gate doubles, no cluster; 5 s ceiling	test	harness	K110 writer close before settle and reopen/final fsync after recovery, errors retained
 python3 tests/test_k136_own_group.py	10	1	K136: own-group lookup and rmdir guards	test	meta/meta_apply	K136: absent parent forbids guessed lookup, current victim and lane groups validated before read; replay before victim
 python3 tests/test_k136_parent_lifetime.py	10	1	K136 directory lifetime guards	test	meta/meta_apply	Retained generation retirement and live-parent inode reduce validation

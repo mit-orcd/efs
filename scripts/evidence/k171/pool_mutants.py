@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K171: each mutant of a client pool's use of progress.h (writeback queue, PUT
 shard, put tickets, publication slots, REPORT record budget, buffer admission,
-the PUT's retries and its stamps) must fail the test
+the PUT's retries and its stamps, the REPORT's wait) must fail the test
 named with it.
 
 Each runs on a copy of src/, include/, deps/ and tests/, in its own process group under
@@ -25,6 +25,7 @@ OWNER, TICKET, RPC = 'src/client/put_ticket_owner.c', 'test_k171_ticket_wait', '
 SLOTS, SNAP, LOOP = 'test_k171_report_wait', 'test_report_snapshot_locks', 'test_k122_report_loop'
 BUFS, BUF, ADMIT, ADMITW = 'src/client/bufpool.c', 'test_k171_buffer_admission', 'src/client/efs_fuse/write.c', 'test_pressure_wait_budget'
 RETRY, REPLY = 'test_put_retry_budget', 'test_put_reply_deadline'
+HELD = 'test_k171_held_unit_deadline'
 
 MUTANTS = {
     'writeback: a popped job is not followed': (
@@ -62,9 +63,9 @@ MUTANTS = {
     'PUT: without a scope a BUSY reply does not count': (
         PUT, '\n            counted -= scoped;', '\n            counted--;', RETRY),
     'PUT: a BUSY third member never ends it': (
-        PUT, ' || (scoped && put_stalled(own))', '', RETRY),
+        PUT, ' || (scoped && own_wait_expired(own))', '', RETRY),
     'PUT: a BUSY reply never ends it': (
-        PUT, '            if (scoped && put_stalled(own))\n                return rc;\n', '', RETRY),
+        PUT, '            if (scoped && own_wait_expired(own))\n                return rc;\n', '', RETRY),
     'PUT: an acknowledgement renews nothing': (
         PUT, 'efs_wait_moved(own, efs_wait_now_ms());', '(void)own;', RETRY),
     'PUT: every attempt renews it': (
@@ -200,6 +201,43 @@ MUTANTS = {
     'slots: a snapshot takes a held inode': (
         PUT, 'if (!pub_has_locked(r->ino))\n                (void)dirty_snap_take_record',
         'if (1)\n                (void)dirty_snap_take_record', SLOTS),
+    'REPORT: a scope keeps the 8 s on the thread': (
+        PUT, 'if (sync && !applied) {', 'if (sync) {', HELD),
+    'REPORT: the loop narrows the deadline in a scope': (
+        PUT, 'if (!applied && (!outer || outer > budget0 + 8000ull))', 'if (!outer || outer > budget0 + 8000ull)', LOOP),
+    'REPORT: the loop ends at 8 s in a scope': (
+        PUT, '(applied ? own_wait_expired(applied)\n                         : now >= budget0 + 8000ull)',
+        '(now >= budget0 + 8000ull)', LOOP),
+    'REPORT: its wait is never begun': (PUT, 'efs_wait_begin(applied);', ';', LOOP),
+    'REPORT: a replay acknowledgement renews it': (
+        PUT, 'efs_wait_until(own, NULL);', 'efs_wait_until(own, efs_wait_record());', LOOP),
+    'REPORT: every replay renews it': (
+        PUT, 'if (report_snap_live(&ds) < live)\n                    report_applied(applied);',
+        '(void)live;\n                report_applied(applied);', LOOP),
+    'REPORT: a record found applied renews nothing': (
+        PUT, 'if (report_snap_live(&ds) < live)\n                    report_applied(applied);', '(void)live;', LOOP),
+    'REPORT: a resolved replay renews nothing': (
+        PUT, 'if (report_snap_live(&ds) < live)\n                report_applied(applied);', '(void)live;', LOOP),
+    'REPORT: retired records are counted': (PUT, 'n += ds->chunk_inos[i] != 0;', 'n += 1;', LOOP),
+    'REPORT: an applied publication is no progress': (
+        PUT, '        if (cn)\n            report_applied(applied);\n', '', LOOP),
+    'REPORT: inode records alone are progress': (
+        PUT, '        if (cn)\n            report_applied(applied);\n', '        report_applied(applied);\n', LOOP),
+    'REPORT: applied records stamp nothing': (PUT, '    efs_wait_event();\n    if (applied)', '    if (applied)', LOOP),
+    'REPORT: the resolve gets what is left': (
+        PUT, 'completion_deadline = outer && outer < end ? outer : end;', '(void)end;', LOOP),
+    'REPORT: the resolve passes the caller\'s end': (PUT, 'outer && outer < end ? outer : end', 'end', LOOP),
+    'REPORT: a new publication keeps the old wait': (
+        PUT, 'applied->since_ms = 0; /* the next run begins its own */', '', HELD),
+    'REPORT: the next run keeps the unit wait\'s deadline': (
+        PUT, '/* the next run begins its own */\n                efs_client_rpc_set_deadline_ms(outer);',
+        '/* the next run begins its own */', HELD),
+    'REPORT: a unit wait with no end': (
+        PUT, '        if (applied && !outer && !resolved_stale)\n            efs_client_rpc_set_deadline_ms(efs_wait_until(applied, NULL));\n', '', HELD),
+    'REPORT: a recovery is sent after its wait is over': (
+        PUT, ' ||\n            (applied && resolved_stale && own_wait_expired(applied)))', ')', HELD),
+    'REPORT: an async publication gets a wait': (
+        PUT, 'sync && efs_wait_current() ? &own : NULL', 'efs_wait_current() ? &own : NULL', HELD),
 }
 
 
@@ -236,7 +274,8 @@ def judge(item):
     return killed, name, f'{test}: {why}', err
 
 
-for test in (WORKER, QUEUE, SHARD, TICKET, RPC, SLOTS, SNAP, LOOP, BUF, ADMITW, RETRY, REPLY):
+for test in (WORKER, QUEUE, SHARD, TICKET, RPC, SLOTS, SNAP, LOOP, BUF, ADMITW, RETRY, REPLY,
+             HELD):
     rc, err = run(test)
     assert rc == 0, f'the unmutated {test} must pass:\n{err}'
 with ThreadPoolExecutor(4) as pool:

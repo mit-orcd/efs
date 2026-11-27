@@ -86,7 +86,7 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *t,const uint
  if(rc==EFS_OK)for(unsigned i=0;i<3;i++)if(!degrade||i!=2||t->nodes[2]!=3){acked[i]=1;seq[i]=calls*3+i+1;epoch[i]=9;}
  if(rc==EFS_OK && busy_third){busy_third--;failed[2]=3;if(!busy_third){acked[2]=1;seq[2]=calls*3+3;epoch[2]=9;}}
  return rc;}
-'''+fn('report_retry_pause')+fn('static int degraded_record')+fn('put_quota_has_spares')+(fn('put_stalled') if 'put_stalled(' in s else '')+fn('put_fragments_parallel_run')+fn('put_fragments_parallel_body')+fn('efs_client_put_fragments_parallel')+r'''
+'''+fn('report_retry_pause')+fn('static int degraded_record')+fn('put_quota_has_spares')+(fn('own_wait_expired') if 'own_wait_expired(' in s else '')+fn('put_fragments_parallel_run')+fn('put_fragments_parallel_body')+fn('efs_client_put_fragments_parallel')+r'''
 #define PUT(t) efs_client_put_fragments_parallel(1,0,nodes,fragments,1,checksums,0,0,t)
 int main(void){
  efs_node_id_t nodes[3]={1,2,3};const uint8_t *fragments[3]={0};const uint8_t checksums[3][EFS_HASH_SIZE]={{0}};struct efs_put_ticket t;
