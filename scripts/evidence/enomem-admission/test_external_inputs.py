@@ -1,6 +1,6 @@
 import os,tempfile,unittest
 from pathlib import Path
-from external_inputs import freeze,verify,parse_traces,interpreter
+from external_inputs import freeze,verify,parse_traces,interpreter,accept
 from readiness import Refused
 
 class ExternalInputTests(unittest.TestCase):
@@ -51,6 +51,11 @@ class ExternalInputTests(unittest.TestCase):
  def test_failed_probes_retained(self):
   row=self.parse(self.valid().replace('+++ exited','openat(AT_FDCWD, "/missing", O_RDONLY) = -1 ENOENT (No such file)\n+++ exited'))
   self.assertEqual(len(row['probes']),1)
+ def test_new_observed_input_refused(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   p=Path(tmp)/'input';p.write_text('same');rows=freeze([p])
+   self.assertEqual(accept(rows,{'paths':[str(p)]})['verdict'],'PASS')
+   with self.assertRaises(Refused):accept(rows,{'paths':[str(p),'/new/input']})
  def test_shebang(self):
   with tempfile.TemporaryDirectory() as tmp:
    p=Path(tmp)/'script';p.write_text('#!/usr/bin/python3\npass\n');self.assertEqual(interpreter(p),'/usr/bin/python3')

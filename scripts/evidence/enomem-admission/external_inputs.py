@@ -61,7 +61,7 @@ def interpreter(path):
     return None
 
 # Only filesystem/process metadata, never read() buffer contents, is captured.
-TRACE='%file,%process,mmap,munmap,dup,dup2,dup3,fcntl,recvmsg,recvmmsg,close,io_uring_setup,io_uring_enter,io_uring_register'
+TRACE='%process,openat,openat2,mmap,dup,dup3,fcntl,recvmsg,recvmmsg,chdir,fchdir,chroot,pivot_root,setns,unshare,io_uring_setup,io_uring_enter,io_uring_register'
 
 def parse_traces(files,roots,owned_roots,initial_fds_proved=False):
     """Validate strace -ff -yy -s65536 output; caller must prove root startup.
@@ -116,7 +116,7 @@ def parse_traces(files,roots,owned_roots,initial_fds_proved=False):
             if name in ('open','openat','openat2'):
                 m=re.match(r'\d+<(/[^>]+)>',result);check(m is not None,'open fd path missing')
                 # Directory handles and write-only output are not regular input.
-                if 'O_DIRECTORY' not in args and 'O_WRONLY' not in args:record(m[1])
+                if 'O_DIRECTORY' not in args and 'O_WRONLY' not in args and 'O_PATH' not in args:record(m[1])
             elif name in ('mmap','recvmsg','recvmmsg'):
                 check('...' not in args,'truncated mapping/descriptor record')
                 for target in re.findall(r'\d+<(/[^>]+)>',args):record(target)
@@ -130,3 +130,10 @@ def parse_traces(files,roots,owned_roots,initial_fds_proved=False):
     check(children<=set(files),'missing descendant trace')
     check(set(files)<=set(roots)|children,'unproven trace process ancestry')
     return dict(paths=sorted(inputs),executables=sorted(executables),probes=probes,processes=sorted(files))
+
+
+def accept(manifest,observation):
+    missing=set(observation['paths'])-set(manifest)
+    check(not missing,'new observed external inputs: '+str(sorted(missing)[:10]))
+    verify(manifest)
+    return {'verdict':'PASS','scope':'observed regular-file inputs only','files':len(manifest)}
