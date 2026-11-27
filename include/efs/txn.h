@@ -116,6 +116,9 @@ void efs_txn_ino_fold(struct efs_meta_row *r, const struct efs_txn_ino_delta *d)
 
 /* Wire payload sizes of the PREPARE kinds (after the key). */
 #define EFS_TXN_REDUCE_WIRE     24 /* max_mtime, max_ctime, mtime_gen (BE) */
+/* Record bytes one reduction read collects from a key before it answers
+ * EFS_ERR_BUSY (about 1700 records at the largest, 20000 at two participants). */
+#define EFS_TXN_RED_COLLECT_MAX (1u << 20)
 #define EFS_TXN_REDUCE_INO_WIRE 48
 #define EFS_TXN_REDUCE_ADD_WIRE 8
 #define EFS_TXN_REDUCE_OPID_WIRE 36 /* seq, rc, ino, extra, ack (BE) */

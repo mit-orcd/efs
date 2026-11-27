@@ -653,6 +653,7 @@ python3 tests/test_append_single_host.py	30	1	fast suite, 30 s ceiling	test	serv
 ./tests/test_raft	30	1	fast suite, 30 s ceiling	test	raft	Single-shard Raft state machine, no sockets
 EFS_TEST_EARLY_READ_ACK=1 ./tests/test_raft	30	1	fast suite, 30 s ceiling	test	raft	Single-shard Raft state machine, no sockets [EFS_TEST_EARLY_READ_ACK=1]
 ./tests/test_follower_bound	30	1	fast suite, 30 s ceiling	test	raft	K22/W23: universal follower memory/lag bound
+./tests/faults/test_reduce_scan_unlocked	30	1	fast suite, 30 s ceiling	test	meta/txn	K175: a reduction read asks the coordinator only after its scan released the KV view; getattr stays right when the lane or inode moves during the ask
 ./tests/test_sim	30	1	fast suite, 30 s ceiling	test	sim	Deterministic simulator: RF=3 Raft + KV apply SM + mem store/loop
 ./tests/test_txn	30	1	fast suite, 30 s ceiling	test	meta/txn	Isolated transaction SM. No sockets, no Raft
 ./tests/test_txn_resolve_faults	30	1	fast suite, 30 s ceiling	test	meta/txn	Failed version reads must preserve both mutation and session guards

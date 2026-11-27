@@ -32,6 +32,16 @@ static __thread struct {
 static __thread const uint8_t *lsm_commit_cleanup;
 __thread struct lsm_owner lsm_owned[LSM_OWNER_SLOTS];
 __thread struct lsm_owner lsm_reading[LSM_OWNER_SLOTS];
+
+#if EFS_FAULTS
+int efs_kv_lsm_thread_holds_view(void)
+{
+    for (int i = 0; i < LSM_OWNER_SLOTS; i++)
+        if (lsm_reading[i].l || lsm_owned[i].l)
+            return 1;
+    return 0;
+}
+#endif
 /* Per-thread value buffer for point gets (was l->scratch under l->mu).
  * A key destructor frees it when a worker thread exits; without one each
  * short-lived reader leaked its grown buffer. */
