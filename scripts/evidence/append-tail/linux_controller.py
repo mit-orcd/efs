@@ -4,7 +4,8 @@ import argparse,json,os,subprocess,sys,time,threading,shutil,hashlib
 from pathlib import Path
 p=argparse.ArgumentParser();p.add_argument('role',choices=['supervise','worker']);p.add_argument('--root',required=True);p.add_argument('--out',required=True);p.add_argument('--source',required=True);p.add_argument('--stage',choices=['extra-san','stage2','append-release','append-deadline','failover','append-copy','k129-diagnostic','fixture-build','postbuild-retry','postbuild','append-mounted','focused-san','build','fixtures','full','asan','tsan','mounted-normal','mounted-fault','fault-release','fault-deadline'],required=True);a=p.parse_args()
 R=Path(a.root);O=Path(a.out);S=R/'normal';unit='efs-append-q26-'+hashlib.sha256(str(O).encode()).hexdigest()[:8]+'-'+a.stage
-attempt=a.source[:12]+'-'+hashlib.sha256(str(O).encode()).hexdigest()[:8]
+# Keep Unix safe-stop socket paths below sockaddr_un.sun_path.
+attempt=hashlib.sha256((a.source+str(O)).encode()).hexdigest()[:8]
 pid_limit=2048 if a.stage in ('stage2','append-release','append-deadline','failover','append-copy','k129-diagnostic','postbuild-retry','postbuild','append-mounted','full','asan','tsan','mounted-normal','mounted-fault','mounted-owner','fault-release','fault-deadline') else 256
 assert (R/'OWNER').read_text().strip()=='efs-append-linux-qualification-20261126'
 assert (R/'SOURCE').read_text().strip()==a.source
@@ -58,17 +59,17 @@ if a.role=='worker':
  elif a.stage=='full':run('full',['bash','scripts/make_test_summary.sh'],5300,extra={'EFS_TEST_TARGET':'test-all'})
  elif a.stage in ('asan','tsan'):run(a.stage,['bash','tests/sanitizer_check.sh',a.stage],7100,extra={'EFS_SAN_LOGDIR':str(O/a.stage)})
  elif a.stage=='stage2':
-  run('stage2',[sys.executable,'scripts/qualify.py','run','--candidate',a.source,'--loopback','3','--loopback-quota','4G','--port-base','19640','--private-port-base','19500','--out',str(O/'stage2'),'--work',str(R/('stage2-work-'+attempt)),'--gates','identity,topology,b-checks,posix-core,posix-2client,posix-durability,e1-manifest,e2-client-stop','--allow','restart,remount'],7100)
+  run('stage2',[sys.executable,'scripts/qualify.py','run','--candidate',a.source,'--loopback','3','--loopback-quota','4G','--port-base','19640','--private-port-base','19500','--out',str(O/'stage2'),'--work',str(R/('s2-'+attempt)),'--gates','identity,topology,b-checks,posix-core,posix-2client,posix-durability,e1-manifest,e2-client-stop','--allow','restart,remount'],7100)
  elif a.stage=='failover':
   for label,tree,flags in [('w52','normal',['--records','20000','--writers','4']),('stepdown','normal',['--records','8000','--writers','4','--failover','step-down','--interval','4','--first-event','3']),('lost','fault',['--records','2000','--writers','4','--peer-writers','1','--lose-reserve-every','97','--lose-reserve-max','4'])]:
    run(label,[sys.executable,'tests/live/append_failover.py','--rel',str(R/tree),'--root',str(R/('failover-'+label+'-'+attempt)),'--port','19700','--label',label]+flags,1100,cwd=R/tree)
  elif a.stage in ('fault-release','fault-deadline','append-release','append-deadline'):
   manifest={'source_id':a.source,'efs_faults':1,'binaries':{f:hashlib.sha256((R/'fault'/f).read_bytes()).hexdigest() for f in ('efsd','efs-fuse','efs-mgmt')}}
   record(a.stage+'-manifest.json',manifest)
-  run(a.stage,[sys.executable,str(S/('scripts/evidence/append-tail/append_pressure.py' if a.stage.startswith('append-') else 'scripts/evidence/k170-linux/mounted_fault.py')),'run','--case',a.stage.split('-',1)[1],'--tree',str(R/'fault'),'--source-id',a.source,'--fault-manifest',str(O/(a.stage+'-manifest.json')),'--root',str(R/('scanner-live-work-'+attempt)),'--out',str(O),'--tag',a.stage,'--port',str(19820 if a.stage.endswith('-release') else 19830),'--case-seconds','1200'],1210,cwd=R)
+  run(a.stage,[sys.executable,str(S/('scripts/evidence/append-tail/append_pressure.py' if a.stage.startswith('append-') else 'scripts/evidence/k170-linux/mounted_fault.py')),'run','--case',a.stage.split('-',1)[1],'--tree',str(R/'fault'),'--source-id',a.source,'--fault-manifest',str(O/(a.stage+'-manifest.json')),'--root',str(R/('w-'+attempt)),'--out',str(O),'--tag',a.stage,'--port',str(19820 if a.stage.endswith('-release') else 19830),'--case-seconds','1200'],1210,cwd=R)
  else:
   tree={'mounted-normal':'normal','mounted-fault':'fault','mounted-owner':'owner-full'}[a.stage]
-  run(a.stage,[sys.executable,str(S/'scripts/evidence/k170-linux/mounted.py'),'--tree',str(R/tree),'--root',str(R/('scanner-live-work-'+attempt)),'--out',str(O),'--tag',a.stage,'--port',str({'mounted-normal':19880,'mounted-owner':19850,'mounted-fault':19860}[a.stage])],3300,cwd=R)
+  run(a.stage,[sys.executable,str(S/'scripts/evidence/k170-linux/mounted.py'),'--tree',str(R/tree),'--root',str(R/('w-'+attempt)),'--out',str(O),'--tag',a.stage,'--port',str({'mounted-normal':19880,'mounted-owner':19850,'mounted-fault':19860}[a.stage])],3300,cwd=R)
  record(a.stage+'-worker.json',{'status':'PASS','source':('da0e6577f23070013fe4261d9afc6f740c147a5a' if a.stage in ('owner-build','mounted-owner') else a.source)});sys.exit(0)
 # Admission is repeated immediately before every stage. Never stop other work.
 foreign=subprocess.run(['pgrep','-u',str(os.getuid()),'-af','make_test_summary|sanitizer_check|qualify.py|ior_scaling|efs-merge|candidate_run'],capture_output=True,text=True).stdout
