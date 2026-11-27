@@ -14,6 +14,13 @@ they count. It runs by resuming into the same --out: pairs 13 to 48.
 Verdict: any ENOMEM on D: OPEN, whatever C shows. Otherwise, with all 96 attempts recorded: VERIFY if C shows ENOMEM
 in at least 3 of its 48, else NOT A REPRODUCER.
 
+Shared host (added before pairs 13..48; the first 24 rows predate it and count): the load and the efsd, efs-fuse, cc1
+and make processes outside this run are sampled at an attempt's start, every 5 s during it and at its end. An attempt
+that saw a foreign efsd, cc1 or make is `shared` (efs-fuse is only recorded: the orcd-mini client is always mounted):
+recorded, counted in neither arm, and replaced after the plan by one with the next index, at most 12 replacements.
+An ENOMEM in a shared attempt does not decide the verdict; the summary names it. An attempt starts only on a quiet
+host (load under 2, no foreign efsd, cc1 or make); after 10 minutes without that the run stops.
+
 Counting rules:
 - ENOMEM: any ior line with `Cannot allocate memory` (any call, any phase) or any client
   `write-admission-fail ... rc=-12`. Either one counts; an attempt where only one side shows it is listed for reading.
@@ -35,6 +42,9 @@ from pathlib import Path
 COMMITS = {'C': '6ede10a1e', 'D': '5360d98ee'}
 BLOCKS = ((32, 48),)  # (ior tasks, attempts per arm)
 GATE_MIN = 3
+REPEAT_CAP = 12
+WATCHED = ('efsd', 'efs-fuse', 'cc1', 'make')
+SHARING = ('efsd', 'cc1', 'make')
 ERRNOS = {'enomem': ('Cannot allocate memory', -12), 'eagain': ('Resource temporarily unavailable', -11),
           'eio': ('Input/output error', -5)}
 KINDS = ('enomem', 'eagain', 'eio', 'short', 'close', 'fsync', 'other')
@@ -83,11 +93,21 @@ def classify(ior, client, failed):
 
 
 def count(rows, np, arm, key=None):
-    return sum(1 for r in rows if r['np'] == np and r['arm'] == arm and (key is None or r[key]))
+    return sum(1 for r in rows if r['np'] == np and r['arm'] == arm and not r.get('shared') and (key is None or r[key]))
+
+
+def next_repeat(rows):
+    """The attempt that replaces a shared one, or None: no arm is short, or the cap is used up."""
+    for np, n in BLOCKS:
+        extra = [r['arm'] for r in rows if r['np'] == np and r['i'] > n]
+        short = [arm for arm in 'CD' if count(rows, np, arm) < n]
+        if short and len(extra) < REPEAT_CAP:
+            return np, max(r['i'] for r in rows if r['np'] == np) + 1, min(short, key=lambda x: (extra.count(x), x))
+    return None
 
 
 def verdict(rows):
-    if any(r['arm'] == 'D' and r['enomem'] for r in rows):
+    if any(r['arm'] == 'D' and r['enomem'] and not r.get('shared') for r in rows):
         return 'OPEN'
     if not all(count(rows, np, arm) == n for np, n in BLOCKS for arm in 'CD'):
         return 'INCOMPLETE'
@@ -106,15 +126,24 @@ def summarize(out):
              '| easy MiB/s median (min..max) |', '|' + '---|' * 12]
     for np, _ in BLOCKS:
         for arm in 'CD':
-            v = [r['easy_MiBs'] for r in rows if r['np'] == np and r['arm'] == arm and r['easy_MiBs'] is not None]
+            v = [r['easy_MiBs'] for r in rows if r['np'] == np and r['arm'] == arm and not r.get('shared')
+                 and r['easy_MiBs'] is not None]
             rate = '%.0f (%.0f..%.0f)' % (statistics.median(v), min(v), max(v)) if v else '-'
             lines.append('| %d | %s | %d | %s | %d | %s |' % (
                 np, arm, count(rows, np, arm), ' | '.join(str(count(rows, np, arm, k)) for k in KINDS), len(v), rate))
+    shared = [r for r in rows if r.get('shared')]
+    repeats = sum(r['i'] > n for np, n in BLOCKS for r in rows if r['np'] == np)
+    lines += ['', 'shared attempts (counted in neither arm): %d %s' % (len(shared), ' '.join(r['tag'] for r in shared)),
+              'repeats run: %d of at most %d%s' % (repeats, REPEAT_CAP, ' (CAP HIT)' if repeats >= REPEAT_CAP and
+                                                    verdict(rows) == 'INCOMPLETE' else '')]
+    lines += ['ENOMEM IN A SHARED ATTEMPT, not in the verdict, to be decided: ' + r['tag'] for r in shared if r['enomem']]
     lines.append('')
     for r in rows:
         kinds = [k for k in KINDS if r[k]]
         review = r['ior_enomem'] != r['client_enomem']
-        if kinds or review or r['rc12_other'] or r['foreign'] or r['harness_errors']:
+        if kinds or review or r['rc12_other'] or r['foreign'] or r['harness_errors'] or r.get('shared'):
+            if r.get('shared'):
+                lines.append('%s shared: peak %s' % (r['tag'], r['host_peak']))
             lines.append('%s %s phases=%s admission=%s ior_enomem=%s client_enomem=%s%s rc12_other=%d exhausted=%d foreign=%d' % (
                 r['tag'], ','.join(kinds) or '-', ','.join(r['phases']) or '-', r['admission'], r['ior_enomem'],
                 r['client_enomem'], ' READ-THE-LOGS' if review else '', r['rc12_other'], r['pressure_exhausted'], r['foreign']))
@@ -124,13 +153,41 @@ def summarize(out):
     return '\n'.join(lines) + '\n'
 
 
+def foreign(work, proc='/proc', me=None):
+    """{name: count} of watched processes that are neither under this process nor name this run's work directory."""
+    me, procs = me or os.getpid(), {}
+    for p in os.listdir(proc):
+        if p.isdigit():
+            try:
+                stat = open('%s/%s/stat' % (proc, p)).read()
+                argv = open('%s/%s/cmdline' % (proc, p), 'rb').read().decode(errors='replace')
+            except OSError:  # exited between listing and read
+                continue
+            head, tail = stat.rsplit(')', 1)
+            procs[int(p)] = (int(tail.split()[1]), head.split('(', 1)[1], argv)
+    found = dict.fromkeys(WATCHED, 0)
+    for pid, (_, comm, argv) in procs.items():
+        up = pid
+        while up in procs and up != me:
+            up = procs[up][0]
+        if up != me and str(work) + '/' not in argv:
+            for name in {comm, os.path.basename(argv.split('\0')[0])} & set(WATCHED):
+                found[name] += 1
+    return found
+
+
 # Host adapters (the selftest replaces them).
-def wait_quiet():
-    for _ in range(60):  # pairs.sh: up to 10 minutes for the 1-minute load to fall under 2
-        if os.getloadavg()[0] < 2:
+def sample(work):
+    return {'t': time.strftime('%H:%M:%S'), 'load': open('/proc/loadavg').read().strip(), 'n': foreign(work)}
+
+
+def wait_quiet(work):
+    for tries in range(61):  # up to 10 minutes for load under 2 and no foreign efsd or compile
+        if os.getloadavg()[0] < 2 and not any(sample(work)['n'][k] for k in SHARING):
             return True
-        time.sleep(10)
-    return os.getloadavg()[0] < 2
+        if tries < 60:
+            time.sleep(10)
+    return False
 
 
 def before_text():
@@ -164,15 +221,29 @@ def attempt(a, np, i, arm):
     adir = Path(a.out) / tag
     if adir.exists():
         raise SystemExit('%s exists without a recorded attempt: move it aside and report it' % adir)
-    if not wait_quiet():
-        raise SystemExit('load not quiet before %s' % tag)
+    if not wait_quiet(a.work):
+        raise SystemExit('host not quiet for 10 minutes before %s: %s' % (tag, sample(a.work)))
     adir.mkdir()
     (adir / 'before').write_text(before_text())
+    seen = [sample(a.work)]
     with open(str(adir / 'harness.log'), 'w') as log:
-        rc = subprocess.call([sys.executable, a.harness, 'run', '--tree', a.c if arm == 'C' else a.d, '--ior', a.ior,
-                              '--mpiexec', a.mpiexec, '--out', str(adir), '--work', a.work, '--tag', tag, '--members', '3',
-                              '--runs', '1', '--np', str(np), '--easy-t', '2m', '--easy-b', '512m', '--hard-s', '10',
-                              '--port-base', str(a.port_base)], stdout=log, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen([sys.executable, a.harness, 'run', '--tree', a.c if arm == 'C' else a.d, '--ior', a.ior,
+                                 '--mpiexec', a.mpiexec, '--out', str(adir), '--work', a.work, '--tag', tag, '--members', '3',
+                                 '--runs', '1', '--np', str(np), '--easy-t', '2m', '--easy-b', '512m', '--hard-s', '10',
+                                 '--port-base', str(a.port_base)], stdout=log, stderr=subprocess.STDOUT)
+        try:
+            while True:
+                try:
+                    rc = proc.wait(timeout=5)
+                    break
+                except subprocess.TimeoutExpired:
+                    seen.append(sample(a.work))
+        except BaseException:
+            proc.kill()
+            raise
+    seen.append(sample(a.work))
+    (adir / 'host.json').write_text(json.dumps(seen) + '\n')
+    peak = {k: max(s['n'][k] for s in seen) for k in WATCHED}
     name = tag + '-n3-r1'
     run, runwork = adir / name, Path(a.work) / name
     need = [run / 'result.json', run / 'ior-easy_write.log', run / 'efs-fuse-mnt0.log']
@@ -185,9 +256,12 @@ def attempt(a, np, i, arm):
     row.update(tag=tag, np=np, i=i, arm=arm, easy_MiBs=res['MBs'].get('easy_write'), harness_errors=res['errors'],
                valid=res['valid'], foreign=len(res.get('foreign_procs', [])),
                efsd=res['comparison_config']['binaries']['efsd'], efs_fuse=res['comparison_config']['binaries']['efs-fuse'])
+    row.update(shared=any(peak[k] for k in SHARING), host_start=seen[0], host_end=seen[-1], host_peak=peak,
+               host_samples=len(seen))
     with open(str(Path(a.out) / 'attempts.jsonl'), 'a') as f:
         f.write(json.dumps(row) + '\n')
-    print(tag, ','.join(k for k in KINDS if row[k]) or 'clean', row['easy_MiBs'], flush=True)
+    print(tag, ','.join(k for k in KINDS if row[k]) or 'clean', row['easy_MiBs'], 'SHARED %s' % peak if row['shared'] else '',
+          flush=True)
     left = leftovers(runwork)
     if left:
         raise SystemExit('left behind after %s (recorded): %s' % (tag, left))
@@ -209,6 +283,8 @@ def run(a):
         for np, i, arm in plan():
             if 'np%d-%02d-%s' % (np, i, arm) not in done:
                 attempt(a, np, i, arm)
+        while next_repeat(load_rows(a.out)):
+            attempt(a, *next_repeat(load_rows(a.out)))
     finally:
         (Path(a.out) / 'summary.txt').write_text(summarize(a.out))
     print(verdict(load_rows(a.out)))
@@ -244,6 +320,7 @@ tag = a['--tag']; run = Path(a['--out']) / (tag + '-n3-r1'); run.mkdir()
 (Path(a['--work']) / run.name).mkdir(parents=True)
 plan = json.loads(Path(__file__).with_name('stub.json').read_text())
 with open(__file__ + '.calls', 'a') as f: f.write(tag + '\n')
+Path(__file__ + '.now').write_text(tag)
 bad = tag in plan['nomem']
 if tag not in plan['void']: (run / 'ior-easy_write.log').write_text(NOMEM if bad else 'ok\n')
 (run / 'efs-fuse-mnt0.log').write_text('')
@@ -252,9 +329,37 @@ if tag not in plan['void']: (run / 'ior-easy_write.log').write_text(NOMEM if bad
     'comparison_config': {'binaries': {'efsd': 'e' * 64, 'efs-fuse': 'f' * 64}}}))
 '''.replace('NOMEM', repr(nomem))
     g = globals()
-    saved = {k: g[k] for k in ('wait_quiet', 'before_text', 'leftovers', 'remove_tree', 'BLOCKS')}
-    stuck = []
-    g.update(wait_quiet=lambda: True, before_text=lambda: '', remove_tree=shutil.rmtree,
+    saved = {k: g[k] for k in ('wait_quiet', 'sample', 'before_text', 'leftovers', 'remove_tree', 'BLOCKS')}
+    stuck, busy, last = [], [lambda tag: False], []
+
+    def fake_sample(work):  # the stub leaves its tag, so only the sample after its call (the end sample) sees it
+        now = Path(last[0].harness + '.now')
+        tag = now.read_text() if now.exists() else ''
+        if tag:
+            now.unlink()
+        return {'t': '', 'load': '', 'n': dict(dict.fromkeys(WATCHED, 0), **{'efs-fuse': 1, 'cc1': int(busy[0](tag))})}
+
+    # The real process scan, on a made-up /proc: 100 is this process.
+    with tempfile.TemporaryDirectory(prefix='efs-k170-ior-proc-') as fake:
+        for pid, ppid, comm, argv in ((100, 1, 'python3', 'python3'), (101, 100, 'efsd', './efsd'),
+                                      (102, 101, 'make', 'make'), (200, 1, 'efsd', '/x/efsd\0-d'),
+                                      (201, 1, 'efs-fuse', './efs-fuse\0/orcd'), (202, 1, 'efs-fuse', 'efs-fuse\0/w/run/mnt0'),
+                                      (203, 1, 'cc1', '/usr/libexec/cc1\0-quiet'), (204, 1, 'cmake', 'cmake'),
+                                      (205, 204, 'gmake (x)', 'make\0-j')):
+            d = Path(fake) / str(pid)
+            d.mkdir()
+            (d / 'stat').write_text('%d (%s) S %d 0 0\n' % (pid, comm, ppid))
+            (d / 'cmdline').write_bytes(argv.encode())
+        got = foreign('/w', fake, 100)
+        assert got == {'efsd': 1, 'efs-fuse': 1, 'cc1': 1, 'make': 1}, got
+    # A host that stays busy: 60 waits of 10 s, then give up.
+    naps, nap = [], time.sleep
+    g['sample'], time.sleep = (lambda w: {'n': dict.fromkeys(WATCHED, 1)}), naps.append
+    try:
+        assert not wait_quiet('/w') and sum(naps) == 600, naps
+    finally:
+        g['sample'], time.sleep = saved['sample'], nap
+    g.update(wait_quiet=lambda w: True, sample=fake_sample, before_text=lambda: '', remove_tree=shutil.rmtree,
              leftovers=lambda w: ['pid 1'] if w.name in stuck else [])
     try:
         def case(nomem_tags, void=()):
@@ -264,8 +369,9 @@ if tag not in plan['void']: (run / 'ior-easy_write.log').write_text(NOMEM if bad
                 (d / arm / '.commit').write_text(COMMITS[arm] + 'ffff\n')
             (d / 'h.py').write_text(stub)
             (d / 'stub.json').write_text(json.dumps({'nomem': list(nomem_tags), 'void': list(void)}))
-            return argparse.Namespace(harness=str(d / 'h.py'), c=str(d / 'C'), d=str(d / 'D'), ior='ior', mpiexec='mpiexec',
-                                      out=str(d / 'out'), work=str(d / 'work'), port_base=19300)
+            last[:] = [argparse.Namespace(harness=str(d / 'h.py'), c=str(d / 'C'), d=str(d / 'D'), ior='ior', mpiexec='mpiexec',
+                                          out=str(d / 'out'), work=str(d / 'work'), port_base=19300)]
+            return last[0]
 
         def calls(a):
             return Path(a.harness + '.calls').read_text().split()
@@ -298,6 +404,22 @@ if tag not in plan['void']: (run / 'ior-easy_write.log').write_text(NOMEM if bad
                 a = case(tags)
                 run(a)
                 assert len(calls(a)) == 96 and verdict(load_rows(a.out)) == 'OPEN'
+            # Shared attempts leave both counts and are replaced; an ENOMEM in one is named but decides nothing.
+            a = case(three + ('np32-13-D',))
+            busy[0] = lambda tag: tag in ('np32-13-D', 'np32-14-C')
+            run(a)
+            rows, text = load_rows(a.out), summarize(a.out)
+            assert len(calls(a)) == 98 and calls(a)[-2:] == ['np32-49-C', 'np32-50-D'], calls(a)[-3:]
+            assert count(rows, 32, 'C') == count(rows, 32, 'D') == 48 and verdict(rows) == 'VERIFY'
+            assert 'neither arm): 2 np32-13-D np32-14-C' in text and 'to be decided: np32-13-D' in text, text
+            assert 'repeats run: 2 of at most 12\n' in text
+            a = case(three)
+            busy[0] = lambda tag: tag.endswith('-D') and int(tag.split('-')[1]) >= 40
+            run(a)
+            assert len(calls(a)) == 108 and verdict(load_rows(a.out)) == 'INCOMPLETE' and '(CAP HIT)' in summarize(a.out)
+            run(a)
+            assert len(calls(a)) == 108
+            busy[0] = lambda tag: False
             a = case(two, void=('np32-03-D',))
             dies(a, 'VOID np32-03-D')
             assert len(load_rows(a.out)) == 5
