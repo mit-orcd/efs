@@ -7,11 +7,12 @@
 struct ghh_scope { uint64_t id, previous; const int *result; };
 enum { GHH_CREATE=1, GHH_WRITE=2, GHH_FSYNC=3, GHH_CLOSE=4,
        GHH_ADMIT=5, GHH_PUT=6, GHH_PUBLISH=7, GHH_SETTLE=8,
-       GHH_JOB=9, GHH_ENQUEUE=10, GHH_STATUS=11, GHH_SERVER=50 };
+       GHH_JOB=9, GHH_ENQUEUE=10, GHH_STATUS=11, GHH_BACKGROUND_PUBLISH=12, GHH_SERVER=50 };
 uint64_t ghh_current(void);
 void ghh_suppress(int delta);
 int ghh_observe_raw(void);
 void ghh_dependency(uint64_t waiter);
+void ghh_depends_on(uint64_t owner);
 struct ghh_scope ghh_begin(unsigned kind, uint64_t ino, uint64_t parent);
 void ghh_end(struct ghh_scope *s, int rc);
 void ghh_cleanup(struct ghh_scope *s);

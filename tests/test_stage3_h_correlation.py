@@ -111,6 +111,19 @@ class Correlation(unittest.TestCase):
         self.assertEqual(waits,sends)
         self.assertEqual(len(waits),2)
 
+    def test_background_publisher_requires_explicit_wait_owner(self):
+        self.assertTrue(any(w['kind']=='publication' for f in self.result['files'] for w in f['writer_wait_calls']))
+        rows=copy.deepcopy(self.rows)
+        for stream in rows:
+            scopes={r['seq']:r for r in stream if r.get('kind')==1}
+            dep=next((r for r in stream if r.get('kind')==11 and scopes[r['ref']]['x'][0]==7),None)
+            if dep:
+                # Preserve event framing, but make the edge point to an unrelated
+                # earlier ADMIT. A publication wait must reject the missing owner.
+                dep['ref']=next(k for k,v in scopes.items() if v['x'][0]==5)
+                break
+        with self.assertRaises(ValueError):self.reduce(rows)
+
     def test_native_job_failure_is_preserved(self):
         before=set(self.directory.glob('capture.h.*.jsonl'))
         subprocess.run([str(self.directory/'probe'),'joberror','0'],check=True,timeout=10)

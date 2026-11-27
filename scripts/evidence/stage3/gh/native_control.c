@@ -8,6 +8,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <unistd.h>
+#include <time.h>
 struct request { uint64_t ino,phase; };
 static int fd;
 static unsigned char uuid[16]={1};
@@ -67,6 +68,18 @@ static void *settler(void *arg)
     struct ghh_scope s=ghh_begin(GHH_SETTLE,ino,0);uint64_t b=file_bind(ino);
     request(ino,GHH_SETTLE);ghh_outcome(b,GHH_SETTLE,1,0);ghh_end(&s,0);return NULL;
 }
+struct pub_job {uint64_t ino,owner;pthread_mutex_t mu;pthread_cond_t cv;int ready,go,done;};
+static void *publisher(void *arg)
+{
+    struct pub_job *j=arg;struct ghh_scope bg=ghh_begin(GHH_BACKGROUND_PUBLISH,j->ino,0);
+    pthread_mutex_lock(&j->mu);j->owner=bg.id;j->ready=1;pthread_cond_broadcast(&j->cv);
+    while(!j->go)pthread_cond_wait(&j->cv,&j->mu);
+    pthread_mutex_unlock(&j->mu);
+    struct ghh_scope publish=ghh_begin(GHH_PUBLISH,j->ino,0);
+    uint64_t b=ghh_file(1,j->ino,7,NULL,0,j->ino);
+    request(j->ino,GHH_PUBLISH);ghh_outcome(b,GHH_PUBLISH,1,0);ghh_end(&publish,0);ghh_end(&bg,0);
+    pthread_mutex_lock(&j->mu);j->done=1;pthread_cond_broadcast(&j->cv);pthread_mutex_unlock(&j->mu);return NULL;
+}
 static void client(unsigned port)
 {
     fd=socket(AF_INET,SOCK_STREAM,0);assert(fd>=0);
@@ -83,9 +96,22 @@ static void client(unsigned port)
         pthread_mutex_unlock(&j.mu);assert(!pthread_join(t,NULL));pthread_cond_destroy(&j.cv);pthread_mutex_destroy(&j.mu);
         ghh_end(&enqueue,0);ghh_end(&write_scope,1); /* write returns bytes */
         struct ghh_scope fsync=ghh_begin(GHH_FSYNC,ino,0);
-        struct ghh_scope publish=ghh_begin(GHH_PUBLISH,ino,0);
-        uint64_t b=ghh_file(1,ino,7,NULL,0,ino);
-        request(ino,GHH_PUBLISH);ghh_outcome(b,GHH_PUBLISH,1,0);ghh_end(&publish,0);ghh_end(&fsync,0);
+        if(ino==2) {
+            struct pub_job j={ino,0,PTHREAD_MUTEX_INITIALIZER,PTHREAD_COND_INITIALIZER,0,0,0};pthread_t t;
+            pthread_mutex_lock(&j.mu);assert(!pthread_create(&t,NULL,publisher,&j));
+            while(!j.ready)pthread_cond_wait(&j.cv,&j.mu);
+            struct ghh_scope publish=ghh_begin(GHH_PUBLISH,ino,0);
+            ghh_depends_on(j.owner);j.go=1;pthread_cond_broadcast(&j.cv);
+            while(!j.done){struct timespec until;clock_gettime(CLOCK_REALTIME,&until);until.tv_sec+=5;
+                uint64_t w=ghh_wait(3,ghh_current());int rc=pthread_cond_timedwait(&j.cv,&j.mu,&until);ghh_waited(w,rc);assert(!rc);}
+            pthread_mutex_unlock(&j.mu);assert(!pthread_join(t,NULL));ghh_end(&publish,0);
+            pthread_cond_destroy(&j.cv);pthread_mutex_destroy(&j.mu);
+        } else {
+            struct ghh_scope publish=ghh_begin(GHH_PUBLISH,ino,0);
+            uint64_t b=ghh_file(1,ino,7,NULL,0,ino);
+            request(ino,GHH_PUBLISH);ghh_outcome(b,GHH_PUBLISH,1,0);ghh_end(&publish,0);
+        }
+        ghh_end(&fsync,0);
         struct ghh_scope close_scope=ghh_begin(GHH_CLOSE,ino,0);request(ino,GHH_CLOSE);ghh_end(&close_scope,0);
         assert(!pthread_create(&t,NULL,settler,&ino));assert(!pthread_join(t,NULL));
     }

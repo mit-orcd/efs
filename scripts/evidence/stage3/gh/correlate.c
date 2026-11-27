@@ -58,6 +58,8 @@ int ghh_observe_raw(void)
 {return !suppressed && (!current || rows[current-1].x[0]!=GHH_SERVER);}
 void ghh_dependency(uint64_t waiter)
 {uint64_t x[6]={current,0,0,0,0,0};emit(11,waiter,x,NULL);}
+void ghh_depends_on(uint64_t owner)
+{uint64_t x[6]={owner,0,0,0,0,0};emit(11,current,x,NULL);}
 struct ghh_scope ghh_begin(unsigned kind,uint64_t ino,uint64_t parent)
 {
     uint64_t x[6]={kind,ino,0,0,0,0};

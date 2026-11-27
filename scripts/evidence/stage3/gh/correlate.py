@@ -11,7 +11,7 @@ _spec=importlib.util.spec_from_file_location('gh_reduce',Path(__file__).with_nam
 base=importlib.util.module_from_spec(_spec);_spec.loader.exec_module(base)
 LIMIT=32*1024*1024
 ZERO='0'*64
-PHASE={1:'create',2:'write',3:'fsync',4:'close',5:'admit',6:'put',7:'publish',8:'settle',9:'job',10:'enqueue',11:'status',50:'server'}
+PHASE={1:'create',2:'write',3:'fsync',4:'close',5:'admit',6:'put',7:'publish',8:'settle',9:'job',10:'enqueue',11:'status',12:'background_publish',50:'server'}
 
 
 def parse(raw, session, source):
@@ -107,9 +107,10 @@ def summarize(captures,session,source,participants,expected_files):
                 sent[ref]=r
             elif k==8:
                 if ref is not None and ref not in scopes:raise ValueError('wait context')
-                if x[0] not in (1,2) or any(x[2:]):raise ValueError('wait kind')
+                if x[0] not in (1,2,3) or any(x[2:]):raise ValueError('wait kind')
                 target=proc+(x[1],) if x[1] else None
-                if x[0]==2 and (target not in scopes):raise ValueError('job wait target')
+                if x[0] in (2,3) and (target not in scopes):raise ValueError('job wait target')
+                if x[0]==3 and (scopes[target]['x'][0]!=7 or not any(a==target for a,b in dependencies)):raise ValueError('publication wait without owner')
                 waits[key]=(ref,target,r)
             elif k==9:
                 if ref not in waits or ref in waitends or any(x[1:]) or waits[ref][2]['thread']!=tid or r['ns']<waits[ref][2]['ns']:raise ValueError('wait terminal')
@@ -117,7 +118,7 @@ def summarize(captures,session,source,participants,expected_files):
             elif k==11:
                 dest=proc+(x[0],)
                 if ref not in scopes or dest not in scopes or any(x[1:]):raise ValueError('unmatched job dependency')
-                if scopes[ref]['x'][0] not in (5,10) or scopes[dest]['x'][0] not in (5,9):raise ValueError('invalid job dependency kind')
+                if scopes[ref]['x'][0] not in (5,7,10) or scopes[dest]['x'][0] not in (5,7,9,12):raise ValueError('invalid job dependency kind')
                 dependencies.append((ref,dest))
             elif k==10:
                 if ref not in bindings or x[0] not in (5,6,7,8) or x[1]>1 or any(x[3:]):raise ValueError('phase outcome')
@@ -258,7 +259,7 @@ def summarize(captures,session,source,participants,expected_files):
             if writer[:2]!=other[:2] or scopes[writer]['thread']==scopes[other]['thread'] or scopes[other]['x'][0] not in (1,2,3,4,5,6,7):continue
             if not files_of(writer)&files_of(other):continue
             if ends[writer]['ns']<scopes[other]['ns'] or ends[other]['ns']<scopes[writer]['ns']:continue
-            if not depends(writer,other):raise ValueError('overlapping file work without writer dependency')
+            if not depends(writer,other) and not any(scopes[a]['x'][0]==12 for a in ancestry[other]):raise ValueError('overlapping file work without writer dependency')
     # Count only explicit reply waits, or jobs the writer actually waited on.
     # For a job, include replies whose local completion is after the writer wait
     # began and before it ended; no cross-machine clock comparison is made.
@@ -276,7 +277,7 @@ def summarize(captures,session,source,participants,expected_files):
                 if row['ns']<=waitends[rk]['ns']<=end['ns'] and rt in matched:entries.update(linked[matched[rt]])
         for f in files_of(writer):
             perfile[f]['blocked'].update(entries)
-            perfile[f]['waits'].append(dict(kind='reply' if row['x'][0]==1 else 'job',duration_ns=end['ns']-row['ns'],rc=end['x'][0],committed_rounds=len(entries)))
+            perfile[f]['waits'].append(dict(kind={1:'reply',2:'job',3:'publication'}[row['x'][0]],duration_ns=end['ns']-row['ns'],rc=end['x'][0],committed_rounds=len(entries)))
     output=[];attributed=set()
     required={'create','admit','put','publish','settle','close'}
     for f,v in sorted(perfile.items()):
