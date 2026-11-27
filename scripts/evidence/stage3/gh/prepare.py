@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import io
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -65,21 +66,37 @@ def prepare(out, prefix, session):
     original = subprocess.check_output(['git', 'show', commit+':src/server/raft_host.c'], cwd=ROOT)
     modified = instrument(original.decode())
     header = (HERE/'capture.h').read_bytes()
-    binding = sha(archive + header + (HERE/'prepare.py').read_bytes())
+    spec=importlib.util.spec_from_file_location('h_hooks', HERE/'h_hooks.py')
+    hooks=importlib.util.module_from_spec(spec);spec.loader.exec_module(hooks)
+    inputs={path:subprocess.check_output(['git','show',commit+':'+path],cwd=ROOT).decode() for path in hooks.PATHS}
+    inputs['src/server/raft_host.c']=modified
+    changed=hooks.instrument(inputs)
+    support={name:(HERE/name).read_bytes() for name in ('correlate.h','correlate.c','h_hooks.py','correlate.py')}
+    binding = sha(archive + header + (HERE/'prepare.py').read_bytes()+b''.join(support.values()))
     config = '#define GH_OUTPUT '+json.dumps(prefix)+'\n#define GH_SESSION '+json.dumps(session)+'\n#define GH_SOURCE '+json.dumps(binding)+'\n'
     out.mkdir(parents=True)
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         # Archive is locally produced from this reviewed repository, no remote input.
         tar.extractall(out)
-    (out/'src/server/raft_host.c').write_text(modified)
+    for path,contents in changed.items(): (out/path).write_text(contents)
+    (out/'src/common/stage3_h.h').write_bytes(support['correlate.h'])
+    (out/'src/common/stage3_h.c').write_bytes(support['correlate.c'])
+    (out/'src/common/stage3_h_config.h').write_text(config)
+    make=(out/'Makefile').read_text()
+    make=replace_once(make, '$(COMMON_DIR)/batch_obs.c \\\n', '$(COMMON_DIR)/batch_obs.c $(COMMON_DIR)/stage3_h.c \\\n')
+    (out/'Makefile').write_text(make)
+    changed['Makefile']=make
     (out/'src/server/stage3_gh_capture.h').write_bytes(config.encode()+header)
     manifest = dict(schema=1, source_commit=commit, source_binding=binding,
                     session=session, output_prefix=prefix, archive_sha256=sha(archive),
-                    original_host_sha256=sha(original), instrumented_host_sha256=sha(modified.encode()),
+                    original_host_sha256=sha(original), instrumented_host_sha256=sha(changed['src/server/raft_host.c'].encode()),
                     header_sha256=sha(config.encode()+header),
                     generator_sha256=sha((HERE/'prepare.py').read_bytes()),
                     build='NOTRUN', live='NOTRUN', performance_comparable=False,
-                    full_file_correlation='NOTRUN: client lifecycle and cross-RPC links absent')
+                    full_file_correlation='instrumented; live validation NOTRUN',
+                    instrumented_sources={path:sha(contents.encode()) for path,contents in changed.items()},
+                    h_config_sha256=sha(config.encode()),
+                    h_support_sha256={name:sha(content) for name,content in support.items()})
     (out/'gh-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
     return manifest
 

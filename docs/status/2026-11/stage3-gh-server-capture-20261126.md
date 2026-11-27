@@ -1,6 +1,8 @@
 # Stage 3 G/H private server capture — November 26, 2026
 
-Verdict: **PARTIAL tooling**. Local native controls PASS; live G/H, per-file
+Historical verdict at this step: **PARTIAL tooling**. The
+[November 27 continuation](stage3-h-correlation-20261127.md) adds the missing
+client/file and writer-wait instrumentation; live gates remain NOTRUN. Local native controls PASS; live G/H, per-file
 committed-round correlation and actual writer waits NOTRUN. No normal product
 behavior change, remote execution, push, soak restart or performance claim.
 This narrows the missing server producer in the

@@ -1,18 +1,19 @@
 # Private G/H server capture preparation
 
-**PARTIAL tooling, not P3-G/H acceptance.** This is a bounded next server-side
-measurement step. It does not implement full-file create/admit/PUT/publish/
-settle/close correlation. There are no client lifecycle or cross-RPC identity
-hooks. Per-file tag histograms and actual writer-blocked rounds remain null.
-Never substitute these server waits for writer waits: fsync can kick settlement
-without waiting for it; recovery/finisher/background work also commits entries.
-See [ownership](../../../../docs/how-it-works/put-report-transfer.md) and
-[evidence](../../../../docs/status/2026-11/stage3-gh-server-capture-20261126.md).
+**Instrumentation implemented; live P3-G/H acceptance NOTRUN.** The original
+server census is now accompanied by a [full-file causal observer](H-CORRELATION.md)
+for create/admit/PUT/publish/settle/close and explicit client reply/job waits.
+It uses source hooks in a generated private archive; normal builds stay unchanged.
+The local native controls validate accounting, not a production workload.
+See [ownership](../../../../docs/how-it-works/put-report-transfer.md),
+[original evidence](../../../../docs/status/2026-11/stage3-gh-server-capture-20261126.md)
+and [completion evidence](../../../../docs/status/2026-11/stage3-h-correlation-20261127.md).
 
 ## Implemented boundary
 
 [prepare.py](prepare.py) creates a new private archive from a clean committed
-source tree and refuses changed/duplicate hook sites. Normal product source and
+source tree and refuses changed/duplicate hook sites. It also prepares the shared
+H runtime and client/server hooks described in the linked correlation contract. Normal product source and
 build defaults are untouched. The generated `raft_host.c` includes
 [capture.h](capture.h), forces existing write phase measurement on, and adds:
 
@@ -85,7 +86,7 @@ The generator performs no build, remote access, process control or workload.
 Linux host. A bounded build example, only after parent admission on that host:
 
 ```sh
-GH_BINDING=$(python3 -c 'import json; print(json.load(open("/tmp/efs-gh-private-source/gh-manifest.json"))["source_binding"])')
+GH_BINDING=$(python3 -c 'import json; print(json.load(open("/tmp/efs-gh-private-source/gh-manifest.json"))["source_binding"][:12])')
 timeout 180s make -C /tmp/efs-gh-private-source -j2 efsd EFS_GIT_ID="gh-$GH_BINDING" \
   > /data1/efs/evidence/p1-gh-attempt-001/build.log 2>&1
 sha256sum /tmp/efs-gh-private-source/efsd
@@ -107,7 +108,7 @@ Read-only reduction after collecting exact captures and checking the manifest:
 ```sh
 python3 scripts/evidence/stage3/gh/reduce.py \
   --session p1-gh-attempt-001 --source <source_binding-from-gh-manifest.json> \
-  /data1/efs/evidence/p1-gh-attempt-001/server.*.jsonl
+  /data1/efs/evidence/p1-gh-attempt-001/server.[0-9]*.jsonl
 ```
 
 Before interpreting latencies, pair instrumentation-disabled/enabled attempts of
@@ -117,12 +118,10 @@ write-prof telemetry, output at exit and startup memory touching; do not subtrac
 a synthetic overhead estimate from samples. No overhead acceptance threshold is
 invented here. Reducer PASS means framing/accounting only, never P1 comparability.
 
-Do not declare H ready from this producer. Next required work is a loss-accounted
-client lifecycle with FileID/session/epoch/ticket identity, explicit causal RPC to
-committed-entry links (including multi-file batches), and actual writer wait
-boundaries. Asynchronous settlement must remain linked to its ticket/file without
-becoming a writer wait; background commits remain unassigned unless explicitly
-linked. Refuse ambiguous/lost/restarted identity rather than infer from adjacency.
+Use the H reducer and explicit participant/workload rosters described in
+[H-CORRELATION.md](H-CORRELATION.md) for file histograms and writer-waited rounds.
+The original G/server reducer deliberately keeps its old per-file fields null.
+No reducer PASS or successful local control is a live acceptance verdict.
 All frozen P1 repetitions/topologies, private A/B, affected Stage2 (K13/K14,
 leader-change, slow follower, K1 stop, TSan) and P4 decisions remain NOTRUN.
 

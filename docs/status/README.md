@@ -29,7 +29,9 @@ living documents stay here, including the dated
 
 [P3-C private rehabilitation](../../results/stage3/p3c-rehabilitation-20261125.md): local correctness and mutation controls PASS; [mutation tool](../../scripts/evidence/p3c/mutations.py) and tests separable from the private optimization. Frozen P1, end-to-end A/B, Linux and affected Stage 2 remain NOTRUN. No performance acceptance or soak restart.
 [Proof experiment rehabilitation](2026-11/stage3-proof-rehabilitation-20261125.md): portable GETCHUNKS safety oracle and bounded negative controls PASS locally on current scalar code and a private overlap candidate. Test/tool subset only; failed-first helper drain remains a product limitation. P1, real A/B and affected Stage 2 gates NOTRUN; P3-E/F remain OPEN.
-[Stage 3 G/H private server capture](2026-11/stage3-gh-server-capture-20261126.md): PARTIAL tooling; bounded generated server hooks and loss controls. Full-file correlation, writer waits and all live gates NOTRUN.
+[Stage 3 H full-file correlation](2026-11/stage3-h-correlation-20261127.md): private lifecycle and actual writer-wait instrumentation implemented; local causal controls only. Linux full build, live P1/A-B/Stage2 and acceptance remain NOTRUN.
+
+[Stage 3 G/H private server capture](2026-11/stage3-gh-server-capture-20261126.md): Historical server-only preparation, continued by the full-file instrumentation above; all live gates remain NOTRUN.
 
 [Stage 3 measurement preparation](2026-11/stage3-measurement-20261125.md): local source-bound G/H/J fixture and loss controls; live P1, private A/B, affected Stage 2 and P3/P4 remain NOTRUN. No product behavior change or soak restart.
 
