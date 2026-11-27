@@ -597,22 +597,71 @@ bounded indexed markers without paths or payloads. See the
 for exact source, regression commands, mtime/listing collector wiring design and
 remaining launcher gates. No remote-ready launcher or EFS cause is claimed.
 
-## ENOMEM local launcher contracts
+## ENOMEM launcher
 
-`make test-enomem-contracts-local` checks supplied records and temporary local
-fixtures only. This target does not start a launcher, service, mount or VM.
-The implementation files are `scripts/evidence/enomem-admission/readiness.py`,
-`scripts/evidence/enomem-admission/campaign_contract.py`,
-`scripts/evidence/enomem-admission/namespace_proof.py`,
-`scripts/evidence/enomem-admission/retirement.py`, and
-`scripts/evidence/enomem-admission/workload_result.py`.
-Their controls are `scripts/evidence/enomem-admission/test_readiness.py`,
-`scripts/evidence/enomem-admission/test_campaign_contract.py`,
-`scripts/evidence/enomem-admission/test_namespace_proof.py`,
-`scripts/evidence/enomem-admission/test_retirement.py`, and
-`scripts/evidence/enomem-admission/test_workload_result.py`.
+`make test-enomem-contracts-local` retains the supplied-record checks.
+`make test-enomem-diagnostic-local` runs all local launcher controls normally
+and with Python optimizations. Neither target starts services or mounts.
+[Root VM qualification](../../results/soak/symlink-cleanup-vm-20261127.md)
+passed on its recorded source. Current devel integration has local compatibility
+checks; that earlier VM receipt is not a runtime qualification of newer product bytes.
+No automatic resource grant, remote activation or soak restart is authorized.
 
-Plans and valid receipts grant no execution or cleanup authority. The executable
-launcher, cgroup backend and privileged cleanup remain excluded and unqualified.
-Linux full-client execution, kernel limits, normal unmount and host-global
-closure remain NOTRUN. See [selective review](../../results/soak/enomem-contract-review-20261124.md).
+The earlier local-only implementation is documented in its
+[local follow-up](../../results/soak/enomem-launcher-local-20261124.md).
+Its [implementation guide](../../scripts/evidence/enomem-admission/README.md),
+[containment](../../scripts/evidence/enomem-admission/containment.py),
+[Linux adapter](../../scripts/evidence/enomem-admission/linux_backend.py),
+[local containment controls](../../scripts/evidence/enomem-admission/test_containment.py),
+[inventory controls](../../scripts/evidence/enomem-admission/test_inventory.py),
+[backend error-path controls](../../scripts/evidence/enomem-admission/test_linux_backend.py),
+[readiness validator](../../scripts/evidence/enomem-admission/readiness.py),
+[readiness controls](../../scripts/evidence/enomem-admission/test_readiness.py),
+[plan](../../scripts/evidence/enomem-admission/plan.json),
+[workload engine](../../scripts/evidence/enomem-admission/workload.py) and
+[workload controls](../../scripts/evidence/enomem-admission/test_workload.py)
+provide local tests only. No passed local control grants Linux activation or
+proves all-user/all-namespace closure.
+
+#### ENOMEM campaign assembly and retirement controls
+
+The [local assembly evidence](../../results/soak/enomem-launcher-assembly-20261124.md)
+separates implementation/local tests from Linux qualification. Review entry:
+[supervisor](../../scripts/evidence/enomem-admission/supervisor.py),
+[campaign state machine](../../scripts/evidence/enomem-admission/campaign.py),
+[Linux driver](../../scripts/evidence/enomem-admission/linux_campaign.py),
+[build/capture artifacts](../../scripts/evidence/enomem-admission/artifacts.py),
+[namespace alias proof](../../scripts/evidence/enomem-admission/namespace_proof.py),
+[outer collector](../../scripts/evidence/enomem-admission/outer_retirement.py),
+[retirement validation](../../scripts/evidence/enomem-admission/retirement.py), and
+[separate pinned cleanup](../../scripts/evidence/enomem-admission/pinned_cleanup.py).
+
+Local controls: [campaign](../../scripts/evidence/enomem-admission/test_campaign.py),
+[driver](../../scripts/evidence/enomem-admission/test_linux_campaign.py),
+[artifacts](../../scripts/evidence/enomem-admission/test_artifacts.py),
+[workload results](../../scripts/evidence/enomem-admission/test_workload_result.py),
+[namespaces](../../scripts/evidence/enomem-admission/test_namespace_proof.py),
+[outer collection](../../scripts/evidence/enomem-admission/test_outer_retirement.py),
+[retirement](../../scripts/evidence/enomem-admission/test_retirement.py),
+[review-only supervisor](../../scripts/evidence/enomem-admission/test_supervisor.py),
+and [simulated cleanup](../../scripts/evidence/enomem-admission/test_pinned_cleanup.py).
+No test above performs Linux service activation, a mount/unmount or real root
+ownership changes; those local tests do not claim real Linux qualification.
+
+The private launcher additionally reuses `scripts/evidence/enomem-admission/campaign_contract.py`
+and `scripts/evidence/enomem-admission/workload_result.py`; integrated plan controls
+are in `scripts/evidence/enomem-admission/test_campaign_contract.py`. See
+[adapter reuse evidence](../../results/soak/enomem-adapter-reuse-20261125.md).
+
+## ORCD launcher prerequisite qualification
+
+`scripts/evidence/enomem-admission/qualify_prerequisites.py` tests the real Linux
+backend only inside a separately admitted nonce-owned user unit. It starts no EFS
+cluster or mount. [Recorded failure and exact reproduction](../../results/soak/enomem-orcd-qualification-20261126.md)
+distinguish unavailable controller/visibility prerequisites from full qualification.
+
+The same real probe also ran in a [root-accessible local Linux VM](../../results/soak/enomem-mac-vm-qualification-20261126.md); controller configuration PASS does not override inventory FAIL.
+
+The [2026-11-27 root inventory rerun](../../results/soak/enomem-inventory-fix-20261127.md) passes real global inventory after correcting observer procfs visibility and inherited mount accounting. [qualify_inventory.py](../../scripts/evidence/enomem-admission/qualify_inventory.py) exercises clean inventory, held owner descriptors, and a detached synthetic bind in an isolated root VM. That inventory-only receipt did not yet qualify the full launcher.
+
+[Full VM launcher qualification](../../results/soak/enomem-launcher-vm-20261127.md) records a real captured ENOMEM and passing shutdown controls. The private programs are [the root inventory broker](../../scripts/evidence/enomem-admission/privileged_inventory.py), [the admission bootstrap](../../scripts/evidence/enomem-admission/qualification_gate.py), [the isolated VM parent](../../scripts/evidence/enomem-admission/qualify_campaign.py), [CPU/OOM controls](../../scripts/evidence/enomem-admission/qualify_limits.py), and [broker regression tests](../../scripts/evidence/enomem-admission/test_privileged_inventory.py). These require explicit isolated-VM admission and do not authorize shared deployment or a soak restart.

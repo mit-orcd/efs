@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Actual prepared cache/unit/pub-slot code, allocator and two FUSE wrappers.
+Storage/RPC are modeled; no mounted or physical failure claim.
+"""
+from pathlib import Path
+import ast, os, shlex, subprocess, tempfile, sys, resource, signal
+root = Path(__file__).resolve().parents[1]
+fixture = root/'tests/test_client_memory.py'
+nodes=[]
+for n in ast.parse(fixture.read_text()).body:
+    if isinstance(n, ast.With): break
+    nodes.append(n)
+ns={'__file__':str(fixture)}
+exec(compile(ast.Module(body=nodes,type_ignores=[]),str(fixture),'exec'),ns)
+fn=ns['function'];block=ns['block'];w=ns['w'];f=ns['f']
+c=ns['source'].split('int main(void)')[0]
+c=c.replace('static int write_accept_begin(efs_ino_t ino){(void)ino;return 0;}','static int write_accept_begin(efs_ino_t ino);')
+c=c.replace('static void write_accept_end(int slot){(void)slot;}','static void write_accept_end(int slot);')
+# Real range union/coverage, not the fixture's single-range accounting stub.
+c=c.replace('static void dcache_add_range(struct dcache_ent *e,uint32_t off,uint32_t len) { e->nrange=1;e->roff[0]=off;e->rlen[0]=len; }', 'static void dcache_add_range(struct dcache_ent *e,uint32_t off,uint32_t len);')
+c += '\n'+fn(w,'dcache_add_range')
+c += r'''
+#include <fcntl.h>
+static int allocation_after=-1;
+static void efs_buf_fault_alloc_after(int count){allocation_after=count;}
+static int refuse_allocation(void){if(allocation_after<0)return 0;if(!allocation_after)return 1;allocation_after--;return 0;}
+static void *test_calloc(size_t n,size_t size){return refuse_allocation()?NULL:calloc(n,size);}
+static void *test_body(uint32_t n){return refuse_allocation()?NULL:efs_buf_alloc(n);}
+static void *test_meta(size_t n){return refuse_allocation()?NULL:efs_buf_metadata_alloc(n);}
+#define calloc test_calloc
+#define efs_buf_alloc test_body
+#define efs_buf_metadata_alloc test_meta
+static uint32_t data_chunk_size(void){return EFS_CHUNK_SIZE;}
+static int dirty_set_has(uint64_t *keys,uint64_t mask,efs_ino_t ino){(void)keys;(void)mask;(void)ino;return 0;}
+static uint64_t report_clock_ms(void){return stats_now_ms();}
+static void meta_flush_enqueue(efs_ino_t ino){(void)ino;}
+static uint64_t reflected;
+void efs_client_lock_dir(efs_ino_t ino){assert(ino==1);}
+void efs_client_unlock_dir(efs_ino_t ino){assert(ino==1);}
+int efs_export_get_inode(struct efs_export *ex,efs_ino_t ino,struct efs_inode *out){(void)ex;assert(ino==1);out->size=reflected;return EFS_OK;}
+int efs_export_set_size(struct efs_export *ex,efs_ino_t ino,uint64_t end){(void)ex;assert(ino==1);reflected=end;return EFS_OK;}
+void efs_rdcache_invalidate(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;}
+'''+w[w.index('#define PUB_SLOTS'):w.index('/* ---- end of the publication slots ---- */')]
+for name in ('write_accept_begin','write_accept_end'):
+    c+='\n'+fn(w,name)
+a=w.index('#define UNIT_BUCKETS');b=w.index('/* A sync REPORT',a)
+c+='\n'+w[a:b]
+c += r"""
+static int unit_chunk_state(efs_ino_t ino,uint32_t ci,uint64_t *object){
+ struct dcache_ent *e=dcache_find_meta(dcache_slot(ino,ci),ino,ci);
+ *object=e?e->object_gen:0;
+ return !e || (!e->dirty&&!e->snapshots&&!e->stalled);
+}
+static int export_chunk_copy(efs_ino_t ino,uint32_t ci,struct efs_chunk_entry *out){(void)ino;(void)ci;(void)out;return -1;}
+static uint64_t export_chunk_gen_of(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;return 0;}
+"""
+c += '\n'+fn(w,'dcache_unpublished')+'\n'+fn(w,'dcache_image_current')+'\n'+fn(w,'efs_dcache_overlay')
+a=w.index('/* Append admission has no fallible');b=w.index('/* The host committed OUR object',a)
+c+='\n'+w[a:b]
+c+=r'''
+static unsigned fail_copy, reserve_calls, old_store_calls, old_unit_calls, pins;
+static uint64_t owner_end=100;
+static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t *append_mu(efs_ino_t ino){assert(ino==1);return &stripe;}
+
+static int wb_lock_budget(pthread_mutex_t *mu){pthread_mutex_lock(mu);return EFS_OK;}
+static int append_publish_burst(efs_ino_t ino){assert(ino==1);return EFS_OK;}
+static int fuse_stat_errno(int rc){return rc==EFS_ERR_NOMEM?-ENOMEM:-EIO;}
+void efs_client_stage_unpin(efs_ino_t ino){assert(ino==1&&pins);--pins;}
+static int append_reserve_offset(efs_ino_t ino,uint64_t len,off_t *off,struct efs_append_stage *p){
+ assert(ino==1);int rc=efs_client_append_stage_enter(p);
+ if(rc!=EFS_OK){pthread_mutex_unlock(&stripe);return -EAGAIN;}
+ reserve_calls++;*off=owner_end;owner_end+=len;pins++;
+ /* Fault every later allocation: commit must perform none. */
+ efs_buf_fault_alloc_after(0);
+ return 0;
+}
+struct fuse_file_info {int flags;};
+struct fuse_bufvec {size_t size;struct {void *mem;} buf[1];};
+#define FUSE_BUFVEC_INIT(n) {.size=(n)}
+#define FUSE_BUF_NO_SPLICE 0
+static size_t fuse_buf_size(struct fuse_bufvec *b){return b->size;}
+static ssize_t fuse_buf_copy(struct fuse_bufvec *d,struct fuse_bufvec *s,int flags){
+ (void)flags;if(fail_copy==1)return -EIO;
+ size_t n=fail_copy==2?s->size/2:s->size;memcpy(d->buf[0].mem,s->buf[0].mem,n);return (ssize_t)n;
+}
+static char *bounce_alloc(size_t n,size_t *cap){*cap=n;return malloc(n);}
+static void bounce_release(char *p,size_t cap){(void)cap;free(p);}
+static efs_ino_t efs_file_ino(struct fuse_file_info *fi,int ignored){(void)fi;(void)ignored;return 1;}
+static int virt_kind(efs_ino_t ino){(void)ino;return 0;}
+static int fuse_odirect_unaligned(struct fuse_file_info *fi,off_t off,size_t n){(void)fi;(void)off;(void)n;return 0;}
+static int fuse_unit_begin(efs_ino_t ino,uint64_t off,size_t n,int append){(void)ino;(void)off;(void)n;(void)append;old_unit_calls++;return -ENOMEM;}
+static int efs_fuse_write_store(const char *path,const char *buf,size_t n,off_t off,efs_ino_t ino,int append){(void)path;(void)buf;(void)n;(void)off;(void)ino;(void)append;old_store_calls++;return -EIO;}
+static int efs_fuse_write_buf_store(struct fuse_bufvec *buf,size_t n,off_t off,efs_ino_t ino,int append){(void)buf;(void)n;(void)off;(void)ino;(void)append;old_store_calls++;return -EIO;}
+'''
+for name in ('fuse_append_prepared','efs_fuse_write_admitted_run_inner','efs_fuse_write_buf_admitted_run_inner'):
+    c+='\n'+fn(f,name)
+c+=r'''
+static void clean(void){
+ efs_buf_fault_alloc_after(-1);
+ for(unsigned s=0;s<DCACHE_SLOTS;s++){
+  struct dcache_ent *e=g_dcache.e[s].next;
+  while(e){struct dcache_ent *next=e->next;if(e->data)efs_buf_free(e->data,e->len);efs_buf_metadata_free(e,sizeof(*e));e=next;}
+  if(g_dcache.e[s].data)efs_buf_free(g_dcache.e[s].data,g_dcache.e[s].len);
+  memset(&g_dcache.e[s],0,sizeof(g_dcache.e[s]));
+ }
+ for(unsigned i=0;i<UNIT_BUCKETS;i++){
+  struct unit_ino *u=g_units[i];while(u){struct unit_ino *next=u->next;free(u->span);free(u);u=next;}g_units[i]=NULL;
+ }
+ dirty_bytes=0;reflected=100;owner_end=100;reserve_calls=0;fail_copy=0;
+ assert(!g_live&&!g_metadata&&!pins);
+ for(int i=0;i<PUB_SLOTS;i++)assert(!pub_slots[i].used);
+}
+int main(void){
+ pthread_mutex_init(&g_client.dirty_mu,NULL);
+ pthread_mutex_init(&g_client.idx_mu,NULL);
+ for(unsigned i=0;i<DCACHE_SHARDS;i++)pthread_mutex_init(&g_dcache.shard[i],NULL);
+ setenv("EFS_CLIENT_BUFFER_MB","128",1);setenv("EFS_CLIENT_METADATA_MB","8",1);
+ struct fuse_file_info fi={O_APPEND};char data[8]="abcdefgh";
+ struct fuse_bufvec input=FUSE_BUFVEC_INIT(8);input.buf[0].mem=data;
+ /* Every allocation refusal occurs before the reserve, for both wrappers. */
+ for(unsigned api=0;api<2;api++)for(int failure=0;failure<9;failure++){
+  clean();efs_buf_fault_alloc_after(failure);
+  int rc=api?efs_fuse_write_buf_admitted_run_inner(NULL,&input,0,&fi):efs_fuse_write_admitted_run_inner(NULL,data,8,0,&fi);
+  assert(rc==-ENOMEM&&!reserve_calls&&owner_end==100&&!g_live&&!g_metadata);
+  assert(!unit_find(1,0));
+ }
+ clean();fail_copy=1;
+ assert(efs_fuse_write_buf_admitted_run_inner(NULL,&input,0,&fi)==-EIO&&!reserve_calls&&owner_end==100);
+ clean();fail_copy=2;
+ assert(efs_fuse_write_buf_admitted_run_inner(NULL,&input,0,&fi)==4&&owner_end==104&&reflected==104);
+ struct dcache_ent *e=entry(0);assert(e&&!e->have_base&&dcache_range_covered(e,100,4)&&!dcache_range_covered(e,0,100));
+ assert(!memcmp(e->data+100,data,4));
+ uint8_t decoded[128];memset(decoded,'P',sizeof(decoded));
+ efs_dcache_overlay(1,0,decoded,sizeof(decoded));
+ for(unsigned i=0;i<100;i++)assert(decoded[i]=='P');
+ assert(!memcmp(decoded+100,data,4));for(unsigned i=104;i<128;i++)assert(decoded[i]=='P');efs_buf_fault_alloc_after(-1);fail_copy=0;input.size=2;
+ assert(efs_fuse_write_buf_admitted_run_inner(NULL,&input,0,&fi)==2&&owner_end==106&&reflected==106);
+ assert(dcache_range_covered(e,100,6)&&!memcmp(e->data+104,data,2));
+ clean();reflected=999; /* Peer truncate: replace the stale high-water. */
+ assert(efs_fuse_write_admitted_run_inner(NULL,data,8,0,&fi)==8&&owner_end==108&&reflected==108);
+ assert(!old_store_calls&&!old_unit_calls&&!unit_find(1,0));clean();
+ /* Alignment is unknown until grant; a crossing write gets a whole unit. */
+ owner_end=EFS_CHUNK_SIZE-4;reflected=owner_end;
+ assert(efs_fuse_write_admitted_run_inner(NULL,data,8,0,&fi)==8);
+ struct unit_ino *u=unit_find(1,0);assert(u&&u->n==1&&!u->span[0].writers&&u->span[0].lo==0&&u->span[0].hi==1);
+ assert(!memcmp(entry(0)->data+EFS_CHUNK_SIZE-4,data,4)&&!memcmp(entry(1)->data,data+4,4));
+ efs_buf_fault_alloc_after(-1);struct efs_append_stage *p=NULL;
+ assert(!efs_client_append_stage_alloc(1,8,&p));
+ assert(efs_client_append_stage_enter(p)==EFS_ERR_AGAIN&&p->slot<0);
+ efs_client_append_stage_free(p);clean();
+ /* An idle unit without data must not force endless empty REPORTs. */
+ assert(!efs_client_unit_begin(1,0,2*EFS_CHUNK_SIZE));
+ efs_client_unit_end(1,0,2*EFS_CHUNK_SIZE);
+ assert(!efs_client_append_stage_alloc(1,8,&p));
+ assert(!efs_client_append_stage_enter(p)&&!p->unit->n);
+ efs_client_append_stage_free(p);clean();
+ /* Two prepared requests retain the shared empty unit until both leave. */
+ struct efs_append_stage *other=NULL;
+ assert(!efs_client_append_stage_alloc(1,8,&p));
+ assert(!efs_client_append_stage_alloc(1,8,&other));
+ assert(p->unit==other->unit);
+ efs_client_append_stage_free(p);assert(unit_find(1,0)==other->unit);
+ assert(!efs_client_append_stage_enter(other));
+ efs_client_append_stage_free(other);assert(!unit_find(1,0));clean();
+ /* An active publisher prevents admission before RPC. */
+ int slot=pub_take_locked(1,NULL,0);assert(slot>=0);
+ assert(!efs_client_append_stage_alloc(1,8,&p));
+ assert(efs_client_append_stage_enter(p)==EFS_ERR_BUSY&&p->slot<0);
+ pub_release(slot);assert(!efs_client_append_stage_enter(p));
+ assert(efs_client_unit_begin(1,EFS_CHUNK_SIZE-1,2)==EFS_ERR_AGAIN);
+ deadline=stats_now_ms()+1;
+ assert(write_accept_begin(1)==-EAGAIN);
+ assert(efs_dcache_bind_writer(1,1,0,NULL)==EFS_ERR_BUSY);
+ assert(efs_dcache_write_lane(1,1,0,NULL,0,NULL,1)==EFS_ERR_BUSY);
+ assert(efs_dcache_admit_lane_write(1,1,0,NULL,0,NULL,1)==EFS_ERR_BUSY);
+ deadline=0;
+ efs_client_append_stage_free(p);clean();
+ /* K171: in the entry's wait scope the exclusive slot is followed, and every
+  * way out of a stage lets go (a scope left while watched aborts). */
+ struct efs_wait_scope scope;
+ efs_wait_scope_enter(&scope,0);
+ assert(efs_fuse_write_admitted_run_inner(NULL,data,8,0,&fi)==8);clean();
+ assert(!efs_client_append_stage_alloc(1,8,&p));
+ assert(!efs_client_append_stage_enter(p)&&pub_held[p->slot].rec==scope.rec);
+ assert(write_accept_begin(2)>=0);write_accept_end(1); /* another inode */
+ efs_client_append_stage_leave(p);
+ assert(!efs_client_append_stage_enter(p));
+ efs_client_append_stage_free(p);clean();
+ efs_wait_scope_leave(&scope);
+ puts("prepared append: allocation/copy refusal before reserve; exact short-copy prefix; no post-grant store/admission; alignment, sparse ranges, units, publication exclusion and no watch left in a wait scope PASS");
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-append-prepared-') as tmp:
+    p=Path(tmp)/'test.c';p.write_text(c)
+    cmd=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-D_GNU_SOURCE','-O1','-g','-pthread',f'-I{root}/include',f'-I{root}/src/common',f'-I{root}/src/client',str(p),str(root/'src/common/common.c'),str(root/'src/kv/kv_key.c'),str(root/'src/sim/opid.c'),'-o',str(p.with_suffix(''))]
+    if '--sanitize' in sys.argv:cmd[1:1]=['-fsanitize=address,undefined']
+    subprocess.run(cmd,check=True,timeout=60)
+    subprocess.run([str(p.with_suffix(''))],check=True,timeout=15)
+    if '--mutations' in sys.argv:
+        def no_core():
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        for label, old, new in (
+            ('exclusive admission', 'pub_slots[i].acceptors && !pub_slots[i].exclusive', 'pub_slots[i].acceptors'),
+            ('slot watch released', 'efs_watch_drop(&pub_held[slot]);', ';'),
+            ('unit freeze', 'if (u->append_prepared) {', 'if (0) {'),
+            ('sparse range ownership', 'struct dcache_init in = {0, 0, 0, off, n};', 'struct dcache_init in = {1, 0, 1, off, n};'),
+            ('authoritative EOF', 'p->ino, offset + p->size);', 'p->ino, cur.size);'),
+        ):
+            assert c.count(old) == 1, (label, c.count(old))
+            p.write_text(c.replace(old, new))
+            subprocess.run(cmd, check=True, timeout=60)
+            result = subprocess.run([str(p.with_suffix(''))], capture_output=True, timeout=15, preexec_fn=no_core)
+            assert result.returncode == -signal.SIGABRT, (label, result.returncode, result.stderr)
+            print('negative control detected:', label)
+

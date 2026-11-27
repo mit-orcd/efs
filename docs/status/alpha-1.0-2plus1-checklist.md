@@ -229,7 +229,7 @@ Historical October 22 legend (retained):
 | K103 | Task FB (found while diagnosing K38, Nov 10) | performance / Raft read path | FIXED | no | [K103](k/K103.md) |
 | K104 | Wave 70 merge gate (Nov 10, node9900, `b4bafedae`) | availability with one member unresponsive | FIXED | no | [K104](k/K104.md) |
 | K105 | Packer read error on a fresh small file fails D4 (cause inferred) | packer / small-file read, possibly data availability | VERIFY | no | [K105](k/K105.md) |
-| K106 | Request in flight to a halted member waits the 30 s transport timeout | availability with one member unresponsive | OPEN | yes | [K106](k/K106.md) |
+| K106 | Request in flight to a halted member waits the 30 s transport timeout | availability with one member unresponsive | VERIFY | yes | [K106](k/K106.md) |
 | K107 | Wave 72 merge (Nov 10, amd, TSan lane) | server / Raft host view, TSan lane | FIXED | no | [K107](k/K107.md) |
 | K108 | Snapshot import holds the whole key diff in memory (13.41 GiB peak) | server / resource bound | VERIFY | yes | [K108](k/K108.md) |
 | K109 | A stalled member's storage-fence error fails every clean unmount | server, client / clean stop with one member slow | VERIFY | yes | [K109](k/K109.md) |
@@ -298,15 +298,21 @@ Historical October 22 legend (retained):
 | K172 | write() returns EAGAIN or a partial write when the store is slow | client, write admission deadline against a slow store (4 tasks per mount) | OPEN | yes | [K172](k/K172.md) |
 | K173 | The `d4-progress` drain passes or fails on a race between the index and idle pack compaction | live gate criterion (qualify `d4-progress`), with one unexplained packer figure | VERIFY | yes | [K173](k/K173.md) |
 | K174 | A mount that renamed a file keeps its old size after another mount truncates it, and its next write puts the old length back | client, attribute overlay after a rename (two mounts) | VERIFY | yes | [K174](k/K174.md) |
-| K175 | A LOOKUP waits for a read-index inside a KV scan while apply needs that scan's lock; the member stalls 400 ms per wait | server, metadata read path against apply (member-wide stall) | OPEN | yes | [K175](k/K175.md) |
+| K175 | A LOOKUP waits for a read-index inside a KV scan while apply needs that scan's lock; the member stalls 400 ms per wait | server, metadata read path against apply (member-wide stall) | VERIFY | yes | [K175](k/K175.md) |
 | K176 | A write to a full store returns EAGAIN or a short count, not ENOSPC | client, write admission on a full cluster | OPEN | yes | [K176](k/K176.md) |
 | K177 | A lazily detached client outlives its members, and `client.sh stop` reports success without reaching it | client teardown and the stop tool | OPEN | no | [K177](k/K177.md) |
 | K178 | The soak gate inside the RDMA qualify cells runs over TCP | live gate coverage (qualify matrix, RDMA cells) | OPEN | no | [K178](k/K178.md) |
 | K179 | Pack compaction starves behind 64 candidates it cannot move | server, pack compaction scheduling | VERIFY | no | [K179](k/K179.md) |
 | K180 | A pack admission reported failed but committed stays pending until the leader changes | server, pack ledger | VERIFY | no | [K180](k/K180.md) |
 | K181 | Pack compaction copies sources in part, so dead bytes rise before they fall | server, pack compaction (space during compaction) | VERIFY | no | [K181](k/K181.md) |
+| K182 | Five functions exceed their stack-frame limits when built with gcc 15.2 | build, stack frame sizes across compilers | OPEN | no | [K182](k/K182.md) |
+| K183 | The 4 hour endurance soak fails its memory plateau rule (18 of 97 windows) | endurance soak, member memory over time (rule or leak not separated) | OPEN | yes | [K183](k/K183.md) |
+| K184 | A create answered STALE is not retried and reaches the application as EIO | client, create under concurrent directory changes | OPEN | yes | [K184](k/K184.md) |
+| K185 | A read that races another client's truncate returns the old length with zeros past the new end | client, read path against a concurrent truncate or shrink from another mount | OPEN | yes | [K185](k/K185.md) |
+| K186 | One read() split into several requests returns old data cut short while another client truncates the file | client, read path: one application read against a concurrent truncate, shrink or rewrite from another mount | OPEN | no | [K186](k/K186.md) |
+| K187 | A descriptor held open does not see another client's append until the next fstat or open | client, read path: the cached file size of an open descriptor | OPEN | no | [K187](k/K187.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 62 VERIFY / 4 CLOSED / 6 DECIDED / 9 OPEN (181 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 64 VERIFY / 4 CLOSED / 6 DECIDED / 13 OPEN (187 rows).
 <!-- K-REGISTER:END -->
 
 

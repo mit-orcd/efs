@@ -14,7 +14,7 @@ import subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
 s = (root / 'src/client/write.c').read_text()
 a = s.index('/* ---- W77 · atomic publication units (client_internal.h)')
-b = s.index('/* The host committed OUR object `gen` for (ino,ci)', a)
+b = s.index('/* Append admission has no fallible', a)
 block = s[a:b]
 assert 'efs_client_unit_begin' in block and 'report_units_shape' in block
 

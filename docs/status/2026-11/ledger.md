@@ -4,6 +4,13 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 135 (docs)](ledger/20261127-011-wave-135.md): **merged into devel Nov 27**
+- [Wave 134 (docs)](ledger/20261127-010-wave-134.md): **merged into devel Nov 27**
+- [Known errors section (D67)](ledger/20261127-009-known-errors.md): **recorded on devel Nov 27**
+- [Wave 132 (docs)](ledger/20261127-008-wave-132.md): **merged into devel Nov 27**
+- [D66 recorded, K186 opened](ledger/20261127-007-d66-k186.md): **recorded on devel Nov 27**
+- [Wave 131 merge](ledger/20261127-006-wave-131.md): **merged into devel Nov 27 (gate `080d2102b`)**
+- [New rows K182, K183 and K184; the soak rehearsal page](ledger/20261127-005-rows.md)
 - [Wave 130 merge](ledger/20261127-004-wave-130.md): **merged into devel Nov 27 (gate `31cc06b36`)**
 - [New rows K176, K177 and K178](ledger/20261127-003-rows.md)
 - [New rows K174 and K175, a decided criterion for K017, row text after D64](ledger/20261127-002-rows.md)

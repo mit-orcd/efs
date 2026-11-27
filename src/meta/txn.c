@@ -5,6 +5,8 @@
 #include "efs/dir_layout.h"
 #include "efs/meta_apply.h"
 #include "efs/session.h"
+#include "efs/telemetry.h"
+#include <time.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1696,13 +1698,12 @@ static int ask_coord(efs_txn_coord_fn coord, void *ctx, const struct efs_txid *t
         *dec = EFS_TXN_UNDECIDED;
         return EFS_OK;
     }
-    /* A retired-and-reclaimed decision is unknown, not undecided: the
-     * record this reader met is a stale view of a resolved transaction.
-     * Refuse the read as retryable; never answer with the old value. */
-    if (rc == EFS_ERR_STALE)
-        return EFS_ERR_BUSY;
+    /* STALE: a retired-and-reclaimed decision is unknown, not undecided: the
+     * record this reader met is a stale view of a resolved transaction. The
+     * caller reads again or answers BUSY; never the old value. */
     if (rc != EFS_OK)
-        return (rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY) ? rc : EFS_ERR_IO;
+        return (rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY ||
+                rc == EFS_ERR_STALE) ? rc : EFS_ERR_IO;
     return EFS_OK;
 }
 
@@ -1750,7 +1751,7 @@ int efs_txn_read_ex(struct efs_kv *kv, const uint8_t *key, uint32_t klen,
         return rc;
     rc = decide_visible(coord, ctx, &t, &p, &dec);
     if (rc != EFS_OK)
-        return rc;
+        return rc == EFS_ERR_STALE ? EFS_ERR_BUSY : rc;
     if (dec == EFS_TXN_UNDECIDED)
         pend_add(pend, &t, &p);
     if (dec == EFS_TXN_COMMIT) {
@@ -1774,12 +1775,12 @@ int efs_txn_read(struct efs_kv *kv, const uint8_t *key, uint32_t klen,
     return efs_txn_read_ex(kv, key, klen, coord, ctx, val, vlen, NULL);
 }
 
+/* The records one reduce scan met: their values back to back. */
 struct red_acc {
-    efs_txn_coord_fn coord;
-    void *ctx;
-    struct efs_txn_reduce *out;
-    struct efs_txn_pending *pend;
+    uint8_t *buf; /* first[] until it outgrows it */
+    uint32_t len, cap;
     int rc;
+    uint8_t first[1024];
 };
 
 static void pend_add(struct efs_txn_pending *p, const struct efs_txid *t,
@@ -1825,8 +1826,8 @@ int efs_txn_pending_recheck(const struct efs_txn_pending *pend,
     }
     for (i = 0; i < pend->n; i++) {
         rc = ask_coord(coord, ctx, &pend->txid[i], &pend->parts[i], &dec);
-        if (rc != EFS_OK)
-            return rc; /* unreachable authority is never "absent" (I9) */
+        if (rc != EFS_OK) /* unreachable authority is never "absent" (I9) */
+            return rc == EFS_ERR_STALE ? EFS_ERR_BUSY : rc;
         if (dec != EFS_TXN_UNDECIDED) {
             *moved = 1;
             return EFS_OK;
@@ -1835,40 +1836,92 @@ int efs_txn_pending_recheck(const struct efs_txn_pending *pend,
     return EFS_OK;
 }
 
+/* [txid][parts][reduce payload]: the record's length, 0 for any other shape. */
+static uint32_t red_record(const uint8_t *val, uint32_t vlen, struct efs_txid *t,
+                           struct efs_txn_parts *p)
+{
+    uint32_t used = 0;
+
+    if (parse_parts_txid(val, vlen, t, p, &used) != EFS_OK ||
+        16 + used + EFS_TXN_REDUCE_WIRE > vlen)
+        return 0;
+    return 16 + used + EFS_TXN_REDUCE_WIRE;
+}
+
+/* Copies only. The scan holds the KV read section, which apply needs and the
+ * coordinator's authority may wait on apply, so nothing asks here (K175). */
 static int red_cb(void *user, const uint8_t *key, uint32_t klen,
                   const uint8_t *val, uint32_t vlen)
 {
     struct red_acc *a = user;
     struct efs_txid t;
     struct efs_txn_parts p;
-    uint32_t used = 0;
-    int dec = 0, rc;
-    const uint8_t *pay;
 
     (void)key;
     (void)klen;
-    rc = parse_parts_txid(val, vlen, &t, &p, &used);
-    if (rc != EFS_OK)
+    if (!vlen || red_record(val, vlen, &t, &p) != vlen)
         return 0;
-    if (16 + used + EFS_TXN_REDUCE_WIRE != vlen)
-        return 0;
-    rc = decide_visible(a->coord, a->ctx, &t, &p, &dec);
-    if (rc != EFS_OK) {
-        a->rc = rc;
+    if (vlen > EFS_TXN_RED_COLLECT_MAX - a->len) {
+        a->rc = EFS_ERR_BUSY;
         return 1;
     }
-    if (dec == EFS_TXN_UNDECIDED)
-        pend_add(a->pend, &t, &p);
-    if (dec != EFS_TXN_COMMIT)
-        return 0;
-    pay = val + 16 + used;
-    if (rd64(pay) > a->out->max_mtime)
-        a->out->max_mtime = rd64(pay);
-    if (rd64(pay + 8) > a->out->max_ctime)
-        a->out->max_ctime = rd64(pay + 8);
-    if (rd64(pay + 16) > a->out->mtime_gen)
-        a->out->mtime_gen = rd64(pay + 16);
+    if (vlen > a->cap - a->len) {
+        uint32_t cap = 2 * a->cap; /* a record is smaller than first[] */
+        uint8_t *grown = realloc(a->buf == a->first ? NULL : a->buf, cap);
+
+        if (!grown) {
+            a->rc = EFS_ERR_NOMEM;
+            return 1;
+        }
+        if (a->buf == a->first)
+            memcpy(grown, a->first, a->len);
+        a->buf = grown;
+        a->cap = cap;
+    }
+    memcpy(a->buf + a->len, val, vlen);
+    a->len += vlen;
     return 0;
+}
+
+/* The decisions of the collected records, in scan order, with no view held. A
+ * copy may have been resolved since. Its decision then still answers, and a
+ * COMMIT moved the lane's seq; or the decision is already reclaimed, and a
+ * caller with `pend` is told to read again (an ABORT moves no seq). Without
+ * `pend` that read is BUSY. */
+static int red_fold(const struct red_acc *a, efs_txn_coord_fn coord, void *ctx,
+                    struct efs_txn_reduce *out, struct efs_txn_pending *pend)
+{
+    uint32_t off, n;
+
+    for (off = 0; off < a->len; off += n) {
+        struct efs_txid t;
+        struct efs_txn_parts p;
+        const uint8_t *pay;
+        int dec = 0, rc;
+
+        n = red_record(a->buf + off, a->len - off, &t, &p);
+        if (!n)
+            return EFS_ERR_PROTO; /* not reached: red_cb copied whole records */
+        rc = decide_visible(coord, ctx, &t, &p, &dec);
+        if (rc == EFS_ERR_STALE && pend) {
+            pend->overflow = 1; /* the recheck reports moved */
+            return EFS_OK;
+        }
+        if (rc != EFS_OK)
+            return rc == EFS_ERR_STALE ? EFS_ERR_BUSY : rc;
+        if (dec == EFS_TXN_UNDECIDED)
+            pend_add(pend, &t, &p);
+        if (dec != EFS_TXN_COMMIT)
+            continue;
+        pay = a->buf + off + n - EFS_TXN_REDUCE_WIRE;
+        if (rd64(pay) > out->max_mtime)
+            out->max_mtime = rd64(pay);
+        if (rd64(pay + 8) > out->max_ctime)
+            out->max_ctime = rd64(pay + 8);
+        if (rd64(pay + 16) > out->mtime_gen)
+            out->mtime_gen = rd64(pay + 16);
+    }
+    return EFS_OK;
 }
 
 int efs_txn_reduce_read(struct efs_kv *kv, const uint8_t *lane_key, uint32_t klen,
@@ -1889,6 +1942,22 @@ int efs_txn_reduce_read_ex(struct efs_kv *kv, const uint8_t *lane_key,
 
     return efs_txn_reduce_read_value_ex(kv, lane_key, klen, coord, ctx, out,
                                         pend, buf, &n, &value_rc);
+}
+
+/* A read refused at EFS_TXN_RED_COLLECT_MAX: said at most once a second, with
+ * the count since start. */
+static void red_over_note(uint32_t shard)
+{
+    static uint64_t hits, said;
+    struct timespec ts = {0};
+    uint64_t n = __atomic_add_fetch(&hits, 1, __ATOMIC_RELAXED), sec;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    sec = (uint64_t)ts.tv_sec + 1;
+    if (__atomic_exchange_n(&said, sec, __ATOMIC_RELAXED) != sec)
+        efs_telemetry_log(0, "reduce-collect-over shard=%u cap=%u read=BUSY "
+                          "since_start=%llu\n", shard, EFS_TXN_RED_COLLECT_MAX,
+                          (unsigned long long)n);
 }
 
 int efs_txn_reduce_read_value_ex(struct efs_kv *kv, const uint8_t *lane_key,
@@ -1926,14 +1995,19 @@ int efs_txn_reduce_read_value_ex(struct efs_kv *kv, const uint8_t *lane_key,
     rc = efs_kv_key_reduce_prefix(lane_key, klen, pref, &pl);
     if (rc != EFS_OK)
         return rc;
-    memset(&a, 0, sizeof(a));
-    a.coord = coord;
-    a.ctx = ctx;
-    a.out = out;
-    a.pend = pend;
+    a.buf = a.first;
+    a.len = 0;
+    a.cap = sizeof(a.first);
+    a.rc = EFS_OK;
     rc = efs_kv_scan_prefix(kv, pref, pl, red_cb, &a);
+    if (a.rc == EFS_ERR_BUSY)
+        red_over_note(key_shard(lane_key)); /* after the scan: no view held */
     if (a.rc != EFS_OK)
-        return a.rc;
+        rc = a.rc;
+    if (rc == EFS_OK)
+        rc = red_fold(&a, coord, ctx, out, pend);
+    if (a.buf != a.first)
+        free(a.buf);
     return rc;
 }
 

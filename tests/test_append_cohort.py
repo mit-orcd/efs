@@ -5,7 +5,7 @@ import os,subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1];s=csrc.module('raft_host')
 a=s.index('#define HOST_CMD_COHORT_MAX');b=s.index('/* DECIDE COMMIT at the coordinator',a)
-c=s.index('struct host_append_batch {');d=s.index('static int host_append_transaction(',c)
+c=s.index('struct host_append_batch {');d=s.index('/* A granted offset must be representable',c)
 batch=s[c:d]
 # Reservation uses the separately tested ordered guard adapter. This gate
 # exercises pruning and close cohorts, not that adjacent reservation wrapper.

@@ -31,6 +31,8 @@ static void efs_setting_u64(const char *n, unsigned long long v) { (void)n; (voi
 #include <unistd.h>
 #include <pthread.h>
 #include "client_internal.h"
+static int write_accept_begin(efs_ino_t ino){(void)ino;return 0;}
+static void write_accept_end(int slot){(void)slot;}
 static uint64_t g_puts_done;
 uint64_t efs_dcache_puts_done(void){return __atomic_load_n(&g_puts_done,__ATOMIC_RELAXED);}
 #include "efs/writer_state.h"
@@ -83,7 +85,7 @@ source += '\n'+function(w,'dcache_set_dirty')
 ticket_source=(root/'src/meta/put_ticket.c').read_text()
 for name in ['wr32','wr64','ticket_shard','ticket_key','efs_put_ticket_encode','efs_put_ticket_from_pub']:
     source+='\n'+function(ticket_source,name)
-for name in ['dcache_slot','dcache_mu','dcache_find','dcache_find_meta','dcache_snapshot_done_locked','dcache_snapshot_done','dcache_snapshot_committed_after','dcache_metadata_idle','dcache_chain_reuse','dcache_keep_on_drop','efs_dcache_bind_writer','dcache_typed_admission_idle','efs_dcache_write_lane','dcache_snapshot_lane','efs_dcache_snapshot_lane','efs_dcache_snapshot_publication','efs_dcache_begin_publication','efs_dcache_finish_publication','efs_dcache_publication_report','efs_dcache_complete_publication','efs_dcache_publication_request_ticketed','efs_dcache_publication_request','efs_dcache_consume_publication','efs_dcache_publication_result','dcache_take']:
+for name in ['dcache_slot','dcache_mu','dcache_find','dcache_find_meta','dcache_snapshot_done_locked','dcache_snapshot_done','dcache_snapshot_committed_after','dcache_metadata_idle','dcache_chain_reuse','dcache_keep_on_drop','efs_dcache_bind_writer_run','efs_dcache_bind_writer','dcache_typed_admission_idle','efs_dcache_write_lane_run','efs_dcache_write_lane','dcache_snapshot_lane','efs_dcache_snapshot_lane','efs_dcache_snapshot_publication','efs_dcache_begin_publication','efs_dcache_finish_publication','efs_dcache_publication_report','efs_dcache_complete_publication','efs_dcache_publication_request_ticketed','efs_dcache_publication_request','efs_dcache_consume_publication','efs_dcache_publication_result','dcache_take']:
     source += '\n'+function(w,name)
 source += '\n'+function(w,'efs_dcache_trim_metadata')
 source += '\n'+block(w, 'struct dcache_init {')
@@ -101,7 +103,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t n) {
 '''
 for name in ['dcache_flush_complete','flush_pipe_init','flush_pipe_drain','flush_pipe_add']:
     source += '\n'+function(w,name)
-source += '\n'+function(w,'efs_dcache_admit_lane_write')+'\n'+function(w,'dcache_range_covered')+'\n'+function(w,'efs_dcache_overlay_lane')+'\n'+function(w,'efs_dcache_retire_clipped')
+source += '\n'+function(w,'efs_dcache_admit_lane_write_run')+'\n'+function(w,'efs_dcache_admit_lane_write')+'\n'+function(w,'dcache_range_covered')+'\n'+function(w,'efs_dcache_overlay_lane')+'\n'+function(w,'efs_dcache_retire_clipped')
 source += r'''
 static int dcache_store_owned(efs_ino_t ino, uint32_t ci, uint8_t *p, uint32_t len, const struct dcache_init *in) {
     pthread_mutex_t *mu=dcache_mu(dcache_slot(ino,ci));

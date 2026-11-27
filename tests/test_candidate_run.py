@@ -1173,15 +1173,15 @@ class Driver(unittest.TestCase):
     def test_foreign_efsd_is_recorded(self):
         with tempfile.TemporaryDirectory() as d:
             fake = Path(d) / 'efsd'
-            fake.symlink_to('/bin/sleep')
-            p = subprocess.Popen([str(fake), '30'])
+            fake.symlink_to('/bin/sh')  # not sleep: a multi-call coreutils refuses to run under another name
+            p = subprocess.Popen([str(fake), '-c', 'read x; :', '30'], stdin=subprocess.PIPE)
             try:
                 line = cr.foreign_line('start')
             finally:
-                p.kill(); p.wait()
+                p.kill(); p.wait(); p.stdin.close()
         # other tests' daemons may be running (make test-all): only this test's process is asserted on
         self.assertRegex(line, r'^FOREIGN start \d\d:\d\d:\d\d efsd processes: [1-9]\d* \| .*load ')
-        self.assertRegex(line, rf'\| {p.pid} +\S+ {re.escape(str(fake))} 30 \|')
+        self.assertRegex(line, rf'\| {p.pid} +\S+ {re.escape(str(fake))} -c read x; : 30 \|')
         self.assertNotIn(str(fake), cr.foreign_line('end'))
 
     def test_g_runs_without_a_transport_in_its_environment(self):

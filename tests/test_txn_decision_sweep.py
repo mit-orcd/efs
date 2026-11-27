@@ -69,6 +69,8 @@ static void host_rec_mark(struct efs_raft_host *h, uint32_t shard) { (void)h; (v
 ''' + function('static void wr32be(') + function('static uint32_t rd32be(') + \
     function('static void wr64be(') + function('static uint64_t rd64be(') + r'''
 #define APPLY_LOG(...) do {} while (0)
+static unsigned sweep_lines; /* one txn-sweep line per decision the sweeper takes over */
+#define efs_telemetry_log(...) (sweep_lines++)
 #define COORD 21u
 #define BLOCKED 22u
 #define OKSH 23u
@@ -209,9 +211,12 @@ int main(int argc, char **argv)
         struct efs_raft_host *m = host(mem);
         struct efs_txn_parts po = {.n = 2, .shard = {COORD, OKSH}};
         assert(efs_txn_decide_parts(mem, COORD, &ids[NBLOCK], &po, EFS_TXN_COMMIT) == EFS_OK);
+        unsigned lines = sweep_lines;
         assert(host_txn_decision_sweep(m, COORD, clock_ns) == 1); /* seen and retired */
+        assert(m->dec_swept == 1 && sweep_lines == lines + 1);
         assert(host_txn_decision_sweep(m, COORD, clock_ns) == 0); /* full clean page */
         assert(host_txn_decision_sweep(m, 99, clock_ns) == 0);    /* never had any */
+        assert(sweep_lines == lines + 1); /* nothing taken over, nothing logged */
         free(m); efs_kv_mem_free(mem);
     }
     free(h); efs_kv_lsm_close(kv);

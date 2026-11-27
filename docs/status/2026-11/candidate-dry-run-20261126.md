@@ -54,6 +54,13 @@ home, each with `SHA256SUMS` (verified after the copy used here; sha256 of the t
 `a15d5049f410d14ad893d128f564c596fd1fc008716bea6ec6d1c6175dce5120`, RDMA
 `36b7fa3567afad2d9d1ac63ac82453b8308c29f84f248fbce101fe3d773025fa`).
 
+Those trees were deleted on node9900 and fstor007 Nov 27, 10:16Z to 10:18Z, with `/tmp/efs-s6-linuxtest` (stores,
+source and build trees and test scratch are not kept). Text files of the run trees that had no identical copy under
+`~/efs-artifacts/`, among them daemon logs over the 50 MB copy limit, and the two native-mismatch files of the test
+scratch are gzipped in `~/efs-artifacts/s6-20261124/pruned-logs-20261127/` (`SHA256SUMS` `6155b81a…`, verified;
+`ORIGINALS.sha256` `df75d1f0…`, each `.gz` read back against it; `PRUNED.txt` lists what was removed). Paths under
+`/tmp/efs-s6-*` on this page name where a file was.
+
 Two earlier starts are not combined (`{tcp,rdma}-try1`, `-try2`): the first failed on host setup (store on the NFS
 home, no fault daemon in SRC, build identity, FUSE prefix), the second was stopped to add leftover cleanup and ceilings
 and the K106 quota from measured times.
@@ -221,7 +228,8 @@ against the 4.1 GB bound and no write was refused on quota. The dry run's table 
   `why=image-base` 27, all `epoch=0`), n2 0, n3 0. The row asked for no `pub-stale` refusal, which this run does not meet.
   By 10 min from the start the 67 were 13, 10, 12, 15, 9, 8 (`image-base` 11, 6, 2, 5, 2, 1).
   `n3.log` is 211 MB, over the 50 MB copy limit: counted on the host (`/tmp/efs-s6-run/hg-rerun/long/k17/n3.log`,
-  sha256 `7a1000ad…`), not in the shared-home copy. Of its 2.75 million lines, 1.37 million are `telemetry: overflow=`
+  sha256 `7a1000ad…`), not in the shared-home copy `hg-rerun/`; since the cleanup it is
+  `pruned-logs-20261127/hg-rerun/long/k17/n3.log.gz`. Of its 2.75 million lines, 1.37 million are `telemetry: overflow=`
   lines, 778,000 `rename guard attempt` begin and done, 375,000 `opid-receipt: replay`; in `n1.log` (362,000 lines)
   half are `telemetry: overflow=` lines too.
 - **Criterion changed Nov 27, after the run** (coordinator, the row's Owed item): no limit on `pub-stale`, which is the

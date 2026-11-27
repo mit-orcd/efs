@@ -1,3 +1,4 @@
+#include "efs/write_extent.h"
 #include "efs/metrics.h"
 #include "efs/settings.h"
 #include "efs/meta_setattr_command.h"
@@ -5552,13 +5553,14 @@ static void read_prof_tick(void)
     line[0] = '\0';
     for (i = 0; i < 12; i++)
         strncat(line, f[i], sizeof(line) - strlen(line) - 1);
-    efs_telemetry_log(0, "read-prof:%s lk_fwd=%llu ga_fwd=%llu pair_parallel=%llu pair_scalar=%llu\n", line,
+    efs_telemetry_log(0, "read-prof:%s lk_fwd=%llu ga_fwd=%llu pair_parallel=%llu pair_scalar=%llu stat_exhausted=%llu\n", line,
             (unsigned long long)__atomic_load_n(&g_read_prof.lk_fwd,
                                                 __ATOMIC_RELAXED),
             (unsigned long long)__atomic_load_n(&g_read_prof.ga_fwd,
                                                 __ATOMIC_RELAXED),
             (unsigned long long)__atomic_load_n(&g_read_proof_prof.pair_parallel,__ATOMIC_RELAXED),
-            (unsigned long long)__atomic_load_n(&g_read_proof_prof.pair_scalar,__ATOMIC_RELAXED));
+            (unsigned long long)__atomic_load_n(&g_read_proof_prof.pair_scalar,__ATOMIC_RELAXED),
+            (unsigned long long)efs_meta_stat_exhausted());
     const struct read_prof_acc *phase[] = {&g_read_proof_prof.ri_sleep_quorum,
         &g_read_proof_prof.ri_sleep_apply};
     const char *names[] = {"sleep_quorum", "sleep_apply"};
@@ -7418,6 +7420,17 @@ static void host_error_note(const char *what, int rc, int leader_hint, void *fro
  * takes it right after the call, so it never outlives one coordinator read. */
 static __thread int g_coord_hint = -1;
 
+#if EFS_FAULTS
+/* K175: a coordinator ask may wait for apply, which needs every KV view released. */
+static void host_coord_assert_no_view(void)
+{
+    if (efs_kv_lsm_thread_holds_view()) {
+        fprintf(stderr, "raft-host: coordinator asked inside a KV read section\n");
+        abort();
+    }
+}
+#endif
+
 static int host_txn_coord(void *user, const struct efs_txid *t,
                           uint32_t coord_shard, int *dec)
 {
@@ -7428,6 +7441,9 @@ static int host_txn_coord(void *user, const struct efs_txid *t,
 
     if (!h || !h->kv || !t || !dec)
         return EFS_ERR_IO;
+#if EFS_FAULTS
+    host_coord_assert_no_view();
+#endif
     group = efs_raft_shard_group(coord_shard);
     /* An intent may name a coordinator on the other group. The read RPC
      * must route to a dual host; a missing local decision is not absence. */
@@ -7467,6 +7483,9 @@ static int host_txn_read_coord(void *user, const struct efs_txid *t,
                                 uint32_t shard, int *decision)
 {
     struct host_txn_read_context *ctx=user;
+#if EFS_FAULTS
+    host_coord_assert_no_view();
+#endif
     if (!host_hosts(ctx->host,efs_raft_shard_group(shard))) {
         ctx->unhosted_coordinator=1;
         return EFS_ERR_IO;
@@ -10763,6 +10782,10 @@ static uint32_t host_txn_decision_sweep(struct efs_raft_host *h, uint32_t shard,
         if (recs[i].parts.n == 0 || coord != shard)
             continue; /* not this shard's decision, or an unsweepable record */
         h->dec_swept++;
+        /* Before the proposals, so what they change never precedes the line (tests/test_k152_double_stale.py). */
+        efs_telemetry_log(0, "raft-host: txn-sweep shard=%u coord=%u parts=%u age=%.1fs dec=%d tx=%016llx%016llx\n",
+                shard, coord, recs[i].parts.n, (double)(now - born) / 1e9, recs[i].decision,
+                (unsigned long long)rd64be(recs[i].t.bytes), (unsigned long long)rd64be(recs[i].t.bytes + 8));
         for (j = 0; j < recs[i].parts.n; j++) {
             pack_resolve(cmd, &recs[i].t, recs[i].parts.shard[j], recs[i].decision);
             rc = host_bg_propose(h, efs_raft_shard_group(recs[i].parts.shard[j]),
@@ -21312,6 +21335,22 @@ static int host_append_close_batched(struct efs_raft_host *h,efs_ino_t ino,uint6
     return rc;
 }
 
+/* A granted offset must be representable by the client cache/wire geometry.
+ * Reject before proposing any reservation, not after advancing its cursor. */
+static int host_append_extent(struct efs_raft_host *h, uint64_t offset, uint64_t len)
+{
+    pthread_mutex_lock(&h->s->lock);
+    struct efs_export *ex = server_export_acquire_locked(h->s, 1);
+    /* A cold metadata owner may not have received a data PUT. As in
+     * lane bootstrap and GETCHUNKS, the single formatted default export
+     * uses default geometry until its local data-export object exists.
+     * Absence of that cache object does not invalidate an append. */
+    uint32_t cs = server_data_chunk_size(ex);
+    pthread_mutex_unlock(&h->s->lock);
+    if (ex) server_export_put(h->s, ex);
+    return efs_write_extent_valid(offset, len, cs);
+}
+
 static int host_append_transaction(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
                                     const struct efs_opid_req *q,uint64_t *offset,int *hint)
 {
@@ -21350,6 +21389,7 @@ static int host_append_transaction(struct efs_raft_host *h,efs_ino_t ino,uint64_
     struct efs_meta_append_plan *plan=malloc(sizeof(*plan));
     if(!plan)return EFS_ERR_NOMEM;
     rc=efs_meta_capture_append(h->kv,ino,len,q,host_txn_coord,h,plan);
+    if(rc==EFS_OK)rc=host_append_extent(h,plan->offset,len);
     if(rc==EFS_OK) {
         *offset=plan->offset;fill_txid(h,&t);
         rc=host_append_atomic_eligible(h,plan) ?

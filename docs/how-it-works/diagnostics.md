@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 124 diagnostic keys in 300 (key, function) rows, 30 error codes; 406 `fprintf(stderr` calls carry no key and are not listed.
+Found: 125 diagnostic keys in 303 (key, function) rows, 30 error codes; 406 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -206,6 +206,7 @@ Found: 124 diagnostic keys in 300 (key, function) rows, 30 error codes; 406 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_apply` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_auto_form` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_clear_incomplete` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_coord_assert_no_view` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_create_ex` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_decide_lost_fault` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_dir_spread_pass` | `server/raft_host` |
@@ -256,6 +257,7 @@ Found: 124 diagnostic keys in 300 (key, function) rows, 30 error codes; 406 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_test_rmdir_busy` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_truncate_lazy` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_txn_commit_ex` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_txn_decision_sweep` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_txn_recover_one` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_ug_pin_victim` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_unlink_impl` | `server/raft_host` |
@@ -297,6 +299,7 @@ Found: 124 diagnostic keys in 300 (key, function) rows, 30 error codes; 406 `fpr
 | `read-proof` | `src/server/read_proof.c` | `read_proof_fault_hold` | `server/read_proof` |
 | `readdir-trace` | `src/common/protocol.c` | `efs_readdir_trace` | `common/protocol` |
 | `rebuild-put` | `src/server/put_upload.c` | `server_rebuild_put_parts` | `server/put_upload` |
+| `reduce-collect-over` | `src/meta/txn.c` | `red_over_note` | `meta/txn` |
 | `reply-buffer` | `src/client/reply_buffers.h` | `reply_buffers_event` | `client/reply_buffers` |
 | `reply-buffer` | `src/client/reply_buffers.h` | `reply_buffers_fault` | `client/reply_buffers` |
 | `report-admission` | `src/client/write.c` | `efs_client_report_admit` | `client/write` |

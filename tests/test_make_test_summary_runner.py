@@ -191,16 +191,17 @@ try:
     assert len(Path(d, 'timings.tsv').read_text().splitlines()) == 10
 
     # These real gate names have strict setup clocks (8 s age window and
-    # 90 s L0 prefill) or a 3 s per-operation fault bound.
+    # 90 s L0 prefill), a 3 s per-operation fault bound, or stop-progress
+    # 5 s small-client stop / 3 s stalled-revoke clocks.
     # Drive the actual scheduler: all must wait until pooled I/O ends.
     cmds = 'sleep 0.2; touch pooled.done; echo pooled >> ran.log\n'
-    for name in ('test_pack_dup_candidate', 'test_w166_authority', 'test_report_stepdown'):
+    for name in ('test_pack_dup_candidate', 'test_w166_authority', 'test_report_stepdown', 'test_stop_progress'):
         cmds += ('test -f pooled.done || exit 9; '
                  'echo "' + name + '" >> ran.log\n')
     rc,s,d=run(cmds,jobs=4);dirs.append(d)
     assert rc==0,(rc,s)
     assert Path(d,'ran.log').read_text().splitlines()==[
-        'pooled','test_pack_dup_candidate','test_w166_authority','test_report_stepdown']
+        'pooled','test_pack_dup_candidate','test_w166_authority','test_report_stepdown','test_stop_progress']
 
     # Explicit external scratch must stay external, including pool children.
     with tempfile.TemporaryDirectory(prefix='efs-summary-external-') as external:
