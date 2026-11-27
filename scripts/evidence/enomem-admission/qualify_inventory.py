@@ -5,7 +5,7 @@ Creates only fresh /tmp fixtures. A direct child makes a private mount namespace
 opens a bind-mounted synthetic file, lazily detaches that private bind for the
 negative control, then exits. No EFS workload, service or preserved store access.
 """
-import ctypes,json,os,signal,tempfile
+import ctypes,json,mmap,os,signal,tempfile,threading
 from pathlib import Path
 from linux_backend import inventory
 from readiness import check
@@ -27,6 +27,42 @@ def main():
             proof=scan()
             check(proof['closure_proved'] and any(r['pid']==os.getpid() and r['descriptor']==held.fileno() for r in proof['references']),'open owner file missed')
         results['open_owner_file_blocks_retirement']='PASS'
+        # A mapping retains its file after close(fd), including after unlink.
+        mapped_path=owner/'mapped';mapped_path.write_bytes(b'x'*4096)
+        fd=os.open(mapped_path,os.O_RDONLY)
+        mapping=mmap.mmap(fd,4096,access=mmap.ACCESS_READ);os.close(fd)
+        try:
+            for deleted in (False,True):
+                if deleted:mapped_path.unlink()
+                proof=scan()
+                check(proof['closure_proved'] and any(r['pid']==os.getpid() and r['kind']=='map_files' for r in proof['references']),
+                      'closed-fd mapping missed: '+str(proof['errors']))
+            results['closed_fd_and_deleted_mapping_blocks_retirement']='PASS'
+        finally:mapping.close()
+        # This non-leader gets private files/fs tables. Its cwd and fd cannot
+        # be found through /proc/PID/fd or /proc/PID/cwd.
+        ready=threading.Event();stop=threading.Event();state={}
+        def private_task():
+            fd=None
+            try:
+                libc=ctypes.CDLL(None,use_errno=True)
+                check(libc.unshare(0x200|0x400)==0,'unshare thread files/fs: '+str(ctypes.get_errno()))
+                fd=os.open(owner/'payload',os.O_RDONLY)
+                check(libc.chdir(os.fsencode(owner))==0,'thread chdir')
+                state['tid']=threading.get_native_id();state['fd']=fd
+                ready.set();stop.wait(15)
+            except BaseException as error:state['error']=str(error);ready.set()
+            finally:
+                if fd is not None:os.close(fd)
+        task=threading.Thread(target=private_task);task.start()
+        try:
+            check(ready.wait(10) and 'error' not in state,str(state))
+            proof=scan();held=[r for r in proof['references'] if r.get('tid')==state['tid']]
+            check(proof['closure_proved'] and any(r['kind']=='cwd' for r in held) and
+                  any(r['kind']=='fd' and r['descriptor']==state['fd'] for r in held),
+                  'private task references missed: '+str(proof['errors']))
+            results['nonleader_private_fd_and_cwd_blocks_retirement']='PASS'
+        finally:stop.set();task.join(20);check(not task.is_alive(),'thread control timeout')
         ready_r,ready_w=os.pipe();stop_r,stop_w=os.pipe()
         child=os.fork()
         if child==0:

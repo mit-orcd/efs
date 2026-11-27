@@ -120,6 +120,20 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
    found.append(int(path.name));check(len(found)<=16384,'task group bound')
   check(pid in found,'leader absent from task inventory')
   return sorted(found)
+ def file_maps(base,count=False):
+  nonlocal map_bytes
+  with (base/'maps').open() as stream:text=stream.read(4*1024*1024+1)
+  check(len(text)<=4*1024*1024,'task maps bound')
+  if count:
+   map_bytes+=len(text.encode());check(map_bytes<=64*1024*1024,'aggregate maps bound')
+  records=[]
+  for line in text.splitlines():
+   within_bound();fields=line.split(maxsplit=5)
+   check(len(fields)>=5 and re.fullmatch('[0-9a-f]+-[0-9a-f]+',fields[0]) and fields[4].isdigit(),'invalid maps record')
+   # Anonymous heap/stack VMAs hold no file. Reading /proc allocates memory
+   # in this observer too; only file-backed VMA records must stay identical.
+   if int(fields[4]):records.append(line)
+  return '\n'.join(records)
  def reference_row(pid,tid,path):
   kind=path.parent.name if path.parent.name in ('fd','map_files') else path.name
   row={'pid':pid,'kind':kind,'descriptor':int(path.name) if kind=='fd' else None}
@@ -215,13 +229,12 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
     # complete matching map_files view, and use the same mount/alias proof as
     # for descriptors. Permission failures or racing VMAs refuse the scan.
     map_base=proc/str(pid)
-    with (base/'maps').open() as stream:maps_before=stream.read(4*1024*1024+1)
+    maps_before=file_maps(base,count=True)
     # Linux exposes map_files only at the thread-group root. Tasks share
     # the mm; require their maps to match that view, never invent a TID path.
-    with (map_base/'maps').open() as stream:group_maps=stream.read(4*1024*1024+1)
+    group_maps=file_maps(map_base)
     check(group_maps==maps_before,'task/group maps differ')
     check(len(maps_before)<=4*1024*1024,'task maps bound')
-    map_bytes+=len(maps_before.encode());check(map_bytes<=64*1024*1024,'aggregate maps bound')
     file_ranges=set()
     for line in maps_before.splitlines():
      within_bound();fields=line.split(maxsplit=5)
@@ -234,7 +247,7 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
       check(mapping_count<=262144 and re.fullmatch('[0-9a-f]+-[0-9a-f]+',entry.name),'mapping inventory bound/name')
       mapped.add(entry.name);observe(Path(entry.path))
     check(mapped==file_ranges,'incomplete map_files coverage')
-    with (base/'maps').open() as stream:maps_after=stream.read(4*1024*1024+1)
+    maps_after=file_maps(base)
     check(maps_after==maps_before and {p.name for p in (map_base/'map_files').iterdir()}==mapped,'mapping set changed')
     map_records.append((base,map_base,maps_before,mapped))
     check(identity==process_identity(proc,pid),'process replaced')
@@ -261,8 +274,8 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
          os.readlink(base/'ns/pid')==pid_ns and os.readlink(base/'ns/mnt')==mnt_ns,'task identity/namespace changed')
   for base,map_base,text,mapped in map_records:
    within_bound()
-   with (base/'maps').open() as stream:final_maps=stream.read(4*1024*1024+1)
-   with (map_base/'maps').open() as stream:group_maps=stream.read(4*1024*1024+1)
+   final_maps=file_maps(base)
+   group_maps=file_maps(map_base)
    check(final_maps==group_maps==text and {p.name for p in (map_base/'map_files').iterdir()}==mapped,'final mapping set changed')
   check(namespace_fds<=namespaces,'held mount namespace has no observable process')
   for path,text,_ in views.values():

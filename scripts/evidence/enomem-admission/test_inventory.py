@@ -154,6 +154,18 @@ class InventoryTests(unittest.TestCase):
     (task/'mountinfo').write_text('1 0 0:1 / /alias rw - tmpfs tmpfs rw\n')
     r=self.scan(base,host);self.assertTrue(r['complete'],r)
     self.assertIn(dict(pid=100,tid=101,kind='map_files',descriptor=None),r['references'])
+ def test_anonymous_heap_growth_does_not_hold_owner_file(self):
+  with tempfile.TemporaryDirectory() as t:
+   base=Path(t);p,host=self.host_fixture(base)
+   (p/'maps').write_text('1000-2000 rw-p 00000000 00:00 0 [heap]\n')
+   changed=False
+   def reader(path):
+    nonlocal changed
+    if not changed and '100' in path.parts:
+     changed=True;(base/'1/maps').write_text('3000-5000 rw-p 00000000 00:00 0 [heap]\n')
+    return dict(mount_id=1,device='0:1',target=os.readlink(path))
+   result=inventory('/owned',base,expected_host=host,reference_reader=reader)
+   self.assertTrue(result['closure_proved'],result['errors'])
  def test_maps_missing_coverage_or_unreadable_refused(self):
   for mode in ['missing','unreadable','changed']:
    with self.subTest(mode=mode),tempfile.TemporaryDirectory() as t:
