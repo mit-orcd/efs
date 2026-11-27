@@ -36,11 +36,19 @@
 - Lifetime rules for ACK queues, buffers and stop callbacks are in the comments of their headers; not summarized here.
 
 Pressure flush allocations return an allocation-local reason through
-`efs_buf_alloc_result`. Only `efs_dcache_flush_pressure_ino` enables the local
-`EFS_ERR_DRAIN_BUDGET` status; `put_pool_run` carries that scope to queued jobs
-and `put_pool_thread` restores it afterward. Copy, merge-base and parity failures
-preserve their own result. A genuine allocation/storage failure takes precedence
-over a budget cut in `flush_pipe_drain`; no pool-wide counter classifies errors.
+`efs_buf_alloc_result`. Only `efs_dcache_flush_pressure_ino` and
+`efs_client_report_pressure_ino` enable the local `EFS_ERR_DRAIN_BUDGET` status;
+`put_pool_run` carries that scope to queued jobs and `put_pool_thread` restores it
+afterward, and `replay_fan_run` carries it, with the submitter's pressure waiter,
+to the STALE replay threads (so their own frees do not re-run the pass at once).
+Copy, merge-base, parity and replay-buffer failures preserve their own result. A
+genuine allocation/storage failure takes precedence over a budget cut in
+`flush_pipe_drain`, in `replay_fan_thread` and between a flush and its REPORT
+(`pressure_flush_locked`); no pool-wide counter classifies errors. In the replay
+fan a cut also takes precedence over BUSY (the round's deadline or a replay's
+own), as a flush's cut does over its REPORT's BUSY; `flush_pipe_drain` still
+lets BUSY replace a cut. A replay's progress is not counted as published
+(`pressure_changed_locked`; K170, owed).
 This status is internal, never a wire or stored value. Foreground callers retain
 NOMEM outside that pressure scope.
 
@@ -56,7 +64,7 @@ Select the catalogue rows ([tests/budgets.tsv](../../tests/budgets.tsv), column 
 - `python3 scripts/tests_for.py client/bufpool`
 - `python3 scripts/tests_for.py client/client_internal`
 - `python3 scripts/tests_for.py client/data_commit`
-- `python3 scripts/tests_for.py client/efs_fuse` (all 80; one file at a time: `client/efs_fuse.open`, `.append`, `.writeback`, `.write`,
+- `python3 scripts/tests_for.py client/efs_fuse` (all 81; one file at a time: `client/efs_fuse.open`, `.append`, `.writeback`, `.write`,
   `.namespace`, `.release`, `.getattr`, `.lookup`, `.ll_run`, `.plock_init`, `.support`, `.find_res`, `.main`; see [`efs_fuse/README.md`](efs_fuse/README.md))
 - `python3 scripts/tests_for.py client/inode_rpc`
 - `python3 scripts/tests_for.py client/node_cache`

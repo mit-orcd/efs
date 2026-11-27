@@ -10,7 +10,9 @@ then resumes it and lets the held first copy run late. Per kind it prints one li
 and, on result ok, checks the effect happened once (the late first copy meets the op-id receipt or is a read).
 Usage: test_k106_inflight_live.py KIND... (no argument: every kind); with K106_EXPECT_VERDICTS=<n> a kind fails when it waited longer than n node-waiter verdicts.
 Not in `make test-long` as a table run; the narrow gate scenarios are tests/test_k114_read_sites_live.py (getchunks, query, mkdir) and
-`commit` here with K106_EXPECT_VERDICTS=2."""
+`commit`, `report` and `reportrewrite` here with K106_EXPECT_VERDICTS=2. `reportlate` (by hand): as `report`, but the member
+stays live with the REPORT held for K106_LATE seconds (3.5) before it stops. `reportlate` holds the first REPORT of any kind,
+`reportlatesync` the first synchronous one (the caller with 8 s, past 3 s of which no verdict fits)."""
 import os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -160,10 +162,45 @@ for _n, _t in (('readsegment', 'EFS_MSG_GET_SEGMENT'), ('readpack', 'EFS_MSG_PAC
     KINDS[_n] = (_t, _mkr())
 
 
+# K106: the first REPORT with chunk records is held in a member, the member stops, the client cuts and repeats it; with the member
+# still stopped the file is rewritten; the member resumes, is made leader again and runs the held first copy, which so reaches
+# the publish path. The newer bytes must stand (K122).
+NEWER = bytes(reversed(DATA))
+NREC = 3  # chunk records DATA's REPORT carries: the hold matches this count, not an earlier REPORT without records
+KINDS['reportrewrite'] = ('EFS_MSG_REPORT_CHUNKS', lambda m, rd: (write_op(m, 'w-reportrewrite'), lambda v: v is True))
+
+
+LATE = float(os.environ.get('K106_LATE', 3.5))
+for _n in ('reportlate', 'reportlatesync'):
+    KINDS[_n] = ('EFS_MSG_REPORT_CHUNKS', lambda m, rd, n=_n: (write_op(m, 'w-' + n), lambda v: v is True))
+
+
+def rewrite(m):
+    fd = os.open(m.path / 'w-reportrewrite', os.O_WRONLY)
+    try:
+        os.pwrite(fd, NEWER, 0)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def late_copy_ran(c, held):
+    """The held REPORT reached the publish path after the resume: the same publication id has a receipt on the held member,
+    past the release, with OK (ticket already published: no effect) or STALE (refused), and on the member that served the repeat."""
+    pat = r'report-receipt id=(\S+) ino=\d+ nrec=\d+ how=\w+ rc=(-?\d+)'
+    c.wait_log(held, r'EFS_FAULT_HOLD_REQUEST_FILE released[\s\S]*' + pat, timeout=30)
+    late = re.findall(pat, c.last_run(held).split('EFS_FAULT_HOLD_REQUEST_FILE released')[-1])
+    repeat = {i for n in (1, 2, 3) if n != held for i, _ in re.findall(pat, c.last_run(n))}
+    hits = [(i, int(rc)) for i, rc in late if i in repeat]
+    print(f'K106 late copy on node {held}: {hits or late}', flush=True)
+    assert hits and all(rc in (0, -14) for _, rc in hits), ('the held REPORT did not reach apply', late, repeat)
+
+
 def msg_type(work, name):
+    """The value of a protocol.h constant expression, from the compiler."""
     src = work / 'layout.c'
-    src.write_text('#include <stdio.h>\n#include "efs/protocol.h"\n'
-                   f'int main(void){{printf("%u",(unsigned){name});return 0;}}\n')
+    src.write_text('#include <stddef.h>\n#include <stdio.h>\n#include "efs/protocol.h"\n'
+                   f'int main(void){{printf("%u",(unsigned)({name}));return 0;}}\n')
     subprocess.run(['cc', '-std=gnu11', '-I' + str(root / 'include'), str(src), '-o', str(work / 'layout')], check=True)
     return int(subprocess.run([str(work / 'layout')], check=True, capture_output=True, text=True).stdout)
 
@@ -178,6 +215,8 @@ def run(name):
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
     env['EFS_QUERY_REFRESH_MS'] = '2000'
+    if name == 'reportrewrite':
+        env['EFS_RECEIPT_TRACE'] = '1'  # a receipt line for every REPORT: late_copy_ran reads them
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     line = f'K106 inflight {name} type={mtype} node=- seconds=- result=not-triggered'
     ok = False
@@ -189,8 +228,14 @@ def run(name):
         m = k.Mount(c, 1, 'mnt')
         rd = k.Mount(c, 1, 'rd')  # a second mount: nothing cached, so a read goes to a member
         op, check = setup(m, rd)
+        at = '-1 0'  # any body
+        if name == 'reportrewrite':
+            at = f'{msg_type(work, "offsetof(struct efs_msg_report_chunks, count)")} {NREC}'
+        if name == 'reportlatesync':  # the low byte of the flags word
+            flags = msg_type(work, 'EFS_REPORT_F_SYNC | EFS_REPORT_F_SESSION | EFS_REPORT_F_PUBID')
+            at = f'{msg_type(work, "offsetof(struct efs_msg_report_chunks, sync)")} {flags}'
         for i in ((1,) if name in SINGLE_HOLD else (1, 2, 3)):
-            holds[i].write_text(f'{mtype} -1 0 {fifo}\n')
+            holds[i].write_text(f'{mtype} {at} {fifo}\n')
         res = {}
 
         def body():
@@ -217,10 +262,16 @@ def run(name):
             for i in (1, 2, 3):
                 if i != held:
                     holds[i].unlink(missing_ok=True)  # the other members must not hold a retry
+            if name.startswith('reportlate'):
+                time.sleep(LATE)  # the scenario's input: the halt comes this long after the member took the request
             c.procs[held].send_signal(signal.SIGSTOP)
             t0 = time.monotonic()
             t.join(timeout=MAXWAIT)
+            if name == 'reportrewrite' and not t.is_alive() and 'error' not in res:
+                rewrite(m)
             c.procs[held].send_signal(signal.SIGCONT)
+            if name == 'reportrewrite':
+                k.place_leaders(c, held, groups=(0, 2), timeout=30)  # a follower would only bounce the late copy
             if t.is_alive():
                 t.join(timeout=60)
                 result = 'still-waiting'
@@ -234,6 +285,8 @@ def run(name):
             # the held copy's dispatch line is printed after its handler returned: the late copy has run (or met its receipt)
             c.wait_log(held, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=', timeout=30)
             if result == 'ok':
+                if name == 'reportrewrite':
+                    late_copy_ran(c, held)
                 assert late_state_ok(name, rd, check), f'{name}: state wrong after the late first copy'
         ok = True
     finally:
@@ -256,7 +309,7 @@ def run(name):
     return 0
 
 
-WRITE_KINDS = ('ticket', 'report', 'commit', 'putchunk', 'putsegment')
+WRITE_KINDS = ('ticket', 'report', 'reportlate', 'reportlatesync', 'commit', 'putchunk', 'putsegment')
 META_KINDS = ('create', 'createfile', 'xattr', 'append', 'unlink', 'rename', 'chmod', 'link')
 
 
@@ -264,6 +317,8 @@ def late_state_ok(name, rd, check):
     """Read back through the second mount after the late first copy ran: a mutation applied once, written data intact."""
     if name in META_KINDS:
         return check(op_state(name, rd))
+    if name == 'reportrewrite':
+        return (rd.path / ('w-' + name)).read_bytes() == NEWER
     if name in WRITE_KINDS:
         return (rd.path / ('w-' + name)).read_bytes() == DATA
     return True

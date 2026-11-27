@@ -24,7 +24,8 @@ mount that talks to the resumed member reads the same bytes.
   flock     lockf(LOCK_EX|LOCK_NB), a POSIX byte-range lock (a nonblocking FLOCK with its full op-id; flock(2) goes through the
             retained WAIT path and is not cut), then LOCK_UN: a late first copy would hold the lock again and a second
             mount could not take it (K114 receipts of U4).
-The requests go to the leader (node 3, mount on node 1). A REPORT is not cut (K122), so it has no scenario. HOLD has no
+The requests go to the leader (node 3, mount on node 1). A REPORT is cut (K106) and its scenario is
+`reportrewrite` of tests/test_k106_inflight_live.py. HOLD has no
 scenario here (the mount sends it at open and close, not on a call the test times); its cut is covered by the
 gating test (tests/test_node_waiter_cut.py gating) and by the apply-level receipt tests (tests/test_u4_hold_receipt.py)."""
 import fcntl, os, signal, subprocess, sys, tempfile, threading, time

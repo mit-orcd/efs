@@ -39,7 +39,8 @@ Forced runs: fstor007, Nov 26, base `6ede10a1e` plus the diff to `a40ac6f97` (it
 2 runs with `EFS_TRANSPORT` unset and 2 with `rdma` on `mlx5_0`; `python3 scripts/evidence/fb/k41_forced_miss.py . 10 4
 tests/k41_forced_step1.py --step1`, then the file it writes. `--step1` applies only to a tree with the retry. Outputs:
 shared home `~/efs-artifacts/r2-20261126-w/k41-*forced*.out`, sha256 prefixes `914303f1b953`, `db654463bf0e`,
-`15ea5fc15cfe`, `fd1fda4ecb48`. The client's mount log of each run names chunk nodes 6, 2, 4 and ends in "no quorum" or
+`15ea5fc15cfe`, `fd1fda4ecb48`; the member and mount logs of each of these runs are beside them in
+`k41-logs/<run>/`, all listed in `r2-20261126-w/SHA256SUMS` (sha256 `ad8951189967…`). The client's mount log of each run names chunk nodes 6, 2, 4 and ends in "no quorum" or
 "cannot reach EC quorum"; why no spare took the dead members' fragments was not traced.
 
 Reproduce the unforced test on a built Linux tree: `python3 tests/test_k41_packer_placement.py` (RDMA:

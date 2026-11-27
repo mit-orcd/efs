@@ -4,6 +4,10 @@
 
 ## Recent evidence and remaining acceptance
 
+- [New rows K182, K183 and K184; the soak rehearsal page](ledger/20261127-005-rows.md)
+- [Wave 130 merge](ledger/20261127-004-wave-130.md): **merged into devel Nov 27 (gate `31cc06b36`)**
+- [New rows K176, K177 and K178](ledger/20261127-003-rows.md)
+- [New rows K174 and K175, a decided criterion for K017, row text after D64](ledger/20261127-002-rows.md)
 - [Wave 129 merge](ledger/20261127-001-wave-129.md): **merged into devel Nov 27 (gate `ebf56dfca`)**
 - [K173 opened: the D4 drain races idle compaction](ledger/20261126-002-k173.md): **opened on Nov 26, documentation only**
 - [K106 reopened by the candidate dry run](ledger/20261126-001-k106-reopened.md): **reopened on Nov 26, documentation only**

@@ -33,8 +33,9 @@ EFS_D4_PLATEAU_MIN_S (default 600) seconds long or EFS_D4_PLATEAU=1: a
 gate-length run is still warming up. The F1 measurement is
 EFS_D4_LOAD_S=1800 EFS_D4_QUOTA=8G. EFS_D4_ARTIFACTS=DIR keeps the driver's
 JSON there; EFS_D4_DRAIN_S the drain bound (default 150 s); EFS_D4_THREADS,
-EFS_D4_REFRESH_MS and EFS_D4_KEEP as in
-test_d4_progress.py.
+EFS_D4_REFRESH_MS, EFS_D4_KEEP and EFS_D4_WINDOW
+(=in: the daily compaction window starts with the run, else it is pinned 12 h
+away) as in test_d4_progress.py.
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 """
 import calendar, json, os, re, shutil, sys, tempfile, time
@@ -81,6 +82,10 @@ REFRESH_MS = os.environ.get('EFS_D4_REFRESH_MS', '2000')
 env.update(EFS_FAULT_PACK_MIN_AGE_MS='1000', EFS_FAULT_PACK_INTERVAL_MS='200', EFS_QUERY_REFRESH_MS=REFRESH_MS,
            EFS_FAULT_MEMTABLE_BYTES=str(256 * 1024))
 env.pop('EFS_GC_DISABLE', None)
+# The daily compaction window is pinned 12 h away, as in tests/test_d4_progress.py, so the drain's verdict and the
+# time do not depend on the hour. EFS_D4_WINDOW=in starts it now.
+_m = time.gmtime().tm_hour * 60 + time.gmtime().tm_min
+env['EFS_FAULT_PACK_COMPACT_DAILY_START_MIN'] = str(_m if os.environ.get('EFS_D4_WINDOW') == 'in' else (_m + 720) % 1440)
 t0 = time.time()
 
 

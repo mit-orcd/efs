@@ -205,10 +205,119 @@ Scripts added: `tests/test_k170_drain_scratch.py`, `scripts/evidence/k170/drain_
 `scripts/evidence/enomem-admission/discriminator.py`, `scripts/evidence/enomem-admission/test_discriminator.py`,
 `scripts/evidence/enomem-branches/run.py`.
 
+## Replay delta on `ced200c52` (2026-11-26)
+
+Verdict: **PASS on Mac unit controls; every host gate NOTRUN.** Item: [K170](../k/K170.md). Branch `claude/k170-delta`, on devel
+`ced200c52`; code is the commit that adds this section.
+
+Defect (found by reading, shown by test): the pressure REPORT can replay STALE chunks, and `replay_span_without_body` and
+`dcache_replay_stale_ex_budgeted` returned `EFS_ERR_NOMEM` for a buffer the budget refused. The REPORT ran outside the pressure
+allocation scope, so `fuse_write_admit_run` gave the writer ENOMEM. The fork point `da0e6577f` counted these refusals (a pool-wide
+drain counter) and waited; `2efeda7c4` replaced the counter with a scope the replay never enters.
+
+Change: the three replay buffers return the allocator's result; `efs_client_report_pressure_ino` opens the scope; `replay_fan_run`
+carries the scope and the submitter's waiter to its threads, so a replay thread's free of a buffer it could not use is not another
+thread's event (otherwise the new wait would re-run the pass at once while the headroom stays full); a replay's real error replaces a
+budget cut; a REPORT budget cut does not replace the flush's real NOMEM.
+
+Environment: macOS arm64, Apple clang, Python 3.15; no cluster, mounts or network. Commands, from the tree:
+
+    python3 tests/test_k170_replay_refusal.py
+    python3 tests/test_replay_fan_budget.py
+
+| Control | Result |
+| --- | --- |
+| `refused`, `own`, `keep` on `ced200c52` source (`K170_MODES=<mode>`) | each FAILS on an assertion (`refused`: pressure REPORT rc is NOMEM) |
+| `malloc` on `ced200c52` source (control) | passes |
+| all four modes and the fan test with the change | PASS |
+| 14 single-line reversions of the change, each against one of the two tests | 14 fail on an assertion; both tests pass unreverted |
+
+Follow-up commit `9e1ebbe7d` renames one local in `efs_client_report_pressure_ino` and gives
+`scripts/evidence/k170/drain_scratch_mutants.py` and `scripts/evidence/enomem-admission/discriminator.py` the new
+`pressure_flush_locked` condition (both refused the tree without it). On that tree: `drain_scratch_mutants.py` 37 of 37 killed;
+`enomem-admission/test_discriminator.py` and `enomem-branches/run.py` PASS (28 cases); `k153/pressure_mutants.py` exit 0 with
+14 killed and 1 survivor (signaler fence), against 13 and 2 (signaler and waiter fence) on `ced200c52`. Read and gate the branch head.
+
+Review nits (same day, after the Opus review of `fbccb99f0`: merge with nits). Same Mac environment.
+
+* One order in the replay fan, at the claim loop's deadline and at a replay's result: real error, then budget cut, then BUSY; the
+  first of a rank stays. A cut leaves the REPORT unchanged and the writer waits within its own deadline. BUSY is transient to
+  `efs_client_rpc_report_resolve`, which ends as EIO if the completion allowance is spent too, although the host's STALE was definite
+  (from reading; no test drives that EIO). Before, a returned BUSY replaced a cut and an earlier BUSY hid a later real error.
+  `flush_pipe_drain` still lets BUSY replace a cut; not changed.
+* The cut leaves each real function between the replay fan and the writer unchanged, one assertion per hop, in the harness that
+  already runs that function:
+
+| Hop | Test |
+| --- | --- |
+| `stale_repull_replay` returns the fan's result | `tests/test_stale_recovery.py` |
+| `report_replay_snapshot`; the replay after a resolved PARTIAL | `tests/test_report_resolved_retry.py` |
+| `report_dirty_ino_run`: the STALE round's replay and the one after a resolved PARTIAL | `tests/test_k122_report_loop.py` |
+| `efs_client_rpc_report_resolve`: not transient, nothing asked or re-sent | `tests/test_w155_report_resolve.py` |
+| `report_dirty_ino_complete`, `efs_client_report_pressure_ino` | `tests/test_report_resolved_retry.py` |
+
+* `python3 scripts/evidence/k170/replay_delta_mutants.py`: 27 single-line or single-condition changes (the 14 of the table above,
+  with the two order patterns moved to the new condition, 5 more to the order, 8 remapping the cut at a hop) each fail an
+  assertion; each of the six tests passes unchanged first.
+* Python 3.9.6 (`/usr/bin/python3` on the Mac): the six tests above and `test_k170_replay_refusal.py` run and pass; the changed
+  evidence scripts compile.
+* At the same tree: `tests/test_bufpool.c` (compiled with Apple clang) OK; `drain_scratch_mutants.py` 37 of 37 killed;
+  `enomem-admission/test_discriminator.py` and `enomem-branches/run.py` PASS (28 cases); `k153/pressure_mutants.py` exit 0 with
+  13 killed and 2 survivors (signaler and waiter fence); of 274 `tests/test_*.py` that read client sources, 25 fail on the Mac,
+  the same 25 with the same last line on `f496a33c8`.
+
+Limits: the chain is checked hop by hop, never as one run. Not exercised: the real STALE send, the real repull, `report_retry_pause`,
+and the replay PUT's parity allocation in `dcache_put_now_budgeted` (with what the replay bodies do with its result on the way back).
+How often a STALE replay meets a full headroom was not measured. The new test is not in the sanitizer lists and has not been compiled
+by gcc with `-Werror`. close/fsync keep NOMEM, unchanged.
+
+Owed, recorded and not changed (review finding, from reading, no test): `pressure_changed_locked` leaves the replay threads' owner out
+of `foreign` only, not of `changed`; `put_pool_thread` does not carry the owner; a replay PUT does not raise `g_puts_done`, so replay
+progress is invisible to `published`. Residual case: a lone writer whose own REPORT is the only thing that can free memory waits to
+its deadline. Under D64 (a write waits on acknowledgement progress, not a fixed deadline) that wait is the K171 work's to redesign.
+
+## Stand-in reproducer on xorinox (2026-11-26)
+
+Verdict: **NOTRUN.** The stand-in did not fail on the failing control in 3 of 3 attempts, so it is not valid and no other arm was
+measured. Item: [K170](../k/K170.md), the row's ior reproducer. xorinox has no ior and no MPI.
+
+Source: control `6ede10a1e` (arm C) run; `ced200c52`, `4d0cab866` and this branch's `1ce21185a` built, not run. Each from
+`git archive <commit>`, `make -j16 efsd efs-fuse efs-mgmt EFS_GIT_ID=<commit>`, 3 warnings each. C binaries: `efsd` `f98c51ca...`,
+`efs-fuse` `57093445...`.
+
+Environment: Ryzen 9 7940HS (16 CPUs), 60 GB, no swap, Linux 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, libfuse 3.16.2, xfs on NVMe;
+3 members on 127.0.0.1 ports 19000-19022, TCP, one mount, `--quota 200G`, buffered I/O, default dcache limits; cluster lifecycle
+from `scripts/evidence/ior/ior_scaling.py`. Fresh stores per attempt; no efsd or EFS mount on the host before any attempt.
+
+Workload (`scripts/evidence/k170/standin_writer.py`): 16 processes, a 512 MiB file each, 2 MiB `write()` from a random buffer,
+released together by a pipe, `fsync`, `close`. Limit 200 s for the writers, 280 s for the attempt. One call is one attempt:
+
+    timeout -k 15 280 python3 standin_writer.py run --tree <tree with .commit> --arm C --attempt N --out OUT --work WORK --port-base 19000
+    python3 standin_writer.py summarize --out OUT
+    python3 standin_writer.py selftest
+
+Expected on a valid control: a `write()` ENOMEM in at least 2 of 3 attempts. Cleanup: the runner unmounts, stops its members and
+deletes its work tree; the host's build directory was deleted afterwards.
+
+| C attempt | `write()` ENOMEM | other errors, short writes | bytes of 8 GiB | wall s | MiB/s | `dcache-pressure` lines |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0 | 0 | all | 128.2 | 63.9 | 5994, all `failed=body` |
+| 2 | 0 | 0 | all | 134.4 | 60.9 | 6561, all `failed=body` |
+| 3 | 0 | 0 | all | 114.0 | 71.9 | 5718, all `failed=body` |
+
+Every member alive at the end, `efsd` and unmount rc 0, no `write-admission-fail` line.
+
+Limits: the client does not log a drain-headroom refusal, so whether the failing path was entered is unknown. These rates are about
+a seventh of the ior runs on node9900 above, and there the unfixed tree failed at 16 tasks in 1 of 8 runs. Raw logs (not in Git):
+`/Users/mike/efs-artifacts/k170x-20261127/` and the same path under `$HOME/efs-artifacts/` on xorinox, `SHA256SUMS`
+`4c3fbf42c0e03a2dc9086db49541c7a810a99605e461a94559d1316ef96f4a31`.
+
 ## Row text proposed (for the coordinator; K170 is not edited here)
 
 - Cause: Drain copies refused by the budget (live at hard+drain) made the flush return NOMEM and `fuse_write_admit_run` mapped it to ENOMEM at once; no reserve error.
 - Owed: Candidate run only; close/fsync and `fuse_unit_begin` flushes can meet the same refusal; 16-task failure rare (1 of 8), 32 tasks 2 of 4.
+- Owed: a lone writer whose own REPORT is the only thing that can free memory waits to its deadline (replay progress is not
+  counted as published); the wait is to be redesigned under D64 with K171.
 
 ## Not checked
 
