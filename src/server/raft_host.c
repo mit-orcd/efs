@@ -19701,6 +19701,9 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
        !request->q.id.session_epoch || request->q.ack>=request->q.id.seq ||
        (request->routed && request->shard>=EFS_SESSION_BITS) ||
        (!request->probe && !request->routed))return;
+#if EFS_FAULTS
+    if(!request->probe)host_fault_hold_file("EFS_FAULT_CREATE_HOLD_RETAINED_FILE");
+#endif
     uint8_t groups[2],covered=0;int ng=1;
     groups[0]=efs_raft_shard_group(efs_kv_inode_shard(request->create.parent));
     if(request->routed && request->probe) {
@@ -22198,6 +22201,9 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
         if(rc==EFS_OK)rc=efs_txn_ver_get(h->kv,fence_key,sizeof(fence_key),&fence_ver);
         if(rc!=EFS_OK)return rc;
     }
+#if EFS_FAULTS
+    host_fault_hold_file("EFS_FAULT_CREATE_HOLD_TXN_FILE");
+#endif
     psh = efs_kv_inode_shard(parent);
     lane = prow->layout==EFS_META_LAYOUT_LOCAL?0:efs_kv_dir_lane(name);
     bit = 1ull << lane;
@@ -22211,6 +22217,9 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
     rc = host_alloc_capture(h, dsh, k_alloc, &ka, alloc_before, &alloc_before_bytes);
     if (rc == EFS_OK)
         rc = efs_meta_apply_peek_alloc(h->kv, dsh, &next);
+#if EFS_FAULTS
+    host_fault_hold_file("EFS_FAULT_CREATE_HOLD_CAPTURED_FILE");
+#endif
     if (rc == EFS_OK) {
         ino = next;
         if (efs_kv_inode_shard(ino) != dsh)
