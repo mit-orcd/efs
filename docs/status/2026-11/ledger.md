@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 134 (docs)](ledger/20261127-010-wave-134.md): **merged into devel Nov 27**
 - [Known errors section (D67)](ledger/20261127-009-known-errors.md): **recorded on devel Nov 27**
 - [Wave 132 (docs)](ledger/20261127-008-wave-132.md): **merged into devel Nov 27**
 - [D66 recorded, K186 opened](ledger/20261127-007-d66-k186.md): **recorded on devel Nov 27**

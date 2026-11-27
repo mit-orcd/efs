@@ -788,6 +788,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_stage3_round_phases.py
 	python3 tests/test_stage3_measurement.py
 	python3 tests/test_p3j_private.py
+	python3 tests/test_stage3_gh_capture.py
+	python3 tests/test_stage3_h_correlation.py
 	python3 tests/test_put_ticket_batch.py
 	python3 tests/test_put_ticket_settle_apply.py
 	python3 tests/test_put_drain.py

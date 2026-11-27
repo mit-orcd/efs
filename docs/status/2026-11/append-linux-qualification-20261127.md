@@ -1,6 +1,42 @@
 # Append prepared admission — Linux qualification
 
-Verdict: **INCOMPLETE — final integrated gates running.** The cleanup-only accounting correction passes 11 Linux controls and all 48 corrected repetitions. Final-source builds and 35 focused checks pass. Required full native host lanes, final-source sanitizers and mounted/topology gates remain open. Earlier failed and incomplete runs are retained below.
+Verdict: **INCOMPLETE — remaining native and sanitizer gates running.**
+
+Current runtime source is `65615f71e15302ee28f44701b42d3c567b09df3e`;
+archive SHA-256 `d9c088b0f7c1f1bd57ffdaaf47d728a002f2da3998d6df47c3b8dd6834b5bcee`.
+Integration `300dca8c5` additionally merges devel `e712d5127` documentation;
+`src`, `include`, `tests`, `Makefile` and `scripts` are byte-identical to the
+qualified source. This does not relabel historical runs as testing that merge.
+The subsequent G/H merge adds two independent test commands and private capture
+tooling; its delta is validated separately and is not included in the historical
+885-command run. Product source and public headers remain unchanged.
+
+| Gate on current runtime source | Verdict and evidence |
+| --- | --- |
+| fstor007 normal/fault builds and fault fixture | PASS; g7-build and g7-fixture-build |
+| Post-build append controls | PASS, 35 commands, zero skips; g7-postbuild |
+| Full native, fstor007 | INCOMPLETE, 885 commands, FAIL 0, NOTRUN 3 declared host limits; two timing overruns |
+| Isolated CRC32 and rename-open diagnostics | PASS, three repetitions each; original full run remains INCOMPLETE |
+| Mounted prefix/EOF, remount, concurrency and peer truncate | PASS; g7-append-mounted |
+| Short-copy and pre-reservation copy refusal | PASS; g7-append-copy |
+| Pressure release and expiry | PASS; g7-append-release and g7-append-deadline |
+| Four-writer, step-down and lost-reservation failover | PASS, all three; g7-failover |
+| Declared Stage 2 loopback-3 | PASS, all eight requested gates; g7-stage2; three members on one host, not distributed topology |
+| Required second native host and full timing closure | OPEN |
+| Third-host broad and focused sanitizers | RUNNING; prior-source sanitizer results below remain historical |
+| Final merge and bulk cleanup | OPEN |
+
+Current receipts are under
+`fstor007:~/efs-artifacts/append-final-20261127-fstor007/g7-*`.
+Every passing stage above closed with no remaining processes or mounts and
+no accounting failures. The full native attempt also closed empty and had no
+accounting failures, but its timing verdict remains INCOMPLETE.
+
+### Historical qualification and original failures
+
+The sections below retain their original source identities and verdicts.
+References to a final source within a historical attempt mean that attempt's
+source, not the current integration. Corrected reruns do not erase failures.
 
 The private integration starts at devel `19bdc27db5ad9fa86ecfce9b14e4d32cb517590d`.
 It preserves K170 nonappend refusal and the devel latch/reclaim corrections.
@@ -364,7 +400,7 @@ exit 0, no remaining PIDs, mounts or guard failures. This closes those
 isolated repetition checks on 1ff45d0, not the final integrated full-suite gate.
 
 
-### Final integrated source and active gates
+### Historical g5 integrated source and gates
 
 Candidate `f0b4a04ced48b9a3c6376d31ca425acab66c4fb7` merges devel wave 131
 `04793a68d605b06ee77fd02554fd928f1625e541` before final runtime checks.
@@ -504,3 +540,37 @@ original 22.6-second result. Test workload, internal assertions, outer resource
 limits and 20-second budget are unchanged. K38 remains in its original pool.
 The original failed control and corrected full runner-control logs are retained
 as stop-scheduler-red/green; both runtime timing failures stay in this summary.
+
+
+### Current g7 full and mounted receipts
+
+On source `65615f71e15302ee28f44701b42d3c567b09df3e`, the fstor007 full run
+completed 885/885 in 1,847 seconds plus 14 seconds build: FAIL 0, NOTRUN 3,
+STATUS INCOMPLETE, OVERBUDGET 2. The unchanged host limits are absent cluster
+scripts, absent valgrind headers, and unavailable live RDMA hardware.
+CRC32 exceeded its 1-second budget (rounded display 1.0s); K131 rename-open
+took 30.7s against 30s. Original summary/timings/commands/build and enumeration
+logs remain in `g7-full/retained`. Accounting: 474 successful samples,
+peak 5,810,409,472 bytes, maximum scan 4.529738 seconds; no guard failures.
+
+The separately hashed `review-timing-controller.py` runs the same binaries
+and unchanged test budgets, three times each. CRC32 PASS in
+0.612521/0.612344/0.612179s; rename-open PASS in
+25.340994/26.629679/25.569039s. Empty closure and no guard failures.
+These diagnostic passes do not convert the full attempt to PASS or establish
+contention as the sole cause. The complete native timing gate remains open.
+
+Current-source failover PASS: W52 20,000 records/four writers 258.252s;
+step-down 8,000 records/four writers 217.456s; lost reservations 2,000 records
+with a peer writer 44.577s. Stage 2 PASS in 124.854s: identity, topology,
+b-checks, posix-core, posix-2client, posix-durability, e1-manifest and
+e2-client-stop, selected through `scripts/qualify_matrix.json` / `loopback-3`.
+All used the committed controller commands recorded in each rows.jsonl.
+
+Current normal binary SHA-256: efsd
+`0392925415ed8edfa2faefecd913e39ab9ad8b35be59cbc096714755744fe4d5`;
+efs-fuse `1aa8558c8d79e930de3cb829029ef60bb32c044bd92f98816d4e2c6ea7c401b0`.
+Fault binaries: efsd
+`c88ea5a686d65f8da165f9930aa95a6135dbece95d19c0b0e16b41d742dac811`;
+efs-fuse `7151f7a90106e1040da2ed35664fdfce4a7afc96eaa6f40df8be67b49de72068`.
+Complete binary manifests remain in `g7-build`.
