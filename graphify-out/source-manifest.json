@@ -498,6 +498,7 @@
     "scripts/evidence/p3k/preflight.py": 1,
     "scripts/evidence/pack-dup-variance/runab.sh": 1,
     "scripts/evidence/pk/before.py": 2,
+    "scripts/evidence/pk/figures.py": 3,
     "scripts/evidence/pk/in_range.py": 1,
     "scripts/evidence/pk/instrument.py": 2,
     "scripts/evidence/pk/run.py": 17,
@@ -2700,6 +2701,7 @@
     "scripts/evidence/p3k/preflight.py": "88a1cb22d181d1be2ff60cd7ceaf1704775502fc468635d4761401a71e9500be",
     "scripts/evidence/pack-dup-variance/runab.sh": "34f1950d677a470fa5f49fd34d8e3e5ce273e97d85ce6dfb7f7fbc6bc2d55ce9",
     "scripts/evidence/pk/before.py": "d7c5cc15743645a1780e0aacf1568756b6f7b3101e031d3d41a5b3961e0f4534",
+    "scripts/evidence/pk/figures.py": "481da487b2e047584fce07fac941a4ec96427f5ec3e44aae2eae01d44e55a7e5",
     "scripts/evidence/pk/in_range.py": "e4030d79538541f04ea2e2846454fb349f84eb61100213e1295e87ac5f951118",
     "scripts/evidence/pk/instrument.py": "eeaaf000f5e89c3fd343da6a724839915d106f8fed1595813dbb40a7a7da9bc4",
     "scripts/evidence/pk/run.py": "3fd142d1ad8b70e55da382f73f1548726df368e472a35171be4e7b0902e24360",
@@ -4371,10 +4373,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3273
+    "calls": 3275
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "e589bc9a623e04a733bc10977245207f91f5750a"
+  "source_commit": "cdad5d23d92f1fedd9d7a4eeb4403b5137f68f4f"
 }

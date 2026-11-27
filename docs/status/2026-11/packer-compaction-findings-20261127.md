@@ -137,7 +137,7 @@ Found live in the first round: on `1004de13a`, while apply was held, the sweep p
 - **Reclaim bound.** While the cluster stays idle, a passed-over segment is reclaimed up to ten idle periods plus the wait for the next batch after its file closes: 600 to 660 s at the product's 60 s (computed; measured 150 s at 20 s). The coordinator accepted this as a reclaim schedule. A busy cluster runs no idle batch.
 - **Remaining rise.** A file opened or changed between the movability check and the switch leaves its record cancelled in the output (dead bytes there) and live in the source, whose other records have moved.
 - One record that cannot move keeps its whole source out, also one just unlinked and not yet reaped, or released between the scan and the check. Such a segment could not have been freed before it either.
-- **Member down.** A degraded segment write sets the backoff, so compaction now writes one degraded segment per backoff (30 s) instead of a batch of them.
+- **Member down** (read from code). A degraded segment write sets the backoff, so compaction, an operator request included, now writes one degraded segment per backoff (30 s) at most instead of a batch of them.
 - Batches do more: about 6,900 records per group per batch in `holes` against about 2,400, so index-dirtying LANE writes come in larger bursts over fewer minutes. Not measured against the index age bound under D4.
 - Passes that only pass candidates over count toward a batch's 256 and a manual compaction request.
 - A held segment is still read to learn it is held, once per ten idle periods.
@@ -156,7 +156,7 @@ Found live in the first round: on `1004de13a`, while apply was held, the sweep p
 
 ## Not verified
 
-`make test-all` and sanitizers; more than one host, RDMA, direct I/O; the daily window; a leader change during compaction; more than about 1,700 segments or many thousands of held ones; physical fragment deletion (all byte figures are ledger bytes of active segments). Only in the model test, never against live daemons: a source with only some records movable (the `stuck` sets are packed separately), a lease taken between check and switch (not in the model either), the unreadable pass-over, a lost cancel, and the cancel resume and step-over. `converge` was not rerun after the review changes.
+`make test-all` and sanitizers; more than one host, RDMA, direct I/O; the daily window; a leader change during compaction; more than about 1,700 segments or many thousands of held ones; physical fragment deletion (all byte figures are ledger bytes of active segments). Only in the model test, never against live daemons: the batch stopping at a backoff (`pending` ran no compaction pass; the K37 repeats show only no slowdown), a source with only some records movable (the `stuck` sets are packed separately), a lease taken between check and switch (not in the model either), the unreadable pass-over, a lost cancel, and the cancel resume and step-over. `converge` was not rerun after the review changes.
 
 ## Evidence
 
