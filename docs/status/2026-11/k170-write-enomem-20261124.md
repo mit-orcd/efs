@@ -1,5 +1,12 @@
 # K170: a write under cache pressure fails with ENOMEM instead of waiting
 
+State on devel `0fc2c0748` (2026-11-27): **OPEN, FAIL: a flush that `write()` runs itself still fails at once, with `ENOMEM`** (unit probe) or `EIO` (from reading); see
+[State on devel](#state-on-devel-0fc2c0748-2026-11-27). K171 as of `176d6b2c7` does not change this:
+[K171 and the open paths](#k171-and-the-open-paths-2026-11-27).
+
+ior comparison on devel `5360d98ee` (2026-11-27): **NOTRUN, not a reproducer** (the control failed in 2 of 48, under the 3 fixed in
+advance); see [the run](#ior-comparison-on-node9900-design-fixed-2026-11-27). The verdict below is the earlier branch rounds'.
+
 Verdict: **NOTRUN for the round after `ab5a58865` (small-budget reserve, self-wake classification, error precedence, TSan entry): coded, host runs pending; the numbers below are for `ab5a58865`. At `ab5a58865`: PASS on node9900 and fstor007 for the final head (unit test, 13 of 13 mutants, `make test`, TSan, ASan, K153 mutants; five quiet
 32-task pairs: devel failed 1 of 5 with `write() ENOMEM`, the fix 0 of 5, throughput within the spread). The cause rests on a trace at 32 tasks and on the unit test, not on a log of the failing 16-task run: the
 `stage=buffer` line P1 saw is consistent with it, not proof. Devel failed 1 of 8 at 16 tasks and 2 of 4 at 32 (node9900 1 of 3, fstor007
@@ -278,8 +285,8 @@ its deadline. Under D64 (a write waits on acknowledgement progress, not a fixed 
 
 ## Stand-in reproducer on xorinox (2026-11-26)
 
-Verdict: **NOTRUN.** The stand-in did not fail on the failing control in 3 of 3 attempts, so it is not valid and no other arm was
-measured. Item: [K170](../k/K170.md), the row's ior reproducer. xorinox has no ior and no MPI.
+Verdict: **NOTRUN: not a reproducer.** The stand-in did not fail on the failing control in 3 of 3 attempts, so it is not valid, shows
+nothing either way about any tree, and no other arm was measured. Item: [K170](../k/K170.md), the row's ior reproducer. xorinox has no ior and no MPI.
 
 Source: control `6ede10a1e` (arm C) run; `ced200c52`, `4d0cab866` and this branch's `1ce21185a` built, not run. Each from
 `git archive <commit>`, `make -j16 efsd efs-fuse efs-mgmt EFS_GIT_ID=<commit>`, 3 warnings each. C binaries: `efsd` `f98c51ca...`,
@@ -312,16 +319,381 @@ a seventh of the ior runs on node9900 above, and there the unfixed tree failed a
 `/Users/mike/efs-artifacts/k170x-20261127/` and the same path under `$HOME/efs-artifacts/` on xorinox, `SHA256SUMS`
 `4c3fbf42c0e03a2dc9086db49541c7a810a99605e461a94559d1316ef96f4a31`.
 
-## Row text proposed (for the coordinator; K170 is not edited here)
+## ior comparison on node9900 (design fixed 2026-11-27)
 
-- Cause: Drain copies refused by the budget (live at hard+drain) made the flush return NOMEM and `fuse_write_admit_run` mapped it to ENOMEM at once; no reserve error.
-- Owed: Candidate run only; close/fsync and `fuse_unit_begin` flushes can meet the same refusal; 16-task failure rare (1 of 8), 32 tasks 2 of 4.
-- Owed: a lone writer whose own REPORT is the only thing that can free memory waits to its deadline (replay progress is not
-  counted as published); the wait is to be redesigned under D64 with K171.
+Verdict: **NOTRUN: all 48 pairs ran and the comparison is not a reproducer.** The control showed ENOMEM in 2 of 48 attempts, under the
+3 fixed for the [extension](#extension-to-48-pairs-fixed-2026-11-27), so devel's 0 of 48 shows nothing about the fix. The first 12
+pairs had stopped at their own gate (control 1 of 12, under 2). Item: [K170](../k/K170.md), the row's ior reproducer on what
+devel carries. Design: coordinator, fixed before the run; script `scripts/evidence/k170/ior_pairs.py`, whose header states the
+counting rules. Outcome under [Result](#result-2026-11-27) (first 12 pairs) and [Extension result](#extension-result-2026-11-27) (all 48).
+
+Arms: C = control `6ede10a1e`, D = devel `5360d98ee`. Shape: node9900, 3 loopback members on port base 19300, one mount, TCP,
+ior 4.0.0, 512 MiB per task, 2 MiB transfers, default dcache limits, `--quota 200G`; one harness copy (arm D's
+`scripts/evidence/ior/ior_scaling.py`, all four phases, hard phase 10 segments) for both arms. Order C D C D; 12 attempts per arm at
+32 tasks, then 16 per arm at 16 tasks. An attempt starts when the 1-minute load is under 2 (up to 10 minutes, else the run stops).
+
+Expected checks, fixed before the run: C shows ENOMEM in at least 2 of 12 attempts at 32 tasks, else the run stops there and proves
+nothing (NOT A REPRODUCER). Valid and D with no ENOMEM in any attempt at both sizes: the row can move to VERIFY. Any ENOMEM on D, in
+any call or phase: OPEN, with that attempt's logs. EAGAIN, EIO, short counts (K172, K176) and close failures (K171) are counted per arm
+and not held against K170. An ior failure ends the attempt, so each arm also reports how many attempts finished the easy write; zero
+ENOMEM on D is only as strong as that number. A void attempt (setup failure) or a load stop is not one of the counted attempts.
+Limit: ior prints no errno for a failed `close()`, so an ENOMEM at close is seen only if the client log has an `rc=-12` line, which the
+summary lists and does not count.
+
+Commands of the first 12 pairs (script at `ee27e815a`), on the Mac in bash, from the root of a checkout that holds this script (ORCD access only through the coordinator's socket
+wrapper `$O`):
+
+    O=/Users/mike/git/efs/.claude/coord-scripts/orcd
+    R=/tmp/efs-k170-ior-20261127
+    build() { COPYFILE_DISABLE=1 git archive "$2" | gzip | $O node9900 "mkdir -p $R/$1 && tar -xz -C $R/$1 && echo $2 > $R/$1/.commit" &&
+      $O node9900 "cd $R/$1 && EFS_FUSE_PREFIX=/data1/efs/deps/libfuse make -j32 efsd efs-fuse efs-mgmt EFS_GIT_ID=$2 > build.log 2>&1"; }
+    build C 6ede10a1e; build D 5360d98ee
+    $O node9900 "cat > $R/ior_pairs.py" < scripts/evidence/k170/ior_pairs.py
+    $O node9900 "python3 $R/ior_pairs.py selftest | tail -1; ss -ltn | grep -c ':1930[0-2] '; df -h /tmp; screen -ls; pgrep -af 'efsd|efs-fuse|ior'"
+
+On the host (expected before the start: `selftest ok`, no listener on those ports, no other session's cluster or gate):
+
+    R=/tmp/efs-k170-ior-20261127; mkdir -p $R/tmp; cd $R
+    SCREENDIR=$HOME/.screen screen -dmS efs-k170-ior bash -c 'unset EFS_FUSE_PREFIX; R=/tmp/efs-k170-ior-20261127
+      A=$HOME/efs-artifacts/k170-20261124/ior-20261127; mkdir -p $A
+      TMPDIR=$R/tmp python3 $R/ior_pairs.py run --harness $R/D/scripts/evidence/ior/ior_scaling.py --c $R/C --d $R/D \
+        --ior $HOME/efs-tools/ior-4.0.0/bin/ior --mpiexec $HOME/anaconda3/bin/mpiexec --out $A --work $R/work >> $A/run.log 2>&1
+      echo $? > $A/done'
+
+Before the start, on the host, the classifier reads the captured ENOMEM failure of Nov 25 (pair 1, devel; its ENOMEM line has not
+been a test fixture so far). Expected: `ior_enomem` and `client_enomem` both true. `unmount_rc` and `efsd_rc` show whether such a
+failure leaves a client that stops cleanly; if not, the script's leftover check will stop the run at each such attempt.
+
+    cd /tmp/efs-k170-ior-20261127 && python3 - <<'EOF'
+    import glob, json, os
+    from ior_pairs import classify
+    d = glob.glob(os.path.expanduser('~/efs-artifacts/k170-20261124/pairs/ior-1-devel/*-n3-r1'))[0]
+    read = lambda p: open(p, errors='replace').read()
+    res = json.loads(read(d + '/result.json'))
+    ior = {os.path.basename(p)[4:-4]: read(p) for p in glob.glob(d + '/ior-*.log')}
+    print(json.dumps(classify(ior, read(d + '/efs-fuse-mnt0.log'), bool(res['errors'])), indent=1))
+    print({k: res.get(k) for k in ('errors', 'unmount_rc', 'efsd_rc', 'MBs')})
+    EOF
+
+After the first pair, read its two rows: the easy write of a clean attempt is expected near the Nov 25 range (407 to 467 MiB/s), and the
+two arms' `efsd` hashes differ. Expected duration 2 hours or more: the Nov 25 attempts at 32 tasks started about 3 minutes apart, load
+wait included.
+
+Afterwards: `cd $A && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS`; copy `summary.txt`,
+`attempts.jsonl`, `run.log` and `SHA256SUMS` to `/Users/mike/efs-artifacts/k170-20261124/ior-20261127/`. Cleanup: confirm no process
+and no mount under `$R`, then `~/bin/edelete --force --delete /tmp/efs-k170-ior-20261127` (that exact path; other `efs-k170-*` trees
+belong to others). The script removes a failed attempt's work tree itself after the same check.
+
+### Result (2026-11-27)
+
+node9900, 10:43Z to 11:53Z, script at `ee27e815a` (sha256 `0f7b7d68...f89b14a`). Binaries (sha256 prefixes; 3 build warnings per tree):
+C `efsd` `565b524351a2cfcc`, `efs-fuse` `922a3431e4bcc38c`, `efs-mgmt` `eae1afe4ee2c`; D `efsd` `f2de90ee390ca52c`, `efs-fuse`
+`50db9bea682e34c6`, `efs-mgmt` `8978803ebf0a`. Buffered I/O through the mount (no `O_DIRECT` in the logged write flags). The harness
+counted no foreign process in any of the 24 attempts (it leaves out the orcd-mini client, which was on the host and was not touched). The 1-minute load
+before an attempt was 0.91 to 1.98 (the 5-minute figure rose to about 7 from the run itself). Before the start the classifier found
+`ior_enomem` and `client_enomem` both true on the Nov 25 capture, whose client and members had stopped with rc 0.
+
+| Tasks | Arm | Attempts | ENOMEM | Short counts | EAGAIN, EIO, close, fsync, other | Easy write finished | Easy MiB/s median (min..max) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 32 | C `6ede10a1e` | 12 | 1 | 1 (the same attempt) | 0 | 11 | 427 (409..462) |
+| 32 | D `5360d98ee` | 12 | 0 | 0 | 0 | 12 | 427 (399..455) |
+| 16 | C, D | NOTRUN (the gate stopped the run) | | | | | |
+
+The failure, `np32-09-C` (started 11:32:17Z, load 1.71), in the easy write: ior `write() ... failed Cannot allocate memory` and partial
+writes of 1048576 of 2097152 bytes, then ior rc=143. The client log has 19 lines `write-admission-fail entry=write_buf stage=buffer
+... rc=-12`, each with 29.1 to 29.8 s still left before its own deadline; the `dcache-pressure` lines around them read `failed=body`,
+`request=5242880`, `limit=402653184`, `backing=335544320`. The client and the three members stopped with rc 0.
+All 19 ior `partial write()` lines (8 returned 1048576 of 2097152 bytes, 11 returned -1) match one refusal each by offset: the
+refused 1 MiB request is the second half of a short write or the start of a failed one. So the short counts are this ENOMEM, not a
+separate error. The attempt's `valid: false` is the failed easy write itself.
+
+Each attempt, easy write MiB/s and the 1-minute load before it:
+
+| Pair | C MiB/s | C load | D MiB/s | D load |
+| --- | --- | --- | --- | --- |
+| 1 | 443.6 | 0.91 | 454.1 | 1.81 |
+| 2 | 462.5 | 1.93 | 398.8 | 1.98 |
+| 3 | 416.0 | 1.87 | 451.0 | 1.82 |
+| 4 | 408.7 | 1.83 | 430.2 | 1.78 |
+| 5 | 422.5 | 1.82 | 423.0 | 1.88 |
+| 6 | 440.6 | 1.85 | 417.1 | 1.93 |
+| 7 | 426.9 | 1.81 | 428.0 | 1.98 |
+| 8 | 426.9 | 1.78 | 425.7 | 1.85 |
+| 9 | ENOMEM, no figure | 1.71 | 421.4 | 1.58 |
+| 10 | 457.3 | 1.74 | 454.7 | 1.97 |
+| 11 | 433.1 | 1.70 | 436.5 | 1.95 |
+| 12 | 423.5 | 1.72 | 406.7 | 1.80 |
+
+Lines of `np32-09-C`: the first six that the classifier kept from `ior-easy_write.log`,
+
+    WARNING: task 29, partial write(), 1048576 of 2097152 bytes at offset 16777216
+    WARNING: task 0, partial write(), 1048576 of 2097152 bytes at offset 0
+    WARNING: write(29, 0x7f6efda5c000, 2097152) failed Cannot allocate memory
+    WARNING: write(29, 0x7fdd5e0e2000, 2097152) failed Cannot allocate memory
+    WARNING: task 28, partial write(), 1048576 of 2097152 bytes at offset 10485760
+    WARNING: write(29, 0x7f2c8183b000, 2097152) failed Cannot allocate memory
+
+and from the client log, in order (date and the metadata fields cut):
+
+    11:32:20.910Z dcache-pressure live=308674560 reserved=0 backing=335544320 limit=402653184 request=5242880 ... failed=body
+    11:32:21.646Z write-admission-fail entry=write_buf stage=buffer ino=12325 size=1048576 offset=17825792 flags=32770 rc=-12 now_ms=6191000770 deadline_ms=6191030024
+    11:32:21.647Z dcache-pressure live=335544320 reserved=0 backing=335544320 limit=402653184 request=5242880 ... failed=body
+    11:32:21.647Z write-admission-fail entry=write_buf stage=buffer ino=86053 size=1048576 offset=1048576 flags=32770 rc=-12 now_ms=6191000770 deadline_ms=6191030024
+    11:32:21.647Z write-admission-fail entry=write_buf stage=buffer ino=131109 size=1048576 offset=0 flags=32770 rc=-12 now_ms=6191000771 deadline_ms=6191030033
+    11:32:21.647Z background-pressure ino=4133 rc=-2 retained
+
+D's 0 of 12 shows nothing: an arm failing at C's rate seen here (1 in 12) would give 0 of 12 about one time in three, (11/12)^12 = 0.35.
+If that were the true rate, a control would reach the 2 of 12 gate only about one time in four.
+
+Raw output, not in Git: `~/efs-artifacts/k170-20261124/ior-20261127/` on the ORCD shared home; sha256 of its `SHA256SUMS`
+`c426a9e73f6bd1e9bef81499585b8d13c9c5c7c38297d0cb562df79e0cf0edd1`, verified there; the failing client log
+(`np32-09-C/np32-09-C-n3-r1/efs-fuse-mnt0.log`) `c28e85e6f1ee33085a669c304510c9eb9866aa761dadbdc84638a3d14824b9a7`. `summary.txt`,
+`attempts.jsonl` and `run.log` are also under `/Users/mike/efs-artifacts/k170-20261124/ior-20261127/`, checked against those sums.
+`/tmp/efs-k170-ior-20261127` was deleted (`edelete`, 0 errors); no process or mount of the run and no listener on a 19xxx port is left.
+
+### Extension to 48 pairs (fixed 2026-11-27)
+
+Verdict: **NOTRUN, run and not a reproducer** ([result](#extension-result-2026-11-27)). Fixed by the coordinator after seeing the first 12 pairs, which count in the result: 36 more alternated pairs at
+32 tasks, same shape, same two commits, no 16-task block. Pooled, 48 attempts per arm. Valid if C shows ENOMEM in at least 3 of its
+48. Valid and D with ENOMEM in 0 of 48: K170 moves to VERIFY. Any ENOMEM on D: the row stays OPEN, with that attempt's logs, whatever
+C shows (this last clause was fixed with the script, before the start). C under 3 of 48 with D clean: the reproducer no longer
+reproduces on this host and the coordinator decides the row on the deterministic tests. Other write errors are counted separately.
+
+Worked out before the run, for a valid one (they do not apply to the result): chance of D passing with no change in behaviour: at a control rate of 1 in 12, 48 clean attempts occur about 1.5 percent of the time,
+(11/12)^48; at the lowest rate that passes the gate, 3 in 48, about 4.5 percent, (15/16)^48. Both assume independent attempts, and
+neither allows for the extension having been chosen after 12 clean D attempts were seen. At 1 in 12 the control meets the gate (2 or
+more further failures in 36 attempts) about four times in five.
+
+Devel moved to `04793a68d` (wave 131) after the first 12 pairs; `git diff 5360d98ee 04793a68d -- src/client efs_fuse` is empty, so D
+stays `5360d98ee` for comparability.
+
+Shared-host rule (coordinator, fixed after another workstream's compile was found on node9900 and before any extension attempt; it
+applies to pairs 13 and up, in both arms; the first 24 rows predate it and count). The load and the `efsd`, `efs-fuse`, `cc1` and
+`make` processes outside the run's own process tree are recorded at an attempt's start and end. An attempt that saw a foreign `efsd`
+or compile process is `shared`: counted in neither arm and replaced after the plan, at most 12 replacements (a cap hit is reported).
+`efs-fuse` is only recorded (the orcd-mini client is always mounted). An attempt starts only with the load under 2 and no foreign
+`efsd` or compile; after 10 minutes without that the run stops. Two additions of the script's author: samples also every 5 s during
+the attempt, and a D ENOMEM that falls in a shared attempt, with none in a counted one, makes the finished run UNDECIDED, never
+VERIFY.
+
+Aborted first start: 14:37:54Z, with another run (`append-q27-node9900`) compiling on the host; stopped at 14:38:08Z while the
+harness was still waiting, no attempt launched, `attempts.jsonl` unchanged. `run.log` keeps the traceback of that stop.
+
+Commands: script at `e14a2ff0d` (sha256 `1a966d0e...c9cf`); build both trees and copy it as above, at the same path `$R` (the first
+run's trees were deleted), adding the first run's build times, `EFS_BUILD_TIME=2026-11-27T10:41:16Z` for C and `10:42:31Z` for D:
+the build compiles its time in, and with those all six binaries came out byte-identical to the first run's (sha256 prefixes above).
+Then, on the host, keep the first run's files under new names and resume into the same directory:
+
+    A=$HOME/efs-artifacts/k170-20261124/ior-20261127
+    for f in attempts.jsonl summary.txt run.log SHA256SUMS; do cp -n $A/$f $A/$f.first12; done; mv -n $A/done $A/done.first12
+    sha256sum $A/attempts.jsonl.first12 $A/SHA256SUMS.first12   # 8f0efe9e..., c426a9e7...
+
+and start the same screen command: the script skips the 24 recorded attempts and runs `np32-13-C` to `np32-48-D`. Expected duration
+about 3.5 hours (the first 24 attempts took 70 minutes), more with replacements and waits. Afterwards `head -n 24 attempts.jsonl | sha256sum` still gives `8f0efe9e...`,
+and the sums and cleanup are as above.
+
+### Extension result (2026-11-27)
+
+node9900, 14:46:04Z to 18:34Z (first attempt 14:51:45Z, after the load wait), script at `e14a2ff0d` (checked by hash before the start,
+as were the six binaries and the first 24 rows). All 96 attempts are counted: **none was shared, none excluded, no replacement run**
+(cap 12). Pairs 13 to 48: 879 host samples, no foreign `efsd`, `cc1` or `make` in any of them. The 5 s scan applies to those pairs in
+both arms, not to the first 12.
+
+| Tasks | Arm | Attempts | ENOMEM | Short counts | EAGAIN, EIO, close, fsync, other | Easy write finished | Easy MiB/s median (min..max) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 32 | C `6ede10a1e` | 48 | 2 | 2 (the same attempts) | 0 | 46 | 427 (372..464) |
+| 32 | D `5360d98ee` | 48 | 0 | 0 | 0 | 48 | 419 (364..455) |
+
+**Not a reproducer:** valid needed ENOMEM in 3 of the control's 48. D's clean arm is not evidence for the fix: an arm failing at the
+control's observed rate would be clean in 48 attempts about 13 percent of the time, (46/48)^48, assuming independent attempts. The
+coordinator decides the row on the deterministic tests. Write failures in the raw `ior` logs of all 96 attempts appear in
+`np32-09-C` and `np32-24-C` only, and `write-admission-fail` lines in those two client logs only.
+
+The second failure, `np32-24-C` (started 16:00:50Z, load 1.70), in the easy write: 10 ior `failed Cannot allocate memory` lines and 15
+`partial write()` lines (5 returned 1048576 of 2097152 bytes, 10 returned -1). The client log has 15
+`write-admission-fail entry=write_buf stage=buffer ... rc=-12` lines (the first at 16:00:54.050Z), each with 29.4 to 29.6 s left
+before its own deadline, `dcache-pressure ... failed=body` lines before them and no `write-pressure-exhausted` line. The client and
+the three members stopped with rc 0. Lines were not matched one to one by offset for this attempt.
+
+All counts of the ior shape (512 MiB per task, 2 MiB transfers) on builds without the fix, node9900, attempts with ENOMEM per build:
+16 tasks 1 of 1 on `ee69fc295` (`ctl2/np16-n3-r1`, the one such run in session P1's kept records; the row said 2 of 2 before) and
+1 of 8 on `d8c094684`; 32 tasks 1 of 3 on `d8c094684`, 1 of 5 on `ec999268e`, 2 of 48 on `6ede10a1e`. 14 tasks, and 16 tasks at 1 MiB
+transfers, passed one run each on `ee69fc295`.
+
+Pairs 13 to 48, easy write MiB/s and the 1-minute load before the attempt (pairs 1 to 12 are in the table above):
+
+| Pair | C MiB/s | C load | D MiB/s | D load |
+| --- | --- | --- | --- | --- |
+| 13 | 416 | 1.97 | 455 | 1.73 |
+| 14 | 431 | 1.84 | 435 | 1.89 |
+| 15 | 452 | 1.86 | 399 | 1.98 |
+| 16 | 438 | 1.89 | 435 | 1.85 |
+| 17 | 396 | 1.88 | 435 | 1.86 |
+| 18 | 419 | 1.89 | 421 | 1.96 |
+| 19 | 431 | 1.89 | 406 | 1.86 |
+| 20 | 454 | 1.92 | 417 | 1.96 |
+| 21 | 428 | 1.84 | 417 | 1.74 |
+| 22 | 453 | 1.76 | 435 | 1.95 |
+| 23 | 419 | 1.69 | 435 | 1.96 |
+| 24 | ENOMEM, no figure | 1.70 | 449 | 1.56 |
+| 25 | 434 | 1.74 | 426 | 1.88 |
+| 26 | 464 | 1.76 | 430 | 1.81 |
+| 27 | 445 | 1.72 | 429 | 1.71 |
+| 28 | 399 | 1.99 | 433 | 1.78 |
+| 29 | 398 | 1.73 | 384 | 1.78 |
+| 30 | 443 | 1.69 | 436 | 1.97 |
+| 31 | 394 | 1.95 | 364 | 1.69 |
+| 32 | 391 | 1.86 | 391 | 1.95 |
+| 33 | 430 | 1.97 | 400 | 1.76 |
+| 34 | 388 | 1.76 | 380 | 1.74 |
+| 35 | 372 | 1.96 | 402 | 1.87 |
+| 36 | 399 | 1.99 | 430 | 1.87 |
+| 37 | 418 | 1.93 | 420 | 1.81 |
+| 38 | 420 | 1.98 | 397 | 1.99 |
+| 39 | 441 | 1.90 | 408 | 1.70 |
+| 40 | 454 | 1.92 | 390 | 1.79 |
+| 41 | 377 | 1.86 | 375 | 1.73 |
+| 42 | 420 | 1.93 | 387 | 1.92 |
+| 43 | 428 | 1.76 | 403 | 1.77 |
+| 44 | 401 | 1.77 | 397 | 1.86 |
+| 45 | 433 | 1.89 | 375 | 1.75 |
+| 46 | 442 | 1.84 | 401 | 1.90 |
+| 47 | 402 | 1.98 | 376 | 1.77 |
+| 48 | 407 | 1.88 | 400 | 1.88 |
+
+Raw output, not in Git: the same directory, `~/efs-artifacts/k170-20261124/ior-20261127/` on the ORCD shared home (305 MB). sha256 of
+its final `SHA256SUMS` (1228 files, verified there) `8211dd8ece9b2bcad8a80e9dc5c760e8a1d6f726666586ef3d6db1f021437aba`;
+`attempts.jsonl` `25e1b59cd3fbcfeea7a1e252d0f834c190f9979cb3c740781714f658b32c6410`; client log of `np32-24-C`
+`fbabe855c09b1b3c5d5713983df78f6456deb59dfdca69525f7a882d03ecb82a`, its `ior-easy_write.log`
+`442e40d8389b16bd85fbe025db1b89091ee68aa73d32b621716ef8cde4dd415b`. The first run's records are kept as `*.first12` and `done.first12`
+(`SHA256SUMS.first12`, `c426a9e7...`, lists them under their old names, and `attempts.jsonl` and `run.log` have grown since);
+`done.aborted-1438` is the aborted start's. The first 24 rows of `attempts.jsonl` are unchanged (`8f0efe9e...`). `summary.txt`,
+`attempts.jsonl`, `run.log` and `SHA256SUMS` are also on the Mac under `/Users/mike/efs-artifacts/k170-20261124/ior-20261127/`, with
+the first run's under `*.first12`.
+
+Cleanup (18:36Z): the run's screen had ended; no process had its executable or working directory under
+`/tmp/efs-k170-ior-20261127`, and no mount of it was left; the tree was deleted (`edelete`, 0 errors). `efsd` count on the host 0. The
+orcd-mini client mount (one `efs-fuse`), the other owner's `/tmp/efs-k170-q25-*` and a dead screen of another workstream were left alone.
+
+## State on devel `0fc2c0748` (2026-11-27)
+
+Verdict: **FAIL for the row's invariant; proposal OPEN.** Item: [K170](../k/K170.md). Mac, macOS arm64, Apple clang, Python 3.15; no
+cluster, mount or network; no host run. Source: `claude/k170-ior` after merging devel `0fc2c0748` (`src`, `include`, `tests`,
+`Makefile` identical to devel).
+
+**Tests.** From the tree root, each `python3 tests/<name>.py`; all 23 PASS: `test_k170_drain_scratch`, `test_k170_replay_refusal`,
+`test_replay_fan_budget`, `test_write_gate_refusal`, `test_put_pool_budget`, `test_append_prepared`, `test_append_reserve_budget`,
+`test_append_extent`, `test_append_stage_order`, `test_write_acceptance_gate`, `test_write_budget`, `test_pressure_wait_budget`,
+`test_pressure_admission`, `test_pressure_cohort`, `test_pressure_signals`, `test_pressure_notifications`,
+`test_pressure_contention`, `test_stale_recovery`, `test_report_resolved_retry`, `test_k122_report_loop`, `test_w155_report_resolve`,
+`test_client_memory`, `test_pub_units`. `scripts/evidence/k170/drain_scratch_mutants.py`: exit 0, 37 of 37 killed.
+`scripts/evidence/k170/replay_delta_mutants.py`: exit 0, 27 mutants, 0 not killed. Linux, recorded and not rerun: `src` and `include`
+equal `65615f71e`, whose full native suite (885 commands, FAIL 0, fstor007 and node9901) and ASan/UBSan and TSan lanes (intel1) are in
+the [append qualification](append-linux-qualification-20261127.md); `tests` has since gained only the two Stage 3 capture tests.
+
+**On the old build `6ede10a1e`** (its `git archive`, with devel's `tests/` over it): `test_write_gate_refusal` fails on behaviour, but
+with `EIO` where `EAGAIN` is expected, not on `ENOMEM`. `test_k170_drain_scratch` stops at a source-text check and
+`test_k170_replay_refusal`, `test_replay_fan_budget`, `test_put_pool_budget` and `test_append_prepared` do not compile or slice there,
+so they show nothing about its behaviour. Behaviour without the fix is shown by the mutants above, by the recorded `ENOMEM` column of
+[Tests](#tests) (an earlier version of the drain test, on devel before the fix) and by the recorded `ced200c52` failures of
+[Replay delta](#replay-delta-on-ced200c52-2026-11-26).
+
+**Open path.** The open paths rest on a unit probe with storage and publishing stubbed, built on the Mac only; two of the four rows
+below are read from the code, not run. `python3 scripts/evidence/k170/open_flush_probe.py` exits 1 (also under Python 3.9.6):
+
+    held=2528 unit_flush: write #8 returns -12; append burst flush: rc=-2, write() returns -12 (ENOMEM=-12)
+
+It runs the real pool, unit table, flush functions and the two FUSE callers; the dirty copy is its one allocation, PUT, REPORT and
+locks are stubs. Controls: with the whole budget held, the pressure flush returns the budget status (the writer waits); with it free,
+both paths succeed. The pressure allocation scope is opened for admission's pressure flush, the replay fan, the pressure REPORT and the
+PUT pool, not for `efs_dcache_flush_ino`, so a refused drain copy there is `EFS_ERR_NOMEM` and `fuse_stat_errno` makes it `ENOMEM`.
+In system-call terms, while no drain copy fits the budget:
+
+| `write()` | Where | Returns | Shown by | Stored data (from reading) |
+| --- | --- | --- | --- | --- |
+| Multi-chunk writes that share chunks (not aligned to the 128 KiB chunk, or overlapping), once the unpublished unit would pass 64 chunks | `fuse_unit_begin` | `ENOMEM` | probe (1 MiB writes at offset 4096: the 8th) | nothing of this write accepted; pending data stays cached |
+| `O_APPEND`, at the periodic publication (32 appends or 1 s) | `append_publish_burst` | `ENOMEM` | probe (burst decision stubbed true) | nothing accepted, nothing reserved |
+| `O_APPEND` that finds pending units at reservation | `append_reserve_offset`: its failed flush leaves the loop, and a status other than BUSY returns `-EIO` | `EIO` | reading | nothing accepted, nothing reserved |
+| `O_SYNC` / `O_DSYNC`, the flush after the data was accepted | `efs_fuse_sync_write_result`, `efs_fuse_fsync_ino` (any failure but quota is `-EIO`) | `EIO` | reading | the bytes were accepted into the cache before the flush failed; whether they are published later was not checked |
+
+A refused copy returns before the chunk's dirty mark is cleared (`dcache_steal_dirty_budgeted`). By the same reading `fsync()` returns
+`EIO` for this refusal; it is not a `write()` and is not this row. The easy-write phase of the ior shape (chunk-aligned 2 MiB
+transfers, one file per task) never merges units, so it does not reach the first line. The hard-write phase (47008-byte records of
+many tasks into one shared file) crosses chunk boundaries with writes that chain units together: by reading a candidate mounted
+shape, not run. A multi-chunk write while an append is being prepared on the same file reaches the first line's flush too (reading).
+Of this round's append commits, `d12219d21` changes the client append and write paths, the server's append check and their tests,
+`548fe07a7` one test expectation and `141995d24` evidence scripts; the probe still fails on the source that has them.
+
+Not checked: any mount; the probe under gcc or on Linux (built with Apple clang, warnings off).
+
+**The FAIL case (charged-drain release).** On `6c96f545`, 32 writers with the drain fault hook: the release was logged only after the
+30 s write deadline, one `write()` returned `EIO` with 0 bytes and another `EAGAIN` (no `ENOMEM`); the 32 writers can occupy all 32
+FUSE workers, so the release is not a fair test in that shape
+([qualification](k170-linux-qualification-20261125.md)). A deadline-to-`EIO` defect found afterwards is fixed (`7aed3306`, in devel,
+`test_write_gate_refusal`); it is not proven to be that `EIO`. Five repeats of the old timing on a diagnostic branch of `6c96f545`
+gave `EAGAIN` and no `EIO`. The 16-writer release and deadline cases pass (`7aed3306`; `O_APPEND`
+on `65615f71e`). The 32-writer form is NOTRUN on current source, and no test shows it failing today.
+
+**Fix size (not done).** One wait-and-retry within the write's deadline around the flush, for `fuse_unit_begin` and the append
+callers (the sync write shares `fsync`'s flush), with this probe turned into a test: one session. The care point: the writer holds its
+admission reservation while it would wait, and close and `fsync` share the same flush. K171 adds wait scopes around these entries,
+but as of `176d6b2c7` no caller here waits on a refused copy ([below](#k171-and-the-open-paths-2026-11-27)).
+
+## K171 and the open paths (2026-11-27)
+
+Verdict: **FAIL: K171 as of `176d6b2c7` leaves all four open paths as they are; K170 needs a separate fix after it.** Items:
+[K170](../k/K170.md), [K171](../k/K171.md). Mac only (macOS 27.2 arm64, Apple clang 21.0.0, Python 3.15.2 and 3.9.6); no cluster,
+mount or host run. Sources, read through git from the unmerged branch `claude/k171-close-deadline-75ee53`: `c7241ac62` (the commit
+asked about, based on devel `5360d98ee`) and `176d6b2c7` (its head after it merged devel `0fc2c0748`). K171 is not complete (its own
+page: change 1 lacks commits 3 to 5, and the entry-scope commit can be dropped alone), so this does not predict what finally lands.
+
+**Why.** K171's statement that a `write()` whose buffer drain got BUSY now waits is, by reading, about the drain inside write
+admission: `fuse_write_admit_run` goes on to its wait on BUSY inside a wait scope. The open paths do not get BUSY. A refused drain
+copy is still `EFS_ERR_NOMEM` (the pool's status line is unchanged and the pressure allocation scope is opened at the same four
+places), and none of the four callers gained a branch for it.
+
+| Open `write()` path | `c7241ac62` | `176d6b2c7` | Shown by |
+| --- | --- | --- | --- |
+| Multi-chunk writes that share chunks, unit past 64 chunks | still `ENOMEM`, no wait for room | still `ENOMEM`, no wait for room | probe |
+| `O_APPEND` periodic publication | still `ENOMEM`, no wait for room | still `ENOMEM`, no wait for room | probe |
+| `O_APPEND` that finds pending units at reservation | the path is not in this source (it predates `d12219d21`) | still `EIO` | reading; the probe cannot tell, it does not run this path |
+| `O_SYNC` / `O_DSYNC` | still `EIO` | still `EIO` | reading; the probe cannot tell, it does not run this path |
+
+**Probe.** `scripts/evidence/k170/open_flush_probe.py` now compiles in the real `progress.c` where the tree has it, reads the real
+monotonic clock (the former constant would have put K171's scope end in the past) and exits 2 when it has not ended after 20 s
+(checked with a copy whose dirty copy sleeps: exit 2). On both commits and on this branch's devel source it printed the line above
+and exited 1 at once, with the scope's end 30 s away. From this branch's root, then remove the temporary directories:
+
+```bash
+for c in c7241ac62 176d6b2c7; do d=$(mktemp -d); git archive $c src include tests | tar -x -C "$d"; mkdir -p "$d/scripts/evidence/k170"; cp scripts/evidence/k170/open_flush_probe.py "$d/scripts/evidence/k170/"; python3 "$d/scripts/evidence/k170/open_flush_probe.py"; echo "$c exit $?"; done
+```
+
+**Limits.** Storage and publishing are stubs: writeback sync, the append lock, put windows, PUT, REPORT, the dirty set and the dirty
+copy (modelled by its one allocation). K171 changes the waits in writeback sync, the put window, PUT and REPORT, and the probe runs
+none of them, so whether a mount under K171 still reaches the refused copy (those waits may free buffers first) is not checked.
+By reading on both commits: `dcache_steal_dirty_budgeted` still allocates the copy before it clears the dirty mark and returns the
+allocator's status; `dcache_steal_dirty`, `dcache_flush_ino_pass`, `flush_pipe_drain` and `efs_dcache_flush_ino` pass that status up
+with no retry or wait for room (the drain first finishes the copies already taken). For `O_SYNC`, `efs_file_sync_error` answers `EIO` for a recorded writeback error or a stalled inode and otherwise
+passes `NOMEM` on, which `efs_fuse_fsync_ino` makes `EIO`.
+
+## Row text proposed (for the coordinator)
+
+[K170.md](../k/K170.md) is edited on `claude/k170-ior`; State and "Blocks alpha" are unchanged. These lines are in files this session
+does not edit.
+
+- `docs/status/known-errors.md` (as of devel `e47017cc7`), K170 candidate line, "Why" cell: replace "The fix is on devel." with "Most
+  of the fix is on devel; a `write()` that first has to publish pending data can still fail at once (`ENOMEM` for two paths in a unit
+  probe with storage and publishing stubbed, built on the Mac only; `EIO` for two, read from the code)." "What decides" cell: "Checked
+  Nov 27: such a path is left, also with K171 `176d6b2c7`, so the row stays open until its own fix."
+- `docs/status/README.md`: "K170 on devel `0fc2c0748`: OPEN, a flush inside `write()` still fails at once (ENOMEM in a unit probe); the 48-pair
+  ior run was not a reproducer (old build 2 of 48, devel 0 of 48). Probe on the Mac with storage and publishing stubbed, two of four
+  paths read from the code; K171 `176d6b2c7` does not close it."
+- A lone writer whose own REPORT is the only thing that can free memory waits to its deadline (replay progress is not counted as
+  published); the wait is to be redesigned under D64 with K171.
 
 ## Not checked
 
-- `fuse_unit_begin` (`src/client/efs_fuse/write.c:228-243`) flushes with `efs_dcache_flush_ino` / `efs_append_flush_report` when a write
+- (Shown by test on Nov 27: [State on devel](#state-on-devel-0fc2c0748-2026-11-27).) `fuse_unit_begin` (`src/client/efs_fuse/write.c:228-243`) flushes with `efs_dcache_flush_ino` / `efs_append_flush_report` when a write
   would join too many publication units; that flush is the foreground one and can return the same drain NOMEM, which maps to
   an errno at once. Not changed, listed as owed with close and fsync.
 - Can a real malloc failure be told from scratch exhaustion? Yes, in the cases that matter. The counter counts only drain allocations (copies and parity,

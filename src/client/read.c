@@ -1539,7 +1539,16 @@ retry:
 int efs_rdcache_put_owned(efs_ino_t ino, uint32_t ci, uint8_t *buf,
                           uint32_t len)
 {
-    return rdcache_put_inner(ino, ci, buf, len, 1, 0);
+    /* K185: buf is the writer's own image. A row installed by the server
+     * since then (it carries a view) may name another version: do not give
+     * these bytes its key. */
+    struct efs_chunk_entry ce;
+    uint64_t key = 0;
+    pthread_mutex_lock(&g_client.idx_mu);
+    if (efs_export_get_chunk(&g_client.export, ino, ci, &ce) == 0 && !ce.read_view.count)
+        key = efs_chunk_read_key(&ce);
+    pthread_mutex_unlock(&g_client.idx_mu);
+    return key ? rdcache_put_inner(ino, ci, buf, len, 1, key) : 0;
 }
 
 /* Pin the current image of (ino, ci) for a zero-copy reply. Returns the
@@ -2252,6 +2261,44 @@ static uint32_t refresh_end(uint32_t ci0, uint32_t ci1, int sequential,
     return end > ci1 ? (uint32_t)end : ci1;
 }
 
+/* K185: judge one read round before it returns data or end of file.
+ * size_epoch is the content epoch of the size the round used, [ci0, ci1) the
+ * chunks it took bytes from. The round is stale if a reply has since shown a
+ * newer epoch (the size is from before a truncate: it would return zeros up to
+ * the old length), or if a server-installed mapping is older than the size
+ * (it may name bytes the truncate discarded). Then fence the mappings, refresh
+ * an old size, and set *moved so the read runs again. A client that holds
+ * unpublished data for the file keeps its own view. */
+static int read_round_check(efs_ino_t ino, uint64_t size_epoch, uint32_t ci0,
+                            uint32_t ci1, int *moved)
+{
+    uint64_t seen;
+    int rc = efs_client_epoch_seen(ino, &seen);
+    if (rc != EFS_OK)
+        return rc;
+    int old_size = seen > size_epoch, old_map = 0;
+    if (!old_size && size_epoch) {
+        pthread_mutex_lock(&g_client.idx_mu);
+        for (uint32_t ci = ci0; ci < ci1 && !old_map; ci++) {
+            struct efs_chunk_entry ce;
+            old_map = efs_export_get_chunk(&g_client.export, ino, ci, &ce) == 0 &&
+                      ce.read_view.count && ce.read_view.fence_epoch < size_epoch;
+        }
+        pthread_mutex_unlock(&g_client.idx_mu);
+    }
+    if ((!old_size && !old_map) || efs_client_ino_has_unpublished_data(ino))
+        return EFS_OK;
+    efs_client_map_opened(ino);
+    if (old_size) {
+        struct efs_inode row;
+        rc = efs_client_stat_refresh(ino, &row);
+        if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND)
+            return rc;
+    }
+    *moved = 1;
+    return EFS_OK;
+}
+
 int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
                          struct efs_read_ref *refs, int max_refs)
 {
@@ -2311,8 +2358,11 @@ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
         refs[i].len = cs;
         got++;
     }
+    int stale = 0; /* K185: efs_client_read judges and retries it */
     if (got < n ||
-        (snap && !efs_client_map_snapshot_same(ino, ci0, ci0 + (uint32_t)n, snap_keys))) {
+        (snap && !efs_client_map_snapshot_same(ino, ci0, ci0 + (uint32_t)n, snap_keys)) ||
+        read_round_check(ino, inode.content_epoch, ci0, ci0 + (uint32_t)n, &stale) != EFS_OK ||
+        stale) {
         for (int i = 0; i < got; i++)
             efs_rdcache_unpin(refs[i].pin);
         return 0;
@@ -2404,8 +2454,8 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
                 return EFS_OK;
             }
         }
-        *out_len = 0;
-        return EFS_OK;
+        /* End of file is an answer too (*out_len is 0). */
+        return read_round_check(ino, inode.content_epoch, 0, 0, moved);
     } else if (offset + size > file_size) {
         size = (size_t)(file_size - offset);
     }
@@ -2436,6 +2486,9 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
         if (prc != EFS_OK && prc != EFS_ERR_NOT_FOUND)
             return prc;
         if (efs_dcache_copy(ino, ci, off, (uint8_t *)buf, (uint32_t)size) == 0) {
+            int crc = read_round_check(ino, inode.content_epoch, ci, ci + 1, moved);
+            if (crc != EFS_OK || *moved)
+                return crc;
             *out_len = size;
             maybe_prefetch(want_pf, ino, end, file_size);
             return EFS_OK;
@@ -2451,6 +2504,9 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
             if (!spans &&
                 efs_rdcache_copy(ino, ci, off, (uint8_t *)buf,
                                  (uint32_t)size) == 0) {
+                int crc = read_round_check(ino, inode.content_epoch, ci, ci + 1, moved);
+                if (crc != EFS_OK || *moved)
+                    return crc;
                 *out_len = size;
                 maybe_prefetch(want_pf, ino, end, file_size);
                 return EFS_OK;
@@ -2548,12 +2604,15 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
                     refresh_end(miss0, miss1 + 1, want_pf, file_size));
                 pthread_mutex_lock(&g_client.idx_mu);
                 if (prc != EFS_OK) {
-                    int cached = 1;
-
                     /* Unlink drops the inode row, so GETCHUNKS fails,
                      * but an open fd still has the map from adopt.
                      * Serving that map is the last layout; zero-filling
-                     * a miss that has no row is still a failed read. */
+                     * a miss that has no row is still a failed read.
+                     * K185: on a file that was ever truncated any other
+                     * failure fails the read: the cached map may hold
+                     * the discarded bytes. */
+                    int cached = prc == EFS_ERR_NOT_FOUND || !inode.content_epoch;
+
                     for (uint32_t i = 0; i < batch; i++) {
                         if (jobs[i].have_ce)
                             continue;
@@ -2622,6 +2681,9 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
         *moved = 1;
         return EFS_OK;
     }
+    int crc = read_round_check(ino, inode.content_epoch, snap_c0, snap_c1, moved);
+    if (crc != EFS_OK || *moved)
+        return crc;
     *out_len = total;
     return EFS_OK;
 }

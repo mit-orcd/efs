@@ -84,6 +84,9 @@ static void host_create(efs_ino_t p, const char *n, uint32_t m, uint32_t u, uint
 static void set_inode_rc(struct efs_msg_inode_reply *out, int rc, int hint)
 { (void)hint; out->status = rc == EFS_OK ? EFS_INODE_RPC_OK : rc == EFS_ERR_NOT_FOUND ? EFS_INODE_RPC_NOT_FOUND : EFS_INODE_RPC_ERROR; }
 int efs_opid_req_valid(const struct efs_opid_req *q) { return q->id.seq != 0; }
+#define efs_telemetry_log(...) ((void)0)
+static int host_create_refuse(struct efs_raft_host *h, uint32_t shard, const struct efs_opid_req *q, int verdict, int *hint)
+{ (void)h; (void)shard; (void)q; (void)hint; return verdict; }
 ''' + cut(r'^static int host_get_dir_row\(', text) + cut(r'^void server_raft_host_create_retained\(', text) + r'''
 static int run(int rc, int unhosted, struct efs_msg_create_retained_reply *out)
 {

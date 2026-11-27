@@ -709,6 +709,11 @@ void efs_rdcache_invalidate(efs_ino_t ino, uint32_t ci);
 /* D25: the last inode content epoch a server reply showed for ino (0 when
  * unknown). A leaf lock only; safe under any other client lock. */
 void efs_client_epoch_note(efs_ino_t ino, uint64_t epoch);
+/* K185: the newest epoch noted for ino while it was cached or open (0: none
+ * above 0); EFS_ERR_NOMEM once one could not be stored. Leaf lock only. */
+int efs_client_epoch_seen(efs_ino_t ino, uint64_t *epoch);
+/* K185: drop the seen epochs of inodes no longer cached or open (staging evictor). */
+void efs_client_epoch_sweep(void);
 /* This client's own unreported PUT is the staging entry for (ino, ci). */
 int efs_client_putid_owns(efs_ino_t ino, uint32_t ci, uint64_t gen);
 /* W154: EFS_CHUNK_REC_F_MISSING bits for a PUT object two of three nodes
