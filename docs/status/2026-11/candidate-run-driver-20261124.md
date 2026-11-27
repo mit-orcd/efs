@@ -615,14 +615,38 @@ repetitions, with the script before `FORCE_TCP_MOUNT`, gave the same two results
 - **Raw** (not in Git): amd `~/efs-s6/proof2/` (`SHA256SUMS` `4d7c0b95…`), copied with the earlier pass and the test logs
   to the Mac, `/Users/mike/efs-artifacts/s6-amd-20261127/` (`amd-raw.tar.gz` `2d75fe7b…`).
 
-**`make test` on amd at `46d23904f`: FAIL, three tests** (`make -i test` to see all, 10:30Z end; `test-i-46d23904f.log`
-`139ca2c9…`; `make test` log `e48be2fb…`). (1) `test_candidate_run.py`, the foreign-daemon test: Ubuntu's multi-call
-`sleep` refuses to run under the name `efsd`; fixed in `5a5783e18`. `make -i test` of a fresh tree at `8232b14ee`
-(10:48Z end, log `ab9d860a…` in the Mac directory) FAILs on exactly the other two, the file's 52 tests passing. The other two are in files equal to devel and are not changed here: (2)
-`test_k161_retained_create_parent.py` does not link (`efs_kv_lane_shard` undefined in its setattr harness; with that
-one stub added in a throwaway copy the test passes); (3) `test_txn_stack_frames.py`: in `raft_host.c`
-`host_report_once` 31,704 bytes (limit 26,624), `server_raft_host_mkdir` 29,000 (25,600),
-`server_raft_host_rename_at` 125,240 (123,904), `host_put_orphan_pass` 8,208 (8,192).
+**Repeated at `5a206397a`** (10:59Z to 11:00Z, a fresh tree built by `make test`; `tests/faults/efsd` `456a594b…`,
+`efs-fuse` `9dc7313d…`, `efs-mgmt` `143ca7a0…`): the same three verdicts and reasons (22, 21 and 35 s); raw amd
+`~/efs-s6/proof3/` (`SHA256SUMS` `b7a3cca4…`), Mac `amd-raw-5a206397a.tar.gz` `053d9c50…`.
+
+**`make test` on amd at `5a206397a`: FAIL, one of 696 command lines** (583 `python3`, 113 `tests/` binaries; five
+shell blocks beside them passed; `make -j32 all`, then `make -i test`, 10:58Z end, log `b7d57f68…`). One NOTRUN
+(`test_cluster_stop.py`: no cluster scripts), and `test_qualify_rdma_live` skips its hardware part. The first run, at
+`46d23904f`, FAILed three: `test_candidate_run.py` (Ubuntu's multi-call `sleep` refuses to run under the name `efsd`;
+fixed in `5a5783e18`), `test_k161_retained_create_parent.py` (gcc 15.2 keeps a call in a branch the harness does not
+run, `efs_kv_lane_shard` unstubbed; stubbed in `5a206397a`), and the one that remains, `test_txn_stack_frames.py`.
+
+That test stops at the first source over a limit. Measured with its own functions over all six sources (log
+`6bfc8a41…`; gcc `(Ubuntu 15.2.0-16ubuntu1) 15.2.0`, flags `-O3 -g -fno-omit-frame-pointer -march=native
+-mtune=native -std=c99 -Wall -Wextra -D_GNU_SOURCE -Wno-stringop-truncation -Wno-format-truncation`, the four
+`EFS_*` build-identity defines, `-Iinclude -Isrc/common -Ideps/blake3`, plus `-fstack-usage` and the source's
+directory), **five** functions are over; every other function is within its limit and both mutants are refused. Limits
+and code are unchanged (a row is the coordinator's):
+
+| function | source | gcc 15.2 bytes | limit | gcc 11 measured (table) |
+| --- | --- | ---: | ---: | ---: |
+| `server_raft_host_rename_at` | `raft_host.c` | 125,240 | 123,904 | 122,496 |
+| `host_report_once` | `raft_host.c` | 31,704 | 26,624 | 25,208 |
+| `server_raft_host_mkdir` | `raft_host.c` | 29,000 | 25,600 | 23,664 |
+| `host_put_orphan_pass` | `raft_host.c` | 8,208 | 8,192 (default) | not listed |
+| `cmd_status` | `efs_mgmt.c` | 76,448 | 73,728 | 72,256 |
+
+```bash
+make -j32 all && make -i test
+```
+
+The all-sources measurement runs the test file up to its first `with` block and calls its `frames` and `over` for each
+source and mutant without asserting (`frames_all.py` in the Mac directory).
 
 ## Not verified
 
