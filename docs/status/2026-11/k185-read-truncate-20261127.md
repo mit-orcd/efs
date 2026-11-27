@@ -1,11 +1,23 @@
-# K185: a read that races another client's truncate (reproduction, cause, design; Nov 27 2026)
+# K185: a read that races another client's truncate (reproduction, cause, fix; Nov 27 2026)
 
-Verdict: **FAIL: reproduced, the first cases without any timing. Design below revised after its review (89fcfc7d3:
-proceed with changes); no fix is built and no `src/` file is changed.** Row [K185](../k/K185.md) (OPEN, blocks alpha: yes), decision [D65](../decisions.md): a read racing a
-truncate must not return the old length with zeros past the new end. Source `04793a68d605b06ee77fd02554fd928f1625e541`
-plus the client trace of [`trace.py`](../../../scripts/evidence/k185/trace.py) (stderr lines only, applied to a host
-copy). Source line numbers below are that commit. The last section,
-[K186](#k186-one-read-across-several-requests), is a separate row with its own run.
+## In POSIX terms
+
+Two clients on two mounts. A shrinks a file (`ftruncate()` to a smaller size, or `ftruncate(0)` and a rewrite) and
+closes it. B calls `read()` or `pread()` around that moment, or on a descriptor it opened before. Without the fix B
+can get the **old length**: correct bytes to the new end, then **zeros up to the old end**; a held descriptor keeps
+doing it until its size is refreshed (measured to 4 s). A local file system returns the old content or the new, shorter
+one, never zeros nobody wrote. Nothing on disk is affected. With the fix, on a healthy cluster, B gets old bytes or new
+ones in every case run here. Still different ([What is left](#what-is-left)): a reader that itself holds unpublished
+data for the file (zeros past the new end remain possible), a descriptor held across another client's append (K187),
+one `read()` the kernel splits (K186, parked), `EBUSY` for a reused inode number or after four rounds that each met a
+new truncate.
+
+Verdict: **PASS for the base fix on nuc (gate, race, unit tests); the row's invariant is not met for a reader with
+unpublished data.** Row [K185](../k/K185.md) (blocks alpha: yes), decision [D65](../decisions.md). Fix:
+[Built](#built); one code review is owed. The sections from here to the build are the reproduction and the design as
+written before it: source `04793a68d605b06ee77fd02554fd928f1625e541` plus the client trace of
+[`trace.py`](../../../scripts/evidence/k185/trace.py) (stderr lines only, applied to a host copy); their source line
+numbers are that commit's.
 
 ## Run
 
@@ -125,7 +137,8 @@ replies carry epoch 0.
 
 ## Pre-build checks asked by the review
 
-**A1. A mapping that is up to 200 ms old points at an object a member already removed. By code; not run.**
+**A1. A mapping that is up to 200 ms old points at an object a member already removed. By code here; run in the build
+([Built](#built), part `gone`).**
 Neither side shortens or pads a fragment.
 
 - A member changes a fragment file only by PUT: `finish_shard_write` (store.c 1462) sets the length just written. The
@@ -265,10 +278,10 @@ mapping between this read's mapping step and its fetch.
 | Reply (client path) | Epoch today | After |
 | --- | --- | --- |
 | GETATTR (`efs_client_stat_open`, `stat_ino`, `stat_refresh`) | second row read | from the collect |
-| LOOKUP (`efs_fuse_lookup_at` 372/395, `lookup_walk` 1373) | 0 | from the collect (LOOKUP_PATH's route to it: check at build) |
+| LOOKUP (`efs_fuse_lookup_at` 372/395, `lookup_walk` 1373) | 0 | from the collect (LOOKUP_PATH is adopted for ancestor directories only: unchanged) |
 | SETATTR incl. truncate (whole-row upserts, ops.c ~1599, ~1742) | second row read | from the collect; without a size the local size and epoch are kept |
 | create/mkdir and replayed op replies (`host_stat_from_row`; ops.c 1427) | 0 | 0: one GETATTR on a truncated file |
-| rename, link (upsert only when the local row is missing, ops.c ~1852, ~2013) | check at build | 0 costs one GETATTR on a truncated file, never a wrong read |
+| rename, link (upsert only when the local row is missing, ops.c ~1852, ~2013) | 0 | 0 costs one GETATTR on a truncated file, never a wrong read |
 
 ### Cost
 
@@ -349,21 +362,124 @@ The row's invariant is "the file as it was before or as it is after". Rulings by
 5. Same-length in-place rewrite, left open by D65: Owed. By reading: nothing shrinks, so the check never fires.
 6. `EBUSY` after four stale rounds: accepted; existing behaviour, new cause (table above).
 
-## Limits and remaining gates
+## Built
 
-- One host, loopback, TCP, 3 members. No RDMA run, no load or latency run, no `make test` run: no source changed.
-- `match.py` ties a race read to its trace by time and inode for the reads the run printed (12 of 328 BAD), not all;
-  the thread id ties request and mapping lines, not pool-thread `H` lines.
-- A1, A2, A3, the publisher table and the cache rule are from reading code; only case 2 was run for this revision.
-- Left open by the design, by reading: the append path sets the server's reserved EOF without a fence (append.c 598,
-  reserved file); an older GETCHUNKS reply applied after a newer one can put a same-epoch older mapping back
-  (`apply_chunk_recs` has no order test, today too); an unlinked file held open serves cached mappings on `NOT_FOUND`
-  even if one predates a grow. Each could show a new length with old or masked bytes: Owed.
-- Remaining: review of this revision; case 4 (ii); the fix, its tests and a gate.
+Commits `38d454042` (fix) and `f1de3c3e7` (gate) on `claude/r5-k185-read-truncate`, devel `e712d5127` merged. As
+designed above. Server: the GETATTR, LOOKUP and SETATTR replies carry the epoch their size collect validated. Client:
+a never-evicted table of the newest epoch seen per inode; the map fenced before a changed size or epoch is published;
+every read exit judged (old size, old server mapping), four rounds, then `EBUSY`; on a truncated file a failed layout
+pull fails the read instead of serving cached mappings; the writer's image no longer takes a server-installed row's
+read-cache key. No row, wire or stored format changed. Added for the A1 test only: `EFS_FAULT_MAP_TTL_MS` in the fault
+build of `ops.c` (`tests/faults/mapttl-client`).
+
+### Run
+
+- Host nuc (8 cores, 30 GB, kernel 6.12.0-211.67.1.el10_2.x86_64), 3 members on loopback over TCP, mounts on two of
+  them, FUSE direct I/O, ports 18900-18999 ([`gate_ports.py`](../../../scripts/evidence/k185/gate_ports.py)). Fault
+  build of `efsd`; the gate switches member GC off (`EFS_FAULT_GC_DISABLE=1`), the K017 runs switch no fault on.
+- Fix, `f1de3c3e7` (later commits change tests and this page only), sha256: `efsd` `e4202c8a…`, `efs-fuse`
+  `3baf497a…`, `mapttl-client` `bf80b745…`, `efs-mgmt` `5092564d…`. Before, devel `e712d5127`: `efsd` `0849399f…`,
+  `efs-fuse` `13381337…`, `efs-mgmt` `4ee46ea3…`. Full sums in `build/identity.txt` of the evidence.
+- Evidence (logs, K017 outputs with every saved read): nuc `~/efs-artifacts/k185-build-20261127/`, Mac
+  `/Users/mike/efs-artifacts/k185-build-20261127/`, sha256 of `SHA256SUMS`
+  `7ab67aa9d3a13b33e6fd31c3cb6a8637697b02ca2bdf0ea48a26df06db692834`. Run stores deleted.
+
+```bash
+git archive f1de3c3e7 | ssh nuc 'mkdir -p ~/efs-k185/new && tar -x -C ~/efs-k185/new'
+```
+
+```bash
+git archive e712d5127 | ssh nuc 'mkdir -p ~/efs-k185/base && tar -x -C ~/efs-k185/base'
+```
+
+On nuc, in `~/efs-k185/new` (about 40 s; the gate ends by itself):
+
+```bash
+make -j8 tests/faults/efsd efs-fuse efs-mgmt tests/faults/mapttl-client && timeout 120 python3 scripts/evidence/k185/gate_ports.py tests/test_k185_read_truncate.py
+```
+
+Before: copy `tests/test_k185_read_truncate.py` and `gate_ports.py` into `base`, build the first three targets there,
+stand in for the fourth with `cp efs-fuse tests/faults/mapttl-client`, and run with `EFS_K185_PARTS=steps`, then
+`race`.
+
+K017, one run (about 3 min), alternately in `base` and `new`, six each; `W` is an empty directory
+`~/efs-k185/k17/new-1` (then `old-1`, ...):
+
+```bash
+timeout 270 python3 scripts/evidence/k185/gate_ports.py scripts/evidence/k17/c1_one_host.py --seconds 150 --work W > W.log 2>&1; timeout 20 python3 scripts/evidence/s6/k17_ab_report.py W W.log fixed new 1 $PWD/scripts/evidence/w125/w125_concurrent.py > W.report
+```
+
+```bash
+python3 scripts/evidence/k185/k17_past_end.py ~/efs-k185/k17 $PWD/scripts/evidence/w125/w125_concurrent.py
+```
+
+Cleanup: remove `~/efs-k185`.
+
+### Results: the gate
+
+| Part of `tests/test_k185_read_truncate.py` | devel `e712d5127` | with the fix |
+| --- | --- | --- |
+| steps: held descriptor (after open or `fstat`, three sizes), chunk past the cut, split, aligned, rewrite (three sizes), shrink then grow; new open after each | fails at the first: old length, 163,490 zeros past the new end, 0.19 s after the truncate | 13 of 13 pass |
+| race, 20 s, 4 reader threads | 19 forbidden answers of 11,742 reads | 0 of 8,109 to 11,610 reads (5 runs) |
+| gone: A1, chunk objects removed under a mapping B keeps fresh | not run (needs the new fault client) | 4 of 4: objects removed, B pulls again and returns the new version (empty after a truncate); objects kept, the old bytes |
+
+A1 is thereby run: a removed object under a fresh mapping is pulled again, never answered with invented bytes.
+
+### Results: K017 class counts, before and after
+
+`c1_one_host.py`, 150 s, B's final check after A exited, six runs per source, alternating, Nov 27 16:20 to 16:55 UTC.
+All 12 passed the harness; `verified_bad`, `mismatch`, `BAD-STAYS`: 0.
+
+| Saved mismatching reads of mount B | before (`e712d5127`) | after (`f1de3c3e7`) |
+| --- | ---: | ---: |
+| total | 62 | 52 |
+| class `truncate-in-flight` | 0 | 0 |
+| class `rest` / `OTHER` | 0 / 0 | 0 / 0 |
+| class `rewrite-in-flight` | 62 | 52 |
+| of them: empty | 62 | 48 |
+| of them: zeros past the new end (D65, K185) | 0 | 0 |
+| of them: old bytes past the new end (a read cut at a request step, K186) | 0 | 1 |
+| of them: new length, zeros inside it while A was still writing | 0 | 3 |
+
+**These counts do not show the fix: on nuc this harness produced no forbidden K185 answer on either build** (on
+node9900 it did, 3 `truncate-in-flight` in 20 runs of a build without the fix). The gate is what shows it. The harness
+opens the file for each read, so it never exercises the held descriptor.
+
+The three reads with zeros inside the new length (`w2/d015/f000115` twice, `w0/d048/f000048`) were taken while A's
+rewrite was still running: B got the final length with the parts not yet written as zeros, and a later read got the
+version. The design's table allows it (rewrite, step 2), and node9900 saw the same shape on two builds without the fix
+([driver page](candidate-run-driver-20261124.md): 30 and 18 reads). Whether the fix makes it more frequent is **not
+settled** by 3 against 0 in six runs: a read the old build answered as empty from its cached size can now fetch the
+size again and see the rewrite in progress.
+
+### Results: unit and source tests
+
+TESTS_LINE
+
+
+## What is left
+
+| Case (B's view) | State |
+| --- | --- |
+| B holds unpublished data that ends below the old size it kept, A cuts below it: zeros past both ends | **Owed, D65 unmet.** Needs an accessor for B's unpublished end in `write.c` (reserved) |
+| B's own append reservation: the size is set from the server's reserved end without a fence (`efs_fuse/append.c` 598) | Owed, by reading; could show a new length with old or masked bytes |
+| An older mapping reply applied after a newer one at the same epoch; an unlinked file held open serving a cached mapping on `NOT_FOUND` that predates a grow | Owed, by reading; today too |
+| Same-length rewrite in place | Owed (D65 left it open) |
+| An inode number reused while B still remembers a higher epoch for it (A3) | Every read of the new file fails `EBUSY` until remount; never wrong bytes. Accepted as fail closed (coordinator). Reuse is not excluded by proof |
+| Four rounds that each meet a new truncate; or an old size whose refresh finds no inode (cut by a peer, then unlinked, held open) | `EBUSY` |
+| B holds a descriptor and A appends: end of file at the old size until `fstat` or open | Row K187. **Not changed by this fix**: the check fires on a newer truncate epoch, an append moves none |
+| One `read()` split into several requests | K186, parked (D67), below |
+
+Not covered: RDMA; a degraded cluster or a member restart under the test; throughput and latency (each read now takes
+one stripe lock and, on a truncated file, looks up the rows it used; a row whose epoch a reply did not carry costs one
+`GETATTR`; each adopted size change costs a new mapping pull: none measured); `make test` and `make test-all`; unit
+tests of the fences before the `SETATTR`, rename and link upserts; `tests/test_k168_hint_down.py` (live, not run).
 
 ## K186: one read across several requests
 
-**Design only, nothing built. Verdict: FAIL, reproduced** (nuc, `04793a68d` plus test hooks). D66, as the coordinator
+**Parked as a known error by the user's decision D67 ([known errors](../known-errors.md)); it blocks nothing. This
+section was written before that decision reached its session and is kept as the record; no choice is asked for any
+more.** Design only, nothing built. Reproduced (nuc, `04793a68d` plus test hooks). D66, as the coordinator
 records the user's ruling: one `read()` that overlaps another client's truncate or shrink returns the file as it was
 before or as it is after, also when the kernel splits it into several requests; old data ending at a request step, or
 old bytes followed by new ones, is a defect. Row K186. The K185 base fix above is unchanged and not held up by this.
@@ -536,10 +652,9 @@ path was looked for in detail) and its rule for asynchronous reads is not worked
 back** for a reader slower than it. The size and mappings it answers from must likewise be taken after the lease is
 held.
 
-**For the coordinator and the user:** of the options weighed, those inside this repository that meet D66 (4, 5) make a
-truncate on one host wait for, or be refused because of, a reader on another, with no time limit. If that is not
-acceptable, K186 stays open until the kernel can say where a `read()` ends. This page recommends building nothing for it
-before that choice, and not raising `max_read` as a substitute.
+**Summary of the options:** of those weighed, the ones inside this repository that meet D66 (4, 5) make a truncate on
+one host wait for, or be refused because of, a reader on another, with no time limit. The row is parked (D67). Raising
+`max_read` is not a substitute.
 
 ### K186 limits
 
