@@ -1,7 +1,7 @@
 # Full-file H observation contract
 
-Implemented tooling; Linux daemon/FUSE build, live workload, frozen P1, private
-A/B, overhead, TSan and affected Stage2 remain **NOTRUN**. No acceptance claim.
+Bounded Linux/TCP live capture validation [PASS](../../../../docs/status/2026-11/stage3-gh-live-fixed-20261127.md); frozen P1, private
+A/B, overhead, TSan and affected Stage2 remain **NOTRUN**. No performance acceptance claim.
 [Generator](prepare.py), [exact source hooks](h_hooks.py), [runtime](correlate.c),
 [interface](correlate.h), [reducer](correlate.py), [native control](native_control.c),
 [tests](../../../../tests/test_stage3_h_correlation.py) and

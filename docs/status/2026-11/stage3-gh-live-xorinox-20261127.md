@@ -1,5 +1,7 @@
 # Stage3 G/H first live validation on xorinox
 
+Follow-up: [bounded live G/H capture fixes PASS](stage3-gh-live-fixed-20261127.md). This page preserves the original failed attempts.
+
 Verdict: **PASS full Linux build and bounded TCP/FUSE workload; FAIL live G/H
 capture reduction**. This supersedes only the Linux-build/real-TCP-workload
 NOTRUN portions of the [local handoff](stage3-h-correlation-20261127.md).
