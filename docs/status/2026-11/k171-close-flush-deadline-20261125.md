@@ -538,7 +538,7 @@ a2 to a6 logged no failed close or `fsync`, no `report-sync-fail`, no put-window
 
 ### The five failed closes (bucket E)
 
-Each is a `flush-meta stage=report ino=N report_rc=-13` line with no `report-sync-fail`, so each counts under row E's "a failed close with none of these lines".
+Each is a `flush-meta stage=report ino=N report_rc=-13` line with no `report-sync-fail` of its own (the one at 32.844 for 16305 is its drain's), so each counts under row E's "a failed close with none of these lines".
 
 | Mount, ino, stripe | Failure | Flush started to failed | What held the stripe |
 |---|---|---|---|
