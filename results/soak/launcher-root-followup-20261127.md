@@ -121,7 +121,7 @@ later controller to them. All K1–K8 outcomes remain failure/discovery evidence
 | K6 | `14d1313bb7a662a606792168969d3cbc` | Uncommitted snapshot in archive; `0067d30d6d633d5585940f009cdc313d759d23f70270628231b7b104a4fb262d` | `kernel-fixture-14d1313bb7a662a606792168969d3cbc.{tar,log}` | FAIL: ctx unsupported for tracepoint / cast from none | K7 |
 | K7 | `c8dcb89fb286d14ab374127aea13fd30` | Uncommitted snapshot in archive; `473b65831c6576619172b78bf72f07ff6e88c5905dac790869c0a9d814198b4e` | `kernel-fixture-c8dcb89fb286d14ab374127aea13fd30.{tar,log}` | FAIL: filename integer passed to string printf | K8 |
 | K8 | `222d5e855d10cc90d646e87b335c8b7c` | Uncommitted snapshot in archive; `62201fba230e05d364983d2f7923f7d5944d0ed870bc01d61f4c7a7c226b218e` | `kernel-fixture-222d5e855d10cc90d646e87b335c8b7c.{tar,log}` | DISCOVERY ONLY: 583 events, rawtracepoint EXEC and live bindings work; systemd memfd unresolved | K9 |
-| K9 | `e9c5c3ee42b66217956eda7e33de937f` | `4f80438485df67cfef313d4b927b397a0a3ed6fe` modules and fixture; driver identity below; `064fd4f40fef31cfa16489c244f672e6acf5b5a70c245199459febfb3dd4e137` | `kernel-fixture-e9c5c3ee42b66217956eda7e33de937f.{tar,log}` | DISCOVERY ONLY: 581 events; assessment REFUSED deleted systemd input | None; input gate OPEN |
+| K9 | `e9c5c3ee42b66217956eda7e33de937f` | `4f80438485df67cfef313d4b927b397a0a3ed6fe` modules and fixture; intended driver identity and runtime attribution limitation below; `064fd4f40fef31cfa16489c244f672e6acf5b5a70c245199459febfb3dd4e137` | `kernel-fixture-e9c5c3ee42b66217956eda7e33de937f.{tar,log}` | DISCOVERY ONLY: 581 events; assessment REFUSED deleted systemd input | None; input gate OPEN |
 
 K2's retained `bindings.json` records `ControlGroup=""` and `inode=1` for both
 roots after exit. It cannot bind the observed events to the intended units.
@@ -144,19 +144,21 @@ qualification of total resource usage under a full workload. Only K9 retained
 the quoted pre-shutdown CPU/memory metric sample; earlier peaks are unavailable.
 
 K9's tar omits the stdin controller. The retained local runner
-`work/run-kernel-fixture.py` reads the committed controller and sends its bytes
+`work/run-kernel-fixture.py` reads the controller from a mutable working-tree path with `read_text()` and sends its bytes
 to `sudo -n env PYTHONDONTWRITEBYTECODE=1 python3 - ROOT NONCE`; this differs
 from the file-based reproduction command only in how Python receives the script.
-The exact controller source is:
+The verified retained intended controller source is:
 
 - Commit `4f80438485df67cfef313d4b927b397a0a3ed6fe`.
 - Path `scripts/evidence/enomem-admission/qualify_kernel_input_fixture.py`.
 - Git blob `34c882e8c15e5d51c7de868073af08ede5b1e07f`.
 - SHA256 `9613657efaee6192fd9f53483363311f3505df83717c7f5b3244055f546fcdb8`.
 
-Retrieve it with `git show COMMIT:PATH` using the exact values above. This pins
-the driver used by K9 without claiming it was captured inside the runtime tar.
-The existing K9 tar and its SHA256 remain unchanged.
+Retrieve it with `git show COMMIT:PATH` using the exact values above. This verifies the retained intended controller identity. The runner did not
+capture or hash the submitted stdin bytes in a per-run receipt, so exact
+submitted-driver attribution for K9 is not independently provable from the
+retained artifacts. Future runs must retain the submitted bytes and their hash
+before launch. The existing K9 tar and its SHA256 remain unchanged.
 
 ## Outstanding gate
 
