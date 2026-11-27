@@ -743,7 +743,7 @@ Rerun on the Mac, because they slice the changed functions: every `tests/*.py` t
 
 ## 14. Revision after review: change 1 and change 2 (design only)
 
-Written Nov 27. **For review; nothing is built.** Line numbers are of `373a73065` (same `src/` as `0c646baa7`). By reading; no run.
+Written Nov 27; reviewed the same day. The answers to its asks are written in below; commit 1 of change 1 is [section 15](#15-change-1-commit-1-progress-waits). Line numbers are of `373a73065` (same `src/` as `0c646baa7`). By reading; no run.
 
 The review of section 13 said: proceed with changes. "Why this ends" failed because any file's I/O could renew a wait, and because waits were missing.
 
@@ -760,7 +760,7 @@ The review of section 13 said: proceed with changes. "Why this ends" failed beca
 
 ### Rulings applied
 
-`EIO` for a blocking write (1). B = 30 s (2). Reader window wait included (3). Interrupts handled, nothing depends on them (4). Contention gets B (5): **the STALE backoff needs no cap.** `slp = 2000 * (attempt + 1)`, at most 20,000, goes to `usleep` (`write.c:2065`, `:2621-2623`): 2 to 20 ms, not seconds. The other retry pause is 50 to 400 ms (`:2737`). No pause reaches B (confirm, ask 3). Step 1 lands with change 1 (6). Full verdict in change 2 (7; one conflict below). No member-wide progress (8).
+`EIO` for a blocking write (1). B = 30 s (2). Reader window wait included (3). Interrupts handled, nothing depends on them (4). Contention gets B (5): **the STALE backoff needs no cap.** `slp = 2000 * (attempt + 1)`, at most 20,000, goes to `usleep` (`write.c:2065`, `:2621-2623`): 2 to 20 ms, not seconds. The other retry pause is 50 to 400 ms (`:2737`). No pause reaches B (confirmed: no change). Step 1 lands with change 1 (6). Full verdict in change 2 (7; one conflict below). No member-wide progress (8).
 
 - **Change 1** (K171, K172; no wire change): `progress.c`, wait scope, deadline-0 branches through `efs_client_rpc_bounded` (defined in `progress.c`), the waits below, append lock, errno, interrupts, step 1.
 - **Change 2** (K176): the two reply fields and the full-store verdict.
@@ -777,7 +777,7 @@ Each operation (PUT, publication, COMMIT group, ticket batch, session start) own
 - a waiter behind a holder: the holder's record;
 - a waiter in a queue: its position, or at the head the quantity it needs reaching a new best.
 
-A waiter **inherits the holder's last event time** into its own record; a renewal never stamps "now". So an event passes up a chain of holders with the time it happened, and waiters in a cycle cannot renew each other. Each source of events is a finite set fixed when the wait begins, or closed to newcomers (below). So every chain, cyclic or not, ends B after its last real event, with no outside event needed and whatever other files do. (A cycle would still be a defect: it ends in `EIO`.)
+A waiter behind a holder that is inside a step with its own bound (a REPORT reply) also waits to that step's end, once per event, and the give-up line states the bound (decided, ask 5). A waiter **inherits the holder's last event time** into its own record; a renewal never stamps "now". A queue position or a release renews only the queued wait itself, never a record. So an event passes up a chain of holders with the time it happened, and waiters in a cycle cannot renew each other. Each source of events is a finite set fixed when the wait begins, or closed to newcomers (below). So every chain, cyclic or not, ends B after its last real event, with no outside event needed and whatever other files do. (A cycle would still be a defect: it ends in `EIO`.)
 
 ### Waits with one holder or a fixed set of holders
 
@@ -819,9 +819,9 @@ Proposed here, not in the rulings: each becomes FIFO (the last two sit in files 
 | PUT retry loop, 128 attempts (`write.c:4182` on) | split: BUSY and a missing slot lose the count and end B after the PUT's own last acknowledgement; **quota keeps 128**; hard failures stay |
 | PUT attempt 30 s (`:3483`) | kept |
 | PUT call and pool defaults (`:4359`, `:9370`) | removed |
-| Third-fragment drain, 2 s (`write.c:3848`) | **no replacement proposed** (ask 4). At 2 s with two acknowledgements the reply is dropped and the slot counts as failed (`:3912-3927`): placed again on a spare, or recorded degraded. A third member that is only slow gets the same. `why=budget` comes from the other exit, the caller's deadline, which change 1 removes |
+| Third-fragment drain, 2 s (`write.c:3848`) | **kept** (decided, ask 4): not a failure wait. At 2 s with two acknowledgements the reply is dropped and the slot counts as failed (`:3912-3927`): placed again on a spare, or recorded degraded. A third member that is only slow gets the same. `why=budget` comes from the other exit, the caller's deadline, which change 1 removes |
 | REPORT 8 s (`write.c:2859`, `:2898`); report loop 8 s (`:2560`, `:2577`) | removed; the publication's records applied |
-| REPORT reply (`inode_rpc.c:4498`, 30 s + 0.5 ms per record) | **no replacement proposed** (ask 5): the attempt bound; its only event is the reply |
+| REPORT reply (`inode_rpc.c:4498`, 30 s + 0.5 ms per record) | kept: the attempt bound; its only event is the reply. Waiters wait to its end (ask 5) |
 | Receipt lookup (`inode_rpc.c:138`, `:4270-4274`) and its 2 s receive per member (`:4215`) | runs to a receipt or B with no answer. After 2 s it asks the next member **and keeps listening** to the first |
 | Member probe clip (`node_cache.c:631`) | own bound |
 
@@ -843,7 +843,7 @@ Two defects are next to it: new writers can keep a held unit busy, and new write
 
 **Longest hold after the change:** one flush and one REPORT. No wall-clock total (D64): as long as they advance, then at most B plus the step in flight (PUT attempt 30 s; REPORT reply 30 s + 0.5 ms per record). Other inodes on the stripe wait on that holder's progress. One longer holder remains: an append writer at the unit cap publishes under its reservation (`efs_fuse/write.c:240`) and cannot release.
 
-**Log and order.** Every wait passing 1 s prints once, from one timed wake: `append-wait ino= holder_ino= holder_op= held_ms= progress_ms_ago=`. FIFO ticket lock on a mutex and a condition variable (macOS has no `pthread_mutex_timedlock`). `efs_buf_pressure_unlock` and `_watch` take the new type; the pressure drain's try fails while the lock is held or queued.
+**Log and order.** Every wait passing 1 s prints once, from one timed wake: `append-wait ino= waited_ms= holder_ino= holder_op= held_ms= progress_ms_ago= step_bound_ms=`, and giving up prints `append-wait-timeout` with the same fields. FIFO lock on a mutex and a condition variable (macOS has no `pthread_mutex_timedlock`). `efs_buf_pressure_unlock` and `_watch` take the new type; the pressure drain's try fails while the lock is held or queued.
 
 ### Errors
 
@@ -854,7 +854,7 @@ Two defects are next to it: new writers can keep a held unit busy, and new write
 
 ### Interrupts
 
-The scope keeps the request (`t_req`, `fuse_internal.h:70`, already set by `ll_run.c`); `fuse_req_interrupt_func` registers a callback that wakes the current wait; the result is the short count, else `EINTR`. `FUSE_FLUSH` is forced and not killable; the pressure and writeback threads have no requester; queued jobs go on and the data stays dirty. The kernel also sends an interrupt for a handled signal, so acting on every one would give `EINTR` to writes that finish today. Proposed: act only when `SIGKILL` is pending for the requesting thread (`SigPnd` in `/proc/<pid>/status`; unreadable: ignore). Not tried on a kernel (ask 1).
+The scope keeps the request (`t_req`, `fuse_internal.h:70`, already set by `ll_run.c`); `fuse_req_interrupt_func` registers a callback that wakes the current wait; the result is the short count, else `EINTR`. `FUSE_FLUSH` is forced and not killable; the pressure and writeback threads have no requester; queued jobs go on and the data stays dirty. The kernel also sends an interrupt for a handled signal, so acting on every one would give `EINTR` to writes that finish today. Decided (ask 1): act only when `SIGKILL` is pending for the requesting thread (`SigPnd` in `/proc/<pid>/status`; unreadable: ignore); an ordinary signal never turns a write into an error. Not tried on a kernel.
 
 ### Files and commit order
 
@@ -892,16 +892,60 @@ Section 13's tests stand with these changes: PUT BUSY now ends at B when the mem
 
 Reply fields for runnable reclaim work and reclaimed bytes; (b) for physical refusals, (a) for quota. `reclaimed` arrives only in PUT replies, so the client-wide full state needs a sender: before an admission returns `ENOSPC`, it sends one retained PUT (one at a time) and the reply clears or keeps the state. The three tests named in section 13 set `EFS_FAULT_PACK_MIN_AGE_MS=600000` (`:27`, `:33`, `:33`), so no pack work is runnable in them. **But** they fill node 3 through its configured `quota=`. If that is the "logical quota" of ruling 7, they get (a) and, by section 13's arithmetic, exceed their rows. Also, `store.c:3417-3466` and `segment_store.c:386` return one `EFS_ERR_QUOTA` for the configured quota and for `server_phys_admit_locked`, so the reply must tell them apart; no producer of `EFS_INODE_RPC_QUOTA` was found (ask 2).
 
+Decided: ruling 7 belongs to change 2. A member's configured `quota=` is the logical quota; keeping the three tests inside their rows is part of change 2's design, and the rows do not move. Change 1 keeps the 128-attempt cap, so a full store still ends.
+
 ### Owed
 
 - RDMA: no verdict for a halted member; its wait ends B after the last acknowledgement plus the attempt (accepted).
-- A waiter behind a single step longer than B (a REPORT reply may take longer) ends `EIO` although the step may succeed. Today that REPORT is cut at 8 s.
+- A waiter counts one bounded step per event: a holder that goes through a second long step with no event between ends it after B.
 - Fence: waits other than admission must be woken and check it. Unmount: whether the 60 s bound reaches operations in flight.
 
 ### Asks
 
-1. Interrupts: act only on a pending `SIGKILL` (proposed), or on every interrupt?
-2. Ruling 7: is a member's configured `quota=` the logical quota? If so, how do the three tests stay inside their rows?
-3. Confirm: no change to the STALE backoff.
-4. Third-fragment drain: keep 2 s (proposed; it trades redundancy for latency), or wait for the third until B?
-5. A REPORT reply can take longer than B. Let its waiters end `EIO` (as written, under your ruling 8), or let them wait while the holder is inside that bounded step?
+Answered Nov 27, each written in above: (1) interrupts act only on a pending `SIGKILL`; (2) `quota=` is the logical quota, decided with change 2; (3) no change to the STALE backoff; (4) the third-fragment drain stays 2 s; (5) waiters wait out a holder's bounded step, once, and the give-up line states the bound.
+
+## 15. Change 1, commit 1: progress waits
+
+**Verdict: PASS for the unit tests on macOS; NOTRUN for a Linux build, the gate and every host case.** K171/K172 stay open: no caller is changed, so the product behaves as before.
+
+`src/client/progress.c` and [`progress.h`](../../../src/client/progress.h) (the contract) hold the operation records, the wait scope, `efs_client_rpc_bounded` and the append lock's FIFO type. Test: [`tests/test_k171_progress.py`](../../../tests/test_k171_progress.py), which builds the real file twice, with a stepped clock (22 cases and the exact log lines) and with real threads at B = 200 ms (queue order, a waiter that gives up mid-queue, exclusion). Nothing calls the code, so there is no failing-before run against the old behaviour; the failing runs are 18 mutants, each killed by an assertion: [`progress_mutants.py`](../../../scripts/evidence/k171/progress_mutants.py).
+
+```bash
+python3 tests/test_k171_progress.py
+python3 scripts/evidence/k171/progress_mutants.py
+EFS_TEST_TSAN=1 python3 tests/test_k171_progress.py
+EFS_TEST_SANITIZE=1 python3 tests/test_k171_progress.py
+```
+
+Run Nov 27 on a Mac (Apple clang), on the source of the commit that adds this section: all four pass, and `make docs-check` and `tests/test_make_test_recipe.py` pass. The Linux branches of `efs_wait_sleep` and `efs_wait_cond_init` were only parsed (a stub for `pthread_condattr_setclock`, `-std=c99 -D_GNU_SOURCE`), never compiled for Linux or run.
+
+| Mutant | Killed by |
+|---|---|
+| a renewal stamps now | `inherited_time` |
+| the source is ignored | `holder_progress` |
+| no step extension | `step_extends` |
+| a step counts more than once | `step_once` |
+| the absolute end does not clip | `absolute` |
+| the thread deadline does not clip | `thread_deadline_clips_scope` |
+| a nested scope gets its own record | `absolute` |
+| the predicate ignores the scope | `silent_holder` |
+| an inner step end clears the outer step | `step_nesting` |
+| a step further down the chain is not inherited | `chain` |
+| an ended wait keeps what it passed up | `chain` |
+| lock overtakes the queue | `queue_moves` |
+| trylock overtakes the queue | `queue_moves` |
+| a waiter that gave up stays queued | `no_scope` |
+| a release time enters the record | `release_is_not_an_event` |
+| the queue moving renews nothing | `queue_moves` |
+| the releaser's last event is lost | `queue_moves` |
+| no report at one second | log-line check |
+
+**What later commits must respect.**
+
+- A condition variable passed to these waits comes from `efs_wait_cond_init` (monotonic clock). A `PTHREAD_COND_INITIALIZER` one does not: the static ones on the path need a runtime init, and so do the 64 append stripes (`efs_qlock_init`, commit 3).
+- An event wakes nobody. A waiter re-reads its source when it is signalled or reaches its expiry.
+- A step's result is stamped (`efs_wait_event`) before the step ends; a step left with no event keeps no waiter.
+- A waiter's expiry **is** the holder's step end (ruling 5 as worded). A step that runs to its bound and fails is therefore given up on just as the holder handles its own timeout, before it can release. Open for the reviewer.
+- Only a holder inside a scope has events. Every holder of the append lock needs one, or its scoped waiters end B after their start or the last release.
+- Handing an operation's record to a pool job is not built; commit 2 adds it with its first caller.
+- Without a scope every wait is as before: the thread's RPC deadline, untimed with none. With one, that deadline and the scope's `absolute` both clip.
