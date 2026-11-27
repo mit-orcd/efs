@@ -267,6 +267,121 @@ static uint64_t give_up(const struct efs_progress *src)
     return now;
 }
 
+/* A bounded pool: `room` free slots and its line. */
+static struct efs_line line = EFS_LINE_INIT;
+static pthread_mutex_t lmu = PTHREAD_MUTEX_INITIALIZER;
+static int room, nserved, room_left; /* free when a caller gave up */
+static struct actor *served[8];
+static int has_room(const void *p) { (void)p; return room > 0; }
+static int take(struct actor *a, uint64_t end)
+{
+    pthread_mutex_lock(&lmu);
+    int rc = efs_line_wait(&line, &lmu, has_room, NULL, end);
+    if (rc == EFS_OK) {
+        room--;
+        served[nserved++] = a;
+    } else {
+        room_left = room;
+    }
+    pthread_mutex_unlock(&lmu);
+    return rc;
+}
+static void c_take(struct actor *a) { a->arg = (uint64_t)take(a, 0); }
+static void make_room(int n, int wake)
+{
+    pthread_mutex_lock(&lmu);
+    room += n;
+    if (wake)
+        efs_cv_broadcast(&line.cv);
+    pthread_mutex_unlock(&lmu);
+}
+static void ev_serve(void *a) { make_room(1, 1); finish(a); }
+static void ev_quit(void *a) { stop_waiting(a); }
+static void line_reset(void) { room = nserved = 0; }
+static void line_done(void) { assert(!line.head && !line.tail); }
+
+static void case_line_fifo(void)
+{
+    reset();
+    line_reset();
+    room = 1;
+    assert(take(NULL, 0) == EFS_OK && !room && !sleeps);
+    idle(&A);
+    idle(&Bx);
+    sleep_on(&A, c_take);
+    make_room(1, 0);                /* free, and A not yet told */
+    net_deadline = now;
+    assert(take(NULL, 0) == EFS_ERR_BUSY && room_left == 1); /* A may run now */
+    assert(line.head && line.head == line.tail); /* A alone */
+    net_deadline = 0;
+    make_room(0, 1);
+    finish(&A);
+    assert(A.arg == EFS_OK && !room);
+    sleep_on(&A, c_take);
+    sleep_on(&Bx, c_take);
+    make_room(2, 0);                /* only A is woken; leaving, it tells Bx */
+    efs_wait_cancel(REC(A));
+    finish(&A);
+    assert(A.arg == EFS_OK);        /* room before the cancel */
+    finish(&Bx);
+    assert(served[2] == &A && served[3] == &Bx && !room);
+    line_done();
+    done(&Bx);
+    done(&A);
+}
+
+static void case_line_served_renews(void)
+{
+    reset();
+    line_reset();
+    idle(&A);
+    sleep_on(&A, c_take);
+    struct efs_wait_scope me;
+    uint64_t t = now;
+    at_time(t + 3 * (B / 4), ev_serve, &A);
+    ENTER(me);
+    assert(take(NULL, 0) == EFS_ERR_BUSY);
+    assert(now == t + 3 * (B / 4) + B);
+    LEAVE(me);
+    line_done();
+    done(&A);
+}
+
+static void case_line_quitter(void)
+{
+    reset();
+    line_reset();
+    idle(&A);
+    sleep_on(&A, c_take);
+    struct efs_wait_scope me;
+    uint64_t t = now;
+    at_time(t + B / 4, ev_quit, &A);
+    ENTER(me);
+    assert(take(NULL, 0) == EFS_ERR_BUSY);
+    assert(now == t + B);
+    LEAVE(me);
+    line_done();
+    done(&A);
+}
+
+static void case_line_ends(void)
+{
+    reset();
+    line_reset();
+    struct efs_wait_scope me;
+    ENTER(me);
+    uint64_t t = now;
+    assert(take(NULL, t + B / 2) == EFS_ERR_BUSY && now == t + B / 2);
+    t = now;
+    net_deadline = t + B / 3;
+    assert(take(NULL, 0) == EFS_ERR_BUSY && now == t + B / 3);
+    net_deadline = 0;
+    LEAVE(me);
+    t = now;                        /* no scope: the caller's end only */
+    assert(take(NULL, t + 3 * B) == EFS_ERR_BUSY && now == t + 3 * B);
+    line_done();
+}
+
 static void case_free_lock(void)
 {
     reset();
@@ -1652,7 +1767,7 @@ int main(int argc, char **argv)
         K(overlapping_jobs), K(refused_retries), K(held_beside_a_refusal),
         K(scopeless_holder), K(chain_close), K(joined_own_wakes),
         K(refusal), K(chain), K(chain_holder_first),
-        K(chain_waiter_first), K(chain_woken), K(chain_merged), K(close_wakes), K(step_wakes),
+        K(chain_waiter_first), K(chain_woken), K(chain_merged), K(close_wakes), K(step_wakes), K(line_ends), K(line_fifo), K(line_served_renews), K(line_quitter),
         K(own_wakes), K(watch_wakes), K(slot_wakes), K(missed_wake),
         K(handoff), K(merge), K(moved), K(joined_job), K(old_release),
         K(queue_moves), K(no_overtake), K(cancel), K(cancel_before_sleep),
@@ -2033,7 +2148,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     r = run(exe, sys.argv[1:])
     passed(r, 'stepped')
     if not sys.argv[1:]:
-        assert 'RAN 50\n' in r.stdout, r.stdout
+        assert 'RAN 54\n' in r.stdout, r.stdout
         once = between(r.stderr, 'once')
         assert once == ['append-wait ino=9 waited_ms=1000 holder_ino=7 holder_op=closer '
                         'held_ms=1000 progress_ms_ago=500 step_bound_ms=0'], once

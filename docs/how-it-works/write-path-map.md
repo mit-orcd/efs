@@ -12,7 +12,7 @@ State: `g_put_sh[]` (per-worker FIFO of `chunk_put_job`, each with its own `mu`/
 
 Entry points: `efs_client_write`, `efs_client_write_no_replicate`. Also called from other files: `efs_client_write` `efs_client_write_no_replicate` `put_pool_run`
 
-Functions: `put_pool_thread` `put_pool_ensure` `put_pool_run` `chunk_put_worker` `write_chunks_no_replicate` `client_write_run` `efs_client_write` `efs_client_write_no_replicate`
+Functions: `put_pool_thread` `put_pool_ensure` `put_shard_has_room` `put_pool_run` `chunk_put_worker` `write_chunks_no_replicate` `client_write_run` `efs_client_write` `efs_client_write_no_replicate`
 
 Logs: none of its own; failures surface as the return code of the write.
 

@@ -10,6 +10,7 @@ Each case runs alone under a 10 s limit. The earlier comparison with 28e1153b9
 is this script as of 7da8e4416, run on that checkout.
 """
 import ast
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -42,6 +43,10 @@ code = code.replace('#include "progress.h"\n', '#include "progress.h"\n#include 
 # Fields the old record does not have, read only by cases not run here.
 for new in ('closed_seq', 'step_since'):
     code = code.replace(f'->{new}', '->event_ms').replace(f'.{new}', '.event_ms')
+# The pool line is newer than both: its cases are cut out.
+code, cut = re.subn(r'/\* A bounded pool:.*?(?=static void case_free_lock)', '', code, flags=re.S)
+code, names = re.subn(r'K\(line_\w+\),\s*', '', code)
+assert cut == 1 and names == 4
 (work / 'stepped.c').write_text(code)
 subprocess.run(['cc', '-std=gnu11', '-g', '-pthread', '-Wno-deprecated-declarations',
                 '-DEFS_WAIT_HOOKS', f'-I{root}/include', f'-I{work}', str(work / 'stepped.c'),

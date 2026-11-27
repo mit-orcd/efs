@@ -60,6 +60,7 @@ uint64_t stats_now_ms(void)
     return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
 }
 uint64_t efs_client_rpc_deadline_ms(void) { return t_deadline; }
+uint64_t efs_net_deadline_ms(void) { return t_deadline; } /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t ms) { t_deadline = ms; }
 int efs_client_rpc_past_deadline(void)
 {

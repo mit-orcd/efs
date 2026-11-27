@@ -187,6 +187,8 @@ struct efs_cv {
     uint64_t gen; /* wakes so far */
     unsigned made;
 };
+#define EFS_CV_MADE 0x45465343u
+#define EFS_CV_INIT { NULL, 1, EFS_CV_MADE } /* a static one; gen as made */
 void efs_cv_init(struct efs_cv *c);
 void efs_cv_broadcast(struct efs_cv *c);
 
@@ -231,6 +233,25 @@ int efs_wait_sleep(pthread_cond_t *cv, pthread_mutex_t *mu, uint64_t until_ms);
 /* efs_wait_until on any record, for the test's pinned times. */
 uint64_t efs_wait_look(struct efs_wait *w, const struct efs_progress *source);
 #endif
+
+/* The line for a bounded pool: first come, first served, and nobody overtakes.
+ * mu is the pool's mutex, held around every call; whatever may have made room
+ * broadcasts cv under it. A queued caller waits for nothing but its own place:
+ * in a scope it gives up B after the later of its start and the last time a
+ * waiter ahead of it was served. One that gives up renews nobody. */
+struct efs_line_waiter;
+struct efs_line {
+    struct efs_line_waiter *head, *tail;
+    struct efs_cv cv;
+};
+#define EFS_LINE_INIT { NULL, NULL, EFS_CV_INIT }
+/* EFS_OK: ready(arg) holds and nobody is ahead; the caller takes its room
+ * before it releases mu. EFS_ERR_BUSY: gave up, at B or the thread deadline, or
+ * at end_ms (0 none; the clock of efs_wait_now_ms). EFS_ERR_IO: the sleep
+ * failed. ready also says yes when the pool is stopping; the caller checks. */
+int efs_line_wait(struct efs_line *l, pthread_mutex_t *mu,
+                  int (*ready)(const void *arg), const void *arg,
+                  uint64_t end_ms);
 
 /* The append lock: FIFO, and its waiters follow the holder's progress. A
  * release renews the waits queued at that moment and hands them the releaser's

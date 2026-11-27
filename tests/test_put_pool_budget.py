@@ -12,6 +12,7 @@ a=s.index('#define PUT_POOL_QDEPTH');b=s.index('static void *put_pool_thread(',a
 code=r'''
 #include "client_internal.h"
 #include "efs/put_ticket.h"
+#include "progress.h"
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
@@ -33,6 +34,7 @@ int efs_rdma_zc_region_add(void *p,size_t n){(void)p;(void)n;return 0;}
 static unsigned writes,creates;static int fail_create;
 static uint64_t report_clock_ms(void) {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
+uint64_t efs_net_deadline_ms(void) {return deadline;} /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
 int efs_client_rpc_past_deadline(void) {return deadline&&report_clock_ms()>=deadline;}
 static unsigned cohort_in,cohort_out;
@@ -57,7 +59,7 @@ static int test_create(pthread_t *t,const pthread_attr_t *a,void *(*f)(void *),v
 #define pthread_create test_create
 '''+fn('put_pool_thread')+r'''
 static pthread_mutex_t g_put_init=PTHREAD_MUTEX_INITIALIZER;
-'''+fn('put_pool_ensure')+fn('put_pool_run')+block('flush_pipe')+r'''
+'''+fn('put_pool_ensure')+fn('put_shard_has_room')+fn('put_pool_run')+block('flush_pipe')+r'''
 static int dcache_flush_complete(struct chunk_put_job *j,uint8_t **p,uint32_t n){(void)p;(void)n;return j->rc;}
 '''+fn('flush_pipe_drain')+r'''
 static int dcache_flush_ino_pass(efs_ino_t ino,uint32_t limit){(void)ino;assert(limit==EFS_WRITE_PIPELINE);assert(efs_buf_pressure_alloc_active());return EFS_ERR_DRAIN_BUDGET;}
@@ -94,6 +96,7 @@ static void scenario(unsigned which) {
  if(which==1||which==2) {
   g_put_pool.ready=1;g_put_pool.nworkers=1;g_put_sh[0].count=1;
   pthread_mutex_init(&g_put_sh[0].mu,NULL);pthread_cond_init(&g_put_sh[0].cv,NULL);
+  g_put_sh[0].room=(struct efs_line)EFS_LINE_INIT;
   uint64_t start=report_clock_ms();deadline=start+10;
   if(which==2)g_put_pool.shutdown=1;
   assert(!put_pool_run(jobs,4)&&!writes&&g_put_sh[0].count==1);
@@ -127,6 +130,6 @@ if '-fsanitize=thread' in san_flags:
   fence_warning=['-Wno-error=tsan']
 with tempfile.TemporaryDirectory(prefix='efs-put-pool-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(cc+san_flags+fence_warning+['-I'+str(root),'-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(cc+san_flags+fence_warning+['-I'+str(root),'-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/client/progress.c'),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run(wrap()+[str(p.with_suffix(''))],check=True,timeout=timeout(10))
 print('PUT pool + pressure-origin (real allocator, queued/inline, mixed failure priority, scope restoration): expired inline, full queue timeout, shutdown refusal, worker wakeup and startup recovery PASS')

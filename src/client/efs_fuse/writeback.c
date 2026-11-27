@@ -4,6 +4,7 @@
 #include "support.h"
 #include "getattr.h"
 #include "open.h"
+#include "../progress.h"
 
 /* Pool state: private to this file (contract in writeback.h). */
 #define EFS_WB_DEPTH        256
@@ -31,14 +32,14 @@ struct efs_wb_job {
     pthread_cond_t *done_cv;
 };
 
-/* g_wb.mu covers every field, ready and shutdown included; not_empty /
- * not_full / idle are its condition variables. workers[] and nworkers are
+/* g_wb.mu covers every field, ready and shutdown included; not_empty and idle
+ * are its condition variables, room its line. workers[] and nworkers are
  * written only by wb_start_locked with shutdown clear, so wb_join_locked
  * may read them with the mutex dropped. */
 struct efs_wb_state {
     pthread_mutex_t mu;
     pthread_cond_t not_empty;
-    pthread_cond_t not_full;
+    struct efs_line room; /* enqueuers waiting for a slot, in order */
     pthread_cond_t idle;
     struct efs_wb_job q[EFS_WB_DEPTH];
     int head, tail, count, inflight;
@@ -75,7 +76,7 @@ static pthread_mutex_t *efs_wb_ino_lock(efs_ino_t ino)
 static struct efs_wb_state g_wb = {
     .mu = PTHREAD_MUTEX_INITIALIZER,
     .not_empty = PTHREAD_COND_INITIALIZER,
-    .not_full = PTHREAD_COND_INITIALIZER,
+    .room = EFS_LINE_INIT,
     .idle = PTHREAD_COND_INITIALIZER,
 };
 
@@ -264,7 +265,8 @@ static void *efs_wb_thread(void *arg)
         g_wb.queued_bytes -= job.size;
         g_wb.inflight_bytes += job.size;
         g_wb.inflight++;
-        pthread_cond_signal(&g_wb.not_full);
+        if (g_wb.room.head)
+            efs_cv_broadcast(&g_wb.room.cv);
         /* Own the inode from the pop on. A job that was waiting below
          * for an overlapping in-flight job was in neither the queue nor
          * busy_ino[], so efs_wb_ino_pending_locked() said "nothing
@@ -382,6 +384,7 @@ static int wb_worker_count(void)
 static void wb_join_locked(void)
 {
     g_wb.shutdown = 1;
+    efs_cv_broadcast(&g_wb.room.cv);
     pthread_cond_broadcast(&g_wb.not_empty);
     pthread_mutex_unlock(&g_wb.mu);
     for (int i = 0; i < g_wb.nworkers; i++)
@@ -411,6 +414,12 @@ static int wb_start_locked(void)
     return 0;
 }
 
+static int wb_has_room(const void *unused)
+{
+    (void)unused;
+    return g_wb.count < EFS_WB_DEPTH || g_wb.shutdown;
+}
+
 /* Enqueue a WB job taking ownership of an already-allocated buffer.
  * free_base, if non-NULL, is the pointer to free when the job finishes
  * (stolen FUSE receive buffer); otherwise `copy` is released.
@@ -432,52 +441,37 @@ int efs_wb_enqueue_owned(efs_ino_t ino, uint64_t offset, size_t size,
     /* Do not refuse new files because an earlier inode's PUT failed.
      * That sticky g_wb.err used to make every later write/close EIO
      * (including empty touch) after one quorum blip. */
-    uint64_t wait_end = stats_now_ms() + 8000;
+    /* In a wait scope the queue place is waited for while it moves; without
+     * one, 8 s in all. The caller's deadline clips both. */
+    uint64_t wait_end = efs_wait_current() ? 0 : stats_now_ms() + 8000;
     uint64_t outer = efs_client_rpc_deadline_ms();
-    if (outer && outer < wait_end)
+    if (wait_end && outer && outer < wait_end)
         wait_end = outer;
-    int waited = 0;
-    while (g_wb.count == EFS_WB_DEPTH && !g_wb.shutdown) {
-        uint64_t now = stats_now_ms();
-        if (!waited) {
-            waited = 1;
-            ++g_wb.admission_waits;
-            fprintf(stderr, "write-queue pressure jobs=%d queued_bytes=%llu "
-                    "inflight_bytes=%llu oldest_ms=%llu waits=%llu timeouts=%llu\n",
-                    g_wb.count, (unsigned long long)g_wb.queued_bytes,
-                    (unsigned long long)g_wb.inflight_bytes,
-                    (unsigned long long)(now - g_wb.q[g_wb.head].queued_ms),
-                    (unsigned long long)g_wb.admission_waits,
-                    (unsigned long long)g_wb.admission_timeouts);
-        }
-        if (now >= wait_end) {
-            ++g_wb.admission_timeouts;
-            pthread_mutex_unlock(&g_wb.mu);
-            pthread_cond_destroy(&done_cv);
-            wb_job_release_buf(copy, free_base, buf_cap);
-            return EFS_ERR_BUSY; /* not enqueued; no worker owns caller state */
-        }
-        struct timespec until;
-        clock_gettime(CLOCK_REALTIME, &until);
-        uint64_t wait = wait_end - now;
-        if (wait > 50) wait = 50;
-        until.tv_nsec += (long)wait * 1000000;
-        until.tv_sec += until.tv_nsec / 1000000000;
-        until.tv_nsec %= 1000000000;
-        pthread_cond_timedwait(&g_wb.not_full, &g_wb.mu, &until);
+    if ((g_wb.room.head || g_wb.count == EFS_WB_DEPTH) && !g_wb.shutdown) {
+        ++g_wb.admission_waits;
+        fprintf(stderr, "write-queue pressure jobs=%d queued_bytes=%llu "
+                "inflight_bytes=%llu oldest_ms=%llu waits=%llu timeouts=%llu\n",
+                g_wb.count, (unsigned long long)g_wb.queued_bytes,
+                (unsigned long long)g_wb.inflight_bytes,
+                (unsigned long long)(g_wb.count ?
+                    stats_now_ms() - g_wb.q[g_wb.head].queued_ms : 0),
+                (unsigned long long)g_wb.admission_waits,
+                (unsigned long long)g_wb.admission_timeouts);
     }
-    if (g_wb.shutdown) {
-        pthread_mutex_unlock(&g_wb.mu);
-        pthread_cond_destroy(&done_cv);
-        wb_job_release_buf(copy, free_base, buf_cap);
-        return EFS_ERR_IO;
-    }
-    if (stats_now_ms() >= wait_end) {
+    int rc = efs_line_wait(&g_wb.room, &g_wb.mu, wb_has_room, NULL, wait_end);
+    if (rc == EFS_OK && ((wait_end && stats_now_ms() >= wait_end) ||
+                         (outer && stats_now_ms() >= outer)))
+        rc = EFS_ERR_BUSY;
+    /* !ready: a stop ran to its end while this caller was in line. */
+    if (g_wb.shutdown || !g_wb.ready)
+        rc = EFS_ERR_IO;
+    else if (rc == EFS_ERR_BUSY)
         ++g_wb.admission_timeouts;
+    if (rc != EFS_OK) {
         pthread_mutex_unlock(&g_wb.mu);
         pthread_cond_destroy(&done_cv);
         wb_job_release_buf(copy, free_base, buf_cap);
-        return EFS_ERR_BUSY;
+        return rc; /* not enqueued; no worker owns caller state */
     }
     g_wb.q[g_wb.tail].deadline = outer ? outer : stats_now_ms() + 30000;
     g_wb.q[g_wb.tail].ino = ino;

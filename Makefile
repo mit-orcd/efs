@@ -1205,8 +1205,8 @@ tests: $(TEST_BINS)
 # Task DM: the real write-back pool through writeback.h; the test defines the
 # PUT path and the helpers writeback.c takes from other files, so no $(LIB).
 # --wrap=pthread_create lets it fail one worker start (Task DT).
-tests/test_wb_interface: tests/test_wb_interface.c src/client/efs_fuse/writeback.c $(wildcard src/client/efs_fuse/*.h) src/client/client_internal.h
-	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client -o $@ $< src/client/efs_fuse/writeback.c -Wl,--wrap=pthread_create $(LDFLAGS)
+tests/test_wb_interface: tests/test_wb_interface.c src/client/efs_fuse/writeback.c src/client/progress.c src/client/progress.h $(wildcard src/client/efs_fuse/*.h) src/client/client_internal.h
+	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client -o $@ $< src/client/efs_fuse/writeback.c src/client/progress.c -Wl,--wrap=pthread_create $(LDFLAGS)
 
 # Task EB: the real open-reference table through open.h; the test defines the
 # lease edge RPCs and the helpers open.c takes from other files, so no $(LIB).

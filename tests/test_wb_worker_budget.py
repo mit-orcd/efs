@@ -11,6 +11,7 @@ def fn(name):
 a=s.index('struct efs_wb_job {');job=s[a:s.index('\n};',a)+3]
 code=r'''
 #include "client_internal.h"
+#include "progress.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -20,17 +21,18 @@ code=r'''
 #define EFS_WB_DEPTH 2
 '''+job+r'''
 static struct {
- pthread_mutex_t mu;pthread_cond_t not_empty,not_full,idle;
+ pthread_mutex_t mu;pthread_cond_t not_empty,idle;struct efs_line room;
  struct efs_wb_job q[2];int count,head,shutdown,inflight,nworkers,err;
  efs_ino_t busy_ino[2],err_ino;uint64_t busy_off[2],queued_bytes,inflight_bytes;
  size_t busy_len[2];
 } g_wb={.mu=PTHREAD_MUTEX_INITIALIZER,.not_empty=PTHREAD_COND_INITIALIZER,
-.not_full=PTHREAD_COND_INITIALIZER,.idle=PTHREAD_COND_INITIALIZER};
+.room=EFS_LINE_INIT,.idle=PTHREAD_COND_INITIALIZER};
 static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
 static __thread uint64_t deadline;
 static unsigned freed,writes,begins,ends;
 static uint64_t stats_now_ms(void) {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
+uint64_t efs_net_deadline_ms(void) {return deadline;} /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
 int efs_client_rpc_past_deadline(void) {return deadline&&stats_now_ms()>=deadline;}
 static uint32_t fuse_chunk_size(void) {return 131072;}
@@ -63,6 +65,6 @@ int main(void) {run(1,0,0);run(0,1,0);run(0,0,1);run(0,0,0);assert(freed==4&&wri
 '''
 with tempfile.TemporaryDirectory(prefix='efs-wb-budget-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(['cc','-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(['cc','-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/client/progress.c'),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
 print('WB worker: overlap/stripe/expired budgets, inherited TLS and exact completion cleanup PASS')

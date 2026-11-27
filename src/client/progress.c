@@ -10,7 +10,7 @@
 #include <time.h>
 
 #define QLOCK_REPORT_MS 1000u
-#define CV_MADE 0x45465343u
+#define CV_MADE EFS_CV_MADE
 
 static __thread struct efs_wait_scope *t_scope;
 static __thread unsigned t_qlocks;
@@ -580,6 +580,56 @@ int efs_wait_cancelled(void)
 {
     struct efs_progress *own = own_record();
     return own && __atomic_load_n(&own->cancelled, __ATOMIC_ACQUIRE);
+}
+
+/* On the waiter's stack, in the line under the pool's mutex. */
+struct efs_line_waiter {
+    struct efs_line_waiter *next;
+    uint64_t served_ms; /* the last time a waiter ahead was served */
+};
+
+int efs_line_wait(struct efs_line *l, pthread_mutex_t *mu,
+                  int (*ready)(const void *arg), const void *arg,
+                  uint64_t end_ms)
+{
+    if (!l->head && ready(arg))
+        return EFS_OK;
+    struct efs_line_waiter me = { NULL, 0 };
+    if (l->tail)
+        l->tail->next = &me;
+    else
+        l->head = &me;
+    l->tail = &me;
+    struct efs_wait w;
+    efs_wait_begin(&w);
+    int rc = EFS_OK;
+    while (l->head != &me || !ready(arg)) {
+        if (end_ms && efs_wait_now_ms() >= end_ms) {
+            rc = EFS_ERR_BUSY;
+            break;
+        }
+        efs_wait_moved(&w, me.served_ms);
+        rc = efs_wait_cond(&w, &l->cv, mu, NULL, end_ms);
+        if (rc != EFS_OK)
+            break;
+    }
+    efs_wait_end(&w, NULL);
+    struct efs_line_waiter **at = &l->head, *prev = NULL;
+    while (*at != &me) {
+        prev = *at;
+        at = &prev->next;
+    }
+    *at = me.next;
+    if (l->tail == &me)
+        l->tail = prev;
+    if (rc == EFS_OK) {
+        uint64_t now = efs_wait_now_ms();
+        for (struct efs_line_waiter *b = l->head; b; b = b->next)
+            b->served_ms = now;
+    }
+    if (!prev && l->head) /* a new head, which may have room at once */
+        efs_cv_broadcast(&l->cv);
+    return rc;
 }
 
 /* On the waiter's stack, in the queue under l->mu. */

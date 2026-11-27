@@ -988,3 +988,36 @@ Earlier results (heads `65f61e536` to `d21b286c7`, including the run of the unit
 - Every wait on another record needs that record watched from before the waiter can read it; a pool or fixed-set wait builds its set with `efs_progress_set` and merges each member again after every return.
 - The append lock aborts on an unlock by another thread and on leaving a scope while holding it. The existing append-stripe sites are not checked against that (commit 3).
 - Without a scope every wait is as before: the thread's RPC deadline, untimed with none. With one, that deadline and the scope's `absolute_ms` both clip.
+
+## 16. Change 1, commit 2, part 1: the two job queues
+
+**Verdict: PASS for the unit tests on macOS; NOTRUN for Linux at this commit, the gate, gcc 11 and every cluster case.** K171/K172 stay open. Commit 2 is **not** finished.
+
+**Built first: the rows of section 14 that wait only for their own place in line**, so nothing here reads another operation's record.
+
+| Row | Was | Now |
+|---|---|---|
+| Writeback queue full (`writeback.c`) | 50 ms poll; 8 s or the caller's deadline; a later caller could take a freed slot first | first come, first served; woken by the job that leaves. In a scope: B after the place in line last moved, clipped by the thread deadline. Without one: 8 s and the deadline, as before |
+| PUT pool shard full (`write.c`, `put_pool_run`) | 50 ms poll to the batch's deadline; no order | first come, first served per shard; the batch's deadline clips; in a scope also B |
+
+`efs_line_wait` (`progress.c`, new): a waiter is served when it is first and there is room. **Only a waiter ahead being served renews those behind**; one that gives up renews nobody, or a stalled pool would hold its N callers for N times B.
+
+**No product change from the scope yet:** no entry point installs one. Order and the event wake apply with or without a scope. The batch's 30 s default stays: section 14 removes it with the PUT retry row.
+
+**A stop race found in review of this diff, fixed:** a waiter that ran only after a whole pool stop would have enqueued into the stopped pool and waited for ever (by reading, the old 50 ms poll could do the same). It now returns `EIO`.
+
+**Tests.** `test_k171_progress.py`: `line_ends`, `line_fifo`, `line_served_renews`, `line_quitter` (54 stepped cases; 98 mutants, one Linux only, 8 of them the line's). `test_write_queue.py` gained the scoped line at B = 1 s; against the writeback.c of `4752150e9` (`EFS_WB_SOURCE`) its give-up-at-B case, its order case and its stop case fail, and its moving-line case passes there too (under 8 s). The PUT pool has no new case of its own: `test_put_pool_budget.py` covers the full shard's deadline and shutdown refusal.
+
+**Mac** (Nov 27): the progress test plain, TSan with its deadlock detector (0 warnings), ASan/UBSan and 1500 loaded runs (24 parallel); 97 of 97 mutants killed; the 12 unit tests that read the changed functions; 60 runs of `test_write_queue.py` three at a time. `write.c` does not compile on macOS, with or without this change.
+
+**Rows left in commit 2.**
+
+| Row | Waits on | Note |
+|---|---|---|
+| Buffer admission | own place, head's best | **needs a `progress.c` change first:** `efs_wait_cond` is not cancel safe (it sleeps holding its lock with a sleeper on the stack), and `test_pressure_notifications.py` cancels a thread in the admission wait. FUSE handlers are believed to run with cancel off; not checked |
+| 64 publication slots; report record budget | own place | same shape as this part |
+| Put-ticket ledger and stream | own place | the 20 ms sleep goes |
+| PUT retry split, PUT call and pool defaults, REPORT 8 s | own record | needs the pool jobs to join the record (and the assert before each job) |
+| Publication slot of an inode; PUT windows and the 512-slot overflow; writeback jobs of an inode; ticket batch | another operation's record | the first callers of the watch and set API of commit 1 |
+
+The writeback inode lock and the held-unit writers go with commit 3.

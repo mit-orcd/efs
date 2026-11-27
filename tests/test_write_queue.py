@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""Exercise production WB enqueue: bounded admission and owned-buffer lifetime."""
+"""Exercise production WB enqueue: bounded admission and owned-buffer lifetime.
+
+K171: a full queue is waited for in arrival order; in a wait scope the wait
+ends B (here 1 s) after the caller's place in line last moved, not after 8 s.
+EFS_WB_SOURCE substitutes another writeback.c, for the run before the change.
+"""
 from pathlib import Path
 import os,re,shlex,subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1]
 f=csrc.module('efs_fuse')
+if os.environ.get('EFS_WB_SOURCE'):
+    f=Path(os.environ['EFS_WB_SOURCE']).read_text()
 def function(name):
     m=re.search(r'^(?:static )?[^\n;]*\b'+name+r'\([^;]+?\)\n\{',f,re.M)
     return f[m.start():f.index('\n}',m.end())+2]
 a=f.index('struct efs_wb_job {');job=f[a:f.index('\n};',a)+3]
 source=r'''
 #include "client_internal.h"
+#include "progress.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,11 +29,12 @@ source=r'''
 static struct {
     pthread_mutex_t mu;
     pthread_cond_t not_full,not_empty;
+    struct efs_line room;
     struct efs_wb_job q[EFS_WB_DEPTH];
     int count,tail,head,ready,shutdown;
     uint64_t queued_bytes,inflight_bytes,admission_waits,admission_timeouts;
 } g_wb={.mu=PTHREAD_MUTEX_INITIALIZER,.not_full=PTHREAD_COND_INITIALIZER,
-        .not_empty=PTHREAD_COND_INITIALIZER};
+        .not_empty=PTHREAD_COND_INITIALIZER,.room=EFS_LINE_INIT};
 static uint64_t deadline;
 static unsigned freed;
 static uint64_t stats_now_ms(void) {
@@ -33,18 +42,98 @@ static uint64_t stats_now_ms(void) {
     return (uint64_t)ts.tv_sec*1000+ts.tv_nsec/1000000;
 }
 uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
+uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
 static int wb_start_locked(void) { g_wb.ready=1; return 0; }
 static void wb_job_release_buf(char *buf,char *base,size_t cap) {
     (void)base; (void)cap; ++freed; free(buf);
 }
-'''+function('efs_wb_enqueue_owned')+r'''
+'''+(function('wb_has_room') if 'wb_has_room(' in f else '')+function('efs_wb_enqueue_owned')+r'''
+/* A slot was freed: the old producers' condition and the line's. */
+static void room_made(void) {
+    pthread_cond_broadcast(&g_wb.not_full);
+    efs_cv_broadcast(&g_wb.room.cv);
+}
+struct producer { uint64_t ino, waited_ms; int rc; pthread_t t; };
+static void *produce(void *arg) {
+    struct producer *p=arg;
+    struct efs_wait_scope s; efs_wait_scope_enter(&s,0);
+    uint64_t start=stats_now_ms();
+    p->rc=efs_wb_enqueue_owned(p->ino,0,1,malloc(1),NULL,0);
+    p->waited_ms=stats_now_ms()-start;
+    efs_wait_scope_leave(&s);
+    return NULL;
+}
+static void start(struct producer *p,uint64_t ino) {
+    p->ino=ino; assert(!pthread_create(&p->t,NULL,produce,p));
+    usleep(100000); /* it is in line */
+}
+/* Take the oldest job's slot; wake says whether the waiters are told. */
+static void pop(int wake) {
+    pthread_mutex_lock(&g_wb.mu);
+    struct efs_wb_job *j=&g_wb.q[g_wb.head];
+    if (j->done) { *j->done_rc=EFS_OK; *j->done=1; pthread_cond_signal(j->done_cv);
+                   wb_job_release_buf(j->buf,j->free_base,j->buf_cap); }
+    g_wb.head=(g_wb.head+1)%EFS_WB_DEPTH; --g_wb.count;
+    if (wake) room_made();
+    pthread_mutex_unlock(&g_wb.mu);
+}
+static uint64_t newest(void) {
+    pthread_mutex_lock(&g_wb.mu);
+    uint64_t ino=g_wb.q[(g_wb.tail+EFS_WB_DEPTH-1)%EFS_WB_DEPTH].ino;
+    pthread_mutex_unlock(&g_wb.mu);
+    return ino;
+}
+static void full(void) {
+    memset(g_wb.q,0,sizeof(g_wb.q));
+    g_wb.head=g_wb.tail=0; g_wb.count=EFS_WB_DEPTH; g_wb.queued_bytes=0; deadline=0;
+}
+static void scoped_cases(void) {
+    /* Nothing moves: given up B after the start. */
+    full();
+    struct producer a,b,c;
+    start(&a,1); assert(!pthread_join(a.t,NULL));
+    assert(a.rc==EFS_ERR_BUSY && a.waited_ms>=900 && a.waited_ms<4000);
+    /* A later caller does not take a slot ahead of one in line. */
+    full();
+    start(&a,1);
+    pop(0);
+    start(&b,2);
+    assert(g_wb.count==EFS_WB_DEPTH-1);
+    pthread_mutex_lock(&g_wb.mu); room_made(); pthread_mutex_unlock(&g_wb.mu);
+    usleep(100000); assert(newest()==1);
+    pop(1); usleep(100000); assert(newest()==2);
+    pop(1); pop(1);
+    assert(!pthread_join(a.t,NULL) && !pthread_join(b.t,NULL));
+    assert(a.rc==EFS_OK && b.rc==EFS_OK);
+    /* A moving line is waited in past B. */
+    full();
+    start(&a,1); start(&b,2); start(&c,3);
+    for (int i=0;i<3;i++) { usleep(600000); pop(1); }
+    usleep(100000); pop(1); pop(1); /* the jobs the three queued */
+    assert(!pthread_join(a.t,NULL) && !pthread_join(b.t,NULL) && !pthread_join(c.t,NULL));
+    assert(a.rc==EFS_OK && b.rc==EFS_OK && c.rc==EFS_OK && c.waited_ms>1500);
+    /* A stop that is over before the waiters run: nothing is enqueued. */
+    full();
+    start(&a,1); start(&b,2);
+    pthread_mutex_lock(&g_wb.mu);
+    g_wb.ready=0; g_wb.count=0; g_wb.shutdown=0; room_made();
+    pthread_mutex_unlock(&g_wb.mu);
+    usleep(100000);
+    pthread_mutex_lock(&g_wb.mu);
+    assert(!g_wb.count);
+    pthread_mutex_unlock(&g_wb.mu);
+    assert(!pthread_join(a.t,NULL) && !pthread_join(b.t,NULL));
+    assert(a.rc==EFS_ERR_IO && b.rc==EFS_ERR_IO);
+    g_wb.ready=1;
+    assert(!g_wb.room.head && !g_wb.room.tail);
+}
 static void *worker(void *arg) {
     (void)arg;
     pthread_mutex_lock(&g_wb.mu);
     while (!g_wb.count) pthread_cond_wait(&g_wb.not_empty,&g_wb.mu);
     struct efs_wb_job job=g_wb.q[g_wb.head];
     --g_wb.count; g_wb.queued_bytes-=job.size;
-    pthread_cond_broadcast(&g_wb.not_full);
+    room_made();
     pthread_mutex_unlock(&g_wb.mu);
     usleep(30000); /* accepted job outlives admission deadline */
     assert(job.buf[0]=='X' && job.deadline==deadline);
@@ -76,12 +165,14 @@ int main(void) {
     assert(efs_wb_enqueue_owned(1,0,1,copy,NULL,0)==EFS_OK);
     assert(!pthread_join(t,NULL));
     assert(!g_wb.count && !g_wb.queued_bytes && freed==4);
-    puts("write queue: timeout/shutdown ownership and accepted-job completion PASS");
+    scoped_cases();
+    puts("write queue: timeout/shutdown ownership, accepted-job completion and the scoped line PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-write-queue-') as directory:
     p=Path(directory)/'test.c';p.write_text(source)
     cmd=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-D_GNU_SOURCE','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client')]
     cmd+=shlex.split(os.environ.get('WB_TEST_CFLAGS',''))
+    cmd+=['-DEFS_WAIT_B_MS=1000u',str(root/'src/client/progress.c')]
     subprocess.run(cmd+[str(p),'-o',str(p.with_suffix(''))],check=True)
-    subprocess.run([str(p.with_suffix(''))],check=True,timeout=10)
+    subprocess.run([str(p.with_suffix(''))],check=True,timeout=30)

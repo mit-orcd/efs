@@ -94,7 +94,23 @@ MUTANTS = {
         'int rc = l->held || l->head ? EFS_ERR_BUSY : EFS_OK;', 'int rc = l->held ? EFS_ERR_BUSY : EFS_OK;'),
     'a waiter that gave up stays queued': (
         '    qlock_unqueue(l, &me);\n', '    if (rc == EFS_OK)\n        qlock_unqueue(l, &me);\n'),
-    'unlock wakes nobody': ('        efs_cv_broadcast(&l->cv);\n', '        (void)0;\n'),
+    'unlock wakes nobody': (
+        '    if (l->head)\n        efs_cv_broadcast(&l->cv);\n', ''),
+    # a pool's line
+    'a newcomer takes the room': ('if (!l->head && ready(arg))', 'if (ready(arg))'),
+    'any waiter in line takes the room': (
+        'while (l->head != &me || !ready(arg)) {', 'while (!ready(arg)) {'),
+    'a waiter served renews nobody': ('            b->served_ms = now;\n', '            (void)now;\n'),
+    'a waiter that quit renews those behind': (
+        '    if (rc == EFS_OK) {\n        uint64_t now = efs_wait_now_ms();',
+        '    if (1) {\n        uint64_t now = efs_wait_now_ms();'),
+    'the place moving is ignored': (
+        '        efs_wait_moved(&w, me.served_ms);\n', ''),
+    'the line ignores its end': ('if (end_ms && efs_wait_now_ms() >= end_ms) {', 'if (0) {'),
+    'a waiter that quit stays in line': ('    *at = me.next;\n', '    if (rc == EFS_OK)\n        *at = me.next;\n'),
+    'a new head is not told': (
+        '    if (!prev && l->head) /* a new head, which may have room at once */\n'
+        '        efs_cv_broadcast(&l->cv);\n', ''),
     # wakes
     'an event wakes nobody': (
         '    pthread_mutex_lock(&state_mu);\n    rec_wake(rec);\n', '    pthread_mutex_lock(&state_mu);\n'),

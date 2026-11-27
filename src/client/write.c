@@ -3,6 +3,7 @@
 #include "client_internal.h"
 #include "put_window.h"
 #include "put_phase.h"
+#include "progress.h"
 #include "sparse_metadata.h"
 #include "efs/protocol.h"
 #include "efs/network.h"
@@ -9283,7 +9284,8 @@ void efs_dcache_reclaim_stop(void)
 #define PUT_POOL_QDEPTH 32
 static struct {
     pthread_mutex_t mu;
-    pthread_cond_t cv;
+    pthread_cond_t cv;     /* the worker's: a job arrived, or shutdown */
+    struct efs_line room;  /* producers waiting for a slot, in order */
     struct chunk_put_job *q[PUT_POOL_QDEPTH];
     int head, tail, count;
 } g_put_sh[EFS_WRITE_PIPELINE];
@@ -9300,7 +9302,6 @@ static void *put_pool_thread(void *arg)
     int si = (int)(intptr_t)arg;
     for (;;) {
         struct chunk_put_job *job;
-        int was_full;
 
         pthread_mutex_lock(&g_put_sh[si].mu);
         while (g_put_sh[si].count == 0 && !__atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE))
@@ -9309,12 +9310,11 @@ static void *put_pool_thread(void *arg)
             pthread_mutex_unlock(&g_put_sh[si].mu);
             return NULL;
         }
-        was_full = (g_put_sh[si].count == PUT_POOL_QDEPTH);
         job = g_put_sh[si].q[g_put_sh[si].head];
         g_put_sh[si].head = (g_put_sh[si].head + 1) % PUT_POOL_QDEPTH;
         g_put_sh[si].count--;
-        if (was_full)
-            pthread_cond_signal(&g_put_sh[si].cv);
+        if (g_put_sh[si].room.head)
+            efs_cv_broadcast(&g_put_sh[si].room.cv);
         pthread_mutex_unlock(&g_put_sh[si].mu);
 
         uint64_t previous = efs_client_rpc_deadline_ms();
@@ -9352,6 +9352,7 @@ static int put_pool_ensure(void)
         for (i = 0; i < n; i++) {
             pthread_mutex_init(&g_put_sh[i].mu, NULL);
             pthread_cond_init(&g_put_sh[i].cv, NULL);
+            g_put_sh[i].room = (struct efs_line)EFS_LINE_INIT;
         }
         for (i = 0; i < n; i++) {
             if (pthread_create(&g_put_pool.tids[i], NULL, put_pool_thread,
@@ -9361,6 +9362,7 @@ static int put_pool_ensure(void)
                 for (s = 0; s < n; s++) {
                     pthread_mutex_lock(&g_put_sh[s].mu);
                     pthread_cond_broadcast(&g_put_sh[s].cv);
+                    efs_cv_broadcast(&g_put_sh[s].room.cv);
                     pthread_mutex_unlock(&g_put_sh[s].mu);
                 }
                 for (j = 0; j < i; j++)
@@ -9379,6 +9381,13 @@ static int put_pool_ensure(void)
     }
     pthread_mutex_unlock(&g_put_init);
     return 0;
+}
+
+static int put_shard_has_room(const void *shard)
+{
+    const __typeof__(g_put_sh[0]) *sh = shard;
+    return sh->count < PUT_POOL_QDEPTH ||
+           __atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE);
 }
 
 static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
@@ -9411,25 +9420,16 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
         jobs[i].deadline = deadline;
         jobs[i].pressure_alloc = efs_buf_pressure_alloc_active();
         pthread_mutex_lock(&g_put_sh[si].mu);
-        while (g_put_sh[si].count == PUT_POOL_QDEPTH &&
-               !__atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE) &&
-               !efs_client_rpc_past_deadline()) {
-            uint64_t now = report_clock_ms();
-            if (now >= deadline)
-                break;
-            uint64_t wait = deadline - now;
-            if (wait > 50) wait = 50;
-            struct timespec until;
-            clock_gettime(CLOCK_REALTIME, &until);
-            until.tv_nsec += (long)wait * 1000000;
-            until.tv_sec += until.tv_nsec / 1000000000;
-            until.tv_nsec %= 1000000000;
-            pthread_cond_timedwait(&g_put_sh[si].cv, &g_put_sh[si].mu, &until);
-        }
+        /* The thread deadline, the batch's, clips the wait; in a scope it
+         * also ends B after the place in line last moved. */
+        int room_rc = efs_line_wait(&g_put_sh[si].room, &g_put_sh[si].mu,
+                                    put_shard_has_room, &g_put_sh[si],
+                                    deadline);
         int shutdown = __atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE);
-        if (shutdown || efs_client_rpc_past_deadline()) {
+        if (shutdown || room_rc != EFS_OK || efs_client_rpc_past_deadline()) {
             pthread_mutex_unlock(&g_put_sh[si].mu);
-            jobs[i].rc = shutdown ? EFS_ERR_IO : EFS_ERR_BUSY;
+            jobs[i].rc = shutdown ? EFS_ERR_IO :
+                         room_rc != EFS_OK ? room_rc : EFS_ERR_BUSY;
             jobs[i].bp = NULL;
             pthread_mutex_lock(&bp.mu);
             --bp.remaining;
