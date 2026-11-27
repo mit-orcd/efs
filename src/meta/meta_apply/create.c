@@ -165,6 +165,10 @@ static int create_file_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
             return rep.rc;
         }
     }
+    /* K184: proposed before a split moved this name. The old key would miss a create transaction on the new one.
+     * Nothing is recorded: the resend meets the moved route. */
+    if (efs_kv_dentry_shard(parent, name, parent_row.layout) != shard)
+        return EFS_ERR_STALE;
 
     rc = capture ? dent_get(kv, shard, parent, name, &dent)
                  : efs_meta_apply_lookup(kv, parent, name, &dent);

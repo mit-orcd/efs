@@ -112,6 +112,9 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
     struct efs_pending_create *pending_create=efs_pending_create_alloc();
     if(!pending_create)return -ENOMEM;
     int create_rc;
+    /* One budget for both identities and both waits: mknod arrives with no inherited deadline. */
+    uint64_t previous=efs_client_rpc_deadline_ms(),end=stats_now_ms()+30000;
+    efs_client_rpc_set_deadline_ms(previous && previous<end?previous:end);
     for(int renewed=0;;renewed=1) {
         create_rc=efs_fuse_create_begin_wait(&pending_create->request,parent.ino,
             name,create_mode,uid,gid);
@@ -123,6 +126,7 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
            pending_create->request.result!=EFS_ERR_STALE)break;
         (void)efs_client_create_reset(&pending_create->request);
     }
+    efs_client_rpc_set_deadline_ms(previous);
     if(create_rc==EFS_OK && pending_create->request.complete) {
         ino=pending_create->request.inode.ino;
         if(created)*created=pending_create->request.inode;

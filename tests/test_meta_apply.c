@@ -660,6 +660,57 @@ static void test_batch_fail(void)
     efs_kv_mem_free(kv);
 }
 
+/* K184: a create proposed before a split moved its name writes nothing and records nothing; an op applied before the
+ * split still answers its receipt, and a name whose key did not move still applies. */
+static void test_create_stale_layout(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_opid_req q;
+    struct efs_opid_reply got;
+    struct efs_meta_dentry d;
+    efs_ino_t dir = 0, early = 0, again = 0, late = 0, kept = 0;
+    char moved[2][16] = {{0}}, stay[16] = {0};
+    uint32_t psh;
+    int found = 0;
+
+    CHECK(kv != NULL, "kv");
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    session_everywhere(kv, 1);
+    CHECK(efs_meta_apply_mkdir(kv, &g_at, EFS_ROOT_INO, S_IFDIR | 0755, "p", &dir) == EFS_OK, "parent");
+    psh = efs_kv_inode_shard(dir);
+    for (int i = 0; i < 100000 && (found < 2 || !stay[0]); i++) {
+        char n[16];
+        snprintf(n, sizeof(n), "n%d", i);
+        if (efs_kv_dentry_shard(dir, n, EFS_META_LAYOUT_HASHED) == psh)
+            memcpy(stay, n, sizeof(n));
+        else if (found < 2)
+            memcpy(moved[found++], n, sizeof(n));
+    }
+    CHECK(found == 2 && stay[0], "two names that move and one that stays");
+    memset(&q, 0, sizeof(q));
+    q.id.client_uuid[15] = 1;
+    q.id.session_epoch = 1;
+    q.id.seq = 1;
+    CHECK(efs_meta_apply_create_file_log_op(kv, &g_at, dir, S_IFREG | 0644, moved[0], 0,
+              EFS_META_LAYOUT_LOCAL, &q, &early) == EFS_OK, "applied while LOCAL");
+    CHECK(efs_meta_dir_begin_split(kv, dir) == EFS_OK, "split");
+    /* want_ino 0 drops the command layout in this entry point: pass the hint a proposer would */
+    CHECK(efs_meta_apply_create_file_log_op(kv, &g_at, dir, S_IFREG | 0644, moved[0], early,
+              EFS_META_LAYOUT_LOCAL, &q, &again) == EFS_OK && again == early, "replay answers its receipt");
+    q.id.seq = 2;
+    CHECK(efs_meta_apply_create_file_log_at(kv, &g_at, dir, S_IFREG | 0644, moved[1], early,
+              EFS_META_LAYOUT_LOCAL, &late) == EFS_ERR_STALE && !late, "stale layout is STALE");
+    CHECK(efs_meta_apply_create_file_log_op(kv, &g_at, dir, S_IFREG | 0644, moved[1], early,
+              EFS_META_LAYOUT_LOCAL, &q, &late) == EFS_ERR_STALE && !late, "stale layout with an op-id");
+    CHECK(efs_meta_apply_lookup(kv, dir, moved[1], &d) == EFS_ERR_NOT_FOUND, "no entry");
+    CHECK(efs_meta_apply_opid_probe(kv, psh, &q.id, &got) == 0, "no receipt");
+    q.id.seq = 3;
+    CHECK(efs_meta_apply_create_file_log_op(kv, &g_at, dir, S_IFREG | 0644, stay, early,
+              EFS_META_LAYOUT_LOCAL, &q, &kept) == EFS_OK && kept, "a name that did not move applies");
+    CHECK(efs_meta_apply_lookup(kv, dir, stay, &d) == EFS_OK && d.ino == kept, "its entry");
+    efs_kv_mem_free(kv);
+}
+
 static void test_i16_durable(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
@@ -9357,6 +9408,7 @@ int main(int argc, char **argv)
     RUN(test_log_delete_busy_under_intent);
     RUN(test_i9);
     RUN(test_batch_fail);
+    RUN(test_create_stale_layout);
     RUN(test_i16_durable);
     RUN(test_publish);
     RUN(test_cas_i20_i21);

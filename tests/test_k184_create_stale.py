@@ -12,8 +12,11 @@ the directory from mount `b`, and releases it.
             the PREPARE is STALE with nothing recorded: the client resends the same identity.
   same      held at the transaction's entry, after the name was looked up as absent; `b` creates the same name:
             `a` (O_EXCL) gets EEXIST, and `b`'s file and bytes stay.
+  split     held in a LOCAL directory after its route was checked, before the log entry; `b` pushes the directory into
+            SPLITTING and starts an O_EXCL create of the same name, held after it found the name absent. The old log
+            entry writes nothing, `a` succeeds under a new identity and `b` gets EEXIST: one success, one entry.
 
-usage: test_k184_create_stale.py [moved] [conflict] [same]   (default: all). Exit 0: PASS. In `make test-long`.
+usage: test_k184_create_stale.py [moved] [conflict] [same] [split]   (default: all). Exit 0: PASS. In `make test-long`.
 """
 import errno
 import os
@@ -28,14 +31,15 @@ from test_k154_foreign_retry import lane, wait
 
 HOOKS = {'moved': 'EFS_FAULT_CREATE_HOLD_RETAINED_FILE',
          'conflict': 'EFS_FAULT_CREATE_HOLD_CAPTURED_FILE',
-         'same': 'EFS_FAULT_CREATE_HOLD_TXN_FILE'}
+         'same': 'EFS_FAULT_CREATE_HOLD_TXN_FILE',
+         'split': 'EFS_FAULT_CREATE_HOLD_LOCAL_FILE'}
 
 
 def run_case(case, c, a, b, gate):
     logs = lambda: ''.join(c.log(i) for i in (1, 2, 3))
     d = a.path / case
     d.mkdir()
-    seeds = [f'seed{j}' for j in range(4 if case == 'moved' else 5)]  # 5 entries > 4: SPLITTING
+    seeds = [f'seed{j}' for j in range(4 if case in ('moved', 'split') else 5)]  # 5 entries > 4: SPLITTING
     for s in seeds:
         (d / s).write_bytes(b'')
     # a lane other than 0 moves the dentry shard at the split; an odd lane puts it in the other Raft group
@@ -43,21 +47,28 @@ def run_case(case, c, a, b, gate):
     target = next(n for n in names if lane(n) % 2 == 1)
     other = {'moved': ['spread0', 'spread1'],
              'conflict': [next(n for n in names if n != target and lane(n) == lane(target))],
-             'same': [target]}[case]
+             'same': [target],
+             'split': ['spread0']}[case]
     held = f'host-fault: {HOOKS[case]} held'
     os.mkfifo(gate)
-    result, writer = [], None
+    result, writer, rival_result, rival_writer = [], None, [], None
+    rival_gate = gate.with_name('same.fifo')  # split only: the rival is held at the transaction's entry
 
-    def create():
+    def attempt(op):
         try:
-            fd = os.open(d / target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-            os.write(fd, b'mine')
-            os.close(fd)
-            result.append('ok')
+            op()
+            return 'ok'
         except OSError as e:
-            result.append(errno.errorcode.get(e.errno, str(e.errno)))
+            return errno.errorcode.get(e.errno, str(e.errno))
 
-    t = threading.Thread(target=create, daemon=True)
+    def exclusive(path, data):
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        os.write(fd, data)
+        os.close(fd)
+
+    t = threading.Thread(target=lambda: result.append(attempt(lambda: exclusive(d / target, b'mine'))), daemon=True)
+    rival = threading.Thread(target=lambda: rival_result.append(
+        attempt(lambda: exclusive(b.path / case / target, b'other'))), daemon=True)
     try:
         t.start()
         wait(c, f'{case}: the create is held', lambda: held in logs())
@@ -65,19 +76,44 @@ def run_case(case, c, a, b, gate):
         gate.unlink()                        # every later create passes
         for n in other:
             (b.path / case / n).write_bytes(b'other')
+        if case == 'split':
+            os.mkfifo(rival_gate)
+            rival.start()
+            wait(c, 'split: the rival create is held', lambda: f"host-fault: {HOOKS['same']} held" in logs())
+            rival_writer = os.open(rival_gate, os.O_WRONLY)
+            rival_gate.unlink()
         assert t.is_alive() and not result, f'{case}: the held create returned early: {result}'
     finally:
         gate.unlink(missing_ok=True)
         if writer is not None:
             os.write(writer, b'1')
             os.close(writer)
+        if rival_writer is not None:
+            t.join(timeout=60)  # the held create finishes while the rival is still held
+            os.write(rival_writer, b'1')
+            os.close(rival_writer)
+            rival.join(timeout=60)
+        if case == 'split':
+            rival_gate.unlink(missing_ok=True)
     t.join(timeout=60)
-    assert not t.is_alive(), f'{case}: the create did not return'
+    assert not t.is_alive() and not rival.is_alive(), f'{case}: a create did not return'
+    after = {}
+    if case == 'moved':  # the mount keeps working: an abandoned identity answers EBUSY until unmount
+        after = {'after-file': attempt(lambda: (d / 'after-file').write_bytes(b'')),
+                 'after-dir': attempt((d / 'after-dir').mkdir)}
+        print(f'K184 moved: create -> {result}, then on the same mount {after}', flush=True)
     listing = sorted(os.listdir(b.path / case))
-    want = sorted(set(seeds + other + [target]))
+    want = sorted(set(seeds + other + [target] + list(after)))
     expect = 'EEXIST' if case == 'same' else 'ok'
     content = (b.path / case / target).read_bytes() if target in listing else None
+    if case == 'split':
+        print(f'K184 split: two O_EXCL creates -> {result} and {rival_result}, {listing.count(target)} entries listed',
+              flush=True)
     assert result == [expect], f'{case}: create returned {result}, want {expect} (content now {content!r})'
+    assert all(v == 'ok' for v in after.values()), f'{case}: the mount answered {after} afterwards'
+    if case == 'split':
+        assert rival_result == ['EEXIST'], \
+            f'split: the second O_EXCL create returned {rival_result}, want EEXIST (content now {content!r})'
     assert listing == want, f'{case}: directory holds {listing}, want {want}'
     assert content == (b'other' if case == 'same' else b'mine'), f'{case}: {target} holds {content!r}'
     inos = [os.stat(b.path / case / n).st_ino for n in listing]
@@ -87,6 +123,8 @@ def run_case(case, c, a, b, gate):
         assert 'create-retained route moved' in logs(), 'moved: the submit never met a moved route'
     if case == 'conflict':
         assert 'rc=-14 probe=0' in a.text(), 'conflict: the submit was never answered STALE'
+    if case == 'split':
+        assert 'raft-host: apply create rc=-14' in logs(), 'split: no log entry was refused as stale'
     print(f'K184 {case}: create -> {result[0]}, {len(listing)} names, one each PASS', flush=True)
 
 

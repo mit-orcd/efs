@@ -62,7 +62,7 @@ long)     # daemon tests next to the changed paths; NOTRUN is reported, not pass
     set -- ;;
 mutants)
     # each mutant runs only the case it targets: a create it breaks would block the mount for the later cases
-    for pair in no-stale-retry:conflict no-renew:moved no-eexist-refusal:same no-live-check:same; do
+    for pair in no-stale-retry:conflict no-renew:moved no-eexist-refusal:same no-live-check:same no-layout-check:split; do
         m=${pair%:*} case=${pair#*:}
         rm -rf "$root/src/mut"; cp -a "$root/src/fix" "$root/src/mut"; cd "$root/src/mut" || exit 2
         python3 - "$m" <<'PY' || exit 1
@@ -73,6 +73,7 @@ path, old, new = {
  'no-renew': ('src/client/efs_fuse/namespace.c', 'if(renewed || ', 'if(1 || renewed || '),
  'no-eexist-refusal': ('src/server/raft_host.c', 'if(rc==EFS_OK && (births || by_txn)) {', 'if(rc==EFS_OK && births) {'),
  'no-live-check': ('src/server/raft_host.c', 'if (rc == EFS_OK && old.type != EFS_META_DENT_TOMBSTONE)', 'if (rc == EFS_OK && old.type == 255)'),
+ 'no-layout-check': ('src/meta/meta_apply/create.c', 'if (efs_kv_dentry_shard(parent, name, parent_row.layout) != shard)', 'if (0)'),
 }[sys.argv[1]]
 p = Path(path); s = p.read_text(); assert s.count(old) == 1, old; p.write_text(s.replace(old, new))
 PY

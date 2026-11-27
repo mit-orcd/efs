@@ -19566,6 +19566,8 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
 #if EFS_FAULTS
         if(rc==EFS_OK && pg!=dg)
             host_fault_hold_file("EFS_FAULT_CREATE_HOLD_PROPOSE_FILE");
+        if(rc==EFS_OK && prow.layout==EFS_META_LAYOUT_LOCAL)
+            host_fault_hold_file("EFS_FAULT_CREATE_HOLD_LOCAL_FILE");
 #endif
         if (rc == EFS_OK)
             rc = host_propose(h, dg, cmd, clen, &idx, &term, &hint);
