@@ -1815,6 +1815,7 @@ Private mount-inspection/live control: `scripts/evidence/cgroup-budget/mountguar
 ENOMEM diagnostic-only tools: [enomem-admission/README.md](../../scripts/evidence/enomem-admission/README.md) [enomem-admission/capture.h](../../scripts/evidence/enomem-admission/capture.h) [enomem-admission/discriminator.py](../../scripts/evidence/enomem-admission/discriminator.py) [enomem-admission/terminal.h](../../scripts/evidence/enomem-admission/terminal.h) [enomem-admission/test_capture.py](../../scripts/evidence/enomem-admission/test_capture.py) [enomem-admission/test_discriminator.py](../../scripts/evidence/enomem-admission/test_discriminator.py) [enomem-branches/run.py](../../scripts/evidence/enomem-branches/run.py) remain local controls; launcher and mounted qualification OPEN.
 
 - [P1 tooling integration](../status/2026-11/p1-tooling-integration-20261125.md): local accounting, bounded closure and scratch ownership controls PASS; live qualification and Stage 3 remain OPEN.
+- [Packer compaction findings](../status/2026-11/packer-compaction-findings-20261127.md): starvation, pending records and rising dead bytes shown live at `ced200c52` (defects); fix on `claude/pk-packer-compaction-10d2c6` measured PASS, full gate NOTRUN, not merged.
 
 
 ## Appendix 2 — Work queue — ordered items and source findings
@@ -11073,7 +11074,12 @@ and encodes it 2+1.
    records; a replaced packed record is released. Other members are
    CANCELLED (dead bytes).
 4. `PACK_CANCEL` (MD 75) abandons remaining PENDING records (failed copy,
-   deposed packer).
+   deposed packer). Before each pass the leader's packer also cancels every
+   segment that still has one, its own included: none of its copies is in
+   flight then, and an admission or cancel reported failed may have
+   committed. Each sweep reads a bounded window; a failed cancel ends it,
+   the next resumes at that record, and one that fails twice running is
+   stepped over.
 
 A copy with two fragments acknowledged and the third not (a member down
 before the heartbeat says so, or refusing) switches only after
@@ -11153,9 +11159,22 @@ candidates are kept. Priority is `0.5 × live fraction + 0.5 × coldness`:
 - the live-fraction term clears tiny holes first;
 - coldness is age over 24 h, capped at 1; compacted output counts as cold.
 
-So a cluster left idle or read-only long enough ends with no holes. Live
-records are read back and switched into cold segments, the same way
-packing switches files. Compaction runs on three triggers:
+So a cluster left idle or read-only long enough ends with no holes but
+those in segments it cannot move. Live records are read back and switched
+into cold segments, the same way packing switches files. One pass builds one
+output and takes a source whole or not at all: all its live records must fit
+and be movable at the check (file linked, no delta, no lease). So each source
+copied from is freed and the ledgers' dead bytes do not grow, unless a file is
+opened or changed between that check and the switch: that record is cancelled
+in the output and stays live in its source. A source with a record that cannot
+move, an unreadable one, or a lone underfilled one with nothing to merge with
+is passed over for ten idle periods, so it does not keep the ones ranked below
+it waiting. While the cluster stays idle it is therefore reclaimed up to ten
+idle periods, plus the wait for the next batch, after its file closes (600 to
+660 s at the built-in 60 s). An output with no hole and 8 KiB or more
+live is not a candidate again until a record in it dies, so part-full outputs
+are not merged. A failed or degraded segment write stops the batch until the
+group's backoff ends. Compaction runs on three triggers:
 
 - **Idle:** after 60 s without busy load, a batch of up to 256 output
   segments, capped at 10 s of work per batch, repeated every 60 s while

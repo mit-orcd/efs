@@ -299,6 +299,7 @@ test-report-pressure:
 	python3 tests/test_pack_budget.py
 	python3 tests/test_pack_select.py
 	python3 tests/test_pack_compact_schedule.py
+	python3 tests/test_pack_compact_progress.py
 	python3 tests/test_pack_base_reads.py
 	python3 tests/test_net_receive_deadline.py
 	python3 tests/test_fragment_attempt.py
