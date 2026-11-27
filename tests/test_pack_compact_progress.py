@@ -340,14 +340,20 @@ int main(int argc, char **argv)
         }
         ino[0] = 9002; ino[1] = 9003;
         old = admit(ino, len, 2, 0, 6, refs);
-        cancel_rc = EFS_ERR_BUSY; /* the group is not applying */
         pk_abandon((struct efs_kv *)1, 0, 7);
-        assert(cancels == 1 && !pk.st.abandoned && "a failed cancel ends the sweep");
+        assert(own->o.ledger.phase == EFS_PACK_RECLAIMING && "own pending records are abandoned");
+        assert(old->o.ledger.phase == EFS_PACK_RECLAIMING);
+        assert(pk.st.abandoned == 2 && seg[0].o.ledger.phase == EFS_PACK_ACTIVE);
+        /* two more, while the group is not applying: one cancel, then the sweep ends */
+        ino[0] = 9004; ino[1] = 9005; own = admit(ino, len, 2, 0, 7, refs);
+        ino[0] = 9006; ino[1] = 9007; old = admit(ino, len, 2, 0, 6, refs);
+        cancel_rc = EFS_ERR_BUSY; cancels = 0;
+        pk_abandon((struct efs_kv *)1, 0, 7);
+        assert(cancels == 1 && pk.st.abandoned == 2 && "a failed cancel ends the sweep");
         cancel_rc = 0;
         pk_abandon((struct efs_kv *)1, 0, 7);
-        assert(old->o.ledger.phase == EFS_PACK_RECLAIMING);
-        assert(own->o.ledger.phase == EFS_PACK_RECLAIMING && "own pending records are abandoned");
-        assert(pk.st.abandoned == 2 && seg[0].o.ledger.phase == EFS_PACK_ACTIVE);
+        assert(pk.st.abandoned == 4 && own->o.ledger.phase == EFS_PACK_RECLAIMING &&
+               old->o.ledger.phase == EFS_PACK_RECLAIMING);
     }
     reset();
     puts("PASS");

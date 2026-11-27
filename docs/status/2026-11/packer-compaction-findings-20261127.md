@@ -45,7 +45,7 @@ python3 -u scripts/evidence/pk/run.py holes --files 48000 --flat-s 400 --port-ba
 python3 scripts/evidence/pk/tally.py $A/holes
 ```
 
-[run.py](../../../scripts/evidence/pk/run.py) says what each mode does; [tally.py](../../../scripts/evidence/pk/tally.py) prints the batch, byte and admission figures below. Regression test (any host, about 20 s): `python3 tests/test_pack_compact_progress.py`; the same scenarios against the old source (needs git history): `python3 scripts/evidence/pk/before.py` ([before.py](../../../scripts/evidence/pk/before.py)). The existing daemon tests ran with their ports moved into the private range by [in_range.py](../../../scripts/evidence/pk/in_range.py): `python3 scripts/evidence/pk/in_range.py 18760 tests/test_k41_packer_placement.py`. Cleanup: delete the `--work` directories.
+[run.py](../../../scripts/evidence/pk/run.py) says what each mode does; [tally.py](../../../scripts/evidence/pk/tally.py) prints the batch, byte and admission figures below. Regression test (any host): `python3 tests/test_pack_compact_progress.py`, 19.1 to 19.3 s in three runs on intel1 against its 30 s row, and PASS under Python 3.9.6 on the Mac; the same scenarios against the old source (needs git history): `python3 scripts/evidence/pk/before.py` ([before.py](../../../scripts/evidence/pk/before.py)). The existing daemon tests ran with their ports moved into the private range by [in_range.py](../../../scripts/evidence/pk/in_range.py): `python3 scripts/evidence/pk/in_range.py 18760 tests/test_k41_packer_placement.py`. Cleanup: delete the `--work` directories.
 
 Workloads: `converge` is d4's own load (120 s, 8 threads; about 20,000 files in the baseline) with the files kept, then idle until compaction is flat for 600 s, then 500 truncates. `holes` writes 48,000 files of 1 B to 8 KiB, waits until all are packed and unlinks every eighth, which leaves every segment holed. `stuck` packs two sets of 4,000 files of 8 KiB in one directory, set A then set B, holds the 3,500 survivors of A open, unlinks every eighth file of A and every second of B, holds 300 s and closes. `pending` stalls the apply of group 0 on its leader three times under 4 writers.
 
@@ -114,7 +114,7 @@ All in `src/server/packer.c`; [the data protocol](../../how-it-works/protocols/d
 1. A candidate a pass takes nothing from (held open, unreadable), and a lone underfilled segment with nothing to merge with, is passed over for ten idle periods; a batch continues while passes move records **or** pass candidates over.
 2. A source is taken whole or not read: it is skipped when its live records do not all fit the output.
 3. The abandon sweep cancels every pending record, the packer's own included. It runs on the packer thread between segments, so none is being copied; a switch that commits first wins (cancel touches only pending records), and apply refuses a switch of a cancelled record.
-4. The sweep stops at the first cancel that fails (`ceb5ace4d`). Found live: on `1004de13a`, while apply was held, the sweep proposed one cancel per pending segment, each waiting out the 2 s cap, one after another (eight in 16 s of a 25 s stall) on the one thread both groups share. That run's third stall then saw no admission for 60 s and the script gave up; no abandon or cancel was logged in those 60 s, the cause is **not explained**, and it did not recur in the `ceb5ace4d` run.
+4. The sweep stops at the first cancel that fails (`ceb5ace4d`). Found live: on `1004de13a`, while apply was held, the sweep proposed one cancel per pending segment, each waiting out the 2 s cap, one after another (eight in 16 s of a 25 s stall) on the one thread both groups share. That run's third stall then saw no admission for 60 s and the script gave up. That is a race in the reproducer: the group's packer had admitted its last 38 eligible files about 100 ms before the apply was held (`n1.log`: `eligible=38`, `unindexed=38`), no new candidate can appear while apply is held, and the group's next summary shows backlog 0.
 
 **Test:** `tests/test_pack_compact_progress.py` compiles the packer's functions over real segments and ledgers (file table, scan and output copy are models): six scenarios, eight mutants killed. All six scenarios fail at `ced200c52`. Its dead-bytes check covers files that are not open.
 
@@ -130,6 +130,7 @@ All in `src/server/packer.c`; [the data protocol](../../how-it-works/protocols/d
 - An unreadable source is retried after ten idle periods, so the compaction part of `read_errors` grows more slowly.
 - While apply is held, a sweep that finds pending records costs one 2 s wait per pass; before, only another owner's records did.
 - The pass-over list is in memory (16 B per segment) and starts empty after a restart.
+- The pass-over has a capacity: a pass passes over at most 64 and an entry expires after ten idle periods, so an unmovable set larger than ten batches can read through would hide lower candidates again. At about 80 such passes per 10 s batch that is about 50,000 segments (computed from the baseline pass time, not measured).
 
 ## Relation to open rows
 
@@ -157,7 +158,7 @@ Blocks alpha: no. It only delays reclaim and loses no data, although nothing bel
 - Owners: `src/server/packer.c` (`pk_cscan_cb`, `pk_compact`, `pk_compact_batch`)
 - Reproducer: `scripts/evidence/pk/run.py stuck`: 3,500 files held open; 14 passes read the same 64 segments (963 records, all leased) and moved 0 while 2,000 movable records waited.
 - Invariant: A candidate compaction cannot move does not keep another candidate from being compacted.
-- Owed: Merge of the fix (pass-over for ten idle periods). The unreadable-segment variant is shown only in the model test.
+- Owed: Merge of the fix (pass-over for ten idle periods); it holds up to about 50,000 unmovable segments (computed, not measured). The unreadable-segment variant is shown only in the model test.
 
 ### B: A pack admission reported failed but committed stays pending until the leader changes
 

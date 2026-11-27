@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "7f16135580f2441d28496715a8b6d322e8d89ffe"
+      "source_commit": "0b55083ea14e05801fd45752287eb8abdcbda510"
     }
   },
   "links": [
@@ -987942,7 +987942,7 @@
       "relation": "contains",
       "source": "tests_test_pack_compact_progress",
       "source_file": "tests/test_pack_compact_progress.py",
-      "source_location": "L358",
+      "source_location": "L364",
       "target": "tests_test_pack_compact_progress_build",
       "weight": 1.0
     },
@@ -1380172,7 +1380172,7 @@
       "id": "tests_test_pack_compact_progress_build",
       "label": "build()",
       "source_file": "tests/test_pack_compact_progress.py",
-      "source_location": "L358"
+      "source_location": "L364"
     },
     {
       "_callable": true,
