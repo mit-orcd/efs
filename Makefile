@@ -1572,6 +1572,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k41_packer_placement.py
 	python3 tests/test_k38_protection_now.py
 	python3 tests/test_k185_read_truncate.py
+	python3 tests/test_k188_flush_after_truncate.py
 	EFS_B_PHASES=grow-a python3 tests/test_b_geometry.py
 	EFS_B_PHASES=grow-b python3 tests/test_b_geometry.py
 	EFS_B_PHASES=full python3 tests/test_b_geometry.py
