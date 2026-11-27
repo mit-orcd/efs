@@ -71,3 +71,20 @@ for word in ('cancel', 'abandon', 'switch-rc', 'short'):
     print(f'{word}: {len(hit)}' + (f', first {hit[0][0] - t0:.1f} s node {hit[0][1]}, last {hit[-1][0] - t0:.1f} s' if hit else ''))
     for t, n, s in hit[:6]:
         print(f'  {t - t0:.1f} node {n}: {s}')
+
+# the lifted query-dirty counters (index-dirtying writes by key kind), node 1, from t0 on
+import calendar, time
+rows, last = {}, {}
+for l in (out / 'n1.log').read_text(errors='replace').splitlines() if (out / 'n1.log').exists() else []:
+    m = re.match(r'(\S+?)\.(\d+)Z query-dirty: mono_ms=\d+ kind=(\d+) put=(\d+) del=(\d+)', l)
+    if m:
+        t = calendar.timegm(time.strptime(m[1], '%Y-%m-%dT%H:%M:%S')) + int(m[2]) / 1000
+        k, now = int(m[3]), (int(m[4]), int(m[5]))
+        was, last[k] = last.get(k, (0, 0)), now  # the counters are cumulative
+        if t >= t0 and now != was:
+            rows.setdefault(round(t - t0), []).append(f'{k}:{now[0] - was[0]}/{now[1] - was[1]}')
+if rows:
+    print('\n== node 1 index-dirtying writes after t0, new in each 10 s trace window with any, kind:put/del '
+          '(2 inode, 5 lane, 8 intent, 11 decision, 17 append cursor)')
+    for t, v in sorted(rows.items()):
+        print(t, ' '.join(v))

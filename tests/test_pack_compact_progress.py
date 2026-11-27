@@ -194,7 +194,7 @@ static void pk_cancel(uint8_t group, uint64_t id, uint64_t gen)
 ''' + line('#define PK_ABANDON_KEYS ') + fn('static void pk_abandon(')
 
 abandon_model = r'''
-int efs_pack_object_key(uint32_t group, uint64_t id, uint64_t gen, uint8_t *key)
+int efs_pack_object_key(uint32_t group, uint64_t id, uint64_t gen, uint8_t key[EFS_PACK_OBJECT_KEY_BYTES])
 { (void)group; (void)id; (void)gen; (void)key; return EFS_OK; }
 int efs_pack_object_get(struct efs_kv *kv, uint32_t group, uint64_t id, uint64_t gen, struct efs_pack_object *o)
 { (void)kv; (void)group; (void)gen; *o = by_id(id)->o; return EFS_OK; }
