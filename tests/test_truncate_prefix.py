@@ -24,7 +24,7 @@ int efs_client_rpc_past_deadline(void) {return 0;}
 void efs_export_drop_chunks_from(struct efs_export *e,efs_ino_t i,uint32_t ci) {(void)e;(void)i;dropped_from=(int)ci;}
 int efs_export_upsert_inode(struct efs_export *e,const struct efs_inode *r) {(void)e;(void)r;return 0;}
 void efs_client_stage_touch(efs_ino_t i) {(void)i;}
-void efs_client_map_opened(efs_ino_t ino){(void)ino;}
+static int map_fenced;void efs_client_map_opened(efs_ino_t ino){(void)ino;map_fenced++;} /* K185 */
 void efs_rdcache_invalidate(efs_ino_t i,uint32_t ci) {(void)i;(void)ci;invalidated++;}
 void efs_dcache_drop_if_clean(efs_ino_t i,uint32_t ci) {(void)i;(void)ci;}
 '''+f+r'''
@@ -39,7 +39,7 @@ int main(void) {
  assert(reports==2&&setattrs==1&&dropped_from<0);
  /* Success: only the SETATTR; the boundary chunk (0) is dropped locally
   * and every chunk from it on is invalidated. */
- setattr_rc=EFS_OK;assert(!efs_client_truncate(1,100));
+ assert(!map_fenced);setattr_rc=EFS_OK;assert(!efs_client_truncate(1,100));assert(map_fenced); /* the own truncate fences before publishing */
  assert(setattrs==2&&dropped_from==0&&invalidated==3);
  /* K121: the truncate names what a fresh getattr showed; a refusal (STALE)
   * looks again and resends while the caller has a deadline, and is returned
