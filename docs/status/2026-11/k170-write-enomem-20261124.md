@@ -232,6 +232,12 @@ Environment: macOS arm64, Apple clang, Python 3.15; no cluster, mounts or networ
 | all four modes and the fan test with the change | PASS |
 | 14 single-line reversions of the change, each against one of the two tests | 14 fail on an assertion; both tests pass unreverted |
 
+Follow-up commit `9e1ebbe7d` renames one local in `efs_client_report_pressure_ino` and gives
+`scripts/evidence/k170/drain_scratch_mutants.py` and `scripts/evidence/enomem-admission/discriminator.py` the new
+`pressure_flush_locked` condition (both refused the tree without it). On that tree: `drain_scratch_mutants.py` 37 of 37 killed;
+`enomem-admission/test_discriminator.py` and `enomem-branches/run.py` PASS (28 cases); `k153/pressure_mutants.py` exit 0 with
+14 killed and 1 survivor (signaler fence), against 13 and 2 (signaler and waiter fence) on `ced200c52`. Read and gate the branch head.
+
 Limits: the REPORT driver between `efs_client_report_pressure_ino` and the replay fan is a model; that the new status leaves it like
 NOMEM (not a transient code for `efs_client_rpc_report_resolve`) is from reading. How often a STALE replay meets a full headroom was
 not measured. The new test is not in the sanitizer lists and has not been compiled by gcc. close/fsync keep NOMEM, unchanged.
