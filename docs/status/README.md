@@ -11,7 +11,7 @@ Prior live G/H check: [isolated xorinox capture validation PASS](2026-11/stage3-
 
 ## Start here
 
-[Launcher root follow-up](../../results/soak/launcher-root-followup-20261127.md): efs1/2/3 root inventory and kernel controls PASS before authorized shutdown; larger temporary VM full workload/retirement/cleanup PASS on `169b5f4db`. Complete input identity OPEN: kernel discovery refuses systemd startup memfd. Tracing stays private; soak stopped.
+[Launcher root follow-up](../../results/soak/launcher-root-followup-20261127.md): efs1/2/3 root inventory and kernel controls PASS before authorized shutdown; larger temporary VM full workload/retirement/cleanup PASS on `169b5f4db`. Complete input identity OPEN: kernel discovery refuses systemd startup memfd. Tracing stays private; soak stopped. The follow-up includes full failure/successor identifiers, dirty-source archive hashes, invalid post-exit binding evidence and the exact K9 driver identity.
 
 Private qualification tools: [file identities](../../scripts/evidence/enomem-admission/external_inputs.py) and [tests](../../scripts/evidence/enomem-admission/test_external_inputs.py); [trace configuration](../../scripts/evidence/enomem-admission/qualification_trace.py); [kernel discovery](../../scripts/evidence/enomem-admission/kernel_input_trace.py) and [tests](../../scripts/evidence/enomem-admission/test_kernel_input_trace.py); [descriptor fixture](../../scripts/evidence/enomem-admission/kernel_input_fixture.py) and [root fixture controller](../../scripts/evidence/enomem-admission/qualify_kernel_input_fixture.py). These are discovery/refusal tools, not complete-input admission proof.
 

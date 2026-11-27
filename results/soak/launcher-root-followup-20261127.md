@@ -88,10 +88,75 @@ Raw captures are outside Git under
   `scanner-evidence-1e7685765cb10b670719a9ea4da3082f.tar` and
   `scanner-evidence-5f2f75978f1c8aed29b68227335ebea9.tar` retain interruption evidence.
 
-Earlier ptrace attempts remain FAIL: symlink ELOOP (`bda80911…`), changing
-baseline (`3c5e3066…`), and snapshot deadline (`8aee98a1…`, `d45fe528…`).
-Kernel prototype compile/exec-decoding failures are also retained locally.
-No failed trace run is relabeled as qualified by a later untraced PASS.
+## Failure and corrected-rerun ledger
+
+All paths below are relative to the absolute `work/` evidence directory above.
+`P` and `K` identifiers identify rows, not passing qualification stages. A
+successor is the next corrective attempt, not retroactive acceptance of a failure.
+The archive SHA256 pins the retained source bytes, including dirty candidates.
+No new runtime run was made for this documentation review.
+
+| ID | Full nonce | Exact source/export identity | Artifacts | Outcome | Successor |
+| --- | --- | --- | --- | --- | --- |
+| P1 | `bda8091166c496421148f770dbeb83c2` | `6b3ab87ff34249d73aed52ebf9fd3dd69eb83951` (every archived member verified against commit); archive SHA256 `03a88f757c712cf14b76cffb8a614bed628f0f4b85c2906ffce5cf4b2b3cba8f` | `launcher-full-bda8091166c496421148f770dbeb83c2.{tar,json,log}` | FAIL: ELOOP resolving Python symlink | P2 |
+| P2 | `3c5e30660ca4aae559c4479a6ea7ac85` | `38b392b3c75ab09c3c0536b3fc3f95006095cb2f` (every archived member verified against commit); archive SHA256 `f5b45b01fe7c2b074c3dc842bfce6399d5565c34a26fe816ea027a50ffe85af4` | `launcher-full-3c5e30660ca4aae559c4479a6ea7ac85.{tar,json,log}` | FAIL: process baseline changed | P3 |
+| P3 | `8aee98a13e9506783b74dadb975af02f` | `38b392b3c75ab09c3c0536b3fc3f95006095cb2f` plus uncommitted `external_inputs.py` and `test_external_inputs.py` (archive is authoritative); archive SHA256 `16768a175259d91cb31cb73e04d5dd1cab218a48cf6f4b7cc8c8cc4e3ba4ac1c` | `launcher-full-8aee98a13e9506783b74dadb975af02f.{tar,json,log}` | FAIL: broker snapshot deadline | P4 |
+| P4 | `d45fe52803739c2606896f545a04049c` | `fc5f6a217b77d5790aeaa1df9dbfc011dc4b5dc9` (every archived member verified against commit); archive SHA256 `bd7b6d0226bb86a9c85c528231f095b3833876b19ea9d6cf6f5840e755a3e58e` | `launcher-full-d45fe52803739c2606896f545a04049c.{tar,json,log}` | FAIL: broker snapshot deadline with narrower trace | K1 (new observer configuration); no ptrace PASS |
+
+Kernel archives contain `kernel_input_trace.py`, `external_inputs.py`,
+`readiness.py`, `fixture.py`, generated `probe.bt`, and observer output. These
+members pin the tested probe/fixture source. Except K1's two modules and K9's
+committed files noted below, these are uncommitted snapshots, not exact-commit
+runs. Early stdin controller bytes were not separately retained; that is an
+explicit driver-provenance limitation of K1–K8, not repaired by assigning the
+later controller to them. All K1–K8 outcomes remain failure/discovery evidence.
+
+| ID | Full nonce | Tested source snapshot / archive SHA256 | Artifacts | Outcome | Successor |
+| --- | --- | --- | --- | --- | --- |
+| K1 | `ff80cc6e82f94dd76305b8cf645196d3` | `2d8014059` kernel/external modules; uncommitted fixture; `129a12bf0d2ad8f4933b0a058021b18c29d1c3895a0ad39caed0e9daa4d4d5b1` | `kernel-fixture-ff80cc6e82f94dd76305b8cf645196d3.{tar,log}` | FAIL: signed anchor type and nonexistent kernfs parent field | K2 |
+| K2 | `5f6444dbb21e2ed4cecdb175c009b863` | Uncommitted snapshot in archive; `f1db793158c95b76164dd42b2f40cf1d009fdf281e49e008fc23fca430c56a20` | `kernel-fixture-5f6444dbb21e2ed4cecdb175c009b863.{tar,log}` | INVALID: empty EXEC filename; post-exit ControlGroup empty and inode 1 for both roots | K3 for live bindings; K8 for EXEC decoding |
+| K3 | `478dd6559bac5b4cf94af21ba3fadd43` | Uncommitted snapshot in archive; `5b33baa0279373b5962d8f3ee82c74203327e53d9b865bf6284786d5061cf031` | `kernel-fixture-478dd6559bac5b4cf94af21ba3fadd43.{tar,log}` | FAIL: live bindings corrected, EXEC filename still empty | K4 |
+| K4 | `39dc9cbe972df2dce8df62862f55aac2` | Uncommitted snapshot in archive; `564535ed7dd4311ccb5030fcecab9ba7c09a01ca458d6e29ae4f32e957b37e68` | `kernel-fixture-39dc9cbe972df2dce8df62862f55aac2.{tar,log}` | FAIL: struct declaration syntax/order | K5 |
+| K5 | `0e0c456c1685b00a06bd373654239f58` | Uncommitted snapshot in archive; `da6faa7031dcfbfe273b240fd45c34cdb6c5a32533dcd4985e8efa8564ebf450` | `kernel-fixture-0e0c456c1685b00a06bd373654239f58.{tar,log}` | FAIL: args struct cast and char type | K6 |
+| K6 | `14d1313bb7a662a606792168969d3cbc` | Uncommitted snapshot in archive; `0067d30d6d633d5585940f009cdc313d759d23f70270628231b7b104a4fb262d` | `kernel-fixture-14d1313bb7a662a606792168969d3cbc.{tar,log}` | FAIL: ctx unsupported for tracepoint / cast from none | K7 |
+| K7 | `c8dcb89fb286d14ab374127aea13fd30` | Uncommitted snapshot in archive; `473b65831c6576619172b78bf72f07ff6e88c5905dac790869c0a9d814198b4e` | `kernel-fixture-c8dcb89fb286d14ab374127aea13fd30.{tar,log}` | FAIL: filename integer passed to string printf | K8 |
+| K8 | `222d5e855d10cc90d646e87b335c8b7c` | Uncommitted snapshot in archive; `62201fba230e05d364983d2f7923f7d5944d0ed870bc01d61f4c7a7c226b218e` | `kernel-fixture-222d5e855d10cc90d646e87b335c8b7c.{tar,log}` | DISCOVERY ONLY: 583 events, rawtracepoint EXEC and live bindings work; systemd memfd unresolved | K9 |
+| K9 | `e9c5c3ee42b66217956eda7e33de937f` | `4f80438485df67cfef313d4b927b397a0a3ed6fe` modules and fixture; driver identity below; `064fd4f40fef31cfa16489c244f672e6acf5b5a70c245199459febfb3dd4e137` | `kernel-fixture-e9c5c3ee42b66217956eda7e33de937f.{tar,log}` | DISCOVERY ONLY: 581 events; assessment REFUSED deleted systemd input | None; input gate OPEN |
+
+K2's retained `bindings.json` records `ControlGroup=""` and `inode=1` for both
+roots after exit. It cannot bind the observed events to the intended units.
+K3 changed to a ready/go handshake and queried MainPID, InvocationID,
+ControlGroup and cgroup inode while each process was alive. K8 replaced the
+broken formatted EXEC decoding with the verified raw sched_process_exec hook.
+K9 retained live bindings and added escape/io_uring refusal, owner-alias checks,
+root/fresh-directory guards and the observer metric sample.
+
+### Observer configurations and driver identity
+
+P1–P4 charged ptrace to the existing 512 MiB/100% CPU root observer. P4 reduced
+trace traffic; neither scanner's five-second nor broker's six-second bound was
+increased. The deadline failures remain FAIL. Kernel discovery is a different
+configuration: K1–K9 used a separate 1 GiB/100% CPU/90-second bpftrace observer
+and two small 256 MiB/100% CPU fixture units. An earlier discussed 256 MiB
+observer was not the configuration of these K runs. The 256 MiB trace-file
+parser ceiling is a file-size bound, not the observer's RAM limit. This is not
+qualification of total resource usage under a full workload. Only K9 retained
+the quoted pre-shutdown CPU/memory metric sample; earlier peaks are unavailable.
+
+K9's tar omits the stdin controller. The retained local runner
+`work/run-kernel-fixture.py` reads the committed controller and sends its bytes
+to `sudo -n env PYTHONDONTWRITEBYTECODE=1 python3 - ROOT NONCE`; this differs
+from the file-based reproduction command only in how Python receives the script.
+The exact controller source is:
+
+- Commit `4f80438485df67cfef313d4b927b397a0a3ed6fe`.
+- Path `scripts/evidence/enomem-admission/qualify_kernel_input_fixture.py`.
+- Git blob `34c882e8c15e5d51c7de868073af08ede5b1e07f`.
+- SHA256 `9613657efaee6192fd9f53483363311f3505df83717c7f5b3244055f546fcdb8`.
+
+Retrieve it with `git show COMMIT:PATH` using the exact values above. This pins
+the driver used by K9 without claiming it was captured inside the runtime tar.
+The existing K9 tar and its SHA256 remain unchanged.
 
 ## Outstanding gate
 
