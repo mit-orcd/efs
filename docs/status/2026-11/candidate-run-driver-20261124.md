@@ -513,6 +513,9 @@ Per source, both checks together: `19bdc27db` 20 runs, 160 reads = 155 rewrite i
 | fixed, old, 5 | `w2/d012/f003162` | rest | 1,749,085 | 289,976 | 524,288 | version k |
 | fixed, old, 5 | `w0/d014/f003564` | rest | 648,295 | 174,010 | 524,288 | version 5 |
 
+  Three of the four "rest" re-reads did not read version k (two a later version, one a deleted file). The other two
+  truncate-in-flight windows, A's `open` start to `close` end and B's read start to save time: fixed, new, 4:
+  08:21:26.1673Z to .1860Z and .1762 to .1890; fixed, new, 5: 08:26:36.2993Z to .3126Z and .3085 to .3141.
 - **Inside the rewrite class** (a rewrite is `ftruncate` to 0, then writes), the 59 non-empty reads by length and by
   the order of their chunks' contents, new / old source: the **old length, all zeros** 2 / 3; the old length, old data
   then zeros 2 / 2; the new length with zeros before, between or after new data 30 / 18; 3 MiB, a length of neither
@@ -520,7 +523,9 @@ Per source, both checks together: `19bdc27db` 20 runs, 160 reads = 155 rewrite i
   both sources. These are accepted for the harness as in flight; whether the product may show them belongs to the same
   open contract question.
 - **Limits:** one host, TCP, 40 short runs. The window test uses A's `open` start to `close` end and B's read start to
-  save time. Which layer supplied the old length is not known (above).
+  save time. Which layer supplied the old length is not known (above); no line of B's client log names any of the 16 inodes
+  whose read had the old length and zeros (3 truncate in flight, 4 rest, 9 rewrite), so it does not say where those
+  zeros came from either (`zeros.txt` `a949da96…` beside the copy).
 - **Raw** (not in Git): node9900 `/tmp/efs-s6-k17ab/` (all 40 runs with stores and logs; kept for the open question,
   on local `/tmp`, so a reboot removes it). Copied to the Mac 09:09:30Z to 09:09:37Z, read-only on the host, sums checked
   (1,494 files): `/Users/mike/efs-artifacts/s6-k017-campaign-20261127/` with `files/` (`results.txt` `fe762a7e…`,
