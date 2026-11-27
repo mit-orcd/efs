@@ -5,25 +5,29 @@ which read every rise of garbage as a finding although the live data of this wor
 garbage per member = gc-status data_usage_bytes - that member's share of the tree bytes (2+1 on 3 members: half).
 ratio = garbage / that share. "Over the last 30 min" is judged two ways, and either one finds: the change of the straight
 line fitted to the samples of the window, "more than 10 %" of the window's median; and the median of the window's last
-120 s (two compaction periods) less the median of its first 120 s, "more than 10 %" of the first (a late step the line
-smooths away). Not seen by the second: a step that begins in about the last 60 s of the load.
+120 s (two compaction periods) less the median of the baseline, "more than 10 %" of the baseline (a late step the line
+smooths away, an early one a window that holds it hides). The baseline is the samples of the 120 s before the window
+starts, else the last sample before that. Known limits: a step that begins in about the last 60 s of the load is not
+seen; a straight rise that begins at the window's start is measured at about 29/30 of its size (the last 120 s centre
+on 60 s before the end), so one of under about 10.2 % passes.
 PRODUCT finding (even if the run passes): any garbage above 4.1 GB (two 60 s compaction periods at 34 MB/s); or the ratio
 rose by more than 10 %; or garbage rose by more than 10 % while the tree bytes did not grow (1 % at most). Garbage that
 rises with a growing tree and no such rise of the ratio is a printed figure, not a finding. FIXTURE case: no finding.
-INCOMPLETE: there are not 3 members, or a member's samples do not cover the window: fewer than 40 (of the 60 of a 30 s
-sampler), a gap over 5 min (the window's edges included), or fewer than 2 in its first or last 120 s. A sample whose
+INCOMPLETE: the members sampled are not those expected (--members), or a member's samples do not cover the window: fewer
+than 40 sample times (of the 60 of a 30 s sampler; a time written twice counts once), a gap over 5 min (the window's edges
+included), fewer than 2 in its first or last 120 s, or none in the 5 min up to its start (the baseline). A sample whose
 data_bytes is "-" (gc-status timed out) is dropped and counted. A finding of a covered member, or a broken bound,
 still reads PRODUCT.
 The verdict is about reclaim only; the run's K017 PASS or FAIL is separate. Exit 0 FIXTURE; 1 PRODUCT, with a
 `VERDICT K17 FAIL` line; 3 INCOMPLETE, with a `VERDICT K17 NOTRUN` line (group Hg of scripts/candidate_run.py reads both).
-Usage: space_series.py out/space.tsv [--seconds 3600]    (per member and 10 min: garbage min, median and max, median tree
+Usage: space_series.py out/space.tsv [--seconds 3600] [--members 1,2,3]    (per member and 10 min: garbage min, median and max, median tree
 and ratio; then per member the samples used and dropped, and both measures of the last 30 min)
 """
-import statistics, sys
+import math, statistics, sys, time
 
 BOUND, WINDOW, RISE, GREW = 4.1e9, 1800, 0.10, 0.01
 SAMPLES, GAP, END = 40, 300, 120  # coverage of the window; the length of its two ends
-HOW = ('fitted over the window', f'first to last {END} s')
+HOW = ('fitted over the window', f'before the window to last {END} s')
 
 
 def garbage(lines, seconds):
@@ -42,6 +46,20 @@ def garbage(lines, seconds):
     return g, dropped
 
 
+def each_tick(every, done, sample, clock=time.monotonic):
+    """c1_one_host.py's sampler: sample(seconds since the start) at multiples of `every` until `done` is set. A round that
+    ends past ticks skips them: the next is the first multiple at least half a cadence after it ended, so slow rounds never
+    make the tree walk continuous."""
+    t0 = clock()
+    due = t0 + every
+    while not done.wait(max(0, due - clock())):
+        sample(clock() - t0)
+        end = clock()
+        due = t0 + every * (math.floor((end - t0) / every) + 1)
+        if due - end < every / 2:
+            due += every
+
+
 def trend(points):
     """(median of y, change over one window of the straight line fitted to [(s, y)])"""
     if not points:
@@ -54,29 +72,40 @@ def trend(points):
 
 def short(v, seconds):
     """Why a member's samples do not cover the judged window, or ''."""
-    s = [x for x, _, _ in v if x >= seconds - WINDOW]
-    gap = max(b - a for a, b in zip([seconds - WINDOW, *s], [*s, seconds]))
-    end = min(sum(x <= seconds - WINDOW + END for x in s), sum(x >= seconds - END for x in s))
-    if len(s) >= SAMPLES and gap <= GAP and end >= 2:
+    start = seconds - WINDOW
+    s = sorted({x for x, _, _ in v if x >= start})  # distinct times: a row written twice is one sample
+    gap = max(b - a for a, b in zip([start, *s], [*s, seconds]))
+    end = min(sum(x <= start + END for x in s), sum(x >= seconds - END for x in s))
+    base = any(start - GAP <= x <= start for x, _, _ in v)
+    if len(s) >= SAMPLES and gap <= GAP and end >= 2 and base:
         return ''
     return (f'{len(s)} samples in the window (at least {SAMPLES}), widest gap {gap:.0f} s (at most {GAP}), '
-            f'{end} in its thinner {END} s end (at least 2)')
+            f'{end} in its thinner {END} s end (at least 2)' + ('' if base else f', none in the {GAP} s up to its start'))
+
+
+def baseline(v, seconds):
+    """What the rise into the last END seconds is measured from: the samples of the END seconds up to the window's start,
+    else the last one before that."""
+    before = sorted(x for x in v if x[0] <= seconds - WINDOW)
+    return [x for x in before if x[0] >= seconds - WINDOW - END] or before[-1:]
 
 
 def last(v, seconds):
     """The two measures of the last window (HOW), each [garbage, tree, ratio] as (level, change): the window's median and
-    fitted change; the median of its first END seconds and the change to the median of its last. Ratio only with a tree."""
-    w = [x for x in v if x[0] >= seconds - WINDOW]
-    three = ([(s, b) for s, b, _ in w], [(s, t) for s, _, t in w], [(s, b / (t / 2)) for s, b, t in w if t])
+    fitted change; the baseline's median and the change from it to the median of the last END seconds. Ratio only with a
+    tree."""
+    def three(rows):
+        return [(s, b) for s, b, _ in rows], [(s, t) for s, _, t in rows], [(s, b / (t / 2)) for s, b, t in rows if t]
 
-    def ends(points):
-        a = [y for s, y in points if s <= seconds - WINDOW + END]
-        z = [y for s, y in points if s >= seconds - END]
+    def rise(a, z):
+        a, z = [y for _, y in a], [y for _, y in z]
         return (statistics.median(a), statistics.median(z) - statistics.median(a)) if a and z else (0, 0)
-    return [trend(p) for p in three], [ends(p) for p in three]
+    fitted = [trend(p) for p in three([x for x in v if x[0] >= seconds - WINDOW])]
+    z = [x for x in v if x[0] >= seconds - END]
+    return fitted, [rise(*p) for p in zip(three(baseline(v, seconds)), three(z))]
 
 
-def judge(g, seconds):
+def judge(g, seconds, members):
     over = [m for m, v in g.items() if any(b > BOUND for _, b, _ in v)]
     if over:
         return 'PRODUCT', f'member {",".join(sorted(over))} above {BOUND / 1e9} GB'
@@ -92,14 +121,18 @@ def judge(g, seconds):
                 found.append(f'member {m} garbage {db / 1e9:+.2f} GB ({how}) while the tree did not grow')
     if found:
         return 'PRODUCT', '; '.join(found)
-    if len(g) < 3 or uncovered:
-        return 'INCOMPLETE', '; '.join([f'{len(g)} members sampled, 3 expected'] * (len(g) < 3)
-                                       + [f'member {m}: {why}' for m, why in uncovered.items()])
+    if set(g) != members or uncovered:
+        wrong = [f'members sampled {",".join(sorted(g)) or "none"}, expected {",".join(sorted(members))}'] * (set(g) != members)
+        return 'INCOMPLETE', '; '.join(wrong + [f'member {m}: {why}' for m, why in uncovered.items()])
     return 'FIXTURE', 'bounded, no rising ratio, no growth without tree growth'
 
 
 def main(argv):
-    seconds = float(argv[2]) if argv[1:2] == ['--seconds'] else 3600
+    opts = dict(zip(argv[1::2], argv[2::2]))
+    if len(argv) % 2 != 1 or set(opts) - {'--seconds', '--members'}:
+        print('usage: space_series.py out/space.tsv [--seconds 3600] [--members 1,2,3]', file=sys.stderr)
+        return 2
+    seconds, members = float(opts.get('--seconds', 3600)), set(opts.get('--members', '1,2,3').split(','))
     text = open(argv[0]).read()
     g, dropped = garbage(text[:text.rfind('\n') + 1].splitlines(), seconds)  # a run killed mid-write leaves a part line: not a sample
     print('member\tminutes\tsamples\tmin_gb\tmedian_gb\tmax_gb\ttree_gb\tratio')
@@ -115,10 +148,10 @@ def main(argv):
         inside = sum(s >= seconds - WINDOW for s, _, _ in v)
         print(f'member {m}: {len(v)} samples used ({inside} in the last {WINDOW // 60} min), {dropped[m]} dropped (data_bytes "-"); '
               + (short(v, seconds) or 'window covered'))
-        for how, ((b, db), (t, dt), (r, dr)) in zip(('median (fitted change)', f'first {END} s (change to last {END} s)'), last(v, seconds)):
+        for how, ((b, db), (t, dt), (r, dr)) in zip(('median (fitted change)', f'before the window (change to last {END} s)'), last(v, seconds)):
             print(f'last {WINDOW // 60} min, member {m}, {how}: garbage {b / 1e9:.3f} GB ({db / 1e9:+.3f}), '
                   f'tree {t / 1e9:.3f} GB ({dt / 1e9:+.3f}), ratio {r:.3f} ({dr:+.3f})')
-    verdict, why = judge(g, seconds)
+    verdict, why = judge(g, seconds, members)
     print('VERDICT reclaim', verdict, why)
     if verdict != 'FIXTURE':
         print('VERDICT K17', 'FAIL' if verdict == 'PRODUCT' else 'NOTRUN', f'reclaim {verdict}: {why}')

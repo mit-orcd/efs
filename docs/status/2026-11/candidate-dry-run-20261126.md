@@ -210,7 +210,8 @@ against the 4.1 GB bound and no write was refused on quota. The dry run's table 
 
 - **Where and what:** node9900, `EFS_FAULTS=1` tree of the dry run (`efsd` `d5ef6691…`, `efs-fuse` `43ba48a3…`,
   `efs-mgmt` `e6c2b280…`, the same hashes as the dry run's identity file), `c1_one_host.py` `12f815b4…` and
-  `space_series.py` `915609ca…` from `e84822659`. Command: [after_dry_run.sh](../../../scripts/evidence/s6/after_dry_run.sh):
+  `space_series.py` `915609ca…` from `e84822659`. Command: the one-time script
+  `after_dry_run.sh` (since deleted; `git show e84822659:scripts/evidence/s6/after_dry_run.sh`):
   a 150 s smoke (PASS; the four smoke checks passed), then `c1_one_host.py --seconds 3600 --work W`.
 - **Run:** started 03:52:52Z, verdict written 04:54:52Z (3,720 s wall), `VERDICT K17 PASS`.
 - **The row's criteria** ([K017](../k/K017.md)): `publish-stalled` 0 lines and `flush-meta` 0 lines in both mount logs

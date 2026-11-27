@@ -33,8 +33,9 @@ that the figure was tight (5 GiB would leave 0.03 GB). A correction of the calcu
 knob, not a figure raised until the run passes; one run. (First estimate, from partly throttled samples: 0.92 +
 120 s x 30 MB/s = 4.5 GB.)
 At the former 1G writes were refused from about 3100 s (Nov 26). The original ran 720 GiB per member.
-out/space.tsv, one line per member every --sample-s: seconds, member, gc-status data_usage_bytes and
-pending_estimate, files and bytes in the tree. It separates a small fixture from reclaim lag (space_series.py);
+out/space.tsv, one line per member every --sample-s (a round that runs long skips ticks: space_series.each_tick):
+seconds, member, gc-status data_usage_bytes and pending_estimate, files and bytes in the tree. It separates a small
+fixture from reclaim lag (space_series.py);
 not in the verdict.
 Usage: c1_one_host.py --work EMPTY_DIR [--seconds 3600] [--b-delay 60] [--quota 6G] [--sample-s 30]
        [--no-reread] [--rdma-dev HCA --rdma-ip IP]
@@ -45,6 +46,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'v1'))
 import common as h  # noqa: E402
 from k33_daemons import MGMT  # noqa: E402
+from space_series import each_tick  # noqa: E402
 
 a = h.parse(__doc__, lambda p: [p.add_argument('--seconds', type=int, default=3600),
                                 p.add_argument('--b-delay', type=int, default=60), p.add_argument('--quota', default='6G'),
@@ -85,12 +87,10 @@ def body():
     threading.Thread(target=compact, daemon=True).start()
 
     def sample():
-        t0 = time.time()
-        due = t0 + a.sample_s  # a fixed cadence: the walk and gc-status time does not stretch the interval
         with open(out / 'space.tsv', 'w', buffering=1) as f:
             f.write('s\tmember\tdata_bytes\tgc_pending\ttree_files\ttree_bytes\n')
-            while not done.wait(max(0, due - time.time())):
-                due = max(due + a.sample_s, time.time())  # a round longer than the interval: the next follows once, no burst
+
+            def one(_):
                 n, size = tree_size(ra)
                 for i in (1, 2, 3):
                     try:
@@ -100,8 +100,10 @@ def body():
                         text = ''
                     used = re.search(r'\bdata_usage_bytes=(\d+)', text)
                     pending = sum(map(int, re.findall(r'\bpending_estimate=(\d+)', text)))
-                    f.write(f'{time.time() - t0:.0f}\t{i}\t{used[1] if used else "-"}\t{pending if used else "-"}'
+                    f.write(f'{time.monotonic() - t0:.0f}\t{i}\t{used[1] if used else "-"}\t{pending if used else "-"}'
                             f'\t{n}\t{size}\n')
+            t0 = time.monotonic()
+            each_tick(a.sample_s, done, one)
     sampler = threading.Thread(target=sample, daemon=True)
     sampler.start()
     pa = subprocess.Popen([sys.executable, str(W125), str(ra), str(a.seconds), '--writers', '4', '--readers', '4',

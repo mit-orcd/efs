@@ -319,7 +319,8 @@ def checks(r, groups, mt, out, a):
         elif cell:
             seen = gate_map(read_json(out / 'logs' / f'{g}.run.json'))
             logged = {x for x, _ in scan(out, g)}  # `[ts] gate NAME FAIL` lines: qualify writes run.json only at the end
-            unshown = cell_unshown(out, g, a.rdma_dev) if g[-1] == 'R' else lambda x: ''  # D63: every member and mount
+            rdma = (a.transport if gr['transport'] == 'any' else gr['transport']) == 'rdma'
+            unshown = cell_unshown(out, g, a.rdma_dev) if rdma else lambda x: ''  # D63: every member and mount
             for x in names:
                 if seen is not None:
                     v, why = seen.get(x, 'NOTRUN'), f'{g} gate {x} {seen.get(x, "absent")}'
@@ -369,7 +370,7 @@ def descendants(pid):
     return out
 
 
-STOPS = {signal.SIGINT, signal.SIGTERM}
+STOPS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT}
 
 
 def kill_tree(p):
@@ -502,10 +503,43 @@ def wait_group(p, ceiling):
         try:
             return 'done', p.wait(timeout=0.2)
         except subprocess.TimeoutExpired:
-            if STOPS & signal.sigpending():
+            if any(signal.getsignal(s) != signal.SIG_IGN for s in STOPS & signal.sigpending()):  # nohup: SIGHUP stays ignored
                 return 'interrupted', -2
             if time.monotonic() >= end:
                 return 'timeout', -9
+
+
+def start(command, a, env, f):
+    """A group's command or its evidence copy, in a session of its own, with the stop requests it inherited unblocked."""
+    return subprocess.Popen(['bash', '-c', expand(command, a)], cwd=a.src, env=env, stdout=f, stderr=subprocess.STDOUT,
+                            start_new_session=True, preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS))
+
+
+def supervise(p, ceiling, out, before):
+    """wait_group; anything but a finished command is killed, and an error in the wait also sweeps before it goes on."""
+    status = 'failed'
+    try:
+        status, rc = wait_group(p, ceiling)
+    finally:
+        if status != 'done':
+            kill_tree(p)
+        if status == 'failed':
+            sweep(own_roots(out), before)
+    return status, rc
+
+
+def with_copy(verdict, note, status, rc, limit):
+    """A group's verdict after its evidence copy (copy_decoder.sh: 0 copied and verified, 4 the copy does not verify). A pass
+    needs the verified copy; a copy that does not verify is a FAIL; any other copy failure leaves a passed check NOTRUN and
+    changes no FAIL."""
+    if status == 'done' and rc == 0:
+        return verdict, f'{note}; evidence copied and verified'
+    wrong = status == 'done' and rc == 4
+    why = 'the evidence copy does not verify' if wrong else 'evidence not copied: ' + (
+        f'TIMEOUT after {limit} s' if status == 'timeout' else 'interrupted' if status == 'interrupted' else f'rc {rc}')
+    if verdict == 'FAIL':
+        return 'FAIL', f'{note}; {why}'
+    return ('FAIL', why) if wrong else ('NOTRUN', f'{why}; the check: {verdict}, {note}')
 
 
 def run_group(g, a, out):
@@ -524,16 +558,7 @@ def run_group(g, a, out):
     with log.open('w') as f:
         f.write(foreign_line('start')); f.flush()
         signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)  # stays blocked: main unblocks once the record is on disk, and stops
-        p = subprocess.Popen(['bash', '-c', expand(gr['command'], a)], cwd=a.src, env=env, stdout=f, stderr=subprocess.STDOUT,
-                             start_new_session=True, preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS))
-        status = 'failed'  # until wait_group answers: an error in it still kills and sweeps
-        try:
-            status, rc = wait_group(p, int(gr['timeout_s']))
-        finally:
-            if status != 'done':
-                kill_tree(p)
-            if status == 'failed':
-                sweep(own_roots(out), before)
+        status, rc = supervise(start(gr['command'], a, env, f), int(gr['timeout_s']), out, before)
         try:
             left = sweep(own_roots(out), before)
         except (OSError, subprocess.SubprocessError) as e:  # the group's record matters more than its cleanup
@@ -553,6 +578,16 @@ def run_group(g, a, out):
     if g in SUBLOGS:
         text += ''.join(f.read_text(errors='replace') for f in sorted((out / g.lower()).rglob('*.log')))
     verdict, note = outcome(g, gr, rc, status, text, out, a.rdma_dev)
+    # the evidence copy: under its own limit, after the check's; 77: the check refused to start, there is nothing to copy
+    if gr.get('copy') and a.copy_to and rc != 77:
+        if status == 'interrupted':
+            verdict, note = with_copy(verdict, note, status, rc, 0)
+        else:
+            t1 = time.time()
+            with log.open('a') as f:
+                c_status, c_rc = supervise(start(gr['copy'], a, env, f), int(gr['copy_s']), out, before)
+                f.write(f'evidence copy: {c_status} rc {c_rc} in {time.time() - t1:.1f} s (limit {gr["copy_s"]} s)\n')
+            verdict, note = with_copy(verdict, note, c_status, c_rc, gr['copy_s'])
     if g == 'G' and status != 'done':
         logs = sorted(str(f) for f in (Path(a.src) / 'tmp').glob('fail-*.log'))
         note += f'; failure logs left in the tree: {", ".join(logs)}' if logs else ''
@@ -836,7 +871,9 @@ def main(argv=None):
     (out / 'logs').mkdir(parents=True, exist_ok=True)
     interrupted = False
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
-    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
+    for s in STOPS - {signal.SIGINT}:
+        if signal.getsignal(s) != signal.SIG_IGN:
+            signal.signal(s, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
     try:
         for g in todo:  # once each; a failed group is not retried
             done[g] = dict(group=g, status='started', rc='', wall_s='0', log=f'logs/{g}.log', verdict='NOTRUN', note='started, no record')
