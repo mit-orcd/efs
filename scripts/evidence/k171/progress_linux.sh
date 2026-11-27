@@ -1,7 +1,7 @@
 #!/bin/bash
 # K171 change 1: Linux unit run of src/client/progress.c and the two job queues
 # that wait with it. Run from the source root; each part is under 300 s.
-# usage: progress_linux.sh <log directory> <commit> core|loops|tree|rows|k153
+# usage: progress_linux.sh <log directory> <commit> core|loops|tree|rows|rowloops|k153
 #   core   build, test_wb_interface, the progress and queue tests plain and under
 #          TSan, ASan/UBSan and (progress) memcheck, both mutant sets
 #   loops  the same tests many times, most of them under load
@@ -10,6 +10,7 @@
 #          ASan/UBSan, the C unit binaries, the tests the Mac cannot build, and
 #          the K170 and held-unit mutants
 #   k153   after core: the K153 buffer-pressure mutants
+#   rowloops  the tests of commit 2's other rows, 200 times each, 32 at a time
 set -u
 L=$(mkdir -p "$1" && cd "$1" && pwd); C=$2; part=$3; export TMPDIR=$HOME/efs-k171/tmp
 mkdir -p "$TMPDIR"
@@ -90,9 +91,14 @@ rows)
     step held_unit_mutants python3 scripts/evidence/k171/held_unit_mutants.py
     echo "tsan warnings: $(cat "$L"/*tsan.log | grep -c 'WARNING: ThreadSanitizer')" >>"$S"
     ;;
+rowloops)
+    rows="k171_ticket_wait k171_report_wait k171_buffer_admission put_window_deadline wb_drain_budget put_retry_budget write_budget"
+    mkdir -p "$L/r"
+    step row_loaded bash -c "n=\$(for i in \$(seq 1 200); do for p in $rows; do echo \$p \$i; done; done | L='$L' xargs -P 32 -n 2 sh -c 'python3 tests/test_\$0.py >\"\$L/r/\$0.\$1.log\" 2>&1 || echo FAILED \$0 \$1' | tee /dev/stderr | wc -l); echo failures of 1400: \$n; [ \$n -eq 0 ]"
+    ;;
 k153)
     step k153_mutants python3 -u scripts/evidence/k153/pressure_mutants.py
     ;;
-*) echo "part: core, loops, tree, rows or k153" >&2; exit 2 ;;
+*) echo "part: core, loops, tree, rows, rowloops or k153" >&2; exit 2 ;;
 esac
 ! grep -q 'rc=[^0]' "$S"

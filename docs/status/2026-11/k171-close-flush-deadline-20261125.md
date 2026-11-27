@@ -1,6 +1,6 @@
 # K171: the close flush deadline
 
-Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEED WITH CHANGES). Base: devel `6ede10a1e`; line numbers are of that commit. Section 7 covers K172, the same class of failure in `write()`; section 8 is step 1 as built; section 9 is the reopened K106 (design only); section 10 reads P1's RDMA runs of Nov 26; sections 11 and 12 are the criterion and results of the step 1 window on fstor007 (Nov 27); section 13 is the step 2 and K172 design under D64; section 14 revises it after review (design only); section 15 is change 1's first commit as built.
+Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEED WITH CHANGES). Base: devel `6ede10a1e`; line numbers are of that commit. Section 7 covers K172, the same class of failure in `write()`; section 8 is step 1 as built; section 9 is the reopened K106 (design only); section 10 reads P1's RDMA runs of Nov 26; sections 11 and 12 are the criterion and results of the step 1 window on fstor007 (Nov 27); section 13 is the step 2 and K172 design under D64; section 14 revises it after review (design only); sections 15 to 17 are change 1's first two commits as built.
 
 ## Verdict
 
@@ -868,7 +868,7 @@ The scope keeps the request (`t_req`, `fuse_internal.h:70`, already set by `ll_r
 
 Each commit also needs its declarations in the client headers and its `Makefile` and `tests/budgets.tsv` rows.
 
-In commits 2 to 4 the scope's `absolute` is today's 30 s, so a row loses its own total only with its replacement, and no wait can outlive today's bound. Removing it before commit 4 would drop a writer into the 16 and 8 attempt caps. A code review follows each commit.
+In commits 2 to 4 the scope's `absolute` is today's 30 s, so a row loses its own total only with its replacement, and no wait can outlive today's bound. (As built, the entry scopes came with commit 2, section 17.) Removing it before commit 4 would drop a writer into the 16 and 8 attempt caps. A code review follows each commit.
 
 ### Tests
 
@@ -1003,7 +1003,7 @@ Earlier results (heads `65f61e536` to `d21b286c7`, including the run of the unit
 
 ## 16. Change 1, commit 2, part 1: the two job queues
 
-**Verdict: PASS for a Linux build and the unit tests on macOS and Linux, at `f470b8442` (after the review of `ee22de498` and `656794757`: proceed with changes); NOTRUN for the gate, gcc 11 and every cluster case.** K171/K172 stay open. Commit 2 is **not** finished.
+**Verdict: PASS for a Linux build and the unit tests on macOS and Linux, at `f470b8442` (after the review of `ee22de498` and `656794757`: proceed with changes); NOTRUN for the gate, gcc 11 and every cluster case.** K171/K172 stay open. The other rows of commit 2 are in section 17.
 
 **Built first: the rows of section 14 that wait only for their own place in line**, so nothing here reads another operation's record.
 
@@ -1022,13 +1022,13 @@ Earlier results (heads `65f61e536` to `d21b286c7`, including the run of the unit
 | 7. `test_write_queue.py` ordered threads by sleeping and had its timeout raised | a stopped clock (`tests/linehooks.py`), ordering on a caller asleep in line, 10 s again | the test |
 | two cases asked for | a PUT shard line through `put_pool_run` (order, renewal, stop); shutdown with callers in line | `test_put_pool_budget.py` 5 to 9 |
 
-**The argument for 5.** Every waiter in line follows the workers' records, not only the head: a follower renewed only by service would give up at B while the head is being renewed, against D64 (a departure from "the head must be renewed"). It ends: while anyone is in line nobody enters the queue except a caller ahead of them, each served once per pass, so the jobs a waiter can ever follow are a finite set; each is a finite operation, only its acknowledged progress renews, and a record's step counts once per event (section 15's bound). **Nothing stamps an acknowledgement yet** (no code in `src/client` calls `efs_wait_event`), so the mechanism and its cases are built and the PUT path gets it with the PUT rows; nothing here is shown end to end. A caller whose record has joined jobs is a relay and is signalled on every change of what it follows.
+**The argument for 5.** Every waiter in line follows the workers' records, not only the head: a follower renewed only by service would give up at B while the head is being renewed, against D64 (a departure from "the head must be renewed"). It ends: while anyone is in line nobody enters the queue except a caller ahead of them, each served once per pass, so the jobs a waiter can ever follow are a finite set; each is a finite operation, only its acknowledged progress renews, and a record's step counts once per event (section 15's bound). **At this part nothing stamped an acknowledgement** (no code in `src/client` called `efs_wait_event`); the PUT row of section 17 does. Nothing here is shown end to end. A caller whose record has joined jobs is a relay and is signalled on every change of what it follows.
 
 **Found while testing, fixed** (`6dab0c4e0`): a caller in line whose own earlier job was in a worker passed that job's step to its own record, which it follows. After the real step closed the relay still read as open, so a refused step held the caller for B past the refusal's end (`line_own_job`; PUT pool 9). A set that holds the merger's own record is no longer passed on. Between two operations that follow each other the relayed step can still outlive the real one, by at most that step's end plus B (a cycle copies times and cannot renew itself).
 
 **Test defect found on Linux, fixed** (`f470b8442`): a caller's first sleep in a line returns at once, so the queue test's "in line" did not mean asleep; `test_write_queue.py` failed 5 of 600 loaded runs, and 0 of 400 after (with the other two queue tests, 1200 runs).
 
-**No product change from the scope yet:** no entry point installs one, and no row of change 1's commits 2 to 4 adds one except the reader's own window wait (section 14); the entry points get theirs with commit 5, so until then every row keeps its old bound without a scope. Order, the head-only wake and the stop answer apply with or without a scope. The batch's 30 s default stays: section 14 removes it with the PUT retry row.
+**At this part no entry installed a scope,** so every row kept its old bound without one. The design put the entry scopes in commit 5; section 17 departs from that. Order, the head-only wake and the stop answer apply with or without a scope.
 
 **A stop race found in review of this diff, fixed:** a waiter that ran only after a whole pool stop would have enqueued into the stopped pool and waited for ever (by reading, the old 50 ms poll could do the same). It returns `EIO`. **Not covered:** that `EIO` through a FUSE write. `efs_wb_stop` is called only from `efs_fuse_destroy` ([`main.c`](../../../src/client/efs_fuse/main.c):48), and the job was never enqueued, so no data reported written is lost.
 
@@ -1048,21 +1048,81 @@ python3 scripts/evidence/k171/pool_mutants.py
 python3 scripts/evidence/k171/progress_wake_bench.py 5
 ```
 
-**Rows left in commit 2.**
+The rows that were left in commit 2, and the questions open before them, are in section 17. The writeback inode lock and the held-unit writers go with commit 3.
 
-| Row | Waits on | Note |
-|---|---|---|
-| Buffer admission | own place, head's best | the cancel case of `test_pressure_notifications.py` changes with the row: a cancel takes effect after the wait ends |
-| 64 publication slots; report record budget | own place | same shape as this part |
-| Put-ticket ledger and stream | own place | the 20 ms sleep goes |
-| PUT retry split, PUT call and pool defaults, REPORT 8 s | own record | the pool jobs join the record since this part |
-| Publication slot of an inode; PUT windows and the 512-slot overflow; writeback jobs of an inode; ticket batch | another operation's record | the first callers of the watch and set API of commit 1 |
+## 17. Change 1, commit 2, part 2: the other rows and the entry scope
 
-The writeback inode lock and the held-unit writers go with commit 3.
+**Verdict: PASS for a Linux build and unit tests (`xorinox`, `9488c1c4c`) and the mutants on macOS and Linux; NOTRUN for the gate, gcc 11, any daemon, mount or cluster, and RDMA.** K171/K172 stay open. Change 1 still lacks commits 3 to 5.
 
-**Open before these rows (none started).**
+**The entry scope is a departure, and no mount has run it.** Since `1fe90af51`, `efs_fuse_write`, `efs_fuse_write_buf`, `efs_append_flush_report` and `fuse_pressure_flush` install a wait scope that ends at the deadline they already set (the inherited one, at most now + 30 s). So every row below is live in a mount; section 14 put the scope in commit 5. The entry's own end does not grow. Under it the smaller totals of the rows (8 s, the 128 BUSY resends, the REPORT's 8 s) give way to "30 s without progress, clipped by that end". Leaving the outermost scope aborts the client if its record is still watched, joined or has an open step. It is the last commit of commit 2, so it can be dropped alone.
 
-- *Stream full.* The server refuses an admission with `EFS_ERR_BUSY` when the stream holds 4096 live tickets. Section 13 keeps the 20 ms pause for it ("no event"); section 14 replaces the sleep with a settle signal. A settle that retires a ticket of that stream is such an event; whether the same code can reach the client for a cause with no event is not yet checked.
-- *Pool rows.* Per row, whether waiters follow the holders' records as the job queues do (publication slots: a slot held by a progressing REPORT; ticket ledger: only the settle thread makes room).
-- *Slots.* `pub_cv` serves three waits (slots full, an inode held, the report budget); a line for "slots full" must not make a waiter for a held inode block those behind it.
-- *New-best rows* (report budget, admission) need a head credit the line does not have.
+| Row | Commit | In a wait scope | Without one |
+|---|---|---|---|
+| Put-ticket ledger and stream | `035d3d579` | full ledger: first come, first served, woken by a settle or a never-sent release. Full stream: waits for a settle that retires an older ticket of the stream | ledger: the thread deadline; stream head still in its PUT: 1 s without a deadline |
+| Publication slot of an inode; 64 slots; REPORT record budget | `f59e0fb9b` | in order of arrival; ends after B without progress of the holders; the budget is renewed only by a new low of records in use | writer 30 s or the thread deadline; budget 8 s |
+| Buffer admission | `d3296d7ad` | oldest first; B after the head's last new low or a reservation ahead; a drain's BUSY keeps the writer waiting | the thread deadline, 800 ms with none |
+| PUT retries; PUT call and pool defaults | `29f971749` | BUSY and a missing slot lose the 128 count and end B after the PUT's last new acknowledgement; no 30 s default; jobs carry the scope's end | unchanged |
+| REPORT 8 s and report loop 8 s | `def30f9bf` | B after the later of the start and the last of its own records applied | unchanged |
+| Writeback jobs of an inode; PUT windows (512 table and overflow gone) | `bee425885` | the jobs and windows present at entry; B after the last one left or advanced | the old bounds, woken by events instead of 50 ms polls |
+| Ticket queued behind another batch | `89299d49a` | follows the sender; gives up unsent B after the later of its start, the sender's progress and a batch answered ahead | unchanged |
+
+**Which threads still run without a scope** (by reading): the reclaim thread (PUT pool's 30 s, the PUT's 128 attempts, ticket waits, its PUT windows); the REPORT thread, `release` and unmount (`efs_client_report_dirty`), `ops.c` and `efs_bench` (the REPORT's 8 s, slot waits); the namespace flush (`namespace.c`, the 8 s window wait); the idle-append publisher (`append.c`, `pressure_flush_locked` under 1 s). The pressure thread enters by `fuse_pressure_flush` and is scoped. PUT pool and writeback workers join their submitter's record.
+
+**Dead in a mount since the entry scope** (every caller is scoped; the cases that run them without a scope test nothing a mount does; commit 5 removes them): the admission loop's 800 ms fallback (already dead: both write entries set a deadline), its refusal on a drain's BUSY and the unscoped buffer wait; the writeback queue's 8 s, the job's 30 s default and the unscoped `efs_wb_sync_ino`; the writer's 30 s for a publication slot (`write_accept_begin`: the write path, writeback jobs, and `efs_client_write` of `efs_bench` only).
+
+**Leaving the scope, expiry and error paths** (by reading; no mount run). No path found on which an entry returns with its record watched, joined or in a step:
+
+| What names the record | Where it lets go |
+|---|---|
+| PUT pool job: line slot, join | `put_pool_thread` before it signals the batch; `put_pool_run` waits for every accepted job without a timeout, and a refused place queues nothing |
+| Writeback job: queued and running watch, line slot, join | at the pop and before `done`; the enqueue waits for `done` without a timeout |
+| Ticket sender watch | after the batch's answer; no return between |
+| Publication slot watch and line slot | `pub_unfollow_locked` on every release; every exit of `report_dirty_ino_run` past the slot releases it; `write_accept_begin`/`end` pair |
+| PUT window watch | every failure exit of both snapshot paths closes; a stolen body goes to the pipe, which closes it on refusal and on completion |
+| Waits (`efs_wait_begin`) | each has its end on every exit; no steps or `efs_qlock` outside `progress.c` |
+
+A `pthread_cancel` inside an entry would leave the scope installed on an exiting thread: nothing in `src/client` calls it and libfuse 3.16.2 runs handlers with cancellation disabled.
+
+**Decisions on what section 16 left open, and departures from section 14.**
+
+- *Stream full.* The client's own ledger count tells it; the wait ends on a retirement and is not first come, first served. Other BUSY causes keep the 20 ms pause, at most 50. A stream whose oldest ticket is still in its PUT ends at B.
+- *Slots.* "Slots full" is its own line (`pub_room`); a held inode is waited on `pub_cv`, so one does not block the other. A slot is waited for before the table lock. A scoped synchronous REPORT follows the holder; a slot shared by writers follows the first writer's record only. Drains are asked for by events (100 ms only after a failed publication).
+- *Buffer.* Order and the refusal of prefetch apply without a scope too; demand reads, drains and plain allocations are never refused for a queued writer; a request that can never fit is passed over as head. A drain's unknown outcome is still `EIO`; the `write-admission-stall` line waits for commit 5. Only `fuse_write_admit_run` reserves; the prefetch callers are `rdcache_put_inner` and `prefetch_ahead`; a refusal behind a queued writer still logs `failed=body`. The wait is no cancellation point: the case in `test_pressure_notifications.py` now expects the cancel after the wait. The cleanup handler of `bufpool.c` is gone; the one in `fuse_write_admit` stays, because the drains between registration and end contain cancellation points.
+- *PUT.* The only acknowledgement stamp is in `put_recv_reply`; a local wait is renewed when its attempt returns.
+- *REPORT.* Renewals are bounded by the chunk count. A replay's acknowledgements and another writer's changes renew nothing, nor do the rebuild loop's retirements. A resolved PARTIAL recovery whose replay finds records applied renews the shared wait (a departure); nothing reruns after expiry. The receipt lookup with its replay keeps 8 s inside the caller's deadline. With a scope and no deadline the held-unit wait ends at the REPORT's wait (its 20 ms poll goes in commit 3).
+- *Writeback.* `g_wb.mu` is a plain lock in the drains; the worker's overlap wait and `efs_wb_sync` are unchanged.
+- *PUT windows.* The condition is still "no window of the inode open", so a window opened later keeps the waiter but renews nothing. A close matches only its opener's record; a window opened without a scope renews only by closing. Opening can fail with `NOMEM`. A reader without a deadline waits while the holders progress, not 8 s. A flush fails on any negative window result. The trace patches of earlier investigations (`scripts/evidence/k106/trace_extra.py`, `k128/stage_trace_patch.py`, `task-gg/trace_patch.py`) match former text and apply only to their own trees.
+- *Entry scope.* Under it a drain's BUSY no longer refuses a write, so `test_pressure_contention.py` restates that case.
+
+**Not built:** section 14's "write path's reads" (the base-chunk fetch of `write.c` through `read.c` as a step with its own bound). It is needed before commit 5.
+
+**Tests.** New: `test_k171_ticket_wait.py`, `test_k171_report_wait.py`, `test_k171_buffer_admission.py`; rewritten: `test_put_window_deadline.py`; cases added to the PUT, REPORT, writeback, window and entry tests. [`pool_mutants.py`](../../../scripts/evidence/k171/pool_mutants.py) breaks the rows' use of `progress.h`: 145 of 145 killed. That is the failing-before evidence; the new cases were not run against the former sources. The four entry mutants "scope has no end" die only on the test's field check, because the thread deadline clips the same waits.
+
+**Linux** (Nov 27): `xorinox`, Rocky 10, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, valgrind 3.26.0, 16 cores; no cluster, network or storage. Source: `git archive` of `9488c1c4c`, with `progress_linux.sh` as committed with this section (it adds `rowloops`). SHA-256 (first 8 hex): `progress.c` `1582bee5`, `progress.h` `06b9729d`, `write.c` `b87c7a85`, `writeback.c` `e1febdb5`.
+
+| Part | Result |
+|---|---|
+| `core` | `make -j16 all` (no warning names `progress`); `test_wb_interface`; the progress test plain, TSan, ASan/UBSan and memcheck; the three queue tests plain, TSan and ASan/UBSan; 133 of 133 progress mutants, 145 of 145 pool mutants |
+| `tree` | `sliced_run.py`: 169 of 170 commands. The other, `test_k32_entry_count.py`, needs the verbs libraries on its link line and passes in `rows`, which adds them |
+| `rows` | `test_put_window_interface`, `test_bufpool`, `test_buf_memory_limit`; ticket, REPORT, buffer and PUT-window wait tests under TSan and ASan/UBSan; 21 FUSE-source tests the Mac cannot build and `test_k32_entry_count.py`; every K170 drain-scratch mutant and held-unit mutant killed |
+| `rowloops` | seven tests of this section's rows, 200 times each, 32 at a time: 0 of 1400 failed |
+| `loops` | 400 loaded runs of the progress test, 1200 of the queue tests, 40 TSan runs in a row: no failure |
+| `k153` | 14 mutants killed; the one that survives (`drop waiter fence`) is marked to survive on x86 |
+
+No TSan warning. The deadlock detector is off, and gcc's TSan does not model the fences of `bufpool.c`. **NOTRUN:** `test_bufpool_cgroup` (built only), and the tests that start daemons or bind cluster ports (`b_geometry`, `k33_*`, `w153_formation`, `qualify_driver`).
+
+**What the first run (`1fe90af51`) found,** fixed in `9488c1c4c`: `89299d49a` had broken the source patch of `test_k32_entry_count.py`; the buffer admission test, listed in the TSan gate since `d3296d7ad`, did not build under gcc's TSan; 8 of the pool mutants did not build under gcc and counted as survivors.
+
+**Mac** (macOS 27.2, Apple clang 21.0.0, Nov 27): 255 `tests/test_*.py` that read client or FUSE sources, run with `EXTRA_CFLAGS="'-Dpthread_condattr_setclock(a,b)=0'"`: the same 28 fail with the code of `1fe90af51` and on `89299d49a`, with the same first errors (they need Linux or `libefs.a`); 145 of 145 pool mutants at `9488c1c4c`.
+
+Logs, both runs: `/Users/mike/efs-artifacts/k171-change1-20261127/commit2-9488c1c4c/` (`SHA256SUMS`, itself `39c01df4b5a09785fd3628267e0cdc4ca5b5e2934385e19d7f3f31b49f2f79cf`). `~/efs-k171` on the host is deleted.
+
+```bash
+bash scripts/evidence/k171/progress_linux.sh <log directory> <commit> core       # Linux, from the source root
+bash scripts/evidence/k171/progress_linux.sh <log directory> <commit> tree       # after core
+bash scripts/evidence/k171/progress_linux.sh <log directory> <commit> rows       # after core
+bash scripts/evidence/k171/progress_linux.sh <log directory> <commit> rowloops
+bash scripts/evidence/k171/progress_linux.sh <log directory> <commit> loops
+bash scripts/evidence/k171/progress_linux.sh <log directory> <commit> k153       # after core
+python3 scripts/evidence/k171/pool_mutants.py
+```
