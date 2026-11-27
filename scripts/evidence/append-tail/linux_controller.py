@@ -38,7 +38,7 @@ if a.role=='worker':
    run(name+'-build',['make','-j4','all']+(['EFS_FAULTS=1'] if name=='fault' else []),1800,cwd=R/name)
    record(name+'-binaries.json',{f:hashlib.sha256((R/name/f).read_bytes()).hexdigest() for f in ('efsd','efs-fuse','efs-mgmt','efs-bench','libefs.a')})
  elif a.stage=='append-mounted':
-  run('append-mounted',[sys.executable,str(S/'scripts/evidence/append-tail/mounted_prefix.py'),'--tree',str(S),'--root',str(R/'append-work'),'--out',str(O/'append-mounted')],1100)
+  run('append-mounted',[sys.executable,str(S/'scripts/evidence/append-tail/mounted_prefix.py'),'--tree',str(S),'--root',str(R/('append-work-'+a.source[:12])),'--out',str(O/'append-mounted')],1100)
  elif a.stage=='focused-san':
   for mode,flag in [('asan','-fsanitize=address,undefined'),('tsan','-fsanitize=thread')]:
    for name in ['append_prepared','append_stage_order','append_extent','write_acceptance_gate']:
@@ -66,7 +66,9 @@ scanner=S/'scripts/evidence/k170-linux/disk_measure.py'
 expected_scanner=hashlib.sha256(scanner.read_bytes()).hexdigest()
 assert hashlib.sha256(scanner.read_bytes()).hexdigest()==expected_scanner
 # Canonicalize only trusted, already admitted native roots; never a mounted view.
-account_roots=[str(x.resolve(strict=True)) for x in (R,O)]
+evidence_root=Path.home()/'efs-artifacts/append-q26-node9901'
+assert O==evidence_root or evidence_root in O.parents
+account_roots=[str(x.resolve(strict=True)) for x in (R,evidence_root)]
 record(a.stage+'-disk-policy.json',{'scanner_sha256':expected_scanner,'roots':account_roots,'deadline_seconds':15,'attempts':3,'aggregate_cap':20*1024**3,'free_floor':5*1024**3})
 def measure_disk():
  for attempt in range(3):
