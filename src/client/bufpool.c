@@ -22,6 +22,7 @@ static int g_bp_n, g_bp_slabs;
 static uint64_t g_live, g_reserved, g_heap, g_backing, g_metadata, g_meta_reserved;
 static uint64_t g_hard, g_drain, g_read;
 static __thread int t_pressure_alloc;
+static __thread struct efs_buf_pressure_waiter *t_pressure_owner; /* efs_buf_pressure_behalf */
 static pthread_mutex_t g_bp_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t g_bp_once = PTHREAD_ONCE_INIT;
 struct buf_credit { uint64_t body, metadata; };
@@ -104,7 +105,7 @@ static void pressure_changed_locked(int progress)
                          (!w->need_set || room_for_locked(w->bytes, w->metadata) ||
                           (w->scratch && scratch_room_locked())))) {
             w->changed = 1;
-            if (w != t_pressure_waiter)
+            if (w != t_pressure_waiter && w != t_pressure_owner)
                 w->foreign = 1; /* another thread's event: the waiter's own pass did not make it */
             wake = 1;
         }
@@ -158,6 +159,15 @@ void efs_buf_pressure_need(uint64_t bytes, uint64_t metadata)
         t_pressure_waiter->need_set = 1;
     }
     pthread_mutex_unlock(&g_bp_mu);
+}
+/* A replay thread names the waiter of the pass it works for, so what it frees is not taken for
+ * another thread's event. Only compared, never dereferenced. */
+struct efs_buf_pressure_waiter *efs_buf_pressure_self(void) { return t_pressure_waiter; }
+struct efs_buf_pressure_waiter *efs_buf_pressure_behalf(struct efs_buf_pressure_waiter *w)
+{
+    struct efs_buf_pressure_waiter *previous = t_pressure_owner;
+    t_pressure_owner = w;
+    return previous;
 }
 /* Before a drain pass: another thread freeing drain scratch while the pass runs wakes this waiter. */
 void efs_buf_pressure_scratch_arm(void)

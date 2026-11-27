@@ -205,6 +205,37 @@ Scripts added: `tests/test_k170_drain_scratch.py`, `scripts/evidence/k170/drain_
 `scripts/evidence/enomem-admission/discriminator.py`, `scripts/evidence/enomem-admission/test_discriminator.py`,
 `scripts/evidence/enomem-branches/run.py`.
 
+## Replay delta on `ced200c52` (2026-11-26)
+
+Verdict: **PASS on Mac unit controls; every host gate NOTRUN.** Item: [K170](../k/K170.md). Branch `claude/k170-delta`, on devel
+`ced200c52`; code is the commit that adds this section.
+
+Defect (found by reading, shown by test): the pressure REPORT can replay STALE chunks, and `replay_span_without_body` and
+`dcache_replay_stale_ex_budgeted` returned `EFS_ERR_NOMEM` for a buffer the budget refused. The REPORT ran outside the pressure
+allocation scope, so `fuse_write_admit_run` gave the writer ENOMEM. The fork point `da0e6577f` counted these refusals (a pool-wide
+drain counter) and waited; `2efeda7c4` replaced the counter with a scope the replay never enters.
+
+Change: the three replay buffers return the allocator's result; `efs_client_report_pressure_ino` opens the scope; `replay_fan_run`
+carries the scope and the submitter's waiter to its threads, so a replay thread's free of a buffer it could not use is not another
+thread's event (otherwise the new wait would re-run the pass at once while the headroom stays full); a replay's real error replaces a
+budget cut; a REPORT budget cut does not replace the flush's real NOMEM.
+
+Environment: macOS arm64, Apple clang, Python 3.15; no cluster, mounts or network. Commands, from the tree:
+
+    python3 tests/test_k170_replay_refusal.py
+    python3 tests/test_replay_fan_budget.py
+
+| Control | Result |
+| --- | --- |
+| `refused`, `own`, `keep` on `ced200c52` source (`K170_MODES=<mode>`) | each FAILS on an assertion (`refused`: pressure REPORT rc is NOMEM) |
+| `malloc` on `ced200c52` source (control) | passes |
+| all four modes and the fan test with the change | PASS |
+| 14 single-line reversions of the change, each against one of the two tests | 14 fail on an assertion; both tests pass unreverted |
+
+Limits: the REPORT driver between `efs_client_report_pressure_ino` and the replay fan is a model; that the new status leaves it like
+NOMEM (not a transient code for `efs_client_rpc_report_resolve`) is from reading. How often a STALE replay meets a full headroom was
+not measured. The new test is not in the sanitizer lists and has not been compiled by gcc. close/fsync keep NOMEM, unchanged.
+
 ## Row text proposed (for the coordinator; K170 is not edited here)
 
 - Cause: Drain copies refused by the budget (live at hard+drain) made the flush return NOMEM and `fuse_write_admit_run` mapped it to ENOMEM at once; no reserve error.

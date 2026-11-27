@@ -36,11 +36,15 @@
 - Lifetime rules for ACK queues, buffers and stop callbacks are in the comments of their headers; not summarized here.
 
 Pressure flush allocations return an allocation-local reason through
-`efs_buf_alloc_result`. Only `efs_dcache_flush_pressure_ino` enables the local
-`EFS_ERR_DRAIN_BUDGET` status; `put_pool_run` carries that scope to queued jobs
-and `put_pool_thread` restores it afterward. Copy, merge-base and parity failures
-preserve their own result. A genuine allocation/storage failure takes precedence
-over a budget cut in `flush_pipe_drain`; no pool-wide counter classifies errors.
+`efs_buf_alloc_result`. Only `efs_dcache_flush_pressure_ino` and
+`efs_client_report_pressure_ino` enable the local `EFS_ERR_DRAIN_BUDGET` status;
+`put_pool_run` carries that scope to queued jobs and `put_pool_thread` restores it
+afterward, and `replay_fan_run` carries it, with the submitter's pressure waiter,
+to the STALE replay threads (so their own frees do not re-run the pass at once).
+Copy, merge-base, parity and replay-buffer failures preserve their own result. A
+genuine allocation/storage failure takes precedence over a budget cut in
+`flush_pipe_drain`, in `replay_fan_thread` and between a flush and its REPORT
+(`pressure_flush_locked`); no pool-wide counter classifies errors.
 This status is internal, never a wire or stored value. Foreground callers retain
 NOMEM outside that pressure scope.
 

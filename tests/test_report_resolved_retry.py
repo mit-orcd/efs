@@ -39,6 +39,8 @@ uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 void efs_client_put_settle_kick(void){}
+static int alloc_scope;
+static __attribute__((unused)) int efs_buf_pressure_alloc_scope(int v){int prev=alloc_scope;alloc_scope=v;return prev;}
 static int unit_wait_idle(efs_ino_t i){(void)i;return EFS_OK;}
 int efs_dcache_flush_ino(efs_ino_t i){(void)i;flushes++;return EFS_OK;}
 int efs_dcache_flush_all(void){flushes++;return EFS_OK;}

@@ -1568,6 +1568,8 @@ struct replay_fan {
     uint64_t next; /* under mu */
     pthread_mutex_t mu;
     uint64_t deadline;
+    int pressure_alloc; /* the submitter's pressure scope */
+    struct efs_buf_pressure_waiter *owner; /* the submitter's waiter: replay frees are its own */
     int error;
 };
 
@@ -1576,6 +1578,8 @@ static void *replay_fan_thread(void *arg)
     struct replay_fan *f = arg;
     uint64_t previous = efs_client_rpc_deadline_ms();
     efs_client_rpc_set_deadline_ms(f->deadline);
+    int outer_alloc = efs_buf_pressure_alloc_scope(f->pressure_alloc);
+    struct efs_buf_pressure_waiter *outer = efs_buf_pressure_behalf(f->owner);
 
     for (;;) {
         uint64_t k;
@@ -1597,11 +1601,14 @@ static void *replay_fan_thread(void *arg)
                                         f->pp[k].absent);
         if (rc != EFS_OK) {
             pthread_mutex_lock(&f->mu);
-            if (!f->error)
+            /* As flush_pipe_drain: a real error is not hidden by a budget cut. */
+            if (!f->error || (f->error == EFS_ERR_DRAIN_BUDGET && rc != EFS_ERR_DRAIN_BUDGET))
                 f->error = rc;
             pthread_mutex_unlock(&f->mu);
         }
     }
+    efs_buf_pressure_behalf(outer);
+    efs_buf_pressure_alloc_scope(outer_alloc);
     efs_client_rpc_set_deadline_ms(previous);
     return NULL;
 }
@@ -1617,6 +1624,8 @@ static int replay_fan_run(struct stale_pair *rp, uint64_t n)
     if (efs_client_rpc_past_deadline())
         return EFS_ERR_BUSY;
     f.deadline = efs_client_rpc_deadline_ms();
+    f.pressure_alloc = efs_buf_pressure_alloc_active();
+    f.owner = efs_buf_pressure_self();
     f.error = EFS_OK;
     f.pp = rp;
     f.n = n;
@@ -2922,7 +2931,11 @@ int efs_client_report_dirty_ino(efs_ino_t only_ino, int sync)
  * enter the whole-inode PUT-window flush while writers keep arriving. */
 int efs_client_report_pressure_ino(efs_ino_t only_ino)
 {
-    return report_dirty_ino_complete(only_ino, 1, 0);
+    /* Its STALE replay allocates drain buffers: a refused one is a budget cut. */
+    int previous = efs_buf_pressure_alloc_scope(1);
+    int rc = report_dirty_ino_complete(only_ino, 1, 0);
+    efs_buf_pressure_alloc_scope(previous);
+    return rc;
 }
 
 
@@ -8655,9 +8668,10 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
         putid_drop_snapshot(ino, ci, p.gen, p.seq);
         return EFS_OK;
     }
-    img = efs_buf_alloc(len);
+    int alloc_rc;
+    img = efs_buf_alloc_result(len, &alloc_rc);
     if (!img)
-        return EFS_ERR_NOMEM;
+        return alloc_rc;
     memset(&obs, 0, sizeof(obs));
     if (absent) {
         memset(img, 0, len);
@@ -8759,11 +8773,12 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
         memcpy(roff, e->roff, (size_t)nrange * sizeof(uint32_t));
     if (nrange)
         memcpy(rlen, e->rlen, (size_t)nrange * sizeof(uint32_t));
-    copy = efs_buf_alloc(len);
+    int alloc_rc;
+    copy = efs_buf_alloc_result(len, &alloc_rc);
     if (!copy) {
         pthread_mutex_unlock(dcache_mu(s));
         pthread_mutex_unlock(io);
-        return EFS_ERR_NOMEM;
+        return alloc_rc;
     }
     memcpy(copy, e->data, len);
     mutation = e->mutation;
@@ -8778,11 +8793,11 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
     if (export_chunk_copy(ino, ci, &ce) == 0)
         committed = ce.generation;
 
-    base = efs_buf_alloc(len);
+    base = efs_buf_alloc_result(len, &alloc_rc);
     if (!base) {
         efs_buf_free(copy, len);
         pthread_mutex_unlock(io);
-        return EFS_ERR_NOMEM;
+        return alloc_rc;
     }
     if (absent) {
         /* Empty row: zeros, empty observation, expected gen 0. The
