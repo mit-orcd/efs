@@ -1,6 +1,6 @@
 # K171: the close flush deadline
 
-Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEED WITH CHANGES). Base: devel `6ede10a1e`; line numbers are of that commit. Section 7 covers K172, the same class of failure in `write()`; section 8 is step 1 as built; section 9 is the reopened K106 (design only); section 10 reads P1's RDMA runs of Nov 26; sections 11 and 12 are the criterion and results of the step 1 window on fstor007 (Nov 27); section 13 is the step 2 and K172 design under D64, for review.
+Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEED WITH CHANGES). Base: devel `6ede10a1e`; line numbers are of that commit. Section 7 covers K172, the same class of failure in `write()`; section 8 is step 1 as built; section 9 is the reopened K106 (design only); section 10 reads P1's RDMA runs of Nov 26; sections 11 and 12 are the criterion and results of the step 1 window on fstor007 (Nov 27); section 13 is the step 2 and K172 design under D64; section 14 revises it after review (design only).
 
 ## Verdict
 
@@ -571,6 +571,8 @@ No A, C or D line in five exposures does not show step 1's leg ran in the arm; t
 
 ## 13. Step 2 with K172, K176 and K106's rest: wait on progress (D64; design only)
 
+**Revised by [section 14](#14-revision-after-review-change-1-and-change-2-design-only); read its replacement table first.**
+
 Written Nov 27. **For review; nothing is built.** Line numbers are of `0c646baa7` (this branch with devel `868b5be2f` merged; `src/client/write.c` includes step 1). By reading; no run.
 
 It **replaces** these parts above: section 4(a)'s "no new stamp", its counts as the end of a wait and "Hang for ever?"; section 5's last paragraph; section 7's rules 1, 2, 3 and 5 and its test. Section 7's rule 4 (grant admission in registration order) stays. Section 7's `EIO` for a stall is replaced by the errno table.
@@ -738,3 +740,157 @@ Rerun on the Mac, because they slice the changed functions: every `tests/*.py` t
 6. Step 1 held until step 2.
 7. When is a full refusal final? **(a)** after B with no reclaimed space (a PUT gives up after 6.4 s or more today). By arithmetic from `tests/budgets.tsv`, not run: one such wait adds about 24 s, so `test_k90_unmount_enospc` (30 s row, 19.9 s measured), `test_k102_removed_inode_flush` (25 s, 16.7 s) and `test_b6_room_claimant` (35 s, 28 s) go over their rows, which may not be raised; the full phases of B6 and of the B geometry test are not computed. **(b)** at once when the member has no reclaim work pending, B only while work is pending and not advancing. Recommended: (b), if the build shows the member can count that work; otherwise this comes back for a ruling. (b)'s cost: a write just after an `rm` loses today's 6.4 s or more of grace. `test_b6_room_claimant.py` (first write after the unlink) and the B6 `room` scenario wait for the member's ledger to show the room, so they do not rest on it; the full phases were not read for it. A shorter figure than B would be a second constant; no wait at all would undo K147.
 8. A member that keeps acknowledging other objects and answers BUSY to one holds a wait for ever, and until FUSE interrupts are handled the writing process cannot be killed. Accept it, require decision 4 (FUSE interrupts) before this lands, or add an end? Recommended: require decision 4.
+
+## 14. Revision after review: change 1 and change 2 (design only)
+
+Written Nov 27. **For review; nothing is built.** Line numbers are of `373a73065` (same `src/` as `0c646baa7`). By reading; no run.
+
+The review of section 13 said: proceed with changes. "Why this ends" failed because any file's I/O could renew a wait, and because waits were missing.
+
+### What this replaces in section 13
+
+| Section 13 part | Now |
+|---|---|
+| Event kinds, "data events", "that member, any object" | progress of the operation waited for, or of one's own queue position |
+| "Every fixed limit on the path" and "Why this ends" | the two tables and the argument below |
+| `write()` with no progress: `EAGAIN` | `EIO`; `EAGAIN` only with `O_NONBLOCK` |
+| One change, with the full store | change 1 and change 2 |
+| Quota retry renewed by reclaimed space; test row `test_put_retry_budget.py:155` changes | change 1 keeps the 128 attempts for quota; that test line stays |
+| The deadline-0 table and the Nov 26 subsection | stand, except as stated here |
+
+### Rulings applied
+
+`EIO` for a blocking write (1). B = 30 s (2). Reader window wait included (3). Interrupts handled, nothing depends on them (4). Contention gets B (5): **the STALE backoff needs no cap.** `slp = 2000 * (attempt + 1)`, at most 20,000, goes to `usleep` (`write.c:2065`, `:2621-2623`): 2 to 20 ms, not seconds. The other retry pause is 50 to 400 ms (`:2737`). No pause reaches B (confirm, ask 3). Step 1 lands with change 1 (6). Full verdict in change 2 (7; one conflict below). No member-wide progress (8).
+
+- **Change 1** (K171, K172; no wire change): `progress.c`, wait scope, deadline-0 branches through `efs_client_rpc_bounded` (defined in `progress.c`), the waits below, append lock, errno, interrupts, step 1.
+- **Change 2** (K176): the two reply fields and the full-store verdict.
+
+### Progress, and why every wait ends
+
+Each operation (PUT, publication, COMMIT group, ticket batch, session start) owns a record: a count and the time it last advanced. A wait ends B after the later of its start and the last advance of what it waits for, or at `absolute`. Only these advance it:
+
+- a PUT: a new acknowledgement of its **own** fragments (at most three per placement, placements bounded by the member count; a carried one does not count);
+- a publication: its **own** records applied;
+- a waiter behind a holder: the holder's record;
+- a waiter in a queue: its position, or at the head the quantity it needs reaching a new best.
+
+A renewal advances the waiter's own record, so it passes up a chain of holders. Each source is a finite set fixed when the wait begins, or closed to newcomers (below), and the chain has no cycle (append lock → unit writers → publication slot → REPORT). So each wait has finitely many renewals and ends with no outside event, whatever other files do.
+
+### Waits with one holder or a fixed set of holders
+
+| Wait | Today | Holder and progress |
+|---|---|---|
+| Append lock, 64 stripes (`open.c:622`, `:627`) | caller's deadline, 1 ms poll; untimed with none | new FIFO lock with a holder record; the holder's record |
+| Writeback inode lock (`writeback.c:314`) | the job's deadline | the worker holding it; its job's PUTs |
+| Held-unit writers, `unit_wait_idle` (`write.c:8194`) | 20 ms poll to the deadline; `ino=0`: every writer on the mount | only the writers of the units the REPORT held back, new ones gated; one ends or advances. `g_unit_cv` replaces the poll |
+| Publication slot of an inode (`write.c:1006`, `:2308`) | 30 s; the REPORT's 8 s | the REPORT holding it: its records. Writers sharing it: one leaves; **none joins while a REPORT queues** |
+| PUT windows of an inode, writer and reader (`put_window.c:117`; `write.c:7856`, `put_window.c:138`) | 8 s | the windows open at entry; one closes or its PUT advances |
+| Window overflow, over 512 (`put_window.c:82`) | one counter: **every** inode waits | removed: the list grows, and windows stay per inode |
+| Writeback jobs of an inode (`writeback.c:226`, `:239`) | caller's deadline; new jobs can keep it pending | the jobs queued at entry; one completes or its PUT advances |
+| Append publication handoff (`append.c:325`) | caller's deadline | the publisher's record |
+| Ticket batch (`put_ticket_owner.c:255`, `:262`) | the leader's deadline | the leader; its batch answered |
+| Session start (`inode_rpc.c:2486-2497`) | 30 s, 1 ms poll | the starting thread; each session command answered; a condition wait |
+| COMMIT group and proof reserve (`data_commit.c:438`, `:512-520`) | 60 s; proof starts at deadline − min(¼ left, 5 s) | a COMMIT answered; the proof starts when all answered, or B after the last answer. Each COMMIT keeps its 60 s attempt |
+
+The open-edge locks (`open.c:456` to `:952`) are held across RPCs by open, lock and drain paths, which install no data scope: unchanged; a data thread that reached one would end at B. `g_wb.mu` is the partner of a condition variable and every wait under it releases it: its two `wb_lock_budget` calls (`writeback.c:506`, `:568`) become plain locks.
+
+### Waits on a pool
+
+Each becomes FIFO. A waiter's position only falls; the head's quantity moves one way to a finite target. No later request overtakes.
+
+| Pool | Holders | Head advances when |
+|---|---|---|
+| Buffer admission (`efs_fuse/write.c:95`, `bufpool.c:254`; 30 s, 800 ms) | owners of credits and bodies | free capacity for its request reaches a new high. Nothing later, speculative reads included, takes capacity while it waits; drain headroom stays separate |
+| 64 publication slots, all used | 64 REPORTs or writer groups | one is released |
+| Report record budget (`write.c:1160`, 8 s) | unapplied records | pending records reach a new low |
+| Writeback queue (`writeback.c:467`, 8 s; job 30 s) | queued jobs | a job leaves |
+| PUT pool shard (`write.c:9406`) | queued jobs | a job leaves |
+| Put-ticket ledger and stream (`put_ticket_owner.c:313`, `:334`; 50 × 20 ms) | unsettled tickets | one settles (settle signals; the 20 ms sleep goes) |
+| Receipt window (`inode_rpc.c:472`, `append.c:368`) | identities in flight | one ends |
+| Connections to a member (`node_cache.c:831`, 5 s) | connections in use | one is released |
+
+### Totals removed or kept
+
+| Limit | Change 1 |
+|---|---|
+| PUT retry loop, 128 attempts (`write.c:4182` on) | split: BUSY and a missing slot lose the count and end B after the PUT's own last acknowledgement; **quota keeps 128**; hard failures stay |
+| PUT attempt 30 s (`:3483`) | kept |
+| PUT call and pool defaults (`:4359`, `:9370`) | removed |
+| Third-fragment drain, 2 s (`write.c:3848`) | kept: after two acknowledgements it picks full or degraded and fails nothing by itself (own bound) |
+| REPORT 8 s (`write.c:2859`, `:2898`); report loop 8 s (`:2560`, `:2577`) | removed; the publication's records applied |
+| REPORT reply (`inode_rpc.c:4498`, 30 s + 0.5 ms per record) | kept: the attempt bound |
+| Receipt lookup (`inode_rpc.c:138`, `:4270-4274`) and its 2 s receive per member (`:4215`) | runs to a receipt or B with no answer. After 2 s it asks the next member **and keeps listening** to the first |
+| Member probe clip (`node_cache.c:631`) | own bound |
+
+**Completeness.** A grep for `usleep`, `nanosleep`, `cond_wait`, `cond_timedwait`, `poll`, `trylock`, `pthread_join` and semaphores in the eleven client files of this path (`write.c`, `efs_fuse/write.c`, `append.c`, `bufpool.c`, `put_window.c`, `put_ticket_owner.c`, `writeback.c`, `open.c`, `data_commit.c`, `inode_rpc.c`, `node_cache.c`) gives 71 sites: **23** are waits in the tables above, **17** are kept (inside one bounded step, waiting for the thread's own jobs, or a try with no wait), **31** are off the path (idle background threads, mount and stop, open and namespace, the fault build). The grep does not see blocking socket calls (named above where they matter; others have the socket timeouts) or plain mutex locks.
+
+### The append lock and the lock cycle
+
+**The cycle as named does not close** (by reading). `report_dirty_ino_run` releases its publication slot on every return, `EFS_ERR_AGAIN` included, so a closer in `unit_wait_idle` holds none. A writer runs admission, where the pressure drain is, **before** it marks its unit (`efs_fuse/write.c:383`, `:698`; mark at `:295`, `:478`). `write.c` takes no append lock. The slot a marked writer waits for is held by writers of that inode or by a REPORT that needs no append lock (the background one, `write.c:3029`, or a whole-set one).
+
+Two defects are next to it: new writers can keep a held unit busy, and new writers can keep joining a slot a REPORT waits for. Only deadlines end both today. The tables close both sets.
+
+**Change.** The closer releases the lock while it waits for held units: each round is lock, flush, REPORT, unlock, wait. Each flush and its REPORT stay under one hold, which is what the concurrent-append defect needs (to be checked by that test). The gate stops only **non-append** writers and lifts when the next REPORT takes its snapshot. Append writers must not be gated: one holding the lock and waiting at the gate, with the closer waiting for the lock, would be a real cycle. A gated writer holds admission credits; the closer's flush uses drain headroom.
+
+**Longest hold after the change:** one flush and one REPORT. No wall-clock total (D64): as long as they advance, then at most B plus the step in flight (PUT attempt 30 s; REPORT reply 30 s + 0.5 ms per record). Other inodes on the stripe wait on that holder's progress. One longer holder remains: an append writer at the unit cap publishes under its reservation (`efs_fuse/write.c:240`) and cannot release.
+
+**Log and order.** Every wait passing 1 s prints once, from one timed wake: `append-wait ino= holder_ino= holder_op= held_ms= progress_ms_ago=`. FIFO ticket lock on a mutex and a condition variable (macOS has no `pthread_mutex_timedlock`). `efs_buf_pressure_unlock` and `_watch` take the new type; the pressure drain's try fails while the lock is held or queued.
+
+### Errors
+
+- Mapping site: the end of `efs_fuse_write` and `efs_fuse_write_buf`, where `fi` is. Any final `-EAGAIN` with nothing accepted, whether the wait ended for no progress or at `absolute`, becomes `EIO` unless `fi->flags` has `O_NONBLOCK`. Nothing reads that flag today. A prefix stays a short count, and the next call waits anew. A non-blocking write still waits.
+- `fsync` and `close` have no flag to read: `EIO`. `O_APPEND` already returns `EIO`.
+- Tests that flip: `test_write_budget.py:34-35`. The gate test's modes, `test_pressure_*` and `test_client_memory.py:147` call below the mapping site and keep `-EAGAIN`.
+- **Full store after change 1.** A writer's own drain: `ENOSPC` after 128 refusals. A writer waiting while another drain (the background one) is refused gets no queue progress and ends `EIO` at B; today `EAGAIN`. K176 stays open until change 2.
+
+### Interrupts
+
+The scope keeps the request (`t_req`, `fuse_internal.h:70`, already set by `ll_run.c`); `fuse_req_interrupt_func` registers a callback that wakes the current wait; the result is the short count, else `EINTR`. `FUSE_FLUSH` is forced and not killable; the pressure and writeback threads have no requester; queued jobs go on and the data stays dirty. The kernel also sends an interrupt for a handled signal, so acting on every one would give `EINTR` to writes that finish today. Proposed: act only when `SIGKILL` is pending for the requesting thread (`SigPnd` in `/proc/<pid>/status`; unreadable: ignore). Not tried on a kernel (ask 1).
+
+### Files and commit order
+
+| Commit | Content | Files |
+|---|---|---|
+| 1 | records, scope, predicate, FIFO lock, unit tests; no caller changed | `progress.c` |
+| 2 | admission and report rows | `efs_fuse/write.c`, `write.c`, `bufpool.c`, `put_window.c`, `put_ticket_owner.c`, `writeback.c` |
+| 3 | flush, append lock, unit rows | `append.c`, `write.c`, `open.c`, `data_commit.c`, `bufpool.c` |
+| 4 | RPC rows and deadline-0 branches. **Waits** for K106's A and B on devel and your clearance with that sha | `inode_rpc.c`, `node_cache.c` |
+| 5 | remove the entry totals (30 s, `fsync` 60 s), errno, interrupts, step 1's `outer` tests. **Only after 4** | the entry files |
+
+Each commit also needs its declarations in the client headers and its `Makefile` and `tests/budgets.tsv` rows.
+
+In commits 2 to 4 the scope's `absolute` is today's 30 s, so a row loses its own total only with its replacement, and no wait can outlive today's bound. Removing it before commit 4 would drop a writer into the 16 and 8 attempt caps. A code review follows each commit.
+
+### Tests
+
+`progress.c` reads its clock and does its timed wait through two functions a test replaces, so a stepped clock drives the FIFO lock (the replacement wait advances time and reports a timeout). Tests with real threads use the real clock and a smaller B set at compile time in the test only. Each case fails before; none is written.
+
+| Case | Expect |
+|---|---|
+| each table row | own or holder progress past the old total: success; only other files' progress: ends at B; none: ends at B |
+| the cycle: closer waiting on units, marked writer behind a slot-holding REPORT, admission writer trying to drain | all finish after the REPORT; mutant (drain blocks on the lock and the writer waits for it) is caught by the test timeout |
+| non-append writers keep overlapping a held unit | `close` finishes; an append writer takes the lock during the wait and finishes; mutant (gate it) deadlocks |
+| writers keep joining a slot | the REPORT gets it |
+| pool order | a later, smaller request does not overtake |
+| more than 512 windows on other inodes | inode A does not wait |
+| COMMIT group; errno mapping | proof B after the last answer; `EIO`, `EAGAIN`, short count |
+
+Section 13's tests stand with these changes: PUT BUSY now ends at B when the member acknowledges only other PUTs; the full-store row moves to change 2. Existing tests that change: `test_write_budget.py:32`, `:34-35`; `test_pressure_wait_budget.py` (BUSY drain); `test_put_pool_budget.py:42`; the held-unit test. Section 13's host cases stay.
+
+**Untested after change 1:** RDMA; the full store (change 2); interrupts and forced flush except on a Linux host; commit 4's rows until cleared.
+
+### Change 2 (K176)
+
+Reply fields for runnable reclaim work and reclaimed bytes; (b) for physical refusals, (a) for quota. `reclaimed` arrives only in PUT replies, so the client-wide full state needs a sender: before an admission returns `ENOSPC`, it sends one retained PUT (one at a time) and the reply clears or keeps the state. The three tests named in section 13 set `EFS_FAULT_PACK_MIN_AGE_MS=600000` (`:27`, `:33`, `:33`), so no pack work is runnable in them. **But** they fill node 3 through its configured `quota=`. If that is the "logical quota" of ruling 7, they get (a) and, by section 13's arithmetic, exceed their rows. Also, `store.c:3417-3466` and `segment_store.c:386` return one `EFS_ERR_QUOTA` for the configured quota and for `server_phys_admit_locked`, so the reply must tell them apart; no producer of `EFS_INODE_RPC_QUOTA` was found (ask 2).
+
+### Owed
+
+- RDMA: no verdict for a halted member; its wait ends B after the last acknowledgement plus the attempt (accepted).
+- A waiter behind a single step longer than B (a REPORT reply may take longer) ends `EIO` although the step may succeed. Today that REPORT is cut at 8 s.
+- Fence: waits other than admission must be woken and check it. Unmount: whether the 60 s bound reaches operations in flight.
+
+### Asks
+
+1. Interrupts: act only on a pending `SIGKILL` (proposed), or on every interrupt?
+2. Ruling 7: is a member's configured `quota=` the logical quota? If so, how do the three tests stay inside their rows?
+3. Confirm: no change to the STALE backoff.
