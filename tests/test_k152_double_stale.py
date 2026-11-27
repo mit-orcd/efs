@@ -10,12 +10,13 @@ records against the same pulled state are the constant refusal the REPORT loop's
   - the mount logged report-no-progress and both leaders fired the fault;
   - both units were aborted whole: member 1's log shows two DECIDE ABORT and no DECIDE COMMIT, and once every member
     applied both units' RETIRE (off the fsync path, so not yet at the EIO) every member holds no intent, no staged
-    publication and no chunk row, with no third REPORT sent that could have healed a leftover, and soon enough that
-    the server's decision sweeper (which retires any decision older than 5 s) cannot have done the cleanup;
+    publication and no chunk row, with no third REPORT sent that could have healed a leftover, and no member has
+    logged a cleanup of its own (the decision sweeper's `txn-sweep`, the recovery scan's `txn-recover`);
   - the records are retained: two `report-stale retained=8` lines, the next fsync (no fault armed) sends a third
-    REPORT and succeeds, and nothing reaches the recovery scan;
+    REPORT and succeeds;
   - after it every member holds no intent and no staged publication,
     exactly the file's 8 chunk rows, and the members' key spaces are equal;
+  - nothing reaches the sweeper or the recovery scan up to the end either;
   - a second mount, on another member, reads the exact bytes.
 The file is written by a separate process. Every close of a copy of its descriptor is a FUSE FLUSH, which sends a
 REPORT: a test process holding it would republish from each efs-mgmt child it starts, in the middle of its own read.
@@ -38,7 +39,6 @@ if not fuse_ok():
     print('K152 double stale: NOTRUN (no /dev/fuse, fusermount3 or efs-fuse)')
     sys.exit(0)
 SIZE = 1024 * 1024
-REC_AGE_S = 5   # HOST_REC_AGE_NS: before this age neither recovery nor the decision sweeper touches a transaction
 KIND_CHUNK, KIND_INTENT, KIND_PUB_STAGE = 4, 8, 52
 work = Path(tempfile.mkdtemp(prefix='efs-k152-', dir=os.environ.get('TMPDIR')))
 flags = work / 'flags'
@@ -76,9 +76,17 @@ def held(c, nodes):
 
 def retired(n):
     """Log pattern: n RETIREs applied, after the first DECIDE ABORT, at that decision's coordinator shard. A RETIRE
-    is off the fsync path (the finisher proposes it) and each member applies it on its own."""
+    is off the fsync path (the finisher proposes it) and each member applies it on its own. One shard covers every
+    unit of one file: host_pub_unit_txn orders the participants so that the txid hash picks the inode shard as
+    coordinator. Were that to change, the wait for n would time out."""
     return (r'applied txn-decide coord=(\d+) dec=2 '
             r'(?:(?:(?!applied txn-retire coord=\1 rc=0)[\s\S])*applied txn-retire coord=\1 rc=0){%d}' % n)
+
+
+def server_cleanup(c, nodes):
+    """Lines of a member cleaning up after a transaction by itself: the decision sweeper or the recovery scan. Either
+    would hide what the abort or the commit left undone."""
+    return [ln for i in nodes for ln in c.log(i).splitlines() if re.search(r'raft-host: txn-(sweep|recover) ', ln)]
 
 
 def fsync(w):
@@ -116,7 +124,6 @@ try:
     writer = subprocess.Popen([sys.executable, '-c', WRITER, str(name), str(SIZE)], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE)
     writer.stdin.write(data)
-    begun = time.monotonic()   # no transaction of this REPORT is older than this
     got = fsync(writer)
     assert got == 5, f'first fsync returned errno {got}, want EIO; place {place} ids {ids} ino {name.stat().st_ino}'
     fired = [i for i in (1, 2, 3) if 'fault: EFS_FAULT_FWD_TXN_STALE' in c.log(i)]
@@ -131,8 +138,8 @@ try:
     assert all(v[1] == 0 and v[2] == 0 for v in now.values()), f'intents or stages left: {now}'
     assert all(v[0] == 0 for v in now.values()), f'chunk rows from a refused unit: {now}'
     assert c.log(1).count('raft-host: report count=8') == 2, 'a third REPORT ran before the read'
-    took = time.monotonic() - begun
-    assert took < REC_AGE_S, f'read {took:.1f} s after the first fsync began: the sweeper may have cleaned up, not the abort'
+    swept = server_cleanup(c, members)   # after the reads: the line precedes anything the sweeper changes
+    assert not swept, 'the server cleaned up, not the abort:\n' + '\n'.join(swept[:5])
     n1 = c.log(1)
     n1 = n1[n1.index('raft-host: report count=8'):]   # from the first REPORT of the file on
     ev = [m_.group(1) for m_ in re.finditer(r'applied txn-decide coord=\d+ dec=(\d)', n1)]
@@ -141,7 +148,6 @@ try:
     assert stale[:2] == ['8', '8'], f'the records were not retained: {stale}'
     for nid in ids:
         (flags / f'stale-{nid}').unlink(missing_ok=True)
-    begun = time.monotonic()
     got = fsync(writer)   # the records are retained: no fault armed, the REPORT publishes
     assert got == 0, f'second fsync returned errno {got}'
     assert c.log(1).count('raft-host: report count=8') >= 3, 'no third REPORT: the retained records were not republished'
@@ -155,10 +161,8 @@ try:
     final = held(c, members)
     assert all(v[1] == 0 and v[2] == 0 for v in final.values()), f'intents or stages left: {final}'
     assert all(sum(final[i, g][0] for g in (0, 2)) == 8 for i in members), f'not exactly the 8 chunk rows: {final}'
-    took = time.monotonic() - begun
-    assert took < REC_AGE_S, f'read {took:.1f} s after the second fsync began: the sweeper may have cleaned up'
-    rec = [ln for i in (1, 2, 3) for ln in c.log(i).splitlines() if re.search(r'txn-recover .*-> ABORT', ln)]
-    assert not rec, 'undecided PREPAREs reached the recovery scan:\n' + '\n'.join(rec[:5])
+    swept = server_cleanup(c, members)
+    assert not swept, 'the server cleaned up by itself:\n' + '\n'.join(swept[:5])
     print('first fsync EIO (both leaders fired, report-no-progress), next fsync OK, second mount exact, '
           'no intent or stage and exactly 8 chunk rows on every member PASS')
 finally:
