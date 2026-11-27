@@ -305,8 +305,11 @@ Historical October 22 legend (retained):
 | K179 | Pack compaction starves behind 64 candidates it cannot move | server, pack compaction scheduling | VERIFY | no | [K179](k/K179.md) |
 | K180 | A pack admission reported failed but committed stays pending until the leader changes | server, pack ledger | VERIFY | no | [K180](k/K180.md) |
 | K181 | Pack compaction copies sources in part, so dead bytes rise before they fall | server, pack compaction (space during compaction) | VERIFY | no | [K181](k/K181.md) |
+| K182 | Five functions exceed their stack-frame limits when built with gcc 15.2 | build, stack frame sizes across compilers | OPEN | no | [K182](k/K182.md) |
+| K183 | The 4 hour endurance soak fails its memory plateau rule (18 of 97 windows) | endurance soak, member memory over time (rule or leak not separated) | OPEN | yes | [K183](k/K183.md) |
+| K184 | A create answered STALE is not retried and reaches the application as EIO | client, create under concurrent directory changes | OPEN | yes | [K184](k/K184.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 62 VERIFY / 4 CLOSED / 6 DECIDED / 9 OPEN (181 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 62 VERIFY / 4 CLOSED / 6 DECIDED / 12 OPEN (184 rows).
 <!-- K-REGISTER:END -->
 
 

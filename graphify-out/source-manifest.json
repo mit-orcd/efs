@@ -543,6 +543,9 @@
     "scripts/evidence/s6/k17_ab.sh": 4,
     "scripts/evidence/s6/k17_ab_report.py": 14,
     "scripts/evidence/s6/k17_replay.py": 6,
+    "scripts/evidence/s8/rdma_tests.sh": 4,
+    "scripts/evidence/s8/run.sh": 2,
+    "scripts/evidence/s8/sample.sh": 1,
     "scripts/evidence/stage3/measurement.py": 7,
     "scripts/evidence/stage3/probe.c": 3,
     "scripts/evidence/stage3/telemetry_stub.c": 1,
@@ -2224,7 +2227,7 @@
     "docs/status/2026-10/d39-consolidated-model-20261023.md": "68211f94877f2acbf05645ba2ef455c9f320cde460e821371b534451284f8bcc",
     "docs/status/2026-10/graph-defects-20261028.md": "31623e048ee8241bd7d4bc8ab0884358f64ee17dd33b7b5c6445086a67406de3",
     "docs/status/2026-10/w100-eof-contract-20261013.md": "f8d0ef05a9b9d02a7118405d4bce0d6c4dbe4975b5138880b74a7cd995c2190c",
-    "docs/status/alpha-1.0-2plus1-checklist.md": "72ca21bc44062b1e5511f889cfa1692ce9b297677f7fcfd9d352cacd922455cb",
+    "docs/status/alpha-1.0-2plus1-checklist.md": "e71920c1674f9334e7d49b8dbac7ad629d3559251678ffbacf86f0f48b75b197",
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
     "docs/status/decisions.md": "70c1e83fc10d04af871ee9b076273cb2d03b22c90615729c5f587dcda5ec1499",
     "docs/using/alpha-1.0-guide.md": "c1cddbb3142ecc3b7d5968f36b40d25fed52957820dabaa26fc6a23b3087928b",
@@ -2778,6 +2781,9 @@
     "scripts/evidence/s6/k17_ab.sh": "7b4608ff22296dba1858996c6ab5b4560b3cf92ae8d12c26a4d83f3aa26ca74a",
     "scripts/evidence/s6/k17_ab_report.py": "d4cbe09c66cb0ebc15298773ded418190e2832828ed83ef64a1ad93a1588c2ce",
     "scripts/evidence/s6/k17_replay.py": "5c606342e9736d921e203d98200c601d4ef2d47e8b59a90bec03054a9c284d1b",
+    "scripts/evidence/s8/rdma_tests.sh": "0b706b851b359c523046e8a3eaa19e14249cb8daeb01f6915e70dfc875e89ab0",
+    "scripts/evidence/s8/run.sh": "b0fc8ba5d7fbf01985eb75bc50ddbc482122a461cd1cf419bb7f09390791fd37",
+    "scripts/evidence/s8/sample.sh": "8450dd6686127e40c92b34ec9ce951c5f112a277a198d51a5880183244924155",
     "scripts/evidence/stage3/measurement.py": "6a80db655f1c392fbb2d0beabdfc5d87ebd5d073f828dd088ba0ce1493be4c8a",
     "scripts/evidence/stage3/probe.c": "4a100268072a3fd16e11d5f6d891c7c37da14c02d2e238f6e9660f84c10ec4dc",
     "scripts/evidence/stage3/telemetry_stub.c": "d3475e9cacfb9970f965b04755c75385df4ee32e66788866dc8850973efc1d13",
@@ -4442,5 +4448,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "31cc06b36ddc3d79d70ca88e2707d26a99024980"
+  "source_commit": "c3d741828654e18f8533b8839979839252f5997d"
 }
