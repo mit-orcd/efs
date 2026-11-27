@@ -377,12 +377,12 @@ build of `ops.c` (`tests/faults/mapttl-client`).
 - Host nuc (8 cores, 30 GB, kernel 6.12.0-211.67.1.el10_2.x86_64), 3 members on loopback over TCP, mounts on two of
   them, FUSE direct I/O, ports 18900-18999 ([`gate_ports.py`](../../../scripts/evidence/k185/gate_ports.py)). Fault
   build of `efsd`; the gate switches member GC off (`EFS_FAULT_GC_DISABLE=1`), the K017 runs switch no fault on.
-- Fix, `f1de3c3e7` (later commits change tests and this page only), sha256: `efsd` `e4202c8a…`, `efs-fuse`
+- Fix, `f1de3c3e7` (`src/` and `include/` unchanged since), sha256: `efsd` `e4202c8a…`, `efs-fuse`
   `3baf497a…`, `mapttl-client` `bf80b745…`, `efs-mgmt` `5092564d…`. Before, devel `e712d5127`: `efsd` `0849399f…`,
   `efs-fuse` `13381337…`, `efs-mgmt` `4ee46ea3…`. Full sums in `build/identity.txt` of the evidence.
 - Evidence (logs, K017 outputs with every saved read): nuc `~/efs-artifacts/k185-build-20261127/`, Mac
   `/Users/mike/efs-artifacts/k185-build-20261127/`, sha256 of `SHA256SUMS`
-  `7ab67aa9d3a13b33e6fd31c3cb6a8637697b02ca2bdf0ea48a26df06db692834`. Run stores deleted.
+  `a9c8231288fcf75cd101fff288df11a98e0166fb753bb067402518cdbb600243`. Run stores deleted.
 
 ```bash
 git archive f1de3c3e7 | ssh nuc 'mkdir -p ~/efs-k185/new && tar -x -C ~/efs-k185/new'
@@ -454,7 +454,16 @@ size again and see the rewrite in progress.
 
 ### Results: unit and source tests
 
-TESTS_LINE
+- On nuc, merged head `8ca01281b` (devel `42923e467` merged; `src/` and `include/` as in `f1de3c3e7`): the gate
+  passes (race 0 of 8,429; `efsd` `38209527…`, `efs-fuse` `1962feef…`); `test_meta_apply` passes, with new checks that
+  a reply's epoch and size come from one row state, before a shrink, after it, and with the shrink committing between
+  the collect's two reads; 111 Python tests that compile or read the changed sources, with the recipe and settings
+  inventory, pass. Logs in `merged/` of the evidence.
+- New or extended: `tests/test_k185_read.py` (seen table, each read exit, retry outcomes, pull failure, refused owned
+  put; nine one-line mutations of the checks each made it fail, tried once with a script not committed),
+  `test_read_refs_window.py` (zero-copy path), `test_inode_pending_eof.py` (epoch and fence when a reply is adopted),
+  `test_truncate_prefix.py` (own truncate fences). Five other tests got stubs for the new functions and signature.
+- Not run: `make test` and `make test-all`; `test_k168_hint_down.py` needs a live four-member cluster.
 
 
 ## What is left
