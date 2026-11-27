@@ -1028,7 +1028,7 @@ Earlier results (heads `65f61e536` to `d21b286c7`, including the run of the unit
 
 **Test defect found on Linux, fixed** (`f470b8442`): a caller's first sleep in a line returns at once, so the queue test's "in line" did not mean asleep; `test_write_queue.py` failed 5 of 600 loaded runs, and 0 of 400 after (with the other two queue tests, 1200 runs).
 
-**No product change from the scope yet:** no entry point installs one. Order, the head-only wake and the stop answer apply with or without a scope. The batch's 30 s default stays: section 14 removes it with the PUT retry row.
+**No product change from the scope yet:** no entry point installs one, and no row of change 1's commits 2 to 4 adds one except the reader's own window wait (section 14); the entry points get theirs with commit 5, so until then every row keeps its old bound without a scope. Order, the head-only wake and the stop answer apply with or without a scope. The batch's 30 s default stays: section 14 removes it with the PUT retry row.
 
 **A stop race found in review of this diff, fixed:** a waiter that ran only after a whole pool stop would have enqueued into the stopped pool and waited for ever (by reading, the old 50 ms poll could do the same). It returns `EIO`. **Not covered:** that `EIO` through a FUSE write. `efs_wb_stop` is called only from `efs_fuse_destroy` ([`main.c`](../../../src/client/efs_fuse/main.c):48), and the job was never enqueued, so no data reported written is lost.
 
@@ -1038,7 +1038,7 @@ Earlier results (heads `65f61e536` to `d21b286c7`, including the run of the unit
 
 **Mac** (macOS 27.2, Apple clang 21.0.0, Nov 27): the progress test plain, TSan and ASan/UBSan; 130 of 130 mutants (one Linux only `NOTRUN`); the three queue tests under TSan and ASan/UBSan (5 runs each) and 576 loaded runs; the unit tests that slice the changed functions. `write.c` does not compile on macOS, with or without this change.
 
-**Linux** (Nov 27): `xorinox`, Rocky 10, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, valgrind 3.26.0, 16 cores; no cluster, network or storage. Source: `git archive` of the commit named. At `f470b8442`, `progress_linux.sh` part `core`: `make -j16 all` (no warning names `progress`), `test_wb_interface`, the progress test plain, TSan with the deadlock detector off, ASan/UBSan and memcheck, the three queue tests plain, TSan and ASan/UBSan, 131 of 131 and 12 of 12 mutants, 0 TSan warnings; part `tree`: `sliced_run.py` 164 of 164 commands (`test_code_graph.py` is not in the recipe it reads); 1200 loaded queue runs, no failure. At `700f28c8c` (sources of `src/` the same), part `loops`: 400 loaded and 40 TSan runs of the progress test, no failure; 300 loaded queue runs, 1 failure (the test defect above). Source SHA-256 (first 8 hex): `progress.c` `f7f749d3`, `progress.h` `2daeecd9`, `write.c` `aeab73cf`, `writeback.c` `f1740d27`, test `0da8fc7a`. Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/fixes-f470b8442/` (`SHA256SUMS`, itself `1449c41c67d40c84c4e059bbce7279d9f0f8997a7dbd851e7468829b85927b73`). Part 1's own run (`ee22de498`, `656794757`) is in `commit2-part1/` there.
+**Linux** (Nov 27): `xorinox`, Rocky 10, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, valgrind 3.26.0, 16 cores; no cluster, network or storage. Source: `git archive` of `2461be2e4` (`src/` as at `f470b8442`; the later commit changes the run script and a test's ordering). `progress_linux.sh`: part `core`: `make -j16 all` (no warning names `progress`), `test_wb_interface`, the progress test plain, TSan with the deadlock detector off, ASan/UBSan and memcheck, the three queue tests plain, TSan and ASan/UBSan, 131 of 131 and 12 of 12 mutants, 0 TSan warnings; part `loops`: 400 loaded runs of the progress test, the three queue tests 400 times each 48 at a time, 40 TSan runs in a row, no failure; part `tree`: `sliced_run.py` 164 of 164 commands (`test_code_graph.py` is not in the recipe it reads). Source SHA-256 (first 8 hex): `progress.c` `f7f749d3`, `progress.h` `2daeecd9`, `write.c` `aeab73cf`, `writeback.c` `f1740d27`. Logs, the earlier heads' included: `/Users/mike/efs-artifacts/k171-change1-20261127/fixes-f470b8442/` (`SHA256SUMS`, itself `382233cf5ba97f72f18894a4574436c090f6b2d4779896d83e562ace6f3c4667`); `~/efs-k171` on the host is deleted after the last run. Part 1's own run (`ee22de498`, `656794757`) is in `commit2-part1/` there.
 
 ```bash
 bash scripts/evidence/k171/progress_linux.sh <log directory> <commit> core    # Linux, from the source root
@@ -1047,8 +1047,6 @@ bash scripts/evidence/k171/progress_linux.sh <log directory> <commit> tree    # 
 python3 scripts/evidence/k171/pool_mutants.py
 python3 scripts/evidence/k171/progress_wake_bench.py 5
 ```
-
-The 1200 loaded queue runs are the three queue tests, 400 times each, 48 at a time.
 
 **Rows left in commit 2.**
 
