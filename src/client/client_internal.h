@@ -189,7 +189,9 @@ struct efs_client {
     int node_mute[EFS_MAX_NODES]; /* last contact: TCP accepted, declaration unanswered */
     /* K106 (a): conns whose owner waits for a replay-safe reply (a verdict may
      * cut them), the one waiter running the exchange, and when the last ended. */
+#define CONN_WAIT_CUT 2 /* conn_wait: 0 no wait, 1 an owner waits for a reply, 2 a verdict shut the socket */
     int conn_wait[EFS_MAX_NODES][EFS_CLIENT_CONNS_PER_NODE];
+    int conn_dial_fd[EFS_MAX_NODES][EFS_CLIENT_CONNS_PER_NODE]; /* fd + 1 of a dial inside its declaration, 0 none */
     int node_exch_busy[EFS_MAX_NODES];
     int64_t node_exch_end_ms[EFS_MAX_NODES];
 
