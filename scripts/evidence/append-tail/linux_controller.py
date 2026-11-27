@@ -64,7 +64,7 @@ if a.role=='worker':
   run('full',['bash','scripts/make_test_summary.sh'],5300,extra={'EFS_TEST_TARGET':'test-all','LD_PRELOAD':str(shim),'QUAL_DISK_LOCK':str(lock),'QUAL_DISK_DEV':str(st.st_dev),'QUAL_DISK_INO':str(st.st_ino)})
  elif a.stage in ('asan','tsan'):run(a.stage,['bash','tests/sanitizer_check.sh',a.stage],7100,extra={'EFS_SAN_LOGDIR':str(O/a.stage)})
  elif a.stage=='stage2':
-  run('stage2',[sys.executable,'scripts/qualify.py','run','--candidate',a.source,'--loopback','3','--loopback-quota','4G','--port-base','19640','--private-port-base','19500','--out',str(O/'stage2'),'--work',str(R/('s2-'+attempt)),'--gates','identity,topology,b-checks,posix-core,posix-2client,posix-durability,e1-manifest,e2-client-stop','--allow','restart,remount'],7100)
+  run('stage2',[sys.executable,'scripts/qualify.py','run','--candidate',a.source,'--matrix','scripts/qualify_matrix.json','--topology','loopback-3','--port-base','19640','--private-port-base','19500','--out',str(O/'stage2'),'--work',str(R/('s2-'+attempt)),'--gates','identity,topology,b-checks,posix-core,posix-2client,posix-durability,e1-manifest,e2-client-stop','--allow','restart,remount'],7100)
  elif a.stage=='failover':
   for label,tree,flags in [('w52','normal',['--records','20000','--writers','4']),('stepdown','normal',['--records','8000','--writers','4','--failover','step-down','--interval','4','--first-event','3']),('lost','fault',['--records','2000','--writers','4','--peer-writers','1','--lose-reserve-every','97','--lose-reserve-max','4'])]:
    run(label,[sys.executable,'tests/live/append_failover.py','--rel',str(R/tree),'--root',str(R/('failover-'+label+'-'+attempt)),'--port','19700','--label',label]+flags,1100,cwd=R/tree)
@@ -96,7 +96,9 @@ assert hashlib.sha256(scanner.read_bytes()).hexdigest()==expected_scanner
 # Canonicalize only trusted, already admitted native roots; never a mounted view.
 evidence_root=Path(os.environ.get('QUAL_EVIDENCE_ROOT',str(Path.home()/'efs-artifacts/append-q26-node9901'))).absolute()
 assert O==evidence_root or evidence_root in O.parents
-account_roots=[str(x.resolve(strict=True)) for x in (R,evidence_root)]
+extra_roots=[Path(x) for x in os.environ.get('QUAL_EXTRA_EVIDENCE_ROOTS','').split(os.pathsep) if x]
+account_roots=[str(x.resolve(strict=True)) for x in (R,evidence_root,*extra_roots)]
+assert len(account_roots)==len(set(account_roots))
 assert all(shutil.disk_usage(x).free>10*1024**3 for x in account_roots)
 record(a.stage+'-disk-policy.json',{'scanner_sha256':expected_scanner,'roots':account_roots,'deadline_seconds':15,'attempts':3,'aggregate_cap':20*1024**3,'free_floor':5*1024**3})
 def measure_disk():
@@ -121,7 +123,7 @@ def guard():
   try:measure_disk()
   except Exception as e:
    faults.append(repr(e));subprocess.run(['systemctl','--user','stop',unit],timeout=30);return
-cmd=['systemd-run','--user','--wait','--pipe','--unit='+unit,'-p','Type=exec','-p','RuntimeMaxSec='+str(limits[a.stage]),'-p','MemoryMax=8G','-p','MemorySwapMax=0','-p','TasksMax='+str(pid_limit),'-p','KillMode=control-group','-p','TimeoutStopSec=10','taskset','-c',','.join(map(str,sorted(os.sched_getaffinity(0))[:4])),sys.executable,str(Path(__file__).resolve()),'worker','--root',str(R),'--out',str(O),'--source',a.source,'--stage',a.stage]
+cmd=['systemd-run','--user','--wait','--pipe','--unit='+unit,'--setenv=EFS_FUSE_PREFIX='+env['EFS_FUSE_PREFIX'],'-p','Type=exec','-p','RuntimeMaxSec='+str(limits[a.stage]),'-p','MemoryMax=8G','-p','MemorySwapMax=0','-p','TasksMax='+str(pid_limit),'-p','KillMode=control-group','-p','TimeoutStopSec=10','taskset','-c',','.join(map(str,sorted(os.sched_getaffinity(0))[:4])),sys.executable,str(Path(__file__).resolve()),'worker','--root',str(R),'--out',str(O),'--source',a.source,'--stage',a.stage]
 t=threading.Thread(target=guard,daemon=True);t.start()
 try:
  with (O/(a.stage+'-supervisor.log')).open('xb') as f:r=subprocess.run(cmd,stdout=f,stderr=subprocess.STDOUT,timeout=limits[a.stage]+45)
