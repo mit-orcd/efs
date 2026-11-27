@@ -11,7 +11,7 @@ assert (R/'OWNER').read_text().strip()=='efs-append-linux-qualification-20261126
 assert (R/'SOURCE').read_text().strip()==a.source
 O.mkdir(parents=True,exist_ok=True)
 limits={'extra-san':1200,'stage2':7200,'append-release':1230,'append-deadline':1230,'failover':3600,'append-copy':1200,'k129-diagnostic':150,'fixture-build':1800,'postbuild-retry':2400,'postbuild':2400,'append-mounted':1200,'focused-san':1200,'build':3600,'fixtures':2400,'full':5400,'asan':7200,'tsan':7200,'owner-build':3600,'mounted-normal':3600,'mounted-fault':3600,'mounted-owner':3600,'fault-release':1230,'fault-deadline':1230}
-env=dict(os.environ,EFS_FUSE_PREFIX='/data1/efs/deps/libfuse',EFS_GIT_ID=a.source[:12],EFS_GIT_DESCRIBE=a.source[:12]+'-append-qualification',EFS_GIT_BRANCH='qualify/append-linux',EFS_BUILD_JOBS='4',EFS_TEST_JOBS='4',EFS_SAN_JOBS='4',TMPDIR=str(R/'tmp'))
+env=dict(os.environ,EFS_FUSE_PREFIX=os.environ.get('EFS_FUSE_PREFIX','/data1/efs/deps/libfuse'),EFS_GIT_ID=a.source[:12],EFS_GIT_DESCRIBE=a.source[:12]+'-append-qualification',EFS_GIT_BRANCH='qualify/append-linux',EFS_BUILD_JOBS='4',EFS_TEST_JOBS='4',EFS_SAN_JOBS='4',TMPDIR=str(R/'tmp'))
 (R/'tmp').mkdir(exist_ok=True)
 def record(name,value): (O/name).write_text(json.dumps(value,indent=2)+'\n')
 def run(label,cmd,seconds,cwd=S,extra=None,expected=0):
@@ -56,7 +56,12 @@ if a.role=='worker':
     run(mode+'-'+name,[sys.executable,'tests/test_'+name+'.py'],60,extra={'CC':'gcc '+flag})
  elif a.stage in ('fixtures','postbuild','postbuild-retry'):
   run(a.stage+'-candidate-controls',[sys.executable,'scripts/evidence/append-tail/check_candidate.py'],2200)
- elif a.stage=='full':run('full',['bash','scripts/make_test_summary.sh'],5300,extra={'EFS_TEST_TARGET':'test-all'})
+ elif a.stage=='full':
+  lock=R/'accounting.lock';st=lock.stat()
+  shim=R/'namespace_guard.so'
+  run('namespace-guard-build',['cc','-shared','-fPIC','-pthread',str(S/'scripts/evidence/append-tail/namespace_guard.c'),'-ldl','-o',str(shim)],60)
+  record('namespace-guard.json',{'sha256':hashlib.sha256(shim.read_bytes()).hexdigest(),'lock_dev':st.st_dev,'lock_ino':st.st_ino,'scanner_unchanged':True})
+  run('full',['bash','scripts/make_test_summary.sh'],5300,extra={'EFS_TEST_TARGET':'test-all','LD_PRELOAD':str(shim),'QUAL_DISK_LOCK':str(lock),'QUAL_DISK_DEV':str(st.st_dev),'QUAL_DISK_INO':str(st.st_ino)})
  elif a.stage in ('asan','tsan'):run(a.stage,['bash','tests/sanitizer_check.sh',a.stage],7100,extra={'EFS_SAN_LOGDIR':str(O/a.stage)})
  elif a.stage=='stage2':
   run('stage2',[sys.executable,'scripts/qualify.py','run','--candidate',a.source,'--loopback','3','--loopback-quota','4G','--port-base','19640','--private-port-base','19500','--out',str(O/'stage2'),'--work',str(R/('s2-'+attempt)),'--gates','identity,topology,b-checks,posix-core,posix-2client,posix-durability,e1-manifest,e2-client-stop','--allow','restart,remount'],7100)
@@ -77,24 +82,32 @@ foreign=[l for l in foreign.splitlines() if str(R) not in l and not l.startswith
 if os.getloadavg()[0]>20:foreign.append('load above 20')
 if foreign:record(a.stage+'-admission.json',{'status':'BUSY','foreign':foreign});sys.exit(75)
 assert shutil.disk_usage(R).free>10*1024**3
+lock=R/'accounting.lock'
+try:
+ fd=os.open(str(lock),os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600);os.close(fd)
+except FileExistsError:pass
+import stat
+lock_st=lock.lstat()
+assert stat.S_ISREG(lock_st.st_mode) and stat.S_IMODE(lock_st.st_mode)==0o600 and lock_st.st_uid==os.geteuid() and lock_st.st_nlink==1
 faults=[];stop=threading.Event()
 scanner=S/'scripts/evidence/k170-linux/disk_measure.py'
-expected_scanner=hashlib.sha256(scanner.read_bytes()).hexdigest()
+expected_scanner='0b2b63b316af38c087731c17b4c5d80608d0d628b70f83d4fea21f76f35d90a1'
 assert hashlib.sha256(scanner.read_bytes()).hexdigest()==expected_scanner
 # Canonicalize only trusted, already admitted native roots; never a mounted view.
-evidence_root=Path.home()/'efs-artifacts/append-q26-node9901'
+evidence_root=Path(os.environ.get('QUAL_EVIDENCE_ROOT',str(Path.home()/'efs-artifacts/append-q26-node9901'))).absolute()
 assert O==evidence_root or evidence_root in O.parents
 account_roots=[str(x.resolve(strict=True)) for x in (R,evidence_root)]
+assert all(shutil.disk_usage(x).free>10*1024**3 for x in account_roots)
 record(a.stage+'-disk-policy.json',{'scanner_sha256':expected_scanner,'roots':account_roots,'deadline_seconds':15,'attempts':3,'aggregate_cap':20*1024**3,'free_floor':5*1024**3})
 def measure_disk():
  for attempt in range(3):
   start=time.monotonic()
-  q=subprocess.run([sys.executable,str(scanner)]+account_roots,capture_output=True,text=True,timeout=15)
+  q=subprocess.run([sys.executable,str(S/'scripts/evidence/append-tail/locked_scan.py'),str(lock),str(lock_st.st_dev),str(lock_st.st_ino),str(scanner)]+account_roots,capture_output=True,text=True,timeout=15)
   v=json.loads(q.stdout)
   if q.returncode==0 and v.get('status')=='OK':
    used=v['allocated_bytes'];assert isinstance(used,int) and used>=0
    assert used<20*1024**3,'20 GiB scratch/evidence bound'
-   free=shutil.disk_usage(R).free;assert free>5*1024**3,'5 GiB free floor'
+   free=min(shutil.disk_usage(x).free for x in account_roots);assert free>5*1024**3,'5 GiB free floor'
    with (O/(a.stage+'-disk-samples.jsonl')).open('a') as f:f.write(json.dumps({'time':time.time(),'seconds':time.monotonic()-start,'bytes':used,'free':free,'excluded_mounts':v['excluded_mounts'],'kernel_excluded_mounts':v['kernel_excluded_mounts']})+'\n')
    return
   retry=q.returncode==75 and v.get('status')=='RETRY_MISSING' and 'allocated_bytes' not in v
