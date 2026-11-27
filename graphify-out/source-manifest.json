@@ -432,7 +432,7 @@
     "scripts/evidence/k175/stress.py": 4,
     "scripts/evidence/k18/ior_hard.py": 6,
     "scripts/evidence/k185/match.py": 1,
-    "scripts/evidence/k185/read_truncate.py": 19,
+    "scripts/evidence/k185/read_truncate.py": 21,
     "scripts/evidence/k185/trace.py": 2,
     "scripts/evidence/k21/seven_clients.py": 4,
     "scripts/evidence/k22/k22_snapshot_import.sh": 6,
@@ -2695,7 +2695,7 @@
     "scripts/evidence/k175/stress.py": "49dd8d6b1461c547acc1ace9c8655703a8d08340bf5f3e887cd8f8a8b76b0e0d",
     "scripts/evidence/k18/ior_hard.py": "56449ca01f3a521c55b6de7ad926c31f728f46b9a6d36bda774407b18b456c03",
     "scripts/evidence/k185/match.py": "74b6aee5c277dacac44ec6ca5f73bff19f87654656f8d4a21d4f3d4c331abe44",
-    "scripts/evidence/k185/read_truncate.py": "02d1c745eac62709b006272f5f6e778ab50a1fd56f682d25158dc5ead8c66062",
+    "scripts/evidence/k185/read_truncate.py": "54ddf4f36ad2511a0274fb9e1cbdbb5c3c2118e68144dda89abfb31fc49fba8f",
     "scripts/evidence/k185/trace.py": "3cf799bbadd43ec21a037313723fab5135a12eb38dd2883f99ceb01c836929f6",
     "scripts/evidence/k21/seven_clients.py": "130905dfb7ac1b78d8158b88134e4a98ffff4ac966f2303581b689d4c331cc20",
     "scripts/evidence/k22/k22_snapshot_import.sh": "725ac7f487efa6f77e6093c560910283022140b3012c7a830a705539de8d2b87",
@@ -4493,10 +4493,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3372
+    "calls": 3375
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "32e0f7c5c172e63bb9d39197537492aae6bd8813"
+  "source_commit": "89fcfc7d39c4346795b473d1218f9b545612a0a1"
 }

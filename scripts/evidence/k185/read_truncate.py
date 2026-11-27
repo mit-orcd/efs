@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""read_truncate.py --work EMPTY_DIR [--parts window,gap,race] [--race-seconds 60]
+"""read_truncate.py --work EMPTY_DIR [--parts window,gap,race,grow] [--race-seconds 60]
 
 K185 (D65): what mount B reads while mount A, on another member, shrinks a file. 3 members, mounts A (node 1) and
 B (node 2). Content is random non-zero bytes, so a zero in a read is never file content; each read is printed as its
@@ -13,21 +13,45 @@ length and runs of o (the old version's bytes), n (the new one's), z (zeros), x 
   race    B reads the whole file in a loop (open, fstat, read to EOF) from before A's open to after A's close, A
           shrinking or rewriting; every read that is neither exactly the old nor exactly the new version is counted.
 
+  grow    B holds the file open and has read it; A appends and closes. B reads on the held descriptor at later times,
+          then after an fstat. STALE = fewer bytes than the member's size on the held descriptor (not part of the verdict).
+
+Daemons listen on 18900 to 18999 only.
+
 A BAD read: longer than the new version, with zeros at or past the new end (D65). VERDICT K185 FAIL if any was seen.
 EFS_K185=1 is set on mount B, for a client built with the trace patch (trace.py).
 """
-import hashlib, os, random, subprocess, sys, threading, time
+import hashlib, itertools, os, random, socket, subprocess, sys, threading, time
 from collections import Counter
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'v1'))
 import common as h  # noqa: E402
+import k33_daemons  # noqa: E402
 from k33_daemons import MGMT  # noqa: E402
+
+PORTS = itertools.count(18900)
+
+
+def free_port(host=k33_daemons.HOST, udp=False):
+    for port in PORTS:
+        assert port <= 18999, 'no free port left in 18900..18999'
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM) as s:
+            try:
+                s.bind((host, port))
+            except OSError:
+                continue
+        return port
+
+
+k33_daemons.free_port = free_port
+
 
 a = h.parse(__doc__, lambda p: [p.add_argument('--parts', default='window,gap,race'),
                                 p.add_argument('--race-seconds', type=int, default=60)])
 v = h.Verdicts()
 env = h.base_env(a)
 c = h.cluster(a, 'k185', [1, 2, 3], env)
+assert all(18900 <= p <= 18999 for p in c.ports.values()), c.ports
 K = 1024
 SIZES = (('1chunk', 100000, 35114), ('s6', 198604, 35114), ('over512k', 600000, 250000),
          ('over1m', 1300000, 290000))
@@ -297,11 +321,37 @@ def race(A, B):
         print(f'race count {n:6d} {k}', flush=True)
 
 
+def grow(A, B):
+    for label, s0, s1 in SIZES[:2]:
+        name = f'grow-{label}'
+        old = content(name + 'old', s0)
+        full = old + content(name + 'more', s0)
+        write(A.path / name, old)
+        fd = os.open(B.path / name, os.O_RDONLY)
+        first = os.pread(fd, len(full), 0)
+        ino = os.fstat(fd).st_ino
+        print(f'grow {name} before: len={len(first)} member={member_size(ino)}', flush=True)
+        with open(A.path / name, 'ab') as f:
+            f.write(full[s0:])
+        start = time.time()
+        for at in (0, 1, 4, 10, 30):
+            time.sleep(max(0, start + at - time.time()))
+            got = os.pread(fd, len(full), 0)
+            tail = os.pread(fd, s0, s0)
+            state = 'STALE' if len(got) < len(full) else 'CURRENT'
+            print(f'grow {name} +{at}s held: len={len(got)} past_old_end={len(tail)} prefix_ok={got == full[:len(got)]} '
+                  f'member={member_size(ino)} {state}', flush=True)
+        size = os.fstat(fd).st_size
+        got = os.pread(fd, len(full), 0)
+        print(f'grow {name} after fstat={size}: len={len(got)} full={got == full}', flush=True)
+        os.close(fd)
+
+
 def body():
     h.form(c)
     A, B = h.Mount(c, 1, 'a'), h.Mount(c, 2, 'b', env=dict(env, EFS_K185='1'))
     for part in a.parts.split(','):
-        {'window': window, 'gap': gap, 'race': race}[part](A, B)
+        {'window': window, 'gap': gap, 'race': race, 'grow': grow}[part](A, B)
     v.row('K185', not bad, f'reads longer than the new version with zeros past its end: {dict(bad) or 0}')
 
 
