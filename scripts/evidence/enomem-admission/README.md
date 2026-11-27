@@ -4,8 +4,7 @@ This is diagnostic tooling. The isolated root VM workflow, including real store
 cleanup, passed on source `dcf251e05`; see the
 [qualification report](../../../results/soak/symlink-cleanup-vm-20261127.md).
 Review found omitted non-leader task and mapped-file references in that older
-scanner. The strengthened task/mapping scanner is locally tested; its real
-Linux/root qualification is NOTRUN. The current devel integration receives
+scanner. The strengthened task/mapping scanner now has [root VM qualification PASS](../../../results/soak/scanner-root-vm-20261127.md) on merged devel plus corrections at `ba8c1ce2b`, including live private-thread and closed-fd mapping controls, the full workload, retirement and cleanup. The earlier heap-growth, address-padding and workload-timeout failures remain recorded. The current devel integration receives
 local compatibility checks separately;
 the older VM receipt does not qualify newer product bytes. The original soak
 remains stopped. `readiness.py` still returns `NOT_READY_LOCAL_ONLY` without

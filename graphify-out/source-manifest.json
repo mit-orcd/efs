@@ -201,7 +201,7 @@
     "scripts/evidence/enomem-admission/capture.h": 3,
     "scripts/evidence/enomem-admission/containment.py": 25,
     "scripts/evidence/enomem-admission/discriminator.py": 9,
-    "scripts/evidence/enomem-admission/linux_backend.py": 29,
+    "scripts/evidence/enomem-admission/linux_backend.py": 30,
     "scripts/evidence/enomem-admission/linux_campaign.py": 35,
     "scripts/evidence/enomem-admission/namespace_proof.py": 7,
     "scripts/evidence/enomem-admission/outer_retirement.py": 9,
@@ -209,7 +209,7 @@
     "scripts/evidence/enomem-admission/privileged_inventory.py": 10,
     "scripts/evidence/enomem-admission/qualification_gate.py": 1,
     "scripts/evidence/enomem-admission/qualify_campaign.py": 11,
-    "scripts/evidence/enomem-admission/qualify_inventory.py": 3,
+    "scripts/evidence/enomem-admission/qualify_inventory.py": 4,
     "scripts/evidence/enomem-admission/qualify_limits.py": 4,
     "scripts/evidence/enomem-admission/qualify_prerequisites.py": 2,
     "scripts/evidence/enomem-admission/readiness.py": 9,
@@ -222,7 +222,7 @@
     "scripts/evidence/enomem-admission/test_capture.py": 4,
     "scripts/evidence/enomem-admission/test_containment.py": 29,
     "scripts/evidence/enomem-admission/test_discriminator.py": 0,
-    "scripts/evidence/enomem-admission/test_inventory.py": 29,
+    "scripts/evidence/enomem-admission/test_inventory.py": 32,
     "scripts/evidence/enomem-admission/test_linux_backend.py": 15,
     "scripts/evidence/enomem-admission/test_linux_campaign.py": 13,
     "scripts/evidence/enomem-admission/test_namespace_proof.py": 4,
@@ -2540,7 +2540,7 @@
     "scripts/evidence/enomem-admission/capture.h": "94ff771908263a5d7486b6c9ad8b3abe91752072039f9f41de38b6e45588582f",
     "scripts/evidence/enomem-admission/containment.py": "63f99fb551ce095f62dd2a370bf77b2c5583ea03bc394e359c83a80a00b11d27",
     "scripts/evidence/enomem-admission/discriminator.py": "fd3275e788fe2f4a8a7c97607e19297006ad0587ab2f8207a0defb43c6bf98ae",
-    "scripts/evidence/enomem-admission/linux_backend.py": "f4bedbd949ff76ae162faeb00299b56f8d15bf41c99e272b1cf3113f105d3ede",
+    "scripts/evidence/enomem-admission/linux_backend.py": "60916879f9f25cc95b947f58c3713db6fa859e5136d144ed860b9a44df89af9a",
     "scripts/evidence/enomem-admission/linux_campaign.py": "02e5d2f843758643439eae28de604a1e86fbabd58f3caaf7a8c155a2a3202842",
     "scripts/evidence/enomem-admission/namespace_proof.py": "649470d2918a0f4d26b1dbc467e2f89bdea62282876a8fbe28ba5c90c05b1568",
     "scripts/evidence/enomem-admission/outer_retirement.py": "6e55be812a3331ecb974f9d35c88e8d9489e8ed1874a9165fc273e4979cb0026",
@@ -2548,7 +2548,7 @@
     "scripts/evidence/enomem-admission/privileged_inventory.py": "5ea18613ab1cdbb6e2dee7d2e84e96007b829b3ed2235eeaf274faf5fabffad2",
     "scripts/evidence/enomem-admission/qualification_gate.py": "f7919eb787f73308f35af4aa1958cd731bbe3a531ec5d125d65104608482dc48",
     "scripts/evidence/enomem-admission/qualify_campaign.py": "8e0c967d4446559f92e5791ae53d803b806e3702ecc2486978ba70a5fdaf13e7",
-    "scripts/evidence/enomem-admission/qualify_inventory.py": "441742f83e11c64b7aaa71241cbb725198d214e388336146091c82dc3e11914d",
+    "scripts/evidence/enomem-admission/qualify_inventory.py": "a0c6715a2f76ff9953d0decc4039b71854b977537c22307d635cf7d8392f1e97",
     "scripts/evidence/enomem-admission/qualify_limits.py": "2039f3394f78a41e933495025df10a787806fe0941189d4f8b294cf574d5ee8f",
     "scripts/evidence/enomem-admission/qualify_prerequisites.py": "a6dca13c7e7f37a28a6ab9152fc53798775f10825ef7f2ea131caa90f9a5fc3c",
     "scripts/evidence/enomem-admission/readiness.py": "f7014bb82dbac2987a83a70b5c8721ffb6827e74a56a734faa00f27e5c05bfda",
@@ -2561,7 +2561,7 @@
     "scripts/evidence/enomem-admission/test_capture.py": "10514ec2be7dcb1e73933bff18fda5529c266c75072913603312e0e33a11b23e",
     "scripts/evidence/enomem-admission/test_containment.py": "49150aa98d408a17e1b781d9618a878bf3505591a90eee36ab9e556a551c5ded",
     "scripts/evidence/enomem-admission/test_discriminator.py": "7181a7834e3875fe217f57ea8a4353027ae0bcd9fa2caf06eda5742d5dc26431",
-    "scripts/evidence/enomem-admission/test_inventory.py": "951bfac3dd2692915b244c3dca1edbc39f6931d37e8ba3de79af2e7ddd8c7c69",
+    "scripts/evidence/enomem-admission/test_inventory.py": "f476071a326410f951f5a5b2f9931603229dd4201e5e2d31ac2a177884c1f7f5",
     "scripts/evidence/enomem-admission/test_linux_backend.py": "fd16911a0b5f65b92b7673a402c24fe3085c0bcfb99ec55f30c0dacd38a69f9a",
     "scripts/evidence/enomem-admission/test_linux_campaign.py": "30272898f61f8d7d02a8571de7228171f3aae7bcc1c157eeebe1e637c25a9204",
     "scripts/evidence/enomem-admission/test_namespace_proof.py": "4732282165ad8e8058c50297e70199cd19b7a7704be12ff89492f38da37b2f71",
@@ -4645,10 +4645,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3488
+    "calls": 3483
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "a3b8a0c9e2ae37ba2b8be29e33c5780c29df33e2"
+  "source_commit": "ba8c1ce2bd66d9805c7e77b10e444996e39cbaef"
 }

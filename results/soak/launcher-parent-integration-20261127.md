@@ -70,3 +70,8 @@ Historical source/failure ancestry is preserved at
 `/Users/mike/Documents/Codex/2026-11-25/efs-stage3-review-20261125/outputs/launcher-review`.
 The soak remains stopped. This integration neither activates the launcher nor
 claims a fresh Linux/root pass or resolution of the original soak's ENOMEM cause.
+
+Follow-up: [strengthened scanner root qualification](scanner-root-vm-20261127.md)
+PASS on merged devel plus fixes at `ba8c1ce2b`. The NOTRUN statements above
+record the integration-review state; the follow-up preserves all newly exposed
+failures and the exact passing source. The soak remains stopped.
