@@ -297,8 +297,13 @@ Historical October 22 legend (retained):
 | K171 | close() returns EIO after a PUT stays BUSY for the 8 s flush deadline (seen over RDMA) | client, put-ticket admission and the synchronous flush at close | OPEN | yes | [K171](k/K171.md) |
 | K172 | write() returns EAGAIN or a partial write when the store is slow | client, write admission deadline against a slow store (4 tasks per mount) | OPEN | yes | [K172](k/K172.md) |
 | K173 | The `d4-progress` drain passes or fails on a race between the index and idle pack compaction | live gate criterion (qualify `d4-progress`), with one unexplained packer figure | OPEN | yes | [K173](k/K173.md) |
+| K174 | A mount that renamed a file keeps its old size after another mount truncates it, and its next write puts the old length back | client, attribute overlay after a rename (two mounts) | OPEN | yes | [K174](k/K174.md) |
+| K175 | A LOOKUP waits for a read-index inside a KV scan while apply needs that scan's lock; the member stalls 400 ms per wait | server, metadata read path against apply (member-wide stall) | OPEN | yes | [K175](k/K175.md) |
+| K176 | A write to a full store returns EAGAIN or a short count, not ENOSPC | client, write admission on a full cluster | OPEN | yes | [K176](k/K176.md) |
+| K177 | A lazily detached client outlives its members, and `client.sh stop` reports success without reaching it | client teardown and the stop tool | OPEN | no | [K177](k/K177.md) |
+| K178 | The soak gate inside the RDMA qualify cells runs over TCP | live gate coverage (qualify matrix, RDMA cells) | OPEN | no | [K178](k/K178.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 57 VERIFY / 4 CLOSED / 6 DECIDED / 6 OPEN (173 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 57 VERIFY / 4 CLOSED / 6 DECIDED / 11 OPEN (178 rows).
 <!-- K-REGISTER:END -->
 
 

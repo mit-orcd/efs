@@ -18,7 +18,7 @@ A run counts (`valid`) only if no phase failed, every member was alive at the en
 efsd stopped with rc 0 and every unmount was clean. ior WARNING/ERROR lines fail a phase.
 Refuses to start with any inherited EFS_* variable. SIGTERM/SIGHUP clean up like Ctrl-C.
 """
-import argparse, hashlib, math, json, os, re, shutil, signal, statistics, subprocess, sys, threading, time
+import argparse, copy, hashlib, math, json, os, re, shutil, signal, statistics, subprocess, sys, threading, time
 from pathlib import Path
 
 RESERVED = {17432, 17433, 17434, 17435, 27432, 27433}
@@ -388,6 +388,10 @@ class Cell:
                 'ior': lambda: [q for q in pids_with(f'{self.work}/') if comm(q) == 'ior']}
 
 
+class IorFailed(RuntimeError):
+    """ior ended by itself with an error: not a phase timeout and not a cleanup failure."""
+
+
 def run_ior(cell, name, kind, argv, a):
     """Launch all jobs before waiting, with one monotonic phase deadline.
 
@@ -432,12 +436,42 @@ def run_ior(cell, name, kind, argv, a):
         else:
             own += parse_bw(output, kind)
     if errors:
-        raise RuntimeError(f'{name}: ior ' + ' | '.join(errors))
+        raise IorFailed(f'{name}: ior ' + ' | '.join(errors))
     first, last = min(r[2] for r in records), max(r[3] for r in records)
     wall = last - first
     # Observed completion is conservative when an earlier job was waited first.
     return phase_bytes(a, name) / 2**20 / wall, {'wall_s': round(wall, 2),
             'jobs_own_sum_MiBs': round(own, 1), 'completion_clock': 'parent wait observed, monotonic'}
+
+
+def file_sizes(cell, sub):
+    """'size path' of every file of the easy or hard phase; bounded, a wedged mount must not hang the harness."""
+    dirs = [str(m / f'ior{j}' / sub) for j, m in enumerate(cell.mnts)]
+    try:
+        r = sh(['find', *dirs, '-type', 'f', '-printf', '%s %p\\n'], timeout=30)
+    except subprocess.TimeoutExpired as e:
+        return {'rc': 124, 'files': [], 'stderr': str(e)}
+    return {'rc': r.returncode, 'files': sorted(r.stdout.splitlines(), key=lambda l: l.split(' ', 1)[-1]), 'stderr': r.stderr[:500]}
+
+
+def readback(cell, res, a, name):
+    """--readback, after ior failed a write phase: read the phase's files through one more, fresh client. The old
+    clients stay mounted: one with unresolved writes refuses stop, and may still flush during the read. Shows size
+    and readability; the content is not compared. Never counts in MBs or validity."""
+    sub, m = name.split('_')[0], len(cell.mnts)
+    size = to_bytes(a.easy_b) if sub == 'easy' else 47008 * a.hard_s * (a.np // m)
+    out = res['readback'] = {'phase': name, 'content_compared': False, 'expected_file_bytes': size}
+    fresh = cell.work / 'mnt-readback'
+    one, view = copy.copy(cell), copy.copy(cell)  # both share the job and cleanup-error lists
+    one.mnts, view.mnts = [fresh], [fresh] * m  # every job's directory, read through the one new client
+    cell.mnts.append(fresh)  # finish_run unmounts it with the others
+    try:
+        one.mount()
+        out['sizes'] = file_sizes(view, sub)
+        run_ior(view, sub + '_readback', 'read', {p[0]: p[2] for p in phases(a)}[sub + '_read'], a)
+        out['read'] = 'ok'
+    except Exception as e:
+        out['read'] = f'{type(e).__name__}: {e}'
 
 
 def one_run(a, n, k, tag):
@@ -479,6 +513,8 @@ def one_run(a, n, k, tag):
                 res['MBs'][name], res['detail'][name] = run_ior(cell, name, kind, argv, a)
             except Exception as e:
                 res['errors'].append(f'{name}: {e}')
+                if kind == 'write' and isinstance(e, IorFailed) and a.readback:
+                    readback(cell, res, a, name)
                 break  # do not launch another phase after timeout/failure
             res['cpu'][name] = mon.window(t0, time.time())
             seen |= foreign_procs(cell.work)
@@ -607,6 +643,7 @@ def main():
     r.add_argument('--rdma-dev')
     r.add_argument('--set-env', action='append', help='EFS_NAME=VALUE for members and clients (trace switches); repeatable')
     r.add_argument('--efsd-arg', action='append')
+    r.add_argument('--readback', action='store_true', help='after ior fails a write phase, read its files through one more, fresh mount (sizes and readability, not content)')
     r.add_argument('--no-remount', dest='remount', action='store_false', help='default remounts before each read phase (client caches)')
     r.add_argument('--start-deadline', type=float, default=180, help='seconds for all members to listen and form')
     r.add_argument('--phase-deadline', type=float, default=1800, help='maximum seconds per IOR phase; timeout invalidates the run')

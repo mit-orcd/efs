@@ -70,3 +70,23 @@ Offline control: `python3 scripts/evidence/ior/test_disk_ceiling.py` substitutes
 a tiny stub executable; it never invokes real fio.
 
 `run --set-env EFS_NAME=VALUE` (repeatable) sets trace switches for members and clients; the harness otherwise refuses inherited `EFS_*` variables. Each value is recorded in `result.json` under `efs_env`.
+
+`run --readback` (off by default) acts only when ior itself fails a write phase
+(not on a phase timeout or a cleanup failure). It mounts one more, fresh client,
+records the phase's file sizes through it and runs the plain ior read of every
+job's files through it; the outcome is under `readback` in `result.json`. The old
+clients stay mounted during that read (a client with unresolved writes refuses
+stop) and may still flush. It shows whether the files are readable at full size
+and does not compare their content. The run stays invalid. Not yet run against a
+live cluster.
+
+`IOR=... MPIEXEC=... scripts/evidence/ior/k172_controls.sh OUT WORK ATTEMPTS RDMA_DEV|- NAME=TREE...`
+runs the K171/K172 failing shape (6 members, 4 mounts x 4 tasks, easy 2 GiB per
+task, hard 4000 segments, `--readback`; trace switches only through
+`EXTRA='--set-env EFS_NAME=1 ...'`, the harness refuses inherited ones), one harness call per attempt,
+alternating the named build trees, and deletes each attempt's work tree after
+checking that no mount or process of it remains. A client that refused stop and
+outlived its attempt is named in the attempt's `leftover-clients.txt` and ended
+by its exact pid. Logs and results stay in `OUT`. Do not run commands whose own
+text names `efsd`, `efs-fuse`, the ior binary or a sanitizer while an attempt is
+timed: the foreign-process check matches them and drops the run.

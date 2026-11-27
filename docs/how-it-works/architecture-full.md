@@ -1656,6 +1656,9 @@ living documents stay here, including the dated
 [K170 nonappend acceptance-gate refusal](../status/2026-11/k170-acceptance-refusal-20261125.md): production-extracted deadline-to-EIO defect reproduced; nonappend explicit refusal/exact-prefix fix passes local native and ASan/UBSan controls. Append matches frozen baseline in 13 parity cases; the separate preexisting reservation-tail regression remains FAIL/OPEN. Targeted Linux and mounted controls PASS on 7aed3306; full runtime had zero correctness failures but remains INCOMPLETE; full ASan passed, TSan reclaim failure corrected and all affected native/ASan/TSan fixtures passed. Historical intermittent32-writer EIO remains unproven; soak stopped.
 
 [K170 Linux fixture correction](../status/2026-11/k170-linux-fixture-correction-20261125.md): parent reported full normal/fault links and core fixtures PASS, followed by GCC rejection of a branch fixture before execution. Formatting/archive-identity correction passed Linux retest per parent; PUT-pool GCC TSan fence-warning build correction passes local native/ASan controls, GCC TSan retest passed on Linux. Final scoped qualification is recorded above; unrelated open gates and stopped soak remain unchanged.
+[AO readdir and u4 wait-queue test time](../status/2026-11/ao-readdir-u4-test-time-20261125.md): AO's 400 ms windows traced in one sampled run: a LOOKUP waits for the Raft pump inside a KV scan whose lock the pump needs (fix NOTRUN, no K row yet); a u4 witness race abort is fixed (55 of 55 on Linux under light load); the reported u4 failure exited 1 after 0.3 s, not a timeout.
+
+[K41 test step 1 placement chance](../status/2026-11/k41-step1-placement-chance-20261126.md): one batch can miss node 6 (1 to 3 %); the packer's ring keeps it and placement is not skewed; a step-1 retry failed 4 of 4 when forced and is backed out, so a rare miss still fails the test.
 
 [P3-C private rehabilitation](../../results/stage3/p3c-rehabilitation-20261125.md): local correctness and mutation controls PASS; [mutation tool](../../scripts/evidence/p3c/mutations.py) and tests separable from the private optimization. Frozen P1, end-to-end A/B, Linux and affected Stage 2 remain NOTRUN. No performance acceptance or soak restart.
 [Proof experiment rehabilitation](../status/2026-11/stage3-proof-rehabilitation-20261125.md): portable GETCHUNKS safety oracle and bounded negative controls PASS locally on current scalar code and a private overlap candidate. Test/tool subset only; failed-first helper drain remains a product limitation. P1, real A/B and affected Stage 2 gates NOTRUN; P3-E/F remain OPEN.
@@ -2016,6 +2019,10 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+### D64 — A write or close waits on acknowledgement progress, not on a fixed deadline (user, Nov 27)
+
+Asked "May a write or close wait past its deadline while data is still being acknowledged?", the user answered "Yes, wait on progress". Three open rows share the question: [K171](../status/k/K171.md) (close returns EIO because a data flush ran inside the REPORT's 8 s), [K172](../status/k/K172.md) (write returns EAGAIN, a short count or EIO when its 30 s deadline passes on a slow store) and [K106](../status/k/K106.md) (two fixed 8 s waits meet a halted member). What holds: a data flush, a write admission and the waits inside them do not fail because a fixed time passed while fragments are still being acknowledged. They fail when no fragment was acknowledged for one no-progress budget, when the member set cannot serve the data (more members down than the promise covers), or when the request can never fit. A wait ends on an event (an acknowledgement, a member's down-mark, a freed slot), not on a timer. On a healthy cluster with a slow store an application sees a slow write or close, not EAGAIN, a short count or EIO. The coordinator's reading of the consequences, not the user's words: the write deadline in `efs_fuse_write_buf` and the REPORT's 8 s stop being total limits for data in progress; the acceptance-gate change that reached devel on Nov 26 (`ced200c52`, [page](../status/2026-11/k170-acceptance-refusal-20261125.md): an explicit refusal with the exact accepted prefix when the deadline passes, qualified with EAGAIN for 16 of 16 writers at the deadline) keeps its prefix accounting, and its refusal at the deadline is replaced where progress exists, together with the test that expects it. Not decided here: the length of the no-progress budget (the designs propose one attempt budget), and what a writer sees when a drain's outcome stays unknown after that budget; the K172 design must say.
 
 ### D63 — The endurance soak gets an RDMA mode (user, Nov 25)
 
@@ -11070,7 +11077,9 @@ and encodes it 2+1.
    deposed packer). Before each pass the leader's packer also cancels every
    segment that still has one, its own included: none of its copies is in
    flight then, and an admission or cancel reported failed may have
-   committed.
+   committed. Each sweep reads a bounded window; a failed cancel ends it,
+   the next resumes at that record, and one that fails twice running is
+   stepped over.
 
 A copy with two fragments acknowledged and the third not (a member down
 before the heartbeat says so, or refusing) switches only after
@@ -11153,11 +11162,18 @@ candidates are kept. Priority is `0.5 × live fraction + 0.5 × coldness`:
 So a cluster left idle or read-only long enough ends with no holes but
 those in segments it cannot move. Live records are read back and switched
 into cold segments, the same way packing switches files. One pass builds one
-output and takes a source whole or not at all (its live records must fit),
-so each source it copies is freed and the ledgers' dead bytes do not grow. A
-candidate that yields nothing (every file open, or the segment unreadable),
-or a lone underfilled one with nothing to merge with, is passed over for ten
-idle periods, so it does not keep the ones ranked below it waiting. Compaction runs on three triggers:
+output and takes a source whole or not at all: all its live records must fit
+and be movable at the check (file linked, no delta, no lease). So each source
+copied from is freed and the ledgers' dead bytes do not grow, unless a file is
+opened or changed between that check and the switch: that record is cancelled
+in the output and stays live in its source. A source with a record that cannot
+move, an unreadable one, or a lone underfilled one with nothing to merge with
+is passed over for ten idle periods, so it does not keep the ones ranked below
+it waiting; it is therefore reclaimed up to ten idle periods (600 s at the
+built-in 60 s) after its file closes. An output with no hole and 8 KiB or more
+live is not a candidate again until a record in it dies, so part-full outputs
+are not merged. A failed or degraded segment write stops the batch until the
+group's backoff ends. Compaction runs on three triggers:
 
 - **Idle:** after 60 s without busy load, a batch of up to 256 output
   segments, capped at 10 s of work per batch, repeated every 60 s while

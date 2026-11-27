@@ -126,3 +126,72 @@ The renamer's rate does not drop in creat; in wronly it is about 4 % lower (164 
 Live case (`held_capture_open.py`, fstor007, 3 runs each, fault build): devel `K167H FAIL` 3 of 3 (rename 0, the held descriptor's write and close EIO, destination `S`); fixed head `K167H PASS` 3 of 3 (write 0, close 0). The park is deterministic, so this is the cause itself and not a rate.
 
 Reproduction: `K126_ROUNDS=1000 K126_KEEP=1 K131_WRITE=1 K131_MODES=wronly|creat K131_READERS=1 python3 scripts/evidence/k126/rename_open.py` in each tree (fixed prefix `EFS_FUSE_PREFIX=/data1/efs/deps/libfuse`, `TMPDIR=/tmp/efs-r2-tmp`); `python3 scripts/evidence/k167/held_capture_open.py`. Raw: `~/efs-artifacts/r2-20261125-timed` (node9900) and `~/efs-artifacts/r2-20261125-live` (fstor007), ORCD shared home, `SHA256SUMS` of the first `19f4f704...`, of the second `b2f91cc7...`; not committed. Limitations: one host, three runs per cell, no interval; the truncate ESTALE (b) has no live cell; chmod, chown and utimens by path are unchanged.
+
+## Follow-up (Nov 25 2026, branch `claude/r2-by-path-estale`): chmod, chown, utimens by path
+
+`efs_fuse_setattr_ino` (`src/client/efs_fuse/lookup.c`) now maps `-ENOENT` to `-ESTALE` for the chmod, chown and utimens calls when the request has no open handle (`fi` absent or `fi->fh` 0), the same test truncate makes in `efs_fuse_truncate_run`. The four calls reach the client only through this dispatcher, so one helper (`setattr_gone_by_path`) covers them. The kernel retries a path walk once on ESTALE for each of the four system calls. Unit test: `tests/test_k167_setattr_estale.py` (the real dispatcher with stubs; four mutants killed on the Mac). Live case: `scripts/evidence/k167/truncate_estale_live.py` (a mount whose cached entry names a removed inode runs truncate, chmod, chown and utimens by path after a rename on the other mount; PASS when truncate, chmod and utimens land on the new file; chown sets the caller's own ids, so its codes are printed and not counted) is written; ran on Nov 26: **FAIL, and it does not test the mapping** (next section but one). The by-path fix is **not proven live**.
+
+**Descriptor calls change too.** `fchmod`, `fchown` and `futimens` reach the client without a handle, like the calls by
+path, so on an inode the metadata answers NOT_FOUND they now return ESTALE (before: ENOENT), and the kernel does not
+retry a descriptor call. This is accepted.
+
+Read from upstream source: Linux v5.14 (`fs/fuse/dir.c`, `fs/open.c`, `fs/utimes.c`, `handle_truncate` in
+`fs/namei.c`), v6.12 (`fs/fuse/dir.c`, `fs/utimes.c`), libfuse 3.10.2, 3.10.5 and 3.16.2 (`do_setattr`). A system
+call's SETATTR carries `FATTR_FH` only with `ATTR_FILE`, which `chmod_common`, `chown_common` (v5.14) and `vfs_utimes`
+(both) do not set, and libfuse passes `fi` only with `FATTR_FH`. `ftruncate` sets it. `open` with `O_TRUNC` does not
+reach the handle branch: its truncate carries `ATTR_OPEN`, and then, with atomic `O_TRUNC`, which the client asks for,
+no SETATTR is sent, and without it the kernel drops the file. So the handle branch of `setattr_gone_by_path` can only
+meet an `ftruncate`'s request.
+
+That request carries a mode beside its size on a set-id file when the kernel does the clearing of those bits itself. The
+libfuse on node9900 (`/data1/efs/deps/libfuse`) is 3.16.2 by its pkg-config file, installed without source. In that
+upstream tag `do_init` sets the `FUSE_CAP_HANDLE_KILLPRIV` want bit by default but writes no `FUSE_HANDLE_KILLPRIV`
+into the INIT reply, so by reading the kernel keeps the clearing. `fuse_flush_times` also sends times with a handle; its
+callers (`fs/fuse/file.c`) were not read, and the client turns the writeback cache off.
+
+Not read: the test hosts' kernels, the installed library binary and other hosts' libfuse, the kernel's handling of the
+INIT reply (`fs/fuse/inode.c`), and v6.12 `fs/open.c` and `fs/namei.c`.
+
+## Live run (Nov 26): the by-path mapping is not proven; the writer's mount reads stale size and mtime
+
+Verdict: **`truncate_estale_live.py` FAIL; the ESTALE mapping NOTRUN live; a stale read on the writing mount observed,
+cause not traced.** fstor007 (kernel 5.14.0-687.66.1.el9_8, libfuse 3.16.2 by pkg-config), base `6ede10a1e` plus the
+diff to `a40ac6f97`, `make -j16 all efsd tests/faults/efsd tests/faults/symlink-replay-client`; fault daemon, that
+client, 3 loopback members, TCP, leaders on node 3, mount A on node 1, mount B on node 2; 1-minute load 2.0 to 2.6.
+
+**The script's result** (5 rounds each; its check reads through mount A): truncate 1 ok, 4 `WRONG_FILE` (the size read
+did not match); `utimens` 0 ok, 5 `WRONG_FILE` (the mtime); `chmod` 5 ok; `chown` 5 returned 0 (not counted).
+
+**It cannot reach the mapping.** Every lookup and attribute reply gives the kernel timeout 0 (`entry_timeout` and
+`attr_timeout` in `lookup.c:20-21`, `fuse_reply_attr(..., 0.0)` in `ll_run.c:70` and `:96`), so B's call after the
+rename looks the name up again and gets the new inode. Neither mount log has a line containing "failed". The script's
+claim that an unfixed client answers ENOENT is wrong, and its `chmod` passes say nothing about the fix. A live proof
+needs B's lookup held across the rename (the fault `EFS_FAULT_LOOKUP_BARRIER` holds one, in a client built with
+`EFS_FAULTS=1`, once per process, for a file named `memo-blocked`); not built.
+
+**Stale read on the writing mount** (`stale_view_live.py`, 5 rounds each). One round:
+
+1. A writes `sd/source` (8,192 B; open, write, close) and `dd/target` (100 B).
+2. B stats `dd/target`; A stats `sd/source` (size 8,192).
+3. A renames `sd/source` over `dd/target`.
+4. B, by path: `truncate(5000)`, `chmod(0600)` or `utime(1000000000)`. The call returns 0.
+5. B stats the file, then A; after a 2 s sleep A stats, then B.
+
+| B's call (rc 0 in 5 of 5) | B, at once and after 2 s | A, at once | A, after 2 s |
+|---|---|---|---|
+| truncate | size 5,000, 5 of 5 | still 8,192 in 5 of 5 | still 8,192 in 1 of 5 |
+| utimens | new mtime, 5 of 5 | old mtime in 3 of 5 | new in 5 of 5 |
+| chmod | new mode, 5 of 5 | new in 5 of 5 | new in 5 of 5 |
+
+Every value B read, and the inode (the source's), was right, so the change was not lost. A's close had returned before
+B's call. The kernel caches no attributes (timeout 0), so by reading the old values come from the client; the client
+overlays its own size and mtime, not its mode, while it counts an inode as having unpublished data
+(`overlay_local_size`, `src/client/ops.c:1104`), which fits the pattern and was not confirmed by a trace. How long A can
+stay stale beyond 2 s, whether the rename or the second open is needed, and devel without this branch were not measured.
+
+Reproduce on a tree built as above: `python3 scripts/evidence/k167/truncate_estale_live.py` and
+`KEEP=<dir> python3 scripts/evidence/k167/stale_view_live.py`. Outputs: shared home `~/efs-artifacts/r2-20261126-w/`:
+`truncate-live.out` sha256 `49e15b51f011643b2a68e2fb5a72ea34a71e6ff483e69dfdcad1352c72191609`,
+`truncate-diag.out` (the same script under its first name) `c1bf93fc48656bc9a5e43b9ef358c40bab2c666c447e3b5a57a41d26a089ffa3`,
+`diag-logs/caller.log` `583dee21543963012b16dcb8cf9e98334f41d74e474f1dde3b0db5ae25fdc834`, `diag-logs/renamer.log`
+`dd4f57c8e9725e8742923879be7565eb3b817a5ee59f2e52bacf0ceb7cc9273d`.
