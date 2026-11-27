@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""read_truncate.py --work EMPTY_DIR [--parts window,gap,race] [--race-seconds 60]
+
+K185 (D65): what mount B reads while mount A, on another member, shrinks a file. 3 members, mounts A (node 1) and
+B (node 2). Content is random non-zero bytes, so a zero in a read is never file content; each read is printed as its
+length and runs of o (the old version's bytes), n (the new one's), z (zeros), x (neither).
+
+  window  A opens, truncates and keeps the file open for 0, 0.1 and 2 s: B's fresh stat and open-read-close and the
+          member's own getattr during the hold and after A's close.
+  gap     no timing: B holds the file open across A's truncate and close, then reads. Variants: no fstat on B
+          before; fstat before; first 512 KiB read before the truncate and the rest after; the first 512 KiB, chunk
+          aligned, read before and after; reads at later times; a rewrite (ftruncate 0, write) read between its steps.
+  race    B reads the whole file in a loop (open, fstat, read to EOF) from before A's open to after A's close, A
+          shrinking or rewriting; every read that is neither exactly the old nor exactly the new version is counted.
+
+A BAD read: longer than the new version, with zeros at or past the new end (D65). VERDICT K185 FAIL if any was seen.
+EFS_K185=1 is set on mount B, for a client built with the trace patch (trace.py).
+"""
+import hashlib, os, random, subprocess, sys, threading, time
+from collections import Counter
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'v1'))
+import common as h  # noqa: E402
+from k33_daemons import MGMT  # noqa: E402
+
+a = h.parse(__doc__, lambda p: [p.add_argument('--parts', default='window,gap,race'),
+                                p.add_argument('--race-seconds', type=int, default=60)])
+v = h.Verdicts()
+env = h.base_env(a)
+c = h.cluster(a, 'k185', [1, 2, 3], env)
+K = 1024
+SIZES = (('1chunk', 100000, 35114), ('s6', 198604, 35114), ('over512k', 600000, 250000),
+         ('over1m', 1300000, 290000))
+NZ = bytes([1] + list(range(1, 256)))
+bad = Counter()
+
+
+def content(seed, n):
+    out, i = bytearray(), 0
+    while len(out) < n:
+        out += hashlib.shake_256(f'{seed}/{i}'.encode()).digest(65536).translate(NZ)
+        i += 1
+    return bytes(out[:n])
+
+
+def run_len(data, i, ref):
+    hi = min(len(data), len(ref)) - i
+    if hi <= 0:
+        return 0
+    if data[i:i + hi] == ref[i:i + hi]:
+        return hi
+    lo = 0
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if data[i:i + mid] == ref[i:i + mid]:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+def classify(data, old, new, at=0):
+    """Runs of a read that started at file offset `at`."""
+    o, n, z = old[at:], new[at:], bytes(len(data))
+    segs, i = [], 0
+    while i < len(data):
+        lens = {'o': run_len(data, i, o), 'n': run_len(data, i, n), 'z': run_len(data, i, z)}
+        lab = max(lens, key=lens.get)
+        step = lens[lab]
+        if not step:
+            lab, step = 'x', 4096 - (at + i) % 4096
+        if segs and segs[-1][0] == lab:
+            segs[-1][2] = at + i + step
+        else:
+            segs.append([lab, at + i, at + i + step])
+        i += step
+    return segs
+
+
+def is_bad(segs, new):
+    return any(lab == 'z' and e > len(new) for lab, _, e in segs)
+
+
+def show(data, old, new, at=0, kind=None):
+    segs = classify(data, old, new, at)
+    flag = ''
+    if is_bad(segs, new):
+        flag = ' BAD'
+        if kind:
+            bad[kind] += 1
+    whole = ' =OLD' if not at and data == old else ' =NEW' if not at and data == new else ''
+    return f'len={len(data)}@{at} ' + ' '.join(f'{l}:{s}-{e}' for l, s, e in segs) + whole + flag
+
+
+def write(path, data):
+    with open(path, 'wb') as f:
+        f.write(data)
+
+
+def read_all(path_or_fd):
+    """open, fstat, pread to EOF, as CPython's read() does; -> (fstat size, bytes, [(offset, got)], inode)"""
+    fd = os.open(path_or_fd, os.O_RDONLY)
+    try:
+        st = os.fstat(fd)
+        size = st.st_size
+        out, calls = bytearray(), []
+        while True:
+            b = os.pread(fd, max(size - len(out) + 1, 65536), len(out))
+            calls.append((len(out), len(b)))
+            if not b:
+                return size, bytes(out), calls, st.st_ino
+            out += b
+    finally:
+        os.close(fd)
+
+
+def member_size(ino):
+    for i in (1, 2, 3):
+        p = subprocess.run([str(MGMT), 'raft-getattr', c.ep(i), str(ino)], capture_output=True, text=True, env=env,
+                           timeout=30)
+        if 'status=0 ' in p.stdout:
+            return int(p.stdout.split(' size=')[1].split()[0])
+    return None
+
+
+def window(A, B):
+    for label, s0, s1 in SIZES:
+        for shape in ('shrink', 'rewrite'):
+            for hold in (0, 0.1, 2.0):
+                name = f'w-{label}-{shape}-{int(hold * 1000)}'
+                old = content(name + 'old', s0)
+                new = old[:s1] if shape == 'shrink' else content(name + 'new', s1)
+                write(A.path / name, old)
+                assert read_all(B.path / name)[1] == old, name
+                ino = os.stat(B.path / name).st_ino
+                fd = os.open(A.path / name, os.O_WRONLY)
+                os.ftruncate(fd, s1 if shape == 'shrink' else 0)
+                if shape == 'rewrite':
+                    os.pwrite(fd, new, 0)
+
+                def look(when):
+                    st = os.stat(B.path / name).st_size
+                    size, data = read_all(B.path / name)[:2]
+                    print(f'window {name} {when}: B stat={st} fstat={size} {show(data, old, new, kind="window")} '
+                          f'member={member_size(ino)}', flush=True)
+                look('A-open')
+                if hold:
+                    time.sleep(hold)
+                    look('A-open-after-hold')
+                os.close(fd)
+                look('A-closed')
+
+
+def shrink(path, s1):
+    fd = os.open(path, os.O_WRONLY)
+    os.ftruncate(fd, s1)
+    os.close(fd)
+
+
+def gap(A, B):
+    for label, s0, s1 in SIZES:
+        for before in ('open', 'fstat'):
+            name = f'g-{label}-{before}'
+            old = content(name + 'old', s0)
+            new = old[:s1]
+            write(A.path / name, old)
+            time.sleep(0.3)
+            fd = os.open(B.path / name, os.O_RDONLY)
+            if before == 'fstat':
+                os.fstat(fd)
+            ino = os.fstat(fd).st_ino if before == 'fstat' else None
+            shrink(A.path / name, s1)
+            for wait in (0, 1, 4):
+                time.sleep(wait)
+                got = os.pread(fd, s0, 0)
+                print(f'gap {name} ino={ino} +{wait}s: {show(got, old, new, kind="gap-held")}', flush=True)
+            print(f'gap {name} then fstat={os.fstat(fd).st_size}: {show(os.pread(fd, s0, 0), old, new, kind="gap-held")}',
+                  flush=True)
+            os.close(fd)
+            print(f'gap {name} new open: {show(read_all(B.path / name)[1], old, new, kind="gap-new-open")}', flush=True)
+            print(f'gap {name} was ino={os.stat(B.path / name).st_ino}', flush=True)
+        if s0 > 512 * K:
+            name = f'g-{label}-split'
+            old = content(name + 'old', s0)
+            new = old[:s1]
+            write(A.path / name, old)
+            time.sleep(0.3)
+            fd = os.open(B.path / name, os.O_RDONLY)
+            first = os.pread(fd, 512 * K, 0)
+            shrink(A.path / name, s1)
+            rest = os.pread(fd, s0, 512 * K)
+            print(f'gap {name} first: {show(first, old, new)}', flush=True)
+            print(f'gap {name} rest: {show(rest, old, new, 512 * K, kind="gap-split")}', flush=True)
+            os.close(fd)
+            print(f'gap {name} was ino={os.stat(B.path / name).st_ino}', flush=True)
+        if s0 > 512 * K:
+            name = f'g-{label}-aligned'   # chunk-aligned 512 KiB: ll_read's zero-copy path may answer it
+            old = content(name + 'old', s0)
+            new = old[:s1]
+            write(A.path / name, old)
+            time.sleep(0.3)
+            fd = os.open(B.path / name, os.O_RDONLY)
+            for _ in range(3):
+                assert os.pread(fd, 512 * K, 0) == old[:512 * K], name
+            shrink(A.path / name, s1)
+            for wait in (0, 1):
+                time.sleep(wait)
+                print(f'gap {name} +{wait}s: '
+                      f'{show(os.pread(fd, 512 * K, 0), old, new, kind="gap-aligned")}', flush=True)
+            os.close(fd)
+            print(f'gap {name} was ino={os.stat(B.path / name).st_ino}', flush=True)
+        name = f'g-{label}-rewrite'
+        old = content(name + 'old', s0)
+        new = content(name + 'new', s1)
+        write(A.path / name, old)
+        time.sleep(0.3)
+        fd = os.open(B.path / name, os.O_RDONLY)
+        os.fstat(fd)
+        w = os.open(A.path / name, os.O_WRONLY)
+        os.ftruncate(w, 0)
+        print(f'gap {name} after ftruncate(0): {show(os.pread(fd, s0, 0), old, new, kind="gap-rewrite")}', flush=True)
+        os.pwrite(w, new, 0)
+        time.sleep(0.3)
+        print(f'gap {name} after write: {show(os.pread(fd, s0, 0), old, new, kind="gap-rewrite")}', flush=True)
+        os.close(w)
+        time.sleep(0.3)
+        print(f'gap {name} after close: {show(os.pread(fd, s0, 0), old, new, kind="gap-rewrite")}', flush=True)
+        os.close(fd)
+
+
+def race(A, B):
+    """A: put a full file under the name by rename (a new inode, so nothing but the truncate shortens or extends it),
+    then shrink it in place (shrink) or rewrite it shorter (rewrite). B: 4 threads read the name all the time."""
+    rng, end, it = random.Random(185), time.time() + a.race_seconds, 0
+    seen, examples, versions = Counter(), Counter(), {}
+    stop, lock = threading.Event(), threading.Lock()
+    names = [f'r-{label}-{shape}' for label, _, _ in SIZES for shape in ('shrink', 'rewrite')]
+    spec = {f'r-{label}-{shape}': (s0, s1, shape) for label, s0, s1 in SIZES for shape in ('shrink', 'rewrite')}
+    for name, (s0, s1, shape) in spec.items():
+        old = content(name + 'old', s0)
+        versions[name] = (old, old[:s1] if shape == 'shrink' else content(name + 'new', s1))
+        write(A.path / name, old)
+    current = [names[0]]
+
+    def reader():
+        while not stop.is_set():
+            name = current[0]
+            try:
+                at = time.time()
+                size, data, calls, ino = read_all(B.path / name)
+            except OSError as e:
+                with lock:
+                    seen[f'error errno={e.errno}'] += 1
+                continue
+            old, new = versions[name]
+            shape = spec[name][2]
+            if data == old or data == new:
+                key = f'{shape} =OLD' if data == old else f'{shape} =NEW'
+                segs = []
+            else:
+                segs = classify(data, old, new)
+                length = 'oldlen' if len(data) == len(old) else 'newlen' if len(data) == len(new) else \
+                    'empty' if not data else 'otherlen'
+                key = (f'{shape} {length} {"".join(l for l, _, _ in segs) or "-"}'
+                       f'{" BAD" if is_bad(segs, new) else ""}')
+            with lock:
+                seen[key] += 1
+                if segs and is_bad(segs, new):
+                    bad['race'] += 1
+                if segs and examples[key] < 2:
+                    examples[key] += 1
+                    print(f'race {name} t={at:.6f} until={time.time():.6f} ino={ino} {key}: fstat={size} calls={calls} {show(data, old, new)}', flush=True)
+    threads = [threading.Thread(target=reader) for _ in range(4)]
+    for t in threads:
+        t.start()
+    while time.time() < end:
+        name = names[it % len(names)]
+        it += 1
+        s0, s1, shape = spec[name]
+        old, new = versions[name]
+        write(A.path / (name + '.tmp'), old)
+        os.rename(A.path / (name + '.tmp'), A.path / name)
+        current[0] = name
+        time.sleep(rng.uniform(0.005, 0.03))
+        fd = os.open(A.path / name, os.O_WRONLY)
+        os.ftruncate(fd, s1 if shape == 'shrink' else 0)
+        if shape == 'rewrite':
+            os.pwrite(fd, new, 0)
+        time.sleep(rng.uniform(0, 0.01))
+        os.close(fd)
+        time.sleep(rng.uniform(0.005, 0.03))
+    stop.set()
+    for t in threads:
+        t.join()
+    print(f'race truncates={it}', flush=True)
+    for k, n in sorted(seen.items()):
+        print(f'race count {n:6d} {k}', flush=True)
+
+
+def body():
+    h.form(c)
+    A, B = h.Mount(c, 1, 'a'), h.Mount(c, 2, 'b', env=dict(env, EFS_K185='1'))
+    for part in a.parts.split(','):
+        {'window': window, 'gap': gap, 'race': race}[part](A, B)
+    v.row('K185', not bad, f'reads longer than the new version with zeros past its end: {dict(bad) or 0}')
+
+
+sys.exit(h.main(body, v, [c]))
