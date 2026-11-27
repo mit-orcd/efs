@@ -1,6 +1,8 @@
 #!/bin/bash
-# K106: checks of a fix tree against a base tree on one Linux host, no other test running on ports 18800-18899.
+# K106: checks of a fix tree against a base tree on one Linux host, no other test of ours on the private ports.
 # Usage: verify_fix.sh BASE FIX OUT   (BASE a built tree of the base commit, FIX an unbuilt or built tree of the fix)
+# K106_PORTS (ports.py, default 18800-18899), K106_RUN_TIMEOUT seconds per check (default 600). A finished check is
+# not run again, so the same command resumes after a host reboot.
 # before-*: the fix's new test files against the base's product source (expected to fail).
 # after-*: the same scenarios on the fix (three solo runs where a tests/budgets.tsv row needs a time).
 set -u
@@ -14,15 +16,17 @@ mkdir -p "$WORK"
 run() { # name dir command...
     local name=$1 dir=$2 w=$WORK/v-$1 s rc t
     shift 2
+    if [ -e "$OUT/$name.result" ]; then cat "$OUT/$name.result"; return; fi
     rm -rf "$w"; mkdir -p "$w"
     s=$(date +%s%N)
-    (cd "$dir" && env TMPDIR="$w" K106_KEEP=1 "$@") >"$OUT/$name.out" 2>&1
+    (cd "$dir" && env TMPDIR="$w" K106_KEEP=1 timeout -s INT "${K106_RUN_TIMEOUT:-600}" "$@") >"$OUT/$name.out" 2>&1
     rc=$?
     t=$(( ($(date +%s%N) - s) / 10000000 ))
     mkdir -p "$OUT/$name.logs"
     cp "$w"/*/c/*.log "$OUT/$name.logs/" 2>/dev/null || rmdir "$OUT/$name.logs"
     rm -rf "$w"
-    echo "$name rc $rc $((t / 100)).$(printf %02d $((t % 100))) s | $(grep -h '^K106\|PASS\|NOTRUN' "$OUT/$name.out" | tail -3 | tr '\n' ' ' | cut -c1-260)"
+    echo "$name rc $rc $((t / 100)).$(printf %02d $((t % 100))) s | $(grep -h '^K106\|PASS\|NOTRUN' "$OUT/$name.out" | tail -3 | tr '\n' ' ' | cut -c1-260)" | tee "$OUT/$name.result"
+    sync
 }
 
 before=$WORK/before

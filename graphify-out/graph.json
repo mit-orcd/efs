@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "50f42f134c3ea11e9b2dfe3a409966796be9591a"
+      "source_commit": "b6539fa310fc41507e7abfa0c957e7cd803cd087"
     }
   },
   "links": [
@@ -348935,7 +348935,7 @@
       "relation": "defines",
       "source": "scripts_evidence_k106_verify_fix",
       "source_file": "scripts/evidence/k106/verify_fix.sh",
-      "source_location": "L14",
+      "source_location": "L16",
       "target": "scripts_evidence_k106_verify_fix_run",
       "weight": 1.0
     },
@@ -348958,7 +348958,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k106_verify_fix_sh__entry",
       "source_file": "scripts/evidence/k106/verify_fix.sh",
-      "source_location": "L33",
+      "source_location": "L37",
       "target": "scripts_evidence_k106_verify_fix_run",
       "weight": 1.0
     },
@@ -1194413,7 +1194413,7 @@
         "language": "bash"
       },
       "source_file": "scripts/evidence/k106/verify_fix.sh",
-      "source_location": "L14"
+      "source_location": "L16"
     },
     {
       "_origin": "ast",

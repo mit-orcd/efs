@@ -2484,7 +2484,7 @@
     "scripts/evidence/k106/ports.py": "f3a27dc9562534a9bdb05fdfccf3fb44b4e6a13d546f6c7892c562ec038f1c96",
     "scripts/evidence/k106/run_live.sh": "401f50701cca851d6aade24c23b64561d46991b0e9407278c8fd7ad432d41709",
     "scripts/evidence/k106/trace_extra.py": "6c12ce44adafc2e74e6c98839b2d11ed3ece4527e6cf0921649fb875e821bdeb",
-    "scripts/evidence/k106/verify_fix.sh": "a17e7ea64f46947404b42f2935f14a00e83487e4125a46623d9b5ecc797ac5e4",
+    "scripts/evidence/k106/verify_fix.sh": "238dd45a002d3e1f997692e17cb56984c9fa695ae117202bafd49df1e9da5404",
     "scripts/evidence/k110/analyze_runs.py": "9dc2bdc9e7df9eb85b6b39a13427bbf962d83352081590c8d8bc17169140989a",
     "scripts/evidence/k110/run_series.sh": "a70a1b94e24c8efcd989f93ab02ab8d8d89f803b61ef70e177c92178f769c5f1",
     "scripts/evidence/k110/stripe_histogram.py": "b1cbc39e788c44f37a5ba0cf01ac46ba4e00436b83c5006073ae44c34eb2aba6",
@@ -4360,5 +4360,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "50f42f134c3ea11e9b2dfe3a409966796be9591a"
+  "source_commit": "b6539fa310fc41507e7abfa0c957e7cd803cd087"
 }
