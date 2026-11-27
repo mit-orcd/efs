@@ -2932,9 +2932,9 @@ int efs_client_report_dirty_ino(efs_ino_t only_ino, int sync)
 int efs_client_report_pressure_ino(efs_ino_t only_ino)
 {
     /* Its STALE replay allocates drain buffers: a refused one is a budget cut. */
-    int previous = efs_buf_pressure_alloc_scope(1);
+    int outer_alloc = efs_buf_pressure_alloc_scope(1);
     int rc = report_dirty_ino_complete(only_ino, 1, 0);
-    efs_buf_pressure_alloc_scope(previous);
+    efs_buf_pressure_alloc_scope(outer_alloc);
     return rc;
 }
 
